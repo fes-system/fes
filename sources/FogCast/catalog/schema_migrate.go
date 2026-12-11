@@ -260,6 +260,12 @@ func migrate(ctx context.Context, connection *sql.Conn) (err error) {
 		if _, err := connection.ExecContext(ctx, schemaV29); err != nil {
 			return fmt.Errorf("apply catalog schema version 29: %w", err)
 		}
+		version = 29
+	}
+	if version == 29 {
+		if err := migrateGameKeys(ctx, connection); err != nil {
+			return fmt.Errorf("apply catalog schema version 30: %w", err)
+		}
 	}
 	if _, err := connection.ExecContext(ctx, "COMMIT"); err != nil {
 		return fmt.Errorf("commit catalog migration: %w", err)
@@ -305,6 +311,53 @@ func rewriteSearchText(ctx context.Context, connection *sql.Conn) error {
 	for _, game := range games {
 		if _, err := connection.ExecContext(ctx, `UPDATE games SET search_text = ? WHERE game_id = ?`,
 			searchDocument(game.id, game.title, protocol.System(game.system)), game.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateGameKeys(ctx context.Context, connection *sql.Conn) error {
+	var present int
+	if err := connection.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('games') WHERE name = 'game_key'`).Scan(&present); err != nil {
+		return err
+	}
+	if present == 0 {
+		if _, err := connection.ExecContext(ctx, `ALTER TABLE games ADD COLUMN game_key TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	if err := backfillGameKeys(ctx, connection); err != nil {
+		return fmt.Errorf("backfill game keys: %w", err)
+	}
+	_, err := connection.ExecContext(ctx, schemaV30)
+	return err
+}
+
+func backfillGameKeys(ctx context.Context, connection *sql.Conn) error {
+	rows, err := connection.QueryContext(ctx, `SELECT game_id, COALESCE(NULLIF(canonical_title, ''), title) FROM games`)
+	if err != nil {
+		return err
+	}
+	type row struct{ id, title string }
+	games := make([]row, 0)
+	for rows.Next() {
+		var item row
+		if err := rows.Scan(&item.id, &item.title); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		games = append(games, item)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, game := range games {
+		if _, err := connection.ExecContext(ctx, `UPDATE games SET game_key = ? WHERE game_id = ?`,
+			storedGameKey(game.id, game.title), game.id); err != nil {
 			return err
 		}
 	}

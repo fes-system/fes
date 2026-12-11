@@ -1536,6 +1536,22 @@ The `core_ids` catalog filter resolves installed entries through their
 candidates and grouped editions before selecting a representative; recents
 also applies it before the page limit.
 
+Each library row carries two grouping keys (catalog schema 30). `group_key`
+is per system: the regions and revisions of one release. `game_key` spans
+systems: the title with bracketed tags removed, case and accents folded, a
+trailing `, The` moved to the front and punctuation dropped, so Elite on the
+Spectrum and Elite on the C64 share one key. A row whose title leaves no key
+gets one unique to it. Year is not part of the key, because metadata fills
+year after the scan and the grouping would move under the player.
+`grouped=game` on `GET /api/v1/games` and `GET /api/v1/games/window` returns
+one row per `game_key` (with `game_key` set; `variant_count` counts every file
+of the game). `GET /api/v1/library/releases?game_key=` lists that game's
+releases: the preferred variant of each `group_key`, ordered by system, bare
+machine core entries left out. It is a paired library read like
+`GET /api/v1/games`. FPGA titles keep `system` `fpga` and carry `core_id`;
+the kit maps that core to its catalog `system` when it lists where a game can
+run.
+
 Local game IDs combine the system, a title slug capped at 48 ASCII characters,
 and a digest of the source identity. A separator at the truncation boundary is
 removed so the appended digest keeps the ID valid; existing valid IDs are
