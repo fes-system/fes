@@ -77,9 +77,12 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // X/Y, UV and depth arrive on different vertex fields. Share one
     // significand shift while retaining each conversion's rounding and range.
     wire [7:0] vertex_exponent = batch_vertex_data[30:23];
-    wire [8:0] vertex_scale = {1'b0, vertex_exponent} + (field_index == 3'd2 ? 9'd10 : 9'd0);
-    wire [32:0] vertex_twice = {1'b1, batch_vertex_data[22:0], 9'b0} >> (144 - vertex_scale);
-    wire signed [31:0] vertex_rounded = 32'((vertex_twice + 1'b1) >> 1);
+    // Within each consumer's unclamped range the shift fits five bits.
+    // At screen E=112 the old shift of 32 rounded the magnitude to one.
+    wire [4:0] vertex_shift = (field_index == 3'd2 ? 5'd6 : 5'd16) - vertex_exponent[4:0];
+    wire [32:0] vertex_twice = {1'b1, batch_vertex_data[22:0], 9'b0} >> vertex_shift;
+    wire signed [31:0] vertex_rounded = vertex_exponent == 8'd112 ? 32'sd1 :
+        32'((vertex_twice + 1'b1) >> 1);
     wire signed [31:0] screen_coordinate = vertex_exponent < 112 ? 32'sd0 :
         vertex_exponent >= 144 ? (batch_vertex_data[31] ? 32'sh80000000 : 32'sh7fffffff) :
         batch_vertex_data[31] ? -vertex_rounded : vertex_rounded;

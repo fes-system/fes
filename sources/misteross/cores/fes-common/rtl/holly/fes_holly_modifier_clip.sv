@@ -99,9 +99,13 @@ module fes_holly_modifier_clip #(
     wire fixed_t limit = !edge_index[0] ? '0 : clip_y ? MAX_Y : MAX_X;
     wire fixed_t prev_axis = clip_y ? prev_vertex.y : prev_vertex.x;
     wire fixed_t next_axis = clip_y ? next_vertex.y : next_vertex.x;
-    wire prev_inside = edge_index[0] ? prev_axis<=limit : prev_axis>=limit;
     wire next_inside = edge_index[0] ? next_axis<=limit : next_axis>=limit;
-    wire crossing = (prev_inside != next_inside) && prev_axis != limit && next_axis != limit;
+    wire next_at_limit = next_axis == limit;
+    // The RAM read belongs to the previous endpoint on EDGE_LAST and on
+    // nonterminal NEXT_PAIR. Capture the classification on that edge and
+    // use the same comparator for the new endpoint on EDGE_PAIR.
+    logic prev_inside, prev_at_limit;
+    wire crossing = (prev_inside != next_inside) && !prev_at_limit && !next_at_limit;
     // Strict crossing: exactly one endpoint is below the boundary.
     wire prev_less = edge_index[0] ? prev_inside : !prev_inside;
     wire fixed_t from_value = interp_q ? prev_vertex.q : clip_y ? prev_vertex.x : prev_vertex.y;
@@ -109,7 +113,7 @@ module fes_holly_modifier_clip #(
     wire vertex_t checked = ram_q;
     wire result_ok = checked.x >= 0 && checked.y >= 0 && checked.x <= MAX_X && checked.y <= MAX_Y &&
                      checked.x[W-1:25]=='0 && checked.y[W-1:25]=='0 && checked.q[W-1:32]=='0;
-    logic [W-1:0] distance, divisor;
+    logic [W-1:0] clip_operand;
     // Shift-add multiplication: only the high half has an adder. The
     // accumulator and multiplier share one 96-bit register with division.
     // In division the high half holds the partial remainder. The low half
@@ -164,11 +168,9 @@ module fes_holly_modifier_clip #(
             end
             MUL: begin
                 lane_a=limb({1'b0,work[M-1:W]});
-                lane_b=limb(work[0] ? {1'b0,distance} : '0);
             end
             DIV, ROUND_OFFSET: begin
                 lane_a=limb({rem_shifted[W:1],state==DIV && rem_shifted[0]});
-                lane_b=limb({1'b0,divisor});
                 alu_sub=1;alu_cin=1;
             end
             INTERPOLATE: begin
@@ -178,6 +180,8 @@ module fes_holly_modifier_clip #(
             end
             default: ;
         endcase
+        if (state inside {DIV,ROUND_OFFSET} || (state==MUL && work[0]))
+            lane_b=limb({1'b0,clip_operand});
     end
     // The low limb's top bit is its carry-out, not an operand bit.
     // In particular do not complement that zero bit for a subtraction.
@@ -187,6 +191,27 @@ module fes_holly_modifier_clip #(
     wire unused_carry_lsb = &{1'b0,carry_sum[0]};
     wire [L:0] lane_result = carry_sum[L+1:1];
     wire [W:0] alu = {lane_result,low_result};
+    // The two magnitudes are immutable through the current crossing's
+    // coordinate pair. MUL reads distance, DIV/ROUND read divisor. Each
+    // phase has an older commit edge available to prime this single port.
+    (* ramstyle = "M20K, no_rw_check" *) logic [W-1:0] clip_operands [2];
+    wire write_clip_operand = !reset && high_phase && state inside {CROSS_DISTANCE,CROSS_DIVISOR};
+    wire read_clip_distance = !reset && high_phase && state inside {COORD_DELTA,COORD_ABS};
+    wire read_clip_divisor = !reset && high_phase && state==MUL && remaining==1;
+    wire clip_operand_address = write_clip_operand ? state==CROSS_DIVISOR : read_clip_divisor;
+    always_ff @(posedge clk) begin
+        if (write_clip_operand) clip_operands[clip_operand_address] <= alu[W-1:0];
+        else if (read_clip_distance || read_clip_divisor) clip_operand <= clip_operands[clip_operand_address];
+    end
+`ifdef VERILATOR
+    logic [W-1:0] distance, divisor;
+    always_ff @(posedge clk) if (write_clip_operand) begin
+        if (state==CROSS_DIVISOR) divisor<=alu[W-1:0]; else distance<=alu[W-1:0];
+    end
+    assert property (@(posedge clk) disable iff(reset) state==MUL |-> clip_operand==distance);
+    assert property (@(posedge clk) disable iff(reset) state inside {DIV,ROUND_OFFSET} |-> clip_operand==divisor);
+    assert property (@(posedge clk) !(write_clip_operand && (read_clip_distance || read_clip_divisor)));
+`endif
     always_ff @(posedge clk) begin
         if (reset) high_phase<=0;
         else begin
@@ -252,9 +277,13 @@ module fes_holly_modifier_clip #(
     // all stored vertices already. The write port is idle on the three
     // edges that acquire the previous endpoint or root, so reuse its
     // registered memory output instead of copying the wide read bus.
-    wire prev_read = !reset && (state==EDGE_LAST ||
-                                (state==NEXT_PAIR && !last_pair) ||
-                                state==FAN_ROOT);
+    wire prev_side_capture = !reset && (state==EDGE_LAST ||
+                                        (state==NEXT_PAIR && !last_pair));
+    wire prev_read = prev_side_capture || (!reset && state==FAN_ROOT);
+    always_ff @(posedge clk) if (prev_side_capture) begin
+        prev_inside <= next_inside;
+        prev_at_limit <= next_at_limit;
+    end
     wire [2:0] prev_slot = state==EDGE_LAST ? 3'(input_count-1'b1) :
                            state==FAN_ROOT ? 3'd0 : pair_index;
     // Independent one-read bank; each committed vertex is written to both
@@ -273,6 +302,10 @@ module fes_holly_modifier_clip #(
     assert property (@(posedge clk) !(ram_read && ram_write));
     assert property (@(posedge clk) !(prev_read && ram_write));
     assert property (@(posedge clk) disable iff(reset) prev_read |=> prev_vertex==$past(ram_q));
+    assert property (@(posedge clk) disable iff(reset)
+        state inside {EDGE_PAIR,CROSS_DISTANCE,CROSS_DIVISOR} |->
+        prev_inside == (edge_index[0] ? prev_axis<=limit : prev_axis>=limit) &&
+        prev_at_limit == (prev_axis==limit));
 `endif
 
     always_ff @(posedge clk) begin
@@ -311,8 +344,8 @@ module fes_holly_modifier_clip #(
                     state<=CROSS_DISTANCE;
                 end else state<=next_inside ? PUSH_ENDPOINT : NEXT_PAIR;
             end
-            CROSS_DISTANCE: begin distance<=alu[W-1:0];state<=CROSS_DIVISOR;end
-            CROSS_DIVISOR: begin divisor<=alu[W-1:0];state<=COORD_DELTA;end
+            CROSS_DISTANCE: state<=CROSS_DIVISOR;
+            CROSS_DIVISOR: state<=COORD_DELTA;
             COORD_DELTA: begin
                 coord_negative<=alu[W];
                 work<={{W{1'b0}},alu[W-1:0]};
