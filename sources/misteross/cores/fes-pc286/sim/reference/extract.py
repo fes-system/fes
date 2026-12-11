@@ -81,7 +81,6 @@ def main():
     for name in ("90.MOO.gz", "E2.MOO.gz", "E4.MOO.gz", "E6.MOO.gz", "74.MOO.gz", "75.MOO.gz",
                  "FF.0.MOO.gz", "FF.1.MOO.gz", "83.7.MOO.gz"):
         opcode = int(name[:2], 16)
-        instruction = bytes((0x90, 0xf4) if opcode == 0x90 else (opcode, 0x61, 0xf4))
         emitted = 0
         branch_counts = [0, 0, 0]
         # Fall-through, the backward target used by the game loop, and
@@ -96,9 +95,14 @@ def main():
             parts = dict(chunks(record[4:]))
             digest = parts[b"HASH"].hex()
             actual = parts[b"BYTS"][4:]
-            matches = len(actual) == 3 and actual[0] == opcode and actual[2] == 0xf4 \
-                if opcode in (0x74, 0x75, 0xe2) else actual == instruction
-            if opcode == 0xff:
+            if opcode == 0x90:
+                matches = actual == b"\x90\xf4"
+            elif opcode in (0x74, 0x75, 0xe2, 0xe4, 0xe6):
+                matches = len(actual) == 3 and actual[0] == opcode and actual[2] == 0xf4
+                if matches and opcode in (0xe4, 0xe6):
+                    # PIT2 count, PIT control and AT port B use both byte lanes.
+                    matches = actual[1] in (0x42, 0x43, 0x61)
+            elif opcode == 0xff:
                 # Direct DS address forms isolate the timing of the words
                 # in the game loops without seeding extra guest registers.
                 modrm = 0x06 if name == "FF.0.MOO.gz" else 0x0e
@@ -165,6 +169,8 @@ def main():
             raise ValueError(f"incomplete direct memory captures for {name}: {emitted}")
         if opcode == 0x83 and emitted != 109:
             raise ValueError(f"incomplete direct CMP captures: {emitted}")
+        if opcode in (0xe4, 0xe6) and emitted != (44 if opcode == 0xe4 else 52):
+            raise ValueError(f"incomplete speaker port captures for {name}: {emitted}")
         if not emitted:
             raise ValueError(f"no applicable captures: {name}")
 

@@ -2,6 +2,7 @@
 #include "Vfes_286.h"
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -122,10 +123,10 @@ void Replay(Vfes_286 &dut, const std::string &path) {
         else if (opcode == 0x83) ++compares;
         else throw std::runtime_error("unknown capture opcode");
     }
-    Require(nops == 16 && loops == 18 && reads == 21 && writes == 24 &&
+    Require(nops == 16 && loops == 18 && reads == 44 && writes == 52 &&
             jnes == 20 && jes == 28 && unary_words == 223 && compares == 109,
             "missing or extra capture rows");
-    std::cout << "PC286 native: 16 NOP, 18 LOOP, 21 IN 61h, 24 OUT 61h, 20 JNE, "
+    std::cout << "PC286 native: 16 NOP, 18 LOOP, 44 IN and 52 OUT at 42h/43h/61h, 20 JNE, "
                  "28 JE, 223 memory INC/DEC, 109 memory CMP immediate silicon captures match\n";
 }
 
@@ -412,6 +413,8 @@ struct Memory {
     NativeAudio *audio = nullptr;
     bool use_at_timer = false;
     static constexpr unsigned ExtendedEnd = 4 << 20;
+    unsigned ram_waits = 0;
+    uint64_t ram_wait_clocks = 0;
     uint16_t move_offset = 0, move_segment = 0;
     uint8_t move_status = 0;
     unsigned extended_moves = 0;
@@ -494,6 +497,7 @@ struct Memory {
 #ifdef FES_PC286_VGA
         // The high reset BIOS alias is decoded separately from RAM.
         if (memory && addr < 0xff0000 && audio && !audio->A20Enabled()) addr &= ~0x100000u;
+        const bool ram = addr < 0xa0000 || (addr >= 0x100000 && addr < ExtendedEnd);
 #endif
         const unsigned word = addr & ~1u;
 #ifdef FES_PC286_VGA
@@ -540,10 +544,18 @@ struct Memory {
         if (dut.phase == Ts && memory) {
             if (data && record_operands) operands.push_back({tick, status, addr, lanes});
             waits = data ? data_waits : code_waits;
+#ifdef FES_PC286_VGA
+            // Select RAM after A20 translation. The VGA, ROM and I/O paths
+            // have their own timing.
+            if (ram) waits += ram_waits;
+#endif
         }
         dut.ready = dut.phase == Tc && (!memory || waits == 0);
         dut.rdata = 0xdead;
         if (dut.phase == Tc && memory && waits != 0) {
+#ifdef FES_PC286_VGA
+            if (ram && ram_waits) ++ram_wait_clocks;
+#endif
             --waits;
             const auto payload = dut.wdata;
             Clock(dut);
@@ -607,6 +619,13 @@ void WarmMemoryLoopRates(Vfes_286 &dut) {
         0xff,0x0e,0x00,0x02,       // DEC word [counter]
         0x75,0xfa,0xf4,            // JNE back / HLT
     };
+    constexpr uint8_t delay_with_continuation[] {
+        0xff,0x0e,0x00,0x02,       // DEC word [counter]
+        0x75,0xfa,                 // JNE back
+        0xff,0x06,0x04,0x02,       // INC word [blocks], as in the timed delay probe
+        0x83,0x3e,0x02,0x02,8,    // CMP word [flag],8
+        0x72,0x00,0xf4,            // JB to the test's HLT
+    };
     constexpr uint8_t compare_first[] {
         0x83,0x3e,0x02,0x02,0,    // CMP word [flag],0
         0xff,0x0e,0x00,0x02,       // DEC word [counter]
@@ -643,6 +662,11 @@ void WarmMemoryLoopRates(Vfes_286 &dut) {
                   << ", delay even/odd=" << dec << '/' << run(delay, false, waits, 0x101)
                   << ", compare-first even/odd=" << run(compare_first, false, waits, 0x100)
                   << '/' << run(compare_first, false, waits, 0x101) << '\n';
+        const auto continued = run(delay_with_continuation, false, waits, 0x100);
+        std::cout << "PC286 native: warm delay with following instructions, wait clocks=" << waits
+                  << ", delay even/odd=" << continued
+                  << '/' << run(delay_with_continuation, false, waits, 0x101)
+                  << ", delay/calibration=" << continued / cal << '\n';
     }
 }
 
@@ -1754,6 +1778,16 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
 #endif
 
     if (!fixed_path) return;
+#ifdef FES_PC286_VGA
+    // Both sides of a game timing comparison start with the same verified
+    // DOS state. Apply the profile before issuing any launch commands.
+    if (const char *setting = std::getenv("PC286_GAME_RAM_WAITS"); setting && *setting) {
+        const auto end = setting + std::strlen(setting);
+        const auto result = std::from_chars(setting, end, mem.ram_waits);
+        Require(result.ec == std::errc{} && result.ptr == end, "invalid PC286_GAME_RAM_WAITS");
+        std::cout << "PC286 private probe: RAM wait clocks per bus beat=" << mem.ram_waits << '\n';
+    }
+#endif
     const std::string launch_command = program + '\r';
     const auto queue_line = [&](std::string_view command) {
         constexpr std::string_view symbols = "1234567890QWERTYUIOPASDFGHJKLZXCVBNM :\\.\r";
@@ -1870,7 +1904,8 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
               << ", port 61h writes=" << audio.port_writes
               << ", speaker edges=" << audio.speaker_edges << ", INTR vectors=" << audio.interrupts
               << ", spurious IRQ7=" << audio.spurious << ", last INTR vector=" << std::hex
-              << audio.last_vector << "h" << std::dec << ", BIOS extended copies=" << mem.extended_moves << '\n';
+              << audio.last_vector << "h" << std::dec << ", BIOS extended copies=" << mem.extended_moves
+              << ", RAM wait clocks=" << mem.ram_wait_clocks << '\n';
 #endif
     std::cerr << disk.console << '\n';
     if (stopped_by_operator) {

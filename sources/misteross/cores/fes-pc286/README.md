@@ -15,13 +15,13 @@ make -C sources/misteross sim-fes-pc286
 ## First-party timing slice
 
 `sim-fes-pc286-native` advances the RTL by one guest clock per tick.
-It checks each Ti/Ts/Tc against 459 cold-start
+It checks each Ti/Ts/Tc against 510 cold-start
 [SingleStepTests/80286 hardware captures](https://github.com/SingleStepTests/80286/tree/9f14df00aa67b14ac8f4d3b8e078fa558729ea06)
 from a Harris N80C286-12. This covers the first 16 unprefixed NOPs, 18 `LOOP`
 cases (eight even and eight odd taken targets and both fall-through cases),
 20 `JNE` and 28 `JE` cases, 223 direct word `INC` and `DEC` cases, 109 direct
-word `CMP` immediate cases, and all unprefixed
-`IN AL,61h` and `OUT 61h,AL` cases at that corpus revision. The memory
+word `CMP` immediate cases, and all unprefixed immediate byte `IN` and
+`OUT` cases for `42h`, `43h` and `61h` at that corpus revision. The memory
 cases start from even instruction addresses.
 It checks latched address and active byte lanes at Ts, active write data at Tc,
 and final IP, AL, CX and arithmetic status flags. It seeds the initial flags
@@ -56,7 +56,9 @@ with T11 before the Jcc redirect correction. This includes the backward
 displacement used by the calibration `JE` and the delay `JNE`.
 With the direct word operand
 pipeline, the warm delay and calibration loops take 20 and 31 clocks with
-no waits. One wait per memory cycle gives 25 and 39 clocks. The odd
+no waits when HLT immediately follows the loop. The delay loop with the
+timed probe's continuation takes 22 clocks. One wait per memory cycle gives
+25 with HLT, 27 with the continuation, and 39 for calibration. The odd
 compare-first loop takes 38 clocks under the same waits. The study's
 12.5 MHz 86Box reference measured two fewer clocks for compare-first than
 for calibration. The cold fall-through branch captures put the following HLT
@@ -160,6 +162,13 @@ each injection. The BIOS keyboard ring supplies the keys to guest software.
 `PC286_GAME_PROGRAM` defaults to `ULTIMA6`. Use `GAME.EXE` to test the
 play executable directly against an existing save on the private image.
 
+Set `PC286_GAME_RAM_WAITS` to add guest READY wait clocks per RAM bus beat
+when comparing board timing. The default is zero. The probe applies it after
+the FreeDOS prompt check, before launching the game, so the comparison starts
+from the same DOS state. It covers instruction and data accesses in
+conventional and extended RAM after A20 translation. VGA, ROM and I/O keep
+their own timing.
+
 For interactive testing, create an empty local file and pass its path as
 `PC286_GAME_INBOX`. Once the game screen is visible, append one hexadecimal
 BIOS key word per line. For example, `printf '%s\n' 011b >>keys.txt` sends Esc.
@@ -199,14 +208,12 @@ states or elapsed time on a running 12 MHz PC. The pinned corpus has other
 phase patterns for some OUT and LOOP cases. The native refill and dispatch
 rules are provisional and these other patterns are open. HOLD/interrupt
 arbitration, protection, remaining opcodes and AT board integration are
-also open. The first-party core reaches a FreeDOS prompt and launches the
-game in simulation, but the game has not reached playable gameplay. There
-is no FPGA fit or kit result. PC/XT, PC386 and Pentium RTL is unchanged.
+also open. The first-party core reaches a FreeDOS prompt and plays from a
+private Ultima VI character save in the AT simulation. FPGA integration
+still needs board disk and keyboard paths and a fitted artifact.
 
-Next advance the no-music game run to gameplay, replace the diagnostic disk
-and interrupt paths with an AT board, and add warm-prefetch and
-mixed-instruction captures. FreeDOS is a compatibility check. For the lute, name a physical
-12 MHz AT, record its CPU part, clock, chipset and wait settings, and compare
-identical save/game inputs using both port `61h` write intervals and PC speaker
-audio. An emulator comparison can diagnose a divergence but cannot stand in
-for this board measurement.
+FreeDOS checks compatibility. Instruction and bus timing need longer
+warm-prefetch and mixed-instruction captures. The lute comparison needs a
+physical 12 MHz AT with its CPU part, clock, chipset and waits recorded.
+Run identical save and key inputs and compare both port `61h` intervals and
+PC speaker audio. Use emulator measurements to investigate divergences.
