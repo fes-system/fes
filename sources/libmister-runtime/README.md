@@ -198,7 +198,12 @@ records, POF0 consistency, and SHA-256 digests (`De25HdmiPrShellBundle::Recheck`
 window granting while `fes_pr_control` is verified frozen and GP validation
 over `De25PrBridgeMmio` (`0x20010300`, `FesGpTransport::de25_pr_bridge`),
 quiesced `StopToIdle`, and full Tier-2 `Shutdown`. `make de25-hdmi-pr-shell` builds
-the `de25-hdmi-pr-shell` CLI wrapper over these runtime APIs.
+the `de25-hdmi-pr-shell` CLI wrapper over these runtime APIs. `Runtime::HdmiPrShell`
+and `mister-runtime` (`hdmi_pr_shell_status`, `hdmi_pr_shell_start`,
+`hdmi_pr_shell_switch`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`,
+plus `hdmi-pr-shell-*` CLI subcommands) expose this opt-in session over protocol
+2 with automatic Tier-1 teardown before Tier-2 full-FPGA transitions and idle
+MENU restoration on `shutdown` / `stop`.
 Partial, failed or late programming poisons the context and retains the
 configuration. Software deadlines cannot abort an opaque configfs/SDM call.
 On DE25, TERM/INT request a normal server stop. Once socket workers have ended,

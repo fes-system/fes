@@ -1,0 +1,58 @@
+package protocol
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestHdmiPrShellRequestValidation(t *testing.T) {
+	valid := []HdmiPrShellRequest{
+		{Action: "status"},
+		{Action: "start", BundlePath: "/tmp/de25-shell"},
+		{Action: "switch", Persona: "zx81"},
+		{Action: "switch", Persona: "486sx", RequiresHpsWindow: true},
+		{Action: "switch", Persona: "fes.pc386"},
+		{Action: "stop_to_idle"},
+		{Action: "shutdown"},
+	}
+	for _, req := range valid {
+		if !req.Valid() {
+			t.Fatalf("expected valid request: %+v", req)
+		}
+	}
+
+	invalid := []HdmiPrShellRequest{
+		{},
+		{Action: "bogus"},
+		{Action: "status", Persona: "zx81"},
+		{Action: "status", RequiresHpsWindow: true},
+		{Action: "stop_to_idle", BundlePath: "/tmp/x"},
+		{Action: "shutdown", Persona: "idle"},
+		{Action: "start"},
+		{Action: "start", BundlePath: "relative/path"},
+		{Action: "start", BundlePath: "/"},
+		{Action: "start", BundlePath: "/tmp/\x00bad"},
+		{Action: "start", BundlePath: "/tmp/x", RequiresHpsWindow: true},
+		{Action: "switch"},
+		{Action: "switch", Persona: "bad persona"},
+		{Action: "switch", Persona: "zx81", BundlePath: "/tmp/x"},
+		{Action: "switch", Persona: strings.Repeat("a", 129)},
+	}
+	for _, req := range invalid {
+		if req.Valid() {
+			t.Fatalf("expected invalid request: %+v", req)
+		}
+	}
+}
+
+func TestHdmiPrShellStatusValidation(t *testing.T) {
+	if !(HdmiPrShellStatus{Supported: true, Active: true, ScanoutActive: true, ActivePersona: "486sx"}).Valid() {
+		t.Fatal("expected active shell status to be valid")
+	}
+	if (HdmiPrShellStatus{Active: false, Poisoned: false, CoreRunning: true}).Valid() {
+		t.Fatal("inactive unpoisoned status cannot have core_running=true")
+	}
+	if (HdmiPrShellStatus{Active: true, ActivePersona: "bad persona"}).Valid() {
+		t.Fatal("invalid persona name must be rejected")
+	}
+}
