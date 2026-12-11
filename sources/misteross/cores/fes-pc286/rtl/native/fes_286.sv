@@ -29,10 +29,10 @@ module fes_286 (
     typedef enum logic [3:0] {
         EU_IDLE, EU_DELAY, EU_IORW, EU_IN_STORE, EU_HALT, EU_REDIRECT, EU_DATA_START, EU_DATA_WAIT,
         EU_MULDIV_START, EU_MULDIV_WAIT, EU_SHIFT_START, EU_SHIFT_WAIT, EU_INTA_REQ, EU_INTA_WAIT,
-        EU_UNARY_EA
+        EU_OPERAND_ADDRESS
     } eu_state_t;
     typedef enum logic [5:0] {
-        MEM_STORE, MEM_GPR, MEM_SEG, MEM_MOVS_LOAD, MEM_MOVS_STORE, MEM_ALU_LOAD, MEM_ALU_STORE,
+        MEM_STORE, MEM_GPR, MEM_SEG, MEM_MOVS_LOAD, MEM_MOVS_STORE, MEM_ALU_LOAD, MEM_ALU_STORE, MEM_CMP_IMMEDIATE,
         MEM_MULDIV_LOAD, MEM_SHIFT_LOAD, MEM_SHIFT_STORE, MEM_PTR_OFFSET, MEM_PTR_SEG,
         MEM_LODS, MEM_STOS, MEM_CMPS_SRC, MEM_CMPS_DST, MEM_SCAS,
         MEM_NOT_LOAD, MEM_NEG_LOAD, MEM_XCHG_LOAD, MEM_XCHG_STORE,
@@ -213,7 +213,7 @@ module fes_286 (
             7: condition = flags[ZF] || (flags[SF] ^ flags[OF]);
         endcase
     end
-    wire alu_from_mem = eu == EU_DATA_WAIT && mem_op == MEM_ALU_LOAD;
+    wire alu_from_mem = eu == EU_DATA_WAIT && (mem_op == MEM_ALU_LOAD || mem_op == MEM_CMP_IMMEDIATE);
     wire negate_from_mem = eu == EU_DATA_WAIT && mem_op == MEM_NEG_LOAD;
     wire cmp_string = eu == EU_DATA_WAIT && mem_op inside {MEM_CMPS_DST, MEM_SCAS};
     wire active_negate = negate_from_mem || (!alu_from_mem && !cmp_string && negate);
@@ -255,10 +255,9 @@ module fes_286 (
     wire [15:0] next_ip = dispatch_ip + 16'(decoded[0].length);
     wire decode = decoded_bytes_ready && (decoded_count < 3 || dispatch) &&
                   !stop_decode && !unsupported && !halted;
-    // A six-byte instruction at an odd address can fill five FIFO bytes
-    // while the next word requires two free slots. Let the decoder retain
-    // the partial instruction so prefetch can admit that word.
-    wire collect_partial = byte_count >= 5 && !decoded_bytes_ready &&
+    // Let the decoder retain the existing partial instruction before
+    // the incoming read fills the queue, so the bus can accept the next word.
+    wire collect_partial = (4'(byte_count) + 4'(fill)) >= 5 && !decoded_bytes_ready &&
                            !stop_decode && !unsupported && !halted;
     wire [2:0] consume = decode ? 3'(assembled.length - partial_count) : collect_partial ? byte_count : 3'd0;
     wire [2:0] retained = byte_count - consume;
@@ -269,7 +268,12 @@ module fes_286 (
     // at the end of Tc. Include any in-flight response in the reservation.
     wire one_byte = fetch_ip[0];
     wire [1:0] fetch_lanes = one_byte ? 2'b10 : 2'b11;
+    // The Harris direct CMP immediate traces leave a Ti at the address
+    // handoff if a prefetch completes on that edge.
+    wire cmp_prefetch_hold = eu == EU_OPERAND_ADDRESS && mem_op == MEM_CMP_IMMEDIATE &&
+                            clocks_left == 2 && code_done;
     wire fetch = !halted && !unsupported && !take_intr &&
+                 !cmp_prefetch_hold &&
                  eu != EU_INTA_REQ && eu != EU_INTA_WAIT && !fetch_ip[16] &&
                  next_byte_count + (one_byte ? 4'd1 : 4'd2) <= 4'd6 &&
                  !(refill_after_branch && stop_decode &&
@@ -552,7 +556,7 @@ module fes_286 (
                     ip <= io_next_ip;
                     eu <= EU_IDLE;
                 end
-                EU_UNARY_EA: begin
+                EU_OPERAND_ADDRESS: begin
                     clocks_left <= clocks_left - 1'd1;
                     if (clocks_left == 1) eu <= EU_DATA_START;
                 end
@@ -594,6 +598,11 @@ module fes_286 (
                                 commit_alu_flags(alu_flags);
                                 finish_memory();
                             end
+                        end
+                        MEM_CMP_IMMEDIATE: begin
+                            commit_alu_flags(alu_flags);
+                            finish_memory();
+                            clocks_left <= 2;
                         end
                         MEM_ALU_STORE: begin
                             commit_masked(pending_alu_flags, {5'b11111, !mem_alu_preserve_carry});
@@ -915,6 +924,11 @@ module fes_286 (
                             mem_alu_dest_memory <= alu_dest_rm;
                             mem_alu_other <= alu_dest_rm ? direct_alu_rhs : direct_alu_lhs;
                             access_memory(MEM_ALU_LOAD, 0, word_op, ea_seg, ea_offset, 0, alu_dest);
+                            if (op == 8'h83 && reg_field == 7 && direct && ea_offset != 16'hffff) begin
+                                mem_op <= MEM_CMP_IMMEDIATE;
+                                clocks_left <= 3;
+                                eu <= EU_OPERAND_ADDRESS;
+                            end
                         end else begin
                             if (alu_op != 7 && !alu_test) write_reg(alu_dest, word_op, alu_result);
                             commit_alu_flags(alu_flags);
@@ -1105,7 +1119,7 @@ module fes_286 (
                             if (word_op && direct && ea_offset != 16'hffff) begin
                                 mem_direct_unary <= 1;
                                 clocks_left <= 2;
-                                eu <= EU_UNARY_EA;
+                                eu <= EU_OPERAND_ADDRESS;
                             end
                         end
                     end else if (word_op && reg_field == 6) begin

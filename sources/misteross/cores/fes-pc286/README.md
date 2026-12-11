@@ -15,20 +15,22 @@ make -C sources/misteross sim-fes-pc286
 ## First-party timing slice
 
 `sim-fes-pc286-native` advances the RTL by one guest clock per tick.
-It checks each Ti/Ts/Tc against 310 cold-start
+It checks each Ti/Ts/Tc against 419 cold-start
 [SingleStepTests/80286 hardware captures](https://github.com/SingleStepTests/80286/tree/9f14df00aa67b14ac8f4d3b8e078fa558729ea06)
 from a Harris N80C286-12. This covers the first 16 unprefixed NOPs, 18 `LOOP`
 cases (eight even and eight odd taken targets and both not-taken cases), eight
 taken `JNE` cases (four per target alignment), 223 direct word `INC` and
-`DEC` cases with even instruction starts, and all unprefixed `IN AL,61h` and
-`OUT 61h,AL` cases at that corpus revision.
+`DEC` cases, 109 direct word `CMP` immediate cases, and all unprefixed
+`IN AL,61h` and `OUT 61h,AL` cases at that corpus revision. The memory
+cases start from even instruction addresses.
 It checks latched address and active byte lanes at Ts, active write data at Tc,
 and final IP, AL and CX. It drives the recorded read responses into the RTL.
 It does not read speculative Tc/Ti address pins as current transfer addresses.
-The `INC` and `DEC` cases preserve the timing and data of aligned and split
-word transfers. Their captured data addresses are expressed as offsets within
-DS, which is zero in the replay. One aligned `DEC` case (3094) starts its read
-one clock earlier than the other aligned word cases and remains open.
+The memory cases preserve the timing and data of aligned and split word
+transfers. The captured data addresses are expressed as offsets within
+DS, which is zero in the replay. One aligned `DEC` case (3094) starts its
+read one clock earlier than the other aligned word cases and remains open.
+The odd `CMP` replay covers cases that record both expected operand bytes.
 
 The original synthetic tests exercise two added READY waits per selected
 transaction, consecutive no-wait transfers, the high reset alias, an odd fetch
@@ -44,16 +46,16 @@ third loop that compares before decrementing the counter. These are native
 RTL observations. Game pitch and physical-board timing need their own captures.
 The eight Harris taken-JNE captures place the target fetch at T10, compared
 with T11 before the Jcc redirect correction. With the direct word operand
-pipeline, the warm delay and calibration loops take 20 and 26 clocks
-respectively with no waits. One wait per memory cycle gives 25 and 35 clocks.
-The odd compare-first loop also takes 35 clocks with these waits. The study's
+pipeline, the warm delay and calibration loops take 20 and 31 clocks with
+no waits. One wait per memory cycle gives 25 and 39 clocks. The odd
+compare-first loop takes 38 clocks under the same waits. The study's
 12.5 MHz 86Box reference measured two fewer clocks for compare-first than
 for calibration. Warm instruction overlap, Jcc fall-through and motherboard
 timing still need hardware captures.
 
 To regenerate [the compact oracle](sim/reference/harris-12mhz.tsv), use
 [extract.py](sim/reference/extract.py) with the pinned revision's `75.MOO.gz`,
-`90.MOO.gz`, `E2.MOO.gz`, `E4.MOO.gz`, `E6.MOO.gz`, `FF.0.MOO.gz`,
+`83.7.MOO.gz`, `90.MOO.gz`, `E2.MOO.gz`, `E4.MOO.gz`, `E6.MOO.gz`, `FF.0.MOO.gz`,
 `FF.1.MOO.gz` and `revocation_list.txt` in one
 directory. The script checks their SHA-256 digests and keeps the originating
 case numbers and hashes. CI runs offline from the checked-in table.

@@ -10,6 +10,7 @@ import struct
 REV = "9f14df00aa67b14ac8f4d3b8e078fa558729ea06"
 SOURCES = {
     "75.MOO.gz": "79152bd4ee2583d7ef0e6fed4c5291f9abee5d55c9bf9cb648f2787cbf8b7baa",
+    "83.7.MOO.gz": "1eef067d36d2cde91931aaa2c0da1cd68c640b220ea8391fd0eafb1637cf15f8",
     "90.MOO.gz": "e3de903bcd733ed6aaee5d908572eb309de0116cc7d1702998f5ec99e689ba54",
     "E2.MOO.gz": "3a7255b71fbb9ae205e71e8e23c4815ec21c5282d28bac14c1e6d3014db50d3f",
     "E4.MOO.gz": "85835d74d6ee24f51ebbc5c6a6fb8428a5f943482d6c3fee7aad8fa6dfe1ff18",
@@ -76,7 +77,8 @@ def main():
     revoked = set(checked(directory / "revocation_list.txt").decode("ascii").splitlines())
     print(f"# SingleStepTests/80286 {REV}")
     print("# opcode index hash CS IP AL CX final_IP final_AL final_CX per-clock-T-state records")
-    for name in ("90.MOO.gz", "E2.MOO.gz", "E4.MOO.gz", "E6.MOO.gz", "75.MOO.gz", "FF.0.MOO.gz", "FF.1.MOO.gz"):
+    for name in ("90.MOO.gz", "E2.MOO.gz", "E4.MOO.gz", "E6.MOO.gz", "75.MOO.gz",
+                 "FF.0.MOO.gz", "FF.1.MOO.gz", "83.7.MOO.gz"):
         opcode = int(name[:2], 16)
         instruction = bytes((0x90, 0xf4) if opcode == 0x90 else (opcode, 0x61, 0xf4))
         emitted = 0
@@ -95,6 +97,10 @@ def main():
                 # in the game loops without seeding extra guest registers.
                 modrm = 0x06 if name == "FF.0.MOO.gz" else 0x0e
                 matches = (len(actual) == 5 and actual[:2] == bytes((0xff, modrm))
+                           and actual[-1] == 0xf4 and actual[2:4] != b"\xff\xff")
+            elif opcode == 0x83:
+                # CMP word [d16], sign-extended immediate byte.
+                matches = (len(actual) == 6 and actual[:2] == b"\x83\x3e"
                            and actual[-1] == 0xf4 and actual[2:4] != b"\xff\xff")
             if digest in revoked or b"EXCP" in parts or not matches:
                 continue
@@ -118,7 +124,7 @@ def main():
                 if branch_counts[alignment] == 4:
                     continue
                 branch_counts[alignment] += 1
-            elif opcode == 0xff:
+            elif opcode in (0xff, 0x83):
                 if initial["ip"] & 1 or initial["ip"] >= 0xfff0:
                     continue
                 # This pinned DEC case starts the operand cycle one clock
@@ -126,10 +132,17 @@ def main():
                 if digest == "7a57cfdf117daa3f627cf72a5fd5272fbe73f8f9":
                     continue
                 memory_base = initial["ds"] << 4
+            cycles = list(states(parts[b"CYCL"], memory_base))
+            if opcode == 0x83:
+                operand = int.from_bytes(actual[2:4], "little")
+                addresses = [int(cycle[2:8], 16) for cycle in cycles if cycle.startswith("15")]
+                expected = [operand, operand + 1] if operand & 1 else [operand]
+                if addresses != expected:
+                    continue
             print(f"{opcode:02x} {index} {digest} {initial['cs']:04x} {initial['ip']:04x} "
                   f"{initial['ax'] & 255:02x} {initial['cx']:04x} {final['ip']:04x} "
                   f"{final['ax'] & 255:02x} {final['cx']:04x}",
-                  *states(parts[b"CYCL"], memory_base))
+                  *cycles)
             emitted += 1
             if opcode == 0x90 and emitted == 16:
                 break
@@ -139,6 +152,8 @@ def main():
             raise ValueError(f"incomplete JNE captures: {branch_counts}")
         if opcode == 0xff and emitted != (112 if name == "FF.0.MOO.gz" else 111):
             raise ValueError(f"incomplete direct memory captures for {name}: {emitted}")
+        if opcode == 0x83 and emitted != 109:
+            raise ValueError(f"incomplete direct CMP captures: {emitted}")
         if not emitted:
             raise ValueError(f"no applicable captures: {name}")
 

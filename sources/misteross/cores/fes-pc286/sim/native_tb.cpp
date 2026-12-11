@@ -60,7 +60,7 @@ void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al, un
 void Replay(Vfes_286 &dut, const std::string &path) {
     std::ifstream input(path);
     Require(input.good(), "cannot open capture table: " + path);
-    unsigned nops = 0, loops = 0, reads = 0, writes = 0, jnes = 0, unary_words = 0;
+    unsigned nops = 0, loops = 0, reads = 0, writes = 0, jnes = 0, unary_words = 0, compares = 0;
     unsigned opcode, index, cs, ip, al, cx, final_ip, final_al, final_cx;
     std::string line, hash, word;
     while (std::getline(input, line)) {
@@ -110,12 +110,14 @@ void Replay(Vfes_286 &dut, const std::string &path) {
         else if (opcode == 0xe6) ++writes;
         else if (opcode == 0x75) ++jnes;
         else if (opcode == 0xff) ++unary_words;
+        else if (opcode == 0x83) ++compares;
         else throw std::runtime_error("unknown capture opcode");
     }
-    Require(nops == 16 && loops == 18 && reads == 21 && writes == 24 && jnes == 8 && unary_words == 223,
+    Require(nops == 16 && loops == 18 && reads == 21 && writes == 24 &&
+            jnes == 8 && unary_words == 223 && compares == 109,
             "missing or extra capture rows");
     std::cout << "PC286 native: 16 NOP, 18 LOOP, 21 IN 61h, 24 OUT 61h, 8 taken JNE, "
-                 "223 memory INC/DEC silicon captures match\n";
+                 "223 memory INC/DEC, 109 memory CMP immediate silicon captures match\n";
 }
 
 void WaitStates(Vfes_286 &dut) {
