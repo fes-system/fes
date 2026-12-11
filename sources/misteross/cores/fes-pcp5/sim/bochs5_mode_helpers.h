@@ -559,14 +559,14 @@ void protected_far_call(Oracle &ref,Memory &bus,bool wide,FarCall kind) {
     put(0x34352,client);
     put(0x37022,wide ? Bytes{0x66,0xcb} : Bytes{0xcb});
     if (!aliased) { dword(ss_base+sp,0x00110901); dword(ss_base+sp+4,0xc4); }
+    // A 386 call gate with no parameters, at the caller's privilege, enters
+    // 0008:0800 directly; the RTL takes it (#38) and Bochs checks the frame.
     h.stop=0x800;
-    if (kind==FarCall::CallGate) {
-        h.stop=0x10001352-bios; h.unsupported=true;
-    } else if (stop_fault) {
+    if (stop_fault) {
         h.fault=kind==FarCall::StackLimit ? 12 : kind==FarCall::TypePriority ? 11 : 14;
         h.page_error=kind==FarCall::TypePriority ? 0xc4 : h.fault==14 ? 2 : 0;
         h.stop=0x10001352-bios; h.undelivered_write_bytes=second ? size : 0;
-    } else if (kind!=FarCall::Thunk && !aliased) {
+    } else if (kind!=FarCall::Thunk && kind!=FarCall::CallGate && !aliased) {
         h.delivered_vector=kind==FarCall::SourcePage || kind==FarCall::DescriptorWrite ? 14 :
                            kind==FarCall::NotPresent ? 11 : 13;
         h.handler_linear=bios+0x800;
