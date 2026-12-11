@@ -52,11 +52,12 @@ PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose 
 // second one: 50 MHz for the MiSTer core's CLK_50M, from which the core's own
 // IOPLL cascades, and the audio master clock.
 """
-# Qsys writes this peripheral subsystem for the component. Until a generated
-# parent has been reviewed against the Spectrum's (a08edf0b...), nothing is
-# pinned and generation stops at the shared FIFO reset derivation, which
-# names the parent it refused.
-PARENT_SHA256 = "unreviewed"
+# The reviewed peripheral subsystem Qsys writes for the shell's component
+# (Quartus Pro 26.3, Template_MiSTer). It is the standard machine parent with
+# the shell's 6-bit computer slave and no SDRAM conduit: the same ten
+# bridge/FIFO inputs, clocks and reset controllers. The shared FIFO reset
+# derivation checks it.
+PARENT_SHA256 = "58cddb161550372b0d932577e0a1efd54c4aa1c47f4a8812b92214f75d614713"
 LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_gp_crossing.v",
                "fes_mister_hps_link.v", "fes_mister_scaler.v", "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
