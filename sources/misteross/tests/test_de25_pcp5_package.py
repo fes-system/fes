@@ -59,7 +59,19 @@ class Pcp5SignoffTableTests(unittest.TestCase):
                 tension(S + RETIMED, '(77, 21)')]
 
     def test_bases_extend_pc386_and_bind_the_p5_hierarchy(self):
-        self.assertEqual(TABLE.BASES[:len(PC386.BASES)], PC386.BASES)
+        # Bring-up keeps pc386's bases exactly. A mailbox package replaces only pc386's 35-row fabric fetch
+        # basis, with one that admits no row but keeps its match and constraint, and adds the reply RAM.
+        self.assertEqual(TABLE.table_bases(False)[:len(PC386.BASES)], PC386.BASES)
+        self.assertEqual(TABLE.BASES, TABLE.table_bases(TABLE.MAILBOXES))
+        self.assertTrue(TABLE.MAILBOXES)
+        mailbox = TABLE.table_bases(True)
+        self.assertEqual([b for b in mailbox[:len(PC386.BASES)] if b not in PC386.BASES], [TABLE.MAILBOX_FETCH])
+        self.assertEqual([b['name'] for b in PC386.BASES if b not in mailbox], ['presenter-fetch'])
+        fetch = TABLE.PC386_FETCH
+        self.assertEqual((fetch['count'], TABLE.MAILBOX_FETCH['count']), (35, 0))
+        self.assertEqual({k: v for k, v in TABLE.MAILBOX_FETCH.items() if k not in ('name', 'count', 'qualifier')},
+                         {k: v for k, v in fetch.items() if k not in ('name', 'count', 'qualifier')})
+        self.assertIn(TABLE.MAILBOX_REPLY_RAM, mailbox)
         self.assertEqual(TABLE.SOURCES, PC386.SOURCES)
         self.assertEqual(TABLE.TOGGLE_ASSIGNMENT, PC386.TOGGLE_ASSIGNMENT)
         [entry] = mf.review(report({'TMC-20602': (TENSION, self.rows())}), '', TABLE.BASES)
