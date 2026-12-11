@@ -370,7 +370,7 @@ func TestStoreWriteFailureLogsOnceAndKeepsRoom(t *testing.T) {
 	if err := os.WriteFile(parent, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(parent, "example.fes-cores.state.json")
+	path := filepath.Join(parent, "example.home.state.json")
 	r := newRoom(t, memPack(t, "persist", `
 function load()
   store.set("package_id", "abc")

@@ -218,14 +218,15 @@ func TestRoomDetailsKeepsLongSummaryAndCuratorNoteInsidePane(t *testing.T) {
 
 func TestLibraryBackReturnsToTheSameHomeAndSelection(t *testing.T) {
 	app := startHomeLoungeAllCores(t, &fakeLocalCores{cores: homeFixtureCores()}, 1280, 720)
-	waitFor(t, app, "first family", homeFamilySettled)
-	app.HandleCommand(CmdRight, time.Now())
-	waitFor(t, app, "spectrum", func(s Snapshot) bool { return s.Room.Destination.Label == "ZX Spectrum" })
+	openKitHomeSystems(t, app)
+	// The SYSTEMS wall opens on its first tile, in the top row.
+	selected := waitFor(t, app, "SYSTEMS wall", kitHomeSystemsSettled).Room.Destination.Label
 	app.mu.Lock()
 	home := app.room
 	app.mu.Unlock()
-	app.HandleCommand(CmdUp, time.Now()) // Hero actions above the tiles.
-	app.HandleCommand(CmdUp, time.Now()) // Header routes above the actions.
+	upToHeader(t, app, CmdUp)
+	app.HandleCommand(CmdLeft, time.Now())
+	app.HandleCommand(CmdLeft, time.Now())
 	waitFor(t, app, "library route", func(s Snapshot) bool { return s.Room.Destination.Label == "Library" })
 	app.HandleCommand(CmdSelect, time.Now())
 	snap := app.Snapshot()
@@ -233,7 +234,7 @@ func TestLibraryBackReturnsToTheSameHomeAndSelection(t *testing.T) {
 		t.Fatalf("library from Home: room=%v backTo=%q hint=%q", snap.Room.Open, snap.LibraryBackTo, snap.HeaderHint())
 	}
 	app.HandleCommand(CmdBack, time.Now())
-	snap = waitFor(t, app, "home again", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == installedCoresHomeID })
+	snap = waitFor(t, app, "home again", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID })
 	app.mu.Lock()
 	same := app.room == home
 	app.mu.Unlock()
@@ -241,25 +242,27 @@ func TestLibraryBackReturnsToTheSameHomeAndSelection(t *testing.T) {
 		t.Fatalf("Back did not resume the same Home instance (same=%v backTo=%q)", same, snap.LibraryBackTo)
 	}
 	app.HandleCommand(CmdDown, time.Now())
-	if got := waitFor(t, app, "tiles", func(s Snapshot) bool { return s.Room.Destination.Kind == rooms.KindFamily }); got.Room.Destination.Label != "ZX Spectrum" {
+	if got := waitFor(t, app, "tiles", func(s Snapshot) bool { return s.Room.Destination.Kind == rooms.KindFamily }); got.Room.Destination.Label != selected {
 		t.Fatalf("Home lost its selection: %+v", got.Room.Destination)
 	}
 }
 
 func TestLibraryHomeKeyReclaimsTheSuspendedHome(t *testing.T) {
 	app := startHomeLoungeAllCores(t, &fakeLocalCores{cores: homeFixtureCores()}, 1280, 720)
-	waitFor(t, app, "first family", homeFamilySettled)
+	waitFor(t, app, "Home", homeFamilySettled)
 	app.mu.Lock()
 	home := app.room
 	app.mu.Unlock()
-	app.HandleCommand(CmdUp, time.Now()) // Hero actions above the tiles.
-	app.HandleCommand(CmdUp, time.Now()) // Header routes above the actions.
+	upToHeader(t, app, CmdUp)
+	app.HandleCommand(CmdLeft, time.Now())
+	app.HandleCommand(CmdLeft, time.Now())
+	waitFor(t, app, "library route", func(s Snapshot) bool { return s.Room.Destination.Label == "Library" })
 	app.HandleCommand(CmdSelect, time.Now())
 	if app.Snapshot().Room.Open {
 		t.Fatal("Library did not open")
 	}
 	app.HandleCommand(CmdHome, time.Now())
-	waitFor(t, app, "home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == installedCoresHomeID })
+	waitFor(t, app, "home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID })
 	app.mu.Lock()
 	same, origin := app.room == home, app.libraryReturn
 	app.mu.Unlock()

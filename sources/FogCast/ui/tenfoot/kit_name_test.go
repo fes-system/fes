@@ -22,13 +22,13 @@ func TestKitNameDefaultsRenamesAndSurvivesFactoryReset(t *testing.T) {
 	app.SetPrefsPath(path)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)
-	app.SetHomeRoom(installedCoresHomeID)
+	app.SetHomeRoom(defaultHomeID)
 	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
 	app.SetFirstRun(true)
 	app.SetKitDisplay("")
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == installedCoresHomeID })
+	waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID })
 	if got := app.shownKitName(); got != "Kit 0A1B" {
 		t.Fatalf("default kit name = %q", got)
 	}

@@ -148,10 +148,8 @@ binding drive-by:
    does not apply inside an open room. No on-screen settings control.
 3. **Pads without a GUIDE button** have no gamepad System menu. Keyboard
    `o` is the tap fallback. Start remains Quit. Kit Home
-   (`example.fes-cores`) keeps Settings reachable from the hero layout and the
-   compact family list. Up from the family tiles reaches Recently played when
-   it is present, then the hero actions and Settings. Show all cores restores
-   the Library and Systems routes. Back at release Home keeps the root room
+   (`example.home`) keeps Settings reachable as a header route: Up from the
+   top row reaches it. Show all cores adds the Library and Systems routes. Back at release Home keeps the root room
    open; the room picker is used when Home cannot open. Other rooms still depend
    on GUIDE, `o`, or their own Settings destination.
    During a kit session, holding Select and Start on one pad for one second

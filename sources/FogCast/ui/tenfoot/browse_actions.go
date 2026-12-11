@@ -58,7 +58,7 @@ func (a *App) browseActionsAllowedLocked() bool {
 		return false
 	}
 	if a.room != nil {
-		return a.room.ID() == installedCoresHomeID && a.room.Hero() && a.room.Err() == nil && !a.roomChoiceOpen
+		return a.room.Hero() && a.room.Err() == nil && !a.roomChoiceOpen
 	}
 	return !a.loading && !a.searchPending && a.grid.Focus >= 0 && a.grid.Focus < len(a.games)
 }

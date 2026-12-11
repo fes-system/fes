@@ -614,7 +614,7 @@ First-party room directories use their public `example.*` identities directly.
 The existing `fogcast-tenfoot room-install PACK_DIRECTORY` command installs Lua,
 metadata and artwork under the same identity as the built-in room. Reopen Rooms
 and select it to trial the update in the running launcher, without rebuilding
-Go or restarting the agent. `room-rollback example.fes-cores` restores the
+Go or restarting the agent. `room-rollback example.home` restores the
 previous selection; a first-install rollback reveals the built-in default.
 See [room delivery](docs/rooms.md#installing-and-opening-rooms). The binary's
 embedded snapshots remain offline recovery defaults, rather than a required

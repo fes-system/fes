@@ -71,7 +71,6 @@ func catalogCoreLibraryGames(t *testing.T, specs ...coreLibraryEntrySpec) []host
 func TestEmbeddedExamplesLoadAndDraw(t *testing.T) {
 	packs := Examples()
 	want := map[string]bool{
-		"example.fes-cores":         true,
 		"example.home":              true,
 		"example.game-info":         true,
 		"example.computers":         true,
@@ -285,11 +284,11 @@ func TestInstalledCoreRoomDefaultBudgetDwell(t *testing.T) {
 		cores = append(cores, localcores.Core{PackageID: fmt.Sprintf("%064x", i+1), CoreID: ids[i], Name: ids[i], Launchable: true})
 	}
 	fake := &fakeLocalCores{cores: cores}
-	r := newRoom(t, examplePack(t, "example.fes-cores"), Options{Local: fake, Width: 1280, Height: 720, Budget: DefaultBudget()})
+	r := newRoom(t, examplePack(t, "example.home"), Options{Local: fake, Width: 1280, Height: 720, Budget: DefaultBudget()})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
 	}
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Sinclair ZX81") })
+	stepUntil(t, r, func(Frame) bool { return r.CheckGlobal(`require("families").settled()`) == nil })
 	const frames = 10000
 	var total, maximum time.Duration
 	for i := 0; i < frames; i++ {
@@ -310,7 +309,7 @@ func TestInstalledCoreRoomDefaultBudgetDwell(t *testing.T) {
 func BenchmarkInstalledCoreRoomOneInstalledCore(b *testing.B) {
 	var pack Pack
 	for _, candidate := range Examples() {
-		if candidate.ID == "example.fes-cores" {
+		if candidate.ID == "example.home" {
 			pack = candidate
 			break
 		}
@@ -325,7 +324,7 @@ func BenchmarkInstalledCoreRoomOneInstalledCore(b *testing.B) {
 		b.Fatal(err)
 	}
 	deadline := time.Now().Add(time.Second)
-	for r.Destination().Kind != KindFamily || r.Destination().Availability != AvailReady {
+	for r.CheckGlobal(`require("families").settled()`) != nil {
 		r.Step(time.Now())
 		if r.Err() != nil {
 			b.Fatal(r.Err())

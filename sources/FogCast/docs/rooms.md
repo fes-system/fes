@@ -38,13 +38,13 @@ Use the already installed launcher binary, with the room source directory
 available on the same machine:
 
 ```sh
-fogcast-tenfoot room-install --rooms /path/to/rooms /path/to/fes-cores
+fogcast-tenfoot room-install --rooms /path/to/rooms /path/to/home
 ```
 
 To distribute one file instead of a source directory, export a validated pack:
 
 ```sh
-fogcast-tenfoot room-export --output home.room.zip /path/to/fes-cores
+fogcast-tenfoot room-export --output home.room.zip /path/to/home
 fogcast-tenfoot room-install --rooms /path/to/rooms home.room.zip
 ```
 
@@ -67,7 +67,7 @@ is needed. The current room stays pinned to its old snapshot until reopened.
 To undo an update:
 
 ```sh
-fogcast-tenfoot room-rollback --rooms /path/to/rooms example.fes-cores
+fogcast-tenfoot room-rollback --rooms /path/to/rooms example.home
 ```
 
 Reopen the room again. The previous installed snapshot returns; rolling back
@@ -158,7 +158,7 @@ paths are rejected). Source files are capped at 2 MiB, assets at 16 MiB.
 
 `destination_panel` places the FES selected-destination panel. `strip` is
 the compact strip along the bottom of the room. `hero` is the Cartridge
-Lounge layout used by kit Home (`example.fes-cores`): FES draws the
+Lounge layout: FES draws the
 selected item's title, required inputs, readiness, destination and actions
 in a large text column near the top, and replaces the debug-font footer
 with a full-size status and prompt line. The room draws its own card,
@@ -166,9 +166,7 @@ artwork, shelf and header around it, using `room.hero` for the shared
 geometry. The hero uses the light seed roles in
 [the FES visual language](../../../docs/ux/visual-language.md); the room
 should paint the card in the same surface colour (`#FFFCF5`). A room too
-small for the hero (under 480×360) keeps the strip. Kit Home
-(`example.fes-cores`) then draws its header routes and a list of the
-families above that strip, with pointer hits and a focus mark. `none` draws
+small for the hero (under 480×360) keeps the strip. `none` draws
 no FES panel and no FES footer line: the room draws all of its copy,
 actions and footer hint (the first-run setup screens). Confirm still uses
 the published destination; a condition the player can act on (an
@@ -675,7 +673,6 @@ packs still use the same authoring, install, rollback and nested-room APIs.
 
 | id | purpose |
 | --- | --- |
-| `example.fes-cores` | **Cover Home** (#1347), selectable; the kit default before `example.home`: a Recently played row (the library's recents, hidden until something has been played) above one tile per computer family: Sinclair ZX81, ZX Spectrum, Atari ST, Commodore 64, PC/XT and PC 386, then every other family when Show all cores is on. The row shows as many tiles as fit at 140 wide, six at most, so the six default families are all on screen from 1024 wide; more families, or a narrower room, scroll the row. Family readiness comes from admitted host computers and the independent kit shelf; library titles supply game counts. Open goes to its core screen (`example.core`) for the ZX81, Spectrum, Atari ST, Commodore 64 and PC/XT families and to its workbench for the others, PC 386 included. The header has Settings; Show all cores adds Library and Systems. Up from the tiles reaches Recently played, then the hero's actions, then the header. Focus persists by family or title. After Skip setup a Get started banner with Finish setup (`setup_resume`) takes the Recently played slot until setup is finished. |
 | `example.home` | **GAMES / SYSTEMS Home** in the late-90s look (stdlib `retro`): the kit's default Home. `destination_panel = "none"`. GAMES: a Continue strip (recents), a filter rail (All, Favourites, Recent, Computers, Consoles, Handhelds, Arcade) and a cover shelf from `library.window{by_game = true}` with an info line (readiness word and one chip per system from stdlib `play_on`). A game with exactly one Ready release is published as that game, so Confirm plays it; any other is published unresolved and Confirm opens `example.game-info` on it. SYSTEMS: a class rail with counts and a wall of machine tiles (families from stdlib `families`, consoles and arcades outside one) grouped by maker under headings; the wall scrolls by rows to keep focus in view, Up and Down move between rows. Only tiles with a MiSTer port are badged (`PORT`, `+PORT` beside FES models). A tile is published as a family, so Confirm opens its core screen. LB/RB switch tabs; the last tab is stored and opens next time. The header's right end lists the routes: Settings, plus Library and Systems unless `room.release_only`, and Get More with `room.has_catalog`; Up from the top row reaches them. While `room.setup.unfinished`, a Finish setup banner (`setup_resume`) takes the Continue slot. The footer's right end shows the kit name (`room.kit_name`). |
 | `example.game-info` | Internal **Game info** opened by `example.home` with `rooms.open("example.game-info", {game_id = id})`; Back returns to Home. Cover, year, genre and series, and the Play-on list: each release paired with a core that runs it (stdlib `play_on`), FES native cores before ports, each with its `FES` or `PORT` badge and Ready word. The focused row is published as that game, so Confirm plays it; focusing a row remembers it as the pick. |
 | `example.computers` | **Systems**: prepared systems, models and editions. Confirm launches; Set up opens the selected model's setup. Add system stays available with an empty library. |

@@ -500,7 +500,7 @@ func TestSettingsLibraryConfirmLeavesInstalledCores(t *testing.T) {
 	focusSettingsRow(t, app, "home", now)
 	app.HandleCommand(CmdSelect, now)
 	snap := app.Snapshot()
-	if snap.Settings.Open || snap.Room.ID == "example.fes-cores" || snap.Room.Open {
+	if snap.Settings.Open || snap.Room.ID == "example.home" || snap.Room.Open {
 		t.Fatalf("library confirm opened installed cores: settings=%v room=%q open=%v", snap.Settings.Open, snap.Room.ID, snap.Room.Open)
 	}
 	if !snap.RoomPicker.Open {

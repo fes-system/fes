@@ -337,7 +337,8 @@ The design package alone establishes none of the latter. See [acceptance](accept
 
 ## Native Home: first-slice decisions
 
-**Status:** implemented in #776 and #787 on the kit path
+**Status:** superseded as the kit default by the GAMES / SYSTEMS Home
+(`example.home`); the cover Home below was removed. Implemented in #776 and #787 on the kit path
 (`fogcast-tenfoot -gfx menu-display`, rooms home `example.fes-cores`).
 [The Home HIL](https://github.com/DeanoC/fes/pull/776#issuecomment-6234640302)
 and [exit-route HIL](https://github.com/DeanoC/fes/pull/787#issuecomment-6236689248)
