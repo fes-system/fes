@@ -96,8 +96,8 @@ foreach {label source sink minimum maximum} {
 # can mix two adjacent core samples; the skew bound keeps that to one
 # machine-clock edge in a million. The later stages stay timed.
 set audio_launch [get_registers "${base}|emu|*"]
-set audio_capture [get_registers "${base}|left_q[*] ${base}|right_q[*] ${base}|signed_q"]
-if {[get_collection_size $audio_capture] == 0 || [get_collection_size $audio_capture] > 33} {
+set audio_capture [get_registers [list "${base}|left_q[*]" "${base}|right_q[*]" "${base}|signed_q"]]
+if {[get_collection_size $audio_capture] != 33} {
     error "DE25 MiSTer shell audio capture endpoints changed"
 }
 set_net_delay -max 10.000 -from $audio_launch -to $audio_capture
