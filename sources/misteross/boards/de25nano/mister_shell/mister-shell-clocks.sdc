@@ -119,31 +119,27 @@ foreach {label source sink minimum maximum} {
         # network, so its tree arrives 3-5 ns after clk_sys's and a zero hold
         # bound cannot be padded at every corner. Hold is checked one receiving
         # edge earlier instead (a set_min_delay would override this).
+        set_multicycle_path -setup -end 1 -from $launches -to $captures
         set_multicycle_path -hold -end 1 -from $launches -to $captures
     } else {
         set_min_delay 0.000 -from $launches -to $captures
     }
 }
 
-# AUDIO_L/R/S as sys_top takes them: sampled into the shell's clock by a
-# plain register stage, because the core's audio clock is its own. A sample
-# can mix two adjacent core samples; the skew bound keeps that to one
-# machine-clock edge in a million. The later stages stay timed.
-set audio_launch [get_registers "${base}|emu|*"]
+# AUDIO_L/R/S as sys_top takes them: the shell registers them in the core's
+# I/O clock, then samples those into the machine clock by a plain register
+# stage. A sample can mix two adjacent core samples; the skew bound keeps that
+# to one machine-clock edge in a million. The later stages stay timed.
+set audio_launch [get_registers [list "${base}|core_left[*]" "${base}|core_right[*]" "${base}|core_signed"]]
 set audio_capture [get_registers [list "${base}|left_q[*]" "${base}|right_q[*]" "${base}|signed_q"]]
-# A core whose audio is constant (Template drives zero) has no crossing:
-# synthesis removes the whole capture stage. Without these bounds a renamed
-# capture would be timed as an ordinary crossing, not cut.
-if {[get_collection_size $audio_capture] > 33} {
+if {[get_collection_size $audio_launch] != 33 || [get_collection_size $audio_capture] != 33} {
     error "DE25 MiSTer shell audio capture endpoints changed"
 }
-if {[get_collection_size $audio_capture] > 0} {
-    set_net_delay -max 10.000 -from $audio_launch -to $audio_capture
-    set_data_delay 10.000 -from $audio_launch -to $audio_capture
-    set_max_skew 10.000 -from $audio_launch -to $audio_capture
-    set_max_delay 10.000 -from $audio_launch -to $audio_capture
-    set_min_delay 0.000 -from $audio_launch -to $audio_capture
-}
+set_net_delay -max 10.000 -from $audio_launch -to $audio_capture
+set_data_delay 10.000 -from $audio_launch -to $audio_capture
+set_max_skew 10.000 -from $audio_launch -to $audio_capture
+set_max_delay 10.000 -from $audio_launch -to $audio_capture
+set_min_delay 0.000 -from $audio_launch -to $audio_capture
 
 # The peripheral reset asserts no machine-clock state here: the core's reset
 # is the RUN synchronizer above. The shared PCM and I2S constraints follow,

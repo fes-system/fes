@@ -82,7 +82,7 @@ module fes_mister_scaler #(
     end
 
     // --------------------------------------------------------- reader (HDMI)
-    (* async_reg = "true" *) reg [2:0] pub_sync = 3'd0;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [2:0] pub_sync = 3'd0;
     reg pub_seen = 1'b0;
     // The writer holds a published word for a whole source frame after its
     // toggle moves, so the reader copies it as soon as the toggle arrives and

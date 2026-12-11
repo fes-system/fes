@@ -153,9 +153,17 @@ module fes_de25_mister_shell #(
 
     // ---------------------------------------------------------------- audio
     // As sys_top samples AUDIO_L/R into its audio clock: a plain two-register
-    // capture, then one signed mono sample for the board's PCM path.
-    reg [15:0] left_q = 16'd0, right_q = 16'd0, left_r = 16'd0, right_r = 16'd0;
-    reg signed_q = 1'b0, signed_r = 1'b0;
+    // capture, then one signed mono sample for the board's PCM path. The core
+    // makes its audio in its own clock; the shell registers it there first, so
+    // the crossing is always these 33 named registers into the 33 below, even
+    // for a core whose audio is constant.
+    (* preserve, dont_merge *) reg [15:0] core_left = 16'd0, core_right = 16'd0;
+    (* preserve, dont_merge *) reg core_signed = 1'b0;
+    always @(posedge io_clk) {core_left, core_right, core_signed} <= {audio_l, audio_r, audio_s};
+    (* preserve, dont_merge *) reg [15:0] left_q = 16'd0, right_q = 16'd0;
+    (* preserve, dont_merge *) reg signed_q = 1'b0;
+    reg [15:0] left_r = 16'd0, right_r = 16'd0;
+    reg signed_r = 1'b0;
     // AUDIO_S = 0 means offset binary: flipping the top bit makes it signed.
     wire [15:0] left_v = {left_r[15] ^ !signed_r, left_r[14:0]};
     wire [15:0] right_v = {right_r[15] ^ !signed_r, right_r[14:0]};
@@ -163,7 +171,7 @@ module fes_de25_mister_shell #(
     wire signed [16:0] right_s = {right_v[15], right_v};
     wire signed [17:0] mix = left_s + right_s;
     always @(posedge machine_clk) begin
-        {left_q, right_q, signed_q} <= {audio_l, audio_r, audio_s};
+        {left_q, right_q, signed_q} <= {core_left, core_right, core_signed};
         {left_r, right_r, signed_r} <= {left_q, right_q, signed_q};
         audio_sample <= core_reset_sync[1] ? 16'sd0 : mix[16:1];
     end
