@@ -478,10 +478,11 @@ func (m *Manager) recordCoreInfo(sourceID, packageID string, entry corecatalog.C
 // RecordInstalledCores records the catalog entry of installed cores that
 // were not installed through this manager, such as factory cores or cores
 // installed before entries were kept. installed maps core id to package id.
+// ctx bounds the icon downloads that recording starts.
 // platform is the target's platform. For each core the first loaded index
 // with a matching entry wins (see corecatalog.InstalledEntry), but an entry recorded from
 // one source is only refreshed from that same source.
-func (m *Manager) RecordInstalledCores(installed map[string]string, platform string) error {
+func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string]string, platform string) error {
 	if m.coreInfo == nil || len(installed) == 0 {
 		return nil
 	}
@@ -508,7 +509,7 @@ func (m *Manager) RecordInstalledCores(installed map[string]string, platform str
 					break
 				}
 			}
-			m.fetchCoreIcon(m.ctx, st.Source, entry)
+			m.fetchCoreIcon(ctx, st.Source, entry)
 			break
 		}
 	}
@@ -519,16 +520,23 @@ func (m *Manager) RecordInstalledCores(installed map[string]string, platform str
 // into the core info store, where the launcher draws it on Home. An icon is
 // decoration: a failure leaves the core drawn by its mark, and the next
 // record of the core tries again. A file that already matches is kept.
+// Each download is bounded by coreIconTimeout as well as ctx, so a stalled
+// icon never holds up a catalog refresh or install job.
 func (m *Manager) fetchCoreIcon(ctx context.Context, src corecatalog.Source, entry corecatalog.CoreV2) {
-	if m.coreInfo == nil || entry.Icon == nil {
+	if m.coreInfo == nil || entry.Icon == nil || ctx == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, coreIconTimeout)
+	defer cancel()
 	p, err := m.coreInfo.IconPath(entry.CoreID)
 	if err != nil {
 		return
 	}
 	_ = m.remote.DownloadBlob(ctx, src.ResolvedBaseURL(), entry.Icon.URL, entry.Icon.SHA256, entry.Icon.Size, p, nil)
 }
+
+// coreIconTimeout bounds one core icon download; icons are at most 4 MiB.
+const coreIconTimeout = 30 * time.Second
 
 func coreArtifactDigest(entry corecatalog.CoreV2) string {
 	if entry.Artifact.Kind == corecatalog.ArtifactMiSTerRBFRecipe {

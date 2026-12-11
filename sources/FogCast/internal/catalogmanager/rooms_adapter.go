@@ -42,7 +42,7 @@ func (a *RoomsAdapter) RecordInstalledCores(ctx context.Context, installed map[s
 		return
 	}
 	a.Manager.RefreshSources(ctx)
-	_ = a.Manager.RecordInstalledCores(installed, platform)
+	_ = a.Manager.RecordInstalledCores(ctx, installed, platform)
 }
 
 func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.CatalogSnapshot, error) {
@@ -77,7 +77,7 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 		}
 	}
 	if refresh && capabilitiesAvailable {
-		_ = a.Manager.RecordInstalledCores(installedCores, caps.Platform)
+		_ = a.Manager.RecordInstalledCores(ctx, installedCores, caps.Platform)
 	}
 	installedRooms := map[string]rooms.Pack{}
 	if a.Manager.roomsDir != "" {
