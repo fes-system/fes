@@ -111,7 +111,8 @@ with tarfile.open(sys.argv[1], 'r:*') as archive:
 PY
 )
   SLUG=${SLUG:-$CORE_ID}
-  [[ "$SLUG" =~ ^fes\.[a-z0-9][a-z0-9._-]*$ ]] || { echo NOTSTARTED > "$D/verdict"; echo "invalid package slug $SLUG"; exit 3; }
+  # FES cores are fes.*; MiSTer ports (ADR 0011) are mister.*.
+  [[ "$SLUG" =~ ^(fes|mister)\.[a-z0-9][a-z0-9._-]*$ ]] || { echo NOTSTARTED > "$D/verdict"; echo "invalid package slug $SLUG"; exit 3; }
   for SEEN in "${SLUGS[@]}"; do [ "$SEEN" != "$SLUG" ] || { echo NOTSTARTED > "$D/verdict"; echo "package $SLUG listed twice"; exit 3; }; done
   PKGS+=("$PKG"); PKG_SHAS+=("$ACTUAL"); CORE_IDS+=("$CORE_ID"); SLUGS+=("$SLUG")
 done
