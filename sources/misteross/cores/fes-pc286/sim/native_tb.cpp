@@ -1360,29 +1360,34 @@ void NativeTimerControl(Vfes_286 &dut) {
     std::cout << "PC286 native: PIT0, PIC double acknowledge, EOI and HLT wake PASS\n";
 }
 
-void NativeSpeakerControl(Vfes_286 &dut) {
+void NativeSpeakerControl(Vfes_286 &dut, const std::vector<uint8_t> &rom) {
     Memory mem;
     NativeVga vga;
     NativeAudio audio;
     mem.vga = &vga;
     mem.audio = &audio;
+    std::copy(rom.begin(), rom.end(), mem.bytes.begin() + 0x0f0000);
+    std::copy(rom.begin(), rom.end(), mem.bytes.begin() + 0xff0000);
+    // The AT boot path checks the VGA ROM signature before programming the PIT.
+    mem.bytes[0xc0000] = 0x55;
+    mem.bytes[0xc0001] = 0xaa;
+    constexpr unsigned entry = 0x7c00;
     const uint8_t program[] = {
-        0xb0,0xb6,0xe6,0x43,             // PIT counter 2 mode 3, low/high bytes
-        0xb0,0xa9,0xe6,0x42,
-        0xb0,0x04,0xe6,0x42,             // 1193 ticks, approximately 1 kHz
+        0xb0,0x3c,0xe6,0x42,             // Reload 60 with no control word, like Ultima VI.
+        0xb0,0x00,0xe6,0x42,
         0xb0,0x03,0xe6,0x61,0xe4,0x61,   // enable and read port B
-        0xb9,0x00,0x30,0xe2,0xfe,        // allow several periods
+        0xb9,0x00,0x10,0xe2,0xfe,        // allow several carrier periods
         0xf4,
     };
-    std::copy(std::begin(program), std::end(program), mem.bytes.begin());
-    Begin(dut, true, 0, 0, 0);
-    for (unsigned i = 0; i < 250'000 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
-    Require(dut.halted && dut.ip == sizeof(program) && (dut.al & 3) == 3 &&
-            audio.requests == 5 && audio.port_reads == 1 && audio.port_writes == 1 && audio.speaker_edges > 3,
-            "native I/O did not drive the AT PIT and speaker");
-    Require(audio.pit_control_writes == 1 && audio.pit_count_writes == 2,
-            "speaker test did not observe the AT PIT programming accesses");
-    std::cout << "PC286 native: PIT and speaker drive through native READY waits PASS\n";
+    std::copy(std::begin(program), std::end(program), mem.bytes.begin() + entry);
+    Begin(dut, false, 0, 0, 0);
+    for (unsigned i = 0; i < 100'000 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && dut.ip == entry + sizeof(program) && (dut.al & 3) == 3 &&
+            audio.port_reads == 1 && audio.port_writes == 1 && audio.speaker_edges > 10,
+            "BOOT PIT configuration did not support a count-only speaker reload");
+    Require(audio.pit_control_writes == 2 && audio.pit_count_writes == 4,
+            "speaker test did not observe the boot and guest PIT programming");
+    std::cout << "PC286 native: AT POST speaker mode and count-only reload through native READY waits PASS\n";
 }
 
 void NativeExtendedMemoryControl(Vfes_286 &dut, const std::vector<uint8_t> &rom) {
@@ -1523,7 +1528,10 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     Require(rom.size() == 0x10000, "cannot read PC286 diagnostic ROM: " + rom_path);
     DiagnosticDiskWrite(dut, rom);
 #ifdef FES_PC286_VGA
-    if (vga_path) NativeExtendedMemoryControl(dut, rom);
+    if (vga_path) {
+        NativeSpeakerControl(dut, rom);
+        NativeExtendedMemoryControl(dut, rom);
+    }
 #endif
 
     std::ifstream kernel_file(kernel_path, std::ios::binary);
@@ -1961,7 +1969,6 @@ int main(int argc, char **argv) {
         NegateAndFlagTransfer(dut);
 #ifdef FES_PC286_VGA
         NativeTimerControl(dut);
-        NativeSpeakerControl(dut);
 #endif
         std::cout << "PC286 native: stack/control operands, immediate TEST, memory XCHG and flag transfer PASS\n";
         std::cout << "PC286 native: SCAS, count branches, NOT, absolute MOV and grouped INC/DEC PASS\n";

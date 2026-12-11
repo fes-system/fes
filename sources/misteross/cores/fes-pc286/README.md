@@ -132,7 +132,10 @@ without VBE or PCI, and does not change the PC386 firmware. The PIT and
 port B use the existing AT RTL behind the ISA sequencer. The timer drives
 IRQ0 through the PIC to the native CPU, so the guest BIOS handles it instead
 of the host injecting ticks. The built-in timer and speaker probes exercise
-both paths with the native CPU before the game.
+both paths with the native CPU before the game. The AT boot ROM initializes
+PIT channel 2 to mode 3 with a low-byte then high-byte reload. The speaker
+probe boots through that ROM and checks that a guest count-only reload
+produces the carrier Ultima VI needs.
 
 Run `make -C sources/misteross sim-fes-pc286-at` for the same timer and
 speaker path and a full FreeDOS boot with no private disk. The test verifies

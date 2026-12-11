@@ -386,6 +386,14 @@ boot:
     xorb %al, %al
     outb %al, $0x40
     outb %al, $0x40
+    /* AT POST leaves the speaker timer in mode 3, low byte then high.
+     * Leave the speaker gate low. DOS programs may write only a count. */
+    movb $0xb6, %al
+    outb %al, $0x43
+    movb $0x33, %al       /* 0533h is the AT POST beep divisor. */
+    outb %al, $0x42
+    movb $0x05, %al
+    outb %al, $0x42
 .Lenter_vbr:
     xorw %ax, %ax
     movw %ax, %ds
