@@ -461,6 +461,7 @@ def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous
         qsf = data.decode()
         holly_reciprocal_qsf(qsf, "", selected=selected)
         holly_gouraud_qsf(qsf, "", selected=gouraud_selected)
+        holly_city.depth_assignments(qsf, "", selected=city_selected)
         expected = "set_global_assignment -name SYSTEMVERILOG_FILE " + prefix + rtl
         if [line for line in qsf.splitlines() if rtl in line] != [expected]:
             raise ValueError("unexpected managed Dreamcast Holly sampler assignment")
@@ -966,6 +967,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     assignments.extend(icache_validity_qsf(local_qsf, qsf, selected=icache_validity_tdp))
     assignments.extend(holly_reciprocal_qsf(local_qsf, qsf, selected=holly_stream_reciprocal))
     assignments.extend(holly_gouraud_qsf(local_qsf, qsf, selected=holly_gouraud_reciprocal))
+    assignments.extend(holly_city.depth_assignments(local_qsf, qsf, selected=city_renderer))
     assignments.extend(gdrom_snapshot_qsf(local_qsf, qsf, selected=aica_wave_service))
     assignments.extend(gdrom_copy_publish_qsf(local_qsf, qsf, selected=gdrom_copy_publish_storage))
     assignments.extend(gapc_qsf(local_qsf, qsf, selected=gapc_diagnostic))

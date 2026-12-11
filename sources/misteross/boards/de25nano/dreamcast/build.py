@@ -1019,6 +1019,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
           for name, (_, width) in virtual.items()),
     ]
     if city_renderer:
+        qsf.append(holly_city.DEPTH_MACRO)
         qsf.extend(f"set_global_assignment -name SYSTEMVERILOG_FILE {name}" for name in holly_city.RTL)
         qsf.extend(f"set_global_assignment -name IP_FILE {name}" for name in holly_city.IP_INPUTS)
     (directory / (PROJECT + ".qsf")).write_text("\n".join(qsf) + "\n")

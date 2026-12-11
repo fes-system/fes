@@ -11,7 +11,9 @@ from boards.de25nano.scanout.shared_resets import checked_file
 
 HERE = Path(__file__).parent
 KEY = "holly_city_renderer"
-POLICY = "compact-city-escape-v1"
+POLICY = "compact-city-escape-fp32-depth-v2"
+DEPTH_SELECTOR = "FES_DE25_HOLLY_FP_DEPTH"
+DEPTH_MACRO = f"set_global_assignment -name VERILOG_MACRO {DEPTH_SELECTOR}=1"
 TA_RESET_KEY = "holly_city_ta_reset"
 TA_RESET_POLICY = "preserve-pvr-display-ta-reset-v1"
 TA_RESET_TARGET = "dreamcast_guest|console|machine|pvr_display|soft_reset[0]"
@@ -64,6 +66,9 @@ RTL = (
     "holly_caption_fp_agilex.sv",
     "holly_caption_integer_viewport.sv",
     "holly_caption_lazy_coeff.sv",
+    "holly_depth_raster.sv",
+    "holly_depth_sample_stream.sv",
+    "holly_depth_setup.sv",
     "holly_caption_row_cache.sv",
     "holly_caption_visit.sv",
     "holly_dyadic_pixel_eval.sv",
@@ -147,7 +152,7 @@ SAMPLER_RTL = "fes_holly_texture.sv"
 OPT_INPUTS = {VIEWPORT: VIEWPORT_SHA256, **IP_INPUTS}
 COMPILED_SOURCES = {
     **{name: HOLLY + name for name in (
-        *RTL, "fes_holly_bin.sv", "fes_holly_frame.sv", "fes_holly_framebuffer.sv",
+        *RTL, "fes_holly_bin.sv", "fes_holly_coords.sv", "fes_holly_frame.sv", "fes_holly_framebuffer.sv",
         "fes_holly_opaque.sv", "fes_holly_plod_qfifo.sv", "fes_holly_plod_setup.sv",
         "fes_holly_region.sv", "fes_holly_ta.sv", "fes_holly_tile.sv",
         "fes_holly_triangle.sv", "narrow_vote_pipe.sv",
@@ -166,6 +171,13 @@ def record_fields(sources, *, preserve_ta_reset=False):
         raise ValueError("City Escape source record is incomplete or changed")
     return {KEY: POLICY, "holly_city_sampler_sha256": SAMPLER_SHA256,
             **({TA_RESET_KEY: TA_RESET_POLICY} if preserve_ta_reset else {})}
+
+
+def depth_assignments(local_qsf, shell_qsf, *, selected):
+    expected = [DEPTH_MACRO] if selected else []
+    if [line for line in local_qsf.splitlines() if DEPTH_SELECTOR in line] != expected or DEPTH_SELECTOR in shell_qsf:
+        raise ValueError("unexpected City Escape FP32 depth selector")
+    return expected
 
 
 def verify_reset_assignments(qsf, *, selected):

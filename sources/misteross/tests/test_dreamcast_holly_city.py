@@ -24,6 +24,15 @@ class HollyCityTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "City sampler patch"):
                     holly_city.derive_sampler(prior)
 
+    def test_depth_selector_survives_managed_qsf_merge(self):
+        macro = holly_city.DEPTH_MACRO
+        self.assertEqual(holly_city.depth_assignments(macro, "", selected=True), [macro])
+        self.assertEqual(holly_city.depth_assignments("", "", selected=False), [])
+        for local, shell, selected in ((macro, "", False), ("", "", True), (macro, macro, True),
+                                       (macro + "\n" + macro, "", True), (macro[:-1] + "0", "", True)):
+            with self.assertRaisesRegex(ValueError, "FP32 depth selector"):
+                holly_city.depth_assignments(local, shell, selected=selected)
+
     def test_ta_reset_preservation_is_one_exact_assignment_pair(self):
         qsf = "\n".join(holly_city.TA_RESET_ASSIGNMENTS)
         holly_city.verify_reset_assignments(qsf, selected=True)

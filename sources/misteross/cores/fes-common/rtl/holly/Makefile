@@ -13,7 +13,7 @@ QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 HOLLY_TESTS := tile fog mip_affine opaque framebuffer texture_cache texture texture_stream gouraud intensity ta_float sprite guard_band depth visibility visibility_pair bin sort region_batch region_line isp_reset mate_q mate_qfifo
 
 .PHONY: test $(addprefix test-,$(HOLLY_TESTS)) ta-replay-model frame-replay-model frame-walk-profile fit
-test: $(addprefix test-,$(HOLLY_TESTS))
+test: $(addprefix test-,$(HOLLY_TESTS)) test-fp32_depth
 
 test-isp_reset: RTL += ../sh4/fes_dreamcast_pvr_display.sv
 
@@ -30,6 +30,15 @@ $(addprefix test-,$(HOLLY_TESTS)): test-%:
 	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_holly_$*_tb \
 		--Mdir "$(BUILD)/sim-$*" $(RTL) fes_holly_$*_tb.sv
 	"$(BUILD)/sim-$*/Vfes_holly_$*_tb"
+
+.PHONY: test-fp32_depth
+test-fp32_depth:
+	mkdir -p "$(BUILD)"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --assert --top-module holly_depth_raster \
+		--Mdir "$(BUILD)/sim-fp32_depth" -CFLAGS "-std=c++20 -ffp-contract=off -UNDEBUG" \
+		sim/fp32_atoms.sv holly_point_recip_normal.sv holly_depth_setup.sv \
+		holly_depth_sample_stream.sv holly_depth_raster.sv "$(abspath sim/fp32_depth.cpp)"
+	"$(BUILD)/sim-fp32_depth/Vholly_depth_raster"
 
 ta-replay-model:
 	mkdir -p "$(BUILD)"

@@ -40,6 +40,11 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     input logic [TAG_LANES-1:0][27:0] tag_data,
     input logic accepted,
     output logic [5:0] tile_x, tile_y,
+`ifdef FES_DE25_HOLLY_FP_DEPTH
+    input logic [3:0] depth_read_address,
+    output logic [31:0] depth_read_data,
+    output logic depth_background,depth_clipped,
+`endif
     output logic wide_coordinates,
     output logic [268:0] triangle,
     output logic [71:0] material,
@@ -546,6 +551,27 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // These payloads retain history through all other states. Express the
     // enables independently of the state machine's transition muxes.
     wire vertex_word = batch_raw_word || batch_hit_word || (mod_decode && ready);
+`ifdef FES_DE25_HOLLY_FP_DEPTH
+    // Keep the submitted FP32 geometry until the raster accepts this triangle.
+    // The clipping engine publishes screen coordinates in Q12.14 and depth in Q8.24.
+    (* ramstyle="MLAB, no_rw_check" *) logic [31:0] raw_geometry [16];
+    logic [31:0] raw_geometry_q, clipped_word;
+    logic clipped_read;
+    always_ff @(posedge clk) begin
+        if (!reset && state==VERTEX && vertex_word && field_index<=2)
+            raw_geometry[{vertex_index,field_index[1:0]}] <= batch_vertex_data;
+        raw_geometry_q <= raw_geometry[depth_read_address];
+        clipped_read <= clip_draw;
+        case (depth_read_address[1:0])
+            0: clipped_word <= {6'd0,clip_x[depth_read_address[3:2]]};
+            1: clipped_word <= {6'd0,clip_y[depth_read_address[3:2]]};
+            default: clipped_word <= clip_q[depth_read_address[3:2]];
+        endcase
+    end
+    assign depth_read_data = clipped_read ? clipped_word : raw_geometry_q;
+    assign depth_clipped = clip_draw;
+    assign depth_background = bg;
+`endif
     wire q_capture = state==VERTEX && vertex_word && field_index==2;
     wire q_align = !depth_only && isp[25] &&
                   ((state==VERTEX && vertex_word && vertex_index==2 && field_index>=3 && field_index<=5) ||

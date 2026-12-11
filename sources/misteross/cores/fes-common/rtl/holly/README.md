@@ -9,6 +9,16 @@ are tile-local integers from 0 through 31. The calculation is
 A greater depth replaces the stored pixel. The command can also select
 greater-or-equal depth testing.
 
+The managed City Escape profile uses the Agilex 5 floating-point DSPs for
+depth. Triangle setup reads the original binary32 screen X, Y and reciprocal W
+from the TA parameter stream. Two lanes interpolate the reciprocal-depth
+plane at covered pixel centers. The tile stores one nonnegative binary32 word
+per pixel in its existing M20Ks. The visibility, punch-through, translucent
+and modifier passes compare that word directly. Fog and projected mip selection
+convert it to Q8.24 at their inputs. Clipped modifier fans use the clipper’s
+screen-space vertices, and uniform backgrounds retain the programmed depth.
+The `test-fp32_depth` simulation exercises both lanes with backpressure.
+
 Commands use a ready/valid handshake. Operation 0 clears all pixels to the
 given color and depth in 1,024 clocks. Issue a clear after reset before
 using the tile. Operation 1 submits a covered fragment with constant color

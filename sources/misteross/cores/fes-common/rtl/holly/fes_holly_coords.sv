@@ -49,14 +49,14 @@ package fes_holly_coords;
     // Convert positive guest reciprocal W to unsigned Q8.24 for the depth plane.
     function automatic logic [31:0] depth_fixed(input logic [31:0] bits);
         logic [7:0] exponent;
-        logic [31:0] significand;
         exponent = bits[30:23];
-        significand = {8'b0, 1'b1, bits[22:0]};
         if (bits[31] || exponent < 103) return 0;
         if (exponent > 134) return '1;
-        if (exponent >= 126) return significand << (exponent - 126);
-        return significand >> (126 - exponent);
+        // The surviving exponents span exactly 32 shifts. Align to the
+        // largest one first so both ends share a single right shifter.
+        return {1'b1,bits[22:0],8'b0} >> (5'd6 - exponent[4:0]);
     endfunction
+
 
     function automatic logic signed [17:0] clamp_uv(input logic signed [25:0] value);
         if (value > 26'sd131071)

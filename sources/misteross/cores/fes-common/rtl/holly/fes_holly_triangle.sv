@@ -1,6 +1,6 @@
 // Generates covered fragments for one tile. Vertices use signed 12.14 or
 // 18.8 tile-local coordinates, with unsigned 32-bit reciprocal depth.
-module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
+module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0) (
     input  logic clk, reset, visibility_rows, discard_rows,
     input  logic tri_valid, clip_rows, skip_depth, wide_coordinates,
     input logic [9:0] span_first,
@@ -230,7 +230,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     end
     wire [15:0] new_floor = low_bucket[17] || low_bucket < 18'sd3 ? 16'd0 :
                             low_bucket[16] ? 16'hfffd : low_bucket[15:0] - 16'd2;
-    wire skip_hidden_row = visibility_rows && scrub[5] && range_ok && floor_known && stored_floor != 0 &&
+    wire skip_hidden_row = !EXTERNAL_DEPTH && visibility_rows && scrub[5] && range_ok && floor_known && stored_floor != 0 &&
                            high_bucket < $signed({2'b00,stored_floor});
     logic learn_full_row;
     logic [15:0] pending_floor;
@@ -258,7 +258,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     // in WALK, and a scrub write has priority over and suppresses reading.
     assert property (@(posedge clk) read_floor |-> !(sweeping || retire_floor));
     assert property (@(posedge clk) disable iff (reset || discard_rows)
-        state == ROW_BOUNDS && row_available && visibility_rows && scrub[5] |->
+        !EXTERNAL_DEPTH && state == ROW_BOUNDS && row_available && visibility_rows && scrub[5] |->
         (floor_known ? stored_floor : 16'd0) == row_floor[fragment_y]);
 `endif
 
@@ -268,7 +268,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     // use the retained offset; for x=0/1 use the same exact new seed that
     // this edge writes into the offset register. Longer offsets stay serial.
     // Wait for the floor scrub to finish before changing walker timing.
-    wire direct_row_start = !reset && visibility_rows && scrub[5] &&
+    wire direct_row_start = !reset && visibility_rows && (EXTERNAL_DEPTH || scrub[5]) &&
         state == ROW_BOUNDS && row_available && !empty_row &&
         (!change_offset || row_left <= 1);
     wire final_row = fragment_y == (clip_rows ? last_row : 5'd31);
@@ -554,7 +554,11 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
                     {fragment_y,fragment_x} <= first_pixel;
                     state <= (area > -64 && area < 64) ? IDLE : DEPTH_PRODUCTS;
                 end
-                DEPTH_PRODUCTS: state <= skip_depth ? WALK : DEPTH_SUM;
+                DEPTH_PRODUCTS: begin
+                    if (skip_depth) state <= WALK;
+                    else if (EXTERNAL_DEPTH) state <= clip_rows ? ROW_BOUNDS : WALK;
+                    else state <= DEPTH_SUM;
+                end
                 DEPTH_SUM: state <= DIVIDE_LOAD;
                 DIVIDE_LOAD: state <= depth_numerator == 0 ? DIVIDE_SAVE : DIVIDE_PREFIX;
                 DIVIDE_PREFIX: state <= DIVIDE;
@@ -575,7 +579,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
                         // The scan RAM is indexed by absolute tile row but its
                         // edge origin is first_pixel. Nonzero start Y is not
                         // a certified interval and stays on the scalar path.
-                        row_pair_enabled <= VIS_PAIR && visibility_rows && scrub[5] &&
+                        row_pair_enabled <= VIS_PAIR && visibility_rows && (EXTERNAL_DEPTH || scrub[5]) &&
                                             first_pixel[9:5] == 0;
                         // Keep the exact X offset for rows that start at
                         // the same column. A new offset seeds the leading
@@ -613,6 +617,6 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     assert property (@(posedge clk) disable iff (reset)
         fragment_pair |-> (&covered_next));
     assert property (@(posedge clk) disable iff (reset)
-        state == ROW_START |-> depth_offset == depth_dx * plane_t'(fragment_x));
+        !EXTERNAL_DEPTH && state == ROW_START |-> depth_offset == depth_dx * plane_t'(fragment_x));
 `endif
 endmodule

@@ -109,6 +109,11 @@ module fes_holly_frame #(
     logic [1:0] tile_cmd;
     logic [31:0] unused_pixel_depth;
     logic visibility, resolve, sorted_translucent, repeat_decoded;
+`ifdef FES_DE25_HOLLY_FP_DEPTH
+    logic [3:0] depth_read_address;
+    logic [31:0] depth_read_data;
+    logic depth_background,depth_clipped;
+`endif
     logic [31:0] clear_argb, clear_depth;
     logic [26:0] primitive_tag;
     logic tag_read;
@@ -413,6 +418,9 @@ module fes_holly_frame #(
         .shadow_lookup_valid,.shadow_lookup_start,.shadow_lookup_end,.shadow_lookup_exclude,
         .modifier_draw,.modifier_or,.shadow_receiver,.shadow_command_valid,.shadow_command,
         .shadow_command_ready(shadow_command_ready && !bank_conflict && !aborting && state==REGIONS),
+`ifdef FES_DE25_HOLLY_FP_DEPTH
+        .depth_read_address,.depth_read_data,.depth_background,.depth_clipped,
+`endif
         .clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
         .accepted,.sorted_translucent,.punch_through,.fog_mode,.mip_d_adjust,.regular_bilinear,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.repeat_decoded,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
         .caption_enable(cap_enable),.caption_allow_vq(CAPTION_VQ_ENABLE),.caption_begin_ready(cap_begin_ready),
@@ -501,6 +509,10 @@ module fes_holly_frame #(
         .fog_mode, .mip_d_adjust, .regular_bilinear, .fog_rgb(active_fog_rgb), .fog_density(active_fog_density),
         .fog_table_wstrb, .fog_table_data, .fog_table_word,
         .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .primitive_tag, .clear_argb, .clear_depth, .cmd_depth_equal(stored[268]),
+`ifdef FES_DE25_HOLLY_FP_DEPTH
+        .depth_read_address,.depth_read_data,.depth_background,.depth_clipped,
+        .depth_tile_x(tile_x),.depth_tile_y(tile_y),
+`endif
         .tri_x(tile_vertex_x), .tri_y(tile_vertex_y), .tri_depth(stored[251:156]), .wide_coordinates(tile_wide),
         .road_geometry_ok(local_x[0]==28'($signed(tile_vertex_x[0])) && local_x[1]==28'($signed(tile_vertex_x[1])) &&
                           local_x[2]==28'($signed(tile_vertex_x[2])) && local_y[0]==28'($signed(tile_vertex_y[0])) &&
@@ -544,7 +556,11 @@ module fes_holly_frame #(
                 7'h12: dither <= reg_data[3] && reg_data[2:0] == 1;
                 7'h1d: shadow_scale <= reg_data[8:0];
                 7'h1f: six_words <= reg_data[21];
+`ifdef FES_DE25_HOLLY_FP_DEPTH
+                7'h22: background_depth <= reg_data[31] ? 32'd0 : reg_data;
+`else
                 7'h22: background_depth <= fes_holly_coords::depth_fixed(reg_data);
+`endif
                 7'h23: background_tag <= reg_data[26:0];
                 7'h26: feed_presort <= reg_data[0];
                 7'h2c: fog_rgb <= reg_data[23:0];

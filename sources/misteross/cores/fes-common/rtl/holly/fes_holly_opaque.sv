@@ -24,6 +24,12 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     input  logic [26:0] primitive_tag,
     input  logic signed [2:0][25:0] tri_x, tri_y,
     input  logic wide_coordinates, road_geometry_ok,
+`ifdef FES_DE25_HOLLY_FP_DEPTH
+    output logic [3:0] depth_read_address,
+    input logic [31:0] depth_read_data,
+    input logic depth_background,depth_clipped,
+    input logic [5:0] depth_tile_x,depth_tile_y,
+`endif
     input  logic [2:0][31:0] tri_depth,
     input  logic [2:0][23:0] texture_depth,
     input  logic [1:0] tri_uv_half,
@@ -107,10 +113,43 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     wire shade = !visibility_pass && !live_modifier;
     wire shade_valid = fragment_valid && shade;
 
-    assign draw = (!tri_ready || texture_busy) && !reset;
+`ifdef FES_DE25_HOLLY_FP_DEPTH
+    localparam bit EXTERNAL_DEPTH = 1;
+    logic depth_busy, depth_loaded, depth_bypass;
+    logic [31:0] constant_depth;
+    logic [5:0] active_tile_x,active_tile_y;
+    logic walk_valid,walk_ready,walk_pair;
+    logic [4:0] walk_x,walk_y;
+    logic [2:0][34:0] walk_weights;
+    wire need_plane = cmd_op==TRIANGLE && !resolve && !depth_background;
+    wire depth_admit = !need_plane || depth_loaded;
+    always_ff @(posedge clk) begin
+        if (reset) depth_bypass <= 1;
+        else if(load_context) begin
+            depth_bypass <= !need_plane;
+            constant_depth <= depth_background ? tri_depth[0] : 32'd0;
+            active_tile_x <= depth_tile_x;
+            active_tile_y <= depth_tile_y;
+        end
+    end
+    holly_depth_raster depths(
+        .clk,.reset,.request(cmd_valid && need_plane && !draw),.submit(submit_triangle),
+        .clipped(depth_clipped),.loaded(depth_loaded),.raw_address(depth_read_address),.raw_data(depth_read_data),
+        .bypass(depth_bypass),.constant_depth,.tile_x(active_tile_x),.tile_y(active_tile_y),
+        .walk_valid,.walk_ready,.walk_x,.walk_y,.walk_pair,.walk_weights,
+        .out_valid(fragment_valid),.out_ready(fragment_ready),.busy(depth_busy),
+        .x(fragment_x),.y(fragment_y),.pair(fragment_pair),.depth(fragment_depth),
+        .second_depth(fragment_depth_pair),.weights(fragment_weights)
+    );
+`else
+    localparam bit EXTERNAL_DEPTH = 0;
+    wire depth_busy = 0;
+    wire depth_admit = 1;
+`endif
+    assign draw = (!tri_ready || texture_busy || depth_busy) && !reset;
     // A clipped span can retire before LOD, but the shared setup still owns its inputs.
     assign cmd_ready = (!draw || resident_repeat) && tile_ready &&
-                       (cmd_op != TRIANGLE || mip_metric_ready);
+                       (cmd_op != TRIANGLE || mip_metric_ready) && depth_admit;
     assign submit_triangle = cmd_valid && cmd_ready && cmd_op == TRIANGLE;
     wire alpha_pass = !punch_pass || shaded_color[31:24] >= alpha_ref;
     assign tile_valid = draw ? ((visibility_pass || live_modifier) ? fragment_valid : textured ? shaded_valid && alpha_pass :
@@ -138,11 +177,17 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     wire [31:0] winner_read = pixel_depth;
     logic [46:0] mip_area;
     logic signed [2:0][27:0] mip_dx, mip_dy;
-    fes_holly_triangle #(.VIS_PAIR(VIS_PAIR)) triangle (
+    fes_holly_triangle #(.VIS_PAIR(VIS_PAIR),.EXTERNAL_DEPTH(EXTERNAL_DEPTH)) triangle (
         .clk, .reset, .visibility_rows(visibility_pass),
         .discard_rows(cmd_valid && cmd_ready && cmd_op != TRIANGLE), .tri_valid(submit_triangle), .clip_rows(!resolve_pass), .skip_depth(resolve_pass), .span_first(resolve && !incoming_modifier ? span_first : 10'd0), .span_last_x, .tri_ready, .tri_x, .tri_y, .tri_depth,
-        .fragment_valid, .fragment_ready, .wide_coordinates, .mip_setup_valid, .mip_area, .mip_dx, .mip_dy,
-        .fragment_x, .fragment_y, .fragment_depth, .fragment_pair, .fragment_depth_pair, .triangle_area, .fragment_weights
+        .wide_coordinates, .mip_setup_valid, .mip_area, .mip_dx, .mip_dy, .triangle_area,
+`ifdef FES_DE25_HOLLY_FP_DEPTH
+        .fragment_valid(walk_valid), .fragment_ready(walk_ready), .fragment_x(walk_x), .fragment_y(walk_y),
+        .fragment_depth(), .fragment_pair(walk_pair), .fragment_depth_pair(), .fragment_weights(walk_weights)
+`else
+        .fragment_valid, .fragment_ready, .fragment_x, .fragment_y,
+        .fragment_depth, .fragment_pair, .fragment_depth_pair, .fragment_weights
+`endif
     );
 
     if (TEXTURES) begin : texture_raster
@@ -214,7 +259,12 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         wire winner_q_ready = winner_return || winner_parked;
         logic winner_parked, winner_bypass;
         logic [31:0] winner_hold;
-        wire [31:0] shade_q = winner_q_mode ? (winner_return ? winner_read : winner_hold) : fragment_depth;
+        wire [31:0] shade_depth = winner_q_mode ? (winner_return ? winner_read : winner_hold) : fragment_depth;
+`ifdef FES_DE25_HOLLY_FP_DEPTH
+        wire [31:0] shade_q = fes_holly_coords::depth_fixed(shade_depth);
+`else
+        wire [31:0] shade_q = shade_depth;
+`endif
         assign winner_prefetch = shade_valid && textured && winner_q_mode && !winner_q_ready && !pending[4];
         assign winner_carried = winner_q_mode && draw && resolve_pass;
         assign texture_input_ready = sampler_ready && !pending[4] && !geom_wait_verdict &&
@@ -277,7 +327,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                 write_slot <= 0;
             end else begin
                 if (enqueue) begin
-                    positions[write_slot] <= {fragment_x, fragment_y, shade_q};
+                    positions[write_slot] <= {fragment_x, fragment_y, shade_depth};
                     write_slot <= write_slot + 1'b1;
                 end
                 if (dequeue)

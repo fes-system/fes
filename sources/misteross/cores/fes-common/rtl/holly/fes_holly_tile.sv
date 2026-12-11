@@ -137,11 +137,18 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         wire [31:0] color_data = shadow_color_write ? shadow_color : write_color;
         // Resolve reads the visibility winner's stored reciprocal depth.
         // Keep its depth and owner intact while the fog pipe retires color.
+        wire [31:0] selected_fog_depth = fast_resolve ?
+            (fast_carried_depth ? base_depth : pixel_depth) : fragment_depth;
+`ifdef FES_DE25_HOLLY_FP_DEPTH
+        wire [31:0] fog_depth = fes_holly_coords::depth_fixed(selected_fog_depth);
+`else
+        wire [31:0] fog_depth = selected_fog_depth;
+`endif
         fes_holly_fog fog (
             .clk, .reset, .fog_rgb, .fog_density,
             .table_word(fog_table_word), .table_wstrb(fog_table_wstrb), .table_data(fog_table_data),
             .valid(fast_resolve || (state == DEPTH_TEST && depth_pass && fog_fragment)),
-            .depth(fast_resolve ? (fast_carried_depth ? base_depth : pixel_depth) : fragment_depth), .argb(source_argb),
+            .depth(fog_depth), .argb(source_argb),
             .mode(fragment_fog_mode), .metadata({fast_resolve,address}),
             .busy(fog_busy), .out_valid(fog_valid), .out_argb(fogged), .out_metadata(fog_metadata)
         );
