@@ -9,6 +9,7 @@ import struct
 
 REV = "9f14df00aa67b14ac8f4d3b8e078fa558729ea06"
 SOURCES = {
+    "75.MOO.gz": "79152bd4ee2583d7ef0e6fed4c5291f9abee5d55c9bf9cb648f2787cbf8b7baa",
     "90.MOO.gz": "e3de903bcd733ed6aaee5d908572eb309de0116cc7d1702998f5ec99e689ba54",
     "E2.MOO.gz": "3a7255b71fbb9ae205e71e8e23c4815ec21c5282d28bac14c1e6d3014db50d3f",
     "E4.MOO.gz": "85835d74d6ee24f51ebbc5c6a6fb8428a5f943482d6c3fee7aad8fa6dfe1ff18",
@@ -71,7 +72,7 @@ def main():
     revoked = set(checked(directory / "revocation_list.txt").decode("ascii").splitlines())
     print(f"# SingleStepTests/80286 {REV}")
     print("# opcode index hash CS IP AL CX final_IP final_AL final_CX per-clock-T-state records")
-    for name in ("90.MOO.gz", "E2.MOO.gz", "E4.MOO.gz", "E6.MOO.gz"):
+    for name in ("90.MOO.gz", "E2.MOO.gz", "E4.MOO.gz", "E6.MOO.gz", "75.MOO.gz"):
         opcode = int(name[:2], 16)
         instruction = bytes((0x90, 0xf4) if opcode == 0x90 else (opcode, 0x61, 0xf4))
         emitted = 0
@@ -84,7 +85,7 @@ def main():
             digest = parts[b"HASH"].hex()
             actual = parts[b"BYTS"][4:]
             matches = len(actual) == 3 and actual[0] == opcode and actual[2] == 0xf4 \
-                if opcode == 0xe2 else actual == instruction
+                if opcode in (0x75, 0xe2) else actual == instruction
             if digest in revoked or b"EXCP" in parts or not matches:
                 continue
             initial = registers(parts[b"INIT"])
@@ -95,6 +96,17 @@ def main():
                 if branch_counts[branch_kind] == (2 if branch_kind == 0 else 8):
                     continue
                 branch_counts[branch_kind] += 1
+            elif opcode == 0x75:
+                # The replay entry initializes ZF clear. Sample taken JNE
+                # at both target alignments, outside the cold fetch window.
+                ip = initial["ip"]
+                target = (ip + 2 + int.from_bytes(actual[1:2], "little", signed=True)) & 0xffff
+                if initial["flags"] & 0x40 or abs(target - ip) < 8:
+                    continue
+                alignment = 1 + (target & 1)
+                if branch_counts[alignment] == 4:
+                    continue
+                branch_counts[alignment] += 1
             print(f"{opcode:02x} {index} {digest} {initial['cs']:04x} {initial['ip']:04x} "
                   f"{initial['ax'] & 255:02x} {initial['cx']:04x} {final['ip']:04x} "
                   f"{final['ax'] & 255:02x} {final['cx']:04x}",
@@ -104,6 +116,8 @@ def main():
                 break
         if opcode == 0xe2 and branch_counts != [2, 8, 8]:
             raise ValueError(f"incomplete branch captures: {branch_counts}")
+        if opcode == 0x75 and branch_counts != [0, 4, 4]:
+            raise ValueError(f"incomplete JNE captures: {branch_counts}")
         if not emitted:
             raise ValueError(f"no applicable captures: {name}")
 

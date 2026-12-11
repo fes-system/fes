@@ -15,10 +15,11 @@ make -C sources/misteross sim-fes-pc286
 ## First-party timing slice
 
 `sim-fes-pc286-native` advances the RTL by one guest clock per tick.
-It checks each Ti/Ts/Tc against 79 cold-start
+It checks each Ti/Ts/Tc against 87 cold-start
 [SingleStepTests/80286 hardware captures](https://github.com/SingleStepTests/80286/tree/9f14df00aa67b14ac8f4d3b8e078fa558729ea06)
 from a Harris N80C286-12. This covers the first 16 unprefixed NOPs, 18 `LOOP`
-cases (eight even and eight odd taken targets and both not-taken cases), and
+cases (eight even and eight odd taken targets and both not-taken cases), eight
+taken `JNE` cases (four per target alignment), and
 all unprefixed `IN AL,61h` and `OUT 61h,AL` cases at that corpus revision.
 It checks latched address and active byte lanes at Ts, active write data at Tc,
 and final IP, AL and CX. It drives the recorded read responses into the RTL.
@@ -34,9 +35,15 @@ shapes from the [lute pitch study](../../../../docs/validation/2026-11-15-pc386-
 It measures taken iterations from bus writes after startup, with either zero
 or one wait on both fetches and operands. These are native RTL observations,
 not the game's calibrated note rate or a physical-board measurement.
+The eight Harris taken-JNE captures place the target fetch at T10, compared
+with T11 before the Jcc redirect correction. The warm delay loop now takes
+20 clocks per iteration with no waits, compared with 27 for calibration.
+One wait per memory cycle gives 24 and 34 clocks respectively. The tests
+don't establish Jcc fall-through, a branch into already prefetched code,
+or the behavior of a branch on a real motherboard with wait states.
 
 To regenerate [the compact oracle](sim/reference/harris-12mhz.tsv), use
-[extract.py](sim/reference/extract.py) with the pinned revision's `90.MOO.gz`,
+[extract.py](sim/reference/extract.py) with the pinned revision's `75.MOO.gz`, `90.MOO.gz`,
 `E2.MOO.gz`, `E4.MOO.gz`, `E6.MOO.gz` and `revocation_list.txt` in one
 directory. The script checks their SHA-256 digests and keeps the originating
 case numbers and hashes. CI runs offline from the checked-in table.

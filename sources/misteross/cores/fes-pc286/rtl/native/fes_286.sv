@@ -1044,7 +1044,9 @@ module fes_286 (
                                            reg_value(reg_field, word_op), reg_field);
                     8'b0111????: begin
                         if (condition ^ op[0])
-                            redirect_to(next_ip + {{8{insn[15]}}, insn[15:8]}, segment[CS], base, 4);
+                            // Jcc redirects one clock earlier than LOOP in
+                            // the Harris cold-start bus captures.
+                            redirect_to(next_ip + {{8{insn[15]}}, insn[15:8]}, segment[CS], base, 3);
                         else ip <= next_ip;
                     end
                     8'hfe, 8'hff: if (grouped_incdec) begin
