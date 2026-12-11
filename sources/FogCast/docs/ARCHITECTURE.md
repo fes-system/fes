@@ -1971,8 +1971,12 @@ stack shows the temporary unreachable copy and retries with the presentation
 backoff, from 400 ms up to 8 s, until the host answers or the load is replaced.
 A host API error is not retried. An empty catalog stays the empty-library copy.
 The retry does not launch a title. On `menu-display`, a rooms home with no room
-selected by flag, saved preferences or `FOGCAST_HOME_ROOM` defaults to kit Home
-(`example.fes-cores`, titled Home). That room uses `destination_panel =
+selected by flag, saved preferences or `FOGCAST_HOME_ROOM` defaults to the
+GAMES / SYSTEMS Home (`example.home`, see `docs/rooms.md`), which draws
+everything itself (`destination_panel = "none"`); Back at its root keeps it
+open in the default scope, and a kit inventory change refreshes it in place
+(`builtinHomeRoom`). The earlier cover Home (`example.fes-cores`, titled
+Home) is still built in and selectable. That room uses `destination_panel =
 "hero"`: tenfoot draws the selected family's or recent title's identity,
 readiness, explanation and action in a large FES-owned panel
 (`ui/tenfoot/room_hero.go`, geometry `rooms.HeroPanel`), while the room draws
@@ -2286,7 +2290,8 @@ mark `title_bold` (and chrome `header_bold`) true so grid headers and detail
 titles raster with embedded Go Bold; body/caption/status stay Regular unless
 the matching `*_bold` token is set. Incomplete files inherit those defaults.
 `fogcast-tenfoot` resolves its look with `theme.Resolve` (`-theme`, then
-`tenfoot.json` `theme`, then `FOGCAST_THEME`). There is no scripted theme VM
+`tenfoot.json` `theme`, then `FOGCAST_THEME`, else `retro`, the late-90s
+look; the warm cover-grid look stays in Settings as `default`). There is no scripted theme VM
 or font-family picker; derived colours stay in Go.
 
 Tenfoot is the sole interactive UI (`fogcast-api` `/` serves only a minimal
