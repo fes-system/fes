@@ -579,9 +579,12 @@ before considering a kit load.
 `make gapc-hps` builds the separate GPJ1 reader for Linux on the HPS.
 On an independently admitted fitted diagnostic image, `gapc-hps` emits raw CSV for up
 to 60 seconds with a 5 ms delay between polls. It takes the nonblocking
-`/run/lock/fes-dreamcast-trace.lock` lock. Run exactly one cooperating
-reader and do not run frame/boot trace clients or swap the bitstream while
-collecting. The ordinary GD-ROM data service uses separate registers.
+`/run/fes-dreamcast-trace.lock` lock. `gapc-hps --check-lock` checks this lock
+without accessing the FPGA. Once the diagnostic core is loaded,
+`gapc-hps --check-aperture` checks the same lock and the GPJ1 identity without
+consuming a record. Run exactly one cooperating reader. Do not run frame/boot
+trace clients or swap the bitstream while collecting. The ordinary GD-ROM
+data service uses separate registers.
 A published interval is single-use, even if its lease expires. The reader
 rejects revoked or changed tokens, checks the mailbox epoch and rejects
 repeated or older leases, even if an ordinal restarts. Logical resets revoke a pin

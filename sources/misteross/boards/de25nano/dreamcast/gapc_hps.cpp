@@ -4,14 +4,17 @@
 #include "native/dreamcast/gdrom_host.h"
 #include "native/linux/mmio.hpp"
 
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <exception>
 #include <fcntl.h>
-#include <sys/file.h>
-#include <unistd.h>
 #include <stdexcept>
+#include <string_view>
+#include <sys/file.h>
+#include <system_error>
+#include <unistd.h>
 #include <thread>
 
 namespace {
@@ -21,13 +24,15 @@ void request_stop(int) { stop = 1; }
 class SelectorLease {
 public:
     SelectorLease() {
-        fd_ = ::open("/run/lock/fes-dreamcast-trace.lock",
+        // The appliance guarantees writable /run, but not /run/lock.
+        fd_ = ::open("/run/fes-dreamcast-trace.lock",
                      O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (fd_ < 0)
-            throw std::runtime_error("cannot open Dreamcast trace selector lock");
+            throw std::system_error(errno, std::generic_category(), "open Dreamcast trace selector lock");
         if (::flock(fd_, LOCK_EX | LOCK_NB) < 0) {
+            const int error = errno;
             ::close(fd_);
-            throw std::runtime_error("Dreamcast trace selector already in use");
+            throw std::system_error(error, std::generic_category(), "claim Dreamcast trace selector lock");
         }
     }
     ~SelectorLease() { ::close(fd_); }
@@ -62,9 +67,12 @@ private:
 };
 }
 
-int main(int argc, char**) {
-    if (argc != 1) {
-        std::fputs("usage: gapc-hps (60 s, exclusive trace-selector ownership)\n", stderr);
+int main(int argc, char** argv) {
+    const std::string_view option = argc == 2 ? argv[1] : "";
+    const bool check_lock = option == "--check-lock";
+    const bool check_aperture = option == "--check-aperture";
+    if (argc != 1 && !check_lock && !check_aperture) {
+        std::fputs("usage: gapc-hps [--check-lock | --check-aperture] (default: 60 s capture)\n", stderr);
         return 2;
     }
     try {
@@ -74,10 +82,18 @@ int main(int argc, char**) {
         std::signal(SIGINT, request_stop);
         std::signal(SIGTERM, request_stop);
         SelectorLease exclusive;
+        if (check_lock) {
+            std::puts("GPJ1 trace selector lock OK");
+            return 0;
+        }
         Registers io;
         if (io.read(DreamcastGdromHost::Id) != DreamcastGdromHost::id)
             throw std::runtime_error("the active FPGA does not expose the Dreamcast GD-ROM endpoint");
         gapc::verify_aperture(io);
+        if (check_aperture) {
+            std::puts("GPJ1 aperture OK");
+            return 0;
+        }
         std::printf("unix_ns,mailbox_epoch,ordinal,done_request,next_request,holly_ticks,sequence,lease,dropped");
         for (const char* group : {"owner_cpu_slots", "exclusive_cpu", "events"})
             for (unsigned i = 0; i < 8; ++i)
