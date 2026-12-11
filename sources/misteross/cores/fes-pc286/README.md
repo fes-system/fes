@@ -29,6 +29,12 @@ transaction, consecutive no-wait transfers, the high reset alias, an odd fetch
 at the CS limit, a running four-iteration port-write loop, and an unsupported
 opcode stop. The running loop covers state and I/O counts, not calibrated timing.
 
+The warm RAM-loop probe prints guest clocks for the calibration and delay
+shapes from the [lute pitch study](../../../../docs/validation/2026-11-15-pc386-u6-lute-pitch-cause/summary.md).
+It measures taken iterations from bus writes after startup, with either zero
+or one wait on both fetches and operands. These are native RTL observations,
+not the game's calibrated note rate or a physical-board measurement.
+
 To regenerate [the compact oracle](sim/reference/harris-12mhz.tsv), use
 [extract.py](sim/reference/extract.py) with the pinned revision's `90.MOO.gz`,
 `E2.MOO.gz`, `E4.MOO.gz`, `E6.MOO.gz` and `revocation_list.txt` in one
@@ -66,8 +72,9 @@ with `IRET`. The console captures BIOS text, not a graphics raster. This
 boots DOS on the CPU and exercises a command, but is not an AT motherboard
 or system timing test.
 
-Directed tests cover odd memory words, a real-mode software-interrupt frame
-on an odd stack, signed and unsigned multiply/divide and divide errors,
+Directed tests cover odd memory words, real-mode software and maskable
+interrupt entry, the two INTA cycles, HLT wake, signed and unsigned
+multiply/divide and divide errors,
 repeated scans, the integer ALU and flags, and stack and control transfers
 with memory operands. These tests are functional coverage for new
 instructions, not silicon cycle signoff.
@@ -88,8 +95,14 @@ The guest enters the game from FreeCOM. The BIOS disk and keyboard paths
 are still diagnostic. VGA I/O and memory use the existing FES VGA RTL and
 DDR model. The VGA BIOS is built from the pinned LGPL source for the 286,
 without VBE or PCI, and does not change the PC386 firmware. The PIT and
-port B use the existing AT RTL behind the ISA sequencer. The built-in
-speaker probe exercises that path with the native CPU before the game.
+port B use the existing AT RTL behind the ISA sequencer. The timer drives
+IRQ0 through the PIC to the native CPU, so the guest BIOS handles it instead
+of the host injecting ticks. The built-in timer and speaker probes exercise
+both paths with the native CPU before the game.
+
+Run `make -C sources/misteross sim-fes-pc286-at` for the same timer and
+speaker path and a full FreeDOS boot with no private disk. The test verifies
+IRQ0 delivery, guest timer interrupt dispatch and the same FreeCOM file read.
 
 The private run is a bounded diagnostic, not a passing title or gameplay
 test. It reports the guest stop and writes the last captured raster and a

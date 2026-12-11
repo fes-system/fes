@@ -10,7 +10,26 @@
 
 class NativeAudio {
 public:
-    static bool IsPort(unsigned addr) { return (addr >= 0x40 && addr <= 0x43) || addr == 0x61; }
+    static bool IsPort(unsigned addr) {
+        return (addr >= 0x40 && addr <= 0x43) || addr == 0x61 ||
+               (addr & ~1u) == 0x20 || (addr & ~1u) == 0xa0;
+    }
+
+    void StartAck() {
+        if (!active || pending || top.inta_strobe) throw std::runtime_error("invalid 286 INTA request");
+        top.inta_strobe = 1;
+    }
+    void EndAck(bool vector) {
+        if (!top.inta_strobe) throw std::runtime_error("286 INTA completion without request");
+        if (vector) {
+            ++interrupts;
+            last_vector = Vector();
+            if (last_vector == 0x0f) ++spurious;
+        }
+        top.inta_strobe = 0;
+    }
+    bool Intr() const { return active && top.intr; }
+    uint8_t Vector() const { return top.vector_data; }
 
     void Start(bool write, unsigned address, unsigned lanes, unsigned data, unsigned tick) {
         if (pending) throw std::runtime_error("overlapping 286 PIT/speaker request");
@@ -57,7 +76,9 @@ public:
         if (!out) throw std::runtime_error("cannot save 286 speaker trace");
     }
 
-    uint64_t requests = 0, port_writes = 0, speaker_edges = 0;
+    uint64_t requests = 0, port_writes = 0, speaker_edges = 0, interrupts = 0;
+    unsigned last_vector = 0;
+    uint64_t spurious = 0;
 
 private:
     struct Event {

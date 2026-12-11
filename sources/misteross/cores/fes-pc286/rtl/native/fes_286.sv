@@ -3,7 +3,7 @@
 // First real-mode 286 execution slice. clk advances one guest CPU clock.
 // Not a board shell. Unsupported opcodes stop explicitly, never turn into NOP.
 module fes_286 (
-    input  wire        clk, reset,
+    input  wire        clk, reset, intr,
     // Optional architectural state supplied ONLY during reset for replay of
     // cold-start silicon captures. Otherwise use the 80286 reset state.
     input  wire        replay,
@@ -22,12 +22,13 @@ module fes_286 (
     output logic [15:0] ip, flags
 );
     localparam logic [3:0] CODE = 4'hd, IOR = 4'h9, IOW = 4'ha, HALT = 4'h4,
-                           MEMR = 4'h5, MEMW = 4'h6;
+                           MEMR = 4'h5, MEMW = 4'h6, INTA = 4'h0;
     localparam logic [2:0] AX=0, CX=1, DX=2, BX=3, SP=4, BP=5, SI=6, DI=7;
     localparam logic [1:0] ES=0, CS=1, SS=2, DS=3;
     localparam int CF=0, PF=2, AF=4, ZF=6, SF=7, TF=8, IF_BIT=9, DF=10, OF=11;
     typedef enum logic [3:0] {
-        EU_IDLE, EU_DELAY, EU_IORW, EU_IN_STORE, EU_HALT, EU_REDIRECT, EU_DATA_START, EU_DATA_WAIT, EU_MULDIV_START, EU_MULDIV_WAIT, EU_SHIFT_START, EU_SHIFT_WAIT
+        EU_IDLE, EU_DELAY, EU_IORW, EU_IN_STORE, EU_HALT, EU_REDIRECT, EU_DATA_START, EU_DATA_WAIT,
+        EU_MULDIV_START, EU_MULDIV_WAIT, EU_SHIFT_START, EU_SHIFT_WAIT, EU_INTA_REQ, EU_INTA_WAIT
     } eu_state_t;
     typedef enum logic [5:0] {
         MEM_STORE, MEM_GPR, MEM_SEG, MEM_MOVS_LOAD, MEM_MOVS_STORE, MEM_ALU_LOAD, MEM_ALU_STORE,
@@ -60,6 +61,7 @@ module fes_286 (
     logic [15:0] mem_wdata, saved_next_ip, return_adjust;
     logic [15:0] exchange_read;
     logic [7:0] int_vector;
+    logic intr_q, intr_eligible, intr_shadow, inta_second, inta_second_tc;
     wire [15:0] push_offset = gpr[SP] - 16'd2;
     wire [15:0] pop_offset = gpr[SP] + 16'd2;
     logic [15:0] pusha_sp;
@@ -241,8 +243,11 @@ module fes_286 (
     wire [15:0] source_segment = segment[decoded[0].segment_override ? decoded[0].segment_index : DS];
     wire cold_ready = initial_reads == 2'd3 ||
                       (fetch_ip[16] && (phase == 0 || code_done));
-    wire dispatch = (eu == EU_IDLE || (eu == EU_IORW && io_finish && !io_read)) &&
-                    clocks_left == 0 && cold_ready && decoded_count != 0 && !unsupported && !halted;
+    wire instruction_boundary = clocks_left == 0 &&
+                                (eu == EU_IDLE || (eu == EU_IORW && io_finish && !io_read));
+    wire take_intr = instruction_boundary && intr_eligible && !intr_shadow && flags[IF_BIT] && !unsupported;
+    wire dispatch = instruction_boundary && !take_intr && cold_ready &&
+                    decoded_count != 0 && !unsupported && !halted;
     wire [15:0] dispatch_ip = io_finish ? io_next_ip : ip;
     wire [15:0] next_ip = dispatch_ip + 16'(decoded[0].length);
     wire decode = decoded_bytes_ready && (decoded_count < 3 || dispatch) &&
@@ -261,22 +266,26 @@ module fes_286 (
     // at the end of Tc. Include any in-flight response in the reservation.
     wire one_byte = fetch_ip[0];
     wire [1:0] fetch_lanes = one_byte ? 2'b10 : 2'b11;
-    wire fetch = !halted && !unsupported && !fetch_ip[16] &&
+    wire fetch = !halted && !unsupported && !take_intr &&
+                 eu != EU_INTA_REQ && eu != EU_INTA_WAIT && !fetch_ip[16] &&
                  next_byte_count + (one_byte ? 4'd1 : 4'd2) <= 4'd6 &&
                  !(refill_after_branch && stop_decode &&
                    (initial_reads == 3 || (initial_reads == 2 && code_done)));
     wire out_in = (eu == EU_DELAY && clocks_left == 1) || io_split;
     wire halt_status = eu == EU_HALT;
     wire restart = eu == EU_REDIRECT && clocks_left == 1;
-    wire select_fetch = !halt_status && !out_in && !data_request;
-    wire [3:0] req_status = halt_status ? HALT : out_in ? (io_read ? IOR : IOW) :
+    wire inta_request = eu == EU_INTA_REQ && clocks_left == 1;
+    wire select_fetch = !halt_status && !inta_request && !out_in && !data_request;
+    wire [3:0] req_status = halt_status ? HALT : inta_request ? INTA : out_in ? (io_read ? IOR : IOW) :
                             data_request ? (data_write ? MEMW : MEMR) : CODE;
     wire [15:0] io_address = io_port + 16'(io_split);
-    wire [23:0] req_address = halt_status ? 24'd2 : out_in ? {8'd0, io_address} :
+    wire [23:0] req_address = halt_status ? 24'd2 : inta_request ? 24'd0 : out_in ? {8'd0, io_address} :
                              data_request ? data_address :
                              restart ? branch_base + {8'd0, branch_ip} :
                              base + {8'd0, fetch_ip[15:0]};
-    wire [1:0] req_lanes = halt_status ? 2'b00 : out_in ? (io_split ? 2'b01 :
+    // INTA has no driven address. The normalized lane tag says whether
+    // the board should supply a vector, which arrives on D7:D0 only.
+    wire [1:0] req_lanes = halt_status ? 2'b00 : inta_request ? {1'b0, inta_second} : out_in ? (io_split ? 2'b01 :
                           io_port[0] ? 2'b10 : io_word ? 2'b11 : 2'b01) :
                           data_request ? data_lanes :
                           restart ? (branch_ip[0] ? 2'b10 : 2'b11) : fetch_lanes;
@@ -365,10 +374,11 @@ module fes_286 (
     );
 
     fes_286_bus bus (
-        .clk(clk), .reset(reset), .request(halt_status || out_in || restart || data_request || fetch),
+        .clk(clk), .reset(reset), .request(halt_status || out_in || restart || inta_request || data_request || fetch),
         .accept(accept), .req_status(req_status), .req_address(req_address),
         .req_lanes(req_lanes), .req_wdata(data_request ? data_wdata : req_status == IOW ? req_wdata : 16'd0),
-        .ready(ready), .complete(complete), .phase(phase),
+        // Intel specifies at least two Tc clocks for the vector cycle.
+        .ready(ready && !(status == INTA && inta_second && !inta_second_tc)), .complete(complete), .phase(phase),
         .status(status), .address(address), .lanes(lanes), .wdata(wdata)
     );
 
@@ -423,6 +433,11 @@ module fes_286 (
             saved_next_ip <= 0;
             return_adjust <= 0;
             int_vector <= 0;
+            intr_q <= 0;
+            intr_eligible <= 0;
+            intr_shadow <= 0;
+            inta_second <= 0;
+            inta_second_tc <= 0;
             branch_ip <= 0;
             refill_after_branch <= 0;
             initial_reads <= 0;
@@ -445,6 +460,8 @@ module fes_286 (
             unsupported <= 0;
             eu <= EU_IDLE;
         end else begin
+            intr_q <= intr;
+            intr_eligible <= intr_q && intr;
             if (accept && select_fetch)
                 fetch_ip <= fetch_ip + (one_byte ? 17'd1 : 17'd2);
             if (code_done && initial_reads != 3)
@@ -777,9 +794,29 @@ module fes_286 (
                         finish_memory();
                     end
                 end
+                EU_INTA_REQ:
+                    if (clocks_left > 1) clocks_left <= clocks_left - 1'd1;
+                    else if (accept) begin
+                        clocks_left <= 0;
+                        eu <= EU_INTA_WAIT;
+                    end
+                EU_INTA_WAIT: begin
+                    if (inta_second && phase == 2'd2) inta_second_tc <= 1;
+                    if (complete) begin
+                        if (!inta_second) begin
+                            // Three Ti clocks before the vector request.
+                            inta_second <= 1;
+                            clocks_left <= 3;
+                            eu <= EU_INTA_REQ;
+                        end else begin
+                            int_vector <= rdata[7:0];
+                            continue_memory(INT_PUSH_FLAGS, 1, 1, segment[SS], push_offset, flags);
+                        end
+                    end
+                end
                 EU_HALT: if (accept) begin
                     halted <= 1;
-                    ip <= ip + 16'd1;
+                    ip <= saved_next_ip;
                     eu <= EU_IDLE;
                 end
                 default: if (clocks_left != 0) clocks_left <= clocks_left - 1'd1;
@@ -787,7 +824,15 @@ module fes_286 (
 
             // NOP, MOV and port setup below are the provisional execution
             // pipeline of this slice. No game-specific divisor or I/O delay.
-            if (dispatch) begin
+            if (take_intr) begin
+                halted <= 0;
+                saved_next_ip <= dispatch_ip;
+                inta_second <= 0;
+                inta_second_tc <= 0;
+                clocks_left <= 1;
+                eu <= EU_INTA_REQ;
+            end else if (dispatch) begin
+                intr_shadow <= 0;
                 if (decoded[0].repeat_kind != 0 && !(op inside {8'ha4,8'ha5,8'ha6,8'ha7,8'haa,8'hab,8'hac,8'had,8'hae,8'haf}))
                     unsupported <= 1;
                 else casez (op)
@@ -825,7 +870,10 @@ module fes_286 (
                     end
                     8'hfa, 8'hfb, 8'hfc, 8'hfd: begin
                         if (op[2]) flags[DF] <= op[0];
-                        else flags[IF_BIT] <= op[0];
+                        else begin
+                            flags[IF_BIT] <= op[0];
+                            if (op[0] && !flags[IF_BIT]) intr_shadow <= 1;
+                        end
                         ip <= next_ip;
                     end
                     8'hf5, 8'hf8, 8'hf9: begin
@@ -897,6 +945,7 @@ module fes_286 (
                         else access_memory(MEM_STORE, 1, word_op, ea_seg, ea_offset, reg_value(reg_field, word_op), 0);
                     end
                     8'h8c, 8'h8e: if (!reg_field[2] && !(op[1] && reg_field[1:0] == CS)) begin
+                        if (op[1] && reg_field[1:0] == SS) intr_shadow <= 1;
                         if (mode == 3) begin
                             if (op[1]) segment[reg_field[1:0]] <= gpr[rm];
                             else write_reg(rm, 1, segment[reg_field[1:0]]);
@@ -965,8 +1014,10 @@ module fes_286 (
                                               op[1] ? {{8{insn[15]}}, insn[15:8]} : insn[23:8], 0);
                     8'h06, 8'h0e, 8'h16, 8'h1e:
                         access_memory(STACK_PUSH, 1, 1, segment[SS], push_offset, segment[op[4:3]], 0);
-                    8'h07, 8'h17, 8'h1f:
+                    8'h07, 8'h17, 8'h1f: begin
+                        if (op == 8'h17) intr_shadow <= 1;
                         access_memory(STACK_POP_SEG, 0, 1, segment[SS], gpr[SP], 0, {1'b0, op[4:3]});
+                    end
                     8'h9c: access_memory(STACK_PUSH, 1, 1, segment[SS], push_offset, flags, 0);
                     8'h9d: access_memory(STACK_POP_FLAGS, 0, 1, segment[SS], gpr[SP], 0, 0);
                     8'h9a: start_call(1, insn[23:8], insn[39:24], linear(insn[39:24], 0), next_ip);
@@ -1053,7 +1104,10 @@ module fes_286 (
                         access_memory(INT_PUSH_FLAGS, 1, 1, segment[SS], push_offset, flags, 0);
                     end
                     8'hcf: access_memory(IRET_READ_IP, 0, 1, segment[SS], gpr[SP], 0, 0);
-                    8'hf4: eu <= EU_HALT;
+                    8'hf4: begin
+                        saved_next_ip <= next_ip;
+                        eu <= EU_HALT;
+                    end
                     default: unsupported <= 1;
                 endcase
             end

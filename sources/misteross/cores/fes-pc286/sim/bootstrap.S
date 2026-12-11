@@ -341,9 +341,75 @@ rtc:
 floppy_parameters:
     .byte 0xdf, 0x02, 0x25, 0x02, 9, 0x2a, 0xff, 0x50, 0xf6, 0x0f, 0x02
 
+.org 0x800, 0xf4
+boot:
+    /* The opt-in AT fixture supplies the video ROM and the discrete
+     * PIC/PIT models. The standalone FAT regression has neither. */
+    movw $0xc000, %ax
+    movw %ax, %ds
+    cmpw $0xaa55, 0
+    jne .Lenter_vbr
+    movb $0x11, %al
+    outb %al, $0x20
+    outb %al, $0xa0
+    movb $0x08, %al
+    outb %al, $0x21
+    movb $0x70, %al
+    outb %al, $0xa1
+    movb $0x04, %al
+    outb %al, $0x21
+    movb $0x02, %al
+    outb %al, $0xa1
+    movb $0x01, %al
+    outb %al, $0x21
+    outb %al, $0xa1
+    movb $0xfe, %al       /* Only IRQ0 is wired in this fixture. */
+    outb %al, $0x21
+    movb $0xff, %al
+    outb %al, $0xa1
+    movb $0x36, %al       /* PIT 0, mode 3, 65536 input clocks. */
+    outb %al, $0x43
+    xorb %al, %al
+    outb %al, $0x40
+    outb %al, $0x40
+.Lenter_vbr:
+    xorw %ax, %ax
+    movw %ax, %ds
+    movw %ax, %dx
+    ljmp $0, $0x7c00
+
+.org 0x900, 0xf4
+timer_irq:
+    pushw %ax
+    pushw %ds
+    movw $0x40, %ax
+    movw %ax, %ds
+    addw $1, 0x6c
+    adcw $0, 0x6e
+    cmpw $0x18, 0x6e
+    jne .Lclock_callback
+    cmpw $0x00b0, 0x6c
+    jb .Lclock_callback
+    xorw %ax, %ax
+    movw %ax, 0x6c
+    movw %ax, 0x6e
+    incb 0x70
+.Lclock_callback:
+    popw %ds
+    int $0x1c
+    movb $0x20, %al
+    outb %al, $0x20
+    popw %ax
+    iret
+
+.org 0xa00, 0xf4
+default_iret:
+    /* No INT 1Ch callback installed yet, or a spurious master IRQ7.
+     * Only IRQ0 is wired, so IRQ7 does not need an EOI. */
+    iret
+
 .org 0xfff0, 0xf4
 reset_vector:
-    movw $0, %dx
-    ljmp $0, $0x7c00
+    ljmp $0xf000, $(boot - rom_start)
 .org 0xffff, 0xf4
     hlt

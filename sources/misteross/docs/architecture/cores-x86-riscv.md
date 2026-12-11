@@ -683,6 +683,12 @@ instruction unit can assemble a long instruction across fills without
 reserving space for both the buffered bytes and the next fetch word.
 The operand sequencer keeps address and byte lanes stable until READY and
 can follow the first half of an odd word directly with its second Ts.
+Maskable INTR is accepted at instruction boundaries, with the STI and
+stack-segment interrupt shadows and wake from HLT. The bus presents
+two normalized INTA requests and takes the second response on D7:D0,
+with the intervening idle clocks and extra vector Tc from the
+[Intel INTA timing description](https://bitsavers.org/components/intel/80286/1983_iAPX_286_Hardware_Reference.pdf#page=65).
+This does not model physical pin tri-state or LOCK and HOLD arbitration.
 Refill and dispatch
 alignment are working hypotheses calibrated to cold-start captures, not a
 claim to reproduce the internal implementation on all paths.
@@ -708,17 +714,20 @@ timing or graphics validation.
 
 The opt-in private game probe attaches a CHS fixed disk to that fixture.
 It forwards native CPU I/O and VGA window accesses to the existing VGA,
-ISA sequencer, PIT and port B RTL. The backend runs at a separate 100 MHz
+ISA sequencer, PIT, PICs and port B RTL. Timer IRQ0 now enters the guest
+BIOS through the PIC and native INTA cycles rather than a host BDA write.
+The backend runs at a separate 100 MHz
 simulated fabric rate and can stretch the native CPU's READY wait. The
 diagnostic option-ROM path uses a 286 build of LGPL VGA BIOS with VBE and
 PCI disabled, not the PC386 firmware artifact. The PC-speaker trace
 records simulated port B writes and speaker edges on the common timebase.
 It is not a measurement of a physical AT.
 
-The future board will own A20, memory and ISA waits, interrupt vector delivery
-and DMA. An 80286 generates two individual INTA cycles, whereas `pc386_io`
-accepts one request for the entire pair. No shared RTL, package or kit changes
-are required for the native timing slice.
+The future board will own A20, memory and ISA waits, interrupt routing
+and DMA. The probe forwards the individual INTA cycles directly to the
+PIC because `pc386_io` accepts one request for an entire pair. NMI and
+interrupts between repeated string iterations are not modeled here.
+No shared RTL, package or kit changes are required for the native timing slice.
 
 ## FES RISC-V
 

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <vector>
@@ -20,7 +21,7 @@
 
 namespace {
 constexpr unsigned Ti = 0, Ts = 1, Tc = 2;
-constexpr unsigned Code = 0xd, Read = 9, Write = 0xa, Halt = 4, MemRead = 5, MemWrite = 6;
+constexpr unsigned Code = 0xd, Read = 9, Write = 0xa, Halt = 4, MemRead = 5, MemWrite = 6, Inta = 0;
 constexpr unsigned LaneMask(unsigned lanes) {
     return (lanes & 1 ? 0x00ff : 0) | (lanes & 2 ? 0xff00 : 0);
 }
@@ -40,6 +41,7 @@ void Clock(Vfes_286 &dut) {
 
 void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al, unsigned cx = 0) {
     dut.ready = 0;
+    dut.intr = 0;
     dut.rdata = 0;
     dut.replay = replay;
     dut.replay_cs = cs;
@@ -362,12 +364,14 @@ struct Memory {
     std::vector<uint8_t> bytes = std::vector<uint8_t>(1 << 24, 0xcc);
     std::vector<Beat> operands;
     unsigned tick = 0, waits = 0, writes = 0, last_port = 0, last_io = 0;
-    unsigned data_waits = 0;
+    unsigned last_low_read = 0;
+    unsigned data_waits = 0, code_waits = 0;
     bool record_operands = true;
     DiagnosticDevices *devices = nullptr;
 #ifdef FES_PC286_VGA
     NativeVga *vga = nullptr;
     NativeAudio *audio = nullptr;
+    bool use_at_timer = false;
 #endif
     uint64_t timer_phase = 0;
     bool timer_pending = false;
@@ -406,18 +410,34 @@ struct Memory {
     }
 
     void Step(Vfes_286 &dut) {
-        if (devices) TickBiosTimer(dut.flags & 0x200);
+        if (devices
+#ifdef FES_PC286_VGA
+            && !use_at_timer
+#endif
+        ) TickBiosTimer(dut.flags & 0x200);
         const unsigned status = dut.status, addr = dut.address, lanes = dut.lanes;
         const bool data = status == MemRead || status == MemWrite;
+        const bool memory = data || status == Code;
         const unsigned word = addr & ~1u;
 #ifdef FES_PC286_VGA
         if (audio) {
             const bool audio_port = (status == Read || status == Write) && NativeAudio::IsPort(addr);
             if (dut.phase == Ts && audio_port)
                 audio->Start(status == Write, addr, lanes, dut.wdata, tick);
+            if (dut.phase == Ts && status == Inta) audio->StartAck();
             audio->AdvanceGuestClock(tick);
+            if (use_at_timer) dut.intr = audio->Intr();
+            if (dut.phase == Tc && status == Inta) {
+                if (vga) vga->AdvanceGuestClock();
+                dut.ready = 1;
+                dut.rdata = lanes == 1 ? audio->Vector() : 0xffff;
+                Clock(dut);
+                if (dut.phase != Tc) audio->EndAck(lanes == 1);
+                ++tick;
+                return;
+            }
             if (dut.phase == Tc && audio_port) {
-                vga->AdvanceGuestClock();
+                if (vga) vga->AdvanceGuestClock();
                 dut.ready = audio->Ready();
                 if (dut.ready) dut.rdata = audio->Take();
                 Clock(dut);
@@ -440,27 +460,28 @@ struct Memory {
             }
         }
 #endif
-        if (dut.phase == Ts && data) {
-            if (record_operands) operands.push_back({tick, status, addr, lanes});
-            waits = data_waits;
+        if (dut.phase == Ts && memory) {
+            if (data && record_operands) operands.push_back({tick, status, addr, lanes});
+            waits = data ? data_waits : code_waits;
         }
-        dut.ready = dut.phase == Tc && (!data || waits == 0);
+        dut.ready = dut.phase == Tc && (!memory || waits == 0);
         dut.rdata = 0xdead;
-        if (dut.phase == Tc && data && waits != 0) {
+        if (dut.phase == Tc && memory && waits != 0) {
             --waits;
             const auto payload = dut.wdata;
             Clock(dut);
             Require(dut.phase == Tc && dut.status == status && dut.address == addr &&
-                    dut.lanes == lanes && dut.wdata == payload, "data READY wait changed the transfer");
+                    dut.lanes == lanes && dut.wdata == payload, "memory READY wait changed the transfer");
         } else {
             if (dut.ready) {
                 if (status == MemWrite) {
                     Require(word < 0xf0000, "guest wrote outside fixture RAM");
                     if (lanes & 1) bytes[word] = uint8_t(dut.wdata);
                     if (lanes & 2) bytes[word + 1] = uint8_t(dut.wdata >> 8);
-                } else if (status == Code || status == MemRead)
+                } else if (status == Code || status == MemRead) {
                     dut.rdata = bytes[word] | (unsigned(bytes[word + 1]) << 8);
-                else if (status == Write) {
+                    if (status == MemRead && addr < 0x400) last_low_read = addr;
+                } else if (status == Write) {
                     ++writes;
                     last_port = addr;
                     last_io = addr & 1 ? dut.wdata >> 8 : dut.wdata & 255;
@@ -477,6 +498,49 @@ struct Memory {
         ++tick;
     }
 };
+
+void WarmMemoryLoopRates(Vfes_286 &dut) {
+    // See the loop shapes in the 2026-11-15 PC386 lute timing study. These
+    // are a CPU-clock diagnostic independent of the private game's media.
+    constexpr unsigned counter = 0x200, flag = 0x202, iterations = 257;
+    constexpr uint8_t calibration[] {
+        0xff,0x06,0x00,0x02,       // INC word [counter]
+        0x83,0x3e,0x02,0x02,0,    // CMP word [flag],0
+        0x74,0xf5,0xf4,            // JE back / HLT
+    };
+    constexpr uint8_t delay[] {
+        0xff,0x0e,0x00,0x02,       // DEC word [counter]
+        0x75,0xfa,0xf4,            // JNE back / HLT
+    };
+    const auto run = [&](bool calibrating, unsigned waits) {
+        Memory mem;
+        mem.code_waits = mem.data_waits = waits;
+        const unsigned ip = calibrating ? 0x101 : 0x100, length = calibrating ? sizeof(calibration) : sizeof(delay);
+        std::copy_n(calibrating ? calibration : delay, length, mem.bytes.begin() + ip);
+        const auto word_at = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
+        mem.bytes[counter] = calibrating ? 0 : uint8_t(iterations);
+        mem.bytes[counter + 1] = calibrating ? 0 : uint8_t(iterations >> 8);
+        mem.bytes[flag] = mem.bytes[flag + 1] = 0;
+        Begin(dut, true, 0, ip, 0);
+        for (unsigned i = 0; i < 32'000 && !dut.halted && !dut.unsupported; ++i) {
+            if (calibrating && word_at(counter) == iterations) mem.bytes[flag] = 1;
+            mem.Step(dut);
+        }
+        std::vector<unsigned> strobes;
+        for (const auto &beat : mem.operands)
+            if (beat.status == MemWrite && beat.addr == counter) strobes.push_back(beat.tick);
+        Require(dut.halted && dut.ip == ip + length && strobes.size() == iterations &&
+                word_at(counter) == (calibrating ? iterations : 0), "warm memory loop executed the wrong number of iterations");
+        constexpr unsigned skip = 8; // exclude pipeline startup
+        return double(strobes.back() - strobes[skip]) / (iterations - 1 - skip);
+    };
+    for (unsigned waits : {0, 1}) {
+        const double cal = run(true, waits), dec = run(false, waits);
+        std::cout << std::fixed << std::setprecision(3) << "PC286 native: warm RAM wait clocks=" << waits
+                  << ", calibration=" << cal << ", delay=" << dec << ", delay/calibration=" << dec / cal
+                  << std::defaultfloat << '\n';
+    }
+}
 
 void OddOperand(Vfes_286 &dut) {
     Memory mem;
@@ -561,6 +625,100 @@ void SoftwareInterrupt(Vfes_286 &dut) {
     Require(dut.halted && dut.ip == 8 && word(0x0200) == 0x204,
             "far return did not update CS:IP and adjust SP");
     std::cout << "PC286 native: real-mode CALL/RET, RETF and INT/IRET PASS\n";
+}
+
+void ExternalInterrupt(Vfes_286 &dut) {
+    Memory mem;
+    const uint8_t caller[] {
+        0xfa,                         // CLI while a request is pending
+        0xbc, 0x00, 0x02,             // MOV SP,0200h
+        0xfb,                         // STI
+        0xb0, 0x55,                   // MOV AL,55h must finish in the STI shadow
+        0xf4,                         // HLT at IP=7, second IRQ wakes it
+        0xb0, 0x77, 0xf4              // MOV AL,77h / HLT
+    };
+    const uint8_t handler[] {0xa2,0x01,0x03,0xcf}; // MOV [0301h],AL / IRET
+    std::copy(std::begin(caller), std::end(caller), mem.bytes.begin() + 0x10000);
+    std::copy(std::begin(handler), std::end(handler), mem.bytes.begin() + 0x20100);
+    mem.bytes[0x168] = 0; mem.bytes[0x169] = 1;    // Vector 5ah = 2000:0100
+    mem.bytes[0x16a] = 0; mem.bytes[0x16b] = 0x20;
+    const auto word_at = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
+    Begin(dut, true, 0x1000, 0, 0);
+    dut.intr = 1;
+    unsigned beats = 0, tc = 0, first_complete = 0, halt_count = 0;
+    unsigned visited = 0;
+    for (unsigned i = 0; i < 256 && !dut.unsupported; ++i) {
+        if (dut.halted && halt_count == 0) {
+            Require(beats == 2 && visited == 1 && dut.ip == 8 && dut.al == 0x55 &&
+                    mem.bytes[0x301] == 0x55, "first INTR skipped the instruction after STI");
+            halt_count = 1;
+            dut.intr = 1;
+        } else if (dut.halted && halt_count == 1 && beats == 4) break;
+        if (dut.phase == Ts && dut.status == Inta) {
+            tc = 0;
+            const bool second = beats & 1;
+            Require(dut.lanes == (second ? 1 : 0) && !dut.address &&
+                    (!second || i == first_complete + 4), "INTA vector lane or three-clock Ti gap");
+            Require(dut.ip == (halt_count ? 8 : 7), "INTA was not at a reserved instruction boundary");
+            ++beats;
+        }
+        if (dut.phase == Ts && dut.status == Code && dut.address == 0x20100) {
+            Require(!(dut.flags & 0x300) && word_at(0x1fa) == (halt_count ? 8 : 7) &&
+                    word_at(0x1fc) == 0x1000 && word_at(0x1fe) == 0x202,
+                    "external interrupt return frame or IF/TF");
+            ++visited;
+        }
+        if (dut.phase == Tc && dut.status == Inta) {
+            dut.ready = 1;
+            dut.rdata = dut.lanes == 1 ? 0x935a : 0x0044; // only the second low byte is the vector
+            ++tc;
+            const bool first = dut.lanes == 0;
+            Clock(dut);
+            if (first) {
+                dut.intr = 0;
+                first_complete = i;
+            } else if (tc == 1) {
+                Require(dut.phase == Tc && dut.status == Inta, "second INTA omitted the required extra Tc");
+            } else Require(tc == 2 && dut.phase != Tc, "vector INTA did not complete");
+        } else mem.Step(dut);
+    }
+    Require(dut.halted && !dut.unsupported && dut.cs == 0x1000 && dut.ip == sizeof(caller) &&
+            dut.al == 0x77 && beats == 4 && visited == 2, "INTR/IRET did not resume after HLT");
+    std::cout << "PC286 native: maskable interrupt, split INTA and HLT wake PASS\n";
+}
+
+void StackSegmentInterruptShadow(Vfes_286 &dut) {
+    for (bool pop : {false, true}) {
+        Memory mem;
+        std::vector<uint8_t> caller {0xbc,0x00,0x02,0xb8,0x00,0x30}; // SP=0200, AX=3000
+        if (pop) caller.push_back(0x50); // PUSH AX
+        caller.push_back(0xfb); // STI shadow must cover MOV/POP SS.
+        if (pop) caller.push_back(0x17);
+        else caller.insert(caller.end(), {0x8e,0xd0});
+        caller.insert(caller.end(), {0xbc,0x00,0x03,0xf4}); // MOV SP,0300 / HLT
+        std::copy(caller.begin(), caller.end(), mem.bytes.begin() + 0x10000);
+        mem.bytes[0x168] = 0; mem.bytes[0x169] = 1;
+        mem.bytes[0x16a] = 0; mem.bytes[0x16b] = 0x20;
+        mem.bytes[0x20100] = 0xcf;
+        Begin(dut, true, 0x1000, 0, 0);
+        dut.intr = 1;
+        unsigned beats = 0;
+        for (unsigned i = 0; i < 128 && !dut.halted && !dut.unsupported; ++i) {
+            if (dut.phase == Ts && dut.status == Inta) {
+                ++beats;
+                Require(dut.ip == caller.size() - 1, "MOV/POP SS failed to protect the next instruction");
+            }
+            if (dut.phase == Tc && dut.status == Inta) {
+                dut.ready = 1;
+                dut.rdata = 0x5a;
+                if (!dut.lanes) dut.intr = 0;
+                Clock(dut);
+            } else mem.Step(dut);
+        }
+        Require(dut.halted && beats == 2 && mem.bytes[0x302fa] == caller.size() - 1 &&
+                mem.bytes[0x302fb] == 0 && mem.bytes[0x302fc] == 0 &&
+                mem.bytes[0x302fd] == 0x10, "interrupt frame did not use both the new SS and SP");
+    }
 }
 
 void IntegerFlags(Vfes_286 &dut) {
@@ -1000,6 +1158,38 @@ void NegateAndFlagTransfer(Vfes_286 &dut) {
 }
 
 #ifdef FES_PC286_VGA
+void NativeTimerControl(Vfes_286 &dut) {
+    Memory mem;
+    NativeAudio audio;
+    mem.audio = &audio;
+    mem.use_at_timer = true;
+    const uint8_t program[] = {
+        0xbc,0x00,0x02,     // MOV SP,0200h
+        0xb0,0x13,0xe6,0x20,0xb0,0x08,0xe6,0x21, // PIC initialization, single, vector base 8
+        0xb0,0x01,0xe6,0x21,0xb0,0xfe,0xe6,0x21, // 8086 mode, IRQ0 unmasked
+        0xb0,0x34,0xe6,0x43,                     // PIT0 mode 2, lobyte/hibyte
+        0xb0,0x80,0xe6,0x40,0xb0,0x00,0xe6,0x40, // 128 clocks per interrupt
+        0xfb,0xf4,0xf4,0xfa,0xf4,                // STI / HLT / HLT / CLI / HLT
+    };
+    const uint8_t handler[] {
+        0xfe,0x06,0x00,0x03, // INC byte [0300h]
+        0xb0,0x20,0xe6,0x20, // EOI
+        0xcf
+    };
+    std::copy(std::begin(program), std::end(program), mem.bytes.begin() + 0x10000);
+    std::copy(std::begin(handler), std::end(handler), mem.bytes.begin() + 0x20000);
+    mem.bytes[0x20] = mem.bytes[0x21] = mem.bytes[0x22] = 0;
+    mem.bytes[0x23] = 0x20;
+    mem.bytes[0x300] = 0;
+    Begin(dut, true, 0x1000, 0, 0);
+    for (unsigned i = 0; i < 8192 && !(dut.halted && dut.ip == sizeof(program)) && !dut.unsupported; ++i)
+        mem.Step(dut);
+    Require(dut.halted && !dut.unsupported && dut.ip == sizeof(program) &&
+            audio.interrupts == 2 && mem.bytes[0x300] == 2,
+            "IRQ0 from PIT/PIC did not wake the 286 twice and run its handler");
+    std::cout << "PC286 native: PIT0, PIC double acknowledge, EOI and HLT wake PASS\n";
+}
+
 void NativeSpeakerControl(Vfes_286 &dut) {
     Memory mem;
     NativeVga vga;
@@ -1060,6 +1250,7 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
         std::copy(vga_rom.begin(), vga_rom.end(), mem.bytes.begin() + 0xc0000);
         mem.vga = &vga;
         mem.audio = &audio;
+        mem.use_at_timer = true;
     }
 #else
     (void)vga_path;
@@ -1073,6 +1264,11 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
         std::copy(std::begin(entry), std::end(entry), mem.bytes.begin() + 4 * number);
     };
     vector(0x10, 1);
+    if (vga_path) {
+        vector(0x08, 9);
+        vector(0x0f, 10); // Spurious master IRQ7, no real IRQ7 source wired.
+        vector(0x1c, 10);
+    }
     vector(0x11, 4);
     vector(0x12, 3);
     vector(0x13, 2);
@@ -1093,13 +1289,17 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     mem.bytes[0x475] = fixed_path ? 1 : 0;
     Begin(dut, false, 0, 0, 0);
     bool saw_disk = false, saw_copy = false, saw_fat = false, saw_service = false;
+    size_t sector_bus = 0;
     bool first_read = false, reached_kernel = false, ran_mover = false;
     const unsigned fat_sector = sector[0x0e] | (unsigned(sector[0x0f]) << 8);
     const unsigned root_sector = fat_sector + unsigned(sector[0x10]) *
                                 (sector[0x16] | (unsigned(sector[0x17]) << 8));
     for (unsigned i = 0; i < 4'000'000; ++i) {
         if (dut.phase == Ts && dut.status == Code) {
-            if (dut.address == entry) saw_disk = true;
+            if (!saw_disk && dut.address == entry) {
+                saw_disk = true;
+                sector_bus = mem.operands.size();
+            }
             if (dut.address == destination + 0x5e) {
                 Require(saw_disk && std::equal(sector, sector + 512, mem.bytes.begin() + destination),
                         "far handoff before all 512 bytes were copied");
@@ -1147,9 +1347,9 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     Require(root_sector < 256 && mem.bytes[start_root] == root_sector &&
             mem.bytes[start_root + 1] == 0 && mem.bytes[start_root + 2] == 0 &&
             mem.bytes[start_root + 3] == 0, "FreeDOS did not compute the root directory sector");
-    Require(mem.operands.size() >= 512, "relocation bypassed the guest CPU bus");
+    Require(mem.operands.size() >= sector_bus + 512, "relocation bypassed the guest CPU bus");
     for (unsigned i = 0; i < 256; ++i) {
-        const auto read = mem.operands[2 * i], write = mem.operands[2 * i + 1];
+        const auto read = mem.operands[sector_bus + 2 * i], write = mem.operands[sector_bus + 2 * i + 1];
         Require(read.status == MemRead && read.addr == entry + 2 * i && read.lanes == 3 &&
                 write.status == MemWrite && write.addr == destination + 2 * i && write.lanes == 3,
                 "REP MOVSW did not copy the sector in guest bus order");
@@ -1237,6 +1437,12 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     Require(returned_to_prompt && disk.requests > reads_at_prompt && disk.cursor == disk.transfer_size,
             "FreeCOM did not read and TYPE FESXT.TXT then return to the prompt at " + guest_pc());
     std::cout << "PC286 native: FreeDOS A:\\> accepted TYPE FESXT.TXT and returned to the prompt\n";
+#ifdef FES_PC286_VGA
+    if (mem.use_at_timer) {
+        Require(audio.interrupts > 10, "FreeDOS boot did not run with AT timer interrupts");
+        std::cout << "PC286 native: DOS boot used " << audio.interrupts << " AT timer interrupts\n";
+    }
+#endif
 
     if (!fixed_path) return;
     const auto queue_line = [&](std::string_view command) {
@@ -1258,9 +1464,17 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     unsigned stage = 0;
     size_t cursor = disk.console.size();
     queue_line(commands[stage++]);
+    std::array<uint32_t,32> recent_pc{};
+    unsigned pcs = 0;
+    uint32_t previous_pc = 0xffffffff;
     try {
         for (unsigned i = 0; i < game_clocks; ++i) {
-            if (dut.halted || dut.unsupported || dut.cs == 0xcccc) break;
+            if (dut.unsupported || dut.cs == 0xcccc) break;
+            const uint32_t cs_ip = uint32_t(dut.cs) << 16 | dut.ip;
+            if (cs_ip != previous_pc) {
+                recent_pc[pcs++ % recent_pc.size()] = cs_ip;
+                previous_pc = cs_ip;
+            }
             if (stage < 3 && disk.console.find(prompts[stage - 1], cursor) != std::string::npos) {
                 cursor = disk.console.size();
                 queue_line(commands[stage++]);
@@ -1269,7 +1483,8 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
             if (i && i % 4'000'000 == 0) {
                 std::cerr << "PC286 private probe +" << i << " clocks, PC=" << guest_pc()
                           << ", video mode=" << std::hex << unsigned(mem.bytes[0x449]) << std::dec
-                          << ", frames=" << vga.FrameCount() << ", speaker edges=" << audio.speaker_edges << '\n';
+                          << ", frames=" << vga.FrameCount() << ", speaker edges=" << audio.speaker_edges
+                          << ", IRQ vectors=" << audio.interrupts << ", spurious IRQ7=" << audio.spurious << '\n';
                 vga.Capture(frame_path);
             }
 #endif
@@ -1286,7 +1501,9 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     if (frame_path) vga.Capture(frame_path);
     if (speaker_path) audio.Save(speaker_path);
     std::cerr << "PIT/port B I/O=" << audio.requests << ", port 61h writes=" << audio.port_writes
-              << ", speaker edges=" << audio.speaker_edges << '\n';
+              << ", speaker edges=" << audio.speaker_edges << ", INTR vectors=" << audio.interrupts
+              << ", spurious IRQ7=" << audio.spurious << ", last INTR vector=" << std::hex
+              << audio.last_vector << "h\n" << std::dec;
 #endif
     std::cerr << disk.console << '\n';
     std::ostringstream error;
@@ -1299,7 +1516,12 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     }
     error << "; IRQ0 vector=";
     for (unsigned i = 0; i < 4; ++i) error << std::hex << unsigned(mem.bytes[0x20 + i]) << ' ';
-    error << "; CPU halted=" << unsigned(dut.halted) << ", unsupported=" << unsigned(dut.unsupported);
+    error << "; CPU halted=" << unsigned(dut.halted) << ", unsupported=" << unsigned(dut.unsupported)
+          << "; last low-memory operand=" << mem.last_low_read << "h\nrecent guest PCs=";
+    for (unsigned i = pcs - std::min(pcs, unsigned(recent_pc.size())); i < pcs; ++i) {
+        const auto addr = recent_pc[i % recent_pc.size()];
+        error << (addr >> 16) << ':' << (addr & 0xffff) << ' ';
+    }
     throw std::runtime_error(error.str());
 }
 
@@ -1327,14 +1549,17 @@ void SegmentEndAndUnsupported(Vfes_286 &dut) {
 } // namespace
 
 int main(int argc, char **argv) {
+    std::cout << std::unitbuf;
 #ifdef FES_PC286_VGA
     const bool game = argc == 10;
+    const bool at_boot = argc == 6;
 #else
     const bool game = false;
+    const bool at_boot = false;
 #endif
-    if (argc != 5 && !game) {
+    if (argc != 5 && !game && !at_boot) {
         std::cerr << "usage: Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel"
-                     " [private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks]\n";
+                     " [vga-rom | private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks]\n";
         return 2;
     }
     try {
@@ -1343,9 +1568,12 @@ int main(int argc, char **argv) {
         WaitStates(dut);
         PortWidths(dut);
         WarmLoop(dut);
+        WarmMemoryLoopRates(dut);
         SegmentEndAndUnsupported(dut);
         OddOperand(dut);
         SoftwareInterrupt(dut);
+        ExternalInterrupt(dut);
+        StackSegmentInterruptShadow(dut);
         IntegerFlags(dut);
         MultiplyDivide(dut);
         SignedMultiplyDivide(dut);
@@ -1359,12 +1587,14 @@ int main(int argc, char **argv) {
         ExchangeMemory(dut);
         NegateAndFlagTransfer(dut);
 #ifdef FES_PC286_VGA
+        NativeTimerControl(dut);
         NativeSpeakerControl(dut);
 #endif
         std::cout << "PC286 native: stack/control operands, immediate TEST, memory XCHG and flag transfer PASS\n";
         std::cout << "PC286 native: SCAS, count branches, NOT, absolute MOV and grouped INC/DEC PASS\n";
         FreeDosBootstrap(dut, argv[2], argv[3], argv[4], game ? argv[5] : nullptr,
-                         game ? argv[6] : nullptr, game ? argv[7] : nullptr, game ? argv[8] : nullptr,
+                         game ? argv[6] : at_boot ? argv[5] : nullptr,
+                         game ? argv[7] : nullptr, game ? argv[8] : nullptr,
                          game ? unsigned(std::stoul(argv[9])) : 0);
         dut.final();
         std::cout << "PC286 native: reset alias, READY waits, working loop, odd CS limit, odd data word and unsupported-op stop PASS\n";
