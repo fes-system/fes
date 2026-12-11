@@ -64,6 +64,17 @@ class PortSource:
                 'upstream_commit': self.upstream_commit, 'license': self.license_expression,
                 'licenses_sha256': self.licenses_sha256}
 
+    def manifest_fields(self):
+        """The sealed manifest's name, version and description for this port.
+
+        fes/port.toml `version` is its schema version, not the core's: the
+        core's version is `version_label`, else the pinned fork commit.
+        """
+        label = self.metadata['label']
+        return {'name': self.metadata.get('name') or label,
+                'version': self.metadata.get('version_label') or self.commit[:12],
+                'description': self.metadata.get('description') or label}
+
     def manifest_source(self):
         """The sealed manifest's [source] table: catalog licence, provenance and notice."""
         try:
