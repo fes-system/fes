@@ -12,6 +12,7 @@
 -- retro.bevel(g, x, y, w, h [, {fill, light, dark, inset}])
 -- retro.text(g, str, x, y [, {size, face, color, max_w, align}])
 -- retro.measure(g, str [, size, face]) -> logical width, height
+-- retro.fit(g, str, width, face), retro.wrap(g, str, width, face, max_lines)
 -- retro.select_bar(g, x, y, w, h)       -- highlight to highlight_end
 -- retro.focus(g, x, y, w, h [, color]) -- 2-logical-px frame and a blinking ▶
 -- retro.boxart(g, x, y, w, h, {title, mark, class}) -- generated cover
@@ -164,17 +165,40 @@ function M.boxart(g, x, y, w, h, info)
   end
 end
 
+-- fit cuts str with "..." until it is at most width logical pixels wide in
+-- face at size 8. It cuts whole UTF-8 characters.
+function M.fit(g, str, width, face)
+  if M.measure(g, str, 8, face) <= width then
+    return str
+  end
+  local cut = str
+  while cut ~= "" do
+    cut = cut:gsub("[%z\1-\127\194-\244][\128-\191]*$", "")
+    if M.measure(g, cut .. "...", 8, face) <= width then
+      return cut .. "..."
+    end
+  end
+  return ""
+end
+
 -- wrap splits str into lines at most width logical pixels wide in face at
--- size 8, keeping at most max_lines (the last one is cut with "...").
+-- size 8, keeping at most max_lines (the last one is cut with "..."). A
+-- word wider than width is cut to fit its own line.
 function M.wrap(g, str, width, face, max_lines)
   local lines, cur = {}, ""
   for word in string.gmatch(str, "%S+") do
     local next_line = cur == "" and word or (cur .. " " .. word)
-    if M.measure(g, next_line, 8, face) <= width or cur == "" then
+    if M.measure(g, next_line, 8, face) <= width then
       cur = next_line
     else
-      lines[#lines + 1] = cur
+      if cur ~= "" then
+        lines[#lines + 1] = cur
+      end
       cur = word
+      if M.measure(g, cur, 8, face) > width then
+        lines[#lines + 1] = M.fit(g, cur, width, face)
+        cur = ""
+      end
     end
   end
   if cur ~= "" then
@@ -182,13 +206,14 @@ function M.wrap(g, str, width, face, max_lines)
   end
   if max_lines and #lines > max_lines then
     local kept = {}
-    for i = 1, max_lines do
+    for i = 1, max_lines - 1 do
       kept[i] = lines[i]
     end
-    kept[max_lines] = kept[max_lines] .. "..."
-    while #kept[max_lines] > 3 and M.measure(g, kept[max_lines], 8, face) > width do
-      kept[max_lines] = kept[max_lines]:sub(1, -5) .. "..."
+    local last = lines[max_lines]
+    if not last:find("%.%.%.$") then
+      last = last .. "..."
     end
+    kept[max_lines] = M.fit(g, last, width, face)
     lines = kept
   end
   return lines

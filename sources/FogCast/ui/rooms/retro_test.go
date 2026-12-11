@@ -123,3 +123,36 @@ func TestRoomThemeCarriesRetroTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestRetroWrapKeepsEveryLineInsideTheBox(t *testing.T) {
+	script := `
+		local retro = require "retro"
+		function load() end
+		function draw()
+			gfx.clear("#000000")
+			local g = retro.grid()
+			local out = {}
+			for _, title in ipairs({ "INTERNATIONAL KARATE", "SUPERCALIFRAGILISTIC", "A VERY LONG TITLE THAT WRAPS TWICE OVER", "ÉLITE" }) do
+				for _, line in ipairs(retro.wrap(g, title, 78, "pixel", 3)) do
+					out[#out + 1] = { line = line, w = (retro.measure(g, line, 8, "pixel")) }
+				end
+			end
+			store.set("lines", out)
+		end
+	`
+	r := newRoom(t, memPack(t, "test.retro-wrap", script, nil), Options{Width: 1280, Height: 720})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, r, func(Frame) bool { return r.store.values["lines"] != nil })
+	lines := r.store.values["lines"].([]any)
+	if len(lines) < 6 {
+		t.Fatalf("lines %+v", lines)
+	}
+	for _, l := range lines {
+		row := l.(map[string]any)
+		if row["w"].(float64) > 78 || row["line"] == "" {
+			t.Fatalf("line %q is %v wide, box is 78 (all %+v)", row["line"], row["w"], lines)
+		}
+	}
+}
