@@ -72,6 +72,32 @@ repeated scans, the integer ALU and flags, and stack and control transfers
 with memory operands. These tests are functional coverage for new
 instructions, not silicon cycle signoff.
 
+## Private Ultima VI bring-up
+
+The opt-in game bench keeps the FreeDOS floppy as the boot disk and attaches
+a user-supplied FAT16 hard-disk image with `ULTIMA6\ULTIMA6.EXE`. The image is
+opened read-only. For the speaker workload, prepare a separate image with
+music disabled. The bench does not modify game configuration or ship any
+game bytes.
+
+```sh
+make -C sources/misteross sim-fes-pc286-game PC286_GAME_DISK=/absolute/path/to/game.img
+```
+
+The guest enters the game from FreeCOM. The BIOS disk and keyboard paths
+are still diagnostic. VGA I/O and memory use the existing FES VGA RTL and
+DDR model. The VGA BIOS is built from the pinned LGPL source for the 286,
+without VBE or PCI, and does not change the PC386 firmware. The PIT and
+port B use the existing AT RTL behind the ISA sequencer. The built-in
+speaker probe exercises that path with the native CPU before the game.
+
+The private run is a bounded diagnostic, not a passing title or gameplay
+test. It reports the guest stop and writes the last captured raster and a
+timestamped port `61h` and speaker trace under `build/sim/fes-pc286-game/`
+in misteross. `PC286_GAME_CLOCKS` sets the number of guest clocks after the
+FreeDOS prompt test. A VGA raster by itself does not show that the game
+produced a meaningful picture.
+
 ## SPK286 speaker control
 
 `sim-fes-pc286-speaker` retains the separate SPK286-based 12 MHz guest wrapper.
@@ -101,12 +127,13 @@ states or elapsed time on a running 12 MHz PC. The pinned corpus has other
 phase patterns for some OUT and LOOP cases. The native refill and dispatch
 rules are provisional and these other patterns are open. HOLD/interrupt
 arbitration, protection, remaining opcodes and AT board integration are
-also open. There is no FreeDOS prompt, game run, FPGA fit or kit result on the
-first-party core. PC/XT, PC386 and Pentium behavior is unchanged.
+also open. The first-party core reaches a FreeDOS prompt and launches the
+game in simulation, but the game has not reached playable gameplay. There
+is no FPGA fit or kit result. PC/XT, PC386 and Pentium RTL is unchanged.
 
-Next run kernel startup through to a prompt, replace the diagnostic disk
-endpoint with the AT board path, and add warm-prefetch and mixed-instruction
-captures. FreeDOS is a compatibility check. For the lute, name a physical
+Next advance the no-music game run to gameplay, replace the diagnostic disk
+and interrupt paths with an AT board, and add warm-prefetch and
+mixed-instruction captures. FreeDOS is a compatibility check. For the lute, name a physical
 12 MHz AT, record its CPU part, clock, chipset and wait settings, and compare
 identical save/game inputs using both port `61h` write intervals and PC speaker
 audio. An emulator comparison can diagnose a divergence but cannot stand in

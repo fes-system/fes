@@ -706,6 +706,15 @@ that reads a file from the floppy. Diagnostic BIOS services and the
 testbench-managed BIOS tick count are not an AT controller, interrupt
 timing or graphics validation.
 
+The opt-in private game probe attaches a CHS fixed disk to that fixture.
+It forwards native CPU I/O and VGA window accesses to the existing VGA,
+ISA sequencer, PIT and port B RTL. The backend runs at a separate 100 MHz
+simulated fabric rate and can stretch the native CPU's READY wait. The
+diagnostic option-ROM path uses a 286 build of LGPL VGA BIOS with VBE and
+PCI disabled, not the PC386 firmware artifact. The PC-speaker trace
+records simulated port B writes and speaker edges on the common timebase.
+It is not a measurement of a physical AT.
+
 The future board will own A20, memory and ISA waits, interrupt vector delivery
 and DMA. An 80286 generates two individual INTA cycles, whereas `pc386_io`
 accepts one request for the entire pair. No shared RTL, package or kit changes

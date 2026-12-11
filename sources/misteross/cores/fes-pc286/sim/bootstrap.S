@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Test firmware only. The C++ fixture preloads the real boot sector and
- * installs the vectors and BDA memory size. Ports E0-E6 are a read-only
- * diagnostic disk endpoint, not an AT FDC or a BIOS replacement. */
+ * installs the vectors and BDA memory size. The byte-stream disk endpoint
+ * is diagnostic, not an AT FDC, ATA controller or BIOS replacement. */
 .code16
 .arch i286
 rom_start:
@@ -35,6 +35,27 @@ tty:
     popw %ax
     iret
 .Lvideo_other:
+    /* Leave text bring-up on the console. The first request that needs a
+     * video adapter initializes the optional ROM, which installs its own
+     * INT 10h vector. Reissue this request to that handler. */
+    pushw %ax
+    pushw %ds
+    movw $0xc000, %ax
+    movw %ax, %ds
+    cmpw $0xaa55, 0
+    popw %ds
+    popw %ax
+    jne .Lvideo_unsupported
+    pusha
+    pushw %ds
+    pushw %es
+    lcall $0xc000, $3
+    popw %es
+    popw %ds
+    popa
+    int $0x10
+    iret
+.Lvideo_unsupported:
     movb %ah, %al
     outb %al, $0xed
     hlt
@@ -42,13 +63,28 @@ tty:
 .org 0x200, 0xf4
 disk:
     testb %dl, %dl
-    jnz .Lfloppy_absent
+    jz .Ldisk_function
+    cmpb $0x80, %dl
+    jne .Ldisk_absent
+    pushw %ax
+    pushw %ds
+    movw $0x40, %ax
+    movw %ax, %ds
+    cmpb $0, 0x75
+    popw %ds
+    popw %ax
+    je .Ldisk_absent
+.Ldisk_function:
     testb %ah, %ah
-    jz .Lfloppy_reset
+    jz .Ldisk_reset
     cmpb $8, %ah
-    je .Lfloppy_geometry
+    je .Ldisk_geometry
     cmpb $0x15, %ah
-    je .Lfloppy_type
+    je .Ldisk_type
+    cmpb $3, %ah
+    je .Ldisk_read_only
+    cmpb $2, %ah
+    jne .Ldisk_absent
     /* Record read function, count and CHS before changing registers. */
     pushw %bp
     movw %sp, %bp
@@ -85,29 +121,58 @@ disk:
     popw %ax
     popw %bp
     xorb %ah, %ah
-    jmp .Lfloppy_success
-.Lfloppy_reset:
+    jmp .Ldisk_success
+.Ldisk_reset:
     xorw %ax, %ax
-    jmp .Lfloppy_success
-.Lfloppy_type:
+    jmp .Ldisk_success
+.Ldisk_type:
+    testb %dl, %dl
+    jnz .Lfixed_type
     movb $1, %ah       /* Floppy drive without a change line. */
-    jmp .Lfloppy_success
-.Lfloppy_geometry:
+    jmp .Ldisk_success
+.Lfixed_type:
+    inb $0xf8, %al
+    movb %al, %cl
+    inb $0xf9, %al
+    movb %al, %ch
+    inb $0xfa, %al
+    movb %al, %dl
+    inb $0xfb, %al
+    movb %al, %dh
+    movb $3, %ah       /* Fixed disk, sector count in CX:DX. */
+    jmp .Ldisk_success
+.Ldisk_geometry:
+    testb %dl, %dl
+    jnz .Lfixed_geometry
     pushw %cs
     popw %es
     movw $(floppy_parameters - rom_start), %di
     movw $0x2709, %cx  /* Last track 39, sectors 1..9. */
     movw $0x0101, %dx  /* Last head 1, one drive. */
     movb $1, %bl       /* 360 KiB drive type. */
+    jmp .Ldisk_geometry_success
+.Lfixed_geometry:
+    inb $0xe7, %al
+    movb %al, %ch
+    inb $0xe8, %al
+    movb %al, %cl
+    inb $0xea, %al
+    movb %al, %dh
+    movb $1, %dl
+.Ldisk_geometry_success:
     xorw %ax, %ax
-.Lfloppy_success:
+.Ldisk_success:
     pushw %bp
     movw %sp, %bp
     andw $0xfffe, 6(%bp) /* clear CF in the interrupt return FLAGS */
     popw %bp
     iret
-.Lfloppy_absent:
+.Ldisk_read_only:
+    movw $0x0300, %ax  /* Write protected, no sectors transferred. */
+    jmp .Ldisk_error
+.Ldisk_absent:
     movb $1, %ah
+.Ldisk_error:
     pushw %bp
     movw %sp, %bp
     orw $1, 6(%bp)

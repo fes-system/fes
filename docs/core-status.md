@@ -488,8 +488,9 @@ fixture, the FreeDOS FAT12 loader loads `KERNEL.SYS`. Its kernel unpacks
 itself, relocates to high conventional memory and reaches the `A:\>`
 prompt. FreeCOM accepts `TYPE FESXT.TXT` through the fixture's BIOS
 keyboard ring and reads the file from the floppy image. Neither path is an
-installable package. The PC386 preset is unchanged. Full cycle accuracy and
-Ultima VI acceptance remain open.
+installable package. An opt-in private simulation launches Ultima VI from a
+read-only FAT16 image and reaches VGA mode setup using the existing VGA RTL.
+Playable gameplay and lute timing are unverified. The PC386 preset is unchanged.
 
 ## pc386 machine, phases M1 to M5
 

@@ -11,6 +11,12 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <string_view>
+
+#ifdef FES_PC286_VGA
+#include "native_audio.h"
+#include "native_vga.h"
+#endif
 
 namespace {
 constexpr unsigned Ti = 0, Ts = 1, Tc = 2;
@@ -153,6 +159,65 @@ void WaitStates(Vfes_286 &dut) {
             wait_checks == 6, "wait probe did not complete exactly once");
 }
 
+void PortWidths(Vfes_286 &dut) {
+    const uint8_t program[] = {
+        0xb8,0xb7,0xa6, // MOV AX,a6b7h
+        0xe7,0x42,      // OUT 42h,AX, aligned immediate
+        0xba,0xc4,0x03, // MOV DX,3c4h
+        0xef,           // OUT DX,AX, aligned DX
+        0xed,           // IN AX,DX
+        0x42,           // INC DX -> 3c5h
+        0xef,           // OUT DX,AX, split across the next port
+        0xed,           // IN AX,DX, split
+        0xee,           // OUT DX,AL
+        0xec,           // IN AL,DX, AH unchanged
+        0xe7,0x40,      // OUT 40h,AX
+        0xe5,0x40,      // IN AX,40h
+        0xf4,
+    };
+    struct Transfer { unsigned status, addr, lanes, value; };
+    const Transfer expected[] = {
+        {Write,0x42,3,0xa6b7},
+        {Write,0x3c4,3,0xa6b7},{Read,0x3c4,3,0x55cc},
+        {Write,0x3c5,2,0xcc00},{Write,0x3c6,1,0x0055},
+        {Read,0x3c5,2,0xb400},{Read,0x3c6,1,0x0038},
+        {Write,0x3c5,2,0xb400},{Read,0x3c5,2,0x9900},
+        {Write,0x40,3,0x3899},{Read,0x40,3,0x2345},
+    };
+    Begin(dut, true, 0, 0, 0);
+    const auto byte_at = [&](unsigned a) -> unsigned { return a < sizeof(program) ? program[a] : 0xcc; };
+    unsigned transfer = 0, waits = 0, wait_checks = 0;
+    for (unsigned i = 0; i < 256 && !dut.halted && !dut.unsupported; ++i) {
+        const unsigned status = dut.status, addr = dut.address, lanes = dut.lanes, data = dut.wdata;
+        const bool port = status == Read || status == Write;
+        if (dut.phase == Ts && port) waits = 2;
+        dut.ready = dut.phase == Tc && (!port || waits == 0);
+        const unsigned even = addr & ~1u;
+        dut.rdata = byte_at(even) | (byte_at(even + 1) << 8);
+        if (dut.phase == Tc && port) {
+            Require(transfer < std::size(expected), "extra I/O beat");
+            const auto &e = expected[transfer];
+            Require(status == e.status && addr == e.addr && lanes == e.lanes &&
+                    (status != Write || (data & LaneMask(lanes)) == e.value),
+                    "I/O operand address, byte lanes or write value");
+            dut.rdata = e.value;
+            if (waits) {
+                --waits;
+                ++wait_checks;
+                Clock(dut);
+                Require(dut.phase == Tc && dut.status == status && dut.address == addr &&
+                        dut.lanes == lanes && dut.wdata == data, "READY wait lost the I/O descriptor");
+                continue;
+            }
+            ++transfer;
+        }
+        Clock(dut);
+    }
+    Require(dut.halted && dut.ip == sizeof(program) && dut.al == 0x45 &&
+            transfer == std::size(expected) && wait_checks == 2 * transfer,
+            "I/O word/byte and register/immediate program did not retire correctly");
+}
+
 void WarmLoop(Vfes_286 &dut) {
     // MOV AL,03 / again: OUT 61h,AL / LOOP again / HLT. The target is
     // running code, not the sentinel HLT used by SingleStepTests.
@@ -184,11 +249,12 @@ struct Beat {
 
 struct DiagnosticDevices {
     static constexpr unsigned SectorSize = 512, SectorsPerTrack = 9, Heads = 2;
-    std::vector<uint8_t> image;
-    std::string console;
+    std::vector<uint8_t> image, fixed_image;
+    std::string console, vga_debug;
     std::array<unsigned,4> chs {};
     unsigned request_function = 0, request_count = 0, valid = 0;
     unsigned lba = 0, cursor = 0, transfer_size = 0, requests = 0;
+    unsigned fixed_cylinders = 0, fixed_heads = 0, fixed_spt = 0, fixed_requests = 0;
     unsigned cmos_index = 0xff;
     std::array<std::pair<unsigned,uint8_t>,8> cmos {{
         {0x00,0x00},{0x02,0x00},{0x04,0x12},{0x07,0x26},
@@ -201,6 +267,29 @@ struct DiagnosticDevices {
         throw std::runtime_error("unimplemented CMOS fixture register " + std::to_string(cmos_index));
     }
 
+    void AttachFixedDisk(const std::string &path) {
+        std::ifstream input(path, std::ios::binary);
+        Require(input.good(), "cannot open private fixed disk image");
+        fixed_image.assign(std::istreambuf_iterator<char>(input), {});
+        Require(fixed_image.size() >= 512 && fixed_image.size() % 512 == 0 &&
+                fixed_image[510] == 0x55 && fixed_image[511] == 0xaa, "fixed disk has no MBR");
+        const auto get16 = [&](size_t offset) {
+            return fixed_image[offset] | (unsigned(fixed_image[offset + 1]) << 8);
+        };
+        const unsigned partition = get16(454) | (get16(456) << 16);
+        const auto sectors = fixed_image.size() / SectorSize;
+        Require(partition && partition < sectors, "first fixed disk partition is outside the image");
+        const size_t vbr = size_t(partition) * SectorSize;
+        fixed_spt = get16(vbr + 24);
+        fixed_heads = get16(vbr + 26);
+        Require(fixed_spt && fixed_spt <= 63 && fixed_heads && fixed_heads <= 256,
+                "fixed disk BPB does not specify CHS geometry");
+        fixed_cylinders = unsigned(sectors / (fixed_heads * fixed_spt));
+        Require(fixed_cylinders && fixed_cylinders <= 1024 &&
+                fixed_cylinders * fixed_heads * fixed_spt == sectors,
+                "fixed disk does not fit its BIOS CHS geometry");
+    }
+
     void WritePort(unsigned port, unsigned value) {
         if (port == 0x70) {
             cmos_index = value & 0x7f;
@@ -208,6 +297,8 @@ struct DiagnosticDevices {
             CmosByte() = uint8_t(value);
         } else if (port == 0xe9) {
             console += char(value);
+        } else if (port == 0x500) {
+            vga_debug += char(value);
         } else if (port == 0xe5) {
             request_count = value;
             valid |= 0x10;
@@ -224,25 +315,44 @@ struct DiagnosticDevices {
             chs[part] = value;
             valid |= 1u << part;
             if (part != 3) return;
+            const bool fixed = chs[3] == 0x80 && !fixed_image.empty();
+            const unsigned heads = fixed ? fixed_heads : Heads;
+            const unsigned spt = fixed ? fixed_spt : SectorsPerTrack;
+            const auto &media = fixed ? fixed_image : image;
             Require(valid == 0x3f && request_function == 2 && request_count > 0 && request_count <= 127 &&
-                    chs[2] < Heads && chs[3] == 0 && cursor == transfer_size,
-                    "invalid or overlapping diagnostic floppy read request");
+                    chs[2] < heads && (chs[3] == 0 || fixed) && cursor == transfer_size,
+                    "invalid or overlapping diagnostic disk read request");
             const unsigned sector = chs[1] & 63;
             const unsigned track = chs[0] | ((chs[1] & 0xc0) << 2);
-            Require(sector && sector <= SectorsPerTrack, "invalid floppy sector");
-            lba = (track * Heads + chs[2]) * SectorsPerTrack + sector - 1;
-            Require(lba + request_count <= image.size() / SectorSize, "floppy read exceeded its image");
+            Require(sector && sector <= spt, "invalid disk sector");
+            lba = (track * heads + chs[2]) * spt + sector - 1;
+            Require(lba + request_count <= media.size() / SectorSize, "disk read exceeded its image");
             cursor = 0;
             transfer_size = request_count * SectorSize;
             valid = 0;
             ++requests;
+            if (fixed) ++fixed_requests;
         }
     }
 
     uint8_t ReadPort(unsigned port) {
         if (port == 0x71) return CmosByte();
-        Require(port == 0xe4 && cursor < transfer_size, "read without a floppy byte");
-        return image[lba * SectorSize + cursor++];
+        if (fixed_cylinders) {
+            if (port == 0xe7) return uint8_t(fixed_cylinders - 1);
+            if (port == 0xe8) return uint8_t((((fixed_cylinders - 1) >> 2) & 0xc0) | fixed_spt);
+            if (port == 0xea) return uint8_t(fixed_heads - 1);
+            if (port >= 0xf8 && port <= 0xfb) {
+                constexpr unsigned shifts[] = {16,24,0,8};
+                return uint8_t((fixed_image.size() / SectorSize) >> shifts[port - 0xf8]);
+            }
+        }
+        if (port != 0xe4) {
+            std::ostringstream error;
+            error << "unexpected diagnostic port read " << std::hex << port << 'h';
+            throw std::runtime_error(error.str());
+        }
+        Require(cursor < transfer_size, "read without a pending disk byte");
+        return (chs[3] == 0x80 ? fixed_image : image)[lba * SectorSize + cursor++];
     }
 };
 
@@ -255,6 +365,10 @@ struct Memory {
     unsigned data_waits = 0;
     bool record_operands = true;
     DiagnosticDevices *devices = nullptr;
+#ifdef FES_PC286_VGA
+    NativeVga *vga = nullptr;
+    NativeAudio *audio = nullptr;
+#endif
     uint64_t timer_phase = 0;
     bool timer_pending = false;
 
@@ -296,6 +410,36 @@ struct Memory {
         const unsigned status = dut.status, addr = dut.address, lanes = dut.lanes;
         const bool data = status == MemRead || status == MemWrite;
         const unsigned word = addr & ~1u;
+#ifdef FES_PC286_VGA
+        if (audio) {
+            const bool audio_port = (status == Read || status == Write) && NativeAudio::IsPort(addr);
+            if (dut.phase == Ts && audio_port)
+                audio->Start(status == Write, addr, lanes, dut.wdata, tick);
+            audio->AdvanceGuestClock(tick);
+            if (dut.phase == Tc && audio_port) {
+                vga->AdvanceGuestClock();
+                dut.ready = audio->Ready();
+                if (dut.ready) dut.rdata = audio->Take();
+                Clock(dut);
+                ++tick;
+                return;
+            }
+        }
+        if (vga) {
+            const bool vga_memory = (data || status == Code) && NativeVga::IsMemory(addr);
+            const bool vga_port = (status == Read || status == Write) && NativeVga::IsPort(addr);
+            if (dut.phase == Ts && (vga_memory || vga_port))
+                vga->Start(vga_memory, status == Write || status == MemWrite, addr, lanes, dut.wdata);
+            vga->AdvanceGuestClock();
+            if (dut.phase == Tc && (vga_memory || vga_port)) {
+                dut.ready = vga->Ready();
+                if (dut.ready) dut.rdata = vga->Take();
+                Clock(dut);
+                ++tick;
+                return;
+            }
+        }
+#endif
         if (dut.phase == Ts && data) {
             if (record_operands) operands.push_back({tick, status, addr, lanes});
             waits = data_waits;
@@ -743,6 +887,35 @@ void ControlOperands(Vfes_286 &dut) {
                 mem.operands[i].addr == addresses[i], "far CALL operand read and frame push order");
 }
 
+void StackMultiple(Vfes_286 &dut) {
+    Memory mem;
+    const uint8_t program[] = {
+        0xb8,0x01,0x10,0xb9,0x02,0x10,0xba,0x03,0x10,0xbb,0x04,0x10,
+        0xbc,0x00,0x03,0xbd,0x06,0x10,0xbe,0x07,0x10,0xbf,0x08,0x10,
+        0x60,                              // PUSHA
+        0xc7,0x06,0xf6,0x02,0xad,0xde,     // overwrite saved SP with a different value
+        0xbb,0,0,0xbd,0,0,0xbe,0,0,0xbf,0,0,
+        0xb8,0,0,0xb9,0,0,0xba,0,0,
+        0x61,                              // POPA must ignore saved SP
+        0x89,0x26,0x00,0x02,              // MOV [200h],SP
+        0xbc,0x00,0x04,0x60,              // move the stack and push restored registers
+        0x6a,0x80,0x68,0x34,0x12,         // PUSH sign-extended byte and literal word
+        0xf4,
+    };
+    std::copy(std::begin(program), std::end(program), mem.bytes.begin());
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 512 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    const auto word = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
+    Require(dut.halted && dut.ip == sizeof(program) && word(0x200) == 0x300 &&
+            word(0x3f6) == 0x400 && word(0x3ee) == 0xff80 && word(0x3ec) == 0x1234,
+            "PUSHA/POPA old SP or immediate PUSH sign extension");
+    for (unsigned i = 0; i < 8; ++i) {
+        if (i == 4) continue;
+        Require(word(0x3fe - 2 * i) == 0x1001 + i &&
+                word(0x2fe - 2 * i) == 0x1001 + i, "PUSHA/POPA register order");
+    }
+}
+
 void TestImmediate(Vfes_286 &dut) {
     Memory mem;
     const uint8_t program[] = {
@@ -826,14 +999,42 @@ void NegateAndFlagTransfer(Vfes_286 &dut) {
             "NEG data/flags or LAHF/SAHF flag transfer");
 }
 
+#ifdef FES_PC286_VGA
+void NativeSpeakerControl(Vfes_286 &dut) {
+    Memory mem;
+    NativeVga vga;
+    NativeAudio audio;
+    mem.vga = &vga;
+    mem.audio = &audio;
+    const uint8_t program[] = {
+        0xb0,0xb6,0xe6,0x43,             // PIT counter 2 mode 3, low/high bytes
+        0xb0,0xa9,0xe6,0x42,
+        0xb0,0x04,0xe6,0x42,             // 1193 ticks, approximately 1 kHz
+        0xb0,0x03,0xe6,0x61,0xe4,0x61,   // enable and read port B
+        0xb9,0x00,0x30,0xe2,0xfe,        // allow several periods
+        0xf4,
+    };
+    std::copy(std::begin(program), std::end(program), mem.bytes.begin());
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 250'000 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && dut.ip == sizeof(program) && (dut.al & 3) == 3 &&
+            audio.requests == 5 && audio.port_writes == 1 && audio.speaker_edges > 3,
+            "native I/O did not drive the AT PIT and speaker");
+    std::cout << "PC286 native: PIT and speaker drive through native READY waits PASS\n";
+}
+#endif
+
 void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
-                      const std::string &rom_path, const std::string &kernel_path) {
+                      const std::string &rom_path, const std::string &kernel_path,
+                      const char *fixed_path, const char *vga_path, const char *frame_path,
+                      const char *speaker_path, unsigned game_clocks) {
     constexpr unsigned entry = 0x7c00, destination = 0x27a00, kernel_entry = 0x600;
     std::ifstream disk_file(path, std::ios::binary);
     DiagnosticDevices disk;
     disk.image.assign(std::istreambuf_iterator<char>(disk_file), {});
     Require(disk.image.size() == 360 * 1024 && disk.image[510] == 0x55 && disk.image[511] == 0xaa,
             "cannot read FreeDOS 360 KiB floppy: " + path);
+    if (fixed_path) disk.AttachFixedDisk(fixed_path);
     const auto sector = disk.image.begin();
     std::ifstream rom_file(rom_path, std::ios::binary);
     const std::vector<uint8_t> rom(std::istreambuf_iterator<char>(rom_file), {});
@@ -848,6 +1049,23 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     std::copy_n(sector, 512, mem.bytes.begin() + entry);
     std::copy(rom.begin(), rom.end(), mem.bytes.begin() + 0x0f0000);
     std::copy(rom.begin(), rom.end(), mem.bytes.begin() + 0xff0000);
+#ifdef FES_PC286_VGA
+    NativeVga vga;
+    NativeAudio audio;
+    if (vga_path) {
+        std::ifstream input(vga_path, std::ios::binary);
+        const std::vector<uint8_t> vga_rom(std::istreambuf_iterator<char>(input), {});
+        Require(vga_rom.size() == 0x8000 && vga_rom[0] == 0x55 && vga_rom[1] == 0xaa,
+                "expected the pinned 32 KiB LGPL VGA ROM");
+        std::copy(vga_rom.begin(), vga_rom.end(), mem.bytes.begin() + 0xc0000);
+        mem.vga = &vga;
+        mem.audio = &audio;
+    }
+#else
+    (void)vga_path;
+    (void)frame_path;
+    (void)speaker_path;
+#endif
     // Test firmware comes with a minimal IVT populated by the harness. The
     // guest takes its normal INT and IRET paths from the original boot sector.
     const auto vector = [&](unsigned number, uint8_t page) {
@@ -872,6 +1090,7 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     mem.bytes[0x464] = 0x03;
     const uint8_t timer[] = {0x58,0x00,0x0c,0x00,0x00}; // BIOS tick count at noon, no rollover.
     std::copy(std::begin(timer), std::end(timer), mem.bytes.begin() + 0x46c);
+    mem.bytes[0x475] = fixed_path ? 1 : 0;
     Begin(dut, false, 0, 0, 0);
     bool saw_disk = false, saw_copy = false, saw_fat = false, saw_service = false;
     bool first_read = false, reached_kernel = false, ran_mover = false;
@@ -1018,6 +1237,70 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     Require(returned_to_prompt && disk.requests > reads_at_prompt && disk.cursor == disk.transfer_size,
             "FreeCOM did not read and TYPE FESXT.TXT then return to the prompt at " + guest_pc());
     std::cout << "PC286 native: FreeDOS A:\\> accepted TYPE FESXT.TXT and returned to the prompt\n";
+
+    if (!fixed_path) return;
+    const auto queue_line = [&](std::string_view command) {
+        constexpr std::string_view symbols = "1234567890QWERTYUIOPASDFGHJKLZXCVBNM :\\.\r";
+        constexpr uint8_t scans[] = {
+            2,3,4,5,6,7,8,9,10,11, 0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,
+            0x1e,0x1f,0x20,0x21,0x22,0x23,0x24,0x25,0x26, 0x2c,0x2d,0x2e,0x2f,0x30,0x31,0x32,
+            0x39,0x27,0x2b,0x34,0x1c,
+        };
+        for (auto ascii : command) {
+            const auto idx = symbols.find(ascii);
+            Require(idx < sizeof(scans), "invalid fixture console key");
+            mem.QueueBiosKey((uint16_t(scans[idx]) << 8) | uint8_t(ascii));
+        }
+    };
+    Require(disk.fixed_requests > 0, "FreeDOS did not read the fixed disk during boot");
+    const std::string_view commands[] = {"C:\r","CD \\ULTIMA6\r","ULTIMA6\r"};
+    const std::string_view prompts[] = {"C:\\>","C:\\ULTIMA6>"};
+    unsigned stage = 0;
+    size_t cursor = disk.console.size();
+    queue_line(commands[stage++]);
+    try {
+        for (unsigned i = 0; i < game_clocks; ++i) {
+            if (dut.halted || dut.unsupported || dut.cs == 0xcccc) break;
+            if (stage < 3 && disk.console.find(prompts[stage - 1], cursor) != std::string::npos) {
+                cursor = disk.console.size();
+                queue_line(commands[stage++]);
+            }
+#ifdef FES_PC286_VGA
+            if (i && i % 4'000'000 == 0) {
+                std::cerr << "PC286 private probe +" << i << " clocks, PC=" << guest_pc()
+                          << ", video mode=" << std::hex << unsigned(mem.bytes[0x449]) << std::dec
+                          << ", frames=" << vga.FrameCount() << ", speaker edges=" << audio.speaker_edges << '\n';
+                vga.Capture(frame_path);
+            }
+#endif
+            mem.Step(dut);
+        }
+    } catch (const std::runtime_error &error) {
+        std::cerr << "PC286 private device stop: " << error.what() << '\n';
+    }
+#ifdef FES_PC286_VGA
+    std::cerr << "VGA I/O=" << vga.port_requests << ", VGA memory=" << vga.memory_requests
+              << ", frames=" << vga.FrameCount() << ", last port=" << std::hex << vga.last_port << "h"
+              << std::dec << ", retrace reads low/high=" << vga.retrace_reads[0] << '/' << vga.retrace_reads[1] << '\n';
+    std::cerr << disk.vga_debug;
+    if (frame_path) vga.Capture(frame_path);
+    if (speaker_path) audio.Save(speaker_path);
+    std::cerr << "PIT/port B I/O=" << audio.requests << ", port 61h writes=" << audio.port_writes
+              << ", speaker edges=" << audio.speaker_edges << '\n';
+#endif
+    std::cerr << disk.console << '\n';
+    std::ostringstream error;
+    error << "private game probe stopped at " << guest_pc() << ", commands queued=" << stage
+          << ", fixed reads=" << disk.fixed_requests << ", bytes=";
+    const unsigned address = 16u * dut.cs + dut.ip;
+    for (unsigned a = address - std::min(address, 32u); a < address + 16; ++a) {
+        if (a == address) error << "| ";
+        error << std::hex << unsigned(mem.bytes[a]) << ' ';
+    }
+    error << "; IRQ0 vector=";
+    for (unsigned i = 0; i < 4; ++i) error << std::hex << unsigned(mem.bytes[0x20 + i]) << ' ';
+    error << "; CPU halted=" << unsigned(dut.halted) << ", unsupported=" << unsigned(dut.unsupported);
+    throw std::runtime_error(error.str());
 }
 
 void SegmentEndAndUnsupported(Vfes_286 &dut) {
@@ -1044,14 +1327,21 @@ void SegmentEndAndUnsupported(Vfes_286 &dut) {
 } // namespace
 
 int main(int argc, char **argv) {
-    if (argc != 5) {
-        std::cerr << "usage: Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel\n";
+#ifdef FES_PC286_VGA
+    const bool game = argc == 10;
+#else
+    const bool game = false;
+#endif
+    if (argc != 5 && !game) {
+        std::cerr << "usage: Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel"
+                     " [private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks]\n";
         return 2;
     }
     try {
         Vfes_286 dut;
         Replay(dut, argv[1]);
         WaitStates(dut);
+        PortWidths(dut);
         WarmLoop(dut);
         SegmentEndAndUnsupported(dut);
         OddOperand(dut);
@@ -1064,12 +1354,18 @@ int main(int argc, char **argv) {
         AbsoluteMovesAndIncDec(dut);
         StackOperands(dut);
         ControlOperands(dut);
+        StackMultiple(dut);
         TestImmediate(dut);
         ExchangeMemory(dut);
         NegateAndFlagTransfer(dut);
+#ifdef FES_PC286_VGA
+        NativeSpeakerControl(dut);
+#endif
         std::cout << "PC286 native: stack/control operands, immediate TEST, memory XCHG and flag transfer PASS\n";
         std::cout << "PC286 native: SCAS, count branches, NOT, absolute MOV and grouped INC/DEC PASS\n";
-        FreeDosBootstrap(dut, argv[2], argv[3], argv[4]);
+        FreeDosBootstrap(dut, argv[2], argv[3], argv[4], game ? argv[5] : nullptr,
+                         game ? argv[6] : nullptr, game ? argv[7] : nullptr, game ? argv[8] : nullptr,
+                         game ? unsigned(std::stoul(argv[9])) : 0);
         dut.final();
         std::cout << "PC286 native: reset alias, READY waits, working loop, odd CS limit, odd data word and unsupported-op stop PASS\n";
     } catch (const std::exception &error) {

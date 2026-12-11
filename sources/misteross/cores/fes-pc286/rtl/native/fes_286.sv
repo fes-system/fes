@@ -35,6 +35,7 @@ module fes_286 (
         MEM_LODS, MEM_STOS, MEM_CMPS_SRC, MEM_CMPS_DST, MEM_SCAS,
         MEM_NOT_LOAD, MEM_NEG_LOAD, MEM_XCHG_LOAD, MEM_XCHG_STORE,
         STACK_PUSH, STACK_PUSH_LOAD, STACK_POP_GPR, STACK_POP_SEG, STACK_POP_FLAGS, STACK_POP_LOAD, STACK_POP_STORE,
+        STACK_PUSHA, STACK_POPA,
         STACK_CALL_IP, STACK_CALL_CS, NEAR_CALL_LOAD, NEAR_JUMP_LOAD, STACK_RET, STACK_RETF_IP, STACK_RETF_CS,
         INT_PUSH_FLAGS, INT_PUSH_CS, INT_PUSH_IP, INT_READ_IP, INT_READ_CS,
         IRET_READ_IP, IRET_READ_CS, IRET_READ_FLAGS
@@ -61,6 +62,10 @@ module fes_286 (
     logic [7:0] int_vector;
     wire [15:0] push_offset = gpr[SP] - 16'd2;
     wire [15:0] pop_offset = gpr[SP] + 16'd2;
+    logic [15:0] pusha_sp;
+    logic [2:0] stack_multi_index;
+    wire [2:0] pusha_index = stack_multi_index + 3'd1;
+    wire [2:0] popa_index = stack_multi_index == BP ? BX : stack_multi_index - 3'd1;
     logic [2:0] mem_dest, mem_alu_operation;
     logic mem_alu_dest_memory;
     logic [15:0] mem_alu_other;
@@ -84,8 +89,8 @@ module fes_286 (
     wire [15:0] movs_step = flags[DF] ? (mem_word ? 16'hfffe : 16'hffff) :
                                                  (mem_word ? 16'd2 : 16'd1);
     logic refill_after_branch;
-    logic [7:0] io_port;
-    logic io_read;
+    logic [15:0] io_port, io_next_ip, io_value;
+    logic io_read, io_word, io_second;
     logic [7:0] io_byte;
 
     // The address unit has a hidden CS base on reset. A 17-bit cursor
@@ -114,6 +119,8 @@ module fes_286 (
     wire accept, complete;
     wire code_done = complete && status == CODE;
     wire io_done = complete && (status == IOR || status == IOW);
+    wire io_split = io_done && io_word && io_port[0] && !io_second;
+    wire io_finish = io_done && !io_split;
     wire [2:0] fill = code_done ? (lanes == 2'b11 ? 3'd2 : 3'd1) : 3'd0;
     wire decoded_t assembled;
     wire decoded_bytes_ready, decode_halt;
@@ -234,9 +241,9 @@ module fes_286 (
     wire [15:0] source_segment = segment[decoded[0].segment_override ? decoded[0].segment_index : DS];
     wire cold_ready = initial_reads == 2'd3 ||
                       (fetch_ip[16] && (phase == 0 || code_done));
-    wire dispatch = (eu == EU_IDLE || (eu == EU_IORW && io_done && !io_read)) &&
+    wire dispatch = (eu == EU_IDLE || (eu == EU_IORW && io_finish && !io_read)) &&
                     clocks_left == 0 && cold_ready && decoded_count != 0 && !unsupported && !halted;
-    wire [15:0] dispatch_ip = ip + (io_done ? 16'd2 : 16'd0);
+    wire [15:0] dispatch_ip = io_finish ? io_next_ip : ip;
     wire [15:0] next_ip = dispatch_ip + 16'(decoded[0].length);
     wire decode = decoded_bytes_ready && (decoded_count < 3 || dispatch) &&
                   !stop_decode && !unsupported && !halted;
@@ -258,20 +265,23 @@ module fes_286 (
                  next_byte_count + (one_byte ? 4'd1 : 4'd2) <= 4'd6 &&
                  !(refill_after_branch && stop_decode &&
                    (initial_reads == 3 || (initial_reads == 2 && code_done)));
-    wire out_in = eu == EU_DELAY && clocks_left == 1;
+    wire out_in = (eu == EU_DELAY && clocks_left == 1) || io_split;
     wire halt_status = eu == EU_HALT;
     wire restart = eu == EU_REDIRECT && clocks_left == 1;
     wire select_fetch = !halt_status && !out_in && !data_request;
     wire [3:0] req_status = halt_status ? HALT : out_in ? (io_read ? IOR : IOW) :
                             data_request ? (data_write ? MEMW : MEMR) : CODE;
-    wire [23:0] req_address = halt_status ? 24'd2 : out_in ? {16'd0, io_port} :
+    wire [15:0] io_address = io_port + 16'(io_split);
+    wire [23:0] req_address = halt_status ? 24'd2 : out_in ? {8'd0, io_address} :
                              data_request ? data_address :
                              restart ? branch_base + {8'd0, branch_ip} :
                              base + {8'd0, fetch_ip[15:0]};
-    wire [1:0] req_lanes = halt_status ? 2'b00 : out_in ? (io_port[0] ? 2'b10 : 2'b01) :
+    wire [1:0] req_lanes = halt_status ? 2'b00 : out_in ? (io_split ? 2'b01 :
+                          io_port[0] ? 2'b10 : io_word ? 2'b11 : 2'b01) :
                           data_request ? data_lanes :
                           restart ? (branch_ip[0] ? 2'b10 : 2'b11) : fetch_lanes;
-    wire [15:0] req_wdata = io_port[0] ? {al, 8'd0} : {8'd0, al};
+    wire [15:0] req_wdata = io_split ? {8'd0, gpr[AX][15:8]} : io_port[0] ? {al, 8'd0} :
+                           io_word ? gpr[AX] : {8'd0, al};
 
     fes_286_data operand (
         .clk(clk), .reset(reset), .start(eu == EU_DATA_START), .write(mem_write),
@@ -378,6 +388,8 @@ module fes_286 (
             mem_op <= MEM_STORE;
             pop_selector <= 0;
             pop_destination <= 0;
+            pusha_sp <= 0;
+            stack_multi_index <= 0;
             mem_write <= 0;
             mem_word <= 0;
             mem_address <= 0;
@@ -423,7 +435,11 @@ module fes_286 (
             for (int i = 0; i < 3; i++) decoded[i] <= 0;
             clocks_left <= 0;
             io_port <= 0;
+            io_next_ip <= 0;
+            io_value <= 0;
             io_read <= 0;
+            io_word <= 0;
+            io_second <= 0;
             io_byte <= 0;
             halted <= 0;
             unsupported <= 0;
@@ -485,18 +501,22 @@ module fes_286 (
                         eu <= EU_IORW;
                     end
                 EU_IORW: if (io_done) begin
-                    if (io_read) begin
-                        io_byte <= lanes[1] ? rdata[15:8] : rdata[7:0];
-                        // Bus sampling and AL writeback occupy separate clocks.
+                    if (io_split) begin
+                        io_byte <= rdata[15:8];
+                        io_second <= 1;
+                    end else if (io_read) begin
+                        io_value <= io_second ? {rdata[7:0], io_byte} :
+                                    io_word ? rdata : {8'd0, lanes[1] ? rdata[15:8] : rdata[7:0]};
+                        // Bus sampling and accumulator commit occupy separate clocks.
                         eu <= EU_IN_STORE;
                     end else begin
-                        ip <= ip + 16'd2;
+                        ip <= io_next_ip;
                         eu <= EU_IDLE;
                     end
                 end
                 EU_IN_STORE: begin
-                    gpr[AX][7:0] <= io_byte;
-                    ip <= ip + 16'd2;
+                    write_reg(AX, io_word, io_value);
+                    ip <= io_next_ip;
                     eu <= EU_IDLE;
                 end
                 EU_DATA_START: if (!data_busy) eu <= EU_DATA_WAIT;
@@ -633,6 +653,27 @@ module fes_286 (
                             gpr[SP] <= pop_offset;
                             finish_memory();
                         end
+                        STACK_PUSHA: begin
+                            gpr[SP] <= push_offset;
+                            if (stack_multi_index == DI) finish_memory();
+                            else begin
+                                stack_multi_index <= pusha_index;
+                                continue_memory(STACK_PUSHA, 1, 1, segment[SS], push_offset - 16'd2,
+                                                pusha_index == SP ? pusha_sp : gpr[pusha_index]);
+                            end
+                        end
+                        STACK_POPA: begin
+                            // The saved SP slot is skipped. SP follows the
+                            // stack, not the value saved in that slot.
+                            write_reg(stack_multi_index, 1, data_rdata);
+                            gpr[SP] <= pop_offset + (stack_multi_index == BP ? 16'd2 : 16'd0);
+                            if (stack_multi_index == AX) finish_memory();
+                            else begin
+                                stack_multi_index <= popa_index;
+                                continue_memory(STACK_POPA, 0, 1, segment[SS],
+                                                pop_offset + (stack_multi_index == BP ? 16'd2 : 16'd0), 0);
+                            end
+                        end
                         STACK_POP_GPR, STACK_POP_SEG, STACK_POP_FLAGS: begin
                             gpr[SP] <= pop_offset;
                             case (mem_op)
@@ -756,9 +797,12 @@ module fes_286 (
                         ip <= next_ip;
                         clocks_left <= 1;
                     end
-                    8'he4, 8'he6: begin
-                        io_port <= insn[15:8];
-                        io_read <= op == 8'he4;
+                    8'he4, 8'he5, 8'he6, 8'he7, 8'hec, 8'hed, 8'hee, 8'hef: begin
+                        io_port <= op[3] ? gpr[DX] : {8'd0, insn[15:8]};
+                        io_read <= !op[1];
+                        io_word <= word_op;
+                        io_second <= 0;
+                        io_next_ip <= next_ip;
                         clocks_left <= 2;
                         eu <= EU_DELAY;
                     end
@@ -902,6 +946,23 @@ module fes_286 (
                         access_memory(STACK_PUSH, 1, 1, segment[SS], push_offset, gpr[op[2:0]], 0);
                     8'h58, 8'h59, 8'h5a, 8'h5b, 8'h5c, 8'h5d, 8'h5e, 8'h5f:
                         access_memory(STACK_POP_GPR, 0, 1, segment[SS], gpr[SP], 0, op[2:0]);
+                    8'h60: begin
+                        if (gpr[SP] < 16) unsupported <= 1;
+                        else begin
+                            pusha_sp <= gpr[SP];
+                            stack_multi_index <= AX;
+                            access_memory(STACK_PUSHA, 1, 1, segment[SS], push_offset, gpr[AX], 0);
+                        end
+                    end
+                    8'h61: begin
+                        if (gpr[SP] > 16'hfff0) unsupported <= 1;
+                        else begin
+                            stack_multi_index <= DI;
+                            access_memory(STACK_POPA, 0, 1, segment[SS], gpr[SP], 0, 0);
+                        end
+                    end
+                    8'h68, 8'h6a: access_memory(STACK_PUSH, 1, 1, segment[SS], push_offset,
+                                              op[1] ? {{8{insn[15]}}, insn[15:8]} : insn[23:8], 0);
                     8'h06, 8'h0e, 8'h16, 8'h1e:
                         access_memory(STACK_PUSH, 1, 1, segment[SS], push_offset, segment[op[4:3]], 0);
                     8'h07, 8'h17, 8'h1f:

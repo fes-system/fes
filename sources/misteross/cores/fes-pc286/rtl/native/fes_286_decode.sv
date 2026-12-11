@@ -47,8 +47,9 @@ module fes_286_decode (
         rm = body[10:8];
         disp = mode == 2 || (mode == 0 && rm == 6) ? 4'd2 : mode == 1 ? 4'd1 : 4'd0;
         casez (op)
-            8'hb?, 8'ha8, 8'he4, 8'he6, 8'heb, 8'hcd: body_size = op[7:3] == 5'b10111 ? 4'd3 : 4'd2;
-            8'b101000??, 8'ha9, 8'hc2, 8'hca, 8'he8, 8'he9: body_size = 3;
+            8'hb?, 8'h6a, 8'ha8, 8'he4, 8'he5, 8'he6, 8'he7, 8'heb, 8'hcd:
+                body_size = op[7:3] == 5'b10111 ? 4'd3 : 4'd2;
+            8'b101000??, 8'h68, 8'ha9, 8'hc2, 8'hca, 8'he8, 8'he9: body_size = 3;
             8'b00???00?, 8'b00???01?: body_size = 4'd2 + disp;
             8'b00???10?: body_size = op[0] ? 4'd3 : 4'd2;
             8'h80, 8'h83, 8'hc0, 8'hc1: body_size = 4'd3 + disp;
