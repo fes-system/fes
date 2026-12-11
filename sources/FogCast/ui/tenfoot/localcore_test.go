@@ -38,23 +38,24 @@ func TestHostModeLeavesKitUnset(t *testing.T) {
 	h := newRoomHost(t)
 	var pack rooms.Pack
 	for _, candidate := range rooms.Examples() {
-		if candidate.ID == "example.fes-cores" {
+		if candidate.ID == "example.home" {
 			pack = candidate
 		}
 	}
 	if !pack.Valid() {
-		t.Fatal("example.fes-cores missing")
+		t.Fatal("example.home missing")
 	}
 	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "home.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{pack}), "")
 	app.SetHomeRooms(true)
-	app.SetHomeRoom("example.fes-cores")
+	app.SetHomeRoom("example.home")
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	// With no kit the host library alone decides; it has no machine
 	// entries here, so every family is Unavailable and nothing launches.
-	snap := waitFor(t, app, "families unavailable", homeFamilySettled)
+	openKitHomeSystems(t, app)
+	snap := waitFor(t, app, "families unavailable", kitHomeSystemsSettled)
 	if d := snap.Room.Destination; d.Kind != rooms.KindFamily || d.Availability != rooms.AvailUnavailable {
 		t.Fatalf("host Home %+v", d)
 	}

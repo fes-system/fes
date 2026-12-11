@@ -8,8 +8,8 @@ import (
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
-// Exercise the actual installed-cores Home room with only the controls on a
-// sparse pad or keyboard. The compact layout has no hero action row.
+// Exercise the kit Home room with only the controls on a sparse pad or
+// keyboard.
 func TestHomeDirectionalRoutesAndReturn(t *testing.T) {
 	inputs := []struct {
 		name                           string
@@ -26,16 +26,9 @@ func TestHomeDirectionalRoutesAndReturn(t *testing.T) {
 					host := newRoomHost(t)
 					app := startHomeLoungeOn(t, host, t.TempDir(), &fakeLocalCores{cores: homeFixtureCores()}, size[0], size[1], true)
 					app.NoteInput(input.kind, 1)
-					initial := waitFor(t, app, "Home family", homeFamilySettled)
-					app.HandleCommand(input.up, time.Now())
-					if initial.Room.Hero {
-						if !app.Snapshot().BrowseActions.Focused {
-							t.Fatal("Up did not enter the hero actions")
-						}
-						app.HandleCommand(input.up, time.Now())
-					}
-					// Normalise the header to its first route regardless of which
-					// end the compact and hero layouts enter from.
+					waitFor(t, app, "Home", homeFamilySettled)
+					upToHeader(t, app, input.up)
+					// Normalise the header to its first route.
 					app.HandleCommand(input.left, time.Now())
 					app.HandleCommand(input.left, time.Now())
 					if got := app.Snapshot().Room.Destination; got.Kind != rooms.KindLibrary {
@@ -58,7 +51,7 @@ func TestHomeDirectionalRoutesAndReturn(t *testing.T) {
 					}
 					app.HandleCommand(input.back, time.Now())
 					waitFor(t, app, "back to Home", func(s Snapshot) bool {
-						return s.Room.Open && s.Room.ID == installedCoresHomeID && !s.Settings.Open && !s.RoomPicker.Open
+						return s.Room.Open && s.Room.ID == defaultHomeID && !s.Settings.Open && !s.RoomPicker.Open
 					})
 					if n := host.launchCount(); n != 0 {
 						t.Fatalf("visiting %s launched %d games", route, n)
@@ -84,11 +77,8 @@ func TestReleaseHomeDirectionalSettingsAndReturn(t *testing.T) {
 			t.Run(fmt.Sprintf("%s-%dx%d", input.name, size[0], size[1]), func(t *testing.T) {
 				app := startHomeLounge(t, &fakeLocalCores{cores: homeFixtureCores()}, size[0], size[1])
 				app.NoteInput(input.kind, 1)
-				initial := waitFor(t, app, "release Home", homeFamilySettled)
-				app.HandleCommand(input.up, time.Now())
-				if initial.Room.Hero {
-					app.HandleCommand(input.up, time.Now())
-				}
+				waitFor(t, app, "release Home", homeFamilySettled)
+				upToHeader(t, app, input.up)
 				for _, command := range []Command{input.left, input.right} {
 					app.HandleCommand(command, time.Now())
 					if got := app.Snapshot().Room.Destination; got.Kind != rooms.KindAction || got.Label != "Settings" {
@@ -99,9 +89,22 @@ func TestReleaseHomeDirectionalSettingsAndReturn(t *testing.T) {
 				waitFor(t, app, "Settings", func(s Snapshot) bool { return s.Settings.Open })
 				app.HandleCommand(input.back, time.Now())
 				waitFor(t, app, "back to release Home", func(s Snapshot) bool {
-					return s.Room.Open && s.Room.ID == installedCoresHomeID && !s.Settings.Open && !s.RoomPicker.Open
+					return s.Room.Open && s.Room.ID == defaultHomeID && !s.Settings.Open && !s.RoomPicker.Open
 				})
 			})
 		}
 	}
+}
+
+// upToHeader presses up until Home focuses a header route.
+func upToHeader(t *testing.T, app *App, up Command) {
+	t.Helper()
+	for i := 0; i < 16; i++ {
+		switch app.Snapshot().Room.Destination.Kind {
+		case rooms.KindLibrary, rooms.KindRoom, rooms.KindAction:
+			return
+		}
+		app.HandleCommand(up, time.Now())
+	}
+	t.Fatalf("Up did not reach the header: %+v", app.Snapshot().Room.Destination)
 }

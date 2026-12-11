@@ -98,11 +98,11 @@ shoulder buttons that are not Back / Home / Settings are passed through:
 | Guide | settings overlay (not delivered). A room can publish an allowlisted Settings destination; that is not this button |
 | hold B | Home (`CmdHome`; not delivered). Opens `home_room` when that pack can be opened; otherwise the rooms picker |
 
-Home's family tiles open their workbench; they do not launch a core. Play on a
-Recently played title starts that game. Up moves from the family tiles to the
-recent row when present, then to the hero actions and header. In the v1 release
-scope, Settings is the only Home header route and Back at the Home root keeps
-Home open. Show all cores restores Library and Systems routes. Library Down
+Home's family tiles open their core screen or workbench; they do not launch a
+core. Confirm on a game or a Continue title starts it. Up from Home's top row
+reaches the header. In the v1 release scope, Settings is the only Home header
+route and Back at the Home root keeps Home open. Show all cores adds the
+Library and Systems routes. Library Down
 from the bottom visible item row enters its Play/Details controls. Systems
 Confirm launches and its Set up control opens the selected model's setup.
 Independently installed rooms can publish game, library and nested-room
@@ -148,10 +148,8 @@ binding drive-by:
    does not apply inside an open room. No on-screen settings control.
 3. **Pads without a GUIDE button** have no gamepad System menu. Keyboard
    `o` is the tap fallback. Start remains Quit. Kit Home
-   (`example.fes-cores`) keeps Settings reachable from the hero layout and the
-   compact family list. Up from the family tiles reaches Recently played when
-   it is present, then the hero actions and Settings. Show all cores restores
-   the Library and Systems routes. Back at release Home keeps the root room
+   (`example.home`) keeps Settings reachable as a header route: Up from the
+   top row reaches it. Show all cores adds the Library and Systems routes. Back at release Home keeps the root room
    open; the room picker is used when Home cannot open. Other rooms still depend
    on GUIDE, `o`, or their own Settings destination.
    During a kit session, holding Select and Start on one pad for one second

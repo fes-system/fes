@@ -89,9 +89,8 @@ func TestReleaseHomeLibraryRemovesOnlyDisplayedCoreEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := startHomeLoungeOn(t, h, dir, cores, 1280, 720, false)
-	waitFor(t, app, "Sinclair Home", func(s Snapshot) bool {
-		return homeFamilySettled(s) && s.Room.Destination.Label == "Sinclair ZX81"
-	})
+	openKitHomeSystems(t, app)
+	focusSystemsTile(t, app, "Sinclair ZX81", func(Snapshot) bool { return true })
 	app.HandleCommand(CmdSelect, time.Now())
 	// The family tile opens the core screen; Expansions opens the workshop.
 	s := waitFor(t, app, "Sinclair core screen", func(s Snapshot) bool {

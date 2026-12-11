@@ -274,20 +274,6 @@ func (a *App) handleRoomLocked(cmd Command) {
 			return
 		}
 	}
-	if a.handleBrowseActionsLocked(cmd) {
-		return
-	}
-	if cmd == CmdUp && a.browseActionsAllowedLocked() {
-		// Home's lower rows take Up first. From its top row Up reaches the
-		// hero's actions, or the header when the hero has none.
-		if a.room.Input("up") || a.enterBrowseActionsLocked(0) {
-			a.applyRoomActionsLocked()
-			return
-		}
-		a.room.Input(homeHeaderCommand)
-		a.applyRoomActionsLocked()
-		return
-	}
 	if cmd == CmdSearch || cmd == CmdDetails {
 		// In the running machine's room, Y is the session's media shortcut,
 		// as it is over the game. Hardware cards have no details (#766).
@@ -306,10 +292,6 @@ func (a *App) handleRoomLocked(cmd Command) {
 	if cmd == CmdBack && a.setupRoomOpenLocked() {
 		// Back goes one setup step back; Welcome has nowhere to go.
 		a.runSetupActionLocked("setup_back")
-		return
-	}
-	if cmd == CmdBack && a.roomHeroDetail != "" {
-		a.roomHeroDetail = ""
 		return
 	}
 	if cmd == CmdBack {
@@ -567,12 +549,6 @@ func (a *App) openRoomDetailsLocked() {
 	}
 	if game, ok := dest.Game(); ok {
 		a.openRoomDetailsForLocked(game)
-		return
-	}
-	if key := heroDetailKey(dest); key != "" && a.room != nil && a.room.Hero() {
-		// The hero shows the package's identity and verbatim local status,
-		// or a family's models.
-		a.roomHeroDetail = key
 		return
 	}
 	if dest.LeaseHeld || dest.Status == rooms.InUseStatus {

@@ -27,7 +27,7 @@ func startFirstRunWithHost(t *testing.T, host *roomHost, dir string, w, h int) *
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)
-	app.SetHomeRoom(installedCoresHomeID)
+	app.SetHomeRoom(defaultHomeID)
 	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
 	app.SetFirstRun(true)
 	app.Start(t.Context())
@@ -122,16 +122,16 @@ func TestFirstRunSkipShowsTheBannerAndFinishSetupResumes(t *testing.T) {
 	}
 	app.HandleCommand(CmdSelect, time.Now())
 	snap = waitFor(t, app, "Home with the banner", func(s Snapshot) bool {
-		return homeFamilySettled(s) && roomTextHas(s, "Setup isn't finished") && roomHit(s, "family:6").ID != ""
+		return homeFamilySettled(s) && roomTextHas(s, "Setup isn't finished") && roomHit(s, "banner:1").ID != ""
 	})
 	if p := setupPrefs(t, dir); !p.SetupDone || !slices.Equal(p.SetupSkipped, []string{"controllers", "folders", "ready"}) {
 		t.Fatalf("Skip wrote %+v", p)
 	}
-	// Up from the tiles reaches the banner; its Finish setup resumes at the
+	// Up from the shelf reaches the banner; its Finish setup resumes at the
 	// first skipped step.
 	app.HandleCommand(CmdUp, time.Now())
 	snap = app.Snapshot()
-	if d := snap.Room.Destination; d.LauncherAction != "setup_resume" || heroDestinationCopy(snap).Primary != "Finish setup" {
+	if d := snap.Room.Destination; d.LauncherAction != "setup_resume" || d.Label != "Finish setup" {
 		t.Fatalf("banner %+v", d)
 	}
 	app.HandleCommand(CmdSelect, time.Now())
@@ -613,7 +613,7 @@ func TestFirstRunNativeRender(t *testing.T) {
 			app.HandleCommand(CmdRight, time.Now())
 			app.HandleCommand(CmdSelect, time.Now())
 			snap = waitFor(t, app, "Home with the banner", func(s Snapshot) bool {
-				return homeFamilySettled(s) && roomTextHas(s, "Setup isn't finished") && roomHit(s, "family:6").ID != ""
+				return homeFamilySettled(s) && roomTextHas(s, "Setup isn't finished") && roomHit(s, "banner:1").ID != ""
 			})
 			writeHomeScreenshot(t, snap, "setup-skipped")
 		})

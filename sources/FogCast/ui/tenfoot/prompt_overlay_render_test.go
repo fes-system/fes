@@ -190,10 +190,10 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 			},
 		},
 		{
-			name:        "hero action prompt",
+			name:        "action button prompt",
 			keyFragment: "Play",
 			draw: func(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
-				heroButton(snap, dev, labels, used, 20, 20, heroButtonH, "A", "Play", true)
+				loungeButton(snap, dev, labels, used, 20, 20, loungeButtonH, "A", "Play", true)
 			},
 			set: func(*Snapshot) string { return "A  Play" },
 		},
@@ -253,7 +253,7 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 	}
 }
 
-func TestHeroTextPromptsUseTheConnectedPadGlyphs(t *testing.T) {
+func TestCheckingPromptUsesTheConnectedPadGlyphs(t *testing.T) {
 	families := []struct {
 		name   string
 		family gfx.PromptFamily
@@ -266,9 +266,6 @@ func TestHeroTextPromptsUseTheConnectedPadGlyphs(t *testing.T) {
 			snap := Snapshot{Affinity: InputGamepad, Prompts: NewPadPrompts(family.family, nil)}
 			if got, want := waitAckCopy(snap), "Still checking. Press "+snap.padHint("A")+" again once it has finished."; got != want {
 				t.Fatalf("checking prompt = %q, want %q", got, want)
-			}
-			if got, want := heroStopCopyFor(snap), "Stop: hold "+snap.padHint("SELECT")+" + "+snap.padHint("START")+" for one second."; got != want {
-				t.Fatalf("stop prompt = %q, want %q", got, want)
 			}
 		})
 	}

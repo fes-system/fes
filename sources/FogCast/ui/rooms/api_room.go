@@ -178,7 +178,6 @@ func (r *Instance) installRoom() *lua.LTable {
 	colors.RawSetString("classes", classes)
 	t.RawSetString("theme", colors)
 	r.roomTable = t
-	r.setHeroTable()
 	return t
 }
 
