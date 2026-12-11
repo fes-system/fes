@@ -71,3 +71,18 @@ set_ier:
 	MOVW R2, 0x04(R0)
 	DSB $15
 	RET
+
+TEXT ·dwPutBlocking(SB),NOSPLIT|NOFRAME,$0-9
+	MOVD base+0(FP), R1
+	MOVBU c+8(FP), R0
+	MOVD $100000, R3
+put_wait:
+	MOVWU 0x14(R1), R2
+	TBNZ $5, R2, put_send
+	SUB $1, R3
+	CBNZ R3, put_wait
+	RET
+put_send:
+	MOVW R0, (R1)
+	DSB $15
+	RET

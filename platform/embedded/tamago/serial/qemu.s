@@ -81,3 +81,12 @@ set_imsc:
 	MOVW R2, 0x38(R0)
 	DSB $15
 	RET
+
+TEXT ·pl011PutBlocking(SB),NOSPLIT|NOFRAME,$0-1
+	MOVD $0x09000000, R1
+	MOVBU c+0(FP), R0
+put_wait:
+	MOVWU 0x18(R1), R2
+	TBNZ $5, R2, put_wait
+	MOVW R0, (R1)
+	RET

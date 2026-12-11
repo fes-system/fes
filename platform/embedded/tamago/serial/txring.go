@@ -2,35 +2,57 @@
 
 package serial
 
-import "sync"
+import "sync/atomic"
 
 const (
 	txRingSize = 4096
 	txRingMask = txRingSize - 1
 )
 
-// TXRing is a fixed 4 KiB line-atomic byte ring buffer shared between async
-// frame/console writers and interrupt-driven UART TX drains.
+// TXRing is a fixed 4 KiB line-atomic SPSC byte ring buffer safe for
+// lock-free nosplit console serialization alongside IRQ-driven UART TX drains.
 type TXRing struct {
-	mu   sync.Mutex
 	buf  [txRingSize]byte
-	head uint32
-	tail uint32
+	head atomic.Uint32
+	tail atomic.Uint32
 }
 
-func (r *TXRing) lenLocked() int {
-	return int(r.head - r.tail)
+//go:nosplit
+func (r *TXRing) emptyNoSplit() bool {
+	return r.head.Load() == r.tail.Load()
 }
 
-// Len returns the number of bytes currently queued in the ring.
+//go:nosplit
+func (r *TXRing) popNoSplit() (byte, bool) {
+	tail := r.tail.Load()
+	if r.head.Load() == tail {
+		return 0, false
+	}
+	b := r.buf[tail&txRingMask]
+	r.tail.Store(tail + 1)
+	return b, true
+}
+
+// Len returns a bounded snapshot of the number of bytes queued in the ring.
 func (r *TXRing) Len() int {
 	if r == nil {
 		return 0
 	}
-	r.mu.Lock()
-	n := r.lenLocked()
-	r.mu.Unlock()
-	return n
+	for {
+		tail1 := r.tail.Load()
+		head := r.head.Load()
+		tail2 := r.tail.Load()
+		if tail1 == tail2 {
+			diff := int32(head - tail1)
+			if diff < 0 {
+				return 0
+			}
+			if diff > txRingSize {
+				return txRingSize
+			}
+			return int(diff)
+		}
+	}
 }
 
 // Free returns the remaining free capacity of the ring in bytes.
@@ -38,10 +60,7 @@ func (r *TXRing) Free() int {
 	if r == nil {
 		return 0
 	}
-	r.mu.Lock()
-	n := txRingSize - r.lenLocked()
-	r.mu.Unlock()
-	return n
+	return txRingSize - r.Len()
 }
 
 // WriteAtomic enqueues the entire slice p or returns false without modifying
@@ -50,32 +69,32 @@ func (r *TXRing) WriteAtomic(p []byte) bool {
 	if r == nil || len(p) == 0 || len(p) > txRingSize {
 		return false
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(p) > txRingSize-r.lenLocked() {
+	head := r.head.Load()
+	if len(p) > txRingSize-int(head-r.tail.Load()) {
 		return false
 	}
-	firstIdx := int(r.head & txRingMask)
+	firstIdx := int(head & txRingMask)
 	first := min(len(p), txRingSize-firstIdx)
 	copy(r.buf[firstIdx:firstIdx+first], p[:first])
 	if first < len(p) {
 		copy(r.buf[:len(p)-first], p[first:])
 	}
-	r.head += uint32(len(p))
+	r.head.Store(head + uint32(len(p)))
 	return true
 }
 
 // Peek returns the oldest queued byte without removing it.
+//
+//go:nosplit
 func (r *TXRing) Peek() (byte, bool) {
 	if r == nil {
 		return 0, false
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.head == r.tail {
+	tail := r.tail.Load()
+	if r.head.Load() == tail {
 		return 0, false
 	}
-	return r.buf[r.tail&txRingMask], true
+	return r.buf[tail&txRingMask], true
 }
 
 // Pop removes and returns the oldest queued byte.
@@ -83,28 +102,22 @@ func (r *TXRing) Pop() (byte, bool) {
 	if r == nil {
 		return 0, false
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.head == r.tail {
-		return 0, false
-	}
-	b := r.buf[r.tail&txRingMask]
-	r.tail++
-	return b, true
+	return r.popNoSplit()
 }
 
 // Consume removes up to n queued bytes starting from the oldest byte.
+//
+//go:nosplit
 func (r *TXRing) Consume(n int) {
 	if r == nil || n <= 0 {
 		return
 	}
-	r.mu.Lock()
-	unread := r.lenLocked()
+	tail := r.tail.Load()
+	unread := int(r.head.Load() - tail)
 	if n > unread {
 		n = unread
 	}
-	r.tail += uint32(n)
-	r.mu.Unlock()
+	r.tail.Store(tail + uint32(n))
 }
 
 // Reset discards all queued bytes in the ring.
@@ -112,8 +125,6 @@ func (r *TXRing) Reset() {
 	if r == nil {
 		return
 	}
-	r.mu.Lock()
-	r.head = 0
-	r.tail = 0
-	r.mu.Unlock()
+	r.head.Store(0)
+	r.tail.Store(0)
 }

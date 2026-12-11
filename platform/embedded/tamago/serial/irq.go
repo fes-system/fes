@@ -15,14 +15,16 @@ import (
 )
 
 var (
-	rxRing    Ring
-	txRing    TXRing
-	txDrainMu sync.Mutex
-	rxReady   = make(chan struct{}, 1)
-	rxBytes   atomic.Uint64
-	rxErrors  ErrorCounters
-	irqActive atomic.Bool
-	irqCount  atomic.Uint64
+	rxRing       Ring
+	txRing       TXRing
+	txWriteMu    sync.Mutex
+	txHWLock     atomic.Uint32
+	txSyncInLine atomic.Bool
+	rxReady      = make(chan struct{}, 1)
+	rxBytes      atomic.Uint64
+	rxErrors     ErrorCounters
+	irqActive    atomic.Bool
+	irqCount     atomic.Uint64
 )
 
 // Read returns the next received console byte without blocking.
@@ -95,6 +97,7 @@ func EnableIRQ(g *gic.Controller) error {
 	g.Disable(id)
 	rxRing.Reset()
 	txRing.Reset()
+	txSyncInLine.Store(false)
 	rxErrors.Reset()
 	rxBytes.Store(0)
 	irqCount.Store(0)
@@ -112,10 +115,63 @@ func EnableIRQ(g *gic.Controller) error {
 	return nil
 }
 
+//go:nosplit
+func txHWAcquire() bool {
+	for i := 0; i < 100000; i++ {
+		if txHWLock.CompareAndSwap(0, 1) {
+			return true
+		}
+	}
+	return false
+}
+
+//go:nosplit
+func txHWRelease() {
+	txHWLock.Store(0)
+}
+
+// Printk emits one synchronous console byte (e.g. fmt.Printf / runtime.Printk)
+// serialized against the async TX ring so console lines and telemetry lines
+// never interleave.
+//
+//go:nosplit
+func Printk(c byte) {
+	if !irqActive.Load() && txRing.emptyNoSplit() {
+		writeTXBlocking(c)
+		return
+	}
+	locked := txHWAcquire()
+	if !txSyncInLine.Load() && !txRing.emptyNoSplit() {
+		for i := 0; i < txRingSize; i++ {
+			b, ok := txRing.popNoSplit()
+			if !ok {
+				break
+			}
+			writeTXBlocking(b)
+		}
+		if irqActive.Load() {
+			setTXIRQ(false)
+		}
+	}
+	writeTXBlocking(c)
+	if c == '\n' {
+		txSyncInLine.Store(false)
+		if irqActive.Load() && !txRing.emptyNoSplit() {
+			setTXIRQ(true)
+		}
+	} else {
+		txSyncInLine.Store(true)
+	}
+	if locked {
+		txHWRelease()
+	}
+}
+
 // DisableIRQ flushes any queued TX bytes, masks the console UART's interrupts
 // in both the peripheral and GIC, and returns Read() to direct hardware polling.
 func DisableIRQ(g *gic.Controller) {
 	FlushTX()
+	txSyncInLine.Store(false)
 	disableHWIRQ()
 	if g != nil {
 		if id, err := consoleIRQ(); err == nil {
@@ -133,7 +189,10 @@ func WriteTXAsync(p []byte) bool {
 	if !irqActive.Load() {
 		return false
 	}
-	if !txRing.WriteAtomic(p) {
+	txWriteMu.Lock()
+	ok := txRing.WriteAtomic(p)
+	txWriteMu.Unlock()
+	if !ok {
 		return false
 	}
 	DrainTX()
@@ -145,11 +204,19 @@ func PendingTX() int {
 	return txRing.Len()
 }
 
-// DrainTX pushes queued bytes into the console UART until empty or the hardware
-// transmitter reports busy, enabling or masking the HW TX-empty interrupt.
+// DrainTX pushes queued bytes into the console UART until empty, busy, or a
+// synchronous Printk line is actively in progress, updating TX IRQ enablement.
 func DrainTX() int {
-	txDrainMu.Lock()
-	defer txDrainMu.Unlock()
+	if !txHWAcquire() {
+		return 0
+	}
+	defer txHWRelease()
+	if txSyncInLine.Load() {
+		if irqActive.Load() {
+			setTXIRQ(false)
+		}
+		return 0
+	}
 	written := 0
 	for i := 0; i < txRingSize; i++ {
 		b, ok := txRing.Peek()
@@ -163,7 +230,7 @@ func DrainTX() int {
 		written++
 	}
 	if irqActive.Load() {
-		setTXIRQ(txRing.Len() > 0)
+		setTXIRQ(!txRing.emptyNoSplit())
 	}
 	return written
 }
