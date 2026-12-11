@@ -896,8 +896,10 @@ class MachineFindingsTests(unittest.TestCase):
         spec = pc386.MACHINE.spec(ROOT)
         self.assertEqual({node for option, _, node in spec.ASSIGNMENTS if option == 'SYNCHRONIZER_IDENTIFICATION'},
                          set())
-        for model in spec.MODELS:
-            self.assertEqual(spec.assignments(model), spec.ASSIGNMENTS)
+        self.assertEqual(spec.assignments('486sx'), spec.ASSIGNMENTS)
+        self.assertEqual(spec.assignments('486dx'), spec.ASSIGNMENTS + spec.DX_ASSIGNMENTS)
+        self.assertIn(('ALLOW_SYNCH_CTRL_USAGE', 'OFF', 'system|cpu_x87_mul_p[*]'), spec.assignments('486dx'))
+        self.assertNotIn(('ALLOW_SYNCH_CTRL_USAGE', 'OFF', 'system|cpu_x87_mul_p[*]'), spec.assignments('486sx'))
         self.assertEqual({(value, node) for option, value, node in spec.ASSIGNMENTS
                           if option == 'AUTO_CLOCK_ENABLE_RECOGNITION'}, {('OFF', 'system|cpu_q16')})
 

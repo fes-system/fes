@@ -40,7 +40,7 @@ COMPONENT = pc.COMPONENT
 SDC = pc.SDC
 BOARD_SDRAM = pc.BOARD_SDRAM
 WINDOW = pc.WINDOW
-ASSIGNMENTS = pc.assignments(AT_MODEL)
+ASSIGNMENTS = pc.ASSIGNMENTS
 # The P5's endpoint-tension table (signoff_bases.P5_HIERARCHY_TENSION) runs past
 # the Design Assistant's default of 5,000 displayed rows a rule (7,125 to 8,852
 # on 4abc2fb5c), and the review needs every row. The fit is unaffected.

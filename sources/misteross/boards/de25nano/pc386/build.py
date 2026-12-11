@@ -85,11 +85,17 @@ WINDOW = True
 # state. Implement q16's hold in its data path, not a physical enable
 # on the same reset net. This changes mapping, not the RTL or checks.
 ASSIGNMENTS = (("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "system|cpu_q16"),)
+# In fes_i386_x87.sv (`ub_mul <= 64'd1 << sh_pow`), Quartus synthesis maps
+# data bit cpu_x87_sh_pow[5] onto opposite-polarity physical SCLR pins of
+# cpu_x87_mul_p[*] (LNT-30023). Implement that clear in the LUT data path
+# instead of SCLR; this changes mapping, not the RTL or checks.
+DX_ASSIGNMENTS = (("ALLOW_SYNCH_CTRL_USAGE", "OFF", "system|cpu_x87_mul_p[*]"),)
 
 
 def assignments(model=None):
-    """Keep the q16 clock-enable assignment; all DE25 models remove pc386_presenter."""
-    selected(model)
+    """Keep the q16 clock-enable assignment; 486dx also disables SCLR inference on x87 mul_p."""
+    if selected(model) == DX_MODEL:
+        return ASSIGNMENTS + DX_ASSIGNMENTS
     return ASSIGNMENTS
 # Qsys writes this peripheral subsystem for the component. Reviewed against the
 # Spectrum's (a08edf0b...): no SDRAM conduit; the window's master, control
