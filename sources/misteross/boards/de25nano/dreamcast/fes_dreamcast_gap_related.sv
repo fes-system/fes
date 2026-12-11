@@ -36,29 +36,21 @@ module fes_dreamcast_gap_related #(
         default: phase=3'd0;
     endcase
     wire [3:0] now_extra={axi_bad,sq_bad,wram_phase!=0 && admission,wram_phase!=0 && ack};
-    logic [2:0] h_phase;
-    logic [3:0] h_extra, prior_extra, aligned_extra;
-    logic [2:0] h_wram_phase;
-    logic [3:0] h_wram_tag;
-    logic [9:0] h_wram_context;
-    logic h_wram_bad,h_wram_write;
+    logic [2:0] held_phase, held_wram_phase;
+    logic [3:0] held_wram_tag;
+    logic [9:0] held_wram_context;
+    logic held_wram_bad,held_wram_write;
+    logic [3:0] prior_extra, aligned_extra;
     always_ff @(posedge holly_clk) begin
         if(reset || abort || sq_bridge_ack) sq_committed<=0;
         else if(sq_push) sq_committed<=1;
-        h_phase<=phase;
-        h_extra<=now_extra;
-        h_wram_phase<=wram_phase;
-        h_wram_tag<=wram_tag;
-        h_wram_context<=wram_context;
-        h_wram_bad<=wram_bad;
-        h_wram_write<=wram_write;
     end
     // Duplicate the exact *same sampled Holly edge* into both CPU slots.
     // The CPU profile below independently samples both actual CPU edges.
-    wire [2:0] raw_bucket=cpu_bus_edge ? phase : h_phase;
-    wire [2:0] raw_wram_phase=cpu_bus_edge ? wram_phase : h_wram_phase;
-    wire [3:0] raw_wram_tag=cpu_bus_edge ? wram_tag : h_wram_tag;
-    wire [9:0] raw_wram_context=cpu_bus_edge ? wram_context : h_wram_context;
+    wire [2:0] raw_bucket=cpu_bus_edge ? phase : held_phase;
+    wire [2:0] raw_wram_phase=cpu_bus_edge ? wram_phase : held_wram_phase;
+    wire [3:0] raw_wram_tag=cpu_bus_edge ? wram_tag : held_wram_tag;
+    wire [9:0] raw_wram_context=cpu_bus_edge ? wram_context : held_wram_context;
     logic [4:0] raw_join,prior_join;
     logic [3:0] prior_detail;
     logic [5:0] aligned_join;
@@ -70,7 +62,18 @@ module fes_dreamcast_gap_related #(
     // context alongside the two classifier stages, not the later cancel edge.
     logic [29:0] prior_axi_context,aligned_axi_context;
     always_ff @(posedge cpu_clk) begin
-        prior_extra<=reset ? '0 : cpu_bus_edge ? now_extra : h_extra;
+        // Hold the shared-edge sample in the CPU domain rather than
+        // recapture Holly-clock registers on the intervening edge.
+        if (cpu_bus_edge) begin
+            held_phase<=phase;
+            held_wram_phase<=wram_phase;
+            held_wram_tag<=wram_tag;
+            held_wram_context<=wram_context;
+            held_wram_bad<=wram_bad;
+            held_wram_write<=wram_write;
+        end
+        if (reset) prior_extra<='0;
+        else if (cpu_bus_edge) prior_extra<=now_extra;
         aligned_extra<=reset ? '0 : prior_extra;
         prior_join<=reset ? '0 : raw_join;
         prior_detail<=cpu_detail;
@@ -81,8 +84,8 @@ module fes_dreamcast_gap_related #(
         prior_join_bad<=!reset && raw_join_bad;
         aligned_join_bad<=!reset && prior_join_bad;
         prior_axi_context<={raw_wram_context[9:7],raw_wram_context[5:0],
-            mismatch,cpu_bus_edge ? wram_bad : h_wram_bad,
-            cpu_wram[6],raw_wram_context[6],cpu_bus_edge,cpu_bus_edge ? wram_write : h_wram_write,
+            mismatch,cpu_bus_edge ? wram_bad : held_wram_bad,
+            cpu_wram[6],raw_wram_context[6],cpu_bus_edge,cpu_bus_edge ? wram_write : held_wram_write,
             raw_wram_phase,raw_wram_tag,cpu_wram[3:0]};
         aligned_axi_context<=prior_axi_context;
     end

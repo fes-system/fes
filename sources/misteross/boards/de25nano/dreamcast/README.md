@@ -542,6 +542,8 @@ remaining CPU-side tail. Writes distinguish AW/W service, B response and
 local completion. Time before or after a qualified adapter phase stays in
 the corresponding CPU/bridge bin. A first physical response can occur
 while the SH-4 is still in SEND.
+The observer holds the adapter phase, owner, fault and overlap sample in the CPU domain
+after a shared edge, so both CPU slots use that exact sample.
 
 Retire, sleep, FP, SQ, PIO, instruction-fetch wait, decode/execute and
 residual slots close the rest of the same interval. GPJ2 refines two of those

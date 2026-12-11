@@ -118,7 +118,8 @@ module gapc_join_tb;
         input logic [6:0] cpu,
         input logic [6:0] first_role, second_role,
         input int first_bin,second_bin,
-        input logic [3:0] first_detail=0,second_detail=0
+        input logic [3:0] first_detail=0,second_detail=0,
+        input bit drop_sq_offer_inside_pair=0
     );
         wram_phase=phy; wram_tag=tag; cpu_wram=cpu; cpu_roles=first_role;
         cpu_detail=first_detail;
@@ -130,6 +131,7 @@ module gapc_join_tb;
         // today's 100 MHz combinational wires. Its CPU role remains live.
         wram_phase=5; wram_tag=0; cpu_roles=second_role;
         cpu_detail=second_detail;
+        if (drop_sq_offer_inside_pair) sq_offer=0;
         expect_slot(second_bin);
         pause_bus();
         writer_done=0;
@@ -139,10 +141,11 @@ module gapc_join_tb;
         repeat(6) pause_bus();
         reset=0;
         preceding_raster(1,0);
-        writer_done=1;
+        writer_done=1; sq_offer=1;
         // DONE shared edge is FSRRA even with an overlapping owned AR/R.
         // The intervening edge still counts AR/R on the same adapter token.
-        sample_pair(4,4'ha,7'h0a,7'h14,7'h04,32,16,0,9);
+        // The SQ offer falls between CPU edges, after the shared sample.
+        sample_pair(4,4'ha,7'h0a,7'h14,7'h04,32,16,0,9,1);
         // The stock game asserts TA-only SOFTRESET to build the next list.
         pvr_soft_reset=3'b001;
         sample_pair(6,4'ha,7'h0a,7'h04,7'h40,17,0); // post-R, then concurrent retirement
@@ -168,7 +171,8 @@ module gapc_join_tb;
         read_slot(8'hb5); assert(trace_value==1); // writer request
         read_slot(8'hb6); assert(trace_value*2==32'(slots));
         read_slot(8'h8c); assert(trace_value==0);
-        repeat(2) begin read_slot(8'h8d); assert(trace_value==0); end
+        read_slot(8'h8d); assert(trace_value==2); // both slots use the DONE overlap sample
+        read_slot(8'h8d); assert(trace_value==0);
         foreach (expected[i]) begin
             read_slot(8'h8d);
             assert(trace_value==32'(expected[i])) else $fatal(1,"joined slot %0d got %0d expected %0d",
