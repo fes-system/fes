@@ -1536,6 +1536,22 @@ The `core_ids` catalog filter resolves installed entries through their
 candidates and grouped editions before selecting a representative; recents
 also applies it before the page limit.
 
+Each library row carries two grouping keys (catalog schema 30). `group_key`
+is per system: the regions and revisions of one release. `game_key` spans
+systems: the title with bracketed tags removed, case and accents folded, a
+trailing `, The` moved to the front and punctuation dropped, so Elite on the
+Spectrum and Elite on the C64 share one key. A row whose title leaves no key
+gets one unique to it. Year is not part of the key, because metadata fills
+year after the scan and the grouping would move under the player.
+`grouped=game` on `GET /api/v1/games` and `GET /api/v1/games/window` returns
+one row per `game_key` (with `game_key` set; `variant_count` counts every file
+of the game). `GET /api/v1/library/releases?game_key=` lists that game's
+releases: the preferred variant of each `group_key`, ordered by system, bare
+machine core entries left out. It is a paired library read like
+`GET /api/v1/games`. FPGA titles keep `system` `fpga` and carry `core_id`;
+the kit maps that core to its catalog `system` when it lists where a game can
+run.
+
 Local game IDs combine the system, a title slug capped at 48 ASCII characters,
 and a digest of the source identity. A separator at the truncation boundary is
 removed so the appended digest keeps the ID valid; existing valid IDs are
@@ -2393,7 +2409,17 @@ and launcher. Tenfoot writes `FogCast/tenfoot.json` and
 `recent:<game-id>` or `family:<family-id>` in
 `FogCast/rooms/example.fes-cores.state.json` and restores it when the title or
 family is still visible. A fresh visit chooses a recent title when available,
-otherwise the first Ready family or the first family. The directory is
+otherwise the first Ready family or the first family.
+
+The kit's name follows one path: Settings › About › Kit name (on-screen
+keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other
+preferences, publishes it (or, when unset, `Kit ` and the last four hex digits
+of the `eth0` MAC) to an atomic value, and every room reads it through
+`rooms.Options.KitName` as `room.kit_name()`. `stdlib/families.lua`'s header
+draws it after the screen name, so Home and the setup screens show it.
+Factory reset deletes `tenfoot.json` and then writes `kit_name` back, because
+the name identifies the board rather than its setup. Off a kit's own display
+the name is empty and nothing is drawn. The directory is
 not a FESDATA3 bind mount. Tenfoot keeps the user config directory
 (`XDG_CONFIG_HOME`, otherwise `$HOME/.config`) when that directory is
 writable, when a missing path can be created because its nearest existing
@@ -5187,7 +5213,8 @@ captured target, package identity, generation, and `X-FogCast-Session-Id`),
 backed by Protocol 2 `cpu_hdmi_start`, `cpu_hdmi_status`, and `cpu_hdmi_stop`.
 Tenfoot exposes persistent Display & sound rows (`CPU HDMI · DE25 pc386`,
 `CPU HDMI CRT · DE25 pc386`, `CPU HDMI scale · DE25 pc386`, defaulting to
-`"beam"`, `"none"`, and `"bilinear"`), auto-starts CPU HDMI on DE25 `pc386`
+`"beam"`, `"none"`, and `"bilinear"`, with mode cycling `"beam"` / `"stripe"` /
+`"frame"` and legacy `"off"` normalizing to `"beam"`), auto-starts CPU HDMI on DE25 `pc386`
 core load (`beam`, `bilinear`, `none`, `stripes=8`) with in-place
 reconfiguration on `cpu_hdmi_start`, and keeps CPU HDMI
 active across TV surround and focused launcher overlays, compositing the
@@ -5629,6 +5656,14 @@ Each response returns the bounded game slice, total matching row count, and
 A–Z `letter_offsets` (bucketed purely by title without requiring SQLite in
 `ui/rooms`), allowing jump-bar and shelf navigation beyond 2,000 rows without
 changing the `tamago` build boundary.
+
+`library.window{by_game = true}` asks for `grouped=game`: one row per
+`game_key` across systems. `library.releases(game_key, fn)` follows the same
+path through `rooms.ReleaseServices`, `hostclient.Client.GameReleases` and
+`GET /api/v1/library/releases`. The `play_on` stdlib module pairs each
+release with the installed cores that run it (a core-package release's own
+`core_id`, else every core whose catalog `system` is the release's system)
+and remembers the core last picked per system in the room's store.
 
 ### Managed native pc386 recordings
 

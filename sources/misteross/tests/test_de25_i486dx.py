@@ -141,7 +141,7 @@ class DE25ModelsTest(unittest.TestCase):
         cls.sources = cls.build.board.capture(cls.build, model='486dx')
 
     def model(self, model):
-        files, cpu, _ = self.build.elaboration(self.sources, model)
+        files, cpu, _ = self.build.elaboration(self.sources, model, drop_presenter=(model == self.build.CAPTURE_MODEL))
         return files, cpu, self.build.machine_parameters(model)
 
     def test_the_models(self):
@@ -167,12 +167,13 @@ class DE25ModelsTest(unittest.TestCase):
     def test_the_models_differ_in_the_cpu_and_clock(self):
         sx, _, psx = self.model('486sx')
         dxf, _, pdx = self.model('486dx')
-        self.assertEqual(set(dxf) - set(sx), {self.build.DX_READ_CACHE})
+        self.assertEqual(set(dxf) - set(sx), {self.build.DX_READ_CACHE, 'pc386_presenter.sv'})
         self.assertTrue(set(sx) <= set(dxf))
         self.assertNotIn(b"fes_i486dx_read_cache", sx["pc386_system.sv"])
-        self.assertIn('pc386_presenter.sv', sx)
+        self.assertNotIn('pc386_presenter.sv', sx)
+        self.assertIn('pc386_presenter.sv', dxf)
         for name in sx:
-            if name != 'pc386_system.sv':
+            if name not in ('pc386_machine.sv', 'pc386_system.sv'):
                 self.assertEqual(sx[name], dxf[name], name)
         self.assertEqual(set(pdx) - set(psx), {'X87_PRESENT'})
 
@@ -180,7 +181,9 @@ class DE25ModelsTest(unittest.TestCase):
         sx, ddx = self.build.record_parameters(ROOT, '486sx'), self.build.record_parameters(ROOT, '486dx')
         self.assertEqual((sx['x87_present'], 'cpu' in sx), (False, False))
         self.assertEqual((ddx['x87_present'], ddx['cpu']), (True, 'fes_i486dx_cpu'))
-        self.assertEqual(sx['loaded_rearm_cycles'], board.LOADED_REARM_CYCLES)
+        self.assertTrue(sx['presenter_removed'])
+        self.assertNotIn('loaded_rearm_cycles', sx)
+        self.assertNotIn('presenter_removed', ddx)
         self.assertEqual(ddx['loaded_rearm_cycles'], board.LOADED_REARM_CYCLES)
 
     def calls(self, model):
@@ -210,8 +213,8 @@ class DE25ModelsTest(unittest.TestCase):
         self.assertEqual(model, '486sx')
         self.assertIn(b'fes_i386_cpu #(', system)
         self.assertIsNone(cpu)
-        self.assertEqual(presenter, expected)
-        self.assertEqual(derived['pc386_presenter.sv'], record)
+        self.assertIsNone(presenter)
+        self.assertNotIn('pc386_presenter.sv', derived)
 
     def test_a_dx_is_never_elaborated_as_the_sx_nor_an_unknown_model_as_either(self):
         with self.assertRaisesRegex(ValueError, 'only it'):
@@ -250,10 +253,15 @@ class De25SystemBenchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             work = Path(work)
             bench, call = self.bench_call(work, model)
-            [presenter] = [path for path in call['rtl'] if path.name == 'pc386_presenter.sv']
-            original = ROOT / board.PRESENTER_UPSTREAM
-            expected, _ = board.retarget_presenter_loaded(original.read_bytes())
-            self.assertEqual(presenter.read_bytes(), expected)
+            presenters = [path for path in call['rtl'] if path.name == 'pc386_presenter.sv']
+            if model == '486sx':
+                self.assertEqual(presenters, [])
+                self.assertEqual([path for path in call['rtl'] if path.name == 'pc386_snapshot.sv'], [])
+            else:
+                [presenter] = presenters
+                original = ROOT / board.PRESENTER_UPSTREAM
+                expected, _ = board.retarget_presenter_loaded(original.read_bytes())
+                self.assertEqual(presenter.read_bytes(), expected)
             xml = work / 'bench.xml'
             # The bench's top, flags, sources, -G parameters and defines, elaborated only: -Wno-fatal leaves
             # lint to the bench's build, and a -G parameter the top does not declare is still an error.

@@ -149,6 +149,9 @@ type Options struct {
 	// CoreIcon returns the stored catalog icon of an installed core
 	// (image.core_icon). Nil has none.
 	CoreIcon func(coreID string) ([]byte, bool)
+	// KitName returns the kit's name for room.kit_name(); nil or empty when
+	// the launcher is not a kit's own display.
+	KitName func() string
 	// InitialGameID carries the selected library entry into a nested setup
 	// room. Direct room opens leave it empty and use saved room navigation.
 	InitialGameID string

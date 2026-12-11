@@ -40,6 +40,15 @@ func (r *Instance) installRoom() *lua.LTable {
 	t.RawSetString("height", lua.LNumber(r.opts.Height))
 	t.RawSetString("time", lua.LNumber(0))
 	t.RawSetString("reduced_motion", lua.LBool(r.opts.ReducedMotion))
+	// room.kit_name() is the kit's name, empty off a kit's own display.
+	t.RawSetString("kit_name", L.NewFunction(func(L *lua.LState) int {
+		name := ""
+		if r.opts.KitName != nil {
+			name = r.opts.KitName()
+		}
+		L.Push(lua.LString(name))
+		return 1
+	}))
 	// room.core_shown(core_id) follows coreShown: release-only rooms hide
 	// held-back cores except for the core this room was opened for.
 	t.RawSetString("core_shown", L.NewFunction(func(L *lua.LState) int {
@@ -381,7 +390,8 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 			"id": c.CoreID, "label": c.Label, "family_id": c.FamilyID, "family_label": p.FamilyLabel,
 			"mark": p.Mark, "model": p.Model, "media": p.Media, "disk": p.Disk,
 			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive, "room": p.Room,
-			"maker": p.Maker, "year": p.Year,
+			"maker": p.Maker, "year": p.Year, "system": c.System, "origin": string(c.Origin),
+			"core_class": string(c.CoreClass),
 		} {
 			if v != "" {
 				row.RawSetString(k, lua.LString(v))

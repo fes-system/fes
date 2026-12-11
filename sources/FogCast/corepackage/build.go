@@ -71,6 +71,18 @@ func EncodeFormat2Manifest(d Descriptor) ([]byte, error) {
 	writeTOMLStringKV(&b, "recipe_sha256", d.Build.RecipeSHA256)
 	writeTOMLStringKV(&b, "toolchain", d.Build.Toolchain)
 
+	if src := d.Source; src != nil {
+		b.WriteString("\n[source]\n")
+		writeTOMLStringKV(&b, "license", src.License)
+		writeTOMLStringKV(&b, "repository", src.Repository)
+		writeTOMLStringKV(&b, "revision", src.Revision)
+		if src.UpstreamRepository != "" {
+			writeTOMLStringKV(&b, "upstream_repository", src.UpstreamRepository)
+			writeTOMLStringKV(&b, "upstream_revision", src.UpstreamRevision)
+		}
+		writeTOMLStringKV(&b, "notice", src.Notice)
+	}
+
 	encoded := []byte(b.String())
 	if len(encoded) > MaxManifestSize {
 		return nil, fmt.Errorf("core package: encoded manifest exceeds %d bytes", MaxManifestSize)

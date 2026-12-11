@@ -146,6 +146,11 @@ class LicenceScanTest(unittest.TestCase):
         self.assertEqual(port_licenses.detect(GPL2_ONLY_HEADER), ("GPL-2.0-only", None))
         self.assertEqual(port_licenses.detect(MIT_HEADER), ("MIT", None))
         self.assertEqual(port_licenses.detect(BSD_HEADER), ("BSD-3-Clause", None))
+        t80 = ("-- Redistribution and use in source and synthezised forms, with or without\n"
+               "-- Neither the name of the author nor the names of other contributors may\n")
+        self.assertEqual(port_licenses.detect(t80), ("BSD-3-Clause", None))
+        vm2413 = "-- 3. Redistributions may not be sold, nor may they be used in a commercial\n-- product\n"
+        self.assertIsNotNone(port_licenses.detect(vm2413)[1])
         self.assertEqual(port_licenses.detect("// SPDX-License-Identifier: GPL-2.0-or-later\n"),
                          ("GPL-2.0-or-later", None))
         self.assertEqual(port_licenses.detect("module x; endmodule"), (None, None))
@@ -365,6 +370,69 @@ class ProducerTest(unittest.TestCase):
             commit, _ = forks.make("NES_MiSTer", port_files(**{"fes/licenses.json": stale}))
             with self.assertRaisesRegex(self.producer.BuildError, "stale"):
                 self.producer.prepare("mister.nes", FORK, commit, Path(tmp) / "w", cache_root=Path(tmp) / "c")
+
+
+NES_TOP = """module emu;
+localparam CONF_STR = {
+	"NES;SS3E000000:200000,UART31250,MIDI;",
+	"FS,NESFDSNSF;",
+	"H1F2,BIN,Load FDS BIOS;",
+	"-;",
+	"O[72:70],System Type,Auto,NTSC,PAL,Dendy,Vs.;"
+};
+endmodule
+"""
+
+
+class PortInitTest(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "sources/misteross"))
+        self.addCleanup(sys.path.remove, str(ROOT / "sources/misteross"))
+        import importlib
+        self.init = importlib.import_module("scripts.port_init")
+
+    def test_conf_str_seeds_name_and_media(self):
+        entries = self.init.conf_str(NES_TOP)
+        self.assertEqual(entries[0], "NES")
+        self.assertEqual(self.init.media_extensions(entries), [".nes", ".fds", ".nsf"])
+        self.assertEqual(self.init.media_extensions(["X", "H1F2,BIN,Load", "P1FC3,PAL,Palette"]), [])
+        self.assertEqual(self.init.media_extensions(["GAMEBOY", "FS1,GBCGB BIN,Load ROM"]), [".gbc", ".gb", ".bin"])
+
+    def test_init_scaffolds_a_fork_and_never_overwrites(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = port_files(**{"NES.sv": GPL3_HEADER + NES_TOP, "fes/port.toml": None, "NES.qpf": ""})
+            write_tree(tmp, files)
+            written, record = self.init.init(tmp, "mister.nes", "https://github.com/MiSTer-devel/NES_MiSTer",
+                                             default_licence="GPL-3.0-or-later")
+            metadata = mister_port.parse_metadata((Path(tmp) / "fes/port.toml").read_text(), core_id="mister.nes")
+            self.assertEqual((metadata["label"], metadata["media_profile"]["extensions"]), ("NES", [".nes", ".fds", ".nsf"]))
+            self.assertEqual(record["problems"], [])
+            for workflow in ("fes-port-ci.yml", "fes-port-sync.yml", "fes-port-pin.yml"):
+                self.assertIn("fes-system/fes/.github/workflows/port-",
+                              (Path(tmp) / ".github/workflows" / workflow).read_text())
+            self.assertEqual(port_licenses.check(tmp, "NES")["expression"], record["expression"])
+            ci = self.init.ci_workflow("port-workflows-v2")
+            self.assertIn("port-ci.yml@port-workflows-v2\n    with:\n      fes_ref: port-workflows-v2\n", ci)
+            with self.assertRaisesRegex(mister_port.PortError, "family_id, system"):
+                mister_port.validate_tree(tmp)
+            (Path(tmp) / "fes/README.md").write_text("mine\n")
+            again, _ = self.init.init(tmp, "mister.nes", "https://github.com/MiSTer-devel/NES_MiSTer")
+            self.assertEqual((Path(tmp) / "fes/README.md").read_text(), "mine\n")
+            self.assertEqual(again, [str(Path(tmp) / port_licenses.RECORD)])
+
+
+class PinTest(unittest.TestCase):
+    def test_move_pin_edits_one_row_and_keeps_comments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = RegistryTest.ROW + "# keep me\n\n" + RegistryTest.ROW.replace("mister.nes", "mister.gb").replace(
+                "NES_MiSTer", "Gameboy_MiSTer")
+            path = RegistryTest().registry(tmp, rows)
+            self.assertTrue(ports.move_pin(FORK, "b" * 40, path))
+            self.assertEqual([p.commit[0] for p in ports.load(path)[0]], ["b", "a"])
+            self.assertIn("# keep me", path.read_text())
+            self.assertFalse(ports.move_pin(FORK, "b" * 40, path))
+            with self.assertRaises(ValueError):
+                ports.move_pin("https://github.com/fes-system/SNES_MiSTer", "c" * 40, path)
 
 
 class NightlySpecTest(unittest.TestCase):

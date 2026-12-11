@@ -98,7 +98,10 @@ func (c *Client) ListGamePage(ctx context.Context, query GameListQuery) (GamePag
 // ListGamesWindow fetches one random-access slice plus total count and A–Z letter buckets.
 func (c *Client) ListGamesWindow(ctx context.Context, wq GameWindowQuery) (GameWindowPage, error) {
 	values := encodeGameListQuery(wq.Query)
-	if !wq.Grouped {
+	switch {
+	case wq.ByGame:
+		values.Set("grouped", "game")
+	case !wq.Grouped:
 		values.Set("grouped", "0")
 	}
 	if wq.Offset > 0 {
@@ -527,4 +530,25 @@ func (c *Client) DeleteScannedGame(ctx context.Context, gameID string) error {
 		return fmt.Errorf("host API returned a different game id")
 	}
 	return nil
+}
+
+// GameReleases lists one game's releases across systems from
+// GET /api/v1/library/releases, for a GameKey a ByGame window returned.
+func (c *Client) GameReleases(ctx context.Context, gameKey string) ([]Game, error) {
+	gameKey = strings.TrimSpace(gameKey)
+	if gameKey == "" {
+		return nil, fmt.Errorf("game key is required")
+	}
+	var body struct {
+		Releases []Game `json:"releases"`
+	}
+	values := url.Values{}
+	values.Set("game_key", gameKey)
+	if err := c.getJSON(ctx, "/api/v1/library/releases?"+values.Encode(), &body); err != nil {
+		return nil, err
+	}
+	if body.Releases == nil {
+		body.Releases = []Game{}
+	}
+	return body.Releases, nil
 }
