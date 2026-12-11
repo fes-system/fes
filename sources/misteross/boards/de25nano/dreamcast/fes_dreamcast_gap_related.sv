@@ -12,6 +12,7 @@ module fes_dreamcast_gap_related #(
     input logic wram_write,
     input logic wram_bad,sq_offer,sq_push,sq_bridge_ack,
     input logic [6:0] cpu_roles,
+    input logic [3:0] cpu_detail,
     input logic [3:0] holly_events,
     input logic irq_take,vblank,other,sleep_exit,
     input logic select_trace,
@@ -58,7 +59,9 @@ module fes_dreamcast_gap_related #(
     wire [2:0] raw_wram_phase=cpu_bus_edge ? wram_phase : h_wram_phase;
     wire [3:0] raw_wram_tag=cpu_bus_edge ? wram_tag : h_wram_tag;
     wire [9:0] raw_wram_context=cpu_bus_edge ? wram_context : h_wram_context;
-    logic [4:0] raw_join,prior_join,aligned_join;
+    logic [4:0] raw_join,prior_join;
+    logic [3:0] prior_detail;
+    logic [5:0] aligned_join;
     logic [4:0] mismatch;
     logic raw_join_bad,prior_join_bad,aligned_join_bad;
     gapc_wram_class join_class(.cpu_roles,.cpu_wram(cpu_wram[5:0]),.bucket(raw_join),.bad(raw_join_bad),
@@ -70,7 +73,11 @@ module fes_dreamcast_gap_related #(
         prior_extra<=reset ? '0 : cpu_bus_edge ? now_extra : h_extra;
         aligned_extra<=reset ? '0 : prior_extra;
         prior_join<=reset ? '0 : raw_join;
-        aligned_join<=reset ? '0 : prior_join;
+        prior_detail<=cpu_detail;
+        // Use the original priority gate and the same edge as its winner.
+        // Refine two bins inside the existing histogram, never count a slot twice.
+        aligned_join<=reset ? '0 : prior_join==5'd2 ? {2'b10,prior_detail} :
+                                   prior_join==5'd6 ? {2'b11,prior_detail} : {1'b0,prior_join};
         prior_join_bad<=!reset && raw_join_bad;
         aligned_join_bad<=!reset && prior_join_bad;
         prior_axi_context<={raw_wram_context[9:7],raw_wram_context[5:0],
@@ -112,8 +119,8 @@ module fes_dreamcast_gap_related #(
     logic join_published,join_saturated,join_valid,join_read;
     logic [26:0] join_cycles,join_word;
     logic [31:0] join_sequence;
-    logic [6:0] join_index;
-    fes_dreamcast_gap_histogram #(.BUCKET_BITS(5),.BAND_CYCLES(JOIN_BAND_CYCLES),.MAX_CYCLES(MAX_CYCLES)) joined(
+    logic [7:0] join_index;
+    fes_dreamcast_gap_histogram #(.BUCKET_BITS(6),.BAND_CYCLES(JOIN_BAND_CYCLES),.MAX_CYCLES(MAX_CYCLES)) joined(
         .clk(cpu_clk),.reset,.cancel,.begin_gap(gap_begin),.end_gap(gap_end),.bucket(aligned_join),
         .release_record,.clear_status(1'b0),.read_word(join_read),.read_index(join_index),
         .counting(),.published(join_published),.record_cycles(join_cycles),

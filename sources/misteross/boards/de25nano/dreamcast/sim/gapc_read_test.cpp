@@ -3,6 +3,8 @@
 #include <string_view>
 struct Io {
     std::array<std::uint32_t,256> words{};
+    std::array<std::uint32_t,gapc::joined_stream_words-2> joined{};
+    std::array<std::uint32_t,2> overlaps{};
     unsigned index, releases=0, ops=0, cursor=0, stream_word=0, cursor_report=0;
     void write(std::uint32_t reg,std::uint32_t value) {
         assert(reg==0x2c && (value>>8)==0x474350);
@@ -10,7 +12,7 @@ struct Io {
         if(index==0xb2) releases++;
         if(index==0x8c) { cursor_report=cursor; cursor=0; }
         if(index==0x8d) {
-            stream_word=cursor<2 ? words[0x8c+cursor] : words[0x20+cursor-2];
+            stream_word=cursor<2 ? overlaps[cursor] : joined.at(cursor-2);
             cursor++;
         }
         ops++;
@@ -23,12 +25,12 @@ struct Io {
         return words[index];
     }
     void valid() {
-        words.fill(0); releases=ops=cursor=0;
-        words[0xb0]=0x47504a31;
+        words.fill(0); joined.fill(0); overlaps.fill(0); releases=ops=cursor=0;
+        words[0xb0]=0x47504a32;
         words[0xb1]=words[0xb3]=1;
         words[0xb4]=words[0xb5]=words[0xb7]=1;
-        words[0xb6]=100;words[0xb9]=200;words[0xc0]=200;words[0x20]=200;
-        words[0x8c]=2;words[0xc8]=1;words[0xcc]=1;words[0xcd]=1;
+        words[0xb6]=100;words[0xb9]=200;words[0xc0]=200;joined[0]=200;
+        overlaps[0]=2;words[0xc8]=1;words[0xcc]=1;words[0xcd]=1;
     }
 };
 struct HealthIo {
@@ -162,7 +164,7 @@ int main() {
     Io x;
     gapc::ReadMisses misses;
     x.valid();
-    auto r=gapc::poll_once(x,misses);assert(r && r->holly_ticks==100 && x.releases==1 && x.ops==264);
+    auto r=gapc::poll_once(x,misses);assert(r && r->holly_ticks==100 && x.releases==1 && x.ops==456);
     assert(misses.no_publication==0 && misses.lost_pin==0);
     gapc::LeaseCursor cursor;
     const auto running=0x10001u, changed_epoch=0x20001u;
@@ -178,29 +180,37 @@ int main() {
     assert(misses.no_publication==1 && misses.lost_pin==0);
     x.valid();x.words[0xb3]=99;assert(!gapc::poll_once(x,misses) && x.releases==1);
     x.valid();x.words[0xb3]=0;x.words[0xc0]=0;
-    assert(!gapc::poll_once(x,misses) && x.releases==1 && x.ops==264);
+    assert(!gapc::poll_once(x,misses) && x.releases==1 && x.ops==456);
     assert(misses.no_publication==1 && misses.lost_pin==2);
-    for (unsigned index:{0xb9u,0xc0u,0xc8u,0xcdu,0x8cu,0xb6u,0x20u,0x60u}) {
+    for (unsigned index:{0xb9u,0xc0u,0xc8u,0xcdu,0xb6u}) {
         x.valid();x.words[index]=1000;
         bool rejected=false;
         try {gapc::poll_once(x,misses);} catch (const std::runtime_error&) {rejected=true;}
         assert(rejected && x.releases==1);
     }
     // Same whole-gap total with a wrong CPU role or phase still rejects.
-    for (unsigned moved : {0x21u,0x40u,0x60u}) {
-        x.valid(); x.words[0x20]=199; x.words[moved]=1;
+    for (unsigned moved : {1u,2u,6u,32u,48u,64u,128u}) {
+        x.valid(); x.joined[0]=199; x.joined[moved]=1;
         bool rejected=false;
         try {gapc::poll_once(x,misses);} catch (const std::runtime_error&) {rejected=true;}
         assert(rejected && x.releases==1);
     }
     x.valid();
     x.words[0xb6]=18'500'000;
-    x.words[0xb9]=x.words[0xc0]=37'000'000;
-    x.words[0x20]=x.words[0x40]=15'000'000; x.words[0x60]=7'000'000;
-    assert(gapc::poll_once(x,misses) && x.releases==1);
-    x.valid(); x.words[0xb0]=0x47415043;
-    bool old_rejected=false;
-    try { gapc::poll_once(x,misses); } catch (const std::runtime_error&) { old_rejected=true; }
-    assert(old_rejected && !x.releases);
+    x.words[0xb9]=37'000'000; x.words[0xc0]=36'999'987; x.words[0xc2]=10; x.words[0xc7]=3;
+    x.joined[0]=14'999'994; x.joined[32]=6;
+    x.joined[64]=14'999'996; x.joined[64+33]=4;
+    x.joined[128]=6'999'997; x.joined.back()=3;
+    r=gapc::poll_once(x,misses);
+    assert(r && x.releases==1);
+    assert(r->joined_cpu[0][gapc::joined_fp_wait]==6 && r->sh4_detail_cpu[0][0]==6);
+    assert(r->joined_cpu[1][gapc::joined_fp_wait]==4 && r->sh4_detail_cpu[1][1]==4);
+    assert(r->joined_cpu[2][gapc::joined_other_cpu]==3 && r->sh4_detail_cpu[2].back()==3);
+    for (unsigned signature : {0x47415043u,0x47504a31u}) {
+        x.valid(); x.words[0xb0]=signature;
+        bool old_rejected=false;
+        try { gapc::poll_once(x,misses); } catch (const std::runtime_error&) { old_rejected=true; }
+        assert(old_rejected && !x.releases && x.ops==2);
+    }
     assert(misses.no_publication==1 && misses.lost_pin==2);
 }

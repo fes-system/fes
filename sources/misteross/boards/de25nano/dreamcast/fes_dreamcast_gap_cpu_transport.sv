@@ -20,7 +20,7 @@ module fes_dreamcast_gap_cpu_transport #(
     input  logic [COUNT_BITS-1:0] join_cycles,join_word,
     input  logic [31:0] join_sequence,
     output logic join_read,
-    output logic [6:0] join_index,
+    output logic [7:0] join_index,
     input logic holly_clk,holly_reset,
     input logic pair_valid,
     input logic [31:0] pair_done_request,pair_next_request,pair_ticks,
@@ -31,9 +31,13 @@ module fes_dreamcast_gap_cpu_transport #(
     input logic [7:0] selected_index,trace_index,
     output logic [31:0] trace_value
 );
+    localparam int JOIN_WORDS = 3*64;
+    localparam int JOIN_BASE = 32;
+    localparam int PACKET_WORDS = JOIN_BASE+JOIN_WORDS;
+    localparam int STREAM_WORDS = 2+JOIN_WORDS;
     // CDC memory is written by the CPU and synchronously read by Holly.
     // No ordering, data or asynchronous multibit sampling from its write port.
-    (* ramstyle="M20K, no_rw_check" *) logic [31:0] packet[0:127];
+    (* ramstyle="M20K, no_rw_check" *) logic [31:0] packet[0:255];
     logic req,ack;
     (* async_reg="true" *) logic req_meta,req_seen,ack_meta,ack_seen;
     always_ff @(posedge holly_clk)
@@ -50,7 +54,7 @@ module fes_dreamcast_gap_cpu_transport #(
     logic [3:0] aux_index;
     logic [2:0] head;
     logic [3:0] issued,received;
-    logic [6:0] join_issued,join_received;
+    logic [7:0] join_issued,join_received;
     wire start_tx = hist_published && (!have_last || hist_sequence!=last_sequence);
     // Mirror the same qualified END event ordinal in both local domains, even
     // when the histogram did not accept it. Only a genuinely accepted END
@@ -59,13 +63,13 @@ module fes_dreamcast_gap_cpu_transport #(
                        hist_sequence==tx_sequence && join_sequence==tx_sequence;
     assign hist_read = tx==TX_SCAN && issued<8 && same_record;
     assign hist_index = issued[2:0];
-    assign join_read = tx==TX_JOIN && join_issued<7'd96 && same_record;
+    assign join_read = tx==TX_JOIN && join_issued<8'(JOIN_WORDS) && same_record;
     assign join_index = join_issued;
-    assign hist_release = tx==TX_JOIN && same_record && join_valid && join_received==7'd95;
+    assign hist_release = tx==TX_JOIN && same_record && join_valid && join_received==8'(JOIN_WORDS-1);
     wire tx_put = same_record && (tx==TX_HEAD || (tx==TX_SCAN && hist_valid) ||
                                   tx==TX_AUX || (tx==TX_JOIN && join_valid));
-    wire [6:0] tx_windex = tx==TX_HEAD ? 7'(head) : tx==TX_AUX ? 7'd13+7'(aux_index) :
-                          tx==TX_JOIN ? 7'd32+join_received : 7'd5+7'(received);
+    wire [7:0] tx_windex = tx==TX_HEAD ? 8'(head) : tx==TX_AUX ? 8'd13+8'(aux_index) :
+                          tx==TX_JOIN ? 8'(JOIN_BASE)+join_received : 8'd5+8'(received);
     logic [31:0] tx_wdata;
     always_comb begin
         tx_wdata=tx==TX_AUX ? cpu_profile[aux_index] :
@@ -129,7 +133,7 @@ module fes_dreamcast_gap_cpu_transport #(
                     if (join_read) join_issued<=join_issued+1'b1;
                     if (join_valid) begin
                         join_received<=join_received+1'b1;
-                        if (join_received==7'd95) tx<=TX_POST;
+                        if (join_received==8'(JOIN_WORDS-1)) tx<=TX_POST;
                     end
                 end
             TX_POST: begin
@@ -163,8 +167,8 @@ module fes_dreamcast_gap_cpu_transport #(
     logic [34:0] rx_sum,rx_wram_sum;
     logic [32:0] rx_overlap_sum;
     logic rx_overlap_odd;
-    logic [6:0] rx_index;
-    logic [38:0] rx_join_sum;
+    logic [7:0] rx_index;
+    logic [39:0] rx_join_sum;
     logic [34:0] rx_cpu_sum;
     logic rx_cpu_bad;
     logic [31:0] rx_irq_total,rx_irq_unique;
@@ -172,7 +176,7 @@ module fes_dreamcast_gap_cpu_transport #(
     rx_t rx;
     // Two banks share one RAM. While a front record is pinned the
     // receiver can write only the other bank.
-    (* ramstyle="M20K, no_rw_check" *) logic [31:0] host_banks[0:255];
+    (* ramstyle="M20K, no_rw_check" *) logic [31:0] host_banks[0:511];
     logic front,front_valid,staged,pinned;
     // Configuration-time token. Never reuse a lease after a logical
     // observer reset, even if an old host read is still in flight.
@@ -189,19 +193,19 @@ module fes_dreamcast_gap_cpu_transport #(
                  !rx_cycles[31] && expected_cpu_cycles!=0 &&
                  expected_cpu_cycles=={1'b0,rx_cycles} && rx_sum==35'(rx_cycles) &&
                  !rx_cpu_bad && rx_cpu_sum==35'(rx_cycles) &&
-                 rx_join_sum==39'(rx_cycles) &&
+                 rx_join_sum==40'(rx_cycles) &&
                  !rx_overlap_odd && {2'b0,rx_overlap_sum}<=rx_wram_sum;
     wire drop_event = (rx==RX_IDLE && rx_pending && staged && !promote) ||
                       (rx==RX_SEAL && !exact);
-    logic [6:0] host_windex;
+    logic [7:0] host_windex;
     logic [31:0] host_wdata;
-    wire put_aux = rx==RX_TAKE && rx_index inside {7'd3,7'd4};
+    wire put_aux = rx==RX_TAKE && rx_index inside {8'd3,8'd4};
     wire put_bin = rx==RX_TAKE && rx_index>=5 && rx_index<=12;
     wire put_cpu = rx==RX_TAKE && rx_index>=13 && rx_index<=28;
-    wire put_join = rx==RX_TAKE && rx_index>=32;
+    wire put_join = rx==RX_TAKE && rx_index>=8'(JOIN_BASE);
     always_comb begin
-        host_windex = put_cpu ? rx_index+7'd3 : put_bin ? rx_index+7'd3 :
-                      put_aux ? rx_index-7'd3 : rx_index;
+        host_windex = put_cpu ? rx_index+8'd3 : put_bin ? rx_index+8'd3 :
+                      put_aux ? rx_index-8'd3 : rx_index;
         case (rx_index)
             4: host_wdata=rx_id;
             5: host_wdata=sealed_done;
@@ -222,12 +226,12 @@ module fes_dreamcast_gap_cpu_transport #(
     // Reuse the two original tagged adjunct selectors. 8c rewinds and
     // returns the previous number of 8d select commands. 8d advances at
     // SELECT, not at DATA read. The first two words are the SQ overlaps.
-    logic [6:0] cursor,cursor_report;
+    logic [7:0] cursor,cursor_report;
     logic stream_word_valid;
     wire stream_select = !holly_reset && select_trace && pinned && selected_index==8'h8d;
-    wire stream_read = stream_select && cursor<7'd98;
-    wire [6:0] host_rindex = stream_select ? (cursor<2 ? cursor : cursor+7'd30) :
-                            {2'b0,selected_index[7:4]==4'hc,selected_index[3:0]};
+    wire stream_read = stream_select && cursor<8'(STREAM_WORDS);
+    wire [7:0] host_rindex = stream_select ? (cursor<2 ? cursor : cursor+8'(JOIN_BASE-2)) :
+                            {3'b0,selected_index[7:4]==4'hc,selected_index[3:0]};
     wire read_host_word = !holly_reset && select_trace && pinned &&
                           ((selected_index>=8'hb4 && selected_index<=8'hcf) || stream_read);
     logic [31:0] host_word;
@@ -246,7 +250,7 @@ module fes_dreamcast_gap_cpu_transport #(
     // B3 keeps its pinned-lease meaning. Only an unpinned reader that has
     // deliberately read the entire extended health page can arm the latch.
     wire arm_select = !holly_reset && select_trace && !pinned && health_mode &&
-                      cursor==7'd8 && trace_index==8'h8d && selected_index==8'hb3;
+                      cursor==8'd8 && trace_index==8'h8d && selected_index==8'hb3;
     always_ff @(posedge holly_clk) begin
         arm_axi<=arm_select;
         reset_seen<=holly_reset;
@@ -268,7 +272,7 @@ module fes_dreamcast_gap_cpu_transport #(
     end
     always_comb begin
         case (trace_index)
-            8'hb0: trace_value=32'h47504a31; // GPJ1, owner-qualified SH-4/AXI windows
+            8'hb0: trace_value=32'h47504a32; // GPJ2, the GPJ1 window with SH-4 detail
             8'hb1,8'hb3: trace_value=pinned ? lease : '0;
             8'hb2: trace_value=drops;
             8'h8c: trace_value=pinned ? 32'(cursor_report) : {16'h4744,health_epoch};
@@ -286,9 +290,9 @@ module fes_dreamcast_gap_cpu_transport #(
         end else if (stream_select) begin
             stream_word_valid<=stream_read;
             if (stream_read) cursor<=cursor+1'b1;
-            else cursor<=7'd99; // an extra read must fail the cursor bookend
+            else cursor<=8'(STREAM_WORDS+1); // an extra read must fail the cursor bookend
         end else if (arm_select) health_mode<=0;
-        else if (health_select && cursor<7'd8) cursor<=cursor+1'b1;
+        else if (health_select && cursor<8'd8) cursor<=cursor+1'b1;
         if (pair_valid) begin
             meta_valid<=1;
             meta_ordinal<=meta_ordinal+1'b1;
@@ -353,11 +357,17 @@ module fes_dreamcast_gap_cpu_transport #(
                             if (rx_index==26) rx_irq_unique<=rx_data;
                             if (rx_index==27 &&
                                 ({1'b0,rx_irq_unique}+{1'b0,rx_data}>{1'b0,rx_irq_total})) rx_cpu_bad<=1;
-                        end else rx_join_sum<=rx_join_sum+39'(rx_data);
+                        end else begin
+                            rx_join_sum<=rx_join_sum+40'(rx_data);
+                            // Parent slots must be empty in every band. Their
+                            // detail leaves are the only on-wire contributors.
+                            if (rx_data!=0 && rx_index[5:0] inside {6'(JOIN_BASE+2),6'(JOIN_BASE+6)})
+                                rx_cpu_bad<=1;
+                        end
                     end
                 endcase
-                rx_index<=rx_index==28 ? 7'd32 : rx_index+1'b1;
-                rx<=rx_index==7'd127 ? RX_SEAL : RX_READ;
+                rx_index<=rx_index==28 ? 8'(JOIN_BASE) : rx_index+1'b1;
+                rx<=rx_index==8'(PACKET_WORDS-1) ? RX_SEAL : RX_READ;
             end
             RX_SEAL: if (exact) begin
                 {sealed_done,sealed_ticks}<={meta_done,meta_ticks};

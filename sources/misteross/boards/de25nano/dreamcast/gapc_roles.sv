@@ -17,6 +17,33 @@ module gapc_cpu_roles (
     assign sleep_exit = !core_reset && asleep && take_interrupt;
 endmodule
 
+// Decode only the instruction captured by the SH-4 observer at EXECUTE.
+// The joined role qualifies the wait later, including both FTRV row pairs.
+module gapc_sh4_fp_opcode (
+    input logic [15:0] ir,
+    output logic [3:0] code
+);
+    always_comb casez (ir)
+        16'hf?7d: code=0; // FSRRA
+        16'hf1fd,16'hf5fd,16'hf9fd,16'hfdfd: code=1; // FTRV
+        16'hf?ed: code=2; // FIPR
+        16'hf??e: code=3; // FMAC
+        16'hf??2: code=4; // FMUL
+        16'hf??0: code=5; // FADD
+        16'hf??1: code=6; // FSUB
+        16'hf??3: code=7; // FDIV
+        16'hf?6d: code=8; // FSQRT
+        16'hf0fd,16'hf2fd,16'hf4fd,16'hf6fd,
+        16'hf8fd,16'hfafd,16'hfcfd,16'hfefd: code=9; // FSCA
+        16'hf??4,16'hf??5: code=10; // FCMP
+        16'hf?2d: code=11; // FLOAT
+        16'hf?3d: code=12; // FTRC
+        16'hf?ad: code=13; // FCNVSD
+        16'hf?bd: code=14; // FCNVDS
+        default: code=15;
+    endcase
+endmodule
+
 module gapc_abort_role (
     input  logic cpu_abort,
     input  logic [2:0] pvr_soft_reset,

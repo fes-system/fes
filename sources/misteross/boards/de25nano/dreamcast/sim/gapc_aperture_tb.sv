@@ -74,7 +74,7 @@ module gapc_aperture_tb;
     // This test checks the real GD-ROM selector, not histogram generation.
     // Return the window sum in one known joined slot and zero elsewhere.
     wire join_read;
-    wire [6:0] join_index;
+    wire [7:0] join_index;
     logic join_valid;
     logic [26:0] join_word;
     always_ff @(posedge cpu_clk) begin
@@ -321,12 +321,12 @@ module gapc_aperture_tb;
             legacy(32'hffffffff^32'(255-i),value);
         end
         frame(1);
-        repeat(350) @(negedge holly_clk);
+        repeat(640) @(negedge holly_clk);
         assert(!cpu_profile_bad && status==0 && reject_status==0);
         legacy(32'h90,value); // Populate and leave the underlying legacy profile selected.
-        slot(8'hb0,value); assert(value==32'h47504a31) else $fatal(1,"diagnostic read was shadowed by the selected legacy profile");
+        slot(8'hb0,value); assert(value==32'h47504a32) else $fatal(1,"diagnostic read was shadowed by the selected legacy profile");
         legacy(32'hc3,value); assert(value==32'hab010000);
-        slot(8'hb0,value); assert(value==32'h47504a31) else $fatal(1,"diagnostic read was shadowed by live boot history");
+        slot(8'hb0,value); assert(value==32'h47504a32) else $fatal(1,"diagnostic read was shadowed by live boot history");
         slot(8'h8c,value); assert(value==32'h47440001);
         slot(8'h8d,value); assert(value==32'h00020001);
         slot(8'h8d,value); assert(value==32'h00040003);
@@ -340,11 +340,11 @@ module gapc_aperture_tb;
         slot(8'hb6,value); assert(value*2==32'(samples));
         slot(8'h8c,value); assert(value==0);
         repeat(2) begin slot(8'h8d,value); assert(value==0); end
-        for(int i=0;i<96;i++) begin
+        for(int i=0;i<192;i++) begin
             slot(8'h8d,value);
             assert(value==(i==0 ? 32'(samples) : 32'd0)) else $fatal(1,"joined aperture %0d",i);
         end
-        slot(8'h8c,value); assert(value==98);
+        slot(8'h8c,value); assert(value==194);
         // Select c3 as native boot history and leave the underlying legacy
         // index there with populated nonzero data. Then read every virtual
         // c0..cf through the real host aperture. A missing boot priority

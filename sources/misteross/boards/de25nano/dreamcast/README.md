@@ -517,12 +517,12 @@ CHCR2 bits 0–15.
 
 ### Private GAPC gap attribution
 
-The `--gapc-diagnostic` source selection exposes the GPJ1 record. It measures
-writer DONE up to, but not including, the next applied `STARTRENDER`, for
-adjacent request IDs only. It counts both actual 200 MHz SH-4 edges per 100 MHz
-Holly tick. The joined CPU budget has 32 exclusive bins in each of 0–75,
-75–150 and 150+ ms. An incomplete, canceled, mismatched or overflowing
-interval is not reported as a complete record.
+The `--gapc-diagnostic` source selection exposes GPJ2, the SH-4 detail revision
+of the GPJ1 record. The window is unchanged. It measures writer DONE up to,
+but not including, the next applied `STARTRENDER`, for adjacent request IDs
+only. It counts both actual 200 MHz SH-4 edges per 100 MHz Holly tick in the
+same 0–75, 75–150 and 150+ ms bands. An incomplete, canceled, mismatched or
+overflowing interval is not reported as a complete record.
 
 A TA-only soft reset clears the list builder without invalidating the pending
 render, active raster or writer. GPJ1 keeps the bookends across that reset.
@@ -544,9 +544,23 @@ the corresponding CPU/bridge bin. A first physical response can occur
 while the SH-4 is still in SEND.
 
 Retire, sleep, FP, SQ, PIO, instruction-fetch wait, decode/execute and
-residual slots close the rest of the same interval. The legacy AXI/SQ
-and IRQ counters are retained as independent observations. Do not add them
-to the exclusive budget or read the residual as guest polling time.
+residual slots close the rest of the same interval. GPJ2 refines two of those
+bins, without allowing either to override any other role:
+
+- `fpu_wait` splits by the executing opcode captured at execute, not by the
+  last retired PC or by prefetched instructions. The `fp_fsrra` and other
+  opcode bins count `FP_WAIT` slots whose terminal result was not ready,
+  not instructions or all time spent executing the opcode.
+- `other_cpu` splits by core stage. The split separates issue/consume,
+  instruction translation, issue/control, data translation, data TLB,
+  request/byte modify, three data wait cases, integer result, multiply/MAC,
+  FP setup and finish, local SQ, exception/debug and the remaining residual.
+  Data wait distinguishes an owned external operand bus, a queued operand
+  request and neither. The internal bin is not a cache-hit counter.
+
+The legacy AXI/SQ and IRQ counters remain independent observations. Do not
+add them or the SH-4 detail to the 32-bin budget or read the residual as guest
+polling time.
 
 GAPC is off by default. For standalone simulation, generate the board mailbox
 wrapper with `python3 build.py sim --board-gdrom --gapc-diagnostic --output DIR`.
@@ -563,7 +577,7 @@ Compile the normal wrapper/board sources with the Verilog macro
 - `fes_dreamcast_gap_cpu_profile.sv` and `fes_dreamcast_gap_cpu_transport.sv`
 
 Preserve the 200 MHz CPU and 100 MHz Holly related-clock phase. Use
-`make test-gapc` for asset-free packet, aperture and host-reader tests. The
+`make test-gapc` for asset-free executing-CPU, packet, aperture and host-reader tests. The
 private managed `project --gapc-diagnostic` and
 `synth --gapc-diagnostic` routes also require
 `--wip --aica-audio --aica-sdram --native-aica`. Only the latter invokes
@@ -575,19 +589,19 @@ the clock/PLL, constraints and observed-domain RTL remain bound. This route
 does not fit, assemble, run timing signoff, or export a package. A fitted
 private diagnostic needs separate timing evidence and qualification.
 
-Managed GPJ1 staging uses the fixed HPS-first profile's video and audio PLL
+Managed GAPC staging uses the fixed HPS-first profile's video and audio PLL
 locations and routes the existing 50 MHz audio reference from `CLOCK1_50`.
 It verifies both generated clock connections and the matching reference
 constraint. This does not select wet AICA or change the 200/100 MHz machine
 clocks. The assembled HPS I/O hash must still match the running boot profile
 before considering a kit load.
 
-`make gapc-hps` builds the separate GPJ1 reader for Linux on the HPS.
+`make gapc-hps` builds the matching GPJ2 reader for Linux on the HPS.
 On an independently admitted fitted diagnostic image, `gapc-hps` emits raw CSV for up
 to 60 seconds with a 5 ms delay between polls. It takes the nonblocking
 `/run/fes-dreamcast-trace.lock` lock. `gapc-hps --check-lock` checks this lock
 without accessing the FPGA. Once the diagnostic core is loaded,
-`gapc-hps --check-aperture` checks the same lock and the GPJ1 identity without
+`gapc-hps --check-aperture` checks the same lock and the GPJ2 identity without
 consuming a record. Run exactly one cooperating reader. Do not run frame/boot
 trace clients or swap the bitstream while collecting. The ordinary GD-ROM
 data service uses separate registers.
@@ -651,18 +665,22 @@ without reusing its token within the loaded image.
 The tagged diagnostic page keeps its 34 exact aliases on this image only.
 Under a pin, tagged `0x8c` rewinds the stream and reports the previous read
 count. Repeated `0x8d` selections return the two overlap counts followed
-by all 96 joined bins. The mailbox source and address map are unchanged. The reader
-checks the GPJ1 identity, pin, interval length, all three band totals and
-their fold back into the coarse CPU counters before returning a record.
-Older GAPC readers and the GPJ1 reader reject each other's identity.
-Without a pin, GPJ1 uses the same two adjunct selectors for health.
+by 64 words per band. The first 32 slots use the original order, with
+`fpu_wait` and `other_cpu` empty on the wire. The next 16 are FP opcode
+leaves and the final 16 are core-state leaves. The reader reconstructs the
+two parents in the original `b{0,75,150}_*` CSV columns and appends the
+leaves as `sh4_b{0,75,150}_*` columns. The mailbox source and address map
+are unchanged. The reader checks the GPJ2 identity, pin, interval length,
+all three band totals and their fold back into the coarse CPU counters.
+GPJ2 and older readers reject each other's aperture identity.
+Without a pin, the same two adjunct selectors still contain health.
 Tagged `0x8c` rewinds the health stream and returns
 `0x4744` in the high halfword and the observer reset epoch in the low one.
 Tagged `0x8d` reads one word per select. The first three words pack writer
 and marker counts, AXI and SQ counts, and the histogram discard count with a
 zero high halfword, respectively. All five counts are saturating 16-bit
 values. Words four and five are the 32-bit marker-pair and histogram-completion
-counts. These five words and the timed CSV are unchanged. Reading health
+counts. The five health words are unchanged. Reading health
 does not make a packet unavailable.
 
 The optional first-failure extension appends `GAX1`, the 16-bit arm sequence
@@ -676,9 +694,11 @@ C5 measures CPU-owned PIO SEND backpressure at the G2/PVR boundary, not
 DMA, read replies, or full instruction stall time.
 
 Save the raw capture from a single reader invocation, then run
-`python3 gapc_summary.py city-gpj1.csv` in this directory. The report ranks
+`python3 gapc_summary.py city-gpj2.csv` in this directory. The report ranks
 exclusive buckets by their share of counted time in each band and keeps
-mailbox epochs separate. Compare against an uninstrumented stock capture
+mailbox epochs separate. It checks the SH-4 splits against their parents
+and reports them by band and across the full gap. Historical GPJ1 CSVs
+remain readable without those splits. Compare against an uninstrumented stock capture
 before drawing a throughput conclusion. Off-board tests validate the counter
 and its readout, not the native cause of the gap.
 

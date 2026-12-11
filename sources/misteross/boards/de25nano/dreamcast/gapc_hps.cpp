@@ -128,9 +128,12 @@ int main(int argc, char** argv) {
                 for (unsigned i = 0; i < 8; ++i)
                     std::printf(",%s_%u", group, i);
             std::printf(",wram_sq_admit_cpu_slots,wram_sq_ack_cpu_slots");
-            for (unsigned band : {0,75,150})
+            for (unsigned band : gapc::band_starts)
                 for (const char* name : gapc::joined_names)
                     std::printf(",b%u_%s", band, name);
+            for (unsigned band : gapc::band_starts)
+                for (const char* name : gapc::sh4_detail_names)
+                    std::printf(",sh4_b%u_%s", band, name);
             std::putchar('\n');
         }
         auto drops = [&] {
@@ -165,6 +168,8 @@ int main(int argc, char** argv) {
                                 for (auto n : words) std::printf(",%u", n);
                             for (auto n : r.overlaps_cpu_slots) std::printf(",%u", n);
                             for (const auto& band : r.joined_cpu)
+                                for (auto n : band) std::printf(",%u", n);
+                            for (const auto& band : r.sh4_detail_cpu)
                                 for (auto n : band) std::printf(",%u", n);
                             std::putchar('\n');
                         }

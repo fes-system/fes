@@ -195,12 +195,12 @@ test-aica-i2s:
 	"$(BUILD)/aica-audio-cdc/Vaica_audio_cdc_tb"
 
 # Asset-free GAPC aperture, related-domain packet, and host-reader checks.
-.PHONY: test-gapc gapc-hps
+.PHONY: test-gapc test-gapc-sh4 gapc-hps
 GAPC_TEST_RTL := fes_dreamcast_gap_bridge.sv fes_dreamcast_gap_histogram.sv \
 	fes_dreamcast_gap_cpu_profile.sv fes_dreamcast_gap_cpu_transport.sv
 GAPC_TEST_FLAGS := --binary --timing --assert --timescale 1ns/1ps -Wall -j 2
 
-test-gapc:
+test-gapc: test-gapc-sh4
 	mkdir -p "$(BUILD)/gapc-packet" "$(BUILD)/gapc-aperture" "$(BUILD)/gapc-join"
 	$(VERILATOR) $(VERILATOR_WAIVERS) $(GAPC_TEST_FLAGS) --top-module gapc_join_tb \
 		-Wno-DECLFILENAME -Wno-PINCONNECTEMPTY --Mdir "$(BUILD)/gapc-join" \
@@ -227,6 +227,19 @@ test-gapc:
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -UNDEBUG -I. sim/gapc_read_test.cpp -o "$(BUILD)/gapc-read-test"
 	"$(BUILD)/gapc-read-test"
 	$(PYTHON) -B -m unittest discover -s sim -p gapc_summary_test.py
+
+test-gapc-sh4:
+	mkdir -p "$(BUILD)/gapc-sh4"
+	$(PYTHON) -B build.py sim --board-gdrom --gapc-diagnostic --output "$(BUILD)/gapc-sh4"
+	cp "$(SH4)/fes_sh4_fsca.hex" "$(BUILD)/gapc-sh4"
+	@set -e; for hot in 0 1; do \
+		$(VERILATOR) $(VERILATOR_WAIVERS) $(GAPC_TEST_FLAGS) -DFES_DC_GAPC_DIAGNOSTIC \
+			-Wno-DECLFILENAME -Wno-PINCONNECTEMPTY --top-module gapc_sh4_detail_tb \
+			"-GONE_HOT_STAGE=1'b$$hot" --Mdir "$(BUILD)/gapc-sh4/obj-$$hot" \
+			-y "$(SH4)" "$(SH4)/fes_sh4_fp_dot.sv" gapc_roles.sv \
+			"$(BUILD)/gapc-sh4/fes_sh4.sv" sim/gapc_sh4_detail_tb.sv; \
+		(cd "$(BUILD)/gapc-sh4" && "./obj-$$hot/Vgapc_sh4_detail_tb"); \
+	done
 
 gapc-hps:
 	mkdir -p "$(BUILD)"

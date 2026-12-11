@@ -7,6 +7,8 @@
 
 namespace gapc {
 inline constexpr unsigned band_slots=15'000'000;
+inline constexpr std::array<unsigned,3> band_starts{0,75,150};
+inline constexpr unsigned joined_fp_wait=2, joined_other_cpu=6;
 inline constexpr std::array<const char*,32> joined_names{
     "retire", "sleep", "fpu_wait", "sq_wait", "pio_wait", "other_fetch_wait", "other_cpu",
     "ifetch_bridge", "ifetch_pregrant", "ifetch_address", "ifetch_axi_first",
@@ -19,13 +21,24 @@ inline constexpr std::array<const char*,32> joined_names{
     "store_bridge", "store_grant_address", "store_write_data", "store_axi_b", "store_post_b",
     "decode_execute",
 };
+inline constexpr std::array<const char*,32> sh4_detail_names{
+    "fp_fsrra", "fp_ftrv", "fp_fipr", "fp_fmac", "fp_fmul", "fp_fadd", "fp_fsub", "fp_fdiv",
+    "fp_fsqrt", "fp_fsca", "fp_fcmp", "fp_float", "fp_ftrc", "fp_fcnvsd", "fp_fcnvds", "fp_other",
+    "core_issue_consume", "core_instruct_translate", "core_issue_control", "core_data_translate",
+    "core_data_tlb", "core_data_request_modify", "core_data_wait_internal", "core_data_wait_external",
+    "core_integer_result", "core_multiply_mac", "core_fp_setup", "core_fp_finish",
+    "core_sq_internal", "core_exception_debug", "core_data_wait_queued", "core_other",
+};
+inline constexpr unsigned joined_band_words=joined_names.size()+sh4_detail_names.size();
+inline constexpr unsigned joined_stream_words=2+band_starts.size()*joined_band_words;
 struct Record {
     std::uint32_t ordinal, done_request, holly_ticks, sequence, lease, dropped;
     std::array<std::uint32_t, 8> owner_cpu_slots{}; // each two slots represent one Holly edge
     std::array<std::uint32_t, 8> exclusive_cpu{};
     std::array<std::uint32_t, 8> events{};
     std::array<std::uint32_t, 2> overlaps_cpu_slots{};
-    std::array<std::array<std::uint32_t, joined_names.size()>,3> joined_cpu{};
+    std::array<std::array<std::uint32_t, joined_names.size()>,band_starts.size()> joined_cpu{};
+    std::array<std::array<std::uint32_t, sh4_detail_names.size()>,band_starts.size()> sh4_detail_cpu{};
 };
 struct ReadMisses {
     std::uint32_t no_publication=0, lost_pin=0;
@@ -186,8 +199,8 @@ constexpr CpuBucket coarse_join(unsigned bucket) {
 }
 template<class Mmio> void verify_aperture(Mmio& io) {
     io.write(0x2c, 0x474350b0);
-    if (io.read(0x30)!=0x47504a31)
-        throw std::runtime_error("not the exact diagnostic aperture");
+    if (io.read(0x30)!=0x47504a32)
+        throw std::runtime_error("not the GPJ2 SH-4 detail aperture");
 }
 template<class Mmio> std::optional<Record> poll_once(Mmio& io, ReadMisses& misses) {
     verify_aperture(io);
@@ -228,17 +241,33 @@ template<class Mmio> std::optional<Record> poll_once(Mmio& io, ReadMisses& misse
             std::uint64_t sum=0;
             for (unsigned bucket=0; bucket<joined_names.size(); ++bucket) {
                 const auto slots=read(0x8d);
+                if (bucket==joined_fp_wait || bucket==joined_other_cpu) invalid_bins|=slots!=0;
                 r.joined_cpu[band][bucket]=slots;
                 sum+=slots;
                 folded[coarse_join(bucket)]+=slots;
             }
+            // Detail leaves replace two on-wire parents. Restore the original
+            // CSV totals without counting these leaves twice in the budget.
+            std::uint64_t fp_slots=0, core_slots=0;
+            for (unsigned i=0; i<sh4_detail_names.size(); ++i) {
+                const auto slots=read(0x8d);
+                r.sh4_detail_cpu[band][i]=slots;
+                (i<16 ? fp_slots : core_slots)+=slots;
+                sum+=slots;
+            }
             const auto need=band==2 ? remaining : std::min<std::uint64_t>(remaining,band_slots);
             invalid_bins|=sum!=need;
+            if (sum==need) {
+                r.joined_cpu[band][joined_fp_wait]=static_cast<std::uint32_t>(fp_slots);
+                r.joined_cpu[band][joined_other_cpu]=static_cast<std::uint32_t>(core_slots);
+            }
+            folded[FpWait]+=fp_slots;
+            folded[Unclassified]+=core_slots;
             remaining-=need;
         }
         for (unsigned i=0;i<folded.size();++i)
             invalid_bins|=folded[i]!=r.exclusive_cpu[i];
-        invalid_bins|=read(0x8c)!=2+r.joined_cpu.size()*joined_names.size();
+        invalid_bins|=read(0x8c)!=joined_stream_words;
         const auto still_held = read(0xb3);
         r.dropped=read(0xb2);
         released=true;

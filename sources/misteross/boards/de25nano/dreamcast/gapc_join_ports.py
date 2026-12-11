@@ -1,4 +1,4 @@
-"""GPJ1 observation port overlays, selected only for private GAPC inputs.
+"""GPJ1-window observation port overlays, selected only for private GAPC inputs.
 
 Each overlay binds the unmodified stock source and the deterministic staged
 bytes. Keeping the stock leaves intact preserves the existing signoff pins.
@@ -13,7 +13,7 @@ OUTPUT_KEY = "gapc_joined_rtl_sha256"
 PORTS = {
     "fes_sh4.sv": (
         "4f919b15cfdba8fc38521cfeed259b48fc80791f44d97c211fc74fc3749d988e",
-        "6a3cec6c7b66c2233b31d2df71300d637b58ff2f608c4f096c7d61273768ec95",
+        "064b93e8b81a770517b3e371fc2da2bcd05b7f026792691420143c7fd452f946",
         (
             ((
                 b'    output logic [6:0] trace_gapk_cpu_base,\n'
@@ -22,6 +22,7 @@ PORTS = {
             ), (
                 b'    output logic [6:0] trace_gapk_cpu_base,\n'
                 b'    output logic [6:0] trace_gapk_cpu_wram,\n'
+                b'    output logic [3:0] trace_gapk_cpu_detail,\n'
                 b'    output logic trace_gapk_irq_take, trace_gapk_sleep_exit,\n'
                 b'`endif\n'
             )),
@@ -61,13 +62,43 @@ PORTS = {
                 b'        gap_wram_first, gap_bus_token, gap_wram_kind\n'
                 b'    };\n'
                 b'\n'
+                b'    // The executing IR, not retired_pc or the next fetched word, owns FP_WAIT.\n'
+                b'    logic [3:0] gap_fp_code, gap_fp_instruction, gap_core_state;\n'
+                b'    gapc_sh4_fp_opcode gapc_fp(.ir,.code(gap_fp_code));\n'
+                b'    always_ff @(posedge clk) begin\n'
+                b"        if (core_reset) gap_fp_instruction<=4'd15;\n"
+                b'        else if (in_stage(stage,EXECUTE)) gap_fp_instruction<=gap_fp_code;\n'
+                b'    end\n'
+                b"    always_comb case (1'b1)\n"
+                b"        in_stage(stage,ISSUE): gap_core_state=fetch_consume ? 4'd0 :\n"
+                b"            (fetch_tlb_pending || (fetch_mapped && !fetch_tlb_valid)) ? 4'd1 : 4'd2;\n"
+                b"        in_stage(stage,DATA_TRANSLATE): gap_core_state=3;\n"
+                b"        in_stage(stage,DATA_TLB_WAIT): gap_core_state=4;\n"
+                b"        in_stage(stage,DATA_REQ), in_stage(stage,BYTE_MODIFY): gap_core_state=5;\n"
+                b"        in_stage(stage,DATA_WAIT): gap_core_state=\n"
+                b"            (bus_state inside {BUS_SEND,BUS_REPLY}) && !bus_fetch && !bus_sq ? 4'd7 :\n"
+                b"            data_bus_request ? 4'd14 : 4'd6;\n"
+                b"        in_stage(stage,INTEGER_RESULT): gap_core_state=8;\n"
+                b"        in_stage(stage,MUL_PRODUCTS), in_stage(stage,MUL_SUM), in_stage(stage,MUL_RESULT),\n"
+                b"        in_stage(stage,MAC_READ), in_stage(stage,MAC_LOW), in_stage(stage,MAC_HIGH): gap_core_state=9;\n"
+                b"        in_stage(stage,FP_LHS), in_stage(stage,FP_ADDEND), in_stage(stage,FP_START),\n"
+                b"        in_stage(stage,FP_VECTOR_LHS), in_stage(stage,FP_VECTOR_RHS): gap_core_state=10;\n"
+                b"        in_stage(stage,FP_WAIT), in_stage(stage,FP_CHECK), in_stage(stage,FP_RETIRE),\n"
+                b"        in_stage(stage,FP_VECTOR_WRITE), in_stage(stage,FP_RESULT),\n"
+                b"        in_stage(stage,FP_SECOND): gap_core_state=11;\n"
+                b"        in_stage(stage,SQ_ACCESS), in_stage(stage,SQ_WORD), in_stage(stage,SQ_SEND): gap_core_state=12;\n"
+                b"        in_stage(stage,EXCEPTION), in_stage(stage,UBC_REG), in_stage(stage,UBC_FINISH): gap_core_state=13;\n"
+                b"        default: gap_core_state=15;\n"
+                b'    endcase\n'
+                b'    assign trace_gapk_cpu_detail=trace_gapk_cpu_base[4] ? gap_fp_instruction : gap_core_state;\n'
+                b'\n'
                 b'`endif\n'
             )),
         ),
     ),
     "fes_sh4_bram_system.sv": (
         "05eaaf0ef7b69d0249b60d96573b75779745526c9e0e90fb95f6120069e0a306",
-        "8d45d957b8c9eedf060dc5b3983fa71954fc69323c7e0b91f54c18afb9b73834",
+        "da5583909e7c0daa36a9fbc9e40b2a0714b6adfac723365494b7ad93f7e2cecc",
         (
             ((
                 b'    output logic [6:0] trace_gapk_cpu_roles,\n'
@@ -75,6 +106,7 @@ PORTS = {
             ), (
                 b'    output logic [6:0] trace_gapk_cpu_roles,\n'
                 b'    output logic [6:0] trace_gapk_cpu_wram,\n'
+                b'    output logic [3:0] trace_gapk_cpu_detail,\n'
                 b'    output logic [1:0] trace_gapk_irq_sources,trace_gapk_w1c,\n'
             )),
             ((
@@ -83,7 +115,8 @@ PORTS = {
                 b"        .trace_gapk_holly_irq_sources(use_holly_irq ? {trace_gapk_vblank,trace_gapk_other} : 2'b0),\n"
             ), (
                 b'`ifdef FES_DC_GAPC_DIAGNOSTIC\n'
-                b'        .trace_gapk_cpu_base,.trace_gapk_cpu_wram,.trace_gapk_irq_take,.trace_gapk_sleep_exit,.trace_gapk_bus_phase,\n'
+                b'        .trace_gapk_cpu_base,.trace_gapk_cpu_wram,.trace_gapk_cpu_detail,\n'
+                b'        .trace_gapk_irq_take,.trace_gapk_sleep_exit,.trace_gapk_bus_phase,\n'
                 b"        .trace_gapk_holly_irq_sources(use_holly_irq ? {trace_gapk_vblank,trace_gapk_other} : 2'b0),\n"
             )),
             ((
@@ -96,7 +129,7 @@ PORTS = {
     ),
     "fes_sh7091.sv": (
         "682f1159003a8b6bdb5aac33e74c4b47f8f35202e89b89025b03e6eb3aa605f7",
-        "914725412ef76a4cb02ec8745712870d1a3c7f93cf73ffe6aa41a66b76efd261",
+        "29a115c7ad3631b4aec0eb130326154c08646ae1d45f9eec0070a76b8b1bc5ad",
         (
             ((
                 b'    output logic [6:0] trace_gapk_cpu_base,\n'
@@ -104,6 +137,7 @@ PORTS = {
             ), (
                 b'    output logic [6:0] trace_gapk_cpu_base,\n'
                 b'    output logic [6:0] trace_gapk_cpu_wram,\n'
+                b'    output logic [3:0] trace_gapk_cpu_detail,\n'
                 b'    output logic trace_gapk_bus_phase,trace_gapk_irq_take,trace_gapk_sleep_exit,\n'
             )),
             ((
@@ -112,7 +146,8 @@ PORTS = {
                 b'`endif\n'
             ), (
                 b'`ifdef FES_DC_GAPC_DIAGNOSTIC\n'
-                b'        .trace_gapk_cpu_base,.trace_gapk_cpu_wram,.trace_gapk_irq_take,.trace_gapk_sleep_exit,\n'
+                b'        .trace_gapk_cpu_base,.trace_gapk_cpu_wram,.trace_gapk_cpu_detail,\n'
+                b'        .trace_gapk_irq_take,.trace_gapk_sleep_exit,\n'
                 b'`endif\n'
             )),
         ),
