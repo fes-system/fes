@@ -110,6 +110,11 @@ both paths with the native CPU before the game.
 Run `make -C sources/misteross sim-fes-pc286-at` for the same timer and
 speaker path and a full FreeDOS boot with no private disk. The test verifies
 IRQ0 delivery, guest timer interrupt dispatch and the same FreeCOM file read.
+The AT fixture connects the 8042 A20 output to memory and verifies the HMA
+alias and both extended-memory BIOS calls. The fixture reports 4 MiB total
+and implements INT 15h block moves through its memory model. A private
+`PC286_FLOPPY` can load a 286 XMS driver and `DOS=HIGH` while keeping the
+same underlying FreeDOS kernel. The copy service has diagnostic timing.
 
 The private run is a bounded diagnostic, not a passing title or gameplay
 test. It reports the guest stop and writes the last captured raster and a

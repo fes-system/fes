@@ -80,8 +80,9 @@ module fes_286 (
     wire sh_busy, sh_done;
     wire [15:0] sh_result;
     wire [5:0] sh_flags, sh_mask;
-    logic md_divide, md_word, md_signed;
-    logic [15:0] md_value;
+    logic md_divide, md_word, md_signed, md_immediate;
+    logic [2:0] md_dest;
+    logic [15:0] md_value, md_factor;
     wire md_busy, md_done, md_error, md_high;
     wire [15:0] md_ax, md_dx;
     wire data_request, data_write, data_done, data_busy;
@@ -361,7 +362,8 @@ module fes_286 (
 
     fes_286_muldiv muldiv (
         .clk(clk), .reset(reset), .start(eu == EU_MULDIV_START), .divide(md_divide),
-        .word_access(md_word), .signed_operands(md_signed), .ax_in(gpr[AX]), .dx_in(gpr[DX]), .operand(md_value),
+        .word_access(md_word), .signed_operands(md_signed),
+        .ax_in(md_immediate ? md_factor : gpr[AX]), .dx_in(gpr[DX]), .operand(md_value),
         .busy(md_busy), .done(md_done), .divide_error(md_error), .mul_high(md_high),
         .ax_out(md_ax), .dx_out(md_dx)
     );
@@ -425,6 +427,9 @@ module fes_286 (
             md_divide <= 0;
             md_word <= 0;
             md_signed <= 0;
+            md_immediate <= 0;
+            md_dest <= 0;
+            md_factor <= 0;
             md_value <= 0;
             string_repeat <= 0;
             string_source <= 0;
@@ -770,8 +775,11 @@ module fes_286 (
                         saved_next_ip <= ip;
                         continue_memory(INT_PUSH_FLAGS, 1, 1, segment[SS], push_offset, flags);
                     end else begin
-                        gpr[AX] <= md_ax;
-                        if (md_word) gpr[DX] <= md_dx;
+                        if (md_immediate) gpr[md_dest] <= md_ax;
+                        else begin
+                            gpr[AX] <= md_ax;
+                            if (md_word) gpr[DX] <= md_dx;
+                        end
                         if (!md_divide) begin
                             flags[CF] <= md_high;
                             flags[OF] <= md_high;
@@ -920,12 +928,26 @@ module fes_286 (
                         md_divide <= reg_field[1];
                         md_word <= word_op;
                         md_signed <= reg_field[0];
+                        md_immediate <= 0;
                         if (mode == 3) begin
                             md_value <= reg_value(rm, word_op);
                             saved_next_ip <= next_ip;
                             eu <= EU_MULDIV_START;
                         end else access_memory(MEM_MULDIV_LOAD, 0, word_op, ea_seg, ea_offset, 0, 0);
                     end else unsupported <= 1;
+                    8'h69, 8'h6b: begin
+                        md_divide <= 0;
+                        md_word <= 1;
+                        md_signed <= 1;
+                        md_immediate <= 1;
+                        md_dest <= reg_field;
+                        md_factor <= op[1] ? {{8{mov_imm[7]}}, mov_imm[7:0]} : mov_imm;
+                        if (mode == 3) begin
+                            md_value <= gpr[rm];
+                            saved_next_ip <= next_ip;
+                            eu <= EU_MULDIV_START;
+                        end else access_memory(MEM_MULDIV_LOAD, 0, 1, ea_seg, ea_offset, 0, 0);
+                    end
                     8'h98, 8'h99: begin
                         if (op[0]) gpr[DX] <= {16{gpr[AX][15]}};
                         else gpr[AX][15:8] <= {8{gpr[AX][7]}};

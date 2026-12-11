@@ -12,7 +12,7 @@ module native_at_audio (
     input wire [15:0] io_wdata,
     output wire io_busy, io_done,
     output wire [15:0] io_rdata,
-    output wire access_port_b, write_port_b, speaker, intr,
+    output wire access_port_b, write_port_b, speaker, intr, a20,
     output wire [7:0] port_b_data, vector_data
 );
     wire [15:0] port, cycle_wdata;
@@ -22,9 +22,11 @@ module native_at_audio (
     wire select_b = port == 16'h61;
     wire select_pic1 = port[15:1] == 15'h10;
     wire select_pic2 = port[15:1] == 15'h50;
-    wire [7:0] pit_data, sysctl_data;
+    wire select_kbc = port == 16'h60 || port == 16'h64;
+    wire [7:0] pit_data, sysctl_data, keyboard_data;
     wire pit_tick, pit_out0, pit_out1, pit_out2, gate, enabled;
     wire [7:0] input_data = select_pit ? pit_data : select_b ? sysctl_data :
+                            select_kbc ? keyboard_data :
                             (select_pic1 || select_pic2) ? vector_data : 8'hff;
     logic pit_clock;
     assign io_rdata = rdata[15:0];
@@ -73,6 +75,15 @@ module native_at_audio (
         .read_strobe(strobe && !write), .write_strobe(strobe && write), .inta_strobe(inta_strobe),
         .a0(port[0]), .wdata(cycle_wdata[7:0]), .rdata(vector_data),
         .irq({15'd0, pit_out0}), .intr(intr)
+    );
+    // The test BIOS keyboard ring supplies input. The 8042 handles the
+    // output port for real A20 changes requested by an XMS driver.
+    pc386_kbc kbc (
+        .clk(clk), .reset(reset), .access(access && select_kbc), .write(write), .a2(port[2]),
+        .wdata(cycle_wdata[7:0]), .rdata(keyboard_data), .irq1(), .irq12(), .a20(a20), .cpu_reset(),
+        .key_event_valid(1'b0), .key_event_code(8'd0), .key_event_press(1'b0),
+        .key_event_accept(), .key_event_queued(), .key_event_status(),
+        .mouse_valid(1'b0), .mouse_dx(8'sd0), .mouse_dy(8'sd0), .mouse_buttons(2'd0), .mouse_ready()
     );
     /* verilator lint_on PINCONNECTEMPTY */
     wire unused = ^{rdata[31:16], cycle_wdata[15:8]};

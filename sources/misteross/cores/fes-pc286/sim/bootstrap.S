@@ -408,6 +408,39 @@ default_iret:
      * Only IRQ0 is wired, so IRQ7 does not need an EOI. */
     iret
 
+.org 0xb00, 0xf4
+system_service:
+    pushw %bp
+    movw %sp, %bp
+    cmpb $0x88, %ah
+    je .Lextended_size
+    cmpb $0x87, %ah
+    jne .Lsystem_unsupported
+    /* Send ES:SI and the word count to the simulated BIOS copy service. */
+    movw %si, %ax
+    outw %ax, $0xd0
+    movw %es, %ax
+    outw %ax, $0xd2
+    movw %cx, %ax
+    outw %ax, $0xd4
+    inb $0xd6, %al
+    movb %al, %ah
+    testb %ah, %ah
+    jnz .Lsystem_error
+    jmp .Lsystem_success
+.Lextended_size:
+    movw $3072, %ax       /* 4 MiB total, including the first MiB. */
+.Lsystem_success:
+    andw $0xfffe, 6(%bp)
+    popw %bp
+    iret
+.Lsystem_unsupported:
+    movb $0x86, %ah
+.Lsystem_error:
+    orw $1, 6(%bp)
+    popw %bp
+    iret
+
 .org 0xfff0, 0xf4
 reset_vector:
     ljmp $0xf000, $(boot - rom_start)

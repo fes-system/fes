@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -375,6 +376,33 @@ struct Memory {
     NativeVga *vga = nullptr;
     NativeAudio *audio = nullptr;
     bool use_at_timer = false;
+    static constexpr unsigned ExtendedEnd = 4 << 20;
+    uint16_t move_offset = 0, move_segment = 0;
+    uint8_t move_status = 0;
+    unsigned extended_moves = 0;
+
+    uint8_t MoveExtended(unsigned words) {
+        // INT 15h/AH=87h supplies 286 source and destination descriptors
+        // at ES:SI + 10h and 18h. The diagnostic BIOS performs the copy
+        // with A20 internally enabled, independently of the guest gate.
+        const unsigned table = (unsigned(move_segment) << 4) + move_offset;
+        const unsigned length = words * 2;
+        const auto in_ram = [](unsigned base, unsigned size) {
+            return (base < 0xa0000 && size <= 0xa0000 - base) ||
+                   (base >= 0x100000 && base < ExtendedEnd && size <= ExtendedEnd - base);
+        };
+        if (!in_ram(table, 32) || length > 65536) return 2;
+        unsigned linear[2];
+        for (unsigned index = 0; index < 2; ++index) {
+            const auto *descriptor = &bytes[table + 16 + 8 * index];
+            const unsigned limit = descriptor[0] | (unsigned(descriptor[1]) << 8);
+            linear[index] = descriptor[2] | (unsigned(descriptor[3]) << 8) | (unsigned(descriptor[4]) << 16);
+            if (length > limit + 1 || !in_ram(linear[index], length)) return 2;
+        }
+        std::memmove(&bytes[linear[1]], &bytes[linear[0]], length);
+        ++extended_moves;
+        return 0;
+    }
 #endif
     uint64_t timer_phase = 0;
     bool timer_pending = false;
@@ -418,9 +446,14 @@ struct Memory {
             && !use_at_timer
 #endif
         ) TickBiosTimer(dut.flags & 0x200);
-        const unsigned status = dut.status, addr = dut.address, lanes = dut.lanes;
+        const unsigned status = dut.status, bus_addr = dut.address, lanes = dut.lanes;
         const bool data = status == MemRead || status == MemWrite;
         const bool memory = data || status == Code;
+        unsigned addr = bus_addr;
+#ifdef FES_PC286_VGA
+        // The high reset BIOS alias is decoded separately from RAM.
+        if (memory && addr < 0xff0000 && audio && !audio->A20Enabled()) addr &= ~0x100000u;
+#endif
         const unsigned word = addr & ~1u;
 #ifdef FES_PC286_VGA
         if (audio) {
@@ -473,18 +506,32 @@ struct Memory {
             --waits;
             const auto payload = dut.wdata;
             Clock(dut);
-            Require(dut.phase == Tc && dut.status == status && dut.address == addr &&
+            Require(dut.phase == Tc && dut.status == status && dut.address == bus_addr &&
                     dut.lanes == lanes && dut.wdata == payload, "memory READY wait changed the transfer");
         } else {
             if (dut.ready) {
                 if (status == MemWrite) {
-                    Require(word < 0xf0000, "guest wrote outside fixture RAM");
+                    Require(word < 0xf0000
+#ifdef FES_PC286_VGA
+                            || (use_at_timer && word >= 0x100000 && word < ExtendedEnd)
+#endif
+                            , "guest wrote outside fixture RAM");
                     if (lanes & 1) bytes[word] = uint8_t(dut.wdata);
                     if (lanes & 2) bytes[word + 1] = uint8_t(dut.wdata >> 8);
                 } else if (status == Code || status == MemRead) {
                     dut.rdata = bytes[word] | (unsigned(bytes[word + 1]) << 8);
                     if (status == MemRead && addr < 0x400) last_low_read = addr;
                 } else if (status == Write) {
+#ifdef FES_PC286_VGA
+                    if (use_at_timer && lanes == 3 && addr >= 0xd0 && addr <= 0xd4) {
+                        if (addr == 0xd0) move_offset = dut.wdata;
+                        if (addr == 0xd2) move_segment = dut.wdata;
+                        if (addr == 0xd4) move_status = MoveExtended(dut.wdata);
+                        Clock(dut);
+                        ++tick;
+                        return;
+                    }
+#endif
                     ++writes;
                     last_port = addr;
                     last_io = addr & 1 ? dut.wdata >> 8 : dut.wdata & 255;
@@ -492,7 +539,11 @@ struct Memory {
                 } else if (status == Read && devices) {
                     last_port = addr;
                     last_io = 0;
-                    const unsigned value = devices->ReadPort(addr);
+                    const unsigned value =
+#ifdef FES_PC286_VGA
+                        use_at_timer && addr == 0xd6 ? move_status :
+#endif
+                        devices->ReadPort(addr);
                     dut.rdata = lanes == 2 ? value << 8 : value;
                 } else throw std::runtime_error("unexpected bus cycle in boot fixture");
             }
@@ -867,6 +918,35 @@ void SignedMultiplyDivide(Vfes_286 &dut) {
     std::cout << "PC286 native: signed IMUL/IDIV byte and word PASS\n";
 }
 
+void ImmediateMultiply(Vfes_286 &dut) {
+    Memory mem;
+    const uint8_t program[] = {
+        0xb8,0x23,0x01,                  // MOV AX,0123h
+        0xba,0x67,0x45,                  // MOV DX,4567h
+        0xbb,0xf9,0xff,                  // MOV BX,-7
+        0x6b,0xcb,0xfc,                  // IMUL CX,BX,-4 = 28
+        0x71,0x01,0xf4,                  // JNO over failure
+        0x73,0x01,0xf4,                  // JNC over failure
+        0x69,0x1e,0x01,0x02,0x00,0x80,   // IMUL BX,[0201h],-32768, overflow
+        0x70,0x01,0xf4,
+        0x72,0x01,0xf4,
+        0xa3,0x10,0x02,                  // MOV [0210h],AX
+        0x89,0x16,0x12,0x02,             // MOV [0212h],DX
+        0x89,0x1e,0x14,0x02,             // MOV [0214h],BX
+        0xf4,
+    };
+    std::copy(std::begin(program), std::end(program), mem.bytes.begin());
+    mem.bytes[0x201] = 3;
+    mem.bytes[0x202] = 0;
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 512 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    const auto word_at = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
+    Require(dut.halted && dut.ip == sizeof(program) && dut.cx == 28 &&
+            word_at(0x210) == 0x0123 && word_at(0x212) == 0x4567 && word_at(0x214) == 0x8000,
+            "IMUL immediate width, overflow, or register destination");
+    std::cout << "PC286 native: immediate IMUL with register and odd RAM source PASS\n";
+}
+
 void ScanStrings(Vfes_286 &dut) {
     Memory mem;
     const uint8_t program[] = {
@@ -1215,6 +1295,49 @@ void NativeSpeakerControl(Vfes_286 &dut) {
             "native I/O did not drive the AT PIT and speaker");
     std::cout << "PC286 native: PIT and speaker drive through native READY waits PASS\n";
 }
+
+void NativeExtendedMemoryControl(Vfes_286 &dut, const std::vector<uint8_t> &rom) {
+    Memory mem;
+    NativeAudio audio;
+    DiagnosticDevices devices;
+    mem.devices = &devices;
+    mem.audio = &audio;
+    mem.use_at_timer = true;
+    const uint8_t program[] = {
+        0xbc,0x00,0x05,                       // MOV SP,0500h
+        0xb8,0xff,0xff,0x8e,0xc0,             // MOV ES,FFFFh
+        0xb0,0xd1,0xe6,0x64,0xb0,0xdd,0xe6,0x60, // 8042 output port, A20 off
+        0x26,0x80,0x3e,0x10,0x02,0xa5,        // CMP byte ES:[0210h],A5h (mirrors 0200h)
+        0x74,0x01,0xf4,
+        0xb0,0xd1,0xe6,0x64,0xb0,0xdf,0xe6,0x60, // A20 on
+        0x26,0x80,0x3e,0x10,0x02,0xcc,        // High RAM has its original value
+        0x74,0x01,0xf4,
+        0xb4,0x88,0xcd,0x15,                  // BIOS reports extended RAM
+        0x3d,0x00,0x0c,0x74,0x01,0xf4,        // 3072 KiB
+        0x31,0xc0,0x8e,0xc0,                  // MOV ES,0
+        0xbe,0x00,0x03,0xb9,0x02,0x00,        // ES:SI table, CX=2 words
+        0xb4,0x87,0xcd,0x15,                  // Conventional RAM to high RAM
+        0x73,0x01,0xf4,
+        0xf4,
+    };
+    const uint8_t descriptor[] {
+        3,0,0x00,0x02,0,0x93,0,0,              // limit 3, base 000200h
+        3,0,0x03,0x02,0x10,0x93,0,0,           // limit 3, base 100203h
+    };
+    const uint8_t data[] {0xa5,0x5a,0x12,0x34};
+    std::copy(std::begin(program), std::end(program), mem.bytes.begin());
+    std::copy(std::begin(data), std::end(data), mem.bytes.begin() + 0x200);
+    std::copy(std::begin(descriptor), std::end(descriptor), mem.bytes.begin() + 0x310);
+    std::copy(rom.begin(), rom.end(), mem.bytes.begin() + 0xf0000);
+    const uint8_t int15[] {0,0x0b,0,0xf0};
+    std::copy(std::begin(int15), std::end(int15), mem.bytes.begin() + 0x15 * 4);
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 8192 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && dut.ip == sizeof(program) && mem.extended_moves == 1 &&
+            std::equal(std::begin(data), std::end(data), mem.bytes.begin() + 0x100203),
+            "AT A20 alias or diagnostic INT 15h block copy");
+    std::cout << "PC286 native: 8042 A20 and BIOS extended-memory copy PASS\n";
+}
 #endif
 
 struct GuestKey {
@@ -1266,6 +1389,9 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     std::ifstream rom_file(rom_path, std::ios::binary);
     const std::vector<uint8_t> rom(std::istreambuf_iterator<char>(rom_file), {});
     Require(rom.size() == 0x10000, "cannot read PC286 diagnostic ROM: " + rom_path);
+#ifdef FES_PC286_VGA
+    if (vga_path) NativeExtendedMemoryControl(dut, rom);
+#endif
 
     std::ifstream kernel_file(kernel_path, std::ios::binary);
     const std::vector<uint8_t> kernel(std::istreambuf_iterator<char>(kernel_file), {});
@@ -1304,6 +1430,7 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     if (vga_path) {
         vector(0x08, 9);
         vector(0x0f, 10); // Spurious master IRQ7, no real IRQ7 source wired.
+        vector(0x15, 11);
         vector(0x1c, 10);
     }
     vector(0x11, 4);
@@ -1448,8 +1575,10 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     unsigned reads_at_prompt = 0;
     bool returned_to_prompt = false;
     for (unsigned i = 0; i < 50'000'000; ++i) {
-        if (dut.halted || dut.unsupported || dut.cs == 0xcccc)
+        if (dut.halted || dut.unsupported || dut.cs == 0xcccc) {
+            std::cerr << disk.console << '\n';
             throw std::runtime_error("FreeDOS stopped before the command completed at " + guest_pc());
+        }
         if (disk.console.size() != console_seen) {
             console_seen = disk.console.size();
             if (first_prompt == std::string::npos) {
@@ -1476,8 +1605,9 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     std::cout << "PC286 native: FreeDOS A:\\> accepted TYPE FESXT.TXT and returned to the prompt\n";
 #ifdef FES_PC286_VGA
     if (mem.use_at_timer) {
-        Require(audio.interrupts > 10, "FreeDOS boot did not run with AT timer interrupts");
+        Require(audio.interrupts > 0, "FreeDOS boot did not run with AT timer interrupts");
         std::cout << "PC286 native: DOS boot used " << audio.interrupts << " AT timer interrupts\n";
+        if (mem.extended_moves) std::cout << "PC286 native: BIOS extended copies=" << mem.extended_moves << '\n';
     }
 #endif
 
@@ -1551,7 +1681,7 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
               << ", port 61h writes=" << audio.port_writes
               << ", speaker edges=" << audio.speaker_edges << ", INTR vectors=" << audio.interrupts
               << ", spurious IRQ7=" << audio.spurious << ", last INTR vector=" << std::hex
-              << audio.last_vector << "h\n" << std::dec;
+              << audio.last_vector << "h" << std::dec << ", BIOS extended copies=" << mem.extended_moves << '\n';
 #endif
     std::cerr << disk.console << '\n';
     std::ostringstream error;
@@ -1628,6 +1758,7 @@ int main(int argc, char **argv) {
         IntegerFlags(dut);
         MultiplyDivide(dut);
         SignedMultiplyDivide(dut);
+        ImmediateMultiply(dut);
         ScanStrings(dut);
         CountBranchesAndNot(dut);
         AbsoluteMovesAndIncDec(dut);

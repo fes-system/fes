@@ -3050,8 +3050,9 @@ pc286-at-build: pc286-test-rom
 		--Mdir $(PC286_GAME_BUILD)/vga $(VERILATOR_WAIVERS) $(PC286_AT)/sim/pc386.vlt $(PC286_VGA_RTL)
 	$(VERILATOR) --cc --build -Wall --top-module native_at_audio \
 		--Mdir $(PC286_GAME_BUILD)/audio $(VERILATOR_WAIVERS) \
-		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -I$(PC286_PIT) -I$(PC286_PIC) \
+		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -Icores/fes-common/generated -I$(PC286_PIT) -I$(PC286_PIC) \
 		$(PC286_AT)/rtl/pc386_rate.sv $(PC286_AT)/rtl/pc386_io.sv $(PC286_AT)/rtl/pc386_sysctl.sv $(PC286_AT)/rtl/pc386_pic.sv \
+		$(PC286_AT)/rtl/pc386_kbc.sv \
 		$(PC286_PIT)/KF8253.sv $(PC286_PIT)/KF8253_Control_Logic.sv $(PC286_PIT)/KF8253_Counter.sv \
 		$(wildcard $(PC286_PIC)/KF8259*.sv) \
 		$(PC286)/sim/native_at_audio.sv

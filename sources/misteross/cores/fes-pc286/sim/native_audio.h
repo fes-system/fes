@@ -11,7 +11,7 @@
 class NativeAudio {
 public:
     static bool IsPort(unsigned addr) {
-        return (addr >= 0x40 && addr <= 0x43) || addr == 0x61 ||
+        return (addr >= 0x40 && addr <= 0x43) || addr == 0x60 || addr == 0x61 || addr == 0x64 ||
                (addr & ~1u) == 0x20 || (addr & ~1u) == 0xa0;
     }
 
@@ -29,6 +29,7 @@ public:
         top.inta_strobe = 0;
     }
     bool Intr() const { return active && top.intr; }
+    bool A20Enabled() const { return !active || top.a20; }
     uint8_t Vector() const { return top.vector_data; }
 
     void Start(bool write, unsigned address, unsigned lanes, unsigned data, unsigned tick) {
