@@ -92,7 +92,7 @@ module fes_286 (
     wire [15:0] data_wdata, data_rdata;
     wire [15:0] movs_step = flags[DF] ? (mem_word ? 16'hfffe : 16'hffff) :
                                                  (mem_word ? 16'd2 : 16'd1);
-    logic refill_after_branch;
+    logic refill_after_branch, first_after_refill;
     logic [15:0] io_port, io_next_ip, io_value;
     logic io_read, io_word, io_second;
     logic [7:0] io_byte;
@@ -460,6 +460,7 @@ module fes_286 (
             inta_second_tc <= 0;
             branch_ip <= 0;
             refill_after_branch <= 0;
+            first_after_refill <= 1;
             initial_reads <= 0;
             bytes_q <= 0;
             byte_count <= 0;
@@ -528,6 +529,7 @@ module fes_286 (
                         stop_decode <= 0;
                         initial_reads <= 0;
                         refill_after_branch <= 1;
+                        first_after_refill <= 1;
                         clocks_left <= 0;
                         eu <= EU_IDLE;
                     end
@@ -869,6 +871,7 @@ module fes_286 (
             end else if (dispatch) begin
                 intr_shadow <= 0;
                 mem_direct_unary <= 0;
+                first_after_refill <= 0;
                 if (decoded[0].repeat_kind != 0 && !(op inside {8'ha4,8'ha5,8'ha6,8'ha7,8'haa,8'hab,8'hac,8'had,8'hae,8'haf}))
                     unsupported <= 1;
                 else casez (op)
@@ -1102,7 +1105,13 @@ module fes_286 (
                             // Jcc redirects one clock earlier than LOOP in
                             // the Harris cold-start bus captures.
                             redirect_to(next_ip + {{8{insn[15]}}, insn[15:8]}, segment[CS], base, 3);
-                        else ip <= next_ip;
+                        else begin
+                            // Three execution clocks for a fall-through.
+                            // Cold JE captures show two extra clocks before
+                            // the following instruction can issue.
+                            ip <= next_ip;
+                            clocks_left <= first_after_refill ? 4 : 2;
+                        end
                     end
                     8'hfe, 8'hff: if (grouped_incdec) begin
                         if (mode == 3) begin

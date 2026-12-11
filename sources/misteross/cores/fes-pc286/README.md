@@ -15,12 +15,13 @@ make -C sources/misteross sim-fes-pc286
 ## First-party timing slice
 
 `sim-fes-pc286-native` advances the RTL by one guest clock per tick.
-It checks each Ti/Ts/Tc against 419 cold-start
+It checks each Ti/Ts/Tc against 435 cold-start
 [SingleStepTests/80286 hardware captures](https://github.com/SingleStepTests/80286/tree/9f14df00aa67b14ac8f4d3b8e078fa558729ea06)
 from a Harris N80C286-12. This covers the first 16 unprefixed NOPs, 18 `LOOP`
 cases (eight even and eight odd taken targets and both not-taken cases), eight
-taken `JNE` cases (four per target alignment), 223 direct word `INC` and
-`DEC` cases, 109 direct word `CMP` immediate cases, and all unprefixed
+taken `JNE` cases (four per target alignment), 16 fall-through `JE` cases,
+223 direct word `INC` and `DEC` cases, 109 direct word `CMP` immediate cases,
+and all unprefixed
 `IN AL,61h` and `OUT 61h,AL` cases at that corpus revision. The memory
 cases start from even instruction addresses.
 It checks latched address and active byte lanes at Ts, active write data at Tc,
@@ -50,12 +51,14 @@ pipeline, the warm delay and calibration loops take 20 and 31 clocks with
 no waits. One wait per memory cycle gives 25 and 39 clocks. The odd
 compare-first loop takes 38 clocks under the same waits. The study's
 12.5 MHz 86Box reference measured two fewer clocks for compare-first than
-for calibration. Warm instruction overlap, Jcc fall-through and motherboard
-timing still need hardware captures.
+for calibration. The cold fall-through `JE` captures put the following HLT
+notification at T13. The warm path uses the 286 manual's three-clock
+fall-through time. Warm instruction overlap and motherboard timing still
+need hardware captures.
 
 To regenerate [the compact oracle](sim/reference/harris-12mhz.tsv), use
-[extract.py](sim/reference/extract.py) with the pinned revision's `75.MOO.gz`,
-`83.7.MOO.gz`, `90.MOO.gz`, `E2.MOO.gz`, `E4.MOO.gz`, `E6.MOO.gz`, `FF.0.MOO.gz`,
+[extract.py](sim/reference/extract.py) with the pinned revision's `74.MOO.gz`,
+`75.MOO.gz`, `83.7.MOO.gz`, `90.MOO.gz`, `E2.MOO.gz`, `E4.MOO.gz`, `E6.MOO.gz`, `FF.0.MOO.gz`,
 `FF.1.MOO.gz` and `revocation_list.txt` in one
 directory. The script checks their SHA-256 digests and keeps the originating
 case numbers and hashes. CI runs offline from the checked-in table.

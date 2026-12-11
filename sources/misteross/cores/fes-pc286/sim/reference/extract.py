@@ -9,6 +9,7 @@ import struct
 
 REV = "9f14df00aa67b14ac8f4d3b8e078fa558729ea06"
 SOURCES = {
+    "74.MOO.gz": "04ac839831ec5dc1eb1b09a56b1ce0fe73b77f6e8444663082e4dc678f798d7a",
     "75.MOO.gz": "79152bd4ee2583d7ef0e6fed4c5291f9abee5d55c9bf9cb648f2787cbf8b7baa",
     "83.7.MOO.gz": "1eef067d36d2cde91931aaa2c0da1cd68c640b220ea8391fd0eafb1637cf15f8",
     "90.MOO.gz": "e3de903bcd733ed6aaee5d908572eb309de0116cc7d1702998f5ec99e689ba54",
@@ -77,7 +78,7 @@ def main():
     revoked = set(checked(directory / "revocation_list.txt").decode("ascii").splitlines())
     print(f"# SingleStepTests/80286 {REV}")
     print("# opcode index hash CS IP AL CX final_IP final_AL final_CX per-clock-T-state records")
-    for name in ("90.MOO.gz", "E2.MOO.gz", "E4.MOO.gz", "E6.MOO.gz", "75.MOO.gz",
+    for name in ("90.MOO.gz", "E2.MOO.gz", "E4.MOO.gz", "E6.MOO.gz", "74.MOO.gz", "75.MOO.gz",
                  "FF.0.MOO.gz", "FF.1.MOO.gz", "83.7.MOO.gz"):
         opcode = int(name[:2], 16)
         instruction = bytes((0x90, 0xf4) if opcode == 0x90 else (opcode, 0x61, 0xf4))
@@ -91,7 +92,7 @@ def main():
             digest = parts[b"HASH"].hex()
             actual = parts[b"BYTS"][4:]
             matches = len(actual) == 3 and actual[0] == opcode and actual[2] == 0xf4 \
-                if opcode in (0x75, 0xe2) else actual == instruction
+                if opcode in (0x74, 0x75, 0xe2) else actual == instruction
             if opcode == 0xff:
                 # Direct DS address forms isolate the timing of the words
                 # in the game loops without seeding extra guest registers.
@@ -113,6 +114,11 @@ def main():
                 if branch_counts[branch_kind] == (2 if branch_kind == 0 else 8):
                     continue
                 branch_counts[branch_kind] += 1
+            elif opcode == 0x74:
+                # The replay entry initializes ZF clear, as in these
+                # fall-through captures.
+                if initial["flags"] & 0x40:
+                    continue
             elif opcode == 0x75:
                 # The replay entry initializes ZF clear. Sample taken JNE
                 # at both target alignments, outside the cold fetch window.
@@ -144,12 +150,14 @@ def main():
                   f"{final['ax'] & 255:02x} {final['cx']:04x}",
                   *cycles)
             emitted += 1
-            if opcode == 0x90 and emitted == 16:
+            if opcode in (0x74, 0x90) and emitted == 16:
                 break
         if opcode == 0xe2 and branch_counts != [2, 8, 8]:
             raise ValueError(f"incomplete branch captures: {branch_counts}")
         if opcode == 0x75 and branch_counts != [0, 4, 4]:
             raise ValueError(f"incomplete JNE captures: {branch_counts}")
+        if opcode == 0x74 and emitted != 16:
+            raise ValueError(f"incomplete fall-through captures: {emitted}")
         if opcode == 0xff and emitted != (112 if name == "FF.0.MOO.gz" else 111):
             raise ValueError(f"incomplete direct memory captures for {name}: {emitted}")
         if opcode == 0x83 and emitted != 109:
