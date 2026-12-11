@@ -3,7 +3,7 @@
 # table, with their copyright lines in its notice; the full texts are here.
 #
 # Texts are verbatim from github.com/spdx/license-list-data (text/, commit
-# cc4fe1ac462bd3ad3c81a07234baf7d9541ee871). The -only and -or-later ids of
+# cc4fe1ac462bd3ad3c81a07234baf7d9541ee871), trailing spaces removed. The -only and -or-later ids of
 # one licence share its text. Every licence the port gate allows
 # (sources/misteross/scripts/port_licenses.py ALLOWED) must be listed.
 version = 1
