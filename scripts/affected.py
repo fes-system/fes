@@ -556,6 +556,7 @@ FPGA_PRODUCER_HELPERS = {
     'source_repository.py', 'source_provenance.py', 'functional_execution.py',
     'input_identity.py', 'source_closure.py', 'source_closures.json', 'build_fes_menu_package.py',
     'toolchain_cache_maintenance.py',
+    'seal_de25_gpj1.py', 'seal_de25_gpj1_a5604a024.toml',
     'core_package.py', 'export_core_package.py', 'search_placer_qor.py', 'pnr_recipe.py',
 }
 # Directory ownership includes cross-core consumers: RISC-V imports Pong

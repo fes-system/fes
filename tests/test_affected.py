@@ -864,6 +864,13 @@ class AffectedTests(unittest.TestCase):
                 self.assertTrue(selected['lanes']['fpga'])
                 self.assertEqual(selected['cores'], [])
 
+    def test_frozen_gpj1_seal_selects_only_software_checks(self):
+        for name in ('seal_de25_gpj1.py', 'seal_de25_gpj1_a5604a024.toml'):
+            with self.subTest(script=name):
+                selected = plan(['sources/misteross/scripts/' + name])
+                self.assertTrue(selected['lanes']['fpga'])
+                self.assertEqual(selected['cores'], [])
+
     def test_pcp5_selects_every_de25_motherboard_simulation_input(self):
         # Read the actual source lists in a child interpreter: the imported
         # motherboard helpers use their own misteross scripts namespace.
