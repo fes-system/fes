@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// fes.mister-shell 1.0 MMIO: the HPS side of the shell, on the board's
+// peripheral clock (clk_sys, 100 MHz), at the board's computer offset.
+//
+//   0x00 ID        ro  0x44324d53 ("D2MS")
+//   0x04 VERSION   ro  major << 16 | minor
+//   0x08 CONTROL   rw  bit 0 RUN: 0 holds the core in RESET (the default)
+//   0x0c GPO       rw  upstream gp_out; a write while GPO_BUSY is dropped
+//   0x10 GPI       ro  upstream gp_in (the core magic while gp_out[31] = 0)
+//   0x14 STATUS    ro  bit 0 GPO_BUSY, bit 1 VIDEO_READY, bit 2 DISPLAY_BUSY,
+//                      bit 3 PICTURE_VALID, bit 4 FAULT
+//   0x18 DISPLAY   rw  write {opcode[30:24], index[23:16], argument[15:0]}
+//                      to the session display; dropped while DISPLAY_BUSY
+//   0x1c REPLY     ro  bit 31 DISPLAY_BUSY, bit 30 the reply toggle, bit 16
+//                      error, [15:0] data of the last display reply
+//   0x20 FAULT     rw1c bit 0 GPO write while busy, bit 1 partial write,
+//                      bit 2 unknown address, bit 3 DISPLAY write while busy
+//   0x24 PICTURE   ro  [27:16] shown width, [11:0] shown height
+//
+// Every access completes in one clock; nothing here can hold the bus. The
+// host polls GPO_BUSY before each GPO write, as Main polls the strobe ack.
+module fes_mister_transport #(
+    parameter [15:0] MAJOR = 16'd1,
+    parameter [15:0] MINOR = 16'd0
+) (
+    input  wire        clk,
+    input  wire        reset_n,
+    input  wire [5:0]  address,
+    input  wire        read,
+    input  wire        write,
+    input  wire [3:0]  byteenable,
+    input  wire [31:0] writedata,
+    output reg  [31:0] readdata = 32'd0,
+    output reg         readdatavalid = 1'b0,
+    output wire        waitrequest,
+    output reg         writeresponsevalid = 1'b0,
+    output reg  [1:0]  response = 2'b00,
+    // Control.
+    output reg         run = 1'b0,
+    // GP crossing.
+    output wire        gpo_write,
+    output wire [31:0] gpo_data,
+    input  wire        gpo_busy,
+    input  wire [31:0] gpi,
+    // Session display commands (this clock).
+    output reg         display_request = 1'b0,
+    output reg  [6:0]  display_opcode = 7'd0,
+    output reg  [7:0]  display_index = 8'd0,
+    output reg  [15:0] display_argument = 16'd0,
+    input  wire        display_response_valid,
+    input  wire        display_response_error,
+    input  wire [15:0] display_response_data,
+    // Status.
+    input  wire        video_ready,
+    input  wire        picture_valid,
+    input  wire [11:0] picture_width,
+    input  wire [11:0] picture_height
+);
+    localparam [31:0] IDENTITY = 32'h44324d53;
+    localparam [5:0] A_ID = 6'h00, A_VERSION = 6'h04, A_CONTROL = 6'h08, A_GPO = 6'h0c, A_GPI = 6'h10,
+                     A_STATUS = 6'h14, A_DISPLAY = 6'h18, A_REPLY = 6'h1c, A_FAULT = 6'h20,
+                     A_PICTURE = 6'h24;
+    assign waitrequest = 1'b0;
+
+    reg [31:0] gpo_shadow = 32'd0;
+    reg [31:0] display_word = 32'd0;
+    reg display_busy = 1'b0;
+    reg reply_toggle = 1'b0, reply_error = 1'b0;
+    reg [15:0] reply_data = 16'd0;
+    reg [3:0] faults = 4'd0;
+
+    // Board-owned HDMI completion and the picture geometry cross as levels.
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] video_ready_sync = 2'b00;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] picture_valid_sync = 2'b00;
+    reg [23:0] picture_q = 24'd0;
+    always @(posedge clk) begin
+        video_ready_sync <= {video_ready_sync[0], video_ready};
+        picture_valid_sync <= {picture_valid_sync[0], picture_valid};
+        // Geometry changes only while the picture is invalid; sample it once valid.
+        if (picture_valid_sync[1]) picture_q <= {picture_width, picture_height};
+    end
+
+    wire full = byteenable == 4'hf;
+    wire gpo_accept = write && full && address == A_GPO && !gpo_busy;
+    assign gpo_write = gpo_accept;
+    assign gpo_data = writedata;
+    wire display_accept = write && full && address == A_DISPLAY && !display_busy;
+    wire [31:0] status = {27'd0, faults != 4'd0, picture_valid_sync[1], display_busy,
+                          video_ready_sync[1], gpo_busy};
+    reg [31:0] value;
+    reg known;
+    always @* begin
+        known = 1'b1;
+        case (address)
+            A_ID:      value = IDENTITY;
+            A_VERSION: value = {MAJOR, MINOR};
+            A_CONTROL: value = {31'd0, run};
+            A_GPO:     value = gpo_shadow;
+            A_GPI:     value = gpi;
+            A_STATUS:  value = status;
+            A_DISPLAY: value = display_word;
+            A_REPLY:   value = {display_busy, reply_toggle, 13'd0, reply_error, reply_data};
+            A_FAULT:   value = {28'd0, faults};
+            A_PICTURE: value = {4'd0, picture_q[23:12], 4'd0, picture_q[11:0]};
+            default: begin value = 32'd0; known = 1'b0; end
+        endcase
+    end
+
+    always @(posedge clk or negedge reset_n) begin
+        if (!reset_n) begin
+            readdata <= 32'd0;
+            readdatavalid <= 1'b0;
+            writeresponsevalid <= 1'b0;
+            response <= 2'b00;
+            run <= 1'b0;
+            display_request <= 1'b0;
+            display_busy <= 1'b0;
+            faults <= 4'd0;
+        end else begin
+            readdatavalid <= read;
+            writeresponsevalid <= write;
+            response <= 2'b00;
+            display_request <= 1'b0;
+            if (read) readdata <= value;
+            if (write) begin
+                if (!full) faults[1] <= 1'b1;
+                else if (!known) faults[2] <= 1'b1;
+                else case (address)
+                    A_CONTROL: run <= writedata[0];
+                    A_GPO: if (gpo_busy) faults[0] <= 1'b1; else gpo_shadow <= writedata;
+                    A_DISPLAY: if (display_busy) faults[3] <= 1'b1;
+                    A_FAULT: faults <= faults & ~writedata[3:0];
+                    default: ;
+                endcase
+            end
+            if (display_accept) begin
+                display_word <= writedata;
+                {display_opcode, display_index, display_argument} <= writedata[30:0];
+                display_request <= 1'b1;
+                display_busy <= 1'b1;
+            end
+            if (display_response_valid && display_busy) begin
+                display_busy <= 1'b0;
+                reply_toggle <= ~reply_toggle;
+                reply_error <= display_response_error;
+                reply_data <= display_response_data;
+            end
+        end
+    end
+endmodule
