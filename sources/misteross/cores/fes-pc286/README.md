@@ -149,6 +149,16 @@ each injection. The BIOS keyboard ring supplies the keys to guest software.
 `PC286_GAME_PROGRAM` defaults to `ULTIMA6`. Use `GAME.EXE` to test the
 play executable directly against an existing save on the private image.
 
+For interactive testing, create an empty local file and pass its path as
+`PC286_GAME_INBOX`. Once the game screen is visible, append one hexadecimal
+BIOS key word per line. For example, `printf '%s\n' 011b >>keys.txt` sends Esc.
+The probe logs each key when it enters the BIOS ring. Append `stop` on its
+own line to finish the run and flush the last frame and speaker trace.
+To keep saves, set `PC286_GAME_SAVE` to a new disk image path when launching
+the probe. Save in the game and wait for it to return to play before sending
+`stop`. The probe exports the modified disk to that path when it stops.
+The export preserves any existing file at that path.
+
 ## SPK286 speaker control
 
 `sim-fes-pc286-speaker` retains the separate SPK286-based 12 MHz guest wrapper.

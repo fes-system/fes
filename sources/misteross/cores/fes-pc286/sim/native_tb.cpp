@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -308,6 +310,18 @@ struct DiagnosticDevices {
                 "fixed disk does not fit its BIOS CHS geometry");
     }
 
+    void ExportFixedDisk(const char *path) const {
+        Require(cursor == transfer_size, "cannot export an unfinished disk transfer");
+        FILE *output = std::fopen(path, "wbx");
+        Require(output != nullptr, "cannot create new private disk image: " + std::string(path));
+        const auto written = std::fwrite(fixed_image.data(), 1, fixed_image.size(), output);
+        const int result = std::fclose(output);
+        if (written != fixed_image.size() || result != 0) {
+            std::remove(path);
+            throw std::runtime_error("could not write private disk image: " + std::string(path));
+        }
+    }
+
     void WritePort(unsigned port, unsigned value) {
         if (port == 0x70) {
             cmos_index = value & 0x7f;
@@ -427,16 +441,22 @@ struct Memory {
     uint64_t timer_phase = 0;
     bool timer_pending = false;
 
-    void QueueBiosKey(uint16_t key) {
+    bool TryQueueBiosKey(uint16_t key) {
         const unsigned tail = bytes[0x41c] | (unsigned(bytes[0x41d]) << 8);
         const unsigned next = tail == 0x3c ? 0x1e : tail + 2;
         const unsigned head = bytes[0x41a] | (unsigned(bytes[0x41b]) << 8);
-        Require(tail >= 0x1e && tail <= 0x3c && !(tail & 1) && next != head,
-                "BIOS keyboard fixture ring is invalid or full");
+        Require(tail >= 0x1e && tail <= 0x3c && !(tail & 1) &&
+                head >= 0x1e && head <= 0x3c && !(head & 1), "invalid BIOS keyboard ring");
+        if (next == head) return false;
         bytes[0x400 + tail] = uint8_t(key);
         bytes[0x401 + tail] = uint8_t(key >> 8);
         bytes[0x41c] = uint8_t(next);
         bytes[0x41d] = 0;
+        return true;
+    }
+
+    void QueueBiosKey(uint16_t key) {
+        Require(TryQueueBiosKey(key), "BIOS keyboard fixture ring is full");
     }
 
     void TickBiosTimer(bool interruptible) {
@@ -1746,6 +1766,18 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     unsigned pcs = 0;
     uint32_t previous_pc = 0xffffffff;
     size_t next_key = 0;
+    const char *inbox_path = std::getenv("PC286_GAME_INBOX");
+    const char *save_path = std::getenv("PC286_GAME_SAVE");
+    if (inbox_path && !*inbox_path) inbox_path = nullptr;
+    if (save_path && !*save_path) save_path = nullptr;
+    Require(!save_path || inbox_path, "PC286_GAME_SAVE requires a live inbox and stop command");
+    std::ifstream inbox;
+    if (inbox_path) {
+        Require(std::filesystem::is_regular_file(inbox_path), "private key inbox must be a regular file");
+        inbox.open(inbox_path);
+        Require(inbox.good(), "could not open private key inbox");
+    }
+    bool stop_requested = false, stopped_by_operator = false;
     try {
         for (unsigned i = 0; i < game_clocks; ++i) {
             if (dut.unsupported || dut.cs == 0xcccc) break;
@@ -1764,6 +1796,39 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
                 mem.QueueBiosKey(key);
                 std::cerr << "PC286 private probe +" << i << " clocks, BIOS key="
                           << std::hex << key << std::dec << ", PC=" << guest_pc() << '\n';
+            }
+            if (inbox.is_open() && stage == 3 && !stop_requested && i % 12'000 == 0) {
+                const auto position = inbox.tellg();
+                std::string line;
+                std::getline(inbox, line);
+                if (inbox.eof()) {
+                    // The writer may still be appending this line.
+                    inbox.clear();
+                    inbox.seekg(position);
+                } else {
+                    Require(inbox.good(), "could not read private key inbox");
+                    std::istringstream row(line);
+                    if (line == "stop") {
+                        stop_requested = true;
+                    } else {
+                        unsigned key;
+                        Require(bool(row >> std::hex >> key) && key > 0 && key <= 0xffff,
+                                "invalid BIOS key in private inbox");
+                        row >> std::ws;
+                        Require(row.eof(), "unexpected input in private key inbox");
+                        if (mem.TryQueueBiosKey(uint16_t(key))) {
+                            std::cerr << "PC286 private probe +" << i << " clocks, live BIOS key="
+                                      << std::hex << key << std::dec << ", PC=" << guest_pc() << '\n';
+                        } else {
+                            inbox.seekg(position);
+                        }
+                    }
+                }
+                Require(inbox.good(), "could not rewind private key inbox");
+            }
+            if (stop_requested && disk.cursor == disk.transfer_size) {
+                stopped_by_operator = true;
+                break;
             }
 #ifdef FES_PC286_VGA
             if (i && i % 4'000'000 == 0) {
@@ -1795,6 +1860,15 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
               << audio.last_vector << "h" << std::dec << ", BIOS extended copies=" << mem.extended_moves << '\n';
 #endif
     std::cerr << disk.console << '\n';
+    if (stopped_by_operator) {
+        if (save_path && disk.fixed_writes) {
+            disk.ExportFixedDisk(save_path);
+            std::cerr << "PC286 private probe saved a new image after " << disk.fixed_writes
+                      << " fixed disk writes\n";
+        }
+        std::cerr << "PC286 private probe stopped by operator at " << guest_pc() << '\n';
+        return;
+    }
     std::ostringstream error;
     error << "private game probe stopped at " << guest_pc() << ", commands queued=" << stage
           << ", scripted keys queued=" << next_key << '/' << game_keys.size()

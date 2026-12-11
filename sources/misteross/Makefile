@@ -3020,7 +3020,7 @@ PC286_FLOPPY := cores/fes-pcxt/firmware/freedos-1.4-xt-360.img
 PC286_REFERENCE := $(PC286)/sim/reference/harris-12mhz.tsv
 PC286_GAME_BUILD := build/sim/fes-pc286-game
 PC286_GAME_CLOCKS ?= 80_000_000
-export PC286_GAME_PROGRAM
+export PC286_GAME_PROGRAM PC286_GAME_INBOX PC286_GAME_SAVE
 PC286_VGA_ROM := $(PC286_GAME_BUILD)/pc286-vgabios.bin
 PC286_VGA_RTL := $(addprefix $(PC286_AT)/rtl/,pc386_rate.sv pc386_io.sv pc386_ram.sv \
 	pc386_dispi.sv pc386_vga.sv pc386_vga_scanout.sv) $(PC286_AT)/sim/vga_replay_top.sv
