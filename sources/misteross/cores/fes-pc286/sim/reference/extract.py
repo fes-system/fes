@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Project pinned SingleStepTests MOO captures into the local-bus oracle table."""
+import argparse
+import gzip
+import hashlib
+from pathlib import Path
+import struct
+
+REV = "9f14df00aa67b14ac8f4d3b8e078fa558729ea06"
+SOURCES = {
+    "90.MOO.gz": "e3de903bcd733ed6aaee5d908572eb309de0116cc7d1702998f5ec99e689ba54",
+    "E2.MOO.gz": "3a7255b71fbb9ae205e71e8e23c4815ec21c5282d28bac14c1e6d3014db50d3f",
+    "E4.MOO.gz": "85835d74d6ee24f51ebbc5c6a6fb8428a5f943482d6c3fee7aad8fa6dfe1ff18",
+    "E6.MOO.gz": "480bce9b9e4a5447c664dc5a08eb282d9291f1e03be45e8da013676a3b224ba4",
+    "revocation_list.txt": "219381caae2bd5f86d616fd9ee7309193c1dc254589ef032c0059dd42db3716f",
+}
+
+
+def chunks(data):
+    pos = 0
+    while pos < len(data):
+        tag, count = struct.unpack_from("<4sI", data, pos)
+        pos += 8
+        if pos + count > len(data):
+            raise ValueError(f"{tag!r} exceeds its container")
+        yield tag, data[pos:pos + count]
+        pos += count
+
+
+def registers(state):
+    payload = dict(chunks(state))[b"REGS"]
+    mask, = struct.unpack_from("<H", payload)
+    names = ("ax", "bx", "cx", "dx", "cs", "ss", "ds", "es",
+             "sp", "bp", "si", "di", "ip", "flags")
+    return dict(zip((n for i, n in enumerate(names) if mask & (1 << i)),
+                    (v for v, in struct.iter_unpack("<H", payload[2:])), strict=True))
+
+
+def states(data):
+    count, = struct.unpack_from("<I", data)
+    if len(data) != 4 + 15 * count:
+        raise ValueError("invalid cycle data size")
+    for pins, addr, _, _, _, _, value, status, phase, _, _ in struct.iter_unpack(
+        "<BIBBBBHBBBB", data[4:]
+    ):
+        # The 82288 has already latched address/BHE on Ts. Later pin
+        # values may advertise the next cycle, so they are not checked.
+        if phase == 1:
+            lanes = (int(not (pins & 2)) << 1) | int(not (addr & 1))
+            yield f"1{status:x}{addr:06x}{lanes:x}0000"
+        elif phase == 2:
+            yield f"200000000{value:04x}"
+        elif phase == 0:
+            yield "0000000000000"
+        else:
+            raise ValueError(f"unknown T-state {phase}")
+
+
+def checked(path):
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != SOURCES[path.name]:
+        raise ValueError(f"{path} does not match the pinned capture")
+    return data
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("capture_directory", type=Path)
+    directory = parser.parse_args().capture_directory
+    revoked = set(checked(directory / "revocation_list.txt").decode("ascii").splitlines())
+    print(f"# SingleStepTests/80286 {REV}")
+    print("# opcode index hash CS IP AL CX final_IP final_AL final_CX per-clock-T-state records")
+    for name in ("90.MOO.gz", "E2.MOO.gz", "E4.MOO.gz", "E6.MOO.gz"):
+        opcode = int(name[:2], 16)
+        instruction = bytes((0x90, 0xf4) if opcode == 0x90 else (opcode, 0x61, 0xf4))
+        emitted = 0
+        branch_counts = [0, 0, 0]
+        for tag, record in chunks(gzip.decompress(checked(directory / name))):
+            if tag != b"TEST":
+                continue
+            index, = struct.unpack_from("<I", record)
+            parts = dict(chunks(record[4:]))
+            digest = parts[b"HASH"].hex()
+            actual = parts[b"BYTS"][4:]
+            matches = len(actual) == 3 and actual[0] == opcode and actual[2] == 0xf4 \
+                if opcode == 0xe2 else actual == instruction
+            if digest in revoked or b"EXCP" in parts or not matches:
+                continue
+            initial = registers(parts[b"INIT"])
+            final = {**initial, **registers(parts[b"FINA"])}
+            if opcode == 0xe2:
+                target_odd = (initial["ip"] + 2 + actual[1]) & 1
+                branch_kind = 0 if initial["cx"] == 1 else 1 + target_odd
+                if branch_counts[branch_kind] == (2 if branch_kind == 0 else 8):
+                    continue
+                branch_counts[branch_kind] += 1
+            print(f"{opcode:02x} {index} {digest} {initial['cs']:04x} {initial['ip']:04x} "
+                  f"{initial['ax'] & 255:02x} {initial['cx']:04x} {final['ip']:04x} "
+                  f"{final['ax'] & 255:02x} {final['cx']:04x}",
+                  *states(parts[b"CYCL"]))
+            emitted += 1
+            if opcode == 0x90 and emitted == 16:
+                break
+        if opcode == 0xe2 and branch_counts != [2, 8, 8]:
+            raise ValueError(f"incomplete branch captures: {branch_counts}")
+        if not emitted:
+            raise ValueError(f"no applicable captures: {name}")
+
+
+if __name__ == "__main__":
+    main()

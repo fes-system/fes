@@ -481,11 +481,11 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 
 ## PC/AT 286 CPU development
 
-The separate [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
-has a 12 MHz guest clock, SPK286 CPU RTL and an original speaker timing
-probe. It has no installable package or support tier. The 286 preset in
-`fes.pc386` is unchanged. Cycle accuracy and Ultima VI pitch against a
-physical 12 MHz 286 are open.
+The [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
+has a first-party RTL timing slice that matches 79 Harris 286 cold-start
+captures and a separate SPK286 speaker control. Neither is an installable
+package. The 286 preset in `fes.pc386` is unchanged. FreeDOS boot, full cycle
+accuracy and Ultima VI pitch against a physical 12 MHz 286 are open.
 
 ## pc386 machine, phases M1 to M5
 

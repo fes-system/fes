@@ -44,6 +44,7 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages unless marke
 | `sources/misteross/cores/fes-pcxt/vendor/kf8255` | KF8255 PPI | MIT | same | PC/XT |
 | `sources/misteross/cores/fes-pcxt/vendor/mcl86` | MCL86 8088 (Ted Fried) | MIT files; GPL-3.0 for the unmarked microcode image | same, `rtl/8088` | PC/XT |
 | `sources/misteross/cores/fes-pc286/vendor/spk286` | SPK286 80286 (Aitor Gómez García) | MIT | [aitorgomez-net/SPK286](https://github.com/aitorgomez-net/SPK286/tree/f1e40898645e256c220468b4a813c0b1fd302d74) `f1e40898` | PC286 simulation only |
+| `sources/misteross/cores/fes-pc286/sim/reference` | SingleStepTests/80286 hardware trace subset (Daniel Balsom) | MIT | [SingleStepTests/80286](https://github.com/SingleStepTests/80286/tree/9f14df00aa67b14ac8f4d3b8e078fa558729ea06) `9f14df00` | PC286 simulation only |
 | `sources/misteross/cores/fes-pc386/vendor/nuked-opl3` | Nuked-OPL3 (reference model) | LGPL-2.1-or-later | [nukeykt/Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3) `765ec962` | pc386 simulation only |
 | `sources/misteross/cores/fes-pc386/vendor/opl2_fpga` | opl2_fpga (Greg Taylor) | LGPL-3.0-or-later | [gtaylormb/opl2_fpga_MiSTer](https://github.com/gtaylormb/opl2_fpga_MiSTer) `451e5b0b` | pc386 |
 | `sources/misteross/cores/fes-c64/rtl/c64_sid.COPYING` (and the SID files beside it) | reSID-derived SID model and tables (Dag Lem) | GPL-2.0-or-later | reSID | C64 |

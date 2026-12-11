@@ -162,7 +162,7 @@ help:
 		"  sim-fes-pcxt-dos  Test XT BIOS POST and boot the pinned FreeDOS floppy (downloads fixtures)" \
 		"  sim-fes-pcxt-com  Run a DOS executable on the XT machine" \
 		"  sim-fes-pcxt-game  Test Digger with PCXT_DIGGER_EXE=<local executable>" \
-		"  sim-fes-pc286  Run the standalone 12 MHz 286 CPU and AT speaker timing probe" \
+		"  sim-fes-pc286  Run the first-party 286 silicon trace replay and SPK286 speaker control" \
 		"  sim-fes-pc386  Check pc386 devices, the fes.computer 1.1 exchanges, audio, OPL2, presenter and display plane on port 2" \
 		"  sim-fes-pc386-boot  Boot the Bochs BIOS and FreeDOS on the pc386 machine with the oracle CPU; replay its VGA trace" \
 		"  sim-fes-pc386-fesenv  Boot the games image and check FESENV sets BLASTER from CMOS" \
@@ -3013,8 +3013,20 @@ PC286_AT := cores/fes-pc386
 PC286_BUILD := build/sim/fes-pc286
 PC286_PKG := $(PC286_SPK)/rtl/spk286_protected_pkg.sv $(PC286_SPK)/rtl/spk286_tss_pkg.sv
 
-.PHONY: sim-fes-pc286
-sim-fes-pc286:
+PC286_NATIVE_BUILD := build/sim/fes-pc286-native
+
+.PHONY: sim-fes-pc286 sim-fes-pc286-native sim-fes-pc286-speaker
+sim-fes-pc286: sim-fes-pc286-native sim-fes-pc286-speaker
+
+sim-fes-pc286-native:
+	mkdir -p $(PC286_NATIVE_BUILD)/obj
+	$(VERILATOR) --cc --exe --build -Wall --top-module fes_286 \
+		--Mdir $(PC286_NATIVE_BUILD)/obj $(VERILATOR_WAIVERS) \
+		$(PC286)/rtl/native/fes_286_bus.sv $(PC286)/rtl/native/fes_286.sv \
+		$(abspath $(PC286)/sim/native_tb.cpp)
+	$(PC286_NATIVE_BUILD)/obj/Vfes_286 $(PC286)/sim/reference/harris-12mhz.tsv
+
+sim-fes-pc286-speaker:
 	mkdir -p $(PC286_BUILD)
 	$(AS) --32 -o $(PC286_BUILD)/speaker.o $(PC286)/sim/speaker.S
 	objcopy -O verilog -j .text $(PC286_BUILD)/speaker.o $(PC286_BUILD)/speaker.hex

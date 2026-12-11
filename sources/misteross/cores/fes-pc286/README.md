@@ -1,20 +1,43 @@
 # FES PC/AT 286 development core
 
-This is a standalone 80286 CPU development slice, not a 386 speed preset.
-The CPU is the pinned MIT-licensed [SPK286 import](vendor/spk286/README.md)
-with its provisional 286 instruction scheduler. The FES wrapper uses a fixed
-12 MHz guest clock and a 24-bit address, 16-bit data bus. Its normalized
-transfers have a two-clock minimum (Ts and Tc), with optional extra Tc clocks
-until the fabric responds. It does not model electrical pins or guarantee the
-physical CPU's prefetch/execute overlap.
+PC286 is a standalone 80286 development core, not a 386 speed preset.
+There are two independent simulation paths. The first-party `fes_286` RTL is
+the timing implementation under development. The pinned MIT-licensed
+[SPK286 import](vendor/spk286/README.md) remains a functional speaker control
+with provisional timing. The first-party core does not instantiate it.
 
-## Run the probe
-
-From the repository root, with Verilator, GNU binutils for x86 and a C++ compiler:
+From the repo root, with Verilator, GNU binutils for x86 and a C++ compiler:
 
 ```sh
 make -C sources/misteross sim-fes-pc286
 ```
+
+## First-party timing slice
+
+`sim-fes-pc286-native` advances the RTL by one guest clock per tick.
+It checks each Ti/Ts/Tc against 79 cold-start
+[SingleStepTests/80286 hardware captures](https://github.com/SingleStepTests/80286/tree/9f14df00aa67b14ac8f4d3b8e078fa558729ea06)
+from a Harris N80C286-12. This covers the first 16 unprefixed NOPs, 18 `LOOP`
+cases (eight even and eight odd taken targets and both not-taken cases), and
+all unprefixed `IN AL,61h` and `OUT 61h,AL` cases at that corpus revision.
+It checks latched address and active byte lanes at Ts, active write data at Tc,
+and final IP, AL and CX. It drives the recorded read responses into the RTL.
+It does not read speculative Tc/Ti address pins as current transfer addresses.
+
+The original synthetic tests exercise two added READY waits per selected
+transaction, consecutive no-wait transfers, the high reset alias, an odd fetch
+at the CS limit, a running four-iteration port-write loop, and an unsupported
+opcode stop. The running loop covers state and I/O counts, not calibrated timing.
+
+To regenerate [the compact oracle](sim/reference/harris-12mhz.tsv), use
+[extract.py](sim/reference/extract.py) with the pinned revision's `90.MOO.gz`,
+`E2.MOO.gz`, `E4.MOO.gz`, `E6.MOO.gz` and `revocation_list.txt` in one
+directory. The script checks their SHA-256 digests and keeps the originating
+case numbers and hashes. CI runs offline from the checked-in table.
+
+## SPK286 speaker control
+
+`sim-fes-pc286-speaker` retains the separate SPK286-based 12 MHz guest wrapper.
 
 The test executes an original ROM starting at physical `FFFFF0h`, including
 the far jump out of the reset alias, an odd-address word load and extra READY
@@ -35,22 +58,19 @@ reference, even though its CPU benchmark was faster. The lute uses software
 delays and port `61h` transitions, so a correct PIT carrier or a matching
 benchmark does not establish a correct lute pitch.
 
-Next, name a physical 12 MHz AT-class machine and record its CPU part,
-chipset, memory and ISA wait-state settings, and measured clock. Compare
-fixed-work instruction and bus traces first, including warm prefetch,
-taken branches, operand waits, DMA/refresh and byte I/O to port `61h`.
-The [hardware-captured SingleStepTests corpus](https://github.com/SingleStepTests/80286)
-covers useful no-wait real-mode cases on a Harris 286. It does not cover warm
-prefetch, board wait states or interrupts. Use it alongside physical AT traces,
-not as their replacement. Treat 86Box as a diagnostic comparison, not as the
-cycle oracle.
+The hardware corpus stops at an injected HLT. Its clock counts are evidence
+for the covered sequences, not for warm instruction streams, real AT wait
+states or elapsed time on a running 12 MHz PC. The pinned corpus has other
+phase patterns for some OUT and LOOP cases. The native refill and dispatch
+rules are provisional and these other patterns are open. HOLD/interrupt
+arbitration, operand and stack transfers, protection, most opcodes and AT board
+integration are also open. There is no FreeDOS boot, game run, FPGA fit or kit
+result on the first-party core. PC/XT, PC386 and Pentium behavior is unchanged.
 
-The next machine slice needs the AT board's address/A20/reset and interrupt
-paths and a BIOS/FreeDOS run on this actual CPU. Reuse AT devices where their
-timing matches the chosen board. Measure the same Ultima VI save and lute keys
-on the named reference and the eventual exact FES package, comparing the port
-write and speaker edge intervals before comparing captured audio. Do not tune a
-global throttle or PIT rate to one recording.
-
-There is no FPGA fit, package, launcher route, game run or kit acceptance for
-this slice. PC/XT, PC386 and Pentium behavior is unchanged.
+Next add warm-prefetch and mixed instruction captures, then expand the opcode
+and AT board coverage to boot an 8086-compatible FreeDOS build on the
+first-party CPU. FreeDOS is a compatibility check. For the lute, name a physical
+12 MHz AT, record its CPU part, clock, chipset and wait settings, and compare
+identical save/game inputs using both port `61h` write intervals and PC speaker
+audio. An emulator comparison can diagnose a divergence but cannot stand in
+for this board measurement.

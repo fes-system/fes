@@ -662,20 +662,38 @@ lease. Factory-image selection and exact-image acceptance are later FES decision
 
 ## FES PC/AT 286
 
-The [PC286 CPU slice](../../cores/fes-pc286/README.md) runs SPK286 with
-a fixed 12 MHz guest tick and the profiled instruction scheduler. It is not
-a 386 setting. The FES wrapper exposes raw 24-bit addresses and physical byte
-lanes, with a timed, normalized Ts/Tc transaction around the fabric response.
-The board will own A20 masking, memory/decode, chipset waits, interrupt vector
-delivery and DMA arbitration. In particular, SPK286 emits two individual
-INTA cycles, whereas `pc386_io` accepts a single request for the entire pair.
+The [PC286 development core](../../cores/fes-pc286/README.md) has two
+separate simulation paths. The first-party core supplies its own 80286
+address/fetch, bus, instruction decode and execution logic. The 12 MHz SPK286
+speaker control remains available without sharing CPU execution with it.
 
-The speaker fixture uses AT ISA timing, PIT and port B implementations already
-tested with PC386. That reuse is simulation evidence, not proof those timings
-match a named 12 MHz AT. The core is not registered or bootable on either kit.
-Do not declare historical cycle accuracy until the overlapping execution,
-prefetch and bus timing agree with real 286 measurements, including the
-software-timed speaker path.
+The [Intel local-bus reference](https://www.dosdays.co.uk/media/intel/210760-002_80286_Hardware_Reference_Manual_1987.pdf#page=68)
+permits back-to-back Ts/Tc cycles and repeated Tc on a READY wait. The native
+bus can accept the next request at the same clock that completes Tc. The
+address output is latched at Ts for the board adapter. It does not model
+electrical CPU pins or the next-address presentation inside Tc. The address
+unit retains the hidden reset CS base and limits sequential prefetch to the
+code segment. The bus feeds six raw bytes and the instruction unit holds up
+to three decoded instructions, following the
+[Intel pipeline partition](https://bitsavers.org/components/intel/80286/1983_iAPX_286_Hardware_Reference.pdf#page=46).
+The execution unit handles NOP, MOV AL, immediate byte I/O, LOOP and HLT.
+A taken LOOP discards both queues at target admission. Refill and dispatch
+alignment are working hypotheses calibrated to cold-start captures, not a
+claim to reproduce the internal implementation on all paths.
+
+For timing, published per-clock hardware observations take precedence over
+instruction tables and emulator accounting. For example, the pinned
+[86Box I/O handler](https://github.com/86Box/86Box/blob/e3e60363b09eee6e9573687056ce2a0c76c4f01c/src/cpu/x86_ops_io.h#L21-L72)
+charges IN and OUT separately and accounts for prefetch, while
+[MAME's i286 model](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/devices/cpu/i86/i286.cpp#L93-L135)
+uses an instruction timing table. These help check architectural behavior
+and identify timing questions. Neither accounts for this particular capture's
+exact Ts/Tc transitions or qualifies a physical AT audio result.
+
+The future board will own A20, memory and ISA waits, interrupt vector delivery
+and DMA. An 80286 generates two individual INTA cycles, whereas `pc386_io`
+accepts one request for the entire pair. No shared RTL, package or kit changes
+are required for the native timing slice.
 
 ## FES RISC-V
 
