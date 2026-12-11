@@ -204,31 +204,23 @@ int main(int argc, char** argv)
 		<< " underflows=" << info.underflows << " faulted=" << info.faulted << '\n';
 	WaitStage(stage_dir, "idle", "seq=" + std::to_string(info.displayed_sequence), pause_ms);
 
-	std::uint16_t zx81_caps = 0;
-	error = session.SwitchPersona("zx81", false, clock.NowMs() + op_timeout_ms, &zx81_caps);
-	if (!error.ok()) return die("SWITCH_ZX81", error);
-	error = session.PollScanout(clock.NowMs() + op_timeout_ms, &info);
-	if (!error.ok()) return die("ZX81_SCANOUT", error);
-	std::cout << "STATUS: stage=zx81 caps=0x" << std::hex << zx81_caps << std::dec
-		<< " seq=" << info.displayed_sequence
-		<< " underflows=" << info.underflows << " faulted=" << info.faulted << '\n';
-	WaitStage(stage_dir, "zx81", "caps=" + std::to_string(zx81_caps), pause_ms);
+	for (const auto& persona : bundle->personas) {
+		if (persona.id == "idle") continue;
+		const bool needs_window = (persona.id == "486sx");
+		std::uint16_t caps = 0;
+		error = session.SwitchPersona(persona.id, needs_window, clock.NowMs() + op_timeout_ms, &caps);
+		if (!error.ok()) return die(("SWITCH_" + persona.id).c_str(), error);
+		error = session.PollScanout(clock.NowMs() + op_timeout_ms, &info);
+		if (!error.ok()) return die((persona.id + "_SCANOUT").c_str(), error);
+		std::cout << "STATUS: stage=" << persona.id << " caps=0x" << std::hex << caps << std::dec
+			<< " seq=" << info.displayed_sequence
+			<< " underflows=" << info.underflows << " faulted=" << info.faulted << '\n';
+		WaitStage(stage_dir, persona.id, "caps=" + std::to_string(caps), pause_ms);
 
-	error = session.StopToIdle(clock.NowMs() + op_timeout_ms);
-	if (!error.ok()) return die("STOP_ZX81", error);
+		error = session.StopToIdle(clock.NowMs() + op_timeout_ms);
+		if (!error.ok()) return die(("STOP_" + persona.id).c_str(), error);
+	}
 
-	std::uint16_t pc_caps = 0;
-	error = session.SwitchPersona("486sx", true, clock.NowMs() + op_timeout_ms, &pc_caps);
-	if (!error.ok()) return die("SWITCH_486SX", error);
-	error = session.PollScanout(clock.NowMs() + op_timeout_ms, &info);
-	if (!error.ok()) return die("486SX_SCANOUT", error);
-	std::cout << "STATUS: stage=486sx caps=0x" << std::hex << pc_caps << std::dec
-		<< " seq=" << info.displayed_sequence
-		<< " underflows=" << info.underflows << " faulted=" << info.faulted << '\n';
-	WaitStage(stage_dir, "486sx", "caps=" + std::to_string(pc_caps), pause_ms);
-
-	error = session.StopToIdle(clock.NowMs() + op_timeout_ms);
-	if (!error.ok()) return die("STOP_486SX", error);
 	error = session.PollScanout(clock.NowMs() + op_timeout_ms, &info);
 	if (!error.ok()) return die("IDLE_RETURN_SCANOUT", error);
 	const auto st = session.Status();

@@ -1227,6 +1227,93 @@ def stage_486sx_sources(project: Path, output: Path) -> str:
     return "\n".join(qsf_lines) + "\n"
 
 
+def stage_pong_sources(project: Path, output: Path) -> str:
+    """Stage Pong RTL + fes_gp + fes_gp_crossing into project/fes_pong/."""
+    dst = project / "fes_pong"
+    dst.mkdir(parents=True, exist_ok=True)
+    for rel in (
+        ROOT / "sources/misteross/cores/pong/rtl/pong_game.sv",
+        ROOT / "sources/misteross/cores/fes-common/rtl/fes_video_720p.v",
+        ROOT / "sources/misteross/cores/fes-pong/rtl/fes_gp.v",
+        ROOT / "sources/misteross/cores/fes-pong/generated/fes_gp.vh",
+        ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
+        BOARD / "shared-rtl/fes_gp_crossing.v",
+        SHELL_RTL / "persona_pong_wrapper.v",
+        SHELL_RTL / "persona_pong_b2.sdc",
+    ):
+        shutil.copyfile(rel, dst / rel.name)
+
+    qsf_lines = [
+        'set_global_assignment -name SEARCH_PATH fes_pong',
+        'set_global_assignment -name SYSTEMVERILOG_FILE fes_pong/pong_game.sv',
+    ]
+    for v in (
+        "fes_video_720p.v",
+        "fes_gp.v",
+        "fes_gp_crossing.v",
+        "persona_pong_wrapper.v",
+    ):
+        qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_pong/{v}')
+    qsf_lines.append('set_global_assignment -name SDC_FILE fes_pong/persona_pong_b2.sdc')
+    return "\n".join(qsf_lines) + "\n"
+
+
+def stage_riscv_sources(project: Path, output: Path) -> str:
+    """Verify and stage FES RV32I RTL + padded M20K RAM init hex into project/fes_riscv/."""
+    fw_dir = ROOT / "sources/misteross/cores/fes-riscv/firmware"
+    subprocess.run([sys.executable, str(fw_dir / "assemble.py"), "--check"], cwd=fw_dir.parent, check=True)
+
+    dst = project / "fes_riscv"
+    dst.mkdir(parents=True, exist_ok=True)
+    for idx in range(4):
+        raw_lines = (fw_dir / f"firmware.lane{idx}.hex").read_text().splitlines()
+        if len(raw_lines) > 8192:
+            raise RuntimeError(f"RISC-V firmware lane {idx} exceeds 8192 bytes ({len(raw_lines)})")
+        padded = "\n".join([*raw_lines, *(["00"] * (8192 - len(raw_lines)))]) + "\n"
+        (dst / f"riscv_lane{idx}.hex").write_text(padded)
+        (project / f"riscv_lane{idx}.hex").write_text(padded)
+
+    lane_ram_src = (ROOT / "sources/misteross/cores/fes-riscv/rtl/fes_riscv_lane_ram.sv").read_text()
+    m10k_attr = '(* ram_style = "m10k_tdp" *)'
+    if lane_ram_src.count(m10k_attr) != 1:
+        raise RuntimeError("fes_riscv_lane_ram.sv ram_style contract changed")
+    (dst / "fes_riscv_lane_ram.sv").write_text(lane_ram_src.replace(m10k_attr, '(* ramstyle = "M20K" *)'))
+
+    for rel in (
+        ROOT / "sources/misteross/cores/fes-common/rtl/riscv/fes_rv32_alu.sv",
+        ROOT / "sources/misteross/cores/fes-common/rtl/riscv/fes_rv32_csr.sv",
+        ROOT / "sources/misteross/cores/fes-common/rtl/riscv/fes_rv32_cpu.sv",
+        ROOT / "sources/misteross/cores/fes-common/rtl/fes_video_720p.v",
+        ROOT / "sources/misteross/cores/fes-common/rtl/fes_application_gp.v",
+        ROOT / "sources/misteross/cores/fes-common/generated/fes_application.vh",
+        ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
+        ROOT / "sources/misteross/cores/fes-riscv/rtl/fes_riscv_system.sv",
+        BOARD / "shared-rtl/fes_gp_crossing.v",
+        SHELL_RTL / "persona_riscv_wrapper.v",
+        SHELL_RTL / "persona_riscv_b2.sdc",
+    ):
+        shutil.copyfile(rel, dst / rel.name)
+
+    qsf_lines = ['set_global_assignment -name SEARCH_PATH fes_riscv']
+    for sv in (
+        "fes_rv32_alu.sv",
+        "fes_rv32_csr.sv",
+        "fes_rv32_cpu.sv",
+        "fes_riscv_lane_ram.sv",
+        "fes_riscv_system.sv",
+        "fes_application_gp.v",
+    ):
+        qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_riscv/{sv}')
+    for v in (
+        "fes_video_720p.v",
+        "fes_gp_crossing.v",
+        "persona_riscv_wrapper.v",
+    ):
+        qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_riscv/{v}')
+    qsf_lines.append('set_global_assignment -name SDC_FILE fes_riscv/persona_riscv_b2.sdc')
+    return "\n".join(qsf_lines) + "\n"
+
+
 def cmd_stage_b2(args):
     placement = args.placement
     routing = args.routing
@@ -1243,10 +1330,12 @@ def cmd_stage_b2(args):
 
     zx81_qsf = stage_zx81_sources(project, output)
     sx486_qsf = stage_486sx_sources(project, output)
+    pong_qsf = stage_pong_sources(project, output)
+    riscv_qsf = stage_riscv_sources(project, output)
 
     common, partition, sdc_lines = split_qsf((project / "golden_top.qsf").read_text())
     reserved = region_qsf(placement, routing)
-    revs = ("pr_base_b2", "persona_idle_b2", "persona_zx81_b2", "persona_486sx_b2")
+    revs = ("pr_base_b2", "persona_idle_b2", "persona_zx81_b2", "persona_486sx_b2", "persona_pong_b2", "persona_riscv_b2")
     (project / f"{PROJECT}.qpf").write_text(
         'QUARTUS_VERSION = "26.3"\n' + "".join(f'PROJECT_REVISION = "{r}"\n' for r in revs)
     )
@@ -1274,6 +1363,20 @@ def cmd_stage_b2(args):
         'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
         partition + sx486_qsf +
         'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_486sx -to slot_inst\n' +
+        sdc_lines
+    )
+    (project / "persona_pong_b2.qsf").write_text(
+        common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
+        'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
+        partition + pong_qsf +
+        'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_pong -to slot_inst\n' +
+        sdc_lines
+    )
+    (project / "persona_riscv_b2.qsf").write_text(
+        common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
+        'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
+        partition + riscv_qsf +
+        'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_riscv -to slot_inst\n' +
         sdc_lines
     )
 
@@ -1351,6 +1454,8 @@ def cmd_package_b2(args: argparse.Namespace) -> None:
         "persona_idle_b2.slot0.rbf",
         "persona_zx81_b2.slot0.rbf",
         "persona_486sx_b2.slot0.rbf",
+        "persona_pong_b2.slot0.rbf",
+        "persona_riscv_b2.slot0.rbf",
     )
     for req in (src_qsf, src_boot, src_sof, *(src_out / n for n in slot_names)):
         if not req.is_file():
