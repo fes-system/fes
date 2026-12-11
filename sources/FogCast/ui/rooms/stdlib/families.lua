@@ -87,6 +87,17 @@ local function build_list()
     if not art then
       art = { mark = family.variants[1].mark, short = family.label, ground = GROUNDS[(M.hash(family.id) % #GROUNDS) + 1] }
     end
+    -- The catalog icon of the family's first model that has one wins over
+    -- embedded art.
+    for _, variant in ipairs(family.variants) do
+      if variant.icon then
+        local copy = {}
+        for k, v in pairs(art) do copy[k] = v end
+        copy.core_icon = variant.id
+        art = copy
+        break
+      end
+    end
     list[#list + 1] = { id = family.id, label = family.label, variants = family.variants, art = art }
   end
 end
@@ -692,8 +703,21 @@ local function icon_handle(path)
   return cached
 end
 
+local loaded_core_icons = {}
+local function core_icon_handle(core_id)
+  if not core_id or not image or not image.core_icon then return nil end
+  local cached = loaded_core_icons[core_id]
+  if cached == nil then
+    cached = image.core_icon(core_id) or false
+    loaded_core_icons[core_id] = cached
+  end
+  if not cached or not cached.ready or cached.err then return nil end
+  return cached
+end
+
 function M.icon(f)
-  return icon_handle(f and f.art and f.art.icon)
+  local art = f and f.art
+  return core_icon_handle(art and art.core_icon) or icon_handle(art and art.icon)
 end
 
 function M.icon_for(core_id)

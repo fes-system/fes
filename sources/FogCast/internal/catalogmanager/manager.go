@@ -455,6 +455,7 @@ func (m *Manager) EnqueueCore(sourceID string, entry corecatalog.CoreV2) (JobSna
 		if err := m.recordCoreInfo(sourceID, ins.PackageID, entry); err != nil {
 			return err
 		}
+		m.fetchCoreIcon(ctx, src, entry)
 		m.setJobPackageID(id, ins.PackageID)
 		_ = os.RemoveAll(tmpDir)
 		return nil
@@ -501,16 +502,32 @@ func (m *Manager) RecordInstalledCores(installed map[string]string, platform str
 				continue
 			}
 			next := coreinfo.Entry{SourceID: st.Source.ID, PackageID: packageID, Core: entry}
-			if have && reflect.DeepEqual(existing, next) {
-				break
+			if !have || !reflect.DeepEqual(existing, next) {
+				if err := m.coreInfo.Put(next); err != nil {
+					errs = append(errs, err)
+					break
+				}
 			}
-			if err := m.coreInfo.Put(next); err != nil {
-				errs = append(errs, err)
-			}
+			m.fetchCoreIcon(m.ctx, st.Source, entry)
 			break
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// fetchCoreIcon downloads the icon a recorded core's catalog entry names
+// into the core info store, where the launcher draws it on Home. An icon is
+// decoration: a failure leaves the core drawn by its mark, and the next
+// record of the core tries again. A file that already matches is kept.
+func (m *Manager) fetchCoreIcon(ctx context.Context, src corecatalog.Source, entry corecatalog.CoreV2) {
+	if m.coreInfo == nil || entry.Icon == nil {
+		return
+	}
+	p, err := m.coreInfo.IconPath(entry.CoreID)
+	if err != nil {
+		return
+	}
+	_ = m.remote.DownloadBlob(ctx, src.ResolvedBaseURL(), entry.Icon.URL, entry.Icon.SHA256, entry.Icon.Size, p, nil)
 }
 
 func coreArtifactDigest(entry corecatalog.CoreV2) string {
@@ -591,6 +608,9 @@ func (m *Manager) EnqueueLocalRBF(platform string, rbf []byte) (JobSnapshot, err
 		}
 		if err := m.recordCoreInfo(sourceID, ins.PackageID, entry); err != nil {
 			return err
+		}
+		if src, ok := m.sourceByID(sourceID); ok {
+			m.fetchCoreIcon(ctx, src, entry)
 		}
 		m.setJobPackageID(id, ins.PackageID)
 		return nil

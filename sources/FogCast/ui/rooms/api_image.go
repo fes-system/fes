@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	imageTypeName = "rooms.image"
-	coverPrefix   = "cover:"
-	assetPrefix   = "asset:"
-	stdlibPrefix  = "stdlib:"
+	imageTypeName  = "rooms.image"
+	coverPrefix    = "cover:"
+	assetPrefix    = "asset:"
+	stdlibPrefix   = "stdlib:"
+	coreIconPrefix = "core-icon:"
 )
 
 var stdlibImageCache struct {
@@ -55,9 +56,10 @@ func (r *Instance) installImage() *lua.LTable {
 	}))
 	t := L.NewTable()
 	L.SetFuncs(t, map[string]lua.LGFunction{
-		"load":   r.imageLoad,
-		"cover":  r.imageCover,
-		"stdlib": r.imageStdlib,
+		"load":      r.imageLoad,
+		"cover":     r.imageCover,
+		"stdlib":    r.imageStdlib,
+		"core_icon": r.imageCoreIcon,
 	})
 	return t
 }
@@ -131,6 +133,41 @@ func (r *Instance) imageCover(L *lua.LState) int {
 	_, ud := r.handle(L, coverPrefix+id)
 	L.Push(ud)
 	return 1
+}
+
+// image.core_icon(core_id) decodes the icon an installed core's catalog
+// entry names, as the kit stored it. A core with no stored icon gives a
+// handle with err set, and the room draws its mark instead.
+func (r *Instance) imageCoreIcon(L *lua.LState) int {
+	id := strings.TrimSpace(L.CheckString(1))
+	if id == "" {
+		L.ArgError(1, "core id required")
+	}
+	im, ud := r.handle(L, coreIconPrefix+id)
+	if !im.requested {
+		im.requested = true
+		go r.decodeCoreIcon(im.Key, id)
+	}
+	L.Push(ud)
+	return 1
+}
+
+func (r *Instance) decodeCoreIcon(key, coreID string) {
+	var data []byte
+	ok := false
+	if r.opts.CoreIcon != nil {
+		data, ok = r.opts.CoreIcon(coreID)
+	}
+	if !ok {
+		r.deliver(asyncResult{imageKey: key, err: fmt.Errorf("no icon for %s", coreID)})
+		return
+	}
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		r.deliver(asyncResult{imageKey: key, err: fmt.Errorf("decode icon for %s: %w", coreID, err)})
+		return
+	}
+	r.deliver(asyncResult{imageKey: key, img: toRGBA(src)})
 }
 
 // image.stdlib("icons/zx81.png") decodes an embedded stdlib image synchronously

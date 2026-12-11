@@ -1,6 +1,10 @@
 package catalogmanager
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -77,5 +81,43 @@ func TestRecordInstalledCoresPicksTheInstalledPlatformVariant(t *testing.T) {
 				t.Fatalf("entry = %+v, %v, %v; want label %q", got, ok, err, tc.want)
 			}
 		})
+	}
+}
+
+// Recording an installed core also fetches the icon its catalog entry names
+// into the core info store, and a failed fetch leaves the entry recorded.
+func TestRecordInstalledCoresFetchesIcons(t *testing.T) {
+	base := t.TempDir()
+	png := []byte("\x89PNG catalog icon")
+	if err := os.MkdirAll(filepath.Join(base, "blobs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "blobs", "zx81.png"), png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(png)
+	idx := corecatalog.IndexV2{Cores: []corecatalog.CoreV2{
+		{CoreID: "fes.zx81", Label: "Sinclair ZX81", Icon: &corecatalog.BlobRef{URL: "blobs/zx81.png", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(png))}},
+		{CoreID: "fes.c64", Label: "Commodore 64", Icon: &corecatalog.BlobRef{URL: "blobs/missing.png", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(png))}},
+	}}
+	store := coreinfo.New(filepath.Join(t.TempDir(), "core-info"))
+	mgr := &Manager{
+		ctx:      context.Background(),
+		remote:   &corecatalog.RemoteClient{},
+		coreInfo: store,
+		sources:  []SourceState{{Source: corecatalog.Source{ID: "official", BaseURL: base, Enabled: true}, Index: &idx}},
+		jobs:     map[string]*jobEntry{},
+	}
+	if err := mgr.RecordInstalledCores(map[string]string{"fes.zx81": "p1", "fes.c64": "p2"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := store.Icon("fes.zx81"); !ok || string(got) != string(png) {
+		t.Fatalf("zx81 icon = %q, %v", got, ok)
+	}
+	if _, ok := store.Icon("fes.c64"); ok {
+		t.Fatal("c64 icon present though its blob is missing")
+	}
+	if _, ok, err := store.Get("fes.c64"); !ok || err != nil {
+		t.Fatalf("c64 entry not recorded: %v %v", ok, err)
 	}
 }
