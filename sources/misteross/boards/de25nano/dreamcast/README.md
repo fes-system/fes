@@ -602,8 +602,18 @@ Save the raw capture from a single reader invocation, then run
 exclusive buckets by their share of counted time in each band and keeps
 mailbox epochs separate. Compare against an uninstrumented stock capture
 before drawing a throughput conclusion. Off-board tests validate the counter
-and its readout, not the native cause of the gap. This change does not add a
-fit or package route or change the native timing/acceptance gates.
+and its readout, not the native cause of the gap.
+
+The retained scanout-on build `a5604a024` has a separate, exact-fit private
+seal in `scripts/seal_de25_gpj1.py`. It runs from the original native review
+host using the clean `fa6076687` misteross checkout and the retained fitted
+input, platform, audio, PVR and HPS-first review records. Pass `--fit`,
+`--review` and `--source` to validate them. Add `--seal-to` for the private
+format-2 `.fcore` store. The pinned review profile and normal package reader
+reject changes to the record, databases, reports, assembled phases and payload.
+The ordinary `managed.py` GAPC selectors still cannot export packages. The
+private dry-AICA package is for a core-only diagnostic, not the registered wet
+profile, a catalog publish, hardware acceptance, or a kit claim.
 
 
 ### Cube frame profiling
