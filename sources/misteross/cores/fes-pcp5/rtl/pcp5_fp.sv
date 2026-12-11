@@ -421,12 +421,18 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     for (genvar n=0; n<8; n++) begin : negate_byte
         assign byte_nonzero[n] = |raw64[8*n+:8];
         wire lower_bytes_nonzero;
-        if (n == 0) assign lower_bytes_nonzero = 0;
-        else assign lower_bytes_nonzero = |byte_nonzero[n-1:0];
+        if (n == 0) begin : first_byte
+            assign lower_bytes_nonzero = 0;
+        end else begin : upper_byte
+            assign lower_bytes_nonzero = |byte_nonzero[n-1:0];
+        end
         for (genvar b=0; b<8; b++) begin : negate_bit
             wire lower_bits_nonzero;
-            if (b == 0) assign lower_bits_nonzero = 0;
-            else assign lower_bits_nonzero = |raw64[8*n+:b];
+            if (b == 0) begin : first_bit
+                assign lower_bits_nonzero = 0;
+            end else begin : upper_bit
+                assign lower_bits_nonzero = |raw64[8*n+:b];
+            end
             assign negated_raw64[8*n+b] = raw64[8*n+b] ^ (lower_bytes_nonzero || lower_bits_nonzero);
         end
     end
@@ -470,7 +476,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     end
     for (genvar b=0; b<6; b++) begin : load_shift_bit
         wire [7:0] terms;
-        for (genvar n=0; n<8; n++) assign terms[n] = load_shift_piece[n][b];
+        for (genvar n=0; n<8; n++) begin : load_shift_term
+            assign terms[n] = load_shift_piece[n][b];
+        end
         assign load_shift[b] = |terms;
     end
 `else
@@ -674,7 +682,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire [7:0] byte_guard, byte_sticky;
     for (genvar b = 0; b < 7; b++) begin : discard_bit_masks
         assign guard_pick[b] = discard_bit == 3'(b+1);
-        if (b < 6) assign sticky_mask[b] = discard_bit > 3'(b+1);
+        if (b < 6) begin : sticky_bit
+            assign sticky_mask[b] = discard_bit > 3'(b+1);
+        end
     end
     for (genvar n = 0; n < 8; n++) begin : discard_bytes
         wire here = discard_byte == 4'(n);

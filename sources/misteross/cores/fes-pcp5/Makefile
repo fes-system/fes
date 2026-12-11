@@ -3,13 +3,19 @@ VERILATOR ?= verilator
 JOBS ?= 4
 OUT := $(abspath ../../build/sim/fes-pcp5)
 CLOCK_PROFILE ?= bringup
-ifeq ($(CLOCK_PROFILE),target100)
-# Keep binaries separate even when OUT is overridden for a local experiment.
-override OUT := $(OUT)/target100
-PCP5_RTL_FLAGS := -DPCP5_HIGH_CLOCK
-PCP5_SPAN_FLAGS := -CFLAGS -DPCP5_SPAN_MACHINE_HZ=101075269
+# Every faster profile uses the high-clock RTL (boards/de25nano/pcp5/clocks.py).
+ifeq ($(CLOCK_PROFILE),c45)
+PCP5_MACHINE_HZ := 69629630
+else ifeq ($(CLOCK_PROFILE),target100)
+PCP5_MACHINE_HZ := 101075269
 else ifneq ($(CLOCK_PROFILE),bringup)
 $(error Unknown P5 focused simulation clock profile $(CLOCK_PROFILE))
+endif
+ifneq ($(CLOCK_PROFILE),bringup)
+# Keep binaries separate even when OUT is overridden for a local experiment.
+override OUT := $(OUT)/$(CLOCK_PROFILE)
+PCP5_RTL_FLAGS := -DPCP5_HIGH_CLOCK
+PCP5_SPAN_FLAGS := -CFLAGS -DPCP5_SPAN_MACHINE_HZ=$(PCP5_MACHINE_HZ)
 endif
 X87 := ../fes-common/rtl/i386
 FP_SOURCES := $(addprefix $(X87)/fes_x87_,pkg.sv fast.sv slow.sv core.sv round.sv trans_pkg.sv trans_rom.sv trans.sv)

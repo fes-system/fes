@@ -154,9 +154,9 @@ def stage(args, profile, replay):
     connect, lean_source, lean_configure = (selected[name] for name in ("connect", "lean_source", "lean_configure"))
     mailboxes = None
     display_reply = None
-    # Older retained target100 measurements still replay their original fabric
-    # bundles. New builds select the revision-bound video mailboxes at 101 MHz.
-    if profile == "target100" and (replay is None or replay.get("video_mailboxes_sha256")):
+    # Older retained sub-10 ns measurements still replay their original fabric
+    # bundles. New builds select the revision-bound video mailboxes there.
+    if clocks.video_mailboxes(profile) and (replay is None or replay.get("video_mailboxes_sha256")):
         mailbox_root = pc.BOARD + "pcp5/"
         mailbox_path = mailbox_root + "video_mailboxes.py"
         mailbox_source = read(mailbox_path)

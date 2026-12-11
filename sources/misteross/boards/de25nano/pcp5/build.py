@@ -4,7 +4,8 @@
 The board is fit_boot.py's lean AT motherboard: the standard DE25 pc386 board
 (../pc386/build.py) with the 486DX's CPU and physical read cache replaced by
 the P5 (cores/fes-pcp5), EMS and the floppy controller stubbed (lean.py), at
-the 61.437908 MHz bring-up machine clock (clocks.py, C0 = 51). Everything else
+the package's machine clock (clocks.PACKAGE_PROFILE: C0 = 45, 69.629630 MHz,
+with the high-clock RTL). Everything else
 is pc386's: the HPS DDR window, presenter, firmware, response FIFO storage,
 SDC and synchronizer assignments, staged by the same derivations. The
 producer (producers/build_pcp5_package.py) builds this module's one model.
@@ -34,7 +35,8 @@ MODEL = "pcp5"
 # pc386's model whose AT integration, guest-rate generator and frontend
 # parameters the motherboard keeps (fit_shell.MODEL).
 AT_MODEL = fit_shell.MODEL
-PROFILE = "bringup"
+PROFILE = clocks.PACKAGE_PROFILE
+CLOCK = clocks.PRIVATE_PROFILES[PROFILE]
 MODELS = {MODEL: clocks.rtl_define(PROFILE)}
 COMPONENT = pc.COMPONENT
 SDC = pc.SDC
@@ -48,7 +50,7 @@ REPORT_ASSIGNMENTS = (("DESIGN_ASSISTANT_MAX_VIOLATIONS_PER_RULE", "100000"),)
 CLASSIFICATION = "de25-lean-at-executable-pcp5-package"
 SIGNOFF_POLICY = "de25-pc386-reviewed-signoff-findings-v1"
 LOCAL_FILES = ("build.py", "signoff_bases.py", "clocks.py", "fit_boot.py", "fit_shell.py", "lean.py",
-               clocks.BRINGUP["pll_ip"])
+               CLOCK["pll_ip"])
 # Every file the P5 CPU and its connection can read (fit_boot.select_boot).
 FP_FILES = tuple(pc.MISTEROSS + "cores/fes-common/rtl/i386/" + name
                  for name in (*fit_shell.FP, *fit_shell.FP_TRANS, *fit_boot.COMMON_I386))
@@ -73,7 +75,7 @@ def selected(model=None):
 
 
 def model_clock(model=None):
-    """The bring-up clock: pc386's clock calculation with the P5's reviewed PLL IP and parent."""
+    """The package clock: pc386's clock calculation with the P5's reviewed PLL IP and parent."""
     selected(model)
     with clocks.select(pc, PROFILE) as clock:
         return dict(clock)
@@ -92,7 +94,7 @@ load = pc.load
 
 
 def record_parameters(root, model=None):
-    """A producer record's machine parameters: pc386's AT motherboard ones at the bring-up clock,
+    """A producer record's machine parameters: pc386's AT motherboard ones at the package clock,
     the P5 CPU and its x87, and the reviewed signoff policy."""
     root = Path(root)
     selected(model)
@@ -102,7 +104,7 @@ def record_parameters(root, model=None):
             "firmware": json.dumps({**pc.sealer.firmware_digests(root), "rom_hex": pc.sealer.pinned_rom_digest(root)},
                                    sort_keys=True),
             "cpu": "pcp5_at_cpu", "x87_present": True, "at_model": AT_MODEL, "lean_motherboard": True,
-            "clock_profile": PROFILE, "pll_ip_sha256": clocks.BRINGUP["pll_ip_sha256"],
+            "clock_profile": PROFILE, "pll_ip_sha256": CLOCK["pll_ip_sha256"],
             "loaded_rearm_cycles": derive.LOADED_REARM_CYCLES,
             "signoff_findings_review_policy": SIGNOFF_POLICY}
 

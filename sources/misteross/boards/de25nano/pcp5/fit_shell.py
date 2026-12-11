@@ -246,15 +246,15 @@ def fit_prepared(output, quartus_root, *, observe_clock_parent=False):
                                    (project / "golden_top.qsf").read_text())
     if record.get("verilog_define") != define or high_clock_macros != ([define + "=1"] if define else []):
         raise ValueError("prepared P5 RTL define differs from its clock profile")
-    if observe_clock_parent and profile != "target100":
-        raise ValueError("clock-parent observation requires the target100 profile")
+    if observe_clock_parent and profile not in clocks.PRIVATE_PROFILES:
+        raise ValueError("clock-parent observation requires a private P5 clock profile")
     with clocks.select(pc, profile) as clock:
         if record["machine_clock_hz"] != clock["hz"]:
             raise ValueError("prepared clock differs from selected PLL")
-        if define and record.get("parent_sha256") != clock["parent_sha256"]:
+        if profile in clocks.PRIVATE_PROFILES and record.get("parent_sha256") != clock["parent_sha256"]:
             raise ValueError("prepared reset parent pin differs from the selected profile; restage the project")
         if not observe_clock_parent and clock["parent_sha256"] is None:
-            raise ValueError("target100 needs a reviewed parent pin; use --observe-clock-parent first")
+            raise ValueError(profile + " needs a reviewed parent pin; use --observe-clock-parent first")
         tool, version = hps.BOARD_BUILD.locate_quartus(quartus_root)
         if observe_clock_parent:
             # Generate normally but stop before sharing any reset pipelines
@@ -272,7 +272,7 @@ def fit_prepared(output, quartus_root, *, observe_clock_parent=False):
         pc.board.verify(pc, output, scanout, hps, display)
     if mailbox_source := record.get("video_mailboxes_sha256"):
         from boards.de25nano.pcp5 import video_mailboxes
-        if profile != "target100" or mailbox_source != sha(Path(video_mailboxes.__file__).read_bytes()):
+        if not clocks.video_mailboxes(profile) or mailbox_source != sha(Path(video_mailboxes.__file__).read_bytes()):
             raise ValueError("prepared video mailbox derivation differs from the selected build")
         ram_report = (project / "output_files/golden_top.fit.rpt").read_text(errors="replace")
         record["video_mailboxes_fitted"] = video_mailboxes.fit_evidence(ram_report, bool(display_reply_sha))
@@ -302,7 +302,7 @@ def main():
     stage.add_argument("--project-only", action="store_true", help="elaborate and stage without invoking Quartus")
     stage.add_argument("--run-prepared", action="store_true", help="fit a staged project without rerunning the frontend")
     stage.add_argument("--observe-clock-parent", action="store_true",
-                       help="generate a staged target100 project and review its raw parent without fitting")
+                       help="generate a staged private-profile project and review its raw parent without fitting")
     args = parser.parse_args()
     if not args.project_only and not held_quartus_lease("pro"):
         parser.error("run the fit under scripts/quartus_jobs.py run --edition pro")
