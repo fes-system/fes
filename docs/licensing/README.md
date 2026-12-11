@@ -30,7 +30,7 @@ against `main` `c160aebc`. [Gaps](#gaps) lists what is not yet compliant.
 
 ## Third-party code in FPGA cores
 
-These are compiled into RBF bitstreams and sealed `.fcore` packages.
+These are compiled into RBF bitstreams and sealed `.fcore` packages unless marked simulation-only.
 
 | Path | Component | Licence | Upstream | Used by |
 | --- | --- | --- | --- | --- |
@@ -39,10 +39,11 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages.
 | `sources/misteross/cores/fes-common/rtl/cpu6502` | verilog-6502 (Arlet Ottens) | Permissive, notice must be kept | [Arlet/verilog-6502](https://github.com/Arlet/verilog-6502) `e930327f` | Apple II, C64 |
 | `sources/misteross/cores/fes-common/rtl/t80pa.v` | T80pa wrapper (Sorgelig) | MIT (SPDX header) | MiSTer T80 | Coleco, SMS |
 | `sources/misteross/cores/fes-zx81/rtl/t80` | T80 VHDL (Daniel Wallner, Sorgelig) | BSD-style; synthesized forms must reproduce the notice | MiSTer-devel/ZX81_MiSTer `9b24af6d` | retained, not compiled by any producer |
-| `sources/misteross/cores/fes-common/vendor/kf8253` | KF8253 PIT | MIT | [spark2k06/PCXT_MiSTer](https://github.com/spark2k06/PCXT_MiSTer) `af4f8a98` | PC/XT, pc386 |
+| `sources/misteross/cores/fes-common/vendor/kf8253` | KF8253 PIT | MIT | [spark2k06/PCXT_MiSTer](https://github.com/spark2k06/PCXT_MiSTer) `af4f8a98` | PC/XT, pc386, PC286 speaker simulation |
 | `sources/misteross/cores/fes-common/vendor/kf8259` | KF8259 PIC | MIT | same | PC/XT, pc386 |
 | `sources/misteross/cores/fes-pcxt/vendor/kf8255` | KF8255 PPI | MIT | same | PC/XT |
 | `sources/misteross/cores/fes-pcxt/vendor/mcl86` | MCL86 8088 (Ted Fried) | MIT files; GPL-3.0 for the unmarked microcode image | same, `rtl/8088` | PC/XT |
+| `sources/misteross/cores/fes-pc286/vendor/spk286` | SPK286 80286 (Aitor Gómez García) | MIT | [aitorgomez-net/SPK286](https://github.com/aitorgomez-net/SPK286/tree/f1e40898645e256c220468b4a813c0b1fd302d74) `f1e40898` | PC286 simulation only |
 | `sources/misteross/cores/fes-pc386/vendor/nuked-opl3` | Nuked-OPL3 (reference model) | LGPL-2.1-or-later | [nukeykt/Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3) `765ec962` | pc386 simulation only |
 | `sources/misteross/cores/fes-pc386/vendor/opl2_fpga` | opl2_fpga (Greg Taylor) | LGPL-3.0-or-later | [gtaylormb/opl2_fpga_MiSTer](https://github.com/gtaylormb/opl2_fpga_MiSTer) `451e5b0b` | pc386 |
 | `sources/misteross/cores/fes-c64/rtl/c64_sid.COPYING` (and the SID files beside it) | reSID-derived SID model and tables (Dag Lem) | GPL-2.0-or-later | reSID | C64 |
