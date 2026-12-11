@@ -1,9 +1,12 @@
 package rooms
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1267,6 +1270,75 @@ func TestHomeListsBareComputersAsFamilies(t *testing.T) {
 	end)()`); err != nil {
 		t.Fatalf("bare computer family: %v", err)
 	}
+}
+
+// A family whose model's catalog entry names an icon draws the icon the kit
+// stored for that core.
+func TestHomeFamilyDrawsCatalogIcon(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	presented := func() []corecatalog.CoreV2 {
+		cores := coreinfotest.Cores()
+		for i := range cores {
+			if cores[i].CoreID == "fes.zx81" {
+				cores[i].Icon = &corecatalog.BlobRef{URL: "blobs/zx81.png", SHA256: strings.Repeat("a", 64), Size: int64(buf.Len())}
+			}
+		}
+		coreinfo.SortPresented(cores)
+		return cores
+	}
+	icon := func(coreID string) ([]byte, bool) {
+		if coreID == "fes.zx81" {
+			return buf.Bytes(), true
+		}
+		return nil, false
+	}
+	r := loadHome(t, Options{CorePresentations: presented, CoreIcon: icon})
+	stepUntil(t, r, func(Frame) bool {
+		return r.CheckGlobal(`(function()
+			local h = require("families").icon_for("fes.zx81")
+			return h ~= nil and tostring(h) == "core-icon:fes.zx81@" .. string.rep("a", 64)
+		end)()`) == nil
+	})
+}
+
+// An icon that was not stored when Home first asked appears once the kit
+// has downloaded it.
+func TestHomeFamilyRetriesMissingCatalogIcon(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	presented := func() []corecatalog.CoreV2 {
+		cores := coreinfotest.Cores()
+		for i := range cores {
+			if cores[i].CoreID == "fes.zx81" {
+				cores[i].Icon = &corecatalog.BlobRef{URL: "blobs/zx81.png", SHA256: strings.Repeat("b", 64), Size: int64(buf.Len())}
+			}
+		}
+		coreinfo.SortPresented(cores)
+		return cores
+	}
+	var mu sync.Mutex
+	asked := 0
+	icon := func(coreID string) ([]byte, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		asked++
+		if coreID == "fes.zx81" && asked > 1 {
+			return buf.Bytes(), true
+		}
+		return nil, false
+	}
+	r := loadHome(t, Options{CorePresentations: presented, CoreIcon: icon})
+	stepUntil(t, r, func(Frame) bool {
+		return r.CheckGlobal(`(function()
+			local h = require("families").icon_for("fes.zx81")
+			return h ~= nil and tostring(h) == "core-icon:fes.zx81@" .. string.rep("b", 64)
+		end)()`) == nil
+	})
 }
 
 // Maker and year from a core's catalog presentation reach Lua rows.

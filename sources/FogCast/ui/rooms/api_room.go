@@ -49,7 +49,9 @@ func (r *Instance) installRoom() *lua.LTable {
 	// room.core_presentations() lists the installed cores whose catalog
 	// entry carries machine copy, in catalog order: id, label, family_id,
 	// family_label, mark, model, media, disk, cassette, hint, drive, room,
-	// maker, year, shelf and facts ({label, value} pairs). stdlib/systems.lua builds its rows
+	// maker, year, shelf, icon (the icon blob's digest when the entry names
+	// one; pass it to image.core_icon) and facts ({label, value} pairs).
+	// stdlib/systems.lua builds its rows
 	// from it.
 	t.RawSetString("core_presentations", L.NewFunction(r.luaCorePresentations))
 	// room.core_presentations_version() changes whenever
@@ -387,6 +389,9 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 		}
 		if p.Shelf {
 			row.RawSetString("shelf", lua.LTrue)
+		}
+		if c.Icon != nil && r.opts.CoreIcon != nil {
+			row.RawSetString("icon", lua.LString(c.Icon.SHA256))
 		}
 		if len(p.Facts) != 0 {
 			facts := L.NewTable()

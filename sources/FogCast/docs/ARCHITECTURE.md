@@ -3783,9 +3783,10 @@ as `room.core_presentations()`, and `stdlib/systems.lua` groups the rows by
 `family_id`. A core whose entry has no `presentation` (or a kit with no
 catalog store) gets no family row; Home still lists it from `kit.cores`, and
 `systems.row`/`systems.family` give rooms a bare row named by
-`room.core_name`. Family icons, marks and grounds are UI art in
-`stdlib/families.lua`, keyed by family id; a family without art draws its
-mark.
+`room.core_name`. A family's icon is its catalog icon (see above);
+`stdlib/families.lua` still holds embedded icons, marks and grounds keyed by
+family id until the official catalog publishes icons, and a family with
+neither draws its mark.
 
 A family tile summarizes its models and readiness. Its Open action enters the
 room the core's catalog `presentation.room` names (`example.core` for the
@@ -5458,6 +5459,19 @@ one source is only refreshed from that same source. Tenfoot also records them
 in the background at startup: a kit host from its own inventory (matching by
 package id), a paired launcher from the target's packages and platform.
 The matching rule is `corecatalog.InstalledEntry`.
+
+Whenever it records an entry that names an `icon` blob, `catalogmanager` also
+downloads that blob with `RemoteClient.DownloadBlob` to `<core id>.icon`
+beside the entry, bounded by the caller's context and a 30-second timeout. A
+failed or stalled download is ignored and retried on the next record; a file
+that already matches is kept. `coreinfo.Store.Icon` returns the bytes only
+when their size and SHA-256 match the recorded entry. Tenfoot passes it as
+`rooms.Options.CoreIcon`: `room.core_presentations()` rows set `icon` to the
+blob digest, `image.core_icon(core_id, digest)` decodes the stored file (a
+handle per digest; a missing file is retried after 5 seconds), and
+`stdlib/families.lua` draws a family's first catalog icon, falling back to
+its embedded art and then its mark. TamaGo has no catalog client, so it has
+no icons and draws embedded art or marks.
 
 TamaGo has no catalog client. Its host stages the entries instead:
 `stage-installer --catalog-index --catalog-signature` verifies the official
