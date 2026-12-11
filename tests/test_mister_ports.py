@@ -408,6 +408,8 @@ class PortInitTest(unittest.TestCase):
                 self.assertIn("fes-system/fes/.github/workflows/port-",
                               (Path(tmp) / ".github/workflows" / workflow).read_text())
             self.assertEqual(port_licenses.check(tmp, "NES")["expression"], record["expression"])
+            ci = self.init.ci_workflow("port-workflows-v2")
+            self.assertIn("port-ci.yml@port-workflows-v2\n    with:\n      fes_ref: port-workflows-v2\n", ci)
             with self.assertRaisesRegex(mister_port.PortError, "family_id, system"):
                 mister_port.validate_tree(tmp)
             (Path(tmp) / "fes/README.md").write_text("mine\n")

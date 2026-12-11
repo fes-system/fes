@@ -108,6 +108,8 @@ on:
 jobs:
   port:
     uses: fes-system/fes/.github/workflows/port-ci.yml@{ref}
+    with:
+      fes_ref: {ref}
 """
 
 
