@@ -10,6 +10,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
 constexpr unsigned Ti = 0, Ts = 1, Tc = 2;
@@ -181,16 +182,31 @@ struct Beat {
     unsigned tick, status, addr, lanes;
 };
 
-struct DiagnosticDisk {
+struct DiagnosticDevices {
     static constexpr unsigned SectorSize = 512, SectorsPerTrack = 9, Heads = 2;
     std::vector<uint8_t> image;
     std::string console;
     std::array<unsigned,4> chs {};
     unsigned request_function = 0, request_count = 0, valid = 0;
-    unsigned lba = 0, cursor = SectorSize, requests = 0;
+    unsigned lba = 0, cursor = 0, transfer_size = 0, requests = 0;
+    unsigned cmos_index = 0xff;
+    std::array<std::pair<unsigned,uint8_t>,8> cmos {{
+        {0x00,0x00},{0x02,0x00},{0x04,0x12},{0x07,0x26},
+        {0x08,0x10},{0x09,0x26},{0x0b,0x02},{0x32,0x20},
+    }};
+
+    uint8_t &CmosByte() {
+        for (auto &[index, value] : cmos)
+            if (index == cmos_index) return value;
+        throw std::runtime_error("unimplemented CMOS fixture register " + std::to_string(cmos_index));
+    }
 
     void WritePort(unsigned port, unsigned value) {
-        if (port == 0xe9) {
+        if (port == 0x70) {
+            cmos_index = value & 0x7f;
+        } else if (port == 0x71) {
+            CmosByte() = uint8_t(value);
+        } else if (port == 0xe9) {
             console += char(value);
         } else if (port == 0xe5) {
             request_count = value;
@@ -199,27 +215,33 @@ struct DiagnosticDisk {
             request_function = value;
             valid |= 0x20;
         } else {
-            Require(port >= 0xe0 && port <= 0xe3, "unexpected diagnostic disk port write");
+            if (port < 0xe0 || port > 0xe3) {
+                std::ostringstream error;
+                error << "unexpected diagnostic port write " << std::hex << port << "h, value " << value << 'h';
+                throw std::runtime_error(error.str());
+            }
             const auto part = port - 0xe0;
             chs[part] = value;
             valid |= 1u << part;
             if (part != 3) return;
-            Require(valid == 0x3f && request_function == 2 && request_count == 1 &&
-                    chs[2] < Heads && chs[3] == 0 && cursor == SectorSize,
+            Require(valid == 0x3f && request_function == 2 && request_count > 0 && request_count <= 127 &&
+                    chs[2] < Heads && chs[3] == 0 && cursor == transfer_size,
                     "invalid or overlapping diagnostic floppy read request");
             const unsigned sector = chs[1] & 63;
             const unsigned track = chs[0] | ((chs[1] & 0xc0) << 2);
             Require(sector && sector <= SectorsPerTrack, "invalid floppy sector");
             lba = (track * Heads + chs[2]) * SectorsPerTrack + sector - 1;
-            Require(lba < image.size() / SectorSize, "floppy read exceeded its image");
+            Require(lba + request_count <= image.size() / SectorSize, "floppy read exceeded its image");
             cursor = 0;
+            transfer_size = request_count * SectorSize;
             valid = 0;
             ++requests;
         }
     }
 
     uint8_t ReadPort(unsigned port) {
-        Require(port == 0xe4 && requests && cursor < SectorSize, "read without a floppy byte");
+        if (port == 0x71) return CmosByte();
+        Require(port == 0xe4 && cursor < transfer_size, "read without a floppy byte");
         return image[lba * SectorSize + cursor++];
     }
 };
@@ -231,14 +253,51 @@ struct Memory {
     std::vector<Beat> operands;
     unsigned tick = 0, waits = 0, writes = 0, last_port = 0, last_io = 0;
     unsigned data_waits = 0;
-    DiagnosticDisk *disk = nullptr;
+    bool record_operands = true;
+    DiagnosticDevices *devices = nullptr;
+    uint64_t timer_phase = 0;
+    bool timer_pending = false;
+
+    void QueueBiosKey(uint16_t key) {
+        const unsigned tail = bytes[0x41c] | (unsigned(bytes[0x41d]) << 8);
+        const unsigned next = tail == 0x3c ? 0x1e : tail + 2;
+        const unsigned head = bytes[0x41a] | (unsigned(bytes[0x41b]) << 8);
+        Require(tail >= 0x1e && tail <= 0x3c && !(tail & 1) && next != head,
+                "BIOS keyboard fixture ring is invalid or full");
+        bytes[0x400 + tail] = uint8_t(key);
+        bytes[0x401 + tail] = uint8_t(key >> 8);
+        bytes[0x41c] = uint8_t(next);
+        bytes[0x41d] = 0;
+    }
+
+    void TickBiosTimer(bool interruptible) {
+        // Model the effect of the BIOS IRQ0 handler during boot, not the
+        // actual PIT/PIC or CPU interrupt-acknowledge time. Its accumulator
+        // is on the nominal guest clock, independent of host runtime.
+        constexpr uint64_t tick_period = 12'000'000ull * 12 * 65'536;
+        timer_phase += 14'318'180;
+        if (timer_phase >= tick_period) {
+            timer_phase -= tick_period;
+            timer_pending = true;
+        }
+        if (!timer_pending || !interruptible) return;
+        timer_pending = false;
+        uint32_t count = 0;
+        for (unsigned i = 0; i < 4; ++i) count |= uint32_t(bytes[0x46c + i]) << (8 * i);
+        if (++count == 0x1800b0) {
+            count = 0;
+            ++bytes[0x470];
+        }
+        for (unsigned i = 0; i < 4; ++i) bytes[0x46c + i] = uint8_t(count >> (8 * i));
+    }
 
     void Step(Vfes_286 &dut) {
+        if (devices) TickBiosTimer(dut.flags & 0x200);
         const unsigned status = dut.status, addr = dut.address, lanes = dut.lanes;
         const bool data = status == MemRead || status == MemWrite;
         const unsigned word = addr & ~1u;
         if (dut.phase == Ts && data) {
-            operands.push_back({tick, status, addr, lanes});
+            if (record_operands) operands.push_back({tick, status, addr, lanes});
             waits = data_waits;
         }
         dut.ready = dut.phase == Tc && (!data || waits == 0);
@@ -261,9 +320,11 @@ struct Memory {
                     ++writes;
                     last_port = addr;
                     last_io = addr & 1 ? dut.wdata >> 8 : dut.wdata & 255;
-                    if (disk) disk->WritePort(last_port, last_io);
-                } else if (status == Read && disk) {
-                    const unsigned value = disk->ReadPort(addr);
+                    if (devices) devices->WritePort(last_port, last_io);
+                } else if (status == Read && devices) {
+                    last_port = addr;
+                    last_io = 0;
+                    const unsigned value = devices->ReadPort(addr);
                     dut.rdata = lanes == 2 ? value << 8 : value;
                 } else throw std::runtime_error("unexpected bus cycle in boot fixture");
             }
@@ -447,6 +508,60 @@ void MultiplyDivide(Vfes_286 &dut) {
     std::cout << "PC286 native: unsigned byte/word MUL/DIV and real-mode divide error PASS\n";
 }
 
+void SignedMultiplyDivide(Vfes_286 &dut) {
+    struct Case {
+        bool divide, word, overflow, fault;
+        uint16_t ax, dx, bx, out_ax, out_dx;
+    };
+    const Case cases[] = {
+        {false,false,false,false,0x12f4,0x3333,7,0xffac,0x3333}, // -12 * 7 fits
+        {false,false,true, false,0x7080,0x3333,0xff,128,0x3333}, // -128 * -1 overflows AL
+        {false,true, false,false,0x8000,0,1,0x8000,0xffff},
+        {false,true, true, false,0x8000,0,0xffff,0x8000,0},
+        {true, false,false,false,0xfff9,0x3333,2,0xfffd,0x3333}, // -7 / 2 gives -3 and -1
+        {true, false,false,false,0x0080,0x3333,0xff,0x0080,0x3333}, // +128 / -1 gives -128
+        {true, false,false,true, 0xff80,0x3333,0xff,0xff80,0x3333}, // -128 / -1 faults
+        {true, true, false,false,0xfff9,0xffff,0xfffe,3,0xffff}, // -7 / -2 gives +3 and -1
+        {true, true, false,false,0x8000,0xffff,1,0x8000,0},
+        {true, true, false,true, 0x8000,0xffff,0xffff,0x8000,0xffff},
+        {true, true, false,true, 0,0x8000,1,0,0x8000}, // magnitude overflows the unsigned step too
+        {true, true, false,true, 7,0,0,7,0},
+    };
+    Memory mem;
+    const uint8_t isr[] {0x89,0xe5,0x83,0x46,0x00,0x02,0xcf}; // skip the faulting opcode
+    const uint8_t vector[] {0,1,0,0x40};
+    std::copy(std::begin(isr), std::end(isr), mem.bytes.begin() + 0x40100);
+    std::copy(std::begin(vector), std::end(vector), mem.bytes.begin());
+    const auto word_at = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
+    for (const auto &t : cases) {
+        const uint8_t program[] = {
+            0xbc,0x00,0x03,
+            0xb8,uint8_t(t.ax),uint8_t(t.ax >> 8),
+            0xba,uint8_t(t.dx),uint8_t(t.dx >> 8),
+            0xbb,uint8_t(t.bx),uint8_t(t.bx >> 8),
+            uint8_t(t.word ? 0xf7 : 0xf6),uint8_t(t.divide ? 0xfb : 0xeb),
+            0x89,0x06,0x00,0x02,
+            0x89,0x16,0x02,0x02,
+            0xf4
+        };
+        std::copy(std::begin(program), std::end(program), mem.bytes.begin() + 0x20000);
+        Begin(dut, true, 0x2000, 0, 0);
+        bool saw_fault = false;
+        for (unsigned i = 0; i < 256 && !dut.halted && !dut.unsupported; ++i) {
+            if (dut.cs == 0x4000 && dut.ip == 0x100) {
+                Require(word_at(0x2fa) == 12, "IDIV did not push faulting IP");
+                saw_fault = true;
+            }
+            mem.Step(dut);
+        }
+        Require(dut.halted && dut.ip == sizeof(program) && saw_fault == t.fault &&
+                word_at(0x200) == t.out_ax && word_at(0x202) == t.out_dx &&
+                (t.divide || (dut.flags & 0x801) == (t.overflow ? 0x801 : 0)),
+                "signed IMUL/IDIV result, overflow, or fault");
+    }
+    std::cout << "PC286 native: signed IMUL/IDIV byte and word PASS\n";
+}
+
 void ScanStrings(Vfes_286 &dut) {
     Memory mem;
     const uint8_t program[] = {
@@ -559,11 +674,163 @@ void AbsoluteMovesAndIncDec(Vfes_286 &dut) {
             "accumulator absolute MOV or grouped INC/DEC");
 }
 
+void StackOperands(Vfes_286 &dut) {
+    Memory mem;
+    mem.data_waits = 2;
+    const uint8_t program[] = {
+        0xb8,0x20,0x00,             // MOV AX,20h
+        0x8e,0xd0,                  // MOV SS,AX
+        0xbc,0x51,0x00,             // MOV SP,51h
+        0xb8,0x40,0x00,             // MOV AX,40h
+        0x8e,0xc0,                  // MOV ES,AX
+        0xff,0x36,0x01,0x01,        // PUSH word [101h]
+        0x26,0x8f,0x06,0x03,0x01,   // POP word ES:[103h]
+        0xff,0xf4,                  // PUSH SP (ModR/M register form)
+        0x8f,0xc3,                  // POP BX (ModR/M register form)
+        0x89,0x1e,0x07,0x01,        // MOV [107h],BX
+        0xf4,
+    };
+    std::copy(std::begin(program), std::end(program), mem.bytes.begin());
+    mem.bytes[0x101] = 0x23;
+    mem.bytes[0x102] = 0x45;
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 1024 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && dut.ip == sizeof(program) &&
+            mem.bytes[0x503] == 0x23 && mem.bytes[0x504] == 0x45 &&
+            mem.bytes[0x107] == 0x51 && mem.bytes[0x108] == 0,
+            "stack memory operand or 286 pre-decrement PUSH SP value");
+    const std::array<std::pair<unsigned,unsigned>,7> transfers {{
+        {MemRead,0x101},{MemWrite,0x24f},{MemRead,0x24f},{MemWrite,0x503},
+        {MemWrite,0x24f},{MemRead,0x24f},{MemWrite,0x107},
+    }};
+    Require(mem.operands.size() == 2 * transfers.size(), "stack operand transfer count");
+    for (unsigned i = 0; i < mem.operands.size(); ++i)
+        Require(mem.operands[i].status == transfers[i / 2].first &&
+                mem.operands[i].addr == transfers[i / 2].second + (i & 1) &&
+                mem.operands[i].lanes == (i & 1 ? 1 : 2),
+                "stack operand bus direction, address or lanes");
+}
+
+void ControlOperands(Vfes_286 &dut) {
+    Memory mem;
+    mem.data_waits = 2;
+    const uint8_t caller[] = {
+        0xbc,0x01,0x05,             // MOV SP,0501h
+        0xff,0x1e,0x01,0x02,        // CALL FAR [201h], odd pointer
+        0x9a,0x01,0x01,0x00,0x30,   // CALL 3000h:0101h
+        0xff,0x16,0x07,0x02,        // CALL NEAR [207h]
+        0xbb,0x41,0x01,             // MOV BX,0141h
+        0xff,0xd3,                  // CALL BX
+        0xff,0x26,0x09,0x02,        // JMP NEAR [209h]
+        0xf4,
+    };
+    const uint8_t targets[] = {1,1,0,0x30,0xcc,0xcc,0x41,1,0x61,1};
+    std::copy(std::begin(caller), std::end(caller), mem.bytes.begin() + 0x10100);
+    std::copy(std::begin(targets), std::end(targets), mem.bytes.begin() + 0x201);
+    mem.bytes[0x30101] = mem.bytes[0x10141] = 0x40; // INC AX
+    mem.bytes[0x30102] = 0xcb;
+    mem.bytes[0x10142] = 0xc3;
+    mem.bytes[0x10161] = 0xf4;
+    Begin(dut, true, 0x1000, 0x100, 0x10);
+    for (unsigned i = 0; i < 1024 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && dut.cs == 0x1000 && dut.ip == 0x162 && dut.al == 0x14,
+            "near and far CALL/RET and indirect JMP targets");
+    Require(mem.operands.size() >= 8 && mem.bytes[0x4fd] == 0x0c && mem.bytes[0x4fe] == 1 &&
+            mem.bytes[0x4ff] == 0x15 && mem.bytes[0x500] == 1, "CALL saved wrong return IP");
+    const unsigned addresses[] = {0x201,0x202,0x203,0x204,0x4ff,0x500,0x4fd,0x4fe};
+    for (unsigned i = 0; i < 8; ++i)
+        Require(mem.operands[i].status == (i < 4 ? MemRead : MemWrite) &&
+                mem.operands[i].addr == addresses[i], "far CALL operand read and frame push order");
+}
+
+void TestImmediate(Vfes_286 &dut) {
+    Memory mem;
+    const uint8_t program[] = {
+        0xb8,0x33,0x80,                  // MOV AX,8033h
+        0xf6,0xc4,0x80,                  // TEST AH,80h
+        0x78,0x01,0xf4,                  // JS over failure
+        0xf7,0x06,0x01,0x01,0x00,0x80,   // TEST word [101h],8000h (bit 15 clear)
+        0x74,0x01,0xf4,                  // JZ over failure
+        0x89,0x06,0x03,0x01,             // MOV [103h],AX
+        0xf4
+    };
+    std::copy(std::begin(program), std::end(program), mem.bytes.begin());
+    mem.bytes[0x101] = 0xff;
+    mem.bytes[0x102] = 0x7f;
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 256 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && dut.ip == sizeof(program) &&
+            mem.bytes[0x101] == 0xff && mem.bytes[0x102] == 0x7f &&
+            mem.bytes[0x103] == 0x33 && mem.bytes[0x104] == 0x80 &&
+            mem.operands.size() == 4 &&
+            mem.operands[0].status == MemRead && mem.operands[0].addr == 0x101 &&
+            mem.operands[1].status == MemRead && mem.operands[1].addr == 0x102,
+            "grouped TEST immediate decoded wrong flags, width, or wrote to source");
+}
+
+void ExchangeMemory(Vfes_286 &dut) {
+    Memory mem;
+    mem.data_waits = 2;
+    const uint8_t program[] = {
+        0xb8,0x24,0x00,             // MOV AX,24h
+        0x8e,0xd0,                  // MOV SS,AX
+        0xbd,0x31,0x00,             // MOV BP,31h
+        0xf9,                       // STC
+        0x87,0x6e,0x00,             // XCHG BP,[BP] (SS, with old BP as address)
+        0x72,0x01,0xf4,             // JC over failure (XCHG leaves flags)
+        0xf5,                       // CMC
+        0x73,0x01,0xf4,             // JNC over failure
+        0xf9,0xf8,                  // STC then CLC
+        0x73,0x01,0xf4,
+        0x89,0x2e,0x00,0x02,        // MOV [200h],BP
+        0xf4,
+    };
+    std::copy(std::begin(program), std::end(program), mem.bytes.begin());
+    mem.bytes[0x271] = 0x98;
+    mem.bytes[0x272] = 0x76;
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 256 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && dut.ip == sizeof(program) &&
+            mem.bytes[0x271] == 0x31 && mem.bytes[0x272] == 0 &&
+            mem.bytes[0x200] == 0x98 && mem.bytes[0x201] == 0x76 &&
+            mem.operands.size() == 5, "memory exchange or carry flags");
+    for (unsigned i = 0; i < 4; ++i)
+        Require(mem.operands[i].status == (i < 2 ? MemRead : MemWrite) &&
+                mem.operands[i].addr == 0x271 + (i & 1), "memory exchange re-resolved its address");
+}
+
+void NegateAndFlagTransfer(Vfes_286 &dut) {
+    Memory mem;
+    const uint8_t program[] = {
+        0xb8,0x00,0x80,             // MOV AX,8000h
+        0xf7,0xd8,                  // NEG AX (OF, SF, PF, CF set)
+        0x70,0x01,0xf4,             // JO over failure
+        0x9f,                       // LAHF
+        0xa3,0x03,0x02,             // MOV [203h],AX
+        0xb4,0x55,0x9e,             // MOV AH,55h / SAHF
+        0x70,0x01,0xf4,             // OF preserved by SAHF
+        0x74,0x01,0xf4,             // ZF copied by SAHF
+        0x9f,0xa3,0x05,0x02,        // LAHF and store at 205h
+        0xf7,0x1e,0x01,0x02,        // NEG word [201h], odd
+        0xf4,
+    };
+    std::copy(std::begin(program), std::end(program), mem.bytes.begin());
+    mem.bytes[0x201] = 0x34;
+    mem.bytes[0x202] = 0x12;
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 256 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && dut.ip == sizeof(program) && (dut.flags & 0x881) == 0x081 &&
+            mem.bytes[0x201] == 0xcc && mem.bytes[0x202] == 0xed &&
+            mem.bytes[0x203] == 0 && mem.bytes[0x204] == 0x87 &&
+            mem.bytes[0x205] == 0 && mem.bytes[0x206] == 0x57,
+            "NEG data/flags or LAHF/SAHF flag transfer");
+}
+
 void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
                       const std::string &rom_path, const std::string &kernel_path) {
     constexpr unsigned entry = 0x7c00, destination = 0x27a00, kernel_entry = 0x600;
     std::ifstream disk_file(path, std::ios::binary);
-    DiagnosticDisk disk;
+    DiagnosticDevices disk;
     disk.image.assign(std::istreambuf_iterator<char>(disk_file), {});
     Require(disk.image.size() == 360 * 1024 && disk.image[510] == 0x55 && disk.image[511] == 0xaa,
             "cannot read FreeDOS 360 KiB floppy: " + path);
@@ -577,7 +844,7 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     Require(!kernel.empty() && kernel.size() <= 65536, "bad reference KERNEL.SYS");
 
     Memory mem;
-    mem.disk = &disk;
+    mem.devices = &disk;
     std::copy_n(sector, 512, mem.bytes.begin() + entry);
     std::copy(rom.begin(), rom.end(), mem.bytes.begin() + 0x0f0000);
     std::copy(rom.begin(), rom.end(), mem.bytes.begin() + 0xff0000);
@@ -588,10 +855,23 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
         std::copy(std::begin(entry), std::end(entry), mem.bytes.begin() + 4 * number);
     };
     vector(0x10, 1);
+    vector(0x11, 4);
     vector(0x12, 3);
     vector(0x13, 2);
+    vector(0x16, 5);
+    vector(0x1a, 6);
+    vector(0x1e, 7); // Pointer to the floppy parameter table, not a handler.
+    std::fill_n(mem.bytes.begin() + 0x400, 0x100, 0); // BIOS Data Area after test firmware init.
+    mem.bytes[0x410] = 0x21; // One floppy, 80-column colour.
     mem.bytes[0x413] = 0x80; // BDA conventional memory in KiB, 0280h = 640.
     mem.bytes[0x414] = 0x02;
+    mem.bytes[0x41a] = mem.bytes[0x41c] = 0x1e;
+    mem.bytes[0x449] = 3; // Video mode and text width.
+    mem.bytes[0x44a] = 80;
+    mem.bytes[0x463] = 0xd4; // Colour CRTC base, 03D4h.
+    mem.bytes[0x464] = 0x03;
+    const uint8_t timer[] = {0x58,0x00,0x0c,0x00,0x00}; // BIOS tick count at noon, no rollover.
+    std::copy(std::begin(timer), std::end(timer), mem.bytes.begin() + 0x46c);
     Begin(dut, false, 0, 0, 0);
     bool saw_disk = false, saw_copy = false, saw_fat = false, saw_service = false;
     bool first_read = false, reached_kernel = false, ran_mover = false;
@@ -666,6 +946,7 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     std::cout << "PC286 native: FreeDOS VBR reached 0060:0000 with " << kernel.size()
               << " verified KERNEL.SYS bytes after " << disk.requests << " INT 13h reads\n";
     std::cout << "PC286 native: kernel mover ran and entered its relocated bootstrap\n";
+    mem.record_operands = false;
 
     const auto guest_pc = [&]() {
         std::ostringstream s;
@@ -701,6 +982,42 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     Require(ran_high && disk.console == before_init + "123",
             "FreeDOS did not run its unpacked kernel from high conventional memory at " + guest_pc());
     std::cout << "PC286 native: FreeDOS unpacked and ran its kernel at 909f:95b5 after INT 12h\n";
+
+    const std::string prompt = "A:\\>", payload = "FES PC/XT DOS boot\r\n";
+    constexpr uint16_t keys[] = {
+        0x1454,0x1559,0x1950,0x1245,0x3920, // TYPE + space
+        0x2146,0x1245,0x1f53,0x2d58,0x1454,0x342e,0x1454,0x2d58,0x1454,0x1c0d, // FESXT.TXT + Enter
+    };
+    size_t console_seen = disk.console.size(), first_prompt = std::string::npos;
+    unsigned reads_at_prompt = 0;
+    bool returned_to_prompt = false;
+    for (unsigned i = 0; i < 50'000'000; ++i) {
+        if (dut.halted || dut.unsupported || dut.cs == 0xcccc)
+            throw std::runtime_error("FreeDOS stopped before the command completed at " + guest_pc());
+        if (disk.console.size() != console_seen) {
+            console_seen = disk.console.size();
+            if (first_prompt == std::string::npos) {
+                first_prompt = disk.console.find(prompt);
+                if (first_prompt != std::string::npos) {
+                    Require(disk.console.find("FreeCom version ") < first_prompt && disk.requests > 95,
+                            "no FreeCOM boot or post-kernel reads before prompt");
+                    reads_at_prompt = disk.requests;
+                    for (auto key : keys) mem.QueueBiosKey(key);
+                }
+            } else {
+                const auto result = disk.console.find(payload, first_prompt + prompt.size());
+                if (result != std::string::npos &&
+                    disk.console.find(prompt, result + payload.size()) != std::string::npos) {
+                    returned_to_prompt = true;
+                    break;
+                }
+            }
+        }
+        mem.Step(dut);
+    }
+    Require(returned_to_prompt && disk.requests > reads_at_prompt && disk.cursor == disk.transfer_size,
+            "FreeCOM did not read and TYPE FESXT.TXT then return to the prompt at " + guest_pc());
+    std::cout << "PC286 native: FreeDOS A:\\> accepted TYPE FESXT.TXT and returned to the prompt\n";
 }
 
 void SegmentEndAndUnsupported(Vfes_286 &dut) {
@@ -741,9 +1058,16 @@ int main(int argc, char **argv) {
         SoftwareInterrupt(dut);
         IntegerFlags(dut);
         MultiplyDivide(dut);
+        SignedMultiplyDivide(dut);
         ScanStrings(dut);
         CountBranchesAndNot(dut);
         AbsoluteMovesAndIncDec(dut);
+        StackOperands(dut);
+        ControlOperands(dut);
+        TestImmediate(dut);
+        ExchangeMemory(dut);
+        NegateAndFlagTransfer(dut);
+        std::cout << "PC286 native: stack/control operands, immediate TEST, memory XCHG and flag transfer PASS\n";
         std::cout << "PC286 native: SCAS, count branches, NOT, absolute MOV and grouped INC/DEC PASS\n";
         FreeDosBootstrap(dut, argv[2], argv[3], argv[4]);
         dut.final();

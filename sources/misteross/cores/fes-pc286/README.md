@@ -35,7 +35,7 @@ To regenerate [the compact oracle](sim/reference/harris-12mhz.tsv), use
 directory. The script checks their SHA-256 digests and keeps the originating
 case numbers and hashes. CI runs offline from the checked-in table.
 
-## FreeDOS kernel startup
+## FreeDOS prompt and file read
 
 The native simulation runs the unmodified FAT12 boot sector from the
 [existing FreeDOS 1.4 XT floppy fixture](../fes-pcxt/firmware/hardware-dos.json).
@@ -52,17 +52,25 @@ conventional memory size, and copies the unpacked image into high
 conventional memory. The test compares that copy outside the live stack
 and checks that the original kernel executes at `909F:95B5`.
 
-The ROM and harness supply diagnostic video, memory-size and floppy BIOS
-services. The floppy endpoint is a read-only byte stream. Guest instructions
-move the returned data through the real local bus and restore flags with
-`IRET`. This is a CPU startup check, not an AT FDC or BIOS model.
-It reaches kernel initialization, but not a DOS prompt.
+The kernel initializes its drivers and loads and runs the original
+`COMMAND.COM`. At the first `A:\>` prompt, the test queues
+`TYPE FESXT.TXT` through the BIOS keyboard ring. It verifies a new disk
+read, the expected file contents on the guest console, and a second prompt.
+
+The test ROM's video, disk, keyboard and RTC services are diagnostic. Disk
+reads use a read-only byte stream. The testbench advances the BIOS tick
+counter on the nominal guest clock so FreeDOS's startup-menu timeout can
+expire, without emulating the actual PIT/PIC interrupt path. Guest
+instructions transfer disk data through the local bus and restore flags
+with `IRET`. The console captures BIOS text, not a graphics raster. This
+boots DOS on the CPU and exercises a command, but is not an AT motherboard
+or system timing test.
 
 Directed tests cover odd memory words, a real-mode software-interrupt frame
-on an odd stack, the integer ALU, unsigned MUL/DIV and divide error,
-repeated scans, count branches, NOT, absolute accumulator MOV, and grouped
-INC/DEC. These tests are functional coverage for new instructions, not
-silicon cycle signoff.
+on an odd stack, signed and unsigned multiply/divide and divide errors,
+repeated scans, the integer ALU and flags, and stack and control transfers
+with memory operands. These tests are functional coverage for new
+instructions, not silicon cycle signoff.
 
 ## SPK286 speaker control
 

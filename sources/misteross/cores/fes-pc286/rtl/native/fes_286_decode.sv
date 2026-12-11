@@ -54,10 +54,11 @@ module fes_286_decode (
             8'h80, 8'h83, 8'hc0, 8'hc1: body_size = 4'd3 + disp;
             8'b0111????, 8'b111000??: body_size = 2;
             8'h81: body_size = 4'd4 + disp;
-            8'hea: body_size = 5;
+            8'h9a, 8'hea: body_size = 5;
             8'h84, 8'h85, 8'h86, 8'h87, 8'h88, 8'h89, 8'h8a, 8'h8b,
-            8'h8c, 8'h8d, 8'h8e, 8'hc4, 8'hc5, 8'hd0, 8'hd1, 8'hd2, 8'hd3,
-            8'hf6, 8'hf7, 8'hfe, 8'hff: body_size = 4'd2 + disp;
+            8'h8c, 8'h8d, 8'h8e, 8'h8f, 8'hc4, 8'hc5, 8'hd0, 8'hd1, 8'hd2, 8'hd3,
+            8'hfe, 8'hff: body_size = 4'd2 + disp;
+            8'hf6, 8'hf7: body_size = 4'd2 + disp + (body[13:11] == 0 ? 4'd1 + 4'(op[0]) : 4'd0);
             8'hc6, 8'hc7: body_size = 4'd3 + disp + 4'(op[0]);
             default: body_size = 1;
         endcase

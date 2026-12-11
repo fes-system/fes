@@ -677,8 +677,8 @@ code segment. The bus feeds six raw bytes and the instruction unit holds up
 to three decoded instructions, following the
 [Intel pipeline partition](https://bitsavers.org/components/intel/80286/1983_iAPX_286_Hardware_Reference.pdf#page=46).
 The execution unit includes the bootstrap real-mode transfers, legacy ALU
-and string operations, branches, stack, software interrupts and unsigned
-multiply/divide. Redirects replace both queues at target admission. The
+and string operations, branches, stack, software interrupts and signed and
+unsigned multiply/divide. Redirects replace both queues at target admission. The
 instruction unit can assemble a long instruction across fills without
 reserving space for both the buffered bytes and the next fetch word.
 The operand sequencer keeps address and byte lanes stable until READY and
@@ -700,8 +700,11 @@ In the FreeDOS fixture, the test ROM and model provide a read-only disk
 endpoint and an initial sector in RAM. The guest loader executes the normal
 FAT boot code, loads the kernel with software-interrupt calls and transfers
 control to it. The data, stack and vector transactions pass through the CPU's
-local bus. The fixture verifies the loaded kernel image and its initial
-relocation but does not validate a DOS prompt or an AT controller.
+local bus. The fixture verifies the loaded and relocated kernel, reaches
+the FreeCOM prompt, and uses the BIOS keyboard ring to enter a command
+that reads a file from the floppy. Diagnostic BIOS services and the
+testbench-managed BIOS tick count are not an AT controller, interrupt
+timing or graphics validation.
 
 The future board will own A20, memory and ISA waits, interrupt vector delivery
 and DMA. An 80286 generates two individual INTA cycles, whereas `pc386_io`

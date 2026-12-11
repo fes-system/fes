@@ -4,20 +4,58 @@
  * diagnostic disk endpoint, not an AT FDC or a BIOS replacement. */
 .code16
 .arch i286
+rom_start:
 
 .org 0x100, 0xf4
 tty:
+    cmpb $0x0e, %ah
+    jne .Lvideo_mode
     outb %al, $0xe9
     iret
+.Lvideo_mode:
+    cmpb $0x0f, %ah
+    jne .Lvideo_cursor_shape
+    pushw %ds
+    movw $0x40, %ax
+    movw %ax, %ds
+    movb 0x49, %al
+    movb 0x4a, %ah
+    movb 0x62, %bh
+    popw %ds
+    iret
+.Lvideo_cursor_shape:
+    cmpb $1, %ah
+    jne .Lvideo_other
+    pushw %ax
+    pushw %ds
+    movw $0x40, %ax
+    movw %ax, %ds
+    movw %cx, 0x60
+    popw %ds
+    popw %ax
+    iret
+.Lvideo_other:
+    movb %ah, %al
+    outb %al, $0xed
+    hlt
 
 .org 0x200, 0xf4
 disk:
-    /* FreeDOS requests one sector with AH=02, AL=01. Record the request
-     * type and CHS through the device interface before changing registers. */
+    testb %dl, %dl
+    jnz .Lfloppy_absent
+    testb %ah, %ah
+    jz .Lfloppy_reset
+    cmpb $8, %ah
+    je .Lfloppy_geometry
+    cmpb $0x15, %ah
+    je .Lfloppy_type
+    /* Record read function, count and CHS before changing registers. */
+    pushw %bp
+    movw %sp, %bp
+    pushw %ax
     outb %al, $0xe5
     movb %ah, %al
     outb %al, $0xe6
-    pushw %ax
     pushw %cx
     pushw %di
     pushw %ds
@@ -33,7 +71,9 @@ disk:
     pushw %es
     popw %ds
     movw %bx, %di
-    movw $512, %cx
+    xorw %cx, %cx
+    movb -2(%bp), %ch
+    shlw $1, %cx   /* AL sectors * 512 bytes, bounded by the endpoint. */
 1:
     inb $0xe4, %al
     movb %al, (%di)
@@ -43,11 +83,34 @@ disk:
     popw %di
     popw %cx
     popw %ax
-    movw $1, %ax
-
+    popw %bp
+    xorb %ah, %ah
+    jmp .Lfloppy_success
+.Lfloppy_reset:
+    xorw %ax, %ax
+    jmp .Lfloppy_success
+.Lfloppy_type:
+    movb $1, %ah       /* Floppy drive without a change line. */
+    jmp .Lfloppy_success
+.Lfloppy_geometry:
+    pushw %cs
+    popw %es
+    movw $(floppy_parameters - rom_start), %di
+    movw $0x2709, %cx  /* Last track 39, sectors 1..9. */
+    movw $0x0101, %dx  /* Last head 1, one drive. */
+    movb $1, %bl       /* 360 KiB drive type. */
+    xorw %ax, %ax
+.Lfloppy_success:
     pushw %bp
     movw %sp, %bp
     andw $0xfffe, 6(%bp) /* clear CF in the interrupt return FLAGS */
+    popw %bp
+    iret
+.Lfloppy_absent:
+    movb $1, %ah
+    pushw %bp
+    movw %sp, %bp
+    orw $1, 6(%bp)
     popw %bp
     iret
 
@@ -59,6 +122,159 @@ base_memory:
     movw 0x13, %ax
     popw %ds
     iret
+
+.org 0x400, 0xf4
+equipment_list:
+    pushw %ds
+    movw $0x40, %ax
+    movw %ax, %ds
+    movw 0x10, %ax
+    popw %ds
+    iret
+
+.org 0x500, 0xf4
+keyboard:
+    /* A fixture-fed BIOS keyboard ring, not an 8042 or asynchronous IRQ. */
+    pushw %bp
+    movw %sp, %bp
+    pushw %bx
+    pushw %ds
+    movw $0x40, %bx
+    movw %bx, %ds
+    cmpb $2, %ah
+    je .Lkeyboard_shift
+    cmpb $0x11, %ah
+    je .Lkeyboard_poll
+    cmpb $1, %ah
+    je .Lkeyboard_poll
+    cmpb $0x10, %ah
+    je .Lkeyboard_read
+    testb %ah, %ah
+    jne .Lkeyboard_unsupported
+.Lkeyboard_read:
+    movw 0x1a, %bx
+    cmpw 0x1c, %bx
+    je .Lkeyboard_read
+    movw (%bx), %ax
+    addw $2, %bx
+    cmpw $0x3e, %bx
+    jb .Lkeyboard_store
+    movw $0x1e, %bx
+.Lkeyboard_store:
+    movw %bx, 0x1a
+    jmp .Lkeyboard_done
+.Lkeyboard_poll:
+    movw 0x1a, %bx
+    cmpw 0x1c, %bx
+    je .Lkeyboard_empty
+    movw (%bx), %ax
+    andw $0xffbf, 6(%bp) /* ZF clear, without consuming the key. */
+    jmp .Lkeyboard_done
+.Lkeyboard_empty:
+    orw $0x0040, 6(%bp)
+    jmp .Lkeyboard_done
+.Lkeyboard_shift:
+    movb 0x17, %al
+.Lkeyboard_done:
+    popw %ds
+    popw %bx
+    popw %bp
+    iret
+.Lkeyboard_unsupported:
+    movb %ah, %al
+    outb %al, $0xeb  /* Trap on an unknown fixture BIOS function. */
+    hlt
+
+.macro cmos_read index, dest
+    movb $\index, %al
+    outb %al, $0x70
+    inb $0x71, %al
+    movb %al, \dest
+.endm
+.macro cmos_write index, source
+    movb $\index, %al
+    outb %al, $0x70
+    movb \source, %al
+    outb %al, $0x71
+.endm
+
+.org 0x600, 0xf4
+rtc:
+    /* Deterministic BCD CMOS registers, not a ticking RTC. */
+    testb %ah, %ah
+    je .Lclock_ticks
+    cmpb $1, %ah
+    je .Lclock_set_ticks
+    cmpb $2, %ah
+    je .Lclock_time
+    cmpb $3, %ah
+    je .Lclock_set_time
+    cmpb $4, %ah
+    je .Lclock_date
+    cmpb $5, %ah
+    jne .Lclock_unsupported
+    cmos_write 0x32, %ch
+    cmos_write 0x09, %cl
+    cmos_write 0x08, %dh
+    cmos_write 0x07, %dl
+    jmp .Lclock_success
+.Lclock_date:
+    cmos_read 0x32, %ch
+    cmos_read 0x09, %cl
+    cmos_read 0x08, %dh
+    cmos_read 0x07, %dl
+    jmp .Lclock_success
+.Lclock_set_time:
+    cmos_write 0x04, %ch
+    cmos_write 0x02, %cl
+    cmos_write 0x00, %dh
+    pushw %dx
+    andb $1, %dl
+    orb $2, %dl
+    cmos_write 0x0b, %dl
+    popw %dx
+    jmp .Lclock_success
+.Lclock_time:
+    cmos_read 0x04, %ch
+    cmos_read 0x02, %cl
+    cmos_read 0x00, %dh
+    cmos_read 0x0b, %dl
+    andb $1, %dl
+    jmp .Lclock_success
+.Lclock_ticks:
+    pushw %ds
+    movw $0x40, %ax
+    movw %ax, %ds
+    movw 0x6c, %dx
+    movw 0x6e, %cx
+    xorw %ax, %ax
+    xchgb %al, 0x70
+    popw %ds
+    jmp .Lclock_success
+.Lclock_set_ticks:
+    pushw %ax
+    pushw %ds
+    movw $0x40, %ax
+    movw %ax, %ds
+    movw %dx, 0x6c
+    movw %cx, 0x6e
+    movb $0, 0x70
+    popw %ds
+    popw %ax
+.Lclock_success:
+    pushw %bp
+    movw %sp, %bp
+    andw $0xfffe, 6(%bp)
+    popw %bp
+    iret
+.Lclock_unsupported:
+    movb %ah, %al
+    outb %al, $0xec
+    hlt
+
+.org 0x700, 0xf4
+floppy_parameters:
+    .byte 0xdf, 0x02, 0x25, 0x02, 9, 0x2a, 0xff, 0x50, 0xf6, 0x0f, 0x02
 
 .org 0xfff0, 0xf4
 reset_vector:
