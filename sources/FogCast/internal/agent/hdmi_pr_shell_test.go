@@ -67,8 +67,8 @@ func TestHdmiPrShellCoordinatorLifecycleAndPoisonReconcile(t *testing.T) {
 	if apiErr != nil || !got.WindowOpen || got.ActivePersona != "486sx" {
 		t.Fatalf("switch = (%+v, %v)", got, apiErr)
 	}
-	if len(rt.calls) != 4 {
-		t.Fatalf("calls = %d, want 4 (Initialize status + 3 ops)", len(rt.calls))
+	if len(rt.calls) != 3 {
+		t.Fatalf("calls = %d, want 3", len(rt.calls))
 	}
 
 	// Ordinary Stop / lease cleanup tears down an active shell session even while Coordinator state is idle.
@@ -79,7 +79,7 @@ func TestHdmiPrShellCoordinatorLifecycleAndPoisonReconcile(t *testing.T) {
 		t.Fatalf("second idle stop = (%+v, %v) stopCalls=%d", st, apiErr, rt.stopCalls)
 	}
 
-	// Re-arm across Initialize when runtime already holds an active shell.
+	// Status discovery also arms Coordinator teardown for an active shell.
 	rt2 := &hdmiPrShellFakeRuntime{
 		fakeRuntime: fakeRuntime{
 			health:     protocol.Health{Ready: true},
@@ -89,8 +89,11 @@ func TestHdmiPrShellCoordinatorLifecycleAndPoisonReconcile(t *testing.T) {
 	}
 	c2 := agent.New(rt2, time.Second, time.Second)
 	c2.Initialize(context.Background())
+	if _, apiErr := c2.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "status"}); apiErr != nil {
+		t.Fatalf("status error = %v", apiErr)
+	}
 	if st, apiErr := c2.Stop(context.Background()); apiErr != nil || st.State != protocol.StateIdle || rt2.stopCalls != 1 {
-		t.Fatalf("reconciled shell stop = (%+v, %v) stopCalls=%d", st, apiErr, rt2.stopCalls)
+		t.Fatalf("discovered shell stop = (%+v, %v) stopCalls=%d", st, apiErr, rt2.stopCalls)
 	}
 
 	// Poisoned failure reconciles coordinator state from runtime.

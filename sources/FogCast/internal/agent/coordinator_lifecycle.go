@@ -16,11 +16,6 @@ import (
 
 func (c *Coordinator) Initialize(ctx context.Context) {
 	c.set(c.runtime.Reconcile(ctx))
-	if rt, ok := c.runtime.(hdmiPrShellRuntime); ok {
-		if shell, err := rt.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "status"}); err == nil && shell.Supported {
-			c.setHdmiPrShellActive(shell.Active || shell.Poisoned)
-		}
-	}
 }
 
 func (c *Coordinator) LoadDevelopmentRBF(parent context.Context, size int64, content io.Reader) (protocol.Status, *protocol.APIError) {
