@@ -206,11 +206,11 @@ func writeHomeScreenshot(t *testing.T, snap Snapshot, name string) {
 func TestHomeWorkbenchReturnsToTheSameFamily(t *testing.T) {
 	for _, tc := range []struct {
 		label, coreID string
-		room          string // the core screen, or the workbench for a family without one yet
+		room          string // the system view every family opens
 	}{
 		{"ZX Spectrum", "fes.spectrum", coreRoomID},
 		{"PC/XT", "fes.pcxt-dos", coreRoomID},
-		{"PC 386", "fes.pc386", systemRoomID},
+		{"PC 386", "fes.pc386", coreRoomID},
 	} {
 		t.Run(tc.coreID, func(t *testing.T) {
 			cores := append(homeFixtureCores(), localcores.Core{PackageID: strings.Repeat("9", 64), CoreID: tc.coreID, Name: tc.label, Needs: "none", Launchable: true})
@@ -234,18 +234,18 @@ func TestHomeWorkbenchReturnsToTheSameFamily(t *testing.T) {
 	}
 }
 
-func TestHomeColecoTileOpensArcadeLibraryRoom(t *testing.T) {
+func TestHomeColecoTileOpensTheSystemView(t *testing.T) {
 	app := startHomeLoungeAllCores(t, &fakeLocalCores{cores: []localcores.Core{
 		{PackageID: strings.Repeat("c", 64), CoreID: colecoCoreID, Name: "FES ColecoVision", Needs: "parts", Block: "Needs a video part"},
 	}}, 1280, 720)
 	openKitHomeSystems(t, app)
 	snap := focusSystemsTile(t, app, "ColecoVision", func(s Snapshot) bool { return s.Room.Destination.Kind == rooms.KindFamily })
-	if d := snap.Room.Destination; d.RoomID != colecoArcadeRoomID || d.Confirm() != rooms.ConfirmEnterRoom {
+	if d := snap.Room.Destination; d.RoomID != coreRoomID || d.Confirm() != rooms.ConfirmEnterRoom {
 		t.Fatalf("Coleco family %+v", d)
 	}
 	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "Coleco Arcade room", func(s Snapshot) bool {
-		return s.Room.ID == colecoArcadeRoomID && s.Room.Open
+	waitFor(t, app, "Coleco system view", func(s Snapshot) bool {
+		return s.Room.ID == coreRoomID && s.Room.Open && roomTextHas(s, "COLECOVISION")
 	})
 }
 

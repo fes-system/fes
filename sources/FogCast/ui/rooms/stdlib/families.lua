@@ -60,14 +60,9 @@ local ART = {
   ["fes.pc386"] = { mark = "386", short = "PC 386", ground = "#6E8F80" },
 }
 
--- The room a family tile opens is the core's catalog presentation.room
--- (example.core for machines with a core screen); a core with none opens the
--- shared system setup.
-local SYSTEM_SETUP = "example.system"
-local function room_for(core_id)
-  local row = systems.by_id[core_id]
-  return row and row.room or SYSTEM_SETUP
-end
+-- Every family tile opens the system view (example.core), with or without
+-- a catalog presentation.
+local SYSTEM_VIEW = "example.core"
 
 function M.hash(s)
   local h = 7
@@ -297,7 +292,7 @@ function M.publish(f)
   destination.set{
     kind = "family",
     label = f.label,
-    room_id = room_for(core_id),
+    room_id = SYSTEM_VIEW,
     core_id = core_id,
     game_id = machine and machine.game_id or "",
     availability = availability,
@@ -613,23 +608,30 @@ function M.outline(x, y, w, h, t, color)
 end
 
 -- gfx.measure, remembered: the same few labels are measured on every
--- redraw. Results are kept by weight, then by the size as given, so sizes
+-- redraw. Results are kept by face, then by the size as given, so sizes
 -- gfx.measure would round or clamp to one size are only separate entries.
+-- face is a face name, or true for bold and false or nil for regular.
 -- Dropped when it grows, so changing titles cannot fill it.
-local measured, measured_n = { [false] = {}, [true] = {} }, 0
-function M.measure(text, size, bold)
-  bold = bold and true or false
+local measured, measured_n = {}, 0
+function M.measure(text, size, face)
+  if face == true then face = "bold" elseif not face then face = "regular" end
   size = size or 18
-  local by_size = measured[bold][size]
+  local by_face = measured[face]
+  if not by_face then
+    by_face = {}
+    measured[face] = by_face
+  end
+  local by_size = by_face[size]
   local m = by_size and by_size[text]
   if m then return m[1], m[2] end
   if measured_n >= 256 then
-    measured, measured_n, by_size = { [false] = {}, [true] = {} }, 0, nil
+    measured, measured_n, by_size = { [face] = by_face }, 0, nil
+    for k in pairs(by_face) do by_face[k] = nil end
   end
-  local w, h = gfx.measure(text, size, bold)
+  local w, h = gfx.measure(text, size, face)
   if not by_size then
     by_size = {}
-    measured[bold][size] = by_size
+    by_face[size] = by_size
   end
   by_size[text] = { w, h }
   measured_n = measured_n + 1
