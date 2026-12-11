@@ -288,16 +288,6 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14, parameter bit WRITE_BAC
         end
         assign replace1_q = replace_q;
     end
-`ifndef SYNTHESIS
-    // replace1 as its own array kept it, to check the folded bit against.
-    logic shadow_replace [SETS];
-    logic shadow_q;
-    initial for (int n=0; n<SETS; n++) shadow_replace[n] = 1'b0;
-    always_ff @(posedge clk) begin
-        if (use_write) shadow_replace[use_write_set] <= use_write_value;
-        shadow_q <= shadow_replace[set_of(probe_address)];
-    end
-`endif
     wire drop_overflow = invalidate && drop_pending && tag_busy;
     logic scan_q, scan_all_q, scan_way_q, victim_fill_q, victim_way_q;
     logic [27:0] scan_line_q, victim_fill_line_q;
@@ -427,9 +417,21 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14, parameter bit WRITE_BAC
         assert (reset || !WRITE_BACK || !(drop_now || drop_overflow));
         assert (reset || !(fill && invalidate));
         assert (reset || sweeping || !(tag0_q[TAG] && tag0_q == tag1_q));
-        // The use bits: a hit's update is never lost outside a sweep, and
-        // every word write keeps what it does not change.
+        // A hit's update is never lost outside a sweep.
         assert (reset || sweeping || !use_update || use_port0 || use_port1);
+`endif
+    end
+`ifndef QUARTUS
+    // Simulation only: these read the tag RAMs asynchronously, and keep
+    // replace1 as its own array to check the folded bit against.
+    logic shadow_replace [SETS];
+    logic shadow_q;
+    initial for (int part=0; part<SETS/CLEAR_BLOCK; part++)
+        for (int n=0; n<CLEAR_BLOCK; n++) shadow_replace[part*CLEAR_BLOCK+n] = 1'b0;
+    always_ff @(posedge clk) begin
+        if (use_write) shadow_replace[use_write_set] <= use_write_value;
+        shadow_q <= shadow_replace[set_of(probe_address)];
+        // Every word write keeps what it does not change.
         assert (reset || !use_update || (use_now0 == tags0[use_set] && use_now1 == tags1[use_set]));
         assert (reset || !(mod_write0 && !tag_write0 && !use_port0) || use_bit0 == tags0[mod_set0][TAG+2]);
         assert (reset || !(mod_write1 && !tag_write1 && !use_port1) || use_bit1 == tags1[mod_set1][TAG+2]);
@@ -437,8 +439,8 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14, parameter bit WRITE_BAC
         assert (reset || !WRITE_BACK || !fill1 || probed_use0 == tags0[fill_set][TAG+2]);
         // Write-back's folded bit reads as replace1 would have wherever a refill could use it.
         assert (reset || !WRITE_BACK || !(probe0_q[TAG] && probe1_q[TAG]) || replace1_q == shadow_q);
-`endif
     end
+`endif
     wire dropping = (invalidate && invalid_line == request_q) || (drop_pending && drop_line == request_q);
     wire request_hit0 = tag0_q == valid_tag(request_q);
     wire request_hit1 = tag1_q == valid_tag(request_q);
