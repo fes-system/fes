@@ -284,6 +284,29 @@ The export preserves any existing file at that path.
 
 ### Ultima VI lute capture
 
+Run the analyzer from `sources/misteross`. The reference arguments are
+optional. A second trace must use the same save and key sequence. The
+frequency arguments specify acquisition clocks in Hz. Both default to
+the simulation fabric's 100 MHz.
+
+```sh
+python3 cores/fes-pc286/sim/lute_trace.py "$RUN/speaker.csv" \
+    --reference "$REFERENCE/speaker.csv" --reference-hz "$SAMPLE_HZ"
+```
+
+The CSV header is `guest_tick,fabric_clock,event,value`. Record cumulative
+CPU clocks, acquisition sample index, event and decimal value. Supply
+`pit42_write`, `pit43_write`, `port61_read`, `port61_write` and digital
+`speaker` transitions on a common timebase. For hardware, capture the same
+ISA strobes and speaker logic, including the final disable edge. Record
+board, CPU, actual clock, chipset and wait settings alongside the trace.
+The station must probe the speaker line to distinguish silence from missing
+instrumentation. The analyzer estimates pitch separately from the port
+gate and from the speaker signal. It reports timings per note and subtracts
+the reference in capture order. It exits with 1 for no notes and 2 for
+malformed or interrupted input.
+
+
 The following results predate the AL and short jump timing corrections.
 The matched 12 MHz runs used the same private save, no-music game files,
 FreeDOS floppy, VGA BIOS and key sequence. From Iolo's inventory, press U,

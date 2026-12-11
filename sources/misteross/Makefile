@@ -3030,6 +3030,7 @@ PC286_BOARD_RTL := $(addprefix $(PC286_AT)/rtl/,pc386_rate.sv pc386_io.sv pc386_
 
 .PHONY: sim-fes-pc286 sim-fes-pc286-native sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-at-dos sim-fes-pc286-at-fixed sim-fes-pc286-speaker sim-fes-pc286-at sim-fes-pc286-game pc286-test-rom pc286-at-build pc286-at-bus-build
 sim-fes-pc286: sim-fes-pc286-native sim-fes-pc286-speaker
+	$(PYTHON) -B $(PC286)/sim/test_lute_trace.py
 
 pc286-test-rom:
 	mkdir -p $(PC286_NATIVE_BUILD)
