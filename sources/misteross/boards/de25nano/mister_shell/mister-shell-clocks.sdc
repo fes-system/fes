@@ -13,7 +13,10 @@ source [file join [file dirname [info script]] clocks.sdc]
 unset fes_de25_standard_endpoint
 set base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
 
-# One launch register into one first-stage D pin.
+# One launch register into one first-stage D pin. The display's drained
+# synchronizer is not here: nothing in 1.0 reads the display's quiesced state
+# (the transport reports DISPLAY_BUSY from its own command handshake), so
+# synthesis removes it.
 foreach {label source head} {
     core_reset {core_reset_source} {core_reset_sync[0]}
     gp_request {gp_crossing|request_toggle} {gp_crossing|request_sync[0]}
@@ -24,7 +27,6 @@ foreach {label source head} {
     picture_valid {scaler|valid} {transport|picture_valid_sync[0]}
     picture_publish {scaler|pub_toggle} {scaler|pub_sync[0]}
     execution {core_reset_sync[1]} {display|execution_sync[0]}
-    drained {display|quiesced_source} {display|quiesced_sync[0]}
     request {display|crossing|request_tag} {display|crossing|request_sync[0]}
     response {display|crossing|response_tag} {display|crossing|response_sync[0]}
 } {

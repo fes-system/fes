@@ -45,8 +45,10 @@ BOARD_SDRAM = False
 # The machine clock is the core's CLK_50M; the core's PLL cascades from it.
 MACHINE_HZ = 50000000
 PLL_IP = SHELL + "machine_pll.ip"
+# Its outputs feed the core's IOPLL through the core clock network, which
+# Quartus allows only from an IOPLL configured as an upstream one.
 PLL_PARAMETERS = {"gui_number_of_clocks": "2", "gui_output_clock_frequency0": "50.0",
-                  "gui_output_clock_frequency1": "12.288"}
+                  "gui_output_clock_frequency1": "12.288", "gui_enable_upstream_out_clk": "true"}
 SDRAM_CLOCKS = ()
 PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose pin can feed no
 // second one: 50 MHz for the MiSTer core's CLK_50M, from which the core's own

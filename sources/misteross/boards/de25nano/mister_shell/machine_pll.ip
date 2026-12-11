@@ -814,7 +814,7 @@ Altera and sold by Altera or its authorized distributors.-->
         <ipxact:parameter parameterId="gui_enable_upstream_out_clk" type="bit">
           <ipxact:name>gui_enable_upstream_out_clk</ipxact:name>
           <ipxact:displayName>Connect outclk to a downstream PLL through Core Clock Network Cascading</ipxact:displayName>
-          <ipxact:value>false</ipxact:value>
+          <ipxact:value>true</ipxact:value>
         </ipxact:parameter>
         <ipxact:parameter parameterId="gui_pll_cascading_mode" type="string">
           <ipxact:name>gui_pll_cascading_mode</ipxact:name>
