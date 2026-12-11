@@ -29,8 +29,8 @@ IDENTITIES = {"quartus_sh": "version=17.0.2; sha256=" + "1" * 64, "yosys": "comm
 CLOCK_TABLE = """\
 ; Clock Name                                                 ; Type      ; Period ; Frequency  ; Rise  ; Fall   ;
 ; FPGA_CLK1_50                                               ; Base      ; 20.000 ; 50.0 MHz   ; 0.000 ; 10.000 ;
-; system_clock|pll|general[0].gpll~FRACTIONAL_PLL|vcoph[0]   ; Generated ; 2.325  ; 430.11 MHz ; 0.000 ; 1.162  ;
-; system_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk ; Generated ; 16.276 ; 61.44 MHz  ; 0.000 ; 8.138  ;
+; system_clock|pll|general[0].gpll~FRACTIONAL_PLL|vcoph[0]   ; Generated ; 2.466  ; 405.52 MHz ; 0.000 ; 1.233  ;
+; system_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk ; Generated ; 14.796 ; 67.58 MHz  ; 0.000 ; 7.398  ;
 ; system_clock|pll|general[1].gpll~PLL_OUTPUT_COUNTER|divclk ; Generated ; 81.380 ; 12.29 MHz  ; 0.000 ; 40.690 ;
 ; video_clock|pll|general[0].gpll~FRACTIONAL_PLL|vcoph[0]    ; Generated ; 2.244  ; 445.63 MHz ; 0.000 ; 1.122  ;
 ; video_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk  ; Generated ; 13.464 ; 74.27 MHz  ; 0.000 ; 6.732  ;
@@ -65,6 +65,7 @@ class SourcesTest(unittest.TestCase):
         self.assertEqual(quartus.MACHINE_SOURCES[-1], "cores/fes-pc386/rtl/pc386_system.sv")
         self.assertIn("cores/fes-common/rtl/i386/fes_i386_cpu.sv", quartus.MACHINE_SOURCES)
         self.assertIn("cores/fes-pc386/rtl/pc386_rom.sv", quartus.MACHINE_SOURCES)
+        self.assertIn("cores/fes-pc386/rtl/pc386_read_cache.sv", quartus.MACHINE_SOURCES)
         self.assertNotIn("cores/fes-pc386/rtl/top.sv", quartus.MACHINE_SOURCES)
 
     def test_pinned_inputs_exist(self):
@@ -79,6 +80,9 @@ class SourcesTest(unittest.TestCase):
     def test_machine_program_elaborates_at_the_sealed_rates(self):
         program = quartus.machine_program(Path("out/pc386_system.v"))
         self.assertRegex(program, r"-chparam NATIVE_CAPTURE 1[ ;]")
+        self.assertRegex(program, r"-chparam I486 1[ ;]")
+        self.assertRegex(program, r"-chparam VBE 1[ ;]")
+        self.assertRegex(program, r"-chparam L2_INDEX_BITS 12[ ;]")
         for name, value in quartus.guest_rates().items():
             self.assertRegex(program, rf"-chparam {name} {value}[ ;]")
         self.assertIn(f"hierarchy -top {quartus.MACHINE_TOP} ", program)
@@ -109,7 +113,7 @@ class RatesTest(unittest.TestCase):
     def test_rates_at_100_mhz_are_the_machine_defaults(self):
         rates = quartus.guest_rates(100_000_000)
         expected = {"ISA": (1, 12), "PIT": (21, 880), "US": (1, 100), "DMA": (1, 24), "DOT0": (1007, 4000),
-                    "DOT1": (14161, 50000), "OPL2": (7, 14080), "AUDIO": (3, 6250), "GOV": (1, 1000)}
+                    "DOT1": (14161, 50000), "DOT2": (2, 5), "OPL2": (7, 14080), "AUDIO": (3, 6250), "GOV": (1, 1000)}
         for name, pair in expected.items():
             self.assertEqual((rates[f"{name}_N"], rates[f"{name}_D"]), pair, name)
         self.assertEqual(rates["RTC_N"] / rates["RTC_D"], 256 / 781250)
@@ -199,7 +203,7 @@ class TimingTest(unittest.TestCase):
         timing = quartus.validate_timing_report(CLOCK_TABLE + MET + UNCONSTRAINED)
         self.assertEqual(timing["analyses"]["setup"], {"worst_slack_ns": 0.212, "tns_ns": 0.0})
         self.assertEqual({label: clock["mhz"] for label, clock in timing["clocks"].items()},
-                         {"system": 61.44, "audio": 12.29, "pixel": 74.27})
+                         {"system": 67.58, "audio": 12.29, "pixel": 74.27})
 
     def test_a_setup_miss_fails(self):
         with self.assertRaisesRegex(board.BuildError, "Setup timing fails"):
@@ -222,7 +226,7 @@ class TimingTest(unittest.TestCase):
 
     def test_a_wrong_or_missing_clock_fails(self):
         with self.assertRaisesRegex(board.BuildError, "system clock is 54.0 MHz"):
-            quartus.validate_timing_report(CLOCK_TABLE.replace("16.276 ; 61.44 MHz", "18.519 ; 54.0 MHz") + MET
+            quartus.validate_timing_report(CLOCK_TABLE.replace("14.796 ; 67.58 MHz", "18.519 ; 54.0 MHz") + MET
                                            + UNCONSTRAINED)
         with self.assertRaisesRegex(board.BuildError, "pixel clock"):
             quartus.validate_timing_report(CLOCK_TABLE.replace("video_clock", "other_clock") + MET + UNCONSTRAINED)

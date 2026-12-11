@@ -110,8 +110,8 @@ BOCHS_PATCH = _ORACLE["bochs_patch"]
 ORACLE_SOURCES = tuple(_ORACLE["oracle_sources"])
 SUITE_SOURCES = tuple(_ORACLE["suite_sources"])
 LINKED_NAMES = tuple(_ORACLE["linked_names"])
-SYSTEM_CLOCK_HZ = 61_440_000
-SYSTEM_CLOCK = "61.44 MHz"
+SYSTEM_CLOCK_HZ = 67_584_000
+SYSTEM_CLOCK = "67.584 MHz"
 PIXEL_CLOCK_MHZ = 74.25
 AUDIO_CLOCK_MHZ = 12.288
 I2C_SITE = "HPSINTERFACEPERIPHERALI2C_X52_Y60_N111"
@@ -161,7 +161,7 @@ MACHINE_SOURCES = (
         "calc_phase_inc", "calc_envelope_shift", "calc_rhythm_phase", "envelope_generator", "phase_generator",
         "operator", "control_operators", "dac_prep", "channels")),
     *(f"cores/fes-pc386/rtl/{name}.sv" for name in (
-        "pc386_opl2", "pc386_sb", "pc386_mixer", "pc386_audio", "pc386_rom", "pc386_disk", "pc386_floppy_media",
+        "pc386_opl2", "pc386_sb", "pc386_mixer", "pc386_audio", "pc386_rom", "pc386_read_cache", "pc386_disk", "pc386_floppy_media",
         "pc386_snapshot",
         "pc386_status", "pc386_native_pcm", "pc386_system")),
 )
@@ -223,6 +223,7 @@ GUEST_RATES = {
     "DMA": Fraction(25_000_000, 6),           # 4.17 MHz DMA clock
     "DOT0": Fraction(25_175_000),
     "DOT1": Fraction(28_322_000),
+    "DOT2": Fraction(40_000_000),
     "OPL2": Fraction(315_000_000, 88 * 72),   # 49,715.9 Hz OPL2 samples
     "AUDIO": Fraction(48_000),                # the mixer's frame request
     "GOV": Fraction(100_000),                 # the governor's frequency unit (fes_i386_governor)
@@ -305,7 +306,7 @@ def machine_program(netlist: Path, sources: str | None = None, x87: dict[str, in
     reads ROM_HEX while it is read in. sources stands in for MACHINE_SOURCES. x87 sets
     pc386_system's X87_PRESENT for a diagnostic fit; the DE10 seal passes none, so
     its machine keeps the RTL's 0."""
-    parameters = {**guest_rates(), "NATIVE_CAPTURE": 1}
+    parameters = {**guest_rates(), "NATIVE_CAPTURE": 1, "I486": 1, "VBE": 1, "L2_INDEX_BITS": 12}
     if x87:
         if set(x87) - {"X87_PRESENT"} or set(x87.values()) - {0, 1}:
             raise board.BuildError(f"the x87 setting is X87_PRESENT, 0 or 1: {x87!r}")
