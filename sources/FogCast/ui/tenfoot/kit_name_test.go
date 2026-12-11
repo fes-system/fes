@@ -77,3 +77,17 @@ func TestNormalizeKitNameBoundsLength(t *testing.T) {
 		t.Fatalf("long name = %q", got)
 	}
 }
+
+// TestHomeHeaderShowsKitName renders Home with a kit name in its header.
+// Set FES_ROOM_SCREENSHOT_DIR to keep the PNGs.
+func TestHomeHeaderShowsKitName(t *testing.T) {
+	for _, size := range []struct{ w, h int }{{1280, 720}, {1024, 600}} {
+		app := startHomeLounge(t, &fakeLocalCores{cores: homeFixtureCores()}, size.w, size.h)
+		app.SetKitDisplay("")
+		app.SetKitName("Bench DE25 (CBL)")
+		snap := waitFor(t, app, "kit name in header", func(s Snapshot) bool {
+			return homeFamilySettled(s) && roomTextHas(s, "Bench DE25 (CBL)")
+		})
+		writeHomeScreenshot(t, snap, "kit-name")
+	}
+}
