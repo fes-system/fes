@@ -42,10 +42,10 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     wire signed [11:0] cq=front_coeff[11:0];
     (* multstyle = "dsp" *) wire signed [26:0] gu=front_u*cq,gv=front_v*cq;
     wire direct_five = wide_enable && wide_cap==5;
-    wire vq_six = wide_enable && wide_cap==6;
+    wire width_six = wide_enable && wide_cap==6;
     wire wide_cap_valid = wide_enable &&
                          (wide_cap==5 || wide_cap==6 || wide_cap==7 || wide_cap==8);
-    wire [1:0] issue_uv_adjust = direct_five ? 2'd0 : uv_adjust;
+    wire [1:0] issue_uv_adjust = (direct_five || width_six) ? 2'd0 : uv_adjust;
     wire [1:0] active_uv_adjust=front_x ? issue_uv_adjust : hold_uv_adjust;
     wire signed [28:0] before_n0=(29'($signed(front_coeff[35:24]))<<<10)-29'(gu);
     wire signed [28:0] before_n1=(29'($signed(front_coeff[23:12]))<<<10)-29'(gv);
@@ -60,7 +60,7 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
         return (n[28:22]=={7{n[28]}}) && (!n[28] || (|n[21:0]));
     endfunction
     function automatic logic [21:0] mag(input logic [28:0] n);
-        return n[28] ? -n[21:0] : n[21:0];
+        return 22'(n[28] ? -n : n);
     endfunction
     // Qualifying the original 37-bit scaled Q before taking [18:0]
     // bounds each valid signed sum to 31 bits. Only [28:0] can be valid.
@@ -151,7 +151,7 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     wire signed [36:0] quick_delta=$signed(37'(hi)<<6)-$signed({1'b0,times91});
     wire signed [38:0] low_delta=(39'(quick_delta)<<<1)+$signed(39'(lo)<<6)+$signed(39'(q_axis));
     wire quick_raise= !quick_delta[36];
-    wire quick_drop=low_delta[38];
+    wire quick_drop=low_delta<0;
     always_comb begin
         cheap=2;
         if(slot_possible) begin
@@ -173,7 +173,7 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     wire [15:0] err_hr=inexact_2?uncertain_hr_2[15:0]:16'd0;
     wire [16:0] low_plus_err={1'b0,residual[15:0]}+{1'b0,err_hr};
     wire raising=!residual[29] && ((|residual[28:16]) || residual[15:0]>=err_q);
-    wire falling=residual[29] && (!( &residual[28:16]) || !low_plus_err[16]);
+    wire falling=residual[29] && (!( &residual[28:16]) || low_plus_err<17'h10000);
     always_comb begin
         vote=cheap_2;
         if(valid_vote_2 && cheap_2==2) begin
@@ -200,13 +200,14 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
                 wide_cap_eight<=wide_cap==8;
                 wide_cap_five<=wide_cap==5;
                 wide_cap_six<=wide_cap==6;
-                // The square VQ64 path has unshifted Q14 UV. Its 64-texel
-                // derivative needs two fewer binary orders than the
-                // 256-texel vote before the nearest-mip threshold.
-                wide_origin_bias<=direct_five ? ~uv_adjust : vq_six ? 2'd2 : 2'd0;
+                // Relative to 256 texels, 32 and 64 texels subtract three
+                // and two binary orders. A common shift of the coordinates
+                // restores that many orders at the threshold instead of
+                // widening the stored numerators.
+                wide_origin_bias<=direct_five ? ~uv_adjust : width_six ? 2'd2-uv_adjust : 2'd0;
                 possible<=((PREPARED_Q || wide_enable) ? q[19] : q!=0) && !(|scaled_q[36:19]) &&
                           (wide_cap_valid ? affine<=wide_cap : affine<=7) &&
-                          (!vq_six || (uv_adjust==0 && !half_texture && mate_enable)) && axis_ok;
+                          (!width_six || (uv_adjust<=2 && !half_texture && mate_enable)) && axis_ok;
                 hold_u<=u10;hold_v<=v10;hold_coeff<=coeff[35:0];
                 hold_scaled<=scaled_q[18:0];hold_half<=half_texture;
                 hold_en<=mate_enable;hold_side<=mate_parity[1];
@@ -279,6 +280,11 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     end
     logic [1:0][28:0] q_token;
     logic [1:0] q_rescued;
+    // The bounds and squared products above fit without truncation.
+    always_ff @(posedge clk) if (!reset && valid_2 && valid_vote_2) begin
+        assert(uncertain_hr_2[30:16]==0 && uncertain_q_2[30:16]==0);
+        assert(norm2[30:29]==0 && twice_q[30:29]==0);
+    end
     // Independent original normalization check while a vote is live.
     always_ff @(posedge clk) if(!reset && advance && busy && slot_possible) begin
         logic [29:0] old_max;

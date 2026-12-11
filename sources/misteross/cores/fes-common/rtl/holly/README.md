@@ -178,13 +178,16 @@ Texture interpolation remains perspective-correct. The City Escape profile
 refines the affine mip estimate with a projected footprint for selected
 bilinear materials at D=4. Supported direct textures include square 32- and
 64-texel opaque RGB565 and 128-texel sorted ARGB4444. Sorted 128-texel
-VQ ARGB1555 uses the same calculation. The two larger sizes require
-unshifted Q14 coordinates after centering. Opaque samples use the
-winning depth. Sorted samples use the fragment depth and share the first
-covered even/even sample's level within its 2×2 quad. When the anchor is
-missing, a conclusive local estimate can select a finer or coarser level.
-Other samples retain the affine estimate. This approximates the footprint
-near triangle edges. Trilinear filtering remains unimplemented.
+VQ ARGB1555 uses the same calculation. The 64-texel opaque RGB565
+path accepts centered direct and VQ coordinates with up to two bits of
+common shift, including one axis stored in Q13. The sampled UVs remain
+unchanged. Sorted 128-texel materials require unshifted Q14 coordinates.
+Opaque samples use the winning depth. Sorted samples use the fragment
+depth and share the covered even/even sample's selected mip across its
+2×2 quad. That choice includes the affine fallback when the projected
+vote is inconclusive. If the anchor is absent each pixel uses its own
+vote or affine fallback. This approximates the footprint near triangle
+edges. Trilinear filtering remains unimplemented.
 Texture setup runs in parallel and waits only before the first address that
 needs the level.
 The sampler computes perspective UVs

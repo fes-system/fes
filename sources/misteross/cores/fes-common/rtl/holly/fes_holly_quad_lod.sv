@@ -2,9 +2,9 @@
 // one sample per four steps, with at most two results in flight. Backpressure
 // stalls its pipeline, so it cannot accept a third outstanding sample.
 //
-// A sorted triangle can reuse the even/even sample's projected mip for the
-// rest of a 2x2 quad. A clipped or uncovered anchor leaves the local vote in
-// charge. An inconclusive local vote keeps the triangle's affine level.
+// A sorted triangle shares the covered even/even sample's selected mip
+// across a 2x2 quad, including its affine fallback. Without that anchor,
+// each covered sample uses its own vote or falls back to the affine level.
 module fes_holly_quad_lod (
     input  logic clk, clear, claim, consume, enable,
     input  logic [9:0] position,  // Tile-local {y[4:0],x[4:0]} at issue
@@ -14,16 +14,23 @@ module fes_holly_quad_lod (
 );
     logic [15:0] valid;
     logic [3:0] active_row;
-    logic [3:0] levels[16];
-    logic [9:0] pending[2];
+    logic [8:0] pending[2];
     logic rd, wr;
-    wire [9:0] held = pending[rd];
-    wire [3:0] cx = held[4:1], cy = held[9:6];
-    wire anchor = !(held[5] || held[0]);
-    wire hit = valid[cx] && cy == active_row;
+    wire [8:0] held = pending[rd];
+    wire [3:0] cx = held[4:1], cy = held[8:5];
+    wire anchor = held[0];
+    wire same_row = active_row==cy;
+    wire hit = valid[cx] && same_row;
+    wire store = !clear && consume && enable && anchor;
+    wire [15:0] column = 16'd1 << cx;
+
+    // A write always belongs to an anchor, which ignores the RAM output.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [3:0] levels[16];
+    wire [3:0] level_head = levels[cx];
+    always_ff @(posedge clk) if (store) levels[cx] <= trusted ? local_level : affine;
 
     assign selected_level = !enable ? local_level :
-                            !anchor && hit ? levels[cx] :
+                            !anchor && hit ? level_head :
                             trusted ? local_level : affine;
 
     always_ff @(posedge clk) begin
@@ -33,19 +40,14 @@ module fes_holly_quad_lod (
             wr <= 0;
         end else begin
             if (claim) begin
-                pending[wr] <= position;
+                pending[wr] <= {position[9:6],position[4:1],!(position[5]||position[0])};
                 wr <= ~wr;
             end
             if (consume) begin
                 rd <= ~rd;
                 if (enable && anchor) begin
-                    if ((|valid) && active_row == cy)
-                        valid[cx] <= trusted;
-                    else begin
-                        active_row <= cy;
-                        valid <= trusted ? (16'b1 << cx) : 16'b0;
-                    end
-                    if (trusted) levels[cx] <= local_level;
+                    active_row <= cy;
+                    valid <= (same_row ? valid : 16'b0) | column;
                 end
             end
         end

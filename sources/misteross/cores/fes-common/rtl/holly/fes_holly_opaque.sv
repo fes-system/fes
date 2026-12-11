@@ -522,15 +522,17 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                         material[57:52]==6'b011011 && tri_uv_half==0 && !small_uv_out &&
                         !(|{tri_depth[0][31:18],tri_depth[1][31:18],tri_depth[2][31:18]}) &&
                         tri_depth[0]!=0 && tri_depth[1]!=0 && tri_depth[2]!=0;
-        // Projected direct RGB565 uses the winning depth. Sorted ARGB4444
-        // and VQ ARGB1555 use the fragment's own depth. The wider modes
-        // share the unshifted Q14 scales of the opaque VQ voter.
+        // Projected opaque RGB565 uses the winning depth. Sorted ARGB4444
+        // and VQ ARGB1555 use the fragment's own depth. Centered 64-wide
+        // textures also admit rebased UVs with a common shift of one or two.
         wire direct32 = resolve && !material[69] && material[67:66]==1 && material[57:52]==6'b010010;
-        wire direct64 = resolve && !material[69] && material[67:66]==1 && material[57:52]==6'b011011;
+        wire centered64 = resolve && (!material[69] ||
+                        (PROJECTED_VQ64_MIP && (tri_uv_half!=0 || small_uv_out))) &&
+                        material[67:66]==1 && material[57:52]==6'b011011;
         wire sorted128 = sorted_translucent && material[57:52]==6'b100100 &&
                          (material[69] ? material[67:66]==0 : material[67:66]==2);
         wire lod_centered = DIRECT_PROJECTED_MIP && LOCAL_MIP && !incoming_modifier &&
-                            (direct32 || ((direct64 || sorted128) && tri_uv_half==0)) &&
+                            (direct32 || centered64 || (sorted128 && tri_uv_half==0)) &&
                             !punch_through && road_geometry_ok && regular_bilinear && mip_d_adjust==4 &&
                             material[70] && !material[65] && material[64] && material[63] && material[62];
         logic geom_road, geom_wide_xy, geom_centered;
@@ -557,10 +559,11 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                           3'((geom_uv_phase==2) ? uv_half[1] : uv_half[0]);
         wire [2:0] common_uv_power = uv_axis_power > first_axis_power ?
                                      uv_axis_power : first_axis_power;
-        // Only the 32-wide threshold supports a nonzero common shift.
+        // The 32- and 64-wide thresholds absorb up to 3 and 2 bits.
         // Check the centered span after both axes have been inspected.
         wire uv_scale_unsupported = common_uv_power[2] ||
-                                    (active_material[57:55]!=2 && common_uv_power!=0);
+                                    (active_material[57:55]==3 ? common_uv_power>2 :
+                                     active_material[57:55]!=2 && common_uv_power!=0);
         // Restore a common physical UV scale with the separate displacements
         // p-h_U and p-h_V. Captured sampler UV and its half bits are untouched.
         wire [1:0] centered_shift_u=geom_uv_shift-2'(uv_half[0]);
@@ -611,7 +614,8 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         assert property (@(posedge clk) disable iff(reset)
             geom_narrow && geom_centered |-> geom_road && (geom_small==geom_sorted) &&
                 (geom_sorted == (active_material[57:55]==4)) &&
-                (active_material[57:55]==2 || (uv_half==0 && geom_uv_shift==0)) &&
+                (active_material[57:55]==2 || (active_material[57:55]==3 && geom_uv_shift<=2) ||
+                 (uv_half==0 && geom_uv_shift==0)) &&
                 geom_uv_shift>=2'(uv_half[0]) && geom_uv_shift>=2'(uv_half[1]));
         assert property (@(posedge clk) disable iff(reset)
             geom_centered && geom_uv_phase==2 && uv_scale_unsupported |=> !geom_requested);

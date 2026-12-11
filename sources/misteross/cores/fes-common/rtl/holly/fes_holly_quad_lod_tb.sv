@@ -40,8 +40,12 @@ module fes_holly_quad_lod_tb;
         issue(1,14); take(5,5,1);
         issue(1,14); take(2,2,1);
         issue(1,14); take(2,4,0);
+        // A covered anchor with an inconclusive footprint still owns its
+        // affine choice, including after a later pixel votes differently.
         issue(30,14); take(1,4,0);
-        issue(31,14); take(3,3,1);
+        issue(31,14); take(3,4,1);
+        issue(30,15); take(2,4,1);
+        issue(31,15); take(1,4,0);
         issue(0,14); take(2,2,1);
         // Unsorted commands always retain their own result.
         enable=0; issue(0,15); take(5,5,0);

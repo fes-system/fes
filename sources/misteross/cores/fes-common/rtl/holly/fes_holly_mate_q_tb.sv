@@ -8,17 +8,26 @@ module fes_holly_mate_q_tb;
     logic signed [3:0] exponent=0;
     logic [3:0] affine=1;
     wire [3:0] result;
+    logic [1:0] uv_adjust=0;
+    logic wide_enable=0;
+    logic [3:0] wide_cap=0;
+    wire wide_exact,wide_retry;
     always #5 clk<=~clk;
     narrow_vote_pipe dut(.*);
     task automatic token(input int z,input logic [17:0] x,y,input bit mate,
         input logic [1:0] parity,input logic [3:0] expect_result,input bit expect_range);
         @(negedge clk);q=32'(z);u=x;v=y;mate_enable=mate;mate_parity=parity;in_valid=1;out_ready=0;
-        #1;assert(dut.mate_ok==expect_range) else $fatal(1,"mate range mismatch");
         do @(posedge clk); while(!in_ready);
         @(negedge clk);in_valid=0;
+        // Y is evaluated one clock after X. Both axes must be in range.
+        @(negedge clk);
+        assert(dut.both_possible==expect_range) else $fatal(1,"mate range mismatch q=%0d",z);
         for (int wait_cycle=0; wait_cycle<8 && !out_valid; wait_cycle++) @(negedge clk);
         assert(out_valid && result==expect_result) else
             $fatal(1,"q=%0d parity=%b valid=%b got %0d expect %0d",z,parity,out_valid,result,expect_result);
+        if(wide_enable)
+            assert(wide_exact==expect_range && !wide_retry)
+                else $fatal(1,"unexpected vote confidence for %0d",wide_cap);
         // Ownership cannot change even though producer inputs do.
         repeat(4) begin
             q=q+10; mate_parity=~mate_parity;
@@ -55,6 +64,43 @@ module fes_holly_mate_q_tb;
         repeat(8) @(negedge clk);
         assert(!out_valid);
         token(100316,18'h01d64,18'h00cdf,1,2'b01,1,1);
+        // With normalized Q = 32768 and one U slope, 64 and 128
+        // texels across give footprints of 2 and 4 texels per pixel.
+        wide_enable=1;
+        coeff={12'd1024,60'd0};
+        wide_cap=6;
+        token(557056,0,0,1,2'b00,1,1);
+        // With each common UV shift the stored derivative halves.
+        // The physical 64-wide footprint and the mate denominator do not.
+        uv_adjust=1;
+        token(557056,0,0,1,2'b00,2,1);
+        coeff={12'd512,60'd0};
+        token(557056,0,0,1,2'b00,1,1);
+        uv_adjust=2;
+        coeff={12'd256,60'd0};
+        token(557056,0,0,1,2'b00,1,1);
+        coeff={48'd0,12'd181,12'd0};
+        token(557056,0,0,1,2'b11,0,1);
+        coeff={48'd0,12'd182,12'd0};
+        token(557056,0,0,1,2'b11,1,1);
+        uv_adjust=3;
+        token(557056,0,0,1,2'b11,1,0);
+        uv_adjust=0;
+        coeff={12'd1024,60'd0};
+        wide_cap=7;half_texture=1;
+        token(557056,0,0,1,2'b00,2,1);
+        // At the nearest mip boundary, change the axis and step by
+        // one Q10 unit either side of sqrt(2) * 32768 / 128.
+        coeff={48'd0,12'd362,12'd0};
+        token(557056,0,0,1,2'b11,0,1);
+        coeff={48'd0,12'd363,12'd0};
+        token(557056,0,0,1,2'b11,1,1);
+        // Q is not representable after the 128-wide scale factor.
+        affine=3;
+        token(786432,0,0,1,2'b00,3,0);
+        // A missing valid bit must also retain the affine result.
+        coeff={12'd1024,60'd0};
+        token(32768,0,0,1,2'b01,3,0);
         $display("PASS exact mate witnesses, signed/zero/overflow fallback, stalls and reset");
         $finish;
     end

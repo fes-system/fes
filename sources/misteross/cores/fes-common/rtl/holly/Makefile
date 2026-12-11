@@ -20,6 +20,7 @@ test-isp_reset: RTL += ../sh4/fes_dreamcast_pvr_display.sv
 test-sort: RTL += $(REGION_RTL)
 test-region_batch: RTL := $(REGION_RTL)
 test-quad_lod: RTL := fes_holly_quad_lod.sv
+test-mate_q: RTL := narrow_vote_pipe.sv
 
 test-bin: RTL += fes_holly_bin.sv
 test-region_line: RTL += fes_holly_region_line.sv
