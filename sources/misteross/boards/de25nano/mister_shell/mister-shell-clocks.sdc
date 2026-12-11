@@ -119,7 +119,6 @@ foreach {label source sink minimum maximum} {
         # network, so its tree arrives 3-5 ns after clk_sys's and a zero hold
         # bound cannot be padded at every corner. Hold is checked one receiving
         # edge earlier instead (a set_min_delay would override this).
-        set_multicycle_path -setup -end 1 -from $launches -to $captures
         set_multicycle_path -hold -end 1 -from $launches -to $captures
     } else {
         set_min_delay 0.000 -from $launches -to $captures

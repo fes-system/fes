@@ -68,7 +68,9 @@ LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_
                "fes_mister_hps_link.v", "fes_mister_scaler.v", "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
                "sys/hps_io.sv", "sys/emu_ports.vh", "port.py", "build.py")
-SOURCES = {SHELL + name for name in LOCAL_FILES}
+# The shell's reviewed signoff findings (../scanout/machine_findings.py) are in
+# its closure, so the record pins the table the package gate reads.
+SOURCES = {SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")}
 # Files the shell writes into the project for the core's PLL; the board's QSF names them.
 IP_FILES = ("fes_mister_core_pll.ip",)
 # The device the IOPLL is generated for (the board's machine PLL is the same part).
@@ -220,6 +222,13 @@ def record_parameters(spec, provenance=None):
                                                         separators=(",", ":")).encode())}
     for field, value in (provenance or {}).items():
         parameters["port_" + field] = value
+    # The port's own reviewed findings (config/port-signoff/<core_id>.toml);
+    # without a table, its findings stay unreviewed and the package gate refuses.
+    from boards.de25nano.scanout import machine_findings
+    parameters["signoff_findings_review_policy"] = machine_findings.PORT_POLICY
+    table = machine_findings.port_table_sha256(spec.CORE_ID)
+    if table is not None:
+        parameters["port_signoff_sha256"] = table
     return parameters
 
 

@@ -26,6 +26,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import tomllib
 
 from scripts.fes_build_common import BuildError
 
@@ -36,6 +37,18 @@ CORE = 'fes.pc386'
 # is the DE25 AT motherboard with the P5 CPU: pc386's bases plus its own
 # (Deano, 7 Dec 2026, #38).
 TABLES = {CORE: 'boards/de25nano/pc386/signoff_bases.py', 'fes.pcp5': 'boards/de25nano/pcp5/signoff_bases.py'}
+# MiSTer ports (ADR 0011). Deano chose (11 Dec 2026) to admit a port's own
+# findings, those inside its core (emu), by a reviewed table per port in fes,
+# beside its config/ports.toml row and reviewed in the PR that pins the port.
+# The shell's own findings, the upstream hps_io it supplies included, are in
+# the shell's table. Every row of a port table's basis names nodes only inside
+# emu, and each basis's row count is exact.
+PORT_POLICY = 'de25-mister-port-reviewed-signoff-findings-v1'
+PORT_SHELL_TABLE = 'boards/de25nano/mister_shell/signoff_bases.py'
+PORT_TABLES = 'config/port-signoff'
+REPOSITORY = HERE.parents[4]
+EMU_TOKEN = '<emu>'
+NODE_COLUMNS = {'From', 'To', 'Starting node', 'Driver', 'Source Nodes', 'Synchronization Nodes'}
 SDC = 'combined/hps/project/fes_mailbox/machine-clocks.sdc'
 QSF = 'combined/hps/project/golden_top.qsf'
 E = re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|')
@@ -84,6 +97,56 @@ def lint(name, driver, qualifier):
             'match': {0: S + re.escape(driver) + r'(?:~_Duplicate_\d+)?'}}
 
 
+def port_core(core_id):
+    return re.fullmatch(r'mister\.[a-z0-9][a-z0-9-]*', str(core_id)) is not None
+
+
+def port_table(core_id):
+    """A port's reviewed table: config/port-signoff/<core_id>.toml in the fes repository."""
+    require(port_core(core_id), 'not a MiSTer port: ' + str(core_id))
+    return REPOSITORY / PORT_TABLES / (core_id + '.toml')
+
+
+def port_table_sha256(core_id):
+    """The digest of a port's table, or None when it has none (its findings stay unreviewed)."""
+    path = port_table(core_id)
+    if not path.is_file() or path.is_symlink():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def port_bases(core_id):
+    """The bases a port's table admits; each names only nodes inside the core's emu."""
+    path = port_table(core_id)
+    require(path.is_file() and not path.is_symlink(), 'no reviewed table ' + PORT_TABLES + '/' + core_id + '.toml')
+    try:
+        data = tomllib.loads(path.read_text())
+    except tomllib.TOMLDecodeError as error:
+        raise BuildError('DE25 MiSTer port reviewed signoff findings: ' + str(error)) from error
+    require(set(data) <= {'version', 'basis'} and data.get('version') == 1, core_id + ' table must be version 1')
+    emu = E + re.escape('emu|')
+    result, names = [], set()
+    for item in data.get('basis', []):
+        require(isinstance(item, dict) and set(item) == {'rule', 'name', 'count', 'match', 'qualifier'},
+                core_id + ' basis fields are rule, name, count, match and qualifier')
+        require(isinstance(item['rule'], str) and re.fullmatch(r'[A-Z]+-\d+', item['rule']) is not None,
+                core_id + ' basis rule')
+        require(isinstance(item['name'], str) and re.fullmatch(r'[a-z0-9][a-z0-9-]*', item['name']) is not None and
+                item['name'] not in names, core_id + ' basis names are unique lowercase words')
+        names.add(item['name'])
+        require(type(item['count']) is int and item['count'] > 0, core_id + ' basis count is exact and positive')
+        require(isinstance(item['qualifier'], str) and item['qualifier'].strip(), core_id + ' basis has no qualifier')
+        require(isinstance(item['match'], dict) and item['match'] and
+                all(isinstance(k, str) and k.isdigit() and isinstance(v, str) for k, v in item['match'].items()),
+                core_id + ' basis match maps column numbers to patterns')
+        inside = {int(k) for k, v in item['match'].items() if v.startswith(EMU_TOKEN)}
+        result.append({'rule': item['rule'], 'name': 'port:' + item['name'], 'count': item['count'], 'sdc': (),
+                       'qualifier': item['qualifier'], 'emu_columns': inside,
+                       'match': {int(k): (emu + v[len(EMU_TOKEN):] if v.startswith(EMU_TOKEN) else v)
+                                 for k, v in item['match'].items()}})
+    return result
+
+
 def bases(core=CORE):
     """A core's basis table (pc386's is boards/de25nano/pc386/signoff_bases.py), in its own source closure."""
     require(core in TABLES, 'no reviewed basis table for ' + str(core))
@@ -102,7 +165,10 @@ def selected(directory):
         return False
     record = json.loads(path.read_text())
     policy = record['parameters'].get('signoff_findings_review_policy')
-    require(policy in (None, POLICY), 'unknown policy ' + str(policy))
+    require(policy in (None, POLICY, PORT_POLICY), 'unknown policy ' + str(policy))
+    if policy == PORT_POLICY:
+        require(port_core(record['parameters']['core_id']), 'port policy selected for another core')
+        return True
     require(policy is None or record['parameters']['core_id'] in TABLES, 'policy selected for another core')
     return policy == POLICY
 
@@ -118,7 +184,7 @@ def table(drc, rule):
     return lines[0], lines[1:]
 
 
-def review(drc, sdc_text, bases):
+def review(drc, sdc_text, bases, policy=POLICY):
     """Match every row of each rule the bases name; return one reviewed entry per failed rule."""
     summary = {r[0]: count(r[1]) for r in re.findall(
         r'^; ([A-Z]+-\d+) - [^;]+; (?:Critical|High|Medium|Low|Info)\s*;\s*' + COUNT + r'\s*;', drc, re.M)}
@@ -130,6 +196,10 @@ def review(drc, sdc_text, bases):
         header, rows = table(drc, rule)
         require(len(rows) == summary[rule], rule + ' detail rows differ from its violation count')
         selected_bases = [b for b in bases if b['rule'] == rule]
+        nodes_at = {i for i, name in enumerate(header) if name in NODE_COLUMNS}
+        for basis in selected_bases:
+            require('emu_columns' not in basis or (nodes_at and nodes_at <= basis['emu_columns']),
+                    '%s %s must name its rows inside emu in every node column' % (rule, basis['name']))
         matched = {b['name']: [] for b in selected_bases}
         for row in rows:
             require(len(row) == len(header) and not row[-1], rule + ' row changed shape or is waived')
@@ -147,7 +217,7 @@ def review(drc, sdc_text, bases):
             require(not missing, '%s %s constraint not in the compiled SDC: %s' % (rule, basis['name'], missing))
             groups.append({'name': basis['name'], 'rows': len(found), 'constraint': list(basis['sdc']),
                            'qualifier': basis['qualifier']})
-        entries.append({'id': rule, 'violations': summary[rule], 'basis': POLICY, 'columns': header,
+        entries.append({'id': rule, 'violations': summary[rule], 'basis': policy, 'columns': header,
                         'groups': groups})
     return entries
 
@@ -159,6 +229,13 @@ def assignments(qsf_text, names):
                'set_instance_assignment -name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS -to "%ssystem|%s"'
                % ('soc_inst|subsys_periph|fes_scanout|fes_scanout|', name) not in lines]
     require(not missing, 'compiled project lacks the synchroniser assignments: ' + ', '.join(missing))
+
+
+def table_module(path, name):
+    spec = importlib.util.spec_from_file_location(name, HERE.parents[2] / path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def sources(record, table):
@@ -174,6 +251,8 @@ def sources(record, table):
 def findings(directory, drc):
     directory = Path(directory)
     record = json.loads((directory.parent / 'build-inputs.json').read_text())
+    if record['parameters'].get('signoff_findings_review_policy') == PORT_POLICY:
+        return port_findings(directory, drc, record)
     table = bases(record['parameters']['core_id'])
     bound = sources(record, table)
     sdc, qsf = directory / SDC, directory / QSF
@@ -182,3 +261,18 @@ def findings(directory, drc):
     entries = review(drc, sdc.read_text(), table.BASES)
     digest = hashlib.sha256(sdc.read_bytes()).hexdigest()
     return [dict(entry, sdc_sha256=digest, sources_sha256=bound) for entry in entries]
+
+
+def port_findings(directory, drc, record):
+    """A MiSTer port's findings: the shell's table and the port's own, both as the record pinned them."""
+    core_id = record['parameters']['core_id']
+    shell = table_module(PORT_SHELL_TABLE, 'de25_mister_shell_signoff_bases')
+    bound = sources(record, shell)
+    digest = port_table_sha256(core_id)
+    require(digest is not None and record['parameters'].get('port_signoff_sha256') == digest,
+            'the port table is not the one the record captured')
+    sdc = directory / SDC
+    require(sdc.is_file() and not sdc.is_symlink(), 'missing/linked compiled SDC')
+    entries = review(drc, sdc.read_text(), (*shell.BASES, *port_bases(core_id)), PORT_POLICY)
+    sdc_digest = hashlib.sha256(sdc.read_bytes()).hexdigest()
+    return [dict(entry, sdc_sha256=sdc_digest, sources_sha256=bound, port_table_sha256=digest) for entry in entries]
