@@ -1035,52 +1035,55 @@ reg [31:0] vid_htime = 0;
 reg [31:0] vid_vtime = 0;
 reg [31:0] vid_pix = 0;
 
+// The shell names the first stage of each clk_100 synchronizer uniquely
+// (vs_sync, hs_sync, de_sync, vs_hdmi_sync) so its constraints can select
+// them; upstream cuts every clock group instead.
 always @(posedge clk_100) begin
 	integer vtime, htime, hcnt;
-	reg old_vs, old_hs, old_vs2, old_hs2, old_de, old_de2;
+	reg vs_sync, hs_sync, old_vs2, old_hs2, de_sync, old_de2;
 	reg calch = 0;
 
-	old_vs <= vs;
-	old_hs <= hs;
+	vs_sync <= vs;
+	hs_sync <= hs;
 
-	old_vs2 <= old_vs;
-	old_hs2 <= old_hs;
+	old_vs2 <= vs_sync;
+	old_hs2 <= hs_sync;
 
 	vtime <= vtime + 1'd1;
 	htime <= htime + 1'd1;
 
-	if(~old_vs2 & old_vs) begin
+	if(~old_vs2 & vs_sync) begin
 		vid_pix <= hcnt;
 		vid_vtime <= vtime;
 		vtime <= 0;
 		hcnt <= 0;
 	end
 
-	if(old_vs2 & ~old_vs) calch <= 1;
+	if(old_vs2 & ~vs_sync) calch <= 1;
 
-	if(~old_hs2 & old_hs) begin
+	if(~old_hs2 & hs_sync) begin
 		vid_htime <= htime;
 		htime <= 0;
 	end
 
-	old_de   <= de;
-	old_de2  <= old_de;
+	de_sync   <= de;
+	old_de2  <= de_sync;
 
-	if(calch & old_de) hcnt <= hcnt + 1;
-	if(old_de2 & ~old_de) calch <= 0;
+	if(calch & de_sync) hcnt <= hcnt + 1;
+	if(old_de2 & ~de_sync) calch <= 0;
 end
 
 reg [31:0] vid_vtime_hdmi;
 always @(posedge clk_100) begin
 	integer vtime;
-	reg old_vs, old_vs2;
+	reg vs_hdmi_sync, old_vs2;
 
-	old_vs <= vs_hdmi;
-	old_vs2 <= old_vs;
+	vs_hdmi_sync <= vs_hdmi;
+	old_vs2 <= vs_hdmi_sync;
 
 	vtime <= vtime + 1'd1;
 
-	if(~old_vs2 & old_vs) begin
+	if(~old_vs2 & vs_hdmi_sync) begin
 		vid_vtime_hdmi <= vtime;
 		vtime <= 0;
 	end

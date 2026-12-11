@@ -46,6 +46,30 @@ set out_vs_head [get_pins -compatibility_mode -nocase "${base}|link|out_vs_sync[
 if {[get_collection_size $out_vs_head] != 1} {error "DE25 MiSTer shell output vsync synchronizer changed"}
 set_false_path -to $out_vs_head
 
+# hps_io's video_calc measures the core's raster and the output raster on
+# HPS_BUS[43], which is the shell's clk_sys. The core's vs/hs/de and the
+# output vsync each enter one first-stage register there, the same as
+# out_vs_sync above, and only that stage's D pin is asynchronous ingress.
+# The core's own clock reads the clk_100 measurement words into dout when the
+# host asks for them over UIO. As upstream, which cuts these clock groups
+# whole, a read that lands on an update may tear one word; the host reads
+# video information again on every resolution change. The fork's hps_io
+# instance name is its own, so the hierarchy below emu is a wildcard and
+# exactly one video_calc must match.
+foreach head {vs_sync hs_sync de_sync vs_hdmi_sync} {
+    set calc_head [get_pins -compatibility_mode -nocase "${base}|emu|*|video_calc|${head}|d"]
+    if {[get_collection_size $calc_head] != 1} {error "DE25 MiSTer shell video_calc $head synchronizer changed"}
+    set_false_path -to $calc_head
+}
+set calc_words [get_registers [list "${base}|emu|*|video_calc|vid_htime[*]" "${base}|emu|*|video_calc|vid_vtime[*]" \
+    "${base}|emu|*|video_calc|vid_pix[*]" "${base}|emu|*|video_calc|vid_vtime_hdmi[*]"]]
+set calc_dout [get_registers "${base}|emu|*|video_calc|dout[*]"]
+if {[get_collection_size $calc_words] == 0 || [get_collection_size $calc_words] > 128 ||
+    [get_collection_size $calc_dout] == 0 || [get_collection_size $calc_dout] > 16} {
+    error "DE25 MiSTer shell video_calc measurement words changed"
+}
+set_false_path -from $calc_words -to $calc_dout
+
 # RESET is asynchronous to the core by upstream's contract (sys_top drives it
 # from its own clock). It is one machine-clock register, held for the whole
 # time the host keeps RUN clear; the core synchronizes it, or uses it as a
