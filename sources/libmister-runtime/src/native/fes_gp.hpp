@@ -19,7 +19,7 @@ class Clock;
 class Mmio;
 class ComputerMediaSnapshot;
 
-enum class FesGpTransport { de10_gp, de25_computer };
+enum class FesGpTransport { de10_gp, de25_computer, de25_pr_bridge };
 
 // A kit whose clock never synced counts from 1970. Any kit time before
 // 2026-01-01 is taken as unsynced, and the clock then starts at noon that
@@ -71,6 +71,8 @@ private:
 	Error ReadSettledResponse(bool acknowledged, std::uint64_t deadline,
 		std::uint32_t* response);
 	Error ExchangeDe25(std::uint32_t fields, std::uint64_t deadline,
+		std::uint16_t* response);
+	Error ExchangeDe25PrBridge(std::uint32_t fields, std::uint64_t deadline,
 		std::uint16_t* response);
 	Mmio& mmio_;
 	Clock& clock_;
