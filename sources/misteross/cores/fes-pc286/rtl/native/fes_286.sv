@@ -256,8 +256,17 @@ module fes_286 (
                       (fetch_ip[16] && (phase == 0 || code_done));
     wire instruction_boundary = clocks_left == 0 &&
                                 (eu == EU_IDLE || (eu == EU_IORW && io_finish && !io_read));
-    wire intr_pending = instruction_boundary && intr_eligible && !intr_shadow && flags[IF_BIT] && !unsupported;
-    wire take_intr = intr_pending && !data_busy;
+    // REP checks INTR before the next iteration. Wait for the final
+    // byte of the final operand, then commit the completed iteration's
+    // index, count and flags even when the interrupt wins the next bus
+    // slot. IP still points to the first prefix until finish_memory().
+    wire repeat_more = string_repeat != 0 && cx != 1 &&
+                       (!cmp_string || alu_flags[3] == string_repeat[0]);
+    wire repeat_boundary = eu == EU_DATA_WAIT && data_done && repeat_more &&
+                           mem_op inside {MEM_MOVS_STORE, MEM_LODS, MEM_STOS, MEM_CMPS_DST, MEM_SCAS};
+    wire intr_pending = (instruction_boundary || repeat_boundary) &&
+                        intr_eligible && !intr_shadow && flags[IF_BIT] && !unsupported;
+    wire take_intr = intr_pending && (!data_busy || repeat_boundary);
     wire dispatch = instruction_boundary && !intr_pending && cold_ready &&
                     decoded_count != 0 && !unsupported && !halted;
     wire [15:0] dispatch_ip = io_finish ? io_next_ip : ip;
@@ -654,9 +663,9 @@ module fes_286 (
                             gpr[DI] <= gpr[DI] + movs_step;
                             gpr[SI] <= gpr[SI] + movs_step;
                             if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
-                            if (string_repeat != 0 && cx != 1)
+                            if (!repeat_more) finish_memory();
+                            else if (!take_intr)
                                 continue_memory(MEM_MOVS_LOAD, 0, mem_word, string_base, gpr[SI] + movs_step, 0);
-                            else finish_memory();
                         end
                         MEM_ALU_LOAD: begin
                             if (mem_alu_operation != 7 && !mem_alu_test && mem_alu_dest_memory) begin
@@ -736,16 +745,16 @@ module fes_286 (
                             write_reg(AX, mem_word, data_rdata);
                             gpr[SI] <= gpr[SI] + movs_step;
                             if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
-                            if (string_repeat != 0 && cx != 1)
+                            if (!repeat_more) finish_memory();
+                            else if (!take_intr)
                                 continue_memory(MEM_LODS, 0, mem_word, string_base, gpr[SI] + movs_step, 0);
-                            else finish_memory();
                         end
                         MEM_STOS: begin
                             gpr[DI] <= gpr[DI] + movs_step;
                             if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
-                            if (string_repeat != 0 && cx != 1)
+                            if (!repeat_more) finish_memory();
+                            else if (!take_intr)
                                 continue_memory(MEM_STOS, 1, mem_word, seg_base[ES], gpr[DI] + movs_step, gpr[AX]);
-                            else finish_memory();
                         end
                         MEM_CMPS_SRC: begin
                             string_value <= data_rdata;
@@ -756,12 +765,13 @@ module fes_286 (
                             if (mem_op == MEM_CMPS_DST) gpr[SI] <= gpr[SI] + movs_step;
                             gpr[DI] <= gpr[DI] + movs_step;
                             if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
-                            if (string_repeat != 0 && cx != 1 && (alu_flags[3] == string_repeat[0])) begin
+                            if (!repeat_more) finish_memory();
+                            else if (!take_intr) begin
                                 if (mem_op == MEM_SCAS)
                                     continue_memory(MEM_SCAS, 0, mem_word, seg_base[ES], gpr[DI] + movs_step, 0);
                                 else
                                     continue_memory(MEM_CMPS_SRC, 0, mem_word, string_base, gpr[SI] + movs_step, 0);
-                            end else finish_memory();
+                            end
                         end
                         STACK_PUSH: begin
                             gpr[SP] <= push_offset;

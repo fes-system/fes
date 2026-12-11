@@ -689,7 +689,12 @@ reserving space for both the buffered bytes and the next fetch word.
 The operand sequencer keeps address and byte lanes stable until READY and
 can follow the first half of an odd word directly with its second Ts.
 Maskable INTR is accepted at instruction boundaries, with the STI and
-stack-segment interrupt shadows and wake from HLT. The bus presents
+stack-segment interrupt shadows and wake from HLT. A repeated string
+instruction also accepts INTR after a complete element if another iteration
+is due, following the [Intel REP algorithm](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=301).
+The handler sees updated indices and count. IRET returns to the first
+prefix, or to the next instruction if the comparison ended the repeat.
+The bus presents
 two normalized INTA requests and takes the second response on D7:D0,
 with the intervening idle clocks and extra vector Tc from the
 [Intel INTA timing description](https://bitsavers.org/components/intel/80286/1983_iAPX_286_Hardware_Reference.pdf#page=65).
@@ -759,8 +764,7 @@ and holds the CPU until the single response returns. The testbench supplies
 RAM, ATA backing and the two DDR ports. It samples port B at the ISA strobe
 and counts completed mode 13h frames. The older diagnostic game fixture
 forwards INTA pulses directly to its PIC and uses BIOS disk and keyboard
-services. Production board memory and DMA arbitration, NMI,
-and interrupts between repeated string iterations remain open.
+services. Production board memory, DMA arbitration and NMI remain open.
 
 ## FES RISC-V
 

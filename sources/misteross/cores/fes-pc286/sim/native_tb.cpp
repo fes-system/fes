@@ -1023,6 +1023,82 @@ void ExternalInterrupt(Vfes_286 &dut) {
     std::cout << "PC286 native: maskable interrupt, split INTA and HLT wake PASS\n";
 }
 
+void InterruptibleRep(Vfes_286 &dut) {
+    // INTR arrives during element two. The last CMPSB case ends on its
+    // comparison despite nonzero CX. Only that case must skip the prefixes.
+    enum { Movs, Stos, Cmps, CmpsEnd };
+    for (auto test : {Movs, Stos, Cmps, CmpsEnd}) for (unsigned waits : {0, 2}) {
+        Memory mem;
+        mem.code_waits = mem.data_waits = waits;
+        const bool backwards = test == Stos, compare = test == Cmps || test == CmpsEnd;
+        const unsigned count = test == CmpsEnd ? 2 : compare ? 3 : 4;
+        const unsigned size = compare ? 1 : 2;
+        const unsigned flags = backwards ? 0x602 : 0x202;
+        const auto si = [&](unsigned n) { return 0x301 + (backwards ? 0 : n * size); };
+        const auto di = [&](unsigned n) { return backwards ? 0x407 - 2 * n : 0x401 + n * size; };
+        const uint8_t caller[] {
+            0xbc,0x00,0x02, 0xbe,0x01,0x03, 0xbf,uint8_t(di(0)),0x04, // SP, SI, DI
+            0x2e,0xf3,uint8_t(compare ? 0xa6 : backwards ? 0xab : 0xa5), // CS: REP
+            0x89,0x36,0x20,0x05, 0x89,0x3e,0x22,0x05, 0xf4 // save SI, DI and halt
+        };
+        const uint8_t handler[] {
+            0x89,0x0e,0x00,0x05, 0x89,0x36,0x02,0x05, 0x89,0x3e,0x04,0x05,
+            0xfc,0xb0,0xa5,0xcf // save CX, SI, DI, then CLD / MOV AL,a5h / IRET
+        };
+        const uint8_t vector[] {0,1,0,0x20};
+        std::copy(std::begin(caller), std::end(caller), mem.bytes.begin() + 0x10000);
+        std::copy(std::begin(handler), std::end(handler), mem.bytes.begin() + 0x20100);
+        std::copy(std::begin(vector), std::end(vector), mem.bytes.begin() + 0x168);
+        for (unsigned n = 0; n < 8; ++n) {
+            mem.bytes[0x10301 + n] = 0x10 + n;
+            if (compare) mem.bytes[0x401 + n] = 0x10 + n + (n == count - 1);
+        }
+        const auto word = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
+        Begin(dut, true, 0x1000, 0, 0x5a, 4, flags);
+        unsigned acks = 0;
+        for (unsigned t = 0; t < 1024 && !dut.halted && !dut.unsupported; ++t) {
+            if (dut.phase == Ts && dut.status == (backwards ? MemWrite : MemRead) &&
+                dut.address == (backwards ? di(1) : 0x10000 + si(1))) dut.intr = 1;
+            if (dut.phase == Ts && dut.status == Inta) {
+                Require(dut.cx == 2 && mem.operands.size() == (test == Movs ? 8 : 4),
+                        "REP must acknowledge only after two complete elements");
+                ++acks;
+            }
+            if (dut.phase == Tc && dut.status == Inta) {
+                dut.ready = 1;
+                dut.rdata = 0x5a;
+                if (!dut.lanes) dut.intr = 0;
+                Clock(dut);
+            } else mem.Step(dut);
+        }
+        Require(dut.halted && !dut.unsupported && acks == 2 && dut.cs == 0x1000 &&
+                dut.ip == sizeof(caller), "REP interrupt did not return");
+        Require(word(0x1fa) == (test == CmpsEnd ? 12 : 9) && word(0x1fc) == 0x1000 &&
+                word(0x1fe) == (compare ? (test == CmpsEnd ? 0x297 : 0x246) : flags),
+                "REP stacked wrong prefix, next IP or flags");
+        Require(word(0x500) == 2 && word(0x502) == si(2) && word(0x504) == di(2) &&
+                dut.cx == 4 - count && word(0x520) == si(count) && word(0x522) == di(count) &&
+                dut.flags == (compare ? 0x297 : flags), "REP index, count or flags across IRET");
+        unsigned src = 0, dst = 0;
+        for (const auto &beat : mem.operands) {
+            if (beat.addr >= 0x10301 && beat.addr <= 0x10308) {
+                Require(beat.status == MemRead && beat.addr == 0x10301 + src, "REP source order");
+                ++src;
+            }
+            if (beat.addr >= 0x401 && beat.addr <= 0x408) {
+                Require(beat.status == (compare ? MemRead : MemWrite) &&
+                        beat.addr == di(dst / size) + dst % size, "REP destination order");
+                ++dst;
+            }
+        }
+        Require(src == (backwards ? 0 : count * size) && dst == count * size,
+                "REP transferred a byte twice or skipped one");
+        for (unsigned n = 0; !compare && n < count; ++n)
+            Require(word(di(n)) == (backwards ? (n < 2 ? 0x5a : 0xa5) : word(0x10000 + si(n))),
+                    "REP word data before or after IRET");
+    }
+}
+
 void StackSegmentInterruptShadow(Vfes_286 &dut) {
     for (bool pop : {false, true}) {
         Memory mem;
@@ -2176,6 +2252,8 @@ int main(int argc, char **argv) {
         OddOperand(dut);
         SoftwareInterrupt(dut);
         ExternalInterrupt(dut);
+        InterruptibleRep(dut);
+        std::cout << "PC286 native: interrupt and restart REP at element boundaries PASS\n";
         StackSegmentInterruptShadow(dut);
         IntegerFlags(dut);
         MultiplyDivide(dut);

@@ -260,7 +260,11 @@ Directed tests cover odd memory words, real-mode software and maskable
 interrupt entry, the two INTA cycles, HLT wake, signed and unsigned
 multiply/divide and divide errors,
 repeated scans, the integer ALU and flags, and stack and control transfers
-with memory operands. These tests are functional coverage for new
+with memory operands. A guest handler interrupts a repeated string operation
+during its second element. It observes a completed word even for an odd
+address with READY waits. Tests check the stacked IP, remaining count,
+indices, flags and every transferred byte after IRET, including a comparison
+that ends the repeat just as the interrupt arrives. These tests are functional coverage for new
 instructions, not silicon cycle signoff.
 
 ## Private Ultima VI bring-up
