@@ -255,7 +255,7 @@ func (o Options) normalized() Options {
 		o.CpuHdmiCRT = normalizeCpuHdmiCRT(prefs.CpuHdmiCRT)
 		o.CpuHdmiScale = normalizeCpuHdmiScale(prefs.CpuHdmiScale)
 	} else {
-		o.CpuHdmiMode = "off"
+		o.CpuHdmiMode = "beam"
 		o.CpuHdmiCRT = "none"
 		o.CpuHdmiScale = "bilinear"
 	}

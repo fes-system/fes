@@ -82,7 +82,7 @@ func (a *App) factoryResetLocked() {
 	a.setLayoutLocked(LayoutGrid, false)
 	a.setReducedMotionLocked(false, false)
 	a.setSurroundLocked(true, false)
-	a.setCpuHdmiModeLocked("off", false)
+	a.setCpuHdmiModeLocked("beam", false)
 	a.setCpuHdmiCRTLocked("none", false)
 	a.setCpuHdmiScaleLocked("bilinear", false)
 	a.setAllCoresLocked(false, false)

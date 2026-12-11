@@ -17,10 +17,10 @@ type cpuHdmiOption struct {
 
 var (
 	cpuHdmiModeOptions = []cpuHdmiOption{
-		{id: "off", label: "Off"},
 		{id: "beam", label: "Beam"},
 		{id: "stripe", label: "Stripe"},
 		{id: "frame", label: "Frame"},
+		{id: "off", label: "Off"},
 	}
 	cpuHdmiCRTOptions = []cpuHdmiOption{
 		{id: "none", label: "Off"},
@@ -147,13 +147,13 @@ func (a *App) cpuHdmiDesiredLocked() bool {
 
 func (a *App) syncCpuHdmiLocked() {
 	if a.client == nil || a.session.State != "active" || !hostclient.CpuHdmiCapable(a.session.CorePackage) ||
-		a.stopPhase == "stopping" || a.retryStopLock || a.sessionDisplayBusy || a.displayOutbound {
+		a.cpuHdmiFailed || a.stopPhase == "stopping" || a.retryStopLock || a.sessionDisplayBusy || a.displayOutbound {
 		return
 	}
-	desiredKey := ""
 	mode := normalizeCpuHdmiMode(a.cpuHdmiMode)
 	scale := normalizeCpuHdmiScale(a.cpuHdmiScale)
 	crt := normalizeCpuHdmiCRT(a.cpuHdmiCRT)
+	desiredKey := "off"
 	if a.cpuHdmiDesiredLocked() {
 		desiredKey = fmt.Sprintf("%s|%s|%s", mode, scale, crt)
 	}
@@ -166,7 +166,6 @@ func (a *App) syncCpuHdmiLocked() {
 	}
 	prior := a.session
 	epoch := a.sessionDisplayEpoch
-	prevKey := a.cpuHdmiAppliedKey
 	client := a.client
 	a.cpuHdmiBusy = true
 	a.cpuHdmiResync = false
@@ -174,10 +173,9 @@ func (a *App) syncCpuHdmiLocked() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var err error
-		if prevKey != "" {
+		if desiredKey == "off" {
 			_, err = client.CpuHdmi(ctx, prior, protocol.CpuHdmiRequest{Action: "stop"})
-		}
-		if err == nil && desiredKey != "" {
+		} else {
 			req := protocol.CpuHdmiRequest{
 				Action: "start",
 				Mode:   mode,
@@ -207,7 +205,7 @@ func (a *App) syncCpuHdmiLocked() {
 		if a.cpuHdmiResync {
 			a.cpuHdmiResync = false
 			a.syncCpuHdmiLocked()
-		} else if prevKey != "" && a.cpuHdmiAppliedKey == "" && a.menuDisplay != nil {
+		} else if a.cpuHdmiAppliedKey == "off" && a.menuDisplay != nil {
 			a.syncSurroundLocked()
 		}
 	}()

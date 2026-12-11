@@ -1743,8 +1743,11 @@ the released window and the next launch allocates a different grant.
 
 For an active DE25 `fes.pc386` session declaring `fes.capture.pc386-native`
 1.0 and `fes.video.session-display` 1.0, `Runtime::CpuHdmi` manages an
-in-process `CpuHdmiWorker` (`src/linux/cpu_hdmi.cpp`) controlled over protocol 2
-(`cpu_hdmi_start`, `cpu_hdmi_status`, `cpu_hdmi_stop`) and the `mister-runtime`
+in-process `CpuHdmiWorker` (`src/linux/cpu_hdmi.cpp`) that auto-starts at
+core load (`beam`, `bilinear`, `none`, `stripes=8`; non-fatal fallback if
+start fails) and is controlled over protocol 2
+(`cpu_hdmi_start` — idempotent when unchanged and atomic in-place reconfigure
+when settings differ — `cpu_hdmi_status`, `cpu_hdmi_stop`) and the `mister-runtime`
 CLI (`cpu-hdmi-start`, `cpu-hdmi-status`, `cpu-hdmi-stop`). On start, it ensures
 the session display plane is shown while preserving the current launcher focus
 flag (`visible=true, launcher_focus=...`) so `CpuHdmiWorker` can start even while
