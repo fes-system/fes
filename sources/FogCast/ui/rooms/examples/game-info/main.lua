@@ -13,6 +13,7 @@ local game = nil
 local rows = nil       -- play_on rows; nil while loading
 local err = nil
 local sel = 1
+local art = {}
 
 local function th() return room.theme end
 
@@ -49,6 +50,7 @@ local function load_rows()
 end
 
 function load()
+  art = retro.cover_art()
   local id = room.initial_game_id or ""
   if id == "" then
     err = "no game"
@@ -68,6 +70,7 @@ function load()
 end
 
 function on_resume()
+  art = retro.cover_art()
   if game then load_rows() end
 end
 
@@ -118,7 +121,7 @@ function draw()
     retro.footer(grid, "B Back")
     return
   end
-  retro.cover(grid, game, x + 8, y + 8, 120, 160)
+  retro.cover(grid, game, x + 8, y + 8, 120, 160, art)
   local tx = x + 140
   local tw = w - 148
   retro.text(grid, game.title or "", tx, y + 10, { title = true, color = t.on_accent, max_w = tw })

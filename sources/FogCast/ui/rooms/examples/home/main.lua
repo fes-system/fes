@@ -77,12 +77,21 @@ local function per_page()
   return s.cols * s.rows
 end
 
--- Class of a core, from its catalog presentation.
-local core_class = {}
+-- Class, maker and cover art of each core, from its catalog presentation.
+-- Rebuilt on load, on_resume and when families change (installs), never
+-- per frame: room.core_presentations() builds a new table on every call.
+local core_class, core_maker = {}, {}
+local art = {}
+local presentations_version = nil
 local function refresh_classes()
-  core_class = {}
+  local version = room.core_presentations_version()
+  if version == presentations_version then return end
+  presentations_version = version
+  core_class, core_maker = {}, {}
+  art = retro.cover_art()
   for _, c in ipairs(room.core_presentations()) do
     core_class[c.id] = c.core_class or "computer"
+    core_maker[c.id] = c.maker or ""
   end
 end
 
@@ -222,10 +231,8 @@ local function load_continue()
 end
 
 local function maker_of(core_ids)
-  for _, c in ipairs(room.core_presentations()) do
-    for _, id in ipairs(core_ids) do
-      if c.id == id and c.maker and c.maker ~= "" then return c.maker, c.core_class end
-    end
+  for _, id in ipairs(core_ids) do
+    if (core_maker[id] or "") ~= "" then return core_maker[id], core_class[id] end
   end
   return "", nil
 end
@@ -285,6 +292,7 @@ local function refresh_shown()
 end
 
 local function families_changed()
+  refresh_classes()
   rebuild_tiles()
   refresh_shown()
   publish()
@@ -584,7 +592,7 @@ local function draw_games(grid)
   for i, game in ipairs(page.games) do
     local col, row = (i - 1) % s.cols, math.floor((i - 1) / s.cols)
     local x, y = s.x + col * (s.cw + s.gap), s.y + row * (s.ch + s.gap)
-    retro.cover(grid, game, x, y, s.cw, s.ch)
+    retro.cover(grid, game, x, y, s.cw, s.ch, art)
     hit(grid, "cover:" .. i, x, y, s.cw, s.ch)
     if area == "shelf" and i == shelf_i then retro.focus(grid, x, y, s.cw, s.ch) end
   end

@@ -16,7 +16,8 @@
 -- retro.select_bar(g, x, y, w, h)       -- highlight to highlight_end
 -- retro.focus(g, x, y, w, h [, color]) -- 2-logical-px frame and a blinking ▶
 -- retro.boxart(g, x, y, w, h, {title, mark, class}) -- generated cover
--- retro.cover(g, game, x, y, w, h)       -- cover image, else boxart
+-- retro.cover_art() -> art               -- per-core class and mark (build on load)
+-- retro.cover(g, game, x, y, w, h, art)  -- cover image, else boxart
 -- retro.hit(g, id, x, y, w, h)           -- gfx.hit in logical pixels
 -- retro.footer(g, legend)                -- the bottom legend bar
 --
@@ -144,6 +145,9 @@ function M.focus(g, x, y, w, h, color)
   end
 end
 
+-- Wrapped box-art titles, by title, width and scale (bounded).
+local boxart_lines, boxart_count = {}, 0
+
 -- Box art for a title with no cover: a class-coloured dithered body, a dark
 -- mark band with the system mark, and the title in the pixel face, wrapped
 -- to the box. Never a blank block.
@@ -160,7 +164,14 @@ function M.boxart(g, x, y, w, h, info)
   if info.mark and info.mark ~= "" then
     M.text(g, info.mark, x + 3, y + 3, { face = "pixel", color = th.highlight, max_w = w - 6 })
   end
-  local lines = M.wrap(g, string.upper(info.title or ""), w - 6, "pixel", 4)
+  local key = (info.title or "") .. "\0" .. w .. "\0" .. g.scale
+  local lines = boxart_lines[key]
+  if not lines then
+    lines = M.wrap(g, string.upper(info.title or ""), w - 6, "pixel", 4)
+    boxart_count = boxart_count + 1
+    if boxart_count > 256 then boxart_lines, boxart_count = {}, 1 end
+    boxart_lines[key] = lines
+  end
   local ty = y + h - 4 - 10 * #lines
   for _, line in ipairs(lines) do
     M.text(g, line, x + 3, ty, { face = "pixel", color = th.text })
@@ -168,36 +179,44 @@ function M.boxart(g, x, y, w, h, info)
   end
 end
 
--- Class theme key and system mark for a game row: its core's catalog
--- core_class and systems mark, else console (a scanned cartridge).
+-- Cover art per core: core id -> {class = theme key, mark = system mark},
+-- from each core's catalog core_class and systems mark. Build it on load
+-- and on_resume, not per frame: room.core_presentations() builds a new
+-- table on every call.
 local CLASS_THEME = {
   computer = "computers", console = "consoles", handheld = "handhelds",
   arcade = "arcade", utility = "utilities",
 }
-local function cover_art(game)
-  local class, mark = "console", string.upper(game.system or "")
-  if game.core_id and game.core_id ~= "" then
-    class = "computer"
-    for _, c in ipairs(room.core_presentations()) do
-      if c.id == game.core_id then class = c.core_class or "computer" end
-    end
-    local systems = require "systems"
-    local row = systems.by_id[game.core_id]
-    if row and row.mark then mark = row.mark end
+function M.cover_art()
+  local systems = require "systems"
+  local art = {}
+  for _, c in ipairs(room.core_presentations()) do
+    local row = systems.by_id[c.id]
+    art[c.id] = {
+      class = CLASS_THEME[c.core_class or "computer"] or "utilities",
+      mark = row and row.mark or nil,
+    }
   end
-  return CLASS_THEME[class] or "utilities", mark
+  return art
 end
 
 -- A game's cover: its scraped image framed in label_bar when loaded, else
--- generated box art in its class colour.
-function M.cover(g, game, x, y, w, h)
+-- generated box art in its core's class colour (art from cover_art; a game
+-- without a core is a scanned cartridge, drawn as a console).
+function M.cover(g, game, x, y, w, h, art)
   local im = game.id and image.cover(game.id)
   if im and im.ready then
     M.rect(g, x, y, w, h, theme().label_bar)
     gfx.image(im, g.ox + (x + 1) * g.scale, g.oy + (y + 1) * g.scale, (w - 2) * g.scale, (h - 2) * g.scale)
     return
   end
-  local class, mark = cover_art(game)
+  local class, mark = "consoles", string.upper(game.system or "")
+  local a = game.core_id and game.core_id ~= "" and art and art[game.core_id]
+  if game.core_id and game.core_id ~= "" then class = "computers" end
+  if a then
+    class = a.class
+    mark = a.mark or mark
+  end
   M.boxart(g, x, y, w, h, { title = game.title or "", mark = mark, class = class })
 end
 
