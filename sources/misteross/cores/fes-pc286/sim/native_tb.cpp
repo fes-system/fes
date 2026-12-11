@@ -67,7 +67,7 @@ void Replay(Vfes_286 &dut, const std::string &path) {
     std::ifstream input(path);
     Require(input.good(), "cannot open capture table: " + path);
     unsigned nops = 0, loops = 0, reads = 0, writes = 0, jnes = 0, jes = 0, unary_words = 0, compares = 0;
-    unsigned short_jumps = 0;
+    unsigned short_jumps = 0, cases = 0, mismatches = 0;
     std::array<unsigned, 8> accumulator{};
     unsigned opcode, index, cs, ip, al, cx, flags, final_ip, final_al, final_cx, final_flags;
     std::string line, hash, word;
@@ -78,43 +78,50 @@ void Replay(Vfes_286 &dut, const std::string &path) {
                      std::hex >> cs >> ip >> al >> cx >> flags
                      >> final_ip >> final_al >> final_cx >> final_flags), "bad capture row");
         const auto label = hash + " (case " + std::to_string(index) + ")";
-        Begin(dut, true, cs, ip, al, cx, flags);
-        unsigned previous_status = 0, previous_address = 0, previous_lanes = 0;
-        unsigned t = 0;
-        bool saw_halt = false;
-        while (row >> word) {
-            Require(word.size() == 13 && !saw_halt, "bad cycle in " + label);
-            const auto context = label + " T=" + std::to_string(t++);
-            const auto raw = std::stoull(word, nullptr, 16);
-            const unsigned phase = (raw >> 48) & 15, stat = (raw >> 44) & 15;
-            const unsigned addr = (raw >> 20) & 0xffffff, lanes = (raw >> 16) & 15;
-            const unsigned data = raw & 0xffff;
-            Require(dut.phase == phase, context + ": expected phase " + std::to_string(phase) +
-                                        ", got " + std::to_string(dut.phase));
-            Require(!dut.unsupported, context + ": unsupported instruction");
-            if (phase == Ts) {
-                Require(dut.status == stat && dut.address == addr &&
-                        (stat == Halt || dut.lanes == lanes), context + ": status/address/lanes");
-                previous_status = stat;
-                previous_address = addr;
-                previous_lanes = lanes;
-                saw_halt = stat == Halt;
+        try {
+            Begin(dut, true, cs, ip, al, cx, flags);
+            unsigned previous_status = 0, previous_address = 0, previous_lanes = 0;
+            unsigned t = 0;
+            bool saw_halt = false;
+            while (row >> word) {
+                Require(word.size() == 13 && !saw_halt, "bad cycle in " + label);
+                const auto context = label + " T=" + std::to_string(t++);
+                const auto raw = std::stoull(word, nullptr, 16);
+                const unsigned phase = (raw >> 48) & 15, stat = (raw >> 44) & 15;
+                const unsigned addr = (raw >> 20) & 0xffffff, lanes = (raw >> 16) & 15;
+                const unsigned data = raw & 0xffff;
+                Require(dut.phase == phase, context + ": expected phase " + std::to_string(phase) +
+                                            ", got " + std::to_string(dut.phase));
+                Require(!dut.unsupported, context + ": unsupported instruction");
+                if (phase == Ts) {
+                    Require(dut.status == stat && dut.address == addr &&
+                            (stat == Halt || dut.lanes == lanes), context + ": status/address/lanes");
+                    previous_status = stat;
+                    previous_address = addr;
+                    previous_lanes = lanes;
+                    saw_halt = stat == Halt;
+                }
+                if (phase == Tc) {
+                    Require(dut.status == previous_status && dut.address == previous_address &&
+                            dut.lanes == previous_lanes, context + ": changed latched bus descriptor");
+                    if (previous_status == Write || previous_status == MemWrite)
+                        Require(((dut.wdata ^ data) & LaneMask(previous_lanes)) == 0,
+                                context + ": active write-data lane");
+                    dut.rdata = data;     // drive the actual recorded read response
+                }
+                dut.ready = phase == Tc; // recovered corpus has no wait states
+                Clock(dut);
             }
-            if (phase == Tc) {
-                Require(dut.status == previous_status && dut.address == previous_address &&
-                        dut.lanes == previous_lanes, context + ": changed latched bus descriptor");
-                if (previous_status == Write || previous_status == MemWrite)
-                    Require(((dut.wdata ^ data) & LaneMask(previous_lanes)) == 0,
-                            context + ": active write-data lane");
-                dut.rdata = data;     // drive the actual recorded read response
-            }
-            dut.ready = phase == Tc; // recovered corpus has no wait states
-            Clock(dut);
+            Require(saw_halt && dut.halted && dut.ip == final_ip && dut.al == final_al &&
+                    dut.cx == final_cx && dut.phase == Ti, label + ": final architectural state");
+            constexpr unsigned status_flags = 0x08d5; // OF, SF, ZF, AF, PF, CF
+            Require(((dut.flags ^ final_flags) & status_flags) == 0, label + ": final status flags");
+        } catch (const std::runtime_error &error) {
+            // Begin resets the CPU independently for each hardware capture.
+            ++mismatches;
+            std::cerr << "opcode " << std::hex << opcode << std::dec << " " << error.what() << '\n';
         }
-        Require(saw_halt && dut.halted && dut.ip == final_ip && dut.al == final_al &&
-                dut.cx == final_cx && dut.phase == Ti, label + ": final architectural state");
-        constexpr unsigned status_flags = 0x08d5; // OF, SF, ZF, AF, PF, CF
-        Require(((dut.flags ^ final_flags) & status_flags) == 0, label + ": final status flags");
+        ++cases;
         if (opcode == 0x90) ++nops;
         else if (opcode == 0xe2) ++loops;
         else if (opcode == 0xe4) ++reads;
@@ -127,16 +134,22 @@ void Replay(Vfes_286 &dut, const std::string &path) {
         else if (opcode < 0x40 && (opcode & 7) == 4) ++accumulator[opcode >> 3];
         else throw std::runtime_error("unknown capture opcode");
     }
-    const bool full = accumulator[0] == 5000;
+    const bool sweep = nops == 1000;
+    const bool full = sweep || accumulator[0] == 5000;
     const std::array<unsigned, 8> compact{16, 13, 16, 16, 13, 16, 16, 16};
     for (unsigned i = 0; i < accumulator.size(); ++i)
         Require(accumulator[i] == (full ? 5000 : compact[i]), "missing or extra AL captures");
-    Require(short_jumps == 16 && nops == 16 && loops == 18 && reads == 44 && writes == 52 &&
-            jnes == 20 && jes == 28 && unary_words == 223 && compares == 109,
-            "missing or extra capture rows");
-    std::cout << "PC286 native: 16 NOP, 18 LOOP, 44 IN and 52 OUT at 42h/43h/61h, 20 JNE, "
-                 "28 JE, 223 memory INC/DEC, 109 memory CMP, 16 short JMP, "
-              << (full ? 40000 : 122) << " AL immediate silicon captures match\n";
+    if (sweep)
+        Require(short_jumps == 3964 && loops == 4848 && reads == 4847 && writes == 4847 &&
+                jnes == 5000 && jes == 5000 && unary_words == 224 && compares == 109,
+                "missing or extra sweep rows");
+    else
+        Require(short_jumps == 16 && nops == 16 && loops == 18 && reads == 44 && writes == 52 &&
+                jnes == 20 && jes == 28 && unary_words == 223 && compares == 109,
+                "missing or extra capture rows");
+    std::cout << "PC286 native: " << cases - mismatches << "/" << cases
+              << " silicon captures match, " << mismatches << " differences\n";
+    Require(!mismatches, "hardware replay differences");
 }
 
 void WaitStates(Vfes_286 &dut) {
@@ -2192,6 +2205,39 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
 }
 
 void SegmentEndAndUnsupported(Vfes_286 &dut) {
+    // FFE8: JE/LOOP +12h to HLT at FFFC. Only two code words fit
+    // at the target. Each of the six actual fetches may stretch, the
+    // final idle slot cannot sample READY or request a seventh word.
+    for (unsigned opcode : {0x74u, 0xe2u}) {
+        for (unsigned waits : {0u, 2u, 4u}) {
+            Begin(dut, true, 0x1000, 0xffe8, 0, 2, 0x40);
+            constexpr unsigned offsets[] = {0xffe8, 0xffea, 0xffec, 0xffee, 0xfffc, 0xfffe};
+            unsigned fetches = 0, left = 0;
+            // The fourth prefetch overlaps branch execution. The target
+            // needs both the redirect and a free bus, then two fetches,
+            // two idle refill clocks and two clocks to issue HLT.
+            const unsigned redirect = (opcode == 0x74 ? 10 : 11) + 3 * waits;
+            const unsigned target = std::max(redirect, 4 * (2 + waits));
+            const unsigned last = target + 2 * (2 + waits) + 4;
+            for (unsigned t = 0; t < last; ++t) {
+                Require(!dut.unsupported && !dut.halted, "early halt near CS limit");
+                if (dut.phase == Ts) {
+                    Require(fetches < std::size(offsets) && dut.status == Code && dut.lanes == 3 &&
+                            dut.address == 0x10000 + offsets[fetches], "unexpected CS-limit fetch");
+                    if (fetches == 4) Require(t == target, "wrong branch target clock");
+                    dut.rdata = fetches == 0 ? 0x1200 | opcode : 0x90f4;
+                    ++fetches;
+                    left = waits;
+                }
+                dut.ready = dut.phase == Tc && !left;
+                if (dut.phase == Tc && left) --left;
+                Clock(dut);
+            }
+            Require(dut.halted && dut.phase == Ts && dut.status == Halt && dut.ip == 0xfffd &&
+                    fetches == std::size(offsets), "late halt or missing fetch near CS limit");
+        }
+    }
+
     Begin(dut, true, 0x1000, 0xffff, 0);
     Require(dut.phase == Ts && dut.status == Code && dut.address == 0x1ffff &&
             dut.lanes == 2, "odd segment-end fetch should use only D15:D8");

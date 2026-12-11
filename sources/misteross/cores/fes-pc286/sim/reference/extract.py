@@ -85,7 +85,10 @@ def checked(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture_directory", type=Path)
-    parser.add_argument("--all-al", action="store_true", help="include all 40,000 AL immediate captures")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--sweep", action="store_true",
+                      help="all supported unprefixed cases, including known timing disagreements")
+    mode.add_argument("--all-al", action="store_true", help="include all 40,000 AL immediate captures")
     args = parser.parse_args()
     directory = args.capture_directory
     revoked = set(checked(directory / "revocation_list.txt").decode("ascii").splitlines())
@@ -114,7 +117,7 @@ def main():
                 matches = actual == b"\x90\xf4"
             elif opcode in AL_IMMEDIATE or opcode in (0x74, 0x75, 0xe2, 0xe4, 0xe6, 0xeb):
                 matches = len(actual) == 3 and actual[0] == opcode and actual[2] == 0xf4
-                if matches and opcode in (0xe4, 0xe6):
+                if matches and not args.sweep and opcode in (0xe4, 0xe6):
                     # PIT2 count, PIT control and AT port B use both byte lanes.
                     matches = actual[1] in (0x42, 0x43, 0x61)
             elif opcode == 0xff:
@@ -132,7 +135,10 @@ def main():
             initial = registers(parts[b"INIT"])
             final = {**initial, **registers(parts[b"FINA"])}
             memory_base = 0
-            if opcode in AL_IMMEDIATE and not args.all_al:
+            if args.sweep:
+                if opcode in (0xff, 0x83):
+                    memory_base = initial["ds"] << 4
+            elif opcode in AL_IMMEDIATE and not args.all_al:
                 # Cover every OR AL,03h and AND AL,FCh, plus a bounded
                 # sample of each remaining accumulator operation.
                 if opcode in SPEAKER_MASK:
@@ -178,7 +184,7 @@ def main():
                     continue
                 memory_base = initial["ds"] << 4
             cycles = list(states(parts[b"CYCL"], memory_base))
-            if opcode == 0x83:
+            if not args.sweep and opcode == 0x83:
                 operand = int.from_bytes(actual[2:4], "little")
                 addresses = [int(cycle[2:8], 16) for cycle in cycles if cycle.startswith("15")]
                 expected = [operand, operand + 1] if operand & 1 else [operand]
@@ -189,8 +195,16 @@ def main():
                   f"{final['ip']:04x} {final['ax'] & 255:02x} {final['cx']:04x} {final['flags']:04x}",
                   *cycles)
             emitted += 1
-            if opcode == 0x90 and emitted == 16:
+            if not args.sweep and opcode == 0x90 and emitted == 16:
                 break
+        if args.sweep:
+            # Counts are independent of whether the current RTL matches.
+            expected = {"90.MOO.gz": 1000, "E2.MOO.gz": 4848, "E4.MOO.gz": 4847,
+                        "E6.MOO.gz": 4847, "EB.MOO.gz": 3964, "FF.0.MOO.gz": 112,
+                        "FF.1.MOO.gz": 112, "83.7.MOO.gz": 109}.get(name, 5000)
+            if emitted != expected:
+                raise ValueError(f"incomplete sweep for {name}: {emitted}")
+            continue
         if opcode in AL_IMMEDIATE:
             expected = 5000 if args.all_al else 13 if opcode in SPEAKER_MASK else 16
             if emitted != expected:

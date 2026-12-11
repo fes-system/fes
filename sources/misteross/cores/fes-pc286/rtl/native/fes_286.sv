@@ -108,7 +108,8 @@ module fes_286 (
     // detects the segment limit before the visible 16-bit IP rolls over.
     wire [23:0] base = seg_base[CS];
     logic [16:0] fetch_ip;
-    logic [1:0] initial_reads;
+    logic [2:0] refill_clocks;
+    wire [1:0] refill_slots = refill_clocks[2:1];
     logic [47:0] bytes_q;
     logic [2:0] byte_count;
     logic [3:0] partial_count;
@@ -252,8 +253,7 @@ module fes_286 (
     endtask
 
     wire [23:0] source_segment = seg_base[decoded[0].segment_override ? decoded[0].segment_index : DS];
-    wire cold_ready = initial_reads == 2'd3 ||
-                      (fetch_ip[16] && (phase == 0 || code_done));
+    wire cold_ready = refill_slots == 2'd3;
     wire instruction_boundary = clocks_left == 0 &&
                                 (eu == EU_IDLE || (eu == EU_IORW && io_finish && !io_read));
     // REP checks INTR before the next iteration. Wait for the final
@@ -330,13 +330,13 @@ module fes_286 (
     // a transfer, don't consume any more bytes from the six-byte FIFO.
     // Complete the initial refill burst (Harris cold Jcc has a fourth
     // fetch at T6), then hold sequential requests until resolution.
-    wire fetch = !(transfer_queued && initial_reads == 3) &&
+    wire fetch = !(transfer_queued && cold_ready) &&
                  !loadall && !loadall_start && !halted && !unsupported && !take_intr &&
                  !cmp_prefetch_hold &&
                  eu != EU_INTA_REQ && eu != EU_INTA_WAIT && !fetch_ip[16] &&
                  next_byte_count + (one_byte ? 4'd1 : 4'd2) <= 4'd6 &&
                  !(refill_after_branch && halt_queued &&
-                   (initial_reads == 3 || (initial_reads == 2 && code_done)));
+                   (cold_ready || (refill_slots == 2 && code_done)));
     // The captured direct word INC/DEC cases overlap the final write with
     // the following instruction. An odd operand can retire as its second
     // byte enters Ts. The aligned write leaves one more execution clock.
@@ -522,7 +522,7 @@ module fes_286 (
             refill_after_branch <= 0;
             first_after_refill <= 1;
             cs_read_only <= 0;
-            initial_reads <= 0;
+            refill_clocks <= 0;
             bytes_q <= 0;
             byte_count <= 0;
             partial_count <= 0;
@@ -547,8 +547,16 @@ module fes_286 (
             intr_eligible <= intr_q && intr;
             if (accept && select_fetch)
                 fetch_ip <= fetch_ip + (one_byte ? 17'd1 : 17'd2);
-            if (code_done && initial_reads != 3)
-                initial_reads <= initial_reads + 1'd1;
+            // The first three fetch slots set the earliest dispatch.
+            // At the CS limit the BIU leaves the bus idle, but the IU
+            // still takes the two clocks of each suppressed slot. Harris
+            // LOOP 3424 and JE 2512 both redirect to FFFC and show this.
+            if (!cold_ready) begin
+                if (code_done)
+                    refill_clocks <= refill_clocks + 3'd2;
+                else if (fetch_ip[16] && phase == 0)
+                    refill_clocks <= refill_clocks + 3'd1;
+            end
 
             byte_count <= next_byte_count[2:0];
             if (code_done)
@@ -605,7 +613,7 @@ module fes_286 (
                         decoded_count <= 0;
                         halt_queued <= 0;
                         transfer_queued <= 0;
-                        initial_reads <= 0;
+                        refill_clocks <= 0;
                         refill_after_branch <= 1;
                         first_after_refill <= 1;
                         clocks_left <= 0;
