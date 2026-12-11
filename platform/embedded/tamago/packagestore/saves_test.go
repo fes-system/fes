@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/fes-system/fes/platform/embedded/tamago/atapaged"
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
@@ -201,12 +202,50 @@ func TestSetSavesRootAndLegacyFallback(t *testing.T) {
 	if err != nil || !ok || !bytes.Equal(gotNew, migrated) {
 		t.Fatalf("post-write LoadSavedMedia = (%v, %t, %v)", gotNew, ok, err)
 	}
+	// Seed a legacy ATA delta store on FAT32 first, then switch saves root to FESDATA3.
+	fatDS, err := New(fsys, lease())
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyATA, err := fatDS.OpenATADeltaStore(ctx, "PC386_A")
+	if err != nil {
+		t.Fatalf("legacy OpenATADeltaStore: %v", err)
+	}
+	legacyChunk := bytes.Repeat([]byte{0x19}, 65536)
+	if err := legacyATA.SaveChunk(ctx, 1, legacyChunk); err != nil {
+		t.Fatalf("legacy SaveChunk: %v", err)
+	}
+	legacyMeta := atapaged.CommittedState{Sectors: 2048, Cylinders: 2, Heads: 16, SectorsPerTrack: 63, BaseSHA256: "0123"}
+	if err := legacyATA.SaveCommitted(ctx, legacyMeta); err != nil {
+		t.Fatalf("legacy SaveCommitted: %v", err)
+	}
+
 	ds, err := s.OpenATADeltaStore(ctx, "PC386_A")
 	if err != nil {
 		t.Fatalf("OpenATADeltaStore on FESData3SavesRoot: %v", err)
 	}
-	if err := ds.SaveChunk(ctx, 0, bytes.Repeat([]byte{0x22}, 65536)); err != nil {
+	gotMeta, ok, err := ds.LoadCommitted(ctx)
+	if err != nil || !ok || gotMeta != legacyMeta {
+		t.Fatalf("fallback LoadCommitted = (%+v, %t, %v), want %+v", gotMeta, ok, err, legacyMeta)
+	}
+	gotLegacyChunk, ok, err := ds.LoadChunk(ctx, 1)
+	if err != nil || !ok || !bytes.Equal(gotLegacyChunk, legacyChunk) {
+		t.Fatalf("fallback LoadChunk(1) = (len=%d, %t, %v)", len(gotLegacyChunk), ok, err)
+	}
+
+	newChunk := bytes.Repeat([]byte{0x22}, 65536)
+	if err := ds.SaveChunk(ctx, 0, newChunk); err != nil {
 		t.Fatalf("SaveChunk: %v", err)
+	}
+	if err := ds.SaveCommitted(ctx, legacyMeta); err != nil {
+		t.Fatalf("SaveCommitted on primary: %v", err)
+	}
+	// Legacy chunk 1 remains readable via fallback after primary commit + chunk 0 write.
+	if got0, ok0, err0 := ds.LoadChunk(ctx, 0); err0 != nil || !ok0 || !bytes.Equal(got0, newChunk) {
+		t.Fatalf("primary LoadChunk(0) = (%t, %v)", ok0, err0)
+	}
+	if got1, ok1, err1 := ds.LoadChunk(ctx, 1); err1 != nil || !ok1 || !bytes.Equal(got1, legacyChunk) {
+		t.Fatalf("preserved fallback LoadChunk(1) = (%t, %v)", ok1, err1)
 	}
 	foundDelta := false
 	for path := range fsys.MapFS {

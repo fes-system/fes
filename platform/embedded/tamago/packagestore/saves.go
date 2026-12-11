@@ -203,8 +203,39 @@ func (s *Store) OpenBaseImage(ctx context.Context, req TapeRequest) (img atapage
 	return wrapped, wrapped, nil
 }
 
+type fallbackDeltaStore struct {
+	primary atapaged.DeltaStore
+	legacy  atapaged.DeltaStore
+}
+
+func (f fallbackDeltaStore) LoadChunk(ctx context.Context, chunkIndex uint32) ([]byte, bool, error) {
+	data, ok, err := f.primary.LoadChunk(ctx, chunkIndex)
+	if err != nil || ok {
+		return data, ok, err
+	}
+	return f.legacy.LoadChunk(ctx, chunkIndex)
+}
+
+func (f fallbackDeltaStore) SaveChunk(ctx context.Context, chunkIndex uint32, data []byte) error {
+	return f.primary.SaveChunk(ctx, chunkIndex, data)
+}
+
+func (f fallbackDeltaStore) LoadCommitted(ctx context.Context) (atapaged.CommittedState, bool, error) {
+	state, ok, err := f.primary.LoadCommitted(ctx)
+	if err != nil || ok {
+		return state, ok, err
+	}
+	return f.legacy.LoadCommitted(ctx)
+}
+
+func (f fallbackDeltaStore) SaveCommitted(ctx context.Context, state atapaged.CommittedState) error {
+	return f.primary.SaveCommitted(ctx, state)
+}
+
 // OpenATADeltaStore opens a persistent copy-on-write ATA delta store under
-// FES/SAVES/<key> while this store holds an active writable lease.
+// <savesRoot>/<key> while this store holds an active writable lease. When
+// savesRoot differs from SavesRoot (such as FESDATA3), reads fall back to
+// SavesRoot/<key> while writes go only to <savesRoot>/<key>.
 func (s *Store) OpenATADeltaStore(ctx context.Context, key string) (store atapaged.DeltaStore, err error) {
 	if s == nil || ctx == nil || !ValidSaveKey(key) {
 		return nil, ErrState
@@ -224,7 +255,16 @@ func (s *Store) OpenATADeltaStore(ctx context.Context, key string) (store atapag
 	if !ok {
 		return nil, block.ErrReadOnly
 	}
-	return atapaged.NewFATDeltaStore(vol, s.activeSavesRootLocked()+"/"+key)
+	root := s.activeSavesRootLocked()
+	primary, err := atapaged.NewFATDeltaStore(vol, root+"/"+key)
+	if err != nil || root == SavesRoot {
+		return primary, err
+	}
+	legacy, err := atapaged.NewFATDeltaStore(vol, SavesRoot+"/"+key)
+	if err != nil {
+		return nil, err
+	}
+	return fallbackDeltaStore{primary: primary, legacy: legacy}, nil
 }
 
 func (s *Store) readSaveFile(ctx context.Context, name string, maxBytes int64) (data []byte, ok bool, err error) {

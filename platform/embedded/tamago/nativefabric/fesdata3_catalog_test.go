@@ -5,7 +5,9 @@ package nativefabric
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -327,6 +329,7 @@ func TestEndToEndFESData3Ext4RetainViaStoragePolicy(t *testing.T) {
 func TestReadFESData3GamesLibraryAndBackendPlatforms(t *testing.T) {
 	ctx := context.Background()
 	var entries []ProgramEntry
+	var wantDosSum [32]byte
 	f := newProgramMenuFixtureContext(t, ctx, "", func(f *programMenuFixture) {
 		loader, err := f.r.f.loader.WithDE25StandardCores()
 		if err != nil {
@@ -358,6 +361,7 @@ func TestReadFESData3GamesLibraryAndBackendPlatforms(t *testing.T) {
 		c64Disk[0] = 0x42
 		pc386Disk := make([]byte, packagestore.MinAtaDiskBytes)
 		pc386Disk[511] = 0x55
+		wantDosSum = sha256.Sum256(pc386Disk)
 
 		f.r.f.files.files[FESData3GamesRoot+"/zx81/3D_Maze!.p"] = &fstest.MapFile{Data: zxTapeA}
 		f.r.f.files.files[FESData3GamesRoot+"/zx81/3D-Maze.p"] = &fstest.MapFile{Data: zxTapeB}
@@ -393,7 +397,9 @@ func TestReadFESData3GamesLibraryAndBackendPlatforms(t *testing.T) {
 		t.Fatalf("unexpected c64 entry: %+v", byID["c64-boulder-dash"])
 	}
 	dosEntry, ok := byID["pc386-freedos-13"]
-	if !ok || dosEntry.Request.Disk.Format != packagestore.AtaDiskFormat || dosEntry.Request.Tape != (packagestore.TapeRequest{}) {
+	if !ok || dosEntry.Request.Disk.Format != packagestore.AtaDiskFormat ||
+		dosEntry.Request.Disk.SHA256 != hex.EncodeToString(wantDosSum[:]) ||
+		dosEntry.Request.Tape != (packagestore.TapeRequest{}) {
 		t.Fatalf("unexpected pc386 entry: %+v (ok=%t)", dosEntry, ok)
 	}
 

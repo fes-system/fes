@@ -10,7 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"runtime"
-	"strconv"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/fat"
 )
@@ -136,18 +135,7 @@ func (s *Store) ReadDataDir(ctx context.Context, name string) (entries []fs.DirE
 // HashDataFile streams at most maxBytes of a regular file under an active
 // storage lease and returns its lowercase SHA-256 hex digest and size.
 func (s *Store) HashDataFile(ctx context.Context, name string, maxBytes int64) (digestHex string, size int64, err error) {
-	return s.digestDataFile(ctx, name, maxBytes, maxBytes, false)
-}
-
-// FingerprintDataFile computes a bounded SHA-256 identity over metadata and the
-// first prefixBytes of a regular file so multi-megabyte disk images do not need
-// full streaming at startup.
-func (s *Store) FingerprintDataFile(ctx context.Context, name string, prefixBytes int64) (digestHex string, size int64, err error) {
-	return s.digestDataFile(ctx, name, 1<<40, prefixBytes, true)
-}
-
-func (s *Store) digestDataFile(ctx context.Context, name string, maxFileSize, readLimit int64, header bool) (digestHex string, size int64, err error) {
-	if s == nil || ctx == nil || !pathOK(name) || maxFileSize <= 0 || readLimit <= 0 {
+	if s == nil || ctx == nil || !pathOK(name) || maxBytes <= 0 {
 		return "", 0, ErrState
 	}
 	s.mu.Lock()
@@ -182,21 +170,11 @@ func (s *Store) digestDataFile(ctx context.Context, name string, maxFileSize, re
 	if statErr != nil {
 		return "", 0, statErr
 	}
-	if !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > maxFileSize {
+	if !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > maxBytes {
 		return "", 0, ErrState
 	}
 	wantRead := info.Size()
-	if readLimit < wantRead {
-		wantRead = readLimit
-	}
 	sum := sha256.New()
-	if header {
-		sum.Write([]byte("fes-ata-v1\x00"))
-		sum.Write([]byte(name))
-		sum.Write([]byte{0})
-		sum.Write([]byte(strconv.FormatInt(info.Size(), 10)))
-		sum.Write([]byte{0})
-	}
 	buf := make([]byte, 64<<10)
 	var total int64
 	stalled := 0

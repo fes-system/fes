@@ -3,7 +3,6 @@
 package packagestore
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -107,22 +106,10 @@ func TestStoreReadDataDirHashAndFingerprint(t *testing.T) {
 		t.Fatalf("HashDataFile over cap = %v, want ErrState", err)
 	}
 
-	fp1, size1, err := store.FingerprintDataFile(ctx, "fesdata3/disk-images/freedos.img", 64<<10)
-	if err != nil || size1 != MinAtaDiskBytes || len(fp1) != 64 {
-		t.Fatalf("FingerprintDataFile = (%q, %d, %v)", fp1, size1, err)
-	}
-	// Modifying bytes past the prefix changes full hash, while header + prefix keep fingerprint deterministic.
-	fp2, size2, err := store.FingerprintDataFile(ctx, "fesdata3/disk-images/freedos.img", 64<<10)
-	if err != nil || size2 != size1 || fp2 != fp1 {
-		t.Fatalf("FingerprintDataFile not deterministic: %q vs %q err=%v", fp1, fp2, err)
-	}
-	// Changing a byte in the prefix changes the fingerprint.
-	ataCopy := bytes.Clone(ataDisk)
-	ataCopy[0] ^= 0xff
-	files["fesdata3/disk-images/freedos.img"] = &fstest.MapFile{Data: ataCopy}
-	fp3, _, err := store.FingerprintDataFile(ctx, "fesdata3/disk-images/freedos.img", 64<<10)
-	if err != nil || fp3 == fp1 {
-		t.Fatalf("expected changed prefix byte to alter fingerprint: %q vs %q err=%v", fp3, fp1, err)
+	wantDiskSum := sha256.Sum256(ataDisk)
+	gotDiskHash, gotDiskSize, err := store.HashDataFile(ctx, "fesdata3/disk-images/freedos.img", MaxAtaDiskBytes)
+	if err != nil || gotDiskSize != MinAtaDiskBytes || gotDiskHash != hex.EncodeToString(wantDiskSum[:]) {
+		t.Fatalf("HashDataFile ATA = (%q, %d, %v)", gotDiskHash, gotDiskSize, err)
 	}
 
 	l.mu.Lock()

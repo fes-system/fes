@@ -25,8 +25,6 @@ const (
 	FESData3GamesRoot = "fesdata3/games"
 	// FESData3DiskImagesRoot is Linux's shared PC disk image root on FESDATA3.
 	FESData3DiskImagesRoot = "fesdata3/disk-images"
-
-	ataFingerprintPrefixBytes = 64 << 10
 )
 
 type fesData3SelectionFile struct {
@@ -426,18 +424,11 @@ func ReadFESData3GamesLibrary(ctx context.Context, store *packagestore.Store, in
 					continue
 				}
 
-				var digestHex string
-				var hashedSize int64
-				var hashErr error
-				if rule.slot == fesMediaSlotAtaDisk {
-					digestHex, hashedSize, hashErr = store.FingerprintDataFile(ctx, fullPath, ataFingerprintPrefixBytes)
-				} else {
-					hashLimit := rule.maxBytes
-					if hashLimit <= 0 {
-						hashLimit = rule.exact
-					}
-					digestHex, hashedSize, hashErr = store.HashDataFile(ctx, fullPath, hashLimit)
+				hashLimit := rule.maxBytes
+				if hashLimit <= 0 {
+					hashLimit = rule.exact
 				}
+				digestHex, hashedSize, hashErr := store.HashDataFile(ctx, fullPath, hashLimit)
 				if hashErr != nil {
 					if _, activeErr := store.ActiveReceipt(); activeErr != nil {
 						return nil, errors.Join(hashErr, activeErr)
