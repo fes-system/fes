@@ -1822,6 +1822,52 @@
       "quality_tier": "1"
     },
     {
+      "id": "sim.pc286",
+      "label": "PC/AT 286 (CPU simulation)",
+      "tier": "reference",
+      "covers": [
+        "fes-pc286"
+      ],
+      "paths": [],
+      "recipe": false,
+      "library_standing": null,
+      "in_bootstrap_image": false,
+      "oss_lock": null,
+      "board": "none",
+      "router": "No place-and-route producer. `make sim-fes-pc286` runs the timing probe.",
+      "quartus": "No Quartus flow for this slice.",
+      "features": "12 MHz 80286 CPU, normalized bus, and a ROM probe for PIT and software-timed PC speaker output.",
+      "notes": "Simulation only. Historical timing, DOS boot, Ultima VI audio, packaging and hardware acceptance remain open.",
+      "evidence": [
+        "sources/misteross/cores/fes-pc286/README.md",
+        "sources/misteross/cores/fes-pc286/sim/speaker_tb.sv"
+      ],
+      "oss_note": "No toolchain lock. This directory is not a bitstream.",
+      "tier_role": "reference",
+      "family": null,
+      "variant": null,
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "none",
+        "image_role": "none",
+        "catalog_standing": null
+      },
+      "quality_tier": null
+    },
+    {
       "id": "fes.pc386",
       "label": "`fes.pc386`",
       "tier": "bring-up",

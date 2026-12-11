@@ -59,6 +59,7 @@ Atari ST is still the only optional recipe (`FES_SKIP_OPTIONAL_CORES`). That fla
 | `fes.riscv` | Aging | OSS | — | pad, HDMI | [README](../sources/misteross/cores/fes-riscv/README.md) |
 | `cores/pong` simulation | Reference | — | — | — | [cores](../sources/misteross/docs/cores.md) |
 | PC/XT (FreeDOS) | Current | Quartus | Quartus | disk, keys, HDMI | [README](../sources/misteross/cores/fes-pcxt/README.md) |
+| PC/AT 286 (CPU simulation) | Reference | — | — | CPU, bus, speaker sim | [README](../sources/misteross/cores/fes-pc286/README.md) |
 | pc386 | Bring-up | Quartus | Quartus | disk, keys, mouse, HDMI | [README](../sources/misteross/cores/fes-pc386/README.md) |
 | PCP5 (DE25 diagnostic) | Bring-up | — | — | U/V, x87, AT sim | [README](../sources/misteross/cores/fes-pcp5/README.md) |
 | `fes_i386_cpu` | Shared | — | — | — | [design](../sources/misteross/docs/i386-cpu-design.md) |
