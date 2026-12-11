@@ -49,6 +49,13 @@ func (r *Instance) installRoom() *lua.LTable {
 		L.Push(lua.LString(name))
 		return 1
 	}))
+	// room.modal(open) tells the launcher the room has a menu of its own
+	// open: Back and Y then reach on_input as "back" and "details" until
+	// the room calls room.modal(false).
+	t.RawSetString("modal", L.NewFunction(func(L *lua.LState) int {
+		r.modal = L.ToBool(1)
+		return 0
+	}))
 	// room.core_shown(core_id) follows coreShown: release-only rooms hide
 	// held-back cores except for the core this room was opened for.
 	t.RawSetString("core_shown", L.NewFunction(func(L *lua.LState) int {
@@ -58,7 +65,7 @@ func (r *Instance) installRoom() *lua.LTable {
 	// room.core_presentations() lists the installed cores whose catalog
 	// entry carries machine copy, in catalog order: id, label, family_id,
 	// family_label, mark, model, media, disk, cassette, hint, drive, room,
-	// maker, year, shelf, icon (the icon blob's digest when the entry names
+	// maker, year, system, origin, core_class, shelf, icon (the icon blob's digest when the entry names
 	// one; pass it to image.core_icon) and facts ({label, value} pairs).
 	// stdlib/systems.lua builds its rows
 	// from it.

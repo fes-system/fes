@@ -183,7 +183,9 @@ Command names: `up down left right select back stop search tab tab_prev
 filter_prev filter_next sort favorite view_prev view_next view_picker
 layout_cycle filters details`. While a room is focused, Y / North is Details
 (the launcher opens the shared game-info panel) and is not delivered as
-`search`. Keyboard `i` is Details. A pointer tap on the compact destination
+`search`. A room that publishes no destination gets Y as `details` first, and
+the launcher acts only when `on_input` returns false; a room with
+`room.modal(true)` gets Back and Y as `back` and `details`. Keyboard `i` is Details. A pointer tap on the compact destination
 strip is the same Details path. `search` still arrives from `/` or `f`
 when those keys are used. See [rooms-controller-bindings.md](rooms-controller-bindings.md).
 
@@ -198,7 +200,7 @@ preference), `room.core_shown(core_id)` (true for every ID when Show all cores
 is on; otherwise true for planned v1 and v2 cores and the nonempty core the
 room was opened for, and false for an empty or other held-back ID),
 `room.kit_name()` (the kit's name from Settings › About, empty when the
-launcher is not a kit's own display), `room.core_presentations()` (the installed cores whose saved catalog entry has
+launcher is not a kit's own display), `room.modal(open)` (true while the room shows a menu of its own: the launcher then delivers Back as `back` and Y as `details` to `on_input` instead of acting on them; call it with false when the menu closes), `room.core_presentations()` (the installed cores whose saved catalog entry has
 a `presentation`, in its `order`: `id`, `label`, `family_id`, `family_label`,
 `mark`, `model`, `media`, `disk`, `cassette`, `hint`, `drive`, `room`, `shelf`,
 `maker`, `year`, `system`, `origin`, `core_class`,
@@ -390,7 +392,7 @@ copy and reports the id as `launcher_action`. There is no `rooms.action`
 call.
 
 `kind = "family"` is a computer family on Home. Confirm opens `room_id`,
-the family's core screen or workbench, on `core_id` and `game_id` (both optional; a
+the family's system view (or the room its presentation names), on `core_id` and `game_id` (both optional; a
 present `core_id` must be a safe token), where the model is chosen:
 
 ```lua
@@ -632,7 +634,7 @@ directory separators inside the pack (`require "lib.paths"` →
 | `play_on` | One game's Play-on list: `load(game_key, fn(rows, err))` pairs each release from `library.releases` with the installed cores that run it (rows `{game, core_id, system, label, model, origin, port, ready, word}`, FES native before ports); `default(rows)` is the row to pre-select (last core picked for the last system picked, else a Ready core remembered for another listed system, else the first Ready row); `pick(row)` remembers a pick in the room's store |
 | `retro` | The 2× pixel-grid drawing kit for the late-90s look. `grid()` is `{scale, w, h, ox, oy}`: a logical grid of at least 512×300 (640×360 at 1280×720, 512×300 at 1024×600) scaled by one integer. Every call takes that grid and logical coordinates: `rect`, `bevel(g, x, y, w, h[, {fill, light, dark, inset}])`, `text(g, str, x, y[, {size=8, face, title, color, max_w, align}])` (size 8 is the pixel face's design size and half the terminal face's, so both land on whole pixels; `title = true` uses `room.theme.title_face`, otherwise `body_face`), `measure`, `fit` (cut with "..." to a width), `wrap` (lines within a width; a word wider than it is cut), `background` (the theme's dithered gradient), `select_bar` (highlight to highlight_end), `focus` (2-px frame and a ▶ that blinks unless `room.reduced_motion`), `boxart(g, x, y, w, h, {title, mark, class})` (generated cover for a title without one: class-coloured dithered body, system mark band, title in the pixel face), `cover_art()` (core id → class and mark; build it on load and `on_resume`, not per frame), `cover(g, game, x, y, w, h, art)` (the game's cover image when loaded, else `boxart` in its core's class colour), `hit` (`gfx.hit` in logical pixels), `footer(g, legend)` (the bottom legend bar) |
 | `setup` | First-run setup chrome: `layout`, the header with its step tracker, `buttons`, `footer`, `wrap`, `text` |
-| `widgets.core_screen` | The core screen for one computer family: model, drives and games. Call the returned function; the family comes from `room.initial_core_id` |
+| `widgets.core_screen` | The system view for one machine: model row, machine card, drive, games and a Y menu. Call the returned function; the machine comes from `room.initial_core_id` |
 | `widgets.system_workbench` | Shared system workbench; call the returned function with an optional fixed `core_id` |
 | `widgets.list` | focusable scrolling rows: `new{x,y,w,h,row_h,items,id}`, `input(cmd)`, `selected()`, `set_items`, `on_hover/on_activate(id)`, `draw{label=, background=, focus_color=}` |
 | `widgets.grid` | cover/icon grid with the library's focus rules: `new{x,y,w,h,cell_w,cell_h,gap,items,id}`, same methods, `draw{cover=fn(item), label=fn(item), plate=, hide_labels=}` |
@@ -647,7 +649,7 @@ is not a gate unless the room script adds that mechanic itself. See
 
 ## Built-in rooms (`ui/rooms/examples`)
 
-The launcher ships two navigation screens, the core screen, two internal setup
+The launcher ships two navigation screens, the system view, two internal setup
 templates, and an internal Coleco title browser opened from the Coleco tile on Home. Old demo
 rooms and the separate C64 wrapper are removed. Independently installed room
 packs still use the same authoring, install, rollback and nested-room APIs.
@@ -657,7 +659,7 @@ packs still use the same authoring, install, rollback and nested-room APIs.
 | `example.home` | **GAMES / SYSTEMS Home** in the late-90s look (stdlib `retro`): the kit's default Home. `destination_panel = "none"`. GAMES: a Continue strip (recents), a filter rail (All, Favourites, Recent, Computers, Consoles, Handhelds, Arcade) and a cover shelf from `library.window{by_game = true}` with an info line (readiness word and one chip per system from stdlib `play_on`). A game with exactly one Ready release is published as that game, so Confirm plays it; any other is published unresolved and Confirm opens `example.game-info` on it. SYSTEMS: a class rail with counts and a wall of machine tiles (families from stdlib `families`, consoles and arcades outside one) grouped by maker under headings; the wall scrolls by rows to keep focus in view, Up and Down move between rows. Only tiles with a MiSTer port are badged (`PORT`, `+PORT` beside FES models). A tile is published as a family, so Confirm opens its core screen. LB/RB switch tabs; the last tab is stored and opens next time. The header's right end lists the routes: Settings, plus Library and Systems unless `room.release_only`, and Get More with `room.has_catalog`; Up from the top row reaches them. While `room.setup.unfinished`, a Finish setup banner (`setup_resume`) takes the Continue slot. The footer's right end shows the kit name (`room.kit_name`). |
 | `example.game-info` | Internal **Game info** opened by `example.home` with `rooms.open("example.game-info", {game_id = id})`; Back returns to Home. Cover, year, genre and series, and the Play-on list: each release paired with a core that runs it (stdlib `play_on`), FES native cores before ports, each with its `FES` or `PORT` badge and Ready word. The focused row is published as that game, so Confirm plays it; focusing a row remembers it as the pick. |
 | `example.computers` | **Systems**: prepared systems, models and editions. Confirm launches; Set up opens the selected model's setup. Add system stays available with an empty library. |
-| `example.core` | Internal **core screen** for one computer family ([design](../../../docs/ux/references/core-screens/README.md)): the computer and its fixed facts on the left, its drive and its games on the right. Model chooses the variant; a game row starts that exact entry; the drive row and its button choose media for next start, or change it in a running machine. The ZX81 family adds Expansions, which opens `example.hardware`. The Atari ST and PC/XT add Your disks, which opens that family's disk shelf; a PC/XT title with no disk shows the host's start disk (`start_disks`, the bundled FreeDOS disk) in drive A. Opened from Home for the ZX81, Spectrum, Atari ST, Commodore 64 and PC/XT families. |
+| `example.core` | Internal **system view** for one machine, opened from Home's SYSTEMS wall for every family whose presentation names no room of its own, including cores with no presentation. `destination_panel = "none"`; retro look. The model row lists the family's models, then installed cores of the same `system` from other families (a port tagged PRT); LB/RB step it. The machine card shows the mark, an FES or PORT badge, readiness and up to five facts over one Start button (Set up, Return to play and Stop when they apply). The right column has the drive row (Confirm chooses media for next start, or changes it in a running machine; Next disk while a set runs) and the games for the model; a game row starts that exact entry. A PC/XT title with no disk shows the host's start disk (`start_disks`, the bundled FreeDOS disk) in drive A. Y opens the menu: About (facts, origin and catalog credits), Firmware, Expansions for the ZX81 family (opens `example.hardware`), Your disks for the Atari ST and PC/XT, and Add a disk or tape to the focused game; Back or Y closes it (`room.modal`). |
 | `example.system` | Internal **System setup** template for registered families and their hardware variants, including PC/XT and PC 386. Next system changes family; Variant chooses the model. Entry, edition, media and expansion selections keep exact core/package identities. |
 | `example.welcome` | **First-run setup, step 1** (#1345): what FES is, the six default computer families and what is built in. Continue (`setup_continue`) or Skip setup (`setup_skip`). `destination_panel = "none"`. |
 | `example.setup-controllers` | **First-run setup, step 2** (#980): waits for a pad (Continue with keyboard), then lists each pad with its player, connection, layout, and `Tested` badge (`tested` from `room.pads()`, #1348), lights the shown pad's held buttons, and offers Continue, Swap A / B (`setup_swap_ab`) and Controller settings (`controllers`). Bluetooth pads pair by holding their pairing button; the step says so. |

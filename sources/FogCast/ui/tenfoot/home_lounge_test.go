@@ -206,11 +206,11 @@ func writeHomeScreenshot(t *testing.T, snap Snapshot, name string) {
 func TestHomeWorkbenchReturnsToTheSameFamily(t *testing.T) {
 	for _, tc := range []struct {
 		label, coreID string
-		room          string // the core screen, or the workbench for a family without one yet
+		room          string // the system view every family opens
 	}{
 		{"ZX Spectrum", "fes.spectrum", coreRoomID},
 		{"PC/XT", "fes.pcxt-dos", coreRoomID},
-		{"PC 386", "fes.pc386", systemRoomID},
+		{"PC 386", "fes.pc386", coreRoomID},
 	} {
 		t.Run(tc.coreID, func(t *testing.T) {
 			cores := append(homeFixtureCores(), localcores.Core{PackageID: strings.Repeat("9", 64), CoreID: tc.coreID, Name: tc.label, Needs: "none", Launchable: true})

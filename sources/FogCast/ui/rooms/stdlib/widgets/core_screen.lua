@@ -1,61 +1,101 @@
--- The core screen: one computer family's model, drives and games
--- (docs/ux/references/core-screens). It uses the ordinary library launch,
--- setup and media paths; only navigation lives in room storage.
+-- The system view: one machine's model, drive and games, in the late-90s
+-- look (stdlib retro's grid, theme colours and faces). Every core opens it,
+-- with or without a catalog presentation. The main path is model, drive,
+-- games and one Start; the rest (About, Firmware, Expansions, disk tools)
+-- sits under the Y menu. It uses the ordinary library launch, setup and
+-- media paths; only navigation lives in room storage.
 return function()
 local systems = require "systems"
 local families = require "families"
 local selected_core = room.initial_core_id or ""
-local function spec()
-  return systems.by_id[selected_core] or {
-    label = "Unsupported system", mark = selected_core, media = "Media",
-  }
+
+local nav = store.get("navigation", {})
+local initial_game_id = room.initial_game_id or ""
+local family_variants = type(nav.family_variants) == "table" and nav.family_variants or {}
+local core_choices = type(nav.core_choices) == "table" and nav.core_choices or {}
+if selected_core == "" and systems.by_id[nav.core_id or ""] then selected_core = nav.core_id end
+if selected_core == "" then
+  local first = systems.families[1]
+  selected_core = first and first.variants[1].id or ""
 end
-local function family()
-  return systems.family_by_core[selected_core] or {
-    id = selected_core, label = "Unsupported system", variants = {{id = selected_core}},
-  }
+-- A core with no catalog presentation still gets this view: a bare row
+-- named by its catalog label and a family of its own.
+if selected_core ~= "" and not systems.by_id[selected_core] then systems.add_bare(selected_core) end
+
+local function spec() return systems.row(selected_core) end
+local function family() return systems.family(selected_core) end
+local function model_name(row) return row.model or row.mark or row.label or row.id end
+
+-- The model row: the family's models, then other installed cores of the
+-- same systems (a port of the machine from another family), native first.
+local variants_for, variants_list = nil, {}
+local function variants()
+  local fam = family()
+  if variants_for == fam then return variants_list end
+  local out, seen, sys = {}, {}, {}
+  for _, v in ipairs(fam.variants) do
+    out[#out + 1] = v
+    seen[v.id] = true
+    if v.system and v.system ~= "" then sys[v.system] = true end
+  end
+  local extra = {}
+  for _, row in ipairs(systems.rows) do
+    if not seen[row.id] and row.system and sys[row.system] then extra[#extra + 1] = row end
+  end
+  table.sort(extra, function(a, b)
+    local pa, pb = a.origin == "mister-port", b.origin == "mister-port"
+    if pa ~= pb then return pb end
+    return false
+  end)
+  for _, row in ipairs(extra) do out[#out + 1] = row end
+  variants_for, variants_list = fam, out
+  return out
 end
-local function model_name(row) return row.model or row.mark or row.id end
--- The launcher shows a family's firmware card: once on its first opening,
--- and again from the Firmware button.
-local function firmware_info(first_use)
-  if not systems.by_id[selected_core] then return end
+local function variant_ids()
   local ids = {}
-  for _, variant in ipairs(family().variants) do ids[#ids + 1] = variant.id end
+  for _, v in ipairs(variants()) do ids[#ids + 1] = v.id end
+  return ids
+end
+-- The family a model belongs to, for navigation memory: a port picked from
+-- the model row is remembered against the family the view was opened for.
+local home_family = family().id
+
+-- The launcher shows a family's firmware card: once on its first opening,
+-- and again from the menu.
+local function firmware_info(first_use)
+  if selected_core == "" then return end
+  local ids = {}
+  for _, v in ipairs(family().variants) do ids[#ids + 1] = v.id end
   hardware.firmware_info({core_id=selected_core, family_id=family().id, family_label=family().label, core_ids=ids, first_use=first_use})
 end
-local function rgb(r, g, b, a)
-  if a then return {r = r, g = g, b = b, a = a} end
-  return {r = r, g = g, b = b}
-end
-local LIGHT = {
-  paper = rgb(244, 240, 232), panel = rgb(255, 252, 245),
-  raised = rgb(233, 230, 220), muted = rgb(83, 98, 90),
-  ink = rgb(36, 54, 49), line = rgb(206, 207, 192),
-  accent = rgb(35, 90, 70), light = rgb(252, 252, 243),
-  warm = rgb(246, 235, 203), warm_bar = rgb(217, 180, 92),
-}
-local DARK = {
-  paper = {r = 20, g = 25, b = 24, a = 200}, panel = rgb(32, 39, 37),
-  raised = rgb(48, 57, 54), muted = rgb(190, 204, 194),
-  ink = rgb(237, 243, 233), line = rgb(74, 86, 80),
-  accent = rgb(200, 227, 172), light = rgb(32, 55, 39),
-  warm = rgb(48, 57, 54), warm_bar = rgb(217, 180, 92),
-}
-local C, overlay = LIGHT, false
+
+-- Colours and faces from the theme (retro by default).
+local T, overlay = {}, false
+local TITLE, BODY = "bold", "regular"
 local function appearance()
   overlay = room.overlay and true or false
-  C = overlay and DARK or LIGHT
+  T = room.theme or {}
+  TITLE = T.title_face or "bold"
+  BODY = T.body_face or "regular"
 end
 local function same_appearance()
   return (room.overlay and true or false) == overlay
 end
+local function class_color(name) return (T.classes or {})[name] or T.accent end
 
--- Layout, in a 1120 by 630 picture scaled to the room.
-local LEFT_X, LEFT_W = 24, 344
-local RIGHT_X, RIGHT_W = 388, 708
-local TOP_Y, BOTTOM_Y = 112, 618
-local ROW_H, ROW_GAP = 44, 6
+-- The logical grid (see stdlib retro): whole-pixel layout at an integer scale.
+local scale, ox, oy, W, H = 1, 0, 0, 640, 360
+local function measure_grid()
+  local RW, RH = room.width or 1280, room.height or 720
+  scale = math.max(1, math.floor(math.min(RW / 512, RH / 300)))
+  W, H = math.floor(RW / scale), math.floor(RH / scale)
+  ox, oy = math.floor((RW - W * scale) / 2), math.floor((RH - H * scale) / 2)
+end
+local HEAD_H, TOP_Y = 20, 48
+local ROW_H, ROW_GAP = 18, 3
+local function left_w() return math.floor(W * 0.32) end
+local function right_x() return 8 + left_w() + 8 end
+local function bottom_y() return H - 22 end
 
 local games, all_entries = {}, {}
 local game_i, scroll, scroll_pending = 1, 0, true
@@ -79,43 +119,45 @@ local library_generation = 0
 local library_error = ""
 local library_loaded = false
 local library_more = false
--- The picture is kept in three parts, each a list of paint rows with its
--- controls: the header and model row, the computer panel, and the drive and
--- games. A part is rebuilt only when what it shows changed, and one draw
--- rebuilds at most one part, so no one callback builds the whole screen (#1770: a kit starting a core leaves little time for a callback).
+-- The Y menu: nil when closed; "items" or "about" when open.
+local menu, menu_i = nil, 1
+-- The About page's catalog entry for the selected core, once read.
+local about_entry, about_core, about_reading = nil, "", false
+-- The picture is kept in parts, each a list of paint rows with its
+-- controls: the header and model row, the machine panel, the drive, the
+-- games, and the footer with the menu. A part is rebuilt only when what it
+-- shows changed, and one draw rebuilds at most one part, so no one callback
+-- builds the whole screen (#1770: a kit starting a core leaves little time
+-- for a callback).
 local pool, sink, control_sink = {}, nil, nil
 local head = {rows = {}, controls = {}, sig = nil}
 local upper = {rows = {}, controls = {}, sig = nil}
 local lower = {rows = {}, controls = {}, sig = nil}
--- The games list is its own part: the drives above it and the list are each
--- a large build, and one draw builds at most one part.
 local listing = {rows = {}, controls = {}, sig = nil}
--- Where the drives part ended; the games part starts there.
+local top = {rows = {}, controls = {}, sig = nil}
+-- Where the drive part ended; the games part starts there.
 local games_y = TOP_Y
 local opening = {rows = {}, controls = {}}
 local cmds = {}
 local heights = {}
-local scale, ox, oy = 1, 0, 0
 local boot = 0
 local held_w, held_h, held_rev, held_overlay, held_session = -1, -1, -1, false, ""
 local visible_games = 1
 
-local nav = store.get("navigation", {})
-local initial_game_id = room.initial_game_id or ""
-local family_variants = type(nav.family_variants) == "table" and nav.family_variants or {}
-local core_choices = type(nav.core_choices) == "table" and nav.core_choices or {}
-if selected_core == "" and systems.by_id[nav.core_id or ""] then selected_core = nav.core_id end
-if selected_core == "" then
-  local first = systems.families[1]
-  selected_core = first and first.variants[1].id or ""
-end
+local chosen = initial_game_id ~= "" and initial_game_id or (core_choices[selected_core] or {}).game_id or ""
 -- A family tile opens the family, not one model: return to the model last
 -- browsed there unless a game was asked for.
 if initial_game_id == "" then
-  local last = family_variants[family().id]
-  if last and systems.family_by_core[last] == systems.family_by_core[selected_core] then selected_core = last end
+  local last = family_variants[home_family]
+  if last and last ~= selected_core and systems.by_id[last] then
+    for _, v in ipairs(variants()) do
+      if v.id == last then
+        selected_core = last
+        chosen = (core_choices[selected_core] or {}).game_id or ""
+      end
+    end
+  end
 end
-local chosen = initial_game_id ~= "" and initial_game_id or (core_choices[selected_core] or {}).game_id or ""
 local message = ""
 
 local function take()
@@ -157,12 +199,14 @@ local function rect(x, y, w, h, c)
   row[7], row[8], row[9] = nil, nil, nil
   push(row)
 end
-local function px(size) return math.max(12, math.floor(size * scale)) end
-local function text(s, x, y, size, c, w, bold, align)
+-- Text sizes are logical, as in stdlib retro: 8 is the pixel face's design
+-- size and the terminal face's half size.
+local function px(size, face) return size * scale * (face == "terminal" and 2 or 1) end
+local function text(s, x, y, size, c, w, face, align)
   if not s or s == "" then return end
   local row = take()
   row[1], row[2], row[3], row[4] = "t", s, ox + x * scale, oy + y * scale
-  row[5], row[6], row[7], row[8], row[9] = px(size), c or C.ink, (w or 0) * scale, bold or false, align or "left"
+  row[5], row[6], row[7], row[8], row[9] = px(size, face), c or T.text, (w or 0) * scale, face or BODY, align or "left"
   push(row)
 end
 local function hit(id, x, y, w, h)
@@ -171,22 +215,46 @@ local function hit(id, x, y, w, h)
   row[7], row[8], row[9] = nil, nil, nil
   push(row)
 end
--- Text height in picture units for a picture-unit size.
-local function text_height(size, bold)
-  local p = px(size)
-  local key = bold and -p or p
+-- Text height in logical pixels.
+local function text_height(size, face)
+  local p = px(size, face)
+  local key = face .. p
   local h = heights[key]
   if not h then
-    local _, measured = gfx.measure("Ag", p, bold)
+    local _, measured = gfx.measure("Ag", p, face)
     h = measured
     heights[key] = h
   end
-  return h / scale
+  return math.ceil(h / scale)
 end
 -- families.measure remembers results, so a repaint does not measure again.
-local function text_width(s, size, bold)
-  local w = families.measure(s, px(size), bold)
-  return w / scale
+local function text_width(s, size, face)
+  local w = families.measure(s, px(size, face), face)
+  return math.ceil(w / scale)
+end
+local function bevel(x, y, w, h, fill, inset)
+  local light, dark = T.bevel_light, T.bevel_dark
+  if inset then light, dark = dark, light end
+  rect(x, y, w, h, fill or T.raised)
+  rect(x, y, w, 1, light)
+  rect(x, y, 1, h, light)
+  rect(x, y + h - 1, w, 1, dark)
+  rect(x + w - 1, y, 1, h, dark)
+end
+local bars = {}
+local function select_bar(x, y, w, h)
+  local top_c, bottom_c = T.highlight, T.highlight_end or T.highlight
+  if top_c == bottom_c then
+    rect(x, y, w, h, top_c)
+    return
+  end
+  local key = w .. "x" .. h .. top_c .. bottom_c
+  local img = bars[key]
+  if not img then
+    img = image.gradient(w, h, top_c, bottom_c, math.max(2, math.min(h, 8)))
+    bars[key] = img
+  end
+  image_row(img, x, y, w, h)
 end
 local function outline(x, y, w, h, t, c)
   rect(x, y, w, t, c)
@@ -194,51 +262,52 @@ local function outline(x, y, w, h, t, c)
   rect(x, y, t, h, c)
   rect(x + w - t, y, t, h, c)
 end
+-- Focus: a frame outside the control and a ▶ before it.
+local function focus_mark(x, y, w, h)
+  outline(x - 2, y - 2, w + 4, h + 4, 1, T.text)
+  text("▶", x - 11, y + math.floor((h - 8) / 2), 8, T.highlight, 0, "pixel")
+end
 local function control(id, x, y, w, h, enabled, fn)
   hit(id, x, y, w, h)
   control_sink[#control_sink + 1] = {id = id, enabled = enabled and true or false, fn = fn}
 end
 local function find_control(id)
-  for _, c in ipairs(head.controls) do if c.id == id then return c end end
-  for _, c in ipairs(upper.controls) do if c.id == id then return c end end
-  for _, c in ipairs(lower.controls) do if c.id == id then return c end end
-  for _, c in ipairs(listing.controls) do if c.id == id then return c end end
+  for _, part in ipairs({head, upper, lower, listing, top}) do
+    for _, c in ipairs(part.controls) do if c.id == id then return c end end
+  end
   return nil
 end
 local function has_control(id) return find_control(id) ~= nil end
--- filled marks the screen's main action; focus is an outline outside it.
-local function button(id, label, x, y, w, h, enabled, fn, filled)
+-- primary marks the screen's main action.
+local function button(id, label, x, y, w, h, enabled, fn, primary)
   local on = enabled and true or false
-  if id == focus then outline(x - 4, y - 4, w + 8, h + 8, 3, C.accent) end
-  rect(x, y, w, h, C.line)
-  rect(x + 1, y + 1, w - 2, h - 2, (filled and on) and C.accent or (on and C.panel or C.raised))
-  local size = math.min(19, h - 14)
-  local bold = on
-  local th = text_height(size, bold)
-  local color = (filled and on) and C.light or (on and C.ink or C.muted)
-  text(label, x + 8, y + (h - th) / 2, size, color, w - 16, bold, "center")
+  if primary and on then
+    select_bar(x, y, w, h)
+  else
+    bevel(x, y, w, h, on and T.raised or T.surface)
+  end
+  local th = text_height(8, TITLE)
+  text(label, x + 6, y + math.floor((h - th) / 2), 8, on and T.on_accent or T.bevel_dark, w - 12, TITLE, "center")
+  if id == focus and not menu then focus_mark(x, y, w, h) end
   control(id, x, y, w, h, on, fn)
 end
-local function chip(label, x, y, filled)
-  local size = 15
-  local tw, th = text_width(label, size, true), text_height(size, true)
-  local w, h = tw + 18 + (filled and 0 or 5), th + 6
-  rect(x, y, w, h, filled and C.accent or C.raised)
-  if not filled then rect(x, y, 5, h, C.ink) end
-  text(label, x + 9 + (filled and 0 or 5), y + 3, size, filled and C.light or C.ink, 0, true)
+local function badge(label, x, y, fill)
+  local w = text_width(label, 8, "pixel") + 6
+  rect(x, y, w, 11, fill)
+  text(label, x + 3, y + 2, 8, T.text, 0, "pixel")
   return w
 end
--- Wrapped lines are kept per text, size, width and scale: the fixed facts
--- wrap the same way on every repaint.
+-- Wrapped lines are kept per text, width and scale: the fixed facts wrap
+-- the same way on every repaint.
 local wrapped, wrapped_scale = {}, 0
-local function wrap(s, size, w)
+local function wrap(s, w)
   if wrapped_scale ~= scale then wrapped, wrapped_scale = {}, scale end
-  local key = size .. ":" .. w .. ":" .. s
+  local key = w .. ":" .. s
   if wrapped[key] then return wrapped[key] end
   local lines, cur = {}, ""
   for word in string.gmatch(s, "%S+") do
     local try = cur == "" and word or (cur .. " " .. word)
-    if cur ~= "" and text_width(try, size, false) > w then
+    if cur ~= "" and text_width(try, 8, BODY) > w then
       lines[#lines + 1] = cur
       cur = word
     else
@@ -250,8 +319,17 @@ local function wrap(s, size, w)
   return lines
 end
 
+local variant_set_for, variant_set = nil, {}
+local function in_view(core_id)
+  if variant_set_for ~= variants() then
+    variant_set = {}
+    for _, v in ipairs(variants()) do variant_set[v.id] = true end
+    variant_set_for = variants()
+  end
+  return variant_set[core_id or ""] == true
+end
 local function is_system(g)
-  return type(g) == "table" and systems.family_by_core[g.core_id or ""] == family() and g.id and g.id ~= ""
+  return type(g) == "table" and in_view(g.core_id) and g.id and g.id ~= ""
 end
 local function title_of(g)
   local line = g.title or g.id
@@ -260,7 +338,7 @@ local function title_of(g)
 end
 local function media_word(g)
   if g.media_role == "disk" then return "Disk" end
-  if g.media_role == "cassette" then return spec().disk and "Tape" or (spec().media:match("^%a+") or "Tape") end
+  if g.media_role == "cassette" then return spec().disk and "Tape" or ((spec().media or ""):match("^%a+") or "Tape") end
   return ""
 end
 -- A disk set: disk 1 is the row's own medium, then more_media in order.
@@ -289,17 +367,17 @@ local function game_sub(g)
   if g.core_entry_kind == "machine" then return "The computer on its own" end
   local n = set_size(g)
   if n > 1 then return n .. " " .. string.lower(media_word(g)) .. "s" end
-  return media_word(g)
+  return string.lower(media_word(g))
 end
 local function focused()
   return games[game_i]
 end
 local function remember()
-  if not systems.by_id[selected_core] then return end
+  if selected_core == "" then return end
   local game = focused()
   local game_id = game and game.id or chosen
   if game_id ~= "" then chosen = game_id end
-  family_variants[family().id] = selected_core
+  family_variants[home_family] = selected_core
   core_choices[selected_core] = {game_id = game_id}
   store.set("navigation", {
     family_variants = family_variants, core_choices = core_choices,
@@ -357,8 +435,8 @@ local function place(list)
     if asked and asked.core_entry_kind == "machine" then
       -- A family tile names the family's machine entry, not a game: return
       -- to the model and game last browsed there.
-      local last = family_variants[family().id]
-      if last and systems.family_by_core[last] == family() then selected_core = last end
+      local last = family_variants[home_family]
+      if last and in_view(last) then selected_core = last end
       chosen = (core_choices[selected_core] or {}).game_id or ""
     elseif asked then
       selected_core = asked.core_id
@@ -385,7 +463,7 @@ local function place(list)
     message = "That " .. spec().label .. " game is no longer in your library."
   end
   initial_game_id = ""
-  if #games == 0 and (focus == "game" or focus == "drive" or focus == "media") then focus = "start" end
+  if #games == 0 and (focus == "game" or focus == "drive" or focus == "next_disk") then focus = "start" end
   -- The list's height is known only when it is drawn; it places the window.
   scroll_pending = true
   rev = rev + 1
@@ -445,7 +523,7 @@ local function this_machine()
   local game = focused()
   return live and game and live.state == "active" and live.game_id == game.id
 end
--- What the computer's panel says about starting: a chip and one line.
+-- What the machine panel says about starting: a word and one line.
 local function readiness()
   if hardware_unavailable then return "Unavailable", "Can't check this computer right now." end
   if running_game() then return "Running", "Running on this TV." end
@@ -464,21 +542,23 @@ local function readiness()
 end
 
 local function choose_core(core_id)
-  if core_id == selected_core or not systems.by_id[core_id] then return end
+  if core_id == selected_core or not in_view(core_id) then return end
   remember()
   selected_core = core_id
   chosen = (core_choices[core_id] or {}).game_id or ""
   message = library_error
   local keep = focus
+  -- The library read asked for every model in the row, so the new model's
+  -- games are already here.
   place(all_entries)
   focus = keep
   remember()
 end
 local function step_model(d)
-  local variants = family().variants
-  for i, variant in ipairs(variants) do
-    if variant.id == selected_core then
-      local to = variants[i + d]
+  local list = variants()
+  for i, v in ipairs(list) do
+    if v.id == selected_core then
+      local to = list[i + d]
       if to then choose_core(to.id) end
       return
     end
@@ -552,179 +632,6 @@ local function open_media()
   hardware.open_media({game_id=game.id, core_id=game.core_id, package_id=game.package_id, expected_media_id=game.media_id or ""})
 end
 
-local function paint_opening()
-  begin(opening)
-  appearance()
-  clear_row(C.paper)
-  rect(24, 18, 18, 5, C.accent)
-  text("FES", 50, 14, 24, C.ink, 80, true)
-  text(family().label, 118, 17, 19, C.ink, 400)
-  text("Opening the " .. family().label .. "…", 24, 84, 22, C.muted, 700)
-  gfx.paint(opening.rows)
-end
-
-local function header()
-  rect(24, 18, 18, 5, C.accent)
-  text("FES", 50, 14, 24, C.ink, 80, true)
-  rect(104, 16, 2, 26, C.line)
-  text("Computers", 118, 15, 22, C.ink, 360)
-  button("back", "Back", 860, 10, 110, 38, true, function() rooms.back() end)
-  button("home", "Home", 984, 10, 110, 38, true, function() rooms.home() end)
-  rect(0, 56, 1120, 2, C.line)
-end
-
-local function models()
-  local variants = family().variants
-  local tw = text_width(family().label, 30, true)
-  text(family().label, 24, 66, 30, C.ink, 700, true)
-  if #variants < 2 then return end
-  local x, y = 24 + tw + 28, 70
-  text("Model", x, y + 6, 15, C.muted, 80)
-  x = x + text_width("Model", 15, false) + 12
-  for _, variant in ipairs(variants) do
-    local on = variant.id == selected_core
-    local name = model_name(variant)
-    local w, h = text_width(name, 16, on) + 24, 30
-    rect(x, y, w, h, on and C.panel or C.raised)
-    if on then
-      outline(x, y, w, h, 2, C.line)
-      rect(x, y + h - 4, w, 4, C.accent)
-      if focus == "model" then outline(x - 4, y - 4, w + 8, h + 8, 3, C.accent) end
-    end
-    text(name, x + 12, y + (h - text_height(16, on)) / 2, 16, on and C.ink or C.muted, 0, on)
-    local id = variant.id
-    hit("model:" .. id, x, y, w, h)
-    x = x + w + 8
-  end
-  control_sink[#control_sink + 1] = {id = "model", enabled = true, fn = function() end}
-end
-
--- Buttons stack up from the bottom of the computer panel: the main action
--- last, so it is always in the same place.
-local function left_buttons()
-  local game = focused()
-  local state = play_state()
-  local known = systems.by_id[selected_core] ~= nil
-  local idle = state == "idle" and not hardware_unavailable and known
-  local out = {}
-  if family().id == "zx81" then
-    -- The workshop reads the machine itself, so it opens in any state.
-    out[#out + 1] = {id = "expansions", label = "Expansions", enabled = known, fn = function()
-      local at = focused()
-      rooms.open("example.hardware", {game_id = at and at.id or "", core_id = selected_core})
-    end}
-  end
-  out[#out + 1] = {id = "firmware", label = "Firmware", enabled = known, fn = function() firmware_info(false) end}
-  local name = model_name(spec())
-  if running_game() then
-    out[#out + 1] = {id = "stop", label = "Stop the " .. name, enabled = true, fn = function() if live then session.stop(live) end end}
-    out[#out + 1] = {id = "start", label = "Return to play", enabled = true, filled = true, fn = function() session.resume() end}
-  elseif library_more and #games == 0 then
-    out[#out + 1] = {id = "start", label = "List incomplete", enabled = false}
-  elseif #games == 0 then
-    out[#out + 1] = {id = "start", label = "Set up the " .. name, enabled = idle and library_loaded, filled = true, fn = function()
-      hardware.setup({core_id = selected_core})
-    end}
-  elseif hardware_unavailable then
-    out[#out + 1] = {id = "start", label = "Status unavailable", enabled = false}
-  elseif state == "active" then
-    out[#out + 1] = {id = "resume", label = "Return to play", enabled = true, fn = function() session.resume() end}
-    out[#out + 1] = {id = "start", label = "Another game is running", enabled = false}
-  else
-    out[#out + 1] = {id = "start", label = "Start", enabled = game and game.launchable and idle, filled = true, fn = function() launch(focused()) end}
-  end
-  return out
-end
-
-local function computer_panel()
-  local x, y, w, h = LEFT_X, TOP_Y, LEFT_W, BOTTOM_Y - TOP_Y
-  rect(x, y, w, h, C.line)
-  rect(x + 2, y + 2, w - 4, h - 4, C.panel)
-  local pad = 16
-  local ix, iw = x + pad, w - 2 * pad
-  local yy = y + pad
-  if not overlay then
-    local bx, by, bw, bh = ix, yy, 84, 64
-    rect(bx, by, bw, bh, families.ground(selected_core))
-    local icon = families.icon_for(selected_core)
-    if icon and icon.ready and not icon.err and icon.w > 0 and icon.h > 0 then
-      local pad = 5
-      local s = math.min((bw - pad * 2) / icon.w, (bh - pad * 2) / icon.h)
-      local dw, dh = icon.w * s, icon.h * s
-      image_row(icon, bx + (bw - dw) / 2, by + (bh - dh) / 2, dw, dh)
-    else
-      text(spec().mark, bx, by + 20, 20, rgb(20, 25, 24), bw, true, "center")
-    end
-  end
-  local tx = overlay and ix or ix + 98
-  text(spec().label, tx, yy, 21, C.ink, x + w - pad - tx, true)
-  local state, line = readiness()
-  chip(state, tx, yy + text_height(21, true) + 6, state ~= "Unavailable")
-  yy = yy + 76
-  if line ~= "" then
-    for _, l in ipairs(wrap(line, 16, iw)) do
-      text(l, ix, yy, 16, C.ink, iw, true)
-      yy = yy + text_height(16, true) + 2
-    end
-    yy = yy + 4
-  end
-  rect(ix, yy, iw, 2, C.line)
-  yy = yy + 10
-  local buttons = left_buttons()
-  local bh, gap = 42, 10
-  local top = y + h - pad - #buttons * bh - (#buttons - 1) * gap
-  local label_w = 92
-  for _, fact in ipairs(spec().facts or {}) do
-    local lines = wrap(fact[2], 16, iw - label_w)
-    local fh = #lines * (text_height(16, false) + 2) + 5
-    if yy + fh > top - 8 then break end
-    text(fact[1], ix, yy, 16, C.muted, label_w)
-    for i, l in ipairs(lines) do
-      text(l, ix + label_w, yy + (i - 1) * (text_height(16, false) + 2), 16, C.ink, iw - label_w)
-    end
-    yy = yy + fh
-  end
-  for i, b in ipairs(buttons) do
-    button(b.id, b.label, ix, top + (i - 1) * (bh + gap), iw, bh, b.enabled, b.fn or function() end, b.filled)
-  end
-end
-
-local function note(head, x, y, w)
-  local h = text_height(16, true) + 18
-  rect(x, y, w, h, C.warm)
-  rect(x, y, 6, h, C.warm_bar)
-  text(head, x + 18, y + 9, 16, C.ink, w - 30, true)
-  return y + h
-end
-
-local function list_row(id, x, y, w, lead, lead_w, name, sub, tag, tag_filled, marked, off)
-  rect(x, y, w, ROW_H, C.line)
-  rect(x + 2, y + 2, w - 4, ROW_H - 4, off and C.raised or C.panel)
-  if marked then rect(x, y, 7, ROW_H, C.accent) end
-  if id == focus or (id == "game:" .. game_i and focus == "game") then
-    outline(x - 4, y - 4, w + 8, ROW_H + 8, 3, C.accent)
-  end
-  local tx, right = x + 16 + (marked and 5 or 0), x + w - 14
-  if tag and tag ~= "" then
-    local tw = text_width(tag, 15, true) + 18 + (tag_filled and 0 or 5)
-    chip(tag, right - tw, y + (ROW_H - text_height(15, true) - 6) / 2, tag_filled)
-    right = right - tw - 12
-  end
-  local ty = y + (ROW_H - text_height(19, true)) / 2
-  if lead then
-    text(lead, tx, ty, 19, C.ink, lead_w - 8, true)
-    tx = tx + lead_w
-  end
-  local color = off and C.muted or C.ink
-  text(name, tx, ty, 19, color, right - tx, false)
-  if sub and sub ~= "" then
-    local nw = text_width(name, 19, false)
-    if tx + nw + 24 < right then
-      text(sub, tx + nw + 18, ty + 2, 16, C.muted, right - tx - nw - 18)
-    end
-  end
-end
-
 -- A title with no disk of its own may still start from one: the PC/XT's
 -- bundled FreeDOS disk. It saves changes like any disk in that drive.
 local function start_disk(game)
@@ -737,133 +644,474 @@ local function drive_name(game)
   if game.core_entry_kind ~= "machine" then return title_of(game) end
   return machine_media[game.id] or "Saved " .. string.lower(media_word(game) ~= "" and media_word(game) or "media")
 end
+local function drive_role(game)
+  local role = game and game.media_role or ""
+  if start_disk(game) then role = "disk" end
+  return role
+end
+local function media_noun(game)
+  return string.lower(media_word(game or {}) ~= "" and media_word(game) or ((spec().media or ""):match("^%a+") or "media"))
+end
+local function can_change_media(game)
+  return game and game.package_id and game.package_id ~= "" and
+    ((this_machine() and live.removable_available) or (play_state() == "idle" and not hardware_unavailable))
+end
 
-local function right_column()
-  local x, w = RIGHT_X, RIGHT_W
+-- The Y menu's entries for the selected model.
+local function menu_items()
+  local game = focused()
+  local known = selected_core ~= ""
+  local out = {}
+  out[#out + 1] = {id = "about", label = "About the " .. model_name(spec()), enabled = known, fn = function()
+    menu = "about"
+    if about_core ~= selected_core then about_entry, about_core = nil, selected_core end
+    if not about_entry and not about_reading then
+      about_reading = true
+      catalog.snapshot(false, function(snap, err)
+        about_reading = false
+        about_entry = false
+        if snap and not err then
+          for _, c in ipairs(snap.cores or {}) do
+            if c.core_id == about_core and (c.installed or not about_entry) then about_entry = c end
+          end
+        end
+        rev = rev + 1
+      end)
+    end
+  end}
+  out[#out + 1] = {id = "firmware", label = "Firmware", enabled = known, fn = function() menu = nil firmware_info(false) end}
+  if family().id == "zx81" then
+    -- The workshop reads the machine itself, so it opens in any state.
+    out[#out + 1] = {id = "expansions", label = "Expansions", enabled = known, fn = function()
+      menu = nil
+      rooms.open("example.hardware", {game_id = game and game.id or "", core_id = selected_core})
+    end}
+  end
+  -- A drive that cannot write has no shelf of disks to keep.
+  if spec().shelf and media_saves(shelf_package(), "disk") ~= false then
+    out[#out + 1] = {id = "disks", label = "Your disks", enabled = shelf_package() ~= "" and not hardware_unavailable,
+      fn = function() menu = nil open_disks() end}
+  end
+  -- A stopped game with a disk or tape can take another after its last. A
+  -- built-in start disk is not the game's own, so there is nothing to follow.
+  local role, name = drive_role(game), drive_name(game)
+  if not this_machine() and (role == "disk" or role == "cassette") and name and set_size(game) < 16 and not start_disk(game) then
+    out[#out + 1] = {id = "add_disk", label = "Add a " .. media_noun(game) .. " to this game", enabled = can_change_media(game),
+      fn = function() menu = nil add_disk() end}
+  end
+  return out
+end
+local function close_menu()
+  menu = nil
+  room.modal(false)
+  rev = rev + 1
+end
+local function open_menu()
+  menu, menu_i = "items", 1
+  room.modal(true)
+  rev = rev + 1
+end
+
+local function background()
+  if overlay then
+    clear_row({r = 8, g = 8, b = 16, a = 200})
+    return
+  end
+  clear_row(T.background)
+  local top_c, bottom_c = T.background, T.background_end or T.background
+  if top_c ~= bottom_c then image_row(image.gradient(W, H, top_c, bottom_c), 0, 0, W, H) end
+end
+
+local function header()
+  rect(0, 0, W, HEAD_H, T.header_bar)
+  rect(0, HEAD_H, W, 1, T.secondary)
+  text("FES", 8, 6, 8, T.highlight, 0, TITLE)
+  text("SYSTEMS", 8 + text_width("FES", 8, TITLE) + 12, 6, 8, T.secondary, 0, TITLE)
+  local kit = room.kit_name and room.kit_name() or ""
+  if kit ~= "" then text(kit, W - 8, 6, 8, T.bevel_light, 0, TITLE, "right") end
+end
+
+local function paint_opening()
+  begin(opening)
+  appearance()
+  measure_grid()
+  background()
+  header()
+  text(string.upper(family().label), 8, 26, 16, T.highlight, W - 16, TITLE)
+  text("Opening the " .. family().label .. "…", 8, TOP_Y + 4, 8, T.text, W - 16, BODY)
+  gfx.paint(opening.rows)
+end
+
+local function models()
+  local label = string.upper(family().label)
+  local tw = text_width(label, 16, TITLE)
+  text(label, 8, 26, 16, T.highlight, W - 16, TITLE)
+  local list = variants()
+  if #list < 2 then return end
+  local x, y, h = 8 + tw + 12, 27, 14
+  -- Tabs that do not fit start from the selected one's neighbourhood.
+  local widths, first = {}, 1
+  for i, v in ipairs(list) do
+    widths[i] = text_width(model_name(v), 8, TITLE) + 10 + (v.origin == "mister-port" and text_width("PRT", 8, "pixel") + 10 or 0)
+    if v.id == selected_core then
+      local room_w, j = W - 8 - x, i
+      local used = widths[i]
+      while j > 1 and used + widths[j - 1] + 4 <= room_w / 2 do
+        j = j - 1
+        used = used + widths[j] + 4
+      end
+      first = j
+    end
+  end
+  for i = first, #list do
+    local v = list[i]
+    local w = widths[i] or (text_width(model_name(v), 8, TITLE) + 10)
+    if x + w > W - 8 then break end
+    local on = v.id == selected_core
+    if on then select_bar(x, y, w, h) else bevel(x, y, w, h) end
+    text(model_name(v), x + 5, y + 3, 8, T.on_accent, 0, TITLE)
+    if v.origin == "mister-port" then
+      badge("PRT", x + w - text_width("PRT", 8, "pixel") - 9, y + 1, class_color("arcade"))
+    end
+    if on and focus == "model" and not menu then focus_mark(x, y, w, h) end
+    hit("model:" .. v.id, x, y, w, h)
+    x = x + w + 4
+  end
+  control_sink[#control_sink + 1] = {id = "model", enabled = true, fn = function() end}
+end
+
+-- Buttons stack up from the bottom of the machine panel: the main action
+-- last, so it is always in the same place.
+local function left_buttons()
+  local game = focused()
+  local state = play_state()
+  local idle = state == "idle" and not hardware_unavailable and selected_core ~= ""
+  local out = {}
+  local name = model_name(spec())
+  if running_game() then
+    out[#out + 1] = {id = "stop", label = "Stop the " .. name, enabled = true, fn = function() if live then session.stop(live) end end}
+    out[#out + 1] = {id = "start", label = "Return to play", enabled = true, primary = true, fn = function() session.resume() end}
+  elseif library_more and #games == 0 then
+    out[#out + 1] = {id = "start", label = "List incomplete", enabled = false}
+  elseif #games == 0 then
+    out[#out + 1] = {id = "start", label = "Set up the " .. name, enabled = idle and library_loaded, primary = true, fn = function()
+      hardware.setup({core_id = selected_core})
+    end}
+  elseif hardware_unavailable then
+    out[#out + 1] = {id = "start", label = "Status unavailable", enabled = false}
+  elseif state == "active" then
+    out[#out + 1] = {id = "resume", label = "Return to play", enabled = true, fn = function() session.resume() end}
+    out[#out + 1] = {id = "start", label = "Another game is running", enabled = false}
+  else
+    out[#out + 1] = {id = "start", label = "Start", enabled = game and game.launchable and idle, primary = true, fn = function() launch(focused()) end}
+  end
+  return out
+end
+
+local ORIGIN_WORDS = {
+  ["fes-native"] = "FES native", ["mister-port"] = "MiSTer port",
+  ["mister-rbf"] = "MiSTer core", community = "Community core",
+}
+local function machine_panel()
+  local x, y, w, h = 8, TOP_Y, left_w(), bottom_y() - TOP_Y
+  bevel(x, y, w, h)
+  local pad = 6
+  local ix, iw = x + pad, w - 2 * pad
+  local yy = y + pad
+  local bw, bh = 48, 40
+  rect(ix, yy, bw, bh, families.ground(selected_core))
+  local icon = families.icon_for(selected_core)
+  if icon and icon.ready and not icon.err and icon.w > 0 and icon.h > 0 then
+    local s = math.min((bw - 6) / icon.w, (bh - 6) / icon.h)
+    local dw, dh = icon.w * s, icon.h * s
+    image_row(icon, ix + (bw - dw) / 2, yy + (bh - dh) / 2, dw, dh)
+  else
+    text(spec().mark or "", ix, yy + 16, 8, T.label_bar, bw, "pixel", "center")
+  end
+  local tx = ix + bw + 6
+  text(spec().label, tx, yy - 2, 8, T.on_accent, x + w - pad - tx, BODY)
+  local port = spec().origin == "mister-port"
+  badge(port and "PORT" or "FES", tx, yy + 15, class_color(port and "handhelds" or "computers"))
+  local state, line = readiness()
+  local dot = state == "Ready" and class_color("handhelds") or (state == "Running" and T.highlight or class_color("consoles"))
+  rect(tx, yy + 31, 6, 6, dot)
+  text(state, tx + 9, yy + 26, 8, T.on_accent, 0, BODY)
+  yy = yy + bh + 6
+  if line ~= "" then
+    for _, l in ipairs(wrap(line, iw)) do
+      text(l, ix, yy, 8, T.on_accent, iw, BODY)
+      yy = yy + 14
+    end
+  end
+  rect(ix, yy + 2, iw, 1, T.bevel_dark)
+  yy = yy + 6
+  local buttons = left_buttons()
+  local bh2, gap = 20, 4
+  local top_y = y + h - pad - #buttons * bh2 - (#buttons - 1) * gap
+  -- The label column is as wide as the widest label shown, within reason.
+  local label_w = 0
+  for i, fact in ipairs(spec().facts or {}) do
+    if i > 5 then break end
+    label_w = math.max(label_w, text_width(fact[1], 8, BODY) + 8)
+  end
+  label_w = math.min(label_w, math.floor(iw * 0.45))
+  local shown = 0
+  for _, fact in ipairs(spec().facts or {}) do
+    if shown == 5 then break end
+    local lines = wrap(fact[2], iw - label_w)
+    local fh = #lines * 14
+    if yy + fh > top_y - 4 then break end
+    text(fact[1], ix, yy, 8, T.bevel_dark, label_w, BODY)
+    for i, l in ipairs(lines) do
+      text(l, ix + label_w, yy + (i - 1) * 14, 8, T.on_accent, iw - label_w, BODY)
+    end
+    yy = yy + fh
+    shown = shown + 1
+  end
+  for i, b in ipairs(buttons) do
+    button(b.id, b.label, ix, top_y + (i - 1) * (bh2 + gap), iw, bh2, b.enabled, b.fn or function() end, b.primary)
+  end
+end
+
+local function note(line, x, y, w)
+  local lines = wrap(line, w - 14)
+  local h = #lines * 14 + 4
+  rect(x, y, w, h, T.label_bar)
+  rect(x, y, 3, h, T.highlight)
+  for i, l in ipairs(lines) do text(l, x + 9, y + 1 + (i - 1) * 14, 8, T.text, w - 14, BODY) end
+  return y + h
+end
+
+local function drive_part()
+  local x, w = right_x(), W - right_x() - 8
   local y = TOP_Y
   local game = focused()
   local running = running_game()
   local live_here = this_machine()
   if running then
-    y = note((running.title or "A game") .. " is running. Stopping it clears its memory.", x, y, w) + 10
+    y = note((running.title or "A game") .. " is running. Stopping it clears its memory.", x, y, w) + 4
   elseif message ~= "" then
-    y = note(message, x, y, w) + 10
+    y = note(message, x, y, w) + 4
   end
   if library_more then
-    y = note("More than 2,000 family entries; some games may be hidden.", x, y, w) + 10
+    y = note("More than 2,000 family entries; some games may be hidden.", x, y, w) + 4
   end
-  text(live_here and "In the drive now" or "Drives", x, y, 19, C.ink, w, true)
-  text(spec().media, x, y + 2, 16, C.muted, w, false, "right")
-  y = y + text_height(19, true) + 6
-  local role = game and game.media_role or ""
-  if start_disk(game) then role = "disk" end
+  text(live_here and "IN THE DRIVE NOW" or "MEDIA", x, y, 8, T.secondary, w, TITLE)
+  text(spec().media or "Media", x + w, y - 3, 8, T.secondary, w, BODY, "right")
+  y = y + 11
+  local role = drive_role(game)
   local lead = role == "disk" and (spec().drive or "Drive") or (role == "cassette" and "Cassette")
     or (spec().disk and "Media" or spec().drive or "Cassette")
-  local lead_w = text_width(lead, 19, true) + 18
   local name = drive_name(game)
-  local can_change = game and game.package_id and game.package_id ~= "" and
-    ((live_here and live.removable_available) or (play_state() == "idle" and not hardware_unavailable))
+  local can_change = can_change_media(game)
   -- Only a medium in the drive is tagged; an empty drive has nothing to save.
   local saves = name and media_saves(game and game.package_id, role)
-  local saves_tag = saves == true and "Saves changes" or (saves == false and "Read only" or nil)
-  local sub = name and (live_here and "" or "For next start") or ""
+  local tag = saves == true and "Saves changes" or (saves == false and "Read only" or "")
+  local sub = name and (live_here and "" or "for next start") or ""
   local n = set_size(game)
   if name and n > 1 then
     local k = live_here and disk_in_drive(game) or 1
     local which = k and (media_word(game) .. " " .. k .. " of " .. n) or ""
     sub = live_here and which or (which .. ", for next start")
   end
-  list_row("drive", x, y, w, lead, lead_w, name or "Nothing chosen", sub, saves_tag, saves == true, false, not name)
-  control("drive", x, y, w, ROW_H, can_change, open_media)
-  y = y + ROW_H + 8
-  local word = string.lower(media_word(game or {}) ~= "" and media_word(game) or (spec().media:match("^%a+") or "media"))
-  local label = (live_here and "Change the " or "Choose a ") .. word
-  -- While a set's game runs, its next disk is the first disk button.
+  local rh = 18
+  bevel(x, y, w, rh, T.bevel_light, true)
+  local lead_w = text_width(lead, 8, BODY) + 12
+  text(lead, x + 6, y + 1, 8, T.on_accent, lead_w, BODY)
+  local right = x + w - 6
+  if tag ~= "" then
+    text(tag, right, y + 1, 8, T.bevel_dark, 0, BODY, "right")
+    right = right - text_width(tag, 8, BODY) - 10
+  end
+  local nx = x + 6 + lead_w
+  text(name or "Nothing chosen", nx, y + 1, 8, name and T.on_accent or T.bevel_dark, right - nx, BODY)
+  if sub ~= "" then
+    local nw = text_width(name or "", 8, BODY)
+    if nx + nw + 12 < right then text("(" .. sub .. ")", nx + nw + 10, y + 1, 8, T.bevel_dark, right - nx - nw - 10, BODY) end
+  end
+  if focus == "drive" and not menu then focus_mark(x, y, w, rh) end
+  control("drive", x, y, w, rh, can_change, open_media)
+  y = y + rh + 4
+  -- While a set's game runs, its next disk is one press away.
   if live_here and n > 1 then
-    local next_label = "Next " .. word
-    local next_w = text_width(next_label, 17, true) + 40
-    button("next_disk", next_label, x, y, next_w, 36, live.removable_available, next_disk, true)
-    x = x + next_w + 12
+    local next_label = "Next " .. media_noun(game)
+    button("next_disk", next_label, x, y, text_width(next_label, 8, TITLE) + 20, 16, live.removable_available, next_disk, true)
+    y = y + 20
   end
-  local media_w = text_width(label, 17, true) + 40
-  button("media", label, x, y, media_w, 36, can_change, open_media)
-  -- A drive that cannot write gets no blank disk: New disk is shown off,
-  -- with the reason below.
-  local bx = x + media_w + 12
-  local reads_only = media_saves(shelf_package(), "disk") == false
-  if reads_only then
-    local bw = text_width("New disk", 17, true) + 40
-    button("new_disk", "New disk", bx, y, bw, 36, false, nil)
-    bx = bx + bw + 12
-  elseif spec().shelf then
-    local bw = text_width("Your disks", 17, true) + 40
-    button("disks", "Your disks", bx, y, bw, 36,
-      shelf_package() ~= "" and not hardware_unavailable, open_disks)
-    bx = bx + bw + 12
+  -- A drive that cannot write gets no blank disk.
+  if media_saves(shelf_package(), "disk") == false then
+    y = note("This " .. spec().label .. " can read disks but can't write to them yet.", x, y, w) + 4
   end
-  -- A stopped game with a disk or tape can take another after its last. A
-  -- built-in start disk is not the game's own, so there is nothing to follow.
-  if not live_here and (role == "disk" or role == "cassette") and name and n < 16 and not start_disk(game) then
-    local add_label = "Add " .. word .. " to game"
-    button("add_disk", add_label, bx, y, text_width(add_label, 17, true) + 40, 36, can_change, add_disk)
-  end
-  y = y + 36 + 14
-  x = RIGHT_X
-  if reads_only then
-    y = note("This " .. spec().label .. " can read disks but can't write to them yet.", x, y, w) + 14
-  end
-  games_y = y
+  games_y = y + 4
 end
 
 local function games_list()
-  local x, w, y = RIGHT_X, RIGHT_W, games_y
+  local x, w, y = right_x(), W - right_x() - 8, games_y
   local titles = title_count()
   local count = titles == 1 and "1 in your library" or (titles .. " in your library")
   if library_more then
     count = titles == 0 and "Count incomplete" or ("At least " .. titles .. " in your library")
   end
-  text("Games for the " .. model_name(spec()), x, y, 19, C.ink, w, true)
-  text(library_loaded and count or "Reading your library…", x, y + 2, 16, C.muted, w, false, "right")
-  y = y + text_height(19, true) + 6
-  visible_games = math.max(1, math.floor((BOTTOM_Y - y + ROW_GAP) / (ROW_H + ROW_GAP)))
+  text("GAMES FOR THE " .. string.upper(model_name(spec())), x, y, 8, T.secondary, w - 110, TITLE)
+  text(library_loaded and count or "Reading your library…", x + w, y - 3, 8, T.secondary, 0, BODY, "right")
+  y = y + 11
+  visible_games = math.max(1, math.floor((bottom_y() - y + ROW_GAP) / (ROW_H + ROW_GAP)))
   if scroll_pending then scroll, scroll_pending = 0, false end
   keep_visible()
   if #games == 0 then
     local line = library_error ~= "" and library_error or
       (library_loaded and (library_more and "The library list is incomplete; this model may have more games." or
         ("No " .. model_name(spec()) .. " games yet. Set it up to add one.")) or "")
-    text(line, x, y + 8, 17, C.muted, w)
+    for i, l in ipairs(wrap(line, w)) do text(l, x, y + 2 + (i - 1) * 14, 8, T.text, w, BODY) end
     return
   end
+  local sub_x = x + math.floor(w * 0.68)
   for n = 1, visible_games do
     local i = scroll + n
     local g = games[i]
     if not g then break end
     local is_live = live and live.state == "active" and live.game_id == g.id
     local tag = is_live and "Running" or ((not g.launchable) and "Can't start yet" or "")
-    list_row("game:" .. i, x, y, w, nil, 0, title_of(g), g.sub_line, tag, is_live, i == game_i, false)
+    if i == game_i then select_bar(x, y, w, ROW_H) else bevel(x, y, w, ROW_H) end
+    local right = x + w - 6
+    if tag ~= "" then
+      text(tag, right, y + 1, 8, T.on_accent, 0, BODY, "right")
+      right = right - text_width(tag, 8, BODY) - 10
+    end
+    local name_w = (g.sub_line ~= "" and sub_x or right) - x - 12
+    text(title_of(g), x + 6, y + 1, 8, (g.launchable or is_live) and T.on_accent or T.bevel_dark, name_w, BODY)
+    if g.sub_line ~= "" and sub_x < right then text(g.sub_line, sub_x, y + 1, 8, T.on_accent, right - sub_x, BODY) end
+    if i == game_i and focus == "game" and not menu then focus_mark(x, y, w, ROW_H) end
     hit("game:" .. i, x, y, w, ROW_H)
     y = y + ROW_H + ROW_GAP
   end
   control_sink[#control_sink + 1] = {id = "game", enabled = true, fn = function() launch(focused()) end}
 end
 
+-- The footer's legend for what A does here.
+local function confirm_word()
+  if menu then return "Choose" end
+  if focus == "drive" then
+    return (this_machine() and "Change the " or "Choose a ") .. media_noun(focused())
+  end
+  if focus == "model" then return "" end
+  local c = find_control(focus == "game" and "start" or focus)
+  if focus == "game" or focus == "start" then
+    for _, b in ipairs(left_buttons()) do
+      if b.id == "start" then return (c and c.enabled) and b.label or "" end
+    end
+  end
+  return ""
+end
+local function footer()
+  rect(0, H - 17, W, 1, T.secondary)
+  rect(0, H - 16, W, 16, T.footer_bar)
+  local parts = {}
+  local a = confirm_word()
+  if a ~= "" then parts[#parts + 1] = {"A " .. a} end
+  if menu then
+    parts[#parts + 1] = {"Y Close", "menu"}
+    parts[#parts + 1] = {menu == "about" and "B Menu" or "B Close", "menu_back"}
+  else
+    parts[#parts + 1] = {"Y Menu", "menu"}
+    if #variants() > 1 then parts[#parts + 1] = {"LB/RB Model"} end
+    parts[#parts + 1] = {"B Back", "back"}
+  end
+  local x = 8
+  for _, p in ipairs(parts) do
+    local w = text_width(p[1], 8, BODY)
+    text(p[1], x, H - 15, 8, T.text, 0, BODY)
+    if p[2] then hit(p[2], x - 2, H - 16, w + 4, 16) end
+    x = x + w + 16
+  end
+end
+
+local function about_lines()
+  local row = spec()
+  local out = {}
+  local function add(k, v) if v and v ~= "" then out[#out + 1] = {k, v} end end
+  add("Machine", row.label)
+  add("Maker", row.maker)
+  add("Year", row.year)
+  add("Core", selected_core)
+  add("Origin", ORIGIN_WORDS[row.origin or ""] or row.origin)
+  for _, fact in ipairs(row.facts or {}) do add(fact[1], fact[2]) end
+  local e = about_entry
+  if e then
+    add("Version", e.version)
+    add("Licence", e.license)
+    add("Source", e.source_repo)
+    add("Upstream", e.upstream_repo)
+    if e.credits and #e.credits > 0 then add("Credits", table.concat(e.credits, ", ")) end
+  elseif about_reading then
+    add("Catalog", "Reading…")
+  end
+  return out
+end
+
+local function menu_panel()
+  local w = math.min(W - 64, 300)
+  local x = math.floor((W - w) / 2)
+  local items = menu == "items" and menu_items() or nil
+  local lines = menu == "about" and about_lines() or nil
+  local label_w = math.floor((w - 16) * 0.3)
+  local body_h = 0
+  if items then
+    body_h = #items * (ROW_H + ROW_GAP)
+  else
+    for _, l in ipairs(lines) do body_h = body_h + #wrap(l[2], w - 16 - label_w) * 14 end
+  end
+  local h = math.min(H - TOP_Y - 24, 26 + body_h + 6)
+  local y = math.max(TOP_Y - 4, math.floor((H - h) / 2))
+  rect(x + 4, y + 4, w, h, T.label_bar)
+  bevel(x, y, w, h)
+  rect(x + 2, y + 2, w - 4, 16, T.header_bar)
+  local title = menu == "about" and string.upper(model_name(spec())) or "MENU"
+  text(title, x + 8, y + 6, 8, T.highlight, w - 16, TITLE)
+  local yy = y + 24
+  if items then
+    if menu_i > #items then menu_i = #items end
+    if menu_i < 1 then menu_i = 1 end
+    for i, it in ipairs(items) do
+      if i == menu_i then select_bar(x + 6, yy, w - 12, ROW_H) end
+      text(it.label, x + 12, yy + 1, 8, it.enabled and T.on_accent or T.bevel_dark, w - 24, BODY)
+      if i == menu_i then focus_mark(x + 6, yy, w - 12, ROW_H) end
+      control(it.id, x + 6, yy, w - 12, ROW_H, it.enabled, it.fn)
+      hit("menu:" .. i, x + 6, yy, w - 12, ROW_H)
+      yy = yy + ROW_H + ROW_GAP
+    end
+    return
+  end
+  for _, l in ipairs(lines) do
+    local wl = wrap(l[2], w - 16 - label_w)
+    if yy + #wl * 14 > y + h - 4 then break end
+    text(l[1], x + 8, yy, 8, T.bevel_dark, label_w, BODY)
+    for i, s in ipairs(wl) do text(s, x + 8 + label_w, yy + (i - 1) * 14, 8, T.on_accent, w - 16 - label_w, BODY) end
+    yy = yy + #wl * 14
+  end
+end
+
+local function top_rows()
+  footer()
+  if menu then menu_panel() end
+end
+
 -- What the header and model row show.
 local function head_sig()
-  local at = (focus == "back" or focus == "home" or focus == "model") and focus or ""
-  return table.concat({selected_core, at, tostring(overlay), room.width, room.height}, "|")
+  local at = (focus == "model" and not menu) and focus or ""
+  return table.concat({selected_core, at, tostring(overlay), room.width, room.height, #variants()}, "|")
 end
--- What the computer panel shows. A move in the games list leaves it alone
+-- What the machine panel shows. A move in the games list leaves it alone
 -- unless the chosen game changes one of these.
 local function upper_sig()
   local game = focused()
   local c = computers[selected_core]
   local run = find_running()
-  local at = (focus == "drive" or focus == "next_disk" or focus == "media" or focus == "disks" or focus == "add_disk" or focus == "game" or focus == "back" or focus == "home" or focus == "model") and "" or focus
+  local at = (not menu and (focus == "start" or focus == "stop" or focus == "resume")) and focus or ""
   return table.concat({
     selected_core, at, play_state(), run and run.id or "", tostring(this_machine()),
     tostring(game and game.launchable), tostring(game and game.firmware_required and not game.firmware_ready),
-    tostring(game ~= nil), tostring(hardware_unavailable), tostring(library_loaded),
+    tostring(game ~= nil), tostring(hardware_unavailable), tostring(library_loaded), tostring(#games),
     tostring(c and c.ready), c and c.unavailable_reason or "", tostring(overlay),
     room.width, room.height,
   }, "|")
@@ -876,13 +1124,13 @@ local function build(part, sig, fn)
   part.sig = sig
 end
 local function head_rows()
-  clear_row(C.paper)
+  background()
   header()
   models()
 end
 local function present()
   local n = 0
-  for _, part in ipairs({head, upper, lower, listing}) do
+  for _, part in ipairs({head, upper, lower, listing, top}) do
     for i = 1, #part.rows do n = n + 1 cmds[n] = part.rows[i] end
   end
   for i = #cmds, n + 1, -1 do cmds[i] = nil end
@@ -907,21 +1155,27 @@ end
 -- once none is left. While parts are still stale the presented frame stays.
 local function refresh()
   appearance()
+  measure_grid()
   local hs, us = head_sig(), upper_sig()
-  local ls = rev .. (overlay and "|overlay" or "")
-  -- The list follows the drives part, which places it.
+  local menu_at = menu and (menu .. menu_i) or ""
+  local ls = rev .. (overlay and "|overlay" or "") .. "|" .. (menu and "" or focus)
+  local ts = rev .. "|" .. focus .. "|" .. menu_at
+  -- The list follows the drive part, which places it.
   local function gs() return ls .. "|" .. games_y end
-  local stale = (head.sig ~= hs and 1 or 0) + (upper.sig ~= us and 1 or 0) + (lower.sig ~= ls and 1 or 0) + (listing.sig ~= gs() and 1 or 0)
+  local stale = (head.sig ~= hs and 1 or 0) + (upper.sig ~= us and 1 or 0) + (lower.sig ~= ls and 1 or 0) +
+    (listing.sig ~= gs() and 1 or 0) + (top.sig ~= ts and 1 or 0)
   if head.sig ~= hs then build(head, hs, head_rows)
-  elseif upper.sig ~= us then build(upper, us, computer_panel)
-  elseif lower.sig ~= ls then build(lower, ls, right_column)
-  elseif listing.sig ~= gs() then build(listing, gs(), games_list) end
+  elseif upper.sig ~= us then build(upper, us, machine_panel)
+  elseif lower.sig ~= ls then build(lower, ls, drive_part)
+  elseif listing.sig ~= gs() then build(listing, gs(), games_list)
+  elseif top.sig ~= ts then build(top, ts, top_rows) end
   if stale > 1 and room.presented and gfx.reuse() then return end
   -- Nothing presented to keep: finish the picture in this draw.
   if head.sig ~= hs then build(head, hs, head_rows) end
-  if upper.sig ~= us then build(upper, us, computer_panel) end
-  if lower.sig ~= ls then build(lower, ls, right_column) end
+  if upper.sig ~= us then build(upper, us, machine_panel) end
+  if lower.sig ~= ls then build(lower, ls, drive_part) end
   if listing.sig ~= gs() then build(listing, gs(), games_list) end
+  if top.sig ~= ts then build(top, ts, top_rows) end
   present()
   remember_scene()
 end
@@ -933,12 +1187,10 @@ local function warm_done()
 end
 local function warm_more()
   if not warm_px then
+    appearance()
     warm_px = {}
     warm_at = 1
-    for _, s in ipairs({15, 16, 17, 19, 20, 21, 22, 24, 30}) do
-      warm_px[#warm_px + 1] = {s, false}
-      warm_px[#warm_px + 1] = {s, true}
-    end
+    for _, f in ipairs({{8, BODY}, {8, TITLE}, {16, TITLE}, {8, "pixel"}}) do warm_px[#warm_px + 1] = f end
   end
   local n = 0
   while warm_at <= #warm_px and n < 4 do
@@ -967,16 +1219,12 @@ local function boot_step()
   paint_opening()
 end
 
-function load()
-  last_hw = room.time
-  read_hardware()
+local function load_library()
   library_generation = library_generation + 1
   local generation = library_generation
-  local ids = {}
-  for _, variant in ipairs(family().variants) do ids[#ids + 1] = variant.id end
   -- home_family asks for machine entries and titles separately, so each row
   -- carries core_entry_kind; an ordinary query leaves it empty.
-  library.query({platform = "fpga", core_ids = ids, sort = "title", limit = 2000, home_family = true}, function(found, err, _, more)
+  library.query({platform = "fpga", core_ids = variant_ids(), sort = "title", limit = 2000, home_family = true}, function(found, err, _, more)
     if generation ~= library_generation then return end
     library_loaded = true
     if err then
@@ -1019,6 +1267,12 @@ function load()
   end)
 end
 
+function load()
+  last_hw = room.time
+  read_hardware()
+  load_library()
+end
+
 function update()
   local state = session.state()
   if state ~= observed_session then
@@ -1036,7 +1290,7 @@ end
 
 function on_resume()
   read_hardware()
-  load()
+  load_library()
 end
 
 function unload() remember() end
@@ -1044,15 +1298,16 @@ function unload() remember() end
 local function set_focus(id)
   if id == focus then return end
   focus = id
-  if id == "drive" or id == "next_disk" or id == "media" or id == "disks" or id == "add_disk" or id == "game" then right_focus = id end
+  if id == "drive" or id == "next_disk" or id == "game" then right_focus = id end
   rev = rev + 1
   remember()
 end
 local function activate(id)
   local c = find_control(id)
   if not c then return false end
-  set_focus(id)
+  if not menu then set_focus(id) end
   if c.enabled then c.fn() end
+  if not menu then room.modal(false) end
   rev = rev + 1
   remember()
   return true
@@ -1069,25 +1324,69 @@ local function pointer(id)
       end
     end
   end
+  local m = tonumber(id:match("^menu:(%d+)$") or "")
+  if m then
+    return "menu_item", function()
+      if m ~= menu_i then menu_i, rev = m, rev + 1 end
+    end
+  end
   return id, function() end
+end
+local function menu_activate()
+  local items = menu_items()
+  local it = items[menu_i]
+  if it then activate(it.id) end
 end
 function on_hover(id)
   local target, apply = pointer(id)
   if target == "model" then return end
-  if not has_control(target) then return end
+  if target == "menu_item" then
+    if menu == "items" then apply() end
+    return
+  end
+  if menu or not has_control(target) then return end
   apply()
   set_focus(target)
 end
 function on_activate(id)
+  if id == "menu" then
+    if menu then close_menu() else open_menu() end
+    return
+  end
+  if id == "menu_back" then
+    if menu == "about" then menu, rev = "items", rev + 1 else close_menu() end
+    return
+  end
+  if id == "back" then
+    rooms.back()
+    return
+  end
   local target, apply = pointer(id)
+  if target == "menu_item" then
+    if menu == "items" then
+      apply()
+      menu_activate()
+    end
+    return
+  end
+  if menu then
+    -- With the menu open, only its own entries answer.
+    for _, c in ipairs(top.controls) do
+      if c.id == target then
+        activate(target)
+        return
+      end
+    end
+    return
+  end
   apply()
   activate(target)
 end
 
--- The left column, top to bottom, and the right column's stops.
+-- The left column, top to bottom.
 local function left_ids()
   local out = {}
-  for _, id in ipairs({"expansions", "firmware", "stop", "resume", "start"}) do
+  for _, id in ipairs({"stop", "resume", "start"}) do
     if has_control(id) then out[#out + 1] = id end
   end
   return out
@@ -1097,10 +1396,37 @@ local function index_of(list, id)
   return nil
 end
 local function top_stop()
-  return has_control("model") and "model" or "back"
+  return has_control("model") and "model" or nil
+end
+local function menu_input(cmd)
+  if cmd == "details" then
+    close_menu()
+  elseif cmd == "back" then
+    if menu == "about" then menu, rev = "items", rev + 1 else close_menu() end
+  elseif menu == "items" then
+    local n = #menu_items()
+    if cmd == "up" and menu_i > 1 then menu_i, rev = menu_i - 1, rev + 1
+    elseif cmd == "down" and menu_i < n then menu_i, rev = menu_i + 1, rev + 1
+    elseif cmd == "select" then menu_activate() end
+  elseif cmd == "select" then
+    menu, rev = "items", rev + 1
+  end
+  return true
 end
 function on_input(cmd)
+  if menu then return menu_input(cmd) end
+  if cmd == "details" then
+    open_menu()
+    return true
+  end
+  if cmd == "filter_prev" or cmd == "filter_next" then
+    step_model(cmd == "filter_next" and 1 or -1)
+    return true
+  end
   if cmd == "select" then return activate(focus) end
+  if cmd ~= "left" and cmd ~= "right" and cmd ~= "up" and cmd ~= "down" and cmd ~= "tab" and cmd ~= "tab_prev" then
+    return false
+  end
   if not has_control(focus) then
     set_focus(has_control("game") and #games > 0 and "game" or "start")
     return true
@@ -1108,61 +1434,42 @@ function on_input(cmd)
   local left = left_ids()
   local li = index_of(left, focus)
   if cmd == "tab" or cmd == "tab_prev" then
-    local order = {"back", "home"}
+    local order = {}
     if has_control("model") then order[#order + 1] = "model" end
     for _, id in ipairs(left) do order[#order + 1] = id end
     order[#order + 1] = "drive"
     if has_control("next_disk") then order[#order + 1] = "next_disk" end
-    order[#order + 1] = "media"
-    if has_control("disks") then order[#order + 1] = "disks" end
-    if has_control("add_disk") then order[#order + 1] = "add_disk" end
     if #games > 0 then order[#order + 1] = "game" end
     local i = index_of(order, focus) or 1
     set_focus(order[(i - 1 + (cmd == "tab" and 1 or -1)) % #order + 1])
     return true
   end
-  if cmd ~= "left" and cmd ~= "right" and cmd ~= "up" and cmd ~= "down" then return false end
-  if focus == "back" or focus == "home" then
-    if cmd == "left" then set_focus("back")
-    elseif cmd == "right" then set_focus("home")
-    elseif cmd == "down" then set_focus(has_control("model") and "model" or "drive") end
-  elseif focus == "model" then
+  if focus == "model" then
     if cmd == "left" then step_model(-1)
     elseif cmd == "right" then step_model(1)
-    elseif cmd == "up" then set_focus("back")
-    else set_focus("drive") end
+    elseif cmd == "down" then set_focus("drive") end
   elseif li then
-    if cmd == "up" then set_focus(left[li - 1] or top_stop())
+    if cmd == "up" then
+      local to = left[li - 1] or top_stop()
+      if to then set_focus(to) end
     elseif cmd == "down" then set_focus(left[li + 1] or focus)
     elseif cmd == "right" then
       local to = right_focus
       if to == "game" and #games == 0 then to = "drive" end
+      if not has_control(to) then to = "drive" end
       set_focus(to)
     end
   elseif focus == "drive" then
-    if cmd == "up" then set_focus(top_stop())
-    elseif cmd == "down" then set_focus(has_control("next_disk") and "next_disk" or "media")
+    if cmd == "up" then
+      local to = top_stop()
+      if to then set_focus(to) end
+    elseif cmd == "down" then
+      if has_control("next_disk") then set_focus("next_disk") elseif #games > 0 then set_focus("game") end
     elseif cmd == "left" then set_focus("start") end
   elseif focus == "next_disk" then
     if cmd == "up" then set_focus("drive")
     elseif cmd == "down" then if #games > 0 then set_focus("game") end
-    elseif cmd == "right" then set_focus("media")
     elseif cmd == "left" then set_focus("start") end
-  elseif focus == "media" then
-    if cmd == "up" then set_focus("drive")
-    elseif cmd == "down" then if #games > 0 then set_focus("game") end
-    elseif cmd == "right" then
-      if has_control("disks") then set_focus("disks") elseif has_control("add_disk") then set_focus("add_disk") end
-    elseif cmd == "left" then set_focus(has_control("next_disk") and "next_disk" or "start") end
-  elseif focus == "disks" then
-    if cmd == "up" then set_focus("drive")
-    elseif cmd == "down" then if #games > 0 then set_focus("game") end
-    elseif cmd == "right" then if has_control("add_disk") then set_focus("add_disk") end
-    elseif cmd == "left" then set_focus("media") end
-  elseif focus == "add_disk" then
-    if cmd == "up" then set_focus("drive")
-    elseif cmd == "down" then if #games > 0 then set_focus("game") end
-    elseif cmd == "left" then set_focus(has_control("disks") and "disks" or "media") end
   elseif focus == "game" then
     if cmd == "left" then set_focus("start")
     elseif cmd == "up" then
@@ -1172,7 +1479,7 @@ function on_input(cmd)
         rev = rev + 1
         remember()
       else
-        set_focus(has_control("next_disk") and "next_disk" or "media")
+        set_focus(has_control("next_disk") and "next_disk" or "drive")
       end
     elseif cmd == "down" and game_i < #games then
       game_i = game_i + 1
@@ -1185,9 +1492,6 @@ function on_input(cmd)
 end
 
 function draw()
-  scale = math.min(room.width / 1120, room.height / 630)
-  ox = (room.width - 1120 * scale) / 2
-  oy = (room.height - 630 * scale) / 2
   if boot < 2 then
     boot_step()
     return
