@@ -81,6 +81,26 @@ class AsyncInputBindingTests(unittest.TestCase):
                     async_inputs.BuildError, 'unsupported canonical input-review core/recipe'):
                 async_inputs.bindings(self.fit)
 
+    def test_mister_ports_accept_only_the_port_recipe_and_shell_profile(self):
+        record = {'format': 1, 'recipe': 'boards/de25nano/producers/build_mister_port_package.py',
+                  'revision': 'a' * 40, 'parameters': {
+                      'core_id': 'mister.template', 'standard_core': True,
+                      'programming_profile': 'de25-mister-shell-v1'}}
+        raw = json.dumps(record).encode()
+        identity = hashlib.sha256(raw).hexdigest()[:32]
+        (self.root / 'build-inputs.json').write_bytes(raw)
+        (self.hps / 'inputs.json').write_text(json.dumps({
+            'fes_revision': 'a' * 40, 'standard_zx81': {'build_id': identity},
+            'scanout': {'build_identity_scheme': 'canonical-standard-computer-v2', 'build_id': identity}}))
+        self.assertEqual(async_inputs.bindings(self.fit)['build_record_sha256'], hashlib.sha256(raw).hexdigest())
+        for change in ({'recipe': 'boards/de25nano/mister_shell/build.py'},
+                       {'parameters': dict(record['parameters'], programming_profile='de25-linux-computer-v1')},
+                       {'parameters': dict(record['parameters'], core_id='fes.template')}):
+            (self.root / 'build-inputs.json').write_text(json.dumps({**record, **change}))
+            with self.subTest(change=change), self.assertRaisesRegex(
+                    async_inputs.BuildError, 'unsupported canonical input-review core/recipe'):
+                async_inputs.bindings(self.fit)
+
     def test_unknown_core_cannot_reuse_the_spectrum_recipe(self):
         record = json.dumps({'format': 1, 'recipe':
             'boards/de25nano/producers/build_spectrum_package.py', 'revision': 'a' * 40,
