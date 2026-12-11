@@ -154,7 +154,7 @@ def plan(root, base, head="HEAD", jobs=2, full=False):
         for core in impact["cores"]:
             add("fpga", core + " RTL simulation", fpga,
                 ["make", "sim-fes-" + core, "PYTHON=" + sys.executable],
-                tools=["verilator", "c++"] + (["as", "objcopy"] if core == "pc286" else []),
+                tools=["verilator", "c++"] + (["as", "objcopy", "mcopy"] if core == "pc286" else []),
                 files=["Makefile"])
             if core == "pcxt":
                 add("fpga", "pcxt XT floppy RTL simulation", fpga,

@@ -3020,11 +3020,17 @@ sim-fes-pc286: sim-fes-pc286-native sim-fes-pc286-speaker
 
 sim-fes-pc286-native:
 	mkdir -p $(PC286_NATIVE_BUILD)/obj
+	$(AS) --32 -o $(PC286_NATIVE_BUILD)/bootstrap.o $(PC286)/sim/bootstrap.S
+	objcopy -O binary -j .text $(PC286_NATIVE_BUILD)/bootstrap.o $(PC286_NATIVE_BUILD)/bootstrap.bin
 	$(VERILATOR) --cc --exe --build -Wall --top-module fes_286 \
 		--Mdir $(PC286_NATIVE_BUILD)/obj $(VERILATOR_WAIVERS) \
-		$(PC286)/rtl/native/fes_286_bus.sv $(PC286)/rtl/native/fes_286.sv \
+		$(PC286)/rtl/native/fes_286_bus.sv $(PC286)/rtl/native/fes_286_data.sv \
+		$(PC286)/rtl/native/fes_286_decode.sv $(PC286)/rtl/native/fes_286_alu.sv \
+		$(PC286)/rtl/native/fes_286_muldiv.sv $(PC286)/rtl/native/fes_286_shift.sv $(PC286)/rtl/native/fes_286.sv \
 		$(abspath $(PC286)/sim/native_tb.cpp)
-	$(PC286_NATIVE_BUILD)/obj/Vfes_286 $(PC286)/sim/reference/harris-12mhz.tsv
+	mcopy -o -i cores/fes-pcxt/firmware/freedos-1.4-xt-360.img ::KERNEL.SYS $(PC286_NATIVE_BUILD)/kernel.sys
+	$(PC286_NATIVE_BUILD)/obj/Vfes_286 $(PC286)/sim/reference/harris-12mhz.tsv \
+		cores/fes-pcxt/firmware/freedos-1.4-xt-360.img $(PC286_NATIVE_BUILD)/bootstrap.bin $(PC286_NATIVE_BUILD)/kernel.sys
 
 sim-fes-pc286-speaker:
 	mkdir -p $(PC286_BUILD)

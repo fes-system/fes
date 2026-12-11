@@ -6,7 +6,7 @@ the timing implementation under development. The pinned MIT-licensed
 [SPK286 import](vendor/spk286/README.md) remains a functional speaker control
 with provisional timing. The first-party core does not instantiate it.
 
-From the repo root, with Verilator, GNU binutils for x86 and a C++ compiler:
+From the repo root, with Verilator, GNU binutils for x86, mtools and a C++ compiler:
 
 ```sh
 make -C sources/misteross sim-fes-pc286
@@ -34,6 +34,30 @@ To regenerate [the compact oracle](sim/reference/harris-12mhz.tsv), use
 `E2.MOO.gz`, `E4.MOO.gz`, `E6.MOO.gz` and `revocation_list.txt` in one
 directory. The script checks their SHA-256 digests and keeps the originating
 case numbers and hashes. CI runs offline from the checked-in table.
+
+## FreeDOS kernel handoff
+
+The native simulation runs the unmodified FAT12 boot sector from the
+[existing FreeDOS 1.4 XT floppy fixture](../fes-pcxt/firmware/hardware-dos.json).
+An original [test ROM](sim/bootstrap.S) starts at `FFFFF0h` and hands off to
+the sector preloaded at `0000:7C00`. The real loader relocates its 512 bytes,
+sets up its disk parameters, searches the FAT filesystem through guest
+`INT 13h` calls and reaches `0060:0000`. The test independently extracts
+`KERNEL.SYS` with mtools and compares all 43,863 bytes in guest RAM.
+The loader issued 95 one-sector reads. The kernel's initial mover also
+executes, copies 43,829 bytes to an overlapping lower segment and jumps into
+the relocated bootstrap. The test checks those bytes independently.
+
+The ROM and harness supply two diagnostic BIOS vectors and a read-only
+byte-stream disk endpoint. Guest instructions move the returned data through
+the real local bus and restore flags with `IRET`. This is a loader and CPU
+check, not an AT FDC or BIOS model. The probe stops after the kernel mover hands off to the relocated bootstrap.
+It does not reach kernel initialization or a FreeDOS prompt.
+
+Directed tests cover odd memory words, a real-mode software-interrupt frame
+on an odd stack, the integer ALU, and unsigned MUL/DIV including the
+divide-error frame. These tests are functional coverage for new instructions,
+not silicon cycle signoff.
 
 ## SPK286 speaker control
 
@@ -63,13 +87,13 @@ for the covered sequences, not for warm instruction streams, real AT wait
 states or elapsed time on a running 12 MHz PC. The pinned corpus has other
 phase patterns for some OUT and LOOP cases. The native refill and dispatch
 rules are provisional and these other patterns are open. HOLD/interrupt
-arbitration, operand and stack transfers, protection, most opcodes and AT board
-integration are also open. There is no FreeDOS boot, game run, FPGA fit or kit
-result on the first-party core. PC/XT, PC386 and Pentium behavior is unchanged.
+arbitration, protection, remaining opcodes and AT board integration are
+also open. There is no FreeDOS prompt, game run, FPGA fit or kit result on the
+first-party core. PC/XT, PC386 and Pentium behavior is unchanged.
 
-Next add warm-prefetch and mixed instruction captures, then expand the opcode
-and AT board coverage to boot an 8086-compatible FreeDOS build on the
-first-party CPU. FreeDOS is a compatibility check. For the lute, name a physical
+Next run kernel startup through to a prompt, replace the diagnostic disk
+endpoint with the AT board path, and add warm-prefetch and mixed-instruction
+captures. FreeDOS is a compatibility check. For the lute, name a physical
 12 MHz AT, record its CPU part, clock, chipset and wait settings, and compare
 identical save/game inputs using both port `61h` write intervals and PC speaker
 audio. An emulator comparison can diagnose a divergence but cannot stand in

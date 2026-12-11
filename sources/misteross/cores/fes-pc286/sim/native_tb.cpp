@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: MIT
 #include "Vfes_286.h"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <vector>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 
 namespace {
 constexpr unsigned Ti = 0, Ts = 1, Tc = 2;
-constexpr unsigned Code = 0xd, Read = 9, Write = 0xa, Halt = 4;
+constexpr unsigned Code = 0xd, Read = 9, Write = 0xa, Halt = 4, MemRead = 5, MemWrite = 6;
 constexpr unsigned LaneMask(unsigned lanes) {
     return (lanes & 1 ? 0x00ff : 0) | (lanes & 2 ? 0xff00 : 0);
 }
@@ -174,6 +177,379 @@ void WarmLoop(Vfes_286 &dut) {
             "warm loop did not execute its exact iteration count");
 }
 
+struct Beat {
+    unsigned tick, status, addr, lanes;
+};
+
+struct DiagnosticDisk {
+    static constexpr unsigned SectorSize = 512, SectorsPerTrack = 9, Heads = 2;
+    std::vector<uint8_t> image;
+    std::string console;
+    std::array<unsigned,4> chs {};
+    unsigned request_function = 0, request_count = 0, valid = 0;
+    unsigned lba = 0, cursor = SectorSize, requests = 0;
+
+    void WritePort(unsigned port, unsigned value) {
+        if (port == 0xe9) {
+            console += char(value);
+        } else if (port == 0xe5) {
+            request_count = value;
+            valid |= 0x10;
+        } else if (port == 0xe6) {
+            request_function = value;
+            valid |= 0x20;
+        } else {
+            Require(port >= 0xe0 && port <= 0xe3, "unexpected diagnostic disk port write");
+            const auto part = port - 0xe0;
+            chs[part] = value;
+            valid |= 1u << part;
+            if (part != 3) return;
+            Require(valid == 0x3f && request_function == 2 && request_count == 1 &&
+                    chs[2] < Heads && chs[3] == 0 && cursor == SectorSize,
+                    "invalid or overlapping diagnostic floppy read request");
+            const unsigned sector = chs[1] & 63;
+            const unsigned track = chs[0] | ((chs[1] & 0xc0) << 2);
+            Require(sector && sector <= SectorsPerTrack, "invalid floppy sector");
+            lba = (track * Heads + chs[2]) * SectorsPerTrack + sector - 1;
+            Require(lba < image.size() / SectorSize, "floppy read exceeded its image");
+            cursor = 0;
+            valid = 0;
+            ++requests;
+        }
+    }
+
+    uint8_t ReadPort(unsigned port) {
+        Require(port == 0xe4 && requests && cursor < SectorSize, "read without a floppy byte");
+        return image[lba * SectorSize + cursor++];
+    }
+};
+
+// Only an addressable ROM and RAM fixture. READY and byte enables pass
+// through the real BIU; the fixture cannot perform a CPU instruction.
+struct Memory {
+    std::vector<uint8_t> bytes = std::vector<uint8_t>(1 << 24, 0xcc);
+    std::vector<Beat> operands;
+    unsigned tick = 0, waits = 0, writes = 0, last_port = 0, last_io = 0;
+    unsigned data_waits = 0;
+    DiagnosticDisk *disk = nullptr;
+
+    void Step(Vfes_286 &dut) {
+        const unsigned status = dut.status, addr = dut.address, lanes = dut.lanes;
+        const bool data = status == MemRead || status == MemWrite;
+        const unsigned word = addr & ~1u;
+        if (dut.phase == Ts && data) {
+            operands.push_back({tick, status, addr, lanes});
+            waits = data_waits;
+        }
+        dut.ready = dut.phase == Tc && (!data || waits == 0);
+        dut.rdata = 0xdead;
+        if (dut.phase == Tc && data && waits != 0) {
+            --waits;
+            const auto payload = dut.wdata;
+            Clock(dut);
+            Require(dut.phase == Tc && dut.status == status && dut.address == addr &&
+                    dut.lanes == lanes && dut.wdata == payload, "data READY wait changed the transfer");
+        } else {
+            if (dut.ready) {
+                if (status == MemWrite) {
+                    Require(word < 0xf0000, "guest wrote outside fixture RAM");
+                    if (lanes & 1) bytes[word] = uint8_t(dut.wdata);
+                    if (lanes & 2) bytes[word + 1] = uint8_t(dut.wdata >> 8);
+                } else if (status == Code || status == MemRead)
+                    dut.rdata = bytes[word] | (unsigned(bytes[word + 1]) << 8);
+                else if (status == Write) {
+                    ++writes;
+                    last_port = addr;
+                    last_io = addr & 1 ? dut.wdata >> 8 : dut.wdata & 255;
+                    if (disk) disk->WritePort(last_port, last_io);
+                } else if (status == Read && disk) {
+                    const unsigned value = disk->ReadPort(addr);
+                    dut.rdata = lanes == 2 ? value << 8 : value;
+                } else throw std::runtime_error("unexpected bus cycle in boot fixture");
+            }
+            Clock(dut);
+        }
+        ++tick;
+    }
+};
+
+void OddOperand(Vfes_286 &dut) {
+    Memory mem;
+    mem.data_waits = 2;
+    const std::array<uint8_t,15> rom {
+        0xb8, 0x23, 0x01,             // MOV AX,0123h
+        0x89, 0x06, 0x01, 0x01,       // MOV [0101h],AX
+        0x8b, 0x1e, 0x01, 0x01,       // MOV BX,[0101h]
+        0x88, 0xf8,                   // MOV AL,BH
+        0xe6, 0x61                    // OUT 61h,AL
+    };
+    std::copy(rom.begin(), rom.end(), mem.bytes.begin());
+    mem.bytes[rom.size()] = 0xf4;
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 128 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && !dut.unsupported && dut.ip == 16 && mem.writes == 1 &&
+            mem.last_port == 0x61 && mem.last_io == 1, "odd operand program did not finish");
+    Require(mem.bytes[0x100] == 0xcc && mem.bytes[0x101] == 0x23 &&
+            mem.bytes[0x102] == 1 && mem.bytes[0x103] == 0xcc, "odd word clobbered its neighbour");
+    Require(mem.operands.size() == 4, "phantom or missing split transfers");
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto beat = mem.operands[i];
+        Require(beat.status == (i < 2 ? MemWrite : MemRead) && beat.addr == 0x101 + (i & 1) &&
+                beat.lanes == (i & 1 ? 1 : 2), "odd word lane or order");
+        if (i & 1) Require(beat.tick - mem.operands[i - 1].tick == 4,
+                          "odd word second Ts must replace the completed, stretched Tc");
+    }
+}
+
+void SoftwareInterrupt(Vfes_286 &dut) {
+    Memory mem;
+    const std::array<uint8_t,24> code {
+        0xb8, 0x00, 0x30,             // MOV AX,3000h
+        0x8e, 0xd0,                   // MOV SS,AX
+        0xbc, 0x07, 0x01,             // MOV SP,0107h (odd stack)
+        0xb8, 0x7b, 0x00,             // MOV AX,007bh
+        0x54, 0x5b,                   // PUSH SP / POP BX
+        0x89, 0x1e, 0x00, 0x02,       // MOV [0200h],BX
+        0xfb,                         // STI
+        0xe8, 0x1b, 0x00,             // CALL 0130h
+        0xe6, 0x61, 0xf4              // OUT 61h,AL / HLT
+    };
+    const std::array<uint8_t,5> sub {0x50, 0xcd, 0x40, 0x5b, 0xc3};  // PUSH AX / INT 40h / POP BX / RET
+    const std::array<uint8_t,3> isr {0xb0, 0x3b, 0xcf};              // MOV AL,3bh / IRET
+    const std::array<uint8_t,4> vector {0x01, 0x00, 0x00, 0x40};
+    std::copy(code.begin(), code.end(), mem.bytes.begin() + 0x20100);
+    std::copy(sub.begin(), sub.end(), mem.bytes.begin() + 0x20130);
+    std::copy(isr.begin(), isr.end(), mem.bytes.begin() + 0x40001);
+    std::copy(vector.begin(), vector.end(), mem.bytes.begin() + 0x100);
+
+    Begin(dut, true, 0x2000, 0x100, 0);
+    bool saw_isr = false;
+    for (unsigned i = 0; i < 512 && !dut.halted && !dut.unsupported; ++i) {
+        if (dut.phase == Ts && dut.status == Code && dut.address == 0x40001) {
+            Require(dut.lanes == 2 && !(dut.flags & 0x300), "interrupt entry did not clear IF/TF");
+            saw_isr = true;
+        }
+        mem.Step(dut);
+    }
+    const auto word = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
+    Require(saw_isr && dut.halted && !dut.unsupported && dut.ip == 0x118 && dut.flags == 0x202 &&
+            mem.writes == 1 && mem.last_port == 0x61 && mem.last_io == 0x3b,
+            "INT/IRET/CALL/RET did not resume the caller");
+    Require(word(0x0200) == 0x0107, "PUSH SP stored the decremented rather than old SP");
+    Require(word(0x30105) == 0x115 && word(0x30103) == 0x7b &&
+            word(0x30101) == 0x0202 && word(0x300ff) == 0x2000 && word(0x300fd) == 0x133,
+            "wrong real-mode frame on SS:SP");
+    const auto count_vector = [&](unsigned addr) {
+        return std::count_if(mem.operands.begin(), mem.operands.end(), [&](const Beat &beat) {
+            return beat.status == MemRead && beat.addr == addr && beat.lanes == 3;
+        });
+    };
+    Require(count_vector(0x100) == 1 && count_vector(0x102) == 1, "INT bypassed guest IVT reads");
+    const uint8_t far_caller[] {
+        0xbc, 0x00, 0x02, 0xb8, 0x00, 0x40, 0x50, 0xb8, 1, 0, 0x50, 0xca, 4, 0
+    }; // MOV SP,0200h / PUSH 4000h / PUSH 1 / RETF 4
+    const uint8_t far_target[] {0x89, 0xe3, 0x89, 0x1e, 0, 2, 0xf4};  // store SP at 0200h
+    std::copy(std::begin(far_caller), std::end(far_caller), mem.bytes.begin());
+    std::copy(std::begin(far_target), std::end(far_target), mem.bytes.begin() + 0x40001);
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 128 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && dut.ip == 8 && word(0x0200) == 0x204,
+            "far return did not update CS:IP and adjust SP");
+    std::cout << "PC286 native: real-mode CALL/RET, RETF and INT/IRET PASS\n";
+}
+
+void IntegerFlags(Vfes_286 &dut) {
+    Memory mem;
+    const uint8_t code[] {
+        0xbc, 0x00, 0x02,             // MOV SP,0200h
+        0xb8, 0xff, 0x7f,             // MOV AX,7fffh
+        0x05, 0x01, 0x00,             // ADD AX,1
+        0x9c, 0x5b,                   // PUSHF / POP BX
+        0x89, 0x1e, 0x00, 0x01,       // save signed-overflow flags to [0100h]
+        0xb8, 0xff, 0xff,             // MOV AX,ffffh
+        0x05, 0x01, 0x00,             // ADD AX,1 (carry set)
+        0xc7, 0x06, 0x03, 0x01, 0x00, 0x10, // MOV word [0103h],1000h
+        0x83, 0x16, 0x03, 0x01, 0xff, // ADC word [0103h],-1 (carry set again)
+        0x1d, 0x00, 0x00,             // SBB AX,0 => ffffh
+        0x81, 0x3e, 0x03, 0x01, 0x00, 0x10, // CMP word [0103h],1000h
+        0xa8, 0x80,                   // TEST AL,80h (only SF set)
+        0xf4
+    };
+    std::copy(std::begin(code), std::end(code), mem.bytes.begin());
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 256 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && dut.ip == sizeof(code) && dut.al == 0xff && dut.flags == 0x82,
+            "arithmetic, borrow or CMP final state: IP=" + std::to_string(dut.ip) +
+            " AL=" + std::to_string(dut.al) + " FLAGS=" + std::to_string(dut.flags) +
+            " HLT=" + std::to_string(dut.halted) + " unsupported=" + std::to_string(dut.unsupported));
+    Require(mem.bytes[0x100] == 0x96 && mem.bytes[0x101] == 0x08,
+            "signed-ADD flags did not match 7fffh + 1");
+    Require(mem.bytes[0x102] == 0xcc && mem.bytes[0x103] == 0 &&
+            mem.bytes[0x104] == 0x10 && mem.bytes[0x105] == 0xcc,
+            "sign-extended ADC or odd RMW lanes");
+    Require(std::count_if(mem.operands.begin(), mem.operands.end(), [](const Beat &beat) {
+                return beat.status == MemWrite && (beat.addr == 0x103 || beat.addr == 0x104);
+            }) == 4, "CMP wrote its operand or ADC did not execute");
+    std::cout << "PC286 native: legacy ALU signed overflow, carry, borrow and odd RMW PASS\n";
+}
+
+void MultiplyDivide(Vfes_286 &dut) {
+    Memory mem;
+    const uint8_t code[] {
+        0xb8, 0x23, 0x01,             // MOV AX,0123h
+        0xbb, 0x10, 0x00,             // MOV BX,10h
+        0xf7, 0xe3,                   // MUL BX => DX:AX = 0000:1230
+        0xf7, 0xf3,                   // DIV BX => AX=0123, DX=0
+        0x89, 0x06, 0x00, 0x02,       // save AX at 0200h
+        0xb8, 0xf1, 0x00,             // MOV AX,00f1h
+        0xb3, 0x11,                   // MOV BL,11h
+        0xf6, 0xf3,                   // DIV BL => AX=030eh
+        0x89, 0x06, 0x02, 0x02,
+        0xb8, 0xff, 0xff,
+        0xbb, 0x02, 0x00,
+        0xf7, 0xe3,                   // MUL BX => DX:AX=0001:fffe, CF/OF set
+        0x89, 0x06, 0x04, 0x02,
+        0x89, 0x16, 0x06, 0x02,
+        0xf4
+    };
+    std::copy(std::begin(code), std::end(code), mem.bytes.begin());
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 384 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    const auto word = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
+    Require(dut.halted && dut.ip == sizeof(code) && (dut.flags & 0x801) == 0x801 &&
+            word(0x200) == 0x123 && word(0x202) == 0x30e &&
+            word(0x204) == 0xfffe && word(0x206) == 1, "MUL/DIV quotient, remainder or overflow flags");
+
+    const uint8_t faulting[] {
+        0xbc, 0x00, 0x03,             // MOV SP,0300h
+        0xb8, 0x78, 0x56,             // MOV AX,5678h
+        0xba, 0x01, 0x00,             // MOV DX,1
+        0xbb, 0x01, 0x00,             // MOV BX,1
+        0xf7, 0xf3,                   // DIV BX (#DE at 000c, not 000e)
+        0x89, 0x06, 0x00, 0x02,
+        0x89, 0x16, 0x02, 0x02,
+        0xf4
+    };
+    const uint8_t isr[] {0x89, 0xe5, 0x83, 0x46, 0x00, 0x02, 0xcf}; // MOV BP,SP / ADD word [BP],2 / IRET
+    const uint8_t vector[] {0, 1, 0, 0x40};
+    std::copy(std::begin(faulting), std::end(faulting), mem.bytes.begin() + 0x20000);
+    std::copy(std::begin(isr), std::end(isr), mem.bytes.begin() + 0x40100);
+    std::copy(std::begin(vector), std::end(vector), mem.bytes.begin());
+    Begin(dut, true, 0x2000, 0, 0);
+    bool fault_ip = false;
+    for (unsigned i = 0; i < 256 && !dut.halted && !dut.unsupported; ++i) {
+        if (dut.phase == Ts && dut.status == Code && dut.address == 0x40100)
+            fault_ip = word(0x2fa) == 0x0c;
+        mem.Step(dut);
+    }
+    Require(dut.halted && dut.ip == sizeof(faulting) && fault_ip &&
+            word(0x200) == 0x5678 && word(0x202) == 1, "#DE did not preserve the faulting IP and operands");
+    std::cout << "PC286 native: unsigned byte/word MUL/DIV and real-mode divide error PASS\n";
+}
+
+void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
+                      const std::string &rom_path, const std::string &kernel_path) {
+    constexpr unsigned entry = 0x7c00, destination = 0x27a00, kernel_entry = 0x600;
+    std::ifstream disk_file(path, std::ios::binary);
+    DiagnosticDisk disk;
+    disk.image.assign(std::istreambuf_iterator<char>(disk_file), {});
+    Require(disk.image.size() == 360 * 1024 && disk.image[510] == 0x55 && disk.image[511] == 0xaa,
+            "cannot read FreeDOS 360 KiB floppy: " + path);
+    const auto sector = disk.image.begin();
+    std::ifstream rom_file(rom_path, std::ios::binary);
+    const std::vector<uint8_t> rom(std::istreambuf_iterator<char>(rom_file), {});
+    Require(rom.size() == 0x10000, "cannot read PC286 diagnostic ROM: " + rom_path);
+
+    std::ifstream kernel_file(kernel_path, std::ios::binary);
+    const std::vector<uint8_t> kernel(std::istreambuf_iterator<char>(kernel_file), {});
+    Require(!kernel.empty() && kernel.size() <= 65536, "bad reference KERNEL.SYS");
+
+    Memory mem;
+    mem.disk = &disk;
+    std::copy_n(sector, 512, mem.bytes.begin() + entry);
+    std::copy(rom.begin(), rom.end(), mem.bytes.begin() + 0x0f0000);
+    std::copy(rom.begin(), rom.end(), mem.bytes.begin() + 0xff0000);
+    // Test firmware comes with a minimal IVT populated by the harness. The
+    // guest takes its normal INT and IRET paths from the original boot sector.
+    const std::array<uint8_t,4> video_vector {0, 1, 0, 0xf0}, floppy_vector {0, 2, 0, 0xf0};
+    std::copy(video_vector.begin(), video_vector.end(), mem.bytes.begin() + 0x40);
+    std::copy(floppy_vector.begin(), floppy_vector.end(), mem.bytes.begin() + 0x4c);
+    Begin(dut, false, 0, 0, 0);
+    bool saw_disk = false, saw_copy = false, saw_fat = false, saw_service = false;
+    bool first_read = false, reached_kernel = false, ran_mover = false;
+    const unsigned fat_sector = sector[0x0e] | (unsigned(sector[0x0f]) << 8);
+    const unsigned root_sector = fat_sector + unsigned(sector[0x10]) *
+                                (sector[0x16] | (unsigned(sector[0x17]) << 8));
+    for (unsigned i = 0; i < 4'000'000; ++i) {
+        if (dut.phase == Ts && dut.status == Code) {
+            if (dut.address == entry) saw_disk = true;
+            if (dut.address == destination + 0x5e) {
+                Require(saw_disk && std::equal(sector, sector + 512, mem.bytes.begin() + destination),
+                        "far handoff before all 512 bytes were copied");
+                saw_copy = true;
+            }
+            if (dut.address == 0xf0200) saw_service = true;
+            if (first_read && dut.address == kernel_entry) {
+                if (!reached_kernel) {
+                    Require(std::equal(kernel.begin(), kernel.end(), mem.bytes.begin() + kernel_entry),
+                            "guest-loaded KERNEL.SYS differs from independent FAT extraction");
+                    reached_kernel = true;
+                } else {
+                    ran_mover = true;
+                    break;
+                }
+            }
+        }
+        if (saw_copy && dut.ip == 0x7ca3) {
+            Require(dut.cx == 5 && (dut.flags & 0x200), "shift count or IF at FAT setup");
+            saw_fat = true;
+        }
+        if (!first_read && saw_service && dut.ip == 0x7dc1) {
+            Require((dut.flags & 0x201) == 0x200 && disk.console == "." &&
+                    disk.requests == 1 && disk.cursor == 512 && disk.lba == root_sector &&
+                    std::equal(sector + 512 * root_sector, sector + 512 * (root_sector + 1),
+                               mem.bytes.begin() + 0x261a0),
+                    "first INT 13h did not return the root sector to the guest buffer");
+            first_read = true;
+        }
+        Require(!dut.unsupported && !dut.halted,
+                "sector stopped before KERNEL.SYS at IP=" + std::to_string(dut.ip));
+        mem.Step(dut);
+    }
+    Require(saw_copy && saw_fat && first_read && reached_kernel && disk.cursor == 512,
+            "FreeDOS boot sector did not reach KERNEL.SYS: IP=" + std::to_string(dut.ip));
+    constexpr unsigned dap = destination - 0x40;
+    const std::array<uint8_t,8> packet {0x10,0x00,0x01,0x00,0xa0,0x63,0xe0,0x1f};
+    Require(std::equal(packet.begin(), packet.end(), mem.bytes.begin() + dap),
+            "FreeDOS did not build its disk address packet on the new stack");
+    const unsigned start_fat = destination - 0x2e;
+    Require(mem.bytes[start_fat] == sector[0x0e] && mem.bytes[start_fat + 1] == sector[0x0f] &&
+            mem.bytes[start_fat + 2] == 0 && mem.bytes[start_fat + 3] == 0,
+            "FreeDOS did not compute its first FAT sector from the BPB");
+    const unsigned start_root = destination - 0x2a;
+    Require(root_sector < 256 && mem.bytes[start_root] == root_sector &&
+            mem.bytes[start_root + 1] == 0 && mem.bytes[start_root + 2] == 0 &&
+            mem.bytes[start_root + 3] == 0, "FreeDOS did not compute the root directory sector");
+    Require(mem.operands.size() >= 512, "relocation bypassed the guest CPU bus");
+    for (unsigned i = 0; i < 256; ++i) {
+        const auto read = mem.operands[2 * i], write = mem.operands[2 * i + 1];
+        Require(read.status == MemRead && read.addr == entry + 2 * i && read.lanes == 3 &&
+                write.status == MemWrite && write.addr == destination + 2 * i && write.lanes == 3,
+                "REP MOVSW did not copy the sector in guest bus order");
+    }
+    // The compressed kernel's initial mover copies forward into an
+    // overlapping lower segment, inserting the BIOS drive byte first.
+    constexpr unsigned moved_bytes = 0xab35, moved_base = 0x5e0;
+    Require(ran_mover && kernel.size() > moved_bytes && dut.ip == 0 &&
+            mem.bytes[moved_base] == 0 &&
+            std::equal(kernel.begin() + 1, kernel.begin() + 1 + moved_bytes,
+                       mem.bytes.begin() + moved_base + 1),
+            "FreeDOS kernel mover did not run and jump into the relocated image");
+    std::cout << "PC286 native: FreeDOS VBR reached 0060:0000 with " << kernel.size()
+              << " verified KERNEL.SYS bytes after " << disk.requests << " INT 13h reads\n";
+    std::cout << "PC286 native: kernel mover ran and entered its relocated bootstrap\n";
+}
+
 void SegmentEndAndUnsupported(Vfes_286 &dut) {
     Begin(dut, true, 0x1000, 0xffff, 0);
     Require(dut.phase == Ts && dut.status == Code && dut.address == 0x1ffff &&
@@ -198,8 +574,8 @@ void SegmentEndAndUnsupported(Vfes_286 &dut) {
 } // namespace
 
 int main(int argc, char **argv) {
-    if (argc != 2) {
-        std::cerr << "usage: Vfes_286 capture-table\n";
+    if (argc != 5) {
+        std::cerr << "usage: Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel\n";
         return 2;
     }
     try {
@@ -208,8 +584,13 @@ int main(int argc, char **argv) {
         WaitStates(dut);
         WarmLoop(dut);
         SegmentEndAndUnsupported(dut);
+        OddOperand(dut);
+        SoftwareInterrupt(dut);
+        IntegerFlags(dut);
+        MultiplyDivide(dut);
+        FreeDosBootstrap(dut, argv[2], argv[3], argv[4]);
         dut.final();
-        std::cout << "PC286 native: reset alias, READY waits, working loop, odd CS limit and unsupported-op stop PASS\n";
+        std::cout << "PC286 native: reset alias, READY waits, working loop, odd CS limit, odd data word and unsupported-op stop PASS\n";
     } catch (const std::exception &error) {
         std::cerr << "PC286 native FAIL: " << error.what() << '\n';
         return 1;

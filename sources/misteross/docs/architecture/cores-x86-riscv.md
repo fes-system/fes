@@ -676,8 +676,14 @@ unit retains the hidden reset CS base and limits sequential prefetch to the
 code segment. The bus feeds six raw bytes and the instruction unit holds up
 to three decoded instructions, following the
 [Intel pipeline partition](https://bitsavers.org/components/intel/80286/1983_iAPX_286_Hardware_Reference.pdf#page=46).
-The execution unit handles NOP, MOV AL, immediate byte I/O, LOOP and HLT.
-A taken LOOP discards both queues at target admission. Refill and dispatch
+The execution unit includes the bootstrap real-mode transfers, legacy ALU
+and string operations, branches, stack, software interrupts and unsigned
+multiply/divide. Redirects replace both queues at target admission. The
+instruction unit can assemble a long instruction across fills without
+reserving space for both the buffered bytes and the next fetch word.
+The operand sequencer keeps address and byte lanes stable until READY and
+can follow the first half of an odd word directly with its second Ts.
+Refill and dispatch
 alignment are working hypotheses calibrated to cold-start captures, not a
 claim to reproduce the internal implementation on all paths.
 
@@ -689,6 +695,13 @@ charges IN and OUT separately and accounts for prefetch, while
 uses an instruction timing table. These help check architectural behavior
 and identify timing questions. Neither accounts for this particular capture's
 exact Ts/Tc transitions or qualifies a physical AT audio result.
+
+In the FreeDOS fixture, the test ROM and model provide a read-only disk
+endpoint and an initial sector in RAM. The guest loader executes the normal
+FAT boot code, loads the kernel with software-interrupt calls and transfers
+control to it. The data, stack and vector transactions pass through the CPU's
+local bus. The fixture verifies the loaded kernel image and its initial
+relocation but does not validate a DOS prompt or an AT controller.
 
 The future board will own A20, memory and ISA waits, interrupt vector delivery
 and DMA. An 80286 generates two individual INTA cycles, whereas `pc386_io`

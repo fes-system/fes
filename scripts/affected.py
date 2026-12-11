@@ -813,6 +813,8 @@ def fpga_cores(path):
             # pc386 uses the plane's RTL with its own DDR model.
             pc386 = ('pc386', 'pcp5') if parts[2] == 'rtl' else ()
             return ('menu', 'zx81', 'spectrum', 'c64', 'coleco', *pc386), 'idle and running-session display consumers'
+        if parts[1:] == ('fes-pcxt', 'firmware', 'freedos-1.4-xt-360.img'):
+            return ('pcxt', 'pc286'), 'PC/XT DOS disk and PC286 real-mode bootstrap fixture'
         if parts[1:4] == ('fes-pcxt', 'rtl', 'pcxt_machine_settings.sv'):
             return ('pcxt', 'pc386'), 'PC/XT machine settings RTL and shared storage exchange suite'
         if parts[1] == 'fes-pc386' and parts[2:] in (

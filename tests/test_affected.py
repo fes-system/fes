@@ -920,6 +920,8 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             with self.subTest(source=source):
                 result = graph(['sources/misteross/cores/fes-pc386/rtl/' + source])
                 self.assertEqual(set(result['cores']), {'pc286', 'pc386', 'pcp5'})
+        boot_disk = 'sources/misteross/cores/fes-pcxt/firmware/freedos-1.4-xt-360.img'
+        self.assertEqual(set(graph([boot_disk])['cores']), {'pcxt', 'pc286'})
 
     def test_pc386_cpu_profile_only_selects_its_simulation_family(self):
         result = plan(['sources/misteross/scripts/pc386_cpu_profile.py'])

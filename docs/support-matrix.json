@@ -1836,8 +1836,8 @@
       "board": "none",
       "router": "No place-and-route producer. `make sim-fes-pc286` runs the timing probe.",
       "quartus": "No Quartus flow for this slice.",
-      "features": "First-party 80286 timing slice with cold-start silicon trace replay and a separate SPK286 speaker control.",
-      "notes": "Simulation only. Historical timing, DOS boot, Ultima VI audio, packaging and hardware acceptance remain open.",
+      "features": "First-party 80286 timing slice with cold-start trace replay and a FreeDOS kernel handoff in a diagnostic disk fixture.",
+      "notes": "Simulation only. Historical timing, DOS prompt, Ultima VI audio, packaging and hardware acceptance remain open.",
       "evidence": [
         "sources/misteross/cores/fes-pc286/README.md",
         "sources/misteross/cores/fes-pc286/sim/speaker_tb.sv"
