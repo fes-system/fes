@@ -1809,8 +1809,8 @@ public:
 					std::lock_guard<std::mutex> lock(mutex_);
 					status_ = FreshStatus(State::reboot_required);
 					status_.error = recovery;
-					hdmi_pr_shell_active_ = false;
-					hdmi_pr_shell_restore_menu_ = false;
+					hdmi_pr_shell_active_ = true;
+					hdmi_pr_shell_restore_menu_ = had_menu;
 					busy_ = false;
 				}
 				condition_.notify_all();
@@ -1866,8 +1866,6 @@ public:
 					std::lock_guard<std::mutex> lock(mutex_);
 					status_ = FreshStatus(State::reboot_required);
 					status_.error = recovery;
-					hdmi_pr_shell_active_ = false;
-					hdmi_pr_shell_restore_menu_ = false;
 					busy_ = false;
 				}
 				condition_.notify_all();
@@ -1890,8 +1888,6 @@ public:
 				std::lock_guard<std::mutex> lock(mutex_);
 				status_ = FreshStatus(State::reboot_required);
 				status_.error = recovery;
-				hdmi_pr_shell_active_ = false;
-				hdmi_pr_shell_restore_menu_ = false;
 				busy_ = false;
 			}
 			condition_.notify_all();
@@ -2064,13 +2060,15 @@ public:
 						return error;
 					}
 				busy_ = true;
+				retire_shell = hdmi_pr_shell_active_;
+				restore_menu_from_shell = hdmi_pr_shell_restore_menu_;
 				retry_idle = true;
 			}
 		}
 		if (retire_shell) {
 			const Error shut = ShutdownPersistentShellBeforeTier2("recover_idle");
 			if (!shut.ok()) return shut;
-			if (!restore_menu_from_shell) {
+			if (!restore_menu_from_shell && !retry_idle) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
 					status_ = FreshStatus(State::idle);
@@ -2500,8 +2498,6 @@ public:
 				std::lock_guard<std::mutex> lock(mutex_);
 				status_ = FreshStatus(State::reboot_required);
 				status_.error = recovery;
-				hdmi_pr_shell_active_ = false;
-				hdmi_pr_shell_restore_menu_ = false;
 				busy_ = false;
 			}
 			condition_.notify_all();

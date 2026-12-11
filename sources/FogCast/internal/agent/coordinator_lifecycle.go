@@ -16,6 +16,11 @@ import (
 
 func (c *Coordinator) Initialize(ctx context.Context) {
 	c.set(c.runtime.Reconcile(ctx))
+	if rt, ok := c.runtime.(hdmiPrShellRuntime); ok {
+		if shell, err := rt.HdmiPrShell(ctx, protocol.HdmiPrShellRequest{Action: "status"}); err == nil && shell.Supported {
+			c.setHdmiPrShellActive(shell.Active || shell.Poisoned)
+		}
+	}
 }
 
 func (c *Coordinator) LoadDevelopmentRBF(parent context.Context, size int64, content io.Reader) (protocol.Status, *protocol.APIError) {
@@ -69,6 +74,7 @@ func (c *Coordinator) LoadDevelopmentRBF(parent context.Context, size int64, con
 		c.set(failed)
 		return c.Status(), apiErr
 	}
+	c.setHdmiPrShellActive(false)
 	active := protocol.Status{State: protocol.StateActive, Development: true}
 	if observed != "" && observed != "MENU" {
 		active.ObservedCore = &observed
@@ -196,6 +202,7 @@ func (c *Coordinator) loadBoundCore(parent context.Context, size int64, content 
 	if identity.Validate() == nil {
 		active.RuntimeInput = &identity
 	}
+	c.setHdmiPrShellActive(false)
 	c.set(active)
 	return c.Status(), nil
 }
@@ -227,7 +234,8 @@ func (c *Coordinator) Stop(parent context.Context) (protocol.Status, *protocol.A
 
 func (c *Coordinator) stopLocked(parent context.Context) (protocol.Status, *protocol.APIError) {
 	current := c.Status()
-	if current.State == protocol.StateIdle && current.LastError == nil && current.Recovery == "" {
+	shellActive := c.hdmiPrShellActiveState()
+	if !shellActive && current.State == protocol.StateIdle && current.LastError == nil && current.Recovery == "" {
 		return current, nil
 	}
 	if current.State == protocol.StateStopping && current.Development && current.Recovery == protocol.RecoveryRebootRequired {
@@ -313,6 +321,7 @@ func (c *Coordinator) stopLocked(parent context.Context) (protocol.Status, *prot
 		c.set(failed)
 		return c.Status(), apiErr
 	}
+	c.setHdmiPrShellActive(false)
 	c.set(protocol.Status{State: protocol.StateIdle})
 	return c.Status(), nil
 }
@@ -343,6 +352,7 @@ func (c *Coordinator) RebootDevelopment(parent context.Context) (protocol.Status
 	if idleRuntime, ok := c.runtime.(idleRecoveryRuntime); ok {
 		idle, apiErr := idleRuntime.RecoverIdle(ctx)
 		if apiErr == nil && idle {
+			c.setHdmiPrShellActive(false)
 			c.set(protocol.Status{State: protocol.StateIdle})
 			return c.Status(), nil
 		}

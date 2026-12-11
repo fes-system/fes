@@ -284,6 +284,7 @@ public:
 		++hdmi_pr_shell_shutdown_calls;
 		if (hdmi_pr_shell_shutdown_result.error.ok()) {
 			hdmi_pr_shell_status.active = false;
+			hdmi_pr_shell_status.poisoned = false;
 			hdmi_pr_shell_status.scanout_active = false;
 			hdmi_pr_shell_status.window_open = false;
 			hdmi_pr_shell_status.core_running = false;

@@ -46,8 +46,11 @@ func (r *hdmiPrShellFakeRuntime) HdmiPrShell(_ context.Context, req protocol.Hdm
 
 func TestHdmiPrShellCoordinatorLifecycleAndPoisonReconcile(t *testing.T) {
 	rt := &hdmiPrShellFakeRuntime{
-		fakeRuntime: fakeRuntime{reconciled: protocol.Status{State: protocol.StateIdle}},
-		reply:       protocol.HdmiPrShellStatus{Supported: true},
+		fakeRuntime: fakeRuntime{
+			health:     protocol.Health{Ready: true},
+			reconciled: protocol.Status{State: protocol.StateIdle},
+		},
+		reply: protocol.HdmiPrShellStatus{Supported: true},
 	}
 	c := agent.New(rt, time.Second, time.Second)
 	c.Initialize(context.Background())
@@ -64,8 +67,30 @@ func TestHdmiPrShellCoordinatorLifecycleAndPoisonReconcile(t *testing.T) {
 	if apiErr != nil || !got.WindowOpen || got.ActivePersona != "486sx" {
 		t.Fatalf("switch = (%+v, %v)", got, apiErr)
 	}
-	if len(rt.calls) != 3 {
-		t.Fatalf("calls = %d, want 3", len(rt.calls))
+	if len(rt.calls) != 4 {
+		t.Fatalf("calls = %d, want 4 (Initialize status + 3 ops)", len(rt.calls))
+	}
+
+	// Ordinary Stop / lease cleanup tears down an active shell session even while Coordinator state is idle.
+	if st, apiErr := c.Stop(context.Background()); apiErr != nil || st.State != protocol.StateIdle || rt.stopCalls != 1 {
+		t.Fatalf("stop active shell = (%+v, %v) stopCalls=%d", st, apiErr, rt.stopCalls)
+	}
+	if st, apiErr := c.Stop(context.Background()); apiErr != nil || st.State != protocol.StateIdle || rt.stopCalls != 1 {
+		t.Fatalf("second idle stop = (%+v, %v) stopCalls=%d", st, apiErr, rt.stopCalls)
+	}
+
+	// Re-arm across Initialize when runtime already holds an active shell.
+	rt2 := &hdmiPrShellFakeRuntime{
+		fakeRuntime: fakeRuntime{
+			health:     protocol.Health{Ready: true},
+			reconciled: protocol.Status{State: protocol.StateIdle},
+		},
+		reply: protocol.HdmiPrShellStatus{Supported: true, Active: true, ScanoutActive: true, ActivePersona: "zx81", CoreRunning: true},
+	}
+	c2 := agent.New(rt2, time.Second, time.Second)
+	c2.Initialize(context.Background())
+	if st, apiErr := c2.Stop(context.Background()); apiErr != nil || st.State != protocol.StateIdle || rt2.stopCalls != 1 {
+		t.Fatalf("reconciled shell stop = (%+v, %v) stopCalls=%d", st, apiErr, rt2.stopCalls)
 	}
 
 	// Poisoned failure reconciles coordinator state from runtime.

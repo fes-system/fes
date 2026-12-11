@@ -119,6 +119,7 @@ type Coordinator struct {
 	transitionEpoch          uint64
 	transitionEpochExhausted bool
 	status                   protocol.Status
+	hdmiPrShellActive        bool
 	updateBlocked            bool
 	events                   flightdiag.Sink
 	artifacts                *protocol.Artifacts

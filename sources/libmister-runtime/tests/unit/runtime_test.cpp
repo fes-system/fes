@@ -3147,7 +3147,8 @@ int main(int argc, char** argv)
 		assert(f.hardware.core_calls == 1);
 		assert(f.runtime.Stop().ok());
 
-		// Poisoned SwitchPersona transitions runtime to reboot_required.
+		// Poisoned SwitchPersona retains shell ownership across reboot_required
+		// so RecoverIdle() must retire ShutdownHdmiPrShell before LoadIdle().
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 		f.hardware.hdmi_pr_shell_switch_result = {{ErrorCode::program_failed, "PR swap failed", "program"}, true, ""};
 		f.hardware.hdmi_pr_shell_switch_poisoned = true;
@@ -3157,6 +3158,27 @@ int main(int argc, char** argv)
 		assert(!f.runtime.HdmiPrShell(bad_sw, &shell).ok());
 		assert(shell.poisoned);
 		assert(f.runtime.status().state == State::reboot_required);
+
+		const int idle_before_failed_recover = f.hardware.idle_calls;
+		const int shut_before_failed_recover = f.hardware.hdmi_pr_shell_shutdown_calls;
+		f.hardware.hdmi_pr_shell_shutdown_result = {{ErrorCode::io_failed, "shutdown failed", "recovery"}, false, ""};
+		f.hardware.hdmi_pr_shell_shutdown_poisoned = true;
+		assert(!f.runtime.RecoverIdle().ok());
+		assert(f.hardware.hdmi_pr_shell_shutdown_calls == shut_before_failed_recover + 1);
+		assert(f.hardware.idle_calls == idle_before_failed_recover);
+		assert(f.runtime.status().state == State::reboot_required);
+
+		f.hardware.hdmi_pr_shell_shutdown_result = {};
+		f.hardware.hdmi_pr_shell_shutdown_poisoned = false;
+		assert(f.runtime.RecoverIdle().ok());
+		assert(f.hardware.hdmi_pr_shell_shutdown_calls == shut_before_failed_recover + 2);
+		assert(f.hardware.idle_calls == idle_before_failed_recover + 1);
+		assert(f.runtime.status().state == State::idle);
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		req = {};
+		req.action = mister::HdmiPrShellAction::shutdown;
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(!shell.poisoned && !shell.active);
 	}
 	puts("runtime_test: all groups passed");
 	return 0;
