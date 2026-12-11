@@ -54,10 +54,10 @@ PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose 
 """
 # The reviewed peripheral subsystem Qsys writes for the shell's component
 # (Quartus Pro 26.3, Template_MiSTer). It is the standard machine parent with
-# the shell's 6-bit computer slave and no SDRAM conduit: the same ten
-# bridge/FIFO inputs, clocks and reset controllers. The shared FIFO reset
-# derivation checks it.
-PARENT_SHA256 = "unreviewed"
+# the shell's 6-bit computer slave, its machine_pll conduit (the machine PLL's
+# locked, in) and no SDRAM conduit: the same ten bridge/FIFO inputs, clocks
+# and reset controllers. The shared FIFO reset derivation checks it.
+PARENT_SHA256 = "49ae91fef8ad1252fd4a753d285a1284afc860bd7745d5a2fac2814273435a64"
 LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_gp_crossing.v",
                "fes_mister_hps_link.v", "fes_mister_scaler.v", "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
