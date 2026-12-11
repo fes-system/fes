@@ -1958,7 +1958,7 @@ void string_move_vga() {
     code.insert(code.end(),{0xf3,0xa5,0xf4});
     put_code(m,start,code);
     fill_pattern(m,string_src,4*count);
-    const auto expected=m.ram;
+    const std::vector<uint8_t> expected=m.view();
     m.cpu.mmio_ready=1; m.cpu.mmio_rvalid=1;
     m.until([&]{return bool(m.cpu.stopped);});
     for (unsigned i=0;i<8;++i) m.tick();
@@ -2962,7 +2962,7 @@ void protected_lods_irq_epilogue() {
           "IRQ LODSW lost the upper EAX or advanced ESI by the wrong width");
     m.until([&]{return m.cpu.pc==0x23eee && m.cpu.cs==0x40 && m.cpu.retire_count;});
     check(m.dword(0x27f82)==0xf00004f8 && m.word(0x27f78)==0x3202 && m.word(0x27f86)==5 &&
-          std::equal(m.view().begin()+src,m.view().begin()+src+50,m.view().begin()+dst) &&
+          [&]{ const auto seen=m.view(); return std::equal(seen.begin()+src,seen.begin()+src+50,seen.begin()+dst); }() &&
           m.dword(0x2020)==0xede && m.dword(0x202c)==0 && m.dword(0x2034)==0xabcd0000 &&
           m.dword(0x2038)==0x22f8 && m.dword(0x2040)==0x232a && m.dword(0x2044)==0x109c,
           "IRQ epilogue lost its exact stores, 25-word copy, or outgoing task state");
