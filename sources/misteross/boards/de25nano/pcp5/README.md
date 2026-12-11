@@ -173,11 +173,16 @@ python3 -m unittest -v boards.de25nano.pcp5.test_boot
 ```
 
 Executable fits default to the bring-up profile. Use `--clock performance`
-for the 111.904762 MHz target, `--clock c46` for the 68.115942 MHz package
-clock, or `--clock target100` for the 101.075269 MHz candidate. Every
+for the 111.904762 MHz target, `--clock c46`, `c47` or `c48` for the
+68.115942, 66.666667 or 65.277778 MHz rungs (c46 is the package clock), or
+`--clock target100` for the 101.075269 MHz candidate. Every
 profile faster than bring-up selects the high-clock RTL (`PCP5_HIGH_CLOCK`:
-registered U/V decode and AT fetch translation). Only a period below the
-SDC's 10 ns held-bundle cap (target100) adds the video mailboxes. Each
+registered U/V decode and AT fetch translation) and the video mailboxes,
+which carry the video-to-machine crossings in dual-clock M20Ks. The fabric
+crossings missed hold by about 2.8 ns in every high-clock fit, where clock
+skew put their hold requirement above the fitter's 3 ns hold-fix limit. The package producer derives the same
+mailboxes and display reply, and its fit gate requires each placed as a
+dual-clock M20K. Each
 profile's PLL keeps the VCO (M=188, N=3) and the audio divider (C1=255),
 and its generated reset parent is reviewed and pinned with
 `fit_shell.py --observe-clock-parent`. The fes.pcp5 package uses

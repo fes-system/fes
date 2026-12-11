@@ -182,6 +182,12 @@ class Pcp5ProducerTests(unittest.TestCase):
         # The package clock is above the bring-up RTL's and needs the high-clock RTL.
         self.assertEqual(spec.MODELS, {'pcp5': 'PCP5_HIGH_CLOCK'})
         self.assertIs(spec.clocks.MODEL_CLOCKS['pcp5'], spec.clocks.PRIVATE_PROFILES[spec.PROFILE])
+        # A high-clock package carries the video crossings in hard-RAM mailboxes, and seals their inputs.
+        self.assertTrue(spec.MAILBOXES)
+        for name in ('video_mailboxes.py', 'pcp5_status_snapshot.sv', 'pcp5_cdc_ram.sv'):
+            with self.subTest(name=name):
+                self.assertIn('sources/misteross/boards/de25nano/pcp5/' + name, spec.SOURCES)
+        self.assertIn('sources/misteross/cores/fes-common/rtl/fes_display_cdc.v', spec.SOURCES)
         with self.assertRaises(ValueError):
             spec.model_clock('486dx')
         # The model's PLL pins, as the audio reference reads them.

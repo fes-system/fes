@@ -1,4 +1,4 @@
-"""Use the DE25 hard RAM for the target100 video-to-machine bundles."""
+"""Use the DE25 hard RAM for the high-clock video-to-machine bundles."""
 import re
 
 RTL = "pcp5_status_snapshot.sv", "pcp5_cdc_ram.sv"
