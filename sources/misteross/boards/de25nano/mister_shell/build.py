@@ -88,6 +88,7 @@ BUILD_DATE = "000000"
 # from the machine PLL calibrates only once that one has locked. This is the
 # only change the shell makes to a port's own source.
 CORE_PLL_MODULE = "fes_mister_core_pll"
+CONDUITS = ("machine_pll",)
 TOP_CONNECTIONS = ".fes_scanout_machine_pll_locked(machine_pll_locked),"
 PLL_INSTANCE = re.compile(rb"(?m)^([ \t]*)pll(\s+\w+\s*\()")
 PERMIT_CAL = b".permit_cal(CORE_PLL_PERMIT_CAL), "
@@ -224,7 +225,7 @@ def port_spec(tree, core_id):
     spec.__doc__ = __doc__
     for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MODELS", "ASSIGNMENTS", "BOARD_SDRAM",
                  "MACHINE_HZ", "PLL_IP", "PLL_PARAMETERS", "SDRAM_CLOCKS", "PLL_COMMENT", "PARENT_SHA256",
-                 "SOURCES", "IP_FILES", "TOP_CONNECTIONS"):
+                 "SOURCES", "IP_FILES", "CONDUITS", "TOP_CONNECTIONS"):
         setattr(spec, name, globals()[name])
     spec.CORE_ID = core_id
     spec.board = board

@@ -403,7 +403,9 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
             "add_connection fes_machine_clk.out_clk fes_scanout.machine_clk"),
     ):
         script = replace_once(script, before, after)
-    conduits = ("audio", "sdram") if board_sdram(spec) else ("audio",)
+    # Further component conduits a machine exports to the board top, which its
+    # TOP_CONNECTIONS then connects.
+    conduits = (("audio", "sdram") if board_sdram(spec) else ("audio",)) + tuple(getattr(spec, "CONDUITS", ()))
     anchor = "add_interface fes_scanout_mem avalon start\n"
     exports = "".join(f"add_interface fes_scanout_{name} conduit end\n"
                       f"set_interface_property fes_scanout_{name} EXPORT_OF fes_scanout.{name}\n"
