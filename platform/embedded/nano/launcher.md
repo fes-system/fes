@@ -95,8 +95,16 @@ Build all linked artifacts from the same checked contracts:
    `50000000` for SD High-Speed when supported by the card), plus optional
    fast-loading flags `--arm64-features`, `--sd-bus-width 4`, `--sd-multi-block`,
    `--sd-cmd23`, and `--sd-adma2` (add `--initial-tape` when the package
-   supplies tape, or `--shared-core-shell` for Spectrum 48K / C64). `--sd-adma2`
-   maps a disjoint 2 MiB uncached DDR pool at `0x95a00000..0x95c00000` and
+   supplies tape, or `--shared-core-shell` for Spectrum 48K / C64). For
+   dual-boot appliance builds without build-time card pinning, pass
+   `--appliance-writable-storage` (optionally with `--fesdata3-writable` to
+   mount the shared `FESDATA3` ext4 partition read-write and `--panic-reboot`
+   for PSCI reset fallback on unhandled panics) or pass `--de25-parity-profile`
+   to enable the dual-boot parity defaults (`--shared-core-shell`,
+   `--de25-standard-cores`, `--appliance-writable-storage`,
+   `--fesdata3-writable`, `--panic-reboot`, 50 MHz 4-bit multi-block/CMD23 SD,
+   20s L4WD0 watchdog at 100 MHz, shared USB, and DHCP when networked).
+   `--sd-adma2` maps a disjoint 2 MiB uncached DDR pool at `0x95a00000..0x95c00000` and
    requires `--profile platform/embedded/nano/sd-dma-profile.json`
    (`sd_control.service = "fes-owned-sd-dma-v1"`), which `entry/build.py` and
    `cold_profile.py` propagate so `build_terasic.py` compiles BL31 with
