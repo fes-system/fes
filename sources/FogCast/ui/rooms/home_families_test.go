@@ -1340,3 +1340,14 @@ func TestHomeFamilyRetriesMissingCatalogIcon(t *testing.T) {
 		end)()`) == nil
 	})
 }
+
+// Maker and year from a core's catalog presentation reach Lua rows.
+func TestCorePresentationsCarryMakerAndYear(t *testing.T) {
+	r := loadHome(t, Options{})
+	if err := r.CheckGlobal(`(function()
+		local row = require("systems").by_id["fes.spectrum128"]
+		return row ~= nil and row.maker == "Sinclair" and row.year == "1985"
+	end)()`); err != nil {
+		t.Fatalf("maker/year missing from systems row: %v", err)
+	}
+}
