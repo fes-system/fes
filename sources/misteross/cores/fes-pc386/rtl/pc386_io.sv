@@ -18,11 +18,12 @@
 // low for phases 1-8 and native devices see a one-clock access at phase 8,
 // where read data is sampled. The imported 8259 and 8254 retire on the
 // strobe's release, as on the PC/XT motherboard. INTA runs two isa8 acknowledge
-// cycles and returns the vector the PICs drive on the second.
+// cycles for a paired request or one when the CPU requests each pulse itself.
 module pc386_io #(
     parameter integer ISA_N = 1,
     parameter integer ISA_D = 12,
-    parameter bit VBE = 0
+    parameter bit VBE = 0,
+    parameter bit SINGLE_INTA = 0
 ) (
     input wire clk, reset,
     // CPU I/O: a request is taken while !busy; done pulses once with the data.
@@ -49,6 +50,7 @@ module pc386_io #(
 );
     localparam IDLE = 2'd0, CYCLE = 2'd1, VGA = 2'd2, DONE = 2'd3;
     localparam [5:0] ACCESS_PHASE = 6'd8, RELEASE_PHASE = 6'd17;
+    localparam [2:0] INTA_CYCLES = SINGLE_INTA ? 3'd1 : 3'd2;
     localparam integer AW = $clog2(ISA_D + ISA_N + 1);
 
     reg [1:0] state;
@@ -69,7 +71,7 @@ module pc386_io #(
     // The cycle after this one, or the first one of a new request.
     wire starting = state == IDLE;
     wire [1:0] next_index = starting ? 2'd0 : index + width[1:0];
-    wire [2:0] next_remaining = starting ? (inta_valid ? 3'd2 : io_size == 0 ? 3'd1 : io_size == 1 ? 3'd2 : 3'd4) :
+    wire [2:0] next_remaining = starting ? (inta_valid ? INTA_CYCLES : io_size == 0 ? 3'd1 : io_size == 1 ? 3'd2 : 3'd4) :
                                 remaining - width;
     wire next_inta = starting ? inta_valid : inta;
     wire [15:0] next_port = (starting ? (inta_valid ? 16'h0 : io_port) : base) + {14'b0, next_index};
@@ -124,7 +126,7 @@ module pc386_io #(
                 if (cycle_access) begin
                     if (cycle_word) rdata[8 * index +: 16] <= cycle_rdata;
                     else rdata[8 * index +: 8] <= cycle_rdata[7:0];
-                    if (inta && index == 1) inta_vector <= cycle_rdata[7:0];
+                    if (inta && (SINGLE_INTA || index == 1)) inta_vector <= cycle_rdata[7:0];
                 end
                 if (cycle_over) begin
                     if (remaining == width) state <= DONE;

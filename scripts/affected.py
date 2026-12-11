@@ -607,7 +607,7 @@ SHARED_RTL = {
     'fes_video_part_direct.v': ('coleco', 'atari-st', 'pcxt'),
     'fes_video_part_scanlines.v': ('coleco', 'atari-st', 'pcxt'),
     'fes_display_plane.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'),
-    'fes_dma8237.sv': ('pcxt', 'pc386', 'pcp5'),
+    'fes_dma8237.sv': ('pcxt', 'pc286', 'pc386', 'pcp5'),
     'fes_display_cdc.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'),
 }
 # Apple II socket generator and card producer regenerate or build its RTL.
@@ -801,8 +801,8 @@ def fpga_cores(path):
             if name in ('sim/sdram/fes_sdram_chip.v', 'sim/sdram/fes_sdram_bench.v'):
                 return ('sdram', 'ramtest', 'sh4'), 'shared SDRAM timing model and its simulation consumers'
             return ('sdram', 'ramtest'), 'shared SDRAM controller, its bench and the DE10 RAM tester'
-        if parts[1:4] == ('fes-common', 'vendor', 'kf8253'):
-            return ('pcxt', 'pc286', 'pc386', 'pcp5'), 'shared PIT and speaker timing fixture'
+        if parts[1:4] in (('fes-common', 'vendor', 'kf8253'), ('fes-common', 'vendor', 'kf8259')):
+            return ('pcxt', 'pc286', 'pc386', 'pcp5'), 'shared PIT and PIC RTL consumers'
         if len(parts) >= 4 and parts[1:3] == ('fes-common', 'vendor'):
             return ('pcxt', 'pc386', 'pcp5'), 'shared PIC and PIT imports'
         if len(parts) >= 5 and parts[1:4] == ('fes-common', 'sim', 'i386'):
@@ -819,8 +819,11 @@ def fpga_cores(path):
             return ('pcxt', 'pc386'), 'PC/XT machine settings RTL and shared storage exchange suite'
         if parts[1] == 'fes-pc386' and parts[2:] in (
                 ('rtl', 'pc386_rate.sv'), ('rtl', 'pc386_io.sv'), ('rtl', 'pc386_sysctl.sv'),
-                ('sim', 'pc386.vlt')):
-            return ('pc286', 'pc386', 'pcp5'), 'AT rate, ISA, system control and speaker simulation inputs'
+                ('rtl', 'pc386_at_core.sv'), ('rtl', 'pc386_ata.sv'), ('rtl', 'pc386_dma2_registers.sv'),
+                ('rtl', 'pc386_fdc.sv'), ('rtl', 'pc386_kbc.sv'), ('rtl', 'pc386_pic.sv'),
+                ('rtl', 'pc386_ram.sv'), ('rtl', 'pc386_rtc.sv'), ('sim', 'pc386.vlt'),
+                ('sim', 'pc386_verilator_5054.vlt')):
+            return ('pc286', 'pc386', 'pcp5'), 'AT motherboard and ISA simulation inputs'
         if (parts[1] == 'fes-pc386' and (parts[2] in ('rtl', 'vendor', 'firmware')
                 or parts[2:] in (('sim', 'system_tb.cpp'), ('sim', 'pc386_ddr_model.h')))):
             return ('pc386', 'pcp5'), 'AT motherboard hardware, firmware and system testbench'

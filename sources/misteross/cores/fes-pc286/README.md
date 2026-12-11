@@ -39,6 +39,17 @@ guest edges. The adapter holds an early device response until the next Tc
 sampling edge and extends Tc when READY is late. The test exercises early
 and coincident responses, split RAM words, port B, multiplication and shifts.
 
+The same native target runs `sim-fes-pc286-at-bus` with the shared AT core
+on the 100 MHz fabric. The guest exercises 8042 and port A control of
+A20, byte and word ISA accesses, PIT2 speaker output, and two independent
+PIC acknowledge cycles for IRQ0. It returns through IRET, then reads
+and executes a test boot sector using ATA PIO. The bench checks all
+512 sector bytes in RAM, the 64 disk beats and 256 word reads. A short
+port B IN/OR/OUT sequence measures 134 fabric clocks (1.34 µs) from the
+read strobe to the write strobe on this path. The ATA sector and RAM are
+bench fixtures. The FreeDOS and game fixture below still uses its
+diagnostic BIOS disk services.
+
 The original synthetic tests exercise two added READY waits per selected
 transaction, consecutive no-wait transfers, the high reset alias, an odd fetch
 at the CS limit, a running four-iteration port-write loop, and an unsupported

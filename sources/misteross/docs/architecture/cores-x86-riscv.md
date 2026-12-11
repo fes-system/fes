@@ -723,11 +723,16 @@ PCI disabled, not the PC386 firmware artifact. The PC-speaker trace
 records simulated port B writes and speaker edges on the common timebase.
 It is not a measurement of a physical AT.
 
-The future board will own A20, memory and ISA waits, interrupt routing
-and DMA. The probe forwards the individual INTA cycles directly to the
-PIC because `pc386_io` accepts one request for an entire pair. NMI and
-interrupts between repeated string iterations are not modeled here.
-No shared RTL, package or kit changes are required for the native timing slice.
+The native fabric adapter connects the local bus to the shared AT core
+through `pc286_at_bus`. It applies the board's A20 mask to memory while
+preserving the high reset-ROM decode, and maps the 286 byte lanes to ISA
+byte and word requests. The AT decoder can accept individual INTA
+requests from the 286. The default paired request remains the PC386
+interface. The fabric bench runs a guest through PIT IRQ0 and IRET,
+reads a 512-byte boot sector with ATA PIO, verifies it in RAM and
+executes it. The private game fixture continues to forward INTA pulses
+directly to its PIC. Production board memory and DMA arbitration, NMI,
+and interrupts between repeated string iterations remain open.
 
 ## FES RISC-V
 

@@ -499,7 +499,11 @@ port `61h` writes, and initializing PIT channel 2 in the AT boot ROM
 restored the simulated lute output. Both notes remain roughly 13% below
 the historical 12.5 MHz 86Box capture. See the [paired note and timing
 measurements](../sources/misteross/cores/fes-pc286/README.md#ultima-vi-lute-capture).
-Physical-board timing remains open.
+The [native AT fabric test](../sources/misteross/cores/fes-pc286/README.md#first-party-timing-slice)
+connects the 286 to the shared AT devices, verifies split PIC
+acknowledges and boots a synthetic sector from ATA. The diagnostic
+FreeDOS and Ultima VI fixture uses its own BIOS disk services.
+Physical-board timing and package integration remain open.
 
 ## pc386 machine, phases M1 to M5
 

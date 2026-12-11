@@ -763,12 +763,12 @@ class AffectedTests(unittest.TestCase):
             'scripts/sim_fes_pcxt_dos.py': {'pcxt'},
             'scripts/build_pcxt_freedos_image.py': {'pcxt'},
             'scripts/pcxt_acceptance_media.py': {'pcxt'},
-            'cores/fes-common/vendor/kf8259/KF8259.sv': {'pcxt', 'pc386', 'pcp5'},
+            'cores/fes-common/vendor/kf8259/KF8259.sv': {'pcxt', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-common/vendor/kf8253/read_back.patch': {'pcxt', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-common/vendor/kf8253/control_word_reset.patch': {'pcxt', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-common/vendor/kf8253/terminal_count_wrap.patch': {'pcxt', 'pc286', 'pc386', 'pcp5'},
-            'cores/fes-common/rtl/fes_dma8237.sv': {'pcxt', 'pc386', 'pcp5'},
-            'cores/fes-pc386/rtl/pc386_at_core.sv': {'pc386', 'pcp5'},
+            'cores/fes-common/rtl/fes_dma8237.sv': {'pcxt', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-pc386/rtl/pc386_at_core.sv': {'pc286', 'pc386', 'pcp5'},
             'cores/fes-pc386/sim/pc386.vlt': {'pc286', 'pc386', 'pcp5'},
             'cores/fes-common/rtl/i386/fes_x87_round.sv': {'pc386', 'pcp5', 'de25-x87'},
             'cores/fes-pcp5/rtl/pcp5_fp.sv': {'pcp5'},
@@ -916,7 +916,9 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 result = plan(['sources/misteross/cores/fes-pc286/' + path])
                 self.assertEqual(result['cores'], ['pc286'])
                 self.assertEqual(result['producer_tests'], {'families': ['pc286'], 'modules': []})
-        for source in ('pc386_rate.sv', 'pc386_io.sv', 'pc386_sysctl.sv'):
+        for source in ('pc386_rate.sv', 'pc386_io.sv', 'pc386_sysctl.sv',
+                       'pc386_at_core.sv', 'pc386_ata.sv', 'pc386_dma2_registers.sv',
+                       'pc386_fdc.sv', 'pc386_kbc.sv', 'pc386_pic.sv', 'pc386_ram.sv', 'pc386_rtc.sv'):
             with self.subTest(source=source):
                 result = graph(['sources/misteross/cores/fes-pc386/rtl/' + source])
                 self.assertEqual(set(result['cores']), {'pc286', 'pc386', 'pcp5'})
