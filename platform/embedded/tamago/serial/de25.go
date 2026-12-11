@@ -29,11 +29,15 @@ func readRawStatus() (byte, bool, LineError) {
 	data, lsr := readReg(profileConsoleUARTBase)
 	return data, lsr&1 != 0, DecodeDWAPBLSR(uint32(lsr))
 }
-func enableHWIRQ()  { dwEnableRXIRQ(profileConsoleUARTBase) }
-func disableHWIRQ() { dwDisableRXIRQ(profileConsoleUARTBase) }
-func clearHWIRQ()   { dwClearRXIRQ(profileConsoleUARTBase) }
+func enableHWIRQ()        { dwEnableRXIRQ(profileConsoleUARTBase) }
+func disableHWIRQ()       { dwDisableRXIRQ(profileConsoleUARTBase) }
+func clearHWIRQ()         { dwClearRXIRQ(profileConsoleUARTBase) }
+func writeTXRaw(c byte) bool { return dwWriteTX(profileConsoleUARTBase, c) }
+func setTXIRQ(enable bool) { dwSetTXIRQ(profileConsoleUARTBase, enable) }
 
 func readReg(base uint64) (byte, byte)
 func dwEnableRXIRQ(base uint64)
 func dwDisableRXIRQ(base uint64)
 func dwClearRXIRQ(base uint64)
+func dwWriteTX(base uint64, c byte) bool
+func dwSetTXIRQ(base uint64, enable bool)

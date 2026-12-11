@@ -111,6 +111,24 @@ func (f *fakeMenuIO) Write32(offset, value uint32) error {
 	return nil
 }
 
+type fakeBatchMenuIO struct {
+	*fakeMenuIO
+	batchCalls int
+}
+
+func (f *fakeBatchMenuIO) Write32Batch(offsets, values []uint32) error {
+	if len(offsets) != len(values) {
+		return errors.New("mismatched Write32Batch lengths")
+	}
+	f.batchCalls++
+	for i, off := range offsets {
+		if err := f.Write32(off, values[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type directMenuMem struct {
 	arena     []byte
 	mirror    []byte
@@ -298,10 +316,10 @@ func TestMenuPresenterDirectDualAndSingleConverterPaths(t *testing.T) {
 			t.Fatalf("slot %d written=%d, want 3686400", slot, mem.written[slot])
 		}
 	}
-	if bandRows := MenuDirectBandRows; bandRows != MenuWriteRows {
-		t.Fatalf("MenuDirectBandRows=%d, want MenuWriteRows (%d)", bandRows, MenuWriteRows)
+	if bandRows := MenuDirectBandRows; bandRows != 240 {
+		t.Fatalf("MenuDirectBandRows=%d, want 240", bandRows)
 	}
-	if mem.writes != 0 || conv.dualCalls != 90 || conv.singleCalls != 0 {
+	if mem.writes != 0 || conv.dualCalls != 6 || conv.singleCalls != 0 {
 		t.Fatalf("unexpected direct dual counts: writes=%d dual=%d single=%d", mem.writes, conv.dualCalls, conv.singleCalls)
 	}
 
@@ -316,11 +334,26 @@ func TestMenuPresenterDirectDualAndSingleConverterPaths(t *testing.T) {
 	if _, err := m2.PresentFrame(context.Background(), frame); err != nil {
 		t.Fatal(err)
 	}
-	if mem2.writes != 0 || sconv.calls != 90 {
+	if mem2.writes != 0 || sconv.calls != 6 {
 		t.Fatalf("unexpected single-converter counts: writes=%d calls=%d", mem2.writes, sconv.calls)
 	}
 	verifyXRGBSlot(t, mem2.arena[:3686400], frame)
 	verifyXRGBSlot(t, mem2.mirror[:3686400], frame)
+
+	// 2b. Write32Batch IO extension batches command CSR writes.
+	memBatch := newDirectMenuMem(true)
+	bconv := &fakeSingleConverter{frame: frame, mem: memBatch}
+	bio := &fakeBatchMenuIO{fakeMenuIO: newFakeMenuIO(want, 1)}
+	mb, err := NewMenuPresenter(context.Background(), MenuHooks{IO: bio, Memory: memBatch, Owns: func() error { return nil }, BandConverter: bconv}, want, 1, 0x95000000, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mb.PresentFrame(context.Background(), frame); err != nil {
+		t.Fatal(err)
+	}
+	if bio.batchCalls != 1 || len(bio.writes) != 10 {
+		t.Fatalf("unexpected Write32Batch counts: batchCalls=%d writes=%d", bio.batchCalls, len(bio.writes))
+	}
 
 	// 3. DirectSlot returning ok=false falls back to scalar Surface.Present.
 	mem3 := newDirectMenuMem(false)

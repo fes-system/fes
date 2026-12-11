@@ -125,6 +125,7 @@ rgba_tail:
 	B	rgba_tail
 
 rgba_next_row:
+	DSB	$15			// DSB SY: cap burst to one scanline for FPGA reader QoS
 	ADD	R12, R2
 	ADD	R13, R3
 	SUB	$1, R15

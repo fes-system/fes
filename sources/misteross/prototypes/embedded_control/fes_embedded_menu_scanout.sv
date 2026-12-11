@@ -54,7 +54,7 @@ module fes_embedded_menu_scanout #(
     // It consumes every returned beat, including during local quiescence.
     assign reader_rready = 1'b1;
 
-    fes_menu_video #(.WINDOW_BASE(WINDOW_BASE), .COMPLETE_FRAME_ACK(1'b1)) video (
+    fes_menu_video #(.WINDOW_BASE(WINDOW_BASE), .COMPLETE_FRAME_ACK(1'b0)) video (
         .clk(clk), .rst(!reset_n), .enable(video_enable), .quiesce(stopping),
         .raster_h(11'd0), .raster_v(10'd0),
         .submit_valid(initial_pending || (submit_valid && valid_submission && !stopping)),

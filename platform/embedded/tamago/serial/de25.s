@@ -45,3 +45,29 @@ TEXT ·dwClearRXIRQ(SB),NOSPLIT|NOFRAME,$0-8
 	MOVWU 0x7c(R0), R2
 done:
 	RET
+
+TEXT ·dwWriteTX(SB),NOSPLIT|NOFRAME,$0-17
+	MOVD base+0(FP), R0
+	MOVWU 0x14(R0), R1
+	TBZ $5, R1, busy
+	MOVBU c+8(FP), R2
+	MOVW R2, (R0)
+	DSB $15
+	MOVD $1, R1
+	MOVB R1, ret+16(FP)
+	RET
+busy:
+	MOVB ZR, ret+16(FP)
+	RET
+
+TEXT ·dwSetTXIRQ(SB),NOSPLIT|NOFRAME,$0-9
+	MOVD base+0(FP), R0
+	MOVBU enable+8(FP), R1
+	MOVD $1, R2
+	CMP $0, R1
+	BEQ set_ier
+	MOVD $3, R2
+set_ier:
+	MOVW R2, 0x04(R0)
+	DSB $15
+	RET

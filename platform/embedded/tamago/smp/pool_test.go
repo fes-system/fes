@@ -310,7 +310,7 @@ func TestPoolStartParallelBandsRGBAScanoutAndShutdown(t *testing.T) {
 		t.Fatalf("expected 4 parallel bands with fence and local work: tags=%v fences=%d local=%d", seenTags, b.fences, b.localCalls)
 	}
 
-	// Exercise ConvertRGBAToXRGB host orchestration with real buffer addresses.
+	// Exercise ConvertRGBAToXRGB single-worker Cortex-A76 dispatch (no concurrent CPU 0 write bursts).
 	srcRGBA := make([]byte, 32*64*4)
 	dstXRGB := make([]byte, 32*64*4)
 	if err := pool.ConvertRGBAToXRGB(
@@ -320,8 +320,27 @@ func TestPoolStartParallelBandsRGBAScanoutAndShutdown(t *testing.T) {
 	); err != nil {
 		t.Fatalf("ConvertRGBAToXRGB: %v", err)
 	}
-	if argSeen.Load() != 4 {
-		t.Fatalf("ConvertRGBAToXRGB dispatched %d bands, want 4", argSeen.Load())
+	if argSeen.Load() != 1 {
+		t.Fatalf("ConvertRGBAToXRGB dispatched %d workers, want 1", argSeen.Load())
+	}
+	for _, bandRows := range []int{16, 120} {
+		beforeSeen := argSeen.Load()
+		bandBuf := make([]byte, 32*bandRows*4)
+		if err := pool.ConvertRGBAToXRGB(
+			uintptr(unsafe.Pointer(&bandBuf[0])), 32*4,
+			uintptr(unsafe.Pointer(&bandBuf[0])), 32*4,
+			32, bandRows,
+		); err != nil {
+			t.Fatalf("ConvertRGBAToXRGB(%d rows): %v", bandRows, err)
+		}
+		if argSeen.Load() != beforeSeen+1 {
+			t.Fatalf("ConvertRGBAToXRGB(%d rows) did not dispatch to a single worker: got %d", bandRows, argSeen.Load()-beforeSeen)
+		}
+	}
+	workers := pool.Workers()
+	if workers[0].JobsCompleted != 4 || workers[1].JobsCompleted != 2 || workers[2].JobsCompleted != 1 {
+		t.Fatalf("unexpected worker job counts after ParallelBands + ConvertRGBAToXRGB: [%d,%d,%d]",
+			workers[0].JobsCompleted, workers[1].JobsCompleted, workers[2].JobsCompleted)
 	}
 	runtimeKeep := len(srcRGBA) + len(dstXRGB)
 	if runtimeKeep == 0 {

@@ -137,8 +137,9 @@ func TestMenuSessionOpenWithConverterAndCheckArena(t *testing.T) {
 			t.Fatalf("slot %d unexpected observation: %+v", slot, obs)
 		}
 	}
-	if conv.dualCalls != 90 {
-		t.Fatalf("expected 90 band calls across 2 frames, got %d", conv.dualCalls)
+	expectedBands := 720 / scanout.MenuDirectBandRows
+	if conv.dualCalls != 2*expectedBands {
+		t.Fatalf("expected %d band calls across 2 frames, got %d", 2*expectedBands, conv.dualCalls)
 	}
 	ret, err := s.Close()
 	if err != nil || ret.Frames != 2 {
@@ -194,8 +195,9 @@ func TestProgramServiceWithMenuBandConverter(t *testing.T) {
 			conv.mu.Unlock()
 		}
 	})
-	if conv.dualCalls != 45 {
-		t.Fatalf("expected initial menu startup frame to use BandConverter (45 bands), got %d", conv.dualCalls)
+	expectedBands := 720 / scanout.MenuDirectBandRows
+	if conv.dualCalls != expectedBands {
+		t.Fatalf("expected initial menu startup frame to use BandConverter (%d bands), got %d", expectedBands, conv.dualCalls)
 	}
 
 	frame := menuFrame(101)
@@ -206,8 +208,8 @@ func TestProgramServiceWithMenuBandConverter(t *testing.T) {
 	if err := fixture.s.PresentMenu(context.Background(), frame); err != nil {
 		t.Fatalf("PresentMenu failed: %v", err)
 	}
-	if conv.dualCalls != 90 {
-		t.Fatalf("expected 90 dual band calls after PresentMenu, got %d", conv.dualCalls)
+	if conv.dualCalls != 2*expectedBands {
+		t.Fatalf("expected %d dual band calls after PresentMenu, got %d", 2*expectedBands, conv.dualCalls)
 	}
 	if err := fixture.s.ParkMenu(context.Background()); err != nil {
 		t.Fatalf("ParkMenu failed: %v", err)
@@ -239,8 +241,9 @@ func TestMenuSessionSkipArenaReadbackUsesSingleTargetAndSkipsComparison(t *testi
 			t.Fatalf("slot %d unexpected observation: %+v", slot, obs)
 		}
 	}
-	if conv.singleCalls != 90 || conv.dualCalls != 0 {
-		t.Fatalf("expected 90 single calls and 0 dual calls, got single=%d dual=%d", conv.singleCalls, conv.dualCalls)
+	expectedBands := 720 / scanout.MenuDirectBandRows
+	if conv.singleCalls != 2*expectedBands || conv.dualCalls != 0 {
+		t.Fatalf("expected %d single calls and 0 dual calls, got single=%d dual=%d", 2*expectedBands, conv.singleCalls, conv.dualCalls)
 	}
 	if !bytes.Equal(f.v.menuExpected, make([]byte, len(f.v.menuExpected))) {
 		t.Fatal("expected SkipArenaReadback to avoid writing menuExpected shadow mirror")
@@ -277,8 +280,9 @@ func TestProgramServiceWithMenuSkipArenaReadback(t *testing.T) {
 			conv.mu.Unlock()
 		}
 	})
-	if conv.singleCalls != 45 || conv.dualCalls != 0 {
-		t.Fatalf("expected initial menu frame to use single-target BandConverter (45 calls), got single=%d dual=%d", conv.singleCalls, conv.dualCalls)
+	expectedBands := 720 / scanout.MenuDirectBandRows
+	if conv.singleCalls != expectedBands || conv.dualCalls != 0 {
+		t.Fatalf("expected initial menu frame to use single-target BandConverter (%d calls), got single=%d dual=%d", expectedBands, conv.singleCalls, conv.dualCalls)
 	}
 
 	frame := menuFrame(113)
@@ -288,8 +292,8 @@ func TestProgramServiceWithMenuSkipArenaReadback(t *testing.T) {
 	if err := fixture.s.PresentMenu(context.Background(), frame); err != nil {
 		t.Fatalf("PresentMenu failed: %v", err)
 	}
-	if conv.singleCalls != 90 || conv.dualCalls != 0 {
-		t.Fatalf("expected 90 single band calls after PresentMenu, got single=%d dual=%d", conv.singleCalls, conv.dualCalls)
+	if conv.singleCalls != 2*expectedBands || conv.dualCalls != 0 {
+		t.Fatalf("expected %d single band calls after PresentMenu, got single=%d dual=%d", 2*expectedBands, conv.singleCalls, conv.dualCalls)
 	}
 
 	// Launch and return a core to exercise closeMenu + restoreMenu while readerMemoryRegion diverges from menuExpected.
@@ -307,10 +311,65 @@ func TestProgramServiceWithMenuSkipArenaReadback(t *testing.T) {
 	if _, err := fixture.s.Return(context.Background(), session); err != nil {
 		t.Fatalf("Return failed: %v", err)
 	}
-	if status := fixture.s.Status(); status.State != ProgramReady || conv.singleCalls != 135 || conv.dualCalls != 0 {
+	if status := fixture.s.Status(); status.State != ProgramReady || conv.singleCalls != 3*expectedBands || conv.dualCalls != 0 {
 		t.Fatalf("unexpected restoreMenu result: status=%+v single=%d dual=%d", status, conv.singleCalls, conv.dualCalls)
 	}
 	if err := fixture.s.ParkMenu(context.Background()); err != nil {
 		t.Fatalf("ParkMenu failed: %v", err)
+	}
+}
+
+type menuBatchCPU struct {
+	*menuCPU
+	batchCalls int
+}
+
+func (c *menuBatchCPU) WithMenuCSRBatch(base uint64, access func(read func(uint32) (uint32, error), write func(uint32, uint32) error) error) error {
+	c.batchCalls++
+	return access(
+		func(offset uint32) (uint32, error) { return c.ReadPhysical32(base + uint64(offset)) },
+		func(offset, value uint32) error { return c.WritePhysical32(base+uint64(offset), value) },
+	)
+}
+
+type observeCountingCPU struct {
+	*menuBatchCPU
+	observeCalls int
+}
+
+func (c *observeCountingCPU) Invoke(args [7]uint64) ([4]uint64, error) {
+	c.observeCalls++
+	return c.menuBatchCPU.Invoke(args)
+}
+
+func TestMenuSessionUsesMenuCSRBatcherAndWrite32Batch(t *testing.T) {
+	f := newMenuFixture(t)
+	batchCPU := &observeCountingCPU{menuBatchCPU: &menuBatchCPU{menuCPU: f.cpu}}
+	f.v.cpu = batchCPU
+	conv := &nativeFabricDualConverter{
+		dstRegion:   func() []byte { return f.v.readerMemoryRegion.Bytes },
+		allowSingle: true,
+	}
+	limits := scanout.MenuLimits{ReaderLimits: windowReadLimits(), PublicationTimeout: 4 * time.Second}
+	s, err := f.v.openMenuSession(context.Background(), context.Background(), f.control, f.access, f.transfer, limits, nil, conv, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := menuFrame(42)
+	conv.mu.Lock()
+	conv.frame = frame
+	conv.mu.Unlock()
+	batchCPU.observeCalls = 0
+	if _, err := s.PresentFrame(context.Background(), frame); err != nil {
+		t.Fatalf("PresentFrame with batch CPU failed: %v", err)
+	}
+	if batchCPU.batchCalls == 0 {
+		t.Fatal("expected Read32Batch/Write32Batch to use WithMenuCSRBatch")
+	}
+	if batchCPU.observeCalls >= 25 {
+		t.Fatalf("expected deduplicated batch ObserveBridges count < 25, got %d", batchCPU.observeCalls)
+	}
+	if ret, err := s.Close(); err != nil || ret.Frames != 1 {
+		t.Fatalf("Close=(%+v, %v)", ret, err)
 	}
 }

@@ -18,7 +18,7 @@ import (
 
 const (
 	MenuWriteRows          = 16
-	MenuDirectBandRows     = 16
+	MenuDirectBandRows     = 240
 	MenuControlABI  uint32 = 0x10203043
 	MenuArenaBytes  uint64 = 8 << 20
 	menuSlotBytes   uint64 = 4 << 20
@@ -233,7 +233,7 @@ func (o *menuOperation) failed(err error) error {
 	f := o.failure
 	return &f
 }
-func (o *menuOperation) check() error {
+func (o *menuOperation) checkMeta() error {
 	if err := o.ctx.Err(); err != nil {
 		return err
 	}
@@ -245,6 +245,20 @@ func (o *menuOperation) check() error {
 	}
 	if o.m.hooks.Memory.Size() != MenuArenaBytes {
 		return ErrReaderIdentity
+	}
+	return nil
+}
+
+func (o *menuOperation) selfCheckedBatch() bool {
+	sc, ok := o.m.hooks.IO.(interface {
+		SelfCheckedBatch() bool
+	})
+	return ok && sc.SelfCheckedBatch()
+}
+
+func (o *menuOperation) check() error {
+	if err := o.checkMeta(); err != nil {
+		return err
 	}
 	before := o.last
 	if err := o.m.hooks.Owns(); err != nil {
@@ -277,7 +291,13 @@ func (o *menuOperation) checkTime() error {
 // Change phase only after the old deadline, ownership and cancellation checks
 // pass. Keep the last clock sample so a phase boundary cannot hide regression.
 func (o *menuOperation) phase(timeout time.Duration) error {
-	if err := o.check(); err != nil {
+	var err error
+	if o.selfCheckedBatch() {
+		err = o.checkMeta()
+	} else {
+		err = o.check()
+	}
+	if err != nil {
 		return err
 	}
 	o.start, o.timeout = o.last, timeout
@@ -311,6 +331,21 @@ func (o *menuOperation) readGroup(offsets, values []uint32) error {
 	if batch, ok := o.m.hooks.IO.(interface {
 		Read32Batch([]uint32, []uint32) error
 	}); ok {
+		selfChecked := o.selfCheckedBatch()
+		if selfChecked {
+			if err := o.checkMeta(); err != nil {
+				return err
+			}
+			before := o.last
+			if err := batch.Read32Batch(offsets, values); err != nil {
+				return err
+			}
+			if err := o.checkMeta(); err != nil {
+				return err
+			}
+			o.ownsTime += o.last.Sub(before)
+			return nil
+		}
 		if err := o.check(); err != nil {
 			return err
 		}
@@ -379,13 +414,44 @@ func (o *menuOperation) snapshot() (s MenuFrame, flags uint32, err error) {
 }
 func (o *menuOperation) command(command, sequence, slot uint32) error {
 	o.failure.Stage = "prepare"
-	for _, w := range [][2]uint32{{menuExpectLo, uint32(o.m.generation)}, {menuExpectLo + 4, uint32(o.m.generation >> 32)},
-		{menuSequence, sequence}, {menuSlot, slot}, {menuCommand, command}} {
-		if w[0] == menuCommand {
+	offsets := [...]uint32{menuExpectLo, menuExpectLo + 4, menuSequence, menuSlot, menuCommand}
+	values := [...]uint32{uint32(o.m.generation), uint32(o.m.generation >> 32), sequence, slot, command}
+	if batch, ok := o.m.hooks.IO.(interface {
+		Write32Batch([]uint32, []uint32) error
+	}); ok {
+		selfChecked := o.selfCheckedBatch()
+		if selfChecked {
+			if err := o.checkMeta(); err != nil {
+				return err
+			}
+			o.failure.CommandAttempted = true
+			o.failure.Stage = "command"
+			before := o.last
+			if err := batch.Write32Batch(offsets[:], values[:]); err != nil {
+				return err
+			}
+			if err := o.checkMeta(); err != nil {
+				return err
+			}
+			o.ownsTime += o.last.Sub(before)
+			return nil
+		}
+		if err := o.check(); err != nil {
+			return err
+		}
+		o.failure.CommandAttempted = true
+		o.failure.Stage = "command"
+		if err := batch.Write32Batch(offsets[:], values[:]); err != nil {
+			return err
+		}
+		return o.check()
+	}
+	for i, off := range offsets {
+		if off == menuCommand {
 			o.failure.CommandAttempted = true
 			o.failure.Stage = "command"
 		}
-		if err := o.Write32(w[0], w[1]); err != nil {
+		if err := o.Write32(off, values[i]); err != nil {
 			return err
 		}
 	}
@@ -398,12 +464,20 @@ func (o *menuOperation) poll() error {
 	o.failure.Polls++
 	return o.check()
 }
+func (o *menuOperation) pollBatch() error {
+	if o.failure.Polls >= o.m.limits.MaxPolls {
+		return ErrReaderLimit
+	}
+	o.failure.Polls++
+	if o.selfCheckedBatch() {
+		return o.checkMeta()
+	}
+	return o.check()
+}
 func (o *menuOperation) submitReady() error {
+	waited := false
 	for {
-		if err := o.poll(); err != nil {
-			return err
-		}
-		if err := o.owner(); err != nil {
+		if err := o.pollBatch(); err != nil {
 			return err
 		}
 		s, flags, err := o.snapshot()
@@ -416,8 +490,12 @@ func (o *menuOperation) submitReady() error {
 			return ErrReaderProtocol
 		}
 		if flags&menuSubmitReady != 0 {
-			return nil
+			if !waited {
+				return nil
+			}
+			return o.owner()
 		}
+		waited = true
 		m.limits.Yield()
 	}
 }
@@ -436,8 +514,10 @@ func (m *MenuPresenter) presentDirect(o *menuOperation, frame *image.RGBA) (used
 	dual, hasDual := m.hooks.BandConverter.(DualRGBABandConverter)
 	for y := 0; y < 720; y += MenuDirectBandRows {
 		rows := min(MenuDirectBandRows, 720-y)
-		if err := o.check(); err != nil {
-			return true, err
+		if y > 0 {
+			if err := o.check(); err != nil {
+				return true, err
+			}
 		}
 		srcPtr := uintptr(unsafe.Pointer(&frame.Pix[y*frame.Stride]))
 		dstPtr := dstBase + uintptr(y*5120)
@@ -463,9 +543,9 @@ func (m *MenuPresenter) presentDirect(o *menuOperation, frame *image.RGBA) (used
 			return true, err
 		}
 		o.failure.CopiedBytes += copied
-		if err := o.check(); err != nil {
-			return true, err
-		}
+	}
+	if err := o.check(); err != nil {
+		return true, err
 	}
 	return true, (menuMemory{m, m.slot}).Publish()
 }
@@ -530,10 +610,7 @@ func (m *MenuPresenter) PresentFrame(ctx context.Context, frame *image.RGBA) (re
 		return result, err
 	}
 	for poll := uint32(0); poll < m.limits.MaxPolls; poll++ {
-		if err = o.poll(); err != nil {
-			return result, err
-		}
-		if err = o.owner(); err != nil {
+		if err = o.pollBatch(); err != nil {
 			return result, err
 		}
 		var flags uint32
@@ -545,7 +622,6 @@ func (m *MenuPresenter) PresentFrame(ctx context.Context, frame *image.RGBA) (re
 			return MenuFrame{}, ErrReaderProtocol
 		}
 		if result.Sequence == sequence {
-
 			if err = o.owner(); err != nil {
 				return MenuFrame{}, err
 			}

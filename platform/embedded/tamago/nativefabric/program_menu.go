@@ -276,13 +276,17 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 		len(frame.Pix) < 5120*720 {
 		return errors.New("native program menu: complete tightly packed 1280x720 frame required")
 	}
-	for row := 0; row < 720; row++ {
-		if serviceInput != nil && row%4 == 0 {
-			if err := serviceInput(ctx); err != nil {
-				return p.fail(err)
+	if serviceInput == nil {
+		copy(p.menu.frame.Pix, frame.Pix[:5120*720])
+	} else {
+		for row := 0; row < 720; row++ {
+			if row%4 == 0 {
+				if err := serviceInput(ctx); err != nil {
+					return p.fail(err)
+				}
 			}
+			copy(p.menu.frame.Pix[row*5120:(row+1)*5120], frame.Pix[row*frame.Stride:row*frame.Stride+5120])
 		}
-		copy(p.menu.frame.Pix[row*5120:(row+1)*5120], frame.Pix[row*frame.Stride:row*frame.Stride+5120])
 	}
 	if p.menu.session == nil || p.menu.closed {
 		return p.fail(ErrProgramSession)

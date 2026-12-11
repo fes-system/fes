@@ -212,6 +212,7 @@ func (v *HPSContextVerifier) openMenuSession(ctx, lifetime context.Context, cont
 		return session, err
 	}
 	s.port.set(0, 0, 0)
+	s.port.check = func() error { return s.check(s.operationContext) }
 	s.memory = &menuFrameMemory{session: s}
 	hooks := scanout.MenuHooks{IO: s.port, Memory: s.memory, Owns: func() error { return s.check(s.operationContext) }, BandConverter: converter}
 	// The session enforces caller cancellation during frames; independent Close
@@ -500,6 +501,22 @@ type menuIO struct {
 	base                    uint64
 	command, sequence, slot uint32
 	retired                 bool
+	check                   func() error
+}
+
+// SelfCheckedBatch reports whether Read32Batch and Write32Batch already run
+// full session ownership, region, and cancellation checks on entry and exit.
+func (p *menuIO) SelfCheckedBatch() bool { return p.check != nil }
+
+func (p *menuIO) checkOwner() error {
+	if p.check != nil {
+		return p.check()
+	}
+	obs, err := p.bridges.ObserveBridges()
+	if err != nil || obs != p.want {
+		return errors.New("native menu: CSR batch lost secure owner")
+	}
+	return nil
 }
 
 func (p *menuIO) set(command, sequence, slot uint32) {
@@ -515,8 +532,23 @@ func (p *menuIO) Write32(offset, value uint32) error {
 	_, err := p.access(offset, true, value)
 	return err
 }
+type menuCSRBatcher interface {
+	WithMenuCSRBatch(base uint64, access func(read func(uint32) (uint32, error), write func(uint32, uint32) error) error) error
+}
+
 func menuReadable(offset uint32) bool {
 	return offset&3 == 0 && ((offset <= 0x4c && offset != g.FesEmbeddedRegCommand) || offset >= 0x94 && offset <= 0xc8)
+}
+
+func (p *menuIO) writable(offset, value uint32) bool {
+	return offset == g.FesEmbeddedRegRequestGenerationLo && value == 1 ||
+		offset == g.FesEmbeddedRegRequestGenerationHi && value == 0 ||
+		offset == g.FesEmbeddedRegRequestCookieLo && value == 1 ||
+		offset == g.FesEmbeddedRegRequestCookieHi && value == 0 ||
+		offset == g.FesEmbeddedRegCommand && (value == g.FesEmbeddedCommandDisable || p.command == g.FesEmbeddedCommandEnable && value == g.FesEmbeddedCommandEnable) ||
+		offset == 0x84 && value == 1 || offset == 0x88 && value == 0 ||
+		offset == 0x8c && value == p.sequence || offset == 0x90 && value == p.slot ||
+		offset == 0x80 && p.command > 0 && value == p.command
 }
 
 // Read32Batch holds the same lock across one identity or result observation.
@@ -533,20 +565,33 @@ func (p *menuIO) Read32Batch(offsets, values []uint32) error {
 			return ErrProgramSession
 		}
 	}
-	before, err := p.bridges.ObserveBridges()
-	if err != nil || before != p.want {
+	if err := p.checkOwner(); err != nil {
 		p.retired = true
-		return errors.New("native menu: CSR group lost secure owner")
+		return err
 	}
+	var err error
 	var sample [13]uint32
-	for i, off := range offsets {
-		sample[i], err = p.cpu.ReadPhysical32(p.base + uint64(off))
-		if err != nil {
-			break
+	if batcher, ok := p.cpu.(menuCSRBatcher); ok {
+		err = batcher.WithMenuCSRBatch(p.base, func(read func(uint32) (uint32, error), _ func(uint32, uint32) error) error {
+			for i, off := range offsets {
+				v, rErr := read(off)
+				if rErr != nil {
+					return rErr
+				}
+				sample[i] = v
+			}
+			return nil
+		})
+	} else {
+		for i, off := range offsets {
+			sample[i], err = p.cpu.ReadPhysical32(p.base + uint64(off))
+			if err != nil {
+				break
+			}
 		}
 	}
-	after, checkErr := p.bridges.ObserveBridges()
-	if err != nil || checkErr != nil || after != p.want {
+	checkErr := p.checkOwner()
+	if err != nil || checkErr != nil {
 		p.retired = true
 		return errors.New("native menu: uncertain CSR group or changed owner")
 	}
@@ -554,16 +599,53 @@ func (p *menuIO) Read32Batch(offsets, values []uint32) error {
 	return nil
 }
 
+// Write32Batch writes a bounded sequence of owned CSR registers within a
+// single bridge-ownership and Device-mapping bracket.
+func (p *menuIO) Write32Batch(offsets, values []uint32) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.retired || len(offsets) == 0 || len(offsets) > 8 || len(values) != len(offsets) {
+		return ErrProgramSession
+	}
+	for i, off := range offsets {
+		if !p.writable(off, values[i]) {
+			return errors.New("native menu: retired/outside owned CSR contract")
+		}
+	}
+	if err := p.checkOwner(); err != nil {
+		p.retired = true
+		return err
+	}
+	var err error
+	if batcher, ok := p.cpu.(menuCSRBatcher); ok {
+		err = batcher.WithMenuCSRBatch(p.base, func(_ func(uint32) (uint32, error), write func(uint32, uint32) error) error {
+			for i, off := range offsets {
+				if wErr := write(off, values[i]); wErr != nil {
+					return wErr
+				}
+			}
+			return nil
+		})
+	} else {
+		for i, off := range offsets {
+			if err = p.cpu.WritePhysical32(p.base+uint64(off), values[i]); err != nil {
+				break
+			}
+		}
+	}
+	checkErr := p.checkOwner()
+	if err != nil || checkErr != nil {
+		p.retired = true
+		return errors.New("native menu: uncertain CSR batch or changed owner")
+	}
+	return nil
+}
+
 func (p *menuIO) access(offset uint32, write bool, value uint32) (uint32, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	readable := menuReadable(offset)
-	writable := offset == g.FesEmbeddedRegRequestGenerationLo && value == 1 || offset == g.FesEmbeddedRegRequestGenerationHi && value == 0 ||
-		offset == g.FesEmbeddedRegRequestCookieLo && value == 1 || offset == g.FesEmbeddedRegRequestCookieHi && value == 0 ||
-		offset == g.FesEmbeddedRegCommand && (value == g.FesEmbeddedCommandDisable || p.command == g.FesEmbeddedCommandEnable && value == g.FesEmbeddedCommandEnable) ||
-		offset == 0x84 && value == 1 || offset == 0x88 && value == 0 || offset == 0x8c && value == p.sequence || offset == 0x90 && value == p.slot ||
-		offset == 0x80 && p.command > 0 && value == p.command
-	if p.retired || write && !writable || !write && !readable {
+	if p.retired || write && !p.writable(offset, value) || !write && !readable {
 		return 0, errors.New("native menu: retired/outside owned CSR contract")
 	}
 	before, err := p.bridges.ObserveBridges()

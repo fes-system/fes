@@ -14,7 +14,12 @@ func readRawStatus() (byte, bool, LineError) {
 	}
 	return byte(dr), true, DecodePL011DR(dr)
 }
+func writeTXRaw(c byte) bool { return pl011WriteTX(c) }
+func setTXIRQ(enable bool)   { pl011SetTXIRQ(enable) }
+
 func readDR() (uint32, bool)
 func enableHWIRQ()
 func disableHWIRQ()
 func clearHWIRQ()
+func pl011WriteTX(c byte) bool
+func pl011SetTXIRQ(enable bool)
