@@ -173,21 +173,19 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14, parameter bit WRITE_BAC
     localparam int TAG = 28 - SET_BITS;
     (* ramstyle = "M20K" *) logic [127:0] lines0 [SETS];
     (* ramstyle = "M20K" *) logic [127:0] lines1 [SETS];
-    // Each tag word is {modified, valid, physical tag}: tags* read with the
-    // lookup, store_tags* with the probe. The modified bit rides in the tag
-    // RAM's spare width (an M20K is at most 2K x 10, so a separate 8K x 1
-    // array would take four blocks of its own).
-    (* ramstyle = "M20K" *) logic [TAG+1:0] tags0 [SETS];
-    (* ramstyle = "M20K" *) logic [TAG+1:0] tags1 [SETS];
-    (* ramstyle = "M20K" *) logic [TAG+1:0] store_tags0 [SETS];
-    (* ramstyle = "M20K" *) logic [TAG+1:0] store_tags1 [SETS];
-    (* ramstyle = "M20K" *) logic [0:0] replace1 [SETS];   // the way a refill replaces: 1 when way 0 was used last
+    // Each tag word is {use, modified, valid, physical tag}: tags* read with
+    // the lookup, store_tags* with the probe. The modified and use bits ride
+    // in the tag RAM's spare width (an M20K is at most 2K x 10, so a separate
+    // 8K x 1 array would take four blocks of its own).
+    (* ramstyle = "M20K" *) logic [TAG+2:0] tags0 [SETS];
+    (* ramstyle = "M20K" *) logic [TAG+2:0] tags1 [SETS];
+    (* ramstyle = "M20K" *) logic [TAG+2:0] store_tags0 [SETS];
+    (* ramstyle = "M20K" *) logic [TAG+2:0] store_tags1 [SETS];
     localparam int CLEAR_BLOCK = 1 << (SET_BITS > 10 ? 10 : SET_BITS);
     initial for (int part=0; part<SETS/CLEAR_BLOCK; part++)
         for (int n=0; n<CLEAR_BLOCK; n++) begin
             tags0[part*CLEAR_BLOCK+n] = '0; tags1[part*CLEAR_BLOCK+n] = '0;
             store_tags0[part*CLEAR_BLOCK+n] = '0; store_tags1[part*CLEAR_BLOCK+n] = '0;
-            replace1[part*CLEAR_BLOCK+n] = 1'b0;
         end
     function automatic logic [SET_BITS-1:0] set_of(input logic [27:0] line);
         return line[SET_BITS-1:0];
@@ -197,7 +195,7 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14, parameter bit WRITE_BAC
     endfunction
     logic [TAG:0] tag0_q, tag1_q, probe0_q, probe1_q;
     logic [127:0] data0_q, data1_q;
-    logic replace1_q;
+    logic replace1_q;   // the way a refill replaces: 1 when way 0 was used last
     logic [27:0] probe_line_q, request_q;
     logic probe_collision, collision;
     logic sweeping = 0, dirty = 0, drop_pending = 0;
@@ -210,6 +208,7 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14, parameter bit WRITE_BAC
     wire [SET_BITS-1:0] use_set = used_valid ? used_set : pending_set;
     assign ready = !sweeping;
     logic [0:0] modp0_q, modp1_q, modl0_q, modl1_q;
+    logic usep0_q, usep1_q, usel0_q, usel1_q;
     // Write-back borrows the lookup read: for the old contents of a modified
     // line that a refill beat replaces on this clock (the RAM returns old
     // data), or for a scan. Either makes this clock's lookup collide.
@@ -273,10 +272,32 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14, parameter bit WRITE_BAC
     wire use_write = fill || use_valid;
     wire [SET_BITS-1:0] use_write_set = fill ? fill_set : use_set;
     wire use_write_value = fill ? !fill_way1 : !use_way;
-    always_ff @(posedge clk) begin
-        if (use_write) replace1[use_write_set] <= use_write_value;
-        replace1_q <= replace1[set_of(probe_address)];
+    // Write-back keeps the replacement bit in the tag words, as the XOR of
+    // its ways' use bits. Write-through keeps an array of its own: its
+    // invalidations clear both ways' words on clocks a hit's update is due.
+    if (WRITE_BACK) begin : use_in_tags
+        assign replace1_q = usep0_q ^ usep1_q;
+    end else begin : use_array
+        (* ramstyle = "M20K" *) logic [0:0] replace1 [SETS];
+        initial for (int part=0; part<SETS/CLEAR_BLOCK; part++)
+            for (int n=0; n<CLEAR_BLOCK; n++) replace1[part*CLEAR_BLOCK+n] = 1'b0;
+        logic replace_q;
+        always_ff @(posedge clk) begin
+            if (use_write) replace1[use_write_set] <= use_write_value;
+            replace_q <= replace1[set_of(probe_address)];
+        end
+        assign replace1_q = replace_q;
     end
+`ifndef SYNTHESIS
+    // replace1 as its own array kept it, to check the folded bit against.
+    logic shadow_replace [SETS];
+    logic shadow_q;
+    initial for (int n=0; n<SETS; n++) shadow_replace[n] = 1'b0;
+    always_ff @(posedge clk) begin
+        if (use_write) shadow_replace[use_write_set] <= use_write_value;
+        shadow_q <= shadow_replace[set_of(probe_address)];
+    end
+`endif
     wire drop_overflow = invalidate && drop_pending && tag_busy;
     logic scan_q, scan_all_q, scan_way_q, victim_fill_q, victim_way_q;
     logic [27:0] scan_line_q, victim_fill_line_q;
@@ -293,26 +314,65 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14, parameter bit WRITE_BAC
     wire [SET_BITS-1:0] mod_set1 = tag_write1 ? tag_set : clean1 ? clean_set : store_set;
     wire mod_value0 = !tag_write0 && mark0;
     wire mod_value1 = !tag_write1 && mark1;
+    // Each port's word write of the last clock, for a read on that clock,
+    // which returned the old word.
+    logic wrote0_q, wrote1_q;
+    logic [SET_BITS-1:0] wrote_set0_q, wrote_set1_q, lookup_set_q;
+    logic [TAG+2:0] wrote_word0_q, wrote_word1_q;
+    // The lookup's words as they now are.
+    wire [TAG+2:0] looked0 = wrote0_q && wrote_set0_q == lookup_set_q ? wrote_word0_q : {usel0_q, modl0_q, tag0_q};
+    wire [TAG+2:0] looked1 = wrote1_q && wrote_set1_q == lookup_set_q ? wrote_word1_q : {usel1_q, modl1_q, tag1_q};
+    // The probed set's use bits as they now are. A use write, which the
+    // probe does not collide with, is the only write it can have missed.
+    wire probed_use0 = wrote0_q && wrote_set0_q == set_of(probe_line_q) ? wrote_word0_q[TAG+2] : usep0_q;
+    wire probed_use1 = wrote1_q && wrote_set1_q == set_of(probe_line_q) ? wrote_word1_q[TAG+2] : usep1_q;
     // A mark or clean rewrites its set's tag word. A mark's tag is the
     // store's line, which the probe found in that way. A clean's is the tag
-    // the scan read, unless a tag write to that set on the scan's clock
-    // (which the read did not see) replaced it.
-    logic tag_wrote0_q, tag_wrote1_q;
-    logic [SET_BITS-1:0] tag_set_q;
-    logic [TAG:0] tag_value0_q, tag_value1_q;
-    wire [TAG:0] clean_tag0 = tag_wrote0_q && tag_set_q == clean_set ? tag_value0_q : tag0_q;
-    wire [TAG:0] clean_tag1 = tag_wrote1_q && tag_set_q == clean_set ? tag_value1_q : tag1_q;
-    wire [TAG+1:0] tag_word0 = tag_write0 ? {1'b0, tag_value0} : {mod_value0, clean0 ? clean_tag0 : valid_tag(store_line)};
-    wire [TAG+1:0] tag_word1 = tag_write1 ? {1'b0, tag_value1} : {mod_value1, clean1 ? clean_tag1 : valid_tag(store_line)};
+    // the scan read, unless a write to that set on the scan's clock (which
+    // the read did not see) replaced it.
+    wire [TAG+1:0] tag_word0 = tag_write0 ? {1'b0, tag_value0} : {mod_value0, clean0 ? looked0[TAG:0] : valid_tag(store_line)};
+    wire [TAG+1:0] tag_word1 = tag_write1 ? {1'b0, tag_value1} : {mod_value1, clean1 ? looked1[TAG:0] : valid_tag(store_line)};
     wire tag_word_write0 = tag_write0 || mod_write0;
     wire tag_word_write1 = tag_write1 || mod_write1;
+    // Write-back's replacement bit. A refill beat sets it through the use
+    // bit of the way it fills. A mark or clean keeps its way's use bit, and
+    // a clear zeroes both: a set with an invalid way never reads the bit, and
+    // its ways become valid together only by a beat, which sets it.
+    //
+    // A hit's update takes the clock replace1 took it on (deferred only by a
+    // beat, as before). It rewrites a word of its set as the lookup read it
+    // and every write since has left it: the word a mark or clean of that
+    // set writes on that clock, else a word whose port is free. Write-back
+    // marks on SEND_WRITE clocks, cleans the clock after a SCAN read (still
+    // in SCAN), and fills on neither, so only a reset sweep holds both ports.
+    logic [TAG+2:0] used_word0, used_word1, pending_word0, pending_word1;
+    wire [TAG+2:0] use_now0 = wrote0_q && wrote_set0_q == use_set ? wrote_word0_q : used_valid ? used_word0 : pending_word0;
+    wire [TAG+2:0] use_now1 = wrote1_q && wrote_set1_q == use_set ? wrote_word1_q : used_valid ? used_word1 : pending_word1;
+    wire use_update = WRITE_BACK && use_valid && !fill;
+    wire use_value = !use_way;
+    wire use_port0 = use_update && (tag_word_write0 ? mod_set0 == use_set : !(tag_word_write1 && mod_set1 == use_set));
+    wire use_port1 = use_update && !use_port0 && (!tag_word_write1 || mod_set1 == use_set);
+    wire use_bit0 = WRITE_BACK && (tag_write0 ? (fill0 ? !probed_use1 : use_port0 && use_value) :
+                                   use_port0 ? use_value ^ use_now1[TAG+2] : clean0 ? looked0[TAG+2] : probed_use0);
+    wire use_bit1 = WRITE_BACK && (tag_write1 ? fill1 && probed_use0 :
+                                   use_port1 ? use_value ^ use_now0[TAG+2] : clean1 ? looked1[TAG+2] : probed_use1);
+    wire word_write0 = tag_word_write0 || use_port0;
+    wire word_write1 = tag_word_write1 || use_port1;
+    wire [SET_BITS-1:0] word_set0 = tag_word_write0 ? mod_set0 : use_set;
+    wire [SET_BITS-1:0] word_set1 = tag_word_write1 ? mod_set1 : use_set;
+    wire [TAG+2:0] word0 = {use_bit0, tag_word_write0 ? tag_word0 : use_now0[TAG+1:0]};
+    wire [TAG+2:0] word1 = {use_bit1, tag_word_write1 ? tag_word1 : use_now1[TAG+1:0]};
     assign victim_valid = WRITE_BACK && (victim_fill_q || clean0 || clean1);
     assign victim_line = victim_fill_q ? victim_fill_line_q : scan_hit1 ? {tag1_q[TAG-1:0], clean_set} :
                                                                           {tag0_q[TAG-1:0], clean_set};
     assign victim_data = (victim_fill_q ? victim_way_q : scan_hit1) ? data1_q : data0_q;
     always_ff @(posedge clk) begin
-        tag_wrote0_q <= tag_write0; tag_wrote1_q <= tag_write1; tag_set_q <= tag_set;
-        tag_value0_q <= tag_value0; tag_value1_q <= tag_value1;
+        wrote0_q <= word_write0; wrote1_q <= word_write1;
+        wrote_set0_q <= word_set0; wrote_set1_q <= word_set1;
+        wrote_word0_q <= word0; wrote_word1_q <= word1;
+        lookup_set_q <= read_index;
+        used_word0 <= looked0; used_word1 <= looked1;
+        pending_word0 <= use_now0; pending_word1 <= use_now1;
         scan_q <= WRITE_BACK && scan && !reset;
         scan_all_q <= scan_all; scan_way_q <= scan_way; scan_line_q <= scan_line;
         victim_fill_q <= WRITE_BACK && fill && steal_victim && !reset;
@@ -320,18 +380,18 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14, parameter bit WRITE_BAC
         victim_fill_line_q <= {(fill_way1 ? probe1_q[TAG-1:0] : probe0_q[TAG-1:0]), fill_set};
     end
     always_ff @(posedge clk) begin
-        {modl0_q, tag0_q} <= tags0[read_index];
-        {modl1_q, tag1_q} <= tags1[read_index];
+        {usel0_q, modl0_q, tag0_q} <= tags0[read_index];
+        {usel1_q, modl1_q, tag1_q} <= tags1[read_index];
         data0_q <= lines0[read_index];
         data1_q <= lines1[read_index];
         request_q <= prefetch;
         collision <= ((tag_write0 || tag_write1) && tag_set == read_index) ||
                      ((update0 || update1) && store_set == read_index) ||
                      (WRITE_BACK && (steal_victim || scan || ((clean0 || clean1) && clean_set == read_index)));
-        if (tag_word_write0) begin tags0[mod_set0] <= tag_word0; store_tags0[mod_set0] <= tag_word0; end
-        if (tag_word_write1) begin tags1[mod_set1] <= tag_word1; store_tags1[mod_set1] <= tag_word1; end
-        {modp0_q, probe0_q} <= store_tags0[set_of(probe_address)];
-        {modp1_q, probe1_q} <= store_tags1[set_of(probe_address)];
+        if (word_write0) begin tags0[word_set0] <= word0; store_tags0[word_set0] <= word0; end
+        if (word_write1) begin tags1[word_set1] <= word1; store_tags1[word_set1] <= word1; end
+        {usep0_q, modp0_q, probe0_q} <= store_tags0[set_of(probe_address)];
+        {usep1_q, modp1_q, probe1_q} <= store_tags1[set_of(probe_address)];
         probe_line_q <= probe_address;
         probe_collision <= ((tag_write0 || tag_write1) && tag_set == set_of(probe_address)) ||
                            (mod_write0 && mod_set0 == set_of(probe_address)) ||
@@ -367,6 +427,16 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14, parameter bit WRITE_BAC
         assert (reset || !WRITE_BACK || !(drop_now || drop_overflow));
         assert (reset || !(fill && invalidate));
         assert (reset || sweeping || !(tag0_q[TAG] && tag0_q == tag1_q));
+        // The use bits: a hit's update is never lost outside a sweep, and
+        // every word write keeps what it does not change.
+        assert (reset || sweeping || !use_update || use_port0 || use_port1);
+        assert (reset || !use_update || (use_now0 == tags0[use_set] && use_now1 == tags1[use_set]));
+        assert (reset || !(mod_write0 && !tag_write0 && !use_port0) || use_bit0 == tags0[mod_set0][TAG+2]);
+        assert (reset || !(mod_write1 && !tag_write1 && !use_port1) || use_bit1 == tags1[mod_set1][TAG+2]);
+        assert (reset || !WRITE_BACK || !fill0 || probed_use1 == tags1[fill_set][TAG+2]);
+        assert (reset || !WRITE_BACK || !fill1 || probed_use0 == tags0[fill_set][TAG+2]);
+        // Write-back's folded bit reads as replace1 would have wherever a refill could use it.
+        assert (reset || !WRITE_BACK || !(probe0_q[TAG] && probe1_q[TAG]) || replace1_q == shadow_q);
 `endif
     end
     wire dropping = (invalidate && invalid_line == request_q) || (drop_pending && drop_line == request_q);
