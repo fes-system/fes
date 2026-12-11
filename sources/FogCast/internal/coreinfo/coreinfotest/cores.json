@@ -11,7 +11,9 @@
    "order": 220,
    "mark": "PONG",
    "media": "No media required",
-   "hint": "Paddle settings and best rally are saved."
+   "hint": "Paddle settings and best rally are saved.",
+   "maker": "Atari",
+   "year": "1972"
   }
  },
  {
@@ -32,6 +34,8 @@
    "model": "ZX81",
    "media": "Cassette .p",
    "hint": "Type LOAD \"\", then RUN.",
+   "maker": "Sinclair",
+   "year": "1981",
    "facts": [
     {
      "label": "Memory",
@@ -63,7 +67,9 @@
    "model": "ZX80",
    "media": "Cassette .p",
    "hint": "Choose a saved program before starting.",
-   "room": "example.core"
+   "room": "example.core",
+   "maker": "Sinclair",
+   "year": "1980"
   }
  },
  {
@@ -84,7 +90,9 @@
    "model": "TS1000",
    "media": "Cassette .p",
    "hint": "Type LOAD \"\", then RUN.",
-   "room": "example.core"
+   "room": "example.core",
+   "maker": "Sinclair",
+   "year": "1982"
   }
  },
  {
@@ -105,7 +113,9 @@
    "model": "TS1500",
    "media": "Cassette .p",
    "hint": "Type LOAD \"\", then RUN.",
-   "room": "example.core"
+   "room": "example.core",
+   "maker": "Sinclair",
+   "year": "1983"
   }
  },
  {
@@ -121,7 +131,9 @@
    "mark": "COLECO",
    "media": "Linked cartridge",
    "hint": "Select the cartridge ROM in system setup.",
-   "room": "example.coleco-arcade"
+   "room": "example.coleco-arcade",
+   "maker": "Coleco",
+   "year": "1982"
   }
  },
  {
@@ -136,7 +148,9 @@
    "order": 180,
    "mark": "APPLE II",
    "media": "Disk .dsk / .do",
-   "hint": "Drive  ·  Disk II  ·  unit 0"
+   "hint": "Drive  ·  Disk II  ·  unit 0",
+   "maker": "Apple",
+   "year": "1977"
   }
  },
  {
@@ -157,6 +171,8 @@
    "media": "Disk .d64",
    "hint": "Drive  ·  1541  ·  unit 0",
    "drive": "Drive 8",
+   "maker": "Commodore",
+   "year": "1982",
    "facts": [
     {
      "label": "Memory",
@@ -196,6 +212,8 @@
    "media": "Disk .d64",
    "hint": "Drive  ·  1541  ·  unit 0",
    "drive": "Drive 8",
+   "maker": "Commodore",
+   "year": "1982",
    "facts": [
     {
      "label": "Memory",
@@ -235,6 +253,8 @@
    "media": "Disk .d64",
    "hint": "Drive  ·  1541  ·  unit 0",
    "drive": "Drive 8",
+   "maker": "Commodore",
+   "year": "1982",
    "facts": [
     {
      "label": "Memory",
@@ -274,6 +294,8 @@
    "media": "Disk .d64",
    "hint": "Drive  ·  1541  ·  unit 0",
    "drive": "Drive 8",
+   "maker": "Commodore",
+   "year": "1982",
    "facts": [
     {
      "label": "Memory",
@@ -313,6 +335,8 @@
    "media": "Disk .d64",
    "hint": "Drive  ·  1541  ·  unit 0",
    "drive": "Drive 8",
+   "maker": "Commodore",
+   "year": "1986",
    "facts": [
     {
      "label": "Memory",
@@ -352,6 +376,8 @@
    "media": "Disk .d64",
    "hint": "Drive  ·  1541  ·  unit 0",
    "drive": "Drive 8",
+   "maker": "Commodore",
+   "year": "1986",
    "facts": [
     {
      "label": "Memory",
@@ -390,6 +416,8 @@
    "model": "48K",
    "media": "Tape or snapshot",
    "hint": "Tape .tzx / .tap / .pzx / .csw; snapshot .z80 / .sna",
+   "maker": "Sinclair",
+   "year": "1982",
    "facts": [
     {
      "label": "Memory",
@@ -428,6 +456,8 @@
    "model": "128K/+2",
    "media": "Tape or snapshot",
    "hint": "Tape .tzx / .tap / .pzx / .csw; snapshot .z80 / .sna",
+   "maker": "Sinclair",
+   "year": "1985",
    "facts": [
     {
      "label": "Memory",
@@ -461,6 +491,8 @@
    "cassette": "Tape or snapshot",
    "hint": "Disk .dsk; snapshot .z80 / .sna",
    "drive": "Drive A",
+   "maker": "Sinclair",
+   "year": "1987",
    "facts": [
     {
      "label": "Memory",
@@ -506,6 +538,8 @@
    "cassette": "Tape or snapshot",
    "hint": "Disk .trd; tape .tzx / .tap / .pzx / .csw",
    "drive": "Drive A",
+   "maker": "Sinclair",
+   "year": "1991",
    "facts": [
     {
      "label": "Memory",
@@ -531,7 +565,8 @@
    "order": 230,
    "mark": "RAM",
    "media": "No media required",
-   "hint": "Memory testing utility."
+   "hint": "Memory testing utility.",
+   "maker": "FES"
   }
  },
  {
@@ -546,7 +581,8 @@
    "order": 240,
    "mark": "RISC-V",
    "media": "No media required",
-   "hint": "Start the installed demonstration."
+   "hint": "Start the installed demonstration.",
+   "maker": "FES"
   }
  },
  {
@@ -568,6 +604,8 @@
    "hint": "Drive A  ·  raw .st disk",
    "drive": "Drive A",
    "shelf": true,
+   "maker": "Atari",
+   "year": "1985",
    "facts": [
     {
      "label": "Memory",
@@ -605,6 +643,8 @@
    "hint": "Drive A  ·  360 KiB floppy image",
    "drive": "Drive A",
    "shelf": true,
+   "maker": "PC compatible",
+   "year": "1983",
    "facts": [
     {
      "label": "Firmware",
@@ -647,7 +687,9 @@
    "mark": "386",
    "model": "386",
    "media": "Hard disk .img",
-   "hint": "Choose a machine setup and hard disk image"
+   "hint": "Choose a machine setup and hard disk image",
+   "maker": "PC compatible",
+   "year": "1986"
   }
  },
  {

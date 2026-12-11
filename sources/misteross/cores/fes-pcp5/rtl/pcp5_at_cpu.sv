@@ -11,7 +11,8 @@ module pcp5_at_cpu #(
     parameter bit FETCH_PIPELINE = 0
 `endif
 ) (
-    input logic clk, reset, cpu_reset, hold, pair_enable, a20m, intr,
+    // flush: write the data cache's modified lines back before a warm reset.
+    input logic clk, reset, cpu_reset, hold, flush, pair_enable, a20m, intr,
     output logic idle, inta_req, x87_irq13,
     input logic inta_ack,
     input logic [7:0] inta_vector,
@@ -151,7 +152,7 @@ module pcp5_at_cpu #(
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
-        .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.a20m,.idle,.cpu_inflight,.pc(fetch_pc),
+        .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.flush(flush || cpu_reset),.a20m,.idle,.cpu_inflight,.pc(fetch_pc),
         .fetch_eip,.fetch_base,.insn_bytes(bytes),.insn_count(count),.insn_window,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count,
         .insn_arriving_head,.insn_arriving_ahead,.insn_arriving_line,

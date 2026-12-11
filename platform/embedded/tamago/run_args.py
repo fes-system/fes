@@ -20,6 +20,12 @@ def build_parser(root, doc):
     parser.add_argument("--writable-storage-plan", type=Path, help="trusted card/recovery plan for the selected native Tenfoot installer")
     parser.add_argument("--appliance-writable-storage", action="store_true",
                         help="dual-boot appliance writable FAT mount without build-time card CID/MBR pinning (mutually exclusive with --writable-storage-plan)")
+    parser.add_argument("--fesdata3-writable", action="store_true",
+                        help="mount shared FESDATA3 ext4 partition read-write alongside --appliance-writable-storage")
+    parser.add_argument("--panic-reboot", action="store_true",
+                        help="log panic stack trace and invoke PSCI system reset on unhandled main panic (dual-boot Linux fallback)")
+    parser.add_argument("--de25-parity-profile", action="store_true",
+                        help="enable DE25-Nano dual-boot parity defaults (shared shell, standard cores, writable appliance+FESDATA3, fast SD, 20s WDT, panic-reboot, shared USB, DHCP)")
     parser.add_argument("--sd-transfer-clock", type=int, choices=(25000000, 50000000), default=0,
                         help="opt in to 25 MHz or 50 MHz data transfers for bound Nano sdfile or writable native Tenfoot")
     parser.add_argument("--sd-bus-width", type=int, choices=(1, 4), default=1,
@@ -159,7 +165,8 @@ def parse_and_validate_args(root, require_experiment, doc, argv=None):
         parser.error("native upload shell requires --board de25-nano")
     if args.arm64_features:
         parser.error("--arm64-features requires --board de25-nano")
-    if args.sd_write_plan is not None or args.writable_storage_plan is not None or args.appliance_writable_storage or args.program in ("sdwrite", "sdfile") or args.sd_scratch_inspect or args.sd_transfer_clock:
+    if (args.sd_write_plan is not None or args.writable_storage_plan is not None or args.appliance_writable_storage
+            or args.fesdata3_writable or args.program in ("sdwrite", "sdfile") or args.sd_scratch_inspect or args.sd_transfer_clock):
         parser.error("SD write diagnostics require --board de25-nano")
     if args.sd_bus_width != 1 or args.sd_multi_block or args.sd_cmd23 or args.sd_adma2:
         parser.error("SD transport options require --board de25-nano")
@@ -171,7 +178,8 @@ def parse_and_validate_args(root, require_experiment, doc, argv=None):
             or args.hdmi_audio or args.c64_network_scope or args.paired_ethernet or args.network_dhcp or args.network_dhcp_hostname or args.network_sntp_server or args.network_sntp_port
             or args.network_allow_100m or args.network_recover_link_flap or args.agent_port or args.agent_target_id
             or args.agent_allow_unauthenticated or args.agent_mdns or args.agent_instance or args.agent_host or args.agent_ota or args.agent_packages
-            or args.agent_controllable or args.hps_window_base or args.hps_window_span):
+            or args.agent_controllable or args.hps_window_base or args.hps_window_span
+            or args.panic_reboot or args.de25_parity_profile):
         parser.error("--profile, --package-id and --hps-first-project require --board de25-nano")
     if args.program in ("fpga", "sdpackages", "hpsio", "usbcheck", "fpgaload"):
         parser.error("this diagnostic requires the Nano firmware service; QEMU does not emulate it")

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/fat"
 	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/psci"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
 	"github.com/fes-system/fes/platform/embedded/tamago/storagepolicy"
@@ -41,6 +43,7 @@ var expectedCompiledMenuProgram, expectedCompiledSpectrum48, expectedSharedCoreS
 var expectedDE25StandardCores, expectedHPSWindowBase, expectedHPSWindowSpan string
 var hpsWindowBase, hpsWindowSpan uint64
 var expectedTenfootSerial string
+var expectedPanicReboot string
 var expectedWritableStoragePlan, expectedApplianceWritableStorage, expectedFESData3Writable, expectedSDTransferClock string
 var expectedSDBusWidth, expectedSDMultiBlock, expectedSDCMD23, expectedSDADMA2 string
 var programWritableStorageSelected bool
@@ -73,6 +76,23 @@ func decoded(s string, limit int) []byte {
 
 func main() {
 	de25nano.StartupCheckpoint("go_main")
+	panicReboot, panicFlagErr := psci.ParsePanicRebootFlag(expectedPanicReboot)
+	if panicFlagErr != nil {
+		panic(panicFlagErr)
+	}
+	if panicReboot && (expectedSelectedPrograms != "1" || expectedTenfootSerial != "1") {
+		panic("panic reboot requires selected native Tenfoot")
+	}
+	if panicReboot {
+		defer func() {
+			if r := recover(); r != nil {
+				_ = psci.RecoverAndReset(r, debug.Stack(), func(format string, args ...any) {
+					fmt.Printf(format, args...)
+				}, de25nano.Reset)
+				panic(r)
+			}
+		}()
+	}
 	if expectedSharedCoreShell != "" && (expectedSharedCoreShell != "1" || expectedCompiledSpectrum48 != "" ||
 		expectedCompiledMenuProgram == "" || expectedSelectedPrograms != "1" || expectedTenfootSerial != "1") {
 		panic("shared core shell requires the paired native platform")

@@ -91,7 +91,10 @@ platform changed. Only cores with a sealed DE25 package (`de25_tier1` in
 order, badge (`mark`), short `model`, media and start `hint`, disk drive,
 the fixed `facts` the machine screen lists, and the `room` a family tile opens
 (`example.core` for machines with a core screen; empty opens the shared system
-setup). Like `firmware_file`, older kit
+setup). `maker` ("Sinclair") groups families under one heading on the
+systems wall and `year` (four digits) is the machine's first release year;
+kit software reads both from #168 on, so add them to this spec only once kits
+run that build. Like `firmware_file`, older kit
 software rejects an index that sets it, so keep it out of the live catalog
 until kits run a build that reads it.
 
