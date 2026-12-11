@@ -482,7 +482,7 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 ## PC/AT 286 CPU development
 
 The [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
-has a first-party RTL timing slice that matches 435 Harris 286 cold-start
+has a first-party RTL timing slice that matches 459 Harris 286 cold-start
 captures and a separate SPK286 speaker control. In a diagnostic ROM and RAM
 fixture, the FreeDOS FAT12 loader loads `KERNEL.SYS`. Its kernel unpacks
 itself, relocates to high conventional memory and reaches the `A:\>`
@@ -490,10 +490,10 @@ prompt. FreeCOM accepts `TYPE FESXT.TXT` through the fixture's BIOS
 keyboard ring and reads the file from the floppy image. Neither path is an
 installable package. The AT fixture also boots through native PIT/PIC IRQ0
 delivery. An opt-in private simulation launches Ultima VI from an in-memory
-copy of a FAT16 image. The guest renders the title and main menu after timer
-calibration and asset decompression. The AT fixture's 8042 A20 and BIOS memory services
-let FreeDOS load a 286 XMS driver and run DOS in the HMA. Playable gameplay
-and lute timing are unverified.
+copy of a FAT16 image. The guest renders the title and main menu with AT
+timer interrupts and asset decompression. The AT fixture's 8042 A20 and BIOS
+memory services let FreeDOS load a 286 XMS driver and run DOS in the HMA.
+Playable gameplay and lute timing are unverified.
 The PC386 preset is unchanged.
 
 ## pc386 machine, phases M1 to M5

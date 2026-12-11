@@ -41,7 +41,8 @@ void Clock(Vfes_286 &dut) {
     dut.eval();
 }
 
-void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al, unsigned cx = 0) {
+void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al,
+           unsigned cx = 0, unsigned flags = 0) {
     dut.ready = 0;
     dut.intr = 0;
     dut.rdata = 0;
@@ -50,6 +51,7 @@ void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al, un
     dut.replay_ip = ip;
     dut.replay_al = al;
     dut.replay_cx = cx;
+    dut.replay_flags = flags;
     dut.reset = 1;
     Clock(dut);
     Require(dut.phase == Ti && !dut.halted && !dut.unsupported, "non-idle reset");
@@ -61,15 +63,16 @@ void Replay(Vfes_286 &dut, const std::string &path) {
     std::ifstream input(path);
     Require(input.good(), "cannot open capture table: " + path);
     unsigned nops = 0, loops = 0, reads = 0, writes = 0, jnes = 0, jes = 0, unary_words = 0, compares = 0;
-    unsigned opcode, index, cs, ip, al, cx, final_ip, final_al, final_cx;
+    unsigned opcode, index, cs, ip, al, cx, flags, final_ip, final_al, final_cx, final_flags;
     std::string line, hash, word;
     while (std::getline(input, line)) {
         if (line.empty() || line[0] == '#') continue;
         std::istringstream row(line);
         Require(bool(row >> std::hex >> opcode >> std::dec >> index >> hash >>
-                     std::hex >> cs >> ip >> al >> cx >> final_ip >> final_al >> final_cx), "bad capture row");
+                     std::hex >> cs >> ip >> al >> cx >> flags
+                     >> final_ip >> final_al >> final_cx >> final_flags), "bad capture row");
         const auto label = hash + " (case " + std::to_string(index) + ")";
-        Begin(dut, true, cs, ip, al, cx);
+        Begin(dut, true, cs, ip, al, cx, flags);
         unsigned previous_status = 0, previous_address = 0, previous_lanes = 0;
         unsigned t = 0;
         bool saw_halt = false;
@@ -104,6 +107,8 @@ void Replay(Vfes_286 &dut, const std::string &path) {
         }
         Require(saw_halt && dut.halted && dut.ip == final_ip && dut.al == final_al &&
                 dut.cx == final_cx && dut.phase == Ti, label + ": final architectural state");
+        constexpr unsigned status_flags = 0x08d5; // OF, SF, ZF, AF, PF, CF
+        Require(((dut.flags ^ final_flags) & status_flags) == 0, label + ": final status flags");
         if (opcode == 0x90) ++nops;
         else if (opcode == 0xe2) ++loops;
         else if (opcode == 0xe4) ++reads;
@@ -115,10 +120,10 @@ void Replay(Vfes_286 &dut, const std::string &path) {
         else throw std::runtime_error("unknown capture opcode");
     }
     Require(nops == 16 && loops == 18 && reads == 21 && writes == 24 &&
-            jnes == 8 && jes == 16 && unary_words == 223 && compares == 109,
+            jnes == 20 && jes == 28 && unary_words == 223 && compares == 109,
             "missing or extra capture rows");
-    std::cout << "PC286 native: 16 NOP, 18 LOOP, 21 IN 61h, 24 OUT 61h, 8 taken JNE, "
-                 "16 fall-through JE, 223 memory INC/DEC, 109 memory CMP immediate silicon captures match\n";
+    std::cout << "PC286 native: 16 NOP, 18 LOOP, 21 IN 61h, 24 OUT 61h, 20 JNE, "
+                 "28 JE, 223 memory INC/DEC, 109 memory CMP immediate silicon captures match\n";
 }
 
 void WaitStates(Vfes_286 &dut) {

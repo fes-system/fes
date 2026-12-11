@@ -15,17 +15,17 @@ make -C sources/misteross sim-fes-pc286
 ## First-party timing slice
 
 `sim-fes-pc286-native` advances the RTL by one guest clock per tick.
-It checks each Ti/Ts/Tc against 435 cold-start
+It checks each Ti/Ts/Tc against 459 cold-start
 [SingleStepTests/80286 hardware captures](https://github.com/SingleStepTests/80286/tree/9f14df00aa67b14ac8f4d3b8e078fa558729ea06)
 from a Harris N80C286-12. This covers the first 16 unprefixed NOPs, 18 `LOOP`
-cases (eight even and eight odd taken targets and both not-taken cases), eight
-taken `JNE` cases (four per target alignment), 16 fall-through `JE` cases,
-223 direct word `INC` and `DEC` cases, 109 direct word `CMP` immediate cases,
-and all unprefixed
+cases (eight even and eight odd taken targets and both fall-through cases),
+20 `JNE` and 28 `JE` cases, 223 direct word `INC` and `DEC` cases, 109 direct
+word `CMP` immediate cases, and all unprefixed
 `IN AL,61h` and `OUT 61h,AL` cases at that corpus revision. The memory
 cases start from even instruction addresses.
 It checks latched address and active byte lanes at Ts, active write data at Tc,
-and final IP, AL and CX. It drives the recorded read responses into the RTL.
+and final IP, AL, CX and arithmetic status flags. It seeds the initial flags
+and drives the recorded read responses into the RTL.
 It does not read speculative Tc/Ti address pins as current transfer addresses.
 The memory cases preserve the timing and data of aligned and split word
 transfers. The captured data addresses are expressed as offsets within
@@ -45,13 +45,15 @@ or one wait on both fetches and operands. It isolates code alignment by
 running each loop at both parities, and checks instruction order with a
 third loop that compares before decrementing the counter. These are native
 RTL observations. Game pitch and physical-board timing need their own captures.
-The eight Harris taken-JNE captures place the target fetch at T10, compared
-with T11 before the Jcc redirect correction. With the direct word operand
+The Harris taken-branch captures place the target fetch at T10, compared
+with T11 before the Jcc redirect correction. This includes the backward
+displacement used by the calibration `JE` and the delay `JNE`.
+With the direct word operand
 pipeline, the warm delay and calibration loops take 20 and 31 clocks with
 no waits. One wait per memory cycle gives 25 and 39 clocks. The odd
 compare-first loop takes 38 clocks under the same waits. The study's
 12.5 MHz 86Box reference measured two fewer clocks for compare-first than
-for calibration. The cold fall-through `JE` captures put the following HLT
+for calibration. The cold fall-through branch captures put the following HLT
 notification at T13. The warm path uses the 286 manual's three-clock
 fall-through time. Warm instruction overlap and motherboard timing still
 need hardware captures.

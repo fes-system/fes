@@ -7,7 +7,7 @@ module fes_286 (
     // Optional architectural state supplied ONLY during reset for replay of
     // cold-start silicon captures. Otherwise use the 80286 reset state.
     input  wire        replay,
-    input  wire [15:0] replay_cs, replay_ip, replay_cx,
+    input  wire [15:0] replay_cs, replay_ip, replay_cx, replay_flags,
     input  wire [7:0]  replay_al,
     input  wire        ready,
     input  wire [15:0] rdata,
@@ -408,7 +408,7 @@ module fes_286 (
             gpr[AX] <= replay ? {8'd0, replay_al} : 16'd0;
             gpr[CX] <= replay ? replay_cx : 16'd0;
             segment[CS] <= replay ? replay_cs : 16'hf000;
-            flags <= 16'h0002;
+            flags <= replay ? loaded_flags(replay_flags) : 16'h0002;
             branch_cs <= 0;
             branch_base <= 0;
             mem_op <= MEM_STORE;

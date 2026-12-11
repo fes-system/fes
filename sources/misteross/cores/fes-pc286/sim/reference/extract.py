@@ -77,13 +77,18 @@ def main():
     directory = parser.parse_args().capture_directory
     revoked = set(checked(directory / "revocation_list.txt").decode("ascii").splitlines())
     print(f"# SingleStepTests/80286 {REV}")
-    print("# opcode index hash CS IP AL CX final_IP final_AL final_CX per-clock-T-state records")
+    print("# opcode index hash CS IP AL CX FLAGS final_IP final_AL final_CX final_FLAGS per-clock-T-state records")
     for name in ("90.MOO.gz", "E2.MOO.gz", "E4.MOO.gz", "E6.MOO.gz", "74.MOO.gz", "75.MOO.gz",
                  "FF.0.MOO.gz", "FF.1.MOO.gz", "83.7.MOO.gz"):
         opcode = int(name[:2], 16)
         instruction = bytes((0x90, 0xf4) if opcode == 0x90 else (opcode, 0x61, 0xf4))
         emitted = 0
         branch_counts = [0, 0, 0]
+        # Fall-through, the backward target used by the game loop, and
+        # other targets (even/odd) outside the initial fetch window.
+        jcc_limits = (16, 4, 4, 4) if opcode == 0x74 else (8, 4, 4, 4)
+        loop_delta = -9 if opcode == 0x74 else -4
+        jcc_counts = [0] * len(jcc_limits)
         for tag, record in chunks(gzip.decompress(checked(directory / name))):
             if tag != b"TEST":
                 continue
@@ -114,22 +119,22 @@ def main():
                 if branch_counts[branch_kind] == (2 if branch_kind == 0 else 8):
                     continue
                 branch_counts[branch_kind] += 1
-            elif opcode == 0x74:
-                # The replay entry initializes ZF clear, as in these
-                # fall-through captures.
-                if initial["flags"] & 0x40:
-                    continue
-            elif opcode == 0x75:
-                # The replay entry initializes ZF clear. Sample taken JNE
-                # at both target alignments, outside the cold fetch window.
+            elif opcode in (0x74, 0x75):
                 ip = initial["ip"]
-                target = (ip + 2 + int.from_bytes(actual[1:2], "little", signed=True)) & 0xffff
-                if initial["flags"] & 0x40 or abs(target - ip) < 8:
+                delta = 2 + int.from_bytes(actual[1:2], "little", signed=True)
+                target = (ip + delta) & 0xffff
+                taken = bool(initial["flags"] & 0x40) == (opcode == 0x74)
+                if not taken:
+                    kind = 0
+                elif delta == loop_delta:
+                    kind = 1
+                elif abs(delta) >= 8:
+                    kind = 2 + (target & 1)
+                else:
                     continue
-                alignment = 1 + (target & 1)
-                if branch_counts[alignment] == 4:
+                if jcc_counts[kind] == jcc_limits[kind]:
                     continue
-                branch_counts[alignment] += 1
+                jcc_counts[kind] += 1
             elif opcode in (0xff, 0x83):
                 if initial["ip"] & 1 or initial["ip"] >= 0xfff0:
                     continue
@@ -146,18 +151,16 @@ def main():
                 if addresses != expected:
                     continue
             print(f"{opcode:02x} {index} {digest} {initial['cs']:04x} {initial['ip']:04x} "
-                  f"{initial['ax'] & 255:02x} {initial['cx']:04x} {final['ip']:04x} "
-                  f"{final['ax'] & 255:02x} {final['cx']:04x}",
+                  f"{initial['ax'] & 255:02x} {initial['cx']:04x} {initial['flags']:04x} "
+                  f"{final['ip']:04x} {final['ax'] & 255:02x} {final['cx']:04x} {final['flags']:04x}",
                   *cycles)
             emitted += 1
-            if opcode in (0x74, 0x90) and emitted == 16:
+            if opcode == 0x90 and emitted == 16:
                 break
         if opcode == 0xe2 and branch_counts != [2, 8, 8]:
             raise ValueError(f"incomplete branch captures: {branch_counts}")
-        if opcode == 0x75 and branch_counts != [0, 4, 4]:
-            raise ValueError(f"incomplete JNE captures: {branch_counts}")
-        if opcode == 0x74 and emitted != 16:
-            raise ValueError(f"incomplete fall-through captures: {emitted}")
+        if opcode in (0x74, 0x75) and tuple(jcc_counts) != jcc_limits:
+            raise ValueError(f"incomplete {opcode:02x} captures: {jcc_counts}")
         if opcode == 0xff and emitted != (112 if name == "FF.0.MOO.gz" else 111):
             raise ValueError(f"incomplete direct memory captures for {name}: {emitted}")
         if opcode == 0x83 and emitted != 109:
