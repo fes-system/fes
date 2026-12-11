@@ -152,8 +152,8 @@ def create_build_record(root, repository, revision, identities, execution, captu
         source = prepare(port_core_id, port_repo, port_commit, workdir, cache_root=_CACHE_ROOT)
         record = shell().create_build_record(root, repository, revision, identities, execution, captured,
                                              port=source, identity_version=identity_version)
-    fields = json.loads(record)
-    if fields.get('parameters', {}).get('port') != source.provenance():
+    parameters = json.loads(record).get('parameters', {})
+    if any(parameters.get('port_' + field) != value for field, value in source.provenance().items()):
         raise BuildError('the shell build record does not carry this port\'s provenance')
     return record
 

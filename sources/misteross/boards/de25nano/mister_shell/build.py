@@ -211,6 +211,18 @@ def pll_request(pll):
     return parameters
 
 
+def record_parameters(spec, provenance=None):
+    """The build record's parameters, which are flat strings: the core PLL
+    request as canonical JSON, a digest of the port's source map (its files
+    are build inputs already), and each provenance field as port_<field>."""
+    parameters = {"core_pll_request": json.dumps(spec.pll_request, sort_keys=True, separators=(",", ":")),
+                  "port_sources_sha256": sha(json.dumps(spec.EXTERNAL_SHA256, sort_keys=True,
+                                                        separators=(",", ":")).encode())}
+    for field, value in (provenance or {}).items():
+        parameters["port_" + field] = value
+    return parameters
+
+
 def port_spec(tree, core_id):
     """The machine board spec of one port: this module's constants with the port's files."""
     tree = Path(tree).resolve()
@@ -241,8 +253,7 @@ def port_spec(tree, core_id):
     spec.component_files = lambda sources: component_files(spec, sources)
     spec.project_files = lambda sources: {}
     spec.generate_ip = lambda project, tool: generate_core_pll(spec, project, tool)
-    spec.record_parameters = lambda root: {"core_pll_request": dict(request),
-                                           "port_sources_sha256": dict(spec.EXTERNAL_SHA256)}
+    spec.record_parameters = lambda root: record_parameters(spec)
     # What the shared producer's tool locator reads from a spec.
     spec.HERE, spec.load = HERE, load
     return spec
@@ -380,7 +391,9 @@ def _machine(spec=None, port_source=None, root=None):
         def manifest(self, record, payload):
             fields = json.loads(record)
             parameters = fields["parameters"]
-            return machine.encode_manifest({"format": 2,
+            # A port's licence and corresponding-source notice (ADR 0011).
+            source = {"source": port_source.manifest_source()} if port_source is not None else {}
+            return machine.encode_manifest({"format": 2, **source,
                 "core": {"id": parameters["core_id"], "name": self.name, "version": self.version,
                          "description": self.descriptions[parameters["model"]]},
                 "target": {"platform": "de25_nano", "device": machine.DEVICE,
@@ -406,9 +419,7 @@ def _port_spec(port_source, core_id=None):
     if core_id is not None and core_id != port_source.core_id:
         raise PortSpecError("the port's core id differs from its source's")
     provenance = port_source.provenance()
-    request = spec.pll_request
-    spec.record_parameters = lambda root: {"port": dict(provenance), "core_pll_request": dict(request),
-                                           "port_sources_sha256": dict(spec.EXTERNAL_SHA256)}
+    spec.record_parameters = lambda root: record_parameters(spec, provenance)
     return spec
 
 
