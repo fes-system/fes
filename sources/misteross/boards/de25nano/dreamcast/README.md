@@ -86,6 +86,8 @@ Holly sources, the exact City delta on the Gouraud sampler, the viewport ROM and
 floating-point IP inputs. Use the same options with `synth` from a clean commit to verify those
 inputs through Quartus IP generation and synthesis. Project and synthesis outputs are not kit
 packages. The compact fit needs its own native reset, audio and timing signoff before export.
+Add `--city-preserve-ta-reset` to stage the separate experiment on TA reset bit 0. Its two
+Quartus settings are tied to the build record. A fitted run is needed to verify their effect.
 
 ## Opt-in AICA stereo audio
 

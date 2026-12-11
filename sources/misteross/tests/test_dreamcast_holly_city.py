@@ -24,6 +24,14 @@ class HollyCityTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "City sampler patch"):
                     holly_city.derive_sampler(prior)
 
+    def test_ta_reset_preservation_is_one_exact_assignment_pair(self):
+        qsf = "\n".join(holly_city.TA_RESET_ASSIGNMENTS)
+        holly_city.verify_reset_assignments(qsf, selected=True)
+        holly_city.verify_reset_assignments("", selected=False)
+        for changed in ("", qsf + "\n" + qsf, qsf.replace("PRESERVE_REGISTER", "PRESERVE_GENERIC")):
+            with self.assertRaisesRegex(ValueError, "TA RESET"):
+                holly_city.verify_reset_assignments(changed, selected=True)
+
 
 if __name__ == "__main__":
     unittest.main()

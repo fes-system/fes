@@ -12,6 +12,13 @@ from boards.de25nano.scanout.shared_resets import checked_file
 HERE = Path(__file__).parent
 KEY = "holly_city_renderer"
 POLICY = "compact-city-escape-v1"
+TA_RESET_KEY = "holly_city_ta_reset"
+TA_RESET_POLICY = "preserve-pvr-display-ta-reset-v1"
+TA_RESET_TARGET = "dreamcast_guest|console|machine|pvr_display|soft_reset[0]"
+TA_RESET_ASSIGNMENTS = tuple(
+    f"set_instance_assignment -name {name} -to {{{TA_RESET_TARGET}}} {value}"
+    for name, value in (("PRESERVE_REGISTER", "ON"), ("ALLOW_REGISTER_RETIMING", "OFF"))
+)
 SAMPLER_PATCH = "holly_city_sampler.patch"
 SAMPLER_PATCH_SHA256 = "380bf36cdebcf0aa5699d18cea6c774674b20c28e39b03b0f83b186f1e4e119a"
 SAMPLER_SHA256 = "a145ae5cd17f58c43a0642908de208984c5db81f9ac382c381ce1cc5f6b2396f"
@@ -152,12 +159,21 @@ COMPILED_SOURCES = {
 ROOTS = (*COMPILED_SOURCES.values(), BOARD + SAMPLER_PATCH, BOARD + "holly_city.py")
 
 
-def record_fields(sources):
+def record_fields(sources, *, preserve_ta_reset=False):
     if (not set(ROOTS) <= sources.keys() or
             sources.get(BOARD + SAMPLER_PATCH) != SAMPLER_PATCH_SHA256 or
             any(sources.get(BOARD + name) != digest for name, digest in OPT_INPUTS.items())):
         raise ValueError("City Escape source record is incomplete or changed")
-    return {KEY: POLICY, "holly_city_sampler_sha256": SAMPLER_SHA256}
+    return {KEY: POLICY, "holly_city_sampler_sha256": SAMPLER_SHA256,
+            **({TA_RESET_KEY: TA_RESET_POLICY} if preserve_ta_reset else {})}
+
+
+def verify_reset_assignments(qsf, *, selected):
+    settings = [line for line in qsf.splitlines()
+                if TA_RESET_TARGET in line and
+                any(name in line for name in ("PRESERVE_REGISTER", "ALLOW_REGISTER_RETIMING"))]
+    if settings != (list(TA_RESET_ASSIGNMENTS) if selected else []):
+        raise ValueError("unexpected City Escape PVR TA RESET preservation assignments")
 
 
 def verify_stage(project, fields, receipt):
@@ -166,8 +182,15 @@ def verify_stage(project, fields, receipt):
     parameters = fields["parameters"]
     if any(data.get(KEY) != POLICY for data in (parameters, receipt, board)):
         raise ValueError("mismatched City Escape source selection")
+    preserve = TA_RESET_KEY in parameters
+    if any((TA_RESET_KEY in data) != preserve or
+           data.get(TA_RESET_KEY) != (TA_RESET_POLICY if preserve else None)
+           for data in (parameters, receipt, board)):
+        raise ValueError("mismatched City Escape TA reset preservation selection")
+    verify_reset_assignments(checked_file(project, "golden_top.qsf").read_text(), selected=preserve)
     sources = fields["source_inputs"]
-    if any(parameters.get(key) != value for key, value in record_fields(sources).items()):
+    expected = record_fields(sources, preserve_ta_reset=preserve)
+    if any(parameters.get(key) != value for key, value in expected.items()):
         raise ValueError("mismatched City Escape source record")
     source_hashes = {name: sources[path] for name, path in COMPILED_SOURCES.items()}
     source_hashes[SAMPLER_RTL] = SAMPLER_SHA256

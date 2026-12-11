@@ -124,10 +124,12 @@ HPS_READ_FIFO_SOURCE_HASHES = {
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
                  wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
                  mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False, aica_live_trace_ram=False,
-                 wet_wip_profile=None, pfg_native_identity=None, city_renderer=False):
+                 wet_wip_profile=None, pfg_native_identity=None, city_renderer=False, city_preserve_ta_reset=False):
     validate_wet_wip_profile(wet_wip_profile, seed, locals())
     if city_renderer and wet_wip_profile is None:
         raise ValueError("City Escape source record requires the wet profile")
+    if city_preserve_ta_reset and not city_renderer:
+        raise ValueError("TA reset preservation requires the City renderer")
     if (pfg_native_identity is not None and not isinstance(pfg_native_identity, str) or
             (wet_wip_profile is not None) != (pfg_native_identity is not None)):
         raise ValueError("only the fixed wet profile requires the native PFG identity")
@@ -167,7 +169,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         source_roots.extend(holly_city.ROOTS)
     roots, closure = menu.captured_source_closure(ROOT, source_roots, captured, RECIPE, menu.REVIEW_INPUTS)
     if city_renderer:
-        fields["parameters"].update(holly_city.record_fields(closure))
+        fields["parameters"].update(holly_city.record_fields(closure, preserve_ta_reset=city_preserve_ta_reset))
     fields.update(recipe=RECIPE, recipe_sha256=closure[RECIPE], source_roots=roots, source_inputs=closure)
     fields["parameters"].update(diagnostic="dreamcast-lpddr4-readback", cpu_clock_hz=200000000,
                                 holly_clock_hz=100000000, seed=seed, optimization_mode=OPTIMIZATION_MODE,
@@ -835,8 +837,11 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
             wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None,
             mmu_cam_m20k=False, icache_validity_tdp=False, icache_validity_build_id=None, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False,
             holly_gouraud_build_id=None, gdrom_copy_publish_storage=False, gdrom_copy_publish_build_id=None,
-            aica_live_trace_ram=False, aica_live_trace_build_id=None, wet_wip_profile=None, city_renderer=False):
+            aica_live_trace_ram=False, aica_live_trace_build_id=None, wet_wip_profile=None, city_renderer=False,
+            city_preserve_ta_reset=False):
     validate_wet_wip_profile(wet_wip_profile, seed, locals(), package=package_build_id is not None)
+    if city_preserve_ta_reset and not city_renderer:
+        raise ValueError("TA reset preservation requires the City renderer")
     if city_renderer and (wet_wip_profile is None or package_build_id is not None):
         raise ValueError("City Escape project generation uses the wet profile without a package ID")
     if aica_live_trace_ram and not (wip and gdrom and aica_audio and aica_wet_dsp and aica_wave_service and
@@ -886,7 +891,12 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                                        aica_live_trace_ram=aica_live_trace_ram,
                                        **({"wet_audio_ref": True} if wet_wip_profile is not None else {}),
                                        **({"city_renderer": True} if city_renderer else {}))
-    inputs = (staging / "inputs.json").read_bytes()
+    inputs_path = staging / "inputs.json"
+    if city_preserve_ta_reset:
+        data = json.loads(inputs_path.read_bytes())
+        data[holly_city.TA_RESET_KEY] = holly_city.TA_RESET_POLICY
+        inputs_path.write_text(json.dumps(data, indent=2) + "\n")
+    inputs = inputs_path.read_bytes()
     build_id = (package_build_id or icache_validity_build_id or gapc_build_id or
                 holly_gouraud_build_id or gdrom_copy_publish_build_id or aica_live_trace_build_id or
                 hashlib.sha256(revision.encode() + inputs + str(seed).encode() +
@@ -998,6 +1008,9 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     if wet_wip_profile is not None:
         qsf = wet_audio_locations(qsf)
         scanout.managed_fabric_helper(directory).add_wet_audio_reference(project)
+    if city_preserve_ta_reset:
+        qsf += "\n".join(holly_city.TA_RESET_ASSIGNMENTS) + "\n"
+    holly_city.verify_reset_assignments(qsf, selected=city_preserve_ta_reset)
     qsf_path.write_text(qsf)
     shutil.copyfile(local / "fes_sh4_fsca.hex", project / "fes_sh4_fsca.hex")
     if holly_stream_reciprocal:
@@ -1030,6 +1043,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     if city_renderer:
         city = dreamcast.holly_city
         receipt["dreamcast"][city.KEY] = city.POLICY
+        if city_preserve_ta_reset:
+            receipt["dreamcast"][city.TA_RESET_KEY] = city.TA_RESET_POLICY
         receipt["dreamcast"]["city_viewport_sha256"] = hps.digest(project / city.VIEWPORT)
     if mmu_cam_m20k:
         receipt["dreamcast"]["sh4_mmu_cam_storage"] = dreamcast.MMU_CAM_POLICY
@@ -1239,6 +1254,7 @@ def build(args, scanout, archive, output):
     wet_wip_profile = getattr(args, "wet_wip_profile", None)
     wet = wet_wip_profile is not None
     city_renderer = getattr(args, "holly_city", False)
+    city_preserve_ta_reset = getattr(args, "city_preserve_ta_reset", False)
     if city_renderer and (not wet or args.action != "synth" or args.package):
         raise ValueError("City Escape compilation selects wet synthesis")
     if wet:
@@ -1295,7 +1311,8 @@ def build(args, scanout, archive, output):
                               icache_validity_tdp=icache_validity_tdp, holly_stream_reciprocal=args.holly_stream_reciprocal,
                               holly_gouraud_reciprocal=holly_gouraud_reciprocal, gdrom_copy_publish_storage=gdrom_copy_publish_storage,
                               aica_live_trace_ram=aica_live_trace_ram, wet_wip_profile=wet_wip_profile,
-                              pfg_native_identity=pfg_native_identity, city_renderer=city_renderer)
+                              pfg_native_identity=pfg_native_identity, city_renderer=city_renderer,
+                              city_preserve_ta_reset=city_preserve_ta_reset)
         record = build_record(*record_args, **record_options)
         with menu.controlled_environment(env):
             identity = build_identity(record)
@@ -1316,7 +1333,8 @@ def build(args, scanout, archive, output):
                 gdrom_copy_publish_build_id=identity if gdrom_copy_publish_storage else None,
                 aica_live_trace_ram=aica_live_trace_ram,
                 aica_live_trace_build_id=identity if aica_live_trace_ram else None,
-                wet_wip_profile=wet_wip_profile, city_renderer=city_renderer)
+                wet_wip_profile=wet_wip_profile, city_renderer=city_renderer,
+                city_preserve_ta_reset=city_preserve_ta_reset)
             fields = json.loads(record)
             if wet_wip_profile is not None:
                 verify_wet_wip_inputs(local.parent, fields)
@@ -1586,8 +1604,12 @@ def parse_args(argv=None):
                         help="Select the fixed wet WIP design and its fitted signoff for build")
     parser.add_argument("--holly-city", action="store_true",
                         help="Select the compact City Escape wet renderer project or synthesis")
+    parser.add_argument("--city-preserve-ta-reset", action="store_true",
+                        help="Measure the one-bit PVR TA reset preservation assignment")
     args = parser.parse_args(argv)
     wet = args.wet_wip_profile is not None
+    if args.city_preserve_ta_reset and not args.holly_city:
+        parser.error("--city-preserve-ta-reset requires --holly-city")
     if args.holly_city and (not wet or args.action not in {"project", "synth"}):
         parser.error("--holly-city selects a wet project or synthesis, not a package build")
     if wet:
@@ -1661,7 +1683,8 @@ def main():
                 gdrom_copy_publish_storage=args.gdrom_copy_publish,
                 aica_live_trace_ram=args.aica_live_trace_ram,
                 wet_wip_profile=args.wet_wip_profile,
-                **({"city_renderer": True} if args.holly_city else {}))
+                **({"city_renderer": True} if args.holly_city else {}),
+                **({"city_preserve_ta_reset": True} if args.city_preserve_ta_reset else {}))
 
 
 if __name__ == "__main__":
