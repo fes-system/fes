@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Vpcp5_at_memory.h"
 #include "Vpcp5_at_memory___024root.h"
-#include "Vpcp5_at_memory_pcp5_at_memory.h"
 #include <array>
 #include <deque>
 #include <cstdint>
@@ -14,7 +13,7 @@ static constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 // Physical lines this far apart share a set of the two-way data cache.
 static constexpr uint32_t data_cache_bytes=256*1024;
 // A write-back data cache completes stores to its resident lines in place.
-static constexpr bool write_back=Vpcp5_at_memory_pcp5_at_memory::WRITE_BACK;
+static const bool write_back=Vpcp5_at_memory___024root::pcp5_at_memory__DOT__ram__DOT__WRITE_BACK;
 static void check(bool ok, const char *message) {
     if (!ok) throw std::runtime_error(message);
 }
@@ -27,18 +26,18 @@ struct Machine {
     // Writes through mem go to DDR, as DMA's would.
     std::vector<uint8_t> dram = std::vector<uint8_t>(1u << 24, 0);
     uint8_t program_byte(uint32_t a) {
-        const auto& r=*rtl.rootp->pcp5_at_memory;
+        const auto& r=*rtl.rootp;
         const uint32_t line=a>>4, set=line&8191;
         const uint16_t tag=uint16_t(0x8000|(line>>13));
         const uint32_t *found=nullptr;
-        for (unsigned n=0;n<r.ram__DOT__victim_count;++n)
-            if (r.ram__DOT__victim_lines[(r.ram__DOT__victim_head+n)&7]==line)
-                found=r.ram__DOT__victim_datas[(r.ram__DOT__victim_head+n)&7].data();
-        if (r.ram__DOT__d_victim_valid && r.ram__DOT__d_victim_line==line) found=r.ram__DOT__d_victim_data.data();
-        if (r.ram__DOT__two_way__DOT__dcache__DOT__tags0[set]==tag && r.ram__DOT__two_way__DOT__dcache__DOT__mod_p0[set])
-            found=r.ram__DOT__two_way__DOT__dcache__DOT__lines0[set].data();
-        if (r.ram__DOT__two_way__DOT__dcache__DOT__tags1[set]==tag && r.ram__DOT__two_way__DOT__dcache__DOT__mod_p1[set])
-            found=r.ram__DOT__two_way__DOT__dcache__DOT__lines1[set].data();
+        for (unsigned n=0;n<r.pcp5_at_memory__DOT__ram__DOT__victim_count;++n)
+            if (r.pcp5_at_memory__DOT__ram__DOT__victim_lines[(r.pcp5_at_memory__DOT__ram__DOT__victim_head+n)&7]==line)
+                found=r.pcp5_at_memory__DOT__ram__DOT__victim_datas[(r.pcp5_at_memory__DOT__ram__DOT__victim_head+n)&7].data();
+        if (r.pcp5_at_memory__DOT__ram__DOT__d_victim_valid && r.pcp5_at_memory__DOT__ram__DOT__d_victim_line==line) found=r.pcp5_at_memory__DOT__ram__DOT__d_victim_data.data();
+        if (r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__tags0[set]==tag && r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__mod_p0[set])
+            found=r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__lines0[set].data();
+        if (r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__tags1[set]==tag && r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__mod_p1[set])
+            found=r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__lines1[set].data();
         return found ? uint8_t(found[(a>>2)&3]>>(8*(a&3))) : dram[a];
     }
     struct ProgramByte {
