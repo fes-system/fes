@@ -112,7 +112,17 @@ foreach {label source sink minimum maximum} {
     set_data_delay 10.000 -from $launches -to $captures
     set_max_skew 10.000 -from $launches -to $captures
     set_max_delay 10.000 -from $launches -to $captures
-    set_min_delay 0.000 -from $launches -to $captures
+    if {[string match gp_* $label]} {
+        # The GP captures are enabled only after the toggle's two-stage
+        # synchronizer, so the word has been stable for at least two receiving
+        # clock edges. The core's IOPLL takes CLK_50M through the core clock
+        # network, so its tree arrives 3-5 ns after clk_sys's and a zero hold
+        # bound cannot be padded at every corner. Hold is checked one receiving
+        # edge earlier instead (a set_min_delay would override this).
+        set_multicycle_path -hold -end 1 -from $launches -to $captures
+    } else {
+        set_min_delay 0.000 -from $launches -to $captures
+    }
 }
 
 # AUDIO_L/R/S as sys_top takes them: sampled into the shell's clock by a
