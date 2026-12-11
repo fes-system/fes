@@ -735,8 +735,17 @@ that installs the IVT and BIOS Data Area. Its read-only BIOS drive A
 translates the pinned floppy image's CHS calls into ATA LBA reads on the
 same board. The drive 80h variant reads CMOS type 47 geometry, executes
 the MBR and boots the FAT16 partition from LBA 63. Keyboard events pass through the shared 8042 and IRQ1 to
-the guest BIOS keyboard ring. The private game fixture forwards INTA pulses
-directly to its PIC. Production board memory and DMA arbitration, NMI,
+the guest BIOS keyboard ring.
+
+The native VGA bench adds 64 KiB above 1 MiB, with CMOS size reporting and
+8042 A20 control. `pc286_vga` steers A0000h through BFFFFh into the VGA
+memory FIFO. A1 selects the half dword and the CPU lanes select bytes.
+A write completes at FIFO acceptance. A read drops its request on acceptance
+and holds the CPU until the single response returns. The testbench supplies
+RAM, ATA backing and the two DDR ports. It samples port B at the ISA strobe
+and counts completed mode 13h frames. The older diagnostic game fixture
+forwards INTA pulses directly to its PIC and uses BIOS disk and keyboard
+services. Production board memory and DMA arbitration, NMI,
 and interrupts between repeated string iterations remain open.
 
 ## FES RISC-V

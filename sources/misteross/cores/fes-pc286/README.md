@@ -118,6 +118,46 @@ use read-only backing. The 24-bit disk beat address limits this model
 to 128 MiB. The fixture has 260 cylinders, 16 heads and 63 sectors per
 track.
 
+### VGA, keyboard and speaker through the native AT bus
+
+Run `make -C sources/misteross sim-fes-pc286-at-video` for the integrated
+test. It adds a 286 build of the LGPL VGA BIOS, the VGA RTL and its DDR
+model to the FAT16 machine. FreeCOM loads an assembled `ATVGA.COM` from
+the disk. The guest queries the installed 64 KiB of extended RAM and
+checks the 8042 A20 gate against a low-memory alias. It then sets mode 13h,
+fills the screen, writes an odd word across a dword boundary and reads
+the bytes back. The bench checks every pixel of a completed 320 by 400
+raster with doubled scan lines, PIT2 output after a count-only reload,
+two speaker gate updates and the BIOS keys for F4 and extended Right.
+
+To run the read-only saved-game probe on this board, use a private bootable
+260 × 16 × 63 FAT16 disk with an existing save and `C:\ULTIMA6\GAME.EXE`.
+The shell must start at `C:\>`. The board can run `FDXMS286.SYS` with
+`DOS=HIGH` in the HMA. It has no additional XMS storage or protected-mode
+BIOS block copy. The game and driver are separate local inputs.
+
+```sh
+make -C sources/misteross sim-fes-pc286-at-game \
+    PC286_GAME_DISK=/absolute/path/to/boot.img \
+    PC286_AT_KEYS=/absolute/path/to/keys.hid PC286_AT_CLOCKS=280000000
+```
+
+The test types `cd \ultima6` and `game.exe` through the AT keyboard.
+Both the budget and the optional script use guest clocks from the
+`C:\ULTIMA6>` prompt, before the launch command. Each script line gives a
+decimal guest clock and a hexadecimal USB HID usage, such as `145000000 3d`
+for F4. The controller handles both make and break. The BIOS translates
+unshifted US characters, F1 through F10 and navigation keys. Scripted keys
+use a different format from the diagnostic BIOS words below.
+
+A fresh `capture.*` directory under `build/sim/fes-pc286-native/video`
+holds `last-frame.ppm` and `speaker.csv`. The latter records port strobes
+and speaker changes on the 100 MHz fabric timeline along with completed
+guest clocks. The runner rejects unfinished input, a return to text mode
+and missing or uniform pictures at the budget. Reaching that budget alone
+cannot establish that the game is playable. Check the screen and audio
+for the intended commands. The backing disk is never opened for writing.
+
 ## FreeDOS and the diagnostic game fixture
 
 The native simulation runs the unmodified FAT12 boot sector from the
@@ -273,8 +313,8 @@ phase patterns for some OUT and LOOP cases. The native refill and dispatch
 rules are provisional and these other patterns are open. HOLD/interrupt
 arbitration, protection, remaining opcodes and AT board integration are
 also open. The first-party core reaches a FreeDOS prompt and plays from a
-private Ultima VI character save in the AT simulation. FPGA integration
-still needs board disk and keyboard paths and a fitted artifact.
+private Ultima VI character save in the AT simulation. The ATA, keyboard and VGA paths are exercised in simulation. FPGA integration
+still needs a board memory system, physical interfaces and a fitted artifact.
 
 FreeDOS checks compatibility. Instruction and bus timing need longer
 warm-prefetch and mixed-instruction captures. The lute comparison needs a

@@ -3088,6 +3088,38 @@ sim-fes-pc286-at-fixed: pc286-test-rom pc286-at-bus-build
 		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/fixed.hex)" "+disk=$(abspath $(PC286_NATIVE_BUILD)/at-bus/fixed.img)" \
 		"+kernel=$(abspath $(PC286_NATIVE_BUILD)/kernel.sys)"
 
+PC286_VIDEO_BUILD := $(PC286_NATIVE_BUILD)/video
+PC286_AT_CLOCKS ?= 280_000_000
+.PHONY: pc286-video-build sim-fes-pc286-at-video sim-fes-pc286-at-game
+pc286-video-build:
+	mkdir -p $(PC286_VIDEO_BUILD)
+	$(PYTHON) scripts/build_pc286_vgabios.py --download --output $(PC286_VIDEO_BUILD)/vgabios.bin
+	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 \
+		-o $(PC286_VIDEO_BUILD)/bios.o $(PC286)/sim/bootstrap.S
+	objcopy -O binary -j .text $(PC286_VIDEO_BUILD)/bios.o $(PC286_VIDEO_BUILD)/bios.bin
+	$(VERILATOR) --cc --exe --build -Wall --top-module native_board \
+		--Mdir $(PC286_VIDEO_BUILD)/obj $(VERILATOR_WAIVERS) \
+		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -Icores/fes-common/generated -I$(PC286_PIT) -I$(PC286_PIC) \
+		$(if $(VERILATOR_PROCASSINIT),$(PC286_AT)/sim/pc386_verilator_5054.vlt) \
+		-CFLAGS "-I$(abspath $(PC286_AT)/sim)" \
+		$(wildcard $(PC286_PIT)/KF8253*.sv) $(wildcard $(PC286_PIC)/KF8259*.sv) \
+		$(PC286_BOARD_RTL) $(PC286_AT)/rtl/pc386_vga.sv $(PC286_AT)/rtl/pc386_vga_scanout.sv \
+		$(PC286_NATIVE_RTL) $(PC286)/rtl/pc286_native_cpu.sv $(PC286)/rtl/pc286_at_bus.sv \
+		$(PC286)/rtl/pc286_at.sv $(PC286)/rtl/pc286_vga.sv \
+		$(PC286)/sim/native_board.sv $(abspath $(PC286)/sim/native_board.cpp)
+
+sim-fes-pc286-at-video: pc286-video-build
+	$(PYTHON) $(PC286)/sim/build_fixed.py --download --output $(PC286_VIDEO_BUILD)/video.img
+	$(AS) --32 -o $(PC286_VIDEO_BUILD)/at_video.o $(PC286)/sim/at_video.S
+	objcopy -O binary -j .text $(PC286_VIDEO_BUILD)/at_video.o $(PC286_VIDEO_BUILD)/atvga.com
+	mcopy -i $(PC286_VIDEO_BUILD)/video.img@@32256 $(PC286_VIDEO_BUILD)/atvga.com ::ATVGA.COM
+	$(PC286_VIDEO_BUILD)/obj/Vnative_board $(PC286_VIDEO_BUILD) $(PC286_VIDEO_BUILD)/video.img
+
+sim-fes-pc286-at-game: pc286-video-build
+	test -n "$(PC286_GAME_DISK)" && test -r "$(PC286_GAME_DISK)"
+	$(PC286_VIDEO_BUILD)/obj/Vnative_board $(PC286_VIDEO_BUILD) "$(PC286_GAME_DISK)" \
+		"$(subst _,,$(PC286_AT_CLOCKS))" "$(PC286_AT_KEYS)"
+
 pc286-at-build: pc286-test-rom
 	mkdir -p $(PC286_GAME_BUILD)/obj $(PC286_GAME_BUILD)/vga $(PC286_GAME_BUILD)/audio
 	$(PYTHON) scripts/build_pc286_vgabios.py --download --output $(PC286_VGA_ROM)

@@ -13,3 +13,7 @@ lint_off -rule TIMESCALEMOD -file "*/vendor/kf8253/*.sv"
 lint_off -rule BLKSEQ -file "*/fes-pc286/sim/speaker_tb.sv"
 lint_off -rule SYNCASYNCNET -file "*/fes-pc286/sim/speaker_tb.sv" -match "*reset*"
 lint_off -rule SYNCASYNCNET -file "*/fes-pc286/sim/native_at_bus_tb.sv" -match "*reset*"
+// The VGA instance has neither VBE nor the physical presenter.
+lint_off -rule UNUSEDSIGNAL -file "*/fes-pc386/rtl/pc386_vga.sv"
+lint_off -rule UNUSEDSIGNAL -file "*/fes-pc386/rtl/pc386_vga_scanout.sv"
+lint_off -rule SYNCASYNCNET -file "*/fes-pc286/sim/native_board.sv" -match "*reset*"

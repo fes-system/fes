@@ -503,7 +503,10 @@ The longer [native AT boot test](../sources/misteross/cores/fes-pc286/README.md#
 boots the pinned FreeDOS floppy and a partitioned FAT16 disk through
 the shared ATA controller. Both use the 286 motherboard's individual
 PIC acknowledges and verify `TYPE FESXT.TXT` through the 8042 and IRQ1.
-The Ultima VI fixture uses diagnostic BIOS disk and keyboard services.
+The integrated VGA test loads a COM program from FAT16, verifies the
+high memory area and A20 gate, checks all mode 13h pixels, exercises PIT2
+and receives F4 and Right through the keyboard controller. The game
+measurements above used the separate diagnostic disk and keyboard services.
 Physical-board timing and package integration remain open.
 
 ## pc386 machine, phases M1 to M5

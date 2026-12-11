@@ -539,7 +539,12 @@ system_service:
 .endif
 .Lextended_size:
 .ifdef PC286_ATA_DOS
-    xorw %ax, %ax    /* The ATA boot fixture exposes conventional RAM. */
+    /* The video board supplies 64 KiB for the HMA. The conventional
+     * boot fixture reports zero. Neither advertises block-move memory. */
+    cmos_read 0x18, %ah
+    movb $0x17, %al
+    outb %al, $0x70
+    inb $0x71, %al
 .else
     movw $3072, %ax       /* 4 MiB total, including the first MiB. */
 .endif
@@ -731,6 +736,21 @@ keyboard_irq:
     movw $0x40, %ax
     movw %ax, %ds
     inb $0x60, %al
+    /* Function and cursor keys have a zero ASCII byte. An E0 prefix
+     * and all break codes are ignored by this legacy INT 16h path. */
+    cmpb $0x3b, %al
+    jb .Lkeyboard_ascii
+    cmpb $0x44, %al
+    jbe .Lkeyboard_scan
+    cmpb $0x47, %al
+    jb .Lkeyboard_eoi
+    cmpb $0x53, %al
+    ja .Lkeyboard_eoi
+.Lkeyboard_scan:
+    movb %al, %ah
+    xorb %al, %al
+    jmp .Lkeyboard_insert
+.Lkeyboard_ascii:
     cmpb $(keyboard_chars_end - keyboard_chars), %al
     jae .Lkeyboard_eoi
     movb %al, %ah
@@ -739,6 +759,7 @@ keyboard_irq:
     movb %cs:(keyboard_chars - rom_start)(%bx), %al
     testb %al, %al
     jz .Lkeyboard_eoi
+.Lkeyboard_insert:
     movw 0x1c, %bx
     leaw 2(%bx), %di
     cmpw $0x3e, %di
