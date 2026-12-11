@@ -212,6 +212,7 @@ room was opened for, and false for an empty or other held-back ID),
 launcher is not a kit's own display), `room.core_presentations()` (the installed cores whose saved catalog entry has
 a `presentation`, in its `order`: `id`, `label`, `family_id`, `family_label`,
 `mark`, `model`, `media`, `disk`, `cassette`, `hint`, `drive`, `room`, `shelf`,
+`maker`, `year`, `system`, `origin`, `core_class`,
 `icon` (the icon blob's digest when the entry names one) and `facts` as `{label, value}` rows; `stdlib/systems.lua` builds its families from
 it), `room.core_name(core_id)` (the catalog label, else the core id), `room.setup` (first-run setup:
 `step` and `steps` for a setup room, 0 outside setup; `unfinished` after Skip
@@ -304,6 +305,8 @@ library grid; grid cover decodes already started when the room opened finish.
 | call | callback |
 | --- | --- |
 | `library.query({platform, core_ids, collection, q, sort, genre, year, region, hide_prerelease, hide_hacks, limit, home_family}, fn(games, err, transient, more))` | `games` is an array of game tables. The query returns matching catalog rows, including titles that are not ready. `core_ids` restricts results to prepared core-package entries with those core IDs. `transient` identifies retryable network or temporary host errors; `more` says rows remain beyond the limit. `home_family` performs bounded machine-first and title reads; each row's `core_entry_kind` identifies its source. Its titles leave out disks made on a shelf, which are listed on that shelf instead. If machine entries exceed the budget, it returns an error with `more` true. The returned function cancels an outstanding query. |
+| `library.window({..., by_game}, fn(page, err, transient))` | `{games, total, offset, letter_offsets}` for one bounded slice (same filters as `query`, plus `offset`, `letter`, `favorites_only`, `played_only`). `by_game` returns one row per game across systems, each with `game_key`; a launcher without windowed queries answers with an error. |
+| `library.releases(game_key, fn(releases, err, transient))` | one game's releases across systems: the preferred edition per system, as game rows. A launcher that cannot group games answers with an error. |
 | `library.platforms(fn(platforms, err))` | `{id, label, game_count, online, launchable, tags}` |
 | `library.collections(fn(collections, err))` | `{id, name}` |
 | `library.game(id, fn(game, err))` | one game. A cached list row is returned immediately. When `variant_count` is greater than one and that row has no `variants`, the call loads the detail row so grouped editions are present. |
@@ -316,7 +319,7 @@ Home-family response conversion runs in batches; the callback still receives
 one complete result. Home and setup reduce its title counts across bounded
 updates, while machine readiness comes from `hardware.computers` independently.
 
-Game tables: `id, title, system, core_id, package_id, media_id, media_role, genre, year, region, state, series,
+Game tables: `id, title, system, game_key, core_id, package_id, media_id, media_role, genre, year, region, state, series,
 launchable, launch_block, favorite, play_count, last_played_at,
 played, completed, collections, variant_count, expansion_id, expansion_ready,
 slot_expansions, variants`. `core_id` is set for an installed core-package
@@ -634,6 +637,7 @@ directory separators inside the pack (`require "lib.paths"` →
 | --- | --- |
 | `systems` | Registered model labels and family navigation (`families`, `family_by_core`); package manifests determine admission |
 | `families` | Home and first-run setup's shared computer order and readiness (`list`, `load(on_change)`, `reload`, `settled`, `state`, `tile`, `games`, `details`, `publish`, `on_kit`) plus shared art, colours and header (`grounds`, `hash`, `ground`, `mark`, `plain_mark`, `chip`, `outline`) |
+| `play_on` | One game's Play-on list: `load(game_key, fn(rows, err))` pairs each release from `library.releases` with the installed cores that run it (rows `{game, core_id, system, label, model, origin, port, ready, word}`, FES native before ports); `default(rows)` is the row to pre-select (last core picked for the last system picked, else a Ready core remembered for another listed system, else the first Ready row); `pick(row)` remembers a pick in the room's store |
 | `setup` | First-run setup chrome: `layout`, the header with its step tracker, `buttons`, `footer`, `wrap`, `text` |
 | `widgets.core_screen` | The core screen for one computer family: model, drives and games. Call the returned function; the family comes from `room.initial_core_id` |
 | `widgets.system_workbench` | Shared system workbench; call the returned function with an optional fixed `core_id` |

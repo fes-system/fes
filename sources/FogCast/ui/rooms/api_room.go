@@ -390,7 +390,8 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 			"id": c.CoreID, "label": c.Label, "family_id": c.FamilyID, "family_label": p.FamilyLabel,
 			"mark": p.Mark, "model": p.Model, "media": p.Media, "disk": p.Disk,
 			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive, "room": p.Room,
-			"maker": p.Maker, "year": p.Year,
+			"maker": p.Maker, "year": p.Year, "system": c.System, "origin": string(c.Origin),
+			"core_class": string(c.CoreClass),
 		} {
 			if v != "" {
 				row.RawSetString(k, lua.LString(v))
