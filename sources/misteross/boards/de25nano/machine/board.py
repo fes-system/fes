@@ -35,6 +35,11 @@ OFFSET = 0x10300
 # pll_parameters, sdram_clocks, pll_comment), and the reviewed Qsys parent
 # digest that model's clock generates (parent_sha256, in place of
 # PARENT_SHA256). Every function below that reads a clock takes the model.
+# A spec may also bring generated IP and sources from outside the repo (the
+# MiSTer shell's ports): IP_FILES names IP the project adds beside its machine
+# PLL, generate_ip(project, quartus) writes them during generation and returns
+# what it records in generated-ip.json, and EXTERNAL_SHA256 maps each outside
+# file to its digest, which joins the build identity.
 MACHINE_HZ = 52222222
 PLL_IP = BOARD + "machine/machine_pll.ip"
 PLL_PARAMETERS = {"gui_number_of_clocks": "2", "gui_output_clock_frequency0": "52.222222",
