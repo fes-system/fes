@@ -121,8 +121,11 @@ def demo_result(log, demo):
         return None
     frames, seconds, fps = int(match[1]), float(match[2]), float(match[3])
     mode = re.search(r"(?im)vid_describecurrentmode[ \t\r]*\n[ \t]*320[ \t]*x[ \t]*200[ \t\r]*$", log[match.end():])
-    if (mode and frames >= 100 and DEMOS[demo] in (None, frames) and seconds > 0 and fps > 0
-            and abs(frames / seconds - fps) <= 0.06):
+    # Quake rounds seconds and FPS to one decimal each, so the score is consistent when some
+    # elapsed time inside the seconds' rounding interval gives a rate inside the FPS's.
+    half = 0.05 + 1e-9
+    if (mode and frames >= 100 and DEMOS[demo] in (None, frames) and seconds > half and fps > 0
+            and frames / (seconds + half) <= fps + half and frames / (seconds - half) >= fps - half):
         return {"frames": frames, "seconds": seconds, "fps": fps, "mode": "320x200"}
     return None
 

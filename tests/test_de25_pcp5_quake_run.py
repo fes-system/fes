@@ -287,6 +287,8 @@ class Preflight(Fixture):
             self.enterContext(mock.patch.object(run, name, value))
         self.enterContext(mock.patch.object(run.benchmark, "fixture_inputs", return_value={"quake_exe_sha256": "q"}))
         self.enterContext(mock.patch.object(run.shutil, "which", return_value="/usr/bin/tool"))
+        # A real run on this host may hold the private API port; preflight is tested apart from it.
+        self.enterContext(mock.patch.object(run.socket.socket, "connect_ex", return_value=111))
 
     def package(self, core="fes.pcp5", head=HEAD):
         path = self.tmp / (PACKAGE_ID + ".fcore")
@@ -404,6 +406,15 @@ class Evidence(Fixture):
         self.assertFalse(run.evaluate(LOG.encode(), CLOCK_A, CLOCK_B, 337.4, False, "demo3")["complete"])
         inconsistent = log.replace("213.2 seconds", "193.2 seconds")
         self.assertFalse(run.evaluate(inconsistent.encode(), CLOCK_A, CLOCK_B, 337.4, False, "demo3")["complete"])
+
+    def test_score_rounding_allows_both_printed_measurements_their_interval(self):
+        # 969 frames in 48.3292 s prints 48.3 s and 20.0 fps; 969 / 48.3 is 20.062.
+        rounded = LOG.replace("193.2 seconds   5.0 fps", "48.3 seconds  20.0 fps")
+        self.assertEqual(run.demo_result(rounded, "demo1")["fps"], 20.0)
+        self.assertEqual(run.demo_result(LOG.replace("193.2 seconds   5.0 fps", "53.2 seconds  18.2 fps"),
+                                         "demo1")["seconds"], 53.2)
+        # No time inside 48.25..48.35 s gives a rate inside 19.85..19.95 fps.
+        self.assertIsNone(run.demo_result(LOG.replace("193.2 seconds   5.0 fps", "48.3 seconds  19.9 fps"), "demo1"))
 
     def test_each_missing_stage_is_named_and_gives_no_number(self):
         cases = {
