@@ -79,14 +79,22 @@ RTL observations. Game pitch and physical-board timing need their own captures.
 The Harris taken-branch captures place the target fetch at T10, compared
 with T11 before the Jcc redirect correction. This includes the backward
 displacement used by the calibration `JE` and the delay `JNE`.
-With the direct word operand
-pipeline, the warm delay and calibration loops take 20 and 31 clocks with
-no waits when HLT immediately follows the loop. The delay loop with the
-timed probe's continuation takes 22 clocks. One wait per memory cycle gives
-25 with HLT, 27 with the continuation, and 39 for calibration. The odd
-compare-first loop takes 38 clocks under the same waits. The study's
-12.5 MHz 86Box reference measured two fewer clocks for compare-first than
-for calibration. The cold fall-through branch captures put the following HLT
+The [Intel 286 datasheet](https://datasheets.chipdb.org/Intel/x86/286/datashts/intel-80286.pdf#page=31)
+limits real-mode lookahead after a control transfer to six bytes. The old
+model decoded the following instructions before resolving the branch and
+could fetch 15 bytes past it. The IU now holds the suffix in the byte
+queue. The tests check the bus bound on every taken iteration and require
+the same time with HLT or the timed probe's continuation after the loop.
+
+| READY waits per memory cycle | Calibration even/odd | Delay even/odd | Compare-first even/odd |
+| --- | --- | --- | --- |
+| 0 | 31 / 31 | 20 / 21 | 31 / 31 |
+| 1 | 37 / 37 | 24 / 25 | 38 / 38 |
+
+These are guest clocks per warm taken iteration. The study's 12.5 MHz
+86Box reference measured two fewer clocks for compare-first than for
+calibration, so the instruction-order difference remains open.
+The cold fall-through branch captures put the following HLT
 notification at T13. The warm path uses the 286 manual's three-clock
 fall-through time. Warm instruction overlap and motherboard timing still
 need hardware captures.
@@ -343,7 +351,7 @@ the reference in capture order. It exits with 1 for no notes and 2 for
 malformed or interrupted input.
 
 
-The following results predate the AL and short jump timing corrections.
+The following results predate the AL, short jump and prefetch corrections.
 The matched 12 MHz runs used the same private save, no-music game files,
 FreeDOS floppy, VGA BIOS and key sequence. From Iolo's inventory, press U,
 Tab, Right, then Enter to select the lute. Replay keys 6 and 1 while

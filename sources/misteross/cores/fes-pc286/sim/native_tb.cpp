@@ -836,14 +836,23 @@ void WarmMemoryLoopRates(Vfes_286 &dut) {
         mem.bytes[counter + 1] = calibrating ? 0 : uint8_t(iterations >> 8);
         mem.bytes[flag] = mem.bytes[flag + 1] = 0;
         Begin(dut, true, 0, ip, 0);
+        unsigned starts = 0;
+        const unsigned loop_bytes = program[0] == 0x83 || calibrating ? 11 : 6;
         for (unsigned i = 0; i < 32'000 && !dut.halted && !dut.unsupported; ++i) {
+            if (dut.phase == Ts && dut.status == Code) {
+                if (dut.address == ip) ++starts;
+                // The last iteration falls through and may execute the suffix.
+                const unsigned last = (dut.address & ~1u) + ((dut.lanes & 2) != 0);
+                Require(starts == iterations || last < ip + loop_bytes + 6,
+                        "prefetched more than six bytes past a taken branch");
+            }
             if (calibrating && word_at(counter) == iterations) mem.bytes[flag] = 1;
             mem.Step(dut);
         }
         std::vector<unsigned> strobes;
         for (const auto &beat : mem.operands)
             if (beat.status == MemWrite && beat.addr == counter) strobes.push_back(beat.tick);
-        Require(dut.halted && dut.ip == ip + sizeof(program) && strobes.size() == iterations &&
+        Require(starts == iterations && dut.halted && dut.ip == ip + sizeof(program) && strobes.size() == iterations &&
                 word_at(counter) == (calibrating ? iterations : 0), "warm memory loop executed the wrong number of iterations");
         constexpr unsigned skip = 8; // exclude pipeline startup
         return double(strobes.back() - strobes[skip]) / (iterations - 1 - skip);
@@ -853,15 +862,18 @@ void WarmMemoryLoopRates(Vfes_286 &dut) {
         std::cout << std::fixed << std::setprecision(3) << "PC286 native: warm RAM wait clocks=" << waits
                   << ", calibration=" << cal << ", delay=" << dec << ", delay/calibration=" << dec / cal
                   << std::defaultfloat << '\n';
+        const auto odd = run(delay, false, waits, 0x101);
         std::cout << "PC286 native: warm loop order and alignment, wait clocks=" << waits
                   << ", calibration even/odd=" << run(calibration, true, waits, 0x100) << '/' << cal
-                  << ", delay even/odd=" << dec << '/' << run(delay, false, waits, 0x101)
+                  << ", delay even/odd=" << dec << '/' << odd
                   << ", compare-first even/odd=" << run(compare_first, false, waits, 0x100)
                   << '/' << run(compare_first, false, waits, 0x101) << '\n';
         const auto continued = run(delay_with_continuation, false, waits, 0x100);
+        const auto continued_odd = run(delay_with_continuation, false, waits, 0x101);
+        Require(continued == dec && continued_odd == odd, "wrong-path code changed taken loop timing");
         std::cout << "PC286 native: warm delay with following instructions, wait clocks=" << waits
                   << ", delay even/odd=" << continued
-                  << '/' << run(delay_with_continuation, false, waits, 0x101)
+                  << '/' << continued_odd
                   << ", delay/calibration=" << continued / cal << '\n';
     }
 }

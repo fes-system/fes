@@ -678,8 +678,13 @@ to three decoded instructions, following the
 [Intel pipeline partition](https://bitsavers.org/components/intel/80286/1983_iAPX_286_Hardware_Reference.pdf#page=46).
 The execution unit includes the bootstrap real-mode transfers, legacy ALU
 and string operations, branches, stack, software interrupts and signed and
-unsigned multiply/divide. Redirects replace both queues at target admission. The
-instruction unit can assemble a long instruction across fills without
+unsigned multiply/divide. A queued transfer stops subsequent decode
+and holds sequential prefetch once the initial burst is complete. A
+fall-through reopens the existing queue. A redirect replaces both queues at
+target admission. The [Intel prefetch rule](https://datasheets.chipdb.org/Intel/x86/286/datashts/intel-80286.pdf#page=31)
+sets a six-byte upper bound. The precise visibility of the stop signal
+during refill is inferred from the cold-start traces.
+The instruction unit can assemble a long instruction across fills without
 reserving space for both the buffered bytes and the next fetch word.
 The operand sequencer keeps address and byte lanes stable until READY and
 can follow the first half of an odd word directly with its second Ts.

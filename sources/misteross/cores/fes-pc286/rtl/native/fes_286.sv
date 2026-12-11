@@ -125,7 +125,8 @@ module fes_286 (
     } decoded_t;
     decoded_t decoded [0:2];
     logic [1:0] decoded_count;
-    logic stop_decode;
+    logic halt_queued, transfer_queued;
+    wire stop_decode = halt_queued || transfer_queued;
 
     wire accept, complete;
     assign cycle_complete = complete;
@@ -135,12 +136,12 @@ module fes_286 (
     wire io_finish = io_done && !io_split;
     wire [2:0] fill = code_done ? (lanes == 2'b11 ? 3'd2 : 3'd1) : 3'd0;
     wire decoded_t assembled;
-    wire decoded_bytes_ready, decode_halt;
+    wire decoded_bytes_ready, decode_halt, decode_transfer;
     fes_286_decode decoder (
         .bytes(candidate), .count(candidate_count), .size(assembled.length),
         .body(assembled.body), .repeat_kind(assembled.repeat_kind),
         .segment_index(assembled.segment_index), .segment_override(assembled.segment_override),
-        .complete(decoded_bytes_ready), .halt(decode_halt)
+        .complete(decoded_bytes_ready), .halt(decode_halt), .transfer(decode_transfer)
     );
 
     function automatic [23:0] linear(input logic [15:0] selector, offset);
@@ -316,11 +317,16 @@ module fes_286 (
         .request(load_request), .address(load_address), .finish(load_finish), .invalid(load_invalid),
         .flags(load_flags), .ip(load_ip), .gpr(load_gpr), .selector(load_selector), .seg_base(load_base)
     );
-    wire fetch = !loadall && !loadall_start && !halted && !unsupported && !take_intr &&
+    // Intel 80286 datasheet, Instruction Fetching. Once the IU queues
+    // a transfer, don't consume any more bytes from the six-byte FIFO.
+    // Complete the initial refill burst (Harris cold Jcc has a fourth
+    // fetch at T6), then hold sequential requests until resolution.
+    wire fetch = !(transfer_queued && initial_reads == 3) &&
+                 !loadall && !loadall_start && !halted && !unsupported && !take_intr &&
                  !cmp_prefetch_hold &&
                  eu != EU_INTA_REQ && eu != EU_INTA_WAIT && !fetch_ip[16] &&
                  next_byte_count + (one_byte ? 4'd1 : 4'd2) <= 4'd6 &&
-                 !(refill_after_branch && stop_decode &&
+                 !(refill_after_branch && halt_queued &&
                    (initial_reads == 3 || (initial_reads == 2 && code_done)));
     // The captured direct word INC/DEC cases overlap the final write with
     // the following instruction. An odd operand can retire as its second
@@ -513,7 +519,8 @@ module fes_286 (
             partial_count <= 0;
             partial_bytes <= 0;
             decoded_count <= 0;
-            stop_decode <= 0;
+            halt_queued <= 0;
+            transfer_queued <= 0;
             for (int i = 0; i < 3; i++) decoded[i] <= 0;
             clocks_left <= 0;
             io_port <= 0;
@@ -549,7 +556,8 @@ module fes_286 (
                 decoded[decoded_count - 2'(dispatch)] <= assembled;
                 partial_count <= 0;
                 partial_bytes <= 0;
-                if (decode_halt) stop_decode <= 1;
+                if (decode_halt) halt_queued <= 1;
+                if (decode_transfer) transfer_queued <= 1;
             end else if (collect_partial) begin
                 partial_count <= candidate_count;
                 partial_bytes <= candidate;
@@ -586,7 +594,8 @@ module fes_286 (
                         partial_count <= 0;
                         partial_bytes <= 0;
                         decoded_count <= 0;
-                        stop_decode <= 0;
+                        halt_queued <= 0;
+                        transfer_queued <= 0;
                         initial_reads <= 0;
                         refill_after_branch <= 1;
                         first_after_refill <= 1;
@@ -969,6 +978,7 @@ module fes_286 (
                             redirect_to(next_ip + {{8{insn[15]}}, insn[15:8]}, segment[CS], base, 4);
                         else begin
                             ip <= next_ip;
+                            transfer_queued <= 0;
                             clocks_left <= op[1:0] == 2'd3 ? 2 : 5;
                         end
                     end
@@ -1190,6 +1200,7 @@ module fes_286 (
                             // Cold JE captures show two extra clocks before
                             // the following instruction can issue.
                             ip <= next_ip;
+                            transfer_queued <= 0;
                             clocks_left <= first_after_refill ? 4 : 2;
                         end
                     end

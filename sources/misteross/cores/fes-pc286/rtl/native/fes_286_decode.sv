@@ -10,7 +10,7 @@ module fes_286_decode (
     output logic [47:0] body,
     output logic [1:0] repeat_kind, segment_index,
     output logic       segment_override,
-    output logic       complete, halt
+    output logic       complete, halt, transfer
 );
     logic [3:0] prefix_count, body_size, disp;
     logic [7:0] op;
@@ -71,6 +71,11 @@ module fes_286_decode (
             body = 48'h0f;
         end
         complete = count >= size;
-        halt = body[7:0] == 8'hf4;
+        halt = op == 8'hf4;
+        // Jcc, LOOP/JCXZ, CALL, JMP, RET, software interrupts and IRET.
+        transfer = op[7:4] == 4'h7 || op[7:2] == 6'b111000 ||
+                   (op inside {8'h9a,8'hc2,8'hc3,8'hca,8'hcb,8'hcc,8'hcd,8'hcf,
+                               8'he8,8'he9,8'hea,8'heb}) ||
+                   (op == 8'hff && body[13:11] inside {3'd2,3'd3,3'd4,3'd5});
     end
 endmodule
