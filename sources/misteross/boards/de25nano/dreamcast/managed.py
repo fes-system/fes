@@ -1259,8 +1259,8 @@ def build(args, scanout, archive, output):
     wet = wet_wip_profile is not None
     city_renderer = getattr(args, "holly_city", False)
     city_preserve_ta_reset = getattr(args, "city_preserve_ta_reset", False)
-    if city_renderer and (not wet or args.action != "synth" or args.package):
-        raise ValueError("City Escape compilation selects wet synthesis")
+    if city_renderer and not wet:
+        raise ValueError("City Escape compilation requires the fixed wet WIP profile")
     if wet:
         validate_wet_wip_profile(wet_wip_profile, args.seed, vars(args), action=args.action, package=args.package)
     aica_live_trace_ram = getattr(args, "aica_live_trace_ram", False)
@@ -1364,7 +1364,8 @@ def build(args, scanout, archive, output):
                 signoff.verify_project_sources(local.parent, gdrom=args.gdrom, live_video=args.live_video,
                                                wip=args.wip, native_aica=args.native_aica,
                                                aica_sdram=args.aica_sdram, aica_audio=args.aica_audio,
-                                               source_inputs=fields["source_inputs"] if args.aica_audio else None, wet=wet)
+                                               source_inputs=fields["source_inputs"] if args.aica_audio else None,
+                                               wet=wet, city_renderer=city_renderer)
             (output / "build-inputs.json").write_bytes(record)
             (output / "execution.json").write_text(json.dumps(execution, indent=2, sort_keys=True) + "\n")
             version = identities["quartus"].split(" sha256:")[0]
@@ -1491,6 +1492,8 @@ def build(args, scanout, archive, output):
                                     extra_reset_sdcs=RESET_SDCS, **managed_clock_options)
             if wet:
                 verify_wet_wip_inputs(local.parent, fields)
+                if city_renderer and holly_city.verify_generated_ip(local.parent) != city_ip:
+                    raise ValueError("City Escape native DSP inputs changed during fitting")
                 verify_mmu_cam_inputs(local.parent, fields)
                 verify_icache_validity_inputs(local.parent, fields, staged_qsf=staged_qsf, previous_qsf=prefit_qsf)
                 if verify_gdrom_copy_publish_inputs(local.parent, fields, staged_qsf=staged_qsf,
@@ -1541,8 +1544,6 @@ def build(args, scanout, archive, output):
 
 def package_manifest(record, payload, *, wip, live_video, timing=None):
     fields = json.loads(record)
-    if holly_city.KEY in fields["parameters"]:
-        raise ValueError("City Escape synthesis records are not fitted package evidence")
     wet = signoff.record_wet_profile(fields)
     if wet:
         signoff.require_wet_admission(fields, timing, payload, wip=wip, live_video=live_video)
@@ -1607,15 +1608,15 @@ def parse_args(argv=None):
     parser.add_argument("--wet-wip-profile", choices=(WET_WIP_PROFILE,),
                         help="Select the fixed wet WIP design and its fitted signoff for build")
     parser.add_argument("--holly-city", action="store_true",
-                        help="Select the compact City Escape wet renderer project or synthesis")
+                        help="Select the City Escape renderer in the fixed wet profile")
     parser.add_argument("--city-preserve-ta-reset", action="store_true",
                         help="Measure the one-bit PVR TA reset preservation assignment")
     args = parser.parse_args(argv)
     wet = args.wet_wip_profile is not None
     if args.city_preserve_ta_reset and not args.holly_city:
         parser.error("--city-preserve-ta-reset requires --holly-city")
-    if args.holly_city and (not wet or args.action not in {"project", "synth"}):
-        parser.error("--holly-city selects a wet project or synthesis, not a package build")
+    if args.holly_city and not wet:
+        parser.error("--holly-city requires --wet-wip-profile")
     if wet:
         if (args.package or args.seed not in (None, WET_WIP_SEED) or
                 any(getattr(args, flag, False) for flag in (*WET_WIP_FLAGS, *WET_WIP_EXCLUDED))):

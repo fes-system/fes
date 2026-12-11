@@ -84,8 +84,9 @@ Stage the compact renderer with `managed.py project --wet-wip-profile de25-wet-w
 and the usual output directory and pinned vendor archive. The project selects the checked-in
 Holly sources, the exact City delta on the Gouraud sampler, the viewport ROM and two native
 floating-point IP inputs. Use the same options with `synth` from a clean commit to verify those
-inputs through Quartus IP generation and synthesis. Project and synthesis outputs are not kit
-packages. The compact fit needs its own native reset, audio and timing signoff before export.
+inputs through Quartus IP generation and synthesis. Use `build` for a whole-console fit and
+package review. Export requires the fitted source inventory, generated DSP IP, original
+200/100 MHz constraints, and the wet profile's native reset, audio and HPS I/O checks.
 Add `--city-preserve-ta-reset` to stage the separate experiment on TA reset bit 0. Its two
 Quartus settings are tied to the build record. A fitted run is needed to verify their effect.
 

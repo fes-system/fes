@@ -13,7 +13,7 @@ import stat
 import subprocess
 
 from boards.de25nano.dreamcast import (
-    audio, audio_signoff, build, wet_hps_compat, wet_pvr_reset, wet_reset, wet_routes_signoff, wet_sdram,
+    audio, audio_signoff, build, holly_city, wet_hps_compat, wet_pvr_reset, wet_reset, wet_routes_signoff, wet_sdram,
 )
 from boards.de25nano.package.export_core_package import encode_build_record
 from boards.de25nano.scanout import async_inputs as a, machine_findings, video_outputs
@@ -1059,14 +1059,17 @@ AICA_WET_WRAPPERS = {
 
 
 def reviewed_sources(gdrom, live_video, wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False,
-                     wet=False):
+                     wet=False, city_renderer=False):
+    require(not city_renderer or all((wet, gdrom, live_video, wip, native_aica, aica_sdram, aica_audio)),
+            'City Escape requires the fixed wet WIP profile')
     require(not aica_audio or all((gdrom, live_video, wip, native_aica, aica_sdram)),
             'AICA audio only applies to the managed live Dreamcast SDRAM profile')
     return (SOURCES | (GDROM_WRAPPERS if gdrom else {}) | (LIVE_VIDEO_WRAPPERS if live_video else {}) |
             (WIP_WRAPPERS if wip else {}) | (NATIVE_AICA_WRAPPERS if native_aica else {}) |
             (SDRAM_WRAPPERS if aica_sdram else {}) |
             (WIP_AICA_WRAPPERS[aica_sdram] if wip and native_aica else {}) |
-            (AICA_AUDIO_WRAPPERS if aica_audio else {}) | (AICA_WET_WRAPPERS if wet else {}))
+            (AICA_AUDIO_WRAPPERS if aica_audio else {}) | (AICA_WET_WRAPPERS if wet else {}) |
+            (holly_city.SIDECAR_SOURCES if city_renderer else {}))
 
 
 def verify_reviewed_source(project, name, expected):
@@ -1077,7 +1080,9 @@ def verify_reviewed_source(project, name, expected):
 
 def record_wet_profile(record):
     p = record['parameters']
+    city_keys = {holly_city.KEY, holly_city.TA_RESET_KEY, 'holly_city_sampler_sha256'}
     if WET_WIP_KEY not in p:
+        require(not city_keys.intersection(p), 'City Escape requires the fixed wet WIP profile')
         return False
     selected = {
         WET_WIP_KEY: WET_WIP_PROFILE, 'seed': WET_WIP_SEED, 'cpu_clock_hz': 200_000_000,
@@ -1097,6 +1102,9 @@ def record_wet_profile(record):
         build.holly_gouraud.OUTPUT_KEY: build.holly_gouraud.SAMPLER_SHA256,
         'linux_dma': True,
     }
+    if city_keys.intersection(p):
+        selected.update(holly_city.record_fields(record.get('source_inputs', {}),
+                                                 preserve_ta_reset=holly_city.TA_RESET_KEY in p))
     if 'optimization_technique' in p:
         selected['optimization_technique'] = WET_OPTIMIZATION_TECHNIQUE
     require(all(type(p.get(key)) is type(value) and p.get(key) == value for key, value in selected.items()),
@@ -1144,6 +1152,10 @@ def require_wet_admission(record, timing, payload, *, wip, live_video):
             seal.get('payload_sha256') == a.sha(payload) and
             seal.get('proof_policies') == {name: helper.POLICY for name, helper in wet_review_jobs().items()},
             'fixed wet WIP profile has no fitted package admission for this record and payload')
+    city = holly_city.KEY in record['parameters']
+    require(('city_compiled_sha256' in seal) == city and
+            (not city or seal['city_compiled_sha256'] == holly_city.fitted_source_hashes(record['source_inputs'])),
+            'City Escape fitted sources and native DSP IP differ from the package record')
     wet_hps_compat.verify_payload(seal.get('hps_io_compatibility'), encode_build_record(record), payload)
 
 
@@ -1176,9 +1188,9 @@ def verify_audio_sources(project, source_inputs, *, wet_parameters=None):
 
 
 def verify_project_sources(project, *, gdrom, live_video, wip=False, native_aica=False, aica_sdram=False,
-                           aica_audio=False, source_inputs=None, wet=False):
+                           aica_audio=False, source_inputs=None, wet=False, city_renderer=False):
     sources = reviewed_sources(gdrom, live_video, wip, native_aica=native_aica,
-                               aica_sdram=aica_sdram, aica_audio=aica_audio, wet=wet)
+                               aica_sdram=aica_sdram, aica_audio=aica_audio, wet=wet, city_renderer=city_renderer)
     names = ('dreamcast/de25nano_dreamcast.sv', 'dreamcast/fes_de25_dreamcast_system.sv',
              'dreamcast/fes_holly_texture.sv', 'dreamcast/fes_holly_texture_cache.sv')
     if aica_audio:
@@ -1202,8 +1214,9 @@ def bindings(directory):
     native_aica = aica == 'fabric-arm-boot-bank-b-v1' or aica_sdram
     aica_audio = record_audio(record)
     wet = record_wet_profile(record)
+    city = holly_city.KEY in record['parameters']
     sources = reviewed_sources(gdrom, live_video, wip, native_aica=native_aica,
-                               aica_sdram=aica_sdram, aica_audio=aica_audio, wet=wet)
+                               aica_sdram=aica_sdram, aica_audio=aica_audio, wet=wet, city_renderer=city)
     for name, expected in sources.items():
         verify_reviewed_source(project, name, expected)
     inputs = record['source_inputs']
@@ -1277,6 +1290,8 @@ def bindings(directory):
             project, inputs, wet_parameters=record['parameters'] if wet else None)
     if wet:
         binding[WET_WIP_KEY] = WET_WIP_PROFILE
+    if city:
+        binding['city_compiled_sha256'] = holly_city.verify_fitted_sources(project, record)
     return binding
 
 
@@ -2897,5 +2912,7 @@ def verify(directory, review):
             **({'wet_fit': {'record_sha256': fit['fit']['build_record_sha256'],
                             'payload_sha256': fit['fit']['artifacts']['linux-boot.core.rbf'],
                             'proof_policies': {role: value['policy'] for role, value in wet_proofs.items()},
-                            'hps_io_compatibility': hps_io_compatibility},
+                            'hps_io_compatibility': hps_io_compatibility,
+                            **({'city_compiled_sha256': fit['city_compiled_sha256']}
+                               if 'city_compiled_sha256' in fit else {})},
                 'wet_proofs': wet_proofs} if wet else {})}

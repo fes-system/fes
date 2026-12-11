@@ -52,6 +52,10 @@ class DreamcastWetProfileTests(unittest.TestCase):
             self.assertEqual(selected.package, action == "build")
             self.assertTrue(all(getattr(selected, flag) for flag in managed.WET_WIP_FLAGS))
             self.assertFalse(any(getattr(selected, flag, False) for flag in managed.WET_WIP_EXCLUDED))
+        city = managed.parse_args(["build", *opts, *fixed, "--holly-city", "--city-preserve-ta-reset"])
+        self.assertTrue(city.package and city.holly_city and city.city_preserve_ta_reset)
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            managed.parse_args(["build", *opts, "--wip", "--holly-city"])
         stock = managed.parse_args(["project", *opts, "--wip"])
         self.assertEqual(stock.seed, 1)
         self.assertIsNone(stock.wet_wip_profile)
@@ -104,6 +108,15 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 record(**wet, **{flag: False})
         with self.assertRaisesRegex(ValueError, "no fitted package admission"):
             managed.package_manifest(request, None, wip=True, live_video=True)
+        city_record = record(**wet, city_renderer=True, city_preserve_ta_reset=True)
+        city = json.loads(city_record)
+        self.assertTrue(managed.signoff.record_audio(city))
+        with self.assertRaisesRegex(ValueError, "no fitted package admission"):
+            managed.package_manifest(city_record, None, wip=True, live_video=True)
+        for key in (managed.WET_WIP_KEY, managed.holly_city.KEY, "holly_city_sampler_sha256"):
+            partial = {**city, "parameters": {k: v for k, v in city["parameters"].items() if k != key}}
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                managed.signoff.record_wet_profile(partial)
         self.assertTrue(managed.signoff.record_audio(fixed))
         original = dict(fixed["parameters"])
         del original["optimization_technique"]
@@ -133,6 +146,20 @@ class DreamcastWetProfileTests(unittest.TestCase):
             proof["artifacts"][hps.CORE] = seal["payload_sha256"]
             seal["hps_io_compatibility"] = proof
             managed.signoff.require_wet_admission(fixed, timing, payload, wip=True, live_video=True)
+            city_sha = sha256(city_record).hexdigest()
+            city_seal = {**seal, "record_sha256": city_sha, "hps_io_compatibility": {**proof, "record_sha256": city_sha}}
+            city_timing = {"package_timing_admission": True,
+                           "async_input_review": {"dreamcast_sidecar_review": {"wet_fit": city_seal}}}
+            with self.assertRaisesRegex(ValueError, "City Escape fitted sources"):
+                managed.signoff.require_wet_admission(city, city_timing, payload, wip=True, live_video=True)
+            compiled = managed.holly_city.fitted_source_hashes(city["source_inputs"])
+            city_seal["city_compiled_sha256"] = compiled.copy()
+            managed.signoff.require_wet_admission(city, city_timing, payload, wip=True, live_video=True)
+            for name in ("dreamcast/" + managed.holly_city.SYSTEM_RTL,
+                         "dreamcast/" + next(iter(managed.holly_city.GENERATED_IP))):
+                city_seal["city_compiled_sha256"] = compiled | {name: "0" * 64}
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "City Escape fitted sources"):
+                    managed.signoff.require_wet_admission(city, city_timing, payload, wip=True, live_video=True)
             for field, value in (("hps_io_hash", "e" * 64), ("record_sha256", "e" * 64)):
                 previous = proof[field]
                 proof[field] = value

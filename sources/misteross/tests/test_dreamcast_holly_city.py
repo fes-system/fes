@@ -24,6 +24,17 @@ class HollyCityTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "City sampler patch"):
                     holly_city.derive_sampler(prior)
 
+    def test_wet_row_beat_wrapper(self):
+        with TemporaryDirectory() as work:
+            directory = Path(work)
+            build.prepare_system(directory, build.GDROM_RTC, board_loader=True, board_gdrom=True,
+                                 menu_controller=True, hps_boot=True, native_aica=True, aica_sdram=True,
+                                 aica_audio=True, aica_wet_dsp=True, aica_wave_service=True)
+            wrapper = (directory / holly_city.SYSTEM_RTL).read_bytes()
+            self.assertEqual(sha256(wrapper).hexdigest(), holly_city.SYSTEM_SHA256)
+            for port in (b"framebuffer_read", b"framebuffer_read_beat", b"framebuffer_row_beat"):
+                self.assertEqual(wrapper.count(b"." + port + b"(" + port + b")"), 2)
+
     def test_depth_selector_survives_managed_qsf_merge(self):
         macro = holly_city.DEPTH_MACRO
         self.assertEqual(holly_city.depth_assignments(macro, "", selected=True), [macro])

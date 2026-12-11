@@ -1,5 +1,6 @@
 """Source assembly for the compact City Escape renderer."""
 
+import json
 import re
 import shutil
 from hashlib import sha256
@@ -149,6 +150,11 @@ def stage_assets(directory, holly_rtl):
 BOARD = "boards/de25nano/dreamcast/"
 HOLLY = "cores/fes-common/rtl/holly/"
 SAMPLER_RTL = "fes_holly_texture.sv"
+# The wet system wrapper carries the 128-bit framebuffer row beat and its
+# read strobe and beat index between the machine and the VRAM adapter.
+SYSTEM_RTL = "fes_de25_dreamcast_system.sv"
+SYSTEM_SHA256 = "8259c0ef94cd5e3c0dbbe0a8d886000b5739da6ebe1473963cfa8bfc25dad15e"
+SIDECAR_SOURCES = {"dreamcast/" + SYSTEM_RTL: SYSTEM_SHA256, "dreamcast/" + SAMPLER_RTL: SAMPLER_SHA256}
 OPT_INPUTS = {VIEWPORT: VIEWPORT_SHA256, **IP_INPUTS}
 COMPILED_SOURCES = {
     **{name: HOLLY + name for name in (
@@ -188,6 +194,16 @@ def verify_reset_assignments(qsf, *, selected):
         raise ValueError("unexpected City Escape PVR TA RESET preservation assignments")
 
 
+def board_source_hashes(sources):
+    return {**{name: sources[path] for name, path in COMPILED_SOURCES.items()},
+            SYSTEM_RTL: SYSTEM_SHA256, SAMPLER_RTL: SAMPLER_SHA256}
+
+
+def fitted_source_hashes(sources):
+    compiled = board_source_hashes(sources) | GENERATED_IP
+    return {**{"dreamcast/" + name: digest for name, digest in compiled.items()}, VIEWPORT: VIEWPORT_SHA256}
+
+
 def verify_stage(project, fields, receipt):
     local = project / "dreamcast"
     board = receipt["board_inputs"]
@@ -204,8 +220,7 @@ def verify_stage(project, fields, receipt):
     expected = record_fields(sources, preserve_ta_reset=preserve)
     if any(parameters.get(key) != value for key, value in expected.items()):
         raise ValueError("mismatched City Escape source record")
-    source_hashes = {name: sources[path] for name, path in COMPILED_SOURCES.items()}
-    source_hashes[SAMPLER_RTL] = SAMPLER_SHA256
+    source_hashes = board_source_hashes(sources)
     for name, digest in source_hashes.items():
         if board["source_sha256"].get(name) != digest:
             raise ValueError("City Escape staged digest changed: " + name)
@@ -215,8 +230,11 @@ def verify_stage(project, fields, receipt):
         raise ValueError("City Escape viewport copy is not bound to the project")
     for root, target, prefix in ((local, "de25nano_dreamcast.qsf", ""),
                                   (project, "golden_top.qsf", "dreamcast/")):
-        qsf = checked_file(root, target).read_text().splitlines()
-        for kind, names in (("SYSTEMVERILOG_FILE", RTL), ("IP_FILE", IP_INPUTS)):
+        text = checked_file(root, target).read_text()
+        depth_assignments(text, "", selected=True)
+        qsf = text.splitlines()
+        for kind, names in (("SYSTEMVERILOG_FILE", (name for name in source_hashes if name.endswith(".sv"))),
+                            ("IP_FILE", IP_INPUTS)):
             for name in names:
                 expected = f"set_global_assignment -name {kind} {prefix}{name}"
                 if [line for line in qsf if name in line] != [expected]:
@@ -232,3 +250,8 @@ def verify_generated_ip(project):
     for name, digest in GENERATED_IP.items():
         _require_digest(checked_file(local, name).read_bytes(), digest, name)
     return {f"dreamcast/{name}": digest for name, digest in GENERATED_IP.items()}
+
+
+def verify_fitted_sources(project, fields):
+    receipt = json.loads(checked_file(project.parent, "inputs.json").read_bytes())["dreamcast"]
+    return verify_stage(project, fields, receipt) | verify_generated_ip(project)
