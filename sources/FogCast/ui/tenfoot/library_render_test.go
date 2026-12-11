@@ -186,7 +186,7 @@ func TestRoomDetailsKeepsLongSummaryAndCuratorNoteInsidePane(t *testing.T) {
 			snap.FocusDetail.Summary = strings.Repeat("A detailed history of this game and its many different adventures. ", 18)
 			snap.DetailPlay = rooms.Destination{Kind: rooms.KindGame, Availability: rooms.AvailUnavailable, Status: "Choose the required firmware before starting this title on the selected machine."}
 			snap.Room = RoomSnapshot{Open: true, Width: snap.Grid.contentWidth(), Height: snap.Grid.contentHeight(),
-				OffsetX: snap.Grid.contentLeft(), OffsetY: snap.Grid.contentTop(), Frame: rooms.Frame{HasClear: true, Clear: heroBackground},
+				OffsetX: snap.Grid.contentLeft(), OffsetY: snap.Grid.contentTop(), Frame: rooms.Frame{HasClear: true, Clear: loungeBackground},
 				Destination: rooms.Destination{History: rooms.History{Played: true, Completed: true}, NoteBy: "The room curator", Note: strings.Repeat("Look for the hidden route and explore the bonus stages. ", 8)}}
 			geom, ok := detailGeomOf(snap)
 			if !ok || geom.Carousel.W == 0 {
@@ -279,7 +279,7 @@ func TestLibraryBlockedConfirmOpensDetailsWithTheReason(t *testing.T) {
 	app.HandleCommand(CmdSelect, time.Now())
 	snap := app.Snapshot()
 	c := detailReadiness(snap.DetailPlay)
-	if !snap.Detail.Open || c.State != heroStateUnavailable || c.Headline != "Browse only" || c.Explain == "" {
+	if !snap.Detail.Open || c.State != loungeStateUnavailable || c.Headline != "Browse only" || c.Explain == "" {
 		t.Fatalf("blocked Confirm: open=%v readiness=%+v", snap.Detail.Open, c)
 	}
 	if strings.Contains(snap.HeaderHint(), "play") || strings.Contains(snap.HeaderHint(), "launch") {
@@ -709,7 +709,7 @@ func TestLibraryHeaderListAndDetailsShareOneClassifier(t *testing.T) {
 func TestReadyDetailsSaysWhereAPairedLaunchPlays(t *testing.T) {
 	kit := availableGame("pong", "Pong", "pong")
 	paired := kitPlayState{Paired: true}
-	if c := detailReadiness(classifyLibraryGame(kit, paired)); c.State != heroStateReady || c.Headline != heroPlaysOnThisTV {
+	if c := detailReadiness(classifyLibraryGame(kit, paired)); c.State != loungeStateReady || c.Headline != playsOnThisTV {
 		t.Fatalf("paired kit title %+v", c)
 	}
 	// An unpaired launcher does not know where the host will send it.
@@ -891,7 +891,7 @@ func TestCoverLayoutShowsKitReadiness(t *testing.T) {
 			tag := libraryCellTag(play, snap.KitPlay)
 			biosClass := classifyLibraryGame(bios, snap.KitPlay)
 			biosTag := libraryCellTag(bios, snap.KitPlay)
-			if row.Availability != rooms.AvailUnavailable || snap.DetailPlay.Availability != row.Availability || tag != tc.want || tag != detail.Headline || detail.State != heroStateUnavailable {
+			if row.Availability != rooms.AvailUnavailable || snap.DetailPlay.Availability != row.Availability || tag != tc.want || tag != detail.Headline || detail.State != loungeStateUnavailable {
 				t.Fatalf("playable title header %q row %+v detail %+v tag %q", header, row, detail, tag)
 			}
 			if !strings.Contains(header, row.Availability.Label()) || strings.Contains(header, "Ready") {

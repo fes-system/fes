@@ -3,8 +3,6 @@ package tenfoot
 // Shared overlay geometry for draw and pointer hit-testing.
 // Numbers match the current sofa chrome in draw.go.
 
-import "github.com/fes-system/fes/sources/software/ui/rooms"
-
 type rectI struct {
 	X, Y, W, H int
 }
@@ -128,9 +126,6 @@ func roomDestGeom(snap Snapshot) (rectI, bool) {
 	}
 	if !snap.Room.Destination.Set() || snap.Room.NoPanel {
 		return rectI{}, false
-	}
-	if snap.Room.Hero {
-		return heroDestGeom(snap)
 	}
 	pad := 16
 	h := 118
@@ -629,19 +624,4 @@ func roomPickerPanel(snap Snapshot) (listPanel, bool) {
 		HeaderH: headerH, FooterH: footerH, RowH: rowH,
 		Start: start, Visible: maxRows,
 	}, true
-}
-
-// heroDestGeom is the hero text column in window coordinates. Unlike the
-// strip it is drawn under FES overlays; pointer hit-testing still goes
-// through roomDestGeom, which hides it while an overlay is open.
-func heroDestGeom(snap Snapshot) (rectI, bool) {
-	if !snap.Room.Open || !snap.Room.Hero || snap.Room.Err != "" || !snap.Room.Destination.Set() {
-		return rectI{}, false
-	}
-	layout, ok := rooms.HeroPanel(snap.Room.Width, snap.Room.Height)
-	if !ok {
-		return rectI{}, false
-	}
-	t := layout.Text
-	return rectI{X: snap.Room.OffsetX + t.X, Y: snap.Room.OffsetY + t.Y, W: t.W, H: t.H}, true
 }

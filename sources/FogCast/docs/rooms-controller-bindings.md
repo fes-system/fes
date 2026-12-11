@@ -98,11 +98,11 @@ shoulder buttons that are not Back / Home / Settings are passed through:
 | Guide | settings overlay (not delivered). A room can publish an allowlisted Settings destination; that is not this button |
 | hold B | Home (`CmdHome`; not delivered). Opens `home_room` when that pack can be opened; otherwise the rooms picker |
 
-Home's family tiles open their workbench; they do not launch a core. Play on a
-Recently played title starts that game. Up moves from the family tiles to the
-recent row when present, then to the hero actions and header. In the v1 release
-scope, Settings is the only Home header route and Back at the Home root keeps
-Home open. Show all cores restores Library and Systems routes. Library Down
+Home's family tiles open their core screen or workbench; they do not launch a
+core. Confirm on a game or a Continue title starts it. Up from Home's top row
+reaches the header. In the v1 release scope, Settings is the only Home header
+route and Back at the Home root keeps Home open. Show all cores adds the
+Library and Systems routes. Library Down
 from the bottom visible item row enters its Play/Details controls. Systems
 Confirm launches and its Set up control opens the selected model's setup.
 Independently installed rooms can publish game, library and nested-room

@@ -154,7 +154,7 @@ func drawRing(dev gfx.Device, r image.Rectangle, line int, c gfx.Color) {
 }
 
 func sheetText(dev gfx.Device, labels map[string]gpuTexture, used map[string]struct{}, s controllersSheet, x, y, maxW, size float64, bold bool, c gfx.Color, text string) {
-	heroLine(dev, labels, used, s.x(x), s.y(y), s.n(maxW), s.n(size), bold, c, text)
+	loungeLine(dev, labels, used, s.x(x), s.y(y), s.n(maxW), s.n(size), bold, c, text)
 }
 
 func sheetTextWidth(s controllersSheet, size float64, bold bool, text string) float64 {
@@ -169,7 +169,7 @@ func sheetTextWidth(s controllersSheet, size float64, bold bool, text string) fl
 func sheetBox(dev gfx.Device, s controllersSheet, x, y, w, h, border float64, fill, frame gfx.Color) {
 	r := s.rect(x, y, w, h)
 	fillRectI(dev, r, fill)
-	heroOutline(dev, r.Min.X, r.Min.Y, r.Dx(), r.Dy(), s.n(border), frame)
+	loungeOutline(dev, r.Min.X, r.Min.Y, r.Dx(), r.Dy(), s.n(border), frame)
 }
 
 func drawControllers(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
@@ -178,7 +178,7 @@ func drawControllers(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture
 		return
 	}
 	s := newControllersSheet(snap.Grid)
-	fillRectI(dev, image.Rect(0, 0, snap.Grid.Width, snap.Grid.Height), heroBackground)
+	fillRectI(dev, image.Rect(0, 0, snap.Grid.Width, snap.Grid.Height), loungeBackground)
 	drawControllersHeader(dev, snap, labels, used, s)
 	hint := ""
 	if page.Learn.Open {
@@ -207,11 +207,11 @@ func drawControllers(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture
 		}
 		hint += "  ·  " + backWord(snap.Affinity) + " back"
 	}
-	fillRectI(dev, s.rect(0, 650, controllersSheetW, 2), heroDivider)
+	fillRectI(dev, s.rect(0, 650, controllersSheetW, 2), loungeDivider)
 	hint = snap.padHint(hint)
-	sheetText(dev, labels, used, s, 1248-sheetTextWidth(s, 20, false, hint), 674, 1216, 20, false, heroSecondary, hint)
+	sheetText(dev, labels, used, s, 1248-sheetTextWidth(s, 20, false, hint), 674, 1216, 20, false, loungeSecondary, hint)
 	if page.Status != "" {
-		sheetText(dev, labels, used, s, 40, 616, 1200, 19, false, heroText, page.Status)
+		sheetText(dev, labels, used, s, 40, 616, 1200, 19, false, loungeText, page.Status)
 	}
 }
 
@@ -225,17 +225,17 @@ func moveWord(kind InputKind) string {
 
 func drawControllersHeader(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}, s controllersSheet) {
 	page := snap.Controllers
-	sheetText(dev, labels, used, s, 32, 18, 80, 28, true, heroText, "FES")
-	fillRectI(dev, s.rect(92, 20, 2, 30), heroDivider)
-	sheetText(dev, labels, used, s, 108, 21, 420, 23, false, heroText, "Settings › Controllers")
-	fillRectI(dev, s.rect(0, 70, controllersSheetW, 2), heroDivider)
+	sheetText(dev, labels, used, s, 32, 18, 80, 28, true, loungeText, "FES")
+	fillRectI(dev, s.rect(92, 20, 2, 30), loungeDivider)
+	sheetText(dev, labels, used, s, 108, 21, 420, 23, false, loungeText, "Settings › Controllers")
+	fillRectI(dev, s.rect(0, 70, controllersSheetW, 2), loungeDivider)
 	// Pad tabs, laid from the right edge.
 	right := 1248.0
 	shoulders := len(page.Tabs) > 1 && snap.Affinity == InputGamepad
 	if shoulders {
 		g := string(gfx.PromptRune(page.Family, gfx.PromptR))
 		right -= sheetTextWidth(s, 20, false, g)
-		sheetText(dev, labels, used, s, right, 23, 80, 20, false, heroText, g)
+		sheetText(dev, labels, used, s, right, 23, 80, 20, false, loungeText, g)
 		right -= 10
 	}
 	for i := len(page.Tabs) - 1; i >= 0; i-- {
@@ -244,9 +244,9 @@ func drawControllersHeader(dev gfx.Device, snap Snapshot, labels map[string]gpuT
 		labelW := sheetTextWidth(s, 19, true, tab.Label)
 		w := 14 + labelW + 10 + sheetTextWidth(s, 19, false, name) + 14
 		x := right - w
-		fill, ink, frame := heroSurface, heroSecondary, heroDivider
+		fill, ink, frame := loungeSurface, loungeSecondary, loungeDivider
 		if i == page.Tab {
-			fill, ink, frame = heroAccent, heroOnAccent, heroAccent
+			fill, ink, frame = loungeAccent, loungeOnAccent, loungeAccent
 		}
 		if tab.Pressed {
 			frame = controllersChanged
@@ -258,27 +258,27 @@ func drawControllersHeader(dev gfx.Device, snap Snapshot, labels map[string]gpuT
 	}
 	if shoulders {
 		g := string(gfx.PromptRune(page.Family, gfx.PromptL))
-		sheetText(dev, labels, used, s, right-sheetTextWidth(s, 20, false, g), 23, 80, 20, false, heroText, g)
+		sheetText(dev, labels, used, s, right-sheetTextWidth(s, 20, false, g), 23, 80, 20, false, loungeText, g)
 	}
 }
 
 func drawControllerLayout(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}, s controllersSheet) {
 	page := snap.Controllers
-	sheetText(dev, labels, used, s, 40, 92, 700, 34, true, heroText, "Button layout")
+	sheetText(dev, labels, used, s, 40, 92, 700, 34, true, loungeText, "Button layout")
 	if page.Tested {
 		bx := 40 + sheetTextWidth(s, 34, true, "Button layout") + 16
 		bw := sheetTextWidth(s, 17, true, "Tested") + 20
 		fillRectI(dev, s.rect(bx, 99, bw, 28), controllersChanged)
-		sheetText(dev, labels, used, s, bx+10, 102, bw, 17, true, heroText, "Tested")
+		sheetText(dev, labels, used, s, bx+10, 102, bw, 17, true, loungeText, "Tested")
 	}
-	sheetText(dev, labels, used, s, 40, 136, 900, 19, false, heroSecondary, "What each button sends to FES and to the computer you are playing.")
+	sheetText(dev, labels, used, s, 40, 136, 900, 19, false, loungeSecondary, "What each button sends to FES and to the computer you are playing.")
 
 	// Callout lines run from each row into the picture and end under it.
 	for i := range page.Rows {
 		at, anchor := controllerRowAt[i], controllerAnchor[i]
 		c, line := controllersLine, 2.0
 		if i == page.Focus {
-			c, line = heroAccent, 3
+			c, line = loungeAccent, 3
 		}
 		cy := at[1] + 22
 		from, to := at[0]+340, anchor[0]
@@ -296,25 +296,25 @@ func drawControllerLayout(dev gfx.Device, snap Snapshot, labels map[string]gpuTe
 		drawControllerRow(dev, labels, used, s, at[0], at[1], row, i == page.Focus)
 	}
 	// What a profile does not rebind.
-	sheetBox(dev, s, 40, 254, 340, 44, 1, heroBackground, heroDivider)
-	sheetText(dev, labels, used, s, 52, 265, 120, 20, false, heroSecondary, "Left stick")
+	sheetBox(dev, s, 40, 254, 340, 44, 1, loungeBackground, loungeDivider)
+	sheetText(dev, labels, used, s, 52, 265, 120, 20, false, loungeSecondary, "Left stick")
 	note := "moves like the D-pad"
-	sheetText(dev, labels, used, s, 368-sheetTextWidth(s, 15, false, note), 269, 200, 15, false, heroSecondary, note)
-	sheetBox(dev, s, 40, 334, 340, 44, 1, heroBackground, heroDivider)
-	sheetText(dev, labels, used, s, 52, 343, 40, 22, false, heroText, string(gfx.PromptRune(page.Family, gfx.PromptDPad)))
-	sheetText(dev, labels, used, s, 92, 345, 120, 20, false, heroSecondary, "D-pad")
+	sheetText(dev, labels, used, s, 368-sheetTextWidth(s, 15, false, note), 269, 200, 15, false, loungeSecondary, note)
+	sheetBox(dev, s, 40, 334, 340, 44, 1, loungeBackground, loungeDivider)
+	sheetText(dev, labels, used, s, 52, 343, 40, 22, false, loungeText, string(gfx.PromptRune(page.Family, gfx.PromptDPad)))
+	sheetText(dev, labels, used, s, 92, 345, 120, 20, false, loungeSecondary, "D-pad")
 	note = "sends directions"
-	sheetText(dev, labels, used, s, 368-sheetTextWidth(s, 15, false, note), 349, 200, 15, false, heroSecondary, note)
+	sheetText(dev, labels, used, s, 368-sheetTextWidth(s, 15, false, note), 349, 200, 15, false, loungeSecondary, note)
 
 	for i, line := range gfx.WrapText(page.Identity, s.n(17), s.n(470), 2) {
 		w := float64(gfx.MeasureTextWeight(line, s.n(17), gfx.WeightRegular)) / s.scale
-		sheetText(dev, labels, used, s, 640-w/2, 478+float64(i)*22, 480, 17, false, heroSecondary, line)
+		sheetText(dev, labels, used, s, 640-w/2, 478+float64(i)*22, 480, 17, false, loungeSecondary, line)
 	}
 	tip := "Press a button on the pad to see it light up here."
-	sheetText(dev, labels, used, s, 640-sheetTextWidth(s, 17, false, tip)/2, 526, 480, 17, false, heroSecondary, tip)
+	sheetText(dev, labels, used, s, 640-sheetTextWidth(s, 17, false, tip)/2, 526, 480, 17, false, loungeSecondary, tip)
 
-	sheetBox(dev, s, 900, 474, 14, 14, 1, controllersChanged, heroText)
-	sheetText(dev, labels, used, s, 922, 470, 320, 17, false, heroSecondary, "Changed from this pad's own layout")
+	sheetBox(dev, s, 900, 474, 14, 14, 1, controllersChanged, loungeText)
+	sheetText(dev, labels, used, s, 922, 470, 320, 17, false, loungeSecondary, "Changed from this pad's own layout")
 
 	swap := "Off"
 	if page.SwapAB {
@@ -335,9 +335,9 @@ func drawControllerLayout(dev gfx.Device, snap Snapshot, labels map[string]gpuTe
 }
 
 func drawControllerRow(dev gfx.Device, labels map[string]gpuTexture, used map[string]struct{}, s controllersSheet, x, y float64, row ControllerRow, focused bool) {
-	fill, frame, border, chip := heroSurface, heroDivider, 1.0, heroRaised
+	fill, frame, border, chip := loungeSurface, loungeDivider, 1.0, loungeRaised
 	if focused {
-		fill, frame, border, chip = heroRaised, heroAccent, 3, heroSurface
+		fill, frame, border, chip = loungeRaised, loungeAccent, 3, loungeSurface
 	}
 	if row.Pressed {
 		frame, border = controllersChanged, 3
@@ -346,28 +346,28 @@ func drawControllerRow(dev gfx.Device, labels map[string]gpuTexture, used map[st
 		chip = controllersChanged
 	}
 	sheetBox(dev, s, x, y, 340, 44, border, fill, frame)
-	sheetText(dev, labels, used, s, x+12, y+9, 80, 22, false, heroText, row.Glyph)
+	sheetText(dev, labels, used, s, x+12, y+9, 80, 22, false, loungeText, row.Glyph)
 	glyphW := sheetTextWidth(s, 22, false, row.Glyph)
 	chipW := sheetTextWidth(s, 18, true, row.Target) + 20
 	chipX := x + 340 - 12 - chipW
 	fillRectI(dev, s.rect(chipX, y+9, chipW, 26), chip)
-	sheetText(dev, labels, used, s, chipX+10, y+12, chipW, 18, true, heroText, row.Target)
+	sheetText(dev, labels, used, s, chipX+10, y+12, chipW, 18, true, loungeText, row.Target)
 	sendsW := sheetTextWidth(s, 15, false, "sends")
-	sheetText(dev, labels, used, s, chipX-8-sendsW, y+15, sendsW+4, 15, false, heroSecondary, "sends")
+	sheetText(dev, labels, used, s, chipX-8-sendsW, y+15, sendsW+4, 15, false, loungeSecondary, "sends")
 	labelX := x + 12 + glyphW + 10
-	sheetText(dev, labels, used, s, labelX, y+11, chipX-8-sendsW-8-labelX, 20, focused, heroText, row.Label)
+	sheetText(dev, labels, used, s, labelX, y+11, chipX-8-sendsW-8-labelX, 20, focused, loungeText, row.Label)
 }
 
 func drawControllerButton(dev gfx.Device, labels map[string]gpuTexture, used map[string]struct{}, s controllersSheet, x, y, w float64, label, value string, focused bool) {
-	fill, frame, border := heroSurface, heroDivider, 2.0
+	fill, frame, border := loungeSurface, loungeDivider, 2.0
 	if focused {
-		fill, frame, border = heroRaised, heroAccent, 3
+		fill, frame, border = loungeRaised, loungeAccent, 3
 	}
 	sheetBox(dev, s, x, y, w, 48, border, fill, frame)
-	sheetText(dev, labels, used, s, x+18, y+12, w-36, 21, true, heroText, label)
+	sheetText(dev, labels, used, s, x+18, y+12, w-36, 21, true, loungeText, label)
 	if value != "" {
 		valW := max(80.0, sheetTextWidth(s, 21, false, value)+4)
-		sheetText(dev, labels, used, s, x+w-18-sheetTextWidth(s, 21, false, value), y+12, valW, 21, false, heroSecondary, value)
+		sheetText(dev, labels, used, s, x+w-18-sheetTextWidth(s, 21, false, value), y+12, valW, 21, false, loungeSecondary, value)
 	}
 }
 
@@ -384,61 +384,61 @@ func drawControllerPicture(dev gfx.Device, snap Snapshot, labels map[string]gpuT
 		}
 		return base
 	}
-	drawRoundRect(dev, s.rect(470, 186, 100, 30), s.n(9), tint(0, heroDivider))
-	drawRoundRect(dev, s.rect(710, 186, 100, 30), s.n(9), tint(2, heroDivider))
-	drawRoundRect(dev, s.rect(414, 336, 128, 128), s.n(64), heroText)
-	drawRoundRect(dev, s.rect(738, 336, 128, 128), s.n(64), heroText)
-	drawRoundRect(dev, s.rect(430, 204, 420, 200), s.n(44), heroText)
+	drawRoundRect(dev, s.rect(470, 186, 100, 30), s.n(9), tint(0, loungeDivider))
+	drawRoundRect(dev, s.rect(710, 186, 100, 30), s.n(9), tint(2, loungeDivider))
+	drawRoundRect(dev, s.rect(414, 336, 128, 128), s.n(64), loungeText)
+	drawRoundRect(dev, s.rect(738, 336, 128, 128), s.n(64), loungeText)
+	drawRoundRect(dev, s.rect(430, 204, 420, 200), s.n(44), loungeText)
 
 	stick, dpad := [2]float64{482, 248}, [2]float64{538, 324}
 	if page.Family == gfx.PromptPlayStation {
 		stick, dpad = [2]float64{562, 328}, [2]float64{466, 246}
 	}
-	drawRing(dev, s.rect(stick[0], stick[1], 48, 48), s.n(3), heroSecondary)
-	drawRing(dev, s.rect(690, 328, 48, 48), s.n(3), heroSecondary)
-	fillRectI(dev, s.rect(dpad[0], dpad[1]+18, 56, 20), heroRaised)
-	fillRectI(dev, s.rect(dpad[0]+18, dpad[1], 20, 56), heroRaised)
+	drawRing(dev, s.rect(stick[0], stick[1], 48, 48), s.n(3), loungeSecondary)
+	drawRing(dev, s.rect(690, 328, 48, 48), s.n(3), loungeSecondary)
+	fillRectI(dev, s.rect(dpad[0], dpad[1]+18, 56, 20), loungeRaised)
+	fillRectI(dev, s.rect(dpad[0]+18, dpad[1], 20, 56), loungeRaised)
 
-	drawRoundRect(dev, s.rect(594, 270, 28, 12), s.n(6), tint(1, heroDivider))
-	drawRoundRect(dev, s.rect(658, 270, 28, 12), s.n(6), tint(7, heroDivider))
-	drawRoundRect(dev, s.rect(627, 223, 26, 26), s.n(13), heroSecondary)
+	drawRoundRect(dev, s.rect(594, 270, 28, 12), s.n(6), tint(1, loungeDivider))
+	drawRoundRect(dev, s.rect(658, 270, 28, 12), s.n(6), tint(7, loungeDivider))
+	drawRoundRect(dev, s.rect(627, 223, 26, 26), s.n(13), loungeSecondary)
 
 	// Face buttons are the pad's own glyphs, drawn light on the body.
 	for _, i := range []int{3, 4, 5, 6} {
 		anchor := controllerAnchor[i]
-		sheetText(dev, labels, used, s, anchor[0]-15, anchor[1]-16, 60, 27, false, tint(i, heroRaised), page.Rows[i].Glyph)
+		sheetText(dev, labels, used, s, anchor[0]-15, anchor[1]-16, 60, 27, false, tint(i, loungeRaised), page.Rows[i].Glyph)
 	}
 }
 
 func drawControllerPicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}, s controllersSheet) {
 	page := snap.Controllers
 	row := page.Rows[page.Focus]
-	sheetText(dev, labels, used, s, 40, 96, 60, 36, false, heroText, row.Glyph)
-	sheetText(dev, labels, used, s, 40+sheetTextWidth(s, 36, false, row.Glyph)+12, 98, 400, 32, true, heroText, row.Label+" sends…")
-	sheetText(dev, labels, used, s, 40, 152, 440, 19, false, heroSecondary, "Now: "+row.Target+". Pick what this button should send instead.")
+	sheetText(dev, labels, used, s, 40, 96, 60, 36, false, loungeText, row.Glyph)
+	sheetText(dev, labels, used, s, 40+sheetTextWidth(s, 36, false, row.Glyph)+12, 98, 400, 32, true, loungeText, row.Label+" sends…")
+	sheetText(dev, labels, used, s, 40, 152, 440, 19, false, loungeSecondary, "Now: "+row.Target+". Pick what this button should send instead.")
 	about := "In FES menus A confirms and B goes back, so moving them changes which button you confirm with. " +
 		"FES keeps a button on each: taking one from its only button hands it to the button you took from."
 	for i, line := range gfx.WrapText(about, s.n(18), s.n(430), 8) {
-		sheetText(dev, labels, used, s, 40, 220+float64(i)*25, 440, 18, false, heroSecondary, line)
+		sheetText(dev, labels, used, s, 40, 220+float64(i)*25, 440, 18, false, loungeSecondary, line)
 	}
 
-	sheetBox(dev, s, 510, 96, 730, 530, 2, heroSurface, heroDivider)
+	sheetBox(dev, s, 510, 96, 730, 530, 2, loungeSurface, loungeDivider)
 	titles := [3]string{"Pad buttons", "Directions", "Keypad, for ColecoVision and other keypad machines"}
 	tops := [3]float64{118, 276, 374}
 	for g, title := range titles {
-		sheetText(dev, labels, used, s, 536, tops[g], 680, 17, false, heroSecondary, title)
+		sheetText(dev, labels, used, s, 536, tops[g], 680, 17, false, loungeSecondary, title)
 	}
 	for i, target := range page.Picker.Targets {
 		group, r, c := controllerPickerCell(i)
 		cols := float64(controllerPickerColumns[group])
 		w := (678 - 8*(cols-1)) / cols
 		x, y := 536+float64(c)*(w+8), tops[group]+28+float64(r)*60
-		fill, frame, border := heroSurface, heroDivider, 1.0
+		fill, frame, border := loungeSurface, loungeDivider, 1.0
 		if target.Now {
-			fill = heroRaised
+			fill = loungeRaised
 		}
 		if i == page.Picker.Index {
-			frame, border = heroAccent, 3
+			frame, border = loungeAccent, 3
 		}
 		sheetBox(dev, s, x, y, w, 52, border, fill, frame)
 		note := target.Note
@@ -451,9 +451,9 @@ func drawControllerPicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTe
 		labelY := y + 14
 		if note != "" {
 			labelY = y + 6
-			sheetText(dev, labels, used, s, x+(w-sheetTextWidth(s, 14, false, note))/2, y+31, w, 14, false, heroSecondary, note)
+			sheetText(dev, labels, used, s, x+(w-sheetTextWidth(s, 14, false, note))/2, y+31, w, 14, false, loungeSecondary, note)
 		}
-		sheetText(dev, labels, used, s, x+(w-sheetTextWidth(s, 21, true, target.Label))/2, labelY, w, 21, true, heroText, target.Label)
+		sheetText(dev, labels, used, s, x+(w-sheetTextWidth(s, 21, true, target.Label))/2, labelY, w, 21, true, loungeText, target.Label)
 	}
 }
 
@@ -461,12 +461,12 @@ func drawControllerPicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTe
 // the left, and every step with what was pressed for it on the right.
 func drawControllerLearn(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}, s controllersSheet) {
 	learn := snap.Controllers.Learn
-	sheetText(dev, labels, used, s, 40, 92, 560, 34, true, heroText, "Map step by step")
+	sheetText(dev, labels, used, s, 40, 92, 560, 34, true, loungeText, "Map step by step")
 	if learn.Review {
-		sheetText(dev, labels, used, s, 40, 136, 560, 19, false, heroSecondary, "Check what you pressed")
+		sheetText(dev, labels, used, s, 40, 136, 560, 19, false, loungeSecondary, "Check what you pressed")
 		about := "Save to read this pad through the buttons you pressed. Swap A / B and changing a button still work on top of it, and Reset this pad takes it off again."
 		for i, line := range gfx.WrapText(about, s.n(20), s.n(540), 6) {
-			sheetText(dev, labels, used, s, 40, 200+float64(i)*28, 560, 20, false, heroText, line)
+			sheetText(dev, labels, used, s, 40, 200+float64(i)*28, 560, 20, false, loungeText, line)
 		}
 		choices := [learnChoices]struct {
 			label string
@@ -476,16 +476,16 @@ func drawControllerLearn(dev gfx.Device, snap Snapshot, labels map[string]gpuTex
 			drawControllerButton(dev, labels, used, s, c.x, 556, c.w, c.label, "", learn.Choice == i)
 		}
 	} else {
-		sheetText(dev, labels, used, s, 40, 136, 560, 19, false, heroSecondary,
+		sheetText(dev, labels, used, s, 40, 136, 560, 19, false, loungeSecondary,
 			fmt.Sprintf("Step %d of %d", learn.Step+1, len(learn.Rows)))
 		ask, label := "Press the control for", learn.Label
 		if learn.Stick {
 			ask, label = "Push the left stick all the way", strings.ToUpper(learn.Label[6:7])+learn.Label[7:]
 		}
-		sheetText(dev, labels, used, s, 40, 196, 560, 24, false, heroSecondary, ask)
-		sheetText(dev, labels, used, s, 40, 232, 560, 64, true, heroText, label)
+		sheetText(dev, labels, used, s, 40, 196, 560, 24, false, loungeSecondary, ask)
+		sheetText(dev, labels, used, s, 40, 232, 560, 64, true, loungeText, label)
 		if learn.Note != "" {
-			sheetText(dev, labels, used, s, 40, 316, 560, 22, false, heroSecondary, learn.Note+" in FES menus")
+			sheetText(dev, labels, used, s, 40, 316, 560, 22, false, loungeSecondary, learn.Note+" in FES menus")
 		}
 		help := fmt.Sprintf("Press it on the pad you are mapping. A stick works for the directions. To stop without changing anything, press nothing for %d seconds.", int(learnIdle/time.Second))
 		if learn.Optional {
@@ -495,34 +495,34 @@ func drawControllerLearn(dev gfx.Device, snap Snapshot, labels map[string]gpuTex
 			help = "Then let it go. This lets games read the stick as a stick. No stick, or it already moves the directions? Press " + learn.Skip + " to skip."
 		}
 		for i, line := range gfx.WrapText(help, s.n(20), s.n(540), 3) {
-			sheetText(dev, labels, used, s, 40, 368+float64(i)*28, 560, 20, false, heroText, line)
+			sheetText(dev, labels, used, s, 40, 368+float64(i)*28, 560, 20, false, loungeText, line)
 		}
 	}
 	// A refusal can run to two lines.
 	for i, line := range gfx.WrapTextWeight(learn.Message, s.n(20), s.n(560), 2, gfx.WeightBold) {
-		sheetText(dev, labels, used, s, 40, 462+float64(i)*28, 560, 20, true, heroText, line)
+		sheetText(dev, labels, used, s, 40, 462+float64(i)*28, 560, 20, true, loungeText, line)
 	}
 	if learn.Seconds > 0 && learn.Seconds <= 10 {
-		sheetText(dev, labels, used, s, 40, 524, 560, 17, false, heroSecondary,
+		sheetText(dev, labels, used, s, 40, 524, 560, 17, false, loungeSecondary,
 			fmt.Sprintf("Stops in %d s unless something is pressed. Nothing changes then.", learn.Seconds))
 	}
 
-	sheetBox(dev, s, 660, 96, 580, 530, 2, heroSurface, heroDivider)
+	sheetBox(dev, s, 660, 96, 580, 530, 2, loungeSurface, loungeDivider)
 	// The rows share the box's height: 42 apart while they fit.
 	pitch := min(42, 504/float64(max(1, len(learn.Rows))))
 	for i, row := range learn.Rows {
 		y := 112 + float64(i)*pitch
 		if !learn.Review && i == learn.Step {
-			sheetBox(dev, s, 672, y, 556, pitch-4, 3, heroRaised, heroAccent)
+			sheetBox(dev, s, 672, y, 556, pitch-4, 3, loungeRaised, loungeAccent)
 		}
 		ty := y + (pitch-4-20)/2 - 1
-		sheetText(dev, labels, used, s, 688, ty, 140, 20, true, heroText, row.Label)
+		sheetText(dev, labels, used, s, 688, ty, 140, 20, true, loungeText, row.Label)
 		if row.Note != "" {
-			sheetText(dev, labels, used, s, 688+sheetTextWidth(s, 20, true, row.Label)+10, ty+3, 200, 16, false, heroSecondary, row.Note)
+			sheetText(dev, labels, used, s, 688+sheetTextWidth(s, 20, true, row.Label)+10, ty+3, 200, 16, false, loungeSecondary, row.Note)
 		}
-		source, ink := row.Source, heroText
+		source, ink := row.Source, loungeText
 		if source == "Skipped" {
-			ink = heroSecondary
+			ink = loungeSecondary
 		}
 		if source != "" {
 			sheetText(dev, labels, used, s, 1212-sheetTextWidth(s, 19, false, source), ty+1, 240, 19, false, ink, source)

@@ -1032,7 +1032,7 @@ func TestDrawRoomReplaysOpsAndReapsTextures(t *testing.T) {
 			if call.Color == gfx.RGB(9, 9, 9) {
 				fills++
 			}
-			hintBand = hintBand || (call.Color == heroText && call.Dst.H == 28)
+			hintBand = hintBand || (call.Color == loungeText && call.Dst.H == 28)
 		case "Draw":
 			draws++
 			if call.Src != nil {
@@ -1040,7 +1040,7 @@ func TestDrawRoomReplaysOpsAndReapsTextures(t *testing.T) {
 			}
 		case "DrawMask":
 			if call.Mask == hintText.mask {
-				hintPainted = call.Color == heroOnAccent && call.Y >= grid.footerY()-30 && call.Y+hintText.h < grid.footerY()
+				hintPainted = call.Color == loungeOnAccent && call.Y >= grid.footerY()-30 && call.Y+hintText.h < grid.footerY()
 				continue
 			}
 			texts++

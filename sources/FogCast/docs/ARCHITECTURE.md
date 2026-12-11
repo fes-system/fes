@@ -1966,9 +1966,7 @@ an unavailable family's game count stays unknown. Hardware admission and the
 independent kit shelf still determine readiness; library retries cannot replace
 that admission. Closing the room cancels its reads; reloading cancels older reads and
 discards their retry schedule and callbacks.
-The footer shows full-size prompts and only actionable status. Details keeps
-the selected family's model/state information or a core's verbatim block when
-the column has to drop lines to fit. Changing Home from
+Changing Home from
 Library to Rooms in Settings applies that default for the rest of the session.
 The implicit room stays out of `tenfoot.json`. An already selected room stays
 selected. Library home is unchanged.
@@ -2235,17 +2233,19 @@ content. Workshop secondary and disabled actions use neutral surfaces; Start
 (or Set up for an empty system) is the dominant action. Running and saved
 next-start setup remain distinct.
 
-`ui/tenfoot/browse_actions.go` owns launcher-local action focus. Direct Confirm
-on a Ready item still launches. Down from Library's bottom visible row enters
-Play/Details; Left/Right selects an action, Up/Back returns to the same item.
-On Home, Up from the top row reaches the header routes; Back keeps release
-Home at the root. `Snapshot.BrowseActions` feeds paint and contextual hints. The
-captured destination, readiness intent, room/client and session generation
-must still match before activation. Home family destinations use the public
-`kind = "family"` schema (`room_id`, `core_id`, `game_id`, `availability`,
-`status`, `explain`, `models`, `needs`, and `details`); private hover IDs
-synchronize the family-tile outline. Opening Details preserves the browse
-selection and position.
+`ui/tenfoot/browse_actions.go` owns the Library's launcher-local action focus.
+Direct Confirm on a Ready item still launches. Down from Library's bottom
+visible row enters Play/Details; Left/Right selects an action, Up/Back returns
+to the same item. `Snapshot.BrowseActions` feeds paint and contextual hints.
+The captured title, readiness intent, client and session generation must still
+match before activation. Opening Details preserves the browse selection and
+position. Rooms draw their own actions: a room publishes the selected
+destination (strip or no FES panel, `destination_panel`), and on Home, Up from
+the top row reaches the header routes; Back keeps release Home at the root.
+Home family destinations use the public `kind = "family"` schema (`room_id`,
+`core_id`, `game_id`, `availability`, `status`, `explain`, `models`, `needs`,
+and `details`). The shared Lounge palette, text lines, buttons and readiness
+pills are in `ui/tenfoot/lounge_draw.go`.
 
 Tenfoot looks are data-driven. `ui/theme` loads colour, spacing,
 typography roles, cover-chrome, vignette, bezel, and cabinet tokens from a built-in name (`default`,

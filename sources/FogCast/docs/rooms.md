@@ -146,7 +146,7 @@ description = "shown in the picker"
 version = 1
 main = "main.lua"           # default main.lua
 icon = "assets/icon.png"    # optional
-destination_panel = "strip" # optional: "strip" (default) or "hero"
+destination_panel = "strip" # optional: "strip" (default) or "none"
 
 [theme]                     # optional overrides for room.theme
 background = "#5c94fc"
@@ -157,18 +157,9 @@ Paths are relative to the pack and may not escape it (`..` and absolute
 paths are rejected). Source files are capped at 2 MiB, assets at 16 MiB.
 
 `destination_panel` places the FES selected-destination panel. `strip` is
-the compact strip along the bottom of the room. `hero` is the Cartridge
-Lounge layout: FES draws the
-selected item's title, required inputs, readiness, destination and actions
-in a large text column near the top, and replaces the debug-font footer
-with a full-size status and prompt line. The room draws its own card,
-artwork, shelf and header around it, using `room.hero` for the shared
-geometry. The hero uses the light seed roles in
-[the FES visual language](../../../docs/ux/visual-language.md); the room
-should paint the card in the same surface colour (`#FFFCF5`). A room too
-small for the hero (under 480×360) keeps the strip. `none` draws
+the compact strip along the bottom of the room. `none` draws
 no FES panel and no FES footer line: the room draws all of its copy,
-actions and footer hint (the first-run setup screens). Confirm still uses
+actions and footer hint (Home and the first-run setup screens). Confirm still uses
 the published destination; a condition the player can act on (an
 unreachable host, a launch error) is drawn at the left of the room's footer
 band.
@@ -237,10 +228,7 @@ the far ends of the background gradient and selection bar, which equal
 `bevel_dark`, the edges of raised panels; `title_face` and `body_face`, the
 face names for titles and body text; and `classes`, a table of accent
 colours by core class: `computers`, `consoles`, `handhelds`, `arcade`,
-`utilities`). A `hero` room also gets `room.hero`, with
-`header`, `card`, `text`, `art`, `shelf` and `footer` rectangles
-(`{x, y, w, h}`); FES draws over `text` and the footer band. It is
-recomputed before `on_resize`.
+`utilities`).
 
 ### `gfx` (inside `draw` only, except `measure`)
 
@@ -354,14 +342,14 @@ Platform `tags` classify hardware (`cpu:z80`, `vdp:tms9918-family`,
 The selected location the launcher uses for the compact info panel, Confirm,
 and Details. Loading results must not move the player’s selection; publish
 the current destination after a match lands, without moving focus. Built-in
-Home publishes its selected family or recent title to the hero panel;
+Home publishes its selected game or family and draws its own copy;
 installed authored rooms can use the compact destination panel.
 
 `destination.set{kind, label, system, game_id, room_id, action, package_id,
 core_id, launchable, block, needs, inputs, query, platform, matches,
 resolving, missing, pending, status, explain, models, details, kicker, note,
-note_by}` publishes one location. `kicker` replaces the hero's line above
-the title ("Recently played").
+note_by}` publishes one location. `kicker` is a short line above the title
+("Continue").
 `inputs` lists required input devices (`keyboard`, `mouse`; anything else
 is ignored) so FES can say so before Play. A pad is not listed: its
 presence does not establish a mapping. With `resolving=true`, `status`
@@ -413,7 +401,7 @@ destination.set{
   core_id = "fes.zx81",
   game_id = machine.game_id,
   availability = "ready",   -- "checking", "ready" or "unavailable"
-  status = "38 games",      -- the hero headline
+  status = "38 games",      -- the headline
   explain = "Open it to choose a model and a game.",
   models = "4 models: ZX81, ZX80, TS1000, TS1500",
   needs = "",               -- "firmware" describes a missing firmware need
@@ -421,10 +409,8 @@ destination.set{
 }
 ```
 
-The hero shows kicker "Computer", the models line, the state chip with the
-headline, the explanation, and Open and Details. Details
-shows the `details` lines inside the hero. Checking waits on Confirm; every
-other state opens that room, where a missing firmware is added.
+Checking waits on Confirm; every other state opens that room, where a
+missing firmware is added.
 
 `kind = "core"` is an installed package on this kit, not a library row:
 
@@ -445,13 +431,8 @@ destination.set{
 or unsafe id raises a Lua error and is not stored. An unknown `kind` is
 still dropped. `core_id`, when set, must be a safe token (`fes.pong`).
 A non-empty `block`, or `launchable = false`, does not launch; the block
-line is the status ("Needs a cartridge", "Needs firmware"). The hero
-panel turns `needs` into a consequence and the remedy available from this
-screen ("Display setup incomplete" for `parts`). Details (Y / `i`, or A
-on a blocked core) shows the core id, a short package id and the verbatim
-block inside the hero; Back or moving focus closes it. With a pointer, the
-hero's Play and Details buttons do what they say; the rest of the hero is
-Details. A core selection is resolved into a host library entry and launched
+line is the status ("Needs a cartridge", "Needs firmware"). Details (Y / `i`,
+or A on a blocked core) shows that status. A core selection is resolved into a host library entry and launched
 through the normal host session. A remembered package not yet listed is
 Checking while inventory warms; a held lease is reported as unavailable.
 Tenfoot connects the inventory socket when started with `-gfx menu-display`.

@@ -154,26 +154,10 @@ func TestDestinationPanelManifest(t *testing.T) {
 		value string
 		want  string
 		ok    bool
-	}{{"", PanelStrip, true}, {"strip", PanelStrip, true}, {"hero", PanelHero, true}, {"sidebar", "", false}} {
+	}{{"", PanelStrip, true}, {"strip", PanelStrip, true}, {"none", PanelNone, true}, {"hero", "", false}, {"sidebar", "", false}} {
 		m, err := DecodeManifest([]byte("id = \"x\"\ndestination_panel = \"" + tc.value + "\"\n"))
 		if (err == nil) != tc.ok || (tc.ok && m.DestinationPanel != tc.want) {
 			t.Fatalf("%q: %+v %v", tc.value, m.DestinationPanel, err)
-		}
-	}
-	if _, ok := HeroPanel(400, 300); ok {
-		t.Fatal("a tiny room got the hero layout")
-	}
-	for _, size := range [][2]int{{1280, 720}, {1024, 600}, {1920, 1080}} {
-		l, ok := HeroPanel(size[0], size[1])
-		if !ok {
-			t.Fatalf("%v: no hero layout", size)
-		}
-		inside := func(a, b PanelRect) bool {
-			return a.X >= b.X && a.Y >= b.Y && a.X+a.W <= b.X+b.W && a.Y+a.H <= b.Y+b.H
-		}
-		room := PanelRect{W: size[0], H: size[1]}
-		if !inside(l.Text, l.Card) || !inside(l.Art, l.Card) || !inside(l.Card, room) || !inside(l.Shelf, room) || l.Text.X+l.Text.W > l.Art.X || l.Card.Y+l.Card.H > l.Shelf.Y || l.Shelf.Y+l.Shelf.H > l.Footer.Y {
-			t.Fatalf("%v: overlapping layout %+v", size, l)
 		}
 	}
 }
