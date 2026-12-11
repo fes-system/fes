@@ -469,6 +469,25 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
             else $fatal(1, "Warm loop failed or reread its line (%0d reads)", read_count);
         check_warm_loop = 0;
 
+        // Chase pointers backwards through one line. Each warm MOV.L
+        // needs the preceding result as its address, including after fill.
+        image = '{default:32'hfffd_fffd};
+        emit('h00, 'he140); // MOV #0x40,R1
+        image['h40 >> 2] = 'h5c;
+        for (int ptr = 'h44; ptr <= 'h5c; ptr += 4)
+            image[ptr >> 2] = ptr - 4;
+        for (int i = 1; i <= 8; i++)
+            emit(2*i, 'h6112); // MOV.L @R1,R1
+        start_bus();
+        for (int i = 2; i <= 8; i++) begin
+            do @(negedge clk); while (!(retired && retired_pc == 2*i));
+            assert (cycle - previous_retire_cycle == 6 && dut.gpr[1] == 'h60 - 4*i)
+                else $fatal(1, "Warm MOV.L at %h took %0d clocks, R1=%h",
+                            retired_pc, cycle - previous_retire_cycle, dut.gpr[1]);
+        end
+        expect_stop(1, 'h12);
+        assert (read_count == 16) else $fatal(1, "Warm pointer loads reread the line");
+
         // These taken branches and a register jump all target the existing
         // fetch address. The prefetched instruction remains valid.
         image = '{default:32'hfffd_fffd};

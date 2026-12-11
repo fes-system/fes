@@ -52,12 +52,12 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     logic [13:2] saved_index;
     logic saved_array, saved_data_array, saved_assoc, array_tag_write;
     logic [3:0] saved_wstrb;
-    logic [31:0] saved_wdata, word_q;
+    logic [31:0] saved_wdata, word_q, reply_q;
     logic [21:0] tag_q;
     logic [2:0] line_word;
     logic [7:0] allocation_payload_word;
     logic lookup, line_valid_q, line_dirty_q, use_cache, copyback, purge, hit, alias_hit, store_hit;
-    logic write_access, fills_line, discard_line, write_back;
+    logic write_access, load_hit, fills_line, discard_line, write_back;
     logic [1:0] line_maintenance;
     logic allocate, maintenance_hit, allocate_word, last_allocate;
     logic refill, last_refill, store_complete, line_streaming;
@@ -68,9 +68,13 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     assign line_valid_q = metadata_present_q && line_valid_raw;
     assign line_dirty_q = metadata_present_q && line_dirty_raw;
     assign ready = state == IDLE;
-    assign complete = state == DONE;
     assign lookup = request && ready;
     assign hit = line_valid_q && tag_q == saved_addr[31:10];
+    // The synchronous word and tag arrive together. Select the word
+    // independently of the tag compare so only complete waits for a hit.
+    assign load_hit = !saved_array && line_maintenance == 0 && use_cache && !write_access && hit;
+    assign complete = state == DONE || (state == CHECK && load_hit);
+    assign rdata = state == CHECK ? word_q : reply_q;
     // Direct P1/P2 aliases and translated physical addresses can name the same
     // external memory. P4 device addresses retain their full tags.
     assign alias_hit = hit || (line_valid_q && tag_q[21:19] != 3'b111 &&
@@ -163,7 +167,7 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
         else if (metadata_write)
             metadata_group_live[saved_index[13:9]] <= 1'b1;
 
-        // Only one line is active until DONE. The original bitmap read
+        // Only one line is active until completion. The original bitmap read
         // changes after the first write, but the lookup snapshot does not.
         if (lookup)
             metadata_saved_written <= 1'b0;
@@ -197,8 +201,8 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
                 CHECK: begin
                     if (saved_array) begin
                         if (!write_access) begin
-                            rdata <= saved_data_array ? word_q : {3'b0, tag_q[18:0], 8'b0,
-                                                                 line_dirty_q, line_valid_q};
+                            reply_q <= saved_data_array ? word_q : {3'b0, tag_q[18:0], 8'b0,
+                                                                   line_dirty_q, line_valid_q};
                             state <= DONE;
                         end else if (saved_data_array)
                             state <= ARRAY_WRITE;
@@ -218,9 +222,9 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
                             end
                             state <= DONE;
                         end
-                    end else if (use_cache && hit && !write_access) begin
-                        rdata <= word_q;
-                        state <= DONE;
+                    end else if (load_hit) begin
+                        reply_q <= word_q; // Keep the result stable into IDLE.
+                        state <= IDLE;
                     end else if (use_cache && hit && copyback) begin
                         state <= UPDATE;
                     end else if (write_back)
@@ -255,7 +259,7 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
                 end
                 REPLY: if (bus_response) begin
                     if (!fills_line || line_word == saved_addr[4:2])
-                        rdata <= bus_rdata;
+                        reply_q <= bus_rdata;
                     if (!fills_line || last_refill) begin
                         if (last_refill)
                             {write_valid, valid_value} <= {1'b1, 1'b1};
