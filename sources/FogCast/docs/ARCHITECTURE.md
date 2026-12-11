@@ -5213,7 +5213,8 @@ captured target, package identity, generation, and `X-FogCast-Session-Id`),
 backed by Protocol 2 `cpu_hdmi_start`, `cpu_hdmi_status`, and `cpu_hdmi_stop`.
 Tenfoot exposes persistent Display & sound rows (`CPU HDMI · DE25 pc386`,
 `CPU HDMI CRT · DE25 pc386`, `CPU HDMI scale · DE25 pc386`, defaulting to
-`"beam"`, `"none"`, and `"bilinear"`), auto-starts CPU HDMI on DE25 `pc386`
+`"beam"`, `"none"`, and `"bilinear"`, with mode cycling `"beam"` / `"stripe"` /
+`"frame"` and legacy `"off"` normalizing to `"beam"`), auto-starts CPU HDMI on DE25 `pc386`
 core load (`beam`, `bilinear`, `none`, `stripes=8`) with in-place
 reconfiguration on `cpu_hdmi_start`, and keeps CPU HDMI
 active across TV surround and focused launcher overlays, compositing the

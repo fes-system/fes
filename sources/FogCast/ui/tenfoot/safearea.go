@@ -121,7 +121,7 @@ type tenfootPrefs struct {
 	// Surround draws the TV surround around a running machine on kit HDMI.
 	// Unset is on.
 	Surround *bool `json:"surround,omitempty"`
-	// CpuHdmiMode selects the DE25 pc386 CPU HDMI path ("beam", "stripe", "frame", "off"; default "beam").
+	// CpuHdmiMode selects the DE25 pc386 CPU HDMI path ("beam", "stripe", "frame"; default "beam").
 	CpuHdmiMode string `json:"cpu_hdmi_mode,omitempty"`
 	// CpuHdmiCRT selects the DE25 CPU HDMI CRT shader preset.
 	CpuHdmiCRT string `json:"cpu_hdmi_crt,omitempty"`

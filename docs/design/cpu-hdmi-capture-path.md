@@ -212,7 +212,7 @@ Key takeaways from Run 2 silicon telemetry:
 - **Protocol & admission (`sources/FogCast/protocol/cpu_hdmi.go`)**: `CpuHdmiCapable` admits an active `fes.computer` `1.1` package on `de25-linux-computer-v1` reporting `fes.video.session-display` `1.0`, `fes.capture.pc386-native` `1.0`, and `fes.fabric.de25-scanout` `1.3`. `DevelopmentMediaBinding.MatchesCpuHdmi` binds control calls to the exact `package_id` and `generation`.
 - **Target daemon & coordinator (`internal/misterruntime`, `internal/agent`, `internal/httpapi`, `targetclient`)**: Translates validated `start` (`mode`, `scale`, `crt`, `stripes`, `cpu`, `realtime`, `poll_us`), `status`, and `stop` actions to Protocol 2 `cpu_hdmi_start`/`cpu_hdmi_status`/`cpu_hdmi_stop`, served over `POST /v1/session/cpu-hdmi` under kit-lease and maintenance guards.
 - **Host API & client (`fogcast`, `internal/hostapi`, `hostclient`)**: `POST /api/v1/session/cpu-hdmi` checks launcher/session target binding (`X-FogCast-Session-Id`, package ID, generation, target) before forwarding to the captured kit.
-- **Tenfoot UI (`ui/tenfoot`)**: Adds persisted Display & sound settings (`CPU HDMI · DE25 pc386`, `CPU HDMI CRT · DE25 pc386`, `CPU HDMI scale · DE25 pc386`, defaulting to `beam` / `none` / `bilinear`), auto-starts CPU HDMI (`beam`, `bilinear`, `none`, `stripes=8`) on DE25 `pc386` core load (`LoadCore` -> `MaybeAutoStartCpuHdmi`) with idempotent no-op / atomic in-place reconfiguration on subsequent `cpu_hdmi_start` calls (keeping fallback to `pc386_presenter` if start fails or the user selects `off`), and keeps CPU HDMI active across TV surround and focused launcher overlays. Exact-head DE25 HIL remains required before merge.
+- **Tenfoot UI (`ui/tenfoot`)**: Adds persisted Display & sound settings (`CPU HDMI · DE25 pc386` cycling `"beam"`/`"stripe"`/`"frame"` with no `"off"` option, `CPU HDMI CRT · DE25 pc386`, `CPU HDMI scale · DE25 pc386`, defaulting to `beam` / `none` / `bilinear`; legacy `"off"` normalizes to `"beam"`), auto-starts CPU HDMI (`beam`, `bilinear`, `none`, `stripes=8`) on DE25 `pc386` core load (`LoadCore` -> `MaybeAutoStartCpuHdmi`) with idempotent no-op / atomic in-place reconfiguration on subsequent `cpu_hdmi_start` calls, keeps Protocol 2 `cpu_hdmi_stop` for teardown/diagnostics, removes `pc386_presenter` and `pc386_snapshot` from DE25 `pc386` `486sx` in favor of a pure-black 720p60 CEA-861 timing generator + 3-slot `present_buffer` rotation, and keeps CPU HDMI active across TV surround and focused launcher overlays.
 
 ---
 
@@ -239,3 +239,22 @@ Key takeaways from Run 2 silicon telemetry:
    - Adds `Hardware::SetCpuHdmiScanoutCrop` / `MenuDisplay::SetScanoutCrop` (`MENU_CONTROL(1, 7)` for `crop_960=1`, `MENU_CONTROL(1, 3)` for `crop_960=0`), probing once cleanly with fallback to `1280x720` if an older bitstream or mock rejects crop.
    - `CpuHdmiScaler::ScaleBandEx` detects packed `dst_stride_words == 960` (`dst_x_offset = 0`), skipping all pillarbox writes; `FillCroppedBlack` clears `960x720` words when returning to black.
    - `CpuHdmiWorker` uses `crop_960=1` whenever `active_overlay == nullptr`, forces a double-buffered `Present` across `0 <-> 1` crop transitions (never in-place `beam` overwrite), and invalidates per-slot pillarbox versions when a slot held cropped data.
+
+---
+
+## Milestone 4 (PR B): DE25 486SX `pc386_presenter` Removal
+
+1. **Scope**: Applies only to DE25 `pc386` `486sx` (`486dx`, `pcp5`, and DE10 `cores/fes-pc386/rtl/` remain unchanged).
+2. **RTL, SDC & Signoff Changes**:
+   - `sources/misteross/boards/de25nano/pc386/{derive.py,build.py,pc386-clocks.sdc,signoff_bases.py}` and `boards/de25nano/scanout/machine_findings.py` remove `pc386_presenter` and `pc386_snapshot` (`pixel_counts`) plus presenter/counts/pixel-reset CDCs for `486sx`, replacing them with a pure-black 720p60 CEA-861 timing generator and combinational 3-slot `present_buffer` rotation (`0 -> 2`, `1 -> 0`, `2 -> 1`), while setting `presenter_removed=true` in `build-inputs.json` and selecting `BASES_NO_PRESENTER` in signoff findings review.
+   - `sources/FogCast/ui/tenfoot/cpu_hdmi.go` removes `"off"` from `cpuHdmiModeOptions` (`Beam` / `Stripe` / `Frame`; legacy `"off"` normalizes to `"beam"`), while Protocol 2 `cpu_hdmi_stop` stays intact across `protocol`, `targetclient`, `httpapi`, and `libmister-runtime` for teardown and diagnostics.
+3. **Measured Sealed Quartus Pro 26.3 Results (`486sx`, `A5EB013BB23BE4SCS`, `26.3.0 Build 114`)**:
+   - Baseline PR #164 (`4cbe8bdd8`, run `4cbe8bdd8e71-20261211T091626Z-k164-de25-sx-4cbe8bdd-9bf2f4`, `.fcore` `d8fd29e9...` `3,777,536` B, sha256 `721ff599ec29b0876520d2bc8333621742d95dc124b16f516ec719c83feca0c0`) vs PR B (`15998fdc95aa`, run `15998fdc95aa-20261211T094657Z-prb-486sx-no-presenter-bebaa5`, `.fcore` `59030b413b4d874603224fc9822b0ca9ee55bf2ef7a99aee4a64d063b516a3ab` `3,687,424` B, sha256 `38e86adcd15f50dc0d351864ccded6023ce0cf039fff3633b64dba61acc7a414`):
+     - **ALMs**: `37,114 / 46,800 (79%)` -> `36,349 / 46,800 (78%)` (`-765 ALMs`)
+     - **Dedicated logic registers**: `38,664` -> `37,331` (`-1,333`)
+     - **Block memory bits**: `2,314,890 (32%)` -> `2,159,226 (29%)` (`-155,664 bits`)
+     - **RAM Blocks (M20K)**: `198 / 358 (55%)` -> `190 / 358 (53%)` (`-8 M20K`)
+     - **DSP Blocks**: `23 / 188 (12%)` -> `11 / 188 (6%)` (`-12 DSPs`, `-52%`)
+     - **`fes_machine_pll|machine_pll_outclk0` (`120.51 MHz` target)**: Fmax `126.74 MHz` (setup `+0.206 ns`, hold `+0.002 ns`) -> `126.47 MHz` (setup `+0.389 ns`, hold `0.000 ns`)
+     - **`fes_video_inst|video_clock|iopll_0_outclk0` (`74.25 MHz` target)**: Fmax `139.28 MHz` (setup `+0.261 ns`, hold `+0.004 ns`) -> `152.88 MHz` (`+13.60 MHz`, setup `+0.016 ns`, hold `+0.005 ns`)
+     - **Timing & Signoff**: `TNS = 0.000` across all corners/clocks, `0` failed clocks, `0` SDC errors, `0` unreviewed signoff findings.
