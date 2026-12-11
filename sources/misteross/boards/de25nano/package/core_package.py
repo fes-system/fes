@@ -152,7 +152,7 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
         {"format", "core", "target", "payload", "abi", "interfaces", "build"} |
         ({"rom"} if format_version == 3 else {"roms", "rom_map"} if format_version == 4 else
          {"static_expansion"} if format_version == 5 else set()),
-        set(),
+        {"source"},
         "manifest",
     )
 
@@ -282,7 +282,30 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
     if HEX64_RE.fullmatch(recipe_digest) is None:
         raise PackageError("build.recipe_sha256 must be 64 lowercase hexadecimal characters")
     _string(build["toolchain"], "build.toolchain", nonempty=True, max_bytes=1_024)
+    if "source" in root:
+        _source(root["source"])
     return root
+
+
+def _source(value: object) -> None:
+    """A port's licence and corresponding-source notice (ADR 0011)."""
+    source = _exact_dict(value, {"license", "repository", "revision", "notice"},
+                         {"upstream_repository", "upstream_revision"}, "source")
+    _string(source["license"], "source.license", nonempty=True, max_bytes=512)
+    _repository(source["repository"])
+    if HEX40_RE.fullmatch(_string(source["revision"], "source.revision")) is None:
+        raise PackageError("source.revision must be a full 40-hex Git commit")
+    if ("upstream_repository" in source) != ("upstream_revision" in source):
+        raise PackageError("source.upstream_repository and upstream_revision go together")
+    if "upstream_repository" in source:
+        _repository(source["upstream_repository"])
+        if HEX40_RE.fullmatch(_string(source["upstream_revision"], "source.upstream_revision")) is None:
+            raise PackageError("source.upstream_revision must be a full 40-hex Git commit")
+    notice = source["notice"]
+    if not isinstance(notice, str) or not notice or len(notice.encode("utf-8")) > MAX_SOURCE_NOTICE:
+        raise PackageError(f"source.notice must be 1 through {MAX_SOURCE_NOTICE} UTF-8 bytes")
+    if any((ord(char) < 32 and char not in "\n\t") or 127 <= ord(char) <= 159 for char in notice):
+        raise PackageError("source.notice contains a control character")
 
 
 def _decode_manifest(manifest: bytes, payload: bytes | None) -> dict:
@@ -378,6 +401,10 @@ def validate_persona(data: bytes, fields: dict) -> None:
         raise PackageError("persona size or digest does not match manifest")
 
 
+# Copyright notices and non-standard licence texts; FogCast corepackage.MaxSourceNotice.
+MAX_SOURCE_NOTICE = 48 * 1024
+
+
 def _toml_string(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
@@ -458,6 +485,11 @@ def encode_manifest(fields: dict) -> bytes:
                     "interface_sha256", "clock_reset_sha256", "pof0_hash"):
             value = root["static_expansion"][key]
             lines.append(f"{key} = {_toml_string(value) if isinstance(value, str) else value}")
+    if "source" in root:
+        lines.extend(["", "[source]"])
+        for key in ("license", "repository", "revision", "upstream_repository", "upstream_revision", "notice"):
+            if key in root["source"]:
+                lines.append(f"{key} = {_toml_string(root['source'][key])}")
     encoded = ("\n".join(lines) + "\n").encode("utf-8")
     if len(encoded) > MAX_MANIFEST_SIZE:
         raise PackageError(f"encoded manifest exceeds {MAX_MANIFEST_SIZE} bytes")

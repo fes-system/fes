@@ -500,6 +500,7 @@ def publish(root, base, base_sha, version, output, *, board='de10-nano', de25_im
                         payload / 'share/fogcast')
         (payload / 'share/licenses').mkdir()
         shutil.copyfile(fogcast / 'licenses/kit-software-notices.txt', payload / 'share/licenses/THIRD_PARTY_NOTICES.txt')
+        shutil.copytree(fogcast / 'licenses/spdx', payload / 'share/licenses/spdx')
         # Bundled firmware ships as separate objects beside the cores; the
         # kit's /usr/share/fogcast/firmware is the host's bundled_dir.
         firmware = [{'id': m['id'], 'sha256': m['sha256'], 'size': m['size']} for m in

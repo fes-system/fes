@@ -183,13 +183,43 @@ def check(path=REGISTRY, cache_root=None):
     return rows
 
 
+def move_pin(repo, commit, path=REGISTRY):
+    """Rewrite one port's pinned commit in place, keeping the file's comments and layout."""
+    if not mister_port.COMMIT.match(commit):
+        raise ValueError("commit must be a 40-hex commit id")
+    text = Path(path).read_text()
+    blocks = re.split(r"(?m)^(?=\[\[ports\]\]\s*$)", text)
+    matches = [i for i, block in enumerate(blocks)
+               if block.startswith("[[ports]]") and re.search(rf'(?m)^repo\s*=\s*"{re.escape(repo)}"\s*$', block)]
+    if len(matches) != 1:
+        raise ValueError(f"{repo} has no single row in the port registry")
+    block = blocks[matches[0]]
+    updated, count = re.subn(r'(?m)^(commit\s*=\s*")[0-9a-f]{40}(")', rf"\g<1>{commit}\g<2>", block)
+    if count != 1:
+        raise ValueError(f"{repo}'s row has no single commit line")
+    blocks[matches[0]] = updated
+    Path(path).write_text("".join(blocks))
+    load(path)
+    return updated != block
+
+
 def main(argv=None):
     import argparse
-    parser = argparse.ArgumentParser(description="Check the MiSTer port registry and each pinned fork.")
-    parser.add_argument("command", choices=("check",))
+    parser = argparse.ArgumentParser(description="Check the MiSTer port registry, or move one pin.")
+    parser.add_argument("command", choices=("check", "pin"))
     parser.add_argument("--paths-json-file", type=Path,
                         help="changed paths; the pins are fetched only when the registry changed")
+    parser.add_argument("--repo", help="pin: the fork whose row moves")
+    parser.add_argument("--commit", help="pin: the new commit on the fork's fes branch")
     args = parser.parse_args(argv)
+    if args.command == "pin":
+        try:
+            moved = move_pin(args.repo, args.commit)
+        except ValueError as error:
+            print("ports:", error, file=sys.stderr)
+            return 1
+        print("moved" if moved else "unchanged")
+        return 0
     if args.paths_json_file is not None:
         changed = json.loads(args.paths_json_file.read_text())
         if str(REGISTRY.relative_to(ROOT)) not in changed:
