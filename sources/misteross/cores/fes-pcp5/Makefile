@@ -4,11 +4,7 @@ JOBS ?= 4
 OUT := $(abspath ../../build/sim/fes-pcp5)
 CLOCK_PROFILE ?= bringup
 # Every faster profile uses the high-clock RTL (boards/de25nano/pcp5/clocks.py).
-ifeq ($(CLOCK_PROFILE),c46)
-PCP5_MACHINE_HZ := 68115942
-else ifeq ($(CLOCK_PROFILE),c47)
-PCP5_MACHINE_HZ := 66666667
-else ifeq ($(CLOCK_PROFILE),c48)
+ifeq ($(CLOCK_PROFILE),c48)
 PCP5_MACHINE_HZ := 65277778
 else ifeq ($(CLOCK_PROFILE),target100)
 PCP5_MACHINE_HZ := 101075269

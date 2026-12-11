@@ -173,8 +173,8 @@ python3 -m unittest -v boards.de25nano.pcp5.test_boot
 ```
 
 Executable fits default to the bring-up profile. Use `--clock performance`
-for the 111.904762 MHz target, `--clock c46`, `c47` or `c48` for the
-68.115942, 66.666667 or 65.277778 MHz rungs (c48 is the package clock), or
+for the 111.904762 MHz target, `--clock c48` for the
+65.277778 MHz package clock, or
 `--clock target100` for the 101.075269 MHz candidate. Every
 profile faster than bring-up selects the high-clock RTL (`PCP5_HIGH_CLOCK`:
 registered U/V decode and AT fetch translation) and the video mailboxes,

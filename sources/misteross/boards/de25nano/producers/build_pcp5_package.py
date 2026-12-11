@@ -28,7 +28,7 @@ from boards.de25nano.producers.build_menu_package import execution_environment, 
 from scripts.pc386_quartus import INTERFACES
 
 RECIPE = 'boards/de25nano/producers/build_pcp5_package.py'
-SEED = 2
+SEED = 9
 MACHINE = Machine(
     recipe=RECIPE, directory='pcp5', core_id='fes.pcp5', rom_id=None,
     name='FES pcp5', version='0.1.0',
