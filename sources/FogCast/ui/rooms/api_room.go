@@ -48,8 +48,8 @@ func (r *Instance) installRoom() *lua.LTable {
 	}))
 	// room.core_presentations() lists the installed cores whose catalog
 	// entry carries machine copy, in catalog order: id, label, family_id,
-	// family_label, mark, model, media, disk, cassette, hint, drive, shelf
-	// and facts ({label, value} pairs). stdlib/systems.lua builds its rows
+	// family_label, mark, model, media, disk, cassette, hint, drive, room,
+	// maker, year, shelf and facts ({label, value} pairs). stdlib/systems.lua builds its rows
 	// from it.
 	t.RawSetString("core_presentations", L.NewFunction(r.luaCorePresentations))
 	// room.core_presentations_version() changes whenever
@@ -379,6 +379,7 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 			"id": c.CoreID, "label": c.Label, "family_id": c.FamilyID, "family_label": p.FamilyLabel,
 			"mark": p.Mark, "model": p.Model, "media": p.Media, "disk": p.Disk,
 			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive, "room": p.Room,
+			"maker": p.Maker, "year": p.Year,
 		} {
 			if v != "" {
 				row.RawSetString(k, lua.LString(v))

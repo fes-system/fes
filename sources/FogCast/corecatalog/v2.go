@@ -194,6 +194,11 @@ type PresentationV2 struct {
 	Drive    string   `json:"drive,omitempty" toml:"drive"`
 	Shelf    bool     `json:"shelf,omitempty" toml:"shelf"`
 	Facts    []FactV2 `json:"facts,omitempty" toml:"facts"`
+	// Maker groups families under one heading on the systems wall, for
+	// example "Sinclair". Year is the machine's first release year as
+	// shown, for example "1982".
+	Maker string `json:"maker,omitempty" toml:"maker"`
+	Year  string `json:"year,omitempty" toml:"year"`
 	// Room is the id of the room a family tile opens for this core, such as
 	// example.core for a machine with its own core screen. Empty opens the
 	// shared system setup room.
@@ -214,14 +219,19 @@ func ValidRoomID(id string) bool {
 
 const maxPresentationFacts = 12
 
+var presentationYearRE = regexp.MustCompile(`^[0-9]{4}$`)
+
 func validatePresentationV2(p PresentationV2) error {
 	if p.Order < 0 || p.Order > 9999 {
 		return errors.New("order out of range")
 	}
-	for name, v := range map[string]string{"family_label": p.FamilyLabel, "mark": p.Mark, "model": p.Model, "media": p.Media, "disk": p.Disk, "cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive} {
+	for name, v := range map[string]string{"family_label": p.FamilyLabel, "mark": p.Mark, "model": p.Model, "media": p.Media, "disk": p.Disk, "cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive, "maker": p.Maker} {
 		if err := cleanText(v, false, 128, false); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
+	}
+	if p.Year != "" && !presentationYearRE.MatchString(p.Year) {
+		return errors.New("year: want four digits")
 	}
 	if p.Room != "" && !ValidRoomID(p.Room) {
 		return errors.New("room: invalid room id")
