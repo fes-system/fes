@@ -2,6 +2,11 @@
 
 Hardware-supported package paths: 0.
 
+The opt-in DE25 Dreamcast loader has host tests for fault detection without
+input, sticky-fault STOP, blocked unsafe restart, MENU recovery and cold
+relaunch. The register model exercises the real disc worker. Live memory
+fault recovery still needs an exact-bundle DE25 test.
+
 DE10 native PC capture is opt-in for the single sealed package identified in
 [Native PC capture](../ARCHITECTURE.md#native-pc-capture). Host tests exercise
 managed start, graceful stop, failure, abort and worker retirement on a core

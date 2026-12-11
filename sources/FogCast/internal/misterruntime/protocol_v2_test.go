@@ -839,3 +839,34 @@ func TestProtocol2ROMLinkingCapabilityIsTyped(t *testing.T) {
 		}
 	}
 }
+
+func TestDreamcastFaultOnRuntimeSocket(t *testing.T) {
+	idle := currentDE25Fixture(t, fixtureLines(t, "protocol-v2-de25-idle.jsonl")[0]) + "\n"
+	const failure = `"error":{"code":"io_failed","phase":"transport","message":"private","expected":"dreamcast_memory_ok","observed":"dreamcast_memory_fault"}`
+	stopped := strings.Replace(idle, `"error":null`, failure, 1)
+	recovering := strings.Replace(stopped, `"state":"idle"`, `"state":"starting"`, 1)
+	unrelated := strings.Replace(stopped, "dreamcast_memory_fault", "other", 1)
+	server := newSequenceSocketFixture(t, []string{recovering, recovering, stopped, unrelated, idle})
+	rt := NewRuntime(NewClient(server.path), "", time.Millisecond, time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	live, err := rt.ObserveRuntimeStatus(ctx)
+	if err != nil || live.State != protocol.StateStopping || live.LastError == nil || live.LastError.Code != protocol.CodeDreamcastMemoryFault {
+		t.Fatalf("recovery %+v, %v", live, err)
+	}
+	status := rt.Reconcile(ctx)
+	if status.State != protocol.StateIdle || status.LastError == nil || status.LastError.Code != protocol.CodeDreamcastMemoryFault {
+		t.Fatalf("startup reconciliation %+v", status)
+	}
+	if unrelated, err := rt.ObserveRuntimeStatus(ctx); err == nil || unrelated.LastError != nil {
+		t.Fatalf("unrelated transport error misclassified: %+v", unrelated)
+	}
+	if clean, err := rt.ObserveRuntimeStatus(ctx); err != nil || clean.State != protocol.StateIdle || clean.LastError != nil {
+		t.Fatalf("clean observation %+v, %v", clean, err)
+	}
+	for _, request := range server.wait(t) {
+		if strings.TrimSpace(request) != `{"protocol":2,"operation":"status"}` {
+			t.Fatalf("observation attempted mutation %q", request)
+		}
+	}
+}

@@ -165,24 +165,54 @@ func (r *Runtime) Reconcile(ctx context.Context) protocol.Status {
 	return r.reconcileProtocol2(ctx, r.control)
 }
 
-// ObserveRuntimeInput obtains the binding from one validated runtime status.
-// Callers must compare it with their current session before publishing it.
-func (r *Runtime) ObserveRuntimeInput(ctx context.Context) (*protocol.RuntimeInputIdentity, error) {
+// ObserveRuntimeStatus reads one validated status without adopting packages
+// or changing the session. The caller must match any input binding itself.
+func (r *Runtime) ObserveRuntimeStatus(ctx context.Context) (protocol.Status, error) {
 	response, err := r.ControllerStatus(ctx)
 	if err != nil {
-		return nil, err
+		return protocol.Status{}, err
 	}
 	if ctx != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
+		return protocol.Status{}, ctx.Err()
 	}
-	if !validProtocol2Response(response) {
-		return nil, errInvalidRuntimeResponse
+	if response.RuntimeInstance == nil || !validProtocol2Response(response) {
+		return protocol.Status{}, errInvalidRuntimeResponse
+	}
+	if status, ok := dreamcastFaultStatus(response); ok {
+		return status, nil
+	}
+	if validCleanIdle(response) {
+		return protocol.Status{State: protocol.StateIdle}, nil
 	}
 	identity := runtimeInputIdentity(response)
 	if identity == nil {
-		return nil, errInvalidRuntimeResponse
+		return protocol.Status{}, errInvalidRuntimeResponse
 	}
-	return identity, nil
+	return protocol.Status{State: protocol.StateActive, RuntimeInput: identity}, nil
+}
+
+// Only the driver's typed loader indication is a Dreamcast memory fault.
+// Never pass loader diagnostics, file paths or arbitrary error text to the UI.
+func dreamcastFaultStatus(response Protocol2Response) (protocol.Status, bool) {
+	e := response.Error
+	if e == nil || response.Execution != "none" || e.Expected == nil || *e.Expected != "dreamcast_memory_ok" ||
+		e.Observed == nil || *e.Observed != "dreamcast_memory_fault" {
+		return protocol.Status{}, false
+	}
+	var status protocol.Status
+	switch {
+	case response.OK && e.Code == "io_failed" && e.Phase == "transport" && response.State == "starting":
+		status.State = protocol.StateStopping
+	case response.OK && e.Code == "io_failed" && e.Phase == "transport" && response.State == "idle":
+		status.State = protocol.StateIdle
+	case e.Code == "idle_failed" && e.Phase == "recovery" && response.State == "reboot_required":
+		status.State, status.Recovery = protocol.StateFailed, protocol.RecoveryRebootRequired
+	default:
+		return protocol.Status{}, false
+	}
+	status.LastError = &protocol.APIError{Code: protocol.CodeDreamcastMemoryFault, Phase: e.Phase,
+		Message: protocol.DreamcastMemoryNotice(status.State)}
+	return status, true
 }
 
 func runtimeInputIdentity(response Protocol2Response) *protocol.RuntimeInputIdentity {
@@ -215,9 +245,13 @@ func (r *Runtime) reconcileProtocol2(ctx context.Context, control protocol2Statu
 		if !validProtocol2Response(response) || !response.OK && response.State != "reboot_required" && !protocol2ResumedSaveFailure(response) {
 			return unavailableStatus()
 		}
+		fault, memoryFault := dreamcastFaultStatus(response)
+		if memoryFault && response.State != "starting" {
+			return fault
+		}
 		switch response.State {
 		case "starting":
-			if response.Error != nil {
+			if response.Error != nil && !memoryFault {
 				return unavailableStatus()
 			}
 			if !waitForPoll(ctx, r.pollInterval) {

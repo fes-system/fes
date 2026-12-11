@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/testwait"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/shared"
 	"image"
@@ -3100,4 +3101,18 @@ func mustJPEG(t *testing.T, w, h int, c color.RGBA) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+func TestDreamcastMemoryNoticeFollowsLiveSession(t *testing.T) {
+	app := catalogApp(3)
+	for _, state := range []protocol.State{protocol.StateStopping, protocol.StateIdle, protocol.StateFailed} {
+		app.applySessionLocked(hostclient.SessionResult{State: string(state), NoticeCode: protocol.CodeDreamcastMemoryFault})
+		if got := app.Snapshot().Status; got != protocol.DreamcastMemoryNotice(state) {
+			t.Fatalf("state %q: %q", state, got)
+		}
+	}
+	app.applySessionLocked(hostclient.SessionResult{State: "idle"})
+	if strings.Contains(app.Snapshot().Status, "Dreamcast") {
+		t.Fatal("stale memory fault after fresh status")
+	}
 }

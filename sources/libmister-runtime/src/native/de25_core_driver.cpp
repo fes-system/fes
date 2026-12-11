@@ -230,6 +230,8 @@ constexpr std::uint32_t kUnclaimed = 0x44434231, kClaimed = 0xc4434231;
 constexpr std::uint32_t kClaim = 0x434c414d, kClear = 0x434c5221, kCleared = 0x57524102;
 constexpr std::uint32_t kStart = 0x52554e21, kStop = 0x53544f50;
 constexpr std::uint32_t kStatus = 4, kCommand = 8, kClearStatus = 24;
+constexpr std::uint32_t kReady = 1, kRunning = 2, kMemoryFault = 4;
+constexpr auto kHealthInterval = std::chrono::milliseconds(5);
 constexpr std::uint32_t kFirmwareBase = 0x00800000;
 constexpr unsigned kBiosSize = 2 * 1024 * 1024, kFlashSize = 128 * 1024;
 constexpr const char* kCore = "fes.dreamcast";
@@ -278,7 +280,7 @@ void De25DreamcastCoreDriver::BeginSession()
     StopService();
     std::lock_guard<std::mutex> guard(registers_);
     media_.reset();
-    identified_ = claimed_ = false;
+    identified_ = claimed_ = launch_ready_ = false;
 }
 Error De25DreamcastCoreDriver::Read(unsigned address, std::uint32_t* value)
 { return mmio_.Read32(DreamcastGdromHost::cpu_base + address, value); }
@@ -291,12 +293,28 @@ Error De25DreamcastCoreDriver::WaitRegister(std::uint32_t address, std::uint32_t
         std::uint32_t value = 0;
         e = Read(kBootRead, &value);
         if (!e.ok() || value == expected) return e;
-        if (value == 0xffffffffu || (address == kStatus && (value & 4)) ||
+        if (value == 0xffffffffu || (address == kStatus && (value & kMemoryFault)) ||
             (address == kClearStatus && value == 0x57524103))
             return {ErrorCode::io_failed, "Dreamcast boot loader reported a memory fault", "transport"};
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     return e.ok() ? Error{ErrorCode::io_failed, "Dreamcast boot loader deadline", "transport"} : e;
+}
+Error De25DreamcastCoreDriver::WaitStopped(std::uint64_t deadline)
+{
+    // STOP holds the CPU but cannot clear a failed memory transaction.
+    // Ready and held permits retiring this image only. Never accept this
+    // sticky indication for firmware staging or RUN.
+    Error e = Write(kBootCursor, kStatus);
+    while (e.ok() && clock_.NowMs() < deadline) {
+        std::uint32_t value = 0;
+        e = Read(kBootRead, &value);
+        if (!e.ok() || value == kReady || value == (kReady | kMemoryFault)) return e;
+        if (value != (kReady | kRunning) && value != (kReady | kRunning | kMemoryFault))
+            return {ErrorCode::io_failed, "Dreamcast loader did not confirm a safe stop", "transport"};
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return e.ok() ? Error{ErrorCode::io_failed, "Dreamcast stop deadline", "transport"} : e;
 }
 CoreDriverResult De25DreamcastCoreDriver::Identify(const CoreDriverContext& context, std::uint64_t deadline)
 {
@@ -323,7 +341,7 @@ CoreDriverResult De25DreamcastCoreDriver::Identify(const CoreDriverContext& cont
 Error De25DreamcastCoreDriver::Install(std::unique_ptr<De25DreamcastMedia> media, std::uint64_t deadline)
 {
     std::lock_guard<std::mutex> guard(registers_);
-    if (!identified_ || !media || media->firmware.size() != kBiosSize + kFlashSize)
+    if (!identified_ || claimed_ || !media || media->firmware.size() != kBiosSize + kFlashSize)
         return {ErrorCode::invalid_request, "Dreamcast firmware and GDI are not prepared", "admission"};
     Error e = Write(kBootCursor, kClaim);
     std::uint32_t value = 0;
@@ -332,7 +350,7 @@ Error De25DreamcastCoreDriver::Install(std::unique_ptr<De25DreamcastMedia> media
         e = {ErrorCode::io_failed, "could not claim the held Dreamcast boot loader", "transport"};
     if (!e.ok()) return e;
     claimed_ = true;
-    e = WaitRegister(kStatus, 1, deadline);
+    e = WaitRegister(kStatus, kReady, deadline);
     if (e.ok()) e = Write(kBootCursor, kCommand);
     if (e.ok()) e = Write(kBootData, kClear);
     if (e.ok()) e = WaitRegister(kClearStatus, kCleared, deadline);
@@ -354,10 +372,11 @@ Error De25DreamcastCoreDriver::Install(std::unique_ptr<De25DreamcastMedia> media
             }
         }
     }
-    if (e.ok()) e = WaitRegister(kStatus, 1, deadline);
+    if (e.ok()) e = WaitRegister(kStatus, kReady, deadline);
     if (e.ok()) {
         std::vector<std::uint8_t>().swap(media->firmware);
         media_ = std::move(media);
+        launch_ready_ = true;
     }
     return e;
 }
@@ -373,18 +392,42 @@ Error De25DreamcastCoreDriver::WaitVideoReady(std::uint64_t deadline)
         e = {ErrorCode::io_failed, "Dreamcast display bootstrap is not ready", "video"};
     return e;
 }
+Error De25DreamcastCoreDriver::CheckRunning()
+{
+    // RUN left the boot cursor at status. Only firmware accesses advance it.
+    // GD-ROM status is a separate register whose bit 2 describes DMA.
+    std::uint32_t value = 0;
+    Error e = Read(kBootRead, &value);
+    if (!e.ok() || value == (kReady | kRunning)) return e;
+    if (value >= kMemoryFault && value <= (kReady | kRunning | kMemoryFault))
+        return {ErrorCode::io_failed, "Dreamcast memory fault during play", "transport",
+                "dreamcast_memory_ok", "dreamcast_memory_fault"};
+    return {ErrorCode::io_failed, "Dreamcast loader lost running status", "transport"};
+}
 void De25DreamcastCoreDriver::RunService(CoreDriverContext context)
 {
     const auto start = std::chrono::steady_clock::now();
+    auto next_check = start;
     DreamcastDriveIo io{mmio_};
     try {
         while (!stop_service_) {
-            const auto time = std::chrono::steady_clock::now() - start;
+            const auto now = std::chrono::steady_clock::now();
+            const auto time = now - start;
             const auto cycle = std::chrono::duration_cast<std::chrono::nanoseconds>(time).count() / 5;
             bool running;
             {
-                std::lock_guard<std::mutex> guard(registers_);
+                std::unique_lock<std::mutex> guard(registers_);
                 if (stop_service_) break;
+                if (now >= next_check) {
+                    Error error = CheckRunning();
+                    if (!error.ok()) {
+                        guard.unlock();
+                        if (!stop_service_ && context.report_fault)
+                            context.report_fault(context.generation, std::move(error));
+                        return;
+                    }
+                    next_check = now + kHealthInterval;
+                }
                 if (!media_->drive->poll(io, cycle))
                     throw std::runtime_error("unsupported Dreamcast GD-ROM or G2 transaction");
                 running = io.read(DreamcastGdromHost::Status) & 1;
@@ -399,8 +442,9 @@ void De25DreamcastCoreDriver::RunService(CoreDriverContext context)
 CoreDriverResult De25DreamcastCoreDriver::Start(const CoreDriverContext& context, std::uint64_t deadline)
 {
     std::lock_guard<std::mutex> guard(registers_);
-    if (!claimed_ || !media_ || context.expected_core != kCore)
+    if (!launch_ready_ || !media_ || context.expected_core != kCore)
         return {{ErrorCode::invalid_request, "Dreamcast launch has no staged inputs", "transport"}, false, ""};
+    launch_ready_ = false;
     try {
         stop_service_ = false;
         service_ = std::thread(&De25DreamcastCoreDriver::RunService, this, context);
@@ -410,7 +454,8 @@ CoreDriverResult De25DreamcastCoreDriver::Start(const CoreDriverContext& context
     Error e = Write(kBootCursor, kCommand);
     const bool release_attempted = e.ok();
     if (e.ok()) e = Write(kBootData, kStart);
-    if (e.ok()) e = WaitRegister(kStatus, 3, deadline);
+    if (e.ok()) e = WaitRegister(kStatus, kReady | kRunning, deadline);
+    if (!e.ok()) stop_service_ = true;
     CoreDriverResult result{e, release_attempted, kCore};
     result.execution_may_have_run = release_attempted;
     return result;
@@ -423,11 +468,12 @@ CoreDriverResult De25DreamcastCoreDriver::Quiesce(const CoreDriverContext& conte
         std::lock_guard<std::mutex> guard(registers_);
         if (!identified_ || context.expected_core != kCore)
             return {{ErrorCode::core_mismatch, "Dreamcast core was not identified", "identity"}, false, ""};
+        launch_ready_ = false;
         if (claimed_) {
             held = true;
             e = Write(kBootCursor, kCommand);
             if (e.ok()) e = Write(kBootData, kStop);
-            if (e.ok()) e = WaitRegister(kStatus, 1, deadline);
+            if (e.ok()) e = WaitStopped(deadline);
         }
         stop_service_ = true;
     }

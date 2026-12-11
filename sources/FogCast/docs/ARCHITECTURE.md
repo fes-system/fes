@@ -791,6 +791,17 @@ lease token and is not part of the bearer-authenticated software proxy.
 
 ## Agent runtime
 
+The opt-in DE25 Dreamcast launcher can run directly on the kit while the
+agent still reports idle. A bounded runtime observation on `GET /v1/status`
+checks for a memory fault even in that case. The agent discards observations
+that span a control transition. It maps the validated loader fault to
+`DREAMCAST_MEMORY_FAULT` with state `stopping` while the runtime returns to
+MENU, `idle` once it is ready, or `failed` if recovery requires a reboot.
+The host exposes the code on `/api/v1/status` and as an optional `notice_code`
+on `/api/v1/session`. Tenfoot shows state-specific instructions on its next
+session poll. The notice carries no private media paths and grants no input
+or launch authority. Only the local launcher can restart this profile.
+
 The agent uses only local runtime protocol 2 through `/run/mister-runtime.sock`.
 Its closed response validation requires capability ABI identities in ascending
 order. A status fixture emitted by the production C++ DE25 MENU lifecycle test

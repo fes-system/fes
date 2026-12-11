@@ -98,6 +98,8 @@ private:
     Error Read(unsigned, std::uint32_t*);
     Error Write(unsigned, std::uint32_t);
     Error WaitRegister(std::uint32_t address, std::uint32_t value, std::uint64_t);
+    Error WaitStopped(std::uint64_t);
+    Error CheckRunning();
     void StopService();
     void RunService(CoreDriverContext);
     LinuxDe25Menu& menu_;
@@ -107,7 +109,7 @@ private:
     std::mutex registers_;
     std::thread service_;
     std::atomic<bool> stop_service_{false};
-    bool identified_ = false, claimed_ = false;
+    bool identified_ = false, claimed_ = false, launch_ready_ = false;
 };
 
 } } // namespace mister::native

@@ -482,6 +482,25 @@ via `ReleaseConfiguration` once HDMI drains and reload cleanly through
 `Program`; production `NativeHardware` package/daemon dispatch remains separate
 and closed pending managed Kit D25 exact-artifact qualification.
 
+## Dreamcast memory fault recovery
+
+The DE25 Dreamcast disc worker samples the loader status at a 5 ms interval
+between GD-ROM polls, including while the drive is idle. RUN leaves the loader
+cursor at status. Only firmware accesses advance it. The worker releases the
+register lock before reporting one fault for its generation and exiting.
+Protocol 2 exposes the fault during MENU programming and retains it at idle
+as `io_failed` in phase `transport`, with expected `dreamcast_memory_ok`
+and observed `dreamcast_memory_fault`. Failed recovery keeps the same markers
+on `idle_failed` in phase `recovery` and blocks launch.
+
+The loader's memory error stays latched across STOP. Only a STOP receipt
+can accept ready and held with that bit set (5) as well as clean held (1).
+Running (3 or 7), lost readiness, invalid reads and timeouts cannot authorize
+replacement. The ordinary fault worker retires the core, drains the display
+and reprograms MENU. A fresh explicit launch reopens the media, programs the
+core, clears WRAM and wave RAM, verifies the firmware and checks clean loader
+status before RUN. Each installation permits at most one start attempt.
+
 ## DE25 diagnostic register client
 
 `De25Computer` is a separately instantiated protocol consumer for the generated
