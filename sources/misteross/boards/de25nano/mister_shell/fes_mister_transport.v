@@ -55,11 +55,27 @@ module fes_mister_transport (
     input  wire [11:0] picture_width,
     input  wire [11:0] picture_height
 );
-    localparam [5:0] A_ID = 6'(`FES_MISTER_SHELL_ID_OFFSET), A_VERSION = 6'(`FES_MISTER_SHELL_VERSION_OFFSET),
-                     A_CONTROL = 6'(`FES_MISTER_SHELL_CONTROL_OFFSET), A_GPO = 6'(`FES_MISTER_SHELL_GPO_OFFSET),
-                     A_GPI = 6'(`FES_MISTER_SHELL_GPI_OFFSET), A_STATUS = 6'(`FES_MISTER_SHELL_STATUS_OFFSET),
-                     A_DISPLAY = 6'(`FES_MISTER_SHELL_DISPLAY_OFFSET), A_REPLY = 6'(`FES_MISTER_SHELL_REPLY_OFFSET),
-                     A_FAULT = 6'(`FES_MISTER_SHELL_FAULT_OFFSET), A_PICTURE = 6'(`FES_MISTER_SHELL_PICTURE_OFFSET);
+    // Register offsets, from the contract's 32-bit values.
+    localparam [31:0] O_ID = `FES_MISTER_SHELL_ID_OFFSET,
+                      O_VERSION = `FES_MISTER_SHELL_VERSION_OFFSET,
+                      O_CONTROL = `FES_MISTER_SHELL_CONTROL_OFFSET,
+                      O_GPO = `FES_MISTER_SHELL_GPO_OFFSET,
+                      O_GPI = `FES_MISTER_SHELL_GPI_OFFSET,
+                      O_STATUS = `FES_MISTER_SHELL_STATUS_OFFSET,
+                      O_DISPLAY = `FES_MISTER_SHELL_DISPLAY_OFFSET,
+                      O_REPLY = `FES_MISTER_SHELL_REPLY_OFFSET,
+                      O_FAULT = `FES_MISTER_SHELL_FAULT_OFFSET,
+                      O_PICTURE = `FES_MISTER_SHELL_PICTURE_OFFSET;
+    localparam [5:0] A_ID = O_ID[5:0],
+                     A_VERSION = O_VERSION[5:0],
+                     A_CONTROL = O_CONTROL[5:0],
+                     A_GPO = O_GPO[5:0],
+                     A_GPI = O_GPI[5:0],
+                     A_STATUS = O_STATUS[5:0],
+                     A_DISPLAY = O_DISPLAY[5:0],
+                     A_REPLY = O_REPLY[5:0],
+                     A_FAULT = O_FAULT[5:0],
+                     A_PICTURE = O_PICTURE[5:0];
     assign waitrequest = 1'b0;
 
     reg [31:0] gpo_shadow = 32'd0;
