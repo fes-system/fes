@@ -22,8 +22,7 @@ type RGBAToXRGBArgs struct {
 }
 
 // RGBAToXRGBDualArgs holds scalar arguments for KernelRGBAToXRGBDual, writing
-// opaque XRGB8888 rows to both Dst (e.g. Normal-NC scanout RAM via STNP) and
-// Mirror (e.g. a cached shadow/expected buffer via STP) in one pass.
+// opaque XRGB8888 rows to both Dst and Mirror (non-temporal STNP) in one pass.
 type RGBAToXRGBDualArgs struct {
 	Src          uint64
 	Dst          uint64
@@ -62,7 +61,7 @@ func KernelRGBAToXRGB() Kernel {
 }
 
 // KernelRGBAToXRGBDual returns a Kernel taking arg0 = uintptr(&RGBAToXRGBDualArgs)
-// and writing converted opaque XRGB8888 rows to both Dst (STNP) and Mirror (STP).
+// and writing converted opaque XRGB8888 rows to both Dst and Mirror via STNP.
 func KernelRGBAToXRGBDual() Kernel {
 	return Kernel{
 		Name:  "rgba_to_xrgb_dual",

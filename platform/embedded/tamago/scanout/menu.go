@@ -18,7 +18,7 @@ import (
 
 const (
 	MenuWriteRows          = 16
-	MenuDirectBandRows     = 144
+	MenuDirectBandRows     = 16
 	MenuControlABI  uint32 = 0x10203043
 	MenuArenaBytes  uint64 = 8 << 20
 	menuSlotBytes   uint64 = 4 << 20

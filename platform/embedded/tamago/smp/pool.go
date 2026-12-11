@@ -65,9 +65,10 @@ type Pool struct {
 	pending []uint64
 	active   []bool
 	booted   []bool
-	closed       bool
-	rgbaArgs     [MaxWorkers + 1]RGBAToXRGBArgs
-	rgbaDualArgs [MaxWorkers + 1]RGBAToXRGBDualArgs
+	closed         bool
+	rgbaArgs       [MaxWorkers + 1]RGBAToXRGBArgs
+	rgbaDualArgs   RGBAToXRGBDualArgs
+	dualNextWorker uint64
 
 	bootTimeout     time.Duration
 	shutdownTimeout time.Duration
@@ -426,9 +427,35 @@ func (p *Pool) ConvertRGBAToXRGB(srcBase uintptr, srcStride int, dstBase uintptr
 	return err
 }
 
+func (p *Pool) pickDualWorkerLocked() int {
+	a76 := make([]int, 0, len(p.slots))
+	online := make([]int, 0, len(p.slots))
+	for i, slot := range p.slots {
+		if slot.state.Load() != StateOnline {
+			continue
+		}
+		online = append(online, i)
+		if IsCortexA76(atomic.LoadUint64(&slot.midr)) {
+			a76 = append(a76, i)
+		}
+	}
+	if len(a76) > 0 {
+		idx := a76[p.dualNextWorker%uint64(len(a76))]
+		p.dualNextWorker++
+		return idx
+	}
+	if len(online) > 0 {
+		idx := online[p.dualNextWorker%uint64(len(online))]
+		p.dualNextWorker++
+		return idx
+	}
+	return -1
+}
+
 // ConvertRGBAToXRGBDual converts a width x height RGBA8888 rectangle at srcBase
 // into opaque little-endian XRGB8888 in both dstBase and mirrorBase in one pass
-// using online worker CPUs + CPU 0.
+// using a single online worker CPU (Cortex-A76 preferred, round-robin) while
+// CPU 0 waits quietly so concurrent DDR writes never starve HDMI scanout.
 func (p *Pool) ConvertRGBAToXRGBDual(srcBase uintptr, srcStride int, dstBase uintptr, dstStride int, mirrorBase uintptr, mirrorStride int, width, height int) error {
 	if p == nil {
 		return ErrPoolClosed
@@ -441,23 +468,30 @@ func (p *Pool) ConvertRGBAToXRGBDual(srcBase uintptr, srcStride int, dstBase uin
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	nextBand := 0
+	if p.closed {
+		return ErrPoolClosed
+	}
+	p.rgbaDualArgs = RGBAToXRGBDualArgs{
+		Src:          uint64(srcBase),
+		Dst:          uint64(dstBase),
+		Mirror:       uint64(mirrorBase),
+		SrcStride:    uint64(srcStride),
+		DstStride:    uint64(dstStride),
+		MirrorStride: uint64(mirrorStride),
+		Width:        uint64(width),
+		Height:       uint64(height),
+	}
 	kernel := KernelRGBAToXRGBDual()
-	err := p.parallelBandsLocked(height, 16, func(yBegin, yEnd int) (Kernel, uint64, uint64, uint64, uint64) {
-		slot := &p.rgbaDualArgs[nextBand]
-		nextBand++
-		*slot = RGBAToXRGBDualArgs{
-			Src:          uint64(srcBase) + uint64(yBegin)*uint64(srcStride),
-			Dst:          uint64(dstBase) + uint64(yBegin)*uint64(dstStride),
-			Mirror:       uint64(mirrorBase) + uint64(yBegin)*uint64(mirrorStride),
-			SrcStride:    uint64(srcStride),
-			DstStride:    uint64(dstStride),
-			MirrorStride: uint64(mirrorStride),
-			Width:        uint64(width),
-			Height:       uint64(yEnd - yBegin),
+	arg0 := uint64(uintptr(unsafe.Pointer(&p.rgbaDualArgs)))
+	var err error
+	if target := p.pickDualWorkerLocked(); target >= 0 {
+		if err = p.Dispatch(target, kernel, arg0, 0, 0, 0); err == nil {
+			_, err = p.Wait(target)
 		}
-		return kernel, uint64(uintptr(unsafe.Pointer(slot))), 0, 0, 0
-	})
+	} else {
+		p.backend.ExecLocal(kernel, arg0, 0, 0, 0)
+		p.backend.WindowWriteFence()
+	}
 	runtime.KeepAlive(p)
 	return err
 }

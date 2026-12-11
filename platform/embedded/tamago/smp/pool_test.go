@@ -429,8 +429,8 @@ func TestRGBAToXRGBDualArgsOffsets(t *testing.T) {
 }
 
 func TestPoolConvertRGBAToXRGBDual(t *testing.T) {
-	// Non-multiple-of-8 width and padded strides to exercise tail and strides across 4 bands.
-	const w, h = 13, 64
+	// Non-multiple-of-8 width and padded strides to exercise tail and strides.
+	const w, h = 13, 16
 	const srcStride, dstStride, mirStride = w*4 + 8, w*4 + 12, w*4 + 16
 	src := make([]byte, h*srcStride)
 	dst := make([]byte, h*dstStride)
@@ -445,31 +445,32 @@ func TestPoolConvertRGBAToXRGBDual(t *testing.T) {
 	dstBase := uint64(uintptr(unsafe.Pointer(&dst[0])))
 	mirBase := uint64(uintptr(unsafe.Pointer(&mir[0])))
 
-	var bandsMu sync.Mutex
-	var bands []RGBAToXRGBDualArgs
+	var inFlight atomic.Int32
+	var maxInFlight atomic.Int32
+	var calls atomic.Int32
+	var mu sync.Mutex
+	var lastArgs RGBAToXRGBDualArgs
 	var pool *Pool
 	dualHostKernel := Kernel{
 		Name:  "rgba_dual_stub",
 		Entry: 0,
 		HostFunc: func(a0, _, _, _ uint64) uint64 {
-			if a0 == 0 || pool == nil {
+			if a0 == 0 || pool == nil || a0 != uint64(uintptr(unsafe.Pointer(&pool.rgbaDualArgs))) {
 				return 0
 			}
-			var args RGBAToXRGBDualArgs
-			found := false
-			for i := range pool.rgbaDualArgs {
-				if uint64(uintptr(unsafe.Pointer(&pool.rgbaDualArgs[i]))) == a0 {
-					args = pool.rgbaDualArgs[i]
-					found = true
+			cur := inFlight.Add(1)
+			for {
+				prev := maxInFlight.Load()
+				if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
 					break
 				}
 			}
-			if !found {
-				return 0
-			}
-			bandsMu.Lock()
-			bands = append(bands, args)
-			bandsMu.Unlock()
+			time.Sleep(200 * time.Microsecond)
+			args := pool.rgbaDualArgs
+			mu.Lock()
+			lastArgs = args
+			mu.Unlock()
+			calls.Add(1)
 			sOff0 := int(args.Src - srcBase)
 			dOff0 := int(args.Dst - dstBase)
 			mOff0 := int(args.Mirror - mirBase)
@@ -484,10 +485,13 @@ func TestPoolConvertRGBAToXRGBDual(t *testing.T) {
 					mirRow[off], mirRow[off+1], mirRow[off+2], mirRow[off+3] = bl, g, r, 0xff
 				}
 			}
+			inFlight.Add(-1)
 			return args.Width * args.Height
 		},
 	}
 
+	// 1. DE25-shaped pool (A76 on slots 0/1, A55 on slot 2): must run 1 worker at a time
+	//    round-robin on A76 cores only with zero CPU 0 DDR work.
 	b := newFakeBackend(MaxWorkers, map[uint64]Kernel{
 		uint64(KernelRGBAToXRGBDual().Entry): dualHostKernel,
 	})
@@ -496,24 +500,27 @@ func TestPoolConvertRGBAToXRGBDual(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, err := pool.Start([]uint64{1, 2, 3}); err != nil || n != 3 {
+	if n, err := pool.Start(DE25NanoTargets(0)); err != nil || n != 3 {
 		t.Fatalf("Start=(%d, %v)", n, err)
 	}
-	defer func() {
-		_ = pool.Shutdown()
-		b.wg.Wait()
-	}()
-
-	if err := pool.ConvertRGBAToXRGBDual(
-		uintptr(unsafe.Pointer(&src[0])), srcStride,
-		uintptr(unsafe.Pointer(&dst[0])), dstStride,
-		uintptr(unsafe.Pointer(&mir[0])), mirStride,
-		w, h,
-	); err != nil {
-		t.Fatalf("ConvertRGBAToXRGBDual: %v", err)
+	for call := 0; call < 6; call++ {
+		if err := pool.ConvertRGBAToXRGBDual(
+			uintptr(unsafe.Pointer(&src[0])), srcStride,
+			uintptr(unsafe.Pointer(&dst[0])), dstStride,
+			uintptr(unsafe.Pointer(&mir[0])), mirStride,
+			w, h,
+		); err != nil {
+			t.Fatalf("ConvertRGBAToXRGBDual call %d: %v", call, err)
+		}
 	}
-	if len(bands) != 4 {
-		t.Fatalf("dispatched bands=%d, want 4", len(bands))
+	if calls.Load() != 6 || maxInFlight.Load() != 1 || b.localCalls != 0 || lastArgs.Height != h {
+		t.Fatalf("unexpected DE25 dual pacing: calls=%d maxInFlight=%d local=%d height=%d",
+			calls.Load(), maxInFlight.Load(), b.localCalls, lastArgs.Height)
+	}
+	workers := pool.Workers()
+	if workers[0].JobsCompleted != 3 || workers[1].JobsCompleted != 3 || workers[2].JobsCompleted != 0 {
+		t.Fatalf("expected round-robin on A76 workers [3,3,0], got [%d,%d,%d]",
+			workers[0].JobsCompleted, workers[1].JobsCompleted, workers[2].JobsCompleted)
 	}
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
@@ -539,5 +546,61 @@ func TestPoolConvertRGBAToXRGBDual(t *testing.T) {
 	}
 	if err := pool.ConvertRGBAToXRGBDual(uintptr(unsafe.Pointer(&src[0])), srcStride, uintptr(unsafe.Pointer(&dst[0])), dstStride, uintptr(unsafe.Pointer(&mir[0])), w*4-4, w, h); err == nil {
 		t.Fatal("expected error for short mirrorStride")
+	}
+
+	if err := pool.Shutdown(); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	b.wg.Wait()
+	if err := pool.ConvertRGBAToXRGBDual(uintptr(unsafe.Pointer(&src[0])), srcStride, uintptr(unsafe.Pointer(&dst[0])), dstStride, uintptr(unsafe.Pointer(&mir[0])), mirStride, w, h); !errors.Is(err, ErrPoolClosed) {
+		t.Fatalf("ConvertRGBAToXRGBDual after Shutdown=%v, want ErrPoolClosed", err)
+	}
+
+	// 2. Non-A76 worker fallback (QEMU-shaped A53 targets): still runs 1 worker round-robin.
+	b2 := newFakeBackend(MaxWorkers, map[uint64]Kernel{
+		uint64(KernelRGBAToXRGBDual().Entry): dualHostKernel,
+	})
+	pool, err = NewPool(b2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := pool.Start(QEMUVirtTargets(0, 4)); err != nil || n != 3 {
+		t.Fatalf("QEMU Start=(%d, %v)", n, err)
+	}
+	for call := 0; call < 3; call++ {
+		if err := pool.ConvertRGBAToXRGBDual(
+			uintptr(unsafe.Pointer(&src[0])), srcStride,
+			uintptr(unsafe.Pointer(&dst[0])), dstStride,
+			uintptr(unsafe.Pointer(&mir[0])), mirStride,
+			w, h,
+		); err != nil {
+			t.Fatalf("QEMU ConvertRGBAToXRGBDual call %d: %v", call, err)
+		}
+	}
+	w2 := pool.Workers()
+	if w2[0].JobsCompleted != 1 || w2[1].JobsCompleted != 1 || w2[2].JobsCompleted != 1 || b2.localCalls != 0 {
+		t.Fatalf("expected round-robin across A53 workers [1,1,1], got %+v local=%d", w2, b2.localCalls)
+	}
+	_ = pool.Shutdown()
+	b2.wg.Wait()
+
+	// 3. Zero-online-workers fallback: executes locally on CPU 0 with fence.
+	b3 := newFakeBackend(MaxWorkers, map[uint64]Kernel{
+		uint64(KernelRGBAToXRGBDual().Entry): dualHostKernel,
+	})
+	pool, err = NewPool(b3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.ConvertRGBAToXRGBDual(
+		uintptr(unsafe.Pointer(&src[0])), srcStride,
+		uintptr(unsafe.Pointer(&dst[0])), dstStride,
+		uintptr(unsafe.Pointer(&mir[0])), mirStride,
+		w, h,
+	); err != nil {
+		t.Fatalf("single-core ConvertRGBAToXRGBDual: %v", err)
+	}
+	if b3.localCalls != 1 || b3.fences != 1 {
+		t.Fatalf("expected single-core ExecLocal+fence (1,1), got (%d,%d)", b3.localCalls, b3.fences)
 	}
 }

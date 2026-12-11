@@ -288,7 +288,10 @@ func TestMenuPresenterDirectDualAndSingleConverterPaths(t *testing.T) {
 			t.Fatalf("slot %d written=%d, want 3686400", slot, mem.written[slot])
 		}
 	}
-	if mem.writes != 0 || conv.dualCalls != 10 || conv.singleCalls != 0 {
+	if bandRows := MenuDirectBandRows; bandRows != MenuWriteRows {
+		t.Fatalf("MenuDirectBandRows=%d, want MenuWriteRows (%d)", bandRows, MenuWriteRows)
+	}
+	if mem.writes != 0 || conv.dualCalls != 90 || conv.singleCalls != 0 {
 		t.Fatalf("unexpected direct dual counts: writes=%d dual=%d single=%d", mem.writes, conv.dualCalls, conv.singleCalls)
 	}
 
@@ -303,7 +306,7 @@ func TestMenuPresenterDirectDualAndSingleConverterPaths(t *testing.T) {
 	if _, err := m2.PresentFrame(context.Background(), frame); err != nil {
 		t.Fatal(err)
 	}
-	if mem2.writes != 0 || sconv.calls != 10 {
+	if mem2.writes != 0 || sconv.calls != 90 {
 		t.Fatalf("unexpected single-converter counts: writes=%d calls=%d", mem2.writes, sconv.calls)
 	}
 	verifyXRGBSlot(t, mem2.arena[:3686400], frame)

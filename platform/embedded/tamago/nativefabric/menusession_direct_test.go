@@ -107,8 +107,8 @@ func TestMenuSessionOpenWithConverterAndCheckArena(t *testing.T) {
 			t.Fatalf("slot %d unexpected observation: %+v", slot, obs)
 		}
 	}
-	if conv.dualCalls != 10 {
-		t.Fatalf("expected 10 band calls across 2 frames, got %d", conv.dualCalls)
+	if conv.dualCalls != 90 {
+		t.Fatalf("expected 90 band calls across 2 frames, got %d", conv.dualCalls)
 	}
 	ret, err := s.Close()
 	if err != nil || ret.Frames != 2 {
@@ -164,8 +164,8 @@ func TestProgramServiceWithMenuBandConverter(t *testing.T) {
 			conv.mu.Unlock()
 		}
 	})
-	if conv.dualCalls != 5 {
-		t.Fatalf("expected initial menu startup frame to use BandConverter (5 bands), got %d", conv.dualCalls)
+	if conv.dualCalls != 45 {
+		t.Fatalf("expected initial menu startup frame to use BandConverter (45 bands), got %d", conv.dualCalls)
 	}
 
 	frame := menuFrame(101)
@@ -176,8 +176,8 @@ func TestProgramServiceWithMenuBandConverter(t *testing.T) {
 	if err := fixture.s.PresentMenu(context.Background(), frame); err != nil {
 		t.Fatalf("PresentMenu failed: %v", err)
 	}
-	if conv.dualCalls != 10 {
-		t.Fatalf("expected 10 dual band calls after PresentMenu, got %d", conv.dualCalls)
+	if conv.dualCalls != 90 {
+		t.Fatalf("expected 90 dual band calls after PresentMenu, got %d", conv.dualCalls)
 	}
 	if err := fixture.s.ParkMenu(context.Background()); err != nil {
 		t.Fatalf("ParkMenu failed: %v", err)

@@ -138,7 +138,8 @@ rgba_zero:
 
 // kernelRGBAToXRGBDual(X0=&RGBAToXRGBDualArgs) -> X0=pixelsConverted
 // Converts packed RGBA8888 [R,G,B,A] to little-endian XRGB8888 [B,G,R,0xff]
-// and stores both to Dst (Normal-NC STNP) and Mirror (cached STP) in one pass.
+// and stores both to Dst and Mirror with streaming STNP + per-row DSB SY
+// to avoid LPDDR4 write-queue bursts starving FPGA HDMI scanout bursts.
 TEXT ·kernelRGBAToXRGBDual(SB),NOSPLIT|NOFRAME,$0
 	CBZ	R0, rgba_dual_zero
 	MOVD	0(R0), R2		// srcRow
@@ -176,7 +177,8 @@ rgba_dual_vec:
 	WORD	$0x4ea71c21		// ORR V1.16B, V1.16B, V7.16B
 	WORD	$0xac000560		// STNP Q0, Q1, [X11]
 	ADD	$32, R11
-	WORD	$0xac810420		// STP Q0, Q1, [X1], #32
+	WORD	$0xac000420		// STNP Q0, Q1, [X1]
+	ADD	$32, R1
 	SUB	$8, R5
 	B	rgba_dual_vec
 
@@ -192,6 +194,7 @@ rgba_dual_tail:
 	B	rgba_dual_tail
 
 rgba_dual_next_row:
+	DSB	$15			// DSB SY: cap burst to one scanline for FPGA reader QoS
 	ADD	R12, R2
 	ADD	R13, R3
 	ADD	R8, R7
