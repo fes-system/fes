@@ -152,31 +152,6 @@ func focusSystemsTile(t *testing.T, app *App, label string, ok func(Snapshot) bo
 	return s
 }
 
-// focusSystemsClass moves SYSTEMS focus to the class rail, selects the
-// class labelled label, and returns focus to its wall.
-func focusSystemsClass(t *testing.T, app *App, label string) {
-	t.Helper()
-	for i := 0; i < 12 && app.Snapshot().Room.Destination.Kind != rooms.KindUnresolved; i++ {
-		app.HandleCommand(CmdLeft, time.Now())
-		app.Tick(time.Now())
-	}
-	// Up to the first class (Up past it would leave for the header), then
-	// down to the wanted one.
-	at := func() string { return app.Snapshot().Room.Destination.Label }
-	for i := 0; i < 6 && at() != label && at() != "Computers"; i++ {
-		app.HandleCommand(CmdUp, time.Now())
-		app.Tick(time.Now())
-	}
-	for i := 0; i < 6 && at() != label; i++ {
-		app.HandleCommand(CmdDown, time.Now())
-		app.Tick(time.Now())
-	}
-	if d := app.Snapshot().Room.Destination; d.Kind != rooms.KindUnresolved || d.Label != label {
-		t.Fatalf("SYSTEMS class %q not reached: %+v", label, d)
-	}
-	app.HandleCommand(CmdRight, time.Now())
-}
-
 // kitHomeSystemsSettled is homeFamilySettled for the GAMES / SYSTEMS Home on
 // its SYSTEMS tab.
 func kitHomeSystemsSettled(s Snapshot) bool {
