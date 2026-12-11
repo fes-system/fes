@@ -169,7 +169,6 @@ module fes_dreamcast_vram_axi (
             ram_line_valid <= 0;
         else if (state == READ_REPLY && axi_rvalid && axi_rlast && axi_rresp == 0 &&
                  !fault && captured_address[24] && system_owner) begin
-            ram_line <= axi_rdata;
             ram_line_tag <= captured_address[23:5];
             ram_line_valid <= 1;
         end
@@ -192,6 +191,9 @@ module fes_dreamcast_vram_axi (
                        !grant_wave && !grant_system && valid && !write && !framebuffer_write;
     wire reply_store = state == READ_REPLY && axi_rvalid;
     wire reply_good = axi_rlast && axi_rresp == 0;
+    wire ram_fill = !reset && reply_store && reply_good && !fault &&
+                    captured_address[24] && system_owner;
+    logic reply_main;
     wire cache_fill = vram_owner && cache_ready && memory_ready && !fault && axi_rlast && axi_rresp == 0;
     wire word_invalidate = state == IDLE && memory_ready && selected_write &&
                            word_address[24:23] == 0 &&
@@ -221,8 +223,8 @@ module fes_dreamcast_vram_axi (
         end
     end
 
-    wire [8:0] line_address = reply_store ? (cache_fill ? {1'b0, captured_address[12:5]} : 9'd256) :
-                              reply_fetch ? (reply_cached ? {1'b0, captured_address[12:5]} : {8'd128,reply_error}) :
+    wire [8:0] line_address = reply_store ? (ram_fill ? 9'd258 : cache_fill ? {1'b0, captured_address[12:5]} : 9'd256) :
+                              reply_fetch ? (reply_main ? 9'd258 : reply_cached ? {1'b0, captured_address[12:5]} : {8'd128,reply_error}) :
                               scrub_write ? {1'b0, scrub_index} :
                               word_invalidate ? {1'b0, word_address[12:5]} :
                               row_invalidate ? {1'b0, row_group[11:6], send_beat} :
@@ -233,6 +235,9 @@ module fes_dreamcast_vram_axi (
         else if (line_lookup || reply_fetch)
             video_q <= video_lines[line_address];
     end
+    // Unused entry 258 retains the successful main-RAM refill. The second
+    // synchronous read runs continuously so IDLE hit timing is unchanged.
+    always_ff @(posedge clk) ram_line <= video_lines[9'd258][255:0];
     assign read_line = video_q[255:0];
     // The existing LPDDR4 reply row and authoritative RAM line stay held
     // while DONE streams. No other owner can change either cached payload.
@@ -246,11 +251,13 @@ module fes_dreamcast_vram_axi (
         if (reset) begin
             lookup_issued <= 0;
             reply_fetch <= 0;
+            reply_main <= 0;
         end else begin
             if (state == IDLE)
                 lookup_issued <= line_lookup;
             if (reply_store && axi_rlast) begin
                 reply_fetch <= 1;
+                reply_main <= ram_fill;
                 reply_cached <= cache_fill;
                 reply_error <= !reply_good;
             end else if (reply_fetch)
