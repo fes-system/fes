@@ -13,7 +13,8 @@ module native_at_audio (
     output wire io_busy, io_done,
     output wire [15:0] io_rdata,
     output wire access_port_b, write_port_b, speaker, intr, a20,
-    output wire [7:0] port_b_data, vector_data
+    output wire write_pit_count, write_pit_control,
+    output wire [7:0] port_b_data, pit_wdata, vector_data
 );
     wire [15:0] port, cycle_wdata;
     wire write, cs, strobe, access;
@@ -33,6 +34,9 @@ module native_at_audio (
     assign access_port_b = select_b && access;
     assign write_port_b = access_port_b && write;
     assign port_b_data = write ? cycle_wdata[7:0] : sysctl_data;
+    assign write_pit_count = access && write && port == 16'h42;
+    assign write_pit_control = access && write && port == 16'h43;
+    assign pit_wdata = cycle_wdata[7:0];
     assign speaker = enabled && pit_out2;
 
     /* verilator lint_off PINCONNECTEMPTY */

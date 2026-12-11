@@ -5,8 +5,6 @@
 
 #include <fstream>
 #include <stdexcept>
-#include <string>
-#include <vector>
 
 class NativeAudio {
 public:
@@ -68,46 +66,45 @@ public:
         return response;
     }
 
-    void Save(const std::string &path) const {
-        std::ofstream out(path);
-        out << "guest_tick,fabric_clock,event,value\n";
-        for (const Event &e : events)
-            out << e.guest_tick << ',' << e.fabric_clock << ',' << EventName(e.kind)
-                << ',' << unsigned(e.value) << '\n';
-        if (!out) throw std::runtime_error("cannot save 286 speaker trace");
+    void StartTrace(const char *path) {
+        trace.open(path);
+        if (!trace) throw std::runtime_error("cannot open 286 speaker trace");
+        trace << "guest_tick,fabric_clock,event,value\n";
+        FlushTrace();
+    }
+
+    void FlushTrace() {
+        if (!trace.is_open()) return;
+        trace.flush();
+        if (!trace) throw std::runtime_error("cannot save 286 speaker trace");
     }
 
     uint64_t requests = 0, port_reads = 0, port_writes = 0, speaker_edges = 0, interrupts = 0;
+    unsigned pit_count_writes = 0, pit_control_writes = 0;
     unsigned last_vector = 0;
     uint64_t spurious = 0;
 
 private:
-    enum class Kind { PortRead, PortWrite, Speaker };
-    static const char *EventName(Kind kind) {
-        switch (kind) {
-        case Kind::PortRead: return "port61_read";
-        case Kind::PortWrite: return "port61_write";
-        case Kind::Speaker: return "speaker";
-        }
-        throw std::logic_error("invalid speaker event");
+    void Record(unsigned tick, uint64_t fabric_clock, const char *event, unsigned value) {
+        if (trace.is_open()) trace << tick << ',' << fabric_clock << ',' << event << ',' << value << '\n';
     }
-
-    struct Event {
-        unsigned guest_tick;
-        uint64_t fabric_clock;
-        Kind kind;
-        uint8_t value;
-    };
 
     void Clock(unsigned tick) {
         top.io_valid = pending && !issued && !top.io_busy;
         top.eval();
-        if (!top.reset && top.access_port_b) {
-            const auto kind = top.write_port_b ? Kind::PortWrite : Kind::PortRead;
-            // The sequencer samples the bus on the edge below. Use the same
-            // clock as a speaker transition caused by that edge.
-            events.push_back({tick, fabric_cycles + 1, kind, top.port_b_data});
-            ++(top.write_port_b ? port_writes : port_reads);
+        if (!top.reset) {
+            // Timestamp bus accesses at the edge that samples them, alongside
+            // any speaker transition caused by that same edge.
+            if (top.access_port_b) {
+                Record(tick, fabric_cycles + 1, top.write_port_b ? "port61_write" : "port61_read", top.port_b_data);
+                ++(top.write_port_b ? port_writes : port_reads);
+            } else if (top.write_pit_count) {
+                Record(tick, fabric_cycles + 1, "pit42_write", top.pit_wdata);
+                ++pit_count_writes;
+            } else if (top.write_pit_control) {
+                Record(tick, fabric_cycles + 1, "pit43_write", top.pit_wdata);
+                ++pit_control_writes;
+            }
         }
         issued |= top.io_valid;
         const auto speaker_before = top.speaker;
@@ -117,7 +114,7 @@ private:
         top.eval();
         ++fabric_cycles;
         if (!top.reset && top.speaker != speaker_before) {
-            events.push_back({tick, fabric_cycles, Kind::Speaker, top.speaker});
+            Record(tick, fabric_cycles, "speaker", top.speaker);
             ++speaker_edges;
         }
         if (pending && top.io_done) {
@@ -131,5 +128,5 @@ private:
     uint64_t fabric_cycles = 0;
     bool active = false, pending = false, issued = false, done = false, high_lane = false;
     uint16_t response = 0;
-    std::vector<Event> events;
+    std::ofstream trace;
 };

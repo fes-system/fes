@@ -144,12 +144,14 @@ and implements INT 15h block moves through its memory model. A private
 same underlying FreeDOS kernel. The copy service has diagnostic timing.
 
 The private run is a bounded diagnostic, not a passing title or gameplay
-test. It reports the guest stop and writes the last captured raster and a
-timestamped trace of port `61h` reads, writes and speaker edges under
-`build/sim/fes-pc286-game/` in misteross. `PC286_GAME_CLOCKS` sets the number of guest clocks after the
-FreeDOS prompt test. To drive the guest keyboard, set `PC286_GAME_KEYS` to a
-local script with a decimal guest clock and a hexadecimal BIOS key word on
-each line, in clock order. For example, `90000000 011b` queues Esc at the same
+test. It reports the guest stop and writes the last captured raster under
+`build/sim/fes-pc286-game/` in misteross. That directory also holds the live
+timestamped trace of PIT count and control writes at `42h` and `43h`, port
+`61h` reads and writes, and speaker edges. The probe flushes the trace at
+each progress report and at exit. `PC286_GAME_CLOCKS` sets the number of
+guest clocks after the FreeDOS prompt test. To drive the guest keyboard, set
+`PC286_GAME_KEYS` to a local script with a decimal guest clock and a hexadecimal
+BIOS key word on each line, in clock order. For example, `90000000 011b` queues Esc at the same
 clock used in the progress log. The probe records the clock and guest PC of
 each injection. The BIOS keyboard ring supplies the keys to guest software.
 `PC286_GAME_PROGRAM` defaults to `ULTIMA6`. Use `GAME.EXE` to test the

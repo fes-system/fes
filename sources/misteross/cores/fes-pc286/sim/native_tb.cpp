@@ -1380,6 +1380,8 @@ void NativeSpeakerControl(Vfes_286 &dut) {
     Require(dut.halted && dut.ip == sizeof(program) && (dut.al & 3) == 3 &&
             audio.requests == 5 && audio.port_reads == 1 && audio.port_writes == 1 && audio.speaker_edges > 3,
             "native I/O did not drive the AT PIT and speaker");
+    Require(audio.pit_control_writes == 1 && audio.pit_count_writes == 2,
+            "speaker test did not observe the AT PIT programming accesses");
     std::cout << "PC286 native: PIT and speaker drive through native READY waits PASS\n";
 }
 
@@ -1536,6 +1538,7 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
 #ifdef FES_PC286_VGA
     NativeVga vga;
     NativeAudio audio;
+    if (speaker_path) audio.StartTrace(speaker_path);
     if (vga_path) {
         std::ifstream input(vga_path, std::ios::binary);
         const std::vector<uint8_t> vga_rom(std::istreambuf_iterator<char>(input), {});
@@ -1833,6 +1836,7 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
             }
 #ifdef FES_PC286_VGA
             if (i && i % 4'000'000 == 0) {
+                audio.FlushTrace();
                 std::cerr << "PC286 private probe +" << i << " clocks, PC=" << guest_pc()
                           << ", video mode=" << std::hex << unsigned(mem.bytes[0x449]) << std::dec
                           << ", frames=" << vga.FrameCount() << ", VGA memory=" << vga.memory_requests
@@ -1853,7 +1857,7 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
               << std::dec << ", retrace reads low/high=" << vga.retrace_reads[0] << '/' << vga.retrace_reads[1] << '\n';
     std::cerr << disk.vga_debug;
     if (frame_path) vga.Capture(frame_path);
-    if (speaker_path) audio.Save(speaker_path);
+    audio.FlushTrace();
     std::cerr << "PIT/port B I/O=" << audio.requests << ", port 61h reads=" << audio.port_reads
               << ", port 61h writes=" << audio.port_writes
               << ", speaker edges=" << audio.speaker_edges << ", INTR vectors=" << audio.interrupts
