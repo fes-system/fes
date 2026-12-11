@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "Vpcp5_at_memory.h"
+#include "Vpcp5_at_memory___024root.h"
+#include "Vpcp5_at_memory_pcp5_at_memory.h"
 #include <array>
 #include <deque>
 #include <cstdint>
@@ -11,13 +13,44 @@
 static constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 // Physical lines this far apart share a set of the two-way data cache.
 static constexpr uint32_t data_cache_bytes=256*1024;
+// A write-back data cache completes stores to its resident lines in place.
+static constexpr bool write_back=Vpcp5_at_memory_pcp5_at_memory::WRITE_BACK;
 static void check(bool ok, const char *message) {
     if (!ok) throw std::runtime_error(message);
 }
 
 struct Machine {
     Vpcp5_at_memory rtl;
-    std::vector<uint8_t> mem = std::vector<uint8_t>(1u << 24, 0);
+    // DDR as the bus sees it, and mem, memory as the program sees it: a
+    // write-back data cache's modified lines and queued victims read in place
+    // of DDR, which they are not yet in (at_memory_peek.vlt exposes them).
+    // Writes through mem go to DDR, as DMA's would.
+    std::vector<uint8_t> dram = std::vector<uint8_t>(1u << 24, 0);
+    uint8_t program_byte(uint32_t a) {
+        const auto& r=*rtl.rootp->pcp5_at_memory;
+        const uint32_t line=a>>4, set=line&8191;
+        const uint16_t tag=uint16_t(0x8000|(line>>13));
+        const uint32_t *found=nullptr;
+        for (unsigned n=0;n<r.ram__DOT__victim_count;++n)
+            if (r.ram__DOT__victim_lines[(r.ram__DOT__victim_head+n)&7]==line)
+                found=r.ram__DOT__victim_datas[(r.ram__DOT__victim_head+n)&7].data();
+        if (r.ram__DOT__d_victim_valid && r.ram__DOT__d_victim_line==line) found=r.ram__DOT__d_victim_data.data();
+        if (r.ram__DOT__two_way__DOT__dcache__DOT__tags0[set]==tag && r.ram__DOT__two_way__DOT__dcache__DOT__mod_p0[set])
+            found=r.ram__DOT__two_way__DOT__dcache__DOT__lines0[set].data();
+        if (r.ram__DOT__two_way__DOT__dcache__DOT__tags1[set]==tag && r.ram__DOT__two_way__DOT__dcache__DOT__mod_p1[set])
+            found=r.ram__DOT__two_way__DOT__dcache__DOT__lines1[set].data();
+        return found ? uint8_t(found[(a>>2)&3]>>(8*(a&3))) : dram[a];
+    }
+    struct ProgramByte {
+        Machine *m; uint32_t a;
+        operator uint8_t() const { return m->program_byte(a); }
+        ProgramByte &operator=(uint8_t v) { m->dram[a]=v; return *this; }
+        ProgramByte &operator|=(uint8_t v) { m->dram[a]=uint8_t(*this)|v; return *this; }
+    };
+    struct ProgramView {
+        Machine *m;
+        ProgramByte operator[](uint32_t a) const { return {m,a}; }
+    } mem{this};
     std::array<uint8_t, 1u << 17> vga{};
     // Beats owed by the accepted burst, one a clock from ram_return.
     std::deque<std::array<uint32_t,4>> beats;
@@ -58,19 +91,19 @@ struct Machine {
             if (rtl.av_read) {
                 ram_reads.push_back(address);
                 check(beats.empty(), "multiple outstanding RAM reads");
-                check(rtl.av_burst == group_lines && address%group_bytes == 0 && address+group_bytes <= mem.size(),
+                check(rtl.av_burst == group_lines && address%group_bytes == 0 && address+group_bytes <= dram.size(),
                       "refill is not one aligned group");
                 ram_return = clock + 3;
                 for (unsigned n = 0; n != rtl.av_burst; ++n) {
                     beats.emplace_back();
                     for (unsigned i = 0; i != 16; ++i)
-                        beats.back()[i/4] |= uint32_t(mem[address+16*n+i]) << (8*(i%4));
+                        beats.back()[i/4] |= uint32_t(dram[address+16*n+i]) << (8*(i%4));
                 }
             } else {
                 check(rtl.av_burst == 1, "store is not one beat");
                 ++ram_writes;
                 for (unsigned i = 0; i != 16; ++i)
-                    if (rtl.av_be & (1u<<i)) mem[address+i] = rtl.av_wdata[i/4] >> (8*(i%4));
+                    if (rtl.av_be & (1u<<i)) dram[address+i] = rtl.av_wdata[i/4] >> (8*(i%4));
             }
         }
         if (rtl.mmio_valid && rtl.mmio_ready) {
@@ -188,44 +221,64 @@ static void paged_l1_latency() {
             else check(observed==pattern[lane],"early hit returned the wrong dword or stale store data");
         }
         check(m.ram_reads.size()==warm_reads && !m.io_cycles &&
-              m.ram_writes-writes==(mode==0 ? 0u : mode==1 ? 256u : 128u),
+              m.ram_writes-writes==(mode==0 || write_back ? 0u : mode==1 ? 256u : 128u),
               "warm paged hit test unexpectedly reached DDR or MMIO");
         std::cout<<"PCP5 paged aligned same-line "<<label<<": 256 requests, "<<m.clock-start<<" clocks\n";
     }
 
-    // Hold a translated write on Avalon while a physical DMA read arrives.
-    // External acceptance, the single CPU ACK, and instruction invalidation coincide.
-    m.force_ram_wait=true;
-    m.rtl.cpu_valid=1; m.rtl.cpu_addr=line; m.rtl.cpu_be=15; m.rtl.cpu_write=1;
-    m.rtl.cpu_wdata=0x944a5ef3; m.rtl.cpu_write_intent=0; m.rtl.cpu_span=0;
-    for (unsigned i=0;!m.rtl.av_write && i<12;++i) {
-        m.step(); check(!m.cpu_done && !m.dma_done,"write acknowledged before acceptance");
-    }
-    check(m.rtl.av_write,"timed out waiting for pending write");
-    auto bus_address=m.rtl.av_address; auto bus_byte_enables=m.rtl.av_be; auto writes_before=m.ram_writes;
-    auto original_byte=m.mem[0x7200]; std::array<uint32_t,4> bus_data{};
-    for (int i=0;i<4;++i) bus_data[i]=m.rtl.av_wdata[i];
-    m.rtl.dma_valid=1; m.rtl.dma_write=0; m.rtl.dma_addr=0x7200;
-    for (int i=0;i<8;i++) {
+    if (write_back) {
+        // The store completes in its resident line without reaching Avalon,
+        // and a DMA read of that line sees it there.
+        m.force_ram_wait=true;
+        const auto writes_before=m.ram_writes; const uint8_t original_byte=m.dram[0x7200];
+        m.rtl.cpu_valid=1; m.rtl.cpu_addr=line; m.rtl.cpu_be=15; m.rtl.cpu_write=1;
+        m.rtl.cpu_wdata=0x944a5ef3; m.rtl.cpu_write_intent=0; m.rtl.cpu_span=0;
+        for (unsigned i=0;i==0 || (!m.cpu_done && i<12);++i) {
+            m.step(); check(!m.rtl.av_write,"store to a resident line reached Avalon");
+        }
+        check(m.cpu_done,"store to a resident line did not complete in the cache");
+        m.rtl.cpu_valid=0; m.force_ram_wait=false;
+        m.rtl.dma_valid=1; m.rtl.dma_write=0; m.rtl.dma_addr=0x7200;
+        for (int i=0;i<20 && !m.dma_done;i++) m.step();
+        check(m.dma_done && (m.data&255)==0xf3 && m.ram_writes==writes_before && m.dram[0x7200]==original_byte &&
+              m.mem[0x7200]==0xf3,"DMA read missed a modified line or the line reached DDR early");
+        m.rtl.dma_valid=0;
+    } else {
+        // Hold a translated write on Avalon while a physical DMA read arrives.
+        // External acceptance, the single CPU ACK, and instruction invalidation coincide.
+        m.force_ram_wait=true;
+        m.rtl.cpu_valid=1; m.rtl.cpu_addr=line; m.rtl.cpu_be=15; m.rtl.cpu_write=1;
+        m.rtl.cpu_wdata=0x944a5ef3; m.rtl.cpu_write_intent=0; m.rtl.cpu_span=0;
+        for (unsigned i=0;!m.rtl.av_write && i<12;++i) {
+            m.step(); check(!m.cpu_done && !m.dma_done,"write acknowledged before acceptance");
+        }
+        check(m.rtl.av_write,"timed out waiting for pending write");
+        auto bus_address=m.rtl.av_address; auto bus_byte_enables=m.rtl.av_be; auto writes_before=m.ram_writes;
+        auto original_byte=m.mem[0x7200]; std::array<uint32_t,4> bus_data{};
+        for (int i=0;i<4;++i) bus_data[i]=m.rtl.av_wdata[i];
+        m.rtl.dma_valid=1; m.rtl.dma_write=0; m.rtl.dma_addr=0x7200;
+        for (int i=0;i<8;i++) {
+            m.step();
+            check(m.rtl.av_write && !m.rtl.av_read && m.rtl.av_address==bus_address &&
+                  m.rtl.av_be==bus_byte_enables && !m.cpu_done && !m.dma_done &&
+                  !m.fetch_invalidated && m.ram_writes==writes_before && m.mem[0x7200]==original_byte,
+                  "stalled ordered write or DMA changed");
+            for(int lane=0;lane<4;++lane)
+                check(m.rtl.av_wdata[lane]==bus_data[lane],"stalled write data changed");
+        }
+        m.force_ram_wait=false;
         m.step();
-        check(m.rtl.av_write && !m.rtl.av_read && m.rtl.av_address==bus_address &&
-              m.rtl.av_be==bus_byte_enables && !m.cpu_done && !m.dma_done &&
-              !m.fetch_invalidated && m.ram_writes==writes_before && m.mem[0x7200]==original_byte,
-              "stalled ordered write or DMA changed");
-        for(int lane=0;lane<4;++lane)
-            check(m.rtl.av_wdata[lane]==bus_data[lane],"stalled write data changed");
+        check(m.cpu_done && !m.dma_done && !m.fetch_invalidated && m.ram_writes==writes_before+1 && m.mem[0x7200]==0xf3,
+              "RAM store did not synchronously retire on its one Avalon acceptance");
+        m.rtl.cpu_valid=0;
+        for(int i=0;i<20 && !m.dma_done;i++) m.step();
+        check(m.dma_done && (m.data&255)==0xf3 && m.ram_writes==writes_before+1,
+              "DMA overtook or duplicated an accepted CPU store");
+        m.rtl.dma_valid=0;
     }
-    m.force_ram_wait=false;
-    m.step();
-    check(m.cpu_done && !m.dma_done && !m.fetch_invalidated && m.ram_writes==writes_before+1 && m.mem[0x7200]==0xf3,
-          "RAM store did not synchronously retire on its one Avalon acceptance");
-    m.rtl.cpu_valid=0;
-    for(int i=0;i<20 && !m.dma_done;i++) m.step();
-    check(m.dma_done && (m.data&255)==0xf3 && m.ram_writes==writes_before+1,
-          "DMA overtook or duplicated an accepted CPU store");
-    m.rtl.dma_valid=0;
     pattern[0]=0x944a5ef3;
-    std::cout<<"PASS paged CPU store stalled eight clocks with held Avalon payload and following DMA read\n";
+    std::cout<<(write_back ? "PASS paged CPU store completed in its resident line, seen by a following DMA read\n"
+                           : "PASS paged CPU store stalled eight clocks with held Avalon payload and following DMA read\n");
     auto before=m.clock;
     check((m.transfer(line+1,3)&0xffff)==((pattern[0]>>8)&0xffff) && m.clock-before==hit_clocks,
           "contained halfword missed its qualified cache hit");

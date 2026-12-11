@@ -4,6 +4,11 @@
 module at_irq_probe (
     input wire clk, reset, cpu_reset, hold, irq0, irq1, manual, manual_intr, manual_ack,
     input wire [7:0] kbd_data,
+    // peek: the newest copy of a line the program has stored to that a
+    // write-back data cache has not yet written to DDR (peek_hit), else 0.
+    input wire [27:0] peek_line,
+    output logic peek_hit,
+    output logic [127:0] peek_data,
     output wire inta_req, inta_ack, inta_strobe, pic_intr, x87_irq13,
     output wire [7:0] last_vector,
     output wire [7:0] pending_exception,
@@ -73,7 +78,7 @@ module at_irq_probe (
     );
     assign av_demand = cpu.memory.ram.demand_beat;
     pcp5_at_cpu cpu (
-        .clk,.reset,.cpu_reset,.hold,.pair_enable(1'b1),.a20m(1'b0),.intr(manual ? manual_intr : pic_intr),
+        .clk,.reset,.cpu_reset,.hold,.flush(1'b0),.pair_enable(1'b1),.a20m(1'b0),.intr(manual ? manual_intr : pic_intr),
         .idle(),.inta_req,.inta_ack,.inta_vector(manual ? 8'h08 : vector),.last_vector,.x87_irq13,
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready(io_done),.io_rdata,
         .dma_valid,.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
@@ -98,4 +103,27 @@ module at_irq_probe (
     assign pending_exception=cpu.engine.scalar.processor_exception ? cpu.engine.scalar.int_vector : 8'd0;
     assign cr2=cpu.engine.scalar.cr2;
     assign tlb_flush=cpu.tlb_flush;
+    // Write-through caches mark no line modified and hold no victims, so peek_hit stays 0.
+    begin : write_back_peek
+        localparam int SET_BITS = 13;           // the data cache's sets: 2^14 lines over two ways
+        wire [SET_BITS-1:0] peek_set = peek_line[SET_BITS-1:0];
+        wire [28-SET_BITS:0] peek_tag = {1'b1, peek_line[27:SET_BITS]};
+        always_comb begin
+            peek_hit = 0; peek_data = '0;
+            for (int n = 0; n < cpu.memory.ram.VICTIMS; n++)
+                if (n < 32'(cpu.memory.ram.victim_count) &&
+                    cpu.memory.ram.victim_lines[3'(cpu.memory.ram.victim_head + 3'(n))] == peek_line) begin
+                    peek_hit = 1; peek_data = cpu.memory.ram.victim_datas[3'(cpu.memory.ram.victim_head + 3'(n))];
+                end
+            if (cpu.memory.ram.d_victim_valid && cpu.memory.ram.d_victim_line == peek_line) begin
+                peek_hit = 1; peek_data = cpu.memory.ram.d_victim_data;
+            end
+            if (cpu.memory.ram.two_way.dcache.tags0[peek_set] == peek_tag && cpu.memory.ram.two_way.dcache.mod_p0[peek_set][0]) begin
+                peek_hit = 1; peek_data = cpu.memory.ram.two_way.dcache.lines0[peek_set];
+            end
+            if (cpu.memory.ram.two_way.dcache.tags1[peek_set] == peek_tag && cpu.memory.ram.two_way.dcache.mod_p1[peek_set][0]) begin
+                peek_hit = 1; peek_data = cpu.memory.ram.two_way.dcache.lines1[peek_set];
+            end
+        end
+    end
 endmodule

@@ -123,7 +123,7 @@ module pcp5_boot_probe #(
     );
     assign av_demand = cpu.memory.ram.demand_beat;
     pcp5_at_cpu cpu (
-        .clk,.reset,.cpu_reset(cpu_reset || fast_reset),.intr(1'b0),.hold(1'b0),.pair_enable,.a20m(!a20 && !fast_a20),.idle(),
+        .clk,.reset,.cpu_reset(cpu_reset || fast_reset),.intr(1'b0),.hold(1'b0),.flush(1'b0),.pair_enable,.a20m(!a20 && !fast_a20),.idle(),
         .inta_req(),.inta_ack(1'b0),.inta_vector(8'd0),.last_vector(),.x87_irq13(),
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready(io_done),.io_rdata(device_data),
         .dma_valid(1'b0),.dma_write(1'b0),.dma_addr(24'd0),.dma_wdata(8'd0),.dma_done(),.dma_rdata(),

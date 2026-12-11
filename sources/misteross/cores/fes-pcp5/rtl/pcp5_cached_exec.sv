@@ -60,7 +60,7 @@ module pcp5_cached_exec (
     );
 
     pcp5_ram ram (
-        .clk,.reset,.idle(),.if_valid,.if_line(requested_line),.if_lookup_line(lookup_line),.if_ready,.if_data,
+        .clk,.reset,.flush(1'b0),.idle(),.if_valid,.if_line(requested_line),.if_lookup_line(lookup_line),.if_ready,.if_data,
         .if_beat_data(),.if_beat_exact(),
         .d_valid(data_valid),.d_write(data_write),.d_addr(data_addr),.d_prefetch_line(data_addr[31:4]),.d_wdata(data_wdata),
         .d_be(data_be),.d_ready(data_ready),.d_read_done(),.d_store_taken(),.store_pending(),.acked_pending(),.acked_line(),.d_detach(1'b0),.d_rdata(data_rdata),

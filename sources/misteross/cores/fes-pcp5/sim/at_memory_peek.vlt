@@ -1,0 +1,17 @@
+`verilator_config
+// The bench reads memory as the program sees it: a write-back data cache's
+// modified lines and queued victims stand in for DDR, which they are not yet in.
+public_flat_rd -module "pcp5_line_cache2" -var "lines0"
+public_flat_rd -module "pcp5_line_cache2" -var "lines1"
+public_flat_rd -module "pcp5_line_cache2" -var "tags0"
+public_flat_rd -module "pcp5_line_cache2" -var "tags1"
+public_flat_rd -module "pcp5_line_cache2" -var "mod_p0"
+public_flat_rd -module "pcp5_line_cache2" -var "mod_p1"
+public_flat_rd -module "pcp5_ram" -var "victim_lines"
+public_flat_rd -module "pcp5_ram" -var "victim_datas"
+public_flat_rd -module "pcp5_ram" -var "victim_head"
+public_flat_rd -module "pcp5_ram" -var "victim_count"
+public_flat_rd -module "pcp5_ram" -var "d_victim_valid"
+public_flat_rd -module "pcp5_ram" -var "d_victim_line"
+public_flat_rd -module "pcp5_ram" -var "d_victim_data"
+public -module "pcp5_at_memory" -var "WRITE_BACK"
