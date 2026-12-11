@@ -99,11 +99,12 @@ class BootTests(unittest.TestCase):
 
     def test_profile_gates_follow_the_clock_period(self):
         self.assertEqual(clocks.VCO_HZ, boot.pc.VCO)
-        # The held-bundle cap is min(10 ns, period - 1 ps): only a sub-10 ns
-        # period tightens the video bundles and needs the mailboxes.
+        # The held-bundle cap is min(10 ns, period - 1 ps). Every high-clock
+        # profile takes the mailboxes; bring-up keeps the fabric crossings.
         self.assertIn('min(10.0, (floor($machine_period * 1000.0) - 1.0) / 1000.0)',
                       (boot.HERE.parent / 'pc386/pc386-clocks.sdc').read_text())
-        expected = {'bringup': (None, False), 'c46': ('PCP5_HIGH_CLOCK', False),
+        expected = {'bringup': (None, False), 'c46': ('PCP5_HIGH_CLOCK', True),
+                    'c47': ('PCP5_HIGH_CLOCK', True), 'c48': ('PCP5_HIGH_CLOCK', True),
                     'target100': ('PCP5_HIGH_CLOCK', True), 'performance': (None, False)}
         for name, gates in expected.items():
             with self.subTest(profile=name):
