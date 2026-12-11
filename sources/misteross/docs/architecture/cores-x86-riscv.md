@@ -689,9 +689,10 @@ two normalized INTA requests and takes the second response on D7:D0,
 with the intervening idle clocks and extra vector Tc from the
 [Intel INTA timing description](https://bitsavers.org/components/intel/80286/1983_iAPX_286_Hardware_Reference.pdf#page=65).
 This does not model physical pin tri-state or LOCK and HOLD arbitration.
-Refill and dispatch
-alignment are working hypotheses calibrated to cold-start captures, not a
-claim to reproduce the internal implementation on all paths.
+Refill and dispatch alignment are working hypotheses calibrated to cold-start
+captures. The immediate AL path uses three clocks in a running stream and
+an extra clock at refill. A short jump redirects at the same time as a
+taken conditional jump. Near and far jumps retain provisional timings.
 
 For timing, published per-clock hardware observations take precedence over
 instruction tables and emulator accounting. For example, the pinned

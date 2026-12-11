@@ -67,6 +67,8 @@ void Replay(Vfes_286 &dut, const std::string &path) {
     std::ifstream input(path);
     Require(input.good(), "cannot open capture table: " + path);
     unsigned nops = 0, loops = 0, reads = 0, writes = 0, jnes = 0, jes = 0, unary_words = 0, compares = 0;
+    unsigned short_jumps = 0;
+    std::array<unsigned, 8> accumulator{};
     unsigned opcode, index, cs, ip, al, cx, flags, final_ip, final_al, final_cx, final_flags;
     std::string line, hash, word;
     while (std::getline(input, line)) {
@@ -121,13 +123,20 @@ void Replay(Vfes_286 &dut, const std::string &path) {
         else if (opcode == 0x75) ++jnes;
         else if (opcode == 0xff) ++unary_words;
         else if (opcode == 0x83) ++compares;
+        else if (opcode == 0xeb) ++short_jumps;
+        else if (opcode < 0x40 && (opcode & 7) == 4) ++accumulator[opcode >> 3];
         else throw std::runtime_error("unknown capture opcode");
     }
-    Require(nops == 16 && loops == 18 && reads == 44 && writes == 52 &&
+    const bool full = accumulator[0] == 5000;
+    const std::array<unsigned, 8> compact{16, 13, 16, 16, 13, 16, 16, 16};
+    for (unsigned i = 0; i < accumulator.size(); ++i)
+        Require(accumulator[i] == (full ? 5000 : compact[i]), "missing or extra AL captures");
+    Require(short_jumps == 16 && nops == 16 && loops == 18 && reads == 44 && writes == 52 &&
             jnes == 20 && jes == 28 && unary_words == 223 && compares == 109,
             "missing or extra capture rows");
     std::cout << "PC286 native: 16 NOP, 18 LOOP, 44 IN and 52 OUT at 42h/43h/61h, 20 JNE, "
-                 "28 JE, 223 memory INC/DEC, 109 memory CMP immediate silicon captures match\n";
+                 "28 JE, 223 memory INC/DEC, 109 memory CMP, 16 short JMP, "
+              << (full ? 40000 : 122) << " AL immediate silicon captures match\n";
 }
 
 void WaitStates(Vfes_286 &dut) {
@@ -236,6 +245,50 @@ void PortWidths(Vfes_286 &dut) {
     Require(dut.halted && dut.ip == sizeof(program) && dut.al == 0x45 &&
             transfer == std::size(expected) && wait_checks == 2 * transfer,
             "I/O word/byte and register/immediate program did not retire correctly");
+}
+
+void WarmPortB(Vfes_286 &dut) {
+    // IN/OR/OUT followed by IN/AND/OUT and the short jump over the
+    // alternate six-byte path. Issue the actual instructions without
+    // restarting the CPU between bus cycles.
+    constexpr uint8_t program[] = {
+        0xe4,0x61,0x0c,0x03,0xe6,0x61,
+        0xe4,0x61,0x24,0xfc,0xe6,0x61,0xeb,0x06,
+        0xe4,0x61,0x0c,0x03,0xe6,0x61,0xf4,
+    };
+    for (unsigned ip : {0x100, 0x101}) {
+        Begin(dut, true, 0, ip, 0);
+        const auto byte_at = [&](unsigned a) -> unsigned {
+            return a - ip < sizeof(program) ? program[a - ip] : 0x90;
+        };
+        unsigned read_at = 0, transfers = 0, port = 0xa0;
+        for (unsigned t = 0; t < 128 && !dut.halted && !dut.unsupported; ++t) {
+            dut.ready = dut.phase == Tc;
+            if (dut.ready) {
+                unsigned a = dut.address & ~1u;
+                if (dut.status == Code) {
+                    dut.rdata = byte_at(a) | (byte_at(a + 1) << 8);
+                } else {
+                    Require(dut.address == 0x61 && dut.lanes == 2 &&
+                            dut.status == (transfers % 2 ? Write : Read), "warm port B transfer");
+                    if (dut.status == Read) {
+                        read_at = t;
+                        dut.rdata = port << 8;
+                    } else {
+                        port = dut.wdata >> 8;
+                        Require(port == (transfers == 1 ? 0xa3 : 0xa0), "warm port B mask");
+                        // Regression for this no-wait bus, including the first
+                        // prefetch collision. ISA strobes have separate timing.
+                        Require(t - read_at == (transfers == 1 ? 10 : 9), "warm port B interval");
+                    }
+                    ++transfers;
+                }
+            }
+            Clock(dut);
+        }
+        Require(dut.halted && dut.ip == ip + sizeof(program) && transfers == 4,
+                "warm port B sequence or short jump");
+    }
 }
 
 void WarmLoop(Vfes_286 &dut) {
@@ -1981,6 +2034,7 @@ int main(int argc, char **argv) {
         Replay(dut, argv[1]);
         WaitStates(dut);
         PortWidths(dut);
+        WarmPortB(dut);
         WarmLoop(dut);
         WarmMemoryLoopRates(dut);
         SegmentEndAndUnsupported(dut);

@@ -15,12 +15,13 @@ make -C sources/misteross sim-fes-pc286
 ## First-party timing slice
 
 `sim-fes-pc286-native` advances the RTL by one guest clock per tick.
-It checks each Ti/Ts/Tc against 510 cold-start
+It checks each Ti/Ts/Tc against 648 cold-start
 [SingleStepTests/80286 hardware captures](https://github.com/SingleStepTests/80286/tree/9f14df00aa67b14ac8f4d3b8e078fa558729ea06)
 from a Harris N80C286-12. This covers the first 16 unprefixed NOPs, 18 `LOOP`
 cases (eight even and eight odd taken targets and both fall-through cases),
 20 `JNE` and 28 `JE` cases, 223 direct word `INC` and `DEC` cases, 109 direct
-word `CMP` immediate cases, and all unprefixed immediate byte `IN` and
+word `CMP` immediate cases, 16 short jumps, 122 accumulator-immediate
+operations and all unprefixed immediate byte `IN` and
 `OUT` cases for `42h`, `43h` and `61h` at that corpus revision. The memory
 cases start from even instruction addresses.
 It checks latched address and active byte lanes at Ts, active write data at Tc,
@@ -32,6 +33,16 @@ transfers. The captured data addresses are expressed as offsets within
 DS, which is zero in the replay. One aligned `DEC` case (3094) starts its
 read one clock earlier than the other aligned word cases and remains open.
 The odd `CMP` replay covers cases that record both expected operand bytes.
+
+All eight AL immediate operations in this group have their halt notification
+at T12 in the pinned cold-start traces. The old core reached T9. The
+[Intel instruction timings](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=288)
+give three execution clocks. The model adds one clock for the first
+instruction after refill. Extending this cold-start cost to branch targets
+is provisional. The short jump target starts at T10, as for a taken Jcc.
+A running no-wait test checks the port B mask and the read-to-write
+interval at both code parities. The OR and AND paths in this sequence
+measure 10 and 9 guest clocks respectively without an ISA device.
 
 `sim-fes-pc286-native` also runs the native CPU's fabric-clock test. A 100 MHz
 fabric supplies a 12 MHz guest enable, and the CPU keeps its state between
@@ -49,7 +60,7 @@ A20, byte and word ISA accesses, PIT2 speaker output, and two independent
 PIC acknowledge cycles for IRQ0. It returns through IRET, then reads
 and executes a test boot sector at LBA 201,268 using ATA PIO. The bench checks all
 512 sector bytes in RAM, the 64 disk beats and 256 word reads. A short
-port B IN/OR/OUT sequence measures 134 fabric clocks (1.34 µs) from the
+port B IN/OR/OUT sequence measures 142 fabric clocks (1.42 µs) from the
 read strobe to the write strobe on this path. The ATA sector and RAM are
 bench fixtures.
 
@@ -81,11 +92,18 @@ fall-through time. Warm instruction overlap and motherboard timing still
 need hardware captures.
 
 To regenerate [the compact oracle](sim/reference/harris-12mhz.tsv), use
-[extract.py](sim/reference/extract.py) with the pinned revision's `74.MOO.gz`,
-`75.MOO.gz`, `83.7.MOO.gz`, `90.MOO.gz`, `E2.MOO.gz`, `E4.MOO.gz`, `E6.MOO.gz`, `FF.0.MOO.gz`,
-`FF.1.MOO.gz` and `revocation_list.txt` in one
-directory. The script checks their SHA-256 digests and keeps the originating
-case numbers and hashes. CI runs offline from the checked-in table.
+[extract.py](sim/reference/extract.py) with the pinned revision's
+`v1_real_mode` captures and `revocation_list.txt` in one directory. The
+script lists required names and SHA-256 digests in `SOURCES` and retains
+the case numbers and hashes. The offline table covers all 13 `OR AL,03h`
+and 13 `AND AL,FCh` samples and the first 16 cases for each remaining AL
+operation. For the full set of 40,000 AL immediate cases and the other 526
+captures, run these commands from `sources/misteross`.
+
+```sh
+python3 cores/fes-pc286/sim/reference/extract.py --all-al "$CAPTURES" >build/harris-all-al.tsv
+make sim-fes-pc286-native PC286_REFERENCE=build/harris-all-al.tsv
+```
 
 ## FreeDOS through the AT disk controller
 
@@ -266,6 +284,7 @@ The export preserves any existing file at that path.
 
 ### Ultima VI lute capture
 
+The following results predate the AL and short jump timing corrections.
 The matched 12 MHz runs used the same private save, no-music game files,
 FreeDOS floppy, VGA BIOS and key sequence. From Iolo's inventory, press U,
 Tab, Right, then Enter to select the lute. Replay keys 6 and 1 while

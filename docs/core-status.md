@@ -482,7 +482,7 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 ## PC/AT 286 CPU development
 
 The [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
-has a first-party RTL timing slice that matches 510 Harris 286 cold-start
+has a first-party RTL timing slice that matches 648 Harris 286 cold-start
 captures and a separate SPK286 speaker control. In a diagnostic ROM and RAM
 fixture, the FreeDOS FAT12 loader loads `KERNEL.SYS`. Its kernel unpacks
 itself, relocates to high conventional memory and reaches the `A:\>`
@@ -496,7 +496,7 @@ memory services let FreeDOS load a 286 XMS driver and run DOS in the HMA.
 The guest loads a private character save, renders the opening battle and
 accepts Iolo's inventory and lute commands. The trace captured the game's
 port `61h` writes, and initializing PIT channel 2 in the AT boot ROM
-restored the simulated lute output. Both notes remain roughly 13% below
+restored the simulated lute output. The original notes measured roughly 13% below
 the historical 12.5 MHz 86Box capture. See the [paired note and timing
 measurements](../sources/misteross/cores/fes-pc286/README.md#ultima-vi-lute-capture).
 The longer [native AT boot test](../sources/misteross/cores/fes-pc286/README.md#freedos-through-the-at-disk-controller)

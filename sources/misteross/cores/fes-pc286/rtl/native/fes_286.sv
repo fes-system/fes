@@ -907,7 +907,8 @@ module fes_286 (
                                      next_ip + (op == 8'he9 ? insn[23:8] : {{8{insn[15]}}, insn[15:8]});
                         branch_base <= op == 8'hea ? linear(insn[39:24], 16'd0) : base;
                         branch_cs <= op == 8'hea ? insn[39:24] : segment[CS];
-                        clocks_left <= 4;
+                        // Short JMP and taken Jcc start the target at T10.
+                        clocks_left <= op == 8'heb ? 3 : 4;
                         eu <= EU_REDIRECT;
                     end
                     8'hfa, 8'hfb, 8'hfc, 8'hfd: begin
@@ -939,6 +940,11 @@ module fes_286 (
                             if (alu_op != 7 && !alu_test) write_reg(alu_dest, word_op, alu_result);
                             commit_alu_flags(alu_flags);
                             ip <= next_ip;
+                            // AL,imm8 takes three execution clocks. A cold
+                            // Harris trace leaves one more clock before HLT.
+                            // Apply that refill cost at redirect targets too.
+                            if (alu_accumulate && !word_op && !alu_test)
+                                clocks_left <= first_after_refill ? 3 : 2;
                         end
                     end
                     8'hf6, 8'hf7: if (test_immediate) begin

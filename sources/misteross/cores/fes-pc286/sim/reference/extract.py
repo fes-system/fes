@@ -8,7 +8,18 @@ from pathlib import Path
 import struct
 
 REV = "9f14df00aa67b14ac8f4d3b8e078fa558729ea06"
+AL_IMMEDIATE = range(0x04, 0x40, 8)
+SPEAKER_MASK = {0x0c: 3, 0x24: 0xfc}
 SOURCES = {
+    "04.MOO.gz": "10bf2a3972c2758871652a91a99cb5b1fa05496b1a0f9f3b6006f1cbd4a7c16b",
+    "0C.MOO.gz": "da557c44d3b3a10e9be93e31a1b55af1e090c9a40193f82be5b5749a5447b1c3",
+    "14.MOO.gz": "dc3c98a5fcc0c500f3bb8c3adff75519e2e5a84ea190bb1a4fb1705ff465e9f4",
+    "1C.MOO.gz": "6132f72525a98f22f3a1463f5cf4556a48b7119f401bf6377e019dfcf6d23fe9",
+    "24.MOO.gz": "27f32712261f3e59da3c8773acb7f70961e24e3cd28f8f7bbb4af8229f564999",
+    "2C.MOO.gz": "051be9dbd3777a58e383b7e6e42df404e805cdc4ba0775af32c31a156c4c42ff",
+    "34.MOO.gz": "251e778458b66e36c215f0e3b1a09d47b4da9e84cc8a020cca67fc6e0e84c8fd",
+    "3C.MOO.gz": "5aafc339ae0c0d566f353e8867e3ca0ea6a86667db693ad510e86a80174173bb",
+    "EB.MOO.gz": "632193471b36fb499c1c049fee7304f236930746ae4d8f4dfc62da01fdce07f8",
     "74.MOO.gz": "04ac839831ec5dc1eb1b09a56b1ce0fe73b77f6e8444663082e4dc678f798d7a",
     "75.MOO.gz": "79152bd4ee2583d7ef0e6fed4c5291f9abee5d55c9bf9cb648f2787cbf8b7baa",
     "83.7.MOO.gz": "1eef067d36d2cde91931aaa2c0da1cd68c640b220ea8391fd0eafb1637cf15f8",
@@ -74,15 +85,19 @@ def checked(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture_directory", type=Path)
-    directory = parser.parse_args().capture_directory
+    parser.add_argument("--all-al", action="store_true", help="include all 40,000 AL immediate captures")
+    args = parser.parse_args()
+    directory = args.capture_directory
     revoked = set(checked(directory / "revocation_list.txt").decode("ascii").splitlines())
     print(f"# SingleStepTests/80286 {REV}")
     print("# opcode index hash CS IP AL CX FLAGS final_IP final_AL final_CX final_FLAGS per-clock-T-state records")
     for name in ("90.MOO.gz", "E2.MOO.gz", "E4.MOO.gz", "E6.MOO.gz", "74.MOO.gz", "75.MOO.gz",
-                 "FF.0.MOO.gz", "FF.1.MOO.gz", "83.7.MOO.gz"):
+                 "FF.0.MOO.gz", "FF.1.MOO.gz", "83.7.MOO.gz", "EB.MOO.gz",
+                 *(f"{op:02X}.MOO.gz" for op in AL_IMMEDIATE)):
         opcode = int(name[:2], 16)
         emitted = 0
         branch_counts = [0, 0, 0]
+        jump_counts = [0, 0, 0, 0]
         # Fall-through, the backward target used by the game loop, and
         # other targets (even/odd) outside the initial fetch window.
         jcc_limits = (16, 4, 4, 4) if opcode == 0x74 else (8, 4, 4, 4)
@@ -97,7 +112,7 @@ def main():
             actual = parts[b"BYTS"][4:]
             if opcode == 0x90:
                 matches = actual == b"\x90\xf4"
-            elif opcode in (0x74, 0x75, 0xe2, 0xe4, 0xe6):
+            elif opcode in AL_IMMEDIATE or opcode in (0x74, 0x75, 0xe2, 0xe4, 0xe6, 0xeb):
                 matches = len(actual) == 3 and actual[0] == opcode and actual[2] == 0xf4
                 if matches and opcode in (0xe4, 0xe6):
                     # PIT2 count, PIT control and AT port B use both byte lanes.
@@ -117,7 +132,22 @@ def main():
             initial = registers(parts[b"INIT"])
             final = {**initial, **registers(parts[b"FINA"])}
             memory_base = 0
-            if opcode == 0xe2:
+            if opcode in AL_IMMEDIATE and not args.all_al:
+                # Cover every OR AL,03h and AND AL,FCh, plus a bounded
+                # sample of each remaining accumulator operation.
+                if opcode in SPEAKER_MASK:
+                    if actual[1] != SPEAKER_MASK[opcode]:
+                        continue
+                elif emitted == 16:
+                    break
+            elif opcode == 0xeb:
+                # Four forward and backward jumps to each target parity.
+                delta = 2 + int.from_bytes(actual[1:2], "little", signed=True)
+                kind = 2 * (delta < 0) + ((initial["ip"] + delta) & 1)
+                if abs(delta) < 8 or jump_counts[kind] == 4:
+                    continue
+                jump_counts[kind] += 1
+            elif opcode == 0xe2:
                 target_odd = (initial["ip"] + 2 + actual[1]) & 1
                 branch_kind = 0 if initial["cx"] == 1 else 1 + target_odd
                 if branch_counts[branch_kind] == (2 if branch_kind == 0 else 8):
@@ -161,6 +191,12 @@ def main():
             emitted += 1
             if opcode == 0x90 and emitted == 16:
                 break
+        if opcode in AL_IMMEDIATE:
+            expected = 5000 if args.all_al else 13 if opcode in SPEAKER_MASK else 16
+            if emitted != expected:
+                raise ValueError(f"incomplete AL captures for {name}: {emitted}")
+        if opcode == 0xeb and jump_counts != [4, 4, 4, 4]:
+            raise ValueError(f"incomplete short JMP captures: {jump_counts}")
         if opcode == 0xe2 and branch_counts != [2, 8, 8]:
             raise ValueError(f"incomplete branch captures: {branch_counts}")
         if opcode in (0x74, 0x75) and tuple(jcc_counts) != jcc_limits:
