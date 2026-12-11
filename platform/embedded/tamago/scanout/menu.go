@@ -75,7 +75,7 @@ type MenuLimits struct {
 }
 
 func (l MenuLimits) Validate() error {
-	if l.Now == nil || l.Yield == nil || l.Timeout <= 0 || l.Timeout > time.Second || l.MaxPolls == 0 || l.MaxPolls > 64 ||
+	if l.Now == nil || l.Yield == nil || l.Timeout <= 0 || l.Timeout > time.Second || l.MaxPolls == 0 || l.MaxPolls > 512 ||
 		l.PublicationTimeout <= 0 || l.PublicationTimeout > 4*time.Second {
 		return ErrReaderArgument
 	}

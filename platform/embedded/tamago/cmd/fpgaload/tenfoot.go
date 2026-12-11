@@ -131,10 +131,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		load, done := context.WithTimeout(context.Background(), 100*time.Second)
 		c64Package, c64Receipt := de25nano.C64NetworkScope()
 		programService, err = nativefabric.NewProgramServiceWithMenu(load, loader, store, de25nano.ReserveConfiguration, limits,
-			nativefabric.ProgramMenuOptions{NetworkInMenuOnly: de25nano.NetworkInMenuOnly(), C64NetworkPackageID: c64Package, C64MACReceipt: c64Receipt, StandardMACReceipt: de25nano.NetworkMACReceipt(), Request: startup.Menu, Reserve: de25nano.ReserveMenuMemory, BandConverter: bandConverter,
+			nativefabric.ProgramMenuOptions{NetworkInMenuOnly: de25nano.NetworkInMenuOnly(), C64NetworkPackageID: c64Package, C64MACReceipt: c64Receipt, StandardMACReceipt: de25nano.NetworkMACReceipt(), Request: startup.Menu, Reserve: de25nano.ReserveMenuMemory, BandConverter: bandConverter, SkipArenaReadback: expectedVerifyMenuArena != "1",
 				Observe: emitProgramMenu,
 				Limits: scanout.MenuLimits{PublicationTimeout: 4 * time.Second,
-					ReaderLimits: scanout.ReaderLimits{Timeout: time.Second, MaxPolls: 64, Now: time.Now, Yield: func() { time.Sleep(time.Millisecond) }}}})
+					ReaderLimits: scanout.ReaderLimits{Timeout: time.Second, MaxPolls: 512, Now: time.Now, Yield: func() { time.Sleep(200 * time.Microsecond) }}}})
 		done()
 	} else {
 		programService, err = nativefabric.NewProgramService(loader, store, de25nano.ReserveConfiguration, limits)
@@ -343,6 +343,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 
 	display := "serial-state-only"
 	if paired {
+		serialPlatform.SetMenuFrameInterval(16 * time.Millisecond)
 		menu, menuErr := nativefabric.NewProgramMenuPlatform(programService, platform, device.Framebuffer)
 		if menuErr != nil {
 			panic(menuErr)

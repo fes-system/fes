@@ -84,6 +84,7 @@ type ProgramSerialPlatform struct {
 	emit                func(context.Context, []byte) error
 	decoder             input.Decoder
 	last                time.Time
+	menuFrameInterval   time.Duration
 	previous            []byte
 	quit                bool
 	stopQueued          bool
@@ -172,6 +173,16 @@ func (p *ProgramSerialPlatform) Ready() <-chan struct{} { return p.ready }
 // alongside console RX.
 func (p *ProgramSerialPlatform) SetInputReady(ready <-chan struct{}) { p.inputReady = ready }
 
+// SetMenuFrameInterval overrides the idle frame interval used while the native
+// service is in ProgramReady (for example, 16ms for 60 Hz scanout pacing).
+// Zero or negative restores the default 50ms interval.
+func (p *ProgramSerialPlatform) SetMenuFrameInterval(d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
+	p.menuFrameInterval = d
+}
+
 func (p *ProgramSerialPlatform) wakeNext() { p.wakePending = true }
 
 func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput, error) {
@@ -181,7 +192,11 @@ func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput
 	if err := ctx.Err(); err != nil {
 		return tenfoot.PlatformInput{}, err
 	}
-	delay := 50*time.Millisecond - time.Since(p.last)
+	interval := 50 * time.Millisecond
+	if p.menuFrameInterval > 0 && p.service.Status().State == ProgramReady {
+		interval = p.menuFrameInterval
+	}
+	delay := interval - time.Since(p.last)
 	if p.wakePending {
 		p.wakePending = false
 		delay = 0

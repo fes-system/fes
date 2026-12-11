@@ -46,6 +46,7 @@ type MenuSession struct {
 	storageAttempted          bool
 	storageResumed            bool
 	nextAttempted             bool
+	skipArenaReadback         bool
 }
 
 // MenuSessionReturn exists only after independent secure master-stop, exact
@@ -61,16 +62,16 @@ type MenuSessionReturn struct {
 }
 
 func (v *HPSContextVerifier) OpenMenuSession(ctx context.Context, control, access []byte, transfer *ConfigurationTransfer, limits scanout.MenuLimits) (session *MenuSession, err error) {
-	return v.openMenuSession(ctx, ctx, control, access, transfer, limits, nil, nil)
+	return v.openMenuSession(ctx, ctx, control, access, transfer, limits, nil, nil, false)
 }
 
 // OpenMenuSessionWithConverter opens a MenuSession wired to an optional
 // parallel RGBABandConverter (such as an smp.Pool) for direct slot conversion.
 func (v *HPSContextVerifier) OpenMenuSessionWithConverter(ctx context.Context, control, access []byte, transfer *ConfigurationTransfer, limits scanout.MenuLimits, converter scanout.RGBABandConverter) (session *MenuSession, err error) {
-	return v.openMenuSession(ctx, ctx, control, access, transfer, limits, nil, converter)
+	return v.openMenuSession(ctx, ctx, control, access, transfer, limits, nil, converter, false)
 }
 
-func (v *HPSContextVerifier) openMenuSession(ctx, lifetime context.Context, control, access []byte, transfer *ConfigurationTransfer, limits scanout.MenuLimits, program *selectedProgram, converter scanout.RGBABandConverter) (session *MenuSession, err error) {
+func (v *HPSContextVerifier) openMenuSession(ctx, lifetime context.Context, control, access []byte, transfer *ConfigurationTransfer, limits scanout.MenuLimits, program *selectedProgram, converter scanout.RGBABandConverter, skipArenaReadback bool) (session *MenuSession, err error) {
 	if v == nil || ctx == nil || lifetime == nil || limits.Validate() != nil {
 		return nil, scanout.ErrReaderArgument
 	}
@@ -110,7 +111,8 @@ func (v *HPSContextVerifier) openMenuSession(ctx, lifetime context.Context, cont
 	comparison := new(arenaComparison)
 	if !v.readerMemoryReady || v.menuMemory == nil || v.readerMemoryRegion == nil ||
 		v.readerMemoryRegion.Address != v.menuMemory.CPUBase || uint64(len(v.readerMemoryRegion.Bytes)) != v.menuMemory.ArenaBytes ||
-		v.readerMemoryRegion.OrderFrameStores == nil || !comparison.equal(v.readerMemoryRegion.Bytes, v.menuExpected) {
+		v.readerMemoryRegion.OrderFrameStores == nil || len(v.menuExpected) != len(v.readerMemoryRegion.Bytes) ||
+		(!skipArenaReadback && !comparison.equal(v.readerMemoryRegion.Bytes, v.menuExpected)) {
 		return nil, errors.New("native menu: fresh full pinned arena required")
 	}
 	if transfer == nil || transfer.binding == nil {
@@ -153,7 +155,7 @@ func (v *HPSContextVerifier) openMenuSession(ctx, lifetime context.Context, cont
 		}
 	}
 	s := &MenuSession{storage: b.handoff, comparison: comparison, verifier: v, region: v.readerMemoryRegion, bytes: v.readerMemoryRegion.Bytes, source: source, opened: source.Bridges,
-		bridges: &FirmwareBridges{cpu: cpu}, context: lifetime, operationContext: ctx, controlSHA: sha256.Sum256(control), accessSHA: sha256.Sum256(access)}
+		bridges: &FirmwareBridges{cpu: cpu}, context: lifetime, operationContext: ctx, controlSHA: sha256.Sum256(control), accessSHA: sha256.Sum256(access), skipArenaReadback: skipArenaReadback}
 	s.self = s
 	session = s
 	v.menuSession = s
@@ -266,6 +268,9 @@ func (s *MenuSession) progress() error {
 func (s *MenuSession) checkArena() error {
 	if err := s.checkRegion(); err != nil {
 		return err
+	}
+	if s.skipArenaReadback {
+		return s.progress()
 	}
 	// Read every arena byte afresh through private scratch, including both
 	// slots and their padding. No hash or earlier comparison substitutes for it.
@@ -438,7 +443,11 @@ func (m *menuFrameMemory) DirectSlot(slot uint32) (dstBase uintptr, mirrorBase u
 	if base+3686400 > uint64(len(s.bytes)) || len(s.verifier.menuExpected) != len(s.bytes) {
 		return 0, 0, 0, false
 	}
-	return uintptr(unsafe.Pointer(&s.bytes[base])), uintptr(unsafe.Pointer(&s.verifier.menuExpected[base])), 3686400, true
+	var mirror uintptr
+	if !s.skipArenaReadback {
+		mirror = uintptr(unsafe.Pointer(&s.verifier.menuExpected[base]))
+	}
+	return uintptr(unsafe.Pointer(&s.bytes[base])), mirror, 3686400, true
 }
 
 // RecordDirectWrite accounts for one completed direct-slot band conversion.
@@ -458,7 +467,9 @@ func (m *menuFrameMemory) Write(offset uint64, data []byte) error {
 	}
 	// The presenter's menuMemory.Write brackets this bounded copy with
 	// the session's live ownership check on both sides.
-	copy(s.verifier.menuExpected[offset:offset+uint64(len(data))], data)
+	if !s.skipArenaReadback {
+		copy(s.verifier.menuExpected[offset:offset+uint64(len(data))], data)
+	}
 	copy(s.bytes[offset:offset+uint64(len(data))], data)
 	m.written += uint64(len(data))
 	return nil

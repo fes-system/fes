@@ -23,6 +23,8 @@ type fakeMenuIO struct {
 	sequence   uint32
 	slot       uint32
 	flags      uint32
+	delayPolls int
+	seqPolls   int
 	writes     []uint32
 }
 
@@ -61,6 +63,13 @@ func (f *fakeMenuIO) Read32(offset uint32) (uint32, error) {
 	case menuResultLo + 8:
 		return f.sequence, nil
 	case menuResultLo + 12:
+		if f.seqPolls < f.delayPolls {
+			f.seqPolls++
+			if f.sequence > 0 {
+				return f.sequence - 1, nil
+			}
+			return 0, nil
+		}
 		return f.sequence, nil
 	case menuResultLo + 16:
 		return 0, nil
@@ -96,6 +105,7 @@ func (f *fakeMenuIO) Write32(offset, value uint32) error {
 		f.slot = value
 	} else if offset == menuCommand {
 		f.flags = menuRunning | menuSubmitReady
+		f.seqPolls = 0
 	}
 	f.writes = append(f.writes, offset, value)
 	return nil
@@ -376,5 +386,42 @@ func TestMenuPresenterDirectOwnsAndConverterFailureRetires(t *testing.T) {
 	var mf *MenuFailure
 	if _, err := m2.PresentFrame(context.Background(), frame); !errors.As(err, &mf) || mf.Stage != "copy" || !m2.retired || mem2.publishes != 0 {
 		t.Fatalf("expected retired MenuFailure at copy stage, got %v retired=%t publishes=%d", err, m2.retired, mem2.publishes)
+	}
+}
+
+func TestMenuLimitsHighPollBudget(t *testing.T) {
+	want := embeddedcontrol.Identity{ABI: MenuControlABI, Build: [4]uint32{1, 2, 3, 4}}
+	limits := MenuLimits{
+		ReaderLimits:       ReaderLimits{Timeout: time.Second, MaxPolls: 512, Now: time.Now, Yield: func() {}},
+		PublicationTimeout: 4 * time.Second,
+	}
+	if err := limits.Validate(); err != nil {
+		t.Fatalf("expected MaxPolls=512 to validate, got %v", err)
+	}
+	over := limits
+	over.MaxPolls = 513
+	if err := over.Validate(); !errors.Is(err, ErrReaderArgument) {
+		t.Fatalf("expected MaxPolls=513 to fail with ErrReaderArgument, got %v", err)
+	}
+
+	frame := makeTestMenuFrame(19)
+	io := newFakeMenuIO(want, 1)
+	io.delayPolls = 80
+	mem := newDirectMenuMem(true)
+	conv := &fakeDualConverter{frame: frame, mem: mem}
+	pollLimits := MenuLimits{
+		ReaderLimits:       ReaderLimits{Timeout: time.Second, MaxPolls: 256, Now: time.Now, Yield: func() {}},
+		PublicationTimeout: 4 * time.Second,
+	}
+	m, err := NewMenuPresenter(context.Background(), MenuHooks{IO: io, Memory: mem, BandConverter: conv, Owns: func() error { return nil }}, want, 1, 0x95000000, pollLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, err := m.PresentFrame(context.Background(), frame)
+	if err != nil {
+		t.Fatalf("expected PresentFrame to complete after 80 polls with MaxPolls=256, got %v", err)
+	}
+	if obs.Sequence != 1 || io.seqPolls != 80 {
+		t.Fatalf("unexpected observation=%+v seqPolls=%d", obs, io.seqPolls)
 	}
 }
