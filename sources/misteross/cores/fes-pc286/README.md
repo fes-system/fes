@@ -179,6 +179,31 @@ the probe. Save in the game and wait for it to return to play before sending
 `stop`. The probe exports the modified disk to that path when it stops.
 The export preserves any existing file at that path.
 
+### Ultima VI lute capture
+
+The matched 12 MHz runs used the same private save, no-music game files,
+FreeDOS floppy, VGA BIOS and key sequence. From Iolo's inventory, press U,
+Tab, Right, then Enter to select the lute. Replay keys 6 and 1 while
+`Use-lute` is visible. The note window starts at the PIT channel 2 reload
+of 60, and contains 2,001 port `61h` read/write pairs including the final
+speaker-off write. The common pass intervals were 577 and 581 guest
+clocks. The median read-to-write interval was 15 guest clocks (1.25 µs)
+in both ROM versions.
+
+With the earlier ROM, both notes gated the speaker with zero output edges.
+The ROM's PIT2 setup restores the 19.885 kHz carrier. Across two repeats
+per key the simulated speaker envelope measured 832.67 Hz for key 6 and
+496.81 Hz for key 1. The [12.5 MHz 86Box Award SCAT capture](../../../../docs/validation/2026-11-14-pc386-u6-u7-reference/summary.md#pitch-result)
+measured 962.95 Hz and 573.56 Hz. The simulated notes are 13.53% and
+13.38% below those measurements. The game calibrates its delay against the
+timer tick, so these frequencies are compared as observed.
+
+The shortened U6CAL3 workload measured the calibration and delay in the
+same guest after the verified DOS prompt. With zero and one RAM wait
+clock, the delay-to-calibration ratios were 0.70827 and 0.69280. Median
+calibrated pass costs were 582 and 579 clocks. The historical 86Box
+reference ratio was 0.6217. The physical board comparison remains open.
+
 ## SPK286 speaker control
 
 `sim-fes-pc286-speaker` retains the separate SPK286-based 12 MHz guest wrapper.
@@ -195,12 +220,6 @@ bus completions, ISA strobes, instruction retirement and speaker edges on the
 same clock axis. It uses no proprietary ROM, DOS image or game files.
 
 ## What must still be measured
-
-The [earlier Ultima VI capture](../../../../docs/validation/2026-11-14-pc386-u6-u7-reference/summary.md#pitch-result)
-found the 386 preset's two lute notes about 13% below the 12.5 MHz 86Box
-reference, even though its CPU benchmark was faster. The lute uses software
-delays and port `61h` transitions, so a correct PIT carrier or a matching
-benchmark does not establish a correct lute pitch.
 
 The hardware corpus stops at an injected HLT. Its clock counts are evidence
 for the covered sequences, not for warm instruction streams, real AT wait

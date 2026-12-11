@@ -495,9 +495,11 @@ timer interrupts and asset decompression. The AT fixture's 8042 A20 and BIOS
 memory services let FreeDOS load a 286 XMS driver and run DOS in the HMA.
 The guest loads a private character save, renders the opening battle and
 accepts Iolo's inventory and lute commands. The trace captured the game's
-port `61h` writes during four note attempts. Lute pitch and physical-board
-timing remain open.
-The PC386 preset is unchanged.
+port `61h` writes, and initializing PIT channel 2 in the AT boot ROM
+restored the simulated lute output. Both notes remain roughly 13% below
+the historical 12.5 MHz 86Box capture. See the [paired note and timing
+measurements](../sources/misteross/cores/fes-pc286/README.md#ultima-vi-lute-capture).
+Physical-board timing remains open.
 
 ## pc386 machine, phases M1 to M5
 
