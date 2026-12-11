@@ -529,7 +529,9 @@ render, active raster or writer. GPJ1 keeps the bookends across that reset.
 CPU restart and the other PVR soft-reset bits still cancel the interval.
 
 The SH-4 distinguishes instruction fetch, operand read, dirty victim
-writeback and other stores using the held bus winner. The AXI observer
+writeback and other stores using the held bus winner. A store queue draining
+to work RAM counts as a WRAM store. A TA-directed drain stays in the SQ
+bucket. The AXI observer
 captures that transaction's type and token at the actual CPU-owned WRAM
 grant. It holds them through the last logical reply and does not infer an
 owner from shared AXI traffic or a sampled PC. A stale token or inconsistent

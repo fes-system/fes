@@ -6,8 +6,10 @@ module gapc_cpu_roles (
     output logic [6:0] raw_roles,
     output logic irq_take,sleep_exit
 );
-    wire owned_operand = cpu_bus_active && !bus_fetch && !bus_sq;
-    wire wram = owned_operand && mem_region==3'b011;
+    // The selected SQ winner can drain to WRAM. Only a TA-directed drain
+    // participates in sq_pending, so don't exclude a WRAM write from this role.
+    wire owned_data = cpu_bus_active && (bus_sq || !bus_fetch);
+    wire wram = owned_data && mem_region==3'b011;
     // Do not call any other external address a *selected peripheral*
     // absent actual bram_system target/owner and its handshake.
     assign raw_roles = !core_reset ? {commit,asleep,fp_pending,sq_pending,wram,1'b0,fetch_wait} : '0;

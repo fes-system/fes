@@ -13,7 +13,7 @@ OUTPUT_KEY = "gapc_joined_rtl_sha256"
 PORTS = {
     "fes_sh4.sv": (
         "4f919b15cfdba8fc38521cfeed259b48fc80791f44d97c211fc74fc3749d988e",
-        "c46d43c57ed51cd00ccee0426c22a801d2d1beef7c0ceed93ff85e36b4bbd9e8",
+        "6a3cec6c7b66c2233b31d2df71300d637b58ff2f608c4f096c7d61273768ec95",
         (
             ((
                 b'    output logic [6:0] trace_gapk_cpu_base,\n'
@@ -48,8 +48,9 @@ PORTS = {
                 b'    end\n'
                 b'    always_comb begin\n'
                 b'        gap_wram_kind=0;\n'
-                b"        if (!core_reset && bus_state!=BUS_IDLE && !bus_sq && mem_addr[28:26]==3'b011) begin\n"
-                b'            if (bus_fetch) gap_wram_kind=1;\n'
+                b"        if (!core_reset && bus_state!=BUS_IDLE && mem_addr[28:26]==3'b011) begin\n"
+                b'            if (bus_sq) gap_wram_kind=4;\n'
+                b'            else if (bus_fetch) gap_wram_kind=1;\n'
                 b'            else if (mem_wstrb==0) gap_wram_kind=2;\n'
                 b"            else gap_wram_kind=gap_wram_victim ? 3'd3 : 3'd4;\n"
                 b'        end\n'

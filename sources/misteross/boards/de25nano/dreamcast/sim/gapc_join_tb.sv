@@ -29,6 +29,14 @@ module gapc_join_tb;
     bit [2:0] pvr_soft_reset;
     logic abort;
     gapc_abort_role reset_role(.*);
+    bit sq_probe_active,sq_probe_ta;
+    logic [2:0] sq_probe_region;
+    logic [6:0] sq_probe_roles;
+    gapc_cpu_roles sq_cpu_role(.core_reset(reset),.commit(1'b0),.asleep(1'b0),
+        .fp_pending(1'b0),.sq_pending(sq_probe_ta),.fetch_wait(1'b0),
+        .cpu_bus_active(sq_probe_active),.bus_fetch(1'b0),.bus_sq(1'b1),
+        .mem_region(sq_probe_region),.take_interrupt(1'b0),.nmi_ready(1'b0),
+        .raw_roles(sq_probe_roles),.irq_take(),.sleep_exit());
     localparam int BAND=6;
     fes_dreamcast_gap_related #(.JOIN_BAND_CYCLES(BAND),.MAX_CYCLES(64)) dut(
         .holly_events(4'b0),.irq_take(1'b0),.vblank(1'b0),.other(1'b0),.sleep_exit(1'b0),.*
@@ -286,7 +294,43 @@ module gapc_join_tb;
         repeat(3) pause_bus();
         check_health(1,0,1,0,0,0,0,2); // the discarded histogram isn't charged twice
         read_axi(1,1,32'hd400b8c0);
-        $display("PASS joined slots, exact discard causes, watchdog and recorder busy, and health reset");
+
+        // The same CPU SQ bus winner can target WRAM or the TA aperture.
+        // Show that store phases close in the WRAM bins and don't absorb TA.
+        reset=1; repeat(6) pause_bus(); reset=0;
+        slots=0; foreach (expected[i]) expected[i]=0;
+        sq_probe_region=3'b011; #1ps;
+        assert(sq_probe_roles==0); // a deselected SQ does not own WRAM
+        sq_probe_active=1; #1ps;
+        assert(sq_probe_roles==7'h04);
+        preceding_raster(1,0);
+        writer_done=1;
+        sample_pair(2,4'hc,7'h4c,sq_probe_roles,sq_probe_roles,27,27);
+        sample_pair(3,4'hc,7'h4c,sq_probe_roles,sq_probe_roles,28,28);
+        sample_pair(4,4'hc,7'h4c,sq_probe_roles,sq_probe_roles,29,29);
+        sample_pair(6,4'hc,7'h4c,sq_probe_roles,sq_probe_roles,30,30);
+        sample_pair(0,4'h0,7'h4c,sq_probe_roles,sq_probe_roles,26,26);
+        sq_probe_region=3'b100; sq_probe_ta=1; #1ps;
+        assert(sq_probe_roles==7'h08);
+        sq_offer=1; sq_push=1;
+        sample_pair(0,4'h0,7'h40,sq_probe_roles,sq_probe_roles,3,3);
+        sq_offer=0; sq_push=0; sq_bridge_ack=1;
+        sample_pair(0,4'h0,7'h40,sq_probe_roles,sq_probe_roles,3,3);
+        sq_bridge_ack=0;
+        wram_phase=0; cpu_roles=0; cpu_wram=0;
+        next_start(); repeat(350) pause_bus();
+        check_health(1,0,0,0,0,1,1,3);
+        read_slot(8'hb1); assert(trace_value==3); // the lease does not restart on reset
+        read_slot(8'hb6); assert(trace_value*2==32'(slots));
+        read_slot(8'h8c); assert(trace_value==0);
+        repeat(2) begin read_slot(8'h8d); assert(trace_value==0); end
+        foreach (expected[i]) begin
+            read_slot(8'h8d);
+            assert(trace_value==32'(expected[i])) else
+                $fatal(1,"WRAM SQ versus TA: bucket %0d got %0d expected %0d",i,trace_value,expected[i]);
+        end
+        read_slot(8'hb2);
+        $display("PASS joined slots, separate WRAM-store and TA-SQ bins, exact discard causes and health reset");
         $finish;
     end
     initial begin
