@@ -6,6 +6,10 @@ capture, execution, and retirement with registers. Only one instruction is in
 flight in the execution pipeline. A separate fetch stage looks up the next
 halfword while the current instruction executes. Sequential register instructions
 with warm cache hits and direct addressing retire every three clocks.
+When a delayed branch consumes its slot at retirement, fetch can look up
+the branch destination while the slot executes. This requires an aligned
+target in the same direct, cacheable region and excludes RTE. The slot
+still retires first, and a store or exception can discard the lookup.
 
 The banked integer register file uses two synchronous read/write ports,
 with operand reads in decode and writes at retirement. Destination writes
@@ -16,9 +20,9 @@ Warm reset retains their contents. The storage requests M20K inference.
 The 8 KiB direct-mapped instruction cache uses 256 lines of 32 bytes. Its data
 and tags use synchronous M20K RAM. The lookup reads a valid bit from each
 of 16 banks alongside the tag and selects the bank during the tag check.
-A miss fills one line with eight ordered
-32-bit reads. Data accesses take priority between refill beats. Fetch redirects
-discard the prefetched instruction and drain any abandoned response. External
+A miss fills one line with eight ordered 32-bit words. Data accesses take
+priority between requests. Fetch redirects discard the prefetched instruction
+and drain any abandoned read through its terminal reply. External
 writes accepted from the CPU, including copy-back write-backs, discard the
 prefetched instruction and invalidate the corresponding cache index.
 Software generating code in copy-back memory must first write back the data. P2 and
@@ -45,13 +49,14 @@ discards the operand cache's valid and dirty state. Both command bits read as
 zero. The core resets with caches disabled. The diagnostic sets its reset
 parameter to enable both caches in write-through mode for its SRAM tests.
 Data traffic, cache write-backs and instruction refills share the registered
-single-outstanding bus. Where the external board enables streaming, a
-cacheable work-RAM operand miss requests the aligned 32-byte line once.
+single-outstanding bus. Where the external board enables `STREAM_WRAM_REFILL`,
+a cacheable instruction or operand miss in physical work RAM requests the
+aligned 32-byte line once.
 The bus and its arbiter retain their owner through the terminal reply,
 and the cache collects the returned words into its existing M20K line.
 An early terminal reply falls back to scalar requests for the remaining
-words. Instruction refills, uncached loads, TAS, writes and DMA keep the
-existing scalar interface.
+words. Other refills, uncached accesses, TAS, writes and DMA use scalar
+requests.
 
 OCBI discards a matching line, OCBWB writes a dirty line back and leaves it
 resident, and OCBP writes back and invalidates. OCBI checks store permission,

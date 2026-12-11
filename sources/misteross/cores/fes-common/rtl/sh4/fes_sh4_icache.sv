@@ -1,6 +1,6 @@
 // 8 KiB direct-mapped instruction cache. The tag and word reads are synchronous,
 // and a replacement only becomes visible once all eight words have arrived.
-module fes_sh4_icache (
+module fes_sh4_icache #(parameter bit STREAM_WRAM_REFILL = 0) (
     input  logic        clk,
     input  logic        reset,
     input  logic        flush,
@@ -25,10 +25,10 @@ module fes_sh4_icache (
     output logic [3:0]  a_register,
     output logic        a_from_gbr,
     input  logic        consume,
-    output logic        read_valid,
+    output logic        read_valid, read_line,
     output logic [31:0] read_addr,
     input  logic        read_ready,
-    input  logic        response_valid,
+    input  logic        response_valid, response_last,
     input  logic [31:0] response_data
 );
     typedef enum logic [2:0] {
@@ -109,6 +109,10 @@ module fes_sh4_icache (
     assign fill = state == REPLY && response_valid && use_cache && !flush;
     assign last_fill = fill && fill_word == 3'd7;
     assign read_valid = state == REQUEST && !flush;
+    // Only the aligned first word of a cacheable physical WRAM fill can
+    // request the whole line. An early last leaves scalar requests for the tail.
+    assign read_line = STREAM_WRAM_REFILL && read_valid && use_cache &&
+                       pc[28:26] == 3'b011 && fill_word == 0;
     assign read_addr = use_cache ? {pc[31:5], fill_word, 2'b00} : {pc[31:2], 2'b00};
     assign instruction_valid = state == PRESENT;
     // The following CPU capture edge already consumes the selector. Keep
@@ -210,7 +214,7 @@ module fes_sh4_icache (
             if (flush) begin
                 // Once the arbiter has accepted a read it must complete it.
                 // Drain its response without changing the cache or issuing it.
-                if ((state == REPLY || state == DISCARD) && !response_valid)
+                if ((state == REPLY || state == DISCARD) && !(response_valid && response_last))
                     state <= DISCARD;
                 else
                     state <= LOOKUP;
@@ -239,7 +243,7 @@ module fes_sh4_icache (
                             state <= PRESENT;
                         end else begin
                             fill_word <= fill_word + 3'd1;
-                            state <= REQUEST;
+                            if (response_last) state <= REQUEST;
                         end
                     end
                     ARRAY_ACCESS: begin
@@ -251,7 +255,7 @@ module fes_sh4_icache (
                     ARRAY_DONE: state <= LOOKUP;
                     PRESENT: if (consume)
                         state <= LOOKUP;
-                    DISCARD: if (response_valid)
+                    DISCARD: if (response_valid && response_last)
                         state <= LOOKUP;
                     default: state <= LOOKUP;
                 endcase

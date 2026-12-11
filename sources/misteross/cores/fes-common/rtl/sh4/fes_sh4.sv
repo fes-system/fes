@@ -247,6 +247,7 @@ module fes_sh4 #(
     logic sq_select;
     logic [2:0] sq_word_index;
     logic [31:0] fetch_pc, fetch_read_addr;
+    logic fetch_read_line, bus_reply_last;
     logic [15:0] fetch_instruction;
     logic fetch_valid, fetch_consume, instruction_capture, serialize_fetch, fetch_read, fetch_read_ready, fetch_response;
     logic fetch_lookup, fetch_cacheable, fetch_flush, redirect, redirect_pending, store_accepted;
@@ -1370,9 +1371,13 @@ module fes_sh4 #(
         end
     end
 
-    // Fetch consumption leaves fetch_pc at pc + 2 until this instruction
-    // retires. Only a taken BT/BF or the end of a delayed branch can change
-    // that successor. BT/BF displacement -1 targets the existing successor.
+    // At branch retirement the delay slot can already be in the fetch
+    // buffer. Use its execution clocks to look up the saved successor
+    // within the same direct, cacheable region. RTE changes privilege.
+    wire prefetch_slot_target = in_stage(stage, COMMIT) && start_slot && op != RTE &&
+        !fetch_mapped && fetch_cacheable && !delay_target[0] && delay_target[31:26] == fetch_pc[31:26];
+    // Only the end of a delay slot or a taken BT/BF can redirect fetch.
+    // BT/BF displacement -1 targets the existing successor.
     always_ff @(posedge clk) begin
         if (in_stage(stage, EXECUTE))
             redirect_pending <= in_slot ? delay_target != fetch_pc :
@@ -1583,7 +1588,7 @@ gapc_cpu_roles gapc_roles (
         .active_asid(ubc_asid), .reg_rdata(mmu_reg_rdata), .array_rdata(mmu_array_rdata), .ldtlb(mmu_ldtlb)
     );
 
-    fes_sh4_icache icache (
+    fes_sh4_icache #(.STREAM_WRAM_REFILL(STREAM_WRAM_REFILL)) icache (
         .clk, .reset(core_reset), .flush(fetch_flush), .invalidate_all(ccr_write && data_wdata[11]),
         .invalidate(store_accepted), .invalidate_index(bus_ic_index),
         .lookup(fetch_lookup), .lookup_pc(fetch_mapped ? physical_fetch_pc : fetch_pc), .lookup_index({ic_index_mode ? fetch_pc[25] : fetch_pc[12], fetch_pc[11:5]}),
@@ -1593,8 +1598,8 @@ gapc_cpu_roles gapc_roles (
         .array_rdata(ic_array_rdata), .cacheable(fetch_cacheable),
         .instruction_valid(fetch_valid), .instruction(fetch_instruction),
         .a_register(fetched_a_register), .a_from_gbr(fetched_a_from_gbr), .consume(fetch_consume),
-        .read_valid(fetch_read), .read_addr(fetch_read_addr), .read_ready(fetch_read_ready),
-        .response_valid(fetch_response), .response_data(mem_rdata)
+        .read_valid(fetch_read), .read_line(fetch_read_line), .read_addr(fetch_read_addr), .read_ready(fetch_read_ready),
+        .response_valid(fetch_response), .response_last(bus_reply_last), .response_data(mem_rdata)
     );
 
     fes_sh4_dcache #(.STREAM_WRAM_REFILL(STREAM_WRAM_REFILL)) dcache (
@@ -1609,8 +1614,9 @@ gapc_cpu_roles gapc_roles (
         .bus_response(data_bus_response), .bus_r_last(mem_r_last), .bus_rdata(mem_rdata)
     );
 
-    // Data gets priority between refill beats. The bus owns a registered
-    // request until acceptance and tags the read until its response arrives.
+    // Data gets priority between requests. A read retains its owner through
+    // the terminal reply, even if a redirect has abandoned the instruction.
+    assign bus_reply_last = !mem_read_line || mem_r_last;
     assign mem_valid = !reset && bus_state == BUS_SEND;
     assign data_bus_ready = mem_valid && mem_ready && !bus_fetch && !bus_sq;
     assign data_bus_response = bus_state == BUS_REPLY && mem_rvalid && !bus_fetch && !bus_sq;
@@ -1642,7 +1648,7 @@ gapc_cpu_roles gapc_roles (
     // a pending request and an unused locked payload remain stable.
     always_ff @(posedge clk) begin
         if (bus_state == BUS_IDLE && !core_reset && (!mem_lock || sq_request || data_bus_request)) begin
-            mem_read_line <= !sq_request && data_bus_request && data_bus_read_line;
+            mem_read_line <= !sq_request && (data_bus_request ? data_bus_read_line : fetch_read_line);
             if (sq_request) begin
                 mem_addr <= {3'b0, sq_line_addr, sq_word_index, 2'b00};
                 bus_ic_index <= {ic_index_mode ? sq_line_addr[25] : sq_line_addr[12], sq_line_addr[11:5]};
@@ -1694,7 +1700,7 @@ gapc_cpu_roles gapc_roles (
                     if (mem_wstrb != 0)
                         mem_lock <= 1'b0;
                 end
-                BUS_REPLY: if (mem_rvalid && (!mem_read_line || mem_r_last))
+                BUS_REPLY: if (mem_rvalid && bus_reply_last)
                     bus_state <= BUS_IDLE;
                 default: bus_state <= BUS_IDLE;
             endcase
@@ -2083,6 +2089,9 @@ gapc_cpu_roles gapc_roles (
                 fetch_region_wrap <= &next_pc[25:1];
                 {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
                  fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(next_pc[31:26]);
+            end else if (fetch_consume && prefetch_slot_target) begin
+                fetch_pc <= delay_target;
+                fetch_region_wrap <= &delay_target[25:1];
             end else if (fetch_consume) begin
                 fetch_pc <= fetch_pc + 32'd2;
                 fetch_region_wrap <= (&fetch_pc[25:2]) && !fetch_pc[1];

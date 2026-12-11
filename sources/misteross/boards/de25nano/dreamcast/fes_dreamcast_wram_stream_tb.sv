@@ -269,12 +269,20 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
             emit('h1a,16'h6872);
             lit('h1c,7,'ha0,32'h41c);
             emit('h1e,16'h6972);
+            // Execute through the ITLB on a different physical line.
+            // The virtual PC is outside area 3. Only PTEL.C allows a stream.
+            lit('h20,7,'ha4,32'h456);
+            emit('h22,16'h472b); // JMP @R7
+            emit('h24,16'h0009);
+            ram['h1054>>2]=32'hea47_fffd; // MOV #0x47,R10 in the upper half
+            ram['h1058>>2]=32'hfffd_fffd;
             begin_case();
-            stop_case(32'ha000_0020);
+            stop_case(32'h458);
             assert (system.system_cpu.cpu.gpr[8] == 32'h3665_0014 && system.system_cpu.cpu.gpr[9] == 32'h3665_0017 &&
-                    stream_req == ((STREAM&&cacheable != 0)?1:0) && stream_last == stream_req &&
-                    stream_beat == stream_req*8 && scalar_wr_reads == (cacheable != 0 ? (STREAM?0:8) : 2) &&
-                    wr_ar == 1 && victim_writes == 0)
+                    system.system_cpu.cpu.gpr[10] == 32'h47 &&
+                    stream_req == ((STREAM&&cacheable != 0)?2:0) && stream_last == stream_req &&
+                    stream_beat == stream_req*8 && scalar_wr_reads == (cacheable != 0 ? (STREAM?0:16) : 4) &&
+                    wr_ar == 2 && victim_writes == 0)
                 else $fatal(1, "translated WRAM cacheable = %0d r8 = %h r9 = %h streams = %0d scalar = %0d physical-ar = %0d",
                             cacheable,system.system_cpu.cpu.gpr[8],system.system_cpu.cpu.gpr[9],stream_req,scalar_wr_reads,wr_ar);
             $display("MMU translated cacheable = %0d WRAM PASS stream = %0d CPU-read-requests = %0d physical-AR = %0d",cacheable,STREAM,stream_req+scalar_wr_reads,wr_ar);
