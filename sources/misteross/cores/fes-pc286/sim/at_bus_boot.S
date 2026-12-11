@@ -72,40 +72,13 @@ boot:
     movw $0x3f6, %dx
     movb $2, %al
     outb %al, %dx
-    movw $0x1f6, %dx
-    movb $0xe0, %al
-    outb %al, %dx
-    movw $0x1f2, %dx
-    movb $1, %al
-    outb %al, %dx
-    incw %dx
-    outb %al, %dx
-    incw %dx
-    xorb %al, %al
-    outb %al, %dx
-    incw %dx
-    outb %al, %dx
-    movw $0x1f7, %dx
-    movb $0x20, %al
-    outb %al, %dx
-ata_wait:
-    inb %dx, %al
-    testb $0x80, %al
-    jnz ata_wait
-    testb $1, %al
-    jnz bad_sector
-    testb $8, %al
-    jz ata_wait
     xorw %ax, %ax
     movw %ax, %es
     cld
     movw $0x0600, %di
-    movw $256, %cx
-    movw $0x1f0, %dx
-ata_read:
-    inw %dx, %ax
-    stosw
-    loop ata_read
+    movw $1, %ax
+    call ata_read_sector
+    jc bad_sector
     cmpw $0xaa55, 0x07fe
     jne bad_sector
     ljmp $0x0000, $0x0600
@@ -128,6 +101,8 @@ irq0:
     outb %al, $0x20
     popw %ax
     iret
+
+.include "ata_pio_read.inc"
 
 .org 0xfff0
     ljmp $0x0000, $0x7c00

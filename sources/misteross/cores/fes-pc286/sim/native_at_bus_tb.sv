@@ -16,15 +16,20 @@ module native_at_bus_tb;
     wire [7:0] inta_vector, debug_byte;
     wire [15:0] debug_port;
     wire debug_valid, speaker;
-    logic [7:0] ram [0:65535];
+    localparam int DOS_SECTORS = 720, KERNEL_BYTES = 43863;
+    logic dos;
+    logic [7:0] ram [0:(1 << 20)-1];
     logic [7:0] boot_sector [0:511];
+    logic [7:0] dos_image [0:DOS_SECTORS * 512 - 1];
+    logic [7:0] kernel [0:KERNEL_BYTES - 1];
     wire disk_valid, disk_write;
     wire [23:0] disk_address;
     logic disk_rvalid;
     logic [63:0] disk_rdata;
-    wire [15:0] mem_offset = {mem_address[15:1], 1'b0};
-    wire [15:0] mem_rdata = mem_address == 24'h100010 ? 16'h00a5 :
-                            {ram[mem_offset + 16'd1], ram[mem_offset]};
+    wire [19:0] mem_offset = {dos ? mem_address[19:16] : 4'd0, mem_address[15:1], 1'b0};
+    wire [15:0] mem_rdata = !dos && mem_address == 24'h100010 ? 16'h00a5 :
+                            dos && mem_address >= 24'h100000 && mem_address[23:16] != 8'hff ? 16'hffff :
+                            {ram[mem_offset + 20'd1], ram[mem_offset]};
 
     /* verilator lint_off PINCONNECTEMPTY */
     pc286_at_bus bus (
@@ -39,8 +44,8 @@ module native_at_bus_tb;
     );
     /* verilator lint_on PINCONNECTEMPTY */
 
-    // The disk endpoint serves one synthetic boot sector. Video, audio card
-    // and DMA endpoints are idle in this bus test.
+    // The disk endpoint serves a read-only image. Video, audio card and DMA
+    // endpoints are idle.
     /* verilator lint_off PINMISSING */
     pc386_at_core #(.SINGLE_INTA(1)) at (
         .clk(clk), .reset(reset), .a20m(a20m), .intr(intr), .speaker(speaker),
@@ -54,12 +59,12 @@ module native_at_bus_tb;
         .debug_valid(debug_valid), .debug_port(debug_port), .debug_byte(debug_byte),
         .key_event_valid(1'b0), .key_event_code(8'd0), .key_event_press(1'b0),
         .mouse_valid(1'b0), .mouse_dx(8'sd0), .mouse_dy(8'sd0), .mouse_buttons(2'd0),
-        .base_kib(16'd640), .extended_kib(16'd3072), .above16m_64k(16'd0),
+        .base_kib(16'd640), .extended_kib(dos ? 16'd0 : 16'd3072), .above16m_64k(16'd0),
         .sb_base_high(8'd0), .sb_irq(8'd0), .sb_dma(8'd0), .ems_pages(8'd0),
         .wall_valid(1'b0), .wall_year(16'd0), .wall_month(8'd0), .wall_day(8'd0),
         .wall_hour(8'd0), .wall_minute(8'd0), .wall_second(8'd0), .wall_weekday(8'd0),
-        .x87_present(1'b0), .disk_present(1'b1), .disk_sectors(32'd63),
-        .disk_cylinders(16'd1), .disk_heads(5'd1), .disk_spt(6'd63),
+        .x87_present(1'b0), .disk_present(1'b1), .disk_sectors(32'(DOS_SECTORS)),
+        .disk_cylinders(16'd40), .disk_heads(5'd2), .disk_spt(6'd9),
         .disk_valid(disk_valid), .disk_write(disk_write), .disk_address(disk_address),
         .disk_ready(disk_valid), .disk_rvalid(disk_rvalid), .disk_rdata(disk_rdata), .dirty_index(7'd0),
         .floppy_type(6'd0), .boot_device(2'd0), .floppy_present(2'd0),
@@ -75,6 +80,18 @@ module native_at_bus_tb;
     int unsigned fabric_clocks, port_b_read_clock, port_b_spacing;
     int unsigned disk_reads, pio_words;
     logic saw_reset_alias, speaker_last;
+    logic vbr_checked, kernel_checked, dos_file_seen, dos_done;
+    int unsigned dos_prompt_reads, dos_timer_interrupts;
+    logic [23:0] prompt_tail;
+    string console;
+    localparam logic [31:0] DOS_PROMPT = 32'h413a5c3e; // A:\>
+    localparam string DOS_FILE_TEXT = "FES PC/XT DOS boot\r\n";
+    localparam logic [15:0] TYPE_KEYS [15] = '{
+        16'h1454,16'h1559,16'h1950,16'h1245,16'h3920, // TYPE + space
+        16'h2146,16'h1245,16'h1f53,16'h2d58,16'h1454,16'h342e, // FESXT.
+        16'h1454,16'h2d58,16'h1454,16'h1c0d // TXT + Enter
+    };
+
     always @(posedge clk) begin
         disk_rvalid <= !reset && disk_valid;
         if (reset) begin
@@ -92,20 +109,34 @@ module native_at_bus_tb;
             disk_rdata <= 0;
             saw_reset_alias <= 0;
             speaker_last <= 0;
+            vbr_checked <= 0;
+            kernel_checked <= 0;
+            dos_file_seen <= 0;
+            dos_done <= 0;
+            dos_prompt_reads <= 0;
+            dos_timer_interrupts <= 0;
+            prompt_tail <= 0;
+            console <= "";
         end else begin
             fabric_clocks <= fabric_clocks + 1;
-            assert (!unsupported) else $fatal(1, "unsupported guest instruction");
+            assert (!unsupported) else $fatal(1, "unsupported guest instruction at %04h:%04h",
+                                              bus.cpu.cpu.cs, bus.cpu.cpu.ip);
             if (mem_valid) begin
                 if (mem_address == 24'hfffff0) saw_reset_alias <= 1;
-                if (mem_write) begin
+                if (mem_write && (!dos || mem_address < 24'h0f0000)) begin
                     if (mem_lanes[0]) ram[mem_offset] <= mem_wdata[7:0];
-                    if (mem_lanes[1]) ram[mem_offset + 16'd1] <= mem_wdata[15:8];
+                    if (mem_lanes[1]) ram[mem_offset + 20'd1] <= mem_wdata[15:8];
                 end
             end
             if (inta_done) begin
                 irq_requests <= irq_requests + 1;
-                if (irq_requests == 1)
+                if (!dos && irq_requests == 1)
                     assert (inta_vector == 8) else $fatal(1, "wrong vector on second INTA");
+                if (dos && irq_requests[0]) begin
+                    assert (inta_vector == 8 || inta_vector == 15)
+                        else $fatal(1, "unexpected DOS interrupt vector %02h", inta_vector);
+                    if (inta_vector == 8) dos_timer_interrupts <= dos_timer_interrupts + 1;
+                end
             end
             if (at.cycle_access && at.cycle_inta) irq_cycles <= irq_cycles + 1;
             if (at.cycle_access && at.select_port_b) begin
@@ -120,18 +151,68 @@ module native_at_bus_tb;
             if (speaker != speaker_last) speaker_edges <= speaker_edges + 1;
             speaker_last <= speaker;
             if (disk_valid) begin
-                assert (!disk_write && disk_reads < 64 && disk_address == 24'(64 + disk_reads))
-                    else $fatal(1, "wrong or repeated boot sector request at %0d", disk_address);
+                assert (!disk_write) else $fatal(1, "unexpected ATA write");
+                if (dos) begin
+                    assert (disk_address < 24'(DOS_SECTORS * 64) && disk_address[5:0] == 6'(disk_reads))
+                        else $fatal(1, "out-of-range or misordered image read at %0d", disk_address);
+                    for (int i = 0; i < 8; i++)
+                        disk_rdata[i * 8 +: 8] <= dos_image[32'(disk_address) * 8 + i];
+                end else begin
+                    assert (disk_reads < 64 && disk_address == 24'(64 + disk_reads))
+                        else $fatal(1, "wrong or repeated boot sector request at %0d", disk_address);
+                    for (int i = 0; i < 8; i++)
+                        disk_rdata[i * 8 +: 8] <= boot_sector[{disk_address[5:0], 3'b000} + 9'(i)];
+                end
                 disk_reads <= disk_reads + 1;
-                for (int i = 0; i < 8; i++)
-                    disk_rdata[i * 8 +: 8] <= boot_sector[{disk_address[5:0], 3'b000} + 9'(i)];
             end
             if (at.cycle_access && at.port == 16'h1f0 && !at.cycle_inta) begin
                 assert (at.cycle_word && !at.cycle_write)
                     else $fatal(1, "expected a 16-bit ATA read");
                 pio_words <= pio_words + 1;
             end
-            if (debug_valid) begin
+            if (dos) begin
+                if (!vbr_checked && bus.cpu.cpu.cs == 16'h0000 && bus.cpu.cpu.ip == 16'h7c00) begin
+                    assert (disk_reads == 64 && pio_words == 256) else $fatal(1, "VBR entered before one ATA sector");
+                    for (int i = 0; i < 512; i++)
+                        assert (ram[32'h7c00 + i] == dos_image[i]) else $fatal(1, "wrong VBR byte %0d", i);
+                    vbr_checked <= 1;
+                end
+                if (!kernel_checked && bus.cpu.cpu.cs == 16'h0060 && bus.cpu.cpu.ip == 0) begin
+                    assert (vbr_checked && disk_reads >= 96 * 64 && pio_words >= 96 * 256)
+                        else $fatal(1, "kernel entered before ATA load");
+                    for (int i = 0; i < KERNEL_BYTES; i++)
+                        assert (ram[32'h600 + i] == kernel[i]) else $fatal(1, "wrong FreeDOS kernel byte %0d", i);
+                    kernel_checked <= 1;
+                    $display("PC286 AT FreeDOS: verified the VBR and %0d kernel bytes loaded over ATA", KERNEL_BYTES);
+                end
+                if (debug_valid) begin
+                    string updated_console;
+                    assert (debug_port == 16'he9) else $fatal(1, "unexpected BIOS debug port %04h", debug_port);
+                    updated_console = {console, $sformatf("%c", debug_byte)};
+                    console <= updated_console;
+                    if (dos_prompt_reads != 0 && updated_console.len() >= DOS_FILE_TEXT.len() &&
+                            updated_console.substr(updated_console.len() - DOS_FILE_TEXT.len(),
+                                                   updated_console.len() - 1) == DOS_FILE_TEXT)
+                        dos_file_seen <= 1;
+                    prompt_tail <= {prompt_tail[15:0], debug_byte};
+                    if ({prompt_tail, debug_byte} == DOS_PROMPT) begin
+                        if (dos_prompt_reads == 0) begin
+                            assert (kernel_checked && ram[20'h41a] == 8'h1e && ram[20'h41c] == 8'h1e)
+                                else $fatal(1, "unexpected first DOS prompt state");
+                            for (int i = 0; i < 15; i++) begin
+                                ram[32'h41e + 2 * i] <= TYPE_KEYS[i][7:0];
+                                ram[32'h41f + 2 * i] <= TYPE_KEYS[i][15:8];
+                            end
+                            ram[20'h41c] <= 8'h3c;
+                            dos_prompt_reads <= disk_reads;
+                        end else begin
+                            assert (disk_reads > dos_prompt_reads && dos_file_seen)
+                                else $fatal(1, "DOS file read did not return expected result: %s", updated_console);
+                            dos_done <= 1;
+                        end
+                    end
+                end
+            end else if (debug_valid) begin
                 assert (debug_port == 16'he9 && debug_count < 6 && debug_byte == EXPECTED[debug_count])
                     else $fatal(1, "guest marker %0d was %02h", debug_count, debug_byte);
                 debug_count <= debug_count + 1;
@@ -139,30 +220,68 @@ module native_at_bus_tb;
         end
     end
 
-    string rom, disk;
+    string rom, disk, kernel_path;
+    int source_fd, bytes_read;
     initial begin
         reset = 1;
+        dos = $test$plusargs("freedos");
         if (!$value$plusargs("rom=%s", rom)) $fatal(1, "missing boot ROM path");
         if (!$value$plusargs("disk=%s", disk)) $fatal(1, "missing boot sector path");
         $readmemh(rom, ram);
-        $readmemh(disk, boot_sector);
+        if (dos) begin
+            source_fd = $fopen(disk, "rb");
+            if (source_fd == 0) $fatal(1, "cannot open FreeDOS image");
+            bytes_read = $fread(dos_image, source_fd);
+            assert (bytes_read == DOS_SECTORS * 512 && $fgetc(source_fd) == -1)
+                else $fatal(1, "expected a 360 KiB FreeDOS image");
+            $fclose(source_fd);
+            if (!$value$plusargs("kernel=%s", kernel_path)) $fatal(1, "missing reference kernel");
+            source_fd = $fopen(kernel_path, "rb");
+            if (source_fd == 0) $fatal(1, "cannot open reference kernel");
+            bytes_read = $fread(kernel, source_fd);
+            assert (bytes_read == KERNEL_BYTES && $fgetc(source_fd) == -1)
+                else $fatal(1, "wrong kernel size");
+            $fclose(source_fd);
+        end else begin
+            $readmemh(disk, boot_sector);
+        end
         repeat (8) @(negedge clk);
         reset = 0;
-        for (int i = 0; i < 300_000 && !(debug_count == 6 && halted); i++)
-            @(negedge clk);
-        assert (debug_count == 6 && halted)
-            else $fatal(1, "AT boot stopped at marker %0d with %0d acknowledgements and %0d PIO words",
-                        debug_count, irq_requests, pio_words);
-        assert (saw_reset_alias && irq_requests == 2 && irq_cycles == 2 &&
-                port_b_writes == 2 && port_b_reads == 2 && port_b_spacing > 0 && speaker_edges > 4 &&
-                disk_reads == 64 && pio_words == 256)
-            else $fatal(1, "missing or repeated AT bus cycle");
-        for (int i = 0; i < 512; i++)
-            assert (ram[16'h0600 + 16'(i)] == boot_sector[i])
-                else $fatal(1, "boot sector byte %0d differs in guest RAM", i);
-        $display("PC286 AT bus PASS: A20, byte lanes, PIT speaker, separate PIC INTA pulses and IRET");
-        $display("PC286 AT bus port B IN/OR/OUT spacing: %0d fabric clocks at 100 MHz", port_b_spacing);
-        $display("PC286 AT bus boot: executed verified 512-byte sector from ATA LBA 1");
-        $finish;
+        if (dos) begin
+            for (int i = 0; i < 500_000_000 && !dos_done; i++) begin
+                @(negedge clk);
+                if (halted && !bus.cpu.cpu.flags[9]) break;
+                if (i != 0 && i % 25_000_000 == 0) begin
+                    int tail_start;
+                    tail_start = console.len() > 160 ? console.len() - 160 : 0;
+                    $display("PC286 AT FreeDOS: clock=%0d CS:IP=%04h:%04h disk beats=%0d IRQ0=%0d BDA ticks=%08h console tail=%s",
+                             i, bus.cpu.cpu.cs, bus.cpu.cpu.ip, disk_reads, dos_timer_interrupts,
+                             {ram[20'h46f], ram[20'h46e], ram[20'h46d], ram[20'h46c]},
+                             console.substr(tail_start, console.len() - 1));
+                end
+            end
+            assert (dos_done && dos_timer_interrupts > 0 && irq_cycles == irq_requests)
+                else $fatal(1, "AT FreeDOS stopped at %04h:%04h, disk beats=%0d, console=%s",
+                            bus.cpu.cpu.cs, bus.cpu.cpu.ip, disk_reads, console);
+            $display("PC286 AT FreeDOS: TYPE FESXT.TXT read through ATA and returned to the prompt");
+            $finish;
+        end else begin
+            for (int i = 0; i < 300_000 && !(debug_count == 6 && halted); i++)
+                @(negedge clk);
+            assert (debug_count == 6 && halted)
+                else $fatal(1, "AT boot stopped at marker %0d with %0d acknowledgements and %0d PIO words",
+                            debug_count, irq_requests, pio_words);
+            assert (saw_reset_alias && irq_requests == 2 && irq_cycles == 2 &&
+                    port_b_writes == 2 && port_b_reads == 2 && port_b_spacing > 0 && speaker_edges > 4 &&
+                    disk_reads == 64 && pio_words == 256)
+                else $fatal(1, "missing or repeated AT bus cycle");
+            for (int i = 0; i < 512; i++)
+                assert (ram[32'h0600 + i] == boot_sector[i])
+                    else $fatal(1, "boot sector byte %0d differs in guest RAM", i);
+            $display("PC286 AT bus PASS: A20, byte lanes, PIT speaker, separate PIC INTA pulses and IRET");
+            $display("PC286 AT bus port B IN/OR/OUT spacing: %0d fabric clocks at 100 MHz", port_b_spacing);
+            $display("PC286 AT bus boot: executed verified 512-byte sector from ATA LBA 1");
+            $finish;
+        end
     end
 endmodule

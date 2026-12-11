@@ -49,8 +49,7 @@ and executes a test boot sector using ATA PIO. The bench checks all
 512 sector bytes in RAM, the 64 disk beats and 256 word reads. A short
 port B IN/OR/OUT sequence measures 134 fabric clocks (1.34 µs) from the
 read strobe to the write strobe on this path. The ATA sector and RAM are
-bench fixtures. The FreeDOS and game fixture below still uses its
-diagnostic BIOS disk services.
+bench fixtures.
 
 The original synthetic tests exercise two added READY waits per selected
 transaction, consecutive no-wait transfers, the high reset alias, an odd fetch
@@ -86,7 +85,20 @@ To regenerate [the compact oracle](sim/reference/harris-12mhz.tsv), use
 directory. The script checks their SHA-256 digests and keeps the originating
 case numbers and hashes. CI runs offline from the checked-in table.
 
-## FreeDOS prompt and file read
+## FreeDOS through the AT disk controller
+
+Run `make -C sources/misteross sim-fes-pc286-at-dos` for the
+longer AT fabric boot check. The test ROM installs its own interrupt vectors
+and BIOS Data Area. It presents the pinned 360 KiB FreeDOS image as BIOS
+drive A. Its read-only INT 13h service converts the image's CHS requests to
+LBA and reads the requested sectors through the ATA RTL using 16-bit PIO.
+The bench checks the VBR and all 43,863 bytes of `KERNEL.SYS` as each
+starts executing. It queues `TYPE FESXT.TXT` at the FreeCOM prompt and
+checks the file contents, the additional ATA reads and the return to
+the prompt. The simulation maps the image directly into the ATA backing
+store and supplies input through the BIOS keyboard ring.
+
+## FreeDOS and the diagnostic game fixture
 
 The native simulation runs the unmodified FAT12 boot sector from the
 [existing FreeDOS 1.4 XT floppy fixture](../fes-pcxt/firmware/hardware-dos.json).

@@ -730,7 +730,10 @@ byte and word requests. The AT decoder can accept individual INTA
 requests from the 286. The default paired request remains the PC386
 interface. The fabric bench runs a guest through PIT IRQ0 and IRET,
 reads a 512-byte boot sector with ATA PIO, verifies it in RAM and
-executes it. The private game fixture continues to forward INTA pulses
+executes it. The FreeDOS fabric test uses a variant of the test ROM
+that installs the IVT and BIOS Data Area. Its read-only BIOS drive A
+translates the pinned floppy image's CHS calls into ATA LBA reads on the
+same board. The private game fixture continues to forward INTA pulses
 directly to its PIC. Production board memory and DMA arbitration, NMI,
 and interrupts between repeated string iterations remain open.
 

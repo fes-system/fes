@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
-/* Test firmware only. The C++ fixture preloads the real boot sector and
- * installs the vectors and BDA memory size. The byte-stream disk endpoint
- * is diagnostic, not an AT FDC, ATA controller or BIOS replacement. */
+/* Test firmware only. The C++ fixture installs the IVT/BDA and supplies
+ * disk data on a private byte-stream port. The ATA test configures its
+ * own IVT/BDA and loads the same floppy image through ATA PIO. */
 .code16
 .arch i286
 rom_start:
@@ -64,6 +64,9 @@ tty:
 disk:
     testb %dl, %dl
     jz .Ldisk_function
+.ifdef PC286_ATA_DOS
+    jmp .Ldisk_absent
+.else
     cmpb $0x80, %dl
     jne .Ldisk_absent
     pushw %ax
@@ -74,6 +77,7 @@ disk:
     popw %ds
     popw %ax
     je .Ldisk_absent
+.endif
 .Ldisk_function:
     testb %ah, %ah
     jz .Ldisk_reset
@@ -90,6 +94,9 @@ disk:
     cmpb $2, %ah
     jne .Ldisk_absent
 .Ldisk_transfer:
+.ifdef PC286_ATA_DOS
+    jmp ata_floppy_transfer
+.else
     /* Record the function, count and CHS before changing registers. */
     pushw %bp
     movw %sp, %bp
@@ -136,6 +143,7 @@ disk:
     incw %di
     loop .Ldisk_write_bytes
     jmp .Ldisk_done
+.endif
 .Ldisk_reset:
     xorw %ax, %ax
     jmp .Ldisk_success
@@ -357,12 +365,20 @@ floppy_parameters:
 
 .org 0x800, 0xf4
 boot:
+.ifdef PC286_ATA_DOS
+    cli
+    xorw %ax, %ax
+    movw %ax, %ss
+    movw $0x7c00, %sp
+    call ata_bios_init
+.else
     /* The opt-in AT fixture supplies the video ROM and the discrete
      * PIC/PIT models. The standalone FAT regression has neither. */
     movw $0xc000, %ax
     movw %ax, %ds
     cmpw $0xaa55, 0
     jne .Lenter_vbr
+.endif
     movb $0x11, %al
     outb %al, $0x20
     outb %al, $0xa0
@@ -398,7 +414,23 @@ boot:
     xorw %ax, %ax
     movw %ax, %ds
     movw %ax, %dx
+.ifdef PC286_ATA_DOS
+    movw %ax, %es
+    movw $0x7c00, %bx
+    movw $0x0201, %ax
+    movw $1, %cx
+    int $0x13
+    jc .Lboot_failed
+    cmpw $0xaa55, 0x7dfe
+    jne .Lboot_failed
+.endif
     ljmp $0, $0x7c00
+.ifdef PC286_ATA_DOS
+.Lboot_failed:
+    movb $0x1e, %al
+    outb %al, $0xe9
+    hlt
+.endif
 
 .org 0x900, 0xf4
 timer_irq:
@@ -436,6 +468,9 @@ system_service:
     movw %sp, %bp
     cmpb $0x88, %ah
     je .Lextended_size
+.ifdef PC286_ATA_DOS
+    jmp .Lsystem_unsupported
+.else
     cmpb $0x87, %ah
     jne .Lsystem_unsupported
     /* Send ES:SI and the word count to the simulated BIOS copy service. */
@@ -450,8 +485,13 @@ system_service:
     testb %ah, %ah
     jnz .Lsystem_error
     jmp .Lsystem_success
+.endif
 .Lextended_size:
+.ifdef PC286_ATA_DOS
+    xorw %ax, %ax    /* The ATA boot fixture exposes conventional RAM. */
+.else
     movw $3072, %ax       /* 4 MiB total, including the first MiB. */
+.endif
 .Lsystem_success:
     andw $0xfffe, 6(%bp)
     popw %bp
@@ -462,6 +502,114 @@ system_service:
     orw $1, 6(%bp)
     popw %bp
     iret
+
+.ifdef PC286_ATA_DOS
+.org 0xc00, 0xf4
+.macro ata_vector number, handler
+    movw $(\handler - rom_start), (4 * \number)
+    movw $0xf000, (4 * \number + 2)
+.endm
+ata_bios_init:
+    xorw %ax, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    cld
+    movw $0x400, %di
+    movw $128, %cx
+    rep stosw
+    ata_vector 0x08, timer_irq
+    ata_vector 0x0f, default_iret
+    ata_vector 0x10, tty
+    ata_vector 0x11, equipment_list
+    ata_vector 0x12, base_memory
+    ata_vector 0x13, disk
+    ata_vector 0x15, system_service
+    ata_vector 0x16, keyboard
+    ata_vector 0x1a, rtc
+    ata_vector 0x1c, default_iret
+    ata_vector 0x1e, floppy_parameters
+    movw $0x21, 0x410
+    movw $640, 0x413
+    movw $0x1e, 0x41a
+    movw $0x1e, 0x41c
+    movb $3, 0x449
+    movw $80, 0x44a
+    movw $0x3d4, 0x463
+    movw $0x0058, 0x46c
+    movw $0x000c, 0x46e
+    movw $0x3f6, %dx
+    movb $2, %al
+    outb %al, %dx
+    ret
+
+ata_floppy_transfer:
+    /* Present the fixture's existing 40x2x9 geometry through INT 13h. */
+    pusha
+    movw %ax, %si
+    andw $0xff, %si
+    jz .Lfloppy_bad_request
+    cmpw $128, %si
+    ja .Lfloppy_bad_request
+    cmpb $40, %ch
+    jae .Lfloppy_bad_request
+    cmpb $1, %dh
+    ja .Lfloppy_bad_request
+    cmpb $1, %cl
+    jb .Lfloppy_bad_request
+    cmpb $9, %cl
+    ja .Lfloppy_bad_request
+
+    xorw %ax, %ax
+    movb %ch, %al
+    shlw $1, %ax
+    testb %dh, %dh
+    jz .Lfloppy_track
+    incw %ax
+.Lfloppy_track:
+    movw $9, %dx
+    mulw %dx
+    xorb %ch, %ch
+    addw %cx, %ax
+    decw %ax
+    movw %ax, %bp
+    addw %si, %ax
+    cmpw $720, %ax
+    ja .Lfloppy_bad_request
+
+    /* Require the entire ES:BX destination to fit in this segment. */
+    movw %si, %ax
+    movw $512, %dx
+    mulw %dx
+    addw %bx, %ax
+    adcw $0, %dx
+    testw %dx, %dx
+    jz .Lfloppy_read
+    testw %ax, %ax
+    jnz .Lfloppy_bad_request
+.Lfloppy_read:
+    movw %bp, %ax
+    movw %bx, %di
+    cld
+.Lfloppy_next:
+    call ata_read_sector
+    jc .Lfloppy_io_error
+    incw %ax
+    decw %si
+    jnz .Lfloppy_next
+    popa
+    xorb %ah, %ah
+    jmp .Ldisk_success
+.Lfloppy_bad_request:
+    popa
+    movw $0x0400, %ax
+    jmp .Ldisk_error
+.Lfloppy_io_error:
+    popa
+    movw $0x2000, %ax
+    jmp .Ldisk_error
+
+.include "ata_pio_read.inc"
+.endif
 
 .org 0xfff0, 0xf4
 reset_vector:

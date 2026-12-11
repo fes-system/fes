@@ -163,6 +163,7 @@ help:
 		"  sim-fes-pcxt-com  Run a DOS executable on the XT machine" \
 		"  sim-fes-pcxt-game  Test Digger with PCXT_DIGGER_EXE=<local executable>" \
 		"  sim-fes-pc286  Run the first-party 286 silicon trace replay and SPK286 speaker control" \
+		"  sim-fes-pc286-at-dos  Boot pinned FreeDOS through the native 286 AT fabric" \
 		"  sim-fes-pc386  Check pc386 devices, the fes.computer 1.1 exchanges, audio, OPL2, presenter and display plane on port 2" \
 		"  sim-fes-pc386-boot  Boot the Bochs BIOS and FreeDOS on the pc386 machine with the oracle CPU; replay its VGA trace" \
 		"  sim-fes-pc386-fesenv  Boot the games image and check FESENV sets BLASTER from CMOS" \
@@ -3028,7 +3029,7 @@ PC286_BOARD_RTL := $(addprefix $(PC286_AT)/rtl/,pc386_rate.sv pc386_io.sv pc386_
 	pc386_sysctl.sv pc386_kbc.sv pc386_rtc.sv pc386_ram.sv pc386_ata.sv pc386_fdc.sv \
 	pc386_dma2_registers.sv pc386_at_core.sv)
 
-.PHONY: sim-fes-pc286 sim-fes-pc286-native sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-speaker sim-fes-pc286-at sim-fes-pc286-game pc286-test-rom pc286-at-build
+.PHONY: sim-fes-pc286 sim-fes-pc286-native sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-at-dos sim-fes-pc286-speaker sim-fes-pc286-at sim-fes-pc286-game pc286-test-rom pc286-at-build pc286-at-bus-build
 sim-fes-pc286: sim-fes-pc286-native sim-fes-pc286-speaker
 
 pc286-test-rom:
@@ -3054,11 +3055,8 @@ sim-fes-pc286-fabric:
 		$(PC286)/sim/native_fabric_tb.sv
 	$(PC286_NATIVE_BUILD)/fabric/Vnative_fabric_tb
 
-sim-fes-pc286-at-bus:
+pc286-at-bus-build:
 	mkdir -p $(PC286_NATIVE_BUILD)/at-bus
-	$(AS) --32 -o $(PC286_NATIVE_BUILD)/at-bus/boot.o $(PC286)/sim/at_bus_boot.S
-	objcopy -O verilog -j .text $(PC286_NATIVE_BUILD)/at-bus/boot.o $(PC286_NATIVE_BUILD)/at-bus/boot.hex
-	objcopy -O verilog -j .ata_boot $(PC286_NATIVE_BUILD)/at-bus/boot.o $(PC286_NATIVE_BUILD)/at-bus/disk.hex
 	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module native_at_bus_tb \
 		--Mdir $(PC286_NATIVE_BUILD)/at-bus $(VERILATOR_WAIVERS) \
 		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -Icores/fes-common/generated -I$(PC286_PIT) -I$(PC286_PIC) \
@@ -3067,8 +3065,20 @@ sim-fes-pc286-at-bus:
 		cores/fes-common/rtl/fes_dma8237.sv $(PC286_BOARD_RTL) \
 		$(PC286_NATIVE_RTL) $(PC286)/rtl/pc286_native_cpu.sv $(PC286)/rtl/pc286_at_bus.sv \
 		$(PC286)/sim/native_at_bus_tb.sv
+
+sim-fes-pc286-at-bus: pc286-at-bus-build
+	$(AS) --32 -I$(PC286)/sim -o $(PC286_NATIVE_BUILD)/at-bus/boot.o $(PC286)/sim/at_bus_boot.S
+	objcopy -O verilog -j .text $(PC286_NATIVE_BUILD)/at-bus/boot.o $(PC286_NATIVE_BUILD)/at-bus/boot.hex
+	objcopy -O verilog -j .ata_boot $(PC286_NATIVE_BUILD)/at-bus/boot.o $(PC286_NATIVE_BUILD)/at-bus/disk.hex
 	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb \
 		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/boot.hex)" "+disk=$(abspath $(PC286_NATIVE_BUILD)/at-bus/disk.hex)"
+
+sim-fes-pc286-at-dos: pc286-test-rom pc286-at-bus-build
+	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_DOS=1 -o $(PC286_NATIVE_BUILD)/at-bus/dos.o $(PC286)/sim/bootstrap.S
+	objcopy -O verilog -j .text --change-addresses 0xf0000 $(PC286_NATIVE_BUILD)/at-bus/dos.o $(PC286_NATIVE_BUILD)/at-bus/dos.hex
+	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb +freedos \
+		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/dos.hex)" "+disk=$(abspath $(PC286_FLOPPY))" \
+		"+kernel=$(abspath $(PC286_NATIVE_BUILD)/kernel.sys)"
 
 pc286-at-build: pc286-test-rom
 	mkdir -p $(PC286_GAME_BUILD)/obj $(PC286_GAME_BUILD)/vga $(PC286_GAME_BUILD)/audio
