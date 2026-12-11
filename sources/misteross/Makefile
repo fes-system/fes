@@ -162,6 +162,7 @@ help:
 		"  sim-fes-pcxt-dos  Test XT BIOS POST and boot the pinned FreeDOS floppy (downloads fixtures)" \
 		"  sim-fes-pcxt-com  Run a DOS executable on the XT machine" \
 		"  sim-fes-pcxt-game  Test Digger with PCXT_DIGGER_EXE=<local executable>" \
+		"  sim-fes-pc286  Run the standalone 12 MHz 286 CPU and AT speaker timing probe" \
 		"  sim-fes-pc386  Check pc386 devices, the fes.computer 1.1 exchanges, audio, OPL2, presenter and display plane on port 2" \
 		"  sim-fes-pc386-boot  Boot the Bochs BIOS and FreeDOS on the pc386 machine with the oracle CPU; replay its VGA trace" \
 		"  sim-fes-pc386-fesenv  Boot the games image and check FESENV sets BLASTER from CMOS" \
@@ -3004,6 +3005,30 @@ sim-fes-pcxt-game:
 sim-fes-pcxt-video:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_pcxt_video_dos.py --verilator "$(VERILATOR)"
+
+PC286 := cores/fes-pc286
+PC286_SPK := $(PC286)/vendor/spk286
+PC286_PIT := cores/fes-common/vendor/kf8253
+PC286_AT := cores/fes-pc386
+PC286_BUILD := build/sim/fes-pc286
+PC286_PKG := $(PC286_SPK)/rtl/spk286_protected_pkg.sv $(PC286_SPK)/rtl/spk286_tss_pkg.sv
+
+.PHONY: sim-fes-pc286
+sim-fes-pc286:
+	mkdir -p $(PC286_BUILD)
+	$(AS) --32 -o $(PC286_BUILD)/speaker.o $(PC286)/sim/speaker.S
+	objcopy -O verilog -j .text $(PC286_BUILD)/speaker.o $(PC286_BUILD)/speaker.hex
+	rm -f $(PC286_BUILD)/speaker.csv
+	$(VERILATOR) --binary --timing --assert -Wall --top-module speaker_tb \
+		--Mdir $(PC286_BUILD)/obj $(VERILATOR_WAIVERS) \
+		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -I$(PC286_PIT) \
+		$(wildcard $(PC286_SPK)/microcode/generated/*.sv) $(PC286_PKG) \
+		$(filter-out $(PC286_PKG),$(wildcard $(PC286_SPK)/rtl/*.sv)) \
+		$(wildcard $(PC286_SPK)/rtl/timing/*.sv $(PC286_SPK)/rtl/timed/*.sv) \
+		$(PC286_AT)/rtl/pc386_rate.sv $(PC286_AT)/rtl/pc386_io.sv $(PC286_AT)/rtl/pc386_sysctl.sv \
+		$(PC286_PIT)/KF8253.sv $(PC286_PIT)/KF8253_Control_Logic.sv $(PC286_PIT)/KF8253_Counter.sv \
+		$(PC286)/rtl/pc286_cpu.sv $(PC286)/sim/speaker_tb.sv
+	cd $(PC286_BUILD) && ./obj/Vspeaker_tb
 
 .PHONY: sim-fes-pc386 sim-fes-pc386-boot sim-fes-pc386-fesenv sim-fes-pc386-mem sim-fes-pc386-a20 sim-fes-pc386-c2xx sim-fes-pc386-wait sim-fes-pc386-scroll sim-fes-pc386-speaker sim-fes-pc386-cpu-profile sim-fes-pc386-sound sim-fes-pc386-vga sim-fes-pc386-vbe sim-fes-pc386-system synth-fes-pc386
 sim-fes-pc386:

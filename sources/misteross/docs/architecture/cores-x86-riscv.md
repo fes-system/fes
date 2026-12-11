@@ -660,6 +660,23 @@ the selected FPGA. Hardware diagnostics then verify the exact package's BIOS
 boot, game input, HDMI, audio, disk persistence and Stop/relaunch under the kit
 lease. Factory-image selection and exact-image acceptance are later FES decisions.
 
+## FES PC/AT 286
+
+The [PC286 CPU slice](../../cores/fes-pc286/README.md) runs SPK286 with
+a fixed 12 MHz guest tick and the profiled instruction scheduler. It is not
+a 386 setting. The FES wrapper exposes raw 24-bit addresses and physical byte
+lanes, with a timed, normalized Ts/Tc transaction around the fabric response.
+The board will own A20 masking, memory/decode, chipset waits, interrupt vector
+delivery and DMA arbitration. In particular, SPK286 emits two individual
+INTA cycles, whereas `pc386_io` accepts a single request for the entire pair.
+
+The speaker fixture uses AT ISA timing, PIT and port B implementations already
+tested with PC386. That reuse is simulation evidence, not proof those timings
+match a named 12 MHz AT. The core is not registered or bootable on either kit.
+Do not declare historical cycle accuracy until the overlapping execution,
+prefetch and bus timing agree with real 286 measurements, including the
+software-timed speaker path.
+
 ## FES RISC-V
 
 `cores/fes-riscv` places the original first-party RV32I CPU

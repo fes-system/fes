@@ -764,12 +764,12 @@ class AffectedTests(unittest.TestCase):
             'scripts/build_pcxt_freedos_image.py': {'pcxt'},
             'scripts/pcxt_acceptance_media.py': {'pcxt'},
             'cores/fes-common/vendor/kf8259/KF8259.sv': {'pcxt', 'pc386', 'pcp5'},
-            'cores/fes-common/vendor/kf8253/read_back.patch': {'pcxt', 'pc386', 'pcp5'},
-            'cores/fes-common/vendor/kf8253/control_word_reset.patch': {'pcxt', 'pc386', 'pcp5'},
-            'cores/fes-common/vendor/kf8253/terminal_count_wrap.patch': {'pcxt', 'pc386', 'pcp5'},
+            'cores/fes-common/vendor/kf8253/read_back.patch': {'pcxt', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-common/vendor/kf8253/control_word_reset.patch': {'pcxt', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-common/vendor/kf8253/terminal_count_wrap.patch': {'pcxt', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-common/rtl/fes_dma8237.sv': {'pcxt', 'pc386', 'pcp5'},
             'cores/fes-pc386/rtl/pc386_at_core.sv': {'pc386', 'pcp5'},
-            'cores/fes-pc386/sim/pc386.vlt': {'pc386', 'pcp5'},
+            'cores/fes-pc386/sim/pc386.vlt': {'pc286', 'pc386', 'pcp5'},
             'cores/fes-common/rtl/i386/fes_x87_round.sv': {'pc386', 'pcp5', 'de25-x87'},
             'cores/fes-pcp5/rtl/pcp5_fp.sv': {'pcp5'},
             'boards/de25nano/pcp5/fit_shell.py': {'pcp5'},
@@ -909,6 +909,17 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         mixed = plan(['sources/misteross/cores/fes-common/rtl/i386/fes_i386_cpu.sv',
                       'sources/misteross/cores/fes-zx81/rtl/zx81.v'])
         self.assertEqual(set(mixed['cores']), {'pc386', 'zx81'})
+
+    def test_pc286_simulation_only_and_shared_at_dependencies(self):
+        for path in ('rtl/pc286_cpu.sv', 'vendor/spk286/rtl/timed/spk286_profiled.sv', 'sim/speaker.S'):
+            with self.subTest(path=path):
+                result = plan(['sources/misteross/cores/fes-pc286/' + path])
+                self.assertEqual(result['cores'], ['pc286'])
+                self.assertEqual(result['producer_tests'], {'families': ['pc286'], 'modules': []})
+        for source in ('pc386_rate.sv', 'pc386_io.sv', 'pc386_sysctl.sv'):
+            with self.subTest(source=source):
+                result = graph(['sources/misteross/cores/fes-pc386/rtl/' + source])
+                self.assertEqual(set(result['cores']), {'pc286', 'pc386', 'pcp5'})
 
     def test_pc386_cpu_profile_only_selects_its_simulation_family(self):
         result = plan(['sources/misteross/scripts/pc386_cpu_profile.py'])

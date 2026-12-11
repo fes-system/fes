@@ -1,0 +1,7 @@
+`verilator_config
+// FES AT devices have no timespec; the entire fixture drives one fabric clock.
+lint_off -rule TIMESCALEMOD -file "*/fes-pc386/rtl/*.sv"
+lint_off -rule TIMESCALEMOD -file "*/vendor/kf8253/*.sv"
+// The scoreboard samples each event in order on a single clock edge.
+lint_off -rule BLKSEQ -file "*/fes-pc286/sim/speaker_tb.sv"
+lint_off -rule SYNCASYNCNET -file "*/fes-pc286/sim/speaker_tb.sv" -match "*reset*"

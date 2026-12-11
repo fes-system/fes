@@ -479,6 +479,14 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 ([#2069](https://github.com/DeanoC/fes/pull/2069)). See the
 [PC/XT diagnostic guide](../sources/misteross/cores/fes-pcxt/README.md#assembled-board-diagnostic).
 
+## PC/AT 286 CPU development
+
+The separate [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
+has a 12 MHz guest clock, SPK286 CPU RTL and an original speaker timing
+probe. It has no installable package or support tier. The 286 preset in
+`fes.pc386` is unchanged. Cycle accuracy and Ultima VI pitch against a
+physical 12 MHz 286 are open.
+
 ## pc386 machine, phases M1 to M5
 
 `fes.pc386` is a registered package-only core (DE10 tier 1, v2 release scope;

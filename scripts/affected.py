@@ -362,11 +362,11 @@ def tamago_input(path):
     return (any(path == root or path.startswith(root + '/') for root in TAMAGO_CI_ROOTS) or
             path in TAMAGO_CI_INPUTS or
             tamago_fogcast_input(path))
-# Application, z80, pc386 and the DE25 x87 backend are simulation-only
-# families; PC/XT also has a package producer.
+# Simulation-only families use the simulation planner rather than the generic
+# build_fes_* package producer classifier.
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'atari-st', 'ramtest', 'riscv', 'pcxt',
-         'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'sh4', 'sdram')
-SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'sh4', 'sdram'})
+         'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'sh4', 'sdram')
+SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'sh4', 'sdram'})
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
     'sources/mister-packages/packages/fabric/fes_fabric_embedded_control.yaml',
@@ -571,7 +571,7 @@ CORE_DIRECTORIES = {
     'fes-menu': ('menu',), 'fes-sg1000': ('sg1000',), 'fes-sms': ('sms',), 'fes-apple2': ('apple2',),
     'fes-c64': ('c64',), 'fes-spectrum': ('spectrum',), 'fes-atari-st': ('atari-st',),
     'fes-ramtest': ('ramtest',), 'fes-riscv': ('riscv',), 'fes-pcxt': ('pcxt',), 'fes-pc386': ('pc386',),
-    'fes-pcp5': ('pcp5',),
+    'fes-pc286': ('pc286',), 'fes-pcp5': ('pcp5',),
 }
 # The shared session-display plane reuses these MENU scanout units and DDR model.
 # Other MENU implementation files remain owned solely by the idle core.
@@ -801,6 +801,8 @@ def fpga_cores(path):
             if name in ('sim/sdram/fes_sdram_chip.v', 'sim/sdram/fes_sdram_bench.v'):
                 return ('sdram', 'ramtest', 'sh4'), 'shared SDRAM timing model and its simulation consumers'
             return ('sdram', 'ramtest'), 'shared SDRAM controller, its bench and the DE10 RAM tester'
+        if parts[1:4] == ('fes-common', 'vendor', 'kf8253'):
+            return ('pcxt', 'pc286', 'pc386', 'pcp5'), 'shared PIT and speaker timing fixture'
         if len(parts) >= 4 and parts[1:3] == ('fes-common', 'vendor'):
             return ('pcxt', 'pc386', 'pcp5'), 'shared PIC and PIT imports'
         if len(parts) >= 5 and parts[1:4] == ('fes-common', 'sim', 'i386'):
@@ -813,8 +815,12 @@ def fpga_cores(path):
             return ('menu', 'zx81', 'spectrum', 'c64', 'coleco', *pc386), 'idle and running-session display consumers'
         if parts[1:4] == ('fes-pcxt', 'rtl', 'pcxt_machine_settings.sv'):
             return ('pcxt', 'pc386'), 'PC/XT machine settings RTL and shared storage exchange suite'
+        if parts[1] == 'fes-pc386' and parts[2:] in (
+                ('rtl', 'pc386_rate.sv'), ('rtl', 'pc386_io.sv'), ('rtl', 'pc386_sysctl.sv'),
+                ('sim', 'pc386.vlt')):
+            return ('pc286', 'pc386', 'pcp5'), 'AT rate, ISA, system control and speaker simulation inputs'
         if (parts[1] == 'fes-pc386' and (parts[2] in ('rtl', 'vendor', 'firmware')
-                or parts[2:] in (('sim', 'system_tb.cpp'), ('sim', 'pc386_ddr_model.h'), ('sim', 'pc386.vlt')))):
+                or parts[2:] in (('sim', 'system_tb.cpp'), ('sim', 'pc386_ddr_model.h')))):
             return ('pc386', 'pcp5'), 'AT motherboard hardware, firmware and system testbench'
         if parts[1] in CORE_DIRECTORIES:
             return CORE_DIRECTORIES[parts[1]], 'core family and dependent consumers'

@@ -110,6 +110,12 @@ and offline capture checkers remain development tools. External
 SDRAM/HDMI timing, whole-board qualification, physically linkable ISA sockets
 and BIOS/DOS/game compatibility remain open.
 
+The standalone [PC/AT 286 CPU slice](cores/fes-pc286/README.md) runs an
+original reset ROM at a fixed 12 MHz guest clock. `make sim-fes-pc286` checks
+the normalized bus, wait states and both PIT- and software-timed AT speaker
+output. It is simulation-only, with no registered package or hardware timing
+claim.
+
 The pc386 machine's AT core (phase M1 of the [machine design](docs/pc386-machine-design.md))
 boots the Bochs BIOS and FreeDOS to a prompt in host simulation with the Bochs
 oracle as CPU. Phase M2 adds the RTL VGA, capture, presenter and display plane;
