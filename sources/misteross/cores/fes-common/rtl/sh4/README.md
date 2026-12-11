@@ -29,10 +29,10 @@ The 16 KiB direct-mapped data cache uses 512 lines of 32 bytes with synchronous
 M20K data and tags and separate valid and dirty bits. A 32-entry presence RAM
 records which lines contain current metadata. Reset and CCR.OCI clear only its
 group-live mask. The first update of an invalidated group starts with all its
-other lines absent. Presence is read on the same lookup edge as the tag and
-metadata. On a cacheable load hit, the CPU takes the M20K word during the
-tag check. This leaves one DATA_WAIT clock and lets a warm, direct MOV.L
-retire in six clocks. Loads allocate on a miss.
+other lines absent. The cache reads the word, tag and metadata during address
+translation. Only the next request can use that lookup. A cacheable load
+that matches the physical tag returns the registered word in one DATA_WAIT
+clock. A warm, direct MOV.L retires in six clocks. Loads allocate on a miss.
 Write-through stores update resident bytes on a hit and write to the external
 bus without allocating on a miss. Copy-back stores allocate a line, update the
 selected bytes and mark it dirty. A dirty victim writes all eight words to its

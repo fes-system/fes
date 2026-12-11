@@ -234,6 +234,9 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
             previous_retire_cycle <= 0;
         end else begin
             cycle <= cycle + 1;
+            if (dut.dcache.request && dut.dcache.ready && dut.dcache.prepared)
+                assert (dut.dcache.index == dut.dcache.saved_index)
+                    else $fatal(1, "Operand index changed between lookup and request");
             if (retired) begin
                 assert ($past(dut.redirect) == ($past(dut.fetch_pc) != $past(dut.next_pc)))
                     else $fatal(1, "Fetch redirect changed at retirement");
