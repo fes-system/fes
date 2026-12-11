@@ -221,6 +221,155 @@ class TamagoAgentBuildOptionTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 build.hps_window_option(*bad)
 
+    def test_fesdata3_writable_and_panic_reboot_options(self):
+        build = _load_build()
+        self.assertFalse(build.fesdata3_writable_option('fpgaload', False, False))
+        self.assertFalse(build.fesdata3_writable_option('fpgaload', None, False))
+        self.assertTrue(build.fesdata3_writable_option('fpgaload', True, True))
+        for bad in (
+            ('probe', True, True),
+            ('fpgaload', True, False),
+            ('fpgaload', 'yes', True),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                build.fesdata3_writable_option(*bad)
+
+        self.assertFalse(build.panic_reboot_option('fpgaload', False, False, False))
+        self.assertFalse(build.panic_reboot_option('fpgaload', None, False, False))
+        self.assertTrue(build.panic_reboot_option('fpgaload', True, True, True))
+        for bad in (
+            ('probe', True, True, True),
+            ('fpgaload', True, False, True),
+            ('fpgaload', True, True, False),
+            ('fpgaload', 'yes', True, True),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                build.panic_reboot_option(*bad)
+
+    def test_de25_parity_profile_defaults_and_overrides(self):
+        build = _load_build()
+        shipped_raw = SHIPPED_FPGALOAD_PROFILE.read_bytes()
+        shipped = json.loads(shipped_raw)
+        menu_dir = ROOT / 'out/fake-menu'
+
+        base = argparse.Namespace(
+            program='fpgaload',
+            menu_project=menu_dir,
+            de25_parity_profile=False,
+        )
+        same, enabled = build.apply_de25_parity_profile(base, shipped)
+        self.assertFalse(enabled)
+        self.assertIs(same, base)
+
+        req = argparse.Namespace(
+            program='fpgaload',
+            menu_project=menu_dir,
+            de25_parity_profile=True,
+            sd_transfer_clock=0,
+            sd_bus_width=1,
+            watchdog_timeout=0,
+            watchdog_clock_hz=0,
+        )
+        resolved, enabled = build.apply_de25_parity_profile(req, shipped)
+        self.assertTrue(enabled)
+        self.assertIsNot(resolved, req)
+        self.assertEqual(req.sd_transfer_clock, 0)
+        for flag in (
+            'selected_programs',
+            'tenfoot_serial',
+            'computer_control',
+            'computer_reload',
+            'computer_storage_return',
+            'shared_core_shell',
+            'de25_standard_cores',
+            'appliance_writable_storage',
+            'fesdata3_writable',
+            'panic_reboot',
+            'sd_multi_block',
+            'sd_cmd23',
+        ):
+            self.assertIs(getattr(resolved, flag), True, flag)
+        self.assertEqual(resolved.sd_transfer_clock, 50000000)
+        self.assertEqual(resolved.sd_bus_width, 4)
+        self.assertEqual(resolved.watchdog_timeout, 20)
+        self.assertEqual(resolved.watchdog_clock_hz, 100000000)
+        self.assertEqual(
+            build.watchdog_option('fpgaload', resolved.selected_programs, resolved.tenfoot_serial,
+                                  resolved.watchdog_timeout, resolved.watchdog_clock_hz),
+            (20, 100000000),
+        )
+        self.assertEqual(resolved.shared_usb_input, 'multi')
+        self.assertIs(getattr(resolved, 'network_dhcp', False), False)
+
+        net_profile = dict(shipped, network=_admitted_network())
+        resolved_net, enabled = build.apply_de25_parity_profile(req, net_profile)
+        self.assertTrue(enabled)
+        self.assertIs(resolved_net.network_dhcp, True)
+        self.assertIs(resolved_net.network_allow_100m, True)
+        self.assertIs(resolved_net.network_recover_link_flap, True)
+
+        paired = argparse.Namespace(
+            program='fpgaload',
+            menu_project=menu_dir,
+            de25_parity_profile=True,
+            paired_ethernet=True,
+            c64_disk_swap=True,
+        )
+        resolved_paired, enabled = build.apply_de25_parity_profile(paired, shipped)
+        self.assertTrue(enabled)
+        self.assertIs(resolved_paired.network_dhcp, True)
+        self.assertIs(getattr(resolved_paired, 'network_allow_100m', False), False)
+        self.assertIs(getattr(resolved_paired, 'network_recover_link_flap', False), False)
+        self.assertEqual(resolved_paired.shared_usb_input, 'boot-keyboard')
+        self.assertIsNotNone(build.launcher_ethernet.selection(resolved_paired, shipped_raw, shipped_raw))
+
+        custom = argparse.Namespace(
+            program='fpgaload',
+            menu_project=menu_dir,
+            de25_parity_profile=True,
+            sd_transfer_clock=25000000,
+            watchdog_timeout=10,
+            watchdog_clock_hz=100000000,
+            shared_usb_input='boot-keyboard',
+        )
+        resolved_custom, _ = build.apply_de25_parity_profile(custom, shipped)
+        self.assertEqual(resolved_custom.sd_transfer_clock, 25000000)
+        self.assertEqual(resolved_custom.watchdog_timeout, 10)
+        self.assertEqual(resolved_custom.watchdog_clock_hz, 100000000)
+        self.assertEqual(resolved_custom.shared_usb_input, 'boot-keyboard')
+
+        for bad_args, bad_profile in (
+            (argparse.Namespace(program='probe', menu_project=menu_dir, de25_parity_profile=True), shipped),
+            (argparse.Namespace(program='fpgaload', menu_project=None, de25_parity_profile=True), shipped),
+            (argparse.Namespace(program='fpgaload', menu_project=menu_dir, de25_parity_profile=True), dict(shipped, sd_control=None)),
+            (argparse.Namespace(program='fpgaload', menu_project=menu_dir, de25_parity_profile=True, writable_storage_plan=Path('/tmp/p.json')), shipped),
+            (argparse.Namespace(program='fpgaload', menu_project=menu_dir, de25_parity_profile=True, ddr_read=True), shipped),
+            (argparse.Namespace(program='fpgaload', menu_project=menu_dir, de25_parity_profile=True, menu_present=True), shipped),
+            (argparse.Namespace(program='fpgaload', menu_project=menu_dir, de25_parity_profile=True, spectrum48_build=Path('/tmp/s')), shipped),
+            (argparse.Namespace(program='fpgaload', menu_project=menu_dir, de25_parity_profile='yes'), shipped),
+        ):
+            with self.subTest(bad=bad_args), self.assertRaises(ValueError):
+                build.apply_de25_parity_profile(bad_args, bad_profile)
+
+    def test_qemu_rejects_de25_parity_cli_flags(self):
+        run_args_path = ROOT / 'platform/embedded/tamago/run_args.py'
+        spec = importlib.util.spec_from_file_location('fes_tamago_run_args_test', run_args_path)
+        run_args = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(run_args)
+        for flag in ('--fesdata3-writable', '--panic-reboot', '--de25-parity-profile'):
+            with self.subTest(flag=flag):
+                argv = [
+                    'probe',
+                    '--board', 'qemu',
+                    '--compiler', '/nonexistent/go',
+                    '--qemu', '/nonexistent/qemu',
+                    '--output', str(ROOT / 'out/test-qemu-reject'),
+                    flag,
+                ]
+                with self.assertRaises(SystemExit) as ctx:
+                    run_args.parse_and_validate_args(ROOT, lambda: None, 'test', argv)
+                self.assertEqual(ctx.exception.code, 2)
+
 
 if __name__ == '__main__':
     unittest.main()

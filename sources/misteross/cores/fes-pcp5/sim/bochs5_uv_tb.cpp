@@ -200,6 +200,78 @@ Bytes condition_bytes() {
     return code;
 }
 
+// Byte and dword read-modify-write forms in every address shape, between loads,
+// stores and register work that may pair behind them. Some addresses repeat
+// so that a read follows the store before it.
+Bytes memory_alu() {
+    Bytes code;
+    std::mt19937 engine(0x524d5735);
+    auto rng = [&]() { return uint32_t(engine()); };
+    code.push_back(0xbb); append32(code,data_start);                  // EBX=data
+    code.push_back(0xbe); append32(code,4);                           // ESI=4
+    uint32_t last=data_start;
+    for (unsigned i=0;i<3000;++i) {
+        const unsigned src=rng()%8, group=rng()%8, form=rng()%3;
+        const uint32_t address=rng()%4==0 ? last : data_start + rng()%120;
+        last=address;
+        // r/m: disp32, [EBX+disp8], or [EBX+ESI*2+disp8] by SIB; EBX, ESP and ESI stay fixed.
+        const unsigned reg=src==3 || src==4 || src==6 ? 0 : src;
+        auto modrm=[&](unsigned field) {
+            const unsigned offset=address-data_start;
+            if (form==0) { code.push_back(uint8_t(0x05|(field<<3))); append32(code,address); }
+            else if (form==1) code.insert(code.end(),{uint8_t(0x43|(field<<3)),uint8_t(offset)});
+            else code.insert(code.end(),{uint8_t(0x44|(field<<3)),0x73,uint8_t(offset-8)});
+        };
+        const bool word=rng()%4==0;
+        switch (rng()%9) {
+        case 0: code.push_back(uint8_t((group<<3)|1)); modrm(reg); break;
+        case 1: code.push_back(uint8_t(group<<3)); modrm(reg); break;
+        case 2: code.push_back(0x83); modrm(group); code.push_back(uint8_t(rng())); break;
+        case 3: code.push_back(0x80); modrm(group); code.push_back(uint8_t(rng())); break;
+        case 4: code.push_back(0x81); modrm(group); append32(code,rng()); break;
+        case 5: code.push_back(rng()%2 ? 0xff : 0xfe); modrm(rng()%2); break;
+        case 6: if (word) code.push_back(0x66); code.push_back(0x8b); modrm(reg); break; // load
+        case 7: if (word) code.push_back(0x66); code.push_back(0x89); modrm(reg); break; // store
+        default: code.push_back(uint8_t(0x40+(rng()%2 ? 0 : 8)+(reg==0 ? 1 : reg))); break; // INC/DEC r
+        }
+    }
+    code.push_back(0xf4);
+    return code;
+}
+
+// PUSH m in every address shape, ESP-relative ones included, balanced by
+// POPs and mixed with loads, stores, read-modify-writes and register work.
+Bytes push_memory() {
+    Bytes code;
+    std::mt19937 engine(0x50534d31);
+    auto rng = [&]() { return uint32_t(engine()); };
+    code.push_back(0xbb); append32(code,data_start);                  // EBX=data
+    code.push_back(0xbe); append32(code,4);                           // ESI=4
+    code.push_back(0xbc); append32(code,data_start+0x400);            // ESP above the data
+    unsigned depth=0;
+    for (unsigned i=0;i<2000;++i) {
+        const unsigned offset=rng()%120, kind=rng()%8, reg=std::array<unsigned,5>{0,1,2,5,7}[rng()%5];
+        if ((kind<3 || depth==0) && depth<48) {
+            code.push_back(0xff);
+            switch (rng()%4) {
+            case 0: code.push_back(0x35); append32(code,data_start+offset); break;          // disp32
+            case 1: code.insert(code.end(),{0x73,uint8_t(offset)}); break;                   // [EBX+disp8]
+            case 2: code.insert(code.end(),{0x74,0x73,uint8_t(offset-8)}); break;            // [EBX+ESI*2+disp8]
+            default: code.insert(code.end(),{0x74,0x24,uint8_t(4*(rng()%std::min(depth+1,31u)))}); break; // [ESP+disp8]
+            }
+            ++depth;
+        } else if (kind<5) {
+            code.push_back(uint8_t(0x58+reg));                        // POP
+            --depth;
+        } else if (kind==5) code.insert(code.end(),{0x8b,uint8_t(0x43|(reg<<3)),uint8_t(offset)});   // MOV r,[EBX+d8]
+        else if (kind==6) code.insert(code.end(),{0x89,uint8_t(0x43|(reg<<3)),uint8_t(offset)});     // MOV [EBX+d8],r
+        else code.insert(code.end(),{0x83,0x43,uint8_t(offset),uint8_t(rng())});                     // ADD [EBX+d8],imm8
+    }
+    while (depth--) code.push_back(0x58);
+    code.push_back(0xf4);
+    return code;
+}
+
 Bytes unary_registers() {
     Bytes code;
     for (unsigned width : {8u,16u,32u}) {
@@ -372,11 +444,19 @@ int main() {
         const auto unary_single=with_model(*oracle,bus,unary,false);
         const auto unary_dual=with_model(*oracle,bus,unary,true);
         check(unary_single.steps==unary_dual.steps,"unary group retirement count");
+        const auto rmw=memory_alu();
+        const auto rmw_single=with_model(*oracle,bus,rmw,false);
+        const auto rmw_dual=with_model(*oracle,bus,rmw,true);
+        check(rmw_single.steps==rmw_dual.steps,"memory ALU retirement count");
+        const auto pushes=push_memory();
+        const auto push_single=with_model(*oracle,bus,pushes,false);
+        const auto push_dual=with_model(*oracle,bus,pushes,true);
+        check(push_single.steps==push_dual.steps,"PUSH m retirement count");
         std::printf("{\"status\":\"pass\",\"scalar_retirements\":%u,\"paired_retirements\":%u,"
                     "\"double_issue_groups\":%u,\"precise_fault_positions\":2,\"stack_path_retirements\":%u,"
                     "\"byte_flags_retirements\":%u,\"word_flags_retirements\":%u,\"condition_retirements\":%u,"
-                    "\"unary_retirements\":%u}\n",
-                    single.steps,dual.steps,dual.pairs,stack_dual.steps,byte_dual.steps,word_dual.steps,cc_dual.steps,unary_dual.steps);
+                    "\"unary_retirements\":%u,\"memory_alu_retirements\":%u,\"push_memory_retirements\":%u}\n",
+                    single.steps,dual.steps,dual.pairs,stack_dual.steps,byte_dual.steps,word_dual.steps,cc_dual.steps,unary_dual.steps,rmw_dual.steps,push_dual.steps);
     } catch(const std::exception &error) {
         std::fprintf(stderr,"FAIL: %s\n",error.what());
         return 1;

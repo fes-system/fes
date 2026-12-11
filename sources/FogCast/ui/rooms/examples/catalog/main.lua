@@ -242,6 +242,7 @@ end
 local function origin_badge(origin)
   if origin == "fes-native" then return "FES" end
   if origin == "mister-rbf" then return "MiSTer RBF" end
+  if origin == "mister-port" then return "MiSTer port" end
   if origin == "community" then return "Community" end
   return origin or ""
 end

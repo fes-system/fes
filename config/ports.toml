@@ -1,0 +1,22 @@
+# MiSTer ports (ADR 0011 D4): each row pins one fork of a MiSTer core in the
+# fes-system organization. Moving a pin is a reviewed PR; it is the act that
+# says "build and publish this commit". The nightly farm rebuilds a port when
+# its pin moves or an interface it declares (fes.mister-shell included) moves
+# to a new major version.
+#
+# Per-core catalog metadata lives in the fork's fes/port.toml, read at the
+# pinned commit. A row here carries only what the farm decides:
+#
+#   [[ports]]
+#   core_id = "mister.nes"                               # mister.<name>
+#   repo = "https://github.com/fes-system/NES_MiSTer"    # the fork
+#   commit = "<40-hex commit on the fork's fes branch>"
+#   boards = ["de25-nano"]
+#   release_scope = "held-back"                          # v1 | v2 | held-back
+version = 1
+# No ports yet; add [[ports]] rows below [producer].
+
+# The Quartus settings every port producer runs with: the DE25 MiSTer shell's
+# toolchain (Quartus Pro 26.3 for Agilex 5).
+[producer]
+quartus = { version = "26.3.0", edition = "pro", device_family = "agilex5", seeds = [1], threads = 2 }

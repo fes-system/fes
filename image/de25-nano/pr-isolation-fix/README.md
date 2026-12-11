@@ -23,5 +23,28 @@ compiled BL31 ELF/binary digests, and exact stock Terasic FIT template
 `data-size`, and CRC32 to produce `u-boot.itb` (`14e909c7...`) beside unmodified
 `stock-u-boot.itb`.
 
-Normal `vendor.lock.toml` boot artifacts remain unchanged until baseline FIT
-promotion is approved separately.
+Normal `vendor.lock.toml` boot artifacts remain unchanged when `--pr-bl31-bundle`
+is omitted. When assembling a DE25 image paired with a `--static-expansion`
+owner kernel, pass the verified PR BL31 bundle so `u-boot.itb` (`14e909c7...`)
+replaces stock `u-boot.itb` deterministically across FAT/boot-contract checks:
+
+```sh
+python3 scripts/de25_owner_image.py \
+  --base /absolute/de25-linux \
+  --kernel /absolute/static-expansion-kernel \
+  --pr-bl31-bundle /absolute/pr-bl31-bundle \
+  --output /absolute/de25-owner-pr-image
+
+python3 scripts/appliance_media.py build \
+  --board de25-nano \
+  --factory /absolute/static-expansion-factory \
+  --vendor-boot /absolute/vendor-boot \
+  --pr-bl31-bundle /absolute/pr-bl31-bundle \
+  --release /absolute/release-directory \
+  --bootstrap /absolute/bootstrap-directory \
+  --output /absolute/de25-pr-card
+```
+
+(Or `APPLIANCE_PR_BL31_BUNDLE=/absolute/pr-bl31-bundle make appliance-media ...`.)
+Both pipelines fail closed if `--pr-bl31-bundle` is paired with a kernel that does
+not enable `CONFIG_FES_DE25_STATIC_EXPANSION=y`.

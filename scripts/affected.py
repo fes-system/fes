@@ -662,6 +662,8 @@ def fpga_cores(path):
             return ('sh4',), 'DE25 Dreamcast SH-4 and Holly simulation'
         if parts[2] == 'x87':
             return ('de25-x87',), 'standalone DE25 x87 arithmetic simulation'
+        if parts[2] == 'hdmi_pr_shell':
+            return ('zx81', 'pc386'), 'DE25 persistent HDMI+PR shell and core personas'
         if len(parts) >= 4 and parts[2] == 'producers':
             name = parts[3]
             if name in ('build_menu_package.py', 'core_package.py', 'export_core_package.py'):
@@ -682,6 +684,8 @@ def fpga_cores(path):
                 return ('c64',), 'DE25 C64 package producer'
             if name == 'build_pc386_package.py':
                 return ('pc386',), 'DE25 pc386 package producer'
+            if name == 'build_hdmi_pr_shell_package.py':
+                return ('zx81', 'pc386'), 'DE25 persistent HDMI+PR shell and core persona producer'
         if len(parts) >= 4 and parts[2] == 'package':
             return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'DE25 package format implementation'
         if parts[2] == 'spectrum':

@@ -107,7 +107,8 @@ class WorkflowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); output = root / 'published'
             for kwargs in ({'board':'de25-nano'}, {'board':'de10-nano','factory':root},
-                           {'board':'de10-nano','vendor_boot':root}):
+                           {'board':'de10-nano','vendor_boot':root},
+                           {'board':'de10-nano','pr_bl31_bundle':root}):
                 with self.subTest(kwargs=kwargs), mock.patch.object(appliance_media, 'prepare') as prepare:
                     with self.assertRaises(ValueError):
                         appliance_media.execute(root,'build',root/'release',root/'bootstrap',output,**kwargs)
@@ -157,6 +158,30 @@ class CardSnapshotTests(unittest.TestCase):
             self.assertEqual(inputs.idle.read_bytes(),b'fixture idle')
             self.assertEqual((inputs.vendor_boot/'vendor-boot-prefix.bin').read_bytes(),b'fixture prefix')
             self.assertEqual(bindings['kernel_sha256'],appliance.digest(inputs.kernel/'Image'))
+
+    def test_pr_bl31_bundle_snapshot_stays_bound_and_records_provenance(self):
+        base,_,_,lane = de25_appliance.modules(ROOT)
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary); selected,vendor,release,bootstrap=self.fixture(root,base)
+            pr_bundle=root/'pr-bundle'; pr_bundle.mkdir()
+            (pr_bundle/'u-boot.itb').write_bytes(b'patched fit')
+            (pr_bundle/'diagnostic.json').write_text('{"format":1}\n')
+            pr_record={'classification':'de25-pr-isolation-fix','files':{
+                'u-boot.itb':{'sha256':appliance.digest(pr_bundle/'u-boot.itb')},
+                'stock-u-boot.itb':{'sha256':'1'*64},
+                'bl31.bin':{'sha256':'2'*64},
+                'agilex5-pr-skip-isolation.patch':{'sha256':'3'*64},
+            }}
+            scratch=root/'scratch'; scratch.mkdir()
+            with mock.patch.object(lane.boot,'_verify_prepared_boot'), \
+                    mock.patch.object(base.owner,'selected_kernel',return_value={'static_expansion_enabled':True}), \
+                    mock.patch.object(base.owner,'selected_pr_bl31_bundle',return_value=pr_record):
+                inputs,bindings=de25_appliance.card_inputs(
+                    ROOT,selected,vendor,scratch,release,bootstrap,None,None,pr_bl31_bundle=pr_bundle)
+            (pr_bundle/'u-boot.itb').write_bytes(b'changed original')
+            self.assertEqual((inputs.pr_bl31_bundle/'u-boot.itb').read_bytes(),b'patched fit')
+            self.assertEqual(bindings['uboot_itb_sha256'],pr_record['files']['u-boot.itb']['sha256'])
+            self.assertEqual(bindings['pr_bl31_fix'],base.owner.pr_bl31_summary(pr_record,inputs.pr_bl31_bundle))
 
     def test_changed_kernel_is_refused_before_it_can_enter_card_inputs(self):
         base,_,_,lane = de25_appliance.modules(ROOT)

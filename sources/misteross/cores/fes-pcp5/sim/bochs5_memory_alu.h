@@ -1,7 +1,7 @@
 // Real-mode memory destinations. Keep the program in writable RAM so an
 // actual CS override is checked under the same memory controller as DS/SS.
 struct AluOperation { unsigned ip,size,fn; };
-struct AluCounts { unsigned stores=0,compares=0,faults=0,held=0; };
+struct AluCounts { unsigned stores=0,compares=0,faults=0,held=0,absorbed=0; };
 
 void memory_alu(Oracle &ref,Memory &bus,unsigned width,unsigned fn,uint8_t segment,unsigned fault_case,AluCounts &c) {
     const bool fault=fault_case!=0;
@@ -53,8 +53,15 @@ void memory_alu(Oracle &ref,Memory &bus,unsigned width,unsigned fn,uint8_t segme
     size_t index=0;
     while (!m.cpu.stopped) {
         bool marked=index<operations.size() && m.cpu.pc==0x50000+operations[index].ip;
-        if (marked && m.cpu.av_write && m.cpu.av_wait) {
+        // A store (not a write-back data cache's victim) held on the bus.
+        if (marked && m.cpu.store_on_bus && m.cpu.av_wait) {
             m.state(ref.get_state(),flags); ++c.held;
+        }
+        // A write-back data cache completes the operation's store in the line
+        // its read just brought in, so that store never waits on the bus.
+        if (marked && m.cpu.store_event && !m.cpu.store_on_bus) {
+            check(m.cpu.write_back,"a store completed off the bus in a write-through cache");
+            ++c.absorbed;
         }
         m.tick(setup);
         if (!m.cpu.retire_count) continue;
@@ -67,6 +74,7 @@ void memory_alu(Oracle &ref,Memory &bus,unsigned width,unsigned fn,uint8_t segme
             ++index;
         } else if (bus.ram[Memory::physical(before.seg[SEG_CS].base+before.eip)]==0x3c) flags=UINT32_MAX;
         m.writes(step,step.writes.size(),bus); m.state(ref.get_state(),flags); m.reads.clear();
+        m.memory_holds_stores("a reported memory ALU store is missing from memory");
     }
     const auto before=ref.get_state(); m.state(before,flags);
     if (fault) {
@@ -86,6 +94,45 @@ void memory_alu(Oracle &ref,Memory &bus,unsigned width,unsigned fn,uint8_t segme
         }),"cross-limit memory destination generated a data read");
         ++c.faults;
     } else check(m.cpu.stop_reason==1 && before.eip==end && operations.size()==index,"memory ALU missed terminal");
+    m.memory_matches(__func__,bus.ram.data(),setup,!fault);
+}
+
+// Stores to lines of one data-cache set (128 KiB apart), each loaded first
+// so a write-back cache holds it modified, then loads of two more lines of
+// that set, which replace them: their victims must reach DDR intact, and a
+// reload of the first sees its store.
+void writeback_eviction(Oracle &ref,Memory &bus,unsigned offset) {
+    Example setup; install(bus,setup); bus.acks=0; bus.ports.clear();
+    Bytes code;
+    auto segment=[&](unsigned sel) { code.insert(code.end(),{0xb8,uint8_t(sel),uint8_t(sel>>8),0x8e,0xd8}); }; // MOV AX; MOV DS,AX
+    auto load=[&]() { code.insert(code.end(),{0x8a,0x1e,uint8_t(offset),uint8_t(offset>>8)}); };             // MOV BL,[offset]
+    auto store=[&](uint8_t v) { code.insert(code.end(),{0xc6,0x06,uint8_t(offset),uint8_t(offset>>8),v}); };  // MOV byte [offset],v
+    unsigned value=0x31;
+    for (unsigned sel : {0x1000u,0x3000u}) { segment(sel); load(); store(uint8_t(value++)); }
+    for (unsigned sel : {0x7000u,0x9000u}) { segment(sel); load(); }
+    for (unsigned sel : {0x1000u,0x3000u}) { segment(sel); load(); store(uint8_t(value++)); }
+    for (unsigned sel : {0x7000u,0x9000u}) { segment(sel); load(); store(uint8_t(value++)); }
+    segment(0x1000); load();
+    code.push_back(0xf4);
+    std::copy(code.begin(),code.end(),bus.ram.data()+0x50000);
+    bus.ram[0xffff4]=0x50;
+    for (unsigned base : {0x10000u,0x30000u,0x70000u,0x90000u})
+        for (unsigned b=0;b<16;++b) bus.ram[base+(offset&~15u)+b]=uint8_t(base>>12)+b;
+    ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
+    auto reset=ref.get_state(); reset.gpr[REG_EDX]=0x543; ref.set_state(reset);
+    ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
+    Machine m(bus);
+    while (!m.cpu.stopped) {
+        m.tick(setup);
+        if (!m.cpu.retire_count) continue;
+        auto step=ref.step();
+        check(step.retired && step.events.empty(),"write-back eviction program faulted");
+        m.writes(step,step.writes.size(),bus); m.state(ref.get_state());
+        m.memory_holds_stores("a store to an evicted line is missing from memory");
+    }
+    m.state(ref.get_state());
+    check(m.cpu.stop_reason==1,"write-back eviction program missed its HLT");
+    m.memory_matches(__func__,bus.ram.data(),setup);
 }
 
 // The flat Quake client copies/can fill buffers above 64 KiB. Keep CS
@@ -187,6 +234,7 @@ void protected_string(Oracle &ref,Memory &bus,bool store,unsigned width,bool df,
     }
     check(done && entered==(page_fault || limit_fault) && m.cpu.pc==bios+next && m.cpu.stop_reason==1 && m.acked==interrupt && irq_seen==interrupt &&
           (!page_fault || m.reg(REG_EBX)==0x31000),"protected string missed its page-fault retry or final sentinel");
+    m.memory_matches(__func__,bus.ram.data(),Example{});   // what the program left in memory, before and after a flush
 }
 
 enum class CopySegment { ReadOnly, Null, Short, Down, Stack, Other };
@@ -257,6 +305,7 @@ void protected_bounded_string(Oracle &ref, Memory &bus, bool copy, bool limit_fa
 
 void stores_suite(Oracle &ref,Memory &bus) {
     unsigned pm_cases=0;
+    for (unsigned offset : {0x800u,0x80du,0xff0u}) writeback_eviction(ref,bus,offset);
     for (bool copy : {false,true})
         for (bool limit_fault : {false,true}) {
             protected_bounded_string(ref,bus,copy,limit_fault);
@@ -325,7 +374,12 @@ void stores_suite(Oracle &ref,Memory &bus) {
             }
         }
     }
-    check(alu.held>0,"memory ALU never encountered a stalled write");
+    // Write-through: an operation's store held on the bus. Write-back: its
+    // read allocates the line, so every operation's store completes in it and
+    // none can be held; the held-store cases run in the at-irq bench instead.
+    Vat_irq_probe probe; probe.eval();
+    if (probe.write_back) check(alu.held==0 && alu.absorbed>=alu.stores,"memory ALU store left the cache in write-back");
+    else check(alu.held>0,"memory ALU never encountered a stalled write");
     std::printf("{\"status\":\"pass\",\"protected_copy_fill_programs\":%u,\"partial_rep_page_faults\":3,\"cross_segment_faults\":4,\"monitor_first_operand_faults\":5,\"monitor_zero_counts\":6,\"monitor_irq_restarts\":1,\"flat_address_wraps\":2,"
                 "\"alu_memory_writes\":%u,\"read_only_compares\":%u,\"held_write_clocks\":%u,"
                 "\"alu_limit_faults\":%u,\"stos_forms\":%u,\"zero_count\":%u,\"index_wrap\":%u,\"segment_faults\":%u,"

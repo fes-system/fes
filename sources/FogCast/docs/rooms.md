@@ -210,8 +210,8 @@ is on; otherwise true for planned v1 and v2 cores and the nonempty core the
 room was opened for, and false for an empty or other held-back ID),
 `room.core_presentations()` (the installed cores whose saved catalog entry has
 a `presentation`, in its `order`: `id`, `label`, `family_id`, `family_label`,
-`mark`, `model`, `media`, `disk`, `cassette`, `hint`, `drive`, `shelf` and
-`facts` as `{label, value}` rows; `stdlib/systems.lua` builds its families from
+`mark`, `model`, `media`, `disk`, `cassette`, `hint`, `drive`, `room`, `shelf`,
+`icon` (the icon blob's digest when the entry names one) and `facts` as `{label, value}` rows; `stdlib/systems.lua` builds its families from
 it), `room.core_name(core_id)` (the catalog label, else the core id), `room.setup` (first-run setup:
 `step` and `steps` for a setup room, 0 outside setup; `unfinished` after Skip
 setup and before Finish; `skipped`, the step ids not done yet),
@@ -288,7 +288,12 @@ chains of small rects (see `widgets.nodemap`).
 `image.load("assets/x.png") -> img` decodes a pack PNG/JPEG on a background
 goroutine. `image.cover(game_id) -> img` asks the launcher for the catalog
 cover. `image.stdlib("icons/x.png") -> img` synchronously returns a cached handle
-for an embedded stdlib PNG (used by built-in rooms for v1 family icons). Handles
+for an embedded stdlib PNG (used by built-in rooms for v1 family icons).
+`image.core_icon(core_id, icon) -> img` decodes the icon an installed core's
+catalog entry names, as the kit downloaded it when it recorded the core; pass
+the row's `icon` digest so a changed icon gets a fresh handle. A core whose icon
+is not stored yet gives a handle with `err` set, so draw its mark; asking again
+after a few seconds retries, so an icon that finishes downloading appears. Handles
 expose `ready`, `w`, `h`, `err`. Draw nothing until `ready`.
 While a room is open the launcher does not prefetch covers for the hidden
 library grid; grid cover decodes already started when the room opened finish.

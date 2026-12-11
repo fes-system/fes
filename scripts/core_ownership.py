@@ -25,6 +25,13 @@ ROOT = Path(__file__).resolve().parents[1]
 OWNERSHIP = ROOT / "config/core-ownership.toml"
 CONTRACTS = ROOT / "sources/mister-packages/packages"
 MISTEROSS = "sources/misteross"
+try:
+    import ports
+except ImportError:  # loaded as scripts.core_ownership
+    from scripts import ports
+
+# The generic producer every MiSTer port builds with.
+PORT_PRODUCER = ports.PRODUCER_MODULE
 # Acceptance requirements and machine-local locations never rebuild a package.
 NON_BUILD_RECIPE_FIELDS = frozenset({"hil_check", "hil_kits", "cache_root"})
 
@@ -40,11 +47,21 @@ def owned_paths(recipe, ownership=None):
     """Repository-relative paths whose change rebuilds this board/core cell."""
     data = _ownership() if ownership is None else ownership
     cores = data.get("cores", {})
-    if recipe.core_id not in cores:
-        raise ValueError("no ownership recorded for " + recipe.core_id)
     board = data.get("boards", {}).get(recipe.board, {})
-    paths = {*cores[recipe.core_id], *board.get(recipe.core_id, ()),
-             recipe.producer_script, recipe.lock_path}
+    if recipe.producer_module == PORT_PRODUCER:
+        # A MiSTer port's source is its fork at the pin, which is in the
+        # recipe (recipe_digest); here it owns only the generic producer and
+        # the board's Quartus lock. The DE25 MiSTer shell is shared like any
+        # board infrastructure: its major version, which every port declares,
+        # decides rebuilds (incompatibilities).
+        if recipe.core_id in cores or recipe.core_id in board:
+            raise ValueError("a MiSTer port's ownership comes from its pin, not core-ownership.toml")
+        paths = {recipe.producer_script, recipe.lock_path}
+    elif recipe.core_id not in cores:
+        raise ValueError("no ownership recorded for " + recipe.core_id)
+    else:
+        paths = {*cores[recipe.core_id], *board.get(recipe.core_id, ()),
+                 recipe.producer_script, recipe.lock_path}
     if any(not isinstance(path, str) or not path or path.startswith("/") or ".." in Path(path).parts
            for path in paths):
         raise ValueError("invalid owned path for " + recipe.core_id)

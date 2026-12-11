@@ -79,7 +79,8 @@ def vga_library(directory: Path) -> Path:
     """Isolate Bochs VGA's stand-alone platform globals from the CPU oracle's globals."""
     tree = directory / 'bochs'
     sim = ROOT / 'cores/fes-pc386/sim'
-    sources = [tree/'iodev/display/vgacore.cc', tree/'gui/gui.cc', tree/'gui/paramtree.cc', sim/'vga_reference.cpp']
+    sources = [tree/'iodev/display/vgacore.cc', tree/'iodev/display/vga.cc', tree/'iodev/display/ddc.cc',
+               tree/'gui/gui.cc', tree/'gui/paramtree.cc', sim/'vga_reference.cpp']
     headers = [sim/'vga_reference.h', sim/'pc386_presenter_model.h']
     key = shared._inputs_key(inspect.getsource(vga_library), directory.name, *(digest(p) for p in sources + headers))
     cache = directory.parent / ('vga-' + key)
@@ -89,7 +90,7 @@ def vga_library(directory: Path) -> Path:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if not lib.is_file():
             exports = cache / 'vga.map'
-            exports.write_text('{ global: extern "C++" { "pc386::make_vga_reference()"; }; local: *; };\n')
+            exports.write_text('{ global: extern "C++" { "pc386::make_vga_reference(bool)"; }; local: *; };\n')
             with tempfile.TemporaryDirectory(dir=cache) as stage:
                 output = Path(stage) / lib.name
                 subprocess.run([shared._compiler(), '-std=c++17', '-O2', '-fPIC', '-shared', '-Wl,-z,defs',

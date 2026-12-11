@@ -38,8 +38,19 @@
 // its throughput of one operation a clock, which `fes_x87_pipe` needs; 0
 // makes it one registered stage, for `fes_i386_x87`, which has one
 // operation in flight (#2027 slice 6).
+//
+// SHORT_NORMALIZE: 0 encodes the normalization shift in one stage and
+// applies it in the next. 1 does both in one stage, straight from the
+// captured request, so a result is ready one clock sooner.
+//
+// NORMAL_BYPASS (with SHORT_NORMALIZE): a request whose two significands
+// already have their integer bits needs no shift. When no request is in the
+// capture stage, it goes straight to the normalized stage, one clock sooner
+// again. A request behind a captured one follows it through that stage.
 module fes_x87_core #(
-    parameter bit PIPELINED = 1'b1
+    parameter bit PIPELINED = 1'b1,
+    parameter bit SHORT_NORMALIZE = 1'b0,
+    parameter bit NORMAL_BYPASS = 1'b0
 ) (
     input  logic clk, reset, flush,
     // Admission. `ext_ready` is the consumer's own back pressure: the
@@ -68,6 +79,13 @@ module fes_x87_core #(
     logic fast_valid, slow_valid, slow_ready;
     logic accept, is_slow, dispatch_valid, encoded_valid, normalized_valid;
     logic normalized_slow, slow_reserved;
+    if (NORMAL_BYPASS && !SHORT_NORMALIZE) begin : g_bypass_needs_short
+        $error("NORMAL_BYPASS needs SHORT_NORMALIZE");
+    end
+    // The data takes the bypass whenever the capture stage is empty; only
+    // the valid bits see the request itself.
+    wire bypass_open = NORMAL_BYPASS && !dispatch_valid;
+    wire bypass = bypass_open && accept && req_a[63] && req_b[63];
 
     assign is_slow = req_op == OP_DIV || req_op == OP_SQRT;
     assign normalized_slow = normalized.op == OP_DIV || normalized.op == OP_SQRT;
@@ -99,6 +117,21 @@ module fes_x87_core #(
         .clk, .reset, .flush, .in_valid(normalized_valid && normalized_slow), .in_ready(slow_ready), .req(normalized),
         .out_valid(slow_valid), .out_ready(!fast_valid), .res(slow_raw)
     );
+    // A zero exponent field holds a denormal, whose exponent is that of 1.
+    function automatic logic signed [17:0] biased(input logic [14:0] field);
+        return field == 0 ? 18'sd1 : $signed({3'd0,field});
+    endfunction
+    // The request and shifts the normalizing stage applies.
+    // A bypassing request joins after the shifters, which only a staged
+    // request needs.
+    request_t staged, aligning;
+    logic [5:0] apply_a, apply_b;
+    always_comb begin
+        staged = SHORT_NORMALIZE ? dispatch : encoded;
+        aligning = bypass_open ? request : staged;
+        apply_a = SHORT_NORMALIZE ? normalization_shift(dispatch.a[63:0]) : shift_a;
+        apply_b = SHORT_NORMALIZE ? normalization_shift(dispatch.b[63:0]) : shift_b;
+    end
     always_ff @(posedge clk) begin
         // Isolate virtual/CPU request wiring from unpacking and classification.
         // Only valid is reset; operands need no enable or reset fanout.
@@ -107,24 +140,24 @@ module fes_x87_core #(
         encoded <= dispatch;
         shift_a <= normalization_shift(dispatch.a[63:0]);
         shift_b <= normalization_shift(dispatch.b[63:0]);
-        normalized <= encoded;
-        normalized.ua.sign <= encoded.a[79];
-        normalized.ub.sign <= encoded.b[79];
-        normalized.ua.significand <= encoded.a[63:0] << shift_a;
-        normalized.ub.significand <= encoded.b[63:0] << shift_b;
-        normalized.ua.exponent <= (encoded.a[78:64] == 0 ? 18'sd1 :
-            $signed({3'd0,encoded.a[78:64]})) - $signed({12'd0,shift_a});
-        normalized.ub.exponent <= (encoded.b[78:64] == 0 ? 18'sd1 :
-            $signed({3'd0,encoded.b[78:64]})) - $signed({12'd0,shift_b});
+        normalized <= aligning;
+        normalized.ua.sign <= aligning.a[79];
+        normalized.ub.sign <= aligning.b[79];
+        normalized.ua.significand <= bypass_open ? request.a[63:0] : staged.a[63:0] << apply_a;
+        normalized.ub.significand <= bypass_open ? request.b[63:0] : staged.b[63:0] << apply_b;
+        normalized.ua.exponent <= bypass_open ? biased(request.a[78:64]) :
+            biased(staged.a[78:64]) - $signed({12'd0,apply_a});
+        normalized.ub.exponent <= bypass_open ? biased(request.b[78:64]) :
+            biased(staged.b[78:64]) - $signed({12'd0,apply_b});
         if (reset || flush) begin
             dispatch_valid <= 0;
             encoded_valid <= 0;
             normalized_valid <= 0;
             slow_reserved <= 0;
         end else begin
-            dispatch_valid <= accept;
+            dispatch_valid <= accept && !bypass;
             encoded_valid <= dispatch_valid;
-            normalized_valid <= encoded_valid;
+            normalized_valid <= bypass || (SHORT_NORMALIZE ? dispatch_valid : encoded_valid);
             if (slow_valid && !fast_valid) slow_reserved <= 0;
             if (accept && is_slow) slow_reserved <= 1;
         end

@@ -6,6 +6,7 @@ import tarfile
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 from scripts import de25_owner_image as owner
 
@@ -208,3 +209,176 @@ class KernelIdentityTests(unittest.TestCase):
             (root / 'Image').write_bytes(image)
             with self.assertRaises(ValueError):
                 owner.kernel_notes(root)
+
+    def test_pr_bl31_bundle_requires_static_expansion_kernel_and_binds_root_changes(self):
+        pr_record = {
+            'classification': 'de25-pr-isolation-fix',
+            'files': {
+                'u-boot.itb': {'sha256': '1' * 64},
+                'stock-u-boot.itb': {'sha256': '2' * 64},
+                'bl31.bin': {'sha256': '3' * 64},
+                'agilex5-pr-skip-isolation.patch': {'sha256': '4' * 64},
+            },
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'default').mkdir()
+            (root / 'static').mkdir()
+            self.candidate(root / 'default', False)
+            self.candidate(root / 'static', True)
+            default_kernel = owner.selected_kernel(root / 'default')
+            static_kernel = owner.selected_kernel(root / 'static')
+            with self.assertRaisesRegex(ValueError, '--static-expansion'):
+                owner.selected_pr_bl31_bundle(root / 'unused-bundle', default_kernel)
+            with mock.patch.object(owner.pr_fix, 'verify', return_value=pr_record) as verify:
+                self.assertEqual(owner.selected_pr_bl31_bundle(root / 'bundle', static_kernel), pr_record)
+                verify.assert_called_once_with(root / 'bundle')
+            plain_changes = owner.root_changes({'fes_revision': 'b' * 40}, static_kernel, 'c' * 40, b'')
+            self.assertNotIn('pr_bl31_fix', json.loads(plain_changes['usr/share/fes/kernel-modules.json'][0]))
+            pr_changes = owner.root_changes({'fes_revision': 'b' * 40}, static_kernel, 'c' * 40, b'', pr_bl31_record=pr_record)
+            manifest = json.loads(pr_changes['usr/share/fes/kernel-modules.json'][0])
+            self.assertEqual(manifest['pr_bl31_fix'], owner.pr_bl31_summary(pr_record))
+
+    def _minimal_candidate_dir(self, root, *, static_enabled, include_pr_fix):
+        root.mkdir(parents=True, exist_ok=True)
+        kdir = root / 'k'
+        kdir.mkdir()
+        self.candidate(kdir, static_enabled)
+        krec = owner.selected_kernel(kdir)
+        base_mdev = b'console root:tty 600 @chmod 600 $MDEV\n'
+        lock = owner.pr_fix.load_lock()
+        pr_record = None
+        if include_pr_fix:
+            pr_record = {
+                'classification': lock['classification'],
+                'files': {
+                    'u-boot.itb': {'sha256': lock['patched_fit_sha256']},
+                    'stock-u-boot.itb': {'sha256': lock['stock_fit_sha256']},
+                    'bl31.bin': {'sha256': lock['bl31_sha256']},
+                    'agilex5-pr-skip-isolation.patch': {'sha256': lock['patch_sha256']},
+                },
+            }
+        vendor = owner.boot.load_lock()
+        selected = json.loads(json.dumps(vendor))
+        selected['prefix_sha256'] = 'p' * 64
+        boot_dir = root / 'boot'
+        (boot_dir / 'factory-boot').mkdir(parents=True)
+        (boot_dir / 'vendor-boot-prefix.bin').write_bytes(b'prefix')
+        for row in selected['factory_boot']:
+            (boot_dir / 'factory-boot' / row['name']).write_bytes(b'f')
+        for row in selected['boot_files']:
+            if row['name'] == 'Image':
+                data = (kdir / 'Image').read_bytes()
+            elif row['name'] == 'socfpga_agilex5_de25_nano.dtb':
+                data = (kdir / 'de25-owner.dtb').read_bytes()
+            elif row['name'] == 'u-boot.itb' and include_pr_fix:
+                data = b'p' * lock['stock_fit_bytes']
+            else:
+                data = b'v'
+            (boot_dir / row['name']).write_bytes(data)
+            row.update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+        vendor_expected = json.loads(json.dumps(vendor))
+        vendor_expected['boot_files'] = [
+            dict(r, size=s['size'], sha256=s['sha256'])
+            if not (r['name'] == 'u-boot.itb' and include_pr_fix)
+            else {'name': 'u-boot.itb', 'fat_name': r['fat_name'],
+                  'size': lock['stock_fit_bytes'], 'sha256': lock['stock_fit_sha256']}
+            for r, s in zip(vendor['boot_files'], selected['boot_files'], strict=True)
+        ]
+        # Force stockFIT lock match on u-boot.itb row for vendor.
+        if include_pr_fix:
+            vendor_expected['boot_files'] = [
+                dict(r, size=lock['stock_fit_bytes'], sha256=lock['stock_fit_sha256'])
+                if r['name'] == 'u-boot.itb' else
+                dict(r, size=s['size'], sha256=s['sha256'])
+                for r, s in zip(vendor['boot_files'], selected['boot_files'], strict=True)
+            ]
+        # Keep non-FIT sizes/hashes equal between vendor and selected; override via mock lock in test.
+        return root, krec, selected, vendor_expected, pr_record, base_mdev, lock
+
+    def test_verify_candidate_authenticates_and_guards_pr_bl31_fix(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root, krec, selected, vendor_expected, pr_record, base_mdev, lock = (
+                self._minimal_candidate_dir(Path(temp) / 'cand', static_enabled=True, include_pr_fix=True)
+            )
+            additions = owner.root_changes({'fes_revision': 'b' * 40}, krec, 'c' * 40, base_mdev, pr_bl31_record=pr_record)
+            rootfs_tar = root / 'rootfs.tar'
+            with tarfile.open(rootfs_tar, 'w') as archive:
+                for path, (data, mode) in [('etc/mdev.conf', additions['etc/mdev.conf']),
+                                           ('usr/share/fes/kernel-modules.json', additions['usr/share/fes/kernel-modules.json']),
+                                           ('etc/fes-kernel-release', additions['etc/fes-kernel-release']),
+                                           ('etc/init.d/S15fpga', additions['etc/init.d/S15fpga']),
+                                           (owner.NETWORK_ID, additions[owner.NETWORK_ID])]:
+                    info = tarfile.TarInfo('./' + path)
+                    info.size, info.mode = len(data), mode
+                    archive.addfile(info, io.BytesIO(data))
+            patched_fit_sha = hashlib.sha256(b'p' * lock['stock_fit_bytes']).hexdigest()
+            patched_lock = dict(lock, patched_fit_sha256=patched_fit_sha)
+            (root / 'rootfs.ext4').write_bytes(b'ext4')
+            (root / owner.IMAGE).write_bytes(b'img')
+            boot_report_inner = {'fit_images': {'atf': {'sha256': lock['bl31_sha256']}}}
+            boot_report = {'image_sha256': hashlib.sha256(b'img').hexdigest(), 'boot': boot_report_inner}
+            (root / 'boot-contract.json').write_text(json.dumps(boot_report))
+            files_map = {
+                owner.IMAGE: {'sha256': hashlib.sha256(b'img').hexdigest(), 'size': 3},
+                'rootfs.ext4': {'sha256': hashlib.sha256(b'ext4').hexdigest(), 'size': 4},
+                'rootfs.tar': {'sha256': hashlib.sha256(rootfs_tar.read_bytes()).hexdigest(), 'size': rootfs_tar.stat().st_size},
+                'boot-contract.json': {'sha256': hashlib.sha256((root / 'boot-contract.json').read_bytes()).hexdigest(),
+                                       'size': (root / 'boot-contract.json').stat().st_size},
+                'boot/vendor-boot-prefix.bin': {'sha256': hashlib.sha256(b'prefix').hexdigest(), 'size': 6},
+            }
+            for p in sorted((root / 'boot').rglob('*')):
+                if p.is_file():
+                    rel = 'boot/' + p.relative_to(root / 'boot').as_posix()
+                    data = p.read_bytes()
+                    files_map[rel] = {'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}
+            assembly = {name: files_map[name]['sha256'] for name in
+                        (owner.IMAGE, 'rootfs.ext4', 'rootfs.tar', 'boot/vendor-boot-prefix.bin')}
+            pr_summary = owner.pr_bl31_summary(
+                {'classification': patched_lock['classification'],
+                 'files': {'u-boot.itb': {'sha256': patched_fit_sha},
+                           'stock-u-boot.itb': {'sha256': patched_lock['stock_fit_sha256']},
+                           'bl31.bin': {'sha256': patched_lock['bl31_sha256']},
+                           'agilex5-pr-skip-isolation.patch': {'sha256': patched_lock['patch_sha256']}}},
+            )
+            pr_summary['bundle_manifest_sha256'] = '9' * 64
+            owner_record = {
+                'format': 1, 'classification': 'de25-owner-candidate-image', 'board': 'de25-nano',
+                'architecture': 'aarch64', 'fes_revision': 'c' * 40, 'kernel': krec,
+                'recipe_sha256': owner.recipe_key(), 'base_image_producer': 'b' * 40,
+                'base_image_receipt_sha256': 'd' * 64,
+                'base_mdev_sha256': hashlib.sha256(base_mdev).hexdigest(),
+                'kernel_receipt_sha256': 'e' * 64, 'derived_boot_layout': selected,
+                'assembly_hashes': [assembly, assembly], 'source_date_epoch': 1,
+                'normal_runtime_admission': 'closed', 'hardware_acceptance': 'not-run',
+                'files': files_map, 'pr_bl31_fix': pr_summary,
+            }
+            (root / 'owner-image.json').write_text(json.dumps(owner_record))
+            expected_files = {'/etc/mdev.conf': 'm'}
+            expectation = {
+                'format': 1, 'kind': 'de25-first-boot-expectation', 'boot_contract': boot_report,
+                'kernel_release': owner.kernel.RELEASE, 'file_sha256': expected_files,
+                'image_receipt_sha256': owner.dep.digest(root / 'owner-image.json'),
+                'rootfs_tar_sha256': files_map['rootfs.tar']['sha256'],
+                'whole_image_observation': 'unavailable: no installed image digest marker',
+            }
+            (root / 'first-boot-expectation.json').write_text(json.dumps(expectation))
+            with mock.patch.object(owner.boot, 'load_lock', return_value=vendor_expected), \
+                    mock.patch.object(owner.boot, 'verify_image'), \
+                    mock.patch.object(owner.contract, 'inspect_boot', return_value=boot_report_inner), \
+                    mock.patch.object(owner, 'verify_rootfs', return_value=expected_files), \
+                    mock.patch.object(owner.firstboot, 'validate_expectation'), \
+                    mock.patch.object(owner.pr_fix, 'load_lock', return_value=patched_lock):
+                verified = owner.verify_candidate(root)
+                self.assertEqual(verified['classification'], 'off-board candidate structural verification')
+
+                bad_atf = {'fit_images': {'atf': {'sha256': '0' * 64}}}
+                with mock.patch.object(owner.contract, 'inspect_boot', return_value=bad_atf), \
+                        self.assertRaisesRegex(ValueError, 'ATF payload differs'):
+                    owner.verify_candidate(root)
+
+                without_pr = dict(owner_record)
+                without_pr.pop('pr_bl31_fix')
+                (root / 'owner-image.json').write_text(json.dumps(without_pr))
+                with self.assertRaisesRegex(ValueError, 'changed vendor bootloader'):
+                    owner.verify_candidate(root)
