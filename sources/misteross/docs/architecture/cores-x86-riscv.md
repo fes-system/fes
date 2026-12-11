@@ -738,8 +738,16 @@ same board. The drive 80h variant reads CMOS type 47 geometry, executes
 the MBR and boots the FAT16 partition from LBA 63. Keyboard events pass through the shared 8042 and IRQ1 to
 the guest BIOS keyboard ring.
 
-The native VGA bench adds 64 KiB above 1 MiB, with CMOS size reporting and
-8042 A20 control. `pc286_vga` steers A0000h through BFFFFh into the VGA
+The native VGA bench has 4 MiB of memory with CMOS size reporting and
+8042 A20 control. Its BIOS reserves the last KiB of conventional memory
+and runs INT 15h block moves on the CPU using LOADALL and REP MOVSW.
+`fes_286_loadall` stages 51 reads from 800h through 865h before committing
+the real-mode registers and hidden bases together. Fetch byte lanes follow
+the physical address even when the code base is odd. A segment reload
+restores the ordinary paragraph base. The supported descriptor types and
+timing assumptions are documented in the [core guide](../../cores/fes-pc286/README.md#vga-keyboard-and-speaker-through-the-native-at-bus).
+
+`pc286_vga` steers A0000h through BFFFFh into the VGA
 memory FIFO. A1 selects the half dword and the CPU lanes select bytes.
 A write completes at FIFO acceptance. A read drops its request on acceptance
 and holds the CPU until the single response returns. The testbench supplies

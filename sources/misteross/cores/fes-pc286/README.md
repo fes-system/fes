@@ -141,8 +141,10 @@ track.
 Run `make -C sources/misteross sim-fes-pc286-at-video` for the integrated
 test. It adds a 286 build of the LGPL VGA BIOS, the VGA RTL and its DDR
 model to the FAT16 machine. FreeCOM loads an assembled `ATVGA.COM` from
-the disk. The guest queries the installed 64 KiB of extended RAM and
-checks the 8042 A20 gate against a low-memory alias. It then sets mode 13h,
+the disk. The guest queries the installed 3 MiB of extended RAM and
+checks the 8042 A20 gate against a low-memory alias. It copies a word
+through the odd address 110003h and back into the HMA with INT 15h/AH=87h
+and verifies rejection of a short descriptor. It then sets mode 13h,
 fills the screen, writes an odd word across a dword boundary and reads
 the bytes back. The bench checks every pixel of a completed 320 by 400
 raster with doubled scan lines, PIT2 output after a count-only reload,
@@ -151,8 +153,22 @@ two speaker gate updates and the BIOS keys for F4 and extended Right.
 To run the read-only saved-game probe on this board, use a private bootable
 260 × 16 × 63 FAT16 disk with an existing save and `C:\ULTIMA6\GAME.EXE`.
 The shell must start at `C:\>`. The board can run `FDXMS286.SYS` with
-`DOS=HIGH` in the HMA. It has no additional XMS storage or protected-mode
-BIOS block copy. The game and driver are separate local inputs.
+`DOS=HIGH` in the HMA. The game and driver are separate local inputs.
+The BIOS reserves 1 KiB of the 640 KiB conventional memory for the EBDA.
+It implements INT 15h/AH=87h with the 286's LOADALL and REP MOVSW,
+saving and restoring both the state buffer and the A20 gate. The BIOS
+bounds each move to RAM and protects the EBDA, active stack frame, state
+buffer and caller's descriptor table. All copy traffic uses the CPU bus.
+
+The [Intel LOADALL note](https://www.pcjs.org/documents/manuals/intel/80286/loadall/)
+gives two clock counts, 195 and 190. The model uses 195 plus READY waits.
+The placement of idle clocks needs measurement. Tests check all 51 word
+reads with zero, one and seven waits, independent 24-bit segment bases,
+odd instruction fetches and the final byte of a segment. Only the real-mode
+subset with full 64 KiB data and readable code segments and the default
+interrupt table is implemented. Unsupported tables stop execution.
+Protected mode, task and descriptor registers and the remaining machine
+status bits are outside this subset.
 
 ```sh
 make -C sources/misteross sim-fes-pc286-at-game \

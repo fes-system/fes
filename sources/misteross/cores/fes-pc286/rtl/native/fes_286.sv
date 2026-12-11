@@ -30,7 +30,7 @@ module fes_286 (
     typedef enum logic [3:0] {
         EU_IDLE, EU_DELAY, EU_IORW, EU_IN_STORE, EU_HALT, EU_REDIRECT, EU_DATA_START, EU_DATA_WAIT,
         EU_MULDIV_START, EU_MULDIV_WAIT, EU_SHIFT_START, EU_SHIFT_WAIT, EU_INTA_REQ, EU_INTA_WAIT,
-        EU_OPERAND_ADDRESS
+        EU_OPERAND_ADDRESS, EU_LOADALL
     } eu_state_t;
     typedef enum logic [5:0] {
         MEM_STORE, MEM_GPR, MEM_SEG, MEM_MOVS_LOAD, MEM_MOVS_STORE, MEM_ALU_LOAD, MEM_ALU_STORE, MEM_CMP_IMMEDIATE,
@@ -48,6 +48,11 @@ module fes_286 (
     logic [2:0] clocks_left;
     logic [15:0] gpr [0:7];
     logic [15:0] segment [0:3];
+    logic [23:0] seg_base [0:3];
+    task automatic load_segment(input logic [1:0] which, input logic [15:0] value);
+        segment[which] <= value;
+        seg_base[which] <= {4'd0, value, 4'd0};
+    endtask
     assign al = gpr[AX][7:0];
     assign cx = gpr[CX];
     assign cs = segment[CS];
@@ -55,10 +60,11 @@ module fes_286 (
     logic [23:0] branch_base;
     mem_op_t mem_op;
     pointer_action_t pointer_action;
-    logic [15:0] pop_selector, pop_destination;
+    logic [23:0] pop_base, string_base, pointer_base;
+    logic [15:0] pop_destination;
     logic mem_write, mem_word;
     logic [1:0] string_repeat;
-    logic [15:0] string_source, string_value;
+    logic [15:0] string_value;
     logic [23:0] mem_address;
     logic [15:0] mem_wdata, saved_next_ip, return_adjust;
     logic [15:0] exchange_read;
@@ -77,7 +83,7 @@ module fes_286 (
     logic [2:0] sh_operation;
     logic sh_word, sh_mem;
     logic [4:0] sh_count;
-    logic [15:0] sh_value, pointer_selector, pointer_offset, pointer_next;
+    logic [15:0] sh_value, pointer_offset, pointer_next;
     logic [1:0] pointer_segment;
     wire sh_busy, sh_done;
     wire [15:0] sh_result;
@@ -100,7 +106,7 @@ module fes_286 (
 
     // The address unit has a hidden CS base on reset. A 17-bit cursor
     // detects the segment limit before the visible 16-bit IP rolls over.
-    logic [23:0] base;
+    wire [23:0] base = seg_base[CS];
     logic [16:0] fetch_ip;
     logic [1:0] initial_reads;
     logic [47:0] bytes_q;
@@ -176,7 +182,7 @@ module fes_286 (
         endcase
     end
     wire [15:0] ea_offset = ea_base + disp;
-    wire [15:0] ea_seg = segment[decoded[0].segment_override ? decoded[0].segment_index : uses_bp ? SS : DS];
+    wire [23:0] ea_seg = seg_base[decoded[0].segment_override ? decoded[0].segment_index : uses_bp ? SS : DS];
     wire [15:0] mov_imm = 16'(insn >> (8 * (3'd2 + disp_bytes)));
     wire alu_group = op[7] && (op == 8'h80 || op == 8'h81 || op == 8'h83);
     wire test_immediate = op[7:1] == 7'h7b && reg_field == 0;
@@ -244,7 +250,7 @@ module fes_286 (
             (update & mask);
     endtask
 
-    wire [15:0] source_segment = segment[decoded[0].segment_override ? decoded[0].segment_index : DS];
+    wire [23:0] source_segment = seg_base[decoded[0].segment_override ? decoded[0].segment_index : DS];
     wire cold_ready = initial_reads == 2'd3 ||
                       (fetch_ip[16] && (phase == 0 || code_done));
     wire instruction_boundary = clocks_left == 0 &&
@@ -268,13 +274,49 @@ module fes_286 (
 
     // Advance the fetch cursor on Ts admission, so the next fetch can start
     // at the end of Tc. Include any in-flight response in the reservation.
-    wire one_byte = fetch_ip[0];
-    wire [1:0] fetch_lanes = one_byte ? 2'b10 : 2'b11;
+    // LOADALL can give CS an odd physical base. Select lanes by the
+    // physical address while keeping the segment limit relative to IP.
+    function automatic [1:0] code_lanes(input logic base_odd, input logic [15:0] offset);
+        if (base_odd ^ offset[0]) return 2'b10;
+        return offset == 16'hffff ? 2'b01 : 2'b11;
+    endfunction
+    wire [1:0] fetch_lanes = code_lanes(base[0], fetch_ip[15:0]);
+    wire [1:0] restart_lanes = code_lanes(branch_base[0], branch_ip);
+    wire one_byte = fetch_lanes != 2'b11;
+    wire [15:0] fetch_data = lanes == 2'b11 ? rdata :
+                             lanes[0] ? {8'd0, rdata[7:0]} : {8'd0, rdata[15:8]};
     // The Harris direct CMP immediate traces leave a Ti at the address
     // handoff if a prefetch completes on that edge.
     wire cmp_prefetch_hold = eu == EU_OPERAND_ADDRESS && mem_op == MEM_CMP_IMMEDIATE &&
                             clocks_left == 2 && code_done;
-    wire fetch = !halted && !unsupported && !take_intr &&
+    // A code descriptor installed by LOADALL is readable but not
+    // writable. Stop before issuing even the read half of a modifying
+    // access. A normal real-mode far transfer reloads writable CS.
+    logic cs_read_only;
+    wire code_override = decoded[0].segment_override && decoded[0].segment_index == CS;
+    wire modifies_rm = (op inside {8'h86, 8'h87, 8'h88, 8'h89, 8'h8c, 8'h8f, 8'hc6, 8'hc7}) ||
+                       (op[7:1] == 7'h7b && reg_field inside {2,3}) || grouped_incdec ||
+                       ((op inside {8'hc0,8'hc1,8'hd0,8'hd1,8'hd2,8'hd3}) && effective_shift_count != 0) ||
+                       ((op[7:6] == 0 && op[2:1] == 0 || alu_group) && alu_op != 7);
+    wire blocked_cs_write = cs_read_only && code_override &&
+                            (op inside {8'ha2,8'ha3} || (mode != 3 && modifies_rm));
+
+    wire loadall = eu == EU_LOADALL;
+    wire loadall_start = dispatch && insn[15:0] == 16'h050f && decoded[0].repeat_kind == 0;
+    wire load_request, load_finish, load_invalid;
+    wire [23:0] load_address;
+    wire [15:0] load_flags, load_ip;
+    wire [7:0][15:0] load_gpr;
+    wire [3:0][15:0] load_selector;
+    wire [3:0][23:0] load_base;
+    fes_286_loadall state_load (
+        .clk(clk), .reset(reset), .enable(enable), .start(loadall_start),
+        .admitted(accept && load_request), .completed(complete && status == MEMR),
+        .stretched(phase == 2 && !ready), .rdata(rdata),
+        .request(load_request), .address(load_address), .finish(load_finish), .invalid(load_invalid),
+        .flags(load_flags), .ip(load_ip), .gpr(load_gpr), .selector(load_selector), .seg_base(load_base)
+    );
+    wire fetch = !loadall && !loadall_start && !halted && !unsupported && !take_intr &&
                  !cmp_prefetch_hold &&
                  eu != EU_INTA_REQ && eu != EU_INTA_WAIT && !fetch_ip[16] &&
                  next_byte_count + (one_byte ? 4'd1 : 4'd2) <= 4'd6 &&
@@ -292,20 +334,20 @@ module fes_286 (
     wire halt_status = eu == EU_HALT;
     wire restart = eu == EU_REDIRECT && clocks_left == 1;
     wire inta_request = eu == EU_INTA_REQ && clocks_left == 1;
-    wire select_fetch = !halt_status && !inta_request && !out_in && !data_request;
-    wire [3:0] req_status = halt_status ? HALT : inta_request ? INTA : out_in ? (io_read ? IOR : IOW) :
+    wire select_fetch = !load_request && !halt_status && !inta_request && !out_in && !data_request;
+    wire [3:0] req_status = load_request ? MEMR : halt_status ? HALT : inta_request ? INTA : out_in ? (io_read ? IOR : IOW) :
                             data_request ? (data_write ? MEMW : MEMR) : CODE;
     wire [15:0] io_address = io_port + 16'(io_split);
-    wire [23:0] req_address = halt_status ? 24'd2 : inta_request ? 24'd0 : out_in ? {8'd0, io_address} :
+    wire [23:0] req_address = load_request ? load_address : halt_status ? 24'd2 : inta_request ? 24'd0 : out_in ? {8'd0, io_address} :
                              data_request ? data_address :
                              restart ? branch_base + {8'd0, branch_ip} :
                              base + {8'd0, fetch_ip[15:0]};
     // INTA has no driven address. The normalized lane tag says whether
     // the board should supply a vector, which arrives on D7:D0 only.
-    wire [1:0] req_lanes = halt_status ? 2'b00 : inta_request ? {1'b0, inta_second} : out_in ? (io_split ? 2'b01 :
+    wire [1:0] req_lanes = load_request ? 2'b11 : halt_status ? 2'b00 : inta_request ? {1'b0, inta_second} : out_in ? (io_split ? 2'b01 :
                           io_port[0] ? 2'b10 : io_word ? 2'b11 : 2'b01) :
                           data_request ? data_lanes :
-                          restart ? (branch_ip[0] ? 2'b10 : 2'b11) : fetch_lanes;
+                          restart ? restart_lanes : fetch_lanes;
     wire [15:0] req_wdata = io_split ? {8'd0, gpr[AX][15:8]} : io_port[0] ? {al, 8'd0} :
                            io_word ? gpr[AX] : {8'd0, al};
 
@@ -321,7 +363,7 @@ module fes_286 (
 
     task automatic continue_memory(
         input mem_op_t operation, input logic write, word_access,
-        input logic [15:0] selector, offset, value
+        input logic [23:0] operand_base, input logic [15:0] offset, value
     );
         // A 286 word at offset FFFF faults instead of wrapping to offset 0.
         // This slice stops before the bus operation until #GP/#SS are implemented.
@@ -330,7 +372,7 @@ module fes_286 (
             mem_op <= operation;
             mem_write <= write;
             mem_word <= word_access;
-            mem_address <= linear(selector, offset);
+            mem_address <= operand_base + {8'd0, offset};
             mem_wdata <= value;
             eu <= EU_DATA_START;
         end
@@ -338,9 +380,9 @@ module fes_286 (
 
     task automatic access_memory(
         input mem_op_t operation, input logic write, word_access,
-        input logic [15:0] selector, offset, value, input logic [2:0] dest
+        input logic [23:0] operand_base, input logic [15:0] offset, value, input logic [2:0] dest
     );
-        continue_memory(operation, write, word_access, selector, offset, value);
+        continue_memory(operation, write, word_access, operand_base, offset, value);
         mem_dest <= dest;
         saved_next_ip <= next_ip;
     endtask
@@ -358,7 +400,7 @@ module fes_286 (
         branch_cs <= selector;
         branch_base <= code_base;
         saved_next_ip <= return_ip;
-        continue_memory(far_call ? STACK_CALL_CS : STACK_CALL_IP, 1, 1, segment[SS],
+        continue_memory(far_call ? STACK_CALL_CS : STACK_CALL_IP, 1, 1, seg_base[SS],
                         push_offset, far_call ? segment[CS] : return_ip);
     endtask
 
@@ -393,7 +435,7 @@ module fes_286 (
 
     fes_286_bus bus (
         .clk(clk), .reset(reset), .enable(enable),
-        .request(halt_status || out_in || restart || inta_request || data_request || fetch),
+        .request(load_request || halt_status || out_in || restart || inta_request || data_request || fetch),
         .accept(accept), .req_status(req_status), .req_address(req_address),
         .req_lanes(req_lanes), .req_wdata(data_request ? data_wdata : req_status == IOW ? req_wdata : 16'd0),
         // Intel specifies at least two Tc clocks for the vector cycle.
@@ -403,19 +445,19 @@ module fes_286 (
 
     always_ff @(posedge clk) begin
         if (reset) begin
-            base <= replay ? {4'd0, replay_cs, 4'd0} : 24'hff0000;
             fetch_ip <= replay ? {1'b0, replay_ip} : 17'h0fff0;
             ip <= replay ? replay_ip : 16'hfff0;
             for (int i = 0; i < 8; i++) gpr[i] <= 0;
-            for (int i = 0; i < 4; i++) segment[i] <= 0;
+            for (int i = 0; i < 4; i++) load_segment(2'(i), 0);
             gpr[AX] <= replay ? {8'd0, replay_al} : 16'd0;
             gpr[CX] <= replay ? replay_cx : 16'd0;
             segment[CS] <= replay ? replay_cs : 16'hf000;
+            seg_base[CS] <= replay ? {4'd0, replay_cs, 4'd0} : 24'hff0000;
             flags <= replay ? loaded_flags(replay_flags) : 16'h0002;
             branch_cs <= 0;
             branch_base <= 0;
             mem_op <= MEM_STORE;
-            pop_selector <= 0;
+            pop_base <= 0;
             pop_destination <= 0;
             pusha_sp <= 0;
             stack_multi_index <= 0;
@@ -436,7 +478,7 @@ module fes_286 (
             sh_mem <= 0;
             sh_count <= 0;
             sh_value <= 0;
-            pointer_selector <= 0;
+            pointer_base <= 0;
             pointer_offset <= 0;
             pointer_next <= 0;
             pointer_segment <= ES;
@@ -450,7 +492,7 @@ module fes_286 (
             md_factor <= 0;
             md_value <= 0;
             string_repeat <= 0;
-            string_source <= 0;
+            string_base <= 0;
             string_value <= 0;
             pointer_action <= PTR_LOAD;
             saved_next_ip <= 0;
@@ -464,6 +506,7 @@ module fes_286 (
             branch_ip <= 0;
             refill_after_branch <= 0;
             first_after_refill <= 1;
+            cs_read_only <= 0;
             initial_reads <= 0;
             bytes_q <= 0;
             byte_count <= 0;
@@ -494,8 +537,7 @@ module fes_286 (
             byte_count <= next_byte_count[2:0];
             if (code_done)
                 bytes_q <= remaining_bytes |
-                           ((lanes == 2'b11 ? {32'd0, rdata} : {40'd0, rdata[15:8]}) <<
-                            (8 * retained));
+                           ({32'd0, fetch_data} << (8 * retained));
             else
                 bytes_q <= remaining_bytes;
 
@@ -515,14 +557,29 @@ module fes_286 (
             decoded_count <= decoded_count + 2'(decode) - 2'(dispatch);
 
             case (eu)
+                EU_LOADALL: if (load_finish) begin
+                    if (load_invalid) unsupported <= 1;
+                    else begin
+                        for (int i = 0; i < 8; i++) gpr[i] <= load_gpr[i];
+                        for (int i = 0; i < 4; i++) begin
+                            segment[i] <= load_selector[i];
+                            seg_base[i] <= load_base[i];
+                        end
+                        ip <= load_ip;
+                        cs_read_only <= 1;
+                        // Real-mode LOADALL also clears the upper nibble.
+                        flags <= loaded_flags(load_flags) & 16'h0fff;
+                        redirect_to(load_ip, load_selector[CS], load_base[CS], 1);
+                    end
+                end
                 EU_REDIRECT:
                     if (clocks_left > 1) clocks_left <= clocks_left - 1'd1;
                     else if (accept) begin
                         // Ts already carries the target, so cancel the
                         // sequential response and both queues on this edge.
-                        fetch_ip <= {1'b0, branch_ip} + (branch_ip[0] ? 17'd1 : 17'd2);
+                        fetch_ip <= {1'b0, branch_ip} + (restart_lanes == 2'b11 ? 17'd2 : 17'd1);
                         ip <= branch_ip;
-                        base <= branch_base;
+                        seg_base[CS] <= branch_base;
                         segment[CS] <= branch_cs;
                         bytes_q <= 0;
                         byte_count <= 0;
@@ -570,6 +627,8 @@ module fes_286 (
                     commit_masked(pending_alu_flags, 6'b111110);
                     finish_memory();
                 end else if (data_done) begin
+                    if (mem_op inside {STACK_CALL_CS, STACK_RETF_CS, INT_READ_CS, IRET_READ_CS} ||
+                        (mem_op == MEM_PTR_SEG && pointer_action == PTR_JUMP)) cs_read_only <= 0;
                     case (mem_op)
                         MEM_STORE: finish_memory();
                         MEM_GPR: begin
@@ -577,17 +636,17 @@ module fes_286 (
                             finish_memory();
                         end
                         MEM_SEG: begin
-                            segment[mem_dest[1:0]] <= data_rdata;
+                            load_segment(mem_dest[1:0], data_rdata);
                             finish_memory();
                         end
                         MEM_MOVS_LOAD:
-                            continue_memory(MEM_MOVS_STORE, 1, mem_word, segment[ES], gpr[DI], data_rdata);
+                            continue_memory(MEM_MOVS_STORE, 1, mem_word, seg_base[ES], gpr[DI], data_rdata);
                         MEM_MOVS_STORE: begin
                             gpr[DI] <= gpr[DI] + movs_step;
                             gpr[SI] <= gpr[SI] + movs_step;
                             if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
                             if (string_repeat != 0 && cx != 1)
-                                continue_memory(MEM_MOVS_LOAD, 0, mem_word, string_source, gpr[SI] + movs_step, 0);
+                                continue_memory(MEM_MOVS_LOAD, 0, mem_word, string_base, gpr[SI] + movs_step, 0);
                             else finish_memory();
                         end
                         MEM_ALU_LOAD: begin
@@ -653,13 +712,13 @@ module fes_286 (
                         end
                         MEM_PTR_OFFSET: begin
                             pointer_offset <= data_rdata;
-                            continue_memory(MEM_PTR_SEG, 0, 1, pointer_selector, pointer_next, 0);
+                            continue_memory(MEM_PTR_SEG, 0, 1, pointer_base, pointer_next, 0);
                         end
                         MEM_PTR_SEG: case (pointer_action)
                             PTR_JUMP: redirect_to(pointer_offset, data_rdata, linear(data_rdata, 0), 1);
                             PTR_CALL: start_call(1, pointer_offset, data_rdata, linear(data_rdata, 0), saved_next_ip);
                             default: begin
-                                segment[pointer_segment] <= data_rdata;
+                                load_segment(pointer_segment, data_rdata);
                                 write_reg(mem_dest, 1, pointer_offset);
                                 finish_memory();
                             end
@@ -669,19 +728,19 @@ module fes_286 (
                             gpr[SI] <= gpr[SI] + movs_step;
                             if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
                             if (string_repeat != 0 && cx != 1)
-                                continue_memory(MEM_LODS, 0, mem_word, string_source, gpr[SI] + movs_step, 0);
+                                continue_memory(MEM_LODS, 0, mem_word, string_base, gpr[SI] + movs_step, 0);
                             else finish_memory();
                         end
                         MEM_STOS: begin
                             gpr[DI] <= gpr[DI] + movs_step;
                             if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
                             if (string_repeat != 0 && cx != 1)
-                                continue_memory(MEM_STOS, 1, mem_word, segment[ES], gpr[DI] + movs_step, gpr[AX]);
+                                continue_memory(MEM_STOS, 1, mem_word, seg_base[ES], gpr[DI] + movs_step, gpr[AX]);
                             else finish_memory();
                         end
                         MEM_CMPS_SRC: begin
                             string_value <= data_rdata;
-                            continue_memory(MEM_CMPS_DST, 0, mem_word, segment[ES], gpr[DI], 0);
+                            continue_memory(MEM_CMPS_DST, 0, mem_word, seg_base[ES], gpr[DI], 0);
                         end
                         MEM_CMPS_DST, MEM_SCAS: begin
                             commit_alu_flags(alu_flags);
@@ -690,9 +749,9 @@ module fes_286 (
                             if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
                             if (string_repeat != 0 && cx != 1 && (alu_flags[3] == string_repeat[0])) begin
                                 if (mem_op == MEM_SCAS)
-                                    continue_memory(MEM_SCAS, 0, mem_word, segment[ES], gpr[DI] + movs_step, 0);
+                                    continue_memory(MEM_SCAS, 0, mem_word, seg_base[ES], gpr[DI] + movs_step, 0);
                                 else
-                                    continue_memory(MEM_CMPS_SRC, 0, mem_word, string_source, gpr[SI] + movs_step, 0);
+                                    continue_memory(MEM_CMPS_SRC, 0, mem_word, string_base, gpr[SI] + movs_step, 0);
                             end else finish_memory();
                         end
                         STACK_PUSH: begin
@@ -700,9 +759,9 @@ module fes_286 (
                             finish_memory();
                         end
                         STACK_PUSH_LOAD:
-                            continue_memory(STACK_PUSH, 1, 1, segment[SS], push_offset, data_rdata);
+                            continue_memory(STACK_PUSH, 1, 1, seg_base[SS], push_offset, data_rdata);
                         STACK_POP_LOAD:
-                            continue_memory(STACK_POP_STORE, 1, 1, pop_selector, pop_destination, data_rdata);
+                            continue_memory(STACK_POP_STORE, 1, 1, pop_base, pop_destination, data_rdata);
                         STACK_POP_STORE: begin
                             gpr[SP] <= pop_offset;
                             finish_memory();
@@ -712,7 +771,7 @@ module fes_286 (
                             if (stack_multi_index == DI) finish_memory();
                             else begin
                                 stack_multi_index <= pusha_index;
-                                continue_memory(STACK_PUSHA, 1, 1, segment[SS], push_offset - 16'd2,
+                                continue_memory(STACK_PUSHA, 1, 1, seg_base[SS], push_offset - 16'd2,
                                                 pusha_index == SP ? pusha_sp : gpr[pusha_index]);
                             end
                         end
@@ -724,7 +783,7 @@ module fes_286 (
                             if (stack_multi_index == AX) finish_memory();
                             else begin
                                 stack_multi_index <= popa_index;
-                                continue_memory(STACK_POPA, 0, 1, segment[SS],
+                                continue_memory(STACK_POPA, 0, 1, seg_base[SS],
                                                 pop_offset + (stack_multi_index == BP ? 16'd2 : 16'd0), 0);
                             end
                         end
@@ -732,7 +791,7 @@ module fes_286 (
                             gpr[SP] <= pop_offset;
                             case (mem_op)
                                 STACK_POP_GPR: write_reg(mem_dest, 1, data_rdata);
-                                STACK_POP_SEG: segment[mem_dest[1:0]] <= data_rdata;
+                                STACK_POP_SEG: load_segment(mem_dest[1:0], data_rdata);
                                 default: flags <= loaded_flags(data_rdata);
                             endcase
                             finish_memory();
@@ -741,7 +800,7 @@ module fes_286 (
                         NEAR_JUMP_LOAD: redirect_to(data_rdata, segment[CS], base, 1);
                         STACK_CALL_CS: begin
                             gpr[SP] <= push_offset;
-                            continue_memory(STACK_CALL_IP, 1, 1, segment[SS], push_offset - 16'd2, saved_next_ip);
+                            continue_memory(STACK_CALL_IP, 1, 1, seg_base[SS], push_offset - 16'd2, saved_next_ip);
                         end
                         STACK_CALL_IP: begin
                             gpr[SP] <= push_offset;
@@ -754,7 +813,7 @@ module fes_286 (
                         STACK_RETF_IP: begin
                             gpr[SP] <= pop_offset;
                             branch_ip <= data_rdata;
-                            continue_memory(STACK_RETF_CS, 0, 1, segment[SS], pop_offset, 0);
+                            continue_memory(STACK_RETF_CS, 0, 1, seg_base[SS], pop_offset, 0);
                         end
                         STACK_RETF_CS: begin
                             gpr[SP] <= pop_offset + return_adjust;
@@ -764,11 +823,11 @@ module fes_286 (
                             gpr[SP] <= push_offset;
                             flags[IF_BIT] <= 0;
                             flags[TF] <= 0;
-                            continue_memory(INT_PUSH_CS, 1, 1, segment[SS], push_offset - 16'd2, segment[CS]);
+                            continue_memory(INT_PUSH_CS, 1, 1, seg_base[SS], push_offset - 16'd2, segment[CS]);
                         end
                         INT_PUSH_CS: begin
                             gpr[SP] <= push_offset;
-                            continue_memory(INT_PUSH_IP, 1, 1, segment[SS], push_offset - 16'd2, saved_next_ip);
+                            continue_memory(INT_PUSH_IP, 1, 1, seg_base[SS], push_offset - 16'd2, saved_next_ip);
                         end
                         INT_PUSH_IP: begin
                             gpr[SP] <= push_offset;
@@ -782,13 +841,13 @@ module fes_286 (
                         IRET_READ_IP: begin
                             gpr[SP] <= pop_offset;
                             branch_ip <= data_rdata;
-                            continue_memory(IRET_READ_CS, 0, 1, segment[SS], pop_offset, 0);
+                            continue_memory(IRET_READ_CS, 0, 1, seg_base[SS], pop_offset, 0);
                         end
                         IRET_READ_CS: begin
                             gpr[SP] <= pop_offset;
                             branch_cs <= data_rdata;
                             branch_base <= linear(data_rdata, 0);
-                            continue_memory(IRET_READ_FLAGS, 0, 1, segment[SS], pop_offset, 0);
+                            continue_memory(IRET_READ_FLAGS, 0, 1, seg_base[SS], pop_offset, 0);
                         end
                         IRET_READ_FLAGS: begin
                             gpr[SP] <= pop_offset;
@@ -805,7 +864,7 @@ module fes_286 (
                         // Leave AX/DX unchanged and enter the real-mode IVT path.
                         int_vector <= 0;
                         saved_next_ip <= ip;
-                        continue_memory(INT_PUSH_FLAGS, 1, 1, segment[SS], push_offset, flags);
+                        continue_memory(INT_PUSH_FLAGS, 1, 1, seg_base[SS], push_offset, flags);
                     end else begin
                         if (md_immediate) gpr[md_dest] <= md_ax;
                         else begin
@@ -850,7 +909,7 @@ module fes_286 (
                             eu <= EU_INTA_REQ;
                         end else begin
                             int_vector <= rdata[7:0];
-                            continue_memory(INT_PUSH_FLAGS, 1, 1, segment[SS], push_offset, flags);
+                            continue_memory(INT_PUSH_FLAGS, 1, 1, seg_base[SS], push_offset, flags);
                         end
                     end
                 end
@@ -861,6 +920,14 @@ module fes_286 (
                 end
                 default: if (clocks_left != 0) clocks_left <= clocks_left - 1'd1;
             endcase
+
+            // Do not wait forever for an instruction straddling the CS
+            // limit. A pending transfer can still discard a speculative
+            // partial instruction, so wait until the EU and FIFO are idle.
+            if (eu == EU_IDLE && clocks_left == 0 && !take_intr && !halted &&
+                fetch_ip[16] && phase == 0 && decoded_count == 0 &&
+                candidate_count != 0 && !decoded_bytes_ready)
+                unsupported <= 1;
 
             // NOP, MOV and port setup below are the provisional execution
             // pipeline of this slice. No game-specific divisor or I/O delay.
@@ -875,9 +942,12 @@ module fes_286 (
                 intr_shadow <= 0;
                 mem_direct_unary <= 0;
                 first_after_refill <= 0;
-                if (decoded[0].repeat_kind != 0 && !(op inside {8'ha4,8'ha5,8'ha6,8'ha7,8'haa,8'hab,8'hac,8'had,8'hae,8'haf}))
+                if (blocked_cs_write) unsupported <= 1;
+                else if (decoded[0].repeat_kind != 0 && !(op inside {8'ha4,8'ha5,8'ha6,8'ha7,8'haa,8'hab,8'hac,8'had,8'hae,8'haf}))
                     unsupported <= 1;
                 else casez (op)
+                    8'h0f: if (loadall_start) eu <= EU_LOADALL;
+                           else unsupported <= 1;
                     8'h90: begin ip <= dispatch_ip + 16'd1; clocks_left <= 2; end
                     8'hb?: begin
                         write_reg(op[2:0], op[3], insn[23:8]);
@@ -903,6 +973,7 @@ module fes_286 (
                         end
                     end
                     8'heb, 8'he9, 8'hea: begin
+                        if (op == 8'hea) cs_read_only <= 0;
                         branch_ip <= op == 8'hea ? insn[23:8] :
                                      next_ip + (op == 8'he9 ? insn[23:8] : {{8{insn[15]}}, insn[15:8]});
                         branch_base <= op == 8'hea ? linear(insn[39:24], 16'd0) : base;
@@ -1014,7 +1085,7 @@ module fes_286 (
                     8'h8c, 8'h8e: if (!reg_field[2] && !(op[1] && reg_field[1:0] == CS)) begin
                         if (op[1] && reg_field[1:0] == SS) intr_shadow <= 1;
                         if (mode == 3) begin
-                            if (op[1]) segment[reg_field[1:0]] <= gpr[rm];
+                            if (op[1]) load_segment(reg_field[1:0], gpr[rm]);
                             else write_reg(rm, 1, segment[reg_field[1:0]]);
                             ip <= next_ip;
                         end else if (op[1]) access_memory(MEM_SEG, 0, 1, ea_seg, ea_offset, 0, reg_field);
@@ -1026,12 +1097,12 @@ module fes_286 (
                     end else unsupported <= 1;
                     8'h8f: if (reg_field == 0) begin
                         if (mode == 3)
-                            access_memory(STACK_POP_GPR, 0, 1, segment[SS], gpr[SP], 0, rm);
+                            access_memory(STACK_POP_GPR, 0, 1, seg_base[SS], gpr[SP], 0, rm);
                         else if (ea_offset == 16'hffff) unsupported <= 1;
                         else begin
-                            pop_selector <= ea_seg;
+                            pop_base <= ea_seg;
                             pop_destination <= ea_offset;
-                            access_memory(STACK_POP_LOAD, 0, 1, segment[SS], gpr[SP], 0, 0);
+                            access_memory(STACK_POP_LOAD, 0, 1, seg_base[SS], gpr[SP], 0, 0);
                         end
                     end else unsupported <= 1;
                     8'hc6, 8'hc7: if (reg_field == 0) begin
@@ -1048,50 +1119,50 @@ module fes_286 (
                         if (decoded[0].repeat_kind != 0 && cx == 0) ip <= next_ip;
                         else begin
                             string_repeat <= decoded[0].repeat_kind;
-                            string_source <= source_segment;
+                            string_base <= source_segment;
                             case (op[3:1])
                                 2: access_memory(MEM_MOVS_LOAD, 0, word_op, source_segment, gpr[SI], 0, 0);
                                 3: access_memory(MEM_CMPS_SRC, 0, word_op, source_segment, gpr[SI], 0, 0);
-                                5: access_memory(MEM_STOS, 1, word_op, segment[ES], gpr[DI], gpr[AX], 0);
-                                7: access_memory(MEM_SCAS, 0, word_op, segment[ES], gpr[DI], 0, 0);
+                                5: access_memory(MEM_STOS, 1, word_op, seg_base[ES], gpr[DI], gpr[AX], 0);
+                                7: access_memory(MEM_SCAS, 0, word_op, seg_base[ES], gpr[DI], 0, 0);
                                 default: access_memory(MEM_LODS, 0, word_op, source_segment, gpr[SI], 0, 0);
                             endcase
                         end
                     end
                     8'h50, 8'h51, 8'h52, 8'h53, 8'h54, 8'h55, 8'h56, 8'h57:
-                        access_memory(STACK_PUSH, 1, 1, segment[SS], push_offset, gpr[op[2:0]], 0);
+                        access_memory(STACK_PUSH, 1, 1, seg_base[SS], push_offset, gpr[op[2:0]], 0);
                     8'h58, 8'h59, 8'h5a, 8'h5b, 8'h5c, 8'h5d, 8'h5e, 8'h5f:
-                        access_memory(STACK_POP_GPR, 0, 1, segment[SS], gpr[SP], 0, op[2:0]);
+                        access_memory(STACK_POP_GPR, 0, 1, seg_base[SS], gpr[SP], 0, op[2:0]);
                     8'h60: begin
                         if (gpr[SP] < 16) unsupported <= 1;
                         else begin
                             pusha_sp <= gpr[SP];
                             stack_multi_index <= AX;
-                            access_memory(STACK_PUSHA, 1, 1, segment[SS], push_offset, gpr[AX], 0);
+                            access_memory(STACK_PUSHA, 1, 1, seg_base[SS], push_offset, gpr[AX], 0);
                         end
                     end
                     8'h61: begin
                         if (gpr[SP] > 16'hfff0) unsupported <= 1;
                         else begin
                             stack_multi_index <= DI;
-                            access_memory(STACK_POPA, 0, 1, segment[SS], gpr[SP], 0, 0);
+                            access_memory(STACK_POPA, 0, 1, seg_base[SS], gpr[SP], 0, 0);
                         end
                     end
-                    8'h68, 8'h6a: access_memory(STACK_PUSH, 1, 1, segment[SS], push_offset,
+                    8'h68, 8'h6a: access_memory(STACK_PUSH, 1, 1, seg_base[SS], push_offset,
                                               op[1] ? {{8{insn[15]}}, insn[15:8]} : insn[23:8], 0);
                     8'h06, 8'h0e, 8'h16, 8'h1e:
-                        access_memory(STACK_PUSH, 1, 1, segment[SS], push_offset, segment[op[4:3]], 0);
+                        access_memory(STACK_PUSH, 1, 1, seg_base[SS], push_offset, segment[op[4:3]], 0);
                     8'h07, 8'h17, 8'h1f: begin
                         if (op == 8'h17) intr_shadow <= 1;
-                        access_memory(STACK_POP_SEG, 0, 1, segment[SS], gpr[SP], 0, {1'b0, op[4:3]});
+                        access_memory(STACK_POP_SEG, 0, 1, seg_base[SS], gpr[SP], 0, {1'b0, op[4:3]});
                     end
-                    8'h9c: access_memory(STACK_PUSH, 1, 1, segment[SS], push_offset, flags, 0);
-                    8'h9d: access_memory(STACK_POP_FLAGS, 0, 1, segment[SS], gpr[SP], 0, 0);
+                    8'h9c: access_memory(STACK_PUSH, 1, 1, seg_base[SS], push_offset, flags, 0);
+                    8'h9d: access_memory(STACK_POP_FLAGS, 0, 1, seg_base[SS], gpr[SP], 0, 0);
                     8'h9a: start_call(1, insn[23:8], insn[39:24], linear(insn[39:24], 0), next_ip);
                     8'he8: start_call(0, next_ip + insn[23:8], segment[CS], base, next_ip);
                     8'hc2, 8'hc3, 8'hca, 8'hcb: begin
                         return_adjust <= op[0] ? 16'd0 : insn[23:8];
-                        access_memory(op[3] ? STACK_RETF_IP : STACK_RET, 0, 1, segment[SS], gpr[SP], 0, 0);
+                        access_memory(op[3] ? STACK_RETF_IP : STACK_RET, 0, 1, seg_base[SS], gpr[SP], 0, 0);
                     end
                     8'b0100????: begin
                         write_reg(alu_dest, 1, alu_result);
@@ -1142,7 +1213,7 @@ module fes_286 (
                         end
                     end else if (word_op && reg_field == 6) begin
                         if (mode == 3)
-                            access_memory(STACK_PUSH, 1, 1, segment[SS], push_offset, gpr[rm], 0);
+                            access_memory(STACK_PUSH, 1, 1, seg_base[SS], push_offset, gpr[rm], 0);
                         else access_memory(STACK_PUSH_LOAD, 0, 1, ea_seg, ea_offset, 0, 0);
                     end else if (word_op && (reg_field == 2 || reg_field == 4)) begin
                         if (mode == 3) begin
@@ -1152,13 +1223,13 @@ module fes_286 (
                                                0, 1, ea_seg, ea_offset, 0, 0);
                     end else if (word_op && mode != 3 && ea_offset <= 16'hfffc && (reg_field == 3 || reg_field == 5)) begin
                         pointer_action <= reg_field == 3 ? PTR_CALL : PTR_JUMP;
-                        pointer_selector <= ea_seg;
+                        pointer_base <= ea_seg;
                         pointer_next <= ea_offset + 16'd2;
                         access_memory(MEM_PTR_OFFSET, 0, 1, ea_seg, ea_offset, 0, reg_field);
                     end else unsupported <= 1;
                     8'hc4, 8'hc5: if (mode != 3 && ea_offset <= 16'hfffc) begin
                         pointer_action <= PTR_LOAD;
-                        pointer_selector <= ea_seg;
+                        pointer_base <= ea_seg;
                         pointer_next <= ea_offset + 16'd2;
                         pointer_segment <= op[0] ? DS : ES;
                         access_memory(MEM_PTR_OFFSET, 0, 1, ea_seg, ea_offset, 0, reg_field);
@@ -1181,9 +1252,9 @@ module fes_286 (
                     end
                     8'hcc, 8'hcd: begin
                         int_vector <= op[0] ? insn[15:8] : 8'd3;
-                        access_memory(INT_PUSH_FLAGS, 1, 1, segment[SS], push_offset, flags, 0);
+                        access_memory(INT_PUSH_FLAGS, 1, 1, seg_base[SS], push_offset, flags, 0);
                     end
-                    8'hcf: access_memory(IRET_READ_IP, 0, 1, segment[SS], gpr[SP], 0, 0);
+                    8'hcf: access_memory(IRET_READ_IP, 0, 1, seg_base[SS], gpr[SP], 0, 0);
                     8'hf4: begin
                         saved_next_ip <= next_ip;
                         eu <= EU_HALT;

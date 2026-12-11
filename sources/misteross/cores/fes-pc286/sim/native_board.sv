@@ -71,7 +71,7 @@ module native_board (
         .vga_valid(vga_valid), .vga_write(vga_write), .vga_port(vga_port), .vga_wdata(vga_wdata),
         .vga_done(vga_done), .vga_rdata(vga_rdata), .debug_valid(debug_valid), .debug_byte(debug_byte),
         .key_event_valid(key_event_valid), .key_event_code(key_event_code), .key_event_press(key_event_press),
-        .key_event_accept(key_event_accept), .extended_kib(16'd64),
+        .key_event_accept(key_event_accept), .extended_kib(16'd3072),
         .disk_sectors(32'd262080), .disk_cylinders(16'd260), .disk_heads(5'd16), .disk_spt(6'd63),
         .disk_valid(disk_valid), .disk_write(disk_write), .disk_address(disk_address), .disk_wdata(),
         .disk_ready(disk_valid), .disk_rvalid(disk_rvalid), .disk_rdata(disk_rdata)

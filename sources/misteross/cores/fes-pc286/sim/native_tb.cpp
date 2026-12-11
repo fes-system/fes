@@ -459,6 +459,7 @@ struct Memory {
     unsigned tick = 0, waits = 0, writes = 0, last_port = 0, last_io = 0;
     unsigned last_low_read = 0;
     unsigned data_waits = 0, code_waits = 0;
+    unsigned extended_write_end = 0;
     bool record_operands = true;
     DiagnosticDevices *devices = nullptr;
 #ifdef FES_PC286_VGA
@@ -617,7 +618,7 @@ struct Memory {
         } else {
             if (dut.ready) {
                 if (status == MemWrite) {
-                    Require(word < 0xf0000
+                    Require(word < 0xf0000 || (word >= 0x100000 && word < extended_write_end)
 #ifdef FES_PC286_VGA
                             || (use_at_timer && word >= 0x100000 && word < ExtendedEnd)
 #endif
@@ -658,6 +659,160 @@ struct Memory {
         ++tick;
     }
 };
+
+void RealModeLoadall(Vfes_286 &dut) {
+    constexpr unsigned ds = 0x226820, es = 0x3394e0, ss = 0x37a600;
+    constexpr uint8_t caller[] {
+        0xb8,0x66,0x55,0x8e,0xd8, // MOV AX,5566h / MOV DS,AX. Image reads are physical.
+        0x0f,0x05,0xf4,           // LOADALL / stale HLT must never retire
+    };
+    constexpr uint8_t program[] {
+        0x60,0x9c,                // PUSHA / PUSHF on the hidden stack
+        0x1e,0x16,0x0e,0x06,     // PUSH DS / SS / CS / ES (visible selectors)
+        0xeb,0x01,0xf4,           // near branch preserves the hidden CS base
+        0xf3,0xa5,                // REP MOVSW, DF set, two words
+        0x07,                     // POP ES reloads the same visible selector
+        0x26,0xa3,0xa0,0x02,     // MOV ES:[02a0h],AX
+        0xc5,0x1e,0x60,0x01,     // LDS BX,[0160h] via the old hidden DS
+        0x89,0x17,                // MOV [BX],DX via reloaded DS
+        0x56,0x57,                // PUSH SI / PUSH DI
+        0x8c,0xd0,0x8e,0xd0,     // MOV AX,SS / MOV SS,AX
+        0x53,                     // PUSH BX via reloaded SS
+        0xea,0xa0,0,0,0x12,      // JMP FAR 1200h:00a0h reloads CS
+    };
+    // Both reset and a same-selector far jump must restore writable CS.
+    constexpr uint8_t target[] {0xb8,0x5c,0x45,0x2e,0xa3,0,4,0xf4};
+    constexpr unsigned registers[] {0xabcd,2,0xd37a,0xb456,0x400,0xb00b,0x122,0x242};
+    enum class Image { Valid, OddCode, LastByte, Protected, ReadOnlyStack, ShortData, RelocatedIdt,
+                       StoreCode, ModifyCode };
+    constexpr Image cases[] {Image::Valid, Image::OddCode, Image::LastByte, Image::Protected,
+                             Image::ReadOnlyStack, Image::ShortData, Image::RelocatedIdt,
+                             Image::StoreCode, Image::ModifyCode};
+    for (unsigned waits : {0, 1, 7}) for (Image image : cases) {
+        const bool blocked = image == Image::StoreCode || image == Image::ModifyCode;
+        const bool valid = blocked || image == Image::Valid || image == Image::OddCode || image == Image::LastByte;
+        const unsigned cs = image == Image::Valid ? 0x115240 : 0x115241;
+        const unsigned entry = image == Image::LastByte ? 0xffff : 0x180;
+        Memory mem;
+        mem.extended_write_end = 4 << 20;
+        mem.data_waits = mem.code_waits = waits;
+        const auto put = [&](unsigned a, unsigned v) {
+            mem.bytes[a] = uint8_t(v);
+            mem.bytes[a + 1] = uint8_t(v >> 8);
+        };
+        const auto word = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
+        const auto cache = [&](unsigned a, unsigned base, unsigned access) {
+            put(a, base);
+            put(a + 2, (access << 8) | (base >> 16));
+            put(a + 4, 0xffff);
+        };
+        std::fill(mem.bytes.begin() + 0x800, mem.bytes.begin() + 0x866, 0);
+        put(0x806, 0xfff0 | (image == Image::Protected));
+        put(0x818, 0xfe7d); // IF, DF and status flags, plus reserved bits to normalize
+        put(0x81a, entry);
+        put(0x81e, 0x2300);
+        put(0x820, 0x4500);
+        put(0x822, 0x1200);
+        put(0x824, 0x3400);
+        for (unsigned i = 0; i < 8; ++i) put(0x834 - 2 * i, registers[i]);
+        cache(0x836, es, 0x93);
+        cache(0x83c, cs, 0x9b);
+        cache(0x842, ss, image == Image::ReadOnlyStack ? 0x91 : 0x93);
+        cache(0x848, ds, 0x93);
+        if (image == Image::ShortData) put(0x84c, 0x7fff);
+        if (image == Image::RelocatedIdt) put(0x85a, 0x400);
+        put(0x85e, 0x03ff); // IDTR limit
+        put(ds + 0x120, 0x1133);
+        put(ds + 0x122, 0x5577);
+        put(ds + 0x160, 0x310);
+        put(ds + 0x162, 0x2300);
+        std::copy(std::begin(caller), std::end(caller), mem.bytes.begin() + 0x71100);
+        std::copy(std::begin(program), std::end(program), mem.bytes.begin() + cs + 0x180);
+        if (blocked) {
+            // CS: MOV [0400h],AX or INC word [0400h].
+            constexpr uint8_t store[] {0x2e,0xa3,0,4,0xf4};
+            constexpr uint8_t modify[] {0x2e,0xff,0x06,0,4,0xf4};
+            auto at = mem.bytes.begin() + cs + entry;
+            if (image == Image::StoreCode) std::copy(std::begin(store), std::end(store), at);
+            else std::copy(std::begin(modify), std::end(modify), at);
+        }
+        mem.bytes[cs + 0xffff] = 0xf4;
+        std::copy(std::begin(target), std::end(target), mem.bytes.begin() + 0x120a0);
+        Begin(dut, true, 0x7100, 0x100, 0, 0x7777, 0x83);
+        bool entered = false;
+        for (unsigned i = 0; i < 2048 && !dut.halted && !dut.unsupported; ++i) {
+            if (dut.phase == Ts && dut.status == Code && dut.address == cs + entry) {
+                Require(valid && mem.operands.size() == 51,
+                        "LOADALL redirected before image completion");
+                // The first table Ts starts one clock after dispatch.
+                Require(mem.tick - mem.operands[0].tick == 194 + 51 * waits,
+                        "LOADALL changed its execution clocks or lost a READY wait");
+                Require(dut.lanes == (entry == 0xffff ? 1 : (cs & 1) ? 2 : 3),
+                        "LOADALL physical code lanes");
+                entered = true;
+            }
+            mem.Step(dut);
+        }
+        unsigned beat = 0;
+        const auto expect = [&](unsigned status, unsigned address) {
+            Require(beat < mem.operands.size(), "LOADALL missing operand");
+            const auto &b = mem.operands[beat++];
+            Require(b.status == status && b.addr == address && b.lanes == 3,
+                    "LOADALL operand order, address or width at beat " + std::to_string(beat));
+        };
+        if (!valid) {
+            Require(dut.unsupported && !dut.halted && !entered && dut.cs == 0x7100 &&
+                    dut.ip == 0x105 && dut.al == 0x66 && dut.cx == 0x7777 && dut.flags == 0x83 &&
+                    mem.operands.size() == 51,
+                    "LOADALL unsupported image must stop without publishing state");
+            while (beat < mem.operands.size()) expect(MemRead, 0x800 + 2 * beat);
+            continue;
+        }
+        for (unsigned a = 0x800; a <= 0x864; a += 2) expect(MemRead, a);
+        if (blocked) {
+            Require(entered && dut.unsupported && dut.ip == entry && mem.operands.size() == 51,
+                    "LOADALL allowed a write through read-only CS");
+            Begin(dut, true, 0x1200, 0xa0, 0);
+            for (unsigned i = 0; i < 128 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+            expect(MemWrite, 0x12400);
+            Require(dut.halted && !dut.unsupported && dut.ip == 0xa8 && word(0x12400) == 0x455c &&
+                    beat == mem.operands.size(), "LOADALL code restriction survived reset");
+            continue;
+        }
+        if (image == Image::LastByte) {
+            Require(entered && dut.halted && !dut.unsupported && dut.ip == 0 &&
+                    mem.operands.size() == 51, "LOADALL low-byte segment limit");
+            continue;
+        }
+        Require(entered && dut.halted && !dut.unsupported && dut.cs == 0x1200 && dut.ip == 0xa8 &&
+                dut.al == 0x5c && dut.cx == 0 && dut.flags == 0x0e57, "LOADALL final state or CS reload");
+        for (unsigned i = 0; i < 13; ++i) expect(MemWrite, ss + 0x3fe - 2 * i);
+        for (unsigned i = 0; i < 8; ++i)
+            Require(word(ss + 0x3fe - 2 * i) == registers[i], "LOADALL register image or hidden SS");
+        Require(word(ss + 0x3ee) == 0x0e57 && word(ss + 0x3ec) == 0x2300 &&
+                word(ss + 0x3ea) == 0x4500 && word(ss + 0x3e8) == 0x1200,
+                "LOADALL flags or visible segment selectors");
+        for (unsigned i = 0; i < 2; ++i) {
+            expect(MemRead, ds + 0x122 - 2 * i);
+            expect(MemWrite, es + 0x242 - 2 * i);
+        }
+        Require(word(es + 0x240) == 0x1133 && word(es + 0x242) == 0x5577, "LOADALL hidden DS/ES copy");
+        expect(MemRead, ss + 0x3e6);
+        expect(MemWrite, 0x342a0);
+        expect(MemRead, ds + 0x160);
+        expect(MemRead, ds + 0x162);
+        expect(MemWrite, 0x23310);
+        expect(MemWrite, ss + 0x3e6);
+        expect(MemWrite, ss + 0x3e4);
+        expect(MemWrite, 0x453e2);
+        expect(MemWrite, 0x12400);
+        Require(word(0x12400) == 0x455c, "LOADALL code restriction survived far jump");
+        Require(word(ss + 0x3e6) == 0x11e && word(ss + 0x3e4) == 0x23e, "LOADALL MOVSW direction");
+        Require(word(0x342a0) == 0xabcd && word(0x23310) == 0xd37a && word(0x453e2) == 0x310 &&
+                beat == mem.operands.size() && !mem.writes, "LOADALL real-mode segment reloads");
+    }
+    std::cout << "PC286 native: LOADALL 51 words, READY waits, hidden bases and segment reloads PASS\n";
+}
 
 void WarmMemoryLoopRates(Vfes_286 &dut) {
     // See the loop shapes in the 2026-11-15 PC386 lute timing study. These
@@ -2004,6 +2159,15 @@ void SegmentEndAndUnsupported(Vfes_286 &dut) {
     }
     Require(dut.halted && dut.ip == 0, "odd-page HLT did not retire");
 
+    Begin(dut, true, 0x1000, 0xffff, 0);
+    dut.rdata = 0x0f05; // 0F at the segment limit cannot consume a second byte.
+    dut.ready = 1;
+    for (unsigned i = 0; i < 20 && !dut.unsupported; ++i) {
+        Require(dut.phase != Ts || dut.address == 0x1ffff, "fetch crossed the CS limit");
+        Clock(dut);
+    }
+    Require(dut.unsupported && !dut.halted && dut.ip == 0xffff, "incomplete 0F at CS limit");
+
     Begin(dut, true, 0, 0, 0);
     dut.rdata = 0x900f;
     dut.ready = 1;
@@ -2036,6 +2200,7 @@ int main(int argc, char **argv) {
         PortWidths(dut);
         WarmPortB(dut);
         WarmLoop(dut);
+        RealModeLoadall(dut);
         WarmMemoryLoopRates(dut);
         SegmentEndAndUnsupported(dut);
         OddOperand(dut);

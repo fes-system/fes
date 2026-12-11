@@ -520,7 +520,13 @@ system_service:
     cmpb $0x88, %ah
     je .Lextended_size
 .ifdef PC286_ATA_DOS
+.ifdef PC286_XMS
+    cmpb $0x87, %ah
+    jne .Lsystem_unsupported
+    jmp int15_loadall
+.else
     jmp .Lsystem_unsupported
+.endif
 .else
     cmpb $0x87, %ah
     jne .Lsystem_unsupported
@@ -539,8 +545,7 @@ system_service:
 .endif
 .Lextended_size:
 .ifdef PC286_ATA_DOS
-    /* The video board supplies 64 KiB for the HMA. The conventional
-     * boot fixture reports zero. Neither advertises block-move memory. */
+    /* Report installed extended memory from the AT configuration. */
     cmos_read 0x18, %ah
     movb $0x17, %al
     outb %al, $0x70
@@ -591,7 +596,17 @@ ata_bios_init:
 .else
     movw $0x21, 0x410
 .endif
+.ifdef PC286_XMS
+    movw $639, 0x413
+    movw $0x9fc0, 0x40e
+    movw $0x9fc0, %ax
+    movw %ax, %es
+    movb $1, %es:0
+    pushw %ds
+    popw %es
+.else
     movw $640, 0x413
+.endif
     movw $0x1e, 0x41a
     movw $0x1e, 0x41c
     movb $3, 0x449
@@ -791,6 +806,9 @@ keyboard_chars:
     .ascii "zxcvbnm,./"
     .byte 0, '*', 0, ' '
 keyboard_chars_end:
+.ifdef PC286_XMS
+.include "int15_loadall.inc"
+.endif
 .endif
 
 .org 0xfff0, 0xf4

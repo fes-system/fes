@@ -3,12 +3,13 @@
  * word crossing a dword boundary and a complete graphics-mode raster. */
 .code16
 .arch i286
+start:
     /* Read the installed size through INT 15h and write an inverted
      * BIOS data word to its high alias. Only the HMA may change. */
     movb $0x88, %ah
     int $0x15
     jc fail
-    cmpw $64, %ax
+    cmpw $3072, %ax
     jne fail
     cli
     pushw %ds
@@ -32,6 +33,43 @@
     outb %al, $0x60
     cmpw %bx, %es:0x423
     jne fail
+    /* Back up the first word of the LOADALL area. The BIOS must restore
+     * it, preserve the A20 gate and copy through both 24-bit bases. */
+    movw 0x800, %dx
+    pushw %cs
+    popw %es
+    movw $(0x100 + move_up - start), %si
+    movw $1, %cx
+    movb $0x87, %ah
+    int $0x15
+    jc fail
+    movw $(0x100 + move_down - start), %si
+    movb $0x87, %ah
+    int $0x15
+    jc fail
+    cmpw %dx, 0x800
+    jne fail
+    /* Truncate the destination descriptor. The copy must be rejected. */
+    movw $0, %es:24(%si)
+    movb $0x87, %ah
+    int $0x15
+    jnc fail
+    cmpb $2, %ah
+    jne fail
+    movw $0xffff, %ax
+    movw %ax, %es
+    cmpw %bx, %es:0x423       /* A20 off, original BDA word. */
+    jne fail
+    movb $0xd1, %al
+    outb %al, $0x64
+    movb $0xdf, %al
+    outb %al, $0x60
+    cmpw %bx, %es:0x425       /* A20 on, word returned from 110003h. */
+    jne fail
+    movb $0xd1, %al
+    outb %al, $0x64
+    movb $0xdd, %al
+    outb %al, $0x60
     popw %ds
     sti
     movw $0x0013, %ax
@@ -84,3 +122,16 @@ fail:
     outb %al, $0xe9
     cli
     hlt
+
+/* Each move uses one odd word. Source and destination are at +10h/+18h. */
+.balign 2
+move_up:
+    .zero 16
+    .word 1, 0x0413, 0x9300, 0
+    .word 1, 0x0003, 0x9311, 0
+    .zero 16
+move_down:
+    .zero 16
+    .word 1, 0x0003, 0x9311, 0
+    .word 1, 0x0415, 0x9310, 0
+    .zero 16

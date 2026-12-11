@@ -33,7 +33,7 @@ class Board {
     pc386::Port capture{video, 0x28600002, "286 VGA capture"};
     uint8_t p2_read = 0, p2_byteenable = 0xff, p2_readdatavalid = 0;
     uint64_t p2_readdata = 0;
-    std::vector<uint8_t> ram = std::vector<uint8_t>(0x110000);
+    std::vector<uint8_t> ram = std::vector<uint8_t>(4 << 20);
     std::ifstream disk;
     std::ofstream trace;
     std::string console, frame_path;
@@ -41,7 +41,7 @@ class Board {
     bool game;
     uint64_t cycles = 0, ticks = 0, launch = 0;
     unsigned disk_beats = 0, vga_beats = 0, keyboard_reads = 0, edges = 0;
-    unsigned stage = 0, hma_writes = 0;
+    unsigned stage = 0, hma_writes = 0, xms_writes = 0;
     unsigned painted_frame = 0, frames = 0;
     bool painted = false;
     unsigned port_reads = 0, port_writes = 0;
@@ -124,7 +124,8 @@ class Board {
             return;
         }
         if (top.mem_write && (addr < 0xa0000 || addr >= 0x100000)) {
-            if (addr >= 0x100000) ++hma_writes;
+            if (addr >= 0x110000) ++xms_writes;
+            else if (addr >= 0x100000) ++hma_writes;
             if (top.mem_lanes & 1) ram[addr] = uint8_t(top.mem_wdata);
             if (top.mem_lanes & 2) ram[addr + 1] = uint8_t(top.mem_wdata >> 8);
         }
@@ -203,7 +204,8 @@ class Board {
         std::cout << "\nPC286 AT: tick=" << ticks << " launched+" << (launch ? ticks - launch : 0)
                   << " PC=" << std::hex << top.cs << ':' << top.ip << " mode=" << unsigned(ram[0x449])
                   << std::dec << " disk beats=" << disk_beats << " keyboard=" << keyboard_reads
-                  << " HMA writes=" << hma_writes << " VGA=" << vga_beats << " frames=" << frames << " edges=" << edges
+                  << " HMA writes=" << hma_writes << " XMS writes=" << xms_writes
+                  << " VGA=" << vga_beats << " frames=" << frames << " edges=" << edges
                   << " underflows=" << top.scanout_underflows << " drops=" << top.capture_drops << std::endl;
         trace.flush();
         Check(bool(trace), "speaker trace write failed");
@@ -248,11 +250,12 @@ public:
             } else if (painted && frames - painted_frame >= 3) {
                 Report();
                 Frame(true);
-                Check(hma_writes == 2 && vga_beats > 32000 && keyboard_reads == 18 && keys.Finished() &&
-                      !top.capture_drops && !top.scanout_underflows, "incomplete HMA, VGA or keyboard traffic");
+                Check(hma_writes == 4 && xms_writes == 2, "wrong HMA or XMS write count");
+                Check(vga_beats > 32000 && keyboard_reads == 18 && keys.Finished() &&
+                      !top.capture_drops && !top.scanout_underflows, "incomplete VGA or keyboard traffic");
                 Check(edges > 4 && !top.speaker && port_reads == 2 && port_writes == 2,
                       "expected two speaker gate updates and PIT2 output");
-                std::cout << "PC286 AT VGA PASS: HMA, mode 13h pixels, odd word, PIT2, F4 and Right\n";
+                std::cout << "PC286 AT VGA PASS: HMA, INT 15h move, mode 13h pixels, odd word, PIT2, F4 and Right\n";
                 break;
             } else if (ticks - launch >= budget) {
                 Report();
