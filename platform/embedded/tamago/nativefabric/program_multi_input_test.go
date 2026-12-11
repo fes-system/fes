@@ -17,17 +17,17 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	linuxcontroller "github.com/DeanoC/FogCast/ui/controller"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/inputmap"
-	"github.com/DeanoC/FogCast/ui/tenfoot"
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
-	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input/controllers"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input/usbhub"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/controllers"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/usbhub"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	linuxcontroller "github.com/fes-system/fes/sources/software/ui/controller"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/inputmap"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 func TestTamagoPadGUIDMatchesFogCastControllerGUID(t *testing.T) {

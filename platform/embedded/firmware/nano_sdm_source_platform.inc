@@ -109,7 +109,7 @@ static int sdm_release_returned(const struct nano_probe_binding *binding)
    (!last->generation && !last->cookie && !last->status && !fabric_stop.disable_issued)) &&
   fes_nano_bridges_held_return(&fes_nano_owned_bridges,&returned)==1;
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
- if(configuration_program.role==FES_NANO_PROGRAM_ROLE_SPECTRUM48)
+ if(fes_nano_program_is_upload_shell_role(configuration_program.role))
      session=spectrum48_held_return(&fes_nano_owned_bridges,&returned)==1;
 #endif
  return binding && !sdm_source_released && FES_PROBE_SD_IO_BINDING_VALID() && configuration.source_release_attempted==1 &&

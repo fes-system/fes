@@ -591,7 +591,7 @@ class CoreBuildTest(unittest.TestCase):
 
             def fake_git(path, *args):
                 if args[:1] == ('show',):
-                    return 'module github.com/DeanoC/FogCast\n'
+                    return 'module github.com/fes-system/fes/sources/software\n'
                 if args[:1] == ('rev-parse',):
                     return '8' * 40
                 if args[:1] == ('status',):
@@ -604,10 +604,12 @@ class CoreBuildTest(unittest.TestCase):
                 if 'target-image-native' in args:
                     child_output.mkdir(parents=True, exist_ok=True)
                     (child_output / 'linux.img').write_bytes(image_bytes)
+                    (child_output / 'linux-sources.tar').write_bytes(b'fixture sources\n')
                     (child_output / 'reproducibility.txt').write_text(
                         'image_passes=2\nrun_1_sha256=' + image_sha + '\nrun_2_sha256=' +
                         image_sha + '\ntoolchain_key=test-toolchain\ntoolchain_sha256=' +
-                        '9' * 64 + '\n')
+                        '9' * 64 + '\nsources_sha256=' +
+                        hashlib.sha256(b'fixture sources\n').hexdigest() + '\n')
                     (child_output / 'manifest.tsv').write_text('fixture manifest\n')
                     (child_output / 'library-report.tsv').write_text('fixture libraries\n')
                     (child_output / 'fes-menu.package-selection.toml').write_bytes(

@@ -6,9 +6,9 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/internal/meshcontent"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // launchSnapshot is the one capture taken at launch start when a mesh

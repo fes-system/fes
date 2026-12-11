@@ -6,7 +6,7 @@ import (
 	"errors"
 	"io/fs"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 )
 
 // StagedProgram holds validated private RAM content, never an open SD handle.

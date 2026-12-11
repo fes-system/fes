@@ -3,8 +3,8 @@ package rooms
 import (
 	"strings"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/localcores"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 )
 
 // Availability is the play-availability family rooms, tenfoot, and the

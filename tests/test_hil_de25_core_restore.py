@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -14,6 +16,38 @@ RESTORE_MARKER = 'RESTORE_TOOL="$FES_SOURCE/scripts/de25_restore.py"'
 
 
 class De25CoreRestoreTests(unittest.TestCase):
+    def test_pc386_smoke_prefers_policy_checkout_then_falls_back_to_retained_source(self) -> None:
+        source = DRIVER.read_text()
+        selection = next(line for line in source.splitlines() if line.startswith("PC386_SMOKE="))
+        self.assertIn('python3 "$PC386_SMOKE" --preflight', source)
+
+        with tempfile.TemporaryDirectory(prefix="fes-de25-smoke-selection-") as temporary:
+            root = Path(temporary)
+            policy_dir = root / "policy/scripts/powerboat"
+            policy_dir.mkdir(parents=True)
+            policy_smoke = root / "policy/scripts/de25_pc386_smoke.py"
+            policy_smoke.write_text("# policy smoke adapter\n")
+            fes_source = root / "retained"
+            old_smoke = fes_source / "scripts/de25_pc386_smoke.py"
+            old_smoke.parent.mkdir(parents=True)
+            old_smoke.write_text("# retained smoke adapter\n")
+            script = (
+                'set -euo pipefail\nPOLICY_DIR="$1"\nFES_SOURCE="$2"\n'
+                + selection
+                + '\nprintf "%s\\n" "$PC386_SMOKE"\n'
+            )
+
+            def selected_smoke() -> Path:
+                result = subprocess.run(
+                    ["bash", "-c", script, "select-smoke", str(policy_dir), str(fes_source)],
+                    check=True, capture_output=True, text=True,
+                )
+                return Path(result.stdout.strip())
+
+            self.assertEqual(selected_smoke().resolve(), policy_smoke.resolve())
+            policy_smoke.unlink()
+            self.assertEqual(selected_smoke().resolve(), old_smoke.resolve())
+
     def test_exact_head_runner_rejects_measurement_before_preflight(self) -> None:
         for flag in ("FES_DE25_QUAKE_PAIR", "FES_DE25_QUAKE_CONSOLE_TIMING"):
             with self.subTest(flag=flag), tempfile.TemporaryDirectory() as temporary:
@@ -35,7 +69,8 @@ class De25CoreRestoreTests(unittest.TestCase):
                 self.assertEqual(list((evidence / "out").iterdir()), [])
 
     def run_restore_epilogue(
-        self, verifier_rc: int, ocr: str = "Home\n\n= FES", *, first_ocr: str = "", capture_rc: int = 0
+        self, verifier_rc: int, ocr: str = "Home\n\n= FES", *, first_ocr: str = "", capture_rc: int = 0,
+        probe_ocr: str = "",
     ) -> tuple[subprocess.CompletedProcess[str], str, str, str]:
         source = DRIVER.read_text()
         epilogue = source[source.index(RESTORE_MARKER) :]
@@ -48,6 +83,9 @@ class De25CoreRestoreTests(unittest.TestCase):
             (run_dir / "logs").mkdir()
             status = run_dir / "kit-status.md"
             status.write_text("## KIT D25 IN USE\n")
+            back = run_dir / "menu-back"
+            back.write_text('#!/bin/sh\necho back >> "$D/logs/driver.log"\n')
+            back.chmod(0o755)
 
             harness = "\n".join(
                 (
@@ -57,6 +95,9 @@ class De25CoreRestoreTests(unittest.TestCase):
                     'FES_SOURCE="$D/source"',
                     'ROOT="$D"',
                     'BASE="$D/baseline.json"',
+                    'KIT=D25',
+                    'KIT_ID=de25-j8g',
+                    'SERIAL=TRWU8J8G',
                     'PR=2246',
                     'HEAD=0123456789abcdef',
                     'PASS=1',
@@ -75,7 +116,9 @@ class De25CoreRestoreTests(unittest.TestCase):
                     '}',
                     'tesseract() {',
                     '  echo OCR >> "$D/logs/driver.log"',
-                    '  if [[ -n "$FIRST_OCR" && "$1" = */1.png ]]; then',
+                    '  if [[ -n "$PROBE_OCR" && "$1" = */probe.png ]]; then',
+                    '    printf "%s\\n" "$PROBE_OCR"',
+                    '  elif [[ -n "$FIRST_OCR" && "$1" = */1.png ]]; then',
                     '    printf "%s\\n" "$FIRST_OCR"',
                     '  else',
                     '    printf "%s\\n" "$OCR"',
@@ -92,7 +135,9 @@ class De25CoreRestoreTests(unittest.TestCase):
                     "VERIFY_RC": str(verifier_rc),
                     "CAPTURE_RC": str(capture_rc),
                     "FIRST_OCR": first_ocr,
+                    "PROBE_OCR": probe_ocr,
                     "OCR": ocr,
+                    "HIL_DE25_MENU_BACK_CMD": str(back),
                 }
             )
             result = subprocess.run(
@@ -122,7 +167,7 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
         self.assertIn("DE25 restore verification failed", log)
         self.assertNotIn("capture", log)
-        self.assertNotIn("restore verified; J8G released FREE", log)
+        self.assertNotIn("restore verified; TRWU8J8G released FREE", log)
         self.assertEqual(verdict, "FAIL\n")
 
     def test_successful_verification_and_visible_menu_release_kit(self) -> None:
@@ -143,8 +188,20 @@ class De25CoreRestoreTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0)
         self.assertIn("KIT D25 FREE (baseline verified)", ledger)
-        self.assertEqual(log.splitlines().count("capture"), 2)
+        # One overlay probe frame, then the unchanged MENU check's two frames.
+        self.assertEqual(log.splitlines().count("capture"), 3)
         self.assertIn("/2.png", log)
+        self.assertNotIn("back", log.splitlines())
+        self.assertEqual(verdict, "PASS\n")
+
+    def test_room_overlay_gets_one_back_press_before_menu_check(self) -> None:
+        # The SA2 and Dreamcast boot runs of 4-5 Dec: "Room failed: Home ... B reopens Home".
+        result, ledger, log, verdict = self.run_restore_epilogue(
+            verifier_rc=0, probe_ocr="Room failed: Home\nB reopens Home.")
+        self.assertEqual(result.returncode, 0, log)
+        self.assertEqual(log.splitlines().count("back"), 1)
+        self.assertIn("pressing Back once", log)
+        self.assertIn("KIT D25 FREE (baseline verified)", ledger)
         self.assertEqual(verdict, "PASS\n")
 
     def test_non_menu_frames_keep_kit_claimed(self) -> None:
@@ -156,7 +213,9 @@ class De25CoreRestoreTests(unittest.TestCase):
                 self.assertNotIn("KIT D25 FREE (baseline verified)", ledger)
                 self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
                 self.assertIn("DE25 restored MENU not verified", log)
-                self.assertEqual(log.splitlines().count("capture"), 12)
+                # One overlay probe frame, then the unchanged 12-frame MENU check.
+                self.assertEqual(log.splitlines().count("capture"), 13)
+                self.assertEqual(log.splitlines().count("back"), 1 if "Room" in ocr else 0)
                 self.assertEqual(verdict, "FAIL\n")
 
     def test_capture_failure_cannot_reuse_stale_menu(self) -> None:
@@ -167,6 +226,165 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertNotIn("KIT D25 FREE (baseline verified)", ledger)
         self.assertNotIn("OCR", log)
         self.assertEqual(verdict, "FAIL\n")
+
+
+NATIVE = "boot_id=boot-1\nkernel=6.1\nmac=02:69:84:5a:00:43\nmounts\n"
+NATIVE_SHA = hashlib.sha256(NATIVE.encode()).hexdigest()
+BASELINE = {
+    "schema": 1, "kit_id": "de25-j8g", "serial": "TRWU8J8G", "target_id": "target", "image_sha256": "image",
+    "kit_sw": "bundle", "boot_id": "boot-1", "baseline_state_sha256": NATIVE_SHA,
+}
+PRECHECK_MARKER = "# Check the kit against its recorded baseline"
+
+
+def kit_state(*, lease: str = "free", boot_id: str = "boot-1", bundle: str = "bundle",
+              native: str | None = None, core: str | None = None, image: str | None = "image") -> dict:
+    if native is None and boot_id != "boot-1":
+        native = NATIVE.replace("boot_id=boot-1", f"boot_id={boot_id}")
+    native = NATIVE if native is None else native
+    return {
+        "kit": "de25-j8g", "serial": "TRWU8J8G", "target_id": "target", "boot_id": boot_id,
+        "host_health": {"target": {"artifacts": {"image_sha256": image}, "software": {"active_bundle": bundle}}},
+        "agent_health": {"ready": True}, "agent_status": {"state": "idle", "observed_core": core},
+        "lease": {"state": lease},
+        "native_readonly": native, "native_sha256": hashlib.sha256(native.encode()).hexdigest(),
+    }
+
+
+class De25RestoreRecheckTests(unittest.TestCase):
+    """Run the real verifier against snapshot sequences a settling kit produces."""
+
+    def run_segment(self, segment: str, before: dict, afters: list[dict]) -> tuple[subprocess.CompletedProcess[str], str, str, str]:
+        with tempfile.TemporaryDirectory(prefix="fes-de25-recheck-") as temporary:
+            run_dir = Path(temporary)
+            for sub in ("out", "logs", "seq", "source/scripts", "source/sources/FogCast"):
+                (run_dir / sub).mkdir(parents=True)
+            shutil.copy(ROOT / "scripts/de25_restore.py", run_dir / "source/scripts/de25_restore.py")
+            (run_dir / "baseline.json").write_text(json.dumps(BASELINE))
+            (run_dir / "out/baseline-before.json").write_text(json.dumps(before))
+            if afters:
+                (run_dir / "out/baseline-after.json").write_text(json.dumps(afters[0]))
+            for index, state in enumerate(afters[1:]):
+                (run_dir / f"seq/{index:03d}.json").write_text(json.dumps(state))
+            # Each snapshot takes the next queued state; the last one repeats.
+            (run_dir / "snapshot.py").write_text(
+                "import pathlib, shutil, sys\n"
+                f"queue = sorted(pathlib.Path({str(run_dir / 'seq')!r}).glob('*.json'))\n"
+                "if not queue: sys.exit(1)\n"
+                "shutil.copy(queue[0], sys.argv[3])\n"
+                "if len(queue) > 1: queue[0].unlink()\n"
+            )
+            status = run_dir / "kit-status.md"
+            status.write_text("## KIT D25 IN USE (de25-j8g) — owner HILQ, PR 2246\n")
+            harness = "\n".join((
+                "set -euo pipefail",
+                f'D={run_dir}', f'STATUS={status}', f'FES_SOURCE={run_dir}/source', f'ROOT={run_dir}',
+                f'BASE={run_dir}/baseline.json', f'POLICY_DIR={ROOT / "scripts/powerboat"}', "PR=2246", "HEAD=0123456789abcdef", "API=127.0.0.1:1",
+                "KIT=D25", "KIT_ID=de25-j8g", "SERIAL=TRWU8J8G",
+                "BASE_SW=bundle", "SOFTWARE_CLI=(true)", "PASS=1", "RESTORE=0", "CLAIMED=1",
+                "PKGS=(/tmp/test.fcore)", "PKG_SHAS=(deadbeef)",
+                'fail() { printf "%s\\n" "$*" >> "$D/logs/driver.log"; }',
+                'curl() { echo curl >> "$D/logs/calls.log"; }',
+                'sleep() { :; }',
+                'timeout() { shift 3; "$@"; }',
+                'ffmpeg() { echo frame > "${@: -1}"; }',
+                'tesseract() { printf "Home\\n\\n= FES\\n"; }',
+                segment,
+                'echo "CLAIMED=$CLAIMED"',
+            ))
+            environment = dict(os.environ, HIL_DE25_RESTORE_RECHECK_SECS="4", HIL_DE25_RESTORE_RECHECK_INTERVAL="1")
+            result = subprocess.run(["bash", "-c", harness], capture_output=True, text=True, env=environment, timeout=60)
+            log = (run_dir / "logs/driver.log").read_text() if (run_dir / "logs/driver.log").exists() else ""
+            verdict = (run_dir / "verdict").read_text() if (run_dir / "verdict").exists() else ""
+            self.record = json.loads((run_dir / "baseline.json").read_text())
+            self.backups = sorted(p.name for p in run_dir.glob("baseline.before-boot-rerecord-*.json"))
+            return result, status.read_text(), log, verdict
+
+    def epilogue(self) -> str:
+        source = DRIVER.read_text()
+        return source[source.index(RESTORE_MARKER):]
+
+    def precheck(self) -> str:
+        source = DRIVER.read_text()
+        start = source.index(PRECHECK_MARKER)
+        last = source.index("if ! before_check; then", start)
+        return source[start:source.index("\nfi\n", last) + 4]
+
+    def test_settling_lease_is_rechecked_and_released(self) -> None:
+        # The SA2 and ZX81 runs: the first snapshot still saw a held lease.
+        result, ledger, log, verdict = self.run_segment(
+            self.epilogue(), kit_state(), [kit_state(lease="held"), kit_state(lease="held"), kit_state()])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("KIT D25 FREE (baseline verified)", ledger)
+        self.assertNotIn("RESTORE_INCOMPLETE", ledger)
+        self.assertIn("restore verified on read-only re-check", log)
+        self.assertEqual(verdict, "PASS\n")
+
+    def test_lease_that_never_frees_stays_blocked_with_reason(self) -> None:
+        result, ledger, log, verdict = self.run_segment(
+            self.epilogue(), kit_state(), [kit_state(lease="held"), kit_state(lease="held")])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
+        self.assertIn("failed: after_lease_free", ledger)
+        self.assertIn("repeating Stop and baseline activation once", log)
+        self.assertEqual(verdict, "FAIL\n")
+
+    def test_reboot_is_not_rechecked(self) -> None:
+        result, ledger, log, verdict = self.run_segment(
+            self.epilogue(), kit_state(), [kit_state(boot_id="boot-2"), kit_state()])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("failed: after_boot_id", ledger)
+        self.assertNotIn("re-check ", log)
+        self.assertEqual(verdict, "FAIL\n")
+
+    def test_reboot_alone_rerecords_boot_id_and_continues(self) -> None:
+        # The 2026-12-03 12:45 case: a cold boot left the record on the old boot ID.
+        result, ledger, log, verdict = self.run_segment(self.precheck(), kit_state(boot_id="boot-2"), [])
+        self.assertEqual(result.returncode, 0, result.stderr + log)
+        self.assertIn("CLAIMED=1", result.stdout)
+        self.assertIn("baseline boot ID re-recorded by PR 2246", ledger)
+        self.assertIn("boot-1 -> boot-2", ledger)
+        self.assertNotIn("BASELINE_MISMATCH", ledger)
+        self.assertEqual(self.record["boot_id"], "boot-2")
+        self.assertEqual(self.record["baseline_state_sha256"], kit_state(boot_id="boot-2")["native_sha256"])
+        self.assertEqual(len(self.backups), 1)
+        self.assertEqual(verdict, "")
+
+    def assert_blocked_without_rerecord(self, before: dict, failed: str) -> None:
+        result, ledger, log, verdict = self.run_segment(self.precheck(), before, [])
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("BASELINE_MISMATCH before any change", ledger)
+        self.assertIn(failed, ledger)
+        self.assertNotIn("re-recorded", ledger)
+        self.assertNotIn("FREE (baseline verified)", ledger)
+        self.assertEqual(self.record["boot_id"], "boot-1")
+        self.assertEqual(self.backups, [])
+        self.assertEqual(verdict, "NOTSTARTED\n")
+
+    def test_reboot_with_changed_native_state_blocks(self) -> None:
+        changed = NATIVE.replace("boot_id=boot-1", "boot_id=boot-2").replace("kernel=6.1", "kernel=6.2")
+        self.assert_blocked_without_rerecord(kit_state(boot_id="boot-2", native=changed), "before_boot_id")
+
+    def test_reboot_with_other_bundle_blocks(self) -> None:
+        self.assert_blocked_without_rerecord(kit_state(boot_id="boot-2", bundle="other"), "before_bundle")
+
+    def test_reboot_with_unreported_image_and_no_receipt_blocks(self) -> None:
+        self.assert_blocked_without_rerecord(kit_state(boot_id="boot-2", image=None), "before_image")
+
+    def test_reboot_with_lease_held_blocks(self) -> None:
+        self.assert_blocked_without_rerecord(kit_state(boot_id="boot-2", lease="held"), "before_lease_free")
+
+    def test_reboot_with_a_core_running_blocks(self) -> None:
+        self.assert_blocked_without_rerecord(kit_state(boot_id="boot-2", core="fes.zx81"), "before_boot_id")
+
+    def test_boot_line_disagreeing_with_snapshot_blocks(self) -> None:
+        self.assert_blocked_without_rerecord(kit_state(boot_id="boot-2", native=NATIVE), "before_boot_id")
+
+    def test_matching_kit_passes_precheck(self) -> None:
+        result, ledger, log, verdict = self.run_segment(self.precheck(), kit_state(), [])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("CLAIMED=1", result.stdout)
+        self.assertNotIn("BASELINE_MISMATCH", ledger)
 
 
 if __name__ == "__main__":

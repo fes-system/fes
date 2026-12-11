@@ -11,11 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/internal/hostapi"
-	"github.com/DeanoC/FogCast/internal/metadata"
-	"github.com/DeanoC/FogCast/librarymedia"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/internal/metadata"
+	"github.com/fes-system/fes/sources/software/librarymedia"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type overlayMediaService struct {

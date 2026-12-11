@@ -19,6 +19,10 @@ import core_dev
 import core_ownership
 from core_dev_accept import candidate_arguments
 import recipes
+try:
+    from kit_types import DE10, DE25, kit_matches
+except ImportError:  # loaded as scripts.nightly_qualification
+    from scripts.kit_types import DE10, DE25, kit_matches
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -190,7 +194,7 @@ def tree_identity(root, flush=False):
 
 
 def hil_requirements(recipe):
-    kits = list(recipe.hil_kits) or (["TRWU8J8G"] if recipe.board == "de25-nano" else ["B", "A"])
+    kits = list(recipe.hil_kits) or ([DE25] if recipe.board == "de25-nano" else [DE10])
     if recipe.board == "de10-nano" and recipe.core_id == "fes.pc386" and not recipe.hil_check:
         kits = ["N/A"]
     check = recipe.hil_check
@@ -366,8 +370,8 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
                   locations=dict(FES_NIGHTLY_PREPARED=str(prepared)))))
             return binding
     receipt = gate(store, accept, request, FES_NIGHTLY_PREPARED=str(prepared))
-    if receipt.get("kit") not in hil["kits"] or (
-            receipt["kit"] != "N/A" and receipt.get("restored") is not True):
+    if not kit_matches(receipt.get("kit"), hil["kits"]) or (
+            receipt.get("kit") != "N/A" and receipt.get("restored") is not True):
         raise ValueError("missing designated-kit acceptance and restore")
     if hil["check"] and receipt.get("hil_check_sha256") != hil["sha256"]:
         raise ValueError("missing registered HIL check result")
@@ -504,6 +508,8 @@ SIMULATION_FAMILIES = {
     "fes.atari-st": ("atari-st", *_AUDIO),
     "fes.pcxt-dos": ("pcxt", *_AUDIO),
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
+    # The P5 on the pc386 AT motherboard, with the shared x87.
+    "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
     **{core: ("zx81", "z80", *_AUDIO) for core in ("fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500")},
     **{core: ("c64", *_AUDIO) for core in ("fes.c64", "fes.c64-ntsc", "fes.c64-early-ntsc", "fes.c64-pal-n",
                                            "fes.c64c", "fes.c64c-ntsc")},

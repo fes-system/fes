@@ -785,8 +785,8 @@ read-only floppy media; the keyboard interface remains disabled.
 make toolchain-fes-pcxt CACHE_ROOT=/absolute/toolchain-cache
 python3 scripts/sim_fes_pcxt.py --suite system
 python3 scripts/sim_fes_pcxt.py --suite system-mda
-FES_GPU_LEASE_OWNER=pcxt-agent GPU_LEASE_MAX_PER_OWNER=2 python3 scripts/build_fes_pcxt.py --cache-root /absolute/toolchain-cache
-FES_GPU_LEASE_OWNER=pcxt-agent GPU_LEASE_MAX_PER_OWNER=2 python3 scripts/build_fes_pcxt.py --cache-root /absolute/toolchain-cache PCXT_BUILD_ARGS='--mda --scanlines'
+FES_GPU_LEASE_OWNER=pcxt-agent python3 scripts/build_fes_pcxt.py --cache-root /absolute/toolchain-cache
+FES_GPU_LEASE_OWNER=pcxt-agent python3 scripts/build_fes_pcxt.py --cache-root /absolute/toolchain-cache PCXT_BUILD_ARGS='--mda --scanlines'
 # Optional frontend/resource probe; no route:
 python3 scripts/build_fes_pcxt.py --cache-root /absolute/toolchain-cache PCXT_BUILD_ARGS='--synth-only'
 # From the FES repository root, prepare the installable diagnostic package:

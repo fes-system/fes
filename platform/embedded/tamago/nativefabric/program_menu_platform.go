@@ -8,7 +8,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/tenfoot"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 // ProgramMenuPlatform presents the actual software device's completed frame.

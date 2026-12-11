@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	release "github.com/DeanoC/FogCast/appliance"
+	release "github.com/fes-system/fes/sources/software/appliance"
 )
 
 func TestImageBoardRequiresImageAndCPUAgreement(t *testing.T) {

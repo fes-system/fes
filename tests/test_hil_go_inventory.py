@@ -18,17 +18,17 @@ class GoInventoryTests(unittest.TestCase):
             roles = inventory.PLATFORM_ROLES if platform else inventory.FOGCAST_ROLES
             if '-deps' in argv:
                 if platform:
-                    package = 'github.com/DeanoC/FogCast/appliance/softwarecontrol'
+                    package = 'github.com/fes-system/fes/sources/software/appliance/softwarecontrol'
                     path = root / 'sources/FogCast/appliance/softwarecontrol'
                 else:
-                    package = 'github.com/DeanoC/FogCast/ui/rooms'
+                    package = 'github.com/fes-system/fes/sources/software/ui/rooms'
                     path = root / 'sources/FogCast/ui/rooms'
                 output = f'{package}\t{path}\texamples/a.md\texamples\n'
             else:
-                prefix = ('github.com/DeanoC/fes/platform/cmd/' if platform else
-                          'github.com/DeanoC/FogCast/cmd/')
-                dependency = ('github.com/DeanoC/FogCast/appliance/softwarecontrol' if platform else
-                              'github.com/DeanoC/FogCast/ui/rooms')
+                prefix = ('github.com/fes-system/fes/platform/cmd/' if platform else
+                          'github.com/fes-system/fes/sources/software/cmd/')
+                dependency = ('github.com/fes-system/fes/sources/software/appliance/softwarecontrol' if platform else
+                              'github.com/fes-system/fes/sources/software/ui/rooms')
                 output = ''.join(f'{prefix}{name} {dependency}\n' for name in roles)
                 if extra_command and not platform:
                     output += f'{prefix}unknown {dependency}\n'

@@ -1,6 +1,7 @@
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -103,6 +104,59 @@ class Pc386SmokeTests(unittest.TestCase):
 
 
 class QuakeBenchmarkTests(unittest.TestCase):
+    def test_saved_logs_uses_selected_kit_and_keeps_d25_default(self):
+        for kit, kwargs in (("CBL", {"kit": "CBL"}), ("D25", {})):
+            with self.subTest(kit=kit), tempfile.TemporaryDirectory() as temporary:
+                image = Path(temporary) / "bench.img"
+                image.write_bytes(b"")
+                failure = subprocess.CalledProcessError(1, ["kssh"])
+                with patch.object(smoke.benchmark.subprocess, "check_output", side_effect=failure) as ssh:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        smoke.benchmark.saved_logs(image, "base-id", "fes.pcp5", "quake-game", **kwargs)
+
+                ssh.assert_called_once()
+                command = ssh.call_args.args[0]
+                self.assertEqual(command[:2], ["/home/deano/lander-hilq/kits/kssh", kit])
+                self.assertTrue(command[2].startswith("cat /media/fat/fogcast/core-data/media/"))
+
+    def test_wait_for_quake_record_passes_claimed_kit(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.args = SimpleNamespace(kit="CBL")
+        image = Path("bench.img")
+        expected = ([b"qconsole", b"clock-a", b"clock-b"], "delta")
+        with patch.object(smoke.benchmark, "saved_logs", return_value=expected) as saved_logs:
+            self.assertEqual(run.wait_for_quake_record(image, "fes.pcp5", "quake-game"), expected)
+
+        saved_logs.assert_called_once_with(image, smoke.DISKS["bench"][0], "fes.pcp5", "quake-game", kit="CBL")
+
+    def test_receipt_names_the_claimed_de25_kit(self):
+        for kit in (None, "CBL"):
+            with self.subTest(kit=kit), tempfile.TemporaryDirectory() as temporary:
+                out = Path(temporary)
+                package = out / ("a" * 64 + ".fcore")
+                package.write_bytes(b"mock package")
+                run = smoke.Smoke.__new__(smoke.Smoke)
+                run.package = package.stem
+                run.launched = False
+                run.run = Mock()
+                seen = {}
+
+                def make_run(args, receipt):
+                    seen["kit"] = args.kit
+                    run.args, run.receipt = args, receipt
+                    return run
+
+                argv = ["smoke", "--package", str(package), "--head", "head", "--slug", "fes.486dx",
+                        "--drives", str(out), "--api", "mock", "--fogcast", "mock", "--target-id", "mock",
+                        "--out", str(out), *(["--kit", kit] if kit else [])]
+                with patch.object(sys, "argv", argv), \
+                     patch.object(smoke, "package_contract", return_value=("486dx", False)), \
+                     patch.object(smoke, "Smoke", side_effect=make_run), \
+                     patch("builtins.print"):
+                    smoke.main()
+                self.assertEqual(seen["kit"], kit or "D25")
+                self.assertEqual(json.loads((out / "result.json").read_text())["kit"], kit or "D25")
+
     def test_completed_measurement_does_not_pass_hil(self):
         for model in ("486dx", "pcp5"):
             with self.subTest(model=model), tempfile.TemporaryDirectory() as temporary:
@@ -165,7 +219,7 @@ class QuakeBenchmarkTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             events = []
             run = smoke.Smoke.__new__(smoke.Smoke)
-            run.args = SimpleNamespace(console_timing=False, out=Path(temporary), drives=Path(temporary))
+            run.args = SimpleNamespace(console_timing=False, out=Path(temporary), drives=Path(temporary), kit="D25")
             run.receipt = {'model': 'pcp5'}
             run.entry = Mock(return_value='bench')
 
@@ -206,7 +260,7 @@ class QuakeBenchmarkTests(unittest.TestCase):
                    b'969 frames 48.4 seconds 20.0 fps\nvid_describecurrentmode\n320x200\n')
             saved_reads = {'count': 0}
 
-            def saved_logs(*args):
+            def saved_logs(*args, **kwargs):
                 events.append('read_record')
                 saved_reads['count'] += 1
                 if saved_reads['count'] == 1:
@@ -280,3 +334,55 @@ class QuakeBenchmarkTests(unittest.TestCase):
                        {"soundinfo": {}}, {"guest_console_command": "timedemo demo1"}, {"clock_calibration": {}}):
             with self.subTest(change=change):
                 self.assertFalse(smoke.benchmark.met_target([row, {**repeat, **change}]))
+
+    def test_completed_pair_records_fps_without_gating_it(self):
+        # Deano, 7 Dec 2026 (#38): the pcp5 smoke records FPS and does not gate on 20 FPS.
+        row = {"frames": 969, "seconds": 195.4, "fps": 4.96, "mode": "320x200", "game_id": "first",
+               "guest_console_command": smoke.benchmark.CONSOLE_DEMO, "loud_windows": 80,
+               "soundinfo": {"samplebits": 8, "samples": 4096, "speed": 11025, "stereo": 0},
+               "clock_calibration": {"host_seconds": 210.0}, "host_timedemo_upper_seconds": 197.0}
+        repeat = {**row, "game_id": "second"}
+        self.assertTrue(smoke.benchmark.completed_pair([row, repeat]))
+        self.assertFalse(smoke.benchmark.met_target([row, repeat]))
+        self.assertFalse(smoke.benchmark.completed_pair([row, row]))
+        self.assertFalse(smoke.benchmark.completed_pair([row]))
+        for change in ({"frames": 968}, {"seconds": 0}, {"fps": 0}, {"mode": "640x480"},
+                       {"host_timedemo_upper_seconds": 0}, {"loud_windows": 2}, {"soundinfo": {}},
+                       {"guest_console_command": "timedemo demo1"}, {"clock_calibration": {}}):
+            with self.subTest(change=change):
+                self.assertFalse(smoke.benchmark.completed_pair([row, {**repeat, **change}]))
+
+    def test_pcp5_run_passes_slow_complete_audible_runs(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.args = SimpleNamespace(quake_pair=False, drives=Path("/nonexistent"), package=Path("p.fcore"))
+        run.package = "a" * 64
+        run.receipt = {"model": "pcp5", "checks": {}}
+        run.cli = Mock(return_value={"package_id": run.package})
+        slow = {"frames": 969, "seconds": 195.4, "fps": 4.96, "mode": "320x200",
+                "guest_console_command": smoke.benchmark.CONSOLE_DEMO, "loud_windows": 80,
+                "soundinfo": {"samplebits": 8, "samples": 4096, "speed": 11025, "stereo": 0},
+                "clock_calibration": {"host_seconds": 210.0}, "host_timedemo_upper_seconds": 197.0}
+
+        def quake(arm, trial=""):
+            name = f"quake_{arm}{trial}_demo1"
+            run.receipt["checks"][name] = {**slow, "game_id": name, "loud_windows": 0 if arm == "sound_off" else 80}
+        run.quake = Mock(side_effect=quake)
+        with patch.object(smoke.benchmark, "fixture_inputs", return_value={}):
+            run.run("pcp5")
+        self.assertEqual(run.quake.call_args_list, [call("sound_off"), call("sound_on"), call("sound_on", "_repeat")])
+        fps = run.receipt["checks"]["quake_fps"]
+        self.assertTrue(fps["pass"])
+        self.assertFalse(fps["fps_gated"])
+        self.assertFalse(fps["met_target"])
+        self.assertEqual(fps["fps"], [4.96, 4.96])
+        self.assertNotIn("quake_20fps", run.receipt["checks"])
+        run.receipt["checks"].clear()
+
+        def short(arm, trial=""):
+            quake(arm, trial)
+            if trial:
+                run.receipt["checks"][f"quake_{arm}{trial}_demo1"]["loud_windows"] = 0
+        run.quake = Mock(side_effect=short)
+        with patch.object(smoke.benchmark, "fixture_inputs", return_value={}), \
+                self.assertRaisesRegex(RuntimeError, "969 frames"):
+            run.run("pcp5")

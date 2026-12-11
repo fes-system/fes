@@ -1,7 +1,7 @@
 package hostapi
 
 import (
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"testing"
 )
 

@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 // detailRemoveRects places the action in the visible Details pane. In the
@@ -43,10 +43,26 @@ func detailRemoveHit(s Snapshot, x, y int) (PointerHit, bool) {
 }
 
 // detailRemoveTargetLocked identifies the exact library entry shown by Details.
-// A core package ID distinguishes removable core entries from scanned games.
+// A core package ID marks a removable title. A scanned game is removable only
+// where its file can be deleted (scannedGameRemovableLocked).
 func (a *App) detailRemoveTargetLocked() string {
-	if !a.detailOpen || a.client == nil || a.roomDuringPlay {
+	game, ok := a.detailRemoveSubjectLocked()
+	if !ok {
 		return ""
+	}
+	return game.ID
+}
+
+// detailRemoveDeletesFileLocked reports whether removing the shown game
+// deletes a scanned game's file rather than a title.
+func (a *App) detailRemoveDeletesFileLocked() bool {
+	game, ok := a.detailRemoveSubjectLocked()
+	return ok && game.PackageID == ""
+}
+
+func (a *App) detailRemoveSubjectLocked() (hostclient.Game, bool) {
+	if !a.detailOpen || a.client == nil || a.roomDuringPlay {
+		return hostclient.Game{}, false
 	}
 	var game hostclient.Game
 	switch {
@@ -57,10 +73,16 @@ func (a *App) detailRemoveTargetLocked() string {
 	case a.grid.Focus >= 0 && a.grid.Focus < len(a.games):
 		game = a.games[a.grid.Focus]
 	}
-	if game.ID == "" || game.PackageID == "" {
-		return ""
+	if game.ID == "" || (game.PackageID == "" && !a.scannedGameRemovableLocked()) {
+		return hostclient.Game{}, false
 	}
-	return game.ID
+	return game, true
+}
+
+// scannedGameRemovableLocked is true where the menu runs on the kit and
+// talks to the kit's own host, whose library folders are on the kit's card.
+func (a *App) scannedGameRemovableLocked() bool {
+	return a.kitDisplay && !a.client.paired
 }
 
 func (a *App) startDetailRemovalLocked() bool {
@@ -104,15 +126,21 @@ func (a *App) handleDetailRemoveConfirmLocked(cmd Command) bool {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	deleteFile := a.detailRemoveDeletesFileLocked()
 	go func() {
-		err := client.DeleteCoreEntry(ctx, gameID)
+		var err error
+		if deleteFile {
+			err = client.DeleteScannedGame(ctx, gameID)
+		} else {
+			err = client.DeleteCoreEntry(ctx, gameID)
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.detailRemoveBusy = false
 		sameDetail := a.detailOpen && a.detailRemoveGeneration == generation && a.detailRemoveID == gameID && a.detailSubjectIDLocked() == gameID
 		if err != nil {
 			if sameDetail {
-				a.detailRemoveError = detailRemoveError(err)
+				a.detailRemoveError = detailRemoveError(err, deleteFile)
 				a.status = a.detailRemoveError
 			}
 			return
@@ -128,7 +156,9 @@ func (a *App) handleDetailRemoveConfirmLocked(cmd Command) bool {
 		// The completed removal is real even if the user changed selection
 		// while waiting. Refresh without closing an unrelated Details pane.
 		a.ensureHomeRecentsLocked()
-		if sameDetail {
+		if sameDetail && deleteFile {
+			a.reloadCatalogWithNoticeLocked("Game deleted from the card.")
+		} else if sameDetail {
 			a.reloadCatalogWithNoticeLocked("Title removed. Saved data was kept.")
 		} else {
 			a.reloadCatalogLocked()
@@ -137,15 +167,25 @@ func (a *App) handleDetailRemoveConfirmLocked(cmd Command) bool {
 	return true
 }
 
-func detailRemoveError(err error) string {
+func detailRemoveError(err error, deleteFile bool) string {
 	var status *hostclient.HTTPStatusError
 	if errors.As(err, &status) {
 		switch status.StatusCode {
 		case http.StatusConflict:
+			if deleteFile {
+				return "Kit busy, or the file changed. Stop play or rescan, then retry."
+			}
 			return "Kit busy. Stop play or finish recovery, then retry."
 		case http.StatusServiceUnavailable:
 			return "Can't check kits. Reconnect them and retry."
+		case http.StatusBadRequest:
+			if deleteFile {
+				return "This game shares files with another. Remove it from a computer."
+			}
 		}
+	}
+	if deleteFile {
+		return "Couldn't delete the game. Please retry."
 	}
 	return "Couldn't remove title. Please retry."
 }

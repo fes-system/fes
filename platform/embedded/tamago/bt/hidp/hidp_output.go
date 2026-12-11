@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/bt/l2cap"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input/controllers"
+	"github.com/fes-system/fes/platform/embedded/tamago/bt/l2cap"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/controllers"
 )
 
 func (s *Session) maybeInitController(slot *PlayerSlot) {

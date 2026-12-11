@@ -6,7 +6,7 @@ package network
 import (
 	"context"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/dmaops"
+	"github.com/fes-system/fes/platform/embedded/tamago/dmaops"
 )
 
 func Open(ctx context.Context, config Config) (*Interface, error) {

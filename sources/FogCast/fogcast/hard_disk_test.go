@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type stagingClient struct {

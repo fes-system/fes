@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // ListGames fetches one catalog page. grouped=1 stays on. availability=ready
@@ -509,4 +509,22 @@ func normalizeLibrarySettings(result LibrarySettings) LibrarySettings {
 		result.AttractIdleSeconds = defaultAttractIdleSeconds
 	}
 	return result
+}
+
+// DeleteScannedGame deletes a scanned game's file from a kit host's library
+// folder, with its favourites, collections and play state.
+func (c *Client) DeleteScannedGame(ctx context.Context, gameID string) error {
+	if protocol.ValidateGameID(gameID) != nil {
+		return fmt.Errorf("game id is invalid")
+	}
+	var result struct {
+		GameID string `json:"game_id"`
+	}
+	if err := c.libraryOperation().mutateJSON(ctx, http.MethodDelete, "/api/v1/games/"+url.PathEscape(gameID), &result); err != nil {
+		return err
+	}
+	if result.GameID != gameID {
+		return fmt.Errorf("host API returned a different game id")
+	}
+	return nil
 }

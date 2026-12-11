@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
 )
 
 var opened atomic.Bool

@@ -168,7 +168,7 @@ class TamagoCIRunnerTests(unittest.TestCase):
         self.assertEqual(seen[0][3]['GOWORK'], 'off')
 
     def test_default_qemu_programs_cover_all_standalone_suites(self):
-        for expected in ('probe', 'mapcheck', 'fabric', 'keyboard', 'display',
+        for expected in ('probe', 'mapcheck', 'smp', 'fabric', 'keyboard', 'display',
                          'packages', 'admission', 'network', 'tenfoot', 'storage', 'play'):
             self.assertIn(expected, tamago_ci.DEFAULT_QEMU_PROGRAMS)
 

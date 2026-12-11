@@ -4,8 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/internal/coreinfo"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo"
 )
 
 func TestRecordInstalledCoresFillsMissingAndKeepsSource(t *testing.T) {

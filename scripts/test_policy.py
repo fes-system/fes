@@ -168,8 +168,8 @@ HOST_RACE_FOCUS = ('(Concurrent|Concurrency|Race|Cancel|Cancellation|Barrier|'
 FOGCAST_MODULE = 'sources/FogCast'
 APPLIANCE_MODULE = 'sources/FogCast/appliance'
 EXPANSION_MODULE = 'sources/misteross/expansion'
-EXPENSIVE_HOST_PACKAGES = ('github.com/DeanoC/FogCast/fogcast',
-                           'github.com/DeanoC/FogCast/corepackage')
+EXPENSIVE_HOST_PACKAGES = ('github.com/fes-system/fes/sources/software/fogcast',
+                           'github.com/fes-system/fes/sources/software/corepackage')
 
 
 def _under(path, root):
@@ -225,6 +225,17 @@ def _classify(path):
             or path in RECOGNIZED_FILES):
         return dict.fromkeys(TEST_MODE_KEYS, False)
     return dict.fromkeys(TEST_MODE_KEYS, True)
+
+
+def video_producer_input(path):
+    """A video-mode input that the Python video-part producers can read.
+
+    The producer evidence suites build Coleco/ST parts from misteross and parent
+    scripts only. FogCast paths select video mode for the publication suites,
+    which build a FogCast consumer, not for the producer evidence.
+    """
+    return (not _documentation(path) and not _under(path, 'sources/FogCast') and
+            _classify(path)['video'])
 
 
 def select_test_modes(paths):

@@ -540,10 +540,14 @@ def elaboration(sources, model=None):
     at_core, derived["pc386_at_core.sv"] = derive.retarget_at_core(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_at_core.sv"])
     ata, derived["pc386_ata.sv"] = derive.retarget_ata(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_ata.sv"])
     rtc, derived["pc386_rtc.sv"] = derive.retarget_rtc(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_rtc.sv"])
+    vga, derived["pc386_vga.sv"] = derive.retarget_vga(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_vga.sv"])
+    vga_scanout, derived["pc386_vga_scanout.sv"] = derive.retarget_vga_scanout(
+        sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_vga_scanout.sv"])
     storage, derived["fes_computer_storage.v"] = derive.retarget_storage(
         sources[MISTEROSS + "cores/fes-common/rtl/fes_computer_storage.v"])
     files = {"pc386_machine.sv": machine, "pc386_system.sv": system, "pc386_at_core.sv": at_core,
-             "pc386_ata.sv": ata, "pc386_rtc.sv": rtc, "fes_computer_storage.v": storage,
+             "pc386_ata.sv": ata, "pc386_rtc.sv": rtc, "pc386_vga.sv": vga,
+             "pc386_vga_scanout.sv": vga_scanout, "fes_computer_storage.v": storage,
              "pc386_de25_ata_paged.sv": sources[BOARD + "pc386/pc386_de25_ata_paged.sv"]}
     cpu = None
     if model == DX_MODEL:

@@ -4,7 +4,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/DeanoC/FogCast/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
 )
 
 func maintenanceLeaseOptions(dependencies runDependencies) ([]kitlease.Option, error) {

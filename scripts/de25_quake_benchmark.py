@@ -36,13 +36,13 @@ def fixture_inputs(image):
             "pak0_sha256": digest(pak), "demo1_sha256": digest(pak[pos:pos + length])}
 
 
-def saved_logs(image, base_id, core, game):
+def saved_logs(image, base_id, core, game, kit="D25"):
     """Read the stopped game's ATA delta without altering it or the base."""
     namespace = digest("\0".join(("fes-media-data-v1", core, game, "0", base_id)).encode())
     directory = f"/media/fat/fogcast/core-data/media/{namespace}"
 
     def read(name):
-        return subprocess.check_output(["/home/deano/lander-hilq/kits/kssh", "D25", f"cat {directory}/{name}"],
+        return subprocess.check_output(["/home/deano/lander-hilq/kits/kssh", kit, f"cat {directory}/{name}"],
                                        timeout=25)
 
     record = read("record.bin")
@@ -111,16 +111,23 @@ def clock_calibration(first, last, host_seconds):
     return {"guest_seconds": elapsed, "host_seconds": host_seconds, "difference_seconds": elapsed - host_seconds}
 
 
-def met_target(scores):
-    # Quake prints tenths for both elapsed time and FPS. 48.4 s is the
-    # largest displayed time whose upper rounding boundary still clears 20.
+def completed_pair(scores):
+    """Two independent console-timed sound-on runs, each of all 969 frames at 320x200 with
+    sustained HDMI game audio and the Sound Blaster's sound info, at any frame rate."""
     if len(scores) != 2 or any(not row.get("game_id") for row in scores):
         return False
     if scores[0]["game_id"] == scores[1]["game_id"]:
         return False
-    return all(row["frames"] == 969 and row["mode"] == "320x200"
-               and row["seconds"] + 0.05 <= 969 / 20 and row["fps"] >= 20
-               and 0 < row.get("host_timedemo_upper_seconds", 0) <= 969 / 20
+    return all(row["frames"] == 969 and row["mode"] == "320x200" and row["seconds"] > 0 and row["fps"] > 0
+               and row.get("host_timedemo_upper_seconds", 0) > 0
                and row.get("guest_console_command") == CONSOLE_DEMO and row.get("loud_windows", 0) >= 3
                and row.get("soundinfo") == {"samplebits": 8, "samples": 4096, "speed": 11025, "stereo": 0}
                and row.get("clock_calibration", {}).get("host_seconds", 0) >= 30 for row in scores)
+
+
+def met_target(scores):
+    # Quake prints tenths for both elapsed time and FPS. 48.4 s is the
+    # largest displayed time whose upper rounding boundary still clears 20.
+    return completed_pair(scores) and all(
+        row["seconds"] + 0.05 <= 969 / 20 and row["fps"] >= 20
+        and row["host_timedemo_upper_seconds"] <= 969 / 20 for row in scores)

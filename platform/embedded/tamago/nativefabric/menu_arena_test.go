@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 )
 
 func TestMenuArenaCorruptionCannotSupplyFrameOrReturn(t *testing.T) {

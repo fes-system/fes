@@ -1911,7 +1911,8 @@ struct owner_fixture {
 	struct notifier_block programmer;
 	bool programmer_registered;
 	unsigned int programs, removes, persona_programs;
-	bool wrong_identity;
+	bool wrong_identity, check_window_during_persona;
+	int window_during_persona_err;
 	struct fes_de25_dma_test_observer control_observer;
 };
 
@@ -2123,6 +2124,7 @@ static void permanent_owner_checks_real_supplier_links(struct kunit *test)
 extern u8 __dtbo_fes_de25_owner_base_begin[], __dtbo_fes_de25_owner_base_end[];
 extern u8 __dtbo_fes_de25_owner_profile_begin[], __dtbo_fes_de25_owner_profile_end[];
 extern u8 __dtbo_fes_de25_owner_static_begin[], __dtbo_fes_de25_owner_static_end[];
+extern u8 __dtbo_fes_de25_owner_persistent_begin[], __dtbo_fes_de25_owner_persistent_end[];
 extern u8 __dtbo_fes_de25_owner_persona_begin[], __dtbo_fes_de25_owner_persona_end[];
 
 static int owner_fixture_program(struct notifier_block *nb, unsigned long action, void *data)
@@ -2136,6 +2138,12 @@ static int owner_fixture_program(struct notifier_block *nb, unsigned long action
 		if (action != OF_OVERLAY_PRE_APPLY)
 			return NOTIFY_OK;
 		f->persona_programs++;
+		if (f->check_window_during_persona) {
+			struct file *w = fes_de25_owner_test_window_allocate(f->owner);
+			f->window_during_persona_err = IS_ERR(w) ? PTR_ERR(w) : 0;
+			if (!IS_ERR(w))
+				__fput_sync(w);
+		}
 		/* Partial programming preserves the static guard's register state. */
 		return notifier_from_errno(f->program_error);
 	}
@@ -2206,6 +2214,15 @@ static int owner_fixture_static(struct owner_fixture *f)
 		__dtbo_fes_de25_owner_static_end - __dtbo_fes_de25_owner_static_begin,
 		&f->profile_overlay, NULL);
 }
+
+#if IS_ENABLED(CONFIG_FES_DE25_STATIC_EXPANSION)
+static int owner_fixture_persistent(struct owner_fixture *f)
+{
+	return of_overlay_fdt_apply(__dtbo_fes_de25_owner_persistent_begin,
+		__dtbo_fes_de25_owner_persistent_end - __dtbo_fes_de25_owner_persistent_begin,
+		&f->profile_overlay, NULL);
+}
+#endif
 
 #if IS_ENABLED(CONFIG_FES_DE25_STATIC_EXPANSION)
 static int owner_fixture_persona(struct owner_fixture *f)
@@ -3111,6 +3128,137 @@ static void window_needs_its_block(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_ABI, 0), 3);
 }
 
+#if IS_ENABLED(CONFIG_FES_DE25_STATIC_EXPANSION)
+static void owner_persistent_shell_arms_guard_and_allows_live_hdmi_hotswap(struct kunit *test)
+{
+	struct owner_fixture *f = owner_fixture_create(test, false);
+	struct fes_de25_dma_publish publish;
+
+	KUNIT_ASSERT_NOT_NULL(test, f);
+	KUNIT_ASSERT_EQ(test, owner_fixture_overlay_setup(f), 0);
+	KUNIT_ASSERT_EQ(test, owner_fixture_persistent(f), 0);
+	KUNIT_EXPECT_EQ(test, f->programs, 1U);
+	KUNIT_EXPECT_EQ(test, f->device->regs[FES_DE25_SCANOUT_GUARD_EPOCH_OFFSET / 4], 1U);
+	KUNIT_EXPECT_EQ(test, fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_IDLE, 0), 0);
+
+	/* Arm and hold live HDMI scanout across multiple PR slot persona swaps. */
+	f->fd = fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_ALLOC, 0);
+	KUNIT_ASSERT_GE(test, f->fd, 0);
+	f->file = fget(f->fd);
+	KUNIT_ASSERT_NOT_NULL(test, f->file);
+	publish = publish_for(f->file);
+	KUNIT_ASSERT_EQ(test, fes_de25_dma_publish(f->file, &publish), 0);
+	KUNIT_EXPECT_EQ(test, fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_IDLE, 0), -EBUSY);
+
+	KUNIT_ASSERT_EQ(test, owner_fixture_persona(f), 0);
+	KUNIT_EXPECT_EQ(test, f->persona_programs, 1U);
+	KUNIT_EXPECT_EQ(test, f->device->regs[FES_DE25_SCANOUT_GUARD_EPOCH_OFFSET / 4], 1U);
+	KUNIT_ASSERT_EQ(test, of_overlay_remove(&f->persona_overlay), 0);
+	KUNIT_ASSERT_EQ(test, owner_fixture_persona(f), 0);
+	KUNIT_EXPECT_EQ(test, f->persona_programs, 2U);
+	KUNIT_EXPECT_EQ(test, f->device->regs[FES_DE25_SCANOUT_GUARD_EPOCH_OFFSET / 4], 1U);
+
+	/* Release client and verify full drain + cleanup. */
+	KUNIT_ASSERT_EQ(test, fes_de25_owner_test_reap(f->owner), 0);
+	owner_fixture_close_client(f);
+	KUNIT_ASSERT_EQ(test, fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_IDLE, 0), 0);
+	KUNIT_ASSERT_EQ(test, of_overlay_remove(&f->persona_overlay), 0);
+	KUNIT_ASSERT_EQ(test, of_overlay_remove(&f->profile_overlay), 0);
+	KUNIT_EXPECT_EQ(test, fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_ALLOC, 0), -ENODEV);
+}
+
+static void owner_persistent_shell_blocks_hotswap_while_window_leased(struct kunit *test)
+{
+	phys_addr_t storage = window_storage(test);
+	struct window_block *b = kunit_kzalloc(test, sizeof(*b), GFP_KERNEL);
+	struct owner_fixture *f = storage ? owner_fixture_create(test, false) : NULL;
+	struct fes_de25_dma_publish publish;
+	struct fes_de25_dma_info info;
+	struct file *window;
+
+	KUNIT_ASSERT_NOT_NULL(test, f);
+	KUNIT_ASSERT_NOT_NULL(test, b);
+	b->test = test;
+	b->held = b->drained = true;
+	KUNIT_ASSERT_EQ(test, owner_fixture_overlay_setup(f), 0);
+	KUNIT_ASSERT_EQ(test, fes_de25_owner_test_window(f->owner, window_block_read, window_block_write, b, storage), 0);
+	KUNIT_ASSERT_EQ(test, owner_fixture_persistent(f), 0);
+	KUNIT_ASSERT_EQ(test, owner_fixture_persona(f), 0);
+
+	/* Acquire both live HDMI scanout and core DDR window. */
+	f->fd = fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_ALLOC, 0);
+	KUNIT_ASSERT_GE(test, f->fd, 0);
+	f->file = fget(f->fd);
+	KUNIT_ASSERT_NOT_NULL(test, f->file);
+	publish = publish_for(f->file);
+	KUNIT_ASSERT_EQ(test, fes_de25_dma_publish(f->file, &publish), 0);
+	window = fes_de25_owner_test_window_allocate(f->owner);
+	KUNIT_ASSERT_FALSE(test, IS_ERR(window));
+
+	/* Active DDR window blocks PR hot-swap, even in persistent shell mode. */
+	KUNIT_EXPECT_EQ(test, of_overlay_remove(&f->persona_overlay), -EBUSY);
+
+	/* Releasing ONLY the DDR window permits PR hot-swap while HDMI stays open,
+	 * and blocks new window acquisition while PRE_APPLY..POST_APPLY runs.
+	 */
+	KUNIT_EXPECT_EQ(test, window->f_op->unlocked_ioctl(window, FES_DE25_DMA_WINDOW_REVOKE, 0), 0L);
+	__fput_sync(window);
+	KUNIT_EXPECT_EQ(test, fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_WINDOW_REAP, 0), 0);
+	KUNIT_ASSERT_EQ(test, of_overlay_remove(&f->persona_overlay), 0);
+	f->check_window_during_persona = true;
+	f->window_during_persona_err = 0;
+	KUNIT_ASSERT_EQ(test, owner_fixture_persona(f), 0);
+	f->check_window_during_persona = false;
+	KUNIT_EXPECT_EQ(test, f->window_during_persona_err, -EBUSY);
+	KUNIT_EXPECT_EQ(test, f->persona_programs, 2U);
+	window = fes_de25_owner_test_window_allocate(f->owner);
+	KUNIT_ASSERT_FALSE(test, IS_ERR(window));
+	KUNIT_EXPECT_EQ(test, window->f_op->unlocked_ioctl(window, FES_DE25_DMA_WINDOW_REVOKE, 0), 0L);
+	__fput_sync(window);
+	KUNIT_EXPECT_EQ(test, fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_WINDOW_REAP, 0), 0);
+	transport_display(f->device->endpoint);
+	KUNIT_ASSERT_EQ(test, poll_file(f->file, &info), 0);
+	publish = publish_for(f->file);
+	publish.sequence = 2;
+	publish.slot = 0;
+	KUNIT_EXPECT_EQ(test, fes_de25_dma_publish(f->file, &publish), 0);
+	KUNIT_ASSERT_EQ(test, fes_de25_owner_test_reap(f->owner), 0);
+	owner_fixture_close_client(f);
+	KUNIT_EXPECT_EQ(test, fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_IDLE, 0), 0);
+}
+
+static void owner_persistent_shell_tier2_transition_requires_hdmi_drain(struct kunit *test)
+{
+	struct owner_fixture *f = owner_fixture_create(test, false);
+	struct fes_de25_dma_publish publish;
+
+	KUNIT_ASSERT_NOT_NULL(test, f);
+	KUNIT_ASSERT_EQ(test, owner_fixture_overlay_setup(f), 0);
+	KUNIT_ASSERT_EQ(test, owner_fixture_persistent(f), 0);
+	KUNIT_ASSERT_EQ(test, owner_fixture_persona(f), 0);
+
+	f->fd = fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_ALLOC, 0);
+	KUNIT_ASSERT_GE(test, f->fd, 0);
+	f->file = fget(f->fd);
+	KUNIT_ASSERT_NOT_NULL(test, f->file);
+	publish = publish_for(f->file);
+	KUNIT_ASSERT_EQ(test, fes_de25_dma_publish(f->file, &publish), 0);
+
+	/* Parent full-FPGA tear-down (Tier 2 transition) must veto while HDMI is leased. */
+	KUNIT_EXPECT_EQ(test, of_overlay_remove(&f->profile_overlay), -EBUSY);
+	KUNIT_EXPECT_EQ(test, f->device->regs[FES_DE25_SCANOUT_GUARD_EPOCH_OFFSET / 4], 1U);
+
+	/* Draining HDMI and tearing down child -> parent cleanly enables Tier-2 reload. */
+	KUNIT_ASSERT_EQ(test, fes_de25_owner_test_reap(f->owner), 0);
+	owner_fixture_close_client(f);
+	KUNIT_ASSERT_EQ(test, of_overlay_remove(&f->persona_overlay), 0);
+	KUNIT_ASSERT_EQ(test, of_overlay_remove(&f->profile_overlay), 0);
+	KUNIT_EXPECT_EQ(test, fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_ALLOC, 0), -ENODEV);
+	KUNIT_ASSERT_EQ(test, owner_fixture_apply(f), 0);
+	KUNIT_EXPECT_EQ(test, f->device->regs[FES_DE25_SCANOUT_GUARD_EPOCH_OFFSET / 4], 2U);
+}
+#endif
+
 static struct kunit_case fes_de25_dma_cases[] = {
 #if IS_ENABLED(CONFIG_FES_DE25_STATIC_EXPANSION)
 	KUNIT_CASE(owner_static_persona_precedes_epoch_and_allocation),
@@ -3118,6 +3266,9 @@ static struct kunit_case fes_de25_dma_cases[] = {
 	KUNIT_CASE(owner_static_rejects_malformed_base_before_programming),
 	KUNIT_CASE(owner_static_rejects_invalid_persona_before_programming),
 	KUNIT_CASE(owner_static_failed_guard_never_admits_allocation),
+	KUNIT_CASE(owner_persistent_shell_arms_guard_and_allows_live_hdmi_hotswap),
+	KUNIT_CASE(owner_persistent_shell_blocks_hotswap_while_window_leased),
+	KUNIT_CASE(owner_persistent_shell_tier2_transition_requires_hdmi_drain),
 #else
 	KUNIT_CASE(owner_static_disabled_refuses_base_before_programming),
 #endif

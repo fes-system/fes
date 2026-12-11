@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"io"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
 )
 
 const hpsIOCount = 164

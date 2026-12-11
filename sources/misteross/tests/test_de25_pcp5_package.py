@@ -1,0 +1,212 @@
+"""The DE25 fes.pcp5 producer: its reviewed signoff table, policy selection and registration.
+
+The DRC text below is synthetic, in the signoff report's table format; it
+exercises the matching rules and never stands in for a fitted report.
+"""
+import json
+from pathlib import Path
+import re
+import tempfile
+import unittest
+
+from boards.de25nano.pc386 import retimed_tension
+from boards.de25nano.producers import build_menu_package as common
+from boards.de25nano.producers import build_pcp5_package as pcp5
+from boards.de25nano.scanout import audio_reference, machine_findings as mf
+
+ROOT = Path(__file__).resolve().parents[1]
+TABLE = mf.bases('fes.pcp5')
+PC386 = mf.bases()
+E = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|'
+S = E + 'system|'
+TENSION = ['Register Name', 'Register Location', 'Number of Endpoints', 'Endpoint Centroid',
+           'Average Distance of Endpoints to Centroid', 'Total Distance of Endpoints to Centroid (Tension)',
+           'Waived']
+PIPELINE = ['Bus Name', 'Recommended Pipelining Stage Adjustment', 'Minimum Average Slack of One Bit Across Bus',
+            'Bus Width', 'Waived']
+RETIMED = 'add_158~11_BLOCK_INPUT_MUX_PASSTHROUGH_X77_Y21_N0_I42_dff'
+
+
+def count(value):
+    return f'{value:,}'
+
+
+def report(rules, *, severity='Low', grouped=True):
+    """rules: {rule: (header, rows)}; counts of 1,000 or more are grouped as Quartus prints them."""
+    text = (lambda n: count(n)) if grouped else str
+    summary = ''.join(f'; {rule} - Title ; {severity} ; {text(len(rows))} ; 0 ; tags ;\n'
+                      for rule, (_, rows) in rules.items())
+    detail = ''
+    for rule, (header, rows) in rules.items():
+        detail += (f'Status:\t\tFAIL\tSeverity:\t{severity}\tNumber of violations: \t{text(len(rows))}\n'
+                   f'+---\n; {rule} - Title ;\n+---\n; ' + ' ; '.join(header) + ' ;\n+---\n' +
+                   ''.join('; ' + ' ; '.join(row) + ' ;\n' for row in rows))
+    return summary + detail
+
+
+def tension(name, location='(72, 31)'):
+    return [name, location, '11513', '(53, 25)', '28', '332650', '']
+
+
+class Pcp5SignoffTableTests(unittest.TestCase):
+    def rows(self):
+        return [tension(S + 'cpu|engine|fast|mem_addr[0]~23_BLOCK_INPUT_MUX_PASSTHROUGH_X72_Y31_N0_I7_dff'),
+                tension(S + 'cpu|memory|pending_cpu~DUPLICATE'),
+                tension(S + 'machine_at_pic_mask[3]'),
+                tension(E + 'window|p0_local_reset'),
+                tension(E + 'reset_hold|local_hold[1].held_reg'),
+                tension(S + 'cpu_reset'),
+                tension(S + RETIMED, '(77, 21)')]
+
+    def test_bases_extend_pc386_and_bind_the_p5_hierarchy(self):
+        self.assertEqual(TABLE.BASES[:len(PC386.BASES)], PC386.BASES)
+        self.assertEqual(TABLE.SOURCES, PC386.SOURCES)
+        self.assertEqual(TABLE.TOGGLE_ASSIGNMENT, PC386.TOGGLE_ASSIGNMENT)
+        [entry] = mf.review(report({'TMC-20602': (TENSION, self.rows())}), '', TABLE.BASES)
+        groups = {group['name']: group['rows'] for group in entry['groups']}
+        self.assertEqual(groups, {'cpu-control-tension': 1, 'retimed-machine-control-tension': 1,
+                                  'pcp5-hierarchy-tension': 5})
+        # pc386's table alone does not admit the P5's rows.
+        with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+            mf.review(report({'TMC-20602': (TENSION, self.rows())}), '', PC386.BASES)
+
+    def test_hierarchy_advisory_never_shares_a_row_with_pc386_tension(self):
+        for name in ('cpu_reset', 'cpu_biu_reset~_Duplicate_2', 'reset', '_123_', RETIMED,
+                     'machine_at_decoder_state[1]~DUPLICATE_Duplicate'):
+            with self.subTest(name=name):
+                self.assertIsNone(re.fullmatch(TABLE.P5_HIERARCHY_TENSION['match'][0], S + name))
+        for name in (S + 'cpu|engine|scalar|cr0[31]~DUPLICATE', S + 'machine_at_pic_mask[3]',
+                     E + 'window|port0|reset_pipe[1]', E + 'window|port0|skid'):
+            with self.subTest(name=name):
+                self.assertIsNotNone(re.fullmatch(TABLE.P5_HIERARCHY_TENSION['match'][0], name))
+        # Outside the machine and the board shell's window and reset hold, a row stays a finding.
+        for name in (E + 'presenter|x', 'soc_inst|subsys_hps|foo', S + 'cpu|a b'):
+            with self.subTest(name=name), self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+                mf.review(report({'TMC-20602': (TENSION, [tension(name)])}), '', TABLE.BASES)
+
+    def test_x87_adder_pipeline_advisory_is_bound_to_the_fast_adder(self):
+        good = [S + 'cpu|engine|fast|floats|arithmetic|fast|s1.meta.value', '-1', '15.457', '80', '']
+        [entry] = mf.review(report({'FLP-40006': (PIPELINE, [good])}), '', TABLE.BASES)
+        self.assertEqual([(g['name'], g['rows']) for g in entry['groups']], [('pcp5-x87-adder-pipeline', 1)])
+        for bus in (S + 'cpu|engine|fast|floats|slow|s1.meta.value', S + 'audio|pipe', E + 'window|p0'):
+            with self.subTest(bus=bus), self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+                mf.review(report({'FLP-40006': (PIPELINE, [[bus, '-1', '15.0', '80', '']])}), '', TABLE.BASES)
+
+    def test_grouped_counts_are_reviewed(self):
+        rows = [tension(S + f'cpu|memory|tag_{index}') for index in range(1203)] + [tension(S + RETIMED, '(77, 21)')]
+        drc = report({'TMC-20602': (TENSION, rows)})
+        self.assertIn('; TMC-20602 - Title ; Low ; 1,204 ;', drc)
+        [entry] = mf.review(drc, '', TABLE.BASES)
+        self.assertEqual(entry['violations'], 1204)
+        subjects = retimed_tension.fit_targets(drc, TABLE.CPU_CONTROL_TENSION, TABLE.RETIMED_CONTROL_TENSION,
+                                               TABLE.BIU_RESET_FIT_PROOF, among=TABLE.TENSION_BASES)
+        self.assertEqual(subjects, (S + RETIMED,))
+        # pc386's selection still requires every row to be one of its two bases.
+        with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+            retimed_tension.fit_targets(drc, TABLE.CPU_CONTROL_TENSION, TABLE.RETIMED_CONTROL_TENSION,
+                                        TABLE.BIU_RESET_FIT_PROOF)
+
+    def test_retimed_subset_requires_the_table_bases(self):
+        drc = report({'TMC-20602': (TENSION, self.rows())})
+        with self.assertRaisesRegex(mf.BuildError, 'differ from the table'):
+            retimed_tension.fit_targets(drc, TABLE.CPU_CONTROL_TENSION, TABLE.RETIMED_CONTROL_TENSION,
+                                        TABLE.BIU_RESET_FIT_PROOF, among=(TABLE.P5_HIERARCHY_TENSION,))
+
+
+class Pcp5PolicyTests(unittest.TestCase):
+    def selected(self, core, policy=mf.POLICY):
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work) / 'signoff'
+            directory.mkdir()
+            (Path(work) / 'build-inputs.json').write_text(json.dumps(
+                {'parameters': {'core_id': core, 'signoff_findings_review_policy': policy}}))
+            return mf.selected(directory)
+
+    def test_policy_selects_a_table_per_core(self):
+        self.assertTrue(self.selected('fes.pc386'))
+        self.assertTrue(self.selected('fes.pcp5'))
+        with self.assertRaisesRegex(mf.BuildError, 'another core'):
+            self.selected('fes.spectrum')
+        self.assertEqual(mf.TABLES['fes.pcp5'], TABLE.TABLE)
+        self.assertEqual(mf.TABLES['fes.pc386'], PC386.TABLE)
+        with self.assertRaisesRegex(mf.BuildError, 'no reviewed basis table'):
+            mf.bases('fes.spectrum')
+
+    def test_sources_bind_the_pcp5_table(self):
+        inputs = {**TABLE.SOURCES, TABLE.TABLE: common.sha(ROOT / TABLE.TABLE)}
+        bound = mf.sources({'source_inputs': inputs}, TABLE)
+        self.assertEqual(bound[TABLE.TABLE], inputs[TABLE.TABLE])
+        with self.assertRaisesRegex(mf.BuildError, 'basis table'):
+            mf.sources({'source_inputs': {**inputs, TABLE.TABLE: '0' * 64}}, TABLE)
+
+
+class Pcp5GateParsingTests(unittest.TestCase):
+    def test_signoff_inventory_accepts_grouped_counts(self):
+        drc = report({'TMC-20602': (TENSION, [tension(S + f'cpu|r{index}') for index in range(1500)])})
+        rows = re.findall(r'^; ([A-Z]+-\d+) - [^;]+; (Critical|High|Medium|Low|Info)\s*;\s*' + common.COUNT
+                          + r'\s*;\s*' + common.COUNT + r'\s*;', drc, re.M)
+        self.assertEqual(rows, [('TMC-20602', 'Low', '1,500', '0')])
+        detail = re.search(r'Number of violations:\s*' + common.COUNT + r'(?![\d,])', drc)
+        self.assertEqual(detail[1], '1,500')
+        self.assertIsNone(re.fullmatch(common.COUNT, '1,50'))
+        self.assertIsNone(re.fullmatch(common.COUNT, ',500'))
+
+
+class Pcp5ProducerTests(unittest.TestCase):
+    def test_one_model_named_by_its_core_and_sealed_at_seed_2(self):
+        self.assertEqual(pcp5.MODELS, ())
+        self.assertEqual(tuple(pcp5.MACHINE.descriptions), ('pcp5',))
+        self.assertEqual(pcp5.MACHINE.core_id, 'fes.pcp5')
+        self.assertEqual(pcp5.MACHINE.abi_minor, 1)
+        self.assertEqual(pcp5.SEED, 2)
+        self.assertNotIn(('fes.media.pc-floppy', 1, 0), pcp5.MACHINE.interfaces)
+        self.assertIn(('fes.fabric.de25-ata-paged', 1, 0), pcp5.MACHINE.interfaces)
+
+    def test_spec_captures_every_p5_input_at_the_bring_up_clock(self):
+        spec = pcp5.MACHINE.spec(ROOT)
+        rtl = sorted('sources/misteross/cores/fes-pcp5/rtl/' + path.name
+                     for path in (ROOT / 'cores/fes-pcp5/rtl').iterdir() if path.suffix in ('.sv', '.svh'))
+        self.assertTrue(set(rtl) <= spec.SOURCES)
+        for name in ('boards/de25nano/pcp5/build.py', 'boards/de25nano/pcp5/signoff_bases.py',
+                     'boards/de25nano/pcp5/lean.py', 'boards/de25nano/pcp5/fit_boot.py',
+                     'cores/fes-pcp5/at_machine.py', 'boards/de25nano/pc386/signoff_bases.py',
+                     'boards/de25nano/pc386/retimed_tension.py'):
+            with self.subTest(name=name):
+                self.assertIn('sources/misteross/' + name, spec.SOURCES)
+        clock = spec.model_clock('pcp5')
+        self.assertEqual(clock['hz'], 61437908)
+        self.assertEqual(clock['pll_ip'], 'sources/misteross/boards/de25nano/pcp5/machine_pll_bringup.ip')
+        self.assertEqual(spec.board.clocks(spec, 'pcp5')[0], 61437908)
+        with self.assertRaises(ValueError):
+            spec.model_clock('486dx')
+        # The model's PLL pins, as the audio reference reads them.
+        params = {'core_id': 'fes.pcp5', 'model': 'pcp5'}
+        self.assertEqual(audio_reference.machine_pll(params),
+                         ('boards/de25nano/pcp5/machine_pll_bringup.ip', spec.clocks.BRINGUP['pll_ip_sha256']))
+
+    def test_spec_offers_the_hooks_the_shared_producer_calls(self):
+        spec = pcp5.MACHINE.spec(ROOT)
+        # build_menu_package.authenticate_tools(spec, ...) and machine/board.py read these from the spec.
+        locator = spec.load(spec.HERE.parent / 'build.py', 'de25_pcp5_tool_locator_test')
+        self.assertTrue(hasattr(locator, 'de25_quartus_tools'))
+        for name in ('NAME', 'DIRECTORY', 'CORE_ID', 'COMPONENT', 'SDC', 'ASSIGNMENTS', 'MODELS', 'SOURCES',
+                     'component_files', 'project_files', 'model_clock', 'record_parameters',
+                     'authenticate_front_end', 'board'):
+            with self.subTest(name=name):
+                self.assertTrue(hasattr(spec, name))
+        self.assertEqual(spec.DIRECTORY, pcp5.MACHINE.directory)
+        self.assertEqual(spec.CORE_ID, pcp5.MACHINE.core_id)
+        self.assertTrue(spec.board.per_model_clocks(spec))
+        self.assertTrue(spec.board.has_window(spec))
+
+    def test_record_selects_the_reviewed_policy(self):
+        spec = pcp5.MACHINE.spec(ROOT)
+        parameters = spec.record_parameters(ROOT, 'pcp5')
+        self.assertEqual(parameters['signoff_findings_review_policy'], mf.POLICY)
+        self.assertEqual(parameters['clock_profile'], 'bringup')
+        self.assertEqual(parameters['cpu'], 'pcp5_at_cpu')
+        self.assertTrue(parameters['x87_present'])
+
+
+if __name__ == '__main__':
+    unittest.main()

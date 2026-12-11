@@ -4,14 +4,21 @@ Shared implementation, configuration and unknown inputs remain full-suite. This
 is an explicit integration boundary, not an inferred Python dependency graph.
 Unassigned new test modules always run until their ownership is reviewed.
 """
+import functools
 import os
+import re
 from pathlib import Path, PurePosixPath
 import subprocess
 
 try:
     from scripts import host_affected
+    from scripts.affected import documentation as affected_documentation, tamago_fogcast_input
 except ImportError:
     import host_affected
+    from affected import documentation as affected_documentation, tamago_fogcast_input
+
+
+DOCS_PATH_LITERAL = re.compile(r'(?<![\w/.-])docs/[\w./-]*[\w/-]')
 
 
 def names(text):
@@ -66,6 +73,96 @@ PARENT_INPUT_GROUPS.update({
 
 # This source-claim regression suite is a narrow policy input, not a selector test.
 PARENT_INPUT_GROUPS['tests/test_v1_firmware_licensing_doc.py'] = frozenset({'policy'})
+
+# Bare-metal, DE25 board and core-producer suites. They read no Tenfoot input
+# (sources/FogCast) and run for every other change exactly as unassigned
+# modules do, so a change that touches only sources/FogCast leaves them out.
+PLATFORM_MODULES = names('''bundled_firmware core_ownership gcp_burst_pinned_cache hil_de25_core_restore
+    de25_board de25_boot_screen de25_computer_cli de25_computer_model de25_hilq
+    de25_pc386_smoke de25_physical_memory_evidence de25_seal_plan de25_zx81_hardware_evidence
+    pc386_bundle_evidence pc386_native_capture pc386_native_capture_reader
+    pc386_native_capture_receiver pc386_pitch_record pc386_si_reload_record
+    pcxt_selected_source spectrum_game_acceptance nativefabric_phases
+    tamago_build_agent tamago_build_network tamago_hdmi_build tamago_watchdog_build
+    embedded_board_profile embedded_cpu_features embedded_entry embedded_firmware
+    embedded_nano_handoff embedded_opt_in embedded_qmp
+    entry_map entry_memory entry_payload entry_startup
+    ''' + ' '.join('nano_' + name for name in '''
+    autoboot_trace boot boot_entropy boot_flash_image bridge_service c64_scope cache_policy
+    call_trace coherent_snapshot cold combined_program computer computer_package concurrent
+    configuration configuration_budgets cpu_mapping decode_log derivation dualboot_image
+    exit_cache fault_ras fault_status firmware_mmu firmware_ram firmware_selection flash_trial
+    hps_boot hps_context hps_io identity initial_tape initial_tape_memory input_action_trace
+    installer_boot_refresh installer_catalog installer_client installer_cycle
+    installer_recovery installer_trace isolation_io jitter jitter_adapter jitter_capture
+    jtag_clock jtag_probe jtag_programming jtag_scan launcher_ethernet launcher_image
+    loader_progress mac mac_admission mac_bidirectional_replay mac_channel mac_dispatch
+    mac_flp mac_handoff_profile mac_phy mac_positive mac_rx mac_spl mailbox menu_boot
+    menu_service_trace menu_trace mixed_catalog mixed_cold mmu_boot mmu_logging
+    mmu_mailbox_view mmu_runtime mmu_status mmu_transition native_admission
+    native_program_dispatch native_trace owned_sip paired_captured_launch
+    paired_retained_reader paired_source_rearm paired_tenfoot_trace percpu_placement
+    pinned_files power_on_trace preferences_recovery program program_control recovery
+    recovery_reset_elf recovery_reset_probe recovery_return recovery_return_package
+    remap_trace reset_recovery reset_restoration rom_build rom_compile rom_context rom_owner
+    runtime_startup sd sd_platform sdm_continuation sdm_input_observation sdm_input_profile
+    sdm_queue_observation sdm_reader_profile sdm_reader_trace sdm_rearm_profile
+    sdm_rearm_trace sdm_recovery_profile sdm_retire_observation sdm_timing secure_mailbox
+    secure_mmio secure_reset selected_program shared_tenfoot_trace shared_usb_selection
+    sof_hps source_retirement spectrum48 start_observation start_trace startup tape
+    tape_service tenfoot_serial tenfoot_trace transport upload usb_board usb_composition
+    usb_master usb_platform usb_probe usb_selection'''.split()))
+# Platform suites that compile the TamaGo module (or the host Go compiler on
+# its packages). That module links FogCast packages, so a FogCast change that
+# reaches TamaGo keeps these.
+TAMAGO_GO_MODULES = names('''nano_computer_package nano_input_action_trace nano_menu_service_trace
+    nano_native_trace nano_rom_build nano_source_retirement''')
+
+
+def platform_modules(paths):
+    """PLATFORM_MODULES a change needs: all, unless every path is Tenfoot's.
+
+    Top-level guides do not count; their readers are DOCUMENTATION_MODULES.
+    Guides that platform suites read are not guides for this purpose: anything
+    under docs/validation, and any docs path a PLATFORM_MODULES source names.
+    """
+    references = platform_doc_references() if paths and any(
+        documentation(path) for path in paths) else frozenset()
+    if not paths or any(not under(path, 'sources/FogCast') and
+                        not (documentation(path) and not under(path, 'platform') and
+                             not under(path, 'sources') and
+                             not platform_reads_doc(path, references))
+                        for path in paths):
+        return PLATFORM_MODULES
+    if any(not affected_documentation(path) and tamago_fogcast_input(path) for path in paths):
+        return TAMAGO_GO_MODULES
+    return frozenset()
+
+
+@functools.lru_cache(maxsize=None)
+def platform_doc_references(root=None):
+    """docs/ paths named by PLATFORM_MODULES sources, plus docs/validation.
+
+    Returns None when a suite source cannot be read, so callers fail closed.
+    """
+    root = Path(__file__).resolve().parents[1] if root is None else Path(root)
+    references = {'docs/validation'}
+    for module in PLATFORM_MODULES:
+        try:
+            text = (root / 'tests' / (module + '.py')).read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            return None
+        references.update(match.rstrip('/') for match in DOCS_PATH_LITERAL.findall(text))
+    return frozenset(references)
+
+
+def platform_reads_doc(path, references):
+    """A documentation path that a platform suite reads (directly or as a directory)."""
+    if references is None:
+        return True
+    # A changed directory that contains a referenced doc also counts.
+    return any(under(path, ref) or under(ref, path) for ref in references)
+
 
 # Test modules may supply fixtures to another group. Keep their consumers too.
 # Other current cross-test imports stay within a group or in baseline policy.
@@ -191,7 +288,8 @@ def select_groups(paths, video=False, media=False, root=None):
 def selected_modules(groups, available, paths=None):
     if groups is None:
         return set(available)
-    assigned = set().union(*GROUPS.values())
+    assigned = set().union(*GROUPS.values()) | PLATFORM_MODULES
     # A new/unclassified test is never silently omitted.
     readers = DOCUMENTATION_MODULES if any(documentation(path) for path in paths or ()) else set()
-    return set().union(*(GROUPS[group] for group in groups)) | readers | (set(available) - assigned)
+    return (set().union(*(GROUPS[group] for group in groups)) | readers |
+            (set(available) - assigned) | (set(available) & platform_modules(paths)))

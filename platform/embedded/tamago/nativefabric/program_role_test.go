@@ -142,7 +142,7 @@ func TestProgramRoleRejectsUnstagedOrCrossedResources(t *testing.T) {
 			}
 		})
 	}
-	for _, role := range []programRole{0, 4, ^programRole(0)} {
+	for _, role := range []programRole{0, 5, ^programRole(0)} {
 		source, m := bindingFixture(t)
 		if raw, _, err := encodeRoleProgramBinding(source, m, role, nil); err == nil || raw != nil {
 			t.Fatal("unknown role encoded", role)
@@ -202,7 +202,7 @@ func TestSecureDecoderRejectsUnknownRoleAndOversizedComputerROM(t *testing.T) {
 			publication := bytes.Clone(raw)
 			switch name {
 			case "unknown-role":
-				binary.LittleEndian.PutUint32(publication[programRoleOffset:], 4)
+				binary.LittleEndian.PutUint32(publication[programRoleOffset:], 5)
 			case "16KiB-ROM":
 				binary.LittleEndian.PutUint32(publication[ProgramHeaderBytes+16:], 16384)
 			}
@@ -210,5 +210,37 @@ func TestSecureDecoderRejectsUnknownRoleAndOversizedComputerROM(t *testing.T) {
 				t.Fatalf("secure decoder admitted %s: %s", name, out)
 			}
 		})
+	}
+}
+
+func TestStandardRolePublicationRequiresSharedShell(t *testing.T) {
+	decoder := buildProgramDecoder(t)
+	source, m := bindingFixture(t)
+	if _, _, err := encodeRoleProgramBinding(source, m, programRoleStandard, make([]byte, 16384)); err == nil {
+		t.Fatal("standard role admitted with ROM extension")
+	}
+	header, offset, err := encodeRoleProgramBinding(source, m, programRoleStandard, nil)
+	if err != nil || offset != 0 {
+		t.Fatalf("standard role encoding failed: offset=%d err=%v", offset, err)
+	}
+	if role := binary.LittleEndian.Uint32(header[programRoleOffset:]); role != 4 {
+		t.Fatalf("unexpected standard role=%d", role)
+	}
+	if abi := binary.LittleEndian.Uint32(header[programRoleOffset+4:]); abi != 0x10203045 {
+		t.Fatalf("unexpected standard ABI=0x%x", abi)
+	}
+	out, err := exec.Command(decoder, func() []string {
+		p := filepath.Join(t.TempDir(), "std.bin")
+		if err := os.WriteFile(p, header, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return []string{p, "owned-shared-shell", fmt.Sprint(source.Bridges.Generation),
+			hex.EncodeToString(source.Digest[:]), fmt.Sprint(m.ChunkBytes)}
+	}()...).CombinedOutput()
+	if err != nil || !strings.HasSuffix(string(out), " role=4 abi=10203045\n") {
+		t.Fatalf("shared shell decoder rejected standard role: err=%v out=%s", err, out)
+	}
+	if out, err := decodeRolePublication(t, decoder, header, source, m.ChunkBytes); err == nil {
+		t.Fatalf("non-shared-shell decoder admitted standard role: %s", out)
 	}
 }

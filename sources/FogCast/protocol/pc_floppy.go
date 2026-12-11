@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/protocol/internal/generated"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol/internal/generated"
 )
 
 // fes.media.pc-floppy 1.0: pc386's drive A: (unit 1, 3.5" 1.44M) and B:
@@ -21,8 +21,6 @@ const (
 	PcFloppyMinBytes   = int64(generated.FesComputerPcFloppyMinBytes)
 	PcFloppyMaxBytes   = int64(generated.FesComputerPcFloppyMaxBytes)
 	PcFloppyRecordUnit = uint8(1)
-	// Pc386CoreID is the only core whose records use PcFloppyRecordUnit.
-	Pc386CoreID = "fes.pc386"
 	// FloppyImageHeader carries one launch disk: unit, digest and, for a
 	// write-protected disk, "wp", as "1:<sha256>" or "2:<sha256>:wp".
 	FloppyImageHeader = "X-FogCast-Floppy-Image"

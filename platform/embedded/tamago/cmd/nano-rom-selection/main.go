@@ -14,7 +14,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 const spectrum48Profile = "de25-native-spectrum48-v1"

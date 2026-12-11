@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FES kit games</title>
+<style>
+:root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #2a7de1; --bad: #c0392b; }
+* { box-sizing: border-box; }
+body { font: 15px/1.45 system-ui, sans-serif; margin: 0 auto; max-width: 920px; padding: 16px; }
+h1 { font-size: 22px; margin: 4px 0 16px; }
+h2 { font-size: 17px; margin: 24px 0 8px; }
+section { border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; }
+button, select, input { font: inherit; }
+button { padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: transparent; cursor: pointer; }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+button.danger { color: var(--bad); }
+button:disabled { opacity: .5; cursor: default; }
+.muted { color: var(--muted); }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 6px 0; }
+.bar > div { height: 100%; background: var(--accent); }
+table { width: 100%; border-collapse: collapse; }
+td, th { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+td.num { text-align: right; white-space: nowrap; }
+td.actions { text-align: right; white-space: nowrap; }
+#status { min-height: 1.4em; margin: 8px 0; }
+#status.bad { color: var(--bad); }
+#login input { font-size: 24px; letter-spacing: 6px; width: 7.5em; text-align: center; }
+.hidden { display: none; }
+</style>
+</head>
+<body>
+<h1>FES kit games</h1>
+<div id="status" role="status"></div>
+
+<section id="login" class="hidden">
+  <p>Enter the PIN shown on the TV under <b>Settings → Storage</b>.</p>
+  <form id="login-form" class="row">
+    <input id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
+    <button class="primary">Open</button>
+  </form>
+</section>
+
+<div id="app" class="hidden">
+  <section>
+    <div class="row" style="justify-content: space-between">
+      <b>Card space</b>
+      <button id="logout">Sign out</button>
+    </div>
+    <div class="bar"><div id="space-bar"></div></div>
+    <div id="space" class="muted"></div>
+    <div class="row" style="margin-top: 8px">
+      <span id="unused"></span>
+      <button id="cleanup">Remove unused media</button>
+    </div>
+  </section>
+
+  <section>
+    <b>Add games</b>
+    <div class="row" style="margin-top: 8px">
+      <select id="system"></select>
+      <input id="files" type="file" multiple>
+      <label><input id="replace" type="checkbox"> Replace files with the same name</label>
+      <button id="upload" class="primary">Upload</button>
+    </div>
+    <div id="types" class="muted"></div>
+  </section>
+
+  <h2>Games on the card <span id="scanning" class="muted"></span></h2>
+  <table>
+    <thead><tr><th>Game</th><th>System</th><th>File</th><th class="num">Size</th><th></th></tr></thead>
+    <tbody id="games"></tbody>
+  </table>
+  <input id="replace-file" type="file" class="hidden">
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let state = null;
+let busy = false;
+let replacing = null;
+let refreshTimer = 0;
+
+function size(bytes) {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let value = bytes, unit = 0;
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+  return (unit === 0 || value >= 100 ? Math.round(value) : value.toFixed(1)) + " " + units[unit];
+}
+
+function say(text, bad) {
+  $("status").textContent = text || "";
+  $("status").className = bad ? "bad" : "";
+}
+
+async function call(method, url, body, headers) {
+  const response = await fetch(url, {
+    method, body, credentials: "same-origin",
+    headers: Object.assign({ "X-FES-Content": "1" }, headers || {}),
+  });
+  let data = null;
+  try { data = await response.json(); } catch (_) {}
+  if (response.status === 401 && url !== "/api/login") { showLogin(); }
+  if (!response.ok) {
+    const message = data && data.error && data.error.message ? data.error.message : "Request failed (" + response.status + ")";
+    throw new Error(message);
+  }
+  return data;
+}
+
+function showLogin() {
+  $("app").classList.add("hidden");
+  $("login").classList.remove("hidden");
+  $("pin").focus();
+}
+
+async function refresh() {
+  clearTimeout(refreshTimer);
+  try {
+    state = await call("GET", "/api/state");
+  } catch (err) {
+    if (!$("login").classList.contains("hidden")) return;
+    say(err.message, true);
+    return;
+  }
+  $("login").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  render();
+  if (state.scanning) refreshTimer = setTimeout(refresh, 2000);
+}
+
+function render() {
+  const s = state.storage;
+  const used = s.disk_total_bytes - s.disk_free_bytes;
+  $("space-bar").style.width = s.disk_total_bytes ? (100 * used / s.disk_total_bytes).toFixed(1) + "%" : "0";
+  $("space").textContent = s.disk_total_bytes
+    ? size(s.disk_free_bytes) + " free of " + size(s.disk_total_bytes)
+    : "Card size unknown";
+  $("unused").textContent = s.unused_objects
+    ? "Unused media: " + s.unused_objects + " items, " + size(s.unused_bytes)
+    : "No unused media";
+  $("cleanup").disabled = busy || !s.unused_objects;
+
+  const select = $("system");
+  const chosen = select.value;
+  select.replaceChildren();
+  for (const system of state.systems) {
+    const option = document.createElement("option");
+    option.value = system.id;
+    option.textContent = system.label + (system.folder ? "" : " (new folder)");
+    select.append(option);
+  }
+  if (chosen) select.value = chosen;
+  showTypes();
+
+  const labels = Object.fromEntries(state.systems.map((s) => [s.id, s.label]));
+  const body = $("games");
+  body.replaceChildren();
+  if (!state.games.length) {
+    const row = body.insertRow();
+    const cell = row.insertCell();
+    cell.colSpan = 5;
+    cell.className = "muted";
+    cell.textContent = "No games in the kit's games folders yet.";
+  }
+  for (const game of state.games) {
+    const row = body.insertRow();
+    row.insertCell().textContent = game.title;
+    row.insertCell().textContent = labels[game.system] || game.system;
+    const file = row.insertCell();
+    file.textContent = game.relative_path;
+    file.className = "muted";
+    const bytes = row.insertCell();
+    bytes.className = "num";
+    bytes.textContent = size(game.size_bytes);
+    const actions = row.insertCell();
+    actions.className = "actions";
+    const replace = document.createElement("button");
+    replace.textContent = "Replace";
+    replace.disabled = busy;
+    replace.onclick = () => { replacing = game; $("replace-file").value = ""; $("replace-file").click(); };
+    const remove = document.createElement("button");
+    remove.textContent = "Delete";
+    remove.className = "danger";
+    remove.disabled = busy;
+    remove.onclick = () => deleteGame(game);
+    actions.append(replace, " ", remove);
+  }
+  $("scanning").textContent = state.scanning ? "· scanning…" : "";
+  $("upload").disabled = busy;
+}
+
+function showTypes() {
+  const system = state && state.systems.find((s) => s.id === $("system").value);
+  $("types").textContent = system
+    ? "Files: " + system.extensions.join(" ") + (system.folder ? "  ·  into " + system.folder : "  ·  makes a new folder for this system")
+    : "";
+}
+
+function setBusy(value) { busy = value; if (state) render(); }
+
+function upload(file, query) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("PUT", "/api/upload?" + query);
+    request.setRequestHeader("X-FES-Content", "1");
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) say("Uploading " + file.name + ": " + Math.round(100 * event.loaded / event.total) + "%");
+    };
+    request.onload = () => {
+      let data = null;
+      try { data = JSON.parse(request.responseText); } catch (_) {}
+      if (request.status === 401) showLogin();
+      if (request.status >= 200 && request.status < 300) resolve(data);
+      else reject(new Error(data && data.error ? data.error.message : "Upload failed (" + request.status + ")"));
+    };
+    request.onerror = () => reject(new Error("Upload of " + file.name + " was cut off"));
+    request.send(file);
+  });
+}
+
+async function uploadChosen() {
+  const files = Array.from($("files").files);
+  if (!files.length) { say("Choose one or more files first.", true); return; }
+  setBusy(true);
+  let done = 0;
+  try {
+    for (const file of files) {
+      const query = new URLSearchParams({ system: $("system").value, name: file.name });
+      if ($("replace").checked) query.set("replace", "1");
+      await upload(file, query.toString());
+      done++;
+    }
+    say(done + (done === 1 ? " file" : " files") + " added. The kit is scanning them in.");
+    $("files").value = "";
+  } catch (err) {
+    say((done ? done + " added, then: " : "") + err.message, true);
+  } finally {
+    setBusy(false);
+    refresh();
+  }
+}
+
+async function replaceChosen() {
+  const file = $("replace-file").files[0];
+  const game = replacing;
+  replacing = null;
+  if (!file || !game) return;
+  if (!confirm("Replace " + game.title + " with " + file.name + "? Its favourite and play history stay.")) return;
+  setBusy(true);
+  try {
+    await upload(file, new URLSearchParams({ game: game.id, name: file.name }).toString());
+    say(game.title + " replaced.");
+  } catch (err) {
+    say(err.message, true);
+  } finally {
+    setBusy(false);
+    refresh();
+  }
+}
+
+async function deleteGame(game) {
+  if (!confirm("Delete " + game.title + " (" + game.relative_path + ") from the card? Saves are kept.")) return;
+  setBusy(true);
+  try {
+    await call("DELETE", "/api/games/" + encodeURIComponent(game.id));
+    say(game.title + " deleted.");
+  } catch (err) {
+    say(err.message, true);
+  } finally {
+    setBusy(false);
+    refresh();
+  }
+}
+
+async function cleanup() {
+  if (!confirm("Remove all unused media? New imports reuse the space.")) return;
+  setBusy(true);
+  try {
+    const result = await call("POST", "/api/cleanup");
+    say("Removed " + result.deleted_objects + " items (" + size(result.deleted_bytes) + ").");
+  } catch (err) {
+    say(err.message, true);
+  } finally {
+    setBusy(false);
+    refresh();
+  }
+}
+
+$("login-form").onsubmit = async (event) => {
+  event.preventDefault();
+  try {
+    await call("POST", "/api/login", JSON.stringify({ pin: $("pin").value }), { "Content-Type": "application/json" });
+    $("pin").value = "";
+    say("");
+    refresh();
+  } catch (err) {
+    say(err.message, true);
+  }
+};
+$("logout").onclick = async () => { try { await call("POST", "/api/logout"); } catch (_) {} showLogin(); };
+$("system").onchange = showTypes;
+$("upload").onclick = uploadChosen;
+$("replace-file").onchange = replaceChosen;
+$("cleanup").onclick = cleanup;
+refresh();
+</script>
+</body>
+</html>

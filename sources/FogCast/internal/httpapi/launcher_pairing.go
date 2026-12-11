@@ -10,9 +10,9 @@ import (
 	"os"
 	"sync"
 
-	"github.com/DeanoC/FogCast/internal/atomicwrite"
-	"github.com/DeanoC/FogCast/launcherconfig"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/atomicwrite"
+	"github.com/fes-system/fes/sources/software/launcherconfig"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // WithLauncherPairing enables idle, lease-owned setup at the kit's fixed config

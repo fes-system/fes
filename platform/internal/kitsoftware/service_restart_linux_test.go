@@ -40,6 +40,7 @@ func TestServiceRestartLedgerReconcilesAndRetainsByRequestID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	reopened.Now = func() time.Time { return now }
 	interrupted, found, err := reopened.Lookup(request.RequestID)
 	if err != nil || !found || interrupted.Phase != "interrupted" || interrupted.Outcome != "failed" {
 		t.Fatalf("reconciled record = %+v, found=%v, err=%v", interrupted, found, err)

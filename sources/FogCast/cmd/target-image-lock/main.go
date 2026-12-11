@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/DeanoC/FogCast/internal/targetimage"
+	"github.com/fes-system/fes/sources/software/internal/targetimage"
 )
 
 const containerImage = "docker.io/library/debian:12.11-slim"

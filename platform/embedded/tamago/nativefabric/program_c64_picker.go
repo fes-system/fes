@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/tenfoot"
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 const (

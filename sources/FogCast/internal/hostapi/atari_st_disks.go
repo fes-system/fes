@@ -4,10 +4,10 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/DeanoC/FogCast/atarist"
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/atarist"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type blankAtariStService interface {

@@ -698,9 +698,115 @@ void AppendMediaData(BoundedOutput* output, const MediaDataInspection* media_dat
 	output->Append(media_data->changed ? ",\"changed\":true}" : ",\"changed\":false}");
 }
 
+void AppendCpuHdmiStage(BoundedOutput* output, const char* name, const CpuHdmiStageStats& s)
+{
+	output->Append(",\"");
+	output->Append(name);
+	output->Append("\":{\"calls\":");
+	output->Append(std::to_string(s.calls));
+	output->Append(",\"total_ns\":");
+	output->Append(std::to_string(s.total_ns));
+	output->Append(",\"min_ns\":");
+	output->Append(std::to_string(s.min_ns));
+	output->Append(",\"max_ns\":");
+	output->Append(std::to_string(s.max_ns));
+	output->Append("}");
+}
+
+const char* CpuHdmiDeliveryModeName(CpuHdmiDeliveryMode mode)
+{
+	switch (mode) {
+	case CpuHdmiDeliveryMode::frame: return "frame";
+	case CpuHdmiDeliveryMode::stripe: return "stripe";
+	case CpuHdmiDeliveryMode::beam: return "beam";
+	}
+	return "frame";
+}
+
+const char* CpuHdmiCrtModeName(CpuHdmiCrtMode crt)
+{
+	switch (crt) {
+	case CpuHdmiCrtMode::none: return "none";
+	case CpuHdmiCrtMode::scanlines: return "scanlines";
+	case CpuHdmiCrtMode::grille: return "grille";
+	case CpuHdmiCrtMode::shadow_mask: return "shadow_mask";
+	case CpuHdmiCrtMode::crt_full: return "crt_full";
+	}
+	return "none";
+}
+
+void AppendCpuHdmi(BoundedOutput* output, const CpuHdmiStatus* cpu_hdmi)
+{
+	if (!cpu_hdmi) return;
+	output->Append(",\"cpu_hdmi\":{\"state\":");
+	AppendQuoted(output, cpu_hdmi->state);
+	if (!cpu_hdmi->error.empty()) {
+		output->Append(",\"error\":");
+		AppendQuoted(output, cpu_hdmi->error);
+	}
+	output->Append(",\"scale\":");
+	AppendQuoted(output, cpu_hdmi->scale == CpuHdmiScaleMode::nearest ? "nearest" : "bilinear");
+	output->Append(",\"mode\":");
+	AppendQuoted(output, CpuHdmiDeliveryModeName(cpu_hdmi->mode));
+	output->Append(",\"stripes\":");
+	output->Append(std::to_string(cpu_hdmi->stripes));
+	output->Append(",\"crt\":");
+	AppendQuoted(output, CpuHdmiCrtModeName(cpu_hdmi->crt));
+	output->Append(",\"cpu\":");
+	output->Append(std::to_string(cpu_hdmi->cpu));
+	output->Append(",\"realtime_active\":");
+	output->Append(cpu_hdmi->realtime_active ? "true" : "false");
+	output->Append(",\"hardware_stripe_progress\":");
+	output->Append(cpu_hdmi->hardware_stripe_progress ? "true" : "false");
+	output->Append(",\"hardware_raster_beacon\":");
+	output->Append(cpu_hdmi->hardware_raster_beacon ? "true" : "false");
+	output->Append(",\"poll_us\":");
+	output->Append(std::to_string(cpu_hdmi->poll_us));
+	output->Append(",\"source_width\":");
+	output->Append(std::to_string(cpu_hdmi->source_width));
+	output->Append(",\"source_height\":");
+	output->Append(std::to_string(cpu_hdmi->source_height));
+	output->Append(",\"wall_ns\":");
+	output->Append(std::to_string(cpu_hdmi->wall_ns));
+	output->Append(",\"frames_presented\":");
+	output->Append(std::to_string(cpu_hdmi->frames_presented));
+	output->Append(",\"source_frames_observed\":");
+	output->Append(std::to_string(cpu_hdmi->source_frames_observed));
+	output->Append(",\"source_frames_skipped\":");
+	output->Append(std::to_string(cpu_hdmi->source_frames_skipped));
+	output->Append(",\"slot_races\":");
+	output->Append(std::to_string(cpu_hdmi->slot_races));
+	output->Append(",\"underflows\":");
+	output->Append(std::to_string(cpu_hdmi->underflows));
+	output->Append(",\"stripes_rendered\":");
+	output->Append(std::to_string(cpu_hdmi->stripes_rendered));
+	output->Append(",\"beam_waits\":");
+	output->Append(std::to_string(cpu_hdmi->beam_waits));
+	output->Append(",\"min_beam_margin_lines\":");
+	output->Append(std::to_string(cpu_hdmi->min_beam_margin_lines));
+	output->Append(",\"last_source_sequence\":");
+	output->Append(std::to_string(cpu_hdmi->last_source_sequence));
+	output->Append(",\"last_displayed_sequence\":");
+	output->Append(std::to_string(cpu_hdmi->last_displayed_sequence));
+	output->Append(",\"last_raster_v\":");
+	output->Append(std::to_string(cpu_hdmi->last_raster_v));
+	AppendCpuHdmiStage(output, "capture_wait", cpu_hdmi->capture_wait);
+	AppendCpuHdmiStage(output, "scale_write", cpu_hdmi->scale_write);
+	AppendCpuHdmiStage(output, "publish", cpu_hdmi->publish);
+	AppendCpuHdmiStage(output, "scanout_wait", cpu_hdmi->scanout_wait);
+	AppendCpuHdmiStage(output, "capture_to_publish", cpu_hdmi->capture_to_publish);
+	AppendCpuHdmiStage(output, "capture_to_displayed", cpu_hdmi->capture_to_displayed);
+	AppendCpuHdmiStage(output, "frame_interval", cpu_hdmi->frame_interval);
+	AppendCpuHdmiStage(output, "stripe_wait", cpu_hdmi->stripe_wait);
+	AppendCpuHdmiStage(output, "beam_wait", cpu_hdmi->beam_wait);
+	AppendCpuHdmiStage(output, "stripe_to_scanout", cpu_hdmi->stripe_to_scanout);
+	output->Append("}");
+}
+
 bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string& version,
 	const CorePackageInspection* inspection, const CoreData* core_data, const MenuFrameReply* menu_frame,
-	const MediaDataInspection* media_data, const NativeCaptureStatus* capture, std::string* response)
+	const MediaDataInspection* media_data, const NativeCaptureStatus* capture,
+	const CpuHdmiStatus* cpu_hdmi, std::string* response)
 {
 	if (!status.active_package.composition.id.empty() && !status.active_package.static_composition.id.empty()) return false;
 	BoundedOutput output(kMaximumResponsePayloadBytes);
@@ -741,6 +847,7 @@ bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string
 			AppendQuoted(&output, capture->error);
 		}
 	}
+	AppendCpuHdmi(&output, cpu_hdmi);
 	output.Append("}");
 	if (!output.ok()) return false;
 	*response = output.Take();
@@ -768,10 +875,10 @@ std::string EncodeDreamcastLaunch(const std::string& path, const std::string& id
 std::string EncodeResponse(std::int64_t, bool ok, const Status& status,
 	const std::string& version, const CorePackageInspection* inspected_package,
 	const CoreData* core_data, const MenuFrameReply* menu_frame, const MediaDataInspection* media_data,
-	const NativeCaptureStatus* capture)
+	const NativeCaptureStatus* capture, const CpuHdmiStatus* cpu_hdmi)
 {
 	std::string response;
-	if (TryEncodeProtocol2Response(ok, status, version, inspected_package, core_data, menu_frame, media_data, capture, &response))
+	if (TryEncodeProtocol2Response(ok, status, version, inspected_package, core_data, menu_frame, media_data, capture, cpu_hdmi, &response))
 		return response;
 	Status fallback = status;
 	fallback.system.clear();
@@ -781,7 +888,7 @@ std::string EncodeResponse(std::int64_t, bool ok, const Status& status,
 	fallback.generation = 0;
 	fallback.error = {ErrorCode::io_failed,
 		"response exceeds 65536 bytes", "lifecycle"};
-	if (TryEncodeProtocol2Response(false, fallback, "-", nullptr, nullptr, nullptr, nullptr, nullptr, &response))
+	if (TryEncodeProtocol2Response(false, fallback, "-", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &response))
 		return response;
 	return "{\"protocol\":2,\"ok\":false,\"state\":\"idle\","
 		"\"execution\":\"none\",\"system\":null,\"core\":null,"

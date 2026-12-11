@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/appliance"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/appliance"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func updateManifest(body string) appliance.Manifest {

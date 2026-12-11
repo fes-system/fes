@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"reflect"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
-	"github.com/DeanoC/fes/platform/embedded/tamago/internal/tapetest"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/internal/tapetest"
 	"testing"
 )
 

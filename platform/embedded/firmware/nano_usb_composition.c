@@ -12,9 +12,10 @@ static int retire(struct fes_nano_usb_composition *s)
 }
 /* Preserve the full private predicate at each use, without an extra stack
  * frame when the hot tape ownership path calls it directly. */
-static inline __attribute__((always_inline)) int snapshot(void *context,uint32_t *released)
+static inline __attribute__((always_inline)) int snapshot_admission(void *context,uint32_t *released)
 {
     struct fes_nano_usb_composition *s=context;
+    if (!s || !released) return 0;
     struct fes_nano_usb_platform *u=s->usb;
     struct fes_nano_sd_platform *d=s->sd;
     if (s->failed || !s->attempted || !u || !d || !s->cold ||
@@ -26,9 +27,15 @@ static inline __attribute__((always_inline)) int snapshot(void *context,uint32_t
         s->cold->record.boot.owner!=s->owner || s->cold->record.boot.epoch!=s->epoch ||
         u->active>1 || u->confirmed>1 || d->active>1 || d->prepared>1 ||
         (u->confirmed && (!u->active || u->generation<2)) ||
-        (d->prepared && !d->active)) return retire(s);
+        (d->prepared && !d->active)) return 0;
     *released=(u->active ? FES_NANO_COLD_USB_RESET : 0U) |
         (d->active ? FES_NANO_COLD_SD_RESET : 0U);
+    return 1;
+}
+static inline __attribute__((always_inline)) int snapshot(void *context,uint32_t *released)
+{
+    struct fes_nano_usb_composition *s=context;
+    if (snapshot_admission(context,released)!=1) return s ? retire(s) : -1;
     return 1;
 }
 static int observe_usb_contained(void *context)
@@ -55,7 +62,9 @@ int fes_nano_usb_composition_init(struct fes_nano_usb_composition *s,
     s->owner=cold->record.boot.owner;s->epoch=cold->record.boot.epoch;
     s->usb_context=usb->io.context;s->prepare_master=usb->io.prepare_master;
     s->contained_scope=usb->io.contained_scope;
-    struct fes_nano_cold_device_ops ops={s,snapshot,observe_usb_contained};
+    struct fes_nano_cold_device_ops ops={
+        .context=s,.snapshot=snapshot,.usb_contained=observe_usb_contained,
+        .admission_snapshot=snapshot_admission};
     if (fes_nano_cold_bind_devices(cold,s->owner,s->epoch,ops)) {retire(s);return -1;}
     s->initialized=1;
     return 0;

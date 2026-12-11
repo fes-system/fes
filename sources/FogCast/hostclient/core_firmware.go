@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // CoreMedia is one content-addressed household media object from POST /api/v1/core-media.

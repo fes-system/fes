@@ -22,7 +22,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
 )
 
 var ErrCorrupt = errors.New("invalid FAT32 volume")
@@ -634,16 +634,75 @@ func (f *file) Read(dst []byte) (int, error) {
 	if len(dst) == 0 {
 		return 0, nil
 	}
-	if f.position >= int64(f.entry.size) {
+	n, err := f.readAtLocked(dst, f.position)
+	f.position += int64(n)
+	return n, err
+}
+
+// ReadAt reads up to len(dst) bytes starting at off without altering the file offset.
+func (f *file) ReadAt(dst []byte, off int64) (int, error) {
+	if f.closed {
+		return 0, fs.ErrClosed
+	}
+	if off < 0 || f.entry.attributes&16 != 0 {
+		return 0, fs.ErrInvalid
+	}
+	f.volume.mu.Lock()
+	defer f.volume.mu.Unlock()
+	if f.volume.mutationErr != nil {
+		return 0, f.volume.mutationErr
+	}
+	if f.volume.replacedGen != nil && f.volume.replacedGen[entryLocation{sector: f.entry.sector, offset: f.entry.offset}] != f.openGen {
+		return 0, ErrReplaced
+	}
+	if len(dst) == 0 {
+		return 0, nil
+	}
+	n, err := f.readAtLocked(dst, off)
+	if err == nil && n < len(dst) {
+		err = io.EOF
+	}
+	return n, err
+}
+
+// Seek sets the offset for the next Read on a regular file.
+func (f *file) Seek(offset int64, whence int) (int64, error) {
+	if f.closed {
+		return 0, fs.ErrClosed
+	}
+	if f.entry.attributes&16 != 0 {
+		return 0, fs.ErrInvalid
+	}
+	var base int64
+	switch whence {
+	case io.SeekStart:
+		base = 0
+	case io.SeekCurrent:
+		base = f.position
+	case io.SeekEnd:
+		base = int64(f.entry.size)
+	default:
+		return 0, fs.ErrInvalid
+	}
+	next := base + offset
+	if next < 0 {
+		return 0, fs.ErrInvalid
+	}
+	f.position = next
+	return next, nil
+}
+
+func (f *file) readAtLocked(dst []byte, pos int64) (int, error) {
+	if pos >= int64(f.entry.size) {
 		return 0, io.EOF
 	}
-	count := min(len(dst), int(int64(f.entry.size)-f.position))
+	count := min(len(dst), int(int64(f.entry.size)-pos))
 	done := 0
 	var scratch [block.SectorSize]byte
 	clusterBytes := int64(f.volume.sectorsPerCluster) * block.SectorSize
 	for done < count {
-		clusterIdx := int(f.position / clusterBytes)
-		within := f.position % clusterBytes
+		clusterIdx := int(pos / clusterBytes)
+		within := pos % clusterBytes
 		sectorInCluster := uint32(within / block.SectorSize)
 		off := int(within % block.SectorSize)
 		if off == 0 && count-done >= block.SectorSize {
@@ -654,7 +713,7 @@ func (f *file) Read(dst []byte) (int, error) {
 				return done, err
 			}
 			done += n
-			f.position += int64(n)
+			pos += int64(n)
 			continue
 		}
 		lba := f.volume.clusterSector(f.chain[clusterIdx]) + uint64(sectorInCluster)
@@ -664,7 +723,7 @@ func (f *file) Read(dst []byte) (int, error) {
 		n := min(count-done, block.SectorSize-off)
 		copy(dst[done:done+n], scratch[off:off+n])
 		done += n
-		f.position += int64(n)
+		pos += int64(n)
 	}
 	return done, nil
 }

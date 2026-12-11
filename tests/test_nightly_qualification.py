@@ -452,6 +452,18 @@ class NightlyTest(unittest.TestCase):
             self.assertEqual(set(core_requirements["smoke_adapters"]),
                              {nightly.DE25_SMOKE_ADAPTER_PATH, nightly.DE25_WATCH_PATH,
                               nightly.DE25_CORE_PATH})
+            self.assertEqual(core_requirements["kits"], ["DE25"])
+            self.assertTrue(nightly.kit_matches("TRWU8J8G", core_requirements["kits"]))
+            self.assertTrue(nightly.kit_matches("TRWU8CBL", core_requirements["kits"]))
+            self.assertFalse(nightly.kit_matches("A", core_requirements["kits"]))
+            de10_adapter = self.store / nightly.DE10_SMOKE_ADAPTER_PATH
+            de10_adapter.parent.mkdir(parents=True, exist_ok=True)
+            de10_adapter.write_text("old")
+            de10 = nightly.hil_requirements(nightly.recipes.recipe_for("fes.pong"))
+            self.assertEqual(de10["kits"], ["DE10"])
+            self.assertTrue(nightly.kit_matches("A", de10["kits"]))
+            self.assertTrue(nightly.kit_matches("B", de10["kits"]))
+            self.assertFalse(nightly.kit_matches("TRWU8CBL", de10["kits"]))
             original = SOURCE_KEY(self.store, recipe)
             for path in paths:
                 target = self.store / path

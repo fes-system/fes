@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // mediaUnchanged marks a library-insert failure that returned before the
@@ -65,8 +65,10 @@ func (s *Service) InsertLibraryDisk(parent context.Context, b protocol.LibraryMe
 	// record. pc386's A: and B: take any floppy image in the library, so a
 	// hard-disk entry can boot install floppies; its record is keyed by this
 	// title's game and the floppy's own image, and the drive checks its size.
+	// Units A: and B: exist only on a machine that declares fes.media.pc-floppy,
+	// which the insert checks against the active package, whatever its core id.
 	if protocol.PcFloppyUnit(b.Unit) {
-		if entry.PackageID != b.PackageID || entry.CoreID != protocol.Pc386CoreID {
+		if entry.PackageID != b.PackageID {
 			return protocol.Status{}, mediaUnchanged(protocol.MediaUnitIdentityError())
 		}
 	} else if entry.PackageID != b.PackageID || (entry.MediaID != b.BaseMediaID && !slices.Contains(catalog.SetMediaIDs(entry.MoreMedia), b.BaseMediaID)) || entry.MediaRole != protocol.DiskRole {

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func (a *App) applySessionLocked(result hostclient.SessionResult) {
@@ -73,6 +73,7 @@ func (a *App) applySessionLocked(result hostclient.SessionResult) {
 		a.closeTapePickerLocked()
 	}
 	a.syncGPUParkLocked()
+	a.syncCpuHdmiLocked()
 	a.resolveKitHostSessionTitleLocked()
 }
 

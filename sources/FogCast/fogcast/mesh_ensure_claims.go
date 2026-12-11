@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/meshcontent"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // meshKitLease is the session-owned kit grant on one target client.

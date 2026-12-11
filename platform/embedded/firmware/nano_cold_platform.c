@@ -253,7 +253,7 @@ static uint32_t active_reader_bytes(void)
 {
 #if defined(FES_NANO_PROGRAM_ROLES) && FES_NANO_PROGRAM_ROLES
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
-    if(active_program_role==FES_NANO_PROGRAM_ROLE_SPECTRUM48)return 8U<<20;
+    if(fes_nano_program_is_upload_shell_role(active_program_role))return 8U<<20;
 #endif
     return active_program_role==FES_NANO_PROGRAM_ROLE_MENU ? (8U<<20) : FES_NANO_READER_BYTES;
 #else
@@ -311,8 +311,9 @@ static int fabric_owns(void *context)
         identity_probe.bridges==&fes_nano_owned_bridges &&
         (identity_probe.stage==FES_ID_CLOSE ||
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
-         (active_program_role==FES_NANO_PROGRAM_ROLE_SPECTRUM48 &&
-          fabric_stop.abi==FES_NANO_PROGRAM_SPECTRUM48_ABI &&
+         (fes_nano_program_is_upload_shell_role(active_program_role) &&
+          fabric_stop.abi==(active_program_role==FES_NANO_PROGRAM_ROLE_STANDARD ?
+                            FES_NANO_PROGRAM_STANDARD_ABI : FES_NANO_PROGRAM_SPECTRUM48_ABI) &&
           identity_probe.stage==FES_ID_OPEN && !s->ddr_expected) ||
 #endif
          ((identity_probe.reader==2 || identity_probe.reader==FES_NANO_READER_WINDOW) &&
@@ -341,8 +342,9 @@ static int fabric_write(void *context,uint32_t offset,uint32_t value)
 static int spectrum_scanout_owns(void *context)
 {
     return context==&provider && !provider.ddr_expected &&
-        active_program_role==FES_NANO_PROGRAM_ROLE_SPECTRUM48 &&
-        fabric_stop.abi==FES_NANO_PROGRAM_SPECTRUM48_ABI &&
+        fes_nano_program_is_upload_shell_role(active_program_role) &&
+        fabric_stop.abi==(active_program_role==FES_NANO_PROGRAM_ROLE_STANDARD ?
+                          FES_NANO_PROGRAM_STANDARD_ABI : FES_NANO_PROGRAM_SPECTRUM48_ABI) &&
         (identity_probe.stage==FES_ID_OPEN || identity_probe.stage==FES_ID_CLOSE) &&
         fabric_owns(context)==1;
 }
@@ -494,7 +496,7 @@ static struct fes_nano_fabric_stop new_fabric_stop(unsigned qualified)
             out.abi=abi;
             out.bytes=role==FES_NANO_PROGRAM_ROLE_MENU ? (8U<<20) : FES_NANO_READER_BYTES;
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
-            if(role==FES_NANO_PROGRAM_ROLE_SPECTRUM48) {
+            if(fes_nano_program_is_upload_shell_role(role)) {
                 out.bytes=8U<<20;
                 out.io=(struct fes_nano_fabric_stop_io){
                     &provider,spectrum_scanout_owns,spectrum_scanout_read,spectrum_scanout_write,fabric_wait};
@@ -1005,7 +1007,7 @@ static int configuration_return_generation(uint64_t owner,uint64_t generation)
        !fes_nano_bridges_held_return(&fes_nano_owned_bridges,&returned) ||
        returned!=fabric_generation+1)return 0;
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
-    if(active_program_role==FES_NANO_PROGRAM_ROLE_SPECTRUM48 &&
+    if(fes_nano_program_is_upload_shell_role(active_program_role) &&
        spectrum48_held_return(&fes_nano_owned_bridges,&returned)!=1)return 0;
 #endif
     if(generation==returned)return 1;
@@ -1146,13 +1148,16 @@ void fes_nano_platform_sd_report(void)
 static int spectrum48_held_return(const struct fes_nano_bridges *b,uint64_t *generation)
 {
     uint64_t returned=0;
-    if(b!=&fes_nano_owned_bridges || !generation || active_program_role!=FES_NANO_PROGRAM_ROLE_SPECTRUM48 ||
-       fabric_stop.abi!=FES_NANO_PROGRAM_SPECTRUM48_ABI || fabric_stop.qualified!=1 ||
+    uint32_t expected_abi=active_program_role==FES_NANO_PROGRAM_ROLE_STANDARD ?
+        FES_NANO_PROGRAM_STANDARD_ABI : FES_NANO_PROGRAM_SPECTRUM48_ABI;
+    if(b!=&fes_nano_owned_bridges || !generation ||
+       !fes_nano_program_is_upload_shell_role(active_program_role) ||
+       fabric_stop.abi!=expected_abi || fabric_stop.qualified!=1 ||
        !fabric_stop.attempted || !fabric_stop.done || fabric_stop.failed || fabric_stop.first_error ||
        !fabric_stop.probe.done || fabric_stop.probe.failed || fabric_stop.cookie!=fabric_generation ||
        !identity_probe.initialized || !identity_probe.attempted || identity_probe.active || identity_probe.failed ||
        identity_probe.first_error || identity_probe.cleanup_error || identity_probe.reader ||
-       identity_probe.abi!=FES_NANO_PROGRAM_SPECTRUM48_ABI || identity_probe.bridges!=b ||
+       identity_probe.abi!=expected_abi || identity_probe.bridges!=b ||
        identity_probe.io.context!=&provider || identity_probe.stage!=FES_ID_COMPLETE ||
        !fabric_configuration_generation || fabric_generation==UINT64_MAX ||
        fabric_generation!=fabric_configuration_generation+1 ||
@@ -1166,7 +1171,7 @@ static int window_sd_return(void *context,const struct fes_nano_bridges *b,uint6
 {
 #if defined(FES_NANO_PROGRAM_ROLES) && FES_NANO_PROGRAM_ROLES
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
-    if(active_program_role==FES_NANO_PROGRAM_ROLE_SPECTRUM48)
+    if(fes_nano_program_is_upload_shell_role(active_program_role))
         return context==&sd_platform ? spectrum48_held_return(b,generation) : 0;
 #endif
     if(active_program_role==FES_NANO_PROGRAM_ROLE_COMPUTER)
@@ -1201,7 +1206,7 @@ int fes_nano_cold_mmu_admit(void)
      * engine independently reads the complete live reset/CPU/master scope. */
     struct fes_nano_bridges *b=&fes_nano_owned_bridges;
     return capture_valid && captured.core==0 && provider.valid && !provider.failed &&
-        !provider.control_expected && !provider.ddr_expected &&
+        !provider.control_expected && !provider.ddr_expected && !provider.worker_cpu_mask &&
         provider.devices_attempted && provider.devices_bound &&
         sd_platform.initialized && !sd_platform.failed && !sd_platform.active && !sd_platform.prepared &&
         usb_platform.initialized && !usb_platform.failed && !usb_platform.active && !usb_platform.confirmed &&
@@ -1211,5 +1216,49 @@ int fes_nano_cold_mmu_admit(void)
         b->state.never_enabled && b->state.owner==provider.record.boot.owner &&
         b->epoch==provider.record.boot.epoch &&
         fes_nano_cold_owns(&provider,provider.record.boot.owner,provider.record.boot.epoch)==1;
+}
+#endif
+#if defined(FES_NANO_WORKER_CPUS) && FES_NANO_WORKER_CPUS
+static int worker_core_from_mpidr(uint64_t mpidr, unsigned *core)
+{
+    if ((mpidr & ~0x300ULL)!=0ULL || !core) return -1;
+    unsigned value=(unsigned)((mpidr >> 8) & 3U);
+    if (value > 3U) return -1;
+    *core=value;
+    return 0;
+}
+int fes_nano_platform_worker_cpu_on_admit(uint64_t target_mpidr)
+{
+    unsigned target_core=0;
+    int result=-1;
+    fes_nano_bridge_platform_lock();
+    /* Verify primary EL3 caller identity and target before FES_COLD_CPU_MODE(),
+     * which checks the primary-only MMU scope and latches FES_MMU_FAILED on
+     * any non-primary MPIDR observation. */
+    if (GET_EL(read_current_el())==MODE_EL3 &&
+        fes_nano_cold_cpu_release_locked()==1 && capture_valid &&
+        captured.core==MPIDR_AFFLVL1_VAL(read_mpidr()) &&
+        worker_core_from_mpidr(target_mpidr,&target_core)==0 &&
+        target_core!=captured.core && FES_COLD_CPU_MODE() &&
+        fes_nano_cold_allow_worker_cpu(&provider,captured.boot.owner,captured.boot.epoch,target_core)==0) {
+        result=0;
+    }
+    fes_nano_bridge_platform_unlock();
+    return result;
+}
+int fes_nano_platform_worker_cpu_authorized(uint64_t target_mpidr)
+{
+    unsigned target_core=0;
+    dsbsy();
+    if (GET_EL(read_current_el())!=MODE_EL3 || !capture_valid ||
+        worker_core_from_mpidr(target_mpidr,&target_core)!=0) return 0;
+    return fes_nano_cold_worker_cpu_authorized(&provider,target_core)==1;
+}
+int fes_nano_platform_worker_cpu_self_authorized(void)
+{
+    dsbsy();
+    if (GET_EL(read_current_el())!=MODE_EL3 || !capture_valid) return 0;
+    unsigned self_core=(unsigned)MPIDR_AFFLVL1_VAL(read_mpidr());
+    return fes_nano_cold_worker_cpu_authorized(&provider,self_core)==1;
 }
 #endif

@@ -232,8 +232,10 @@ policies remain independent; inspection or retention grants no hardware access.
 
 A Nano package that instead requires `fes.fabric.firmware-upload` 1.0 seals the
 `gp-firmware-upload-v1` map, and its ROM source travels to the kit. The ROM
-input envelope admits it for a `de25-linux-computer-v1` `fes.computer` package
-of `fes.spectrum` (16384 or 32768 bytes) or `fes.atari-st` (196608 bytes), with
+input envelope admits it for any `de25-linux-computer-v1` package at a
+`fes.computer` 1.x this host supports (a minor bump is compatible) whose image
+is exactly the ROM `source_size` the sealed package declares, the size its
+producer built the endpoint for; no table names machines or sizes. It carries
 no expansion, slot card or part; an ST launch may carry its library disk. The
 kit stages the source as `firmware.rom` in place of `programmed.rbf`, with a
 receipt whose programmed digest and size are the package payload's, and sends
@@ -627,7 +629,7 @@ The caller's private `077` umask does not change those final artifact modes;
 image assembly still requires exact `0555` directories and `0444` members.
 
 Appliance release manifests and immutable image storage form the independent
-Go module `github.com/DeanoC/FogCast/appliance` in `appliance/`. The store lives
+Go module `github.com/fes-system/fes/sources/software/appliance` in `appliance/`. The store lives
 in `appliance/store`; both boot selection and target update handling consume
 that single implementation. Format 1 is manifest format `1.0`. A manifest may
 omit `manifest_format`; readers treat that as `1.0`. `manifest_format` is
@@ -710,9 +712,10 @@ that identity was rewritten. Host `GET /api/v1/health` adds a `host` identity
 `target.api_version` when the target is reachable. Authenticated target health
 also reports managed software independently of that sealed base-image record.
 Target health carries only `software.active_bundle`, `base_identity`,
-`selected` and `generation`, and the host forwards them as `target.software`;
-the operation journal, requester labels and diagnostic error strings stay on
-the target's `GET /v1/kit/software`. Before exposing a selection, the agent
+`selected` and `generation`, and the host forwards them as `target.software`.
+The operation journal, requester labels and diagnostic error strings are not on
+the health path: they come only from the target's `GET /v1/kit/software`, which
+the host forwards whole as `GET /api/v1/kit/software`. Before exposing a selection, the agent
 checks that the complete bounded supervisor response has an unambiguous,
 well-formed status envelope and no storage error. If it cannot do so, health
 retains only the active bundle and base identity supplied at launch. The
@@ -735,6 +738,32 @@ requirements. The base record's runtime commit does not identify a running
 replacement bundle. Source revisions describe provenance, not runtime
 compatibility. FES retains exact component pins, native input locks, hashes and
 release receipts for reproducibility and exact-artifact acceptance.
+
+The host also forwards kit software control. `GET /api/v1/kit/software` returns
+the supervisor status. `POST /api/v1/kit/software/releases` takes one bounded
+`application/octet-stream` bundle and the release ID it must have in
+`X-FES-Kit-Software-ID`; it installs the bundle without selecting it.
+`POST /api/v1/kit/software/activate` takes `{candidate, requester}`; the host
+reads the current generation, sends one activation with a fresh operation ID,
+and the supervisor switches at its next idle boundary. Neither route claims a
+lease.
+
+On a kit whose launcher the supervisor manages (`FES_SOFTWARE_MANAGED=1`),
+Tenfoot follows the kit software of its update channel through these routes.
+`catalogmanager.PlanKitSoftware` takes the board, base contract and
+architecture from the running release (the active bundle, which after an
+image change is the new image's factory release while the old selection is
+held back) and picks the newest `kit_software` entry for that board from
+enabled official sources. Entries that name another `base_contract`, and
+bundles already found to be built for another base, are passed over. The
+manager downloads the blob into its staging directory, checks its size and
+SHA-256, inspects the bundle against the entry and the running base, installs
+it and queues activation. Two minutes after start and then hourly, Tenfoot
+does this on its own when the kit runs its factory release or an older
+release of the same channel (requester `catalog-updater-auto`), at most once
+per entry per process. It never retries a release whose switch was recovered
+or cancelled. Settings > Kit software shows the offer and installs it on
+request (requester `catalog-updater`).
 
 Connection compatibility uses the target's existing `api_version` contract:
 the host supports exactly `v1`. Missing, malformed or unsupported versions
@@ -769,10 +798,10 @@ passes through the actual Unix client, so a running display cannot conceal an
 unreadable capability reply. Decoder rejection keeps native readiness false.
 Active-package validation accepts the declared DE25 BRAM computer, standard
 `de25-linux-computer-v1` computer and MENU profiles
-with the exact DE25 target, ABI family and observed build/ABI identity. The
-fes.computer minor is per machine (`corepackage.DE25ComputerABI`): 1.1 for the
-PC/XT, whose floppy is a 1.1 interface, and for the pc386, whose ATA disk,
-machine words and wall clock are; 1.0 for every other machine. A DE25 pc386
+with the exact DE25 target, ABI family and observed build/ABI identity. A
+machine may run any `fes.computer` 1.x the host supports
+(`corepackage.SupportedComputerABI`); the PC/XT and pc386 are built at 1.1 for
+their floppy, ATA disk, machine words and wall clock. A DE25 pc386
 session is then checked as the DE10 one is: its ATA disk unit, library disk
 binding and persistent media are board-neutral. A native
 computer status fixture exercises the actual Unix client after FPGA Start;
@@ -1528,6 +1557,23 @@ different target configurations is not established. A cleanup failure can hide
 the title before reporting an error, and the same ID can be retried. The CLI
 exposes `fogcast core-remove GAME_ID`; tenfoot Details asks for confirmation
 bound to the title shown. A response cannot close another title's Details.
+
+`DELETE /api/v1/games/{id}` deletes a scanned game (a raw or ZIP file in a
+configured library folder) on a kit host only; a desktop host's folders belong
+to the person's computer or share, and it answers 400. Under lifecycle
+admission and the root's scan lease it rechecks that the file is still the
+regular file the last scan recorded (size and modification time; otherwise
+409, rescan first), deletes it, then its catalog row, recents, favorite,
+collection memberships and edition choices. A cue or gdi sheet takes the
+companion files it names with it, unless another sheet anywhere in that
+library folder names one of them (400). A game that a kit is playing gives 409
+as for titles. A file that is already gone only loses its row. An id with no
+game left answers 200 after clearing any user state still held for it, so a
+removal whose user-state commit failed finishes on retry. Tenfoot on the kit offers this
+from Details for a game without a package (paired launchers do not), with a
+confirmation that says the file is deleted. On a kit, `/media/fat/games` is
+FESDATA3's game tree; if FESDATA3 later falls back to FAT, the FAT copy the
+one-time migration left can bring a deleted file back.
 
 The kit reconnects with the existing `launcher.json` API URL on that launcher
 listener. See [the host connection contract](launcher-host.md).
@@ -2799,9 +2845,10 @@ expansion slot's own bytes (`expansion.Manifest.CartSHA256`). It is
 not `Asset.ID`, not the archive `media_id`, and not
 `ProgrammedSHA256`. `ExpansionSlotBytesID` names that digest. The
 projection does not hash files again and does not link expansion bytes.
-A package-backed Catch title uses the browse system `catch` while its
-catalog storage platform remains `fpga`; its ROM-less entry needs only
-the package/ABI slot.
+A package-backed title browses under its core id without the namespace
+(`fes.coleco` is `coleco`, `fes.riscv` is `riscv`, a `community.foo.bar`
+core is `foo-bar`) while its catalog storage platform remains `fpga`; no core
+is listed by name. A ROM-less entry needs only the package/ABI slot.
 A title that cannot be named is skipped. A catalog entry names the
 title id (a catalog game id: lowercase ASCII slug), one execute kind,
 and the required slots. A launchable `fpga_native` entry requires a
@@ -3300,6 +3347,59 @@ provenance stays protected rather than being inferred to be remote-only.
 Cleanup frees catalog database pages for SQLite to reuse; it does not compact
 the database or promise additional filesystem free space.
 
+### Library storage
+
+`GET /api/v1/library/storage` reports the catalog's stored media (objects and
+bytes), the unused share, the catalog file's size and free pages, and the free
+and total bytes of the volume holding the catalog (FESDATA3 on a kit; zero
+where the platform cannot read it). `POST
+/api/v1/library/storage/unused-media/cleanup` removes, in one writer
+transaction, every object that no title, named ROM, expansion, video part,
+disk-set member, saved ZX81 program or remote origin references, whatever its
+provenance, except objects imported in the last 15 minutes. It holds the
+service's lifecycle admission, so it does not interleave with launch
+preparation or title edits in the same host. Removing a title keeps its bytes;
+this is what then frees them. Like remote-cache cleanup, freed pages are reused
+by later imports and the file does not shrink. Tenfoot's Settings → Storage
+calls both routes. Neither is exposed by the paired-launcher or source
+listeners.
+
+### Kit games page
+
+A kit host (`fogcast-kit host`, which adds `-content-listen :8080`) serves a
+small web page on the LAN for adding, replacing and deleting games on the
+card from a browser (`internal/hostapi/content_page.go`, page embedded from
+`content_page.html`). `-content-listen` is refused outside kit mode; if the
+port cannot be bound the host runs on without the page. The page is for a
+game console on a home network, so its protection is proportionate: a
+six-digit PIN from `crypto/rand`, held in memory, opens a 12-hour HttpOnly
+`SameSite=Strict` session cookie, and every API call must also carry the
+`X-FES-Content: 1` header, which a cross-site form or link cannot send. Wrong
+PINs are answered after a one-second delay, one at a time, and ten wrong PINs
+replace the PIN. There is no TLS and no account. The kit's screen reads the
+PIN and port from `GET /api/v1/content-page`, which only the loopback API
+serves; the paired-launcher and source listeners do not.
+
+The page's API: `GET /api/state` (storage as in Library storage, the systems
+a file can be added for with their file types and folder, and the scanned
+games in library folders with their file sizes), `PUT /api/upload`
+(`system` and `name`, optional `replace=1`; or `game` and `name` to replace
+that game's file in place, same extension, so its id, favourite and play
+history stay), `DELETE /api/games/{id}` (the scanned-game removal above) and
+`POST /api/cleanup` (unused-media cleanup). An upload needs a
+`Content-Length` that leaves 64 MiB free on the card, a plain file name with
+one of the system's extensions (or ZIP, or a disc track type for cue/gdi
+systems), and goes to the system's first library folder, made if it is
+missing and inside `/media/fat/games` (a missing folder elsewhere answers
+409); a system with none gets `/media/fat/games/<system>` and a
+`<system>-main` library entry. The body
+is written to a hidden `.part` file beside the target, synced, then renamed
+into place; without `replace=1` an existing name is refused, checked and
+renamed under one page-wide lock, since FAT (the fallback games store) has no
+hard links. The same lock makes adding a system's library one
+read-modify-write. A library scan follows; uploads during a scan queue one
+more scan.
+
 ## Persistent kit software releases
 
 The FES base-image `fes-kit-software` supervisor owns the agent, native runtime
@@ -3328,8 +3428,25 @@ launcher and group restarts do not restore snapshots.
 
 The checkpoint covers `state/library.sqlite3`, including core entries and embedded
 firmware/media. It does not roll back separate settings, favorites/history,
-configuration, package files or media-cache. Retained catalogs are preserved
-under the software control directory's `catalog-transitions/`; they are not
+configuration, package files or media-cache. The supervisor keeps at least the
+three newest catalog transitions by journal sequence, the pending operation and
+unreleased completion, and bounded rollback/readability records for the current
+and previous selections. A selection maps to `Source`, the bundle that ran
+before the transition, because `Apply` chooses a target snapshot by matching
+that field. `Request.Candidate` is the bundle moved to and would not identify
+the snapshot `Apply` needs when returning to the previous selection. Kept
+records also retain transitions named by their rollback `Target`; old receipt
+IDs alone do not pin snapshots.
+
+For those two selection sources, pruning keeps the newest usable record for
+`Apply` and the schema Pareto evidence `recoveryReadable` may need to prove that
+an unknown legacy recovery bundle can reopen a checkpoint. Evidence for other
+sources is dropped; a known helper reports its supported schema directly.
+Other operation directories, including their retained rollback and recovery
+catalogs, are retired only after an atomic move outside `catalog-transitions/`.
+Prune errors are logged without failing activation. Existing kit snapshots,
+including CBL, become eligible only after the next successful catalog
+transition with this supervisor installed. Retained catalogs are not
 automatically merged. The image-owned supervisor is required: updating the
 userspace bundle alone cannot retrofit the hook. Software activation additionally
 checks that the exact supervised host serves its recorded revision, without
@@ -4000,9 +4117,12 @@ not another network endpoint, and there is no additional virtual-device discover
 The agent serializes its local socket binds when temporarily changing the
 process umask, so concurrent input, control and software socket startup cannot
 restore another listener's temporary mask as the agent's permanent mask.
-For observed `fes.coleco`, `fes.sms` and `fes.sg1000` with active `fes.keyboard`
-1.0, the agent maps kit-local pad directions, left stick and A (plus Coleco B)
-onto that keyboard matrix. Each physical pad retains its own buttons and axes;
+For an active package that declares the optional
+`fes.joystick.keyboard-matrix` 1.x interface (today the Master System) with active
+`fes.keyboard` 1.0, the agent maps kit-local pad directions and left stick to
+Shift/Z/X/C and A to V on that keyboard matrix. The declaration, read from the
+package descriptor, decides this; the core id does not. Other buttons stay
+on the pad. Each physical pad retains its own buttons and axes;
 their desired matrix keys combine by OR, including opposing stick directions.
 A matrix post that fails stays unconfirmed. The next local pad frame first
 neutralizes that exact uncertain source while preserving confirmed remote
@@ -4042,8 +4162,8 @@ can list installed cores through the injected `kit.cores` client. A listed
 core names `keyboard` when its package requires `fes.keyboard.hid` or
 `fes.keyboard.events`, or plain
 `fes.keyboard` 1.0 with `fes.video.session-display` 1.0 and no cartridge ROM.
-Master System, SG-1000 and earlier ColecoVision reuse that matrix as a
-joystick, so it is not a keyboard requirement.
+The Master System reuses that matrix as a joystick
+(`fes.joystick.keyboard-matrix`), so it is not a keyboard requirement.
 
 A pad or USB keyboard on the kit writes input frames to
 `/run/fogcast/local-input.sock`; keyboard frames carry the key's USB HID usage
@@ -4624,6 +4744,12 @@ staging an existing entry, then uploads the image by digest and binds it to
 A: in the library load with the ATA disk empty. The BIOS tries A: then C:.
 B:-only images can be imported and inserted into B: during a running session.
 The live media path checks the geometry against the requested drive.
+These floppy paths follow the declared `fes.media.pc-floppy`, not the core ID.
+A disk's saved record uses namespace unit 1 for any core ID (`MediaRecordIdentity`),
+and a live A:/B: insert checks only the entry's package, because the units exist
+only on an active package that declares the drive. The runtime keeps its own
+check of both, so a renamed pc386 machine works once its runtime picks these
+by interface too.
 
 ## Initial Atari ST library disk
 
@@ -4875,6 +5001,12 @@ retires held keys and neutralizes the mouse. HID keyboard holds and keys pressed
 while focused are suppressed per source until release; delayed frames cannot
 cross a focus cycle. A refused transition reconciles a pending neutral before
 resuming machine input, and an unconfirmed neutral remains retryable.
+Every agent reply that returns session status (`GET /v1/status`, session
+display, live and unit media, development loads, Stop) carries the same
+fresh, validated `input_agent_instance`; the controller's own value is never
+passed on. Tenfoot applies each reply as a session observation and treats a
+different input agent instance as a different play, so a reply without it
+would retire the keyboard and close the room it had just opened.
 Controller-port releases received
 while the launcher has focus clear their retained source snapshot without
 being sent to the core, so released buttons cannot replay when focus returns.
@@ -5026,11 +5158,37 @@ the kit routes. Older packages keep prelaunch controls and the separate
 host renderer keeps its live routes. The shared wire layout is in
 [mister-packages session display](../../mister-packages/docs/session-display.md).
 
+Admission (`protocol.DevelopmentMediaBinding.MatchesSessionDisplay`, used by
+the target agent and the host) also admits a `fes.computer` generation whose
+observed unit 0 is the Apple II floppy, C64 disk, Atari ST floppy, PC/XT
+floppy, Spectrum tape or the pc386 `fes.media.ata-disk` 1.0, with the same
+plane requirements. The ATA disk is admitted only on `fes.computer` 1.1 and
+only at the size ceiling its active interfaces imply: 128 MiB on DE10, or
+2 GiB when `fes.fabric.de25-ata-paged` 1.0 is active. On DE25 the runtime
+keeps the plane shown while an HPS-window machine such as pc386 runs and
+answers a close (`visible: false`) with `busy`. A pc386 session can return
+input to the machine through the shown surround; with the surround off,
+tenfoot's close is refused and the plane stays uncertain until Stop.
+End-to-end kit evidence for the pc386 overlay is tracked in #104.
+
 The session service records every kit's game, development load, package
 rejection, and recovery state in `plays[target]`. That per-kit record is the
 authority for kit status and lifecycle admission. Scoped Stop and status use
 the corresponding kit record. Library firmware and media bindings, including
 post-Start delivery, use the selected kit's play context.
+
+An active `de25-linux-computer-v1` package on `fes.computer` 1.1 that reports
+`fes.video.session-display` 1.0, `fes.capture.pc386-native` 1.0, and
+`fes.fabric.de25-scanout` 1.3 also exposes DE25 CPU-driven HDMI capture
+control across `POST /v1/session/cpu-hdmi` (target agent under kit-lease and
+maintenance guards) and `POST /api/v1/session/cpu-hdmi` (host API bound by
+captured target, package identity, generation, and `X-FogCast-Session-Id`),
+backed by Protocol 2 `cpu_hdmi_start`, `cpu_hdmi_status`, and `cpu_hdmi_stop`.
+Tenfoot exposes persistent Display & sound rows (`CPU HDMI · DE25 pc386`,
+`CPU HDMI CRT · DE25 pc386`, `CPU HDMI scale · DE25 pc386`) and keeps CPU HDMI
+active across TV surround and focused launcher overlays, compositing the
+runtime menu window overlay directly on the CPU so surround and launcher focus
+transitions do not tear down or restart `CpuHdmi`.
 
 On Stop of a running library ZX81 package that requires
 `fes.media.zx81-tape-write` 1.0, FogCast captures a completed BASIC SAVE for the
@@ -5041,9 +5199,11 @@ generation-bound acknowledgement succeeds. Capture, import, catalog, or
 acknowledgement failure returns `save_failed` and leaves the play active so Stop
 can be retried; the runtime independently refuses Stop while an unacknowledged
 SAVE remains. The capture directory is set to owner-only mode 0700 before it is
-passed to the runtime, even under a restrictive process umask. The selected core
-ID is retained with the launched play, so a known non-ZX81 library core skips
-this bookkeeping without another catalog read.
+passed to the runtime, even under a restrictive process umask. Whether a package
+saves is read from its installed descriptor, not its core id: a package that
+does not declare `fes.media.zx81-tape-write` (the ZX80, or any non-ZX81 core)
+skips this bookkeeping. The launched play keeps its package id, so that check
+needs no catalog read.
 For a bound ZX81 play, status, package, generation, or required tape-write
 capability mismatches return `save_failed` with structured expected and observed
 values in the host log. An empty capture means no SAVE is pending. When the
@@ -5274,6 +5434,14 @@ source, item and digest, retaining partial bytes across failed or canceled
 jobs so HTTPS retries can resume; successful installs remove their staging
 files.
 
+Tenfoot fetches HTTPS catalog sources with Go's TLS verification and the host
+trust store. Kit images carry no CA roots, so `cmd/fogcast-tenfoot` links
+`golang.org/x/crypto/x509roots/fallback`. It is a bundled copy of the public
+web roots, and Go uses it only when the system has none. Only the Tenfoot
+binary links it, and it reaches kits in the kit software bundle, not the
+image. A signed index is still checked against its source's pinned key
+whatever roots verified the connection.
+
 After a core installs and is selected from a catalog (a downloaded `.fcore`
 or a local `.rbf` matched to a catalog recipe), `catalogmanager` records the
 verified `CoreV2` entry in `internal/coreinfo`: one JSON file per core id
@@ -5310,10 +5478,15 @@ picker: `coreinfo.Store.Family("zx81")` lists the installed cores whose entry
 has `family_id` `zx81`, best standing first, each with its `description` as
 the detail line, and a package's standing in that room is its entry's
 `standing`. With no entries (nothing installed from a catalog, or a TamaGo
-card with no core records) the
-picker lists the family by core id (`zx81family.CoreIDs`). `internal/zx81family`
-otherwise keeps only the behaviour checks (rear expansion socket, ROM BASIC
-SAVE) until they move to a declared interface. The firmware card's "needs a
+card with no core records) the picker lists no models; there is no core-id
+fallback. The host's hardware room lists a machine whose installed package
+declares `fes.media.zx81-tape` 1.x or the ZX81 rear expansion socket, whatever
+its core id, and starter tapes go to a package that reads ZX81 `.p` programs.
+A running package returns to the hardware room when its session reports an
+active `fes.media.zx81-tape`, or the `fes.media.blob` cassette of an older
+`fes.simple-computer` package whose catalog entry has `family_id` `zx81` (the
+blob alone is not a ZX81 tape: the SMS package declares the same ABI and blob);
+any other core, or one with no catalog entry, uses the system room. The firmware card's "needs a
 ... ROM" copy is the entry's `media_profile.firmware_file`
 (`coreinfo.Store.FirmwareFile`). Whether a model's firmware is built in comes
 from the host: `GET /api/v1/library/firmware/bundled` marks each image
@@ -5442,7 +5615,7 @@ changing the `tamago` build boundary.
 
 ### Managed native pc386 recordings
 
-The host opts in by setting `FOGCAST_RECORDING_DIR` to an existing absolute output directory and `FOGCAST_RECORDING_ENCODER` to the absolute path of FES's `scripts/pc386_native_capture.py`. Python 3 and FFmpeg run on the host. The host can record one active native game session at a time under its existing target lease. The loaded DE10 pc386 package must declare the optional `fes.capture.pc386-native` 1.0 interface, and the runtime must report that interface active for the bound package and generation.
+The host opts in by setting `FOGCAST_RECORDING_DIR` to an existing absolute output directory and `FOGCAST_RECORDING_ENCODER` to the absolute path of FES's `scripts/pc386_native_capture.py`. Python 3 and FFmpeg run on the host. The host can record one active native game session at a time under its existing target lease. The loaded DE10 pc386 package must declare the optional `fes.capture.pc386-native` 1.0 interface, and the runtime must report that interface active for the bound package and generation. Eligibility is that active interface on `fes.computer` 1.1, not the core ID: the runtime reports it only for a machine that declares `fes.pc386.machine`, so a renamed pc386 machine records too. The CLI leaves this check to the service and the agent.
 
 `POST /api/v1/session/recording` accepts `{"action":"start"}`, `{"action":"status"}`, and `{"action":"stop","capture_id":"…"}`. Use the same session, target, optional target ID, package and generation headers as the session display endpoint. Status can also bind a capture ID. The paired listener requires its existing launcher bearer and matching target ID. Stop may return while the host is still receiving or encoding. Poll status until it reports `complete` with a filename or `failed` with an error.
 

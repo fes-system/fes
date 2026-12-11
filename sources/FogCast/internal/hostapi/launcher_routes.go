@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/internal/zx81tapes"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/internal/zx81tapes"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func launcherMeshContentRead(method, path string) bool {
@@ -371,7 +371,7 @@ func launcherSlotExpansionSelectionPath(path string) bool {
 }
 
 func launcherLiveMutation(method, path string) bool {
-	return method == http.MethodPost && (path == "/api/v1/session/display" || path == "/api/v1/session/recording" || path == "/api/v1/session/live-media" ||
+	return method == http.MethodPost && (path == "/api/v1/session/display" || path == "/api/v1/session/cpu-hdmi" || path == "/api/v1/session/recording" || path == "/api/v1/session/live-media" ||
 		path == "/api/v1/session/live-media/clear" || path == "/api/v1/session/cartridge")
 }
 

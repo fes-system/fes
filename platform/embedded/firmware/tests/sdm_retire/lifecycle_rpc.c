@@ -26,6 +26,10 @@ static int selected_bind(void *context,uint64_t owner,uint64_t generation,uint32
   configuration_program.control_abi=FES_NANO_PROGRAM_SPECTRUM48_ABI;
   configuration_program.shared_core_shell=1;
  }
+ if(next_role==FES_NANO_PROGRAM_ROLE_STANDARD){
+  configuration_program.control_abi=FES_NANO_PROGRAM_STANDARD_ABI;
+  configuration_program.shared_core_shell=1;
+ }
  memcpy(configuration_program.header+FES_NANO_PROGRAM_SHA384,selected_digest,48);
  memcpy(configuration_program.header+FES_NANO_PROGRAM_BUILD,selected_digest,16);
 #ifdef FES_NANO_MAC_C64_SCOPE_SUPPLIER

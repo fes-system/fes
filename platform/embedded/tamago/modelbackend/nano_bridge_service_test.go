@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
 )
 
 // Test-only transport to the C firmware service. No SiP ID or CPU mapping is

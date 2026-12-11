@@ -17,9 +17,9 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdcontrol"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
+	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // Lease belongs exclusively to this store. LastReceipt is cached firmware
@@ -47,6 +47,7 @@ type Request struct {
 	Sources                        []Source
 	Parts                          []Part
 	Tape                           TapeRequest
+	Disk                           TapeRequest
 }
 
 var (
@@ -74,6 +75,9 @@ type Selection struct {
 	metadata   []byte
 	tape       []byte
 	tapeFormat string
+	disk       []byte
+	diskFormat string
+	diskMeta   TapeRequest
 }
 
 // Metadata is a private copy of a bounded, explicitly selected attachment. Its
@@ -382,6 +386,9 @@ func (s *Store) Retain(ctx context.Context, request Request) (selection *Selecti
 				metadata:   entry.metadata,
 				tape:       entry.tape,
 				tapeFormat: entry.tapeFormat,
+				disk:       entry.disk,
+				diskFormat: entry.diskFormat,
+				diskMeta:   entry.diskMeta,
 			}, nil
 		}
 		selection, err = retainSelection(ctx, s.files, request)
@@ -409,6 +416,9 @@ func validateRequest(request Request) error {
 		return ErrState
 	}
 	if err := request.Tape.Validate(); err != nil {
+		return err
+	}
+	if err := request.Disk.Validate(); err != nil {
 		return err
 	}
 	for _, v := range request.Sources {
@@ -450,9 +460,29 @@ func retainSelection(ctx context.Context, files fs.FS, request Request) (selecti
 	}
 	if request.Tape != (TapeRequest{}) {
 		selection.tapeFormat = request.Tape.Format
-		selection.tape, err = readInput(ctx, files, request.Tape.Path, int64(request.Tape.InputLimit()), request.Tape.Size, request.Tape.SHA256)
-		if err != nil {
-			return nil, err
+		if request.Tape.Format == AtaDiskFormat {
+			if err = validateRegularSize(ctx, files, request.Tape.Path, request.Tape.Size); err != nil {
+				return nil, err
+			}
+		} else {
+			selection.tape, err = readInput(ctx, files, request.Tape.Path, int64(request.Tape.InputLimit()), request.Tape.Size, request.Tape.SHA256)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if request.Disk != (TapeRequest{}) {
+		selection.diskFormat = request.Disk.Format
+		selection.diskMeta = request.Disk
+		if request.Disk.Format == AtaDiskFormat {
+			if err = validateRegularSize(ctx, files, request.Disk.Path, request.Disk.Size); err != nil {
+				return nil, err
+			}
+		} else {
+			selection.disk, err = readInput(ctx, files, request.Disk.Path, int64(request.Disk.InputLimit()), request.Disk.Size, request.Disk.SHA256)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	if inspection.Descriptor.Format == 2 {

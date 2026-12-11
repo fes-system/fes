@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 )
 
 const (
@@ -50,8 +50,11 @@ type PublishResult struct {
 
 // VerifyOptions configures offline verification of a published Catalog v2 directory.
 type VerifyOptions struct {
-	Dir        string
-	PublicKey  ed25519.PublicKey
+	Dir       string
+	PublicKey ed25519.PublicKey
+	// Delegated means PublicKey is the root key: the index is signed by the
+	// channel key that Dir's channel-key.json certifies under PublicKey.
+	Delegated  bool
 	Channel    string
 	CheckBlobs bool
 }
@@ -61,7 +64,9 @@ type VerifyResult struct {
 	Index        corecatalog.IndexV2 `json:"index"`
 	IndexSHA256  string              `json:"index_sha256"`
 	PublicKeyHex string              `json:"public_key_hex"`
-	BlobsChecked int                 `json:"blobs_checked"`
+	// ChannelKey is the certified signing key of a delegated channel.
+	ChannelKey   *corecatalog.ChannelKeyV1 `json:"channel_key,omitempty"`
+	BlobsChecked int                       `json:"blobs_checked"`
 }
 
 type stagedBlob struct {

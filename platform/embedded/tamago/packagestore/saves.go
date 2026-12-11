@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package packagestore
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"runtime"
+	"sync"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/atapaged"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/ext4"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
+)
+
+const (
+	SavesRoot          = "FES/SAVES"
+	MaxSavedMediaBytes = 16 << 20
+	MaxSavedWords      = 4096
+)
+
+func ValidSaveKey(key string) bool {
+	if len(key) < 1 || len(key) > 64 || key[0] == '.' {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func validateRegularSize(ctx context.Context, files fs.FS, path string, wantSize int64) (err error) {
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	f, err := files.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if e := f.Close(); e != nil {
+			err = errors.Join(err, e)
+		}
+	}()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != wantSize {
+		return fmt.Errorf("package store: selected image size %d != %d or not regular", info.Size(), wantSize)
+	}
+	return ctx.Err()
+}
+
+type fsBaseImage struct {
+	mu    sync.Mutex
+	store *Store
+	path  string
+	file  fs.File
+	ra    io.ReaderAt
+	rs    io.ReadSeeker
+	size  int64
+}
+
+func (b *fsBaseImage) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 || off >= b.size {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > b.size-off {
+		p = p[:b.size-off]
+	}
+	if b.ra != nil {
+		return b.ra.ReadAt(p, off)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.rs != nil {
+		if _, err := b.rs.Seek(off, io.SeekStart); err != nil {
+			return 0, err
+		}
+		return readExactAt(b.rs, p)
+	}
+	// Stream-only fs.File fallback (used by mock wrappers without Seek/ReadAt).
+	if b.store == nil {
+		return 0, io.ErrUnexpectedEOF
+	}
+	f, err := b.store.files.Open(b.path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	if off > 0 {
+		if _, err := io.CopyN(io.Discard, f, off); err != nil {
+			return 0, err
+		}
+	}
+	return readExactAt(f, p)
+}
+
+func readExactAt(r io.Reader, p []byte) (int, error) {
+	total := 0
+	for total < len(p) {
+		n, err := r.Read(p[total:])
+		total += n
+		if err != nil {
+			return total, err
+		}
+		if n == 0 {
+			return total, io.ErrNoProgress
+		}
+	}
+	return total, nil
+}
+
+func (b *fsBaseImage) Size() int64 { return b.size }
+func (b *fsBaseImage) Close() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.file == nil {
+		return nil
+	}
+	err := b.file.Close()
+	b.file = nil
+	return err
+}
+
+// OpenBaseImage opens a validated demand-paged ATA base image under an active
+// SD lease without reading the full disk image into RAM.
+func (s *Store) OpenBaseImage(ctx context.Context, req TapeRequest) (img atapaged.BaseImage, closer io.Closer, err error) {
+	if s == nil || ctx == nil || req.Format != AtaDiskFormat || req.Validate() != nil {
+		return nil, nil, ErrState
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err = ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if err = s.observe(); err != nil {
+		return nil, nil, err
+	}
+	if !s.last.Active || !s.last.Prepared {
+		return nil, nil, ErrState
+	}
+	defer func() {
+		if e := s.observe(); e != nil {
+			if closer != nil {
+				_ = closer.Close()
+			}
+			img, closer, err = nil, nil, errors.Join(err, e)
+		}
+	}()
+	f, err := s.files.Open(req.Path)
+	if err != nil {
+		if errors.Is(err, fat.ErrMutation) {
+			return nil, nil, s.retire(err)
+		}
+		return nil, nil, err
+	}
+	info, statErr := f.Stat()
+	if statErr != nil || !info.Mode().IsRegular() || info.Size() != req.Size {
+		_ = f.Close()
+		if statErr != nil {
+			return nil, nil, statErr
+		}
+		return nil, nil, errors.New("package store: base disk size differs or is not regular")
+	}
+	ra, _ := f.(io.ReaderAt)
+	rs, _ := f.(io.ReadSeeker)
+	wrapped := &fsBaseImage{store: s, path: req.Path, file: f, ra: ra, rs: rs, size: info.Size()}
+	return wrapped, wrapped, nil
+}
+
+// OpenATADeltaStore opens a persistent copy-on-write ATA delta store under
+// FES/SAVES/<key> while this store holds an active writable lease.
+func (s *Store) OpenATADeltaStore(ctx context.Context, key string) (store atapaged.DeltaStore, err error) {
+	if s == nil || ctx == nil || !ValidSaveKey(key) {
+		return nil, ErrState
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err = s.observe(); err != nil {
+		return nil, err
+	}
+	if !s.last.Active || !s.last.Prepared {
+		return nil, ErrState
+	}
+	vol, ok := s.files.(atapaged.DeltaVolume)
+	if !ok {
+		return nil, block.ErrReadOnly
+	}
+	return atapaged.NewFATDeltaStore(vol, SavesRoot+"/"+key)
+}
+
+func (s *Store) readSaveFile(ctx context.Context, name string, maxBytes int64) (data []byte, ok bool, err error) {
+	if s == nil || ctx == nil || maxBytes < 1 || maxBytes > MaxSavedMediaBytes {
+		return nil, false, ErrState
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err = ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	if err = s.observe(); err != nil {
+		return nil, false, err
+	}
+	if !s.last.Active || !s.last.Prepared {
+		return nil, false, ErrState
+	}
+	defer func() {
+		if e := s.observe(); e != nil {
+			data, ok, err = nil, false, errors.Join(err, e)
+		}
+	}()
+	f, err := s.files.Open(name)
+	if err != nil {
+		if errors.Is(err, fat.ErrMutation) {
+			return nil, false, s.retire(err)
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	defer func() {
+		if e := f.Close(); e != nil {
+			data, ok, err = nil, false, errors.Join(err, e)
+		}
+	}()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	if !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > maxBytes {
+		return nil, false, errors.New("package store: invalid saved state file size")
+	}
+	data = make([]byte, int(info.Size()))
+	offset, stalled := 0, 0
+	for offset < len(data) {
+		if err = ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		n, e := f.Read(data[offset:min(offset+(64<<10), len(data))])
+		if n < 0 || n > len(data)-offset {
+			return nil, false, errors.New("package store: invalid saved state reader count")
+		}
+		offset += n
+		runtime.Gosched()
+		if e != nil && !errors.Is(e, io.EOF) {
+			return nil, false, e
+		}
+		if n == 0 {
+			stalled++
+			if stalled >= 100 {
+				return nil, false, io.ErrNoProgress
+			}
+		} else {
+			stalled = 0
+		}
+		if errors.Is(e, io.EOF) {
+			break
+		}
+	}
+	if offset != len(data) {
+		return nil, false, errors.New("package store: saved state length changed during read")
+	}
+	return data, true, nil
+}
+
+func (s *Store) writeSaveFile(ctx context.Context, name string, data []byte) error {
+	if s == nil || ctx == nil || len(data) < 1 || len(data) > MaxSavedMediaBytes {
+		return ErrState
+	}
+	payload := bytes.Clone(data)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.observe(); err != nil {
+		return err
+	}
+	if !s.last.Active || !s.last.Prepared {
+		return ErrState
+	}
+	vol, ok := s.files.(atapaged.DeltaVolume)
+	if !ok {
+		return block.ErrReadOnly
+	}
+	s.invalidateCacheLocked()
+	if err := vol.MkdirAll(ctx, SavesRoot); err != nil {
+		if observed := s.observe(); observed != nil {
+			return errors.Join(err, observed)
+		}
+		if !preferenceRefusal(err, block.ErrReadOnly, fat.ErrCapacity, fat.ErrNoSpace, ext4.ErrNoSpace, fs.ErrPermission) {
+			return s.retire(err)
+		}
+		return err
+	}
+	err := vol.ReplaceFile(context.Background(), name, payload)
+	if observed := s.observe(); observed != nil {
+		return errors.Join(err, observed)
+	}
+	if err != nil && !preferenceRefusal(err, block.ErrReadOnly, fat.ErrCapacity, fat.ErrNoSpace, ext4.ErrNoSpace, fs.ErrPermission) {
+		return s.retire(err)
+	}
+	return err
+}
+
+// SaveMedia persists writable unit media (tape, floppy, or D64) under FES/SAVES/<key>.BIN.
+func (s *Store) SaveMedia(ctx context.Context, key string, data []byte) error {
+	if !ValidSaveKey(key) {
+		return ErrState
+	}
+	return s.writeSaveFile(ctx, SavesRoot+"/"+key+".BIN", data)
+}
+
+// LoadSavedMedia reads persisted unit media from FES/SAVES/<key>.BIN if present.
+func (s *Store) LoadSavedMedia(ctx context.Context, key string, maxBytes int64) ([]byte, bool, error) {
+	if !ValidSaveKey(key) {
+		return nil, false, ErrState
+	}
+	return s.readSaveFile(ctx, SavesRoot+"/"+key+".BIN", maxBytes)
+}
+
+// SaveMachineWords persists 16-bit persistence words under FES/SAVES/<key>.WDS.
+func (s *Store) SaveMachineWords(ctx context.Context, key string, words []uint16) error {
+	if !ValidSaveKey(key) || len(words) < 1 || len(words) > MaxSavedWords {
+		return ErrState
+	}
+	raw := make([]byte, len(words)*2)
+	for i, w := range words {
+		binary.LittleEndian.PutUint16(raw[i*2:], w)
+	}
+	return s.writeSaveFile(ctx, SavesRoot+"/"+key+".WDS", raw)
+}
+
+// LoadMachineWords reads persisted 16-bit persistence words from FES/SAVES/<key>.WDS.
+func (s *Store) LoadMachineWords(ctx context.Context, key string, count int) ([]uint16, bool, error) {
+	if !ValidSaveKey(key) || count < 1 || count > MaxSavedWords {
+		return nil, false, ErrState
+	}
+	raw, ok, err := s.readSaveFile(ctx, SavesRoot+"/"+key+".WDS", int64(count*2))
+	if err != nil || !ok {
+		return nil, ok, err
+	}
+	if len(raw) != count*2 {
+		return nil, false, errors.New("package store: saved machine words length mismatch")
+	}
+	words := make([]uint16, count)
+	for i := range words {
+		words[i] = binary.LittleEndian.Uint16(raw[i*2:])
+	}
+	return words, true, nil
+}

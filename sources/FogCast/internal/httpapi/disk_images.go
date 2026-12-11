@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // diskImageUploadBudget allows at least mister-agent's default 6-minute

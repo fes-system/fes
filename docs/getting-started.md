@@ -23,7 +23,7 @@ remotes. Use the branch or commit supplied for the imported layout; do not assum
 that a remote default branch has already published this cutover.
 
 ```sh
-git clone git@github.com:DeanoC/fes.git
+git clone git@github.com:fes-system/fes.git
 cd fes
 # Select the reviewed import branch/commit if it is not the default checkout.
 git status

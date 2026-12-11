@@ -31,6 +31,12 @@ class OwnershipTest(unittest.TestCase):
             for path in core_ownership.owned_paths(recipe):
                 self.assertFalse(path.startswith('sources/misteross/cores/fes-common'), (board, core, path))
 
+    def test_pcp5_owns_the_pc386_firmware_it_links(self):
+        paths = core_ownership.owned_paths(recipes.recipe_for('fes.pcp5', board='de25-nano'))
+        self.assertIn('sources/misteross/cores/fes-pc386/firmware', paths)
+        self.assertIn('sources/misteross/cores/fes-pcp5', paths)
+        self.assertIn('sources/misteross/boards/de25nano/pcp5', paths)
+
     def test_board_paths_add_to_the_core(self):
         de25 = core_ownership.owned_paths(recipes.recipe_for('fes.spectrum', board='de25-nano'))
         de10 = core_ownership.owned_paths(recipes.recipe_for('fes.spectrum'))

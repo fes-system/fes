@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 func (a *App) settingsSnapshotLocked() SettingsSnapshot {
@@ -76,6 +76,8 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 		return a.settingsUpdatesRowsLocked()
 	case settingsSectionCatalogSources:
 		return a.settingsCatalogSourcesRowsLocked()
+	case settingsSectionStorage:
+		return a.settingsStorageRowsLocked()
 	case settingsSectionAbout:
 		return a.settingsAboutRowsLocked()
 	case settingsSectionDiagnostics:
@@ -98,7 +100,11 @@ func (a *App) settingsSectionsLocked() []string {
 	if len(a.settingsNetworkRowsLocked()) > 0 {
 		ids = append(ids, settingsSectionNetwork)
 	}
-	ids = append(ids, settingsSectionUpdates, settingsSectionAbout)
+	ids = append(ids, settingsSectionUpdates)
+	if a.settingsStorageAvailableLocked() {
+		ids = append(ids, settingsSectionStorage)
+	}
+	ids = append(ids, settingsSectionAbout)
 	if a.allCores {
 		ids = append(ids, settingsSectionBrowse)
 	}
@@ -150,6 +156,8 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 		return "1 kit"
 	case settingsSectionUpdates:
 		return a.settingsUpdatesSectionSummaryLocked()
+	case settingsSectionStorage:
+		return "Card space, unused media"
 	case settingsSectionAbout:
 		return "Version, setup, diagnostics, reset"
 	case settingsSectionBrowse:
@@ -207,6 +215,9 @@ func (a *App) settingsDisplayRowsLocked() []SettingsRow {
 		{ID: "theme", Label: "Theme", Value: a.settingsThemeValueLocked()},
 		{ID: "reduced-motion", Label: "Reduced motion", Value: motion},
 		{ID: "surround", Label: "TV surround · kit HDMI", Value: surround},
+		{ID: "cpu-hdmi-mode", Label: "CPU HDMI · DE25 pc386", Value: cpuHdmiModeLabel(a.cpuHdmiMode)},
+		{ID: "cpu-hdmi-crt", Label: "CPU HDMI CRT · DE25 pc386", Value: cpuHdmiCRTLabel(a.cpuHdmiCRT)},
+		{ID: "cpu-hdmi-scale", Label: "CPU HDMI scale · DE25 pc386", Value: cpuHdmiScaleLabel(a.cpuHdmiScale)},
 	}
 	if a.settingsHostRowsLocked() {
 		rows = append(rows, SettingsRow{ID: "video-profile", Label: "Video preference · next launch", Value: a.settingsVideoValueLocked()})
@@ -359,6 +370,9 @@ func (a *App) settingsUpdatesRowsLocked() []SettingsRow {
 		SettingsRow{ID: "systems", Label: "Installed cores", Value: a.settingsUpdatesSystemsValueLocked()},
 		SettingsRow{ID: "update-channel", Label: "Update channel", Value: a.settingsUpdateChannelValueLocked()},
 	)
+	if a.kitSoftware != nil {
+		rows = append(rows, SettingsRow{ID: "kit-software", Label: "Kit software", Value: a.settingsKitSoftwareValueLocked()})
+	}
 	if v := settingsVersionsValue(); v != "" {
 		rows = append(rows, SettingsRow{ID: "update-versions", Label: "System & software", Value: v})
 	}
@@ -599,7 +613,7 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "add catalog source", "", leave)
 	case "home":
 		return settingsActionHint(kind, "go home", "Left/Right start screen", leave)
-	case "reduced-motion", "surround", "all-cores":
+	case "reduced-motion", "surround", "all-cores", "cpu-hdmi-mode", "cpu-hdmi-crt", "cpu-hdmi-scale":
 		return settingsActionHint(kind, "toggle", "Left/Right", leave)
 	case "resolution", "versions", "kit-id", "wired", "bt-adapter", "bt-none":
 		return backWord(kind) + " " + leave
@@ -638,6 +652,13 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "type path", "", leave) + " · not a game session · HDMI/input may be down"
 	case "release-kit":
 		return settingsActionHint(kind, "release kit", "Returning to the menu keeps it", leave)
+	case "storage-space", "storage-media", "storage-page":
+		return backWord(kind) + " " + leave
+	case "storage-unused":
+		if a.settingsConfirm == "storage-unused" {
+			return settingsActionHint(kind, "remove unused media", "Up/Down cancel", leave)
+		}
+		return settingsActionHint(kind, "remove", "", leave)
 	}
 	return settingsDefaultHint(kind, leave)
 }

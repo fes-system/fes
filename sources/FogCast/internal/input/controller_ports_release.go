@@ -5,9 +5,10 @@ import (
 	"errors"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/bridge"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/bridge"
+	"github.com/fes-system/fes/sources/software/internal/joymatrix"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func (s *controllerPortsSink) releaseSource(source inputSource) error {
@@ -55,13 +56,11 @@ func (s *controllerPortsSink) releaseSourceChannels(ctx context.Context, source 
 		// A new raw reader has no source identity or authoritative snapshot.
 		// Preserve any held mappings as quarantined, including mappings used
 		// by a different later matrix core. Reconnect alone cannot clear them.
-		for _, core := range []string{"fes.coleco", "fes.sms", "fes.sg1000"} {
-			for code := range s.localMatrixKeysForCoreLocked(core) {
-				if s.localMatrixOrphans == nil {
-					s.localMatrixOrphans = make(map[remoteinput.Code]bool)
-				}
-				s.localMatrixOrphans[code] = true
+		for code := range s.localMatrixKeysLocked() {
+			if s.localMatrixOrphans == nil {
+				s.localMatrixOrphans = make(map[remoteinput.Code]bool)
 			}
+			s.localMatrixOrphans[code] = true
 		}
 		s.localMatrix.ReleaseAll()
 		s.localClaim = [controllerPortCount]bool{}
@@ -181,6 +180,7 @@ func (s *controllerPortsSink) releaseAllContext(ctx context.Context) error {
 		s.observed = false
 		s.keyboard = false
 		s.coreID = ""
+		s.matrix = joymatrix.None
 		s.coreGeneration = 0
 		var padErr error
 		if s.pads != nil {
@@ -251,6 +251,7 @@ func (s *controllerPortsSink) releaseAllContext(ctx context.Context) error {
 		s.observed = false
 		s.keyboard = false
 		s.coreID = ""
+		s.matrix = joymatrix.None
 		s.coreGeneration = 0
 	}
 	if s.pads != nil {

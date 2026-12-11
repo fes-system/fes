@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/httpapi"
-	"github.com/DeanoC/FogCast/internal/kitlease"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/httpapi"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type mediaRecordHTTPController struct {
@@ -88,7 +88,7 @@ func TestSavedMediaRecordRoutes(t *testing.T) {
 	for name, body := range map[string]string{
 		"revision on inspect": string(discard),
 		"unknown field":       `{"core_id":"fes.atari-st","game_id":"g","base_media_id":"` + id.BaseMediaID + `","unit":0,"extra":1}`,
-		"other unit":          `{"core_id":"fes.atari-st","game_id":"g","base_media_id":"` + id.BaseMediaID + `","unit":1}`,
+		"other unit":          `{"core_id":"fes.atari-st","game_id":"g","base_media_id":"` + id.BaseMediaID + `","unit":2}`,
 		"bad game":            `{"core_id":"fes.atari-st","game_id":"-g","base_media_id":"` + id.BaseMediaID + `","unit":0}`,
 		"bad core":            `{"core_id":"Fes","game_id":"g","base_media_id":"` + id.BaseMediaID + `","unit":0}`,
 		"bad base":            `{"core_id":"fes.atari-st","game_id":"g","base_media_id":"abc","unit":0}`,
@@ -176,7 +176,7 @@ func TestSavedMediaRecordBatch(t *testing.T) {
 	}
 	tooMany, _ := json.Marshal(map[string]any{"records": many})
 	bad := ids[1]
-	bad.Unit = 1
+	bad.Unit = 2 // unit 1 is the PC floppy namespace for any core id
 	oneBad, _ := json.Marshal(map[string]any{"records": []protocol.MediaRecordIdentity{ids[0], bad}})
 	for name, body := range map[string]string{
 		"empty": `{"records":[]}`, "none": `{}`, "too many": string(tooMany), "one bad": string(oneBad),

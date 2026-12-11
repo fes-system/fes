@@ -24,8 +24,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/DeanoC/FogCast/appliance/software"
-	"github.com/DeanoC/fes/platform/internal/kitsoftware"
+	"github.com/fes-system/fes/platform/internal/kitsoftware"
+	"github.com/fes-system/fes/sources/software/appliance/software"
 	"golang.org/x/sys/unix"
 )
 

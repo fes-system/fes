@@ -38,6 +38,9 @@ enum {
     SLOT_BYTES = 2 * 1024 * 1024,
     TRAILER = SLOT_BYTES - 64,
     STRIDE = 3200,
+    INDEX8_STRIDE = 800,
+    PALETTE_OFFSET = 0x1ff800,
+    PALETTE_TRAILER_DELTA_WORDS = (TRAILER - PALETTE_OFFSET) / 4,
     MAX_WIDTH = 800,
     MAX_HEIGHT = 600,
     VIEW_BYTES = SLOT_COUNT * SLOT_BYTES,
@@ -55,6 +58,7 @@ enum {
 static const off_t window_base = 0x30a00000;
 static const off_t audio_base = 0x31005000;
 static const uint32_t magic = 0x31435646;  // FVC1
+static const uint32_t magic_index8 = 0x31495646;  // FVI1
 static const uint32_t audio_magic = 0x314d4350;  // PCM1
 // Nanoseconds per tick as an exact rational. DE10 runs at 61.44 MHz.
 static uint32_t ns_numerator = 3125, ns_denominator = 192;
@@ -103,6 +107,7 @@ struct frame {
     unsigned width, height;
     uint64_t ticks;
     uint32_t crc;
+    uint32_t magic;
 };
 
 struct stage {
@@ -326,19 +331,34 @@ static struct frame choose_frame(const struct video_view *view,
         const uint32_t dimensions = trailer[1];
         const uint32_t low_ticks = trailer[2];
         const uint32_t high_ticks = trailer[3];
-        if (trailer[4] != magic)
+        const uint32_t fmt_magic = trailer[4];
+        if (fmt_magic != magic && fmt_magic != magic_index8)
             continue;
         unsigned width = dimensions & 0xffffu;
         unsigned height = dimensions >> 16;
         if (width && width <= MAX_WIDTH && height && height <= MAX_HEIGHT) {
             newest = (struct frame){view->slots[i], trailer, i, sequence, width, height,
-                                    (uint64_t)high_ticks << 32 | low_ticks, trailer[5]};
+                                    (uint64_t)high_ticks << 32 | low_ticks, trailer[5], fmt_magic};
             if (next)
                 break;
         } else if (newer(sequence, *invalid_geometry))
             *invalid_geometry = sequence;
     }
     return newest;
+}
+
+static void load_index8_palette(struct frame frame, uint32_t palette[256])
+{
+    volatile const uint32_t *pal = frame.trailer - PALETTE_TRAILER_DELTA_WORDS;
+    for (unsigned i = 0; i < 256; ++i)
+        palette[i] = pal[i];
+}
+
+static void expand_index8_row(const unsigned char *idx_row, unsigned width,
+                              const uint32_t palette[256], uint32_t *out)
+{
+    for (unsigned x = 0; x < width; ++x)
+        out[x] = palette[idx_row[x]];
 }
 
 static void copy_uncached(const struct video_view *view, struct frame frame, uint32_t *pixels)
@@ -349,6 +369,37 @@ static void copy_uncached(const struct video_view *view, struct frame frame, uin
     // up the FPGA or exposing a partial copy to the encoder.
     (void)view;
     uint32_t *out = pixels;
+    if (frame.magic == magic_index8) {
+        uint32_t palette[256];
+        uint32_t packed_row[INDEX8_STRIDE / 4];
+        load_index8_palette(frame, palette);
+        for (unsigned y = 0; y < frame.height; ++y) {
+            volatile const uint32_t *row = frame.slot + y * (INDEX8_STRIDE / 4);
+            unsigned words = (frame.width + 3u) >> 2;
+            uint32_t *tmp = packed_row;
+#if defined(__arm__)
+            while (words >= 8) {
+                __asm__ volatile("ldmia %0!, {r2-r9}\n\tstmia %1!, {r2-r9}"
+                                 : "+&r"(row), "+&r"(tmp) :
+                                 : "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "memory");
+                words -= 8;
+            }
+#elif defined(__aarch64__)
+            if (view->de25) {
+                while (words >= 8) {
+                    __asm__ volatile("ldp q0, q1, [%0], #32\n\tstp q0, q1, [%1], #32"
+                                     : "+&r"(row), "+&r"(tmp) : : "v0", "v1", "memory");
+                    words -= 8;
+                }
+            }
+#endif
+            while (words--)
+                *tmp++ = *row++;
+            expand_index8_row((const unsigned char *)packed_row, frame.width, palette, out);
+            out += frame.width;
+        }
+        return;
+    }
     for (unsigned y = 0; y < frame.height; ++y) {
         volatile const uint32_t *row = frame.slot + y * (STRIDE / 4);
         unsigned words = frame.width;
@@ -383,11 +434,13 @@ static enum reader_result copy_frame(const struct video_view *view, struct frame
                                      uint32_t *pixels, bool video_crc_on_receiver, struct profile *profile)
 {
     uint64_t started = profile ? now_ns() : 0;
-    size_t row_bytes = frame.width * sizeof(*pixels);
+    const bool is_index8 = frame.magic == magic_index8;
+    const size_t src_stride = is_index8 ? INDEX8_STRIDE : STRIDE;
+    const size_t row_bytes = is_index8 ? frame.width : frame.width * sizeof(*pixels);
     struct fes_window_grant grant = {.fd = -1};
     const unsigned char *cached = NULL;
     if (view->mode == VIDEO_PERSISTENT_CACHED) {
-        struct fes_window_clean rows = {.width = row_bytes, .height = frame.height, .stride = STRIDE};
+        struct fes_window_clean rows = {.width = row_bytes, .height = frame.height, .stride = src_stride};
         if (ioctl(view->grant_fds[frame.index], FES_WINDOW_INVALIDATE, &rows) < 0) {
             perror("pc386 capture: invalidate persistent cached pixels");
             return READER_ERROR;
@@ -399,7 +452,7 @@ static enum reader_result copy_frame(const struct video_view *view, struct frame
         }
     }
     if (view->mode == VIDEO_CACHED_FRAME) {
-        size_t span = (frame.height - 1) * STRIDE + row_bytes;
+        size_t span = (frame.height - 1) * src_stride + row_bytes;
         grant.offset = WINDOW_OFFSET + frame.index * SLOT_BYTES;
         grant.length = (span + view->page - 1) & ~(view->page - 1);
         if (ioctl(view->cache_device, FES_WINDOW_GRANT, &grant) < 0) {
@@ -420,10 +473,20 @@ static enum reader_result copy_frame(const struct video_view *view, struct frame
     }
     const unsigned char *source = cached ? cached : view->persistent[frame.index];
     if (source) {
-        unsigned char *out = (unsigned char *)pixels;
-        for (unsigned y = 0; y < frame.height; ++y) {
-            memcpy(out, source + y * STRIDE, row_bytes);
-            out += row_bytes;
+        if (is_index8) {
+            uint32_t palette[256];
+            load_index8_palette(frame, palette);
+            uint32_t *out = pixels;
+            for (unsigned y = 0; y < frame.height; ++y) {
+                expand_index8_row(source + y * src_stride, frame.width, palette, out);
+                out += frame.width;
+            }
+        } else {
+            unsigned char *out = (unsigned char *)pixels;
+            for (unsigned y = 0; y < frame.height; ++y) {
+                memcpy(out, source + y * src_stride, row_bytes);
+                out += row_bytes;
+            }
         }
     } else copy_uncached(view, frame, pixels);
     window_fence();

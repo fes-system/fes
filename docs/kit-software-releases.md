@@ -228,6 +228,42 @@ network failure up to three times, and each of those reads fails within
 30 seconds. Install, activate, and cancel are not retried. A kit that still
 does not answer reports that it is not ready.
 
+## Install from the catalog
+
+A kit whose software the supervisor manages also follows its update channel
+(Settings > Updates > Update channel). Tenfoot reads the `kit_software` entries
+of the official catalog sources only; a community source never supplies kit
+software. It matches an entry's `platform` to the board of the running release
+(`de10-nano`, `de25-nano`) and takes the newest entry by `published_at` that
+the base image can run. The running release is the active bundle: after an
+image update the supervisor runs the new image's factory release and holds back
+a selection built for the old base, so Tenfoot plans for the new base. A
+bundle's base contract names the exact base image, so
+an entry may carry the manifest's `base_contract`; Tenfoot passes over an entry
+for another contract. Without that field it learns the contract from the
+downloaded bundle, refuses a bundle for another base before sending it to the
+kit, and passes over that entry until it restarts. Kits before this release
+reject unknown index fields, so the publisher writes `base_contract` only once
+every kit runs a release that reads it.
+
+Installing an entry downloads the bundle, checks its SHA-256 and size against
+the signed index, and checks that the bundle's release ID and board match the
+entry. It then sends the bundle through the kit host
+(`POST /api/v1/kit/software/releases`, with the expected ID in
+`X-FES-Kit-Software-ID`) and queues the switch
+(`POST /api/v1/kit/software/activate`). The supervisor still refuses a bundle the
+base image cannot run, switches only at the next idle boundary, and recovers
+from a release that fails its start check, exactly as for an operator install.
+
+Tenfoot checks soon after it starts and then hourly. It installs without asking
+only when the switch moves the kit forward along its channel: the kit runs its
+base image's factory release (`factory-` version), or an older entry of the same
+channel. It never repeats an entry the supervisor recovered from or that was
+cancelled. Any other newer entry, for example after an operator installed a
+bundle by hand or after a channel change, waits in Settings > Updates >
+Kit software, where Select installs it. Activations from the catalog record the
+requester `catalog-updater` (Select) or `catalog-updater-auto`.
+
 ## Activation and recovery
 
 Queueing does not stop, take over or expire the current owner's session. That
@@ -428,9 +464,48 @@ the runtime, agent and launcher are running.
 
 Only the main catalog is restored. Configuration, library settings, favorites,
 history, package files and media-cache remain current. Checkpoints and retained
-catalogs remain beneath the software control directory's `catalog-transitions/`;
-they are not automatically merged into a later catalog or deleted. These offline
-helper commands require the host to be stopped and are not an online backup API.
+catalogs live beneath the software control directory's `catalog-transitions/`.
+After every catalog transition, successful or not (including a failed `Apply`
+or `Recover`), the supervisor keeps the three newest
+transitions by journal sequence, the pending operation and unreleased completion,
+and the bounded rollback/readability records for the current and previous
+selections. A record is associated with a selection by `Source`, the bundle
+that ran before that transition: `Apply` looks up the target bundle in `Source`
+when it chooses a prior snapshot. `Request.Candidate` names the bundle moved
+to, so matching only candidates would miss the snapshot used when rolling back
+to the previous selection. Kept records also retain any transition named by
+their rollback `Target`. Old receipt-ledger IDs alone do not retain snapshots.
+
+For the current and previous source bundles, pruning keeps the newest usable
+record for `Apply` and the schema Pareto records that `recoveryReadable` may
+need to prove an unknown legacy recovery bundle can reopen a checkpoint. Other
+sources' historical readability evidence is dropped; a known helper reports
+its supported schema directly. Other transition directories, including their
+`rollback-retain/` and `recovery-retain/` data, are retired only after being
+atomically moved outside the journal. A pruning error is logged and does not
+fail activation. Existing snapshots on a kit, including CBL, are first
+eligible for pruning after the next catalog transition, successful or not,
+with this supervisor installed. The retained catalogs are not automatically
+merged into a later catalog. Offline helper commands require the host to be
+stopped and are not an online backup API.
+
+Every checkpoint is a full copy of the live catalog (about 178 MB on CBL), and
+the data partition is small. Before it copies a checkpoint, the supervisor
+checks the free space on that partition against the live catalog size plus a
+64 MiB margin. If it is short, it applies the retention above and checks again.
+If it is still short, the transition fails early with `insufficient space for
+catalog checkpoint: need N bytes free, have M after pruning old catalog
+transitions`, before the checkpoint, any restore, or any slot change. The small
+journal record is written first, so the normal recovery path restores nothing
+and keeps the running software. If even that record hits ENOSPC, the
+supervisor removes the unpublished operation directory, prunes and retries
+once. If it still cannot be written, nothing has touched the catalog, and
+recovery in the same process proceeds without a journal for that operation.
+A restore (rollback or recovery) applies retention when its copies might not
+fit, but is never refused for space, because a refused recovery leaves the
+kit blocked. Snapshots needed for rollback are never pruned to make room. A
+partition full of rollback evidence therefore refuses a new activation instead
+of discarding them.
 
 The transition hook is part of the OS-owned supervisor. A userspace bundle alone
 cannot add it to an older image. Install and qualify an image containing the

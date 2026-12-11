@@ -9,12 +9,14 @@ module fes_de25_scanout #(
     parameter [8:0] MAX_OUTSTANDING_BEATS = 9'd511,
     // A native shell without per-grant SMMU translation pins the reader to
     // the board-owned slots. Zero keeps the existing managed allocation ABI.
-    parameter [31:0] FIXED_GRANT_BASE = 32'd0
+    parameter [31:0] FIXED_GRANT_BASE = 32'd0,
+    parameter [0:0] COMPLETE_FRAME_ACK = 1'b1
 ) (
     input wire clk, reset_n,
     input wire clock_fault, display_ready, stream_ready,
     input wire [10:0] raster_h,
     input wire [9:0] raster_v,
+    input wire crop_960,
     input wire [6:0] address,
     input wire read, write,
     input wire [3:0] byteenable,
@@ -170,12 +172,13 @@ module fes_de25_scanout #(
     fes_menu_video #(.DYNAMIC_BASE(1'b1), .MAX_BURST_BEATS(MAX_BURST_BEATS),
         .MAX_OUTSTANDING_BEATS(MAX_OUTSTANDING_BEATS),
         .EXTERNAL_RASTER(EXTERNAL_RASTER),
-        .CHECK_RESPONSE(1'b1), .READ_AHEAD(1'b1), .RESET_ABORTS_TRAFFIC(1'b1), .COMPLETE_FRAME_ACK(1'b1), .CHECK_PRESENTATION(1'b1),
+        .CHECK_RESPONSE(1'b1), .READ_AHEAD(1'b1), .RESET_ABORTS_TRAFFIC(1'b1),
+        .COMPLETE_FRAME_ACK(COMPLETE_FRAME_ACK), .CHECK_PRESENTATION(1'b1),
         .FIFO_ADDR_BITS(11),
         .PRESERVE_RASTER_ON_RESET(1'b1), .DMA_GUARD_BASE(FIXED_GRANT_BASE)) video (
         .presentation_ready(display_ready), .clk(clk), .rst(!reset_n || local_clear), .enable(video_enable), .quiesce(!running),
         .window_base(grant_base), .window_base_valid(configured),
-        .raster_h(raster_h), .raster_v(raster_v),
+        .raster_h(raster_h), .raster_v(raster_v), .crop_960(crop_960),
         .submit_valid(queued_submit), .submit_slot(pending_slot), .submit_sequence(accepted_sequence),
         .submit_ready(video_submit_ready), .displayed_sequence(video_displayed_sequence),
         .frame_presented(video_frame_presented),

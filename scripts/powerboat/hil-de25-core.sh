@@ -1,16 +1,26 @@
 #!/bin/bash
-# Exact-head J8G HIL: claim both D25 locks, isolate the host DB, smoke the package,
+# Exact-head HIL on a DE25 kit, J8G (HILQ kit D25) or CBL: claim both of its locks,
+# isolate the host DB, smoke the package,
 # and release FREE only after native restore and visible MENU verification.
 set -Eeuo pipefail
 KIT=$1 PR=$2 HEAD=$3 B=$4 D=$5
 POLICY_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-[ "$KIT" = D25 ] || { echo "D25 runner refuses kit $KIT"; exit 2; }
 [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]] || { echo "full exact HEAD required"; exit 2; }
 Q=/home/deano/lander-hilq; KS=/home/deano/kit-status
-STATUS=$KS/de25-TRWU8J8G-STATUS.md
-BASE=/home/deano/fes-hil/baselines/current-restore-de25.json
-LOCK1=$KS/de25-TRWU8J8G-STATUS.lock; LOCK2=$KS/de25-TRWU8J8G-STATUS.md.lock
-TARGET=de25; TARGET_ID=e2a51a4f-bae2-4041-a4e4-51f6774d4e45; SERIAL=TRWU8J8G; ADDR=192.168.10.119
+# Each DE25 kit has its own ledger, serial-bound baseline, identity and private API port.
+case "$KIT" in
+  D25) KIT_ID=de25-j8g; SERIAL=TRWU8J8G; TARGET_ID=e2a51a4f-bae2-4041-a4e4-51f6774d4e45
+       ADDR=192.168.10.119; MAC=02:69:84:5a:00:43; API_PORT=19789
+       BASE=/home/deano/fes-hil/baselines/current-restore-de25.json;;
+  CBL) KIT_ID=de25-cbl; SERIAL=TRWU8CBL; TARGET_ID=bcb19027-e010-4b23-b750-e4224d36a33b
+       ADDR=192.168.10.20; MAC=02:40:91:cd:2a:a5; API_PORT=19889
+       BASE=/home/deano/fes-hil/baselines/current-restore-de25-TRWU8CBL.json;;
+  *) echo "DE25 runner refuses kit $KIT"; exit 2;;
+esac
+STATUS=$KS/de25-$SERIAL-STATUS.md
+LOCK1=$KS/de25-$SERIAL-STATUS.lock; LOCK2=$KS/de25-$SERIAL-STATUS.md.lock
+TARGET=de25
+export KIT KIT_ID SERIAL TARGET_ID ADDR MAC
 ROOT=/home/deano/codex-jobs/de25-kit-parity-p3-20261116
 SOURCE_BASE=$ROOT/wt
 D25_SW_BASE=/home/deano/hil-assets/de25-kit-software-base/native-probe-rootfs.img
@@ -27,7 +37,23 @@ if ! command -v ffmpeg >/dev/null || ! command -v tesseract >/dev/null; then
   exit 3
 fi
 SOURCE_WORKTREE=; HOSTPID=; TMPDIR_PATH=
+CLAIMED=0; MUTATED=0
+# A claim that aborts before the kit-software install has changed nothing on
+# the kit: release it FREE so a stale IN USE line cannot block every later run.
+release_unmutated(){
+  [ "${CLAIMED:-0}" = 1 ] || return 0
+  [ "${MUTATED:-0}" = 0 ] || return 0
+  [ -n "${STATUS:-}" ] && [ -f "$STATUS" ] || return 0
+  last=$(awk '/^## /{line=$0} END{print line}' "$STATUS")
+  case "$last" in
+    *"KIT D25 IN USE"*"PR $PR"*"$HEAD"*) ;;
+    *) return 0 ;;
+  esac
+  printf '\n## KIT D25 FREE (baseline verified) — %s; preflight abort before software mutation for PR %s head %s; previous baseline unchanged; released %s. Evidence %s\n' "$KIT_ID" "$PR" "$HEAD" "$(date -Is)" "$D" >> "$STATUS"
+  echo "preflight abort; $SERIAL released FREE (no software mutation)" | tee -a "$D/logs/driver.log" >/dev/null || true
+}
 cleanup(){
+  release_unmutated || true
   [ -n "$HOSTPID" ] && { kill "$HOSTPID" 2>/dev/null || true; wait "$HOSTPID" 2>/dev/null || true; }
   [ -z "$SOURCE_WORKTREE" ] || git -C "$SOURCE_BASE" worktree remove --force "$SOURCE_WORKTREE" >/dev/null 2>&1 || true
   [ -z "$TMPDIR_PATH" ] || rm -rf "$TMPDIR_PATH"
@@ -37,7 +63,7 @@ trap cleanup EXIT
 # directories (for example a stray /home/deano/.git).
 TMPDIR_PATH=$(mktemp -d /tmp/lXXXXXX)
 export TMPDIR="$TMPDIR_PATH"
-# Prepare the managed software from this exact revision before taking J8G.
+# Prepare the managed software from this exact revision before taking the kit.
 FES_SOURCE=$ROOT/wt
 if [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$HEAD" ]; then
   FES_SOURCE=$D/fes-source
@@ -66,7 +92,7 @@ r=json.load(open(sys.argv[1])); print(r.get('bundle',{}).get('id') or r.get('id'
 PY
 )
 [[ "$SW_BUNDLE_ID" =~ ^[0-9a-f]{64}$ ]] || { echo NOTSTARTED > "$D/verdict"; echo "invalid software bundle ID"; exit 3; }
-# Verify every exact sealed package before claiming J8G or activating candidate software.
+# Verify every exact sealed package before claiming the kit or activating candidate software.
 # core-build.result holds one line per package: DONE <fcore> <sha256> [<slug>].
 [ -s "$B/core-build.result" ] || { echo NOTSTARTED > "$D/verdict"; echo "exact-head sealed package missing"; exit 3; }
 mapfile -t PACKAGE_LINES < "$B/core-build.result"
@@ -92,7 +118,7 @@ done
 N_PKGS=${#PKGS[@]}
 [ "$N_PKGS" -ge 1 ] || { echo NOTSTARTED > "$D/verdict"; echo "exact-head sealed package missing"; exit 3; }
 # Preflight the disk fixtures and prepare any generic package smoke before the claim.
-PC386_SMOKE="$FES_SOURCE/scripts/de25_pc386_smoke.py"
+PC386_SMOKE="$POLICY_DIR/../de25_pc386_smoke.py"; [ -f "$PC386_SMOKE" ] || PC386_SMOKE="$FES_SOURCE/scripts/de25_pc386_smoke.py"
 PC386_DRIVES=${FES_DE25_PC386_DRIVES:-/home/deano/fes-drives/pc386/by-name}
 NEEDS_CORE_SMOKE=0
 for i in "${!PKGS[@]}"; do
@@ -218,7 +244,7 @@ new_video = old_video + """
     if tool and os.path.isfile(tool):
         cf = subprocess.run([sys.executable, tool, "--core", os.environ.get("C_CORE_ID", ""), "--package", str(PKG),
             "--api", ORIGIN, "--fogcast", FOGCAST, "--video", VID, "--out", str(OUT / "conformance"),
-            "--kit", "D25", "--package-id", str(pid)],
+            "--kit", os.environ["C_KIT"], "--package-id", str(pid)],
             capture_output=True, text=True, timeout=1200)
         (OUT / "conformance.log").write_text(cf.stdout + cf.stderr)
         if cf.returncode != 3:
@@ -238,24 +264,25 @@ p.write_text(s)
 PY
 fi
 exec 8>"$LOCK1" 9>"$LOCK2"
-flock -n 8 || { echo "J8G status lock busy"; echo NOTSTARTED > "$D/verdict"; exit 3; }
-flock -n 9 || { echo "J8G ledger lock busy"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+flock -n 8 || { echo "$SERIAL status lock busy"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+flock -n 9 || { echo "$SERIAL ledger lock busy"; echo NOTSTARTED > "$D/verdict"; exit 3; }
 last=$(awk '/^## /{line=$0} END{print line}' "$STATUS")
-[[ "$last" == *"KIT D25 FREE (baseline verified)"* ]] || { echo "J8G ledger is not FREE: $last"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+[[ "$last" == *"KIT D25 FREE (baseline verified)"* ]] || { echo "$SERIAL ledger is not FREE: $last"; echo NOTSTARTED > "$D/verdict"; exit 3; }
 python3 - "$BASE" <<'PY'
-import json,sys
+import json,os,sys
 b=json.load(open(sys.argv[1]))
-assert b['kit_id']=='de25-j8g' and b['serial']=='TRWU8J8G'
-assert b['target_id']=='e2a51a4f-bae2-4041-a4e4-51f6774d4e45'
+assert b['kit_id']==os.environ['KIT_ID'] and b['serial']==os.environ['SERIAL']
+assert b['target_id']==os.environ['TARGET_ID']
 PY
-TAG="lander-hilq D25 fes#$PR @ $HEAD"
-printf '\n## KIT D25 IN USE (de25-j8g) — owner HILQ, PR %s, head %s, scope exact-head package HIL; evidence %s; started %s.\n' "$PR" "$HEAD" "$D" "$(date -Is)" >> "$STATUS"
+TAG="lander-hilq $KIT fes#$PR @ $HEAD"
+printf '\n## KIT D25 IN USE (%s) — owner HILQ, PR %s, head %s, scope exact-head package HIL; evidence %s; started %s.\n' "$KIT_ID" "$PR" "$HEAD" "$D" "$(date -Is)" >> "$STATUS"
+CLAIMED=1
 echo "START $TAG" | tee -a "$D/logs/driver.log"
-PASS=0; RESTORE=0; HOSTPID=; SWAP_HOME=$D/private-home; API=127.0.0.1:19789
+PASS=0; RESTORE=0; HOSTPID=; SWAP_HOME=$D/private-home; API=127.0.0.1:$API_PORT
 fail(){ echo "$*" | tee -a "$D/logs/driver.log"; }
 # Verify the authenticated network endpoint's independent hardware identity before mutation.
-if ! /home/deano/lander-hilq/kits/kssh D25 "test \"\$(cat /sys/class/net/eth0/address)\" = 02:8e:2a:b1:d3:bd" >"$D/logs/identity.txt" 2>&1; then fail "network MAC identity check failed"; echo NOTSTARTED > "$D/verdict"; exit 3; fi
-# Copy the host library to a run-local home and point a private API at J8G.
+if ! /home/deano/lander-hilq/kits/kssh "$KIT" "test \"\$(cat /sys/class/net/eth0/address)\" = $MAC" >"$D/logs/identity.txt" 2>&1; then fail "network MAC identity check failed"; echo NOTSTARTED > "$D/verdict"; exit 3; fi
+# Copy the host library to a run-local home and point a private API at the kit.
 # Enable remote input: without it the host has no input bridge, so attach,
 # tap and event all fail and no typed key reaches the core (fes#2262).
 mkdir -p "$SWAP_HOME/.config/fogcast" "$SWAP_HOME/.local/share" "$SWAP_HOME/bin"
@@ -273,8 +300,8 @@ if ! (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS='-mod=readonly -buildvcs=false
   fail "exact-head private FogCast API/CLI build failed"; echo NOTSTARTED > "$D/verdict"; exit 3
 fi
 PRIVATE_API=$SWAP_HOME/bin/fogcast-api; PRIVATE_FOGCAST=$SWAP_HOME/bin/fogcast
-AGENT_TOKEN=$(/home/deano/lander-hilq/kits/kssh D25 'grep "^token" /media/fat/fogcast/agent.toml | cut -d= -f2 | xargs')
-[[ "$AGENT_TOKEN" =~ ^[A-Za-z0-9._~-]{32,256}$ ]] || { fail "could not read valid J8G API credential"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+AGENT_TOKEN=$(/home/deano/lander-hilq/kits/kssh "$KIT" 'grep "^token" /media/fat/fogcast/agent.toml | cut -d= -f2 | xargs')
+[[ "$AGENT_TOKEN" =~ ^[A-Za-z0-9._~-]{32,256}$ ]] || { fail "could not read valid $SERIAL API credential"; echo NOTSTARTED > "$D/verdict"; exit 3; }
 # The PC/XT FreeDOS shelf disk is a copy of the host's bundled FreeDOS disk.
 # Stage only that object, so no bundled ROM changes which firmware the smoke
 # selects for the other cores.
@@ -286,9 +313,9 @@ FOGCAST_BUNDLED_DIR="$BUNDLED" FOGCAST_AGENT_TOKEN="$AGENT_TOKEN" python3 - "$SW
 from pathlib import Path
 import os,re,sys
 token=os.environ['FOGCAST_AGENT_TOKEN']
-if not re.fullmatch(r'[A-Za-z0-9._~-]{32,256}', token): raise SystemExit('invalid J8G credential')
+if not re.fullmatch(r'[A-Za-z0-9._~-]{32,256}', token): raise SystemExit('invalid kit credential')
 def quote(value): return '"' + value.replace('\\','\\\\').replace('"','\\"') + '"'
-src='selected_target = "de25"\nrequest_timeout_seconds = 5\nupload_timeout_seconds = 60\n\n[[targets]]\nname = "de25"\nenabled = true\naddress = "http://192.168.10.119:8182"\ntarget_id = "e2a51a4f-bae2-4041-a4e4-51f6774d4e45"\nagent = ' + quote(token) + '\n\n[remote_input]\nenabled = true\n'
+src='selected_target = "de25"\nrequest_timeout_seconds = 5\nupload_timeout_seconds = 60\n\n[[targets]]\nname = "de25"\nenabled = true\naddress = "http://' + os.environ['ADDR'] + ':8182"\ntarget_id = "' + os.environ['TARGET_ID'] + '"\nagent = ' + quote(token) + '\n\n[remote_input]\nenabled = true\n'
 src += '\n[firmware]\nbundled_dir = ' + quote(os.environ['FOGCAST_BUNDLED_DIR']) + '\n'
 p=Path(sys.argv[1]); p.write_text(src); p.chmod(0o600)
 PY
@@ -301,7 +328,7 @@ for i in $(seq 1 60); do curl --noproxy '*' -fsS "http://$API/api/v1/health" -o 
 if ! test -s "$D/out/host-health-before.json"; then fail "private D25 host did not become ready"; echo FAIL > "$D/verdict"; exit 1; fi
 # Capture serial-bound state before the exact package is installed or launched.
 cat > "$D/snapshot.py" <<'PY'
-import hashlib,json,subprocess,sys,urllib.request
+import hashlib,json,os,subprocess,sys,urllib.request
 api,kit,dest=sys.argv[1:]
 def get(url):
  with urllib.request.urlopen(url,timeout=15) as r: return json.load(r)
@@ -311,12 +338,45 @@ agent_status=json.loads(subprocess.check_output(['/home/deano/lander-hilq/kits/k
 lease=json.loads(subprocess.check_output(['/home/deano/lander-hilq/kits/kssh',kit,'T=$(grep "^token" /media/fat/fogcast/agent.toml | cut -d= -f2 | xargs); curl -fsS -H "Authorization: Bearer $T" http://127.0.0.1:8182/v1/kit/lease'],text=True,timeout=20))
 native=subprocess.check_output(['/home/deano/lander-hilq/kits/kssh',kit,"printf 'boot_id='; cat /proc/sys/kernel/random/boot_id; printf '\\nkernel='; uname -r; printf '\\nmac='; cat /sys/class/net/eth0/address; printf '\\nmounts\\n'; awk '$2==\"/\" || $2==\"/media/fat\" || $2==\"/run/fogcast/fesdata3\"' /proc/mounts"],text=True,timeout=20)
 conn=(health.get('target') or {}).get('connection') or {}
-serial='TRWU8J8G' if kit=='D25' and native.split('mac=',1)[-1].splitlines()[0]=='02:8e:2a:b1:d3:bd' else ''
-raw={'kit':'de25-j8g','serial':serial,'target_id':conn.get('target_id'),'boot_id':conn.get('boot_id'),'host_health':health,'agent_health':agent_health,'agent_status':agent_status,'lease':lease,'native_readonly':native,'native_sha256':hashlib.sha256(native.encode()).hexdigest()}
+serial=os.environ['SERIAL'] if kit==os.environ['KIT'] and native.split('mac=',1)[-1].splitlines()[0]==os.environ['MAC'] else ''
+raw={'kit':os.environ['KIT_ID'],'serial':serial,'target_id':conn.get('target_id'),'boot_id':conn.get('boot_id'),'host_health':health,'agent_health':agent_health,'agent_status':agent_status,'lease':lease,'native_readonly':native,'native_sha256':hashlib.sha256(native.encode()).hexdigest()}
 open(dest,'w').write(json.dumps(raw,indent=2,sort_keys=True)+'\n')
-if not serial or raw['target_id']!='e2a51a4f-bae2-4041-a4e4-51f6774d4e45': raise SystemExit('J8G identity mismatch')
+if not serial or raw['target_id']!=os.environ['TARGET_ID']: raise SystemExit(os.environ['SERIAL']+' identity mismatch')
 PY
-python3 "$D/snapshot.py" "http://$API" D25 "$D/out/baseline-before.json" || { fail "before snapshot identity/preflight failed"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-before.json" || { fail "before snapshot identity/preflight failed"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+# Check the kit against its recorded baseline before this job changes
+# anything. A stale record (for example a boot_id from before a power cycle or
+# card swap) otherwise shows up only after the package is installed, as a
+# RESTORE_INCOMPLETE that no restore can clear. These are the same before_*
+# checks de25_restore.py applies after the run.
+BEFORE_CHECK_TOOL="$FES_SOURCE/scripts/de25_restore.py"
+[ -f "$BEFORE_CHECK_TOOL" ] || BEFORE_CHECK_TOOL="$ROOT/wt/scripts/de25_restore.py"
+before_check(){
+  python3 "$BEFORE_CHECK_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
+    --after "$D/out/baseline-before.json" >"$D/out/baseline-before-verification.json" 2>"$D/logs/baseline-before-verification.log"
+}
+# Deano 2026-12-10: a legitimate reboot (power cycle, card reseat) changes only
+# the boot ID. When that is the sole difference, and identity, image, bundle,
+# idle MENU, lease and native state all match, re-record the boot ID (the record
+# is backed up first) and carry on. Any other mismatch still blocks below.
+BOOT_RERECORD=$POLICY_DIR/de25_boot_rerecord.py
+if ! before_check && [ -f "$BOOT_RERECORD" ] && \
+    python3 "$BOOT_RERECORD" --baseline "$BASE" --before "$D/out/baseline-before.json" \
+      --verification "$D/out/baseline-before-verification.json" --run-id "hilq-$(printf '%s' "$PR" | tr -c 'A-Za-z0-9._-' '_')-${HEAD:0:8}" \
+      --evidence "$D" >"$D/out/boot-rerecord.json" 2>"$D/logs/boot-rerecord.log"; then
+  RR_OLD=$(jq -r '.old_boot_id' "$D/out/boot-rerecord.json"); RR_NEW=$(jq -r '.new_boot_id' "$D/out/boot-rerecord.json")
+  RR_BACKUP=$(jq -r '.backup' "$D/out/boot-rerecord.json")
+  echo "baseline boot ID re-recorded: $RR_OLD -> $RR_NEW (backup $RR_BACKUP)" | tee -a "$D/logs/driver.log"
+  printf -- '- %s %s baseline boot ID re-recorded by PR %s head %s: %s -> %s; only the boot ID differed; backup %s. Evidence %s\n' "$(date -Is)" "$KIT_ID" "$PR" "$HEAD" "$RR_OLD" "$RR_NEW" "$RR_BACKUP" "$D" >> "$STATUS"
+fi
+if ! before_check; then
+  PRE_FAILED=$(jq -r '[(.checks // {}) | to_entries[] | select(.value != true) | .key | select(test("^(before_|native_state_matches_baseline|image_card_receipt)"))] | join(",")' "$D/out/baseline-before-verification.json" 2>/dev/null || true)
+  [ -n "$PRE_FAILED" ] || PRE_FAILED="verifier error: $(tail -n 1 "$D/logs/baseline-before-verification.log" 2>/dev/null | tr -d '\n' | cut -c1-200)"
+  fail "pre-mutation baseline check failed ($PRE_FAILED); no kit change made"
+  printf '\n## KIT D25 RESTORE_INCOMPLETE — %s; BASELINE_MISMATCH before any change: PR %s head %s found the kit off its recorded baseline %s (failed: %s). This job made no change to the kit. Check the kit, then rebase the record or recover the kit before dispatch. Evidence %s\n' "$KIT_ID" "$PR" "$HEAD" "$BASE" "$PRE_FAILED" "$D" >> "$STATUS"
+  CLAIMED=0
+  echo NOTSTARTED > "$D/verdict"; exit 3
+fi
 # Install and activate the exact-head managed software before either smoke.
 SOFTWARE_CLI=(go run ./cmd/fes-software --config "$SWAP_HOME/.config/fogcast/config.toml")
 SW_READY=0
@@ -324,11 +384,12 @@ software_status(){
   local output=$1
   (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 120 "${SOFTWARE_CLI[@]}" --action status) >"$output" 2>"$D/logs/software-status-poll.log"
 }
+MUTATED=1
 (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action install --bundle "$SW_BUNDLE") >"$D/out/software-install.json" 2>"$D/logs/software-install.log" || { fail "exact-head kit-software install failed"; echo FAIL > "$D/verdict"; }
 if [ "$(cat "$D/verdict" 2>/dev/null || true)" != FAIL ]; then
   (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action activate --candidate "$SW_BUNDLE_ID" --requester "lander-hilq-$PR") >"$D/out/software-activate.json" 2>"$D/logs/software-activate.log" || fail "exact-head kit-software activation request failed"
   for attempt in $(seq 1 36); do
-    python3 "$D/snapshot.py" "http://$API" D25 "$D/out/candidate-active.json" >/dev/null 2>&1 || true
+    python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/candidate-active.json" >/dev/null 2>&1 || true
     if software_status "$D/out/software-status-candidate.json" && \
       [ "$(jq -r '.host_health.target.software.active_bundle // empty' "$D/out/candidate-active.json" 2>/dev/null)" = "$SW_BUNDLE_ID" ] && \
       [ "$(jq -r '.selected // empty' "$D/out/software-status-candidate.json" 2>/dev/null)" = "$SW_BUNDLE_ID" ] && \
@@ -340,7 +401,7 @@ if [ "$(cat "$D/verdict" 2>/dev/null || true)" != FAIL ]; then
     [ "$(jq -r 'if .pending == null then "clear" else "pending" end' "$D/out/software-status-candidate.json" 2>/dev/null)" != clear ]; then
     fail "exact-head kit-software activation did not settle on the selected bundle"; echo FAIL > "$D/verdict"
   fi
-  /home/deano/lander-hilq/kits/kssh D25 "p=\$(pidof mister-runtime); test -n \"\$p\"; sha256sum /proc/\$p/exe | awk '{print \$1}'" >"$D/out/runtime-active.sha256" 2>"$D/logs/runtime-active.log" || fail "could not read running mister-runtime digest"
+  /home/deano/lander-hilq/kits/kssh "$KIT" "p=\$(pidof mister-runtime); test -n \"\$p\"; sha256sum /proc/\$p/exe | awk '{print \$1}'" >"$D/out/runtime-active.sha256" 2>"$D/logs/runtime-active.log" || fail "could not read running mister-runtime digest"
   if python3 "$FES_SOURCE/scripts/de25_kit_software.py" verify-runtime --expected "$SW_RUNTIME_SHA" --observed-file "$D/out/runtime-active.sha256" >"$D/out/runtime-manifest-verification.txt"; then
     SW_READY=1
   else
@@ -369,16 +430,17 @@ for i in "${!PKGS[@]}"; do
   elif [ "$CORE_ID" = fes.menu ]; then
     MENU_SMOKE="$Q/hil-de25-menu.py"
     if [ -n "${FES_NIGHTLY_CORE:-}" ]; then MENU_SMOKE="$POLICY_DIR/hil-de25-menu.py"; fi
-    C_PR="$PR" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+    C_KIT="$KIT" C_PR="$PR" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
       timeout 1800 python3 "$MENU_SMOKE" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
   elif [[ "$CORE_ID" = fes.pc386 || "$CORE_ID" = fes.pcp5 ]]; then
     OMP_THREAD_LIMIT=1 timeout --kill-after=15s 1200 python3 "$PC386_SMOKE" --api "http://$API" --fogcast "$PRIVATE_FOGCAST" \
       --target-id "$TARGET_ID" --head "$HEAD" --package "$PKG" --slug "$SLUG" \
-      --drives "$PC386_DRIVES" --out "$OUT" --recordings "$D/out/recordings" >"$SMOKE_LOG" 2>&1
+      --drives "$PC386_DRIVES" --out "$OUT" --recordings "$D/out/recordings" \
+      $([ "$KIT" = D25 ] || printf -- '--kit %s' "$KIT") >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
   else
-    C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$FES_SOURCE/scripts/de25_boot_screen.py" C_CONFORMANCE_TOOL="$FES_SOURCE/scripts/de25_conformance.py" C_KIT=D25 C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+    C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$FES_SOURCE/scripts/de25_boot_screen.py" C_CONFORMANCE_TOOL="$FES_SOURCE/scripts/de25_conformance.py" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
       timeout 1800 python3 "$SMOKE_DRIVER" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
   fi
@@ -419,10 +481,10 @@ PY
   fi
   # Nightly evidence belongs inside this claim: capture the software that is
   # actually active and apply any registered visual checker before restoring
-  # baseline software or releasing D25. Ordinary exact-head HIL leaves this
+  # baseline software or releasing the kit. Ordinary exact-head HIL leaves this
   # hook unset and follows the same smoke and restore path as before.
   if [ -n "${FES_NIGHTLY_CORE:-}" ]; then
-    if ! C_KIT=D25 C_HEAD="$HEAD" C_PKG="$PKG" C_PKG_SHA256="${PKG_SHAS[$i]}" C_OUT="$OUT" \
+    if ! C_KIT="$KIT" C_HEAD="$HEAD" C_PKG="$PKG" C_PKG_SHA256="${PKG_SHAS[$i]}" C_OUT="$OUT" \
       C_VID=/dev/v4l/by-id/fes-ms2109-hil C_API="http://$API" \
       python3 "$POLICY_DIR/nightly-de25-smoke.py" \
       >"$D/logs/nightly-adapter-${SLUG}.log" 2>&1; then
@@ -440,7 +502,7 @@ sleep 2
 BASE_SW=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["kit_sw"])' "$BASE")
 (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action activate --candidate "$BASE_SW" --requester "lander-hilq-$PR-restore") >"$D/out/software-restore.json" 2>"$D/logs/software-restore.log" || fail "recorded baseline software reactivation failed"
 for attempt in $(seq 1 36); do
-  python3 "$D/snapshot.py" "http://$API" D25 "$D/out/baseline-after.json" >/dev/null 2>&1 || true
+  python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after.json" >/dev/null 2>&1 || true
   if software_status "$D/out/software-status-baseline-restore.json" && \
     [ "$(jq -r '.host_health.target.software.active_bundle // empty' "$D/out/baseline-after.json" 2>/dev/null)" = "$BASE_SW" ] && \
     [ "$(jq -r '.selected // empty' "$D/out/software-status-baseline-restore.json" 2>/dev/null)" = "$BASE_SW" ] && \
@@ -452,7 +514,7 @@ if [ "$(jq -r '.host_health.target.software.active_bundle // empty' "$D/out/base
   [ "$(jq -r 'if .pending == null then "clear" else "pending" end' "$D/out/software-status-baseline-restore.json" 2>/dev/null)" != clear ]; then
   fail "baseline software activation did not settle on the recorded bundle"
 fi
-python3 "$D/snapshot.py" "http://$API" D25 "$D/out/baseline-after.json" || fail "after snapshot failed"
+python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after.json" || fail "after snapshot failed"
 RESTORE_TOOL="$FES_SOURCE/scripts/de25_restore.py"
 [ -f "$RESTORE_TOOL" ] || RESTORE_TOOL="$ROOT/wt/scripts/de25_restore.py"
 
@@ -488,23 +550,103 @@ capture_restored_menu(){
   return 1
 }
 
+restore_failed_checks(){ jq -r '[(.checks // {}) | to_entries[] | select(.value != true) | .key] | join(",")' "$1" 2>/dev/null || true; }
+# One snapshot right after activation can catch the kit still settling (lease
+# held, runtime not idle, bundle not yet active). Re-check only when every
+# failed check is one of those after-state checks; a reboot, image, native
+# state or record mismatch stays blocked at once.
+RESTORE_RECHECK_SECS=${HIL_DE25_RESTORE_RECHECK_SECS:-360}
+RESTORE_RECHECK_INTERVAL=${HIL_DE25_RESTORE_RECHECK_INTERVAL:-15}
+restore_settleable(){
+  local failed=$1 check
+  [ -n "$failed" ] || return 1
+  for check in ${failed//,/ }; do
+    case "$check" in after_ready|after_bundle|after_runtime_idle|after_lease_free) ;; *) return 1 ;; esac
+  done
+}
+restore_recheck(){
+  local failed start n=0 retried=0
+  failed=$(restore_failed_checks "$D/out/restore-verification.json")
+  restore_settleable "$failed" || return 1
+  start=$SECONDS
+  while [ $((SECONDS - start)) -lt "$RESTORE_RECHECK_SECS" ]; do
+    sleep "$RESTORE_RECHECK_INTERVAL"; n=$((n + 1))
+    # Halfway through, repeat this runner's own restore once: Stop, then
+    # reactivate the recorded baseline bundle.
+    if [ "$retried" = 0 ] && [ $((SECONDS - start)) -ge $((RESTORE_RECHECK_SECS / 2)) ]; then
+      retried=1
+      echo "restore re-check: repeating Stop and baseline activation once" | tee -a "$D/logs/driver.log"
+      curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"target":"de25"}' "http://$API/api/v1/session/stop" > "$D/out/stop-recheck.json" 2>/dev/null || true
+      (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 300 "${SOFTWARE_CLI[@]}" --action activate --candidate "$BASE_SW" --requester "lander-hilq-$PR-restore-recheck") >"$D/out/software-restore-recheck.json" 2>"$D/logs/software-restore-recheck.log" || true
+    fi
+    python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after-recheck.json" >/dev/null 2>&1 || continue
+    if python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
+        --after "$D/out/baseline-after-recheck.json" >"$D/out/restore-verification-recheck.json"; then
+      cp "$D/out/restore-verification.json" "$D/out/restore-verification-first.json"
+      cp "$D/out/baseline-after.json" "$D/out/baseline-after-first.json" 2>/dev/null || true
+      mv "$D/out/baseline-after-recheck.json" "$D/out/baseline-after.json"
+      mv "$D/out/restore-verification-recheck.json" "$D/out/restore-verification.json"
+      echo "restore verified on read-only re-check $n after $((SECONDS - start))s (first check failed: $failed)" | tee -a "$D/logs/driver.log"
+      return 0
+    fi
+    failed=$(restore_failed_checks "$D/out/restore-verification-recheck.json")
+    restore_settleable "$failed" || { cp "$D/out/restore-verification-recheck.json" "$D/out/restore-verification.json"; return 1; }
+  done
+  [ ! -s "$D/out/restore-verification-recheck.json" ] || cp "$D/out/restore-verification-recheck.json" "$D/out/restore-verification.json"
+  return 1
+}
+
 # Preserve the claim and the evidence if either restore check fails.
-if ! python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
+VERIFIED=0
+if python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
   --after "$D/out/baseline-after.json" > "$D/out/restore-verification.json"; then
-  fail "DE25 restore verification failed; ledger remains claimed for operator recovery"
-elif capture_restored_menu; then
-  RESTORE=1
+  VERIFIED=1
 else
-  fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"
+  fail "DE25 restore verification failed on first check ($(restore_failed_checks "$D/out/restore-verification.json")); re-checking"
+  if restore_recheck; then VERIFIED=1; else fail "DE25 restore verification failed; ledger remains claimed for operator recovery"; fi
+fi
+# Deano 2026-12-10: under load right after a restore the Tenfoot Home room can
+# miss its script budget and show "Room failed: Home ... B reopens Home". Look
+# at one frame first; only when that overlay is on screen, press Back (KEY_ESC)
+# once with de25_menu_back, then run the unchanged MENU check. Never more than
+# one press per run.
+MENU_BACK_CMD=${HIL_DE25_MENU_BACK_CMD:-}
+room_overlay_visible(){
+  local probe screen
+  probe=$(mktemp -d "$D/out/restore-menu-overlay.XXXXXX") || return 1
+  timeout -k 3s 15s ffmpeg -nostdin -hide_banner -loglevel error \
+    -f v4l2 -i /dev/v4l/by-id/fes-ms2109-hil -vf 'select=gte(n\,10)' \
+    -frames:v 1 -threads 1 "$probe/probe.png" >"$probe/probe.capture.log" 2>&1 && [ -s "$probe/probe.png" ] || return 1
+  timeout -k 3s 10s tesseract "$probe/probe.png" stdout --psm 11 >"$probe/probe.txt" 2>"$probe/probe.ocr.log" || return 1
+  screen=$(<"$probe/probe.txt")
+  grep -Eiq '\bRoom[[:space:]]+failed\b' <<< "${screen//$'\n'/ }"
+}
+press_menu_back(){
+  if [ -n "$MENU_BACK_CMD" ]; then "$MENU_BACK_CMD"; return; fi
+  local bin=$D/out/de25-menu-back
+  (cd "${POLICY_DIR:?}/de25_menu_back" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOFLAGS=-mod=mod \
+    go build -buildvcs=false -trimpath -o "$bin" .) || return 1
+  /home/deano/lander-hilq/kits/kssh "$KIT" -i \
+    'cat > /tmp/fes-menu-back && chmod 700 /tmp/fes-menu-back && /tmp/fes-menu-back; rc=$?; rm -f /tmp/fes-menu-back; exit $rc' < "$bin"
+}
+if [ "$VERIFIED" = 1 ] && room_overlay_visible; then
+  echo "restored MENU shows the Room failed overlay; pressing Back once" | tee -a "$D/logs/driver.log"
+  press_menu_back >"$D/logs/menu-back.log" 2>&1 || fail "MENU Back press failed; running the MENU check anyway"
+  sleep 3
+fi
+if [ "$VERIFIED" = 1 ]; then
+  if capture_restored_menu; then RESTORE=1; else fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"; fi
 fi
 if [ "$RESTORE" = 1 ]; then
   PKG_NAMES=$(for P in "${PKGS[@]}"; do basename "$P"; done | paste -sd, -)
   PKG_DIGESTS=$(IFS=,; echo "${PKG_SHAS[*]}")
   SUM="exact-head=$HEAD package=$PKG_NAMES sha256=$PKG_DIGESTS smoke=$([ "$PASS" = 1 ] && echo PASS || echo FAIL) restore=PASS"
-  printf '\n## KIT D25 FREE (baseline verified) — de25-j8g; %s; released %s. Evidence %s\n' "$SUM" "$(date -Is)" "$D" >> "$STATUS"
-  echo "restore verified; J8G released FREE (baseline verified)" | tee -a "$D/logs/driver.log"
+  printf '\n## KIT D25 FREE (baseline verified) — %s; %s; released %s. Evidence %s\n' "$KIT_ID" "$SUM" "$(date -Is)" "$D" >> "$STATUS"
+  echo "restore verified; $SERIAL released FREE (baseline verified)" | tee -a "$D/logs/driver.log"
 else
-  printf '\n## KIT D25 RESTORE_INCOMPLETE — PR %s head %s; exact-head runner could not verify restore. Keep D25 out of dispatch. Evidence %s\n' "$PR" "$HEAD" "$D" >> "$STATUS"
+  RESTORE_FAILED=$(restore_failed_checks "$D/out/restore-verification.json")
+  [ "$VERIFIED" != 1 ] || RESTORE_FAILED="restored MENU not visible"
+  printf '\n## KIT D25 RESTORE_INCOMPLETE — PR %s head %s; exact-head runner could not verify restore (failed: %s). Keep %s out of dispatch. Evidence %s\n' "$PR" "$HEAD" "${RESTORE_FAILED:-no verification result}" "$SERIAL" "$D" >> "$STATUS"
 fi
 if [ "$RESTORE" = 1 ] && [ "$PASS" = 1 ]; then echo PASS > "$D/verdict"; exit 0; fi
 echo FAIL > "$D/verdict"; exit 1

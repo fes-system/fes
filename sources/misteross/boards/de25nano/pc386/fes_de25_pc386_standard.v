@@ -140,6 +140,141 @@ module fes_de25_pc386_standard #(
     wire [6:0] display_opcode;
     wire [7:0] display_index;
     wire [15:0] display_argument, response_data;
+    // Pixel-clock HDMI raster progress (VSYNC + every 16 active lines) crossed into
+    // machine_clk as 1-cycle beacon pulses so pc386_vga_scanout mirrors it into
+    // slot 0 TRAILER+4 for CPU beam-racing without touching any other core or kernel.
+    reg hdmi_vs_prev = 1'b0, hdmi_de_prev = 1'b0;
+    reg [9:0] hdmi_line = 10'd720;
+    (* preserve, dont_merge *) reg hdmi_vsync_toggle = 1'b0;
+    (* preserve, dont_merge *) reg hdmi_line16_toggle = 1'b0;
+    wire hdmi_vs_rise = machine_video[26] && !hdmi_vs_prev;
+    wire hdmi_de_rise = machine_video[24] && !hdmi_de_prev;
+    always @(posedge pixel_clk) begin
+        hdmi_vs_prev <= machine_video[26];
+        hdmi_de_prev <= machine_video[24];
+        if (!pixel_reset_n) begin
+            hdmi_line <= 10'd720;
+        end else if (hdmi_vs_rise) begin
+            hdmi_line <= 10'd725;
+            hdmi_vsync_toggle <= ~hdmi_vsync_toggle;
+        end else if (hdmi_de_rise) begin
+            if (hdmi_line >= 10'd720) begin
+                hdmi_line <= 10'd0;
+                hdmi_line16_toggle <= ~hdmi_line16_toggle;
+            end else begin
+                if (hdmi_line < 10'd719 && hdmi_line[3:0] == 4'hF)
+                    hdmi_line16_toggle <= ~hdmi_line16_toggle;
+                hdmi_line <= hdmi_line + 10'd1;
+            end
+        end
+    end
+    // noprune/preserve: the 486DX has no native capture, so its scanout ignores the beacon and synthesis would
+    // otherwise remove these stages; pc386-clocks.sdc names both stages on every model.
+    (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] hdmi_vsync_sync = 2'b00;
+    (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] hdmi_line16_sync = 2'b00;
+    reg hdmi_vsync_seen = 1'b0, hdmi_line16_seen = 1'b0;
+    reg [21:0] beacon_frame = 22'd0;
+    reg [9:0] beacon_v = 10'd0;
+    reg beacon_valid = 1'b0;
+    wire [31:0] beacon_word = {beacon_frame, beacon_v};
+    always @(posedge machine_clk) begin
+        hdmi_vsync_sync <= {hdmi_vsync_sync[0], hdmi_vsync_toggle};
+        hdmi_line16_sync <= {hdmi_line16_sync[0], hdmi_line16_toggle};
+        hdmi_vsync_seen <= hdmi_vsync_sync[1];
+        hdmi_line16_seen <= hdmi_line16_sync[1];
+        beacon_valid <= 1'b0;
+        if (hdmi_vsync_sync[1] != hdmi_vsync_seen) begin
+            beacon_v <= 10'd725;
+            beacon_frame <= beacon_frame + 22'd1;
+            beacon_valid <= 1'b1;
+        end else if (hdmi_line16_sync[1] != hdmi_line16_seen) begin
+            beacon_v <= (beacon_v >= 10'd720) ? 10'd0 : (beacon_v + 10'd16);
+            beacon_valid <= 1'b1;
+        end
+    end
+    // Explicit CPU-HDMI presenter suppression and capture format control
+    // (MENU_CONTROL index=1, arg=0 release, arg=1 FVC1, arg=3 FVI1 compact index8).
+    // Only suppresses pc386_presenter DDR fetches when CPU HDMI explicitly claims
+    // scanout ownership (never from ui_active alone, so Tenfoot surround and room
+    // overlays keep the machine picture visible behind alpha-0 cutouts).
+    localparam [6:0] MENU_CONTROL_OPCODE = 7'h14;
+    localparam [7:0] MENU_CONTROL_CPU_HDMI_INDEX = 8'd1;
+    localparam [15:0] MENU_CONTROL_QUIESCE_ARG = 16'd0;
+    localparam [15:0] MENU_ERROR_INVALID_ARGUMENT = 16'h0003;
+    localparam [15:0] MENU_ERROR_INVALID_STATE = 16'h0004;
+    wire cpu_hdmi_ctrl_req = display_request &&
+        display_opcode == MENU_CONTROL_OPCODE &&
+        display_index == MENU_CONTROL_CPU_HDMI_INDEX;
+    (* preserve, noprune, dont_merge *) reg cpu_hdmi_owns_scanout = 1'b0;
+    (* preserve, noprune, dont_merge *) reg cpu_hdmi_compact_index8 = 1'b0;
+    (* preserve, noprune, dont_merge *) reg cpu_hdmi_crop_960 = 1'b0;
+    reg cpu_hdmi_resp_valid = 1'b0, cpu_hdmi_resp_error = 1'b0;
+    reg [15:0] cpu_hdmi_resp_data = 16'd0;
+    always @(posedge machine_clk or negedge machine_reset_n) begin
+        if (!machine_reset_n) begin
+            cpu_hdmi_owns_scanout <= 1'b0;
+            cpu_hdmi_compact_index8 <= 1'b0;
+            cpu_hdmi_crop_960 <= 1'b0;
+            cpu_hdmi_resp_valid <= 1'b0;
+            cpu_hdmi_resp_error <= 1'b0;
+            cpu_hdmi_resp_data <= 16'd0;
+        end else begin
+            if (display_quiesced ||
+                (display_request && display_opcode == MENU_CONTROL_OPCODE &&
+                 display_index == 8'd0 && display_argument == MENU_CONTROL_QUIESCE_ARG)) begin
+                cpu_hdmi_owns_scanout <= 1'b0;
+                cpu_hdmi_compact_index8 <= 1'b0;
+                cpu_hdmi_crop_960 <= 1'b0;
+            end
+            if (!display_request) begin
+                cpu_hdmi_resp_valid <= 1'b0;
+            end else if (cpu_hdmi_ctrl_req && !cpu_hdmi_resp_valid) begin
+                cpu_hdmi_resp_valid <= 1'b1;
+                if (display_argument == 16'd0) begin
+                    cpu_hdmi_owns_scanout <= 1'b0;
+                    cpu_hdmi_compact_index8 <= 1'b0;
+                    cpu_hdmi_crop_960 <= 1'b0;
+                    cpu_hdmi_resp_error <= 1'b0;
+                    cpu_hdmi_resp_data <= 16'd0;
+                end else if (display_argument == 16'd1 || display_argument == 16'd3 ||
+                             display_argument == 16'd5 || display_argument == 16'd7) begin
+                    if (display_quiesced) begin
+                        cpu_hdmi_resp_error <= 1'b1;
+                        cpu_hdmi_resp_data <= MENU_ERROR_INVALID_STATE;
+                    end else begin
+                        cpu_hdmi_owns_scanout <= 1'b1;
+                        cpu_hdmi_compact_index8 <= display_argument[1];
+                        cpu_hdmi_crop_960 <= display_argument[2];
+                        cpu_hdmi_resp_error <= 1'b0;
+                        cpu_hdmi_resp_data <= 16'd0;
+                    end
+                end else begin
+                    cpu_hdmi_resp_error <= 1'b1;
+                    cpu_hdmi_resp_data <= MENU_ERROR_INVALID_ARGUMENT;
+                end
+            end
+        end
+    end
+    wire display_forward_request = display_request && !cpu_hdmi_ctrl_req;
+    wire display_mux_response_valid = cpu_hdmi_ctrl_req ? cpu_hdmi_resp_valid : response_valid;
+    wire display_mux_response_error = cpu_hdmi_ctrl_req ? cpu_hdmi_resp_error : response_error;
+    wire [15:0] display_mux_response_data = cpu_hdmi_ctrl_req ? cpu_hdmi_resp_data : response_data;
+    (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] cpu_hdmi_owns_sync = 2'b00;
+    (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] cpu_hdmi_crop_sync = 2'b00;
+    (* preserve, noprune *) reg suppress_presenter_pixel = 1'b0;
+    (* preserve, noprune *) reg crop_960_pixel = 1'b0;
+    always @(posedge pixel_clk) begin
+        // Keep stage 0 reset-free (matching hdmi_vsync_sync / hdmi_line16_sync) so Quartus recognizes a pure 2-FF synchronizer.
+        cpu_hdmi_owns_sync <= {cpu_hdmi_owns_sync[0], cpu_hdmi_owns_scanout};
+        cpu_hdmi_crop_sync <= {cpu_hdmi_crop_sync[0], cpu_hdmi_crop_960};
+        if (!pixel_reset_n) begin
+            suppress_presenter_pixel <= 1'b0;
+            crop_960_pixel <= 1'b0;
+        end else begin
+            suppress_presenter_pixel <= cpu_hdmi_owns_sync[1] && ui_active;
+            crop_960_pixel <= cpu_hdmi_crop_sync[1] && cpu_hdmi_owns_sync[1];
+        end
+    end
     /* verilator lint_off PINCONNECTEMPTY */
     pc386_system system (
         .clk(machine_clk), .pixel_clk(pixel_clk), .pixel_locked(pixel_reset_n),
@@ -148,9 +283,12 @@ module fes_de25_pc386_standard #(
         .p0_reset(p0_reset), .p1_reset(p1_reset), .p2_reset(p2_reset),
         .video(machine_video), .sample(audio_sample), .status(), .debug_valid(), .debug_byte(),
         .display_request(display_request), .display_opcode(display_opcode), .display_index(display_index),
-        .display_argument(display_argument), .display_response_valid(response_valid),
-        .display_response_error(response_error), .display_response_data(response_data),
+        .display_argument(display_argument), .display_response_valid(display_mux_response_valid),
+        .display_response_error(display_mux_response_error), .display_response_data(display_mux_response_data),
         .display_quiesced(display_quiesced),
+        // Suppress presenter DDR fetches only while CPU HDMI explicitly owns the active session plane.
+        .suppress_presenter(suppress_presenter_pixel), .compact_index8(cpu_hdmi_compact_index8),
+        .beacon_valid(beacon_valid), .beacon_word(beacon_word),
         .p0_address(p0_address), .p0_burstcount(p0_burstcount), .p0_read(p0_read), .p0_write(p0_write),
         .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable), .p0_waitrequest(p0_waitrequest),
         .p0_readdata(p0_readdata), .p0_readdatavalid(p0_readdatavalid),
@@ -223,13 +361,15 @@ module fes_de25_pc386_standard #(
         .fault_port(fault_port), .fault_no_grant(fault_no_grant), .fault_outside(fault_outside)
     );
     // The pc386 picture is 960x720 at the left 160, as on the DE10.
+    // Early back-slot handoff (COMPLETE_FRAME_ACK=0) enables tear-free 60.0 Hz CPU scanout.
     /* verilator lint_off PINCONNECTEMPTY */
     fes_de25_session_display #(.BUILD_ID(BUILD_ID),
         .PICTURE_LEFT(16'd160), .PICTURE_TOP(16'd0),
-        .PICTURE_WIDTH(16'd960), .PICTURE_HEIGHT(16'd720)) display (
+        .PICTURE_WIDTH(16'd960), .PICTURE_HEIGHT(16'd720),
+        .COMPLETE_FRAME_ACK(1'b0)) display (
         .clk_sys(machine_clk), .pixel_clk(pixel_clk), .reset_n(pixel_reset_n), .exec_reset(exec_reset),
         .clock_fault(display_clock_fault), .display_ready(video_ready), .stream_ready(stream_ready),
-        .machine(machine_video), .request(display_request), .opcode(display_opcode),
+        .machine(machine_video), .crop_960(crop_960_pixel), .request(display_forward_request), .opcode(display_opcode),
         .index(display_index), .argument(display_argument), .response_valid(response_valid),
         .response_error(response_error), .response_data(response_data), .quiesced_sys(display_quiesced),
         .video(video), .ui_active(ui_active), .locked(), .faulted(display_faulted),

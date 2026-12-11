@@ -43,6 +43,20 @@ static void barrier(void *p) { (void)p; }
 static void wait_poll(void *p) { ((struct hw *)p)->waits++; }
 static struct fes_nano_cold_io ops(struct hw *h)
 { return (struct fes_nano_cold_io){h,read_reg,write_reg,barrier,wait_poll}; }
+struct device_model { uint32_t released; int snapshot_status, usb_contained; };
+static int device_snapshot(void *p,uint32_t *released)
+{
+    struct device_model *d=p;
+    if (d->snapshot_status!=1) return d->snapshot_status;
+    *released=d->released;
+    return 1;
+}
+static int device_usb_contained(void *p)
+{ return ((struct device_model *)p)->usb_contained; }
+static struct fes_nano_cold_device_ops device_ops(struct device_model *d)
+{ return (struct fes_nano_cold_device_ops){d,device_snapshot,device_usb_contained,device_snapshot}; }
+static int producer_probe(void *p,uint32_t *bits)
+{ *bits=*(const uint32_t *)p; return 0; }
 static void init(struct hw *h,unsigned core)
 {
     memset(h,0,sizeof(*h));h->r[FES_COLD_CAUSE]=1;h->r[FES_COLD_BOOT_KIND]=4;h->r[FES_COLD_PER0]=FES_NANO_COLD_UNUSED;
@@ -66,6 +80,16 @@ static int control_change(void *p, uint32_t mask, unsigned fabric, unsigned open
 static int control_enable(void *p,uint32_t m,unsigned f) { return control_change(p,m,f,1); }
 static int control_disable(void *p,uint32_t m,unsigned f) { return control_change(p,m,f,0); }
 static const uint8_t chain[32]={0x42,0x17};
+#if defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER
+static uint32_t test_menu_mac_release;
+int fes_nano_menu_mac_reset_mask(const struct fes_nano_cold *s,uint32_t *released)
+{
+    (void)s;
+    if (!released) return 0;
+    *released=test_menu_mac_release;
+    return 1;
+}
+#endif
 /* A spare can change during SD drain or after a valid seal. Each stage must
  * reject independently; a restored register cannot resurrect its owner. */
 static unsigned parking_failures(unsigned core,unsigned reg,uint32_t bit)
@@ -104,17 +128,34 @@ static unsigned parking_failures(unsigned core,unsigned reg,uint32_t bit)
 int main(void)
 {
     unsigned cases=0;
-    const uint32_t allowed_causes[]={0,1,4,5};
-    for (unsigned n=0;n<4;n++) for (unsigned core=0;core<=2;core+=2) {
+    const uint32_t allowed_causes[]={0,1,4,5,0x01000005U,0x02000005U,0x03000005U};
+    for (unsigned n=0;n<sizeof(allowed_causes)/sizeof(allowed_causes[0]);n++) for (unsigned core=0;core<=2;core+=2) {
         struct hw h;init(&h,core);h.r[FES_COLD_CAUSE]=allowed_causes[n];
         struct fes_nano_cold spl={0},bl31={0};struct fes_nano_cold_record r;
         assert(!fes_nano_cold_begin(&spl,ops(&h),chain,17,7,core));
         assert(!fes_nano_cold_finish(&spl,1,&r));
         assert(!fes_nano_cold_consume(&bl31,&r,ops(&h),chain,17));cases++;
     }
-    for (unsigned bit=0;bit<32;bit++) if (bit!=0 && bit!=2) {
+    for (unsigned bit=0;bit<32;bit++) if (bit!=0 && bit!=2 && bit!=24 && bit!=25) {
         struct hw h;init(&h,0);h.r[FES_COLD_CAUSE]=4U|(1U<<bit);struct fes_nano_cold s={0};
         assert(fes_nano_cold_begin(&s,ops(&h),chain,17,7,0)<0 && !h.writes);cases++;
+    }
+    /* Sticky debugrst (bit 24) / csdaprst (bit 25) cannot change mid-boot. */
+    for (unsigned bit=24;bit<=25;bit++) for (unsigned stage=1;stage<=3;stage++) {
+        struct hw h;init(&h,0);h.r[FES_COLD_CAUSE]=0x5U;
+        struct fes_nano_cold spl={0},bl31={0};struct fes_nano_cold_record r;
+        assert(!fes_nano_cold_begin(&spl,ops(&h),chain,17,7,0));
+        if (stage==1) {
+            h.r[FES_COLD_CAUSE]^=1U<<bit;
+            assert(fes_nano_cold_finish(&spl,1,&r)<0 && !h.writes);
+        } else {
+            assert(!fes_nano_cold_finish(&spl,1,&r));
+            if (stage==3) assert(!fes_nano_cold_consume(&bl31,&r,ops(&h),chain,17));
+            h.r[FES_COLD_CAUSE]^=1U<<bit;
+            if (stage==2) assert(fes_nano_cold_consume(&bl31,&r,ops(&h),chain,17)<0);
+            else assert(fes_nano_cold_owns(&bl31,17,7)!=1);
+        }
+        cases++;
     }
     /* The old six-word tuple alone still cannot prove initial parking. */
     for (unsigned core=0;core<=2;core+=2) {
@@ -363,5 +404,198 @@ int main(void)
         if(mutation)bad.checksum=fes_nano_cold_checksum(&bad);
         assert(fes_nano_cold_consume(&target,&bad,ops(&h),chain,17)<0);cases++;
     }
+    /* Opt-in worker CPU authorization: cold boot still enforces all secondaries
+     * parked; once post-boot worker admission authorizes cpu2/cpu3, those CPUs
+     * can leave reset / transition ON<->OFF while unauthorized cpu1 still fails. */
+    {
+        struct hw h;init(&h,0);struct fes_nano_cold spl={0},bl31={0};struct fes_nano_cold_record r;
+        assert(!fes_nano_cold_begin(&spl,ops(&h),chain,17,7,0));
+        assert(!fes_nano_cold_finish(&spl,1,&r));
+        assert(!fes_nano_cold_consume(&bl31,&r,ops(&h),chain,17));
+        assert(fes_nano_cold_allow_worker_cpu(0,17,7,2)<0);
+        assert(fes_nano_cold_allow_worker_cpu(&bl31,17,7,0)<0);
+        assert(fes_nano_cold_allow_worker_cpu(&bl31,17,7,4)<0);
+        assert(!fes_nano_cold_worker_cpu_authorized(&bl31,0));
+        assert(!fes_nano_cold_worker_cpu_authorized(&bl31,2));
+        assert(!fes_nano_cold_allow_worker_cpu(&bl31,17,7,2));
+        assert(!fes_nano_cold_worker_cpu_authorized(&bl31,0));
+        assert(!fes_nano_cold_worker_cpu_authorized(&bl31,1));
+        assert(fes_nano_cold_worker_cpu_authorized(&bl31,2)==1);
+        assert(!fes_nano_cold_worker_cpu_authorized(&bl31,3));
+        assert(!fes_nano_cold_worker_cpu_authorized(&bl31,4));
+        /* Cold-boot consume must still reject unparked workers at boot. */
+        struct fes_nano_cold bad_boot={0};
+        struct hw unparked=h;unparked.r[FES_COLD_CPUS]&=~4U;unparked.r[FES_COLD_RELEASE]|=4U;
+        assert(fes_nano_cold_consume(&bad_boot,&r,ops(&unparked),chain,17)<0);
+        /* Authorized cpu2 boots up, then transitions OFF and back ON, and cpu3 joins. */
+        h.r[FES_COLD_CPUS]&=~4U;h.r[FES_COLD_RELEASE]|=4U;
+        h.r[FES_COLD_PCH_REQUEST]|=8U;h.r[FES_COLD_PCH_STATUS]|=8U;h.r[FES_COLD_CPU2_POWER]=0x90000021U;
+        assert(fes_nano_cold_owns(&bl31,17,7)==1);
+        assert(!fes_nano_cold_sd_scope(&bl31,17,7,0));
+        assert(!fes_nano_cold_usb_scope(&bl31,17,7,0));
+        assert(!fes_nano_cold_allow_worker_cpu(&bl31,17,7,3));
+        assert(fes_nano_cold_worker_cpu_authorized(&bl31,3)==1);
+        h.r[FES_COLD_CPUS]&=~8U;h.r[FES_COLD_RELEASE]|=8U;
+        h.r[FES_COLD_PCH_REQUEST]|=16U;h.r[FES_COLD_PCH_STATUS]|=16U;h.r[FES_COLD_CPU3_POWER]=0x90000021U;
+        assert(fes_nano_cold_owns(&bl31,17,7)==1);
+        /* Authorized cpu2 powers down while ownership stays valid. */
+        h.r[FES_COLD_PCH_REQUEST]&=~8U;h.r[FES_COLD_PCH_STATUS]&=~8U;h.r[FES_COLD_CPU2_POWER]=0U;
+        assert(fes_nano_cold_owns(&bl31,17,7)==1);
+        /* Control open/close while worker CPUs 2 & 3 are running. */
+        assert(!fes_nano_cold_control_target(&bl31,17,7,1));h.r[FES_COLD_BRG]=13;
+        assert(fes_nano_cold_owns(&bl31,17,7)==1);
+        assert(!fes_nano_cold_control_target(&bl31,17,7,0));h.r[FES_COLD_BRG]=15;
+        assert(fes_nano_cold_owns(&bl31,17,7)==1);
+        cases++;
+        /* Any unauthorized CPU (cpu1) leaving reset or touching pch/power still fails forever. */
+        for(unsigned fault=0;fault<5;fault++) {
+            struct hw f=h;struct fes_nano_cold s2={0};struct fes_nano_cold_record r2;
+            init(&f,0);
+            assert(!fes_nano_cold_begin(&s2,ops(&f),chain,17,7,0)&&!fes_nano_cold_finish(&s2,1,&r2));
+            struct fes_nano_cold b2={0};
+            assert(!fes_nano_cold_consume(&b2,&r2,ops(&f),chain,17));
+            assert(!fes_nano_cold_allow_worker_cpu(&b2,17,7,2));
+            switch(fault) {
+            case 0:f.r[FES_COLD_CPUS]&=~2U;break;
+            case 1:f.r[FES_COLD_RELEASE]|=2U;break;
+            case 2:f.r[FES_COLD_PCH_REQUEST]|=4U;break;
+            case 3:f.r[FES_COLD_PCH_STATUS]|=4U;break;
+            case 4:f.r[FES_COLD_CPU1_POWER]=0x90000021U;break;
+            }
+            assert(fes_nano_cold_owns(&b2,17,7)!=1);
+            assert(fes_nano_cold_sd_scope(&b2,17,7,0)<0);
+            assert(fes_nano_cold_allow_worker_cpu(&b2,17,7,3)<0);
+            cases++;
+        }
+    }
+    /* Worker admission is a non-latching check even after the bound SD
+     * controller is released. Existing owns() callers remain strict about
+     * SD scope; the SD SiP uses sd_scope() for that active lease. */
+    {
+        struct hw h;init(&h,0);
+        struct fes_nano_cold spl={0},bl31={0};struct fes_nano_cold_record r;
+        struct device_model devices={.snapshot_status=1,.usb_contained=1};
+        assert(!fes_nano_cold_begin(&spl,ops(&h),chain,17,7,0));
+        assert(!fes_nano_cold_finish(&spl,1,&r));
+        assert(!fes_nano_cold_consume(&bl31,&r,ops(&h),chain,17));
+        assert(!fes_nano_cold_bind_devices(&bl31,17,7,device_ops(&devices)));
+
+        devices.released=FES_NANO_COLD_SD_RESET;
+        h.r[FES_COLD_PER0]=FES_NANO_MASTER_RESET&~FES_NANO_COLD_SD_RESET;
+        assert(fes_nano_cold_allow_worker_cpu(&bl31,18,7,2)<0);
+        assert(bl31.valid==1 && bl31.failed==0);
+        assert(fes_nano_cold_allow_worker_cpu(&bl31,17,8,2)<0);
+        assert(bl31.valid==1 && bl31.failed==0);
+        assert(fes_nano_cold_allow_worker_cpu(&bl31,17,7,0)<0);
+        assert(bl31.valid==1 && bl31.failed==0);
+        assert(fes_nano_cold_allow_worker_cpu(&bl31,17,7,4)<0);
+        assert(bl31.valid==1 && bl31.failed==0);
+        devices.snapshot_status=0;
+        assert(fes_nano_cold_allow_worker_cpu(&bl31,17,7,2)<0);
+        assert(bl31.valid==1 && bl31.failed==0);
+        devices.snapshot_status=1;
+        h.r[FES_COLD_PER0]^=1U;
+        assert(fes_nano_cold_allow_worker_cpu(&bl31,17,7,2)<0);
+        assert(bl31.valid==1 && bl31.failed==0);
+        h.r[FES_COLD_PER0]=FES_NANO_MASTER_RESET&~FES_NANO_COLD_SD_RESET;
+        assert(!fes_nano_cold_allow_worker_cpu(&bl31,17,7,2));
+        assert(bl31.valid==1 && bl31.failed==0 &&
+               fes_nano_cold_worker_cpu_authorized(&bl31,2)==1);
+
+        /* Preserve the old cold_owns contract: it does not grant an active
+         * SD lease. A separate copy proves the SD scope itself still passes. */
+        struct fes_nano_cold strict=bl31;
+        assert(fes_nano_cold_owns(&strict,17,7)<0 && strict.failed==1 && strict.valid==0);
+        /* Authorized worker CPU reset state is sampled from CPUINRESET,
+         * CPURSTRELEASE, power and PCH registers; PER0 remains peripheral-only. */
+        h.r[FES_COLD_CPUS]&=~4U;h.r[FES_COLD_RELEASE]|=4U;
+        h.r[FES_COLD_PCH_REQUEST]|=8U;h.r[FES_COLD_PCH_STATUS]|=8U;
+        h.r[FES_COLD_CPU2_POWER]=0x90000021U;
+        assert(!fes_nano_cold_allow_worker_cpu(&bl31,17,7,3));
+        assert(bl31.valid==1 && bl31.failed==0 &&
+               fes_nano_cold_worker_cpu_authorized(&bl31,3)==1);
+        h.r[FES_COLD_CPUS]&=~8U;h.r[FES_COLD_RELEASE]|=8U;
+        h.r[FES_COLD_PCH_REQUEST]|=16U;h.r[FES_COLD_PCH_STATUS]|=16U;
+        h.r[FES_COLD_CPU3_POWER]=0x90000021U;
+        assert(h.r[FES_COLD_PER0]==(FES_NANO_MASTER_RESET&~FES_NANO_COLD_SD_RESET));
+        assert(!fes_nano_cold_sd_scope(&bl31,17,7,1));
+        assert(bl31.valid==1 && bl31.failed==0);
+
+        devices.released=0;h.r[FES_COLD_PER0]=FES_NANO_MASTER_RESET;
+        assert(fes_nano_cold_owns(&bl31,17,7)==1);
+        uint32_t producers=FES_NANO_PRODUCERS_ALL;
+        struct fes_nano_cold_observation observation;
+        assert(!fes_nano_cold_snapshot(&bl31,17,7,producer_probe,&producers,&observation));
+        assert(observation.producers==producers && bl31.valid==1 && bl31.failed==0);
+
+        /* SD and USB scope calls and both owns paths tolerate authorized
+         * workers while preserving the exact active-device PER0 mask. */
+        devices.released=FES_NANO_COLD_SD_RESET;
+        h.r[FES_COLD_PER0]=FES_NANO_MASTER_RESET&~FES_NANO_COLD_SD_RESET;
+        assert(!fes_nano_cold_sd_scope(&bl31,17,7,1));
+        devices.released=FES_NANO_COLD_USB_RESET;
+        h.r[FES_COLD_PER0]=FES_NANO_MASTER_RESET&~FES_NANO_COLD_USB_RESET;
+        assert(!fes_nano_cold_usb_scope(&bl31,17,7,1));
+        assert(fes_nano_cold_owns(&bl31,17,7)==1);
+        assert(!fes_nano_cold_snapshot(&bl31,17,7,producer_probe,&producers,&observation));
+        devices.released=FES_NANO_COLD_SD_RESET|FES_NANO_COLD_USB_RESET;
+        h.r[FES_COLD_PER0]=FES_NANO_MASTER_RESET&~devices.released;
+        assert(!fes_nano_cold_sd_scope(&bl31,17,7,1));
+        assert(bl31.valid==1 && bl31.failed==0);
+        cases++;
+    }
+    /* A denied admission does not retire ownership. The ordinary ownership
+     * path still latches the same unauthorized spare CPU violation. */
+    {
+        struct hw h;init(&h,0);
+        struct fes_nano_cold spl={0},bl31={0};struct fes_nano_cold_record r;
+        struct device_model devices={.snapshot_status=1,.usb_contained=1};
+        assert(!fes_nano_cold_begin(&spl,ops(&h),chain,17,7,0));
+        assert(!fes_nano_cold_finish(&spl,1,&r));
+        assert(!fes_nano_cold_consume(&bl31,&r,ops(&h),chain,17));
+        assert(!fes_nano_cold_bind_devices(&bl31,17,7,device_ops(&devices)));
+        h.r[FES_COLD_CPUS]&=~2U;h.r[FES_COLD_RELEASE]|=2U;
+        h.r[FES_COLD_PCH_REQUEST]|=4U;h.r[FES_COLD_PCH_STATUS]|=4U;
+        h.r[FES_COLD_CPU1_POWER]=0x90000021U;
+        assert(fes_nano_cold_allow_worker_cpu(&bl31,17,7,2)<0);
+        assert(bl31.valid==1 && bl31.failed==0);
+        assert(fes_nano_cold_owns(&bl31,17,7)<0);
+        assert(bl31.valid==0 && bl31.failed==1);
+        cases++;
+    }
+#if defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER
+    /* The compiled MENU supplier contributes the MAC reset pair to the
+     * released-device PER0 expectation and continues to reject SD+MAC. */
+    {
+        struct hw h;init(&h,0);
+        struct fes_nano_cold spl={0},bl31={0};struct fes_nano_cold_record r;
+        struct device_model devices={.snapshot_status=1,.usb_contained=1};
+        assert((FES_NANO_MASTER_RESET&0x101U)==0x101U);
+        assert(!fes_nano_cold_begin(&spl,ops(&h),chain,17,7,0));
+        assert(!fes_nano_cold_finish(&spl,1,&r));
+        assert(!fes_nano_cold_consume(&bl31,&r,ops(&h),chain,17));
+        assert(!fes_nano_cold_bind_devices(&bl31,17,7,device_ops(&devices)));
+        test_menu_mac_release=0x101U;
+        devices.released=FES_NANO_COLD_SD_RESET;
+        h.r[FES_COLD_PER0]=FES_NANO_MASTER_RESET&~(0x101U|FES_NANO_COLD_SD_RESET);
+        assert(fes_nano_cold_allow_worker_cpu(&bl31,17,7,2)<0);
+        assert(bl31.valid==1 && bl31.failed==0);
+        devices.released=0;
+        h.r[FES_COLD_PER0]=FES_NANO_MASTER_RESET&~0x101U;
+        assert(!fes_nano_cold_allow_worker_cpu(&bl31,17,7,2));
+        h.r[FES_COLD_CPUS]&=~4U;h.r[FES_COLD_RELEASE]|=4U;
+        h.r[FES_COLD_PCH_REQUEST]|=8U;h.r[FES_COLD_PCH_STATUS]|=8U;
+        h.r[FES_COLD_CPU2_POWER]=0x90000021U;
+        assert(fes_nano_cold_owns(&bl31,17,7)==1);
+        uint32_t producers=FES_NANO_PRODUCERS_ALL;
+        struct fes_nano_cold_observation observation;
+        assert(!fes_nano_cold_snapshot(&bl31,17,7,producer_probe,&producers,&observation));
+        assert(!fes_nano_cold_sd_scope(&bl31,17,7,0));
+        assert(!fes_nano_cold_usb_scope(&bl31,17,7,0));
+        assert(h.r[FES_COLD_PER0]==(FES_NANO_MASTER_RESET&~0x101U));
+        test_menu_mac_release=0;
+        cases++;
+    }
+#endif
     printf("PASS %u actual cold/PIO ownership cases; register model only\n",cases);
 }

@@ -94,12 +94,39 @@ package that is compliant.
    cutover ([ADR 0005](../adr/0005-new-org-fresh-repositories.md)). Notices must
    point at the public `fes-system` repository, and sealed packages that already
    name the old URL need resealing or a durable mirror.
-3. **No Buildroot legal-info.** The Linux images ship GPL packages (kernel,
-   BusyBox, BlueZ, util-linux, ntfs-3g) without licence texts or a source
-   offer. Add `make legal-info` to the image build and publish its sources
-   archive beside each image release.
-4. **No kit-software notices.** Bundles ship Go and C++ binaries with no
-   third-party licence file. Generate one from `go.mod` and `third_party/` at
-   bundle build time.
+3. **Linux image sources.** Each DE10 image build packs
+   `linux-sources.tar`: Buildroot `legal-info` (licence texts, exact
+   sources and patches, and a package manifest) for the image packages and
+   the toolchain (gcc, glibc, binutils, kernel headers), the `fes_window`
+   module source, and a `SOURCE.md` naming the MiSTer kernel commit and
+   defconfig behind the prebuilt kernel and Bluetooth modules, and the
+   upstream U-Boot the boot media modify. `make release` places it beside each
+   sealed DE10 release ([appliance releases](../appliance-releases.md)). Still
+   open: the archive is not published
+   ([#79](https://github.com/fes-system/fes/issues/79)); the shipped kernel,
+   modules and U-Boot are MiSTer's prebuilt binaries, so their source is named
+   by commit rather than proven
+   ([#78](https://github.com/fes-system/fes/issues/78)); and DE25 images have
+   no archive yet ([#80](https://github.com/fes-system/fes/issues/80)).
+4. **Kit-software notices.** Every bundle ships
+   `share/licenses/THIRD_PARTY_NOTICES.txt`, copied from
+   `sources/FogCast/licenses/kit-software-notices.txt`. That file lists every Go
+   module the kit binaries link on DE10 and DE25 with its licence files, the Go
+   standard library, the Go fonts' licence (nested in `golang.org/x/image`),
+   toml11 (compiled into `mister-runtime`), the GNU C Library 2.32 statically
+   linked into `pc386-native-capture-reader` (texts copied verbatim from the
+   Buildroot glibc source into `sources/FogCast/licenses/glibc-2.32`), and the
+   third-party data embedded in the Go binaries (SDL GameControllerDB and the
+   aritm and character-display ZX81 tapes). The GPL-3.0 aritm tape's complete
+   source, `aritm-zx81.bas`, follows its licence in the notice, with its
+   upstream commit and the ZXText2P command that builds `aritm.p`. Regenerate
+   it with `go run ./cmd/kit-software-notices` from `sources/FogCast`; a FogCast test
+   fails while it is stale, and the update packer refuses a payload whose copy
+   differs. Image assembly from an artifact set ships the checkout's notice only
+   when the set carries the same notice or comes from the same FogCast revision
+   ([image artifacts](../image-artifacts.md)). First-party code and data
+   (`fes_window.ko`, FES's own tapes and seeds) are not third-party. Still
+   open: the static capture reader needs an LGPL-2.1 §6 relink or source
+   provision for glibc.
 5. **EmuTOS source offer.** GPL-2.0 §3 needs `emutos-src-1.4.tar.gz` offered
    from the release page ([#1356](https://github.com/DeanoC/fes/issues/1356)).

@@ -14,8 +14,8 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/dmaops"
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/dmaops"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
 	"github.com/usbarmory/tamago/dma"
 )
 

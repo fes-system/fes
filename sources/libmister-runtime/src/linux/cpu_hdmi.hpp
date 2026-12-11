@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "libmister-runtime/runtime.h"
+
+#include <array>
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+namespace mister {
+
+struct CpuHdmiMapping {
+	const volatile std::uint32_t* capture_slots[3] = {nullptr, nullptr, nullptr};
+	const volatile std::uint32_t* capture_trailers[3] = {nullptr, nullptr, nullptr};
+	std::uint32_t* scanout_slots[2] = {nullptr, nullptr};
+};
+
+class CpuHdmiBackend {
+public:
+	virtual ~CpuHdmiBackend() {}
+	virtual Error Open(CpuHdmiMapping* mapping) = 0;
+	virtual void Close() = 0;
+	virtual Error BackSlot(std::uint8_t* slot) = 0;
+	virtual Error Present(std::uint8_t slot, std::uint32_t poll_us, MenuDisplayInfo* info) = 0;
+	virtual Error PollScanout(MenuDisplayInfo* info)
+	{
+		(void)info;
+		return {};
+	}
+	virtual Error SetScanoutCrop(bool crop_960)
+	{
+		(void)crop_960;
+		return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
+	}
+};
+
+std::unique_ptr<CpuHdmiBackend> CreateLinuxCpuHdmiBackend(Hardware& hardware);
+
+// Optional CPU-side premultiplied ARGB8888 UI overlay snapshot (1280x720).
+struct CpuHdmiOverlayView {
+	const std::uint32_t* pixels = nullptr;
+	unsigned stride_words = 1280u;
+	bool left_pillarbox_nonempty = false;
+	bool right_pillarbox_nonempty = false;
+	bool center_nonempty = false;
+	std::array<std::uint8_t, 720> row_center_nonempty{};
+};
+
+// Capture frame encodings emitted into DE25 native capture DDR slots.
+enum class CpuHdmiCaptureFormat : std::uint8_t {
+	bgrx8888 = 0, // FVC1: 32-bit BGRX pixels, 800-word row stride
+	rgb565 = 1,   // FV56: 16-bit packed RGB565 pixels, 400-word (1600-byte) row stride
+	index8 = 2,   // FVI1: 8-bit VGA DAC indices, 200-word (800-byte) stride + 1 KiB LUT
+};
+
+// L1-line-buffered nearest/bilinear scaler from pc386 FVC1/FV56/FVI1 capture
+// slots (up to 800x600) into centered 960x720 inside a 1280x720 BGRA8888 slot
+// with opaque alpha (0xFF), opaque-black sidebars, optional CRT effects, and
+// optional single-pass premultiplied-alpha UI overlay compositing.
+class CpuHdmiScaler {
+public:
+	static constexpr unsigned kMaxSourceWidth = 800;
+	static constexpr unsigned kMaxSourceHeight = 600;
+	static constexpr unsigned kCaptureStrideWords = 800;
+	static constexpr unsigned kCaptureRgb565StrideWords = 400;
+	static constexpr unsigned kCaptureIndex8StrideWords = 200;
+	static constexpr std::size_t kCapturePaletteByteOffset = 0x1FF800u;
+	static constexpr std::size_t kCapturePaletteWordOffset = kCapturePaletteByteOffset / 4u;
+	static constexpr unsigned kOutWidth = 1280;
+	static constexpr unsigned kOutHeight = 720;
+	static constexpr unsigned kOutStrideWords = 1280;
+	static constexpr unsigned kOverlayWidth = kOutWidth;
+	static constexpr unsigned kOverlayHeight = kOutHeight;
+	static constexpr unsigned kOverlayStrideWords = kOutStrideWords;
+	static constexpr unsigned kOverlaySlotCount = 2;
+	static constexpr std::size_t kOverlaySlotBytes = 4u * 1024u * 1024u;
+	static constexpr std::size_t kOverlayViewBytes = kOverlaySlotCount * kOverlaySlotBytes;
+	static constexpr unsigned kPictureLeft = 160;
+	static constexpr unsigned kPictureWidth = 960;
+	static constexpr unsigned kPictureHeight = 720;
+	static constexpr unsigned kBloomWidth = kPictureWidth / 4;
+	static constexpr unsigned kBloomRingRows = 9;
+	static constexpr unsigned kBloomRadiusY = 4;
+	static constexpr unsigned kMaskedRingRows = kBloomRadiusY + 1;
+	static constexpr std::uint32_t kOpaqueAlphaMask = 0xFF000000u;
+
+	CpuHdmiScaler();
+
+	static void AnalyzeOverlay(const std::uint32_t* src, unsigned src_stride_words,
+		CpuHdmiOverlayView* out);
+	static void CompositeOverlayOverBlack(const CpuHdmiOverlayView* overlay,
+		std::uint32_t* dst, unsigned dst_stride_words,
+		unsigned oy_begin, unsigned oy_end);
+	static void FillCroppedBlack(std::uint32_t* dst);
+
+	void ClearPillarboxes(std::uint32_t* dst, unsigned dst_stride_words) const;
+	void InvalidateFrameCache();
+	void ScaleFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
+		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode,
+		std::uint32_t* dst, unsigned dst_stride_words);
+	void ScaleFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
+		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
+		std::uint32_t* dst, unsigned dst_stride_words);
+	void ScaleFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
+		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
+		std::uint32_t* dst, unsigned dst_stride_words,
+		const CpuHdmiOverlayView* overlay);
+	void ScaleFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
+		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
+		std::uint32_t* dst, unsigned dst_stride_words,
+		const CpuHdmiOverlayView* overlay,
+		CpuHdmiCaptureFormat format, const std::uint32_t* palette = nullptr);
+	void ScaleBand(const volatile std::uint32_t* src, unsigned src_stride_words,
+		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode,
+		std::uint32_t* dst, unsigned dst_stride_words,
+		unsigned oy_begin, unsigned oy_end);
+	void ScaleBand(const volatile std::uint32_t* src, unsigned src_stride_words,
+		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
+		std::uint32_t* dst, unsigned dst_stride_words,
+		unsigned oy_begin, unsigned oy_end);
+	void ScaleBandEx(const volatile std::uint32_t* src, unsigned src_stride_words,
+		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
+		std::uint32_t* dst, unsigned dst_stride_words,
+		unsigned oy_begin, unsigned oy_end,
+		bool write_pillarboxes, std::uint32_t frame_token,
+		const CpuHdmiOverlayView* overlay = nullptr,
+		CpuHdmiCaptureFormat format = CpuHdmiCaptureFormat::bgrx8888,
+		const std::uint32_t* palette = nullptr);
+	static void SourceRowsForBand(unsigned src_h, CpuHdmiScaleMode mode,
+		unsigned oy_begin, unsigned oy_end, unsigned* sy_begin, unsigned* sy_end);
+	static void SourceRowsForBand(unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
+		unsigned oy_begin, unsigned oy_end, unsigned* sy_begin, unsigned* sy_end);
+
+private:
+	void EnsureLuts(unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt);
+	void ScaleHorizRow(const volatile std::uint32_t* src, unsigned src_stride_words,
+		unsigned sy, unsigned src_w, std::uint32_t* dst_h_row,
+		CpuHdmiScaleMode mode, CpuHdmiCaptureFormat format,
+		const std::uint32_t* palette);
+	const std::uint32_t* EnsureHorizRow(const volatile std::uint32_t* src,
+		unsigned src_stride_words, unsigned src_w, CpuHdmiScaleMode mode,
+		unsigned sy, unsigned h_slot_sy[2], CpuHdmiCaptureFormat format,
+		const std::uint32_t* palette);
+
+	alignas(64) std::uint32_t compact_row_[kCaptureRgb565StrideWords]{};
+	alignas(64) std::uint32_t src_row_[kMaxSourceWidth];
+	alignas(64) std::uint32_t h_row_[2][kPictureWidth];
+	alignas(64) std::uint32_t masked_ring_[kMaskedRingRows][kPictureWidth];
+	alignas(64) std::uint32_t bloom_bright_padded_[4 + kBloomWidth + 4];
+	alignas(64) std::uint32_t bloom_h_ring_[kBloomRingRows][kBloomWidth];
+	alignas(64) std::uint32_t out_row_scratch_[kPictureWidth]{};
+
+	unsigned cached_w_ = 0;
+	unsigned cached_h_ = 0;
+	CpuHdmiScaleMode cached_mode_ = CpuHdmiScaleMode::bilinear;
+	unsigned cached_crt_h_ = 0;
+	CpuHdmiCrtMode cached_crt_ = CpuHdmiCrtMode::none;
+	bool crt_luts_valid_ = false;
+
+	// Contiguous-stripe frame cache state (only active when frame_token != 0).
+	std::uint32_t cached_frame_token_ = 0;
+	const volatile std::uint32_t* cached_src_ = nullptr;
+	unsigned cached_src_stride_ = 0;
+	unsigned cached_frame_w_ = 0;
+	unsigned cached_frame_h_ = 0;
+	CpuHdmiScaleMode cached_frame_mode_ = CpuHdmiScaleMode::bilinear;
+	CpuHdmiCrtMode cached_frame_crt_ = CpuHdmiCrtMode::none;
+	CpuHdmiCaptureFormat cached_frame_format_ = CpuHdmiCaptureFormat::bgrx8888;
+	const std::uint32_t* cached_frame_palette_ = nullptr;
+	unsigned cached_next_oy_ = 0;
+	unsigned cached_h_slot_sy_[2] = {~0u, ~0u};
+	unsigned cached_next_r_ = 0;
+	unsigned cached_last_bloom_sy_ = ~0u;
+	unsigned cached_last_bloom_ring_ = 0;
+
+	std::array<std::uint16_t, kPictureWidth> x_idx0_{};
+	std::array<std::uint16_t, kPictureWidth> x_idx1_{};
+	std::array<std::uint16_t, kPictureWidth> x_w_{};
+	alignas(64) std::uint8_t x_w8_[kPictureWidth * 4]{};
+	alignas(64) std::uint8_t x_invw8_[kPictureWidth * 4]{};
+	std::array<std::uint16_t, kPictureHeight> y_idx0_{};
+	std::array<std::uint16_t, kPictureHeight> y_idx1_{};
+	std::array<std::uint16_t, kPictureHeight> y_w_{};
+	alignas(64) std::uint8_t scan_gain_[kPictureHeight]{};
+};
+
+// Persistent sibling-core band helper used to parallelize scaling across dual
+// Cortex-A76 cores on DE25-Nano (and testable on host/TSan).
+class CpuHdmiBandHelper {
+public:
+	CpuHdmiBandHelper() = default;
+	~CpuHdmiBandHelper();
+
+	CpuHdmiBandHelper(const CpuHdmiBandHelper&) = delete;
+	CpuHdmiBandHelper& operator=(const CpuHdmiBandHelper&) = delete;
+
+	bool Start(int cpu, bool realtime);
+	void Stop();
+	bool Active() const { return active_; }
+	void InvalidateFrameCache() { scaler_.InvalidateFrameCache(); }
+
+	void Dispatch(const volatile std::uint32_t* src, unsigned src_stride_words,
+		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
+		std::uint32_t* dst, unsigned dst_stride_words,
+		unsigned oy_begin, unsigned oy_end,
+		bool write_pillarboxes, std::uint32_t frame_token,
+		const CpuHdmiOverlayView* overlay = nullptr,
+		CpuHdmiCaptureFormat format = CpuHdmiCaptureFormat::bgrx8888,
+		const std::uint32_t* palette = nullptr);
+	void Wait();
+
+private:
+	struct Job {
+		const volatile std::uint32_t* src = nullptr;
+		unsigned src_stride_words = 0;
+		unsigned src_w = 0;
+		unsigned src_h = 0;
+		CpuHdmiScaleMode mode = CpuHdmiScaleMode::bilinear;
+		CpuHdmiCrtMode crt = CpuHdmiCrtMode::none;
+		std::uint32_t* dst = nullptr;
+		unsigned dst_stride_words = 0;
+		unsigned oy_begin = 0;
+		unsigned oy_end = 0;
+		bool write_pillarboxes = true;
+		std::uint32_t frame_token = 0;
+		const CpuHdmiOverlayView* overlay = nullptr;
+		CpuHdmiCaptureFormat format = CpuHdmiCaptureFormat::bgrx8888;
+		const std::uint32_t* palette = nullptr;
+	};
+
+	void ThreadMain(int cpu, bool realtime);
+
+	CpuHdmiScaler scaler_;
+	std::thread thread_;
+	std::mutex mutex_;
+	std::condition_variable cv_work_;
+	std::condition_variable cv_done_;
+	std::atomic<std::uint64_t> job_seq_{0};
+	std::atomic<std::uint64_t> done_seq_{0};
+	std::atomic<bool> stop_flag_{false};
+	std::atomic<bool> worker_sleeping_{false};
+	std::atomic<bool> waiter_sleeping_{false};
+	std::uint64_t dispatched_seq_ = 0;
+	bool active_ = false;
+	bool has_job_ = false;
+	bool job_done_ = true;
+	Job job_;
+};
+
+class CpuHdmiWorker {
+public:
+	CpuHdmiWorker() = default;
+	~CpuHdmiWorker();
+
+	CpuHdmiWorker(const CpuHdmiWorker&) = delete;
+	CpuHdmiWorker& operator=(const CpuHdmiWorker&) = delete;
+
+	Error Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdmiBackend> backend,
+		CpuHdmiStatus* result, bool initial_overlay_visible = false);
+	CpuHdmiStatus Status() const;
+	CpuHdmiStatus Stop();
+	bool Running() const;
+	Error DupOverlayFd(int* fd) const;
+	Error OverlayBackSlot(std::uint8_t* slot) const;
+	Error PublishOverlaySlot(std::uint8_t slot, MenuDisplayInfo* info);
+	void SetOverlayVisible(bool visible);
+	std::uint64_t OverlayFramesComposited() const;
+
+private:
+	struct OverlaySlotBuffer {
+		std::vector<std::uint32_t> pixels;
+		CpuHdmiOverlayView view;
+	};
+
+	Error InitOverlayStorageLocked(bool initial_visible);
+	void TeardownOverlayStorage();
+	void Run(CpuHdmiRequest request, CpuHdmiMapping mapping, std::array<std::uint32_t, 3> initial,
+		int helper_cpu);
+
+	mutable std::mutex mutex_;
+	std::unique_ptr<CpuHdmiBackend> backend_;
+	std::thread thread_;
+	std::atomic<bool> stop_requested_{false};
+	std::atomic<bool> running_{false};
+	std::uint64_t start_ns_ = 0;
+	std::uint64_t end_ns_ = 0;
+	CpuHdmiStatus status_;
+
+	mutable std::mutex publish_mutex_;
+	mutable std::mutex overlay_mutex_;
+	std::atomic<std::uint64_t> overlay_seq_{0};
+	int overlay_memfd_ = -1;
+	std::uint8_t* overlay_map_ = nullptr;
+	OverlaySlotBuffer overlay_buffers_[3];
+	bool overlay_visible_ = false;
+	bool has_published_overlay_ = false;
+	std::uint8_t overlay_front_slot_ = 0;
+	std::uint32_t overlay_displayed_seq_ = 0;
+	int render_idx_ = -1;
+	int pending_idx_ = -1;
+	std::uint64_t overlay_frames_composited_ = 0;
+};
+
+} // namespace mister

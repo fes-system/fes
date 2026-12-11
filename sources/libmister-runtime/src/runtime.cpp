@@ -5,6 +5,7 @@
 #include "native/atari_st_geometry.hpp"
 
 #include "libmister-runtime/runtime.h"
+#include "linux/cpu_hdmi.hpp"
 #include "linux/native_capture.hpp"
 #include "native/diagnostic.hpp"
 #include "native/media_data.hpp"
@@ -132,7 +133,11 @@ void OfferPC386Capture(const CoreDescriptor& descriptor, const std::string& test
 	de25 = de25 && !test_reader.empty();
 #endif
 	if ((!de10 && !de25) || abi.id != native::generated::FesComputerABIID ||
-		descriptor.abi.major != 1 || descriptor.abi.minor != 1 || descriptor.core.id != "fes.pc386") return;
+		descriptor.abi.major != 1 || descriptor.abi.minor != 1) return;
+	// The capture belongs to a pc386 machine, whatever its core id.
+	if (std::none_of(descriptor.interfaces.begin(), descriptor.interfaces.end(), [](const CoreInterface& item) {
+		return item.id == native::generated::FesComputerInterfacePc386MachineID && item.required && item.major == 1;
+	})) return;
 	for (const auto& declared : descriptor.interfaces) {
 		if (declared.id != PC386CaptureID || declared.required || declared.major != 1 || declared.minor != 0) continue;
 		// The protocol projects the intersection of this ABI and the package
@@ -205,6 +210,11 @@ public:
 			std::lock_guard<std::mutex> lock(mutex_);
 			stopping_ = true;
 			capture_.Retire();
+			if (cpu_hdmi_active_ || cpu_hdmi_.Running()) {
+				(void)cpu_hdmi_.Stop();
+				cpu_hdmi_active_ = false;
+				cpu_hdmi_overlay_visible_ = false;
+			}
 			faults_.clear();
 		}
 		condition_.notify_all();
@@ -359,6 +369,11 @@ public:
   if(!fd||!blitter||!blitter_minor)return Invalid("missing menu window output");
   std::lock_guard<std::mutex> lock(mutex_);
   Error error=AdmitMenuGeneration(generation);if(!error.ok())return error;
+  if(cpu_hdmi_active_) {
+   *blitter=false;*blitter_minor=0;
+   if(frame_mapping)*frame_mapping=false;
+   return cpu_hdmi_.DupOverlayFd(fd);
+  }
   if(status_.menu_display.frame_mapping&&(!permit_frame_mapping||!frame_mapping||status_.menu_display.blitter))
    return {ErrorCode::unsupported_interface,"menu grant requires per-frame unmapping before commit","menu"};
   *blitter=status_.menu_display.blitter;*blitter_minor=status_.menu_display.blitter_minor;
@@ -372,7 +387,9 @@ public:
   Error error=AdmitMenuGeneration(generation);if(!error.ok())return error;
   if(!preparation_.expired())return Busy("one menu preparation is already outstanding");
   std::unique_ptr<MenuFrame> frame(new MenuFrame);
-  error=hardware_.MenuBackSlot(&frame->slot_);if(!error.ok())return error;
+  error=cpu_hdmi_active_?cpu_hdmi_.OverlayBackSlot(&frame->slot_)
+   :hardware_.MenuBackSlot(&frame->slot_);
+  if(!error.ok())return error;
   if(prepared_generation_!=generation) {prepared_generation_=generation;preparations_=0;}
   frame->preparation_=std::make_shared<int>(0);frame->generation_=generation;frame->preparation_count_=++preparations_;
   preparation_=frame->preparation_;*output=std::move(frame);return {};
@@ -381,6 +398,7 @@ public:
  {
   if(!output)return Invalid("missing menu completion output");
   bool session=false;
+  bool use_cpu_hdmi=false;
   {
    std::lock_guard<std::mutex> lock(mutex_);
    Error error=AdmitMenuGeneration(generation);if(!error.ok())return error;
@@ -392,10 +410,28 @@ public:
    busy_=true;
    menu_frame_busy_=true;
    session=status_.menu_display.session;
+   use_cpu_hdmi=cpu_hdmi_active_;
   }
-  MenuDisplayInfo info;const Error error=hardware_.PresentMenuSlot(frame.slot_,frame.draw_,&info);
+  MenuDisplayInfo info;
+  const Error error=use_cpu_hdmi
+   ?cpu_hdmi_.PublishOverlaySlot(frame.slot_,&info)
+   :hardware_.PresentMenuSlot(frame.slot_,frame.draw_,&info);
   frame.preparation_.reset();
   if(!error.ok()) {
+   if(use_cpu_hdmi) {
+    {
+     std::lock_guard<std::mutex> lock(mutex_);
+     cpu_hdmi_active_=cpu_hdmi_.Running();
+     if(!cpu_hdmi_active_) {
+      cpu_hdmi_overlay_visible_=false;
+      status_.menu_display.available=false;
+      status_.menu_display.generation=0;
+     }
+     status_.menu_display.error=error;
+     busy_=false;menu_frame_busy_=false;
+    }
+    condition_.notify_all();return error;
+   }
    if(session) {
     // Display ownership is revoked without retiring the running generation.
     // Hardware only disables the plane; this branch can never program idle.
@@ -428,7 +464,9 @@ public:
    // enabled, faulted and quiesced facts stay published, because a client
    // that sees no live evidence at all presents into a loss the runtime has
    // given up on.
-   status_.menu_display.live.scanout_frame=hardware_.menu_display().live.scanout_frame;
+   status_.menu_display.live.scanout_frame=use_cpu_hdmi
+    ?MenuScanoutFrame::matching
+    :hardware_.menu_display().live.scanout_frame;
    // A new completed frame retires only the prior presentation error.
    // Lifecycle failures remain independently visible in status_.error.
    status_.menu_display.error={};busy_=false;menu_frame_busy_=false;*output=info;
@@ -441,6 +479,8 @@ public:
  {
   if(!ValidPackageId(package_id)||!generation||(!visible&&launcher_focus))return Invalid("invalid session display request");
   bool shown=false;std::uint64_t shown_generation=0;
+  bool keep_cpu_hdmi=false;
+  bool stop_cpu_hdmi=false;
   {
    std::unique_lock<std::mutex> lock(mutex_);
    WaitForMenuFrame(lock);
@@ -455,11 +495,60 @@ public:
      interface.major==1&&interface.minor==0)
      capable=true;
    if(!capable)return {ErrorCode::unsupported_interface,"session display is unavailable","menu"};
+   keep_cpu_hdmi=cpu_hdmi_active_&&cpu_hdmi_.Running();
+   stop_cpu_hdmi=cpu_hdmi_active_&&!keep_cpu_hdmi;
    shown=status_.menu_display.available;shown_generation=status_.menu_display.generation;
-   if(visible&&shown&&status_.menu_display.launcher_focus==launcher_focus)return {};
+   if(!stop_cpu_hdmi&&(visible?(shown&&status_.menu_display.launcher_focus==launcher_focus)
+    :(keep_cpu_hdmi&&!shown&&!status_.menu_display.launcher_focus)))return {};
    if(visible&&!shown&&next_menu_generation_==std::numeric_limits<std::uint64_t>::max())return Invalid("menu generation exhausted");
    // Moving focus on a shown plane keeps its generation and preparation.
    busy_=true;if(!visible||!shown)preparation_.reset();
+  }
+  if(keep_cpu_hdmi) {
+   // Hardware keeps the scanout plane open while CPU HDMI owns it; only
+   // input focus and key/controller suppression change on the hardware side.
+   const Error error=hardware_.SetSessionDisplay(true,launcher_focus);
+   if(!error.ok())Log("session_display","","",visible?"show":"close",error);
+   if(error.ok())cpu_hdmi_.SetOverlayVisible(visible);
+   {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(error.ok()) {
+     cpu_hdmi_overlay_visible_=visible;
+     status_.menu_display=hardware_.menu_display();
+     status_.menu_display.session=true;status_.menu_display.core_generation=generation;
+     status_.menu_display.package_id=package_id;
+     status_.menu_display.blitter=false;status_.menu_display.blitter_minor=0;
+     status_.menu_display.frame_mapping=false;
+     status_.menu_display.available=visible;
+     status_.menu_display.launcher_focus=visible&&launcher_focus;
+     status_.menu_display.generation=visible?(shown?shown_generation:++next_menu_generation_):0;
+     status_.menu_display.live.scanout_frame=visible?MenuScanoutFrame::matching:MenuScanoutFrame::unknown;
+    } else {
+     status_.menu_display=hardware_.menu_display();
+     status_.menu_display.session=true;status_.menu_display.core_generation=generation;
+     status_.menu_display.package_id=package_id;
+     status_.menu_display.blitter=false;status_.menu_display.blitter_minor=0;
+     status_.menu_display.frame_mapping=false;
+     status_.menu_display.available=cpu_hdmi_overlay_visible_;
+     status_.menu_display.generation=cpu_hdmi_overlay_visible_?shown_generation:0;
+    }
+    busy_=false;
+   }
+   condition_.notify_all();return error;
+  }
+  if(stop_cpu_hdmi) {
+   (void)cpu_hdmi_.Stop();
+   std::lock_guard<std::mutex> lock(mutex_);
+   cpu_hdmi_active_=false;
+   cpu_hdmi_overlay_visible_=false;
+   status_.menu_display=hardware_.menu_display();
+   status_.menu_display.session=true;status_.menu_display.core_generation=generation;
+   status_.menu_display.package_id=package_id;
+   status_.menu_display.generation=status_.menu_display.available?shown_generation:0;
+   shown=status_.menu_display.available;shown_generation=status_.menu_display.generation;
+   if((visible==shown)&&(!visible||status_.menu_display.launcher_focus==launcher_focus)) {
+    busy_=false;condition_.notify_all();return {};
+   }
   }
   const Error error=hardware_.SetSessionDisplay(visible,launcher_focus);
   // A subsequent show can replace the status error from the first close.
@@ -1361,6 +1450,193 @@ public:
 		return error;
 	}
 
+#ifdef MISTER_RUNTIME_TESTING
+	void SetCpuHdmiBackendFactory(std::function<std::unique_ptr<CpuHdmiBackend>()> factory)
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		cpu_hdmi_factory_ = std::move(factory);
+	}
+#endif
+
+	Error CpuHdmi(const CpuHdmiRequest& request, CpuHdmiStatus* result)
+	{
+		if (!result) return Invalid("missing CPU HDMI status output");
+		if (request.action == CpuHdmiAction::status) {
+			*result = cpu_hdmi_.Status();
+			return {};
+		}
+		if (request.action == CpuHdmiAction::stop) {
+			std::uint64_t core_gen = 0, menu_gen = 0;
+			bool overlay_was_open = false;
+			std::string pkg_id;
+			{
+				std::unique_lock<std::mutex> lock(mutex_);
+				WaitForMenuFrame(lock);
+				if (busy_) return Busy("core lifecycle mutation is busy");
+				if (!cpu_hdmi_active_) {
+					*result = cpu_hdmi_.Status();
+					return {};
+				}
+				busy_ = true;
+				overlay_was_open = cpu_hdmi_overlay_visible_;
+				core_gen = status_.generation;
+				menu_gen = status_.menu_display.generation;
+				pkg_id = status_.active_package.package_id;
+				preparation_.reset();
+			}
+			*result = cpu_hdmi_.Stop();
+			if (!overlay_was_open) (void)hardware_.SetSessionDisplay(false, false);
+			{
+				std::lock_guard<std::mutex> lock(mutex_);
+				cpu_hdmi_active_ = false;
+				cpu_hdmi_overlay_visible_ = false;
+				if (status_.state == State::running_development && status_.generation == core_gen) {
+					status_.menu_display = hardware_.menu_display();
+					status_.menu_display.session = true;
+					status_.menu_display.core_generation = core_gen;
+					status_.menu_display.package_id = pkg_id;
+					if (overlay_was_open && status_.menu_display.available) {
+						status_.menu_display.generation =
+							(next_menu_generation_ == std::numeric_limits<std::uint64_t>::max())
+								? menu_gen
+								: ++next_menu_generation_;
+					} else {
+						status_.menu_display.available = false;
+						status_.menu_display.launcher_focus = false;
+						status_.menu_display.generation = 0;
+					}
+				}
+				busy_ = false;
+			}
+			condition_.notify_all();
+			return {};
+		}
+		if (request.cpu >= 64 || request.poll_us < 10 || request.poll_us > 5000)
+			return Invalid("invalid CPU HDMI parameters");
+
+		bool cleanup_previous = false;
+		bool overlay_was_open = false;
+		bool open_display = false;
+		std::uint64_t core_gen = 0, menu_gen = 0;
+		std::string pkg_id, system_name, core_name;
+		std::unique_ptr<CpuHdmiBackend> backend;
+		{
+			std::unique_lock<std::mutex> lock(mutex_);
+			WaitForMenuFrame(lock);
+			if (busy_ || !started_ || stopping_ || pending_fault_generation_ ||
+				status_.state != State::running_development)
+				return Busy("CPU HDMI requires an active core");
+			if (MenuFrameOutstanding())
+				return Busy("menu presentation is busy");
+			if (cpu_hdmi_active_ && cpu_hdmi_.Running())
+				return Busy("CPU HDMI presenter is already running");
+			const auto& desc = status_.active_package.descriptor;
+			const auto& ifaces = status_.capabilities.active_interfaces;
+			const bool has_session = std::any_of(ifaces.begin(), ifaces.end(), [](const SupportedInterface& item) {
+				return item.id == native::generated::FesComputerInterfaceVideoSessionDisplayID &&
+					item.major == 1 && item.minor == 0;
+			});
+			const bool has_capture = std::any_of(ifaces.begin(), ifaces.end(), [](const SupportedInterface& item) {
+				return item.id == PC386CaptureID && item.major == 1 && item.minor == 0;
+			});
+			if (desc.target.platform != "de25_nano" || !has_session || !has_capture)
+				return {ErrorCode::unsupported_target,
+					"active package does not support DE25 CPU HDMI capture path", "menu"};
+			cleanup_previous = cpu_hdmi_active_;
+			overlay_was_open = status_.menu_display.available;
+			open_display = !hardware_.menu_display().available;
+			if (overlay_was_open && next_menu_generation_ == std::numeric_limits<std::uint64_t>::max())
+				return Invalid("menu generation exhausted");
+			core_gen = status_.generation;
+			menu_gen = status_.menu_display.generation;
+			pkg_id = status_.active_package.package_id;
+			system_name = status_.system;
+			core_name = status_.core;
+#ifdef MISTER_RUNTIME_TESTING
+			backend = cpu_hdmi_factory_ ? cpu_hdmi_factory_() : CreateLinuxCpuHdmiBackend(hardware_);
+#else
+			backend = CreateLinuxCpuHdmiBackend(hardware_);
+#endif
+			busy_ = true;
+			preparation_.reset();
+		}
+		if (cleanup_previous) {
+			(void)cpu_hdmi_.Stop();
+			std::lock_guard<std::mutex> lock(mutex_);
+			cpu_hdmi_active_ = false;
+			cpu_hdmi_overlay_visible_ = false;
+			status_.menu_display = hardware_.menu_display();
+			status_.menu_display.session = true;
+			status_.menu_display.core_generation = core_gen;
+			status_.menu_display.package_id = pkg_id;
+			if (overlay_was_open && status_.menu_display.available) {
+				status_.menu_display.generation = menu_gen;
+			} else {
+				status_.menu_display.available = false;
+				status_.menu_display.launcher_focus = false;
+				status_.menu_display.generation = 0;
+			}
+			open_display = !hardware_.menu_display().available;
+			menu_gen = status_.menu_display.generation;
+		}
+		bool opened_hw_display = false;
+		if (open_display) {
+			const Error disp_err = hardware_.SetSessionDisplay(true, false);
+			if (!disp_err.ok()) {
+				{
+					std::lock_guard<std::mutex> lock(mutex_);
+					status_.menu_display = hardware_.menu_display();
+					status_.menu_display.session = true;
+					status_.menu_display.core_generation = core_gen;
+					status_.menu_display.package_id = pkg_id;
+					status_.menu_display.available = false;
+					status_.menu_display.launcher_focus = false;
+					status_.menu_display.generation = 0;
+					busy_ = false;
+				}
+				condition_.notify_all();
+				Log("cpu_hdmi", system_name, core_name, "show", disp_err);
+				return disp_err;
+			}
+			opened_hw_display = true;
+		}
+		const Error started = cpu_hdmi_.Start(request, std::move(backend), result, overlay_was_open);
+		if (!started.ok() && opened_hw_display && !overlay_was_open)
+			(void)hardware_.SetSessionDisplay(false, false);
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			cpu_hdmi_active_ = started.ok();
+			cpu_hdmi_overlay_visible_ = started.ok() && overlay_was_open;
+			status_.menu_display = hardware_.menu_display();
+			status_.menu_display.session = true;
+			status_.menu_display.core_generation = core_gen;
+			status_.menu_display.package_id = pkg_id;
+			if (started.ok()) {
+				status_.menu_display.blitter = false;
+				status_.menu_display.blitter_minor = 0;
+				status_.menu_display.frame_mapping = false;
+				status_.menu_display.available = overlay_was_open;
+				if (overlay_was_open) {
+					status_.menu_display.generation = ++next_menu_generation_;
+					status_.menu_display.live.scanout_frame = MenuScanoutFrame::matching;
+				} else {
+					status_.menu_display.launcher_focus = false;
+					status_.menu_display.generation = 0;
+				}
+			} else if (overlay_was_open) {
+				status_.menu_display.generation = status_.menu_display.available ? menu_gen : 0;
+			} else {
+				status_.menu_display.available = false;
+				status_.menu_display.launcher_focus = false;
+				status_.menu_display.generation = 0;
+			}
+			busy_ = false;
+		}
+		condition_.notify_all();
+		if (!started.ok()) Log("cpu_hdmi", system_name, core_name, "start", started);
+		return started;
+	}
+
 	Error Stop(bool dreamcast_only = false)
 	{
 		LogRecord immediate;
@@ -1502,6 +1778,12 @@ public:
 	void RetireCoreGeneration()
 	{
 		capture_.Retire();
+		if (cpu_hdmi_active_ || cpu_hdmi_.Running()) {
+			(void)cpu_hdmi_.Stop();
+			cpu_hdmi_active_ = false;
+			cpu_hdmi_overlay_visible_ = false;
+			preparation_.reset();
+		}
 		active_generation_ = 0;
 		keyboard_snapshots_.clear();
 		keyboard_generation_ = 0;
@@ -1527,6 +1809,8 @@ public:
  Error AdmitMenuGeneration(std::uint64_t generation) const {
   if(busy_||menu_mutation_waiters_||!started_||pending_fault_generation_||!status_.menu_display.available)
    return Busy("menu display is unavailable");
+  if(cpu_hdmi_active_&&!cpu_hdmi_overlay_visible_)
+   return Busy("CPU HDMI overlay is hidden");
   if(status_.menu_display.session) {
    if(status_.state!=State::running_development||!active_generation_||
     status_.menu_display.core_generation!=active_generation_||status_.generation!=active_generation_||
@@ -1898,6 +2182,12 @@ public:
 	std::deque<KeyboardHidRows> keyboard_snapshots_;
 	const std::string test_capture_reader_;
 	NativeCaptureWorker capture_;
+	CpuHdmiWorker cpu_hdmi_;
+	bool cpu_hdmi_active_ = false;
+	bool cpu_hdmi_overlay_visible_ = false;
+#ifdef MISTER_RUNTIME_TESTING
+	std::function<std::unique_ptr<CpuHdmiBackend>()> cpu_hdmi_factory_;
+#endif
 	std::thread fault_thread_;
 	std::thread keyboard_thread_;
 };
@@ -1907,6 +2197,10 @@ Runtime::Runtime(Hardware& hardware, LogSink& log)
 #ifdef MISTER_RUNTIME_TESTING
 Runtime::Runtime(Hardware& hardware, LogSink& log, const std::string& test_instance, const std::string& test_capture_reader)
 	: impl_(new Impl(hardware, log, &test_instance, test_capture_reader)) {}
+void Runtime::SetCpuHdmiBackendFactory(std::function<std::unique_ptr<CpuHdmiBackend>()> factory)
+{
+	impl_->SetCpuHdmiBackendFactory(std::move(factory));
+}
 #endif
 
 Runtime::~Runtime() = default;
@@ -1914,6 +2208,11 @@ Runtime::~Runtime() = default;
 Error Runtime::NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result)
 {
 	return impl_->NativeCapture(request, result);
+}
+
+Error Runtime::CpuHdmi(const CpuHdmiRequest& request, CpuHdmiStatus* result)
+{
+	return impl_->CpuHdmi(request, result);
 }
 
 Error Runtime::Start(const std::string& directory, const std::string& id) { return impl_->Start(directory, id); }

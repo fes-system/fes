@@ -113,7 +113,7 @@ class ReceiptTest(unittest.TestCase):
             source = root / "platform/internal/btagent/agent.go"
             source.parent.mkdir(parents=True)
             source.write_text("package btagent\n")
-            (root / "platform/go.mod").write_text("module github.com/DeanoC/fes/platform\n")
+            (root / "platform/go.mod").write_text("module github.com/fes-system/fes/platform\n")
             (root / "platform/go.sum").write_text("dependency checksum\n")
             driver = root / "scripts/platform.py"
             driver.parent.mkdir(parents=True)

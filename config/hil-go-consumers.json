@@ -92,6 +92,7 @@
           "packages": [
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
+            "sources/FogCast/appliance/softwarecontrol",
             "sources/FogCast/atarist",
             "sources/FogCast/cmd/fes-catalog-publish",
             "sources/FogCast/corecatalog",
@@ -177,6 +178,7 @@
           ],
           "packages": [
             "sources/FogCast/appliance/software",
+            "sources/FogCast/appliance/softwarecontrol",
             "sources/FogCast/atarist",
             "sources/FogCast/cmd/fes-catalog-publish",
             "sources/FogCast/corecatalog",
@@ -308,6 +310,22 @@
       ],
       "role": "image"
     },
+    "fes-os-select": {
+      "graphs": [
+        {
+          "embed_patterns": [],
+          "embedded": [],
+          "packages": [
+            "platform/cmd/fes-os-select",
+            "platform/internal/dualboot"
+          ],
+          "targets": [
+            "linux-armv7"
+          ]
+        }
+      ],
+      "role": "image"
+    },
     "fes-parts": {
       "graphs": [
         {
@@ -386,7 +404,6 @@
             "sources/FogCast/internal/spectrumsnapshots",
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
@@ -447,7 +464,6 @@
             "sources/FogCast/internal/spectrumsnapshots",
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
             "sources/FogCast/librarymedia",
@@ -568,7 +584,6 @@
             "sources/FogCast/internal/spectrumsnapshots",
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
@@ -630,7 +645,6 @@
             "sources/FogCast/internal/spectrumsnapshots",
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
             "sources/FogCast/librarymedia",
@@ -709,7 +723,6 @@
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
             "sources/FogCast/internal/version",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
@@ -777,7 +790,6 @@
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
             "sources/FogCast/internal/version",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
@@ -806,12 +818,14 @@
         {
           "embed_patterns": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
+            "sources/FogCast/internal/hostapi/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
+            "sources/FogCast/internal/hostapi/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -864,7 +878,6 @@
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
             "sources/FogCast/internal/version",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
@@ -898,12 +911,14 @@
         {
           "embed_patterns": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
+            "sources/FogCast/internal/hostapi/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
+            "sources/FogCast/internal/hostapi/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -951,7 +966,6 @@
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
             "sources/FogCast/internal/version",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
@@ -977,12 +991,14 @@
         {
           "embed_patterns": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
+            "sources/FogCast/internal/hostapi/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
+            "sources/FogCast/internal/hostapi/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -1019,7 +1035,6 @@
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
             "sources/FogCast/internal/version",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
@@ -1100,6 +1115,8 @@
           ],
           "packages": [
             "sources/FogCast/appliance/blockprobe",
+            "sources/FogCast/appliance/software",
+            "sources/FogCast/appliance/softwarecontrol",
             "sources/FogCast/atarist",
             "sources/FogCast/cmd/fogcast-tenfoot",
             "sources/FogCast/corecatalog",
@@ -1121,7 +1138,6 @@
             "sources/FogCast/internal/spectrumsnapshots",
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/kitlease",
             "sources/FogCast/launcherconfig",
@@ -1204,6 +1220,8 @@
           ],
           "packages": [
             "sources/FogCast/appliance/blockprobe",
+            "sources/FogCast/appliance/software",
+            "sources/FogCast/appliance/softwarecontrol",
             "sources/FogCast/atarist",
             "sources/FogCast/cmd/fogcast-tenfoot",
             "sources/FogCast/corecatalog",
@@ -1223,7 +1241,6 @@
             "sources/FogCast/internal/spectrumsnapshots",
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/kitlease",
             "sources/FogCast/launcherconfig",
@@ -1251,6 +1268,28 @@
         }
       ],
       "role": "kit-and-host"
+    },
+    "kit-software-notices": {
+      "graphs": [
+        {
+          "embed_patterns": [],
+          "embedded": [],
+          "packages": [
+            "sources/FogCast/cmd/kit-software-notices"
+          ],
+          "targets": [
+            "darwin-arm64",
+            "darwin-arm64-cgo",
+            "darwin-arm64-sdl3",
+            "linux-amd64",
+            "linux-amd64-sdl3",
+            "linux-arm64",
+            "linux-arm64-sdl3",
+            "linux-armv7"
+          ]
+        }
+      ],
+      "role": "standalone"
     },
     "mister-agent": {
       "graphs": [

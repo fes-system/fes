@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
 )
 
 // multiSimDevice models one virtual USB 2.0 device (hub, BT HCI, gamepad, or keyboard)

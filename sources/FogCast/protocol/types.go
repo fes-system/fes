@@ -1,8 +1,8 @@
 package protocol
 
 import (
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 const MaxDevelopmentRBFBytes int64 = 32 << 20

@@ -178,15 +178,15 @@ separately:
 Rules that bind the sweep:
 
 - Every Quartus run holds the Quartus lease. Every GPU route goes through
-  `gpu-run`, at most two GPUs per owner, and stays within the
+  `gpu-run`, one job per physical GPU, and stays within the
   [timing playbook](../../AGENTS.md#timing-failure-playbook-pr-misses) budget.
 - Runs are recorded in `docs/validation/<date>-memory-sweep/runs.jsonl` with
   the playbook's fields, plus a summary table per board, backend and rate.
 - A rate becomes a selectable default only with all three kinds of evidence.
   The DE10 production target stays 100 MHz until then (#1880).
 - Kit runs claim the kit in its Powerboat status file, install and restore
-  bundles as CLAUDE.md requires, and use Kit A or B for DE10 and Kit D25 only
-  for DE25.
+  bundles as CLAUDE.md requires, and use any DE10 kit for DE10 and any DE25
+  kit for DE25.
 
 ## Slices
 

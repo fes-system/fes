@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"hash/crc32"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
 
 // FirmwareDataBatchWords caps one held-ROM data burst. The individual
@@ -38,7 +38,7 @@ func ValidFirmwareUploadSize(size int64) bool {
 // leaves execution held and never retries a command or trusts a ready image
 // from an earlier owner. Limits bound the whole upload and each acknowledgement.
 func (c *Computer) LoadInitialFirmware(ctx context.Context, image []byte) (err error) {
-	if !ValidFirmwareUploadSize(int64(len(image))) || c.identity.Minor != 0 {
+	if !ValidFirmwareUploadSize(int64(len(image))) || c.identity.Minor > 1 {
 		return ErrArgument
 	}
 	o, err := c.begin(ctx, "initial-firmware")
@@ -62,7 +62,7 @@ func (c *Computer) LoadInitialFirmware(ctx context.Context, image []byte) (err e
 	}
 	batch, accelerated := c.io.(FirmwareDataBatcher)
 	words := FirmwareDataBatchWords
-	if c.identity.Capabilities&g.FesComputerCapabilityMediaC64Disk != 0 {
+	if c.identity.Capabilities&g.FesComputerCapabilityMediaC64Disk != 0 || len(owned) >= 32<<10 {
 		words = C64DataBatchWords
 	}
 	for base := 0; base < len(owned); base += 2 * words {

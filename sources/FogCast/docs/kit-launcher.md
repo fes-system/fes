@@ -53,6 +53,25 @@ section is listed only when it has rows; Controllers appears while at least one 
 - **Network:** on the kit, the wired link (`eth0`; the image has no Wi-Fi).
   A host launcher lists its kit targets here instead.
 - **Updates:** Cores (install cores and add games). #1350 adds the rest.
+- **Storage:** Card space (free and total on the volume that holds the
+  host catalog; on a kit that is FESDATA3), Library media (stored objects and
+  their size) and Unused media. Unused media is stored bytes that no title,
+  ROM choice, expansion, video part, disk set, saved program or remote origin
+  uses, such as a removed title's cartridge. A asks once, then A again
+  removes them all. Anything imported in the last 15 minutes is kept, so a
+  pick that is about to become a title is never removed. The catalog keeps
+  the freed space and new imports fill it first; the file does not shrink.
+  Listed where the launcher edits the host's library, not on a paired kit.
+- **Deleting games:** Details on a game from a games folder (not a core
+  title) offers Remove; confirming deletes its file from the card (with the
+  tracks a cue or gdi sheet names) and its favourite and play history. Core
+  titles keep their Remove, which hides the title and keeps its data.
+- **Games from a computer:** on the kit, Storage also shows the address of
+  the kit's games page (`http://<kit address>:8080`) and its six-digit PIN.
+  A browser on the same network opens it, enters the PIN, and can upload
+  games into a system's folder (making the folder if the kit has none),
+  replace or delete a game's file, and remove unused media. Ten wrong PINs
+  make a new PIN; reopen Storage to read it.
 - **About & help:** Versions (the kit software bundle and base image that
   `fes-kit-software` started tenfoot with), Kit ID (`target_id`), Run setup
   again, Diagnostics (Show all cores, DIAGNOSTIC RBF, Release kit) and
@@ -134,10 +153,9 @@ port would, including the room shown during play. Every pad event
 carries its port as `Player`, so a `fes.gamepad.ports` core sees two players
 and the kit's Select+Start stop needs both buttons on the same pad. Use two pads
 with the current `fes.coleco` package for an independent-player hardware check.
-SMS, SG-1000 and older Coleco packages that declare `fes.keyboard` take their
-joystick through the keyboard matrix: mister-agent turns both pads' directions
-and A (and Coleco's B) into that one joystick, so both pads steer the same
-player. A core with only the single-pad `fes.gamepad` interface (Pong)
+A package that declares `fes.joystick.keyboard-matrix` (the Master System)
+takes its joystick through the keyboard matrix: mister-agent turns both pads'
+directions and A into that one joystick, so both pads steer the same player. A core with only the single-pad `fes.gamepad` interface (Pong)
 also sees both pads as one, and one pad letting go never releases what the
 other still holds. Closing the connection
 releases only that local source. Unplugging one pad sends the releases for its

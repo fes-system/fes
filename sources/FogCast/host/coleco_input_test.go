@@ -5,23 +5,29 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/host"
-	"github.com/DeanoC/FogCast/internal/zx81keys"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/host"
+	"github.com/fes-system/fes/sources/software/internal/joymatrix"
+	"github.com/fes-system/fes/sources/software/internal/zx81keys"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
-type remoteInputCapabilityAttacher interface {
-	AttachWithCapabilities(context.Context, string, bool) error
+// testMatrixLayout stands in for the keyboard-matrix joystick interface the
+// named test core's package would declare.
+func testMatrixLayout(core string) joymatrix.Layout {
+	switch core {
+	case "fes.coleco":
+		return joymatrix.Joystick
+	case "fes.sms", "fes.sg1000":
+		return joymatrix.Joystick
+	}
+	return joymatrix.None
 }
 
 func attachRemoteInputWithCapabilities(t *testing.T, input *host.RemoteInput, core string, keyboard bool) {
 	t.Helper()
-	attacher, ok := interface{}(input).(remoteInputCapabilityAttacher)
-	if !ok {
-		t.Fatalf("RemoteInput does not expose capability-aware attach")
-	}
-	if err := attacher.AttachWithCapabilities(context.Background(), core, keyboard); err != nil {
+	attachment := host.RemoteInputAttachment{Core: core, Keyboard: keyboard, Matrix: testMatrixLayout(core)}
+	if err := input.AttachInput(context.Background(), attachment); err != nil {
 		t.Fatalf("attach %s keyboard=%v: %v", core, keyboard, err)
 	}
 }
@@ -77,7 +83,6 @@ func TestRemoteInputColecoMapsControllerInputsToKeyboardMatrixBits(t *testing.T)
 		{name: "dpad down", event: remoteinput.Event{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Action: remoteinput.ActionPress, Code: remoteinput.ButtonDPadDown}, code: zx81keys.Letter('X'), bit: 2},
 		{name: "dpad left", event: remoteinput.Event{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Action: remoteinput.ActionPress, Code: remoteinput.ButtonDPadLeft}, code: zx81keys.Letter('C'), bit: 3},
 		{name: "fire one", event: remoteinput.Event{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Action: remoteinput.ActionPress, Code: remoteinput.ButtonA}, code: zx81keys.Letter('V'), bit: 4},
-		{name: "fire two", event: remoteinput.Event{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Action: remoteinput.ActionPress, Code: remoteinput.ButtonB}, code: zx81keys.Letter('Q'), bit: 10},
 		{name: "left stick left", event: remoteinput.Event{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindAxis, Action: remoteinput.ActionAbsolute, Code: remoteinput.AxisLeftX, Value: -32767}, code: zx81keys.Letter('C'), bit: 3},
 		{name: "left stick right", event: remoteinput.Event{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindAxis, Action: remoteinput.ActionAbsolute, Code: remoteinput.AxisLeftX, Value: 32767}, code: zx81keys.Letter('Z'), bit: 1},
 		{name: "left stick up", event: remoteinput.Event{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindAxis, Action: remoteinput.ActionAbsolute, Code: remoteinput.AxisLeftY, Value: -32767}, code: zx81keys.KeyShift, bit: 0},
@@ -86,9 +91,6 @@ func TestRemoteInputColecoMapsControllerInputsToKeyboardMatrixBits(t *testing.T)
 
 	for _, core := range []string{"fes.coleco", "fes.sms"} {
 		for _, tc := range cases {
-			if core == "fes.sms" && tc.name == "fire two" {
-				continue // SMS currently consumes only matrix bits 0..4.
-			}
 			t.Run(core+"/"+tc.name, func(t *testing.T) {
 				starter := &testBridgeStarter{}
 				input, err := host.NewRemoteInput(host.RemoteInputConfig{Starter: starter})

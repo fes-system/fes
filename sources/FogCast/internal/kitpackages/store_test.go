@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 func fixture(t *testing.T, version, core string) ([]byte, corepackage.Inspection) {

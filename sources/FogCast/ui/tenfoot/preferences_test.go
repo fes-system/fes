@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/ui/inputmap"
+	"github.com/fes-system/fes/sources/software/ui/inputmap"
 )
 
 type testPreferenceStore struct {

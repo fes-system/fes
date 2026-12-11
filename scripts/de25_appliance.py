@@ -177,10 +177,16 @@ def export_artifacts(root, directory, output):
                                cwd=scratch, check=True, stdout=subprocess.DEVNULL)
                 if digest(appliance.regular(binaries / name)) != expected[name]:
                     raise ValueError('DE25 factory exported executable differs: ' + name)
+            # Carry the factory bundle's licence notice when its image ships one.
+            subprocess.run(['debugfs', '-R', 'dump ' + image_artifacts.SHIPPED_NOTICE + ' notice.txt', str(rootfs)],
+                           cwd=scratch, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            notice = scratch / 'notice.txt'
+            notice = notice if notice.is_file() and notice.stat().st_size > 0 else None
             packed = scratch / 'artifacts'
             image_artifacts.pack(binaries, packages[0]['directory'], packages[0]['selection_path'],
                                  selected.artifacts['provenance']['fogcast'],
-                                 selected.artifacts['provenance']['runtime'], packed, board=BOARD)
+                                 selected.artifacts['provenance']['runtime'], packed, board=BOARD,
+                                 notice=notice)
             manifest = json.loads((packed / 'artifacts.json').read_text())
             manifest.update(source_image_sha256=provenance.rootfs_sha256,
                             source_factory_receipt_sha256=provenance.image_receipt_sha256,

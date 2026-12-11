@@ -49,10 +49,12 @@ def run_simple_program(ctx):
         ctx.lock_disk()
         record["disk"] = {"path": str(disk), "before_sha256": ctx.sha(disk)}
     with Guest(ctx.qemu, ctx.elf, output / "boot-1", ctx.command_record,
-               disk=disk if args.program == "storage" else None, display=ctx.display) as guest:
+               disk=disk if args.program == "storage" else None, display=ctx.display,
+               smp=4 if args.program == "smp" else 1) as guest:
         marker = {
             "probe": "FES_NATIVE_GO_PROBE PASS",
             "mapcheck": "FES_NATIVE_CPU_MAP PASS",
+            "smp": "FES_SMP_PROBE PASS",
             "fabric": "FES_FABRIC_MODEL PASS",
             "storage": "FES_STORAGE_PROBE PASS",
         }[args.program]
@@ -83,6 +85,17 @@ def run_simple_program(ctx):
                 "mpidr": int(rows[0][2], 16), "table_reads": int(rows[0][3]),
                 "translations": int(rows[0][4]), "descriptor_sha256": rows[0][5],
                 "mapping_only": True, "physical_admission": False,
+            }
+        if args.program == "smp":
+            pattern = r"FES_SMP_PROBE PASS workers=([0-9]+) jobs=([0-9]+)\r?\n"
+            guest.wait(lambda text: re.search(pattern, text) is not None, args.timeout,
+                       "complete native SMP worker observation")
+            rows = re.findall(pattern, guest.text)
+            if len(rows) != 1 or int(rows[0][0]) != 3 or int(rows[0][1]) < 3:
+                raise RuntimeError(f"native SMP probe observation unexpected: {guest.text}")
+            record["smp_observation"] = {
+                "workers": int(rows[0][0]),
+                "jobs": int(rows[0][1]),
             }
     if args.program == "storage":
         record["disk"]["after_sha256"] = ctx.sha(disk)
@@ -733,6 +746,7 @@ def run_tenfoot_program(ctx):
 PROGRAM_RUNNERS = {
     "probe": run_simple_program,
     "mapcheck": run_simple_program,
+    "smp": run_simple_program,
     "fabric": run_simple_program,
     "storage": run_simple_program,
     "display": run_display_program,

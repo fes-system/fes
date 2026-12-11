@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/hidkeys"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/hidkeys"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 // The kit's SNES-style pad reports its D-pad on unsigned ABS_X/ABS_Y and its

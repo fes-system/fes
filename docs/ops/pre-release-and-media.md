@@ -53,8 +53,9 @@ room installer separation.
   the baseline bundle is an explicit activation of the ID in the status file.
   Do not put another task's release in place of that baseline, require matching
   host commits, or put file overlays on a kit.
-- A build never authorizes deployment. Kits A and B are both designated test
-  kits and are interchangeable. Claim one in its status file and hold the
+- A build never authorizes deployment. Kits of one type are interchangeable:
+  DE10 kits A and B, DE25 kits J8G and CBL. Claim one of the required type in
+  its status file and hold the
   session described in [kit sharing](../../docs/kit-sharing.md). Never bypass
   another owner's lease with direct programming.
 - Report which kind of evidence you have: host-only check, hardware diagnostic,

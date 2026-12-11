@@ -9,8 +9,8 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/dmaops"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/dmaops"
 )
 
 func (d *Device) wait(offset, mask, value uint32, checkErrors bool) error {

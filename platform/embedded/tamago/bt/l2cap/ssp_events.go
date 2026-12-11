@@ -7,8 +7,8 @@ import (
 	"encoding/binary"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/bt/hci"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input/controllers"
+	"github.com/fes-system/fes/platform/embedded/tamago/bt/hci"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/controllers"
 )
 
 func (m *Manager) handleEvent(ev []byte) {

@@ -775,11 +775,13 @@ proc set_instance_parameter_value {instance name value} {
 
     def test_interconnect_requires_generated_standalone_raster_selection(self):
         helper = B.load(B.HERE / "interconnect_sim.py", "scanout_interconnect_endpoint_tests")
-        selected = "fes_de25_scanout #(\n .BUILD_ID(BUILD_ID),\n .EXTERNAL_RASTER(0)\n) fes_scanout (\n);"
+        selected = "fes_de25_scanout #(\n .BUILD_ID(BUILD_ID),\n .EXTERNAL_RASTER(0),\n .COMPLETE_FRAME_ACK(0)\n) fes_scanout (\n);"
         helper.guard_endpoint_wrapper(selected)
         for changed in (selected.replace("EXTERNAL_RASTER(0)", "EXTERNAL_RASTER(1)"),
                         selected.replace(",\n .EXTERNAL_RASTER(0)", ""),
-                        selected.replace(".EXTERNAL_RASTER(0)", ".EXTERNAL_RASTER(0), .MAX_BURST_BEATS(16)"),
+                        selected.replace("COMPLETE_FRAME_ACK(0)", "COMPLETE_FRAME_ACK(1)"),
+                        selected.replace(",\n .COMPLETE_FRAME_ACK(0)", ""),
+                        selected.replace(".COMPLETE_FRAME_ACK(0)", ".COMPLETE_FRAME_ACK(0), .MAX_BURST_BEATS(16)"),
                         selected + "\n" + selected):
             with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "endpoint wrapper"):
                 helper.guard_endpoint_wrapper(changed)

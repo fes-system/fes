@@ -113,6 +113,13 @@ public:
  unsigned session_display_calls=0;
  mister::Error session_display_result;
  std::function<void()> on_session_display;
+ bool cpu_hdmi_presenter_suppressed=false;
+ std::vector<bool> presenter_suppress_history;
+ mister::Error SetCpuHdmiPresenterSuppressed(bool suppressed) override {
+  cpu_hdmi_presenter_suppressed=suppressed;
+  presenter_suppress_history.push_back(suppressed);
+  return {};
+ }
  mister::Error SetComputerKeyboard(std::uint64_t matrix) override {
   ++keyboard_calls;keyboard_matrix=matrix;return {};
  }

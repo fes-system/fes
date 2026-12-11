@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/DeanoC/mister-packages/internal/pack"
+	"github.com/fes-system/fes/sources/contracts/internal/pack"
 )
 
 // GenerateFabric uses the existing constant-include format for internal fabric

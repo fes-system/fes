@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func TestFirstRunIncludesPCFamiliesAtSupportedSizes(t *testing.T) {

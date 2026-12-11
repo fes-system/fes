@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 func TestProgramCatalogDownloadsSelectExactPackageAndAlternateLaunches(t *testing.T) {

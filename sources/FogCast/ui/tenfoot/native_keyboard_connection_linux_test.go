@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/ui/localfeed"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/ui/localfeed"
 )
 
 func nativeTestRecoveredHandle(t *testing.T, b nativeGuestBinding) (*localfeed.Feed, localfeed.V2Handle) {

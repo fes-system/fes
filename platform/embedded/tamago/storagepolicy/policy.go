@@ -11,14 +11,18 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"path"
 	"strings"
+	"sync"
+	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdhci"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
 )
 
 // MountMode selects how storagepolicy authenticates the underlying SD card and partition layout.
@@ -36,6 +40,10 @@ const (
 	maxCardSectors             uint64 = 1 << 32
 )
 
+// ErrWriteProtected is returned when an appliance mount blocks writes or renames
+// targeting boot/firmware/Linux system paths or protected directory prefixes.
+var ErrWriteProtected = errors.New("storage policy: path is write-protected")
+
 // AppliancePolicy configures swappable-card mounting without build-time CID/MBR pinning.
 // Zero-valued fields use safe defaults (65536..1<<32 sectors, sole FAT32 partition,
 // verified backup boot sector, no CID/file pins).
@@ -43,9 +51,38 @@ type AppliancePolicy struct {
 	RequireCID                bool
 	AllowAdditionalPartitions bool
 	SkipBootBackupCheck       bool
+	AllowDirtyBootByte        bool
 	MinSectors                uint64
 	MaxSectors                uint64
 	ProtectedFiles            []string
+	WriteProtectedPaths       []string
+	ProtectedPrefixes         []string
+}
+
+// DualBootAppliancePolicy returns the storage policy for shared Linux + TamaGo
+// dual-boot SD cards: allows additional Linux partitions, requires non-trivial
+// CID, verifies boot FIT payloads, permits Linux vfat BS_Reserved1 dirty/I/O
+// bits on the primary boot sector, and blocks writes/removals/renames on shared
+// boot/Linux artifacts and the /fogcast namespace.
+func DualBootAppliancePolicy() AppliancePolicy {
+	return AppliancePolicy{
+		RequireCID:                true,
+		AllowAdditionalPartitions: true,
+		AllowDirtyBootByte:        true,
+		ProtectedFiles:            []string{"u-boot.itb", "FES/UPLOAD.BIN"},
+		WriteProtectedPaths: []string{
+			"u-boot.itb",
+			"boot.scr.uimg",
+			"Image",
+			"socfpga_agilex5_de25_nano.dtb",
+			"idle.rbf",
+			"FES/LINUX.ITB",
+			"FES/UPLOAD.BIN",
+			"FES/RECOVERY.JSON",
+			"FES/BOOTCHAIN.JSON",
+		},
+		ProtectedPrefixes: []string{"fogcast"},
+	}
 }
 
 // Validate checks bounds and path syntax in p.
@@ -60,9 +97,11 @@ func (p AppliancePolicy) Validate() error {
 	if p.MinSectors > 0 && p.MinSectors > maxSectors {
 		return fmt.Errorf("storage policy: min sectors exceeds max sectors")
 	}
-	for _, name := range p.ProtectedFiles {
-		if !fs.ValidPath(name) || name == "." {
-			return fmt.Errorf("storage policy: invalid protected file path %q", name)
+	for _, list := range [][]string{p.ProtectedFiles, p.WriteProtectedPaths, p.ProtectedPrefixes} {
+		for _, name := range list {
+			if !fs.ValidPath(name) || name == "." {
+				return fmt.Errorf("storage policy: invalid protected file path %q", name)
+			}
 		}
 	}
 	return nil
@@ -329,7 +368,7 @@ func partitionAppliance(media Device, sectors uint64, policy AppliancePolicy) (*
 		if err := media.ReadSectors(target.first+backup, copyBoot); err != nil {
 			return nil, nil, nil, 0, 0, err
 		}
-		if !bytes.Equal(boot, copyBoot) {
+		if !bootSectorsMatch(boot, copyBoot, policy.AllowDirtyBootByte) {
 			return nil, nil, nil, 0, 0, fmt.Errorf("storage policy: boot backup differs")
 		}
 		backupLBA = target.first + backup
@@ -337,6 +376,21 @@ func partitionAppliance(media Device, sectors uint64, policy AppliancePolicy) (*
 		backupLBA = target.first + backup
 	}
 	return &confined{Device: media, first: target.first, end: target.first + target.count, backup: backupLBA}, mbr, boot, target.first, target.count, nil
+}
+
+// bootSectorsMatch checks the primary and backup FAT32 boot sectors for equality.
+// When allowDirtyByte is set, only Microsoft FAT32 / Linux vfat BS_Reserved1
+// dirty/IO-error flag bits (0x01 and 0x02 at byte 65) may differ on the primary sector.
+func bootSectorsMatch(primary, backup []byte, allowDirtyByte bool) bool {
+	if len(primary) != block.SectorSize || len(backup) != block.SectorSize {
+		return false
+	}
+	if !allowDirtyByte {
+		return bytes.Equal(primary, backup)
+	}
+	return bytes.Equal(primary[:65], backup[:65]) &&
+		bytes.Equal(primary[66:], backup[66:]) &&
+		(primary[65]&^0x03) == (backup[65]&^0x03)
 }
 
 func checkReadableFile(ctx context.Context, v *fat.Volume, name string) error {
@@ -404,15 +458,18 @@ func partition(media Device, p Plan) (*confined, []byte, []byte, error) {
 // Its owner must serialize SD access; Check is called only under an active lease.
 type Volume struct {
 	*fat.Volume
-	device    Device
-	mode      MountMode
-	plan      Plan
-	appliance AppliancePolicy
-	identity  sdhci.Identity
-	sectors   uint64
-	partFirst uint64
-	partCount uint64
-	mbr, boot []byte
+	device         Device
+	mode           MountMode
+	plan           Plan
+	appliance      AppliancePolicy
+	identity       sdhci.Identity
+	sectors        uint64
+	partFirst      uint64
+	partCount      uint64
+	mbr, boot      []byte
+	mountMu        sync.RWMutex
+	readOnlyMounts map[string]fs.FS
+	writableMounts map[string]WritableMount
 }
 
 func Mount(ctx context.Context, media Device, p Plan) (*Volume, error) {
@@ -536,12 +593,35 @@ func (v *Volume) CardChanged(media Device) bool {
 	return media.Identity() != v.identity || media.SectorCount() != v.sectors
 }
 
-// Flush flushes pending block writes to the underlying storage device.
+// SetClock configures an optional UTC wall-clock source on the FAT32 root volume
+// and any attached writable mounts that support SetClock.
+func (v *Volume) SetClock(now func() time.Time) {
+	if v == nil || v.Volume == nil {
+		return
+	}
+	v.Volume.SetClock(now)
+	v.mountMu.RLock()
+	for _, m := range v.writableMounts {
+		if setter, ok := m.(interface{ SetClock(func() time.Time) }); ok {
+			setter.SetClock(now)
+		}
+	}
+	v.mountMu.RUnlock()
+}
+
+// Flush flushes pending block writes to the underlying storage device and any
+// attached writable mounts.
 func (v *Volume) Flush() error {
 	if v == nil || v.device == nil {
 		return fmt.Errorf("storage policy: missing device")
 	}
-	return v.device.Flush()
+	err := v.device.Flush()
+	v.mountMu.RLock()
+	for _, m := range v.writableMounts {
+		err = errors.Join(err, m.Flush())
+	}
+	v.mountMu.RUnlock()
+	return err
 }
 
 // Check rechecks boot metadata and protected recovery files without mutation.
@@ -620,5 +700,149 @@ func (v *Volume) Remount(ctx context.Context) (*Volume, error) {
 		!bytes.Equal(next.mbr, v.mbr) || !bytes.Equal(next.boot, v.boot) {
 		return nil, fmt.Errorf("storage policy: remounted boot metadata differs")
 	}
+	v.copyMountsTo(next)
 	return next, nil
+}
+
+func normalizePolicyPath(raw string) string {
+	s := strings.ReplaceAll(raw, "\\", "/")
+	clean := strings.TrimPrefix(path.Clean("/"+s), "/")
+	if clean == "." {
+		return ""
+	}
+	return strings.ToLower(clean)
+}
+
+func (v *Volume) checkWritePath(name string, blockAncestors, allowMountRoot bool) error {
+	if v == nil || v.Volume == nil {
+		return fmt.Errorf("storage policy: missing checked volume")
+	}
+	clean := normalizePolicyPath(name)
+	checkList := func(entries []string) error {
+		for _, entry := range entries {
+			p := normalizePolicyPath(entry)
+			if p == "" {
+				continue
+			}
+			if clean == p || strings.HasPrefix(clean, p+"/") {
+				return fmt.Errorf("%w: %s", ErrWriteProtected, name)
+			}
+			if blockAncestors && (clean == "" || strings.HasPrefix(p, clean+"/")) {
+				return fmt.Errorf("%w: %s", ErrWriteProtected, name)
+			}
+		}
+		return nil
+	}
+	if roPrefixes := v.readOnlyMountPrefixes(); len(roPrefixes) > 0 {
+		if err := checkList(roPrefixes); err != nil {
+			return err
+		}
+	}
+	if !allowMountRoot && v.hasWritableMountCollision(clean, name) {
+		return fmt.Errorf("%w: %s", ErrWriteProtected, name)
+	}
+	if v.mode != ModeAppliance || (len(v.appliance.WriteProtectedPaths) == 0 && len(v.appliance.ProtectedPrefixes) == 0) {
+		return nil
+	}
+	if err := checkList(v.appliance.WriteProtectedPaths); err != nil {
+		return err
+	}
+	return checkList(v.appliance.ProtectedPrefixes)
+}
+
+func (v *Volume) WriteFile(name string, data []byte) error {
+	if err := v.checkWritePath(name, false, false); err != nil {
+		return err
+	}
+	if sub, subPath, _, ok := v.routeWritableMount(name); ok {
+		return sub.WriteFile(subPath, data)
+	}
+	return v.Volume.WriteFile(name, data)
+}
+
+func (v *Volume) CreateFile(ctx context.Context, name string, data []byte) error {
+	if err := v.checkWritePath(name, false, false); err != nil {
+		return err
+	}
+	if sub, subPath, _, ok := v.routeWritableMount(name); ok {
+		return sub.CreateFile(ctx, subPath, data)
+	}
+	return v.Volume.CreateFile(ctx, name, data)
+}
+
+func (v *Volume) ReplaceFile(ctx context.Context, name string, data []byte) error {
+	if err := v.checkWritePath(name, false, false); err != nil {
+		return err
+	}
+	if sub, subPath, _, ok := v.routeWritableMount(name); ok {
+		return sub.ReplaceFile(ctx, subPath, data)
+	}
+	return v.Volume.ReplaceFile(ctx, name, data)
+}
+
+func (v *Volume) RemoveFile(ctx context.Context, name string) error {
+	if err := v.checkWritePath(name, false, false); err != nil {
+		return err
+	}
+	if sub, subPath, _, ok := v.routeWritableMount(name); ok {
+		return sub.RemoveFile(ctx, subPath)
+	}
+	return v.Volume.RemoveFile(ctx, name)
+}
+
+func (v *Volume) Mkdir(ctx context.Context, name string) error {
+	if err := v.checkWritePath(name, false, false); err != nil {
+		return err
+	}
+	if sub, subPath, _, ok := v.routeWritableMount(name); ok {
+		return sub.Mkdir(ctx, subPath)
+	}
+	return v.Volume.Mkdir(ctx, name)
+}
+
+func (v *Volume) MkdirAll(ctx context.Context, name string) error {
+	if err := v.checkWritePath(name, false, true); err != nil {
+		return err
+	}
+	if sub, subPath, prefix, ok := v.routeWritableMount(name); ok {
+		if subPath == "." {
+			return nil
+		}
+		if !strings.HasPrefix(name, prefix+"/") {
+			return fmt.Errorf("%w: %s", ErrWriteProtected, name)
+		}
+		return sub.MkdirAll(ctx, subPath)
+	}
+	if v.hasWritableMountCollision(normalizePolicyPath(name), name) {
+		return fmt.Errorf("%w: %s", ErrWriteProtected, name)
+	}
+	return v.Volume.MkdirAll(ctx, name)
+}
+
+func (v *Volume) RemoveDir(ctx context.Context, name string) error {
+	if err := v.checkWritePath(name, true, false); err != nil {
+		return err
+	}
+	if sub, subPath, _, ok := v.routeWritableMount(name); ok {
+		return sub.RemoveDir(ctx, subPath)
+	}
+	return v.Volume.RemoveDir(ctx, name)
+}
+
+func (v *Volume) Rename(ctx context.Context, oldName, newName string) error {
+	if err := v.checkWritePath(oldName, true, false); err != nil {
+		return err
+	}
+	if err := v.checkWritePath(newName, true, false); err != nil {
+		return err
+	}
+	oldSubMount, oldSub, oldPrefix, oldOK := v.routeWritableMount(oldName)
+	_, newSub, newPrefix, newOK := v.routeWritableMount(newName)
+	if oldOK || newOK {
+		if oldOK != newOK || oldPrefix != newPrefix {
+			return &fs.PathError{Op: "rename", Path: oldName, Err: fs.ErrInvalid}
+		}
+		return oldSubMount.Rename(ctx, oldSub, newSub)
+	}
+	return v.Volume.Rename(ctx, oldName, newName)
 }

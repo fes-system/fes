@@ -37,7 +37,8 @@ public:
 private:
 	std::string Respond(std::int64_t protocol, const Error& result,
 		const CorePackageInspection* inspection = nullptr, const CoreData* data = nullptr,const MenuFrameReply* frame=nullptr,
-		const MediaDataInspection* media = nullptr, const NativeCaptureStatus* capture = nullptr);
+		const MediaDataInspection* media = nullptr, const NativeCaptureStatus* capture = nullptr,
+		const CpuHdmiStatus* cpu_hdmi = nullptr);
 
 	Runtime& runtime_;
 	const std::string version_;

@@ -3,7 +3,7 @@ package rooms
 import (
 	"context"
 	"encoding/json"
-	"github.com/DeanoC/FogCast/internal/testwait"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 func loadSystemWorkbench(t *testing.T, svc Services, gameID, coreID string) *Instance {

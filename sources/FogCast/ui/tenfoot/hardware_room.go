@@ -6,13 +6,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/zx81family"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/remoteinput"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/localfeed"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/localfeed"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 const hardwareRoomID = "example.hardware"
@@ -134,8 +133,14 @@ const playingColecoSelectorStatus = "Coleco title selector · the machine is sti
 
 // The captured launch or exact active package identifies the running model.
 // A filtered or reloading shelf is not a source of live session identity.
+// A running package with an active cassette unit the hardware room serves
+// plays there: fes.media.zx81-tape (the ZX81 shell models), whatever its core
+// id, or the fes.media.blob cassette of an older fes.simple-computer package
+// whose catalog family is zx81, which the room's tape picker also loads. The
+// generic blob alone is not a ZX81 tape (the SMS package declares the same ABI
+// and blob), so without a zx81 catalog entry such a core uses the system room.
 func (a *App) playingSetupRoomLocked() string {
-	if zx81family.Known(a.playingSetupCoreLocked()) {
+	if core := a.playingSetupCoreLocked(); core != "" && a.hardwareRoomCassetteSessionLocked(core, a.playingSetupSession) {
 		return hardwareRoomID
 	}
 	return systemRoomID
@@ -683,4 +688,14 @@ func drawHardwareRoomButton(dev gfx.Device, snap Snapshot, labels map[string]gpu
 	}
 	fillRect(dev, float32(button.X), float32(button.Y), float32(button.W), float32(button.H), 48, 84, 103, 255)
 	drawLabel(dev, labels, used, "np-hardware", button.X+14, button.Y+11, button.W-28, 18, snap.padHint(playingRoomLabel(snap.Session)+" · "+hardwareRoomWord(snap.Affinity)))
+}
+
+func (a *App) hardwareRoomCassetteSessionLocked(coreID string, session hostclient.SessionResult) bool {
+	tape := protocol.Zx81TapeInterface()
+	if sessionHasCoreInterface(session, tape.ID, tape.Major) {
+		return true
+	}
+	return session.CorePackage != nil && session.CorePackage.ABI.ID == "fes.simple-computer" &&
+		sessionHasCoreInterface(session, "fes.media.blob", 1) &&
+		a.coreInfo.InFamily(coreID, zx81FamilyID)
 }

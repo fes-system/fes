@@ -3,7 +3,7 @@ package misterruntime
 import (
 	"context"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func (c *Client) SetSessionDisplay(ctx context.Context, packageID string, generation uint64, display protocol.SessionDisplay) (Protocol2Response, error) {

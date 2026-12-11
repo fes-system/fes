@@ -9,7 +9,7 @@ test ! -e "$root/ui/fbgrid"
 test ! -e "$root/host/tenfoot"
 test ! -e "$root/kitlauncher"
 
-if rg -n 'github.com/DeanoC/FogCast/host/tenfoot|github.com/DeanoC/FogCast/(ui/)?kitlauncher|github.com/DeanoC/FogCast/ui/fbgrid' \
+if rg -n 'github.com/fes-system/fes/sources/software/host/tenfoot|github.com/fes-system/fes/sources/software/(ui/)?kitlauncher|github.com/fes-system/fes/sources/software/ui/fbgrid' \
     "$root" --glob '*.go' --glob '!vendor/**'; then
   echo 'legacy UI import path remains' >&2
   exit 1

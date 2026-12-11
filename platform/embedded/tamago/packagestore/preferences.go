@@ -10,8 +10,9 @@ import (
 	"io/fs"
 	"runtime"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/ext4"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
 )
 
 const PreferencesPath = "FES/PREFS.JSON"
@@ -176,7 +177,7 @@ func (s *Store) WritePreferences(ctx context.Context, data []byte) error {
 	if observed := s.observe(); observed != nil {
 		return errors.Join(err, observed)
 	}
-	if err != nil && !preferenceRefusal(err, block.ErrReadOnly, fat.ErrCapacity, fat.ErrNoSpace, fs.ErrNotExist) {
+	if err != nil && !preferenceRefusal(err, block.ErrReadOnly, fat.ErrCapacity, fat.ErrNoSpace, ext4.ErrNoSpace, fs.ErrNotExist) {
 		return s.retire(err)
 	}
 	return err

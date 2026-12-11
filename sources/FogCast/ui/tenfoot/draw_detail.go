@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 func drawSessionPreview(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTexture, used map[string]struct{}, x, y, maxW int) int {
@@ -277,6 +277,9 @@ func drawDetail(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, use
 			// Explain exactly what will happen before any removal is requested.
 			dev.FillRect(gfx.Rect{X: float32(cancel.X - 8), Y: float32(cancel.Y - 54), W: float32(action.X + action.W - cancel.X + 16), H: 91}, heroSurface)
 			message := "Remove this title? Saved data is kept."
+			if snap.Detail.RemoveDeletesFile {
+				message = "Delete this game's file from the card? Saves are kept."
+			}
 			if snap.Detail.RemoveError != "" {
 				message = snap.Detail.RemoveError
 			}

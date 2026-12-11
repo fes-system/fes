@@ -26,7 +26,7 @@ def run(case, top, rtl, bench, extra=(), shared=True, arguments=()):
 
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--case", choices=("frame-ack", "endpoint", "latency", "board", "guard", "session", "all"), default="all")
+parser.add_argument("--case", choices=("frame-ack", "endpoint", "early-ack", "latency", "board", "guard", "session", "all"), default="all")
 parser.add_argument("--output-root", type=Path, default=ROOT,
                     help="private simulation build directory (default: normal ignored build/sim path)")
 args = parser.parse_args()
@@ -36,6 +36,9 @@ if args.case in ("frame-ack", "all"):
         "frame_ack_tb.cpp", ("-GTEST_PATTERN=1'b1", "-GCOMPLETE_FRAME_ACK=1'b1"))
 if args.case in ("endpoint", "all"):
     run("endpoint", "fes_de25_scanout", [HERE / "fes_de25_scanout.v"], "endpoint_tb.cpp", ("-GBUILD_ID=128'h0123456789abcdeffedcba9876543210",))
+if args.case in ("early-ack", "all"):
+    run("early-ack", "fes_de25_scanout", [HERE / "fes_de25_scanout.v"], "endpoint_tb.cpp",
+        ("-GBUILD_ID=128'h0123456789abcdeffedcba9876543210", "-GCOMPLETE_FRAME_ACK=1'b0"), arguments=("--early-ack",))
 if args.case in ("latency", "all"):
     identity = ("-GBUILD_ID=128'h0123456789abcdeffedcba9876543210",)
     run("latency-old-window", "fes_de25_scanout", [HERE / "fes_de25_scanout.v"], "endpoint_tb.cpp",

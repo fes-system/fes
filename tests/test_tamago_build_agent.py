@@ -157,6 +157,70 @@ class TamagoAgentBuildOptionTests(unittest.TestCase):
                             build.build(args)
                     self.assertFalse(output.exists())
 
+    def test_appliance_writable_storage_option(self):
+        build = _load_build()
+        shipped = json.loads(SHIPPED_FPGALOAD_PROFILE.read_bytes())
+        writable_plan = {'format': 1, 'scope': 'nano-owned-fat-storage-v1'}
+        self.assertFalse(build.appliance_writable_storage_option('fpgaload', False, None, shipped, True, True))
+        self.assertTrue(build.appliance_writable_storage_option('fpgaload', True, None, shipped, True, True))
+        self.assertEqual(build.sd_transfer_clock_option('fpgaload', 50000000, None, {'appliance': True}), 50000000)
+
+        for bad in (
+            ('probe', True, None, shipped, True, True),
+            ('fpgaload', True, writable_plan, shipped, True, True),
+            ('fpgaload', True, None, shipped, False, True),
+            ('fpgaload', True, None, shipped, True, False),
+            ('fpgaload', True, None, {'sd_control': None}, True, True),
+            ('fpgaload', 'yes', None, shipped, True, True),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                build.appliance_writable_storage_option(*bad)
+
+    def test_de25_parity_and_controllable_agent_options(self):
+        build = _load_build()
+        menu = {'format': 1}
+        self.assertFalse(build.de25_standard_option('fpgaload', False, menu, True, True, True, True, None))
+        self.assertTrue(build.de25_standard_option('fpgaload', True, menu, True, True, True, True, None))
+        for bad in (
+            ('probe', True, menu, True, True, True, True, None),
+            ('fpgaload', True, None, True, True, True, True, None),
+            ('fpgaload', True, menu, False, True, True, True, None),
+            ('fpgaload', True, menu, True, False, True, True, None),
+            ('fpgaload', True, menu, True, True, False, True, None),
+            ('fpgaload', True, menu, True, True, True, False, None),
+            ('fpgaload', True, menu, True, True, True, True, {'id': 'spec48'}),
+            ('fpgaload', 'yes', menu, True, True, True, True, None),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                build.de25_standard_option(*bad)
+
+        self.assertFalse(build.agent_controllable_option('fpgaload', False, menu, True, True, True, False))
+        self.assertTrue(build.agent_controllable_option('fpgaload', True, menu, True, True, True, False))
+        for bad in (
+            ('probe', True, menu, True, True, True, False),
+            ('fpgaload', True, None, True, True, True, False),
+            ('fpgaload', True, menu, False, True, True, False),
+            ('fpgaload', True, menu, True, False, True, False),
+            ('fpgaload', True, menu, True, True, False, False),
+            ('fpgaload', True, menu, True, True, True, True),
+            ('fpgaload', 'yes', menu, True, True, True, False),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                build.agent_controllable_option(*bad)
+
+        self.assertEqual(build.hps_window_option('', ''), ('', ''))
+        self.assertEqual(build.hps_window_option('0x90000000', '0x100000'), ('0x90000000', '0x100000'))
+        for bad in (
+            ('0x90000000', ''),
+            ('', '0x100000'),
+            ('0', '0x100000'),
+            ('0x90000000', '0'),
+            ('0x90000000', '0x20000001'),
+            ('not-int', '0x1000'),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                build.hps_window_option(*bad)
+
 
 if __name__ == '__main__':
     unittest.main()

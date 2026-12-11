@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "board": "de25-nano",
+  "classification": "de25-pr-isolation-fix",
+  "production_admission": false,
+  "terasic_revision": "580dcb5c4e10aa7daff2bf69d493c076a6d3e665",
+  "source_before_sha256": "c9e8500dc5220bb6028bfccb5a19f1b257635edd8c7cf84c7a530c2345653da9",
+  "source_after_sha256": "5a7547b0236eca304341dfa866c733ad43f9e6681e7062a3d81f1c627d59bbc0",
+  "patch_sha256": "f2ca1cdfd339731d30b59791b0e93d5830c6caec84233cbf81b52007b9c27e32",
+  "build_string": "fes-de25-pr-iso-fix-580dcb5c4e10",
+  "bl31_sha256": "56970ab7ad36ccfb6dcacc91c71e896ea332962609c6fc7dfb66f66cff11a60c",
+  "bl31_elf_sha256": "621679574fca0b2bfc3720c505f2411b0f56b2e8dfe54708bcda9bce1387c8a3",
+  "stock_bl31_sha256": "0d29d7f1ff43afa267f63c1599657eea6d7fcdc8fd53addf8beb2d4f7089fb3c",
+  "stock_fit_sha256": "bb6a48c77d2559a2f9710153cc616a242bfe701ff891cb5a14bddba33eaf2cf7",
+  "patched_fit_sha256": "14e909c761a78d83f9ad350e434671a2e4a2a3abd3205fb029a88720b0167254",
+  "stock_fit_bytes": 1013832,
+  "atf_offset": 929560,
+  "atf_source_bytes": 61501,
+  "atf_size_field": 404,
+  "atf_crc32_field": 616,
+  "source_date_epoch": "1749631343",
+  "cross_tools_sha256": {
+    "gcc": "fb743ca27a77466c91da66047eec879a615993feaabd860aaf3750e7b222b131",
+    "as": "4e623869baaf4e0e165573b095f0aedaf47fe26f000ea8f3288e1c1a582cc644",
+    "ld": "bdb57a3334f460af5921b65de134f128642325a2087ff716dafd0adbfcc0778a",
+    "ar": "16b0d0f1dab8223859aa4b16ca3fc63b962d9c3494f6bc7f240ab168440eecdf",
+    "objcopy": "80f9027f7aa9c6b85515a049a25d99845cad74d13f18d4b4da8ca9523891c157",
+    "cc1": "2161f3a2c38a7e7153796895aa2d17d47975f9da3fccad8507808f1773430a4e",
+    "libgcc": "60dbf748e1c310aa50300a33f30bf4ee070061071aee74a52cf115a7b8765e50"
+  }
+}

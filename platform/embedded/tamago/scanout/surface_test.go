@@ -6,8 +6,11 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"math/bits"
+	"encoding/binary"
 	"sync"
 	"testing"
+	"unsafe"
 )
 
 type window struct {
@@ -304,5 +307,97 @@ func TestPresentRectSubimageStrideBoundsFaultAndStats(t *testing.T) {
 	}
 	if err := s.PresentRect(sub, image.Rectangle{}); err == nil {
 		t.Fatal("expected retained fault on empty rect after poison")
+	}
+}
+
+type directWindow struct {
+	*window
+}
+
+func (d *directWindow) DirectBuffer() (uintptr, uint64) {
+	if len(d.bytes) == 0 {
+		return 0, 0
+	}
+	return uintptr(unsafe.Pointer(&d.bytes[0])), uint64(len(d.bytes))
+}
+
+type fakeConverter struct {
+	frame *image.RGBA
+	dst   *directWindow
+	calls int
+	fail  bool
+}
+
+func (c *fakeConverter) ConvertRGBAToXRGB(srcBase uintptr, srcStride int, dstBase uintptr, dstStride int, width, height int) error {
+	c.calls++
+	if c.fail {
+		return errors.New("converter fault")
+	}
+	srcOffset := int(srcBase - uintptr(unsafe.Pointer(&c.frame.Pix[0])))
+	dstOffset := int(dstBase - uintptr(unsafe.Pointer(&c.dst.bytes[0])))
+	rowBytes := width * 4
+	for y := 0; y < height; y++ {
+		src := c.frame.Pix[srcOffset+y*srcStride:]
+		dst := c.dst.bytes[dstOffset+y*dstStride:]
+		for x := 0; x < rowBytes; x += 4 {
+			rgba := binary.LittleEndian.Uint32(src[x:])
+			binary.LittleEndian.PutUint32(dst[x:], bits.ReverseBytes32(rgba)>>8|0xff000000)
+		}
+	}
+	return nil
+}
+
+func TestSurfaceParallelBandConverterAndFault(t *testing.T) {
+	const w, h, stride = 19, 12, 80
+	dw := &directWindow{window: &window{bytes: bytes.Repeat([]byte{0x55}, h*stride)}}
+	s, err := New(w, h, stride, dw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := image.NewRGBA(image.Rect(0, 0, w, h))
+	conv := &fakeConverter{frame: frame, dst: dw}
+	s.SetBandConverter(conv)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			frame.SetRGBA(x, y, color.RGBA{R: byte(x * 9), G: byte(y * 15), B: byte(x ^ y), A: 0x42})
+		}
+	}
+	if err := s.Present(frame); err != nil {
+		t.Fatalf("Present with BandConverter: %v", err)
+	}
+	if conv.calls != 1 || dw.writes != 0 || dw.publishes != 1 {
+		t.Fatalf("unexpected direct dispatch: convCalls=%d writes=%d publishes=%d", conv.calls, dw.writes, dw.publishes)
+	}
+
+	dirty := image.Rect(3, 2, 16, 10)
+	for y := dirty.Min.Y; y < dirty.Max.Y; y++ {
+		for x := dirty.Min.X; x < dirty.Max.X; x++ {
+			frame.SetRGBA(x, y, color.RGBA{R: byte(200 + x), G: byte(100 + y), B: byte(x + y), A: 0x01})
+		}
+	}
+	if err := s.PresentRect(frame, dirty); err != nil {
+		t.Fatalf("PresentRect with BandConverter: %v", err)
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			px := frame.RGBAAt(x, y)
+			want := []byte{px.B, px.G, px.R, 0xff}
+			if got := dw.bytes[y*stride+x*4 : y*stride+x*4+4]; !bytes.Equal(got, want) {
+				t.Fatalf("pixel(%d,%d)=%x want %x", x, y, got, want)
+			}
+		}
+		for pad := w * 4; pad < stride; pad++ {
+			if dw.bytes[y*stride+pad] != 0x55 {
+				t.Fatalf("padding corrupted at row %d byte %d", y, pad)
+			}
+		}
+	}
+
+	conv.fail = true
+	if err := s.Present(frame); err == nil {
+		t.Fatal("expected converter failure")
+	}
+	if !s.Stats().Faulted {
+		t.Fatal("expected surface fault state after converter error")
 	}
 }

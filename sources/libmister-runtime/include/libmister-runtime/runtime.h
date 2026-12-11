@@ -5,6 +5,9 @@
 
 #include <array>
 #include <cstdint>
+#ifdef MISTER_RUNTIME_TESTING
+#include <functional>
+#endif
 #include <memory>
 #include <string>
 #include <utility>
@@ -649,6 +652,29 @@ public:
  virtual Error PresentMenuSlot(std::uint8_t,const MenuDraw&,MenuDisplayInfo*) {
   return {ErrorCode::unsupported_interface,"menu display unavailable"};
  }
+ // Direct-slot presentation paced at `poll_us` microseconds for CPU-driven
+ // scanout loops, polling scanout completion without per-poll GP mailbox reads.
+ virtual Error PresentMenuSlotPaced(std::uint8_t slot,std::uint32_t,MenuDisplayInfo* output) {
+  return PresentMenuSlot(slot,MenuDraw{},output);
+ }
+ // Reads scanout registers directly (sequence, underflows, fault flags) without
+ // a GP mailbox round trip, for periodic beam-raced health/underflow monitoring.
+ virtual Error PollMenuScanout(MenuDisplayInfo* output) {
+  (void)output;
+  return {ErrorCode::unsupported_interface,"menu display unavailable"};
+ }
+ // Notifies the FPGA core whether the CPU HDMI path owns scanout so it can
+ // suppress presenter DDR fetches without blanking Tenfoot/overlay frames.
+ virtual Error SetCpuHdmiPresenterSuppressed(bool suppressed) {
+  (void)suppressed;
+  return {};
+ }
+ // Selects packed 960x720 active-box DDR scanout fetches (crop_960=1) instead
+ // of full 1280x720 fetches when supported by the FPGA session display.
+ virtual Error SetCpuHdmiScanoutCrop(bool crop_960) {
+  (void)crop_960;
+  return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
+ }
 	virtual bool HasPersistentCartridge() const { return false; }
 	virtual Error FlushSave() { return {}; }
 	// Fault retirement revokes asynchronous input before capturing bound media.
@@ -827,6 +853,51 @@ struct NativeCaptureStatus {
 	std::string id, state, error;
 };
 
+enum class CpuHdmiAction { start, status, stop };
+enum class CpuHdmiScaleMode { nearest, bilinear };
+enum class CpuHdmiDeliveryMode { frame, stripe, beam };
+enum class CpuHdmiCrtMode { none, scanlines, grille, shadow_mask, crt_full };
+
+struct CpuHdmiRequest {
+	CpuHdmiAction action = CpuHdmiAction::status;
+	CpuHdmiScaleMode scale = CpuHdmiScaleMode::bilinear;
+	CpuHdmiDeliveryMode mode = CpuHdmiDeliveryMode::frame;
+	std::uint32_t stripes = 8;
+	CpuHdmiCrtMode crt = CpuHdmiCrtMode::none;
+	int cpu = -1;
+	bool realtime = true;
+	std::uint32_t poll_us = 100;
+};
+
+struct CpuHdmiStageStats {
+	std::uint64_t calls = 0, total_ns = 0, min_ns = 0, max_ns = 0;
+};
+
+struct CpuHdmiStatus {
+	std::string state = "idle";
+	std::string error;
+	CpuHdmiScaleMode scale = CpuHdmiScaleMode::bilinear;
+	CpuHdmiDeliveryMode mode = CpuHdmiDeliveryMode::frame;
+	std::uint32_t stripes = 0;
+	CpuHdmiCrtMode crt = CpuHdmiCrtMode::none;
+	int cpu = -1;
+	bool realtime_active = false;
+	bool hardware_stripe_progress = false;
+	bool hardware_raster_beacon = false;
+	std::uint32_t poll_us = 0, source_width = 0, source_height = 0;
+	std::uint64_t wall_ns = 0;
+	std::uint64_t frames_presented = 0, source_frames_observed = 0, source_frames_skipped = 0;
+	std::uint64_t slot_races = 0, underflows = 0;
+	std::uint64_t stripes_rendered = 0, beam_waits = 0;
+	std::int32_t min_beam_margin_lines = 0;
+	std::uint32_t last_source_sequence = 0, last_displayed_sequence = 0, last_raster_v = 0;
+	CpuHdmiStageStats capture_wait, scale_write, publish, scanout_wait;
+	CpuHdmiStageStats capture_to_publish, capture_to_displayed, frame_interval;
+	CpuHdmiStageStats stripe_wait, beam_wait, stripe_to_scanout;
+};
+
+class CpuHdmiBackend;
+
 class Runtime {
 public:
 	Runtime(Hardware&, LogSink&);
@@ -834,6 +905,7 @@ public:
 	// Deterministic identity/failure injection; absent from production builds.
 	Runtime(Hardware&, LogSink&, const std::string& test_instance,
 		const std::string& test_capture_reader = {});
+	void SetCpuHdmiBackendFactory(std::function<std::unique_ptr<CpuHdmiBackend>()> factory);
 #endif
 	~Runtime();
 	Runtime(const Runtime&) = delete;
@@ -842,6 +914,7 @@ public:
 	// board's splash recipe; they never program a foreign splash before MENU.
 	Error Start(const std::string& menu_directory = {}, const std::string& menu_package_id = {});
 	Error NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result);
+	Error CpuHdmi(const CpuHdmiRequest& request, CpuHdmiStatus* result);
  Error ConfigureMenuPackage(const std::string&,const std::string&);
  Error SetSessionDisplay(const std::string& expected_package_id,
   std::uint64_t expected_generation,bool visible,bool launcher_focus);

@@ -3,7 +3,7 @@ package tenfoot
 import (
 	"context"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 // Settings sections, in the v1 order (docs/ux/references/v1/README.md,
@@ -19,6 +19,7 @@ const (
 	settingsSectionBluetooth      = "bluetooth"
 	settingsSectionNetwork        = "network"
 	settingsSectionUpdates        = "updates"
+	settingsSectionStorage        = "storage"
 	settingsSectionCatalogSources = "catalog-sources"
 	settingsSectionAbout          = "about"
 	settingsSectionDiagnostics    = "diagnostics"
@@ -33,6 +34,7 @@ var settingsSectionTitles = map[string]string{
 	settingsSectionBluetooth:      "Bluetooth",
 	settingsSectionNetwork:        "Network",
 	settingsSectionUpdates:        "Updates",
+	settingsSectionStorage:        "Storage",
 	settingsSectionCatalogSources: "Catalog sources",
 	settingsSectionAbout:          "About & help",
 	settingsSectionDiagnostics:    "Diagnostics",
@@ -374,6 +376,9 @@ func (a *App) openSettingsSectionLocked(id string) {
 	}
 	if id == settingsSectionUpdates && !a.updatesLoading {
 		a.refreshSettingsUpdatesLocked(false)
+	}
+	if id == settingsSectionStorage {
+		a.refreshSettingsStorageLocked()
 	}
 }
 

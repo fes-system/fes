@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/mister-packages/internal/pack"
+	"github.com/fes-system/fes/sources/contracts/internal/pack"
 )
 
 func TestDE25FabricConstantsMatchTheHardwareDefinition(t *testing.T) {

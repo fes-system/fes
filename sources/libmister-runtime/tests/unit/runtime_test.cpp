@@ -5,6 +5,7 @@
 #include "capture_log.hpp"
 #include "fake_hardware.hpp"
 #include "libmister-runtime/runtime.h"
+#include "linux/cpu_hdmi.hpp"
 
 #include <assert.h>
 #include <stdio.h>
@@ -18,6 +19,7 @@
 #include <signal.h>
 #include <cerrno>
 #if defined(__linux__)
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
 #endif
@@ -2338,7 +2340,7 @@ static void PrepareCaptureComputer(mister_test::FakeHardware& hardware)
 {
 	hardware.core_info.descriptor.core.id = "fes.pc386";
 	hardware.core_info.descriptor.abi = {"fes.computer", 1, 1};
-	hardware.core_info.descriptor.interfaces = {{capture_interface, 1, 0, false}};
+	hardware.core_info.descriptor.interfaces = {{capture_interface, 1, 0, false}, {"fes.pc386.machine", 1, 0, true}};
 	hardware.supported.abis = {{"fes.computer", 1, 1, {}}};
 }
 
@@ -2432,9 +2434,13 @@ static void TestNativeCaptureLifecycle()
 	hardware.core_info.descriptor.interfaces[0] = {capture_interface, 1, 0, true};
 	reject_capture();
 	PrepareCaptureComputer(hardware);
-	hardware.core_info.descriptor.core.id = "fes.pcxt-dos";
+	hardware.core_info.descriptor.interfaces.pop_back(); // no pc386 machine
 	reject_capture();
 	PrepareCaptureComputer(hardware);
+	hardware.core_info.descriptor.interfaces.back().required = false;
+	reject_capture();
+	PrepareCaptureComputer(hardware);
+	hardware.core_info.descriptor.core.id = "fes.pc386-renamed"; // the id picks nothing
 	hardware.core_info.descriptor.target.platform = "de25_nano";
 	reject_capture();
 	hardware.core_info.descriptor.target.platform = "de10_nano";
@@ -2722,6 +2728,214 @@ void TestKeyboardSnapshotsAreClearedOnGenerationRetirement()
 		assert(snapshots[1] == neutral);
 	}
 }
+static void TestCpuHdmiRuntimeLifecycle()
+{
+	constexpr std::uint32_t kCapSlotWords = 2u * 1024u * 1024u / 4u;
+	constexpr std::uint32_t kCapTrailerWord = (2u * 1024u * 1024u - 64u) / 4u;
+	constexpr std::uint32_t kScanSlotWords = 1280u * 720u;
+	struct Rig {
+		std::vector<std::uint32_t> cap = std::vector<std::uint32_t>(3u * kCapSlotWords, 0u);
+		std::vector<std::uint32_t> scan = std::vector<std::uint32_t>(2u * kScanSlotWords, 0u);
+		std::atomic<bool> closed{false};
+		void Publish(unsigned slot, std::uint32_t seq, std::uint32_t bgrx)
+		{
+			auto* base = cap.data() + slot * kCapSlotWords;
+			auto* trailer = base + kCapTrailerWord;
+			__atomic_store_n(&trailer[0], 0u, __ATOMIC_RELEASE);
+			for (unsigned y = 0; y < 400; ++y)
+				for (unsigned x = 0; x < 320; ++x)
+					base[y * 800u + x] = bgrx;
+			trailer[1] = (400u << 16) | 320u;
+			trailer[4] = 0x31435646u;
+			__atomic_store_n(&trailer[0], seq, __ATOMIC_RELEASE);
+		}
+	};
+	class TestBackend final : public mister::CpuHdmiBackend {
+	public:
+		TestBackend(mister::Hardware& hw, Rig& rig) : hw_(hw), rig_(rig) {}
+		mister::Error Open(mister::CpuHdmiMapping* mapping) override
+		{
+			for (unsigned i = 0; i < 3; ++i) {
+				auto* base = rig_.cap.data() + i * kCapSlotWords;
+				mapping->capture_slots[i] = base;
+				mapping->capture_trailers[i] = base + kCapTrailerWord;
+			}
+			for (unsigned i = 0; i < 2; ++i)
+				mapping->scanout_slots[i] = rig_.scan.data() + i * kScanSlotWords;
+			rig_.closed.store(false);
+			const mister::Error err = hw_.SetCpuHdmiPresenterSuppressed(true);
+			if (err.ok()) suppressed_ = true;
+			return err;
+		}
+		void Close() override
+		{
+			if (suppressed_) {
+				suppressed_ = false;
+				(void)hw_.SetCpuHdmiPresenterSuppressed(false);
+			}
+			rig_.closed.store(true);
+		}
+		mister::Error BackSlot(std::uint8_t* slot) override { return hw_.MenuBackSlot(slot); }
+		mister::Error Present(std::uint8_t slot, std::uint32_t poll_us, mister::MenuDisplayInfo* info) override
+		{
+			return hw_.PresentMenuSlotPaced(slot, poll_us, info);
+		}
+	private:
+		mister::Hardware& hw_;
+		Rig& rig_;
+		bool suppressed_ = false;
+	};
+
+	mister_test::FakeHardware hardware;
+	mister_test::CaptureLog log;
+	mister::Runtime runtime(hardware, log, std::string(32, 'd'), "/proc/self/exe");
+	Rig rig;
+	runtime.SetCpuHdmiBackendFactory([&] {
+		return std::unique_ptr<mister::CpuHdmiBackend>(new TestBackend(hardware, rig));
+	});
+
+	mister::CpuHdmiRequest req;
+	req.action = mister::CpuHdmiAction::start;
+	req.scale = mister::CpuHdmiScaleMode::nearest;
+	req.mode = mister::CpuHdmiDeliveryMode::stripe;
+	req.stripes = 4;
+	req.crt = mister::CpuHdmiCrtMode::scanlines;
+	req.realtime = false;
+	req.poll_us = 50;
+	mister::CpuHdmiStatus st;
+
+	assert(runtime.Start().ok());
+	// Refused while idle.
+	assert(runtime.CpuHdmi(req, &st).code == ErrorCode::busy);
+
+	// Configure a DE25 pc386 package with session-display + native capture.
+	hardware.core_info.descriptor.core.id = "fes.pc386";
+	hardware.core_info.descriptor.target.platform = "de25_nano";
+	hardware.core_info.descriptor.target.programming_profile = "de25-linux-computer-v1";
+	hardware.core_info.descriptor.abi = {"fes.computer", 1, 1};
+	hardware.core_info.descriptor.interfaces = {
+		{"fes.video.session-display", 1, 0, true},
+		{"fes.pc386.machine", 1, 0, true},
+		{capture_interface, 1, 0, false},
+	};
+	hardware.supported.abis = {{"fes.computer", 1, 1, {
+		{"fes.video.session-display", 1, 0},
+	}}};
+	const std::string pkg(64, 'c');
+	assert(runtime.LoadCore("/fixture", pkg).ok());
+	const auto gen = runtime.status().generation;
+
+	// Showing the session display alone (Tenfoot surround / room overlay) must NOT suppress presenter.
+	assert(runtime.SetSessionDisplay(pkg, gen, true, false).ok());
+	assert(!hardware.cpu_hdmi_presenter_suppressed);
+	assert(hardware.presenter_suppress_history.empty());
+	const auto hw_menu_gen = runtime.status().menu_display.generation;
+
+	// Start runs CPU HDMI worker, enables presenter suppression, and rebinds open overlay to memfd.
+	assert(runtime.CpuHdmi(req, &st).ok());
+	assert(st.state == "running");
+	assert(st.mode == mister::CpuHdmiDeliveryMode::stripe);
+	assert(st.stripes == 4);
+	assert(st.crt == mister::CpuHdmiCrtMode::scanlines);
+	assert(runtime.status().menu_display.available);
+	assert(!runtime.status().menu_display.launcher_focus);
+	assert(!runtime.status().menu_display.blitter);
+	assert(!runtime.status().menu_display.frame_mapping);
+	assert(runtime.status().menu_display.generation != hw_menu_gen);
+	assert(hardware.cpu_hdmi_presenter_suppressed);
+
+	// External menu overlay operations now succeed through CpuHdmi memfd while running.
+	int shared_fd = -1;
+	bool blitter = true;
+	std::uint16_t minor = 9;
+	bool frame_mapping = true;
+	assert(runtime.ShareMenuWindow(runtime.status().menu_display.generation,
+		&shared_fd, &blitter, &minor, false, &frame_mapping).ok());
+	assert(shared_fd >= 0);
+	assert(!blitter && minor == 0 && !frame_mapping);
+	void* ov_map = mmap(nullptr, 2u * 4u * 1024u * 1024u, PROT_READ | PROT_WRITE,
+		MAP_SHARED, shared_fd, 0);
+	close(shared_fd);
+	assert(ov_map != MAP_FAILED);
+
+	std::unique_ptr<mister::MenuFrame> ext_frame;
+	assert(runtime.BeginMenuFrame(runtime.status().menu_display.generation, &ext_frame).ok());
+	auto* ov_slot = reinterpret_cast<std::uint32_t*>(
+		static_cast<std::uint8_t*>(ov_map) + static_cast<std::size_t>(ext_frame->slot()) * (4u << 20));
+	ov_slot[0] = 0x80203040u;
+	ov_slot[160] = 0xFF123456u;
+	mister::MenuDisplayInfo ov_info;
+	assert(runtime.PresentMenuFrame(runtime.status().menu_display.generation, *ext_frame, &ov_info).ok());
+	ext_frame.reset();
+	assert(ov_info.displayed_sequence == 1);
+
+	rig.Publish(0, 1, 0x00112233u);
+	for (int i = 0; i < 400; ++i) {
+		mister::CpuHdmiRequest status_req;
+		status_req.action = mister::CpuHdmiAction::status;
+		assert(runtime.CpuHdmi(status_req, &st).ok());
+		if (st.frames_presented >= 1) break;
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	assert(st.frames_presented >= 1);
+
+	// Taking launcher focus KEEPS CPU HDMI running, preserves presenter suppression, and keeps overlay active.
+	assert(runtime.SetSessionDisplay(pkg, gen, true, true).ok());
+	assert(runtime.status().menu_display.available);
+	assert(runtime.status().menu_display.launcher_focus);
+	assert(!rig.closed.load());
+	assert(hardware.cpu_hdmi_presenter_suppressed);
+	{
+		mister::CpuHdmiRequest status_req;
+		status_req.action = mister::CpuHdmiAction::status;
+		assert(runtime.CpuHdmi(status_req, &st).ok());
+		assert(st.state == "running");
+	}
+	assert(runtime.BeginMenuFrame(runtime.status().menu_display.generation, &ext_frame).ok());
+	assert(runtime.PresentMenuFrame(runtime.status().menu_display.generation, *ext_frame, &ov_info).ok());
+	ext_frame.reset();
+
+	// Hiding session display refuses external menu frames while keeping CPU HDMI running.
+	assert(runtime.SetSessionDisplay(pkg, gen, false, false).ok());
+	assert(!runtime.status().menu_display.available);
+	assert(!runtime.status().menu_display.launcher_focus);
+	assert(runtime.BeginMenuFrame(runtime.status().menu_display.generation, &ext_frame).code == ErrorCode::busy);
+	{
+		mister::CpuHdmiRequest status_req;
+		status_req.action = mister::CpuHdmiAction::status;
+		assert(runtime.CpuHdmi(status_req, &st).ok());
+		assert(st.state == "running");
+	}
+
+	// Stopping CPU HDMI explicitly while paused focused overlay also works cleanly.
+	assert(runtime.SetSessionDisplay(pkg, gen, true, true).ok());
+	mister::CpuHdmiRequest stop_req;
+	stop_req.action = mister::CpuHdmiAction::stop;
+	assert(runtime.CpuHdmi(stop_req, &st).ok());
+	assert(st.state == "stopped");
+	assert(rig.closed.load());
+	assert(!hardware.cpu_hdmi_presenter_suppressed);
+	assert(runtime.status().menu_display.available);
+	assert(runtime.status().menu_display.launcher_focus);
+
+	// Starting CPU HDMI while launcher ALREADY holds focus succeeds and keeps overlay open!
+	(void)munmap(ov_map, 2u * 4u * 1024u * 1024u);
+	assert(runtime.CpuHdmi(req, &st).ok());
+	assert(st.state == "running");
+	assert(runtime.status().menu_display.available);
+	assert(runtime.status().menu_display.launcher_focus);
+	assert(hardware.cpu_hdmi_presenter_suppressed);
+	assert(runtime.Stop().ok());
+	assert(rig.closed.load());
+	assert(!hardware.cpu_hdmi_presenter_suppressed);
+	assert((hardware.presenter_suppress_history == std::vector<bool>{true, false, true, false}));
+	{
+		mister::CpuHdmiRequest status_req;
+		status_req.action = mister::CpuHdmiAction::status;
+		assert(runtime.CpuHdmi(status_req, &st).ok());
+		assert(st.state == "stopped");
+	}
+}
 #endif
 
 int main(int argc, char** argv)
@@ -2815,6 +3029,9 @@ int main(int argc, char** argv)
 	TestActiveFaultRetiresPublishedIdentityBeforeBlockedRecovery();
 	TestQueuedActiveFaultReservesCleanupBeforeStopAndPreservesError();
 	TestInspectionAndProtocol2IdentityShareTheLifecycleGeneration();
+#if defined(__linux__)
+	TestCpuHdmiRuntimeLifecycle();
+#endif
 	puts("runtime_test: all groups passed");
 	return 0;
 }

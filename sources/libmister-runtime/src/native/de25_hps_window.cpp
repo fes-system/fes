@@ -388,9 +388,7 @@ Error De25KernelWindowOwner::Release(int window)
    return {ErrorCode::busy, "DE25 HPS window ranges are still granted", "stop"};
  }
  Error error = kernel_.Revoke(window);
- bool scanout = true;
- if (error.ok()) error = kernel_.ScanoutAllocated(&scanout);
- if (error.ok() && !scanout) error = kernel_.Reap();
+ if (error.ok()) error = kernel_.ReapWindow();
  return error;
 }
 

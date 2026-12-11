@@ -1,11 +1,13 @@
 package catalogpublish
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
-	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 )
 
 // The official spec carries release scope as catalog data, which Tenfoot
@@ -34,10 +36,11 @@ func TestOfficialSpecMatchesReleaseScopeAndValidates(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, c := range spec.Cores {
-		if seen[c.CoreID] {
-			t.Fatalf("%s listed twice", c.CoreID)
+		key := c.CoreID + "@" + specPlatform(c)
+		if seen[key] {
+			t.Fatalf("%s listed twice", key)
 		}
-		seen[c.CoreID] = true
+		seen[key] = true
 		want, ok := officialReleasePlan[c.CoreID]
 		if !ok {
 			want = corecatalog.ReleaseHeldBack
@@ -55,7 +58,7 @@ func TestOfficialSpecMatchesReleaseScopeAndValidates(t *testing.T) {
 		}
 	}
 	for id := range officialReleasePlan {
-		if !seen[id] {
+		if !seen[id+"@de10_nano"] {
 			t.Errorf("release core %s missing from the official spec", id)
 		}
 	}
@@ -70,15 +73,69 @@ func TestOfficialSpecCarriesPresentation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	orders := map[int]string{}
+	// A kit lists only its own platform's rows, so Home order is unique
+	// per platform.
+	orders := map[string]string{}
 	for _, c := range spec.Cores {
 		p := c.Presentation
 		if p == nil || p.FamilyLabel == "" || p.Order == 0 || p.Mark == "" {
 			t.Fatalf("%s: presentation %+v", c.CoreID, p)
 		}
-		if other, dup := orders[p.Order]; dup {
-			t.Fatalf("%s and %s share order %d", c.CoreID, other, p.Order)
+		key := fmt.Sprintf("%s/%d", specPlatform(c), p.Order)
+		if other, dup := orders[key]; dup {
+			t.Fatalf("%s and %s share order %s", c.CoreID, other, key)
 		}
-		orders[p.Order] = c.CoreID
+		orders[key] = c.CoreID
 	}
+}
+
+// A DE25 row repeats its DE10 row with only the archive and platform changed,
+// so a DE25 kit shows the same names, family, scope and presentation.
+func TestOfficialSpecDE25RowsMatchDE10(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "..", "config", "catalog-v2", "official.toml")
+	if _, err := os.Stat(path); err != nil {
+		t.Skipf("official spec not in this checkout: %v", err)
+	}
+	spec, err := LoadSpec(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	de10 := map[string]CoreSpec{}
+	for _, c := range spec.Cores {
+		if specPlatform(c) == "de10_nano" {
+			de10[c.CoreID] = c
+		}
+	}
+	de25 := 0
+	for _, c := range spec.Cores {
+		platform := specPlatform(c)
+		if want := "fcore/" + platform + "/" + c.CoreID + ".fcore"; c.Archive != want {
+			t.Errorf("%s@%s archive = %q, want %q", c.CoreID, platform, c.Archive, want)
+		}
+		if platform != "de25_nano" {
+			continue
+		}
+		de25++
+		base, ok := de10[c.CoreID]
+		if !ok {
+			t.Errorf("%s has a DE25 row but no DE10 row", c.CoreID)
+			continue
+		}
+		base.Archive, base.Compatibility = c.Archive, c.Compatibility
+		if !reflect.DeepEqual(base, c) {
+			t.Errorf("%s DE25 row differs from its DE10 row beyond archive and platform", c.CoreID)
+		}
+	}
+	if de25 == 0 {
+		t.Fatal("no DE25 rows")
+	}
+}
+
+// specPlatform is the platform a spec row publishes for: its compatibility
+// platform, else DE10 (the publish checks it against each archive).
+func specPlatform(c CoreSpec) string {
+	if c.Compatibility.Platform != "" {
+		return c.Compatibility.Platform
+	}
+	return "de10_nano"
 }

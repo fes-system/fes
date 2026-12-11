@@ -8,8 +8,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/localfeed"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/localfeed"
 )
 
 // nativeKeyboardService is created only by the explicit kit-host opt-in.

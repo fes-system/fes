@@ -1,7 +1,9 @@
 // Byte-port and interrupt cycles use the AT board's ISA sequencer and its
-// original cascaded PICs. The host drives IRQ0 edges and guest DDR.
+// original cascaded PICs. The host drives IRQ0/IRQ1 edges, the port 60h
+// keyboard byte and guest DDR.
 module at_irq_probe (
-    input wire clk, reset, cpu_reset, hold, irq0, manual, manual_intr, manual_ack,
+    input wire clk, reset, cpu_reset, hold, irq0, irq1, manual, manual_intr, manual_ack,
+    input wire [7:0] kbd_data,
     output wire inta_req, inta_ack, inta_strobe, pic_intr, x87_irq13,
     output wire [7:0] last_vector,
     output wire [7:0] pending_exception,
@@ -42,7 +44,7 @@ module at_irq_probe (
     output wire [31:0] pc, cr0, eflags, debug_data,
     output wire tlb_flush,
     output wire [15:0] cs,
-    output wire stopped,
+    output wire stopped, flat_active,
     output wire [1:0] stop_reason, retire_count
 );
     wire busy, pic_ack;
@@ -60,14 +62,14 @@ module at_irq_probe (
         .io_wdata,.inta_valid(admit && !manual && inta_req && !io_valid),
         .busy,.io_done,.inta_done(pic_ack),.io_rdata,.inta_vector(vector),
         .cycle_port(port),.cycle_write(write),.cycle_word(device_word),.cycle_inta(inta),.cycle_wdata(wdata),
-        .cycle_cs,.cycle_strobe(strobe),.cycle_access(device_access),.cycle_rdata(fixture_io ? fixture_rdata : {8'hff,pic_data}),
+        .cycle_cs,.cycle_strobe(strobe),.cycle_access(device_access),.cycle_rdata(fixture_io ? fixture_rdata : port==16'h60 ? {8'hff,kbd_data} : {8'hff,pic_data}),
         .vga_valid(),.vga_done(1'b0),.vga_rdata(16'd0)
     );
     pc386_pic pic (
         .clk,.reset,.master_cs(cycle_cs && !inta && port[15:1]==15'h10),
         .slave_cs(cycle_cs && !inta && port[15:1]==15'h50),
         .read_strobe(strobe && !inta && !write),.write_strobe(strobe && !inta && write),
-        .inta_strobe,.a0(port[0]),.wdata(wdata[7:0]),.rdata(pic_data),.irq({2'd0,x87_irq13,12'd0,irq0}),.intr(pic_intr)
+        .inta_strobe,.a0(port[0]),.wdata(wdata[7:0]),.rdata(pic_data),.irq({2'd0,x87_irq13,11'd0,irq1,irq0}),.intr(pic_intr)
     );
     assign av_demand = cpu.memory.ram.demand_beat;
     pcp5_at_cpu cpu (
@@ -78,7 +80,7 @@ module at_irq_probe (
         .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,
         .mmio_ready,.mmio_rvalid,.mmio_rdata(32'd0),
         .av_address,.av_read,.av_write,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
-        .debug_reg,.debug_data,.pc,.eip(),.cr0,.eflags,.cs,.stopped,.flat_active(),.stop_reason,.retire_count
+        .debug_reg,.debug_data,.pc,.eip(),.cr0,.eflags,.cs,.stopped,.flat_active,.stop_reason,.retire_count
     );
     assign bounded_fp_prepared=cpu.engine.fast.fp_prepared;
     assign flat_packet_visible=cpu.engine.front_visible;

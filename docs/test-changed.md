@@ -31,7 +31,7 @@ Make parallelism; values from 1 through 32 are accepted.
 | Runtime | Parent checks, runtime software suite and host protocol consumers (native test-only sources omit host) |
 | Shared contracts | All software lanes and their dependent consumers |
 | Parent-owned roots (`scripts/`, `tests/`, `image/`, `platform/`, `profiles/`, `containers/`) | Parent regressions and generated-consumer consistency; no component lanes or core simulations |
-| Bare-metal TamaGo (`platform/embedded/**`, `scripts/ci_tamago.sh`, `scripts/tamago_ci.py`) | Dedicated `tamago` CI lane (#2150, #2152, #2153, #2165): host `go vet` and `-race` tests, dual-board bare-metal cross-builds (QEMU `virt` and DE25-Nano), and QEMU regression suites (`probe`, `mapcheck`, `fabric`, `keyboard`, `display`, `packages`, `admission`, `network`, `tenfoot`, `storage`, `play`) |
+| Bare-metal TamaGo (`platform/embedded/**`, `scripts/ci_tamago.sh`, `scripts/tamago_ci.py`) | Dedicated `tamago` CI lane (#2150, #2152, #2153, #2165): host `go vet` and `-race` tests, dual-board bare-metal cross-builds (QEMU `virt` and DE25-Nano), and QEMU regression suites (`probe`, `mapcheck`, `fabric`, `keyboard`, `display`, `packages`, `admission`, `network`, `tenfoot`, `storage`, `play`). Source changes also need exact-head DE25 kit HIL; a flaky kit result is rerun, not waived. |
 | Known FPGA producer/package software | Parent checks and producer/package/functional-identity/search-policy tests; no RTL simulation |
 | FPGA core source | Parent checks, FPGA software tests and simulations for that family and its dependent consumers |
 | Unknown or root inputs | All software lanes |
@@ -157,6 +157,21 @@ The existing video/media modes can add their owning groups and still control
 extended classes. New unassigned test modules always run until reviewed and
 assigned. Import failures remain failures even when groups are filtered.
 
+`PLATFORM_MODULES` lists the bare-metal (nano, entry, embedded), DE25 board and
+core-producer suites. They read no Tenfoot input, so they run for every change
+except one whose paths are all under `sources/FogCast` (top-level guides aside).
+A guide does not count as a top-level guide when a platform suite reads it:
+everything under `docs/validation`, and every `docs/` path named in a
+`PLATFORM_MODULES` test source (found by scanning those sources, so the set
+follows the suites), keeps the platform suites. If a suite source cannot be
+read, every documentation path keeps them.
+Such a Tenfoot-only change keeps just `TAMAGO_GO_MODULES`, the suites that
+compile the TamaGo module, when one of its paths reaches TamaGo. Likewise a
+video run caused only by FogCast paths omits the Coleco/ST producer evidence
+classes, which build parts from misteross scripts alone, and keeps the
+publication suites that build a FogCast consumer. Nightly and `--full` runs keep
+everything.
+
 Documentation in a mixed change does not restore every group. The explicit
 `DOCUMENTATION_MODULES` set retains link, image-assembly, consistency,
 core-build and bundle tests that check repository guides. Update
@@ -236,11 +251,21 @@ SMS/SG-1000 simulations; Coleco's aggregate includes its OSS unit/board cases,
 the CPU-bus probe and registered diagnostic-through-socket test. It
 never invokes a synthesis, placement, Quartus, image-building or deployment target.
 
-CI uses the same producer-test list and affected families, but runs independent
+CI's `fpga-producer` job narrows the misteross producer suites per core
+(`scripts/fpga_producer_tests.py`). When every fpga-lane input is in a core's
+own directory, it runs the shared suites (those that name no core) plus the
+suites of every core that consumes the changed files, and any edited test
+module; shared RTL, producer scripts, fixtures and other inputs run every
+suite, and nightly always does. A suite belongs to a core when its file name
+names it or it (or a `scripts` module it imports) names the core's directory.
+
+CI uses the same affected families, but runs independent
 components and simulation targets in separate jobs. Simulations run in two
-tiers (`scripts/ci_simulations.py`). Pull requests, the merge queue and pushes
-to `main` run the smoke tier; the nightly regression and manual runs run the
-full tier. Coleco's full tier has 24 jobs: seven unit/board scenarios in default
+tiers (`scripts/ci_simulations.py`). Pull requests and the merge queue run the
+smoke tier; the nightly regression and manual runs run the full tier. Pushes to
+`main` run no core simulations (`affected.py --no-simulations`): the pull
+request ran the changed core's smoke tier, and nightly qualification produces a
+core only after its full families pass. Coleco's full tier has 24 jobs: seven unit/board scenarios in default
 and registered OSS lanes (14 jobs), the CPU expansion probe, the diagnostic
 through the registered socket, the video-parts check and seven SGM cases. Its
 smoke tier runs 5 of those jobs: unit, unit-oss, board-graphics, diagnostic and
@@ -255,6 +280,12 @@ Verilator in both tiers; its board sources and `test_de25_x87*.py` regressions
 select that family without selecting existing core simulations.
 
 PRs run against their merge result; pushes to `main` validate the merged result.
+A push that merged a pull request reruns only what main's later changes could
+affect: `scripts/push_tested_head.py` proves the pull request's `integration`
+check passed on its final head and that merging that head into the previous
+`main` gives exactly the pushed tree, and `affected.py --tested-head` then keeps
+only the lanes and cores that both the pull request and main's changes since its
+fork select. When any proof step fails the push runs its full plan.
 Feature-branch pushes do not duplicate PR runs. Merge groups remain supported;
 nightly and manual runs cover the complete suite. The stable `integration`
 check requires every planned job to succeed, including compiler preparation.

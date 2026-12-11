@@ -3,9 +3,9 @@ package tenfoot
 import (
 	"context"
 	"fmt"
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/ui/inputmap"
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/inputmap"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 	"image"
 	"os"
 	"strings"
@@ -135,6 +135,12 @@ func (a *App) persistPrefsLocked(field string) error {
 		existing.ReducedMotion = a.reducedMotion
 	case "surround":
 		existing.Surround = boolPtr(a.surround)
+	case "cpu-hdmi-mode":
+		existing.CpuHdmiMode = normalizeCpuHdmiMode(a.cpuHdmiMode)
+	case "cpu-hdmi-crt":
+		existing.CpuHdmiCRT = normalizeCpuHdmiCRT(a.cpuHdmiCRT)
+	case "cpu-hdmi-scale":
+		existing.CpuHdmiScale = normalizeCpuHdmiScale(a.cpuHdmiScale)
 	case "firmware-info":
 		existing.FirmwareInfoSeen = a.firmwareCardSeenListLocked()
 	case "controllers":

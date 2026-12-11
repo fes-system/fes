@@ -11,19 +11,21 @@ import (
 	"fmt"
 	"io/fs"
 	"runtime"
+	"strconv"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/board"
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano"
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
-	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdcontrol"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdhci"
-	"github.com/DeanoC/fes/platform/embedded/tamago/storagepolicy"
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/board"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/ext4"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
+	"github.com/fes-system/fes/platform/embedded/tamago/storagepolicy"
 )
 
 var expectedBootContext, expectedControlMap, expectedConfigurationMap, expectedReaderMemoryMap string
@@ -36,16 +38,20 @@ var expectedInitialTape string
 var expectedComputerStorageReturn string
 var expectedProgramPlatform, expectedSelectedPrograms string
 var expectedCompiledMenuProgram, expectedCompiledSpectrum48, expectedSharedCoreShell string
+var expectedDE25StandardCores, expectedHPSWindowBase, expectedHPSWindowSpan string
+var hpsWindowBase, hpsWindowSpan uint64
 var expectedTenfootSerial string
-var expectedWritableStoragePlan, expectedSDTransferClock string
+var expectedWritableStoragePlan, expectedApplianceWritableStorage, expectedFESData3Writable, expectedSDTransferClock string
 var expectedSDBusWidth, expectedSDMultiBlock, expectedSDCMD23, expectedSDADMA2 string
 var programWritableStorageSelected bool
 var programService *nativefabric.ProgramService
+var nativeProgramBackend *nativefabric.ProgramBackend
 var retained *nativefabric.ConfigurationTransfer
 var programClockTarget interface{ SetClock(func() time.Time) }
 var programBlockMetrics *block.Metrics
 var programVolume fs.FS
 var programWritableFS agentapi.PackageFS
+var programWritableVol *storagepolicy.Volume
 
 type meteredSDDevice struct {
 	*block.Metrics
@@ -71,9 +77,41 @@ func main() {
 		expectedCompiledMenuProgram == "" || expectedSelectedPrograms != "1" || expectedTenfootSerial != "1") {
 		panic("shared core shell requires the paired native platform")
 	}
+	if expectedDE25StandardCores != "" && (expectedDE25StandardCores != "1" || expectedCompiledSpectrum48 != "" ||
+		expectedCompiledMenuProgram == "" || expectedSelectedPrograms != "1" || expectedTenfootSerial != "1") {
+		panic("DE25 standard cores require the paired native platform")
+	}
+	if expectedHPSWindowBase != "" || expectedHPSWindowSpan != "" {
+		if expectedHPSWindowBase == "" || expectedHPSWindowSpan == "" {
+			panic("HPS window requires both base and span")
+		}
+		var parseErr error
+		hpsWindowBase, parseErr = strconv.ParseUint(expectedHPSWindowBase, 0, 64)
+		if parseErr != nil || hpsWindowBase == 0 {
+			panic("invalid HPS window base")
+		}
+		hpsWindowSpan, parseErr = strconv.ParseUint(expectedHPSWindowSpan, 0, 64)
+		if parseErr != nil || hpsWindowSpan == 0 {
+			panic("invalid HPS window span")
+		}
+	}
+	if expectedApplianceWritableStorage != "" && expectedApplianceWritableStorage != "1" {
+		panic("invalid appliance writable storage selection")
+	}
+	if expectedFESData3Writable != "" && expectedFESData3Writable != "1" {
+		panic("invalid FESDATA3 writable storage selection")
+	}
+	applianceWritable := expectedApplianceWritableStorage == "1"
+	fesData3Writable := expectedFESData3Writable == "1"
+	if fesData3Writable && !applianceWritable {
+		panic("FESDATA3 writable storage requires appliance writable storage")
+	}
+	if expectedWritableStoragePlan != "" && applianceWritable {
+		panic("writable storage plan and appliance writable storage are mutually exclusive")
+	}
 	var writablePlan *storagepolicy.Plan
 	var sdTransferClockHz uint32
-	if expectedWritableStoragePlan != "" {
+	if expectedWritableStoragePlan != "" || applianceWritable {
 		switch expectedSDTransferClock {
 		case "25000000":
 			sdTransferClockHz = 25000000
@@ -85,11 +123,13 @@ func main() {
 		if expectedSelectedPrograms != "1" || expectedTenfootSerial != "1" {
 			panic("writable storage requires selected native Tenfoot and 25 MHz or 50 MHz transport")
 		}
-		p, err := storagepolicy.ParsePlan(decoded(expectedWritableStoragePlan, 8192))
-		if err != nil {
-			panic(err)
+		if expectedWritableStoragePlan != "" {
+			p, err := storagepolicy.ParsePlan(decoded(expectedWritableStoragePlan, 8192))
+			if err != nil {
+				panic(err)
+			}
+			writablePlan = &p
 		}
-		writablePlan = &p
 	} else if expectedSDTransferClock != "" {
 		panic("native transfer clock requires trusted writable storage plan")
 	}
@@ -179,6 +219,9 @@ func main() {
 		if err == nil && expectedSharedCoreShell == "1" {
 			loader, err = loader.WithSharedCoreShell()
 		}
+		if err == nil && expectedDE25StandardCores == "1" {
+			loader, err = loader.WithDE25StandardCores()
+		}
 		if err != nil {
 			panic(err)
 		}
@@ -188,7 +231,8 @@ func main() {
 	if err := prepareProgramNetwork(v); err != nil {
 		panic(err)
 	}
-	if err := prepareProgramAgent(writablePlan != nil); err != nil {
+	writable := writablePlan != nil || applianceWritable
+	if err := prepareProgramAgent(writable); err != nil {
 		panic(err)
 	}
 	if err := openProgramUSB(v); err != nil {
@@ -206,6 +250,8 @@ func main() {
 	}
 	if writablePlan != nil {
 		disk, err = de25nano.OpenWritableStorageWithOptions(writablePlan.Identity(), sdOpts)
+	} else if applianceWritable {
+		disk, err = de25nano.OpenApplianceWritableStorageWithOptions(sdOpts)
 	} else {
 		disk, err = de25nano.OpenStorageWithOptions(sdOpts)
 	}
@@ -232,6 +278,33 @@ func main() {
 		volume, err = writableVol, mountErr
 		if err == nil {
 			programWritableFS = writableVol
+			programWritableVol = writableVol
+		}
+	} else if applianceWritable {
+		check, done := context.WithTimeout(context.Background(), 100*time.Second)
+		writableVol, mountErr := storagepolicy.MountAppliance(check, meteredSDDevice{Metrics: programBlockMetrics, identity: lease.Identity}, storagepolicy.DualBootAppliancePolicy())
+		done()
+		volume, err = writableVol, mountErr
+		if err == nil {
+			programWritableFS = writableVol
+			programWritableVol = writableVol
+			ext4Vol, ext4Err := ext4.MountPartitionByLabel(programBlockMetrics, "FESDATA3", ext4.Options{Writable: fesData3Writable})
+			if ext4Err == nil {
+				var attachErr error
+				if fesData3Writable {
+					attachErr = writableVol.AttachWritableMount(nativefabric.FESData3MountPrefix, ext4Vol)
+				} else {
+					attachErr = writableVol.AttachReadOnlyMount(nativefabric.FESData3MountPrefix, ext4Vol)
+				}
+				if attachErr != nil {
+					fmt.Printf("FES_NATIVE_FESDATA3_WARN err=%v\n", attachErr)
+				} else {
+					info := ext4Vol.Info()
+					fmt.Printf("FES_NATIVE_FESDATA3_MOUNTED label=%s block_size=%d blocks=%d writable=%t\n", info.Label, info.BlockSize, info.BlockCount, fesData3Writable)
+				}
+			} else if !errors.Is(ext4Err, ext4.ErrPartitionNotFound) {
+				fmt.Printf("FES_NATIVE_FESDATA3_WARN err=%v\n", ext4Err)
+			}
 		}
 	} else {
 		volume, err = fat.Mount(programBlockMetrics)
@@ -243,7 +316,7 @@ func main() {
 	if setter, ok := volume.(interface{ SetClock(func() time.Time) }); ok {
 		programClockTarget = setter
 	}
-	programWritableStorageSelected = writablePlan != nil
+	programWritableStorageSelected = writable
 	de25nano.StartupCheckpoint("fat_mount_end")
 	store, err := packagestore.New(volume, lease)
 	if err != nil {

@@ -1,0 +1,42 @@
+package hostapi
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/fes-system/fes/sources/software/fogcast"
+)
+
+type libraryStorageService interface {
+	LibraryStorage(context.Context) (fogcast.LibraryStorage, error)
+	RemoveUnusedMedia(context.Context) (fogcast.UnusedMediaCleanup, error)
+}
+
+func registerLibraryStorage(mux *http.ServeMux, service Service) {
+	withStorage := func(fn func(http.ResponseWriter, *http.Request, libraryStorageService)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			s, ok := service.(libraryStorageService)
+			if !ok {
+				writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "library storage is unavailable")
+				return
+			}
+			fn(w, r, s)
+		}
+	}
+	mux.HandleFunc("GET /api/v1/library/storage", withStorage(func(w http.ResponseWriter, r *http.Request, s libraryStorageService) {
+		result, err := s.LibraryStorage(r.Context())
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	}))
+	mux.HandleFunc("POST /api/v1/library/storage/unused-media/cleanup", withStorage(func(w http.ResponseWriter, r *http.Request, s libraryStorageService) {
+		result, err := s.RemoveUnusedMedia(r.Context())
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	}))
+}
