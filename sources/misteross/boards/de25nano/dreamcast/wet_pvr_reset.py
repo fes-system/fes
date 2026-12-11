@@ -9,6 +9,7 @@ import shutil
 import subprocess
 
 from boards.de25nano.scanout import machine_findings
+from scripts import quartus_tools  # noqa: F401 - install the launch guard for the caller's Quartus lease
 
 HERE = Path(__file__).resolve().parent
 POLICY = "de25-wet-pvr-reset-native-v3"
@@ -58,6 +59,12 @@ SOURCES = {
     "fes_holly_framebuffer": "fa5e1f42ef70e21cc917643310c1d74badb48e46fecded75acfa430a5da866f2",
     "fes_dreamcast_root_bus": "e51a98e348497be4ea75fa2fff1eb5cfd2455e2b2a590c662cc802b8a4d1330f",
     "fes_de25_dreamcast_system": "e010f63d828421da2d154b39923634ae83af6634cad5c5920a064fdfe3cd03f2",
+}
+# The 6d renderer changes the frame and region sequencers together. These
+# sources have a reviewed no-advisory fit, never an affirmative alias proof.
+CLEAN_RENDERER = {
+    "fes_holly_frame": "56654538a0c69f73de49c2a5d62dc0015643bcbd2940151ff5f48fca5de95a6d",
+    "fes_holly_region": "7405b11ac805ff6f8cbb91000125ce32e6c43fb3ae5a097c50416f3db216b4d6",
 }
 DRC = "output_files/golden_top.tq.drc.signoff.rpt"
 PROJECT = Path("combined/hps/project")
@@ -212,10 +219,11 @@ def _inputs(directory, tool):
     project = directory / PROJECT
     native = project / DRC
     source_hashes = {leaf: sha(project / "dreamcast" / (leaf+".sv")) for leaf in SOURCES}
-    need(source_hashes == SOURCES, "changed staged SOFTRESET source contract")
     need(native.is_file() and not native.is_symlink(), "missing/linked " + str(native))
     data = native.read_bytes()
     raw = advisory(data.decode())
+    need(source_hashes == SOURCES or (raw is None and source_hashes == (SOURCES | CLEAN_RENDERER)),
+         "changed staged SOFTRESET source contract")
     inputs = {"tool": sha(tool), "collector": sha(HERE/"wet-pvr-reset.tcl"), "verifier": sha(Path(__file__)),
               "drc": hashlib.sha256(data).hexdigest(), "sources": source_hashes}
     if folded(raw):

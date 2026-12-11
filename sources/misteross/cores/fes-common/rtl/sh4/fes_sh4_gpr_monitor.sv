@@ -7,9 +7,13 @@ module fes_sh4_gpr_monitor (
     input logic [31:0] r0_low, r0_high, r15, gpr_read_data[0:1],
     input logic [31:0] gpr[0:15]
 );
-    logic [31:0] gold[24] = '{default: 0};
+    logic [31:0] gold[24];
     logic [31:0] expected_a,expected_b;
-    logic read_seen = 0;
+    logic read_seen;
+    initial begin
+        gold = '{default: 0};
+        read_seen = 0;
+    end
     always @(posedge clk) begin
         assert(!(gpr_decode && (gpr_write_dst || gpr_write_base)));
         if (read_seen) begin

@@ -38,7 +38,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     (* multstyle = "dsp" *) logic signed [53:0] products_x [3], products_y [3];
     (* multstyle = "dsp" *) logic signed [53:0] area_a, area_b;
     typedef logic signed [54:0] setup_edge_t;
-    edge_t area, edge_origin [3];
+    edge_t area;
     // Differences of two signed 26-bit vertices lie strictly inside the
     // signed 27-bit range, including after winding normalization.
     logic signed [26:0] edge_dx_narrow [3], edge_dy_narrow [3];
@@ -51,7 +51,11 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     edge_t edge_row [3], edge_value [3];
     logic [1:0] coefficient;
     logic signed [34:0] weight [3];
-    (* multstyle = "dsp" *) numerator_t depth_product [3];
+    logic signed [17:0] weight_lo [3], weight_hi [3], depth_lo [3], depth_hi [3];
+    logic signed [36:0] dot_low_p [3], dot_cross_p [3], dot_high_p [3];
+    logic [35:0] dot_low;
+    logic signed [36:0] dot_cross;
+    logic signed [34:0] dot_high;
     numerator_t depth_numerator;
 
     logic [81:0] quotient;
@@ -252,6 +256,20 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     for (genvar i = 0; i < 3; ++i) begin : edges
         localparam int NEXT = (i + 1) % 3;
         localparam int OPPOSITE = (i + 2) % 3;
+
+        // Balanced around binary limb boundaries; all inputs to the
+        // small signed multipliers are exactly representable in 18 bits.
+        assign weight_lo[i] = $signed({1'b0, weight[i][16:0]});
+        assign weight_hi[i] = $signed(weight[i][34:17]);
+        assign depth_lo[i] = $signed({1'b0, vz[OPPOSITE][16:0]});
+        assign depth_hi[i] = $signed({3'b0, vz[OPPOSITE][31:17]});
+        (* multstyle = "dsp" *) wire signed [35:0] p00 = weight_lo[i] * depth_lo[i];
+        (* multstyle = "dsp" *) wire signed [35:0] p01 = weight_lo[i] * depth_hi[i];
+        (* multstyle = "dsp" *) wire signed [35:0] p10 = weight_hi[i] * depth_lo[i];
+        (* multstyle = "dsp" *) wire signed [35:0] p11 = weight_hi[i] * depth_hi[i];
+        assign dot_low_p[i] = 37'(p00);
+        assign dot_cross_p[i] = 37'(p01) + 37'(p10);
+        assign dot_high_p[i] = 37'(p11);
         function automatic logic [34:0] scale_weight(input logic [46:6] value);
             return wider_weights ? value[46:12] : value[40:6];
         endfunction
@@ -269,7 +287,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
         // zero. The origin and wide-coordinate path keep their existing scale.
         assign weight[i] = full_gradient ?
                            (coefficient == 1 ? edge_dx[i][34:0] : edge_dy[i][34:0]) :
-                           scale_weight(coefficient == 0 ? edge_origin[i][46:6] :
+                           scale_weight(coefficient == 0 ? edge_row[i][46:6] :
                                         coefficient == 1 ? edge_dx[i][46:6] : edge_dy[i][46:6]);
 
         edge_t probe, edge_offset;
@@ -278,8 +296,9 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
         wire edge_t row_delta = edge_t'(row_delta_narrow);
         wire flipped = area[46];
         wire falling = flipped ? edge_dx[i] > 0 : edge_dx[i] < 0;
-        wire edge_t oriented_origin = flipped ? -edge_origin[i] : edge_origin[i];
-        wire inclusive = top_left[i] ^ flipped;
+        // Fold the exclusive-edge bias before winding/reflection.
+        wire edge_t biased_origin = edge_row[i] - edge_t'(!top_left[i]);
+        wire edge_t initial_probe = biased_origin ^ {47{flipped ^ falling}};
         assign lower[i] = edge_dx[i][46] ? 6'd0 : boundary[i];
         assign upper[i] = edge_dx[i][46] ? boundary[i] : 6'd32;
         assign move_right[i] = boundary[i] < 32 && probe[46];
@@ -303,12 +322,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
             row_delta_narrow <= 27'((flipped ^ falling) ? -edge_dy[i] : edge_dy[i]);
             if (!scanning) begin
                 boundary[i] <= 0;
-                // Rising: E for an inclusive edge, E-1 for an exclusive one.
-                // Falling: complement that integer to invert membership.
-                if (falling)
-                    probe <= inclusive ? ~oriented_origin : -oriented_origin;
-                else
-                    probe <= inclusive ? oriented_origin : oriented_origin - 1'b1;
+                probe <= initial_probe;
             end else begin
                 if (move_right[i]) begin
                     probe <= probe_step;
@@ -342,7 +356,9 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
             if (state == EDGE_COEFFICIENTS) begin
                 setup_edge_t unscaled_origin;
                 unscaled_origin = setup_edge_t'(products_x[i]) - setup_edge_t'(products_y[i]);
-                edge_origin[i] <= wide ? unscaled_origin[54:8] : edge_t'(unscaled_origin >>> 14);
+                // Row storage is idle until ORIENT and also carries the
+                // oriented origin to the first DEPTH_PRODUCTS edge.
+                edge_row[i] <= wide ? unscaled_origin[54:8] : edge_t'(unscaled_origin >>> 14);
                 edge_dx_narrow[i] <= -dy[i];
                 edge_dy_narrow[i] <= dx[i];
                 // Y grows down; top and left edges include pixels on the edge.
@@ -350,16 +366,13 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
             end
             if (state == ORIENT) begin
                 if (area[46]) begin
-                    edge_origin[i] <= -edge_origin[i];
                     edge_dx_narrow[i] <= 27'(-edge_dx[i]);
                     edge_dy_narrow[i] <= 27'(-edge_dy[i]);
                     top_left[i] <= !top_left[i];
                 end
-                edge_row[i] <= area[46] ? -edge_origin[i] : edge_origin[i];
-                edge_value[i] <= area[46] ? -edge_origin[i] : edge_origin[i];
+                edge_row[i] <= area[46] ? -edge_row[i] : edge_row[i];
+                edge_value[i] <= area[46] ? -edge_row[i] : edge_row[i];
             end
-            if (state == DEPTH_PRODUCTS)
-                depth_product[i] <= weight[i] * $signed({1'b0, vz[OPPOSITE]});
             if (step_y) edge_row[i] <= walked;
             if (start_row_value || advance || empty_row) edge_value[i] <= walked;
         end
@@ -381,8 +394,15 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
         end
         if (state == ORIENT && area[46])
             area <= -area;
+        if (state == DEPTH_PRODUCTS) begin
+            dot_low <= 36'(dot_low_p[0] + dot_low_p[1] + dot_low_p[2]);
+            dot_cross <= dot_cross_p[0] + dot_cross_p[1] + dot_cross_p[2];
+            dot_high <= 35'(dot_high_p[0] + dot_high_p[1] + dot_high_p[2]);
+        end
         if (state == DEPTH_SUM)
-            depth_numerator <= depth_product[0] + depth_product[1] + depth_product[2];
+            depth_numerator <= numerator_t'({1'b0,dot_low}) +
+                               (numerator_t'(dot_cross) <<< 17) +
+                               (numerator_t'(dot_high) <<< 34);
         if (state == DIVIDE_LOAD) begin
             negative <= depth_numerator[68];
             // Account for the six extra slope bits in the dividend alignment,

@@ -67,7 +67,7 @@ def detail(t,kind,source,pin,fclk,tclk,corner,slack):
 def rows(path):
     must(path.is_file() and not path.is_symlink(),f"missing or linked artifact {path}")
     return list(csv.reader(path.read_text().splitlines(),delimiter="\t"))
-def inspect(out, *, wide_pending=False, wide_layout=None):
+def inspect(out, *, wide_pending=False, wide_layout=None, area_pending=False):
     """Check report semantics only. This does not admit a fitted artifact."""
     out = Path(out)
     must(out.is_dir() and not out.is_symlink(), "unexpected wet reset evidence inventory")
@@ -114,7 +114,7 @@ def inspect(out, *, wide_pending=False, wide_layout=None):
     return {"timed_arcs": len(got), "physical_pairs": len(locations),
             "arc_minimum_ns": minima_as_strings(minima),
             **supplemental(out, clear_pins, wide_pending=wide_pending, wide_layout=wide_layout,
-                           pending_sources=pending_sources)}
+                           pending_sources=pending_sources, area_pending=area_pending)}
 P=W+"|reset_pending"
 PD=P+"~DUPLICATE"
 F=W+"|fab_rst[1]"
@@ -128,7 +128,7 @@ WAVE_CUTS={V+f"[{i}]|clrn" for i in range(2)}
 def contents(p):
     must(p.is_file() and not p.is_symlink(),f"missing/linked {p}")
     return p.read_bytes()
-def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pending_sources=False):
+def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pending_sources=False, area_pending=False):
     wave_fanout = verify_topology(out, clear_pins)
     cut=rows(out/"assertion-cuts.tsv")
     expected={(c,k,source,pin,"0") for c in CORNERS for k in ("recovery","removal")
@@ -168,7 +168,8 @@ def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pendi
         _, _, clear_replica, _ = wide_layout_roles(wide_layout)
         must(has_copy == clear_replica, 'selected pending layout has a different fitted fabric clear role')
     wide_proof = verify_wide_pending(out, edges, layout=wide_layout) if wide_pending else None
-    verify_reset_cones(edges, wide_pending=wide_pending, has_copy=has_copy, pending_sources=pending_sources)
+    verify_reset_cones(edges, wide_pending=wide_pending, has_copy=has_copy, pending_sources=pending_sources,
+                       area_pending=area_pending)
     physical_sources = None
     if pending_sources:
         path = out/PENDING_SOURCE_REPORT
@@ -195,6 +196,7 @@ def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pendi
     return {"raw_assertion_paths_cut": len(cut), "effective_assertion_exceptions": len(expected_cuts),
             "endpoint_tension_paths": len(seen), "endpoint_minimum_ns": minima_as_strings(minima),
             **({'wave_clear_replica_required': F_COPY} if has_copy else {}),
+            **({'area_pending_receivers':sorted(edges[PD,'out'])} if area_pending else {}),
             **({'pending_source_replicas': physical_sources} if pending_sources else {}),
             **({"wide_pending_replica": wide_proof} if wide_pending else {})}
 
@@ -280,8 +282,17 @@ def verify_topology(out, clear_pins):
     return fanout[WR]
 
 
-def verify_reset_cones(edges, *, wide_pending=False, has_copy=False, pending_sources=False):
-    if wide_pending:
+def verify_reset_cones(edges, *, wide_pending=False, has_copy=False, pending_sources=False, area_pending=False):
+    if area_pending:
+        copies = {P,WAVE_REG+'loader_owner',WAVE_REG+'look|outstanding[1]'}
+        inputs = (LOGICAL_PEND_INPUTS - copies) | {name+'~DUPLICATE' for name in copies}
+        sealed = WAVE_REG+'group|sealed'
+        must(not (wide_pending or pending_sources or has_copy) and
+             edges[P,'in'] == edges[PD,'in'] == inputs and
+             edges[PD,'out'] == {P,PD,sealed,sealed+'~DUPLICATE'} and
+             wide_terminal_digest(edges[P,'out']) == (9442,'0087847e6297928c1da3bbdae58b9b0dc00e8245bbc613ba2a7887d8bc223e70'),
+             'different area-fit pending reset sources or destinations')
+    elif wide_pending:
         must(edges[P, 'in'] == edges[PD, 'in'] and
              {name.removesuffix('~DUPLICATE') for name in edges[P, 'in']} == LOGICAL_PEND_INPUTS,
              'wide reset-pending registered control roles differ')
@@ -684,7 +695,8 @@ def read_reset_roles(fit, output):
     reports = output / "reports"
     advisory = fit.get('wide_pending_advisory')
     wide = advisory is not None
-    result = inspect(reports, wide_pending=wide, wide_layout=advisory.get('layout') if wide else None)
+    result = inspect(reports, wide_pending=wide, wide_layout=advisory.get('layout') if wide else None,
+                     area_pending=wet_routes_signoff.area_fit(fit['fit_bindings']))
     if wide:
         result['wide_pending_replica']['drc_binding'] = fit['wide_pending_advisory']
     return result

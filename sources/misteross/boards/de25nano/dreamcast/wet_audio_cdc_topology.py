@@ -22,6 +22,10 @@ PINNED = {
     'physical.tsv': (982, 'f04f123bd7ea2f8e9bcde625e1cd8dae0a3baa28e469fec5e459868772ad8bbe'),
     'timing.tsv': (2581, '212714ea7ecd3bf7d3835ae8ab4a4a061d65029eb6b44adbac497cf88f972472'),
 }
+AREA = {
+    'physical.tsv': (979, 'ba9799c12c15b24f9a823e2bf66d2c86138840ac3b31a1bbbc782020b3fdf904'),
+    'timing.tsv': (2601, '361d2828601f7729cfaf214be32853d450476f25f271e3456f67401a6f0a9b5f'),
+}
 
 
 def need(ok, message):
@@ -39,13 +43,25 @@ def guard_mask(raw):
     return int(value.removeprefix("64'h").removeprefix("0x"), 16)
 
 
-def inspect(report_dir):
+def verify_guard(lut, pins, mask):
+    """Evaluate every native LUT entry using the two bound physical input pins."""
+    need(lut in (EQ, TAKE) and len(pins) == 2 and
+         all(re.fullmatch(r'DATA[A-F]', role) for role in pins), 'invalid handshake LUT pins')
+    first, second = (ord(role[-1])-ord('A') for role in pins)
+    for address in range(64):
+        equal = (address >> first & 1) == (address >> second & 1)
+        need(bool(mask >> address & 1) == (equal if lut == EQ else not equal),
+             'incorrect physical handshake LUT truth table')
+
+
+def inspect(report_dir, *, area=False):
     """Check native topology only. Caller authenticates source, fit and numeric timing."""
-    need({p.name for p in report_dir.iterdir()} == PINNED.keys() and
-         all((report_dir / n).is_file() and not (report_dir / n).is_symlink() for n in PINNED),
+    expected = AREA if area else PINNED
+    need({p.name for p in report_dir.iterdir()} == expected.keys() and
+         all((report_dir / n).is_file() and not (report_dir / n).is_symlink() for n in expected),
          'unexpected native report inventory')
     reports, masks = {}, {}
-    for name, (count, sha) in PINNED.items():
+    for name, (count, sha) in expected.items():
         lines = (report_dir / name).read_text().splitlines()
         if name == 'physical.tsv':
             ordinary = []
@@ -125,23 +141,20 @@ def inspect(report_dir):
     bind('request', 'D', 'request~0')
     bind('source_hold', 'D', 'i14~0')
 
-    for lut, pins in ((EQ, {'DATAD': 'ack_sync', 'DATAE': 'request'}),
-                      (TAKE, {'DATAC': 'acknowledge', 'DATAE': 'request_sync'})):
+    guards = {EQ: {'DATAD': 'ack_sync', 'DATAE': 'request'},
+              TAKE: {'DATAC': 'acknowledge', 'DATAE': 'request_sync'}}
+    if area:
+        guards = {EQ: {'DATAC': 'request', 'DATAE': 'ack_sync'},
+                  TAKE: {'DATAB': 'request_sync', 'DATAC': 'acknowledge'}}
+    for lut, pins in guards.items():
         atom, kind, _ = atoms[lut]
         need(kind == 'LCELL_COMB' and set(inputs[atom]) == pins.keys(), 'extra handshake LUT input')
         for role, src in pins.items():
             bind(lut, role, src)
         need(BASE + lut in masks, 'missing native guard LUT mask for ' + lut)
         owner, mask = masks[BASE + lut]
-        need(owner == atom and mask == {EQ: 0xFF0000FFFF0000FF, TAKE: 0x0F0FF0F00F0FF0F0}[lut],
-             'wrong native guard mask for ' + lut)
-        # Native C/E and D/E physical inputs have no CMP inversion.
-        # Evaluate every LUT bit, including irrelevant inputs.
-        first = 3 if lut == EQ else 2
-        for address in range(64):
-            same = (address >> first & 1) == (address >> 4 & 1)
-            need(bool(mask >> address & 1) == (same if lut == EQ else not same),
-                 'incorrect physical handshake LUT truth table')
+        need(owner == atom, 'wrong native guard LUT atom for ' + lut)
+        verify_guard(lut, pins, mask)
     ff('pcm_current', AUDIO, ('D',))
     bind('pcm_current', 'D', EQ)
     lanes = []
@@ -164,5 +177,5 @@ def inspect(report_dir):
             'controls': chains, 'lanes': lanes, 'capture_enable': BASE + EQ,
             'held_enable': BASE + TAKE, 'held_sync_clear': BASE + CLEAR,
             'guard_lut_masks': {lut: f'{mask:016X}' for lut, (_, mask) in sorted(masks.items())},
-            'physical_inventory_sha256': PINNED['physical.tsv'][1],
-            'timing_inventory_sha256': PINNED['timing.tsv'][1]}
+            'physical_inventory_sha256': expected['physical.tsv'][1],
+            'timing_inventory_sha256': expected['timing.tsv'][1]}

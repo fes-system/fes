@@ -238,6 +238,26 @@ diagnostic profile. The wet build record binds post-fit checker files and
 receipts without making those files inputs to the hardware BUILD_ID. Older
 records retain the identity policy they were built with.
 
+On the 6d area fit, Quartus retimes AICA frame route bit 0 of lane 1. Its
+package review checks the 16 × 9 register-transfer functions on a final
+Verilog export, including simultaneous MMIO writes and frame capture. It
+also verifies the two placed wave-request release registers, their shared
+first stage, and the packet and acknowledgement state transitions under
+backpressure and reset. The same native fit supplies the four-corner
+timing, the bulk FIFO live release, and the pending-reset consumers. Two
+additional high-fanout advisories require the full registered cones and
+the worst incoming and outgoing paths for the Holly texture half-offset and
+G2 write-word registers. The HDMI audio crossing proof checks both guard
+LUT truth tables at their placed pins, all three control chains and all
+32 held PCM lanes. The alternate layout is selected only for its
+authenticated RBF. Replaying a saved fit preserves its original build
+record in the package. The area proof also records the clean checker
+revision, verifies both Git source closures and compares the design,
+toolchain and evidence identities. To run the
+staged bridge regression at both clock alignments, use
+`python3 -m unittest discover -s tests -p test_dreamcast_area_proof.py`
+from `sources/misteross`.
+
 ## Live HDMI diagnostic
 
 Set `MANAGED_GDROM=1 MANAGED_LIVE_VIDEO=1` on `make fit-managed` to enable
@@ -717,7 +737,9 @@ The managed `project`, `synth` and `build` actions also support
 `--wet-wip-profile de25-wet-wip-v1`. This selects the fixed 200 MHz SH-4 and
 100 MHz Holly combination with seed 4, native wet AICA and board wave SDRAM,
 the explicit MMU and instruction-cache RAM, the streaming and Gouraud samplers,
-and the stock AICA trace. Do not combine it with individual design selectors.
+and the stock AICA trace. Quartus synthesizes this profile for area and uses
+maximum placement effort with the high-performance fitter. Do not combine the
+profile with individual design selectors.
 The profile has its own build identity and does not change ordinary `--wip`.
 Only `build` can export a private WIP package. It runs the existing managed
 source, timing, async input, reset and HDMI reviews, plus fitted wet mixer

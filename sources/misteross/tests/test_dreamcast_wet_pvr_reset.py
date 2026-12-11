@@ -123,6 +123,32 @@ class WetPvrNative(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "changed staged SOFTRESET source contract"):
                     p.verify(original, copied, out, tool, bound)
 
+    def test_area_renderer_pair_is_admitted_only_for_an_absent_advisory(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            project = root/p.PROJECT
+            (project/'dreamcast').mkdir(parents=True)
+            report = project/p.DRC
+            report.parent.mkdir()
+            tool = root/'sta'
+            tool.write_bytes(b'fixture')
+            baseline, area = {}, {}
+            for name in p.CLEAN_RENDERER:
+                old, new = ('old '+name).encode(), ('new '+name).encode()
+                baseline[name] = hashlib.sha256(old).hexdigest()
+                area[name] = hashlib.sha256(new).hexdigest()
+                (project/'dreamcast'/(name+'.sv')).write_bytes(new)
+            with patch.object(p,'SOURCES',baseline), patch.object(p,'CLEAN_RENDERER',area):
+                report.write_text(drc(p.G+'console|other',17))
+                self.assertIsNone(p._inputs(root,tool)[1])
+                report.write_text(drc(p.BASE,10183))
+                with self.assertRaisesRegex(ValueError,'source contract'):
+                    p._inputs(root,tool)
+                report.write_text(drc(p.G+'console|other',17))
+                (project/'dreamcast/fes_holly_region.sv').write_bytes(b'old fes_holly_region')
+                with self.assertRaisesRegex(ValueError,'source contract'):
+                    p._inputs(root,tool)
+
     def test_exact_profiles_and_native_counts(self):
         for node, count in ((p.BASE, 10183), (p.REPLICA, 9955)):
             self.assertEqual(p.advisory(drc(node, count))[0], node)

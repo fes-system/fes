@@ -25,7 +25,9 @@ OTHER = {BOARD + 'signoff.py', BOARD + 'wet-future.tcl'}
 WET_FINISHED_FIT_READERS = {BOARD + name for name in ('wet-pvr-folded.tcl', 'wet_pvr_folded_physical.py',
                                                     'wet_pvr_folded_function.py', 'wet_pvr_folded_startup.py',
                                                     'wet-pvr-line-path.tcl', 'wet_pvr_line_path.py',
-                                                    'wet-audio-cdc-topology.tcl', 'wet_audio_cdc_topology.py')}
+                                                    'wet-audio-cdc-topology.tcl', 'wet_audio_cdc_topology.py',
+                                                    'wet-area-routes.tcl', 'wet_area_routes.py',
+                                                    'wet_area_netlist.py', 'wet_area_wave.py')}
 
 
 def fields():

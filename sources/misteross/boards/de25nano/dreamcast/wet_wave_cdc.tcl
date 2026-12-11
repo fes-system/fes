@@ -159,8 +159,7 @@ close $fab_topo
 if {$fab_copy in $fab_names} {
     lappend live_arcs [list local_reset_release $fab_stage0 $fab_copy holly holly]
 }
-# Literal-only admission for the request producer. Only the original owns
-# the stage-0 crossing, even when get_registers aliases both fitted FFs.
+# Both reviewed layouts use a single physical Q directly into stage 0.
 set req_base {dreamcast_guest|console|wave_service|bridge|request_level}
 set req_copy "$req_base~DUPLICATE"
 set req_stage0 {dreamcast_guest|console|wave_service|bridge|request_sync[0]}
@@ -178,8 +177,66 @@ if {$req_names ne [list $req_base] && $req_names ne [list $req_base $req_copy]} 
 set req_pin [literal_pin "$req_stage0|d"]
 set req_roots [names [get_fanins $req_pin]]
 set req_direct [names [get_fanins -no_logic $req_pin]]
-if {$req_roots ne [list $req_base] || $req_direct ne [list $req_base]} {
-    error "request synchronizer D does not come solely and directly from the original"
+if {[llength $req_roots] != 1 || $req_roots ne $req_direct || [lindex $req_roots 0] ni $req_names} {
+    error "ambiguous or indirect wave request launch"
+}
+set req_launch [lindex $req_roots 0]
+set req_second {dreamcast_guest|console|wave_service|bridge|request_sync[1]}
+set req_second_copy "$req_second~DUPLICATE"
+set req_pins {}
+if {$req_launch eq $req_copy} {
+    set stages {}
+    set stage_names [list $req_stage0 $req_second $req_second_copy]
+    foreach_in_collection n [get_registers -nowarn {*|wave_service|bridge|request_sync*}] {
+        set name [get_node_info -name $n]
+        if {$name ni $stage_names || [dict exists $stages $name]} {error "unexpected request synchronizer $name"}
+        dict set stages $name $n
+        dict set request_regs $name $n
+    }
+    if {[dict size $stages] != 3} {error "missing request synchronizer stage"}
+    set sc [dict get $stages $req_stage0]
+    set sinks [lsort [list $req_second $req_second_copy]]
+    if {[names [get_fanouts $sc]] ne $sinks || [names [get_fanouts -no_logic $sc]] ne $sinks} {
+        error "unexpected request stage-0 Q loads"
+    }
+    foreach sink $sinks {
+        set d [literal_pin "$sink|d"]
+        if {[names [get_fanins $d]] ne [list $req_stage0] ||
+            [names [get_fanins -no_logic $d]] ne [list $req_stage0] ||
+            [names [get_fanouts -no_logic -through $d $sc]] ne [list $sink]} {error "wrong request release D"}
+        dict set req_pins $sink $d
+    }
+    set renamed {}
+    foreach arc $live_arcs {
+        if {[lrange $arc 0 2] eq [list bridge_control_cross $req_base $req_stage0]} {
+            lset arc 1 $req_launch
+        }
+        lappend renamed $arc
+    }
+    lappend renamed [list bridge_control_release $req_stage0 $req_second_copy ref50 ref50]
+    set bulk_first {dreamcast_guest|console|wave_service|bulk_writes|wlive1}
+    set bulk_release {dreamcast_guest|console|wave_service|bulk_writes|wlive2}
+    set bulk_release_copy "$bulk_release~DUPLICATE"
+    set bulk_live_names [list $bulk_first $bulk_release $bulk_release_copy]
+    set members {}
+    foreach_in_collection n [get_registers -nowarn {*|wave_service|bulk_writes|wlive*}] {
+        set name [get_node_info -name $n]
+        if {$name ni $bulk_live_names || $name in $members} {error "wrong bulk FIFO live register"}
+        lappend members $name
+        dict set request_regs $name $n
+    }
+    set sinks [lsort [list $bulk_release $bulk_release_copy]]
+    set first [dict get $request_regs $bulk_first]
+    if {[lsort $members] ne [lsort $bulk_live_names] || [names [get_fanouts $first]] ne $sinks ||
+        [names [get_fanouts -no_logic $first]] ne $sinks} {error "unexpected bulk FIFO live receiver"}
+    foreach sink $sinks {
+        set d [literal_pin "$sink|d"]
+        if {[names [get_fanins $d]] ne [list $bulk_first] ||
+            [names [get_fanins -no_logic $d]] ne [list $bulk_first]} {error "wrong bulk live release D"}
+        dict set req_pins $sink $d
+    }
+    lappend renamed [list live_release $bulk_first $bulk_release_copy ref50 ref50]
+    set live_arcs $renamed
 }
 set request_topo [open [file join $output request-topology.tsv] w]
 foreach n $req_names {
@@ -192,8 +249,8 @@ foreach n $req_names {
         puts $request_topo [join [list FANOUT $n $sink] "\t"]
     }
     set reaches [names [get_fanouts -through $req_pin $sc]]
-    if {($n eq $req_base && $reaches ne [list $req_stage0]) ||
-        ($n eq $req_copy && [llength $reaches])} {
+    if {($n eq $req_launch && $reaches ne [list $req_stage0]) ||
+        ($n ne $req_launch && [llength $reaches])} {
         error "unexpected request source through the exact synchronizer D"
     }
     foreach sink $reaches {
@@ -417,7 +474,9 @@ foreach_in_collection corner $corners {
             }
             continue
         }
-        if {[dict exists $fab_pins $sink]} {
+        if {[dict exists $req_pins $sink]} {
+            set dc [dict get $req_pins $sink]
+        } elseif {[dict exists $fab_pins $sink]} {
             set dc [dict get $fab_pins $sink]
         } else {
             set dc [endpoint pin "$sink|d"]
@@ -462,6 +521,14 @@ close $cmp
 set cmp [open [file join $output request-cmp.tsv] w]
 replica_cmp_ports $cmp $req_names {*|wave_service|bridge|request_level*} 1
 close $cmp
+if {$req_launch eq $req_copy} {
+    set cmp [open [file join $output request-release-cmp.tsv] w]
+    replica_cmp_ports $cmp $stage_names {*|wave_service|bridge|request_sync*} 1
+    close $cmp
+    set cmp [open [file join $output bulk-live-cmp.tsv] w]
+    replica_cmp_ports $cmp $bulk_live_names {*|wave_service|bulk_writes|wlive*} 1
+    close $cmp
+}
 set cmp [open [file join $output initialized-cmp.tsv] w]
 replica_cmp_ports $cmp $init_names {*|wave_service|bridge|initialized_sync*} 1
 close $cmp
