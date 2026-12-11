@@ -233,7 +233,13 @@ on host windows; a room that reads it can clear translucently so the machine
 stays visible, and must include it in any reused-picture key), `room.theme`
 (hex strings: `background`, `accent`, `highlight`,
 `flash`, `label`, `label_bar`, `status`, `header`, `header_bar`,
-`footer_bar`, `cover_frame`). A `hero` room also gets `room.hero`, with
+`footer_bar`, `cover_frame`; also `background_end` and `highlight_end`,
+the far ends of the background gradient and selection bar, which equal
+`background` and `highlight` in a flat theme; `bevel_light` and
+`bevel_dark`, the edges of raised panels; `title_face` and `body_face`, the
+face names for titles and body text; and `classes`, a table of accent
+colours by core class: `computers`, `consoles`, `handhelds`, `arcade`,
+`utilities`). A `hero` room also gets `room.hero`, with
 `header`, `card`, `text`, `art`, `shelf` and `footer` rectangles
 (`{x, y, w, h}`); FES draws over `text` and the footer band. It is
 recomputed before `on_resize`.
@@ -251,12 +257,13 @@ plane that is what lets the running machine show through.
 | `gfx.rect(x, y, w, h, color)` | filled rectangle |
 | `gfx.rects(list, color)` | one filled rectangle in `color` for each `x, y, w, h` in the flat `list` `{x1, y1, w1, h1, x2, ...}`: the ops of a `gfx.rect` call per rectangle, in one call |
 | `gfx.image(img, x, y[, w, h[, sx, sy, sw, sh]])` | blit an `image` handle (skipped until `img.ready`) |
-| `gfx.text(str, x, y[, {size=18, bold=false, color=, max_w=0, align="left"}])` | text in the embedded UI face; `align` is `left`, `center` or `right` (relative to `x`, or within `max_w` when set) |
-| `gfx.measure(str, size[, bold]) -> w, h` | text metrics |
+| `gfx.bevel(x, y, w, h, fill, light, dark[, edge=1])` | raised panel: `fill` inside, `edge`-wide `light` lines along the top and left and `dark` along the bottom and right; swap `light` and `dark` for a sunken panel. Five rect ops |
+| `gfx.text(str, x, y[, {size=18, bold=false, face=, color=, max_w=0, align="left"}])` | text in an embedded UI face; `face` is `regular`, `bold`, `pixel` or `terminal` (`bold = true` is `face = "bold"`); `align` is `left`, `center` or `right` (relative to `x`, or within `max_w` when set) |
+| `gfx.measure(str, size[, bold or face]) -> w, h` | text metrics |
 | `gfx.clip(x, y, w, h)` / `gfx.unclip()` | push/pop a clip rectangle (rects and images are cropped) |
 | `gfx.hit(id, x, y, w, h)` | register a pointer region; later regions win |
 | `gfx.blend("alpha"|"none")` | blend mode for following fills |
-| `gfx.paint(commands)` | record a whole frame in one call. Each command is `{"c", color}`, `{"r", x, y, w, h, color}`, `{"t", text, x, y, size, color, max_w, bold, align}`, `{"i", image, x, y, w, h}` or `{"h", id, x, y, w, h}` |
+| `gfx.paint(commands)` | record a whole frame in one call. Each command is `{"c", color}`, `{"r", x, y, w, h, color}`, `{"t", text, x, y, size, color, max_w, bold or face, align}`, `{"i", image, x, y, w, h}` or `{"h", id, x, y, w, h}` |
 | `gfx.extend(commands)` | append those commands to the frame already presented, after any drawing recorded earlier in this draw. A clear already recorded in this draw replaces the presented clear |
 | `gfx.reuse()` | keep the frame already presented and return true. Returns false until one has been presented. Call it before other drawing |
 | `gfx.segment(key, fn, ...)` | draw `fn(...)` as a run named `key`, or copy the run the presented frame drew under `key` without calling `fn`. Returns true when it copied |
@@ -297,6 +304,12 @@ the row's `icon` digest so a changed icon gets a fresh handle. A core whose icon
 is not stored yet gives a handle with `err` set, so draw its mark; asking again
 after a few seconds retries, so an icon that finishes downloading appears. Handles
 expose `ready`, `w`, `h`, `err`. Draw nothing until `ready`.
+`image.gradient(w, h, top, bottom[, levels=8]) -> img` builds a `w`×`h`
+vertical gradient synchronously: `levels` flat bands from `top` to `bottom`,
+each blended into the next with a 4×4 ordered dither rather than a smooth
+ramp. Build it at the logical size and let `gfx.image` scale it, so the dither
+lands on whole screen pixels. Gradients are shared between rooms (at most
+1280 on a side).
 While a room is open the launcher does not prefetch covers for the hidden
 library grid; grid cover decodes already started when the room opened finish.
 
@@ -638,6 +651,7 @@ directory separators inside the pack (`require "lib.paths"` →
 | `systems` | Registered model labels and family navigation (`families`, `family_by_core`); package manifests determine admission |
 | `families` | Home and first-run setup's shared computer order and readiness (`list`, `load(on_change)`, `reload`, `settled`, `state`, `tile`, `games`, `details`, `publish`, `on_kit`) plus shared art, colours and header (`grounds`, `hash`, `ground`, `mark`, `plain_mark`, `chip`, `outline`) |
 | `play_on` | One game's Play-on list: `load(game_key, fn(rows, err))` pairs each release from `library.releases` with the installed cores that run it (rows `{game, core_id, system, label, model, origin, port, ready, word}`, FES native before ports); `default(rows)` is the row to pre-select (last core picked for the last system picked, else a Ready core remembered for another listed system, else the first Ready row); `pick(row)` remembers a pick in the room's store |
+| `retro` | The 2× pixel-grid drawing kit for the late-90s look. `grid()` is `{scale, w, h, ox, oy}`: a logical grid of at least 512×300 (640×360 at 1280×720, 512×300 at 1024×600) scaled by one integer. Every call takes that grid and logical coordinates: `rect`, `bevel(g, x, y, w, h[, {fill, light, dark, inset}])`, `text(g, str, x, y[, {size=8, face, title, color, max_w, align}])` (size 8 is the pixel face's design size and half the terminal face's, so both land on whole pixels; `title = true` uses `room.theme.title_face`, otherwise `body_face`), `measure`, `wrap`, `background` (the theme's dithered gradient), `select_bar` (highlight to highlight_end), `focus` (2-px frame and a ▶ that blinks unless `room.reduced_motion`), `boxart(g, x, y, w, h, {title, mark, class})` (generated cover for a title without one: class-coloured dithered body, system mark band, title in the pixel face) |
 | `setup` | First-run setup chrome: `layout`, the header with its step tracker, `buttons`, `footer`, `wrap`, `text` |
 | `widgets.core_screen` | The core screen for one computer family: model, drives and games. Call the returned function; the family comes from `room.initial_core_id` |
 | `widgets.system_workbench` | Shared system workbench; call the returned function with an optional fixed `core_id` |

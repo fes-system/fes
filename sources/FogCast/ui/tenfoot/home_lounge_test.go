@@ -143,7 +143,7 @@ func homeHeroKickerRendered(t *testing.T, snap Snapshot) bool {
 	}
 	labels := map[string]gpuTexture{}
 	presentFrame(dev, snap, map[string]gpuTexture{}, labels, false)
-	key := roomTextKey(rooms.Op{Kind: rooms.OpText, Text: "COMPUTER", Size: heroKickerPx, Bold: true})
+	key := roomTextKey(rooms.Op{Kind: rooms.OpText, Text: "COMPUTER", Size: heroKickerPx, Face: gfx.WeightBold})
 	_, ok := labels[key]
 	return ok
 }

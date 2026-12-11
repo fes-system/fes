@@ -296,7 +296,7 @@ func TestGoodRoomFrameAndActions(t *testing.T) {
 		t.Errorf("colors %+v %+v", f.Ops[0].Color, f.Ops[1].Color)
 	}
 	text := f.Ops[2]
-	if text.Text != "Hello Test good" || text.Size != 24 || !text.Bold || text.Align != "center" {
+	if text.Text != "Hello Test good" || text.Size != 24 || text.Face != gfx.WeightBold || text.Align != "center" {
 		t.Errorf("text op %+v", text)
 	}
 	if hit, ok := f.HitAt(50, 40); !ok || hit.ID != "node:1" {

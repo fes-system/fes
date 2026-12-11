@@ -46,8 +46,8 @@ func TestSettingsUpdatesThemeChannelAndCatalogOpen(t *testing.T) {
 	app.focusSettingsRowLocked("theme")
 	app.mu.Unlock()
 
-	// Cycle default -> paper -> arcade -> night -> amber (installed).
-	for _, want := range []string{theme.NamePaper, theme.NameArcade, theme.NameNight, "Amber"} {
+	// Cycle default -> paper -> arcade -> night -> retro -> amber (installed).
+	for _, want := range []string{theme.NamePaper, theme.NameArcade, theme.NameNight, theme.NameRetro, "Amber"} {
 		app.HandleCommand(CmdRight, now)
 		if got := app.Snapshot().Theme.Name; got != want {
 			t.Fatalf("after theme cycle got %q, want %q", got, want)
