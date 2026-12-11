@@ -56,8 +56,10 @@ def require_private_audit_cache(env=None):
 
 try:
     from kit_types import kit_type
+    import ports
 except ImportError:  # loaded as scripts.recipes
     from scripts.kit_types import kit_type
+    from scripts import ports
 
 HIP_ROUTER = "HIP"
 CUDA_ROUTER = "CUDA"
@@ -165,8 +167,12 @@ def _relative_path(value):
                and part not in (".", "..") for part in value.split("/"))
 
 
-def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD):
-    """Load the closed version-1 data schema; never import or execute producers."""
+def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD, ports_path=ports.REGISTRY):
+    """Load the closed version-1 data schema; never import or execute producers.
+
+    MiSTer ports (config/ports.toml) add one generic producer recipe each on
+    their board; they pass the same checks as the registry's own rows.
+    """
     if board not in BOARDS:
         raise ValueError("unknown recipe board: " + str(board))
     with Path(path).open("rb") as source:
@@ -178,6 +184,9 @@ def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD):
     entries = document["recipes"]
     if not isinstance(entries, list) or not entries:
         raise ValueError("recipes must be a nonempty array of tables")
+    if ports_path is not None:
+        port_rows, quartus = ports.load(ports_path)
+        entries = [*entries, *(ports.recipe_entry(port, quartus) for port in port_rows)]
     result = {name: {} for name in BOARDS}
     selections = {name: set() for name in BOARDS}
     environment_names = {name: set() for name in BOARDS}
@@ -312,7 +321,9 @@ def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD):
         entry.update(producer_arguments=tuple(arguments), producer_options=tuple(sorted(options.items())),
                      video_profiles=tuple(profiles), hil_kits=tuple(hil_kits))
         core_id = entry["core_id"]
-        if not re.fullmatch(r"fes\.[a-z0-9]+(?:[._-][a-z0-9]+)*", core_id):
+        port_recipe = entry["producer_module"] == ports.PRODUCER_MODULE
+        if not (re.fullmatch(r"fes\.[a-z0-9]+(?:[._-][a-z0-9]+)*", core_id) if not port_recipe
+                else ports.mister_port.CORE_ID.fullmatch(core_id) and selected_board == ports.BOARD):
             raise ValueError("invalid recipe core_id")
         for field in ("producer_script", "lock_path"):
             if not _relative_path(entry[field]):

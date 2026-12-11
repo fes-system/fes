@@ -23,6 +23,7 @@ import tomllib
 
 import nightly_qualification as nq
 from core_dev_accept import candidate_arguments
+import ports
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -123,18 +124,42 @@ def qualified_cells(store):
             raise ValueError("qualification and package identities differ for " + name)
         prepared = nq.read(root / "prepared.json")
         cells[(PLATFORMS[board], core)] = dict(
-            object=identity, main=request["main"], package_id=request["package_id"],
+            object=identity, main=request["main"], package_id=request["package_id"], recipe=cell.get("recipe"),
             archive=str(root / prepared["archive"]["path"]), archive_sha256=prepared["archive"]["sha256"])
     return cells
 
 
-def nightly_spec(spec_path, cells):
-    """The official spec's rows that have a qualified cell, pointed at its archive."""
+def port_rows(cells, registry=ports.REGISTRY, cache_root=None):
+    """Catalog rows for the qualified MiSTer port cells, from each fork's fes/port.toml at its pin.
+
+    A port's cell is qualified for the pin it was built at; a pin moved since
+    then has not been qualified yet, so its row waits for the next build.
+    """
+    import core_ownership
+    import recipes
+    if cache_root is None:
+        cache_root = recipes.TOOLCHAIN_CACHE_ROOT
+    registered = recipes.load_recipes(board=ports.BOARD, ports_path=registry)
+    rows = []
+    for port in ports.load(registry)[0]:
+        cell = cells.get((ports.PLATFORM, port.core_id))
+        if cell is None or cell.get("recipe") != core_ownership.recipe_digest(registered[port.core_id]):
+            continue
+        rows.append(ports.fetch_catalog_row(port, cache_root))
+    return rows
+
+
+def nightly_spec(spec_path, cells, extra_rows=()):
+    """The official spec's rows, and port rows, that have a qualified cell, pointed at its archive."""
     spec = tomllib.loads(Path(spec_path).read_text())
     if spec.get("publisher_id") != SOURCE_ID:
         raise ValueError("spec is not the official catalog")
     rows, used = [], set()
-    for row in spec.get("cores", []):
+    listed = {row["core_id"] for row in spec.get("cores", [])}
+    clash = sorted(listed & {row["core_id"] for row in extra_rows})
+    if clash:
+        raise ValueError("ports take their catalog row from their fork, not official.toml: " + ", ".join(clash))
+    for row in [*spec.get("cores", []), *extra_rows]:
         platform = row.get("compatibility", {}).get("platform", "de10_nano")
         cell = cells.get((platform, row["core_id"]))
         if cell is None:
@@ -161,7 +186,7 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
         if not (Path(channel_key_dir) / name).is_file():
             raise FileNotFoundError(Path(channel_key_dir) / name)
     cells = qualified_cells(store)
-    spec, unlisted = nightly_spec(spec_path, cells)
+    spec, unlisted = nightly_spec(spec_path, cells, port_rows(cells))
     if kit_software:
         spec["kit_software"] = kit_software_rows(kit_software)
     output.parent.mkdir(parents=True, exist_ok=True)
