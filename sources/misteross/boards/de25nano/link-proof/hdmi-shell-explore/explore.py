@@ -21,6 +21,7 @@ QUARTUS_NEEDS_VENDOR = "de25"
 HERE = Path(__file__).resolve().parent
 LINK_PROOF = HERE.parent
 BOARD = LINK_PROOF.parent
+SHELL_RTL = BOARD / "hdmi_pr_shell"
 MISTEROSS = BOARD.parents[1]
 if str(MISTEROSS) not in sys.path:
     sys.path.insert(0, str(MISTEROSS))
@@ -185,12 +186,17 @@ def parse_sta_summary(sta_rpt: Path) -> list[dict]:
     return rows
 
 
-def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: dict, *, persona_entity: str = "hdmi_pr_persona_idle", persona_params: dict | None = None, ddr_bridge: bool = False, realcore_shell: bool = False) -> tuple[Path, dict]:
+def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: dict, *, persona_entity: str = "hdmi_pr_persona_idle", persona_params: dict | None = None, ddr_bridge: bool = False, realcore_shell: bool = False, build_id_override: str | None = None) -> tuple[Path, dict]:
     scanout = load(BOARD / "scanout/build.py", "explore_scanout")
     head_rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=normal"], cwd=ROOT, text=True).strip()
     revision = head_rev if not dirty else None
-    build_id = sha(f"hdmi-pr-explore-{head_rev}".encode())[:32]
+    if build_id_override is not None:
+        if re.fullmatch(r"[0-9a-f]{32}", build_id_override) is None:
+            raise ValueError(f"invalid build_id_override: {build_id_override!r}")
+        build_id = build_id_override
+    else:
+        build_id = sha(f"hdmi-pr-explore-{head_rev}".encode())[:32]
     # Note: scanout.prepare uses git show(revision:...) when revision is given; fall back to working tree only if dirty without package_build_id
     scanout_out = output / "scanout-base"
     if revision is not None:
@@ -205,10 +211,10 @@ def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: d
         dst = local / rel.removeprefix("fpga/")
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(LINK_PROOF / rel, dst)
-    shutil.copyfile(HERE / "pr_shell_bus.v", local / "pr_shell_bus.v")
+    shutil.copyfile(SHELL_RTL / "pr_shell_bus.v", local / "pr_shell_bus.v")
     if ddr_bridge:
-        shutil.copyfile(HERE / "fes_de25_pr_core_bridge.v", local / "fes_de25_pr_core_bridge.v")
-        shutil.copyfile(HERE / "fes_de25_pr_core_bridge_hw.tcl", local / "fes_de25_pr_core_bridge_hw.tcl")
+        shutil.copyfile(SHELL_RTL / "fes_de25_pr_core_bridge.v", local / "fes_de25_pr_core_bridge.v")
+        shutil.copyfile(SHELL_RTL / "fes_de25_pr_core_bridge_hw.tcl", local / "fes_de25_pr_core_bridge_hw.tcl")
         if realcore_shell:
             shell_path = local / "shell.v"
             shell_old = "else if (opcode == 8'd2 && (state != FROZEN || (argument != PERSONA_A && argument != PERSONA_B)))"
@@ -217,10 +223,10 @@ def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: d
             if shell_text.count(shell_old) != 1:
                 raise RuntimeError("unexpected fes_link_shell resume guard in shell.v")
             shell_path.write_text(shell_text.replace(shell_old, shell_new))
-            shutil.copyfile(HERE / "pr_video_mux.v", local / "pr_video_mux.v")
-            shutil.copyfile(HERE / "personas_realcore.v", local / "personas_realcore.v")
-            shutil.copyfile(HERE / "clocks_b2_static.sdc", local / "clocks_b2_static.sdc")
-            shutil.copyfile(HERE / "persona_idle_b2.sdc", local / "persona_idle_b2.sdc")
+            shutil.copyfile(SHELL_RTL / "pr_video_mux.v", local / "pr_video_mux.v")
+            shutil.copyfile(SHELL_RTL / "personas_realcore.v", local / "personas_realcore.v")
+            shutil.copyfile(SHELL_RTL / "clocks_b2_static.sdc", local / "clocks_b2_static.sdc")
+            shutil.copyfile(SHELL_RTL / "persona_idle_b2.sdc", local / "persona_idle_b2.sdc")
             if persona_entity == "hdmi_pr_persona_idle":
                 persona_entity = "hdmi_pr_realcore_slot_idle"
         else:
@@ -1089,7 +1095,7 @@ def stage_zx81_sources(project: Path, output: Path) -> str:
     (dst / "zx81_dpram.v").write_bytes(dpram_derived)
     video_derived, _ = zx81_bld.retarget_video((ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_video_720p.v").read_bytes())
     (dst / "zx81_video_720p.v").write_bytes(video_derived)
-    shutil.copyfile(HERE / "persona_zx81_wrapper.v", dst / "persona_zx81_wrapper.v")
+    shutil.copyfile(SHELL_RTL / "persona_zx81_wrapper.v", dst / "persona_zx81_wrapper.v")
 
     qsf_lines = [
         'set_global_assignment -name SEARCH_PATH fes_zx81',
@@ -1192,8 +1198,8 @@ def stage_486sx_sources(project: Path, output: Path) -> str:
         BOARD / "pc386/fes_de25_window_unpack.v",
         BOARD / "pc386/generated/fes_de25_hps_window.vh",
         misteross_root / "cores/fes-common/generated/fes_application.vh",
-        HERE / "persona_486sx_wrapper.v",
-        HERE / "persona_486sx_b2.sdc",
+        SHELL_RTL / "persona_486sx_wrapper.v",
+        SHELL_RTL / "persona_486sx_b2.sdc",
     ):
         shutil.copyfile(src_path, dst / src_path.name)
 

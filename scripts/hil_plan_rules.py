@@ -78,7 +78,8 @@ RULES = [
     *[(path, 'full', 'de25-nano-linux') for path in (
         'scripts/de25_kernel_test.py', 'scripts/de25_kernel_platform.py',
         'scripts/de25_owner_image.py', 'scripts/de25_boot_contract.py',
-        'scripts/de25_first_boot.py',
+        'scripts/de25_first_boot.py', 'scripts/de25_pr_bl31_fix.py',
+        'scripts/de25_sdm_diagnostic.py',
     )],
     # This separate headless image needs a DE25 serial/SSH boot check. It is
     # never installed as a DE10 kit software bundle or native-integration image.
@@ -317,6 +318,8 @@ def classify_path(path):
             ('core:de25-zx81', ()),
         'sources/misteross/boards/de25nano/producers/build_zx81_static_package.py':
             ('core:de25-zx81', ()),
+        'sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.py':
+            ('core:de25-hdmi-pr-shell', ()),
         'sources/misteross/boards/de25nano/producers/export_static_persona.py':
             ('core:de25-zx81', ()),
         'sources/misteross/boards/de25nano/producers/review_audio_clocks.py':
@@ -340,6 +343,10 @@ def classify_path(path):
                       'fes_zx81_core.v', 'zx81_top.v', 'zx81_machine.sv',
                       'zx81_machine_clock.v'):
             local = ('core:de25-zx81', ())
+    if (local is None
+            and path.startswith('sources/misteross/boards/de25nano/hdmi_pr_shell/')
+            and not path.endswith('.md')):
+        local = ('core:de25-hdmi-pr-shell', ())
     if local is not None:
         component, consumers = local
         row = {'path': path, 'class': 'overlay', 'component': component,

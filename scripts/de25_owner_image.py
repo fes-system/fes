@@ -21,6 +21,7 @@ from scripts import de25_kernel_test as dep
 from scripts import de25_kernel_platform as kernel
 from scripts import de25_boot_contract as contract
 from scripts import de25_first_boot as firstboot
+from scripts import de25_pr_bl31_fix as pr_fix
 from scripts.media_container import ensure_media_tools
 
 build = dep.image_builder()
@@ -35,8 +36,12 @@ OWNER_MDEV_RULE = (b'# Preserve the permanent owner control permissions after md
 RECIPE_FILES = ('scripts/de25_owner_image.py', 'scripts/media_container.py',
                 'scripts/de25_kernel_test.py', 'scripts/de25_kernel_platform.py',
                 'scripts/de25_boot_contract.py', 'scripts/de25_first_boot.py',
+                'scripts/de25_pr_bl31_fix.py', 'scripts/de25_sdm_diagnostic.py',
                 'image/de25-nano/build.py', 'image/de25-nano/boot.py',
-                'image/de25-nano/kernel_modules.py', PROFILE + '/S15fpga', NETWORK_ID_SOURCE)
+                'image/de25-nano/kernel_modules.py',
+                'image/de25-nano/pr-isolation-fix/firmware.lock.json',
+                'image/de25-nano/pr-isolation-fix/agilex5-pr-skip-isolation.patch',
+                PROFILE + '/S15fpga', NETWORK_ID_SOURCE)
 
 
 def recipe_key():
@@ -121,7 +126,29 @@ def archive_file(path, name):
         return archive.extractfile(item).read()
 
 
-def root_changes(base_record, kernel_record, revision, base_mdev):
+def pr_bl31_summary(record, bundle=None):
+    """Return the immutable provenance summary for an authenticated PR BL31 bundle."""
+    files = record['files']
+    summary = {
+        'classification': record['classification'],
+        'uboot_itb_sha256': files['u-boot.itb']['sha256'],
+        'stock_uboot_itb_sha256': files['stock-u-boot.itb']['sha256'],
+        'bl31_sha256': files['bl31.bin']['sha256'],
+        'patch_sha256': files['agilex5-pr-skip-isolation.patch']['sha256'],
+    }
+    if bundle is not None:
+        summary['bundle_manifest_sha256'] = dep.digest(Path(bundle) / 'diagnostic.json')
+    return summary
+
+
+def selected_pr_bl31_bundle(bundle, kernel_record):
+    """Require a --static-expansion kernel before admitting a PR BL31 fix bundle."""
+    if not kernel.static_expansion_mode(kernel_record):
+        raise ValueError('PR BL31 fix bundle requires a --static-expansion owner kernel')
+    return pr_fix.verify(bundle)
+
+
+def root_changes(base_record, kernel_record, revision, base_mdev, *, pr_bl31_record=None):
     if re.search(rb'(?m)^\s*fes-de25-scanout\s', base_mdev):
         raise ValueError('base already contains an owner device rule')
     manifest = {'format': 1, 'classification': 'de25-owner-candidate',
@@ -134,6 +161,8 @@ def root_changes(base_record, kernel_record, revision, base_mdev):
     if kernel.static_expansion_mode(kernel_record):
         manifest['static_expansion_contract'] = kernel.STATIC_CONTRACT
         manifest['hdmi_pr_shell_contract'] = kernel.PERSISTENT_SHELL_CONTRACT
+    if pr_bl31_record is not None:
+        manifest['pr_bl31_fix'] = pr_bl31_summary(pr_bl31_record)
     return {NETWORK_ID: ((ROOT / NETWORK_ID_SOURCE).read_bytes(), 0o755),
             'etc/fes-kernel-release': ((kernel.RELEASE + '\n').encode(), 0o644),
             'etc/init.d/S15fpga': ((ROOT / PROFILE / 'S15fpga').read_bytes(), 0o755),
@@ -228,35 +257,55 @@ def verify_rootfs(directory, additions):
     return files
 
 
-def prepare_boot(base, candidate, output, epoch):
-    return prepare_kernel_boot(base / 'vendor-boot', candidate, output, epoch)
+def prepare_boot(base, candidate, output, epoch, *, pr_bl31_bundle=None):
+    return prepare_kernel_boot(base / 'vendor-boot', candidate, output, epoch, pr_bl31_bundle=pr_bl31_bundle)
 
 
-def prepare_kernel_boot(vendor_boot, candidate, output, epoch, *, vendor=None):
-    """Verify the kernel/DTB replacement while preserving the boot dependencies."""
+def prepare_kernel_boot(vendor_boot, candidate, output, epoch, *, vendor=None, pr_bl31_bundle=None):
+    """Verify the kernel/DTB (and optional PR BL31 FIT) replacement while preserving boot dependencies."""
     tree = output / 'boot'
     shutil.copytree(vendor_boot, tree)
-    for source, name in [('Image', 'Image'), ('de25-owner.dtb', 'socfpga_agilex5_de25_nano.dtb')]:
+    vendor = boot.load_lock() if vendor is None else vendor
+    pr_record = None
+    replacements = [('Image', 'Image'), ('de25-owner.dtb', 'socfpga_agilex5_de25_nano.dtb')]
+    for source, name in replacements:
         (tree / name).chmod(0o644)
         shutil.copyfile(candidate / source, tree / name)
         os.utime(tree / name, (epoch, epoch))
+    copied_names = ['Image', 'socfpga_agilex5_de25_nano.dtb']
+    if pr_bl31_bundle is not None:
+        pr_record = pr_fix.verify(pr_bl31_bundle)
+        stock_fit = next((row for row in vendor['boot_files'] if row['name'] == 'u-boot.itb'), None)
+        expected_stock = pr_record['files']['stock-u-boot.itb']
+        if stock_fit is None or (stock_fit['size'], stock_fit['sha256']) != (expected_stock['size'], expected_stock['sha256']):
+            raise ValueError('PR BL31 fix stock FIT differs from vendor boot')
+        (tree / 'u-boot.itb').chmod(0o644)
+        shutil.copyfile(Path(pr_bl31_bundle) / 'u-boot.itb', tree / 'u-boot.itb')
+        os.utime(tree / 'u-boot.itb', (epoch, epoch))
+        copied_names.append('u-boot.itb')
     prefix = tree / 'vendor-boot-prefix.bin'
     prefix.chmod(0o644)
-    vendor = boot.load_lock() if vendor is None else vendor
     offset = vendor['partitions'][0]['start_sector'] * 512
     device = str(prefix) + '@@' + str(offset)
-    for name in ['Image', 'socfpga_agilex5_de25_nano.dtb']:
+    for name in copied_names:
         run(['mcopy', '-o', '-m', '-i', device, tree / name, '::/' + name])
     selected = copy.deepcopy(vendor)
     selected['prefix_sha256'] = dep.digest(prefix)
     for row in selected['boot_files']:
         path = tree / row['name']
         row.update(size=path.stat().st_size, sha256=dep.digest(path))
+    allowed = {'Image', 'socfpga_agilex5_de25_nano.dtb'}
+    if pr_bl31_bundle is not None:
+        allowed.add('u-boot.itb')
     # Unmodified U-Boot/script/factory bytes are still bound to the vendor lock.
     for group in ('boot_files', 'factory_boot'):
         for old, new in zip(vendor[group], selected[group]):
-            if old['name'] not in ('Image', 'socfpga_agilex5_de25_nano.dtb') and old != new:
+            if old['name'] not in allowed and old != new:
                 raise ValueError('candidate altered a vendor boot dependency')
+            if group == 'boot_files' and old['name'] == 'u-boot.itb' and pr_record is not None:
+                patched_fit = pr_record['files']['u-boot.itb']
+                if (new['size'], new['sha256']) != (patched_fit['size'], patched_fit['sha256']):
+                    raise ValueError('candidate PR BL31 FIT differs from verified bundle')
     boot._verify_prepared_boot(tree, selected)
     extracted = output / 'fat-readback'
     extracted.mkdir()
@@ -264,22 +313,23 @@ def prepare_kernel_boot(vendor_boot, candidate, output, epoch, *, vendor=None):
     return selected, contract.inspect_boot(tree, selected, boot)
 
 
-def inside(revision):
+def inside(revision, *, pr_bl31_bundle=None):
     base, candidate, output = Path('/base'), Path('/kernel'), Path('/export')
     base_record = build.verify_receipt(base)
     build.verify_rootfs(base)
     kernel_record = selected_kernel(candidate)
+    pr_record = selected_pr_bl31_bundle(pr_bl31_bundle, kernel_record) if pr_bl31_bundle is not None else None
     epoch = build.lock()['source_date_epoch']
     os.environ.update(TZ='UTC', LC_ALL='C', SOURCE_DATE_EPOCH=str(epoch),
                       E2FSPROGS_FAKE_TIME=str(epoch), MTOOLSRC='/dev/null')
     base_mdev = archive_file(base / 'rootfs.tar', 'etc/mdev.conf')
-    additions = root_changes(base_record, kernel_record, revision, base_mdev)
+    additions = root_changes(base_record, kernel_record, revision, base_mdev, pr_bl31_record=pr_record)
     hashes = []
     for number in (1, 2):
         stage = output / ('pass-' + str(number))
         stage.mkdir()
         patch_rootfs(base, stage, additions, epoch)
-        selected, report = prepare_boot(base, candidate, stage, epoch)
+        selected, report = prepare_boot(base, candidate, stage, epoch, pr_bl31_bundle=pr_bl31_bundle)
         result = boot.assemble(stage / 'boot/vendor-boot-prefix.bin', stage / 'rootfs.ext4', stage / IMAGE, selected)
         hashes.append({name: dep.digest(stage / name) for name in (IMAGE, 'rootfs.ext4', 'rootfs.tar', 'boot/vendor-boot-prefix.bin')})
     if hashes[0] != hashes[1]:
@@ -297,6 +347,8 @@ def inside(revision):
               'kernel_receipt_sha256': dep.digest(candidate / 'kernel-build.json'), 'derived_boot_layout': selected,
               'assembly_hashes': hashes, 'source_date_epoch': epoch, 'normal_runtime_admission': 'closed',
               'hardware_acceptance': 'not-run', 'files': {}}
+    if pr_record is not None:
+        record['pr_bl31_fix'] = pr_bl31_summary(pr_record, pr_bl31_bundle)
     for name in [IMAGE, 'rootfs.ext4', 'rootfs.tar', 'boot-contract.json',
                  *('boot/' + p.relative_to(output / 'boot').as_posix() for p in sorted((output / 'boot').rglob('*')) if p.is_file())]:
         record['files'][name] = {'sha256': dep.digest(output / name), 'size': (output / name).stat().st_size}
@@ -310,6 +362,8 @@ def inside(revision):
     save(output / 'first-boot-expectation.json', expectation)
     build.verify_receipt(base)
     selected_kernel(candidate)
+    if pr_bl31_bundle is not None:
+        selected_pr_bl31_bundle(pr_bl31_bundle, kernel_record)
     save(output / 'verify.json', verify_candidate(output))
     print('DE25_OWNER_CANDIDATE_IMAGE_PASS', flush=True)
 
@@ -339,18 +393,54 @@ def verify_candidate(directory):
     for source, name in [('Image', 'Image'), ('de25-owner.dtb', 'socfpga_agilex5_de25_nano.dtb')]:
         if record['kernel']['files'][source] != record['files']['boot/' + name]:
             raise ValueError('candidate boot payload differs from selected kernel')
+    pr_bl31 = record.get('pr_bl31_fix')
+    pr_record = None
+    if pr_bl31 is not None:
+        if not kernel.static_expansion_mode(record['kernel']):
+            raise ValueError('PR BL31 fix requires a --static-expansion owner kernel')
+        lock = pr_fix.load_lock()
+        expected_keys = {'classification', 'uboot_itb_sha256', 'stock_uboot_itb_sha256',
+                         'bl31_sha256', 'patch_sha256', 'bundle_manifest_sha256'}
+        if (not isinstance(pr_bl31, dict) or set(pr_bl31) != expected_keys
+                or pr_bl31['classification'] != lock['classification']
+                or pr_bl31['uboot_itb_sha256'] != lock['patched_fit_sha256']
+                or pr_bl31['stock_uboot_itb_sha256'] != lock['stock_fit_sha256']
+                or pr_bl31['bl31_sha256'] != lock['bl31_sha256']
+                or pr_bl31['patch_sha256'] != lock['patch_sha256']
+                or not isinstance(pr_bl31['bundle_manifest_sha256'], str)
+                or not re.fullmatch('[0-9a-f]{64}', pr_bl31['bundle_manifest_sha256'])):
+            raise ValueError('candidate PR BL31 provenance differs from lock')
+        stock_row = next((row for row in vendor['boot_files'] if row['name'] == 'u-boot.itb'), None)
+        if stock_row is None or (stock_row['size'], stock_row['sha256']) != (lock['stock_fit_bytes'], lock['stock_fit_sha256']):
+            raise ValueError('PR BL31 fix stock FIT differs from vendor boot')
+        if record['files']['boot/u-boot.itb'] != {'size': lock['stock_fit_bytes'], 'sha256': lock['patched_fit_sha256']}:
+            raise ValueError('candidate boot FIT differs from locked PR BL31 fix')
+        pr_record = {
+            'classification': lock['classification'],
+            'files': {
+                'u-boot.itb': {'sha256': lock['patched_fit_sha256']},
+                'stock-u-boot.itb': {'sha256': lock['stock_fit_sha256']},
+                'bl31.bin': {'sha256': lock['bl31_sha256']},
+                'agilex5-pr-skip-isolation.patch': {'sha256': lock['patch_sha256']},
+            },
+        }
     selected = record['derived_boot_layout']
     fixed = {key: value for key, value in vendor.items() if key not in ('prefix_sha256', 'boot_files')}
     if {key: value for key, value in selected.items() if key not in ('prefix_sha256', 'boot_files')} != fixed:
         raise ValueError('candidate changed vendor boot geometry/dependencies')
+    allowed = {'Image', 'socfpga_agilex5_de25_nano.dtb'}
+    if pr_bl31 is not None:
+        allowed.add('u-boot.itb')
     for old, new in zip(vendor['boot_files'], selected['boot_files'], strict=True):
         expected_row = dict(old, **record['files']['boot/' + old['name']])
         if new != expected_row:
             raise ValueError('candidate boot layout differs from payload receipt')
-        if old['name'] not in ('Image', 'socfpga_agilex5_de25_nano.dtb') and old != new:
+        if old['name'] not in allowed and old != new:
             raise ValueError('candidate changed vendor bootloader/script')
     boot.verify_image(directory / IMAGE, directory / 'rootfs.ext4', selected)
     actual = contract.inspect_boot(directory / 'boot', selected, boot)
+    if pr_bl31 is not None and actual['fit_images']['atf']['sha256'] != pr_bl31['bl31_sha256']:
+        raise ValueError('candidate FIT ATF payload differs from locked PR BL31 fix')
     report = json.loads((directory / 'boot-contract.json').read_text())
     if report['boot'] != actual or report['image_sha256'] != record['files'][IMAGE]['sha256']:
         raise ValueError('candidate boot contract differs')
@@ -359,7 +449,7 @@ def verify_candidate(directory):
             or hashlib.sha256(mdev[len(OWNER_MDEV_RULE):]).hexdigest() != record['base_mdev_sha256']):
         raise ValueError('candidate device-manager rule or preserved base differs')
     additions = root_changes({'fes_revision': record['base_image_producer']}, record['kernel'],
-                             record['fes_revision'], mdev[len(OWNER_MDEV_RULE):])
+                             record['fes_revision'], mdev[len(OWNER_MDEV_RULE):], pr_bl31_record=pr_record)
     files = verify_rootfs(directory, additions)
     expected = json.loads((directory / 'first-boot-expectation.json').read_text())
     firstboot.validate_expectation(expected)
@@ -378,28 +468,34 @@ def main(argv=None):
     parser.add_argument('--verify', type=Path)
     parser.add_argument('--base', type=Path)
     parser.add_argument('--kernel', type=Path)
+    parser.add_argument('--pr-bl31-bundle', type=Path)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--container-runtime', default='docker')
     parser.add_argument('--inside', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
         if args.verify:
+            if args.pr_bl31_bundle is not None:
+                parser.error('--pr-bl31-bundle cannot be combined with --verify')
             print(json.dumps(verify_candidate(args.verify.resolve()), sort_keys=True))
             return 0
         if args.inside:
             if ROOT != Path('/work') or not re.fullmatch('[0-9a-f]{40}', args.inside):
                 raise ValueError('inside requires a committed isolated source mount')
-            inside(args.inside)
+            inside(args.inside, pr_bl31_bundle=args.pr_bl31_bundle)
             return 0
         if not all((args.base, args.kernel, args.output)):
             parser.error('--base, --kernel and a new --output are required')
         revision, source = build.snapshot()
         base, candidate, output = args.base.resolve(), args.kernel.resolve(), args.output.resolve()
-        for path in (base, candidate):
+        pr_bl31 = args.pr_bl31_bundle.resolve() if args.pr_bl31_bundle is not None else None
+        for path in (base, candidate, *(p for p in (pr_bl31,) if p is not None)):
             if output == path or output in path.parents or path in output.parents:
                 raise ValueError('candidate output must be separate from inputs')
         build.verify_receipt(base)
-        selected_kernel(candidate)
+        kernel_record = selected_kernel(candidate)
+        if pr_bl31 is not None:
+            selected_pr_bl31_bundle(pr_bl31, kernel_record)
         existing = output.parent
         while not existing.exists():
             existing = existing.parent
@@ -412,8 +508,11 @@ def main(argv=None):
         command = [args.container_runtime, 'run', '--rm', '--name', name, '--network', 'none',
                    '--cap-drop=ALL', '--security-opt=no-new-privileges', '--entrypoint', 'python3',
                    '--volume', f'{source}:/work:ro', '--volume', f'{base}:/base:ro',
-                   '--volume', f'{candidate}:/kernel:ro', '--volume', f'{output}:/export',
-                   tools, '/work/scripts/de25_owner_image.py', '--inside', revision]
+                   '--volume', f'{candidate}:/kernel:ro',
+                   *(['--volume', f'{pr_bl31}:/pr-bl31:ro'] if pr_bl31 is not None else []),
+                   '--volume', f'{output}:/export',
+                   tools, '/work/scripts/de25_owner_image.py', '--inside', revision,
+                   *(['--pr-bl31-bundle', '/pr-bl31'] if pr_bl31 is not None else [])]
         kernel.run_container(command, args.container_runtime, name, output, 1800)
         return 0
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
