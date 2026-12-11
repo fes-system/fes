@@ -116,7 +116,7 @@ func (b *ProgramBackend) Install(ctx context.Context, generation uint64, plan *P
 	defer b.operation.Unlock()
 	defer b.publish()
 	view := b.service.Status()
-	if view.State != ProgramReady || view.Generation != generation || b.inputFault != nil || len(b.entries) >= packagestore.MaxInstallRecords {
+	if view.State != ProgramReady || view.Generation != generation || b.inputFault != nil || len(b.entries) >= MaxProgramEntries {
 		return ErrProgramSession
 	}
 	for _, entry := range b.entries {

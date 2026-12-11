@@ -66,6 +66,11 @@ func ReadProgramStartup(ctx context.Context, store *packagestore.Store, writable
 	} else if _, activeErr := store.ActiveReceipt(); activeErr != nil {
 		return nil, errors.Join(fesErr, activeErr)
 	}
+	if gameEntries, gameErr := ReadFESData3GamesLibrary(ctx, store, entries); gameErr == nil {
+		entries = gameEntries
+	} else if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+		return nil, errors.Join(gameErr, activeErr)
+	}
 	startup := &ProgramStartup{Entries: entries, PreferencesMode: "ram"}
 	if paired {
 		raw, err := store.ReadStagingRecord(ctx, agentapi.ProvisioningPath)

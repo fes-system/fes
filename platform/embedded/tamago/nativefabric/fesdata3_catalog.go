@@ -7,18 +7,26 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"path"
 	"strings"
 
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
-	// FESData3MountPrefix is the read-only mount point for Linux's ext4 FESDATA3 partition.
+	// FESData3MountPrefix is the mount point for Linux's ext4 FESDATA3 partition.
 	FESData3MountPrefix = "fesdata3"
 	// FESData3CoreLibrarySelections is Linux's durable core selection manifest on FESDATA3.
 	FESData3CoreLibrarySelections = "fesdata3/core-library/selections.json"
+	// FESData3GamesRoot is Linux's shared user media library root on FESDATA3.
+	FESData3GamesRoot = "fesdata3/games"
+	// FESData3DiskImagesRoot is Linux's shared PC disk image root on FESDATA3.
+	FESData3DiskImagesRoot = "fesdata3/disk-images"
+
+	ataFingerprintPrefixBytes = 64 << 10
 )
 
 type fesData3SelectionFile struct {
@@ -52,25 +60,38 @@ func coreDisplayTitle(coreID, id string) string {
 	return id
 }
 
-// ReadFESData3CoreLibrary discovers Linux-selected DE25 standard core packages
-// on an attached read-only FESDATA3 volume and merges any missing entries into
-// initial without overriding explicit FAT32 entries.
-func ReadFESData3CoreLibrary(ctx context.Context, store *packagestore.Store, initial []ProgramEntry) ([]ProgramEntry, error) {
-	if ctx == nil || store == nil || len(initial) > packagestore.MaxInstallRecords {
-		return nil, ErrProgramSession
+func cloneProgramEntries(initial []ProgramEntry) ([]ProgramEntry, map[string]bool, error) {
+	if len(initial) > MaxProgramEntries {
+		return nil, nil, ErrProgramSession
 	}
 	entries := make([]ProgramEntry, 0, len(initial))
 	seenID := map[string]bool{}
-	seenPkg := map[string]bool{}
 	for _, e := range initial {
 		if !validProgramEntry(e) || seenID[e.ID] {
-			return nil, ErrProgramSession
+			return nil, nil, ErrProgramSession
 		}
 		seenID[e.ID] = true
-		seenPkg[e.Request.PackageID] = true
 		e.Request.Sources = append([]packagestore.Source(nil), e.Request.Sources...)
 		e.Request.Parts = append([]packagestore.Part(nil), e.Request.Parts...)
 		entries = append(entries, e)
+	}
+	return entries, seenID, nil
+}
+
+// ReadFESData3CoreLibrary discovers Linux-selected DE25 standard core packages
+// on an attached FESDATA3 volume and merges any missing entries into
+// initial without overriding explicit FAT32 entries.
+func ReadFESData3CoreLibrary(ctx context.Context, store *packagestore.Store, initial []ProgramEntry) ([]ProgramEntry, error) {
+	if ctx == nil || store == nil {
+		return nil, ErrProgramSession
+	}
+	entries, seenID, err := cloneProgramEntries(initial)
+	if err != nil {
+		return nil, err
+	}
+	seenPkg := map[string]bool{}
+	for _, e := range entries {
+		seenPkg[e.Request.PackageID] = true
 	}
 
 	raw, err := store.ReadDataFile(ctx, FESData3CoreLibrarySelections, 64<<10)
@@ -93,7 +114,7 @@ func ReadFESData3CoreLibrary(ctx context.Context, store *packagestore.Store, ini
 	}
 
 	for _, sel := range doc.Selections {
-		if len(entries) >= packagestore.MaxInstallRecords {
+		if len(entries) >= MaxProgramEntries {
 			break
 		}
 		if !nonzeroDigest(sel.PackageID) || seenPkg[sel.PackageID] {
@@ -119,8 +140,9 @@ func ReadFESData3CoreLibrary(ctx context.Context, store *packagestore.Store, ini
 			continue
 		}
 		entry := ProgramEntry{
-			ID:    id,
-			Title: coreDisplayTitle(sel.CoreID, id),
+			ID:     id,
+			Title:  coreDisplayTitle(sel.CoreID, id),
+			System: id,
 			Request: packagestore.Request{
 				Path:      archivePath,
 				PackageID: sel.PackageID,
@@ -132,6 +154,332 @@ func ReadFESData3CoreLibrary(ctx context.Context, store *packagestore.Store, ini
 		seenID[id] = true
 		seenPkg[sel.PackageID] = true
 		entries = append(entries, entry)
+	}
+	return entries, ctx.Err()
+}
+
+type fesData3MediaSlot uint8
+
+const (
+	fesMediaSlotTape fesData3MediaSlot = iota + 1
+	fesMediaSlotAtaDisk
+)
+
+type fesData3MediaRule struct {
+	ext      string
+	format   string
+	maxBytes int64
+	minBytes int64
+	exact    int64
+	align512 bool
+	slot     fesData3MediaSlot
+}
+
+type fesData3SystemScan struct {
+	system string
+	dirs   []string
+	rules  []fesData3MediaRule
+}
+
+var fesData3SystemScans = []fesData3SystemScan{
+	{
+		system: "zx81",
+		dirs:   []string{FESData3GamesRoot + "/zx81"},
+		rules:  []fesData3MediaRule{{ext: ".p", minBytes: 1, maxBytes: packagestore.MaxRetainedTapeBytes, slot: fesMediaSlotTape}},
+	},
+	{
+		system: "zx80",
+		dirs:   []string{FESData3GamesRoot + "/zx80"},
+		rules:  []fesData3MediaRule{{ext: ".p", minBytes: 1, maxBytes: packagestore.MaxRetainedTapeBytes, slot: fesMediaSlotTape}},
+	},
+	{
+		system: "ts1000",
+		dirs:   []string{FESData3GamesRoot + "/ts1000"},
+		rules:  []fesData3MediaRule{{ext: ".p", minBytes: 1, maxBytes: packagestore.MaxRetainedTapeBytes, slot: fesMediaSlotTape}},
+	},
+	{
+		system: "ts1500",
+		dirs:   []string{FESData3GamesRoot + "/ts1500"},
+		rules:  []fesData3MediaRule{{ext: ".p", minBytes: 1, maxBytes: packagestore.MaxRetainedTapeBytes, slot: fesMediaSlotTape}},
+	},
+	{
+		system: "spectrum",
+		dirs:   []string{FESData3GamesRoot + "/spectrum"},
+		rules: []fesData3MediaRule{
+			{ext: ".tap", format: packagestore.SpectrumTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumTapeBytes, slot: fesMediaSlotTape},
+			{ext: ".tzx", format: packagestore.SpectrumTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumTapeBytes, slot: fesMediaSlotTape},
+			{ext: ".pzx", format: packagestore.SpectrumFullTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumFullTapeBytes, slot: fesMediaSlotTape},
+			{ext: ".sna", format: packagestore.SpectrumSnapshotFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumSnapshotBytes, slot: fesMediaSlotTape},
+		},
+	},
+	{
+		system: "spectrum128",
+		dirs:   []string{FESData3GamesRoot + "/spectrum128"},
+		rules: []fesData3MediaRule{
+			{ext: ".tap", format: packagestore.SpectrumTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumTapeBytes, slot: fesMediaSlotTape},
+			{ext: ".tzx", format: packagestore.SpectrumTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumTapeBytes, slot: fesMediaSlotTape},
+			{ext: ".pzx", format: packagestore.SpectrumFullTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumFullTapeBytes, slot: fesMediaSlotTape},
+			{ext: ".sna", format: packagestore.SpectrumSnapshotFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumSnapshotBytes, slot: fesMediaSlotTape},
+		},
+	},
+	{
+		system: "spectrum-plus3",
+		dirs:   []string{FESData3GamesRoot + "/spectrum-plus3"},
+		rules: []fesData3MediaRule{
+			{ext: ".tap", format: packagestore.SpectrumTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumTapeBytes, slot: fesMediaSlotTape},
+			{ext: ".tzx", format: packagestore.SpectrumTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumTapeBytes, slot: fesMediaSlotTape},
+			{ext: ".pzx", format: packagestore.SpectrumFullTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumFullTapeBytes, slot: fesMediaSlotTape},
+			{ext: ".sna", format: packagestore.SpectrumSnapshotFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumSnapshotBytes, slot: fesMediaSlotTape},
+			{ext: ".dsk", format: packagestore.SpectrumDiskFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumDiskBytes, slot: fesMediaSlotTape},
+		},
+	},
+	{
+		system: "pentagon",
+		dirs:   []string{FESData3GamesRoot + "/pentagon"},
+		rules: []fesData3MediaRule{
+			{ext: ".tap", format: packagestore.SpectrumTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumTapeBytes, slot: fesMediaSlotTape},
+			{ext: ".tzx", format: packagestore.SpectrumTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumTapeBytes, slot: fesMediaSlotTape},
+			{ext: ".pzx", format: packagestore.SpectrumFullTapeFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumFullTapeBytes, slot: fesMediaSlotTape},
+			{ext: ".sna", format: packagestore.SpectrumSnapshotFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumSnapshotBytes, slot: fesMediaSlotTape},
+			{ext: ".dsk", format: packagestore.SpectrumDiskFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedSpectrumDiskBytes, slot: fesMediaSlotTape},
+		},
+	},
+	{
+		system: "c64",
+		dirs:   []string{FESData3GamesRoot + "/c64"},
+		rules:  []fesData3MediaRule{{ext: ".d64", format: packagestore.C64DiskFormat, exact: int64(cg.FesComputerC64DiskBytes), slot: fesMediaSlotTape}},
+	},
+	{
+		system: "atari-st",
+		dirs:   []string{FESData3GamesRoot + "/atari-st"},
+		rules:  []fesData3MediaRule{{ext: ".st", format: packagestore.AtariStFloppyFormat, minBytes: 1, maxBytes: packagestore.MaxRetainedAtariStFloppyBytes, slot: fesMediaSlotTape}},
+	},
+	{
+		system: "pcxt-dos",
+		dirs:   []string{FESData3GamesRoot + "/pcxt-dos", FESData3GamesRoot + "/pcxt"},
+		rules:  []fesData3MediaRule{{ext: ".img", format: packagestore.PcxtFloppyFormat, minBytes: 512, maxBytes: packagestore.MaxRetainedPcxtFloppyBytes, align512: true, slot: fesMediaSlotTape}},
+	},
+	{
+		system: "pc386",
+		dirs:   []string{FESData3GamesRoot + "/pc386", FESData3DiskImagesRoot},
+		rules: []fesData3MediaRule{
+			{ext: ".img", format: packagestore.AtaDiskFormat, minBytes: packagestore.MinAtaDiskBytes, maxBytes: packagestore.MaxAtaDiskBytes, align512: true, slot: fesMediaSlotAtaDisk},
+			{ext: ".vhd", format: packagestore.AtaDiskFormat, minBytes: packagestore.MinAtaDiskBytes, maxBytes: packagestore.MaxAtaDiskBytes, align512: true, slot: fesMediaSlotAtaDisk},
+		},
+	},
+}
+
+func baseSystemForEntry(e ProgramEntry) string {
+	if e.Request.Tape != (packagestore.TapeRequest{}) || e.Request.Disk != (packagestore.TapeRequest{}) {
+		return ""
+	}
+	if e.System != "" {
+		return e.System
+	}
+	if _, ok := runtimeadmission.FindDE25StandardCore("fes." + e.ID); ok {
+		return e.ID
+	}
+	return ""
+}
+
+func matchMediaRule(name string, rules []fesData3MediaRule) (fesData3MediaRule, string, bool) {
+	if name == "" || strings.HasPrefix(name, ".") {
+		return fesData3MediaRule{}, "", false
+	}
+	ext := strings.ToLower(path.Ext(name))
+	if ext == "" || ext == name {
+		return fesData3MediaRule{}, "", false
+	}
+	for _, rule := range rules {
+		if rule.ext == ext {
+			stem := strings.TrimSuffix(name, name[len(name)-len(rule.ext):])
+			return rule, stem, true
+		}
+	}
+	return fesData3MediaRule{}, "", false
+}
+
+func sanitizeMediaSlug(system, stem, digest string, seenID map[string]bool) (string, bool) {
+	var b strings.Builder
+	b.WriteString(system)
+	needDash := true
+	for i := 0; i < len(stem) && b.Len() < 52; i++ {
+		c := stem[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			if needDash {
+				b.WriteByte('-')
+				needDash = false
+			}
+			b.WriteByte(c)
+		} else {
+			needDash = true
+		}
+	}
+	base := strings.Trim(b.String(), "-")
+	if base == "" || base == system {
+		base = system + "-game"
+	}
+	candidate := base
+	if seenID[candidate] && len(digest) >= 8 {
+		candidate = base + "-" + digest[:8]
+	}
+	if seenID[candidate] || protocol.ValidateGameID(candidate) != nil {
+		return "", false
+	}
+	return candidate, true
+}
+
+func formatMediaTitle(stem string) string {
+	title := strings.TrimSpace(strings.ReplaceAll(stem, "_", " "))
+	if title == "" {
+		return "Game"
+	}
+	if len(title) > 256 {
+		title = title[:256]
+	}
+	return title
+}
+
+// ReadFESData3GamesLibrary discovers user media files on an attached FESDATA3
+// volume under fesdata3/games/<system>/ (and fesdata3/disk-images/ for pc386)
+// and appends launchable entries backed by matching base cores already present
+// in initial. Absent directories or unreadable/oversized files are skipped.
+func ReadFESData3GamesLibrary(ctx context.Context, store *packagestore.Store, initial []ProgramEntry) ([]ProgramEntry, error) {
+	if ctx == nil || store == nil {
+		return nil, ErrProgramSession
+	}
+	entries, seenID, err := cloneProgramEntries(initial)
+	if err != nil {
+		return nil, err
+	}
+	baseBySystem := map[string]ProgramEntry{}
+	for _, e := range entries {
+		if sys := baseSystemForEntry(e); sys != "" {
+			if _, exists := baseBySystem[sys]; !exists {
+				baseBySystem[sys] = e
+			}
+		}
+	}
+	if len(baseBySystem) == 0 {
+		return entries, ctx.Err()
+	}
+
+	seenMedia := map[string]bool{}
+	for _, scan := range fesData3SystemScans {
+		if len(entries) >= MaxProgramEntries {
+			break
+		}
+		base, hasBase := baseBySystem[scan.system]
+		if !hasBase {
+			continue
+		}
+		for _, dir := range scan.dirs {
+			if len(entries) >= MaxProgramEntries {
+				break
+			}
+			dirEntries, dirErr := store.ReadDataDir(ctx, dir)
+			if dirErr != nil {
+				if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+					return nil, errors.Join(dirErr, activeErr)
+				}
+				continue
+			}
+			for _, de := range dirEntries {
+				if len(entries) >= MaxProgramEntries {
+					break
+				}
+				if de.IsDir() {
+					continue
+				}
+				rule, stem, ok := matchMediaRule(de.Name(), scan.rules)
+				if !ok {
+					continue
+				}
+				fullPath := dir + "/" + de.Name()
+				if seenMedia[fullPath] {
+					continue
+				}
+				info, statErr := store.StatDataFile(ctx, fullPath)
+				if statErr != nil {
+					if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+						return nil, errors.Join(statErr, activeErr)
+					}
+					continue
+				}
+				sz := info.Size()
+				if !info.Mode().IsRegular() || sz < 1 {
+					continue
+				}
+				if rule.exact > 0 && sz != rule.exact {
+					continue
+				}
+				if rule.minBytes > 0 && sz < rule.minBytes {
+					continue
+				}
+				if rule.maxBytes > 0 && sz > rule.maxBytes {
+					continue
+				}
+				if rule.align512 && sz%int64(cg.FesDe25AtaPagedSectorBytes) != 0 {
+					continue
+				}
+
+				var digestHex string
+				var hashedSize int64
+				var hashErr error
+				if rule.slot == fesMediaSlotAtaDisk {
+					digestHex, hashedSize, hashErr = store.FingerprintDataFile(ctx, fullPath, ataFingerprintPrefixBytes)
+				} else {
+					hashLimit := rule.maxBytes
+					if hashLimit <= 0 {
+						hashLimit = rule.exact
+					}
+					digestHex, hashedSize, hashErr = store.HashDataFile(ctx, fullPath, hashLimit)
+				}
+				if hashErr != nil {
+					if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+						return nil, errors.Join(hashErr, activeErr)
+					}
+					continue
+				}
+				if hashedSize != sz {
+					continue
+				}
+
+				id, ok := sanitizeMediaSlug(scan.system, stem, digestHex, seenID)
+				if !ok {
+					continue
+				}
+				req := base.Request
+				req.Sources = append([]packagestore.Source(nil), base.Request.Sources...)
+				req.Parts = append([]packagestore.Part(nil), base.Request.Parts...)
+				mediaReq := packagestore.TapeRequest{
+					Path:   fullPath,
+					Format: rule.format,
+					SHA256: digestHex,
+					Size:   sz,
+				}
+				if rule.slot == fesMediaSlotAtaDisk {
+					req.Disk = mediaReq
+				} else {
+					req.Tape = mediaReq
+				}
+				entry := ProgramEntry{
+					ID:      id,
+					Title:   formatMediaTitle(stem),
+					System:  scan.system,
+					Request: req,
+				}
+				if !validProgramEntry(entry) {
+					continue
+				}
+				seenMedia[fullPath] = true
+				seenID[id] = true
+				entries = append(entries, entry)
+			}
+		}
 	}
 	return entries, ctx.Err()
 }
