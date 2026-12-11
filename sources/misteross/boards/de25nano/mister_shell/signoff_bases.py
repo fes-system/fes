@@ -25,11 +25,16 @@ CORE = E + re.escape('emu|pll|fes_mister_core_pll_outclk') + r'\d+'
 CALC = E + r'emu\|[A-Za-z_][A-Za-z0-9_]*\|video_calc\|'
 
 
+# A fitter copy of a register keeps its name with a suffix, spelled as the
+# pc386 table records (signoff_bases.COPY there): the fit picks which.
+COPY = r'(?:~DUPLICATE|~_Duplicate(?:_?\d+)?(?:DUPLICATE)?)?'
+
+
 def reg(name):
-    """One shell register, or any bit of it when the name ends in [*]."""
+    """One shell register, or any bit of it when the name ends in [*], or a fitter copy of it."""
     if name.endswith('[*]'):
-        return E + re.escape(name[:-3]) + r'\[(?:\d+|\*)\]'
-    return E + re.escape(name)
+        return E + re.escape(name[:-3]) + r'\[(?:\d+|\*)\]' + COPY
+    return E + re.escape(name) + COPY
 
 
 def crossing(rule, name, sources, sinks, clocks, count, sdc, qualifier):
@@ -77,12 +82,12 @@ BASES = (
              (CORE, SYS), None, BUNDLE_SDC, GP_REPLY),
     crossing('CDC-50001', 'picture-size', '(?:%s|%s)' % (reg('scaler|src_w[*]'), reg('scaler|src_h[*]')),
              reg('transport|picture_q[*]'), (PIXEL, SYS), 24, BUNDLE_SDC, PICTURE_SIZE),
-    crossing('CDC-50001', 'video-calc-core-raster', E + r'emu\|.+', CALC + '(?:vs|hs|de)_sync',
+    crossing('CDC-50001', 'video-calc-core-raster', E + r'emu\|.+', CALC + '(?:vs|hs|de)_sync' + COPY,
              (CORE, SYS), 3, CALC_HEAD_SDC, CALC_INPUTS),
-    crossing('CDC-50001', 'video-calc-output-vsync', reg('display|compositor|video[*]'), CALC + 'vs_hdmi_sync',
+    crossing('CDC-50001', 'video-calc-output-vsync', reg('display|compositor|video[*]'), CALC + 'vs_hdmi_sync' + COPY,
              (PIXEL, SYS), 1, CALC_HEAD_SDC, CALC_INPUTS),
-    crossing('CDC-50001', 'video-calc-words', CALC + r'vid_(?:htime|vtime|pix|vtime_hdmi)\[(?:\d+|\*)\]',
-             CALC + r'dout\[(?:\d+|\*)\]', (SYS, CORE), 16, CALC_WORDS_SDC, CALC_WORDS),
+    crossing('CDC-50001', 'video-calc-words', CALC + r'vid_(?:htime|vtime|pix|vtime_hdmi)\[(?:\d+|\*)\]' + COPY,
+             CALC + r'dout\[(?:\d+|\*)\]' + COPY, (SYS, CORE), 16, CALC_WORDS_SDC, CALC_WORDS),
     crossing('CDC-50002', 'picture-publish', reg('scaler|pub_toggle'), reg('scaler|pub_sync[*]'),
              (CORE, PIXEL), 1, FIRST_STAGE_SDC, PUBLISH),
     {'rule': 'CDC-50102', 'name': 'display-reply', 'count': 2, 'sdc': BUNDLE_SDC, 'qualifier': DISPLAY_REPLY,
