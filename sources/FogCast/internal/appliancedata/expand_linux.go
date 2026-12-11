@@ -121,9 +121,8 @@ func applyExpandDefaults(cfg ExpandConfig) ExpandConfig {
 	}
 	if len(cfg.MountConfig.Devices) == 0 && cfg.MountConfig.Label == "" && cfg.MountConfig.MountPoint == "" {
 		cfg.MountConfig = ProductionConfig()
-	} else {
-		cfg.MountConfig = applyDefaults(cfg.MountConfig)
 	}
+	cfg.MountConfig = applyDefaults(cfg.MountConfig)
 	if cfg.MountConfig.EvaluateGate == nil {
 		cfg.MountConfig.EvaluateGate = cfg.EvaluateGate
 	}
@@ -168,6 +167,9 @@ func deviceSizeBytes(f *os.File) (uint64, error) {
 	if errno != 0 {
 		return 0, fmt.Errorf("BLKGETSIZE64: %w", errno)
 	}
+	// Discard clean whole-disk page cache so InspectDataPartition sees ext4
+	// superblock updates written through a mounted partition device node.
+	_ = unix.Fadvise(int(f.Fd()), 0, 0, unix.FADV_DONTNEED)
 	return sz, nil
 }
 

@@ -15,11 +15,14 @@ import (
 )
 
 type stubKernelOps struct {
-	added       []blkpgPartition
-	resized     []blkpgPartition
-	ext4Blocks  []uint64
-	ext4Targets []string
-	err         error
+	added         []blkpgPartition
+	resized       []blkpgPartition
+	ext4Blocks    []uint64
+	ext4Targets   []string
+	err           error
+	resizeExt4Err error
+	diskPath      string
+	p3Start       uint64
 }
 
 func (s *stubKernelOps) AddPartition(_ uintptr, pno int32, startBytes, lengthBytes int64) error {
@@ -35,7 +38,31 @@ func (s *stubKernelOps) ResizePartition(_ uintptr, pno int32, startBytes, length
 func (s *stubKernelOps) ResizeExt4(mountPoint string, newBlocks uint64) error {
 	s.ext4Targets = append(s.ext4Targets, mountPoint)
 	s.ext4Blocks = append(s.ext4Blocks, newBlocks)
-	return s.err
+	if s.resizeExt4Err != nil {
+		return s.resizeExt4Err
+	}
+	if s.err != nil {
+		return s.err
+	}
+	if s.diskPath != "" {
+		f, err := os.OpenFile(s.diskPath, os.O_RDWR, 0)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		var lo, hi [4]byte
+		binary.LittleEndian.PutUint32(lo[:], uint32(newBlocks))
+		binary.LittleEndian.PutUint32(hi[:], uint32(newBlocks>>32))
+		sbOff := int64(s.p3Start*ext4part.SectorSize) + 1024
+		if _, err := f.WriteAt(lo[:], sbOff+0x04); err != nil {
+			return err
+		}
+		if _, err := f.WriteAt(hi[:], sbOff+0x150); err != nil {
+			return err
+		}
+		_ = f.Sync()
+	}
+	return nil
 }
 
 type noopMounter struct{}
@@ -113,7 +140,7 @@ func TestInspectAndExpandExistingPartitionLinux(t *testing.T) {
 	const p3Sectors = uint64(8<<30) / 512
 	disk := makeSparseTestDisk(t, diskBytes, p3Start, p3Sectors, true)
 
-	ops := &stubKernelOps{}
+	ops := &stubKernelOps{diskPath: disk, p3Start: p3Start}
 	cfg := ExpandConfig{
 		DiskPath:          disk,
 		MountConfig:       testMountConfig(t, disk),
@@ -242,5 +269,70 @@ func TestExpandBlockedByUpdateGateLinux(t *testing.T) {
 	_ = f.Close()
 	if !bytes.Equal(mbrBefore[:], mbrAfter[:]) {
 		t.Fatal("blocked expand modified MBR")
+	}
+}
+
+func TestInspectWithDefaultMountConfigDoesNotPanicLinux(t *testing.T) {
+	const diskBytes = int64(512) << 20
+	const p3Start = uint64(12288)
+	const p3Sectors = uint64(128<<20) / 512
+	disk := makeSparseTestDisk(t, diskBytes, p3Start, p3Sectors, true)
+
+	// Zero MountConfig takes the ProductionConfig()+applyDefaults() branch.
+	st, err := InspectDataPartition(ExpandConfig{
+		DiskPath:     disk,
+		EvaluateGate: func() (Gate, error) { return Gate{}, nil },
+	})
+	if err != nil {
+		t.Fatalf("InspectDataPartition(default MountConfig): %v", err)
+	}
+	if !st.Available || !st.CanExpand || st.Action != "expand" {
+		t.Fatalf("unexpected inspect status: %+v", st)
+	}
+}
+
+func TestExpandRetryAfterIncompleteResizeExt4Linux(t *testing.T) {
+	const diskBytes = int64(512) << 20
+	const p3Start = uint64(12288)
+	const p3Sectors = uint64(128<<20) / 512
+	disk := makeSparseTestDisk(t, diskBytes, p3Start, p3Sectors, true)
+
+	ops := &stubKernelOps{
+		resizeExt4Err: errors.New("simulated ext4 resize failure"),
+		diskPath:      disk,
+		p3Start:       p3Start,
+	}
+	cfg := ExpandConfig{
+		DiskPath:          disk,
+		MountConfig:       testMountConfig(t, disk),
+		EvaluateGate:      func() (Gate, error) { return Gate{}, nil },
+		KernelOps:         ops,
+		SkipPartitionWait: true,
+	}
+
+	if _, err := ExpandDataPartition(cfg); err == nil {
+		t.Fatal("expected initial ExpandDataPartition to fail on ResizeExt4")
+	}
+
+	// MBR slot 3 now fills the disk while ext4 inside p3 is still 128 MiB:
+	// InspectDataPartition must keep reporting ActionExpand and allow retry.
+	st, err := InspectDataPartition(cfg)
+	if err != nil {
+		t.Fatalf("InspectDataPartition after failed ResizeExt4: %v", err)
+	}
+	if !st.CanExpand || st.Action != "expand" || st.CurrentBytes != p3Sectors*512 {
+		t.Fatalf("expected retryable expand status, got %+v", st)
+	}
+
+	ops.resizeExt4Err = nil
+	res, err := ExpandDataPartition(cfg)
+	if err != nil {
+		t.Fatalf("ExpandDataPartition retry failed: %v", err)
+	}
+	if res.Action != "expand" || res.Status.CanExpand || res.Status.Action != "none" {
+		t.Fatalf("expected completed expand retry, got %+v", res)
+	}
+	if len(ops.ext4Blocks) != 2 {
+		t.Fatalf("expected 2 ResizeExt4 calls (initial + retry), got %+v", ops.ext4Blocks)
 	}
 }

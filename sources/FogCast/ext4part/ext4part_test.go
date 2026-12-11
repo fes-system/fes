@@ -284,3 +284,40 @@ func (m *memMBRDevice) ReadSectors(lba uint64, dst []byte) error {
 }
 func (m *memMBRDevice) WriteSectors(uint64, []byte) error { return nil }
 func (m *memMBRDevice) Flush() error                    { return nil }
+
+func TestPlanAndApplyRetryAfterIncompleteMBRGrow(t *testing.T) {
+	dev := openSparseDevice(t, 64<<30)
+	const p3Start = uint64(4200448)
+	const oldSectors = uint64(8 << 30 / SectorSize)
+	const newSectors = uint64((64<<30)/SectorSize) - p3Start
+
+	// Simulate an interrupted expansion where MBR slot 3 already grew to 64 GiB
+	// while the ext4 superblock inside slot 3 still describes an 8 GiB filesystem.
+	mbr := make([]byte, SectorSize)
+	writeMBRPartition(mbr, 1, 0x00, 0x0C, 2048, 2097152)
+	writeMBRPartition(mbr, 2, 0x00, 0x83, 2099200, 2097152)
+	writeMBRPartition(mbr, 3, 0x00, 0x83, uint32(p3Start), uint32(newSectors))
+	if err := dev.WriteSectors(0, mbr); err != nil {
+		t.Fatal(err)
+	}
+	if err := FormatExt4(SliceDevice(dev, p3Start, oldSectors), FormatOptions{Label: DefaultLabel}); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := PlanDataPartition(dev, DefaultLabel)
+	if err != nil {
+		t.Fatalf("PlanDataPartition: %v", err)
+	}
+	if plan.Action != ActionExpand {
+		t.Fatalf("Action = %q, want %q (%+v)", plan.Action, ActionExpand, plan)
+	}
+	if plan.CurrentSectors != newSectors || plan.TargetSectors != newSectors {
+		t.Fatalf("sectors = %d->%d, want %d->%d", plan.CurrentSectors, plan.TargetSectors, newSectors, newSectors)
+	}
+	if plan.CurrentBytes != oldSectors*SectorSize || plan.TargetBytes != newSectors*SectorSize {
+		t.Fatalf("bytes = %d->%d, want %d->%d", plan.CurrentBytes, plan.TargetBytes, oldSectors*SectorSize, newSectors*SectorSize)
+	}
+	if err := ApplyMBRPlan(dev, plan); err != nil {
+		t.Fatalf("ApplyMBRPlan no-op retry failed: %v", err)
+	}
+}

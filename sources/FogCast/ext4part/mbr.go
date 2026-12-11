@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 )
 
 const (
@@ -117,22 +118,32 @@ func parseMBR(mbr []byte, diskSectors uint64) ([]mbrEntry, error) {
 	return populated, nil
 }
 
-func readExt4LabelAt(dev SectorDevice, startLBA, sectorCount uint64) (string, bool, error) {
+func readExt4SuperInfoAt(dev SectorDevice, startLBA, sectorCount uint64) (label string, fsBytes uint64, isExt4 bool, err error) {
 	if sectorCount < 4 {
-		return "", false, nil
+		return "", 0, false, nil
 	}
 	buf := make([]byte, 2*SectorSize)
 	if err := dev.ReadSectors(startLBA+(ext4SuperOffsetBytes/SectorSize), buf); err != nil {
-		return "", false, err
+		return "", 0, false, err
 	}
 	if binary.LittleEndian.Uint16(buf[ext4MagicOffset:ext4MagicOffset+2]) != ext4SuperMagic {
-		return "", false, nil
+		return "", 0, false, nil
+	}
+	if shift := binary.LittleEndian.Uint32(buf[0x18:0x1C]); shift <= 6 {
+		blockSize := uint64(1024) << shift
+		blocks := uint64(binary.LittleEndian.Uint32(buf[0x04:0x08]))
+		if incompat := binary.LittleEndian.Uint32(buf[0x60:0x64]); incompat&0x80 != 0 {
+			blocks |= uint64(binary.LittleEndian.Uint32(buf[0x150:0x154])) << 32
+		}
+		if blocks <= math.MaxUint64/blockSize {
+			fsBytes = blocks * blockSize
+		}
 	}
 	raw := buf[ext4LabelOffset : ext4LabelOffset+ext4LabelLength]
 	if nul := bytes.IndexByte(raw, 0); nul >= 0 {
 		raw = raw[:nul]
 	}
-	return string(raw), true, nil
+	return string(raw), fsBytes, true, nil
 }
 
 // PlanDataPartition inspects dev's MBR and reports whether label ("FESDATA3"
@@ -166,12 +177,13 @@ func PlanDataPartition(dev SectorDevice, label string) (Plan, error) {
 	}
 
 	var dataPart *mbrEntry
+	var dataFSBytes uint64
 	for i := range entries {
 		e := &entries[i]
 		if e.typ != LinuxPartitionType {
 			continue
 		}
-		foundLabel, isExt4, err := readExt4LabelAt(dev, e.start, e.count)
+		foundLabel, fsBytes, isExt4, err := readExt4SuperInfoAt(dev, e.start, e.count)
 		if err != nil {
 			return Plan{}, fmt.Errorf("ext4part: inspect partition %d: %w", e.index, err)
 		}
@@ -180,11 +192,17 @@ func PlanDataPartition(dev SectorDevice, label string) (Plan, error) {
 				return Plan{}, fmt.Errorf("ext4part: multiple %s partitions on disk", label)
 			}
 			dataPart = e
+			dataFSBytes = fsBytes
 		}
 	}
 
 	if dataPart != nil {
 		curEnd := dataPart.start + dataPart.count
+		partBytes := dataPart.count * SectorSize
+		currentBytes := partBytes
+		if dataFSBytes > 0 && dataFSBytes < currentBytes {
+			currentBytes = dataFSBytes
+		}
 		base := Plan{
 			Action:         ActionNone,
 			PartitionIndex: dataPart.index,
@@ -192,14 +210,15 @@ func PlanDataPartition(dev SectorDevice, label string) (Plan, error) {
 			CurrentSectors: dataPart.count,
 			TargetSectors:  dataPart.count,
 			DiskSectors:    diskSectors,
-			CurrentBytes:   dataPart.count * SectorSize,
-			TargetBytes:    dataPart.count * SectorSize,
+			CurrentBytes:   currentBytes,
+			TargetBytes:    partBytes,
 			DiskBytes:      diskSectors * SectorSize,
 		}
+		followed := false
 		for _, other := range entries {
 			if other.index != dataPart.index && other.start >= curEnd {
-				base.Reason = "another partition follows data partition"
-				return base, nil
+				followed = true
+				break
 			}
 		}
 		maxEnd := diskSectors
@@ -207,16 +226,27 @@ func PlanDataPartition(dev SectorDevice, label string) (Plan, error) {
 			maxEnd = limit
 		}
 		alignedEnd := alignDown(maxEnd, AlignSectors)
-		if alignedEnd <= curEnd {
-			base.Reason = "data partition already fills disk"
-			return base, nil
-		}
-		deltaSectors := alignedEnd - curEnd
-		if deltaSectors*SectorSize < MinExpandBytes {
-			base.Reason = "unused space below minimum expand threshold"
-			return base, nil
+		if followed || alignedEnd < curEnd {
+			alignedEnd = curEnd
 		}
 		targetSectors := alignedEnd - dataPart.start
+		targetBytes := targetSectors * SectorSize
+		deltaPartBytes := (targetSectors - dataPart.count) * SectorSize
+		var deltaFSBytes uint64
+		if dataFSBytes > 0 && targetBytes > dataFSBytes {
+			deltaFSBytes = targetBytes - dataFSBytes
+		}
+		if deltaPartBytes < MinExpandBytes && deltaFSBytes < MinExpandBytes {
+			switch {
+			case followed:
+				base.Reason = "another partition follows data partition"
+			case alignedEnd <= curEnd:
+				base.Reason = "data partition already fills disk"
+			default:
+				base.Reason = "unused space below minimum expand threshold"
+			}
+			return base, nil
+		}
 		return Plan{
 			Action:          ActionExpand,
 			PartitionIndex:  dataPart.index,
@@ -224,10 +254,10 @@ func PlanDataPartition(dev SectorDevice, label string) (Plan, error) {
 			CurrentSectors:  dataPart.count,
 			TargetSectors:   targetSectors,
 			DiskSectors:     diskSectors,
-			CurrentBytes:    dataPart.count * SectorSize,
-			TargetBytes:     targetSectors * SectorSize,
+			CurrentBytes:    currentBytes,
+			TargetBytes:     targetBytes,
 			DiskBytes:       diskSectors * SectorSize,
-			ExpandableBytes: deltaSectors * SectorSize,
+			ExpandableBytes: targetBytes - currentBytes,
 		}, nil
 	}
 
@@ -355,8 +385,11 @@ func ApplyMBRPlan(dev SectorDevice, plan Plan) error {
 	case ActionExpand:
 		if existing == nil || existing.typ != LinuxPartitionType ||
 			existing.start != plan.StartLBA || existing.count != plan.CurrentSectors ||
-			plan.TargetSectors <= existing.count {
+			plan.TargetSectors < existing.count {
 			return errors.New("ext4part: existing MBR entry changed before expand")
+		}
+		if plan.TargetSectors == existing.count {
+			return nil
 		}
 	}
 

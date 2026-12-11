@@ -320,3 +320,32 @@ func TestExpandPartitionByLabelRefusesDirtyJournalBeforeMBRWrite(t *testing.T) {
 		t.Fatal("dirty journal refusal still mutated MBR")
 	}
 }
+
+func TestExpandPartitionRetryAfterIncompleteMBRGrow(t *testing.T) {
+	p3Raw := makeExt4Image(t, "FESDATA3", 64, 4096, "")
+	bf, diskPath, p3Start, _ := buildSparseMBRDisk(t, 64<<20, 256<<20, p3Raw, "")
+
+	// Simulate an interrupted expansion whose MBR slot 3 already grew to 256 MiB
+	// while the ext4 superblock inside p3 remained at 64 MiB.
+	mbr := make([]byte, 512)
+	if err := bf.ReadSectors(0, mbr); err != nil {
+		t.Fatal(err)
+	}
+	fullSectors := uint64((256<<20)/512) - p3Start
+	binary.LittleEndian.PutUint32(mbr[478+12:478+16], uint32(fullSectors))
+	if err := bf.WriteSectors(0, mbr); err != nil {
+		t.Fatal(err)
+	}
+
+	vol, plan, err := ext4.ExpandPartitionByLabel(bf, "FESDATA3")
+	if err != nil {
+		t.Fatalf("ExpandPartitionByLabel retry failed: %v", err)
+	}
+	if plan.Action != ext4part.ActionExpand || plan.TargetSectors != fullSectors {
+		t.Fatalf("unexpected retry plan: %+v", plan)
+	}
+	if err := vol.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	verifyPartitionE2fsck(t, diskPath, p3Start, plan.TargetSectors)
+}
