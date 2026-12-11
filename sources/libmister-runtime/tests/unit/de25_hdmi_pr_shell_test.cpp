@@ -41,14 +41,21 @@ using namespace mister::native::generated;
 
 namespace {
 
-constexpr const char* kControlBuildId = mister_test::de25_pr::kBuild;
-constexpr const char* kBuildId = "b8945449396e8f537747ebbf29d00108";
 constexpr const char* kPof0Region = "0x01000000";
 constexpr const char* kPof0Hash = "2c0d6265ab235995cbb9707bf9eb4dcae012babe77e817919a5c71a7489d9096";
 constexpr const char* kRootQdbSha = "8ba0352cf923156331cb0fb452572fb4a50c9aec75ad82211aa4984d42c6536f";
 constexpr const char* kIfSha = "065439cd6a8ba612b0d71e14b5069b6d8238fce8b250b9f9a5cc05929322f015";
 constexpr const char* kCrSha = "b3c7fb4298eef9ea81ed983633dd4eb527fb55423d73d0d605f24129c774ccc6";
-constexpr const char* kPkgId = "9edaa02bf2c2e416fed6bf227edd10b0cbc38191edd29cbfdee66b5731d55824";
+
+std::string DomainSha(const char* domain, const std::string& payload)
+{
+	Sha256 h;
+	h.Update(domain, std::strlen(domain));
+	const char nul = '\0';
+	h.Update(&nul, 1);
+	h.Update(payload.data(), payload.size());
+	return Sha256Hex(h.Final());
+}
 
 void Put(const std::string& p, const std::string& s)
 {
@@ -89,10 +96,18 @@ struct BundleDir {
 	std::vector<BundlePersonaSpec> specs;
 	std::string shell_bytes = "rect83-hdmi-pr-shell-v1-payload";
 	bool include_idle = true;
+	bool zero_sta_rows = false;
+	bool missing_slack = false;
 	bool bad_sta = false;
 	bool bad_slack = false;
 	bool bad_pof0 = false;
-	std::string build_inputs_json = "{\"contract\":\"de25-hdmi-pr-shell-v1\"}\n";
+	bool bad_record_digest = false;
+	bool bad_build_id = false;
+	bool bad_control_build_id = false;
+	bool bad_package_id = false;
+	bool large_record = false;
+	mutable std::string last_build_id;
+	mutable std::string last_control_build_id;
 
 	BundleDir()
 	{
@@ -124,14 +139,115 @@ struct BundleDir {
 		const std::string shell_sha = ShaHex(shell_bytes);
 		Put(dir + "/shell.core.rbf", shell_bytes);
 		assert(!chmod((dir + "/shell.core.rbf").c_str(), 0444));
-		Put(dir + "/build-inputs.json", build_inputs_json);
+
+		std::string personas_csv;
+		for (const auto& s : specs) {
+			if (!include_idle && s.id == "idle") continue;
+			if (!personas_csv.empty()) personas_csv += ",";
+			personas_csv += s.id;
+		}
+		if (personas_csv.empty()) personas_csv = "zx81";
+
+		std::string design_src =
+			"\"boards/de25nano/producers/build_hdmi_pr_shell_package.py\":\"" + std::string(64, 'a') + "\"";
+		if (large_record) {
+			for (int i = 0; i < 800; ++i) {
+				char buf[64];
+				std::snprintf(buf, sizeof(buf), "cores/fes-common/pad_%04d.v", i);
+				design_src += ",\"" + std::string(buf) + "\":\"" + std::string(64, 'b') + "\"";
+			}
+		}
+		const std::string record_src =
+			design_src.substr(0, design_src.find(',') == std::string::npos ? design_src.size() : design_src.find(',')) +
+			",\"boards/de25nano/quartus.lock\":\"" + std::string(64, 'c') + "\"" +
+			(design_src.find(',') == std::string::npos ? "" : design_src.substr(design_src.find(',')));
+
+		const std::string design_params =
+			"{"
+			"\"clock_reset_sha256\":\"" + std::string(kCrSha) + "\","
+			"\"contract\":\"de25-hdmi-pr-shell-v1\","
+			"\"device\":\"A5EB013BB23BE4SCS\","
+			"\"hps_initialization\":\"HPS FIRST\","
+			"\"identity_policy\":\"design-v1\","
+			"\"interface_sha256\":\"" + std::string(kIfSha) + "\","
+			"\"personas\":\"" + personas_csv + "\","
+			"\"programming_profile\":\"de25-linux-computer-v1\""
+			"}";
+		const std::string record_params =
+			"{"
+			"\"clock_reset_sha256\":\"" + std::string(kCrSha) + "\","
+			"\"contract\":\"de25-hdmi-pr-shell-v1\","
+			"\"device\":\"A5EB013BB23BE4SCS\","
+			"\"execution_sha256\":\"" + std::string(64, 'd') + "\","
+			"\"hps_initialization\":\"HPS FIRST\","
+			"\"identity_policy\":\"design-v1\","
+			"\"interface_sha256\":\"" + std::string(kIfSha) + "\","
+			"\"personas\":\"" + personas_csv + "\","
+			"\"programming_profile\":\"de25-linux-computer-v1\","
+			"\"toolchain_pins\":\"{}\""
+			"}";
+
+		const std::string design_canon =
+			"{"
+			"\"abi_definition\":\"cores/fes-common/generated/fes_computer.vh\","
+			"\"abi_definition_sha256\":\"" + std::string(64, '1') + "\","
+			"\"dependencies\":{},"
+			"\"format\":2,"
+			"\"parameters\":" + design_params + ","
+			"\"recipe\":\"boards/de25nano/producers/build_hdmi_pr_shell_package.py\","
+			"\"recipe_sha256\":\"" + std::string(64, '2') + "\","
+			"\"source_inputs\":{" + design_src + "}"
+			"}";
+		const std::string design_digest = DomainSha("fes-design-v1", design_canon);
+		std::string orig_record =
+			"{"
+			"\"abi_definition\":\"cores/fes-common/generated/fes_computer.vh\","
+			"\"abi_definition_sha256\":\"" + std::string(64, '1') + "\","
+			"\"dependencies\":{},"
+			"\"format\":2,"
+			"\"parameters\":" + record_params + ","
+			"\"recipe\":\"boards/de25nano/producers/build_hdmi_pr_shell_package.py\","
+			"\"recipe_sha256\":\"" + std::string(64, '2') + "\","
+			"\"repository\":\"https://github.com/fes-system/fes\","
+			"\"revision\":\"" + std::string(40, '3') + "\","
+			"\"source_inputs\":{" + record_src + "},"
+			"\"tools\":{\"quartus\":\"26.3\"}"
+			"}";
+		std::string rec_digest = ShaHex(orig_record + "\n");
+		if (bad_record_digest) rec_digest[0] = (rec_digest[0] == '0' ? '1' : '0');
+		const std::string identities_json =
+			"{\"design\":\"" + design_digest + "\",\"record\":\"" + rec_digest + "\"}";
+		const std::string build_inputs =
+			"{"
+			"\"abi_definition\":\"cores/fes-common/generated/fes_computer.vh\","
+			"\"abi_definition_sha256\":\"" + std::string(64, '1') + "\","
+			"\"dependencies\":{},"
+			"\"format\":2,"
+			"\"identities\":" + identities_json + ","
+			"\"parameters\":" + record_params + ","
+			"\"recipe\":\"boards/de25nano/producers/build_hdmi_pr_shell_package.py\","
+			"\"recipe_sha256\":\"" + std::string(64, '2') + "\","
+			"\"repository\":\"https://github.com/fes-system/fes\","
+			"\"revision\":\"" + std::string(40, '3') + "\","
+			"\"source_inputs\":{" + record_src + "},"
+			"\"tools\":{\"quartus\":\"26.3\"}"
+			"}\n";
+		Put(dir + "/build-inputs.json", build_inputs);
 		assert(!chmod((dir + "/build-inputs.json").c_str(), 0444));
+
+		std::string build_id = design_digest.substr(0, 32);
+		if (bad_build_id) build_id[0] = (build_id[0] == '0' ? '1' : '0');
+		std::string ctrl_id = DomainSha("fes-de25-hdmi-pr-control-v1", build_id).substr(0, 32);
+		if (bad_control_build_id) ctrl_id[0] = (ctrl_id[0] == '0' ? '1' : '0');
+		last_build_id = build_id;
+		last_control_build_id = ctrl_id;
 
 		std::string personas_json = "[";
 		std::string revs_json =
 			"\"pr_base_b2\":{\"pof0\":{\"hash\":\"" + std::string(kPof0Hash) +
 			"\",\"region_id\":\"" + std::string(kPof0Region) +
-			"\"},\"sta_negative_rows\":0,\"sta_worst_slack\":0.026,\"status\":\"pass\"}";
+			"\"},\"sta_negative_rows\":0,\"sta_rows\":" + std::string(zero_sta_rows ? "0" : "19") +
+			",\"sta_worst_slack\":0.026,\"status\":\"pass\"}";
 		bool first = true;
 		for (const auto& s : specs) {
 			if (!include_idle && s.id == "idle") continue;
@@ -148,7 +264,7 @@ struct BundleDir {
 				"\"selection\":{"
 					"\"base_sha256\":\"" + shell_sha + "\","
 					"\"clock_reset_sha256\":\"" + std::string(kCrSha) + "\","
-					"\"control_build_id\":\"" + std::string(kControlBuildId) + "\","
+					"\"control_build_id\":\"" + ctrl_id + "\","
 					"\"hardware_id\":" + std::to_string(s.hardware_id) + ","
 					"\"interface_sha256\":\"" + std::string(kIfSha) + "\","
 					"\"persona_sha256\":\"" + psha + "\","
@@ -164,29 +280,35 @@ struct BundleDir {
 				"\",\"region_id\":\"" + std::string(kPof0Region) + "\"},"
 				"\"root_partition_reused\":true,"
 				"\"sta_negative_rows\":" + std::string(bad_sta && s.id == "486sx" ? "1" : "0") + ","
-				"\"sta_worst_slack\":" + std::string(bad_slack && s.id == "486sx" ? "-0.001" : (s.id == "486sx" ? "0.002" : "0.026")) + ","
-				"\"status\":\"pass\"}";
+				"\"sta_rows\":19,";
+			if (!(missing_slack && s.id == "486sx")) {
+				revs_json += "\"sta_worst_slack\":" + std::string(bad_slack && s.id == "486sx" ? "-0.001" : (s.id == "486sx" ? "0.002" : "0.026")) + ",";
+			}
+			revs_json += "\"status\":\"pass\"}";
 		}
 		personas_json += "]";
 
-		const std::string manifest =
+		const std::string manifest_head =
 			"{"
-			"\"build_id\":\"" + std::string(kBuildId) + "\","
+			"\"build_id\":\"" + build_id + "\","
 			"\"clock_reset_sha256\":\"" + std::string(kCrSha) + "\","
 			"\"contract\":\"de25-hdmi-pr-shell-v1\","
-			"\"control_build_id\":\"" + std::string(kControlBuildId) + "\","
+			"\"control_build_id\":\"" + ctrl_id + "\","
 			"\"csr_offsets\":{\"fes_pr_bridge_computer\":\"0x10300\",\"fes_pr_bridge_win_ctrl\":\"0x10400\",\"fes_pr_control\":\"0x10700\"},"
 			"\"device\":\"A5EB013BB23BE4SCS\","
 			"\"format\":1,"
 			"\"interface_sha256\":\"" + std::string(kIfSha) + "\","
-			"\"kind\":\"de25-hdmi-pr-shell-bundle\","
-			"\"package_id\":\"" + std::string(kPkgId) + "\","
+			"\"kind\":\"de25-hdmi-pr-shell-bundle\",";
+		const std::string manifest_tail =
 			"\"personas\":" + personas_json + ","
 			"\"pof0\":{\"hash\":\"" + std::string(kPof0Hash) + "\",\"region_id\":\"" + std::string(kPof0Region) + "\"},"
 			"\"programming_profile\":\"de25-linux-computer-v1\","
 			"\"root_qdb_sha256\":\"" + std::string(kRootQdbSha) + "\","
 			"\"shell\":{\"file\":\"shell.core.rbf\",\"sha256\":\"" + shell_sha + "\",\"size\":" + std::to_string(shell_bytes.size()) + "}"
-			"}\n";
+			"}";
+		std::string pkg_id = DomainSha("fes-hdmi-pr-shell-bundle-v1", manifest_head + manifest_tail);
+		if (bad_package_id) pkg_id[0] = (pkg_id[0] == '0' ? '1' : '0');
+		const std::string manifest = manifest_head + "\"package_id\":\"" + pkg_id + "\"," + manifest_tail + "\n";
 		Put(dir + "/manifest.json", manifest);
 		assert(!chmod((dir + "/manifest.json").c_str(), 0444));
 
@@ -211,7 +333,8 @@ void BundleValidationTests()
 		std::unique_ptr<De25HdmiPrShellBundle> bundle;
 		assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
 		assert(bundle != nullptr);
-		assert(bundle->control_build_id == kControlBuildId);
+		assert(bundle->build_id == b.last_build_id);
+		assert(bundle->control_build_id == b.last_control_build_id);
 		assert(bundle->Recheck().ok());
 		const auto* p_id = bundle->FindPersona("zx81");
 		const auto* p_core = bundle->FindPersona("fes.zx81");
@@ -220,7 +343,7 @@ void BundleValidationTests()
 		assert(bundle->ControlBuildWords(&words).ok());
 		const auto sel = bundle->SelectionFor(*p_id);
 		assert(sel.base_sha256 == bundle->shell_sha256 && sel.persona_sha256 == p_id->sha256);
-		assert(sel.control_build_id == kControlBuildId && sel.persona_id == 0xc0030002u);
+		assert(sel.control_build_id == b.last_control_build_id && sel.persona_id == 0xc0030002u);
 	}
 	{
 		BundleDir b;
@@ -254,6 +377,20 @@ void BundleValidationTests()
 	}
 	{
 		BundleDir b;
+		b.zero_sta_rows = true;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.missing_slack = true;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
 		b.bad_sta = true;
 		b.Materialize();
 		std::unique_ptr<De25HdmiPrShellBundle> bundle;
@@ -268,7 +405,35 @@ void BundleValidationTests()
 	}
 	{
 		BundleDir b;
-		b.build_inputs_json = "{\"pad\":\"" + std::string(70000, 'a') + "\"}\n";
+		b.bad_record_digest = true;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.bad_build_id = true;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.bad_control_build_id = true;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.bad_package_id = true;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.large_record = true;
 		b.Materialize();
 		std::unique_ptr<De25HdmiPrShellBundle> bundle;
 		assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
@@ -390,7 +555,7 @@ struct SessionOps final : De25FpgaTestOperations {
 	Time& time;
 	mister_test::de25_pr::Endpoint& endpoint;
 	LinuxMmioTestOperations* startup = nullptr;
-	std::string expected_base, expected_persona;
+	std::string expected_base, expected_persona, control_build_id;
 	std::uint32_t loaded_hw_persona = 0;
 
 	SessionOps(De25FpgaTestPaths& p, Time& t, mister_test::de25_pr::Endpoint& ep)
@@ -432,6 +597,12 @@ struct SessionOps final : De25FpgaTestOperations {
 		Put(paths.state, "operating\n");
 		if (name == "fes-runtime") {
 			endpoint = mister_test::de25_pr::Endpoint{};
+			if (!control_build_id.empty()) {
+				endpoint.registers[FesDe25PrControlBuildId0Offset] = static_cast<std::uint32_t>(std::stoul(control_build_id.substr(0, 8), nullptr, 16));
+				endpoint.registers[FesDe25PrControlBuildId1Offset] = static_cast<std::uint32_t>(std::stoul(control_build_id.substr(8, 8), nullptr, 16));
+				endpoint.registers[FesDe25PrControlBuildId2Offset] = static_cast<std::uint32_t>(std::stoul(control_build_id.substr(16, 8), nullptr, 16));
+				endpoint.registers[FesDe25PrControlBuildId3Offset] = static_cast<std::uint32_t>(std::stoul(control_build_id.substr(24, 8), nullptr, 16));
+			}
 		} else {
 			endpoint.loaded_persona = loaded_hw_persona;
 		}
@@ -486,6 +657,7 @@ struct SessionMmioOps final : LinuxMmioTestOperations {
 
 struct StubScanout final : De25ShellScanout {
 	int binds = 0, activates = 0, configures = 0, enables = 0, submits = 0, polls = 0, revokes = 0;
+	bool fail_configure = false;
 	std::array<std::uint32_t, 4> expected_words{};
 	std::uint32_t last_seq = 0;
 
@@ -496,7 +668,12 @@ struct StubScanout final : De25ShellScanout {
 		return {};
 	}
 	Error Activate(bool, bool) override { ++activates; return {}; }
-	Error Configure(std::uint64_t) override { ++configures; return {}; }
+	Error Configure(std::uint64_t) override
+	{
+		++configures;
+		if (fail_configure) return {ErrorCode::io_failed, "injected scanout configure error", "menu"};
+		return {};
+	}
 	Error Enable(std::uint64_t) override { ++enables; return {}; }
 	Error Submit(std::uint8_t, std::uint32_t seq, std::uint64_t) override
 	{
@@ -597,6 +774,7 @@ void SessionLifecycleTests()
 	SessionMmioOps mmio_ops(endpoint);
 	SessionOps ops(paths, clk, endpoint);
 	ops.startup = &mmio_ops;
+	ops.control_build_id = bundle->control_build_id;
 	ops.expected_base = b.shell_bytes;
 	ops.expected_persona = b.specs[0].bytes;
 	ops.loaded_hw_persona = b.specs[0].hardware_id;
@@ -668,6 +846,18 @@ void SessionLifecycleTests()
 	// 6. Shutdown (freezes slot, revokes persistent HDMI scanout, releases FPGA configuration).
 	assert(session.Shutdown(clk.NowMs() + 500).ok());
 	assert(!session.Status().active && scanout.revokes == 1 && !fpga.TwoTierStatus().persistent_shell_active);
+
+	// 7. Partial Start failure after Bind still revokes scanout on Shutdown.
+	{
+		StubScanout partial_scanout;
+		partial_scanout.fail_configure = true;
+		De25HdmiPrShellSession failed_session(clk, fpga, partial_scanout, &window, &gp);
+		assert(!failed_session.Start(*bundle, clk.NowMs() + 500).ok());
+		assert(failed_session.Status().poisoned && !failed_session.Status().scanout_active);
+		assert(partial_scanout.revokes == 0);
+		assert(failed_session.Shutdown(clk.NowMs() + 500).ok());
+		assert(partial_scanout.revokes == 1 && !fpga.TwoTierStatus().persistent_shell_active);
+	}
 
 	close(lease);
 	std::string cmd = "rm -rf -- '" + root + "'";

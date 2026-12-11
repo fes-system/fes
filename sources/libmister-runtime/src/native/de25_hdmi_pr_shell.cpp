@@ -549,11 +549,7 @@ Error ReadJsonFile(int dir_fd, const std::string& name, JsonValue* out)
 	return {};
 }
 
-Error ValidateReadOnlyMetadataFile(int dir_fd, const std::string& name)
-{
-	JsonValue parsed;
-	return ReadJsonFile(dir_fd, name, &parsed);
-}
+// Unused in this path now that build-inputs.json identity is parsed and checked directly.
 
 Error EnumerateReadOnlyEntries(int dir_fd, std::set<std::string>* entries)
 {
@@ -602,6 +598,296 @@ Error CheckPof0(const JsonValue& obj, const std::string& expected_region,
 		!GetString(*pof0, "region_id", &region) || !GetString(*pof0, "hash", &hash) ||
 		region != expected_region || hash != expected_hash)
 		return AdmissionError("bundle POF0 metadata differs from sealed shell");
+	return {};
+}
+
+constexpr const char* kExpectedInterfaceSha256 =
+	"065439cd6a8ba612b0d71e14b5069b6d8238fce8b250b9f9a5cc05929322f015";
+constexpr const char* kExpectedClockResetSha256 =
+	"b3c7fb4298eef9ea81ed983633dd4eb527fb55423d73d0d605f24129c774ccc6";
+
+void AppendHexByte(std::uint8_t b, std::string* out)
+{
+	static const char hex[] = "0123456789abcdef";
+	out->push_back(hex[b >> 4]);
+	out->push_back(hex[b & 0x0fu]);
+}
+
+void AppendUnicodeEscape16(std::uint16_t unit, std::string* out)
+{
+	out->append("\\u");
+	AppendHexByte(static_cast<std::uint8_t>((unit >> 8) & 0xffu), out);
+	AppendHexByte(static_cast<std::uint8_t>(unit & 0xffu), out);
+}
+
+bool AppendCanonicalString(const std::string& s, bool escape_non_ascii, std::string* out)
+{
+	out->push_back('"');
+	for (std::size_t i = 0; i < s.size();) {
+		const unsigned char c = static_cast<unsigned char>(s[i]);
+		switch (c) {
+		case '"': out->append("\\\""); ++i; break;
+		case '\\': out->append("\\\\"); ++i; break;
+		case '\b': out->append("\\b"); ++i; break;
+		case '\f': out->append("\\f"); ++i; break;
+		case '\n': out->append("\\n"); ++i; break;
+		case '\r': out->append("\\r"); ++i; break;
+		case '\t': out->append("\\t"); ++i; break;
+		default:
+			if (c < 0x20u) {
+				AppendUnicodeEscape16(c, out);
+				++i;
+			} else if (c < 0x80u || !escape_non_ascii) {
+				out->push_back(static_cast<char>(c));
+				++i;
+			} else {
+				std::uint32_t cp = 0;
+				std::size_t len = 0;
+				if ((c & 0xe0u) == 0xc0u && i + 1 < s.size()) {
+					cp = ((c & 0x1fu) << 6) | (static_cast<unsigned char>(s[i + 1]) & 0x3fu);
+					len = 2;
+				} else if ((c & 0xf0u) == 0xe0u && i + 2 < s.size()) {
+					cp = ((c & 0x0fu) << 12) |
+						((static_cast<unsigned char>(s[i + 1]) & 0x3fu) << 6) |
+						(static_cast<unsigned char>(s[i + 2]) & 0x3fu);
+					len = 3;
+				} else if ((c & 0xf8u) == 0xf0u && i + 3 < s.size()) {
+					cp = ((c & 0x07u) << 18) |
+						((static_cast<unsigned char>(s[i + 1]) & 0x3fu) << 12) |
+						((static_cast<unsigned char>(s[i + 2]) & 0x3fu) << 6) |
+						(static_cast<unsigned char>(s[i + 3]) & 0x3fu);
+					len = 4;
+				} else {
+					return false;
+				}
+				if (cp <= 0xffffu) {
+					AppendUnicodeEscape16(static_cast<std::uint16_t>(cp), out);
+				} else {
+					cp -= 0x10000u;
+					AppendUnicodeEscape16(static_cast<std::uint16_t>(0xd800u + (cp >> 10)), out);
+					AppendUnicodeEscape16(static_cast<std::uint16_t>(0xdc00u + (cp & 0x3ffu)), out);
+				}
+				i += len;
+			}
+			break;
+		}
+	}
+	out->push_back('"');
+	return true;
+}
+
+bool CanonicalJson(const JsonValue& v, bool escape_non_ascii, std::string* out)
+{
+	switch (v.type) {
+	case JsonType::null_value: out->append("null"); return true;
+	case JsonType::boolean: out->append(v.boolean_value ? "true" : "false"); return true;
+	case JsonType::integer: out->append(std::to_string(v.integer_value)); return true;
+	case JsonType::unsigned_integer: out->append(std::to_string(v.unsigned_value)); return true;
+	case JsonType::floating: return false;
+	case JsonType::string: return AppendCanonicalString(v.string_value, escape_non_ascii, out);
+	case JsonType::array: {
+		out->push_back('[');
+		for (std::size_t i = 0; i < v.array.size(); ++i) {
+			if (i > 0) out->push_back(',');
+			if (!CanonicalJson(v.array[i], escape_non_ascii, out)) return false;
+		}
+		out->push_back(']');
+		return true;
+	}
+	case JsonType::object: {
+		std::vector<const std::pair<std::string, JsonValue>*> members;
+		members.reserve(v.object.size());
+		for (const auto& entry : v.object) members.push_back(&entry);
+		std::sort(members.begin(), members.end(),
+			[](const std::pair<std::string, JsonValue>* a, const std::pair<std::string, JsonValue>* b) {
+				return a->first < b->first;
+			});
+		out->push_back('{');
+		for (std::size_t i = 0; i < members.size(); ++i) {
+			if (i > 0) out->push_back(',');
+			if (!AppendCanonicalString(members[i]->first, escape_non_ascii, out)) return false;
+			out->push_back(':');
+			if (!CanonicalJson(members[i]->second, escape_non_ascii, out)) return false;
+		}
+		out->push_back('}');
+		return true;
+	}
+	}
+	return false;
+}
+
+std::string Sha256Bytes(const std::string& bytes)
+{
+	Sha256 sha;
+	if (!bytes.empty()) sha.Update(bytes.data(), bytes.size());
+	return Sha256Hex(sha.Final());
+}
+
+std::string DomainDigest(const char* domain, const std::string& payload)
+{
+	Sha256 sha;
+	const std::size_t domain_len = std::strlen(domain);
+	sha.Update(domain, domain_len);
+	const char nul = '\0';
+	sha.Update(&nul, 1);
+	if (!payload.empty()) sha.Update(payload.data(), payload.size());
+	return Sha256Hex(sha.Final());
+}
+
+bool IsLockBasename(const std::string& path)
+{
+	const auto slash = path.rfind('/');
+	const std::string base = slash == std::string::npos ? path : path.substr(slash + 1);
+	return base == "toolchain.lock" || base == "quartus.lock";
+}
+
+bool IsDesignV1Input(const std::string& path)
+{
+	static const std::set<std::string> kNonDesignInputs = {
+		"scripts/input_identity.py",
+		"scripts/export_core_package.py",
+		"scripts/core_package.py",
+		"scripts/rfc3986_validator.py",
+		"scripts/source_repository.py",
+		"scripts/source_provenance.py",
+		"scripts/source_closure.py",
+		"scripts/source_closures.json",
+		"cores/fes-pc386/tools/pc386_seal_evidence.py",
+		"boards/de25nano/package/export_core_package.py",
+		"boards/de25nano/package/core_package.py",
+		"boards/de25nano/scanout/async_inputs.py",
+		"scripts/bootstrap.sh",
+		"scripts/lockfile.py",
+		"scripts/toolchain_cache.py",
+		"scripts/functional_execution.py",
+		"scripts/compiler_read_audit.py",
+		"scripts/quartus_tools.py",
+		"cores/fes-pc386/tools/pc386_execution.py",
+		"cores/fes-pc386/tools/pc386_owned_job.py",
+	};
+	return !IsLockBasename(path) && !kNonDesignInputs.count(path);
+}
+
+bool IsToolchainParameter(const std::string& key)
+{
+	static const std::set<std::string> kToolchainParams = {
+		"execution_sha256",
+		"gpu_device",
+		"gpu_backend",
+		"gpu_architectures",
+		"toolchain_configuration",
+		"toolchain_lock",
+		"toolchain_lock_sha256",
+		"compiler",
+		"pnr_recipe_sha256",
+		"quartus_version",
+		"quartus_threads",
+		"selection_only",
+		"toolchain_pins",
+		"front_end",
+		"front_end_program_sha256",
+		"quartus_qsf_sha256",
+	};
+	return kToolchainParams.count(key) != 0;
+}
+
+bool ParseCommaSet(const std::string& text, std::set<std::string>* out)
+{
+	out->clear();
+	std::size_t start = 0;
+	while (start <= text.size()) {
+		const std::size_t comma = text.find(',', start);
+		const std::size_t end = comma == std::string::npos ? text.size() : comma;
+		std::size_t a = start, b = end;
+		while (a < b && std::isspace(static_cast<unsigned char>(text[a]))) ++a;
+		while (b > a && std::isspace(static_cast<unsigned char>(text[b - 1]))) --b;
+		if (a < b) {
+			if (!out->insert(text.substr(a, b - a)).second) return false;
+		}
+		if (comma == std::string::npos) break;
+		start = comma + 1;
+	}
+	return !out->empty();
+}
+
+Error VerifyBuildInputsRecord(const JsonValue& record, std::string* out_build_id,
+	std::set<std::string>* out_personas)
+{
+	std::uint64_t format = 0;
+	if (!GetUint64(record, "format", &format) || format != 2)
+		return AdmissionError("build-inputs.json must use format 2");
+	const auto* source_inputs = FindField(record, "source_inputs");
+	const auto* parameters = FindField(record, "parameters");
+	const auto* identities = FindField(record, "identities");
+	if (!source_inputs || source_inputs->type != JsonType::object || source_inputs->object.empty() ||
+		!parameters || parameters->type != JsonType::object ||
+		!identities || identities->type != JsonType::object) {
+		return AdmissionError("build-inputs.json lacks required source_inputs, parameters or identities");
+	}
+	std::string policy, personas_csv, rec_digest, des_digest;
+	if (!GetString(*parameters, "identity_policy", &policy) || policy != "design-v1" ||
+		!GetString(*parameters, "personas", &personas_csv) || !ParseCommaSet(personas_csv, out_personas) ||
+		!GetString(*identities, "record", &rec_digest) || !IsLowerHex(rec_digest, 64) ||
+		!GetString(*identities, "design", &des_digest) || !IsLowerHex(des_digest, 64)) {
+		return AdmissionError("build-inputs.json identity_policy, personas or identities are invalid");
+	}
+
+	JsonValue original;
+	original.type = JsonType::object;
+	for (const auto& entry : record.object) {
+		if (entry.first != "identities") original.object.push_back(entry);
+	}
+	std::string orig_canon;
+	if (!CanonicalJson(original, false, &orig_canon))
+		return AdmissionError("build-inputs.json contains non-canonical record values");
+	orig_canon.push_back('\n');
+	if (Sha256Bytes(orig_canon) != rec_digest)
+		return AdmissionError("build-inputs.json record digest mismatch");
+
+	static const std::set<std::string> kExcludedDesignKeys = {
+		"repository", "revision", "source_path", "source_roots",
+		"tools", "toolchain", "source_inputs", "parameters", "identities",
+	};
+	JsonValue design;
+	design.type = JsonType::object;
+	for (const auto& entry : record.object) {
+		if (!kExcludedDesignKeys.count(entry.first)) design.object.push_back(entry);
+	}
+	JsonValue design_inputs;
+	design_inputs.type = JsonType::object;
+	for (const auto& entry : source_inputs->object) {
+		if (IsDesignV1Input(entry.first)) design_inputs.object.push_back(entry);
+	}
+	JsonValue design_params;
+	design_params.type = JsonType::object;
+	for (const auto& entry : parameters->object) {
+		if (!IsToolchainParameter(entry.first)) design_params.object.push_back(entry);
+	}
+	design.object.push_back(std::make_pair(std::string("source_inputs"), std::move(design_inputs)));
+	design.object.push_back(std::make_pair(std::string("parameters"), std::move(design_params)));
+
+	std::string des_canon;
+	if (!CanonicalJson(design, false, &des_canon))
+		return AdmissionError("build-inputs.json design projection is non-canonical");
+	if (DomainDigest("fes-design-v1", des_canon) != des_digest)
+		return AdmissionError("build-inputs.json design digest mismatch");
+
+	*out_build_id = des_digest.substr(0, 32);
+	return {};
+}
+
+Error VerifyManifestPackageId(const JsonValue& manifest, const std::string& expected_package_id)
+{
+	JsonValue payload;
+	payload.type = JsonType::object;
+	for (const auto& entry : manifest.object) {
+		if (entry.first != "package_id") payload.object.push_back(entry);
+	}
+	std::string canon;
+	if (!CanonicalJson(payload, true, &canon))
+		return AdmissionError("manifest.json contains non-canonical values");
+	if (DomainDigest("fes-hdmi-pr-shell-bundle-v1", canon) != expected_package_id)
+		return AdmissionError("manifest package_id mismatch");
 	return {};
 }
 
@@ -673,12 +959,15 @@ Error OpenDe25HdmiPrShellBundle(const std::string& directory,
 		}
 	}
 
-	error = ValidateReadOnlyMetadataFile(dir_fd, "build-inputs.json");
+	JsonValue build_inputs, manifest, signoff;
+	error = ReadJsonFile(dir_fd, "build-inputs.json", &build_inputs);
+	if (error.ok()) error = ReadJsonFile(dir_fd, "manifest.json", &manifest);
+	if (error.ok()) error = ReadJsonFile(dir_fd, "timing-signoff.json", &signoff);
 	if (!error.ok()) { close_dir(); return error; }
 
-	JsonValue manifest, signoff;
-	error = ReadJsonFile(dir_fd, "manifest.json", &manifest);
-	if (error.ok()) error = ReadJsonFile(dir_fd, "timing-signoff.json", &signoff);
+	std::string derived_build_id;
+	std::set<std::string> record_personas;
+	error = VerifyBuildInputsRecord(build_inputs, &derived_build_id, &record_personas);
 	if (!error.ok()) { close_dir(); return error; }
 
 	std::uint64_t format = 0;
@@ -701,12 +990,22 @@ Error OpenDe25HdmiPrShellBundle(const std::string& directory,
 		!GetString(manifest, "root_qdb_sha256", &bundle->root_qdb_sha256) ||
 		!IsLowerHex(bundle->root_qdb_sha256, 64) ||
 		!GetString(manifest, "interface_sha256", &bundle->interface_sha256) ||
-		!IsLowerHex(bundle->interface_sha256, 64) ||
+		bundle->interface_sha256 != kExpectedInterfaceSha256 ||
 		!GetString(manifest, "clock_reset_sha256", &bundle->clock_reset_sha256) ||
-		!IsLowerHex(bundle->clock_reset_sha256, 64)) {
+		bundle->clock_reset_sha256 != kExpectedClockResetSha256) {
 		close_dir();
 		return AdmissionError("bundle manifest identities are invalid");
 	}
+	if (bundle->build_id != derived_build_id) {
+		close_dir();
+		return AdmissionError("bundle manifest build_id differs from build-inputs.json");
+	}
+	if (bundle->control_build_id != DomainDigest("fes-de25-hdmi-pr-control-v1", bundle->build_id).substr(0, 32)) {
+		close_dir();
+		return AdmissionError("bundle manifest control_build_id differs from build_id");
+	}
+	error = VerifyManifestPackageId(manifest, bundle->package_id);
+	if (!error.ok()) { close_dir(); return error; }
 
 	const auto* pof0 = FindField(manifest, "pof0");
 	if (!pof0 || pof0->type != JsonType::object ||
@@ -821,6 +1120,10 @@ Error OpenDe25HdmiPrShellBundle(const std::string& directory,
 		close_dir();
 		return AdmissionError("bundle manifest does not contain the idle persona");
 	}
+	if (seen_ids != record_personas) {
+		close_dir();
+		return AdmissionError("bundle manifest personas differ from build-inputs.json");
+	}
 	if (actual_files != expected_files) {
 		close_dir();
 		return AdmissionError("bundle directory file set differs from manifest");
@@ -852,20 +1155,17 @@ Error OpenDe25HdmiPrShellBundle(const std::string& directory,
 	for (const auto& rev_name : expected_revs) {
 		const auto* rev = FindField(*revs, rev_name);
 		std::string rev_status;
+		std::uint64_t sta_rows = 0;
 		std::uint64_t neg_rows = 1;
+		double slack = -1.0;
 		if (!rev || rev->type != JsonType::object ||
 			!GetString(*rev, "status", &rev_status) || rev_status != "pass" ||
+			!GetUint64(*rev, "sta_rows", &sta_rows) || sta_rows == 0 ||
 			!GetUint64(*rev, "sta_negative_rows", &neg_rows) || neg_rows != 0 ||
+			!GetDouble(*rev, "sta_worst_slack", &slack) || slack < 0.0 ||
 			!CheckPof0(*rev, bundle->pof0_region_id, bundle->pof0_hash).ok()) {
 			close_dir();
 			return AdmissionError("bundle STA timing sign-off failed for revision " + rev_name);
-		}
-		if (FindField(*rev, "sta_worst_slack")) {
-			double slack = -1.0;
-			if (!GetDouble(*rev, "sta_worst_slack", &slack) || slack < 0.0) {
-				close_dir();
-				return AdmissionError("bundle STA worst slack is invalid or negative for " + rev_name);
-			}
 		}
 		if (rev_name != "pr_base_b2") {
 			bool reused = false;

@@ -99,6 +99,7 @@ private:
 	std::array<std::uint32_t, 4> build_words_{};
 	bool active_ = false;
 	bool poisoned_ = false;
+	bool scanout_bound_ = false;
 	bool scanout_active_ = false;
 	bool window_open_ = false;
 	bool core_running_ = false;

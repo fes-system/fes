@@ -88,6 +88,7 @@ Error De25HdmiPrShellSession::Start(const De25HdmiPrShellBundle& bundle,
 		return programmed.error;
 	}
 
+	scanout_bound_ = true;
 	error = scanout_.Bind(words, deadline);
 	if (error.ok()) error = scanout_.Activate(true, false);
 	if (error.ok()) error = scanout_.Configure(deadline);
@@ -234,7 +235,7 @@ Error De25HdmiPrShellSession::SubmitScanoutFrame(std::uint8_t slot, std::uint32_
 
 Error De25HdmiPrShellSession::Shutdown(std::uint64_t deadline)
 {
-	if (!active_ && !poisoned_) return {};
+	if (!active_ && !poisoned_ && !scanout_bound_) return {};
 	if (core_running_ && gp_) {
 		std::uint16_t resp = 0;
 		Error error = gp_->Exchange(generated::FesSimpleComputerOpcodeExecution,
@@ -266,13 +267,14 @@ Error De25HdmiPrShellSession::Shutdown(std::uint64_t deadline)
 			return frozen.error;
 		}
 	}
-	if (scanout_active_) {
+	if (scanout_active_ || scanout_bound_) {
 		Error error = scanout_.Revoke();
 		if (!error.ok()) {
 			poisoned_ = true;
 			return error;
 		}
 		scanout_active_ = false;
+		scanout_bound_ = false;
 	}
 	const auto released = fpga_.ReleaseConfiguration(deadline);
 	if (!released.error.ok()) {
