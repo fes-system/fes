@@ -99,6 +99,7 @@ def main():
                  *(f"{op:02X}.MOO.gz" for op in AL_IMMEDIATE)):
         opcode = int(name[:2], 16)
         emitted = 0
+        cx_cases = 0
         branch_counts = [0, 0, 0]
         jump_counts = [0, 0, 0, 0]
         # Fall-through, the backward target used by the game loop, and
@@ -121,11 +122,12 @@ def main():
                     # PIT2 count, PIT control and AT port B use both byte lanes.
                     matches = actual[1] in (0x42, 0x43, 0x61)
             elif opcode == 0xff:
-                # Direct DS address forms isolate the timing of the words
-                # in the game loops without seeding extra guest registers.
-                modrm = 0x06 if name == "FF.0.MOO.gz" else 0x0e
-                matches = (len(actual) == 5 and actual[:2] == bytes((0xff, modrm))
-                           and actual[-1] == 0xf4 and actual[2:4] != b"\xff\xff")
+                # The replay seeds and checks the full CX register. Take
+                # every unprefixed FF C1 / FF C9 as well as direct DS words.
+                direct, cx = (0x06, 0xc1) if name == "FF.0.MOO.gz" else (0x0e, 0xc9)
+                matches = (actual == bytes((0xff, cx, 0xf4)) or
+                           (len(actual) == 5 and actual[:2] == bytes((0xff, direct))
+                            and actual[-1] == 0xf4 and actual[2:4] != b"\xff\xff"))
             elif opcode == 0x83:
                 # CMP word [d16], sign-extended immediate byte.
                 matches = (len(actual) == 6 and actual[:2] == b"\x83\x3e"
@@ -135,7 +137,9 @@ def main():
             initial = registers(parts[b"INIT"])
             final = {**initial, **registers(parts[b"FINA"])}
             memory_base = 0
-            if args.sweep:
+            if opcode == 0xff and len(actual) == 3:
+                cx_cases += 1
+            elif args.sweep:
                 if opcode in (0xff, 0x83):
                     memory_base = initial["ds"] << 4
             elif opcode in AL_IMMEDIATE and not args.all_al:
@@ -197,11 +201,13 @@ def main():
             emitted += 1
             if not args.sweep and opcode == 0x90 and emitted == 16:
                 break
+        if opcode == 0xff and cx_cases != 112:
+            raise ValueError(f"incomplete CX captures for {name}: {cx_cases}")
         if args.sweep:
             # Counts are independent of whether the current RTL matches.
             expected = {"90.MOO.gz": 1000, "E2.MOO.gz": 4848, "E4.MOO.gz": 4847,
-                        "E6.MOO.gz": 4847, "EB.MOO.gz": 3964, "FF.0.MOO.gz": 112,
-                        "FF.1.MOO.gz": 112, "83.7.MOO.gz": 109}.get(name, 5000)
+                        "E6.MOO.gz": 4847, "EB.MOO.gz": 3964, "FF.0.MOO.gz": 224,
+                        "FF.1.MOO.gz": 224, "83.7.MOO.gz": 109}.get(name, 5000)
             if emitted != expected:
                 raise ValueError(f"incomplete sweep for {name}: {emitted}")
             continue
@@ -215,8 +221,8 @@ def main():
             raise ValueError(f"incomplete branch captures: {branch_counts}")
         if opcode in (0x74, 0x75) and tuple(jcc_counts) != jcc_limits:
             raise ValueError(f"incomplete {opcode:02x} captures: {jcc_counts}")
-        if opcode == 0xff and emitted != (112 if name == "FF.0.MOO.gz" else 111):
-            raise ValueError(f"incomplete direct memory captures for {name}: {emitted}")
+        if opcode == 0xff and emitted - cx_cases != (112 if name == "FF.0.MOO.gz" else 111):
+            raise ValueError(f"incomplete direct memory captures for {name}: {emitted - cx_cases}")
         if opcode == 0x83 and emitted != 109:
             raise ValueError(f"incomplete direct CMP captures: {emitted}")
         if opcode in (0xe4, 0xe6) and emitted != (44 if opcode == 0xe4 else 52):

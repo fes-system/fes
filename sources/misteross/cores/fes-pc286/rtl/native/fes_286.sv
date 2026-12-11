@@ -975,7 +975,7 @@ module fes_286 (
                 else casez (op)
                     8'h0f: if (loadall_start) eu <= EU_LOADALL;
                            else unsupported <= 1;
-                    8'h90: begin ip <= dispatch_ip + 16'd1; clocks_left <= 2; end
+                    8'h90: begin ip <= next_ip; clocks_left <= 2; end
                     8'hb?: begin
                         write_reg(op[2:0], op[3], insn[23:8]);
                         ip <= next_ip;
@@ -1196,6 +1196,8 @@ module fes_286 (
                         write_reg(alu_dest, 1, alu_result);
                         commit_masked(alu_flags, 6'b111110);
                         ip <= next_ip;
+                        // Two execution clocks, plus one after refill (Harris FF C1/C9).
+                        clocks_left <= first_after_refill ? 2 : 1;
                     end
                     8'h91, 8'h92, 8'h93, 8'h94, 8'h95, 8'h96, 8'h97: begin
                         gpr[AX] <= gpr[op[2:0]];
@@ -1227,6 +1229,7 @@ module fes_286 (
                             write_reg(rm, word_op, alu_result);
                             commit_masked(alu_flags, 6'b111110);
                             ip <= next_ip;
+                            clocks_left <= first_after_refill ? 2 : 1;
                         end else begin
                             mem_alu_operation <= alu_op;
                             mem_alu_preserve_carry <= 1;

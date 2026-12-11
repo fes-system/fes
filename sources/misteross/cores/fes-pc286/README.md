@@ -15,11 +15,11 @@ make -C sources/misteross sim-fes-pc286
 ## First-party timing slice
 
 `sim-fes-pc286-native` advances the RTL by one guest clock per tick.
-It checks each Ti/Ts/Tc against 648 cold-start
+It checks each Ti/Ts/Tc against 872 cold-start
 [SingleStepTests/80286 hardware captures](https://github.com/SingleStepTests/80286/tree/9f14df00aa67b14ac8f4d3b8e078fa558729ea06)
 from a Harris N80C286-12. This covers the first 16 unprefixed NOPs, 18 `LOOP`
 cases (eight even and eight odd taken targets and both fall-through cases),
-20 `JNE` and 28 `JE` cases, 223 direct word `INC` and `DEC` cases, 109 direct
+20 `JNE` and 28 `JE` cases, 224 register `INC CX` and `DEC CX` cases, 223 direct word `INC` and `DEC` cases, 109 direct
 word `CMP` immediate cases, 16 short jumps, 122 accumulator-immediate
 operations and all unprefixed immediate byte `IN` and
 `OUT` cases for `42h`, `43h` and `61h` at that corpus revision. The memory
@@ -33,6 +33,14 @@ transfers. The captured data addresses are expressed as offsets within
 DS, which is zero in the replay. One aligned `DEC` case (3094) starts its
 read one clock earlier than the other aligned word cases and remains open.
 The odd `CMP` replay covers cases that record both expected operand bytes.
+
+The 112 `FF C1` and 112 `FF C9` captures put HLT at T11. Before the
+correction all 224 reached it at T9. Both [INC](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=254)
+and [DEC](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=246)
+use Intel's two register execution clocks and one extra clock after refill.
+A mixed register sequence checks both word encodings, the byte forms and
+carry preservation. A separate branch checks that a segment override on
+NOP contributes to the following IP.
 
 All eight AL immediate operations in this group have their halt notification
 at T12 in the pinned cold-start traces. The old core reached T9. The
@@ -105,7 +113,7 @@ To regenerate [the compact oracle](sim/reference/harris-12mhz.tsv), use
 script lists required names and SHA-256 digests in `SOURCES` and retains
 the case numbers and hashes. The offline table covers all 13 `OR AL,03h`
 and 13 `AND AL,FCh` samples and the first 16 cases for each remaining AL
-operation. For the full set of 40,000 AL immediate cases and the other 526
+operation. For the full set of 40,000 AL immediate cases and the other 750
 captures, run these commands from `sources/misteross`.
 
 ```sh
@@ -125,7 +133,7 @@ python3 cores/fes-pc286/sim/reference/extract.py --sweep "$CAPTURES" >build/harr
 make sim-fes-pc286-native PC286_REFERENCE=build/harris-sweep.tsv
 ```
 
-On CPU revision `b0931392a`, 69,647 of 69,839 cases matched. The remaining
+With the CX register cases, 69,871 of 70,063 captures matched. The remaining
 192 cases first diverge by one idle clock. They comprise 116 IN (all at port
 00h), 60 OUT, six LOOP, five conditional jumps, four short jumps and one DEC.
 The comparison retains each difference. This check covers the selected
@@ -182,7 +190,8 @@ Invalid CHS and segment overrun requests must leave the disk untouched.
 The guest queries the installed 3 MiB of extended RAM and
 checks the 8042 A20 gate against a low-memory alias. It copies a word
 through the odd address 110003h and back into the HMA with INT 15h/AH=87h
-and verifies rejection of a short descriptor. It then sets mode 13h,
+and verifies rejection of a short descriptor. It copies a word from the
+active interrupt frame and checks that writing there is rejected. It then sets mode 13h,
 fills the screen, writes an odd word across a dword boundary and reads
 the bytes back. The bench checks every pixel of a completed 320 by 400
 raster with doubled scan lines, PIT2 output after a count-only reload,
@@ -197,8 +206,10 @@ The shell must start at `C:\>`. The board can run `FDXMS286.SYS` with
 The BIOS reserves 1 KiB of the 640 KiB conventional memory for the EBDA.
 It implements INT 15h/AH=87h with the 286's LOADALL and REP MOVSW,
 saving and restoring both the state buffer and the A20 gate. The BIOS
-bounds each move to RAM and protects the EBDA, active stack frame, state
-buffer and caller's descriptor table. All copy traffic uses the CPU bus.
+bounds each move to RAM and protects the EBDA, state buffer and caller's
+descriptor table. It allows FreeCOM to save memory containing the active
+interrupt frame but rejects writes to that frame. All copy traffic uses
+the CPU bus.
 
 The [Intel LOADALL note](https://www.pcjs.org/documents/manuals/intel/80286/loadall/)
 gives two clock counts, 195 and 190. The model uses 195 plus READY waits.

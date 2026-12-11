@@ -141,11 +141,11 @@ void Replay(Vfes_286 &dut, const std::string &path) {
         Require(accumulator[i] == (full ? 5000 : compact[i]), "missing or extra AL captures");
     if (sweep)
         Require(short_jumps == 3964 && loops == 4848 && reads == 4847 && writes == 4847 &&
-                jnes == 5000 && jes == 5000 && unary_words == 224 && compares == 109,
+                jnes == 5000 && jes == 5000 && unary_words == 448 && compares == 109,
                 "missing or extra sweep rows");
     else
         Require(short_jumps == 16 && nops == 16 && loops == 18 && reads == 44 && writes == 52 &&
-                jnes == 20 && jes == 28 && unary_words == 223 && compares == 109,
+                jnes == 20 && jes == 28 && unary_words == 447 && compares == 109,
                 "missing or extra capture rows");
     std::cout << "PC286 native: " << cases - mismatches << "/" << cases
               << " silicon captures match, " << mismatches << " differences\n";
@@ -2204,6 +2204,33 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     throw std::runtime_error(error.str());
 }
 
+void RegisterTimingAndPrefix(Vfes_286 &dut) {
+    Memory mem;
+    // The branch target must include the ignored CS override on NOP.
+    const uint8_t jump[] = {0x2e,0x90, 0xeb,0x01, 0xf4, 0xb0,0x5a, 0xf4};
+    std::copy(std::begin(jump), std::end(jump), mem.bytes.begin());
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 128 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && dut.ip == sizeof(jump) && dut.al == 0x5a, "branch after prefixed NOP");
+
+    // INC/DEC on CX in both word encodings, then on CL. One cold
+    // refill cost, then two clocks between consecutive register ops.
+    const uint8_t code[] = {0x41, 0x49, 0xff,0xc1, 0xff,0xc9, 0xfe,0xc1, 0xfe,0xc9, 0xf4};
+    std::copy(std::begin(code), std::end(code), mem.bytes.begin());
+    Begin(dut, true, 0, 0, 0, 0x1234, 1);
+    unsigned changes = 0, last = 0;
+    for (unsigned t = 0; t < 128 && !dut.halted && !dut.unsupported; ++t) {
+        const auto cx = dut.cx;
+        mem.Step(dut);
+        if (cx == dut.cx) continue;
+        Require(dut.cx == ((changes & 1) ? 0x1234 : 0x1235) && (dut.flags & 1), "register INC/DEC or CF");
+        if (changes) Require(t - last == (changes == 1 ? 3u : 2u), "register INC/DEC interval");
+        ++changes;
+        last = t;
+    }
+    Require(dut.halted && changes == 6 && dut.ip == sizeof(code), "incomplete register INC/DEC");
+}
+
 void SegmentEndAndUnsupported(Vfes_286 &dut) {
     // FFE8: JE/LOOP +12h to HLT at FFFC. Only two code words fit
     // at the target. Each of the six actual fetches may stretch, the
@@ -2294,6 +2321,7 @@ int main(int argc, char **argv) {
         WarmLoop(dut);
         RealModeLoadall(dut);
         WarmMemoryLoopRates(dut);
+        RegisterTimingAndPrefix(dut);
         SegmentEndAndUnsupported(dut);
         OddOperand(dut);
         SoftwareInterrupt(dut);
