@@ -347,9 +347,12 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     if package_build_id is not None and (not revision or not isinstance(package_build_id, str) or
             not re.fullmatch(r"[0-9a-f]{32}", package_build_id) or package_build_id == "0" * 32):
         raise ValueError("machine package identity requires committed source and a nonzero 128-bit ID")
+    # A spec built from sources outside this checkout (a MiSTer port) names
+    # their digests; every other machine's identity is unchanged.
+    external = getattr(spec, "EXTERNAL_SHA256", None)
     build_id = package_build_id or sha(json.dumps(
         {"sources": {name: sha(data) for name, data in sorted(sources.items())},
-         "model": model}, sort_keys=True).encode())[:32]
+         "model": model, **({"external": external} if external else {})}, sort_keys=True).encode())[:32]
     scanout.capture = lambda revision=None: sources.copy()
     observed = identity() if revision is None else {}
     selected_revision = revision or observed.get("base_revision", observed.get("fes_revision"))
@@ -429,7 +432,8 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     # The PLL goes ahead of the constraints: they name the clocks its IP declares.
     qsf = replace_once(qsf_path.read_text(),
         "set_global_assignment -name SDC_FILE fes_mailbox/clocks.sdc\n",
-        "set_global_assignment -name IP_FILE fes_mailbox/machine_pll.ip\n"
+        "set_global_assignment -name IP_FILE fes_mailbox/machine_pll.ip\n" +
+        "".join("set_global_assignment -name IP_FILE " + name + "\n" for name in getattr(spec, "IP_FILES", ())) +
         "set_global_assignment -name SDC_FILE fes_mailbox/machine-clocks.sdc\n")
     qsf = seeded_qsf(qsf, seed)
     qsf += "\n"
@@ -467,6 +471,8 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
         "derivations": derived,
         "machine_pll": {"sha256": sha(machine_ip), "parameters": machine_parameters},
         "staged_source_sha256": ZX81.standard_staged_sources(project)}
+    if external:
+        inputs[RECORD]["external_sha256"] = dict(external)
     if has_window(spec):
         inputs[RECORD]["window"] = {"contract": "fes.fabric.de25-hps-window 1.0",
                                     "control_offset": window_offset(sources), "bridge": dict(WINDOW_BRIDGE),
@@ -665,6 +671,12 @@ def generate(spec, output, scanout, combined, hps, display, tool, version):
     if inputs.get("source_classification") != "committed" or not inputs.get("fes_revision"):
         raise ValueError("machine board generation requires committed source")
     with quartus_lease():
+        # A spec whose project needs IP of its own (a MiSTer port's PLL)
+        # writes it here, with the tool generation is about to use, and
+        # says what it generated.
+        if hasattr(spec, "generate_ip"):
+            (directory / "generated-ip.json").write_text(json.dumps(
+                spec.generate_ip(directory / "project", tool), indent=2, sort_keys=True) + "\n")
         combined.generate(output / "combined", hps, display, tool, version)
     scanout.repair_generated_reset_timing(directory)
     shared_resets(spec, scanout, directory, inputs[RECORD]["model"]).apply(directory)

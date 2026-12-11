@@ -84,6 +84,13 @@ module fes_mister_scaler #(
     // --------------------------------------------------------- reader (HDMI)
     (* async_reg = "true" *) reg [2:0] pub_sync = 3'd0;
     reg pub_seen = 1'b0;
+    // The writer holds a published word for a whole source frame after its
+    // toggle moves, so the reader copies it as soon as the toggle arrives and
+    // applies it at its own next frame boundary.
+    reg [11:0] next_w = 12'd0, next_h = 12'd0;
+    reg [25:0] next_aspect = 26'd0;
+    reg pending = 1'b0;
+    reg [2:0] settle = 3'd0;
     reg [11:0] src_w = 12'd0, src_h = 12'd0;
     reg [12:0] ar_x = 13'd0, ar_y = 13'd0;
     reg valid = 1'b0;
@@ -126,6 +133,7 @@ module fes_mister_scaler #(
         if (!pixel_reset_n) begin
             pub_sync <= 3'd0;
             pub_seen <= 1'b0;
+            pending <= 1'b0;
             valid <= 1'b0;
             computing <= 1'b0;
             h <= 11'd0;
@@ -135,18 +143,30 @@ module fes_mister_scaler #(
             h <= line_end ? 11'd0 : h + 11'd1;
             if (line_end) v <= v_next;
 
-            // New geometry is taken at a frame boundary; the picture stays
-            // black until it is derived, a few hundred clocks later.
-            if (frame_end && !computing && pub_sync[2] != pub_seen) begin
-                pub_seen <= pub_sync[2];
-                src_w <= pub_width;
-                src_h <= pub_height;
-                {ar_x, ar_y} <= pub_aspect;
-                valid <= 1'b0;
-                computing <= 1'b1;
-                step <= 3'd0;
+            // A changed geometry is taken at a frame boundary; the picture
+            // stays black until it is derived, a few hundred clocks later.
+            // picture_valid falls first and the geometry outputs move only
+            // eight clocks after, so a reader that samples them while its
+            // synchronized copy of picture_valid is high never sees them move.
+            if (frame_end && !computing && pending) begin
+                pending <= 1'b0;
+                if (!valid || {next_w, next_h, next_aspect} != {src_w, src_h, ar_x, ar_y}) begin
+                    valid <= 1'b0;
+                    computing <= 1'b1;
+                    settle <= 3'd0;
+                    step <= 3'd7;
+                end
             end else if (computing) begin
                 case (step)
+                3'd7: begin
+                    settle <= settle + 3'd1;
+                    if (settle == 3'd7) begin
+                        src_w <= next_w;
+                        src_h <= next_h;
+                        {ar_x, ar_y} <= next_aspect;
+                        step <= 3'd0;
+                    end
+                end
                 3'd0: begin   // scale = 720 / src_h, by subtraction
                     num <= 24'd720;
                     scale <= 4'd0;
@@ -189,13 +209,21 @@ module fes_mister_scaler #(
                              quo < {12'd0, src_w} ? src_w[10:0] : quo[10:0];
                     step <= 3'd5;
                 end
-                default: begin
+                3'd5: begin
                     left <= (H_ACTIVE - pic_w) >> 1;
                     top <= (V_ACTIVE - pic_h) >> 1;
                     valid <= 1'b1;
                     computing <= 1'b0;
                 end
+                default: computing <= 1'b0;
                 endcase
+            end
+            if (pub_sync[2] != pub_seen) begin
+                pub_seen <= pub_sync[2];
+                next_w <= pub_width;
+                next_h <= pub_height;
+                next_aspect <= pub_aspect;
+                pending <= 1'b1;
             end
 
             // Source row: each one repeats on `scale` output lines.

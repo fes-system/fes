@@ -52,6 +52,16 @@ module fes_de25_mister_shell #(
     output wire ui_active, display_faulted, display_quiesced
 );
     // ------------------------------------------------------------ transport
+    // HDMI readiness as the Spectrum's wrapper qualifies it: once the
+    // transmitter has come up, the stream's own readiness; one pixel-clock
+    // register that the transport synchronizes.
+    reg video_initialized = 1'b0;
+    (* preserve, dont_merge *) reg video_ready_source = 1'b0;
+    always @(posedge pixel_clk) begin
+        if (!pixel_reset_n) video_initialized <= 1'b0;
+        else if (video_ready) video_initialized <= 1'b1;
+        video_ready_source <= pixel_reset_n && stream_ready && (video_initialized || video_ready);
+    end
     wire run, gpo_write, gpo_busy;
     wire [31:0] gpo_data, gpi;
     wire display_request, display_response_valid, display_response_error;
@@ -72,10 +82,9 @@ module fes_de25_mister_shell #(
         .display_index(display_index), .display_argument(display_argument),
         .display_response_valid(display_response_valid), .display_response_error(display_response_error),
         .display_response_data(display_response_data),
-        .video_ready(video_ready), .picture_valid(picture_valid),
+        .video_ready(video_ready_source), .picture_valid(picture_valid),
         .picture_width(picture_width), .picture_height(picture_height)
     );
-    assign exec_reset = !run;
 
     // The core is held in RESET until the host sets RUN, and again on any
     // board reset. RESET is asynchronous in upstream's contract.
@@ -83,6 +92,9 @@ module fes_de25_mister_shell #(
     always @(posedge clk_sys) core_reset_source <= !reset_n || !run;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] core_reset_sync = 2'b11;
     always @(posedge machine_clk) core_reset_sync <= {core_reset_sync[0], core_reset_source};
+    // The board's PCM hold and the display's execution state follow the
+    // core's reset in the machine clock, as the standard machines' do.
+    assign exec_reset = core_reset_sync[1];
 
     // ---------------------------------------------------------- the emu bus
     wire [45:0] hps_bus;

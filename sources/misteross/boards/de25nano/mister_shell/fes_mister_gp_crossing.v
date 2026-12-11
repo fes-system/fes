@@ -7,8 +7,8 @@
 // writes being far apart. Here every word crosses whole: the launch side
 // holds the word, flips a toggle, and the toggle alone crosses a two-stage
 // synchronizer; the receiver copies the held word one clock after it sees the
-// toggle move. GPO cannot move again until its toggle has come back, so the
-// transport holds a write (waitrequest) while one is in flight. GPI is
+// toggle move. GPO cannot move again until its toggle has come back: the
+// transport reports GPO_BUSY while one is in flight and refuses a write then. GPI is
 // resampled whenever the last word has been taken, so the host always reads
 // a word the core presented in one clock: io_dout never tears from io_ack.
 module fes_mister_gp_crossing (

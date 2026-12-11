@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""Build a MiSTer core port on the DE25 behind fes.mister-shell 1.0 (ADR 0011).
+
+A port is an upstream-shaped MiSTer core (port.py reads it). The shell
+replaces its sys/ and its sys_top: the core's `emu` runs as the managed
+board's machine component (fes_de25_mister_shell.v), with the shared machine
+board's HDMI, display plane, audio and HPS bridge (../machine/board.py). The
+core's own PLL is regenerated for Agilex 5 from its altera_pll settings as an
+IOPLL that cascades from the 50 MHz machine clock.
+
+`project`, `generate` and `build` select, generate and compile one port as a
+diagnostic candidate, as the standard machines' build.py do. The port
+producer (../producers/build_mister_port_package.py) calls authenticate,
+create_build_record, build_port and main.
+"""
+from __future__ import annotations
+
+QUARTUS_NEEDS_VENDOR = "de25"
+from pathlib import Path, PurePosixPath
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import types
+import xml.etree.ElementTree as ET
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+BOARD = "sources/misteross/boards/de25nano/"
+SHELL = BOARD + "mister_shell/"
+NAME = "MiSTer shell"
+DIRECTORY = "mister_shell"
+COMPONENT = "fes_de25_mister_shell"
+INTERFACE = ("fes.mister-shell", 1, 0)
+PROGRAMMING_PROFILE = "de25-mister-shell-v1"
+SDC = SHELL + "mister-shell-clocks.sdc"
+MODELS = {"port": None}
+ASSIGNMENTS = ()
+# The core's memory is its own block RAM: 1.0 offers no SDRAM or DDRAM.
+BOARD_SDRAM = False
+# The machine clock is the core's CLK_50M; the core's PLL cascades from it.
+MACHINE_HZ = 50000000
+PLL_IP = SHELL + "machine_pll.ip"
+PLL_PARAMETERS = {"gui_number_of_clocks": "2", "gui_output_clock_frequency0": "50.0",
+                  "gui_output_clock_frequency1": "12.288"}
+SDRAM_CLOCKS = ()
+PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose pin can feed no
+// second one: 50 MHz for the MiSTer core's CLK_50M, from which the core's own
+// IOPLL cascades, and the audio master clock.
+"""
+# Qsys writes this peripheral subsystem for the component. Until a generated
+# parent has been reviewed against the Spectrum's (a08edf0b...), nothing is
+# pinned and generation stops at the shared FIFO reset derivation, which
+# names the parent it refused.
+PARENT_SHA256 = "unreviewed"
+LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_gp_crossing.v",
+               "fes_mister_hps_link.v", "fes_mister_scaler.v", "fes_de25_mister_shell_hw.tcl",
+               "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
+               "sys/hps_io.sv", "sys/emu_ports.vh", "port.py", "build.py")
+SOURCES = {SHELL + name for name in LOCAL_FILES}
+# Files the shell writes into the project for the core's PLL; the board's QSF names them.
+IP_FILES = ("pll.ip",)
+# The device the IOPLL is generated for (the board's machine PLL is the same part).
+DEVICE_PART = "A5EB013BB23BE4SCS"
+# The component's own RTL; the board adds the session display and its plane.
+SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_gp_crossing.v",
+             "fes_mister_hps_link.v", "fes_mister_scaler.v")
+# Files a port carries that the component stages for the core: HDL the
+# qip lists is compiled, other HDL is an include, the rest is data.
+HDL_SUFFIXES = {".v", ".sv", ".vh", ".svh", ".vhd", ".vhdl", ".inc"}
+DATA_SUFFIXES = {".mif", ".hex", ".mem"}
+FILESET_KIND = {"verilog": "VERILOG", "systemverilog": "SYSTEM_VERILOG", "vhdl": "VHDL"}
+PORT_FILES_MARKER = "# fes.mister-shell port files\n"
+# What a port's own SDC may say in 1.0: upstream's defaults, which the board
+# already provides. Anything else names the core's hierarchy under sys_top
+# and needs its own review before the shell can apply it.
+SDC_ALLOWED = re.compile(r"^\s*(#.*)?$|^\s*derive_pll_clocks\s*$|^\s*derive_clock_uncertainty\s*$")
+BUILD_DATE = "000000"
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+board = load(HERE.parent / "machine/board.py", "de25_mister_shell_machine_board")
+port = load(HERE / "port.py", "de25_mister_shell_port")
+sha = board.sha
+
+
+class PortSpecError(ValueError):
+    """The port cannot be built behind fes.mister-shell 1.0."""
+
+
+def _port_files(tree):
+    """{relative path: (fileset kind, bytes)} for every file the core needs, sys/ and its PLL excepted."""
+    listed = {path.relative_to(tree).as_posix(): port.HDL_KINDS[kind]
+              for kind, path in port.listed_files(tree) if kind in port.HDL_KINDS}
+    files = {}
+    for path in sorted(tree.rglob("*")):
+        relative = path.relative_to(tree)
+        parts = PurePosixPath(relative.as_posix()).parts
+        if not path.is_file() or path.is_symlink() or parts[0] in ("sys", "releases") or parts[0].startswith("."):
+            continue
+        name = relative.as_posix()
+        if name == "rtl/pll.v" or name.startswith("rtl/pll/"):
+            continue
+        suffix = path.suffix.lower()
+        if name in listed:
+            files[name] = (FILESET_KIND[listed[name]], path.read_bytes())
+        elif suffix in HDL_SUFFIXES:
+            files[name] = ("VERILOG_INCLUDE", path.read_bytes())
+        elif suffix in DATA_SUFFIXES:
+            files[name] = ("OTHER", path.read_bytes())
+    missing = set(listed) - set(files)
+    if missing:
+        raise PortSpecError("files.qip names files the shell cannot stage: " + ", ".join(sorted(missing)))
+    return files
+
+
+def _check_constraints(tree):
+    for path in port.core_constraints(tree):
+        for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+            if not SDC_ALLOWED.match(line):
+                raise PortSpecError(f"{path.relative_to(tree)}:{number}: a port's own timing constraints "
+                                    "need review before fes.mister-shell 1.0 applies them")
+
+
+def pll_request(pll):
+    """The IOPLL parameters that stand in for the core's altera_pll."""
+    if abs(pll.reference_mhz - 50.0) > 1e-9:
+        raise PortSpecError("the core's PLL reference is not CLK_50M (50 MHz)")
+    parameters = {"gui_reference_clock_frequency": "50.0", "gui_use_coreclk": "true",
+                  "gui_pll_mode": "Integer-N PLL", "gui_operation_mode": "direct",
+                  "gui_number_of_clocks": str(len(pll.outputs)),
+                  "gui_use_locked": "true" if "locked" in pll.ports else "false"}
+    for output in pll.outputs:
+        parameters[f"gui_output_clock_frequency{output.index}"] = repr(output.frequency_mhz)
+        parameters[f"gui_ps_units{output.index}"] = "ps"
+        parameters[f"gui_phase_shift{output.index}"] = repr(output.phase_ps)
+        parameters[f"gui_duty_cycle{output.index}"] = repr(float(output.duty_cycle))
+    return parameters
+
+
+def port_spec(tree, core_id):
+    """The machine board spec of one port: this module's constants with the port's files."""
+    tree = Path(tree).resolve()
+    if not re.fullmatch(r"mister\.[a-z0-9][a-z0-9-]*", core_id or ""):
+        raise PortSpecError("a port's core id is mister.<name>")
+    try:
+        files = _port_files(tree)
+        _check_constraints(tree)
+        pll = port.core_pll(tree)
+    except port.PortError as error:
+        raise PortSpecError(str(error)) from error
+    if "build_id.v" in files or any(name.startswith("sys/") for name in files):
+        raise PortSpecError("the shell writes build_id.v and sys/; a port carries neither")
+    pll_files = {path.relative_to(tree).as_posix(): path.read_bytes()
+                 for path in [tree / "rtl/pll.v", *sorted((tree / "rtl/pll").glob("*_0002.v"))]}
+    request = pll_request(pll)
+    spec = types.ModuleType("de25_mister_port_" + core_id.replace(".", "_").replace("-", "_"))
+    spec.__doc__ = __doc__
+    for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MODELS", "ASSIGNMENTS", "BOARD_SDRAM",
+                 "MACHINE_HZ", "PLL_IP", "PLL_PARAMETERS", "SDRAM_CLOCKS", "PLL_COMMENT", "PARENT_SHA256",
+                 "SOURCES", "IP_FILES"):
+        setattr(spec, name, globals()[name])
+    spec.CORE_ID = core_id
+    spec.board = board
+    spec.port_tree = tree
+    spec.port_files = files
+    spec.pll = pll
+    spec.pll_request = request
+    # What identifies the port in a build, beside the board's captured sources.
+    spec.EXTERNAL_SHA256 = {"port/" + name: sha(data) for name, (_, data) in sorted(files.items())}
+    spec.EXTERNAL_SHA256.update({"port-pll/" + name: sha(data) for name, data in sorted(pll_files.items())})
+    spec.EXTERNAL_SHA256["port-pll/request.json"] = sha(json.dumps(request, sort_keys=True).encode())
+    spec.component_files = lambda sources: component_files(spec, sources)
+    spec.project_files = lambda sources: {}
+    spec.generate_ip = lambda project, tool: generate_core_pll(spec, project, tool)
+    spec.record_parameters = lambda root: {"core_pll_request": dict(request),
+                                           "port_sources_sha256": dict(spec.EXTERNAL_SHA256)}
+    # What the shared producer's tool locator reads from a spec.
+    spec.HERE, spec.load = HERE, load
+    return spec
+
+
+def fileset(files):
+    """The _hw.tcl lines that add the port's files and the shell's sys/ to the component."""
+    lines = []
+    for name, (kind, _) in sorted(files.items()):
+        top = "PATH port/" + name
+        lines.append(f"add_fileset_file port/{name} {kind} {top}\n")
+    return "".join(lines)
+
+
+def component_files(spec, sources):
+    """The component's own files; the board adds the shared shell and the session display."""
+    files, derived = {}, {}
+    for name in SHELL_RTL:
+        files[name] = sources[SHELL + name]
+    files["generated/fes_mister_shell.vh"] = sources[SHELL + "generated/fes_mister_shell.vh"]
+    port_files = dict(spec.port_files)
+    port_files["sys/hps_io.sv"] = ("SYSTEM_VERILOG", sources[SHELL + "sys/hps_io.sv"])
+    port_files["sys/emu_ports.vh"] = ("VERILOG_INCLUDE", sources[SHELL + "sys/emu_ports.vh"])
+    port_files["build_id.v"] = ("VERILOG_INCLUDE", ('`define BUILD_DATE "' + BUILD_DATE + '"\n').encode())
+    for name, (_, data) in port_files.items():
+        files["port/" + name] = data
+    template = sources[SHELL + "fes_de25_mister_shell_hw.tcl"].decode()
+    if template.count(PORT_FILES_MARKER) != 1:
+        raise ValueError("MiSTer shell component template lost its port-file marker")
+    files["fes_de25_mister_shell_hw.tcl"] = template.replace(PORT_FILES_MARKER, fileset(port_files)).encode()
+    derived["fes_de25_mister_shell_hw.tcl"] = {
+        "original": "fes_de25_mister_shell_hw.tcl", "derived": "fes_de25_mister_shell_hw.tcl",
+        "original_sha256": sha(sources[SHELL + "fes_de25_mister_shell_hw.tcl"]),
+        "derived_sha256": sha(files["fes_de25_mister_shell_hw.tcl"]), "port_files": len(port_files)}
+    return files, derived
+
+
+def ip_deploy(quartus):
+    """Platform Designer's IP generator beside an authenticated quartus_sh."""
+    tool = Path(quartus).resolve().parents[2] / "qsys/bin/ip-deploy"
+    if not tool.is_file() or not os.access(tool, os.X_OK):
+        raise ValueError("missing Platform Designer ip-deploy beside " + str(quartus))
+    return tool
+
+
+def ip_parameters(data):
+    tree = ET.fromstring(data)
+    ns = {"i": "http://www.accellera.org/XMLSchema/IPXACT/1685-2014",
+          "a": "http://www.altera.com/XMLSchema/IPXact2014/extensions"}
+    return {item.get("parameterId"): item.findtext("i:value", namespaces=ns)
+            for item in tree.findall(".//a:altera_module_parameters/i:parameters/i:parameter", ns)}
+
+
+def generate_core_pll(spec, project, quartus):
+    """Write the core's IOPLL (module pll) into the project; return what it achieved."""
+    target = project / "pll.ip"
+    if target.exists():
+        raise ValueError("the core PLL is generated once per project")
+    arguments = [str(ip_deploy(quartus)), "--component-name=altera_iopll", "--output-name=pll",
+                 "--family=Agilex 5", "--part=" + DEVICE_PART, "--output-directory=" + str(project)]
+    arguments += ["--component-parameter=" + key + "=" + value for key, value in sorted(spec.pll_request.items())]
+    # The board calls this inside its Quartus lease.
+    subprocess.run(arguments, cwd=project, check=True)
+    if not target.is_file():
+        raise ValueError("ip-deploy wrote no pll.ip")
+    parameters = ip_parameters(target.read_bytes())
+    for key, value in spec.pll_request.items():
+        if parameters.get(key) != value:
+            raise ValueError(f"generated core PLL differs from its request: {key}={parameters.get(key)!r}")
+    achieved = []
+    for output in spec.pll.outputs:
+        actual = parameters.get(f"gui_actual_output_clock_frequency{output.index}")
+        achieved.append({"index": output.index, "requested_mhz": output.frequency_mhz,
+                         "achieved_mhz": actual})
+    return {"sha256": sha(target.read_bytes()), "request": dict(spec.pll_request), "outputs": achieved}
+
+
+def prepare(spec, archive, output, revision=None, *, package_build_id=None, seed=1):
+    return board.prepare(spec, archive, output, revision, "port", package_build_id=package_build_id, seed=seed)
+
+
+def build(spec, archive, output, revision, quartus_root, *, action="build", package_build_id=None, seed=1):
+    """Select, generate and compile one port; return the SOF, or the project for `project`."""
+    output, scanout, combined, hps, display = prepare(spec, archive, output, revision,
+                                                      package_build_id=package_build_id, seed=seed)
+    if action == "project":
+        return output
+    tool, version = hps.BOARD_BUILD.locate_quartus(quartus_root)
+    board.generate(spec, output, scanout, combined, hps, display, tool, version)
+    if action == "generate":
+        return output
+    return board.compile_board(spec, output, scanout, hps, display, tool)
+
+
+# ------------------------------------------------------------ producer
+# The port producer (../producers/build_mister_port_package.py) owns the
+# fork, its pin and its licence gate; this module owns the build, its record
+# and its package, through the standard machines' producer.
+PORT_RECIPE = "boards/de25nano/producers/build_mister_port_package.py"
+SHELL_RECIPE = "boards/de25nano/mister_shell/build.py"
+# The board interfaces a port package requires besides fes.mister-shell.
+SHELL_INTERFACES = ("fes.video.fixed-720p60", "fes.audio.pcm-s16-stereo-48k", "fes.video.session-display",
+                    "fes.fabric.video.display-plane")
+
+
+def _machine(spec=None, port_source=None, root=None):
+    from boards.de25nano.producers import build_machine_package as machine
+    root = Path(root or HERE.parents[2]).resolve()
+    recipe = PORT_RECIPE if (root / PORT_RECIPE).is_file() else SHELL_RECIPE
+    selected = spec if spec is not None else sys.modules[__name__]
+    metadata = dict(getattr(port_source, "metadata", None) or {})
+    core_id = getattr(selected, "CORE_ID", "mister.unselected")
+
+    class PortMachine(machine.Machine):
+        def spec(self, root):
+            return selected
+
+        def manifest(self, record, payload):
+            fields = json.loads(record)
+            parameters = fields["parameters"]
+            return machine.encode_manifest({"format": 2,
+                "core": {"id": parameters["core_id"], "name": self.name, "version": self.version,
+                         "description": self.descriptions[parameters["model"]]},
+                "target": {"platform": "de25_nano", "device": machine.DEVICE,
+                           "programming_profile": parameters["programming_profile"]},
+                "payload": {"file": "core.rbf", "size": payload.stat().st_size, "sha256": machine.sha(payload)},
+                "abi": {"id": INTERFACE[0], "major": INTERFACE[1], "minor": INTERFACE[2]},
+                "interfaces": [{"id": name, "major": major, "minor": minor, "required": True}
+                               for name, major, minor in (*((name, 1, 0) for name in SHELL_INTERFACES),
+                                                          ("fes.fabric.de25-scanout", 1, 3))],
+                "build": {"id": machine.build_identity(record), "repository": fields["repository"],
+                          "revision": fields["revision"], "recipe_sha256": fields["recipe_sha256"],
+                          "toolchain": "; ".join(f"{name} {value}" for name, value in sorted(fields["tools"].items()))}})
+
+    return PortMachine(recipe=recipe, directory=DIRECTORY, core_id=core_id, rom_id=None,
+                       name=metadata.get("name", core_id), version=metadata.get("version", "port"),
+                       descriptions={"port": metadata.get("description", "MiSTer core port " + core_id)},
+                       interfaces=(INTERFACE,), model_profiles={"port": PROGRAMMING_PROFILE},
+                       guest_memory="core-block-ram", shell=SHELL_INTERFACES)
+
+
+def _port_spec(port_source, core_id=None):
+    spec = port_spec(port_source.tree, core_id or port_source.core_id)
+    if core_id is not None and core_id != port_source.core_id:
+        raise PortSpecError("the port's core id differs from its source's")
+    provenance = port_source.provenance()
+    request = spec.pll_request
+    spec.record_parameters = lambda root: {"port": dict(provenance), "core_pll_request": dict(request),
+                                           "port_sources_sha256": dict(spec.EXTERNAL_SHA256)}
+    return spec
+
+
+def authenticate(root, *, cache_root=None, gpu_router=None):
+    """The authenticated Quartus tools a port build records."""
+    return _machine(root=root).authenticate(root, cache_root=cache_root, gpu_router=gpu_router)
+
+
+def create_build_record(root, repository, revision, identities, execution, captured=None, *,
+                        port, identity_version=2, seed=1):
+    """A port's build record: the standard machine record with the port's provenance and PLL."""
+    spec = _port_spec(port)
+    return _machine(spec, port, root).create_build_record(
+        root, repository, revision, identities, execution, captured, model="port",
+        identity_version=identity_version, seed=seed)
+
+
+def build_port(port_tree, *, core_id, port, root, repository=None, revision=None, cache_root=None,
+               quartus_root=None, vendor_archive=None, **options):
+    """Build, review and package one port at its checked source."""
+    if Path(port_tree).resolve() != Path(port.tree).resolve():
+        raise PortSpecError("the port tree differs from its source's")
+    spec = _port_spec(port, core_id)
+    return _machine(spec, port, root).build(
+        root=root, quartus_root=quartus_root if quartus_root is not None else os.environ.get("QUARTUS_ROOTDIR", ""),
+        vendor_archive=vendor_archive, model="port", cache_root=cache_root, **options)
+
+
+def producer_main(argv, port_build):
+    parser = argparse.ArgumentParser(description="Build one MiSTer port for the DE25 (fes.mister-shell 1.0)")
+    parser.add_argument("--quartus-root", default=os.environ.get("QUARTUS_ROOTDIR", ""))
+    parser.add_argument("--license-file", type=Path)
+    parser.add_argument("--vendor-archive", type=Path, default=os.environ.get("FES_DE25_VENDOR_ARCHIVE") or None)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--package-output", type=Path)
+    parser.add_argument("--compile-only", action="store_true")
+    parser.add_argument("--seed", type=int, default=1)
+    args = parser.parse_args(argv)
+    try:
+        print(port_build(quartus_root=args.quartus_root, license_file=args.license_file,
+                         vendor_archive=args.vendor_archive, output=args.output,
+                         package_output=args.package_output, compile_only=args.compile_only, seed=args.seed))
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
+        parser.exit(1, "de25-mister-shell: " + str(error) + "\n")
+
+
+def main(argv=None, *, port_build=None):
+    """The diagnostic project/generate/build CLI, or the port producer's when it passes port_build."""
+    if port_build is not None:
+        return producer_main(argv, port_build)
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("action", choices=("project", "generate", "build"))
+    parser.add_argument("--port", type=Path, required=True,
+                        help="the port's tree (upstream-shaped, its sys/ removed or ignored)")
+    parser.add_argument("--core-id", default=None, help="mister.<name>")
+    parser.add_argument("--vendor-archive", type=Path, default=os.environ.get("FES_DE25_VENDOR_ARCHIVE") or None)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--quartus-root", default=os.environ.get("QUARTUS_ROOTDIR", ""))
+    parser.add_argument("--seed", type=int, default=1)
+    args = parser.parse_args(argv)
+    try:
+        if args.vendor_archive is None:
+            raise ValueError("a DE25 build needs --vendor-archive or FES_DE25_VENDOR_ARCHIVE")
+        selected = board.identity()
+        revision = selected.get("fes_revision") if args.action != "project" else None
+        if args.action != "project" and not revision:
+            raise ValueError("a board build requires clean committed source")
+        core_id = args.core_id or "mister." + re.sub(r"[^a-z0-9-]+", "-", args.port.resolve().name.lower()).strip("-")
+        spec = port_spec(args.port, core_id)
+        result = build(spec, args.vendor_archive, args.output, revision, args.quartus_root,
+                       action=args.action, seed=args.seed)
+        print("fes.mister-shell " + args.action + ": " + str(result), flush=True)
+        if board.identity() != selected:
+            raise ValueError("source changed during the board build")
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
+        parser.exit(1, "de25-mister-shell: " + str(error) + "\n")
+
+
+if __name__ == "__main__":
+    main()
