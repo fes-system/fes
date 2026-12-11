@@ -522,14 +522,20 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                         material[57:52]==6'b011011 && tri_uv_half==0 && !small_uv_out &&
                         !(|{tri_depth[0][31:18],tri_depth[1][31:18],tri_depth[2][31:18]}) &&
                         tri_depth[0]!=0 && tri_depth[1]!=0 && tri_depth[2]!=0;
-        // Certified Direct scope is a square 32x32 twiddled RGB565 opaque
-        // resolve, at the same D=4 and bilinear geometry contract.
-        wire lod_direct = DIRECT_PROJECTED_MIP && LOCAL_MIP && resolve && !incoming_modifier &&
-                          !punch_through && road_geometry_ok && regular_bilinear && mip_d_adjust==4 &&
-                          material[70:69]==2'b10 && material[67:66]==1 && !material[65] &&
-                          material[64] && material[63] && material[62] && material[57:52]==6'b010010;
-        logic geom_road, geom_wide_xy, geom_direct;
-        logic [2:0] direct_first_power;        logic [1:0] geom_uv_shift;
+        // Projected direct RGB565 uses the winning depth. Sorted ARGB4444
+        // and VQ ARGB1555 use the fragment's own depth. The wider modes
+        // share the unshifted Q14 scales of the opaque VQ voter.
+        wire direct32 = resolve && !material[69] && material[67:66]==1 && material[57:52]==6'b010010;
+        wire direct64 = resolve && !material[69] && material[67:66]==1 && material[57:52]==6'b011011;
+        wire sorted128 = sorted_translucent && material[57:52]==6'b100100 &&
+                         (material[69] ? material[67:66]==0 : material[67:66]==2);
+        wire lod_centered = DIRECT_PROJECTED_MIP && LOCAL_MIP && !incoming_modifier &&
+                            (direct32 || ((direct64 || sorted128) && tri_uv_half==0)) &&
+                            !punch_through && road_geometry_ok && regular_bilinear && mip_d_adjust==4 &&
+                            material[70] && !material[65] && material[64] && material[63] && material[62];
+        logic geom_road, geom_wide_xy, geom_centered;
+        logic [2:0] first_axis_power;
+        logic [1:0] geom_uv_shift;
         logic signed [17:0] geom_u_center, geom_v_center;
         // A new triangle has several cold setup clocks before DEPTH_PRODUCTS.
         // Sample the captured U and V in turn, sharing the same small reducer.
@@ -547,31 +553,36 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         wire [18:0] axis_span = $unsigned(19'(axis_hi)-19'(axis_lo));
         wire [1:0] axis_shift = axis_span<=19'd65502 ? 2'd0 : axis_span<=19'd131004 ? 2'd1 :
                                axis_span<=19'd262008 ? 2'd2 : 2'd3;
-        wire [2:0] direct_axis_power = {1'b0,axis_shift} +
+        wire [2:0] uv_axis_power = {1'b0,axis_shift} +
                           3'((geom_uv_phase==2) ? uv_half[1] : uv_half[0]);
-        wire [2:0] direct_p = direct_axis_power>direct_first_power ? direct_axis_power:direct_first_power;
+        wire [2:0] common_uv_power = uv_axis_power > first_axis_power ?
+                                     uv_axis_power : first_axis_power;
+        // Only the 32-wide threshold supports a nonzero common shift.
+        // Check the centered span after both axes have been inspected.
+        wire uv_scale_unsupported = common_uv_power[2] ||
+                                    (active_material[57:55]!=2 && common_uv_power!=0);
         // Restore a common physical UV scale with the separate displacements
         // p-h_U and p-h_V. Captured sampler UV and its half bits are untouched.
-        wire [1:0] direct_shift_u=geom_uv_shift-2'(uv_half[0]);
-        wire [1:0] direct_shift_v=geom_uv_shift-2'(uv_half[1]);
+        wire [1:0] centered_shift_u=geom_uv_shift-2'(uv_half[0]);
+        wire [1:0] centered_shift_v=geom_uv_shift-2'(uv_half[1]);
         logic geom_requested, geom_busy, geom_valid, geom_narrow;
         logic geom_launched, geom_voted, geom_vote;
         logic [2:0][31:0] geom_q;
         logic [71:0] geom_coeff;
         logic signed [5:0] geom_exp;
         always_ff @(posedge clk) begin
-            if(reset) begin geom_requested<=0; geom_small<=0; geom_winner<=0; geom_road<=0; geom_direct<=0; geom_wide_xy<=0; geom_uv_phase<=0; end
+            if(reset) begin geom_requested<=0; geom_small<=0; geom_winner<=0; geom_road<=0; geom_centered<=0; geom_wide_xy<=0; geom_uv_phase<=0; end
             else if(load_context) begin
-                geom_small<=lod_opaque_small;
-                geom_road<=lod_normalized || lod_direct || lod_vq64;
-                geom_direct<=lod_direct;
-                geom_wide_xy<=(lod_road || lod_direct) && wide_coordinates;
-                geom_uv_phase<=(lod_normalized || lod_direct) ? 2'd1 : 2'd0;
-                if (!(lod_normalized || lod_direct)) begin
+                geom_small<=lod_opaque_small || (lod_centered && sorted_translucent);
+                geom_road<=lod_normalized || lod_centered || lod_vq64;
+                geom_centered<=lod_centered;
+                geom_wide_xy<=(lod_road || lod_centered) && wide_coordinates;
+                geom_uv_phase<=(lod_normalized || lod_centered) ? 2'd1 : 2'd0;
+                if (!(lod_normalized || lod_centered)) begin
                     geom_u_center<=0; geom_v_center<=0; geom_uv_shift<=0;
                 end
-                geom_winner<=lod_opaque_small || lod_opaque_large || lod_road || lod_direct || lod_vq64;
-                geom_requested<=lod_direct || lod_vq64 || ((lod_opaque_small || lod_opaque_large || lod_sorted_large || lod_road) &&
+                geom_winner<=lod_opaque_small || lod_opaque_large || lod_road || (lod_centered && resolve) || lod_vq64;
+                geom_requested<=lod_centered || lod_vq64 || ((lod_opaque_small || lod_opaque_large || lod_sorted_large || lod_road) &&
                     regular_bilinear && mip_d_adjust==4 &&
                     material[70:69]==2'b11 && !material[65] &&
                     material[64] && material[63] && material[62] &&
@@ -581,14 +592,14 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                 geom_q<=tri_depth;
             end else if(geom_uv_phase==1) begin
                 geom_u_center<=axis_center;
-                if (geom_direct) direct_first_power<=direct_axis_power;
+                if (geom_centered) first_axis_power<=uv_axis_power;
                 else geom_uv_shift<=axis_shift;
                 geom_uv_phase<=2;
             end else if(geom_uv_phase==2) begin
                 geom_v_center<=axis_center;
-                if (geom_direct) begin
-                    if (direct_p[2]) geom_requested<=0;
-                    else geom_uv_shift<=direct_p[1:0];
+                if (geom_centered) begin
+                    if (uv_scale_unsupported) geom_requested<=0;
+                    else geom_uv_shift<=common_uv_power[1:0];
                 end else if (axis_shift>geom_uv_shift) geom_uv_shift<=axis_shift;
                 geom_uv_phase<=0;
             end
@@ -598,10 +609,12 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             geom_narrow |-> geom_uv_phase==0 &&
             (geom_road || !(|{geom_q[0][31:18],geom_q[1][31:18],geom_q[2][31:18]})));
         assert property (@(posedge clk) disable iff(reset)
-            geom_narrow && geom_direct |-> geom_winner && geom_road && !geom_small &&
+            geom_narrow && geom_centered |-> geom_road && (geom_small==geom_sorted) &&
+                (geom_sorted == (active_material[57:55]==4)) &&
+                (active_material[57:55]==2 || (uv_half==0 && geom_uv_shift==0)) &&
                 geom_uv_shift>=2'(uv_half[0]) && geom_uv_shift>=2'(uv_half[1]));
         assert property (@(posedge clk) disable iff(reset)
-            geom_direct && geom_uv_phase==2 && direct_p[2] |=> !geom_requested);
+            geom_centered && geom_uv_phase==2 && uv_scale_unsupported |=> !geom_requested);
 `endif
         assign geom_narrow=geom_requested&&mip_setup_valid&&(geom_road||!(|mip_area[46:28]))&&(!geom_winner||!geom_launched);
         always_ff @(posedge clk) begin
@@ -617,8 +630,8 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         end
         fes_holly_plod_setup live_geometry(.clk,.reset,.clear(load_context||(cmd_valid&&cmd_ready&&cmd_op!=TRIANGLE)),.start(geom_narrow),
             .area(mip_area),.wide_xy(geom_wide_xy),.wide_domain(geom_road),.dx(mip_dx),.dy(mip_dy),.u,.v,.q(geom_q),
-            .uv_shift(geom_direct ? direct_shift_u : geom_uv_shift),
-            .uv_shift_v(geom_direct ? direct_shift_v : geom_uv_shift),
+            .uv_shift(geom_centered ? centered_shift_u : geom_uv_shift),
+            .uv_shift_v(geom_centered ? centered_shift_v : geom_uv_shift),
             .u_center(geom_u_center),.v_center(geom_v_center),
             .busy(geom_busy),.valid(geom_valid),.exponent(geom_exp),.coeff(geom_coeff));
 

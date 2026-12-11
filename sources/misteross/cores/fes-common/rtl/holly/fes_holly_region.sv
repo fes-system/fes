@@ -435,7 +435,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     assign draw = state == DRAW || bg || clip_draw;
     assign mip_d_adjust = tsp[11:8];
     assign regular_bilinear = !bg && tsp[14:13]==2'b01 &&
-        ((resolve || sorted_translucent) && (tcw[29:27]==3'd1 || tcw[29:27]==3'd0));
+        (resolve || sorted_translucent) &&
+        (tcw[29:27]==3'd1 || tcw[29:27]==3'd0 || (sorted_translucent && tcw[29:27]==3'd2));
     assign fog_mode = bg ? 2'd2 : tsp[23:22];
     assign sorted_translucent = state == DRAW && drawing_sorted;
     assign punch_through = state == DRAW && list_word == 5;

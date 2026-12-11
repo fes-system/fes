@@ -23,8 +23,8 @@ TA_RESET_ASSIGNMENTS = tuple(
     for name, value in (("PRESERVE_REGISTER", "ON"), ("ALLOW_REGISTER_RETIMING", "OFF"))
 )
 SAMPLER_PATCH = "holly_city_sampler.patch"
-SAMPLER_PATCH_SHA256 = "380bf36cdebcf0aa5699d18cea6c774674b20c28e39b03b0f83b186f1e4e119a"
-SAMPLER_SHA256 = "a145ae5cd17f58c43a0642908de208984c5db81f9ac382c381ce1cc5f6b2396f"
+SAMPLER_PATCH_SHA256 = "11e4ec087bafe59b54ab5de34d17f887347d513873fc2f24d03f5488a4b8456f"
+SAMPLER_SHA256 = "d55f51d21d89e0563cd5474121c309c4aff7d93b6be4db00e95d4a922347be9a"
 VIEWPORT = "holly-caption-viewport.hex"
 VIEWPORT_SHA256 = "1b47cee259e61ce7e22f3fa3b35c6e8419b089290a2cc6073ee0d64253e1006e"
 IP_INPUTS = {
@@ -56,6 +56,7 @@ GENERATED_IP = {
 }
 RTL = (
     "fes_holly_gouraud_shared.sv",
+    "fes_holly_quad_lod.sv",
     "fes_holly_modifier_clip.sv",
     "fes_holly_modifier_clip_memo.sv",
     "fes_holly_modifier_roster.sv",
