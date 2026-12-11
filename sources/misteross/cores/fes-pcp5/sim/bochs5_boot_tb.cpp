@@ -735,6 +735,10 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
     bool entered_flat=false, cleared_bda=false, first_clear=false, font_copy=false, bios_stack32=false;
     uint32_t flags_mask=fixture==Fixture::StackFlags ? 0x247fd7 : 0x7fd7;
     std::vector<unsigned> written;
+    // DDR as the bus leaves it: refills read it and every accepted bus write,
+    // a store's or a write-back data cache's victim, lands in it. dutbus.ram
+    // holds memory as the program sees it, from the stores the CPU completes.
+    std::vector<uint8_t> ddr(dutbus.ram.data(),dutbus.ram.data()+dutbus.ram.size());
     size_t verified_io=0;
     std::deque<std::array<uint32_t,4>> beats;   // owed by the accepted burst, one a clock
     unsigned return_tick=0, near_reads=0, near_transfers=0, near_held=0;
@@ -853,15 +857,18 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                 for (unsigned n=0;n<dut.av_burst;++n) {
                     beats.emplace_back();
                     for (unsigned i=0;i<16;++i)
-                        beats.back()[i/4]|=uint32_t(dutbus.ram[base+16*n+i])<<(8*(i%4));
+                        beats.back()[i/4]|=uint32_t(ddr[base+16*n+i])<<(8*(i%4));
                 }
-            } else {
-                for (unsigned i=0;i<16;++i) if (dut.av_be & (1u<<i)) {
-                    dutbus.ram[base+i]=dut.av_wdata[i/4]>>(8*(i%4));
-                    written.push_back(base+i);
-                }
-                ++c.stores;
+            } else for (unsigned i=0;i<16;++i) if (dut.av_be & (1u<<i)) ddr[base+i]=dut.av_wdata[i/4]>>(8*(i%4));
+        }
+        if (dut.store_event) {
+            const unsigned base=dut.store_line<<4;
+            require(base+16<=dutbus.ram.size(),"store escaped the fixture's memory");
+            for (unsigned i=0;i<16;++i) if (dut.store_be & (1u<<i)) {
+                dutbus.ram[base+i]=dut.store_wdata[i/4]>>(8*(i%4));
+                written.push_back(base+i);
             }
+            ++c.stores;
         }
         dut.eval(); dut.clk=1; dut.eval(); dut.clk=0; dut.eval();
         if (dut.flat_active) entered_flat=true;

@@ -524,8 +524,9 @@ The `native_hardware_test --session-display` selection runs the allocated MENU
 and retained/fresh-slot session lifecycle regressions without unrelated core
 fixtures. It uses injected hardware and is not native-board acceptance.
 
-Opt-in DE25 `fes.pc386` CPU HDMI presentation (`cpu-hdmi-start`,
-`cpu-hdmi-status`, `cpu-hdmi-stop`) requests compact `FVI1` (`INDEX8`) capture
+Default-on DE25 `fes.pc386` CPU HDMI presentation (auto-started at core load
+with `beam`/`bilinear`/`none`/`stripes=8` and reconfigured in place via
+`cpu-hdmi-start`, `cpu-hdmi-status`, `cpu-hdmi-stop`) requests compact `FVI1` (`INDEX8`) capture
 and active-box `crop_960` (`960x720` packed scanout, `-25%` scanout DDR bandwidth
 when no Tenfoot overlay is active) via `MENU_CONTROL(1, 7)` (switching atomically
 to full `1280x720` via `MENU_CONTROL(1, 3)` when an overlay opens), maps the
