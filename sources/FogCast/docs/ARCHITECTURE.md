@@ -3811,7 +3811,7 @@ shared `example.system` setup when it names none, with a machine entry's
 `game_id` and `core_id`; it never
 launches a core directly. When a family needs firmware, Open enters that same
 screen or workbench, where setup and firmware controls are available. Details groups the models by state and shows the library
-count. 
+count.
 Each family read first asks the host for its machine entries, then for its
 titles, within the room's 2,000-row query budget. The host filters before
 pagination and returns a filter marker; if it cannot confirm that filter, Home
