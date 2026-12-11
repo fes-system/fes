@@ -25,6 +25,8 @@ module fes_dreamcast_gap_cpu_transport #(
     input logic pair_valid,
     input logic [31:0] pair_done_request,pair_next_request,pair_ticks,
     input logic [2:0][31:0] discard_counts,
+    input logic [1:0][31:0] axi_failure,
+    output logic arm_axi,
     input logic select_trace,
     input logic [7:0] selected_index,trace_index,
     output logic [31:0] trace_value
@@ -241,7 +243,12 @@ module fes_dreamcast_gap_cpu_transport #(
     logic [15:0] health_epoch=0;
     logic reset_seen=0;
     wire health_select = !holly_reset && select_trace && !pinned && health_mode && selected_index==8'h8d;
+    // B3 keeps its pinned-lease meaning. Only an unpinned reader that has
+    // deliberately read the entire extended health page can arm the latch.
+    wire arm_select = !holly_reset && select_trace && !pinned && health_mode &&
+                      cursor==7'd8 && trace_index==8'h8d && selected_index==8'hb3;
     always_ff @(posedge holly_clk) begin
+        arm_axi<=arm_select;
         reset_seen<=holly_reset;
         if (holly_reset && !reset_seen && !(&health_epoch)) health_epoch<=health_epoch+1'b1;
         if (holly_reset || acquire || (select_trace && selected_index==8'h8c))
@@ -253,6 +260,8 @@ module fes_dreamcast_gap_cpu_transport #(
                 2: health_word<=discard_counts[2]; // histogram discards
                 3: health_word<=meta_ordinal;      // paired markers, including discarded gaps
                 4: health_word<=hist_sequence;     // completed CPU histograms
+                5: health_word<=32'h47415831;      // GAX1, first AXI failure extension
+                6,7: health_word<=axi_failure[cursor[0] ? 0 : 1];
                 default: health_word<=0;
             endcase
         end
@@ -278,7 +287,8 @@ module fes_dreamcast_gap_cpu_transport #(
             stream_word_valid<=stream_read;
             if (stream_read) cursor<=cursor+1'b1;
             else cursor<=7'd99; // an extra read must fail the cursor bookend
-        end else if (health_select && cursor<7'd5) cursor<=cursor+1'b1;
+        end else if (arm_select) health_mode<=0;
+        else if (health_select && cursor<7'd8) cursor<=cursor+1'b1;
         if (pair_valid) begin
             meta_valid<=1;
             meta_ordinal<=meta_ordinal+1'b1;

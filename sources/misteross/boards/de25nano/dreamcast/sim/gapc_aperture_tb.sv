@@ -85,7 +85,7 @@ module gapc_aperture_tb;
         .join_published(hist_published),.join_cycles(hist_cycles),.join_sequence(hist_sequence),
         .join_saturated(hist_saturated),
         .hist_overlap_admit(27'b0),.hist_overlap_ack(27'b0),
-        .discard_counts(96'h00000005_00040003_00020001),.*);
+        .discard_counts(96'h00000005_00040003_00020001),.axi_failure('0),.arm_axi(),.*);
 
     fes_dreamcast_gdrom_stock g0(
         .clk(holly_clk),
@@ -332,6 +332,8 @@ module gapc_aperture_tb;
         slot(8'h8d,value); assert(value==32'h00040003);
         slot(8'h8d,value); assert(value==32'h00000005);
         repeat(2) begin slot(8'h8d,value); assert(value==1); end
+        slot(8'h8d,value); assert(value==32'h47415831);
+        repeat(2) begin slot(8'h8d,value); assert(value==0); end
         slot(8'h8d,value); assert(value==0);
         slot(8'hb1,value); assert(value==1);
         slot(8'hb3,value); assert(value==1);

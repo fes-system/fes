@@ -34,16 +34,18 @@ module gapc_wram_class (
     input  logic [2:0] wram_phase,
     input  logic [3:0] wram_tag,
     output logic [4:0] bucket,
-    output logic bad
+    output logic bad,
+    output logic [4:0] mismatch
 );
     wire [2:0] kind=cpu_wram[2:0];
     wire is_read=kind inside {3'd1,3'd2};
     wire is_write=kind inside {3'd3,3'd4};
-    assign bad = (wram_phase!=0 &&
-                  (wram_tag!=cpu_wram[3:0] || (!is_read && !is_write) ||
-                   wram_phase==5 || (is_read && wram_phase==3) ||
-                   (is_write && wram_phase==7))) ||
-                 (cpu_roles[2] && !(kind inside {3'd2,3'd3,3'd4}));
+    assign mismatch = {cpu_roles[2] && !(kind inside {3'd2,3'd3,3'd4}),
+                       (is_read && wram_phase==3) || (is_write && wram_phase==7),
+                       wram_phase!=0 && !is_read && !is_write,
+                       wram_phase!=0 && wram_tag!=cpu_wram[3:0],
+                       wram_phase==5};
+    assign bad = |mismatch;
     always_comb begin
         if      (cpu_roles[6]) bucket=0; // retire
         else if (cpu_roles[5]) bucket=1; // sleep

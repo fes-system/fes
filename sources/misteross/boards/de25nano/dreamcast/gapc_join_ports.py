@@ -13,7 +13,7 @@ OUTPUT_KEY = "gapc_joined_rtl_sha256"
 PORTS = {
     "fes_sh4.sv": (
         "4f919b15cfdba8fc38521cfeed259b48fc80791f44d97c211fc74fc3749d988e",
-        "3a27f8bd786d655c18d7b12bd241b676ee96d2f285201dfe3ea4b8ec15733b8f",
+        "c46d43c57ed51cd00ccee0426c22a801d2d1beef7c0ceed93ff85e36b4bbd9e8",
         (
             ((
                 b'    output logic [6:0] trace_gapk_cpu_base,\n'
@@ -21,7 +21,7 @@ PORTS = {
                 b'`endif\n'
             ), (
                 b'    output logic [6:0] trace_gapk_cpu_base,\n'
-                b'    output logic [5:0] trace_gapk_cpu_wram,\n'
+                b'    output logic [6:0] trace_gapk_cpu_wram,\n'
                 b'    output logic trace_gapk_irq_take, trace_gapk_sleep_exit,\n'
                 b'`endif\n'
             )),
@@ -55,6 +55,7 @@ PORTS = {
                 b'        end\n'
                 b'    end\n'
                 b'    assign trace_gapk_cpu_wram={\n'
+                b'        !core_reset && bus_state!=BUS_IDLE && bus_sq,\n'
                 b'        !core_reset && !ubc_trap && (in_stage(stage,DECODE) || in_stage(stage,EXECUTE)),\n'
                 b'        gap_wram_first, gap_bus_token, gap_wram_kind\n'
                 b'    };\n'
@@ -65,14 +66,14 @@ PORTS = {
     ),
     "fes_sh4_bram_system.sv": (
         "05eaaf0ef7b69d0249b60d96573b75779745526c9e0e90fb95f6120069e0a306",
-        "ab785546bb92fb78c5073859361e954abdf8dc369e6ce5063683edda8c5b38a9",
+        "8d45d957b8c9eedf060dc5b3983fa71954fc69323c7e0b91f54c18afb9b73834",
         (
             ((
                 b'    output logic [6:0] trace_gapk_cpu_roles,\n'
                 b'    output logic [1:0] trace_gapk_irq_sources,trace_gapk_w1c,\n'
             ), (
                 b'    output logic [6:0] trace_gapk_cpu_roles,\n'
-                b'    output logic [5:0] trace_gapk_cpu_wram,\n'
+                b'    output logic [6:0] trace_gapk_cpu_wram,\n'
                 b'    output logic [1:0] trace_gapk_irq_sources,trace_gapk_w1c,\n'
             )),
             ((
@@ -94,14 +95,14 @@ PORTS = {
     ),
     "fes_sh7091.sv": (
         "682f1159003a8b6bdb5aac33e74c4b47f8f35202e89b89025b03e6eb3aa605f7",
-        "712c64261f3431484a616f3de640ffec412b2581567e12228fa987d119a7e884",
+        "914725412ef76a4cb02ec8745712870d1a3c7f93cf73ffe6aa41a66b76efd261",
         (
             ((
                 b'    output logic [6:0] trace_gapk_cpu_base,\n'
                 b'    output logic trace_gapk_bus_phase,trace_gapk_irq_take,trace_gapk_sleep_exit,\n'
             ), (
                 b'    output logic [6:0] trace_gapk_cpu_base,\n'
-                b'    output logic [5:0] trace_gapk_cpu_wram,\n'
+                b'    output logic [6:0] trace_gapk_cpu_wram,\n'
                 b'    output logic trace_gapk_bus_phase,trace_gapk_irq_take,trace_gapk_sleep_exit,\n'
             )),
             ((
@@ -117,7 +118,7 @@ PORTS = {
     ),
     "fes_dreamcast_vram_axi.sv": (
         "a1a71fd69dc42e85ff8952ddf86b08f1834768d4d3cc6756d692afeb77eb5f67",
-        "0ec748b81d67484e87f2fb7b507d19de21b4ce4b8b2d292ed987d8defc07af29",
+        "1f51220a257b287390fc4f978307e457f694d5f9cc017b3ab73e1a489de7b16c",
         (
             ((
                 b'    input  logic sys_cpu_owner,\n'
@@ -128,6 +129,7 @@ PORTS = {
                 b'    input  logic [3:0] sys_cpu_wram_tag,\n'
                 b'    output logic [2:0] trace_wram_phase,\n'
                 b'    output logic [3:0] trace_wram_tag,\n'
+                b'    output logic [9:0] trace_wram_context,\n'
                 b'    output logic [6:0] trace_wram_events,\n'
             )),
             ((
@@ -142,11 +144,16 @@ PORTS = {
                 b'    assign trace_wram_write = !reset && (wm_active ? wm_write : wm_offer && |sys_mask);\n'
                 b"    assign trace_wram_events = reset ? 7'd0 :\n"
             ), (
-                b'    assign trace_wram_write = !reset && (wm_active ? wm_write : wm_offer && |sys_mask);\n'
+                b'    assign trace_wram_write = !reset && (wm_grant ? selected_write :\n'
+                b'                                          wm_active ? wm_write : wm_offer && |sys_mask);\n'
                 b'    // External SEND is CPU-owned at pregrant. An accepted owner holds this\n'
                 b'    // token through the terminal response, including the logical refill.\n'
-                b"    assign trace_wram_tag = trace_wram_phase==WM_IDLE ? 4'b0 :\n"
+                b'    // A poisoned slot hides its phase, not its owner in the failure log.\n'
+                b"    assign trace_wram_tag = trace_wram_phase==WM_IDLE && !wm_bad ? 4'b0 :\n"
                 b'                            wm_grant || !wm_active ? sys_cpu_wram_tag : wm_tag;\n'
+                b'    assign trace_wram_context = {state, !reset && (wm_active || wm_offer),\n'
+                b"        wm_b && axi_bresp!=0, wm_r && !axi_rlast, wm_r && axi_rresp!=0,\n"
+                b'        wm_grant && sys_address[1:0]!=0, wm_active && !memory_ready, wm_active && wm_poison};\n'
                 b"    assign trace_wram_events = reset ? 7'd0 :\n"
             )),
             ((

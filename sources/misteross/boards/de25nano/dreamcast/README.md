@@ -613,6 +613,34 @@ transport drops and lost host reads are separate. A probe can start or end
 with a gap in flight, so the deltas are not required to balance. The reader
 does not report deltas across an observer reset, saturation, or an unstable
 read. Inspect `discard_delta_valid` before using them.
+
+If `axi_owner_discards` increases, run `gapc-hps --axi-first-failure` while
+the scene is active. It arms once, waits up to five seconds, and prints the
+first discarded CPU slot in that arm without taking a GPJ1 timing record.
+It prints `axi_failure_valid=0` and exits with status 1 if none was recorded.
+`cpu_edge=shared` means the CPU edge coincides with the 100 MHz Holly sample.
+`intervening` uses the held Holly sample and the live 200 MHz CPU inputs.
+`on_done=1` identifies a rejection on the opening slot. Expected and observed
+tags are the GPJ1 `{token, kind}` values, not the physical AXI IDs. The two
+directions are shown separately. `cpu_sq=1` identifies a selected SH-4 store
+queue drain, which can target work RAM as well as TA.
+
+`adapter_phase` is 0 for idle, 1 for pregrant, 2 for address, 3 for write data,
+4 for first response, 5 for wide tail, 6 for first logical word, and 7 for
+the logical tail. `adapter_state` is the underlying adapter FSM (0 idle,
+1 write beat, 2 write reply, 3 read address, 4 read reply, 5 read word,
+6 done, 7 framebuffer row start). The two masks identify why this slot was
+rejected, including adapter faults recorded even when the phase is idle.
+
+| Bit | `reasons` | `adapter_faults` |
+| --- | --- | --- |
+| 0 | Adapter bad flag | Previously poisoned transaction |
+| 1 | Unclassified wide tail | Memory not ready during the transaction |
+| 2 | Tag mismatch | Misaligned system grant |
+| 3 | Active phase has no valid CPU kind | AXI read response error |
+| 4 | CPU kind conflicts with phase direction | AXI read without RLAST |
+| 5 | WRAM operand role has an inconsistent kind | AXI write response error |
+
 A published interval is single-use, even if its lease expires. The reader
 rejects revoked or changed tokens, checks the mailbox epoch and rejects
 repeated or older leases, even if an ordinal restarts. Logical resets revoke a pin
@@ -625,16 +653,23 @@ by all 96 joined bins. The mailbox source and address map are unchanged. The rea
 checks the GPJ1 identity, pin, interval length, all three band totals and
 their fold back into the coarse CPU counters before returning a record.
 Older GAPC readers and the GPJ1 reader reject each other's identity.
-Without a pin, the updated GPJ1 diagnostic uses the same two adjunct selectors
-for health. Tagged `0x8c` rewinds the five-word health stream and returns
+Without a pin, GPJ1 uses the same two adjunct selectors for health.
+Tagged `0x8c` rewinds the health stream and returns
 `0x4744` in the high halfword and the observer reset epoch in the low one.
 Tagged `0x8d` reads one word per select. The first three words pack writer
 and marker counts, AXI and SQ counts, and the histogram discard count with a
 zero high halfword, respectively. All five counts are saturating 16-bit
-values. The last two words are the 32-bit marker pair and histogram
-completion counts. Reading health does not make a packet unavailable.
-`--health` requires the updated diagnostic, while the timed CSV payload
-format is unchanged.
+values. Words four and five are the 32-bit marker-pair and histogram-completion
+counts. These five words and the timed CSV are unchanged. Reading health
+does not make a packet unavailable.
+
+The optional first-failure extension appends `GAX1`, the 16-bit arm sequence
+above the 16-bit discard ordinal, and the latched slot. Both counters saturate.
+A tagged `0xb3` arms the latch only from the unpinned page after all eight
+words were selected and `0x8d` is still selected. Under a pin, `0xb3` still
+reports the lease. The reader confirms the new arm sequence in the same reset
+epoch before waiting. A later bad slot does not overwrite the first one.
+
 C5 measures CPU-owned PIO SEND backpressure at the G2/PVR boundary, not
 DMA, read replies, or full instruction stall time.
 

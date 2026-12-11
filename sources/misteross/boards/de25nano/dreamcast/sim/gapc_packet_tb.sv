@@ -86,8 +86,10 @@ module gapc_packet_tb;
             default: ;
         endcase
     end
+    wire unused_arm_axi;
     fes_dreamcast_gap_cpu_transport #(.PIN_EDGES(1200)) dut(.cpu_profile(transported),
-        .hist_overlap_admit(27'b0),.hist_overlap_ack(27'b0),.discard_counts('0),.*);
+        .hist_overlap_admit(27'b0),.hist_overlap_ack(27'b0),.discard_counts('0),
+        .axi_failure('0),.arm_axi(unused_arm_axi),.*);
     int simultaneous;
     always @(posedge holly_clk) if (dut.read_host_word && dut.write_host_word) begin
         /* verilator lint_off BLKSEQ */

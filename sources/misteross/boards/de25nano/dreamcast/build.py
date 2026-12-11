@@ -301,8 +301,9 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         text += """
     wire [2:0] trace_wram_phase;
     wire [3:0] trace_wram_tag;
+    wire [9:0] trace_wram_context;
     wire [6:0] trace_wram_events;
-    wire unused_trace_wram_write;
+    wire trace_wram_write;
     wire unused_trace_wram_event_bits = &{1'b0,trace_wram_events[5:0]};
 """
 
@@ -573,6 +574,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         .raster_begin(trace_render[0]),.raster_end(trace_render[5]),
         .writer_done(trace_render[1]),.wram_phase(trace_wram_phase),
         .wram_tag(trace_wram_tag),.cpu_wram(trace_gapk_cpu_wram),
+        .wram_context(trace_wram_context),.wram_write(trace_wram_write),
         .wram_bad(trace_wram_events[6]),.sq_offer(trace_gapk_offer),.sq_push(trace_gapk_push),
         .sq_bridge_ack(trace_gapk_ack),
         .cpu_roles(trace_gapk_cpu_roles),
@@ -596,7 +598,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         "sys_read_line": "core_ext_mem_read_line", "sys_r_last": "system_r_last",
         **({"sys_cpu_owner": "trace_ext_cpu_owner", "sys_cpu_wram_tag": "trace_gapk_cpu_wram[3:0]",
             "trace_wram_phase": "trace_wram_phase", "trace_wram_tag": "trace_wram_tag",
-            "trace_wram_events": "trace_wram_events", "trace_wram_write": "unused_trace_wram_write"}
+            "trace_wram_context": "trace_wram_context", "trace_wram_events": "trace_wram_events",
+            "trace_wram_write": "trace_wram_write"}
            if gapc_diagnostic else {}),
 
         "sys_flash": "select_flash", "sys_address": "ext_mem_addr[23:0]",

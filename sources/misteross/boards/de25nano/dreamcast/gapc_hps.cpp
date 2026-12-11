@@ -72,8 +72,10 @@ int main(int argc, char** argv) {
     const bool check_lock = option == "--check-lock";
     const bool check_aperture = option == "--check-aperture";
     const bool health = option == "--health";
-    if (argc != 1 && !check_lock && !check_aperture && !health) {
-        std::fputs("usage: gapc-hps [--check-lock | --check-aperture | --health] (default: 60 s capture)\n", stderr);
+    const bool first_failure = option == "--axi-first-failure";
+    if (argc != 1 && !check_lock && !check_aperture && !health && !first_failure) {
+        std::fputs("usage: gapc-hps [--check-lock | --check-aperture | --health | --axi-first-failure] "
+                   "(default: 60 s capture)\n", stderr);
         return 2;
     }
     try {
@@ -94,6 +96,31 @@ int main(int argc, char** argv) {
         if (check_aperture) {
             std::puts("GPJ1 aperture OK");
             return 0;
+        }
+        if (first_failure) {
+            auto failure=gapc::arm_axi_failure(io);
+            const auto armed=failure;
+            const auto deadline=Clock::now()+5s;
+            while (!failure.valid() && !stop && Clock::now()<deadline) {
+                std::this_thread::sleep_for(5ms);
+                failure=gapc::read_axi_failure(io);
+                if (failure.epoch!=armed.epoch || failure.arm!=armed.arm)
+                    throw std::runtime_error("GPJ1 first AXI failure epoch or arm changed");
+            }
+            std::printf("axi_failure_valid=%u epoch=%u arm=%u", unsigned(failure.valid()),
+                        unsigned(failure.epoch), unsigned(failure.arm));
+            if (failure.valid()) {
+                std::printf(" discard_ordinal=%u expected_tag=0x%x observed_tag=0x%x "
+                            "expected_direction=%s observed_direction=%s adapter_phase=%u adapter_state=%u "
+                            "cpu_edge=%s on_done=%u cpu_sq=%u reasons=0x%02x adapter_faults=0x%02x",
+                            unsigned(failure.ordinal), failure.expected_tag(), failure.observed_tag(),
+                            failure.expected_direction(), failure.observed_direction(), failure.adapter_phase(),
+                            failure.adapter_state(), failure.shared_edge() ? "shared" : "intervening",
+                            unsigned(failure.at_done()), unsigned(failure.cpu_sq()), failure.reasons(),
+                            failure.adapter_faults());
+            }
+            std::putchar('\n');
+            return failure.valid() ? 0 : 1;
         }
         if (!health) {
             std::printf("unix_ns,mailbox_epoch,ordinal,done_request,next_request,holly_ticks,sequence,lease,dropped");

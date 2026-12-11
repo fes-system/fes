@@ -7,7 +7,9 @@ module fes_dreamcast_gap_related #(
     input logic accepted_start,raster_begin,raster_end,writer_done,
     input logic [2:0] wram_phase,
     input logic [3:0] wram_tag,
-    input logic [5:0] cpu_wram,
+    input logic [6:0] cpu_wram,
+    input logic [9:0] wram_context,
+    input logic wram_write,
     input logic wram_bad,sq_offer,sq_push,sq_bridge_ack,
     input logic [6:0] cpu_roles,
     input logic [3:0] holly_events,
@@ -37,6 +39,8 @@ module fes_dreamcast_gap_related #(
     logic [3:0] h_extra, prior_extra, aligned_extra;
     logic [2:0] h_wram_phase;
     logic [3:0] h_wram_tag;
+    logic [9:0] h_wram_context;
+    logic h_wram_bad,h_wram_write;
     always_ff @(posedge holly_clk) begin
         if(reset || abort || sq_bridge_ack) sq_committed<=0;
         else if(sq_push) sq_committed<=1;
@@ -44,15 +48,24 @@ module fes_dreamcast_gap_related #(
         h_extra<=now_extra;
         h_wram_phase<=wram_phase;
         h_wram_tag<=wram_tag;
+        h_wram_context<=wram_context;
+        h_wram_bad<=wram_bad;
+        h_wram_write<=wram_write;
     end
     // Duplicate the exact *same sampled Holly edge* into both CPU slots.
     // The CPU profile below independently samples both actual CPU edges.
     wire [2:0] raw_bucket=cpu_bus_edge ? phase : h_phase;
+    wire [2:0] raw_wram_phase=cpu_bus_edge ? wram_phase : h_wram_phase;
+    wire [3:0] raw_wram_tag=cpu_bus_edge ? wram_tag : h_wram_tag;
+    wire [9:0] raw_wram_context=cpu_bus_edge ? wram_context : h_wram_context;
     logic [4:0] raw_join,prior_join,aligned_join;
+    logic [4:0] mismatch;
     logic raw_join_bad,prior_join_bad,aligned_join_bad;
-    gapc_wram_class join_class(.cpu_roles,.cpu_wram,.bucket(raw_join),.bad(raw_join_bad),
-        .wram_phase(cpu_bus_edge ? wram_phase : h_wram_phase),
-        .wram_tag(cpu_bus_edge ? wram_tag : h_wram_tag));
+    gapc_wram_class join_class(.cpu_roles,.cpu_wram(cpu_wram[5:0]),.bucket(raw_join),.bad(raw_join_bad),
+        .wram_phase(raw_wram_phase),.wram_tag(raw_wram_tag),.mismatch);
+    // Sample both sides of the comparison that actually failed. Keep the
+    // context alongside the two classifier stages, not the later cancel edge.
+    logic [29:0] prior_axi_context,aligned_axi_context;
     always_ff @(posedge cpu_clk) begin
         prior_extra<=reset ? '0 : cpu_bus_edge ? now_extra : h_extra;
         aligned_extra<=reset ? '0 : prior_extra;
@@ -60,6 +73,11 @@ module fes_dreamcast_gap_related #(
         aligned_join<=reset ? '0 : prior_join;
         prior_join_bad<=!reset && raw_join_bad;
         aligned_join_bad<=!reset && prior_join_bad;
+        prior_axi_context<={raw_wram_context[9:7],raw_wram_context[5:0],
+            mismatch,cpu_bus_edge ? wram_bad : h_wram_bad,
+            cpu_wram[6],raw_wram_context[6],cpu_bus_edge,cpu_bus_edge ? wram_write : h_wram_write,
+            raw_wram_phase,raw_wram_tag,cpu_wram[3:0]};
+        aligned_axi_context<=prior_axi_context;
     end
     logic gap_begin,gap_end,gap_cancel,gap_writer_rejected,pair_valid;
     logic [2:0] bucket;
@@ -118,6 +136,7 @@ module fes_dreamcast_gap_related #(
     logic [15:0] writers, marker_discards, axi_discards, sq_discards, hist_discards;
     wire canceled_open=gap_cancel && counting;
     wire checked_slot=!gap_cancel && !gap_end && !published && (gap_begin || counting);
+    wire axi_discard=checked_slot && invalid_axi;
     wire [16:0] next_marker={1'b0,marker_discards}+17'({gap_writer_rejected && canceled_open,
                                                         gap_writer_rejected ^ canceled_open});
     always_ff @(posedge cpu_clk) begin
@@ -127,9 +146,30 @@ module fes_dreamcast_gap_related #(
             if ((gap_begin || gap_writer_rejected) && !(&writers)) writers<=writers+1'b1;
             if (gap_writer_rejected || canceled_open)
                 marker_discards<=next_marker[16] ? '1 : next_marker[15:0];
-            if (checked_slot && invalid_axi && !(&axi_discards)) axi_discards<=axi_discards+1'b1;
+            if (axi_discard && !(&axi_discards)) axi_discards<=axi_discards+1'b1;
             if (checked_slot && !invalid_axi && invalid_sq && !(&sq_discards)) sq_discards<=sq_discards+1'b1;
             if ((timed_out || (gap_begin && published)) && !(&hist_discards)) hist_discards<=hist_discards+1'b1;
+        end
+    end
+
+    // One first failure per explicit host arm, even if the record never
+    // publishes. Arm and capture are passive and use the exact discard gate.
+    logic arm_axi;
+    logic [15:0] axi_arm,first_axi_ordinal;
+    logic [31:0] first_axi;
+    wire rearm=cpu_bus_edge && arm_axi && !(&axi_arm);
+    always_ff @(posedge cpu_clk) begin
+        if (reset) begin
+            {axi_arm,first_axi_ordinal,first_axi}<='0;
+        end else begin
+            if (rearm) begin
+                axi_arm<=axi_arm+1'b1;
+                {first_axi_ordinal,first_axi}<='0;
+            end
+            if (axi_discard && (rearm || (axi_arm!=0 && !first_axi[31]))) begin
+                first_axi_ordinal<=(&axi_discards) ? axi_discards : axi_discards+1'b1;
+                first_axi<={1'b1,gap_begin,aligned_axi_context};
+            end
         end
     end
     fes_dreamcast_gap_cpu_transport transport(.cpu_clk,.cpu_reset(reset),.gap_end,.gap_begin,
@@ -142,5 +182,6 @@ module fes_dreamcast_gap_related #(
         .cpu_profile,.cpu_profile_bad,.holly_clk,.holly_reset(reset),.pair_valid,
         .pair_done_request,.pair_next_request,.pair_ticks,.select_trace,
         .discard_counts({16'b0,hist_discards,sq_discards,axi_discards,marker_discards,writers}),
+        .axi_failure({axi_arm,first_axi_ordinal,first_axi}),.arm_axi,
         .selected_index,.trace_index,.trace_value);
 endmodule

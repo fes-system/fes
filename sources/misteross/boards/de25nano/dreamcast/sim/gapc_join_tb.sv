@@ -17,11 +17,12 @@ module gapc_join_tb;
     always @(posedge cpu_clk) sampled<=phase;
 
     bit accepted_start,raster_begin,raster_end,writer_done,select_trace;
-    bit wram_bad,sq_offer,sq_push,sq_bridge_ack;
+    bit wram_bad,wram_write,sq_offer,sq_push,sq_bridge_ack;
     logic [7:0] selected_index,trace_index;
     logic [31:0] trace_value;
     logic [6:0] cpu_roles;
-    logic [5:0] cpu_wram;
+    logic [6:0] cpu_wram;
+    logic [9:0] wram_context;
     logic [2:0] wram_phase;
     logic [3:0] wram_tag;
     bit cpu_abort;
@@ -63,7 +64,21 @@ module gapc_join_tb;
         health_word({16'b0,histogram});
         health_word(pairs);
         health_word(completed);
-        health_word(0); // bounded even if a caller reads past the health stream
+    endtask
+    task automatic read_axi(input logic [15:0] arm,ordinal, input logic [31:0] failure);
+        read_slot(8'h8c);
+        repeat(5) read_slot(8'h8d);
+        health_word(32'h47415831);
+        health_word({arm,ordinal});
+        health_word(failure);
+        health_word(0); // bounded even if a caller reads past the extended stream
+    endtask
+    task automatic rearm_axi(input logic [15:0] new_arm);
+        read_slot(8'h8c);
+        repeat(8) read_slot(8'h8d);
+        read_slot(8'hb3); assert(trace_value==0);
+        repeat(2) pause_bus();
+        read_axi(new_arm,0,0);
     endtask
     task automatic next_start;
         accepted_start=1; pause_bus(); accepted_start=0;
@@ -90,7 +105,7 @@ module gapc_join_tb;
     task automatic sample_pair(
         input logic [2:0] phy,
         input logic [3:0] tag,
-        input logic [5:0] cpu,
+        input logic [6:0] cpu,
         input logic [6:0] first_role, second_role,
         input int first_bin,second_bin
     );
@@ -112,21 +127,21 @@ module gapc_join_tb;
         reset=0;
         preceding_raster(1,0);
         writer_done=1;
-        sample_pair(4,4'ha,6'h0a,7'h04,7'h04,16,16); // owned AR/R even while CPU SEND
+        sample_pair(4,4'ha,7'h0a,7'h04,7'h04,16,16); // owned AR/R even while CPU SEND
         // The stock game asserts TA-only SOFTRESET to build the next list.
         pvr_soft_reset=3'b001;
-        sample_pair(6,4'ha,6'h0a,7'h04,7'h40,17,0); // post-R, then concurrent retirement
+        sample_pair(6,4'ha,7'h0a,7'h04,7'h40,17,0); // post-R, then concurrent retirement
         pvr_soft_reset=0;
-        sample_pair(7,4'ha,6'h1a,7'h04,7'h04,18,18); // final pair of first band
-        sample_pair(0,4'h0,6'h1a,7'h04,7'h04,19,19); // CPU tail without active adapter
-        sample_pair(3,4'hb,6'h0b,7'h04,7'h04,23,23); // victim AW/W service
-        sample_pair(4,4'hb,6'h0b,7'h04,7'h04,24,24); // victim B
-        sample_pair(4,4'h9,6'h29,7'h01,7'h00,10,31); // I-cache or decode on different CPU slots
-        sample_pair(0,4'h0,6'h0a,7'h04,7'h04,13,13); // no qualified AXI owner
-        sample_pair(4,4'hc,6'h0c,7'h04,7'h04,29,29); // ordinary store, not a victim
+        sample_pair(7,4'ha,7'h1a,7'h04,7'h04,18,18); // final pair of first band
+        sample_pair(0,4'h0,7'h1a,7'h04,7'h04,19,19); // CPU tail without active adapter
+        sample_pair(3,4'hb,7'h0b,7'h04,7'h04,23,23); // victim AW/W service
+        sample_pair(4,4'hb,7'h0b,7'h04,7'h04,24,24); // victim B
+        sample_pair(4,4'h9,7'h29,7'h01,7'h00,10,31); // I-cache or decode on different CPU slots
+        sample_pair(0,4'h0,7'h0a,7'h04,7'h04,13,13); // no qualified AXI owner
+        sample_pair(4,4'hc,7'h0c,7'h04,7'h04,29,29); // ordinary store, not a victim
 
         // The START edge is excluded, even when its sampled token is bad.
-        accepted_start=1; wram_phase=4; wram_tag=4'h2; cpu_wram=6'h0a; cpu_roles=7'h04;
+        accepted_start=1; wram_phase=4; wram_tag=4'h2; cpu_wram=7'h0a; cpu_roles=7'h04;
         pause_bus();
         accepted_start=0; wram_phase=0; wram_tag=0; cpu_wram=0; cpu_roles=0;
         repeat(350) pause_bus();
@@ -146,9 +161,15 @@ module gapc_join_tb;
         read_slot(8'h8c); assert(trace_value==99);
         read_slot(8'hb2);
 
+        // The original health reader stops after five words and cannot arm.
+        check_health(1,0,0,0,0,1,1);
+        read_slot(8'hb3); assert(trace_value==0);
+        read_axi(0,0,0);
+        rearm_axi(1);
         preceding_raster(0,0);
         writer_done=1;
-        cpu_roles=7'h04; cpu_wram=6'h0a; wram_phase=4; wram_tag=4'ha;
+        cpu_roles=7'h04; cpu_wram=7'h0a; wram_phase=4; wram_tag=4'ha;
+        wram_context={3'd4,1'b1,6'b0}; // adapter is in READ_REPLY, owns a read
         pause_bus();
         writer_done=0;
         wram_tag=4'h2; // same type and phase, stale token in the actual gap
@@ -159,6 +180,8 @@ module gapc_join_tb;
         repeat(350) pause_bus();
         read_slot(8'hb1); assert(trace_value==0) else $fatal(1,"stale token was published");
         check_health(2,0,1,0,0,2,1);
+        read_axi(1,1,32'ha002342a); // stale tag 2 vs a on a shared edge
+        wram_context=0;
 
         // A TA-only reset during the preceding raster must not orphan its
         // later writer DONE either. Expect exactly six Holly clocks.
@@ -207,6 +230,7 @@ module gapc_join_tb;
         wram_bad=0;
         next_start();
         check_health(10,6,2,0,0,4,2);
+        read_axi(1,1,32'ha002342a); // even another discarded gap cannot overwrite it
 
         preceding_raster(0,0);
         writer_done=1; pause_bus(); writer_done=0;
@@ -215,15 +239,20 @@ module gapc_join_tb;
         next_start();
         check_health(11,6,2,1,0,5,2);
 
+        rearm_axi(2);
         preceding_raster(0,0);
-        writer_done=1; wram_phase=4; wram_tag=4'ha; cpu_wram=6'h0a; cpu_roles=7'h04;
+        writer_done=1; wram_phase=4; wram_tag=4'ha; cpu_wram=7'h0a; cpu_roles=7'h04;
+        wram_context={3'd4,1'b1,6'b0};
         @(posedge holly_clk);
         @(negedge cpu_clk); #1ps;
-        cpu_wram=6'h02; // only the second CPU slot carries the wrong token
+        cpu_wram=7'h02; // only the second CPU slot carries the wrong token
+        // Live adapter wires have moved on. None belongs to this CPU slot.
+        wram_write=1; wram_phase=3; wram_tag=4'hb; wram_context={3'd1,1'b0,6'h20};
         pause_bus();
-        writer_done=0; wram_phase=0; cpu_wram=0; cpu_roles=0;
+        writer_done=0; wram_phase=0; cpu_wram=0; cpu_roles=0; wram_write=0; wram_context=0;
         next_start();
         check_health(12,6,3,1,0,6,2);
+        read_axi(2,3,32'ha00224a2);
 
         preceding_raster(0,0);
         writer_done=1; pause_bus(); writer_done=0;
@@ -246,13 +275,17 @@ module gapc_join_tb;
         repeat(6) pause_bus();
         reset=0;
         check_health(0,0,0,0,0,0,0,2);
+        read_axi(0,0,0);
+        rearm_axi(1);
         preceding_raster(1,0);
-        writer_done=1; wram_bad=1; pause_bus(); writer_done=0;
-        wram_bad=0;
+        writer_done=1; wram_bad=1; wram_context={3'd2,1'b1,6'h20}; wram_write=1;
+        wram_tag=4'hc; // observer phase is zero, but B error/owner remains in the context
+        pause_bus(); writer_done=0; wram_bad=0; wram_context=0; wram_write=0; wram_tag=0;
         repeat(3) pause_bus();
         cpu_abort=1; pause_bus(); cpu_abort=0; // the bridge still has an open tag
         repeat(3) pause_bus();
         check_health(1,0,1,0,0,0,0,2); // the discarded histogram isn't charged twice
+        read_axi(1,1,32'hd400b8c0);
         $display("PASS joined slots, exact discard causes, watchdog and recorder busy, and health reset");
         $finish;
     end

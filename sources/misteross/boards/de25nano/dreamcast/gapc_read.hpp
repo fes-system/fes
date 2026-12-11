@@ -86,6 +86,80 @@ inline std::optional<DiscardTotals> discard_delta(const DiscardCounters& before,
     }
     return out;
 }
+
+// First rejected CPU slot after an explicit arm. The tags are the private
+// {owner token, kind} values, not the physical AXI bus ID.
+struct AxiFailure {
+    std::uint16_t epoch, arm, ordinal;
+    std::uint32_t slot;
+    bool valid() const { return slot >> 31; }
+    unsigned expected_tag() const { return slot & 15; }
+    unsigned observed_tag() const { return (slot >> 4) & 15; }
+    unsigned adapter_phase() const { return (slot >> 8) & 7; }
+    bool adapter_write() const { return (slot >> 11) & 1; }
+    bool shared_edge() const { return (slot >> 12) & 1; }
+    bool adapter_owned() const { return (slot >> 13) & 1; }
+    bool cpu_sq() const { return (slot >> 14) & 1; }
+    unsigned reasons() const { return (slot >> 15) & 63; }
+    unsigned adapter_faults() const { return (slot >> 21) & 63; }
+    unsigned adapter_state() const { return (slot >> 27) & 7; }
+    bool at_done() const { return (slot >> 30) & 1; }
+    const char* expected_direction() const {
+        const auto kind=expected_tag() & 7;
+        if (cpu_sq() || kind==3 || kind==4) return "write";
+        if (kind==1 || kind==2) return "read";
+        return "none";
+    }
+    const char* observed_direction() const {
+        return !adapter_owned() ? "none" : adapter_write() ? "write" : "read";
+    }
+    bool operator==(const AxiFailure& rhs) const {
+        return epoch==rhs.epoch && arm==rhs.arm && ordinal==rhs.ordinal && slot==rhs.slot;
+    }
+};
+
+template<class Mmio> AxiFailure read_axi_failure(Mmio& io) {
+    auto read = [&](std::uint32_t index) {
+        io.write(0x2c, 0x47435000 | index);
+        return io.read(0x30);
+    };
+    std::optional<AxiFailure> previous;
+    for (unsigned attempt=0; attempt<4; ++attempt) {
+        const auto stamp=read(0x8c);
+        if ((stamp >> 16)!=0x4744)
+            throw std::runtime_error("GPJ1 first AXI failure needs an unpinned diagnostic aperture");
+        for (unsigned word=0; word<5; ++word) read(0x8d); // existing health words
+        if (read(0x8d)!=0x47415831)
+            throw std::runtime_error("GPJ1 first AXI failure needs the GAX1 extension");
+        const auto identity=read(0x8d), slot=read(0x8d);
+        AxiFailure current{static_cast<std::uint16_t>(stamp), static_cast<std::uint16_t>(identity>>16),
+                           static_cast<std::uint16_t>(identity), slot};
+        if (previous && *previous==current) {
+            if (current.valid() ? !current.arm || !current.ordinal || !current.reasons()
+                                : current.ordinal || current.slot)
+                throw std::runtime_error("invalid GPJ1 first AXI failure record");
+            // Leave the cursor at the deliberate arm position only after a
+            // full, stable sweep. A normal health or CSV read never arms it.
+            return current;
+        }
+        previous=current;
+    }
+    throw std::runtime_error("unstable GPJ1 first AXI failure snapshot");
+}
+
+template<class Mmio> AxiFailure arm_axi_failure(Mmio& io) {
+    const auto previous=read_axi_failure(io);
+    if (previous.epoch==0xffff || previous.arm==0xffff)
+        throw std::runtime_error("GPJ1 first AXI failure epoch or arm saturated");
+    io.write(0x2c, 0x474350b3);
+    for (unsigned attempt=0; attempt<4; ++attempt) {
+        const auto current=read_axi_failure(io);
+        if (current.epoch!=previous.epoch || current.arm>previous.arm+1u || current.arm<previous.arm)
+            break;
+        if (current.arm==previous.arm+1u) return current;
+    }
+    throw std::runtime_error("GPJ1 first AXI failure arm not acknowledged");
+}
 // Leases are monotonic within the loaded image, including logical resets.
 class LeaseCursor {
 public:

@@ -1,5 +1,6 @@
 #include "gapc_read.hpp"
 #include <cassert>
+#include <string_view>
 struct Io {
     std::array<std::uint32_t,256> words{};
     unsigned index, releases=0, ops=0, cursor=0, stream_word=0, cursor_report=0;
@@ -91,8 +92,73 @@ static void check_discard_counters() {
     assert(rejects(legacy) && rejects(unstable) && rejects(malformed));
 }
 
+struct FaultIo {
+    std::array<std::uint32_t,8> words{0x0002000au,0x00010003u,4,8,2,0x47415831u,0,0};
+    std::uint32_t stamp=0x47440001u;
+    unsigned index=0, cursor=0, arm_writes=0, delay=1;
+    bool pending=false, reset_on_arm=false, fail_on_arm=false, missing_ack=false;
+
+    void write(std::uint32_t reg,std::uint32_t value) {
+        assert(reg==0x2c && (value>>8)==0x474350);
+        const auto cmd=value&255;
+        if (cmd==0x8c) {
+            if (pending && delay && !--delay && !missing_ack) {
+                pending=false;
+                if (reset_on_arm) ++stamp;
+                words[6]=(words[6]&0xffff0000u)+0x10000u;
+                if (fail_on_arm) { words[6]|=3; words[7]=0xa00224a2u; }
+                else words[7]=0;
+            }
+            cursor=0;
+        } else if (cmd==0xb3) {
+            assert(index==0x8d && cursor==words.size()); // no incomplete or destructive command
+            pending=true;
+            ++arm_writes;
+        } else assert(cmd==0x8d);
+        index=cmd;
+    }
+    std::uint32_t read(std::uint32_t reg) {
+        assert(reg==0x30);
+        if (index==0x8c) return stamp;
+        assert(index==0x8d && cursor<words.size());
+        return words[cursor++];
+    }
+};
+
+static void check_axi_failure() {
+    FaultIo io;
+    auto empty=gapc::read_axi_failure(io);
+    assert(!io.arm_writes && !empty.arm && !empty.valid());
+    io.fail_on_arm=true;
+    const auto first=gapc::arm_axi_failure(io);
+    assert(io.arm_writes==1 && first.epoch==1 && first.arm==1 && first.ordinal==3 && first.valid());
+    assert(first.expected_tag()==2 && first.observed_tag()==10 && first.adapter_phase()==4 &&
+           first.adapter_state()==4 && !first.shared_edge() && !first.at_done() && !first.cpu_sq());
+    assert(std::string_view(first.expected_direction())=="read" &&
+           std::string_view(first.observed_direction())=="read" && first.reasons()==4 && !first.adapter_faults());
+    const gapc::AxiFailure sq{1,1,1,0x80047a88u}; // same WRAM SQ tag on both sides, no CPU kind
+    assert(sq.valid() && sq.cpu_sq() && sq.shared_edge() && sq.adapter_phase()==2 && !sq.adapter_state());
+    assert(sq.expected_tag()==8 && sq.observed_tag()==8 && sq.reasons()==8 && !sq.adapter_faults());
+    assert(std::string_view(sq.expected_direction())=="write" && std::string_view(sq.observed_direction())=="write");
+    assert(gapc::read_axi_failure(io)==first && io.arm_writes==1);
+    io.delay=2; io.fail_on_arm=false;
+    const auto rearmed=gapc::arm_axi_failure(io);
+    assert(io.arm_writes==2 && rearmed.arm==2 && !rearmed.valid() && !rearmed.ordinal);
+    auto refuses=[](FaultIo bad, unsigned arm_writes) {
+        bool rejected=false;
+        try {gapc::arm_axi_failure(bad);} catch (const std::runtime_error&) {rejected=true;}
+        return rejected && bad.arm_writes==arm_writes;
+    };
+    FaultIo legacy, pinned, saturated, reset, invalid, unacknowledged;
+    legacy.words[5]=0; pinned.stamp=98; saturated.words[6]=0xffff0000u;
+    reset.reset_on_arm=true; invalid.words[7]=0x80000000u; unacknowledged.missing_ack=true;
+    assert(refuses(legacy,0) && refuses(pinned,0) && refuses(saturated,0) && refuses(invalid,0));
+    assert(refuses(reset,1) && refuses(unacknowledged,1));
+}
+
 int main() {
     check_discard_counters();
+    check_axi_failure();
     Io x;
     gapc::ReadMisses misses;
     x.valid();
