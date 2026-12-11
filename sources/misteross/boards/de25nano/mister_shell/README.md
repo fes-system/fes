@@ -46,8 +46,11 @@ A port must meet all of these:
 - There is no `sys/` directory and no `build_id.v`. The shell writes both.
 - There is exactly one Verilog instance of module `pll`, whose reference is
   `CLK_50M` at 50 MHz. The DE25 GHRD already has a module named `pll`, so the
-  shell renames that one instance to `fes_mister_core_pll`. This rename is
-  the only change the shell makes to a port's source.
+  shell renames that one instance to `fes_mister_core_pll` and connects its
+  `permit_cal` to `CORE_PLL_PERMIT_CAL`, an `emu` port the shell's
+  `sys/emu_ports.vh` adds. It carries the machine PLL's `locked`. An IOPLL
+  that cascades from another IOPLL calibrates only after that one has
+  locked. This is the only change the shell makes to a port's source.
 - The port's own SDC says nothing beyond `derive_pll_clocks` and
   `derive_clock_uncertainty`. Upstream constraints name `sys_top` paths and
   cut clock groups wholesale. Every crossing the shell adds is named in

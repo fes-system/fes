@@ -57,7 +57,7 @@ PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose 
 # the shell's 6-bit computer slave and no SDRAM conduit: the same ten
 # bridge/FIFO inputs, clocks and reset controllers. The shared FIFO reset
 # derivation checks it.
-PARENT_SHA256 = "58cddb161550372b0d932577e0a1efd54c4aa1c47f4a8812b92214f75d614713"
+PARENT_SHA256 = "unreviewed"
 LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_gp_crossing.v",
                "fes_mister_hps_link.v", "fes_mister_scaler.v", "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
@@ -83,10 +83,14 @@ SDC_ALLOWED = re.compile(r"^\s*(#.*)?$|^\s*derive_pll_clocks\s*$|^\s*derive_cloc
 BUILD_DATE = "000000"
 # The board's own GHRD already has a module `pll` (its system PLL). The core's
 # PLL is generated as this module, and the one line of the core that
-# instantiates `pll` names it instead: the only change the shell makes to a
-# port's own source.
+# instantiates `pll` names it instead, with its permit_cal connected to the
+# emu port the shell adds for it (sys/emu_ports.vh): an IOPLL that cascades
+# from the machine PLL calibrates only once that one has locked. This is the
+# only change the shell makes to a port's own source.
 CORE_PLL_MODULE = "fes_mister_core_pll"
+TOP_CONNECTIONS = ".fes_scanout_machine_pll_locked(machine_pll_locked),"
 PLL_INSTANCE = re.compile(rb"(?m)^([ \t]*)pll(\s+\w+\s*\()")
+PERMIT_CAL = b".permit_cal(CORE_PLL_PERMIT_CAL), "
 
 
 def load(path, name):
@@ -137,7 +141,7 @@ def rename_pll_instance(files):
     renamed, result = [], {}
     for name, (kind, data) in files.items():
         if kind in ("VERILOG", "SYSTEM_VERILOG", "VERILOG_INCLUDE"):
-            data, count = PLL_INSTANCE.subn(rb"\1" + CORE_PLL_MODULE.encode() + rb"\2", data)
+            data, count = PLL_INSTANCE.subn(rb"\1" + CORE_PLL_MODULE.encode() + rb"\2" + PERMIT_CAL, data)
             renamed += [name] * count
         elif kind == "VHDL" and re.search(rb"(?im)^\s*\w+\s*:\s*(entity\s+\w+\.)?pll\b", data):
             raise PortSpecError(name + ": fes.mister-shell 1.0 renames a Verilog pll instance only")
@@ -195,7 +199,7 @@ def pll_request(pll):
         raise PortSpecError("the core's PLL reference is not CLK_50M (50 MHz)")
     parameters = {"gui_reference_clock_frequency": "50.0", "gui_use_coreclk": "true",
                   "gui_pll_mode": "Integer-N PLL", "gui_operation_mode": "direct",
-                  "gui_number_of_clocks": str(len(pll.outputs)),
+                  "gui_number_of_clocks": str(len(pll.outputs)), "gui_enable_permit_cal": "true",
                   "gui_use_locked": "true" if "locked" in pll.ports else "false"}
     for output in pll.outputs:
         parameters[f"gui_output_clock_frequency{output.index}"] = repr(output.frequency_mhz)
@@ -220,7 +224,7 @@ def port_spec(tree, core_id):
     spec.__doc__ = __doc__
     for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MODELS", "ASSIGNMENTS", "BOARD_SDRAM",
                  "MACHINE_HZ", "PLL_IP", "PLL_PARAMETERS", "SDRAM_CLOCKS", "PLL_COMMENT", "PARENT_SHA256",
-                 "SOURCES", "IP_FILES"):
+                 "SOURCES", "IP_FILES", "TOP_CONNECTIONS"):
         setattr(spec, name, globals()[name])
     spec.CORE_ID = core_id
     spec.board = board

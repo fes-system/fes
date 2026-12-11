@@ -4,6 +4,7 @@
 // picture shape, not the core's clock rates.
 module pll (
     input  wire refclk,
+    input  wire permit_cal,
     input  wire rst,
     output wire outclk_0,
     output wire locked

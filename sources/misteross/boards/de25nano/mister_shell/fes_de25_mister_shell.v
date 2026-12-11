@@ -20,7 +20,7 @@ module fes_de25_mister_shell #(
     parameter integer MAX_PIXELS = 131072,
     parameter integer ADDR_BITS = 17
 ) (
-    input wire clk_sys, machine_clk, pixel_clk, reset_n, pixel_reset_n,
+    input wire clk_sys, machine_clk, machine_pll_locked, pixel_clk, reset_n, pixel_reset_n,
     input wire video_ready, stream_ready, clock_fault,
     input wire [5:0] computer_address,
     input wire computer_read, computer_write,
@@ -131,7 +131,8 @@ module fes_de25_mister_shell #(
     wire [3:0] adc_unused;
     /* verilator lint_off PINCONNECTEMPTY */
     emu emu (
-        .CLK_50M(machine_clk), .RESET(core_reset_sync[1]), .HPS_BUS(hps_bus),
+        .CLK_50M(machine_clk), .CORE_PLL_PERMIT_CAL(machine_pll_locked),
+        .RESET(core_reset_sync[1]), .HPS_BUS(hps_bus),
         .CLK_VIDEO(clk_video), .CE_PIXEL(ce_pixel), .VIDEO_ARX(video_arx), .VIDEO_ARY(video_ary),
         .VGA_R(vga_r), .VGA_G(vga_g), .VGA_B(vga_b), .VGA_HS(vga_hs), .VGA_VS(vga_vs), .VGA_DE(vga_de),
         .VGA_F1(vga_f1), .VGA_SL(), .VGA_SCALER(), .VGA_DISABLE(),

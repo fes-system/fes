@@ -234,6 +234,11 @@ def top_after(spec, model=None):
     if own:
         top = replace_once(top, SHARED_PLL_COMMENT,
                            spec.model_clock(model)["pll_comment"] if per_model_clocks(spec) else spec.PLL_COMMENT)
+    if hasattr(spec, "TOP_CONNECTIONS"):
+        # Further board-top nets the machine's component takes (the MiSTer
+        # shell's core PLL needs the machine PLL's locked).
+        top = replace_once(top, ".fes_scanout_machine_clk_clk(machine_clk),",
+                           ".fes_scanout_machine_clk_clk(machine_clk),\n" + spec.TOP_CONNECTIONS)
     if sdram_clocks:
         if not sdram:
             raise ValueError(spec.NAME + " names SDRAM clocks without board SDRAM")

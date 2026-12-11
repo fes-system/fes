@@ -1,6 +1,11 @@
 //Master input clock
 input         CLK_50M,
 
+//fes.mister-shell: the machine PLL's locked. The core's PLL cascades from
+//CLK_50M, and an Agilex IOPLL fed from another IOPLL calibrates only once
+//that one has locked. The shell connects it to the core PLL itself.
+input         CORE_PLL_PERMIT_CAL,
+
 //Async reset from top-level module.
 //Can be used as initial reset.
 input         RESET,
