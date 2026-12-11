@@ -500,8 +500,9 @@ restored the simulated lute output. Both notes remain roughly 13% below
 the historical 12.5 MHz 86Box capture. See the [paired note and timing
 measurements](../sources/misteross/cores/fes-pc286/README.md#ultima-vi-lute-capture).
 The longer [native AT boot test](../sources/misteross/cores/fes-pc286/README.md#freedos-through-the-at-disk-controller)
-boots the pinned FreeDOS image through the shared ATA controller and
-verifies `TYPE FESXT.TXT` using the AT keyboard controller and IRQ1.
+boots the pinned FreeDOS floppy and a partitioned FAT16 disk through
+the shared ATA controller. Both use the 286 motherboard's individual
+PIC acknowledges and verify `TYPE FESXT.TXT` through the 8042 and IRQ1.
 The Ultima VI fixture uses diagnostic BIOS disk and keyboard services.
 Physical-board timing and package integration remain open.
 

@@ -21,8 +21,7 @@ module pc386_at_core #(
     parameter integer US_N = 1, US_D = 100,            // 1 MHz: PS/2 pacing
     parameter integer DMA_N = 1, DMA_D = 24,           // 4.17 MHz DMA clock
     parameter integer ATA_RESET_CLOCKS = 1000,
-    parameter bit VBE = 0,                             // DISPI ports 1CEh-1CFh go to the VGA
-    parameter bit SINGLE_INTA = 0
+    parameter bit VBE = 0                              // DISPI ports 1CEh-1CFh go to the VGA
 ) (
     input wire clk, reset,
     // CPU I/O and interrupt acknowledge
@@ -157,7 +156,7 @@ module pc386_at_core #(
     wire cycle_write, cycle_word, cycle_inta, cycle_cs, cycle_strobe, cycle_access;
     wire [15:0] cycle_wdata;
     reg [15:0] cycle_rdata;
-    pc386_io #(.ISA_N(ISA_N), .ISA_D(ISA_D), .VBE(VBE), .SINGLE_INTA(SINGLE_INTA)) decoder (
+    pc386_io #(.ISA_N(ISA_N), .ISA_D(ISA_D), .VBE(VBE)) decoder (
         .clk(clk), .reset(reset),
         .io_valid(io_valid), .io_write(io_write), .io_port(io_port), .io_size(io_size), .io_wdata(io_wdata),
         .inta_valid(inta_valid), .busy(io_busy), .io_done(io_done), .inta_done(inta_done),

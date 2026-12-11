@@ -723,17 +723,18 @@ PCI disabled, not the PC386 firmware artifact. The PC-speaker trace
 records simulated port B writes and speaker edges on the common timebase.
 It is not a measurement of a physical AT.
 
-The native fabric adapter connects the local bus to the shared AT core
-through `pc286_at_bus`. It applies the board's A20 mask to memory while
+The native fabric adapter `pc286_at_bus` connects the local bus to
+the 286 motherboard `pc286_at`. It applies the board's A20 mask to memory while
 preserving the high reset-ROM decode, and maps the 286 byte lanes to ISA
-byte and word requests. The AT decoder can accept individual INTA
-requests from the 286. The default paired request remains the PC386
-interface. The fabric bench runs a guest through PIT IRQ0 and IRET,
+byte and word requests. Each CPU INTA uses one ISA byte slot. The
+motherboard suppresses normal I/O strobes for that slot and routes the
+strobe to the PIC. The existing PC386 decoder and devices are unchanged. The fabric bench runs a guest through PIT IRQ0 and IRET,
 reads a 512-byte boot sector with ATA PIO, verifies it in RAM and
 executes it. The FreeDOS fabric test uses a variant of the test ROM
 that installs the IVT and BIOS Data Area. Its read-only BIOS drive A
 translates the pinned floppy image's CHS calls into ATA LBA reads on the
-same board. Keyboard events pass through the shared 8042 and IRQ1 to
+same board. The drive 80h variant reads CMOS type 47 geometry, executes
+the MBR and boots the FAT16 partition from LBA 63. Keyboard events pass through the shared 8042 and IRQ1 to
 the guest BIOS keyboard ring. The private game fixture forwards INTA pulses
 directly to its PIC. Production board memory and DMA arbitration, NMI,
 and interrupts between repeated string iterations remain open.

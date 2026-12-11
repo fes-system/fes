@@ -3026,10 +3026,9 @@ PC286_VGA_ROM := $(PC286_GAME_BUILD)/pc286-vgabios.bin
 PC286_VGA_RTL := $(addprefix $(PC286_AT)/rtl/,pc386_rate.sv pc386_io.sv pc386_ram.sv \
 	pc386_dispi.sv pc386_vga.sv pc386_vga_scanout.sv) $(PC286_AT)/sim/vga_replay_top.sv
 PC286_BOARD_RTL := $(addprefix $(PC286_AT)/rtl/,pc386_rate.sv pc386_io.sv pc386_pic.sv \
-	pc386_sysctl.sv pc386_kbc.sv pc386_rtc.sv pc386_ram.sv pc386_ata.sv pc386_fdc.sv \
-	pc386_dma2_registers.sv pc386_at_core.sv)
+	pc386_sysctl.sv pc386_kbc.sv pc386_rtc.sv pc386_ram.sv pc386_ata.sv)
 
-.PHONY: sim-fes-pc286 sim-fes-pc286-native sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-at-dos sim-fes-pc286-speaker sim-fes-pc286-at sim-fes-pc286-game pc286-test-rom pc286-at-build pc286-at-bus-build
+.PHONY: sim-fes-pc286 sim-fes-pc286-native sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-at-dos sim-fes-pc286-at-fixed sim-fes-pc286-speaker sim-fes-pc286-at sim-fes-pc286-game pc286-test-rom pc286-at-build pc286-at-bus-build
 sim-fes-pc286: sim-fes-pc286-native sim-fes-pc286-speaker
 
 pc286-test-rom:
@@ -3062,7 +3061,7 @@ pc286-at-bus-build:
 		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -Icores/fes-common/generated -I$(PC286_PIT) -I$(PC286_PIC) \
 		$(if $(VERILATOR_PROCASSINIT),$(PC286_AT)/sim/pc386_verilator_5054.vlt) \
 		$(wildcard $(PC286_PIT)/KF8253*.sv) $(wildcard $(PC286_PIC)/KF8259*.sv) \
-		cores/fes-common/rtl/fes_dma8237.sv $(PC286_BOARD_RTL) \
+		$(PC286_BOARD_RTL) $(PC286)/rtl/pc286_at.sv \
 		$(PC286_NATIVE_RTL) $(PC286)/rtl/pc286_native_cpu.sv $(PC286)/rtl/pc286_at_bus.sv \
 		$(PC286)/sim/native_at_bus_tb.sv
 
@@ -3078,6 +3077,15 @@ sim-fes-pc286-at-dos: pc286-test-rom pc286-at-bus-build
 	objcopy -O verilog -j .text --change-addresses 0xf0000 $(PC286_NATIVE_BUILD)/at-bus/dos.o $(PC286_NATIVE_BUILD)/at-bus/dos.hex
 	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb +freedos \
 		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/dos.hex)" "+disk=$(abspath $(PC286_FLOPPY))" \
+		"+kernel=$(abspath $(PC286_NATIVE_BUILD)/kernel.sys)"
+
+sim-fes-pc286-at-fixed: pc286-test-rom pc286-at-bus-build
+	$(PYTHON) $(PC286)/sim/build_fixed.py --download --output $(PC286_NATIVE_BUILD)/at-bus/fixed.img
+	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 \
+		-o $(PC286_NATIVE_BUILD)/at-bus/fixed.o $(PC286)/sim/bootstrap.S
+	objcopy -O verilog -j .text --change-addresses 0xf0000 $(PC286_NATIVE_BUILD)/at-bus/fixed.o $(PC286_NATIVE_BUILD)/at-bus/fixed.hex
+	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb +freedos +fixed \
+		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/fixed.hex)" "+disk=$(abspath $(PC286_NATIVE_BUILD)/at-bus/fixed.img)" \
 		"+kernel=$(abspath $(PC286_NATIVE_BUILD)/kernel.sys)"
 
 pc286-at-build: pc286-test-rom

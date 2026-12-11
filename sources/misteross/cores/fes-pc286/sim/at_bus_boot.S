@@ -68,7 +68,7 @@ boot:
     movb $0x7d, %al
     outb %al, $0xe9
 
-    /* Boot one sector through the real AT disk controller, LBA 1. */
+    /* Boot LBA 0x31234 through ATA so a truncated LBA cannot pass. */
     movw $0x3f6, %dx
     movb $2, %al
     outb %al, %dx
@@ -76,7 +76,8 @@ boot:
     movw %ax, %es
     cld
     movw $0x0600, %di
-    movw $1, %ax
+    movw $0x1234, %ax
+    movw $3, %dx
     call ata_read_sector
     jc bad_sector
     cmpw $0xaa55, 0x07fe

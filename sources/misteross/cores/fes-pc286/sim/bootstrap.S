@@ -1,10 +1,18 @@
 /* SPDX-License-Identifier: MIT */
 /* Test firmware only. The C++ fixture installs the IVT/BDA and supplies
  * disk data on a private byte-stream port. The ATA test configures its
- * own IVT/BDA and loads the same floppy image through ATA PIO. */
+ * own IVT/BDA and boots either the floppy image or a fixed disk over PIO. */
 .code16
 .arch i286
 rom_start:
+.ifdef PC286_ATA_FIXED
+.ifndef PC286_ATA_DOS
+.error "PC286_ATA_FIXED requires PC286_ATA_DOS"
+.endif
+.equ ATA_DRIVE, 0x80
+.else
+.equ ATA_DRIVE, 0
+.endif
 
 .org 0x100, 0xf4
 tty:
@@ -62,11 +70,12 @@ tty:
 
 .org 0x200, 0xf4
 disk:
+.ifdef PC286_ATA_DOS
+    cmpb $ATA_DRIVE, %dl
+    jne .Ldisk_absent
+.else
     testb %dl, %dl
     jz .Ldisk_function
-.ifdef PC286_ATA_DOS
-    jmp .Ldisk_absent
-.else
     cmpb $0x80, %dl
     jne .Ldisk_absent
     pushw %ax
@@ -87,15 +96,19 @@ disk:
     je .Ldisk_type
     cmpb $3, %ah
     jne .Ldisk_is_read
+.ifdef PC286_ATA_DOS
+    jmp .Ldisk_read_only
+.else
     testb %dl, %dl
     jz .Ldisk_read_only
     jmp .Ldisk_transfer
+.endif
 .Ldisk_is_read:
     cmpb $2, %ah
     jne .Ldisk_absent
 .Ldisk_transfer:
 .ifdef PC286_ATA_DOS
-    jmp ata_floppy_transfer
+    jmp ata_chs_transfer
 .else
     /* Record the function, count and CHS before changing registers. */
     pushw %bp
@@ -153,6 +166,16 @@ disk:
     movb $1, %ah       /* Floppy drive without a change line. */
     jmp .Ldisk_success
 .Lfixed_type:
+.ifdef PC286_ATA_DOS
+    call ata_geometry
+    jc .Ldisk_absent
+    pushw %dx
+    mulw %cx
+    popw %cx
+    mulw %cx
+    movw %dx, %cx
+    movw %ax, %dx
+.else
     inb $0xf8, %al
     movb %al, %cl
     inb $0xf9, %al
@@ -161,6 +184,7 @@ disk:
     movb %al, %dl
     inb $0xfb, %al
     movb %al, %dh
+.endif
     movb $3, %ah       /* Fixed disk, sector count in CX:DX. */
     jmp .Ldisk_success
 .Ldisk_geometry:
@@ -174,6 +198,18 @@ disk:
     movb $1, %bl       /* 360 KiB drive type. */
     jmp .Ldisk_geometry_success
 .Lfixed_geometry:
+.ifdef PC286_ATA_DOS
+    call ata_geometry
+    jc .Ldisk_absent
+    decw %ax           /* CH = last cylinder low byte, CL[7:6] = high bits. */
+    decw %cx
+    movb %cl, %dh
+    movb %al, %ch
+    shlb $6, %ah
+    movb %ah, %cl
+    orb %dl, %cl
+    movb $1, %dl
+.else
     inb $0xe7, %al
     movb %al, %ch
     inb $0xe8, %al
@@ -181,6 +217,7 @@ disk:
     inb $0xea, %al
     movb %al, %dh
     movb $1, %dl
+.endif
 .Ldisk_geometry_success:
     xorw %ax, %ax
 .Ldisk_success:
@@ -432,6 +469,7 @@ boot:
     movw $0x7c00, %bx
     movw $0x0201, %ax
     movw $1, %cx
+    movb $ATA_DRIVE, %dl
     int $0x13
     jc .Lboot_failed
     cmpw $0xaa55, 0x7dfe
@@ -542,7 +580,12 @@ ata_bios_init:
     ata_vector 0x1a, rtc
     ata_vector 0x1c, default_iret
     ata_vector 0x1e, floppy_parameters
+.ifdef PC286_ATA_FIXED
+    movw $0x20, 0x410
+    movb $1, 0x475
+.else
     movw $0x21, 0x410
+.endif
     movw $640, 0x413
     movw $0x1e, 0x41a
     movw $0x1e, 0x41c
@@ -560,68 +603,120 @@ ata_bios_init:
     outb %al, %dx
     ret
 
-ata_floppy_transfer:
-    /* Present the fixture's existing 40x2x9 geometry through INT 13h. */
-    pusha
-    movw %ax, %si
-    andw $0xff, %si
-    jz .Lfloppy_bad_request
-    cmpw $128, %si
-    ja .Lfloppy_bad_request
-    cmpb $40, %ch
-    jae .Lfloppy_bad_request
-    cmpb $1, %dh
-    ja .Lfloppy_bad_request
-    cmpb $1, %cl
-    jb .Lfloppy_bad_request
-    cmpb $9, %cl
-    ja .Lfloppy_bad_request
-
-    xorw %ax, %ax
-    movb %ch, %al
-    shlw $1, %ax
-    testb %dh, %dh
-    jz .Lfloppy_track
-    incw %ax
-.Lfloppy_track:
-    movw $9, %dx
-    mulw %dx
-    xorb %ch, %ch
-    addw %cx, %ax
-    decw %ax
-    movw %ax, %bp
-    addw %si, %ax
-    cmpw $720, %ax
-    ja .Lfloppy_bad_request
-
-    /* Require the entire ES:BX destination to fit in this segment. */
-    movw %si, %ax
-    movw $512, %dx
-    mulw %dx
-    addw %bx, %ax
-    adcw $0, %dx
-    testw %dx, %dx
-    jz .Lfloppy_read
+/* AX = cylinders, CX = heads, DX = sectors per track, CF on bad geometry.
+ * The AT RTC's user type 47 holds the same geometry used by the ATA device.
+ * Reject values outside the BIOS CHS and ATA head fields. */
+ata_geometry:
+.ifdef PC286_ATA_FIXED
+    cmos_read 0x19, %ah
+    cmpb $47, %ah
+    jne .Lchs_invalid
+    xorw %cx, %cx
+    xorw %dx, %dx
+    cmos_read 0x1d, %cl
+    cmos_read 0x23, %dl
+    cmos_read 0x1c, %ah
+    movb $0x1b, %al
+    outb %al, $0x70
+    inb $0x71, %al
     testw %ax, %ax
-    jnz .Lfloppy_bad_request
-.Lfloppy_read:
-    movw %bp, %ax
-    movw %bx, %di
+    jz .Lchs_invalid
+    cmpw $1024, %ax
+    ja .Lchs_invalid
+    testw %cx, %cx
+    jz .Lchs_invalid
+    cmpw $16, %cx
+    ja .Lchs_invalid
+    testw %dx, %dx
+    jz .Lchs_invalid
+    cmpw $63, %dx
+    ja .Lchs_invalid
+.else
+    movw $40, %ax
+    movw $2, %cx
+    movw $9, %dx
+.endif
+    clc
+    ret
+.ifdef PC286_ATA_FIXED
+.Lchs_invalid:
+    stc
+    ret
+.endif
+
+ata_chs_transfer:
+    pusha
+    movw %sp, %bp
+    andw $0xff, %ax
+    jz .Lchs_bad_request
+    cmpw $128, %ax
+    ja .Lchs_bad_request
+    movw %ax, %si
+
+    /* The final 512-byte sector must fit in the caller's ES segment. */
+    decw %ax
+    shlw $9, %ax
+    addw %bx, %ax
+    jc .Lchs_bad_request
+    cmpw $0xfe00, %ax
+    ja .Lchs_bad_request
+
+    call ata_geometry
+    jc .Lchs_bad_request
+    movw %dx, %di        /* Sectors per track. */
+    mulw %cx
+    movw %ax, %bx        /* Total tracks, at most 1024 * 16. */
+    movw 12(%bp), %ax    /* PUSHA saved CX. */
+    xchgb %ah, %al
+    shrb $6, %ah
+    mulw %cx             /* Cylinder * heads fits AX, leaving DX zero. */
+    movb 11(%bp), %dl    /* Saved DH. */
+    cmpw %cx, %dx
+    jae .Lchs_bad_request
+    addw %dx, %ax
+    cmpw %bx, %ax
+    jae .Lchs_bad_request
+    movw 12(%bp), %cx
+    andw $0x3f, %cx
+    jz .Lchs_bad_request
+    cmpw %di, %cx
+    ja .Lchs_bad_request
+    decw %cx             /* Sector offset within the starting track. */
+
+    /* Check the whole request before reading. If 65536 sectors or more
+     * remain from this track, even the largest offset + count fits. */
+    subw %ax, %bx
+    pushw %ax
+    movw %bx, %ax
+    mulw %di
+    movw %ax, %bx
+    popw %ax
+    testw %dx, %dx
+    jnz .Lchs_read
+    subw %cx, %bx
+    cmpw %si, %bx
+    jb .Lchs_bad_request
+.Lchs_read:
+    mulw %di
+    addw %cx, %ax
+    adcw $0, %dx
+    movw 8(%bp), %di     /* Saved BX. */
     cld
-.Lfloppy_next:
+.Lchs_next:
     call ata_read_sector
-    jc .Lfloppy_io_error
-    incw %ax
+    jc .Lchs_io_error
+    addw $1, %ax
+    adcw $0, %dx
     decw %si
-    jnz .Lfloppy_next
+    jnz .Lchs_next
     popa
     xorb %ah, %ah
     jmp .Ldisk_success
-.Lfloppy_bad_request:
+.Lchs_bad_request:
     popa
     movw $0x0400, %ax
     jmp .Ldisk_error
-.Lfloppy_io_error:
+.Lchs_io_error:
     popa
     movw $0x2000, %ax
     jmp .Ldisk_error

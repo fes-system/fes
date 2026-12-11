@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Read one ATA sector at 16-bit LBA AX into ES:DI. Advance DI by 512
+/* Read one ATA sector at 28-bit LBA DX:AX into ES:DI. Advance DI by 512
  * on success, returning CF on error. The caller sets DF clear and
  * selects polling mode in the device control register. */
 ata_read_sector:
@@ -8,8 +8,11 @@ ata_read_sector:
     pushw %cx
     pushw %dx
     movw %ax, %bx
+    movw %dx, %cx
+    movb %dh, %al
+    andb $0x0f, %al
+    orb $0xe0, %al
     movw $0x1f6, %dx
-    movb $0xe0, %al
     outb %al, %dx
     movw $0x1f2, %dx
     movb $1, %al
@@ -21,7 +24,7 @@ ata_read_sector:
     movb %bh, %al
     outb %al, %dx
     incw %dx
-    xorb %al, %al
+    movb %cl, %al
     outb %al, %dx
     movw $0x1f7, %dx
     movb $0x20, %al

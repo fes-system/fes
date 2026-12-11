@@ -607,7 +607,7 @@ SHARED_RTL = {
     'fes_video_part_direct.v': ('coleco', 'atari-st', 'pcxt'),
     'fes_video_part_scanlines.v': ('coleco', 'atari-st', 'pcxt'),
     'fes_display_plane.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'),
-    'fes_dma8237.sv': ('pcxt', 'pc286', 'pc386', 'pcp5'),
+    'fes_dma8237.sv': ('pcxt', 'pc386', 'pcp5'),
     'fes_display_cdc.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'),
 }
 # Apple II socket generator and card producer regenerate or build its RTL.
@@ -819,8 +819,7 @@ def fpga_cores(path):
             return ('pcxt', 'pc386'), 'PC/XT machine settings RTL and shared storage exchange suite'
         if parts[1] == 'fes-pc386' and parts[2:] in (
                 ('rtl', 'pc386_rate.sv'), ('rtl', 'pc386_io.sv'), ('rtl', 'pc386_sysctl.sv'),
-                ('rtl', 'pc386_at_core.sv'), ('rtl', 'pc386_ata.sv'), ('rtl', 'pc386_dma2_registers.sv'),
-                ('rtl', 'pc386_fdc.sv'), ('rtl', 'pc386_kbc.sv'), ('rtl', 'pc386_pic.sv'),
+                ('rtl', 'pc386_ata.sv'), ('rtl', 'pc386_kbc.sv'), ('rtl', 'pc386_pic.sv'),
                 ('rtl', 'pc386_ram.sv'), ('rtl', 'pc386_rtc.sv'), ('sim', 'pc386.vlt'),
                 ('sim', 'pc386_verilator_5054.vlt')):
             return ('pc286', 'pc386', 'pcp5'), 'AT motherboard and ISA simulation inputs'

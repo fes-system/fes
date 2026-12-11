@@ -41,11 +41,13 @@ vector until the CPU completes the second Tc of the vector acknowledge.
 The test exercises early and coincident responses, split RAM words, port B,
 multiplication and shifts.
 
-The same native target runs `sim-fes-pc286-at-bus` with the shared AT core
-on the 100 MHz fabric. The guest exercises 8042 and port A control of
+The same native target runs `sim-fes-pc286-at-bus` with the 286 AT devices
+on the 100 MHz fabric. The 286 routes each interrupt acknowledgement
+through a single ISA byte slot, gating the normal I/O strobes and sampling
+the PIC at phase 8. The PC386 paired-acknowledge input stays idle. The guest exercises 8042 and port A control of
 A20, byte and word ISA accesses, PIT2 speaker output, and two independent
 PIC acknowledge cycles for IRQ0. It returns through IRET, then reads
-and executes a test boot sector using ATA PIO. The bench checks all
+and executes a test boot sector at LBA 201,268 using ATA PIO. The bench checks all
 512 sector bytes in RAM, the 64 disk beats and 256 word reads. A short
 port B IN/OR/OUT sequence measures 134 fabric clocks (1.34 µs) from the
 read strobe to the write strobe on this path. The ATA sector and RAM are
@@ -99,6 +101,22 @@ unshifted US keys and fills the BIOS keyboard ring. The bench checks all
 30 interrupts for `TYPE FESXT.TXT`, the file contents, the additional ATA
 reads and the return to the prompt. The simulation maps the image directly
 into the ATA backing store.
+
+Run `make -C sources/misteross sim-fes-pc286-at-fixed` for the
+partitioned FAT16 test. It builds a private, reproducible disk under
+`build/sim` from the pinned Free FDISK MBR, FreeDOS FAT16 boot code
+and the 286-compatible kernel and shell from the same floppy. The first
+build fetches missing locked sources and NASM. The test uses
+`SWITCHES=/F` to skip the startup delay. It checks the MBR at LBA 0,
+the volume boot sector at LBA 63 and the loaded kernel before the
+keyboard and file-read checks at `C:\>`.
+
+The test BIOS reads drive 80h geometry from the RTC type 47 fields.
+Its CHS conversion validates the whole request and destination before
+programming the ATA registers, including the high LBA bytes. Both tests
+use read-only backing. The 24-bit disk beat address limits this model
+to 128 MiB. The fixture has 260 cylinders, 16 heads and 63 sectors per
+track.
 
 ## FreeDOS and the diagnostic game fixture
 
