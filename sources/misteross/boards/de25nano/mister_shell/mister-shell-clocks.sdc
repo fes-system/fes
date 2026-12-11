@@ -2,9 +2,10 @@
 #
 # The shell uses the same qualified board, reset and fabric shell as MENU and
 # the standard machines: select only its display hierarchy in that shared
-# constraint. One PLL on CLOCK1_50 makes the machine clock (50 MHz, the
-# core's CLK_50M) and the audio master clock; the core's own IOPLL cascades
-# from the machine clock, and Quartus derives its outputs from the IP. No
+# constraint. The machine clock is CLOCK1_50 itself (50 MHz, the core's
+# CLK_50M); the PLL on that pin makes the audio master clock. The core's own
+# IOPLL takes the machine clock as its reference, and Quartus derives its
+# outputs from the IP. No
 # clock group is cut, so an unnamed crossing is timed. Every crossing the
 # shell makes is named here: a single-bit level or toggle enters one first
 # synchronizer stage, and a word held behind its toggle is a bounded bundle.
@@ -13,7 +14,10 @@ source [file join [file dirname [info script]] clocks.sdc]
 unset fes_de25_standard_endpoint
 set base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
 
-# One launch register into one first-stage D pin.
+# One launch register into one first-stage D pin. The display's drained
+# synchronizer is not here: nothing in 1.0 reads the display's quiesced state
+# (the transport reports DISPLAY_BUSY from its own command handshake), so
+# synthesis removes it.
 foreach {label source head} {
     core_reset {core_reset_source} {core_reset_sync[0]}
     gp_request {gp_crossing|request_toggle} {gp_crossing|request_sync[0]}
@@ -24,7 +28,6 @@ foreach {label source head} {
     picture_valid {scaler|valid} {transport|picture_valid_sync[0]}
     picture_publish {scaler|pub_toggle} {scaler|pub_sync[0]}
     execution {core_reset_sync[1]} {display|execution_sync[0]}
-    drained {display|quiesced_source} {display|quiesced_sync[0]}
     request {display|crossing|request_tag} {display|crossing|request_sync[0]}
     response {display|crossing|response_tag} {display|crossing|response_sync[0]}
 } {
@@ -42,6 +45,30 @@ foreach {label source head} {
 set out_vs_head [get_pins -compatibility_mode -nocase "${base}|link|out_vs_sync[0]|d"]
 if {[get_collection_size $out_vs_head] != 1} {error "DE25 MiSTer shell output vsync synchronizer changed"}
 set_false_path -to $out_vs_head
+
+# hps_io's video_calc measures the core's raster and the output raster on
+# HPS_BUS[43], which is the shell's clk_sys. The core's vs/hs/de and the
+# output vsync each enter one first-stage register there, the same as
+# out_vs_sync above, and only that stage's D pin is asynchronous ingress.
+# The core's own clock reads the clk_100 measurement words into dout when the
+# host asks for them over UIO. As upstream, which cuts these clock groups
+# whole, a read that lands on an update may tear one word; the host reads
+# video information again on every resolution change. The fork's hps_io
+# instance name is its own, so the hierarchy below emu is a wildcard and
+# exactly one video_calc must match.
+foreach head {vs_sync hs_sync de_sync vs_hdmi_sync} {
+    set calc_head [get_pins -compatibility_mode -nocase "${base}|emu|*|video_calc|${head}|d"]
+    if {[get_collection_size $calc_head] != 1} {error "DE25 MiSTer shell video_calc $head synchronizer changed"}
+    set_false_path -to $calc_head
+}
+set calc_words [get_registers [list "${base}|emu|*|video_calc|vid_htime[*]" "${base}|emu|*|video_calc|vid_vtime[*]" \
+    "${base}|emu|*|video_calc|vid_pix[*]" "${base}|emu|*|video_calc|vid_vtime_hdmi[*]"]]
+set calc_dout [get_registers "${base}|emu|*|video_calc|dout[*]"]
+if {[get_collection_size $calc_words] == 0 || [get_collection_size $calc_words] > 128 ||
+    [get_collection_size $calc_dout] == 0 || [get_collection_size $calc_dout] > 16} {
+    error "DE25 MiSTer shell video_calc measurement words changed"
+}
+set_false_path -from $calc_words -to $calc_dout
 
 # RESET is asynchronous to the core by upstream's contract (sys_top drives it
 # from its own clock). It is one machine-clock register, held for the whole
@@ -85,16 +112,26 @@ foreach {label source sink minimum maximum} {
     set_data_delay 10.000 -from $launches -to $captures
     set_max_skew 10.000 -from $launches -to $captures
     set_max_delay 10.000 -from $launches -to $captures
-    set_min_delay 0.000 -from $launches -to $captures
+    if {[string match gp_* $label]} {
+        # The GP captures are enabled only after the toggle's two-stage
+        # synchronizer, so the word has been stable for at least two receiving
+        # clock edges. The core's IOPLL takes CLK_50M through the core clock
+        # network, so its tree arrives 3-5 ns after clk_sys's and a zero hold
+        # bound cannot be padded at every corner. Hold is checked one receiving
+        # edge earlier instead (a set_min_delay would override this).
+        set_multicycle_path -hold -end 1 -from $launches -to $captures
+    } else {
+        set_min_delay 0.000 -from $launches -to $captures
+    }
 }
 
-# AUDIO_L/R/S as sys_top takes them: sampled into the shell's clock by a
-# plain register stage, because the core's audio clock is its own. A sample
-# can mix two adjacent core samples; the skew bound keeps that to one
-# machine-clock edge in a million. The later stages stay timed.
-set audio_launch [get_registers "${base}|emu|*"]
-set audio_capture [get_registers "${base}|left_q[*] ${base}|right_q[*] ${base}|signed_q"]
-if {[get_collection_size $audio_capture] == 0 || [get_collection_size $audio_capture] > 33} {
+# AUDIO_L/R/S as sys_top takes them: the shell registers them in the core's
+# I/O clock, then samples those into the machine clock by a plain register
+# stage. A sample can mix two adjacent core samples; the skew bound keeps that
+# to one machine-clock edge in a million. The later stages stay timed.
+set audio_launch [get_registers [list "${base}|core_left[*]" "${base}|core_right[*]" "${base}|core_signed"]]
+set audio_capture [get_registers [list "${base}|left_q[*]" "${base}|right_q[*]" "${base}|signed_q"]]
+if {[get_collection_size $audio_launch] != 33 || [get_collection_size $audio_capture] != 33} {
     error "DE25 MiSTer shell audio capture endpoints changed"
 }
 set_net_delay -max 10.000 -from $audio_launch -to $audio_capture

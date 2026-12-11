@@ -87,6 +87,18 @@ local function build_list()
     if not art then
       art = { mark = family.variants[1].mark, short = family.label, ground = GROUNDS[(M.hash(family.id) % #GROUNDS) + 1] }
     end
+    -- The catalog icon of the family's first model that has one wins over
+    -- embedded art.
+    for _, variant in ipairs(family.variants) do
+      if variant.icon then
+        local copy = {}
+        for k, v in pairs(art) do copy[k] = v end
+        copy.core_icon = variant.id
+        copy.core_icon_digest = variant.icon
+        art = copy
+        break
+      end
+    end
     list[#list + 1] = { id = family.id, label = family.label, variants = family.variants, art = art }
   end
 end
@@ -692,8 +704,18 @@ local function icon_handle(path)
   return cached
 end
 
+-- Core icons are asked for on every draw: the launcher keeps the handle,
+-- and asking again lets an icon that was still downloading appear.
+local function core_icon_handle(core_id, digest)
+  if not core_id or not image or not image.core_icon then return nil end
+  local handle = image.core_icon(core_id, digest or "")
+  if not handle or not handle.ready or handle.err then return nil end
+  return handle
+end
+
 function M.icon(f)
-  return icon_handle(f and f.art and f.art.icon)
+  local art = f and f.art
+  return core_icon_handle(art and art.core_icon, art and art.core_icon_digest) or icon_handle(art and art.icon)
 end
 
 function M.icon_for(core_id)

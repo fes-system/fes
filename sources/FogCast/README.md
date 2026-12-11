@@ -524,6 +524,14 @@ generation, and required active interfaces to match that inspected package.
 There is no browser file picker. Tenfoot types or pastes a local path with
 the gamepad OSK and POSTs the file bytes.
 
+A sealed manifest may carry one optional `[source]` table (ADR 0011): the
+package's SPDX `license`, its source `repository` and `revision`, an optional
+`upstream_repository`/`upstream_revision` pair, and a plain-text `notice` of
+at most 48 KiB (copyright lines per licence). The reader admits only those
+keys, validates them like the other manifest fields, and copies them into the
+inspection; being manifest bytes, they are part of the package identity.
+Licence texts themselves ship with the kit software, keyed by SPDX id.
+
 ## Repository boundaries
 
 These are modules in the FES repository. The product route builds each core

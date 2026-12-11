@@ -234,6 +234,17 @@ def top_after(spec, model=None):
     if own:
         top = replace_once(top, SHARED_PLL_COMMENT,
                            spec.model_clock(model)["pll_comment"] if per_model_clocks(spec) else spec.PLL_COMMENT)
+    if getattr(spec, "MACHINE_CLOCK_PIN", None):
+        # The machine clock is the board oscillator itself, as a core clock;
+        # the PLL keeps only the audio master. A MiSTer core's own IOPLL
+        # takes its reference from that core clock: an IOPLL in this pin's
+        # HVIO bank cannot feed another through the core clock network.
+        if spec.MACHINE_CLOCK_PIN != "CLOCK1_50":
+            raise ValueError(spec.NAME + " names a machine clock pin other than CLOCK1_50")
+        top = replace_once(top, ".outclk_0(machine_clk),", ".outclk_0(),")
+        top = replace_once(top, "wire machine_clk, machine_audio_clk, machine_pll_locked;\n",
+                           "wire machine_clk, machine_audio_clk, machine_pll_locked;\n"
+                           "assign machine_clk = CLOCK1_50;\n")
     if sdram_clocks:
         if not sdram:
             raise ValueError(spec.NAME + " names SDRAM clocks without board SDRAM")

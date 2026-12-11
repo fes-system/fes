@@ -100,6 +100,10 @@ MACHINE_PLLS = {'fes.spectrum': SHARED_PLL, 'fes.spectrum128': SHARED_PLL, 'fes.
 PER_MODEL_PLLS = {'fes.pc386': 'boards/de25nano/pc386/model_clocks.py',
                   'fes.pcp5': 'boards/de25nano/pcp5/clocks.py',
                   'fes.ramtest': 'boards/de25nano/ramtest_managed/model_clocks.py'}
+# Every MiSTer port shares the DE25 MiSTer shell's PLL. Its machine clock is
+# CLOCK1_50 itself (the core's IOPLL takes it through the core clock network),
+# so output 0 is left unconnected and the PLL makes only the audio master.
+MISTER_PLL = ('boards/de25nano/mister_shell/machine_pll.ip', 'fe93f13bcf45bfda177d48549edfc5ed31350f5bec8f75c17057d01a15c62905')
 # The board writes every machine's PLL IP into its project as this file.
 COMPILED_PLL = 'machine_pll.ip'
 
@@ -119,6 +123,8 @@ def machine_pll(params):
     """The pinned PLL IP (path, SHA-256) of a record's core and model, or None."""
     if params.get('core_id') in MACHINE_PLLS:
         return MACHINE_PLLS[params['core_id']]
+    if async_inputs.mister_port(params):
+        return MISTER_PLL
     entry = model_clock(params)
     if entry is None:
         return None
@@ -195,7 +201,8 @@ def eligible_machine(directory, record):
                 'expansion_socket': False, 'audio_clock_reference_policy': MACHINE_POLICY}
     pll = machine_pll(params)
     require(pll is not None and
-            (params.get('programming_profile') == 'de25-linux-computer-v1' or async_inputs.native_upload_shell(params)) and
+            (params.get('programming_profile') == 'de25-linux-computer-v1' or async_inputs.native_upload_shell(params) or
+             async_inputs.mister_port(params)) and
             all(type(params.get(k)) is type(v) and params[k] == v for k, v in expected.items()),
             'requires a standard machine-PLL profile')
     sources = {**MACHINE_SOURCES, pll[0]: pll[1]}
@@ -214,8 +221,10 @@ def eligible_machine(directory, record):
     top = project / 'golden_top.v'
     require(not top.is_symlink(), 'linked compiled audio wrapper')
     text = ' '.join(top.read_text().split())
+    port = async_inputs.mister_port(params)
+    require(not port or text.count('assign machine_clk = CLOCK1_50;') == 1, 'MiSTer shell machine clock changed')
     wiring = '''machine_pll fes_machine_pll (
-      .refclk(CLOCK1_50), .rst(!top_reset_n), .outclk_0(machine_clk), .outclk_1(machine_audio_clk),
+      .refclk(CLOCK1_50), .rst(!top_reset_n), ''' + ('.outclk_0()' if port else '.outclk_0(machine_clk)') + ''', .outclk_1(machine_audio_clk),
       ''' + machine_pll_outputs(params) + '''
       .locked(machine_pll_locked) );
       fes_de25_machine_audio fes_audio_inst (

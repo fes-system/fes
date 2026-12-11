@@ -220,6 +220,8 @@ jobs:
             platform/go.sum
       - run: |
           make check
+      - name: MiSTer port pins
+        run: python3 scripts/ports.py check --paths-json-file "$RUNNER_TEMP/fes-ci-plan/changed-paths.json"
       - name: Unused Go code
         run: python3 scripts/check_deadcode.py --paths-json-file "$RUNNER_TEMP/fes-ci-plan/changed-paths.json"
       - name: Go vet

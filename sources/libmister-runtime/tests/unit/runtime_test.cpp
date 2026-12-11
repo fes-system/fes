@@ -2825,13 +2825,37 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(runtime.LoadCore("/fixture", pkg).ok());
 	const auto gen = runtime.status().generation;
 
-	// Showing the session display alone (Tenfoot surround / room overlay) must NOT suppress presenter.
+	// DE25 pc386 load auto-starts CPU HDMI (beam, bilinear, none, stripes=8) with presenter suppressed.
+	assert(hardware.cpu_hdmi_presenter_suppressed);
+	assert((hardware.presenter_suppress_history == std::vector<bool>{true}));
+	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
+	assert(st.state == "running");
+	assert(st.mode == mister::CpuHdmiDeliveryMode::beam);
+	assert(st.scale == mister::CpuHdmiScaleMode::bilinear);
+	assert(st.crt == mister::CpuHdmiCrtMode::none);
+	assert(st.stripes == 8);
+	assert(!runtime.status().menu_display.available);
+
+	// Identical start request is an idempotent no-op (no close/reopen).
+	mister::CpuHdmiRequest default_req;
+	default_req.action = mister::CpuHdmiAction::start;
+	default_req.mode = mister::CpuHdmiDeliveryMode::beam;
+	default_req.scale = mister::CpuHdmiScaleMode::bilinear;
+	default_req.crt = mister::CpuHdmiCrtMode::none;
+	default_req.stripes = 8;
+	assert(runtime.CpuHdmi(default_req, &st).ok());
+	assert(st.state == "running");
+	assert((hardware.presenter_suppress_history == std::vector<bool>{true}));
+
+	// Opening session display overlay while auto-started binds memfd and keeps CPU HDMI running.
 	assert(runtime.SetSessionDisplay(pkg, gen, true, false).ok());
-	assert(!hardware.cpu_hdmi_presenter_suppressed);
-	assert(hardware.presenter_suppress_history.empty());
+	assert(runtime.status().menu_display.available);
+	assert(!runtime.status().menu_display.blitter);
+	assert(!runtime.status().menu_display.frame_mapping);
+	assert(hardware.cpu_hdmi_presenter_suppressed);
 	const auto hw_menu_gen = runtime.status().menu_display.generation;
 
-	// Start runs CPU HDMI worker, enables presenter suppression, and rebinds open overlay to memfd.
+	// Different config reconfigures cleanly in place, keeps presenter suppressed, and bumps overlay generation.
 	assert(runtime.CpuHdmi(req, &st).ok());
 	assert(st.state == "running");
 	assert(st.mode == mister::CpuHdmiDeliveryMode::stripe);
@@ -2843,6 +2867,7 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(!runtime.status().menu_display.frame_mapping);
 	assert(runtime.status().menu_display.generation != hw_menu_gen);
 	assert(hardware.cpu_hdmi_presenter_suppressed);
+	assert((hardware.presenter_suppress_history == std::vector<bool>{true, false, true}));
 
 	// External menu overlay operations now succeed through CpuHdmi memfd while running.
 	int shared_fd = -1;
@@ -2918,6 +2943,12 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(runtime.status().menu_display.available);
 	assert(runtime.status().menu_display.launcher_focus);
 
+	// Toggling session display while CPU HDMI is stopped must NOT suppress presenter.
+	assert(runtime.SetSessionDisplay(pkg, gen, true, false).ok());
+	assert(!hardware.cpu_hdmi_presenter_suppressed);
+	assert((hardware.presenter_suppress_history == std::vector<bool>{true, false, true, false}));
+	assert(runtime.SetSessionDisplay(pkg, gen, true, true).ok());
+
 	// Starting CPU HDMI while launcher ALREADY holds focus succeeds and keeps overlay open!
 	(void)munmap(ov_map, 2u * 4u * 1024u * 1024u);
 	assert(runtime.CpuHdmi(req, &st).ok());
@@ -2928,13 +2959,34 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(runtime.Stop().ok());
 	assert(rig.closed.load());
 	assert(!hardware.cpu_hdmi_presenter_suppressed);
-	assert((hardware.presenter_suppress_history == std::vector<bool>{true, false, true, false}));
+	assert((hardware.presenter_suppress_history == std::vector<bool>{true, false, true, false, true, false}));
 	{
 		mister::CpuHdmiRequest status_req;
 		status_req.action = mister::CpuHdmiAction::status;
 		assert(runtime.CpuHdmi(status_req, &st).ok());
 		assert(st.state == "stopped");
 	}
+
+	// If CPU HDMI auto-start fails (e.g. backend Open failure), LoadCore still succeeds cleanly
+	// without presenter suppression or leaving a blank session display open.
+	class FailingBackend final : public mister::CpuHdmiBackend {
+	public:
+		mister::Error Open(mister::CpuHdmiMapping*) override { return {mister::ErrorCode::io_failed, "injected open failure", "test"}; }
+		void Close() override {}
+		mister::Error BackSlot(std::uint8_t*) override { return {mister::ErrorCode::busy, "unused"}; }
+		mister::Error Present(std::uint8_t, std::uint32_t, mister::MenuDisplayInfo*) override { return {mister::ErrorCode::busy, "unused"}; }
+	};
+	hardware.presenter_suppress_history.clear();
+	runtime.SetCpuHdmiBackendFactory([] {
+		return std::unique_ptr<mister::CpuHdmiBackend>(new FailingBackend());
+	});
+	assert(runtime.LoadCore("/fixture", pkg).ok());
+	assert(!hardware.cpu_hdmi_presenter_suppressed);
+	assert(hardware.presenter_suppress_history.empty());
+	assert(!hardware.menu_display().available);
+	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
+	assert(st.state != "running");
+	assert(runtime.Stop().ok());
 }
 #endif
 

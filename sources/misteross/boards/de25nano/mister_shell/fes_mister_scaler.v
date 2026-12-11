@@ -82,7 +82,7 @@ module fes_mister_scaler #(
     end
 
     // --------------------------------------------------------- reader (HDMI)
-    (* async_reg = "true" *) reg [2:0] pub_sync = 3'd0;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [2:0] pub_sync = 3'd0;
     reg pub_seen = 1'b0;
     // The writer holds a published word for a whole source frame after its
     // toggle moves, so the reader copies it as soon as the toggle arrives and
@@ -234,7 +234,7 @@ module fes_mister_scaler #(
                 end else if (v_next > top && v_next < top + pic_h) begin
                     if (sub_y == scale - 4'd1) begin
                         sub_y <= 4'd0;
-                        row_base <= row_base + src_w[ADDR_BITS-1:0];
+                        row_base <= row_base + {{(ADDR_BITS-12){1'b0}}, src_w};
                     end else sub_y <= sub_y + 4'd1;
                 end
             end
@@ -250,7 +250,7 @@ module fes_mister_scaler #(
             end else begin
                 acc <= acc + src_w;
             end
-            raddr <= row_base + col[ADDR_BITS-1:0];
+            raddr <= row_base + {{(ADDR_BITS-12){1'b0}}, col};
 
             pic_pipe <= {pic_pipe[1:0], in_rows && in_cols};
             de_pipe <= {de_pipe[1:0], h < H_ACTIVE && v < V_ACTIVE};

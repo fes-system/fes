@@ -22,6 +22,23 @@ one of these holds (`scripts/core_ownership.py`):
 * Someone asks: dispatch the nightly with `rebuild` set to cells such as
   `de10-nano/fes.zx81`, or run with `--rebuild BOARD/CORE`.
 
+A MiSTer port ([ADR 0011](adr/0011-mister-ports-as-forks.md)) is a DE25 cell
+whose recipe comes from its row in [config/ports.toml](../config/ports.toml):
+the generic producer
+`sources/misteross/boards/de25nano/producers/build_mister_port_package.py`
+with the fork and pinned commit as producer options. A moved pin is a new
+recipe, so the cell is stale; the port owns no paths in
+`core-ownership.toml`, only that producer and the board's Quartus lock. Its
+package declares `fes.mister-shell`, so a major bump of the DE25 MiSTer shell
+rebuilds every port and a minor bump rebuilds none. The producer fetches the
+fork into the shared cache, refuses a pin that is not on the fork's `fes`
+branch, exports the pinned commit without upstream `sys/`, and refuses a
+port whose committed `fes/licenses.json` is stale or fails the licence gate
+(`sources/misteross/scripts/port_licenses.py`). The nightly catalog takes a
+qualified port's row from the fork's `fes/port.toml` at the pin
+(`scripts/ports.py`), never from `official.toml`; main CI fetches and checks
+every pin when the registry changes.
+
 Shared RTL, generators and board infrastructure behave like a statically
 linked library: a change there reaches a core the next time that core is
 built. The nightly still runs every core's full simulations, and a failure

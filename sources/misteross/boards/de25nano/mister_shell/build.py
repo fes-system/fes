@@ -6,7 +6,8 @@ replaces its sys/ and its sys_top: the core's `emu` runs as the managed
 board's machine component (fes_de25_mister_shell.v), with the shared machine
 board's HDMI, display plane, audio and HPS bridge (../machine/board.py). The
 core's own PLL is regenerated for Agilex 5 from its altera_pll settings as an
-IOPLL that cascades from the 50 MHz machine clock.
+IOPLL whose reference is CLOCK1_50, the 50 MHz machine clock, through the
+core clock network.
 
 `project`, `generate` and `build` select, generate and compile one port as a
 diagnostic candidate, as the standard machines' build.py do. The port
@@ -42,15 +43,20 @@ MODELS = {"port": None}
 ASSIGNMENTS = ()
 # The core's memory is its own block RAM: 1.0 offers no SDRAM or DDRAM.
 BOARD_SDRAM = False
-# The machine clock is the core's CLK_50M; the core's PLL cascades from it.
+# The machine clock is the core's CLK_50M and its PLL's reference.
 MACHINE_HZ = 50000000
 PLL_IP = SHELL + "machine_pll.ip"
 PLL_PARAMETERS = {"gui_number_of_clocks": "2", "gui_output_clock_frequency0": "50.0",
-                  "gui_output_clock_frequency1": "12.288"}
+                  "gui_output_clock_frequency1": "12.288136"}
 SDRAM_CLOCKS = ()
+# CLK_50M is CLOCK1_50 itself (MACHINE_CLOCK_PIN), and the core's IOPLL takes
+# it through the core clock network. The machine PLL in that pin's HVIO bank
+# cannot feed another IOPLL that way, so it makes only the audio master; its
+# 50 MHz output 0 is left unconnected.
+MACHINE_CLOCK_PIN = "CLOCK1_50"
 PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose pin can feed no
-// second one: 50 MHz for the MiSTer core's CLK_50M, from which the core's own
-// IOPLL cascades, and the audio master clock.
+// second one: the audio master clock. The machine clock, the MiSTer core's
+// CLK_50M, is CLOCK1_50 itself.
 """
 # The reviewed peripheral subsystem Qsys writes for the shell's component
 # (Quartus Pro 26.3, Template_MiSTer). It is the standard machine parent with
@@ -62,7 +68,9 @@ LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_
                "fes_mister_hps_link.v", "fes_mister_scaler.v", "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
                "sys/hps_io.sv", "sys/emu_ports.vh", "port.py", "build.py")
-SOURCES = {SHELL + name for name in LOCAL_FILES}
+# The shell's reviewed signoff findings (../scanout/machine_findings.py) are in
+# its closure, so the record pins the table the package gate reads.
+SOURCES = {SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")}
 # Files the shell writes into the project for the core's PLL; the board's QSF names them.
 IP_FILES = ("fes_mister_core_pll.ip",)
 # The device the IOPLL is generated for (the board's machine PLL is the same part).
@@ -205,6 +213,25 @@ def pll_request(pll):
     return parameters
 
 
+def record_parameters(spec, provenance=None):
+    """The build record's parameters, which are flat strings: the core PLL
+    request as canonical JSON, a digest of the port's source map (its files
+    are build inputs already), and each provenance field as port_<field>."""
+    parameters = {"core_pll_request": json.dumps(spec.pll_request, sort_keys=True, separators=(",", ":")),
+                  "port_sources_sha256": sha(json.dumps(spec.EXTERNAL_SHA256, sort_keys=True,
+                                                        separators=(",", ":")).encode())}
+    for field, value in (provenance or {}).items():
+        parameters["port_" + field] = value
+    # The port's own reviewed findings (config/port-signoff/<core_id>.toml);
+    # without a table, its findings stay unreviewed and the package gate refuses.
+    from boards.de25nano.scanout import machine_findings
+    parameters["signoff_findings_review_policy"] = machine_findings.PORT_POLICY
+    table = machine_findings.port_table_sha256(spec.CORE_ID)
+    if table is not None:
+        parameters["port_signoff_sha256"] = table
+    return parameters
+
+
 def port_spec(tree, core_id):
     """The machine board spec of one port: this module's constants with the port's files."""
     tree = Path(tree).resolve()
@@ -220,7 +247,7 @@ def port_spec(tree, core_id):
     spec.__doc__ = __doc__
     for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MODELS", "ASSIGNMENTS", "BOARD_SDRAM",
                  "MACHINE_HZ", "PLL_IP", "PLL_PARAMETERS", "SDRAM_CLOCKS", "PLL_COMMENT", "PARENT_SHA256",
-                 "SOURCES", "IP_FILES"):
+                 "SOURCES", "IP_FILES", "MACHINE_CLOCK_PIN"):
         setattr(spec, name, globals()[name])
     spec.CORE_ID = core_id
     spec.board = board
@@ -235,8 +262,7 @@ def port_spec(tree, core_id):
     spec.component_files = lambda sources: component_files(spec, sources)
     spec.project_files = lambda sources: {}
     spec.generate_ip = lambda project, tool: generate_core_pll(spec, project, tool)
-    spec.record_parameters = lambda root: {"core_pll_request": dict(request),
-                                           "port_sources_sha256": dict(spec.EXTERNAL_SHA256)}
+    spec.record_parameters = lambda root: record_parameters(spec)
     # What the shared producer's tool locator reads from a spec.
     spec.HERE, spec.load = HERE, load
     return spec
@@ -374,7 +400,9 @@ def _machine(spec=None, port_source=None, root=None):
         def manifest(self, record, payload):
             fields = json.loads(record)
             parameters = fields["parameters"]
-            return machine.encode_manifest({"format": 2,
+            # A port's licence and corresponding-source notice (ADR 0011).
+            source = {"source": port_source.manifest_source()} if port_source is not None else {}
+            return machine.encode_manifest({"format": 2, **source,
                 "core": {"id": parameters["core_id"], "name": self.name, "version": self.version,
                          "description": self.descriptions[parameters["model"]]},
                 "target": {"platform": "de25_nano", "device": machine.DEVICE,
@@ -400,9 +428,7 @@ def _port_spec(port_source, core_id=None):
     if core_id is not None and core_id != port_source.core_id:
         raise PortSpecError("the port's core id differs from its source's")
     provenance = port_source.provenance()
-    request = spec.pll_request
-    spec.record_parameters = lambda root: {"port": dict(provenance), "core_pll_request": dict(request),
-                                           "port_sources_sha256": dict(spec.EXTERNAL_SHA256)}
+    spec.record_parameters = lambda root: record_parameters(spec, provenance)
     return spec
 
 

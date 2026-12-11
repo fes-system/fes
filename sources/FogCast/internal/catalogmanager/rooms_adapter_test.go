@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -51,6 +52,9 @@ func TestRoomsAdapterSnapshotAndInstall(t *testing.T) {
 			Standing:  corecatalog.StandingTier1,
 			Version:   "1.0.0",
 			License:   "MIT",
+			Homepage:  "https://github.com/fes-system/fes",
+			Source:    &corecatalog.SourceV2{Repo: "https://github.com/fes-system/fes", Commit: strings.Repeat("c", 40)},
+			Credits:   []string{"FES"},
 			Compatibility: corecatalog.CompatibilityV2{
 				Platform:           "de10_nano",
 				ProgrammingProfile: "fes-gp-v1",
@@ -174,6 +178,10 @@ func TestRoomsAdapterSnapshotAndInstall(t *testing.T) {
 	snap, err := adapter.Snapshot(context.Background(), false)
 	if err != nil || !snap.CanRemoveCore || len(snap.Cores) != 1 || snap.Cores[0].Installed || len(snap.Themes) != 1 || !snap.Themes[0].UpdateAvailable || len(snap.Rooms) != 0 {
 		t.Fatalf("Snapshot = %+v, %v", snap, err)
+	}
+	if got := snap.Cores[0]; got.Homepage != "https://github.com/fes-system/fes" || got.SourceRepo != "https://github.com/fes-system/fes" ||
+		got.SourceCommit != strings.Repeat("c", 40) || got.UpstreamRepo != "" || len(got.Credits) != 1 || got.Credits[0] != "FES" {
+		t.Fatalf("source fields = %+v", got)
 	}
 	if _, err := adapter.InstallRoom(context.Background(), "official", "future-room"); err == nil {
 		t.Fatal("InstallRoom accepted a pack requiring a newer UI API")
