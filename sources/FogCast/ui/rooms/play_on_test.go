@@ -1,0 +1,121 @@
+package rooms
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
+)
+
+type releaseFakeServices struct {
+	windowedFakeServices
+	releases map[string][]hostclient.Game
+}
+
+func (f *releaseFakeServices) GameReleases(_ context.Context, key string) ([]hostclient.Game, error) {
+	return f.releases[key], nil
+}
+
+func playOnPresentations() []corecatalog.CoreV2 {
+	var out []corecatalog.CoreV2
+	for _, c := range coreinfotest.Cores() {
+		switch c.CoreID {
+		case "fes.spectrum", "fes.c64":
+			out = append(out, c)
+		case "fes.sms":
+			c.Presentation = &corecatalog.PresentationV2{FamilyLabel: "Master System"}
+			out = append(out, c)
+			port := c
+			port.CoreID = "mister.sms"
+			port.Origin = corecatalog.OriginMiSTerPort
+			port.Presentation = &corecatalog.PresentationV2{FamilyLabel: "Master System", Model: "MiSTer port"}
+			out = append(out, port)
+		}
+	}
+	return out
+}
+
+func TestPlayOnPairsReleasesWithCoresAndRemembersPick(t *testing.T) {
+	svc := &releaseFakeServices{
+		windowedFakeServices: windowedFakeServices{fakeServices: fakeServices{games: []hostclient.Game{
+			{ID: "fpga-elite-spectrum", Title: "Elite", System: "fpga", GameKey: "elite", Launchable: true, RootOnline: true, State: "available"},
+		}}},
+		releases: map[string][]hostclient.Game{"elite": {
+			{ID: "fpga-elite-spectrum", Title: "Elite", System: "fpga", CoreID: "fes.spectrum", GameKey: "elite", Launchable: true, RootOnline: true, State: "available"},
+			{ID: "fpga-elite-c64", Title: "Elite", System: "fpga", CoreID: "fes.c64", GameKey: "elite", RootOnline: true, State: "available"},
+			{ID: "sms-elite", Title: "Elite", System: "sms", GameKey: "elite", Launchable: true, RootOnline: true, State: "available"},
+		}},
+	}
+	script := `
+		local play_on = require "play_on"
+		function load()
+			library.window({ limit = 24, by_game = true }, function(page, err)
+				assert(not err, err)
+				assert(page.games[1].game_key == "elite", "window row has no game_key")
+				play_on.load("elite", function(rows, err2)
+					assert(not err2, err2)
+					local seen = {}
+					for i, row in ipairs(rows) do
+						seen[i] = row.core_id .. ":" .. row.system .. ":" .. row.word .. ":" .. tostring(row.port)
+					end
+					local first = play_on.default(rows).core_id
+					play_on.pick(rows[2])
+					store.set("done", { rows = table.concat(seen, ","), first = first, picked = play_on.default(rows).core_id })
+				end)
+			end)
+		end
+		function draw() gfx.paint({{"c", "#000000"}}) end
+	`
+	pack := memPack(t, "test.play-on", script, nil)
+	r := newRoom(t, pack, Options{Services: svc, Width: 640, Height: 480, CorePresentations: playOnPresentations})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, r, func(Frame) bool { return r.store.values["done"] != nil || r.Err() != nil })
+	if r.Err() != nil {
+		t.Fatal(r.Err())
+	}
+	got := r.store.values["done"].(map[string]any)
+	want := "fes.c64:c64:Unavailable:false,fes.sms:sms:Ready:false,fes.spectrum:spectrum:Ready:false,mister.sms:sms:Ready:true"
+	if got["rows"] != want {
+		t.Fatalf("rows = %v\nwant   %v", got["rows"], want)
+	}
+	if got["first"] != "fes.sms" || got["picked"] != "fes.sms" {
+		t.Fatalf("default = %v, after pick = %v", got["first"], got["picked"])
+	}
+	svc.muWin.Lock()
+	byGame := len(svc.winQueries) == 1 && svc.winQueries[0].ByGame
+	svc.muWin.Unlock()
+	if !byGame {
+		t.Fatalf("window queries = %+v", svc.winQueries)
+	}
+	r.Step(time.Now())
+}
+
+func TestLibraryReleasesWithoutGroupingReportsError(t *testing.T) {
+	script := `
+		function load()
+			library.releases("elite", function(rows, err)
+				store.set("done", { err = err or "" })
+			end)
+			library.window({ by_game = true }, function(_, err)
+				store.set("window", { err = err or "" })
+			end)
+		end
+		function draw() gfx.paint({{"c", "#000000"}}) end
+	`
+	pack := memPack(t, "test.releases-missing", script, nil)
+	r := newRoom(t, pack, Options{Services: &fakeServices{}, Width: 640, Height: 480})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, r, func(Frame) bool { return r.store.values["done"] != nil && r.store.values["window"] != nil })
+	for _, key := range []string{"done", "window"} {
+		if got := r.store.values[key].(map[string]any)["err"]; got != errNoGameGrouping.Error() {
+			t.Fatalf("%s err = %v", key, got)
+		}
+	}
+}

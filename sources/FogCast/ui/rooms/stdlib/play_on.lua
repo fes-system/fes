@@ -1,0 +1,122 @@
+-- The Play-on list for one game: its releases across systems, each paired
+-- with the installed core it runs on, plus the player's last pick.
+--
+-- play_on.load(game_key, fn(rows, err)) reads library.releases and pairs
+-- each release with a core from room.core_presentations(): a core-package
+-- release names its core_id; any other release pairs with every installed
+-- core whose catalog `system` is the release's system. Rows are
+-- {game, core_id, system, label, model, origin, port, ready, word}, FES
+-- native cores before ports, then by label. `word` is Ready or Unavailable;
+-- the host's destination check still decides at Play.
+--
+-- play_on.default(rows) is the row to pre-select: the core last picked for
+-- the system most recently picked from, else the first Ready row, else the
+-- first row. play_on.pick(row) remembers a pick in this room's store.
+
+local M = {}
+
+local function cores_by_id()
+  local by_id, by_system = {}, {}
+  for _, c in ipairs(room.core_presentations()) do
+    by_id[c.id] = c
+    if c.system and c.system ~= "" then
+      local list = by_system[c.system] or {}
+      list[#list + 1] = c
+      by_system[c.system] = list
+    end
+  end
+  return by_id, by_system
+end
+
+local function row_for(game, core, system)
+  local ready = game.launchable == true
+  local origin = core and core.origin or ""
+  return {
+    game = game,
+    core_id = core and core.id or (game.core_id or ""),
+    system = system,
+    label = core and (core.family_label or core.label) or (game.system or ""),
+    model = core and (core.model or core.label) or "",
+    origin = origin,
+    port = origin == "mister-port",
+    ready = ready,
+    word = ready and "Ready" or "Unavailable",
+  }
+end
+
+-- M.rows builds the pairs without reading the library; load uses it.
+function M.rows(releases)
+  local by_id, by_system = cores_by_id()
+  local rows = {}
+  for _, game in ipairs(releases or {}) do
+    if game.core_id and game.core_id ~= "" then
+      local core = by_id[game.core_id]
+      rows[#rows + 1] = row_for(game, core, core and core.system or game.system or "")
+    else
+      local matched = by_system[game.system or ""] or {}
+      if #matched == 0 then
+        rows[#rows + 1] = row_for(game, nil, game.system or "")
+      end
+      for _, core in ipairs(matched) do
+        rows[#rows + 1] = row_for(game, core, game.system or "")
+      end
+    end
+  end
+  table.sort(rows, function(a, b)
+    if a.port ~= b.port then return not a.port end
+    if a.label ~= b.label then return a.label < b.label end
+    if a.model ~= b.model then return a.model < b.model end
+    return (a.game.id or "") < (b.game.id or "")
+  end)
+  return rows
+end
+
+function M.load(game_key, fn)
+  library.releases(game_key, function(releases, err)
+    if err then
+      fn({}, err)
+      return
+    end
+    fn(M.rows(releases), nil)
+  end)
+end
+
+local function picks()
+  local saved = store.get("play_on", {})
+  if type(saved) ~= "table" then saved = {} end
+  if type(saved.by_system) ~= "table" then saved.by_system = {} end
+  return saved
+end
+
+function M.default(rows)
+  if not rows or #rows == 0 then return nil end
+  local saved = picks()
+  local function find(system)
+    local core_id = saved.by_system[system]
+    if not core_id then return nil end
+    for _, row in ipairs(rows) do
+      if row.system == system and row.core_id == core_id then return row end
+    end
+    return nil
+  end
+  local row = saved.last_system and find(saved.last_system)
+  if row then return row end
+  for _, r in ipairs(rows) do
+    local remembered = find(r.system)
+    if remembered then return remembered end
+  end
+  for _, r in ipairs(rows) do
+    if r.ready then return r end
+  end
+  return rows[1]
+end
+
+function M.pick(row)
+  if not row or row.system == "" or row.core_id == "" then return end
+  local saved = picks()
+  saved.by_system[row.system] = row.core_id
+  saved.last_system = row.system
+  store.set("play_on", saved)
+end
+
+return M

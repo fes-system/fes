@@ -5646,6 +5646,14 @@ A–Z `letter_offsets` (bucketed purely by title without requiring SQLite in
 `ui/rooms`), allowing jump-bar and shelf navigation beyond 2,000 rows without
 changing the `tamago` build boundary.
 
+`library.window{by_game = true}` asks for `grouped=game`: one row per
+`game_key` across systems. `library.releases(game_key, fn)` follows the same
+path through `rooms.ReleaseServices`, `hostclient.Client.GameReleases` and
+`GET /api/v1/library/releases`. The `play_on` stdlib module pairs each
+release with the installed cores that run it (a core-package release's own
+`core_id`, else every core whose catalog `system` is the release's system)
+and remembers the core last picked per system in the room's store.
+
 ### Managed native pc386 recordings
 
 The host opts in by setting `FOGCAST_RECORDING_DIR` to an existing absolute output directory and `FOGCAST_RECORDING_ENCODER` to the absolute path of FES's `scripts/pc386_native_capture.py`. Python 3 and FFmpeg run on the host. The host can record one active native game session at a time under its existing target lease. The loaded DE10 pc386 package must declare the optional `fes.capture.pc386-native` 1.0 interface, and the runtime must report that interface active for the bound package and generation. Eligibility is that active interface on `fes.computer` 1.1, not the core ID: the runtime reports it only for a machine that declares `fes.pc386.machine`, so a renamed pc386 machine records too. The CLI leaves this check to the service and the agent.
