@@ -73,6 +73,8 @@ var extraComponents = []component{
 	{name: "GNU C Library 2.32 (statically linked into pc386-native-capture-reader)", files: []string{
 		"licenses/glibc-2.32/COPYING.LIB", "licenses/glibc-2.32/LICENSES"}},
 	{name: "SDL_GameControllerDB (embedded in fogcast-tenfoot)", files: []string{"ui/controller/gamecontrollerdb.LICENSE"}},
+	{name: "Press Start 2P font (embedded in fogcast-tenfoot)", files: []string{"ui/gfx/fonts/PressStart2P-OFL.txt"}},
+	{name: "VT323 font (embedded in fogcast-tenfoot)", files: []string{"ui/gfx/fonts/VT323-OFL.txt"}},
 	// GPL-3.0 section 6(a): the tape's complete corresponding source travels
 	// with it. The source is unmodified upstream and converted with ZXText2P.
 	{name: "aritm ZX81 tape by Mikael O. Bonnier (embedded in fogcast-kit)", note: aritmSourceNote, files: []string{

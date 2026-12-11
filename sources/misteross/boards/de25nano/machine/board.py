@@ -461,7 +461,8 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     for name in audio:
         qsf += "set_global_assignment -name VERILOG_FILE fes_mailbox/" + Path(name).name + "\n"
     # A machine's own synthesis assignments, each on a node under its component.
-    for option, value, node in spec.ASSIGNMENTS:
+    board_assignments = spec.assignments(model) if hasattr(spec, "assignments") else spec.ASSIGNMENTS
+    for option, value, node in board_assignments:
         qsf += f'set_instance_assignment -name {option} {value} -to "{ENDPOINT}|{node}"\n'
     # A machine's own report settings: they change what a report shows, not the fit.
     for option, value in getattr(spec, "REPORT_ASSIGNMENTS", ()):

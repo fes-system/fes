@@ -20,6 +20,9 @@ const systemRoomID = "example.system"
 // coreRoomID is the core screen a v1 family tile on Home opens.
 const coreRoomID = "example.core"
 const colecoArcadeRoomID = "example.coleco-arcade"
+
+// gameInfoRoomID is the Game info screen the GAMES Home opens on a game.
+const gameInfoRoomID = "example.game-info"
 const colecoCoreID = "fes.coleco"
 const hardwareRoomFooterHeight = 52
 const maxPendingPlayHID = 128

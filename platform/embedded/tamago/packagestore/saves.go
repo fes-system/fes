@@ -20,9 +20,33 @@ import (
 
 const (
 	SavesRoot          = "FES/SAVES"
+	FESData3SavesRoot  = "fesdata3/saves"
 	MaxSavedMediaBytes = 16 << 20
 	MaxSavedWords      = 4096
 )
+
+// SetSavesRoot overrides the destination directory used by SaveMedia,
+// SaveMachineWords, and OpenATADeltaStore. An empty root resets to SavesRoot.
+// Reads continue to fall back to SavesRoot if no file exists in the override.
+func (s *Store) SetSavesRoot(root string) error {
+	if s == nil {
+		return ErrState
+	}
+	if root != "" && !pathOK(root) {
+		return ErrState
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.savesRoot = root
+	return nil
+}
+
+func (s *Store) activeSavesRootLocked() string {
+	if s.savesRoot != "" {
+		return s.savesRoot
+	}
+	return SavesRoot
+}
 
 func ValidSaveKey(key string) bool {
 	if len(key) < 1 || len(key) > 64 || key[0] == '.' {
@@ -179,8 +203,39 @@ func (s *Store) OpenBaseImage(ctx context.Context, req TapeRequest) (img atapage
 	return wrapped, wrapped, nil
 }
 
+type fallbackDeltaStore struct {
+	primary atapaged.DeltaStore
+	legacy  atapaged.DeltaStore
+}
+
+func (f fallbackDeltaStore) LoadChunk(ctx context.Context, chunkIndex uint32) ([]byte, bool, error) {
+	data, ok, err := f.primary.LoadChunk(ctx, chunkIndex)
+	if err != nil || ok {
+		return data, ok, err
+	}
+	return f.legacy.LoadChunk(ctx, chunkIndex)
+}
+
+func (f fallbackDeltaStore) SaveChunk(ctx context.Context, chunkIndex uint32, data []byte) error {
+	return f.primary.SaveChunk(ctx, chunkIndex, data)
+}
+
+func (f fallbackDeltaStore) LoadCommitted(ctx context.Context) (atapaged.CommittedState, bool, error) {
+	state, ok, err := f.primary.LoadCommitted(ctx)
+	if err != nil || ok {
+		return state, ok, err
+	}
+	return f.legacy.LoadCommitted(ctx)
+}
+
+func (f fallbackDeltaStore) SaveCommitted(ctx context.Context, state atapaged.CommittedState) error {
+	return f.primary.SaveCommitted(ctx, state)
+}
+
 // OpenATADeltaStore opens a persistent copy-on-write ATA delta store under
-// FES/SAVES/<key> while this store holds an active writable lease.
+// <savesRoot>/<key> while this store holds an active writable lease. When
+// savesRoot differs from SavesRoot (such as FESDATA3), reads fall back to
+// SavesRoot/<key> while writes go only to <savesRoot>/<key>.
 func (s *Store) OpenATADeltaStore(ctx context.Context, key string) (store atapaged.DeltaStore, err error) {
 	if s == nil || ctx == nil || !ValidSaveKey(key) {
 		return nil, ErrState
@@ -200,7 +255,16 @@ func (s *Store) OpenATADeltaStore(ctx context.Context, key string) (store atapag
 	if !ok {
 		return nil, block.ErrReadOnly
 	}
-	return atapaged.NewFATDeltaStore(vol, SavesRoot+"/"+key)
+	root := s.activeSavesRootLocked()
+	primary, err := atapaged.NewFATDeltaStore(vol, root+"/"+key)
+	if err != nil || root == SavesRoot {
+		return primary, err
+	}
+	legacy, err := atapaged.NewFATDeltaStore(vol, SavesRoot+"/"+key)
+	if err != nil {
+		return nil, err
+	}
+	return fallbackDeltaStore{primary: primary, legacy: legacy}, nil
 }
 
 func (s *Store) readSaveFile(ctx context.Context, name string, maxBytes int64) (data []byte, ok bool, err error) {
@@ -278,7 +342,7 @@ func (s *Store) readSaveFile(ctx context.Context, name string, maxBytes int64) (
 	return data, true, nil
 }
 
-func (s *Store) writeSaveFile(ctx context.Context, name string, data []byte) error {
+func (s *Store) writeSaveFile(ctx context.Context, suffix string, data []byte) error {
 	if s == nil || ctx == nil || len(data) < 1 || len(data) > MaxSavedMediaBytes {
 		return ErrState
 	}
@@ -298,8 +362,10 @@ func (s *Store) writeSaveFile(ctx context.Context, name string, data []byte) err
 	if !ok {
 		return block.ErrReadOnly
 	}
+	root := s.activeSavesRootLocked()
+	name := root + "/" + suffix
 	s.invalidateCacheLocked()
-	if err := vol.MkdirAll(ctx, SavesRoot); err != nil {
+	if err := vol.MkdirAll(ctx, root); err != nil {
 		if observed := s.observe(); observed != nil {
 			return errors.Join(err, observed)
 		}
@@ -318,23 +384,35 @@ func (s *Store) writeSaveFile(ctx context.Context, name string, data []byte) err
 	return err
 }
 
-// SaveMedia persists writable unit media (tape, floppy, or D64) under FES/SAVES/<key>.BIN.
+func (s *Store) activeSavesRoot() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.activeSavesRootLocked()
+}
+
+// SaveMedia persists writable unit media (tape, floppy, or D64) under <savesRoot>/<key>.BIN.
 func (s *Store) SaveMedia(ctx context.Context, key string, data []byte) error {
 	if !ValidSaveKey(key) {
 		return ErrState
 	}
-	return s.writeSaveFile(ctx, SavesRoot+"/"+key+".BIN", data)
+	return s.writeSaveFile(ctx, key+".BIN", data)
 }
 
-// LoadSavedMedia reads persisted unit media from FES/SAVES/<key>.BIN if present.
+// LoadSavedMedia reads persisted unit media from the active saves root, falling
+// back read-only to SavesRoot when using a secondary mount such as FESDATA3.
 func (s *Store) LoadSavedMedia(ctx context.Context, key string, maxBytes int64) ([]byte, bool, error) {
 	if !ValidSaveKey(key) {
 		return nil, false, ErrState
 	}
-	return s.readSaveFile(ctx, SavesRoot+"/"+key+".BIN", maxBytes)
+	root := s.activeSavesRoot()
+	data, ok, err := s.readSaveFile(ctx, root+"/"+key+".BIN", maxBytes)
+	if err == nil && !ok && root != SavesRoot {
+		return s.readSaveFile(ctx, SavesRoot+"/"+key+".BIN", maxBytes)
+	}
+	return data, ok, err
 }
 
-// SaveMachineWords persists 16-bit persistence words under FES/SAVES/<key>.WDS.
+// SaveMachineWords persists 16-bit persistence words under <savesRoot>/<key>.WDS.
 func (s *Store) SaveMachineWords(ctx context.Context, key string, words []uint16) error {
 	if !ValidSaveKey(key) || len(words) < 1 || len(words) > MaxSavedWords {
 		return ErrState
@@ -343,15 +421,20 @@ func (s *Store) SaveMachineWords(ctx context.Context, key string, words []uint16
 	for i, w := range words {
 		binary.LittleEndian.PutUint16(raw[i*2:], w)
 	}
-	return s.writeSaveFile(ctx, SavesRoot+"/"+key+".WDS", raw)
+	return s.writeSaveFile(ctx, key+".WDS", raw)
 }
 
-// LoadMachineWords reads persisted 16-bit persistence words from FES/SAVES/<key>.WDS.
+// LoadMachineWords reads persisted 16-bit persistence words from the active
+// saves root, falling back read-only to SavesRoot when using a secondary mount.
 func (s *Store) LoadMachineWords(ctx context.Context, key string, count int) ([]uint16, bool, error) {
 	if !ValidSaveKey(key) || count < 1 || count > MaxSavedWords {
 		return nil, false, ErrState
 	}
-	raw, ok, err := s.readSaveFile(ctx, SavesRoot+"/"+key+".WDS", int64(count*2))
+	root := s.activeSavesRoot()
+	raw, ok, err := s.readSaveFile(ctx, root+"/"+key+".WDS", int64(count*2))
+	if err == nil && !ok && root != SavesRoot {
+		raw, ok, err = s.readSaveFile(ctx, SavesRoot+"/"+key+".WDS", int64(count*2))
+	}
 	if err != nil || !ok {
 		return nil, ok, err
 	}

@@ -222,7 +222,7 @@ public:
     std::array<std::uint8_t, 32> persona_digest{};
     std::uint64_t persona_size = 0;
     bool persona_known = false, static_capable = false;
-    bool persistent_shell_capable = false, persistent_shell_active = false;
+    bool persistent_shell_capable = false, persistent_shell_active = false, active_slot_frozen = false;
     std::string active_base_sha256, active_control_build_id;
     std::uint32_t active_persona_id = 0;
     std::uint64_t hot_swap_count = 0;
@@ -907,9 +907,37 @@ public:
         if (!error.ok()) return fail(error);
         return {{}, attempted};
     }
+    NativeResult FreezeTwoTierSlot(Mmio* injected, std::uint64_t deadline) {
+        if (!persistent_shell_active || !configuration_known || !persona_known)
+            return {Failure("freeze requires an active persistent HDMI+PR shell"), false};
+        if (active_slot_frozen) return {{}, false};
+        auto error = Check(deadline);
+        if (!error.ok()) return {error, false};
+        const auto expected_base = De25ProgrammingOverlay(De25OverlayProfile::persistent_hdmi_pr_base);
+        bool froze = false;
+        error = RunWithStartupMmio(expected_base, injected, deadline, [&](Mmio& registers) {
+            De25PrControl controller(registers, clock, /*allow_core_personas=*/true);
+            De25PrIdentity identity;
+            Error step = controller.Identify(active_control_build_id, deadline, &identity);
+            if (step.ok() && (identity.frozen != active_slot_frozen || identity.persona_id != active_persona_id))
+                step = Failure("persistent shell slot state drifted before freeze");
+            if (step.ok()) {
+                froze = true;
+                step = controller.Freeze(deadline);
+            }
+            return step;
+        });
+        if (!error.ok()) {
+            if (froze) poisoned = true;
+            return {Failure(error.message), froze};
+        }
+        active_slot_frozen = true;
+        return {{}, true};
+    }
     NativeResult ProgramTwoTierSlot(const Artifact& base, const Artifact& persona,
-                                    const De25StaticSelection& selection, Mmio* injected,
-                                    std::uint64_t deadline) {
+                                    const De25StaticSelection& selection,
+                                    const std::function<Error()>& before_resume,
+                                    Mmio* injected, std::uint64_t deadline) {
         if (!ValidSelectionStrings(selection) || selection.persona_id == 0)
             return {Failure("invalid two-tier persistent shell selection"), false};
         auto error = Check(deadline);
@@ -938,12 +966,15 @@ public:
                 De25PrControl controller(registers, clock, /*allow_core_personas=*/true);
                 De25PrIdentity identity;
                 Error step = controller.Identify(selection.control_build_id, deadline, &identity);
-                if (step.ok() && (identity.frozen || identity.persona_id != active_persona_id))
+                if (step.ok() && (identity.frozen != active_slot_frozen || identity.persona_id != active_persona_id))
                     step = Failure("persistent shell slot state drifted before hot-swap");
                 if (step.ok()) {
                     frozen_or_mutated = true;
-                    step = controller.Reconfigure(selection.persona_id,
-                        [&] { return HotSwapPersona(persona, selection.persona_sha256, deadline); }, deadline);
+                    step = controller.Reconfigure(selection.persona_id, [&] {
+                        Error cfg = HotSwapPersona(persona, selection.persona_sha256, deadline);
+                        if (cfg.ok() && before_resume) cfg = before_resume();
+                        return cfg;
+                    }, deadline);
                 }
                 return step;
             });
@@ -951,6 +982,7 @@ public:
                 if (frozen_or_mutated) poisoned = true;
                 return {Failure(error.message), frozen_or_mutated};
             }
+            active_slot_frozen = false;
             active_persona_id = selection.persona_id;
             ++hot_swap_count;
             return {{}, true};
@@ -987,13 +1019,18 @@ public:
             Error step = controller.Identify(selection.control_build_id, deadline, &identity);
             if (step.ok() && (!identity.frozen || identity.completed_sequence || identity.persona_id))
                 step = Failure("new persistent HDMI+PR base is not in its untouched cold frozen state");
-            if (step.ok())
-                step = controller.Reconfigure(selection.persona_id,
-                    [&] { return ApplyInitialPersona(deadline); }, deadline);
+            if (step.ok()) {
+                step = controller.Reconfigure(selection.persona_id, [&] {
+                    Error cfg = ApplyInitialPersona(deadline);
+                    if (cfg.ok() && before_resume) cfg = before_resume();
+                    return cfg;
+                }, deadline);
+            }
             return step;
         });
         if (!error.ok()) return fail(error);
         persistent_shell_active = true;
+        active_slot_frozen = false;
         active_base_sha256 = selection.base_sha256;
         active_control_build_id = selection.control_build_id;
         active_persona_id = selection.persona_id;
@@ -1093,6 +1130,12 @@ public:
         configured_overlay = blob;
         programmed_digest = copied_digest;
         programmed_size = artifact.size();
+        persistent_shell_active = false;
+        active_slot_frozen = false;
+        active_base_sha256.clear();
+        active_control_build_id.clear();
+        active_persona_id = 0;
+        hot_swap_count = 0;
         return {{}, true};
     }
 
@@ -1162,7 +1205,8 @@ public:
         }
         configuration_known = false; configured_overlay.clear(); programmed_size = 0;
         persona_known = false; persona_size = 0;
-        persistent_shell_active = false; active_base_sha256.clear(); active_control_build_id.clear();
+        persistent_shell_active = false; active_slot_frozen = false;
+        active_base_sha256.clear(); active_control_build_id.clear();
         active_persona_id = 0; hot_swap_count = 0;
         return {{}, true};
     }
@@ -1227,18 +1271,40 @@ NativeResult LinuxDe25FpgaManager::ProgramStatic(const Artifact& base, const Art
 }
 NativeResult LinuxDe25FpgaManager::ProgramTwoTierSlot(const Artifact& base, const Artifact& persona,
         const De25StaticSelection& selection, Mmio& registers, std::uint64_t deadline) {
+    return ProgramTwoTierSlot(base, persona, selection, {}, registers, deadline);
+}
+NativeResult LinuxDe25FpgaManager::ProgramTwoTierSlot(const Artifact& base, const Artifact& persona,
+        const De25StaticSelection& selection, const std::function<Error()>& before_resume,
+        Mmio& registers, std::uint64_t deadline) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->ProgramTwoTierSlot(base, persona, selection, &registers, deadline);
+    return impl_->ProgramTwoTierSlot(base, persona, selection, before_resume, &registers, deadline);
+}
+NativeResult LinuxDe25FpgaManager::FreezeTwoTierSlot(Mmio& registers, std::uint64_t deadline) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->FreezeTwoTierSlot(&registers, deadline);
 }
 #endif
+bool LinuxDe25FpgaManager::SupportsPersistentHdmiPrShell() const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->kernel_known && impl_->persistent_shell_capable && !impl_->poisoned;
+}
 NativeResult LinuxDe25FpgaManager::ProgramTwoTierSlot(const Artifact& base, const Artifact& persona,
         const De25StaticSelection& selection, std::uint64_t deadline) {
+    return ProgramTwoTierSlot(base, persona, selection, {}, deadline);
+}
+NativeResult LinuxDe25FpgaManager::ProgramTwoTierSlot(const Artifact& base, const Artifact& persona,
+        const De25StaticSelection& selection, const std::function<Error()>& before_resume,
+        std::uint64_t deadline) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->ProgramTwoTierSlot(base, persona, selection, nullptr, deadline);
+    return impl_->ProgramTwoTierSlot(base, persona, selection, before_resume, nullptr, deadline);
+}
+NativeResult LinuxDe25FpgaManager::FreezeTwoTierSlot(std::uint64_t deadline) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->FreezeTwoTierSlot(nullptr, deadline);
 }
 De25TwoTierStatus LinuxDe25FpgaManager::TwoTierStatus() const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    return {impl_->persistent_shell_active, impl_->active_base_sha256,
+    return {impl_->persistent_shell_active, impl_->active_slot_frozen, impl_->active_base_sha256,
             impl_->active_control_build_id, impl_->active_persona_id, impl_->hot_swap_count};
 }
 NativeResult LinuxDe25FpgaManager::ReleaseConfiguration(std::uint64_t d) {

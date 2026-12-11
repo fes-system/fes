@@ -189,6 +189,16 @@ down live HDMI scanout when base/control identities match, and cleanly tears
 down via `ReleaseConfiguration`/`Program` for full-FPGA exceptions (e.g.
 Dreamcast). Production package/daemon admission remains closed pending managed
 Kit D25 qualification.
+
+For sealed `de25-hdmi-pr-shell-v1` bundles, `OpenDe25HdmiPrShellBundle` validates
+directory/entry read-only permissions, no-symlink opening, STA timing sign-off
+records, POF0 consistency, and SHA-256 digests (`De25HdmiPrShellBundle::Recheck`).
+`De25HdmiPrShellSession` coordinates persistent 720p60 scanout startup
+(`Start`), live persona hot-swaps (`SwitchPersona`) with `before_resume` HPS DDR
+window granting while `fes_pr_control` is verified frozen and GP validation
+over `De25PrBridgeMmio` (`0x20010300`, `FesGpTransport::de25_pr_bridge`),
+quiesced `StopToIdle`, and full Tier-2 `Shutdown`. `make de25-hdmi-pr-shell` builds
+the `de25-hdmi-pr-shell` CLI wrapper over these runtime APIs.
 Partial, failed or late programming poisons the context and retains the
 configuration. Software deadlines cannot abort an opaque configfs/SDM call.
 On DE25, TERM/INT request a normal server stop. Once socket workers have ended,

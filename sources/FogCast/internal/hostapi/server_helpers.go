@@ -185,7 +185,7 @@ func publicGame(game catalog.Game) gameResult {
 		State: game.State, RootOnline: game.RootOnline, ContentPrepared: game.Content != nil,
 		Execution: fogcast.ExecutionFPGANative, Platform: game.System, Launchable: catalog.Launchable(game.System),
 		CanonicalTitle: canonical, Region: game.Region, Revision: game.Revision, DumpFlags: game.DumpFlags,
-		GroupKey: game.GroupKey, VariantCount: game.VariantCount, Genre: game.Genre, Year: game.Year,
+		GroupKey: game.GroupKey, GameKey: game.GameKey, VariantCount: game.VariantCount, Genre: game.Genre, Year: game.Year,
 	}
 	if result.VariantCount <= 0 {
 		result.VariantCount = 1

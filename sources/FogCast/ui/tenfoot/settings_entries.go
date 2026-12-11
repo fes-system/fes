@@ -483,6 +483,8 @@ func (a *App) submitSettingsOSKLocked() {
 		a.submitFamilyFolderOSKLocked()
 	case settingsOSKTargetName:
 		a.submitTargetNameOSKLocked()
+	case settingsOSKKitName:
+		a.submitKitNameOSKLocked()
 	case settingsOSKTargetAddress:
 		a.submitTargetAddressOSKLocked()
 	case settingsOSKTargetAgent:

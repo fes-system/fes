@@ -73,10 +73,15 @@ section is listed only when it has rows; Controllers appears while at least one 
   replace or delete a game's file, and remove unused media. Ten wrong PINs
   make a new PIN; reopen Storage to read it.
 - **About & help:** Versions (the kit software bundle and base image that
-  `fes-kit-software` started tenfoot with), Kit ID (`target_id`), Run setup
-  again, Diagnostics (Show all cores, DIAGNOSTIC RBF, Release kit) and
-  Factory reset. Factory reset asks for A twice, then deletes `tenfoot.json`
-  and returns the menu settings to their defaults: safe area, layout, motion,
+  `fes-kit-software` started tenfoot with), Kit name, Kit ID (`target_id`),
+  Run setup again, Diagnostics (Show all cores, DIAGNOSTIC RBF, Release kit)
+  and Factory reset. Kit name (A to type one, empty to clear) is saved as
+  `tenfoot.json` `kit_name`, at most 24 characters; an unnamed kit is
+  `Kit ` and the last four hex digits of its wired MAC address. Home's and
+  setup's header show it small, after the screen name, so kits on one desk
+  can be told apart. Factory reset asks for A twice, then deletes
+  `tenfoot.json`, keeping only `kit_name`, and returns the menu settings to
+  their defaults: safe area, layout, motion,
   surround, attract, Show all cores, pinned rooms, firmware cards seen, pad
   profiles and the first-run marker. On the kit it then opens Welcome.
   Images, software, cores, the library and the user's files are untouched. A

@@ -113,6 +113,59 @@ func GroupKey(system protocol.System, canonicalTitle string) string {
 	return string(system) + dumpKeySeparator + folded
 }
 
+// GameKey names one game across systems: the key the GAMES view groups
+// releases by, so Elite on the Spectrum and Elite on the C64 are one game.
+// GroupKey stays per system (regions and revisions of one release).
+//
+// The key is the title with bracketed tags removed, case folded, a trailing
+// ", The" moved to the front, and punctuation dropped. Year is not part of
+// the key: metadata fills it per release after the scan, so a year-based key
+// would move under a game the player has already seen grouped.
+func GameKey(title string) string {
+	var stripped strings.Builder
+	depth := 0
+	for _, r := range title {
+		switch r {
+		case '(', '[':
+			depth++
+			continue
+		case ')', ']':
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth == 0 {
+			stripped.WriteRune(r)
+		}
+	}
+	// NFKD then dropping combining marks lets "Pokémon" and "Pokemon" meet.
+	folded := strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Mn, r) {
+			return -1
+		}
+		return r
+	}, norm.NFKD.String(dumpFold.String(stripped.String())))
+	text := strings.Join(strings.FieldsFunc(folded, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != ','
+	}), " ")
+	if base, ok := strings.CutSuffix(text, ", the"); ok {
+		text = "the " + base
+	}
+	return strings.Join(strings.FieldsFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}), " ")
+}
+
+// storedGameKey is the game_key column value. A title with no key of its own
+// gets one unique to its row, so untitled rows never merge into one game.
+func storedGameKey(gameID, title string) string {
+	if key := GameKey(title); key != "" {
+		return key
+	}
+	return dumpKeySeparator + gameID
+}
+
 func DumpPenalty(flags string) int {
 	dump := Dump{Flags: splitStoredFlags(flags)}
 	if dump.HasPrerelease() {
