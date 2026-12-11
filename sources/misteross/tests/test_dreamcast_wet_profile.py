@@ -452,7 +452,12 @@ class DreamcastWetProfileTests(unittest.TestCase):
                              snapshot.RAW_SHA256)
             self.assertEqual(combined["parameters"].pop(snapshot.KEY), snapshot.POLICY)
             self.assertEqual(combined["parameters"].pop(snapshot.OUTPUT_KEY), snapshot.OUTPUT_SHA256)
-            self.assertEqual(combined, selected)
+            self.assertEqual(combined["parameters"]["dreamcast_gdrom_snapshot_storage"], snapshot.SNAPSHOT_STORAGE)
+            self.assertNotEqual(snapshot.SNAPSHOT_STORAGE, build.GDROM_SNAPSHOT_STORAGE)
+            self.assertEqual(combined["parameters"] | {"dreamcast_gdrom_snapshot_storage": build.GDROM_SNAPSHOT_STORAGE},
+                             selected["parameters"])
+            self.assertEqual({k: v for k, v in combined.items() if k != "parameters"},
+                             {k: v for k, v in selected.items() if k != "parameters"})
             with self.assertRaisesRegex(ValueError, "requires the managed wave profile"):
                 record(gdrom_copy_publish_storage=True)
             self.assertEqual(selected["parameters"].pop(gouraud.KEY), build.HOLLY_GOURAUD_POLICY)
@@ -551,7 +556,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
         raw = (build.HERE / copy.RTL).read_bytes()
         wrapper = (build.HERE / deps).read_bytes()
         hash_of = lambda data: sha256(data).hexdigest()
-        self.assertEqual(hash_of(raw), "4499256599c9f2510870f1a478d10c3f519c488ec28a27ff11de27841aac55fc")
+        self.assertEqual(hash_of(raw), "4d949a5e9df070656c0eaabaa6b987cef0d7c76533a6fe7e6fd42d73c49960a7")
         derived = copy.derive(raw)
         self.assertEqual(hash_of(derived), "f3d0aab9f50c48f0931154086e89c5cb2d6071f30e38e3afe871688cb8346a66")
         with self.assertRaisesRegex(ValueError, "raw GD-ROM source"):
@@ -561,7 +566,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
         id_fields = {**policy, copy.OUTPUT_KEY: copy.OUTPUT_SHA256}
         src = {prefix + copy.RTL: hash_of(raw), prefix + deps: hash_of(wrapper),
                **{prefix + name: hash_of((build.HERE / name).read_bytes()) for name in copy.SOURCES}}
-        fields = {"parameters": {**id_fields, "dreamcast_gdrom_snapshot_storage": build.GDROM_SNAPSHOT_STORAGE},
+        fields = {"parameters": {**id_fields, "dreamcast_gdrom_snapshot_storage": copy.SNAPSHOT_STORAGE},
                   "source_inputs": src}
         with tempfile.TemporaryDirectory() as temp:
             project = Path(temp) / "project"
@@ -580,7 +585,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
             post = pre + join([managed.GAPC_NATIVE_IP[1]])
             qsf = project / "golden_top.qsf"
             receipt_path = project.parent / "inputs.json"
-            receipt = {**id_fields, "gdrom_snapshot_storage": build.GDROM_SNAPSHOT_STORAGE,
+            receipt = {**id_fields, "gdrom_snapshot_storage": copy.SNAPSHOT_STORAGE,
                        "qsf_sha256": hash_of(staged),
                        "board_inputs": {**policy, "source_sha256": {
                            copy.RTL: hash_of(derived), deps: hash_of(wrapper), local_name: hash_of(local_qsf),

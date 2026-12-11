@@ -54,7 +54,7 @@ ICACHE_VALIDITY_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_ICAC
 ICACHE_VALIDITY_RTL = "fes_sh4_icache.sv"
 ICACHE_VALIDITY_RTL_SHA256 = "6b31b45a61db98ec28d86ed1394a1934435de1cc3df41caea7ba5ee812003a44"
 GDROM_SNAPSHOT_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_GDROM_SNAPSHOT_M20K=1"
-GDROM_SNAPSHOT_STORAGE = "de25-explicit-18x32-m20k-v1"
+GDROM_SNAPSHOT_STORAGE = "de25-grouped-read-18-bank-m20k-v2"
 GAPC_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_GAPC_DIAGNOSTIC=1"
 GAPC_PROFILE = "gapc-owned-related-domains-v1"
 GAPC_RTL = ("gapc_roles", "fes_dreamcast_gap_related", "fes_dreamcast_gap_bridge",

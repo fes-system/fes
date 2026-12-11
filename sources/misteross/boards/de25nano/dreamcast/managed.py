@@ -230,7 +230,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         if not aica_wet_dsp:
             raise ValueError("AICA wave service requires experimental wet DSP")
         fields["parameters"]["dreamcast_aica_wave_service"] = "experimental-open-dma-v1"
-        fields["parameters"]["dreamcast_gdrom_snapshot_storage"] = dreamcast.GDROM_SNAPSHOT_STORAGE
+        fields["parameters"]["dreamcast_gdrom_snapshot_storage"] = (
+            dreamcast.gdrom_copy_publish.SNAPSHOT_STORAGE if gdrom_copy_publish_storage else dreamcast.GDROM_SNAPSHOT_STORAGE)
     if aica_wet_dsp:
         fields["parameters"]["dreamcast_aica_wet_dsp"] = "experimental-g2-wet-v1"
     if wip and gdrom and live_video and native_aica and aica_sdram:
@@ -661,8 +662,8 @@ def verify_gdrom_copy_publish_inputs(project, fields, *, staged_qsf=None, previo
             raise ValueError("unselected managed Dreamcast GD-ROM copy-on-publish identity")
     elif (params.get(copy_publish.KEY) != copy_publish.POLICY or
             params.get(copy_publish.OUTPUT_KEY) != copy_publish.OUTPUT_SHA256 or
-            params.get("dreamcast_gdrom_snapshot_storage") != dreamcast.GDROM_SNAPSHOT_STORAGE or
-            receipt.get("gdrom_snapshot_storage") != dreamcast.GDROM_SNAPSHOT_STORAGE or
+            params.get("dreamcast_gdrom_snapshot_storage") != copy_publish.SNAPSHOT_STORAGE or
+            receipt.get("gdrom_snapshot_storage") != copy_publish.SNAPSHOT_STORAGE or
             receipt.get(copy_publish.KEY) != copy_publish.POLICY or
             receipt.get(copy_publish.OUTPUT_KEY) != copy_publish.OUTPUT_SHA256 or
             board.get(copy_publish.KEY) != copy_publish.POLICY or
@@ -1066,7 +1067,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         if aica_live_trace_build_id is not None:
             receipt["dreamcast"]["aica_live_trace_build_id"] = aica_live_trace_build_id
     if aica_wave_service:
-        receipt["dreamcast"]["gdrom_snapshot_storage"] = dreamcast.GDROM_SNAPSHOT_STORAGE
+        receipt["dreamcast"]["gdrom_snapshot_storage"] = (
+            dreamcast.gdrom_copy_publish.SNAPSHOT_STORAGE if gdrom_copy_publish_storage else dreamcast.GDROM_SNAPSHOT_STORAGE)
     if gdrom:
         receipt["dreamcast"]["gdrom_integration_sha256"] = hps.digest(project / "integrate-mailbox.tcl")
     if aica_sdram:

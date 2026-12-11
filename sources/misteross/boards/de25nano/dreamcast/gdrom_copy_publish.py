@@ -6,7 +6,8 @@ KEY = "gdrom_copy_publish"
 OUTPUT_KEY = "gdrom_copy_publish_rtl_sha256"
 RECORD_KEYS = frozenset((KEY, OUTPUT_KEY))
 POLICY = "de25-three-slot-copy-publish-v1"
-RAW_SHA256 = "4499256599c9f2510870f1a478d10c3f519c488ec28a27ff11de27841aac55fc"
+SNAPSHOT_STORAGE = "de25-explicit-18x32-m20k-v1"
+RAW_SHA256 = "4d949a5e9df070656c0eaabaa6b987cef0d7c76533a6fe7e6fd42d73c49960a7"
 OUTPUT_SHA256 = "f3d0aab9f50c48f0931154086e89c5cb2d6071f30e38e3afe871688cb8346a66"
 RTL = "fes_dreamcast_gdrom.sv"
 SOURCES = ("gdrom_copy_publish.py",)
@@ -145,8 +146,8 @@ def derive(exact):
             .write_data(profile_input[bank]), .read_slot({2'b0, read_slot}),
             .read_data(profile_output[bank]));
 '''+s[b:]
-    rep('profile_response ? profile_output[profile_response_word] :','profile_response ? profile_data :')
-    rep('                host_other_readdata <= profile_output[profile_response_word];','                host_other_readdata <= profile_data;')
+    rep('profile_response ? profile_output[profile_response_group] :','profile_response ? profile_data :')
+    rep('                host_other_readdata <= profile_output[profile_response_group];','                host_other_readdata <= profile_data;')
     s=s.replace('Three 16-word banks groups','Three groups of 16-word banks')
     output = s.encode()
     if sha256(output).hexdigest() != OUTPUT_SHA256:

@@ -266,10 +266,11 @@ module fes_dreamcast_gdrom (
     logic [3:0] profile_slot;
     wire [3:0] profile_next_slot = profile_slot + 4'd1;
     wire profile_publish = !reset && select_trace && host_writedata[7:0] == 8'h90;
-    logic [4:0] profile_word, profile_response_word;
+    logic [4:0] profile_word;
+    logic [2:0] profile_response_group;
     wire [17:0][31:0] profile_input = {ta_requests, ta_raster,
                                        {7'b0,last_address}, scan_tick, scan_seq, completed};
-    logic [17:0][31:0] profile_output;
+    logic [4:0][31:0] profile_output;
     always_comb begin
         profile_word = 5'd31;
         case (trace_index)
@@ -304,20 +305,54 @@ module fes_dreamcast_gdrom (
             profile_present <= 0;
             profile_slot <= 0;
             profile_response <= 0;
-            profile_response_word <= 0;
+            profile_response_group <= 0;
         end else begin
             if (profile_publish) begin
                 profile_present <= 1;
                 profile_slot <= profile_next_slot;
             end
             profile_response <= profile_read;
-            if (profile_read) profile_response_word <= profile_word;
+            if (profile_read) profile_response_group <= profile_word[4:2];
         end
     end
+    // Transpose each group of four words into four byte-lane banks (32-bit
+    // write, 8-bit read). Two halfword banks hold the final pair. The narrow
+    // port resolves the word in its registered address at the existing read
+    // edge. Publication still writes all 18 banks on one edge and always
+    // targets the next slot, away from the continuously read current slot.
     for (genvar bank = 0; bank < 18; bank++) begin : gen_profile_history
-        fes_dreamcast_profile_m20k snapshot(
-            .clk, .write_enable(profile_publish), .write_slot(profile_next_slot), .write_data(profile_input[bank]),
-            .read_slot(profile_slot), .read_data(profile_output[bank]));
+        localparam int SUBWORDS = bank < 16 ? 4 : 2;
+        localparam int GROUP = bank < 16 ? bank / 4 : 4;
+        localparam int LANE = bank < 16 ? bank % 4 : bank - 16;
+        localparam int SELECT_BITS = $clog2(SUBWORDS);
+        localparam int LANE_BITS = 32 / SUBWORDS;
+        wire [31:0] packed_write;
+        for (genvar word_id = 0; word_id < SUBWORDS; word_id++) begin : gen_word
+            assign packed_write[word_id * LANE_BITS +: LANE_BITS] =
+                profile_input[GROUP * 4 + word_id][LANE * LANE_BITS +: LANE_BITS];
+        end
+        /* verilator lint_off PINCONNECTEMPTY */
+        altsyncram #(
+            .intended_device_family("Agilex 5"), .ram_block_type("M20K"),
+            .operation_mode("DUAL_PORT"), .lpm_type("altsyncram"),
+            .width_a(32), .widthad_a(4), .numwords_a(16), .width_byteena_a(1),
+            .width_b(LANE_BITS), .widthad_b(4 + SELECT_BITS), .numwords_b(16 * SUBWORDS), .width_byteena_b(1),
+            .address_reg_b("CLOCK0"), .rdcontrol_reg_b("CLOCK0"),
+            .outdata_reg_a("UNREGISTERED"), .outdata_reg_b("UNREGISTERED"),
+            .outdata_aclr_a("NONE"), .outdata_aclr_b("NONE"),
+            .clock_enable_input_a("BYPASS"), .clock_enable_input_b("BYPASS"),
+            .clock_enable_output_a("BYPASS"), .clock_enable_output_b("BYPASS"),
+            .power_up_uninitialized("TRUE"), .read_during_write_mode_mixed_ports("DONT_CARE")
+        ) snapshot (
+            .clock0(clk), .clock1(1'b1), .address_a(profile_next_slot), .data_a(packed_write),
+            .wren_a(profile_publish), .rden_a(1'b1), .q_a(),
+            .address_b({profile_slot, profile_word[SELECT_BITS-1:0]}), .data_b({LANE_BITS{1'b0}}),
+            .wren_b(1'b0), .rden_b(1'b1), .q_b(profile_output[GROUP][LANE * LANE_BITS +: LANE_BITS]),
+            .aclr0(1'b0), .aclr1(1'b0), .addressstall_a(1'b0), .addressstall_b(1'b0),
+            .byteena_a(1'b1), .byteena_b(1'b1), .clocken0(1'b1), .clocken1(1'b1),
+            .clocken2(1'b1), .clocken3(1'b1), .eccstatus()
+        );
+        /* verilator lint_on PINCONNECTEMPTY */
 `else
         if (reset) ta_snapshot <= '0;
         else if (select_trace && host_writedata[7:0] == 8'h90)
@@ -346,7 +381,7 @@ module fes_dreamcast_gdrom (
     logic [31:0] host_other_readdata;
 `ifdef FES_DE25_GDROM_SNAPSHOT_M20K
     assign host_readdata = boot_history_response ? boot_history_word[boot_history_bank] :
-                           profile_response ? profile_output[profile_response_word] :
+                           profile_response ? profile_output[profile_response_group] :
                            host_other_readdata;
 `else
     assign host_readdata = boot_history_response ?
@@ -522,7 +557,7 @@ module fes_dreamcast_gdrom (
             // The RAM supplies the read response for one cycle. Capture
             // it in the existing holding register if the host goes idle.
             if (profile_response && !host_read)
-                host_other_readdata <= profile_output[profile_response_word];
+                host_other_readdata <= profile_output[profile_response_group];
 `endif
             if (host_read) begin
                 boot_history_response <= boot_history_read;
