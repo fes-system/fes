@@ -9,3 +9,7 @@ sources/misteross/cores/fes-pc386/sim/freedos-patches/*.patch -whitespace -text
 # Quartus writes these PLL IPs with trailing spaces; their reviewed digests
 # (model_clocks.py pll_ip_sha256) pin the exact bytes ip-deploy produced.
 sources/misteross/boards/de25nano/ramtest_managed/*.ip -whitespace
+# Keep the hashed Dreamcast DSP recipes and exact unified-diff context.
+sources/misteross/boards/de25nano/dreamcast/caption_ip/dsp_add.ip -whitespace
+sources/misteross/boards/de25nano/dreamcast/caption_ip/dsp_mul.ip -whitespace
+sources/misteross/boards/de25nano/dreamcast/holly_city_sampler.patch -whitespace

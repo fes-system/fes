@@ -141,7 +141,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
 
     logic [49:0] unused_holly_outputs;
     logic unused_fb_write;
-    logic [511:0] unused_fb_pixels;
+    logic [127:0] unused_fb_row_beat;
     logic [4:0] unused_fb_last;
     logic [5:0] unused_trace_render;
     logic [12:0] unused_trace_ta;
@@ -199,7 +199,8 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         .scif_txd(unused_scif_txd), .scif_txd_enable(unused_scif_txd_enable), .scif_rts_n(unused_scif_rts_n),
         .nmi(bram_nmi), .nmi_while_blocked(1'b0), .irq_ack(bram_irq_ack), .load_we, .load_word_addr, .load_data,
         .retired(bram_retired), .retired_pc(bram_retired_pc),
-        .fault(bram_fault), .fault_pc(bram_fault_pc), .framebuffer_write(unused_fb_write), .framebuffer_last_lane(unused_fb_last), .framebuffer_pixels(unused_fb_pixels),
+        .fault(bram_fault), .fault_pc(bram_fault_pc), .framebuffer_write(unused_fb_write), .framebuffer_last_lane(unused_fb_last),
+        .framebuffer_read(1'b0), .framebuffer_read_beat(2'b00), .framebuffer_row_beat(unused_fb_row_beat),
         .trace_render(unused_trace_render), .trace_ta(unused_trace_ta), .trace_fb_register(unused_trace_fb_register),
         .trace_c2dma(unused_trace_c2dma)
     );
