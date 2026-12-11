@@ -2044,7 +2044,9 @@ design pixel is a whole block of screen pixels. Rooms pick a face with
 (`title_face`, `body_face`). The `retro` built-in theme uses them with a
 dithered gradient background (`image.gradient`), bevelled panels
 (`gfx.bevel`) and the stdlib `retro` module, which lays out on a 2× logical
-grid. Text is laid out as coverage
+grid. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+that way (games grouped across systems by `game_key`; Confirm on a game
+with several releases opens the nested `example.game-info` Play-on list). Text is laid out as coverage
 masks, one byte a pixel (`gfx.LayoutText`): each glyph is rasterized once per
 face and copied into a mask per string, and a mask draws in any colour with
 alpha `A·m/255`. Room text, labels and `DrawText` share that path. Window creation lives

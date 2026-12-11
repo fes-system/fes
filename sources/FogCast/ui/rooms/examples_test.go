@@ -72,6 +72,8 @@ func TestEmbeddedExamplesLoadAndDraw(t *testing.T) {
 	packs := Examples()
 	want := map[string]bool{
 		"example.fes-cores":         true,
+		"example.home":              true,
+		"example.game-info":         true,
 		"example.computers":         true,
 		"example.system":            true,
 		"example.core":              true,

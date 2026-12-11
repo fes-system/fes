@@ -16,6 +16,10 @@
 -- retro.select_bar(g, x, y, w, h)       -- highlight to highlight_end
 -- retro.focus(g, x, y, w, h [, color]) -- 2-logical-px frame and a blinking ▶
 -- retro.boxart(g, x, y, w, h, {title, mark, class}) -- generated cover
+-- retro.cover_art() -> art               -- per-core class and mark (build on load)
+-- retro.cover(g, game, x, y, w, h, art)  -- cover image, else boxart
+-- retro.hit(g, id, x, y, w, h)           -- gfx.hit in logical pixels
+-- retro.footer(g, legend)                -- the bottom legend bar
 --
 -- Text sizes are logical: 8 is the pixel face's design size and the
 -- terminal face's half size, so both land on whole pixels at any scale.
@@ -141,6 +145,9 @@ function M.focus(g, x, y, w, h, color)
   end
 end
 
+-- Wrapped box-art titles, by title, width and scale (bounded).
+local boxart_lines, boxart_count = {}, 0
+
 -- Box art for a title with no cover: a class-coloured dithered body, a dark
 -- mark band with the system mark, and the title in the pixel face, wrapped
 -- to the box. Never a blank block.
@@ -157,12 +164,72 @@ function M.boxart(g, x, y, w, h, info)
   if info.mark and info.mark ~= "" then
     M.text(g, info.mark, x + 3, y + 3, { face = "pixel", color = th.highlight, max_w = w - 6 })
   end
-  local lines = M.wrap(g, string.upper(info.title or ""), w - 6, "pixel", 4)
+  local key = (info.title or "") .. "\0" .. w .. "\0" .. g.scale
+  local lines = boxart_lines[key]
+  if not lines then
+    lines = M.wrap(g, string.upper(info.title or ""), w - 6, "pixel", 4)
+    boxart_count = boxart_count + 1
+    if boxart_count > 256 then boxart_lines, boxart_count = {}, 1 end
+    boxart_lines[key] = lines
+  end
   local ty = y + h - 4 - 10 * #lines
   for _, line in ipairs(lines) do
     M.text(g, line, x + 3, ty, { face = "pixel", color = th.text })
     ty = ty + 10
   end
+end
+
+-- Cover art per core: core id -> {class = theme key, mark = system mark},
+-- from each core's catalog core_class and systems mark. Build it on load
+-- and on_resume, not per frame: room.core_presentations() builds a new
+-- table on every call.
+local CLASS_THEME = {
+  computer = "computers", console = "consoles", handheld = "handhelds",
+  arcade = "arcade", utility = "utilities",
+}
+function M.cover_art()
+  local systems = require "systems"
+  local art = {}
+  for _, c in ipairs(room.core_presentations()) do
+    local row = systems.by_id[c.id]
+    art[c.id] = {
+      class = CLASS_THEME[c.core_class or "computer"] or "utilities",
+      mark = row and row.mark or nil,
+    }
+  end
+  return art
+end
+
+-- A game's cover: its scraped image framed in label_bar when loaded, else
+-- generated box art in its core's class colour (art from cover_art; a game
+-- without a core is a scanned cartridge, drawn as a console).
+function M.cover(g, game, x, y, w, h, art)
+  local im = game.id and image.cover(game.id)
+  if im and im.ready then
+    M.rect(g, x, y, w, h, theme().label_bar)
+    gfx.image(im, g.ox + (x + 1) * g.scale, g.oy + (y + 1) * g.scale, (w - 2) * g.scale, (h - 2) * g.scale)
+    return
+  end
+  local class, mark = "consoles", string.upper(game.system or "")
+  local a = game.core_id and game.core_id ~= "" and art and art[game.core_id]
+  if game.core_id and game.core_id ~= "" then class = "computers" end
+  if a then
+    class = a.class
+    mark = a.mark or mark
+  end
+  M.boxart(g, x, y, w, h, { title = game.title or "", mark = mark, class = class })
+end
+
+function M.hit(g, id, x, y, w, h)
+  gfx.hit(id, g.ox + x * g.scale, g.oy + y * g.scale, w * g.scale, h * g.scale)
+end
+
+-- The bottom bar: a secondary rule over footer_bar with the button legend.
+function M.footer(g, legend)
+  local th = theme()
+  M.rect(g, 0, g.h - 17, g.w, 1, th.secondary)
+  M.rect(g, 0, g.h - 16, g.w, 16, th.footer_bar)
+  M.text(g, legend, 8, g.h - 15, { color = th.text })
 end
 
 -- fit cuts str with "..." until it is at most width logical pixels wide in
