@@ -524,6 +524,10 @@ Holly tick. The joined CPU budget has 32 exclusive bins in each of 0–75,
 75–150 and 150+ ms. An incomplete, canceled, mismatched or overflowing
 interval is not reported as a complete record.
 
+A TA-only soft reset clears the list builder without invalidating the pending
+render, active raster or writer. GPJ1 keeps the bookends across that reset.
+CPU restart and the other PVR soft-reset bits still cancel the interval.
+
 The SH-4 distinguishes instruction fetch, operand read, dirty victim
 writeback and other stores using the held bus winner. The AXI observer
 captures that transaction's type and token at the actual CPU-owned WRAM

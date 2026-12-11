@@ -15,6 +15,17 @@ module gapc_cpu_roles (
     assign sleep_exit = !core_reset && asleep && take_interrupt;
 endmodule
 
+module gapc_abort_role (
+    input  logic cpu_abort,
+    input  logic [2:0] pvr_soft_reset,
+    output logic abort
+);
+    // Bit 0 resets the TA list builder, not the pending START, active
+    // raster or framebuffer writer. Retail games use it between frames.
+    wire unused_ta_reset = pvr_soft_reset[0];
+    assign abort = cpu_abort || (|pvr_soft_reset[2:1]);
+endmodule
+
 // Exclusive joined CPU slot. The physical phase is meaningful only on the
 // actual CPU-owned adapter offer or on the token captured at its grant.
 module gapc_wram_class (

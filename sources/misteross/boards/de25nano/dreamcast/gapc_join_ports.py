@@ -65,7 +65,7 @@ PORTS = {
     ),
     "fes_sh4_bram_system.sv": (
         "05eaaf0ef7b69d0249b60d96573b75779745526c9e0e90fb95f6120069e0a306",
-        "47960bb01c225c524b0485cc2ef76e3965403fedc2df5fce5eb5d237188a4802",
+        "ab785546bb92fb78c5073859361e954abdf8dc369e6ce5063683edda8c5b38a9",
         (
             ((
                 b'    output logic [6:0] trace_gapk_cpu_roles,\n'
@@ -83,6 +83,12 @@ PORTS = {
                 b'`ifdef FES_DC_GAPC_DIAGNOSTIC\n'
                 b'        .trace_gapk_cpu_base,.trace_gapk_cpu_wram,.trace_gapk_irq_take,.trace_gapk_sleep_exit,.trace_gapk_bus_phase,\n'
                 b"        .trace_gapk_holly_irq_sources(use_holly_irq ? {trace_gapk_vblank,trace_gapk_other} : 2'b0),\n"
+            )),
+            ((
+                b'    assign trace_gapk_abort = trace_gap_cpu_abort || (|pvr_soft_reset);\n'
+            ), (
+                b'    gapc_abort_role gapc_abort (.cpu_abort(trace_gap_cpu_abort), .pvr_soft_reset,\n'
+                b'                                .abort(trace_gapk_abort));\n'
             )),
         ),
     ),

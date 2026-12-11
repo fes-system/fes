@@ -1237,6 +1237,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 self.assertEqual(sha256(files[name]).hexdigest(), derived if selected else stock_sha)
                 if not selected:
                     self.assertRaises(ValueError, ports.derive, name, files[name] + b"\n")
+            self.assertEqual(b"gapc_abort_role gapc_abort" in files["fes_sh4_bram_system.sv"], selected)
             self.assertEqual(files[build.GDROM+".sv"], projects["service"][build.GDROM+".sv"])
         service, gapc = (projects[mode][build.SYSTEM + ".sv"] for mode in ("service", "gapc"))
         self.assertEqual(service.split(b");", 1)[0], gapc.split(b");", 1)[0])
