@@ -113,6 +113,24 @@ start:
     int $0x16
     cmpw $0x4d00, %ax
     jne fail
+    /* Ctrl+S is Ultima VI's save command. Check the scan code, the
+     * control character, case and both subsequent modifier releases. */
+    xorw %ax, %ax
+    int $0x16
+    cmpw $0x1f13, %ax
+    jne fail
+    xorw %ax, %ax
+    int $0x16
+    cmpw $0x1f53, %ax
+    jne fail
+    xorw %ax, %ax
+    int $0x16
+    cmpw $0x1f73, %ax
+    jne fail
+    movb $2, %ah
+    int $0x16
+    testb $6, %al
+    jnz fail
     movb $0xa5, %al
     outb %al, $0xe9
     sti

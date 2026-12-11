@@ -34,6 +34,17 @@
     cmpw $0x0400, %ax
     jne fail
 
+    /* A two-sector transfer starting at the last CHS would wrap. */
+    movw $0x1001, %bx
+    movw $0x037f, %cx
+    movw $0x0f80, %dx
+    movw $0x0302, %ax
+    int $0x13
+    jnc fail
+    cmpw $0x0400, %ax
+    jne fail
+    movw $0x0080, %dx
+    movw $62, %cx
     movw $0x1001, %di
     movw $0xa500, %ax
 .Lwrite_pattern:

@@ -90,6 +90,9 @@ class Board {
         if (!game && stage == 2 && value == 0xa4) {
             keys.QueueUsage(0x3d); // F4
             keys.QueueUsage(0x4f); // Right
+            keys.QueueUsage(0x0116); // Ctrl+S
+            keys.QueueUsage(0x0216); // Shift+S
+            keys.QueueUsage(0x16);   // s
             stage = 3;
             return;
         }
@@ -224,8 +227,7 @@ class Board {
                 keys.Poll(ticks - launch);
                 if ((ticks - launch) % 12'000 == 0 && !keys.Valid()) {
                     run.Poll([&](uint16_t key) {
-                        Check(key <= 0xff, "expected a single HID usage");
-                        keys.QueueUsage(uint8_t(key));
+                        keys.QueueUsage(key);
                         return true;
                     });
                 }
@@ -292,11 +294,11 @@ public:
                 Check(top.disk_idle && !disk_service && between_sectors && disk_writes == 128 && write_words == 512,
                       "expected a complete two-sector BIOS write");
                 Check(hma_writes == 4 && xms_writes == 2, "wrong HMA or XMS write count");
-                Check(vga_beats > 32000 && keyboard_reads == 18 && keys.Finished() &&
+                Check(vga_beats > 32000 && keyboard_reads == 28 && keys.Finished() &&
                       !top.capture_drops && !top.scanout_underflows, "incomplete VGA or keyboard traffic");
                 Check(edges > 4 && !top.speaker && port_reads == 2 && port_writes == 2,
                       "expected two speaker gate updates and PIT2 output");
-                std::cout << "PC286 AT VGA PASS: ATA write/readback, HMA, INT 15h move, mode 13h pixels, odd word, PIT2, F4 and Right\n";
+                std::cout << "PC286 AT VGA PASS: ATA write/readback, HMA, INT 15h move, mode 13h pixels, odd word, PIT2, F4, Right and modifier keys\n";
                 break;
             } else if (run.Stopping() && !disk_service && top.disk_idle) {
                 Report();

@@ -771,8 +771,17 @@ keyboard_irq:
     movw $0x40, %ax
     movw %ax, %ds
     inb $0x60, %al
-    /* Function and cursor keys have a zero ASCII byte. An E0 prefix
-     * and all break codes are ignored by this legacy INT 16h path. */
+    /* Keep left Control and Shift state in the BIOS keyboard flags.
+     * The translated set-1 break clears its bit without queuing a key. */
+    cmpb $0x1d, %al
+    je .Lctrl_down
+    cmpb $0x9d, %al
+    je .Lctrl_up
+    cmpb $0x2a, %al
+    je .Lshift_down
+    cmpb $0xaa, %al
+    je .Lshift_up
+    /* Function and cursor keys have a zero ASCII byte. */
     cmpb $0x3b, %al
     jb .Lkeyboard_ascii
     cmpb $0x44, %al
@@ -794,6 +803,18 @@ keyboard_irq:
     movb %cs:(keyboard_chars - rom_start)(%bx), %al
     testb %al, %al
     jz .Lkeyboard_eoi
+    cmpb $'a', %al
+    jb .Lkeyboard_insert
+    cmpb $'z', %al
+    ja .Lkeyboard_insert
+    testb $4, 0x17
+    jz .Lkeyboard_case
+    andb $0x1f, %al
+    jmp .Lkeyboard_insert
+.Lkeyboard_case:
+    testb $2, 0x17
+    jz .Lkeyboard_insert
+    subb $32, %al
 .Lkeyboard_insert:
     movw 0x1c, %bx
     leaw 2(%bx), %di
@@ -805,6 +826,18 @@ keyboard_irq:
     je .Lkeyboard_eoi
     movw %ax, (%bx)
     movw %di, 0x1c
+    jmp .Lkeyboard_eoi
+.Lctrl_down:
+    orb $4, 0x17
+    jmp .Lkeyboard_eoi
+.Lctrl_up:
+    andb $0xfb, 0x17
+    jmp .Lkeyboard_eoi
+.Lshift_down:
+    orb $2, 0x17
+    jmp .Lkeyboard_eoi
+.Lshift_up:
+    andb $0xfd, 0x17
 .Lkeyboard_eoi:
     movb $0x20, %al
     outb %al, $0x20

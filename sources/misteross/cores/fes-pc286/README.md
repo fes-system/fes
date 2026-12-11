@@ -161,7 +161,9 @@ and verifies rejection of a short descriptor. It then sets mode 13h,
 fills the screen, writes an odd word across a dword boundary and reads
 the bytes back. The bench checks every pixel of a completed 320 by 400
 raster with doubled scan lines, PIT2 output after a count-only reload,
-two speaker gate updates and the BIOS keys for F4 and extended Right.
+two speaker gate updates and all 28 keyboard controller reads. The
+guest verifies F4, extended Right, Ctrl+S, Shift+S, plain s and the
+release of both modifiers.
 
 To run the saved-game probe on this board, use a private bootable
 260 × 16 × 63 FAT16 disk with an existing save and `C:\ULTIMA6\GAME.EXE`.
@@ -194,8 +196,11 @@ Both the budget and the optional script use guest clocks from the
 `C:\ULTIMA6>` prompt, before the launch command. Each script line gives a
 decimal guest clock and a hexadecimal USB HID usage, such as `145000000 3d`
 for F4. The controller handles both make and break. The BIOS translates
-unshifted US characters, F1 through F10 and navigation keys. Scripted keys
-use a different format from the diagnostic BIOS words below.
+unshifted US characters, F1 through F10 and navigation keys. For letters,
+the high byte can hold the USB modifier mask 01h (left Control) or 02h
+(left Shift). For example, `0116` sends Ctrl+S and `0216` sends Shift+S.
+Each chord sends four physical key events to the controller. These values
+differ from the diagnostic BIOS words below.
 
 A fresh `capture.*` directory under `build/sim/fes-pc286-native/video`
 holds `last-frame.ppm` and `speaker.csv`. The latter records port strobes
@@ -214,8 +219,8 @@ before appending `stop` on a line of its own.
 
 The AT bench opens the supplied disk read-only. Guest ATA writes update its
 private RAM copy. To keep a save, set `PC286_AT_SAVE` to a new image path,
-use the in-game save command, wait for play to resume and then send
-`stop`. The bench waits for the BIOS disk service and ATA store engine to
+send `0116` for Ctrl+S, confirm the save with `1c` for Y, wait for play
+to resume and then send `stop`. The bench waits for the BIOS disk service and ATA store engine to
 finish. Only an explicit stop after guest writes exports the copy. A
 timeout or an existing file cannot replace an image. The ordinary floppy
 and fixed-disk boot checks still reject writes.
