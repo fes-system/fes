@@ -161,6 +161,7 @@ class Pcp5ProducerTests(unittest.TestCase):
         self.assertEqual(pcp5.SEED, 2)
         self.assertNotIn(('fes.media.pc-floppy', 1, 0), pcp5.MACHINE.interfaces)
         self.assertIn(('fes.fabric.de25-ata-paged', 1, 0), pcp5.MACHINE.interfaces)
+        self.assertIn(('fes.capture.pc386-native', 1, 0, False), pcp5.MACHINE.interfaces)
 
     def test_spec_captures_every_p5_input_at_the_bring_up_clock(self):
         spec = pcp5.MACHINE.spec(ROOT)
@@ -201,11 +202,31 @@ class Pcp5ProducerTests(unittest.TestCase):
 
     def test_record_selects_the_reviewed_policy(self):
         spec = pcp5.MACHINE.spec(ROOT)
+        self.assertEqual(spec.ASSIGNMENTS, (('AUTO_CLOCK_ENABLE_RECOGNITION', 'OFF', 'system|cpu_q16'),))
         parameters = spec.record_parameters(ROOT, 'pcp5')
         self.assertEqual(parameters['signoff_findings_review_policy'], mf.POLICY)
         self.assertEqual(parameters['clock_profile'], 'bringup')
         self.assertEqual(parameters['cpu'], 'pcp5_at_cpu')
         self.assertTrue(parameters['x87_present'])
+        self.assertTrue(parameters['presenter_removed'])
+        self.assertNotIn('loaded_rearm_cycles', parameters)
+        capture = json.loads(parameters['native_capture'])
+        self.assertEqual(capture['NATIVE_CAPTURE'], 1)
+        clock = spec.model_clock('pcp5')['clock']
+        self.assertEqual(clock * capture['CAPTURE_AUDIO_N'] / capture['CAPTURE_AUDIO_D'], 48000)
+
+    def test_presenter_removed_record_selects_reduced_bases_and_no_toggle_assignment(self):
+        removed = {'parameters': {'core_id': 'fes.pcp5', 'presenter_removed': True}}
+        kept = {'parameters': {'core_id': 'fes.pcp5'}}
+        self.assertEqual(TABLE.toggle_assignment(removed), ())
+        self.assertEqual(TABLE.toggle_assignment(kept), TABLE.TOGGLE_ASSIGNMENT)
+        selected = TABLE.select_bases(removed)
+        self.assertLess(len(selected), len(TABLE.BASES))
+        self.assertTrue(PC386.PRESENTER_BASIS_NAMES.isdisjoint({entry['name'] for entry in selected}))
+        names = {entry['name'] for entry in selected}
+        self.assertIn('pcp5-hierarchy-tension', names)
+        self.assertIn('pcp5-x87-adder-pipeline', names)
+        self.assertEqual(TABLE.select_bases(kept), TABLE.BASES)
 
 
 if __name__ == '__main__':

@@ -894,9 +894,10 @@ class MachineFindingsTests(unittest.TestCase):
             mf.assignments(qsf.replace('machine_presenter_loaded_sync', 'other'), TABLE.TOGGLE_ASSIGNMENT)
         from boards.de25nano.producers import build_pc386_package as pc386
         spec = pc386.MACHINE.spec(ROOT)
-        self.assertEqual({node for option, _, node in spec.ASSIGNMENTS if option == 'SYNCHRONIZER_IDENTIFICATION'}
-                         - {'system|machine_pixel_reset_sync[*]'},
-                         {'system|' + name for name in TABLE.TOGGLE_ASSIGNMENT})
+        self.assertEqual({node for option, _, node in spec.ASSIGNMENTS if option == 'SYNCHRONIZER_IDENTIFICATION'},
+                         set())
+        for model in spec.MODELS:
+            self.assertEqual(spec.assignments(model), spec.ASSIGNMENTS)
         self.assertEqual({(value, node) for option, value, node in spec.ASSIGNMENTS
                           if option == 'AUTO_CLOCK_ENABLE_RECOGNITION'}, {('OFF', 'system|cpu_q16')})
 
