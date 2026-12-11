@@ -41,6 +41,11 @@ func TestSourceNoticeRoundTripsThroughAnArchive(t *testing.T) {
 	if got := staged.Descriptor.Source; got == nil || *got != *desc.Source {
 		t.Fatalf("source = %+v", got)
 	}
+	clone := ins.Clone()
+	clone.Descriptor.Source.Notice = "changed"
+	if ins.Descriptor.Source.Notice == "changed" {
+		t.Fatal("Clone shares the source notice")
+	}
 	if plainIns.Descriptor.Source != nil {
 		t.Fatal("a package without a source notice decoded one")
 	}
