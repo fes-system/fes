@@ -147,12 +147,45 @@ def rename_pll_instance(files):
     return result, renamed[0]
 
 
-def _check_constraints(tree):
-    for path in port.core_constraints(tree):
-        for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
-            if not SDC_ALLOWED.match(line):
-                raise PortSpecError(f"{path.relative_to(tree)}:{number}: a port's own timing constraints "
-                                    "need review before fes.mister-shell 1.0 applies them")
+def _constraint_problems(tree):
+    return [f"{path.relative_to(tree)}:{number}: a port's own timing constraints "
+            "need review before fes.mister-shell 1.0 applies them"
+            for path in port.core_constraints(tree)
+            for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1)
+            if not SDC_ALLOWED.match(line)]
+
+
+def _inspect(tree):
+    """The port's staged files, its PLL and every problem fes.mister-shell 1.0 finds in it."""
+    problems, files, pll = [], None, None
+    try:
+        files = _port_files(tree)
+    except (port.PortError, PortSpecError) as error:
+        problems.append(str(error))
+    try:
+        problems += _constraint_problems(tree)
+    except port.PortError as error:
+        problems.append(str(error))
+    try:
+        pll = port.core_pll(tree)
+        pll_request(pll)
+    except (port.PortError, PortSpecError) as error:
+        problems.append(str(error))
+    if files is not None:
+        if "build_id.v" in files or any(name.startswith("sys/") for name in files):
+            problems.append("the shell writes build_id.v and sys/; a port carries neither")
+        try:
+            files, _ = rename_pll_instance(files)
+        except PortSpecError as error:
+            problems.append(str(error))
+    return files, pll, problems
+
+
+def check_port(tree):
+    """Every reason fes.mister-shell 1.0 would refuse the port at tree; empty when it accepts it.
+
+    The port farm's --check-only and a fork's CI call this, so the rules live here alone."""
+    return _inspect(Path(tree).resolve())[2]
 
 
 def pll_request(pll):
@@ -176,15 +209,9 @@ def port_spec(tree, core_id):
     tree = Path(tree).resolve()
     if not re.fullmatch(r"mister\.[a-z0-9][a-z0-9-]*", core_id or ""):
         raise PortSpecError("a port's core id is mister.<name>")
-    try:
-        files = _port_files(tree)
-        _check_constraints(tree)
-        pll = port.core_pll(tree)
-    except port.PortError as error:
-        raise PortSpecError(str(error)) from error
-    if "build_id.v" in files or any(name.startswith("sys/") for name in files):
-        raise PortSpecError("the shell writes build_id.v and sys/; a port carries neither")
-    files, renamed = rename_pll_instance(files)
+    files, pll, problems = _inspect(tree)
+    if problems:
+        raise PortSpecError("; ".join(problems))
     pll_files = {path.relative_to(tree).as_posix(): path.read_bytes()
                  for path in [tree / "rtl/pll.v", *sorted((tree / "rtl/pll").glob("*_0002.v"))]}
     request = pll_request(pll)
@@ -336,7 +363,7 @@ def _machine(spec=None, port_source=None, root=None):
     root = Path(root or HERE.parents[2]).resolve()
     recipe = PORT_RECIPE if (root / PORT_RECIPE).is_file() else SHELL_RECIPE
     selected = spec if spec is not None else sys.modules[__name__]
-    metadata = dict(getattr(port_source, "metadata", None) or {})
+    fields = port_source.manifest_fields() if port_source is not None else {}
     core_id = getattr(selected, "CORE_ID", "mister.unselected")
 
     class PortMachine(machine.Machine):
@@ -361,8 +388,8 @@ def _machine(spec=None, port_source=None, root=None):
                           "toolchain": "; ".join(f"{name} {value}" for name, value in sorted(fields["tools"].items()))}})
 
     return PortMachine(recipe=recipe, directory=DIRECTORY, core_id=core_id, rom_id=None,
-                       name=metadata.get("name", core_id), version=metadata.get("version", "port"),
-                       descriptions={"port": metadata.get("description", "MiSTer core port " + core_id)},
+                       name=fields.get("name") or core_id, version=fields.get("version") or "unversioned",
+                       descriptions={"port": fields.get("description") or "MiSTer core port " + core_id},
                        interfaces=(INTERFACE,), model_profiles={"port": PROGRAMMING_PROFILE},
                        guest_memory="core-block-ram", shell=SHELL_INTERFACES)
 

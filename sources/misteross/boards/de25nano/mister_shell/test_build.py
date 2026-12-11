@@ -113,6 +113,17 @@ class PortSpecTest(unittest.TestCase):
             with self.assertRaisesRegex(build.PortSpecError, "exactly one instance"):
                 build.port_spec(root, "mister.core")
 
+    def test_check_port_lists_every_problem(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            self.assertEqual(build.check_port(root), [])
+            (root / "rtl/core.sv").write_text("module core;\npll second (.refclk());\nendmodule\n")
+            (root / "Core.sdc").write_text("set_false_path -from *\n")
+            problems = build.check_port(root)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertTrue(any("exactly one instance" in problem for problem in problems))
+        self.assertTrue(any("timing constraints" in problem for problem in problems))
+
     def test_refuses_a_core_id_outside_mister(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(build.PortSpecError):
