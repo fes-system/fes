@@ -40,7 +40,7 @@ func TestHomeSelectorsHideInternalRoomsAndKeepInstalledRooms(t *testing.T) {
 	const missingExternal = "community.missing"
 	app := newTestApp(nil, 1280, 720, 10)
 	app.roomsIndex = rooms.NewIndex([]rooms.Pack{
-		testRoomPack(t, installedCoresHomeID, testRoomScript),
+		testRoomPack(t, defaultHomeID, testRoomScript),
 		testRoomPack(t, "example.computers", testRoomScript),
 		testRoomPack(t, systemRoomID, testRoomScript),
 		testRoomPack(t, hardwareRoomID, testRoomScript),
@@ -58,7 +58,7 @@ func TestHomeSelectorsHideInternalRoomsAndKeepInstalledRooms(t *testing.T) {
 		}
 		seen[row.ID] = true
 	}
-	for _, id := range []string{installedCoresHomeID, "example.computers", external, reservedExternal, missingExternal} {
+	for _, id := range []string{defaultHomeID, "example.computers", external, reservedExternal, missingExternal} {
 		if !seen[id] {
 			t.Fatalf("public room %q disappeared: %+v", id, rows)
 		}

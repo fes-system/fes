@@ -413,11 +413,8 @@ type App struct {
 	frameTrace *frameTrace
 	// frameLua is the room Step from the Tick in progress. Tick clears it,
 	// and only a Step that actually ran this iteration fills it again.
-	frameLua rooms.StepTiming
-	// roomHeroDetail is heroDetailKey of the destination whose Details the
-	// hero is showing: an installed package or a family.
-	roomHeroDetail string
-	browseActions  browseActionState
+	frameLua      rooms.StepTiming
+	browseActions browseActionState
 	// libraryReturn is the suspended room the Library was opened from.
 	libraryReturn *libraryOrigin
 	// firmwarePickerFromDetail reopens Library Details when the picker is

@@ -37,7 +37,7 @@ func libraryBlockTag(block hostclient.LaunchBlock) string {
 	case hostclient.LaunchDistant:
 		return "Not on this machine"
 	case hostclient.LaunchEnsureProgress:
-		return heroStateChecking
+		return loungeStateChecking
 	default:
 		return "Can't play here"
 	}
@@ -60,22 +60,22 @@ type readinessCopy struct {
 
 func detailReadiness(d rooms.Destination) readinessCopy {
 	if d.Status == colecoRunningDestinationStatus {
-		return readinessCopy{State: heroStateUnavailable, Headline: d.Status, Explain: d.Action}
+		return readinessCopy{State: loungeStateUnavailable, Headline: d.Status, Explain: d.Action}
 	}
-	c := readinessCopy{State: heroState(d.Availability)}
+	c := readinessCopy{State: readinessName(d.Availability)}
 	switch d.Kind {
 	case rooms.KindCore:
 		if d.Confirm() == rooms.ConfirmLaunchCore && d.CorePending {
-			return readinessCopy{State: heroStateChecking, Headline: strings.TrimSpace(d.Status), Explain: heroPendingCopy}
+			return readinessCopy{State: loungeStateChecking, Headline: strings.TrimSpace(d.Status), Explain: pendingCoreCopy}
 		}
 		if d.Confirm() == rooms.ConfirmLaunchCore {
-			return readinessCopy{State: heroStateReady, Headline: heroPlaysOnThisTV}
+			return readinessCopy{State: loungeStateReady, Headline: playsOnThisTV}
 		}
 		if d.Confirm() == rooms.ConfirmWait {
-			return readinessCopy{State: heroStateChecking, Headline: strings.TrimSpace(d.Status)}
+			return readinessCopy{State: loungeStateChecking, Headline: strings.TrimSpace(d.Status)}
 		}
-		c.State = heroStateUnavailable
-		c.Headline, c.Explain = heroCoreBlocked(d)
+		c.State = loungeStateUnavailable
+		c.Headline, c.Explain = coreBlockedCopy(d)
 		return c
 	case rooms.KindFamily:
 		return readinessCopy{State: c.State, Headline: strings.TrimSpace(d.Status), Explain: strings.TrimSpace(d.Action)}
@@ -85,18 +85,18 @@ func detailReadiness(d rooms.Destination) readinessCopy {
 		}
 	}
 	switch c.State {
-	case heroStateReady:
+	case loungeStateReady:
 		// Only a paired kit's own launch has a known picture: the
 		// classifier says so in Status. Elsewhere the pill stands alone.
-		if d.Status == heroPlaysOnThisTV {
-			c.Headline = heroPlaysOnThisTV
+		if d.Status == playsOnThisTV {
+			c.Headline = playsOnThisTV
 		}
-	case heroStateChecking:
+	case loungeStateChecking:
 		c.Headline = strings.TrimSpace(d.Status)
-	case heroStateNeedsChoice:
+	case loungeStateNeedsChoice:
 		c.Headline = strings.TrimSpace(d.Status)
 		c.Explain = strings.TrimSpace(d.Action)
-	case heroStateUnavailable:
+	case loungeStateUnavailable:
 		switch {
 		case d.LeaseHeld || d.Status == rooms.InUseStatus:
 			c.Headline, c.Explain = rooms.InUseStatus, rooms.InUseDetail
@@ -136,8 +136,8 @@ func drawDetailReadiness(dev gfx.Device, labels map[string]gpuTexture, used map[
 	if c.State == "" && c.Headline == "" {
 		return 0
 	}
-	text := heroText
-	secondary := heroSecondary
+	text := loungeText
+	secondary := loungeSecondary
 	rowH := gfx.TextHeight(20)
 	lineX := x
 	if c.State != "" {
@@ -148,10 +148,10 @@ func drawDetailReadiness(dev gfx.Device, labels map[string]gpuTexture, used map[
 		lineX += pw + 12
 		rowH = max(rowH, h)
 	}
-	heroLine(dev, labels, used, lineX, y+(rowH-gfx.TextHeight(20))/2, x+w-lineX, 20, false, text, c.Headline)
+	loungeLine(dev, labels, used, lineX, y+(rowH-gfx.TextHeight(20))/2, x+w-lineX, 20, false, text, c.Headline)
 	height := rowH + 6
 	if c.Explain != "" && y+height+gfx.TextHeight(20) <= maxY {
-		height += heroLine(dev, labels, used, x, y+height, w, 20, false, secondary, c.Explain) + 4
+		height += loungeLine(dev, labels, used, x, y+height, w, 20, false, secondary, c.Explain) + 4
 	}
 	return height
 }
@@ -186,7 +186,7 @@ func drawCellBlockTag(dev gfx.Device, labels map[string]gpuTexture, used map[str
 	h := gfx.TextHeightWeight(px, gfx.WeightBold) + 8
 	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y - h), W: float32(w), H: float32(h)}, detailPill.unavailable)
 	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y - h), W: 5, H: float32(h)}, detailPill.bar)
-	heroLine(dev, labels, used, x+11, y-h+4, w-14, px, true, detailPill.text, tag)
+	loungeLine(dev, labels, used, x+11, y-h+4, w-14, px, true, detailPill.text, tag)
 }
 
 // placeholderSystem is the missing-art label: the platform as the catalog
@@ -236,7 +236,7 @@ func classifyLibraryGame(game hostclient.Game, k kitPlayState) rooms.Destination
 		d.Status = rooms.InUseStatus
 		d.Action = rooms.InUseDetail
 	case k.Paired:
-		d.Status = heroPlaysOnThisTV
+		d.Status = playsOnThisTV
 	}
 	return d
 }

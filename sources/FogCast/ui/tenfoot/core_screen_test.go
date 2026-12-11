@@ -66,9 +66,8 @@ func TestHomeFamilyOpensCoreScreenAndStartsAGame(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := startHomeLoungeOn(t, h, dir, &fakeLocalCores{cores: homeFixtureCores()}, 1280, 720, false)
-	waitFor(t, app, "first family", homeFamilySettled)
-	app.HandleCommand(CmdRight, time.Now())
-	waitFor(t, app, "Spectrum", func(s Snapshot) bool { return s.Room.Destination.Label == "ZX Spectrum" })
+	openKitHomeSystems(t, app)
+	focusSystemsTile(t, app, "ZX Spectrum", func(Snapshot) bool { return true })
 	app.HandleCommand(CmdSelect, time.Now())
 	text := func(s Snapshot) string {
 		var b strings.Builder

@@ -73,8 +73,9 @@ func TestKitHomeRefreshesEmptyInventoryWhenTargetBecomesReady(t *testing.T) {
 	}
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	initial := waitFor(t, app, "empty Home inventory", func(s Snapshot) bool {
-		return homeFamilySettled(s) && s.Room.Destination.Label == "Sinclair ZX81" && s.Room.Destination.Availability == rooms.AvailUnavailable && s.Health.Ready && !s.Health.TargetReachable
+	openKitHomeSystems(t, app)
+	initial := focusSystemsTile(t, app, "Sinclair ZX81", func(s Snapshot) bool {
+		return s.Room.Destination.Availability == rooms.AvailUnavailable && s.Health.Ready && !s.Health.TargetReachable
 	})
 	if initial.Room.Err != "" {
 		t.Fatalf("initial Home error: %s", initial.Room.Err)
@@ -92,7 +93,7 @@ func TestKitHomeRefreshesEmptyInventoryWhenTargetBecomesReady(t *testing.T) {
 		_, zx := app.localInstalled["fes.zx81"]
 		_, spectrum := app.localInstalled["fes.spectrum"]
 		app.mu.Unlock()
-		return !s.Loading && homeFamilySettled(s) && zx && spectrum && s.Room.Destination.Label == "ZX Spectrum" && s.Room.Destination.Availability == rooms.AvailReady
+		return !s.Loading && kitHomeSystemsSettled(s) && zx && spectrum && s.Room.Destination.Label == "ZX Spectrum" && s.Room.Destination.Availability == rooms.AvailReady
 	})
 	app.mu.Lock()
 	roomUnchanged := app.room == originalRoom
@@ -132,7 +133,7 @@ func TestKitHomeRefreshesEmptyInventoryWhenTargetBecomesReady(t *testing.T) {
 		app.mu.Lock()
 		empty := app.localInstallKnown && len(app.localInstalled) == 0
 		app.mu.Unlock()
-		return !s.Loading && homeFamilySettled(s) && empty && s.Room.Destination.Label == "ZX Spectrum" && s.Room.Destination.Availability == rooms.AvailUnavailable
+		return !s.Loading && kitHomeSystemsSettled(s) && empty && s.Room.Destination.Label == "ZX Spectrum" && s.Room.Destination.Availability == rooms.AvailUnavailable
 	})
 	beforeInventory, beforeLibrary = inventoryCalls.Load(), libraryCalls.Load()
 	for i := 0; i < 3; i++ {
@@ -168,7 +169,7 @@ func TestKitHomeRefreshesEmptyInventoryWhenTargetBecomesReady(t *testing.T) {
 		_, zx := app.localInstalled["fes.zx81"]
 		_, spectrum := app.localInstalled["fes.spectrum"]
 		app.mu.Unlock()
-		return !s.Loading && homeFamilySettled(s) && zx && spectrum && s.Room.Destination.Label == "ZX Spectrum" && s.Room.Destination.Availability == rooms.AvailReady
+		return !s.Loading && kitHomeSystemsSettled(s) && zx && spectrum && s.Room.Destination.Label == "ZX Spectrum" && s.Room.Destination.Availability == rooms.AvailReady
 	})
 	if got := inventoryCalls.Load(); got != beforeInventory+2 {
 		t.Fatalf("health recovery should refresh launcher and Home once: %d -> %d", beforeInventory, got)

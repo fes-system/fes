@@ -452,7 +452,7 @@ func (a *App) toggleHomePrefLocked() {
 	}
 	a.homeRooms = !a.homeRooms
 	if a.homeRooms {
-		a.homeRoom = menuDisplayInstalledHome(a.gfxBackend, homePrefValue(true), a.homeRoom)
+		a.homeRoom = menuDisplayDefaultHome(a.gfxBackend, homePrefValue(true), a.homeRoom)
 	}
 	a.persistPrefsLocked("home")
 	a.status = "home: " + homePrefValue(a.homeRooms)

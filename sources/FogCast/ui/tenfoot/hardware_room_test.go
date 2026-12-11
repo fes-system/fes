@@ -403,7 +403,7 @@ func TestColecoSelectorShowsStopGuidanceAndCannotLaunchWhileRunning(t *testing.T
 	if !details.Detail.Open || details.DetailPlay.Status != colecoRunningDestinationStatus {
 		t.Fatalf("running Coleco Details copy = open %v destination %+v", details.Detail.Open, details.DetailPlay)
 	}
-	if copy := detailReadiness(details.DetailPlay); copy.State != heroStateUnavailable || copy.Headline != colecoRunningDestinationStatus {
+	if copy := detailReadiness(details.DetailPlay); copy.State != loungeStateUnavailable || copy.Headline != colecoRunningDestinationStatus {
 		t.Fatalf("running Coleco Details readiness = %+v, want unavailable Stop guidance", copy)
 	}
 	app.HandleCommand(CmdBack, time.Now())

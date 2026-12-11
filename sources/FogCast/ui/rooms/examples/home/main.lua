@@ -293,10 +293,9 @@ local function rebuild_tiles()
       if row and row.origin == "mister-port" then port = true else native = true end
     end
     local maker, class = maker_of(ids)
-    local state = F.state(f)
-    if state ~= "missing" then
-      tiles[#tiles + 1] = { family = f, label = f.label, maker = maker, class = class or "computer", port = port, native = native, models = #f.variants }
-    end
+    -- Every listed family shows, as on the cover Home: the default
+    -- families stay on the wall (Unavailable) until a model is installed.
+    tiles[#tiles + 1] = { family = f, label = f.label, maker = maker, class = class or "computer", port = port, native = native, models = #f.variants }
   end
   local consoles, arcades = F.extra_cores()
   for _, c in ipairs(consoles) do
