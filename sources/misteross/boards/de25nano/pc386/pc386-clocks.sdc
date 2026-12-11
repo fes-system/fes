@@ -80,17 +80,6 @@ foreach {label source sink expected} {
     set_max_delay $machine_bundle_max_ns -from $launches -to $captures
     set_min_delay 0.000 -from $launches -to $captures
 }
-} else {
-    foreach pattern {
-        system|machine_presenter_*
-        system|pixel_counts_*
-        system|machine_pixel_reset_sync*
-    } {
-        if {[get_collection_size [get_registers -nowarn "${base}|${pattern}"]] != 0} {
-            error "DE25 pc386 presenter-removed model still contains ${pattern}"
-        }
-    }
-}
 # The two GP words. Each toggle bit leaves its launch register only into its
 # synchronizer (cut above); the receiver rebuilds that bit from the
 # synchronizer, so the held bundle is the other 31 bits. The reply word's
@@ -114,17 +103,6 @@ foreach {label source sink toggle launches_expected captures_minimum} {
     set_max_skew $machine_bundle_max_ns -from $launches -to $captures
     set_max_delay $machine_bundle_max_ns -from $launches -to $captures
     set_min_delay 0.000 -from $launches -to $captures
-}
-} else {
-    foreach pattern {
-        system|machine_presenter_*
-        system|pixel_counts_*
-        system|machine_pixel_reset_sync*
-    } {
-        if {[get_collection_size [get_registers -nowarn "${base}|${pattern}"]] != 0} {
-            error "DE25 pc386 presenter-removed model still contains ${pattern}"
-        }
-    }
 }
 
 # The window control block (fes_de25_hps_window_control). Machine to
@@ -177,17 +155,6 @@ foreach {label sources sinks launches_min launches_max captures_min captures_max
     set_max_skew $machine_bundle_max_ns -from $launches -to $captures
     set_max_delay $machine_bundle_max_ns -from $launches -to $captures
     set_min_delay 0.000 -from $launches -to $captures
-}
-} else {
-    foreach pattern {
-        system|machine_presenter_*
-        system|pixel_counts_*
-        system|machine_pixel_reset_sync*
-    } {
-        if {[get_collection_size [get_registers -nowarn "${base}|${pattern}"]] != 0} {
-            error "DE25 pc386 presenter-removed model still contains ${pattern}"
-        }
-    }
 }
 
 # pc386_system's own crossings between the machine and pixel clocks, in the
