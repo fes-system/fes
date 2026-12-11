@@ -104,3 +104,54 @@ func TestNewHomeOpensOnTheLastTab(t *testing.T) {
 	app.mu.Unlock()
 	waitFor(t, app, "reopened on systems", func(s Snapshot) bool { return roomTextHas(s, "Utilities  0") })
 }
+
+// clickRoomHit clicks the middle of the room hit region named id.
+func clickRoomHit(t *testing.T, app *App, snap Snapshot, id string) {
+	t.Helper()
+	for _, hit := range snap.Room.Frame.Hits {
+		if hit.ID == id {
+			app.PointerClick(snap.Room.OffsetX+int(hit.X+hit.W/2), snap.Room.OffsetY+int(hit.Y+hit.H/2), time.Now())
+			return
+		}
+	}
+	t.Fatalf("no room hit %q", id)
+}
+
+func TestNewHomePointerTabsAndCovers(t *testing.T) {
+	app, host := startNewHome(t, 1280, 720)
+	snap := waitFor(t, app, "games shelf with readiness", func(s Snapshot) bool {
+		return s.Room.ID == "example.home" && roomTextHas(s, "Manic Miner") && roomTextHas(s, "Ready")
+	})
+
+	// Clicking a tab lands on that tab's rail; nothing opens or launches.
+	clickRoomHit(t, app, snap, "tab:2")
+	snap = waitFor(t, app, "systems tab by pointer", func(s Snapshot) bool {
+		return roomTextHas(s, "SINCLAIR") && roomTextHas(s, "4 games")
+	})
+	if snap.Room.ID != "example.home" || snap.Room.Destination.Kind == "family" {
+		t.Fatalf("tab click confirmed a machine: room %s dest %+v", snap.Room.ID, snap.Room.Destination)
+	}
+	clickRoomHit(t, app, snap, "tab:1")
+	snap = waitFor(t, app, "games tab by pointer", func(s Snapshot) bool { return roomTextHas(s, "Manic Miner") })
+	if snap.Room.ID != "example.home" || host.launchCount() != 0 {
+		t.Fatalf("tab click launched: room %s launches %d", snap.Room.ID, host.launchCount())
+	}
+
+	// Clicking Elite's cover (two ways to play) opens Game info.
+	clickRoomHit(t, app, snap, "cover:1")
+	waitFor(t, app, "game info by pointer", func(s Snapshot) bool {
+		return s.Room.ID == gameInfoRoomID && roomTextHas(s, "PLAY ON")
+	})
+}
+
+func TestNewHomeEmptyClassShowsNoGames(t *testing.T) {
+	app, _ := startNewHome(t, 1280, 720)
+	waitFor(t, app, "games shelf", func(s Snapshot) bool { return roomTextHas(s, "Manic Miner") })
+	app.HandleCommand(CmdLeft, time.Now()) // to the filter rail
+	for i := 0; i < 5; i++ {               // All -> Handhelds
+		app.HandleCommand(CmdDown, time.Now())
+	}
+	waitFor(t, app, "empty Handhelds shelf", func(s Snapshot) bool {
+		return roomTextHas(s, "No games here yet.") && !roomTextHas(s, "JETPAC")
+	})
+}

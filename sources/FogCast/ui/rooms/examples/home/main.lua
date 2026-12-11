@@ -132,7 +132,9 @@ end
 local function publish()
   if tab == 2 then
     local t = shown[wall_i]
-    if not t then
+    if in_rail then
+      destination.set{ kind = "unresolved", label = CLASSES[class_i].label }
+    elseif not t then
       destination.set{ kind = "unresolved", label = "No machines in " .. CLASSES[class_i].label }
     elseif t.family then
       F.publish(t.family)
@@ -178,7 +180,17 @@ local function load_page(offset)
   local q = { by_game = true, limit = per_page(), offset = math.max(0, offset or 0) }
   if f.id == "favourites" then q.favorites_only = true end
   if f.id == "recent" then q.played_only = true end
-  if f.class then q.core_ids = core_ids_for(f.class) end
+  if f.class then
+    q.core_ids = core_ids_for(f.class)
+    -- An empty core_ids list means no filter to the host: no cores of this
+    -- class means no games, without asking.
+    if #q.core_ids == 0 then
+      page = { games = {}, total = 0, offset = 0, loading = false, err = nil }
+      shelf_i = 1
+      publish()
+      return
+    end
+  end
   page.loading = true
   library.window(q, function(p, err)
     if gen ~= window_gen then return end
@@ -449,11 +461,16 @@ function on_input(cmd)
   return false
 end
 
-local function focus_hit(id)
+-- Pointer focus. The launcher confirms the published destination right
+-- after on_activate, so a click on a tab or rail leaves focus on that tab's
+-- rail, which publishes nothing playable. Hovering a tab does nothing.
+local function focus_hit(id, activate)
   local kind, n = string.match(id or "", "^(%a+):(%d+)$")
   n = tonumber(n)
   if kind == "tab" and TABS[n] then
+    if not activate then return false end
     if n ~= tab then switch_tab(n - tab) end
+    if tab == 1 then area = "rail" else in_rail = true end
   elseif kind == "filter" and FILTERS[n] then
     area = "rail"
     if n ~= filter_i then filter_i, shelf_i = n, 1 load_page(0) end
@@ -473,8 +490,18 @@ local function focus_hit(id)
   return true
 end
 
-function on_hover(id) focus_hit(id) end
-function on_activate(id) focus_hit(id) end
+function on_hover(id) focus_hit(id, false) end
+
+function on_activate(id)
+  if not focus_hit(id, true) then return end
+  -- A cover that is not one Ready game opens Game info, as Confirm does.
+  if tab == 1 and area == "shelf" and string.match(id, "^cover:") then
+    local game = page.games[shelf_i]
+    local rows = game and releases[game.game_key or ""]
+    local ready = ready_rows(rows)
+    if not (rows and #rows == 1 and #ready == 1) then open_info(game) end
+  end
+end
 
 -- Drawing --------------------------------------------------------------
 
