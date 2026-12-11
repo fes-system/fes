@@ -9,6 +9,7 @@ import shutil
 import subprocess
 
 from boards.de25nano.scanout import machine_findings
+from scripts import quartus_tools  # noqa: F401 - install the launch guard for the caller's Quartus lease
 
 HERE = Path(__file__).resolve().parent
 POLICY = "de25-wet-pvr-reset-native-v3"
