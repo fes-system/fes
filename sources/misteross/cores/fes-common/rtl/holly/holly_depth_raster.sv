@@ -29,7 +29,10 @@ module holly_depth_raster (
     wire [31:0] clip_float = clip_zero ? 32'd0 :
         {1'b0,clip_exponent,clip_significand[30:8]} + 32'(clip_rounded);
     wire load_word = state == FEED || (state == CLIP_SHIFT && clip_complete);
-    wire start = request && state == IDLE && can_start;
+    // A held request may replace the plane only after every pixel retires.
+    // A concurrent transfer from the current plane also owns this edge.
+    wire start = request && state == IDLE && can_start && !busy &&
+                 !(plane_valid && !bypass && walk_valid);
     assign raw_address = state == IDLE ? 4'd0 : prefetch;
     assign loaded = state == LOADED;
     always_ff @(posedge clk) begin
@@ -136,6 +139,8 @@ module holly_depth_raster (
     assign second_depth = bypass ? constant_depth : positive_depth(second_value);
     assign weights = bypass ? walk_weights : weight_head;
 `ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset) start |-> !lane_busy && !enqueue);
+    assert property (@(posedge clk) disable iff (reset) lane_busy |-> plane_valid);
     assert property (@(posedge clk) disable iff (reset) state==FEED |-> load_ready);
     assert property (@(posedge clk) disable iff (reset) dequeue |-> weight_head==weight_data[reader]);
     assert property (@(posedge clk) disable iff (reset) bypass |-> !lane_busy);

@@ -101,6 +101,51 @@ int main() {
         assert(sent == 40 && !dut.busy);
     }
     assert(stalls > 0);
+    // Request the next plane on the first transfer into an empty pipeline.
+    // Keep requesting through a second pair and a full setup time of stalls.
+    dut.clipped = 0;
+    start(slope);
+    dut.walk_valid = 1;
+    dut.walk_pair = 1;
+    dut.out_ready = 0;
+    dut.walk_x = 0;
+    dut.walk_y = 0;
+    while (!dut.walk_ready) tick();
+    geometry = flat;
+    dut.request = 1;
+    dut.eval();
+    assert(dut.walk_ready && !dut.busy);
+    tick();
+    dut.walk_x = 2;
+    assert(dut.walk_ready && dut.busy);
+    tick();
+    dut.walk_valid = 0;
+    while (!dut.out_valid) tick();
+    for (unsigned i = 0; i < 150; ++i) {
+        assert(!dut.loaded && dut.busy && dut.out_valid);
+        assert(dut.depth == bits(1.f + .5f / 32 + .5f / 16));
+        assert(dut.second_depth == bits(1.f + 1.5f / 32 + .5f / 16));
+        tick();
+    }
+    dut.out_ready = 1;
+    tick();
+    assert(dut.out_valid && dut.busy && !dut.loaded);
+    assert(dut.depth == bits(1.f + 2.5f / 32 + .5f / 16));
+    assert(dut.second_depth == bits(1.f + 3.5f / 32 + .5f / 16));
+    tick();
+    assert(!dut.busy && !dut.loaded);
+    while (!dut.loaded) tick();
+    dut.submit = 1;
+    tick();
+    dut.request = 0;
+    dut.submit = 0;
+    dut.walk_valid = 1;
+    while (!dut.walk_ready) tick();
+    tick();
+    dut.walk_valid = 0;
+    while (!dut.out_valid) tick();
+    assert(dut.depth == bits(.75f) && dut.second_depth == bits(.75f));
+    tick();
     // Reset must discard a blocked result before the next tile starts.
     dut.out_ready = 0;
     dut.walk_valid = 1;

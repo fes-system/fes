@@ -19,7 +19,11 @@ per pixel in its existing M20Ks. The visibility, punch-through, translucent
 and modifier passes compare that word directly. Fog and projected mip selection
 convert it to Q8.24 at their inputs. Clipped modifier fans use the clipper’s
 screen-space vertices, and uniform backgrounds retain the programmed depth.
-The `test-fp32_depth` simulation exercises both lanes with backpressure.
+Setup holds the plane origin and both gradients until both sampling lanes
+drain. A request for the next plane waits for the last accepted pixel,
+including one transferred on the same clock as the request. The
+`test-fp32_depth` simulation holds both results under backpressure while
+requesting a replacement plane.
 
 Commands use a ready/valid handshake. Operation 0 clears all pixels to the
 given color and depth in 1,024 clocks. Issue a clear after reset before
