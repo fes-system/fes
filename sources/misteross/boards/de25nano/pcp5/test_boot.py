@@ -78,24 +78,27 @@ class BootTests(unittest.TestCase):
         self.assertEqual(pc.MODELS[dx], normal_define)
         self.assertEqual(clocks.DEFAULT_PROFILE, 'bringup')
 
-    def test_c46_keeps_the_vco_and_audio_with_the_high_clock_rtl(self):
+    def test_rungs_keep_the_vco_and_audio_with_the_high_clock_rtl(self):
         pc = boot.pc
         dx = boot.fit.MODEL
-        with clocks.select(pc, 'c46') as rung:
-            self.assertEqual(pc.MODELS[dx], 'PCP5_HIGH_CLOCK')
-            self.assertEqual(rung['clock'], pc.VCO / 46)
-            self.assertEqual(rung['hz'], 68115942)
-            self.assertEqual(rung['pll_parameters']['gui_output_clock_frequency0'], '68.115942')
-            self.assertEqual(rung['pll_parameters']['gui_output_clock_frequency1'], '12.287582')
-            self.assertEqual(rung['parent_sha256'], clocks.C46['parent_sha256'])
-            data = (boot.HERE / clocks.C46['pll_ip']).read_bytes()
-            self.assertEqual(fit.sha(data), clocks.C46['pll_ip_sha256'])
-            base = (boot.HERE / clocks.BRINGUP['pll_ip']).read_bytes()
-            self.assertEqual(data, base.replace(b'>61.437908<', b'>68.115942<'))
-            time_bases = pc.guest_rates(dx)
-            for name, rate in pc.sealer.GUEST_RATES.items():
-                ratio = Fraction(time_bases[name+'_N'], time_bases[name+'_D'])
-                self.assertEqual(ratio * rung['clock'], pc.VCO / pc.CLOCKS.AUDIO_C / 256 if name=='AUDIO' else rate)
+        base = (boot.HERE / clocks.BRINGUP['pll_ip']).read_bytes()
+        for name, profile, hz, mhz in (('c46', clocks.C46, 68115942, b'68.115942'),
+                                       ('c47', clocks.C47, 66666667, b'66.666667'),
+                                       ('c48', clocks.C48, 65277778, b'65.277778')):
+            with self.subTest(profile=name), clocks.select(pc, name) as rung:
+                self.assertEqual(pc.MODELS[dx], 'PCP5_HIGH_CLOCK')
+                self.assertEqual(rung['clock'], pc.VCO / profile['c0'])
+                self.assertEqual(rung['hz'], hz)
+                self.assertEqual(rung['pll_parameters']['gui_output_clock_frequency0'], mhz.decode())
+                self.assertEqual(rung['pll_parameters']['gui_output_clock_frequency1'], '12.287582')
+                self.assertEqual(rung['parent_sha256'], profile['parent_sha256'])
+                data = (boot.HERE / profile['pll_ip']).read_bytes()
+                self.assertEqual(fit.sha(data), profile['pll_ip_sha256'])
+                self.assertEqual(data, base.replace(b'>61.437908<', b'>' + mhz + b'<'))
+                time_bases = pc.guest_rates(dx)
+                for guest, rate in pc.sealer.GUEST_RATES.items():
+                    ratio = Fraction(time_bases[guest+'_N'], time_bases[guest+'_D'])
+                    self.assertEqual(ratio * rung['clock'], pc.VCO / pc.CLOCKS.AUDIO_C / 256 if guest=='AUDIO' else rate)
 
     def test_profile_gates_follow_the_clock_period(self):
         self.assertEqual(clocks.VCO_HZ, boot.pc.VCO)

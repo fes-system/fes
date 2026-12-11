@@ -18,14 +18,15 @@ BRINGUP = {'c0': 51, 'pll_ip': 'machine_pll_bringup.ip',
 C46 = {'c0': 46, 'pll_ip': 'machine_pll_c46.ip',
        'pll_ip_sha256': '75c334999708c91a74fa17b30853eefae40c30766445234d89bb83b37e4ed417',
        'parent_sha256': 'd4f7ce0a9cf908ba0a4b7b0810dae13243d7444e75f042ca250c119671f6067a'}
-# Lower rungs on the same VCO and audio divider; their parents are still to
-# be observed.
+# Lower rungs, C0=47 (66.666667 MHz) and C0=48 (65.277778 MHz). Pro 26.3 kept
+# M=188, N=3 and audio C1=255 for each, and generated the same reviewed parent
+# under a new interconnect name.
 C47 = {'c0': 47, 'pll_ip': 'machine_pll_c47.ip',
        'pll_ip_sha256': '39f80d8a33d6a7bdacccbe99d95b0c8d039446b728c7432189c9cb294fe6a61e',
-       'parent_sha256': None}
+       'parent_sha256': '11125a965d2c7060c7a006809d17cf583c3263d29fd898edc8d9cf1ec3179ece'}
 C48 = {'c0': 48, 'pll_ip': 'machine_pll_c48.ip',
        'pll_ip_sha256': 'f2397073df9ddb22712ef6a88f8eb84a21eaf55dd4123198dc09b511245813fa',
-       'parent_sha256': None}
+       'parent_sha256': 'f6018116c9de74b5f7ed360555e6e5cfe1404a7ad5ef4d90903dd1bc8c151d22'}
 # Keep the audio master and VCO fixed. C0=31 is the slowest integer
 # divider at or above 100 MHz (101.075269 MHz versus 97.916667 at C0=32).
 TARGET100 = {'c0': 31, 'pll_ip': 'machine_pll_target100.ip',
