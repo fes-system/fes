@@ -103,7 +103,7 @@ class PortSpecTest(unittest.TestCase):
     def test_names_the_generated_core_pll_in_place_of_pll(self):
         with tempfile.TemporaryDirectory() as directory:
             spec = build.port_spec(tree(directory), "mister.core")
-        self.assertIn(b"fes_mister_core_pll pll\n(.permit_cal(CORE_PLL_PERMIT_CAL), ", spec.port_files["Core.sv"][1])
+        self.assertIn(b"fes_mister_core_pll pll\n(", spec.port_files["Core.sv"][1])
         self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll.ip",))
 
     def test_refuses_a_port_without_exactly_one_pll_instance(self):

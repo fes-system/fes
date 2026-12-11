@@ -6,7 +6,8 @@ replaces its sys/ and its sys_top: the core's `emu` runs as the managed
 board's machine component (fes_de25_mister_shell.v), with the shared machine
 board's HDMI, display plane, audio and HPS bridge (../machine/board.py). The
 core's own PLL is regenerated for Agilex 5 from its altera_pll settings as an
-IOPLL that cascades from the 50 MHz machine clock.
+IOPLL whose reference is CLOCK1_50, the 50 MHz machine clock, through the
+core clock network.
 
 `project`, `generate` and `build` select, generate and compile one port as a
 diagnostic candidate, as the standard machines' build.py do. The port
@@ -42,24 +43,27 @@ MODELS = {"port": None}
 ASSIGNMENTS = ()
 # The core's memory is its own block RAM: 1.0 offers no SDRAM or DDRAM.
 BOARD_SDRAM = False
-# The machine clock is the core's CLK_50M; the core's PLL cascades from it.
+# The machine clock is the core's CLK_50M and its PLL's reference.
 MACHINE_HZ = 50000000
 PLL_IP = SHELL + "machine_pll.ip"
-# Its outputs feed the core's IOPLL through the core clock network, which
-# Quartus allows only from an IOPLL configured as an upstream one.
 PLL_PARAMETERS = {"gui_number_of_clocks": "2", "gui_output_clock_frequency0": "50.0",
-                  "gui_output_clock_frequency1": "12.288", "gui_enable_upstream_out_clk": "true"}
+                  "gui_output_clock_frequency1": "12.288"}
 SDRAM_CLOCKS = ()
+# CLK_50M is CLOCK1_50 itself (MACHINE_CLOCK_PIN), and the core's IOPLL takes
+# it through the core clock network. The machine PLL in that pin's HVIO bank
+# cannot feed another IOPLL that way, so it makes only the audio master; its
+# 50 MHz output 0 is left unconnected.
+MACHINE_CLOCK_PIN = "CLOCK1_50"
 PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose pin can feed no
-// second one: 50 MHz for the MiSTer core's CLK_50M, from which the core's own
-// IOPLL cascades, and the audio master clock.
+// second one: the audio master clock. The machine clock, the MiSTer core's
+// CLK_50M, is CLOCK1_50 itself.
 """
 # The reviewed peripheral subsystem Qsys writes for the shell's component
 # (Quartus Pro 26.3, Template_MiSTer). It is the standard machine parent with
-# the shell's 6-bit computer slave, its machine_pll conduit (the machine PLL's
-# locked, in) and no SDRAM conduit: the same ten bridge/FIFO inputs, clocks
-# and reset controllers. The shared FIFO reset derivation checks it.
-PARENT_SHA256 = "49ae91fef8ad1252fd4a753d285a1284afc860bd7745d5a2fac2814273435a64"
+# the shell's 6-bit computer slave and no SDRAM conduit: the same ten
+# bridge/FIFO inputs, clocks and reset controllers. The shared FIFO reset
+# derivation checks it.
+PARENT_SHA256 = "58cddb161550372b0d932577e0a1efd54c4aa1c47f4a8812b92214f75d614713"
 LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_gp_crossing.v",
                "fes_mister_hps_link.v", "fes_mister_scaler.v", "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
@@ -85,15 +89,10 @@ SDC_ALLOWED = re.compile(r"^\s*(#.*)?$|^\s*derive_pll_clocks\s*$|^\s*derive_cloc
 BUILD_DATE = "000000"
 # The board's own GHRD already has a module `pll` (its system PLL). The core's
 # PLL is generated as this module, and the one line of the core that
-# instantiates `pll` names it instead, with its permit_cal connected to the
-# emu port the shell adds for it (sys/emu_ports.vh): an IOPLL that cascades
-# from the machine PLL calibrates only once that one has locked. This is the
-# only change the shell makes to a port's own source.
+# instantiates `pll` names it instead: the only change the shell makes to a
+# port's own source.
 CORE_PLL_MODULE = "fes_mister_core_pll"
-CONDUITS = ("machine_pll",)
-TOP_CONNECTIONS = ".fes_scanout_machine_pll_locked(machine_pll_locked),"
 PLL_INSTANCE = re.compile(rb"(?m)^([ \t]*)pll(\s+\w+\s*\()")
-PERMIT_CAL = b".permit_cal(CORE_PLL_PERMIT_CAL), "
 
 
 def load(path, name):
@@ -144,7 +143,7 @@ def rename_pll_instance(files):
     renamed, result = [], {}
     for name, (kind, data) in files.items():
         if kind in ("VERILOG", "SYSTEM_VERILOG", "VERILOG_INCLUDE"):
-            data, count = PLL_INSTANCE.subn(rb"\1" + CORE_PLL_MODULE.encode() + rb"\2" + PERMIT_CAL, data)
+            data, count = PLL_INSTANCE.subn(rb"\1" + CORE_PLL_MODULE.encode() + rb"\2", data)
             renamed += [name] * count
         elif kind == "VHDL" and re.search(rb"(?im)^\s*\w+\s*:\s*(entity\s+\w+\.)?pll\b", data):
             raise PortSpecError(name + ": fes.mister-shell 1.0 renames a Verilog pll instance only")
@@ -202,7 +201,7 @@ def pll_request(pll):
         raise PortSpecError("the core's PLL reference is not CLK_50M (50 MHz)")
     parameters = {"gui_reference_clock_frequency": "50.0", "gui_use_coreclk": "true",
                   "gui_pll_mode": "Integer-N PLL", "gui_operation_mode": "direct",
-                  "gui_number_of_clocks": str(len(pll.outputs)), "gui_enable_permit_cal": "true",
+                  "gui_number_of_clocks": str(len(pll.outputs)),
                   "gui_use_locked": "true" if "locked" in pll.ports else "false"}
     for output in pll.outputs:
         parameters[f"gui_output_clock_frequency{output.index}"] = repr(output.frequency_mhz)
@@ -227,7 +226,7 @@ def port_spec(tree, core_id):
     spec.__doc__ = __doc__
     for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MODELS", "ASSIGNMENTS", "BOARD_SDRAM",
                  "MACHINE_HZ", "PLL_IP", "PLL_PARAMETERS", "SDRAM_CLOCKS", "PLL_COMMENT", "PARENT_SHA256",
-                 "SOURCES", "IP_FILES", "CONDUITS", "TOP_CONNECTIONS"):
+                 "SOURCES", "IP_FILES", "MACHINE_CLOCK_PIN"):
         setattr(spec, name, globals()[name])
     spec.CORE_ID = core_id
     spec.board = board

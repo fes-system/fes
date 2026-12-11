@@ -2,9 +2,10 @@
 #
 # The shell uses the same qualified board, reset and fabric shell as MENU and
 # the standard machines: select only its display hierarchy in that shared
-# constraint. One PLL on CLOCK1_50 makes the machine clock (50 MHz, the
-# core's CLK_50M) and the audio master clock; the core's own IOPLL cascades
-# from the machine clock, and Quartus derives its outputs from the IP. No
+# constraint. The machine clock is CLOCK1_50 itself (50 MHz, the core's
+# CLK_50M); the PLL on that pin makes the audio master clock. The core's own
+# IOPLL takes the machine clock as its reference, and Quartus derives its
+# outputs from the IP. No
 # clock group is cut, so an unnamed crossing is timed. Every crossing the
 # shell makes is named here: a single-bit level or toggle enters one first
 # synchronizer stage, and a word held behind its toggle is a bounded bundle.
