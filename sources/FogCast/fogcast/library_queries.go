@@ -74,6 +74,13 @@ func (s *Service) queryContinue(ctx context.Context, query catalog.Query) (catal
 		if !matchesCoreEntryGameID(game, coreEntryGameIDs) {
 			continue
 		}
+		if query.ByGame {
+			// A game across systems resumes the release that was played.
+			if !catalog.MatchesQueryFilters(game, query) {
+				continue
+			}
+			return catalog.Page{Games: []catalog.Game{game}}, nil
+		}
 		if hasGroup && query.Grouped && game.GroupKey != "" {
 			variants, err := grouped.GamesInGroup(ctx, game.GroupKey, catalog.UnboundedVariantLimit)
 			if err != nil {
@@ -274,6 +281,15 @@ func (s *Service) queryRecents(ctx context.Context, query catalog.Query) (catalo
 	seenGroups := map[string]struct{}{}
 	for _, game := range games {
 		if !matchesCoreEntryGameID(game, coreEntryGameIDs) {
+			continue
+		}
+		if query.ByGame {
+			// One row per game: its most recently played release.
+			if _, seen := seenGroups[game.GameKey]; seen || !catalog.MatchesQueryFilters(game, query) {
+				continue
+			}
+			seenGroups[game.GameKey] = struct{}{}
+			filtered = append(filtered, game)
 			continue
 		}
 		if hasGroup && query.Grouped && game.GroupKey != "" {
