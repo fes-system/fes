@@ -112,9 +112,9 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 		CanRemoveCore:     a.RemoveCoreByID != nil,
 		CanOnboardFolders: a.DetectFolders != nil && a.AddFolder != nil,
 		Sources:           make([]rooms.CatalogSourceItem, 0, len(states)),
-		Cores:         make([]rooms.CatalogCoreItem, 0),
-		Rooms:         make([]rooms.CatalogPackItem, 0),
-		Themes:        make([]rooms.CatalogPackItem, 0),
+		Cores:             make([]rooms.CatalogCoreItem, 0),
+		Rooms:             make([]rooms.CatalogPackItem, 0),
+		Themes:            make([]rooms.CatalogPackItem, 0),
 	}
 
 	for _, st := range states {
@@ -149,6 +149,10 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 			if c.Artifact.Kind == corecatalog.ArtifactMiSTerRBFRecipe {
 				size = c.Artifact.RBFSize
 			}
+			var source corecatalog.SourceV2
+			if c.Source != nil {
+				source = *c.Source
+			}
 			snap.Cores = append(snap.Cores, rooms.CatalogCoreItem{
 				SourceID:           st.Source.ID,
 				CoreID:             c.CoreID,
@@ -162,6 +166,12 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 				Standing:           standing,
 				Version:            c.Version,
 				License:            c.License,
+				Homepage:           c.Homepage,
+				SourceRepo:         source.Repo,
+				SourceCommit:       source.Commit,
+				UpstreamRepo:       source.UpstreamRepo,
+				UpstreamCommit:     source.UpstreamCommit,
+				Credits:            c.Credits,
 				Size:               size,
 				SupportsSaves:      c.MediaProfile.SupportsSaves,
 				RequiresMedia:      c.MediaProfile.RequiresMedia,

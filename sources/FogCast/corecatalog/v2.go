@@ -36,7 +36,11 @@ type CoreOrigin string
 const (
 	OriginFESNative CoreOrigin = "fes-native"
 	OriginMiSTerRBF CoreOrigin = "mister-rbf"
-	OriginCommunity CoreOrigin = "community"
+	// OriginMiSTerPort is a MiSTer core's source fork built by the FES farm
+	// against the DE25 MiSTer shell (ADR 0011). Its entry names the fork and
+	// the upstream in source.
+	OriginMiSTerPort CoreOrigin = "mister-port"
+	OriginCommunity  CoreOrigin = "community"
 )
 
 type CoreStanding string
@@ -169,6 +173,65 @@ type CoreV2 struct {
 	// Presentation is the launcher's machine copy for this core. Optional:
 	// a launcher shows a core without it by label alone.
 	Presentation *PresentationV2 `json:"presentation,omitempty"`
+	// Source names the repository and commit the core was built from and,
+	// for a port, the upstream it follows. Required for mister-port.
+	Source *SourceV2 `json:"source,omitempty"`
+	// Credits are short lines naming the core's authors, shown on its
+	// About screen. Optional.
+	Credits []string `json:"credits,omitempty"`
+}
+
+// SourceV2 is where a core's source lives: the repository and exact commit
+// it was built from (its corresponding source) and, for a port, the upstream
+// repository and the upstream commit last merged into it. Display and
+// provenance only; it never affects admission, media or launch. The toml
+// tags let a publish spec carry it unchanged.
+type SourceV2 struct {
+	Repo           string `json:"repo" toml:"repo"`
+	Commit         string `json:"commit" toml:"commit"`
+	UpstreamRepo   string `json:"upstream_repo,omitempty" toml:"upstream_repo"`
+	UpstreamCommit string `json:"upstream_commit,omitempty" toml:"upstream_commit"`
+}
+
+const (
+	maxCredits     = 32
+	maxCreditBytes = 128
+)
+
+func validateSourceV2(s SourceV2, origin CoreOrigin) error {
+	if !validCatalogURL(s.Repo, false) {
+		return errors.New("invalid repo URL")
+	}
+	if !hex40RE.MatchString(s.Commit) {
+		return errors.New("commit must be a 40-hex commit id")
+	}
+	if (s.UpstreamRepo == "") != (s.UpstreamCommit == "") {
+		return errors.New("upstream_repo and upstream_commit go together")
+	}
+	if s.UpstreamRepo != "" {
+		if !validCatalogURL(s.UpstreamRepo, false) {
+			return errors.New("invalid upstream_repo URL")
+		}
+		if !hex40RE.MatchString(s.UpstreamCommit) {
+			return errors.New("upstream_commit must be a 40-hex commit id")
+		}
+	}
+	if origin == OriginMiSTerPort && s.UpstreamRepo == "" {
+		return errors.New("a mister-port names its upstream")
+	}
+	return nil
+}
+
+func validateCredits(credits []string) error {
+	if len(credits) > maxCredits {
+		return errors.New("too many credits")
+	}
+	for _, c := range credits {
+		if err := cleanText(c, true, maxCreditBytes, false); err != nil {
+			return fmt.Errorf("credit: %w", err)
+		}
+	}
+	return nil
 }
 
 // PresentationV2 is how a launcher presents a core on Home and its machine
@@ -453,9 +516,12 @@ func validateCoreV2(c CoreV2) error {
 		return errors.New("invalid system_group")
 	}
 	switch c.Origin {
-	case OriginFESNative, OriginMiSTerRBF, OriginCommunity:
+	case OriginFESNative, OriginMiSTerRBF, OriginMiSTerPort, OriginCommunity:
 	default:
 		return errors.New("invalid origin")
+	}
+	if c.Origin == OriginMiSTerPort && c.Source == nil {
+		return errors.New("a mister-port must carry source")
 	}
 	switch c.Standing {
 	case StandingTier1, StandingSupported, StandingExperimental, StandingDiagnostic:
@@ -494,6 +560,14 @@ func validateCoreV2(c CoreV2) error {
 		if err := validatePresentationV2(*c.Presentation); err != nil {
 			return fmt.Errorf("presentation: %w", err)
 		}
+	}
+	if c.Source != nil {
+		if err := validateSourceV2(*c.Source, c.Origin); err != nil {
+			return fmt.Errorf("source: %w", err)
+		}
+	}
+	if err := validateCredits(c.Credits); err != nil {
+		return fmt.Errorf("credits: %w", err)
 	}
 	if err := validateArtifactV2(c.Artifact); err != nil {
 		return fmt.Errorf("artifact: %w", err)
