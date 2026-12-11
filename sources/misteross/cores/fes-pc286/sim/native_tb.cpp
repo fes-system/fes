@@ -60,7 +60,7 @@ void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al, un
 void Replay(Vfes_286 &dut, const std::string &path) {
     std::ifstream input(path);
     Require(input.good(), "cannot open capture table: " + path);
-    unsigned nops = 0, loops = 0, reads = 0, writes = 0, jnes = 0;
+    unsigned nops = 0, loops = 0, reads = 0, writes = 0, jnes = 0, unary_words = 0;
     unsigned opcode, index, cs, ip, al, cx, final_ip, final_al, final_cx;
     std::string line, hash, word;
     while (std::getline(input, line)) {
@@ -94,7 +94,7 @@ void Replay(Vfes_286 &dut, const std::string &path) {
             if (phase == Tc) {
                 Require(dut.status == previous_status && dut.address == previous_address &&
                         dut.lanes == previous_lanes, context + ": changed latched bus descriptor");
-                if (previous_status == Write)
+                if (previous_status == Write || previous_status == MemWrite)
                     Require(((dut.wdata ^ data) & LaneMask(previous_lanes)) == 0,
                             context + ": active write-data lane");
                 dut.rdata = data;     // drive the actual recorded read response
@@ -109,11 +109,13 @@ void Replay(Vfes_286 &dut, const std::string &path) {
         else if (opcode == 0xe4) ++reads;
         else if (opcode == 0xe6) ++writes;
         else if (opcode == 0x75) ++jnes;
+        else if (opcode == 0xff) ++unary_words;
         else throw std::runtime_error("unknown capture opcode");
     }
-    Require(nops == 16 && loops == 18 && reads == 21 && writes == 24 && jnes == 8,
+    Require(nops == 16 && loops == 18 && reads == 21 && writes == 24 && jnes == 8 && unary_words == 223,
             "missing or extra capture rows");
-    std::cout << "PC286 native: 16 NOP, 18 LOOP, 21 IN 61h, 24 OUT 61h, 8 taken JNE silicon captures match\n";
+    std::cout << "PC286 native: 16 NOP, 18 LOOP, 21 IN 61h, 24 OUT 61h, 8 taken JNE, "
+                 "223 memory INC/DEC silicon captures match\n";
 }
 
 void WaitStates(Vfes_286 &dut) {
@@ -566,11 +568,15 @@ void WarmMemoryLoopRates(Vfes_286 &dut) {
         0xff,0x0e,0x00,0x02,       // DEC word [counter]
         0x75,0xfa,0xf4,            // JNE back / HLT
     };
-    const auto run = [&](bool calibrating, unsigned waits) {
+    constexpr uint8_t compare_first[] {
+        0x83,0x3e,0x02,0x02,0,    // CMP word [flag],0
+        0xff,0x0e,0x00,0x02,       // DEC word [counter]
+        0x75,0xf5,0xf4,            // JNE back / HLT
+    };
+    const auto run = [&](const auto &program, bool calibrating, unsigned waits, unsigned ip) {
         Memory mem;
         mem.code_waits = mem.data_waits = waits;
-        const unsigned ip = calibrating ? 0x101 : 0x100, length = calibrating ? sizeof(calibration) : sizeof(delay);
-        std::copy_n(calibrating ? calibration : delay, length, mem.bytes.begin() + ip);
+        std::copy(std::begin(program), std::end(program), mem.bytes.begin() + ip);
         const auto word_at = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
         mem.bytes[counter] = calibrating ? 0 : uint8_t(iterations);
         mem.bytes[counter + 1] = calibrating ? 0 : uint8_t(iterations >> 8);
@@ -583,16 +589,21 @@ void WarmMemoryLoopRates(Vfes_286 &dut) {
         std::vector<unsigned> strobes;
         for (const auto &beat : mem.operands)
             if (beat.status == MemWrite && beat.addr == counter) strobes.push_back(beat.tick);
-        Require(dut.halted && dut.ip == ip + length && strobes.size() == iterations &&
+        Require(dut.halted && dut.ip == ip + sizeof(program) && strobes.size() == iterations &&
                 word_at(counter) == (calibrating ? iterations : 0), "warm memory loop executed the wrong number of iterations");
         constexpr unsigned skip = 8; // exclude pipeline startup
         return double(strobes.back() - strobes[skip]) / (iterations - 1 - skip);
     };
     for (unsigned waits : {0, 1}) {
-        const double cal = run(true, waits), dec = run(false, waits);
+        const double cal = run(calibration, true, waits, 0x101), dec = run(delay, false, waits, 0x100);
         std::cout << std::fixed << std::setprecision(3) << "PC286 native: warm RAM wait clocks=" << waits
                   << ", calibration=" << cal << ", delay=" << dec << ", delay/calibration=" << dec / cal
                   << std::defaultfloat << '\n';
+        std::cout << "PC286 native: warm loop order and alignment, wait clocks=" << waits
+                  << ", calibration even/odd=" << run(calibration, true, waits, 0x100) << '/' << cal
+                  << ", delay even/odd=" << dec << '/' << run(delay, false, waits, 0x101)
+                  << ", compare-first even/odd=" << run(compare_first, false, waits, 0x100)
+                  << '/' << run(compare_first, false, waits, 0x101) << '\n';
     }
 }
 
@@ -945,6 +956,43 @@ void ImmediateMultiply(Vfes_286 &dut) {
             word_at(0x210) == 0x0123 && word_at(0x212) == 0x4567 && word_at(0x214) == 0x8000,
             "IMUL immediate width, overflow, or register destination");
     std::cout << "PC286 native: immediate IMUL with register and odd RAM source PASS\n";
+}
+
+void InterruptAfterUnaryWrite(Vfes_286 &dut) {
+    Memory mem;
+    mem.data_waits = 3;
+    const uint8_t caller[] {
+        0xbc,0x00,0x02,             // MOV SP,0200h
+        0xfb,                       // STI
+        0xff,0x06,0x01,0x03,        // INC word [0301h], split read and write
+        0xb0,0x77,0xf4,             // MOV AL,77h / HLT
+    };
+    std::copy(std::begin(caller), std::end(caller), mem.bytes.begin() + 0x10000);
+    const uint8_t vector[] {0,0x01,0,0x20}; // Vector 5ah = 2000:0100
+    std::copy(std::begin(vector), std::end(vector), mem.bytes.begin() + 0x168);
+    mem.bytes[0x20100] = 0xcf;              // IRET
+    mem.bytes[0x301] = mem.bytes[0x302] = 0xff;
+
+    Begin(dut, true, 0x1000, 0, 0);
+    unsigned acknowledgements = 0;
+    for (unsigned i = 0; i < 512 && !dut.halted && !dut.unsupported; ++i) {
+        if (dut.phase == Ts && dut.status == MemRead && dut.address == 0x301)
+            dut.intr = 1;
+        if (dut.phase == Ts && dut.status == Inta) {
+            Require(dut.ip == 8 && dut.al == 0 && mem.bytes[0x301] == 0 && mem.bytes[0x302] == 0,
+                    "INTR entered before both unary write bytes or after the next instruction");
+            ++acknowledgements;
+        }
+        if (dut.phase == Tc && dut.status == Inta) {
+            dut.ready = 1;
+            dut.rdata = 0x005a;
+            Clock(dut);
+            if (acknowledgements == 2 && dut.phase != Tc) dut.intr = 0;
+        } else mem.Step(dut);
+    }
+    Require(dut.halted && dut.ip == sizeof(caller) && dut.al == 0x77 && acknowledgements == 2 &&
+            mem.bytes[0x1fa] == 8 && mem.bytes[0x1fb] == 0,
+            "posted unary write or interrupt return");
 }
 
 void ScanStrings(Vfes_286 &dut) {
@@ -1759,6 +1807,7 @@ int main(int argc, char **argv) {
         MultiplyDivide(dut);
         SignedMultiplyDivide(dut);
         ImmediateMultiply(dut);
+        InterruptAfterUnaryWrite(dut);
         ScanStrings(dut);
         CountBranchesAndNot(dut);
         AbsoluteMovesAndIncDec(dut);

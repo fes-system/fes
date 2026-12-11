@@ -482,7 +482,7 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 ## PC/AT 286 CPU development
 
 The [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
-has a first-party RTL timing slice that matches 87 Harris 286 cold-start
+has a first-party RTL timing slice that matches 310 Harris 286 cold-start
 captures and a separate SPK286 speaker control. In a diagnostic ROM and RAM
 fixture, the FreeDOS FAT12 loader loads `KERNEL.SYS`. Its kernel unpacks
 itself, relocates to high conventional memory and reaches the `A:\>`

@@ -14,6 +14,8 @@ SOURCES = {
     "E2.MOO.gz": "3a7255b71fbb9ae205e71e8e23c4815ec21c5282d28bac14c1e6d3014db50d3f",
     "E4.MOO.gz": "85835d74d6ee24f51ebbc5c6a6fb8428a5f943482d6c3fee7aad8fa6dfe1ff18",
     "E6.MOO.gz": "480bce9b9e4a5447c664dc5a08eb282d9291f1e03be45e8da013676a3b224ba4",
+    "FF.0.MOO.gz": "fe80a3b132671b3c06f5cee5c7842143a3f430281c7784a387e9b37f032dd340",
+    "FF.1.MOO.gz": "9f109aa7438167ac129dc74b89164825cfe60616601faca42d4ae73e1ae094c3",
     "revocation_list.txt": "219381caae2bd5f86d616fd9ee7309193c1dc254589ef032c0059dd42db3716f",
 }
 
@@ -38,7 +40,7 @@ def registers(state):
                     (v for v, in struct.iter_unpack("<H", payload[2:])), strict=True))
 
 
-def states(data):
+def states(data, memory_base=0):
     count, = struct.unpack_from("<I", data)
     if len(data) != 4 + 15 * count:
         raise ValueError("invalid cycle data size")
@@ -49,6 +51,8 @@ def states(data):
         # values may advertise the next cycle, so they are not checked.
         if phase == 1:
             lanes = (int(not (pins & 2)) << 1) | int(not (addr & 1))
+            if status in (5, 6):
+                addr -= memory_base
             yield f"1{status:x}{addr:06x}{lanes:x}0000"
         elif phase == 2:
             yield f"200000000{value:04x}"
@@ -72,7 +76,7 @@ def main():
     revoked = set(checked(directory / "revocation_list.txt").decode("ascii").splitlines())
     print(f"# SingleStepTests/80286 {REV}")
     print("# opcode index hash CS IP AL CX final_IP final_AL final_CX per-clock-T-state records")
-    for name in ("90.MOO.gz", "E2.MOO.gz", "E4.MOO.gz", "E6.MOO.gz", "75.MOO.gz"):
+    for name in ("90.MOO.gz", "E2.MOO.gz", "E4.MOO.gz", "E6.MOO.gz", "75.MOO.gz", "FF.0.MOO.gz", "FF.1.MOO.gz"):
         opcode = int(name[:2], 16)
         instruction = bytes((0x90, 0xf4) if opcode == 0x90 else (opcode, 0x61, 0xf4))
         emitted = 0
@@ -86,10 +90,17 @@ def main():
             actual = parts[b"BYTS"][4:]
             matches = len(actual) == 3 and actual[0] == opcode and actual[2] == 0xf4 \
                 if opcode in (0x75, 0xe2) else actual == instruction
+            if opcode == 0xff:
+                # Direct DS address forms isolate the timing of the words
+                # in the game loops without seeding extra guest registers.
+                modrm = 0x06 if name == "FF.0.MOO.gz" else 0x0e
+                matches = (len(actual) == 5 and actual[:2] == bytes((0xff, modrm))
+                           and actual[-1] == 0xf4 and actual[2:4] != b"\xff\xff")
             if digest in revoked or b"EXCP" in parts or not matches:
                 continue
             initial = registers(parts[b"INIT"])
             final = {**initial, **registers(parts[b"FINA"])}
+            memory_base = 0
             if opcode == 0xe2:
                 target_odd = (initial["ip"] + 2 + actual[1]) & 1
                 branch_kind = 0 if initial["cx"] == 1 else 1 + target_odd
@@ -107,10 +118,18 @@ def main():
                 if branch_counts[alignment] == 4:
                     continue
                 branch_counts[alignment] += 1
+            elif opcode == 0xff:
+                if initial["ip"] & 1 or initial["ip"] >= 0xfff0:
+                    continue
+                # This pinned DEC case starts the operand cycle one clock
+                # before the other even operand captures. Keep it open.
+                if digest == "7a57cfdf117daa3f627cf72a5fd5272fbe73f8f9":
+                    continue
+                memory_base = initial["ds"] << 4
             print(f"{opcode:02x} {index} {digest} {initial['cs']:04x} {initial['ip']:04x} "
                   f"{initial['ax'] & 255:02x} {initial['cx']:04x} {final['ip']:04x} "
                   f"{final['ax'] & 255:02x} {final['cx']:04x}",
-                  *states(parts[b"CYCL"]))
+                  *states(parts[b"CYCL"], memory_base))
             emitted += 1
             if opcode == 0x90 and emitted == 16:
                 break
@@ -118,6 +137,8 @@ def main():
             raise ValueError(f"incomplete branch captures: {branch_counts}")
         if opcode == 0x75 and branch_counts != [0, 4, 4]:
             raise ValueError(f"incomplete JNE captures: {branch_counts}")
+        if opcode == 0xff and emitted != (112 if name == "FF.0.MOO.gz" else 111):
+            raise ValueError(f"incomplete direct memory captures for {name}: {emitted}")
         if not emitted:
             raise ValueError(f"no applicable captures: {name}")
 

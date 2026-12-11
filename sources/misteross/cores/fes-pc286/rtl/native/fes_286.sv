@@ -28,7 +28,8 @@ module fes_286 (
     localparam int CF=0, PF=2, AF=4, ZF=6, SF=7, TF=8, IF_BIT=9, DF=10, OF=11;
     typedef enum logic [3:0] {
         EU_IDLE, EU_DELAY, EU_IORW, EU_IN_STORE, EU_HALT, EU_REDIRECT, EU_DATA_START, EU_DATA_WAIT,
-        EU_MULDIV_START, EU_MULDIV_WAIT, EU_SHIFT_START, EU_SHIFT_WAIT, EU_INTA_REQ, EU_INTA_WAIT
+        EU_MULDIV_START, EU_MULDIV_WAIT, EU_SHIFT_START, EU_SHIFT_WAIT, EU_INTA_REQ, EU_INTA_WAIT,
+        EU_UNARY_EA
     } eu_state_t;
     typedef enum logic [5:0] {
         MEM_STORE, MEM_GPR, MEM_SEG, MEM_MOVS_LOAD, MEM_MOVS_STORE, MEM_ALU_LOAD, MEM_ALU_STORE,
@@ -194,7 +195,7 @@ module fes_286 (
     wire [15:0] direct_alu_lhs = reg_value(alu_dest, word_op || compact_incdec);
     wire [15:0] direct_alu_rhs = alu_incdec ? 16'd1 : (alu_accumulate || alu_group || test_immediate) ? alu_immediate :
                                   reg_value(alu_dest_rm ? reg_field : rm, word_op);
-    logic mem_alu_test, mem_alu_preserve_carry;
+    logic mem_alu_test, mem_alu_preserve_carry, mem_direct_unary;
     wire [4:0] effective_shift_count = op[7:4] == 4'hc ? mov_imm[4:0] :
                                       op[1] ? cx[4:0] : 5'd1;
     wire loop_taken = op[1:0] == 2'd3 ? cx == 0 :
@@ -246,8 +247,9 @@ module fes_286 (
                       (fetch_ip[16] && (phase == 0 || code_done));
     wire instruction_boundary = clocks_left == 0 &&
                                 (eu == EU_IDLE || (eu == EU_IORW && io_finish && !io_read));
-    wire take_intr = instruction_boundary && intr_eligible && !intr_shadow && flags[IF_BIT] && !unsupported;
-    wire dispatch = instruction_boundary && !take_intr && cold_ready &&
+    wire intr_pending = instruction_boundary && intr_eligible && !intr_shadow && flags[IF_BIT] && !unsupported;
+    wire take_intr = intr_pending && !data_busy;
+    wire dispatch = instruction_boundary && !intr_pending && cold_ready &&
                     decoded_count != 0 && !unsupported && !halted;
     wire [15:0] dispatch_ip = io_finish ? io_next_ip : ip;
     wire [15:0] next_ip = dispatch_ip + 16'(decoded[0].length);
@@ -272,6 +274,14 @@ module fes_286 (
                  next_byte_count + (one_byte ? 4'd1 : 4'd2) <= 4'd6 &&
                  !(refill_after_branch && stop_decode &&
                    (initial_reads == 3 || (initial_reads == 2 && code_done)));
+    // The captured direct word INC/DEC cases overlap the final write with
+    // the following instruction. An odd operand can retire as its second
+    // byte enters Ts. The aligned write leaves one more execution clock.
+    // The operand latch retains the actual write through READY, independent
+    // of the instruction boundary, and inhibits interrupt entry until done.
+    wire unary_write_retire = mem_op == MEM_ALU_STORE && mem_direct_unary &&
+                             (mem_address[0] ? accept && data_request && data_write && data_lanes == 2'b01 :
+                              phase == 2'd1 && status == MEMW);
     wire out_in = (eu == EU_DELAY && clocks_left == 1) || io_split;
     wire halt_status = eu == EU_HALT;
     wire restart = eu == EU_REDIRECT && clocks_left == 1;
@@ -410,6 +420,7 @@ module fes_286 (
             mem_dest <= 0;
             mem_alu_operation <= 0;
             mem_alu_preserve_carry <= 0;
+            mem_direct_unary <= 0;
             mem_alu_dest_memory <= 0;
             mem_alu_test <= 0;
             pending_shift_mask <= 0;
@@ -541,8 +552,15 @@ module fes_286 (
                     ip <= io_next_ip;
                     eu <= EU_IDLE;
                 end
+                EU_UNARY_EA: begin
+                    clocks_left <= clocks_left - 1'd1;
+                    if (clocks_left == 1) eu <= EU_DATA_START;
+                end
                 EU_DATA_START: if (!data_busy) eu <= EU_DATA_WAIT;
-                EU_DATA_WAIT: if (data_done) begin
+                EU_DATA_WAIT: if (unary_write_retire) begin
+                    commit_masked(pending_alu_flags, 6'b111110);
+                    finish_memory();
+                end else if (data_done) begin
                     case (mem_op)
                         MEM_STORE: finish_memory();
                         MEM_GPR: begin
@@ -841,6 +859,7 @@ module fes_286 (
                 eu <= EU_INTA_REQ;
             end else if (dispatch) begin
                 intr_shadow <= 0;
+                mem_direct_unary <= 0;
                 if (decoded[0].repeat_kind != 0 && !(op inside {8'ha4,8'ha5,8'ha6,8'ha7,8'haa,8'hab,8'hac,8'had,8'hae,8'haf}))
                     unsupported <= 1;
                 else casez (op)
@@ -1083,6 +1102,11 @@ module fes_286 (
                             mem_alu_dest_memory <= 1;
                             mem_alu_other <= 16'd1;
                             access_memory(MEM_ALU_LOAD, 0, word_op, ea_seg, ea_offset, 0, 0);
+                            if (word_op && direct && ea_offset != 16'hffff) begin
+                                mem_direct_unary <= 1;
+                                clocks_left <= 2;
+                                eu <= EU_UNARY_EA;
+                            end
                         end
                     end else if (word_op && reg_field == 6) begin
                         if (mode == 3)
