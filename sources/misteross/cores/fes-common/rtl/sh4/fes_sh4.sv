@@ -222,7 +222,7 @@ module fes_sh4 #(
     logic [24:0] operand_low;
     logic [7:0] operand_high, operand_high_carry;
     logic [31:0] pc_operand_address;
-    logic [13:2] data_index, dc_index;
+    logic [13:2] data_index, dc_index, dc_lookup_index;
     logic data_va25, operand_ram, area7_access;
     logic [31:0] operand_virtual_addr;
     logic [7:0] bus_ic_index;
@@ -1597,9 +1597,19 @@ gapc_cpu_roles gapc_roles (
         .response_valid(fetch_response), .response_data(mem_rdata)
     );
 
+    // Prepare the operand RAMs before DATA_REQ. RAM mode splits the
+    // cache and RAM halves at index bit 12. A paired FP transfer
+    // changes only the word select for its second request.
+    assign dc_lookup_index = in_stage(stage, DATA_TRANSLATE) ?
+        (cache_array ? data_index :
+         {oc_index_mode ? data_va25 : data_index[13],
+          oc_ram_mode && oc_enable ? operand_ram : data_index[12], data_index[11:2]}) :
+        {dc_index[13:3], dc_index[2] || in_stage(stage, FP_SECOND)};
     fes_sh4_dcache #(.STREAM_WRAM_REFILL(STREAM_WRAM_REFILL)) dcache (
         .clk, .reset(core_reset), .invalidate_all(ccr_write && data_wdata[3]), .request(in_stage(stage, DATA_REQ) && !ic_array), .ready(data_ready),
-        .address(data_addr), .index(dc_index),
+        .prepare(in_stage(stage, DATA_TRANSLATE) || in_stage(stage, FP_SECOND) ||
+                 (in_stage(stage, DATA_TLB_WAIT) && mmu_response)),
+        .address(data_addr), .index(dc_lookup_index),
         .array_access(cache_array || operand_ram), .array_data(cache_data_array || operand_ram), .array_assoc(cache_assoc), .address_cacheable(data_cacheable), .address_copyback(data_copyback),
         .purge_before_read(op == TAS), .maintenance(cache_command), .allocate_without_read(op == MOVCA),
         .wstrb(data_wstrb), .wdata(data_wdata),
@@ -1850,19 +1860,14 @@ gapc_cpu_roles gapc_roles (
                 classify_operand_array(translated_data_addr[31:24], translated_data_addr[3]);
         end
 
-        // In RAM mode, entry bit 7 separates the cache and RAM halves.
-        // Prepare the index in translation, before the cache can use it.
+        dc_index <= dc_lookup_index;
         if (in_stage(stage, DATA_TRANSLATE)) begin
-            dc_index <= cache_array ? data_index :
-                        {oc_index_mode ? data_va25 : data_index[13],
-                         oc_ram_mode && oc_enable ? operand_ram : data_index[12], data_index[11:2]};
             data_cacheable <= oc_enable && op != TAS && !data_region.cache_bypass;
             data_copyback <= data_region.p1 ? p1_copyback : !direct_write_through;
         end else if (in_stage(stage, DATA_TLB_WAIT) && mmu_response) begin
             data_cacheable <= oc_enable && op != TAS && mmu_cacheable;
             data_copyback <= !mmu_write_through;
-        end else if (in_stage(stage, FP_SECOND))
-            dc_index[2] <= 1'b1;
+        end
 
         // A live request holds its address through DATA_WAIT. Capture its
         // reply source at the request edge instead of decoding it at reply.
