@@ -45,12 +45,12 @@ func TestCpuHdmiSettingsCycleAndPersist(t *testing.T) {
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool { return snap.Settings.Open && !snap.Settings.Loading })
 
-	if got := settingsRowByID(t, app, "cpu-hdmi-mode").Value; got != "Off" {
+	if got := settingsRowByID(t, app, "cpu-hdmi-mode").Value; got != "Beam" {
 		t.Fatalf("initial mode = %q", got)
 	}
 	focusSettingsRow(t, app, "cpu-hdmi-mode", now)
 	app.HandleCommand(CmdSelect, now)
-	if got := settingsRowByID(t, app, "cpu-hdmi-mode").Value; got != "Beam" {
+	if got := settingsRowByID(t, app, "cpu-hdmi-mode").Value; got != "Stripe" {
 		t.Fatalf("after select mode = %q", got)
 	}
 	focusSettingsRow(t, app, "cpu-hdmi-crt", now)
@@ -72,7 +72,7 @@ func TestCpuHdmiSettingsCycleAndPersist(t *testing.T) {
 	if err := json.Unmarshal(raw, &saved); err != nil {
 		t.Fatal(err)
 	}
-	if saved["cpu_hdmi_mode"] != "beam" || saved["cpu_hdmi_crt"] != "scanlines" || saved["cpu_hdmi_scale"] != "nearest" {
+	if saved["cpu_hdmi_mode"] != "stripe" || saved["cpu_hdmi_crt"] != "scanlines" || saved["cpu_hdmi_scale"] != "nearest" {
 		t.Fatalf("persisted prefs mismatch: %#v", saved)
 	}
 }
@@ -202,11 +202,10 @@ func TestCpuHdmiSessionDispatchKeepsSurroundAndRestartsOnChange(t *testing.T) {
 	case <-time.After(20 * time.Millisecond):
 	}
 
-	// Switching CRT preset stops previous worker and restarts with new CRT preset.
+	// Switching CRT preset reconfigures in place via a single start request.
 	app.mu.Lock()
 	app.setCpuHdmiCRTLocked("crt_full", false)
 	app.mu.Unlock()
-	awaitAction("stop", "")
 	awaitAction("start", "crt_full")
 
 	deadline = time.Now().Add(testwait.Timeout)
@@ -352,5 +351,62 @@ func TestCpuHdmiKeepsRunningAcrossSurroundAndFocusedOverlay(t *testing.T) {
 		}
 	case <-time.After(testwait.Timeout):
 		t.Fatal("timed out waiting for cpu-hdmi stop")
+	}
+}
+
+func TestCpuHdmiStopsAutoStartOnceWhenPreferenceOff(t *testing.T) {
+	cpuReqs := make(chan protocol.CpuHdmiRequest, 4)
+	sess := cpuHdmiKitSession()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/session/cpu-hdmi" {
+			http.NotFound(w, r)
+			return
+		}
+		var req protocol.CpuHdmiRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		cpuReqs <- req
+		_ = json.NewEncoder(w).Encode(protocol.CpuHdmiStatus{State: "stopped"})
+	}))
+	t.Cleanup(server.Close)
+
+	app, _ := kitDisplayApp(t, server)
+	app.SetCpuHdmiMode("off")
+	app.mu.Lock()
+	app.session = sess
+	app.menuDisplay = &gfx.MenuDisplay{}
+	app.syncCpuHdmiLocked()
+	app.mu.Unlock()
+
+	select {
+	case req := <-cpuReqs:
+		if req.Action != "stop" {
+			t.Fatalf("expected single stop to turn off auto-started CPU HDMI, got %+v", req)
+		}
+	case <-time.After(testwait.Timeout):
+		t.Fatal("timed out waiting for cpu-hdmi stop")
+	}
+	deadline := time.Now().Add(testwait.Timeout)
+	for {
+		app.mu.Lock()
+		busy := app.cpuHdmiBusy
+		app.mu.Unlock()
+		if !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for cpuHdmiBusy to clear")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	app.mu.Lock()
+	app.syncCpuHdmiLocked()
+	app.mu.Unlock()
+	select {
+	case req := <-cpuReqs:
+		t.Fatalf("unexpected repeated stop request: %+v", req)
+	case <-time.After(20 * time.Millisecond):
 	}
 }
