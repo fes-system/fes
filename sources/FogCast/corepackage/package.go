@@ -68,7 +68,27 @@ type Descriptor struct {
 	ABI             Contract          `toml:"abi" json:"abi"`
 	Interfaces      []Interface       `toml:"interfaces" json:"interfaces"`
 	Build           Build             `toml:"build" json:"build"`
+	// Source is a core's licence and corresponding-source notice when its
+	// source is not the build repository, as for a MiSTer port (ADR 0011).
+	Source *Source `toml:"source,omitempty" json:"source,omitempty"`
 }
+
+// Source names the licence of a core's compiled files, the repository and
+// commit they were built from and, for a port, the upstream it follows.
+// Notice carries the copyright notices and any licence text that is not a
+// standard SPDX licence; standard licence texts ship once in kit software.
+type Source struct {
+	License            string `toml:"license" json:"license"`
+	Repository         string `toml:"repository" json:"repository"`
+	Revision           string `toml:"revision" json:"revision"`
+	UpstreamRepository string `toml:"upstream_repository,omitempty" json:"upstream_repository,omitempty"`
+	UpstreamRevision   string `toml:"upstream_revision,omitempty" json:"upstream_revision,omitempty"`
+	Notice             string `toml:"notice" json:"notice"`
+}
+
+// MaxSourceNotice bounds source.notice; the whole manifest stays within
+// MaxManifestSize.
+const MaxSourceNotice = 48 << 10
 
 type Core struct {
 	ID          string `toml:"id" json:"id"`
