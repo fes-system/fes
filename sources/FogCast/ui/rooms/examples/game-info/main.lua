@@ -1,0 +1,152 @@
+-- Game info: one game across systems, opened by Home with
+-- rooms.open("example.game-info", {game_id = id}). Back returns to Home.
+--
+-- It reads the game (library.game), then its releases (stdlib play_on),
+-- and lists each release paired with a core that runs it, FES native cores
+-- before ports. The focused row is published as that game, so Confirm plays
+-- it through FES; focusing a row remembers it as the pick for next time.
+
+local retro = require "retro"
+local play_on = require "play_on"
+
+local game = nil
+local rows = nil       -- play_on rows; nil while loading
+local err = nil
+local sel = 1
+
+local function th() return room.theme end
+
+local function publish()
+  if not game then
+    destination.set{ kind = "unresolved", label = err and "Can't read this game" or "Game info" }
+    return
+  end
+  local r = rows and rows[sel]
+  if r then
+    destination.set{ kind = "game", label = game.title, game_id = r.game.id, system = r.system, kicker = r.label }
+    return
+  end
+  local status = rows == nil and "Checking where it plays…" or "Unavailable"
+  destination.set{ kind = "unresolved", label = game.title, status = status }
+end
+
+local function load_rows()
+  local key = game and game.game_key or ""
+  if key == "" then
+    rows = play_on.rows({ game })
+    publish()
+    return
+  end
+  play_on.load(key, function(list, e)
+    rows = (not e and list) or {}
+    sel = 1
+    local pick = play_on.default(rows)
+    for i, r in ipairs(rows) do
+      if r == pick then sel = i end
+    end
+    publish()
+  end)
+end
+
+function load()
+  local id = room.initial_game_id or ""
+  if id == "" then
+    err = "no game"
+    publish()
+    return
+  end
+  library.game(id, function(g, e)
+    if e or not g then
+      err = e or "not found"
+    else
+      game = g
+      load_rows()
+    end
+    publish()
+  end)
+  publish()
+end
+
+function on_resume()
+  if game then load_rows() end
+end
+
+local function focus(i)
+  if not rows or not rows[i] then return false end
+  sel = i
+  play_on.pick(rows[i])
+  publish()
+  return true
+end
+
+function on_input(cmd)
+  if cmd == "up" then return focus(sel - 1) or true end
+  if cmd == "down" then return focus(sel + 1) or true end
+  return false
+end
+
+local function hit_focus(id)
+  local n = tonumber(string.match(id or "", "^playon:(%d+)$"))
+  return n ~= nil and focus(n)
+end
+
+function on_hover(id) hit_focus(id) end
+function on_activate(id) hit_focus(id) end
+
+local function facts_line()
+  local facts = {}
+  if game.year and game.year ~= "" and game.year ~= 0 then facts[#facts + 1] = tostring(game.year) end
+  if game.genre and game.genre ~= "" then facts[#facts + 1] = game.genre end
+  if game.series and game.series ~= "" then facts[#facts + 1] = game.series end
+  return table.concat(facts, "  ")
+end
+
+function draw()
+  local grid = retro.grid()
+  local t = th()
+  gfx.clear(t.background)
+  retro.background(grid)
+  retro.rect(grid, 0, 0, grid.w, 20, t.header_bar)
+  retro.rect(grid, 0, 20, grid.w, 1, t.secondary)
+  retro.text(grid, "GAME INFO", 8, 6, { title = true, color = t.highlight })
+
+  local x, y, w, h = 24, 30, grid.w - 48, grid.h - 30 - 24
+  retro.bevel(grid, x, y, w, h)
+  if not game then
+    local msg = err and "Can't read this game right now." or "Checking the library…"
+    retro.text(grid, msg, x + 10, y + 10, { color = t.on_accent })
+    retro.footer(grid, "B Back")
+    return
+  end
+  retro.cover(grid, game, x + 8, y + 8, 120, 160)
+  local tx = x + 140
+  local tw = w - 148
+  retro.text(grid, game.title or "", tx, y + 10, { title = true, color = t.on_accent, max_w = tw })
+  retro.text(grid, facts_line(), tx, y + 26, { color = t.on_accent, max_w = tw })
+  retro.text(grid, "PLAY ON", tx, y + 50, { title = true, color = t.on_accent })
+  if rows == nil then
+    retro.text(grid, "Checking where it plays…", tx, y + 64, { color = t.on_accent })
+  elseif #rows == 0 then
+    retro.text(grid, "No installed core runs this game.", tx, y + 64, { color = t.on_accent })
+  else
+    local ry = y + 64
+    local visible = math.max(1, math.floor((y + h - 8 - ry) / 20))
+    local first = math.max(1, math.min(sel - math.floor(visible / 2), #rows - visible + 1))
+    for i = first, math.min(#rows, first + visible - 1) do
+      local r = rows[i]
+      local rw = tw - 8
+      if i == sel then retro.select_bar(grid, tx - 2, ry - 2, rw, 18) end
+      local label = r.label
+      if r.model ~= "" and r.model ~= r.label then label = label .. " · " .. r.model end
+      retro.text(grid, label, tx + 2, ry, { color = t.on_accent, max_w = rw - 110 })
+      local badge = r.port and "PORT" or "FES"
+      retro.text(grid, badge, tx + rw - 92, ry + 4, { face = "pixel", color = r.port and t.classes.handhelds or t.classes.computers })
+      local mark = r.ready and "● " or "○ "
+      retro.text(grid, mark .. r.word, tx + rw - 4, ry, { color = t.on_accent, align = "right" })
+      retro.hit(grid, "playon:" .. i, tx - 2, ry - 2, rw, 18)
+      if i == sel then retro.focus(grid, tx - 2, ry - 2, rw, 18) end
+      ry = ry + 20
+    end
+  end
+  retro.footer(grid, "A Play   Y Details   B Back")
+end

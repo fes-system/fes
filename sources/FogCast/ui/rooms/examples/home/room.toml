@@ -1,0 +1,7 @@
+id = "example.home"
+title = "Home"
+author = "FES"
+description = "GAMES and SYSTEMS: find a game and pick where it plays, or open a machine."
+version = 1
+main = "main.lua"
+destination_panel = "none"

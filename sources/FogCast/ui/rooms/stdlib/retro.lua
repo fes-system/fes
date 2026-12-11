@@ -16,6 +16,9 @@
 -- retro.select_bar(g, x, y, w, h)       -- highlight to highlight_end
 -- retro.focus(g, x, y, w, h [, color]) -- 2-logical-px frame and a blinking ▶
 -- retro.boxart(g, x, y, w, h, {title, mark, class}) -- generated cover
+-- retro.cover(g, game, x, y, w, h)       -- cover image, else boxart
+-- retro.hit(g, id, x, y, w, h)           -- gfx.hit in logical pixels
+-- retro.footer(g, legend)                -- the bottom legend bar
 --
 -- Text sizes are logical: 8 is the pixel face's design size and the
 -- terminal face's half size, so both land on whole pixels at any scale.
@@ -163,6 +166,51 @@ function M.boxart(g, x, y, w, h, info)
     M.text(g, line, x + 3, ty, { face = "pixel", color = th.text })
     ty = ty + 10
   end
+end
+
+-- Class theme key and system mark for a game row: its core's catalog
+-- core_class and systems mark, else console (a scanned cartridge).
+local CLASS_THEME = {
+  computer = "computers", console = "consoles", handheld = "handhelds",
+  arcade = "arcade", utility = "utilities",
+}
+local function cover_art(game)
+  local class, mark = "console", string.upper(game.system or "")
+  if game.core_id and game.core_id ~= "" then
+    class = "computer"
+    for _, c in ipairs(room.core_presentations()) do
+      if c.id == game.core_id then class = c.core_class or "computer" end
+    end
+    local systems = require "systems"
+    local row = systems.by_id[game.core_id]
+    if row and row.mark then mark = row.mark end
+  end
+  return CLASS_THEME[class] or "utilities", mark
+end
+
+-- A game's cover: its scraped image framed in label_bar when loaded, else
+-- generated box art in its class colour.
+function M.cover(g, game, x, y, w, h)
+  local im = game.id and image.cover(game.id)
+  if im and im.ready then
+    M.rect(g, x, y, w, h, theme().label_bar)
+    gfx.image(im, g.ox + (x + 1) * g.scale, g.oy + (y + 1) * g.scale, (w - 2) * g.scale, (h - 2) * g.scale)
+    return
+  end
+  local class, mark = cover_art(game)
+  M.boxart(g, x, y, w, h, { title = game.title or "", mark = mark, class = class })
+end
+
+function M.hit(g, id, x, y, w, h)
+  gfx.hit(id, g.ox + x * g.scale, g.oy + y * g.scale, w * g.scale, h * g.scale)
+end
+
+-- The bottom bar: a secondary rule over footer_bar with the button legend.
+function M.footer(g, legend)
+  local th = theme()
+  M.rect(g, 0, g.h - 17, g.w, 1, th.secondary)
+  M.rect(g, 0, g.h - 16, g.w, 16, th.footer_bar)
+  M.text(g, legend, 8, g.h - 15, { color = th.text })
 end
 
 -- fit cuts str with "..." until it is at most width logical pixels wide in
