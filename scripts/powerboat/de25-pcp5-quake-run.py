@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""One bounded Kit D25 (J8G) claim: a DOS Quake timedemo (demo1 by default) on a sealed fes.pcp5 package.
+"""One bounded Kit D25 claim (J8G or CBL, --kit): a DOS Quake timedemo (demo1 by default) on a sealed fes.pcp5 package.
 
 A core-only diagnostic timing run. It is not issue #40 qualification, installs no kit-software
-bundle and changes no image or boot configuration. J8G is off the HDMI switch, so nothing here
-reads the HDMI capture node: the keyboard is driven blind on fixed, bounded waits and the verdict
+bundle and changes no image or boot configuration. The kits are interchangeable here: J8G is off
+the HDMI switch, and the run never reads the HDMI capture node on either kit: the keyboard is driven blind on fixed, bounded waits and the verdict
 comes only from the guest's own files, read back from the saved ATA delta after Stop.
 
   1. no kit access: the package's digest and manifest (core fes.pcp5, the given head), the pinned
@@ -21,8 +21,8 @@ comes only from the guest's own files, read back from the saved ATA delta after 
      saved-disk deltas stay: FogCast has no removal for them), a fresh post-state snapshot and
      scripts/de25_restore.py. Only on a pass is KIT D25 FREE (baseline verified) appended;
      otherwise KIT D25 RESTORE_INCOMPLETE, with the claim kept. It never reboots, reimages,
-     writes QSPI or a JIC, installs a bundle, sends SysRq or cycles power, and it names no other
-     kit.
+     writes QSPI or a JIC, installs a bundle, sends SysRq or cycles power, and it names no kit
+     other than the one --kit selects.
 
 --dry-run makes every local check and prints every command and ledger line in order; it contacts
 no kit, takes no lock and writes nothing. SIGKILL of this script is the one exit it cannot close
@@ -63,24 +63,28 @@ import de25_pc386_smoke as smoke  # noqa: E402
 import de25_quake_benchmark as benchmark  # noqa: E402
 
 KIT_STATUS = Path("/home/deano/kit-status")
-STATUS = KIT_STATUS / "de25-TRWU8J8G-STATUS.md"
-LOCKS = (KIT_STATUS / "de25-TRWU8J8G-STATUS.lock", KIT_STATUS / "de25-TRWU8J8G-STATUS.md.lock")
-BASELINE = Path("/home/deano/fes-hil/baselines/current-restore-de25.json")
 DRIVES = Path("/home/deano/fes-drives/pc386/by-name")
 KSSH = "/home/deano/lander-hilq/kits/kssh"
-KIT, KIT_ID, SERIAL = "D25", "de25-j8g", "TRWU8J8G"
-TARGET, TARGET_ID = "de25", "e2a51a4f-bae2-4041-a4e4-51f6774d4e45"
-# The card J8G has run since 2026-12-08 18:27 UTC. The baseline's state hash covers this MAC too.
-ADDRESS, MAC = "192.168.10.119", "02:69:84:5a:00:43"
-# Its own port: other kit sessions on this host run their private hosts on 19791.
-API = "127.0.0.1:19847"
+TARGET = "de25"
+# Each kit's ledger, serial-bound baseline and identity, as scripts/powerboat/hil-de25-core.sh holds
+# them, and a private API port of its own: other kit sessions on this host use 19789, 19791 and 19889.
+KITS = {
+    "J8G": {"kssh": "D25", "kit_id": "de25-j8g", "serial": "TRWU8J8G",
+            "target_id": "e2a51a4f-bae2-4041-a4e4-51f6774d4e45",
+            # The card J8G has run since 2026-12-08 18:27 UTC. The baseline's state hash covers this MAC too.
+            "address": "192.168.10.119", "mac": "02:69:84:5a:00:43", "api": "127.0.0.1:19847",
+            "baseline": Path("/home/deano/fes-hil/baselines/current-restore-de25.json")},
+    "CBL": {"kssh": "CBL", "kit_id": "de25-cbl", "serial": "TRWU8CBL",
+            "target_id": "bcb19027-e010-4b23-b750-e4224d36a33b",
+            "address": "192.168.10.20", "mac": "02:40:91:cd:2a:a5", "api": "127.0.0.1:19947",
+            "baseline": Path("/home/deano/fes-hil/baselines/current-restore-de25-TRWU8CBL.json")},
+}
 OWNER = "Claude pcp5 session"
 SCOPE = ("core-only diagnostic DOS Quake timedemo timing of a sealed fes.pcp5 package (not issue #40 "
          "qualification); package and pinned bench.img delivered through the private FogCast host; no "
-         "kit-software install, no image or boot-config change, no QSPI/JIC/reimage; HDMI not "
-         "used (J8G is off the HDMI switch)")
+         "kit-software install, no image or boot-config change, no QSPI/JIC/reimage; HDMI not used")
 FREE = "KIT D25 FREE (baseline verified)"
-HDMI = "hdmi=NOT_CHECKED(J8G off the HDMI switch)"
+HDMI = "hdmi=NOT_CHECKED(not read by this runner)"
 CORE = "fes.pcp5"
 BENCH_SHA, BENCH_CYLINDERS = smoke.DISKS["bench"]
 GEOMETRY = f"{BENCH_CYLINDERS}/16/63"
@@ -143,12 +147,33 @@ RESTORE_TRIES, RESTORE_PAUSE = 6, 10
 
 # Tags of lines that are not sent to a kit; every other line passes the guard below.
 LOCAL_TAGS = {"LOCAL", "LEDGER", "WAIT"}
-FORBIDDEN = re.compile(
+FORBIDDEN_BASE = (
     r"\b(reboot|poweroff|halt|shutdown|sysrq|sysrq-trigger|kexec|reimage|fes-update|fes-software|"
     r"fes-kit-software|fes-os-select|quartus_pgm|jic|qspi|flashcp|flash_erase|u-boot|activate|"
     r"takeover|pkill|killall)\b"
-    r"|TRWU8CBL|(?<![a-z0-9])CBL(?![a-z0-9])|--action|192\.168\.10\.20\b|/v1/update|/v1/boot|kit/software|kit/maintenance|core-catalog/install"
-    r"|\bdd\b[^|;&]*\bof=/dev/(?!null\b)|\brm\s|\bmv\s|>\s*/(?!dev/null\b)", re.I)
+    r"|--action|/v1/update|/v1/boot|kit/software|kit/maintenance|core-catalog/install"
+    r"|\bdd\b[^|;&]*\bof=/dev/(?!null\b)|\brm\s|\bmv\s|>\s*/(?!dev/null\b)")
+
+
+def use_kit(name):
+    """Bind this module's kit globals to one kit. The guard then refuses any line that names another
+    kit: its serial, its short name, its kssh target or its address."""
+    global KIT, KIT_NAME, KIT_ID, SERIAL, TARGET_ID, ADDRESS, MAC, API, BASELINE, STATUS, LOCKS, FORBIDDEN
+    kit = KITS[name]
+    KIT_NAME, KIT, KIT_ID, SERIAL = name, kit["kssh"], kit["kit_id"], kit["serial"]
+    TARGET_ID, ADDRESS, MAC, API, BASELINE = kit["target_id"], kit["address"], kit["mac"], kit["api"], kit["baseline"]
+    STATUS = KIT_STATUS / f"de25-{SERIAL}-STATUS.md"
+    LOCKS = (KIT_STATUS / f"de25-{SERIAL}-STATUS.lock", KIT_STATUS / f"de25-{SERIAL}-STATUS.md.lock")
+    others = [KITS[other] | {"name": other} for other in KITS if other != name]
+    names = [re.escape(o["serial"]) for o in others]
+    names += [rf"(?<![a-z0-9]){re.escape(o['name'])}(?![a-z0-9])" for o in others]
+    # A kit's kssh alias may be the kit type both kits share (D25), so it is refused only as a kssh target.
+    names += [rf"kssh\s+{re.escape(o['kssh'])}(?![a-z0-9])" for o in others]
+    names += [re.escape(o["address"]) + r"\b" for o in others]
+    FORBIDDEN = re.compile(FORBIDDEN_BASE + "|" + "|".join(names), re.I)
+
+
+use_kit("J8G")
 ALLOWED_API = {("GET", "/api/v1/health"), ("GET", "/api/v1/session"), ("GET", "/api/v1/session/input"),
                ("GET", "/api/v1/target/core-packages"), ("POST", "/api/v1/session/launch"),
                ("POST", "/api/v1/session/stop"), ("POST", "/api/v1/session/input/tap")}
@@ -202,7 +227,7 @@ def delta_directory(game):
 
 def compose_state(health, agent_health, agent_status, lease, native):
     """The snapshot scripts/de25_restore.py verifies, as hil-de25-core.sh composes it. The serial is
-    granted only to the MAC of J8G's current card."""
+    granted only to the MAC of the kit's current card."""
     connection = (health.get("target") or {}).get("connection") or {}
     mac = native.split("mac=", 1)[-1].splitlines()[0] if "mac=" in native else ""
     return {"kit": KIT_ID, "serial": SERIAL if mac == MAC else "", "target_id": connection.get("target_id"),
@@ -349,7 +374,7 @@ class Session:
         return result.stdout or ""
 
     def kit(self, command, *, timeout=30, dry="", check=True, tries=1, binary=False, quiet=False):
-        """One read-only command on J8G over kssh. Its output is never logged."""
+        """One read-only command on the kit over kssh. Its output is never logged."""
         shown = (f"{KSSH} {KIT} {shlex.quote(command)}  (timeout {timeout}s"
                  + (f", up to {tries} tries" if tries > 1 else "") + ")")
         if FORBIDDEN.search(command):
@@ -472,11 +497,11 @@ class Session:
                      "time /t > clockb.log", "soundinfo", "vid_describecurrentmode", "quit", "y"):
             key_tokens(text)
 
-        self.note("LOCAL", f"verify baseline {BASELINE} is Kit D25's, and restore tool {args.restore_tool}")
+        self.note("LOCAL", f"verify baseline {BASELINE} is {KIT_NAME}'s, and restore tool {args.restore_tool}")
         self.baseline = json.loads(BASELINE.read_text())
         if (self.baseline.get("kit_id"), self.baseline.get("serial"), self.baseline.get("target_id")) != (
                 KIT_ID, SERIAL, TARGET_ID):
-            raise Abort("the baseline record is not Kit D25's")
+            raise Abort(f"the baseline record is not {KIT_NAME}'s")
         self.restore = load_module(args.restore_tool, "de25_restore_tool")
         if "image_identity" in self.baseline:
             if not hasattr(self.restore, "card_receipt_image"):
@@ -543,11 +568,11 @@ class Session:
                     fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except OSError:
                     handle.close()
-                    raise Abort(f"J8G lock busy: {path}") from None
+                    raise Abort(f"{KIT_NAME} lock busy: {path}") from None
                 self.locks.append(handle)
             last = last_heading(STATUS.read_text())
             if FREE not in last:
-                raise Abort(f"the J8G ledger is not FREE: {last[:200]}")
+                raise Abort(f"the {KIT_NAME} ledger is not FREE: {last[:200]}")
             if json.loads(BASELINE.read_text()) != self.baseline:
                 raise Abort("the baseline record changed between the preflight and the claim")
         self.ledger(claim_line(self.args.head, self.args.branch, self.out, now()))
@@ -573,7 +598,7 @@ class Session:
         env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
                "XDG_DATA_HOME": str(self.library), "FOGCAST_RECORDING_DIR": str(self.out / "out/recordings")}
         if not re.fullmatch(r"[A-Za-z0-9._~-]{32,256}", token):
-            raise Abort("could not read a valid J8G API credential")
+            raise Abort(f"could not read a valid {KIT_NAME} API credential")
         self.config.touch(mode=0o600)
         self.config.write_text('selected_target = "de25"\nrequest_timeout_seconds = 5\nupload_timeout_seconds = 60\n\n'
                                f'[[targets]]\nname = "de25"\nenabled = true\naddress = "http://{ADDRESS}:8182"\n'
@@ -610,7 +635,7 @@ class Session:
             raise Abort("the agent did not answer its state in JSON") from None
         (self.out / "out" / name).write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
         if state["serial"] != SERIAL or state["target_id"] != TARGET_ID:
-            raise Abort("J8G identity mismatch: the MAC or target ID is not the claimed kit's")
+            raise Abort(f"{KIT_NAME} identity mismatch: the MAC or target ID is not the claimed kit's")
         return state
 
     def verify_restore(self, before_name, after_name, output):
@@ -993,6 +1018,7 @@ class Session:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--kit", choices=tuple(KITS), default="J8G", help="the DE25 kit to claim")
     parser.add_argument("--package", type=Path, required=True, help="the fes.pcp5 .fcore, named by its package ID")
     parser.add_argument("--package-sha256", required=True)
     parser.add_argument("--head", required=True, help="the 40-hex revision the package was built from")
@@ -1015,6 +1041,7 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true",
                         help="make the local checks and print every command and ledger line; contact nothing")
     args = parser.parse_args(argv)
+    use_kit(args.kit)
     args.evidence = args.evidence.resolve()
 
     def interrupt(number, _frame):

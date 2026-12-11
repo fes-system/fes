@@ -341,7 +341,7 @@ class Preflight(Fixture):
         with self.assertRaisesRegex(run.Abort, "not fresh"):
             self.preflight(self.package())
         run.BASELINE.write_text(json.dumps({**BASELINE, "serial": "TRWU8CBL"}))
-        with self.assertRaisesRegex(run.Abort, "not Kit D25's"):
+        with self.assertRaisesRegex(run.Abort, "not J8G's"):
             self.preflight(self.package())
 
     def test_a_dry_run_prints_the_whole_session_and_touches_nothing(self):
@@ -483,6 +483,44 @@ class Evidence(Fixture):
     def test_the_delta_directory_is_the_runtimes_namespace_for_this_core_and_entry(self):
         expected = hashlib.sha256("\0".join(("fes-media-data-v1", "fes.pcp5", "game", "0", run.BENCH_SHA)).encode())
         self.assertEqual(run.delta_directory("game"), "/media/fat/fogcast/core-data/media/" + expected.hexdigest())
+
+
+class Kits(unittest.TestCase):
+    """--kit picks one kit's ledger, baseline and identity; the guard then refuses every other kit."""
+    def tearDown(self):
+        run.use_kit("J8G")
+
+    def test_cbl_binds_its_own_ledger_baseline_and_identity(self):
+        run.use_kit("CBL")
+        self.assertEqual((run.KIT, run.KIT_ID, run.SERIAL, run.ADDRESS, run.MAC),
+                         ("CBL", "de25-cbl", "TRWU8CBL", "192.168.10.20", "02:40:91:cd:2a:a5"))
+        self.assertEqual(run.TARGET_ID, "bcb19027-e010-4b23-b750-e4224d36a33b")
+        self.assertEqual(run.STATUS.name, "de25-TRWU8CBL-STATUS.md")
+        self.assertEqual([lock.name for lock in run.LOCKS], ["de25-TRWU8CBL-STATUS.lock", "de25-TRWU8CBL-STATUS.md.lock"])
+        self.assertEqual(run.BASELINE.name, "current-restore-de25-TRWU8CBL.json")
+        self.assertNotEqual(run.API, run.KITS["J8G"]["api"])
+
+    def test_each_kit_refuses_the_other_and_accepts_its_own(self):
+        cases = {"J8G": (("kssh CBL true", "ssh root@192.168.10.20 true", "TRWU8CBL"),
+                         ("kssh D25 true", "ssh root@192.168.10.119 true")),
+                 "CBL": (("kssh D25 true", "kssh J8G true", "ssh root@192.168.10.119 true", "TRWU8J8G"),
+                         ("kssh CBL true", "ssh root@192.168.10.20 true", "core-entry 'D25 pcp5 quake'"))}
+        for kit, (refused, allowed) in cases.items():
+            run.use_kit(kit)
+            for line in refused:
+                with self.subTest(kit=kit, line=line):
+                    self.assertTrue(run.FORBIDDEN.search(line))
+            for line in allowed:
+                with self.subTest(kit=kit, line=line):
+                    self.assertIsNone(run.FORBIDDEN.search(line))
+            self.assertTrue(run.FORBIDDEN.search("reboot"))
+
+    def test_the_command_line_selects_the_kit_before_the_session(self):
+        with mock.patch.object(run, "Session") as session, mock.patch.object(run.signal, "signal"):
+            run.main(["--kit", "CBL", "--package", "p.fcore", "--package-sha256", "x", "--head", HEAD,
+                      "--branch", "b", "--evidence", "e", "--dry-run"])
+        self.assertEqual(run.SERIAL, "TRWU8CBL")
+        session.assert_called_once()
 
 
 class State(Fixture):
