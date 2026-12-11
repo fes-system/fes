@@ -103,7 +103,7 @@ PER_MODEL_PLLS = {'fes.pc386': 'boards/de25nano/pc386/model_clocks.py',
 # Every MiSTer port shares the DE25 MiSTer shell's PLL. Its machine clock is
 # CLOCK1_50 itself (the core's IOPLL takes it through the core clock network),
 # so output 0 is left unconnected and the PLL makes only the audio master.
-MISTER_PLL = ('boards/de25nano/mister_shell/machine_pll.ip', '17f87e0d78f371a9efa7f4f0095bf73e16fdf727d41a68d7270d9f7add7b6bc2')
+MISTER_PLL = ('boards/de25nano/mister_shell/machine_pll.ip', 'fe93f13bcf45bfda177d48549edfc5ed31350f5bec8f75c17057d01a15c62905')
 # The board writes every machine's PLL IP into its project as this file.
 COMPILED_PLL = 'machine_pll.ip'
 

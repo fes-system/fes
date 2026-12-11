@@ -47,7 +47,7 @@ BOARD_SDRAM = False
 MACHINE_HZ = 50000000
 PLL_IP = SHELL + "machine_pll.ip"
 PLL_PARAMETERS = {"gui_number_of_clocks": "2", "gui_output_clock_frequency0": "50.0",
-                  "gui_output_clock_frequency1": "12.288"}
+                  "gui_output_clock_frequency1": "12.288136"}
 SDRAM_CLOCKS = ()
 # CLK_50M is CLOCK1_50 itself (MACHINE_CLOCK_PIN), and the core's IOPLL takes
 # it through the core clock network. The machine PLL in that pin's HVIO bank
