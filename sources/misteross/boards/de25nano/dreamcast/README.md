@@ -593,9 +593,26 @@ data service uses separate registers.
 If the CSV is empty, run `gapc-hps --health` during an actively rendering
 scene before repeating a long capture. The five-second probe consumes the
 records it reads and reports empty polls, lost pins, cursor rejections, valid
-records, and the fabric's drop counter before and after the probe. It does not
-report gap timing. Gaps canceled before the packet reaches transport are not
-included in the fabric drop counter.
+records, and the fabric's transport drop counter. It also reports these
+totals before and after the probe and their deltas, even when nothing
+publishes. It does not report gap timing.
+
+| Counter | What it counts |
+|---|---|
+| `writer_dones` | Attempts to open a gap. Zero means no measured writer activity. |
+| `marker_discards` | Rejected DONEs and marker aborts of still-counting gaps. One edge can reject a new DONE and cancel a different, open gap. |
+| `axi_owner_discards` | First failing SH-4/AXI tag, direction, or adapter check in a candidate. |
+| `sq_owner_discards` | First failing SQ ownership check, when the same slot was not already rejected by the AXI check. |
+| `histogram_discards` | A held histogram blocked the start, or the interval ran past the histogram watchdog. |
+| `marker_pairs`, `histogram_completions` | Progress through the marker bridge and the CPU histogram. These are milestones, not counts of host-visible records. |
+
+An idle fault, a repeated fault after the gap is discarded, and the excluded
+START edge do not add another ownership discard. An abort of a still-counting
+gap takes precedence over an ownership failure on the same slot. Fabric
+transport drops and lost host reads are separate. A probe can start or end
+with a gap in flight, so the deltas are not required to balance. The reader
+does not report deltas across an observer reset, saturation, or an unstable
+read. Inspect `discard_delta_valid` before using them.
 A published interval is single-use, even if its lease expires. The reader
 rejects revoked or changed tokens, checks the mailbox epoch and rejects
 repeated or older leases, even if an ordinal restarts. Logical resets revoke a pin
@@ -608,6 +625,16 @@ by all 96 joined bins. The mailbox source and address map are unchanged. The rea
 checks the GPJ1 identity, pin, interval length, all three band totals and
 their fold back into the coarse CPU counters before returning a record.
 Older GAPC readers and the GPJ1 reader reject each other's identity.
+Without a pin, the updated GPJ1 diagnostic uses the same two adjunct selectors
+for health. Tagged `0x8c` rewinds the five-word health stream and returns
+`0x4744` in the high halfword and the observer reset epoch in the low one.
+Tagged `0x8d` reads one word per select. The first three words pack writer
+and marker counts, AXI and SQ counts, and the histogram discard count with a
+zero high halfword, respectively. All five counts are saturating 16-bit
+values. The last two words are the 32-bit marker pair and histogram
+completion counts. Reading health does not make a packet unavailable.
+`--health` requires the updated diagnostic, while the timed CSV payload
+format is unchanged.
 C5 measures CPU-owned PIO SEND backpressure at the G2/PVR boundary, not
 DMA, read replies, or full instruction stall time.
 

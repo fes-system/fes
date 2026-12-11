@@ -23,6 +23,7 @@ module fes_dreamcast_gap_histogram #(
     output logic [31:0] record_sequence,
     output logic word_valid,
     output logic [COUNT_BITS-1:0] word_count,
+    output logic timed_out,
     // bits 0/1/2/3/4/5: orphan end / overlap / length timeout /
     // canceled gap / marker dropped while held / hold expired
     output logic [5:0] status
@@ -52,6 +53,7 @@ module fes_dreamcast_gap_histogram #(
 
     wire kick = state==IDLE && begin_gap && !end_gap && !cancel;
     wire watchdog = state==COUNT && progress==PROGRESS_BITS'(LIMIT) && !end_gap;
+    assign timed_out = !reset && watchdog && !cancel && !begin_gap;
     wire abort_count = state==COUNT && (begin_gap || cancel || watchdog);
     wire tick_count = !reset && (kick || (state==COUNT && !end_gap && !abort_count));
     wire write_count = !reset && pending && !abort_count && state==COUNT;
@@ -117,7 +119,7 @@ module fes_dreamcast_gap_histogram #(
                 if (abort_count) begin
                     state <= IDLE;
                     if (begin_gap) status[1] <= 1;
-                    if (watchdog && !cancel && !begin_gap) status[2] <= 1;
+                    if (timed_out) status[2] <= 1;
                     if (cancel) status[3] <= 1;
                 end else if (end_gap) begin
                     state <= HOLD;

@@ -30,7 +30,69 @@ struct Io {
         words[0x8c]=2;words[0xc8]=1;words[0xcc]=1;words[0xcd]=1;
     }
 };
+struct HealthIo {
+    std::array<std::uint32_t,5> words{0x0002000au,0x00010003u,4,8,2};
+    std::uint32_t stamp=0x47440001u;
+    unsigned index=0, cursor=0, changed_sweeps=0;
+    bool change_each_sweep=false, reset_during_sweep=false;
+
+    void write(std::uint32_t reg, std::uint32_t value) {
+        // No pin or transport-drop selector during a health sweep.
+        assert(reg==0x2c && (value>>8)==0x474350);
+        index=value&255;
+        assert(index==0x8c || index==0x8d);
+        if (index==0x8c) {
+            if (cursor && reset_during_sweep) { ++stamp; reset_during_sweep=false; }
+            if (cursor && (change_each_sweep || changed_sweeps)) {
+                ++words[0];
+                if (changed_sweeps) --changed_sweeps;
+            }
+            cursor=0;
+        }
+    }
+    std::uint32_t read(std::uint32_t reg) {
+        assert(reg==0x30);
+        if (index==0x8c) return stamp;
+        assert(cursor < words.size());
+        return words[cursor++];
+    }
+};
+
+static void check_discard_counters() {
+    HealthIo io;
+    const gapc::DiscardTotals expected{10,2,3,1,4,8,2};
+    const auto before=gapc::read_discard_counters(io);
+    assert(before.epoch==1 && before.totals==expected);
+    // A counter changing on the first read must be retried, not torn.
+    io.changed_sweeps=1;
+    const auto after=gapc::read_discard_counters(io);
+    const gapc::DiscardTotals change{1,0,0,0,0,0,0};
+    assert(gapc::discard_delta(before, after)==change);
+    io.reset_during_sweep=true;
+    const auto reset=gapc::read_discard_counters(io);
+    assert(reset.epoch==2 && !gapc::discard_delta(after, reset));
+    auto invalid=after;
+    invalid.totals[1]=0xffff;
+    assert(!gapc::discard_delta(before, invalid));
+    invalid=after;
+    invalid.totals[5]=0;
+    assert(!gapc::discard_delta(before, invalid));
+    invalid=after;
+    invalid.epoch=0xffff;
+    assert(!gapc::discard_delta(invalid, invalid));
+    auto rejects=[](HealthIo legacy) {
+        try {gapc::read_discard_counters(legacy);} catch (const std::runtime_error&) {return true;}
+        return false;
+    };
+    HealthIo legacy, unstable, malformed;
+    legacy.stamp=0;
+    unstable.change_each_sweep=true;
+    malformed.words[2]=0xffff0000u;
+    assert(rejects(legacy) && rejects(unstable) && rejects(malformed));
+}
+
 int main() {
+    check_discard_counters();
     Io x;
     gapc::ReadMisses misses;
     x.valid();

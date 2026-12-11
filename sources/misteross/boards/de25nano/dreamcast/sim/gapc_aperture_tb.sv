@@ -21,7 +21,7 @@ module gapc_aperture_tb;
     wire [2:0] bucket;
     wire [31:0] pair_done_request,pair_next_request,pair_ticks;
     wire [3:0] reject_status;
-    fes_dreamcast_gap_bridge bridge(.clear_status(1'b0),.*);
+    fes_dreamcast_gap_bridge bridge(.clear_status(1'b0),.gap_writer_rejected(),.*);
 
     wire hist_counting,hist_published,hist_valid,hist_saturated,hist_read,hist_release;
     wire [2:0] hist_index;
@@ -33,7 +33,7 @@ module gapc_aperture_tb;
         .release_record(hist_release),.clear_status(1'b0),.read_word(hist_read),.read_index(hist_index),
         .counting(hist_counting),.published(hist_published),.record_cycles(hist_cycles),
         .record_saturated(hist_saturated),.record_sequence(hist_sequence),.word_valid(hist_valid),
-        .word_count(hist_word),.status);
+        .word_count(hist_word),.timed_out(),.status);
 
     bit retire_pattern,asleep,fp_wait,sq_wait,owned_wram,owned_peripheral,fetch_wait;
     // Single physical shared-edge impulses on both boundaries. Only DONE
@@ -84,7 +84,8 @@ module gapc_aperture_tb;
     fes_dreamcast_gap_cpu_transport dut(.cpu_profile(transported),
         .join_published(hist_published),.join_cycles(hist_cycles),.join_sequence(hist_sequence),
         .join_saturated(hist_saturated),
-        .hist_overlap_admit(27'b0),.hist_overlap_ack(27'b0),.*);
+        .hist_overlap_admit(27'b0),.hist_overlap_ack(27'b0),
+        .discard_counts(96'h00000005_00040003_00020001),.*);
 
     fes_dreamcast_gdrom_stock g0(
         .clk(holly_clk),
@@ -326,6 +327,12 @@ module gapc_aperture_tb;
         slot(8'hb0,value); assert(value==32'h47504a31) else $fatal(1,"diagnostic read was shadowed by the selected legacy profile");
         legacy(32'hc3,value); assert(value==32'hab010000);
         slot(8'hb0,value); assert(value==32'h47504a31) else $fatal(1,"diagnostic read was shadowed by live boot history");
+        slot(8'h8c,value); assert(value==32'h47440001);
+        slot(8'h8d,value); assert(value==32'h00020001);
+        slot(8'h8d,value); assert(value==32'h00040003);
+        slot(8'h8d,value); assert(value==32'h00000005);
+        repeat(2) begin slot(8'h8d,value); assert(value==1); end
+        slot(8'h8d,value); assert(value==0);
         slot(8'hb1,value); assert(value==1);
         slot(8'hb3,value); assert(value==1);
         slot(8'hb6,value); assert(value*2==32'(samples));
@@ -369,6 +376,8 @@ module gapc_aperture_tb;
         cpu_reset=0;holly_reset=0;
         legacy(32'hc3,value); assert(value==0);
         slot(8'hb3,value); assert(value==0);
+        slot(8'h8d,value); assert(value==0); // reset disarms an old health sweep
+        slot(8'h8c,value); assert(value==32'h47440002);
         $display("PASS real aperture, legacy alias crosscheck and 16 full boot-history slots, exact GAPC pin/read/release");
         $finish;
     end

@@ -17,6 +17,7 @@ module gapc_join_tb;
     always @(posedge cpu_clk) sampled<=phase;
 
     bit accepted_start,raster_begin,raster_end,writer_done,select_trace;
+    bit wram_bad,sq_offer,sq_push,sq_bridge_ack;
     logic [7:0] selected_index,trace_index;
     logic [31:0] trace_value;
     logic [6:0] cpu_roles;
@@ -28,8 +29,7 @@ module gapc_join_tb;
     logic abort;
     gapc_abort_role reset_role(.*);
     localparam int BAND=6;
-    fes_dreamcast_gap_related #(.JOIN_BAND_CYCLES(BAND)) dut(
-        .wram_bad(1'b0),.sq_offer(1'b0),.sq_push(1'b0),.sq_bridge_ack(1'b0),
+    fes_dreamcast_gap_related #(.JOIN_BAND_CYCLES(BAND),.MAX_CYCLES(64)) dut(
         .holly_events(4'b0),.irq_take(1'b0),.vblank(1'b0),.other(1'b0),.sleep_exit(1'b0),.*
     );
     always_ff @(posedge holly_clk) begin
@@ -46,6 +46,28 @@ module gapc_join_tb;
         select_trace=1;
         pause_bus();
         select_trace=0;
+    endtask
+    task automatic health_word(input logic [31:0] expected_word);
+        read_slot(8'h8d);
+        assert(trace_value==expected_word) else $fatal(1,"health word %h expected %h",trace_value,expected_word);
+    endtask
+    task automatic check_health(
+        input logic [15:0] writers, marker, axi, sq, histogram,
+        input logic [31:0] pairs, completed,
+        input logic [15:0] epoch=1
+    );
+        read_slot(8'h8c);
+        assert(trace_value=={16'h4744,epoch});
+        health_word({marker,writers});
+        health_word({sq,axi});
+        health_word({16'b0,histogram});
+        health_word(pairs);
+        health_word(completed);
+        health_word(0); // bounded even if a caller reads past the health stream
+    endtask
+    task automatic next_start;
+        accepted_start=1; pause_bus(); accepted_start=0;
+        repeat(4) pause_bus();
     endtask
     task automatic preceding_raster(input bit first, input bit reset_ta);
         if (first) begin
@@ -109,6 +131,7 @@ module gapc_join_tb;
         accepted_start=0; wram_phase=0; wram_tag=0; cpu_wram=0; cpu_roles=0;
         repeat(350) pause_bus();
         read_slot(8'hb0); assert(trace_value==32'h47504a31);
+        check_health(1,0,0,0,0,1,1); // health does not consume this publication
         read_slot(8'hb1); assert(trace_value==1) else $fatal(1,"TA reset canceled the gap");
         read_slot(8'hb5); assert(trace_value==1); // writer request
         read_slot(8'hb6); assert(trace_value*2==32'(slots));
@@ -135,6 +158,7 @@ module gapc_join_tb;
         accepted_start=1; pause_bus(); accepted_start=0;
         repeat(350) pause_bus();
         read_slot(8'hb1); assert(trace_value==0) else $fatal(1,"stale token was published");
+        check_health(2,0,1,0,0,2,1);
 
         // A TA-only reset during the preceding raster must not orphan its
         // later writer DONE either. Expect exactly six Holly clocks.
@@ -147,13 +171,14 @@ module gapc_join_tb;
         read_slot(8'hb5); assert(trace_value==3);
         read_slot(8'hb6); assert(trace_value==6);
         read_slot(8'hb2);
+        check_health(3,0,1,0,0,3,2);
 
         for (int reset_kind=0; reset_kind<3; reset_kind++) begin
             preceding_raster(0,0);
             writer_done=1; pause_bus(); writer_done=0;
             cpu_abort=reset_kind==0;
             pvr_soft_reset=reset_kind==1 ? 3'b010 : reset_kind==2 ? 3'b100 : 3'b000;
-            pause_bus();
+            repeat(4) pause_bus(); // only the first cancellation counts
             cpu_abort=0;
             pvr_soft_reset=0;
             pause_bus();
@@ -161,11 +186,78 @@ module gapc_join_tb;
             repeat(350) pause_bus();
             read_slot(8'hb1); assert(trace_value==0) else $fatal(1,"true abort %0d was published",reset_kind);
         end
-        $display("PASS joined core/AXI phases, both CPU edges, three bands, stale-owner rejection and TA reset qualification");
+        check_health(6,3,1,0,0,3,2);
+
+        writer_done=1; pause_bus(); writer_done=0; // no retired raster
+        repeat(3) pause_bus();
+        check_health(7,4,1,0,0,3,2);
+
+        preceding_raster(1,0);
+        writer_done=1; pause_bus(); writer_done=0;
+        pause_bus();
+        writer_done=1; pause_bus(); writer_done=0; // a rejected DONE also cancels the previous gap
+        repeat(3) pause_bus();
+        check_health(9,6,1,0,0,3,2);
+
+        preceding_raster(1,0);
+        // Simultaneous AXI and SQ failures on DONE count only the AXI cause.
+        writer_done=1; wram_bad=1; sq_bridge_ack=1; pause_bus();
+        writer_done=0; sq_bridge_ack=0;
+        repeat(4) pause_bus();
+        wram_bad=0;
+        next_start();
+        check_health(10,6,2,0,0,4,2);
+
+        preceding_raster(0,0);
+        writer_done=1; pause_bus(); writer_done=0;
+        sq_bridge_ack=1; pause_bus(); sq_bridge_ack=0; // owner ACK with no committed SQ
+        pause_bus();
+        next_start();
+        check_health(11,6,2,1,0,5,2);
+
+        preceding_raster(0,0);
+        writer_done=1; wram_phase=4; wram_tag=4'ha; cpu_wram=6'h0a; cpu_roles=7'h04;
+        @(posedge holly_clk);
+        @(negedge cpu_clk); #1ps;
+        cpu_wram=6'h02; // only the second CPU slot carries the wrong token
+        pause_bus();
+        writer_done=0; wram_phase=0; cpu_wram=0; cpu_roles=0;
+        next_start();
+        check_health(12,6,3,1,0,6,2);
+
+        preceding_raster(0,0);
+        writer_done=1; pause_bus(); writer_done=0;
+        sq_offer=1; sq_push=1; pause_bus(); sq_offer=0; sq_push=0;
+        sq_bridge_ack=1; pause_bus(); sq_bridge_ack=0; // legal SQ handoff
+        repeat(42) pause_bus(); // histogram times out without a START
+        next_start();
+        check_health(13,6,3,1,1,7,2);
+
+        // A new marker while a completed histogram is still being copied
+        // is a recorder loss, not an ownership or marker failure.
+        preceding_raster(0,0);
+        writer_done=1; pause_bus(); writer_done=0;
+        next_start();
+        preceding_raster(0,0);
+        writer_done=1; pause_bus(); writer_done=0;
+        repeat(350) pause_bus();
+        check_health(15,6,3,1,2,8,3);
+        reset=1;
+        repeat(6) pause_bus();
+        reset=0;
+        check_health(0,0,0,0,0,0,0,2);
+        preceding_raster(1,0);
+        writer_done=1; wram_bad=1; pause_bus(); writer_done=0;
+        wram_bad=0;
+        repeat(3) pause_bus();
+        cpu_abort=1; pause_bus(); cpu_abort=0; // the bridge still has an open tag
+        repeat(3) pause_bus();
+        check_health(1,0,1,0,0,0,0,2); // the discarded histogram isn't charged twice
+        $display("PASS joined slots, exact discard causes, watchdog and recorder busy, and health reset");
         $finish;
     end
     initial begin
-        #32000ns;
+        #65000ns;
         $fatal(1,"timeout");
     end
 endmodule

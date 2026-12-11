@@ -1,5 +1,6 @@
 module fes_dreamcast_gap_related #(
-    parameter int JOIN_BAND_CYCLES=15_000_000
+    parameter int JOIN_BAND_CYCLES=15_000_000,
+    parameter int MAX_CYCLES=100_000_000
 ) (
     input logic holly_clk, cpu_clk, reset, abort, cpu_bus_edge,
     input logic [31:0] holly_tick,
@@ -18,8 +19,8 @@ module fes_dreamcast_gap_related #(
     logic sq_committed;
     wire admission=sq_offer && !sq_push;
     wire ack=(sq_committed || sq_push) && !sq_bridge_ack;
-    wire bad=wram_bad || wram_phase==5 ||
-        (sq_push && (!sq_offer || sq_committed)) ||
+    wire axi_bad=wram_bad || wram_phase==5;
+    wire sq_bad=(sq_push && (!sq_offer || sq_committed)) ||
         (sq_bridge_ack && !sq_committed) || (sq_offer && sq_committed);
     logic [2:0] phase;
     always_comb case(wram_phase)
@@ -31,8 +32,9 @@ module fes_dreamcast_gap_related #(
         7: phase=3'd5;
         default: phase=3'd0;
     endcase
-    wire [2:0] now_extra={bad,wram_phase!=0 && admission,wram_phase!=0 && ack};
-    logic [2:0] h_phase,h_extra, prior_extra, aligned_extra;
+    wire [3:0] now_extra={axi_bad,sq_bad,wram_phase!=0 && admission,wram_phase!=0 && ack};
+    logic [2:0] h_phase;
+    logic [3:0] h_extra, prior_extra, aligned_extra;
     logic [2:0] h_wram_phase;
     logic [3:0] h_wram_tag;
     always_ff @(posedge holly_clk) begin
@@ -59,13 +61,16 @@ module fes_dreamcast_gap_related #(
         prior_join_bad<=!reset && raw_join_bad;
         aligned_join_bad<=!reset && prior_join_bad;
     end
-    logic gap_begin,gap_end,gap_cancel,pair_valid;
+    logic gap_begin,gap_end,gap_cancel,gap_writer_rejected,pair_valid;
     logic [2:0] bucket;
     logic [31:0] pair_done_request,pair_next_request,pair_ticks;
     fes_dreamcast_gap_bridge bridge(.holly_reset(reset),.cpu_reset(reset),
         .holly_abort(abort),.clear_status(1'b0),.reject_status(),.*);
-    wire cancel=gap_cancel || ((aligned_extra[2] || aligned_join_bad) && !gap_end);
+    wire invalid_axi=aligned_extra[3] || aligned_join_bad;
+    wire invalid_sq=aligned_extra[2];
+    wire cancel=gap_cancel || ((invalid_axi || invalid_sq) && !gap_end);
     wire counting,published,valid,saturated,read_word,release_record;
+    wire timed_out;
     wire [26:0] cycles,word_count;
     wire [31:0] seq;
     wire [2:0] index;
@@ -82,20 +87,20 @@ module fes_dreamcast_gap_related #(
             if (aligned_extra[0]) ack_overlap<=ack_overlap+1'b1;
         end
     end
-    fes_dreamcast_gap_histogram hist(.clk(cpu_clk),.reset,.cancel,.begin_gap(gap_begin),
+    fes_dreamcast_gap_histogram #(.MAX_CYCLES(MAX_CYCLES)) hist(.clk(cpu_clk),.reset,.cancel,.begin_gap(gap_begin),
         .end_gap(gap_end),.bucket,.release_record,.clear_status(1'b0),
         .read_word,.read_index(index),.counting,.published,.record_cycles(cycles),
-        .record_saturated(saturated),.record_sequence(seq),.word_valid(valid),.word_count,.status());
+        .record_saturated(saturated),.record_sequence(seq),.word_valid(valid),.word_count,.timed_out,.status());
     logic join_published,join_saturated,join_valid,join_read;
     logic [26:0] join_cycles,join_word;
     logic [31:0] join_sequence;
     logic [6:0] join_index;
-    fes_dreamcast_gap_histogram #(.BUCKET_BITS(5),.BAND_CYCLES(JOIN_BAND_CYCLES)) joined(
+    fes_dreamcast_gap_histogram #(.BUCKET_BITS(5),.BAND_CYCLES(JOIN_BAND_CYCLES),.MAX_CYCLES(MAX_CYCLES)) joined(
         .clk(cpu_clk),.reset,.cancel,.begin_gap(gap_begin),.end_gap(gap_end),.bucket(aligned_join),
         .release_record,.clear_status(1'b0),.read_word(join_read),.read_index(join_index),
         .counting(),.published(join_published),.record_cycles(join_cycles),
         .record_saturated(join_saturated),.record_sequence(join_sequence),
-        .word_valid(join_valid),.word_count(join_word),.status());
+        .word_valid(join_valid),.word_count(join_word),.timed_out(),.status());
     logic [15:0][31:0] cpu_profile;
     logic cpu_profile_bad;
     fes_dreamcast_gap_cpu_profile profile(.cpu_clk,.cpu_reset(reset),.cpu_bus_edge,
@@ -105,6 +110,28 @@ module fes_dreamcast_gap_related #(
         .fetch_wait(cpu_roles[0]),.holly_events,.cpu_irq_take(irq_take),
         .eligible_vblank(vblank),.eligible_other(other),.sleep_exit,
         .words(cpu_profile),.bad(cpu_profile_bad));
+
+    // Attribute each lost candidate once, before packet transport. An
+    // invalidated histogram is no longer counting, even if its marker
+    // window later closes. DONE and both CPU slots are eligible, START
+    // and samples outside the counted interval are not.
+    logic [15:0] writers, marker_discards, axi_discards, sq_discards, hist_discards;
+    wire canceled_open=gap_cancel && counting;
+    wire checked_slot=!gap_cancel && !gap_end && !published && (gap_begin || counting);
+    wire [16:0] next_marker={1'b0,marker_discards}+17'({gap_writer_rejected && canceled_open,
+                                                        gap_writer_rejected ^ canceled_open});
+    always_ff @(posedge cpu_clk) begin
+        if (reset) begin
+            {writers,marker_discards,axi_discards,sq_discards,hist_discards}<='0;
+        end else begin
+            if ((gap_begin || gap_writer_rejected) && !(&writers)) writers<=writers+1'b1;
+            if (gap_writer_rejected || canceled_open)
+                marker_discards<=next_marker[16] ? '1 : next_marker[15:0];
+            if (checked_slot && invalid_axi && !(&axi_discards)) axi_discards<=axi_discards+1'b1;
+            if (checked_slot && !invalid_axi && invalid_sq && !(&sq_discards)) sq_discards<=sq_discards+1'b1;
+            if ((timed_out || (gap_begin && published)) && !(&hist_discards)) hist_discards<=hist_discards+1'b1;
+        end
+    end
     fes_dreamcast_gap_cpu_transport transport(.cpu_clk,.cpu_reset(reset),.gap_end,.gap_begin,
         .gap_cancel(cancel),.hist_counting(counting),.hist_published(published),
         .hist_cycles(cycles),.hist_word(word_count),.hist_valid(valid),.hist_saturated(saturated),
@@ -114,5 +141,6 @@ module fes_dreamcast_gap_related #(
         .join_read,.join_index,
         .cpu_profile,.cpu_profile_bad,.holly_clk,.holly_reset(reset),.pair_valid,
         .pair_done_request,.pair_next_request,.pair_ticks,.select_trace,
+        .discard_counts({16'b0,hist_discards,sq_discards,axi_discards,marker_discards,writers}),
         .selected_index,.trace_index,.trace_value);
 endmodule

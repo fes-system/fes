@@ -30,6 +30,62 @@ struct Record {
 struct ReadMisses {
     std::uint32_t no_publication=0, lost_pin=0;
 };
+
+// Unpinned 8c/8d health stream. It doesn't acquire, release, or consume
+// a publication. An old GPJ1 image has the same payload ID but no health ID.
+inline constexpr std::array<const char*,7> discard_names{
+    "writer_dones", "marker_discards", "axi_owner_discards", "sq_owner_discards",
+    "histogram_discards", "marker_pairs", "histogram_completions",
+};
+using DiscardTotals = std::array<std::uint32_t, discard_names.size()>;
+struct DiscardCounters {
+    std::uint16_t epoch;
+    DiscardTotals totals;
+};
+
+template<class Mmio> DiscardCounters read_discard_counters(Mmio& io) {
+    auto read = [&](std::uint32_t index) {
+        io.write(0x2c, 0x47435000 | index);
+        return io.read(0x30);
+    };
+    std::optional<DiscardCounters> previous;
+    for (unsigned attempt = 0; attempt < 4; ++attempt) {
+        const auto stamp = read(0x8c);
+        if ((stamp >> 16) != 0x4744)
+            throw std::runtime_error("GPJ1 discard counters require the updated diagnostic and no pinned record");
+        const auto first = read(0x8d), second = read(0x8d), third = read(0x8d);
+        DiscardCounters current{static_cast<std::uint16_t>(stamp), {
+            first & 0xffff, first >> 16, second & 0xffff, second >> 16, third & 0xffff,
+            read(0x8d), read(0x8d),
+        }};
+        if (read(0x8c) != stamp) {
+            previous.reset();
+            continue;
+        }
+        if (third >> 16)
+            throw std::runtime_error("invalid GPJ1 discard counter header");
+        // All totals are nondecreasing within this short sweep. Two
+        // identical sweeps mean the combined totals coexisted.
+        if (previous && current.epoch == previous->epoch && current.totals == previous->totals)
+            return current;
+        previous = current;
+    }
+    throw std::runtime_error("unstable GPJ1 discard counter snapshot");
+}
+
+inline std::optional<DiscardTotals> discard_delta(const DiscardCounters& before, const DiscardCounters& after) {
+    if (before.epoch != after.epoch || after.epoch == 0xffff)
+        return std::nullopt;
+    DiscardTotals out{};
+    for (unsigned i = 0; i < out.size(); ++i) {
+        // Saturated 16-bit totals and backwards/wrapped totals cannot
+        // distinguish zero activity from an unmeasurable delta.
+        if ((i < 5 && after.totals[i] >= 0xffff) || after.totals[i] < before.totals[i])
+            return std::nullopt;
+        out[i] = after.totals[i] - before.totals[i];
+    }
+    return out;
+}
 // Leases are monotonic within the loaded image, including logical resets.
 class LeaseCursor {
 public:

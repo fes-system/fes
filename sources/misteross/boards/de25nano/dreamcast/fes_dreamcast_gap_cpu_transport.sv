@@ -24,6 +24,7 @@ module fes_dreamcast_gap_cpu_transport #(
     input logic holly_clk,holly_reset,
     input logic pair_valid,
     input logic [31:0] pair_done_request,pair_next_request,pair_ticks,
+    input logic [2:0][31:0] discard_counts,
     input logic select_trace,
     input logic [7:0] selected_index,trace_index,
     output logic [31:0] trace_value
@@ -231,26 +232,53 @@ module fes_dreamcast_gap_cpu_transport #(
     always_ff @(posedge holly_clk)
         if (read_host_word)
             host_word <= host_banks[{front,host_rindex}];
+
+    // The existing adjunct selectors carry health only while unpinned.
+    // These are registered reads of related-clock counters, not a second
+    // packet queue. The reader repeats the sweep to get stable totals.
+    logic health_mode;
+    logic [31:0] health_word;
+    logic [15:0] health_epoch=0;
+    logic reset_seen=0;
+    wire health_select = !holly_reset && select_trace && !pinned && health_mode && selected_index==8'h8d;
+    always_ff @(posedge holly_clk) begin
+        reset_seen<=holly_reset;
+        if (holly_reset && !reset_seen && !(&health_epoch)) health_epoch<=health_epoch+1'b1;
+        if (holly_reset || acquire || (select_trace && selected_index==8'h8c))
+            health_word<=0;
+        else if (health_select) begin
+            case (cursor)
+                0: health_word<=discard_counts[0]; // marker discards and writer DONEs
+                1: health_word<=discard_counts[1]; // SQ and SH-4/AXI discards
+                2: health_word<=discard_counts[2]; // histogram discards
+                3: health_word<=meta_ordinal;      // paired markers, including discarded gaps
+                4: health_word<=hist_sequence;     // completed CPU histograms
+                default: health_word<=0;
+            endcase
+        end
+    end
     always_comb begin
         case (trace_index)
             8'hb0: trace_value=32'h47504a31; // GPJ1, owner-qualified SH-4/AXI windows
             8'hb1,8'hb3: trace_value=pinned ? lease : '0;
             8'hb2: trace_value=drops;
-            8'h8c: trace_value=pinned ? 32'(cursor_report) : '0;
-            8'h8d: trace_value=pinned && stream_word_valid ? host_word : '0;
+            8'h8c: trace_value=pinned ? 32'(cursor_report) : {16'h4744,health_epoch};
+            8'h8d: trace_value=pinned ? (stream_word_valid ? host_word : '0) :
+                                      (health_mode ? health_word : '0);
             default: trace_value=pinned && trace_index[7:4] inside {4'hb,4'hc} ? host_word : '0;
         endcase
     end
     always_ff @(posedge holly_clk) begin
-        if (select_trace && pinned && selected_index==8'h8c) begin
-            cursor_report<=cursor;
+        if (select_trace && selected_index==8'h8c) begin
+            if (pinned) cursor_report<=cursor;
             cursor<=0;
             stream_word_valid<=0;
+            health_mode<=!pinned;
         end else if (stream_select) begin
             stream_word_valid<=stream_read;
             if (stream_read) cursor<=cursor+1'b1;
             else cursor<=7'd99; // an extra read must fail the cursor bookend
-        end
+        end else if (health_select && cursor<7'd5) cursor<=cursor+1'b1;
         if (pair_valid) begin
             meta_valid<=1;
             meta_ordinal<=meta_ordinal+1'b1;
@@ -272,6 +300,7 @@ module fes_dreamcast_gap_cpu_transport #(
             lease<=lease+1'b1;
             pin_left<=PIN_BITS'(PIN_EDGES);
             {cursor,cursor_report,stream_word_valid}<='0;
+            health_mode<=0;
         end
         if (drop_event && !(&drops)) drops<=drops+1'b1;
         case (rx)
@@ -341,6 +370,7 @@ module fes_dreamcast_gap_cpu_transport #(
             {meta_done,meta_next,meta_ticks,rx_id,rx_sequence,rx_cycles,rx_sum,rx_wram_sum,rx_overlap_sum,rx_overlap_odd,rx_index,pin_left,drops,sealed_done,sealed_ticks}<='0;
             rx_join_sum<=0;
             {cursor,cursor_report,stream_word_valid}<='0;
+            health_mode<=0;
             rx<=RX_IDLE;
         end
     end

@@ -112,6 +112,7 @@ int main(int argc, char** argv) {
             return io.read(0x30);
         };
         const auto initial_drops = health ? drops() : 0u;
+        const auto initial_discards = health ? gapc::read_discard_counters(io) : gapc::DiscardCounters{};
         std::uint32_t running=0, cursor_reject=0, accepted=0;
         gapc::ReadMisses misses;
         gapc::LeaseCursor cursor;
@@ -147,10 +148,21 @@ int main(int argc, char** argv) {
             std::this_thread::sleep_for(5ms);
         }
         if (health) {
+            const auto final_drops = drops();
+            const auto final_discards = gapc::read_discard_counters(io);
+            const auto delta = gapc::discard_delta(initial_discards, final_discards);
             std::printf("running_polls=%u no_publication=%u lost_pin=%u cursor_reject=%u "
                         "accepted=%u transport_drops_before=%u transport_drops_after=%u\n",
-                        running, misses.no_publication, misses.lost_pin, cursor_reject, accepted, initial_drops, drops());
-            return accepted == 0 ? 1 : 0;
+                        running, misses.no_publication, misses.lost_pin, cursor_reject, accepted, initial_drops, final_drops);
+            std::printf("discard_epoch_before=%u discard_epoch_after=%u discard_delta_valid=%u",
+                        unsigned(initial_discards.epoch), unsigned(final_discards.epoch), unsigned(bool(delta)));
+            for (unsigned i = 0; i < gapc::discard_names.size(); ++i) {
+                const char* name = gapc::discard_names[i];
+                std::printf(" %s_before=%u %s_after=%u", name, initial_discards.totals[i], name, final_discards.totals[i]);
+                if (delta) std::printf(" %s_delta=%u", name, (*delta)[i]);
+            }
+            std::putchar('\n');
+            return accepted == 0 || !delta ? 1 : 0;
         }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "gapc-hps: %s\n", e.what());

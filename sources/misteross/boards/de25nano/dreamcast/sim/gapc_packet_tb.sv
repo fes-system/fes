@@ -17,13 +17,14 @@ module gapc_packet_tb;
     end
     always @(posedge cpu_clk) sampled<=phase;
     logic [2:0] raw_bucket;
-    wire gap_begin,gap_end,gap_cancel,pair_valid;
+    wire gap_begin,gap_end,gap_cancel,gap_writer_rejected,pair_valid;
     wire [2:0] bucket;
     wire [31:0] pair_done_request,pair_next_request,pair_ticks;
     wire [3:0] reject_status;
     fes_dreamcast_gap_bridge bridge(.clear_status(1'b0),.*);
+    assert property (@(posedge cpu_clk) disable iff(cpu_reset) gap_writer_rejected |-> gap_cancel);
 
-    wire hist_counting,hist_published,hist_valid,hist_saturated,hist_read,hist_release;
+    wire hist_counting,hist_published,hist_valid,hist_saturated,hist_read,hist_release,hist_timeout;
     wire [2:0] hist_index;
     wire [31:0] hist_sequence;
     wire [26:0] hist_cycles,hist_word;
@@ -33,7 +34,7 @@ module gapc_packet_tb;
         .release_record(hist_release),.clear_status(1'b0),.read_word(hist_read),.read_index(hist_index),
         .counting(hist_counting),.published(hist_published),.record_cycles(hist_cycles),
         .record_saturated(hist_saturated),.record_sequence(hist_sequence),.word_valid(hist_valid),
-        .word_count(hist_word),.status);
+        .word_count(hist_word),.timed_out(hist_timeout),.status);
 
     bit retire_pattern,asleep,fp_wait,sq_wait,owned_wram,owned_peripheral,fetch_wait;
     // Single physical shared-edge impulses on both boundaries. Only DONE
@@ -56,7 +57,7 @@ module gapc_packet_tb;
         aligned_join<=cpu_reset ? 0 : prior_join;
     end
     wire join_published,join_valid,join_saturated,join_read;
-    wire join_counting;
+    wire join_counting,join_timeout;
     wire [5:0] join_status;
     wire [26:0] join_cycles,join_raw_word;
     wire [31:0] join_sequence;
@@ -67,8 +68,9 @@ module gapc_packet_tb;
         .release_record(hist_release),.clear_status(1'b0),.read_word(join_read),.read_index(join_index),
         .counting(join_counting),.published(join_published),.record_cycles(join_cycles),
         .record_saturated(join_saturated),.record_sequence(join_sequence),
-        .word_valid(join_valid),.word_count(join_raw_word),.status(join_status));
-    assert property (@(posedge cpu_clk) disable iff(cpu_reset) join_counting==hist_counting);
+        .word_valid(join_valid),.word_count(join_raw_word),.timed_out(join_timeout),.status(join_status));
+    assert property (@(posedge cpu_clk) disable iff(cpu_reset)
+        join_counting==hist_counting && join_timeout==hist_timeout);
     bit select_trace;
     int bad_fixture;
     wire [26:0] join_word=join_raw_word+27'(bad_fixture==4 && join_raw_word!=0);
@@ -85,7 +87,7 @@ module gapc_packet_tb;
         endcase
     end
     fes_dreamcast_gap_cpu_transport #(.PIN_EDGES(1200)) dut(.cpu_profile(transported),
-        .hist_overlap_admit(27'b0),.hist_overlap_ack(27'b0),.*);
+        .hist_overlap_admit(27'b0),.hist_overlap_ack(27'b0),.discard_counts('0),.*);
     int simultaneous;
     always @(posedge holly_clk) if (dut.read_host_word && dut.write_host_word) begin
         /* verilator lint_off BLKSEQ */
