@@ -10,8 +10,8 @@
 -- the host's destination check still decides at Play.
 --
 -- play_on.default(rows) is the row to pre-select: the core last picked for
--- the system most recently picked from, else the first Ready row, else the
--- first row. play_on.pick(row) remembers a pick in this room's store.
+-- the system most recently picked from, else a Ready core remembered for
+-- another listed system, else the first Ready row, else the first row. play_on.pick(row) remembers a pick in this room's store.
 
 local M = {}
 
@@ -101,9 +101,10 @@ function M.default(rows)
   end
   local row = saved.last_system and find(saved.last_system)
   if row then return row end
+  -- Another system's remembered core only wins while it is Ready.
   for _, r in ipairs(rows) do
     local remembered = find(r.system)
-    if remembered then return remembered end
+    if remembered and remembered.ready then return remembered end
   end
   for _, r in ipairs(rows) do
     if r.ready then return r end

@@ -62,8 +62,12 @@ func TestPlayOnPairsReleasesWithCoresAndRemembersPick(t *testing.T) {
 						seen[i] = row.core_id .. ":" .. row.system .. ":" .. row.word .. ":" .. tostring(row.port)
 					end
 					local first = play_on.default(rows).core_id
+					-- A remembered core for a system not picked last stays
+					-- behind the first Ready row while it is Unavailable.
+					store.set("play_on", { by_system = { c64 = "fes.c64" }, last_system = "spectrum" })
+					local skipped = play_on.default(rows).core_id
 					play_on.pick(rows[2])
-					store.set("done", { rows = table.concat(seen, ","), first = first, picked = play_on.default(rows).core_id })
+					store.set("done", { rows = table.concat(seen, ","), first = first, skipped = skipped, picked = play_on.default(rows).core_id })
 				end)
 			end)
 		end
@@ -83,8 +87,8 @@ func TestPlayOnPairsReleasesWithCoresAndRemembersPick(t *testing.T) {
 	if got["rows"] != want {
 		t.Fatalf("rows = %v\nwant   %v", got["rows"], want)
 	}
-	if got["first"] != "fes.sms" || got["picked"] != "fes.sms" {
-		t.Fatalf("default = %v, after pick = %v", got["first"], got["picked"])
+	if got["first"] != "fes.sms" || got["skipped"] != "fes.sms" || got["picked"] != "fes.sms" {
+		t.Fatalf("default = %v, with unavailable remembered = %v, after pick = %v", got["first"], got["skipped"], got["picked"])
 	}
 	svc.muWin.Lock()
 	byGame := len(svc.winQueries) == 1 && svc.winQueries[0].ByGame
