@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-// First real-mode 286 execution slice. clk advances one guest CPU clock.
+// First real-mode 286 execution slice. An enabled rising edge advances one guest clock.
 // Not a board shell. Unsupported opcodes stop explicitly, never turn into NOP.
 module fes_286 (
-    input  wire        clk, reset, intr,
+    input  wire        clk, reset, enable, intr,
     // Optional architectural state supplied ONLY during reset for replay of
     // cold-start silicon captures. Otherwise use the 80286 reset state.
     input  wire        replay,
@@ -308,7 +308,7 @@ module fes_286 (
                            io_word ? gpr[AX] : {8'd0, al};
 
     fes_286_data operand (
-        .clk(clk), .reset(reset), .start(eu == EU_DATA_START), .write(mem_write),
+        .clk(clk), .reset(reset), .enable(enable), .start(eu == EU_DATA_START), .write(mem_write),
         .word_access(mem_word), .linear(mem_address), .store_data(mem_wdata),
         .busy(data_busy), .done(data_done), .load_data(data_rdata),
         .request(data_request), .req_write(data_write), .req_address(data_address),
@@ -375,7 +375,7 @@ module fes_286 (
     endfunction
 
     fes_286_muldiv muldiv (
-        .clk(clk), .reset(reset), .start(eu == EU_MULDIV_START), .divide(md_divide),
+        .clk(clk), .reset(reset), .enable(enable), .start(eu == EU_MULDIV_START), .divide(md_divide),
         .word_access(md_word), .signed_operands(md_signed),
         .ax_in(md_immediate ? md_factor : gpr[AX]), .dx_in(gpr[DX]), .operand(md_value),
         .busy(md_busy), .done(md_done), .divide_error(md_error), .mul_high(md_high),
@@ -383,14 +383,15 @@ module fes_286 (
     );
 
     fes_286_shift shifter (
-        .clk(clk), .reset(reset), .start(eu == EU_SHIFT_START),
+        .clk(clk), .reset(reset), .enable(enable), .start(eu == EU_SHIFT_START),
         .word_access(sh_word), .carry_in(flags[CF]), .operation(sh_operation), .count(sh_count),
         .operand(sh_value), .busy(sh_busy), .done(sh_done), .result(sh_result),
         .flags(sh_flags), .flag_mask(sh_mask)
     );
 
     fes_286_bus bus (
-        .clk(clk), .reset(reset), .request(halt_status || out_in || restart || inta_request || data_request || fetch),
+        .clk(clk), .reset(reset), .enable(enable),
+        .request(halt_status || out_in || restart || inta_request || data_request || fetch),
         .accept(accept), .req_status(req_status), .req_address(req_address),
         .req_lanes(req_lanes), .req_wdata(data_request ? data_wdata : req_status == IOW ? req_wdata : 16'd0),
         // Intel specifies at least two Tc clocks for the vector cycle.
@@ -480,7 +481,7 @@ module fes_286 (
             halted <= 0;
             unsupported <= 0;
             eu <= EU_IDLE;
-        end else begin
+        end else if (enable) begin
             intr_q <= intr;
             intr_eligible <= intr_q && intr;
             if (accept && select_fetch)

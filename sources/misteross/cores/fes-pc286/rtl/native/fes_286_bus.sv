@@ -3,7 +3,7 @@
 // Guest-clock local bus. Address and lane outputs are the latched Ts values
 // for the board adapter, not the physical address pins during Tc or Ti.
 module fes_286_bus (
-    input  wire        clk, reset,
+    input  wire        clk, reset, enable,
     input  wire        request,
     output wire        accept,
     input  wire [3:0]  req_status,
@@ -20,8 +20,8 @@ module fes_286_bus (
 );
     localparam logic [1:0] TI = 0, TS = 1, TC = 2;
 
-    assign complete = !reset && phase == TC && ready;
-    assign accept = !reset && request && (phase == TI || complete);
+    assign complete = !reset && enable && phase == TC && ready;
+    assign accept = !reset && enable && request && (phase == TI || complete);
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -38,7 +38,7 @@ module fes_286_bus (
             address <= req_address;
             lanes <= req_lanes;
             wdata <= req_wdata;
-        end else if (phase == TS) begin
+        end else if (enable && phase == TS) begin
             // HALT is a status notification, not a READY-qualified data cycle.
             phase <= status == 4'h4 ? TI : TC;
         end else if (complete) begin

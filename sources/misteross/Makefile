@@ -3025,7 +3025,7 @@ PC286_VGA_ROM := $(PC286_GAME_BUILD)/pc286-vgabios.bin
 PC286_VGA_RTL := $(addprefix $(PC286_AT)/rtl/,pc386_rate.sv pc386_io.sv pc386_ram.sv \
 	pc386_dispi.sv pc386_vga.sv pc386_vga_scanout.sv) $(PC286_AT)/sim/vga_replay_top.sv
 
-.PHONY: sim-fes-pc286 sim-fes-pc286-native sim-fes-pc286-speaker sim-fes-pc286-at sim-fes-pc286-game pc286-test-rom pc286-at-build
+.PHONY: sim-fes-pc286 sim-fes-pc286-native sim-fes-pc286-fabric sim-fes-pc286-speaker sim-fes-pc286-at sim-fes-pc286-game pc286-test-rom pc286-at-build
 sim-fes-pc286: sim-fes-pc286-native sim-fes-pc286-speaker
 
 pc286-test-rom:
@@ -3034,7 +3034,7 @@ pc286-test-rom:
 	objcopy -O binary -j .text $(PC286_NATIVE_BUILD)/bootstrap.o $(PC286_NATIVE_BUILD)/bootstrap.bin
 	mcopy -o -i $(PC286_FLOPPY) ::KERNEL.SYS $(PC286_NATIVE_BUILD)/kernel.sys
 
-sim-fes-pc286-native: pc286-test-rom
+sim-fes-pc286-native: pc286-test-rom sim-fes-pc286-fabric
 	mkdir -p $(PC286_NATIVE_BUILD)/obj
 	$(VERILATOR) --cc --exe --build -Wall --top-module fes_286 \
 		--Mdir $(PC286_NATIVE_BUILD)/obj $(VERILATOR_WAIVERS) \
@@ -3042,6 +3042,14 @@ sim-fes-pc286-native: pc286-test-rom
 		$(abspath $(PC286)/sim/native_tb.cpp)
 	$(PC286_NATIVE_BUILD)/obj/Vfes_286 $(PC286_REFERENCE) $(PC286_FLOPPY) \
 		$(PC286_NATIVE_BUILD)/bootstrap.bin $(PC286_NATIVE_BUILD)/kernel.sys
+
+sim-fes-pc286-fabric:
+	mkdir -p $(PC286_NATIVE_BUILD)/fabric
+	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module native_fabric_tb \
+		--Mdir $(PC286_NATIVE_BUILD)/fabric $(VERILATOR_WAIVERS) \
+		$(PC286_NATIVE_RTL) $(PC286_AT)/rtl/pc386_rate.sv $(PC286)/rtl/pc286_native_cpu.sv \
+		$(PC286)/sim/native_fabric_tb.sv
+	$(PC286_NATIVE_BUILD)/fabric/Vnative_fabric_tb
 
 pc286-at-build: pc286-test-rom
 	mkdir -p $(PC286_GAME_BUILD)/obj $(PC286_GAME_BUILD)/vga $(PC286_GAME_BUILD)/audio

@@ -3,7 +3,7 @@
 // 286 MUL/DIV with a shared magnitude datapath for the signed forms.
 // The EU owns architectural commit and divide-error delivery.
 module fes_286_muldiv (
-    input  wire        clk, reset, start, divide, word_access, signed_operands,
+    input  wire        clk, reset, enable, start, divide, word_access, signed_operands,
     input  wire [15:0] ax_in, dx_in, operand,
     output logic       busy, done, divide_error, mul_high,
     output logic [15:0] ax_out, dx_out
@@ -52,7 +52,7 @@ module fes_286_muldiv (
             divisor <= 0;
             quotient <= 0;
             remainder <= 0;
-        end else begin
+        end else if (enable) begin
             done <= 0;
             if (start && !busy) begin
                 dividing <= divide;

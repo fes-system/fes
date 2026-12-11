@@ -45,6 +45,7 @@ void Clock(Vfes_286 &dut) {
 
 void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al,
            unsigned cx = 0, unsigned flags = 0) {
+    dut.enable = 1;
     dut.ready = 0;
     dut.intr = 0;
     dut.rdata = 0;

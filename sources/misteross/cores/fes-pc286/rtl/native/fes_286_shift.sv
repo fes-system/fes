@@ -5,7 +5,7 @@
 // defines so rotations do not clobber status, and OF stays unchanged if
 // architecturally undefined.
 module fes_286_shift (
-    input  wire        clk, reset, start, word_access, carry_in,
+    input  wire        clk, reset, enable, start, word_access, carry_in,
     input  wire [2:0]  operation,
     input  wire [4:0]  count,
     input  wire [15:0] operand,
@@ -53,7 +53,7 @@ module fes_286_shift (
             op <= 0;
             remaining <= 0;
             value <= 0;
-        end else begin
+        end else if (enable) begin
             done <= 0;
             if (start && !busy) begin
                 wide <= word_access;

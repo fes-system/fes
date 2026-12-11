@@ -4,7 +4,7 @@
 // belong to the caller. An odd word uses the upper lane at A and the lower
 // lane at A+1. Prepare the second Ts while completing the first Tc.
 module fes_286_data (
-    input  wire        clk, reset,
+    input  wire        clk, reset, enable,
     input  wire        start, write, word_access,
     input  wire [23:0] linear,
     input  wire [15:0] store_data,
@@ -50,7 +50,7 @@ module fes_286_data (
             operand_address <= 0;
             operand_data <= 0;
             low_byte <= 0;
-        end else if (start && !active) begin
+        end else if (enable && start && !active) begin
             active <= 1;
             waiting <= 0;
             second <= 0;
@@ -58,7 +58,7 @@ module fes_286_data (
             operand_word <= word_access;
             operand_address <= linear;
             operand_data <= store_data;
-        end else if (active) begin
+        end else if (enable && active) begin
             if (admitted) waiting <= 1;
             if (split) begin
                 second <= 1;

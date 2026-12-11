@@ -33,6 +33,12 @@ DS, which is zero in the replay. One aligned `DEC` case (3094) starts its
 read one clock earlier than the other aligned word cases and remains open.
 The odd `CMP` replay covers cases that record both expected operand bytes.
 
+`sim-fes-pc286-native` also runs the native CPU's fabric-clock test. A 100 MHz
+fabric supplies a 12 MHz guest enable, and the CPU keeps its state between
+guest edges. The adapter holds an early device response until the next Tc
+sampling edge and extends Tc when READY is late. The test exercises early
+and coincident responses, split RAM words, port B, multiplication and shifts.
+
 The original synthetic tests exercise two added READY waits per selected
 transaction, consecutive no-wait transfers, the high reset alias, an odd fetch
 at the CS limit, a running four-iteration port-write loop, and an unsupported
