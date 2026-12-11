@@ -11,7 +11,8 @@ module native_board (
     output wire [1:0] mem_lanes,
     output wire [15:0] mem_wdata,
     input wire [15:0] ram_rdata,
-    output wire disk_valid, disk_write,
+    output wire disk_valid, disk_write, disk_idle,
+    output wire [63:0] disk_wdata,
     output wire [23:0] disk_address,
     input wire disk_rvalid,
     input wire [63:0] disk_rdata,
@@ -73,7 +74,7 @@ module native_board (
         .key_event_valid(key_event_valid), .key_event_code(key_event_code), .key_event_press(key_event_press),
         .key_event_accept(key_event_accept), .extended_kib(16'd3072),
         .disk_sectors(32'd262080), .disk_cylinders(16'd260), .disk_heads(5'd16), .disk_spt(6'd63),
-        .disk_valid(disk_valid), .disk_write(disk_write), .disk_address(disk_address), .disk_wdata(),
+        .disk_valid(disk_valid), .disk_write(disk_write), .disk_address(disk_address), .disk_wdata(disk_wdata),
         .disk_ready(disk_valid), .disk_rvalid(disk_rvalid), .disk_rdata(disk_rdata)
     );
 
@@ -85,6 +86,8 @@ module native_board (
 
     // Passive probes at the actual ISA access edge, including the value
     // sampled from port B on reads.
+    // BSY can clear before the ATA store engine finishes draining.
+    assign disk_idle = !at.ata.busy && !at.ata.drq && !at.ata.writer_busy && !disk_valid;
     assign cs = bus.cpu.cpu.cs;
     assign ip = bus.cpu.cpu.ip;
     assign flags = bus.cpu.cpu.flags;

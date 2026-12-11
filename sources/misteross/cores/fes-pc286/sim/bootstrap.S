@@ -5,6 +5,14 @@
 .code16
 .arch i286
 rom_start:
+.ifdef PC286_ATA_WRITE
+.ifndef PC286_ATA_FIXED
+.error "PC286_ATA_WRITE requires PC286_ATA_FIXED"
+.endif
+.if PC286_ATA_WRITE != 1
+.error "Enable writes explicitly with PC286_ATA_WRITE=1"
+.endif
+.endif
 .ifdef PC286_ATA_FIXED
 .ifndef PC286_ATA_DOS
 .error "PC286_ATA_FIXED requires PC286_ATA_DOS"
@@ -97,7 +105,11 @@ disk:
     cmpb $3, %ah
     jne .Ldisk_is_read
 .ifdef PC286_ATA_DOS
+.ifdef PC286_ATA_WRITE
+    jmp .Ldisk_transfer
+.else
     jmp .Ldisk_read_only
+.endif
 .else
     testb %dl, %dl
     jz .Ldisk_read_only
@@ -703,7 +715,7 @@ ata_chs_transfer:
     ja .Lchs_bad_request
     decw %cx             /* Sector offset within the starting track. */
 
-    /* Check the whole request before reading. If 65536 sectors or more
+    /* Check the whole request before any ATA I/O. If 65536 sectors or more
      * remain from this track, even the largest offset + count fits. */
     subw %ax, %bx
     pushw %ax
@@ -712,18 +724,26 @@ ata_chs_transfer:
     movw %ax, %bx
     popw %ax
     testw %dx, %dx
-    jnz .Lchs_read
+    jnz .Lchs_transfer
     subw %cx, %bx
     cmpw %si, %bx
     jb .Lchs_bad_request
-.Lchs_read:
+.Lchs_transfer:
     mulw %di
     addw %cx, %ax
     adcw $0, %dx
     movw 8(%bp), %di     /* Saved BX. */
     cld
+.ifdef PC286_ATA_WRITE
+    movb 15(%bp), %bl     /* Saved AH: INT 13h 02h/03h -> ATA 20h/30h. */
+    shlb $4, %bl
+.endif
 .Lchs_next:
+.ifdef PC286_ATA_WRITE
+    call ata_transfer_sector
+.else
     call ata_read_sector
+.endif
     jc .Lchs_io_error
     addw $1, %ax
     adcw $0, %dx

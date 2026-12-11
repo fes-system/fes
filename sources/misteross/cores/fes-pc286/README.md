@@ -141,7 +141,12 @@ track.
 Run `make -C sources/misteross sim-fes-pc286-at-video` for the integrated
 test. It adds a 286 build of the LGPL VGA BIOS, the VGA RTL and its DDR
 model to the FAT16 machine. FreeCOM loads an assembled `ATVGA.COM` from
-the disk. The guest queries the installed 3 MiB of extended RAM and
+the disk. Through INT 13h it writes two sectors from an odd address
+into the unused gap before the partition, then reads them back into a
+different buffer. The bench checks the 512 PIO writes, all 128 backing
+addresses and their data, and the idle gap between sector commands.
+Invalid CHS and segment overrun requests must leave the disk untouched.
+The guest queries the installed 3 MiB of extended RAM and
 checks the 8042 A20 gate against a low-memory alias. It copies a word
 through the odd address 110003h and back into the HMA with INT 15h/AH=87h
 and verifies rejection of a short descriptor. It then sets mode 13h,
@@ -150,7 +155,7 @@ the bytes back. The bench checks every pixel of a completed 320 by 400
 raster with doubled scan lines, PIT2 output after a count-only reload,
 two speaker gate updates and the BIOS keys for F4 and extended Right.
 
-To run the read-only saved-game probe on this board, use a private bootable
+To run the saved-game probe on this board, use a private bootable
 260 × 16 × 63 FAT16 disk with an existing save and `C:\ULTIMA6\GAME.EXE`.
 The shell must start at `C:\>`. The board can run `FDXMS286.SYS` with
 `DOS=HIGH` in the HMA. The game and driver are separate local inputs.
@@ -190,7 +195,22 @@ and speaker changes on the 100 MHz fabric timeline along with completed
 guest clocks. The runner rejects unfinished input, a return to text mode
 and missing or uniform pictures at the budget. Reaching that budget alone
 cannot establish that the game is playable. Check the screen and audio
-for the intended commands. The backing disk is never opened for writing.
+for the intended commands.
+
+Set `PC286_AT_PROGRAM=ultima6.exe` to start the full game launcher instead
+of `game.exe`. To play interactively, set `PC286_AT_INBOX` to an empty
+regular file. Append a hexadecimal USB HID usage per line, without a
+timestamp. For example, `printf '3d\n' >>keys.txt` sends F4. The live
+and timed key sources can be used together. Finish any scheduled keys
+before appending `stop` on a line of its own.
+
+The AT bench opens the supplied disk read-only. Guest ATA writes update its
+private RAM copy. To keep a save, set `PC286_AT_SAVE` to a new image path,
+use the in-game save command, wait for play to resume and then send
+`stop`. The bench waits for the BIOS disk service and ATA store engine to
+finish. Only an explicit stop after guest writes exports the copy. A
+timeout or an existing file cannot replace an image. The ordinary floppy
+and fixed-disk boot checks still reject writes.
 
 ## FreeDOS and the diagnostic game fixture
 

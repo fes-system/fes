@@ -4,6 +4,7 @@
 .code16
 .arch i286
 start:
+    .include "at_write.inc"
     /* Read the installed size through INT 15h and write an inverted
      * BIOS data word to its high alias. Only the HMA may change. */
     movb $0x88, %ah

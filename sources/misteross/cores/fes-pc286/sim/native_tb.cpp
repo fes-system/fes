@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
+#include "private_run.h"
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -363,18 +363,6 @@ struct DiagnosticDevices {
         Require(fixed_cylinders && fixed_cylinders <= 1024 &&
                 fixed_cylinders * fixed_heads * fixed_spt == sectors,
                 "fixed disk does not fit its BIOS CHS geometry");
-    }
-
-    void ExportFixedDisk(const char *path) const {
-        Require(cursor == transfer_size, "cannot export an unfinished disk transfer");
-        FILE *output = std::fopen(path, "wbx");
-        Require(output != nullptr, "cannot create new private disk image: " + std::string(path));
-        const auto written = std::fwrite(fixed_image.data(), 1, fixed_image.size(), output);
-        const int result = std::fclose(output);
-        if (written != fixed_image.size() || result != 0) {
-            std::remove(path);
-            throw std::runtime_error("could not write private disk image: " + std::string(path));
-        }
     }
 
     void WritePort(unsigned port, unsigned value) {
@@ -2020,18 +2008,9 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     unsigned pcs = 0;
     uint32_t previous_pc = 0xffffffff;
     size_t next_key = 0;
-    const char *inbox_path = std::getenv("PC286_GAME_INBOX");
-    const char *save_path = std::getenv("PC286_GAME_SAVE");
-    if (inbox_path && !*inbox_path) inbox_path = nullptr;
-    if (save_path && !*save_path) save_path = nullptr;
-    Require(!save_path || inbox_path, "PC286_GAME_SAVE requires a live inbox and stop command");
-    std::ifstream inbox;
-    if (inbox_path) {
-        Require(std::filesystem::is_regular_file(inbox_path), "private key inbox must be a regular file");
-        inbox.open(inbox_path);
-        Require(inbox.good(), "could not open private key inbox");
-    }
-    bool stop_requested = false, stopped_by_operator = false;
+    PrivateRun run;
+    run.Open("PC286_GAME_INBOX", "PC286_GAME_SAVE");
+    bool stopped_by_operator = false;
     try {
         for (unsigned i = 0; i < game_clocks; ++i) {
             if (dut.unsupported || dut.cs == 0xcccc) break;
@@ -2051,36 +2030,15 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
                 std::cerr << "PC286 private probe +" << i << " clocks, BIOS key="
                           << std::hex << key << std::dec << ", PC=" << guest_pc() << '\n';
             }
-            if (inbox.is_open() && stage == 3 && !stop_requested && i % 12'000 == 0) {
-                const auto position = inbox.tellg();
-                std::string line;
-                std::getline(inbox, line);
-                if (inbox.eof()) {
-                    // The writer may still be appending this line.
-                    inbox.clear();
-                    inbox.seekg(position);
-                } else {
-                    Require(inbox.good(), "could not read private key inbox");
-                    std::istringstream row(line);
-                    if (line == "stop") {
-                        stop_requested = true;
-                    } else {
-                        unsigned key;
-                        Require(bool(row >> std::hex >> key) && key > 0 && key <= 0xffff,
-                                "invalid BIOS key in private inbox");
-                        row >> std::ws;
-                        Require(row.eof(), "unexpected input in private key inbox");
-                        if (mem.TryQueueBiosKey(uint16_t(key))) {
-                            std::cerr << "PC286 private probe +" << i << " clocks, live BIOS key="
-                                      << std::hex << key << std::dec << ", PC=" << guest_pc() << '\n';
-                        } else {
-                            inbox.seekg(position);
-                        }
-                    }
-                }
-                Require(inbox.good(), "could not rewind private key inbox");
+            if (stage == 3 && i % 12'000 == 0) {
+                run.Poll([&](uint16_t key) {
+                    if (!mem.TryQueueBiosKey(key)) return false;
+                    std::cerr << "PC286 private probe +" << i << " clocks, live BIOS key="
+                              << std::hex << key << std::dec << ", PC=" << guest_pc() << '\n';
+                    return true;
+                });
             }
-            if (stop_requested && disk.cursor == disk.transfer_size) {
+            if (run.Stopping() && disk.cursor == disk.transfer_size) {
                 stopped_by_operator = true;
                 break;
             }
@@ -2117,8 +2075,8 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
 #endif
     std::cerr << disk.console << '\n';
     if (stopped_by_operator) {
-        if (save_path && disk.fixed_writes) {
-            disk.ExportFixedDisk(save_path);
+        if (run.Saving() && disk.fixed_writes) {
+            run.Export(disk.fixed_image);
             std::cerr << "PC286 private probe saved a new image after " << disk.fixed_writes
                       << " fixed disk writes\n";
         }

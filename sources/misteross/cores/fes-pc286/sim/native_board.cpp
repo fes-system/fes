@@ -3,6 +3,7 @@
 // observation live on the host. The guest boots through the AT controller.
 #include "Vnative_board.h"
 #include "at_keys.h"
+#include "private_run.h"
 #include "pc386_ddr_model.h"
 
 #include <charconv>
@@ -34,10 +35,15 @@ class Board {
     uint8_t p2_read = 0, p2_byteenable = 0xff, p2_readdatavalid = 0;
     uint64_t p2_readdata = 0;
     std::vector<uint8_t> ram = std::vector<uint8_t>(4 << 20);
-    std::ifstream disk;
+    // Guest writes are confined to this private copy of the input disk.
+    std::vector<uint8_t> disk = std::vector<uint8_t>(262080u * 512);
+    unsigned disk_writes = 0, write_words = 0;
+    bool disk_service = false, between_sectors = false;
     std::ofstream trace;
     std::string console, frame_path;
     AtKeys keys;
+    PrivateRun run;
+    std::string program = "game.exe";
     bool game;
     uint64_t cycles = 0, ticks = 0, launch = 0;
     unsigned disk_beats = 0, vga_beats = 0, keyboard_reads = 0, edges = 0;
@@ -109,7 +115,7 @@ class Board {
                 launch = ticks;
             }
         } else if (stage == 1 && ends("C:\\ULTIMA6>")) {
-            keys.Queue("game.exe\r");
+            keys.Queue(program + "\r");
             stage = 2;
             launch = ticks;
         }
@@ -132,6 +138,26 @@ class Board {
         top.ram_rdata = ram[addr] | (unsigned(ram[addr + 1]) << 8);
     }
 
+    void DiskBeat(unsigned beat, bool writing, uint64_t data) {
+        Check(beat < disk.size() / 8, "disk address out of range");
+        auto bytes = disk.data() + 8 * beat;
+        if (writing) {
+            if (!game) {
+                Check(disk_writes < 128 && beat == 61 * 64 + disk_writes, "unexpected ATA store address");
+                for (unsigned i = 0; i < 4; ++i)
+                    Check(uint16_t(data >> (16 * i)) == 0xa500 + 4 * disk_writes + i,
+                          "wrong ATA store data");
+            }
+            for (unsigned i = 0; i < 8; ++i) bytes[i] = uint8_t(data >> (8 * i));
+            ++disk_writes;
+        } else {
+            uint64_t value = 0;
+            for (unsigned i = 0; i < 8; ++i) value |= uint64_t(bytes[i]) << (8 * i);
+            top.disk_rdata = value;
+            ++disk_beats;
+        }
+    }
+
     void Clock() {
         pc386::PortSignals one{&top.p1_address, &top.p1_burstcount, &top.p1_read, &top.p1_write,
                                &top.p1_writedata, &top.p1_byteenable, &top.p1_waitrequest,
@@ -144,13 +170,20 @@ class Board {
         top.key_event_press = keys.Press();
         top.clk = 0;
         top.eval();
-        const bool reading = top.disk_valid;
+        const bool accessing = !top.reset && top.disk_valid;
+        const bool writing = top.disk_write;
+        const auto data = top.disk_wdata;
         const auto beat = top.disk_address;
         const bool tick = top.cpu_tick;
         const bool before = top.speaker;
         if (!top.reset) {
-            Check(!reading || !top.disk_write, "unexpected ATA write");
             Memory();
+            // The test BIOS issues one ATA command per sector with IF clear.
+            // Between commands the device can be idle inside an INT 13h.
+            if (top.cs != 0xf000) disk_service = false;
+            else if (top.ip == 0x200) disk_service = true;
+            if (!game && disk_service && top.disk_idle && disk_writes == 64)
+                between_sectors = true;
             if (top.key_event_valid && top.key_event_accept) {
                 if (game && launch && top.key_event_press)
                     std::cout << "PC286 AT: launched+" << ticks - launch << " HID=" << std::hex
@@ -160,6 +193,7 @@ class Board {
             if (top.debug_valid) Console(top.debug_byte);
             if (top.vga_access) ++vga_beats;
             if (top.port_access) {
+                if (top.port_write && top.port == 0x1f0) ++write_words;
                 if (top.port == 0x61) {
                     Trace(top.port_write ? "port61_write" : "port61_read", top.port_data);
                     ++(top.port_write ? port_writes : port_reads);
@@ -181,29 +215,29 @@ class Board {
         // before the mode set. Count published mode 13h frames only.
         if (top.frame_done && launch && ram[0x449] == 0x13 &&
             top.frame_width == 320 && top.frame_height == 400) ++frames;
-        top.disk_rvalid = reading;
-        if (reading) {
-            Check(beat < 262080u * 64, "disk address out of range");
-            disk.seekg(8ull * beat);
-            char bytes[8];
-            disk.read(bytes, 8);
-            Check(bool(disk), "short disk read");
-            uint64_t data = 0;
-            for (unsigned i = 0; i < 8; ++i) data |= uint64_t(uint8_t(bytes[i])) << (8 * i);
-            top.disk_rdata = data;
-            ++disk_beats;
-        }
+        top.disk_rvalid = accessing && !writing;
+        if (accessing) DiskBeat(beat, writing, data);
         ++cycles;
         if (tick) {
             ++ticks;
-            if (game && launch) keys.Poll(ticks - launch);
+            if (game && launch) {
+                keys.Poll(ticks - launch);
+                if ((ticks - launch) % 12'000 == 0 && !keys.Valid()) {
+                    run.Poll([&](uint16_t key) {
+                        Check(key <= 0xff, "expected a single HID usage");
+                        keys.QueueUsage(uint8_t(key));
+                        return true;
+                    });
+                }
+            }
         }
     }
 
     void Report() {
         std::cout << "\nPC286 AT: tick=" << ticks << " launched+" << (launch ? ticks - launch : 0)
                   << " PC=" << std::hex << top.cs << ':' << top.ip << " mode=" << unsigned(ram[0x449])
-                  << std::dec << " disk beats=" << disk_beats << " keyboard=" << keyboard_reads
+                  << std::dec << " disk beats=" << disk_beats << " stores=" << disk_writes
+                  << " keyboard=" << keyboard_reads
                   << " HMA writes=" << hma_writes << " XMS writes=" << xms_writes
                   << " VGA=" << vga_beats << " frames=" << frames << " edges=" << edges
                   << " underflows=" << top.scanout_underflows << " drops=" << top.capture_drops << std::endl;
@@ -213,11 +247,16 @@ class Board {
 
 public:
     Board(const std::string &dir, const char *image, const char *script, uint64_t budget)
-        : disk(image, std::ios::binary), game(script != nullptr) {
-        Check(bool(disk) && disk.seekg(0, std::ios::end).tellg() == 262080 * 512, "expected a 260x16x63 disk");
+        : game(script != nullptr) {
+        Load(image, disk.data(), disk.size());
         Load(dir + "/bios.bin", ram.data() + 0xf0000, 0x10000);
         Load(dir + "/vgabios.bin", ram.data() + 0xc0000, 0x8000);
-        if (script) keys.ReadScript(script, budget);
+        if (game) {
+            if (const char *name = std::getenv("PC286_AT_PROGRAM"); name && *name) program = name;
+            Check(program == "game.exe" || program == "ultima6.exe", "expected game.exe or ultima6.exe");
+            keys.ReadScript(script, budget);
+            run.Open("PC286_AT_INBOX", "PC286_AT_SAVE");
+        }
         // Keep the frame and trace for each run together. Never truncate a
         // previous capture or the supplied disk, even through a file alias.
         std::string pattern = dir + "/capture.XXXXXX";
@@ -250,16 +289,30 @@ public:
             } else if (painted && frames - painted_frame >= 3) {
                 Report();
                 Frame(true);
+                Check(top.disk_idle && !disk_service && between_sectors && disk_writes == 128 && write_words == 512,
+                      "expected a complete two-sector BIOS write");
                 Check(hma_writes == 4 && xms_writes == 2, "wrong HMA or XMS write count");
                 Check(vga_beats > 32000 && keyboard_reads == 18 && keys.Finished() &&
                       !top.capture_drops && !top.scanout_underflows, "incomplete VGA or keyboard traffic");
                 Check(edges > 4 && !top.speaker && port_reads == 2 && port_writes == 2,
                       "expected two speaker gate updates and PIT2 output");
-                std::cout << "PC286 AT VGA PASS: HMA, INT 15h move, mode 13h pixels, odd word, PIT2, F4 and Right\n";
+                std::cout << "PC286 AT VGA PASS: ATA write/readback, HMA, INT 15h move, mode 13h pixels, odd word, PIT2, F4 and Right\n";
+                break;
+            } else if (run.Stopping() && !disk_service && top.disk_idle) {
+                Report();
+                Check(keys.Finished(), "stop with pending keyboard script");
+                Check(disk_writes % 64 == 0 && write_words == 4 * disk_writes, "unfinished ATA store");
+                if (frames && ram[0x449] == 0x13) Frame(false);
+                if (run.Saving() && disk_writes) {
+                    run.Export(disk);
+                    std::cout << "PC286 AT saved a new image after " << disk_writes / 64 << " sectors\n";
+                }
+                std::cout << "PC286 AT stopped by operator\n";
                 break;
             } else if (ticks - launch >= budget) {
                 Report();
                 Check(game, "ATVGA did not report success before timeout");
+                Check(!run.Saving() && !run.Stopping(), "timeout before an orderly stop and disk export");
                 Check(keys.Finished(), "keyboard script still pending at timeout");
                 Check(ram[0x449] == 0x13 && Frame(false), "no visible mode 13h output at timeout");
                 Check(!top.capture_drops && !top.scanout_underflows, "VGA capture error");

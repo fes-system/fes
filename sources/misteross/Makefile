@@ -3091,11 +3091,12 @@ sim-fes-pc286-at-fixed: pc286-test-rom pc286-at-bus-build
 
 PC286_VIDEO_BUILD := $(PC286_NATIVE_BUILD)/video
 PC286_AT_CLOCKS ?= 280_000_000
+export PC286_AT_PROGRAM PC286_AT_INBOX PC286_AT_SAVE
 .PHONY: pc286-video-build sim-fes-pc286-at-video sim-fes-pc286-at-game
 pc286-video-build:
 	mkdir -p $(PC286_VIDEO_BUILD)
 	$(PYTHON) scripts/build_pc286_vgabios.py --download --output $(PC286_VIDEO_BUILD)/vgabios.bin
-	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 --defsym PC286_XMS=1 \
+	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 --defsym PC286_XMS=1 --defsym PC286_ATA_WRITE=1 \
 		-o $(PC286_VIDEO_BUILD)/bios.o $(PC286)/sim/bootstrap.S
 	objcopy -O binary -j .text $(PC286_VIDEO_BUILD)/bios.o $(PC286_VIDEO_BUILD)/bios.bin
 	$(VERILATOR) --cc --exe --build -O3 -MAKEFLAGS 'OPT_FAST=-O3 OPT_GLOBAL=-O3' -Wall --top-module native_board \
@@ -3111,7 +3112,7 @@ pc286-video-build:
 
 sim-fes-pc286-at-video: pc286-video-build
 	$(PYTHON) $(PC286)/sim/build_fixed.py --download --output $(PC286_VIDEO_BUILD)/video.img
-	$(AS) --32 -o $(PC286_VIDEO_BUILD)/at_video.o $(PC286)/sim/at_video.S
+	$(AS) --32 -I$(PC286)/sim -o $(PC286_VIDEO_BUILD)/at_video.o $(PC286)/sim/at_video.S
 	objcopy -O binary -j .text $(PC286_VIDEO_BUILD)/at_video.o $(PC286_VIDEO_BUILD)/atvga.com
 	mcopy -i $(PC286_VIDEO_BUILD)/video.img@@32256 $(PC286_VIDEO_BUILD)/atvga.com ::ATVGA.COM
 	$(PC286_VIDEO_BUILD)/obj/Vnative_board $(PC286_VIDEO_BUILD) $(PC286_VIDEO_BUILD)/video.img
