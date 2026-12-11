@@ -2409,7 +2409,17 @@ and launcher. Tenfoot writes `FogCast/tenfoot.json` and
 `recent:<game-id>` or `family:<family-id>` in
 `FogCast/rooms/example.fes-cores.state.json` and restores it when the title or
 family is still visible. A fresh visit chooses a recent title when available,
-otherwise the first Ready family or the first family. The directory is
+otherwise the first Ready family or the first family.
+
+The kit's name follows one path: Settings › About › Kit name (on-screen
+keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other
+preferences, publishes it (or, when unset, `Kit ` and the last four hex digits
+of the `eth0` MAC) to an atomic value, and every room reads it through
+`rooms.Options.KitName` as `room.kit_name()`. `stdlib/families.lua`'s header
+draws it after the screen name, so Home and the setup screens show it.
+Factory reset deletes `tenfoot.json` and then writes `kit_name` back, because
+the name identifies the board rather than its setup. Off a kit's own display
+the name is empty and nothing is drawn. The directory is
 not a FESDATA3 bind mount. Tenfoot keeps the user config directory
 (`XDG_CONFIG_HOME`, otherwise `$HOME/.config`) when that directory is
 writable, when a missing path can be created because its nearest existing

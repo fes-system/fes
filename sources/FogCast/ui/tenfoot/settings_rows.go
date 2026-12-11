@@ -298,6 +298,16 @@ func (a *App) settingsAboutRowsLocked() []SettingsRow {
 	if v := settingsVersionsValue(); v != "" {
 		rows = append(rows, SettingsRow{ID: "versions", Label: "Versions", Value: v})
 	}
+	if a.kitDisplay {
+		value := a.kitName
+		if value == "" {
+			value = "Not named"
+			if fallback := kitDefaultName(); fallback != "" {
+				value = fallback + " (default)"
+			}
+		}
+		rows = append(rows, SettingsRow{ID: "kit-name", Label: "Kit name", Value: value})
+	}
 	if a.kitID != "" {
 		rows = append(rows, SettingsRow{ID: "kit-id", Label: "Kit ID", Value: a.kitID})
 	}
@@ -613,6 +623,8 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "add catalog source", "", leave)
 	case "home":
 		return settingsActionHint(kind, "go home", "Left/Right start screen", leave)
+	case "kit-name":
+		return settingsActionHint(kind, "rename", "", leave)
 	case "reduced-motion", "surround", "all-cores", "cpu-hdmi-mode", "cpu-hdmi-crt", "cpu-hdmi-scale":
 		return settingsActionHint(kind, "toggle", "Left/Right", leave)
 	case "resolution", "versions", "kit-id", "wired", "bt-adapter", "bt-none":

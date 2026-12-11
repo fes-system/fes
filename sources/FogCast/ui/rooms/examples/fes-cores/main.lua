@@ -546,7 +546,7 @@ local function draw_hero(h, shows, i)
 end
 
 local function segment_header(h)
-  gfx.segment("header:" .. (row == "menu" and menu_i or 0) .. ":" .. room.title, draw_header, h)
+  gfx.segment("header:" .. (row == "menu" and menu_i or 0) .. ":" .. room.title .. ":" .. room.kit_name(), draw_header, h)
 end
 
 local function segment_hero(h)

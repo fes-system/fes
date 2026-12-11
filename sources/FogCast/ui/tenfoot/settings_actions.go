@@ -52,6 +52,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 				a.cycleThemeLocked(1)
 			}
 		}
+	case "kit-name":
+		if cmd == CmdSelect {
+			a.openKitNameOSKLocked()
+		}
 	case "reduced-motion":
 		switch cmd {
 		case CmdLeft, CmdRight, CmdSelect:

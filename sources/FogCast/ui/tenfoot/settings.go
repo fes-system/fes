@@ -72,6 +72,7 @@ const (
 	settingsOSKLibraryPath
 	settingsOSKFamilyFolder
 	settingsOSKTargetName
+	settingsOSKKitName
 	settingsOSKTargetAddress
 	settingsOSKTargetAgent
 	settingsOSKDevelopmentPath

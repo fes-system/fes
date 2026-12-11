@@ -2,10 +2,13 @@ package tenfoot
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"os"
 	"strings"
+
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 // SetKitDisplay marks the kit's own menu display, whose Settings shows the
@@ -18,6 +21,84 @@ func (a *App) SetKitDisplay(targetID string) {
 	defer a.mu.Unlock()
 	a.kitDisplay = true
 	a.kitID = strings.TrimSpace(targetID)
+	a.publishKitNameLocked()
+}
+
+// maxKitNameRunes bounds a kit name so it fits beside Home's title.
+const maxKitNameRunes = 24
+
+func normalizeKitName(name string) string {
+	name = strings.Join(strings.Fields(name), " ")
+	if runes := []rune(name); len(runes) > maxKitNameRunes {
+		name = strings.TrimSpace(string(runes[:maxKitNameRunes]))
+	}
+	return name
+}
+
+// SetKitName sets the saved kit name (kit display only).
+func (a *App) SetKitName(name string) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.kitName = normalizeKitName(name)
+	a.publishKitNameLocked()
+}
+
+// publishKitNameLocked refreshes the name rooms read.
+func (a *App) publishKitNameLocked() {
+	a.kitShown.Store(a.kitDisplayNameLocked())
+}
+
+// shownKitName is room.kit_name(): safe to call from a room without a.mu.
+func (a *App) shownKitName() string {
+	name, _ := a.kitShown.Load().(string)
+	return name
+}
+
+// kitDefaultName names a kit that was never named: "Kit " and the last four
+// hex digits of its wired port's MAC address, which differ between boards.
+var kitDefaultName = func() string {
+	iface, err := net.InterfaceByName("eth0")
+	if err != nil || len(iface.HardwareAddr) < 2 {
+		return ""
+	}
+	mac := iface.HardwareAddr
+	return fmt.Sprintf("Kit %02X%02X", mac[len(mac)-2], mac[len(mac)-1])
+}
+
+// kitDisplayNameLocked is the name Home shows: empty off the kit display.
+func (a *App) kitDisplayNameLocked() string {
+	if !a.kitDisplay {
+		return ""
+	}
+	if a.kitName != "" {
+		return a.kitName
+	}
+	return kitDefaultName()
+}
+
+func (a *App) openKitNameOSKLocked() {
+	a.settingsOSKKind = settingsOSKKitName
+	a.settingsOSKIndex = 0
+	a.settingsOSKIsAdd = false
+	a.settingsOSKField = shared.TextField{Buffer: a.kitName}
+	a.settingsOSKField.OSK.Reset()
+}
+
+// submitKitNameOSKLocked saves the typed name; an empty name returns to the
+// default.
+func (a *App) submitKitNameOSKLocked() {
+	a.kitName = normalizeKitName(a.settingsOSKField.Buffer)
+	a.publishKitNameLocked()
+	a.closeSettingsOSKLocked()
+	if err := a.persistPrefsLocked("kit-name"); err != nil {
+		a.settingsStatus = "Could not save the kit name: " + err.Error()
+		a.status = a.settingsStatus
+		return
+	}
+	a.status = "Kit name saved"
 }
 
 // kitWiredStatus reads the kit's wired port. The image brings up eth0 with
@@ -77,6 +158,10 @@ func (a *App) factoryResetLocked() {
 			a.status = a.settingsStatus
 			return
 		}
+	}
+	// The kit's name says which board this is, not how it is set up.
+	if a.kitName != "" {
+		_ = a.persistPrefsLocked("kit-name")
 	}
 	a.setSafeAreaPctLocked(DefaultSafeAreaPct, false)
 	a.setLayoutLocked(LayoutGrid, false)

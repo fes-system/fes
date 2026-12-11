@@ -100,6 +100,8 @@ type Options struct {
 	// AllCores lists cores outside the v1 release. It is also set by
 	// FOGCAST_TENFOOT_ALL_CORES or tenfoot.json all_cores.
 	AllCores bool
+	// KitName is the saved kit name (tenfoot.json kit_name).
+	KitName string
 	// ThemesDir overrides the installed theme pack directory.
 	ThemesDir string
 	// UpdateChannel selects stable, experimental, or nightly catalog feeds.
@@ -260,6 +262,9 @@ func (o Options) normalized() Options {
 		o.CpuHdmiScale = "bilinear"
 	}
 	o.AllCores = o.AllCores || envTruthy(os.Getenv("FOGCAST_TENFOOT_ALL_CORES")) || prefsErr == nil && prefs.AllCores
+	if prefsErr == nil {
+		o.KitName = normalizeKitName(prefs.KitName)
+	}
 	return o
 }
 
@@ -424,6 +429,7 @@ func configuredApp(opts Options) (*App, error) {
 			targetID = ""
 		}
 		app.SetKitDisplay(targetID)
+		app.SetKitName(opts.KitName)
 		if !opts.KitHost {
 			app.EnableKitLocal()
 		}
