@@ -40,6 +40,13 @@ type fileTheme struct {
 	OnAccent          string            `json:"on_accent" toml:"on_accent"`
 	CoverFrame        string            `json:"cover_frame" toml:"cover_frame"`
 	CoverFrameWidth   int               `json:"cover_frame_width" toml:"cover_frame_width"`
+	BackgroundEnd     string            `json:"background_end" toml:"background_end"`
+	BevelLight        string            `json:"bevel_light" toml:"bevel_light"`
+	BevelDark         string            `json:"bevel_dark" toml:"bevel_dark"`
+	HighlightEnd      string            `json:"highlight_end" toml:"highlight_end"`
+	TitleFace         string            `json:"title_face" toml:"title_face"`
+	BodyFace          string            `json:"body_face" toml:"body_face"`
+	Classes           map[string]string `json:"classes" toml:"classes"`
 	Vignette          string            `json:"vignette" toml:"vignette"`
 	VignetteA         *int              `json:"vignette_alpha" toml:"vignette_alpha"`
 	Bezel             string            `json:"bezel" toml:"bezel"`
@@ -149,6 +156,15 @@ func (raw fileTheme) theme() (Theme, error) {
 		CaptionSize:     raw.CaptionSize,
 		StatusSize:      raw.StatusSize,
 	}
+	for _, f := range []struct{ token, name string }{{"title_face", raw.TitleFace}, {"body_face", raw.BodyFace}} {
+		if f.name == "" {
+			continue
+		}
+		if _, ok := gfx.ParseWeight(strings.ToLower(strings.TrimSpace(f.name))); !ok {
+			return Theme{}, fmt.Errorf("theme: %s %q must be regular, bold, pixel or terminal", f.token, f.name)
+		}
+	}
+	t.TitleFace, t.BodyFace = raw.TitleFace, raw.BodyFace
 	if raw.TitleBold != nil {
 		t.TitleBold = *raw.TitleBold
 		t.titleBoldSet = true
@@ -246,6 +262,24 @@ func (raw fileTheme) theme() (Theme, error) {
 	}
 	if t.Cabinet, err = parseHex(raw.Cabinet); err != nil {
 		return Theme{}, err
+	}
+	for _, c := range []struct {
+		dst *gfx.Color
+		hex string
+	}{{&t.BackgroundEnd, raw.BackgroundEnd}, {&t.BevelLight, raw.BevelLight}, {&t.BevelDark, raw.BevelDark}, {&t.HighlightEnd, raw.HighlightEnd}} {
+		if *c.dst, err = parseHex(c.hex); err != nil {
+			return Theme{}, err
+		}
+	}
+	if len(raw.Classes) > 0 {
+		t.Classes = make(map[string]gfx.Color, len(raw.Classes))
+		for k, v := range raw.Classes {
+			c, err := parseHex(v)
+			if err != nil {
+				return Theme{}, fmt.Errorf("theme: classes.%s: %w", k, err)
+			}
+			t.Classes[strings.ToLower(strings.TrimSpace(k))] = c
+		}
 	}
 	if len(raw.Systems) > 0 {
 		t.Systems = make(map[string]gfx.Color, len(raw.Systems))

@@ -16,11 +16,18 @@ spec.loader.exec_module(software)
 
 
 
+SPDX_FILES = {'index.toml': b'version = 1\n[texts]\n"MIT" = "MIT.txt"\n', 'MIT.txt': b'MIT License\n'}
+
+
 def write_notice(fogcast, payload=None, text=b'Third-party notice\n'):
-    """Stage the committed FogCast notice and, for updates, the payload copy."""
+    """Stage the committed FogCast notice and licence texts and, for updates, the payload copies."""
     source = Path(fogcast) / software.NOTICE_SOURCE
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_bytes(text)
+    for root in [Path(fogcast) / software.SPDX_SOURCE] + ([Path(payload) / software.SPDX_PATH] if payload else []):
+        root.mkdir(parents=True, exist_ok=True)
+        for name, data in SPDX_FILES.items():
+            (root / name).write_bytes(data)
     if payload is not None:
         shipped = Path(payload) / software.NOTICE_PATH
         shipped.parent.mkdir(parents=True, exist_ok=True)
@@ -289,6 +296,10 @@ class SoftwareABI(unittest.TestCase):
                 (root / software.NOTICE_SOURCE).write_bytes(b'Newer notice\n')
                 with self.assertRaisesRegex(ValueError, 'current kit software licence notice'):
                     software.pack_update(root, payload, root / 'new.tar', 'new', root, 'b' * 40)
+                write_notice(root, payload)
+                (payload / software.SPDX_PATH / 'MIT.txt').write_bytes(b'Older text\n')
+                with self.assertRaisesRegex(ValueError, 'current licence texts'):
+                    software.pack_update(root, payload, root / 'new.tar', 'new', root, 'b' * 40)
                 self.assertFalse([c for c in run.call_args_list if 'pack' in c.args])
 
     def test_update_validates_the_capture_helper_against_each_exact_base_architecture(self):
@@ -444,7 +455,8 @@ class SoftwareABI(unittest.TestCase):
             self.assertEqual(manifest['board'], 'de25-nano')
             self.assertEqual(manifest['architecture'], 'aarch64')
             self.assertEqual({row['path'] for row in manifest['files']},
-                             {'bin/' + name for name in software.BINARIES} | {software.NOTICE_PATH})
+                             {'bin/' + name for name in software.BINARIES} | {software.NOTICE_PATH}
+                             | {software.SPDX_PATH + '/' + name for name in SPDX_FILES})
             self.assertEqual((bundle / software.NOTICE_PATH).read_bytes(), b'Third-party notice\n')
             self.assertFalse((bundle / 'share/fes-window').exists())
             for name in software.BINARIES:

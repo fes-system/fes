@@ -337,3 +337,11 @@ CREATE TABLE IF NOT EXISTS core_media_imports (
 );
 PRAGMA user_version = 29;
 `
+
+// Schema 30 adds game_key: one game across systems (see GameKey).
+// migrateGameKeys adds the column when it is missing, then fills it from
+// each row's canonical title.
+const schemaV30 = `
+CREATE INDEX IF NOT EXISTS games_game_key ON games(game_key, game_id);
+PRAGMA user_version = 30;
+`

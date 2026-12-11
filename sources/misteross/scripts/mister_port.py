@@ -214,3 +214,34 @@ def parse_metadata(raw, *, core_id=None):
 
 def shell_major(metadata):
     return next(i["major"] for i in metadata["interfaces"] if i["id"] == SHELL_INTERFACE)
+
+
+def validate_tree(tree):
+    """A fork checkout's port metadata, checked as the farm will read it."""
+    tree = Path(tree)
+    path = tree / PORT_FILE
+    if not path.is_file():
+        raise PortError(f"{PORT_FILE} is missing; run make port-init")
+    metadata = parse_metadata(path.read_bytes())
+    for required in (metadata["project"] + ".sv", "files.qip"):
+        if not (tree / required).is_file():
+            raise PortError(f"{required} is missing")
+    todo = sorted(field for field in ("system", "family_id", "label") if metadata.get(field) == "todo")
+    if todo:
+        raise PortError("fill in " + ", ".join(todo) + f" in {PORT_FILE}")
+    return metadata
+
+
+if __name__ == "__main__":
+    import argparse
+    import sys
+    parser = argparse.ArgumentParser(description="Check a port fork's fes/port.toml.")
+    parser.add_argument("command", choices=("validate",))
+    parser.add_argument("--tree", default=".")
+    args = parser.parse_args()
+    try:
+        data = validate_tree(args.tree)
+    except PortError as error:
+        print("port:", error, file=sys.stderr)
+        sys.exit(1)
+    print(f"{data['core_id']}: {PORT_FILE} ok")

@@ -1,0 +1,789 @@
+-- FES Home: GAMES and SYSTEMS on the 2× pixel grid.
+--
+-- GAMES lists one row per game across systems (library.window by_game):
+-- a Continue strip of the last titles played, a filter rail and a cover
+-- shelf with an info line. A game that runs on exactly one Ready system and
+-- core is published as that game, so Confirm plays it; any other game is
+-- published unresolved, so Confirm reaches this room, which opens the
+-- nested example.game-info room on it (Back returns here). Its Play-on list
+-- (stdlib play_on) pairs each release with the cores that run it.
+--
+-- SYSTEMS is the machine wall: one tile per family (stdlib families) and
+-- per console or arcade core outside a family, grouped by class (the rail)
+-- and then by maker. A tile is published as a family, so Confirm opens its
+-- core screen.
+--
+-- LB/RB switch tabs; the tab used last opens next time. Up from the top
+-- row reaches the header routes: Settings, plus Library and Systems when
+-- all cores are shown, and Get More with a catalog. While setup is
+-- unfinished (room.setup.unfinished) a Finish setup banner takes the
+-- Continue slot. Back leaves to the launcher. GUIDE opens Settings as
+-- everywhere. The kit name is at the footer's right end.
+
+local retro = require "retro"
+local systems = require "systems"
+local F = require "families"
+local play_on = require "play_on"
+
+local TABS = { "GAMES", "SYSTEMS" }
+local CLASSES = {
+  { id = "computer", label = "Computers", theme = "computers" },
+  { id = "console", label = "Consoles", theme = "consoles" },
+  { id = "handheld", label = "Handhelds", theme = "handhelds" },
+  { id = "arcade", label = "Arcade", theme = "arcade" },
+  { id = "utility", label = "Utilities", theme = "utilities" },
+}
+local FILTERS = {
+  { id = "all", label = "All" },
+  { id = "favourites", label = "Favourites" },
+  { id = "recent", label = "Recent" },
+  { id = "computer", label = "Computers", class = "computer" },
+  { id = "console", label = "Consoles", class = "console" },
+  { id = "handheld", label = "Handhelds", class = "handheld" },
+  { id = "arcade", label = "Arcade", class = "arcade" },
+}
+local CONTINUE_MAX = 6
+local SYSTEMS_ROOM = "example.computers"
+
+local MENU = { { id = "settings", label = "Settings" } }
+if not room.release_only then
+  MENU = {
+    { id = "library", label = "Library" },
+    { id = "systems", label = "Systems" },
+    { id = "settings", label = "Settings" },
+  }
+end
+if room.has_catalog then
+  table.insert(MENU, #MENU, { id = "catalog", label = "Get More" })
+end
+
+-- The Finish setup banner, while setup is unfinished.
+local banner = room.setup and room.setup.unfinished
+
+local saved = store.get("home", {}) or {}
+local tab = saved.tab == "SYSTEMS" and 2 or 1
+
+-- Header routes focus, on either tab.
+local in_menu, menu_i = false, 1
+
+-- GAMES state. area is "continue" (the banner while setup is unfinished),
+-- "rail" or "shelf".
+local area = "shelf"
+local filter_i, shelf_i, continue_i = 1, 1, 1
+local page = { games = {}, total = 0, offset = 0, loading = true, err = nil }
+local continue = {}
+local window_gen = 0
+local releases = {}    -- game_key -> play_on rows (nil while loading)
+
+-- SYSTEMS state.
+local class_i, wall_i = 1, 1
+local in_rail = false
+local wall_top = 0     -- first logical row of the wall in view
+local tiles = {}       -- every machine tile, by class then maker then label
+local shown = {}       -- the tiles of the selected class
+
+local function g() return retro.grid() end
+local function th() return room.theme end
+
+-- Shelf geometry: 5×2 covers on the 640-wide grid, 4×2 on 512.
+local function shelf_geom(grid)
+  local x, y = 128, 64
+  local w, h = grid.w - x - 8, grid.h - y - 52
+  local cols = grid.w >= 640 and 5 or 4
+  local gap = 10
+  local cw = math.floor((w - gap * (cols - 1)) / cols)
+  local ch = math.floor((h - gap) / 2)
+  return { x = x, y = y, w = w, h = h, cols = cols, rows = 2, cw = cw, ch = ch, gap = gap }
+end
+
+local function per_page()
+  local s = shelf_geom(g())
+  return s.cols * s.rows
+end
+
+-- Class, maker and cover art of each core, from its catalog presentation.
+-- Rebuilt on load, on_resume and when families change (installs), never
+-- per frame: room.core_presentations() builds a new table on every call.
+local core_class, core_maker = {}, {}
+local art = {}
+local presentations_version = nil
+local function refresh_classes()
+  local version = room.core_presentations_version()
+  if version == presentations_version then return end
+  presentations_version = version
+  core_class, core_maker = {}, {}
+  art = retro.cover_art()
+  for _, c in ipairs(room.core_presentations()) do
+    core_class[c.id] = c.core_class or "computer"
+    core_maker[c.id] = c.maker or ""
+  end
+end
+
+local function core_ids_for(class)
+  local ids = {}
+  for id, c in pairs(core_class) do
+    if c == class then ids[#ids + 1] = id end
+  end
+  table.sort(ids)
+  return ids
+end
+
+local function remember()
+  store.set("home", { tab = TABS[tab] })
+end
+
+-- Destinations ---------------------------------------------------------
+
+local function ready_rows(rows)
+  local out = {}
+  for _, r in ipairs(rows or {}) do
+    if r.ready then out[#out + 1] = r end
+  end
+  return out
+end
+
+local function publish_game(game)
+  if not game then
+    destination.set{ kind = "unresolved", label = "No games here yet" }
+    return
+  end
+  local rows = releases[game.game_key or ""]
+  if rows == nil then
+    destination.set{ kind = "unresolved", label = game.title, status = "Checking where it plays…" }
+    return
+  end
+  local ready = ready_rows(rows)
+  if #rows == 1 and #ready == 1 then
+    local r = ready[1]
+    destination.set{ kind = "game", label = game.title, game_id = r.game.id, system = r.system }
+    return
+  end
+  local status = #ready == 0 and "Unavailable" or (#ready .. " ways to play")
+  destination.set{ kind = "unresolved", label = game.title, status = status, explain = "Confirm to choose where it plays." }
+end
+
+local function publish_menu()
+  local item = MENU[menu_i]
+  if item.id == "library" then
+    destination.set{ kind = "library", label = "Library" }
+  elseif item.id == "systems" then
+    destination.set{ kind = "room", room_id = SYSTEMS_ROOM, label = "Systems" }
+  elseif item.id == "catalog" then
+    destination.set{ kind = "room", room_id = "example.catalog", label = "Get More" }
+  else
+    destination.set{ kind = "action", action = "settings", label = "Settings" }
+  end
+end
+
+local function publish()
+  if in_menu then
+    publish_menu()
+    return
+  end
+  if tab == 2 then
+    local t = shown[wall_i]
+    if in_rail then
+      destination.set{ kind = "unresolved", label = CLASSES[class_i].label }
+    elseif not t then
+      destination.set{ kind = "unresolved", label = "No machines in " .. CLASSES[class_i].label }
+    elseif t.family then
+      F.publish(t.family)
+    else
+      local c = t.core
+      destination.set{
+        kind = "family", label = c.label, room_id = c.room_id, core_id = c.core_id,
+        availability = c.launchable and "ready" or "unavailable",
+        status = c.launchable and "Ready" or (c.block ~= "" and c.block or "Unavailable"),
+        explain = "Open to browse and play games.",
+      }
+    end
+    return
+  end
+  if area == "continue" and banner then
+    destination.set{ kind = "action", action = "setup_resume", label = "Finish setup", status = "Setup isn't finished" }
+    return
+  end
+  if area == "continue" then
+    local c = continue[continue_i]
+    if c then destination.set{ kind = "game", label = c.title, game_id = c.id, system = c.system, kicker = "Continue" } end
+    return
+  end
+  if area == "rail" then
+    destination.set{ kind = "unresolved", label = FILTERS[filter_i].label }
+    return
+  end
+  publish_game(page.games[shelf_i])
+end
+
+-- Loading --------------------------------------------------------------
+
+local function load_releases(game)
+  local key = game and game.game_key
+  if not key or key == "" or releases[key] ~= nil then return end
+  play_on.load(key, function(rows, err)
+    if err then rows = {} end
+    releases[key] = rows or {}
+    publish()
+  end)
+end
+
+local function load_page(offset)
+  window_gen = window_gen + 1
+  local gen = window_gen
+  local f = FILTERS[filter_i]
+  local q = { by_game = true, limit = per_page(), offset = math.max(0, offset or 0) }
+  if f.id == "favourites" then q.favorites_only = true end
+  if f.id == "recent" then q.played_only = true end
+  if f.class then
+    q.core_ids = core_ids_for(f.class)
+    -- An empty core_ids list means no filter to the host: no cores of this
+    -- class means no games, without asking.
+    if #q.core_ids == 0 then
+      page = { games = {}, total = 0, offset = 0, loading = false, err = nil }
+      shelf_i = 1
+      publish()
+      return
+    end
+  end
+  page.loading = true
+  library.window(q, function(p, err)
+    if gen ~= window_gen then return end
+    page.loading = false
+    page.err = err
+    page.games = (p and p.games) or {}
+    page.total = (p and p.total) or 0
+    page.offset = (p and p.offset) or 0
+    shelf_i = math.max(1, math.min(shelf_i, #page.games))
+    for _, game in ipairs(page.games) do load_releases(game) end
+    publish()
+  end)
+end
+
+local function load_continue()
+  library.query({ collection = "recents", limit = CONTINUE_MAX }, function(games, err)
+    continue = {}
+    if not err then
+      for _, game in ipairs(games or {}) do
+        if not game.core_id or room.core_shown(game.core_id) then
+          continue[#continue + 1] = game
+        end
+      end
+    end
+    continue_i = math.max(1, math.min(continue_i, #continue))
+    if area == "continue" and #continue == 0 and not banner then area = "shelf" end
+    publish()
+  end)
+end
+
+local function maker_of(core_ids)
+  for _, id in ipairs(core_ids) do
+    if (core_maker[id] or "") ~= "" then return core_maker[id], core_class[id] end
+  end
+  return "", nil
+end
+
+local function rebuild_tiles()
+  tiles = {}
+  for _, f in ipairs(F.list) do
+    local ids = {}
+    local port, native = false, false
+    for _, v in ipairs(f.variants) do
+      ids[#ids + 1] = v.id
+      local row = systems.by_id[v.id]
+      if row and row.origin == "mister-port" then port = true else native = true end
+    end
+    local maker, class = maker_of(ids)
+    local state = F.state(f)
+    if state ~= "missing" then
+      tiles[#tiles + 1] = { family = f, label = f.label, maker = maker, class = class or "computer", port = port, native = native, models = #f.variants }
+    end
+  end
+  local consoles, arcades = F.extra_cores()
+  for _, c in ipairs(consoles) do
+    local maker, class = maker_of({ c.core_id })
+    tiles[#tiles + 1] = { core = c, label = c.label, maker = maker, class = class or "console", native = true, models = 1 }
+  end
+  for _, c in ipairs(arcades) do
+    tiles[#tiles + 1] = { core = c, label = c.label, maker = "", class = "arcade", native = true, models = 1 }
+  end
+  table.sort(tiles, function(a, b)
+    if a.maker ~= b.maker then
+      if a.maker == "" then return false end
+      if b.maker == "" then return true end
+      return a.maker < b.maker
+    end
+    return a.label < b.label
+  end)
+end
+
+local function class_count(class)
+  local n = 0
+  for _, t in ipairs(tiles) do
+    if t.class == class then n = n + 1 end
+  end
+  return n
+end
+
+local function refresh_shown()
+  local focused = shown[wall_i]
+  shown = {}
+  for _, t in ipairs(tiles) do
+    if t.class == CLASSES[class_i].id then shown[#shown + 1] = t end
+  end
+  wall_i, wall_top = 1, 0
+  for i, t in ipairs(shown) do
+    if focused and t.label == focused.label then wall_i = i end
+  end
+end
+
+local function families_changed()
+  refresh_classes()
+  rebuild_tiles()
+  refresh_shown()
+  publish()
+end
+
+function load()
+  refresh_classes()
+  F.load(families_changed, true)
+  load_continue()
+  load_page(0)
+  publish()
+end
+
+function update()
+  F.update()
+end
+
+function on_resume()
+  refresh_classes()
+  releases = {}
+  F.reload()
+  load_continue()
+  load_page(page.offset)
+end
+
+-- Input ----------------------------------------------------------------
+
+local function open_info(game)
+  if game and game.id then rooms.open("example.game-info", { game_id = game.id }) end
+end
+
+local function move_menu(dx, dy)
+  if dy > 0 then in_menu = false return true end
+  menu_i = math.max(1, math.min(#MENU, menu_i + dx))
+  return true
+end
+
+local function move_games(dx, dy)
+  if area == "continue" then
+    if dy < 0 then in_menu = true return true end
+    if dy > 0 then area = "shelf" return true end
+    if not banner then continue_i = math.max(1, math.min(#continue, continue_i + dx)) end
+    return true
+  end
+  if area == "rail" then
+    if dx > 0 then area = "shelf" return true end
+    if dy < 0 and filter_i == 1 then
+      if banner or #continue > 0 then area = "continue" else in_menu = true end
+      return true
+    end
+    local next_i = math.max(1, math.min(#FILTERS, filter_i + dy))
+    if next_i ~= filter_i then
+      filter_i, shelf_i = next_i, 1
+      load_page(0)
+    end
+    return true
+  end
+  local s = shelf_geom(g())
+  local col, row = (shelf_i - 1) % s.cols, math.floor((shelf_i - 1) / s.cols)
+  if dx < 0 and col == 0 then
+    if page.offset > 0 then
+      load_page(page.offset - per_page())
+      shelf_i = shelf_i + s.cols - 1
+    else
+      area = "rail"
+    end
+    return true
+  end
+  if dx > 0 and col == s.cols - 1 then
+    if page.offset + per_page() < page.total then
+      load_page(page.offset + per_page())
+      shelf_i = shelf_i - s.cols + 1
+    end
+    return true
+  end
+  if dy < 0 and row == 0 then
+    if banner or #continue > 0 then area = "continue" else in_menu = true end
+    return true
+  end
+  local next_i = shelf_i + dx + dy * s.cols
+  if next_i >= 1 and next_i <= #page.games then shelf_i = next_i end
+  return true
+end
+
+-- Wall layout: a maker heading, then that maker's tiles in rows of cols.
+-- y is relative to the top of the wall; the wall scrolls by whole rows so
+-- the focused tile stays in view.
+local WALL_X, WALL_Y, TILE_H, GAP, HEAD_H = 130, 28, 70, 8, 12
+
+local function wall_layout(grid)
+  local cols = grid.w >= 640 and 6 or 4
+  local tw = math.floor((grid.w - WALL_X - 8 - GAP * (cols - 1)) / cols)
+  local L = { cols = cols, tw = tw, items = {}, heads = {}, rows = {} }
+  local y, col, maker, row = 0, 0, nil, 0
+  for i, tile in ipairs(shown) do
+    if tile.maker ~= maker or col == cols then
+      if col ~= 0 then y = y + TILE_H + GAP end
+      col = 0
+      if tile.maker ~= maker then
+        maker = tile.maker
+        L.heads[#L.heads + 1] = { label = maker ~= "" and string.upper(maker) or "OTHER", y = y }
+        y = y + HEAD_H
+      end
+      row = row + 1
+      L.rows[row] = {}
+    end
+    L.items[i] = { x = WALL_X + col * (tw + GAP), y = y, row = row, col = col }
+    L.rows[row][#L.rows[row] + 1] = i
+    col = col + 1
+  end
+  return L
+end
+
+local function scroll_to_focus(grid, L)
+  local it = L.items[wall_i]
+  if not it then wall_top = 0 return end
+  local view = grid.h - 22 - WALL_Y
+  local from = it.y
+  for _, h in ipairs(L.heads) do
+    if h.y == it.y - HEAD_H then from = h.y end
+  end
+  if from < wall_top then wall_top = from end
+  if it.y + TILE_H > wall_top + view then wall_top = it.y + TILE_H - view end
+end
+
+local function move_systems(dx, dy)
+  if in_rail then
+    if dx > 0 then in_rail = false return true end
+    if dy < 0 and class_i == 1 then in_menu = true return true end
+    local next_i = math.max(1, math.min(#CLASSES, class_i + dy))
+    if next_i ~= class_i then
+      class_i = next_i
+      refresh_shown()
+    end
+    return true
+  end
+  local L = wall_layout(g())
+  local it = L.items[wall_i]
+  if not it then
+    if dx < 0 then in_rail = true end
+    return true
+  end
+  if dx < 0 and it.col == 0 then in_rail = true return true end
+  if dx ~= 0 then
+    local row = L.rows[it.row]
+    local next_col = it.col + 1 + dx
+    if row[next_col] then wall_i = row[next_col] end
+  elseif dy ~= 0 then
+    local row = L.rows[it.row + dy]
+    if row then
+      wall_i = row[math.min(#row, it.col + 1)]
+    elseif dy < 0 then
+      in_menu = true
+      return true
+    end
+  end
+  scroll_to_focus(g(), L)
+  return true
+end
+
+local function switch_tab(delta)
+  tab = ((tab - 1 + delta) % #TABS) + 1
+  remember()
+end
+
+function on_input(cmd)
+  if cmd == "filter_prev" or cmd == "filter_next" then
+    switch_tab(cmd == "filter_next" and 1 or -1)
+    publish()
+    return true
+  end
+  local dx, dy = 0, 0
+  if cmd == "left" then dx = -1 elseif cmd == "right" then dx = 1
+  elseif cmd == "up" then dy = -1 elseif cmd == "down" then dy = 1 end
+  if dx ~= 0 or dy ~= 0 then
+    local handled
+    if in_menu then
+      handled = move_menu(dx, dy)
+    elseif tab == 2 then
+      handled = move_systems(dx, dy)
+    else
+      handled = move_games(dx, dy)
+    end
+    publish()
+    return handled
+  end
+  if tab == 1 and cmd == "select" and not in_menu then
+    if area == "shelf" then
+      open_info(page.games[shelf_i])
+      return true
+    end
+    if area == "rail" then
+      area = "shelf"
+      publish()
+      return true
+    end
+  end
+  return false
+end
+
+-- Pointer focus. The launcher confirms the published destination right
+-- after on_activate, so a click on a tab or rail leaves focus on that tab's
+-- rail, which publishes nothing playable. Hovering a tab does nothing.
+local function focus_hit(id, activate)
+  local kind, n = string.match(id or "", "^(%a+):(%d+)$")
+  n = tonumber(n)
+  if kind ~= "menu" then in_menu = false end
+  if kind == "tab" and TABS[n] then
+    if not activate then return false end
+    if n ~= tab then switch_tab(n - tab) end
+    if tab == 1 then area = "rail" else in_rail = true end
+  elseif kind == "menu" and MENU[n] then
+    in_menu, menu_i = true, n
+  elseif kind == "banner" and banner then
+    area = "continue"
+  elseif kind == "filter" and FILTERS[n] then
+    area = "rail"
+    if n ~= filter_i then filter_i, shelf_i = n, 1 load_page(0) end
+  elseif kind == "cover" and page.games[n] then
+    area, shelf_i = "shelf", n
+  elseif kind == "continue" and continue[n] then
+    area, continue_i = "continue", n
+  elseif kind == "class" and CLASSES[n] then
+    in_rail = true
+    if n ~= class_i then class_i = n refresh_shown() end
+  elseif kind == "tile" and shown[n] then
+    in_rail, wall_i = false, n
+  else
+    return false
+  end
+  publish()
+  return true
+end
+
+function on_hover(id) focus_hit(id, false) end
+
+function on_activate(id)
+  if not focus_hit(id, true) then return end
+  -- A cover that is not one Ready game opens Game info, as Confirm does.
+  if tab == 1 and area == "shelf" and string.match(id, "^cover:") then
+    local game = page.games[shelf_i]
+    local rows = game and releases[game.game_key or ""]
+    local ready = ready_rows(rows)
+    if not (rows and #rows == 1 and #ready == 1) then open_info(game) end
+  end
+end
+
+-- Drawing --------------------------------------------------------------
+
+local hit = retro.hit
+local footer = retro.footer
+
+local function header(grid)
+  local t = th()
+  retro.rect(grid, 0, 0, grid.w, 20, t.header_bar)
+  retro.rect(grid, 0, 20, grid.w, 1, t.secondary)
+  retro.text(grid, "FES", 8, 6, { title = true, color = t.highlight })
+  local x = 52
+  for i, name in ipairs(TABS) do
+    local w = retro.measure(grid, name, 8, t.title_face) + 12
+    if i == tab then
+      retro.select_bar(grid, x - 6, 3, w, 14)
+      retro.text(grid, name, x, 6, { title = true, color = t.on_accent })
+    else
+      retro.text(grid, name, x, 6, { title = true, color = t.bevel_light })
+    end
+    hit(grid, "tab:" .. i, x - 6, 3, w, 14)
+    x = x + w + 12
+  end
+  -- Routes, right-aligned.
+  local rx = grid.w - 8
+  for i = #MENU, 1, -1 do
+    local label = MENU[i].label
+    local w = retro.measure(grid, label, 8, t.body_face)
+    local x0 = rx - w
+    if in_menu and i == menu_i then
+      retro.select_bar(grid, x0 - 4, 3, w + 8, 14)
+      retro.text(grid, label, x0, 3, { color = t.on_accent })
+      retro.focus(grid, x0 - 4, 3, w + 8, 14)
+    else
+      retro.text(grid, label, x0, 3, { color = t.bevel_light })
+    end
+    hit(grid, "menu:" .. i, x0 - 4, 3, w + 8, 14)
+    rx = x0 - 16
+  end
+end
+
+local function kit_name()
+  return room.kit_name and room.kit_name() or ""
+end
+
+local function draw_continue(grid)
+  if banner then
+    local w = grid.w - 16
+    retro.bevel(grid, 8, 26, w, 30, { fill = th().label_bar, inset = true })
+    retro.text(grid, "Setup isn't finished.", 14, 30, { color = th().text })
+    retro.text(grid, "Finish setup ▶", 8 + w - 6, 30, { color = th().highlight, align = "right" })
+    hit(grid, "banner:1", 8, 26, w, 30)
+    if area == "continue" and not in_menu then retro.focus(grid, 8, 26, w, 30) end
+    return
+  end
+  if #continue == 0 then
+    retro.text(grid, "Play something and it appears here.", 8, 30, { color = th().secondary })
+    return
+  end
+  local x = 8
+  local w = math.floor((grid.w - 16 - 6 * (CONTINUE_MAX - 1)) / CONTINUE_MAX)
+  for i, c in ipairs(continue) do
+    retro.bevel(grid, x, 26, w, 30, { fill = th().label_bar, inset = true })
+    retro.text(grid, c.title or "", x + 4, 30, { color = th().text, max_w = w - 8 })
+    hit(grid, "continue:" .. i, x, 26, w, 30)
+    if area == "continue" and i == continue_i and not in_menu then retro.focus(grid, x, 26, w, 30) end
+    x = x + w + 6
+  end
+end
+
+local function readiness(game)
+  local rows = releases[game.game_key or ""]
+  if rows == nil then return "Checking", {} end
+  local ready = ready_rows(rows)
+  local systems_line = {}
+  for _, r in ipairs(rows) do
+    local tag = r.label .. (r.port and " PORT" or "")
+    local seen = false
+    for _, s in ipairs(systems_line) do if s == tag then seen = true end end
+    if not seen then systems_line[#systems_line + 1] = tag end
+  end
+  if #ready > 0 then return "Ready", systems_line end
+  return "Unavailable", systems_line
+end
+
+local function draw_games(grid)
+  local t = th()
+  draw_continue(grid)
+  retro.bevel(grid, 8, 64, 112, grid.h - 64 - 22)
+  for i, f in ipairs(FILTERS) do
+    local y = 70 + (i - 1) * 18
+    if i == filter_i then retro.select_bar(grid, 12, y - 2, 104, 16) end
+    retro.text(grid, f.label, 18, y, { color = t.on_accent })
+    hit(grid, "filter:" .. i, 12, y - 2, 104, 16)
+    if area == "rail" and i == filter_i and not in_menu then retro.focus(grid, 12, y - 2, 104, 16) end
+  end
+  local s = shelf_geom(grid)
+  if page.loading and #page.games == 0 then
+    retro.text(grid, "Checking the library…", s.x, s.y + 8, { color = t.secondary })
+  elseif page.err and #page.games == 0 then
+    retro.text(grid, "Can't read the library right now.", s.x, s.y + 8, { color = t.secondary })
+  elseif #page.games == 0 then
+    retro.text(grid, "No games here yet.", s.x, s.y + 8, { color = t.secondary })
+  end
+  for i, game in ipairs(page.games) do
+    local col, row = (i - 1) % s.cols, math.floor((i - 1) / s.cols)
+    local x, y = s.x + col * (s.cw + s.gap), s.y + row * (s.ch + s.gap)
+    retro.cover(grid, game, x, y, s.cw, s.ch, art)
+    hit(grid, "cover:" .. i, x, y, s.cw, s.ch)
+    if area == "shelf" and i == shelf_i and not in_menu then retro.focus(grid, x, y, s.cw, s.ch) end
+  end
+  -- Info line: title, year, readiness word and one chip per system.
+  local iy = grid.h - 46
+  retro.bevel(grid, s.x, iy, s.w, 26, { fill = t.label_bar, inset = true })
+  local game = area == "continue" and continue[continue_i] or page.games[shelf_i]
+  if game then
+    local word, chips = readiness(game)
+    local line = game.title or ""
+    if game.year and game.year ~= "" and game.year ~= 0 then line = line .. "  " .. tostring(game.year) end
+    retro.text(grid, line, s.x + 6, iy + 2, { color = t.text, max_w = s.w - 80 })
+    local mark = word == "Ready" and "● " or (word == "Checking" and "◌ " or "○ ")
+    retro.text(grid, mark .. word, s.x + s.w - 6, iy + 2, { color = t.secondary, align = "right" })
+    local cx = s.x + 6
+    for _, chip in ipairs(chips) do
+      local w = retro.measure(grid, chip, 8, "pixel") + 6
+      if cx + w > s.x + s.w - 6 then break end
+      retro.rect(grid, cx, iy + 15, w, 9, t.bevel_dark)
+      retro.text(grid, chip, cx + 3, iy + 16, { face = "pixel", color = t.bevel_light })
+      cx = cx + w + 4
+    end
+  end
+  local total = page.total > 0 and string.format("  %d-%d of %d", page.offset + 1, page.offset + #page.games, page.total) or ""
+  footer(grid, "A Play   Y Info   LB/RB Tab   B Back" .. total, kit_name())
+end
+
+local function draw_systems(grid)
+  local t = th()
+  retro.bevel(grid, 8, 28, 112, grid.h - 28 - 22)
+  for i, c in ipairs(CLASSES) do
+    local y = 34 + (i - 1) * 18
+    if i == class_i then retro.select_bar(grid, 12, y - 2, 104, 16) end
+    retro.text(grid, c.label .. "  " .. class_count(c.id), 18, y, { color = t.on_accent })
+    hit(grid, "class:" .. i, 12, y - 2, 104, 16)
+    if in_rail and i == class_i and not in_menu then retro.focus(grid, 12, y - 2, 104, 16) end
+  end
+  local L = wall_layout(grid)
+  if #shown == 0 then
+    retro.text(grid, F.settled() and "No machines of this kind on this kit." or "Checking what's on this kit…", WALL_X, WALL_Y + 8, { color = t.secondary })
+  end
+  local top, bottom = WALL_Y, grid.h - 22
+  local accent = t.classes[CLASSES[class_i].theme] or t.accent
+  for _, h in ipairs(L.heads) do
+    local y = top + h.y - wall_top
+    if y >= top and y + HEAD_H <= bottom then
+      retro.text(grid, h.label, WALL_X, y, { face = "pixel", color = t.secondary })
+    end
+  end
+  local tw, s = L.tw, grid.scale
+  for i, tile in ipairs(shown) do
+    local it = L.items[i]
+    local x, y = it.x, top + it.y - wall_top
+    if y >= top and y + TILE_H <= bottom then
+      retro.bevel(grid, x, y, tw, TILE_H)
+      retro.rect(grid, x + 2, y + 2, tw - 4, 3, accent)
+      if tile.family then
+        F.plain_mark(tile.family, grid.ox + (x + 6) * s, grid.oy + (y + 8) * s, (tw - 12) * s, 28 * s, 10)
+      else
+        retro.rect(grid, x + 6, y + 8, tw - 12, 28, t.label_bar)
+        retro.text(grid, tile.core.art.mark, x + 6, y + 16, { face = "pixel", color = t.highlight, max_w = tw - 12, align = "center" })
+      end
+      local lines = retro.wrap(grid, tile.label, tw - 8, t.body_face, 2)
+      for n, line in ipairs(lines) do
+        retro.text(grid, line, x + 4, y + 36 + (n - 1) * 11, { color = t.on_accent })
+      end
+      local sub = tile.family and (F.games(tile.family) or "") or ""
+      -- FES cores are the norm; only a family with a MiSTer port is badged.
+      local badge = tile.port and (tile.native and "+PORT" or "PORT") or ""
+      local bw = badge ~= "" and retro.measure(grid, badge, 8, "pixel") + 4 or 0
+      retro.text(grid, sub, x + 4, y + 60, { face = "pixel", color = t.bevel_dark, max_w = tw - bw - 8 })
+      if badge ~= "" then
+        retro.text(grid, badge, x + tw - 4, y + 60, { face = "pixel", color = t.classes.handhelds, align = "right" })
+      end
+      hit(grid, "tile:" .. i, x, y, tw, TILE_H)
+      if not in_rail and i == wall_i and not in_menu then retro.focus(grid, x, y, tw, TILE_H) end
+    end
+  end
+  if wall_top > 0 then
+    retro.text(grid, "▲", grid.w - 14, top, { face = "pixel", color = t.highlight })
+  end
+  local last = L.items[#shown]
+  if last and top + last.y + TILE_H - wall_top > bottom then
+    retro.text(grid, "▼", grid.w - 14, bottom - 10, { face = "pixel", color = t.highlight })
+  end
+  footer(grid, "A Open   Y Info   LB/RB Tab   B Back", kit_name())
+end
+
+function draw()
+  local grid = g()
+  gfx.clear(th().background)
+  retro.background(grid)
+  header(grid)
+  if tab == 2 then draw_systems(grid) else draw_games(grid) end
+end

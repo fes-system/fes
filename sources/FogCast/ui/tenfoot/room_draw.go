@@ -114,11 +114,11 @@ func drawClipped(dev gfx.Device, tex gpuTexture, src *gfx.Rect, dst, clip gfx.Re
 
 // roomTextKey names a string's mask, which draws in any colour.
 func roomTextKey(op rooms.Op) string {
-	weight := "r"
-	if op.Bold {
-		weight = "b"
+	face := op.Face.String()
+	if op.Face == gfx.WeightRegular || op.Face == gfx.WeightBold {
+		face = face[:1]
 	}
-	return fmt.Sprintf("room-text|%s|%d|%s|%d", op.Text, op.Size, weight, op.MaxW)
+	return fmt.Sprintf("room-text|%s|%d|%s|%d", op.Text, op.Size, face, op.MaxW)
 }
 
 // roomText is op's text as a mask. Its box starts at the ink's left edge
@@ -129,11 +129,7 @@ func roomText(labels map[string]gpuTexture, used map[string]struct{}, op rooms.O
 	if text, ok := labels[key]; ok {
 		return text, true
 	}
-	weight := gfx.WeightRegular
-	if op.Bold {
-		weight = gfx.WeightBold
-	}
-	mask, src, width := gfx.UIText(op.Text, op.Size, weight, op.MaxW)
+	mask, src, width := gfx.UIText(op.Text, op.Size, op.Face, op.MaxW)
 	if mask == nil {
 		delete(used, key)
 		return gpuTexture{}, false

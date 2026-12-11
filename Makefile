@@ -116,6 +116,11 @@ deadcode:
 .PHONY: media-test-provision
 media-test-provision:
 	$(PYTHON) -c 'import os; from pathlib import Path; from scripts.media_container import ensure_media_container; from scripts.media_inputs import MediaLock; ensure_media_container(Path("."), os.environ.get("CONTAINER_RUNTIME", "docker"), MediaLock.load(Path("boot-media.lock.toml")))'
+# Scaffold a MiSTer port fork (ADR 0011): make port-init PORT_TREE=../NES_MiSTer
+# PORT_CORE_ID=mister.nes PORT_UPSTREAM=https://github.com/MiSTer-devel/NES_MiSTer
+.PHONY: port-init
+port-init:
+	$(PYTHON) sources/misteross/scripts/port_init.py --tree "$(PORT_TREE)" --core-id "$(PORT_CORE_ID)" --upstream "$(PORT_UPSTREAM)" $(PORT_INIT_ARGS)
 .PHONY: test-changed
 test-changed:
 	$(PYTHON) scripts/test_changed.py $(TEST_CHANGED_ARGS)

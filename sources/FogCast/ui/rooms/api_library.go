@@ -24,6 +24,8 @@ type GameWindowQuery struct {
 	Letter        string
 	FavoritesOnly bool
 	PlayedOnly    bool
+	// ByGame returns one row per game across systems, each with GameKey.
+	ByGame bool
 }
 
 // GameWindowPage is the host response returned by WindowedServices.QueryWindow.
@@ -34,13 +36,22 @@ type GameWindowPage struct {
 	LetterOffsets map[string]int
 }
 
+// ReleaseServices lists one game's releases across systems for a GameKey a
+// ByGame window returned.
+type ReleaseServices interface {
+	GameReleases(ctx context.Context, gameKey string) ([]hostclient.Game, error)
+}
+
 // WindowedServices may be implemented by a Services backend that supports fast
 // server/SQLite-backed random-access paging and A–Z letter bucket counts.
 type WindowedServices interface {
 	QueryWindow(ctx context.Context, q GameWindowQuery) (GameWindowPage, error)
 }
 
-var errNoServices = errors.New("library is not available in this launcher")
+var (
+	errNoServices     = errors.New("library is not available in this launcher")
+	errNoGameGrouping = errors.New("this launcher cannot group games across systems")
+)
 
 func (r *Instance) installLibrary() *lua.LTable {
 	L := r.L
@@ -51,6 +62,7 @@ func (r *Instance) installLibrary() *lua.LTable {
 		"platforms":   r.libraryPlatforms,
 		"collections": r.libraryCollections,
 		"game":        r.libraryGame,
+		"releases":    r.libraryReleases,
 	})
 	r.installFolderLibraryAPI(t)
 	return t
@@ -171,6 +183,7 @@ func (r *Instance) libraryWindow(L *lua.LState) int {
 		Letter:        optString(opts, "letter"),
 		FavoritesOnly: optBool(opts, "favorites_only"),
 		PlayedOnly:    optBool(opts, "played_only"),
+		ByGame:        optBool(opts, "by_game"),
 	}
 	if r.opts.Services == nil {
 		r.deliver(asyncResult{api: "library.window", cb: cb, err: errNoServices})
@@ -189,6 +202,8 @@ func (r *Instance) libraryWindow(L *lua.LState) int {
 		)
 		if ws, ok := r.opts.Services.(WindowedServices); ok {
 			page, err = ws.QueryWindow(ctx, wq)
+		} else if wq.ByGame {
+			err = errNoGameGrouping
 		} else {
 			page, err = fallbackQueryWindow(ctx, r.opts.Services, wq, r.budget.MaxQueryGames)
 		}
@@ -429,6 +444,29 @@ func (r *Instance) libraryGame(L *lua.LState) int {
 	return 0
 }
 
+// libraryReleases answers library.releases(game_key, fn(releases, err)):
+// one game's releases across systems, each an ordinary game row.
+func (r *Instance) libraryReleases(L *lua.LState) int {
+	key := strings.TrimSpace(L.CheckString(1))
+	cb := L.CheckFunction(2)
+	if key == "" {
+		L.ArgError(1, "game key required")
+	}
+	lister, ok := r.opts.Services.(ReleaseServices)
+	if !ok {
+		r.deliver(asyncResult{api: "library.releases", cb: cb, err: errNoGameGrouping})
+		return 0
+	}
+	go func() {
+		games, err := lister.GameReleases(r.ctx, key)
+		if games == nil && err == nil {
+			games = []hostclient.Game{}
+		}
+		r.deliver(asyncResult{api: "library.releases", cb: cb, games: games, err: err, transient: transientLibraryError(err)})
+	}()
+	return 0
+}
+
 func (r *Instance) gamesTable(games []hostclient.Game) *lua.LTable {
 	t := r.L.NewTable()
 	for _, g := range games {
@@ -449,6 +487,9 @@ func (r *Instance) gameRow(g hostclient.Game, withVariants bool) *lua.LTable {
 	t.RawSetString("core_entry_kind", lua.LString(g.CoreEntryKind))
 	t.RawSetString("title", lua.LString(g.Title))
 	t.RawSetString("system", lua.LString(g.System))
+	if g.GameKey != "" {
+		t.RawSetString("game_key", lua.LString(g.GameKey))
+	}
 	if coreID := strings.TrimSpace(g.CoreID); coreID != "" {
 		t.RawSetString("core_id", lua.LString(coreID))
 	}

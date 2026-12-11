@@ -37,18 +37,21 @@ const (
 )
 
 type Query struct {
-	Text             string
-	Platform         protocol.System
-	CoreIDs          []string
-	CoreEntryKind    string
-	Collection       string
-	Region           string
-	Genre            string
-	Year             string
-	Availability     string
-	HidePrerelease   bool
-	HideHacks        bool
-	Grouped          bool
+	Text           string
+	Platform       protocol.System
+	CoreIDs        []string
+	CoreEntryKind  string
+	Collection     string
+	Region         string
+	Genre          string
+	Year           string
+	Availability   string
+	HidePrerelease bool
+	HideHacks      bool
+	Grouped        bool
+	// ByGame groups across systems by game_key instead of per system by
+	// group_key. It implies Grouped.
+	ByGame           bool
 	Restrict         bool
 	RestrictIDs      []string
 	ExcludeIDs       []string
@@ -118,6 +121,9 @@ func NormalizeQuery(query Query) (Query, error) {
 		query.Availability = strings.ToLower(query.Availability)
 	default:
 		return Query{}, fmt.Errorf("%w: unsupported catalog availability %q", ErrInvalidQuery, query.Availability)
+	}
+	if query.ByGame {
+		query.Grouped = true
 	}
 	switch query.Sort {
 	case "", SortTitle:
@@ -189,18 +195,15 @@ func cursorFromParts(parts []string) (cursorKey, error) {
 	return key, nil
 }
 
-func gameCursor(game Game, sort Sort, grouped bool) string {
+func gameCursor(game Game, sort Sort, key string) string {
 	title := asciiLower(game.Title)
 	id := game.ID
-	if grouped {
+	if key != "" {
 		title = asciiLower(game.CanonicalTitle)
 		if game.CanonicalTitle == "" {
 			title = asciiLower(game.Title)
 		}
-		id = game.GroupKey
-		if id == "" {
-			id = game.ID
-		}
+		id = key
 	}
 	extra := ""
 	switch sort {
@@ -218,6 +221,22 @@ func gameCursor(game Game, sort Sort, grouped bool) string {
 	})
 }
 
+// queryCursor is the cursor after game for a normalized query: grouped
+// queries resume after the group's key, file queries after the game ID.
+func queryCursor(game Game, query Query) string {
+	if !query.Grouped {
+		return gameCursor(game, query.Sort, "")
+	}
+	key := game.GroupKey
+	if query.ByGame {
+		key = game.GameKey
+	}
+	if key == "" {
+		key = game.ID
+	}
+	return gameCursor(game, query.Sort, key)
+}
+
 // CursorFor returns an opaque catalog cursor for the last item on a page.
 func CursorFor(game Game, sort Sort) string {
 	switch sort {
@@ -225,7 +244,7 @@ func CursorFor(game Game, sort Sort) string {
 	default:
 		sort = SortTitle
 	}
-	return gameCursor(game, sort, false)
+	return gameCursor(game, sort, "")
 }
 
 func CursorForGrouped(game Game, sort Sort) string {
@@ -234,7 +253,7 @@ func CursorForGrouped(game Game, sort Sort) string {
 	default:
 		sort = SortTitle
 	}
-	return gameCursor(game, sort, true)
+	return queryCursor(game, Query{Grouped: true, Sort: sort})
 }
 
 // CursorGameID decodes a catalog cursor and returns its game ID or group key.

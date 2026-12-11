@@ -40,6 +40,13 @@ type RGBABandConverter interface {
 	ConvertRGBAToXRGB(srcBase uintptr, srcStride int, dstBase uintptr, dstStride int, width, height int) error
 }
 
+// DualRGBABandConverter converts an RGBA8888 sub-rectangle into opaque
+// little-endian XRGB8888 rows in both dstBase and mirrorBase in one pass.
+type DualRGBABandConverter interface {
+	RGBABandConverter
+	ConvertRGBAToXRGBDual(srcBase uintptr, srcStride int, dstBase uintptr, dstStride int, mirrorBase uintptr, mirrorStride int, width, height int) error
+}
+
 // SurfaceStats reports cumulative presentation and dirty-rectangle transfer activity.
 // FramesPresented tracks full-frame Present calls; RectsPresented tracks non-empty
 // PresentRect calls.

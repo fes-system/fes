@@ -153,6 +153,8 @@ func (a *App) persistPrefsLocked(field string) error {
 		}
 	case "all-cores":
 		existing.AllCores = a.allCores
+	case "kit-name":
+		existing.KitName = a.kitName
 	case "setup":
 		existing.SetupDone = a.setup.done
 		existing.SetupSkipped = append([]string(nil), a.setup.skipped...)

@@ -1,0 +1,6 @@
+Public domain
+
+Files marked LicenseRef-public-domain carry a statement by their authors
+that they are placed in the public domain. They carry no licence terms; the
+author and copyright lines, where present, are reproduced in the core's
+notice.
