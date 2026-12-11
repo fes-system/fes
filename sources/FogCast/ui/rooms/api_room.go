@@ -155,6 +155,27 @@ func (r *Instance) installRoom() *lua.LTable {
 	colors.RawSetString("header_bar", lua.LString(FormatHexColor(th.HeaderBar)))
 	colors.RawSetString("footer_bar", lua.LString(FormatHexColor(th.FooterBar)))
 	colors.RawSetString("cover_frame", lua.LString(FormatHexColor(th.CoverFrame)))
+	// The 2× pixel-grid look: gradient end, bevel edges, selection bar end,
+	// faces and class accents. A theme that sets none of them draws flat.
+	backgroundEnd := background
+	if th.BackgroundEnd.A != 0 && r.pack.Theme.Background == "" {
+		backgroundEnd = FormatHexColor(th.BackgroundEnd)
+	}
+	highlightEnd := FormatHexColor(th.Highlight)
+	if th.HighlightEnd.A != 0 {
+		highlightEnd = FormatHexColor(th.HighlightEnd)
+	}
+	colors.RawSetString("background_end", lua.LString(backgroundEnd))
+	colors.RawSetString("highlight_end", lua.LString(highlightEnd))
+	colors.RawSetString("bevel_light", lua.LString(FormatHexColor(th.BevelLight)))
+	colors.RawSetString("bevel_dark", lua.LString(FormatHexColor(th.BevelDark)))
+	colors.RawSetString("title_face", lua.LString(th.TitleWeight().String()))
+	colors.RawSetString("body_face", lua.LString(th.BodyWeight().String()))
+	classes := L.NewTable()
+	for name, c := range th.Classes {
+		classes.RawSetString(name, lua.LString(FormatHexColor(c)))
+	}
+	colors.RawSetString("classes", classes)
 	t.RawSetString("theme", colors)
 	r.roomTable = t
 	r.setHeroTable()

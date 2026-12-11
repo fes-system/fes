@@ -3,6 +3,8 @@ package rooms
 import (
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 func hasZX81Artwork(f Frame) bool {
@@ -107,7 +109,7 @@ func TestHardwareRoomArtworkAndFocusChangeRedrawTogether(t *testing.T) {
 	if err := r.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if !hasZX81Artwork(redrawn) || !workshopText(t, redrawn, "Back").Bold || !frameHas(redrawn, "Import expansion") {
+	if !hasZX81Artwork(redrawn) || !(workshopText(t, redrawn, "Back").Face == gfx.WeightBold) || !frameHas(redrawn, "Import expansion") {
 		t.Fatal("artwork and focus change did not appear together")
 	}
 }
@@ -152,7 +154,7 @@ func TestHardwareRoomArtworkRepaintDiscardsStaleScene(t *testing.T) {
 	if err := r.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if !workshopText(t, redrawn, "Back").Bold || !frameHas(redrawn, "Import expansion") {
+	if !(workshopText(t, redrawn, "Back").Face == gfx.WeightBold) || !frameHas(redrawn, "Import expansion") {
 		t.Fatal("staged stale picture replaced the new focus")
 	}
 }

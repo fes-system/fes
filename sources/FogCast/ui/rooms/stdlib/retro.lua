@@ -1,0 +1,222 @@
+-- The 2× pixel-grid drawing kit for the late-90s look.
+--
+-- Rooms lay out on a logical grid of whole pixels and retro scales every
+-- coordinate, edge and glyph by one integer, so each lands on a doubled (or
+-- tripled) screen pixel: 640×360 logical at 1280×720, 512×300 at 1024×600.
+-- Colours and faces come from room.theme, so the same layout draws flat in a
+-- theme that sets no gradient or pixel faces.
+--
+-- local g = retro.grid()                 -- {scale, w, h, ox, oy}
+-- retro.background(g)                    -- dithered theme gradient
+-- retro.rect(g, x, y, w, h, color)
+-- retro.bevel(g, x, y, w, h [, {fill, light, dark, inset}])
+-- retro.text(g, str, x, y [, {size, face, color, max_w, align}])
+-- retro.measure(g, str [, size, face]) -> logical width, height
+-- retro.fit(g, str, width, face), retro.wrap(g, str, width, face, max_lines)
+-- retro.select_bar(g, x, y, w, h)       -- highlight to highlight_end
+-- retro.focus(g, x, y, w, h [, color]) -- 2-logical-px frame and a blinking ▶
+-- retro.boxart(g, x, y, w, h, {title, mark, class}) -- generated cover
+--
+-- Text sizes are logical: 8 is the pixel face's design size and the
+-- terminal face's half size, so both land on whole pixels at any scale.
+
+local M = {}
+
+-- The grid targets 640×360 and never goes below 512×300 logical.
+local MIN_W, MIN_H = 512, 300
+
+function M.grid()
+  local W, H = room.width or 1280, room.height or 720
+  local scale = math.max(1, math.floor(math.min(W / MIN_W, H / MIN_H)))
+  local w, h = math.floor(W / scale), math.floor(H / scale)
+  return {
+    scale = scale,
+    w = w,
+    h = h,
+    ox = math.floor((W - w * scale) / 2),
+    oy = math.floor((H - h * scale) / 2),
+  }
+end
+
+local function theme()
+  return room.theme or {}
+end
+
+-- px maps a logical length to screen pixels.
+function M.px(g, n)
+  return n * g.scale
+end
+
+function M.rect(g, x, y, w, h, color)
+  local s = g.scale
+  gfx.rect(g.ox + x * s, g.oy + y * s, w * s, h * s, color)
+end
+
+function M.background(g)
+  local th = theme()
+  local top = th.background or "#101440"
+  local bottom = th.background_end or top
+  if bottom == top then
+    gfx.rect(g.ox, g.oy, g.w * g.scale, g.h * g.scale, top)
+    return
+  end
+  local img = image.gradient(g.w, g.h, top, bottom)
+  gfx.image(img, g.ox, g.oy, g.w * g.scale, g.h * g.scale)
+end
+
+function M.bevel(g, x, y, w, h, opts)
+  opts = opts or {}
+  local th = theme()
+  local fill = opts.fill or th.raised or "#9696a6"
+  local light = opts.light or th.bevel_light or "#d6d6e2"
+  local dark = opts.dark or th.bevel_dark or "#46465a"
+  if opts.inset then
+    light, dark = dark, light
+  end
+  local s = g.scale
+  gfx.bevel(g.ox + x * s, g.oy + y * s, w * s, h * s, fill, light, dark, s)
+end
+
+local function face_for(opts)
+  local th = theme()
+  if opts.face then
+    return opts.face
+  end
+  if opts.title then
+    return th.title_face or "bold"
+  end
+  return th.body_face or "regular"
+end
+
+function M.text(g, str, x, y, opts)
+  opts = opts or {}
+  local s = g.scale
+  local face = face_for(opts)
+  gfx.text(str, g.ox + x * s, g.oy + y * s, {
+    size = (opts.size or 8) * s * (face == "terminal" and 2 or 1),
+    face = face,
+    color = opts.color or theme().text,
+    max_w = opts.max_w and opts.max_w * s or nil,
+    align = opts.align,
+  })
+end
+
+function M.measure(g, str, size, face)
+  face = face or face_for({})
+  local s = g.scale
+  local w, h = gfx.measure(str, (size or 8) * s * (face == "terminal" and 2 or 1), face)
+  return math.ceil(w / s), math.ceil(h / s)
+end
+
+function M.select_bar(g, x, y, w, h)
+  local th = theme()
+  local top = th.highlight or "#ffd640"
+  local bottom = th.highlight_end or top
+  local s = g.scale
+  if top == bottom then
+    gfx.rect(g.ox + x * s, g.oy + y * s, w * s, h * s, top)
+    return
+  end
+  gfx.image(image.gradient(w, h, top, bottom, math.max(2, math.min(h, 8))), g.ox + x * s, g.oy + y * s, w * s, h * s)
+end
+
+-- cursor_on is the blink phase: on for half of each second, always on with
+-- reduced motion.
+function M.cursor_on()
+  if room.reduced_motion then
+    return true
+  end
+  return math.floor((room.time or 0) * 2) % 2 == 0
+end
+
+function M.focus(g, x, y, w, h, color)
+  color = color or theme().highlight or "#ffd640"
+  local t = 2
+  M.rect(g, x - t, y - t, w + 2 * t, t, color)
+  M.rect(g, x - t, y + h, w + 2 * t, t, color)
+  M.rect(g, x - t, y, t, h, color)
+  M.rect(g, x + w, y, t, h, color)
+  if M.cursor_on() then
+    M.text(g, "▶", x - t - 10, y + math.floor((h - 8) / 2), { face = "pixel", color = color })
+  end
+end
+
+-- Box art for a title with no cover: a class-coloured dithered body, a dark
+-- mark band with the system mark, and the title in the pixel face, wrapped
+-- to the box. Never a blank block.
+function M.boxart(g, x, y, w, h, info)
+  info = info or {}
+  local th = theme()
+  local classes = th.classes or {}
+  local base = classes[info.class or ""] or classes.utilities or th.accent or "#9696a6"
+  local ink = th.label_bar or "#080810"
+  M.rect(g, x, y, w, h, ink)
+  local body = image.gradient(w - 2, h - 2, ink, base, 6)
+  gfx.image(body, g.ox + (x + 1) * g.scale, g.oy + (y + 1) * g.scale, (w - 2) * g.scale, (h - 2) * g.scale)
+  M.rect(g, x + 1, y + 1, w - 2, 11, ink)
+  if info.mark and info.mark ~= "" then
+    M.text(g, info.mark, x + 3, y + 3, { face = "pixel", color = th.highlight, max_w = w - 6 })
+  end
+  local lines = M.wrap(g, string.upper(info.title or ""), w - 6, "pixel", 4)
+  local ty = y + h - 4 - 10 * #lines
+  for _, line in ipairs(lines) do
+    M.text(g, line, x + 3, ty, { face = "pixel", color = th.text })
+    ty = ty + 10
+  end
+end
+
+-- fit cuts str with "..." until it is at most width logical pixels wide in
+-- face at size 8. It cuts whole UTF-8 characters.
+function M.fit(g, str, width, face)
+  if M.measure(g, str, 8, face) <= width then
+    return str
+  end
+  local cut = str
+  while cut ~= "" do
+    cut = cut:gsub("[%z\1-\127\194-\244][\128-\191]*$", "")
+    if M.measure(g, cut .. "...", 8, face) <= width then
+      return cut .. "..."
+    end
+  end
+  return ""
+end
+
+-- wrap splits str into lines at most width logical pixels wide in face at
+-- size 8, keeping at most max_lines (the last one is cut with "..."). A
+-- word wider than width is cut to fit its own line.
+function M.wrap(g, str, width, face, max_lines)
+  local lines, cur = {}, ""
+  for word in string.gmatch(str, "%S+") do
+    local next_line = cur == "" and word or (cur .. " " .. word)
+    if M.measure(g, next_line, 8, face) <= width then
+      cur = next_line
+    else
+      if cur ~= "" then
+        lines[#lines + 1] = cur
+      end
+      cur = word
+      if M.measure(g, cur, 8, face) > width then
+        lines[#lines + 1] = M.fit(g, cur, width, face)
+        cur = ""
+      end
+    end
+  end
+  if cur ~= "" then
+    lines[#lines + 1] = cur
+  end
+  if max_lines and #lines > max_lines then
+    local kept = {}
+    for i = 1, max_lines - 1 do
+      kept[i] = lines[i]
+    end
+    local last = lines[max_lines]
+    if not last:find("%.%.%.$") then
+      last = last .. "..."
+    end
+    kept[max_lines] = M.fit(g, last, width, face)
+    lines = kept
+  end
+  return lines
+end
+
+return M

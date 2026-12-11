@@ -63,6 +63,7 @@ func (r *Instance) installImage() *lua.LTable {
 		"cover":     r.imageCover,
 		"stdlib":    r.imageStdlib,
 		"core_icon": r.imageCoreIcon,
+		"gradient":  r.imageGradient,
 	})
 	return t
 }

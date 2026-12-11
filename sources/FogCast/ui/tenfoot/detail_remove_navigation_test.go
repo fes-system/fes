@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
@@ -111,7 +112,7 @@ func TestReleaseHomeLibraryRemovesOnlyDisplayedCoreEntry(t *testing.T) {
 			return false
 		}
 		for _, op := range s.Room.Frame.Ops {
-			if op.Kind == rooms.OpText && op.Text == label && op.Bold &&
+			if op.Kind == rooms.OpText && op.Text == label && op.Face == gfx.WeightBold &&
 				op.X >= hit.X && op.X < hit.X+hit.W && op.Y >= hit.Y && op.Y < hit.Y+hit.H {
 				return true
 			}

@@ -316,7 +316,7 @@ func (a *App) clampSettingsIndexLocked() {
 }
 
 func (a *App) cycleThemeLocked(delta int) {
-	choices := []string{theme.NameDefault, theme.NamePaper, theme.NameArcade, theme.NameNight}
+	choices := []string{theme.NameDefault, theme.NamePaper, theme.NameArcade, theme.NameNight, theme.NameRetro}
 	seen := map[string]bool{}
 	for _, c := range choices {
 		seen[c] = true

@@ -40,10 +40,14 @@
       "graphs": [
         {
           "embed_patterns": [
+            "sources/FogCast/ui/gfx/fonts/PressStart2P-Regular.ttf",
+            "sources/FogCast/ui/gfx/fonts/VT323-Regular.ttf",
             "sources/FogCast/ui/rooms/examples",
             "sources/FogCast/ui/rooms/stdlib"
           ],
           "embedded": [
+            "sources/FogCast/ui/gfx/fonts/PressStart2P-Regular.ttf",
+            "sources/FogCast/ui/gfx/fonts/VT323-Regular.ttf",
             "sources/FogCast/ui/rooms/examples/arcade/main.lua",
             "sources/FogCast/ui/rooms/examples/arcade/room.toml",
             "sources/FogCast/ui/rooms/examples/catalog/main.lua",
@@ -80,6 +84,7 @@
             "sources/FogCast/ui/rooms/stdlib/icons/spectrum.png",
             "sources/FogCast/ui/rooms/stdlib/icons/zx81.png",
             "sources/FogCast/ui/rooms/stdlib/play_on.lua",
+            "sources/FogCast/ui/rooms/stdlib/retro.lua",
             "sources/FogCast/ui/rooms/stdlib/setup.lua",
             "sources/FogCast/ui/rooms/stdlib/systems.lua",
             "sources/FogCast/ui/rooms/stdlib/util/color.lua",
@@ -128,10 +133,14 @@
         },
         {
           "embed_patterns": [
+            "sources/FogCast/ui/gfx/fonts/PressStart2P-Regular.ttf",
+            "sources/FogCast/ui/gfx/fonts/VT323-Regular.ttf",
             "sources/FogCast/ui/rooms/examples",
             "sources/FogCast/ui/rooms/stdlib"
           ],
           "embedded": [
+            "sources/FogCast/ui/gfx/fonts/PressStart2P-Regular.ttf",
+            "sources/FogCast/ui/gfx/fonts/VT323-Regular.ttf",
             "sources/FogCast/ui/rooms/examples/arcade/main.lua",
             "sources/FogCast/ui/rooms/examples/arcade/room.toml",
             "sources/FogCast/ui/rooms/examples/catalog/main.lua",
@@ -168,6 +177,7 @@
             "sources/FogCast/ui/rooms/stdlib/icons/spectrum.png",
             "sources/FogCast/ui/rooms/stdlib/icons/zx81.png",
             "sources/FogCast/ui/rooms/stdlib/play_on.lua",
+            "sources/FogCast/ui/rooms/stdlib/retro.lua",
             "sources/FogCast/ui/rooms/stdlib/setup.lua",
             "sources/FogCast/ui/rooms/stdlib/systems.lua",
             "sources/FogCast/ui/rooms/stdlib/util/color.lua",
@@ -1065,11 +1075,15 @@
         {
           "embed_patterns": [
             "sources/FogCast/ui/controller/gamecontrollerdb.txt",
+            "sources/FogCast/ui/gfx/fonts/PressStart2P-Regular.ttf",
+            "sources/FogCast/ui/gfx/fonts/VT323-Regular.ttf",
             "sources/FogCast/ui/rooms/examples",
             "sources/FogCast/ui/rooms/stdlib"
           ],
           "embedded": [
             "sources/FogCast/ui/controller/gamecontrollerdb.txt",
+            "sources/FogCast/ui/gfx/fonts/PressStart2P-Regular.ttf",
+            "sources/FogCast/ui/gfx/fonts/VT323-Regular.ttf",
             "sources/FogCast/ui/rooms/examples/arcade/main.lua",
             "sources/FogCast/ui/rooms/examples/arcade/room.toml",
             "sources/FogCast/ui/rooms/examples/catalog/main.lua",
@@ -1106,6 +1120,7 @@
             "sources/FogCast/ui/rooms/stdlib/icons/spectrum.png",
             "sources/FogCast/ui/rooms/stdlib/icons/zx81.png",
             "sources/FogCast/ui/rooms/stdlib/play_on.lua",
+            "sources/FogCast/ui/rooms/stdlib/retro.lua",
             "sources/FogCast/ui/rooms/stdlib/setup.lua",
             "sources/FogCast/ui/rooms/stdlib/systems.lua",
             "sources/FogCast/ui/rooms/stdlib/util/color.lua",
@@ -1171,11 +1186,15 @@
         {
           "embed_patterns": [
             "sources/FogCast/ui/controller/gamecontrollerdb.txt",
+            "sources/FogCast/ui/gfx/fonts/PressStart2P-Regular.ttf",
+            "sources/FogCast/ui/gfx/fonts/VT323-Regular.ttf",
             "sources/FogCast/ui/rooms/examples",
             "sources/FogCast/ui/rooms/stdlib"
           ],
           "embedded": [
             "sources/FogCast/ui/controller/gamecontrollerdb.txt",
+            "sources/FogCast/ui/gfx/fonts/PressStart2P-Regular.ttf",
+            "sources/FogCast/ui/gfx/fonts/VT323-Regular.ttf",
             "sources/FogCast/ui/rooms/examples/arcade/main.lua",
             "sources/FogCast/ui/rooms/examples/arcade/room.toml",
             "sources/FogCast/ui/rooms/examples/catalog/main.lua",
@@ -1212,6 +1231,7 @@
             "sources/FogCast/ui/rooms/stdlib/icons/spectrum.png",
             "sources/FogCast/ui/rooms/stdlib/icons/zx81.png",
             "sources/FogCast/ui/rooms/stdlib/play_on.lua",
+            "sources/FogCast/ui/rooms/stdlib/retro.lua",
             "sources/FogCast/ui/rooms/stdlib/setup.lua",
             "sources/FogCast/ui/rooms/stdlib/systems.lua",
             "sources/FogCast/ui/rooms/stdlib/util/color.lua",
