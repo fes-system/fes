@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+`include "generated/fes_mister_shell.vh"
 // fes.mister-shell 1.0 MMIO: the HPS side of the shell, on the board's
 // peripheral clock (clk_sys, 100 MHz), at the board's computer offset.
 //
+// Offsets and values are fes.mister-shell's (packages/abi/fes_mister_shell.yaml):
 //   0x00 ID        ro  0x44324d53 ("D2MS")
 //   0x04 VERSION   ro  major << 16 | minor
 //   0x08 CONTROL   rw  bit 0 RUN: 0 holds the core in RESET (the default)
@@ -19,10 +21,7 @@
 //
 // Every access completes in one clock; nothing here can hold the bus. The
 // host polls GPO_BUSY before each GPO write, as Main polls the strobe ack.
-module fes_mister_transport #(
-    parameter [15:0] MAJOR = 16'd1,
-    parameter [15:0] MINOR = 16'd0
-) (
+module fes_mister_transport (
     input  wire        clk,
     input  wire        reset_n,
     input  wire [5:0]  address,
@@ -56,10 +55,11 @@ module fes_mister_transport #(
     input  wire [11:0] picture_width,
     input  wire [11:0] picture_height
 );
-    localparam [31:0] IDENTITY = 32'h44324d53;
-    localparam [5:0] A_ID = 6'h00, A_VERSION = 6'h04, A_CONTROL = 6'h08, A_GPO = 6'h0c, A_GPI = 6'h10,
-                     A_STATUS = 6'h14, A_DISPLAY = 6'h18, A_REPLY = 6'h1c, A_FAULT = 6'h20,
-                     A_PICTURE = 6'h24;
+    localparam [5:0] A_ID = 6'(`FES_MISTER_SHELL_ID_OFFSET), A_VERSION = 6'(`FES_MISTER_SHELL_VERSION_OFFSET),
+                     A_CONTROL = 6'(`FES_MISTER_SHELL_CONTROL_OFFSET), A_GPO = 6'(`FES_MISTER_SHELL_GPO_OFFSET),
+                     A_GPI = 6'(`FES_MISTER_SHELL_GPI_OFFSET), A_STATUS = 6'(`FES_MISTER_SHELL_STATUS_OFFSET),
+                     A_DISPLAY = 6'(`FES_MISTER_SHELL_DISPLAY_OFFSET), A_REPLY = 6'(`FES_MISTER_SHELL_REPLY_OFFSET),
+                     A_FAULT = 6'(`FES_MISTER_SHELL_FAULT_OFFSET), A_PICTURE = 6'(`FES_MISTER_SHELL_PICTURE_OFFSET);
     assign waitrequest = 1'b0;
 
     reg [31:0] gpo_shadow = 32'd0;
@@ -92,8 +92,8 @@ module fes_mister_transport #(
     always @* begin
         known = 1'b1;
         case (address)
-            A_ID:      value = IDENTITY;
-            A_VERSION: value = {MAJOR, MINOR};
+            A_ID:      value = `FES_MISTER_SHELL_IDENTITY;
+            A_VERSION: value = `FES_MISTER_SHELL_VERSION;
             A_CONTROL: value = {31'd0, run};
             A_GPO:     value = gpo_shadow;
             A_GPI:     value = gpi;

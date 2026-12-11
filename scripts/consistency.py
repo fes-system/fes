@@ -16,6 +16,8 @@ GENERATED = (
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_computer.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_computer.hpp'),
     ('emit-go', 'packages/fabric/fes_fabric_de25_computer.yaml', 'FogCast', 'protocol/internal/generated/fes_de25_computer.go'),
     ('emit-verilog', 'packages/abi/fes_computer.yaml', 'misteross', 'boards/de25nano/zx81-hps/generated/fes_computer.vh'),
+    ('emit-verilog', 'packages/abi/fes_mister_shell.yaml', 'misteross', 'boards/de25nano/mister_shell/generated/fes_mister_shell.vh'),
+    ('emit-cpp', 'packages/abi/fes_mister_shell.yaml', 'libmister-runtime', 'src/native/generated/fes_mister_shell.hpp'),
     ('emit-verilog', 'packages/fabric/fes_fabric_firmware_upload.yaml', 'misteross', 'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_firmware_upload.yaml', 'libmister-runtime', 'src/native/generated/fes_firmware_upload.hpp'),
     ('emit-go', 'packages/fabric/fes_fabric_firmware_upload.yaml', 'FES', 'platform/embedded/tamago/computer/generated/fes_firmware_upload.go'),
