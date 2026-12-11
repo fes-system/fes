@@ -94,6 +94,7 @@ local function build_list()
         local copy = {}
         for k, v in pairs(art) do copy[k] = v end
         copy.core_icon = variant.id
+        copy.core_icon_digest = variant.icon
         art = copy
         break
       end
@@ -703,21 +704,18 @@ local function icon_handle(path)
   return cached
 end
 
-local loaded_core_icons = {}
-local function core_icon_handle(core_id)
+-- Core icons are asked for on every draw: the launcher keeps the handle,
+-- and asking again lets an icon that was still downloading appear.
+local function core_icon_handle(core_id, digest)
   if not core_id or not image or not image.core_icon then return nil end
-  local cached = loaded_core_icons[core_id]
-  if cached == nil then
-    cached = image.core_icon(core_id) or false
-    loaded_core_icons[core_id] = cached
-  end
-  if not cached or not cached.ready or cached.err then return nil end
-  return cached
+  local handle = image.core_icon(core_id, digest or "")
+  if not handle or not handle.ready or handle.err then return nil end
+  return handle
 end
 
 function M.icon(f)
   local art = f and f.art
-  return core_icon_handle(art and art.core_icon) or icon_handle(art and art.icon)
+  return core_icon_handle(art and art.core_icon, art and art.core_icon_digest) or icon_handle(art and art.icon)
 end
 
 function M.icon_for(core_id)

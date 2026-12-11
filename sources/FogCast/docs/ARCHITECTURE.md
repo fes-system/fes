@@ -5463,8 +5463,9 @@ beside the entry, bounded by the caller's context and a 30-second timeout. A
 failed or stalled download is ignored and retried on the next record; a file
 that already matches is kept. `coreinfo.Store.Icon` returns the bytes only
 when their size and SHA-256 match the recorded entry. Tenfoot passes it as
-`rooms.Options.CoreIcon`: `room.core_presentations()` rows set `icon` when the
-entry names one, `image.core_icon(core_id)` decodes the stored file, and
+`rooms.Options.CoreIcon`: `room.core_presentations()` rows set `icon` to the
+blob digest, `image.core_icon(core_id, digest)` decodes the stored file (a
+handle per digest; a missing file is retried after 5 seconds), and
 `stdlib/families.lua` draws a family's first catalog icon, falling back to
 its embedded art and then its mark. TamaGo has no catalog client, so it has
 no icons and draws embedded art or marks.

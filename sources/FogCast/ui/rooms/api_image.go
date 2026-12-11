@@ -10,6 +10,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"time"
 
 	lua "github.com/yuin/gopher-lua"
 )
@@ -37,6 +38,8 @@ type Image struct {
 	Img   *image.RGBA
 
 	requested bool
+	// retryAt is when a failed core icon may be asked for again.
+	retryAt time.Time
 }
 
 // IsCover reports whether the handle refers to catalog artwork.
@@ -135,22 +138,32 @@ func (r *Instance) imageCover(L *lua.LState) int {
 	return 1
 }
 
-// image.core_icon(core_id) decodes the icon an installed core's catalog
-// entry names, as the kit stored it. A core with no stored icon gives a
-// handle with err set, and the room draws its mark instead.
+// image.core_icon(core_id, icon) decodes the icon an installed core's
+// catalog entry names, as the kit stored it; icon is the row's icon value
+// (the blob digest), so a changed catalog icon gets a fresh handle. A core
+// whose icon is not stored yet gives a handle with err set, and the room
+// draws its mark; asking again after coreIconRetry tries the store again, so
+// an icon downloaded later appears.
 func (r *Instance) imageCoreIcon(L *lua.LState) int {
 	id := strings.TrimSpace(L.CheckString(1))
 	if id == "" {
 		L.ArgError(1, "core id required")
 	}
-	im, ud := r.handle(L, coreIconPrefix+id)
-	if !im.requested {
+	digest := strings.TrimSpace(L.OptString(2, ""))
+	im, ud := r.handle(L, coreIconPrefix+id+"@"+digest)
+	now := time.Now()
+	if !im.requested || (im.Ready && im.Err != "" && now.After(im.retryAt)) {
 		im.requested = true
+		im.Ready, im.Err = false, ""
+		im.retryAt = now.Add(coreIconRetry)
 		go r.decodeCoreIcon(im.Key, id)
 	}
 	L.Push(ud)
 	return 1
 }
+
+// coreIconRetry spaces retries of a core icon that was not stored yet.
+const coreIconRetry = 5 * time.Second
 
 func (r *Instance) decodeCoreIcon(key, coreID string) {
 	var data []byte
