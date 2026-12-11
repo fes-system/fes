@@ -135,7 +135,7 @@ def detect(text):
         return None, None
     if "permission is hereby granted, free of charge" in flat:
         return "MIT", None
-    if "redistribution and use in source and binary forms" in flat:
+    if re.search(r"redistribution and use in source and (?:binary|synthe[sz]i[sz]ed) forms", flat):
         if "neither the name" in flat or "endorse or promote" in flat:
             return "BSD-3-Clause", None
         return "BSD-2-Clause", None
