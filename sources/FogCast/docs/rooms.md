@@ -202,7 +202,7 @@ room was opened for, and false for an empty or other held-back ID),
 `room.kit_name()` (the kit's name from Settings › About, empty when the
 launcher is not a kit's own display), `room.modal(open)` (true while the room shows a menu of its own: the launcher then delivers Back as `back` and Y as `details` to `on_input` instead of acting on them; call it with false when the menu closes), `room.core_presentations()` (the installed cores whose saved catalog entry has
 a `presentation`, in its `order`: `id`, `label`, `family_id`, `family_label`,
-`mark`, `model`, `media`, `disk`, `cassette`, `hint`, `drive`, `room`, `shelf`,
+`mark`, `model`, `media`, `disk`, `cassette`, `hint`, `drive`, `shelf`,
 `maker`, `year`, `system`, `origin`, `core_class`,
 `icon` (the icon blob's digest when the entry names one) and `facts` as `{label, value}` rows; `stdlib/systems.lua` builds its families from
 it), `room.core_name(core_id)` (the catalog label, else the core id), `room.setup` (first-run setup:
@@ -392,7 +392,7 @@ copy and reports the id as `launcher_action`. There is no `rooms.action`
 call.
 
 `kind = "family"` is a computer family on Home. Confirm opens `room_id`,
-the family's system view (or the room its presentation names), on `core_id` and `game_id` (both optional; a
+the family's system view, on `core_id` and `game_id` (both optional; a
 present `core_id` must be a safe token), where the model is chosen:
 
 ```lua
@@ -650,7 +650,7 @@ is not a gate unless the room script adds that mechanic itself. See
 ## Built-in rooms (`ui/rooms/examples`)
 
 The launcher ships two navigation screens, the system view, two internal setup
-templates, and an internal Coleco title browser opened from the Coleco tile on Home. Old demo
+templates, and an internal Coleco title selector for a running Coleco session. Old demo
 rooms and the separate C64 wrapper are removed. Independently installed room
 packs still use the same authoring, install, rollback and nested-room APIs.
 
@@ -659,14 +659,14 @@ packs still use the same authoring, install, rollback and nested-room APIs.
 | `example.home` | **GAMES / SYSTEMS Home** in the late-90s look (stdlib `retro`): the kit's default Home. `destination_panel = "none"`. GAMES: a Continue strip (recents), a filter rail (All, Favourites, Recent, Computers, Consoles, Handhelds, Arcade) and a cover shelf from `library.window{by_game = true}` with an info line (readiness word and one chip per system from stdlib `play_on`). A game with exactly one Ready release is published as that game, so Confirm plays it; any other is published unresolved and Confirm opens `example.game-info` on it. SYSTEMS: a class rail with counts and a wall of machine tiles (families from stdlib `families`, consoles and arcades outside one) grouped by maker under headings; the wall scrolls by rows to keep focus in view, Up and Down move between rows. Only tiles with a MiSTer port are badged (`PORT`, `+PORT` beside FES models). A tile is published as a family, so Confirm opens its core screen. LB/RB switch tabs; the last tab is stored and opens next time. The header's right end lists the routes: Settings, plus Library and Systems unless `room.release_only`, and Get More with `room.has_catalog`; Up from the top row reaches them. While `room.setup.unfinished`, a Finish setup banner (`setup_resume`) takes the Continue slot. The footer's right end shows the kit name (`room.kit_name`). |
 | `example.game-info` | Internal **Game info** opened by `example.home` with `rooms.open("example.game-info", {game_id = id})`; Back returns to Home. Cover, year, genre and series, and the Play-on list: each release paired with a core that runs it (stdlib `play_on`), FES native cores before ports, each with its `FES` or `PORT` badge and Ready word. The focused row is published as that game, so Confirm plays it; focusing a row remembers it as the pick. |
 | `example.computers` | **Systems**: prepared systems, models and editions. Confirm launches; Set up opens the selected model's setup. Add system stays available with an empty library. |
-| `example.core` | Internal **system view** for one machine, opened from Home's SYSTEMS wall for every family whose presentation names no room of its own, including cores with no presentation. `destination_panel = "none"`; retro look. The model row lists the family's models, then installed cores of the same `system` from other families (a port tagged PRT); LB/RB step it. The machine card shows the mark, an FES or PORT badge, readiness and up to five facts over one Start button (Set up, Return to play and Stop when they apply). The right column has the drive row (Confirm chooses media for next start, or changes it in a running machine; Next disk while a set runs) and the games for the model; a game row starts that exact entry. A PC/XT title with no disk shows the host's start disk (`start_disks`, the bundled FreeDOS disk) in drive A. Y opens the menu: About (facts, origin and catalog credits), Firmware, Expansions for the ZX81 family (opens `example.hardware`), Your disks for the Atari ST and PC/XT, and Add a disk or tape to the focused game; Back or Y closes it (`room.modal`). |
+| `example.core` | Internal **system view** for one machine, opened from Home's SYSTEMS wall for every family, ColecoVision and cores with no presentation included. `destination_panel = "none"`; retro look. The model row lists the family's models, then installed cores of the same `system` from other families (a port tagged PRT); LB/RB step it. The machine card shows the mark, an FES or PORT badge, readiness and up to five facts over one Start button (Set up, Return to play and Stop when they apply). The right column has the drive row (Confirm chooses media for next start, or changes it in a running machine; Next disk while a set runs) and the games for the model; a game row starts that exact entry. A PC/XT title with no disk shows the host's start disk (`start_disks`, the bundled FreeDOS disk) in drive A. Y opens the menu: About (facts, origin and catalog credits), Firmware, Expansions for the ZX81 family (opens `example.hardware`), Your disks for the Atari ST and PC/XT, and Add a disk or tape to the focused game; Back or Y closes it (`room.modal`). |
 | `example.system` | Internal **System setup** template for registered families and their hardware variants, including PC/XT and PC 386. Next system changes family; Variant chooses the model. Entry, edition, media and expansion selections keep exact core/package identities. |
 | `example.welcome` | **First-run setup, step 1** (#1345): what FES is, the six default computer families and what is built in. Continue (`setup_continue`) or Skip setup (`setup_skip`). `destination_panel = "none"`. |
 | `example.setup-controllers` | **First-run setup, step 2** (#980): waits for a pad (Continue with keyboard), then lists each pad with its player, connection, layout, and `Tested` badge (`tested` from `room.pads()`, #1348), lights the shown pad's held buttons, and offers Continue, Swap A / B (`setup_swap_ab`) and Controller settings (`controllers`). Bluetooth pads pair by holding their pairing button; the step says so. |
 | `example.setup-folders` | **First-run setup, step 3** (#1346): shows the five computer families (`zx81`, `spectrum`, `atari-st`, `c64`, `pcxt`) with configured folders or host suggestions, lets `X` skip a family or `Choose folders` (`games_folders`) open Settings › Games folders, saves chosen roots (`library.save_folders`), starts a scan (`library.start_scan`), polls `library.scan_status` (files checked, no percentages), and summarizes game and unrecognised counts. |
 | `example.setup-ready` | **First-run setup, last step**: each family's chip, games and firmware need; Finish (`setup_finish`) or Back (`setup_back`, also B). |
 | `example.hardware` | Internal **Sinclair setup** template with the rear-connector shelf and cassette controls for ZX81, ZX80, TS1000 and TS1500. |
-| `example.coleco-arcade` | Internal Coleco title browser opened from Home. It lists installed `fes.coleco` entries matching the arcade titles and skips titles absent from the library. |
+| `example.coleco-arcade` | Internal Coleco title selector over a running Coleco session without live media. It lists installed `fes.coleco` entries matching the arcade titles and skips titles absent from the library. |
 
 Only Home, Systems and independently installed presentation rooms appear in the
 room/default-start pickers. Setup templates open from Systems or the active

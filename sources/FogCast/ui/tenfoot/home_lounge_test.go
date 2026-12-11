@@ -234,18 +234,18 @@ func TestHomeWorkbenchReturnsToTheSameFamily(t *testing.T) {
 	}
 }
 
-func TestHomeColecoTileOpensArcadeLibraryRoom(t *testing.T) {
+func TestHomeColecoTileOpensTheSystemView(t *testing.T) {
 	app := startHomeLoungeAllCores(t, &fakeLocalCores{cores: []localcores.Core{
 		{PackageID: strings.Repeat("c", 64), CoreID: colecoCoreID, Name: "FES ColecoVision", Needs: "parts", Block: "Needs a video part"},
 	}}, 1280, 720)
 	openKitHomeSystems(t, app)
 	snap := focusSystemsTile(t, app, "ColecoVision", func(s Snapshot) bool { return s.Room.Destination.Kind == rooms.KindFamily })
-	if d := snap.Room.Destination; d.RoomID != colecoArcadeRoomID || d.Confirm() != rooms.ConfirmEnterRoom {
+	if d := snap.Room.Destination; d.RoomID != coreRoomID || d.Confirm() != rooms.ConfirmEnterRoom {
 		t.Fatalf("Coleco family %+v", d)
 	}
 	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "Coleco Arcade room", func(s Snapshot) bool {
-		return s.Room.ID == colecoArcadeRoomID && s.Room.Open
+	waitFor(t, app, "Coleco system view", func(s Snapshot) bool {
+		return s.Room.ID == coreRoomID && s.Room.Open && roomTextHas(s, "COLECOVISION")
 	})
 }
 

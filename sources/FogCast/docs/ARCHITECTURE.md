@@ -1282,8 +1282,8 @@ entries are not indexed on the hardware platform named `coleco`. While idle,
 Tab/Search opens that same filtered platform shelf, including after Stop, so
 installed Coleco packages remain visible in the ordinary library browser. The
 native-pixel shell also requires its matching Direct or Scanlines video part.
-The ColecoVision tile on Home opens `example.coleco-arcade`, which launches
-through the library and composes the selected video part. Other local cores
+The ColecoVision tile on Home opens the system view like every family; a
+cartridge row launches through the library and composes the selected video part. Other local cores
 that need a part still report incomplete display setup there.
 
 Operator/diagnostics CLI:
@@ -1710,8 +1710,8 @@ failed refresh clears both the shelf rows and list widget so Set up cannot open
 a stale entry.
 
 The **system view** (`example.core`, `widgets.core_screen`) is what Home's
-SYSTEMS wall opens for every family whose core's catalog presentation names no
-room of its own (ColecoVision names `example.coleco-arcade`). A core with no
+SYSTEMS wall opens for every family, ColecoVision included (its cartridges
+are its games; the drive row names the cartridge). A core with no
 presentation gets the same view: the view adds it as a bare row
 (`systems.add_bare`), named by `room.core_name`. It draws in the theme's tokens and faces on
 stdlib retro's whole-pixel grid. The header names the family; its model row
@@ -3821,8 +3821,7 @@ family id until the official catalog publishes icons, and a family with
 neither draws its mark.
 
 A family tile summarizes its models and readiness. Its Open action enters the
-room the core's catalog `presentation.room` names (`example.coleco-arcade`
-for ColecoVision), or the system view (`example.core`) when it names none, with a machine entry's
+system view (`example.core`); a catalog `presentation.room` is not read. It opens with a machine entry's
 `game_id` and `core_id`; it never
 launches a core directly. When a family needs firmware, Open enters that same
 view, where setup and firmware controls are available. Details groups the models by state and shows the library

@@ -64,7 +64,7 @@ func (r *Instance) installRoom() *lua.LTable {
 	}))
 	// room.core_presentations() lists the installed cores whose catalog
 	// entry carries machine copy, in catalog order: id, label, family_id,
-	// family_label, mark, model, media, disk, cassette, hint, drive, room,
+	// family_label, mark, model, media, disk, cassette, hint, drive,
 	// maker, year, system, origin, core_class, shelf, icon (the icon blob's digest when the entry names
 	// one; pass it to image.core_icon) and facts ({label, value} pairs).
 	// stdlib/systems.lua builds its rows
@@ -416,7 +416,7 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 		for k, v := range map[string]string{
 			"id": c.CoreID, "label": c.Label, "family_id": c.FamilyID, "family_label": p.FamilyLabel,
 			"mark": p.Mark, "model": p.Model, "media": p.Media, "disk": p.Disk,
-			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive, "room": p.Room,
+			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive,
 			"maker": p.Maker, "year": p.Year, "system": c.System, "origin": string(c.Origin),
 			"core_class": string(c.CoreClass),
 		} {

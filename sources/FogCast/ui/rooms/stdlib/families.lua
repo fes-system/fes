@@ -60,14 +60,9 @@ local ART = {
   ["fes.pc386"] = { mark = "386", short = "PC 386", ground = "#6E8F80" },
 }
 
--- A family tile opens the system view (example.core), with or without a
--- catalog presentation, unless the core's presentation names a room of its
--- own (the ColecoVision's cartridge library).
+-- Every family tile opens the system view (example.core), with or without
+-- a catalog presentation.
 local SYSTEM_VIEW = "example.core"
-local function room_for(core_id)
-  local row = systems.by_id[core_id]
-  return row and row.room or SYSTEM_VIEW
-end
 
 function M.hash(s)
   local h = 7
@@ -297,7 +292,7 @@ function M.publish(f)
   destination.set{
     kind = "family",
     label = f.label,
-    room_id = room_for(core_id),
+    room_id = SYSTEM_VIEW,
     core_id = core_id,
     game_id = machine and machine.game_id or "",
     availability = availability,

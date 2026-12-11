@@ -343,6 +343,7 @@ local function title_of(g)
 end
 local function media_word(g)
   if g.media_role == "disk" then return "Disk" end
+  if g.media_role == "cartridge" then return "Cartridge" end
   if g.media_role == "cassette" then return spec().disk and "Tape" or ((spec().media or ""):match("^%a+") or "Tape") end
   return ""
 end
@@ -907,6 +908,7 @@ local function drive_part()
   y = y + 11
   local role = drive_role(game)
   local lead = role == "disk" and (spec().drive or "Drive") or (role == "cassette" and "Cassette")
+    or (role == "cartridge" and "Cartridge")
     or (spec().disk and "Media" or spec().drive or "Cassette")
   local name = drive_name(game)
   local can_change = can_change_media(game)

@@ -942,3 +942,21 @@ func TestCoreScreenAboutScrollsToItsLastLine(t *testing.T) {
 		t.Fatal("About closed while scrolling")
 	}
 }
+
+// The ColecoVision opens the same view: its cartridges are its games and
+// the drive row names the cartridge.
+func TestCoreScreenListsColecoCartridges(t *testing.T) {
+	cart := preparedComputer("coleco-cart", "Cosmic Crate", "fes.coleco")
+	cart.CoreEntryKind, cart.PackageID, cart.MediaID, cart.MediaRole = "title", strings.Repeat("c", 64), strings.Repeat("5", 64), "cartridge"
+	r := loadCoreScreen(t, &fakeServices{games: []hostclient.Game{cart}}, "", "fes.coleco", Options{})
+	text := frameText(stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Cosmic Crate") }))
+	for _, want := range []string{"Cartridge\n", "cartridge\n", "1 in your library\n", "Start\n"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("Coleco view is missing %q:\n%s", want, text)
+		}
+	}
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != cart.ID {
+		t.Fatalf("cartridge launch %+v", acts)
+	}
+}
