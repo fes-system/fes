@@ -197,8 +197,11 @@ per product and aligns the terms to 30 bits through pipelined coarse and
 fine shifts. The accumulator adds the rounded terms in order. Both vector
 instructions report inexact because intermediate results have finite width.
 
-FSRRA computes one digit per clock through its narrow restoring loop. It
-retains 30 root digits before division, then rounds the reciprocal once.
+FSRRA computes two bits per clock in its narrow restoring loop. Each
+iteration tests digits 1, 2 and 3 in parallel and takes the largest one
+that leaves a nonnegative remainder, or zero if none fits. It computes
+30 root bits in 15 iterations and 26 reciprocal bits in 13 iterations,
+then rounds once. The wider loop for FSQRT and FDIV is unchanged.
 FSCA uses the low 16 bits of FPUL as a fraction of a revolution. It
 interpolates one quarter-wave table for both sine and cosine and commits
 the register pair together. The high 27 bits of each ROM word hold
