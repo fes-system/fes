@@ -213,9 +213,15 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
         const auto count = [suite](unsigned sample, unsigned full) { return suite == Suite::DosSample ? sample : full; };
         expected[0x60] = count(3, 4853);
         expected[0x61] = count(3, 4831);
+        expected[0x6c] = count(14, 1652);
+        expected[0x6d] = count(14, 1559);
+        expected[0x6e] = count(14, 1652);
+        expected[0x6f] = count(14, 1563);
         expected[0x9b] = count(1, 5000);
         expected[0x9c] = count(2, 4847);
         expected[0x9d] = count(2, 4850);
+        expected[0xc8] = count(16, 3959);
+        expected[0xc9] = count(2, 3769);
         expected[0xd4] = count(5, 4834);
         expected[0xd5] = count(6, 4845);
         expected[0xd7] = count(10, 4379);
@@ -1609,19 +1615,21 @@ void ExternalInterrupt(Vfes_286 &dut) {
 void InterruptibleRep(Vfes_286 &dut) {
     // INTR arrives during element two. The last CMPSB case ends on its
     // comparison despite nonzero CX. Only that case must skip the prefixes.
-    enum { Movs, Stos, Cmps, CmpsEnd };
-    for (auto test : {Movs, Stos, Cmps, CmpsEnd}) for (unsigned waits : {0, 2}) {
+    enum { Movs, Stos, Cmps, CmpsEnd, Ins, Outs };
+    for (auto test : {Movs, Stos, Cmps, CmpsEnd, Ins, Outs}) for (unsigned waits : {0, 2}) {
         Memory mem;
         mem.code_waits = mem.data_waits = waits;
         const bool backwards = test == Stos, compare = test == Cmps || test == CmpsEnd;
         const unsigned count = test == CmpsEnd ? 2 : compare ? 3 : 4;
         const unsigned size = compare ? 1 : 2;
         const unsigned flags = backwards ? 0x602 : 0x202;
-        const auto si = [&](unsigned n) { return 0x301 + (backwards ? 0 : n * size); };
-        const auto di = [&](unsigned n) { return backwards ? 0x407 - 2 * n : 0x401 + n * size; };
+        const bool dest_only = backwards || test == Ins;
+        const auto si = [&](unsigned n) { return 0x301 + (dest_only ? 0 : n * size); };
+        const auto di = [&](unsigned n) { return backwards ? 0x407 - 2 * n : 0x401 + (test == Outs ? 0 : n * size); };
+        const uint8_t opcode = test == Ins ? 0x6d : test == Outs ? 0x6f : compare ? 0xa6 : backwards ? 0xab : 0xa5;
         const uint8_t caller[] {
             0xbc,0x00,0x02, 0xbe,0x01,0x03, 0xbf,uint8_t(di(0)),0x04, // SP, SI, DI
-            0x2e,0xf3,uint8_t(compare ? 0xa6 : backwards ? 0xab : 0xa5), // CS: REP
+            0x2e,0xf3,opcode, // CS: REP
             0x89,0x36,0x20,0x05, 0x89,0x3e,0x22,0x05, 0xf4 // save SI, DI and halt
         };
         const uint8_t handler[] {
@@ -1638,12 +1646,13 @@ void InterruptibleRep(Vfes_286 &dut) {
         }
         const auto word = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
         Begin(dut, true, 0x1000, 0, 0x5a, 4, flags);
-        unsigned acks = 0;
+        unsigned acks = 0, ports = 0;
         for (unsigned t = 0; t < 1024 && !dut.halted && !dut.unsupported; ++t) {
-            if (dut.phase == Ts && dut.status == (backwards ? MemWrite : MemRead) &&
-                dut.address == (backwards ? di(1) : 0x10000 + si(1))) dut.intr = 1;
+            if (dut.phase == Ts && dut.status == (dest_only ? MemWrite : MemRead) &&
+                dut.address == (dest_only ? di(1) : 0x10000 + si(1))) dut.intr = 1;
             if (dut.phase == Ts && dut.status == Inta) {
-                Require(dut.cx == 2 && mem.operands.size() == (test == Movs ? 8 : 4),
+                Require(dut.cx == 2 && mem.operands.size() == (test == Movs ? 8 : 4) &&
+                        ports == (test == Ins || test == Outs ? 2 : 0),
                         "REP must acknowledge only after two complete elements");
                 ++acks;
             }
@@ -1651,6 +1660,14 @@ void InterruptibleRep(Vfes_286 &dut) {
                 dut.ready = 1;
                 dut.rdata = 0x5a;
                 if (!dut.lanes) dut.intr = 0;
+                Clock(dut);
+            } else if (dut.phase == Tc && (dut.status == Read || dut.status == Write)) {
+                Require(dut.address == 0 && dut.lanes == 3 && ports < count &&
+                        dut.status == (test == Ins ? Read : Write), "unexpected REP port transfer");
+                dut.ready = 1;
+                dut.rdata = word(0x10000 + si(0) + ports * size);
+                if (test == Outs) Require(dut.wdata == dut.rdata, "REP OUTSW word across IRET");
+                ++ports;
                 Clock(dut);
             } else mem.Step(dut);
         }
@@ -1674,10 +1691,11 @@ void InterruptibleRep(Vfes_286 &dut) {
                 ++dst;
             }
         }
-        Require(src == (backwards ? 0 : count * size) && dst == count * size,
+        Require(src == (dest_only ? 0 : count * size) && dst == (test == Outs ? 0 : count * size) &&
+                ports == (test == Ins || test == Outs ? count : 0),
                 "REP transferred a byte twice or skipped one");
-        for (unsigned n = 0; !compare && n < count; ++n)
-            Require(word(di(n)) == (backwards ? (n < 2 ? 0x5a : 0xa5) : word(0x10000 + si(n))),
+        for (unsigned n = 0; !compare && test != Outs && n < count; ++n)
+            Require(word(di(n)) == (backwards ? (n < 2 ? 0x5a : 0xa5) : word(0x10301 + n * size)),
                     "REP word data before or after IRET");
     }
 }
@@ -2232,6 +2250,227 @@ void StackTransfers(Vfes_286 &dut) {
         Require(dut.unsupported && !dut.ip && mem.operands.empty(), "stack word crossed SS:FFFF");
     }
     std::cout << "PC286 native: " << runs << " PUSHA/POPA stack, READY and HOLD cases PASS\n";
+}
+
+// Independently expand the operands into individual 286 bus cycles. In
+// particular, an odd port uses A16 on its second beat at FFFFh, while an
+// invalid memory word must stop INS before its destructive port read.
+void StringPorts(Vfes_286 &dut) {
+    struct Beat { unsigned status, addr, lanes, data; };
+    unsigned runs = 0;
+    for (unsigned op : {0x6c,0x6d,0x6e,0x6f}) for (bool reverse : {false,true})
+    for (unsigned port : {0x60,0xffff}) for (unsigned prefix : {0,0xf2,0xf3})
+    for (unsigned start : {0,1,0xfffd,0xfffe,0xffff}) {
+        const bool input = op < 0x6e, wide = op & 1;
+        const unsigned flags = reverse ? 0x4d7 : 0xd7;
+        const unsigned count = prefix == 0xf2 && start == 0xffff ? 0 : 3;
+        const unsigned base = input ? 0x50000 : prefix ? 0x40000 : 0x30000;
+        std::vector<uint8_t> program;
+        if (prefix) program = {0x36,uint8_t(prefix)}; // SS applies to OUTS only
+        program.push_back(op);
+        program.push_back(0xf4);
+        std::vector<Beat> beats;
+        auto operand = [&](unsigned status, unsigned addr, unsigned value) {
+            if (!(addr & 1)) beats.push_back({status,addr,wide ? 3u : 1u,value});
+            else {
+                beats.push_back({status,addr,2,(value & 255) << 8});
+                if (wide) beats.push_back({status,addr+1,1,value >> 8});
+            }
+        };
+        unsigned index = start, left = count;
+        bool fault = false;
+        while (!prefix || left) {
+            if (wide && index == 0xffff) { fault = true; break; }
+            unsigned value = 0x369c + 0x107 * left;
+            operand(input ? Read : MemRead, input ? port : base+index, value);
+            operand(input ? MemWrite : Write, input ? base+index : port, value);
+            index = (index + (reverse ? -1 : 1) * (wide ? 2 : 1)) & 0xffff;
+            if (!prefix) break;
+            --left;
+        }
+        for (unsigned waits : {0,2}) {
+            unsigned baseline = 0;
+            for (unsigned offset = 0; offset <= baseline; ++offset) {
+                BeginRegisters(dut, true, 0, 0, {0, count, port, 0, 0, 0, start, start},
+                               flags, 0x3000, 0x4000, 0x5000);
+                BusHold request{offset};
+                unsigned tick = 0, next = 0, pending = 0;
+                for (; tick < 240 && (!dut.halted || request.Pending()) && !dut.unsupported; ++tick) {
+                    request.Drive(dut, tick);
+                    if (wide && dut.hlda && next)
+                        Require(beats[next-1].lanes != 2, "HOLD split string I/O word");
+                    dut.ready = dut.phase == Tc;
+                    dut.rdata = 0x9090;
+                    if (dut.phase == Tc && dut.status == Code) {
+                        unsigned a = dut.address & ~1u;
+                        if (a+1 < program.size()) dut.rdata = program[a] | (program[a+1] << 8);
+                    }
+                    if (dut.phase != Ti && (dut.status == Read || dut.status == Write ||
+                                            dut.status == MemRead || dut.status == MemWrite)) {
+                        const auto &b = beats.at(next);
+                        Require(dut.status == b.status && dut.address == b.addr && dut.lanes == b.lanes,
+                                "string I/O operand order or lanes");
+                        if (dut.phase == Ts) pending = waits;
+                        else {
+                            if (b.status == Write || b.status == MemWrite)
+                                Require(((dut.wdata ^ b.data) & LaneMask(b.lanes)) == 0, "string I/O data");
+                            if (pending) { --pending; dut.ready = 0; }
+                            else { dut.rdata = b.data; ++next; }
+                        }
+                    }
+                    Clock(dut);
+                }
+                Require(dut.unsupported == fault && dut.halted != fault &&
+                        dut.ip == (fault ? 0 : program.size()) && next == beats.size() &&
+                        dut.cx == left && dut.flags == flags && dut.register_image[1] == port &&
+                        dut.register_image[3] == (input ? (index << 16) | start : (start << 16) | index),
+                        "string I/O count, indices, flags or completion");
+                if (!offset) baseline = tick-1;
+                ++runs;
+            }
+        }
+    }
+    std::cout << "PC286 native: " << runs << " string I/O wait, HOLD, segment and wrap checks PASS\n";
+}
+
+void StringPortTiming(Vfes_286 &dut) {
+    // Intel 210498-005, aligned memory and ports with queued instructions.
+    for (unsigned op : {0x6c,0x6d,0x6e,0x6f}) for (bool repeat : {false,true})
+    for (unsigned count : {0u,1u,2u,3u,9u}) {
+        if (!repeat && count != 1) continue;
+        const uint8_t program[] = {0x90,0x90,uint8_t(repeat ? 0xf3 : 0x90),uint8_t(op),0x41,0xf4};
+        BeginRegisters(dut, true, 0, 0, {0,count,0x60}, 2, 0x3000, 0x4000, 0x5000);
+        unsigned begin = 0, end = 0;
+        for (unsigned tick = 1; tick < 160 && !dut.halted && !dut.unsupported; ++tick) {
+            const auto prior = dut.ip;
+            dut.ready = dut.phase == Tc;
+            unsigned a = dut.address & ~1u;
+            dut.rdata = dut.status == Code && a + 1 < sizeof(program)
+                            ? program[a] | (program[a+1] << 8) : 0x9090;
+            Clock(dut);
+            if (prior == (repeat ? 1 : 2) && dut.ip == (repeat ? 2 : 3)) begin = tick;
+            if (prior == 4 && dut.ip == 5) end = tick;
+        }
+        // Exclude the three clocks of the NOP before the string.
+        Require(dut.halted && begin && end && end-begin-3 == 5 + (repeat ? 4 * count : 0),
+                "queued string I/O timing");
+    }
+}
+
+void ProcedureTiming(Vfes_286 &dut) {
+    Memory mem;
+    for (unsigned level : {0u,1u,2u,3u,4u,31u}) {
+        const uint8_t program[] = {
+            0x90,0x90,0xc8,0x12,0x00,uint8_t(level),0x41,0xc9,0x41,0xf4
+        };
+        std::copy(std::begin(program), std::end(program), mem.bytes.begin());
+        BeginRegisters(dut, true, 0, 0, {0,0,0,0,0x800,0x200}, 2, 0, 0x3000, 0);
+        unsigned begin = 0, middle = 0, last = 0;
+        mem.tick = 0;
+        for (unsigned tick = 1; tick < 256 && !dut.halted && !dut.unsupported; ++tick) {
+            const auto prior = dut.ip;
+            mem.Step(dut);
+            if (prior == 1 && dut.ip == 2) begin = tick;
+            if (prior == 6 && dut.ip == 7) middle = tick;
+            if (prior == 8 && dut.ip == 9) last = tick;
+        }
+        // Intel 210498-005, aligned memory with no waits. Subtract
+        // the first witness instruction (NOP or INC CX) in each pair.
+        const unsigned clocks = level == 0 ? 11 : level == 1 ? 15 : 12 + 4*level;
+        Require(dut.halted && !dut.unsupported && begin && middle - begin == 3 + clocks &&
+                last - middle == 2 + 5, "queued ENTER/LEAVE timing");
+    }
+}
+
+void ProcedureFrames(Vfes_286 &dut) {
+    // Capture SP and BP between ENTER and LEAVE. Different segment
+    // selectors catch use of DS (including a deliberate DS override).
+    constexpr unsigned base = 0x30000;
+    Memory mem;
+    const auto address = [](unsigned offset) { return base + (offset & 0xffff); };
+    struct Frame { unsigned sp, bp, level, locals; };
+    unsigned runs = 0;
+    for (auto [sp, bp, level, locals] : {
+             Frame{0, 0x2345, 0, 0}, Frame{0x41, 0xc000, 1, 0xffff},
+             Frame{6, 0x201, 3, 0x10}, Frame{0x801, 0x600, 0xe2, 0x132},
+             Frame{0x303, 0x505, 3, 7}, Frame{0x1000, 0, 31, 0x48},
+             Frame{0x80, 0x80, 4, 9}}) {
+        const unsigned n = level & 31;
+        const uint8_t program[] = {
+            0x3e,0xc8,uint8_t(locals),uint8_t(locals >> 8),uint8_t(level),
+            0x89,0xe0,0x89,0xe9,0xc9,0xf4
+        };
+        std::copy(std::begin(program), std::end(program), mem.bytes.begin());
+        std::array<uint8_t,65536> original{};
+        for (unsigned i = 0; i < original.size(); ++i) original[i] = uint8_t(i ^ (i >> 8));
+        auto expected = original;
+        auto put = [&](unsigned offset, unsigned word) {
+            expected[offset & 0xffff] = uint8_t(word);
+            expected[(offset+1) & 0xffff] = uint8_t(word >> 8);
+        };
+        // The last case aliases the caller's display. Model the words
+        // in transfer order, including reads of a just-written pointer.
+        put(sp-2, bp);
+        for (unsigned i = 1; i < n; ++i) {
+            const unsigned pos = (bp - 2*i) & 0xffff;
+            put(sp - 2*i - 2, expected[pos] | (expected[pos+1] << 8));
+        }
+        if (n) put(sp - 2*n - 2, sp - 2);
+        for (unsigned waits : {0u, 3u}) {
+            mem.data_waits = waits;
+            unsigned baseline = 0;
+            for (unsigned offset = 0; offset <= baseline; ++offset) {
+                std::copy(original.begin(), original.end(), mem.bytes.begin() + base);
+                BeginRegisters(dut, true, 0, 0, {0,0,0,0,sp,bp}, 0xcd7, 0x1000, 0x3000, 0x5000);
+                mem.tick = 0;
+                mem.operands.clear();
+                BusHold request{offset};
+                while (mem.tick < 1200 && (!dut.halted || request.Pending()) && !dut.unsupported) {
+                    request.Drive(dut, mem.tick);
+                    if (dut.hlda && !mem.operands.empty())
+                        Require(mem.operands.back().lanes != 2, "HOLD split ENTER/LEAVE word");
+                    mem.Step(dut);
+                }
+                Require(dut.halted && !dut.unsupported && !request.Pending() && dut.ip == sizeof(program)
+                        && dut.flags == 0xcd7, "ENTER/LEAVE completion");
+                Require(dut.register_image[0] == (((sp-2) << 16) | ((sp - 2 - 2*n - locals) & 0xffff)) &&
+                        dut.register_image[2] == ((bp << 16) | sp), "ENTER/LEAVE frame pointers");
+                Require(std::equal(expected.begin(), expected.end(), mem.bytes.begin() + base),
+                        "ENTER display contents");
+                unsigned beat = 0;
+                auto word = [&](unsigned status, unsigned at) {
+                    for (unsigned i = 0; i <= (at & 1); ++i) {
+                        const auto &b = mem.operands.at(beat++);
+                        Require(b.status == status && b.addr == address(at) + i &&
+                                b.lanes == (at & 1 ? 2-i : 3), "ENTER/LEAVE stack bus order");
+                    }
+                };
+                word(MemWrite, sp-2);
+                for (unsigned i = 1; i < n; ++i) {
+                    word(MemRead, bp - 2*i);
+                    word(MemWrite, sp - 2*i - 2);
+                }
+                if (n) word(MemWrite, sp - 2*n - 2);
+                word(MemRead, sp-2);
+                Require(mem.operands.size() == beat, "extra frame transfer");
+                if (!offset) baseline = mem.tick-1;
+                ++runs;
+            }
+        }
+    }
+    for (auto [sp,bp,level,locals] : {Frame{1,0,0,0}, Frame{5,0,2,0},
+                                      Frame{0,3,3,0}, Frame{0,0xffff,0,0}}) {
+        mem.bytes[0] = bp == 0xffff ? 0xc9 : 0xc8;
+        mem.bytes[1] = uint8_t(locals);
+        mem.bytes[2] = 0;
+        mem.bytes[3] = uint8_t(level);
+        BeginRegisters(dut, true, 0, 0, {0,0,0,0,sp,bp}, 2, 0, 0x3000, 0);
+        mem.operands.clear();
+        for (unsigned t = 0; t < 64 && !dut.unsupported; ++t) mem.Step(dut);
+        Require(dut.unsupported && !dut.ip && mem.operands.empty() &&
+                dut.register_image[2] == ((bp << 16) | sp), "cross-limit frame partially applied");
+    }
+    std::cout << "PC286 native: " << runs << " ENTER/LEAVE stack, READY and HOLD cases PASS\n";
 }
 
 void TestImmediate(Vfes_286 &dut) {
@@ -3040,6 +3279,10 @@ int main(int argc, char **argv) {
         ControlOperands(dut);
         StackMultiple(dut);
         StackTransfers(dut);
+        StringPorts(dut);
+        StringPortTiming(dut);
+        ProcedureFrames(dut);
+        ProcedureTiming(dut);
         TestImmediate(dut);
         ExchangeMemory(dut);
         NegateAndFlagTransfer(dut);

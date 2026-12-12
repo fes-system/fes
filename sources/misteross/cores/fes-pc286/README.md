@@ -324,8 +324,8 @@ from the older sweep below.
 
 ### Instructions exercised by DOS
 
-The [40 offline cases](sim/reference/harris-dos.tsv) cover stack
-transfers, FLAGS, decimal conversion, byte lookup and coprocessor
+The [114 offline cases](sim/reference/harris-dos.tsv) cover stack
+transfers, FLAGS, decimal conversion, byte lookup, string I/O and coprocessor
 probes. The bench checks the complete FLAGS word for this group.
 
 #### Byte lookup and decimal conversion
@@ -372,6 +372,44 @@ implicit stack address calculation. Real-mode POPF and IRET leave
 the top four flag bits clear. A DOS memory manager can test those
 bits to distinguish the 286 from a 386. The directed test sets and
 clears the writable bits and checks both paths with PUSHF.
+
+#### Procedure stack frames
+
+CheckIt 2.1 reads the machine status word and executes `ENTER 0,0`
+during its hardware scan. ENTER pushes BP and uses the low five bits
+of the nesting level. A nonzero level copies the caller's pointers
+in order from SS, then pushes the new frame pointer. The CPU can
+start each stack write on the preceding read's last READY clock,
+including when their word alignments differ. LEAVE restores both
+SP and BP. A word crossing SS:FFFF still stops the core before any
+operand transfer. Stack fault delivery remains open.
+
+The [Intel reference manual](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=248)
+gives 11, 15 and 12 + 4n clocks for queued ENTER at levels 0, 1
+and n ≥ 2. The directed tests check these counts and five clocks for
+LEAVE on aligned RAM without waits. They also check 1,184 combinations
+of alignment, stack wrap, overlapping frames, READY and HOLD. The
+unprefixed hardware replay matches 3,939 of 3,959 ENTER records and
+all 3,769 LEAVE records. The remaining 20 each have one extra idle
+clock in the RTL.
+
+#### String I/O
+
+Civilization uses `REP OUTSB` to program the VGA palette at 3C9h.
+INS transfers from DX to ES:DI. OUTS uses DS:SI or its segment
+override and writes to DX. Only the memory index steps with DF.
+A word at port FFFFh carries into address bit 16. A word at memory
+offset FFFFh stops before touching the port, even on a later iteration.
+An interrupt between elements stacks the address of the first prefix.
+
+With queued instructions, aligned words and no waits, the tests check
+five clocks for a single transfer and
+[5 + 4 × CX for REP](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=300).
+The directed bench checks 12,544 combinations of direction, alignment,
+count, segment, READY and HOLD. It also interrupts INSW and OUTSW on
+the second element and resumes with IRET. The cold replay matches
+6,423 of 6,426 records with no prefix or a single F2h or F3h prefix.
+All three differences include an extra idle clock in the RTL.
 
 #### Empty 287 socket
 
@@ -446,8 +484,8 @@ The strict match count for this set rose from 7,089 to 28,885.
 | Other MOV r16,imm16 | 34,830 | 170 | 0 |
 | Additional ports | 28,885 | 204 | 2 |
 | Additional short branches | 84,506 | 36 | 0 |
-| DOS opcodes | 42,355 | 11 | 0 |
-| Total | 289,904 | 666 | 2 |
+| DOS opcodes | 56,486 | 33 | 1 |
+| Total | 304,035 | 688 | 3 |
 
 The branch set adds 14 Jcc opcodes, LOOPNE, LOOPE and JCXZ. It exposed
 a three-clock error in all 4,601 JCXZ fall-throughs. Their HALT starts
@@ -469,20 +507,21 @@ The rule uses no RTL results. Before replay it predicted 31 discrepancies
 at T17 for Jcc and five at T18 for LOOPcc. All 36 matched by hash and
 clock. The separate JCXZ errors had no such pin pattern.
 
-Across the six tables, both signals lost their lead in 664 records.
-Only the address did so in 88 case 952, 60 case 3439 and 9C case 1198.
-Only the status did so in EF case 4927. Together they identify all 668 first discrepancies,
-including two with additional problems. E7 case 1100 starts OUT at
+Across the six tables, both signals lost their lead in 685 records.
+Only the address did so in 88 case 952, 60 case 3439, 9C case 1198
+and C8 case 1373. Only the status did so in EF case 4927 and 6F case 332.
+Together they identify all 691 first discrepancies,
+including three with additional problems. E7 case 1100 starts OUT at
 T8 and records 0000h at T9 without an I/O write strobe despite AX=F6CAh.
-EF case 4927 reports C00007h at HALT at T10, where every other record
-reports 000002h. Both remain failures. These observations cannot
+EF case 4927 and 6F case 332 report C00007h at HALT at T10 and T14
+respectively. All three remain failures. These observations cannot
 distinguish a capture problem from silicon behavior. The diagnostic
 never shifts a sample or changes the CPU's timing.
 
 Run the following from `sources/misteross` after building the native
 bench. Without a log, the diagnostic prints predictions before replay.
 Each full replay returns failure on every unresolved difference. The
-port diagnostic also returns failure for the two non-timing differences.
+port and DOS diagnostics also return failure for non-timing differences.
 
 ```sh
 r=cores/fes-pc286/sim/reference
@@ -596,7 +635,12 @@ model to the FAT16 machine. FreeCOM loads an assembled `ATVGA.COM` from
 the disk. The guest verifies that INT 14h and INT 17h return timeout
 status for the absent serial and parallel ports. It also checks that
 the INT 16h keyboard probes used by KEYB leave AH unchanged for
-unsupported enhanced and 122-key services.
+unsupported enhanced and 122-key services. With interrupts disabled,
+it polls INT 1Ah until the tick count changes and checks IF on return.
+CheckIt 2.1 uses this pattern during its hardware scan. As in the
+[IBM AT BIOS](https://github.com/Gawlas/IBM-PC-BIOS/blob/master/IBM%20PC%20AT/AT%20BIOS%20V3/BIOS2.ASM#L83-L102),
+the clock handler allows a pending IRQ0 to run while keeping the
+tick access itself atomic. IRET restores the caller's IF.
 Through INT 13h it writes two sectors from an odd address
 into the unused gap before the partition, then reads them back into a
 different buffer. The bench checks the 512 PIO writes, all 128 backing
@@ -1042,14 +1086,29 @@ recording in Hz and cents. A positive delta means the simulation is
 sharp. Noise, harmonics or resampling can bias a short window. Repeat
 measurements on several notes. The WAV supplies no ISA or gate timing.
 
-#### Standalone DOS probe
+#### Standalone DOS probes
 
-Build the [speaker probes](sim/warm286.S) and [XMS memory test](sim/xms286.S)
+Build the [speaker probes](sim/warm286.S), [CPU and BIOS probe](sim/frame286.S)
+and [XMS memory test](sim/xms286.S)
 with GNU binutils for x86 from `sources/misteross`. None needs game files.
 
 ```sh
 make pc286-probes
 ```
+
+##### FRAME286
+
+Copy `build/sim/fes-pc286-native/FRAME286.COM` to a test disk and run
+it under real-mode DOS at 12 MHz with the standard timer rate. Look for
+`FRAME286 PASS SMSW ENTER LEAVE XLAT AAM PUSHA POPA AAD TICKS` and
+exit code 0. Failure returns 1 and identifies the stage.
+
+1. Check real mode, a level-zero frame and a nested level-three display.
+   Verify both caller locals and the restored SP and BP.
+2. Look up 45 in a byte table, split it into decimal digits, save and
+   restore them on the stack, then recombine them.
+3. Poll INT 1Ah with interrupts disabled. Check that the BIOS tick
+   advances within 8,192 calls and each call restores IF clear.
 
 ##### XMS286
 

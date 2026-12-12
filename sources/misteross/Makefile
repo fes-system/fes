@@ -3042,9 +3042,11 @@ pc286-probes:
 	$(AS) --32 -o $(PC286_NATIVE_BUILD)/warm286.o $(PC286)/sim/warm286.S
 	$(AS) --32 --defsym LUTE286=1 -o $(PC286_NATIVE_BUILD)/lute286.o $(PC286)/sim/warm286.S
 	$(AS) --32 -o $(PC286_NATIVE_BUILD)/xms286.o $(PC286)/sim/xms286.S
+	$(AS) --32 -I$(PC286)/sim -o $(PC286_NATIVE_BUILD)/frame286.o $(PC286)/sim/frame286.S
 	$(LD) -m elf_i386 -Ttext=0x100 --oformat=binary -o $(PC286_NATIVE_BUILD)/WARM286.COM $(PC286_NATIVE_BUILD)/warm286.o
 	$(LD) -m elf_i386 -Ttext=0x100 --oformat=binary -o $(PC286_NATIVE_BUILD)/LUTE286.COM $(PC286_NATIVE_BUILD)/lute286.o
 	$(LD) -m elf_i386 -Ttext=0x100 --oformat=binary -o $(PC286_NATIVE_BUILD)/XMS286.COM $(PC286_NATIVE_BUILD)/xms286.o
+	$(LD) -m elf_i386 -Ttext=0x100 --oformat=binary -o $(PC286_NATIVE_BUILD)/FRAME286.COM $(PC286_NATIVE_BUILD)/frame286.o
 
 pc286-test-rom:
 	mkdir -p $(PC286_NATIVE_BUILD)

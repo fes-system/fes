@@ -351,8 +351,13 @@ keyboard:
 
 .org 0x600, 0xf4
 rtc:
+    /* AT callers can poll the tick count with IF clear. Let a pending
+     * IRQ0 run after STI's shadow, then make the BDA or CMOS access
+     * atomic. IRET restores the caller's interrupt flag. */
+    sti
     /* Deterministic BCD CMOS registers, not a ticking RTC. */
     testb %ah, %ah
+    cli
     je .Lclock_ticks
     cmpb $1, %ah
     je .Lclock_set_ticks
@@ -413,6 +418,7 @@ rtc:
     popw %ds
     popw %ax
 .Lclock_success:
+    sti
     pushw %bp
     movw %sp, %bp
     andw $0xfffe, 6(%bp)

@@ -8,8 +8,8 @@ module fes_286_data (
     input  wire        start, write, word_access,
     input  wire [23:0] linear,
     input  wire [15:0] store_data,
-    // PUSHA/POPA and descriptor stores keep direction and alignment.
-    input  wire        chain,
+    // ENTER and string I/O can change both direction and alignment.
+    input  wire        chain, next_write,
     input  wire [23:0] next_linear,
     input  wire [15:0] next_store_data,
     output wire        busy, done, split,
@@ -31,13 +31,13 @@ module fes_286_data (
     // Tc. Latch it even when HOLD prevents immediate admission.
     wire following = done && chain;
     wire upper_half = (second && !following) || split;
-    wire selected_odd = operand_address[0] && !upper_half;
+    wire selected_odd = (following ? next_linear[0] : operand_address[0]) && !upper_half;
     wire [15:0] store = following ? next_store_data : operand_data;
 
     assign busy = active;
     assign done = finish && !split;
     assign request = active && (!waiting || split || following);
-    assign req_write = operand_write;
+    assign req_write = following ? next_write : operand_write;
     assign req_address = following ? next_linear : operand_address + 24'(upper_half);
     assign req_lanes = selected_odd ? 2'b10 :
                        (operand_word && !upper_half) ? 2'b11 : 2'b01;
@@ -46,7 +46,7 @@ module fes_286_data (
                        operand_word ? store : {8'd0, store[7:0]};
     assign load_data = second ? {bus_rdata[7:0], low_byte} :
                        operand_word ? bus_rdata :
-                       {8'd0, selected_odd ? bus_rdata[15:8] : bus_rdata[7:0]};
+                       {8'd0, operand_address[0] ? bus_rdata[15:8] : bus_rdata[7:0]};
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -77,6 +77,7 @@ module fes_286_data (
                 waiting <= chain && admitted;
                 second <= 0;
                 if (chain) begin
+                    operand_write <= next_write;
                     operand_address <= next_linear;
                     operand_data <= next_store_data;
                 end

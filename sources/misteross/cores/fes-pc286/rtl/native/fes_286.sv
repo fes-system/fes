@@ -39,9 +39,11 @@ module fes_286 (
         MEM_STORE, MEM_GPR, MEM_MOV_STORE, MEM_MOV_LOAD, MEM_SEG, MEM_MOVS_LOAD, MEM_MOVS_STORE, MEM_ALU_LOAD, MEM_ALU_STORE, MEM_CMP_IMMEDIATE,
         MEM_MULDIV_LOAD, MEM_SHIFT_LOAD, MEM_SHIFT_STORE, MEM_PTR_OFFSET, MEM_PTR_SEG,
         MEM_LODS, MEM_STOS, MEM_CMPS_SRC, MEM_CMPS_DST, MEM_SCAS,
+        INS_READ, INS_STORE, OUTS_LOAD, OUTS_WRITE,
         MEM_NOT_LOAD, MEM_NEG_LOAD, MEM_XCHG_LOAD, MEM_XCHG_STORE,
         STACK_PUSH, STACK_PUSH_LOAD, STACK_POP_GPR, STACK_POP_SEG, STACK_POP_FLAGS, STACK_POP_LOAD, STACK_POP_STORE,
         STACK_PUSHA, STACK_POPA, STACK_PUSH_FLAGS,
+        ENTER_SAVE, ENTER_READ, ENTER_COPY, ENTER_FRAME, STACK_LEAVE,
         STACK_CALL_IP, STACK_CALL_CS, NEAR_CALL_LOAD, NEAR_JUMP_LOAD, STACK_RET, STACK_RETF_IP, STACK_RETF_CS,
         INT_PUSH_FLAGS, INT_PUSH_CS, INT_PUSH_IP, INT_READ_IP, INT_READ_CS,
         IRET_READ_IP, IRET_READ_CS, IRET_READ_FLAGS,
@@ -71,6 +73,7 @@ module fes_286 (
     logic [15:0] pop_destination;
     logic mem_write, mem_word;
     logic [1:0] string_repeat;
+    logic ins_gap;
     logic [15:0] string_value;
     logic [23:0] mem_address;
     logic [15:0] mem_wdata, saved_next_ip, return_adjust;
@@ -82,6 +85,8 @@ module fes_286 (
     logic [2:0] stack_multi_index;
     wire stack_last = stack_multi_index == 7;
     wire [2:0] popa_index = 3'd0 - stack_multi_index;
+    logic [4:0] frame_left;
+    logic [15:0] frame_source, frame_target, frame_sp;
     logic [2:0] mem_dest, mem_alu_operation;
     logic mem_alu_dest_memory;
     logic [15:0] mem_alu_other;
@@ -273,7 +278,8 @@ module fes_286 (
     wire repeat_more = string_repeat != 0 && cx != 1 &&
                        (!cmp_string || alu_flags[3] == string_repeat[0]);
     wire repeat_boundary = eu == EU_DATA_WAIT && data_done && repeat_more &&
-                           mem_op inside {MEM_MOVS_STORE, MEM_LODS, MEM_STOS, MEM_CMPS_DST, MEM_SCAS};
+                           mem_op inside {MEM_MOVS_STORE, MEM_LODS, MEM_STOS, MEM_CMPS_DST, MEM_SCAS,
+                                          INS_STORE, OUTS_WRITE};
     wire intr_pending = (instruction_boundary || repeat_boundary) &&
                         intr_eligible && !intr_shadow && flags[IF_BIT] && !unsupported;
     wire take_intr = intr_pending && (!data_busy || repeat_boundary);
@@ -377,7 +383,12 @@ module fes_286 (
     // The operand latch retains the actual write through READY, independent
     // of the instruction boundary, and inhibits interrupt entry until done.
     wire unary_store = mem_op == MEM_ALU_STORE && mem_direct_unary;
+    // A single OUTS can retire on the last port Ts. A repeated transfer
+    // must finish the final Tc before committing CX or admitting INTR.
+    wire outs_retire = mem_op == OUTS_WRITE && string_repeat == 0 &&
+                       phase == 1 && status == IOW && (!mem_word || lanes != 2'b10);
     wire write_retire = (unary_store || mem_op == MEM_MOV_STORE || mem_op == STACK_PUSH_FLAGS ||
+                         (mem_op == INS_STORE && string_repeat == 0) ||
                          (mem_op == STACK_PUSHA && stack_last)) &&
                         ((mem_word && mem_address[0]) ?
                          accept && data_request && data_write && data_lanes == 2'b01 :
@@ -418,7 +429,27 @@ module fes_286 (
     wire restart = eu == EU_REDIRECT && clocks_left == 1;
     wire inta_request = eu == EU_INTA_REQ && clocks_left == 1;
     wire select_fetch = !load_request && !halt_status && !inta_request && !out_in && !data_request;
+    // String I/O uses the operand latch for both sides of each transfer.
+    // Port words may carry into A16. Only memory words check the segment
+    // limit, including the destination of INS before touching the port.
+    wire string_input = op[7:1] == 7'h36;
+    wire [15:0] string_index = string_input ? gpr[DI] : gpr[SI];
+    wire string_fault = word_op && string_index == 16'hffff;
+    wire string_start = dispatch && op[7:2] == 6'h1b && decoded[0].length == 1 && !data_busy && !string_fault;
+    wire [23:0] port_dx = {8'd0, gpr[DX]};
+    wire [15:0] string_next_index = (mem_op == INS_STORE ? gpr[DI] : gpr[SI]) + movs_step;
+    wire string_next_fault = mem_word && string_next_index == 16'hffff;
+    wire string_continue = repeat_more && !take_intr && !string_next_fault;
+    wire string_chain = eu == EU_DATA_WAIT &&
+                        (mem_op == OUTS_LOAD || (mem_op == INS_READ && !ins_gap) ||
+                         ((mem_op == OUTS_WRITE || mem_op == INS_STORE) && string_continue));
+    wire port_operand = mem_op == OUTS_WRITE || mem_op == INS_READ;
+    wire data_port = port_operand ^ (data_done && string_chain);
+    wire [23:0] string_next = !port_operand ? port_dx :
+                              mem_op == INS_READ ? seg_base[ES] + {8'd0, gpr[DI]} :
+                              string_base + {8'd0, string_next_index};
     wire [3:0] req_status = load_request ? MEMR : halt_status ? HALT : inta_request ? INTA : out_in ? (io_read ? IOR : IOW) :
+                            data_request && data_port ? (data_write ? IOW : IOR) :
                             data_request ? (data_write ? MEMW : MEMR) : CODE;
     // The local address pins carry FFFFh + 1 into A16. The AT I/O
     // decoder independently selects the low sixteen bits of the port.
@@ -451,32 +482,54 @@ module fes_286 (
     // PUSHF and POPF use the same implicit stack-address path. Their
     // single word can cross the segment limit only at offset FFFFh.
     wire stack_flags = op == 8'h9c || op == 8'h9d;
-    wire [15:0] stack_first = stack_flags ? (op[0] ? gpr[SP] : push_offset) :
+    wire stack_leave = op == 8'hc9;
+    wire [15:0] stack_first = stack_leave ? gpr[BP] : stack_flags ? (op[0] ? gpr[SP] : push_offset) :
                               gpr[SP] + (op[0] ? 16'd14 : 16'hfff0);
-    wire stack_start = dispatch && (op == 8'h60 || op == 8'h61 || stack_flags) && decoded[0].length == 1 &&
-                       !data_busy && (stack_flags ? stack_first != 16'hffff : !stack_fault);
+    wire stack_start = dispatch && (op == 8'h60 || op == 8'h61 || stack_flags || stack_leave) &&
+                       decoded[0].length == 1 && !data_busy &&
+                       (stack_flags || stack_leave ? stack_first != 16'hffff : !stack_fault);
     wire stack_chain = eu == EU_DATA_WAIT && (mem_op == STACK_PUSHA || mem_op == STACK_POPA) && !stack_last;
     wire [15:0] stack_next = gpr[SP] + (mem_op == STACK_PUSHA ? 16'hfff2 : 16'd0)
                              + {12'd0, stack_multi_index, 1'b0};
+    // ENTER pushes the old BP, copies level-1 words from SS:BP and
+    // ends a non-empty display with the new BP. Only odd word offsets
+    // can straddle FFFFh. Reject the entire transfer before any write.
+    wire [15:0] frame_depth = {10'd0, insn[28:24], 1'b0};
+    wire frame_fault = (gpr[SP][0] && gpr[SP] < frame_depth + 16'd2) ||
+                       (frame_depth > 2 && gpr[BP][0] && gpr[BP] < frame_depth - 16'd2);
+    // A split BP save fills the gap before the display. Between
+    // copies the read and write cycles follow each other without Ti.
+    wire frame_odd = gpr[SP][0] ^ seg_base[SS][0];
+    wire frame_chain = eu == EU_DATA_WAIT &&
+                       ((mem_op == ENTER_SAVE && frame_odd && frame_left != 0) ||
+                        mem_op == ENTER_READ || (mem_op == ENTER_COPY && frame_left > 1));
+    wire frame_store = mem_op == ENTER_READ || frame_left == 1;
+    wire [15:0] frame_next = frame_store ? frame_target : frame_source;
     // SGDT/SIDT store a 16-bit limit, 24-bit base and a reserved
     // byte. The 286 leaves that byte undefined. Drive FFh.
     wire table_chain = eu == EU_DATA_WAIT && (mem_op == MEM_DT_LIMIT || mem_op == MEM_DT_BASE);
     wire [23:0] table_base = mem_dest[0] ? 24'd0 : gdt_base;
     wire [15:0] table_next = mem_op == MEM_DT_LIMIT ? table_base[15:0] : {8'hff, table_base[23:16]};
     fes_286_data operand (
-        .clk(clk), .reset(reset), .enable(enable), .start(eu == EU_DATA_START || xlat_start || stack_start),
-        .write(stack_start ? !op[0] : mem_write && !xlat_start),
-        .word_access(stack_start || (mem_word && !xlat_start)),
-        .linear(stack_start ? seg_base[SS] + {8'd0, stack_first} :
+        .clk(clk), .reset(reset), .enable(enable), .start(eu == EU_DATA_START || xlat_start || stack_start || string_start),
+        .write(stack_start ? !op[0] : mem_write && !xlat_start && !string_start),
+        .word_access(string_start ? word_op : stack_start || (mem_word && !xlat_start)),
+        .linear(string_start ? (string_input ? port_dx : source_segment + {8'd0, gpr[SI]}) :
+                stack_start ? seg_base[SS] + {8'd0, stack_first} :
                 xlat_start ? seg_base[DS] + {8'd0, xlat_offset} : mem_address),
         .store_data(stack_start ? (stack_flags ? flags : gpr[DI]) : mem_wdata),
-        .chain(stack_chain || table_chain),
-        .next_linear(table_chain ? mem_address + 24'd2 : seg_base[SS] + {8'd0, stack_next}),
-        .next_store_data(table_chain ? table_next : gpr[3'd6 - stack_multi_index]),
+        .chain(stack_chain || table_chain || frame_chain || string_chain),
+        .next_write(string_chain ? mem_op == INS_READ || mem_op == OUTS_LOAD : frame_chain ? frame_store : mem_write),
+        .next_linear(string_chain ? string_next :
+                     table_chain ? mem_address + 24'd2 : seg_base[SS] + {8'd0, frame_chain ? frame_next : stack_next}),
+        .next_store_data(string_chain ? data_rdata :
+                         frame_chain ? (mem_op == ENTER_READ ? data_rdata : push_offset) :
+                         table_chain ? table_next : gpr[3'd6 - stack_multi_index]),
         .busy(data_busy), .done(data_done), .split(data_split), .load_data(data_rdata),
         .request(data_request), .req_write(data_write), .req_address(data_address),
         .req_lanes(data_lanes), .req_wdata(data_wdata),
-        .admitted(accept && data_request), .cycle_done(complete && (status == MEMR || status == MEMW)),
+        .admitted(accept && data_request),
+        .cycle_done(complete && (status == IOR || status == IOW || status == MEMR || status == MEMW)),
         .bus_rdata(rdata)
     );
 
@@ -562,14 +615,16 @@ module fes_286 (
 
     // Harris 80C286 fig. 29 and Local Bus Usage Priorities. The second
     // byte of an odd word (memory or I/O) takes precedence over HOLD.
-    wire inta_pair = inta_second && (eu == EU_INTA_REQ || eu == EU_INTA_WAIT);
+    // Keep inta_second asserted from the first INTA completion to the
+    // vector completion. HLDA eligibility can then use registered state
+    // directly, without decoding the EU on the combinational pin path.
     // A memory XCHG implicitly locks the bus, including both beats of
     // either odd operand. A pending HOLD can win before the first read
     // or at the boundary completing the final write.
     logic exchange_lock;
     wire exchange_end = mem_op == MEM_XCHG_STORE && data_done;
     logic hold_sample, hold_pending;
-    wire relinquish = hlda || (hold_sample && !inta_pair && !io_split && !data_split &&
+    wire relinquish = hlda || (hold_sample && !inta_second && !io_split && !data_split &&
                                (!exchange_lock || exchange_end));
     always_ff @(posedge clk) begin
         if (reset || exchange_end) exchange_lock <= 0;
@@ -579,7 +634,7 @@ module fes_286 (
     // allow two BCLKs to enter Th and one to drop HLDA. The last Tc
     // must pass through Ti. Keep the final Th after HLDA falls clear
     // of Ts. Only the bus stops, the IU and EU can use queued bytes.
-    assign grantable = hold_sample && hold_pending && phase == 0 && !inta_pair && !exchange_lock;
+    assign grantable = hold_sample && hold_pending && phase == 0 && !inta_second && !exchange_lock;
     always_ff @(posedge clk) begin
         if (reset) begin
             hold_sample <= 0;
@@ -621,6 +676,10 @@ module fes_286 (
             pop_base <= 0;
             pop_destination <= 0;
             stack_multi_index <= 0;
+            frame_left <= 0;
+            frame_source <= 0;
+            frame_target <= 0;
+            frame_sp <= 0;
             mem_write <= 0;
             mem_word <= 0;
             mem_address <= 0;
@@ -653,6 +712,7 @@ module fes_286 (
             md_factor <= 0;
             md_value <= 0;
             string_repeat <= 0;
+            ins_gap <= 0;
             string_base <= 0;
             string_value <= 0;
             pointer_action <= PTR_LOAD;
@@ -816,8 +876,10 @@ module fes_286 (
                     if (clocks_left == 1) eu <= EU_DATA_START;
                 end
                 EU_DATA_START: if (!data_busy) eu <= EU_DATA_WAIT;
-                EU_DATA_WAIT: if (write_retire) begin
+                EU_DATA_WAIT: if (write_retire || outs_retire) begin
                     if (unary_store) commit_masked(pending_alu_flags, 6'b111110);
+                    if (mem_op == INS_STORE) gpr[DI] <= string_next_index;
+                    if (mem_op == OUTS_WRITE) gpr[SI] <= string_next_index;
                     if (mem_op == STACK_PUSHA) gpr[SP] <= gpr[SP] - 16'd16;
                     if (mem_op == STACK_PUSH_FLAGS) gpr[SP] <= push_offset;
                     finish_memory();
@@ -826,6 +888,24 @@ module fes_286 (
                         (mem_op == MEM_PTR_SEG && pointer_action == PTR_JUMP)) cs_read_only <= 0;
                     case (mem_op)
                         MEM_STORE: finish_memory();
+                        OUTS_LOAD: mem_op <= OUTS_WRITE;
+                        INS_READ: begin
+                            if (ins_gap) continue_memory(INS_STORE, 1, mem_word, seg_base[ES], gpr[DI], data_rdata);
+                            else begin
+                                mem_address <= string_next;
+                                mem_op <= INS_STORE;
+                            end
+                        end
+                        OUTS_WRITE, INS_STORE: begin
+                            if (mem_op == INS_STORE) gpr[DI] <= string_next_index;
+                            else gpr[SI] <= string_next_index;
+                            if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
+                            if (string_continue) mem_op <= mem_op == INS_STORE ? INS_READ : OUTS_LOAD;
+                            else if (!take_intr) begin
+                                if (repeat_more) unsupported <= 1;
+                                else finish_memory();
+                            end
+                        end
                         MEM_DT_LIMIT, MEM_DT_BASE: begin
                             mem_address <= mem_address + 24'd2;
                             mem_op <= mem_op == MEM_DT_LIMIT ? MEM_DT_BASE : MEM_DT_HIGH;
@@ -970,6 +1050,33 @@ module fes_286 (
                             finish_memory();
                         end
                         STACK_PUSHA: stack_multi_index <= stack_multi_index + 3'd1;
+                        STACK_LEAVE: begin
+                            gpr[SP] <= gpr[BP] + 16'd2;
+                            gpr[BP] <= data_rdata;
+                            clocks_left <= 1;
+                            finish_memory();
+                        end
+                        ENTER_READ: begin
+                            // The operand latch retains this read's value
+                            // and destination through HOLD and READY waits.
+                            frame_source <= frame_source - 16'd2;
+                            frame_target <= frame_target - 16'd2;
+                            frame_left <= frame_left - 5'd1;
+                            mem_op <= ENTER_COPY;
+                        end
+                        ENTER_SAVE, ENTER_COPY, ENTER_FRAME: begin
+                            if (mem_op == ENTER_FRAME || frame_left == 0) begin
+                                gpr[BP] <= push_offset;
+                                gpr[SP] <= frame_sp;
+                                clocks_left <= (frame_left == 0 ? 3'd5 : 3'd4) - {1'b0, frame_odd, 1'b0};
+                                finish_memory();
+                            end else if (frame_chain) begin
+                                mem_op <= frame_store ? ENTER_FRAME : ENTER_READ;
+                            end else begin
+                                continue_memory(frame_store ? ENTER_FRAME : ENTER_READ, frame_store,
+                                                1, seg_base[SS], frame_next, push_offset);
+                            end
+                        end
                         STACK_POPA: begin
                             if (popa_index != SP) write_reg(popa_index, 1, data_rdata);
                             if (stack_last) begin
@@ -1108,6 +1215,7 @@ module fes_286 (
                             clocks_left <= 3;
                             eu <= EU_INTA_REQ;
                         end else begin
+                            inta_second <= 0;
                             int_vector <= rdata[7:0];
                             continue_memory(INT_PUSH_FLAGS, 1, 1, seg_base[SS], push_offset, flags);
                         end
@@ -1141,7 +1249,8 @@ module fes_286 (
                 mem_direct_unary <= 0;
                 first_after_refill <= 0;
                 if (blocked_cs_write) unsupported <= 1;
-                else if (decoded[0].repeat_kind != 0 && !(op inside {8'ha4,8'ha5,8'ha6,8'ha7,8'haa,8'hab,8'hac,8'had,8'hae,8'haf}))
+                else if (decoded[0].repeat_kind != 0 && op[7:2] != 6'h1b &&
+                         !(op inside {8'ha4,8'ha5,8'ha6,8'ha7,8'haa,8'hab,8'hac,8'had,8'hae,8'haf}))
                     unsupported <= 1;
                 else casez (op)
                     8'h0f: if (loadall_start) eu <= EU_LOADALL;
@@ -1337,6 +1446,27 @@ module fes_286 (
                         if (op[1]) access_memory(MEM_STORE, 1, word_op, source_segment, insn[23:8], gpr[AX], 0);
                         else access_memory(MEM_GPR, 0, word_op, source_segment, insn[23:8], 0, AX);
                     end
+                    8'h6c, 8'h6d, 8'h6e, 8'h6f: begin
+                        // Queued INS/OUTS take 5 clocks or 5+4*CX with
+                        // REP. Harris cold traces add two Ti before the
+                        // INS write and start the first REP operand at T13.
+                        if (decoded[0].repeat_kind != 0 && cx == 0) begin
+                            ip <= next_ip;
+                            clocks_left <= first_after_refill ? 7 : 4;
+                        end else if (string_fault) unsupported <= 1;
+                        else begin
+                            string_repeat <= decoded[0].repeat_kind;
+                            ins_gap <= first_after_refill && decoded[0].repeat_kind == 0;
+                            string_base <= source_segment;
+                            if (string_input) access_memory(INS_READ, 0, word_op, port_dx, 0, 0, 0);
+                            else access_memory(OUTS_LOAD, 0, word_op, source_segment, gpr[SI], 0, 0);
+                            if (string_start) eu <= EU_DATA_WAIT;
+                            else if (decoded[0].repeat_kind != 0) begin
+                                eu <= EU_OPERAND_ADDRESS;
+                                clocks_left <= first_after_refill ? 4 : 2;
+                            end
+                        end
+                    end
                     8'ha4, 8'ha5, 8'ha6, 8'ha7, 8'haa, 8'hab, 8'hac, 8'had, 8'hae, 8'haf: begin
                         if (decoded[0].repeat_kind != 0 && cx == 0) ip <= next_ip;
                         else begin
@@ -1363,6 +1493,25 @@ module fes_286 (
                                           seg_base[SS], stack_first, gpr[DI], 0);
                             if (stack_start) eu <= EU_DATA_WAIT;
                         end
+                    end
+                    8'hc8: begin
+                        if (frame_fault) unsupported <= 1;
+                        else begin
+                            frame_source <= gpr[BP] - 16'd2;
+                            frame_target <= gpr[SP] - 16'd4;
+                            frame_left <= insn[28:24];
+                            frame_sp <= push_offset - frame_depth - insn[23:8];
+                            access_memory(ENTER_SAVE, 1, 1, seg_base[SS], push_offset, gpr[BP], 0);
+                            // Cold C8h starts the save at T12. With a queued
+                            // instruction Intel specifies 11, 15 or 12+4n
+                            // clocks. Level one has no caller pointer read.
+                            eu <= EU_OPERAND_ADDRESS;
+                            clocks_left <= first_after_refill ? 3'd3 : (insn[28:24] == 1 ? 3'd2 : 3'd1);
+                        end
+                    end
+                    8'hc9: begin
+                        access_memory(STACK_LEAVE, 0, 1, seg_base[SS], gpr[BP], 0, 0);
+                        if (stack_start) eu <= EU_DATA_WAIT;
                     end
                     8'h68, 8'h6a: access_memory(STACK_PUSH, 1, 1, seg_base[SS], push_offset,
                                               op[1] ? {{8{insn[15]}}, insn[15:8]} : insn[23:8], 0);

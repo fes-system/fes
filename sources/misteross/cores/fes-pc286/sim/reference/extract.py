@@ -27,6 +27,10 @@ SOURCES = {
     "49.MOO.gz": "7394e7f7abf196c935d9d589d2fa70767a98bda023441903f145d267cb9942ae",
     "60.MOO.gz": "4af25589cd3a7e21ce13a727e7818d38eeddbad09adb2f2084e3aa90f0799eb7",
     "61.MOO.gz": "e4db9e4fa5427b704de797117c091cd6e551fa7e8154025725167b138a5085d5",
+    "6C.MOO.gz": "68b4c0de484a9d9c5cc6ebda14398602a88018ef22744e7080cede3a4b8976bd",
+    "6D.MOO.gz": "4614d6b9428efa59a15ab5e0259c85df1f8276df9c08e4ede86aa4d08304dc1d",
+    "6E.MOO.gz": "3f6c125c9c6d9c5b7ccccd43d0816529ec045193bf007760dbf9bb5a87540e59",
+    "6F.MOO.gz": "7bea1acedff2a7ca3dc2ea8247c51f3f401ecc368acb8c912f6bcba4006b5f6d",
     "70.MOO.gz": "06aac389a831c5b4fa60dc89629af558986f6cf45022314e1e77bcdb1831f7f3",
     "71.MOO.gz": "bb8f3234d061d8fe9d8863e579b7614a8fd1367f358464d6872802efa05aee63",
     "72.MOO.gz": "7eca8f9e0202b430dd661f7fa3da07535d6858e56dcd5f38d95e34261793e28c",
@@ -62,6 +66,8 @@ SOURCES = {
     "9B.MOO.gz": "1ca35366b44b1481cde4c52de0e40aee388e35e0ec8e58413f47d9652f19287c",
     "9C.MOO.gz": "82cdc4509fbd43e47c441baa191546ac27dae0b4ca799775e4eaac6b686f37b1",
     "9D.MOO.gz": "4d3943253b5e7e0858b216110b21e01afb70f98b06f0901c0c94bfc8695f8209",
+    "C8.MOO.gz": "5e6429787d09ea75b1fc210d3e1b36b62d67ab823d198279c457731ca834432f",
+    "C9.MOO.gz": "3da3d14166d44cd6abfa7c01f1a314bc7b37c5fd4b1899f4be012035b9f506fd",
     "D4.MOO.gz": "d8e8cee170b1181af65498c4e5768cd62f071eecd58ec46ee64e8b2acc995043",
     "D5.MOO.gz": "31a9ad2b5ec40fd9cc214784c7212b988e952a38353cd532a2efe29b50ebcda7",
     "D7.MOO.gz": "1b56035c1e024c7ffb758fbba22e3529b8fac42f32a79302462565399c0b3bfc",
@@ -138,8 +144,26 @@ def dos_key(opcode, code, initial):
     sp = initial["sp"]
     if opcode in (0x60, 0x61):
         return sp & 1, sp < 16 if opcode == 0x60 else sp > 0xfff0
+    if 0x6c <= opcode <= 0x6f:
+        # Cover both repeat encodings, a zero count, and all memory
+        # and port alignments. Keep long repeats in the expanded run.
+        if code[0] != opcode:
+            if initial["cx"] == 0:
+                return code[0], 0
+            if not 2 <= initial["cx"] <= 8:
+                return None
+        return code[0], initial["si" if opcode & 2 else "di"] & 1, initial["dx"] & 1
     if opcode in (0x9c, 0x9d):
         return sp & 1
+    if opcode == 0xc8:
+        level = code[3] & 31
+        if level < 2:
+            return level, sp & 1
+        if level in (2, 3, 31):
+            return level, sp & 1, initial["bp"] & 1
+        return None
+    if opcode == 0xc9:
+        return initial["bp"] & 1
     if opcode in (0xd4, 0xd5):
         return code[1] if code[1] in (0, 1, 2, 10, 16, 255) else None
     if opcode == 0xd7:
@@ -157,8 +181,9 @@ def full_registers(directory, revoked, args):
     branches = args.branches or args.branch_sample
     dos = args.dos_ops or args.dos_sample
     if dos:
-        counts = {0x60: 4853, 0x61: 4831, 0x9b: 5000, 0x9c: 4847, 0x9d: 4850,
-                  0xd4: 4834, 0xd5: 4845, 0xd7: 4379, 0xd8: 3927}
+        counts = {0x60: 4853, 0x61: 4831, 0x6c: 1652, 0x6d: 1559, 0x6e: 1652, 0x6f: 1563,
+                  0x9b: 5000, 0x9c: 4847, 0x9d: 4850,
+                  0xc8: 3959, 0xc9: 3769, 0xd4: 4834, 0xd5: 4845, 0xd7: 4379, 0xd8: 3927}
     elif branches:
         # JE, JNE and LOOP are already in the original sweep.
         counts = {op: 5000 for op in range(0x70, 0x80) if op not in (0x74, 0x75)}
@@ -187,7 +212,13 @@ def full_registers(directory, revoked, args):
             prefix = int(code[0] in (0x26, 0x2e, 0x36, 0x3e))
             if dos and prefix and opcode != 0xd7:
                 continue
-            if opcode in (0x60, 0x61, 0x9b, 0x9c, 0x9d, 0xd7) and len(code) != prefix + 2:
+            if 0x6c <= opcode <= 0x6f:
+                prefix = int(code[0] in (0xf2, 0xf3))
+                if len(code) != prefix + 2:
+                    continue
+            if opcode in (0x60, 0x61, 0x9b, 0x9c, 0x9d, 0xc9, 0xd7) and len(code) != prefix + 2:
+                continue
+            if opcode == 0xc8 and len(code) != 5:
                 continue
             if (branches or opcode in (0xd4, 0xd5)) and (prefix or len(code) != 3):
                 continue
