@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/internal/discovery"
 	"github.com/fes-system/fes/sources/software/internal/flightdiag"
+	"github.com/fes-system/fes/sources/software/internal/hdmiprshell"
 	"github.com/fes-system/fes/sources/software/internal/hidkeys"
 	"github.com/fes-system/fes/sources/software/internal/httpapi"
 	"github.com/fes-system/fes/sources/software/internal/input"
@@ -89,7 +91,11 @@ type runDependencies struct {
 	// packageRoots are the directories the node document scans for
 	// described packages. Nil uses the installed and development roots.
 	packageRoots []string
-	newUpdate    func(*agent.Coordinator, func(context.Context) error) (*applianceupdate.Service, error)
+	// hdmiPrShellRoot and hdmiPrShellFactoryRoot override the default store
+	// directories in tests so parallel runs stay isolated from /tmp.
+	hdmiPrShellRoot        string
+	hdmiPrShellFactoryRoot string
+	newUpdate              func(*agent.Coordinator, func(context.Context) error) (*applianceupdate.Service, error)
 	// localControlSocket is the root-only kit-local HTTP socket.
 	// Empty leaves it off. Tests stay empty; production main passes the flag.
 	localControlSocket    string
@@ -300,7 +306,8 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 		}
 	}
 	active := status.OK && status.Error == nil && status.State == "running_development" && status.Execution == "development" && instance != "" && status.Generation != nil && *status.Generation != 0
-	idle := status.OK && status.Error == nil && status.State == "idle" && status.ActivePackage == nil && status.Generation == nil && instance != ""
+	idle := status.OK && status.State == "idle" && status.ActivePackage == nil && status.Generation == nil && instance != "" &&
+		(status.Error == nil || status.RecoveredDreamcastIdle())
 	observation := input.CoreObservation{Active: active, IdleConfirmed: idle, Keyboard: keyboard}
 	if active || idle {
 		observation.RuntimeInstance = instance
@@ -448,6 +455,10 @@ func runWithDependencies(ctx context.Context, configPath string, logger *slog.Lo
 		agent.WithCoreLoadTimeout(dependencies.coreLoadTimeout),
 		agent.WithOperationContext(operationContext), agent.WithEventSink(diagnostics),
 		agent.WithArtifacts(buildinputs.Snapshot(buildinputs.Paths{}, version.Revision)),
+		agent.WithKitReboot(
+			func(ctx context.Context) error { return checkRebootCommand(ctx, rebootCommand) },
+			func(ctx context.Context) error { return guardedRebootFor(ctx, rebootCommand, "kit") },
+		),
 	}
 	if dependencies.displayControl {
 		coordinatorOptions = append(coordinatorOptions, agent.WithSessionDisplayIPC(sessiondisplayipc.LauncherSocket, targetID))
@@ -457,7 +468,7 @@ func runWithDependencies(ctx context.Context, configPath string, logger *slog.Lo
 	startup, cancel := context.WithTimeout(ctx, 40*time.Second)
 	coordinator.Initialize(startup)
 	cancel()
-	options := []httpapi.Option{httpapi.WithContent(content), httpapi.WithDevelopment(coordinator)}
+	options := []httpapi.Option{httpapi.WithContent(content), httpapi.WithDevelopment(coordinator), httpapi.WithKitReboot(coordinator)}
 	if targetID != "" {
 		options = append(options, httpapi.WithTargetID(targetID), httpapi.WithLauncherPairing(launcherConfigPath))
 	}
@@ -508,6 +519,13 @@ func runWithDependencies(ctx context.Context, configPath string, logger *slog.Lo
 		}
 	}
 	options = append(options, httpapi.WithCorePackages(packages, coordinator.InspectCore))
+	shellVerifyOpts, shellStore, shellErr := openHdmiPrShellStore(cfg, packages != nil, dependencies.hdmiPrShellRoot, dependencies.hdmiPrShellFactoryRoot)
+	if shellErr != nil {
+		logger.Error("HDMI+PR shell store unavailable", "error", shellErr)
+		shellStore = nil
+	}
+	coordinator.SetHdmiPrShellStore(shellStore, shellVerifyOpts)
+	options = append(options, httpapi.WithHdmiPrShellStore(shellStore))
 	if dependencies.meshContentRoot != "" && targetID != "" {
 		// The kit store is served for this node's id. Pull and link are
 		// kit-lease mutations and their bodies stay empty. mesh_content
@@ -714,6 +732,45 @@ func discoveryListener(address string) (int, bool) {
 		return port, false
 	}
 	return port, true
+}
+
+func hdmiPrShellVerifyOptions(cfg agentconfig.Config) (hdmiprshell.VerifyOptions, error) {
+	opts := hdmiprshell.VerifyOptions{
+		RequireSignature: cfg.HdmiPrShellRequireSignature || len(cfg.HdmiPrShellTrustKeys) > 0,
+	}
+	keys := make([]ed25519.PublicKey, 0, len(cfg.HdmiPrShellTrustKeys))
+	for _, encoded := range cfg.HdmiPrShellTrustKeys {
+		pub, err := hdmiprshell.ParsePublicKey(encoded)
+		if err != nil {
+			opts.RequireSignature = true
+			opts.TrustedKeys = nil
+			return opts, err
+		}
+		keys = append(keys, pub)
+	}
+	opts.TrustedKeys = keys
+	return opts, nil
+}
+
+func openHdmiPrShellStore(cfg agentconfig.Config, persistent bool, installedOverride, factoryOverride string) (hdmiprshell.VerifyOptions, *hdmiprshell.Store, error) {
+	opts, err := hdmiPrShellVerifyOptions(cfg)
+	if err != nil {
+		return opts, nil, err
+	}
+	installedRoot := installedOverride
+	if installedRoot == "" {
+		if persistent {
+			installedRoot = hdmiprshell.PersistentRoot
+		} else {
+			installedRoot = hdmiprshell.DevelopmentRoot
+		}
+	}
+	factoryRoot := factoryOverride
+	if factoryRoot == "" {
+		factoryRoot = hdmiprshell.FactoryRoot
+	}
+	store, err := hdmiprshell.OpenStore(installedRoot, factoryRoot, opts)
+	return opts, store, err
 }
 
 func main() {

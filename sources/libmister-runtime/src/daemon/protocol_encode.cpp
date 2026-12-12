@@ -822,10 +822,51 @@ void AppendCpuHdmi(BoundedOutput* output, const CpuHdmiStatus* cpu_hdmi)
 	output->Append("}");
 }
 
+void AppendHdmiPrShell(BoundedOutput* output, const HdmiPrShellStatus* shell)
+{
+	if (!shell) return;
+	output->Append(",\"hdmi_pr_shell\":{\"supported\":");
+	output->Append(shell->supported ? "true" : "false");
+	output->Append(",\"active\":");
+	output->Append(shell->active ? "true" : "false");
+	output->Append(",\"poisoned\":");
+	output->Append(shell->poisoned ? "true" : "false");
+	output->Append(",\"scanout_active\":");
+	output->Append(shell->scanout_active ? "true" : "false");
+	output->Append(",\"window_open\":");
+	output->Append(shell->window_open ? "true" : "false");
+	output->Append(",\"core_running\":");
+	output->Append(shell->core_running ? "true" : "false");
+	output->Append(",\"active_persona_id\":");
+	output->Append(std::to_string(shell->active_persona_id));
+	output->Append(",\"observed_caps\":");
+	output->Append(std::to_string(shell->observed_caps));
+	output->Append(",\"hot_swap_count\":");
+	output->Append(std::to_string(shell->hot_swap_count));
+	output->Append(",\"build_id\":");
+	AppendQuoted(output, shell->build_id);
+	output->Append(",\"control_build_id\":");
+	AppendQuoted(output, shell->control_build_id);
+	output->Append(",\"package_id\":");
+	AppendQuoted(output, shell->package_id);
+	output->Append(",\"signature_key_id\":");
+	AppendQuoted(output, shell->signature_key_id);
+	output->Append(",\"active_persona\":");
+	AppendQuoted(output, shell->active_persona);
+	output->Append(",\"active_core_id\":");
+	AppendQuoted(output, shell->active_core_id);
+	output->Append(",\"personas\":[");
+	for (std::size_t i = 0; i < shell->personas.size(); ++i) {
+		if (i > 0) output->Append(",");
+		AppendQuoted(output, shell->personas[i]);
+	}
+	output->Append("]}");
+}
+
 bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string& version,
 	const CorePackageInspection* inspection, const CoreData* core_data, const MenuFrameReply* menu_frame,
 	const MediaDataInspection* media_data, const NativeCaptureStatus* capture,
-	const CpuHdmiStatus* cpu_hdmi, std::string* response)
+	const CpuHdmiStatus* cpu_hdmi, const HdmiPrShellStatus* hdmi_pr_shell, std::string* response)
 {
 	if (!status.active_package.composition.id.empty() && !status.active_package.static_composition.id.empty()) return false;
 	BoundedOutput output(kMaximumResponsePayloadBytes);
@@ -867,6 +908,7 @@ bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string
 		}
 	}
 	AppendCpuHdmi(&output, cpu_hdmi);
+	AppendHdmiPrShell(&output, hdmi_pr_shell);
 	output.Append("}");
 	if (!output.ok()) return false;
 	*response = output.Take();
@@ -894,10 +936,10 @@ std::string EncodeDreamcastLaunch(const std::string& path, const std::string& id
 std::string EncodeResponse(std::int64_t, bool ok, const Status& status,
 	const std::string& version, const CorePackageInspection* inspected_package,
 	const CoreData* core_data, const MenuFrameReply* menu_frame, const MediaDataInspection* media_data,
-	const NativeCaptureStatus* capture, const CpuHdmiStatus* cpu_hdmi)
+	const NativeCaptureStatus* capture, const CpuHdmiStatus* cpu_hdmi, const HdmiPrShellStatus* hdmi_pr_shell)
 {
 	std::string response;
-	if (TryEncodeProtocol2Response(ok, status, version, inspected_package, core_data, menu_frame, media_data, capture, cpu_hdmi, &response))
+	if (TryEncodeProtocol2Response(ok, status, version, inspected_package, core_data, menu_frame, media_data, capture, cpu_hdmi, hdmi_pr_shell, &response))
 		return response;
 	Status fallback = status;
 	fallback.system.clear();
@@ -907,7 +949,7 @@ std::string EncodeResponse(std::int64_t, bool ok, const Status& status,
 	fallback.generation = 0;
 	fallback.error = {ErrorCode::io_failed,
 		"response exceeds 65536 bytes", "lifecycle"};
-	if (TryEncodeProtocol2Response(false, fallback, "-", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &response))
+	if (TryEncodeProtocol2Response(false, fallback, "-", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &response))
 		return response;
 	return "{\"protocol\":2,\"ok\":false,\"state\":\"idle\","
 		"\"execution\":\"none\",\"system\":null,\"core\":null,"

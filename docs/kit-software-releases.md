@@ -293,8 +293,8 @@ and `XDG_STATE_HOME=/media/fat/fogcast/state`. The supervisor creates that
 directory when `/media/fat/fogcast` is already present. `launcher.json`,
 `agent.toml` and `target-id` stay beside it. Tenfoot stores
 `FogCast/tenfoot.json` and `FogCast/rooms/<id>.state.json` underneath it.
-Home's last selected package is `package_id` in
-`FogCast/rooms/example.fes-cores.state.json`. A state directory that cannot
+Home's last tab is `home.tab` in
+`FogCast/rooms/example.home.state.json`. A state directory that cannot
 be written is logged once; the launcher keeps running.
 
 An accepted launcher that exits is restarted

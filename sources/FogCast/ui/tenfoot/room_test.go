@@ -432,15 +432,29 @@ func newRoomHost(t *testing.T) *roomHost {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"games": games, "core_entry_kind": kind})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/games/window":
-			// One row per game_key (or id), as grouped=game answers.
+			// One row per game_key (or id), as grouped=game answers; every
+			// row with grouped=0. core_id and core_entry_kind filter as on
+			// the host.
 			h.mu.Lock()
 			games := append([]hostclient.Game(nil), h.games...)
 			h.mu.Unlock()
+			query := r.URL.Query()
+			cores := map[string]bool{}
+			for _, id := range query["core_id"] {
+				cores[id] = true
+			}
+			kind := query.Get("core_entry_kind")
 			seen := map[string]bool{}
 			rows := []hostclient.Game{}
 			for _, game := range games {
+				if len(cores) > 0 && !cores[game.CoreID] {
+					continue
+				}
+				if kind != "" && (game.CoreID == "" || (kind == "machine") != (game.MediaID == "")) {
+					continue
+				}
 				key := game.GameKey
-				if key == "" {
+				if key == "" || query.Get("grouped") == "0" {
 					key = game.ID
 				}
 				if !seen[key] {
@@ -1032,7 +1046,7 @@ func TestDrawRoomReplaysOpsAndReapsTextures(t *testing.T) {
 			if call.Color == gfx.RGB(9, 9, 9) {
 				fills++
 			}
-			hintBand = hintBand || (call.Color == heroText && call.Dst.H == 28)
+			hintBand = hintBand || (call.Color == loungeText && call.Dst.H == 28)
 		case "Draw":
 			draws++
 			if call.Src != nil {
@@ -1040,7 +1054,7 @@ func TestDrawRoomReplaysOpsAndReapsTextures(t *testing.T) {
 			}
 		case "DrawMask":
 			if call.Mask == hintText.mask {
-				hintPainted = call.Color == heroOnAccent && call.Y >= grid.footerY()-30 && call.Y+hintText.h < grid.footerY()
+				hintPainted = call.Color == loungeOnAccent && call.Y >= grid.footerY()-30 && call.Y+hintText.h < grid.footerY()
 				continue
 			}
 			texts++

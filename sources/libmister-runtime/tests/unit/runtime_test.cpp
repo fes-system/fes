@@ -75,6 +75,44 @@ void TestDreamcastWipLifecycle()
 	assert(f.runtime.status().state == State::idle);
 }
 
+void TestDreamcastMemoryFaultRetiresBeforeColdLaunch()
+{
+	Fixture f;
+	assert(f.runtime.Start().ok());
+	f.hardware.core_info.declared_core = f.hardware.core_info.descriptor.core.id = "fes.dreamcast";
+	f.hardware.core_info.descriptor.core.system = "dc";
+	f.hardware.core_result.observed_core = "fes.dreamcast";
+	const mister::DreamcastLaunchFiles files{"/bios.bin", "/media/disc.gdi", "/flash.bin"};
+	const auto launch = [&] { return f.runtime.LoadDreamcastCore("/package", std::string(64, 'a'), files); };
+	const mister::Error fault{ErrorCode::io_failed, "memory fault", "transport",
+		"dreamcast_memory_ok", "dreamcast_memory_fault"};
+	assert(launch().ok());
+	const auto first = f.hardware.core_generations.back();
+	f.hardware.BlockNextIdle();
+	f.hardware.ReportFault(first, fault);
+	f.hardware.WaitUntilIdleEntered();
+	const auto recovering = f.runtime.status();
+	assert(recovering.state == State::starting && recovering.execution == Execution::none);
+	assert(recovering.error.observed == fault.observed);
+	assert(launch().code == ErrorCode::busy);
+	f.hardware.ReleaseIdle();
+	assert(WaitForState(f.runtime, State::idle));
+	assert(f.runtime.status().error.observed == fault.observed);
+	assert(f.hardware.core_calls == 1);
+	assert(launch().ok());
+	const auto second = f.hardware.core_generations.back();
+	assert(second != first && f.hardware.dreamcast_prepare_calls == 2);
+	assert(f.runtime.status().error.ok());
+	f.hardware.ReportFault(first, fault);
+	assert(!f.hardware.WaitForIdleCalls(3));
+	f.hardware.idle_result.error = {ErrorCode::program_failed, "MENU failed"};
+	f.hardware.ReportFault(second, fault);
+	assert(WaitForState(f.runtime, State::reboot_required));
+	assert(f.runtime.status().error.code == ErrorCode::idle_failed);
+	assert(f.runtime.status().error.observed == fault.observed);
+	assert(!launch().ok() && f.hardware.core_calls == 2);
+}
+
 void TestSaveFailurePreservesSessionForStopRetry()
 {
 	Fixture f;
@@ -3000,6 +3038,7 @@ int main(int argc, char** argv)
 	(void)argc; (void)argv;
 #endif
  TestDreamcastWipLifecycle();
+ TestDreamcastMemoryFaultRetiresBeforeColdLaunch();
  TestStartWithSelectedMenuAvoidsSplash();
  TestComputerSessionDisplayPresentsFramesAndRestoresVideo();
  TestSessionDisplayBindingsFocusAndFrameRevocation();
@@ -3084,6 +3123,105 @@ int main(int argc, char** argv)
 #if defined(__linux__)
 	TestCpuHdmiRuntimeLifecycle();
 #endif
+	{
+		Fixture f;
+		const std::string menu_id(64, 'a');
+		assert(f.runtime.Start("/tmp/menu", menu_id).ok());
+		assert(f.runtime.status().menu_display.available);
+		assert(f.hardware.idle_calls == 0 && f.hardware.menu_configure_calls == 1);
+
+		mister::HdmiPrShellRequest req;
+		mister::HdmiPrShellStatus shell;
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(!shell.active);
+
+		req.action = mister::HdmiPrShellAction::start;
+		req.bundle_path = "/tmp/pr-shell";
+		req.package_id = std::string(64, 'c');
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active && shell.scanout_active && shell.active_persona == "idle");
+		assert(f.hardware.hdmi_pr_shell_expected_package_id == std::string(64, 'c'));
+		assert(shell.package_id == std::string(64, 'c'));
+		assert(!f.runtime.status().menu_display.available);
+		// Starting twice refuses busy without mutating hardware.
+		assert(f.runtime.HdmiPrShell(req, &shell).code == ErrorCode::busy);
+		assert(f.hardware.hdmi_pr_shell_start_calls == 1);
+
+		// Idle display health check is suppressed while the persistent shell owns scanout.
+		f.hardware.check_idle_display_result = {ErrorCode::io_failed, "menu gone", "menu"};
+		assert(f.runtime.CheckIdleDisplayHealth().ok());
+		assert(f.hardware.check_idle_display_calls == 0);
+
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "zx81";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active_persona == "zx81" && shell.core_running && !shell.window_open);
+
+		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "486sx";
+		req.requires_hps_window = true;
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active_persona == "486sx" && shell.window_open && shell.hot_swap_count == 2);
+
+		req = {};
+		req.action = mister::HdmiPrShellAction::stop_to_idle;
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active_persona == "idle" && !shell.window_open && !shell.core_running);
+
+		// Shutdown restores prior DE25 MENU via LoadIdle().
+		req.action = mister::HdmiPrShellAction::shutdown;
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(!shell.active && f.hardware.hdmi_pr_shell_shutdown_calls == 1);
+		assert(f.hardware.idle_calls == 1);
+		assert(f.runtime.status().state == State::idle);
+		// Shutdown while inactive is idempotent.
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(f.hardware.hdmi_pr_shell_shutdown_calls == 1);
+
+		// Tier-1 -> Tier-2 handoff: LoadCore automatically tears down active shell before loading.
+		req = {};
+		req.action = mister::HdmiPrShellAction::start;
+		req.bundle_path = "/tmp/pr-shell";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(f.runtime.LoadCore("/tmp/core", std::string(64, 'a')).ok());
+		assert(f.hardware.hdmi_pr_shell_shutdown_calls == 2);
+		assert(f.hardware.core_calls == 1);
+		assert(f.runtime.Stop().ok());
+
+		// Poisoned SwitchPersona retains shell ownership across reboot_required
+		// so RecoverIdle() must retire ShutdownHdmiPrShell before LoadIdle().
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		f.hardware.hdmi_pr_shell_switch_result = {{ErrorCode::program_failed, "PR swap failed", "program"}, true, ""};
+		f.hardware.hdmi_pr_shell_switch_poisoned = true;
+		mister::HdmiPrShellRequest bad_sw;
+		bad_sw.action = mister::HdmiPrShellAction::switch_persona;
+		bad_sw.persona = "zx81";
+		assert(!f.runtime.HdmiPrShell(bad_sw, &shell).ok());
+		assert(shell.poisoned);
+		assert(f.runtime.status().state == State::reboot_required);
+
+		const int idle_before_failed_recover = f.hardware.idle_calls;
+		const int shut_before_failed_recover = f.hardware.hdmi_pr_shell_shutdown_calls;
+		f.hardware.hdmi_pr_shell_shutdown_result = {{ErrorCode::io_failed, "shutdown failed", "recovery"}, false, ""};
+		f.hardware.hdmi_pr_shell_shutdown_poisoned = true;
+		assert(!f.runtime.RecoverIdle().ok());
+		assert(f.hardware.hdmi_pr_shell_shutdown_calls == shut_before_failed_recover + 1);
+		assert(f.hardware.idle_calls == idle_before_failed_recover);
+		assert(f.runtime.status().state == State::reboot_required);
+
+		f.hardware.hdmi_pr_shell_shutdown_result = {};
+		f.hardware.hdmi_pr_shell_shutdown_poisoned = false;
+		assert(f.runtime.RecoverIdle().ok());
+		assert(f.hardware.hdmi_pr_shell_shutdown_calls == shut_before_failed_recover + 2);
+		assert(f.hardware.idle_calls == idle_before_failed_recover + 1);
+		assert(f.runtime.status().state == State::idle);
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		req = {};
+		req.action = mister::HdmiPrShellAction::shutdown;
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(!shell.poisoned && !shell.active);
+	}
 	puts("runtime_test: all groups passed");
 	return 0;
 }

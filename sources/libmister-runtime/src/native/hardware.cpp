@@ -456,6 +456,25 @@ Error NativeHardware::Shutdown()
     return {};
 }
 
+HardwareResult NativeHardware::QuiesceIdleForPersistentShell()
+{
+    if (platform_ != NativePlatform::de25_nano)
+        return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell requires DE25", "platform"}, false, ""};
+    if (menu_unsafe_ || !menu_revoke_error_.ok())
+        return {{ErrorCode::io_failed, "DE25 persistent shell requires healthy idle MENU", "recovery"}, false, ""};
+    if (active_driver_ != nullptr && active_driver_ != de25_menu_driver_)
+        return {{ErrorCode::busy, "persistent HDMI+PR shell requires idle MENU", "admission"}, false, ""};
+    const HardwareResult quiesced = QuiesceForReplacement("hdmi_pr_shell_start", "", "");
+    if (!quiesced.error.ok()) return quiesced;
+    const NativeResult released = fpga_.ReleaseConfiguration(Deadline(clock_, timeouts_.core_io_ms));
+    log_.Write({"hdmi_pr_shell_start", "", "", "configuration_release", released.error});
+    if (!released.error.ok())
+        return {released.error, quiesced.mutation_attempted || released.mutation_attempted, ""};
+    ForgetActiveCore();
+    menu_status_ = {};
+    return {{}, quiesced.mutation_attempted || released.mutation_attempted, ""};
+}
+
 void NativeHardware::SetFaultSink(HardwareFaultSink* sink)
 {
 	std::lock_guard<std::mutex> lock(fault_sink_mutex_);

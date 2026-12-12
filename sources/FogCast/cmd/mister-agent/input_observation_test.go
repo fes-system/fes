@@ -95,3 +95,38 @@ func TestObserveRuntimeInputProvesOnlySuccessfulIdle(t *testing.T) {
 		})
 	}
 }
+
+func TestDreamcastFaultRetiresInputOnlyAfterIdle(t *testing.T) {
+	instance := strings.Repeat("a", 32)
+	expected, observed := "dreamcast_memory_ok", "dreamcast_memory_fault"
+	fault := misterruntime.Protocol2Error{Code: "io_failed", Phase: "transport", Expected: &expected, Observed: &observed}
+	idle := misterruntime.Protocol2Response{Protocol: 2, Version: "test", OK: true, RuntimeInstance: &instance,
+		State: "idle", Execution: "none", Error: &fault}
+	check := func(status misterruntime.Protocol2Response, wantIdle bool) {
+		t.Helper()
+		rt := misterruntime.NewRuntime(observationControl{response: status}, "", 0, 0)
+		obs, err := observeRuntimeInput(context.Background(), rt)
+		if err != nil || obs.IdleConfirmed != wantIdle || obs.Active || obs.Binding != nil ||
+			obs.Generation != 0 || obs.PackageID != "" || (obs.RuntimeInstance == instance) != wantIdle {
+			t.Fatalf("unexpected recovery observation %+v, %v, want idle %t", obs, err, wantIdle)
+		}
+	}
+	check(idle, true)
+	starting := idle
+	starting.State = "starting"
+	check(starting, false)
+	stale := idle
+	generation := uint64(3)
+	stale.Generation = &generation
+	check(stale, false)
+	failed := idle
+	failed.OK = false
+	failed.State = "reboot_required"
+	check(failed, false)
+	observed = "unrelated"
+	check(idle, false)
+	expected, observed = "dreamcast_running", "dreamcast_status_lost"
+	check(idle, true)
+	fault.Phase = "input"
+	check(idle, false)
+}

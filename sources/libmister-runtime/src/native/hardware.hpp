@@ -127,6 +127,7 @@ public:
 	// layout. disk_window must run over the same window.
 	void SetHpsWindow(De25HpsWindow*);
 	Error Shutdown();
+	HardwareResult QuiesceIdleForPersistentShell();
 	void SetFaultSink(HardwareFaultSink*) override;
 	HardwareResult LoadIdle() override;
  HardwareResult ConfigureMenuPackage(const std::string&,const std::string&) override;

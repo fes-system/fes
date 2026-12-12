@@ -43,12 +43,14 @@ module dag_tb_top (
     // Stack operations are not part of this bench.
     logic [15:0] unused_sp_hi, unused_base_hi;
     logic        unused_sp_wait;
+    logic [11:0] unused_base_lo, unused_idx_lo;
     logic [31:0] unused_base_op;
     fes_i386_dfwd dfwd (
         .clk, .reset, .has_base, .base, .has_index, .index, .index8(1'b0), .scale, .addr32,
         .d_writes(d_valid && d_writes), .d_dst, .d_kind, .d_sp(1'b0), .advance(d_valid && !stall), .hold(1'b0),
         .prod_valid, .prod_dst, .prod_kind, .prod_sp(4'b0), .gpr, .stage_value, .wb_sp(32'd0), .ex_ld, .row, .last, .late,
-        .late_hi, .stall, .sp_hi(unused_sp_hi), .base_hi(unused_base_hi), .sp_wait(unused_sp_wait)
+        .late_hi, .stall, .sp_hi(unused_sp_hi), .base_hi(unused_base_hi), .sp_wait(unused_sp_wait),
+        .base_lo(unused_base_lo), .idx_lo(unused_idx_lo)
     );
     fes_i386_agu agu (
         .addr32, .seg_term(addr32 ? seg_base : {16'b0, seg_base[15:0]}), .seg_hi(seg_base[31:16]),

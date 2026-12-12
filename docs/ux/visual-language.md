@@ -1,9 +1,12 @@
 # FES visual language
 
-**Status: updated 28 October 2026.** Home, Library, Details and Workshop use
-the warm FES direction. Home and Systems are the built-in navigation screens, with internal System
-and Sinclair setup templates. Installed authored rooms can supply their own
-character while following the same text and focus rules.
+**Status: updated 12 December 2026.** The kit opens on the GAMES / SYSTEMS
+Home in the late-90s front-end look: the built-in `retro` theme, a 2× pixel
+grid, pixel faces and bevelled grey panels. Game info and the system view
+(the screen every machine opens to) share it. Library, Details, Settings and
+the Workshop keep the warm FES direction, which also stays available as the
+Paper theme. Installed authored rooms can supply their own character while
+following the same text and focus rules.
 The [room concepts](concepts/README.md) explain the broader direction;
 [native references](references/README.md) show the reviewed renderer result
 and a proposed Library target. Proposed layouts establish no hardware capability.
@@ -25,8 +28,10 @@ inside Details or System where they answer a specific question.
 
 The three complementary room types share these priorities:
 
-- **Cartridge Lounge:** the everyday default, with a welcoming shelf, readable
-  titles, recently played games, and an obvious route to the library.
+- **Home (GAMES / SYSTEMS):** the everyday default. GAMES is a cover shelf of
+  games grouped across systems, with recently played titles above it; SYSTEMS
+  is a wall of machines by class and maker. It grew out of the Cartridge
+  Lounge concept.
 - **Homebrew Club:** an authored discovery space using creator notes, featured
   projects, or navigable locations. Directional focus must still make each
   destination and its action clear.
@@ -49,22 +54,47 @@ title. Existing generated machine titles are presented cleanly; genuine custom
 and game titles remain intact. Core, package, media and saved-selection IDs do
 not depend on these display names.
 
-Release Home presents family tiles and Recently played. Opening a family enters
-its core screen (PC/XT and PC 386: its workbench, until their core screens are
-built); Play on a recent title starts that game. Settings is the only
-Home header route in the default scope. Show all cores restores the Library
-and Systems routes and the additional families. At release Home's root, Back
-keeps Home open; the room picker is the fallback when Home cannot open. System
+Home has two tabs, switched with LB/RB. GAMES shows a Continue strip of
+recently played titles, a filter rail (All, Favourites, Recent and the core
+classes) and a cover shelf. A game that runs on exactly one Ready system plays
+on Confirm; any other opens Game info, whose Play on list pairs each release
+with the cores that run it. SYSTEMS shows a class rail with counts and a wall
+of machine tiles grouped by maker; Confirm opens that machine's system view.
+FES cores are the norm, so only a machine with a MiSTer port carries a PORT
+badge. Settings is Home's only header route in the default scope; Show all
+cores adds Library and Systems. The kit name sits at the footer's right end.
+At Home's root, Back keeps Home open; the room picker is the fallback when
+Home cannot open. System
 setup and Sinclair setup remain internal templates opened from a selected
 system/session, excluded from room and startup pickers. The former Lobby, Amiga,
 Mario, SNES, TMS and Coleco demo rooms and separate C64 wrapper are removed.
 Independently installed room packs remain available through the native menu.
 
-## Palette seed
+## Palette
 
-These **proposed seed values** retain the concept's warm paper, restrained green,
-and muted colors in light and dark appearances. They describe design roles,
-not a new theme-file schema.
+### Retro (the default)
+
+| Role | Value | Use |
+| --- | --- | --- |
+| Background | `#101440` to `#281860` | Dithered vertical gradient behind every screen |
+| Header and footer bars, label bar | `#080810` | Tabs, prompts, the info line and text plates |
+| Raised panel | `#9696A6`, edges `#D6D6E2` / `#46465A` | Rails, tiles, the machine card and menus |
+| Text | `#F0F0FA` on dark surfaces, `#080810` on panels | Titles, labels and rows |
+| Secondary | `#96DCFF` | Section headings, counts and rules |
+| Selection | `#FFD640` to `#FF8C20` | Selection bar, focus frame and blinking ▶ |
+| Class accents | computers `#20A0A0`, consoles `#D03838`, handhelds `#40B050`, arcade `#C840C8`, utilities `#9696A6` | Tile stripes and generated box art |
+
+The rooms do not hard-code these pairings. Every text colour goes through
+`room.ink`, which keeps it when it reaches 4.5:1 (3:1 for secondary text) on
+the surface under it and otherwise uses the theme's own colour that does. The
+same layout therefore reads in Default, Paper, Arcade and Night, and
+`TestRetroRoomsReadInEveryBuiltinTheme` checks it in each.
+
+### Paper (the warm FES palette)
+
+These values keep the concept's warm paper, restrained green and muted colours
+in light and dark appearances. Library, Details, Settings and the Workshop use
+them; they describe design roles, not a theme-file schema.
 
 | Role | Light | Dark | Use |
 | --- | --- | --- | --- |
@@ -89,8 +119,15 @@ color-only meaning. The palette table is not a completed contrast audit.
 
 ## Typography and the native pass
 
-Start with the existing embedded Go Regular and Go Bold faces, using bold for
-titles and primary actions. Proposed native role seeds are:
+The retro screens lay out on a logical grid of 640×360 (512×300 at 1024×600)
+scaled by a whole number, so every edge and glyph lands on doubled pixels.
+Titles use the `pixel` face (Press Start 2P) and body text the `terminal`
+face (VT323), both embedded under the OFL and drawn without anti-aliasing at
+logical size 8. Text never sits directly on cover art: box art and covers
+keep their titles on a controlled band.
+
+The warm screens use the embedded Go Regular and Go Bold faces, with bold for
+titles and primary actions, at these role sizes:
 
 | Existing role | Proposed size | Intended content |
 | --- | --- | --- |
@@ -118,7 +155,9 @@ must remain available without marquee animation or two-axis scrolling.
 
 ## Focus, input, and artwork
 
-Focus uses a solid outline plus a stable selected-title treatment. Availability
+Focus uses a solid outline plus a stable selected-title treatment. On the
+retro screens that is a 2-logical-pixel frame in the selection colour with a
+blinking ▶ beside it, over a gradient selection bar on rails and lists. Availability
 uses a distinct labelled shape, with an icon where useful. Pressing a direction
 follows the visible arrangement; opening Details and returning preserves position. These choices
 follow the [Xbox UI-navigation guidance](https://learn.microsoft.com/en-us/xbox/accessibility/xbox-accessibility-guidelines/112)
@@ -163,7 +202,7 @@ production catalog specification.
 | Prompts | Full-word, readable prompts from the active logical mapping; do not reuse the small debug-font shortcut line as the primary instruction. Keep text out of variable cover art. |
 | Missing art and empty results | A labelled machine/title fallback, stable geometry and useful filter/setup recovery. No fabricated library entries. |
 
-Library uses paper title plates and a green outline independently of readiness.
+Library (the warm screens) uses paper title plates and a green outline independently of readiness.
 Its header and footer use the same FES identity and proportional faces as Home.
 Details keeps requirement reasons and the supported remedy. Default and Night
 Library chrome share the warm surface; Arcade and custom resolved backgrounds
@@ -185,10 +224,11 @@ or a destination picker where only one output is supported.
 
 Confirm on a selected Ready item plays directly. In Library, Down from the
 bottom visible item row enters the footer actions; Left/Right chooses Play or
-Details, Confirm activates, and Up or Back returns to the same item. Home places
-its hero above the shelf: Up enters the hero actions, a second Up reaches the
-header routes, and Down or Back returns to the same shelf item. Left/Right moves
-within each row. Prompts describe the focused action.
+Details, Confirm activates, and Up or Back returns to the same item. On Home,
+Y opens Game info for the focused game and Up from the top row reaches the
+header routes; X jumps the shelf, and the system view's games, to the next
+first letter. Left/Right moves within each row. Prompts describe the focused
+action.
 
 Action focus captures item, package, media, expansion selection, readiness intent,
 room, client and session context. A changed context cancels that focus; a stale
@@ -225,7 +265,12 @@ consequences beside the action. Connection loss leaves running state unknown.
 ## Rendering budget and optional CRT work
 
 The baseline is a complete still composition with cached artwork, opaque
-panels, and limited compositing. Keep settled screens change-driven, while
+panels, and limited compositing. Home's tiles and covers are `gfx.segment`
+runs, so an unchanged one is copied rather than redrawn, and its wall and shelf
+turn whole pages. A synthetic kit of 150 cores and 5,000 titles holds every
+Home and system view callback within the kit's Lua work budget
+(`TestHomeAtScale`, `TestSystemViewAtScale`). After the host's idle time,
+attract cycles covers and clips over Home; any press dismisses it. Keep settled screens change-driven, while
 preserving the existing status probes and recovery behavior. Avoid mandatory
 parallax, continuously moving backgrounds, and stacked translucent effects.
 Feedback must remain understandable when animation is disabled. Progress shows

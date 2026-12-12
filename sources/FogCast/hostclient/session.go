@@ -120,6 +120,7 @@ type SessionComposition struct {
 
 // SessionResult is the common host response for session reads and mutations.
 type SessionResult struct {
+	NoticeCode              protocol.ErrorCode
 	HTTPStatus              int
 	ID                      string
 	Target                  string
@@ -233,6 +234,7 @@ func DecodeSession(status int, body []byte) (SessionResult, error) {
 		Target                  string                         `json:"target"`
 		TargetID                string                         `json:"target_id"`
 		State                   string                         `json:"state"`
+		NoticeCode              protocol.ErrorCode             `json:"notice_code"`
 		GameID                  *string                        `json:"game_id"`
 		System                  *string                        `json:"system"`
 		Execution               string                         `json:"execution"`
@@ -264,6 +266,7 @@ func DecodeSession(status int, body []byte) (SessionResult, error) {
 	result.Target = strings.TrimSpace(wire.Target)
 	result.TargetID = strings.TrimSpace(wire.TargetID)
 	result.State = wire.State
+	result.NoticeCode = wire.NoticeCode
 	if wire.GameID != nil {
 		result.GameID = strings.TrimSpace(*wire.GameID)
 	}

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/internal/flightdiag"
-
+	"github.com/fes-system/fes/sources/software/internal/hdmiprshell"
 	"github.com/fes-system/fes/sources/software/internal/misterruntime"
 
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -101,6 +101,14 @@ func WithSessionDisplayIPC(launcherSocket, targetID string) CoordinatorOption {
 	}
 }
 
+// WithKitReboot attaches the idle-kit reboot validation and execution hooks.
+func WithKitReboot(prepare, run func(context.Context) error) CoordinatorOption {
+	return func(coordinator *Coordinator) {
+		coordinator.kitRebootPrepare = prepare
+		coordinator.kitRebootRun = run
+	}
+}
+
 const defaultReadWaitTimeout = 2 * time.Second
 
 type Coordinator struct {
@@ -119,11 +127,17 @@ type Coordinator struct {
 	transitionEpoch          uint64
 	transitionEpochExhausted bool
 	status                   protocol.Status
+	hdmiPrShellStore         *hdmiprshell.Store
+	hdmiPrShellVerifyOpts    hdmiprshell.VerifyOptions
+	hdmiPrShellActive        bool
+	hdmiPrShellActivePkg     string
 	updateBlocked            bool
 	events                   flightdiag.Sink
 	artifacts                *protocol.Artifacts
 	launcherDisplaySocket    string
 	launcherDisplayTargetID  string
+	kitRebootPrepare         func(context.Context) error
+	kitRebootRun             func(context.Context) error
 }
 
 func (c *Coordinator) record(kind, severity string, detail map[string]any) {
@@ -277,8 +291,8 @@ func (c *Coordinator) Status() protocol.Status {
 	return cloneStatus(c.status)
 }
 
-type runtimeInputObserver interface {
-	ObserveRuntimeInput(context.Context) (*protocol.RuntimeInputIdentity, error)
+type runtimeStatusObserver interface {
+	ObserveRuntimeStatus(context.Context) (protocol.Status, error)
 }
 
 type capabilitiesRuntime interface {
@@ -313,16 +327,22 @@ func (c *Coordinator) StatusWithRuntimeInput(ctx context.Context) protocol.Statu
 	epoch, transitioning := c.transitionEpoch, c.transitionActive || c.transitionEpochExhausted
 	c.mu.RUnlock()
 	status.RuntimeInput = nil
-	if ctx == nil || status.State != protocol.StateActive || transitioning {
+	// A local dreamcast-launch can run while the agent still has idle
+	// cached. Read the fault even then, without adopting a local session.
+	dreamcast := status.CorePackage != nil && status.CorePackage.ProgrammingProfile == "de25-linux-dreamcast-v1"
+	previousFault := status.LastError != nil && status.LastError.Code == protocol.CodeDreamcastMemoryFault
+	local := status.State == protocol.StateIdle || previousFault ||
+		(status.State == protocol.StateFailed && status.CorePackage == nil && status.LastError != nil && status.LastError.Code == protocol.CodeMiSTerUnavailable)
+	if ctx == nil || transitioning || (status.State != protocol.StateActive && !local) {
 		return status
 	}
-	observer, ok := c.runtime.(runtimeInputObserver)
-	if !ok || status.State != protocol.StateActive {
+	observer, ok := c.runtime.(runtimeStatusObserver)
+	if !ok {
 		return status
 	}
 	bounded, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
-	identity, err := observer.ObserveRuntimeInput(bounded)
+	live, err := observer.ObserveRuntimeStatus(bounded)
 	c.mu.RLock()
 	current := cloneStatus(c.status)
 	transitioned := c.transitionEpochExhausted || c.transitionEpoch != epoch || c.transitionActive
@@ -331,7 +351,20 @@ func (c *Coordinator) StatusWithRuntimeInput(ctx context.Context) protocol.Statu
 	if transitioned || !reflect.DeepEqual(status, current) {
 		return current
 	}
-	if err != nil || bounded.Err() != nil || identity == nil || identity.Validate() != nil {
+	if err != nil || bounded.Err() != nil {
+		return status
+	}
+	if live.LastError != nil && live.LastError.Code == protocol.CodeDreamcastMemoryFault && (local || dreamcast) {
+		return live
+	}
+	if live.State == protocol.StateIdle && (previousFault || dreamcast) {
+		return protocol.Status{State: protocol.StateIdle}
+	}
+	if previousFault && live.State == protocol.StateActive && status.State == protocol.StateIdle {
+		status.LastError = nil
+	}
+	identity := live.RuntimeInput
+	if status.State != protocol.StateActive || live.State != protocol.StateActive || identity == nil || identity.Validate() != nil {
 		return status
 	}
 	if (identity.Kind == protocol.RuntimeInputDescribed && status.CorePackage != nil && status.CorePackage.PackageID == identity.PackageID && status.CorePackage.Generation == identity.Generation) ||

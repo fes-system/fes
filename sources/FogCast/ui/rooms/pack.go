@@ -41,7 +41,7 @@ type Manifest struct {
 	Main        string `toml:"main"`
 	Icon        string `toml:"icon"`
 	// DestinationPanel places the FES selected-destination panel: "strip"
-	// (default, along the bottom) or "hero" (large, near the top).
+	// (default, along the bottom) or "none" (the room draws its own).
 	DestinationPanel string        `toml:"destination_panel"`
 	Theme            ManifestTheme `toml:"theme"`
 }
@@ -104,10 +104,10 @@ func DecodeManifest(data []byte) (Manifest, error) {
 	switch strings.TrimSpace(m.DestinationPanel) {
 	case "", PanelStrip:
 		m.DestinationPanel = PanelStrip
-	case PanelHero, PanelNone:
-		m.DestinationPanel = strings.TrimSpace(m.DestinationPanel)
+	case PanelNone:
+		m.DestinationPanel = PanelNone
 	default:
-		return Manifest{}, fmt.Errorf("destination_panel %q must be %q, %q or %q", m.DestinationPanel, PanelStrip, PanelHero, PanelNone)
+		return Manifest{}, fmt.Errorf("destination_panel %q must be %q or %q", m.DestinationPanel, PanelStrip, PanelNone)
 	}
 	if m.Theme.Background != "" {
 		if _, err := ParseHexColor(m.Theme.Background); err != nil {

@@ -26,6 +26,9 @@ type GameWindowQuery struct {
 	PlayedOnly    bool
 	// ByGame returns one row per game across systems, each with GameKey.
 	ByGame bool
+	// Editions lists each edition of a title as its own row instead of one
+	// row per title with its editions in the title's detail.
+	Editions bool
 }
 
 // GameWindowPage is the host response returned by WindowedServices.QueryWindow.
@@ -106,8 +109,8 @@ func optInt64(t *lua.LTable, key string) int64 {
 	return 0
 }
 
-// library.query({platform, core_ids, collection, q, sort, genre, year, region,
-// hide_prerelease, hide_hacks, limit, home_family},
+// library.query({platform, core_ids, core_entry_kind, collection, q, sort, genre,
+// year, region, hide_prerelease, hide_hacks, limit, home_family},
 // function(games, err, transient, more) end) returns a cancellation function.
 func (r *Instance) libraryQuery(L *lua.LState) int {
 	opts := L.OptTable(1, nil)
@@ -124,6 +127,7 @@ func (r *Instance) libraryQuery(L *lua.LState) int {
 		HidePrerelease: optBool(opts, "hide_prerelease"),
 		HideHacks:      optBool(opts, "hide_hacks"),
 		HomeFamily:     optBool(opts, "home_family"),
+		CoreEntryKind:  optString(opts, "core_entry_kind"),
 	}
 	max := optInt(opts, "limit", 200)
 	if max > r.budget.MaxQueryGames {
@@ -150,8 +154,9 @@ func (r *Instance) libraryQuery(L *lua.LState) int {
 	return 1
 }
 
-// library.window({platform, core_ids, q, sort, genre, year, region, hide_prerelease,
-// hide_hacks, offset, limit, letter, favorites_only, played_only},
+// library.window({platform, core_ids, core_entry_kind, q, sort, genre, year, region,
+// hide_prerelease, hide_hacks, offset, limit, letter, favorites_only, played_only,
+// by_game, editions},
 // function(page, err, transient) end) returns a cancellation function.
 func (r *Instance) libraryWindow(L *lua.LState) int {
 	opts := L.OptTable(1, nil)
@@ -176,6 +181,7 @@ func (r *Instance) libraryWindow(L *lua.LState) int {
 			Region:         optString(opts, "region"),
 			HidePrerelease: optBool(opts, "hide_prerelease"),
 			HideHacks:      optBool(opts, "hide_hacks"),
+			CoreEntryKind:  optString(opts, "core_entry_kind"),
 			Limit:          limit,
 		},
 		Offset:        offset,
@@ -184,6 +190,7 @@ func (r *Instance) libraryWindow(L *lua.LState) int {
 		FavoritesOnly: optBool(opts, "favorites_only"),
 		PlayedOnly:    optBool(opts, "played_only"),
 		ByGame:        optBool(opts, "by_game"),
+		Editions:      optBool(opts, "editions"),
 	}
 	if r.opts.Services == nil {
 		r.deliver(asyncResult{api: "library.window", cb: cb, err: errNoServices})
@@ -235,6 +242,9 @@ func fallbackQueryWindow(ctx context.Context, svc Services, wq GameWindowQuery, 
 	games, _, err := svc.QueryGames(ctx, query, maxFetch)
 	if err != nil {
 		return GameWindowPage{}, err
+	}
+	if wq.Editions {
+		games = editionRows(games)
 	}
 	needle := strings.ToLower(strings.TrimSpace(wq.Query.Q))
 	filtered := make([]hostclient.Game, 0, len(games))
@@ -302,6 +312,28 @@ func fallbackQueryWindow(ctx context.Context, svc Services, wq GameWindowQuery, 
 		Offset:        offset,
 		LetterOffsets: letterOffsets,
 	}, nil
+}
+
+// editionRows lists each edition a grouped row carries as a row of its own,
+// after the row, once each.
+func editionRows(games []hostclient.Game) []hostclient.Game {
+	out := make([]hostclient.Game, 0, len(games))
+	seen := make(map[string]bool, len(games))
+	for _, g := range games {
+		variants := g.Variants
+		g.Variants = nil
+		for _, row := range append([]hostclient.Game{g}, variants...) {
+			if row.ID == "" || seen[row.ID] {
+				continue
+			}
+			seen[row.ID] = true
+			if row.CoreEntryKind == "" {
+				row.CoreEntryKind = g.CoreEntryKind
+			}
+			out = append(out, row)
+		}
+	}
+	return out
 }
 
 func letterBucket(title string) string {

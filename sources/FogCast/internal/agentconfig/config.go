@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/internal/discovery"
+	"github.com/fes-system/fes/sources/software/internal/hdmiprshell"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -25,17 +26,21 @@ type Config struct {
 	// MeshContent installs the launcher-backed content source and the
 	// installed-package ABI list. It defaults on. false keeps a nil
 	// source and an empty ABI list.
-	MeshContent bool
+	MeshContent                 bool
+	HdmiPrShellTrustKeys        []string
+	HdmiPrShellRequireSignature bool
 }
 
 type fileConfig struct {
-	TargetID           string `toml:"target_id"`
-	ListenAddress      string `toml:"listen_address"`
-	Token              string `toml:"token"`
-	CacheMaxBytes      *int64 `toml:"cache_max_bytes"`
-	InputListenAddress string `toml:"input_listen_address"`
-	InputUInputPath    string `toml:"input_uinput_path"`
-	MeshContent        *bool  `toml:"mesh_content"`
+	TargetID                    string   `toml:"target_id"`
+	ListenAddress               string   `toml:"listen_address"`
+	Token                       string   `toml:"token"`
+	CacheMaxBytes               *int64   `toml:"cache_max_bytes"`
+	InputListenAddress          string   `toml:"input_listen_address"`
+	InputUInputPath             string   `toml:"input_uinput_path"`
+	MeshContent                 *bool    `toml:"mesh_content"`
+	HdmiPrShellTrustKeys        []string `toml:"hdmi_pr_shell_trust_keys"`
+	HdmiPrShellRequireSignature bool     `toml:"hdmi_pr_shell_require_signature"`
 }
 
 // retiredSettingsError contains only allowlisted public setting names, never
@@ -98,13 +103,23 @@ func Load(path string) (Config, error) {
 		meshContent = *raw.MeshContent
 	}
 	cfg := Config{
-		TargetID:           raw.TargetID,
-		ListenAddress:      raw.ListenAddress,
-		Token:              raw.Token,
-		CacheMaxBytes:      cacheMaxBytes,
-		InputListenAddress: raw.InputListenAddress,
-		InputUInputPath:    raw.InputUInputPath,
-		MeshContent:        meshContent,
+		TargetID:                    raw.TargetID,
+		ListenAddress:               raw.ListenAddress,
+		Token:                       raw.Token,
+		CacheMaxBytes:               cacheMaxBytes,
+		InputListenAddress:          raw.InputListenAddress,
+		InputUInputPath:             raw.InputUInputPath,
+		MeshContent:                 meshContent,
+		HdmiPrShellTrustKeys:        append([]string(nil), raw.HdmiPrShellTrustKeys...),
+		HdmiPrShellRequireSignature: raw.HdmiPrShellRequireSignature,
+	}
+	if cfg.HdmiPrShellRequireSignature && len(cfg.HdmiPrShellTrustKeys) == 0 {
+		return Config{}, fmt.Errorf("hdmi_pr_shell_require_signature requires non-empty hdmi_pr_shell_trust_keys")
+	}
+	for _, spec := range cfg.HdmiPrShellTrustKeys {
+		if _, err := hdmiprshell.ParsePublicKey(spec); err != nil {
+			return Config{}, fmt.Errorf("hdmi_pr_shell_trust_keys: %w", err)
+		}
 	}
 	if cfg.InputListenAddress == "" {
 		cfg.InputListenAddress = "127.0.0.1:18183"

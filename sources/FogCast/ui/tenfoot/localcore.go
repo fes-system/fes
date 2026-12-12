@@ -152,7 +152,7 @@ func (a *App) refreshKitInventoryLocked(parent context.Context) {
 			a.rememberInstalled(cores, gen, listed)
 		}()
 	}
-	if a.room != nil && a.room.ID() == installedCoresHomeID {
+	if a.room != nil && builtinHomeRoom(a.room.ID()) {
 		a.room.Resume()
 	}
 }

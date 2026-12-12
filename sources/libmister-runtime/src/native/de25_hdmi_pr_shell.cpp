@@ -507,7 +507,8 @@ Error HashDescriptor(const Artifact& artifact, std::string* out_hex)
 	return {};
 }
 
-Error ReadJsonFile(int dir_fd, const std::string& name, JsonValue* out)
+Error ReadJsonFile(int dir_fd, const std::string& name, JsonValue* out,
+	std::string* out_sha256 = nullptr)
 {
 	const int fd = openat(dir_fd, name.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
 	if (fd < 0) return AdmissionError("cannot open bundle file " + name + ": " + std::strerror(errno));
@@ -542,10 +543,78 @@ Error ReadJsonFile(int dir_fd, const std::string& name, JsonValue* out)
 	}
 	close(fd);
 
+	if (out_sha256) {
+		Sha256 sha;
+		sha.Update(contents.data(), contents.size());
+		*out_sha256 = Sha256Hex(sha.Final());
+	}
+
 	std::string msg;
 	if (!JsonParser(contents, &msg).ParseDocument(out) || out->type != JsonType::object) {
 		return AdmissionError("invalid bundle JSON in " + name + (msg.empty() ? "" : ": " + msg));
 	}
+	return {};
+}
+
+int Base64Value(unsigned char c)
+{
+	if (c >= 'A' && c <= 'Z') return c - 'A';
+	if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+	if (c >= '0' && c <= '9') return c - '0' + 52;
+	if (c == '+') return 62;
+	if (c == '/') return 63;
+	return -1;
+}
+
+bool DecodeBase64Exact64(const std::string& input, std::vector<std::uint8_t>* out)
+{
+	if (input.size() != 88 || input[86] != '=' || input[87] != '=') return false;
+	out->clear();
+	out->reserve(64);
+	for (std::size_t i = 0; i < input.size(); i += 4) {
+		const int a = Base64Value(static_cast<unsigned char>(input[i]));
+		const int b = Base64Value(static_cast<unsigned char>(input[i + 1]));
+		if (a < 0 || b < 0) return false;
+		if (i + 4 == input.size()) {
+			if ((b & 0x0f) != 0) return false;
+			out->push_back(static_cast<std::uint8_t>((a << 2) | (b >> 4)));
+			break;
+		}
+		const int c = Base64Value(static_cast<unsigned char>(input[i + 2]));
+		const int d = Base64Value(static_cast<unsigned char>(input[i + 3]));
+		if (c < 0 || d < 0) return false;
+		const std::uint32_t v = (static_cast<std::uint32_t>(a) << 18) |
+			(static_cast<std::uint32_t>(b) << 12) |
+			(static_cast<std::uint32_t>(c) << 6) |
+			static_cast<std::uint32_t>(d);
+		out->push_back(static_cast<std::uint8_t>((v >> 16) & 0xffu));
+		out->push_back(static_cast<std::uint8_t>((v >> 8) & 0xffu));
+		out->push_back(static_cast<std::uint8_t>(v & 0xffu));
+	}
+	return out->size() == 64;
+}
+
+Error VerifySignatureDoc(const JsonValue& sig_doc, const std::string& expected_package_id,
+	const std::string& build_inputs_sha256, const std::string& timing_signoff_sha256,
+	std::string* out_key_id)
+{
+	if (sig_doc.type != JsonType::object || sig_doc.object.size() != 7)
+		return AdmissionError("bundle signature.json object shape differs from v1 schema");
+	std::uint64_t format = 0;
+	std::string alg, key_id, pkg_id, bi_sha, ts_sha, sig_b64;
+	if (!GetUint64(sig_doc, "format", &format) || format != 1 ||
+		!GetString(sig_doc, "algorithm", &alg) || alg != "ed25519" ||
+		!GetString(sig_doc, "key_id", &key_id) || !IsLowerHex(key_id, 16) ||
+		!GetString(sig_doc, "package_id", &pkg_id) || pkg_id != expected_package_id ||
+		!GetString(sig_doc, "build_inputs_sha256", &bi_sha) || bi_sha != build_inputs_sha256 ||
+		!GetString(sig_doc, "timing_signoff_sha256", &ts_sha) || ts_sha != timing_signoff_sha256 ||
+		!GetString(sig_doc, "signature", &sig_b64)) {
+		return AdmissionError("bundle signature.json metadata or digest bindings differ");
+	}
+	std::vector<std::uint8_t> raw_sig;
+	if (!DecodeBase64Exact64(sig_b64, &raw_sig))
+		return AdmissionError("bundle signature.json signature is not valid 64-byte base64");
+	*out_key_id = key_id;
 	return {};
 }
 
@@ -934,19 +1003,17 @@ De25StaticSelection De25HdmiPrShellBundle::SelectionFor(const De25HdmiPrShellPer
 	return sel;
 }
 
-Error OpenDe25HdmiPrShellBundle(const std::string& directory,
-	std::unique_ptr<De25HdmiPrShellBundle>* out)
+namespace {
+
+Error OpenVerifiedDe25HdmiPrShellBundle(int dir_fd, const std::string& directory,
+	const std::string& expected_package_id, std::unique_ptr<De25HdmiPrShellBundle>* out)
 {
-	if (!out) return AdmissionError("missing bundle output pointer");
-	out->reset();
-	if (directory.empty() || directory.find('\0') != std::string::npos)
-		return AdmissionError("invalid bundle directory path");
-
-	const int dir_fd = open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-	if (dir_fd < 0)
-		return AdmissionError("cannot open HDMI+PR shell bundle " + directory + ": " + std::strerror(errno));
-
 	auto close_dir = [&]() { close(dir_fd); };
+
+	if (!expected_package_id.empty() && !IsLowerHex(expected_package_id, 64)) {
+		close_dir();
+		return AdmissionError("expected package_id must be 64 lowercase hex characters");
+	}
 
 	std::set<std::string> actual_files;
 	Error error = EnumerateReadOnlyEntries(dir_fd, &actual_files);
@@ -960,9 +1027,10 @@ Error OpenDe25HdmiPrShellBundle(const std::string& directory,
 	}
 
 	JsonValue build_inputs, manifest, signoff;
-	error = ReadJsonFile(dir_fd, "build-inputs.json", &build_inputs);
+	std::string build_inputs_sha256, signoff_sha256;
+	error = ReadJsonFile(dir_fd, "build-inputs.json", &build_inputs, &build_inputs_sha256);
 	if (error.ok()) error = ReadJsonFile(dir_fd, "manifest.json", &manifest);
-	if (error.ok()) error = ReadJsonFile(dir_fd, "timing-signoff.json", &signoff);
+	if (error.ok()) error = ReadJsonFile(dir_fd, "timing-signoff.json", &signoff, &signoff_sha256);
 	if (!error.ok()) { close_dir(); return error; }
 
 	std::string derived_build_id;
@@ -1006,6 +1074,10 @@ Error OpenDe25HdmiPrShellBundle(const std::string& directory,
 	}
 	error = VerifyManifestPackageId(manifest, bundle->package_id);
 	if (!error.ok()) { close_dir(); return error; }
+	if (!expected_package_id.empty() && bundle->package_id != expected_package_id) {
+		close_dir();
+		return AdmissionError("bundle package_id does not match expected identity");
+	}
 
 	const auto* pof0 = FindField(manifest, "pof0");
 	if (!pof0 || pof0->type != JsonType::object ||
@@ -1048,6 +1120,17 @@ Error OpenDe25HdmiPrShellBundle(const std::string& directory,
 	std::set<std::string> expected_files = {
 		"manifest.json", "timing-signoff.json", "build-inputs.json", shell_file
 	};
+	if (actual_files.count("signature.json")) {
+		expected_files.insert("signature.json");
+		JsonValue sig_doc;
+		error = ReadJsonFile(dir_fd, "signature.json", &sig_doc);
+		if (error.ok()) {
+			error = VerifySignatureDoc(sig_doc, bundle->package_id,
+				build_inputs_sha256, signoff_sha256, &bundle->signature_key_id);
+		}
+		if (!error.ok()) { close_dir(); return error; }
+		bundle->signed_bundle = true;
+	}
 	std::set<std::string> seen_ids;
 	bool saw_idle = false;
 	PosixArtifactOpener opener;
@@ -1183,6 +1266,113 @@ Error OpenDe25HdmiPrShellBundle(const std::string& directory,
 	if (!error.ok()) return error;
 	*out = std::move(bundle);
 	return {};
+}
+
+} // namespace
+
+Error OpenDe25HdmiPrShellBundle(const std::string& directory,
+	std::unique_ptr<De25HdmiPrShellBundle>* out)
+{
+	if (!out) return AdmissionError("missing bundle output pointer");
+	out->reset();
+	if (directory.empty() || directory.find('\0') != std::string::npos)
+		return AdmissionError("invalid bundle directory path");
+
+	const int dir_fd = open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+	if (dir_fd < 0)
+		return AdmissionError("cannot open HDMI+PR shell bundle " + directory + ": " + std::strerror(errno));
+	return OpenVerifiedDe25HdmiPrShellBundle(dir_fd, directory, "", out);
+}
+
+Error OpenDe25HdmiPrShellBundle(const std::vector<std::string>& trusted_roots,
+	const std::string& directory, const std::string& expected_package_id,
+	std::unique_ptr<De25HdmiPrShellBundle>* out)
+{
+	auto denied = [] {
+		return Error{ErrorCode::invalid_package,
+			"HDMI+PR shell bundle path is outside trusted roots", "admission"};
+	};
+	if (!out) return AdmissionError("missing bundle output pointer");
+	out->reset();
+	if (directory.empty() || directory[0] != '/' ||
+		directory.find('\0') != std::string::npos) {
+		return denied();
+	}
+	for (std::string root : trusted_roots) {
+		if (root.empty() || root[0] != '/' || root.find('\0') != std::string::npos)
+			continue;
+		while (root.size() > 1 && root.back() == '/') root.pop_back();
+		std::string relative;
+		if (root == "/") relative = directory.substr(1);
+		else if (directory.size() > root.size() &&
+			directory.compare(0, root.size(), root) == 0 &&
+			directory[root.size()] == '/')
+			relative = directory.substr(root.size() + 1);
+		else continue;
+		if (relative.empty() || relative.back() == '/' ||
+			relative.find("//") != std::string::npos) continue;
+		int current = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
+			O_NONBLOCK | O_CLOEXEC);
+		if (current < 0) continue;
+		bool valid = true;
+		std::size_t begin = 0;
+		while (begin < relative.size()) {
+			const std::size_t slash = relative.find('/', begin);
+			const std::string component = relative.substr(begin, slash - begin);
+			if (component.empty() || component == "." || component == "..") {
+				valid = false;
+				break;
+			}
+			const int next = openat(current, component.c_str(),
+				O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+			close(current);
+			current = next;
+			if (current < 0) {
+				valid = false;
+				break;
+			}
+			if (slash == std::string::npos) break;
+			begin = slash + 1;
+		}
+		if (!valid) {
+			if (current >= 0) close(current);
+			continue;
+		}
+		Error error = OpenVerifiedDe25HdmiPrShellBundle(
+			current, directory, expected_package_id, out);
+		if (!error.ok() && error.phase.empty()) error.phase = "admission";
+		if (!error.ok() && error.code == ErrorCode::invalid_request)
+			error.code = ErrorCode::invalid_package;
+		return error;
+	}
+	return denied();
+}
+
+Error ResolveDe25HdmiPrShellBundlePath(const std::vector<std::string>& trusted_roots,
+	const std::string& package_id, std::string* resolved_path)
+{
+	if (!resolved_path) return AdmissionError("missing resolved bundle path output");
+	resolved_path->clear();
+	if (!IsLowerHex(package_id, 64))
+		return {ErrorCode::invalid_package, "invalid HDMI+PR shell package_id", "admission"};
+	for (std::string root : trusted_roots) {
+		if (root.empty() || root[0] != '/' || root.find('\0') != std::string::npos)
+			continue;
+		while (root.size() > 1 && root.back() == '/') root.pop_back();
+		const int root_fd = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
+			O_NONBLOCK | O_CLOEXEC);
+		if (root_fd < 0) continue;
+		const int sub_fd = openat(root_fd, package_id.c_str(),
+			O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+		close(root_fd);
+		if (sub_fd >= 0) {
+			close(sub_fd);
+			*resolved_path = (root == "/" ? "" : root) + "/" + package_id;
+			return {};
+		}
+	}
+	return {ErrorCode::invalid_package,
+		"HDMI+PR shell bundle not found under trusted roots: " + package_id, "admission"};
 }
 
 } // namespace native

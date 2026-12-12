@@ -81,6 +81,24 @@ func (f *fakeServices) QueryGames(_ context.Context, q hostclient.GameListQuery,
 			games = append(games, game)
 		}
 	}
+	if q.CoreEntryKind != "" {
+		// A row with no medium is a machine entry, as on the host.
+		kept := make([]hostclient.Game, 0, len(games))
+		for _, game := range games {
+			kind := game.CoreEntryKind
+			if kind == "" {
+				kind = "title"
+				if game.MediaID == "" {
+					kind = "machine"
+				}
+			}
+			if kind == q.CoreEntryKind {
+				game.CoreEntryKind = kind
+				kept = append(kept, game)
+			}
+		}
+		games = kept
+	}
 	if q.HomeFamily {
 		var machines, titles []hostclient.Game
 		for _, game := range games {
@@ -370,7 +388,7 @@ func TestStoreWriteFailureLogsOnceAndKeepsRoom(t *testing.T) {
 	if err := os.WriteFile(parent, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(parent, "example.fes-cores.state.json")
+	path := filepath.Join(parent, "example.home.state.json")
 	r := newRoom(t, memPack(t, "persist", `
 function load()
   store.set("package_id", "abc")

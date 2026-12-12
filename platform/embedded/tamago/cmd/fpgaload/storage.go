@@ -1,0 +1,184 @@
+//go:build tamago && arm64 && de25nano
+
+// SPDX-License-Identifier: GPL-3.0-or-later
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/ext4"
+	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
+	"github.com/fes-system/fes/platform/embedded/tamago/storagepolicy"
+	"github.com/fes-system/fes/sources/software/ext4part"
+	"github.com/fes-system/fes/sources/software/hostclient"
+)
+
+var programStorageCtrl *programStorageController
+
+type programStorageController struct {
+	mu          sync.Mutex
+	disk        block.Device
+	writableVol *storagepolicy.Volume
+	ext4Vol     *ext4.Volume
+	service     *nativefabric.ProgramService
+	lease       *sdcontrol.Session
+	plan        ext4part.Plan
+	hasPlan     bool
+	planErr     error
+}
+
+func newProgramStorageController(disk block.Device, writableVol *storagepolicy.Volume, ext4Vol *ext4.Volume) *programStorageController {
+	ctrl := &programStorageController{
+		disk:        disk,
+		writableVol: writableVol,
+		ext4Vol:     ext4Vol,
+	}
+	if disk != nil {
+		plan, err := ext4part.PlanDataPartition(disk, ext4part.DefaultLabel)
+		if err != nil {
+			ctrl.planErr = err
+		} else {
+			ctrl.plan = plan
+			ctrl.hasPlan = true
+		}
+	}
+	return ctrl
+}
+
+func (s *programStorageController) setRuntime(service *nativefabric.ProgramService, lease *sdcontrol.Session) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.service = service
+	s.lease = lease
+	s.mu.Unlock()
+}
+
+func (s *programStorageController) dataPartitionStatusLocked() (hostclient.DataPartitionStatus, error) {
+	if !s.hasPlan {
+		if s.planErr != nil {
+			return hostclient.DataPartitionStatus{}, s.planErr
+		}
+		return hostclient.DataPartitionStatus{Action: string(ext4part.ActionNone)}, nil
+	}
+	var freeBytes, totalBytes uint64
+	if s.ext4Vol != nil {
+		st := s.ext4Vol.StatFS()
+		freeBytes = st.FreeBytes
+		totalBytes = st.TotalBytes
+	}
+	return hostclient.DataPartitionStatus{
+		Available:       true,
+		Action:          string(s.plan.Action),
+		CanExpand:       s.plan.Action == ext4part.ActionExpand || s.plan.Action == ext4part.ActionCreate,
+		Reason:          s.plan.Reason,
+		PartitionIndex:  s.plan.PartitionIndex,
+		CurrentBytes:    s.plan.CurrentBytes,
+		TargetBytes:     s.plan.TargetBytes,
+		DiskBytes:       s.plan.DiskBytes,
+		ExpandableBytes: s.plan.ExpandableBytes,
+		DiskFreeBytes:   freeBytes,
+		DiskTotalBytes:  totalBytes,
+	}, nil
+}
+
+func (s *programStorageController) libraryStorageLocked() (hostclient.LibraryStorage, error) {
+	dp, err := s.dataPartitionStatusLocked()
+	if err != nil {
+		return hostclient.LibraryStorage{}, err
+	}
+	out := hostclient.LibraryStorage{
+		DataPartition: &dp,
+	}
+	if s.ext4Vol != nil {
+		st := s.ext4Vol.StatFS()
+		out.DiskFreeBytes = int64(st.FreeBytes)
+		out.DiskTotalBytes = int64(st.TotalBytes)
+	}
+	return out, nil
+}
+
+func (s *programStorageController) DataPartitionStatus(_ context.Context) (hostclient.DataPartitionStatus, error) {
+	if s == nil {
+		return hostclient.DataPartitionStatus{}, errors.New("storage controller unavailable")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dataPartitionStatusLocked()
+}
+
+func (s *programStorageController) StorageStatus(_ context.Context) (hostclient.LibraryStorage, error) {
+	if s == nil {
+		return hostclient.LibraryStorage{}, errors.New("storage controller unavailable")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.libraryStorageLocked()
+}
+
+func (s *programStorageController) ExpandDataPartition(ctx context.Context) (hostclient.DataPartitionExpandResult, error) {
+	if s == nil || s.disk == nil || s.writableVol == nil {
+		return hostclient.DataPartitionExpandResult{}, errors.New("writable appliance storage required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	expandCtx, cancel := context.WithTimeout(ctx, 100*time.Second)
+	defer cancel()
+
+	var executedAction ext4part.Action
+	action := func(actionCtx context.Context) error {
+		newVol, plan, err := ext4.ExpandPartitionByLabel(s.disk, ext4part.DefaultLabel)
+		if err != nil {
+			return err
+		}
+		if err := s.writableVol.RefreshMBR(actionCtx); err != nil {
+			return err
+		}
+		if err := s.writableVol.ReplaceWritableMount(nativefabric.FESData3MountPrefix, newVol); err != nil {
+			return err
+		}
+		s.ext4Vol = newVol
+		executedAction = plan.Action
+		if nextPlan, planErr := ext4part.PlanDataPartition(s.disk, ext4part.DefaultLabel); planErr == nil {
+			s.plan = nextPlan
+			s.hasPlan = true
+			s.planErr = nil
+		}
+		info := newVol.Info()
+		fmt.Printf("FES_NATIVE_FESDATA3_EXPANDED action=%s blocks=%d block_size=%d\n", plan.Action, info.BlockCount, info.BlockSize)
+		return nil
+	}
+
+	var err error
+	if s.service != nil {
+		err = s.service.RunWithStorage(expandCtx, action)
+	} else {
+		err = action(expandCtx)
+		if errors.Is(err, sdhci.ErrQuiesced) && s.lease != nil {
+			if rErr := s.lease.Resume(); rErr == nil {
+				defer func() { _ = s.lease.Quiesce() }()
+				err = action(expandCtx)
+			}
+		}
+	}
+	if err != nil {
+		return hostclient.DataPartitionExpandResult{}, err
+	}
+	st, err := s.libraryStorageLocked()
+	if err != nil {
+		return hostclient.DataPartitionExpandResult{}, err
+	}
+	return hostclient.DataPartitionExpandResult{
+		Action:  string(executedAction),
+		Storage: st,
+	}, nil
+}
