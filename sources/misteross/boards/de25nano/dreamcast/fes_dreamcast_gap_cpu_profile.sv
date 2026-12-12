@@ -1,22 +1,16 @@
-module fes_dreamcast_gap_cpu_profile #(
-    parameter int W=27
-) (
+module fes_dreamcast_gap_cpu_profile (
     input logic cpu_clk, cpu_reset, cpu_bus_edge,
-    input logic begin_gap, end_gap, cancel, counting, published,
+    input logic kick, tick_count, published,
     // These are pre-edge roles, not counters reconstructed from PC tags.
     input logic retire, asleep, fp_wait, sq_wait, owned_wram,
     input logic owned_peripheral, fetch_wait,
     input logic [3:0] holly_events, // W1C out,in; raw VBlank out,in
     input logic cpu_irq_take, eligible_vblank, eligible_other, sleep_exit,
-    output logic [15:0][31:0] words,
-    output logic bad
+    output logic [2:0] aligned_slot,
+    output logic [7:0][26:0] counts
 );
-    logic [15:0][W-1:0] counts;
     logic [7:0] events, prior_events, aligned_events;
-    logic [2:0] CPU_slot, prior_slot, aligned_slot;
-    logic [15:0] add_mask;
-    wire start_record=begin_gap && !end_gap && !cancel && !counting && !published;
-    wire count_record=counting && !begin_gap && !end_gap && !cancel;
+    logic [2:0] CPU_slot, prior_slot;
     always_comb begin
         if      (retire) CPU_slot=0;
         else if (asleep) CPU_slot=1;
@@ -31,27 +25,21 @@ module fes_dreamcast_gap_cpu_profile #(
         events={sleep_exit, cpu_irq_take && eligible_vblank && eligible_other,
                 cpu_irq_take && eligible_vblank && !eligible_other,
                 cpu_irq_take, holly_events & {4{cpu_bus_edge}}};
-        add_mask={aligned_events,8'b1 << aligned_slot};
-        for(int i=0;i<16;i++) words[i]=32'(counts[i]);
     end
     always_ff @(posedge cpu_clk) begin
         prior_slot<=CPU_slot;
         aligned_slot<=prior_slot;
         prior_events<=cpu_reset ? '0 : events;
         aligned_events<=cpu_reset ? '0 : prior_events;
-        if(cpu_reset) begin
-            bad<=0;
-            counts<='0;
-        end else if(start_record) begin
-            bad<=0;
-            for(int i=0;i<16;i++) counts[i]<=W'(add_mask[i]);
-        end else if(count_record) begin
-            for(int i=0;i<16;i++) if(add_mask[i]) begin
-                if(&counts[i]) bad<=1;
-                else counts[i]<=counts[i]+1'b1;
-            end
+        // IRQ and video events may coincide, so keep parallel counters.
+        // Every increment shares the bounded 27-bit histogram window.
+        if (cpu_reset) counts<='0;
+        else if (kick) begin
+            for(int i=0;i<8;i++) counts[i]<=27'(aligned_events[i]);
+        end else if (tick_count) begin
+            for(int i=0;i<8;i++) if (aligned_events[i]) counts[i]<=counts[i]+1'b1;
         end
     end
     assert property (@(posedge cpu_clk) disable iff(cpu_reset)
-        published |=> $stable({words,bad}));
+        published |=> $stable(counts));
 endmodule

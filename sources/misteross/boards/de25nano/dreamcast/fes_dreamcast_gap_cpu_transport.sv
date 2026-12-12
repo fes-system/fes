@@ -9,16 +9,14 @@ module fes_dreamcast_gap_cpu_transport #(
     input logic cpu_clk,cpu_reset,
     input logic gap_end,gap_begin,gap_cancel,hist_counting,hist_published,
     input logic [COUNT_BITS-1:0] hist_cycles,hist_word,
-    input logic hist_valid,hist_saturated,
+    input logic hist_valid,
     input logic [COUNT_BITS-1:0] hist_overlap_admit,hist_overlap_ack,
     input logic [31:0] hist_sequence,
-    input logic [15:0][31:0] cpu_profile,
-    input logic cpu_profile_bad,
+    input logic [7:0][COUNT_BITS-1:0] cpu_profile,
     output logic hist_read,hist_release,
-    output logic [2:0] hist_index,
-    input  logic join_published,join_valid,join_saturated,
-    input  logic [COUNT_BITS-1:0] join_cycles,join_word,
-    input  logic [31:0] join_sequence,
+    output logic [3:0] hist_index,
+    input  logic join_valid,
+    input  logic [COUNT_BITS-1:0] join_word,
     output logic join_read,
     output logic [7:0] join_index,
     input logic holly_clk,holly_reset,
@@ -51,30 +49,32 @@ module fes_dreamcast_gap_cpu_transport #(
 
     typedef enum logic [2:0] {TX_IDLE,TX_HEAD,TX_SCAN,TX_AUX,TX_JOIN,TX_POST,TX_WAIT} tx_t;
     tx_t tx;
-    logic [31:0] end_ordinal,accepted_ordinal,tx_id,tx_sequence,tx_cycles,last_sequence;
+    logic [31:0] end_ordinal,accepted_ordinal,tx_id,tx_sequence,tx_cycles;
     logic have_last;
-    logic [3:0] aux_index;
+    logic [2:0] aux_index;
     logic [2:0] head;
-    logic [3:0] issued,received;
+    logic [4:0] issued;
+    logic [3:0] received;
     logic [7:0] join_issued,join_received;
-    wire start_tx = hist_published && (!have_last || hist_sequence!=last_sequence);
+    wire start_tx = hist_published && (!have_last || hist_sequence!=tx_sequence);
     // Mirror the same qualified END event ordinal in both local domains, even
     // when the histogram did not accept it. Only a genuinely accepted END
     // binds that ordinal to a new histogram publication.
-    wire same_record = hist_published && join_published &&
-                       hist_sequence==tx_sequence && join_sequence==tx_sequence;
-    assign hist_read = tx==TX_SCAN && issued<8 && same_record;
-    assign hist_index = issued[2:0];
+    // All five banks share one hold, sequence and length. Scan AXI and
+    // CPU slots in packet order, then the eight simultaneous events.
+    wire same_record = hist_published && hist_sequence==tx_sequence;
+    assign hist_read = tx==TX_SCAN && issued<16 && same_record;
+    assign hist_index = issued[3:0];
     assign join_read = tx==TX_JOIN && join_issued<8'(JOIN_WORDS) && same_record;
     assign join_index = join_issued;
     assign hist_release = tx==TX_JOIN && same_record && join_valid && join_received==8'(JOIN_WORDS-1);
     wire tx_put = same_record && (tx==TX_HEAD || (tx==TX_SCAN && hist_valid) ||
                                   tx==TX_AUX || (tx==TX_JOIN && join_valid));
-    wire [7:0] tx_windex = tx==TX_HEAD ? 8'(head) : tx==TX_AUX ? 8'd13+8'(aux_index) :
+    wire [7:0] tx_windex = tx==TX_HEAD ? 8'(head) : tx==TX_AUX ? 8'd21+8'(aux_index) :
                           tx==TX_JOIN ? 8'(JOIN_BASE)+join_received : 8'd5+8'(received);
     logic [31:0] tx_wdata;
     always_comb begin
-        tx_wdata=tx==TX_AUX ? cpu_profile[aux_index] :
+        tx_wdata=tx==TX_AUX ? 32'(cpu_profile[aux_index]) :
                  tx==TX_JOIN ? 32'(join_word) : 32'(hist_word);
         if (tx==TX_HEAD)
             case (head)
@@ -99,11 +99,9 @@ module fes_dreamcast_gap_cpu_transport #(
         case (tx)
             TX_IDLE: if (start_tx) begin
                 have_last <= 1;
-                last_sequence <= hist_sequence;
                 tx_sequence <= hist_sequence;
                 tx_id <= accepted_ordinal;
-                tx_cycles <= {hist_saturated || join_saturated || cpu_profile_bad ||
-                             join_cycles!=hist_cycles,31'(hist_cycles)};
+                tx_cycles <= 32'(hist_cycles);
                 head <= 0;
                 issued <= 0;
                 received <= 0;
@@ -116,7 +114,7 @@ module fes_dreamcast_gap_cpu_transport #(
                 if (hist_read) issued<=issued+1'b1;
                 if (same_record && hist_valid) begin
                     received<=received+1'b1;
-                    if (received==7) begin
+                    if (received==15) begin
                         aux_index<=0;
                         tx<=TX_AUX;
                     end
@@ -124,7 +122,7 @@ module fes_dreamcast_gap_cpu_transport #(
                 if (!same_record) tx<=TX_IDLE;
             end
             TX_AUX: if (!same_record) tx<=TX_IDLE;
-                else if (aux_index==15) begin
+                else if (aux_index==7) begin
                     tx<=TX_JOIN;
                     join_issued<=0;
                     join_received<=0;
@@ -151,7 +149,6 @@ module fes_dreamcast_gap_cpu_transport #(
             end_ordinal<=ORD_SEED;
             accepted_ordinal<=ORD_SEED;
             have_last<=0;
-            last_sequence<=0;
             tx_id<=0;
             tx_sequence<=0;
             tx_cycles<=0;
@@ -166,12 +163,11 @@ module fes_dreamcast_gap_cpu_transport #(
     logic [31:0] meta_ordinal,meta_done,meta_next,meta_ticks;
     logic meta_valid;
     logic [31:0] rx_data,rx_id,rx_sequence,rx_cycles,sealed_done,sealed_ticks;
-    logic [34:0] rx_sum,rx_wram_sum;
+    logic [34:0] rx_wram_sum;
     logic [32:0] rx_overlap_sum;
     logic rx_overlap_odd;
     logic [7:0] rx_index;
-    logic [39:0] rx_join_sum;
-    logic [34:0] rx_cpu_sum;
+    logic [39:0] rx_sum;
     logic rx_cpu_bad;
     logic [31:0] rx_irq_total,rx_irq_unique;
     typedef enum logic [2:0] {RX_IDLE,RX_READ,RX_TAKE,RX_SEAL,RX_META} rx_t;
@@ -193,9 +189,8 @@ module fes_dreamcast_gap_cpu_transport #(
     wire [32:0] expected_cpu_cycles={meta_ticks,1'b0};
     wire exact = meta_valid && meta_ordinal==rx_id && meta_next==meta_done+1'b1 &&
                  !rx_cycles[31] && expected_cpu_cycles!=0 &&
-                 expected_cpu_cycles=={1'b0,rx_cycles} && rx_sum==35'(rx_cycles) &&
-                 !rx_cpu_bad && rx_cpu_sum==35'(rx_cycles) &&
-                 rx_join_sum==40'(rx_cycles) &&
+                 expected_cpu_cycles=={1'b0,rx_cycles} &&
+                 !rx_cpu_bad && rx_sum==40'(rx_cycles) &&
                  !rx_overlap_odd && {2'b0,rx_overlap_sum}<=rx_wram_sum;
     wire drop_event = (rx==RX_IDLE && rx_pending && staged && !promote) ||
                       (rx==RX_SEAL && !exact);
@@ -324,11 +319,9 @@ module fes_dreamcast_gap_cpu_transport #(
             RX_IDLE: if (rx_pending) begin
                 if (!staged) begin
                     rx_index<=0;
-                    rx_cpu_sum<=0;
                     rx_cpu_bad<=0;
-                    rx_sum<=0;
                     rx_wram_sum<=0;
-                    rx_join_sum<=0;
+                    rx_sum<=0;
                     rx<=RX_READ;
                 end else if (!promote)
                     ack<=req_seen;
@@ -348,25 +341,23 @@ module fes_dreamcast_gap_cpu_transport #(
                         rx_overlap_odd<=rx_overlap_odd || rx_data[0];
                     end
                     default: begin
-                        if (rx_index<=12) begin
-                            rx_sum<=rx_sum+35'(rx_data);
-                            if (rx_index>=6 && rx_index<=10)
-                                rx_wram_sum<=rx_wram_sum+35'(rx_data);
-                        end else if (rx_index<=20) rx_cpu_sum<=rx_cpu_sum+35'(rx_data);
-                        else if (rx_index<=28) begin
+                        // Each histogram is contiguous. Check its full sum
+                        // before reusing the adder. Even 192 full-width
+                        // packet words cannot overflow 40 bits.
+                        if (rx_index inside {8'd13,8'd21,8'(JOIN_BASE+BASE_JOIN_WORDS),8'(JOIN_BASE+FILL_OFFSET)}) begin
+                            if (rx_sum!=40'(rx_cycles)) rx_cpu_bad<=1;
+                            rx_sum<=rx_index==21 ? 0 : 40'(rx_data);
+                        end else if (rx_index<=20 || rx_index>=8'(JOIN_BASE))
+                            rx_sum<=rx_sum+40'(rx_data);
+                        if (rx_index>=6 && rx_index<=10)
+                            rx_wram_sum<=rx_wram_sum+35'(rx_data);
+                        if (rx_index>=21 && rx_index<=28) begin
                             if (rx_data>rx_cycles) rx_cpu_bad<=1;
                             if (rx_index<=24 && rx_data>(rx_cycles>>1)) rx_cpu_bad<=1;
                             if (rx_index==25) rx_irq_total<=rx_data;
                             if (rx_index==26) rx_irq_unique<=rx_data;
                             if (rx_index==27 &&
                                 ({1'b0,rx_irq_unique}+{1'b0,rx_data}>{1'b0,rx_irq_total})) rx_cpu_bad<=1;
-                        end else begin
-                            // Validate each full-slot histogram before reusing
-                            // the accumulator for DATA_WAIT, then I-cache fills.
-                            if (rx_index inside {8'(JOIN_BASE+BASE_JOIN_WORDS),8'(JOIN_BASE+FILL_OFFSET)}) begin
-                                if (rx_join_sum!=40'(rx_cycles)) rx_cpu_bad<=1;
-                                rx_join_sum<=40'(rx_data);
-                            end else rx_join_sum<=rx_join_sum+40'(rx_data);
                         end
                     end
                 endcase
@@ -391,8 +382,8 @@ module fes_dreamcast_gap_cpu_transport #(
         if (holly_reset) begin
             {meta_valid,front,front_valid,staged,pinned,ack}<='0;
             meta_ordinal<=ORD_SEED;
-            {meta_done,meta_next,meta_ticks,rx_id,rx_sequence,rx_cycles,rx_sum,rx_wram_sum,rx_overlap_sum,rx_overlap_odd,rx_index,pin_left,drops,sealed_done,sealed_ticks}<='0;
-            rx_join_sum<=0;
+            {meta_done,meta_next,meta_ticks,rx_id,rx_sequence,rx_cycles,rx_wram_sum,rx_overlap_sum,rx_overlap_odd,rx_index,pin_left,drops,sealed_done,sealed_ticks}<='0;
+            rx_sum<=0;
             {cursor,cursor_report,stream_word_valid}<='0;
             health_mode<=0;
             rx<=RX_IDLE;

@@ -109,66 +109,57 @@ module fes_dreamcast_gap_related #(
     wire invalid_axi=aligned_extra[3] || aligned_join_bad;
     wire invalid_sq=aligned_extra[2];
     wire cancel=gap_cancel || ((invalid_axi || invalid_sq) && !gap_end);
-    wire counting,published,valid,saturated,read_word,release_record;
+    wire counting,published,valid,read_word,release_record;
     wire timed_out;
     wire [26:0] cycles,word_count;
     wire [31:0] seq;
-    wire [2:0] index;
+    wire [3:0] index;
     logic [26:0] admit_overlap,ack_overlap;
-    wire entry=gap_begin && !gap_end && !cancel && !counting && !published;
-    wire active=counting && !gap_begin && !gap_end && !cancel;
+    wire kick,tick_count,write_count,read_ready;
+    wire [1:0] band;
+    wire [2:0] cpu_bucket;
     always_ff @(posedge cpu_clk) begin
         if(reset) {admit_overlap,ack_overlap}<='0;
-        else if(entry) begin
+        else if(kick) begin
             admit_overlap<=27'(aligned_extra[1]);
             ack_overlap<=27'(aligned_extra[0]);
-        end else if(active) begin
+        end else if(tick_count) begin
             if (aligned_extra[1]) admit_overlap<=admit_overlap+1'b1;
             if (aligned_extra[0]) ack_overlap<=ack_overlap+1'b1;
         end
     end
-    fes_dreamcast_gap_histogram #(.MAX_CYCLES(MAX_CYCLES)) hist(.clk(cpu_clk),.reset,.cancel,.begin_gap(gap_begin),
+    fes_dreamcast_gap_histogram #(.MAX_CYCLES(MAX_CYCLES),.BAND_CYCLES(JOIN_BAND_CYCLES)) hist(.clk(cpu_clk),.reset,.cancel,.begin_gap(gap_begin),
         .end_gap(gap_end),.bucket,.release_record,.clear_status(1'b0),
         .read_word,.read_index(index),.counting,.published,.record_cycles(cycles),
-        .record_saturated(saturated),.record_sequence(seq),.word_valid(valid),.word_count,.timed_out,.status());
-    logic join_published,join_saturated,join_valid,join_read,wait_published,wait_saturated,wait_valid;
-    logic [26:0] join_cycles,join_word,wait_cycles,wait_word;
-    logic [31:0] join_sequence,wait_sequence;
+        .kick,.tick_count,.write_count,.read_ready,.band,.cpu_bucket,
+        .record_sequence(seq),.word_valid(valid),.word_count,.timed_out,.status());
+    logic join_valid,join_read,wait_valid,fill_valid;
+    logic [26:0] join_word,wait_word,fill_word;
     logic [7:0] join_index;
-    logic fill_published,fill_saturated,fill_valid;
-    logic [26:0] fill_cycles,fill_word;
-    logic [31:0] fill_sequence;
     wire read_wait=join_index>=192 && join_index<204;
     wire read_fill=join_index>=204;
-    fes_dreamcast_gap_histogram #(.BUCKET_BITS(6),.BAND_CYCLES(JOIN_BAND_CYCLES),.MAX_CYCLES(MAX_CYCLES)) joined(
-        .clk(cpu_clk),.reset,.cancel,.begin_gap(gap_begin),.end_gap(gap_end),.bucket(aligned_join),
-        .release_record,.clear_status(1'b0),.read_word(join_read && join_index<192),.read_index(join_index),
-        .counting(),.published(join_published),.record_cycles(join_cycles),
-        .record_saturated(join_saturated),.record_sequence(join_sequence),
-        .word_valid(join_valid),.word_count(join_word),.timed_out(),.status());
-    fes_dreamcast_gap_histogram #(.BUCKET_BITS(2),.BAND_CYCLES(JOIN_BAND_CYCLES),.MAX_CYCLES(MAX_CYCLES)) data_wait(
-        .clk(cpu_clk),.reset,.cancel,.begin_gap(gap_begin),.end_gap(gap_end),.bucket(aligned_data_wait),
-        .release_record,.clear_status(1'b0),.read_word(join_read && read_wait),.read_index(join_index[3:0]),
-        .counting(),.published(wait_published),.record_cycles(wait_cycles),
-        .record_saturated(wait_saturated),.record_sequence(wait_sequence),
-        .word_valid(wait_valid),.word_count(wait_word),.timed_out(),.status());
+    fes_dreamcast_gap_bins #(.BUCKET_BITS(6),.BANDED(1)) joined(
+        .clk(cpu_clk),.reset,.kick,.tick_count,.write_count,.read_ready,.band,.bucket(aligned_join),
+        .read_word(join_read && join_index<192),.read_index(join_index),
+        .word_valid(join_valid),.word_count(join_word));
+    fes_dreamcast_gap_bins #(.BUCKET_BITS(2),.BANDED(1)) data_wait(
+        .clk(cpu_clk),.reset,.kick,.tick_count,.write_count,.read_ready,.band,.bucket(aligned_data_wait),
+        .read_word(join_read && read_wait),.read_index(join_index[3:0]),
+        .word_valid(wait_valid),.word_count(wait_word));
     // A speculative fill can finish or be flushed on any CPU edge, including
     // a retirement or a data wait. Do not steal its original slot.
-    fes_dreamcast_gap_histogram #(.BUCKET_BITS(2),.BAND_CYCLES(JOIN_BAND_CYCLES),.MAX_CYCLES(MAX_CYCLES)) fills(
-        .clk(cpu_clk),.reset,.cancel,.begin_gap(gap_begin),.end_gap(gap_end),.bucket(aligned_ifill),
-        .release_record,.clear_status(1'b0),.read_word(join_read && read_fill),.read_index(4'(join_index-8'd204)),
-        .counting(),.published(fill_published),.record_cycles(fill_cycles),
-        .record_saturated(fill_saturated),.record_sequence(fill_sequence),
-        .word_valid(fill_valid),.word_count(fill_word),.timed_out(),.status());
-    logic [15:0][31:0] cpu_profile;
-    logic cpu_profile_bad;
+    fes_dreamcast_gap_bins #(.BUCKET_BITS(2),.BANDED(1)) fills(
+        .clk(cpu_clk),.reset,.kick,.tick_count,.write_count,.read_ready,.band,.bucket(aligned_ifill),
+        .read_word(join_read && read_fill),.read_index(4'(join_index-8'd204)),
+        .word_valid(fill_valid),.word_count(fill_word));
+    logic [7:0][26:0] cpu_profile;
     fes_dreamcast_gap_cpu_profile profile(.cpu_clk,.cpu_reset(reset),.cpu_bus_edge,
-        .begin_gap(gap_begin),.end_gap(gap_end),.cancel,.counting,.published,
+        .kick,.tick_count,.published,
         .retire(cpu_roles[6]),.asleep(cpu_roles[5]),.fp_wait(cpu_roles[4]),
         .sq_wait(cpu_roles[3]),.owned_wram(cpu_roles[2]),.owned_peripheral(cpu_roles[1]),
         .fetch_wait(cpu_roles[0]),.holly_events,.cpu_irq_take(irq_take),
         .eligible_vblank(vblank),.eligible_other(other),.sleep_exit,
-        .words(cpu_profile),.bad(cpu_profile_bad));
+        .aligned_slot(cpu_bucket),.counts(cpu_profile));
 
     // Attribute each lost candidate once, before packet transport. An
     // invalidated histogram is no longer counting, even if its marker
@@ -215,17 +206,13 @@ module fes_dreamcast_gap_related #(
     end
     fes_dreamcast_gap_cpu_transport transport(.cpu_clk,.cpu_reset(reset),.gap_end,.gap_begin,
         .gap_cancel(cancel),.hist_counting(counting),.hist_published(published),
-        .hist_cycles(cycles),.hist_word(word_count),.hist_valid(valid),.hist_saturated(saturated),
+        .hist_cycles(cycles),.hist_word(word_count),.hist_valid(valid),
         .hist_overlap_admit(admit_overlap),.hist_overlap_ack(ack_overlap),
         .hist_sequence(seq),.hist_read(read_word),.hist_release(release_record),.hist_index(index),
-        .join_published(join_published && wait_published && fill_published &&
-                        join_sequence==wait_sequence && join_sequence==fill_sequence),
-        .join_cycles,.join_word(fill_valid ? fill_word : wait_valid ? wait_word : join_word),
+        .join_word(fill_valid ? fill_word : wait_valid ? wait_word : join_word),
         .join_valid(join_valid || wait_valid || fill_valid),
-        .join_saturated(join_saturated || wait_saturated || fill_saturated ||
-                        wait_cycles!=join_cycles || fill_cycles!=join_cycles),.join_sequence,
         .join_read,.join_index,
-        .cpu_profile,.cpu_profile_bad,.holly_clk,.holly_reset(reset),.pair_valid,
+        .cpu_profile,.holly_clk,.holly_reset(reset),.pair_valid,
         .pair_done_request,.pair_next_request,.pair_ticks,.select_trace,
         .discard_counts({16'b0,hist_discards,sq_discards,axi_discards,marker_discards,writers}),
         .axi_failure({axi_arm,first_axi_ordinal,first_axi}),.arm_axi,

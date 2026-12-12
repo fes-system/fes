@@ -586,6 +586,12 @@ each event to the band containing that edge. The reader checks that one
 possible initial occupancy explains all three bands with at most one live
 fill. A simultaneous retirement retains its own count.
 
+One controller starts, advances, cancels and holds all five RAM banks.
+Each bank accepts one sample per CPU edge. The 100,000,000-cycle watchdog
+keeps every count below the 27-bit limit. The receiver checks the AXI,
+CPU, joined, data wait and fill totals separately against that same length.
+IRQ and video events can coincide and retain parallel counters.
+
 The legacy AXI/SQ and IRQ counters remain independent observations. Do not
 add them or the SH-4 detail to the 32-bin budget or read the residual as guest
 polling time.
