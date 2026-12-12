@@ -397,10 +397,9 @@ func (s *ProgramService) launchWithRetainer(
 		trace(view, "configuration-complete", nil)
 	}
 	const controlTimeout = 5 * time.Second
-	controlDeadline := p.limits.Now().Add(controlTimeout)
-	control, cancel := context.WithTimeout(ctx, controlTimeout)
-	defer cancel()
-	p.computer, err = p.loader.OpenComputer(control, p.transfer, p.limits)
+	openCtx, openCancel := context.WithTimeout(ctx, controlTimeout)
+	p.computer, err = p.loader.OpenComputer(openCtx, p.transfer, p.limits)
+	openCancel()
 	p.closed = false
 	if err != nil {
 		return ProgramSession{}, p.fail(err)
@@ -412,6 +411,18 @@ func (s *ProgramService) launchWithRetainer(
 		}
 		standardSharedResumed = true
 	}
+	execTimeout := controlTimeout
+	if prog := plan.state.program; prog != nil && prog.standardCore && (len(prog.firmware) > 0 || len(prog.tape) > 0 || len(prog.disk) > 0) {
+		execTimeout = 30 * time.Second
+		if len(prog.tape) > 0 {
+			if tb, tbErr := standardMediaTransferBudget(prog.media0Format, len(prog.tape), p.limits.Timeout); tbErr == nil && tb+controlTimeout > execTimeout {
+				execTimeout = tb + controlTimeout
+			}
+		}
+	}
+	controlDeadline := p.limits.Now().Add(execTimeout)
+	control, cancel := context.WithTimeout(ctx, execTimeout)
+	defer cancel()
 	execution, err := p.startExecution(control, view, controlDeadline)
 	if err != nil {
 		return ProgramSession{}, p.fail(err)
@@ -528,7 +539,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	var capturedMediaKeys [2]string
 	if p.computer != nil && !p.closed {
 		c := p.computer.Computer()
-		if capturedLayout.WordCount > 0 && capturedSaveKey != "" {
+		if !p.skipPersistence && capturedLayout.WordCount > 0 && capturedSaveKey != "" {
 			words, capErr := c.CaptureData(control, capturedLayout)
 			if capErr != nil {
 				return ComputerObservation{}, p.fail(fmt.Errorf("native program service: persistence capture failed: %w", capErr))
@@ -538,18 +549,20 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		if holdErr := c.Hold(control); holdErr != nil {
 			return ComputerObservation{}, p.fail(holdErr)
 		}
-		for u := uint8(0); u < 2; u++ {
-			if p.mediaUnits[u].mounted {
-				data, dirty, capErr := c.CaptureWritableMedia(control, u)
-				if capErr != nil {
-					if errors.Is(capErr, computer.ErrArgument) {
-						continue
+		if !p.skipPersistence {
+			for u := uint8(0); u < 2; u++ {
+				if p.mediaUnits[u].mounted {
+					data, dirty, capErr := c.CaptureWritableMedia(control, u)
+					if capErr != nil {
+						if errors.Is(capErr, computer.ErrArgument) {
+							continue
+						}
+						return ComputerObservation{}, p.fail(capErr)
 					}
-					return ComputerObservation{}, p.fail(capErr)
-				}
-				if dirty && len(data) > 0 {
-					capturedMedia[u] = data
-					capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, u, p.mediaUnits[u].baseSHA256)
+					if dirty && len(data) > 0 {
+						capturedMedia[u] = data
+						capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, u, p.mediaUnits[u].baseSHA256)
+					}
 				}
 			}
 		}

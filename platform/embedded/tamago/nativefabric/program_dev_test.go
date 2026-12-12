@@ -5,7 +5,10 @@ package nativefabric
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,7 +17,10 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
 	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
@@ -362,5 +368,229 @@ func TestSwapAndEjectMediaWithScopedMACCoexistence(t *testing.T) {
 	}
 	if !scopeCPU.active || scopeCPU.mac <= macBeforeEject {
 		t.Fatalf("expected scoped MAC leave+reacquire during EjectMedia: active=%t before=%d after=%d", scopeCPU.active, macBeforeEject, scopeCPU.mac)
+	}
+}
+
+type failSaveStandardFS struct {
+	*rwStandardFS
+	failWrite error
+}
+
+func (f *failSaveStandardFS) ReplaceFile(ctx context.Context, name string, data []byte) error {
+	if f.failWrite != nil {
+		return f.failWrite
+	}
+	return f.rwStandardFS.ReplaceFile(ctx, name, data)
+}
+
+func setupDevPcxtPersistenceHarness(t *testing.T) (
+	ctx context.Context,
+	r *romProgramFixture,
+	target controllableProgramTarget,
+	pcxtPort *standardMockPort,
+	fsWrap *failSaveStandardFS,
+	pcxtPkg []byte,
+	pcxtROM []byte,
+	pcxtPkgID string,
+) {
+	t.Helper()
+	var cancel context.CancelFunc
+	ctx, cancel = context.WithTimeout(context.Background(), 120*time.Second)
+	t.Cleanup(cancel)
+
+	r, _ = mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.f.loader = loader
+	r.f.s.state.loader = loader
+	fsWrap = &failSaveStandardFS{rwStandardFS: &rwStandardFS{MapFS: r.f.files.files}}
+	sl := &sharedTestLease{r: r.f.lease.r}
+	sl.r.Shared = true
+	store, err := packagestore.New(fsWrap, sl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.f.s.state.store = store
+
+	pcxtSpec, ok := runtimeadmission.FindDE25StandardCore("fes.pcxt-dos")
+	if !ok {
+		t.Fatal("missing fes.pcxt-dos spec")
+	}
+	floppyEmpty := bytes.Repeat([]byte{0x11, 0x22}, int(cg.FesComputerPcxtFloppyBytes)/2)
+	floppyReq := packagestore.TapeRequest{
+		Path:   "FES/PCXT_BASE.IMG",
+		Format: packagestore.PcxtFloppyFormat,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(floppyEmpty)),
+		Size:   int64(len(floppyEmpty)),
+	}
+	req, files, _, _ := standardPackageFixture(t, loader, pcxtSpec, int(pcxtSpec.FirmwareBytes[0]), floppyReq, packagestore.TapeRequest{})
+	pcxtPkg = files[req.Path]
+	pcxtROM = files[req.Sources[0].Path]
+	pcxtPkgID = req.PackageID
+
+	pcxtMinor, pcxtCaps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.pcxt-dos")
+	pcxtPort = newStandardMockPort(r.f.cpu.computerCPU, pcxtMinor, pcxtCaps, "0123456789abcdef0123456789abcdef", computer.PcxtMachineLayout.WordCount)
+	pcxtPort.fwExpectedBytes = uint32(pcxtSpec.FirmwareBytes[0])
+	pcxtPort.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+	pcxtPort.mediaMin = cg.FesComputerPcxtFloppyBytes
+	pcxtPort.mediaMax = cg.FesComputerPcxtFloppyBytes
+	pcxtPort.dataTag = uint16(cg.FesComputerPcxtMachineTag)
+	pcxtPort.dataMajor = computer.PcxtMachineLayout.Major
+	pcxtPort.dataMinor = computer.PcxtMachineLayout.Minor
+	pcxtPort.snapTag = uint16(cg.FesComputerPcxtFloppyLayoutTag)
+	pcxtPort.snapMajor = uint16(cg.FesComputerPcxtFloppyLayoutMajor)
+	pcxtPort.snapMinor = uint16(cg.FesComputerPcxtFloppyLayoutMinor)
+	r.f.cpu.port = pcxtPort
+	r.f.loader.boot.cpu = &batchedStandardCPU{reloadCPU: r.f.cpu, port: pcxtPort}
+
+	nic, controller := newProgramNetwork(t)
+	if err := r.f.s.AttachNetwork(controller); err != nil {
+		t.Fatal(err)
+	}
+	backend, err := NewProgramBackend(r.f.s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := &nonNilBodyTransport{rt: &c64ScopeEndpoint{Endpoint: agentapi.NewLinkEndpoint(nic.link, "02:00:00:00:00:12")}}
+	cfg := agentapi.Provisioning{TargetID: "63e03f44-8b14-4d04-bea4-1f0707bb00f8", Token: "dev-persist-secret", Port: 8285}
+	if _, err := backend.NewControllableTargetService(ep.rt, cfg, r.f.s.Status().Owner, testProgramBootID, nil); err != nil {
+		t.Fatal(err)
+	}
+	target = controllableProgramTarget{
+		programTarget: programTarget{r.f.s, r.f.s.Status().Owner, testProgramBootID},
+		backend:       backend,
+	}
+	return ctx, r, target, pcxtPort, fsWrap, pcxtPkg, pcxtROM, pcxtPkgID
+}
+
+func countSaveFiles(files fstest.MapFS) int {
+	n := 0
+	for k, v := range files {
+		if strings.HasPrefix(k, "FES/SAVES/") && v != nil && !v.Mode.IsDir() {
+			n++
+		}
+	}
+	return n
+}
+
+func TestDevVolatileSessionSuppressesMediaAndWordSaves(t *testing.T) {
+	ctx, r, target, pcxtPort, fsWrap, pcxtPkg, pcxtROM, pcxtPkgID := setupDevPcxtPersistenceHarness(t)
+
+	floppyA := bytes.Repeat([]byte{0x21}, int(cg.FesComputerPcxtFloppyBytes))
+	floppyASum := fmt.Sprintf("%x", sha256.Sum256(floppyA))
+	romInA, err := corepackage.WriteROMInput(corepackage.ROMInput{
+		Package: pcxtPkg,
+		ROM:     pcxtROM,
+		InitialMedia: &corepackage.InitialMedia{
+			GameID:      "pcxt-vol",
+			BaseMediaID: floppyASum,
+			Unit:        0,
+			Bytes:       floppyA,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stLoad, apiErr := target.LoadCore(ctx, int64(len(romInA)), bytes.NewReader(romInA))
+	if apiErr != nil || stLoad.State != protocol.StateActive || stLoad.CorePackage == nil || stLoad.CorePackage.PersistenceMode != "volatile" {
+		t.Fatalf("LoadCore(pcxt volatile) = %+v err=%v", stLoad, apiErr)
+	}
+	preKey := r.f.s.state.mediaSaveKey(r.f.s.Status().Identity, 0, floppyASum)
+	preSentinel := []byte("ordinary-save-must-stay-intact")
+	fsWrap.MapFS["FES/SAVES/"+preKey+".BIN"] = &fstest.MapFile{Data: preSentinel, Mode: 0o644}
+
+	// Dirty unit 0 media, verify SaveMedia is blocked on volatile session.
+	pcxtPort.mediaUnits[0].dirty = true
+	pcxtPort.mediaUnits[0].data[0] = 0xfe
+	if _, _, err := r.f.s.SaveMedia(ctx, target.backend.session, 0); !errors.Is(err, block.ErrReadOnly) {
+		t.Fatalf("expected SaveMedia on volatile dev session to return ErrReadOnly, got %v", err)
+	}
+	if countSaveFiles(fsWrap.MapFS) != 1 || !bytes.Equal(fsWrap.MapFS["FES/SAVES/"+preKey+".BIN"].Data, preSentinel) {
+		t.Fatalf("SaveMedia on volatile dev session modified FES/SAVES/")
+	}
+
+	// Also live-insert a second disk B in the volatile session and dirty it before Stop().
+	floppyB := bytes.Repeat([]byte{0x42}, int(cg.FesComputerPcxtFloppyBytes))
+	binding := protocol.MediaUnitBinding{PackageID: pcxtPkgID, Generation: stLoad.CorePackage.Generation, Unit: 0}
+	if _, apiErr := target.InsertMedia(ctx, int64(len(floppyB)), bytes.NewReader(floppyB), binding); apiErr != nil {
+		t.Fatalf("InsertMedia(floppyB) in volatile session: %v", apiErr)
+	}
+	pcxtPort.mediaUnits[0].dirty = true
+	pcxtPort.mediaUnits[0].data[0] = 0xef
+
+	if _, apiErr := target.Stop(ctx); apiErr != nil {
+		t.Fatalf("Stop(volatile) = %v", apiErr)
+	}
+	if countSaveFiles(fsWrap.MapFS) != 1 || !bytes.Equal(fsWrap.MapFS["FES/SAVES/"+preKey+".BIN"].Data, preSentinel) {
+		t.Fatalf("volatile dev session wrote saves on Stop: count=%d", countSaveFiles(fsWrap.MapFS))
+	}
+}
+
+func TestLibraryPersistentSessionSavesBeforeEjectAndInsertMedia(t *testing.T) {
+	ctx, r, target, pcxtPort, fsWrap, pcxtPkg, pcxtROM, pcxtPkgID := setupDevPcxtPersistenceHarness(t)
+
+	floppyA := bytes.Repeat([]byte{0x55}, int(cg.FesComputerPcxtFloppyBytes))
+	floppyASum := fmt.Sprintf("%x", sha256.Sum256(floppyA))
+	romInA, err := corepackage.WriteROMInput(corepackage.ROMInput{
+		Package: pcxtPkg,
+		ROM:     pcxtROM,
+		InitialMedia: &corepackage.InitialMedia{
+			GameID:      "pcxt-lib",
+			BaseMediaID: floppyASum,
+			Unit:        0,
+			Bytes:       floppyA,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stLoad, apiErr := target.LoadLibraryCore(ctx, int64(len(romInA)), bytes.NewReader(romInA), pcxtPkgID)
+	if apiErr != nil || stLoad.State != protocol.StateActive || stLoad.CorePackage == nil || stLoad.CorePackage.PersistenceMode != "persistent" {
+		t.Fatalf("LoadLibraryCore(pcxt persistent) = %+v err=%v", stLoad, apiErr)
+	}
+	id := r.f.s.Status().Identity
+	binding := protocol.MediaUnitBinding{PackageID: pcxtPkgID, Generation: stLoad.CorePackage.Generation, Unit: 0}
+
+	// Dirty unit 0 and inject save failure: EjectMedia must fail AND retain unit 0 mounted!
+	pcxtPort.mediaUnits[0].dirty = true
+	pcxtPort.mediaUnits[0].data[0] = 0x99
+	fsWrap.failWrite = fat.ErrNoSpace
+
+	floppyB := bytes.Repeat([]byte{0x77}, int(cg.FesComputerPcxtFloppyBytes))
+	floppyBSum := fmt.Sprintf("%x", sha256.Sum256(floppyB))
+	if stErr, apiErr := target.EjectMedia(ctx, binding); apiErr == nil || stErr.CorePackage == nil || len(stErr.CorePackage.MediaUnits) == 0 || stErr.CorePackage.MediaUnits[0].State != protocol.MediaUnitReady {
+		t.Fatalf("expected EjectMedia failure to retain mounted unit, st=%+v err=%v", stErr, apiErr)
+	}
+	if pcxtPort.mediaUnits[0].data[0] != 0x99 || !pcxtPort.mediaUnits[0].dirty {
+		t.Fatalf("expected failed save to leave disk A intact in unit 0")
+	}
+
+	// Re-enable writable storage: InsertMedia must persist dirty disk A before mounting disk B.
+	fsWrap.failWrite = nil
+	stIns, apiErr := target.InsertMedia(ctx, int64(len(floppyB)), bytes.NewReader(floppyB), binding)
+	if apiErr != nil || stIns.CorePackage == nil || len(stIns.CorePackage.MediaUnits) == 0 || stIns.CorePackage.MediaUnits[0].State != protocol.MediaUnitReady {
+		t.Fatalf("InsertMedia(floppyB) failed: st=%+v err=%v", stIns, apiErr)
+	}
+	keyA := r.f.s.state.mediaSaveKey(id, 0, floppyASum)
+	savedA := fsWrap.MapFS["FES/SAVES/"+keyA+".BIN"]
+	if savedA == nil || len(savedA.Data) != len(floppyA) || savedA.Data[0] != 0x99 {
+		t.Fatalf("expected InsertMedia to persist dirty disk A before replacing unit 0, savedA=%v", savedA != nil)
+	}
+
+	// Dirty disk B and EjectMedia: EjectMedia must persist dirty disk B before clearing unit 0.
+	pcxtPort.mediaUnits[0].dirty = true
+	pcxtPort.mediaUnits[0].data[0] = 0xab
+	stEj, apiErr := target.EjectMedia(ctx, binding)
+	if apiErr != nil || stEj.CorePackage == nil || len(stEj.CorePackage.MediaUnits) == 0 || stEj.CorePackage.MediaUnits[0].State != protocol.MediaUnitEmpty {
+		t.Fatalf("EjectMedia(floppyB) failed: st=%+v err=%v", stEj, apiErr)
+	}
+	keyB := r.f.s.state.mediaSaveKey(id, 0, floppyBSum)
+	savedB := fsWrap.MapFS["FES/SAVES/"+keyB+".BIN"]
+	if savedB == nil || len(savedB.Data) != len(floppyB) || savedB.Data[0] != 0xab {
+		t.Fatalf("expected EjectMedia to persist dirty disk B before clearing unit 0, savedB=%v", savedB != nil)
 	}
 }

@@ -369,7 +369,7 @@ func (t controllableProgramTarget) loadUploaded(ctx context.Context, size int64,
 		}
 	}
 
-	persistent := library && len(uploaded.Tape) > 0
+	persistent := library && (len(uploaded.Tape) > 0 || len(uploaded.Disk) > 0)
 	err = t.backend.withInputPaused(ctx, func() error {
 		session, launchErr := t.service.LaunchUploaded(ctx, v.Generation, uploaded, persistent)
 		if launchErr != nil {
