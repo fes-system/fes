@@ -244,6 +244,11 @@ func (a *App) handleRoomLocked(cmd Command) {
 	if a.room == nil {
 		return
 	}
+	if a.room.Err() == nil {
+		a.roomStartup = roomStartup{}
+	} else if a.startupRetryPendingLocked() && cmd == CmdSelect {
+		return
+	}
 	if cmd == CmdHome {
 		a.closeRoomOverlaysLocked()
 		if !a.openHomeRoomAsRootLocked() {

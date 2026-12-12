@@ -68,9 +68,20 @@ func expandRows(pix []byte, stride int, mask []byte, maskStride int, src image.R
 	for y := 0; y < src.Dy(); y++ {
 		rasterRow(y)
 		row := mask[(src.Min.Y+y)*maskStride+src.Min.X : (src.Min.Y+y)*maskStride+src.Max.X]
-		out := pix[(dst.Y+y)*stride+dst.X*4:]
+		start := (dst.Y+y)*stride + dst.X*4
+		out := pix[start : start+4*len(row)]
+		n := expandMaskBlocks(out, row, c)
+		row, out = row[n:], out[4*n:]
 		for x, v := range row {
-			blendOver(out, x*4, c.R, c.G, c.B, expandAlpha(c.A, v))
+			if v == 0 {
+				continue
+			}
+			i := x * 4
+			if v == 255 && c.A == 255 {
+				out[i], out[i+1], out[i+2], out[i+3] = c.R, c.G, c.B, 255
+				continue
+			}
+			blendOver(out, i, c.R, c.G, c.B, expandAlpha(c.A, v))
 		}
 	}
 }

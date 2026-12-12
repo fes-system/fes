@@ -18,9 +18,10 @@ int main(int argc, char** argv) {
         {
             Bench b(frames);b.enable(1);b.strict=true;b.begin();
             b.until([&]{return b.d.displayed_sequence==1;},1250000,"first menu frame not acknowledged");
-            require(b.checked_pixels==921600 && b.d.underflows==0,"first frame incomplete/underflowed");
             b.submit(2,1);
-            b.until([&]{return b.d.displayed_sequence==2;},2500000,"second menu frame not acknowledged");
+            b.until([&]{return b.d.displayed_sequence==2;},1300000,"second menu frame not acknowledged");
+            require(b.checked_pixels==921600 && b.d.underflows==0,"first frame incomplete/underflowed");
+            b.until([&]{return b.checked_pixels==2*921600;},1300000,"second frame incomplete");
             require(b.d.underflows==0,"ordinary backpressure underflowed");
             checked=b.checked_pixels;b.stop();b.disable(1,1);
             b.until([&]{return b.read(FES_EMBEDDED_REG_STATUS)&FES_EMBEDDED_STATUS_DRAINED;},16,"endpoint did not drain");
@@ -28,7 +29,8 @@ int main(int argc, char** argv) {
                 "drain owner/cookie differs");
             require(!b.d.start_ready,"local stop authorized same-generation restart");
             b.enable(2); b.read_index=0;b.have_frame=false; b.begin(3,0);b.strict=true;
-            b.until([&]{return b.d.displayed_sequence==3;},2500000,"new generation did not scan");
+            b.until([&]{return b.d.displayed_sequence==3;},1250000,"new generation did not scan");
+            b.until([&]{return b.checked_pixels==checked+921600;},1300000,"restarted frame incomplete");
             checked=b.checked_pixels;b.stop();b.disable(2,2);
             require(!b.d.fault,"normal stop/disable faulted");
         }
@@ -40,10 +42,16 @@ int main(int argc, char** argv) {
             b.allow_ar=true;b.stop();b.disable(1,1);
         }
         {
+            Bench b(frames);b.enable(1);b.allow_r=false;b.begin();
+            for(unsigned i=0;i<1250000;i++)b.tick();
+            require(b.d.underflows>0 && b.d.displayed_sequence==0,"unprefetched frame acknowledged");
+            b.allow_r=true;b.stop();b.disable(1,1);
+        }
+        {
             Bench b(frames);b.enable(1);b.begin();
             b.until([&]{return b.beats>20;},2000,"no initial DDR progress");
             b.allow_r=false;for(unsigned i=0;i<1250000;i++)b.tick();
-            require(b.d.underflows>0 && b.d.displayed_sequence==0,"incomplete frame acknowledged");
+            require(b.d.underflows>0,"mid-frame starvation did not record underflow");
             b.allow_r=true;b.stop();b.disable(1,1);
         }
         {

@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/png"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -922,6 +923,39 @@ func TestHomeFamilyDrawsCatalogIcon(t *testing.T) {
 			local h = require("families").icon_for("fes.zx81")
 			return h ~= nil and tostring(h) == "core-icon:fes.zx81@" .. string.rep("a", 64)
 		end)()`) == nil
+	})
+
+	// On the actual SYSTEMS wall, hold the download until the frame with
+	// the embedded icon has settled. No cursor blink or input forces a draw.
+	download := make(chan struct{}, 1)
+	defer close(download)
+	opts := homeWorkOptions(filepath.Join(t.TempDir(), "home.json"))
+	opts.Height = 1440 // Keep the Sinclair row in view below the other makers.
+	opts.CorePresentations, opts.ReducedMotion = presented, true
+	opts.CoreIcon = func(id string) ([]byte, bool) {
+		<-download
+		return icon(id)
+	}
+	wall := newRoom(t, examplePack(t, "example.home"), opts)
+	if err := wall.Load(); err != nil {
+		t.Fatal(err)
+	}
+	wall.Input("filter_next")
+	key := coreIconPrefix + "fes.zx81@" + strings.Repeat("a", 64)
+	var prev Frame
+	stepUntil(t, wall, func(f Frame) bool {
+		same := len(prev.Ops) > 0 && len(f.Ops) > 0 && &prev.Ops[0] == &f.Ops[0]
+		prev = f
+		return same && wall.images[key] != nil && wall.CheckGlobal(`require("families").settled()`) == nil
+	})
+	download <- struct{}{}
+	stepUntil(t, wall, func(f Frame) bool {
+		for _, op := range f.Ops {
+			if op.Image == key {
+				return true
+			}
+		}
+		return false
 	})
 }
 

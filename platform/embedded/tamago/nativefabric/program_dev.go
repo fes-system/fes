@@ -1,0 +1,552 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package nativefabric
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"sort"
+
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+)
+
+func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol.CorePackageStatus {
+	if s == nil || s.state == nil {
+		return nil
+	}
+	p := s.state
+	p.viewMu.Lock()
+	devMode := p.devMode
+	devPersistent := p.devPersistent
+	desc := p.activeDesc
+	romLink := p.activeROMLink
+	mediaUnits := p.mediaUnits
+	p.viewMu.Unlock()
+
+	ifaces := activeProtocolInterfaces(desc, s.Capabilities(ProgramSession{p, v.Generation}))
+	gamepad := false
+	for _, c := range ifaces {
+		if (c.ID == "fes.gamepad" || c.ID == "fes.gamepad.ports") && c.Major == 1 && c.Minor == 0 {
+			gamepad = true
+			break
+		}
+	}
+
+	id := v.Identity
+	abi := protocol.RuntimeContract{ID: id.ABI, Major: id.Major, Minor: id.Minor}
+	hasGeom := hasProtocolInterface(ifaces, protocol.AtariStFloppyGeometryInterface().ID)
+
+	var units []protocol.MediaUnitStatus
+	for _, c := range ifaces {
+		unit, ok := buildMediaUnitStatus(c, abi, hasGeom, mediaUnits)
+		if !ok {
+			continue
+		}
+		units = append(units, unit)
+	}
+	sort.Slice(units, func(i, j int) bool { return units[i].Unit < units[j].Unit })
+	// Deduplicate any shared unit slot (keeping first sorted entry).
+	if len(units) > 1 {
+		dedup := units[:0]
+		for i, u := range units {
+			if i > 0 && units[i-1].Unit == u.Unit {
+				continue
+			}
+			dedup = append(dedup, u)
+		}
+		units = dedup
+	}
+
+	var romLinkCopy *corepackage.ROMLinkIdentity
+	if romLink != nil {
+		cp := *romLink
+		romLinkCopy = &cp
+	}
+
+	cps := &protocol.CorePackageStatus{
+		ROMLink:            romLinkCopy,
+		MediaUnits:         units,
+		CoreID:             id.CoreID,
+		PackageID:          id.PackageID,
+		ProgrammingProfile: id.ProgrammingProfile,
+		ImageSHA256:        id.ProgrammedSHA256,
+		Generation:         v.Generation,
+		ABI:                abi,
+		BuildID:            id.BuildID,
+		ActiveInterfaces:   ifaces,
+		Gamepad:            gamepad,
+	}
+	if devMode {
+		cps.PersistenceMode = "volatile"
+		if devPersistent && protocol.PersistentMediaStatusValid(cps) {
+			cps.PersistenceMode = "persistent"
+		}
+	}
+	return cps
+}
+
+func activeProtocolInterfaces(desc corepackage.Descriptor, capMask uint32) []protocol.RuntimeInterface {
+	byID := make(map[string]protocol.RuntimeInterface)
+	for _, iface := range desc.Interfaces {
+		if iface.ID == "" || iface.Major < 1 {
+			continue
+		}
+		byID[iface.ID] = protocol.RuntimeInterface{
+			ID:    iface.ID,
+			Major: uint16(iface.Major),
+			Minor: uint16(iface.Minor),
+		}
+	}
+	if len(byID) == 0 && capMask != 0 {
+		if capMask&cg.FesComputerCapabilityVideoFixed720p60 != 0 {
+			byID[cg.FesComputerInterfaceVideoFixed720p60ID] = protocol.RuntimeInterface{ID: cg.FesComputerInterfaceVideoFixed720p60ID, Major: 1}
+		}
+		if capMask&cg.FesComputerCapabilityGamepadPorts != 0 {
+			byID[cg.FesComputerInterfaceGamepadPortsID] = protocol.RuntimeInterface{ID: cg.FesComputerInterfaceGamepadPortsID, Major: 1}
+		}
+		if capMask&cg.FesComputerCapabilityMediaZx81Tape != 0 {
+			byID[cg.FesComputerInterfaceMediaZx81TapeID] = protocol.RuntimeInterface{ID: cg.FesComputerInterfaceMediaZx81TapeID, Major: 1}
+		}
+		if capMask&cg.FesComputerCapabilityMediaSpectrumTape != 0 {
+			byID[cg.FesComputerInterfaceMediaSpectrumTapeID] = protocol.RuntimeInterface{ID: cg.FesComputerInterfaceMediaSpectrumTapeID, Major: 1}
+		}
+	}
+	out := make([]protocol.RuntimeInterface, 0, len(byID))
+	for _, v := range byID {
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func hasProtocolInterface(ifaces []protocol.RuntimeInterface, id string) bool {
+	for _, iface := range ifaces {
+		if iface.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func buildMediaUnitStatus(
+	iface protocol.RuntimeInterface,
+	abi protocol.RuntimeContract,
+	hasSTGeom bool,
+	states [2]programMediaUnitState,
+) (protocol.MediaUnitStatus, bool) {
+	unitState := func(u uint8) string {
+		if u < uint8(len(states)) && states[u].mounted {
+			return protocol.MediaUnitReady
+		}
+		return protocol.MediaUnitEmpty
+	}
+	contract := protocol.RuntimeContract(iface)
+	switch iface.ID {
+	case cg.FesComputerInterfaceMediaZx81TapeID:
+		return protocol.MediaUnitStatus{
+			Unit:       protocol.Zx81TapeUnit,
+			Interface:  contract,
+			MinBytes:   uint32(protocol.Zx81TapeMinBytes),
+			MaxBytes:   cg.FesDe25ComputerZx81TapeMaxBytes,
+			ChunkBytes: protocol.ComputerMediaChunkBytes,
+			State:      unitState(protocol.Zx81TapeUnit),
+		}, true
+	case cg.FesComputerInterfaceMediaSpectrumTapeID:
+		return protocol.MediaUnitStatus{
+			Unit:       protocol.SpectrumTapeUnit,
+			Interface:  contract,
+			MinBytes:   uint32(protocol.SpectrumTapeMinBytes),
+			MaxBytes:   uint32(protocol.SpectrumTapeMaxBytes),
+			ChunkBytes: protocol.ComputerMediaChunkBytes,
+			State:      unitState(protocol.SpectrumTapeUnit),
+		}, true
+	case cg.FesComputerInterfaceMediaSpectrumDiskID:
+		return protocol.MediaUnitStatus{
+			Unit:       protocol.SpectrumDiskUnit,
+			Interface:  contract,
+			MinBytes:   uint32(protocol.SpectrumDiskMinBytes),
+			MaxBytes:   uint32(protocol.SpectrumDiskMaxBytes),
+			ChunkBytes: protocol.ComputerMediaChunkBytes,
+			State:      unitState(protocol.SpectrumDiskUnit),
+		}, true
+	case cg.FesComputerInterfaceMediaC64DiskID:
+		return protocol.MediaUnitStatus{
+			Unit:       protocol.C64DiskUnit,
+			Interface:  contract,
+			MinBytes:   uint32(protocol.C64DiskBytes),
+			MaxBytes:   uint32(protocol.C64DiskBytes),
+			ChunkBytes: protocol.ComputerMediaChunkBytes,
+			State:      unitState(protocol.C64DiskUnit),
+		}, true
+	case cg.FesComputerInterfaceMediaAtariStFloppyID:
+		minB, maxB := uint32(protocol.AtariStFloppyBytes), uint32(protocol.AtariStFloppyBytes)
+		if hasSTGeom {
+			minB = uint32(protocol.AtariStFloppyGeometryMinBytes)
+			maxB = uint32(protocol.AtariStFloppyGeometryMaxBytes)
+		}
+		return protocol.MediaUnitStatus{
+			Unit:       protocol.AtariStFloppyUnit,
+			Interface:  contract,
+			MinBytes:   minB,
+			MaxBytes:   maxB,
+			ChunkBytes: protocol.ComputerMediaChunkBytes,
+			State:      unitState(protocol.AtariStFloppyUnit),
+		}, true
+	case cg.FesComputerInterfaceMediaPcxtFloppyID:
+		if abi.Minor < uint16(cg.FesComputerExtendedAbiMinor) {
+			return protocol.MediaUnitStatus{}, false
+		}
+		return protocol.MediaUnitStatus{
+			Unit:       protocol.PcxtFloppyUnit,
+			Interface:  contract,
+			MinBytes:   uint32(protocol.PcxtFloppyBytes),
+			MaxBytes:   uint32(protocol.PcxtFloppyBytes),
+			ChunkBytes: protocol.ComputerMediaChunkBytes,
+			State:      unitState(protocol.PcxtFloppyUnit),
+		}, true
+	default:
+		return protocol.MediaUnitStatus{}, false
+	}
+}
+
+func (t programTarget) Capabilities(ctx context.Context) (protocol.TargetCapabilities, *protocol.APIError) {
+	if ctx != nil && ctx.Err() != nil {
+		return protocol.TargetCapabilities{}, &protocol.APIError{Code: protocol.CodeUnavailable, Message: ctx.Err().Error()}
+	}
+	v, ok := t.observe()
+	if !ok || v.Owner != t.owner {
+		return protocol.TargetCapabilities{}, &protocol.APIError{Code: protocol.CodeUnavailable, Message: "target runtime is unavailable"}
+	}
+	seen := map[string]protocol.RuntimeInterface{
+		cg.FesComputerInterfaceVideoFixed720p60ID:     {ID: cg.FesComputerInterfaceVideoFixed720p60ID, Major: 1},
+		cg.FesComputerInterfaceKeyboardHidID:        {ID: cg.FesComputerInterfaceKeyboardHidID, Major: 1},
+		cg.FesComputerInterfaceGamepadPortsID:       {ID: cg.FesComputerInterfaceGamepadPortsID, Major: 1},
+		cg.FesComputerInterfaceAudioPcmS16Stereo48kID: {ID: cg.FesComputerInterfaceAudioPcmS16Stereo48kID, Major: 1},
+		cg.FesComputerInterfaceVideoSessionDisplayID:  {ID: cg.FesComputerInterfaceVideoSessionDisplayID, Major: 1},
+		"fes.fabric.video.display-plane":             {ID: "fes.fabric.video.display-plane", Major: 1},
+		runtimeadmission.DE25ScanoutInterfaceID:       {ID: runtimeadmission.DE25ScanoutInterfaceID, Major: 1, Minor: 3},
+	}
+	for _, core := range runtimeadmission.DE25StandardCores() {
+		for _, iface := range core.Interfaces {
+			seen[iface.ID] = protocol.RuntimeInterface{ID: iface.ID, Major: iface.Major, Minor: iface.Minor}
+		}
+	}
+	ifaces := make([]protocol.RuntimeInterface, 0, len(seen))
+	for _, iface := range seen {
+		ifaces = append(ifaces, iface)
+	}
+	sort.Slice(ifaces, func(i, j int) bool { return ifaces[i].ID < ifaces[j].ID })
+	return protocol.TargetCapabilities{
+		Platform: "de25_nano",
+		ProgrammingProfiles: []string{
+			runtimeadmission.DE25LinuxComputerProfile,
+			runtimeadmission.DE25LinuxMenuProfile,
+		},
+		ABIs: []protocol.RuntimeABI{{
+			ID:         cg.FesComputerABIID,
+			Major:      uint16(cg.FesComputerABIMajor),
+			Minor:      uint16(cg.FesComputerExtendedAbiMinor),
+			Interfaces: ifaces,
+		}},
+	}, nil
+}
+
+func (t programTarget) InspectCore(ctx context.Context, size int64, r io.Reader) (protocol.CoreInspection, *protocol.APIError) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	archive, err := corepackage.RetainArchive(ctx, size, r)
+	if err != nil {
+		return protocol.CoreInspection{}, &protocol.APIError{
+			Code:    protocol.CodeInvalidArchive,
+			Message: err.Error(),
+			Phase:   "compatibility",
+		}
+	}
+	insp := archive.Inspection()
+	out := protocol.CoreInspection{
+		PackageID:  insp.PackageID,
+		Descriptor: insp.Descriptor,
+		Compatible: true,
+	}
+	compat, err := runtimeadmission.NewDE25Compatibility()
+	if err != nil {
+		return protocol.CoreInspection{}, &protocol.APIError{
+			Code:    protocol.CodeUnavailable,
+			Message: err.Error(),
+			Phase:   "compatibility",
+		}
+	}
+	if err := compat.CheckArchive(archive, insp.PackageID); err != nil {
+		out.Compatible = false
+		out.CompatibilityError = apiErrorFromAdmission(err)
+	}
+	return out, nil
+}
+
+func apiErrorFromAdmission(err error) *protocol.APIError {
+	code := runtimeadmission.ErrorCode(err)
+	var mapped protocol.ErrorCode
+	switch code {
+	case "invalid_package":
+		mapped = protocol.CodeInvalidArchive
+	case "core_mismatch":
+		mapped = protocol.CodeDigestMismatch
+	case "unsupported_target", "unsupported_programming_profile", "unsupported_abi", "unsupported_interface":
+		mapped = protocol.CodeUnsupportedOperation
+	default:
+		mapped = protocol.CodeUnavailable
+	}
+	msg := err.Error()
+	var admErr *runtimeadmission.Error
+	if errors.As(err, &admErr) {
+		msg = admErr.Reason
+	}
+	return &protocol.APIError{
+		Code:    mapped,
+		Message: msg,
+		Phase:   "compatibility",
+	}
+}
+
+func (t controllableProgramTarget) LoadCore(ctx context.Context, size int64, r io.Reader) (protocol.Status, *protocol.APIError) {
+	return t.loadUploaded(ctx, size, r, "", false)
+}
+
+func (t controllableProgramTarget) LoadLibraryCore(ctx context.Context, size int64, r io.Reader, packageID string) (protocol.Status, *protocol.APIError) {
+	return t.loadUploaded(ctx, size, r, packageID, true)
+}
+
+func (t controllableProgramTarget) loadUploaded(ctx context.Context, size int64, r io.Reader, expectedPkgID string, library bool) (protocol.Status, *protocol.APIError) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if t.backend == nil || t.service == nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
+	}
+	if !t.backend.operation.TryLock() {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "another native operation is active"}
+	}
+	defer t.backend.operation.Unlock()
+	defer t.backend.publish()
+
+	if t.backend.hasPendingLaunch() || t.backend.inputFault != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "native target is busy or input faulted"}
+	}
+	v := t.service.Status()
+	if v.Owner != t.owner || v.State != ProgramReady {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "target is not idle"}
+	}
+
+	uploaded, err := packagestore.ParseUploadedCore(ctx, size, r)
+	if err != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: err.Error(), Phase: "admission"}
+	}
+	insp := uploaded.Archive.Inspection()
+	if expectedPkgID != "" && insp.PackageID != expectedPkgID {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: "uploaded package identity differs from X-FogCast-Package-ID", Phase: "admission"}
+	}
+	compat, err := runtimeadmission.NewDE25Compatibility()
+	if err != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "compatibility"}
+	}
+	if err := compat.CheckArchive(uploaded.Archive, insp.PackageID); err != nil {
+		return t.Status(), apiErrorFromAdmission(err)
+	}
+	if _, ok := runtimeadmission.FindDE25StandardCore(insp.Descriptor.Core.ID); !ok {
+		return t.Status(), &protocol.APIError{
+			Code:    protocol.CodeUnsupportedOperation,
+			Message: fmt.Sprintf("core %q requires DE25 standard core profile", insp.Descriptor.Core.ID),
+			Phase:   "compatibility",
+		}
+	}
+
+	persistent := library && (len(uploaded.Tape) > 0 || len(uploaded.Disk) > 0)
+	err = t.backend.withInputPaused(ctx, func() error {
+		session, launchErr := t.service.LaunchUploaded(ctx, v.Generation, uploaded, persistent)
+		if launchErr != nil {
+			return launchErr
+		}
+		t.backend.session = session
+		t.backend.romLink = nil
+		if uploaded.Linked != nil && uploaded.Linked.Receipt().ROMLink != nil {
+			link := uploaded.Linked.Receipt().ROMLink
+			t.backend.romLink = &hostclient.SessionROMLink{
+				ROMID:        link.ROMID,
+				Role:         link.Role,
+				SourceSHA256: link.SourceSHA256,
+				SourceSize:   link.SourceSize,
+			}
+		}
+		t.backend.play = programPlay{
+			ID:         fmt.Sprintf("nano-%016x-%d", v.Owner, session.Generation()),
+			Game:       insp.Descriptor.Core.ID,
+			Target:     "de25-nano",
+			TargetID:   fmt.Sprintf("%016x", v.Owner),
+			PackageID:  insp.PackageID,
+			Generation: session.Generation(),
+		}
+		return nil
+	})
+	if err != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "activation"}
+	}
+	return t.Status(), nil
+}
+
+func (t controllableProgramTarget) InsertMedia(ctx context.Context, size int64, r io.Reader, binding protocol.MediaUnitBinding) (protocol.Status, *protocol.APIError) {
+	if t.backend == nil || t.service == nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
+	}
+	if !t.backend.operation.TryLock() {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "another native operation is active"}
+	}
+	defer t.backend.operation.Unlock()
+	defer t.backend.publish()
+
+	st := t.Status()
+	if !binding.Matches(st) {
+		return st, protocol.MediaUnitIdentityError()
+	}
+	if !binding.AcceptsSize(st, size) {
+		return st, protocol.MediaUnitRequestError()
+	}
+	unit, _ := protocol.MediaUnit(st.CorePackage, binding.Unit)
+	data, err := readExactMedia(ctx, size, r)
+	if err != nil {
+		return st, &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+	}
+	format := mediaFormatForInterface(unit.Interface.ID, data)
+	if err := t.backend.withInputPaused(ctx, func() error {
+		return t.service.SwapMedia(ctx, t.backend.session, binding.Unit, format, data)
+	}); err != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "activation"}
+	}
+	return t.Status(), nil
+}
+
+func (t controllableProgramTarget) EjectMedia(ctx context.Context, binding protocol.MediaUnitBinding) (protocol.Status, *protocol.APIError) {
+	if t.backend == nil || t.service == nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
+	}
+	if !t.backend.operation.TryLock() {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "another native operation is active"}
+	}
+	defer t.backend.operation.Unlock()
+	defer t.backend.publish()
+
+	st := t.Status()
+	if !binding.Matches(st) {
+		return st, protocol.MediaUnitIdentityError()
+	}
+	if err := t.backend.withInputPaused(ctx, func() error {
+		return t.service.EjectMedia(ctx, t.backend.session, binding.Unit)
+	}); err != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "activation"}
+	}
+	return t.Status(), nil
+}
+
+func (t controllableProgramTarget) ReplaceLiveMedia(ctx context.Context, size int64, r io.Reader, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError) {
+	if t.backend == nil || t.service == nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
+	}
+	if !t.backend.operation.TryLock() {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "another native operation is active"}
+	}
+	defer t.backend.operation.Unlock()
+	defer t.backend.publish()
+
+	st := t.Status()
+	if !binding.Matches(st) {
+		return st, protocol.DevelopmentMediaIdentityError()
+	}
+	data, apiErr := protocol.ReadDevelopmentMedia(size, r)
+	if apiErr != nil {
+		return st, apiErr
+	}
+	format := ""
+	if st.CorePackage != nil && hasProtocolInterface(st.CorePackage.ActiveInterfaces, cg.FesComputerInterfaceMediaSpectrumTapeID) {
+		format = packagestore.SpectrumTapeFormat
+	}
+	if err := t.backend.withInputPaused(ctx, func() error {
+		return t.service.SwapMedia(ctx, t.backend.session, 0, format, data)
+	}); err != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "activation"}
+	}
+	return t.Status(), nil
+}
+
+func (t controllableProgramTarget) ClearLiveMedia(ctx context.Context, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError) {
+	if t.backend == nil || t.service == nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
+	}
+	if !t.backend.operation.TryLock() {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "another native operation is active"}
+	}
+	defer t.backend.operation.Unlock()
+	defer t.backend.publish()
+
+	st := t.Status()
+	if !binding.Matches(st) {
+		return st, protocol.DevelopmentMediaIdentityError()
+	}
+	if err := t.backend.withInputPaused(ctx, func() error {
+		return t.service.EjectMedia(ctx, t.backend.session, 0)
+	}); err != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "activation"}
+	}
+	return t.Status(), nil
+}
+
+func (t controllableProgramTarget) RebootDevelopment(context.Context) (protocol.Status, *protocol.APIError) {
+	v, observed := t.observe()
+	if !observed || v.Owner != t.owner {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native boot ownership unavailable"}
+	}
+	return t.Status(), nil
+}
+
+func readExactMedia(ctx context.Context, size int64, r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, size+1))
+	if err != nil {
+		return nil, err
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if int64(len(data)) != size {
+		return nil, errors.New("media payload length differs from declared Content-Length")
+	}
+	return data, nil
+}
+
+func mediaFormatForInterface(ifaceID string, data []byte) string {
+	switch ifaceID {
+	case cg.FesComputerInterfaceMediaZx81TapeID:
+		return ""
+	case cg.FesComputerInterfaceMediaSpectrumTapeID:
+		if len(data) >= 4 && bytes.Equal(data[:4], []byte("PZXT")) {
+			return packagestore.SpectrumFullTapeFormat
+		}
+		return packagestore.SpectrumTapeFormat
+	case cg.FesComputerInterfaceMediaSpectrumDiskID:
+		return packagestore.SpectrumDiskFormat
+	case cg.FesComputerInterfaceMediaC64DiskID:
+		return packagestore.C64DiskFormat
+	case cg.FesComputerInterfaceMediaAtariStFloppyID:
+		return packagestore.AtariStFloppyFormat
+	case cg.FesComputerInterfaceMediaPcxtFloppyID:
+		return packagestore.PcxtFloppyFormat
+	default:
+		return ifaceID
+	}
+}

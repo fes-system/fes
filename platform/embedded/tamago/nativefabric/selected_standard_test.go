@@ -286,10 +286,14 @@ type standardMockPort struct {
 
 	// Media units
 	mediaUnits [2]struct {
-		data   []byte
-		dirty  bool
-		frozen bool
-		epoch  uint16
+		data            []byte
+		dirty           bool
+		frozen          bool
+		savedAuthorized bool
+		frozenAtBegin   bool
+		frozenAtEject   bool
+		resumeCount     int
+		epoch           uint16
 	}
 	mediaBegin [4]uint16
 	mediaMin   uint32
@@ -383,6 +387,7 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 	arg := uint16(word)
 
 	var resp uint16
+	var errFlag bool
 	switch opcode {
 	case cg.FesComputerOpcodeIdentity:
 		resp = p.idWord(index)
@@ -528,9 +533,20 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 			}
 		}
 	case cg.FesComputerOpcodeMediaBegin:
+		unit := index / cg.FesComputerMediaHeaderStride
 		field := index % cg.FesComputerMediaHeaderStride
+		if unit == 0 && field == 0 && p.mediaUnits[0].frozen && !p.mediaUnits[0].savedAuthorized {
+			errFlag = true
+			resp = uint16(cg.FesComputerErrorInvalidState)
+			break
+		}
 		p.mediaBegin[field] = arg
 		if field == 0 {
+			if unit == 0 {
+				p.mediaUnits[0].frozenAtBegin = p.mediaUnits[0].frozen
+				p.mediaUnits[0].frozen = false
+				p.mediaUnits[0].savedAuthorized = false
+			}
 			p.mediaBuf = p.mediaBuf[:0]
 		} else if field == 1 {
 			total := int(uint32(p.mediaBegin[0]) | uint32(p.mediaBegin[1])<<16)
@@ -551,8 +567,16 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 		}
 	case cg.FesComputerOpcodeMediaEject:
 		if int(index) < len(p.mediaUnits) {
+			if index == 0 && p.mediaUnits[0].frozen && !p.mediaUnits[0].savedAuthorized {
+				errFlag = true
+				resp = uint16(cg.FesComputerErrorInvalidState)
+				break
+			}
+			p.mediaUnits[index].frozenAtEject = p.mediaUnits[index].frozen
 			p.mediaUnits[index].data = nil
 			p.mediaUnits[index].dirty = false
+			p.mediaUnits[index].frozen = false
+			p.mediaUnits[index].savedAuthorized = false
 			p.mediaUnits[index].epoch++
 		}
 	case cg.FesComputerOpcodeMediaSnapshotInfo:
@@ -592,10 +616,19 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 			switch uint32(arg) {
 			case cg.FesComputerMediaSnapshotFreeze:
 				p.mediaUnits[index].frozen = true
+				p.mediaUnits[index].savedAuthorized = false
 			case cg.FesComputerMediaSnapshotResume:
 				p.mediaUnits[index].frozen = false
+				p.mediaUnits[index].savedAuthorized = false
+				p.mediaUnits[index].resumeCount++
 			case cg.FesComputerMediaSnapshotSaved:
-				p.mediaUnits[index].dirty = false
+				if !p.mediaUnits[index].frozen {
+					errFlag = true
+					resp = uint16(cg.FesComputerErrorInvalidState)
+				} else {
+					p.mediaUnits[index].dirty = false
+					p.mediaUnits[index].savedAuthorized = true
+				}
 			}
 		}
 	case cg.FesComputerOpcodeMediaSnapshotChunk:
@@ -627,6 +660,9 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 	}
 
 	p.gpi = cg.FesComputerSignature | uint32(resp)
+	if errFlag {
+		p.gpi |= cg.FesComputerErrorMask
+	}
 	if word&cg.FesComputerRequestMask != 0 {
 		p.gpi |= cg.FesComputerAckMask
 	}

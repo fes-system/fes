@@ -27,6 +27,7 @@ func (a *App) suspendRoomsForLibraryLocked() {
 	a.closeRoomOverlaysLocked()
 	a.libraryReturn = &libraryOrigin{room: a.room, stack: a.roomStack}
 	id := a.room.ID()
+	a.roomStartup = roomStartup{}
 	a.room = nil
 	a.roomStack = nil
 	a.roomErr = ""

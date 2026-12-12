@@ -11,6 +11,7 @@
 #include "native/generated/fes_gp.hpp"
 #include "native/dreamcast/gdrom_host.h"
 
+#include <algorithm>
 #include <chrono>
 #include <stdexcept>
 namespace mister { namespace native {
@@ -274,6 +275,8 @@ void De25DreamcastCoreDriver::StopService()
 {
     stop_service_ = true;
     if (service_.joinable()) service_.join();
+    std::lock_guard<std::mutex> guard(registers_);
+    FinishFrame({ErrorCode::busy, "Dreamcast stopped during capture", "capture"});
 }
 void De25DreamcastCoreDriver::BeginSession()
 {
@@ -406,6 +409,97 @@ Error De25DreamcastCoreDriver::CheckRunning()
     return {ErrorCode::io_failed, "Dreamcast loader lost running status", "transport",
             "dreamcast_running", "dreamcast_status_lost"};
 }
+Error De25DreamcastCoreDriver::QueueFrame(std::future<DreamcastFrame>* result)
+{
+    std::lock_guard<std::mutex> guard(registers_);
+    if (!result || stop_service_ || capture_)
+        return {ErrorCode::busy, "Dreamcast capture needs a free running worker", "capture"};
+    capture_.reset(new Capture);
+    capture_->deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    *result = capture_->reply.get_future();
+    return {};
+}
+
+void De25DreamcastCoreDriver::FinishFrame(Error error)
+{
+    if (!capture_) return;
+    if (!error.ok()) capture_->ppm.clear();
+    capture_->reply.set_value({std::move(error), std::move(capture_->ppm)});
+    capture_.reset();
+}
+
+Error De25DreamcastCoreDriver::ReadAt(std::uint32_t address, std::uint32_t* value)
+{
+    auto e = Write(kBootCursor, address);
+    return e.ok() ? Read(kBootRead, value) : e;
+}
+
+Error De25DreamcastCoreDriver::ReadFrameChunk()
+{
+    auto& frame = *capture_;
+    if (std::chrono::steady_clock::now() >= frame.deadline)
+        return {ErrorCode::io_failed, "Dreamcast framebuffer deadline", "capture"};
+    if (!frame.words) {
+        std::uint32_t id, control, size, source;
+        auto e = ReadAt(28, &id);
+        if (!e.ok()) return e;
+        if (id != 0x46425231) // FBR1
+            return {ErrorCode::unsupported_interface, "Dreamcast image lacks FBR1", "capture"};
+        // Reading control latches the size, field and base together. Pixel
+        // memory remains live, so a moving guest can tear during a capture.
+        e = ReadAt(12, &control);
+        if (e.ok()) e = ReadAt(16, &size);
+        if (e.ok()) e = ReadAt(20, &source);
+        if (!e.ok()) return e;
+        frame.depth = 1 + ((control >> 2) & 3);
+        frame.words = (size & 1023) + 1;
+        frame.rows = ((size >> 10) & 1023) + 1;
+        frame.stride = 4 * (frame.words + ((size >> 20) & 1023) - 1);
+        const auto base = source & 0xffffff;
+        if (!(control & 1) || frame.depth == 1 || (frame.depth == 3 && frame.words % 3) ||
+            source >> 25 || (base & 3) || frame.stride < 4 * frame.words ||
+            base + (frame.rows - 1) * frame.stride + 4 * frame.words > 0x800000)
+            return {ErrorCode::invalid_request, "invalid or disabled Dreamcast RGB field", "capture"};
+        frame.address = 0x02000000 + base;
+        const auto width = 4 * frame.words / frame.depth;
+        frame.ppm = "P6\n" + std::to_string(width) + " " + std::to_string(frame.rows) + "\n255\n";
+        frame.ppm.reserve(32 + width * frame.rows * 3);
+    }
+
+    // 96 words always end at a pixel boundary, even for packed BGR triples.
+    // The health check can seek to status between any two chunks.
+    auto e = Write(kBootCursor, frame.address + 4 * frame.x);
+    if (!e.ok()) return e;
+    const auto count = std::min(96u, frame.words - frame.x);
+    std::uint8_t bytes[96 * 4];
+    for (unsigned i = 0; i < count; ++i) {
+        std::uint32_t word;
+        e = Read(kBootRead, &word);
+        if (!e.ok()) return e;
+        for (unsigned j = 0; j < 4; ++j) bytes[4*i+j] = word >> (8*j);
+    }
+    for (unsigned i = 0; i < count * 4; i += frame.depth) {
+        if (frame.depth == 2) {
+            const unsigned p = bytes[i] | (bytes[i+1] << 8);
+            const unsigned r = p >> 11, g = (p >> 5) & 63, b = p & 31;
+            frame.ppm.push_back(char((r << 3) | (r >> 2)));
+            frame.ppm.push_back(char((g << 2) | (g >> 4)));
+            frame.ppm.push_back(char((b << 3) | (b >> 2)));
+        } else {
+            frame.ppm.push_back(char(bytes[i+2]));
+            frame.ppm.push_back(char(bytes[i+1]));
+            frame.ppm.push_back(char(bytes[i]));
+        }
+    }
+    frame.x += count;
+    if (frame.x == frame.words) {
+        frame.x = 0;
+        frame.address += frame.stride;
+        --frame.rows;
+    }
+    return {};
+}
+
 void De25DreamcastCoreDriver::RunService(CoreDriverContext context)
 {
     const auto start = std::chrono::steady_clock::now();
@@ -420,25 +514,41 @@ void De25DreamcastCoreDriver::RunService(CoreDriverContext context)
             {
                 std::unique_lock<std::mutex> guard(registers_);
                 if (stop_service_) break;
-                if (now >= next_check) {
+                // Both ends of the copy require a fresh health sample. A
+                // failure takes exactly the same recovery path as a normal poll.
+                if (now >= next_check || (capture_ && (!capture_->words || !capture_->rows))) {
                     Error error = CheckRunning();
                     if (!error.ok()) {
+                        const bool report = !stop_service_.exchange(true);
+                        FinishFrame(error);
                         guard.unlock();
-                        if (!stop_service_ && context.report_fault)
+                        if (report && context.report_fault)
                             context.report_fault(context.generation, std::move(error));
                         return;
                     }
+                    if (capture_ && !capture_->rows && capture_->words) FinishFrame({});
                     next_check = now + kHealthInterval;
                 }
                 if (!media_->drive->poll(io, cycle))
                     throw std::runtime_error("unsupported Dreamcast GD-ROM or G2 transaction");
                 running = io.read(DreamcastGdromHost::Status) & 1;
+                if (capture_) {
+                    auto error = ReadFrameChunk();
+                    if (!error.ok()) FinishFrame(std::move(error));
+                    else running = true; // service the next chunk without the idle sleep
+                }
             }
             if (!running) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     } catch (const std::exception& e) {
-        if (!stop_service_ && context.report_fault)
-            context.report_fault(context.generation, {ErrorCode::io_failed, e.what(), "transport"});
+        Error error{ErrorCode::io_failed, e.what(), "transport"};
+        const bool report = !stop_service_.exchange(true);
+        {
+            std::lock_guard<std::mutex> guard(registers_);
+            FinishFrame(error);
+        }
+        if (report && context.report_fault)
+            context.report_fault(context.generation, std::move(error));
     }
 }
 CoreDriverResult De25DreamcastCoreDriver::Start(const CoreDriverContext& context, std::uint64_t deadline)
@@ -451,6 +561,7 @@ CoreDriverResult De25DreamcastCoreDriver::Start(const CoreDriverContext& context
         stop_service_ = false;
         service_ = std::thread(&De25DreamcastCoreDriver::RunService, this, context);
     } catch (const std::system_error&) {
+        stop_service_ = true;
         return {{ErrorCode::io_failed, "could not start the Dreamcast disc service", "transport"}, false, kCore};
     }
     Error e = Write(kBootCursor, kCommand);

@@ -515,5 +515,23 @@ class PairedTenfootTraceTests(unittest.TestCase):
             client.key('focus', 1)
         self.assertTrue(client.retired)
 
+    def test_verify_menu_arena_selects_strict_or_sampled_menu_trace(self):
+        # Default (verify_menu_arena absent/False) enables sampled MenuTrace.
+        sampled_model = Model(True)
+        sampled_client = sampled_model.client()
+        sampled_model.frames = 11
+        sampled_client.key('focus', 1)
+        sampled_client.key('launch', 1)
+        sampled_client.key('quit')
+        self.assertTrue(sampled_client.retired)
+
+        # Strict (verify_menu_arena=True) preserves consecutive frame verification.
+        strict_model = Model(True)
+        strict_profile = dict(strict_model.profile, verify_menu_arena=True)
+        strict_client = strict_model.client(profile=strict_profile)
+        strict_model.frames = 11
+        with self.assertRaisesRegex(ValueError, 'menu frame skipped'):
+            strict_client.key('focus', 1)
+
 
 if __name__ == '__main__': unittest.main()
