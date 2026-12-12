@@ -564,6 +564,14 @@ the registers, bus phase and HLDA at guest edges. It also checks
 early READY on the second interrupt acknowledge, split transfers,
 HOLD, ATA reads and the 183-fabric-clock port B read-to-write interval.
 
+For a longer check, run the full system bench with the scheduled CPU
+from the same project. This replaces the native simulation CPU with
+the generated one and drives the real AT logic from its bus pins.
+
+```sh
+make sim-fes-pc286-system PC286_SYSTEM_STEP=build/pc286-de10/pc286_step.v
+```
+
 ### Cyclone V fit history
 
 The system simulation at `66f2c485d` passed, including 691,140 bright

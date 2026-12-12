@@ -3138,6 +3138,7 @@ sim-fes-pc286-at-video: pc286-video-build pc286-at-image
 PC286_YOSYS ?= yosys
 PC286_PROJECT ?= build/pc286-de10
 PC286_QUARTUS_SH ?= quartus_sh
+PC286_PIPELINE_RTL := $(PC286)/sim/pc286_step.vlt $(PC286)/rtl/pc286_pipeline.sv
 .PHONY: pc286-de10-project pc286-de10-timing sim-fes-pc286-system
 pc286-de10-project: pc286-at-firmware
 	$(PYTHON) -B scripts/pc286_diagnostic.py --firmware $(PC286_VIDEO_BUILD) \
@@ -3147,7 +3148,7 @@ pc286-de10-project: pc286-at-firmware
 pc286-de10-lockstep: pc286-de10-project
 	$(MAKE) sim-fes-pc286-fabric sim-fes-pc286-at-bus \
 		PC286_NATIVE_BUILD="$(abspath $(PC286_PROJECT))/lockstep" \
-		PC286_LOCKSTEP="-j 4 $(PC286)/sim/pc286_step.vlt $(PC286)/rtl/pc286_pipeline.sv $(PC286)/sim/pc286_lockstep.sv $(abspath $(PC286_PROJECT))/pc286_step.v"
+		PC286_LOCKSTEP="-j 4 $(PC286_PIPELINE_RTL) $(PC286)/sim/pc286_lockstep.sv $(abspath $(PC286_PROJECT))/pc286_step.v"
 
 pc286-de10-timing: pc286-de10-lockstep
 	cd "$(PC286_PROJECT)" && $(PYTHON) -B "$(abspath scripts/quartus_jobs.py)" run --edition lite \
@@ -3160,6 +3161,7 @@ sim-fes-pc286-system: pc286-at-firmware pc286-at-image
 		--Mdir $(PC286_NATIVE_BUILD)/system $(VERILATOR_WAIVERS) \
 		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -Icores/fes-common/generated -I$(PC286_PIT) -I$(PC286_PIC) \
 		$(if $(VERILATOR_PROCASSINIT),$(PC286_AT)/sim/pc386_verilator_5054.vlt $(PC286)/sim/pc286_verilator_5054.vlt) \
+		$(if $(PC286_SYSTEM_STEP),-j 4 -DPC286_PIPELINE $(PC286_PIPELINE_RTL) $(abspath $(PC286_SYSTEM_STEP))) \
 		-CFLAGS "-I$(abspath $(PC286_AT)/sim)" -f $(PC286_VIDEO_BUILD)/system.f \
 		$(PC286)/sim/pc286_system_tb.sv $(abspath $(PC286)/sim/pc286_system_tb.cpp)
 	$(PC286_NATIVE_BUILD)/system/Vpc286_system_tb $(PC286_VIDEO_BUILD)/video.img
