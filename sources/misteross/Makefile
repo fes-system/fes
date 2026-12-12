@@ -3047,7 +3047,7 @@ pc286-test-rom:
 	objcopy -O binary -j .text $(PC286_NATIVE_BUILD)/bootstrap.o $(PC286_NATIVE_BUILD)/bootstrap.bin
 	mcopy -o -i $(PC286_FLOPPY) ::KERNEL.SYS $(PC286_NATIVE_BUILD)/kernel.sys
 
-sim-fes-pc286-native: pc286-test-rom sim-fes-pc286-fabric sim-fes-pc286-at-bus
+sim-fes-pc286-native: pc286-test-rom sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-refresh
 	mkdir -p $(PC286_NATIVE_BUILD)/obj
 	$(VERILATOR) --cc --exe --build -Wall --top-module fes_286 \
 		--Mdir $(PC286_NATIVE_BUILD)/obj $(VERILATOR_WAIVERS) \
@@ -3070,12 +3070,23 @@ pc286-at-bus-build:
 	mkdir -p $(PC286_NATIVE_BUILD)/at-bus
 	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module native_at_bus_tb \
 		--Mdir $(PC286_NATIVE_BUILD)/at-bus $(VERILATOR_WAIVERS) \
-		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -Icores/fes-common/generated -I$(PC286_PIT) -I$(PC286_PIC) \
+		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -I$(PC286)/sim -Icores/fes-common/generated -I$(PC286_PIT) -I$(PC286_PIC) \
 		$(if $(VERILATOR_PROCASSINIT),$(PC286_AT)/sim/pc386_verilator_5054.vlt) \
 		$(wildcard $(PC286_PIT)/KF8253*.sv) $(wildcard $(PC286_PIC)/KF8259*.sv) \
 		$(PC286_BOARD_RTL) $(PC286)/rtl/pc286_at.sv \
 		$(PC286_NATIVE_RTL) $(PC286)/rtl/pc286_native_cpu.sv $(PC286)/rtl/pc286_at_bus.sv \
 		$(PC286)/sim/native_at_bus_tb.sv $(PC286_LOCKSTEP)
+
+.PHONY: sim-fes-pc286-refresh
+sim-fes-pc286-refresh: pc286-at-bus-build
+	$(AS) --32 -I$(PC286)/sim -o $(PC286_NATIVE_BUILD)/at-bus/refresh.o $(PC286)/sim/refresh.S
+	objcopy -O verilog -j .text $(PC286_NATIVE_BUILD)/at-bus/refresh.o $(PC286_NATIVE_BUILD)/at-bus/refresh.hex
+	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb +refresh \
+		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/refresh.hex)" $(PC286_REFRESH_ARGS)
+ifeq ($(strip $(PC286_REFRESH_ARGS)),)
+	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb +refresh \
+		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/refresh.hex)" +step=2620 +first=460 +last=495 +queued
+endif
 
 sim-fes-pc286-at-bus: pc286-at-bus-build
 	$(AS) --32 -I$(PC286)/sim -o $(PC286_NATIVE_BUILD)/at-bus/boot.o $(PC286)/sim/at_bus_boot.S

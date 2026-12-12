@@ -25,6 +25,20 @@ SOURCES = {
     "3C.MOO.gz": "5aafc339ae0c0d566f353e8867e3ca0ea6a86667db693ad510e86a80174173bb",
     "41.MOO.gz": "84d9c1885bbd94e5138877b149a21469707e22c50e94c1142e2c884ef0b9a07a",
     "49.MOO.gz": "7394e7f7abf196c935d9d589d2fa70767a98bda023441903f145d267cb9942ae",
+    "70.MOO.gz": "06aac389a831c5b4fa60dc89629af558986f6cf45022314e1e77bcdb1831f7f3",
+    "71.MOO.gz": "bb8f3234d061d8fe9d8863e579b7614a8fd1367f358464d6872802efa05aee63",
+    "72.MOO.gz": "7eca8f9e0202b430dd661f7fa3da07535d6858e56dcd5f38d95e34261793e28c",
+    "73.MOO.gz": "da7f5645dfe91fddcf2889775883c4a7a6720d9fcb5a37486d3079204a6f6f64",
+    "76.MOO.gz": "adbe5905d358d26d80e9c05d1dbba92f2c6806d6b22c7edfc9c0713dcaf1a5c7",
+    "77.MOO.gz": "6202a44cfe9c770288076d5d85b6f9ddf312d86af532d138d5e4090849824c0c",
+    "78.MOO.gz": "04f78662601995aea9ae8060fed5376651ab93db18743abef000300100e20431",
+    "79.MOO.gz": "b5634e340191a4b3a14ac4968e942541f6f29608942bf3fa3b222e5254bfabcc",
+    "7A.MOO.gz": "5f5f0769a9071a4c68d5625049560bbd35bd692a5c901d3ca08f239048771afd",
+    "7B.MOO.gz": "82feefff73b5909b2beccb48f17fb3152fab67f7275f40000e21b152203e1264",
+    "7C.MOO.gz": "084e6758c48f04008424472ab52551361d50f53f0cded6c00bd5ff03fea45789",
+    "7D.MOO.gz": "c385cf6f27204b67d70d3cd69259af64464424d760d42a0e0e9f8475edfa9141",
+    "7E.MOO.gz": "60090030e2e07fcb8ea8c40ae41f01c84389851e041a1c192527c5d3bb599d23",
+    "7F.MOO.gz": "1d331e2666b65a0c7f38ea981167ce350bd6e716921e80fbf28f9970a41631ca",
     "88.MOO.gz": "a2bff3d7fb3dd82e6605a0595e79f3bff973a5d7c0ee9c1babcf5156c25557f9",
     "89.MOO.gz": "1a6a71595cf302acbdd65a56d1da7503c339db59c1317281e477f1f974b2208a",
     "8A.MOO.gz": "23289e354bf85df5588714dcb1c800a68abb0b17b0489dd8724c95f441d0458a",
@@ -43,7 +57,10 @@ SOURCES = {
     "75.MOO.gz": "79152bd4ee2583d7ef0e6fed4c5291f9abee5d55c9bf9cb648f2787cbf8b7baa",
     "83.7.MOO.gz": "1eef067d36d2cde91931aaa2c0da1cd68c640b220ea8391fd0eafb1637cf15f8",
     "90.MOO.gz": "e3de903bcd733ed6aaee5d908572eb309de0116cc7d1702998f5ec99e689ba54",
+    "E0.MOO.gz": "78719c9c5d90fc4f56bf1bcca1701f185fdcbe64e0d140a6a66a96f544b1097c",
+    "E1.MOO.gz": "630d47dd4afb28b7b355355af9412e1a6e8cd3d0dca067fb5a57118a5557696c",
     "E2.MOO.gz": "3a7255b71fbb9ae205e71e8e23c4815ec21c5282d28bac14c1e6d3014db50d3f",
+    "E3.MOO.gz": "26b0746fdad56e5c260a78931eab719e83cb68a3b9c359b17f703db06dc8601e",
     "E4.MOO.gz": "85835d74d6ee24f51ebbc5c6a6fb8428a5f943482d6c3fee7aad8fa6dfe1ff18",
     "E5.MOO.gz": "9efdbf5652b27fbc516a3b4a8338b2b653effbdb03c45e2403d32b62e9214366",
     "E6.MOO.gz": "480bce9b9e4a5447c664dc5a08eb282d9291f1e03be45e8da013676a3b224ba4",
@@ -111,7 +128,11 @@ def full_registers(directory, revoked, args):
     # B9 already belongs to the original sweep. Keep the other seven
     # MOV r16,imm16 files separate for out-of-sample comparisons.
     ports = args.ports or args.port_sample
-    if args.mov_imm:
+    if args.branches:
+        # JE, JNE and LOOP are already in the original sweep.
+        counts = {op: 5000 for op in range(0x70, 0x80) if op not in (0x74, 0x75)}
+        counts.update({0xe0: 4849, 0xe1: 4846, 0xe3: 4847})
+    elif args.mov_imm:
         counts = {op: 5000 for op in range(0xb8, 0xc0) if op != 0xb9}
     elif ports:
         # E4 and E6 are in the original sweep.
@@ -133,6 +154,8 @@ def full_registers(directory, revoked, args):
             digest = parts[b"HASH"].hex()
             code = parts[b"BYTS"][4:]
             prefix = int(code[0] in (0x26, 0x2e, 0x36, 0x3e))
+            if args.branches and (prefix or len(code) != 3):
+                continue
             if args.mov_imm and (prefix or len(code) != 4):
                 continue
             if ports and (prefix or len(code) != (2 if opcode & 8 else 3)):
@@ -179,13 +202,14 @@ def main():
     mode.add_argument("--port-sample", action="store_true", help="compact offline port regression")
     mode.add_argument("--ports", action="store_true", help="word immediate and DX-addressed IN/OUT timing suite")
     mode.add_argument("--mov-imm", action="store_true", help="held-out MOV r16,imm16 timing suite")
+    mode.add_argument("--branches", action="store_true", help="held-out Jcc, LOOPcc and JCXZ timing suite")
     mode.add_argument("--mov-rm", action="store_true", help="separate MOV r/m timing suite")
     mode.add_argument("--mov-sample", action="store_true", help="compact offline MOV r/m regression")
     args = parser.parse_args()
     directory = args.capture_directory
     revoked = set(checked(directory / "revocation_list.txt").decode("ascii").splitlines())
     print(f"# SingleStepTests/80286 {REV}")
-    if args.mov_rm or args.mov_sample or args.mov_imm or args.ports or args.port_sample:
+    if args.mov_rm or args.mov_sample or args.mov_imm or args.ports or args.port_sample or args.branches:
         print("# opcode index hash CS IP FLAGS DS SS ES GPRs final_IP final_FLAGS final_GPRs per-clock-T-state records")
         full_registers(directory, revoked, args)
         return

@@ -30,7 +30,7 @@ module pc286_lockstep (
         if (transfer || cpu_tick)
             assert ({status, address, lanes, wdata} == {p_status, p_address, p_lanes, p_wdata})
                 else $fatal(1, "scheduled CPU changed the transfer descriptor");
-        if (p_grant) assert (hlda && !transfer) else $fatal(1, "early bus grant");
+        assert (hlda == p_grant && !(p_grant && transfer)) else $fatal(1, "incorrect bus grant");
         if (cpu_tick) begin
             assert (staged.initialized && staged.pending == 0) else $fatal(1, "overlapping guest ticks");
             assert ({phase, hlda, halted, unsupported} == {p_phase, p_grant, p_halted, p_failed})

@@ -8,7 +8,7 @@ module fes_286_data (
     input  wire        start, write, word_access,
     input  wire [23:0] linear,
     input  wire [15:0] store_data,
-    output wire        busy, done,
+    output wire        busy, done, split,
     output wire [15:0] load_data,
     output wire        request, req_write,
     output wire [23:0] req_address,
@@ -22,7 +22,7 @@ module fes_286_data (
     logic [15:0] operand_data;
     logic [7:0] low_byte;
     wire finish = active && waiting && cycle_done;
-    wire split = finish && operand_word && operand_address[0] && !second;
+    assign split = finish && operand_word && operand_address[0] && !second;
     wire upper_half = second || split;
     wire selected_odd = operand_address[0] && !upper_half;
 

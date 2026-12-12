@@ -4,7 +4,8 @@
 // Not a board shell. Unsupported opcodes stop explicitly, never turn into NOP.
 module fes_286 (
     input  wire        clk, reset, enable, intr, hold,
-    output wire        hlda, grantable,
+    output logic       hlda,
+    output wire        grantable,
     // Optional architectural state supplied ONLY during reset for replay of
     // cold-start silicon captures. Otherwise use the 80286 reset state.
     input  wire        replay,
@@ -98,7 +99,7 @@ module fes_286 (
     logic [15:0] md_value, md_factor;
     wire md_busy, md_done, md_error, md_high;
     wire [15:0] md_ax, md_dx;
-    wire data_request, data_write, data_done, data_busy;
+    wire data_request, data_write, data_done, data_busy, data_split;
     wire [23:0] data_address;
     wire [1:0] data_lanes;
     wire [15:0] data_wdata, data_rdata;
@@ -406,7 +407,7 @@ module fes_286 (
     fes_286_data operand (
         .clk(clk), .reset(reset), .enable(enable), .start(eu == EU_DATA_START), .write(mem_write),
         .word_access(mem_word), .linear(mem_address), .store_data(mem_wdata),
-        .busy(data_busy), .done(data_done), .load_data(data_rdata),
+        .busy(data_busy), .done(data_done), .split(data_split), .load_data(data_rdata),
         .request(data_request), .req_write(data_write), .req_address(data_address),
         .req_lanes(data_lanes), .req_wdata(data_wdata),
         .admitted(accept && data_request), .cycle_done(complete && (status == MEMR || status == MEMW)),
@@ -485,24 +486,37 @@ module fes_286 (
         .flags(sh_flags), .flag_mask(sh_mask)
     );
 
-    // Finish the active transfer before handing the bus to the refresh
-    // controller. A split I/O word has no idle gap and the two INTA
-    // pulses form a locked pair. The EU can still run from queued bytes.
+    // Harris 80C286 fig. 29 and Local Bus Usage Priorities. The second
+    // byte of an odd word (memory or I/O) takes precedence over HOLD.
     wire inta_pair = inta_second && (eu == EU_INTA_REQ || eu == EU_INTA_WAIT);
     // A memory XCHG implicitly locks the bus, including both beats of
     // either odd operand. A pending HOLD can win before the first read
     // or at the boundary completing the final write.
     logic exchange_lock;
     wire exchange_end = mem_op == MEM_XCHG_STORE && data_done;
-    wire relinquish = hold && !inta_pair && !io_split && (!exchange_lock || exchange_end);
+    logic hold_sample, hold_pending;
+    wire relinquish = hlda || (hold_sample && !inta_pair && !io_split && !data_split &&
+                               (!exchange_lock || exchange_end));
     always_ff @(posedge clk) begin
         if (reset || exchange_end) exchange_lock <= 0;
         else if (accept && data_request && mem_op == MEM_XCHG_LOAD) exchange_lock <= 1;
     end
-    // Both split I/O and the final locked write require a completing Tc.
-    // At Ti the grant depends only on registered state.
-    assign grantable = phase == 0 && !inta_pair && !exchange_lock;
-    assign hlda = hold && grantable;
+    // Intel 210760-002 figs. 3-63..65. From the first sampling edge,
+    // allow two BCLKs to enter Th and one to drop HLDA. The last Tc
+    // must pass through Ti. Keep the final Th after HLDA falls clear
+    // of Ts. Only the bus stops, the IU and EU can use queued bytes.
+    assign grantable = hold_sample && hold_pending && phase == 0 && !inta_pair && !exchange_lock;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            hold_sample <= 0;
+            hold_pending <= 0;
+            hlda <= 0;
+        end else if (enable) begin
+            hold_sample <= hold;
+            hold_pending <= hold_sample;
+            hlda <= grantable;
+        end
+    end
     wire bus_request = load_request || halt_status || out_in || restart ||
                        inta_request || data_request || fetch;
     fes_286_bus bus (

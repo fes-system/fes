@@ -73,7 +73,7 @@ void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al,
     BeginRegisters(dut, replay, cs, ip, {al, cx}, flags, 0, 0, 0);
 }
 
-enum class Suite { Basic, MovSample, MovFull, MovImmediate, Ports, PortSample };
+enum class Suite { Basic, MovSample, MovFull, MovImmediate, Ports, PortSample, Branches };
 
 void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) {
     const bool full_registers = suite != Suite::Basic;
@@ -88,6 +88,7 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
     std::array<unsigned, 4> moves{};
     std::array<unsigned, 8> immediate{};
     std::array<unsigned, 12> ports{};
+    std::array<unsigned, 256> branches{};
     std::string line, hash, word;
     while (std::getline(input, line)) {
         if (line.empty() || line[0] == '#') continue;
@@ -97,7 +98,10 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
         Require(bool(row >> std::hex >> opcode >> std::dec >> index >> hash >> std::hex >> cs >> ip),
                 "bad capture row");
         if (full_registers) {
-            if (port_suite)
+            if (suite == Suite::Branches)
+                Require((opcode >= 0x70 && opcode <= 0x7f && opcode != 0x74 && opcode != 0x75) ||
+                        opcode == 0xe0 || opcode == 0xe1 || opcode == 0xe3, "expected held-out branch");
+            else if (port_suite)
                 Require(opcode == 0xe5 || opcode == 0xe7 || (opcode >= 0xec && opcode <= 0xef), "expected I/O");
             else if (suite == Suite::MovImmediate)
                 Require(opcode >= 0xb8 && opcode <= 0xbf && opcode != 0xb9, "expected held-out MOV r16,imm16");
@@ -111,12 +115,12 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
         } else row >> initial[0] >> initial[1] >> flags >> final_ip >> final_al >> final_cx >> final_flags;
         Require(bool(row), "bad register image");
         const auto label = hash + " (case " + std::to_string(index) + ")";
+        std::string extra_idle;
         try {
             BeginRegisters(dut, true, cs, ip, initial, flags, ds, ss, es);
             unsigned previous_status = 0, previous_address = 0, previous_lanes = 0;
             unsigned t = 0;
             bool saw_halt = false;
-            std::string extra_idle;
             while (row >> word) {
                 Require(word.size() == 13 && !saw_halt, "bad cycle in " + label);
                 const auto context = label + " T=" + std::to_string(t++);
@@ -164,15 +168,18 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
             Require(((dut.flags ^ final_flags) & status_flags) == 0, label + ": final status flags");
             if (!extra_idle.empty()) {
                 ++idle_only;
-                throw std::runtime_error(extra_idle + ": one extra Ti before Ts, remainder matched");
+                throw std::runtime_error(std::exchange(extra_idle, "") + ": one extra Ti before Ts, remainder matched");
             }
         } catch (const std::runtime_error &error) {
             // Begin resets the CPU independently for each hardware capture.
             ++mismatches;
+            // Preserve the first difference even if a later check fails.
+            if (!extra_idle.empty()) std::cerr << "also extra Ti before Ts " << extra_idle << '\n';
             std::cerr << "opcode " << std::hex << opcode << std::dec << " " << error.what() << '\n';
         }
         ++cases;
-        if (port_suite) ++ports[opcode - 0xe4];
+        if (suite == Suite::Branches) ++branches[opcode];
+        else if (port_suite) ++ports[opcode - 0xe4];
         else if (suite == Suite::MovImmediate) ++immediate[opcode - 0xb8];
         else if (full_registers) ++moves[opcode - 0x88];
         else if (opcode == 0x90) ++nops;
@@ -191,7 +198,12 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
         else if (opcode < 0x40 && (opcode & 7) == 4) ++accumulator[opcode >> 3];
         else throw std::runtime_error("unknown capture opcode");
     }
-    if (port_suite) {
+    if (suite == Suite::Branches) {
+        for (unsigned i = 0x70; i <= 0x7f; ++i)
+            Require(branches[i] == (i == 0x74 || i == 0x75 ? 0u : 5000u), "missing or extra Jcc captures");
+        Require(branches[0xe0] == 4849 && branches[0xe1] == 4846 && branches[0xe3] == 4847,
+                "missing or extra LOOPcc or JCXZ captures");
+    } else if (port_suite) {
         const std::array<unsigned, 12> expected{0, 4853, 0, 4846, 0, 0, 0, 0, 4846, 4852, 4847, 4847};
         const std::array<unsigned, 12> sample{0, 2, 0, 2, 0, 0, 0, 0, 3, 3, 3, 3};
         Require(ports == (suite == Suite::Ports ? expected : sample), "missing or extra port captures");
@@ -742,6 +754,50 @@ struct Memory {
     }
 };
 
+// Intel 210760-002 figs. 3-63..65 and Harris 80C286 fig. 29. Present
+// HOLD before the last two Tc states. A trailing Ti separates Tc from
+// the grant, and the first new Ts starts one clock after HLDA falls.
+void HoldEdges(Vfes_286 &dut) {
+    Begin(dut, true, 0, 0, 0);
+    Require(dut.phase == Ts && dut.status == Code, "missing initial fetch");
+    Clock(dut);
+    dut.hold = 1;
+    dut.eval();
+    Require(dut.phase == Tc && !dut.hlda, "HOLD preempted Tc");
+    Clock(dut);
+    Require(dut.phase == Tc && !dut.hlda, "HOLD preempted READY wait");
+    dut.rdata = 0x9090;
+    dut.ready = 1;
+    Clock(dut);
+    Require(dut.phase == Ti && !dut.hlda, "missing Ti before Th");
+    dut.ready = 0;
+    Clock(dut);
+    Require(dut.phase == Ti && dut.hlda, "grant not active after Ti");
+    dut.hold = 0;
+    Clock(dut);
+    Require(dut.phase == Ti && dut.hlda, "early HLDA release");
+    Clock(dut);
+    Require(dut.phase == Ti && !dut.hlda, "expected quiet release clock");
+    Clock(dut);
+    Require(dut.phase == Ts && dut.status == Code && dut.address == 2, "lost fetch after Th");
+}
+
+// Hold for eight sampled grant clocks, then check both trailing clocks.
+// The request may arrive during the last HALT notification.
+struct BusHold {
+    unsigned offset, clocks = 0;
+    bool Pending() const { return offset && clocks < 10; }
+    void Drive(Vfes_286 &dut, unsigned tick) {
+        dut.hold = offset && tick >= offset && clocks < 8;
+        dut.eval();
+        if (dut.hlda) {
+            Require(offset && tick >= offset + 3 && dut.phase == Ti && clocks < 10,
+                    "invalid HOLD acknowledgement");
+            ++clocks;
+        } else Require(!clocks || clocks == 10, "interrupted HOLD grant");
+    }
+};
+
 // A queued store can retire before its last READY. Exercise back-to-back
 // stores, immediate readback, both default segments and an override.
 // Vary HOLD across every cycle, including either half of the split word.
@@ -772,13 +828,12 @@ void QueuedMoves(Vfes_286 &dut) {
             mem.bytes[0x2155] = 0;
             mem.tick = 0;
             mem.operands.clear();
-            unsigned held = 0;
-            while (mem.tick < 256 && !dut.halted && !dut.unsupported) {
-                dut.hold = offset && mem.tick >= offset && held < 8;
-                dut.eval();
+            BusHold request{offset};
+            while (mem.tick < 256 && (!dut.halted || request.Pending()) && !dut.unsupported) {
+                request.Drive(dut, mem.tick);
                 if (dut.hlda) {
-                    Require(dut.hold && dut.phase == Ti, "bus activity during MOV hold");
-                    ++held;
+                    const auto n = mem.operands.size();
+                    Require(n != 1 && n != 3 && n != 5 && n != 8, "HOLD split a MOV word");
                 }
                 mem.Step(dut);
             }
@@ -794,7 +849,7 @@ void QueuedMoves(Vfes_286 &dut) {
                         beat.lanes == (i == 6 ? 3u : 1u << (addresses[i] & 1)), "queued MOV beat");
             }
             if (!offset) baseline = mem.tick - 1;
-            else Require(held == 8, "missing MOV bus grant");
+            else Require(!request.Pending(), "missing MOV bus grant");
             ++runs;
         }
     }
@@ -823,16 +878,14 @@ void HoldBus(Vfes_286 &dut) {
         mem.bytes[0x201] = mem.bytes[0x202] = 0;
         mem.operands.clear();
         mem.writes = mem.tick = 0;
-        unsigned held = 0;
-        for (; mem.tick < 256 && !dut.halted && !dut.unsupported;) {
-            dut.hold = offset != 0 && mem.tick >= offset && held < 8;
-            dut.eval();
+        BusHold request{offset};
+        while (mem.tick < 256 && (!dut.halted || request.Pending()) && !dut.unsupported) {
+            request.Drive(dut, mem.tick);
             if (dut.hlda) {
-                Require(dut.hold && dut.phase == Ti, "HLDA while the CPU owns the bus");
+                Require(mem.operands.size() % 2 == 0, "HOLD split a memory word");
                 Require(mem.writes != 1, "HOLD split an I/O word");
                 Require(mem.operands.size() <= 4 || mem.operands.size() == 8,
                         "HOLD within a locked memory exchange");
-                ++held;
             }
             if (dut.phase == Ts && dut.status == Write)
                 Require(mem.writes ? dut.address == 0x62 && dut.lanes == 1 && dut.wdata == 0xa5 :
@@ -845,7 +898,7 @@ void HoldBus(Vfes_286 &dut) {
                 mem.bytes[0x201] == 0x43 && mem.bytes[0x202] == 0xef, "HOLD lost or repeated a beat");
         if (!offset) baseline = mem.tick - 1;
         else {
-            Require(held == 8, "HOLD not acknowledged for eight clocks");
+            Require(!request.Pending(), "incomplete HOLD acknowledgement");
             ++grants;
         }
     }
@@ -1312,6 +1365,8 @@ void ExternalInterrupt(Vfes_286 &dut) {
             } else {
                 Require(tc == 2 && dut.phase != Tc, "vector INTA did not complete");
                 if (dut.hold) {
+                    Require(!dut.hlda && dut.phase == Ti, "missing Ti after vector");
+                    Clock(dut);
                     Require(dut.hlda, "pending HOLD lost after vector");
                     Clock(dut);
                     dut.hold = 0;
@@ -2599,12 +2654,13 @@ int main(int argc, char **argv) {
     const Suite suite = mode == "--mov-sample" ? Suite::MovSample :
                         mode == "--mov-rm" ? Suite::MovFull :
                         mode == "--mov-imm" ? Suite::MovImmediate :
+                        mode == "--branches" ? Suite::Branches :
                         mode == "--ports" ? Suite::Ports :
                         mode == "--port-sample" ? Suite::PortSample : Suite::Basic;
     if (argc != 5 && !game && !at_boot && !topbench && suite == Suite::Basic) {
         std::cerr << "usage: Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel"
                      " [vga-rom | private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks [key-script]]\n"
-                     "       Vfes_286 --mov-sample|--mov-rm|--mov-imm|--port-sample|--ports capture-table\n"
+                     "       Vfes_286 --mov-sample|--mov-rm|--mov-imm|--port-sample|--ports|--branches capture-table\n"
                      "       Vfes_286 --topbench body.bin\n";
         return 2;
     }
@@ -2622,6 +2678,7 @@ int main(int argc, char **argv) {
         WaitStates(dut);
         PortWidths(dut);
         WarmPortB(dut);
+        HoldEdges(dut);
         HoldBus(dut);
         QueuedMoves(dut);
         WarmLoop(dut);

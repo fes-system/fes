@@ -6,7 +6,8 @@
 module pc286_pipeline (
     input  wire clk, reset, cpu_tick, intr, hold, ready,
     input  wire [15:0] rdata,
-    output wire hlda, cycle_complete, halted, unsupported,
+    output logic hlda,
+    output wire cycle_complete, halted, unsupported,
     output logic transfer,
     output wire [1:0] phase, lanes,
     output wire [3:0] status,
@@ -21,9 +22,8 @@ module pc286_pipeline (
     wire commit = pending[6];
     wire grantable, stopped, failed;
 
-    // A new HOLD cannot cancel a transition already in flight. Once
-    // granted, keep the bus quiet through the next guest sampling edge.
-    assign hlda = !reset && initialized && hold && grantable && (pending == 0 || sampled_hold);
+    // The next HLDA depends only on committed state. Expose the change
+    // on the guest edge, before the next scheduled state commits.
     assign halted = !reset && initialized && stopped;
     assign unsupported = !reset && initialized && failed;
     assign cycle_complete = cpu_tick && transfer && ready && !vector_first;
@@ -39,11 +39,13 @@ module pc286_pipeline (
             sampled_hold <= 0;
             sampled_data <= 0;
             transfer <= 0;
+            hlda <= 0;
             vector_first <= 0;
         end else begin
             pending <= {pending[5:0], cpu_tick};
             if (commit) initialized <= 1;
             if (cpu_tick) begin
+                hlda <= grantable;
                 sampled_reset <= 0;
                 sampled_ready <= ready;
                 sampled_intr <= intr;

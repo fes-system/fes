@@ -35,7 +35,9 @@ module native_at_bus_tb;
                             {ram[mem_offset + 20'd1], ram[mem_offset]};
 
     /* verilator lint_off PINCONNECTEMPTY */
-    wire hold, hlda, ram_wait;
+    logic sweeping;
+    wire board_hold, test_hold, hlda, ram_wait;
+    wire hold = sweeping ? test_hold : board_hold;
     wire [1:0] rom_waits;
     pc286_at_bus bus (
         .hold(hold), .hlda(hlda), .ram_wait(ram_wait), .rom_waits(rom_waits),
@@ -51,7 +53,7 @@ module native_at_bus_tb;
 
     // Read-only backing and a BIOS text console. VGA stays idle here.
     pc286_at at (
-        .cpu_tick(cpu_tick), .hold(hold), .hlda(hlda), .ram_wait(ram_wait), .rom_waits(rom_waits),
+        .cpu_tick(cpu_tick), .hold(board_hold), .hlda(hlda), .ram_wait(ram_wait), .rom_waits(rom_waits),
         .clk(clk), .reset(reset), .a20m(a20m), .intr(intr), .speaker(speaker),
         .io_valid(io_valid), .io_write(io_write), .io_port(io_port),
         .io_size(io_size), .io_wdata(io_wdata), .io_done(io_done), .io_rdata(io_rdata),
@@ -79,6 +81,7 @@ module native_at_bus_tb;
     int unsigned slot_ticks, slot_length, memory_waits, refresh_ticks, refreshes;
     logic aligned_start, at_configured, saw_fast_ram, saw_wait_ram, saw_rom;
     logic refresh_last, refresh_bit;
+    logic [1:0] hold_history;
     logic first_sector_checked, vbr_checked, kernel_checked, dos_file_seen, dos_done;
     int unsigned dos_prompt_reads, dos_timer_interrupts, dos_keyboard_interrupts, kbc_reads;
     logic [23:0] prompt_tail;
@@ -123,6 +126,7 @@ module native_at_bus_tb;
             refreshes <= 0;
             refresh_last <= 0;
             refresh_bit <= 0;
+            hold_history <= 0;
             at_configured <= 0;
             saw_fast_ram <= 0;
             saw_wait_ram <= 0;
@@ -146,8 +150,11 @@ module native_at_bus_tb;
                                               bus.cpu.cpu.cs, bus.cpu.cpu.ip);
             if (cpu_tick && bus.target_valid && bus.memory && !mem_valid)
                 memory_waits <= memory_waits + 1;
-            if (hlda) assert (hold && !mem_valid && !io_valid && !inta_valid && !at.strobe)
-                else $fatal(1, "CPU transfer during bus grant");
+            // HLDA can remain asserted for two sampling edges after
+            // HOLD falls. It cannot precede a sampled request.
+            if (cpu_tick) hold_history <= {hold_history[0], hold};
+            if (hlda) assert (hold_history[1] && !mem_valid && !io_valid && !inta_valid && !at.strobe)
+                else $fatal(1, "unrequested grant or CPU transfer during HLDA");
             if (at.refresh_active) begin
                 assert (hlda) else $fatal(1, "refresh without bus grant");
                 if (cpu_tick) refresh_ticks <= refresh_ticks + 1;
@@ -314,6 +321,7 @@ module native_at_bus_tb;
         end
     end
 
+    `include "native_refresh.svh"
     string rom, disk, kernel_path;
     int source_fd, bytes_read;
     logic [15:0] end_ip;
@@ -339,7 +347,8 @@ module native_at_bus_tb;
         fixed_disk = $test$plusargs("fixed");
         if (!$value$plusargs("rom=%s", rom)) $fatal(1, "missing boot ROM path");
         measure = $value$plusargs("endip=%h", end_ip);
-        if (!measure && !$value$plusargs("disk=%s", disk)) $fatal(1, "missing boot sector path");
+        sweeping = $test$plusargs("refresh");
+        if (!sweeping && !measure && !$value$plusargs("disk=%s", disk)) $fatal(1, "missing boot sector path");
         $readmemh(rom, ram);
         if (dos) begin
             disk_fd = $fopen(disk, "rb");
@@ -359,12 +368,15 @@ module native_at_bus_tb;
             assert (bytes_read == KERNEL_BYTES && $fgetc(source_fd) == -1)
                 else $fatal(1, "wrong kernel size");
             $fclose(source_fd);
-        end else if (!measure) begin
+        end else if (!measure && !sweeping) begin
             $readmemh(disk, boot_sector);
         end
         repeat (8) @(negedge clk);
         reset = 0;
-        if (measure) begin
+        if (sweeping) begin
+            refresh_test();
+            $finish;
+        end else if (measure) begin
             for (int i = 0; i < 1_000_000 && !halted; i++) @(negedge clk);
             assert (halted && bus.cpu.cpu.ip == end_ip && first_tick != 0 && !unsupported)
                 else $fatal(1, "benchmark did not reach expected HLT");

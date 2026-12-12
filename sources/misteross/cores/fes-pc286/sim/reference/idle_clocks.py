@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Inspect the raw address samples around extra idle clocks in a strict replay.
+"""Inspect raw address and status samples around extra idle clocks in a strict replay.
 
 Initial code bytes include speculative reads after HLT. These statistics
 describe correlations in the capture set. They do not predict CPU timing.
@@ -15,8 +15,8 @@ import struct
 from extract import SOURCES, SWEEP_FILES, checked, chunks
 
 
-def address_break(samples):
-    """First non-code Ts losing the address lead after a fetch or write.
+def pin_break(samples):
+    """First non-code Ts losing address or status lead after a fetch or write.
 
     Use only the address, phase and status pins. An operand read can
     independently end the lead, so stop at the first discontinuity even
@@ -30,9 +30,14 @@ def address_break(samples):
     for i, sample in enumerate(samples):
         if sample[8] != 1:
             continue
-        if sample[7] != 13 and sample[1] != samples[i-1][1]:
-            if previous in (13, 6, 10) and samples[i-1][1] == 0xffffff:
-                return i
+        # M/IO and COD/INTA may advertise the next bus operation before
+        # S1:S0 become active. They can change even at a stable address.
+        prior = samples[i-1]
+        changed = (sample[7] ^ prior[7]) & 0xC
+        moved = sample[1] != prior[1]
+        if sample[7] != 13 and (changed or moved):
+            if previous in (13, 6, 10) and (changed or prior[1] == 0xffffff):
+                return i, bool(changed), moved and prior[1] == 0xffffff
             return None
         previous = sample[7]
     return None
@@ -52,10 +57,11 @@ def predict(directory, table):
             wanted.add(digest)
             opcodes.add(opcode.upper())
     count = len(wanted)
-    if count not in (82063, 17510, 35000, 29091):
-        raise ValueError('expected a complete sweep, MOV or port table')
+    if count not in (82063, 17510, 35000, 29091, 84542):
+        raise ValueError('expected a complete sweep, MOV, port or branch table')
     revoked = set(checked(directory / 'revocation_list.txt').decode('ascii').splitlines())
     predicted = {}
+    leads = Counter()
     unusual = []
     port_b = set()
     for name in SOURCES:
@@ -84,20 +90,27 @@ def predict(directory, table):
                         unusual.append(f'{digest} T={i+1} I/O command {samples[i+1][4]}, expected {command}')
                 if status == 4 and address != 2:
                     unusual.append(f'{digest} T={i} HALT address {address:06X}h')
-            edge = address_break(samples)
-            if edge is not None:
+            result = pin_break(samples)
+            if result is not None:
+                edge, status, address = result
                 predicted[digest] = edge
+                leads[status, address] += 1
     if wanted:
         raise ValueError(f'{len(wanted)} hashes missing from pinned non-exception captures')
-    return count, predicted, unusual, port_b
+    return count, predicted, leads, unusual, port_b
 
 
 def mismatches(log, expected=82063):
-    extra, other = {}, {}
-    pattern = r'opcode [0-9a-f]+ ([0-9a-f]{40}) \(case \d+\) T=(\d+): (.+)'
+    extra, other, compound = {}, {}, {}
+    context = r'([0-9a-f]{40}) \(case \d+\) T=(\d+)'
     for line in log.splitlines():
+        if line.startswith('also extra Ti'):
+            match = re.fullmatch('also extra Ti before Ts ' + context, line)
+            if not match or match[1] in compound:
+                raise ValueError(f'not a unique initial discrepancy: {line}')
+            compound[match[1]] = int(match[2])
         if line.startswith('opcode '):
-            match = re.fullmatch(pattern, line)
+            match = re.fullmatch('opcode [0-9a-f]+ ' + context + ': (.+)', line)
             if not match or match[1] in extra or match[1] in other:
                 raise ValueError(f'not a unique cycle mismatch: {line}')
             if match[3] == 'one extra Ti before Ts, remainder matched':
@@ -108,7 +121,9 @@ def mismatches(log, expected=82063):
     failed = len(extra) + len(other)
     if counts != [(str(expected - failed), str(expected), str(failed))]:
         raise ValueError('expected one complete replay')
-    return extra, other
+    if not compound.keys() <= other.keys():
+        raise ValueError('initial discrepancy without a corresponding failed check')
+    return extra, other, compound
 
 
 def inspect(directory, extra):
@@ -162,27 +177,33 @@ def main():
     parser.add_argument('--table', type=Path, help='predict from raw pins for a full capture table')
     args = parser.parse_args()
     if args.table:
-        count, predicted, unusual, port_b = predict(args.captures, args.table)
+        count, predicted, leads, unusual, port_b = predict(args.captures, args.table)
         if not args.log:
             for digest, edge in sorted(predicted.items()):
                 print(digest, edge)
             return
-        actual, other = mismatches(args.log.read_text(), count)
+        extra, other, compound = mismatches(args.log.read_text(), count)
+        actual = extra | compound
         hits = len(predicted.items() & actual.items())
-        print(f'{count} captures, {len(actual)} one-clock and {len(other)} other differences, '
+        print(f'{count} captures, {len(extra)} one-clock and {len(other)} other differences, '
+              f'{len(compound)} of the latter also have an extra Ti, '
               f'{len(predicted)} pin predictions, {hits} matching hashes and clocks')
         failed = set(actual) | set(other)
+        print(f'Lead lost on both: {leads[True, True]}, status only: {leads[True, False]}, '
+              f'address only: {leads[False, True]}')
         print(f'{len(port_b)} port 61h records, {len(port_b & failed)} strict differences')
         for line in unusual:
             print('raw', line)
         for line in other.values():
             print(line)
-        if other or actual != predicted:
-            raise SystemExit('pin pattern does not account for the entire replay')
+        if actual != predicted:
+            raise SystemExit('pin pattern does not match all extra idle clocks')
+        if other:
+            raise SystemExit('non-timing differences remain')
         return
     if not args.log:
         parser.error('supply a sweep log or --table')
-    extra, other = mismatches(args.log.read_text())
+    extra, other, _ = mismatches(args.log.read_text())
     if other:
         raise ValueError('expected only extra idle differences')
     groups, padding = inspect(args.captures, extra)
