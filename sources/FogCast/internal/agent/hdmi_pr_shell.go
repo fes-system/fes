@@ -65,21 +65,31 @@ func (c *Coordinator) HdmiPrShell(ctx context.Context, req protocol.HdmiPrShellR
 		return empty, &protocol.APIError{Code: protocol.CodeBusy, Message: "another target transition is running"}
 	}
 	defer c.end()
-	status := c.Status()
-	canTransitionRunning := req.Action == "switch" || req.Action == "stop_to_idle" || req.Action == "shutdown"
-	if status.State != protocol.StateIdle &&
-		!(canTransitionRunning && status.State == protocol.StateActive && c.hdmiPrShellActiveState()) {
-		return empty, &protocol.APIError{Code: protocol.CodeBusy, Message: "persistent HDMI+PR shell requires an idle target"}
-	}
-	rt, ok := c.runtime.(hdmiPrShellRuntime)
-	if !ok {
-		return empty, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
-	}
 	opCtx, cancel := context.WithCancel(c.operationContext)
 	defer cancel()
 	if ctx != nil {
 		stop := context.AfterFunc(ctx, cancel)
 		defer stop()
+	}
+	status := c.Status()
+	canTransitionRunning := req.Action == "switch" || req.Action == "stop_to_idle" || req.Action == "shutdown"
+	if status.State != protocol.StateIdle {
+		shellActive := c.hdmiPrShellActiveState()
+		if canTransitionRunning && status.State == protocol.StateActive && !shellActive {
+			if probeRT, ok := c.runtime.(hdmiPrShellRuntime); ok {
+				if probed, probeErr := probeRT.HdmiPrShell(opCtx, protocol.HdmiPrShellRequest{Action: "status"}); probeErr == nil && probed.Supported {
+					shellActive = probed.Active || probed.Poisoned
+					c.setHdmiPrShellState(shellActive, probed.PackageID)
+				}
+			}
+		}
+		if !(canTransitionRunning && status.State == protocol.StateActive && shellActive) {
+			return empty, &protocol.APIError{Code: protocol.CodeBusy, Message: "persistent HDMI+PR shell requires an idle target"}
+		}
+	}
+	rt, ok := c.runtime.(hdmiPrShellRuntime)
+	if !ok {
+		return empty, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
 	}
 	store, verifyOpts := c.hdmiPrShellStoreRef()
 	policyRequired := verifyOpts.RequireSignature || len(verifyOpts.TrustedKeys) > 0 || (store != nil && store.PolicyRequired())
