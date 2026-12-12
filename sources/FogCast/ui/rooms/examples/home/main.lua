@@ -257,6 +257,9 @@ local function load_page(offset)
     page.offset = (p and p.offset) or 0
     page.want = page.offset
     page.letters = (p and p.letter_offsets) or {}
+    -- The letter index belongs to this filter; a jump waits for the index
+    -- of the filter now shown.
+    page.letters_filter = f.id
     shelf_i = math.max(1, math.min(shelf_i, #page.games))
     -- Only the shown page's Play-on rows are kept, so paging through a
     -- large library does not hold every game's releases.
@@ -544,6 +547,7 @@ local function letter_of(title)
 end
 
 local function jump_letter()
+  if page.letters_filter ~= FILTERS[filter_i].id then return true end
   local letters = page.letters or {}
   -- While a jump's page loads, the next press counts from that letter.
   local game = page.games[shelf_i]

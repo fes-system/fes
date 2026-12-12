@@ -140,6 +140,37 @@ func TestCoreScreenListsEveryTitleOfALargeLibrary(t *testing.T) {
 	}
 }
 
+// Opening the system view on a game finds it however deep it is in its
+// letter: here the A bucket starts in the first window, already read, and
+// runs for eight windows.
+func TestCoreScreenOpensOnAGameDeepInItsLetter(t *testing.T) {
+	var games []hostclient.Game
+	add := func(title string) {
+		game := preparedComputer(fmt.Sprintf("deep-%04d", len(games)), title, "fes.spectrum-plus3")
+		game.CoreEntryKind = "title"
+		games = append(games, game)
+	}
+	for i := 0; i < 20; i++ {
+		add(fmt.Sprintf("1 Number %04d", i))
+	}
+	for i := 0; i < 380; i++ {
+		add(fmt.Sprintf("A Title %04d", i))
+	}
+	for i := 0; i < 50; i++ {
+		add(fmt.Sprintf("B Title %04d", i))
+	}
+	want := games[20+340]
+	r := loadCoreScreen(t, &fullWindowServices{fakeServices{games: games}}, want.ID, "fes.spectrum-plus3", Options{})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, want.Title) })
+	if frameHas(f, "no longer in your library") {
+		t.Fatalf("the asked-for game was reported missing:\n%s", frameText(f))
+	}
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].GameID != want.ID {
+		t.Fatalf("Confirm after opening on %s: %+v", want.ID, acts)
+	}
+}
+
 func TestCoreScreenChoosesNTSCGameFromC64Family(t *testing.T) {
 	pal := preparedComputer("pal", "PAL disk", "fes.c64")
 	ntsc := preparedComputer("ntsc", "NTSC disk", "fes.c64-ntsc")
