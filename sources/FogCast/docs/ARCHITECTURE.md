@@ -2004,7 +2004,10 @@ The Home overlay's Library row clears any room-specific core filter and
 reloads the full title list for the selected platform. Cycling platforms also
 clears that filter before reloading the library.
 
-Attract prefers a playlist `video` handle when present. Darwin CGO builds
+Attract starts after the host's idle time on Home, which is the configured
+Home room at the root of the room stack, and never over another room, a room
+nested on Home, an overlay or a session. The press that dismisses it does not
+reach the room. Attract prefers a playlist `video` handle when present. Darwin CGO builds
 decode with AVFoundation (`ui/tenfoot/attractvideo`) after streaming
 `Accept: video/*` to a temp file (128 MiB cap). Linux uses the same download
 when `ffmpeg` is on PATH and decodes with the ffmpeg CLI; otherwise it skips
