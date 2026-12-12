@@ -18,6 +18,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/bootconfig"
 	"github.com/fes-system/fes/platform/embedded/tamago/bt/l2cap"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/tamago/gic"
 	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/tamago/input"
@@ -28,6 +29,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
 	"github.com/fes-system/fes/platform/embedded/tamago/serial"
+	"github.com/fes-system/fes/platform/embedded/tamago/smp"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
@@ -116,10 +118,18 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	var shutdownWorkers func()
 	if paired {
 		var bandConverter scanout.RGBABandConverter
-		if workerPool, poolErr := de25nano.OpenWorkerPool(); poolErr != nil {
+		var workerPool *smp.Pool
+		if pool, poolErr := de25nano.OpenWorkerPool(); poolErr != nil {
 			fmt.Printf("FES_NATIVE_SMP_WORKERS WARN err=%v\n", poolErr)
 		} else {
+			workerPool = pool
 			fmt.Printf("FES_NATIVE_SMP_WORKERS online=%d a76=%d\n", workerPool.OnlineCount(), len(workerPool.CortexA76Workers()))
+			if selfRes, selfErr := cpuhdmi.SelfTestOnHardware(workerPool); selfErr != nil {
+				fmt.Printf("FES_NATIVE_CPUHDMI_SELFTEST status=fail err=%v\n", selfErr)
+			} else {
+				fmt.Printf("FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=%d workers=%d a76=%d duration_us=%d\n",
+					selfRes.CasesPassed, selfRes.OnlineWorkers, selfRes.CortexA76Count, selfRes.DurationUS)
+			}
 			bandConverter = workerPool
 			shutdownWorkers = sync.OnceFunc(func() {
 				if shutdownErr := workerPool.Shutdown(); shutdownErr != nil {
@@ -132,7 +142,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		c64Package, c64Receipt := de25nano.C64NetworkScope()
 		emitter := newProgramMenuEmitter(uartIRQ, expectedVerifyMenuArena == "1")
 		programService, err = nativefabric.NewProgramServiceWithMenu(load, loader, store, de25nano.ReserveConfiguration, limits,
-			nativefabric.ProgramMenuOptions{NetworkInMenuOnly: de25nano.NetworkInMenuOnly(), C64NetworkPackageID: c64Package, C64MACReceipt: c64Receipt, StandardMACReceipt: de25nano.NetworkMACReceipt(), Request: startup.Menu, Reserve: de25nano.ReserveMenuMemory, BandConverter: bandConverter, SkipArenaReadback: expectedVerifyMenuArena != "1",
+			nativefabric.ProgramMenuOptions{NetworkInMenuOnly: de25nano.NetworkInMenuOnly(), C64NetworkPackageID: c64Package, C64MACReceipt: c64Receipt, StandardMACReceipt: de25nano.NetworkMACReceipt(), Request: startup.Menu, Reserve: de25nano.ReserveMenuMemory, WorkerPool: workerPool, BandConverter: bandConverter, SkipArenaReadback: expectedVerifyMenuArena != "1",
 				Observe: emitter.Observe,
 				Limits: scanout.MenuLimits{PublicationTimeout: 4 * time.Second,
 					ReaderLimits: scanout.ReaderLimits{Timeout: time.Second, MaxPolls: 512, Now: time.Now, Yield: func() { serial.DrainTX(); time.Sleep(200 * time.Microsecond) }}}})

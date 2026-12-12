@@ -1,0 +1,980 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package cpuhdmi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/smp"
+)
+
+// ErrCropUnsupported may be returned by Backend.SetScanoutCrop (alongside
+// computer.ErrSessionDisplayCropUnsupported) to disable 960px crop cleanly.
+var ErrCropUnsupported = errors.New("cpuhdmi: scanout crop unsupported")
+
+type capturedFrame struct {
+	slotIndex  int
+	sequence   uint32
+	width      int
+	height     int
+	inProgress bool
+	writeLine  int
+	format     CaptureFormat
+}
+
+type captureProgress struct {
+	valid      bool
+	frameValid bool
+	token      uint32
+	width      int
+	height     int
+	writeLine  int
+}
+
+type rasterEstimator struct {
+	active      bool
+	anchorFrame uint32
+	anchorV     uint32
+	anchorNS    uint64
+	lastRawV    uint32
+}
+
+func (r *rasterEstimator) update(b Backend, nowNS uint64) uint32 {
+	magic := b.ReadTrailerWord(0, beaconMagicWord)
+	if magic != RasterBeaconMagic {
+		return r.anchorV
+	}
+	word := b.ReadTrailerWord(0, beaconWord)
+	frame := word >> 10
+	v := word & 0x3FF
+	changed := !r.active || frame != r.anchorFrame || v != r.anchorV
+	r.active = true
+	r.lastRawV = v
+	if changed {
+		r.anchorFrame = frame
+		r.anchorV = v % rasterTotalLines
+		r.anchorNS = nowNS
+	}
+	var elapsed uint64
+	if nowNS >= r.anchorNS {
+		elapsed = nowNS - r.anchorNS
+	}
+	deltaLines := elapsed / rasterLineNS
+	if deltaLines > 20 {
+		deltaLines = 20
+	}
+	return (r.anchorV + uint32(deltaLines)) % rasterTotalLines
+}
+
+func sequenceDistance(from, to uint32) uint32 {
+	if to >= from {
+		return to - from
+	}
+	return (math.MaxUint32 - from) + to
+}
+
+func isNewerSequence(seq, prev uint32) bool {
+	return seq != 0 && (prev == 0 || (seq != prev && sequenceDistance(prev, seq) <= 0x7FFFFFFF))
+}
+
+func readCaptureProgress(b Backend, slot int) captureProgress {
+	for attempt := 0; attempt < 2; attempt++ {
+		lo1 := b.ReadTrailerWord(slot, progressLoWord)
+		hi := b.ReadTrailerWord(slot, progressHiWord)
+		lo2 := b.ReadTrailerWord(slot, progressLoWord)
+		if lo1 != lo2 {
+			continue
+		}
+		if (hi&(1<<31)) == 0 || lo1 == 0 {
+			return captureProgress{}
+		}
+		return captureProgress{
+			valid:      true,
+			frameValid: ((hi >> 30) & 1) != 0,
+			token:      lo1,
+			height:     int((hi >> 20) & 0x3FF),
+			width:      int((hi >> 10) & 0x3FF),
+			writeLine:  int(hi & 0x3FF),
+		}
+	}
+	return captureProgress{}
+}
+
+func readInProgressFormat(b Backend, slot int, token uint32) CaptureFormat {
+	if token == 0 {
+		return FormatBGRX8888
+	}
+	if b.ReadTrailerWord(slot, formatTokenWord) != token {
+		return FormatBGRX8888
+	}
+	if fmtVal, ok := CaptureFormatFromMagic(b.ReadTrailerWord(slot, formatMagicWord)); ok {
+		return fmtVal
+	}
+	return FormatBGRX8888
+}
+
+func chooseNewestFrame(b Backend, initial *[CaptureSlotCount]uint32, lastPresented uint32) (capturedFrame, bool) {
+	var best capturedFrame
+	found := false
+	for i := 0; i < CaptureSlotCount; i++ {
+		seq := b.ReadTrailerWord(i, trailerSeqWord)
+		if seq != initial[i] {
+			initial[i] = 0
+		}
+		if seq == initial[i] || !isNewerSequence(seq, lastPresented) {
+			continue
+		}
+		if found && !isNewerSequence(seq, best.sequence) {
+			continue
+		}
+		dims := b.ReadTrailerWord(i, trailerDimsWord)
+		fmtVal, ok := CaptureFormatFromMagic(b.ReadTrailerWord(i, trailerMagicWord))
+		if !ok {
+			continue
+		}
+		w := int(dims & 0xFFFF)
+		h := int(dims >> 16)
+		if w <= 0 || w > smp.CpuHdmiMaxSrcWidth || h <= 0 || h > smp.CpuHdmiMaxSrcHeight {
+			continue
+		}
+		best = capturedFrame{
+			slotIndex: i,
+			sequence:  seq,
+			width:     w,
+			height:    h,
+			writeLine: h,
+			format:    fmtVal,
+		}
+		found = true
+	}
+	return best, found
+}
+
+func chooseStripeCandidate(b Backend, initial *[CaptureSlotCount]uint32, lastPresented uint32) (frame capturedFrame, seenProgress bool, found bool) {
+	if newest, ok := chooseNewestFrame(b, initial, lastPresented); ok {
+		frame = newest
+		found = true
+	}
+	for i := 0; i < CaptureSlotCount; i++ {
+		prog := readCaptureProgress(b, i)
+		if !prog.valid {
+			continue
+		}
+		seenProgress = true
+		if !prog.frameValid || prog.width <= 0 || prog.width > smp.CpuHdmiMaxSrcWidth ||
+			prog.height <= 0 || prog.height > smp.CpuHdmiMaxSrcHeight {
+			continue
+		}
+		if prog.token != initial[i] {
+			initial[i] = 0
+		}
+		if prog.token == initial[i] || !isNewerSequence(prog.token, lastPresented) {
+			continue
+		}
+		newer := !found || prog.token == frame.sequence || isNewerSequence(prog.token, frame.sequence)
+		if !newer {
+			continue
+		}
+		committed := b.ReadTrailerWord(i, trailerSeqWord)
+		commitFmt, commitFmtOK := CaptureFormatFromMagic(b.ReadTrailerWord(i, trailerMagicWord))
+		completed := committed == prog.token && commitFmtOK
+		fmtVal := commitFmt
+		if !completed {
+			fmtVal = readInProgressFormat(b, i, prog.token)
+		}
+		wl := prog.writeLine
+		if completed {
+			wl = prog.height
+		}
+		frame = capturedFrame{
+			slotIndex:  i,
+			sequence:   prog.token,
+			width:      prog.width,
+			height:     prog.height,
+			inProgress: !completed,
+			writeLine:  wl,
+			format:     fmtVal,
+		}
+		found = true
+	}
+	return frame, seenProgress, found
+}
+
+func isBeamHazard(estV uint32, oyBegin, oyEnd int) bool {
+	const guardAhead = 16
+	const guardBehind = 4
+	if estV >= PictureHeight {
+		return oyBegin < guardAhead
+	}
+	v := int(estV)
+	return (v+guardAhead >= oyBegin) && (v <= oyEnd+guardBehind)
+}
+
+func beamSafetyMargin(estV uint32, oyBegin, oyEnd int) int32 {
+	v := int(estV % rasterTotalLines)
+	if v >= PictureHeight {
+		if oyBegin < 16 {
+			return 0
+		}
+		return int32((rasterTotalLines - v) + oyBegin)
+	}
+	if v < oyBegin {
+		return int32(oyBegin - v)
+	}
+	if v > oyEnd {
+		behind := v - oyEnd
+		aheadNext := (rasterTotalLines - v) + oyBegin
+		if aheadNext < behind {
+			return int32(aheadNext)
+		}
+		return int32(behind)
+	}
+	return 0
+}
+
+// Worker drives continuous FPGA capture-to-HDMI scanout scaling with SMP
+// Cortex-A76 workers and optional premultiplied ARGB8888 UI overlay blending.
+type Worker struct {
+	pool    *smp.Pool
+	backend Backend
+
+	mu      sync.Mutex
+	status  Status
+	running bool
+	stopReq atomic.Bool
+	doneCh  chan struct{}
+	startAt time.Time
+
+	ovMu       sync.Mutex
+	ovVisible  bool
+	ovHasFrame bool
+	ovView     OverlayView
+	ovSeq      atomic.Uint64
+}
+
+// NewWorker creates a Worker in the idle state.
+func NewWorker(pool *smp.Pool, backend Backend) *Worker {
+	def := DefaultConfig()
+	return &Worker{
+		pool:    pool,
+		backend: backend,
+		status: Status{
+			State:   "idle",
+			Scale:   def.Scale.String(),
+			Mode:    def.Mode.String(),
+			Stripes: def.Stripes,
+			CRT:     def.CRT.String(),
+			CPU:     def.CPU,
+			PollUS:  def.PollUS,
+		},
+	}
+}
+
+// SetOverlay installs or clears the active 1280x720 premultiplied ARGB8888 UI
+// overlay snapshot. Safe to call before Start or while running.
+func (w *Worker) SetOverlay(view *OverlayView) {
+	w.ovMu.Lock()
+	if view == nil || view.Pixels == 0 {
+		w.ovVisible = false
+		w.ovHasFrame = false
+		w.ovView = OverlayView{}
+	} else {
+		w.ovView = *view
+		if w.ovView.StrideWords == 0 {
+			w.ovView.StrideWords = OutWidth
+		}
+		w.ovVisible = true
+		w.ovHasFrame = true
+	}
+	w.ovSeq.Add(1)
+	w.ovMu.Unlock()
+}
+
+// Status returns a snapshot of current CPU-HDMI runtime statistics.
+func (w *Worker) Status() Status {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	st := w.status
+	if w.running && !w.startAt.IsZero() {
+		now := w.now()
+		if !now.Before(w.startAt) {
+			st.WallNS = uint64(now.Sub(w.startAt).Nanoseconds())
+		}
+	}
+	return st
+}
+
+func (w *Worker) now() time.Time {
+	if w.backend != nil {
+		return w.backend.Now()
+	}
+	return time.Now()
+}
+
+// Start opens the capture/scanout backend, suppresses the menu display presenter,
+// and launches the worker goroutine with cfg. If already running, it stops the
+// prior run cleanly before starting with cfg.
+func (w *Worker) Start(ctx context.Context, cfg Config) error {
+	if w.backend == nil {
+		return errors.New("cpuhdmi: nil backend")
+	}
+	_ = w.Stop(ctx)
+
+	cfg = cfg.normalized()
+	mapping, err := w.backend.Open()
+	if err != nil {
+		return err
+	}
+	if err := w.backend.SetPresenterSuppressed(true); err != nil {
+		w.backend.Close()
+		return err
+	}
+
+	var initial [CaptureSlotCount]uint32
+	for i := 0; i < CaptureSlotCount; i++ {
+		initial[i] = w.backend.ReadTrailerWord(i, trailerSeqWord)
+	}
+
+	scaler := NewScaler(w.pool)
+	doneCh := make(chan struct{})
+
+	w.mu.Lock()
+	w.stopReq.Store(false)
+	w.running = true
+	w.doneCh = doneCh
+	w.startAt = w.now()
+	w.status = Status{
+		State:              "running",
+		Scale:              cfg.Scale.String(),
+		Mode:               cfg.Mode.String(),
+		Stripes:            cfg.Stripes,
+		CRT:                cfg.CRT.String(),
+		CPU:                cfg.CPU,
+		RealtimeActive:     cfg.Realtime,
+		PollUS:             cfg.PollUS,
+		MinBeamMarginLines: math.MaxInt32,
+	}
+	w.mu.Unlock()
+
+	go w.runLoop(cfg, mapping, initial, scaler, doneCh)
+	return nil
+}
+
+// Stop requests shutdown and waits until the worker restores presenter state and exits.
+func (w *Worker) Stop(ctx context.Context) error {
+	w.mu.Lock()
+	if !w.running {
+		w.mu.Unlock()
+		return nil
+	}
+	doneCh := w.doneCh
+	w.stopReq.Store(true)
+	w.mu.Unlock()
+
+	if ctx == nil {
+		<-doneCh
+		return nil
+	}
+	select {
+	case <-doneCh:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]uint32, scaler *Scaler, doneCh chan struct{}) {
+	cropSupported := true
+	cropArmed := false
+	defer func() {
+		if cropArmed {
+			_ = w.backend.SetScanoutCrop(false)
+		}
+		_ = w.backend.SetPresenterSuppressed(false)
+		scaler.Close()
+		w.backend.Close()
+		close(doneCh)
+	}()
+
+	var (
+		activeOverlay        *OverlayView
+		overlayCopy          OverlayView
+		overlayGenSeen       = ^uint64(0)
+		lastRenderedOvGen    = uint64(0)
+		pillarboxVersion     uint64 = 1
+		slotPillarboxVersion [ScanoutSlotCount]uint64
+		activeSlot           uint8
+		hasActiveSlot        bool
+		activeSlotCropped    bool
+		lastPresented        uint32
+		lastFrame            capturedFrame
+		hasLastFrame         bool
+		framePalette         [256]uint32
+		lastFramePalette     [256]uint32
+		raster               rasterEstimator
+		hasPrevDisplayed     bool
+		prevDisplayedNS      uint64
+		failureMessage       string
+		lastScanoutPoll      time.Time
+	)
+
+	nowNS := func() uint64 {
+		return uint64(w.now().UnixNano())
+	}
+
+	ensureCropArmed := func(wantCrop bool) (bool, error) {
+		target := wantCrop && cropSupported
+		if target != cropArmed {
+			if err := w.backend.SetScanoutCrop(target); err != nil {
+				if target && (errors.Is(err, computer.ErrSessionDisplayCropUnsupported) || errors.Is(err, ErrCropUnsupported)) {
+					cropSupported = false
+					target = false
+				} else {
+					return false, err
+				}
+			} else {
+				cropArmed = target
+			}
+		}
+		return target, nil
+	}
+
+	waitStartNS := nowNS()
+	pollDur := time.Duration(cfg.PollUS) * time.Microsecond
+	spinUS := cfg.PollUS
+	if spinUS > 50 {
+		spinUS = 50
+	}
+	spinDur := time.Duration(spinUS) * time.Microsecond
+
+	for !w.stopReq.Load() {
+		latestOvSeq := w.ovSeq.Load()
+		if latestOvSeq != overlayGenSeen {
+			w.ovMu.Lock()
+			if w.ovVisible && w.ovHasFrame {
+				overlayCopy = w.ovView
+				activeOverlay = &overlayCopy
+			} else {
+				activeOverlay = nil
+			}
+			overlayGenSeen = w.ovSeq.Load()
+			w.ovMu.Unlock()
+			pillarboxVersion++
+		}
+
+		var frame capturedFrame
+		var seenProgress, found bool
+		if cfg.Mode == ModeFrame {
+			frame, found = chooseNewestFrame(w.backend, &initial, lastPresented)
+		} else {
+			frame, seenProgress, found = chooseStripeCandidate(w.backend, &initial, lastPresented)
+		}
+
+		_ = raster.update(w.backend, nowNS())
+		if !seenProgress {
+			for i := 0; i < CaptureSlotCount; i++ {
+				if readCaptureProgress(w.backend, i).valid {
+					seenProgress = true
+					break
+				}
+			}
+		}
+		if seenProgress || raster.active {
+			w.mu.Lock()
+			if seenProgress {
+				w.status.HardwareStripeProgress = true
+			}
+			if raster.active {
+				w.status.HardwareRasterBeacon = true
+				w.status.LastRasterV = raster.lastRawV
+			}
+			w.mu.Unlock()
+		}
+
+		overlayOnlyRefresh := false
+		if !found {
+			overlayDirty := lastRenderedOvGen != overlayGenSeen
+			if !overlayDirty {
+				if cfg.Mode == ModeBeam && hasActiveSlot && w.now().Sub(lastScanoutPoll) >= time.Millisecond {
+					if info, err := w.backend.PollScanout(); err == nil {
+						w.mu.Lock()
+						w.status.LastDisplayedSequence = info.DisplayedSequence
+						w.mu.Unlock()
+					}
+					lastScanoutPoll = w.now()
+				}
+				time.Sleep(pollDur)
+				continue
+			}
+
+			if hasLastFrame {
+				curSeq := w.backend.ReadTrailerWord(lastFrame.slotIndex, trailerSeqWord)
+				curFmt, fmtOK := CaptureFormatFromMagic(w.backend.ReadTrailerWord(lastFrame.slotIndex, trailerMagicWord))
+				if curSeq != lastFrame.sequence || !fmtOK || curFmt != lastFrame.format {
+					hasLastFrame = false
+					continue
+				}
+				frame = lastFrame
+				frame.inProgress = false
+				frame.writeLine = frame.height
+				overlayOnlyRefresh = true
+			} else if activeOverlay != nil || hasActiveSlot {
+				useCrop, err := ensureCropArmed(activeOverlay == nil)
+				if err != nil {
+					failureMessage = err.Error()
+					break
+				}
+				blackSlot, err := w.backend.BackSlot()
+				if err != nil {
+					failureMessage = err.Error()
+					break
+				}
+				if int(blackSlot) >= ScanoutSlotCount {
+					failureMessage = fmt.Sprintf("invalid scanout back slot %d", blackSlot)
+					break
+				}
+				if useCrop {
+					if err := scaler.FillCroppedBlack(mapping.ScanoutSlots[blackSlot]); err != nil {
+						failureMessage = err.Error()
+						break
+					}
+				} else {
+					if err := scaler.CompositeOverlayOverBlack(activeOverlay, mapping.ScanoutSlots[blackSlot], OutWidth, 0, PictureHeight); err != nil {
+						failureMessage = err.Error()
+						break
+					}
+				}
+				w.backend.CleanScanoutRange(int(blackSlot), ScanoutSlotBytes)
+				w.backend.WriteFence()
+				if w.stopReq.Load() {
+					break
+				}
+				info, err := w.backend.PublishScanoutSlot(blackSlot)
+				if err != nil {
+					failureMessage = err.Error()
+					break
+				}
+				activeSlot = blackSlot
+				hasActiveSlot = true
+				activeSlotCropped = useCrop
+				lastScanoutPoll = w.now()
+				if useCrop {
+					slotPillarboxVersion[blackSlot] = 0
+				} else {
+					slotPillarboxVersion[blackSlot] = pillarboxVersion
+				}
+				lastRenderedOvGen = overlayGenSeen
+				w.mu.Lock()
+				w.status.LastDisplayedSequence = info.DisplayedSequence
+				w.mu.Unlock()
+				continue
+			} else {
+				lastRenderedOvGen = overlayGenSeen
+				time.Sleep(pollDur)
+				continue
+			}
+		}
+
+		capSeenNS := nowNS()
+		useCrop, err := ensureCropArmed(activeOverlay == nil)
+		if err != nil {
+			failureMessage = err.Error()
+			break
+		}
+
+		useBeamDirect := (cfg.Mode == ModeBeam) && hasActiveSlot && raster.active && (useCrop == activeSlotCropped)
+		var targetSlot uint8
+		if useBeamDirect {
+			targetSlot = activeSlot
+		} else {
+			slot, err := w.backend.BackSlot()
+			if err != nil {
+				failureMessage = err.Error()
+				break
+			}
+			if int(slot) >= ScanoutSlotCount {
+				failureMessage = fmt.Sprintf("invalid scanout back slot %d", slot)
+				break
+			}
+			targetSlot = slot
+		}
+
+		var dstStrideWords uint64 = OutWidth
+		var dstXOffset uint64 = PictureLeft
+		if useCrop {
+			dstStrideWords = PictureWidth
+			dstXOffset = 0
+		}
+		needPillarboxes := !useCrop && (slotPillarboxVersion[targetSlot] != pillarboxVersion)
+		capStride := CaptureStrideWords(frame.format)
+		var activePalette *[256]uint32
+		if frame.format == FormatIndex8 {
+			if overlayOnlyRefresh {
+				framePalette = lastFramePalette
+			} else {
+				w.backend.ReadPalette(frame.slotIndex, &framePalette)
+			}
+			activePalette = &framePalette
+		}
+
+		if cfg.Mode == ModeFrame || overlayOnlyRefresh {
+			if err := scaler.ScaleBand(
+				mapping.CaptureSlots[frame.slotIndex], capStride,
+				frame.width, frame.height, cfg.Scale, cfg.CRT, frame.format, activePalette,
+				mapping.ScanoutSlots[targetSlot], dstStrideWords, dstXOffset,
+				0, PictureHeight, needPillarboxes, activeOverlay,
+			); err != nil {
+				failureMessage = err.Error()
+				break
+			}
+			w.backend.CleanScanoutRange(int(targetSlot), ScanoutSlotBytes)
+			w.backend.WriteFence()
+
+			curSeq := w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord)
+			curFmt, fmtOK := CaptureFormatFromMagic(w.backend.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
+			if curSeq != frame.sequence || !fmtOK || curFmt != frame.format {
+				if !overlayOnlyRefresh {
+					w.mu.Lock()
+					w.status.SlotRaces++
+					w.mu.Unlock()
+				}
+				continue
+			}
+
+			afterScaleNS := nowNS()
+			if w.stopReq.Load() {
+				break
+			}
+			info, err := w.backend.PublishScanoutSlot(targetSlot)
+			afterPresentNS := nowNS()
+			if err != nil {
+				failureMessage = err.Error()
+				break
+			}
+
+			activeSlot = targetSlot
+			hasActiveSlot = true
+			activeSlotCropped = useCrop
+			lastScanoutPoll = w.now()
+			if useCrop {
+				slotPillarboxVersion[targetSlot] = 0
+			} else {
+				slotPillarboxVersion[targetSlot] = pillarboxVersion
+			}
+			lastRenderedOvGen = overlayGenSeen
+			lastFrame = frame
+			lastFrame.inProgress = false
+			lastFrame.writeLine = frame.height
+			hasLastFrame = true
+			if frame.format == FormatIndex8 {
+				lastFramePalette = framePalette
+			}
+
+			if overlayOnlyRefresh {
+				w.mu.Lock()
+				w.status.LastDisplayedSequence = info.DisplayedSequence
+				w.mu.Unlock()
+				continue
+			}
+
+			var dist uint64 = 1
+			if lastPresented != 0 {
+				dist = uint64(sequenceDistance(lastPresented, frame.sequence))
+			}
+			lastPresented = frame.sequence
+
+			w.mu.Lock()
+			if capSeenNS >= waitStartNS {
+				w.status.CaptureWait.Record(capSeenNS - waitStartNS)
+			}
+			var scaleNS uint64
+			if afterScaleNS >= capSeenNS {
+				scaleNS = afterScaleNS - capSeenNS
+			}
+			w.status.ScaleWrite.Record(scaleNS)
+			w.status.Publish.Record(uint64(info.SubmitUS) * 1000)
+			w.status.ScanoutWait.Record(uint64(info.ScanoutWaitUS) * 1000)
+			w.status.CaptureToPublish.Record(scaleNS + uint64(info.CleanUS+info.SubmitUS)*1000)
+			if afterPresentNS >= capSeenNS {
+				w.status.CaptureToDisplayed.Record(afterPresentNS - capSeenNS)
+			}
+			if hasPrevDisplayed && afterPresentNS >= prevDisplayedNS {
+				w.status.FrameInterval.Record(afterPresentNS - prevDisplayedNS)
+			}
+			hasPrevDisplayed = true
+			prevDisplayedNS = afterPresentNS
+			w.status.FramesPresented++
+			w.status.SourceFramesObserved += dist
+			if dist > 1 {
+				w.status.SourceFramesSkipped += dist - 1
+			}
+			w.status.Underflows += uint64(info.Underflows)
+			w.status.SourceWidth = uint32(frame.width)
+			w.status.SourceHeight = uint32(frame.height)
+			w.status.LastSourceSequence = frame.sequence
+			w.status.LastDisplayedSequence = info.DisplayedSequence
+			w.mu.Unlock()
+			waitStartNS = afterPresentNS
+			continue
+		}
+
+		// ModeStripe / ModeBeam progressive partitioning
+		type stripeState struct {
+			oyBegin, oyEnd int
+			syBegin, syEnd int
+			ready          bool
+			readyNS        uint64
+			beamWaited     bool
+			beamWaitStart  time.Time
+		}
+		stripes := int(cfg.Stripes)
+		var plan [16]stripeState
+		for s := 0; s < stripes; s++ {
+			oy0 := (s * PictureHeight) / stripes
+			oy1 := ((s + 1) * PictureHeight) / stripes
+			sy0, sy1 := SourceRowsForBand(frame.height, cfg.Scale, cfg.CRT, oy0, oy1)
+			plan[s] = stripeState{oyBegin: oy0, oyEnd: oy1, syBegin: sy0, syEnd: sy1}
+		}
+
+		remainingMask := uint32((1 << stripes) - 1)
+		frameRaced := false
+		var totalScaleNS uint64
+		stripeWaitActive := false
+		var stripeWaitStart uint64
+
+		for remainingMask != 0 && !w.stopReq.Load() {
+			commit := w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord)
+			commitFmt, commitOK := CaptureFormatFromMagic(w.backend.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
+			if commit == frame.sequence && commitOK {
+				if commitFmt != frame.format {
+					frameRaced = true
+					break
+				}
+				frame.inProgress = false
+				frame.writeLine = frame.height
+			} else {
+				prog := readCaptureProgress(w.backend, frame.slotIndex)
+				if !prog.valid || !prog.frameValid || prog.token != frame.sequence ||
+					prog.width != frame.width || prog.height != frame.height {
+					frameRaced = true
+					break
+				}
+				frame.writeLine = prog.writeLine
+			}
+
+			curNS := nowNS()
+			estV := raster.update(w.backend, curNS)
+			chosen := -1
+			anyReady := false
+
+			for s := 0; s < stripes; s++ {
+				if remainingMask&(1<<s) == 0 {
+					continue
+				}
+				st := &plan[s]
+				if !st.ready && (!frame.inProgress || frame.writeLine >= st.syEnd) {
+					st.ready = true
+					st.readyNS = curNS
+				}
+				if !st.ready {
+					continue
+				}
+				anyReady = true
+				if chosen < 0 {
+					if useBeamDirect && raster.active && isBeamHazard(estV, st.oyBegin, st.oyEnd) {
+						if !st.beamWaited {
+							st.beamWaited = true
+							st.beamWaitStart = w.now()
+							w.mu.Lock()
+							w.status.BeamWaits++
+							w.mu.Unlock()
+						}
+						if w.now().Sub(st.beamWaitStart) < beamHazardTimeout {
+							continue
+						}
+					}
+					chosen = s
+				}
+			}
+
+			if chosen < 0 {
+				if anyReady && stripeWaitActive {
+					stripeWaitActive = false
+					w.mu.Lock()
+					if curNS >= stripeWaitStart {
+						w.status.StripeWait.Record(curNS - stripeWaitStart)
+					}
+					w.mu.Unlock()
+				} else if !anyReady && !stripeWaitActive {
+					stripeWaitActive = true
+					stripeWaitStart = curNS
+				}
+				time.Sleep(spinDur)
+				continue
+			}
+
+			if stripeWaitActive {
+				stripeWaitActive = false
+				w.mu.Lock()
+				if curNS >= stripeWaitStart {
+					w.status.StripeWait.Record(curNS - stripeWaitStart)
+				}
+				w.mu.Unlock()
+			}
+
+			st := &plan[chosen]
+			if st.beamWaited {
+				beamWaitNS := uint64(w.now().Sub(st.beamWaitStart).Nanoseconds())
+				w.mu.Lock()
+				w.status.BeamWait.Record(beamWaitNS)
+				w.mu.Unlock()
+			}
+			margin := beamSafetyMargin(estV, st.oyBegin, st.oyEnd)
+			sStart := nowNS()
+			if err := scaler.ScaleBand(
+				mapping.CaptureSlots[frame.slotIndex], capStride,
+				frame.width, frame.height, cfg.Scale, cfg.CRT, frame.format, activePalette,
+				mapping.ScanoutSlots[targetSlot], dstStrideWords, dstXOffset,
+				st.oyBegin, st.oyEnd, needPillarboxes, activeOverlay,
+			); err != nil {
+				failureMessage = err.Error()
+				frameRaced = true
+				break
+			}
+			w.backend.CleanScanoutRange(int(targetSlot), ScanoutSlotBytes)
+			w.backend.WriteFence()
+			sEnd := nowNS()
+			if sEnd >= sStart {
+				totalScaleNS += sEnd - sStart
+			}
+			if st.readyNS > 0 && sEnd >= st.readyNS {
+				w.mu.Lock()
+				w.status.StripeToScanout.Record(sEnd - st.readyNS)
+				w.mu.Unlock()
+			}
+			remainingMask &^= 1 << chosen
+			w.mu.Lock()
+			w.status.StripesRendered++
+			if useBeamDirect && raster.active && margin < w.status.MinBeamMarginLines {
+				w.status.MinBeamMarginLines = margin
+			}
+			w.mu.Unlock()
+		}
+
+		if failureMessage != "" {
+			break
+		}
+		if w.stopReq.Load() {
+			break
+		}
+		if frameRaced {
+			w.mu.Lock()
+			w.status.SlotRaces++
+			w.mu.Unlock()
+			continue
+		}
+
+		// Wait for full commit before ending stripe/beam frame.
+		commitSeq := w.backend.ReadTrailerWord(frame.slotIndex, trailerSeqWord)
+		commitFmt, commitOK := CaptureFormatFromMagic(w.backend.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
+		if commitSeq != frame.sequence || !commitOK || commitFmt != frame.format {
+			prog := readCaptureProgress(w.backend, frame.slotIndex)
+			if !prog.valid || prog.token != frame.sequence {
+				w.mu.Lock()
+				w.status.SlotRaces++
+				w.mu.Unlock()
+				continue
+			}
+		}
+
+		afterScaleNS := nowNS()
+		var info ScanoutInfo
+		if !useBeamDirect {
+			info, err = w.backend.PublishScanoutSlot(targetSlot)
+			if err != nil {
+				failureMessage = err.Error()
+				break
+			}
+		} else {
+			if polled, err := w.backend.PollScanout(); err == nil {
+				info = polled
+			}
+		}
+		afterPresentNS := nowNS()
+
+		activeSlot = targetSlot
+		hasActiveSlot = true
+		activeSlotCropped = useCrop
+		lastScanoutPoll = w.now()
+		if useCrop {
+			slotPillarboxVersion[targetSlot] = 0
+		} else {
+			slotPillarboxVersion[targetSlot] = pillarboxVersion
+		}
+		lastRenderedOvGen = overlayGenSeen
+		lastFrame = frame
+		lastFrame.inProgress = false
+		lastFrame.writeLine = frame.height
+		hasLastFrame = true
+		if frame.format == FormatIndex8 {
+			lastFramePalette = framePalette
+		}
+
+		var dist uint64 = 1
+		if lastPresented != 0 {
+			dist = uint64(sequenceDistance(lastPresented, frame.sequence))
+		}
+		lastPresented = frame.sequence
+
+		w.mu.Lock()
+		if capSeenNS >= waitStartNS {
+			w.status.CaptureWait.Record(capSeenNS - waitStartNS)
+		}
+		w.status.ScaleWrite.Record(totalScaleNS)
+		w.status.Publish.Record(uint64(info.SubmitUS) * 1000)
+		w.status.ScanoutWait.Record(uint64(info.ScanoutWaitUS) * 1000)
+		w.status.CaptureToPublish.Record(totalScaleNS + uint64(info.CleanUS+info.SubmitUS)*1000)
+		if afterScaleNS >= capSeenNS && afterPresentNS >= afterScaleNS {
+			w.status.CaptureToDisplayed.Record(afterPresentNS - capSeenNS)
+		}
+		if hasPrevDisplayed && afterPresentNS >= prevDisplayedNS {
+			w.status.FrameInterval.Record(afterPresentNS - prevDisplayedNS)
+		}
+		hasPrevDisplayed = true
+		prevDisplayedNS = afterPresentNS
+		w.status.FramesPresented++
+		w.status.SourceFramesObserved += dist
+		if dist > 1 {
+			w.status.SourceFramesSkipped += dist - 1
+		}
+		w.status.Underflows += uint64(info.Underflows)
+		w.status.SourceWidth = uint32(frame.width)
+		w.status.SourceHeight = uint32(frame.height)
+		w.status.LastSourceSequence = frame.sequence
+		w.status.LastDisplayedSequence = info.DisplayedSequence
+		w.mu.Unlock()
+		waitStartNS = afterPresentNS
+	}
+
+	w.mu.Lock()
+	w.running = false
+	if !w.startAt.IsZero() {
+		now := w.now()
+		if !now.Before(w.startAt) {
+			w.status.WallNS = uint64(now.Sub(w.startAt).Nanoseconds())
+		}
+	}
+	if failureMessage != "" {
+		w.status.State = "failed"
+		w.status.Error = failureMessage
+	} else {
+		w.status.State = "stopped"
+	}
+	w.mu.Unlock()
+}

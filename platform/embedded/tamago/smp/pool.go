@@ -65,10 +65,13 @@ type Pool struct {
 	pending []uint64
 	active   []bool
 	booted   []bool
-	closed         bool
-	rgbaArgs       RGBAToXRGBArgs
-	rgbaDualArgs   RGBAToXRGBDualArgs
-	dualNextWorker uint64
+	closed          bool
+	rgbaArgs        RGBAToXRGBArgs
+	rgbaDualArgs    RGBAToXRGBDualArgs
+	overlayConvArgs CpuHdmiOverlayConvertArgs
+	compositeArgs   CpuHdmiCompositeBandArgs
+	compositeArgsB  CpuHdmiCompositeBandArgs
+	dualNextWorker  uint64
 
 	bootTimeout     time.Duration
 	shutdownTimeout time.Duration
@@ -493,6 +496,29 @@ func (p *Pool) pickDualWorkerLocked() int {
 		return idx
 	}
 	return -1
+}
+
+func (p *Pool) pickWorkerPairLocked() (int, int) {
+	a76 := make([]int, 0, len(p.slots))
+	others := make([]int, 0, len(p.slots))
+	for i, slot := range p.slots {
+		if slot.state.Load() != StateOnline {
+			continue
+		}
+		if IsCortexA76(atomic.LoadUint64(&slot.midr)) {
+			a76 = append(a76, i)
+		} else {
+			others = append(others, i)
+		}
+	}
+	combined := append(a76, others...)
+	if len(combined) == 0 {
+		return -1, -1
+	}
+	if len(combined) == 1 {
+		return combined[0], -1
+	}
+	return combined[0], combined[1]
 }
 
 // ConvertRGBAToXRGBDual converts a width x height RGBA8888 rectangle at srcBase

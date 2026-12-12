@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package cpuhdmi
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/smp"
+)
+
+type fakeWorkerBackend struct {
+	mu sync.Mutex
+
+	capSlots    [CaptureSlotCount][]uint32
+	capTrailers [CaptureSlotCount][16]atomic.Uint32
+	scanSlots   [ScanoutSlotCount][]uint32
+
+	backSlot          uint8
+	displayedSeq      uint32
+	cropUnsupported   bool
+	cropHistory       []bool
+	suppressedHistory []bool
+	opened            bool
+	publishCount      atomic.Uint64
+}
+
+func newFakeWorkerBackend(t *testing.T) *fakeWorkerBackend {
+	t.Helper()
+	fb := &fakeWorkerBackend{}
+	for i := range fb.capSlots {
+		fb.capSlots[i] = make([]uint32, CaptureSlotBytes/4)
+		p := unsafe.Pointer(&fb.capSlots[i][0])
+		smp.RegisterCpuHdmiHostBuffer(p, uintptr(len(fb.capSlots[i]))*4)
+		t.Cleanup(func() { smp.UnregisterCpuHdmiHostBuffer(p) })
+	}
+	for i := range fb.scanSlots {
+		fb.scanSlots[i] = make([]uint32, ScanoutSlotBytes/4)
+		p := unsafe.Pointer(&fb.scanSlots[i][0])
+		smp.RegisterCpuHdmiHostBuffer(p, uintptr(len(fb.scanSlots[i]))*4)
+		t.Cleanup(func() { smp.UnregisterCpuHdmiHostBuffer(p) })
+	}
+	return fb
+}
+
+func (b *fakeWorkerBackend) Open() (Mapping, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.opened = true
+	var m Mapping
+	for i := range b.capSlots {
+		m.CaptureSlots[i] = uintptr(unsafe.Pointer(&b.capSlots[i][0]))
+	}
+	for i := range b.scanSlots {
+		m.ScanoutSlots[i] = uintptr(unsafe.Pointer(&b.scanSlots[i][0]))
+	}
+	return m, nil
+}
+
+func (b *fakeWorkerBackend) Close() {
+	b.mu.Lock()
+	b.opened = false
+	b.mu.Unlock()
+}
+
+func (b *fakeWorkerBackend) ReadTrailerWord(slot, wordIdx int) uint32 {
+	if slot < 0 || slot >= CaptureSlotCount || wordIdx < 0 || wordIdx >= 16 {
+		return 0
+	}
+	return b.capTrailers[slot][wordIdx].Load()
+}
+
+func (b *fakeWorkerBackend) ReadPalette(slot int, dst *[256]uint32) {
+	b.mu.Lock()
+	copy(dst[:], b.capSlots[slot][CapturePaletteWordOffset:CapturePaletteWordOffset+256])
+	b.mu.Unlock()
+}
+
+func (b *fakeWorkerBackend) BackSlot() (uint8, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.backSlot, nil
+}
+
+func (b *fakeWorkerBackend) PublishScanoutSlot(slot uint8) (ScanoutInfo, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.backSlot = slot ^ 1
+	b.displayedSeq++
+	b.publishCount.Add(1)
+	return ScanoutInfo{
+		DisplayedSequence: b.displayedSeq,
+		SubmitUS:          120,
+		ScanoutWaitUS:     400,
+	}, nil
+}
+
+func (b *fakeWorkerBackend) PollScanout() (ScanoutInfo, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return ScanoutInfo{DisplayedSequence: b.displayedSeq}, nil
+}
+
+func (b *fakeWorkerBackend) SetScanoutCrop(crop960 bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cropUnsupported && crop960 {
+		return computer.ErrSessionDisplayCropUnsupported
+	}
+	b.cropHistory = append(b.cropHistory, crop960)
+	return nil
+}
+
+func (b *fakeWorkerBackend) SetPresenterSuppressed(suppressed bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.suppressedHistory = append(b.suppressedHistory, suppressed)
+	return nil
+}
+
+func (b *fakeWorkerBackend) CleanScanoutRange(int, uintptr) {}
+func (b *fakeWorkerBackend) WriteFence()                    {}
+func (b *fakeWorkerBackend) Now() time.Time                 { return time.Now() }
+
+func (b *fakeWorkerBackend) publishCapturedFrame(slot int, seq uint32, w, h int, magic uint32, fill uint32) {
+	b.mu.Lock()
+	stride := CaptureStrideWordsBGRX
+	if magic == CaptureMagicRGB565 {
+		stride = CaptureStrideWordsRGB565
+	} else if magic == CaptureMagicIndex8 {
+		stride = CaptureStrideWordsIndex8
+		for i := 0; i < 256; i++ {
+			b.capSlots[slot][CapturePaletteWordOffset+i] = fill
+		}
+	}
+	for y := 0; y < h; y++ {
+		base := y * stride
+		for x := 0; x < w && x < stride; x++ {
+			b.capSlots[slot][base+x] = fill
+		}
+	}
+	b.mu.Unlock()
+	b.capTrailers[slot][trailerDimsWord].Store(uint32(w) | (uint32(h) << 16))
+	b.capTrailers[slot][trailerMagicWord].Store(magic)
+	b.capTrailers[slot][trailerSeqWord].Store(seq)
+}
+
+func waitUntil(t *testing.T, timeout time.Duration, cond func() bool, desc string) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", desc)
+}
+
+func TestWorkerFrameOverlayAndCrop(t *testing.T) {
+	fb := newFakeWorkerBackend(t)
+	// Stale pre-existing capture sequence 5 must be ignored when worker starts.
+	fb.publishCapturedFrame(0, 5, 320, 200, CaptureMagicBGRX, 0x00112233)
+
+	w := NewWorker(nil, fb)
+	ctx := context.Background()
+
+	// Set visible overlay before Start -> should render overlay over black (uncropped) once started.
+	ov := make([]uint32, OutWidth*OutHeight)
+	ovPtr := unsafe.Pointer(&ov[0])
+	smp.RegisterCpuHdmiHostBuffer(ovPtr, uintptr(len(ov))*4)
+	defer smp.UnregisterCpuHdmiHostBuffer(ovPtr)
+	ov[10*OutWidth+PictureLeft+20] = 0xFF0A0B0C
+
+	view := &OverlayView{
+		Pixels:            uintptr(ovPtr),
+		StrideWords:       OutWidth,
+		CenterNonEmpty:    true,
+		RowCenterNonEmpty: [OutHeight]uint8{10: 1},
+	}
+	w.SetOverlay(view)
+
+	cfg := DefaultConfig()
+	cfg.PollUS = 500
+	if err := w.Start(ctx, cfg); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitUntil(t, time.Second, func() bool {
+		return fb.publishCount.Load() >= 1
+	}, "initial overlay-over-black present")
+
+	// Clear overlay -> next fresh capture frame 6 should arm crop_960 and present.
+	w.SetOverlay(nil)
+	fb.publishCapturedFrame(1, 6, 320, 200, CaptureMagicBGRX, 0x00445566)
+	waitUntil(t, time.Second, func() bool {
+		return w.Status().FramesPresented >= 1
+	}, "frame 6 presented")
+
+	st := w.Status()
+	if st.LastSourceSequence != 6 || st.SourceWidth != 320 || st.SourceHeight != 200 {
+		t.Fatalf("unexpected status: %+v", st)
+	}
+	// Re-show overlay with no new capture frames -> idle overlay re-composition disarms crop.
+	w.SetOverlay(view)
+	waitUntil(t, time.Second, func() bool {
+		fb.mu.Lock()
+		defer fb.mu.Unlock()
+		return len(fb.cropHistory) >= 2
+	}, "crop disarmed when overlay restored")
+
+	if err := w.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	fb.mu.Lock()
+	sup := append([]bool(nil), fb.suppressedHistory...)
+	fb.mu.Unlock()
+	if len(sup) < 2 || !sup[0] || sup[len(sup)-1] {
+		t.Fatalf("suppressedHistory=%v, want [true, ..., false]", sup)
+	}
+	if st := w.Status(); st.State != "stopped" {
+		t.Fatalf("state=%q, want stopped", st.State)
+	}
+}
+
+func TestWorkerCropUnsupportedStripeAndFormats(t *testing.T) {
+	fb := newFakeWorkerBackend(t)
+	fb.cropUnsupported = true
+
+	w := NewWorker(nil, fb)
+	ctx := context.Background()
+	cfg := Config{
+		Mode:    ModeStripe,
+		Scale:   ScaleNearest,
+		CRT:     CRTScanlines,
+		Stripes: 4,
+		PollUS:  200,
+	}
+	if err := w.Start(ctx, cfg); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	// Publish in-progress stripe capture for frame 10 (FV56 RGB565), then commit it.
+	fb.publishCapturedFrame(0, 0, 640, 200, CaptureMagicRGB565, 0xF800F800)
+	// Simulate progress lo/hi: frameValid=1, h=200, w=640, writeLine=100
+	hi := uint32(1<<31) | uint32(1<<30) | (uint32(200) << 20) | (uint32(640) << 10) | uint32(100)
+	fb.capTrailers[0][formatTokenWord].Store(10)
+	fb.capTrailers[0][formatMagicWord].Store(CaptureMagicRGB565)
+	fb.capTrailers[0][progressLoWord].Store(10)
+	fb.capTrailers[0][progressHiWord].Store(hi)
+
+	time.Sleep(15 * time.Millisecond)
+	// Commit frame 10
+	fb.capTrailers[0][trailerDimsWord].Store(uint32(640) | (uint32(200) << 16))
+	fb.capTrailers[0][trailerMagicWord].Store(CaptureMagicRGB565)
+	fb.capTrailers[0][trailerSeqWord].Store(10)
+
+	waitUntil(t, time.Second, func() bool {
+		return w.Status().FramesPresented >= 1
+	}, "stripe frame 10 presented")
+
+	// Also publish Index8 frame 11
+	fb.publishCapturedFrame(1, 11, 256, 192, CaptureMagicIndex8, 0x00123456)
+	waitUntil(t, time.Second, func() bool {
+		return w.Status().LastSourceSequence == 11
+	}, "index8 frame 11 presented")
+
+	st := w.Status()
+	if st.State != "running" || st.StripesRendered < 4 || !st.HardwareStripeProgress {
+		t.Fatalf("unexpected stripe status: %+v", st)
+	}
+	if err := w.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/smp"
 )
 
 // ProgramMenuOptions belongs to trusted board startup, not a launch request.
@@ -33,6 +34,7 @@ type ProgramMenuOptions struct {
 	StandardMACReceipt  func() (maccontrol.Receipt, bool)
 	Request             packagestore.Request
 	Reserve             func([]byte) (*Region, error)
+	WorkerPool          *smp.Pool
 	BandConverter       scanout.RGBABandConverter
 	// SkipArenaReadback skips per-frame uncached DDR readback and shadow mirror
 	// writes for production Tenfoot scanout while retaining bridge, region,
@@ -91,6 +93,7 @@ func NewProgramServiceWithMenu(ctx context.Context, loader *ProgramLoader, store
 		return s, err
 	}
 	p := s.state
+	p.workerPool = options.WorkerPool
 	p.menu = &programServiceMenu{networkInMenuOnly: options.NetworkInMenuOnly, c64NetworkPackageID: options.C64NetworkPackageID, c64MACReceipt: options.C64MACReceipt, standardMACReceipt: options.StandardMACReceipt, request: options.Request, reserve: options.Reserve, bandConverter: options.BandConverter, skipArenaReadback: options.SkipArenaReadback, limits: options.Limits, observe: options.Observe,
 		frame: stdimage.NewRGBA(stdimage.Rect(0, 0, 1280, 720))}
 	p.operation.Lock()

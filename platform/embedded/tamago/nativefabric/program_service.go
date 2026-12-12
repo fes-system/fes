@@ -15,10 +15,12 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/atapaged"
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/tamago/network"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/smp"
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
@@ -105,7 +107,10 @@ type programService struct {
 	capabilities   uint32
 	execution      ProgramFetchObservation
 	launchTrace    func(ProgramServiceStatus, string, error)
-	menu           *programServiceMenu
+	menu               *programServiceMenu
+	workerPool         *smp.Pool
+	cpuHdmi            programCpuHdmi
+	cpuHdmiBackendOpen func(context.Context, *programService, ProgramServiceStatus) (cpuhdmi.Backend, error)
 	preferences    *ProgramPreferences
 	network        *network.Controller
 	networkStartup *network.Controller // Retain a partial startup; never reuse it after failure.
@@ -257,6 +262,7 @@ func (p *programService) fail(err error) error {
 	if p.networkCancel != nil {
 		p.networkCancel()
 	}
+	err = errors.Join(err, p.stopCpuHdmi(context.Background()))
 	p.preferences.seal(err)
 	if p.ataServer != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -551,6 +557,9 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.publish(view)
 	control, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if stopErr := p.stopCpuHdmi(control); stopErr != nil {
+		return ComputerObservation{}, p.fail(stopErr)
+	}
 
 	// Before holding execution, capture dirty machine persistence words (which
 	// require unheld execution). Then hold the core to capture writable media.

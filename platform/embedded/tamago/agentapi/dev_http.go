@@ -5,6 +5,7 @@ package agentapi
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"io"
 	"net/http"
 	"regexp"
@@ -44,6 +45,12 @@ type MediaUnitDevelopmentController interface {
 type LiveMediaDevelopmentController interface {
 	ReplaceLiveMedia(ctx context.Context, size int64, r io.Reader, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError)
 	ClearLiveMedia(ctx context.Context, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError)
+}
+
+// CpuHdmiController serves DE25 CPU-driven HDMI capture-to-scanout control
+// (POST /v1/session/cpu-hdmi).
+type CpuHdmiController interface {
+	CpuHdmi(ctx context.Context, req protocol.CpuHdmiRequest, binding protocol.DevelopmentMediaBinding) (protocol.CpuHdmiStatus, *protocol.APIError)
 }
 
 var devPackageIDRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -97,6 +104,7 @@ func newDevMux(
 			mux.Handle("POST /v1/development/eject-media", h.authenticate(http.HandlerFunc(h.handleEjectMedia)))
 			mux.Handle("POST /v1/development/live-media", h.authenticate(http.HandlerFunc(h.handleReplaceLiveMedia)))
 			mux.Handle("POST /v1/development/clear-media", h.authenticate(http.HandlerFunc(h.handleClearLiveMedia)))
+			mux.Handle("POST /v1/session/cpu-hdmi", h.authenticate(http.HandlerFunc(h.handleCpuHdmi)))
 		}
 	}
 	mux.Handle("/", fallback)
@@ -268,6 +276,38 @@ func (h *devHandler) handleClearLiveMedia(w http.ResponseWriter, r *http.Request
 		return
 	}
 	status, apiErr := live.ClearLiveMedia(r.Context(), binding)
+	if apiErr != nil {
+		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (h *devHandler) handleCpuHdmi(w http.ResponseWriter, r *http.Request) {
+	binding, valid := protocol.DevelopmentMediaHeaders(r.Header)
+	if !valid || binding.Stream || !exactDevContentType(r, "application/json") || len(r.TransferEncoding) != 0 {
+		writeProtocolError(w, http.StatusBadRequest, protocol.CpuHdmiRequestError())
+		return
+	}
+	ctrl, ok := h.dev.(CpuHdmiController)
+	if !ok {
+		writeProtocolUnsupported(w)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	var req protocol.CpuHdmiRequest
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || !req.Valid() {
+		writeProtocolError(w, http.StatusBadRequest, protocol.CpuHdmiRequestError())
+		return
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		writeProtocolError(w, http.StatusBadRequest, protocol.CpuHdmiRequestError())
+		return
+	}
+	status, apiErr := ctrl.CpuHdmi(r.Context(), req, binding)
 	if apiErr != nil {
 		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
 		return

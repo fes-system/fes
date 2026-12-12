@@ -13,6 +13,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // MaxProgramEntries bounds the combined core + shared user library catalog
@@ -143,6 +144,15 @@ func (b *ProgramBackend) snapshot() map[string]any {
 		wire["id"], wire["game_id"], wire["target"], wire["target_id"], wire["flight_id"] = p.ID, p.Game, p.Target, p.TargetID, p.Flight
 		wire["system"], wire["media"] = "native", "active"
 		pkg := &hostclient.SessionCorePackage{CoreID: v.Identity.CoreID, PackageID: v.Identity.PackageID, Generation: v.Generation, ROMLink: b.romLink, ABI: hostclient.SessionCoreABI{ID: v.Identity.ABI, Major: v.Identity.Major, Minor: v.Identity.Minor}}
+		if cps := buildCorePackageStatus(b.service, v); cps != nil {
+			for _, iface := range cps.ActiveInterfaces {
+				pkg.ActiveInterfaces = append(pkg.ActiveInterfaces, hostclient.SessionCoreInterface{
+					ID:    iface.ID,
+					Major: iface.Major,
+					Minor: iface.Minor,
+				})
+			}
+		}
 		wire["core_package"] = pkg
 		b.describeC64Disk(v, pkg, wire)
 		b.describeStandardMedia(v, wire)
@@ -241,8 +251,47 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 			return programResponse(r, 200, map[string]any{"genres": []any{}, "years": []any{}})
 		}
 	}
-	if r.Method != "POST" || (path != "/api/v1/session/launch" && path != "/api/v1/session/stop") {
+	if r.Method != "POST" || (path != "/api/v1/session/launch" && path != "/api/v1/session/stop" && path != "/api/v1/session/cpu-hdmi") {
 		return programError(r, 404, "UNSUPPORTED", "native operation unavailable")
+	}
+	if path == "/api/v1/session/cpu-hdmi" {
+		var data []byte
+		var err error
+		if r.Body != nil {
+			data, err = io.ReadAll(io.LimitReader(r.Body, 4097))
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > 4096 {
+			return programError(r, 400, string(protocol.CodeBadRequest), "request too large")
+		}
+		var req protocol.CpuHdmiRequest
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil || !req.Valid() {
+			return programError(r, 400, string(protocol.CodeBadRequest), protocol.CpuHdmiRequestError().Message)
+		}
+		var extra any
+		if err := dec.Decode(&extra); err != io.EOF {
+			return programError(r, 400, string(protocol.CodeBadRequest), protocol.CpuHdmiRequestError().Message)
+		}
+		binding, valid := protocol.DevelopmentMediaHeaders(r.Header)
+		if !valid || binding.Stream {
+			return programError(r, 400, string(protocol.CodeBadRequest), protocol.CpuHdmiRequestError().Message)
+		}
+		status, apiErr := b.service.CpuHdmi(r.Context(), req, binding)
+		if apiErr != nil {
+			code := 503
+			switch apiErr.Code {
+			case protocol.CodeBadRequest:
+				code = 400
+			case protocol.CodeBusy:
+				code = 409
+			}
+			return programError(r, code, string(apiErr.Code), apiErr.Message)
+		}
+		return programResponse(r, 200, status)
 	}
 	if !b.operation.TryLock() {
 		return programError(r, 409, "BUSY", "another native operation is active")

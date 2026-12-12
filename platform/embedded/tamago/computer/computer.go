@@ -276,7 +276,12 @@ func (o *operation) exchange(opcode, index uint32, argument uint16) (uint16, err
 			}
 			if acknowledged(s) {
 				if s.gpi&g.FesComputerErrorMask != 0 {
-					return 0, fmt.Errorf("%w: opcode %d rejected with code %d", ErrProtocol, opcode, s.gpi&g.FesComputerResponseMask)
+					code := uint16(s.gpi & g.FesComputerResponseMask)
+					if code >= uint16(g.FesComputerErrorInvalidOpcode) && code <= uint16(g.FesComputerErrorInvalidState) {
+						// Valid protocol rejection left the handshake settled on word; keep c.gpo in sync.
+						c.gpo = word
+					}
+					return 0, &gpRejectionError{opcode: opcode, code: code}
 				}
 				c.gpo = word
 				return uint16(s.gpi & g.FesComputerResponseMask), nil
