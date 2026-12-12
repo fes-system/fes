@@ -566,7 +566,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
 
     logic [79:0] arg0, argi, lhs, rhs;
     assign arg0 = read_reg(src0);
-    assign argi = memory ? memory_value : read_reg(srci);
+    // A register operand is classified from the register itself, so the
+    // classification need not wait on the converted memory operand.
+    wire [79:0] register_i = read_reg(srci);
+    assign argi = memory ? memory_value : register_i;
     assign lhs = to_i ? argi : arg0;
     assign rhs = to_i ? arg0 : argi;
     assign busy = count != 0;
@@ -862,6 +865,11 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                              (action == STORE_REAL || action == ROUND_INTEGER) ? converted_real_invalid && unmasked[0] :
                              dispatch_stack_fault ? unmasked[0] :
                              action == LOAD && memory && (|(operand_flags & unmasked));
+    // The same for a store, which reads registers alone: the request
+    // gating below need not wait on the converted memory operand.
+    wire store_dispatch_unmasked = action == STORE_INT ? invalid_integer && unmasked[0] :
+                                   action == STORE_REAL ? converted_real_invalid && unmasked[0] :
+                                   dispatch_stack_fault && unmasked[0];
     // Invalid operation and zero divide follow from the operands alone, and
     // every result-dependent exception must stay masked. Arithmetic on normal
     // or zero operands (a divide on normal operands only) therefore cannot
@@ -877,8 +885,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                        real_operand && exponent_real == 0 && fraction_real == 0;
     wire first_normal = valid[src0] && is_normal(arg0);
     wire first_zero = valid[src0] && is_zero(arg0);
-    wire second_normal = memory ? memory_normal : valid[srci] && is_normal(argi);
-    wire second_zero = memory ? memory_zero : valid[srci] && is_zero(argi);
+    wire second_normal = memory ? memory_normal : valid[srci] && is_normal(register_i);
+    wire second_zero = memory ? memory_zero : valid[srci] && is_zero(register_i);
     logic arithmetic_safe;
     always_comb case (operation)
         OP_ADD, OP_SUB, OP_MUL, OP_CMP, OP_UCMP:
@@ -985,7 +993,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         mem_be = operand_be;
         mem_extra_words = operand_extra_words;
         if (waits_for_error) supported = 0;
-        if (dispatch_unmasked && (action inside {STORE_INT,STORE_REAL,STORE_REAL80})) begin
+        if (store_dispatch_unmasked && (action inside {STORE_INT,STORE_REAL,STORE_REAL80})) begin
             mem_be = 0;
             mem_extra_words = 0;
             mem_store = 0;
