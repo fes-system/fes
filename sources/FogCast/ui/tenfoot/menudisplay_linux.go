@@ -2,9 +2,16 @@
 
 package tenfoot
 
-import "context"
+import (
+	"context"
+
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+)
 
 func runMenuDisplay(ctx context.Context, opts Options) error {
+	if homeRooms, _ := parseHomePref(opts.Home); homeRooms {
+		go rooms.PrepareDrawAssets()
+	}
 	dev, err := openChangeDrivenMenu(opts.MenuSocket)
 	if err != nil {
 		return err

@@ -199,7 +199,9 @@ module fes_i386_governor #(
     assign io_extra = io_clocks > 10'd2 ? io_clocks - 10'd2 : 10'd0;
     function automatic logic [10:0] mmio_extra(input logic [2:0] halves, input logic [7:0] vga, input logic [3:0] local_bus);
         logic [10:0] clocks;
-        clocks = 11'(halves) * 11'(vga);
+        clocks = (halves[0] ? {3'd0, vga} : 11'd0)
+               + (halves[1] ? {2'd0, vga, 1'b0} : 11'd0)
+               + (halves[2] ? {1'b0, vga, 2'b0} : 11'd0);
         mmio_extra = clocks > 11'(local_bus) ? clocks - 11'(local_bus) : 11'd0;
     endfunction
     logic [3:0]  local_bus;
@@ -208,9 +210,14 @@ module fes_i386_governor #(
     // experimental queue still tracks every boundary, so this is not complete
     // legacy behavior or reference validation for those instructions.
     assign local_bus = 4'd2 + (REFERENCE_DIAGNOSTIC && p_id == 3'd1 && s1_ordinary_ram ? 4'd0 : per_access);
+    logic [10:0] mmio_extra_1, mmio_extra_2;
+    assign mmio_extra_1 = mmio_extra(s1_mmio_cycles, s1_mmio_vga, local_bus);
+    assign mmio_extra_2 = mmio_extra(s1_mmio_st2_cycles, s1_mmio_st2_vga, local_bus);
     logic [12:0] isa;
-    assign isa = (s1_io ? {3'd0, io_extra} : 13'd0) + 13'(s1_mmio) * {2'd0, mmio_extra(s1_mmio_cycles, s1_mmio_vga, local_bus)}
-               + (s1_mmio_st2 ? {2'd0, mmio_extra(s1_mmio_st2_cycles, s1_mmio_st2_vga, local_bus)} : 13'd0);
+    assign isa = (s1_io ? {3'd0, io_extra} : 13'd0)
+               + (s1_mmio[1] ? {1'b0, mmio_extra_1, 1'b0} : 13'd0)
+               + (s1_mmio[0] ? {2'd0, mmio_extra_1} : 13'd0)
+               + (s1_mmio_st2 ? {2'd0, mmio_extra_2} : 13'd0);
 
     logic        s2_ends, s2_column1, s2_element, s2_ea;
     logic        s2_boundary, s2_redirect, s2_abandon, s2_preserve_de, s2_ordinary_ram, s2_imul_safe;
@@ -227,7 +234,8 @@ module fes_i386_governor #(
         s2_column1 <= s1_class.branch && s1_taken;
         s2_element <= s1_boundary && s1_element && s1_class.elem;
         s2_ea <= s1_boundary && s1_eoi && s1_class.memory && s1_gov.ea3 && !s1_gov.rm_reg;
-        s2_memory <= REFERENCE_DIAGNOSTIC && p_id == 3'd1 && s1_ordinary_ram ? 5'd0 : 5'(s1_accesses) * 5'(per_access);
+        s2_memory <= REFERENCE_DIAGNOSTIC && p_id == 3'd1 && s1_ordinary_ram ? 5'd0
+                   : ((s1_accesses[1] ? {per_access, 1'b0} : 5'd0) + (s1_accesses[0] ? {1'b0, per_access} : 5'd0));
         s2_isa <= isa;
         s2_boundary <= s1_boundary;
         s2_redirect <= s1_redirect && s1_boundary;

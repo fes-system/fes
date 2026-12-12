@@ -93,17 +93,17 @@ def main():
     arguments = [output/'frames/frame-0.bin', output/'frames/frame-1.bin']
     observed = run(output, 'menu-model', [executable, *arguments], model_env, cap=90)
     assert observed.startswith('PASS owned menu scanout: ')
-    # The oracle must reject an acknowledgement at prefetch rather than display.
+    # The oracle must reject deferred full-frame acknowledgement instead of 60 Hz frame_end handoff.
     negative_dir = output/'early-ack'
     negative_dir.mkdir()
     mutant = negative_dir/'fes_embedded_menu_scanout.sv'
     raw = (HERE/'fes_embedded_menu_scanout.sv').read_bytes()
-    anchor = b".COMPLETE_FRAME_ACK(1'b1)"
+    anchor = b".COMPLETE_FRAME_ACK(1'b0)"
     assert raw.count(anchor) == 1
-    mutant.write_bytes(raw.replace(anchor, b".COMPLETE_FRAME_ACK(1'b0)"))
+    mutant.write_bytes(raw.replace(anchor, b".COMPLETE_FRAME_ACK(1'b1)"))
     negative_executable = build('early-ack', mutant)
     rejected = run(output, 'early-ack-model', [negative_executable, *arguments], model_env, expect=1, cap=30)
-    assert 'frame acknowledged before final pixel' in rejected
+    assert 'frame acknowledged outside frame_end handoff' in rejected
     invalid_executable = build('invalid-arena', HERE/'fes_embedded_menu_scanout.sv', ['-GWINDOW_BYTES=4194304'])
     invalid = run(output, 'invalid-arena-model', [invalid_executable, *arguments, 'invalid'], model_env, cap=30)
     assert 'PASS invalid single-slot arena rejected before DDR access' in invalid

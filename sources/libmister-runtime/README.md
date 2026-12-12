@@ -12,6 +12,15 @@ The opt-in `de25-linux-dreamcast-v1` profile uses the ordinary package
 admission and Stop lifecycle with a separate local launch request for private
 BIOS and read-only GDI inputs. It must be selected explicitly and is not
 available through ordinary library Play. See the [DE25 Dreamcast WIP workflow](../misteross/boards/de25nano/dreamcast/README.md#opt-in-de25-wip-package).
+During play the disc service also checks the loader for memory faults. A fault
+retires that session and starts a return to MENU. After status confirms
+`idle`, repeat `dreamcast-launch` with the original package and media for a
+cold start. In-game progress in memory is lost. No failed write is retried.
+For a guest screenshot on a build offering FBR1, use the local
+`dreamcast_framebuffer` request through `make de25-framebuffer` and the
+[claimed-kit procedure](../../docs/de25-kit-hil.md#dreamcast-framebuffer-diagnostics).
+Only the disc worker accesses the loader cursor during play. Do not start a
+second MMIO reader. Use HDMI to inspect scanout or record live physical output.
 
 The package reader recognizes format5's sealed full base and default empty
 persona, retains both open artifacts and rechecks their exact bytes. Its package
@@ -42,10 +51,13 @@ root-only permanent owner and Linux DMA ABI3. Unknown or malformed identities
 fail before preparation. The same production wrapper and NativeHardware lifecycle
 serve both boards; DE25 constructs no Cyclone V manager, fixed DDR window or
 Linux I2C recipe. Its fes.memory.hps-ddr is a per-session window the kernel owner
-allocates (window ABI 1, fes.fabric.de25-hps-window): offered only where the
-owner reports that ABI, programmed with the window's overlay child, opened after
-identity while the machine is held, and released before anything else is
-programmed. The daemon keeps its unavailable adapter on preparation failure.
+allocates (window ABI 2, fes.fabric.de25-hps-window): offered only where the
+owner reports exactly that ABI, programmed with the window's overlay child, opened
+after identity while the machine is held, and released by `WINDOW_REVOKE` then
+`OWNER_WINDOW_REAP` before anything else is programmed. A kernel that reports
+window ABI 1 lacks `OWNER_WINDOW_REAP`, so the runtime offers no window on it and
+refuses window machines at admission; DE25 images need the matching ABI 2 owner
+kernel. The daemon keeps its unavailable adapter on preparation failure.
 AArch64 compilation does not establish physical support.
 
 DE25 configfs submission runs in an owned worker so a blocked write or close
@@ -192,7 +204,11 @@ Kit D25 qualification.
 
 For sealed `de25-hdmi-pr-shell-v1` bundles, `OpenDe25HdmiPrShellBundle` validates
 directory/entry read-only permissions, no-symlink opening, STA timing sign-off
-records, POF0 consistency, and SHA-256 digests (`De25HdmiPrShellBundle::Recheck`).
+records, POF0 consistency, optional `signature.json` digest bindings, and SHA-256
+digests (`De25HdmiPrShellBundle::Recheck`); daemon `ProductionHardware` further
+enforces trusted-root confinement (`/usr/share/mister-runtime/hdmi-pr-shells`,
+`/run/fogcast/fesdata3/hdmi-pr-shells`,
+`/tmp/fogcast-development/hdmi-pr-shells`) and optional `package_id` binding.
 `De25HdmiPrShellSession` coordinates persistent 720p60 scanout startup
 (`Start`), live persona hot-swaps (`SwitchPersona`) with `before_resume` HPS DDR
 window granting while `fes_pr_control` is verified frozen and GP validation

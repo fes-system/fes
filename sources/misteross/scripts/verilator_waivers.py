@@ -10,7 +10,10 @@ for the Makefile.
 from __future__ import annotations
 
 import functools
+import os
 from pathlib import Path
+import shlex
+import shutil
 import subprocess
 import sys
 
@@ -24,6 +27,29 @@ def lint_config(verilator: str = 'verilator') -> tuple[str, ...]:
     probe = [verilator, *(f'-Wno-{rule}' for rule in RULES), '--version']
     known = subprocess.run(probe, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     return (str(CONFIG),) if known else ()
+
+
+def path_env(scratch: Path, base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment whose `verilator` on PATH applies lint_config without modifying sealed child scripts."""
+    env = dict(os.environ if base_env is None else base_env)
+    real = shutil.which('verilator', path=env.get('PATH'))
+    if not real:
+        return env
+    flags = lint_config(real)
+    if not flags:
+        return env
+    bin_dir = Path(scratch) / '.verilator-bin'
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    wrapper = bin_dir / 'verilator'
+    quoted = ' '.join(shlex.quote(flag) for flag in flags)
+    wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(real)} {quoted} "$@"\n')
+    wrapper.chmod(0o755)
+    companion = Path(real).resolve().with_name('verilator_bin')
+    link = bin_dir / 'verilator_bin'
+    if companion.is_file() and not link.exists():
+        link.symlink_to(companion)
+    env['PATH'] = f'{bin_dir}{os.pathsep}{env.get("PATH", "")}'
+    return env
 
 
 if __name__ == '__main__':

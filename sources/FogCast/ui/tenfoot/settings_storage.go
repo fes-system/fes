@@ -3,6 +3,7 @@ package tenfoot
 import (
 	"context"
 	"fmt"
+	"math"
 	"net"
 	"strings"
 
@@ -12,10 +13,11 @@ import (
 // settingsStorageState is Settings → Storage: the host library's stored media
 // and the space on the card, read each time the section opens.
 type settingsStorageState struct {
-	loading bool
-	loaded  bool
-	failed  bool
-	busy    bool
+	loading   bool
+	loaded    bool
+	failed    bool
+	busy      bool
+	expanding bool
 	// gen discards a reply that arrives after the section was opened again.
 	gen   int
 	usage hostclient.LibraryStorage
@@ -41,6 +43,8 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 		u := st.usage
 		if u.DiskTotalBytes > 0 {
 			space = fmt.Sprintf("%s free of %s", formatStorageSize(u.DiskFreeBytes), formatStorageSize(u.DiskTotalBytes))
+		} else if u.DataPartition != nil && u.DataPartition.Action == "create" {
+			space = "no data partition"
 		} else {
 			space = "unknown"
 		}
@@ -60,6 +64,33 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 		{ID: "storage-space", Label: "Card space", Value: space},
 		{ID: "storage-media", Label: "Library media", Value: media},
 		{ID: "storage-unused", Label: "Unused media", Value: unused},
+	}
+	if st.loaded && st.usage.DataPartition != nil && (st.usage.DataPartition.CanExpand || st.usage.DataPartition.BlockedReason != "") {
+		dp := st.usage.DataPartition
+		var expandVal string
+		switch {
+		case st.expanding:
+			if dp.Action == "create" {
+				expandVal = "creating…"
+			} else {
+				expandVal = "expanding…"
+			}
+		case !dp.CanExpand:
+			expandVal = "blocked (" + dp.BlockedReason + ")"
+		case a.settingsConfirm == "storage-expand":
+			if dp.Action == "create" {
+				expandVal = fmt.Sprintf("create %s  ·  A again to confirm", formatStorageUint64(dp.TargetBytes))
+			} else {
+				expandVal = fmt.Sprintf("expand to %s  ·  A again to confirm", formatStorageUint64(dp.TargetBytes))
+			}
+		default:
+			if dp.Action == "create" {
+				expandVal = fmt.Sprintf("create %s", formatStorageUint64(dp.TargetBytes))
+			} else {
+				expandVal = fmt.Sprintf("%s -> %s", formatStorageUint64(dp.CurrentBytes), formatStorageUint64(dp.TargetBytes))
+			}
+		}
+		rows = append(rows, SettingsRow{ID: "storage-expand", Label: "Data partition", Value: expandVal})
 	}
 	if st.page.Port != 0 {
 		rows = append(rows, SettingsRow{ID: "storage-page", Label: "Games from a computer", Value: a.contentPageValueLocked()})
@@ -129,7 +160,7 @@ func (a *App) refreshSettingsStorageLocked() {
 // title, ROM choice, expansion, disk set or saved program uses.
 func (a *App) removeUnusedMediaLocked() {
 	st := &a.storage
-	if st.busy || !st.loaded || st.usage.UnusedObjects == 0 || !a.settingsStorageAvailableLocked() {
+	if st.busy || st.expanding || !st.loaded || st.usage.UnusedObjects == 0 || !a.settingsStorageAvailableLocked() {
 		return
 	}
 	if a.settingsConfirm != "storage-unused" {
@@ -160,6 +191,62 @@ func (a *App) removeUnusedMediaLocked() {
 		a.settingsStatus = fmt.Sprintf("Removed %s (%s). New imports reuse the space.", storageItems(result.DeletedObjects), formatStorageSize(result.DeletedBytes))
 		a.status = a.settingsStatus
 	}()
+}
+
+// expandDataPartitionLocked asks once, then expands or creates the FESDATA3
+// data partition on the kit SD card to fill the remaining disk space.
+func (a *App) expandDataPartitionLocked() {
+	st := &a.storage
+	if st.busy || st.expanding || !st.loaded || st.usage.DataPartition == nil || !st.usage.DataPartition.CanExpand || !a.settingsStorageAvailableLocked() {
+		return
+	}
+	if a.settingsConfirm != "storage-expand" {
+		a.settingsConfirm = "storage-expand"
+		return
+	}
+	a.settingsConfirm = ""
+	st.expanding = true
+	st.gen++
+	gen, client, ctx := st.gen, a.client, a.ctx
+	targetBytes := st.usage.DataPartition.TargetBytes
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		result, err := client.ExpandDataPartition(ctx)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.storage.expanding = false
+		if a.storage.gen != gen {
+			return
+		}
+		if err != nil {
+			a.settingsStatus = "Couldn't expand data partition. Stop play and retry."
+			a.status = a.settingsStatus
+			return
+		}
+		a.storage.loaded, a.storage.failed, a.storage.usage = true, false, result.Storage
+		sizeBytes := targetBytes
+		if result.Storage.DiskTotalBytes > 0 {
+			sizeBytes = uint64(result.Storage.DiskTotalBytes)
+		}
+		switch {
+		case result.RebootRequired:
+			a.settingsStatus = "Data partition created. Reboot to use it for library storage."
+		case result.Action == "create":
+			a.settingsStatus = fmt.Sprintf("Data partition created (%s).", formatStorageUint64(sizeBytes))
+		default:
+			a.settingsStatus = fmt.Sprintf("Data partition expanded to %s.", formatStorageUint64(sizeBytes))
+		}
+		a.status = a.settingsStatus
+	}()
+}
+
+func formatStorageUint64(n uint64) string {
+	if n > math.MaxInt64 {
+		return formatStorageSize(math.MaxInt64)
+	}
+	return formatStorageSize(int64(n))
 }
 
 func storageItems(n int64) string {

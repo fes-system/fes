@@ -197,7 +197,7 @@ func TestNewHomeShowsFinishSetupAfterSkip(t *testing.T) {
 	waitFor(t, app, "Skip focused", func(s Snapshot) bool { return s.Room.Destination.LauncherAction == "setup_skip" })
 	app.HandleCommand(CmdSelect, time.Now())
 	waitFor(t, app, "new Home with the banner", func(s Snapshot) bool {
-		return s.Room.ID == "example.home" && roomTextHas(s, "Setup isn't finished.")
+		return s.Room.ID == "example.home" && roomTextHas(s, "Setup isn't finished")
 	})
 	app.HandleCommand(CmdUp, time.Now())
 	waitFor(t, app, "banner focused", func(s Snapshot) bool { return s.Room.Destination.LauncherAction == "setup_resume" })

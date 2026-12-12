@@ -122,3 +122,134 @@ func TestSettingsStorageShowsTheKitGamesPage(t *testing.T) {
 		server.Close()
 	}
 }
+
+func TestSettingsStorageExpandsDataPartitionAfterConfirm(t *testing.T) {
+	var expands atomic.Int32
+	usage := map[string]any{
+		"media_objects": 4, "media_bytes": 100 << 20,
+		"disk_free_bytes": int64(2) << 30, "disk_total_bytes": int64(8) << 30,
+		"data_partition": map[string]any{
+			"available":        true,
+			"action":           "expand",
+			"can_expand":       true,
+			"partition_index":  3,
+			"current_bytes":    uint64(8) << 30,
+			"target_bytes":     uint64(64) << 30,
+			"disk_bytes":       uint64(64) << 30,
+			"expandable_bytes": uint64(56) << 30,
+			"disk_free_bytes":  uint64(2) << 30,
+			"disk_total_bytes": uint64(8) << 30,
+		},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/library/settings":
+			_ = json.NewEncoder(w).Encode(map[string]any{"selected_target": "dev", "targets": []map[string]any{{"name": "dev"}}})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/storage":
+			_ = json.NewEncoder(w).Encode(usage)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/library/storage/expand":
+			expands.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"action":          "expand",
+				"reboot_required": false,
+				"storage": map[string]any{
+					"media_objects": 4, "media_bytes": 100 << 20,
+					"disk_free_bytes": int64(58) << 30, "disk_total_bytes": int64(64) << 30,
+					"data_partition": map[string]any{
+						"available": true,
+						"action":    "none",
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 0)
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	focusSettingsRow(t, app, "storage-space", now)
+	waitSnapshot(t, app, func(Snapshot) bool { return storageRow(app, "storage-expand") == "8.0 GiB -> 64.0 GiB" })
+	focusSettingsRow(t, app, "storage-expand", now)
+
+	app.HandleCommand(CmdSelect, now)
+	if got := storageRow(app, "storage-expand"); !strings.Contains(got, "A again to confirm") || expands.Load() != 0 {
+		t.Fatalf("first A: %q expands=%d", got, expands.Load())
+	}
+
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(snap Snapshot) bool {
+		return snap.Settings.Status == "Data partition expanded to 64.0 GiB."
+	})
+	if expands.Load() != 1 {
+		t.Fatalf("expands = %d, want 1", expands.Load())
+	}
+	if got := storageRow(app, "storage-space"); got != "58.0 GiB free of 64.0 GiB" {
+		t.Fatalf("card space after expand = %q", got)
+	}
+	if got := storageRow(app, "storage-expand"); got != "" {
+		t.Fatalf("storage-expand still shown after completion: %q", got)
+	}
+}
+
+func TestSettingsStorageCreatesDataPartitionAndReportsReboot(t *testing.T) {
+	var expands atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/library/settings":
+			_ = json.NewEncoder(w).Encode(map[string]any{"selected_target": "dev", "targets": []map[string]any{{"name": "dev"}}})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/storage":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data_partition": map[string]any{
+					"available":        true,
+					"action":           "create",
+					"can_expand":       true,
+					"partition_index":  3,
+					"target_bytes":     uint64(56) << 30,
+					"disk_bytes":       uint64(64) << 30,
+					"expandable_bytes": uint64(56) << 30,
+				},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/library/storage/expand":
+			expands.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"action":          "create",
+				"reboot_required": true,
+				"storage": map[string]any{
+					"data_partition": map[string]any{
+						"available":      true,
+						"action":         "none",
+						"blocked_reason": "reboot_required",
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 0)
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	focusSettingsRow(t, app, "storage-space", now)
+	waitSnapshot(t, app, func(Snapshot) bool { return storageRow(app, "storage-expand") == "create 56.0 GiB" })
+	if got := storageRow(app, "storage-space"); got != "no data partition" {
+		t.Fatalf("card space before create = %q", got)
+	}
+	focusSettingsRow(t, app, "storage-expand", now)
+	app.HandleCommand(CmdSelect, now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(snap Snapshot) bool {
+		return snap.Settings.Status == "Data partition created. Reboot to use it for library storage."
+	})
+	if expands.Load() != 1 || storageRow(app, "storage-expand") != "blocked (reboot_required)" {
+		t.Fatalf("after create: expands=%d row=%q", expands.Load(), storageRow(app, "storage-expand"))
+	}
+	app.HandleCommand(CmdSelect, now)
+	if expands.Load() != 1 {
+		t.Fatal("expanded while blocked")
+	}
+}

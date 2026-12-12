@@ -293,59 +293,14 @@ def manifest(root: Path, record: bytes, evidence: dict, repository: str, revisio
 
 
 def check_lockstep_metadata(root: Path, data: bytes, yosys: board.AuthenticatedTool,
-                            gpu_router: str, *, expected_oracle: dict | None = None,
-                            linked_names: tuple[str, ...] | None = None) -> dict:
+                            gpu_router: str, **kwargs) -> dict:
     """Validate source and tool binding in a full default lockstep report.
 
-    Fresh seals additionally regenerate the CPU netlist in
+    Fresh seals additionally regenerate both CPU netlists in
     check_lockstep_report. This metadata check alone is not a seal.
     """
-    try:
-        report = json.loads(data)
-    except ValueError as exc:
-        raise board.BuildError(f"lockstep report is not JSON: {exc}") from exc
-    run = report.get("run") if isinstance(report, dict) else None
-    if not isinstance(run, dict) or run.get("passed") is not True:
-        raise board.BuildError("lockstep report did not pass")
-    if run.get("complete_corpus") is not True:
-        raise board.BuildError("lockstep report does not prove a complete corpus; use the current lockstep runner")
-    if run.get("default_suite") is not True:
-        raise board.BuildError(f"lockstep report is not the default suite: {run.get('arguments')}")
-    netlist = report.get("netlist")
-    if not isinstance(netlist, dict):
-        raise board.BuildError("lockstep report is not a --netlist run")
-    expected = {"program_sha256": yosys_netlist.program_sha256(yosys_netlist.SEAL),
-                "cpu_source_sha256": yosys_netlist.cpu_source_sha256(root),
-                "yosys": yosys_netlist.lock_record(root, yosys, gpu_router, TOOLCHAIN_LOCK)}
-    for key, value in expected.items():
-        if netlist.get(key) != value:
-            raise board.BuildError(f"lockstep report's netlist {key} is {netlist.get(key)!r}, this build's is {value!r}")
-    verilator = report.get("verilator")
-    try:
-        pinned = lockfile.load_lock(root / I386_LOCK)["verilator"].commit
-    except (OSError, lockfile.LockfileError, KeyError, ValueError) as exc:
-        raise board.BuildError(f"cannot read {I386_LOCK}: {exc}") from exc
-    if not isinstance(verilator, dict) or verilator.get("lock") != I386_LOCK or verilator.get("commit") != pinned:
-        raise board.BuildError(f"lockstep report's Verilator is not {I386_LOCK}'s {pinned}: {verilator!r}")
-    if expected_oracle is None:
-        expected_oracle = oracle_identity(root)
-    measured_oracle = report.get("oracle")
-    if (not isinstance(measured_oracle, dict)
-            or set(measured_oracle) != set(expected_oracle) | {"linked_sha256", "testbench_sha256"}
-            or any(measured_oracle.get(key) != value for key, value in expected_oracle.items())):
-        raise board.BuildError(f"lockstep report's oracle identity {measured_oracle!r} is not {expected_oracle!r}")
-    linked = measured_oracle["linked_sha256"]
-    if (not isinstance(linked, dict) or set(linked) != set(linked_names or LINKED_NAMES)
-            or not all(valid_sha256(value) for value in linked.values())
-            or not valid_sha256(measured_oracle["testbench_sha256"])):
-        raise board.BuildError("lockstep report's oracle binary digests are missing or invalid")
-    digest = netlist.get("netlist_sha256")
-    if not valid_sha256(digest):
-        raise board.BuildError("lockstep report's CPU netlist digest is invalid")
-    return {"report_sha256": hashlib.sha256(data).hexdigest(), "netlist_sha256": digest,
-            "netlist_program_sha256": expected["program_sha256"], "yosys_tool": yosys.identity,
-            "cpu_source_closure_sha256": expected["cpu_source_sha256"], "simulator": verilator,
-            "oracle": measured_oracle}
+    kwargs.setdefault("lock", TOOLCHAIN_LOCK)
+    return machine.check_lockstep_metadata(root, data, yosys, gpu_router, **kwargs)
 
 
 def build(root: Path = ROOT, package_store=None, *, cache_root: Path | None = None, seed: int = 1,
@@ -416,6 +371,7 @@ def build(root: Path = ROOT, package_store=None, *, cache_root: Path | None = No
             if _require_clean_source(root, identity_version=identity_version) != (repository, revision):
                 raise board.BuildError("source identity changed during build")
             require_same_oracle(root, lockstep["oracle"])
+            require_same_i486_oracle(root, lockstep["i486"]["oracle"])
             if (create_build_record(root, repository, revision, identities, seed, router,
                                     identity_version=identity_version, execution=execution) != record
                     or execution_inputs(paths, env) != execution):

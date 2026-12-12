@@ -119,6 +119,7 @@ TEST_BINS := \
 	$(BUILD_DIR)/tests/unit/media_data_test \
 	$(BUILD_DIR)/tests/unit/fes_gp_test \
 	$(BUILD_DIR)/tests/unit/de25_computer_test \
+	$(BUILD_DIR)/tests/unit/de25_dreamcast_test \
 	$(BUILD_DIR)/tests/unit/de25_pr_control_test \
 	$(BUILD_DIR)/tests/unit/de25_hdmi_pr_shell_test \
 	$(BUILD_DIR)/tests/unit/native_hardware_test \
@@ -210,7 +211,14 @@ $(BUILD_DIR)/tools/de25-hdmi-pr-shell: tools/de25_hdmi_pr_shell_ctl.cpp $(ARCHIV
 
 menu-pattern-client: $(BUILD_DIR)/tools/menu-pattern-client
 
-$(BUILD_DIR)/tools/menu-pattern-client: tools/menu_pattern_client.cpp src/daemon/menu_frame_transport.cpp src/daemon/json.cpp
+.PHONY: de25-framebuffer
+de25-framebuffer: $(BUILD_DIR)/tools/de25-framebuffer
+
+$(BUILD_DIR)/tools/de25-framebuffer: tools/de25_framebuffer.cpp tools/runtime_socket.hpp tools/de25_menu_frame.hpp src/native/linux/de25_dma.h src/native/generated/fes_de25_scanout.hpp src/daemon/menu_frame_transport.cpp src/daemon/json.cpp
+	@mkdir -p "$(dir $@)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) $(LDFLAGS) -o "$@"
+
+$(BUILD_DIR)/tools/menu-pattern-client: tools/menu_pattern_client.cpp tools/runtime_socket.hpp src/daemon/menu_frame_transport.cpp src/daemon/json.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
 
@@ -273,7 +281,7 @@ $(BUILD_DIR)/tests/unit/core_data_test: tests/unit/core_data_test.cpp src/native
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) tests/unit/core_data_test.cpp src/native/core_data.cpp src/native/sha256.cpp -o "$@"
 
-$(BUILD_DIR)/tests/unit/de25_computer_test: tests/unit/de25_computer_test.cpp src/native/de25_computer.cpp src/native/de25_core_driver.cpp src/native/linux/de25_menu.cpp src/native/artifacts.cpp src/native/diagnostic.cpp
+$(BUILD_DIR)/tests/unit/de25_computer_test $(BUILD_DIR)/tests/unit/de25_dreamcast_test: $(BUILD_DIR)/tests/unit/%: tests/unit/%.cpp src/native/de25_computer.cpp src/native/de25_core_driver.cpp src/native/linux/de25_menu.cpp src/native/artifacts.cpp src/native/diagnostic.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
 
@@ -594,6 +602,7 @@ $(BUILD_DIR)/tests/unit/menu_display_test: tests/unit/menu_display_test.cpp src/
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
 
+$(BUILD_DIR)/tests/unit/de25_menu_test: tools/de25_menu_frame.hpp
 $(BUILD_DIR)/tests/unit/de25_menu_test: tests/unit/de25_menu_test.cpp src/native/linux/de25_menu.cpp src/native/de25_core_driver.cpp src/native/de25_computer.cpp src/native/artifacts.cpp src/native/diagnostic.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"

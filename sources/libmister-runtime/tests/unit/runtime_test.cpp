@@ -71,8 +71,65 @@ void TestDreamcastWipLifecycle()
 	assert(f.hardware.dreamcast_prepare_calls == 2 && f.hardware.core_calls == 2);
 	assert(f.hardware.dreamcast_launch_files.gdi_path == "/media/disc.gdi");
 	assert(f.runtime.status().active_package.descriptor.core.id == "fes.dreamcast");
+	const auto active = f.runtime.status();
+	std::promise<mister::DreamcastFrame> reply;
+	std::promise<void> queued;
+	f.hardware.on_dreamcast_frame = [&](std::future<mister::DreamcastFrame>* result) {
+		*result = reply.get_future();
+		queued.set_value();
+	};
+	std::string ppm = "old";
+	assert(!f.runtime.CaptureDreamcastFrame("stale", id, active.generation, &ppm).ok() && ppm.empty());
+	assert(!f.runtime.CaptureDreamcastFrame(active.runtime_instance, id, active.generation+1, &ppm).ok());
+	assert(!f.runtime.CaptureDreamcastFrame(active.runtime_instance, std::string(64,'b'), active.generation, &ppm).ok());
+	auto capture = std::async(std::launch::async, [&] {
+		return f.runtime.CaptureDreamcastFrame(active.runtime_instance, id, active.generation, &ppm);
+	});
+	assert(queued.get_future().wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+	assert(f.runtime.StopDreamcast().ok());
+	assert(f.runtime.LoadDreamcastCore("/package", id, files).ok());
+	reply.set_value({{}, "stale field"});
+	assert(!capture.get().ok() && ppm.empty());
 	assert(f.runtime.StopDreamcast().ok());
 	assert(f.runtime.status().state == State::idle);
+}
+
+void TestDreamcastMemoryFaultRetiresBeforeColdLaunch()
+{
+	Fixture f;
+	assert(f.runtime.Start().ok());
+	f.hardware.core_info.declared_core = f.hardware.core_info.descriptor.core.id = "fes.dreamcast";
+	f.hardware.core_info.descriptor.core.system = "dc";
+	f.hardware.core_result.observed_core = "fes.dreamcast";
+	const mister::DreamcastLaunchFiles files{"/bios.bin", "/media/disc.gdi", "/flash.bin"};
+	const auto launch = [&] { return f.runtime.LoadDreamcastCore("/package", std::string(64, 'a'), files); };
+	const mister::Error fault{ErrorCode::io_failed, "memory fault", "transport",
+		"dreamcast_memory_ok", "dreamcast_memory_fault"};
+	assert(launch().ok());
+	const auto first = f.hardware.core_generations.back();
+	f.hardware.BlockNextIdle();
+	f.hardware.ReportFault(first, fault);
+	f.hardware.WaitUntilIdleEntered();
+	const auto recovering = f.runtime.status();
+	assert(recovering.state == State::starting && recovering.execution == Execution::none);
+	assert(recovering.error.observed == fault.observed);
+	assert(launch().code == ErrorCode::busy);
+	f.hardware.ReleaseIdle();
+	assert(WaitForState(f.runtime, State::idle));
+	assert(f.runtime.status().error.observed == fault.observed);
+	assert(f.hardware.core_calls == 1);
+	assert(launch().ok());
+	const auto second = f.hardware.core_generations.back();
+	assert(second != first && f.hardware.dreamcast_prepare_calls == 2);
+	assert(f.runtime.status().error.ok());
+	f.hardware.ReportFault(first, fault);
+	assert(!f.hardware.WaitForIdleCalls(3));
+	f.hardware.idle_result.error = {ErrorCode::program_failed, "MENU failed"};
+	f.hardware.ReportFault(second, fault);
+	assert(WaitForState(f.runtime, State::reboot_required));
+	assert(f.runtime.status().error.code == ErrorCode::idle_failed);
+	assert(f.runtime.status().error.observed == fault.observed);
+	assert(!launch().ok() && f.hardware.core_calls == 2);
 }
 
 void TestSaveFailurePreservesSessionForStopRetry()
@@ -3000,6 +3057,7 @@ int main(int argc, char** argv)
 	(void)argc; (void)argv;
 #endif
  TestDreamcastWipLifecycle();
+ TestDreamcastMemoryFaultRetiresBeforeColdLaunch();
  TestStartWithSelectedMenuAvoidsSplash();
  TestComputerSessionDisplayPresentsFramesAndRestoresVideo();
  TestSessionDisplayBindingsFocusAndFrameRevocation();
@@ -3098,8 +3156,11 @@ int main(int argc, char** argv)
 
 		req.action = mister::HdmiPrShellAction::start;
 		req.bundle_path = "/tmp/pr-shell";
+		req.package_id = std::string(64, 'c');
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 		assert(shell.active && shell.scanout_active && shell.active_persona == "idle");
+		assert(f.hardware.hdmi_pr_shell_expected_package_id == std::string(64, 'c'));
+		assert(shell.package_id == std::string(64, 'c'));
 		assert(!f.runtime.status().menu_display.available);
 		// Starting twice refuses busy without mutating hardware.
 		assert(f.runtime.HdmiPrShell(req, &shell).code == ErrorCode::busy);

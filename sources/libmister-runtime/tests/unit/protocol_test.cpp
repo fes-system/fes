@@ -906,6 +906,14 @@ void TestDreamcastWipProtocol()
 	assert(!Parse(launch.substr(0, launch.size()-1) + ",\"writable\":true}", &request).ok());
 	assert(Parse("{\"protocol\":2,\"operation\":\"stop_dreamcast\"}", &request).ok());
 	assert(request.operation == Operation::stop_dreamcast);
+	const auto prefix = std::string(R"({"protocol":2,"operation":"dreamcast_framebuffer","runtime_instance":")")
+		+ std::string(32,'1') + R"(","package_id":")" + id + R"(","expected_generation":)";
+	assert(Parse(prefix+"2}", &request).ok());
+	assert(request.operation == Operation::dreamcast_framebuffer && request.package_id == id &&
+		request.expected_generation == 2 && request.runtime_instance == std::string(32,'1'));
+	assert(!Parse(prefix+"0}", &request).ok());
+	assert(!Parse(prefix+"2,\"address\":0}", &request).ok());
+	assert(!Parse(R"({"protocol":2,"operation":"dreamcast_framebuffer"})", &request).ok());
 	assert(!Parse("{\"protocol\":2,\"operation\":\"stop_dreamcast\",\"force\":true}", &request).ok());
 }
 
@@ -1915,11 +1923,19 @@ void TestHdmiPrShellProtocolParsingAndEncoding()
 	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_status","extra":1})", ErrorCode::invalid_request);
 	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_start"})", ErrorCode::invalid_request);
 	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_start","bundle_path":"relative/path"})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_start","package_id":"not-hex"})", ErrorCode::invalid_request);
 
 	assert(Parse(R"({"protocol":2,"operation":"hdmi_pr_shell_start","bundle_path":"/tmp/pr-shell"})", &parsed).ok());
 	assert(parsed.operation == Operation::hdmi_pr_shell);
 	assert(parsed.hdmi_pr_shell.action == mister::HdmiPrShellAction::start);
 	assert(parsed.hdmi_pr_shell.bundle_path == "/tmp/pr-shell");
+	assert(parsed.hdmi_pr_shell.package_id.empty());
+
+	const std::string pkg_hex(64, 'a');
+	assert(Parse(std::string(R"({"protocol":2,"operation":"hdmi_pr_shell_start","package_id":")") + pkg_hex + "\"}", &parsed).ok());
+	assert(parsed.hdmi_pr_shell.action == mister::HdmiPrShellAction::start);
+	assert(parsed.hdmi_pr_shell.bundle_path.empty());
+	assert(parsed.hdmi_pr_shell.package_id == pkg_hex);
 
 	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"bad persona"})", ErrorCode::invalid_request);
 	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"zx81","requires_hps_window":"yes"})", ErrorCode::invalid_request);
@@ -1947,6 +1963,8 @@ void TestHdmiPrShellProtocolParsingAndEncoding()
 	shell.hot_swap_count = 3;
 	shell.build_id = "b8945449396e8f537747ebbf29d00108";
 	shell.control_build_id = "fbd02415e0fcabcdf0bd290d81aadb20";
+	shell.package_id = pkg_hex;
+	shell.signature_key_id = "0123456789abcdef";
 	shell.active_persona = "486sx";
 	shell.active_core_id = "fes.pc386";
 	shell.personas = {"idle", "zx81", "486sx"};
@@ -1955,6 +1973,8 @@ void TestHdmiPrShellProtocolParsingAndEncoding()
 	assert(encoded.find("\"hdmi_pr_shell\":{\"supported\":true,\"active\":true,\"poisoned\":false") != std::string::npos);
 	assert(encoded.find("\"active_persona_id\":3221422083") != std::string::npos);
 	assert(encoded.find("\"observed_caps\":12553") != std::string::npos);
+	assert(encoded.find("\"package_id\":\"" + pkg_hex + "\"") != std::string::npos);
+	assert(encoded.find("\"signature_key_id\":\"0123456789abcdef\"") != std::string::npos);
 	assert(encoded.find("\"personas\":[\"idle\",\"zx81\",\"486sx\"]") != std::string::npos);
 }
 

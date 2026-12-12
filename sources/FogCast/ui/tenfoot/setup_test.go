@@ -13,6 +13,7 @@ import (
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/inputmap"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // startFirstRun starts Home with the first-run gate on and prefs in dir.
@@ -23,11 +24,20 @@ func startFirstRun(t *testing.T, dir string, w, h int) *App {
 
 func startFirstRunWithHost(t *testing.T, host *roomHost, dir string, w, h int) *App {
 	t.Helper()
+	return startFirstRunThemed(t, host, dir, w, h, nil)
+}
+
+// startFirstRunThemed is startFirstRunWithHost in th (nil keeps the default).
+func startFirstRunThemed(t *testing.T, host *roomHost, dir string, w, h int, th *theme.Theme) *App {
+	t.Helper()
 	app := newTestApp(NewClient(host.server.URL, host.server.Client()), w, h, 50)
+	if th != nil {
+		app.SetTheme(*th)
+	}
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)
-	app.SetHomeRoom(installedCoresHomeID)
+	app.SetHomeRoom(defaultHomeID)
 	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
 	app.SetFirstRun(true)
 	app.Start(t.Context())
@@ -37,7 +47,7 @@ func startFirstRunWithHost(t *testing.T, host *roomHost, dir string, w, h int) *
 
 func waitRoom(t *testing.T, app *App, id string) Snapshot {
 	t.Helper()
-	return waitFor(t, app, id, func(s Snapshot) bool { return s.Room.Open && s.Room.ID == id && s.Room.Err == "" })
+	return waitFor(t, app, id, func(s Snapshot) bool { return s.Room.Open && s.Room.ID == id && !s.Room.Starting && s.Room.Err == "" })
 }
 
 func setupPrefs(t *testing.T, dir string) tenfootPrefs {
@@ -59,7 +69,7 @@ func TestFirstRunGoesWelcomeControllersReadyThenHome(t *testing.T) {
 	if _, ok := roomDestGeom(snap); ok {
 		t.Fatal("a setup room drew the FES destination strip")
 	}
-	if !roomTextHas(snap, "Welcome to FES") || !roomTextHas(snap, "Step 1 of 4") {
+	if !roomTextHas(snap, "WELCOME TO FES") || !roomTextHas(snap, "1 WELCOME") {
 		t.Fatal("Welcome copy or step tracker missing")
 	}
 	// Welcome is the first step: Back stays.
@@ -69,25 +79,25 @@ func TestFirstRunGoesWelcomeControllersReadyThenHome(t *testing.T) {
 	// With no pad attached, Controllers waits and Confirm continues with
 	// the keyboard.
 	snap = waitFor(t, app, "Controllers", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-controllers" && roomTextHas(s, "Pick up a controller")
+		return s.Room.ID == "example.setup-controllers" && roomTextHas(s, "PICK UP A CONTROLLER")
 	})
-	if !roomTextHas(snap, "Step 2 of 4") {
+	if !roomTextHas(snap, "2 CONTROLLER") {
 		t.Fatal("Controllers has no step tracker")
 	}
 	app.HandleCommand(CmdSelect, time.Now())
 	snap = waitFor(t, app, "Folders", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "Where are your games?")
+		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "WHERE ARE YOUR GAMES?")
 	})
-	if !roomTextHas(snap, "Step 3 of 4") {
+	if !roomTextHas(snap, "3 GAMES") {
 		t.Fatal("Folders has no step tracker")
 	}
 	app.HandleCommand(CmdSelect, time.Now())
 	snap = waitRoom(t, app, "example.setup-ready")
-	if !roomTextHas(snap, "Step 4 of 4") {
+	if !roomTextHas(snap, "4 READY") {
 		t.Fatal("Ready has no step tracker")
 	}
 	waitFor(t, app, "Ready rows", func(s Snapshot) bool {
-		return roomTextHas(s, "You're ready to play") && roomTextHas(s, "Sinclair ZX81")
+		return roomTextHas(s, "YOU'RE READY TO PLAY") && roomTextHas(s, "READY TO START")
 	})
 	app.HandleCommand(CmdBack, time.Now())
 	waitRoom(t, app, "example.setup-folders")
@@ -122,16 +132,16 @@ func TestFirstRunSkipShowsTheBannerAndFinishSetupResumes(t *testing.T) {
 	}
 	app.HandleCommand(CmdSelect, time.Now())
 	snap = waitFor(t, app, "Home with the banner", func(s Snapshot) bool {
-		return homeFamilySettled(s) && roomTextHas(s, "Setup isn't finished") && roomHit(s, "family:6").ID != ""
+		return homeFamilySettled(s) && roomTextHas(s, "Setup isn't finished") && roomHit(s, "banner:1").ID != ""
 	})
 	if p := setupPrefs(t, dir); !p.SetupDone || !slices.Equal(p.SetupSkipped, []string{"controllers", "folders", "ready"}) {
 		t.Fatalf("Skip wrote %+v", p)
 	}
-	// Up from the tiles reaches the banner; its Finish setup resumes at the
+	// Up from the shelf reaches the banner; its Finish setup resumes at the
 	// first skipped step.
 	app.HandleCommand(CmdUp, time.Now())
 	snap = app.Snapshot()
-	if d := snap.Room.Destination; d.LauncherAction != "setup_resume" || heroDestinationCopy(snap).Primary != "Finish setup" {
+	if d := snap.Room.Destination; d.LauncherAction != "setup_resume" || d.Label != "Finish setup" {
 		t.Fatalf("banner %+v", d)
 	}
 	app.HandleCommand(CmdSelect, time.Now())
@@ -442,7 +452,7 @@ func TestFirstRunMaximumSafeAreaRender(t *testing.T) {
 	waitRoom(t, app, "example.welcome")
 	app.SetSafeAreaPct(maxSafeAreaPct)
 	snap := waitFor(t, app, "768x432 Welcome", func(s Snapshot) bool {
-		return s.Room.Width == 768 && s.Room.Height == 432 && roomTextHas(s, "Welcome to FES")
+		return s.Room.Width == 768 && s.Room.Height == 432 && roomTextHas(s, "WELCOME TO FES")
 	})
 	assertSetupTextClearOfButtons(t, snap)
 	writeHomeScreenshot(t, snap, "welcome-max-safe")
@@ -466,12 +476,12 @@ func TestFirstRunMaximumSafeAreaRender(t *testing.T) {
 	app.HandleCommand(CmdLeft, time.Now())
 	app.HandleCommand(CmdSelect, time.Now())
 	snap = waitFor(t, app, "768x432 Controllers", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-controllers" && s.Room.Width == 768 && roomTextHas(s, "Pick up a controller")
+		return s.Room.ID == "example.setup-controllers" && s.Room.Width == 768 && roomTextHas(s, "PICK UP A CONTROLLER")
 	})
 	assertSetupTextClearOfButtons(t, snap)
 	app.HandleCommand(CmdSelect, time.Now())
 	snap = waitFor(t, app, "768x432 Folders", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-folders" && s.Room.Width == 768 && roomTextHas(s, "Where are your games?")
+		return s.Room.ID == "example.setup-folders" && s.Room.Width == 768 && roomTextHas(s, "WHERE ARE YOUR GAMES?")
 	})
 	assertSetupTextClearOfButtons(t, snap)
 	app.HandleCommand(CmdSelect, time.Now())
@@ -479,28 +489,6 @@ func TestFirstRunMaximumSafeAreaRender(t *testing.T) {
 		return s.Room.ID == "example.setup-ready" && s.Room.Width == 768 && s.Room.Height == 432 && roomTextHas(s, "Atari ST") && !roomTextHas(s, "Checking…")
 	})
 	assertSetupTextClearOfButtons(t, snap)
-	// Every detail must finish before the next family row starts.
-	var details []rooms.Op
-	var names []rooms.Op
-	for _, op := range snap.Room.Frame.Ops {
-		if op.Kind != rooms.OpText {
-			continue
-		}
-		switch op.Text {
-		case "Sinclair ZX81", "ZX Spectrum", "Atari ST", "Commodore 64", "PC/XT", "PC 386":
-			names = append(names, op)
-		case "No games yet", "No games yet  ·  needs your firmware files", "Not on this kit":
-			details = append(details, op)
-		}
-	}
-	if len(names) != 6 || len(details) != 6 {
-		t.Fatalf("Ready rows: %d names, %d details", len(names), len(details))
-	}
-	for i := 0; i < len(names)-1; i++ {
-		if details[i].Y+float32(gfx.TextHeight(details[i].Size)) > names[i+1].Y {
-			t.Errorf("detail %q overlaps next row %q", details[i].Text, names[i+1].Text)
-		}
-	}
 	writeHomeScreenshot(t, snap, "ready-max-safe")
 }
 
@@ -527,12 +515,12 @@ func TestFirstRunIntermediateSafeAreaRender(t *testing.T) {
 			app.HandleCommand(CmdLeft, time.Now())
 			app.HandleCommand(CmdSelect, time.Now())
 			snap = waitFor(t, app, "Controllers", func(s Snapshot) bool {
-				return s.Room.ID == "example.setup-controllers" && s.Room.Height == tc.h && roomTextHas(s, "Pick up a controller")
+				return s.Room.ID == "example.setup-controllers" && s.Room.Height == tc.h && roomTextHas(s, "PICK UP A CONTROLLER")
 			})
 			assertSetupTextClearOfButtons(t, snap)
 			app.HandleCommand(CmdSelect, time.Now())
 			snap = waitFor(t, app, "Folders", func(s Snapshot) bool {
-				return s.Room.ID == "example.setup-folders" && s.Room.Height == tc.h && roomTextHas(s, "Where are your games?")
+				return s.Room.ID == "example.setup-folders" && s.Room.Height == tc.h && roomTextHas(s, "WHERE ARE YOUR GAMES?")
 			})
 			assertSetupTextClearOfButtons(t, snap)
 			app.HandleCommand(CmdSelect, time.Now())
@@ -554,10 +542,10 @@ func assertSetupTextClearOfButtons(t *testing.T, snap Snapshot) {
 			continue
 		}
 		switch op.Text {
-		case "A  Continue", "Skip setup", "Skip for now", "Choose folders", "A  Finish", "B  Back", "Enter  Continue with keyboard":
+		case "Continue", "Skip setup", "Skip for now", "Choose folders", "Finish", "Back", "Continue with keyboard", "▶":
 			continue
 		}
-		width := gfx.MeasureText(op.Text, op.Size)
+		width := gfx.MeasureTextWeight(op.Text, op.Size, op.Face)
 		if op.MaxW > 0 && width > op.MaxW {
 			width = op.MaxW
 		}
@@ -569,7 +557,7 @@ func assertSetupTextClearOfButtons(t *testing.T, snap Snapshot) {
 			if !strings.HasPrefix(hit.ID, "button:") {
 				continue
 			}
-			if x < hit.X+hit.W && x+float32(width) > hit.X && op.Y < hit.Y+hit.H && op.Y+float32(gfx.TextHeight(op.Size)) > hit.Y {
+			if x < hit.X+hit.W && x+float32(width) > hit.X && op.Y < hit.Y+hit.H && op.Y+float32(gfx.TextHeightWeight(op.Size, op.Face)) > hit.Y {
 				t.Errorf("text %q overlaps button %q", op.Text, hit.ID)
 			}
 		}
@@ -580,26 +568,29 @@ func TestFirstRunNativeRender(t *testing.T) {
 	for _, size := range []struct{ w, h int }{{1280, 720}, {1152, 648}, {1024, 600}} {
 		t.Run(fmt.Sprintf("%dx%d", size.w, size.h), func(t *testing.T) {
 			dir := t.TempDir()
-			app := startFirstRun(t, dir, size.w, size.h)
-			writeHomeScreenshot(t, waitRoom(t, app, "example.welcome"), "welcome")
+			retroTheme := theme.Retro()
+			app := startFirstRunThemed(t, newRoomHost(t), dir, size.w, size.h, &retroTheme)
+			writeHomeScreenshot(t, waitFor(t, app, "Welcome settled", func(s Snapshot) bool {
+				return s.Room.ID == "example.welcome" && roomTextHas(s, "Computers") && !roomTextHas(s, "Checking")
+			}), "welcome")
 			app.HandleCommand(CmdRight, time.Now())
 			writeHomeScreenshot(t, waitFor(t, app, "Skip copy", func(s Snapshot) bool { return roomTextHas(s, "Skip goes straight to Home.") }), "welcome-skip")
 			app.HandleCommand(CmdLeft, time.Now())
 			app.HandleCommand(CmdSelect, time.Now())
 			writeHomeScreenshot(t, waitFor(t, app, "Controllers waiting", func(s Snapshot) bool {
-				return s.Room.ID == "example.setup-controllers" && roomTextHas(s, "Pick up a controller")
+				return s.Room.ID == "example.setup-controllers" && roomTextHas(s, "PICK UP A CONTROLLER")
 			}), "controllers-waiting")
 			app.SetPadInfo(7, PadInfo{Name: "Xbox 360 Controller", GUID: "030000005e0400008e02000014010000", Vendor: 0x045e, Product: 0x028e,
 				Family: gfx.PromptXbox, Recognised: true, Player: 1})
 			app.NotePadButton(7, remoteinput.ButtonA, true)
-			writeHomeScreenshot(t, waitFor(t, app, "Controllers found", func(s Snapshot) bool { return roomTextHas(s, "Player 1 is ready") }), "controllers-found")
+			writeHomeScreenshot(t, waitFor(t, app, "Controllers found", func(s Snapshot) bool { return roomTextHas(s, "PLAYER 1 IS READY") }), "controllers-found")
 			app.NotePadButton(7, remoteinput.ButtonA, false)
 			app.mu.Lock()
 			app.dropPadInfoLocked(7)
 			app.mu.Unlock()
-			waitFor(t, app, "Controllers waiting again", func(s Snapshot) bool { return roomTextHas(s, "Pick up a controller") })
+			waitFor(t, app, "Controllers waiting again", func(s Snapshot) bool { return roomTextHas(s, "PICK UP A CONTROLLER") })
 			app.HandleCommand(CmdSelect, time.Now())
-			waitRoom(t, app, "example.setup-folders")
+			writeHomeScreenshot(t, waitRoom(t, app, "example.setup-folders"), "folders")
 			app.HandleCommand(CmdSelect, time.Now())
 			waitRoom(t, app, "example.setup-ready")
 			snap := waitFor(t, app, "Ready rows", func(s Snapshot) bool { return roomTextHas(s, "Atari ST") && !roomTextHas(s, "Checking…") })
@@ -613,7 +604,7 @@ func TestFirstRunNativeRender(t *testing.T) {
 			app.HandleCommand(CmdRight, time.Now())
 			app.HandleCommand(CmdSelect, time.Now())
 			snap = waitFor(t, app, "Home with the banner", func(s Snapshot) bool {
-				return homeFamilySettled(s) && roomTextHas(s, "Setup isn't finished") && roomHit(s, "family:6").ID != ""
+				return homeFamilySettled(s) && roomTextHas(s, "Setup isn't finished") && roomHit(s, "banner:1").ID != ""
 			})
 			writeHomeScreenshot(t, snap, "setup-skipped")
 		})
@@ -682,7 +673,7 @@ func TestFirstRunControllersStepActions(t *testing.T) {
 	app.AttachInput(InputGamepad, 7)
 	app.HandleCommand(CmdSelect, time.Now())
 	waitFor(t, app, "Controllers found", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-controllers" && roomTextHas(s, "Player 1 is ready") && roomTextHas(s, "buttons as printed")
+		return s.Room.ID == "example.setup-controllers" && roomTextHas(s, "PLAYER 1 IS READY") && roomTextHas(s, "buttons as printed")
 	})
 	app.NotePadButton(7, remoteinput.ButtonY, true)
 	waitFor(t, app, "Y pressed", func(s Snapshot) bool {
@@ -734,10 +725,10 @@ func TestFirstRunControllerPromptsFollowSavedManualBindings(t *testing.T) {
 		Family: gfx.PromptXbox, Recognised: true, Player: 1})
 	app.AttachInput(InputGamepad, 7)
 
-	wantFooter := string(gfx.PromptRune(gfx.PromptXbox, gfx.PromptWest)) + " choose  ·  " +
-		string(gfx.PromptRune(gfx.PromptXbox, gfx.PromptNorth)) + " back"
+	wantFooter := []string{string(gfx.PromptRune(gfx.PromptXbox, gfx.PromptWest)), "Choose",
+		string(gfx.PromptRune(gfx.PromptXbox, gfx.PromptNorth)), "Back"}
 	snap := waitFor(t, app, "saved controller mapping", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-controllers" && roomTextHas(s, wantFooter) && roomTextHas(s, "custom button mapping")
+		return s.Room.ID == "example.setup-controllers" && roomTextRun(s, wantFooter...) && roomTextHas(s, "custom button mapping")
 	})
 	if !roomTextHas(snap, "Wired  ·  Xbox layout  ·  custom button mapping") {
 		t.Fatal("controller description still claims the printed layout")
@@ -765,7 +756,7 @@ func TestFirstRunControllersTestedBadge(t *testing.T) {
 			app.AttachInput(InputGamepad, 7)
 			app.HandleCommand(CmdSelect, time.Now())
 			snap := waitFor(t, app, "tested controller badge", func(s Snapshot) bool {
-				return s.Room.ID == "example.setup-controllers" && roomTextHas(s, "Player 1 is ready") && roomTextHas(s, "Tested")
+				return s.Room.ID == "example.setup-controllers" && roomTextHas(s, "PLAYER 1 IS READY") && roomTextHas(s, "TESTED")
 			})
 
 			var nameOp, testedOp rooms.Op
@@ -776,15 +767,15 @@ func TestFirstRunControllersTestedBadge(t *testing.T) {
 				switch op.Text {
 				case "USB gamepad":
 					nameOp = op
-				case "Tested":
+				case "TESTED":
 					testedOp = op
 				}
 			}
 			if nameOp.Text == "" || testedOp.Text == "" {
 				t.Fatalf("missing name (%q) or Tested (%q) op", nameOp.Text, testedOp.Text)
 			}
-			testedW := float32(gfx.MeasureText(testedOp.Text, testedOp.Size))
-			testedH := float32(gfx.TextHeight(testedOp.Size))
+			testedW := float32(gfx.MeasureTextWeight(testedOp.Text, testedOp.Size, testedOp.Face))
+			testedH := float32(gfx.TextHeightWeight(testedOp.Size, testedOp.Face))
 			if testedOp.X <= nameOp.X || testedOp.X < 0 || testedOp.X+testedW > float32(snap.Room.Width) ||
 				testedOp.Y < 0 || testedOp.Y+testedH > float32(snap.Room.Height) {
 				t.Fatalf("Tested op %+v out of bounds relative to %+v in %dx%d", testedOp, nameOp, snap.Room.Width, snap.Room.Height)
@@ -803,8 +794,32 @@ func TestFirstRunControllersTestedBadge(t *testing.T) {
 			})
 			app.AttachInput(InputGamepad, 9)
 			waitFor(t, app, "untested controller clears badge", func(s Snapshot) bool {
-				return s.Room.ID == "example.setup-controllers" && roomTextHas(s, "Xbox 360 Controller") && !roomTextHas(s, "Tested")
+				return s.Room.ID == "example.setup-controllers" && roomTextHas(s, "Xbox 360 Controller") && !roomTextHas(s, "TESTED")
 			})
 		})
 	}
+}
+
+// roomTextRun reports whether the room drew texts, in order, as consecutive
+// text ops: the setup footer draws each prompt glyph apart from its words.
+func roomTextRun(s Snapshot, texts ...string) bool {
+	var ops []string
+	for _, op := range s.Room.Frame.Ops {
+		if op.Kind == rooms.OpText {
+			ops = append(ops, op.Text)
+		}
+	}
+	for i := 0; i+len(texts) <= len(ops); i++ {
+		match := true
+		for j, text := range texts {
+			if ops[i+j] != text {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
 }

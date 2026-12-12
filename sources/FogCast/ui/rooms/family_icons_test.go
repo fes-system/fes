@@ -5,12 +5,49 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 )
+
+func TestWelcomePreparesOnlyInstalledFamilyIconsBeforeDraw(t *testing.T) {
+	pack := examplePack(t, "example.welcome")
+	for _, want := range []int{0, 4} {
+		opts := Options{}
+		if want == 0 {
+			opts.CorePresentations = func() []corecatalog.CoreV2 { return nil }
+		}
+		r := newRoom(t, pack, opts)
+		// Give this room cold decoders even when a previous test warmed
+		// the process cache. No unused icon should reach texture upload.
+		var decoded atomic.Int32
+		icons := r.stdlibImages
+		r.stdlibImages = make(map[string]*stdlibIcon)
+		for key, icon := range icons {
+			decode := sync.OnceValue(func() Image {
+				im := icon.decode()
+				decoded.Add(1)
+				return im
+			})
+			r.stdlibImages[key] = &stdlibIcon{decode: decode}
+		}
+		if err := r.Load(); err != nil {
+			t.Fatal(err)
+		}
+		if got := int(decoded.Load()); got != want || len(r.Images()) != 0 {
+			t.Fatalf("load decoded %d, published %d, want %d and 0", got, len(r.Images()), want)
+		}
+		f := r.Step(time.Now())
+		if got := int(decoded.Load()); r.Err() != nil || got != want || countKinds(f)[OpImage] != want {
+			t.Fatalf("first draw decoded %d total, drew %d, want %d: %v", got, countKinds(f)[OpImage], want, r.Err())
+		}
+	}
+}
 
 func TestStdlibFamilyIconsDecodeDistinctAndValidatePaths(t *testing.T) {
 	src := `
@@ -77,7 +114,7 @@ func TestV1ScreensRenderFamilyIconsWithPreservedAspect(t *testing.T) {
 		"stdlib:icons/atari-st.png",
 		"stdlib:icons/c64.png",
 	}
-	checkOps := func(t *testing.T, name string, f Frame, maxOps int) {
+	checkOps := func(t *testing.T, name string, f Frame, maxOps int, wantKeys ...string) {
 		t.Helper()
 		seen := map[string]Op{}
 		for _, op := range f.Ops {
@@ -103,28 +140,32 @@ func TestV1ScreensRenderFamilyIconsWithPreservedAspect(t *testing.T) {
 		}
 	}
 
-	welcome := newRoom(t, examplePack(t, "example.welcome"), Options{Setup: Setup{Step: 1, Steps: 2}})
+	// Welcome draws each machine on the kit with its icon.
+	svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{
+		machineEntry("zx81", "fes.zx81", ""), machineEntry("spectrum", "fes.spectrum", ""),
+		machineEntry("atari-st", "fes.atari-st", ""), machineEntry("c64", "fes.c64", ""),
+	}}}
+	svc.computers = []hostclient.ShelfComputer{
+		computerEntry("zx81", "fes.zx81", ""), computerEntry("spectrum", "fes.spectrum", ""),
+		computerEntry("atari-st", "fes.atari-st", ""), computerEntry("c64", "fes.c64", ""),
+	}
+	welcome := newRoom(t, examplePack(t, "example.welcome"), Options{Services: svc, ReleaseOnly: true, Released: testReleased, Setup: Setup{Step: 1, Steps: 4}})
 	if err := welcome.Load(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(welcome.Close)
-	f := stepUntil(t, welcome, func(f Frame) bool { return strings.Contains(frameText(f), "Welcome to FES") })
-	checkOps(t, "welcome", f, 64)
+	f := stepUntil(t, welcome, func(f Frame) bool { return countKinds(f)[OpImage] >= len(wantKeys) })
+	checkOps(t, "welcome", f, 0, wantKeys...)
 
-	ready := newRoom(t, examplePack(t, "example.setup-ready"), Options{Services: &homeServices{}, ReleaseOnly: true, Released: testReleased})
-	if err := ready.Load(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(ready.Close)
-	f = stepUntil(t, ready, func(f Frame) bool { return strings.Contains(frameText(f), "Not on this kit") })
-	checkOps(t, "setup-ready", f, 0)
-
+	// The Games folders rows draw the icons they show without stretching.
 	folders := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: &homeServices{}, ReleaseOnly: true, Released: testReleased})
 	if err := folders.Load(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(folders.Close)
-	f = stepUntil(t, folders, func(f Frame) bool { return strings.Contains(frameText(f), "Where are your games?") })
+	f = stepUntil(t, folders, func(f Frame) bool {
+		return strings.Contains(frameText(f), "WHERE ARE YOUR GAMES?") && countKinds(f)[OpImage] > 0
+	})
 	checkOps(t, "setup-folders", f, 0)
 
 	for _, tc := range []struct {
@@ -152,7 +193,7 @@ func TestV1ScreensRenderFamilyIconsWithPreservedAspect(t *testing.T) {
 
 func TestHomeNotReadyFamilyStatesHaveActionableCopy(t *testing.T) {
 	// Checking state must not emit title-specific CheckingStatus copy.
-	rChecking := newRoom(t, examplePack(t, "example.fes-cores"), Options{
+	rChecking := newRoom(t, familiesProbePack(t), Options{
 		Services: &homeServices{}, Local: &fakeLocalCores{listErr: localcores.ErrWarming}, ReleaseOnly: true, Released: testReleased,
 	})
 	if err := rChecking.Load(); err != nil {

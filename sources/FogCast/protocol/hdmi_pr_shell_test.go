@@ -8,7 +8,10 @@ import (
 func TestHdmiPrShellRequestValidation(t *testing.T) {
 	valid := []HdmiPrShellRequest{
 		{Action: "status"},
+		{Action: "start"},
 		{Action: "start", BundlePath: "/tmp/de25-shell"},
+		{Action: "start", PackageID: strings.Repeat("a", 64)},
+		{Action: "start", BundlePath: "/tmp/de25-shell", PackageID: strings.Repeat("a", 64)},
 		{Action: "switch", Persona: "zx81"},
 		{Action: "switch", Persona: "486sx", RequiresHpsWindow: true},
 		{Action: "switch", Persona: "fes.pc386"},
@@ -25,17 +28,19 @@ func TestHdmiPrShellRequestValidation(t *testing.T) {
 		{},
 		{Action: "bogus"},
 		{Action: "status", Persona: "zx81"},
+		{Action: "status", PackageID: strings.Repeat("a", 64)},
 		{Action: "status", RequiresHpsWindow: true},
 		{Action: "stop_to_idle", BundlePath: "/tmp/x"},
 		{Action: "shutdown", Persona: "idle"},
-		{Action: "start"},
 		{Action: "start", BundlePath: "relative/path"},
 		{Action: "start", BundlePath: "/"},
 		{Action: "start", BundlePath: "/tmp/\x00bad"},
+		{Action: "start", PackageID: "bad-id"},
 		{Action: "start", BundlePath: "/tmp/x", RequiresHpsWindow: true},
 		{Action: "switch"},
 		{Action: "switch", Persona: "bad persona"},
 		{Action: "switch", Persona: "zx81", BundlePath: "/tmp/x"},
+		{Action: "switch", Persona: "zx81", PackageID: strings.Repeat("a", 64)},
 		{Action: "switch", Persona: strings.Repeat("a", 129)},
 	}
 	for _, req := range invalid {

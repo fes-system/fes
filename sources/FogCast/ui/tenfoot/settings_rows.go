@@ -671,6 +671,17 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			return settingsActionHint(kind, "remove unused media", "Up/Down cancel", leave)
 		}
 		return settingsActionHint(kind, "remove", "", leave)
+	case "storage-expand":
+		if a.settingsConfirm == "storage-expand" {
+			return settingsActionHint(kind, "expand data partition", "Up/Down cancel", leave)
+		}
+		if a.storage.loaded && a.storage.usage.DataPartition != nil && a.storage.usage.DataPartition.CanExpand {
+			if a.storage.usage.DataPartition.Action == "create" {
+				return settingsActionHint(kind, "create data partition", "", leave)
+			}
+			return settingsActionHint(kind, "expand data partition", "", leave)
+		}
+		return backWord(kind) + " " + leave
 	}
 	return settingsDefaultHint(kind, leave)
 }

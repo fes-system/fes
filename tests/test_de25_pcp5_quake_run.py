@@ -341,7 +341,7 @@ class Preflight(Fixture):
         with self.assertRaisesRegex(run.Abort, "not fresh"):
             self.preflight(self.package())
         run.BASELINE.write_text(json.dumps({**BASELINE, "serial": "TRWU8CBL"}))
-        with self.assertRaisesRegex(run.Abort, "not Kit D25's"):
+        with self.assertRaisesRegex(run.Abort, "not J8G's"):
             self.preflight(self.package())
 
     def test_a_dry_run_prints_the_whole_session_and_touches_nothing(self):
@@ -485,6 +485,44 @@ class Evidence(Fixture):
         self.assertEqual(run.delta_directory("game"), "/media/fat/fogcast/core-data/media/" + expected.hexdigest())
 
 
+class Kits(unittest.TestCase):
+    """--kit picks one kit's ledger, baseline and identity; the guard then refuses every other kit."""
+    def tearDown(self):
+        run.use_kit("J8G")
+
+    def test_cbl_binds_its_own_ledger_baseline_and_identity(self):
+        run.use_kit("CBL")
+        self.assertEqual((run.KIT, run.KIT_ID, run.SERIAL, run.ADDRESS, run.MAC),
+                         ("CBL", "de25-cbl", "TRWU8CBL", "192.168.10.20", "02:40:91:cd:2a:a5"))
+        self.assertEqual(run.TARGET_ID, "bcb19027-e010-4b23-b750-e4224d36a33b")
+        self.assertEqual(run.STATUS.name, "de25-TRWU8CBL-STATUS.md")
+        self.assertEqual([lock.name for lock in run.LOCKS], ["de25-TRWU8CBL-STATUS.lock", "de25-TRWU8CBL-STATUS.md.lock"])
+        self.assertEqual(run.BASELINE.name, "current-restore-de25-TRWU8CBL.json")
+        self.assertNotEqual(run.API, run.KITS["J8G"]["api"])
+
+    def test_each_kit_refuses_the_other_and_accepts_its_own(self):
+        cases = {"J8G": (("kssh CBL true", "ssh root@192.168.10.20 true", "TRWU8CBL"),
+                         ("kssh D25 true", "ssh root@192.168.10.119 true")),
+                 "CBL": (("kssh D25 true", "kssh J8G true", "ssh root@192.168.10.119 true", "TRWU8J8G"),
+                         ("kssh CBL true", "ssh root@192.168.10.20 true", "core-entry 'D25 pcp5 quake'"))}
+        for kit, (refused, allowed) in cases.items():
+            run.use_kit(kit)
+            for line in refused:
+                with self.subTest(kit=kit, line=line):
+                    self.assertTrue(run.FORBIDDEN.search(line))
+            for line in allowed:
+                with self.subTest(kit=kit, line=line):
+                    self.assertIsNone(run.FORBIDDEN.search(line))
+            self.assertTrue(run.FORBIDDEN.search("reboot"))
+
+    def test_the_command_line_selects_the_kit_before_the_session(self):
+        with mock.patch.object(run, "Session") as session, mock.patch.object(run.signal, "signal"):
+            run.main(["--kit", "CBL", "--package", "p.fcore", "--package-sha256", "x", "--head", HEAD,
+                      "--branch", "b", "--evidence", "e", "--dry-run"])
+        self.assertEqual(run.SERIAL, "TRWU8CBL")
+        session.assert_called_once()
+
+
 class State(Fixture):
     def state(self, native=NATIVE, lease="free", status="idle"):
         health = {"target": {"connection": {"target_id": run.TARGET_ID, "boot_id": "boot"},
@@ -496,10 +534,41 @@ class State(Fixture):
         self.assertEqual(state["serial"], "TRWU8J8G")
         result = restore.verify(BASELINE, state, state)
         self.assertTrue(result["passed"], result)
+        self.assertFalse(result["boot_id_changed"])
         for name, after in (("after_lease_free", self.state(lease="held")), ("after_runtime_idle", self.state(status="active")),
                             ("native_state_unchanged", self.state(native=NATIVE + "/dev/sda1 /mnt vfat rw 0 0\n"))):
             with self.subTest(name):
                 self.assertFalse(restore.verify(BASELINE, state, after)["checks"][name])
+
+    def test_a_clean_reboot_passes_and_the_runner_rerecords_the_baseline(self):
+        before = self.state()
+        native = NATIVE.replace("boot_id=boot\n", "boot_id=boot-2\n", 1)
+        health = {"target": {"connection": {"target_id": run.TARGET_ID, "boot_id": "boot-2"},
+                             "artifacts": {"image_sha256": "i" * 64},
+                             "software": {"active_bundle": "k" * 64}}}
+        after = run.compose_state(health, {"ready": True}, {"state": "idle"}, {"state": "free"}, native)
+        self.assertTrue(restore.verify(BASELINE, before, after)["passed"])
+        session = run.Session.__new__(run.Session)
+        session.dry = False
+        session.logging = False
+        session.commands = []
+        session.out = self.tmp / "evidence"
+        (session.out / "out").mkdir(parents=True)
+        session.baseline = json.loads((self.tmp / "baseline.json").read_text())
+        session.restore = restore
+        session.results = {"baseline": {"boot_id": "boot"}}
+        session.args = mock.Mock(head="a" * 40, restore_tool=ROOT / "scripts/de25_restore.py")
+        (session.out / "out" / "baseline-before.json").write_text(json.dumps(before))
+        (session.out / "out" / "baseline-after.json").write_text(json.dumps(after))
+        with quiet():
+            passed, failed = session.verify_restore(
+                "baseline-before.json", "baseline-after.json", "restore-verification.json")
+        self.assertTrue(passed, failed)
+        record = json.loads((self.tmp / "baseline.json").read_text())
+        self.assertEqual(record["boot_id"], "boot-2")
+        self.assertEqual(record["baseline_state_sha256"], after["native_sha256"])
+        self.assertTrue(list(self.tmp.glob("baseline.before-boot-rerecord-*.json")))
+        self.assertEqual(session.results["baseline"]["boot_id"], "boot-2")
 
     def test_another_cards_mac_is_not_j8g(self):
         self.assertEqual(self.state(native=NATIVE.replace(run.MAC, "02:8e:2a:b1:d3:bd"))["serial"], "")

@@ -1464,7 +1464,38 @@ public:
 		return error;
 	}
 
-	Error NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result)
+    Error CaptureDreamcastFrame(const std::string& instance, const std::string& package,
+        std::uint64_t generation, std::string* ppm)
+    {
+        if (!ppm) return Invalid("missing Dreamcast frame output");
+        ppm->clear();
+        const auto active = [&] {
+            return started_ && !stopping_ && !busy_ && !pending_fault_generation_ &&
+                status_.state == State::running_development &&
+                status_.active_package.descriptor.core.id == "fes.dreamcast" &&
+                !instance_.empty() && instance == instance_ && generation &&
+                generation == active_generation_ && generation == status_.generation &&
+                !package.empty() && package == status_.active_package.package_id;
+        };
+        std::future<DreamcastFrame> result;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!active()) return Invalid("no matching running Dreamcast session");
+            auto e = hardware_.QueueDreamcastFrame(&result);
+            if (!e.ok()) return e;
+        }
+        // Never block input, Stop or the fault worker while pixels are copied.
+        if (!result.valid() || result.wait_for(std::chrono::seconds(4)) != std::future_status::ready)
+            return {ErrorCode::io_failed, "Dreamcast capture did not complete", "capture"};
+        auto frame = result.get();
+        if (!frame.error.ok()) return frame.error;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!active()) return Invalid("Dreamcast session changed during capture");
+        *ppm = std::move(frame.ppm);
+        return {};
+    }
+
+    Error NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result)
 	{
 		if (!result || !ValidPackageId(request.id) || !ValidPackageId(request.package_id) ||
 			(request.action == NativeCaptureAction::start && !ValidPackageId(request.ticket)))
@@ -1734,7 +1765,7 @@ public:
 	{
 		if (!result) return Invalid("missing HDMI+PR shell status output");
 		if (request.action == HdmiPrShellAction::status) {
-			if (!request.bundle_path.empty() || !request.persona.empty() || request.requires_hps_window)
+			if (!request.bundle_path.empty() || !request.package_id.empty() || !request.persona.empty() || request.requires_hps_window)
 				return Invalid("HDMI+PR shell status takes no parameters");
 			return hardware_.GetHdmiPrShellStatus(result);
 		}
@@ -1742,16 +1773,19 @@ public:
 		case HdmiPrShellAction::status:
 			break;
 		case HdmiPrShellAction::start:
-			if (!ValidAbsolutePath(request.bundle_path) || !request.persona.empty() || request.requires_hps_window)
-				return Invalid("HDMI+PR shell start requires an absolute bundle_path");
+			if (!request.persona.empty() || request.requires_hps_window ||
+				(request.bundle_path.empty() && request.package_id.empty()) ||
+				(!request.bundle_path.empty() && !ValidAbsolutePath(request.bundle_path)) ||
+				(!request.package_id.empty() && !ValidPackageId(request.package_id)))
+				return Invalid("HDMI+PR shell start requires a valid bundle_path or package_id");
 			break;
 		case HdmiPrShellAction::switch_persona:
-			if (!request.bundle_path.empty() || !ValidShellPersona(request.persona))
+			if (!request.bundle_path.empty() || !request.package_id.empty() || !ValidShellPersona(request.persona))
 				return Invalid("HDMI+PR shell switch requires a valid persona");
 			break;
 		case HdmiPrShellAction::stop_to_idle:
 		case HdmiPrShellAction::shutdown:
-			if (!request.bundle_path.empty() || !request.persona.empty() || request.requires_hps_window)
+			if (!request.bundle_path.empty() || !request.package_id.empty() || !request.persona.empty() || request.requires_hps_window)
 				return Invalid("HDMI+PR shell request carries unexpected parameters");
 			break;
 		}
@@ -1789,7 +1823,8 @@ public:
 		}
 
 		if (request.action == HdmiPrShellAction::start) {
-			const HardwareResult started = hardware_.StartHdmiPrShell(request.bundle_path, 20000, result);
+			const HardwareResult started = hardware_.StartHdmiPrShell(
+				request.bundle_path, request.package_id, 20000, result);
 			if (started.error.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
@@ -2438,8 +2473,11 @@ public:
 				for (const auto& media : status_.capabilities.media_units)
 					if (media.persistence_mode == "persistent") durable_state = true;
 				if (durable_state) retained = status_;
+				const bool dreamcast = status_.active_package.descriptor.core.id == "fes.dreamcast";
 				status_ = FreshStatus(State::starting);
 				status_.execution = Execution::none;
+				// Expose the cause while the full FPGA returns to MENU.
+				if (dreamcast) status_.error = fault.error;
 			}
 
 			Log("input_fault", system, core, "failure", fault.error);
@@ -2475,7 +2513,11 @@ public:
 				continue;
 			}
 
-			const Error idle_error = IdleFailure(cleanup.error);
+			Error idle_error = IdleFailure(cleanup.error);
+			if (fault.error.observed == "dreamcast_memory_fault") {
+				idle_error.expected = fault.error.expected;
+				idle_error.observed = fault.error.observed;
+			}
 			{
 				std::lock_guard<std::mutex> lock(mutex_);
 				status_ = FreshStatus(State::reboot_required);
@@ -2564,6 +2606,11 @@ void Runtime::SetCpuHdmiBackendFactory(std::function<std::unique_ptr<CpuHdmiBack
 
 Runtime::~Runtime() = default;
 
+Error Runtime::CaptureDreamcastFrame(const std::string& instance, const std::string& package_id,
+    std::uint64_t generation, std::string* ppm)
+{
+    return impl_->CaptureDreamcastFrame(instance, package_id, generation, ppm);
+}
 Error Runtime::NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result)
 {
 	return impl_->NativeCapture(request, result);

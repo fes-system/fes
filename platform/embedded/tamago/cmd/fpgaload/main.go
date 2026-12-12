@@ -43,6 +43,7 @@ var expectedCompiledMenuProgram, expectedCompiledSpectrum48, expectedSharedCoreS
 var expectedDE25StandardCores, expectedHPSWindowBase, expectedHPSWindowSpan string
 var hpsWindowBase, hpsWindowSpan uint64
 var expectedTenfootSerial string
+var expectedVerifyMenuArena string
 var expectedPanicReboot string
 var expectedWritableStoragePlan, expectedApplianceWritableStorage, expectedFESData3Writable, expectedSDTransferClock string
 var expectedSDBusWidth, expectedSDMultiBlock, expectedSDCMD23, expectedSDADMA2 string
@@ -326,6 +327,9 @@ func main() {
 				}
 			} else if !errors.Is(ext4Err, ext4.ErrPartitionNotFound) {
 				fmt.Printf("FES_NATIVE_FESDATA3_WARN err=%v\n", ext4Err)
+			}
+			if fesData3Writable && (ext4Err == nil || errors.Is(ext4Err, ext4.ErrPartitionNotFound)) {
+				programStorageCtrl = newProgramStorageController(programBlockMetrics, writableVol, ext4Vol)
 			}
 		}
 	} else {

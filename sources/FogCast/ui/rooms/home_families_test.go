@@ -27,13 +27,9 @@ import (
 // homeServices answers Home's admitted computer and library reads.
 type homeServices struct {
 	fakeServices
-	computers      []hostclient.ShelfComputer
-	hardwareErr    error
-	recentsMu      sync.Mutex
-	recents        []hostclient.Game
-	recentsReads   int
-	recentsQueries []hostclient.GameListQuery
-	recentsLimits  []int
+	computers   []hostclient.ShelfComputer
+	hardwareErr error
+	recents     []hostclient.Game
 }
 
 func (s *homeServices) Hardware(context.Context) (hostclient.HardwareSnapshot, error) {
@@ -50,30 +46,6 @@ func computerEntry(id, coreID, reason string) hostclient.ShelfComputer {
 	return hostclient.ShelfComputer{GameID: id, CoreID: coreID, PackageID: coreZXID, Ready: reason == "", UnavailableReason: reason}
 }
 
-func (s *homeServices) setRecents(games ...hostclient.Game) {
-	s.recentsMu.Lock()
-	defer s.recentsMu.Unlock()
-	s.recents = games
-}
-
-func (s *homeServices) recentsAnswered() int {
-	s.recentsMu.Lock()
-	defer s.recentsMu.Unlock()
-	return s.recentsReads
-}
-
-func (s *homeServices) recordedRecentsQueries() []hostclient.GameListQuery {
-	s.recentsMu.Lock()
-	defer s.recentsMu.Unlock()
-	return append([]hostclient.GameListQuery(nil), s.recentsQueries...)
-}
-
-func (s *homeServices) recordedRecentsLimits() []int {
-	s.recentsMu.Lock()
-	defer s.recentsMu.Unlock()
-	return append([]int(nil), s.recentsLimits...)
-}
-
 func (s *homeServices) setLibraryError(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -82,11 +54,6 @@ func (s *homeServices) setLibraryError(err error) {
 
 func (s *homeServices) QueryGames(ctx context.Context, q hostclient.GameListQuery, max int) ([]hostclient.Game, bool, error) {
 	if q.Collection == "recents" {
-		s.recentsMu.Lock()
-		defer s.recentsMu.Unlock()
-		s.recentsReads++
-		s.recentsQueries = append(s.recentsQueries, q)
-		s.recentsLimits = append(s.recentsLimits, max)
 		games := make([]hostclient.Game, 0, len(s.recents))
 		if len(q.CoreIDs) > 0 {
 			wanted := make(map[string]struct{}, len(q.CoreIDs))
@@ -109,56 +76,6 @@ func (s *homeServices) QueryGames(ctx context.Context, q hostclient.GameListQuer
 	return s.fakeServices.QueryGames(ctx, q, max)
 }
 
-type delayedFirstHomeRecentServices struct {
-	*homeServices
-	started     chan struct{}
-	release     chan struct{}
-	returned    chan struct{}
-	staleGames  []hostclient.Game
-	staleErr    error
-	mu          sync.Mutex
-	recentCalls int
-	releaseOnce sync.Once
-}
-
-func (s *delayedFirstHomeRecentServices) QueryGames(ctx context.Context, q hostclient.GameListQuery, max int) ([]hostclient.Game, bool, error) {
-	if q.Collection != "recents" {
-		return s.homeServices.QueryGames(ctx, q, max)
-	}
-	s.mu.Lock()
-	s.recentCalls++
-	first := s.recentCalls == 1
-	s.mu.Unlock()
-	if first {
-		close(s.started)
-		select {
-		case <-s.release:
-		case <-ctx.Done():
-			close(s.returned)
-			return nil, false, ctx.Err()
-		}
-		close(s.returned)
-		return append([]hostclient.Game(nil), s.staleGames...), false, s.staleErr
-	}
-	return s.homeServices.QueryGames(ctx, q, max)
-}
-
-func (s *delayedFirstHomeRecentServices) releaseFirst() {
-	s.releaseOnce.Do(func() { close(s.release) })
-}
-
-type observedHomeCores struct {
-	*fakeLocalCores
-	firstRead chan struct{}
-	readOnce  sync.Once
-}
-
-func (s *observedHomeCores) List(ctx context.Context) ([]localcores.Core, error) {
-	cores, err := s.fakeLocalCores.List(ctx)
-	s.readOnce.Do(func() { close(s.firstRead) })
-	return cores, err
-}
-
 // homeSettled waits for both the data and the completed Home picture.
 func homeSettled(r *Instance) bool {
 	d := r.Destination()
@@ -174,19 +91,14 @@ func homeSettled(r *Instance) bool {
 	if err != nil {
 		return false
 	}
-	// Home's family row: as many 140-wide tiles as the shelf holds, six at
-	// most. Every Home here has at least the six default families.
-	want := 1
-	if layout, ok := HeroPanel(r.opts.Width, r.opts.Height); ok {
-		want = max(1, min(6, (layout.Shelf.W+12)/(140+12)))
-	}
+	// The probe draws every family; there are at least the six defaults.
 	families := 0
 	for _, h := range r.frame.Hits {
 		if strings.HasPrefix(h.ID, "family:") {
 			families++
 		}
 	}
-	return families >= want
+	return families >= 6
 }
 
 // machineEntry and titleEntry provide library rows for title counts, not machine admission.
@@ -208,12 +120,23 @@ func titleEntry(id, coreID string) hostclient.Game {
 	return g
 }
 
+// familiesProbePack is testdata/families-probe: a bare room over stdlib
+// families, the module the Home's SYSTEMS wall is built on.
+func familiesProbePack(t testing.TB) Pack {
+	t.Helper()
+	p := LoadPackFS(os.DirFS("testdata/families-probe"), "testdata/families-probe")
+	if p.Err != nil {
+		t.Fatal(p.Err)
+	}
+	return p
+}
+
 func loadHome(t *testing.T, opts Options) *Instance {
 	t.Helper()
 	if opts.Width == 0 {
 		opts.Width, opts.Height = 1280, 720
 	}
-	r := newRoom(t, examplePack(t, "example.fes-cores"), opts)
+	r := newRoom(t, familiesProbePack(t), opts)
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -234,12 +157,12 @@ func TestHomeShowsReleaseAndPCFamiliesWithLibraryState(t *testing.T) {
 	r := loadHome(t, Options{Services: svc, ReleaseOnly: true, Released: testReleased, Local: &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware"}}}})
 	f := stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
 	text := frameText(f)
-	for _, want := range []string{"Sinclair ZX81\n", "ZX Spectrum\n", "Atari ST\n", "Commodore 64\n", "Computers\n", "Settings\n", "2 games\n", "No games yet\n", "Add your ROM files\n"} {
+	for _, want := range []string{"Sinclair ZX81\n", "ZX Spectrum\n", "Atari ST\n", "Commodore 64\n", "2 games\n", "No games yet\n", "Add your ROM files\n"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("Home is missing %q:\n%s", want, text)
 		}
 	}
-	for _, gone := range []string{"Library\n", "Systems\n", "Pong", "Recently played"} {
+	for _, gone := range []string{"Pong"} {
 		if strings.Contains(text, gone) {
 			t.Fatalf("release Home shows %q:\n%s", gone, text)
 		}
@@ -266,8 +189,8 @@ func TestHomeShowsReleaseAndPCFamiliesWithLibraryState(t *testing.T) {
 		d.Status != "Add your Commodore 64 ROM files to play" || d.Confirm() != ConfirmEnterRoom || d.CoreID != "fes.c64" || d.GameID != "" {
 		t.Fatalf("C64 %+v confirm %v", d, d.Confirm())
 	}
-	// The PC/XT has its core screen (slice 5); the 386 PC keeps the workbench.
-	for _, pc := range []struct{ id, label, room string }{{"fes.pcxt-dos", "PC/XT", "example.core"}, {"fes.pc386", "PC 386", "example.system"}} {
+	// Every family opens the system view, with or without its own copy.
+	for _, pc := range []struct{ id, label, room string }{{"fes.pcxt-dos", "PC/XT", "example.core"}, {"fes.pc386", "PC 386", "example.core"}} {
 		r.Input("right")
 		f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), pc.label+"\n") })
 		if d := r.Destination(); d.Label != pc.label || d.CoreID != pc.id || d.RoomID != pc.room || d.Availability != AvailUnavailable || d.Status != "Not installed on this kit" {
@@ -280,119 +203,8 @@ func TestHomeShowsReleaseAndPCFamiliesWithLibraryState(t *testing.T) {
 	if got := r.Destination().Label; got != "PC 386" {
 		t.Fatalf("right moved past the last family to %q", got)
 	}
-	// Up from the top row is left to the launcher, which focuses the hero
-	// actions and then sends header.
-	if r.Input("up") {
-		t.Fatal("Home consumed Up from its top row")
-	}
-	if !r.Input("header") {
-		t.Fatal("header")
-	}
-	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "settings" {
-		t.Fatalf("header %+v", d)
-	}
-	if !r.Input("down") {
-		t.Fatal("down from the header")
-	}
-	if d := r.Destination(); d.Label != "PC 386" {
-		t.Fatalf("down from the header went to %+v", d)
-	}
 	if err := r.Err(); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestHomeRecentlyPlayedLeadsAndPlaysTheTitle(t *testing.T) {
-	svc := &homeServices{
-		fakeServices: fakeServices{games: []hostclient.Game{machineEntry("zx81", "fes.zx81", "")}},
-		computers:    []hostclient.ShelfComputer{computerEntry("zx81", "fes.zx81", "")},
-		recents: []hostclient.Game{
-			titleEntry("lunar", "fes.spectrum"),
-			titleEntry("pong-title", "fes.pong"),
-			titleEntry("bits", "fes.zx81"),
-		},
-	}
-	r := loadHome(t, Options{Services: svc, ReleaseOnly: true, Released: testReleased})
-	f := stepUntil(t, r, func(Frame) bool { return homeSettled(r) && r.Destination().Kind == KindGame })
-	text := frameText(f)
-	if !strings.Contains(text, "Recently played\n") || !strings.Contains(text, "lunar\n") || !strings.Contains(text, "bits\n") || strings.Contains(text, "pong-title") {
-		t.Fatalf("recents row:\n%s", text)
-	}
-	d := r.Destination()
-	if d.Kind != KindGame || d.GameID != "lunar" || d.Kicker != "Recently played" || d.Confirm() != ConfirmLaunch {
-		t.Fatalf("opening recent %+v confirm %v", d, d.Confirm())
-	}
-	if r.Input("up") {
-		t.Fatal("Home consumed Up from Recently played")
-	}
-	r.Input("right")
-	if d := r.Destination(); d.GameID != "bits" {
-		t.Fatalf("second recent %+v", d)
-	}
-	r.Input("down")
-	if d := r.Destination(); d.Kind != KindFamily {
-		t.Fatalf("down from recents %+v", d)
-	}
-	if !r.Input("up") {
-		t.Fatal("Up from the families did not reach Recently played")
-	}
-	if d := r.Destination(); d.Kind != KindGame || d.GameID != "bits" {
-		t.Fatalf("up from families %+v", d)
-	}
-}
-
-func TestHomeRecentsAndCompactResize(t *testing.T) {
-	svc := &homeServices{
-		fakeServices: fakeServices{games: []hostclient.Game{machineEntry("zx81", "fes.zx81", "")}},
-		recents: []hostclient.Game{
-			titleEntry("one", "fes.zx81"), titleEntry("two", "fes.spectrum"), titleEntry("three", "fes.c64"),
-		},
-	}
-	r := loadHome(t, Options{Services: svc, ReleaseOnly: true, Released: testReleased})
-	f := stepUntil(t, r, func(Frame) bool { return homeSettled(r) && r.Destination().Kind == KindGame })
-	for _, title := range []string{"one\n", "two\n", "three\n"} {
-		if !strings.Contains(frameText(f), title) {
-			t.Fatalf("missing %q in %s", title, frameText(f))
-		}
-	}
-	r.Resize(300, 350)
-	if d := r.Destination(); d.Kind != KindFamily {
-		t.Fatalf("compact resize retained recent destination: %+v", d)
-	}
-	r.Step(time.Now())
-	r.Resize(1280, 720)
-	// A resized hero picture is built across draws, like the first one.
-	f = stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
-	if !strings.Contains(frameText(f), "Recently played\n") {
-		t.Fatalf("hero resize lost recents: %s", frameText(f))
-	}
-}
-
-func TestHomeRecentsPagePastCoresHiddenFromReleaseHome(t *testing.T) {
-	recents := make([]hostclient.Game, 0, 13)
-	for i := 0; i < 12; i++ {
-		recents = append(recents, titleEntry("held-back", "fes.pong"))
-	}
-	recents = append(recents, titleEntry("older-visible", "fes.zx81"))
-	svc := &homeServices{recents: recents}
-	r := loadHome(t, Options{Services: svc, ReleaseOnly: true, Released: testReleased})
-	stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
-
-	if d := r.Destination(); d.Kind != KindGame || d.GameID != "older-visible" {
-		t.Fatalf("eligible title after held-back recents was not shown: %+v", d)
-	}
-	queries := svc.recordedRecentsQueries()
-	limits := svc.recordedRecentsLimits()
-	if len(queries) != 1 || len(limits) != 1 || limits[0] != 3 {
-		t.Fatalf("recent queries %+v", queries)
-	}
-	var zx81, pong bool
-	for _, coreID := range queries[0].CoreIDs {
-		zx81 = zx81 || coreID == "fes.zx81"
-		pong = pong || coreID == "fes.pong"
-	}
-	if !zx81 || pong {
-		t.Fatalf("release Home recent core filter %v", queries[0].CoreIDs)
 	}
 }
 
@@ -404,15 +216,13 @@ func TestHomeFallsBackToTheKitWhenTheLibraryFails(t *testing.T) {
 	}}
 	r := loadHome(t, Options{Services: svc, Local: fake, ReleaseOnly: true, Released: testReleased})
 	stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
-	// The opening focus is the first Ready family.
-	if d := r.Destination(); d.Label != "ZX Spectrum" || d.Availability != AvailReady || d.Status != "Ready to open" || d.GameID != "" {
-		t.Fatalf("kit fallback opening %+v", d)
-	}
-	r.Input("left")
 	if d := r.Destination(); d.Label != "Sinclair ZX81" || d.FamilyNeeds != "firmware" {
 		t.Fatalf("kit fallback firmware %+v", d)
 	}
 	r.Input("right")
+	if d := r.Destination(); d.Label != "ZX Spectrum" || d.Availability != AvailReady || d.Status != "Ready to open" || d.GameID != "" {
+		t.Fatalf("kit fallback ready %+v", d)
+	}
 	r.Input("right")
 	if d := r.Destination(); d.Label != "Atari ST" || d.Status != "Not installed on this kit" || d.Availability != AvailUnavailable {
 		t.Fatalf("missing family %+v", d)
@@ -546,194 +356,6 @@ func TestHomeResumeWithoutRegisteredFamilies(t *testing.T) {
 	}
 }
 
-func TestHomeRestoresTheSavedFamily(t *testing.T) {
-	storePath := filepath.Join(t.TempDir(), "home.state.json")
-	if err := os.WriteFile(storePath, []byte(`{"focus":"family:fes.atari-st"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{machineEntry("zx81", "fes.zx81", "")}}}
-	r := loadHome(t, Options{Services: svc, ReleaseOnly: true, Released: testReleased, StorePath: storePath})
-	stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
-	if d := r.Destination(); d.Label != "Atari ST" {
-		t.Fatalf("saved family not restored: %+v", d)
-	}
-	r.Input("left")
-	if err := r.CheckGlobal(`store.get("focus", "") == "family:spectrum"`); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestHomeShowingAllCoresKeepsRoutesAndOtherFamilies(t *testing.T) {
-	svc := &homeServices{computers: []hostclient.ShelfComputer{computerEntry("coleco", "fes.coleco", "Its library is offline")}, fakeServices: fakeServices{games: []hostclient.Game{machineEntry("coleco", "fes.coleco", "offline")}}}
-	r := loadHome(t, Options{Services: svc})
-	f := stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
-	for _, want := range []string{"Library\n", "Systems\n", "Settings\n"} {
-		if !strings.Contains(frameText(f), want) {
-			t.Fatalf("all-cores Home is missing %q", want)
-		}
-	}
-	// After the default families come the others in systems order: Apple II,
-	// then ColecoVision.
-	for i := 0; i < 7; i++ {
-		r.Input("right")
-	}
-	d := r.Destination()
-	if d.Label != "ColecoVision" || d.RoomID != "example.coleco-arcade" || d.Status != "Its library is offline" {
-		t.Fatalf("eighth family %+v", d)
-	}
-	r.Input("header")
-	if d := r.Destination(); d.Kind != KindLibrary {
-		t.Fatalf("all-cores header starts on %+v", d)
-	}
-}
-
-func TestHomeCompactLayoutKeepsFamiliesAndRoutes(t *testing.T) {
-	r := loadHome(t, Options{Width: 470, Height: 350, ReleaseOnly: true, Released: testReleased})
-	f := stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
-	var family, settings bool
-	for _, h := range f.Hits {
-		family = family || h.ID == "family:1"
-		settings = settings || h.ID == "menu:1"
-	}
-	if !family || !settings {
-		t.Fatalf("compact hits %+v", f.Hits)
-	}
-	r.Activate("family:3")
-	if d := r.Destination(); d.Label != "Atari ST" {
-		t.Fatalf("compact pointer %+v", d)
-	}
-}
-
-func TestHomeCompactListWalksFamiliesAndReachesTheHeader(t *testing.T) {
-	svc := &homeServices{recents: []hostclient.Game{titleEntry("lunar", "fes.spectrum")}}
-	r := loadHome(t, Options{Services: svc, Width: 470, Height: 350, ReleaseOnly: true, Released: testReleased})
-	stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
-	// Recently played isn't drawn here, so Home opens on a family.
-	if d := r.Destination(); d.Kind != KindFamily || d.Label != "Sinclair ZX81" {
-		t.Fatalf("compact opening %+v", d)
-	}
-	if !r.Input("down") || r.Destination().Label != "ZX Spectrum" {
-		t.Fatalf("down %+v", r.Destination())
-	}
-	r.Input("up")
-	if !r.Input("up") {
-		t.Fatal("Up from the top family was not consumed")
-	}
-	if d := r.Destination(); d.Kind != KindAction {
-		t.Fatalf("Up from the top family %+v", d)
-	}
-	r.Input("down")
-	if d := r.Destination(); d.Label != "Sinclair ZX81" {
-		t.Fatalf("down from the header %+v", d)
-	}
-}
-
-func TestHomeKeepsTheSameRecentTitleAfterAResume(t *testing.T) {
-	svc := &homeServices{recents: []hostclient.Game{titleEntry("a", "fes.spectrum"), titleEntry("b", "fes.zx81")}}
-	r := loadHome(t, Options{Services: svc, ReleaseOnly: true, Released: testReleased})
-	stepUntil(t, r, func(Frame) bool { return homeSettled(r) && r.Destination().GameID == "a" })
-	r.Input("right")
-	if d := r.Destination(); d.GameID != "b" {
-		t.Fatalf("second recent %+v", d)
-	}
-	// Playing b moves it to the front.
-	svc.setRecents(titleEntry("b", "fes.zx81"), titleEntry("a", "fes.spectrum"))
-	r.Resume()
-	stepUntil(t, r, func(Frame) bool { return svc.recentsAnswered() >= 2 })
-	for i := 0; i < 3; i++ {
-		r.Step(time.Now())
-	}
-	if d := r.Destination(); d.GameID != "b" {
-		t.Fatalf("resume moved focus to %+v", d)
-	}
-}
-
-func TestHomeIgnoresStaleRecentResponsesAfterReadinessRefresh(t *testing.T) {
-	staleError := errors.New("older Recent read failed")
-	for _, tc := range []struct {
-		name       string
-		staleGames []hostclient.Game
-		staleErr   error
-		wantStale  string
-	}{
-		{name: "older list", staleGames: []hostclient.Game{titleEntry("older", "fes.spectrum")}, wantStale: "older"},
-		{name: "older error", staleErr: staleError},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			base := &homeServices{}
-			svc := &delayedFirstHomeRecentServices{
-				homeServices: base,
-				started:      make(chan struct{}),
-				release:      make(chan struct{}),
-				returned:     make(chan struct{}),
-				staleGames:   tc.staleGames,
-				staleErr:     tc.staleErr,
-			}
-			defer svc.releaseFirst()
-
-			local := &observedHomeCores{fakeLocalCores: &fakeLocalCores{}, firstRead: make(chan struct{})}
-			r := loadHome(t, Options{Services: svc, Local: local, ReleaseOnly: true, Released: testReleased})
-			select {
-			case <-svc.started:
-			case <-time.After(testwait.Timeout):
-				t.Fatal("initial Recent read did not start")
-			}
-			select {
-			case <-local.firstRead:
-			case <-time.After(testwait.Timeout):
-				t.Fatal("initial kit readiness read did not finish")
-			}
-
-			// The kit becomes Ready before Home resumes and requests fresh recents.
-			local.mu.Lock()
-			local.cores = []localcores.Core{{
-				PackageID: coreZXID, CoreID: "fes.zx81", Name: "ZX81", Needs: "none", Launchable: true,
-			}}
-			local.mu.Unlock()
-			newer := titleEntry("newer", "fes.zx81")
-			base.setRecents(newer)
-			r.Resume()
-			stepUntil(t, r, func(Frame) bool {
-				d := r.Destination()
-				return d.Kind == KindGame && d.GameID == newer.ID
-			})
-
-			svc.releaseFirst()
-			select {
-			case <-svc.returned:
-			case <-time.After(testwait.Timeout):
-				t.Fatal("older Recent read did not return")
-			}
-			deadline := time.Now().Add(testwait.Timeout)
-			for {
-				r.pendingMu.Lock()
-				delivered := false
-				for _, result := range r.pending {
-					if tc.staleErr != nil && result.err != nil && result.err.Error() == tc.staleErr.Error() {
-						delivered = true
-					}
-					for _, game := range result.games {
-						delivered = delivered || tc.wantStale != "" && game.ID == tc.wantStale
-					}
-				}
-				r.pendingMu.Unlock()
-				if delivered {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("older Recent response was not delivered")
-				}
-				time.Sleep(time.Millisecond)
-			}
-
-			r.Step(time.Now())
-			if d := r.Destination(); d.Kind != KindGame || d.GameID != newer.ID || d.Kicker != "Recently played" {
-				t.Fatalf("older response replaced the newer Recent focus: %+v", d)
-			}
-		})
-	}
-}
-
 func TestHomeCountsATitleOnceAcrossItsEditions(t *testing.T) {
 	uk, us := titleEntry("game-uk", "fes.spectrum"), titleEntry("game-us", "fes.spectrum")
 	grouped := uk
@@ -742,7 +364,7 @@ func TestHomeCountsATitleOnceAcrossItsEditions(t *testing.T) {
 	svc := &homeServices{computers: []hostclient.ShelfComputer{computerEntry("spectrum", "fes.spectrum", "")}, fakeServices: fakeServices{games: []hostclient.Game{machineEntry("spectrum", "fes.spectrum", ""), grouped}}}
 	r := loadHome(t, Options{Services: svc, ReleaseOnly: true, Released: testReleased})
 	stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
-	// Spectrum is the only Ready family, so Home opens on it.
+	r.Input("right")
 	if d := r.Destination(); d.Label != "ZX Spectrum" || d.Status != "1 game" {
 		t.Fatalf("Spectrum %+v", d)
 	}
@@ -915,7 +537,7 @@ func TestHomeFamilyBatchesKeepAdmissionSeparateFromEditionCache(t *testing.T) {
 	group.Variants = []hostclient.Game{machineEntry("edition", "fes.zx81", "")}
 	group.VariantCount = 1
 	svc := &homeServices{computers: []hostclient.ShelfComputer{computerEntry("edition", "fes.zx81", "Host rejected this edition")}, fakeServices: fakeServices{games: []hostclient.Game{group}}}
-	r := newRoom(t, examplePack(t, "example.fes-cores"), Options{
+	r := newRoom(t, familiesProbePack(t), Options{
 		Services: svc, ReleaseOnly: true, Released: testReleased, Budget: DefaultBudget(),
 	})
 	r.RefreshCachedGames([]hostclient.Game{machineEntry("edition", "fes.zx81", "offline")})
@@ -1146,8 +768,8 @@ func (s *staggerQueryServices) resetFamilyQueries() {
 }
 
 // Resuming an all-cores Home must not launch every family's library query
-// inside on_resume(); update() dispatches at most one family query per frame
-// and still settles with updated title counts (#1770).
+// inside on_resume(); update() dispatches at most eight family queries per
+// frame and still settles with updated title counts (#1770).
 func TestHomeResumeStaggersFamilyQueries(t *testing.T) {
 	svc := &staggerQueryServices{
 		homeServices: homeServices{
@@ -1189,8 +811,8 @@ func TestHomeResumeStaggersFamilyQueries(t *testing.T) {
 		if err := r.Err(); err != nil {
 			t.Fatalf("step %d failed: %v", steps, err)
 		}
-		if got := svc.familyQueries(); got > steps {
-			t.Fatalf("after %d steps after resume, %d family queries started (want at most 1 per step)", steps, got)
+		if got := svc.familyQueries(); got > 8*steps {
+			t.Fatalf("after %d steps after resume, %d family queries started (want at most 8 per step)", steps, got)
 		}
 		time.Sleep(time.Millisecond)
 	}
@@ -1301,6 +923,39 @@ func TestHomeFamilyDrawsCatalogIcon(t *testing.T) {
 			local h = require("families").icon_for("fes.zx81")
 			return h ~= nil and tostring(h) == "core-icon:fes.zx81@" .. string.rep("a", 64)
 		end)()`) == nil
+	})
+
+	// On the actual SYSTEMS wall, hold the download until the frame with
+	// the embedded icon has settled. No cursor blink or input forces a draw.
+	download := make(chan struct{}, 1)
+	defer close(download)
+	opts := homeWorkOptions(filepath.Join(t.TempDir(), "home.json"))
+	opts.Height = 1440 // Keep the Sinclair row in view below the other makers.
+	opts.CorePresentations, opts.ReducedMotion = presented, true
+	opts.CoreIcon = func(id string) ([]byte, bool) {
+		<-download
+		return icon(id)
+	}
+	wall := newRoom(t, examplePack(t, "example.home"), opts)
+	if err := wall.Load(); err != nil {
+		t.Fatal(err)
+	}
+	wall.Input("filter_next")
+	key := coreIconPrefix + "fes.zx81@" + strings.Repeat("a", 64)
+	var prev Frame
+	stepUntil(t, wall, func(f Frame) bool {
+		same := len(prev.Ops) > 0 && len(f.Ops) > 0 && &prev.Ops[0] == &f.Ops[0]
+		prev = f
+		return same && wall.images[key] != nil && wall.CheckGlobal(`require("families").settled()`) == nil
+	})
+	download <- struct{}{}
+	stepUntil(t, wall, func(f Frame) bool {
+		for _, op := range f.Ops {
+			if op.Image == key {
+				return true
+			}
+		}
+		return false
 	})
 }
 

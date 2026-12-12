@@ -22,6 +22,8 @@ type RoomSnapshot struct {
 	Frame  rooms.Frame
 	Images map[string]*image.RGBA
 	Err    string
+	// Starting shows the launcher's startup screen while a fresh VM is pending.
+	Starting bool
 	// OffsetX/OffsetY translate room coordinates (0,0 = top-left of the
 	// safe content area) into window pixels.
 	OffsetX, OffsetY int
@@ -36,17 +38,11 @@ type RoomSnapshot struct {
 	// DuringPlay means the room owns local navigation while the core runs.
 	DuringPlay bool
 	Notice     string
-	// Hero means the room asked for the large FES destination panel and the
-	// content box is big enough for it.
-	Hero bool
 	// NoPanel is a room that draws its own copy and actions, with no FES
 	// destination panel.
 	NoPanel bool
 	// WaitAck acknowledges a Confirm received while Checking.
 	WaitAck bool
-	// HeroDetail shows the selected installed package's or family's Details
-	// in the hero.
-	HeroDetail bool
 	// ErrHome means the failed room is the root Home, so Back reopens Home.
 	ErrHome bool
 	// HomeRetry is the 1-based automatic Home reopen waiting, or 0.
@@ -103,7 +99,7 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 		Letter:        q.Letter,
 		FavoritesOnly: q.FavoritesOnly,
 		PlayedOnly:    q.PlayedOnly,
-		Grouped:       true,
+		Grouped:       !q.Editions,
 		ByGame:        q.ByGame,
 	})
 	if err != nil {

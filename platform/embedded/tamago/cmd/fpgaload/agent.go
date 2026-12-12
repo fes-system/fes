@@ -25,6 +25,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/ota"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
+	"github.com/fes-system/fes/platform/embedded/tamago/serial"
 	"github.com/fes-system/fes/platform/embedded/tamago/storagepolicy"
 	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
 	"github.com/fes-system/fes/sources/software/targethttp"
@@ -141,6 +142,22 @@ func startProgramAgent(
 		}, programNetworkBootOwner, bootID, nativefabric.TargetServiceOptions{
 			BootSwitch:         bootSwitch,
 			OnBootSwitchReboot: onBootSwitchReboot,
+			StorageExpander:    programStorageCtrl,
+			ConsoleLog:         serial.ConsoleLog(),
+			OnDevReboot: func() {
+				go func() {
+					time.Sleep(250 * time.Millisecond)
+					if lease != nil {
+						if err := lease.Quiesce(); err != nil && !errors.Is(err, sdhci.ErrQuiesced) {
+							fmt.Printf("FES_NATIVE_DEV_REBOOT_WARN quiesce=%v\n", err)
+						}
+					}
+					fmt.Println("FES_NATIVE_DEV_REBOOT")
+					if err := de25nano.Reset(); err != nil {
+						fmt.Printf("FES_NATIVE_DEV_REBOOT_WARN reset=%v\n", err)
+					}
+				}()
+			},
 		}, func(err error) {
 			fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
 		})
@@ -163,6 +180,8 @@ func startProgramAgent(
 			OTA:                  otaMgr,
 			BootSwitch:           bootSwitch,
 			OnBootSwitchReboot:   onBootSwitchReboot,
+			StorageExpander:      programStorageCtrl,
+			ConsoleLog:           serial.ConsoleLog(),
 			HDMI:                 hdmiCtrl,
 			Storage:              storageMetrics,
 			Watchdog:             wdtSup,

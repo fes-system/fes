@@ -333,6 +333,8 @@ public:
 	Error AttachROMsBitstream(AdmittedCorePackage* package, const std::string& path,
 		const CoreROMLinks& links) override
 	{ return hardware_->AttachROMsBitstream(package, path, links); }
+	Error QueueDreamcastFrame(std::future<DreamcastFrame>* result) override
+	{ return hardware_->QueueDreamcastFrame(result); }
 	Error PrepareDreamcast(AdmittedCorePackage* package, const DreamcastLaunchFiles& files) override
 	{ return hardware_->PrepareDreamcast(package, files); }
 
@@ -412,6 +414,7 @@ public:
 		return {};
 	}
 	HardwareResult StartHdmiPrShell(const std::string& bundle_dir,
+		const std::string& expected_package_id,
 		std::uint64_t timeout_ms, HdmiPrShellStatus* output) override
 	{
 		std::lock_guard<std::mutex> lock(shell_mutex_);
@@ -432,8 +435,24 @@ public:
 			PopulateShellStatusLocked(output);
 			return {{ErrorCode::busy, "persistent HDMI+PR shell is already active", "admission"}, false, ""};
 		}
+		static const std::vector<std::string> kTrustedShellRoots = {
+			"/usr/share/mister-runtime/hdmi-pr-shells",
+			"/run/fogcast/fesdata3/hdmi-pr-shells",
+			"/tmp/fogcast-development/hdmi-pr-shells",
+		};
+		std::string resolved_dir = bundle_dir;
+		Error error;
+		if (resolved_dir.empty()) {
+			error = native::ResolveDe25HdmiPrShellBundlePath(
+				kTrustedShellRoots, expected_package_id, &resolved_dir);
+			if (!error.ok()) {
+				PopulateShellStatusLocked(output);
+				return {error, false, ""};
+			}
+		}
 		std::unique_ptr<native::De25HdmiPrShellBundle> bundle;
-		Error error = native::OpenDe25HdmiPrShellBundle(bundle_dir, &bundle);
+		error = native::OpenDe25HdmiPrShellBundle(
+			kTrustedShellRoots, resolved_dir, expected_package_id, &bundle);
 		if (!error.ok()) {
 			PopulateShellStatusLocked(output);
 			return {error, false, ""};
@@ -557,6 +576,8 @@ private:
 		output->active_core_id = shell_active_core_id_;
 		if (de25_shell_bundle_) {
 			output->build_id = de25_shell_bundle_->build_id;
+			output->package_id = de25_shell_bundle_->package_id;
+			output->signature_key_id = de25_shell_bundle_->signature_key_id;
 			for (const auto& persona : de25_shell_bundle_->personas) {
 				output->personas.push_back(persona.id);
 			}

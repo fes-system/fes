@@ -593,6 +593,18 @@ def panic_reboot_option(program, enabled, selected, tenfoot):
     return True
 
 
+def verify_menu_arena_option(program, enabled, tenfoot):
+    if enabled is None:
+        enabled = False
+    if type(enabled) is not bool:
+        raise ValueError('--verify-menu-arena must be boolean')
+    if not enabled:
+        return False
+    if program != 'fpgaload' or tenfoot is not True:
+        raise ValueError('--verify-menu-arena requires Nano fpgaload with --tenfoot-serial')
+    return True
+
+
 def apply_de25_parity_profile(args, profile):
     """Expand --de25-parity-profile into a non-mutating Namespace of DE25 parity defaults."""
     enabled = getattr(args, 'de25_parity_profile', False)
@@ -928,6 +940,7 @@ def build(args):
     lifecycle_trace = getattr(args, 'lifecycle_trace', False)
     if lifecycle_trace and not (args.program == 'fpgaload' and tenfoot_serial):
         raise ValueError('--lifecycle-trace requires Nano fpgaload with --tenfoot-serial')
+    verify_menu_arena = verify_menu_arena_option(args.program, getattr(args, 'verify_menu_arena', False), tenfoot_serial)
     watchdog_timeout, watchdog_clock_hz = watchdog_option(
         args.program, selected_programs, tenfoot_serial,
         getattr(args, 'watchdog_timeout', 0), getattr(args, 'watchdog_clock_hz', 0),
@@ -1303,6 +1316,7 @@ def build(args):
     if tenfoot_serial:link_flags+=' -X main.expectedTenfootSerial=1'
     if c64_disk_swap:link_flags+=' -X main.expectedC64DiskSwap=1'
     if lifecycle_trace:link_flags+=' -X main.expectedLifecycleTrace=1'
+    if verify_menu_arena:link_flags+=' -X main.expectedVerifyMenuArena=1'
     if watchdog_timeout:
         link_flags += f' -X main.expectedWatchdogTimeout={watchdog_timeout} -X main.expectedWatchdogClockHz={watchdog_clock_hz}'
     if hdmi_bus is not None:
@@ -1448,6 +1462,8 @@ def build(args):
         raise ValueError('appliance writable storage setting was not linked')
     if (fesdata3_writable or panic_reboot) and b'1' not in data:
         raise ValueError('selected FESDATA3 writable storage or panic reboot setting was not linked')
+    if verify_menu_arena and b'1' not in data:
+        raise ValueError('selected verify-menu-arena setting was not linked')
     if (de25_standard_cores or agent_controllable) and b'1' not in data:
         raise ValueError('selected DE25 parity or controllable agent flag was not linked')
     if hps_window_base and (hps_window_base.encode() not in data or hps_window_span.encode() not in data):
@@ -1461,6 +1477,7 @@ def build(args):
               "sd_cmd23":sd_cmd23,
               "sd_adma2":sd_adma2,"sd_dma_base":sd_dma_base,"sd_dma_bytes":sd_dma_bytes,
               "lifecycle_trace":lifecycle_trace,
+              "verify_menu_arena":verify_menu_arena,
               "watchdog_timeout_seconds":watchdog_timeout,"watchdog_clock_hz":watchdog_clock_hz,
               "hdmi_bus":hdmi_bus,"hdmi_clock_hz":hdmi_clock_hz,"hdmi_addr":hdmi_addr,"hdmi_audio":hdmi_audio,
               "network_dhcp":network_dhcp,"network_dhcp_hostname":network_dhcp_hostname,

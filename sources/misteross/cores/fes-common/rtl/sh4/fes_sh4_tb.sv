@@ -80,6 +80,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     logic [31:0] image [0:8191];
     logic [31:0] ext_mem [0:8191];
     int cycle, latency;
+    logic slow_prefetch = 0;
     logic held;
     logic [73:0] held_request;
     int retire_count, read_count, previous_retire_cycle;
@@ -230,6 +231,12 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
             previous_retire_cycle <= 0;
         end else begin
             cycle <= cycle + 1;
+            if (dut.dcache.request && dut.dcache.ready && dut.dcache.prepared)
+                assert (dut.dcache.index == dut.dcache.saved_index)
+                    else $fatal(1, "Operand index changed between lookup and request");
+            if (dut.fetch_consume && !dut.data_ready)
+                assert ($past(dut.prefetch_ftrv) && (dut.fetch_instruction & 16'hf3ff) == 16'hf1fd)
+                    else $fatal(1, "An unrelated instruction passed a pending operand refill");
             if (retired) begin
                 assert ($past(dut.redirect) == ($past(dut.fetch_pc) != $past(dut.next_pc)))
                     else $fatal(1, "Fetch redirect changed at retirement");
@@ -298,7 +305,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
                         32'ha000_0200: alias_reads <= alias_reads + 1;
                         default: ;
                     endcase
-                    latency <= 1 + cycle % 3;
+                    latency <= slow_prefetch && addr == 32'h8000_4200 ? 145 : 1 + cycle % 3;
                 end else begin
                     if (check_data_cache && addr == 32'h604)
                         assert (cold_store_line_reads == 0)
@@ -450,6 +457,40 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         expect_stop(3, 3);
         assert (dut.gpr[1] == 5 && retire_count == 3) else $fatal(1, "Jump slot did not retire");
 
+        // The call and return both have a non-sequential, warm successor.
+        // Check the interval from retirement of each slot to its target.
+        image = '{default:32'hfffd_fffd};
+        emit('h00, 'he110); // MOV #0x10,R1
+        emit('h02, 'h410b); // JSR @R1
+        emit('h04, 'he001); // MOV #1,R0
+        emit('h06, 'h7008); // ADD #8,R0
+        emit('h10, 'h7002); // ADD #2,R0
+        emit('h12, 'h000b); // RTS
+        emit('h14, 'h7004); // ADD #4,R0
+        start_bus();
+        do @(negedge clk); while (!(retired && retired_pc == 'h10));
+        assert (cycle - previous_retire_cycle == 3 && dut.gpr[0] == 3)
+            else $fatal(1, "Call target did not overlap its delay slot");
+        do @(negedge clk); while (!(retired && retired_pc == 'h06));
+        assert (cycle - previous_retire_cycle == 3 && dut.gpr[0] == 15)
+            else $fatal(1, "Return target did not overlap its delay slot");
+        expect_stop(1, 'h08);
+        assert (read_count == 8 && retire_count == 7) else $fatal(1, "Call or return replayed");
+
+        // A store in the slot must cancel the speculative target and
+        // invalidate its line before the target instruction is consumed.
+        image = '{default:32'hfffd_fffd};
+        emit('h00, 'he30a); // MOV #0x0a,R3
+        emit('h02, 'hd103); // MOV.L @(0x0c,PC),R1
+        emit('h04, 'h432b); // JMP @R3
+        emit('h06, 'h2311); // MOV.W R1,@R3
+        emit('h0a, 'he20b);
+        emit('h10, 'he223); // MOV #0x23,R2
+        start_bus();
+        expect_stop(1, 'h0c);
+        assert (dut.gpr[2] == 'h23 && read_count == 24)
+            else $fatal(1, "Delay-slot store left a stale target instruction");
+
         // One cold line fill, followed by hits through forward execution and
         // a taken backward branch. Consecutive ALU ops overlap fetch.
         image = '{default:32'hfffd_fffd};
@@ -464,6 +505,25 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         assert (read_count == 8 && retire_count == 11 && dut.gpr[0] == 3)
             else $fatal(1, "Warm loop failed or reread its line (%0d reads)", read_count);
         check_warm_loop = 0;
+
+        // Chase pointers backwards through one line. Each warm MOV.L
+        // needs the preceding result as its address, including after fill.
+        image = '{default:32'hfffd_fffd};
+        emit('h00, 'he140); // MOV #0x40,R1
+        image['h40 >> 2] = 'h5c;
+        for (int ptr = 'h44; ptr <= 'h5c; ptr += 4)
+            image[ptr >> 2] = ptr - 4;
+        for (int i = 1; i <= 8; i++)
+            emit(2*i, 'h6112); // MOV.L @R1,R1
+        start_bus();
+        for (int i = 2; i <= 8; i++) begin
+            do @(negedge clk); while (!(retired && retired_pc == 2*i));
+            assert (cycle - previous_retire_cycle == 6 && dut.gpr[1] == 'h60 - 4*i)
+                else $fatal(1, "Warm MOV.L at %h took %0d clocks, R1=%h",
+                            retired_pc, cycle - previous_retire_cycle, dut.gpr[1]);
+        end
+        expect_stop(1, 'h12);
+        assert (read_count == 16) else $fatal(1, "Warm pointer loads reread the line");
 
         // These taken branches and a register jump all target the existing
         // fetch address. The prefetched instruction remains valid.
@@ -1140,6 +1200,89 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
                 dut.gpr[11] == 'h101 && dut.gpr[12] == 'hffff_ffea &&
                 ext_mem['h200 >> 2] == 'h44ea_6a11 && locked_reads == 1 && locked_writes == 1)
             else $fatal(1, "Dirty TAS.B purge, OCI or operand cache mode was incorrect");
+
+        // Evict a dirty P1 line and stall the replacement's first read long
+        // enough for a buffered FTRV to finish. R3 and R4 alias one index.
+        image = '{default:32'hfffd_fffd};
+        literal('h00, 1, 'h80);
+        literal('h02, 2, 'h84);
+        emit('h04, 'h2122); // CCR = ICE | OCE | WT | CB
+        literal('h06, 0, 'h90);
+        emit('h08, 'h406a); // LDS R0,FPSCR
+        literal('h0a, 3, 'h88);
+        literal('h0c, 4, 'h8c);
+        emit('h0e, 'he635);
+        emit('h10, 'h2362); // MOV.L R6,@R3
+        emit('h12, 'h0483); // PREF @R4
+        emit('h14, 'hf1fd); // FTRV XMTRX,FV0
+        emit('h16, 'h6242); // MOV.L @R4,R2
+        emit('h18, 'h0483); // PREF hit
+        emit('h1a, 'h6742); // MOV.L @R4,R7
+        emit('h600, 'h6942); // NMI handler reads the same word
+        image['h80 >> 2] = 'hff00_001c;
+        image['h84 >> 2] = 'h107;
+        image['h88 >> 2] = 'h8000_0200;
+        image['h8c >> 2] = 'h8000_4200;
+        image['h90 >> 2] = 0;
+        image['h200 >> 2] = 'h77;
+        image['h4200 >> 2] = 'h5a5a_a5a5;
+        slow_prefetch = 1;
+        start_bus();
+        wait (retired && retired_pc == 'h12);
+        assert (!dut.data_ready && ext_mem['h200 >> 2] == 'h35)
+            else $fatal(1, "PREF did not overlap the refill after dirty writeback");
+        wait (retired && retired_pc == 'h14);
+        assert (!dut.data_ready) else $fatal(1, "FTRV waited for the pending PREF");
+        wait (retired && retired_pc == 'h18);
+        assert (dut.data_ready && dut.gpr[2] == 'h5a5a_a5a5)
+            else $fatal(1, "Dependent load or PREF hit lost the refill");
+        expect_stop(1, 'h1c);
+        assert (dut.gpr[7] == 'h5a5a_a5a5 && read_count == 32)
+            else $fatal(1, "Repeated line read after PREF (%0d reads)", read_count);
+
+        // An NMI at PREF retirement must leave FTRV unissued. The handler
+        // cannot use the operand port until the interrupted fill is done.
+        start_bus();
+        wait (dut.prefetch_ftrv);
+        @(negedge clk);
+        nmi_while_blocked = 1;
+        nmi = 1;
+        wait (nmi_ack);
+        @(negedge clk);
+        nmi = 0;
+        nmi_while_blocked = 0;
+        @(negedge clk); // Exception entry saves SPC after acknowledgement.
+        assert (!dut.data_ready && retired_pc == 'h12 && dut.spc == 'h14)
+            else $fatal(1, "NMI lost PREF retirement or consumed FTRV");
+        wait (retired && retired_pc == 'h600);
+        assert (dut.data_ready && dut.gpr[9] == 'h5a5a_a5a5)
+            else $fatal(1, "NMI handler missed PREF result");
+
+        for (int delay = 0; delay < 140; delay += 43) begin
+            start_bus();
+            wait (retired && retired_pc == 'h12);
+            @(negedge clk);
+            repeat (delay) @(negedge clk);
+            assert (!dut.data_ready) else $fatal(1, "Missing pending PREF at reset");
+            reset = 1;
+            @(negedge clk);
+            assert (dut.data_ready && !valid) else $fatal(1, "Reset kept a pending PREF");
+        end
+
+        // A trapping vector or an ordinary load cannot take the shortcut.
+        image['h90 >> 2] = 'h800; // FPSCR.EN.V
+        start_bus();
+        wait (retired && retired_pc == 'h12);
+        assert (dut.data_ready) else $fatal(1, "Trapping FTRV overlapped PREF");
+        expect_stop(13, 'h14);
+        image['h90 >> 2] = 0;
+        emit('h14, 'h6542); // MOV.L @R4,R5
+        start_bus();
+        wait (retired && retired_pc == 'h12);
+        assert (dut.data_ready) else $fatal(1, "PREF retired early before a load");
+        expect_stop(1, 'h1c);
+        assert (dut.gpr[5] == 'h5a5a_a5a5) else $fatal(1, "Load missed PREF result");
+        slow_prefetch = 0;
 
         // The P1 copy-back bit is independent of the write-through mode
         // for direct P0. Disabling the caches also bypasses line allocation.
@@ -1910,17 +2053,26 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         assert (dut.expevt == 'h120 && dut.fpscr == 'h80 && dut.fpu_regs.fr_even[0] == 'h3f80_0000)
             else $fatal(1, "Enabled FADD exact-result software trap was not precise");
 
-        // The divider raises FPSCR.Z and leaves the destination intact
-        // when a zero divisor trap is enabled.
+        // A masked divide by zero publishes cause and sticky bits together.
+        // The next exact operation clears the cause but leaves Z sticky.
+        // With EN.Z set the divider must trap before writeback.
         image = '{default:32'hfffd_fffd};
-        literal('h00, 0, 'h80);
-        emit('h02, 'h406a);
-        emit('h04, 'hf09d);
-        emit('h06, 'hf18d);
-        emit('h08, 'hf013);
+        emit('h00, 'hf09d);
+        emit('h02, 'hf18d);
+        emit('h04, 'hf013); // FDIV FR1,FR0
+        emit('h06, 'h086a); // STS FPSCR,R8
+        emit('h08, 'hf09d);
+        emit('h0a, 'hf000); // FADD FR0,FR0
+        emit('h0c, 'h096a);
+        literal('h0e, 0, 'h80);
+        emit('h10, 'h406a);
+        emit('h12, 'hf09d);
+        emit('h14, 'hf013);
         image['h80 >> 2] = 'h400; // FPSCR.EN.Z
         start_bus();
-        expect_stop(13, 'h08);
+        expect_stop(13, 'h14);
+        assert (dut.gpr[8] == 'h48021 && dut.gpr[9] == 'h40021)
+            else $fatal(1, "Masked FDIV lost cause or sticky status");
         assert (dut.expevt == 'h120 && dut.fpscr == 'h8420 && dut.fpu_regs.fr_even[0] == 'h3f80_0000)
             else $fatal(1, "FDIV did not trap before updating FR0");
 
@@ -2001,14 +2153,77 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         emit('h0c, 'hf21e); // FMAC FR0,FR1,FR2
         emit('h0e, 'hf21d);
         emit('h10, 'h085a);
+        emit('h12, 'h096a); // Save the FMAC status before provoking cause E.
+        emit('h14, 'hf359); // Smallest positive denormal
+        emit('h16, 'hf230); // FADD FR3,FR2 must trap even with enables clear.
         image['h80 >> 2] = 'h200;
         image['h200 >> 2] = 'h3f80_0001;
         image['h204 >> 2] = 'h3f7f_fffe;
         image['h208 >> 2] = 'hbf80_0000;
+        image['h20c >> 2] = 1;
         start_bus();
-        expect_stop(1, 'h12);
-        assert (dut.gpr[8] == 'ha880_0000 && dut.fpscr == 0)
+        expect_stop(13, 'h16);
+        assert (dut.gpr[8] == 'ha880_0000 && dut.gpr[9] == 0)
             else $fatal(1, "FMAC did not read all three operands or rounded the product early");
+        assert (dut.expevt == 'h120 && dut.fpscr == 'h20000 && retired_pc == 'h14 &&
+                dut.fpu_regs.fr_even[1] == 'ha880_0000)
+            else $fatal(1, "Masked unimplemented operation committed or lost cause E");
+
+        // Back-to-back dependencies, including FMAC with FRn == FRm
+        // and then FRn == FR0. Only count clocks after fetch acceptance.
+        image = '{default:32'hfffd_fffd};
+        emit('h00, 'hf09d); // FLDI1 FR0
+        emit('h02, 'hf000); // FADD FR0,FR0 -> 2
+        emit('h04, 'hf30c); // FMOV FR0,FR3
+        emit('h06, 'hf33e); // FMAC FR0,FR3,FR3 -> 6
+        emit('h08, 'hf03e); // FMAC FR0,FR3,FR0 -> 14
+        emit('h0a, 'hf04d); // FNEG FR0 -> -14
+        literal('h0c, 1, 'h80);
+        emit('h0e, 'h416a); // LDS R1,FPSCR
+        emit('h10, 'hf30e); // FMAC FR0,FR0,FR3 must trap before writeback
+        image['h80 >> 2] = 'h80; // FPSCR.EN.I
+        start_bus();
+        for (int fp_pc = 2; fp_pc <= 6; fp_pc += 2) begin
+            // A register move can consume its successor on its own write edge.
+            while (!(dut.fetch_consume && dut.fetch_pc == fp_pc) && fault == 0 && cycle < 500)
+                @(negedge clk);
+            repeat (3) @(negedge clk);
+            assert (dut.pc == fp_pc && (fp_pc == 4 ? dut.fp_write_register : dut.fp_arithmetic.start))
+                else $fatal(1, "Expected scalar FP launch or move at %h, got PC %h stage %h", fp_pc, dut.pc, dut.stage);
+        end
+        @(negedge clk); // First FMAC has accepted both factors and captured the addend.
+        assert (dut.fp_addend == 'h4000_0000 && dut.fpu_regs.fr_odd[1] == 'h4000_0000)
+            else $fatal(1, "FMAC lost the old destination at launch");
+        while (!dut.fp_arith_done && cycle < 500)
+            @(negedge clk);
+        @(negedge clk);
+        assert (dut.pc == 6 && dut.fp_write_register && dut.fp_update_exceptions &&
+                dut.fpu_regs.fr_odd[1] == 'h4000_0000)
+            else $fatal(1, "Masked FMAC did not reach commit immediately after completion");
+        reset = 1;
+        @(negedge clk);
+        assert (!retired && !dut.fp_arith_done && !dut.fp_write_register &&
+                dut.fpu_regs.fr_odd[1] == 'h4000_0000 && dut.fpscr == 'h40001)
+            else $fatal(1, "Reset did not cancel the direct FMAC commit");
+        start_bus();
+        expect_stop(13, 'h10);
+        assert (dut.expevt == 'h120 && dut.fpscr == 'h80 && retired_pc == 'h0e &&
+                dut.fpu_regs.fr_even[0] == 'hc160_0000 && dut.fpu_regs.fr_odd[1] == 'h40c0_0000)
+            else $fatal(1, "Aliased FMAC read stale data or a fault changed the destination");
+
+        // Only the addend is a signaling NaN. Classification must see the
+        // just-written FR3 rather than the previous FMAC's normal addend.
+        image['h80 >> 2] = 'h800; // FPSCR.EN.V
+        image['h84 >> 2] = 'h7fc0_0000;
+        literal('h10, 5, 'h84);
+        emit('h12, 'h455a); // LDS R5,FPUL
+        emit('h14, 'hf30d); // FSTS FPUL,FR3
+        emit('h16, 'hf30e); // FMAC FR0,FR0,FR3
+        start_bus();
+        expect_stop(13, 'h16);
+        assert (dut.expevt == 'h120 && dut.fpscr == 'h10840 && retired_pc == 'h14 &&
+                dut.fpu_regs.fr_odd[1] == 'h7fc0_0000)
+            else $fatal(1, "FMAC misclassified or overwrote the new addend");
 
         // FIPR writes the last lane. FTRV uses the opposite bank in column order
         // and reads every source lane before publishing the first result.
@@ -2055,12 +2270,94 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         image['h258 >> 2] = 'h40e0_0000;
         image['h25c >> 2] = 'h4100_0000;
         start_bus();
+        begin : measure_vector_latency
+            int cycles, lower_terms, upper_terms;
+            wait (retired && retired_pc == 'h3a);
+            cycles = 0;
+            lower_terms = 0;
+            upper_terms = 0;
+            do begin
+                @(negedge clk);
+                cycles++;
+                if (dut.fp_dot_low_offer && dut.fp_dot_low_ready)
+                    lower_terms++;
+                if (dut.fp_dot_high_offer && dut.fp_dot_high_ready)
+                    upper_terms++;
+            end while (!(retired && retired_pc == 'h3c) && fault == 0 && cycles <= 90);
+            assert (retired && retired_pc == 'h3c && cycles <= 90)
+                else $fatal(1, "Paired FTRV missed 90 clocks after FIPR (%0d clocks)", cycles);
+            assert (lower_terms == 8 && upper_terms == 8)
+                else $fatal(1, "Wrong per-lane accepted term count %0d/%0d", lower_terms, upper_terms);
+            $display("PAIRED_FTRV_CYCLES %0d LOWER %0d UPPER %0d", cycles, lower_terms, upper_terms);
+        end
         expect_stop(13, 'h44);
         assert (dut.fpu_regs.fr_odd[5] == 'h428c_0000 &&
                 dut.fpu_regs.fr_even[2] == 'h4188_0000 && dut.fpu_regs.fr_odd[2] == 'h4080_0000 &&
                 dut.fpu_regs.fr_even[3] == 'h3f80_0000 && dut.fpu_regs.fr_odd[3] == 'h4080_0000 &&
                 dut.gpr[8] == 'h1004 && dut.fpscr == 'h1804)
             else $fatal(1, "Vector execution or precise FTRV software trap failed");
+
+        // A special row can finish term 3 before the other row even
+        // accepts it (DN=0, minsub * minsub in term 2). Exercise both
+        // physical lanes and require precise invalid handling before writes.
+        for (int fast = 0; fast < 2; fast++) begin
+            for (int trap = 0; trap < 2; trap++) begin
+                int early_done, lower_terms, upper_terms, cycles;
+                logic [31:0] v0, v1, v2, v3;
+                image = '{default:32'hfffd_fffd};
+                literal('h00, 0, 'h80);
+                emit('h02, 'h406a); // DN=0; optionally enable invalid.
+                literal('h04, 5, 'h84);
+                emit('h06, 'hfbfd);
+                for (int i = 0; i < 16; i++)
+                    emit('h08 + 2*i, {4'hf, 4'(i), 8'h59});
+                emit('h28, 'hfbfd);
+                for (int i = 0; i < 4; i++)
+                    emit('h2a + 2*i, {4'hf, 4'(i), 8'h59});
+                emit('h32, 'hf1fd);
+                image['h80 >> 2] = trap != 0 ? 32'h800 : 0;
+                image['h84 >> 2] = 'h200;
+                for (int i = 0; i < 16; i++) image[('h200 >> 2) + i] = 0;
+                image[('h200 >> 2) + fast] = 'h7f80_0000;
+                image[('h220 >> 2) + (1 - fast)] = 1;
+                image[('h230 >> 2) + (1 - fast)] = 'h3f80_0000;
+                image['h238 >> 2] = 'h4000_0000;
+                image['h23c >> 2] = 'h4040_0000;
+                image['h240 >> 2] = trap != 0 ? 0 : 'h3f80_0000;
+                image['h244 >> 2] = 0;
+                image['h248 >> 2] = 1;
+                image['h24c >> 2] = 'h3f80_0000;
+                early_done = 0;
+                lower_terms = 0;
+                upper_terms = 0;
+                start_bus();
+                for (cycles = 0; fault == 0 && cycles < 1200; cycles++) begin
+                    @(negedge clk);
+                    if (dut.fp_dot_low_offer && dut.fp_dot_low_ready) lower_terms++;
+                    if (dut.fp_dot_high_offer && dut.fp_dot_high_ready) upper_terms++;
+                    if (dut.fp_vector_offer && dut.fp_vector_lane == 3 && !dut.fp_dot_ready &&
+                        (fast == 0 ? dut.fp_dot_low_done : dut.fp_dot_high_done)) early_done++;
+                end
+                assert (early_done == 1 && lower_terms == 8 && upper_terms == 8)
+                    else $fatal(1, "Early FTRV result was lost or a term was duplicated");
+                v0 = dut.fpu_regs.fr_even[0];
+                v1 = dut.fpu_regs.fr_odd[0];
+                v2 = dut.fpu_regs.fr_even[1];
+                v3 = dut.fpu_regs.fr_odd[1];
+                if (trap != 0) begin
+                    assert (fault == 13 && fault_pc == 'h32 && dut.expevt == 'h120 && dut.fpscr == 'h11844 &&
+                            {v0, v1, v2, v3} == 128'h00000000_00000000_00000001_3f800000)
+                        else $fatal(1, "Early invalid FTRV result wrote a destination or lost its cause");
+                end else begin
+                    assert (fault == 1 && fault_pc == 'h34 && dut.fpscr == 'h1004 &&
+                            v0 == (fast == 0 ? 32'h7f80_0000 : 32'h3f80_0000) &&
+                            v1 == (fast == 1 ? 32'h7f80_0000 : 32'h3f80_0000) &&
+                            v2 == 'h4000_0000 && v3 == 'h4040_0000)
+                        else $fatal(1, "Early FTRV result did not retire in the correct vector lane");
+                end
+            end
+        end
+        $display("PAIRED_FTRV_ASYMMETRIC PASS");
 
         // The three compound instructions are illegal in double-precision mode.
         for (int instruction = 0; instruction < 3; instruction++) begin

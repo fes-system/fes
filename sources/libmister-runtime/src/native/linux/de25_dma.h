@@ -134,8 +134,10 @@ struct fes_de25_dma_retirement {
  * shared at any page offset inside the span; REVOKE (no argument) and the
  * last close zap every mapping and clear the grant only while every port is
  * drained. A fault or an undrained port keeps the window exposed.
+ * Version 2 adds OWNER_WINDOW_REAP: a runtime that reaps at Stop refuses a
+ * version 1 kernel at launch admission instead of failing at Stop (#156).
  */
-#define FES_DE25_DMA_WINDOW_VERSION 1U
+#define FES_DE25_DMA_WINDOW_VERSION 2U
 
 struct fes_de25_dma_window_info {
 	__u64 generation;

@@ -619,13 +619,21 @@ Error ParseHdmiPrShell(const json::Value& root, HdmiPrShellAction action, Reques
 	auto& req = parsed->hdmi_pr_shell;
 	req.action = action;
 	if (action == HdmiPrShellAction::start) {
-		const char* const fields[] = {"protocol", "operation", "bundle_path"};
-		const std::string* bundle = nullptr;
-		if (!HasOnly(root, fields, 3, &error) || !StringMember(root, "bundle_path", &bundle, &error))
-			return error;
-		if (!Path(*bundle))
-			return Invalid("hdmi_pr_shell_start requires a valid bundle_path");
-		req.bundle_path = *bundle;
+		const char* const fields[] = {"protocol", "operation", "bundle_path", "package_id"};
+		if (!HasOnly(root, fields, 4, &error)) return error;
+		const std::string *bundle = nullptr, *pkg_id = nullptr;
+		if (Find(root, "bundle_path")) {
+			if (!StringMember(root, "bundle_path", &bundle, &error)) return error;
+			if (!Path(*bundle)) return Invalid("hdmi_pr_shell_start requires a valid bundle_path");
+			req.bundle_path = *bundle;
+		}
+		if (Find(root, "package_id")) {
+			if (!StringMember(root, "package_id", &pkg_id, &error)) return error;
+			if (!PackageID(*pkg_id)) return Invalid("hdmi_pr_shell_start requires a valid package_id");
+			req.package_id = *pkg_id;
+		}
+		if (req.bundle_path.empty() && req.package_id.empty())
+			return Invalid("hdmi_pr_shell_start requires bundle_path or package_id");
 	} else if (action == HdmiPrShellAction::switch_persona) {
 		const char* const fields[] = {"protocol", "operation", "persona", "requires_hps_window"};
 		const std::string* persona = nullptr;
@@ -654,6 +662,20 @@ Error ParseHdmiPrShell(const json::Value& root, HdmiPrShellAction action, Reques
 
 Error ParseProtocol2Operation(const json::Value& root, const std::string& operation, Request* parsed)
 {
+	if (operation == "dreamcast_framebuffer") {
+		const char* const fields[] = {"protocol", "operation", "runtime_instance", "package_id", "expected_generation"};
+		const std::string *instance, *package;
+		Error e;
+		if (!HasOnly(root, fields, 5, &e) || !StringMember(root, "runtime_instance", &instance, &e) ||
+			!StringMember(root, "package_id", &package, &e)) return e;
+		if (!HexID32(*instance) || !PackageID(*package) ||
+			!Generation(Find(root, "expected_generation"), &parsed->expected_generation))
+			return Invalid("Dreamcast framebuffer needs the active runtime, package and generation");
+		parsed->operation = Operation::dreamcast_framebuffer;
+		parsed->runtime_instance = *instance;
+		parsed->package_id = *package;
+		return {};
+	}
 	if (operation == "native_capture_start") return ParseNativeCapture(root, NativeCaptureAction::start, parsed);
 	if (operation == "native_capture_status") return ParseNativeCapture(root, NativeCaptureAction::status, parsed);
 	if (operation == "native_capture_stop") return ParseNativeCapture(root, NativeCaptureAction::stop, parsed);

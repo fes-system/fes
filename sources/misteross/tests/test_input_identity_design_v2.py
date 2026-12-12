@@ -27,7 +27,14 @@ SEALED_BUILD_ID = 'bb7369101d3a5a15d832f58af59c7123'
 ROM_HEX = '815620361ef28a2bbdd97b1964700a4678a26c0ffc9582bb95544473fe099d18'
 # Added to the evidence set after the record was measured: S1's data file, which
 # the record (README section 3) names as an evidence member.
-ADDED_SINCE_RECORD = frozenset({'cores/fes-common/sim/i386/oracle_sources.toml'})
+ADDED_SINCE_RECORD = frozenset({
+    'cores/fes-common/sim/i386/oracle_sources.toml',
+    'scripts/fes_i486_oracle.py',
+    'scripts/test_fes_i486_lockstep.py',
+    'scripts/fes_i486_cases.py',
+    'cores/fes-common/sim/i386/i486_tb.cpp',
+    'cores/fes-common/sim/i386/i486-expected-stops-486sx.txt',
+})
 ORACLE_SOURCES = 'cores/fes-common/sim/i386/oracle_sources.toml'
 
 

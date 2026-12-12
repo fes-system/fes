@@ -28,7 +28,7 @@ RECIPE_FILES=('scripts/appliance.py','scripts/appliance_inside.py','scripts/appl
     'scripts/media.py','scripts/media_inputs.py','scripts/media_uboot.py','scripts/media_inside.py','scripts/media_container.py','scripts/platform.py','scripts/prepare_launcher.py',
     'boot-media.lock.toml','containers/boot-media/Dockerfile','containers/boot-media/create-builder-user.sh','containers/boot-media/packages.sha256',
     'image/de25-nano/managed_media.py','image/de25-nano/boot.py','image/de25-nano/vendor.lock.toml',
-    'scripts/de25_owner_image.py','scripts/de25_boot_contract.py','scripts/de25_kernel_platform.py','scripts/de25_kernel_test.py',
+    'scripts/de25_owner_image.py','scripts/de25_boot_contract.py','scripts/de25_kernel_platform.py','scripts/de25_kernel_test.py','scripts/de25_kernel_sources.py',
     'scripts/de25_pr_bl31_fix.py','scripts/de25_sdm_diagnostic.py',
     'image/de25-nano/pr-isolation-fix/firmware.lock.json','image/de25-nano/pr-isolation-fix/agilex5-pr-skip-isolation.patch',
     'image/kernel/de25-platform/source.json','image/kernel/de25-dma/linux.lock.toml',

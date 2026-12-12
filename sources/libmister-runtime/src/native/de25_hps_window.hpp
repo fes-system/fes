@@ -139,7 +139,7 @@ public:
 };
 // The kernel's state bits on WINDOW_INFO (FES_DE25_DMA_REVOKED and the rest).
 constexpr std::uint32_t kDe25WindowRevoked=1,kDe25WindowExposed=2,kDe25WindowUncertain=4;
-constexpr std::uint32_t kDe25WindowAbi=1;
+constexpr std::uint32_t kDe25WindowAbi=2;
 // De25WindowOperations over the kernel owner. The kernel has no range
 // descriptor: a range is a duplicate of the window descriptor that maps at
 // the range's offset, and its revoke unmaps it. The window mapping is the

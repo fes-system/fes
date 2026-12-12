@@ -10,6 +10,10 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 BOARD = HERE.parent
 ROOT = BOARD.parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.verilator_waivers import lint_config  # noqa: E402
 ST = ROOT / "cores/fes-atari-st/rtl"
 CPU = ROOT / "cores/fes-common/rtl/fx68k"
 SHARED = BOARD / "shared-rtl"
@@ -83,7 +87,7 @@ def run_native_video():
     adapter = output / "st_video_adapter_de25.sv"
     adapter.write_bytes(derive.retarget_video_adapter((ST / "st_video_adapter.sv").read_bytes())[0])
     bench = ROOT / "cores/fes-atari-st/sim"
-    subprocess.run(["verilator", "--cc", "--exe", "--build", "-O2", "--top-module", "st_native_video_sim_top",
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-O2", "--top-module", "st_native_video_sim_top",
                     "-Wall", "-Wno-DECLFILENAME", "-I" + str(COMMON / "generated"), "--Mdir", str(output),
                     str(bench / "st_native_video_sim_top.sv"), str(adapter),
                     str(ST / "st_native_border.sv"), str(native), str(ST / "st_video.sv"),
@@ -103,7 +107,7 @@ def run():
     print(f"DE25 Atari ST simulation directory: {output}", flush=True)
     for name in ("microrom.mem", "nanorom.mem"):
         shutil.copy(CPU / name, output / name)
-    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
                     *["-Wno-" + name for name in WAIVERS],
                     "--top-module", "fes_de25_atari_st_standard", "--Mdir", str(output),
                     "-GBUILD_ID=128'h00112233445566778899aabbccddeeff",

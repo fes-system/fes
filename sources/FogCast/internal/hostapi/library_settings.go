@@ -42,13 +42,21 @@ type librarySettingsService interface {
 }
 
 type settingsWrite struct {
-	PrepareTarget      *string                 `json:"prepare_target"`
-	AttractIdleSeconds *int                    `json:"attract_idle_seconds"`
-	PreferredRegions   *[]string               `json:"preferred_regions"`
-	VideoProfile       *string                 `json:"video_profile"`
-	Libraries          *[]settingsLibraryWrite `json:"libraries"`
-	Targets            *[]settingsTargetWrite  `json:"targets"`
-	SelectedTarget     *string                 `json:"selected_target"`
+	PrepareTarget             *string                  `json:"prepare_target"`
+	AttractIdleSeconds        *int                     `json:"attract_idle_seconds"`
+	PreferredRegions          *[]string                `json:"preferred_regions"`
+	VideoProfile              *string                  `json:"video_profile"`
+	Libraries                 *[]settingsLibraryWrite  `json:"libraries"`
+	AddLibrary                *settingsLibraryAddition `json:"add_library"`
+	ExpectedLibrariesRevision *string                  `json:"expected_libraries_revision"`
+	Targets                   *[]settingsTargetWrite   `json:"targets"`
+	SelectedTarget            *string                  `json:"selected_target"`
+}
+
+type settingsLibraryAddition struct {
+	System              protocol.System `json:"system"`
+	Root                string          `json:"root"`
+	OnlyIfSystemMissing bool            `json:"only_if_system_missing,omitempty"`
 }
 
 type settingsLibraryWrite struct {
@@ -89,6 +97,10 @@ func handleLibrarySettings(w http.ResponseWriter, r *http.Request, service Servi
 			var apiErr *protocol.APIError
 			if errors.As(err, &apiErr) && apiErr.Code == protocol.CodeBadRequest {
 				writeError(w, http.StatusBadRequest, "BAD_REQUEST", "library settings request is invalid")
+				return
+			}
+			if errors.As(err, &apiErr) && apiErr.Code == protocol.CodeStaleRevision {
+				writeError(w, http.StatusConflict, string(protocol.CodeStaleRevision), "library settings changed; reload and retry")
 				return
 			}
 			if errors.Is(err, errInvalidLibrarySettings) {
@@ -138,14 +150,24 @@ func applyLibrarySettingsWrite(r *http.Request, writer librarySettingsService, p
 	if r.Method == http.MethodPut && (patch.AttractIdleSeconds == nil || patch.PreferredRegions == nil) {
 		return errInvalidLibrarySettings
 	}
+	var addLibrary *fogcast.LibraryAddition
+	if patch.AddLibrary != nil {
+		addLibrary = &fogcast.LibraryAddition{
+			System:              patch.AddLibrary.System,
+			Path:                patch.AddLibrary.Root,
+			OnlyIfSystemMissing: patch.AddLibrary.OnlyIfSystemMissing,
+		}
+	}
 	return writer.PatchLibrarySettings(r.Context(), fogcast.LibraryConfigPatch{
-		PrepareTarget:      patch.PrepareTarget,
-		AttractIdleSeconds: patch.AttractIdleSeconds,
-		PreferredRegions:   patch.PreferredRegions,
-		VideoProfile:       patch.VideoProfile,
-		Libraries:          libraryRootsPointer(next.Libraries, patch.Libraries != nil),
-		Targets:            targetConfigsPointer(next.Targets, patch.Targets != nil),
-		SelectedTarget:     patch.SelectedTarget,
+		PrepareTarget:             patch.PrepareTarget,
+		AttractIdleSeconds:        patch.AttractIdleSeconds,
+		PreferredRegions:          patch.PreferredRegions,
+		VideoProfile:              patch.VideoProfile,
+		Libraries:                 libraryRootsPointer(next.Libraries, patch.Libraries != nil),
+		AddLibrary:                addLibrary,
+		ExpectedLibrariesRevision: patch.ExpectedLibrariesRevision,
+		Targets:                   targetConfigsPointer(next.Targets, patch.Targets != nil),
+		SelectedTarget:            patch.SelectedTarget,
 	})
 }
 
@@ -210,6 +232,7 @@ func publicLibrarySettings(settings fogcast.LibraryConfig) map[string]any {
 		"preferred_regions":    regions,
 		"video_profile":        videoProfile,
 		"libraries":            libraries,
+		"libraries_revision":   settings.LibrariesRevision,
 		"targets":              targets,
 		"selected_target":      settings.SelectedTarget,
 		"systems":              platforms,

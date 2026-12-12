@@ -24,7 +24,7 @@ flowchart TD
   subgraph DE25["DE25-Nano (AArch64 Agilex 5)"]
     D25Mgr["ConfigFS Worker + /run/fes-de25-computer.lock\n(permanent-owner kernel, matched receipt)"]
     D25Drv["De25ComputerCoreDriver (BRAM),\nDe25MenuCoreDriver (MENU) & FesGpCoreDriver (standard)\nover DE25 Avalon (0x20010300, de25_core_contract.hpp)"]
-    D25Mem["de25-dma ABI 3 (8 MiB 2-slot scanout)\n+ De25HpsWindow ABI 1 (window machines)"]
+    D25Mem["de25-dma ABI 3 (8 MiB 2-slot scanout)\n+ De25HpsWindow ABI 2 (window machines)"]
   end
 
   Factory -. "constructs & wires" .-> NH
@@ -321,9 +321,15 @@ production MENU integration and timing acceptance remain open.
 
 `OpenDe25HdmiPrShellBundle` (`src/native/de25_hdmi_pr_shell.cpp`) owns raw
 directory and descriptor opening for sealed `de25-hdmi-pr-shell-v1` bundles
-(read-only, `O_NOFOLLOW`, SHA-256 `Recheck()`, STA timing admission, and POF0
-validation). `De25HdmiPrShellSession` (`src/native/de25_hdmi_pr_shell_session.cpp`)
-holds no raw file or MMIO descriptors and orchestrates:
+(read-only, `O_NOFOLLOW`, SHA-256 `Recheck()`, STA timing admission, POF0
+validation, optional `signature.json` Ed25519 metadata/digest validation, and
+trusted-root confinement + `expected_package_id` enforcement when called via the
+daemon `ProductionHardware` overload across
+`/usr/share/mister-runtime/hdmi-pr-shells`,
+`/run/fogcast/fesdata3/hdmi-pr-shells`, and
+`/tmp/fogcast-development/hdmi-pr-shells`). `De25HdmiPrShellSession`
+(`src/native/de25_hdmi_pr_shell_session.cpp`) holds no raw file or MMIO
+descriptors and orchestrates:
 
 1. `Start`: programs `shell.core.rbf` and `persona_idle.rbf` (`0xc0030001`) via
    `FpgaManager::ProgramTwoTierSlot`, then binds/activates/configures/enables
@@ -481,6 +487,72 @@ Full-FPGA exceptions (such as `de25-linux-dreamcast-v1`) tear down child-then-ba
 via `ReleaseConfiguration` once HDMI drains and reload cleanly through
 `Program`; production `NativeHardware` package/daemon dispatch remains separate
 and closed pending managed Kit D25 exact-artifact qualification.
+
+## Dreamcast GD-ROM command aborts
+
+The guest can stop G1 DMA before a sector finishes and write ATA NOP
+(`0x00`) to the command register at `0x005f709c`. The drive leaves its data
+phase immediately. The mailbox completion then discards a staged word
+that G1 has not accepted. The consumed count still includes every word
+that crossed the interface before the command.
+
+After the normal command delay, the drive sets ABRT and CHECK and requests
+an interrupt. A primary status read acknowledges it. Alternate status
+leaves it pending. The disc stays mounted and a new packet starts a fresh
+transfer. Software reset and device reset take precedence over NOP.
+Opcode zero inside a packet still means TEST UNIT READY.
+
+## Dreamcast memory fault recovery
+
+The DE25 Dreamcast disc worker samples the loader status at a 5 ms interval
+between GD-ROM polls, including while the drive is idle. Each sample selects
+the status address under the register lock. Some development images also
+use this cursor for framebuffer readback. The runtime owns the cursor
+throughout play. An independent reader can interleave with a status sample.
+The worker releases the register lock before reporting one fault for its
+generation and exiting.
+Protocol 2 exposes the fault during MENU programming and retains it at idle
+as `io_failed` in phase `transport`, with expected `dreamcast_memory_ok`
+and observed `dreamcast_memory_fault`. Failed recovery keeps the same markers
+on `idle_failed` in phase `recovery` and blocks launch. A lost RUN indication
+has its own `dreamcast_running` and `dreamcast_status_lost` markers so that
+FogCast can confirm input retirement after a successful return to idle
+without diagnosing a memory fault.
+
+The loader's memory error stays latched across STOP. Only a STOP receipt
+can accept ready and held with that bit set (5) as well as clean held (1).
+Running (3 or 7), lost readiness, invalid reads and timeouts cannot authorize
+replacement. The ordinary fault worker retires the core, drains the display
+and reprograms MENU. A fresh explicit launch reopens the media, programs the
+core, clears WRAM and wave RAM, verifies the firmware and checks clean loader
+status before RUN. Each installation permits at most one start attempt.
+
+## Dreamcast framebuffer diagnostics
+
+The local protocol 2 operation `dreamcast_framebuffer` requires
+`runtime_instance`, `package_id` and `expected_generation` from current
+status. Only a running `fes.dreamcast` development session can queue a copy.
+The runtime releases its lifecycle lock while waiting and checks the same
+identity again before returning the image. Success includes one sealed
+memfd with a binary P6 PPM in RGB byte order. Failure returns no descriptor.
+The request has no address, output path or write operation.
+
+The driver accepts one outstanding field. The disc worker checks status at
+both ends of the copy, selects FBR1 at cursor 28, and reads control, size
+and source from 12, 16 and 20. The first read latches one field's metadata.
+Only an enabled, aligned RGB565, packed RGB888 or XRGB8888 layout wholly
+within 8 MiB of VRAM is accepted. Between disc polls the worker selects the
+next address again and reads up to 96 words under its register lock. Stop
+and faults discard unfinished copies. A copy has a three-second deadline.
+A field is a live read, so its contents can tear. Pausing through the
+controller can help with stills. The reader competes for bank B bandwidth.
+
+The separate `menu` diagnostic is usable after restoring the baseline
+runtime. It obtains the existing per-frame MENU grant, checks the kernel's
+displayed slot and completed sequence, copies that slot with a read-only
+mapping, and releases it before returning the image. Two initial black
+publications precede presenter sequence one. The client never reserves a
+back slot or commits a frame. Both paths are local diagnostics.
 
 ## DE25 diagnostic register client
 

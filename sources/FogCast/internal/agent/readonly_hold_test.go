@@ -90,11 +90,12 @@ func (r *readHoldRuntime) InspectGameCoreData(ctx context.Context, _ int64, _ io
 	}
 	return protocol.CoreDataInspection{}, nil
 }
-func (r *readHoldRuntime) ObserveRuntimeInput(ctx context.Context) (*protocol.RuntimeInputIdentity, error) {
+func (r *readHoldRuntime) ObserveRuntimeStatus(ctx context.Context) (protocol.Status, error) {
 	if r.observe != nil {
-		return r.observe(ctx)
+		identity, err := r.observe(ctx)
+		return protocol.Status{State: protocol.StateActive, RuntimeInput: identity}, err
 	}
-	return nil, nil
+	return protocol.Status{}, nil
 }
 
 func sampleMediaRecordID() protocol.MediaRecordIdentity {

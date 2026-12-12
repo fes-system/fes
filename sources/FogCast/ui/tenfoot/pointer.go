@@ -257,16 +257,6 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 			return PointerHit{Kind: PointerBackdrop}
 		}
 		if pane, ok := roomDestGeom(snap); ok && pane.contains(x, y) {
-			if snap.Room.Hero {
-				// Hero buttons do what they say; the rest of the column is Details.
-				primary, secondary := heroButtonRects(snap, pane)
-				if primary.contains(x, y) {
-					return PointerHit{Kind: PointerRoomDestination, KeyID: heroPrimaryKey}
-				}
-				if secondary.contains(x, y) {
-					return PointerHit{Kind: PointerRoomDestination, KeyID: heroSecondaryKey}
-				}
-			}
 			return PointerHit{Kind: PointerRoomDestination}
 		}
 		if hit, ok := snap.Room.Frame.HitAt(float32(x-snap.Room.OffsetX), float32(y-snap.Room.OffsetY)); ok {
@@ -437,14 +427,6 @@ func (a *App) applyPointerFocusLocked(hit PointerHit) {
 		a.focusIndexLocked(hit.Index)
 	case PointerBrowseActions:
 		a.enterBrowseActionsLocked(hit.Index)
-	case PointerRoomDestination:
-		if hit.KeyID == heroPrimaryKey || hit.KeyID == heroSecondaryKey {
-			index := 0
-			if hit.KeyID == heroSecondaryKey {
-				index = 1
-			}
-			a.enterBrowseActionsLocked(index)
-		}
 	case PointerOSK:
 		if hit.KeyID == "" {
 			return
@@ -573,6 +555,7 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 			return
 		}
 		if a.room != nil && hit.KeyID != "" && a.room.Err() == nil {
+			a.roomStartup = roomStartup{}
 			a.room.Activate(hit.KeyID)
 			a.applyRoomActionsLocked()
 			if a.room != nil {
@@ -582,14 +565,6 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 	case PointerBrowseActions:
 		a.handleBrowseActionsLocked(CmdSelect)
 	case PointerRoomDestination:
-		if a.browseActions.open && (hit.KeyID == heroPrimaryKey || hit.KeyID == heroSecondaryKey) {
-			a.handleBrowseActionsLocked(CmdSelect)
-			return
-		}
-		if hit.KeyID == heroPrimaryKey {
-			a.applyRoomDestinationConfirmLocked()
-			return
-		}
 		a.openRoomDetailsLocked()
 	case PointerBackdrop:
 		a.pointerBackdropLocked(now)

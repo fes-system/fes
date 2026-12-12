@@ -688,7 +688,7 @@ def retarget_presenter_loaded(source: bytes) -> tuple[bytes, dict]:
 
 
 VGA_UPSTREAM = "cores/fes-pc386/rtl/pc386_vga.sv"
-VGA_UPSTREAM_SHA256 = "d80f6f1f9ab94c2cf53704efb577a484b284d5b21d541cda4af3f6a17520a1b3"
+VGA_UPSTREAM_SHA256 = "8bf65ea96ef86af99700741114832f9324ebed5d29780df72338c9d42b34a250"
 VGA_EDITS = (
     (b"    input wire cap_waitrequest,\n",
      b"    input wire cap_waitrequest,\n"
@@ -807,7 +807,7 @@ def retarget_vga(source: bytes) -> tuple[bytes, dict]:
 
 
 VGA_SCANOUT_UPSTREAM = "cores/fes-pc386/rtl/pc386_vga_scanout.sv"
-VGA_SCANOUT_UPSTREAM_SHA256 = "e7600d87e8fb8fa024dbec60ad64f59f910b3ccd096228aa00fc9839a819bf1a"
+VGA_SCANOUT_UPSTREAM_SHA256 = "d4e15fd374318670da8bd28a41e10ef150cb78c2aa5a3c9d603db0e45636e3be"
 VGA_SCANOUT_EDITS = (
     (b"    output wire fetch_request,\n"
      b"    output wire [17:0] fetch_beat,\n"

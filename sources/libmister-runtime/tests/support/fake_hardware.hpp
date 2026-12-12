@@ -140,6 +140,12 @@ public:
 		dreamcast_launch_files = files;
 		return dreamcast_prepare_result;
 	}
+    std::function<void(std::future<mister::DreamcastFrame>*)> on_dreamcast_frame;
+    mister::Error QueueDreamcastFrame(std::future<mister::DreamcastFrame>* frame) override {
+        if (!on_dreamcast_frame) return {mister::ErrorCode::unsupported_interface, "missing FBR1"};
+        on_dreamcast_frame(frame);
+        return {};
+    }
 	int dreamcast_prepare_calls = 0;
 	mister::DreamcastLaunchFiles dreamcast_launch_files;
 	mister::Error dreamcast_prepare_result;
@@ -216,10 +222,12 @@ public:
 		return hdmi_pr_shell_status_error;
 	}
 	mister::HardwareResult StartHdmiPrShell(const std::string& bundle_dir,
+		const std::string& expected_package_id,
 		std::uint64_t timeout_ms, mister::HdmiPrShellStatus* output) override {
 		(void)timeout_ms;
 		++hdmi_pr_shell_start_calls;
 		hdmi_pr_shell_bundle_dir = bundle_dir;
+		hdmi_pr_shell_expected_package_id = expected_package_id;
 		if (on_hdmi_pr_shell_start) on_hdmi_pr_shell_start();
 		if (hdmi_pr_shell_start_result.error.ok()) {
 			hdmi_pr_shell_status.supported = true;
@@ -228,6 +236,9 @@ public:
 			hdmi_pr_shell_status.window_open = false;
 			hdmi_pr_shell_status.core_running = false;
 			hdmi_pr_shell_status.active_persona_id = 0xc0030001u;
+			if (!expected_package_id.empty()) {
+				hdmi_pr_shell_status.package_id = expected_package_id;
+			}
 			hdmi_pr_shell_status.active_persona = "idle";
 			hdmi_pr_shell_status.active_core_id = "fes.menu";
 			hdmi_pr_shell_status.personas = {"idle", "zx81", "486sx"};
@@ -315,6 +326,7 @@ public:
 	int hdmi_pr_shell_stop_to_idle_calls = 0;
 	int hdmi_pr_shell_shutdown_calls = 0;
 	std::string hdmi_pr_shell_bundle_dir;
+	std::string hdmi_pr_shell_expected_package_id;
 	std::string hdmi_pr_shell_last_persona;
 	bool hdmi_pr_shell_last_window = false;
 	mister::Error EjectComputerMedia(std::uint8_t unit) override
