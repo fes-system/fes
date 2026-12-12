@@ -1823,7 +1823,7 @@
     },
     {
       "id": "sim.pc286",
-      "label": "PC/AT 286 (CPU simulation)",
+      "label": "PC/AT 286 (simulation)",
       "tier": "reference",
       "covers": [
         "fes-pc286"
@@ -1834,13 +1834,14 @@
       "in_bootstrap_image": false,
       "oss_lock": null,
       "board": "none",
-      "router": "No place-and-route producer. `make sim-fes-pc286` runs the timing probe.",
-      "quartus": "No Quartus flow for this slice.",
-      "features": "First-party 80286 timing slice with cold-start trace replay and a FreeDOS kernel handoff in a diagnostic disk fixture.",
-      "notes": "Simulation only. Historical timing, DOS prompt, Ultima VI audio, packaging and hardware acceptance remain open.",
+      "router": "No package recipe. Run `make sim-fes-pc286` for the CPU, motherboard and speaker tests.",
+      "quartus": "DE10-Nano timing diagnostic only. `make pc286-de10-timing` checks the TimeQuest report after compilation.",
+      "features": "First-party real-mode 80286 with a 12 MHz NEAT timing model, Harris trace replay, FreeDOS, VGA, AT keyboard, ATA and PC speaker.",
+      "notes": "Simulation reaches the DOS prompt and plays the Ultima VI lute. Continuous physical timing, protected mode, FPGA timing closure, packaging and hardware acceptance remain open.",
       "evidence": [
         "sources/misteross/cores/fes-pc286/README.md",
-        "sources/misteross/cores/fes-pc286/sim/speaker_tb.sv"
+        "sources/misteross/cores/fes-pc286/sim/native_tb.cpp",
+        "sources/misteross/cores/fes-pc286/sim/pc286_system_tb.cpp"
       ],
       "oss_note": "No toolchain lock. This directory is not a bitstream.",
       "tier_role": "reference",

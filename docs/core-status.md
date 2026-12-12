@@ -483,11 +483,14 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 
 The [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
 has a first-party real-mode CPU and a separate SPK286 control. The CPU
-matches 936 selected Harris traces and 40,814 cases in the expanded run.
-The wider check matches 81,847 of 82,063, with 216 one-clock differences.
-The zero-wait CPU finishes three [TOPBENCH instruction streams](../sources/misteross/cores/fes-pc286/README.md#timing-against-12-mhz-machine-reports)
-faster than the published 12 MHz 286 results. Warm timing, protection
-and remaining opcodes are open.
+matches 936 selected Harris traces and 40,814 in the expanded run.
+The wider check matches 81,847 of 82,063. A separate [MOV replay](../sources/misteross/cores/fes-pc286/README.md#register-and-memory-mov-timing)
+matches 120 selected cases and 17,481 of 17,510 in the full run. Both
+wide runs still fail on one-clock differences. The [12 MHz NEAT model](../sources/misteross/cores/fes-pc286/README.md#at-bus-and-refresh)
+with one RAM wait falls inside the published ranges for two of three
+[TOPBENCH instruction streams](../sources/misteross/cores/fes-pc286/README.md#timing-against-12-mhz-machine-reports).
+Effective addressing takes 5.9% less time than the fastest submission.
+Warm timing, protection and remaining opcodes are open.
 
 The [native AT tests](../sources/misteross/cores/fes-pc286/README.md#freedos-through-the-at-disk-controller)
 boot FreeDOS from the pinned floppy and a partitioned FAT16 drive through
@@ -496,14 +499,21 @@ and IRQ1. The integrated fixture checks VGA pixels, PIT2, keyboard input,
 ATA write and readback, A20 and extended memory using LOADALL.
 
 The first-party CPU created a character through the Ultima VI launcher
-in the diagnostic fixture. The 12 MHz AT simulation loaded that save
+in the diagnostic fixture. The 12 MHz NEAT simulation loaded that save
 from FreeDOS with XMS, reached the opening battle and played Iolo's lute.
-A separate in-game save reloaded on a fresh boot. Keys 6 and 1 measured
-930.20 and 555.55 Hz, 3.40% and 3.14% below the historical 12.5 MHz 86Box
-recording. See the [speaker and port 61h comparison](../sources/misteross/cores/fes-pc286/README.md#native-at-results)
-for the isolated 12 MHz interpreter test. The [standalone DOS probe](../sources/misteross/cores/fes-pc286/README.md#standalone-dos-probe)
-measures calibration and plays three control tones without the game.
-A physical 12 MHz lute comparison and FPGA package remain open.
+A separate in-game save reloaded on a fresh boot. The [speaker and port
+61h measurements](../sources/misteross/cores/fes-pc286/README.md#native-at-results)
+give 860.55 and 513.73 Hz for keys 6 and 1. The game selected 17 delay
+iterations. Median port read-to-write time was 22 guest clocks.
+The [DOS probes](../sources/misteross/cores/fes-pc286/README.md#standalone-dos-probe)
+exercise the gate pattern and calibration without game files.
+A physical 12 MHz lute comparison remains open.
+
+The [DE10 system diagnostic](../sources/misteross/cores/fes-pc286/README.md#de10-system-diagnostic)
+passed simulation with the GP mailbox, all three DDR ports, 720p display,
+speaker PCM and disk write and readback. The Quartus fit missed the
+100 MHz system clock by 15.555 ns. Timing closure, packaging and kit
+validation remain open.
 
 ## pc386 machine, phases M1 to M5
 

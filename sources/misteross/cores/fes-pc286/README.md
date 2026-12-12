@@ -170,8 +170,11 @@ the same time with HLT or the timed probe's continuation after the loop.
 
 These are guest clocks per warm taken iteration. With zero waits the
 12 MHz 86Box interpreter gave 29 / 29, 18 / 18 and 27 / 27 respectively.
-The odd delay and both compare-first cases still diverge. The previous
-RTL took 31 clocks for calibration and 20 / 21 for the delay.
+With three-clock RAM the interpreter gave 36 / 36, 23 / 23 and
+36 / 36. It does not show the same alignment sensitivity. With one
+wait, the native even delay and calibration are each one clock faster.
+The previous RTL took 31 clocks for calibration and 20 / 21 for the
+delay without waits.
 The cold fall-through branch captures put the following HLT
 notification at T13. The warm path uses the 286 manual's three-clock
 fall-through time. Warm instruction overlap and motherboard timing still
@@ -470,6 +473,29 @@ is compiled directly by Quartus. A successful compile alone cannot
 establish timing. Inspect all corners of `top.sta.rpt`. The diagnostic
 has no package identity, seal or install target.
 
+The system simulation at `66f2c485d` passed, including 691,140 bright
+pixels in the presentation check. Its Cyclone V fit **failed timing**.
+All three trials used the same device, clocks and constraints. The last
+two are isolated experiments. Neither change is enabled in the core.
+
+| Trial | ALMs | Worst system setup slack | System TNS at that corner |
+| --- | ---: | ---: | ---: |
+| `66f2c485d` | 11,174 | −15.555 ns | −30,602.248 ns |
+| Parallel prefix decode | 11,489 | −16.109 ns | −30,797.877 ns |
+| Registered decode between CPU enables | 11,069 | −14.861 ns | −28,722.297 ns |
+
+At 100 °C the original fit had 5,390 failing setup endpoints. Its
+longest path runs from the partial instruction count through the
+decoder and bus controls to the memory address. RTC readback into the
+CPU, disk CRC and VGA scanout also missed timing. In the staged
+experiment, the original and registered decoders agreed on every CPU
+enable in the bus and system simulations. The worst path moved to RTC
+readback into the register file. At −40 °C the staged design still
+had 4,882 failing setup endpoints. The original report also shows
+two unconstrained input ports and 34 unconstrained output ports.
+Hardware qualification still needs full I/O coverage, timing closure
+and a sealed artifact.
+
 ## FreeDOS and the diagnostic game fixture
 
 The native simulation runs the unmodified FAT12 boot sector from the
@@ -647,23 +673,20 @@ measurements on several notes. The WAV supplies no ISA or gate timing.
 
 #### Standalone DOS probe
 
-[WARM286.COM source](sim/warm286.S) provides a timing control for an
-AT owner without the game. Build it on a host with GNU binutils from
-`sources/misteross`.
+[The DOS probes](sim/warm286.S) run without game files. Build both
+with GNU binutils for x86 from `sources/misteross`.
 
 ```sh
-mkdir -p build/sim/fes-pc286-native
-as --32 cores/fes-pc286/sim/warm286.S -o build/sim/fes-pc286-native/warm286.o
-ld -m elf_i386 -Ttext=0x100 --oformat=binary -o build/sim/fes-pc286-native/WARM286.COM \
-    build/sim/fes-pc286-native/warm286.o
+make pc286-probes
 ```
 
-Run `WARM286` from real-mode DOS on a 12 MHz AT with the standard BIOS
-timer rate and an idle speaker. Record the three test tones, the output
-line and the machine details listed above. The probe temporarily chains
-INT 1Ch, uses PIT channel 2 in mode 3 with divisor 60, and exits with the
-speaker gate off and the original interrupt vector restored. It leaves
-the new channel 2 divisor in place. It does not write to disk.
+Copy `build/sim/fes-pc286-native/LUTE286.COM` and `WARM286.COM` to a
+12 MHz AT. Use real-mode DOS, the standard BIOS timer rate and an idle
+speaker. Run each separately. Record the printed line, speaker audio
+and machine details listed above. Both probes temporarily chain
+INT 1Ch, use PIT channel 2 in mode 3 with divisor 60, and exit with the
+speaker gate off and the original interrupt vector restored. They leave
+the new channel 2 divisor in place. They make no disk writes.
 
 | Field | Guest measurement |
 | --- | --- |
@@ -674,11 +697,48 @@ the new channel 2 divisor in place. It does not write to disk.
 
 Each block test spans four ticks and completes its last block, so keep
 the raw counts. IRQ and block overheads contribute. Each tone has 2,000
-port B updates with a 32-pass square envelope and a final disable. Compare
-it only with other runs of this probe. It does not play an Ultima VI note.
+port B updates and a final disable. `--probe warm286` and `--probe lute286`
+verify the exact gate sequence and number of notes on a CSV trace.
 
-The NEAT model at `0fb4ab6d4` printed `WARM286 C=17927 E=00222 O=00213 Q=00137 N=00017`
-under FreeDOS. Each of the three control tones measured 801.7 Hz.
+##### LUTE286
+
+The four bursts use a 16-bit phase accumulator and falling threshold
+based on the [FES U6CAL3 benchmark](../../../../docs/validation/2026-11-15-pc386-u6-lute-pitch-cause/summary.md).
+For every pass, increase phase by 2,620 for key 6 or 1,558 for key 1,
+open the gate if the unsigned phase exceeds the threshold, then reduce
+the threshold by 20. Both words wrap. Each burst starts at zero phase
+and threshold 20,000. The order is 6, 1, 6, 1. This runs the loop in
+isolation with DOS timer interrupts and no graphics or game logic.
+
+With one RAM wait on `66f2c485d`, the DOS test printed
+`LUTE286 C=17927 E=00222 O=00213 Q=00137 N=00017`.
+The four speaker pitches were 861.71, 514.24, 861.72 and 514.13 Hz.
+The probe and full game matched on all 8,004 gate values including
+disables. Both had medians of 22 clocks from read to write and 560
+between writes on each note. The largest corresponding speaker
+pitch difference was 1.25 Hz. Interrupt phase and code layout can vary.
+Compare the same program on both machines.
+
+##### WARM286
+
+This control plays three bursts of a 32-pass square envelope. Compare
+it only with other WARM286 runs.
+
+The 12 MHz NEAT simulation on `66f2c485d` ran the same binary under
+FreeDOS with two 82C212 DRAM settings. The second test selected zero
+waits after DOS started. Each row matched all 6,003
+expected gate values including the three final disables.
+
+| RAM waits | C | E | O | Q | N | Three measured speaker frequencies (Hz) |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 17,927 | 222 | 213 | 137 | 17 | 801.89, 801.70, 801.69 |
+| 0 | 21,827 | 270 | 256 | 171 | 21 | 804.75, 804.82, 804.76 |
+
+The zero-wait run used the same COM file in the game's DOS environment.
+The first run used the standalone disk below. The calibration count
+moves by nearly 22% while the control tone moves by less than 0.4%.
+Capture the printed line along with the sound.
+
 The earlier AT simulation printed
 `WARM286 C=22713 E=00285 O=00270 Q=00178 N=00022` on both CPU revisions
 `7f240eb9a` and `67a9a3102`. Both runs returned to the command prompt.
@@ -692,21 +752,88 @@ directory called `ULTIMA6` after AUTOEXEC returns, so this creates an
 empty directory on a fresh fixture. The inbox stops the run there.
 
 ```sh
-make pc286-video-build
+make pc286-video-build pc286-probes
 b=build/sim/fes-pc286-native
-w=$(mktemp -d "$b/warm.XXXXXXXX")
+probe=LUTE286  # or WARM286
+w=$(mktemp -d "$b/probe.XXXXXXXX")
 cp "$b/video/bios.bin" "$b/video/vgabios.bin" "$w/"
 python3 cores/fes-pc286/sim/build_fixed.py --download --output "$w/pc.img"
-mcopy -i "$w/pc.img@@32256" "$b/WARM286.COM" ::WARM286.COM
-printf '@ECHO OFF\r\nWARM286\r\nVER\r\n' >"$w/AUTOEXEC.BAT"
+mcopy -i "$w/pc.img@@32256" "$b/$probe.COM" "::$probe.COM"
+printf '@ECHO OFF\r\n%s\r\nVER\r\n' "$probe" >"$w/AUTOEXEC.BAT"
 mcopy -o -i "$w/pc.img@@32256" "$w/AUTOEXEC.BAT" ::AUTOEXEC.BAT
 mmd -i "$w/pc.img@@32256" ::ULTIMA6
 printf 'stop\n' >"$w/stop"
 PC286_AT_INBOX="$w/stop" "$b/video/obj/Vnative_board" "$w" "$w/pc.img" 3000000 ''
-python3 cores/fes-pc286/sim/lute_trace.py "$w"/capture.*/speaker.csv --wav "$w/control.wav"
+python3 cores/fes-pc286/sim/lute_trace.py "$w"/capture.*/speaker.csv \
+    --probe "$(printf '%s' "$probe" | tr A-Z a-z)" --wav "$w/control.wav"
 ```
 
 #### Native AT results
+
+On `66f2c485d` the integrated 12 MHz AT booted FreeDOS with FDXMS286
+and `DOS=HIGH` from FAT16. It loaded the character from the launcher
+test, reached the opening fight and used the [lute sequence](sim/ultima6-lute.hid)
+through the 8042. The PC speaker was selected, with background music
+disabled. The game, save and disk stay private.
+
+At one DRAM wait the game counted 17,927 calibration iterations in a BIOS
+tick. It stored CAL=430 and selected 17 delay iterations by integer
+division by 24. A second boot set the DRAM wait bit to zero from DOS and
+then ran WARM286 and the game. The game counted 21,828, stored CAL=523
+and selected 21. This matches the standalone probe's delay count at each
+setting. Only the one-wait run continued through the four notes.
+
+The 379,000,000-clock replay finished with 62 keyboard reads, 2,081
+frames and no video underflows or drops. The guest played 6, 1, 6, 1.
+Each row averages two notes. Gate Hz uses bit 1 of port `61h`. Speaker Hz uses the digital PIT-gated output.
+Each pitch includes the final disable. Timings are guest clocks.
+Each note has 2,000 read/write pairs and 1,999 write intervals before
+the separate disable pair.
+
+| Key | Speaker Hz | Gate Hz | Median read to write | Median between writes | Mean between writes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 6 | 860.55 | 861.41 | 22 | 560 | 560.51 |
+| 1 | 513.73 | 513.92 | 22 | 560 | 560.44 |
+
+At 12 MHz, 22 clocks take 1.83 µs and 560 clocks take 46.67 µs.
+Compared with the [12 MHz 86Box interpreter](#isolated-port-timing-at-12-mhz)
+with three-clock memory and its own calibration, the gate rates are
+0.88% lower for both keys. When both use 17 delay iterations the
+differences grow to 5.21% and 5.01% respectively. The two runs reach
+similar pitches when each selects its own delay.
+
+The speaker frequencies are 10.63% and 10.43% below the
+[12.5 MHz 86Box Award SCAT recording](../../../../docs/validation/2026-11-14-pc386-u6-u7-reference/summary.md#pitch-result).
+Both fall outside that study's ±5.9% band. That recording uses a
+different chipset, memory timing and clock. Neither comparison is
+a measured error against a physical 12 MHz 286.
+
+##### Walking after combat
+
+A separate private disk copy used a post-combat save prepared in DOSBox
+through normal game controls, with sound turned off. All measured play
+ran on the native 12 MHz AT from a fresh FreeDOS boot. The simulator
+delivered 100 taps, one every 1,200,000 guest clocks. The sequence
+repeated Down, Right, Up, Left from clock 180,000,000 after launch.
+There were no speaker edges during this run.
+
+The observer matched the starting party and 24 further actor positions
+from the save to a single table in guest RAM, then sampled the
+[Avatar's packed coordinates](https://github.com/scummvm/scummvm/blob/master/engines/ultima/nuvie/actors/actor_manager.cpp#L98-L126)
+every millisecond. It counted moves to adjacent tiles with no change of
+level and required a stable position for two samples. There were
+21 steps in ten seconds, or 2.10 steps/s. The median interval was
+474 ms (2.11 steps/s), and the first-to-last rate was 2.07 steps/s.
+One further step arrived 85 ms after the window ended.
+
+The [earlier 12.5 MHz 86Box study](../../../../docs/validation/2026-11-14-pc386-u6-u7-reference/summary.md#walk-result)
+found 2.31–3.00 steps per second by median screen-scroll spacing at
+the same nominal input rate. The save, input delivery, sound setting
+and counting methods can affect this comparison. One ten-second
+window measures responsiveness for this sequence. The game can skip
+inputs, and this result cannot establish an overall CPU speed ratio.
+
+##### Earlier motherboard model
 
 CPU revision `67a9a3102` booted FreeDOS from FAT16 with FDXMS286 and
 `DOS=HIGH`, ran `GAME.EXE`, rendered the opening battle and accepted the
@@ -734,9 +861,9 @@ on RAM writes observed the game increment its counter 22,713 times and
 store CAL=545, giving 22 delay iterations by integer division by 24.
 The earlier snapshot had CAL=509 and 21 iterations.
 
-The new speaker frequencies are 3.40% and 3.14% below the
+These earlier speaker frequencies were 3.40% and 3.14% below the
 [historical 12.5 MHz 86Box Award SCAT recording](../../../../docs/validation/2026-11-14-pc386-u6-u7-reference/summary.md#pitch-result).
-Both are inside that study's ±5.9% band. This comparison uses two
+Both were inside that study's ±5.9% band. This comparison uses two
 short notes per key and a digital trace. The historical study used a
 longer sequence and recorded audio. The [calibration study](../../../../docs/validation/2026-11-15-pc386-u6-lute-pitch-cause/summary.md)
 explains why scaling the recording linearly by clock speed is unreliable.
@@ -746,26 +873,36 @@ explains why scaling the recording linearly by clock speed is unreliable.
 A local [86Box v6.0](https://github.com/86Box/86Box/tree/4fef696a4eead1d55a28d6ac0e5bd2864e5454da)
 interpreter test ran the game's note routine from its first port read
 through speaker disable. It used the Intel 286 row with its speed changed
-to exactly 12 MHz, one configured wait state (two-clock memory), no FPU
-and an empty prefetch queue. Starting states came from a separate AT run
+to exactly 12 MHz, no FPU and an empty prefetch queue.
+[The interpreter's wait setting](https://github.com/86Box/86Box/blob/4fef696a4eead1d55a28d6ac0e5bd2864e5454da/src/cpu/cpu.c#L4290-L4326)
+of 1 gives two clocks per access. The row default (0) and setting 2
+both give three clocks for fetch, read and write. These two settings
+matched each other on every event. Starting states came from an AT run
 on `89ff78134`. For key 1 the snapshot preceded a sound effect. Replaying
 the native guest through that effect and one timer interrupt matched 17
 port events up to the note entry. Only the loop itself was timed on
 86Box. The comparison uses interpreter callbacks, without a running
 motherboard, interrupts during the loop or a rendered speaker waveform.
 
-| 86Box gate test | Key | Gate Hz | Read to write | Write to write |
+| 86Box memory and delay count | Key | Gate Hz | Read to write | Write to write |
 | --- | ---: | ---: | ---: | ---: |
-| Original count 21 | 6 | 1002.88 | 16 | 476 |
-| Original count 21 | 1 | 597.35 | 14 | 489 |
-| Recalibrated count 22 | 6 | 967.12 | 16 | 494 |
-| Recalibrated count 22 | 1 | 575.40 | 14 | 507 |
+| Two clocks, original count 21 | 6 | 1002.88 | 16 | 476 |
+| Two clocks, original count 21 | 1 | 597.35 | 14 | 489 |
+| Two clocks, calibrated count 22 | 6 | 967.12 | 16 | 494 |
+| Two clocks, calibrated count 22 | 1 | 575.40 | 14 | 507 |
+| Two clocks, NEAT count 17 | 6 | 1183.71 | 16 | 404 |
+| Two clocks, NEAT count 17 | 1 | 703.02 | 14 | 417 |
+| Three clocks, calibrated count 18 | 6 | 869.03 | 17 | 551 |
+| Three clocks, calibrated count 18 | 1 | 518.47 | 14 | 560 |
+| Three clocks, NEAT count 17 | 6 | 908.78 | 17 | 528 |
+| Three clocks, NEAT count 17 | 1 | 541.01 | 14 | 537 |
 
-The interpreter ran 22,728 calibration iterations in a nominal BIOS tick
-without interrupt overhead, giving 22 by the same integer arithmetic.
-The recalibrated test substitutes only that count. All 8,004 values of
+Without interrupt overhead the interpreter ran 22,728 calibration
+iterations with two-clock memory and 18,309 with three-clock memory in
+a nominal BIOS tick. The game arithmetic gives 22 and 18 respectively.
+Each test substitutes only the indicated count. All 8,004 values of
 the low two output bits match each profile, including four disables.
-The integrated AT gate rates are 3.66% and 3.54% below the count-22
+The earlier AT gate rates were 3.66% and 3.54% below the count-22
 interpreter results.
 
 Replaying the same two count-22 snapshots on the native CPU with
@@ -773,9 +910,40 @@ zero-wait RAM and no interrupts isolates the I/O cost. With immediate
 I/O responses the mean interval between writes is 502.00 and 502.01
 clocks, compared with 500.49 and 500.53 on 86Box. Eight Tc waits on
 each IN and OUT bring the means to 518.00 and 518.01 and the medians to
-515 and 521. The AT bus test observes those eight waits on direct port
-B transfers. No physical 12 MHz capture establishes the appropriate
+515 and 521. The earlier bus model used those eight waits on direct port B
+transfers. No physical 12 MHz capture establishes the appropriate
 waits, interrupt timing or pitch for a particular motherboard.
+
+##### Cost of RAM, I/O and refresh
+
+For the NEAT comparison, the same private snapshots started at the note
+entry with N fixed at 17. The native CPU ran with immediate responses at
+port B, then the native AT ran with the real RTL port controller, first
+without PIT1 refresh and then with PIT1 in mode 2, divisor 18. The AT
+test used a small reset sequence to set the chipset fields, PIT and
+entry registers. There were no interrupts during the isolated loop.
+Each profile matched all 2,001 gate writes per key including disable.
+
+| Isolated 12 MHz run | Key 6 mean clocks | Key 1 mean clocks | Key 6 gate Hz | Key 1 gate Hz |
+| --- | ---: | ---: | ---: | ---: |
+| 86Box, two-clock RAM | 410.49 | 410.53 | 1183.71 | 703.02 |
+| 86Box, three-clock RAM | 532.49 | 532.52 | 908.78 | 541.01 |
+| Native CPU, zero RAM waits | 412.00 | 412.01 | 1179.27 | 700.34 |
+| Native CPU, one RAM wait | 510.00 | 510.01 | 946.84 | 564.89 |
+| AT, one wait, ISA ports | 533.00 | 533.01 | 907.95 | 540.41 |
+| AT, one wait, ISA ports and refresh | 559.85 | 559.78 | 862.54 | 514.57 |
+
+Each mean covers the 1,999 intervals between loop writes. One RAM wait
+adds about 98 clocks per pass, ISA timing adds 23 and refresh adds about
+27. With three-clock memory and the same N, the AT without refresh
+and the interpreter differ by about half a clock on average. Their
+individual IN-to-OUT timings still differ. The AT's lower calibrated
+count offsets much of the cost of refresh in this comparison.
+
+At zero RAM waits, with ISA and refresh and the game's own N=21,
+the AT measured 533.13 clocks for both keys and gate rates of 907.77
+and 540.29 Hz. That last result is an isolated gate measurement. It
+does not measure the speaker output on the zero-wait machine.
 
 A separate Ctrl+S and Y test on `df19a2afe` wrote 85 ATA sectors to a
 private copy. Five files in `SAVEGAME` changed and the other 237 game
