@@ -144,6 +144,12 @@ The SR.FD gate distinguishes a general FPU-disable exception (0x800)
 from a delay-slot FPU-disable exception (0x820). The handler may clear FD
 in SSR and use RTE to retry.
 
+Scalar arithmetic shares the register file's read port across decode and
+execute. FMAC reads FRm at decode and FR0 at execute. As the multiplier
+accepts those operands, the CPU captures the old FRn for classification
+on the following cycle. Register moves and sign changes prepare their
+result at execute. Only commit updates the scalar destination.
+
 FADD, FSUB, FMUL, FDIV, and FSQRT share classification, rounding, and
 result packing for single and double precision. Classification registers
 the exponent and significand comparisons before selecting the add/subtract

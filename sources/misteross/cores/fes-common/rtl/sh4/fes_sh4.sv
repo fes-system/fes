@@ -33,7 +33,8 @@ module fes_sh4 #(
     typedef enum logic [5:0] {
         ISSUE, DECODE, EXECUTE, DATA_TRANSLATE, DATA_TLB_WAIT, DATA_REQ, DATA_WAIT,
         COMMIT, EXCEPTION, INTEGER_RESULT, MUL_PRODUCTS, MUL_SUM, MUL_RESULT,
-        MAC_READ, MAC_LOW, MAC_HIGH, BYTE_MODIFY, SQ_ACCESS, SQ_WORD, SQ_SEND, FP_RESULT, FP_SECOND, FP_LHS, FP_ADDEND, FP_START, FP_WAIT, FP_CHECK, FP_RETIRE,
+        MAC_READ, MAC_LOW, MAC_HIGH, BYTE_MODIFY, SQ_ACCESS, SQ_WORD, SQ_SEND,
+        FP_SECOND, FP_START, FP_WAIT, FP_CHECK, FP_RETIRE,
         FP_VECTOR_LHS, FP_VECTOR_RHS, FP_VECTOR_WRITE, UBC_REG, UBC_FINISH, ASLEEP, STOP
     } stage_t;
     typedef enum logic [1:0] {BUS_IDLE, BUS_SEND, BUS_REPLY} bus_state_t;
@@ -901,8 +902,8 @@ module fes_sh4 #(
                                            {ir[11:10], fp_vector_lane[0], 1'b0} : {ir[11:10], fp_vector_lane};
             in_stage(stage, FP_VECTOR_RHS): fp_read_number = fp_vector_matrix ? {fp_vector_lane, fp_vector_row} :
                                            {ir[9:8], fp_vector_lane};
-            in_stage(stage, FP_LHS): fp_read_number = fp_lhs_register;
-            in_stage(stage, FP_ADDEND): fp_read_number = n;
+            in_stage(stage, EXECUTE): fp_read_number = fp_lhs_register;
+            in_stage(stage, FP_START): fp_read_number = n;
             in_stage(stage, DECODE): fp_read_number = fp_decode_register;
             default: fp_read_number = 4'b0;
         endcase
@@ -922,16 +923,18 @@ module fes_sh4 #(
                  (decoded == FLOAT_OP && !(ir[3:0] == 4'hd && (ir[7:4] inside {4'h1, 4'hf}))));
         end
     end
-    // Capture transient FPU operands from their own stage. The FPU start
-    // and architectural writes still depend on the execution state machine.
+    // The single read port supplies FRm at DECODE and FRn (FR0 for
+    // FMAC) at EXECUTE. FMAC reads the old destination at FP_START.
+    // The arithmetic unit first uses that addend in CLASSIFY, one
+    // edge after it accepts the two multiplicands.
     always_ff @(posedge clk) begin
         if (in_stage(stage, DECODE) || in_stage(stage, FP_VECTOR_RHS))
             fp_source <= fp_read_value;
-        if (in_stage(stage, FP_LHS))
+        if (in_stage(stage, EXECUTE) && op == FLOAT_ARITH)
             fp_lhs <= (fp_transfer inside {3'd3, 3'd5}) ? {32'b0, fpul} : fp_read_value;
         else if (in_stage(stage, FP_VECTOR_LHS))
             fp_lhs <= fp_read_value;
-        if (in_stage(stage, FP_ADDEND))
+        if (in_stage(stage, FP_START) && fp_transfer == 7)
             fp_addend <= fp_read_value[31:0];
         // The second matrix pair remains in fp_lhs. Keep only the first
         // pair separately for both row groups.
@@ -962,7 +965,7 @@ module fes_sh4 #(
                 else if (fp_wait_arith && fp_arith_done)
                     fp_result <= fp_arith_value;
             end
-            in_stage(stage, FP_RESULT): begin
+            in_stage(stage, EXECUTE): if (op == FLOAT_OP) begin
                 fp_result <= fp_source;
                 if (ir[3:0] == 4'hd) begin
                     case (ir[7:4])
@@ -1939,10 +1942,10 @@ module fes_sh4 #(
     // without gating a store-queue or ALU result by fetch faults.
     assign commit_next = !core_reset && !ubc_trap &&
         ((in_stage(stage, EXECUTE) && !ubc_wait && !execute_fault && !execute_memory &&
-            !(op inside {FLOAT_OP, FLOAT_VECTOR, FLOAT_TRIG, FLOAT_ARITH, INTEGER, MULTIPLY})) ||
+            !(op inside {FLOAT_VECTOR, FLOAT_TRIG, FLOAT_ARITH, INTEGER, MULTIPLY})) ||
          (in_stage(stage, FP_RETIRE) && !fp_retire_trap && op != FLOAT_VECTOR) ||
          (in_stage(stage, FP_VECTOR_WRITE) && (!fp_vector_matrix || fp_vector_row == 3)) ||
-         in_stage(stage, FP_RESULT) || in_stage(stage, INTEGER_RESULT) ||
+         in_stage(stage, INTEGER_RESULT) ||
          (in_stage(stage, MUL_RESULT) && op != MAC) || in_stage(stage, MAC_HIGH) ||
          (in_stage(stage, DATA_TRANSLATE) && !translate_address_error && !ubc_finish_access &&
             (translation_immediate || (!cache_array && !ubc_selected && (qacr_register || (ccn_access && op != MAC))))) ||
@@ -2211,14 +2214,10 @@ module fes_sh4 #(
                     if (execute_memory) begin
                         area7_access <= 0;
                         stage <= stage_code(DATA_TRANSLATE);
-                    end else if (op == FLOAT_OP) begin
-                        stage <= stage_code(FP_RESULT);
                     end else if (op == FLOAT_VECTOR) begin
                         stage <= stage_code(FP_VECTOR_LHS);
-                    end else if (op == FLOAT_TRIG) begin
+                    end else if (op == FLOAT_TRIG || op == FLOAT_ARITH) begin
                         stage <= stage_code(FP_START);
-                    end else if (op == FLOAT_ARITH) begin
-                        stage <= stage_code(FP_LHS);
                     end else if (op == INTEGER) begin
                         stage <= stage_code(INTEGER_RESULT);
                     end else if (op == MULTIPLY) begin
@@ -2226,12 +2225,6 @@ module fes_sh4 #(
                     end else begin
                         stage <= stage_code(COMMIT);
                     end
-                end
-                in_stage(stage, FP_LHS): begin
-                    stage <= fp_transfer == 7 ? stage_code(FP_ADDEND) : stage_code(FP_START);
-                end
-                in_stage(stage, FP_ADDEND): begin
-                    stage <= stage_code(FP_START);
                 end
                 in_stage(stage, FP_VECTOR_LHS): begin
                     if (!fp_matrix_op || fp_vector_lane[0])
@@ -2262,7 +2255,6 @@ module fes_sh4 #(
                     if (!fp_vector_matrix || fp_vector_row == 3)
                         stage <= stage_code(COMMIT);
                 end
-                in_stage(stage, FP_RESULT): stage <= stage_code(COMMIT);
                 in_stage(stage, FP_SECOND): begin
                     fp_second <= 1'b1;
                     stage <= sq_region ? stage_code(SQ_ACCESS) : stage_code(DATA_REQ);
