@@ -482,33 +482,25 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 ## PC/AT 286 CPU development
 
 The [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
-has a first-party RTL timing slice that matches 872 Harris 286 cold-start
-captures and a separate SPK286 speaker control. In a diagnostic ROM and RAM
-fixture, the FreeDOS FAT12 loader loads `KERNEL.SYS`. Its kernel unpacks
-itself, relocates to high conventional memory and reaches the `A:\>`
-prompt. FreeCOM accepts `TYPE FESXT.TXT` through the fixture's BIOS
-keyboard ring and reads the file from the floppy image. Neither path is an
-installable package. The AT fixture also boots through native PIT/PIC IRQ0
-delivery. An opt-in private simulation launches Ultima VI from an in-memory
-copy of a FAT16 image. The guest renders the title and main menu with AT
-timer interrupts and asset decompression. The AT fixture's 8042 A20 and BIOS
-memory services let FreeDOS load a 286 XMS driver and run DOS in the HMA.
-The guest loads a private character save, renders the opening battle and
-accepts Iolo's inventory and lute commands. The trace captured the game's
-port `61h` writes, and initializing PIT channel 2 in the AT boot ROM
-restored the simulated lute output. The original notes measured roughly 13% below
-the historical 12.5 MHz 86Box capture. See the [paired note and timing
-measurements](../sources/misteross/cores/fes-pc286/README.md#ultima-vi-lute-capture).
-The longer [native AT boot test](../sources/misteross/cores/fes-pc286/README.md#freedos-through-the-at-disk-controller)
-boots the pinned FreeDOS floppy and a partitioned FAT16 disk through
-the shared ATA controller. Both use the 286 motherboard's individual
-PIC acknowledges and verify `TYPE FESXT.TXT` through the 8042 and IRQ1.
-The integrated VGA test loads a COM program from FAT16, verifies the
-high memory area and A20 gate, copies data into extended RAM through
-real-mode LOADALL and REP MOVSW, checks all mode 13h pixels, exercises PIT2
-and receives F4 and Right through the keyboard controller. The game
-measurements above used the separate diagnostic disk and keyboard services.
-Physical-board timing and package integration remain open.
+has a first-party real-mode CPU and a separate SPK286 control. The CPU
+matches 872 selected Harris traces and 40,750 cases in the expanded run.
+The wider check matches 69,871 of 70,063, with 192 one-clock differences.
+Warm timing, protection and remaining opcodes are open.
+
+The [native AT tests](../sources/misteross/cores/fes-pc286/README.md#freedos-through-the-at-disk-controller)
+boot FreeDOS from the pinned floppy and a partitioned FAT16 drive through
+ATA. Both read a file in response to a command entered through the 8042
+and IRQ1. The integrated fixture checks VGA pixels, PIT2, keyboard input,
+ATA write and readback, A20 and extended memory using LOADALL.
+
+The first-party CPU created a character through the Ultima VI launcher
+in the diagnostic fixture. The 12 MHz AT simulation loaded that save
+from FreeDOS with XMS, reached the opening battle and played Iolo's lute.
+A separate in-game save reloaded on a fresh boot. Keys 6 and 1 measured
+890.63 and 531.39 Hz, about 7.4% below the historical 12.5 MHz 86Box
+recording. See the [speaker and port 61h comparison](../sources/misteross/cores/fes-pc286/README.md#native-at-results)
+for the isolated 12 MHz interpreter test. There is no physical 12 MHz
+comparison or installable FPGA package.
 
 ## pc386 machine, phases M1 to M5
 

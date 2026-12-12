@@ -408,6 +408,68 @@ gate and from the speaker signal. It reports timings per note and subtracts
 the reference in capture order. It exits with 1 for no notes and 2 for
 malformed or interrupted input.
 
+#### Native AT results
+
+CPU revision `f8e4ba635` booted FreeDOS from FAT16 with FDXMS286 and
+`DOS=HIGH`, ran `GAME.EXE`, rendered the opening battle and accepted the
+[lute sequence](sim/ultima6-lute.hid) through the 8042. The character came
+from the full launcher and all seven questions on the first-party CPU
+using the diagnostic disk path. This run used the AT controller throughout
+play. The private disk and game files are excluded from the repository.
+
+The guest played 6, 1, 6, 1. Each row averages the two notes for
+that key. Gate Hz measures bit 1 of port `61h`. Speaker Hz measures
+the PIT-gated output. Both include the final disable. The timing columns give the median guest
+clocks from read to write and between writes over the first 2,000 passes.
+At 12 MHz, 18 clocks take 1.50 µs and 17 take 1.42 µs.
+
+| Key | Speaker Hz | Gate Hz | Read to write | Write to write |
+| --- | ---: | ---: | ---: | ---: |
+| 6 | 890.63 | 890.53 | 18 | 539 |
+| 1 | 531.39 | 530.88 | 17 | 545 |
+
+The speaker frequencies are 7.51% and 7.35% below the
+[historical 12.5 MHz 86Box Award SCAT recording](../../../../docs/validation/2026-11-14-pc386-u6-u7-reference/summary.md#pitch-result).
+Both differences exceed the study's ±5.9% band. This comparison uses
+two short notes per key and a digital trace. The historical study used a
+longer sequence and recorded audio. The [calibration study](../../../../docs/validation/2026-11-15-pc386-u6-lute-pitch-cause/summary.md)
+explains why scaling the recording linearly by clock speed is unreliable.
+
+A local [86Box v6.0](https://github.com/86Box/86Box/tree/4fef696a4eead1d55a28d6ac0e5bd2864e5454da)
+interpreter test ran the game's note routine from its first port read
+through speaker disable. It used the Intel 286 row with its speed changed
+to exactly 12 MHz, one configured wait state (two-clock memory), no FPU
+and an empty prefetch queue. Starting states came from a separate AT run
+on `89ff78134`. For key 1 the snapshot preceded a sound effect. Replaying
+the native guest through that effect and one timer interrupt matched 17
+port events up to the note entry. Only the loop itself was timed on
+86Box. The comparison uses interpreter callbacks, without a running
+motherboard, interrupts during the loop or a rendered speaker waveform.
+
+| 86Box gate test | Key | Gate Hz | Read to write | Write to write |
+| --- | ---: | ---: | ---: | ---: |
+| Guest delay count 21 | 6 | 1002.88 | 16 | 476 |
+| Guest delay count 21 | 1 | 597.35 | 14 | 489 |
+| Estimated 86Box count 22 | 6 | 967.12 | 16 | 494 |
+| Estimated 86Box count 22 | 1 | 575.40 | 14 | 507 |
+
+The captured guest stored CAL=509, giving 21 delay iterations. The
+interpreter ran 22,728 calibration iterations in a nominal BIOS tick
+without interrupt overhead, giving 22 by the same integer arithmetic.
+The second comparison substitutes that count only. All 8,004 values of
+the low two output bits match each profile, including four disables.
+The guest spends more time between writes. In the separate zero-wait
+RAM benchmark the aligned delay loop takes 20 clocks on the RTL and 18
+on 86Box. The calibration loop takes 31 and 29. No physical PC/AT
+capture establishes which warm timings match a particular motherboard.
+
+A separate Ctrl+S and Y test on `df19a2afe` wrote 85 ATA sectors to a
+private copy. Five files in `SAVEGAME` changed and the other 237 game
+files matched. A fresh AT boot with the BIOS stack-copy correction
+loaded that disk and reached the Avatar prompt. The source hash stayed
+unchanged.
+
+#### Earlier diagnostic runs
 
 The following results predate the AL, short jump and prefetch corrections.
 The matched 12 MHz runs used the same private save, no-music game files,
