@@ -43,10 +43,35 @@ module gapc_join_tb;
     // Match the SH-4, including stale PC on non-COMMIT edges.
     always_ff @(posedge cpu_clk)
         if (cpu_roles[6]) retired_pc<=commit_pc;
+    // Exercise the real enabled-source selector separately from the
+    // injected post-INTC pulses that drive the joined packet below.
+    bit [21:0] pending_normal;
+    bit [2:0] pending_levels;
+    wire root_in, root_other;
+    gapc_root_roles root_sources(
+        .clk(holly_clk),.reset(1'b0),
+        .normal_status(pending_normal),.normal_mask('{22'h18,22'h08,22'h10}),
+        .external_level('0),.external_mask('{default:'0}),
+        .error_status('0),.error_mask('{default:'0}),.irq_pending(pending_levels),
+        .clear_normal(1'b0),.vblank_wdata('0),
+        .source_vblank(root_in),.source_other(root_other),.w1c());
+    initial begin
+        pending_normal='h10; pending_levels=1;
+        pause_bus(); assert(!root_in && root_other); // OUT alone
+        pending_normal='h18;
+        pause_bus(); assert(root_in && root_other); // both at the same level
+        pending_levels=3;
+        pause_bus(); assert(root_in && !root_other); // OUT masked at selected level
+        pending_levels=7;
+        pause_bus(); assert(!root_in && root_other); // higher priority OUT
+    end
+
+    bit [3:0] holly_events;
+    bit irq_take, vblank, other;
     localparam int BAND=6;
     localparam int PACKET_READY=1300;
     fes_dreamcast_gap_related #(.JOIN_BAND_CYCLES(BAND),.MAX_CYCLES(64)) dut(
-        .holly_events(4'b0),.irq_take(1'b0),.vblank(1'b0),.other(1'b0),.sleep_exit(1'b0),.*
+        .sleep_exit(1'b0),.*
     );
     always_ff @(posedge holly_clk) begin
         if (reset) trace_index<=0;
@@ -192,7 +217,7 @@ module gapc_join_tb;
         accepted_start=0; wram_phase=0; wram_tag=0; cpu_wram=0; cpu_roles=0; cpu_ifill=0;
         repeat(PACKET_READY) pause_bus();
         read_slot(8'hb0); assert(trace_value==32'h47504a32);
-        read_slot(8'hb7); assert(trace_value==32'h50435231);
+        read_slot(8'hb7); assert(trace_value==32'h56425431);
         check_health(1,0,0,0,0,1,1); // health does not consume this publication
         read_slot(8'hb1); assert(trace_value==1) else $fatal(1,"TA reset canceled the gap");
         read_slot(8'hb5); assert(trace_value==1); // writer request
@@ -205,8 +230,9 @@ module gapc_join_tb;
             assert(trace_value==32'(expected[i])) else $fatal(1,"joined slot %0d got %0d expected %0d",
                                                            i,trace_value,expected[i]);
         end
+        repeat(6) begin read_slot(8'h8d); assert(trace_value==0); end
         read_slot(8'h8d); assert(trace_value==0); // overread cannot alias a legacy word
-        read_slot(8'h8c); assert(trace_value==255);
+        read_slot(8'h8c); assert(trace_value==261);
         read_slot(8'hb2);
 
         // The original health reader stops after five words and cannot arm.
@@ -374,7 +400,9 @@ module gapc_join_tb;
         slots=0; foreach (expected[i]) expected[i]=0;
         preceding_raster(1,0);
         writer_done=1;
+        holly_events=1;
         pc_pair('h8c141b96,'h8c141c00,5,4); // DONE, inclusive delay slot
+        holly_events=0;
         pc_pair('h8c141b94,'h8c141c02,12,12);
         pc_pair('h8c155ab0,'h8c155c9e,7,6);
         pc_pair('h8c155c9e,'h8c155aae,6,12); // same PC across the cut
@@ -383,12 +411,18 @@ module gapc_join_tb;
         pc_pair('h8c1419a4,'h8c1418ac,10,12);
         pc_pair('h8c1419a6,'h8c126df2,12,12);
         pc_pair('h8c1270d0,'hac141b96,12,12); // virtual alias stays outside the range
+        // A second assertion replaces the first. Both CPU slots take an
+        // ambiguous IRQ here, then an unambiguous one on the next pair.
+        holly_events=1; irq_take=1; vblank=1; other=1;
         pc_pair('h8c141b98,'h8c141b98,4,4);
+        holly_events=0; other=0;
         // Held PC while stalled, callback override, coincident fill and
         // COMMIT immediately before the excluded START.
         sample_pair(0,0,0,7'h10,7'h40,32,2,0,1,0,0,0,0,0,0,'h8c141b96);
+        holly_events=4; irq_take=0;
         sample_pair(0,0,0,7'h40,7'h40,0,0,0,0,0,0,0,1,2,'h8c155ab0,'h8c126df4,7,9);
         commit_pc='h8c141b96;
+        holly_events=5; irq_take=1; // assertion, ack and take on excluded START
         next_start(); repeat(PACKET_READY) pause_bus();
         read_slot(8'hb1); assert(trace_value==4);
         read_slot(8'h8c); assert(trace_value==0);
@@ -398,7 +432,14 @@ module gapc_join_tb;
             assert(trace_value==32'(expected[i])) else
                 $fatal(1,"PCR1 bucket %0d got %0d expected %0d",i,trace_value,expected[i]);
         end
-        read_slot(8'h8c); assert(trace_value==254);
+        read_slot(8'h8d); assert(trace_value==19);
+        read_slot(8'h8d); assert(trace_value==22);
+        read_slot(8'h8d); assert(trace_value==20);
+        read_slot(8'h8d); assert(trace_value==23);
+        read_slot(8'h8d); assert(trace_value==1);
+        read_slot(8'h8d); assert(trace_value==4);
+        read_slot(8'h8c); assert(trace_value==260);
+        read_slot(8'hc8); assert(trace_value==2);
         read_slot(8'hb2);
         $display("PASS joined slots, PCR1 ranges on both edges, WRAM-store and TA-SQ roles, exact discards and health reset");
         $finish;

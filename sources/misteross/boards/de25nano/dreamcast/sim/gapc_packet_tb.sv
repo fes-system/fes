@@ -29,6 +29,8 @@ module gapc_packet_tb;
     wire [31:0] hist_sequence;
     wire [26:0] hist_cycles,hist_word;
     wire [5:0] status;
+    wire [26:0] slot_number;
+    wire [5:0][26:0] vblank_timing;
     wire kick,tick_count,write_count,read_ready;
     wire [1:0] band;
     wire [2:0] cpu_bucket;
@@ -37,7 +39,7 @@ module gapc_packet_tb;
         .begin_gap(gap_begin),.end_gap(gap_end),.bucket,
         .release_record(hist_release),.clear_status(1'b0),.read_word(hist_read),.read_index(hist_index),
         .counting(hist_counting),.published(hist_published),.record_cycles(hist_cycles),
-        .kick,.tick_count,.write_count,.read_ready,.band,.cpu_bucket,
+        .kick,.tick_count,.write_count,.read_ready,.band,.cpu_bucket,.slot_number,
         .record_sequence(hist_sequence),.word_valid(hist_valid),
         .word_count(hist_word),.timed_out(hist_timeout),.status);
 
@@ -51,6 +53,7 @@ module gapc_packet_tb;
     wire cpu_irq_take = writer_done ? cpu_bus_edge : !accepted_start && irq_pattern;
     wire [7:0][26:0] cpu_profile;
     fes_dreamcast_gap_cpu_profile profile(.published(hist_published),
+        .aligned_join(cpu_bucket==0 ? 6'd0 : 6'd1),
         .aligned_slot(cpu_bucket),.counts(cpu_profile),.*);
 
     localparam int PACKET_READY=1300, PIN_EDGES=4400;
@@ -127,7 +130,7 @@ module gapc_packet_tb;
     end
 
     bit measuring;
-    int samples, owners[8], profile_words[16];
+    int samples, owners[8], profile_words[16], timing[6];
     int joined_words[252];
     int total_slots,physical_edges;
     logic [31:0] old_first;
@@ -152,6 +155,7 @@ module gapc_packet_tb;
             samples=0;
             foreach(owners[i]) owners[i]=0;
             foreach(profile_words[i]) profile_words[i]=0;
+            foreach(timing[i]) timing[i]=0;
             foreach(joined_words[i]) joined_words[i]=0;
         end else if(!physical_edges[0] && accepted_start) measuring=0;
         if(measuring) begin
@@ -161,6 +165,13 @@ module gapc_packet_tb;
             joined_words[192+16*expected_band+(raw_join==54 ? 1 : 3)]++;
             joined_words[240+4*expected_band]++;
             samples++;
+            if (!physical_edges[0] && holly_events[0]) begin
+                timing[0]=samples;
+                timing[5]=0;
+            end
+            if (cpu_irq_take && eligible_vblank) timing[eligible_other ? 2 : 1]=samples;
+            if (!physical_edges[0] && holly_events[2]) timing[3]=samples;
+            if (timing[0]!=0 && retire) timing[5]++;
             owners[raw_bucket]++;
             begin logic [2:0] slot; slot=3'(priority_class()); profile_words[{1'b0,slot}]++; end
             for(int i=0;i<4;i++) if(!physical_edges[0] && holly_events[i]) profile_words[8+i]++;
@@ -233,7 +244,11 @@ module gapc_packet_tb;
             #1ps;
             assert(trace_value==32'(joined_words[i])) else $fatal(1,"joined band/bucket %0d",i);
         end
-        select_slot(8'h8c); #1ps; assert(trace_value==254);
+        foreach(timing[i]) begin
+            select_slot(8'h8d); #1ps;
+            assert(trace_value==32'(timing[i])) else $fatal(1,"timing %0d got %0d expected %0d",i,trace_value,timing[i]);
+        end
+        select_slot(8'h8c); #1ps; assert(trace_value==260);
         select_slot(8'hb3);
         #1ps;
         assert(trace_value==lease);

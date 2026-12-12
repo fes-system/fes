@@ -120,6 +120,8 @@ module fes_dreamcast_gap_related #(
     wire [31:0] seq;
     wire [3:0] index;
     logic [26:0] admit_overlap,ack_overlap;
+    wire [26:0] slot_number;
+    wire [5:0][26:0] vblank_timing;
     wire kick,tick_count,write_count,read_ready;
     wire [1:0] band;
     wire [2:0] cpu_bucket;
@@ -136,7 +138,7 @@ module fes_dreamcast_gap_related #(
     fes_dreamcast_gap_histogram #(.MAX_CYCLES(MAX_CYCLES),.BAND_CYCLES(JOIN_BAND_CYCLES)) hist(.clk(cpu_clk),.reset,.cancel,.begin_gap(gap_begin),
         .end_gap(gap_end),.bucket,.release_record,.clear_status(1'b0),
         .read_word,.read_index(index),.counting,.published,.record_cycles(cycles),
-        .kick,.tick_count,.write_count,.read_ready,.band,.cpu_bucket,
+        .kick,.tick_count,.write_count,.read_ready,.band,.cpu_bucket,.slot_number,
         .record_sequence(seq),.word_valid(valid),.word_count,.timed_out,.status());
     logic join_valid,join_read,wait_valid,fill_valid;
     logic [26:0] join_word,wait_word,fill_word;
@@ -164,6 +166,7 @@ module fes_dreamcast_gap_related #(
         .sq_wait(cpu_roles[3]),.owned_wram(cpu_roles[2]),.owned_peripheral(cpu_roles[1]),
         .fetch_wait(cpu_roles[0]),.holly_events,.cpu_irq_take(irq_take),
         .eligible_vblank(vblank),.eligible_other(other),.sleep_exit,
+        .slot_number,.aligned_join,.vblank_timing,
         .aligned_slot(cpu_bucket),.counts(cpu_profile));
 
     // Attribute each lost candidate once, before packet transport. An
@@ -217,7 +220,7 @@ module fes_dreamcast_gap_related #(
         .join_word({5'b0,fill_valid ? fill_word : wait_valid ? wait_word : join_word}),
         .join_valid(join_valid || wait_valid || fill_valid),
         .join_read,.join_index,
-        .cpu_profile,.holly_clk,.holly_reset(reset),.pair_valid,
+        .cpu_profile,.vblank_timing,.holly_clk,.holly_reset(reset),.pair_valid,
         .pair_done_request,.pair_next_request,.pair_ticks,.select_trace,
         .discard_counts({16'b0,hist_discards,sq_discards,axi_discards,marker_discards,writers}),
         .axi_failure({axi_arm,first_axi_ordinal,first_axi}),.arm_axi,

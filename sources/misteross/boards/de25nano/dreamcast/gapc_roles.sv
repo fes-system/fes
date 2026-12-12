@@ -159,8 +159,10 @@ module gapc_root_roles(
     always_comb begin
         vb=0;other=0;
         for(int i=0;i<3;i++) if(irq_pending[i] && (irq_pending >> (i+1))==0) begin
-            vb=|(normal_status[4:3] & normal_mask[i][4:3]);
-            other=|(normal_status & normal_mask[i] & ~22'h000018) ||
+            // VBT1 distinguishes VBlank-in (SCANINT1) from VBlank-out.
+            // A simultaneous enabled OUT makes the IN source ambiguous.
+            vb=normal_status[3] && normal_mask[i][3];
+            other=|(normal_status & normal_mask[i] & ~22'h000008) ||
                   |(external_level & external_mask[i]) || |(error_status & error_mask[i]);
         end
     end

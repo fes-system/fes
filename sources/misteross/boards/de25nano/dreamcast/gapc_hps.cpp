@@ -143,6 +143,8 @@ int main(int argc, char** argv) {
             for (unsigned band : gapc::band_starts)
                 for (const char* name : gapc::routine_names)
                     std::printf(",sh4_b%u_%s", band, name);
+            for (const char* name : gapc::timing_names)
+                std::printf(",%s", name);
             std::putchar('\n');
         }
         auto drops = [&] {
@@ -186,6 +188,7 @@ int main(int argc, char** argv) {
                                 for (auto n : band) std::printf(",%u", n);
                             for (const auto& band : r.routines)
                                 for (auto n : band) std::printf(",%u", n);
+                            for (auto n : r.timing) std::printf(",%u", n);
                             std::putchar('\n');
                         }
                     }

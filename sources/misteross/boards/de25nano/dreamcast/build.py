@@ -58,7 +58,7 @@ ICACHE_VALIDITY_RTL_SHA256 = "6b31b45a61db98ec28d86ed1394a1934435de1cc3df41caea7
 GDROM_SNAPSHOT_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_GDROM_SNAPSHOT_M20K=1"
 GDROM_SNAPSHOT_STORAGE = "de25-explicit-18x32-m20k-v1"
 GAPC_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_GAPC_DIAGNOSTIC=1"
-GAPC_PROFILE = "gapc-joined-sh4-axi-v7"
+GAPC_PROFILE = "gapc-joined-sh4-axi-v8"
 GAPC_RTL = ("gapc_roles", "fes_dreamcast_gap_related", "fes_dreamcast_gap_bridge",
             "fes_dreamcast_gap_histogram", "fes_dreamcast_gap_cpu_profile", "fes_dreamcast_gap_cpu_transport")
 GAPC_MACHINE = ("trace_ext_cpu_owner", "trace_gapk_offer", "trace_gapk_push",

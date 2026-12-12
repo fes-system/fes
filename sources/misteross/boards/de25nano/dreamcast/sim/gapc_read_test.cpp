@@ -6,7 +6,7 @@ struct Io {
     std::array<std::uint32_t,gapc::joined_stream_words-2> joined{};
     std::array<std::uint32_t,2> overlaps{};
     bool pinned=false;
-    std::uint32_t extension=0x50435231;
+    std::uint32_t extension=0x56425431;
     unsigned index, releases=0, ops=0, cursor=0, stream_word=0, cursor_report=0;
     void write(std::uint32_t reg,std::uint32_t value) {
         assert(reg==0x2c && (value>>8)==0x474350);
@@ -30,13 +30,14 @@ struct Io {
     }
     void valid() {
         words.fill(0); joined.fill(0); overlaps.fill(0); releases=ops=cursor=0;
-        pinned=false; extension=0x50435231;
+        pinned=false; extension=0x56425431;
         words[0xb0]=0x47504a32;
         words[0xb1]=words[0xb3]=1;
         words[0xb4]=words[0xb5]=words[0xb7]=1;
         words[0xb6]=100;words[0xb9]=200;words[0xc0]=200;joined[0]=200;
         joined[192+12]=200; joined[240]=200;
         overlaps[0]=2;words[0xc8]=1;words[0xcc]=1;words[0xcd]=1;
+        joined[252]=1; joined[253]=2; joined[257]=200;
     }
 };
 struct HealthIo {
@@ -165,14 +166,32 @@ static void check_axi_failure() {
 }
 
 int main() {
-    static_assert(gapc::joined_stream_words==254);
+    static_assert(gapc::joined_stream_words==260);
     check_discard_counters();
     check_axi_failure();
     Io x;
     gapc::ReadMisses misses;
     x.valid();
-    auto r=gapc::poll_once(x,misses);assert(r && r->holly_ticks==100 && x.releases==1 && x.ops==578);
+    auto r=gapc::poll_once(x,misses);assert(r && r->holly_ticks==100 && x.releases==1 && x.ops==590);
     assert(r->routines[0].back()==200 && !r->routines[2].back());
+    assert((r->timing==std::array<std::uint32_t,6>{1,2,0,0,0,200}));
+    // Bad timestamps, source/count disagreement, wrong callback attribution
+    // and a suffix that would leave more retires than slots before VBlank.
+    for (auto values : {std::array<std::uint32_t,6>{0,2,0,0,0,0},
+                        {2,3,0,0,0,199}, {1,201,0,0,0,200}, {1,0,2,0,0,200},
+                        {1,2,0,1,0,200}, {1,2,0,0,1,199}, {3,2,0,0,0,199}}) {
+        x.valid();
+        std::copy(values.begin(),values.end(),x.joined.begin()+252);
+        bool refused=false;
+        try {gapc::poll_once(x,misses);} catch (const std::runtime_error&) {refused=true;}
+        assert(refused && x.releases==1);
+    }
+    // A take before the final assertion is valid. Absence of an assertion
+    // gives no suffix even if an earlier interrupt is still being serviced.
+    x.valid(); x.words[0xc8]=0; x.joined[252]=x.joined[257]=0;
+    assert(gapc::poll_once(x,misses));
+    x.valid(); x.joined[252]=199; x.joined[257]=2;
+    assert(gapc::poll_once(x,misses));
     x.valid(); x.joined.back()=1;
     bool stale=false;
     try {gapc::poll_once(x,misses);} catch (const std::runtime_error&) {stale=true;}
@@ -192,7 +211,7 @@ int main() {
     assert(misses.no_publication==1 && misses.lost_pin==0);
     x.valid();x.words[0xb3]=99;assert(!gapc::poll_once(x,misses) && x.releases==1);
     x.valid();x.words[0xb3]=0;x.words[0xc0]=0;
-    assert(!gapc::poll_once(x,misses) && x.releases==1 && x.ops==578);
+    assert(!gapc::poll_once(x,misses) && x.releases==1 && x.ops==590);
     assert(misses.no_publication==1 && misses.lost_pin==2);
     for (unsigned index:{0xb9u,0xc0u,0xc8u,0xcdu,0xb6u}) {
         x.valid();x.words[index]=1000;
@@ -209,6 +228,8 @@ int main() {
     }
     x.valid();
     x.words[0xb6]=18'500'000;
+    x.words[0xc8]=11; x.words[0xca]=10;
+    x.joined[252]=36'999'801; x.joined[253]=36'999'900; x.joined[255]=36'999'951;
     x.words[0xb9]=37'000'000; x.words[0xc0]=36'999'972; x.words[0xc2]=10; x.words[0xc7]=18;
     x.joined[0]=14'999'971; x.joined[2]=19; x.joined[6]=1; x.joined[32]=6; x.joined[54]=3;
     x.joined[64]=14'999'991; x.joined[64+33]=4; x.joined[64+54]=5;
@@ -270,7 +291,7 @@ int main() {
         try { gapc::poll_once(x,misses); } catch (const std::runtime_error&) { old_rejected=true; }
         assert(old_rejected && !x.releases && x.ops==2);
     }
-    for (unsigned extension : {0x50494631u,0x4c504331u}) { // PIF1 and LPC1
+    for (unsigned extension : {0x50494631u,0x4c504331u,0x50435231u}) { // PIF1, LPC1 and PCR1
         x.valid(); x.extension=extension;
         bool old_rejected=false;
         try {gapc::poll_once(x,misses);} catch (const std::runtime_error&) {old_rejected=true;}

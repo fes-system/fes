@@ -567,7 +567,7 @@ bins while retaining the same CPU priority order.
   Data wait distinguishes an owned external operand bus, a queued operand
   request and neither. The internal bin is not a cache-hit counter.
 
-The PCR1 extension retains the three phases of `core_data_wait_internal` on
+The VBT1 extension retains the three phases of `core_data_wait_internal` on
 the same CPU edge as the parent. Each band has its own counters.
 
 | Phase | Clocks counted inside the internal wait |
@@ -586,7 +586,7 @@ each event to the band containing that edge. The reader checks that one
 possible initial occupancy explains all three bands with at most one live
 fill. A simultaneous retirement retains its own count.
 
-PCR1 counts every outside retirement in the 0–75, 75–150 and 150 ms onward
+VBT1 counts every outside retirement in the 0–75, 75–150 and 150 ms onward
 bands. The SH-4 registers `retired_pc` at COMMIT. On the next CPU edge we
 classify that PC with the delayed winning role. A stall cannot repeat the
 previous PC. DONE counts and START is excluded. No PC can be both an
@@ -660,7 +660,7 @@ On an independently admitted fitted diagnostic image, `gapc-hps` emits raw CSV f
 to 60 seconds with a 5 ms delay between polls. It takes the nonblocking
 `/run/fes-dreamcast-trace.lock` lock. `gapc-hps --check-lock` checks this lock
 without accessing the FPGA. Once the diagnostic core is loaded,
-`gapc-hps --check-aperture` checks the same lock and the GPJ2 and PCR1 identities without
+`gapc-hps --check-aperture` checks the same lock and the GPJ2 and VBT1 identities without
 consuming a record. Run exactly one cooperating reader. Do not run frame/boot
 trace clients or swap the bitstream while collecting. The ordinary GD-ROM
 data service uses separate registers.
@@ -733,7 +733,7 @@ leaves as `sh4_b{0,75,150}_*` columns. The mailbox source and address map
 are unchanged. The reader checks the GPJ2 identity, pin, interval length,
 all three band totals and their fold back into the coarse CPU counters.
 GPJ2 and older readers reject each other's aperture identity.
-While unpinned, tagged `0xb7` advertises `PCR1` (0x50435231). Under a pin
+While unpinned, tagged `0xb7` advertises `VBT1` (0x56425431). Under a pin
 it returns the original sequence. Readers reject a mismatched extension
 before acquiring a pin. Words 194–241 hold three groups of 16 in band
 order. Offsets 0–2 hold cache return, refill handoff and request setup.
@@ -743,7 +743,35 @@ non-entry hits followed by entry hits. Offset 12 is `pc_other`. The last
 three words must be zero. The reader checks the wait and PC splits against
 their independent parents and all 16 words against the band's duration.
 Words 242–253 hold three groups of four I-cache bins in the order above.
-All 254 stream words share the same record, pin and sequence.
+Words 254–259 report VBlank-in timing. All 260 words share the same record,
+pin and sequence. The first four timing fields use one-based CPU slots.
+Slot 1 is the writer DONE edge. STARTRENDER is excluded. Zero means the
+event did not occur in this gap.
+
+| Word | CSV field | Observation |
+| --- | --- | --- |
+| 254 | `vblank_in_last_slot` | Last raw VBlank-in assertion |
+| 255 | `vblank_in_irq_slot` | Last SH-4 interrupt acceptance with only VBlank-in eligible at the selected Holly priority |
+| 256 | `vblank_in_shared_irq_slot` | Last acceptance with VBlank-in and another enabled source at that priority |
+| 257 | `vblank_in_w1c_slot` | Last guest write to clear VBlank-in in normal interrupt status |
+| 258 | `vblank_in_retire_callback` | Callback retirements from the last assertion through the slot before START |
+| 259 | `vblank_in_retire_outside` | Other retirements in that same suffix |
+
+Raw assertions and clears occur on shared edges, in odd-numbered slots.
+IRQ acceptance uses either CPU edge. Each stamp stands alone. An interrupt
+or clear may refer to a bit already pending at DONE. Both retirement counts
+are zero without an assertion. Each new assertion restarts both counts and
+includes its own slot. They overlap the per-band retirement counts.
+
+In VBT1, `events_5` and `events_6` select VBlank-in alone and VBlank-in
+shared respectively. VBlank-out at the same priority counts as another
+source. Earlier revisions grouped the two VBlank sources. The raw counts
+in `events_0` and `events_1` still distinguish IN and OUT.
+
+For a nonzero timestamp `s`, the elapsed time since DONE is `(s - 1) / 200000`
+ms and the time until START is `(2 * holly_ticks + 1 - s) / 200000` ms.
+The number of earlier assertions is `events_0 - 1` when IN was observed.
+
 Without a pin, the same two adjunct selectors still contain health.
 Tagged `0x8c` rewinds the health stream and returns
 `0x4744` in the high halfword and the observer reset epoch in the low one.
@@ -770,13 +798,19 @@ exclusive buckets by their share of counted time in each band and keeps
 mailbox epochs separate. It checks the SH-4 splits against their parents
 and reports them by band and across the full gap. The `core_data_wait_internal`
 section reports each phase in milliseconds and as a fraction of that parent.
-For PIF1, LPC1 and PCR1, `activity_by_gap_duration` compares mean counts in 180 to under
+For PIF1, LPC1, PCR1 and VBT1, `activity_by_gap_duration` compares mean counts in 180 to under
 190 ms gaps and gaps of at least 220 ms within each epoch. It reports the
 difference only when both groups exist. Historical GPJ1 and GPJ2 CSVs
 retain only the detail measured by those captures.
-For PCR1, `activity_by_gap_duration_and_band_ms` repeats that comparison
+For PCR1 and VBT1, `activity_by_gap_duration_and_band_ms` repeats that comparison
 for each band. A missing tail contributes zero to the whole-cohort mean.
 Use the CSV for scene-matched comparisons if gap durations have shifted.
+VBT1 adds `vblank_in` per epoch. Assertion and suffix medians include every
+record with an IN assertion. Handler medians require strictly ordered last
+assertion, unambiguous acceptance and clear, with no shared acceptance from
+the assertion onward. Check `classification` for absent, shared or incomplete
+observations. Ordering alone cannot prove which event caused the render.
+
 For historical LPC1, `outside_pc_after_150_ms` reports the most sampled addresses
 and 4 KiB page counts by duration group. A window with over 2,097,152
 eligible instructions retains its full CPU counts and is flagged and

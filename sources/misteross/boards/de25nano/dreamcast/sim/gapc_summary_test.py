@@ -2,7 +2,7 @@ import csv
 import io
 import unittest
 
-from gapc_summary import ACTIVITY, PC_COUNTS, PC_FIELDS, STARTS, summarize
+from gapc_summary import ACTIVITY, PC_COUNTS, PC_FIELDS, STARTS, TIMING, summarize
 
 
 NAMES = ["retire", "operand_read_axi_first", "fpu_wait", "other_cpu", *[f"test{i}" for i in range(28)]]
@@ -14,7 +14,7 @@ DETAIL_HEADER = [f"sh4_b{band}_{name}" for band in STARTS for name in DETAIL]
 WAIT_HEADER = [f"sh4_b{band}_wait_{phase}" for band in STARTS for phase in ("cache_return", "refill_handoff", "request_setup")]
 
 
-def capture(*changes, detail=False, wait=False, activity=False, pcs=False, routines=False, omit=None):
+def capture(*changes, detail=False, wait=False, activity=False, pcs=False, routines=False, timing=False, omit=None):
     out = io.StringIO()
     header = HEADER + DETAIL_HEADER if detail else HEADER
     if wait:
@@ -23,6 +23,8 @@ def capture(*changes, detail=False, wait=False, activity=False, pcs=False, routi
         header += [f"sh4_b{band}_{name}" for band in STARTS for name in ACTIVITY]
     if routines:
         header += [f"sh4_b{band}_{name}" for band in STARTS for name in PC_COUNTS]
+    if timing:
+        header += [f"events_{i}" for i in range(8)] + list(TIMING)
     if pcs:
         header += ["sequence", "late_pc_count", *PC_FIELDS]
     header = [name for name in header if name != omit]
@@ -49,6 +51,32 @@ def capture(*changes, detail=False, wait=False, activity=False, pcs=False, routi
 
 
 class GapcSummaryTest(unittest.TestCase):
+    def test_last_vblank_and_interrupt_order(self):
+        opts = dict(detail=True, wait=True, activity=True, routines=True, timing=True)
+        event = dict(events_0=11, events_2=11, events_4=12, events_5=10, events_6=1,
+                     vblank_in_last_slot=36_800_001, vblank_in_irq_slot=36_820_001,
+                     vblank_in_shared_irq_slot=100, vblank_in_w1c_slot=36_850_001,
+                     vblank_in_retire_outside=199_990, vblank_in_retire_callback=10,
+                     sh4_b150_retire_callback=10)
+        before = dict(events_4=1, events_5=1, vblank_in_irq_slot=1)
+        shared = dict(event, vblank_in_shared_irq_slot=36_810_000)
+        stale = dict(event, vblank_in_w1c_slot=35_000_001)
+        report = summarize(capture(event, before, shared, stale, **opts))["mailbox_epochs"][7]["vblank_in"]
+        self.assertEqual(report["classification"], dict(ordered=1, no_assertion=1, shared_irq=1, incomplete_order=1))
+        self.assertEqual(report["medians"], dict(earlier_assertions=10, done_to_last_assertion_ms=184,
+                         last_assertion_to_start_ms=1, assertion_to_irq_ms=0.1, irq_to_w1c_ms=0.15,
+                         irq_to_start_ms=0.9, w1c_to_start_ms=0.75,
+                         retire_callback_since_last_assertion=10, retire_outside_since_last_assertion=199_990))
+        for bad in [dict(events_0=0), dict(vblank_in_last_slot=2), dict(vblank_in_irq_slot=37_000_001),
+                    dict(vblank_in_w1c_slot=4), dict(vblank_in_last_slot=1),
+                    dict(vblank_in_shared_irq_slot=36_820_001), dict(vblank_in_retire_callback=-1),
+                    dict(vblank_in_retire_outside=200_000), dict(events_4=10)]:
+            with self.assertRaisesRegex(ValueError, "VBlank"):
+                summarize(capture(dict(event, **bad), **opts))
+        for omit in ("events_0", TIMING[-1]):
+            with self.assertRaisesRegex(ValueError, "VBlank"):
+                summarize(capture({}, omit=omit, **opts))
+
     def test_pc_counts_are_per_band_and_entry_is_a_subset(self):
         opts = dict(detail=True, wait=True, activity=True, routines=True)
         first = dict(sh4_b75_pc_8c141b96=5, sh4_b75_entry_8c141b96=2, sh4_b150_retire_callback=100)

@@ -28,6 +28,8 @@ module gapc_aperture_tb;
     wire [31:0] hist_sequence;
     wire [26:0] hist_cycles,hist_word;
     wire [5:0] status;
+    wire [26:0] slot_number;
+    wire [5:0][26:0] vblank_timing;
     wire kick,tick_count,write_count,read_ready;
     wire [1:0] band;
     wire [2:0] cpu_bucket;
@@ -36,7 +38,7 @@ module gapc_aperture_tb;
         .begin_gap(gap_begin),.end_gap(gap_end),.bucket,
         .release_record(hist_release),.clear_status(1'b0),.read_word(hist_read),.read_index(hist_index),
         .counting(hist_counting),.published(hist_published),.record_cycles(hist_cycles),
-        .kick,.tick_count,.write_count,.read_ready,.band,.cpu_bucket,
+        .kick,.tick_count,.write_count,.read_ready,.band,.cpu_bucket,.slot_number,
         .record_sequence(hist_sequence),.word_valid(hist_valid),
         .word_count(hist_word),.timed_out(),.status);
 
@@ -50,6 +52,7 @@ module gapc_aperture_tb;
     wire cpu_irq_take = writer_done ? cpu_bus_edge : !accepted_start && irq_pattern;
     wire [7:0][26:0] cpu_profile;
     fes_dreamcast_gap_cpu_profile profile(.published(hist_published),
+        .aligned_join(cpu_bucket==0 ? 6'd0 : 6'd1),
         .aligned_slot(cpu_bucket),.counts(cpu_profile),.*);
 
     bit select_trace;
@@ -194,7 +197,7 @@ module gapc_aperture_tb;
         .diag_select_trace(select_trace)
     );
     bit measuring;
-    int samples, owners[8], profile_words[16];
+    int samples, owners[8], profile_words[16], timing[6];
     int physical_edges;
     function automatic int priority_class;
         casez ({retire,asleep,fp_wait,sq_wait,owned_wram,owned_peripheral,fetch_wait})
@@ -217,9 +220,17 @@ module gapc_aperture_tb;
             samples=0;
             foreach(owners[i]) owners[i]=0;
             foreach(profile_words[i]) profile_words[i]=0;
+            foreach(timing[i]) timing[i]=0;
         end else if(!physical_edges[0] && accepted_start) measuring=0;
         if(measuring) begin
             samples++;
+            if (!physical_edges[0] && holly_events[0]) begin
+                timing[0]=samples;
+                timing[5]=0;
+            end
+            if (cpu_irq_take && eligible_vblank) timing[eligible_other ? 2 : 1]=samples;
+            if (!physical_edges[0] && holly_events[2]) timing[3]=samples;
+            if (timing[0]!=0 && retire) timing[5]++;
             owners[raw_bucket]++;
             begin logic [2:0] slot; slot=3'(priority_class()); profile_words[{1'b0,slot}]++; end
             for(int i=0;i<4;i++) if(!physical_edges[0] && holly_events[i]) profile_words[8+i]++;
@@ -317,7 +328,7 @@ module gapc_aperture_tb;
         slot(8'hb0,value); assert(value==32'h47504a32) else $fatal(1,"diagnostic read was shadowed by the selected legacy profile");
         legacy(32'hc3,value); assert(value==32'hab010000);
         slot(8'hb0,value); assert(value==32'h47504a32) else $fatal(1,"diagnostic read was shadowed by live boot history");
-        slot(8'hb7,value); assert(value==32'h50435231);
+        slot(8'hb7,value); assert(value==32'h56425431);
         slot(8'h8c,value); assert(value==32'h47440001);
         slot(8'h8d,value); assert(value==32'h00020001);
         slot(8'h8d,value); assert(value==32'h00040003);
@@ -341,7 +352,11 @@ module gapc_aperture_tb;
             slot(8'h8d,value);
             if (i>=194) assert(value==(i inside {206,242} ? 32'(samples) : 32'd0));
         end
-        slot(8'h8c,value); assert(value==254);
+        foreach(timing[i]) begin
+            slot(8'h8d,value);
+            assert(value==32'(timing[i])) else $fatal(1,"timing aperture %0d",i);
+        end
+        slot(8'h8c,value); assert(value==260);
         slot(8'hb7,value); assert(value==1);
         // Select c3 as native boot history and leave the underlying legacy
         // index there with populated nonzero data. Then read every virtual

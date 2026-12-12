@@ -14,7 +14,7 @@ module fes_dreamcast_gap_histogram #(
     output logic word_valid,
     output logic [26:0] word_count,
     output logic counting, published,
-    output logic [26:0] record_cycles,
+    output logic [26:0] record_cycles, slot_number,
     output logic [31:0] record_sequence,
     output logic timed_out,
     // One window owns every bank, including both independent coarse counts.
@@ -59,6 +59,8 @@ module fes_dreamcast_gap_histogram #(
     logic [1:0] current_band;
     // progress is the number of already counted slots. Advance after
     // the last slot of a band. The opening tick always uses band zero.
+    // DONE is slot one. Zero is reserved for absent events.
+    assign slot_number=kick ? 27'd1 : progress_next;
     assign band=kick ? 2'b0 : current_band;
     always_ff @(posedge clk) begin
         if (reset) current_band<=0;

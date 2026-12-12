@@ -16,6 +16,8 @@ ACTIVITY = ("retire_callback", "retire_outside", "callback_entries",
             "ifill_started", "ifill_completed", "ifill_cancelled")
 ROUTINES = ("8c141b96", "8c155ab0", "8c126df4", "8c1418ae")
 PC_COUNTS = tuple(f"{prefix}_{pc}" for pc in ROUTINES for prefix in ("pc", "entry")) + ("pc_other",)
+TIMING = ("vblank_in_last_slot", "vblank_in_irq_slot", "vblank_in_shared_irq_slot",
+          "vblank_in_w1c_slot", "vblank_in_retire_callback", "vblank_in_retire_outside")
 PC_STRIDE, PC_CAPACITY = 8192, 256
 PC_FIELDS = tuple(f"late_pc_{i}" for i in range(PC_CAPACITY))
 
@@ -109,6 +111,58 @@ def detail_report(rows, names, groups):
     return result
 
 
+def vblank_sample(row, line, length):
+    """Match the pinned VBT1 reader. Timestamps are one-based, with zero for absent."""
+    stamp = [int(row[name]) for name in TIMING]
+    assertion, unique, shared, clear, inside, outside = stamp
+    events = [int(row[f"events_{i}"]) for i in range(8)]
+    invalid = any(n < 0 or n > (length // 2 if i < 4 else length) for i, n in enumerate(events))
+    invalid |= events[5] + events[6] > events[4] or (unique != 0 and unique == shared)
+    for slot, i in zip(stamp, (0, 5, 6, 2)):
+        n = events[i]
+        invalid |= bool(n) != bool(slot) or not n <= slot <= length
+        if slot and i < 4:
+            invalid |= slot % 2 == 0 or 2 * n > slot + 1
+    total_in, total_out = (sum(int(row[f"sh4_b{b}_retire_{k}"]) for b in STARTS)
+                           for k in ("callback", "outside"))
+    invalid |= not (0 <= inside <= total_in and 0 <= outside <= total_out)
+    if assertion:
+        invalid |= inside + outside > length - assertion + 1
+        invalid |= total_in + total_out - inside - outside >= assertion
+    else:
+        invalid |= inside + outside != 0
+    if invalid:
+        raise ValueError(f"invalid GPJ2 VBlank timing at line {line}")
+    return length, events[0], assertion, unique, shared, clear, inside, outside
+
+
+def vblank_report(samples):
+    # Raw assertion and acknowledgement are independent observations. A
+    # shared source or stale acknowledgement cannot identify the handler.
+    status, delays = Counter(), defaultdict(list)
+    for length, count, assertion, unique, shared, clear, inside, outside in samples:
+        if not assertion:
+            status["no_assertion"] += 1
+            continue
+        delays["earlier_assertions"].append(count - 1)
+        delays["done_to_last_assertion_ms"].append((assertion - 1) / CPU_SLOTS_PER_MS)
+        delays["last_assertion_to_start_ms"].append((length + 1 - assertion) / CPU_SLOTS_PER_MS)
+        delays["retire_callback_since_last_assertion"].append(inside)
+        delays["retire_outside_since_last_assertion"].append(outside)
+        if shared >= assertion:
+            status["shared_irq"] += 1
+        elif unique <= assertion or clear <= unique:
+            status["incomplete_order"] += 1
+        else:
+            status["ordered"] += 1
+            delays["assertion_to_irq_ms"].append((unique - assertion) / CPU_SLOTS_PER_MS)
+            delays["irq_to_w1c_ms"].append((clear - unique) / CPU_SLOTS_PER_MS)
+            delays["irq_to_start_ms"].append((length + 1 - unique) / CPU_SLOTS_PER_MS)
+            delays["w1c_to_start_ms"].append((length + 1 - clear) / CPU_SLOTS_PER_MS)
+    return {"records": len(samples), "classification": dict(status),
+            "medians": {key: median(values) for key, values in delays.items()}}
+
+
 def summarize(source):
     reader = csv.DictReader(source)
     header = reader.fieldnames or []
@@ -126,6 +180,10 @@ def summarize(source):
     events = set(detail_names).intersection(ACTIVITY)
     pc_fields = {name for name in header if name.startswith("late_pc_")}
     routines = {name for name in detail_names if name.startswith(("pc_", "entry_"))}
+    timing = {name for name in header if name.startswith("vblank_in_")}
+    if timing and (not routines or timing != set(TIMING) or
+                   any(f"events_{i}" not in header for i in range(8))):
+        raise ValueError("incomplete GPJ2 VBlank timing header")
     if routines and (routines != set(PC_COUNTS) or not events or pc_fields):
         raise ValueError("incomplete or mixed GPJ2 PC range header")
     if pc_fields and (pc_fields != {"late_pc_count", *PC_FIELDS} or not events or "sequence" not in header):
@@ -145,6 +203,7 @@ def summarize(source):
         raise ValueError("incomplete GPJ2 SH-4 detail header")
     by_epoch = defaultdict(list)
     pc_rows = defaultdict(list)
+    vblank_rows = defaultdict(list)
     last_lease = 0
     for row in reader:
         if None in row or any(v is None for v in row.values()):
@@ -186,6 +245,8 @@ def summarize(source):
                         raise ValueError(f"GPJ2 impossible I-cache fills at line {reader.line_num} band {band} ms")
                 detail.append(bins)
             remaining -= need
+        if timing:
+            vblank_rows[epoch].append(vblank_sample(row, reader.line_num, 2 * ticks))
         if pc_fields:
             pc_rows[epoch].append((ticks, late_pcs(row, reader.line_num)))
         by_epoch[epoch].append((ticks, dropped, data, detail))
@@ -221,6 +282,8 @@ def summarize(source):
             "transport_drops_observed": max(r[1] for r in rows),
             "bands_by_start_ms": bands,
         }
+        if timing:
+            epochs[epoch]["vblank_in"] = vblank_report(vblank_rows[epoch])
         if detail_names:
             totals = [[sum(col) for col in zip(*r[3])] for r in rows]
             epochs[epoch]["sh4_detail_whole_gap"] = detail_report(totals, detail_names, groups)

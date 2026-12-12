@@ -47,12 +47,17 @@ inline constexpr std::array<const char*,6> activity_names{
     "ifill_started", "ifill_completed", "ifill_cancelled",
 };
 inline constexpr unsigned fill_band_words=activity_names.size()-FillStarted+1;
-inline constexpr unsigned joined_stream_words=2+band_starts.size()*(joined_band_words+detail_band_words+fill_band_words);
+inline constexpr std::array<const char*,6> timing_names{
+    "vblank_in_last_slot", "vblank_in_irq_slot", "vblank_in_shared_irq_slot",
+    "vblank_in_w1c_slot", "vblank_in_retire_callback", "vblank_in_retire_outside",
+};
+inline constexpr unsigned joined_stream_words=2+timing_names.size()+band_starts.size()*(joined_band_words+detail_band_words+fill_band_words);
 struct Record {
     std::uint32_t ordinal, done_request, holly_ticks, sequence, lease, dropped;
     std::array<std::uint32_t, 8> owner_cpu_slots{}; // each two slots represent one Holly edge
     std::array<std::uint32_t, 8> exclusive_cpu{};
     std::array<std::uint32_t, 8> events{};
+    std::array<std::uint32_t,timing_names.size()> timing{};
     std::array<std::uint32_t, 2> overlaps_cpu_slots{};
     std::array<std::array<std::uint32_t, joined_names.size()>,band_starts.size()> joined_cpu{};
     std::array<std::array<std::uint32_t, sh4_detail_names.size()>,band_starts.size()> sh4_detail_cpu{};
@@ -217,13 +222,36 @@ constexpr CpuBucket coarse_join(unsigned bucket) {
     if (bucket>=13 && bucket<=30) return CpuOperandWram;
     return Unclassified;
 }
+// All event times are one-based CPU slots. An IRQ or clear may refer to a
+// pending bit from before DONE, so do not impose an order on the four slots.
+inline bool valid_timing(const Record& r) {
+    const auto length=2ull*r.holly_ticks;
+    const auto& t=r.timing;
+    constexpr unsigned event_index[]={0,5,6,2};
+    for (unsigned i=0;i<4;i++) {
+        const auto count=r.events[event_index[i]];
+        if ((!t[i])!=(!count) || t[i]>length || count>t[i]) return false;
+        // Raw and W1C strobes occur only on the first CPU edge of a pair.
+        if ((i==0 || i==3) && t[i] && (!(t[i]&1) || 2ull*count>1ull+t[i])) return false;
+    }
+    if (t[1] && t[1]==t[2]) return false;
+    if (!t[0]) return !t[4] && !t[5];
+    std::uint64_t callback=0, outside=0;
+    for (const auto& band : r.activity) {
+        callback+=band[Callback];
+        outside+=band[Outside];
+    }
+    const auto suffix=std::uint64_t(t[4])+t[5];
+    return t[4]<=callback && t[5]<=outside && suffix<=length-t[0]+1 &&
+           callback+outside-suffix<t[0];
+}
 template<class Mmio> void verify_aperture(Mmio& io) {
     io.write(0x2c, 0x474350b0);
     if (io.read(0x30)!=0x47504a32)
         throw std::runtime_error("not the GPJ2 SH-4 detail aperture");
     io.write(0x2c, 0x474350b7); // unpinned capability, before acquiring the record
-    if (io.read(0x30)!=0x50435231)
-        throw std::runtime_error("GPJ2 PC ranges require the unpinned PCR1 extension");
+    if (io.read(0x30)!=0x56425431)
+        throw std::runtime_error("GPJ2 VBlank timing requires the unpinned VBT1 extension");
 }
 template<class Mmio> std::optional<Record> poll_once(Mmio& io, ReadMisses& misses) {
     verify_aperture(io);
@@ -341,6 +369,8 @@ template<class Mmio> std::optional<Record> poll_once(Mmio& io, ReadMisses& misse
             high=std::max(high,balance);
         }
         invalid_bins|=high-low>1;
+        for (auto& value : r.timing) value=read(0x8d);
+        invalid_bins|=!valid_timing(r);
         invalid_bins|=read(0x8c)!=joined_stream_words;
         const auto still_held = read(0xb3);
         r.dropped=read(0xb2);

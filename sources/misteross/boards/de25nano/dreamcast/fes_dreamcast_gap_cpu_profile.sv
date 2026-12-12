@@ -6,6 +6,9 @@ module fes_dreamcast_gap_cpu_profile (
     input logic owned_peripheral, fetch_wait,
     input logic [3:0] holly_events, // W1C out,in; raw VBlank out,in
     input logic cpu_irq_take, eligible_vblank, eligible_other, sleep_exit,
+    input logic [26:0] slot_number,
+    input logic [5:0] aligned_join,
+    output logic [5:0][26:0] vblank_timing,
     output logic [2:0] aligned_slot,
     output logic [7:0][26:0] counts
 );
@@ -40,6 +43,28 @@ module fes_dreamcast_gap_cpu_profile (
             for(int i=0;i<8;i++) if (aligned_events[i]) counts[i]<=counts[i]+1'b1;
         end
     end
+    // Use the existing aligned samples and the histogram's progress. Keep
+    // all four last occurrences independent, including a W1C or take for
+    // an IRQ already pending when DONE opened the window.
+    wire [3:0] stamp = {aligned_events[2], aligned_events[6:5], aligned_events[0]};
+    wire [1:0] retired_here = {aligned_join==0, aligned_join inside {6'd2,6'd6}};
+    always_ff @(posedge cpu_clk) begin
+        if (cpu_reset) vblank_timing<='0;
+        else if (tick_count) begin
+            for (int i=0;i<4;i++) begin
+                if (stamp[i]) vblank_timing[i]<=slot_number;
+                else if (kick) vblank_timing[i]<=0;
+            end
+            // Include the assertion slot. A newer assertion starts a fresh
+            // suffix even if the previous IRQ has not been acknowledged.
+            for (int i=0;i<2;i++) begin
+                if (kick || stamp[0])
+                    vblank_timing[i+4]<=27'(stamp[0] && retired_here[i]);
+                else if (vblank_timing[0]!=0 && retired_here[i])
+                    vblank_timing[i+4]<=vblank_timing[i+4]+1'b1;
+            end
+        end
+    end
     assert property (@(posedge cpu_clk) disable iff(cpu_reset)
-        published |=> $stable(counts));
+        published |=> $stable({counts,vblank_timing}));
 endmodule

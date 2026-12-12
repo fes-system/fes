@@ -13,6 +13,7 @@ module fes_dreamcast_gap_cpu_transport #(
     input logic [COUNT_BITS-1:0] hist_overlap_admit,hist_overlap_ack,
     input logic [31:0] hist_sequence,
     input logic [7:0][COUNT_BITS-1:0] cpu_profile,
+    input logic [5:0][COUNT_BITS-1:0] vblank_timing,
     output logic hist_read,hist_release,
     output logic [3:0] hist_index,
     input  logic join_valid,
@@ -33,8 +34,10 @@ module fes_dreamcast_gap_cpu_transport #(
     localparam int FILL_OFFSET = BASE_JOIN_WORDS+3*16;
     localparam int JOIN_WORDS = FILL_OFFSET+3*4;
     localparam int JOIN_BASE = 32;
-    localparam int PACKET_WORDS = JOIN_BASE+JOIN_WORDS;
-    localparam int STREAM_WORDS = 2+JOIN_WORDS;
+    localparam int TIMING_BASE = JOIN_BASE+JOIN_WORDS;
+    localparam int TIMING_WORDS = 6;
+    localparam int PACKET_WORDS = TIMING_BASE+TIMING_WORDS;
+    localparam int STREAM_WORDS = 2+JOIN_WORDS+TIMING_WORDS;
     // CDC memory is written by the CPU and synchronously read by Holly.
     // No ordering, data or asynchronous multibit sampling from its write port.
     (* ramstyle="M20K, no_rw_check" *) logic [31:0] packet[0:511];
@@ -51,7 +54,8 @@ module fes_dreamcast_gap_cpu_transport #(
     tx_t tx;
     logic [31:0] end_ordinal,accepted_ordinal,tx_id,tx_sequence,tx_cycles;
     logic have_last;
-    logic [2:0] aux_index;
+    logic [3:0] aux_index;
+    wire [13:0][COUNT_BITS-1:0] aux_words={vblank_timing,cpu_profile};
     logic [2:0] head;
     logic [4:0] issued;
     logic [3:0] received;
@@ -61,7 +65,8 @@ module fes_dreamcast_gap_cpu_transport #(
     // when the histogram did not accept it. Only a genuinely accepted END
     // binds that ordinal to a new histogram publication.
     // All five banks share one hold, sequence and length. Scan AXI and
-    // CPU slots in packet order, then the eight simultaneous events.
+    // CPU slots in packet order. Write the timing suffix alongside the
+    // eight simultaneous event counts while the same record is held.
     wire same_record = hist_published && hist_sequence==tx_sequence;
     assign hist_read = tx==TX_SCAN && issued<16 && same_record;
     assign hist_index = issued[3:0];
@@ -70,11 +75,12 @@ module fes_dreamcast_gap_cpu_transport #(
     assign hist_release = tx==TX_JOIN && same_record && join_valid && join_received==9'(JOIN_WORDS-1);
     wire tx_put = same_record && (tx==TX_HEAD || (tx==TX_SCAN && hist_valid) ||
                                   tx==TX_AUX || (tx==TX_JOIN && join_valid));
-    wire [8:0] tx_windex = tx==TX_HEAD ? 9'(head) : tx==TX_AUX ? 9'd21+9'(aux_index) :
+    wire [8:0] tx_windex = tx==TX_HEAD ? 9'(head) : tx==TX_AUX ?
+                          (aux_index[3] ? 9'(TIMING_BASE) : 9'd21)+9'(aux_index[2:0]) :
                           tx==TX_JOIN ? 9'(JOIN_BASE)+join_received : 9'd5+9'(received);
     logic [31:0] tx_wdata;
     always_comb begin
-        tx_wdata=tx==TX_AUX ? 32'(cpu_profile[aux_index]) :
+        tx_wdata=tx==TX_AUX ? 32'(aux_words[aux_index]) :
                  tx==TX_JOIN ? 32'(join_word) : 32'(hist_word);
         if (tx==TX_HEAD)
             case (head)
@@ -122,7 +128,7 @@ module fes_dreamcast_gap_cpu_transport #(
                 if (!same_record) tx<=TX_IDLE;
             end
             TX_AUX: if (!same_record) tx<=TX_IDLE;
-                else if (aux_index==7) begin
+                else if (aux_index==13) begin
                     tx<=TX_JOIN;
                     join_issued<=0;
                     join_received<=0;
@@ -270,7 +276,7 @@ module fes_dreamcast_gap_cpu_transport #(
     always_comb begin
         case (trace_index)
             8'hb0: trace_value=32'h47504a32; // GPJ2, the GPJ1 window with SH-4 detail
-            8'hb7: trace_value=pinned ? host_word : 32'h50435231; // PCR1 extension, sequence under pin
+            8'hb7: trace_value=pinned ? host_word : 32'h56425431; // VBT1 extension, sequence under pin
             8'hb1,8'hb3: trace_value=pinned ? lease : '0;
             8'hb2: trace_value=drops;
             8'h8c: trace_value=pinned ? 32'(cursor_report) : {16'h4744,health_epoch};
@@ -347,6 +353,8 @@ module fes_dreamcast_gap_cpu_transport #(
                         if (rx_index inside {9'd13,9'd21,9'(JOIN_BASE+BASE_JOIN_WORDS),9'(JOIN_BASE+FILL_OFFSET)}) begin
                             if (rx_sum!=40'(rx_cycles)) rx_cpu_bad<=1;
                             rx_sum<=rx_index==21 ? 0 : 40'(rx_data);
+                        end else if (rx_index>=9'(TIMING_BASE)) begin
+                            if (rx_data>rx_cycles) rx_cpu_bad<=1;
                         end else if (rx_index<=20 || rx_index>=9'(JOIN_BASE))
                             rx_sum<=rx_sum+40'(rx_data);
                         if (rx_index>=6 && rx_index<=10)
