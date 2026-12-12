@@ -10,7 +10,8 @@
 -- retro.background(g)                    -- dithered theme gradient
 -- retro.rect(g, x, y, w, h, color)
 -- retro.bevel(g, x, y, w, h [, {fill, light, dark, inset}])
--- retro.text(g, str, x, y [, {size, face, color, max_w, align}])
+-- retro.text(g, str, x, y [, {size, face, color, on, dim, max_w, align}])
+-- retro.ink(color, surface [, dim])      -- color, or one that reads there
 -- retro.measure(g, str [, size, face]) -> logical width, height
 -- retro.fit(g, str, width, face), retro.wrap(g, str, width, face, max_lines)
 -- retro.select_bar(g, x, y, w, h)       -- highlight to highlight_end
@@ -92,6 +93,15 @@ local function face_for(opts)
   return th.body_face or "regular"
 end
 
+-- ink keeps color where it reads on surface (a theme surface name or a
+-- #hex colour; nil means no check) and otherwise gives the theme's colour
+-- that does, so one layout stays legible in every theme. dim allows the
+-- lower contrast of secondary text.
+function M.ink(color, surface, dim)
+  if not surface or not room.ink then return color end
+  return room.ink(color, surface, dim)
+end
+
 function M.text(g, str, x, y, opts)
   opts = opts or {}
   local s = g.scale
@@ -99,7 +109,7 @@ function M.text(g, str, x, y, opts)
   gfx.text(str, g.ox + x * s, g.oy + y * s, {
     size = (opts.size or 8) * s * (face == "terminal" and 2 or 1),
     face = face,
-    color = opts.color or theme().text,
+    color = M.ink(opts.color or theme().text, opts.on, opts.dim),
     max_w = opts.max_w and opts.max_w * s or nil,
     align = opts.align,
   })
@@ -162,7 +172,7 @@ function M.boxart(g, x, y, w, h, info)
   gfx.image(body, g.ox + (x + 1) * g.scale, g.oy + (y + 1) * g.scale, (w - 2) * g.scale, (h - 2) * g.scale)
   M.rect(g, x + 1, y + 1, w - 2, 11, ink)
   if info.mark and info.mark ~= "" then
-    M.text(g, info.mark, x + 3, y + 3, { face = "pixel", color = th.highlight, max_w = w - 6 })
+    M.text(g, info.mark, x + 3, y + 3, { face = "pixel", color = th.highlight, on = ink, max_w = w - 6 })
   end
   local key = (info.title or "") .. "\0" .. w .. "\0" .. g.scale
   local lines = boxart_lines[key]
@@ -174,7 +184,7 @@ function M.boxart(g, x, y, w, h, info)
   end
   local ty = y + h - 4 - 10 * #lines
   for _, line in ipairs(lines) do
-    M.text(g, line, x + 3, ty, { face = "pixel", color = th.text })
+    M.text(g, line, x + 3, ty, { face = "pixel", color = th.text, on = base })
     ty = ty + 10
   end
 end
@@ -226,9 +236,9 @@ function M.footer(g, legend, right)
   local th = theme()
   M.rect(g, 0, g.h - 17, g.w, 1, th.secondary)
   M.rect(g, 0, g.h - 16, g.w, 16, th.footer_bar)
-  M.text(g, legend, 8, g.h - 15, { color = th.text })
+  M.text(g, legend, 8, g.h - 15, { color = th.text, on = "footer_bar" })
   if right and right ~= "" then
-    M.text(g, right, g.w - 8, g.h - 12, { title = true, color = th.bevel_light, align = "right" })
+    M.text(g, right, g.w - 8, g.h - 12, { title = true, color = th.bevel_light, on = "footer_bar", dim = true, align = "right" })
   end
 end
 

@@ -85,6 +85,13 @@ local function same_appearance()
   return (room.overlay and true or false) == overlay
 end
 local function class_color(name) return (T.classes or {})[name] or T.accent end
+-- ink keeps c where it reads on surface (a theme surface name or a #hex
+-- colour) and otherwise gives the theme's colour that does (room.ink), so
+-- the view stays legible in every theme. dim allows secondary contrast.
+local function ink(c, surface, dim)
+  if not room.ink or type(c) ~= "string" then return c end
+  return room.ink(c, surface, dim)
+end
 
 -- The logical grid (see stdlib retro): whole-pixel layout at an integer scale.
 local scale, ox, oy, W, H = 1, 0, 0, 640, 360
@@ -308,14 +315,14 @@ local function button(id, label, x, y, w, h, enabled, fn, primary)
     bevel(x, y, w, h, on and T.raised or T.surface)
   end
   local th = text_height(8, TITLE)
-  text(label, x + 6, y + math.floor((h - th) / 2), 8, on and T.on_accent or T.bevel_dark, w - 12, TITLE, "center")
+  text(label, x + 6, y + math.floor((h - th) / 2), 8, ink(on and T.on_accent or T.bevel_dark, (primary and on) and "highlight" or (on and "raised" or "surface"), not on), w - 12, TITLE, "center")
   if id == focus and not menu then focus_mark(x, y, w, h) end
   control(id, x, y, w, h, on, fn)
 end
 local function badge(label, x, y, fill)
   local w = text_width(label, 8, "pixel") + 6
   rect(x, y, w, 11, fill)
-  text(label, x + 3, y + 2, 8, T.text, 0, "pixel")
+  text(label, x + 3, y + 2, 8, ink(T.text, fill), 0, "pixel")
   return w
 end
 -- Wrapped lines are kept per text, width and scale: the fixed facts wrap
@@ -724,10 +731,10 @@ end
 local function header()
   rect(0, 0, W, HEAD_H, T.header_bar)
   rect(0, HEAD_H, W, 1, T.secondary)
-  text("FES", 8, 6, 8, T.highlight, 0, TITLE)
-  text("SYSTEMS", 8 + text_width("FES", 8, TITLE) + 12, 6, 8, T.secondary, 0, TITLE)
+  text("FES", 8, 6, 8, ink(T.highlight, "header_bar"), 0, TITLE)
+  text("SYSTEMS", 8 + text_width("FES", 8, TITLE) + 12, 6, 8, ink(T.secondary, "header_bar", true), 0, TITLE)
   local kit = room.kit_name and room.kit_name() or ""
-  if kit ~= "" then text(kit, W - 8, 6, 8, T.bevel_light, 0, TITLE, "right") end
+  if kit ~= "" then text(kit, W - 8, 6, 8, ink(T.bevel_light, "header_bar", true), 0, TITLE, "right") end
 end
 
 local function paint_opening()
@@ -736,15 +743,15 @@ local function paint_opening()
   measure_grid()
   background()
   header()
-  text(string.upper(opened.label), 8, 26, 16, T.highlight, W - 16, TITLE)
-  text("Opening the " .. opened.label .. "…", 8, TOP_Y + 4, 8, T.text, W - 16, BODY)
+  text(string.upper(opened.label), 8, 26, 16, ink(T.highlight, "background"), W - 16, TITLE)
+  text("Opening the " .. opened.label .. "…", 8, TOP_Y + 4, 8, ink(T.text, "background"), W - 16, BODY)
   gfx.paint(opening.rows)
 end
 
 local function models()
   local label = string.upper(opened.label)
   local tw = text_width(label, 16, TITLE)
-  text(label, 8, 26, 16, T.highlight, W - 16, TITLE)
+  text(label, 8, 26, 16, ink(T.highlight, "background"), W - 16, TITLE)
   local list = variants()
   if #list < 2 then return end
   local x, y, h = 8 + tw + 12, 27, 14
@@ -768,7 +775,7 @@ local function models()
     if x + w > W - 8 then break end
     local on = v.id == selected_core
     if on then select_bar(x, y, w, h) else bevel(x, y, w, h) end
-    text(model_name(v), x + 5, y + 3, 8, T.on_accent, 0, TITLE)
+    text(model_name(v), x + 5, y + 3, 8, ink(T.on_accent, on and "highlight" or "raised"), 0, TITLE)
     if v.origin == "mister-port" then
       badge("PRT", x + w - text_width("PRT", 8, "pixel") - 9, y + 1, class_color("arcade"))
     end
@@ -826,17 +833,17 @@ local function machine_panel()
     text(spec().mark or "", ix, yy + 16, 8, T.label_bar, bw, "pixel", "center")
   end
   local tx = ix + bw + 6
-  text(spec().label, tx, yy - 2, 8, T.on_accent, x + w - pad - tx, BODY)
+  text(spec().label, tx, yy - 2, 8, ink(T.on_accent, "raised"), x + w - pad - tx, BODY)
   local port = spec().origin == "mister-port"
   badge(port and "PORT" or "FES", tx, yy + 15, class_color(port and "handhelds" or "computers"))
   local state, line = readiness()
   local dot = state == "Ready" and class_color("handhelds") or (state == "Running" and T.highlight or class_color("consoles"))
   rect(tx, yy + 31, 6, 6, dot)
-  text(state, tx + 9, yy + 26, 8, T.on_accent, 0, BODY)
+  text(state, tx + 9, yy + 26, 8, ink(T.on_accent, "raised"), 0, BODY)
   yy = yy + bh + 6
   if line ~= "" then
     for _, l in ipairs(wrap(line, iw)) do
-      text(l, ix, yy, 8, T.on_accent, iw, BODY)
+      text(l, ix, yy, 8, ink(T.on_accent, "raised"), iw, BODY)
       yy = yy + 14
     end
   end
@@ -858,9 +865,9 @@ local function machine_panel()
     local lines = wrap(fact[2], iw - label_w)
     local fh = #lines * 14
     if yy + fh > top_y - 4 then break end
-    text(fact[1], ix, yy, 8, T.bevel_dark, label_w, BODY)
+    text(fact[1], ix, yy, 8, ink(T.bevel_dark, "raised", true), label_w, BODY)
     for i, l in ipairs(lines) do
-      text(l, ix + label_w, yy + (i - 1) * 14, 8, T.on_accent, iw - label_w, BODY)
+      text(l, ix + label_w, yy + (i - 1) * 14, 8, ink(T.on_accent, "raised"), iw - label_w, BODY)
     end
     yy = yy + fh
     shown = shown + 1
@@ -875,7 +882,7 @@ local function note(line, x, y, w)
   local h = #lines * 14 + 4
   rect(x, y, w, h, T.label_bar)
   rect(x, y, 3, h, T.highlight)
-  for i, l in ipairs(lines) do text(l, x + 9, y + 1 + (i - 1) * 14, 8, T.text, w - 14, BODY) end
+  for i, l in ipairs(lines) do text(l, x + 9, y + 1 + (i - 1) * 14, 8, ink(T.text, "label_bar"), w - 14, BODY) end
   return y + h
 end
 
@@ -890,8 +897,8 @@ local function drive_part()
   elseif message ~= "" then
     y = note(message, x, y, w) + 4
   end
-  text(live_here and "IN THE DRIVE NOW" or "MEDIA", x, y, 8, T.secondary, w, TITLE)
-  text(spec().media or "Media", x + w, y - 3, 8, T.secondary, w, BODY, "right")
+  text(live_here and "IN THE DRIVE NOW" or "MEDIA", x, y, 8, ink(T.secondary, "background", true), w, TITLE)
+  text(spec().media or "Media", x + w, y - 3, 8, ink(T.secondary, "background", true), w, BODY, "right")
   y = y + 11
   local role = drive_role(game)
   local lead = role == "disk" and (spec().drive or "Drive") or (role == "cassette" and "Cassette")
@@ -912,17 +919,17 @@ local function drive_part()
   local rh = 18
   bevel(x, y, w, rh, T.bevel_light, true)
   local lead_w = text_width(lead, 8, BODY) + 12
-  text(lead, x + 6, y + 1, 8, T.on_accent, lead_w, BODY)
+  text(lead, x + 6, y + 1, 8, ink(T.on_accent, T.bevel_light), lead_w, BODY)
   local right = x + w - 6
   if tag ~= "" then
-    text(tag, right, y + 1, 8, T.bevel_dark, 0, BODY, "right")
+    text(tag, right, y + 1, 8, ink(T.bevel_dark, T.bevel_light, true), 0, BODY, "right")
     right = right - text_width(tag, 8, BODY) - 10
   end
   local nx = x + 6 + lead_w
-  text(name or "Nothing chosen", nx, y + 1, 8, name and T.on_accent or T.bevel_dark, right - nx, BODY)
+  text(name or "Nothing chosen", nx, y + 1, 8, ink(name and T.on_accent or T.bevel_dark, T.bevel_light, not name), right - nx, BODY)
   if sub ~= "" then
     local nw = text_width(name or "", 8, BODY)
-    if nx + nw + 12 < right then text("(" .. sub .. ")", nx + nw + 10, y + 1, 8, T.bevel_dark, right - nx - nw - 10, BODY) end
+    if nx + nw + 12 < right then text("(" .. sub .. ")", nx + nw + 10, y + 1, 8, ink(T.bevel_dark, T.bevel_light, true), right - nx - nw - 10, BODY) end
   end
   if focus == "drive" and not menu then focus_mark(x, y, w, rh) end
   control("drive", x, y, w, rh, can_change, open_media)
@@ -944,8 +951,8 @@ local function games_list()
   local x, w, y = right_x(), W - right_x() - 8, games_y
   local titles = title_count()
   local count = titles == 1 and "1 in your library" or (titles .. " in your library")
-  text("GAMES FOR THE " .. string.upper(model_name(spec())), x, y, 8, T.secondary, w - 110, TITLE)
-  text(library_loaded and count or "Reading your library…", x + w, y - 3, 8, T.secondary, 0, BODY, "right")
+  text("GAMES FOR THE " .. string.upper(model_name(spec())), x, y, 8, ink(T.secondary, "background", true), w - 110, TITLE)
+  text(library_loaded and count or "Reading your library…", x + w, y - 3, 8, ink(T.secondary, "background", true), 0, BODY, "right")
   y = y + 11
   visible_games = math.max(1, math.floor((bottom_y() - y + ROW_GAP) / (ROW_H + ROW_GAP)))
   if scroll_pending then scroll, scroll_pending = 0, false end
@@ -953,7 +960,7 @@ local function games_list()
   if game_count() == 0 then
     local line = library_error ~= "" and library_error or
       (library_loaded and ("No " .. model_name(spec()) .. " games yet. Set it up to add one.") or "")
-    for i, l in ipairs(wrap(line, w)) do text(l, x, y + 2 + (i - 1) * 14, 8, T.text, w, BODY) end
+    for i, l in ipairs(wrap(line, w)) do text(l, x, y + 2 + (i - 1) * 14, 8, ink(T.text, "background"), w, BODY) end
     return
   end
   local sub_x = x + math.floor(w * 0.68)
@@ -966,21 +973,21 @@ local function games_list()
     if i == game_i then select_bar(x, y, w, ROW_H) else bevel(x, y, w, ROW_H) end
     if not g then
       -- Its window is still being read.
-      text("…", x + 6, y + 1, 8, T.bevel_dark, w - 12, BODY)
+      text("…", x + 6, y + 1, 8, ink(T.bevel_dark, i == game_i and "highlight" or "raised", true), w - 12, BODY)
     else
       local is_live = live and live.state == "active" and live.game_id == g.id
       local tag = is_live and "Running" or ((not g.launchable) and "Can't start yet" or "")
       local right = x + w - 6
       if tag ~= "" then
-        text(tag, right, y + 1, 8, T.on_accent, 0, BODY, "right")
+        text(tag, right, y + 1, 8, ink(T.on_accent, i == game_i and "highlight" or "raised"), 0, BODY, "right")
         right = right - text_width(tag, 8, BODY) - 10
       end
       -- A row's second line is fixed for a listing: worked out when the row
       -- is first shown.
       if not g.sub_line then g.sub_line = game_sub(g) end
       local name_w = (g.sub_line ~= "" and sub_x or right) - x - 12
-      text(title_of(g), x + 6, y + 1, 8, (g.launchable or is_live) and T.on_accent or T.bevel_dark, name_w, BODY)
-      if g.sub_line ~= "" and sub_x < right then text(g.sub_line, sub_x, y + 1, 8, T.on_accent, right - sub_x, BODY) end
+      text(title_of(g), x + 6, y + 1, 8, ink((g.launchable or is_live) and T.on_accent or T.bevel_dark, i == game_i and "highlight" or "raised", not (g.launchable or is_live)), name_w, BODY)
+      if g.sub_line ~= "" and sub_x < right then text(g.sub_line, sub_x, y + 1, 8, ink(T.on_accent, i == game_i and "highlight" or "raised"), right - sub_x, BODY) end
     end
     if i == game_i and focus == "game" and not menu then focus_mark(x, y, w, ROW_H) end
     hit("game:" .. i, x, y, w, ROW_H)
@@ -1022,7 +1029,7 @@ local function footer()
   local x = 8
   for _, p in ipairs(parts) do
     local w = text_width(p[1], 8, BODY)
-    text(p[1], x, H - 15, 8, T.text, 0, BODY)
+    text(p[1], x, H - 15, 8, ink(T.text, "footer_bar"), 0, BODY)
     if p[2] then hit(p[2], x - 2, H - 16, w + 4, 16) end
     x = x + w + 16
   end
@@ -1069,14 +1076,14 @@ local function menu_panel()
   bevel(x, y, w, h)
   rect(x + 2, y + 2, w - 4, 16, T.header_bar)
   local title = menu == "about" and string.upper(model_name(spec())) or "MENU"
-  text(title, x + 8, y + 6, 8, T.highlight, w - 16, TITLE)
+  text(title, x + 8, y + 6, 8, ink(T.highlight, "header_bar"), w - 16, TITLE)
   local yy = y + 24
   if items then
     if menu_i > #items then menu_i = #items end
     if menu_i < 1 then menu_i = 1 end
     for i, it in ipairs(items) do
       if i == menu_i then select_bar(x + 6, yy, w - 12, ROW_H) end
-      text(it.label, x + 12, yy + 1, 8, it.enabled and T.on_accent or T.bevel_dark, w - 24, BODY)
+      text(it.label, x + 12, yy + 1, 8, ink(it.enabled and T.on_accent or T.bevel_dark, i == menu_i and "highlight" or "raised", not it.enabled), w - 24, BODY)
       if i == menu_i then focus_mark(x + 6, yy, w - 12, ROW_H) end
       control(it.id, x + 6, yy, w - 12, ROW_H, it.enabled, it.fn)
       hit("menu:" .. i, x + 6, yy, w - 12, ROW_H)
@@ -1095,12 +1102,12 @@ local function menu_panel()
   for n = 1, about_shown do
     local r = rows[about_top + n]
     if not r then break end
-    text(r[1], x + 8, yy, 8, T.bevel_dark, label_w, BODY)
-    text(r[2], x + 8 + label_w, yy, 8, T.on_accent, w - 16 - label_w, BODY)
+    text(r[1], x + 8, yy, 8, ink(T.bevel_dark, "raised", true), label_w, BODY)
+    text(r[2], x + 8 + label_w, yy, 8, ink(T.on_accent, "raised"), w - 16 - label_w, BODY)
     yy = yy + 14
   end
-  if about_top > 0 then text("▲", x + w - 14, y + 6, 8, T.highlight, 0, "pixel") end
-  if about_top + about_shown < about_rows then text("▼", x + w - 14, y + h - 12, 8, T.highlight, 0, "pixel") end
+  if about_top > 0 then text("▲", x + w - 14, y + 6, 8, ink(T.highlight, "raised"), 0, "pixel") end
+  if about_top + about_shown < about_rows then text("▼", x + w - 14, y + h - 12, 8, ink(T.highlight, "raised"), 0, "pixel") end
 end
 
 local function top_rows()

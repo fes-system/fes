@@ -176,6 +176,78 @@ func (r *Instance) installRoom() *lua.LTable {
 	colors.RawSetString("highlight_end", lua.LString(highlightEnd))
 	colors.RawSetString("bevel_light", lua.LString(FormatHexColor(th.BevelLight)))
 	colors.RawSetString("bevel_dark", lua.LString(FormatHexColor(th.BevelDark)))
+	// on_<surface> is the main text colour that reads on that surface in
+	// this theme, and dim_on_<surface> the secondary one (theme_ink.go).
+	main := []string{textColor, FormatHexColor(th.Label), FormatHexColor(th.Header), onAccent,
+		FormatHexColor(th.Flash), FormatHexColor(th.LabelBar), background}
+	dim := []string{secondary, FormatHexColor(th.Status), divider,
+		FormatHexColor(th.BevelDark), FormatHexColor(th.BevelLight)}
+	type inkSurface struct {
+		colors  []string
+		on, dim string
+	}
+	inks := map[string]inkSurface{}
+	for _, s := range []struct {
+		name    string
+		surface []string
+	}{
+		{"background", []string{background, backgroundEnd}},
+		{"surface", []string{surface}},
+		{"raised", []string{raised}},
+		{"highlight", []string{FormatHexColor(th.Highlight), highlightEnd}},
+		{"label_bar", []string{FormatHexColor(th.LabelBar)}},
+		{"header_bar", []string{FormatHexColor(th.HeaderBar)}},
+		{"footer_bar", []string{FormatHexColor(th.FooterBar)}},
+	} {
+		on := inkFor(s.surface, main, inkMinContrast, true)
+		colors.RawSetString("on_"+s.name, lua.LString(on))
+		d := inkFor(s.surface, dim, dimMinContrast, false)
+		if d == "" {
+			d = on
+		}
+		colors.RawSetString("dim_on_"+s.name, lua.LString(d))
+		inks[s.name] = inkSurface{colors: s.surface, on: on, dim: d}
+	}
+	// room.ink(color, surface[, dim]) is color when it reads on surface, a
+	// name (background, surface, raised, highlight, label_bar, header_bar,
+	// footer_bar) or a #hex colour, else the theme colour that reads best
+	// there (for a name, its on_ or dim_on_ token).
+	// A layout keeps its own colours where they read and stays legible in
+	// every theme. Answers are cached for the room's theme.
+	inkCache := map[string]string{}
+	t.RawSetString("ink", L.NewFunction(func(L *lua.LState) int {
+		c, name, dimmed := L.CheckString(1), L.CheckString(2), L.ToBool(3)
+		key := c + "|" + name
+		if dimmed {
+			key += "|dim"
+		}
+		if got, ok := inkCache[key]; ok {
+			L.Push(lua.LString(got))
+			return 1
+		}
+		sf, ok := inks[name]
+		if !ok {
+			if _, err := ParseHexColor(name); err != nil {
+				L.ArgError(2, "surface must be a theme surface name or a #hex colour")
+			}
+			sf = inkSurface{colors: []string{name}, on: inkFor([]string{name}, main, inkMinContrast, true)}
+			sf.dim = inkFor([]string{name}, dim, dimMinContrast, false)
+			if sf.dim == "" {
+				sf.dim = sf.on
+			}
+		}
+		min, fallback := inkMinContrast, sf.on
+		if dimmed {
+			min, fallback = dimMinContrast, sf.dim
+		}
+		got := fallback
+		if _, err := ParseHexColor(c); err == nil && inkFor(sf.colors, []string{c}, min, false) != "" {
+			got = c
+		}
+		inkCache[key] = got
+		L.Push(lua.LString(got))
+		return 1
+	}))
 	colors.RawSetString("title_face", lua.LString(th.TitleWeight().String()))
 	colors.RawSetString("body_face", lua.LString(th.BodyWeight().String()))
 	classes := L.NewTable()

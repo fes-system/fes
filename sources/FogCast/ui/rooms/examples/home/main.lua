@@ -659,15 +659,15 @@ local function header(grid)
   local t = th()
   retro.rect(grid, 0, 0, grid.w, 20, t.header_bar)
   retro.rect(grid, 0, 20, grid.w, 1, t.secondary)
-  retro.text(grid, "FES", 8, 6, { title = true, color = t.highlight })
+  retro.text(grid, "FES", 8, 6, { title = true, color = t.highlight, on = "header_bar" })
   local x = 52
   for i, name in ipairs(TABS) do
     local w = retro.measure(grid, name, 8, t.title_face) + 12
     if i == tab then
       retro.select_bar(grid, x - 6, 3, w, 14)
-      retro.text(grid, name, x, 6, { title = true, color = t.on_accent })
+      retro.text(grid, name, x, 6, { title = true, color = t.on_accent, on = "highlight" })
     else
-      retro.text(grid, name, x, 6, { title = true, color = t.bevel_light })
+      retro.text(grid, name, x, 6, { title = true, color = t.bevel_light, on = "header_bar", dim = true })
     end
     hit(grid, "tab:" .. i, x - 6, 3, w, 14)
     x = x + w + 12
@@ -680,10 +680,10 @@ local function header(grid)
     local x0 = rx - w
     if in_menu and i == menu_i then
       retro.select_bar(grid, x0 - 4, 3, w + 8, 14)
-      retro.text(grid, label, x0, 3, { color = t.on_accent })
+      retro.text(grid, label, x0, 3, { color = t.on_accent, on = "highlight" })
       retro.focus(grid, x0 - 4, 3, w + 8, 14)
     else
-      retro.text(grid, label, x0, 3, { color = t.bevel_light })
+      retro.text(grid, label, x0, 3, { color = t.bevel_light, on = "header_bar", dim = true })
     end
     hit(grid, "menu:" .. i, x0 - 4, 3, w + 8, 14)
     rx = x0 - 16
@@ -698,21 +698,21 @@ local function draw_continue(grid)
   if banner then
     local w = grid.w - 16
     retro.bevel(grid, 8, 26, w, 30, { fill = th().label_bar, inset = true })
-    retro.text(grid, "Setup isn't finished.", 14, 30, { color = th().text })
-    retro.text(grid, "Finish setup ▶", 8 + w - 6, 30, { color = th().highlight, align = "right" })
+    retro.text(grid, "Setup isn't finished.", 14, 30, { color = th().text, on = "label_bar" })
+    retro.text(grid, "Finish setup ▶", 8 + w - 6, 30, { color = th().highlight, on = "label_bar", align = "right" })
     hit(grid, "banner:1", 8, 26, w, 30)
     if area == "continue" and not in_menu then retro.focus(grid, 8, 26, w, 30) end
     return
   end
   if #continue == 0 then
-    retro.text(grid, "Play something and it appears here.", 8, 30, { color = th().secondary })
+    retro.text(grid, "Play something and it appears here.", 8, 30, { color = th().secondary, on = "background", dim = true })
     return
   end
   local x = 8
   local w = math.floor((grid.w - 16 - 6 * (CONTINUE_MAX - 1)) / CONTINUE_MAX)
   for i, c in ipairs(continue) do
     retro.bevel(grid, x, 26, w, 30, { fill = th().label_bar, inset = true })
-    retro.text(grid, c.title or "", x + 4, 30, { color = th().text, max_w = w - 8 })
+    retro.text(grid, c.title or "", x + 4, 30, { color = th().text, on = "label_bar", max_w = w - 8 })
     hit(grid, "continue:" .. i, x, 26, w, 30)
     if area == "continue" and i == continue_i and not in_menu then retro.focus(grid, x, 26, w, 30) end
     x = x + w + 6
@@ -746,17 +746,17 @@ local function draw_games(grid)
   for i, f in ipairs(FILTERS) do
     local y = 70 + (i - 1) * 18
     if i == filter_i then retro.select_bar(grid, 12, y - 2, 104, 16) end
-    retro.text(grid, f.label, 18, y, { color = t.on_accent })
+    retro.text(grid, f.label, 18, y, { color = t.on_accent, on = i == filter_i and "highlight" or "raised" })
     hit(grid, "filter:" .. i, 12, y - 2, 104, 16)
     if area == "rail" and i == filter_i and not in_menu then retro.focus(grid, 12, y - 2, 104, 16) end
   end
   local s = shelf_geom(grid)
   if page.loading and #page.games == 0 then
-    retro.text(grid, "Checking the library…", s.x, s.y + 8, { color = t.secondary })
+    retro.text(grid, "Checking the library…", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
   elseif page.err and #page.games == 0 then
-    retro.text(grid, "Can't read the library right now.", s.x, s.y + 8, { color = t.secondary })
+    retro.text(grid, "Can't read the library right now.", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
   elseif #page.games == 0 then
-    retro.text(grid, "No games here yet.", s.x, s.y + 8, { color = t.secondary })
+    retro.text(grid, "No games here yet.", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
   end
   for i, game in ipairs(page.games) do
     local col, row = (i - 1) % s.cols, math.floor((i - 1) / s.cols)
@@ -776,15 +776,15 @@ local function draw_games(grid)
     local word, chips = readiness(game)
     local line = game.title or ""
     if game.year and game.year ~= "" and game.year ~= 0 then line = line .. "  " .. tostring(game.year) end
-    retro.text(grid, line, s.x + 6, iy + 2, { color = t.text, max_w = s.w - 80 })
+    retro.text(grid, line, s.x + 6, iy + 2, { color = t.text, on = "label_bar", max_w = s.w - 80 })
     local mark = word == "Ready" and "● " or (word == "Checking" and "◌ " or "○ ")
-    retro.text(grid, mark .. word, s.x + s.w - 6, iy + 2, { color = t.secondary, align = "right" })
+    retro.text(grid, mark .. word, s.x + s.w - 6, iy + 2, { color = t.secondary, on = "label_bar", dim = true, align = "right" })
     local cx = s.x + 6
     for _, chip in ipairs(chips) do
       local w = retro.measure(grid, chip, 8, "pixel") + 6
       if cx + w > s.x + s.w - 6 then break end
       retro.rect(grid, cx, iy + 15, w, 9, t.bevel_dark)
-      retro.text(grid, chip, cx + 3, iy + 16, { face = "pixel", color = t.bevel_light })
+      retro.text(grid, chip, cx + 3, iy + 16, { face = "pixel", color = t.bevel_light, on = t.bevel_dark })
       cx = cx + w + 4
     end
   end
@@ -800,22 +800,22 @@ local function tile_body(grid, L, i, y, accent)
     F.plain_mark(tile.family, grid.ox + (x + 6) * s, grid.oy + (y + 8) * s, (tw - 12) * s, 28 * s, 10)
   else
     retro.rect(grid, x + 6, y + 8, tw - 12, 28, t.label_bar)
-    retro.text(grid, tile.core.art.mark, x + 6, y + 16, { face = "pixel", color = t.highlight, max_w = tw - 12, align = "center" })
+    retro.text(grid, tile.core.art.mark, x + 6, y + 16, { face = "pixel", color = t.highlight, on = "label_bar", max_w = tw - 12, align = "center" })
   end
   if tile.lines_w ~= tw then
     tile.lines, tile.lines_w = retro.wrap(grid, tile.label, tw - 8, t.body_face, 2), tw
   end
   local lines = tile.lines
   for n, line in ipairs(lines) do
-    retro.text(grid, line, x + 4, y + 36 + (n - 1) * 11, { color = t.on_accent })
+    retro.text(grid, line, x + 4, y + 36 + (n - 1) * 11, { color = t.on_accent, on = "raised" })
   end
   local sub = tile.family and (F.games(tile.family) or "") or ""
   -- FES cores are the norm; only a family with a MiSTer port is badged.
   local badge = tile.port and (tile.native and "+PORT" or "PORT") or ""
   local bw = badge ~= "" and retro.measure(grid, badge, 8, "pixel") + 4 or 0
-  retro.text(grid, sub, x + 4, y + 60, { face = "pixel", color = t.bevel_dark, max_w = tw - bw - 8 })
+  retro.text(grid, sub, x + 4, y + 60, { face = "pixel", color = t.bevel_dark, on = "raised", dim = true, max_w = tw - bw - 8 })
   if badge ~= "" then
-    retro.text(grid, badge, x + tw - 4, y + 60, { face = "pixel", color = t.classes.handhelds, align = "right" })
+    retro.text(grid, badge, x + tw - 4, y + 60, { face = "pixel", color = t.classes.handhelds, on = "raised", dim = true, align = "right" })
   end
   hit(grid, "tile:" .. i, x, y, tw, TILE_H)
 end
@@ -843,20 +843,20 @@ local function draw_systems(grid)
   for i, c in ipairs(CLASSES) do
     local y = 34 + (i - 1) * 18
     if i == class_i then retro.select_bar(grid, 12, y - 2, 104, 16) end
-    retro.text(grid, c.label .. "  " .. (counts[c.id] or 0), 18, y, { color = t.on_accent })
+    retro.text(grid, c.label .. "  " .. (counts[c.id] or 0), 18, y, { color = t.on_accent, on = i == class_i and "highlight" or "raised" })
     hit(grid, "class:" .. i, 12, y - 2, 104, 16)
     if in_rail and i == class_i and not in_menu then retro.focus(grid, 12, y - 2, 104, 16) end
   end
   local L = wall_layout(grid)
   if #shown == 0 then
-    retro.text(grid, F.settled() and "No machines of this kind on this kit." or "Checking what's on this kit…", WALL_X, WALL_Y + 8, { color = t.secondary })
+    retro.text(grid, F.settled() and "No machines of this kind on this kit." or "Checking what's on this kit…", WALL_X, WALL_Y + 8, { color = t.secondary, on = "background", dim = true })
   end
   local top, bottom = WALL_Y, grid.h - 22
   local accent = t.classes[CLASSES[class_i].theme] or t.accent
   for _, h in ipairs(L.heads) do
     local y = top + h.y - wall_top
     if y >= top and y + HEAD_H <= bottom then
-      retro.text(grid, h.label, WALL_X, y, { face = "pixel", color = t.secondary })
+      retro.text(grid, h.label, WALL_X, y, { face = "pixel", color = t.secondary, on = "background", dim = true })
     end
   end
   -- Only the rows in view are visited.
@@ -868,11 +868,11 @@ local function draw_systems(grid)
     end
   end
   if wall_top > 0 then
-    retro.text(grid, "▲", grid.w - 14, top, { face = "pixel", color = t.highlight })
+    retro.text(grid, "▲", grid.w - 14, top, { face = "pixel", color = t.highlight, on = "background" })
   end
   local last = L.items[#shown]
   if last and top + last.y + TILE_H - wall_top > bottom then
-    retro.text(grid, "▼", grid.w - 14, bottom - 10, { face = "pixel", color = t.highlight })
+    retro.text(grid, "▼", grid.w - 14, bottom - 10, { face = "pixel", color = t.highlight, on = "background" })
   end
   footer(grid, "A Open   Y Info   LB/RB Tab   B Back", kit_name())
 end

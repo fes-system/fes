@@ -2044,7 +2044,10 @@ design pixel is a whole block of screen pixels. Rooms pick a face with
 (`title_face`, `body_face`). The `retro` built-in theme uses them with a
 dithered gradient background (`image.gradient`), bevelled panels
 (`gfx.bevel`) and the stdlib `retro` module, which lays out on a 2× logical
-grid. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+grid. Those rooms draw the same layout in every theme, so each text colour
+goes through `room.ink` (`ui/rooms/theme_ink.go`): it stays when it reaches
+WCAG contrast 4.5 (3 for secondary text) on the surface under it, else the
+theme's own colour that reads there takes its place. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
