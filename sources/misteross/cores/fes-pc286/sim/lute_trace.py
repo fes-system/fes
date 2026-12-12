@@ -277,6 +277,25 @@ def analyse(stream, hz=CLOCK_HZ, speaker=None):
     return {'clock_hz': hz, 'notes': notes}
 
 
+def check_probe(result, probe):
+    """Check all gate bits against the DOS probe, independently of timing."""
+    if probe == 'warm286':
+        square = bytes(3 if remaining & 16 else 0 for remaining in range(2000, 0, -1))
+        expected = [square] * 3
+    elif probe == 'lute286':
+        # Phase advances before the comparison, threshold after it.
+        expected = [bytes(3 if ((i + 1) * step & 0xffff) > ((20000 - 20 * i) & 0xffff) else 0
+                          for i in range(2000)) for step in (2620, 1558)] * 2
+    else:
+        raise ValueError(f'unknown probe {probe}')
+    if len(result['notes']) != len(expected):
+        raise ValueError(f'{probe} requires {len(expected)} notes')
+    for i, (note, gates) in enumerate(zip(result['notes'], expected), start=1):
+        # The last read/write pair turns the speaker off.
+        if note['port61_gate_sha256'] != hashlib.sha256(gates + bytes([0])).hexdigest():
+            raise ValueError(f'{probe} note {i}: different port 61h gate sequence')
+
+
 def compare(test, reference):
     if len(test['notes']) != len(reference['notes']):
         raise ValueError('different note counts, cannot compare in order')
@@ -298,6 +317,8 @@ def main():
     parser.add_argument('trace')
     parser.add_argument('--clock-hz', type=int, default=CLOCK_HZ)
     parser.add_argument('--wav', help='save a new 48 kHz WAV from the measured speaker signal')
+    parser.add_argument('--probe', choices=('warm286', 'lute286'),
+                        help='check the number, order and port 61h gate values of the DOS probe')
     parser.add_argument('--reference')
     parser.add_argument('--reference-hz', type=int)
     parser.add_argument('--reference-wav', help='recording for a pitch-only comparison')
@@ -312,6 +333,9 @@ def main():
         with open(args.trace, encoding='ascii', newline='') as stream:
             speaker = [] if args.wav else None
             result = analyse(stream, args.clock_hz, speaker)
+        if args.probe:
+            check_probe(result, args.probe)
+            result['verified_probe'] = args.probe
         if args.reference:
             hz = CLOCK_HZ if args.reference_hz is None else args.reference_hz
             with open(args.reference, encoding='ascii', newline='') as stream:

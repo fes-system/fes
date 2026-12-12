@@ -3033,6 +3033,14 @@ PC286_BOARD_RTL := $(PC286)/rtl/pc286_neat_io.sv $(PC286)/rtl/pc286_neat_refresh
 sim-fes-pc286: sim-fes-pc286-native sim-fes-pc286-speaker
 	$(PYTHON) -B $(PC286)/sim/test_lute_trace.py
 
+.PHONY: pc286-probes
+pc286-probes:
+	mkdir -p $(PC286_NATIVE_BUILD)
+	$(AS) --32 -o $(PC286_NATIVE_BUILD)/warm286.o $(PC286)/sim/warm286.S
+	$(AS) --32 --defsym LUTE286=1 -o $(PC286_NATIVE_BUILD)/lute286.o $(PC286)/sim/warm286.S
+	$(LD) -m elf_i386 -Ttext=0x100 --oformat=binary -o $(PC286_NATIVE_BUILD)/WARM286.COM $(PC286_NATIVE_BUILD)/warm286.o
+	$(LD) -m elf_i386 -Ttext=0x100 --oformat=binary -o $(PC286_NATIVE_BUILD)/LUTE286.COM $(PC286_NATIVE_BUILD)/lute286.o
+
 pc286-test-rom:
 	mkdir -p $(PC286_NATIVE_BUILD)
 	$(AS) --32 -o $(PC286_NATIVE_BUILD)/bootstrap.o $(PC286)/sim/bootstrap.S

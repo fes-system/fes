@@ -39,6 +39,21 @@ class TestTrace(unittest.TestCase):
     def analyse(self, rows, hz=lute.CLOCK_HZ):
         return lute.analyse(io.StringIO(HEADER + ''.join(rows)), hz)
 
+    def test_dos_probes(self):
+        # Gate signatures from an independent in-game capture and the
+        # original WARM286 binary. No machine clock counts enter the hash.
+        six = {'port61_gate_sha256': '6c150f393e46f1954a815e0f98b04de43ddb5b0e85980d1fe734b35bd3171d9f'}
+        one = {'port61_gate_sha256': '1ce87550ec8f54a210c8dc588d18e44873d0be238c9183c5c393a5d9dae4d274'}
+        square = {'port61_gate_sha256': 'bd1ebe1a20259d164a80aa9482ac027d7c7075e1acb163036007bd88ded66caf'}
+        lute.check_probe({'notes': [six, one] * 2}, 'lute286')
+        lute.check_probe({'notes': [square] * 3}, 'warm286')
+        with self.assertRaisesRegex(ValueError, 'note 3'):
+            lute.check_probe({'notes': [six, one, one, six]}, 'lute286')
+        with self.assertRaisesRegex(ValueError, 'requires 4 notes'):
+            lute.check_probe({'notes': [six, one]}, 'lute286')
+        with self.assertRaisesRegex(ValueError, 'note 2'):
+            lute.check_probe({'notes': [square, six, square]}, 'warm286')
+
     def test_speaker_and_timing(self):
         rows = sample() + ['1300000,10833333,port61_read,0\n', '1300015,10833458,port61_write,0\n']
         note, = self.analyse(rows)['notes']
