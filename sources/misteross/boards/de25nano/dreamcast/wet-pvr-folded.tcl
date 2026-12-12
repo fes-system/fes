@@ -1,6 +1,8 @@
 # Only the caller-authenticated fitted copy is read. Both profiles have fixed inventories.
 load_package atoms
-set city [expr {[llength $quartus(args)]==63 && [lindex $quartus(args) 2] eq "city"}]
+# Road adds 47 routes, 23 bus pairs, four read pairs and five reply launches.
+set road [expr {[llength $quartus(args)]==109 && [lindex $quartus(args) 2] eq "road"}]
+set city [expr {$road || ([llength $quartus(args)]==63 && [lindex $quartus(args) 2] eq "city")}]
 if {!$city && [llength $quartus(args)] != 2} {error "need project and new reports directory"}
 lassign $quartus(args) project output
 set output [file normalize $output]
@@ -11,6 +13,12 @@ project_open golden_top -revision golden_top
 read_atom_netlist -type cmp
 set base {dreamcast_guest|console|machine|pvr_display|soft_reset[1]}
 set prefix {dreamcast_guest|console|machine|pvr_display|soft_reset*}
+set bypass "${base}~.comb"
+set isp "${base}~BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y27_N0_I9_dff"
+if {$road} {
+    set bypass "${base}~DUPLICATE.comb"
+    set isp $base
+}
 set f [open [file join $output physical.tsv] {WRONLY CREAT EXCL}]
 proc atom_info {atom key} {get_atom_node_info -node $atom -key $key}
 proc pin {atom port dir key} {get_atom_port_info -node $atom -port_id $port -type $dir -key $key}
@@ -82,7 +90,7 @@ if {$city} {
         if {[regexp {\|renderer\.frame\|aborting~.*_dff$} [node $x]]} {lappend seen [node $x]}
     }
     set regs_seen [lsort $seen]
-    if {[llength $regs_seen]!=25 || [llength [lsort -unique $regs_seen]] != [llength $regs_seen]} {error "missing or repeated City SOFTRESET register"}
+    if {[llength $regs_seen]!=($road ? 21 : 25) || [llength [lsort -unique $regs_seen]] != [llength $regs_seen]} {error "missing or repeated City SOFTRESET register"}
 } else {
     foreach_in_collection r [get_registers -nowarn "${base}*"] {lappend seen [node $r]}
     set regs_seen [lsort $seen]
@@ -140,7 +148,7 @@ foreach name $regs_seen {
 flush $stream
 proc timing {stream corner role name kind args} {
     set paths [get_timing_paths -$kind {*}$args -npaths 1]
-    if {$::city && $role eq "from" && $name eq {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~.comb}} {
+    if {$::city && $role eq "from" && $name eq $::bypass} {
         if {[get_collection_size $paths]!=0} {error "bypassed carrier became a launch"}
         emit $stream no_path $corner $role $name $kind
         return
@@ -172,7 +180,7 @@ foreach_in_collection corner [get_available_operating_conditions] {
             set data_node [format {dreamcast_guest|console|machine|g2|write_data[%d]} $bit]
             set src [exact_reg $data_node]
             set r $regs($name)
-            if {[llength $models]==1 && $name in {{dreamcast_guest|console|machine|pvr_display|soft_reset[0]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y27_N0_I9_dff}}} {
+            if {[llength $models]==1 && $name in [list {dreamcast_guest|console|machine|pvr_display|soft_reset[0]} $isp]} {
                 set ps [get_timing_paths -setup -from $r -npaths 24000 -nworst 1]
                 foreach_in_collection p $ps {
                     emit $stream endpoint $name [node [get_path_info -to $p]] [get_path_info -slack $p]
@@ -269,9 +277,8 @@ proc city_receivers {dir gates} {
     }
     close $n
 }
-proc city_routes {directory selected aps} {
-    if {[llength [lsort -unique $selected]]!=60} {error "missing or duplicate City route group"}
-    set stream [open [file join $directory routes.tsv] {WRONLY CREAT EXCL}]
+proc city_cones {stream selected aps} {
+    upvar 1 regs regs
     foreach name $selected {
         set r [exact_reg $name]
         set regs($name) $r
@@ -292,6 +299,11 @@ proc city_routes {directory selected aps} {
         foreach_in_collection peer $async {emit $stream async-load $name [node $peer]}
     }
     flush $stream
+}
+proc city_routes {directory selected aps} {
+    if {[llength [lsort -unique $selected]]!=($::road ? 47 : 60)} {error "missing or duplicate City route group"}
+    set stream [open [file join $directory routes.tsv] {WRONLY CREAT EXCL}]
+    city_cones $stream $selected $aps
     foreach_in_collection corner [get_available_operating_conditions] {
         set_operating_conditions $corner
         update_timing_netlist
@@ -306,7 +318,90 @@ proc city_routes {directory selected aps} {
     }
     close $stream
 }
-if {$city} {
+proc road_pairs {directory report flat launches aps} {
+    set stream [open [file join $directory $report] {WRONLY CREAT EXCL}]
+    if {[llength $launches]} {
+        set reply [open [file join $directory reply.tsv] {WRONLY CREAT EXCL}]
+    }
+    foreach name {dreamcast_guest|fabric_pll|machine_pll_outclk0 dreamcast_guest|fabric_pll|machine_pll_outclk1} {
+        set clk [get_clocks $name]
+        if {[get_collection_size $clk]!=1 || [get_clock_info -name $clk] ne $name} {error "wrong clock"}
+        emit $stream clock $name [get_clock_info -period $clk] [string trim [get_clock_info -waveform $clk]]
+    }
+    set selected [lsort -unique [concat $flat $launches]]
+    city_cones $stream $selected $aps
+    foreach_in_collection corner [get_available_operating_conditions] {
+        set_operating_conditions $corner
+        update_timing_netlist
+        set model [get_operating_conditions_info -display_name $corner]
+        foreach name $selected {
+            foreach kind {setup hold} {
+                timing $stream $model from $name $kind -from $regs($name)
+                timing $stream $model to $name $kind -to $regs($name)
+            }
+        }
+        set index 0
+        foreach name $launches {
+            foreach kind {setup hold} {
+                set paths [get_timing_paths -$kind -from $regs($name) -nworst 1 -npaths 128]
+                city_emit_paths $reply $model $index $kind $paths
+            }
+            incr index
+        }
+        set index 0
+        foreach {a z} $flat {
+            foreach kind {setup hold} {
+                timing $stream $model paired $index $kind -from $regs($a) -to $regs($z)
+            }
+            incr index
+        }
+        flush $stream
+    }
+    if {[llength $launches]} {close $reply}
+    close $stream
+}
+
+proc road_pins {output} {
+    set prefix {soc_inst|subsys_periph|fes_gdrom_cdc|fes_gdrom_cdc|rsp_fifo|my_altera_avalon_dc_fifo_rsp_fifo|altera_syncram_component|auto_generated|altera_syncram_impl1|ram_block2a}
+    set source [exact_reg {dreamcast_guest|console|hps_boot|rvalid}]
+
+    set stream [open [file join $output pins.tsv] {WRONLY CREAT EXCL}]
+    set filter [format {%s*|porta*} $prefix]
+    foreach_in_collection p [get_pins -compatibility_mode -nocase -nowarn $filter] {
+        set name [node $p]
+        for {set i 0} {$i<32} {incr i} {
+            foreach tag {portadatain[0] portawe} {
+                if {$name eq "$prefix$i|$tag"} {
+                    if {[info exists pin($i,$tag)]} {error "duplicate pin $name"}
+                    set pin($i,$tag) $p
+                    emit $stream pin $i $tag $name
+                }
+            }
+        }
+    }
+    flush $stream
+    if {[array size pin]!=64} {error "unexpected reply pin count [array size pin]"}
+    foreach_in_collection corner [get_available_operating_conditions] {
+        set_operating_conditions $corner
+        update_timing_netlist
+        set model [get_operating_conditions_info -display_name $corner]
+        foreach tag {portadatain[0] portawe} {
+            for {set i 0} {$i<32} {incr i} {
+                foreach kind {setup hold} {
+                    timing $stream $model $tag $i $kind -from $source -to $pin($i,$tag)
+                }
+            }
+        }
+        flush $stream
+    }
+    close $stream
+}
+if {$road} {
+    city_routes $output [lrange $quartus(args) 3 49] $aps
+    road_pairs $output pairs.tsv [lrange $quartus(args) 50 95] {} $aps
+    road_pairs $output readback.tsv [lrange $quartus(args) 96 103] [lrange $quartus(args) 104 end] $aps
+    road_pins $output
+} elseif {$city} {
     city_receivers $output $aps
     city_routes $output [lrange $quartus(args) 3 end] $aps
 }

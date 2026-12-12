@@ -248,13 +248,18 @@ FRAME = MACHINE+'renderer.frame|'
 CITY_SLOTS = (2,16,17,20,21,23,50,51,52,53,54,55,56,58,59,60,61,67,68,69)
 
 
-def city_equations(net, physical):
+ROAD_NORMALIZED_SHA = 'dd51969d8ff74bbdf5556d73b3dcea4bdc826d8160ce7f3afe2c573e9f39029c'
+
+
+def city_equations(net, physical, *, road=False):
     """Prove both reset words and the abort fanout from the registered SH-4 write.
 
     Use the checked vendor LUT order, FF mode and bypass equations. A bypass
     exposes the next D on an enabled edge and the retained Q otherwise.
     """
-    from boards.de25nano.dreamcast.wet_pvr_folded_physical import CITY_TA, CITY_CARRIER, CITY_ABORT
+    from functools import cache
+    from boards.de25nano.dreamcast.wet_pvr_folded_physical import CITY_TA, CITY_CARRIER, CITY_ABORT, ROAD_CARRIER
+    isp_carrier = ROAD_CARRIER if road else CITY_CARRIER
     b = net.b
     var, inv, both, either = b.var, b.invert, b.both, b.either
 
@@ -278,31 +283,66 @@ def city_equations(net, physical):
              'wrong City register input or hold '+n)
 
     reset = comb(R_LUT)
-    need(reset==inv(both(*(var(n.removesuffix('~q')) for n in READY))), 'wrong City common reset')
-    net.replicas({MACHINE+f'system_cpu|wdt|reset_request[{i}]' for i in (0,1)},CLOCK)
-    # Address bit 25 is tied low in the machine. Prove the bank and all
-    # twenty implemented slots over the other 26 independent address bits.
-    selected = comb(PVR+'reg_selected~0xsyn')
-    addr = {25:0}
-    copies = set()
-    for n in b.support(selected):
-        m = re.fullmatch(re.escape(MACHINE)+r'addr\[(\d+)\](~DUPLICATE)?',n)
-        need(m and int(m[1]) not in addr, 'unexpected City address input '+n)
-        addr[int(m[1])] = var(n)
-        if m[2]:
-            copies.add(n.removesuffix('~DUPLICATE'))
+    if road:
+        ready = {n.removesuffix('~q') for n in READY}
+        ready.remove(G+'controller_sync[1]')
+        ready.add(G+'controller_sync[1]~DUPLICATE')
+        need(reset==inv(both(*(var(n) for n in ready))), 'wrong road common reset')
+        net.replicas({MACHINE+'system_cpu|wdt|reset_request[0]'},CLOCK)
+        # Check every repeated address register before normalizing its Q.
+        selected = inv(comb(PVR+'reg_selected~0'))
+        addr = {25:0}
+        copies = set()
+        for n in b.support(selected):
+            m = re.fullmatch(re.escape(MACHINE)+r'addr\[(\d+)\](~DUPLICATE)?',n)
+            need(m and int(m[1])!=25, 'unexpected road address input '+n)
+            orig=n.removesuffix('~DUPLICATE')
+            addr[int(m[1])] = var(orig)
+            if m[2]:
+                copies.add(orig)
+        need(copies=={MACHINE+f'addr[{i}]' for i in (5,6,8,9,10,18,20)}, 'wrong road decode copies')
+        net.replicas(copies,CLOCK)
+        # Fold replica variables only for the address-space comparison.
+        # The pending FF must still follow the actual physical decoder.
+        @cache
+        def logical(t):
+            if t<2:
+                return t
+            name,lo,hi=b.nodes[t]
+            if name.removesuffix('~DUPLICATE') in copies:
+                name=name.removesuffix('~DUPLICATE')
+            return b.select(var(name),logical(hi),logical(lo))
+        selected_logical=logical(selected)
+    else:
+        need(reset==inv(both(*(var(n.removesuffix('~q')) for n in READY))), 'wrong City common reset')
+        net.replicas({MACHINE+f'system_cpu|wdt|reset_request[{i}]' for i in (0,1)},CLOCK)
+        # Address bit 25 is tied low in the machine. Prove the bank and all
+        # twenty implemented slots over the other 26 independent address bits.
+        selected = comb(PVR+'reg_selected~0xsyn')
+        addr = {25:0}
+        copies = set()
+        for n in b.support(selected):
+            m = re.fullmatch(re.escape(MACHINE)+r'addr\[(\d+)\](~DUPLICATE)?',n)
+            need(m and int(m[1]) not in addr, 'unexpected City address input '+n)
+            addr[int(m[1])] = var(n)
+            if m[2]:
+                copies.add(n.removesuffix('~DUPLICATE'))
+        selected_logical = selected
     need(set(addr)==set(range(2,29)), 'missing City address bits')
 
     def match(bits,value):
         return both(*(addr[i] if value & (1<<i) else inv(addr[i]) for i in bits))
 
     slots = either(*(match(range(2,10),slot<<2) for slot in CITY_SLOTS))
-    need(selected==both(slots,match(range(10,29),0x17e0<<10)), 'wrong City PVR register select')
+    need(selected_logical==both(slots,match(range(10,29),0x17e0<<10)), 'wrong City PVR register select')
     accept = comb(MACHINE+'c2dma|write_reg~0')
     full = both(*(var(MACHINE+f'wstrb[{i}]') for i in range(4)))
     need(accept and not both(accept,either(reset,inv(full))), 'partial or reset write accepted')
     follower(PENDING,both(accept,selected))
-    net.replicas({PENDING},CLOCK)
+    if road:
+        need(PENDING_COPY not in net.where,'unexpected pending copy')
+    else:
+        net.replicas({PENDING},CLOCK)
 
     def staged(n, source):
         # A registered route can replace a local staging FF. Trace the
@@ -318,7 +358,7 @@ def city_equations(net, physical):
         if upstream!=source:
             copies.add(source)
 
-    enable = comb(PVR+'i1083~1')
+    enable = comb(PVR+('i1084~0' if road else 'i1083~1'))
     word = {}
     for n in b.support(enable) - b.support(reset) - {PENDING}:
         m = re.fullmatch(re.escape(MACHINE)+r'(?:g2\|write_word|pvr_config\|write_slot|pvr_display\|write_slot)\[(\d)\].*',n)
@@ -333,43 +373,72 @@ def city_equations(net, physical):
 
     # The bypassed ISP source retains its previous value on a disabled
     # edge. Compare each next-state function with the RTL reset priority.
-    reset_regs = (CITY_TA,CITY_CARRIER,PVR+'soft_reset[2]')
+    reset_regs = (CITY_TA,isp_carrier,PVR+'soft_reset[2]')
     next_bits = []
     for i,n in enumerate(reset_regs):
         data = MACHINE+f'g2|write_data[{i}]'
         staged(data,MACHINE+f'wdata[{i}]')
-        pins = ff(n,bypass=n==CITY_CARRIER)
+        pins = ff(n,bypass=n==isp_carrier)
         need(net.signal(pins['ena'])==enable and net.signal(pins['sclr'])==0, 'wrong reset register controls')
         d = net.signal(pins['d'])
         actual = b.select(enable,d,var(n))
         expected = b.select(reset,1,b.select(write,var(data),var(n)))
         need(d==either(reset,var(data)) and actual==expected, 'wrong City soft reset recurrence '+n)
         next_bits.append(actual)
-    net.replicas(copies,CLOCK)
-    aliases = set(physical['isp_receivers'])
-    need({n for n in net.where if n.startswith(PVR+'soft_reset[')}==set(reset_regs)|aliases,
-         'wrong fitted SOFTRESET receiver inventory')
+    if road:
+        direct = ff(PVR+'soft_reset[1]')
+        alternate = ff(isp_carrier,bypass=True)
+        need(all(net.resolve(direct[k])==net.resolve(alternate[k]) for k in direct if k!='q'),'ISP D, controls differ')
+        net.replicas(copies,CLOCK)
+        aliases = set(physical['isp_receivers'])
+        need({n for n in net.where if n.startswith(PVR+'soft_reset[')}==set(reset_regs)|aliases|{PVR+'soft_reset[1]'},
+             'wrong fitted SOFTRESET receiver inventory')
+    else:
+        net.replicas(copies,CLOCK)
+        aliases = set(physical['isp_receivers'])
+        need({n for n in net.where if n.startswith(PVR+'soft_reset[')}==set(reset_regs)|aliases,
+             'wrong fitted SOFTRESET receiver inventory')
     for n in aliases:
-        follower(n,var(CITY_CARRIER))
+        follower(n,var(isp_carrier))
 
     # The abort-pending and flush inputs are also supplied through
     # bypasses. Their active FFs capture the same D with synchronous clear.
     abort_inputs = []
-    for family,carrier,direct in (('abort_pending','~DUPLICATE.comb',''),('raster_flush','~.comb','~DUPLICATE')):
-        prefix = FRAME+family
-        name = prefix+carrier
-        pins = ff(name,bypass=True)
-        other = ff(prefix+direct)
-        need(pins['d']==other['d'] and all(net.signal(p['sclr'])==reset and net.signal(p['ena'])==1
-             for p in (pins,other)), 'wrong City abort/flush source')
-        routed = {n for n in net.where if n.startswith(prefix) and n not in (name,prefix+direct)
-                  and net.cell(n)[0]=='tennm_ff'}
-        need(routed,'missing registered City abort/flush peer')
-        for n in routed:
-            follower(n,var(name))
-        abort_inputs.append(var(name))
+    if road:
+        for family,amount in (('abort_pending',2),('raster_flush',5)):
+            prefix = FRAME+family
+            name = prefix+'~.comb'
+            pins = ff(name,bypass=True)
+            branches = {name}
+            if family=='raster_flush':
+                second = prefix+'~DUPLICATE.comb'
+                other = ff(second,bypass=True)
+                need(all(net.resolve(other[k])==net.resolve(pins[k]) for k in pins if k!='q'),'flush branches differ')
+                branches.add(second)
+            need(net.signal(pins['sclr'])==reset and net.signal(pins['ena'])==1,'wrong abort controls')
+            receivers={n for n in net.where if n.startswith(prefix) and n not in branches and net.cell(n)[0]=='tennm_ff'}
+            need(len(receivers)==amount,'unexpected resolver count')
+            for n in receivers:
+                source=prefix+('~DUPLICATE.comb' if '~DUPLICATE_' in n else '~.comb')
+                need(source in branches,'unexpected carrier')
+                follower(n,var(source))
+            abort_inputs.append(var(name))
+    else:
+        for family,carrier,direct in (('abort_pending','~DUPLICATE.comb',''),('raster_flush','~.comb','~DUPLICATE')):
+            prefix = FRAME+family
+            name = prefix+carrier
+            pins = ff(name,bypass=True)
+            other = ff(prefix+direct)
+            need(pins['d']==other['d'] and all(net.signal(p['sclr'])==reset and net.signal(p['ena'])==1
+                 for p in (pins,other)), 'wrong City abort/flush source')
+            routed = {n for n in net.where if n.startswith(prefix) and n not in (name,prefix+direct)
+                      and net.cell(n)[0]=='tennm_ff'}
+            need(routed,'missing registered City abort/flush peer')
+            for n in routed:
+                follower(n,var(name))
+            abort_inputs.append(var(name))
     abort = comb(CITY_ABORT)
-    need(abort==either(var(CITY_CARRIER),*abort_inputs), 'wrong combined ISP abort')
+    need(abort==either(var(isp_carrier),*abort_inputs), 'wrong combined ISP abort')
     targets = set(physical['abort_receivers'])
     need({n for n in net.where if n.startswith(CITY_ABORT+'~') and net.cell(n)[0]=='tennm_ff'}==targets,
          'changed abort receiver set')
@@ -381,7 +450,7 @@ def city_equations(net, physical):
             'requires_startup_reset_edge':True,'assumes_equal_power_up':False}
 
 
-def inspect_city(vo, model, primitives, physical, sinks, advisories, edges):
+def inspect_city(vo, model, primitives, physical, sinks, advisories, edges, *, road=False):
     from boards.de25nano.dreamcast import wet_area_netlist, wet_area_routes, wet_pvr_folded_physical
 
     hashes, _, _ = _checked_models(model,primitives)
@@ -391,12 +460,13 @@ def inspect_city(vo, model, primitives, physical, sinks, advisories, edges):
         header, count = DATE.subn(b'// DATE "00/00/0000 00:00:00"\n',net.raw[:4096])
         digest = sha256(header)
         digest.update(memoryview(net.raw)[4096:])
-        need(count==1 and len(net.raw)==263847502 and digest.hexdigest()==CITY_NORMALIZED_SHA,
+        size, expected = (263133345,ROAD_NORMALIZED_SHA) if road else (263847502,CITY_NORMALIZED_SHA)
+        need(count==1 and len(net.raw)==size and digest.hexdigest()==expected,
              'different City final export')
-        function = city_equations(net,physical)
-        geometry = wet_pvr_folded_physical.city_geometry(net,sinks)
-        links = city_link_logic(net)
-        roles = wet_area_routes.city_route_function(net,edges)
+        function = city_equations(net,physical,road=road)
+        geometry = wet_pvr_folded_physical.city_geometry(net,sinks,road=road)
+        links = road_link_logic(net,physical['connections']) if road else city_link_logic(net)
+        roles = wet_area_routes.city_route_function(net,edges,road=road)
         # Native register fanout includes feedback. The placement rule
         # counts only other destinations. Keep feedback in the cone and
         # timing checks, and remove it only from this distance calculation.
@@ -543,3 +613,258 @@ def city_live_read(net,c,clk):
     finally:
         net.cutpoints.clear()
         net.signal.cache_clear()
+
+
+def road_roots(net, n, port):
+    """Walk LUT inputs to the physical Q, RAM or device boundary."""
+    found, visited = set(), set()
+
+    def visit(pin):
+        _, wire, driver = net.resolve(pin)
+        if wire in visited or wire in ("1'b0","1'b1"):
+            return
+        visited.add(wire)
+        if not driver:
+            found.add(wire)
+        elif driver[1]=='q':
+            found.add(driver[0])
+        else:
+            kind,_,pins = net.cell(driver[0])
+            if kind!='tennm_lcell_comb' or driver[1]!='combout':
+                found.add(wire)
+                return
+            for key in ('dataa','datab','datac','datad','datae','dataf','datag','datah','cin','sharein'):
+                visit(pins[key])
+    visit(net.cell(n)[2][port])
+    return found
+
+
+def road_value(net, wire, fixed):
+    """Restrict the decision diagram, leaving every other variable free."""
+    from functools import cache
+    b = net.b
+
+    @cache
+    def step(i):
+        if i<2:
+            return i
+        n,lo,hi = b.nodes[i]
+        if n in fixed:
+            return step(hi if fixed[n] else lo)
+        return b.node(n,step(lo),step(hi))
+    return step(net.signal(wire))
+
+
+def road_grants(net, c):
+    from boards.de25nano.dreamcast.wet_pvr_folded_physical import PLL
+    b = net.b
+    both,inv,either,var = b.both,b.invert,b.either,b.var
+
+    def comb(n):
+        return net.signal(net.cell(n)[2]['combout'])
+
+    net.replicas({c.send.removesuffix('~DUPLICATE')},PLL+'~O_OUT_CLK0')
+    net.replicas({c.owner},CLOCK)
+    current = MACHINE+'system_cpu|system_reset~0xsyn'
+    need(comb(c.cpu+'mem_valid')==either(comb(current),inv(var(c.send))), 'wrong SH-4 SEND gate')
+    g = MACHINE+'renderer.'
+    bank = [g+f'port_bank[{i}]~.comb' for i in range(1,5)]
+    clients = [g+'select_'+n+('~DUPLICATE.comb' if n in ('direct','port','texture') else '~.comb')
+               for n in ('direct','port','scene','texture','writer')]
+    for name in bank+clients:
+        net.clocked(name,CLOCK,bypass=True)
+    direct,port,scene,texture,writer = map(var,clients)
+    one,two,three,four = map(var,bank)
+    prior = inv(both(port,either(one,three,four)))
+    other = either(scene,writer,both(two,port))
+    grant = either(inv(prior),both(inv(direct),inv(texture),inv(other)))
+    need(comb(MACHINE+'i2072~0')==prior and comb(MACHINE+'pvr_mem_address[26]~0')==other and
+         comb(MACHINE+'i2072~1')==grant, 'wrong renderer grant')
+    copies = {n for n in net.where if n.startswith(MACHINE+'i2072~1_') and n.endswith('_dff')}
+    need(len(copies)==26 and {c.bank,c.snoop}<=copies, 'wrong renderer grant distribution')
+    for n in copies:
+        p = net.clocked(n,CLOCK)
+        need(net.signal(p['d'])==grant and net.signal(p['ena'])==1 and net.signal(p['sclr'])==0,
+             'wrong grant receiver '+n)
+    return sorted(copies)
+
+
+def road_capture(net, c, roots):
+    b = net.b
+    both,inv,var = b.both,b.invert,b.var
+
+    def payload(i):
+        return var(c.fifo+f'out_payload[{i}]'+('~DUPLICATE' if i in (43,45) else ''))
+
+    def field(start,width,value):
+        return both(*(payload(i+start) if value>>i&1 else inv(payload(i+start)) for i in range(width)))
+
+    for bit in (11,43,44,45):
+        n = c.fifo+f'out_payload[{bit}]'
+        kind,params,left = net.cell(n)
+        other,mode,right = net.cell(n+'~DUPLICATE')
+        data = c.fifo+f'altera_syncram_component|auto_generated|altera_syncram_impl1|q_b[{bit}]'
+        need(kind==other=='tennm_ff' and params==mode and left.keys()==right.keys() and
+             left['clk']==CLOCK and left['d']==data and net.signal(left['clrn'])==var(c.rel) and
+             all(net.resolve(left[k])==net.resolve(right[k]) for k in left if k!='q'),
+             'wrong command FIFO copy '+n)
+    write = both(var(c.rel),var(c.valid),inv(var(c.stop)),payload(37),field(1,4,15),field(42,4,0x2c>>2))
+    net.replicas({c.gdrom+f'trace_index[{i}]' for i in (1,3,4)},CLOCK)
+    net.replicas({G+'console|hps_boot|state.READ_DATA'},CLOCK)
+    for i in range(8):
+        name = c.gdrom+f'trace_index[{i}]'
+        previous = var(name+('~DUPLICATE' if i==1 else ''))
+        p = net.clocked(name,CLOCK)
+        update = both(inv(net.signal(p['sclr'])),net.signal(p['d']))
+        need(net.signal(p['ena'])==1 and update==both(var(c.rel),b.select(write,payload(i+5),previous)),
+             'wrong trace index update '+name)
+    for n,idx,src in ((c.sample,0x80,MACHINE+'pvr_mem_valid~combout'),
+                      (c.snapshot,0x88,G+'console|core_pvr_mem_ready~2_combout')):
+        p = net.clocked(n,CLOCK)
+        clear = net.signal(p['sclr'])
+        want = both(write,field(5,8,idx))
+        need(net.signal(p['ena'])==b.either(want,clear) and clear==(0 if n==c.sample else inv(var(c.rel)))
+             and p['d']==src, 'wrong road trace source or capture strobe '+n)
+        for k in ('d','ena','sclr'):
+            physical = {r.partition('\t')[2] for r in roots[n] if r.startswith(k+'\t')}
+            need(road_roots(net,n,k)==physical, 'road trace inputs differ from TimeQuest '+n)
+
+
+def road_ram_inputs(net, c, name, pin, trace=False):
+    """Expose unrelated memory outputs as distinct, unconstrained variables."""
+    allowed = (c.gdrom+'gen_profile_history[',)
+    if trace:
+        allowed += (c.gdrom+'aica_trace|samples_rtl_0|',)
+    inputs = road_roots(net,name,pin)
+    for wire in inputs:
+        if wire not in net.where:
+            need(wire.startswith(allowed) and wire.endswith('_PORTBDATAOUT_bus') and
+                 net.resolve(wire)==(False,wire,None), 'unrecognized trace cut point '+wire)
+            net.cutpoints[wire] = wire
+    return inputs
+
+
+def road_read(net, c):
+    """Check both reads at 0x30 without an outstanding loader transaction."""
+    from boards.de25nano.dreamcast.wet_pvr_folded_physical import inventory
+    var = net.b.var
+    fixed = {c.rel:1,c.valid:1,c.stop:0}
+
+    def selector(n,v):
+        inverse,wire,d = net.resolve(net.cell(n)[2]['q'])
+        need(not inverse and d==(n,'q'), 'wrong mailbox selector '+n)
+        net.cutpoints[wire] = '!'+n
+        fixed['!'+n] = v
+
+    def index(idx):
+        for i in range(8):
+            n = c.gdrom+f'trace_index[{i}]'
+            selector(n,(idx>>i)&1)
+            if i in (1,3,4):
+                selector(n+'~DUPLICATE',(idx>>i)&1)
+
+    def stage(n):
+        p = net.clocked(n,CLOCK)
+        need(net.signal(p['ena'])==1 and net.signal(p['sclr'])==0, 'gated reply stage '+n)
+        return road_value(net,p['d'],fixed)
+
+    for i in (37,38,42,43,44,45):
+        name = c.fifo+f'out_payload[{i}]'
+        selector(name,int(i in (38,44,45)))
+        if i in (43,44,45):
+            selector(name+'~DUPLICATE',int(i in (38,44,45)))
+    index(0x83)
+    for n in (c.readmux,c.host+'[26]'):
+        road_ram_inputs(net,c,n,'d',trace=True)
+    net.signal.cache_clear()
+    need(stage(c.readmux)==var(c.sample), 'live read misses sample 112')
+    n = c.host+'[16]~.comb'
+    p = net.clocked(n,CLOCK,bypass=True)
+    controls = {x:stage(x) for x in road_roots(net,n,'d') if x!=c.readmux and not x.startswith(c.gdrom+'Mux_63')}
+    need(road_value(net,p['d'],controls)==var(c.readmux), 'live read misses bit 16')
+    for k,v in (('ena',1),('sclr',0)):
+        orig = c.host+'[16]~'+k.upper()+'_dff'
+        need(net.signal(p[k])==var(orig) and stage(orig)==v, 'wrong live read controls')
+    index(0x88)
+    p = net.clocked(c.host+'[26]',CLOCK)
+    need(road_value(net,p['d'],fixed)==var(c.snapshot) and road_value(net,p['ena'],fixed)==1 and
+         road_value(net,p['sclr'],fixed)==0, 'wrong C2 snapshot read')
+    read_cmd = 'soc_inst|subsys_periph|fes_gdrom_port|fes_gdrom_port|host_read~0'
+    need(road_value(net,net.cell(read_cmd)[2]['combout'],fixed)==1,'missing host read')
+    boot = G+'console|hps_boot|'
+    for n in (boot+'i170~0',boot+'i170~1'):
+        wire = net.cell(n)[2]['combout']
+        need(net.resolve(wire)==(False,wire,(n,'combout')), 'unknown loader cursor input')
+        net.cutpoints[wire] = n
+    fixed[boot+'state.READ_DATA~DUPLICATE'] = 0
+    for i in (16,26):
+        road_ram_inputs(net,c,G+'console|gdrom_readdata[0]~'+str(i+2),'combout')
+    net.signal.cache_clear()
+    for i,idx in ((16,0x83),(26,0x88)):
+        index(idx)
+        for n in c.launches[:3]:
+            ctrl = net.clocked(n,CLOCK)
+            need(all(road_value(net,ctrl[k],fixed)==v for k,v in (('sclr',0),('ena',1),('d',0))),
+                 'ordinary read selected a different response '+n)
+        register = c.host+f'[{i}]'+('~.comb' if i==16 else '')
+        wire = net.cell(G+'console|gdrom_readdata[0]~'+str(i+2))[2]['combout']
+        need(road_value(net,wire,dict.fromkeys(c.launches[:3],0))==var(register), 'wrong mailbox register')
+    ram = inventory(k for k,v in net.cutpoints.items() if k==v)
+    need(ram==(24,'b6b793c8b2c875ebcc758b09b8334d581a60e26cfca93d4bc72466d430ac69f4'),
+         'changed trace RAM inventory')
+    return list(ram)
+
+
+def road_mailbox(net, c, drivers):
+    from boards.de25nano.dreamcast.wet_pvr_folded_physical import inventory
+    writes, fifo = set(), {}
+    for i in range(32):
+        name = G+'console|gdrom_readdata[0]~'+str(i+2)
+        wire = net.cell(name)[2]['combout']
+        ram = c.reply+str(i)
+        start = net.where[ram]
+        end = net.raw.find(b'\n\n',start)
+        need(ram not in net.duplicates and start<end<=start+65536, 'ambiguous FIFO RAM')
+        block = net.raw[start:end]
+        enable = re.findall(rb'\.portawe\(\\(\S+) \)',block)
+        need(block.startswith(b'tennm_ram_block ') and len(enable)==1 and
+             re.findall(rb'\.portadatain\(\{\\(\S+) \}\)',block)==[wire.encode()] and
+             re.findall(rb'\.clk0\(\\(\S+) \)',block)==[CLOCK.encode()], 'incorrect FIFO data or clock')
+        writes.add(enable[0].decode())
+        selected = {n for n in road_ram_inputs(net,c,name,'combout') if n.startswith(c.host)}
+        need(len(selected)==1 and selected<={c.host+f'[{i}]',c.host+f'[{i}]~.comb'}, 'wrong response bit')
+        register = selected.pop()
+        net.clocked(register,CLOCK,bypass=register.endswith('~.comb'))
+        fifo[ram+'~reg0'] = (register,wire)
+    need(len(writes)==1 and inventory(net.cutpoints)==
+         (160,'5d8c4e4da4948fc8ffa953669c6f83e02dfa4536247f294f53a6979740ee7084'), 'wrong FIFO write or profile RAMs')
+    enable = writes.pop()
+    net.signal.cache_clear()
+    for register,wire in fifo.values():
+        need(road_value(net,wire,dict.fromkeys(c.launches[:3],0))==net.b.var(register),
+             'ordinary mailbox read selected another bit '+register)
+    for z,pin,driver in drivers:
+        if z in fifo:
+            wire = enable if pin=='portawe' else fifo[z][1]
+        else:
+            wire = net.cell(z)[2][pin]
+        inverse,_,source = net.resolve(wire)
+        need(not inverse and source==(driver,'combout'), 'response timing and fitted driver disagree '+z)
+    return len(fifo)
+
+
+def road_link_logic(net, physical):
+    from boards.de25nano.dreamcast.wet_pvr_folded_physical import RoadLinks as c
+    need(not net.cutpoints, 'unexpected cut points before trace proof')
+    copies = road_grants(net,c)
+    road_capture(net,c,physical['roots'])
+    try:
+        ram = road_read(net,c)
+        net.cutpoints.clear()
+        net.signal.cache_clear()
+        bits = road_mailbox(net,c,physical['reply']['drivers'])
+    finally:
+        net.cutpoints.clear()
+        net.signal.cache_clear()
+    return {'registers':c.roles,'mux_copies':copies,'reply_bits':bits,'response_ram':ram,
+            'no_loader_read_in_flight':True,'trace_index_bits':8,'selected':{c.sample:16,c.snapshot:26}}

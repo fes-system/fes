@@ -345,8 +345,20 @@ clear on loss of lock. The sample tick requires lock and all eight phase
 bits high. The capture comparator receives `ack_sync` on DATAD and
 `request` on DATAE. The physical pins, LUT equations and timing roots
 must agree for the request, source hold and all 32 held sample clears.
-Package export still requires independent PVR reset, routing and readback
-proofs for this placement.
+
+On this placement the ISP reset has a direct register and a bypassed
+duplicate. The reset proof checks their common inputs, seven routing
+registers and ten abort receivers. TimeQuest measures both ends of 23
+bus pairs and four trace readback pairs. The common bus and routing
+reports must reproduce the selected paths at each applicable corner.
+The original channel owner drives both feedback inputs and the transfer.
+
+For a full mailbox write to 0x2c, low byte 0x80 captures live trace
+bit 112 and 0x88 captures C2 snapshot bit 26. With no loader read in
+flight, reads at 0x30 with index 0x83 or 0x88 return the respective
+values on bits 16 and 26. The checker leaves unrelated memory outputs
+unconstrained. It checks all 32 reply RAM data inputs and measures
+both data and write enable for each RAM in all four timing corners.
 
 On the 6d area fit, Quartus retimes AICA frame route bit 0 of lane 1. Its
 package review checks the 16 × 9 register-transfer functions on a final

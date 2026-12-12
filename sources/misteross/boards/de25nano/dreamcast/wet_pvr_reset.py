@@ -73,6 +73,16 @@ CITY_SOURCES = SOURCES | {
     "fes_holly_framebuffer": "71a3e02f432e91653ef7931096f072eb9dd524e941c211a3e0c8741568600dad",
     "fes_de25_dreamcast_system": "8259c0ef94cd5e3c0dbbe0a8d886000b5739da6ebe1473963cfa8bfc25dad15e",
 }
+ROAD_TRACE_SOURCES = {
+    'fes_dreamcast_aica_trace.sv': '71edb7ef12265c19a1e17c0ac7980c737c0f829fe7842d1d5214c2732981fe2f',
+    'fes_dreamcast_c2dma.sv': 'dfb1dfc8dab93850d2901b2b92bf7d4c7d2d55324d903d425dbbfb616ce4ef55',
+    'fes_dreamcast_g2.sv': 'fcc7a2e41d894138e8cc5127cba35f188be04ab086e93bda386e61ba008f494e',
+    'fes_dreamcast_gdrom.sv': '4d949a5e9df070656c0eaabaa6b987cef0d7c76533a6fe7e6fd42d73c49960a7',
+    'fes_dreamcast_hps_boot.sv': 'c32b8b250c6708311048e3cd76784d6b7045ad5917cb47cd46992b910f984dda',
+    'fes_dreamcast_pvr_dma.sv': 'ac304f605127c7bb117b4c41b868df9226c5e25899dcff257c1219288ae2ab7f',
+    'fes_sh4.sv': '4f919b15cfdba8fc38521cfeed259b48fc80791f44d97c211fc74fc3749d988e',
+    'fes_sh7091_dmac.sv': 'b382babc66e7a13c0a5ff83e2292dfc22e6e8655f3615745ddc05110d0a1e3ed',
+}
 DRC = "output_files/golden_top.tq.drc.signoff.rpt"
 PROJECT = Path("combined/hps/project")
 FOLDED_EDA_VO = Path("simulation/questa/golden_top.vo")
@@ -98,13 +108,19 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def city_pair(rows):
-    from boards.de25nano.dreamcast.wet_pvr_folded_physical import CITY_ADVISORIES
-    return rows == [list(r) for r in CITY_ADVISORIES]
+def road_fit(fit):
+    from boards.de25nano.dreamcast.wet_routes_signoff import city_record, ROAD_RECORD
+    return city_record(fit)==ROAD_RECORD
 
 
-def advisory(drc, *, city=False):
+def city_pair(rows, *, road=False):
+    from boards.de25nano.dreamcast.wet_pvr_folded_physical import CITY_ADVISORIES, ROAD_ADVISORIES
+    return rows == [list(r) for r in (ROAD_ADVISORIES if road else CITY_ADVISORIES)]
+
+
+def advisory(drc, *, city=False, road=False):
     """Require the full reviewed advisory set for the selected layout."""
+    need(not road or city, "road profile requires City bindings")
     rule = "TMC-20602"
     counts = re.findall(r"^; TMC-20602 - [^;]+; Low\s*;\s*(\d+)\s*;\s*(\d+)\s*;", drc, re.M)
     need(len(counts) == 1 and counts[0][1] == "0", "ambiguous or waived TMC summary")
@@ -119,7 +135,7 @@ def advisory(drc, *, city=False):
     # not proof of absence. Only the exact affirmative profiles may pass.
     related = [r for r in rows if re.search(r"pvr[_ -]?display.*soft[_ -]?reset", r[0], re.I)]
     if city:
-        need(city_pair(related), "missing or changed City advisory pair")
+        need(city_pair(related,road=road), "missing or changed City advisory pair")
         return related
     if not related:
         return None
@@ -230,13 +246,13 @@ def inspect(report, advisory_row):
             "minima_ns": {k: str(min(v for key, v in timing.items() if key[-1] == k)) for k in ("setup","hold")}}
 
 
-def _inputs(directory, tool, *, city=False):
+def _inputs(directory, tool, *, city=False, road=False):
     project = directory / PROJECT
     native = project / DRC
     source_hashes = {leaf: sha(project / "dreamcast" / (leaf+".sv")) for leaf in SOURCES}
     need(native.is_file() and not native.is_symlink(), "missing/linked " + str(native))
     data = native.read_bytes()
-    raw = advisory(data.decode(), city=city)
+    raw = advisory(data.decode(), city=city, road=road)
     if city:
         need(source_hashes == CITY_SOURCES, "changed City staged SOFTRESET source contract")
     else:
@@ -253,8 +269,9 @@ def _inputs(directory, tool, *, city=False):
         }.items()}
         if city:
             from boards.de25nano.dreamcast.wet_area_routes import CITY_TENSION_SOURCES
-            compiled = {name:sha(project/'dreamcast'/name) for name in CITY_TENSION_SOURCES}
-            need(compiled==CITY_TENSION_SOURCES, "changed City bus register sources")
+            expected = CITY_TENSION_SOURCES | (ROAD_TRACE_SOURCES if road else {})
+            compiled = {name:sha(project/'dreamcast'/name) for name in expected}
+            need(compiled==expected, "changed City bus register sources")
             inputs["route_sources"] = compiled
             inputs["folded"]["routes"] = sha(HERE/"wet_area_routes.py")
             inputs["folded"]["netlist"] = sha(HERE/"wet_area_netlist.py")
@@ -285,9 +302,9 @@ def _bound_inputs(directory, project_copy, tool, bindings):
     need(isinstance(fit,dict) and bool(fit) and directory.resolve()!=project_copy.resolve() and
          bindings(project_copy)==fit, "exact fitted copy authentication failed")
     from boards.de25nano.dreamcast.wet_routes_signoff import city_fit
-    city = city_fit(fit)
-    inputs, raw = _inputs(directory,tool,city=city)
-    need(_inputs(project_copy,tool,city=city)==(inputs,raw), "fitted copy disagrees with source/DRC inputs")
+    city, road = city_fit(fit), road_fit(fit)
+    inputs, raw = _inputs(directory,tool,city=city,road=road)
+    need(_inputs(project_copy,tool,city=city,road=road)==(inputs,raw), "fitted copy disagrees with source/DRC inputs")
     return fit, inputs, raw
 
 
@@ -299,14 +316,18 @@ def _folded_tools(tool):
             install/model.ATOMS_REL, install/model.PRIMS_REL)
 
 
-def _folded_commands(tool, project_copy, output, *, city=False):
+def _folded_commands(tool, project_copy, output, *, city=False, road=False):
     from boards.de25nano.dreamcast.signoff import fitted_eda_command
 
     sta = [str(tool), '-t', str(HERE/'wet-pvr-folded.tcl'), str(project_copy/PROJECT), str(output/'reports')]
     if city:
         from boards.de25nano.dreamcast.wet_area_routes import city_advisories
-        selected = city_advisories((project_copy/PROJECT/DRC).read_text())
-        sta.extend(["city", *sorted(row[0] for row in selected)])
+        selected = city_advisories((project_copy/PROJECT/DRC).read_text(),road=road)
+        sta.extend(["road" if road else "city", *sorted(row[0] for row in selected)])
+        if road:
+            from boards.de25nano.dreamcast.wet_pvr_folded_physical import RoadLinks as c
+            sta.extend(n for pair in c.pairs+c.reads for n in pair)
+            sta.extend(c.launches)
     return sta, fitted_eda_command(tool)
 
 
@@ -315,13 +336,17 @@ def _folded_receipt(directory, project_copy, output, tool, selected, *, has_rece
 
     fit, inputs, raw = selected
     city = signoff.wet_routes_signoff.city_fit(fit)
-    need(city_pair(raw) if city else folded(raw), "not the exact folded SOFTRESET advisory")
+    road = road_fit(fit)
+    need(city_pair(raw,road=road) if city else folded(raw), "not the exact folded SOFTRESET advisory")
     expected = {'reports', 'native.log', 'eda-inputs', 'eda.log', 'build-inputs.json'}
     if has_receipt:
         expected.add('receipt.json')
     need(output.is_dir() and not output.is_symlink() and {p.name for p in output.iterdir()} == expected,
          "unexpected folded SOFTRESET evidence inventory")
-    names = set(FOLDED_REPORT_NAMES) | ({'links.tsv','routes.tsv'} if city else set())
+    names = set(FOLDED_REPORT_NAMES)
+    if city:
+        names.add('routes.tsv')
+        names.update(wet_pvr_folded_physical.ROAD_REPORTS if road else {'links.tsv'})
     reports = output/'reports'
     need(reports.is_dir() and not reports.is_symlink() and
          {p.name for p in reports.iterdir()} == names, "unexpected folded physical report inventory")
@@ -345,21 +370,29 @@ def _folded_receipt(directory, project_copy, output, tool, selected, *, has_rece
     export = export_hash()
     logs = {name: sha(output/name) for name in ('native.log', 'eda.log')}
     if city:
-        physical, sinks = wet_pvr_folded_physical.inspect_city(reports/'physical.tsv',reports/'proof.tsv',raw)
-        physical['connections'] = wet_pvr_folded_physical.city_links(reports/'links.tsv')
         from boards.de25nano.dreamcast.wet_area_routes import city_advisories, city_route_report
-        groups = city_advisories((directory/PROJECT/DRC).read_text())
-        physical['routes'],edges = city_route_report(reports/'routes.tsv',groups)
-        function = wet_pvr_folded_function.inspect_city(vo,atoms,primitives,physical,sinks,groups,edges)
+        physical, sinks = wet_pvr_folded_physical.inspect_city(reports/'physical.tsv',reports/'proof.tsv',raw,road=road)
+        groups = city_advisories((directory/PROJECT/DRC).read_text(),road=road)
+        physical['routes'],edges = city_route_report(reports/'routes.tsv',groups,road=road)
+        if road:
+            physical['connections'] = wet_pvr_folded_physical.road_links(reports,physical['routes']['crossings'])
+        else:
+            physical['connections'] = wet_pvr_folded_physical.city_links(reports/'links.tsv')
+        function = wet_pvr_folded_function.inspect_city(vo,atoms,primitives,physical,sinks,groups,edges,road=road)
         need(set(function['placement'])==set(physical['routes']['endpoints']) and
-             function['routes']=={'registers':60,'g2_receivers':17,'snoop_replicas':7,'sq_inputs':8},
+             function['routes']=={'registers':47 if road else 60,'g2_receivers':11 if road else 17,
+                                  'snoop_replicas':9 if road else 7,'sq_inputs':8},
              'City placement, clock and physical route reviews disagree')
         logic = function['connections']
         roles = physical['connections']['registers']
-        need(roles['send']==logic['send'] and roles['cmd']==logic['command'] and roles['sample']==logic['sample'] and
-             roles['readmux']==logic['readmux'] and [roles['bank'],roles['snoop']]==logic['bank_copies'] and
-             logic['reply_bit']==11, 'City connection equations differ from the physical links')
-        startup = wet_pvr_folded_startup.inspect(directory/PROJECT,vo,city=True)
+        if road:
+            need(roles==logic['registers'] and logic['reply_bits']==32 and logic['trace_index_bits']==8,
+                 'road trace logic and timing disagree')
+        else:
+            need(roles['send']==logic['send'] and roles['cmd']==logic['command'] and roles['sample']==logic['sample'] and
+                 roles['readmux']==logic['readmux'] and [roles['bank'],roles['snoop']]==logic['bank_copies'] and
+                 logic['reply_bit']==11, 'City connection equations differ from the physical links')
+        startup = wet_pvr_folded_startup.inspect(directory/PROJECT,vo,city=True,road=road)
         need(function['vo_sha256']==startup['export_vo_sha256']==export and
              all(physical[k]==function[k] for k in ('isp_receivers','abort_receivers')) and
              set(function['geometry'])==set(sinks), 'City reset proof families disagree')
@@ -377,7 +410,7 @@ def _folded_receipt(directory, project_copy, output, tool, selected, *, has_rece
          sha(output/'build-inputs.json') == original_record and
          signoff.controller_eda_binding(directory, eda) == diagnostics,
          "folded SOFTRESET fitted evidence changed during verification")
-    sta_argv, eda_argv = _folded_commands(tool, project_copy, output, city=city)
+    sta_argv, eda_argv = _folded_commands(tool, project_copy, output, city=city, road=road)
     return {"policy": POLICY, "inputs": inputs, "bindings": fit, "advisory": raw,
             "command": sta_argv, "eda_command": eda_argv, "eda_diagnostics": diagnostics,
             "logs_sha256": logs, "reports_sha256": evidence, "vo_sha256": export,
@@ -390,10 +423,13 @@ def _collect_folded(directory, project_copy, output, tool, bindings, selected):
     shutil.copytree(directory, eda)
     shutil.copyfile(directory.parent/'build-inputs.json', output/'build-inputs.json')
     need(bindings(eda) == fit, "folded SOFTRESET EDA copy differs from selected fit")
-    sta_argv, eda_argv = _folded_commands(tool, project_copy, output, city=city_pair(selected[2]))
+    from boards.de25nano.dreamcast.wet_routes_signoff import city_fit
+    road = road_fit(fit)
+    sta_argv, eda_argv = _folded_commands(tool, project_copy, output, city=city_fit(fit), road=road)
     for command, logname, workdir in ((sta_argv, 'native.log', None), (eda_argv, 'eda.log', eda/PROJECT)):
         with (output/logname).open('xb') as log:
-            subprocess.run(command, cwd=workdir, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
+            subprocess.run(command, cwd=workdir, stdout=log, stderr=subprocess.STDOUT, check=True,
+                           timeout=900 if road and logname=='native.log' else 600)
     return _folded_receipt(directory, project_copy, output, tool, selected, has_receipt=False)
 
 
@@ -405,7 +441,7 @@ def collect(directory, project_copy, output, tool, bindings):
     output.mkdir()
     if raw is None:
         receipt = _absence_receipt(fit, inputs)
-    elif folded(raw) or city_pair(raw):
+    elif folded(raw) or city_pair(raw,road=road_fit(fit)):
         receipt = _collect_folded(directory, project_copy, output, tool, bindings, selected)
     else:
         cmd = _command(tool, project_copy, output/"reports")
@@ -435,11 +471,11 @@ def verify(directory, project_copy, output, tool, bindings):
         need(sha(receipt)==rec_digest and _bound_inputs(directory,project_copy,tool,bindings)==selected,
              "fitted SOFTRESET absence changed while verifying")
         return {"policy": POLICY, "receipt_sha256": rec_digest, "advisory": None, "role": None}
-    if folded(raw) or city_pair(raw):
+    if folded(raw) or city_pair(raw,road=road_fit(fit)):
         actual = _folded_receipt(directory, project_copy, output, tool, selected, has_receipt=True)
         need(json.loads(receipt.read_bytes()) == actual and sha(receipt) == rec_digest and
              _bound_inputs(directory, project_copy, tool, bindings) == selected, "folded SOFTRESET receipt changed")
-        if city_pair(raw):
+        if city_pair(raw,road=road_fit(fit)):
             return {"policy": POLICY, "receipt_sha256": rec_digest, "advisory": raw,
                     "roles": [row[0] for row in raw], "folded_layout": actual['proof']}
         return {"policy": POLICY, "receipt_sha256": rec_digest, "advisory": raw, "role": raw[0],

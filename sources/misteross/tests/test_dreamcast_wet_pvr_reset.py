@@ -44,6 +44,73 @@ def fixture(nodes, role, count=1):
 
 
 class WetPvrNative(unittest.TestCase):
+    def test_road_fit_needs_matching_record_payload_and_both_reset_groups(self):
+        from boards.de25nano.dreamcast import wet_routes_signoff as w
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import ROAD_ADVISORIES
+        fit = {'dreamcast_wet_wip_profile':'de25-wet-wip-v1','city_compiled_sha256':{'design':'checked'}}
+        for record in (w.CITY_RECORD,w.ROAD_RECORD):
+            for payload in (w.CITY_RBF,w.ROAD_RBF):
+                bound = dict(fit, fit={'artifacts':{'linux-boot.core.rbf':payload},'build_record_sha256':record})
+                self.assertEqual(p.road_fit(bound),(payload,record)==(w.ROAD_RBF,w.ROAD_RECORD))
+        rows = list(map(list,ROAD_ADVISORIES))
+        report = drc_row(rows[0]).replace('Low ; 1 ;','Low ; 2 ;') + '; ' + ' ; '.join(rows[1]) + ' ;\n'
+        self.assertEqual(p.advisory(report,city=True,road=True),rows)
+        for city,road in ((True,False),(False,True),(False,False)):
+            with self.assertRaises(ValueError):
+                p.advisory(report,city=city,road=road)
+        for bad in (drc_row(rows[0]),report.replace(rows[1][0],p.REPLICA),report.replace(rows[0][2],'1')):
+            with self.assertRaises(ValueError):
+                p.advisory(bad,city=True,road=True)
+
+    def test_road_pair_requires_cones_clocks_and_all_directions(self):
+        from boards.de25nano.dreamcast import wet_pvr_folded_physical as f
+        c = f.RoadLinks
+        rows = [['clock',c.cpu_clock,'5.000','0.000 2.500'],['clock',f.BUS,'10.000','0.000 5.000']]
+        for n in ('a','z'):
+            peer = 'z' if n=='a' else 'a'
+            rows.extend([['clocks',n,f.BUS],['async',n,'2707','0'],['cell',n,'tennm_ff','site'],
+                         ['root',n,'clk',f.CLOCK_ROOT],['root',n,'d',peer],['from',n,f.CLOCK_ROOT],
+                         ['from',n,peer],['to',n,peer]])
+        for corner in f.CORNERS:
+            for kind in ('setup','hold'):
+                for direction,n,a,z in (('from','a','a','z'),('to','z','a','z'),('from','z','z','a'),
+                                        ('to','a','z','a'),('paired','0','a','z')):
+                    rows.append(['path',corner,direction,n,kind,a,z,f.BUS,f.BUS,'0.02',f'{a};{a}|q;{z}|d;{z}'])
+        def check(data):
+            return f.road_pairs(data,(('a','z'),))
+        self.assertEqual(len(check(rows)[0]),40)
+        for bad in (rows[:-1],rows+[rows[-1]],rows[:5]+rows[6:]):
+            with self.assertRaises(ValueError):
+                check(bad)
+        for i,v in ((1,'other corner'),(5,'z'),(8,c.cpu_clock),(9,'-0.01'),(10,'a;a|d;z|d;z')):
+            path = rows[-1].copy()
+            path[i] = v
+            with self.assertRaises(ValueError):
+                check(rows[:-1]+[path])
+
+    def test_road_bus_needs_both_independent_measurements(self):
+        from boards.de25nano.dreamcast import wet_pvr_folded_physical as f
+        c = f.RoadLinks
+        paths, routing = {}, []
+        for i,(a,z) in enumerate(c.bus+c.routing):
+            direction,kind = c.analyses[i] if i<len(c.bus) else ('to','setup')
+            target = a if direction=='from' else z
+            count = (4,1,4,1,4,3,3,4,4,2,4,4,4,4,4,3,3,3,3,2)[i]
+            for j,corner in enumerate(sorted(f.CORNERS)):
+                key = corner,direction,target,kind
+                entry = (a,z,'0.078',c.cpu_clock if a in (c.send,c.idle) else f.BUS,f.BUS)
+                paths[corner,'paired',str(i),kind] = entry
+                paths[key] = entry if j<count else ('other','path','0.070',f.BUS,f.BUS)
+                if i>=len(c.bus) and j<count:
+                    routing.append([corner,a,z,entry[2]])
+        self.assertEqual(len(f.road_bus_paths(paths,sorted(routing))),50)
+        with self.assertRaises(ValueError):
+            f.road_bus_paths(paths,sorted(routing[:-1]))
+        key = next(iter(f.CORNERS)),'paired','0','hold'
+        paths[key] = (*c.bus[0],'0.081',f.BUS,f.BUS)
+        with self.assertRaises(ValueError):
+            f.road_bus_paths(paths,sorted(routing))
+
     def test_city_common_report_uses_exact_issued_and_local_paths(self):
         from boards.de25nano.dreamcast import signoff as s
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import CityLinks as c, CORNERS

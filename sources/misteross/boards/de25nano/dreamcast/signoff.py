@@ -763,11 +763,22 @@ def verify_pvr_c2_cones(reports, endpoints):
     return set(links)
 
 
-def verify_channel_owner(neighbors, endpoints):
+def verify_channel_owner(neighbors, endpoints, *, road_links=None):
     if CHANNEL_OWNER_COPY not in endpoints:
         return False
     original = neighbors.get((CHANNEL_OWNER, 'IN'), set())
     copy = neighbors.get((CHANNEL_OWNER_COPY, 'IN'), set())
+    if road_links is not None:
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import RoadLinks as c, inventory
+        # Here the original FF owns both feedback inputs and the transfer.
+        # Compare every edge against the independent paired-path report.
+        owners = {n:{k:list(inventory(neighbors.get((n,side),()))) for k,side in (('from','IN'),('to','OUT'))}
+                  for n in (c.owner,c.copy)}
+        require(owners==road_links['owners'] and original==copy and len(original)==329 and
+                {c.owner,c.copy,c.transfer}<=neighbors.get((c.owner,'OUT'),set()) and
+                len(neighbors[c.owner,'OUT'])==183 and len(neighbors.get((c.copy,'OUT'),()))==9971,
+                'road channel owner fanout, feedback or replica differs')
+        return True
     # Both copies must implement the same registered selection, including the
     # feedback, SH-4 register write decode and DMA request. Compare all inputs.
     require(original == copy and {CHANNEL_OWNER, CHANNEL_OWNER_COPY, PVR_MACHINE + 'pvr_dma|state.REQUEST~DUPLICATE',
@@ -844,7 +855,7 @@ def pvr_connections(wet):
     return PVR_CONNECTIONS | WET_PVR_CONNECTIONS if wet else PVR_CONNECTIONS
 
 
-def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=(), *, wet=False, city_links=None):
+def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=(), *, wet=False, city_links=None, road=False):
     # Pair timing covers only the named PVR or trace connection and its required
     # synchronizer stages. Other registers sharing a fanout are not eligible.
     timed = {}
@@ -941,17 +952,31 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=(), *,
             require(GUEST + 'fabric_reset|sync_regs[0]' in neighbors.get((source, 'IN'), ()) and
                     any(PVR_READY_WORD.fullmatch(p) for p in neighbors.get((sink, 'OUT'), ())),
                     'VRAM owner lacks the fabric release stage or functional ready consumer')
+    if road:
+        require(wet and city_links is not None and not timed and CHANNEL_OWNER_COPY in endpoints,
+                'unexpected road common connections')
+        return links, trace_pairs, verify_channel_owner(neighbors,endpoints,road_links=city_links)
     if city_links is not None:
         require((VRAM_DONE,'-from',AICA_SYSTEM_RVALID) in links, 'missing City diagnostic read connection')
     return links, trace_pairs, verify_channel_owner(neighbors, endpoints)
 
 
-def city_bus_timings(links, grants):
+def city_bus_timings(links, grants, *, road=False):
     """Match the four exact peers nominated by the common bus report."""
     if links is None:
         return {}
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import CityLinks as c
     clients = {PVR_MACHINE+'renderer.select_'+n for n in ('direct','port','scene','texture','writer')}
+    if road:
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import RoadLinks as r
+        require(links['registers']==r.roles and links['controller']==r.ready and links['paths']==552 and
+                links['readback_paths']==160 and links['reply']['pins']==512 and links['reply']['reply_paths']==1144
+                and links['async_loads']==0 and all(grants.get(n)==clients for n in (r.bank,r.snoop,r.table)),
+                'road bus register, response or renderer grant mismatch')
+        result = {tuple(row[:4]):tuple(row[4:]) for row in links['bus']}
+        require(len(result)==len(links['bus'])==50 and {v[:2] for v in result.values()}==set(r.bus),
+                'road bus timing coverage differs')
+        return result
     require(links['registers']==c.roles and links['controller']==c.ready and links['paths']==360 and
             links['reply_bits']==32 and links['async_loads']==0 and grants.get(c.bank)==grants.get(c.snoop)==clients,
             'City bus register or renderer grant mismatch')
@@ -970,7 +995,7 @@ def city_bus_timings(links, grants):
 
 
 def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connections=(), owner_copy=False, *,
-                       wet=False, writer_reset=(), direct_line=(), city_links=None):
+                       wet=False, writer_reset=(), direct_line=(), city_links=None, road=False):
     # Each fitted advisory must have setup and hold in both directions at
     # every corner. The only other clock pair is the related SH-4 issue
     # clock into the named bus-side DMA captures. Never accept a cut or
@@ -989,7 +1014,10 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
     used_connections = set()
     used_writer = set()
     used_direct_line = set()
-    bus_paths = city_bus_timings(city_links,mux_grants)
+    if road:
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import RoadLinks
+        require(wet and city_links is not None, 'road bus proof missing')
+    bus_paths = city_bus_timings(city_links,mux_grants,road=road)
     direct_line = {tuple(row[:4]): tuple(row[4:]) for row in direct_line}
     minimum = {}
     pvr_pairs = pvr_connections(wet)
@@ -1009,7 +1037,8 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
                         (PVR_C2_START_DECODE.fullmatch(source) and PVR_MUX_C2_REQUEST.fullmatch(sink)) or
                         (source == PVR_CPU_SEND and sink.removesuffix('~DUPLICATE') in PVR_SEND_CAPTURE)))
         if key in bus_paths and bus_paths[key][3]==CPU:
-            require(wet and direction=='-to' and kind=='setup' and PVR_CPU_CAPTURE.fullmatch(sink) and
+            require(wet and direction=='-to' and kind=='setup' and
+                    ((source,sink) in RoadLinks.issue if road else PVR_CPU_CAPTURE.fullmatch(sink)) and
                     tuple(row[4:])==bus_paths[key], 'different fitted SH-4 issue path')
             timed_issue = True
         require(same_bus or timed_issue, 'unexpected PVR bus clock pair')
@@ -3464,16 +3493,17 @@ def verify(directory, review):
     wet_proofs = verify_wet(directory, output, tool, receipt['wet_receipts_sha256']) if wet else {}
     replica = wet_proofs['reset-roles'].get('fabric_clear_replica') if wet else None
     replica_clear_timing = replica['fabric_clear_slack_ns'] if replica is not None else None
+    road = wet_pvr_reset.road_fit(fit)
     city_links = (wet_proofs['pvr-reset']['folded_layout']['physical']['connections']
                   if wet_routes_signoff.city_fit(fit) else None)
     loads, timing = review_reports(reports, gdrom, wet=wet, fabric_clear_copy_timing=replica_clear_timing,
-                                   city_links=city_links)
+                                   city_links=None if road else city_links)
     require(report_rows(reports, 'bank-b-ready.tsv', 2) == [[CAL_META, CAL_READY]],
             'Bank B calibration first stage does not feed exactly one second stage')
     mux_grants = verify_pvr_mux_cones(reports, pvr)
     c2_links = verify_pvr_c2_cones(reports, pvr)
     connections, trace_connections, owner_copy = verify_fitted_connections(
-        reports, pvr, mux_grants, trace_buses, wet=wet, city_links=city_links)
+        reports, pvr, mux_grants, trace_buses, wet=wet, city_links=city_links, road=road)
     writer = writer_reset_selection(reports, wet=wet)
     require(('writer_reset_sha256' in receipt) == bool(writer) and
             (writer or not os.path.lexists(output / 'writer-reset')), 'missing or unexpected writer reset proof')
@@ -3485,7 +3515,7 @@ def verify(directory, review):
     direct_line_proof = verify_direct_line(directory, output/'direct-line', tool, direct_line,
                                           receipt['direct_line_sha256']) if direct_line else None
     pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links, connections, owner_copy, wet=wet,
-                                    writer_reset=writer, direct_line=direct_line, city_links=city_links)
+                                    writer_reset=writer, direct_line=direct_line, city_links=city_links, road=road)
     trace_timing = verify_trace_snapshot_buses(reports, trace_buses, trace_connections)
     trace_sources = {source for source, _ in trace_connections}
     witnessed_sources = {}
@@ -3519,7 +3549,7 @@ def verify(directory, review):
             wet_endpoints.update(wet_proofs['mix-routes']['tension']['endpoints'])
         pvr_proof = wet_proofs['pvr-reset']
         if wet_routes_signoff.city_fit(fit):
-            require(wet_pvr_reset.city_pair(pvr_proof['advisory']) and
+            require(wet_pvr_reset.city_pair(pvr_proof['advisory'],road=road) and
                     pvr_proof['roles']==[row[0] for row in pvr_proof['advisory']],
                     'City PVR reset proof does not cover both advisory groups')
             wet_endpoints.update(pvr_proof['roles'])
@@ -3539,8 +3569,9 @@ def verify(directory, review):
         verify_city_wave_join(controller_ready, wet_proofs)
         reviewed = wet_proofs['pvr-reset']['folded_layout']['physical']['routes']
         route_names = set(reviewed['endpoints'])
-        require(len(route_names)==60 and route_names.isdisjoint(wet_endpoints|set(pvr_timing)) and
-                reviewed['timing_rows']==960 and reviewed['async_loads']==0 and
+        route_count = 47 if road else 60
+        require(len(route_names)==route_count and route_names.isdisjoint(wet_endpoints|set(pvr_timing)) and
+                reviewed['timing_rows']==route_count*16 and reviewed['async_loads']==0 and
                 set(reviewed['controllers'])<=set(controller_ready['function']['active_stage1']),
                 'incomplete City routing coverage or unproved controller stage')
         wet_endpoints.update(route_names)
