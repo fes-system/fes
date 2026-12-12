@@ -201,6 +201,12 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         .trace_render(unused_trace_render), .trace_c2dma(unused_trace_c2dma)
     );
 
+    // A held or faulting EXECUTE must leave both scalar units idle.
+    always @(posedge clk)
+        if (!dut.core_reset && (dut.fp_arithmetic.start || dut.fp_trig.start))
+            assert (!dut.execute_fault && !dut.ubc_wait && !dut.ubc_trap)
+                else $fatal(1, "Rejected FP instruction launched at %h", dut.pc);
+
     assign ready = cycle % 5 == 4;
     always @(posedge clk)
         if (!bram_reset)
@@ -1914,13 +1920,17 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
                 dut.fpu_regs.fr_even[0] == 0)
             else $fatal(1, "FD exception failed to resume FLDI0 through RTE");
 
-        emit('h04, 'ha002); // BRA 0x0c
-        emit('h06, 'hf09d); // FLDI1 FR0, initially disabled in the slot
+        // Exercise the arithmetic launch itself in a disabled slot.
+        emit('h00, 'hf09d); // FLDI1 FR0
+        literal('h02, 1, 'h80);
+        emit('h04, 'h410e); // LDC R1,SR
+        emit('h06, 'ha001);
+        emit('h08, 'hf000); // FADD FR0,FR0
         start_bus();
-        wait (retired && retired_pc == 'h06);
-        assert (dut.gpr[8] == 'h820 && dut.spc == 'h04 && dut.sr[15] == 0 &&
-                dut.fpu_regs.fr_even[0] == 'h3f80_0000)
-            else $fatal(1, "FD delay-slot exception failed to replay its branch");
+        wait (retired && retired_pc == 'h08);
+        assert (dut.gpr[8] == 'h820 && dut.spc == 'h06 && !dut.sr[15] &&
+                dut.fpu_regs.fr_even[0] == 'h4000_0000)
+            else $fatal(1, "Disabled slot must retry FADD exactly once");
 
         // A misaligned paired load must change neither the FPR pair nor the
         // postincrement register.
@@ -2187,13 +2197,14 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
             // A register move can consume its successor on its own write edge.
             while (!(dut.fetch_consume && dut.fetch_pc == fp_pc) && fault == 0 && cycle < 500)
                 @(negedge clk);
-            repeat (3) @(negedge clk);
+            repeat (fp_pc == 4 ? 3 : 2) @(negedge clk);
             assert (dut.pc == fp_pc && (fp_pc == 4 ? dut.fp_write_register : dut.fp_arithmetic.start))
                 else $fatal(1, "Expected scalar FP launch or move at %h, got PC %h stage %h", fp_pc, dut.pc, dut.stage);
         end
-        @(negedge clk); // First FMAC has accepted both factors and captured the addend.
+        // EXECUTE accepts both factors. CLASSIFY reads the old destination.
+        repeat (2) @(negedge clk);
         assert (dut.fp_addend == 'h4000_0000 && dut.fpu_regs.fr_odd[1] == 'h4000_0000)
-            else $fatal(1, "FMAC lost the old destination at launch");
+            else $fatal(1, "FMAC lost the old destination during classification");
         while (!dut.fp_arith_done && cycle < 500)
             @(negedge clk);
         @(negedge clk);
@@ -2271,21 +2282,28 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         image['h25c >> 2] = 'h4100_0000;
         start_bus();
         begin : measure_vector_latency
-            int cycles, lower_terms, upper_terms;
+            int cycles, lower_terms, upper_terms, writes;
             wait (retired && retired_pc == 'h3a);
+            writes = 0;
             cycles = 0;
             lower_terms = 0;
             upper_terms = 0;
             do begin
                 @(negedge clk);
                 cycles++;
+                if (dut.pc == 'h3c && dut.fp_write_register) begin
+                    assert (dut.fpu_regs.write_pair && dut.fp_write_number == (writes == 0 ? 4 : 6))
+                        else $fatal(1, "FTRV wrote the wrong pair or bank");
+                    writes++;
+                end
                 if (dut.fp_dot_low_offer && dut.fp_dot_low_ready)
                     lower_terms++;
                 if (dut.fp_dot_high_offer && dut.fp_dot_high_ready)
                     upper_terms++;
-            end while (!(retired && retired_pc == 'h3c) && fault == 0 && cycles <= 90);
-            assert (retired && retired_pc == 'h3c && cycles <= 90)
-                else $fatal(1, "Paired FTRV missed 90 clocks after FIPR (%0d clocks)", cycles);
+            end while (!(retired && retired_pc == 'h3c) && fault == 0 && cycles <= 44);
+            assert (retired && retired_pc == 'h3c && cycles <= 44)
+                else $fatal(1, "Paired FTRV missed 44 clocks after FIPR (%0d clocks)", cycles);
+            assert (writes == 2) else $fatal(1, "FTRV used %0d write edges", writes);
             assert (lower_terms == 8 && upper_terms == 8)
                 else $fatal(1, "Wrong per-lane accepted term count %0d/%0d", lower_terms, upper_terms);
             $display("PAIRED_FTRV_CYCLES %0d LOWER %0d UPPER %0d", cycles, lower_terms, upper_terms);
@@ -2296,6 +2314,23 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
                 dut.fpu_regs.fr_even[3] == 'h3f80_0000 && dut.fpu_regs.fr_odd[3] == 'h4080_0000 &&
                 dut.gpr[8] == 'h1004 && dut.fpscr == 'h1804)
             else $fatal(1, "Vector execution or precise FTRV software trap failed");
+
+        // Reuse the initialized matrix and FV4. Reset clears FPSCR but
+        // leaves both register banks intact. Abort the next FTRV while
+        // its second pair is starting and its first pair is still busy.
+        emit('h00, 'hf5fd);
+        start_bus();
+        while (!(dut.fp_vector_offer && dut.fp_matrix_upper &&
+                 dut.fp_vector_lane == 1) && fault == 0 && cycle < 100)
+            @(negedge clk);
+        assert (fault == 0 && cycle < 100 && dut.fp_matrix_first_done == 0)
+            else $fatal(1, "Second matrix pair failed to overlap the first");
+        reset = 1;
+        repeat (3) @(negedge clk);
+        assert (!dut.fp_dot_low_done && !dut.fp_dot_high_done && !dut.fp_write_register &&
+                dut.fpu_regs.fr_even[2] == 'h4188_0000 && dut.fpu_regs.fr_odd[2] == 'h4080_0000 &&
+                dut.fpu_regs.fr_even[3] == 'h3f80_0000 && dut.fpu_regs.fr_odd[3] == 'h4080_0000)
+            else $fatal(1, "Reset failed to cancel the overlapping rows");
 
         // A special row can finish term 3 before the other row even
         // accepts it (DN=0, minsub * minsub in term 2). Exercise both

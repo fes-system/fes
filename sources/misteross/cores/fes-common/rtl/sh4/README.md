@@ -144,11 +144,12 @@ The SR.FD gate distinguishes a general FPU-disable exception (0x800)
 from a delay-slot FPU-disable exception (0x820). The handler may clear FD
 in SSR and use RTE to retry.
 
-Scalar arithmetic shares the register file's read port across decode and
-execute. FMAC reads FRm at decode and FR0 at execute. As the multiplier
-accepts those operands, the CPU captures the old FRn for classification
-on the following cycle. Register moves and sign changes prepare their
-result at execute. Only commit updates the scalar destination.
+Scalar arithmetic and FSCA start at execute after the FPU-disable and
+debug checks. The single FPR read port supplies FRm at decode and FRn
+at execute. For FMAC the second factor is FR0. The CPU reads old FRn
+while the arithmetic unit classifies the two factors, then classifies
+the addend before resolving the product. Register moves and sign changes
+prepare their result at execute. Only commit updates a scalar destination.
 
 The CPU captures exception causes alongside each completed result. With
 all FPSCR enables clear, scalar arithmetic and FSCA proceed directly to
@@ -160,9 +161,12 @@ the causes of both row pairs before authorizing any vector write.
 
 FADD, FSUB, FMUL, FDIV, and FSQRT share classification, rounding, and
 result packing for single and double precision. Classification registers
-the exponent and significand comparisons before selecting the add/subtract
-alignment operands. Division reuses the significand comparison for its
-initial quotient scaling. FMUL forms diagonals of registered 18-bit DSP
+the exponent and significand comparisons. Add and subtract select their
+alignment operands while resolving special cases. Sums that already have
+the correct leading bit go straight to rounding. Packing presents the
+rounded value and its causes together on the completion edge. Division
+reuses the significand comparison for its initial quotient scaling.
+FMUL forms diagonals of registered 18-bit DSP
 partial products during exponent setup. A single-precision significand
 has 29 trailing zeros in this datapath. The product therefore has 58
 trailing zeros. FMUL and FMAC can start at column 3 with the carry from
@@ -180,8 +184,10 @@ FCMP/EQ and FCMP/GT write SR.T. FLOAT converts a signed integer in FPUL
 to the selected floating-point precision. FTRC truncates to a signed
 integer in FPUL. FCNVSD widens a single-precision value in FPUL into a
 double register, and FCNVDS rounds a double into a single in FPUL.
-These instructions share the arithmetic unit's classification and, where
-needed, rounding. FTRC shifts the 32 potentially integral bits in separate
+Comparisons reuse the registered magnitude order and equality bits,
+with a separate check for signed or flushed zeros. FLOAT enters conversion
+directly. The other conversions need only one operand classification.
+FTRC shifts the 32 potentially integral bits in separate
 coarse and fine stages before applying sign and saturation.
 
 FMAC uses the single-precision multiply datapath, aligns the full product
@@ -190,20 +196,28 @@ registers the significand comparison in two slices, before the alignment
 stage selects the larger operand.
 
 FIPR computes a four-term dot product and writes the last lane of its
-destination vector. FTRV reads two XF matrix rows at a time through the
-paired FPR port and computes their dot products in parallel. Both lanes
-share one normalization and rounding unit. Each accepts terms independently
-and holds its result until the other lane finishes. FTRV collects all four
-results and combines their exception causes before checking FPSCR and
-writing any destination register.
+destination vector at commit. FTRV reads two XF matrix rows at a time
+and computes their dot products in parallel. Both instructions read
+successive FV pairs through the existing register port. An odd term
+releases its pair only after every participating lane accepts it.
 
-The CPU reads the next operand pair while the previous term is in flight.
+Each dot lane can multiply the next row while the previous row aligns
+and accumulates. A complete row starts alignment with term zero, then
+reads one term per clock. Replacement products arrive in the same order
+at most once every two clocks. Each lane latches the row exponent before
+starting its next row. Both lanes share one normalization and rounding
+unit. The CPU tracks completions separately because either lane may
+finish first. Once all four FTRV results have passed the exception check,
+the register file writes the first pair and commits the second pair on
+the following edge.
+
 Multiplication overlaps classification. Zero and nonfinite terms bypass
-the product. Normal products need at most a one-bit shift at capture.
-Denormals use iterative normalization. Each lane keeps 28 significand bits
-per product and aligns the terms to 30 bits through pipelined coarse and
-fine shifts. The accumulator adds the rounded terms in order. Both vector
-instructions report inexact because intermediate results have finite width.
+the product. Normal products need at most a one-bit shift at capture
+and can accept the next term on the same edge. Denormals use iterative
+normalization. Each lane keeps 28 significand bits per product and aligns
+the terms to 30 bits through pipelined coarse and fine shifts. The
+accumulator adds the rounded terms in order. Both vector instructions
+report inexact because intermediate results have finite width.
 
 FSRRA computes two bits per clock in its narrow restoring loop. Each
 iteration tests digits 1, 2 and 3 in parallel and takes the largest one
@@ -697,7 +711,8 @@ narrowing and integer rounding, both precisions, and preservation of SR.T
 on an invalid-operation trap. FMAC tests distinguish fused rounding from
 separate multiply and add, and check cancellation on both sides of the
 significand comparison boundary. Vector tests check the matrix bank, lane
-destination and preservation of the full destination on an FTRV trap. They
+destination, pair write order, cancellation on reset during overlapping
+rows, and preservation of the full destination on an FTRV trap. They
 also exercise an early special-case result from either dot lane while the
 other lane is still normalizing a denormal product.
 FSCA and FSRRA regressions exercise guest decode, the inexact trap,
