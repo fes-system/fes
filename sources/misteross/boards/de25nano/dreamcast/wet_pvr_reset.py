@@ -53,7 +53,7 @@ TMC_COLUMNS = ["Register Name", "Register Location", "Number of Endpoints", "End
 # Staged sources from 7e80's actual wet project. Never substituted for stock pins.
 SOURCES = {
     "fes_dreamcast_pvr_display": "81e8315b375fa8212b91fc8c2c0452aad628ecb9f1dbcbb2ff9df5b585b9ab26",
-    "fes_sh4_bram_system": "05eaaf0ef7b69d0249b60d96573b75779745526c9e0e90fb95f6120069e0a306",
+    "fes_sh4_bram_system": "79c16178eff949daeb96ef33d76c9421ccb99462b9d300bf21b6dad07e931007",
     "fes_holly_frame": "a86313c2b741b6e34403e128d1b4521fc83a39c51c403baf93e6abfb5a09db85",
     "fes_holly_region": "c07b17093077c0db8d7e04c698ad933c25ba4ff3d81713b9fa5d9f49917592a3",
     "fes_holly_framebuffer": "fa5e1f42ef70e21cc917643310c1d74badb48e46fecded75acfa430a5da866f2",

@@ -30,7 +30,7 @@ G2 = MACHINE + 'g2|write_word'
 TENSION_REGS = {'half_offset': HALF + '~_Duplicate_1', 'g2_word': G2 + '[2]'}
 TENSION_SOURCES = {
     'fes_dreamcast_g2.sv': 'fcc7a2e41d894138e8cc5127cba35f188be04ab086e93bda386e61ba008f494e',
-    'fes_sh4_bram_system.sv': '05eaaf0ef7b69d0249b60d96573b75779745526c9e0e90fb95f6120069e0a306',
+    'fes_sh4_bram_system.sv': '79c16178eff949daeb96ef33d76c9421ccb99462b9d300bf21b6dad07e931007',
 }
 TENSION_CONES = {
     ('half_offset','in'): (29, '9806fa87826698bbb5c4894462da55e72782335155cb71c4435f4694113b0f5b'),
