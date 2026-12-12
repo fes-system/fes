@@ -157,6 +157,13 @@ func drawTextClipped(dev gfx.Device, text gpuTexture, x, y int, clip gfx.Rect, c
 func drawRoom(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTexture, used map[string]struct{}) {
 	th := drawTheme(snap)
 	room := snap.Room
+	if room.Starting {
+		dev.Clear(loungeBackground)
+		const text = "Starting FES…"
+		w := gfx.MeasureText(text, loungeStatePx)
+		drawFESLabel(dev, labels, used, "room-starting", (snap.Grid.Width-w)/2, (snap.Grid.Height-gfx.TextHeight(loungeStatePx))/2, w+8, loungeStatePx, text)
+		return
+	}
 	clear := th.SofaBackground
 	if room.Frame.HasClear {
 		clear = room.Frame.Clear

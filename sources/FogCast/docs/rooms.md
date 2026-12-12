@@ -714,9 +714,12 @@ second or so before the miss; the launcher log has a longer list. A time
 failure (a callback deadline, a callback that returned past its hard limit,
 or retirement after consecutive soft overruns) is
 `errors.Is(inst.Err(), rooms.ErrBudget)`; Lua, load, compile and API errors,
-including the op cap, are not. The launcher reopens a root Home room that
-failed with `ErrBudget` after a backoff, a bounded number of times, and never
-reopens one that failed with a script error (see `docs/ARCHITECTURE.md`).
+including the op cap, are not. During the first five seconds of launcher startup, Home and
+first-run Welcome can retry `ErrBudget` failures up to three times. The
+watchdog logs every failure. “Starting FES…” appears while a retry is
+pending. Persistent failures show the normal error panel. Home also has a
+backoff for later timeouts and shares its three attempts across both paths.
+Script errors receive no automatic retries (see `docs/ARCHITECTURE.md`).
 Budgets are `rooms.Budget` in Go and can be tuned by the launcher.
 
 A time failure says where the time went, in two labelled parts that cover

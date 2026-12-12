@@ -1994,24 +1994,30 @@ local to the tenfoot process (CLI `-safe-area` / `-layout` / `-no-attract` /
 `-theme` / `-debug-hud` / `-home` / `-home-room` and optional `tenfoot.json`
 prefs). When `home` is `rooms` and `home_room` names an openable pack, start and
 Home open it as the root. If the selected Home room cannot open, the room
-picker is the fallback. A root Home room that fails on its time budget
-(`rooms.ErrBudget`: a callback deadline, a hard-limit miss, or retirement
-after consecutive soft overruns) keeps the red failed-room panel, which says
-it will retry, and is replaced by a fresh instance after 2 s, then 10 s, then
-30 s (`ui/tenfoot/home_recover.go`). The budgets and checks are unchanged. At
-most three automatic reopens run per launcher process, which is one kit boot
-unless the supervisor restarts the launcher; the count returns only after a
-Home instance has run for 10 minutes without failing, so a Home that keeps
-failing stops at the panel instead of looping. A reopen waits while the room
-picker or Settings is open. If an installed root Home misses its initial trial
-on `rooms.ErrBudget`, tenfoot keeps that selected snapshot and sends the failed
-instance through the same retry policy instead of rolling it back. Other
-script, load and API errors are never reopened automatically. Back or Confirm
-on a failed root Home reopens Home, at any time and without using an automatic
-reopen. A reopen, automatic or by hand, opens
-the selected Home pack directly: it is not an update, so it never trials the
-pack or rolls back or deletes an installed Home selection; on any other failed room Back returns to
-the parent room or, at the root, opens the picker. A library or recents read that fails in the network
+picker is the fallback.
+
+During the first five seconds from opening the initial Home or first-run
+Welcome, Tenfoot can retry a room that fails with `rooms.ErrBudget`. The
+watchdog stays active and logs each failure. While a retry is pending the
+launcher displays “Starting FES…” and ignores Confirm. The next three
+attempts use fresh instances after waits of 250 ms, 500 ms and 1 s. The
+original deadline includes time inside callbacks. A retry waits for Settings
+or the picker to close and expires at that same deadline. Room input, leaving
+the room or starting play ends this grace period. A timeout with no remaining
+startup attempt shows the usual error panel. Script errors take the normal
+error path immediately (`ui/tenfoot/room_startup.go`).
+
+Outside startup, a root Home that fails on its time budget shows the error
+panel and retries after 2 s, 10 s and 30 s (`ui/tenfoot/home_recover.go`).
+Home shares one limit of three automatic reopens per launcher process across
+both schedules. The count resets after ten minutes of healthy Home operation.
+An installed Home or initial Welcome that misses its trial deadline keeps its
+selected revision. Retries open that pack directly without triggering an
+update or rollback. Back or Confirm on a failed Home panel reopens Home
+without spending an automatic retry. On any other failed room Back returns
+to the parent room or, at the root, opens the picker.
+
+A library or recents read that fails in the network
 stack shows the temporary unreachable copy and retries with the presentation
 backoff, from 400 ms up to 8 s, until the host answers or the load is replaced.
 A host API error is not retried. An empty catalog stays the empty-library copy.
