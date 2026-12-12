@@ -4,6 +4,29 @@
 .code16
 .arch i286
 start:
+    /* DOS calls these services even when the BDA lists no ports. */
+    movw $0x00a3, %ax
+    movw $3, %dx
+    int $0x14
+    cmpw $0x80a3, %ax
+    jne fail
+    movw $0x0155, %ax
+    movw $2, %dx
+    int $0x17
+    cmpw $0x0155, %ax
+    jne fail
+    movb $2, %ah
+    int $0x17
+    cmpw $0x0155, %ax
+    jne fail
+    movw $0x92f4, %ax
+    int $0x16
+    cmpw $0x92f4, %ax
+    jne fail
+    movb $0xa2, %ah
+    int $0x16
+    cmpw $0xa2f4, %ax
+    jne fail
     .include "at_write.inc"
     /* Read the installed size through INT 15h and write an inverted
      * BIOS data word to its high alias. Only the HMA may change. */
@@ -16,6 +39,14 @@ start:
     pushw %ds
     xorw %ax, %ax
     movw %ax, %ds
+    /* A20 probes compare the #UD/#NM vectors with their HMA aliases.
+     * The AT must install handlers before any memory manager starts. */
+    movw 0x18, %bx
+    orw 0x1a, %bx
+    jz fail
+    movw 0x1c, %bx
+    orw 0x1e, %bx
+    jz fail
     decw %ax
     movw %ax, %es
     movw 0x413, %bx

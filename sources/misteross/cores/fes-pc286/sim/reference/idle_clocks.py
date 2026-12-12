@@ -57,8 +57,8 @@ def predict(directory, table):
             wanted.add(digest)
             opcodes.add(opcode.upper())
     count = len(wanted)
-    if count not in (82063, 17510, 35000, 29091, 84542):
-        raise ValueError('expected a complete sweep, MOV, port or branch table')
+    if count not in (82063, 17510, 35000, 29091, 84542, 42366):
+        raise ValueError('expected a complete sweep, MOV, port, branch or DOS opcode table')
     revoked = set(checked(directory / 'revocation_list.txt').decode('ascii').splitlines())
     predicted = {}
     leads = Counter()

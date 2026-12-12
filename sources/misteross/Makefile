@@ -3041,8 +3041,10 @@ pc286-probes:
 	mkdir -p $(PC286_NATIVE_BUILD)
 	$(AS) --32 -o $(PC286_NATIVE_BUILD)/warm286.o $(PC286)/sim/warm286.S
 	$(AS) --32 --defsym LUTE286=1 -o $(PC286_NATIVE_BUILD)/lute286.o $(PC286)/sim/warm286.S
+	$(AS) --32 -o $(PC286_NATIVE_BUILD)/xms286.o $(PC286)/sim/xms286.S
 	$(LD) -m elf_i386 -Ttext=0x100 --oformat=binary -o $(PC286_NATIVE_BUILD)/WARM286.COM $(PC286_NATIVE_BUILD)/warm286.o
 	$(LD) -m elf_i386 -Ttext=0x100 --oformat=binary -o $(PC286_NATIVE_BUILD)/LUTE286.COM $(PC286_NATIVE_BUILD)/lute286.o
+	$(LD) -m elf_i386 -Ttext=0x100 --oformat=binary -o $(PC286_NATIVE_BUILD)/XMS286.COM $(PC286_NATIVE_BUILD)/xms286.o
 
 pc286-test-rom:
 	mkdir -p $(PC286_NATIVE_BUILD)
@@ -3067,6 +3069,7 @@ sim-fes-pc286-native: pc286-test-rom sim-fes-pc286-fabric sim-fes-pc286-at-bus s
 		$(PC286_NATIVE_RTL) \
 		$(abspath $(PC286)/sim/native_tb.cpp)
 	$(PC286_NATIVE_BUILD)/obj/Vfes_286 --mov-sample $(PC286)/sim/reference/harris-mov.tsv
+	$(PC286_NATIVE_BUILD)/obj/Vfes_286 --dos-sample $(PC286)/sim/reference/harris-dos.tsv
 	$(PC286_NATIVE_BUILD)/obj/Vfes_286 --port-sample $(PC286)/sim/reference/harris-ports.tsv
 	$(PC286_NATIVE_BUILD)/obj/Vfes_286 --branch-sample $(PC286)/sim/reference/harris-branches.tsv
 	$(PC286_NATIVE_BUILD)/obj/Vfes_286 $(PC286_REFERENCE) $(PC286_FLOPPY) \

@@ -326,6 +326,12 @@ keyboard:
     popw %bp
     iret
 .Lkeyboard_unsupported:
+    /* KEYB probes for enhanced and 122-key services. Leave AH
+     * unchanged to advertise neither extended keyboard interface. */
+    cmpb $0x92, %ah
+    je .Lkeyboard_done
+    cmpb $0xa2, %ah
+    je .Lkeyboard_done
     movb %ah, %al
     outb %al, $0xeb  /* Trap on an unknown fixture BIOS function. */
     hlt
@@ -555,6 +561,17 @@ default_iret:
      * Only IRQ0 is wired, so IRQ7 does not need an EOI. */
     iret
 
+.ifdef PC286_ATA_DOS
+/* The BDA advertises no COM or LPT ports. DOS probes the BIOS
+ * services during boot anyway. Report a timeout, preserving AL. */
+serial_absent:
+    movb $0x80, %ah
+    iret
+printer_absent:
+    movb $0x01, %ah
+    iret
+.endif
+
 .org 0xb00, 0xf4
 system_service:
     pushw %bp
@@ -620,17 +637,26 @@ ata_bios_init:
     movw $0x400, %di
     movw $128, %cx
     rep stosw
+    /* Initialize the AT interrupt vectors before installing services.
+     * INT 1Dh..1Fh are parameter pointers, not code. */
+    xorw %di, %di
+    movw $0x1d, %cx
+1:  movw $(default_iret - rom_start), %ax
+    stosw
+    movw %cs, %ax
+    stosw
+    loop 1b
     ata_vector 0x08, timer_irq
     ata_vector 0x09, keyboard_irq
-    ata_vector 0x0f, default_iret
     ata_vector 0x10, tty
     ata_vector 0x11, equipment_list
     ata_vector 0x12, base_memory
     ata_vector 0x13, disk
+    ata_vector 0x14, serial_absent
     ata_vector 0x15, system_service
     ata_vector 0x16, keyboard
+    ata_vector 0x17, printer_absent
     ata_vector 0x1a, rtc
-    ata_vector 0x1c, default_iret
     ata_vector 0x1e, floppy_parameters
 .ifdef PC286_ATA_FIXED
     movw $0x20, 0x410

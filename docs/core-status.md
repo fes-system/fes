@@ -485,10 +485,10 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 
 The [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
 has a first-party real-mode CPU and a separate SPK286 control. The
-default tests match 1,106 selected Harris captures. The [five wider
+default tests match 1,146 selected Harris captures. The [six wider
 replays](../sources/misteross/cores/fes-pc286/README.md#independent-check-of-idle-clock-differences)
-match 247,549 of 248,206, including all 91 port 61h records. Strict
-replay still fails on 657 extra idle clocks. Two of those records
+match 289,904 of 290,572, including all 91 port 61h records. Strict
+replay still fails on 668 extra idle clocks. Two of those records
 also differ on write data or the HALT address. The [12 MHz NEAT model](../sources/misteross/cores/fes-pc286/README.md#at-bus-and-refresh)
 with one RAM wait falls inside the published ranges for two of three
 [TOPBENCH instruction streams](../sources/misteross/cores/fes-pc286/README.md#timing-against-12-mhz-machine-reports).

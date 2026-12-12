@@ -9,7 +9,7 @@ module fes_286_decode (
     output logic [3:0] size,
     output logic [47:0] body,
     output logic [1:0] repeat_kind, segment_index,
-    output logic       segment_override,
+    output logic       segment_override, system_group,
     output logic       complete, halt, transfer
 );
     logic [3:0] prefix_count, body_size, disp;
@@ -43,11 +43,16 @@ module fes_286_decode (
 
         body = 48'(bytes >> (8 * prefix_count));
         op = body[7:0];
+        // 0F 01 /r has an extra opcode byte. Keep the actual instruction
+        // length but align ModR/M and displacement for the same EA unit.
+        system_group = body[15:0] == 16'h010f;
+        if (system_group) body = {8'd0, body[47:16], op};
         mode = body[15:14];
         rm = body[10:8];
         disp = mode == 2 || (mode == 0 && rm == 6) ? 4'd2 : mode == 1 ? 4'd1 : 4'd0;
         casez (op)
-            8'h0f, 8'hb?, 8'h6a, 8'ha8, 8'he4, 8'he5, 8'he6, 8'he7, 8'heb, 8'hcd:
+            8'h0f: body_size = system_group ? 4'd3 + disp : 4'd2;
+            8'hb?, 8'h6a, 8'ha8, 8'hd4, 8'hd5, 8'he4, 8'he5, 8'he6, 8'he7, 8'heb, 8'hcd:
                 body_size = op[7:3] == 5'b10111 ? 4'd3 : 4'd2;
             8'b101000??, 8'h68, 8'ha9, 8'hc2, 8'hca, 8'he8, 8'he9: body_size = 3;
             8'b00???00?, 8'b00???01?: body_size = 4'd2 + disp;
@@ -58,7 +63,7 @@ module fes_286_decode (
             8'h9a, 8'hea: body_size = 5;
             8'h84, 8'h85, 8'h86, 8'h87, 8'h88, 8'h89, 8'h8a, 8'h8b,
             8'h8c, 8'h8d, 8'h8e, 8'h8f, 8'hc4, 8'hc5, 8'hd0, 8'hd1, 8'hd2, 8'hd3,
-            8'hfe, 8'hff: body_size = 4'd2 + disp;
+            8'b11011???, 8'hfe, 8'hff: body_size = 4'd2 + disp;
             8'hf6, 8'hf7: body_size = 4'd2 + disp + (body[13:11] == 0 ? 4'd1 + 4'(op[0]) : 4'd0);
             8'hc6, 8'hc7: body_size = 4'd3 + disp + 4'(op[0]);
             default: body_size = 1;
@@ -69,6 +74,7 @@ module fes_286_decode (
             // stops at this IP until general exception delivery is implemented.
             size = 10;
             body = 48'h0f;
+            system_group = 0;
         end
         complete = count >= size;
         halt = op == 8'hf4;

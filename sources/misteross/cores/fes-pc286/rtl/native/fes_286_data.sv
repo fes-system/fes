@@ -8,6 +8,10 @@ module fes_286_data (
     input  wire        start, write, word_access,
     input  wire [23:0] linear,
     input  wire [15:0] store_data,
+    // PUSHA/POPA and descriptor stores keep direction and alignment.
+    input  wire        chain,
+    input  wire [23:0] next_linear,
+    input  wire [15:0] next_store_data,
     output wire        busy, done, split,
     output wire [15:0] load_data,
     output wire        request, req_write,
@@ -23,19 +27,23 @@ module fes_286_data (
     logic [7:0] low_byte;
     wire finish = active && waiting && cycle_done;
     assign split = finish && operand_word && operand_address[0] && !second;
-    wire upper_half = second || split;
+    // The following word can enter Ts as the preceding word completes
+    // Tc. Latch it even when HOLD prevents immediate admission.
+    wire following = done && chain;
+    wire upper_half = (second && !following) || split;
     wire selected_odd = operand_address[0] && !upper_half;
+    wire [15:0] store = following ? next_store_data : operand_data;
 
     assign busy = active;
     assign done = finish && !split;
-    assign request = active && (!waiting || split);
+    assign request = active && (!waiting || split || following);
     assign req_write = operand_write;
-    assign req_address = operand_address + 24'(upper_half);
+    assign req_address = following ? next_linear : operand_address + 24'(upper_half);
     assign req_lanes = selected_odd ? 2'b10 :
                        (operand_word && !upper_half) ? 2'b11 : 2'b01;
-    assign req_wdata = upper_half ? {8'd0, operand_data[15:8]} :
-                       selected_odd ? {operand_data[7:0], 8'd0} :
-                       operand_word ? operand_data : {8'd0, operand_data[7:0]};
+    assign req_wdata = upper_half ? {8'd0, store[15:8]} :
+                       selected_odd ? {store[7:0], 8'd0} :
+                       operand_word ? store : {8'd0, store[7:0]};
     assign load_data = second ? {bus_rdata[7:0], low_byte} :
                        operand_word ? bus_rdata :
                        {8'd0, selected_odd ? bus_rdata[15:8] : bus_rdata[7:0]};
@@ -65,8 +73,13 @@ module fes_286_data (
                 low_byte <= bus_rdata[15:8];
                 waiting <= admitted;
             end else if (done) begin
-                active <= 0;
-                waiting <= 0;
+                active <= chain;
+                waiting <= chain && admitted;
+                second <= 0;
+                if (chain) begin
+                    operand_address <= next_linear;
+                    operand_data <= next_store_data;
+                end
             end
         end
     end

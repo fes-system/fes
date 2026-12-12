@@ -30,10 +30,10 @@ module fes_286 (
     localparam logic [2:0] AX=0, CX=1, DX=2, BX=3, SP=4, BP=5, SI=6, DI=7;
     localparam logic [1:0] ES=0, CS=1, SS=2, DS=3;
     localparam int CF=0, PF=2, AF=4, ZF=6, SF=7, TF=8, IF_BIT=9, DF=10, OF=11;
-    typedef enum logic [3:0] {
+    typedef enum logic [4:0] {
         EU_IDLE, EU_DELAY, EU_IORW, EU_IN_STORE, EU_HALT, EU_REDIRECT, EU_DATA_START, EU_DATA_WAIT,
         EU_MULDIV_START, EU_MULDIV_WAIT, EU_SHIFT_START, EU_SHIFT_WAIT, EU_INTA_REQ, EU_INTA_WAIT,
-        EU_OPERAND_ADDRESS, EU_LOADALL
+        EU_OPERAND_ADDRESS, EU_LOADALL, EU_ESC
     } eu_state_t;
     typedef enum logic [5:0] {
         MEM_STORE, MEM_GPR, MEM_MOV_STORE, MEM_MOV_LOAD, MEM_SEG, MEM_MOVS_LOAD, MEM_MOVS_STORE, MEM_ALU_LOAD, MEM_ALU_STORE, MEM_CMP_IMMEDIATE,
@@ -41,10 +41,11 @@ module fes_286 (
         MEM_LODS, MEM_STOS, MEM_CMPS_SRC, MEM_CMPS_DST, MEM_SCAS,
         MEM_NOT_LOAD, MEM_NEG_LOAD, MEM_XCHG_LOAD, MEM_XCHG_STORE,
         STACK_PUSH, STACK_PUSH_LOAD, STACK_POP_GPR, STACK_POP_SEG, STACK_POP_FLAGS, STACK_POP_LOAD, STACK_POP_STORE,
-        STACK_PUSHA, STACK_POPA,
+        STACK_PUSHA, STACK_POPA, STACK_PUSH_FLAGS,
         STACK_CALL_IP, STACK_CALL_CS, NEAR_CALL_LOAD, NEAR_JUMP_LOAD, STACK_RET, STACK_RETF_IP, STACK_RETF_CS,
         INT_PUSH_FLAGS, INT_PUSH_CS, INT_PUSH_IP, INT_READ_IP, INT_READ_CS,
-        IRET_READ_IP, IRET_READ_CS, IRET_READ_FLAGS
+        IRET_READ_IP, IRET_READ_CS, IRET_READ_FLAGS,
+        MEM_DT_LIMIT, MEM_DT_BASE, MEM_DT_HIGH
     } mem_op_t;
     typedef enum logic [1:0] {PTR_LOAD, PTR_JUMP, PTR_CALL} pointer_action_t;
     eu_state_t eu;
@@ -78,10 +79,9 @@ module fes_286 (
     logic intr_q, intr_eligible, intr_shadow, inta_second, inta_second_tc;
     wire [15:0] push_offset = gpr[SP] - 16'd2;
     wire [15:0] pop_offset = gpr[SP] + 16'd2;
-    logic [15:0] pusha_sp;
     logic [2:0] stack_multi_index;
-    wire [2:0] pusha_index = stack_multi_index + 3'd1;
-    wire [2:0] popa_index = stack_multi_index == BP ? BX : stack_multi_index - 3'd1;
+    wire stack_last = stack_multi_index == 7;
+    wire [2:0] popa_index = 3'd0 - stack_multi_index;
     logic [2:0] mem_dest, mem_alu_operation;
     logic mem_alu_dest_memory;
     logic [15:0] mem_alu_other;
@@ -94,7 +94,7 @@ module fes_286 (
     wire sh_busy, sh_done;
     wire [15:0] sh_result;
     wire [5:0] sh_flags, sh_mask;
-    logic md_divide, md_word, md_signed, md_immediate;
+    logic md_divide, md_word, md_signed, md_immediate, md_adjust;
     logic [2:0] md_dest;
     logic [15:0] md_value, md_factor;
     wire md_busy, md_done, md_error, md_high;
@@ -127,7 +127,7 @@ module fes_286 (
         logic [3:0] length;
         logic [1:0] repeat_kind;
         logic [1:0] segment_index;
-        logic segment_override;
+        logic segment_override, system_group;
         logic [47:0] body;
     } decoded_t;
     decoded_t decoded [0:2];
@@ -151,6 +151,7 @@ module fes_286 (
         .bytes(candidate), .count(candidate_count), .size(assembled.length),
         .body(assembled.body), .repeat_kind(assembled.repeat_kind),
         .segment_index(assembled.segment_index), .segment_override(assembled.segment_override),
+        .system_group(assembled.system_group),
         .complete(decoded_bytes_ready), .halt(decode_halt), .transfer(decode_transfer)
     );
 
@@ -193,7 +194,8 @@ module fes_286 (
         endcase
     end
     wire [15:0] ea_offset = ea_base + disp;
-    wire [23:0] ea_seg = seg_base[decoded[0].segment_override ? decoded[0].segment_index : uses_bp ? SS : DS];
+    wire [1:0] ea_index = decoded[0].segment_override ? decoded[0].segment_index : uses_bp ? SS : DS;
+    wire [23:0] ea_seg = seg_base[ea_index];
     wire [15:0] mov_imm = 16'(insn >> (8 * (3'd2 + disp_bytes)));
     wire alu_group = op[7] && (op == 8'h80 || op == 8'h81 || op == 8'h83);
     wire test_immediate = op[7:1] == 7'h7b && reg_field == 0;
@@ -325,7 +327,8 @@ module fes_286 (
     // access. A normal real-mode far transfer reloads writable CS.
     logic cs_read_only;
     wire code_override = decoded[0].segment_override && decoded[0].segment_index == CS;
-    wire modifies_rm = (op inside {8'h86, 8'h87, 8'h88, 8'h89, 8'h8c, 8'h8f, 8'hc6, 8'hc7}) ||
+    wire modifies_rm = decoded[0].system_group ||
+                       (op inside {8'h86, 8'h87, 8'h88, 8'h89, 8'h8c, 8'h8f, 8'hc6, 8'hc7}) ||
                        (op[7:1] == 7'h7b && reg_field inside {2,3}) || grouped_incdec ||
                        ((op inside {8'hc0,8'hc1,8'hd0,8'hd1,8'hd2,8'hd3}) && effective_shift_count != 0) ||
                        ((op[7:6] == 0 && op[2:1] == 0 || alu_group) && alu_op != 7);
@@ -333,15 +336,25 @@ module fes_286 (
                             (op inside {8'ha2,8'ha3} || (mode != 3 && modifies_rm));
 
     wire loadall = eu == EU_LOADALL;
-    wire loadall_start = dispatch && insn[15:0] == 16'h050f && decoded[0].repeat_kind == 0;
+    wire loadall_start = dispatch && !decoded[0].system_group &&
+                         insn[15:0] == 16'h050f && decoded[0].repeat_kind == 0;
     wire load_request, load_finish, load_invalid;
     wire [23:0] load_address;
     wire [15:0] load_flags, load_ip;
+    // Intel 210498-005 section 10.1 specifies MSW=FFF0h and the
+    // real-mode IDT. LOADALL is the only supported way to change
+    // the GDT or low machine control bits in this real-mode core.
+    wire [3:1] msw;
+    wire [15:0] machine_status = {12'hfff, msw, 1'b0};
+    wire [23:0] gdt_base;
+    wire [15:0] gdt_limit;
+    wire load_code_read_only;
     wire [7:0][15:0] load_gpr;
     wire [3:0][15:0] load_selector;
     wire [3:0][23:0] load_base;
     fes_286_loadall state_load (
         .clk(clk), .reset(reset), .enable(enable), .start(loadall_start),
+        .msw(msw), .gdt_base(gdt_base), .gdt_limit(gdt_limit), .code_read_only(load_code_read_only),
         .admitted(accept && load_request), .completed(complete && status == MEMR),
         .stretched((phase == 2 && !ready) || (hlda && load_request)), .rdata(rdata),
         .request(load_request), .address(load_address), .finish(load_finish), .invalid(load_invalid),
@@ -364,11 +377,30 @@ module fes_286 (
     // The operand latch retains the actual write through READY, independent
     // of the instruction boundary, and inhibits interrupt entry until done.
     wire unary_store = mem_op == MEM_ALU_STORE && mem_direct_unary;
-    wire write_retire = (unary_store || mem_op == MEM_MOV_STORE) &&
+    wire write_retire = (unary_store || mem_op == MEM_MOV_STORE || mem_op == STACK_PUSH_FLAGS ||
+                         (mem_op == STACK_PUSHA && stack_last)) &&
                         ((mem_word && mem_address[0]) ?
                          accept && data_request && data_write && data_lanes == 2'b01 :
                          phase == 2'd1 && status == MEMW);
-    wire out_in = (eu == EU_DELAY && clocks_left == 1) || io_split;
+    // Intel 210760-002 ch. 6. With an empty 287 socket BUSY and
+    // ERROR are inactive and PEREQ never arrives. ESC still writes
+    // the command to F8h, then pointers to FCh. It cannot change
+    // memory on its own. Advance only when the bus latches a word.
+    logic [4:0] esc_delay;
+    logic [2:0] esc_step;
+    logic esc_memory, esc_gap;
+    logic [15:0] esc_offset, esc_segment, esc_word;
+    wire esc_issue = eu == EU_ESC && esc_delay == 0 && !esc_gap && esc_step != 5;
+    always_comb begin
+        case (esc_step)
+            0: esc_word = io_value;
+            1: esc_word = ip;
+            2: esc_word = cs;
+            3: esc_word = esc_offset;
+            default: esc_word = esc_segment;
+        endcase
+    end
+    wire out_in = (eu == EU_DELAY && clocks_left == 1) || io_split || esc_issue;
     wire halt_status = eu == EU_HALT;
     // Intel, 80286 PRM, Jcond and JMP short: 7 + target bytes.
     // With a queued branch the dispatch and redirect take two clocks,
@@ -401,12 +433,46 @@ module fes_286 (
                           io_port[0] ? 2'b10 : io_word ? 2'b11 : 2'b01) :
                           data_request ? data_lanes :
                           restart ? restart_lanes : fetch_lanes;
-    wire [15:0] req_wdata = io_split ? {8'd0, gpr[AX][15:8]} : io_port[0] ? {al, 8'd0} :
+    wire [15:0] req_wdata = esc_issue ? esc_word :
+                           io_split ? {8'd0, gpr[AX][15:8]} : io_port[0] ? {al, 8'd0} :
                            io_word ? gpr[AX] : {8'd0, al};
 
+    // The Harris D7h traces put an unprefixed XLAT read one clock
+    // ahead of a ModR/M load. Its implicit DS:BX+AL address is ready
+    // at dispatch. A segment override or a still retiring store uses
+    // the normal address latch. The offset wraps before adding DS.
+    wire [15:0] xlat_offset = gpr[BX] + {8'd0, al};
+    wire xlat_start = dispatch && op == 8'hd7 && decoded[0].length == 1 && !data_busy;
+    // The Harris PUSHA trace writes DI through AX at increasing offsets.
+    // POPA reads AX first, then DI through CX including the discarded SP
+    // slot. Keep the original SP until the last word. Even offsets can
+    // wrap the stack, but no individual word may straddle its limit.
+    wire stack_fault = gpr[SP][0] && (op[0] ? gpr[SP] > 16'hfff0 : gpr[SP] < 16);
+    // PUSHF and POPF use the same implicit stack-address path. Their
+    // single word can cross the segment limit only at offset FFFFh.
+    wire stack_flags = op == 8'h9c || op == 8'h9d;
+    wire [15:0] stack_first = stack_flags ? (op[0] ? gpr[SP] : push_offset) :
+                              gpr[SP] + (op[0] ? 16'd14 : 16'hfff0);
+    wire stack_start = dispatch && (op == 8'h60 || op == 8'h61 || stack_flags) && decoded[0].length == 1 &&
+                       !data_busy && (stack_flags ? stack_first != 16'hffff : !stack_fault);
+    wire stack_chain = eu == EU_DATA_WAIT && (mem_op == STACK_PUSHA || mem_op == STACK_POPA) && !stack_last;
+    wire [15:0] stack_next = gpr[SP] + (mem_op == STACK_PUSHA ? 16'hfff2 : 16'd0)
+                             + {12'd0, stack_multi_index, 1'b0};
+    // SGDT/SIDT store a 16-bit limit, 24-bit base and a reserved
+    // byte. The 286 leaves that byte undefined. Drive FFh.
+    wire table_chain = eu == EU_DATA_WAIT && (mem_op == MEM_DT_LIMIT || mem_op == MEM_DT_BASE);
+    wire [23:0] table_base = mem_dest[0] ? 24'd0 : gdt_base;
+    wire [15:0] table_next = mem_op == MEM_DT_LIMIT ? table_base[15:0] : {8'hff, table_base[23:16]};
     fes_286_data operand (
-        .clk(clk), .reset(reset), .enable(enable), .start(eu == EU_DATA_START), .write(mem_write),
-        .word_access(mem_word), .linear(mem_address), .store_data(mem_wdata),
+        .clk(clk), .reset(reset), .enable(enable), .start(eu == EU_DATA_START || xlat_start || stack_start),
+        .write(stack_start ? !op[0] : mem_write && !xlat_start),
+        .word_access(stack_start || (mem_word && !xlat_start)),
+        .linear(stack_start ? seg_base[SS] + {8'd0, stack_first} :
+                xlat_start ? seg_base[DS] + {8'd0, xlat_offset} : mem_address),
+        .store_data(stack_start ? (stack_flags ? flags : gpr[DI]) : mem_wdata),
+        .chain(stack_chain || table_chain),
+        .next_linear(table_chain ? mem_address + 24'd2 : seg_base[SS] + {8'd0, stack_next}),
+        .next_store_data(table_chain ? table_next : gpr[3'd6 - stack_multi_index]),
         .busy(data_busy), .done(data_done), .split(data_split), .load_data(data_rdata),
         .request(data_request), .req_write(data_write), .req_address(data_address),
         .req_lanes(data_lanes), .req_wdata(data_wdata),
@@ -468,13 +534,21 @@ module fes_286 (
     endtask
 
     function automatic [15:0] loaded_flags(input logic [15:0] value);
-        return (value & 16'h7fd5) | 16'h0002;
+        // In 286 real mode POPF and IRET leave IOPL and NT clear.
+        // DOS memory managers use this to distinguish a 386.
+        return (value & 16'h0fd5) | 16'h0002;
     endfunction
 
+    // AAM reverses the byte DIV outputs. AAD adds the low product
+    // byte to AL. Harris D5h sets both OF and CF to this byte carry.
+    wire [8:0] aad_sum = {1'b0, md_ax[7:0]} + {1'b0, al};
+    wire aad_aux = md_ax[4] ^ al[4] ^ aad_sum[4];
+    wire [7:0] adjust_al = md_divide ? md_ax[15:8] : aad_sum[7:0];
+    wire adjust_carry = !md_divide && aad_sum[8];
     fes_286_muldiv muldiv (
         .clk(clk), .reset(reset), .enable(enable), .start(eu == EU_MULDIV_START), .divide(md_divide),
         .word_access(md_word), .signed_operands(md_signed),
-        .ax_in(md_immediate ? md_factor : gpr[AX]), .dx_in(gpr[DX]), .operand(md_value),
+        .ax_in(md_immediate || md_adjust ? md_factor : gpr[AX]), .dx_in(gpr[DX]), .operand(md_value),
         .busy(md_busy), .done(md_done), .divide_error(md_error), .mul_high(md_high),
         .ax_out(md_ax), .dx_out(md_dx)
     );
@@ -546,7 +620,6 @@ module fes_286 (
             mov_fetch_hold <= 0;
             pop_base <= 0;
             pop_destination <= 0;
-            pusha_sp <= 0;
             stack_multi_index <= 0;
             mem_write <= 0;
             mem_word <= 0;
@@ -575,6 +648,7 @@ module fes_286 (
             md_word <= 0;
             md_signed <= 0;
             md_immediate <= 0;
+            md_adjust <= 0;
             md_dest <= 0;
             md_factor <= 0;
             md_value <= 0;
@@ -611,6 +685,12 @@ module fes_286 (
             io_word <= 0;
             io_second <= 0;
             io_byte <= 0;
+            esc_step <= 0;
+            esc_delay <= 0;
+            esc_memory <= 0;
+            esc_gap <= 0;
+            esc_offset <= 0;
+            esc_segment <= 0;
             halted <= 0;
             unsupported <= 0;
             eu <= EU_IDLE;
@@ -664,9 +744,8 @@ module fes_286 (
                             seg_base[i] <= load_base[i];
                         end
                         ip <= load_ip;
-                        cs_read_only <= 1;
-                        // Real-mode LOADALL also clears the upper nibble.
-                        flags <= loaded_flags(load_flags) & 16'h0fff;
+                        cs_read_only <= load_code_read_only;
+                        flags <= loaded_flags(load_flags);
                         redirect_to(load_ip, load_selector[CS], load_base[CS], 1);
                     end
                 end
@@ -692,6 +771,21 @@ module fes_286 (
                         clocks_left <= 0;
                         eu <= EU_IDLE;
                     end
+                EU_ESC: begin
+                    if (esc_delay != 0) esc_delay <= esc_delay - 1'd1;
+                    if (esc_issue && accept) begin
+                        io_port <= 16'hfc;
+                        esc_gap <= esc_memory && esc_step == 0;
+                        esc_step <= !esc_memory && esc_step == 2 ? 3'd5 : esc_step + 1'd1;
+                    end else if (complete && status == IOW) begin
+                        esc_gap <= 0;
+                        if (esc_step == 5) begin
+                            ip <= io_next_ip;
+                            clocks_left <= 2;
+                            eu <= EU_IDLE;
+                        end
+                    end
+                end
                 EU_DELAY:
                     if (clocks_left > 1) clocks_left <= clocks_left - 1'd1;
                     else if (accept) begin
@@ -724,12 +818,22 @@ module fes_286 (
                 EU_DATA_START: if (!data_busy) eu <= EU_DATA_WAIT;
                 EU_DATA_WAIT: if (write_retire) begin
                     if (unary_store) commit_masked(pending_alu_flags, 6'b111110);
+                    if (mem_op == STACK_PUSHA) gpr[SP] <= gpr[SP] - 16'd16;
+                    if (mem_op == STACK_PUSH_FLAGS) gpr[SP] <= push_offset;
                     finish_memory();
                 end else if (data_done) begin
                     if (mem_op inside {STACK_CALL_CS, STACK_RETF_CS, INT_READ_CS, IRET_READ_CS} ||
                         (mem_op == MEM_PTR_SEG && pointer_action == PTR_JUMP)) cs_read_only <= 0;
                     case (mem_op)
                         MEM_STORE: finish_memory();
+                        MEM_DT_LIMIT, MEM_DT_BASE: begin
+                            mem_address <= mem_address + 24'd2;
+                            mem_op <= mem_op == MEM_DT_LIMIT ? MEM_DT_BASE : MEM_DT_HIGH;
+                        end
+                        MEM_DT_HIGH: begin
+                            clocks_left <= mem_dest[0] ? 3 : 2;
+                            finish_memory();
+                        end
                         MEM_GPR, MEM_MOV_LOAD: begin
                             if (mem_op == MEM_MOV_LOAD) clocks_left <= 1;
                             write_reg(mem_dest, mem_word, data_rdata);
@@ -865,33 +969,24 @@ module fes_286 (
                             gpr[SP] <= pop_offset;
                             finish_memory();
                         end
-                        STACK_PUSHA: begin
-                            gpr[SP] <= push_offset;
-                            if (stack_multi_index == DI) finish_memory();
-                            else begin
-                                stack_multi_index <= pusha_index;
-                                continue_memory(STACK_PUSHA, 1, 1, seg_base[SS], push_offset - 16'd2,
-                                                pusha_index == SP ? pusha_sp : gpr[pusha_index]);
-                            end
-                        end
+                        STACK_PUSHA: stack_multi_index <= stack_multi_index + 3'd1;
                         STACK_POPA: begin
-                            // The saved SP slot is skipped. SP follows the
-                            // stack, not the value saved in that slot.
-                            write_reg(stack_multi_index, 1, data_rdata);
-                            gpr[SP] <= pop_offset + (stack_multi_index == BP ? 16'd2 : 16'd0);
-                            if (stack_multi_index == AX) finish_memory();
-                            else begin
-                                stack_multi_index <= popa_index;
-                                continue_memory(STACK_POPA, 0, 1, seg_base[SS],
-                                                pop_offset + (stack_multi_index == BP ? 16'd2 : 16'd0), 0);
-                            end
+                            if (popa_index != SP) write_reg(popa_index, 1, data_rdata);
+                            if (stack_last) begin
+                                gpr[SP] <= gpr[SP] + 16'd16;
+                                clocks_left <= 1;
+                                finish_memory();
+                            end else stack_multi_index <= stack_multi_index + 3'd1;
                         end
                         STACK_POP_GPR, STACK_POP_SEG, STACK_POP_FLAGS: begin
                             gpr[SP] <= pop_offset;
                             case (mem_op)
                                 STACK_POP_GPR: write_reg(mem_dest, 1, data_rdata);
                                 STACK_POP_SEG: load_segment(mem_dest[1:0], data_rdata);
-                                default: flags <= loaded_flags(data_rdata);
+                                default: begin
+                                    flags <= loaded_flags(data_rdata);
+                                    clocks_left <= 2;
+                                end
                             endcase
                             finish_memory();
                         end
@@ -963,7 +1058,13 @@ module fes_286 (
                         // Leave AX/DX unchanged and enter the real-mode IVT path.
                         int_vector <= 0;
                         saved_next_ip <= ip;
+                        clocks_left <= 0;
                         continue_memory(INT_PUSH_FLAGS, 1, 1, seg_base[SS], push_offset, flags);
+                    end else if (md_adjust) begin
+                        gpr[AX] <= {md_divide ? md_ax[7:0] : 8'd0, adjust_al};
+                        commit_alu_flags({adjust_carry, adjust_al[7], adjust_al == 0,
+                                          !md_divide && aad_aux, ~^adjust_al, adjust_carry});
+                        finish_memory();
                     end else begin
                         if (md_immediate) gpr[md_dest] <= md_ax;
                         else begin
@@ -1044,7 +1145,17 @@ module fes_286 (
                     unsupported <= 1;
                 else casez (op)
                     8'h0f: if (loadall_start) eu <= EU_LOADALL;
-                           else unsupported <= 1;
+                    else if (!decoded[0].system_group) unsupported <= 1;
+                    else if (reg_field == 4) begin // SMSW
+                        if (mode == 3) begin
+                            write_reg(rm, 1, machine_status);
+                            ip <= next_ip;
+                            clocks_left <= register_delay(2, 3);
+                        end else access_memory(MEM_MOV_STORE, 1, 1, ea_seg, ea_offset, machine_status, 0);
+                    end else if (reg_field < 2 && mode != 3 && ea_offset <= 16'hfffa) begin // SGDT/SIDT
+                        access_memory(MEM_DT_LIMIT, 1, 1, ea_seg, ea_offset,
+                                      reg_field[0] ? 16'h03ff : gdt_limit, reg_field);
+                    end else unsupported <= 1;
                     8'h90: begin ip <= next_ip; clocks_left <= register_delay(3, 1); end
                     8'hb?: begin
                         write_reg(op[2:0], op[3], insn[23:8]);
@@ -1145,6 +1256,7 @@ module fes_286 (
                         md_word <= word_op;
                         md_signed <= reg_field[0];
                         md_immediate <= 0;
+                        md_adjust <= 0;
                         if (mode == 3) begin
                             md_value <= reg_value(rm, word_op);
                             saved_next_ip <= next_ip;
@@ -1156,6 +1268,7 @@ module fes_286 (
                         md_word <= 1;
                         md_signed <= 1;
                         md_immediate <= 1;
+                        md_adjust <= 0;
                         md_dest <= reg_field;
                         md_factor <= op[1] ? {{8{mov_imm[7]}}, mov_imm[7:0]} : mov_imm;
                         if (mode == 3) begin
@@ -1242,19 +1355,13 @@ module fes_286 (
                         access_memory(STACK_PUSH, 1, 1, seg_base[SS], push_offset, gpr[op[2:0]], 0);
                     8'h58, 8'h59, 8'h5a, 8'h5b, 8'h5c, 8'h5d, 8'h5e, 8'h5f:
                         access_memory(STACK_POP_GPR, 0, 1, seg_base[SS], gpr[SP], 0, op[2:0]);
-                    8'h60: begin
-                        if (gpr[SP] < 16) unsupported <= 1;
+                    8'h60, 8'h61: begin
+                        if (stack_fault) unsupported <= 1;
                         else begin
-                            pusha_sp <= gpr[SP];
-                            stack_multi_index <= AX;
-                            access_memory(STACK_PUSHA, 1, 1, seg_base[SS], push_offset, gpr[AX], 0);
-                        end
-                    end
-                    8'h61: begin
-                        if (gpr[SP] > 16'hfff0) unsupported <= 1;
-                        else begin
-                            stack_multi_index <= DI;
-                            access_memory(STACK_POPA, 0, 1, seg_base[SS], gpr[SP], 0, 0);
+                            stack_multi_index <= 0;
+                            access_memory(op[0] ? STACK_POPA : STACK_PUSHA, !op[0], 1,
+                                          seg_base[SS], stack_first, gpr[DI], 0);
+                            if (stack_start) eu <= EU_DATA_WAIT;
                         end
                     end
                     8'h68, 8'h6a: access_memory(STACK_PUSH, 1, 1, seg_base[SS], push_offset,
@@ -1265,8 +1372,20 @@ module fes_286 (
                         if (op == 8'h17) intr_shadow <= 1;
                         access_memory(STACK_POP_SEG, 0, 1, seg_base[SS], gpr[SP], 0, {1'b0, op[4:3]});
                     end
-                    8'h9c: access_memory(STACK_PUSH, 1, 1, seg_base[SS], push_offset, flags, 0);
-                    8'h9d: access_memory(STACK_POP_FLAGS, 0, 1, seg_base[SS], gpr[SP], 0, 0);
+                    8'h9b: begin
+                        // Harris WAIT/HLT announces HALT at T15 after a
+                        // refill. Intel's queued WAIT takes three clocks.
+                        if (msw[3] && msw[1]) unsupported <= 1; // #NM
+                        else begin
+                            ip <= next_ip;
+                            clocks_left <= first_after_refill ? 6 : 2;
+                        end
+                    end
+                    8'h9c, 8'h9d: begin
+                        access_memory(op[0] ? STACK_POP_FLAGS : STACK_PUSH_FLAGS, !op[0], 1,
+                                      seg_base[SS], stack_first, flags, 0);
+                        if (stack_start) eu <= EU_DATA_WAIT;
+                    end
                     8'h9a: start_call(1, insn[23:8], insn[39:24], linear(insn[39:24], 0), next_ip);
                     8'he8: start_call(0, next_ip + insn[23:8], segment[CS], base, next_ip);
                     8'hc2, 8'hc3, 8'hca, 8'hcb: begin
@@ -1365,6 +1484,44 @@ module fes_286 (
                         access_memory(INT_PUSH_FLAGS, 1, 1, seg_base[SS], push_offset, flags, 0);
                     end
                     8'hcf: access_memory(IRET_READ_IP, 0, 1, seg_base[SS], gpr[SP], 0, 0);
+                    8'hd4, 8'hd5: begin
+                        // AAM and AAD take a radix byte, including non-decimal
+                        // bases. AAM 0 uses the normal divide-error path.
+                        md_divide <= !op[0];
+                        md_word <= 0;
+                        md_signed <= 0;
+                        md_immediate <= 0;
+                        md_adjust <= 1;
+                        md_factor <= {8'd0, op[0] ? gpr[AX][15:8] : al};
+                        md_value <= {8'd0, insn[15:8]};
+                        saved_next_ip <= next_ip;
+                        clocks_left <= register_delay(op[0] ? 3'd4 : 3'd6, 2);
+                        eu <= EU_MULDIV_START;
+                    end
+                    8'hd7: begin
+                        access_memory(MEM_MOV_LOAD, 0, 0, source_segment, xlat_offset, 0, AX);
+                        if (xlat_start) eu <= EU_DATA_WAIT;
+                    end
+                    8'b11011???: if (msw[3] || msw[2] || (mode != 3 && ea_offset == 16'hffff))
+                        unsupported <= 1;
+                    else begin
+                        // D8h captures issue at T14 for a register and
+                        // T22 for memory. Displacements need a refill
+                        // word and base+index+displacement one more clock.
+                        io_port <= 16'hf8;
+                        io_read <= 0;
+                        io_word <= 1;
+                        io_value <= insn[15:0];
+                        io_next_ip <= next_ip;
+                        esc_offset <= ea_offset;
+                        esc_segment <= segment[ea_index];
+                        esc_memory <= mode != 3;
+                        esc_step <= 0;
+                        esc_gap <= 0;
+                        esc_delay <= (mode == 3 ? 5'd6 : 5'd14) + 5'(mov_address_clocks);
+                        mov_fetch_hold <= first_after_refill && mode == 1 && !decoded[0].segment_override;
+                        eu <= EU_ESC;
+                    end
                     8'hf4: begin
                         saved_next_ip <= next_ip;
                         eu <= EU_HALT;

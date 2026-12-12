@@ -25,6 +25,8 @@ SOURCES = {
     "3C.MOO.gz": "5aafc339ae0c0d566f353e8867e3ca0ea6a86667db693ad510e86a80174173bb",
     "41.MOO.gz": "84d9c1885bbd94e5138877b149a21469707e22c50e94c1142e2c884ef0b9a07a",
     "49.MOO.gz": "7394e7f7abf196c935d9d589d2fa70767a98bda023441903f145d267cb9942ae",
+    "60.MOO.gz": "4af25589cd3a7e21ce13a727e7818d38eeddbad09adb2f2084e3aa90f0799eb7",
+    "61.MOO.gz": "e4db9e4fa5427b704de797117c091cd6e551fa7e8154025725167b138a5085d5",
     "70.MOO.gz": "06aac389a831c5b4fa60dc89629af558986f6cf45022314e1e77bcdb1831f7f3",
     "71.MOO.gz": "bb8f3234d061d8fe9d8863e579b7614a8fd1367f358464d6872802efa05aee63",
     "72.MOO.gz": "7eca8f9e0202b430dd661f7fa3da07535d6858e56dcd5f38d95e34261793e28c",
@@ -57,6 +59,13 @@ SOURCES = {
     "75.MOO.gz": "79152bd4ee2583d7ef0e6fed4c5291f9abee5d55c9bf9cb648f2787cbf8b7baa",
     "83.7.MOO.gz": "1eef067d36d2cde91931aaa2c0da1cd68c640b220ea8391fd0eafb1637cf15f8",
     "90.MOO.gz": "e3de903bcd733ed6aaee5d908572eb309de0116cc7d1702998f5ec99e689ba54",
+    "9B.MOO.gz": "1ca35366b44b1481cde4c52de0e40aee388e35e0ec8e58413f47d9652f19287c",
+    "9C.MOO.gz": "82cdc4509fbd43e47c441baa191546ac27dae0b4ca799775e4eaac6b686f37b1",
+    "9D.MOO.gz": "4d3943253b5e7e0858b216110b21e01afb70f98b06f0901c0c94bfc8695f8209",
+    "D4.MOO.gz": "d8e8cee170b1181af65498c4e5768cd62f071eecd58ec46ee64e8b2acc995043",
+    "D5.MOO.gz": "31a9ad2b5ec40fd9cc214784c7212b988e952a38353cd532a2efe29b50ebcda7",
+    "D7.MOO.gz": "1b56035c1e024c7ffb758fbba22e3529b8fac42f32a79302462565399c0b3bfc",
+    "D8.MOO.gz": "4fb3540180b6d30e9eb3cb958c6ff81f5be6bb4aac588d682f2dda82b7a3dc4d",
     "E0.MOO.gz": "78719c9c5d90fc4f56bf1bcca1701f185fdcbe64e0d140a6a66a96f544b1097c",
     "E1.MOO.gz": "630d47dd4afb28b7b355355af9412e1a6e8cd3d0dca067fb5a57118a5557696c",
     "E2.MOO.gz": "3a7255b71fbb9ae205e71e8e23c4815ec21c5282d28bac14c1e6d3014db50d3f",
@@ -124,12 +133,33 @@ def checked(path):
     return data
 
 
+def dos_key(opcode, code, initial):
+    """Choose representative inputs in file order, independently of timing."""
+    sp = initial["sp"]
+    if opcode in (0x60, 0x61):
+        return sp & 1, sp < 16 if opcode == 0x60 else sp > 0xfff0
+    if opcode in (0x9c, 0x9d):
+        return sp & 1
+    if opcode in (0xd4, 0xd5):
+        return code[1] if code[1] in (0, 1, 2, 10, 16, 255) else None
+    if opcode == 0xd7:
+        return code[0], (initial["bx"] + (initial["ax"] & 255)) & 1
+    if opcode == 0xd8:
+        mod, rm = code[1] >> 6, code[1] & 7
+        return mod, rm < 4 and mod != 3, mod == 0 and rm == 6
+    return 0  # WAIT
+
+
 def full_registers(directory, revoked, args):
     # B9 already belongs to the original sweep. Keep the other seven
     # MOV r16,imm16 files separate for out-of-sample comparisons.
     ports = args.ports or args.port_sample
     branches = args.branches or args.branch_sample
-    if branches:
+    dos = args.dos_ops or args.dos_sample
+    if dos:
+        counts = {0x60: 4853, 0x61: 4831, 0x9b: 5000, 0x9c: 4847, 0x9d: 4850,
+                  0xd4: 4834, 0xd5: 4845, 0xd7: 4379, 0xd8: 3927}
+    elif branches:
         # JE, JNE and LOOP are already in the original sweep.
         counts = {op: 5000 for op in range(0x70, 0x80) if op not in (0x74, 0x75)}
         counts.update({0xe0: 4849, 0xe1: 4846, 0xe3: 4847})
@@ -155,7 +185,11 @@ def full_registers(directory, revoked, args):
             digest = parts[b"HASH"].hex()
             code = parts[b"BYTS"][4:]
             prefix = int(code[0] in (0x26, 0x2e, 0x36, 0x3e))
-            if branches and (prefix or len(code) != 3):
+            if dos and prefix and opcode != 0xd7:
+                continue
+            if opcode in (0x60, 0x61, 0x9b, 0x9c, 0x9d, 0xd7) and len(code) != prefix + 2:
+                continue
+            if (branches or opcode in (0xd4, 0xd5)) and (prefix or len(code) != 3):
                 continue
             if args.mov_imm and (prefix or len(code) != 4):
                 continue
@@ -180,6 +214,11 @@ def full_registers(directory, revoked, args):
                 port = initial["dx"] if opcode & 8 else code[1]
                 key = (port & 1, port == 0xffff)
                 if key in seen:
+                    continue
+                seen.add(key)
+            if args.dos_sample:
+                key = dos_key(opcode, code, initial)
+                if key is None or key in seen:
                     continue
                 seen.add(key)
             if args.mov_sample:
@@ -216,12 +255,14 @@ def main():
     mode.add_argument("--branch-sample", action="store_true", help="compact offline branch regression")
     mode.add_argument("--mov-rm", action="store_true", help="separate MOV r/m timing suite")
     mode.add_argument("--mov-sample", action="store_true", help="compact offline MOV r/m regression")
+    mode.add_argument("--dos-ops", action="store_true", help="stack, flags, adjust, XLAT, WAIT and ESC captures")
+    mode.add_argument("--dos-sample", action="store_true", help="compact offline DOS opcode regression")
     args = parser.parse_args()
     directory = args.capture_directory
     revoked = set(checked(directory / "revocation_list.txt").decode("ascii").splitlines())
     print(f"# SingleStepTests/80286 {REV}")
     if (args.mov_rm or args.mov_sample or args.mov_imm or args.ports or args.port_sample
-            or args.branches or args.branch_sample):
+            or args.branches or args.branch_sample or args.dos_ops or args.dos_sample):
         print("# opcode index hash CS IP FLAGS DS SS ES GPRs final_IP final_FLAGS final_GPRs per-clock-T-state records")
         full_registers(directory, revoked, args)
         return
