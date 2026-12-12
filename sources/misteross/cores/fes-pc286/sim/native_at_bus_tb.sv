@@ -35,7 +35,10 @@ module native_at_bus_tb;
                             {ram[mem_offset + 20'd1], ram[mem_offset]};
 
     /* verilator lint_off PINCONNECTEMPTY */
+    wire hold, hlda, ram_wait;
+    wire [1:0] rom_waits;
     pc286_at_bus bus (
+        .hold(hold), .hlda(hlda), .ram_wait(ram_wait), .rom_waits(rom_waits),
         .clk(clk), .reset(reset), .intr(intr), .a20m(a20m),
         .cpu_tick(cpu_tick), .halted(halted), .unsupported(unsupported),
         .mem_valid(mem_valid), .mem_write(mem_write), .mem_address(mem_address),
@@ -48,6 +51,7 @@ module native_at_bus_tb;
 
     // Read-only backing and a BIOS text console. VGA stays idle here.
     pc286_at at (
+        .cpu_tick(cpu_tick), .hold(hold), .hlda(hlda), .ram_wait(ram_wait), .rom_waits(rom_waits),
         .clk(clk), .reset(reset), .a20m(a20m), .intr(intr), .speaker(speaker),
         .io_valid(io_valid), .io_write(io_write), .io_port(io_port),
         .io_size(io_size), .io_wdata(io_wdata), .io_done(io_done), .io_rdata(io_rdata),
@@ -56,6 +60,9 @@ module native_at_bus_tb;
         .debug_valid(debug_valid), .debug_byte(debug_byte),
         .key_event_valid(key_event_valid), .key_event_code(key_event_code), .key_event_press(key_event_press),
         .key_event_accept(key_event_accept), .extended_kib(dos ? 16'd0 : 16'd3072),
+        .key_event_queued(), .key_event_status(),
+        .dirty_index(7'd0), .dirty_word(), .frozen(1'b0), .dirty_clear(1'b0),
+        .dirty_clearing(), .writer_busy(), .fenced(), .written(),
         .disk_sectors(sectors), .disk_cylinders(dos && !fixed_disk ? 16'd40 : 16'd260),
         .disk_heads(dos && !fixed_disk ? 5'd2 : 5'd16), .disk_spt(dos && !fixed_disk ? 6'd9 : 6'd63),
         .disk_valid(disk_valid), .disk_write(disk_write), .disk_address(disk_address), .disk_wdata(),
@@ -69,7 +76,9 @@ module native_at_bus_tb;
     int unsigned port_b_waits, port_b_direct;
     int unsigned disk_reads, pio_words;
     logic saw_reset_alias, speaker_last;
-    int unsigned inta_start, inta_width;
+    int unsigned slot_ticks, slot_length, memory_waits, refresh_ticks, refreshes;
+    logic aligned_start, at_configured, saw_fast_ram, saw_wait_ram, saw_rom;
+    logic refresh_last, refresh_bit;
     logic first_sector_checked, vbr_checked, kernel_checked, dos_file_seen, dos_done;
     int unsigned dos_prompt_reads, dos_timer_interrupts, dos_keyboard_interrupts, kbc_reads;
     logic [23:0] prompt_tail;
@@ -106,8 +115,18 @@ module native_at_bus_tb;
             disk_rdata <= 0;
             saw_reset_alias <= 0;
             speaker_last <= 0;
-            inta_start <= 0;
-            inta_width <= 0;
+            slot_ticks <= 0;
+            slot_length <= 0;
+            aligned_start <= 0;
+            memory_waits <= 0;
+            refresh_ticks <= 0;
+            refreshes <= 0;
+            refresh_last <= 0;
+            refresh_bit <= 0;
+            at_configured <= 0;
+            saw_fast_ram <= 0;
+            saw_wait_ram <= 0;
+            saw_rom <= 0;
             first_sector_checked <= 0;
             vbr_checked <= 0;
             kernel_checked <= 0;
@@ -125,25 +144,63 @@ module native_at_bus_tb;
             if (key_event_valid && key_event_accept) key_events_sent <= key_events_sent + 1;
             assert (!unsupported) else $fatal(1, "unsupported guest instruction at %04h:%04h",
                                               bus.cpu.cpu.cs, bus.cpu.cpu.ip);
+            if (cpu_tick && bus.target_valid && bus.memory && !mem_valid)
+                memory_waits <= memory_waits + 1;
+            if (hlda) assert (hold && !mem_valid && !io_valid && !inta_valid && !at.strobe)
+                else $fatal(1, "CPU transfer during bus grant");
+            if (at.refresh_active) begin
+                assert (hlda) else $fatal(1, "refresh without bus grant");
+                if (cpu_tick) refresh_ticks <= refresh_ticks + 1;
+            end
+            refresh_last <= at.refresh_active;
+            if (refresh_last && !at.refresh_active) begin
+                assert (refresh_ticks == 8 && at.sysctl.refresh_toggle != refresh_bit)
+                    else $fatal(1, "invalid refresh duration or port B toggle");
+                refresh_ticks <= 0;
+                refresh_bit <= !refresh_bit;
+                refreshes <= refreshes + 1;
+            end
             if (mem_valid) begin
+                if (mem_address[23:16] == 8'hff || mem_address[23:18] == 6'h03) begin
+                    assert (memory_waits == 3) else $fatal(1, "ROM waits %0d", memory_waits);
+                    saw_rom <= 1;
+                end else if (mem_address[23:17] != 7'h05) begin
+                    assert (memory_waits == int'(ram_wait)) else $fatal(1, "RAM waits %0d", memory_waits);
+                    if (ram_wait) saw_wait_ram <= 1;
+                    else saw_fast_ram <= 1;
+                end
+                memory_waits <= 0;
                 if (mem_address == 24'hfffff0) saw_reset_alias <= 1;
                 if (mem_write && (!dos || mem_address < 24'h0f0000)) begin
                     if (mem_lanes[0]) ram[mem_offset] <= mem_wdata[7:0];
                     if (mem_lanes[1]) ram[mem_offset + 20'd1] <= mem_wdata[15:8];
                 end
             end
-            if (inta_valid && !at.busy) begin
-                inta_start <= fabric_clocks;
-                inta_width <= 0;
+            // Count CPU sampling edges independently of the controller's
+            // counter. The decoder takes one slot for each converted byte.
+            if (cpu_tick && (io_valid || inta_valid || io_done || inta_done)) begin
+                if (slot_ticks == 0) begin
+                    aligned_start <= at.sysclk;
+                    slot_length <= (at_configured ? (at.cycle_word ? 6 : 12) : 14)
+                                   + int'(!at.sysclk);
+                    assert (!at.strobe) else $fatal(1, "early command");
+                end else begin
+                    assert (at.strobe == (slot_ticks >= 3 + int'(!aligned_start)))
+                        else $fatal(1, "wrong command delay at tick %0d", slot_ticks);
+                    assert (at.cycle_access == (slot_ticks + 1 == slot_length))
+                        else $fatal(1, "wrong command end at tick %0d on %04h", slot_ticks, at.port);
+                end
+                slot_ticks <= at.cycle_access ? 0 : slot_ticks + 1;
             end
-            if (at.inta_strobe) begin
+            if (at.access && at.cycle_write && at.port == 16'h23 && at.cycle_wdata[7:0] == 8'h18)
+                at_configured <= 1;
+            if (at.cycle_access)
+                assert (cpu_tick && !at.sysclk && at.strobe) else $fatal(1, "asynchronous access");
+            if (at.inta_strobe)
                 assert (!at.io_cs && !at.read_strobe && !at.write_strobe && !at.access)
                     else $fatal(1, "INTA reached an I/O device");
-                inta_width <= inta_width + 1;
-            end
             if (inta_done) begin
-                assert (!io_done && inta_width == 8 && fabric_clocks - inta_start == 74 &&
-                        irq_cycles == irq_requests + 1)
+                assert (!io_done && at.inta_strobe && at.cycle_access && irq_cycles == irq_requests)
                     else $fatal(1, "wrong ISA slot for one INTA pulse");
                 irq_requests <= irq_requests + 1;
                 if (!dos && irq_requests == 1)
@@ -161,7 +218,7 @@ module native_at_bus_tb;
             if (!dos && io_port == 16'h61) begin
                 if (cpu_tick && io_valid) port_b_waits <= port_b_waits + 1;
                 if (io_done) begin
-                    assert (port_b_waits == 8)
+                    assert (port_b_waits == 11 || port_b_waits == 12)
                         else $fatal(1, "port B waited %0d Tc clocks", port_b_waits);
                     port_b_waits <= 0;
                     port_b_direct <= port_b_direct + 1;
@@ -259,12 +316,30 @@ module native_at_bus_tb;
 
     string rom, disk, kernel_path;
     int source_fd, bytes_read;
+    logic [15:0] end_ip;
+    logic measure;
+    int unsigned guest_tick, first_tick, first_refresh;
+    always @(posedge clk) begin
+        if (reset) begin
+            guest_tick <= 0;
+            first_tick <= 0;
+            first_refresh <= 0;
+        end else if (cpu_tick) begin
+            guest_tick <= guest_tick + 1;
+            if (measure && bus.cpu.phase == 1 && bus.status == 13 && mem_address == 24'h1000) begin
+                assert (first_tick == 0) else $fatal(1, "unexpected return to benchmark entry");
+                first_tick <= guest_tick;
+                first_refresh <= refreshes;
+            end
+        end
+    end
     initial begin
         reset = 1;
         dos = $test$plusargs("freedos");
         fixed_disk = $test$plusargs("fixed");
         if (!$value$plusargs("rom=%s", rom)) $fatal(1, "missing boot ROM path");
-        if (!$value$plusargs("disk=%s", disk)) $fatal(1, "missing boot sector path");
+        measure = $value$plusargs("endip=%h", end_ip);
+        if (!measure && !$value$plusargs("disk=%s", disk)) $fatal(1, "missing boot sector path");
         $readmemh(rom, ram);
         if (dos) begin
             disk_fd = $fopen(disk, "rb");
@@ -284,12 +359,18 @@ module native_at_bus_tb;
             assert (bytes_read == KERNEL_BYTES && $fgetc(source_fd) == -1)
                 else $fatal(1, "wrong kernel size");
             $fclose(source_fd);
-        end else begin
+        end else if (!measure) begin
             $readmemh(disk, boot_sector);
         end
         repeat (8) @(negedge clk);
         reset = 0;
-        if (dos) begin
+        if (measure) begin
+            for (int i = 0; i < 1_000_000 && !halted; i++) @(negedge clk);
+            assert (halted && bus.cpu.cpu.ip == end_ip && first_tick != 0 && !unsupported)
+                else $fatal(1, "benchmark did not reach expected HLT");
+            $display("NEAT ticks=%0d refreshes=%0d", guest_tick - first_tick, refreshes - first_refresh);
+            $finish;
+        end else if (dos) begin
             for (int i = 0; i < 500_000_000 && !(dos_done && kbc_reads == KEY_EVENTS); i++) begin
                 @(negedge clk);
                 if (halted && !bus.cpu.cpu.flags[9]) break;
@@ -303,7 +384,7 @@ module native_at_bus_tb;
                     $fflush();
                 end
             end
-            assert (dos_done && dos_timer_interrupts > 0 && irq_cycles == irq_requests &&
+            assert (dos_done && refreshes > 1000 && dos_timer_interrupts > 0 && irq_cycles == irq_requests &&
                     key_events_sent == KEY_EVENTS && dos_keyboard_interrupts == KEY_EVENTS && kbc_reads == KEY_EVENTS)
                 else $fatal(1, "AT FreeDOS stopped at %04h:%04h, disk beats=%0d, console=%s",
                             bus.cpu.cpu.cs, bus.cpu.cpu.ip, disk_reads, console);
@@ -321,8 +402,10 @@ module native_at_bus_tb;
                     port_b_writes == 2 && port_b_reads == 2 && port_b_direct == 3 && speaker_edges > 4 &&
                     disk_reads == 64 && pio_words == 256)
                 else $fatal(1, "missing or repeated AT bus cycle");
-            // 17 guest clocks at 12 MHz span 141 or 142 fabric clocks.
-            assert (port_b_spacing == 141 || port_b_spacing == 142)
+            assert (at_configured && saw_rom && saw_wait_ram && saw_fast_ram && refreshes > 16)
+                else $fatal(1, "missing NEAT mode or refresh");
+            // One RAM wait and SYSCLK alignment put 22 guest clocks between accesses.
+            assert (port_b_spacing == 183 || port_b_spacing == 184)
                 else $fatal(1, "port B IN/OR/OUT spacing %0d", port_b_spacing);
             for (int i = 0; i < 512; i++)
                 assert (ram[32'h0600 + i] == boot_sector[i])

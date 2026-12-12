@@ -3,7 +3,9 @@
 // AT devices for the native 286, on a 100 MHz fabric. The CPU supplies
 // *both* INTA requests, including the intervening inactive bus time.
 module pc286_at (
-    input wire clk, reset,
+    input wire clk, reset, cpu_tick, hlda,
+    output wire hold, ram_wait,
+    output wire [1:0] rom_waits,
     input wire io_valid, io_write,
     input wire [15:0] io_port,
     input wire [1:0] io_size,
@@ -23,6 +25,12 @@ module pc286_at (
     input wire key_event_valid, key_event_press,
     input wire [7:0] key_event_code,
     output wire key_event_accept,
+    output wire key_event_queued,
+    output wire [11:0] key_event_status,
+    input wire [6:0] dirty_index,
+    output wire [15:0] dirty_word,
+    input wire frozen, dirty_clear,
+    output wire dirty_clearing, writer_busy, fenced, written,
     input wire [15:0] extended_kib,
     input wire [31:0] disk_sectors,
     input wire [15:0] disk_cylinders,
@@ -34,37 +42,30 @@ module pc286_at (
     input wire disk_ready, disk_rvalid,
     input wire [63:0] disk_rdata
 );
-    // Use one ISA byte time slot per INTA. Tag it when the sequencer
-    // accepts the request, suppress all I/O selects, and sample the PIC
-    // on the same phase as an ISA read. The paired-INTA input stays idle.
-    logic cycle_inta;
-    wire busy, done, cycle_write, cycle_word, cs, strobe, cycle_access;
+    wire cycle_inta, cycle_write, cycle_word, cs, strobe, cycle_access;
     wire [15:0] port, cycle_wdata, cycle_rdata;
     wire [7:0] pic_data;
-    always @(posedge clk) begin
-        if (reset) cycle_inta <= 0;
-        else if (!busy) cycle_inta <= inta_valid;
-    end
-    assign io_done = done && !cycle_inta;
-    assign inta_done = done && cycle_inta;
-    assign inta_vector = io_rdata[7:0];
+    wire sysclk, refresh_active;
+    wire [15:0] data;
+    assign io_rdata = {16'hffff, data};
+    assign inta_vector = data[7:0];
     assign vga_write = cycle_write;
     assign vga_port = port;
     assign vga_wdata = cycle_wdata;
+    wire [15:0] decoder_data = vga_valid ? vga_rdata : cycle_rdata;
+    pc286_neat_io decoder (
+        .clk(clk), .reset(reset), .cpu_tick(cpu_tick), .sysclk(sysclk),
+        .io_valid(io_valid), .io_write(io_write), .io_port(io_port),
+        .io_word(io_size[0]), .io_wdata(io_wdata[15:0]), .inta_valid(inta_valid),
+        .io_done(io_done), .inta_done(inta_done), .io_rdata(data),
+        .port(port), .cycle_write(cycle_write), .cycle_word(cycle_word), .cycle_inta(cycle_inta),
+        .cycle_wdata(cycle_wdata), .cs(cs), .strobe(strobe),
+        .cycle_access(cycle_access), .cycle_rdata(decoder_data),
+        .vga_valid(vga_valid), .vga_done(vga_done), .ram_wait(ram_wait), .rom_waits(rom_waits)
+    );
+    wire unused = ^{io_size[1], io_wdata[31:16]};
 
     /* verilator lint_off PINCONNECTEMPTY */
-    pc386_io decoder (
-        .clk(clk), .reset(reset), .io_valid(io_valid || inta_valid),
-        .io_write(io_write && !inta_valid), .io_port(inta_valid ? 16'd0 : io_port),
-        .io_size(inta_valid ? 2'd0 : io_size), .io_wdata(io_wdata),
-        .inta_valid(1'b0), .busy(busy), .io_done(done), .inta_done(),
-        .io_rdata(io_rdata), .inta_vector(),
-        .cycle_port(port), .cycle_write(cycle_write), .cycle_word(cycle_word), .cycle_inta(),
-        .cycle_wdata(cycle_wdata), .cycle_cs(cs), .cycle_strobe(strobe),
-        .cycle_access(cycle_access), .cycle_rdata(cycle_rdata),
-        .vga_valid(vga_valid), .vga_done(vga_done), .vga_rdata(vga_rdata)
-    );
-
     wire io_cs = cs && !cycle_inta;
     wire read_strobe = strobe && !cycle_inta && !cycle_write;
     wire write_strobe = strobe && !cycle_inta && cycle_write;
@@ -108,10 +109,15 @@ module pc286_at (
         .counter_1_clock(pit_clock), .counter_1_gate(1'b1), .counter_1_out(pit_out1),
         .counter_2_clock(pit_clock), .counter_2_gate(gate), .counter_2_out(pit_out2)
     );
+    pc286_neat_refresh refresh (
+        .clk(clk), .reset(reset), .cpu_tick(cpu_tick), .pit_out1(pit_out1),
+        .hlda(hlda), .hold(hold), .active(refresh_active), .sysclk(sysclk)
+    );
+    // Port B bit 4 observes the granted refresh, not the timer request.
     pc386_sysctl sysctl (
         .clk(clk), .reset(reset), .access(access), .write(cycle_write),
         .select_b(select_port_b), .select_a(select_port_a), .select_post(select_post),
-        .wdata(cycle_wdata[7:0]), .rdata(sysctl_data), .pit_out1(pit_out1),
+        .wdata(cycle_wdata[7:0]), .rdata(sysctl_data), .pit_out1(refresh_active),
         .pit_out2(pit_out2), .pit_gate2(gate), .speaker_enable(enabled), .port_a_a20(port_a_a20),
         .fast_reset(), .post_valid(), .post_code()
     );
@@ -122,7 +128,7 @@ module pc286_at (
         .clk(clk), .reset(reset), .access(access && select_kbc), .write(cycle_write), .a2(port[2]),
         .wdata(cycle_wdata[7:0]), .rdata(kbc_data), .irq1(irq1), .irq12(irq12), .a20(kbc_a20), .cpu_reset(),
         .key_event_valid(key_event_valid), .key_event_code(key_event_code), .key_event_press(key_event_press),
-        .key_event_accept(key_event_accept), .key_event_queued(), .key_event_status(),
+        .key_event_accept(key_event_accept), .key_event_queued(key_event_queued), .key_event_status(key_event_status),
         .mouse_valid(1'b0), .mouse_dx(8'sd0), .mouse_dy(8'sd0), .mouse_buttons(2'd0), .mouse_ready()
     );
 
@@ -150,8 +156,9 @@ module pc286_at (
         .cylinders(disk_cylinders), .heads(disk_heads), .spt(disk_spt),
         .disk_valid(disk_valid), .disk_write(disk_write), .disk_address(disk_address), .disk_wdata(disk_wdata),
         .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_rdata(disk_rdata),
-        .dirty_index(7'd0), .dirty_word(), .frozen(1'b0), .dirty_clear(1'b0), .dirty_clearing(),
-        .writer_busy(), .fenced(), .written()
+        .dirty_index(dirty_index), .dirty_word(dirty_word), .frozen(frozen),
+        .dirty_clear(dirty_clear), .dirty_clearing(dirty_clearing),
+        .writer_busy(writer_busy), .fenced(fenced), .written(written)
     );
     /* verilator lint_on PINCONNECTEMPTY */
 

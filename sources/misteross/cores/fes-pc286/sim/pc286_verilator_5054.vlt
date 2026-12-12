@@ -1,0 +1,3 @@
+`verilator_config
+// The FPGA starts with execution and all DDR ports held.
+lint_off -rule PROCASSINIT -file "*/fes-pc286/rtl/pc286_system.sv"

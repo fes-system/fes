@@ -3025,7 +3025,8 @@ export PC286_GAME_PROGRAM PC286_GAME_INBOX PC286_GAME_SAVE PC286_GAME_RAM_WAITS
 PC286_VGA_ROM := $(PC286_GAME_BUILD)/pc286-vgabios.bin
 PC286_VGA_RTL := $(addprefix $(PC286_AT)/rtl/,pc386_rate.sv pc386_io.sv pc386_ram.sv \
 	pc386_dispi.sv pc386_vga.sv pc386_vga_scanout.sv) $(PC286_AT)/sim/vga_replay_top.sv
-PC286_BOARD_RTL := $(addprefix $(PC286_AT)/rtl/,pc386_rate.sv pc386_io.sv pc386_pic.sv \
+PC286_BOARD_RTL := $(PC286)/rtl/pc286_neat_io.sv $(PC286)/rtl/pc286_neat_refresh.sv \
+	$(addprefix $(PC286_AT)/rtl/,pc386_rate.sv pc386_pic.sv \
 	pc386_sysctl.sv pc386_kbc.sv pc386_rtc.sv pc386_ram.sv pc386_ata.sv)
 
 .PHONY: sim-fes-pc286 sim-fes-pc286-native sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-at-dos sim-fes-pc286-at-fixed sim-fes-pc286-speaker sim-fes-pc286-at sim-fes-pc286-game pc286-test-rom pc286-at-build pc286-at-bus-build
@@ -3090,15 +3091,17 @@ sim-fes-pc286-at-fixed: pc286-test-rom pc286-at-bus-build
 		"+kernel=$(abspath $(PC286_NATIVE_BUILD)/kernel.sys)"
 
 PC286_VIDEO_BUILD := $(PC286_NATIVE_BUILD)/video
-PC286_AT_CLOCKS ?= 280_000_000
+PC286_AT_CLOCKS ?= 379_000_000
 export PC286_AT_PROGRAM PC286_AT_INBOX PC286_AT_SAVE
-.PHONY: pc286-video-build sim-fes-pc286-at-video sim-fes-pc286-at-game
-pc286-video-build:
+.PHONY: pc286-at-firmware pc286-at-image pc286-video-build sim-fes-pc286-at-video sim-fes-pc286-at-game
+pc286-at-firmware:
 	mkdir -p $(PC286_VIDEO_BUILD)
 	$(PYTHON) scripts/build_pc286_vgabios.py --download --output $(PC286_VIDEO_BUILD)/vgabios.bin
 	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 --defsym PC286_XMS=1 --defsym PC286_ATA_WRITE=1 \
 		-o $(PC286_VIDEO_BUILD)/bios.o $(PC286)/sim/bootstrap.S
 	objcopy -O binary -j .text $(PC286_VIDEO_BUILD)/bios.o $(PC286_VIDEO_BUILD)/bios.bin
+
+pc286-video-build: pc286-at-firmware
 	$(VERILATOR) --cc --exe --build -O3 -MAKEFLAGS 'OPT_FAST=-O3 OPT_GLOBAL=-O3' -Wall --top-module native_board \
 		--Mdir $(PC286_VIDEO_BUILD)/obj $(VERILATOR_WAIVERS) \
 		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -Icores/fes-common/generated -I$(PC286_PIT) -I$(PC286_PIC) \
@@ -3107,15 +3110,37 @@ pc286-video-build:
 		$(wildcard $(PC286_PIT)/KF8253*.sv) $(wildcard $(PC286_PIC)/KF8259*.sv) \
 		$(PC286_BOARD_RTL) $(PC286_AT)/rtl/pc386_vga.sv $(PC286_AT)/rtl/pc386_vga_scanout.sv \
 		$(PC286_NATIVE_RTL) $(PC286)/rtl/pc286_native_cpu.sv $(PC286)/rtl/pc286_at_bus.sv \
-		$(PC286)/rtl/pc286_at.sv $(PC286)/rtl/pc286_vga.sv \
+		$(PC286)/rtl/pc286_at.sv $(PC286)/rtl/pc286_vga.sv $(PC286)/rtl/pc286_machine.sv \
 		$(PC286)/sim/native_board.sv $(abspath $(PC286)/sim/native_board.cpp)
 
-sim-fes-pc286-at-video: pc286-video-build
+pc286-at-image:
+	mkdir -p $(PC286_VIDEO_BUILD)
 	$(PYTHON) $(PC286)/sim/build_fixed.py --download --output $(PC286_VIDEO_BUILD)/video.img
 	$(AS) --32 -I$(PC286)/sim -o $(PC286_VIDEO_BUILD)/at_video.o $(PC286)/sim/at_video.S
 	objcopy -O binary -j .text $(PC286_VIDEO_BUILD)/at_video.o $(PC286_VIDEO_BUILD)/atvga.com
 	mcopy -i $(PC286_VIDEO_BUILD)/video.img@@32256 $(PC286_VIDEO_BUILD)/atvga.com ::ATVGA.COM
+
+sim-fes-pc286-at-video: pc286-video-build pc286-at-image
 	$(PC286_VIDEO_BUILD)/obj/Vnative_board $(PC286_VIDEO_BUILD) $(PC286_VIDEO_BUILD)/video.img
+
+# DE10 timing diagnostic. The simulation includes the GP mailbox, all
+# three DDR ports and the presenter. No catalog entry or install target.
+PC286_YOSYS ?= yosys
+PC286_PROJECT ?= build/pc286-de10
+.PHONY: pc286-de10-project sim-fes-pc286-system
+pc286-de10-project: pc286-at-firmware
+	$(PYTHON) -B scripts/pc286_diagnostic.py --firmware $(PC286_VIDEO_BUILD) \
+		--project "$(PC286_PROJECT)" --yosys "$(PC286_YOSYS)"
+
+sim-fes-pc286-system: pc286-at-firmware pc286-at-image
+	$(PYTHON) -B scripts/pc286_diagnostic.py --firmware $(PC286_VIDEO_BUILD) --file-list $(PC286_VIDEO_BUILD)/system.f
+	$(VERILATOR) --cc --exe --build -O3 -MAKEFLAGS 'OPT_FAST=-O3 OPT_GLOBAL=-O3' -Wall --top-module pc286_system_tb \
+		--Mdir $(PC286_NATIVE_BUILD)/system $(VERILATOR_WAIVERS) \
+		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -Icores/fes-common/generated -I$(PC286_PIT) -I$(PC286_PIC) \
+		$(if $(VERILATOR_PROCASSINIT),$(PC286_AT)/sim/pc386_verilator_5054.vlt $(PC286)/sim/pc286_verilator_5054.vlt) \
+		-CFLAGS "-I$(abspath $(PC286_AT)/sim)" -f $(PC286_VIDEO_BUILD)/system.f \
+		$(PC286)/sim/pc286_system_tb.sv $(abspath $(PC286)/sim/pc286_system_tb.cpp)
+	$(PC286_NATIVE_BUILD)/system/Vpc286_system_tb $(PC286_VIDEO_BUILD)/video.img
 
 sim-fes-pc286-at-game: pc286-video-build
 	test -n "$(PC286_GAME_DISK)" && test -r "$(PC286_GAME_DISK)"

@@ -42,57 +42,27 @@ module native_board (
     output wire [9:0] frame_width, frame_height,
     output wire [31:0] scanout_underflows, capture_drops
 );
-    wire intr, a20m, mem_valid, io_valid, io_write, io_done, inta_valid, inta_done;
-    wire [15:0] io_port;
-    wire [1:0] io_size;
-    wire [31:0] io_wdata, io_rdata;
-    wire [7:0] inta_vector;
-    wire vga_valid, vga_write, vga_done, video_select, video_done;
-    wire [15:0] vga_port, vga_wdata, vga_rdata, video_rdata;
-
-    assign ram_valid = mem_valid && !video_select;
-    assign vga_access = video_done;
-    pc286_at_bus bus (
-        .clk(clk), .reset(reset), .intr(intr), .a20m(a20m),
-        .cpu_tick(cpu_tick), .halted(halted), .unsupported(unsupported),
-        .mem_valid(mem_valid), .mem_write(mem_write), .mem_address(mem_address),
-        .mem_lanes(mem_lanes), .mem_wdata(mem_wdata), .mem_done(ram_valid || video_done),
-        .mem_rdata(video_select ? video_rdata : ram_rdata),
-        .io_valid(io_valid), .io_write(io_write), .io_port(io_port),
-        .io_size(io_size), .io_wdata(io_wdata), .io_done(io_done), .io_rdata(io_rdata),
-        .inta_valid(inta_valid), .inta_done(inta_done), .inta_vector(inta_vector)
-    );
-
     /* verilator lint_off PINCONNECTEMPTY */
-    pc286_at at (
-        .clk(clk), .reset(reset), .a20m(a20m), .intr(intr), .speaker(speaker),
-        .io_valid(io_valid), .io_write(io_write), .io_port(io_port),
-        .io_size(io_size), .io_wdata(io_wdata), .io_done(io_done), .io_rdata(io_rdata),
-        .inta_valid(inta_valid), .inta_done(inta_done), .inta_vector(inta_vector),
-        .vga_valid(vga_valid), .vga_write(vga_write), .vga_port(vga_port), .vga_wdata(vga_wdata),
-        .vga_done(vga_done), .vga_rdata(vga_rdata), .debug_valid(debug_valid), .debug_byte(debug_byte),
-        .key_event_valid(key_event_valid), .key_event_code(key_event_code), .key_event_press(key_event_press),
-        .key_event_accept(key_event_accept), .extended_kib(16'd3072),
+    pc286_machine machine (
+        .stop_cpu(1'b0), .bus_held(), .ram_done(ram_valid), .disk_ready(disk_valid),
         .disk_sectors(32'd262080), .disk_cylinders(16'd260), .disk_heads(5'd16), .disk_spt(6'd63),
-        .disk_valid(disk_valid), .disk_write(disk_write), .disk_address(disk_address), .disk_wdata(disk_wdata),
-        .disk_ready(disk_valid), .disk_rvalid(disk_rvalid), .disk_rdata(disk_rdata)
-    );
-
-    pc286_vga display (
-        .mem_select(video_select), .mem_done(video_done), .mem_rdata(video_rdata),
-        .frame_start(), .frame_count(), .start_latched(), .*
+        .key_event_queued(), .key_event_status(),
+        .dirty_index(7'd0), .dirty_word(), .frozen(1'b0), .dirty_clear(1'b0),
+        .dirty_clearing(), .writer_busy(), .fenced(), .written(),
+        .present_buffer(2'd3), .frame_sequence(), .*
     );
     /* verilator lint_on PINCONNECTEMPTY */
+    assign vga_access = machine.video_done;
 
     // Passive probes at the actual ISA access edge, including the value
     // sampled from port B on reads.
     // BSY can clear before the ATA store engine finishes draining.
-    assign disk_idle = !at.ata.busy && !at.ata.drq && !at.ata.writer_busy && !disk_valid;
-    assign cs = bus.cpu.cpu.cs;
-    assign ip = bus.cpu.cpu.ip;
-    assign flags = bus.cpu.cpu.flags;
-    assign port_access = at.access;
-    assign port_write = at.cycle_write;
-    assign port = at.port;
-    assign port_data = at.cycle_write ? at.cycle_wdata[7:0] : at.cycle_rdata[7:0];
+    assign disk_idle = !machine.at.ata.busy && !machine.at.ata.drq && !machine.at.ata.writer_busy && !disk_valid;
+    assign cs = machine.bus.cpu.cpu.cs;
+    assign ip = machine.bus.cpu.cpu.ip;
+    assign flags = machine.bus.cpu.cpu.flags;
+    assign port_access = machine.at.access;
+    assign port_write = machine.at.cycle_write;
+    assign port = machine.at.port;
+    assign port_data = machine.at.cycle_write ? machine.at.cycle_wdata[7:0] : machine.at.cycle_rdata[7:0];
 endmodule

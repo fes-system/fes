@@ -5,7 +5,9 @@
 module pc286_at_bus #(
     parameter integer FABRIC_HZ = 100_000_000
 ) (
-    input wire clk, reset, intr, a20m,
+    input wire clk, reset, intr, a20m, hold, ram_wait,
+    input wire [1:0] rom_waits,
+    output wire hlda,
     output wire cpu_tick, halted, unsupported,
     // Keep the address and lanes stable until the memory endpoint responds.
     output wire mem_valid, mem_write,
@@ -42,7 +44,20 @@ module pc286_at_bus #(
                             is_io ? (lanes == 2'b10 ? {io_rdata[7:0], 8'hff} : io_rdata[15:0]) :
                             mem_rdata;
 
-    assign mem_valid = target_valid && (status == CODE || status == MEM_READ || status == MEM_WRITE);
+    // 82C212 RB7, normal DRAM and unshadowed firmware. The VGA
+    // aperture supplies its own READY. Delay the request, so even an
+    // immediate memory endpoint sees a single write per aligned beat.
+    wire memory = status == CODE || status == MEM_READ || status == MEM_WRITE;
+    wire vga = mem_address[23:17] == 7'h05;
+    wire rom = mem_address[23:16] == 8'hff ||
+               mem_address[23:18] == 6'h03;
+    wire [1:0] waits = vga ? 2'd0 : rom ? rom_waits : {1'b0, ram_wait};
+    logic [1:0] elapsed;
+    always_ff @(posedge clk) begin
+        if (reset || !target_valid) elapsed <= 0;
+        else if (memory && cpu_tick && elapsed < waits) elapsed <= elapsed + 1'd1;
+    end
+    assign mem_valid = target_valid && memory && elapsed == waits;
     assign mem_write = status == MEM_WRITE;
     // The board decodes the top ROM alias ahead of the A20 gate for reset.
     assign mem_address = a20m && address[23:16] != 8'hff ?
@@ -61,7 +76,7 @@ module pc286_at_bus #(
 
     /* verilator lint_off PINCONNECTEMPTY */
     pc286_native_cpu #(.FABRIC_HZ(FABRIC_HZ)) cpu (
-        .clk(clk), .reset(reset), .intr(intr),
+        .clk(clk), .reset(reset), .intr(intr), .hold(hold), .hlda(hlda),
         .cpu_tick(cpu_tick), .phase(), .status(status), .address(address),
         .lanes(lanes), .wdata(wdata), .target_valid(target_valid),
         .target_done(ready), .target_rdata(bus_rdata), .cycle_complete(),

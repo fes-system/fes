@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: MIT
+"""Elaborate the native 286 and generate a DE10 timing project, never a package."""
+
+import argparse
+from pathlib import Path
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+PC = "cores/fes-pc286"
+AT = "cores/fes-pc386"
+COMMON = "cores/fes-common"
+INCLUDES = (f"{COMMON}/generated", f"{COMMON}/vendor/kf8259", f"{COMMON}/vendor/kf8253")
+CPU = tuple(str(path.relative_to(ROOT)) for path in sorted(ROOT.glob(f"{PC}/rtl/native/*.sv")))
+MACHINE = (
+    *(str(path.relative_to(ROOT)) for glob in (
+        f"{COMMON}/vendor/kf8253/KF8253*.sv", f"{COMMON}/vendor/kf8259/KF8259*.sv") for path in sorted(ROOT.glob(glob))),
+    *(f"{AT}/rtl/pc386_{module}.sv" for module in (
+        "rate", "ram", "pic", "sysctl", "kbc", "rtc", "ata", "vga", "vga_scanout",
+        "presenter", "plane_bridge", "port2", "disk", "rom")),
+    *(f"{COMMON}/rtl/fes_{module}.v" for module in (
+        "display_plane", "display_cdc", "computer_mailbox", "computer_storage")),
+    *(f"cores/fes-menu/rtl/fes_menu_{module}.v" for module in ("control", "video", "reader")),
+    *(f"{PC}/rtl/pc286_{module}.sv" for module in (
+        "native_cpu", "at_bus", "neat_io", "neat_refresh", "at", "vga", "machine", "memory", "system")),
+)
+SHELL = (
+    *(f"{COMMON}/rtl/{module}.v" for module in (
+        "pixel_pll", "fes_audio_pll", "fes_audio_output", "fes_audio_i2s", "fes_hps_ddr", "fes_hps_ddr_guard")),
+    f"{PC}/rtl/top.sv",
+)
+
+
+def firmware(directory: Path) -> None:
+    vga = (directory / "vgabios.bin").read_bytes()
+    bios = (directory / "bios.bin").read_bytes()
+    if len(vga) != 32768 or len(bios) != 65536:
+        raise ValueError("expected 32 KiB VGA and 64 KiB AT firmware")
+    data = vga + bios
+    target = ROOT / "build/firmware/pc286/pc286-rom.hex"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("".join(data[i:i+16][::-1].hex() + "\n" for i in range(0, len(data), 16)))
+
+
+def qsf() -> str:
+    lines = [
+        'set_global_assignment -name FAMILY "Cyclone V"',
+        "set_global_assignment -name DEVICE 5CSEBA6U23I7",
+        "set_global_assignment -name TOP_LEVEL_ENTITY top",
+        "set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files",
+        "set_global_assignment -name NUM_PARALLEL_PROCESSORS 4",
+        "set_global_assignment -name SEED 1",
+        "set_global_assignment -name VERILOG_INPUT_VERSION SYSTEMVERILOG_2005",
+        f'set_global_assignment -name SEARCH_PATH "{ROOT}/{INCLUDES[0]}"',
+        f'set_global_assignment -name SDC_FILE "{ROOT}/{PC}/clocks.sdc"',
+        "set_instance_assignment -name HPS_LOCATION HPSINTERFACEPERIPHERALI2C_X52_Y60_N111 -entity top -to hdmi_i2c",
+        "set_global_assignment -name VERILOG_FILE pc286_system.v",
+    ]
+    for source in SHELL:
+        kind = "SYSTEMVERILOG_FILE" if source.endswith(".sv") else "VERILOG_FILE"
+        lines.append(f'set_global_assignment -name {kind} "{ROOT}/{source}"')
+    return "\n".join(lines) + "\n" + (ROOT / AT / "constraints-oss.qsf").read_text()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--firmware", required=True, type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--project", type=Path)
+    mode.add_argument("--file-list", type=Path, help="write the Verilator file list for system simulation")
+    parser.add_argument("--yosys", default="yosys")
+    args = parser.parse_args()
+    firmware(args.firmware)
+    if args.file_list:
+        args.file_list.write_text("\n".join((*CPU, *MACHINE)) + "\n")
+        return
+    project = args.project.resolve()
+    project.mkdir(parents=True, exist_ok=False)
+    # Slang handles the native CPU. The board and the two PIC instances
+    # use the same Verilog frontend as the AT device library.
+    # Preserve the M10Ks for Quartus and expand small register arrays.
+    includes = " ".join(f"-I{path}" for path in INCLUDES)
+    program = (
+        f"read_slang --single-unit --threads 2 --top fes_286 {' '.join(CPU)}; "
+        "setattr -mod -unset top fes_286; "
+        f"read_verilog -sv -defer {includes} {' '.join(MACHINE)}; "
+        "hierarchy -check -top pc286_system; proc -norom; flatten; opt -purge; "
+        "memory_collect; memory_map t:$mem_v2 r:WR_PORTS>1 %i a:ramstyle %d; "
+        "opt -purge; check -assert; scc -expect 0; stat; "
+        "attrmap -remove src; attrmap -remove hdlname; rename -unescape; "
+        f'write_verilog "{project}/pc286_system.v"'
+    )
+    subprocess.run([args.yosys, "-Q", "-p", program], check=True, cwd=ROOT, timeout=600)
+    (project / "top.qpf").write_text('PROJECT_REVISION = "top"\n')
+    (project / "top.qsf").write_text(qsf())
+
+
+if __name__ == "__main__":
+    main()

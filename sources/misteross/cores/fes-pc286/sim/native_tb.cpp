@@ -47,6 +47,7 @@ void Clock(Vfes_286 &dut) {
 void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al,
            unsigned cx = 0, unsigned flags = 0) {
     dut.enable = 1;
+    dut.hold = 0;
     dut.ready = 0;
     dut.intr = 0;
     dut.rdata = 0;
@@ -67,7 +68,7 @@ void Replay(Vfes_286 &dut, const std::string &path) {
     std::ifstream input(path);
     Require(input.good(), "cannot open capture table: " + path);
     unsigned nops = 0, loops = 0, reads = 0, writes = 0, jnes = 0, jes = 0, unary_words = 0, compares = 0;
-    unsigned short_jumps = 0, cases = 0, mismatches = 0;
+    unsigned short_jumps = 0, cases = 0, mismatches = 0, idle_only = 0;
     std::array<unsigned, 8> accumulator{};
     unsigned inc_cx = 0, dec_cx = 0, mov_al = 0, mov_cx = 0;
     unsigned opcode, index, cs, ip, al, cx, flags, final_ip, final_al, final_cx, final_flags;
@@ -84,6 +85,7 @@ void Replay(Vfes_286 &dut, const std::string &path) {
             unsigned previous_status = 0, previous_address = 0, previous_lanes = 0;
             unsigned t = 0;
             bool saw_halt = false;
+            std::string extra_idle;
             while (row >> word) {
                 Require(word.size() == 13 && !saw_halt, "bad cycle in " + label);
                 const auto context = label + " T=" + std::to_string(t++);
@@ -91,6 +93,14 @@ void Replay(Vfes_286 &dut, const std::string &path) {
                 const unsigned phase = (raw >> 48) & 15, stat = (raw >> 44) & 15;
                 const unsigned addr = (raw >> 20) & 0xffffff, lanes = (raw >> 16) & 15;
                 const unsigned data = raw & 0xffff;
+                // Once a mismatch is known, diagnose whether the rest of
+                // the bus trace and all architectural checks agree after
+                // one extra idle clock. This row still fails the replay.
+                if (extra_idle.empty() && phase == Ts && dut.phase == Ti) {
+                    extra_idle = context;
+                    dut.ready = 0;
+                    Clock(dut);
+                }
                 Require(dut.phase == phase, context + ": expected phase " + std::to_string(phase) +
                                             ", got " + std::to_string(dut.phase));
                 Require(!dut.unsupported, context + ": unsupported instruction");
@@ -117,6 +127,10 @@ void Replay(Vfes_286 &dut, const std::string &path) {
                     dut.cx == final_cx && dut.phase == Ti, label + ": final architectural state");
             constexpr unsigned status_flags = 0x08d5; // OF, SF, ZF, AF, PF, CF
             Require(((dut.flags ^ final_flags) & status_flags) == 0, label + ": final status flags");
+            if (!extra_idle.empty()) {
+                ++idle_only;
+                throw std::runtime_error(extra_idle + ": one extra Ti before Ts, remainder matched");
+            }
         } catch (const std::runtime_error &error) {
             // Begin resets the CPU independently for each hardware capture.
             ++mismatches;
@@ -156,6 +170,8 @@ void Replay(Vfes_286 &dut, const std::string &path) {
                 "missing or extra capture rows");
     std::cout << "PC286 native: " << cases - mismatches << "/" << cases
               << " silicon captures match, " << mismatches << " differences\n";
+    if (mismatches)
+        std::cerr << "PC286 native: " << idle_only << " differ by exactly one extra Ti in RTL\n";
     Require(!mismatches, "hardware replay differences");
 }
 
@@ -276,9 +292,9 @@ void WarmPortB(Vfes_286 &dut) {
         0xe4,0x61,0x24,0xfc,0xe6,0x61,0xeb,0x06,
         0xe4,0x61,0x0c,0x03,0xe6,0x61,0xf4,
     };
-    // The AT fixture adds eight Tc waits to each byte access. Keep
+    // Include both CPU alignments of a NEAT byte command. Keep
     // memory at zero waits and vary I/O response time independently.
-    for (unsigned waits : {0, 1, 4, 8}) {
+    for (unsigned waits : {0, 1, 4, 8, 11, 12}) {
         for (unsigned ip : {0x100, 0x101}) {
             Begin(dut, true, 0, ip, 0);
             const auto byte_at = [&](unsigned a) -> unsigned {
@@ -675,6 +691,53 @@ struct Memory {
         ++tick;
     }
 };
+
+// Exercise HOLD at every offset across two split RAM operands and a
+// split OUT. Queued instructions may execute, but no Ts may begin while
+// HLDA is asserted. Both halves must survive backpressure exactly once.
+void HoldBus(Vfes_286 &dut) {
+    constexpr uint8_t body[]{
+        0xb8,0x5a,0xa5,    // MOV AX,A55A
+        0xa3,0x01,0x02,    // MOV [0201],AX
+        0xa1,0x01,0x02,    // MOV AX,[0201]
+        0xe7,0x61,0xf4     // OUT 61h,AX / HLT
+    };
+    Memory mem;
+    std::copy(std::begin(body), std::end(body), mem.bytes.begin());
+    mem.data_waits = 2;
+    mem.code_waits = 1;
+    unsigned baseline = 0, grants = 0;
+    for (unsigned offset = 0; offset <= baseline; ++offset) {
+        Begin(dut, true, 0, 0, 0);
+        mem.bytes[0x201] = mem.bytes[0x202] = 0;
+        mem.operands.clear();
+        mem.writes = mem.tick = 0;
+        unsigned held = 0;
+        for (; mem.tick < 256 && !dut.halted && !dut.unsupported;) {
+            dut.hold = offset != 0 && mem.tick >= offset && held < 8;
+            dut.eval();
+            if (dut.hlda) {
+                Require(dut.hold && dut.phase == Ti, "HLDA while the CPU owns the bus");
+                Require(mem.writes != 1, "HOLD split an I/O word");
+                ++held;
+            }
+            if (dut.phase == Ts && dut.status == Write)
+                Require(mem.writes ? dut.address == 0x62 && dut.lanes == 1 && dut.wdata == 0xa5 :
+                                     dut.address == 0x61 && dut.lanes == 2 && dut.wdata == 0x5a00,
+                        "split OUT lost data during HOLD");
+            mem.Step(dut);
+        }
+        Require(dut.halted && !dut.unsupported && dut.ip == sizeof(body) && dut.al == 0x5a &&
+                mem.writes == 2 && mem.operands.size() == 4 &&
+                mem.bytes[0x201] == 0x5a && mem.bytes[0x202] == 0xa5, "HOLD lost or repeated a beat");
+        if (!offset) baseline = mem.tick - 1;
+        else {
+            Require(held == 8, "HOLD not acknowledged for eight clocks");
+            ++grants;
+        }
+    }
+    std::cout << "PC286 native: " << grants << " HOLD offsets across RAM waits and split I/O PASS\n";
+}
 
 // Time one reassembled TOPBENCH body. All segments start at zero.
 // Subtract an empty run with the same initial fetch and trailing HLT.
@@ -1107,11 +1170,15 @@ void ExternalInterrupt(Vfes_286 &dut) {
         if (dut.phase == Ts && dut.status == Inta) {
             tc = 0;
             const bool second = beats & 1;
+            // Request the bus during the first acknowledge of the first
+            // interrupt. The locked pair has no grant window, even in Ti.
+            if (!beats) dut.hold = 1;
             Require(dut.lanes == (second ? 1 : 0) && !dut.address &&
                     (!second || i == first_complete + 4), "INTA vector lane or three-clock Ti gap");
             Require(dut.ip == (halt_count ? 8 : 7), "INTA was not at a reserved instruction boundary");
             ++beats;
         }
+        if (dut.hold) Require(!dut.hlda, "HOLD split the INTA pair");
         if (dut.phase == Ts && dut.status == Code && dut.address == 0x20100) {
             Require(!(dut.flags & 0x300) && word_at(0x1fa) == (halt_count ? 8 : 7) &&
                     word_at(0x1fc) == 0x1000 && word_at(0x1fe) == 0x202,
@@ -1129,7 +1196,15 @@ void ExternalInterrupt(Vfes_286 &dut) {
                 first_complete = i;
             } else if (tc == 1) {
                 Require(dut.phase == Tc && dut.status == Inta, "second INTA omitted the required extra Tc");
-            } else Require(tc == 2 && dut.phase != Tc, "vector INTA did not complete");
+            } else {
+                Require(tc == 2 && dut.phase != Tc, "vector INTA did not complete");
+                if (dut.hold) {
+                    Require(dut.hlda, "pending HOLD lost after vector");
+                    Clock(dut);
+                    dut.hold = 0;
+                    dut.eval();
+                }
+            }
         } else mem.Step(dut);
     }
     Require(dut.halted && !dut.unsupported && dut.cs == 0x1000 && dut.ip == sizeof(caller) &&
@@ -2426,6 +2501,7 @@ int main(int argc, char **argv) {
         WaitStates(dut);
         PortWidths(dut);
         WarmPortB(dut);
+        HoldBus(dut);
         WarmLoop(dut);
         RealModeLoadall(dut);
         WarmShortBranches(dut);

@@ -459,6 +459,18 @@ boot:
     outb %al, $0x21
     movb $0xff, %al
     outb %al, $0xa1
+.ifdef PC286_ATA_DOS
+    /* 82C211 normal mode, four 8-bit and one 16-bit AT wait state. */
+    movb $0x62, %al
+    outb %al, $0x22
+    movb $0x18, %al
+    outb %al, $0x23
+    /* PIT 1, mode 2, LSB only. Request refresh every 18 input clocks. */
+    movb $0x54, %al
+    outb %al, $0x43
+    movb $18, %al
+    outb %al, $0x41
+.endif
     movb $0x36, %al       /* PIT 0, mode 3, 65536 input clocks. */
     outb %al, $0x43
     xorb %al, %al

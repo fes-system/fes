@@ -5,7 +5,8 @@
 module pc286_native_cpu #(
     parameter integer FABRIC_HZ = 100_000_000
 ) (
-    input  wire        clk, reset, intr,
+    input  wire        clk, reset, intr, hold,
+    output wire        hlda,
     output wire        cpu_tick,
     output wire [1:0]  phase,
     output wire [3:0]  status,
@@ -45,7 +46,7 @@ module pc286_native_cpu #(
 
     /* verilator lint_off PINCONNECTEMPTY */
     fes_286 cpu (
-        .clk(clk), .reset(reset), .enable(cpu_tick), .intr(intr),
+        .clk(clk), .reset(reset), .enable(cpu_tick), .intr(intr), .hold(hold), .hlda(hlda),
         .replay(1'b0), .replay_cs(16'd0), .replay_ip(16'd0),
         .replay_cx(16'd0), .replay_flags(16'd0), .replay_al(8'd0),
         .ready(ready), .rdata(response_valid ? response_data : target_rdata),

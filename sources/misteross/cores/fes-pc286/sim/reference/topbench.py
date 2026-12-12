@@ -90,14 +90,47 @@ def machines(data):
             yield row
 
 
+def timed_at(runner, path, waits):
+    """Time the same aligned body and its empty control on the complete AT bus."""
+    work = path.parent
+    code = path.read_bytes()
+    source = Path(__file__).with_name('at_bench.S').resolve()
+
+    def run(end_ip):
+        subprocess.run(['as', '--32', '--defsym', f'ram_wait={waits}', '-o', 'at.o', source],
+                       check=True, cwd=work)
+        subprocess.run(['objcopy', '-O', 'verilog', '-j', '.text', 'at.o', 'at.hex'],
+                       check=True, cwd=work)
+        text = subprocess.check_output([runner, '+rom=at.hex', f'+endip={end_ip:x}'],
+                                       cwd=work, text=True, timeout=60)
+        result = re.search(r'^NEAT ticks=(\d+) refreshes=(\d+)$', text, re.M)
+        if not result:
+            raise ValueError('missing AT measurement')
+        return tuple(map(int, result.groups()))
+
+    total, refreshes = run(0x1000 + len(code) - 2)
+    if refreshes == 0:
+        raise ValueError('no refresh during measured code')
+    path.write_bytes(b'\xf4')
+    try:
+        control, _ = run(0x1001)
+    finally:
+        path.write_bytes(code)
+    if total <= control:
+        raise ValueError('invalid AT benchmark time')
+    return (total - control) / 12
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path, help='pinned TOPBENCH source directory')
     parser.add_argument('runner', type=Path, help='path to the native Vfes_286 executable')
+    parser.add_argument('--at', type=Path, help='optional Vnative_at_bus_tb with PIT refresh and NEAT waits')
     args = parser.parse_args()
     boards = list(machines(verified(args.source / 'DATABASE.INI', DATABASE)))
     print('Times in microseconds at 12 MHz')
-    print('Workload       RTL RAM waits 0 / 1 / 2      Hardware range')
+    at_header = 'NEAT 0 / 1 waits     ' if args.at else ''
+    print('Workload       RTL RAM waits 0 / 1 / 2        ' + at_header + 'Hardware range')
     with TemporaryDirectory() as work:
         for name, (field, source_sha, code_sha) in SUITES.items():
             path = assemble(verified(args.source / (name + '.INC'), source_sha), Path(work))
@@ -106,7 +139,10 @@ def main():
             cycles = {int(w): int(c) for w, c in (line.split() for line in output.splitlines())}
             times = ' / '.join(f'{cycles[w]/12:.2f}' for w in (0, 1, 2))
             real = [int(board[field]) for board in boards]
-            print(f'{field:<14} {times:<30} {min(real)} to {max(real)} ({len(real)} reports)')
+            at = ''
+            if args.at:
+                at = ' / '.join(f'{timed_at(args.at.resolve(), path, w):.2f}' for w in (0, 1)).ljust(21)
+            print(f'{field:<14} {times:<30} {at}{min(real)} to {max(real)} ({len(real)} reports)')
 
 
 if __name__ == '__main__':

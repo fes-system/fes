@@ -17,3 +17,8 @@ lint_off -rule SYNCASYNCNET -file "*/fes-pc286/sim/native_at_bus_tb.sv" -match "
 lint_off -rule UNUSEDSIGNAL -file "*/fes-pc386/rtl/pc386_vga.sv"
 lint_off -rule UNUSEDSIGNAL -file "*/fes-pc386/rtl/pc386_vga_scanout.sv"
 lint_off -rule SYNCASYNCNET -file "*/fes-pc286/sim/native_board.sv" -match "*reset*"
+// The presenter and plane truncate pixel and scale arithmetic.
+lint_off -rule UNUSEDSIGNAL -file "*/fes-pc386/rtl/pc386_presenter.sv"
+lint_off -rule UNUSEDSIGNAL -file "*/fes-common/rtl/fes_display_plane.v" -match "*product*"
+// The AT chips sample the registered machine reset asynchronously.
+lint_off -rule SYNCASYNCNET -file "*/fes-pc286/rtl/pc286_system.sv" -match "*reset*"

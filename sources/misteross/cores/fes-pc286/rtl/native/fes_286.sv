@@ -3,7 +3,8 @@
 // First real-mode 286 execution slice. An enabled rising edge advances one guest clock.
 // Not a board shell. Unsupported opcodes stop explicitly, never turn into NOP.
 module fes_286 (
-    input  wire        clk, reset, enable, intr,
+    input  wire        clk, reset, enable, intr, hold,
+    output wire        hlda,
     // Optional architectural state supplied ONLY during reset for replay of
     // cold-start silicon captures. Otherwise use the 80286 reset state.
     input  wire        replay,
@@ -322,7 +323,7 @@ module fes_286 (
     fes_286_loadall state_load (
         .clk(clk), .reset(reset), .enable(enable), .start(loadall_start),
         .admitted(accept && load_request), .completed(complete && status == MEMR),
-        .stretched(phase == 2 && !ready), .rdata(rdata),
+        .stretched((phase == 2 && !ready) || (hlda && load_request)), .rdata(rdata),
         .request(load_request), .address(load_address), .finish(load_finish), .invalid(load_invalid),
         .flags(load_flags), .ip(load_ip), .gpr(load_gpr), .selector(load_selector), .seg_base(load_base)
     );
@@ -461,9 +462,17 @@ module fes_286 (
         .flags(sh_flags), .flag_mask(sh_mask)
     );
 
+    // Finish the active transfer before handing the bus to the refresh
+    // controller. A split I/O word has no idle gap and the two INTA
+    // pulses form a locked pair. The EU can still run from queued bytes.
+    wire inta_pair = inta_second && (eu == EU_INTA_REQ || eu == EU_INTA_WAIT);
+    wire relinquish = hold && !inta_pair && !io_split;
+    assign hlda = relinquish && phase == 0;
+    wire bus_request = load_request || halt_status || out_in || restart ||
+                       inta_request || data_request || fetch;
     fes_286_bus bus (
         .clk(clk), .reset(reset), .enable(enable),
-        .request(load_request || halt_status || out_in || restart || inta_request || data_request || fetch),
+        .request(bus_request && !relinquish),
         .accept(accept), .req_status(req_status), .req_address(req_address),
         .req_lanes(req_lanes), .req_wdata(data_request ? data_wdata : req_status == IOW ? req_wdata : 16'd0),
         // Intel specifies at least two Tc clocks for the vector cycle.

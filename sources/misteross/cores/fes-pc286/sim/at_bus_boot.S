@@ -15,6 +15,31 @@ boot:
     movw $irq0, 0x20
     movw %ax, 0x22
 
+    /* 82C211 normal mode. Check RA2 before and after POST. */
+    movb $0x62, %al
+    outb %al, $0x22
+    inb $0x23, %al
+    cmpb $0x3c, %al
+    jne bad_config
+    movb $0x18, %al
+    outb %al, $0x23
+    inb $0x23, %al
+    cmpb $0x18, %al
+    jne bad_config
+    /* 82C212. Exercise 0-wait DRAM then restore 1-wait DRAM. */
+    movb $0x6b, %al
+    outb %al, $0x22
+    movb $3, %al
+    outb %al, $0x23
+    inb $0x23, %al
+    cmpb $3, %al
+    jne bad_config
+    movb $0x23, %al
+    outb %al, $0x23
+    jmp config_ok
+bad_config:
+    hlt
+config_ok:
     /* Mask A20 through the 8042, then reopen it through system control A. */
     movb $0xdd, %al
     outb %al, $0x64
@@ -67,6 +92,12 @@ boot:
     cli
     movb $0x7d, %al
     outb %al, $0xe9
+
+    /* Refresh runs through the ATA transfer and the new boot sector. */
+    movb $0x54, %al
+    outb %al, $0x43
+    movb $18, %al
+    outb %al, $0x41
 
     /* Boot LBA 0x31234 through ATA so a truncated LBA cannot pass. */
     movw $0x3f6, %dx

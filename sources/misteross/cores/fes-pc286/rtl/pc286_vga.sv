@@ -30,6 +30,8 @@ module pc286_vga (
     input wire p2_waitrequest,
     output wire frame_start, frame_done, start_latched,
     output wire [15:0] frame_count,
+    input wire [1:0] present_buffer,
+    output wire [15:0] frame_sequence,
     output wire [1:0] frame_buffer,
     output wire [9:0] frame_width, frame_height,
     output wire [31:0] scanout_underflows, capture_drops
@@ -53,7 +55,6 @@ module pc286_vga (
         else if (request && ready && !mem_write) read_pending <= 1;
     end
 
-    wire [15:0] frame_sequence;
     pc386_vga #(.VBE(0)) vga (
         .clk(clk), .reset(reset), .system_clocks(64'd0),
         .io_valid(vga_valid), .io_write(vga_write), .io_word(1'b0), .io_port(vga_port),
@@ -67,9 +68,9 @@ module pc286_vga (
         .cap_address(p2_address), .cap_burstcount(p2_burstcount), .cap_write(p2_write),
         .cap_writedata(p2_writedata), .cap_waitrequest(p2_waitrequest),
         .frame_buffer(frame_buffer), .frame_width(frame_width), .frame_height(frame_height),
-        .frame_sequence(frame_sequence), .present_buffer(2'd3),
+        .frame_sequence(frame_sequence), .present_buffer(present_buffer),
         .frame_start(frame_start), .frame_done(frame_done), .start_latched(start_latched),
         .frame_count(frame_count), .scanout_underflows(scanout_underflows), .capture_drops(capture_drops)
     );
-    wire unused = ^{mem_address[0], frame_sequence};
+    wire unused = mem_address[0];
 endmodule
