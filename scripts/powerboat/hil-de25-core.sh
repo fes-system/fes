@@ -263,11 +263,20 @@ if 'C_API' not in s or 'session-after-stop' not in s or 'boot-screen.json' not i
 p.write_text(s)
 PY
 fi
-exec 8>"$LOCK1" 9>"$LOCK2"
-flock -n 8 || { echo "$SERIAL status lock busy"; echo NOTSTARTED > "$D/verdict"; exit 3; }
-flock -n 9 || { echo "$SERIAL ledger lock busy"; echo NOTSTARTED > "$D/verdict"; exit 3; }
-last=$(awk '/^## /{line=$0} END{print line}' "$STATUS")
-[[ "$last" == *"KIT D25 FREE (baseline verified)"* ]] || { echo "$SERIAL ledger is not FREE: $last"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+if [ "${DE25_POOL_HELD:-0}" = 1 ]; then
+  [ "${DE25_SERIAL:-}" = "$SERIAL" ] || { echo "DE25_POOL_HELD serial mismatch (${DE25_SERIAL:-} != $SERIAL)"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+  last=$(awk '/^## /{line=$0} END{print line}' "$STATUS")
+  case "$last" in
+    *"KIT D25 FREE (baseline verified)"*|*"KIT D25 IN USE ($SERIAL) — owner de25-pool-run"*) ;;
+    *) echo "$SERIAL ledger is not FREE or held by de25-pool-run: $last"; echo NOTSTARTED > "$D/verdict"; exit 3 ;;
+  esac
+else
+  exec 8>"$LOCK1" 9>"$LOCK2"
+  flock -n 8 || { echo "$SERIAL status lock busy"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+  flock -n 9 || { echo "$SERIAL ledger lock busy"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+  last=$(awk '/^## /{line=$0} END{print line}' "$STATUS")
+  [[ "$last" == *"KIT D25 FREE (baseline verified)"* ]] || { echo "$SERIAL ledger is not FREE: $last"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+fi
 python3 - "$BASE" <<'PY'
 import json,os,sys
 b=json.load(open(sys.argv[1]))

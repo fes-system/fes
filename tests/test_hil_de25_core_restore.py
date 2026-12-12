@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -406,6 +407,26 @@ class De25RestoreRecheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("CLAIMED=1", result.stdout)
         self.assertNotIn("BASELINE_MISMATCH", ledger)
+
+    def test_pool_held_claim_accepts_matching_parent_claim_and_rejects_mismatch(self) -> None:
+        source = DRIVER.read_text()
+        start = source.index('if [ "${DE25_POOL_HELD:-0}" = 1 ]; then')
+        end = source.index('\npython3 - "$BASE"', start)
+        claim_block = source[start:end]
+        ok_env = kit_state()
+        with mock.patch.dict(os.environ, {"DE25_POOL_HELD": "1", "DE25_SERIAL": "TRWU8J8G"}):
+            result, _, _, verdict = self.run_segment(
+                'printf "## KIT D25 IN USE (TRWU8J8G) — owner de25-pool-run\\n" > "$STATUS"\n' + claim_block,
+                ok_env, [],
+            )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(verdict, "")
+
+        with mock.patch.dict(os.environ, {"DE25_POOL_HELD": "1", "DE25_SERIAL": "TRWU8CBL"}):
+            result, _, _, verdict = self.run_segment(claim_block, ok_env, [])
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("DE25_POOL_HELD serial mismatch", result.stdout)
+        self.assertEqual(verdict, "NOTSTARTED\n")
 
 
 if __name__ == "__main__":
