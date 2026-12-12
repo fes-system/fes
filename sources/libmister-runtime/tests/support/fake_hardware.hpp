@@ -21,8 +21,10 @@ namespace mister_test {
 
 class FakeHardware final : public mister::Hardware {
 public:
-	mister::Error DuplicateNativeCaptureWindow(int*) override
+	std::function<mister::Error(int*)> duplicate_native_capture_window;
+	mister::Error DuplicateNativeCaptureWindow(int* out) override
 	{
+		if (duplicate_native_capture_window) return duplicate_native_capture_window(out);
 		return {mister::ErrorCode::unsupported_target, "no DE25 capture window in fake hardware", "capture"};
 	}
 

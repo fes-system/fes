@@ -14,6 +14,7 @@
 #include "native/generated/fes_computer.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cerrno>
 #include <condition_variable>
@@ -136,6 +137,41 @@ bool IsDe25PC386CaptureTarget(const CoreDescriptor& descriptor)
 {
 	return descriptor.target.platform == "de25_nano" &&
 		descriptor.target.programming_profile == "de25-linux-computer-v1";
+}
+
+bool IsAsciiWordChar(unsigned char ch)
+{
+	return std::isalnum(ch) || ch == '_';
+}
+
+// Identify the exact VCO/C0 clock profile for a DE25 pc386 or pcp5 package so
+// the capture reader converts hardware ticks using the active model's PLL clock.
+std::string De25PC386CaptureClock(const CoreDescriptor& descriptor)
+{
+	if (!IsDe25PC386CaptureTarget(descriptor)) return {};
+	if (descriptor.core.id == "fes.pcp5") return "de25-pcp5";
+	if (descriptor.core.id != "fes.pc386") return {};
+	bool seen_sx = false;
+	bool seen_dx = false;
+	const std::string& desc = descriptor.core.description;
+	for (std::size_t i = 0; i < desc.size();) {
+		if (!IsAsciiWordChar(static_cast<unsigned char>(desc[i]))) {
+			++i;
+			continue;
+		}
+		std::size_t end = i + 1;
+		while (end < desc.size() && IsAsciiWordChar(static_cast<unsigned char>(desc[end]))) ++end;
+		std::string token;
+		token.reserve(end - i);
+		for (std::size_t j = i; j < end; ++j)
+			token.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(desc[j]))));
+		if (token == "486sx" || token == "i486sx") seen_sx = true;
+		else if (token == "486dx" || token == "i486dx") seen_dx = true;
+		i = end;
+	}
+	if (seen_dx && !seen_sx) return "de25-486dx";
+	if (seen_sx && !seen_dx) return "de25-486sx";
+	return {};
 }
 
 void OfferPC386Capture(const CoreDescriptor& descriptor, const std::string& test_reader, SupportedABI& abi)
@@ -1512,8 +1548,14 @@ public:
 			return item.id == PC386CaptureID && item.major == 1 && item.minor == 0;
 		})) return {ErrorCode::unsupported_target, "active package does not offer native capture", "capture"};
 		if (request.action == NativeCaptureAction::start && busy_) return Busy("core lifecycle mutation is busy");
+		const bool de25 = IsDe25PC386CaptureTarget(status_.active_package.descriptor);
+		const std::string source_clock = de25
+			? De25PC386CaptureClock(status_.active_package.descriptor)
+			: std::string{};
+		if (request.action == NativeCaptureAction::start && de25 && source_clock.empty())
+			return {ErrorCode::unsupported_target, "active DE25 package has unknown native capture clock", "capture"};
 		const auto error = capture_.Command(request, result, test_capture_reader_,
-			IsDe25PC386CaptureTarget(status_.active_package.descriptor) ? &hardware_ : nullptr);
+			de25 ? &hardware_ : nullptr, source_clock);
 		if (request.action == NativeCaptureAction::start && !error.ok())
 			log_.Write({"capture", status_.system, status_.core, "start", error});
 		return error;
