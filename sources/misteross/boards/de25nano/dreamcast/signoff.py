@@ -263,10 +263,12 @@ def trace_stages(source, sink):
 # leading digits before iteration, with the same full_load boundary.
 # The Q13 adjustment runs in texture address generation after the
 # divide. The fitted divider load inventory is still checked.
+# The framebuffer now transfers a row in four 128-bit beats. The two
+# fitted wet profiles select their own wrapper digests in reviewed_sources.
 SOURCES = {
     'dreamcast/clocks.sdc': 'a5683509e1f198a93f666a22e00365df8f312d29b5f597b929bda92aab1b60f4',
     'dreamcast/de25nano_dreamcast.sv': '80584fa03e794da7f43e40cb23b9dbd39577f6829f84016f55e4c3556fb1926d',
-    'dreamcast/fes_de25_dreamcast_system.sv': '48d088db6841a9163565f0ec8c68e218fe60623c75e033fbd396366514ba9f10',
+    'dreamcast/fes_de25_dreamcast_system.sv': '9bb93562f46581354f2ca94f6a27b9830c42c2836de9966ffdbf3d92c2189051',
     'dreamcast/axil_driver_calibration.sv': 'e859792d2200835ee81b01d05637f0d03eb7a1f8583b183d96cbe58bd22ffa0c',
     'dreamcast/fes_holly_texture.sv': 'aea7591e9db972b49139f443d6e1b0b51e483a331e42b4ce82e101e2cc4e5a5f',
     'dreamcast/fes_holly_texture_cache.sv': '2352c78caed5c29c8ec492b6db4b7b23f75d7d9717bf66b87d664b519406a9cf',
@@ -288,17 +290,17 @@ GDROM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'ce59b6882316e3c6972402bc139e574eaea6377f54abc5457bca39d6cbe3e007',
     # The boot and framebuffer traces and 239-line enable stay on the existing Holly clock.
     # The reviewed resets, clock crossings and G2/AICA wiring are unchanged.
-    'dreamcast/fes_de25_dreamcast_system.sv': '5fe2def29147c5c7d74a5bd7afb77a1df6c1e1df34a9b9e9d3605f0e12f97485',
+    'dreamcast/fes_de25_dreamcast_system.sv': '4b3831383be771c55ac783bb632758c2ebe9a959425fd06494cc9d961b460f11',
 }
 
 NATIVE_AICA_WRAPPERS = {
     # AICA, its wave port and the diagnostic probes stay on the Holly clock.
-    'dreamcast/fes_de25_dreamcast_system.sv': 'e332118fb5fc763231da28e1a19bd94962ad7e5fa1f4f37afd8c756dd6666710',
+    'dreamcast/fes_de25_dreamcast_system.sv': '17ef571727dbaf658d3ddae93073d6c2b85244e897fcb56feca8d910f138f2dc',
 }
 NATIVE_AICA_SOURCES = ('fes_aica_boot.sv', 'fes_aica_boot_io.sv', 'fes_aica_arm_boot.sv', 'fes_aica_mixer.sv')
 SDRAM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'b70b5aaea8e05784f4aa6011693adaee542e096dd7ad7f222ebc6af888276ab8',
-    'dreamcast/fes_de25_dreamcast_system.sv': '723c50cf408a90f46e4d819874833ad8f34b0313a8b3f588437a0a1ad9eccde3',
+    'dreamcast/fes_de25_dreamcast_system.sv': 'e512787a54419e16c29169e079ec8c035c6013d7f03785af983b2fb2f437259c',
 }
 SDRAM_RESET = GUEST + 'wave_reset|sync_regs[0]'
 SDRAM_BRIDGE = GUEST + 'console|wave_memory|'
@@ -316,13 +318,13 @@ LIVE_VIDEO_WRAPPERS = {
 # The native-AICA wrappers connect only unused PCM outputs. The dry mixer
 # remains disabled in these compiled profiles.
 WIP_WRAPPERS = {
-    'dreamcast/fes_de25_dreamcast_system.sv': 'd78432e9136625896801c868ee7de4831ebf1ff14b029c124ec35b8e6774df6d',
+    'dreamcast/fes_de25_dreamcast_system.sv': 'a20f09e3b12591da5dc7c50c1f025ec72b6ce4eb6f4774414d81ef7bdfc1dbac',
 }
 WIP_AICA_WRAPPERS = {
     False: {'dreamcast/fes_de25_dreamcast_system.sv':
-            '8399ef43b96a296c49df5d11cb16597d4dbe3dddfdd3e9fe41d6f7ee929950e8'},
+            '4e4b0a18631c0f148ee264942de0cb4a271330181c9ec44112575e05f817bbf2'},
     True: {'dreamcast/fes_de25_dreamcast_system.sv':
-           '251efbb1d2e98bba57337fcdabb9766ce311ef6d9a9828db349aa48adfa3423f'},
+           '420f99142a0f8ee9cd28b6699b5214ebabbc6a4aeb2ab0e500356e06438f9bfb'},
 }
 
 # Prepared by the canonical managed audio generator with the locked Terasic
@@ -331,7 +333,7 @@ WIP_AICA_WRAPPERS = {
 AICA_AUDIO_WRAPPERS = {
     'golden_top.v': '3f39a5420ac6f13dee9cb4639fe9c1c7ea63d672368c60f8e5126bedec70da6a',
     'dreamcast/de25nano_dreamcast.sv': '13924e781852bd0f616945d3dacb2e7bc700a821961f3d8949230c1ec6d0fa08',
-    'dreamcast/fes_de25_dreamcast_system.sv': 'f923cccef094673ca3bf55624a080cbf2f388e172606f60901e0fada4232349f',
+    'dreamcast/fes_de25_dreamcast_system.sv': '9f81f95e23b29c77f637194fd3e72a01a5a764678138db82180cb07d16504842',
     'dreamcast/av_pll.ip': 'cb8aa1bb3910b7b50d86c25c4980a8be7267715c9505e727648056b6b0f28179',
 }
 AICA_AUDIO_INPUTS = {

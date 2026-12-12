@@ -354,6 +354,24 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             topology.write_text('')
             self.assertEqual(signoff.verify_trace_snapshot_buses(reports, []), {})
 
+    def check_framebuffer_row(self, project, compiled, expected):
+        path = project / compiled
+        rtl = path.read_text()
+        self.assertNotIn('framebuffer_pixels', rtl)
+        for port, width in (('framebuffer_read', ''), ('framebuffer_read_beat', '[1:0] '),
+                            ('framebuffer_row_beat', '[127:0] ')):
+            self.assertEqual(rtl.count(f'    wire {width}{port};'), 1)
+            connection = f'.{port}({port})'
+            # Both the machine and the AXI adapter must use the same net.
+            self.assertEqual(rtl.count(connection), 2)
+            for offset in (rtl.index(connection), rtl.rindex(connection)):
+                with self.subTest(port=port, offset=offset):
+                    path.write_text(rtl[:offset] + f'.{port}()' + rtl[offset + len(connection):])
+                    with self.assertRaisesRegex(BuildError, 'reviewed compiled source changed'):
+                        signoff.verify_reviewed_source(project, compiled, expected)
+        path.write_text(rtl)
+        signoff.verify_reviewed_source(project, compiled, expected)
+
     def test_managed_wrappers_keep_reviewed_trace_and_pcm_connections(self):
         compiled = 'dreamcast/fes_de25_dreamcast_system.sv'
         for gdrom, wip, aica, sdram in (
@@ -381,7 +399,7 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 ):
                     self.assertEqual(rtl.count(connection), 1, connection)
                 expected = signoff.reviewed_sources(gdrom, gdrom, wip, native_aica=aica, aica_sdram=sdram)
-                signoff.verify_reviewed_source(project, compiled, expected[compiled])
+                self.check_framebuffer_row(project, compiled, expected[compiled])
 
     def test_audio_profile_selection_is_exact(self):
         parameters = {'dreamcast_audio': signoff.audio.POLICY, 'core_id': 'fes.dreamcast',
@@ -411,7 +429,7 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                                  aica_audio=True)
             generated = 'dreamcast/fes_de25_dreamcast_system.sv'
             self.assertIn(".MIX_AUDIO(1'b1)", (project / generated).read_text())
-            signoff.verify_reviewed_source(project, generated, signoff.AICA_AUDIO_WRAPPERS[generated])
+            self.check_framebuffer_row(project, generated, signoff.AICA_AUDIO_WRAPPERS[generated])
             captured = {}
             for name, path in signoff.AICA_AUDIO_INPUTS.items():
                 data = name.encode()
