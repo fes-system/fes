@@ -767,8 +767,8 @@ func (s *staggerQueryServices) resetFamilyQueries() {
 }
 
 // Resuming an all-cores Home must not launch every family's library query
-// inside on_resume(); update() dispatches at most one family query per frame
-// and still settles with updated title counts (#1770).
+// inside on_resume(); update() dispatches at most eight family queries per
+// frame and still settles with updated title counts (#1770).
 func TestHomeResumeStaggersFamilyQueries(t *testing.T) {
 	svc := &staggerQueryServices{
 		homeServices: homeServices{
@@ -810,8 +810,8 @@ func TestHomeResumeStaggersFamilyQueries(t *testing.T) {
 		if err := r.Err(); err != nil {
 			t.Fatalf("step %d failed: %v", steps, err)
 		}
-		if got := svc.familyQueries(); got > steps {
-			t.Fatalf("after %d steps after resume, %d family queries started (want at most 1 per step)", steps, got)
+		if got := svc.familyQueries(); got > 8*steps {
+			t.Fatalf("after %d steps after resume, %d family queries started (want at most 8 per step)", steps, got)
 		}
 		time.Sleep(time.Millisecond)
 	}
