@@ -384,6 +384,22 @@ void SelectedSessionContractBindsBeforeAnyExposure() {
  assert(m.Quiesce(100,&d,&info).ok()&&gp.submits==0);
 }
 
+// A MiSTer port's shell drives the same session display plane (fes.mister-shell 1.0),
+// through its own registers rather than the core's GP mailbox.
+void MisterShellSessionBindsTheDisplayPlane() {
+ Operations o;SessionControl gp(o),shell(o);LinuxDe25Menu m(o.clock,o,gp);
+ auto d=mister_test::De25MisterShellDescriptor();
+ assert(!m.BindSession(d,100).ok()&&o.abi_calls==0&&o.allocations==0);
+ m.SetMisterShellEndpoint(shell);
+ auto fes=d;fes.core.id="fes.template";
+ auto other=d;other.target.programming_profile="de25-linux-menu-v1";
+ auto missing=d;missing.interfaces.pop_back();
+ for(const auto& bad:{fes,other,missing})assert(!m.BindSession(bad,100).ok()&&o.abi_calls==0&&o.allocations==0);
+ assert(m.BindSession(d,100).ok()&&o.allocations==1&&o.published.empty());
+ assert(m.Activate(true,false).ok()&&m.Configure(100).ok());
+ assert(shell.configured&&!gp.configured);
+}
+
 void SessionReopenUsesNewStorageAndMonotonicLogicalFrames() {
  Operations o;SessionControl gp(o);LinuxDe25Menu m(o.clock,o);MenuDisplayInfo info;
  assert(m.Bind(build,100,&gp).ok()&&m.Activate(true,false).ok()&&m.Configure(100).ok());
@@ -547,4 +563,4 @@ void StopExposureDrainsGrantWithoutReapingOwner() {
 }
 
 }
-int main(){ConfigurationDeadlineDuringSessionInfoRequiresCleanRetirement();ConfigurationCancellationPreservesNonzeroLogicalHistory();ConfigurationTimeoutRequiresExactCleanRetirementReceipt();ConfigurationIntervalPreservesExactRunningGrant();RetainedAllocationRequiresIndependentDrainAndLastPeer();SessionRetirementConfirmsPendingFrameBeforeClear();SessionRetirementRefusesUnconfirmedOrUnclearedCounters();SelectedSessionContractBindsBeforeAnyExposure();SessionReopenUsesNewStorageAndMonotonicLogicalFrames();SessionPinnedPeerAndUncertainCloseBlockReopen();SessionUncertainPublicationIsNotRetried();SelectedMenuDriverUsesItsOwnReadiness();AllocatedMenuContractRejectsFixedDdrAndOldIdentity();PollScanoutUsesKernelOnlyWithoutGpReadInfo();StopExposureDrainsGrantWithoutReapingOwner();AbiAndIdentityBeforeExposure();ConfirmBlackAndReuseOneAllocation();WaitForReadyBeforeAnyDma();RetainOnIdentityFaultAndUseKernelRetirement();FailedPollReportsCachedFaultWithoutRecovery();FailedPollReportsOnlyVerifiedFirstFault();LatePublicationDoesNotAcknowledgeOrReplay();FailedRetirementRemainsSticky();PeerReferencesCannotBecomeIdleByClosingRuntimeFd();UnsupportedPathsAndBounds();}
+int main(){ConfigurationDeadlineDuringSessionInfoRequiresCleanRetirement();ConfigurationCancellationPreservesNonzeroLogicalHistory();ConfigurationTimeoutRequiresExactCleanRetirementReceipt();ConfigurationIntervalPreservesExactRunningGrant();RetainedAllocationRequiresIndependentDrainAndLastPeer();SessionRetirementConfirmsPendingFrameBeforeClear();SessionRetirementRefusesUnconfirmedOrUnclearedCounters();SelectedSessionContractBindsBeforeAnyExposure();MisterShellSessionBindsTheDisplayPlane();SessionReopenUsesNewStorageAndMonotonicLogicalFrames();SessionPinnedPeerAndUncertainCloseBlockReopen();SessionUncertainPublicationIsNotRetried();SelectedMenuDriverUsesItsOwnReadiness();AllocatedMenuContractRejectsFixedDdrAndOldIdentity();PollScanoutUsesKernelOnlyWithoutGpReadInfo();StopExposureDrainsGrantWithoutReapingOwner();AbiAndIdentityBeforeExposure();ConfirmBlackAndReuseOneAllocation();WaitForReadyBeforeAnyDma();RetainOnIdentityFaultAndUseKernelRetirement();FailedPollReportsCachedFaultWithoutRecovery();FailedPollReportsOnlyVerifiedFirstFault();LatePublicationDoesNotAcknowledgeOrReplay();FailedRetirementRemainsSticky();PeerReferencesCannotBecomeIdleByClosingRuntimeFd();UnsupportedPathsAndBounds();}

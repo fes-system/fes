@@ -14,6 +14,17 @@ inline mister::CoreDescriptor De25StandardShellDescriptor(const char* core) {
   d.interfaces.push_back({id,1,0,true});
  d.interfaces.push_back({"fes.fabric.de25-scanout",1,3,true});return d;
 }
+// A MiSTer port behind fes.mister-shell 1.0 (boards/de25nano/mister_shell).
+inline mister::CoreDescriptor De25MisterShellDescriptor(const char* core="mister.template") {
+ mister::CoreDescriptor d;d.format=2;d.core.id=core;
+ d.target.platform="de25_nano";d.target.device="A5EB013BB23BE4SCS";
+ d.target.programming_profile="de25-mister-shell-v1";
+ d.abi={"fes.mister-shell",1,0};d.build.id="0123456789abcdeffedcba9876543210";
+ d.interfaces={{"fes.video.fixed-720p60",1,0,true},{"fes.audio.pcm-s16-stereo-48k",1,0,true},
+  {"fes.video.session-display",1,0,true},{"fes.fabric.video.display-plane",1,0,true},
+  {"fes.fabric.de25-scanout",1,3,true}};
+ return d;
+}
 // A ZX81-family package (boards/de25nano/producers/build_zx81_package.py)
 // lists its cassette between audio and the session plane; the ZX80 has no
 // tape write.

@@ -37,6 +37,7 @@ namespace {
 
 constexpr std::uint64_t kMaximumManifestSize = 65536;
 constexpr std::uint64_t kMaximumPayloadSize = 32u * 1024u * 1024u;
+constexpr std::size_t kMaximumSourceNotice = 48u * 1024u; // corepackage.MaxSourceNotice
 
 Error Invalid(const std::string& message)
 {
@@ -393,6 +394,37 @@ Error ContractFields(const toml::table& table, VersionedContract* contract)
 	return {};
 }
 
+// The manifest's optional [source], with corepackage.validateSource's rules.
+static Error ParseSource(const toml::table& root, CoreSource* source)
+{
+	const toml::table* table = nullptr;
+	Error error = TableField(root, "source", &table);
+	if (!error.ok()) return error;
+	error = CheckKeys(*table, {"license", "repository", "revision", "notice"},
+		{"upstream_repository", "upstream_revision"});
+	if (error.ok()) error = StringField(*table, "license", &source->license);
+	if (error.ok()) error = StringField(*table, "repository", &source->repository);
+	if (error.ok()) error = StringField(*table, "revision", &source->revision);
+	if (error.ok()) error = StringField(*table, "notice", &source->notice);
+	const bool upstream = Field(*table, "upstream_repository") != nullptr;
+	if (error.ok() && upstream != (Field(*table, "upstream_revision") != nullptr))
+		return Invalid("source upstream repository and revision go together");
+	if (error.ok() && upstream) error = StringField(*table, "upstream_repository", &source->upstream_repository);
+	if (error.ok() && upstream) error = StringField(*table, "upstream_revision", &source->upstream_revision);
+	if (!error.ok()) return error;
+	// The notice is multi-line: newlines and tabs are its only control characters.
+	std::string notice = source->notice;
+	for (char& byte : notice)
+		if (byte == '\n' || byte == '\t') byte = ' ';
+	if (!ValidUtf8Text(source->license, 512, false) ||
+		!ValidRepository(source->repository) || !ValidHex(source->revision, 40, false) ||
+		(upstream && (!ValidRepository(source->upstream_repository) ||
+			!ValidHex(source->upstream_revision, 40, false))) ||
+		!ValidUtf8Text(notice, kMaximumSourceNotice, false))
+		return Invalid("invalid source provenance");
+	return {};
+}
+
 Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 {
 	try {
@@ -405,12 +437,12 @@ Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 		if (!error.ok()) return error;
 		if (format != 2 && format != 3 && format != 4 && format != 5) return Invalid("unsupported core manifest format");
 		error = format == 3 ? CheckKeys(root,
-			{"format", "core", "target", "payload", "abi", "interfaces", "build", "rom"}) :
+			{"format", "core", "target", "payload", "abi", "interfaces", "build", "rom"}, {"source"}) :
 			format == 4 ? CheckKeys(root,
-			{"format", "core", "target", "payload", "abi", "interfaces", "build", "roms", "rom_map"}) :
+			{"format", "core", "target", "payload", "abi", "interfaces", "build", "roms", "rom_map"}, {"source"}) :
 			format == 5 ? CheckKeys(root,
-			{"format", "core", "target", "payload", "abi", "interfaces", "build", "static_expansion"}) :
-			CheckKeys(root, {"format", "core", "target", "payload", "abi", "interfaces", "build"});
+			{"format", "core", "target", "payload", "abi", "interfaces", "build", "static_expansion"}, {"source"}) :
+			CheckKeys(root, {"format", "core", "target", "payload", "abi", "interfaces", "build"}, {"source"});
 		if (!error.ok()) return error;
 		CoreDescriptor candidate;
 		candidate.format = static_cast<std::uint16_t>(format);
@@ -589,6 +621,11 @@ Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 			!ValidHex(candidate.build.recipe_sha256, 64, true) ||
 			!ValidUtf8Text(candidate.build.toolchain, 1024, false))
 			return Invalid("invalid build provenance");
+		if (Field(root, "source") != nullptr) {
+			error = ParseSource(root, &candidate.source);
+			if (!error.ok()) return error;
+			candidate.has_source = true;
+		}
 		if (format == 5 && (candidate.target.platform != "de25_nano" || candidate.target.device != "A5EB013BB23BE4SCS" ||
 			candidate.target.programming_profile != "de25-linux-static-computer-v1"))
 			return Invalid("format 5 requires the explicit DE25 static computer target");
@@ -922,6 +959,8 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 	if (de25) {
   if (descriptor.target.programming_profile == "de25-linux-dreamcast-v1")
    return CheckDe25DreamcastContract(descriptor);
+  if (descriptor.target.programming_profile == "de25-mister-shell-v1")
+   return CheckDe25MisterShellContract(descriptor);
   if(descriptor.target.programming_profile=="de25-linux-computer-v1" ||
      descriptor.target.programming_profile=="de25-linux-static-computer-v1")
    return CheckDe25StandardComputerContract(descriptor);

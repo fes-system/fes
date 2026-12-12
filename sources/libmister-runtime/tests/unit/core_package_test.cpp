@@ -646,6 +646,59 @@ void TestCoreSystemPresenceIsValidatedAndFesGpRequiresOmission()
 	}
 }
 
+mister::Error OpenWithSource(const std::string& source, mister::native::OpenedCorePackage* opened,
+	bool at_root = false)
+{
+	TempDirectory package = PackageFromFixture("valid-basic");
+	std::string manifest = ReadFile(package.path + "/manifest.toml");
+	// A root key must precede the first table; a [source] table can follow the last.
+	if (at_root) manifest.insert(manifest.find('\n') + 1, source);
+	else manifest += source;
+	assert(unlink((package.path + "/manifest.toml").c_str()) == 0);
+	package.entries.erase(package.entries.begin());
+	package.Add("manifest.toml", manifest);
+	return mister::native::OpenCorePackage(package.path, "", opened);
+}
+
+// [source] (corepackage.Source, ADR 0011) is optional and validated as the host does.
+void TestOptionalSourceProvenance()
+{
+	const std::string revision(40, '3'), upstream(40, '4');
+	const std::string valid = "\n[source]\nlicense = \"GPL-2.0-or-later\"\n"
+		"repository = \"https://example.invalid/port\"\nrevision = \"" + revision + "\"\n"
+		"upstream_repository = \"https://example.invalid/upstream\"\nupstream_revision = \"" + upstream + "\"\n"
+		"notice = \"Source: port\\nCopyright\\tauthors\"\n";
+	mister::native::OpenedCorePackage opened;
+	assert(OpenWithSource(valid, &opened).ok());
+	assert(opened.descriptor.has_source);
+	assert(opened.descriptor.source.license == "GPL-2.0-or-later");
+	assert(opened.descriptor.source.repository == "https://example.invalid/port");
+	assert(opened.descriptor.source.revision == revision);
+	assert(opened.descriptor.source.upstream_repository == "https://example.invalid/upstream");
+	assert(opened.descriptor.source.upstream_revision == upstream);
+	assert(opened.descriptor.source.notice == "Source: port\nCopyright\tauthors");
+	{
+		mister::native::OpenedCorePackage without;
+		assert(OpenWithSource("", &without).ok() && !without.descriptor.has_source);
+	}
+	const std::string bad[] = {
+		"\n[source]\nlicense = \"MIT\"\nrepository = \"https://example.invalid/port\"\nrevision = \"" + revision + "\"\n"
+			"upstream_repository = \"https://example.invalid/upstream\"\nnotice = \"n\"\n",
+		"\n[source]\nlicense = \"MIT\"\nrepository = \"https://example.invalid/port\"\nrevision = \"abc\"\nnotice = \"n\"\n",
+		"\n[source]\nlicense = \"MIT\"\nrepository = \"https://example.invalid/port\"\nrevision = \"" + revision + "\"\nnotice = \"a\\u0007b\"\n",
+		"\n[source]\nlicense = \"MIT\"\nrepository = \"https://example.invalid/port\"\nrevision = \"" + revision + "\"\nnotice = \"\"\n",
+		"\n[source]\nlicense = \"MIT\"\nrepository = \"https://example.invalid/port\"\nrevision = \"" + revision + "\"\nnotice = \"n\"\nextra = 1\n",
+	};
+	for (const std::string& source : bad) {
+		mister::native::OpenedCorePackage rejected;
+		assert(!OpenWithSource(source, &rejected).ok());
+	}
+	for (const char* scalar : {"source = 1\n", "source = \"x\"\n", "source = [1]\n"}) {
+		mister::native::OpenedCorePackage rejected;
+		assert(OpenWithSource(scalar, &rejected, true).code == mister::ErrorCode::invalid_request);
+	}
+}
+
 void TestMissingOrNonTableCoreIsRejectedWithoutChangingResult()
 {
 	auto expect_invalid = [](const std::string& manifest) {
@@ -1635,6 +1688,7 @@ int main()
 	TestExpectedIdentityAndParserExceptions();
 	TestRepositoryMatchesSharedRfc3986Contract();
 	TestCoreSystemPresenceIsValidatedAndFesGpRequiresOmission();
+	TestOptionalSourceProvenance();
 	TestMissingOrNonTableCoreIsRejectedWithoutChangingResult();
 	puts("core_package_test: all groups passed");
 	return 0;

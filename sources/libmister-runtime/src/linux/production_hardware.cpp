@@ -8,6 +8,7 @@
 #include "native/core_driver.hpp"
 #include "native/fes_gp.hpp"
 #include "native/de25_core_driver.hpp"
+#include "native/de25_mister_shell.hpp"
 #include "native/mister_cartridge.hpp"
 #include "native/linux/de25_computer_mmio.hpp"
 #include "native/linux/de25_fpga_manager.hpp"
@@ -173,12 +174,18 @@ public:
             display = menu_display_.get(); memory = menu_window_.get();
         } else {
             de25_registers_.reset(new native::De25ComputerMmio(mmio_));
+            mister_shell_registers_.reset(new native::De25MisterShellMmio(mmio_));
+            mister_shell_.reset(new native::De25MisterShellSpi(*mister_shell_registers_, clock_));
+            mister_shell_display_channel_.reset(new native::De25MisterShellDisplay(*mister_shell_registers_, clock_));
+            mister_shell_driver_.reset(new native::De25MisterShellCoreDriver(*mister_shell_, mister_shell_display_channel_.get()));
             de25_.reset(new native::De25Computer(*de25_registers_, clock_));
             de25_driver_.reset(new native::De25ComputerCoreDriver(*de25_));
             fes_gp_.reset(new native::FesGp(*de25_registers_,clock_,native::FesGpTransport::de25_computer));
             fes_gp_driver_.reset(new native::FesGpCoreDriver(*fes_gp_));
             menu_display_.reset(new native::MenuDisplayDriver(*fes_gp_,clock_));
             de25_menu_.reset(new native::LinuxDe25Menu(clock_,*menu_display_));
+            mister_shell_display_.reset(new native::MenuDisplayDriver(*mister_shell_display_channel_,clock_));
+            de25_menu_->SetMisterShellEndpoint(*mister_shell_display_);
             de25_fpga_ = new native::LinuxDe25FpgaManager(clock_,*de25_menu_,package_roots,
                 [this](const CoreDescriptor& descriptor,std::uint64_t deadline) {
                     fes_gp_driver_->BeginSession();
@@ -208,7 +215,7 @@ public:
             MISTER_RUNTIME_IDLE_RBF, timeouts_, fes_gp_driver_.get(),
             package_roots,
             native::SplashIdle(), display, memory, disk_window_.get(), platform,
-            de25_driver_.get(), de25_menu_driver_.get(), megadrive_.get(), sms_.get(), gameboy_.get(), snes_.get(), nes_.get(), pce_.get(), megacd_.get(), gba_.get(), dreamcast_driver_.get()));
+            de25_driver_.get(), de25_menu_driver_.get(), megadrive_.get(), sms_.get(), gameboy_.get(), snes_.get(), nes_.get(), pce_.get(), megacd_.get(), gba_.get(), dreamcast_driver_.get(), mister_shell_driver_.get()));
         hardware_->SetHpsWindow(de25_window_.get());
     }
     Error PrepareDe25()
@@ -609,10 +616,16 @@ private:
     std::unique_ptr<native::De25ComputerMmio> de25_registers_;
     std::unique_ptr<native::De25Computer> de25_;
     std::unique_ptr<native::De25ComputerCoreDriver> de25_driver_;
+    // The MiSTer shell's display endpoint outlives the menu that drives it.
+    std::unique_ptr<native::De25MisterShellMmio> mister_shell_registers_;
+    std::unique_ptr<native::De25MisterShellSpi> mister_shell_;
+    std::unique_ptr<native::De25MisterShellDisplay> mister_shell_display_channel_;
+    std::unique_ptr<native::MenuDisplayDriver> mister_shell_display_;
     std::unique_ptr<native::LinuxDe25Menu> de25_menu_;
     std::unique_ptr<native::De25MenuCoreDriver> de25_menu_driver_;
     native::LinuxMmio dreamcast_mmio_;
     std::unique_ptr<native::De25DreamcastCoreDriver> dreamcast_driver_;
+    std::unique_ptr<native::De25MisterShellCoreDriver> mister_shell_driver_;
     std::unique_ptr<native::De25VideoBringup> de25_video_;
     native::LinuxInput input_device_;
     native::NativeTimeouts timeouts_;

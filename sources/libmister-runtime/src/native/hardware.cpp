@@ -24,6 +24,7 @@
 #include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/generated/fes_application.hpp"
+#include "native/generated/fes_mister_shell.hpp"
 #include "native/generated/fes_computer.hpp"
 #include "native/generated/fes_display_plane.hpp"
 #include "native/input.hpp"
@@ -372,7 +373,7 @@ NativeHardware::NativeHardware(ArtifactOpener& opener, FpgaManager& fpga,
 	LogSink& log, std::string idle_rbf, NativeTimeouts timeouts,
 	CoreDriver* fes_gp_driver, std::vector<std::string> package_roots,
 	IdleRecipe idle_recipe,MenuDisplay* menu_display,MenuMemory* menu_window,
-	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver, CoreDriver* megadrive_driver, CoreDriver* sms_driver, CoreDriver* gameboy_driver, CoreDriver* snes_driver, CoreDriver* nes_driver, CoreDriver* pce_driver, CoreDriver* megacd_driver, CoreDriver* gba_driver, CoreDriver* dreamcast_driver)
+	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver, CoreDriver* megadrive_driver, CoreDriver* sms_driver, CoreDriver* gameboy_driver, CoreDriver* snes_driver, CoreDriver* nes_driver, CoreDriver* pce_driver, CoreDriver* megacd_driver, CoreDriver* gba_driver, CoreDriver* dreamcast_driver, CoreDriver* mister_shell_driver)
 	: menu_display_(menu_display),menu_window_(menu_window),disk_window_(disk_window),opener_(opener), fpga_(fpga), idle_video_(idle_video),
 	  game_video_(game_video), input_(input), input_identity_(input_identity),
 	  clock_(clock), log_(log), idle_rbf_(std::move(idle_rbf)),
@@ -380,7 +381,7 @@ NativeHardware::NativeHardware(ArtifactOpener& opener, FpgaManager& fpga,
 	  timeouts_(timeouts),
 	  platform_(platform), de25_driver_(de25_driver), de25_menu_driver_(de25_menu_driver),
 	  megadrive_driver_(megadrive_driver), sms_driver_(sms_driver), gameboy_driver_(gameboy_driver), snes_driver_(snes_driver), nes_driver_(nes_driver), pce_driver_(pce_driver), megacd_driver_(megacd_driver), gba_driver_(gba_driver), fes_gp_driver_(fes_gp_driver), contained_driver_(),
-	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_, megadrive_driver_, sms_driver_, gameboy_driver_, snes_driver_, nes_driver_, pce_driver_, megacd_driver_, gba_driver_, dreamcast_driver),
+	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_, megadrive_driver_, sms_driver_, gameboy_driver_, snes_driver_, nes_driver_, pce_driver_, megacd_driver_, gba_driver_, dreamcast_driver, mister_shell_driver),
 	  package_roots_(std::move(package_roots)),
 	  active_driver_(nullptr), active_context_(), active_package_(),
 	  fault_sink_mutex_(), fault_sink_(nullptr),
@@ -1135,6 +1136,16 @@ Capabilities NativeHardware::capabilities() const
    // Protocol 2 requires ascending ABI identities. Driver construction puts
    // the computer first; the application belongs before it on the wire.
    result.abis.insert(result.abis.begin(), std::move(application));
+  }
+  if (ResolveDriver(ProgrammingProfile::de25_mister_shell_v1)) {
+   result.programming_profiles.push_back("de25-mister-shell-v1");
+   SupportedABI shell;
+   shell.id = generated::FesMisterShellABIID; shell.major = generated::FesMisterShellABIMajor;
+   shell.minor = generated::FesMisterShellABIMinor;
+   shell.interfaces = {{"fes.audio.pcm-s16-stereo-48k",1,0}, {"fes.fabric.de25-scanout",1,3},
+    {"fes.fabric.video.display-plane",1,0}, {"fes.video.fixed-720p60",1,0},
+    {"fes.video.session-display",1,0}};
+   result.abis.push_back(std::move(shell));
   }
   if (active_driver_) result.media_units = active_driver_->media_units();
   // A DE25 machine's ATA disk and bound library disk report as on the DE10.
@@ -2769,7 +2780,8 @@ HardwareResult NativeHardware::LoadCoreInternal(
 	const bool mister_cartridge = IsMisterCartridgeProfile(admitted->profile_);
 	const bool managed = mister_cartridge || fes_gp || admitted->profile_ == ProgrammingProfile::de25_hps_first_v1 ||
 		admitted->profile_ == ProgrammingProfile::de25_linux_menu_v1 ||
-		admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1;
+		admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1 ||
+		admitted->profile_ == ProgrammingProfile::de25_mister_shell_v1;
 	const bool fes_gamepad = (fes_gp || mister_cartridge || admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1) &&
 		RequiresFesGamepad(admitted->opened_.descriptor);
 	error = StopInput(Deadline(clock_, timeouts_.core_io_ms));
