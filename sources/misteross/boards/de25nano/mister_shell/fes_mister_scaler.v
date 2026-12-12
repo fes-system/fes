@@ -10,7 +10,8 @@
 //
 // Reader (pixel_clk): the standard 1650x750 raster the board's other cores
 // use. Each source line is repeated by the largest integer that fits 720;
-// the width follows VIDEO_ARX:VIDEO_ARY (4:3 when it gives no ratio), never
+// the width follows VIDEO_ARX:VIDEO_ARY (a zero ratio fills the width; with
+// bit 12 set they are the picture's explicit width and height), never
 // narrower than the source, and the picture is centred. One store, no
 // buffering: a frame that changes while it is shown can tear.
 module fes_mister_scaler #(
@@ -108,6 +109,8 @@ module fes_mister_scaler #(
     reg [4:0] bit_index = 5'd0;
     reg computing = 1'b0;
     wire [13:0] shifted = {rem, num[bit_index]};
+    // VIDEO_ARX[12] or VIDEO_ARY[12]: [11:0] are the picture's size, not a ratio.
+    wire explicit = ar_x[12] | ar_y[12];
 
     reg [10:0] h = 11'd0;
     reg [9:0] v = 10'd0;
@@ -167,8 +170,11 @@ module fes_mister_scaler #(
                         step <= 3'd0;
                     end
                 end
-                3'd0: begin   // scale = 720 / src_h, by subtraction
-                    num <= 24'd720;
+                3'd0: begin   // scale = target height / src_h, by subtraction
+                    // VIDEO_ARY[12] makes [11:0] an explicit picture height
+                    // (zero is the full 720); else the height is all 720 lines.
+                    num <= explicit && ar_y[11:0] != 12'd0 && ar_y[11:0] < 12'd720 ?
+                        {12'd0, ar_y[11:0]} : 24'd720;
                     scale <= 4'd0;
                     step <= 3'd1;
                 end
@@ -177,14 +183,18 @@ module fes_mister_scaler #(
                         num <= num - {12'd0, src_h};
                         scale <= scale + 4'd1;
                     end else begin
-                        pic_h <= src_h[9:0] * {6'd0, scale};
+                        // A picture shorter than its source still shows each line once.
+                        if (scale == 4'd0) scale <= 4'd1;
+                        pic_h <= src_h[9:0] * {6'd0, scale == 4'd0 ? 4'd1 : scale};
                         step <= 3'd2;
                     end
                 end
                 3'd2: begin   // width = pic_h * arx / ary
-                    if (ar_x[12] || ar_y[12] || ar_x == 13'd0 || ar_y == 13'd0) begin
-                        num <= {14'd0, pic_h} * 24'd4;
-                        den <= 13'd3;
+                    // An explicit width (VIDEO_ARX[12]) is used as it is, zero
+                    // meaning the full 1280; so is a zero ratio, upstream's full screen.
+                    if (explicit || ar_x == 13'd0 || ar_y == 13'd0) begin
+                        num <= explicit && ar_x[11:0] != 12'd0 ? {12'd0, ar_x[11:0]} : 24'd1280;
+                        den <= 13'd1;
                     end else begin
                         num <= {14'd0, pic_h} * {11'd0, ar_x};
                         den <= ar_y;

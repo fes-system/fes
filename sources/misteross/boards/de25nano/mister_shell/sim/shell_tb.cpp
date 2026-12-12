@@ -249,6 +249,17 @@ int main(int argc, char** argv)
 	check(b.wrong_colour == 0, "status write did not select red noise");
 	check(b.lit > 960u * 720u / 4, "too few lit pixels for the noise picture");
 
+	// Template's "Full Screen" (status[122:121] = 1) is VIDEO_ARX = VIDEO_ARY = 0,
+	// upstream's full-screen ratio: the picture fills the 1280 columns.
+	b.exchange(kUserSelect, {0x1e, 1u << 3, 0, 0, 0, 0, 0, 0, 1u << 9});
+	b.run_frames(4);
+	b.reset_observation();
+	b.run_frames(2);
+	std::cout << "full screen x " << b.min_x << ".." << b.max_x << " y " << b.min_y << ".." << b.max_y << '\n';
+	check(b.min_x <= 2 && b.max_x >= 1277, "full screen picture does not fill the 1280 columns");
+	check(b.min_y <= 2 && b.max_y >= 717, "full screen picture does not fill the 720 lines");
+	check(b.wrong_colour == 0, "full screen lost the red noise");
+
 	const auto frame1 = b.exchange(kUserSelect, {0x42});
 	check((frame1.at(0) & 0xff) != (frame0.at(0) & 0xff), "UIO 0x42 frame counter did not move");
 	std::cout << "fes.mister-shell bench: PASS\n";
