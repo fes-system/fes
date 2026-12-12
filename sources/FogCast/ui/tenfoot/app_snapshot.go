@@ -50,6 +50,7 @@ func (a *App) Snapshot() Snapshot {
 		}
 	}
 	status := a.status
+	session := a.sessionSnapshotLocked()
 	var memoryNotice string
 	if a.session.NoticeCode == protocol.CodeDreamcastMemoryFault {
 		memoryNotice = protocol.DreamcastMemoryNotice(protocol.State(a.session.State))
@@ -74,6 +75,7 @@ func (a *App) Snapshot() Snapshot {
 		status = a.retryStopHint
 	} else if memoryNotice != "" {
 		status = memoryNotice
+		session.Notice = memoryNotice
 	} else if a.inputBusy && strings.TrimSpace(a.inputMessage) != "" {
 		status = a.inputMessage
 	} else if a.developmentLoadingLocked() && strings.TrimSpace(a.devLoadMessage) != "" {
@@ -148,7 +150,7 @@ func (a *App) Snapshot() Snapshot {
 		PickerRows:          a.pickerRowsLocked(),
 		CollectionMenu:      a.collectionMenuSnapshotLocked(),
 		Controllers:         a.controllersSnapshotLocked(),
-		Session:             a.sessionSnapshotLocked(),
+		Session:             session,
 		GPUParked:           a.gpuParked,
 		Surround:            SurroundSnapshot{Active: a.surroundShownLocked()},
 		Attract:             a.attractSnapshotLocked(),

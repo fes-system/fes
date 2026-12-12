@@ -3105,14 +3105,22 @@ func mustJPEG(t *testing.T, w, h int, c color.RGBA) []byte {
 
 func TestDreamcastMemoryNoticeFollowsLiveSession(t *testing.T) {
 	app := catalogApp(3)
+	// The kit opens a room with its own footer. A status string alone
+	// does not prove that the player sees it.
+	footer := func(snap Snapshot) string {
+		snap.Room = RoomSnapshot{Open: true, ID: defaultHomeID, NoPanel: true,
+			Width: snap.Grid.contentWidth(), Height: snap.Grid.contentHeight()}
+		return renderRoomLabelSource(t, snap, "session-notice")
+	}
 	for _, state := range []protocol.State{protocol.StateStopping, protocol.StateIdle, protocol.StateFailed} {
 		app.applySessionLocked(hostclient.SessionResult{State: string(state), NoticeCode: protocol.CodeDreamcastMemoryFault})
-		if got := app.Snapshot().Status; got != protocol.DreamcastMemoryNotice(state) {
-			t.Fatalf("state %q: %q", state, got)
+		snap := app.Snapshot()
+		if got, want := footer(snap), protocol.DreamcastMemoryNotice(state); got != want || snap.Status != want {
+			t.Fatalf("state %q: footer %q, status %q, want %q", state, got, snap.Status, want)
 		}
 	}
 	app.applySessionLocked(hostclient.SessionResult{State: "idle"})
-	if strings.Contains(app.Snapshot().Status, "Dreamcast") {
+	if snap := app.Snapshot(); strings.Contains(snap.Status, "Dreamcast") || footer(snap) != "" {
 		t.Fatal("stale memory fault after fresh status")
 	}
 }
