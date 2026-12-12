@@ -3045,9 +3045,14 @@ def verify(directory, review):
         wet_endpoints.update((wet_reset.P, wet_reset.WR, wet_reset.F))
         if wet_routes_signoff.area_fit(fit):
             wet_endpoints.update(wet_proofs['mix-routes']['tension']['endpoints'])
-        pvr_role = wet_proofs['pvr-reset']['role']
-        if pvr_role is not None:
-            wet_endpoints.add(pvr_role)
+        pvr_proof = wet_proofs['pvr-reset']
+        if wet_routes_signoff.city_fit(fit):
+            require(wet_pvr_reset.city_pair(pvr_proof['advisory']) and
+                    pvr_proof['roles']==[row[0] for row in pvr_proof['advisory']],
+                    'City PVR reset proof does not cover both advisory groups')
+            wet_endpoints.update(pvr_proof['roles'])
+        elif pvr_proof['role'] is not None:
+            wet_endpoints.add(pvr_proof['role'])
         if 'wide_pending_replica' in wet_proofs['reset-roles']:
             wet_endpoints.add(wet_reset.PD)
         if replica is not None:

@@ -275,6 +275,16 @@ Verilog export, then matches the drivers to the physical pins in the
 independent audio timing review. Passing these individual checks alone
 grants no package or hardware acceptance.
 
+The City SOFTRESET check covers two endpoint groups. Bit zero resets the
+TA and bit one resets the ISP. The final Verilog must agree with the
+native register and pin inventory. The checker traces the staged write
+address, enable and data, the thirteen ISP receivers and the nine abort
+receivers. It maps timing endpoints back to placed atoms and recomputes
+both centroids and total distances. The startup proof requires an asserted
+Holly edge before the first observation, even with arbitrary power-up
+values in the synchronous reset receivers. The no-advisory 6d fit and
+the single-advisory c2cc fit keep their own source and topology checks.
+
 On the 6d area fit, Quartus retimes AICA frame route bit 0 of lane 1. Its
 package review checks the 16 × 9 register-transfer functions on a final
 Verilog export, including simultaneous MMIO writes and frame capture. It

@@ -30,10 +30,13 @@ class AreaFit(unittest.TestCase):
             self.assertEqual(wet_routes_signoff.area_fit(fit),expected)
         self.assertFalse(wet_routes_signoff.area_fit({}))
 
-    def test_clean_renderer_pair_is_the_compiled_source(self):
-        for name,expected in wet_pvr_reset.CLEAN_RENDERER.items():
-            src = ROOT/'cores/fes-common/rtl/holly'/(name+'.sv')
-            self.assertEqual(hashlib.sha256(src.read_bytes()).hexdigest(),expected)
+    def test_city_renderer_and_reset_sources_are_the_compiled_set(self):
+        from boards.de25nano.dreamcast import holly_city
+        self.assertEqual(wet_pvr_reset.CITY_SOURCES['fes_de25_dreamcast_system'],holly_city.SYSTEM_SHA256)
+        for name in ('fes_sh4_bram_system','fes_holly_frame','fes_holly_region','fes_holly_framebuffer'):
+            group = 'sh4' if name=='fes_sh4_bram_system' else 'holly'
+            src = ROOT/'cores/fes-common/rtl'/group/(name+'.sv')
+            self.assertEqual(hashlib.sha256(src.read_bytes()).hexdigest(),wet_pvr_reset.CITY_SOURCES[name])
 
     def test_tension_register_sources_are_the_reviewed_rtl(self):
         for name, digest in wet_area_routes.TENSION_SOURCES.items():

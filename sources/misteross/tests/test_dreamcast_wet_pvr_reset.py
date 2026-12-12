@@ -44,6 +44,64 @@ def fixture(nodes, role, count=1):
 
 
 class WetPvrNative(unittest.TestCase):
+    def test_city_uses_both_exact_reset_rows_only_on_its_own_fit(self):
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import CITY_ADVISORIES
+        rows = [list(row) for row in CITY_ADVISORIES]
+        def report(pair):
+            return drc_row(pair[0]).replace('Low ; 1 ;','Low ; 2 ;') + '; ' + ' ; '.join(pair[1]) + ' ;\n'
+        text = report(rows)
+        self.assertEqual(p.advisory(text,city=True),rows)
+        with self.assertRaises(ValueError):
+            p.advisory(text)
+        for row in rows:
+            with self.assertRaises(ValueError):
+                p.advisory(drc_row(row),city=True)
+        for i in range(2):
+            for col in range(len(rows[i])):
+                bad = [r.copy() for r in rows]
+                bad[i][col] += '1'
+                with self.subTest(row=i,col=col),self.assertRaises(ValueError):
+                    p.advisory(report(bad),city=True)
+
+    def test_city_reset_timing_checks_data_pin_order_and_all_receivers(self):
+        from boards.de25nano.dreamcast import wet_pvr_folded_physical as f
+        ta,isp,bypass = f.CITY_TA,f.CITY_ISP,f.CITY_CARRIER
+        abort = f.CITY_ABORT+'~test_dff'
+        nodes = (ta,isp,bypass,abort)
+        sources = {n:{f.MACHINE+'g2|write_data['+str(int(n!=ta))+']'} for n in nodes}
+        sinks = {n:{n+'-sink'} for n in nodes}
+        rows = [['endpoint',n,n+'-sink','0.001'] for n in (ta,isp)]
+        for corner in sorted(f.CORNERS):
+            for kind in ('setup','hold'):
+                for n in nodes:
+                    src = next(iter(sources[n]))
+                    for role in ('from','to','data'):
+                        key = [corner,role,n,kind]
+                        if role=='from' and n==bypass:
+                            rows.append(['no_path',*key])
+                            continue
+                        a,z = (n,n+'-sink') if role=='from' else (src,n)
+                        path = [a+'|q']
+                        if n in (isp,abort):
+                            path.extend([bypass+'|d',bypass+'|q'])
+                        if n==abort:
+                            path.append(f.CITY_ABORT+'|datae')
+                        rows.append(['path',*key,a,z,f.BUS,f.BUS,'0.001',';'.join(path+[z+'|d'])])
+        def check(values):
+            return f.city_paths(values,nodes,sources,sinks)
+        self.assertEqual(len(check(rows)),6)
+        k = next(i for i,r in enumerate(rows) if r[0]=='path' and r[2:4]==['data',abort])
+        data = rows[k]
+        for field,bad in ((-1,data[-1].replace(bypass+'|q',bypass+'|d')),
+                          (-1,data[-1].replace('|datae','|dataf')),(-2,'-0.001'),(-3,'wrong clock')):
+            damaged = data.copy()
+            damaged[field] = bad
+            with self.assertRaises(ValueError):
+                check(rows[:k]+[damaged]+rows[k+1:])
+        for broken in (rows[1:],rows+[rows[0]],rows[:-1],rows+[rows[-1]]):
+            with self.assertRaises(ValueError):
+                check(broken)
+
     def test_exact_native_rule_can_prove_no_softreset_advisory(self):
         complete = drc(p.G + "console|other", 17)
         self.assertIsNone(p.advisory(complete))

@@ -1,4 +1,4 @@
-"""Exact c2cc folded PVR SOFTRESET physical evidence, not a functional proof."""
+"""Exact c2cc and City fitted PVR SOFTRESET physical evidence."""
 from collections import defaultdict
 from decimal import Decimal
 import hashlib
@@ -244,3 +244,161 @@ def inspect(cmp_path, timing_path, advisory_row):
     need(tq["synchronous_consumers"][ALIAS]["count"] == int(ADVISORY[2]), "TMC census differs from fitted load")
     return {"advisory": list(ADVISORY), "active_atoms": sorted(ACTIVE), "bypassed_carrier": CARRIER,
             "physical": cmp, "timing": tq}
+
+# City uses two independently routed reset groups. The LAB on bit one is
+# bypassed. Its D/ENA feed thirteen active routing FFs and the abort LUT.
+MACHINE = G + 'console|machine|'
+CITY_TA = P + 'soft_reset[0]'
+CITY_ISP = BASE + '~BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y27_N0_I9_dff'
+CITY_CARRIER = BASE + '~.comb'
+CITY_ABORT = MACHINE + 'renderer.frame|aborting'
+CITY_ADVISORIES = (
+    (CITY_TA, '(67, 27)', '12831', '(45, 22)', '24', '315833', ''),
+    (CITY_ISP, '(66, 27)', '7287', '(44, 21)', '16', '123370', ''),
+)
+# Complete physical pin and TimeQuest root/fanout sets. Timing values and
+# the per-destination setup census are checked separately below.
+CITY_CMP = (202, '765e049046018424a6af618c442d1bb5b6229f797295b44b3d1f17ec75e982f3')
+CITY_TOPOLOGY = (70827, '1d8b3a2e53eea88060d6595c2080a99fe7e90ba8c52fff0b5fa61232acef86a8')
+
+
+def city_paths(rows, nodes, sources, sinks):
+    expected = {(corner, role, n, kind) for corner in CORNERS for role in ('from','to','data')
+                for n in nodes for kind in ('setup','hold')}
+    minima = {}
+    endpoints = {r[0]: set() for r in CITY_ADVISORIES}
+    bypass = CITY_CARRIER
+    for tag, *row in rows:
+        if tag == 'endpoint':
+            source, sink, value = row
+            slack = Decimal(value)
+            need(source in endpoints and sink in sinks[source] and sink not in endpoints[source]
+                 and slack.is_finite() and slack >= 0, 'wrong or failing City reset endpoint')
+            endpoints[source].add(sink)
+            continue
+        corner, role, n, kind = key = tuple(row[:4])
+        need(key in expected, 'unknown or repeated City reset timing arc')
+        expected.remove(key)
+        if n == bypass and role == 'from':
+            need(tag == 'no_path' and len(row)==4, 'bypassed carrier became a timing launch')
+            continue
+        need(tag == 'path' and len(row)==10, 'missing City reset timing path')
+        a, z, fc, tc, value, detail = row[4:]
+        slack = Decimal(value)
+        need(fc == tc == BUS and slack.is_finite() and slack >= 0, 'wrong clock or slack on City reset')
+        if role == 'from':
+            need(a==n and z in sinks[n], 'City reset launch escaped its cone')
+        else:
+            need(z==n and a in sources[n], 'City reset capture escaped its cone')
+        if role == 'data':
+            bit = 0 if n==CITY_TA else 2 if n==P+'soft_reset[2]' else 1
+            points = detail.split(';')
+            source = MACHINE+f'g2|write_data[{bit}]'
+            pins = [source+'|q']
+            if bit==1 and n!=bypass:
+                pins += [bypass+'|d',bypass+'|q']
+            if n.startswith(CITY_ABORT+'~'):
+                pins.append(CITY_ABORT+'|datae')
+            pins.append(n+'|d')
+            need(a==source and [p for p in points if p in pins]==pins, 'wrong City SOFTRESET data path')
+        label = role+'/'+kind
+        minima[label] = min(slack, minima.get(label,slack))
+    need(not expected and all(endpoints[n]==sinks[n] for n in endpoints),
+         'incomplete City reset timing or endpoint census')
+    return {k:str(v) for k,v in minima.items()}
+
+
+def inspect_city(cmp_path, timing_path, advisory_rows):
+    need(tuple(map(tuple,advisory_rows)) == CITY_ADVISORIES, 'wrong City reset advisories')
+    cmp_rows = table(cmp_path)
+    need(inventory('\t'.join(r) for r in cmp_rows)==CITY_CMP, 'changed City reset physical connections')
+    cells = {r[1]:r[2] for r in cmp_rows if r[0]=='ATOM'}
+    modes = defaultdict(dict)
+    for tag, atom, *row in cmp_rows:
+        if tag=='FFKEY':
+            modes[cells[atom]][row[0]] = row[1]
+    direct = {CITY_TA,CITY_CARRIER,P+'soft_reset[2]'}
+    receivers = set(cells.values())-direct
+    need(len(cells)==16 and len(receivers)==13 and CITY_ISP in receivers and
+         all(n.startswith(BASE+'~') for n in receivers), 'wrong City ISP receiver set')
+    for n in cells.values():
+        need(modes[n]=={'BOOL_FF_IS_BYPASSED':str(int(n==CITY_CARRIER)), 'BOOL_IS_LATCH':'0',
+                        'BOOL_IS_TRANSPARENT':'0','BOOL_IS_TBFF':'0',
+                        'ENUM_PHYS_MODE':'HIPI' if n in receivers else 'LAB'}, 'wrong City reset primitive')
+    # This file includes all endpoint names for the two high-fanout warnings.
+    need(timing_path.is_file() and not timing_path.is_symlink() and timing_path.stat().st_size<=24*1024*1024,
+         'missing, linked or oversized City reset report')
+    rows = [r.split('\t') for r in timing_path.read_text().splitlines()]
+    meta = [r for r in rows if r[0] not in ('path','no_path','endpoint')]
+    need(inventory('\t'.join(r) for r in meta)==CITY_TOPOLOGY, 'changed City reset register cones')
+    nodes = set(meta[0][1:])
+    aborts = nodes - set(cells.values())
+    need(meta[0]==['inventory',*sorted(nodes)] and meta[1]==['clock',BUS,'10.000','0.000 5.000'] and
+         len(nodes)==25 and len(aborts)==9 and all(n.startswith(CITY_ABORT+'~') for n in aborts),
+         'wrong City abort inventory')
+    exact = set(map(tuple,meta))
+    sources, sinks = defaultdict(set), defaultdict(set)
+    for row in meta:
+        if row[0] in ('from','to'):
+            (sources if row[0]=='from' else sinks)[row[1]].add(row[2])
+    for n in nodes:
+        need({('cell',n,'tennm_ff' if n in direct else 'tennm_ff_hipi'), ('capture',n,n+'|d'),
+              ('clocks',n,BUS), ('async',n,'2673','0')} <= exact, 'wrong City clock, D or async fanout')
+    minima = city_paths((r for r in rows if r[0] in ('path','no_path','endpoint')),nodes,sources,sinks)
+    return {'isp_receivers':sorted(receivers),'abort_receivers':sorted(aborts),'physical_cells':len(cells),
+            'timed_paths':592,'minimum_ns':minima,'async_loads':0}, {r[0]:sinks[r[0]] for r in advisory_rows}
+
+
+def city_geometry(net, sinks):
+    """Collapse named TimeQuest endpoints onto the physical atoms of each TMC group."""
+    from fractions import Fraction
+    buses = {}
+    for owner, start in net.where.items():
+        if not net.raw[start:start+24].startswith((b'tennm_mac ', b'tennm_mlab_cell ', b'tennm_fp_mac ')):
+            continue
+        stop = net.raw.find(b'\n\n',start)
+        need(start<stop<=start+65536, 'bad fitted bus primitive')
+        for pins in re.findall(rb'\.(?:resulta|resultb|chainout|portbdataout|fp32_result)\(([^()]*)\)',net.raw[start:stop]):
+            for part in pins.strip(b' {}\t\n').split(b','):
+                if part.strip().startswith(b'\\'):
+                    keys(buses,part.strip()[1:].decode(),owner,'fitted bus output')
+
+    def owner_of(label):
+        if label in net.where:
+            need(net.raw[net.where[label]:net.where[label]+9].startswith(b'tennm_ff '),'unexpected direct reset sink')
+            return label
+        if m := re.fullmatch(r'(.+)~reg[01]',label):
+            name = m[1]
+            need(name in net.where and net.raw[net.where[name]:net.where[name]+24].startswith(
+                 (b'tennm_mlab_cell ',b'tennm_ram_block ')), 'wrong RAM timing register')
+            return name
+        if label.endswith('~OUTPUT_REG'):
+            name = label.removesuffix('~OUTPUT_REG')
+            need(name in net.where and net.raw[net.where[name]:net.where[name]+13]==b'tennm_fp_mac ',
+                 'wrong FP32 timing register')
+            return name
+        pin = net.aliases.get(label,label)
+        if pin not in buses:
+            pin = re.sub(r'\[\d+\]$','',pin)
+        need(pin in buses, 'unmapped City SOFTRESET endpoint '+label)
+        return buses[pin]
+
+    def position(name):
+        need(name not in net.duplicates, 'ambiguous fitted endpoint')
+        start = net.where[name]
+        loc = re.search(rb'// Location: \w+_X(\d+)_Y(\d+)_N\d+(?:_I\d+)?\n$',net.raw[max(0,start-144):start])
+        need(loc, 'missing City endpoint location '+name)
+        return tuple(map(int,loc.groups()))
+
+    result = {}
+    for source,site,count,centroid,average,tension,_ in CITY_ADVISORIES:
+        atoms = {owner_of(n) for n in sinks[source]}
+        points = [position(n) for n in atoms]
+        total = len(points)
+        centre = tuple(Fraction(sum(axis),total) for axis in zip(*points))
+        distance = sum(abs(v-c) for xy in points for v,c in zip(xy,centre))
+        need((str(position(source)),total,str(tuple(map(round,centre))),int(distance/total),round(distance))==
+             (site,int(count),centroid,int(average),int(tension)), 'City reset placement or TMC distances disagree')
+        result[source] = {'endpoints':len(sinks[source]),'atoms':total,'tension':int(tension),
+                          'mapped_sha256':inventory(atoms)[1]}
+    return result

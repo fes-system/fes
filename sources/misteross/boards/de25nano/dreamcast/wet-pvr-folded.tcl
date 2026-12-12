@@ -1,6 +1,7 @@
-# Exact c2cc wet SOFTRESET folded group. Diagnostics only on caller's fitted copy.
+# Only the caller-authenticated fitted copy is read. Both profiles have fixed inventories.
 load_package atoms
-if {[llength $quartus(args)] != 2} {error "need project and new reports directory"}
+set city [expr {[llength $quartus(args)]==3 && [lindex $quartus(args) 2] eq "city"}]
+if {!$city && [llength $quartus(args)] != 2} {error "need project and new reports directory"}
 lassign $quartus(args) project output
 set output [file normalize $output]
 if {[file exists $output]} {error "output already exists"}
@@ -19,7 +20,9 @@ proc row {args} {
 }
 foreach_in_collection atom [get_atom_nodes -matching $prefix] {
     set name [atom_info $atom NAME]
-    if {[string first $base $name] != 0} {continue}
+    if {$city} {
+        if {![regexp {\|pvr_display\|soft_reset\[[012]\]} $name]} {error "unexpected City SOFTRESET atom $name"}
+    } elseif {[string first $base $name] != 0} {continue}
     set type [atom_info $atom TYPE]
     row ATOM $atom $name $type [atom_info $atom LOCATION]
     if {$type eq "FF"} {
@@ -71,16 +74,27 @@ proc exact_reg {name} {
 }
 set stream [open [file join $output proof.tsv] {WRONLY CREAT EXCL}]
 set seen {}
-foreach_in_collection r [get_registers -nowarn "${base}*"] {lappend seen [node $r]}
-set regs_seen [lsort $seen]
-set suffixes {.comb _BLOCK_INPUT_MUX_PASSTHROUGH_X63_Y29_N0_I0_dff
-    _BLOCK_INPUT_MUX_PASSTHROUGH_X63_Y29_N0_I12_dff _BLOCK_INPUT_MUX_PASSTHROUGH_X63_Y29_N0_I21_dff
-    _BLOCK_INPUT_MUX_PASSTHROUGH_X63_Y29_N0_I29_dff _BLOCK_INPUT_MUX_PASSTHROUGH_X63_Y32_N0_I38_dff
-    _BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y31_N0_I10_dff _BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y31_N0_I24_dff
-    _BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y35_N0_I72_dff _C4_X63_Y25_N0_I11_dff _C4_X63_Y27_N0_I11_dff _C4_X65_Y31_N0_I31_dff}
-set expected [list $base]
-foreach suffix $suffixes {lappend expected "${base}~DUPLICATE$suffix"}
-if {$regs_seen ne [lsort $expected]} {error "unexpected exact folded SOFTRESET register set: $seen"}
+if {$city} {
+    foreach_in_collection r [get_registers -nowarn $prefix] {
+        if {[regexp {\|pvr_display\|soft_reset\[[012]\]} [node $r]]} {lappend seen [node $r]}
+    }
+    foreach_in_collection x [get_registers -nowarn {dreamcast_guest|console|machine|renderer.frame|aborting*}] {
+        if {[regexp {\|renderer\.frame\|aborting~.*_dff$} [node $x]]} {lappend seen [node $x]}
+    }
+    set regs_seen [lsort $seen]
+    if {[llength $regs_seen]!=25 || [llength [lsort -unique $regs_seen]] != [llength $regs_seen]} {error "missing or repeated City SOFTRESET register"}
+} else {
+    foreach_in_collection r [get_registers -nowarn "${base}*"] {lappend seen [node $r]}
+    set regs_seen [lsort $seen]
+    set suffixes {.comb _BLOCK_INPUT_MUX_PASSTHROUGH_X63_Y29_N0_I0_dff
+        _BLOCK_INPUT_MUX_PASSTHROUGH_X63_Y29_N0_I12_dff _BLOCK_INPUT_MUX_PASSTHROUGH_X63_Y29_N0_I21_dff
+        _BLOCK_INPUT_MUX_PASSTHROUGH_X63_Y29_N0_I29_dff _BLOCK_INPUT_MUX_PASSTHROUGH_X63_Y32_N0_I38_dff
+        _BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y31_N0_I10_dff _BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y31_N0_I24_dff
+        _BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y35_N0_I72_dff _C4_X63_Y25_N0_I11_dff _C4_X63_Y27_N0_I11_dff _C4_X65_Y31_N0_I31_dff}
+    set expected [list $base]
+    foreach suffix $suffixes {lappend expected "${base}~DUPLICATE$suffix"}
+    if {$regs_seen ne [lsort $expected]} {error "unexpected exact folded SOFTRESET register set: $seen"}
+}
 emit $stream inventory {*}$regs_seen
 set h [get_clocks $holly]
 if {[get_collection_size $h]!=1 || [get_clock_info -name $h] ne $holly ||
@@ -91,15 +105,26 @@ if {![get_collection_size $aps]} {error "empty physical async pin census"}
 foreach name $regs_seen {
     set r [exact_reg $name]
     set regs($name) $r
-    set d_pin [get_pins -compatibility_mode -nocase -nowarn "$name|d"]
-    set pins {}
-    foreach_in_collection dp $d_pin {lappend pins [node $dp]}
-    if {$pins ne [list "$name|d"]} {error "missing/ambiguous physical D pin $name: $pins"}
-    set d_pins($name) $d_pin
     set cell [get_node_info -cell $r]
+    if {$city} {
+        set pins {}
+        foreach_in_collection dp [get_cell_info -in_pins $cell] {
+            if {[node $dp] eq "$name|d"} {lappend pins $dp}
+        }
+        if {[llength $pins]!=1} {error "missing/ambiguous physical D pin $name: $pins"}
+        set d_pins($name) [lindex $pins 0]
+        emit $stream capture $name [node $d_pins($name)]
+    } else {
+        set d_pin [get_pins -compatibility_mode -nocase -nowarn "$name|d"]
+        set pins {}
+        foreach_in_collection dp $d_pin {lappend pins [node $dp]}
+        if {$pins ne [list "$name|d"]} {error "missing/ambiguous physical D pin $name: $pins"}
+        set d_pins($name) $d_pin
+    }
     emit $stream cell $name [get_cell_info -wysiwyg_type $cell]
     set clocks {}
     foreach_in_collection c [get_clocks -nowarn -of_objects $r] {lappend clocks [get_clock_info -name $c]}
+    if {$city} {emit $stream clocks $name {*}$clocks}
     if {$clocks ne [list $holly]} {error "unexpected reset register clock $name: $clocks"}
     foreach_in_collection pin [get_cell_info -in_pins $cell] {
         foreach_in_collection driver [get_fanins $pin] {
@@ -115,6 +140,11 @@ foreach name $regs_seen {
 flush $stream
 proc timing {stream corner role name kind args} {
     set paths [get_timing_paths -$kind {*}$args -npaths 1]
+    if {$::city && $role eq "from" && $name eq {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~.comb}} {
+        if {[get_collection_size $paths]!=0} {error "bypassed carrier became a launch"}
+        emit $stream no_path $corner $role $name $kind
+        return
+    }
     if {[get_collection_size $paths]!=1} {error "missing $corner $role $name $kind"}
     foreach_in_collection path $paths {
         set points {}
@@ -129,7 +159,7 @@ proc timing {stream corner role name kind args} {
             [get_path_info -slack $path] [join $points ";"]
     }
 }
-set src [exact_reg $data]
+if {!$city} {set src [exact_reg $data]}
 set models {}
 foreach_in_collection corner [get_available_operating_conditions] {
     set_operating_conditions $corner
@@ -137,8 +167,21 @@ foreach_in_collection corner [get_available_operating_conditions] {
     set model [get_operating_conditions_info -display_name $corner]
     lappend models $model
     foreach name $regs_seen {
-        if {$name eq "${base}~DUPLICATE.comb"} {continue}
-        set r $regs($name)
+        if {$city} {
+            if {[string first "|renderer.frame|aborting~" $name]>=0} {set bit 1} elseif {![regexp {soft_reset\[([012])\]} $name -> bit]} {error "ambiguous data source $name"}
+            set data_node [format {dreamcast_guest|console|machine|g2|write_data[%d]} $bit]
+            set src [exact_reg $data_node]
+            set r $regs($name)
+            if {[llength $models]==1 && $name in {{dreamcast_guest|console|machine|pvr_display|soft_reset[0]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y27_N0_I9_dff}}} {
+                set ps [get_timing_paths -setup -from $r -npaths 24000 -nworst 1]
+                foreach_in_collection p $ps {
+                    emit $stream endpoint $name [node [get_path_info -to $p]] [get_path_info -slack $p]
+                }
+            }
+        } else {
+            if {$name eq "${base}~DUPLICATE.comb"} {continue}
+            set r $regs($name)
+        }
         foreach kind {setup hold} {
             timing $stream $model from $name $kind -from $r
             timing $stream $model to $name $kind -to $r

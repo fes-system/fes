@@ -1,4 +1,4 @@
-"""Finite two-state proof for the exact c2cc fitted PVR soft-reset cone."""
+"""Two-state proofs for the c2cc and City PVR soft-reset cones."""
 from hashlib import sha256
 from itertools import product
 import json
@@ -195,8 +195,7 @@ def _evaluate(cells, model_order, ff_table):
             "hold_write_induction_cases_per_alias": inductive_cases}
 
 
-def inspect(vo, vendor_model, vendor_primitives):
-    """Read immutable fitted evidence only. Caller binds fit/EDA provenance and epoch."""
+def _checked_models(vendor_model, vendor_primitives):
     # Lazy import: signoff imports this policy as a sibling.
     from boards.de25nano.dreamcast.signoff import ControllerFunctionalProof as parser
 
@@ -213,6 +212,14 @@ def inspect(vo, vendor_model, vendor_primitives):
         need(sha256(data).hexdigest() == hashes["altera_primitives"] and len(primitive) == 1 and
              re.search(rb"^\s*\?\s+\?\s+0\s+0\s+0\s+0\s+\?\s+\?\s+\?\s+\?\s*:\s*\?\s*:\s*-;",
                        primitive[0], re.M), "wrong vendor disabled FF hold table")
+    return hashes, order, ff_table
+
+
+def inspect(vo, vendor_model, vendor_primitives):
+    """Read immutable fitted evidence only. Caller binds fit/EDA provenance and epoch."""
+    from boards.de25nano.dreamcast.signoff import ControllerFunctionalProof as parser
+
+    hashes, order, ff_table = _checked_models(vendor_model,vendor_primitives)
     with parser._open(Path(vo)) as stream:
         cells, raw_vo_sha = _sections(stream, parser)
     normalized = sha256(json.dumps(cells, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
@@ -233,3 +240,162 @@ def inspect(vo, vendor_model, vendor_primitives):
         "scope": "exact two-state cone after one Holly rising edge with common reset asserted and device POR/clear inactive; "
                  "caller proves epoch and fitted receiver/ownership provenance",
     }
+
+
+CITY_NORMALIZED_SHA = '481aedc407b90a5620b9472f7993c319a761f3b584ff1f59a65fc486aa790fdb'
+MACHINE = G+'console|machine|'
+FRAME = MACHINE+'renderer.frame|'
+CITY_SLOTS = (2,16,17,20,21,23,50,51,52,53,54,55,56,58,59,60,61,67,68,69)
+
+
+def city_equations(net, physical):
+    """Prove both reset words and the abort fanout from the registered SH-4 write.
+
+    Use the checked vendor LUT order, FF mode and bypass equations. A bypass
+    exposes the next D on an enabled edge and the retained Q otherwise.
+    """
+    from boards.de25nano.dreamcast.wet_pvr_folded_physical import CITY_TA, CITY_CARRIER, CITY_ABORT
+    b = net.b
+    var, inv, both, either = b.var, b.invert, b.both, b.either
+
+    def comb(n):
+        return net.signal(net.cell(n)[2]['combout'])
+
+    def ff(n, *, bypass=False):
+        pins = net.clocked(n,CLOCK,bypass=bypass)
+        need(net.cell(n)[1]['power_up']==('"low"' if bypass and not n.startswith(FRAME) else '"dont_care"'),
+             'unexpected City power-up mode '+n)
+        return pins
+
+    def driver(n, pin):
+        neg, _, parent = net.resolve(pin)
+        need(not neg and parent and parent[1]=='q', 'non-register predecessor for '+n)
+        return parent[0]
+
+    def follower(n, d):
+        pins = ff(n)
+        need(net.signal(pins['d'])==d and net.signal(pins['ena'])==1 and net.signal(pins['sclr'])==0,
+             'wrong City register input or hold '+n)
+
+    reset = comb(R_LUT)
+    need(reset==inv(both(*(var(n.removesuffix('~q')) for n in READY))), 'wrong City common reset')
+    net.replicas({MACHINE+f'system_cpu|wdt|reset_request[{i}]' for i in (0,1)},CLOCK)
+    # Address bit 25 is tied low in the machine. Prove the bank and all
+    # twenty implemented slots over the other 26 independent address bits.
+    selected = comb(PVR+'reg_selected~0xsyn')
+    addr = {25:0}
+    copies = set()
+    for n in b.support(selected):
+        m = re.fullmatch(re.escape(MACHINE)+r'addr\[(\d+)\](~DUPLICATE)?',n)
+        need(m and int(m[1]) not in addr, 'unexpected City address input '+n)
+        addr[int(m[1])] = var(n)
+        if m[2]:
+            copies.add(n.removesuffix('~DUPLICATE'))
+    need(set(addr)==set(range(2,29)), 'missing City address bits')
+
+    def match(bits,value):
+        return both(*(addr[i] if value & (1<<i) else inv(addr[i]) for i in bits))
+
+    slots = either(*(match(range(2,10),slot<<2) for slot in CITY_SLOTS))
+    need(selected==both(slots,match(range(10,29),0x17e0<<10)), 'wrong City PVR register select')
+    accept = comb(MACHINE+'c2dma|write_reg~0')
+    full = both(*(var(MACHINE+f'wstrb[{i}]') for i in range(4)))
+    need(accept and not both(accept,either(reset,inv(full))), 'partial or reset write accepted')
+    follower(PENDING,both(accept,selected))
+    net.replicas({PENDING},CLOCK)
+
+    def staged(n, source):
+        # A registered route can replace a local staging FF. Trace the
+        # exact one-edge path in either case, including the enable.
+        pins = ff(n)
+        upstream = driver(n,pins['d'])
+        if upstream not in (source,source+'~DUPLICATE'):
+            follower(n,var(upstream))
+            pins = ff(upstream,bypass=True)
+            upstream = driver(n,pins['d'])
+        need(upstream in (source,source+'~DUPLICATE') and net.signal(pins['ena'])==accept and
+             net.signal(pins['sclr'])==0, 'wrong City write staging '+n)
+        if upstream!=source:
+            copies.add(source)
+
+    enable = comb(PVR+'i1083~1')
+    word = {}
+    for n in b.support(enable) - b.support(reset) - {PENDING}:
+        m = re.fullmatch(re.escape(MACHINE)+r'(?:g2\|write_word|pvr_config\|write_slot|pvr_display\|write_slot)\[(\d)\].*',n)
+        need(m and int(m[1]) not in word, 'unexpected City staged address bit')
+        i = int(m[1])
+        staged(n,MACHINE+f'addr[{i+2}]')
+        word[i] = var(n)
+    need(set(word)==set(range(8)), 'incomplete City staged address')
+    soft = both(*(v if i==1 else inv(v) for i,v in word.items()))
+    write = both(var(PENDING),soft)
+    need(enable==either(reset,write),'wrong City SOFTRESET write enable')
+
+    # The bypassed ISP source retains its previous value on a disabled
+    # edge. Compare each next-state function with the RTL reset priority.
+    reset_regs = (CITY_TA,CITY_CARRIER,PVR+'soft_reset[2]')
+    next_bits = []
+    for i,n in enumerate(reset_regs):
+        data = MACHINE+f'g2|write_data[{i}]'
+        staged(data,MACHINE+f'wdata[{i}]')
+        pins = ff(n,bypass=n==CITY_CARRIER)
+        need(net.signal(pins['ena'])==enable and net.signal(pins['sclr'])==0, 'wrong reset register controls')
+        d = net.signal(pins['d'])
+        actual = b.select(enable,d,var(n))
+        expected = b.select(reset,1,b.select(write,var(data),var(n)))
+        need(d==either(reset,var(data)) and actual==expected, 'wrong City soft reset recurrence '+n)
+        next_bits.append(actual)
+    net.replicas(copies,CLOCK)
+    aliases = set(physical['isp_receivers'])
+    need({n for n in net.where if n.startswith(PVR+'soft_reset[')}==set(reset_regs)|aliases,
+         'wrong fitted SOFTRESET receiver inventory')
+    for n in aliases:
+        follower(n,var(CITY_CARRIER))
+
+    # The abort-pending and flush inputs are also supplied through
+    # bypasses. Their active FFs capture the same D with synchronous clear.
+    abort_inputs = []
+    for family,carrier,direct in (('abort_pending','~DUPLICATE.comb',''),('raster_flush','~.comb','~DUPLICATE')):
+        prefix = FRAME+family
+        name = prefix+carrier
+        pins = ff(name,bypass=True)
+        other = ff(prefix+direct)
+        need(pins['d']==other['d'] and all(net.signal(p['sclr'])==reset and net.signal(p['ena'])==1
+             for p in (pins,other)), 'wrong City abort/flush source')
+        routed = {n for n in net.where if n.startswith(prefix) and n not in (name,prefix+direct)
+                  and net.cell(n)[0]=='tennm_ff'}
+        need(routed,'missing registered City abort/flush peer')
+        for n in routed:
+            follower(n,var(name))
+        abort_inputs.append(var(name))
+    abort = comb(CITY_ABORT)
+    need(abort==either(var(CITY_CARRIER),*abort_inputs), 'wrong combined ISP abort')
+    targets = set(physical['abort_receivers'])
+    need({n for n in net.where if n.startswith(CITY_ABORT+'~') and net.cell(n)[0]=='tennm_ff'}==targets,
+         'changed abort receiver set')
+    for n in targets:
+        follower(n,abort)
+    return {'address_cases':1<<26,'slot_count':len(CITY_SLOTS),'registered_address_bits':len(word),
+            'verified_replicas':sorted(copies),'reset_word_bits':len(next_bits),
+            'isp_receivers':sorted(aliases),'abort_receivers':sorted(targets),
+            'requires_startup_reset_edge':True,'assumes_equal_power_up':False}
+
+
+def inspect_city(vo, model, primitives, physical, sinks):
+    from boards.de25nano.dreamcast import wet_area_netlist, wet_pvr_folded_physical
+
+    hashes, _, _ = _checked_models(model,primitives)
+    net = wet_area_netlist.Netlist(vo,model,primitives)
+    try:
+        # Only the single Quartus timestamp in the header can vary.
+        header, count = DATE.subn(b'// DATE "00/00/0000 00:00:00"\n',net.raw[:4096])
+        digest = sha256(header)
+        digest.update(memoryview(net.raw)[4096:])
+        need(count==1 and len(net.raw)==263847502 and digest.hexdigest()==CITY_NORMALIZED_SHA,
+             'different City final export')
+        function = city_equations(net,physical)
+        geometry = wet_pvr_folded_physical.city_geometry(net,sinks)
+        return {**function,'geometry':geometry,'vendor_models_sha256':hashes,'vo_sha256':net.digest,
+                'normalized_vo_sha256':digest.hexdigest()}
+    finally:
+        net.close()

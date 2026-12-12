@@ -63,8 +63,16 @@ def _normalized(raw):
     return re.sub(rb'[\s\\]+', b'', raw).decode('ascii')
 
 
-def _export(path):
+CITY_TA = G + 'console|machine|pvr_display|soft_reset[0]'
+CITY_RESET = G + 'console|i433~0'
+
+
+def _export(path, *, city=False):
     wanted = {n.encode(): n for n in (GPIO, PLL, ASYNC, RELEASE_INV, F0, F1, C0, C1, B0, B1, RUN, PVR, CPU_RESET)}
+    if city:
+        del wanted[PVR.encode()]
+        for n in (CITY_TA,CITY_RESET,CPU_RESET+'xsyn',CPU_RESET+'xsyn_Duplicate'):
+            wanted[n.encode()] = n
     assigns = {n.encode(): n for n in (CLK, PLL + '~O_LOCK')}
     start = re.compile(rb'(tennm_\w+)\s*#\(')
     instance = re.compile(rb'\\(\S+)\s+\(')
@@ -132,7 +140,7 @@ def _lut(atom, node, inputs, output, truth):
         need((mask>>index)&1 == truth(*logical),f'changed physical LUT function: {node}')
 
 
-def _check_fit(atoms, assigned):
+def _check_fit(atoms, assigned, *, city=False):
     mode,params,ports=atoms[GPIO]
     need(mode=='tennm_sdm_gpio_out' and params=={'bitpos':'15','role':'"user_reset"'} and
          ports=={'gpio_o':CONF},'SDM configuration-reset primitive differs')
@@ -143,26 +151,45 @@ def _check_fit(atoms, assigned):
           'out_clk':PLL+'_OUT_CLK_bus'} and
          assigned=={CLK:PLL+'_OUT_CLK_bus[1]',PLL+'~O_LOCK':PLL+'_LOCK_driver'},
          'clock, PLL reset or lock producer differs')
-    _lut(atoms[ASYNC],ASYNC,{'datac':'~'+CONF,'datae':'~'+PLL+'~O_LOCK'},
-         ASYNC+'~combout',lambda conf,locked: bool(conf or not locked))
-    _lut(atoms[RELEASE_INV],RELEASE_INV,{'datae':'~'+F1},RELEASE_INV+'_combout',lambda f: not f)
-    _lut(atoms[CPU_RESET],CPU_RESET,
-         {'dataa':'~'+RUN+'~q','datab':'~'+G+'console|machine|system_cpu|wdt|reset_request[0]',
-          'datac':'~'+G+'console|machine|system_cpu|wdt|reset_request[1]~DUPLICATE_q',
-          'datad':'~'+C1,'datae':'~'+B1,'dataf':'~'+F1},
-         CPU_RESET+'_combout',lambda run,w0,w1,c,b,f: not(run and c and b and f) or w0 or w1)
+    if city:
+        _lut(atoms[ASYNC],ASYNC,{'datad':'~'+PLL+'~O_LOCK','datae':'~'+CONF},
+             ASYNC+'~combout',lambda locked,conf: bool(conf or not locked))
+        _lut(atoms[RELEASE_INV],RELEASE_INV,{'datad':'~'+F1},RELEASE_INV+'_combout',lambda f: not f)
+        _lut(atoms[CITY_RESET],CITY_RESET,{'dataa':'~'+B1,'datac':'~'+F1,'datad':'~'+C1,'datae':'~'+RUN+'~q'},
+             CITY_RESET+'_combout',lambda b,f,c,run: not (b and f and c and run))
+        wdt = '~'+G+'console|machine|system_cpu|wdt|reset_request'
+        _lut(atoms[CPU_RESET],CPU_RESET,{'datac':wdt+'[0]~DUPLICATE_q','datae':wdt+'[1]~DUPLICATE_q'},
+             CPU_RESET+'_combout',lambda w0,w1: w0 or w1)
+        # Quartus split the watchdog term from the shared machine reset
+        # and implemented both polarities of system_reset.
+        run = CPU_RESET+'xsyn'
+        stop = run+'_Duplicate'
+        _lut(atoms[run],run,{'datad':'~'+CPU_RESET+'_combout','datae':'~'+CITY_RESET+'_combout'},
+             run+'_combout',lambda w,r: not (w or r))
+        _lut(atoms[stop],stop,{'datae':'~'+CITY_RESET+'_combout','dataf':'~'+CPU_RESET+'_combout'},
+             stop+'_combout',lambda r,w: r or w)
+    else:
+        _lut(atoms[ASYNC],ASYNC,{'datac':'~'+CONF,'datae':'~'+PLL+'~O_LOCK'},
+             ASYNC+'~combout',lambda conf,locked: bool(conf or not locked))
+        _lut(atoms[RELEASE_INV],RELEASE_INV,{'datae':'~'+F1},RELEASE_INV+'_combout',lambda f: not f)
+        _lut(atoms[CPU_RESET],CPU_RESET,
+             {'dataa':'~'+RUN+'~q','datab':'~'+G+'console|machine|system_cpu|wdt|reset_request[0]',
+              'datac':'~'+G+'console|machine|system_cpu|wdt|reset_request[1]~DUPLICATE_q',
+              'datad':'~'+C1,'datae':'~'+B1,'dataf':'~'+F1},
+             CPU_RESET+'_combout',lambda run,w0,w1,c,b,f: not(run and c and b and f) or w0 or w1)
     ordinary={'clk':CLK,'asdata':'vcc','aload':'gnd','sload':'gnd','ena':'vcc','sclr1':'gnd',
               'devclrn':'devclrn','devpor':'devpor'}
     for n,d,q in ((F0,'vcc',F0),(F1,F0,F1),(C0,G+'calibration|r_cal_done_rst_n~q',C0),(C1,C0,C1),
                   (B0,G+'memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|lock_sync_inst|dreg[1]',B0),
-                  (B1,B0,B1),(RUN,BOOT+'i459~2_combout',RUN+'~q')):
+                  (B1,B0,B1),(RUN,BOOT+('i459~1xsyn_combout' if city else 'i459~2_combout'),RUN+'~q')):
         mode,params,ports=atoms[n]
         asynchronous=n in (F0,F1)
         need(mode=='tennm_ff' and params.get('is_wysiwyg')=='"true"' and set(params)=={'is_wysiwyg','power_up'} and
              ports=={**ordinary,'d':d,'q':q,'clrn':'~'+ASYNC+'~combout' if asynchronous else 'vcc',
                      'sclr':'gnd' if asynchronous else RELEASE_INV+'_combout'},
              f'physical FF clock, reset or predecessor differs: {n}')
-    need(atoms[PVR][0]=='tennm_ff' and atoms[PVR][2].get('clk')==CLK,
+    target = CITY_TA if city else PVR
+    need(atoms[target][0]=='tennm_ff' and atoms[target][2].get('clk')==CLK,
          'folded PVR family is not clocked by the establishment-edge clock')
 
 
@@ -193,19 +220,24 @@ def _prove_epochs():
     return initial_cases,restart_cases
 
 
-def inspect(project, export_vo=None):
+def inspect(project, export_vo=None, *, city=False):
     """Raise qualified ValueError unless the checked fit proves startup."""
     try:
         project=Path(project)
         need(export_vo is not None,'checked fitted Verilog is required')
         export_vo=Path(export_vo)
-        for name,value in SOURCES.items():
+        sources = dict(SOURCES)
+        if city:
+            from boards.de25nano.dreamcast.wet_pvr_reset import CITY_SOURCES
+            for name in ('fes_sh4_bram_system','fes_de25_dreamcast_system'):
+                sources['dreamcast/'+name+'.sv'] = CITY_SOURCES[name]
+        for name,value in sources.items():
             need(_path_digest(project/name)==value,f'source or generated reset IP differs: {name}')
-        atoms,assigned,digest=_export(export_vo)
-        _check_fit(atoms,assigned)
+        atoms,assigned,digest=_export(export_vo,city=city)
+        _check_fit(atoms,assigned,city=city)
         initial,restart=_prove_epochs()
         return {'policy':POLICY,'reset_edge_before_observation':True,
-                'source_sha256':dict(SOURCES),'export_vo_sha256':digest,
+                'source_sha256':sources,'export_vo_sha256':digest,
                 'holly_clock_atom':CLK,'reset_release_chain':[F0,F1],
                 'sdm_user_reset_atom':GPIO,'registered_run_gate':RUN,
                 'initial_arbitrary_ready_state_cases':initial,'loader_restart_cases':restart,
