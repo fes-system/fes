@@ -150,6 +150,14 @@ accepts those operands, the CPU captures the old FRn for classification
 on the following cycle. Register moves and sign changes prepare their
 result at execute. Only commit updates the scalar destination.
 
+The CPU captures exception causes alongside each completed result. With
+all FPSCR enables clear, scalar arithmetic and FSCA proceed directly to
+commit unless the unit reports an unimplemented operation (cause E).
+Commit updates FPSCR cause and sticky flags with the scalar result.
+Enabled exceptions and vector operations use a registered trap check.
+A trap publishes the flags without writing the destination. FTRV merges
+the causes of both row pairs before authorizing any vector write.
+
 FADD, FSUB, FMUL, FDIV, and FSQRT share classification, rounding, and
 result packing for single and double precision. Classification registers
 the exponent and significand comparisons before selecting the add/subtract
@@ -197,8 +205,11 @@ per product and aligns the terms to 30 bits through pipelined coarse and
 fine shifts. The accumulator adds the rounded terms in order. Both vector
 instructions report inexact because intermediate results have finite width.
 
-FSRRA computes one digit per clock through its narrow restoring loop. It
-retains 30 root digits before division, then rounds the reciprocal once.
+FSRRA computes two bits per clock in its narrow restoring loop. Each
+iteration tests digits 1, 2 and 3 in parallel and takes the largest one
+that leaves a nonnegative remainder, or zero if none fits. It computes
+30 root bits in 15 iterations and 26 reciprocal bits in 13 iterations,
+then rounds once. The wider loop for FSQRT and FDIV is unchanged.
 FSCA uses the low 16 bits of FPUL as a fraction of a revolution. It
 interpolates one quarter-wave table for both sine and cosine and commits
 the register pair together. The high 27 bits of each ROM word hold

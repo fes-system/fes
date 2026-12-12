@@ -8,9 +8,11 @@ import (
 	"errors"
 	stdimage "image"
 	"maps"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
@@ -468,5 +470,47 @@ func TestRunWithStoragePausesNetworkClosesMenuResumesAndRestores(t *testing.T) {
 	}
 	if n.stops != 1 || n.starts != 1 {
 		t.Fatalf("expected RunWithStorage to pause and resume network once, got stops=%d starts=%d", n.stops, n.starts)
+	}
+}
+
+type copyCapableConverter struct {
+	copyCalls int
+	lastDst   uintptr
+	lastSrc   uintptr
+	lastBytes int
+}
+
+func (*copyCapableConverter) ConvertRGBAToXRGB(uintptr, int, uintptr, int, int, int) error {
+	return nil
+}
+
+func (c *copyCapableConverter) CopyBytes(dst, src uintptr, n int) error {
+	c.copyCalls++
+	c.lastDst = dst
+	c.lastSrc = src
+	c.lastBytes = n
+	return nil
+}
+
+func TestPresentMenuUsesBandConverterCopyBytesWhenAvailable(t *testing.T) {
+	conv := &copyCapableConverter{}
+	f := newProgramMenuFixtureContext(t, context.Background(), "", func(fix *programMenuFixture) {
+		origConfigure := fix.configureC64
+		fix.configureC64 = func(opts *ProgramMenuOptions) {
+			if origConfigure != nil {
+				origConfigure(opts)
+			}
+			opts.BandConverter = conv
+		}
+	})
+	frame := menuFrame(0x55)
+	if err := f.s.PresentMenu(context.Background(), frame); err != nil {
+		t.Fatal(err)
+	}
+	wantSrc := uintptr(unsafe.Pointer(&frame.Pix[0]))
+	runtime.KeepAlive(frame.Pix)
+	if conv.copyCalls != 1 || conv.lastBytes != 5120*720 || conv.lastDst == 0 || conv.lastSrc != wantSrc {
+		t.Fatalf("expected PresentMenu to offload full-frame copy via CopyBytes, got calls=%d bytes=%d dst=%#x src=%#x wantSrc=%#x",
+			conv.copyCalls, conv.lastBytes, conv.lastDst, conv.lastSrc, wantSrc)
 	}
 }

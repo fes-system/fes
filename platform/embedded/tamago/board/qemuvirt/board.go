@@ -50,13 +50,9 @@ func nanotime() int64 { return timerNanos() }
 
 //go:linkname printk runtime/goos.Printk
 //go:nosplit
-func printk(c byte) {
-	serial.ConsoleLog().AppendByte(c)
-	uartPut(c)
-}
+func printk(c byte) { serial.Printk(c) }
 
 func timerNanos() int64
-func uartPut(c byte)
 func initializeUART()
 
 //go:linkname initRNG runtime/goos.InitRNG

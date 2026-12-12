@@ -20,6 +20,7 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/httpapi"
 	"github.com/fes-system/fes/sources/software/internal/kitlease"
 	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
+	"github.com/fes-system/fes/sources/software/internal/testsock"
 	contractlease "github.com/fes-system/fes/sources/software/kitlease"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
@@ -50,10 +51,7 @@ func (r *oldHostDisplayRuntime) SetSessionDisplay(context.Context, protocol.Sess
 func TestOldHostLocalDisplayUsesTargetCallback(t *testing.T) {
 	prior := kitDisplaySession()
 	runtime := &oldHostDisplayRuntime{status: protocol.Status{State: protocol.StateActive, Development: true, CorePackage: observedKitPackage(prior)}}
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
+	dir := testsock.Dir(t, ".display-0123456789/s")
 	socket := filepath.Join(dir, "launcher.sock")
 	coordinator := agent.New(runtime, time.Second, time.Second, agent.WithSessionDisplayIPC(socket, prior.TargetID))
 	coordinator.Initialize(context.Background())
@@ -193,10 +191,7 @@ func TestFramebufferStopsInputOnLauncherListenerFailure(t *testing.T) {
 func TestRemoteHostLeaseCoordinatesLauncherDisplay(t *testing.T) {
 	prior := kitDisplaySession()
 	runtime := &oldHostDisplayRuntime{status: protocol.Status{State: protocol.StateActive, Development: true, CorePackage: observedKitPackage(prior)}}
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
+	dir := testsock.Dir(t, ".display-0123456789/s")
 	socket := filepath.Join(dir, "launcher.sock")
 	coordinator := agent.New(runtime, time.Second, time.Second, agent.WithSessionDisplayIPC(socket, prior.TargetID))
 	coordinator.Initialize(context.Background())

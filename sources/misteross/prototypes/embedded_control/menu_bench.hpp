@@ -110,7 +110,7 @@ struct Bench {
         r_held=d.m_rvalid && !d.m_rready;
         d.clk=1; d.eval();
         if(d.reset_n && d.video_reset_n && d.displayed_sequence!=sequence) {
-            require(h==1279 && v==719 && pixel_count==1280*720, "frame acknowledged before final pixel");
+            require(h==1649 && v==749, "frame acknowledged outside frame_end handoff");
             require(d.displayed_sequence>last_sequence, "display sequence regressed");
             last_sequence=d.displayed_sequence; acknowledgements++;
         }

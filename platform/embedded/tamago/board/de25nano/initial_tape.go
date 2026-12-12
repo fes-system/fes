@@ -35,6 +35,10 @@ type c64LiveBatcher interface {
 	WithC64PickerBatch(uint64, func(computer.IO) error) error
 }
 
+type menuCSRBatcher interface {
+	WithMenuCSRBatch(uint64, func(func(uint32) (uint32, error), func(uint32, uint32) error) error) error
+}
+
 type initialTapeC64CPU struct {
 	initialTapeFullCPU
 	c64LiveBatcher
@@ -60,6 +64,59 @@ type initialTapeInputCPU struct {
 	inputBatcher
 }
 
+type initialTapeC64MenuCPU struct {
+	initialTapeC64CPU
+	menuCSRBatcher
+}
+
+type initialTapeFullMenuCPU struct {
+	initialTapeFullCPU
+	menuCSRBatcher
+}
+
+type initialTapeMediaMenuCPU struct {
+	initialTapeMediaCPU
+	menuCSRBatcher
+}
+
+type initialTapeROMMenuCPU struct {
+	initialTapeROMCPU
+	menuCSRBatcher
+}
+
+type initialTapeInputMenuCPU struct {
+	initialTapeInputCPU
+	menuCSRBatcher
+}
+
+type initialTapeMenuCPU struct {
+	initialTapeCPU
+	menuCSRBatcher
+}
+
+func wrapMenuCSRBatcher(base nativefabric.CPUTransport, raw nativefabric.CPUTransport) nativefabric.CPUTransport {
+	menu, ok := raw.(menuCSRBatcher)
+	if !ok {
+		return base
+	}
+	switch v := base.(type) {
+	case initialTapeC64CPU:
+		return initialTapeC64MenuCPU{v, menu}
+	case initialTapeFullCPU:
+		return initialTapeFullMenuCPU{v, menu}
+	case initialTapeMediaCPU:
+		return initialTapeMediaMenuCPU{v, menu}
+	case initialTapeROMCPU:
+		return initialTapeROMMenuCPU{v, menu}
+	case initialTapeInputCPU:
+		return initialTapeInputMenuCPU{v, menu}
+	case initialTapeCPU:
+		return initialTapeMenuCPU{v, menu}
+	default:
+		return base
+	}
+}
+
 func selectProgramCPU(cpu nativefabric.CPUTransport, arena func() (*nativefabric.InitialTapeArena, error), selected, compiled bool) (nativefabric.CPUTransport, error) {
 	if cpu == nil || selected != compiled || selected && arena == nil {
 		return nil, errors.New("DE25: initial tape selection differs from compiled platform")
@@ -76,18 +133,18 @@ func selectProgramCPU(cpu nativefabric.CPUTransport, arena func() (*nativefabric
 			if hasInput {
 				full := initialTapeFullCPU{mediaCPU, inp}
 				if live, ok := cpu.(c64LiveBatcher); ok {
-					return initialTapeC64CPU{full, live}, nil
+					return wrapMenuCSRBatcher(initialTapeC64CPU{full, live}, cpu), nil
 				}
-				return full, nil
+				return wrapMenuCSRBatcher(full, cpu), nil
 			}
-			return mediaCPU, nil
+			return wrapMenuCSRBatcher(mediaCPU, cpu), nil
 		}
-		return wrapped, nil
+		return wrapMenuCSRBatcher(wrapped, cpu), nil
 	}
 	if hasInput {
-		return initialTapeInputCPU{tapeCPU, inp}, nil
+		return wrapMenuCSRBatcher(initialTapeInputCPU{tapeCPU, inp}, cpu), nil
 	}
-	return tapeCPU, nil
+	return wrapMenuCSRBatcher(tapeCPU, cpu), nil
 }
 
 func (cpu initialTapeCPU) LoadInitialTape(ctx context.Context, scope nativefabric.BridgeSnapshot, request computer.InitialTapeRequest) (computer.InitialTapeReceipt, error) {

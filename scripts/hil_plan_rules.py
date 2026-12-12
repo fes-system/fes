@@ -76,7 +76,7 @@ RULES = [
     # These helpers are inputs of the native owner-image/kernel recipe too,
     # despite their original off-board/test-oriented names.
     *[(path, 'full', 'de25-nano-linux') for path in (
-        'scripts/de25_kernel_test.py', 'scripts/de25_kernel_platform.py',
+        'scripts/de25_kernel_test.py', 'scripts/de25_kernel_platform.py', 'scripts/de25_kernel_sources.py',
         'scripts/de25_owner_image.py', 'scripts/de25_boot_contract.py',
         'scripts/de25_first_boot.py', 'scripts/de25_pr_bl31_fix.py',
         'scripts/de25_sdm_diagnostic.py',

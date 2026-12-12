@@ -356,7 +356,7 @@ class TamagoAgentBuildOptionTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('fes_tamago_run_args_test', run_args_path)
         run_args = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(run_args)
-        for flag in ('--fesdata3-writable', '--panic-reboot', '--de25-parity-profile'):
+        for flag in ('--fesdata3-writable', '--panic-reboot', '--de25-parity-profile', '--verify-menu-arena'):
             with self.subTest(flag=flag):
                 argv = [
                     'probe',
@@ -369,6 +369,37 @@ class TamagoAgentBuildOptionTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as ctx:
                     run_args.parse_and_validate_args(ROOT, lambda: None, 'test', argv)
                 self.assertEqual(ctx.exception.code, 2)
+
+    def test_verify_menu_arena_cli_flag_and_ldflag(self):
+        build = _load_build()
+        self.assertFalse(build.verify_menu_arena_option('fpgaload', False, False))
+        self.assertFalse(build.verify_menu_arena_option('fpgaload', None, False))
+        self.assertTrue(build.verify_menu_arena_option('fpgaload', True, True))
+        for bad in (
+            ('probe', True, True),
+            ('fpgaload', True, False),
+            ('fpgaload', 'yes', True),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                build.verify_menu_arena_option(*bad)
+
+        run_args_path = ROOT / 'platform/embedded/tamago/run_args.py'
+        spec = importlib.util.spec_from_file_location('fes_tamago_run_args_verify_test', run_args_path)
+        run_args = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(run_args)
+
+        parser = run_args.build_parser(ROOT, 'test')
+        parsed = parser.parse_args([
+            'fpgaload',
+            '--board', 'de25-nano',
+            '--compiler', '/nonexistent/go',
+            '--output', str(ROOT / 'out/test-verify-arena'),
+            '--verify-menu-arena',
+        ])
+        self.assertTrue(parsed.verify_menu_arena)
+        build_source = (ROOT / 'platform/embedded/tamago/build.py').read_text()
+        self.assertIn("-X main.expectedVerifyMenuArena=1", build_source)
+        self.assertIn('"verify_menu_arena":verify_menu_arena', build_source)
 
 
 if __name__ == '__main__':

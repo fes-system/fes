@@ -13,13 +13,14 @@ import (
 // maxPath leaves room under the smallest sun_path limit FES builds for.
 const maxPath = 100
 
-// Path returns name inside a fresh private directory that is removed when
-// the test ends. It uses os.TempDir when the result fits, else /tmp.
-func Path(t testing.TB, name string) string {
+// Dir returns a fresh private directory removed when the test ends, short enough
+// for reserve (such as a socket name or nested temp socket path) to fit within
+// maxPath. It uses os.TempDir when the result fits, else /tmp.
+func Dir(t testing.TB, reserve string) string {
 	t.Helper()
 	base := os.TempDir()
 	// MkdirTemp appends up to 10 digits to the pattern.
-	if len(filepath.Join(base, "fs-0123456789", name)) > maxPath {
+	if len(filepath.Join(base, "fs-0123456789", reserve)) > maxPath {
 		base = "/tmp"
 	}
 	dir, err := os.MkdirTemp(base, "fs-")
@@ -27,9 +28,18 @@ func Path(t testing.TB, name string) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	path := filepath.Join(dir, name)
-	if len(path) > maxPath {
-		t.Fatalf("unix socket path is %d bytes: %s", len(path), path)
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	return path
+	if reserved := filepath.Join(dir, reserve); len(reserved) > maxPath {
+		t.Fatalf("unix socket path is %d bytes: %s", len(reserved), reserved)
+	}
+	return dir
+}
+
+// Path returns name inside a fresh private directory that is removed when
+// the test ends. It uses os.TempDir when the result fits, else /tmp.
+func Path(t testing.TB, name string) string {
+	t.Helper()
+	return filepath.Join(Dir(t, name), name)
 }
