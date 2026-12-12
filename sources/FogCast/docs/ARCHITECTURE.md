@@ -2056,7 +2056,10 @@ dithered gradient background (`image.gradient`), bevelled panels
 grid. Those rooms draw the same layout in every theme, so each text colour
 goes through `room.ink` (`ui/rooms/theme_ink.go`): it stays when it reaches
 WCAG contrast 4.5 (3 for secondary text) on the surface under it, else the
-theme's own colour that reads there takes its place. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+theme's own colour that reads there takes its place. The built-in first-run
+setup rooms (`example.welcome`, `example.setup-controllers`,
+`example.setup-folders`, `example.setup-ready`) also inherit the active
+theme and route their text through `room.ink` via `families.ink`. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the

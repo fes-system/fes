@@ -153,11 +153,14 @@ local function player_row(x, y, w, h, badge, name, detail, muted, compact, teste
   local bw, bh = gfx.measure(badge, bs, true)
   bw = math.max(bw + 16, compact and 36 or 44)
   local by = y + pad
-  gfx.rect(x + pad, by, bw, bh + 8, muted and C.raised or C.accent)
-  gfx.text(badge, x + pad + (bw - gfx.measure(badge, bs, true)) / 2, by + 4, { size = bs, bold = true, color = muted and C.secondary or C.on_accent })
+  local badge_bg = muted and C.raised or C.accent
+  local badge_fg = F.ink(muted and C.secondary or C.on_accent, badge_bg, muted)
+  gfx.rect(x + pad, by, bw, bh + 8, badge_bg)
+  gfx.text(badge, x + pad + (bw - gfx.measure(badge, bs, true)) / 2, by + 4, { size = bs, bold = true, color = badge_fg })
   local tx = x + pad + bw + 14
   local ns = compact and 18 or 22
   local avail = w - (tx - x) - pad
+  local name_fg = F.ink(muted and C.secondary or C.text, C.surface, muted)
   if tested then
     local chip_s = compact and 13 or 15
     local tw, th = gfx.measure("Tested", chip_s, true)
@@ -169,13 +172,13 @@ local function player_row(x, y, w, h, badge, name, detail, muted, compact, teste
     local nw, nh = gfx.measure(name, ns, true)
     local chip_x = tx + math.min(nw, name_max) + gap
     local cy = y + pad - 2 + math.floor((nh - chip_h) / 2)
-    gfx.text(name, tx, y + pad - 2, { size = ns, bold = true, color = muted and C.secondary or C.text, max_w = name_max })
+    gfx.text(name, tx, y + pad - 2, { size = ns, bold = true, color = name_fg, max_w = name_max })
     gfx.rect(chip_x, cy, chip_w, chip_h, TESTED_BG)
-    gfx.text("Tested", chip_x + chip_pad, cy + math.floor((chip_h - th) / 2), { size = chip_s, bold = true, color = C.text })
+    gfx.text("Tested", chip_x + chip_pad, cy + math.floor((chip_h - th) / 2), { size = chip_s, bold = true, color = F.ink(C.text, TESTED_BG) })
   else
-    gfx.text(name, tx, y + pad - 2, { size = ns, bold = true, color = muted and C.secondary or C.text, max_w = avail })
+    gfx.text(name, tx, y + pad - 2, { size = ns, bold = true, color = name_fg, max_w = avail })
   end
-  gfx.text(detail, tx, y + pad + ns + (compact and 2 or 4), { size = compact and 14 or 17, color = C.secondary, max_w = avail })
+  gfx.text(detail, tx, y + pad + ns + (compact and 2 or 4), { size = compact and 14 or 17, color = F.ink(C.secondary, C.surface, true), max_w = avail })
 end
 
 -- A disc of rows, for the pad's grips.
@@ -239,7 +242,7 @@ local function pad_picture(x, y, w, h, p)
   for _, f in ipairs(faces) do
     local cx, cy = fc + f[2] * step, dcy + f[3] * step
     if g[f[1]] and g[f[1]] ~= "" then
-      glyph(g[f[1]], cx, cy, size, tone(f[1], C.raised))
+      glyph(g[f[1]], cx, cy, size, F.ink(tone(f[1], C.raised), C.dark))
     else
       disc(cx, cy, math.floor(size * 0.45), tone(f[1], C.raised))
     end
@@ -272,10 +275,10 @@ local function chip(text, x, y, size, filled)
   local h = th + math.floor(size * 0.5)
   if filled then
     gfx.rect(x, y, tw + pad * 2, h, C.accent)
-    gfx.text(text, x + pad, y + (h - th) / 2, { size = size, bold = true, color = C.on_accent })
+    gfx.text(text, x + pad, y + (h - th) / 2, { size = size, bold = true, color = F.ink(C.on_accent, C.accent) })
   else
     F.outline(x, y, tw + pad * 2, h, 2, C.secondary)
-    gfx.text(text, x + pad, y + (h - th) / 2, { size = size, bold = true, color = C.text })
+    gfx.text(text, x + pad, y + (h - th) / 2, { size = size, bold = true, color = F.ink(C.text, C.surface) })
   end
   return x + tw + pad * 2, h
 end
@@ -307,11 +310,11 @@ function draw()
   local inner = compact and 14 or 22
 
   if #pads == 0 then
-    gfx.text("Pick up a controller", m, y, { size = big, bold = true, color = C.text })
+    gfx.text("Pick up a controller", m, y, { size = big, bold = true, color = F.ink(C.text, C.background) })
     y = y + math.floor(big * 1.5)
-    y = S.text("Plug in a USB pad, or switch on a Bluetooth pad. FES names it and makes it Player 1.", m, y, left_w, body, C.text)
+    y = S.text("Plug in a USB pad, or switch on a Bluetooth pad. FES names it and makes it Player 1.", m, y, left_w, body, F.ink(C.text, C.background))
     y = y + (compact and 4 or 8)
-    y = S.text("No pad? The keyboard works everywhere: arrows move and Enter chooses.", m, y, left_w, small, C.secondary)
+    y = S.text("No pad? The keyboard works everywhere: arrows move and Enter chooses.", m, y, left_w, small, F.ink(C.secondary, C.background, true))
     y = y + (compact and 8 or 14)
     local note = "Bluetooth pad? Hold its pairing button until the light flashes quickly. FES pairs it by itself. Pads paired before connect when you switch them on."
     local pad = compact and 12 or 18
@@ -319,11 +322,11 @@ function draw()
     local note_h = #lines * math.floor(small * 1.35) + (compact and 16 or 24)
     gfx.rect(m, y, left_w, note_h, C.raised)
     F.outline(m, y, left_w, note_h, 2, C.divider)
-    S.text(note, m + pad, y + (compact and 8 or 12), left_w - pad * 2, small, C.text)
+    S.text(note, m + pad, y + (compact and 8 or 12), left_w - pad * 2, small, F.ink(C.text, C.raised))
 
     local bottom = pad_picture(px + inner, lay.top + inner, pw - inner * 2, math.floor(ph * 0.62), nil)
     local cx, ch = chip("Waiting", px + inner, bottom + inner, compact and 15 or 18, false)
-    gfx.text("Listening on USB and Bluetooth…", cx + 14, bottom + inner + (ch - body) / 2, { size = body - 2, color = C.text, max_w = px + pw - inner - cx - 14 })
+    gfx.text("Listening on USB and Bluetooth…", cx + 14, bottom + inner + (ch - body) / 2, { size = body - 2, color = F.ink(C.text, C.surface), max_w = px + pw - inner - cx - 14 })
     S.buttons(m, buttons_y, list, focus)
     S.footer(lay, "Enter continue with keyboard")
   else
@@ -337,7 +340,7 @@ function draw()
     local title = "Your controller is ready"
     if players == 1 then title = "Player " .. (3 - missing) .. " is ready" end
     if players >= 2 then title = "Players 1 and 2 are ready" end
-    gfx.text(title, m, y, { size = big, bold = true, color = C.text })
+    gfx.text(title, m, y, { size = big, bold = true, color = F.ink(C.text, C.background) })
     y = y + math.floor(big * 1.45)
     local row_h = compact and 56 or 72
     local gap = compact and 8 or 12
@@ -360,7 +363,7 @@ function draw()
     local ty = lay.top + inner
     local heading = "Try your buttons"
     if #pads > 1 then heading = heading .. "  ·  " .. (p.player > 0 and ("P" .. p.player) or "Menu") end
-    gfx.text(heading, px + inner, ty, { size = body, bold = true, color = C.text, max_w = pw - inner * 2 })
+    gfx.text(heading, px + inner, ty, { size = body, bold = true, color = F.ink(C.text, C.surface), max_w = pw - inner * 2 })
     ty = ty + math.floor(body * 1.6)
     local bottom = pad_picture(px + inner, ty, pw - inner * 2, math.floor(ph * 0.5), p)
     local line = pressed_line(p)
@@ -375,7 +378,7 @@ function draw()
     if not p.recognised and not p.mapped then
       hint = "FES doesn't know this pad yet, so it guesses its layout. If the buttons are wrong, Controller settings maps them one by one."
     end
-    S.text(hint, px + inner, cy + ch + (compact and 8 or 14), pw - inner * 2, small, C.secondary)
+    S.text(hint, px + inner, cy + ch + (compact and 8 or 14), pw - inner * 2, small, F.ink(C.secondary, C.surface, true))
 
     S.buttons(m, buttons_y, list, focus)
     local ok, back = confirm_back()

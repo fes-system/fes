@@ -486,7 +486,7 @@ local function draw_chip(text, x, cy, size, bg, fg)
   local h = th + math.floor(size * 0.45)
   local y = cy - math.floor(h / 2)
   gfx.rect(x - w, y, w, h, bg)
-  gfx.text(text, x - w + pad, y + (h - th) / 2, { size = size, bold = true, color = fg })
+  gfx.text(text, x - w + pad, y + (h - th) / 2, { size = size, bold = true, color = F.ink(fg, bg, fg == C.secondary) })
   return w
 end
 
@@ -602,12 +602,12 @@ function draw()
   elseif phase == "results" then
     headline = "Scan results"
   end
-  gfx.text(headline, m, y, { size = big, bold = true, color = C.text })
+  gfx.text(headline, m, y, { size = big, bold = true, color = F.ink(C.text, C.background) })
   y = y + math.floor(big * 1.32)
 
   local sub = "Choose a folder for each computer, on a USB drive, the SD card or a network share. FES only reads these folders; it never moves, renames or creates files."
   if err_note ~= "" then sub = err_note end
-  y = S.text(sub, m, y, w, sub_size, err_note ~= "" and C.accent or C.secondary)
+  y = S.text(sub, m, y, w, sub_size, F.ink(err_note ~= "" and C.accent or C.secondary, C.background, err_note == ""))
   y = y + (compact and 8 or 12)
 
   local buttons_y = lay.bottom - 20 - 48
@@ -635,22 +635,24 @@ function draw()
     local single_line = row_h < 42
     local pad = single_line and 4 or (row_h < 52 and 5 or 8)
     local chip_w = draw_chip(chip_label, m + w - pad - 4, ry + math.floor(row_h / 2), chip_size, chip_bg, chip_fg)
+    local row_text = F.ink(C.text, C.surface)
+    local row_sec = F.ink(C.secondary, C.surface, true)
     if single_line then
       local tx = m + 12
       local label_w = math.floor(w * 0.27)
       local text_y = ry + math.floor((row_h - name_size) / 2)
-      gfx.text(spec.label, tx, text_y, { size = name_size, bold = true, color = C.text, max_w = label_w })
+      gfx.text(spec.label, tx, text_y, { size = name_size, bold = true, color = row_text, max_w = label_w })
       local dx = tx + label_w + 12
       local davail = math.max(60, m + w - pad - chip_w - 16 - dx)
-      gfx.text(detail, dx, text_y + math.floor((name_size - detail_size) / 2), { size = detail_size, color = C.secondary, max_w = davail })
+      gfx.text(detail, dx, text_y + math.floor((name_size - detail_size) / 2), { size = detail_size, color = row_sec, max_w = davail })
     else
       local mw = math.floor((row_h - pad * 2) * 1.35)
       F.mark(spec.fam, m + pad, ry + pad, mw, row_h - pad * 2)
       local tx = m + pad + mw + 16
       local avail = math.max(80, m + w - pad - chip_w - 20 - tx)
       local text_y = ry + (row_h < 52 and 4 or math.floor(row_h * 0.16))
-      gfx.text(spec.label, tx, text_y, { size = name_size, bold = true, color = C.text, max_w = avail })
-      gfx.text(detail, tx, text_y + name_size + (row_h < 52 and 2 or 6), { size = detail_size, color = C.secondary, max_w = avail })
+      gfx.text(spec.label, tx, text_y, { size = name_size, bold = true, color = row_text, max_w = avail })
+      gfx.text(detail, tx, text_y + name_size + (row_h < 52 and 2 or 6), { size = detail_size, color = row_sec, max_w = avail })
     end
   end
 

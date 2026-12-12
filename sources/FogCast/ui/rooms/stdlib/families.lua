@@ -44,6 +44,14 @@ if rt.name ~= "" and rt.name ~= "default" then
 end
 local C = M.colors
 
+-- Picks a readable ink for text on a drawn #hex surface across themes.
+function M.ink(color, surface, dim)
+  if room.ink then
+    return room.ink(color, surface, dim)
+  end
+  return color
+end
+
 -- Muted motif grounds. A family without its own art picks one by id.
 local GROUNDS = { "#7097A8", "#9690B5", "#E08A63", "#8DB07A", "#D9B45A", "#6E8F80" }
 M.grounds = GROUNDS
@@ -833,21 +841,21 @@ function M.plain_mark(f, x, y, w, h, min_size)
 end
 
 -- The shared state chip: Ready filled, Unavailable a raised plate with a
--- leading bar, Checking outlined.
-function M.chip(label, x, y, size)
+-- leading bar, Checking outlined. bg is the surface under an outlined chip.
+function M.chip(label, x, y, size, bg)
   local tw, th = M.measure(label, size, true)
   local pad = math.floor(size * 0.55)
   local h = th + math.floor(size * 0.5)
   if label == "Ready" then
     gfx.rect(x, y, tw + pad * 2, h, C.accent)
-    M.text(label, x + pad, y + (h - th) / 2, size, true, C.on_accent)
+    M.text(label, x + pad, y + (h - th) / 2, size, true, M.ink(C.on_accent, C.accent))
   elseif label == "Unavailable" then
     gfx.rect(x, y, tw + pad * 2 + 5, h, C.raised)
     gfx.rect(x, y, 5, h, C.dark)
-    M.text(label, x + 5 + pad, y + (h - th) / 2, size, true, C.text)
+    M.text(label, x + 5 + pad, y + (h - th) / 2, size, true, M.ink(C.text, C.raised))
   else
     M.outline(x, y, tw + pad * 2, h, 2, C.secondary)
-    M.text(label, x + pad, y + (h - th) / 2, size, true, C.text)
+    M.text(label, x + pad, y + (h - th) / 2, size, true, M.ink(C.text, bg or C.surface))
   end
 end
 
@@ -862,15 +870,15 @@ function M.header(m, hh, title)
   gfx.rect(m, my + bar * 1.5, bar * 3, bar, C.accent)
   gfx.rect(m, my + bar * 3, bar * 1.6, bar, C.accent)
   local fw, th = M.measure("FES", 28, true)
-  M.text("FES", m + bar * 3 + 12, (hh - th) / 2, 28, true, C.text)
+  M.text("FES", m + bar * 3 + 12, (hh - th) / 2, 28, true, M.ink(C.text, C.background))
   local fx = m + bar * 3 + 12 + fw + 18
   gfx.rect(fx, hh * 0.3, 2, hh * 0.4, C.divider)
   local tw, rh = M.measure(title, 22)
-  M.text(title, fx + 18, (hh - rh) / 2, 22, nil, C.text)
+  M.text(title, fx + 18, (hh - rh) / 2, 22, nil, M.ink(C.text, C.background))
   local kit = room.kit_name()
   if kit ~= "" then
     local _, kh = M.measure(kit, 16)
-    M.text(kit, fx + 18 + tw + 16, (hh - kh) / 2 + 2, 16, nil, C.secondary)
+    M.text(kit, fx + 18 + tw + 16, (hh - kh) / 2 + 2, 16, nil, M.ink(C.secondary, C.background, true))
   end
 end
 

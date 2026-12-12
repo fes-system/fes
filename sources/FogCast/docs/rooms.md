@@ -239,8 +239,10 @@ on `surface` (one of those names, a `#hex` colour, or a list of them for text
 that spans several, such as a band of a gradient), else the theme colour that
 reads best on all of them. A room that draws one layout in every theme passes its text
 colours through it, as stdlib `retro` does with `retro.text`'s `on` and
-`dim` options; Home, Game info and the system view do, and a test checks
-their text in every built-in theme.
+`dim` options; Home, Game info, the system view, and the first-run setup
+rooms (`example.welcome`, `example.setup-controllers`, `example.setup-folders`,
+`example.setup-ready`) do, and tests check their text in every built-in
+theme.
 
 ### `gfx` (inside `draw` only, except `measure`)
 

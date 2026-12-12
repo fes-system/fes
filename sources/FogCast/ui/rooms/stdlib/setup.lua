@@ -34,14 +34,14 @@ function M.header(lay, title)
   end
   local label = "Step " .. step .. " of " .. steps
   local tw, th = gfx.measure(label, 18)
-  gfx.text(label, bx - 16 - tw, (lay.header - th) / 2, { size = 18, color = C.secondary })
+  gfx.text(label, bx - 16 - tw, (lay.header - th) / 2, { size = 18, color = F.ink(C.secondary, C.background, true) })
 end
 
 -- The footer band and its hint, right-aligned.
 function M.footer(lay, hint)
   gfx.rect(0, lay.bottom, room.width, 2, C.divider)
   local _, th = gfx.measure(hint, 18)
-  gfx.text(hint, lay.margin, lay.bottom + (lay.footer - th) / 2, { size = 18, color = C.secondary, max_w = room.width - lay.margin * 2, align = "right" })
+  gfx.text(hint, lay.margin, lay.bottom + (lay.footer - th) / 2, { size = 18, color = F.ink(C.secondary, C.background, true), max_w = room.width - lay.margin * 2, align = "right" })
 end
 
 -- A row of buttons from x along y. Each is {prompt, label, filled}; focus
@@ -59,10 +59,11 @@ function M.buttons(x, y, list, focus)
       gfx.rect(x, y, w, h, C.surface)
       F.outline(x, y, w, h, 2, C.divider)
     end
-    gfx.text(text, x + 18, y + (h - th) / 2, { size = size, bold = true, color = b.filled and C.on_accent or C.text })
+    local ink = b.filled and F.ink(C.on_accent, C.accent) or F.ink(C.text, C.surface)
+    gfx.text(text, x + 18, y + (h - th) / 2, { size = size, bold = true, color = ink })
     if focus == i then
       F.outline(x - 5, y - 5, w + 10, h + 10, 3, C.accent)
-      if b.filled then F.outline(x + 3, y + 3, w - 6, h - 6, 2, C.on_accent) end
+      if b.filled then F.outline(x + 3, y + 3, w - 6, h - 6, 2, ink) end
     end
     gfx.hit("button:" .. i, x, y, w, h)
     x = x + w + 16
