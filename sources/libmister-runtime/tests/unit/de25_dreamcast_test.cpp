@@ -20,6 +20,10 @@ using namespace mister_test::de25_menu;
 // request or explicit Stop should be needed to discover a memory fault.
 struct Mailbox final : Mmio {
     std::atomic<unsigned> status{1}, polls{0}, health_reads{0};
+    std::atomic<unsigned> pixel_reads{0};
+    unsigned id = 0x46425231, control = 13, size = 1u << 20, base = 0;
+    unsigned fault_after = 0, slow_us = 0;
+    std::vector<unsigned> seeks;
     unsigned cursor = 0, clears = 0, starts = 0, verified = 0;
     bool claimed = false, fail_clear = false, stuck = false;
 
@@ -39,7 +43,17 @@ struct Mailbox final : Mmio {
                     ++health_reads;
                     cursor = 0x02000000;
                 }
-            } else if (cursor == 0x02000000) *value = 7; // pixels, not status
+            } else if (cursor == 28) *value = id;
+            else if (cursor == 12) *value = control;
+            else if (cursor == 16) *value = size;
+            else if (cursor == 20) *value = base;
+            else if (cursor >= 0x02000000 && cursor < 0x02800000) {
+                if (slow_us) std::this_thread::sleep_for(std::chrono::microseconds(slow_us));
+                if (++pixel_reads == fault_after) status = 7;
+                static constexpr std::uint32_t pattern[] = {0x04030201, 0x08070605, 0x0c0b0a09};
+                *value = control == 5 ? 0x07e0f800 : pattern[((cursor-0x02000000)/4)%3];
+                cursor += 4;
+            }
             else if (cursor == 24) *value = fail_clear ? 0x57524103 : 0x57524102;
             else {
                 assert(cursor >= 0x800000 && cursor < 0xa20000);
@@ -56,7 +70,10 @@ struct Mailbox final : Mmio {
     {
         if (offset == DreamcastGdromHost::cpu_base + 0x34) {
             if (value == 0x434c414d) claimed = true;
-            else cursor = value;
+            else {
+                if (value >= 0x02000000) seeks.push_back(value);
+                cursor = value;
+            }
         } else {
             assert(offset == DreamcastGdromHost::cpu_base + 0x38 && claimed);
             if (cursor >= 0x800000) cursor += 4;
@@ -134,6 +151,77 @@ struct Session {
     }
 };
 
+DreamcastFrame Snapshot(Session& s)
+{
+    std::future<DreamcastFrame> reply;
+    assert(s.driver.QueueFrame(&reply).ok());
+    assert(reply.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+    return reply.get();
+}
+
+void CaptureFields()
+{
+    for (unsigned control : {5u, 9u, 13u}) {
+        Session s;
+        s.box.control = control;
+        s.box.size = 98 | (1 << 10) | (4 << 20); // 99 words, two rows, three words of padding
+        s.box.base = 0x01000000; // odd field
+        s.box.slow_us = 60;
+        s.Start();
+        const unsigned reads = s.box.health_reads;
+        const auto frame = Snapshot(s);
+        assert(frame.error.ok() && s.box.health_reads >= reads + 3 && !s.reports);
+        std::string expected = "P6\n" + std::to_string(396 / (1 + (control >> 2))) + " 2\n255\n";
+        for (unsigned i = 0; i < 66; ++i) {
+            if (control == 5) for (unsigned k = 0; k < 3; ++k)
+                expected += std::string("\xff\0\0\0\xff\0", 6);
+            if (control == 9) expected += "\3\2\1\6\5\4\11\10\7\14\13\12";
+            if (control == 13) expected += "\3\2\1\7\6\5\13\12\11";
+        }
+        assert(frame.ppm == expected);
+        assert((s.box.seeks == std::vector<unsigned>{0x2000000,0x2000180,0x2000198,0x2000318}));
+        assert(s.driver.Quiesce(s.context, 1000).error.ok());
+    }
+    for (int bad = 0; bad < 6; ++bad) {
+        Session s;
+        if (bad == 0) s.box.id = 0xffffffff;
+        if (bad == 1) s.box.control = 0;
+        if (bad == 2) s.box.control = 9; // incomplete BGR triple
+        if (bad == 3) s.box.base = 2;
+        if (bad == 4) s.box.base = 0x800000;
+        if (bad == 5) s.box.size = 0;
+        s.Start();
+        const auto frame = Snapshot(s);
+        assert(!frame.error.ok() && frame.ppm.empty() && !s.box.pixel_reads && !s.reports);
+        assert(s.driver.Quiesce(s.context, 1000).error.ok());
+    }
+}
+
+void CaptureInterrupted()
+{
+    for (bool fault : {false,true}) {
+        Session s;
+        s.box.size = (1 << 20) | (1023 << 10) | 1023;
+        s.box.slow_us = 10;
+        if (fault) s.box.fault_after = 3;
+        std::future<DreamcastFrame> reply, second;
+        assert(!s.driver.QueueFrame(&reply).ok());
+        s.Start();
+        auto report = s.fault.get_future();
+        assert(s.driver.QueueFrame(&reply).ok());
+        assert(s.driver.QueueFrame(&second).code == ErrorCode::busy);
+        if (fault) {
+            assert(report.wait_for(std::chrono::seconds(1)) == std::future_status::ready);
+            assert(report.get().observed == "dreamcast_memory_fault");
+            assert(!s.driver.QueueFrame(&second).ok());
+        }
+        assert(s.driver.Quiesce(s.context, 1000).error.ok());
+        auto frame = reply.get();
+        assert(!frame.error.ok() && frame.ppm.empty() && s.reports == unsigned(fault));
+        assert(!s.driver.QueueFrame(&second).ok());
+    }
+}
+
 void FaultAndColdRestart()
 {
     Session s;
@@ -163,6 +251,8 @@ void FaultAndColdRestart()
 
 int main()
 {
+    CaptureFields();
+    CaptureInterrupted();
     FaultAndColdRestart();
     Session invalid;
     invalid.Start();

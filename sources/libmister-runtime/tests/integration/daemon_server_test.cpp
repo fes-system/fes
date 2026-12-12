@@ -1272,6 +1272,51 @@ unsigned SlotOf(const std::string& line)
 {
  const auto at=line.find("\"slot\":");assert(at!=std::string::npos);return unsigned(line[at+7]-'0');
 }
+void TestDreamcastFrameExchange()
+{
+#ifdef __linux__
+    using namespace mister::daemon;
+    TempDirectory temporary;
+    Fixture fixture;
+    fixture.Start();
+    const auto path = temporary.Entry("runtime.sock");
+    RunningServer server(fixture.runtime, path);
+    auto& hardware = fixture.hardware;
+    hardware.core_info.declared_core = hardware.core_info.descriptor.core.id = "fes.dreamcast";
+    hardware.core_info.descriptor.core.system = "dc";
+    hardware.core_result.observed_core = "fes.dreamcast";
+    assert(fixture.runtime.LoadDreamcastCore("/package", kPackageId, {"/bios", "/disc.gdi", ""}).ok());
+    const auto active = fixture.runtime.status();
+    const auto request = std::string(R"({"protocol":2,"operation":"dreamcast_framebuffer","runtime_instance":")") +
+        active.runtime_instance + R"(","package_id":")" + kPackageId + R"(","expected_generation":)" +
+        std::to_string(active.generation) + "}";
+    const std::string ppm = std::string("P6\n1 1\n255\n") + std::string("\0\xff\0",3);
+    hardware.on_dreamcast_frame = [&](std::future<mister::DreamcastFrame>* reply) {
+        std::promise<mister::DreamcastFrame> p;
+        *reply = p.get_future();
+        p.set_value({{}, ppm});
+    };
+    for (bool running : {true,false}) {
+        const int socket = Connect(path);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        assert(SendFrame(socket, request, -1, deadline).ok());
+        ReceivedFrame frame;
+        assert(ReceiveFrame(socket, deadline, &frame).ok());
+        assert(close(socket) == 0);
+        Contains(frame.line, running ? "\"ok\":true" : "\"ok\":false");
+        assert(frame.fds.size() == (running ? 1u : 0u));
+        if (running) {
+            char buffer[64];
+            const int fd = frame.fds[0];
+            assert(read(fd, buffer, sizeof(buffer)) == ssize_t(ppm.size()));
+            assert(std::string(buffer, ppm.size()) == ppm);
+            assert(pwrite(fd, buffer, 1, 0) < 0 && ftruncate(fd, 0) < 0);
+            assert(fixture.runtime.StopDreamcast().ok());
+        }
+    }
+#endif
+}
+
 void TestMenuGrantAndSlotExchange()
 {
  using namespace mister::daemon;
@@ -1657,6 +1702,7 @@ int main()
  TestSessionDescriptorExchangeDoesNotFollowReopenedPlane();
  TestMenuPatternClientAgainstDaemon();
  TestMenuMultipleAndTruncatedDescriptorsClose();
+ TestDreamcastFrameExchange();
  TestMenuGrantAndSlotExchange();
  TestMenuBlitterGrantTakesCpuCommitsUntilAList();
  TestMenuPreparationDeadlineAndCommitDisconnect();

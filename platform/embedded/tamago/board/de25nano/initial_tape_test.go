@@ -168,6 +168,21 @@ func (c *tapeC64Fixture) WithC64PickerBatch(uint64, func(computer.IO) error) err
 	return nil
 }
 
+func (c *tapeC64Fixture) WithMenuCSRBatch(uint64, func(func(uint32) (uint32, error), func(uint32, uint32) error) error) error {
+	c.calls = append(c.calls, "menu")
+	return nil
+}
+
+type tapeMenuOnlyFixture struct {
+	tapeCPUFixture
+	calls int
+}
+
+func (c *tapeMenuOnlyFixture) WithMenuCSRBatch(uint64, func(func(uint32) (uint32, error), func(uint32, uint32) error) error) error {
+	c.calls++
+	return nil
+}
+
 func TestInitialTapeKeepsBothC64LiveApertures(t *testing.T) {
 	base := &tapeC64Fixture{}
 	cpu, err := selectProgramCPU(base, func() (*nativefabric.InitialTapeArena, error) { return nil, errors.New("unused") }, true, true)
@@ -178,13 +193,34 @@ func TestInitialTapeKeepsBothC64LiveApertures(t *testing.T) {
 	if !ok {
 		t.Fatal("initial tape wrapper hid the C64 live apertures")
 	}
+	menu, ok := cpu.(menuCSRBatcher)
+	if !ok {
+		t.Fatal("initial tape wrapper hid menuCSRBatcher")
+	}
 	if err := live.WithC64PickerBatch(0x20010300, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := live.WithLiveMediaBatch(0x20010300, nil); err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(base.calls) != "[picker media]" {
+	if err := menu.WithMenuCSRBatch(0x20000000, nil); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(base.calls) != "[picker media menu]" {
 		t.Fatal(base.calls)
+	}
+
+	minBase := &tapeMenuOnlyFixture{}
+	minCPU, err := selectProgramCPU(minBase, func() (*nativefabric.InitialTapeArena, error) { return nil, errors.New("unused") }, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := minCPU.(nativefabric.InitialTapePlatform); !ok {
+		t.Fatal("minimal wrapper hid InitialTapePlatform")
+	}
+	if minMenu, ok := minCPU.(menuCSRBatcher); !ok {
+		t.Fatal("minimal wrapper hid menuCSRBatcher")
+	} else if err := minMenu.WithMenuCSRBatch(0x20000000, nil); err != nil || minBase.calls != 1 {
+		t.Fatalf("unexpected minimal menu batch result: err=%v calls=%d", err, minBase.calls)
 	}
 }

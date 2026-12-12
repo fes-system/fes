@@ -103,7 +103,10 @@ local function build_list()
   for i = #list, 1, -1 do list[i] = nil end
   for _, family in ipairs(systems.families) do
     local art = ART[family.id]
-    if not art then
+    if art and art.icon then
+      -- The catalog icon can still be downloading at the first draw.
+      image.prefetch_stdlib(art.icon)
+    elseif not art then
       art = setmetatable({ mark = family.variants[1].mark, short = family.label, ground_key = family.id }, LAZY_GROUND)
     end
     -- The catalog icon of the family's first model that has one wins over
@@ -217,6 +220,13 @@ function M.games(f)
   local n = titles[f.id] or 0
   if n == 0 and not capped[f.id] then return "No games yet" end
   return count_line(n, capped[f.id])
+end
+
+-- The family's number of titles and whether the count is capped, or nil
+-- while the library is unknown.
+function M.title_count(f)
+  if not titles or not known[f.id] then return nil end
+  return titles[f.id] or 0, capped[f.id] == true
 end
 
 -- "4 models: ZX81, ZX80, TS1000, TS1500", or the one model's name.
@@ -837,7 +847,8 @@ function M.plain_mark(f, x, y, w, h, min_size)
   gfx.rect(x, y, w, h, art.ground)
   local size = math.max(min_size or 20, math.min(math.floor(h * 0.55), math.floor(w / (#art.mark * 0.62 + 0.5))))
   local tw, th = M.measure(art.mark, size, true)
-  M.text(art.mark, x + (w - tw) / 2, y + (h - th) / 2, size, true, FALLBACK_INK)
+  -- A theme's own grounds can be dark, so the mark takes an ink that reads.
+  M.text(art.mark, x + (w - tw) / 2, y + (h - th) / 2, size, true, M.ink(FALLBACK_INK, art.ground))
 end
 
 -- The shared state chip: Ready filled, Unavailable a raised plate with a

@@ -2,6 +2,7 @@
 package smp
 
 import (
+	"bytes"
 	"errors"
 	"reflect"
 	"sync"
@@ -310,7 +311,7 @@ func TestPoolStartParallelBandsRGBAScanoutAndShutdown(t *testing.T) {
 		t.Fatalf("expected 4 parallel bands with fence and local work: tags=%v fences=%d local=%d", seenTags, b.fences, b.localCalls)
 	}
 
-	// Exercise ConvertRGBAToXRGB host orchestration with real buffer addresses.
+	// Exercise ConvertRGBAToXRGB single-worker Cortex-A76 dispatch (no concurrent CPU 0 write bursts).
 	srcRGBA := make([]byte, 32*64*4)
 	dstXRGB := make([]byte, 32*64*4)
 	if err := pool.ConvertRGBAToXRGB(
@@ -320,8 +321,27 @@ func TestPoolStartParallelBandsRGBAScanoutAndShutdown(t *testing.T) {
 	); err != nil {
 		t.Fatalf("ConvertRGBAToXRGB: %v", err)
 	}
-	if argSeen.Load() != 4 {
-		t.Fatalf("ConvertRGBAToXRGB dispatched %d bands, want 4", argSeen.Load())
+	if argSeen.Load() != 1 {
+		t.Fatalf("ConvertRGBAToXRGB dispatched %d workers, want 1", argSeen.Load())
+	}
+	for _, bandRows := range []int{16, 120} {
+		beforeSeen := argSeen.Load()
+		bandBuf := make([]byte, 32*bandRows*4)
+		if err := pool.ConvertRGBAToXRGB(
+			uintptr(unsafe.Pointer(&bandBuf[0])), 32*4,
+			uintptr(unsafe.Pointer(&bandBuf[0])), 32*4,
+			32, bandRows,
+		); err != nil {
+			t.Fatalf("ConvertRGBAToXRGB(%d rows): %v", bandRows, err)
+		}
+		if argSeen.Load() != beforeSeen+1 {
+			t.Fatalf("ConvertRGBAToXRGB(%d rows) did not dispatch to a single worker: got %d", bandRows, argSeen.Load()-beforeSeen)
+		}
+	}
+	workers := pool.Workers()
+	if workers[0].JobsCompleted != 4 || workers[1].JobsCompleted != 2 || workers[2].JobsCompleted != 1 {
+		t.Fatalf("unexpected worker job counts after ParallelBands + ConvertRGBAToXRGB: [%d,%d,%d]",
+			workers[0].JobsCompleted, workers[1].JobsCompleted, workers[2].JobsCompleted)
 	}
 	runtimeKeep := len(srcRGBA) + len(dstXRGB)
 	if runtimeKeep == 0 {
@@ -602,5 +622,95 @@ func TestPoolConvertRGBAToXRGBDual(t *testing.T) {
 	}
 	if b3.localCalls != 1 || b3.fences != 1 {
 		t.Fatalf("expected single-core ExecLocal+fence (1,1), got (%d,%d)", b3.localCalls, b3.fences)
+	}
+}
+
+func TestPoolCopyBytes(t *testing.T) {
+	src := make([]byte, 512)
+	dst := make([]byte, 512)
+	for i := range src {
+		src[i] = byte(i*13 + 7)
+	}
+	srcBase := uint64(uintptr(unsafe.Pointer(&src[0])))
+	dstBase := uint64(uintptr(unsafe.Pointer(&dst[0])))
+
+	var copyCalls atomic.Int32
+	copyKernel := Kernel{
+		Name:  "copy_stub",
+		Entry: 1,
+		HostFunc: func(d, s, words, _ uint64) uint64 {
+			copyCalls.Add(1)
+			sOff := int(s - srcBase)
+			dOff := int(d - dstBase)
+			copy(dst[dOff:dOff+int(words)*4], src[sOff:sOff+int(words)*4])
+			return words
+		},
+	}
+
+	b := newFakeBackend(MaxWorkers, map[uint64]Kernel{
+		uint64(KernelCopyWords().Entry): copyKernel,
+	})
+	pool, err := NewPool(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := pool.Start(DE25NanoTargets(0)); err != nil || n != 3 {
+		t.Fatalf("Start=(%d, %v)", n, err)
+	}
+	if err := pool.CopyBytes(uintptr(dstBase), uintptr(srcBase), 0); err != nil {
+		t.Fatalf("CopyBytes(0): %v", err)
+	}
+	if copyCalls.Load() != 0 {
+		t.Fatalf("CopyBytes(0) unexpectedly ran kernel %d times", copyCalls.Load())
+	}
+	if err := pool.CopyBytes(uintptr(dstBase), uintptr(srcBase), 6); err == nil {
+		t.Fatal("expected error for non-word-multiple copy size")
+	}
+	if err := pool.CopyBytes(0, uintptr(srcBase), 16); err == nil {
+		t.Fatal("expected error for zero dst")
+	}
+	if err := pool.CopyBytes(uintptr(dstBase), uintptr(srcBase), len(src)); err != nil {
+		t.Fatalf("CopyBytes: %v", err)
+	}
+	if copyCalls.Load() != 1 || b.localCalls != 0 || !bytes.Equal(dst, src) {
+		t.Fatalf("CopyBytes mismatch: calls=%d local=%d equal=%t", copyCalls.Load(), b.localCalls, bytes.Equal(dst, src))
+	}
+	workers := pool.Workers()
+	if workers[0].JobsCompleted != 1 || workers[1].JobsCompleted != 0 || workers[2].JobsCompleted != 0 {
+		t.Fatalf("expected Cortex-A76 worker dispatch [1,0,0], got [%d,%d,%d]",
+			workers[0].JobsCompleted, workers[1].JobsCompleted, workers[2].JobsCompleted)
+	}
+	if err := pool.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	b.wg.Wait()
+	if err := pool.CopyBytes(uintptr(dstBase), uintptr(srcBase), len(src)); !errors.Is(err, ErrPoolClosed) {
+		t.Fatalf("CopyBytes after Shutdown=%v, want ErrPoolClosed", err)
+	}
+
+	// Zero-worker fallback runs locally with write fence.
+	dst2 := make([]byte, 64)
+	dst2Base := uint64(uintptr(unsafe.Pointer(&dst2[0])))
+	b2 := newFakeBackend(MaxWorkers, map[uint64]Kernel{
+		uint64(KernelCopyWords().Entry): Kernel{
+			Name:  "copy_stub_local",
+			Entry: 1,
+			HostFunc: func(d, s, words, _ uint64) uint64 {
+				sOff := int(s - srcBase)
+				dOff := int(d - dst2Base)
+				copy(dst2[dOff:dOff+int(words)*4], src[sOff:sOff+int(words)*4])
+				return words
+			},
+		},
+	})
+	pool2, err := NewPool(b2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pool2.CopyBytes(uintptr(dst2Base), uintptr(srcBase), len(dst2)); err != nil {
+		t.Fatalf("single-core CopyBytes: %v", err)
+	}
+	if b2.localCalls != 1 || b2.fences != 1 || !bytes.Equal(dst2, src[:len(dst2)]) {
+		t.Fatalf("single-core CopyBytes mismatch: local=%d fences=%d equal=%t", b2.localCalls, b2.fences, bytes.Equal(dst2, src[:len(dst2)]))
 	}
 }

@@ -25,7 +25,8 @@ def digest(value, size=64):
 
 
 class MenuTrace:
-    def __init__(self, contract):
+    def __init__(self, contract, *, sampled=False):
+        require(type(sampled) is bool, 'sampled menu trace option must be boolean')
         require(type(contract) is dict and set(contract) == HASHES | {'identity', 'owner'},
                 'independently checked complete menu source contract required')
         require(all(digest(contract[k]) for k in HASHES) and number(contract['owner'], MAX_U64)
@@ -41,6 +42,7 @@ class MenuTrace:
                 and digest(identity['PackageID']) and digest(identity['BuildID'], 32)
                 and digest(identity['ProgrammedSHA256']), 'unsupported selected menu identity')
         self._contract = copy.deepcopy(contract)
+        self._sampled = sampled
         self._rows = []
         self._menu = 0
         self._opened = None
@@ -96,12 +98,17 @@ class MenuTrace:
                 if self._return is not None:
                     require(row['source_generation'] >= self._return['Generation']+3, 'menu omitted owned SD return/containment')
             else:
-                require(row['menu'] == self._menu and row['opened'] == self._opened
-                        and row['frames'] == self._last['frames']+1, 'menu frame skipped, replayed or changed owner')
+                if self._sampled:
+                    require(row['menu'] == self._menu and row['opened'] == self._opened
+                            and row['frames'] > self._last['frames'], 'menu frame replayed or changed owner')
+                else:
+                    require(row['menu'] == self._menu and row['opened'] == self._opened
+                            and row['frames'] == self._last['frames']+1, 'menu frame skipped, replayed or changed owner')
             self._menu, self._opened = row['menu'], copy.deepcopy(row['opened'])
         else:
             require(self._opened is not None and row['menu'] == self._menu and row['opened'] == self._opened
-                    and row['frames'] == self._last['frames'] and row['frame'] == self._last['frame'],
+                    and (row['frames'] >= self._last['frames'] and (row['frames'] > self._last['frames'] or row['frame'] == self._last['frame'])
+                         if self._sampled else row['frames'] == self._last['frames'] and row['frame'] == self._last['frame']),
                     'return has no matching displayed menu')
             self._bridge(row['after'], row['source_generation']+3, 15, True)
             self._return, self._opened = copy.deepcopy(row['after']), None

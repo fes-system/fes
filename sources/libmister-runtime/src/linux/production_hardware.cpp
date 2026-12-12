@@ -333,6 +333,8 @@ public:
 	Error AttachROMsBitstream(AdmittedCorePackage* package, const std::string& path,
 		const CoreROMLinks& links) override
 	{ return hardware_->AttachROMsBitstream(package, path, links); }
+	Error QueueDreamcastFrame(std::future<DreamcastFrame>* result) override
+	{ return hardware_->QueueDreamcastFrame(result); }
 	Error PrepareDreamcast(AdmittedCorePackage* package, const DreamcastLaunchFiles& files) override
 	{ return hardware_->PrepareDreamcast(package, files); }
 

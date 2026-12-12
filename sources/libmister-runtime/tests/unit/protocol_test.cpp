@@ -906,6 +906,14 @@ void TestDreamcastWipProtocol()
 	assert(!Parse(launch.substr(0, launch.size()-1) + ",\"writable\":true}", &request).ok());
 	assert(Parse("{\"protocol\":2,\"operation\":\"stop_dreamcast\"}", &request).ok());
 	assert(request.operation == Operation::stop_dreamcast);
+	const auto prefix = std::string(R"({"protocol":2,"operation":"dreamcast_framebuffer","runtime_instance":")")
+		+ std::string(32,'1') + R"(","package_id":")" + id + R"(","expected_generation":)";
+	assert(Parse(prefix+"2}", &request).ok());
+	assert(request.operation == Operation::dreamcast_framebuffer && request.package_id == id &&
+		request.expected_generation == 2 && request.runtime_instance == std::string(32,'1'));
+	assert(!Parse(prefix+"0}", &request).ok());
+	assert(!Parse(prefix+"2,\"address\":0}", &request).ok());
+	assert(!Parse(R"({"protocol":2,"operation":"dreamcast_framebuffer"})", &request).ok());
 	assert(!Parse("{\"protocol\":2,\"operation\":\"stop_dreamcast\",\"force\":true}", &request).ok());
 }
 

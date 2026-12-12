@@ -296,7 +296,12 @@ func (s *Software) Draw(tex Texture, src *Rect, dst Rect) {
 			}
 		} else {
 			for i, so := range xs {
-				blendOver(dstRow, i*4, srcRow[so], srcRow[so+1], srcRow[so+2], srcRow[so+3])
+				a := srcRow[so+3]
+				if a == 255 {
+					copy(dstRow[i*4:i*4+4], srcRow[so:so+4])
+				} else if a != 0 {
+					blendOver(dstRow, i*4, srcRow[so], srcRow[so+1], srcRow[so+2], a)
+				}
 			}
 		}
 	}
@@ -393,7 +398,12 @@ func (s *Software) blitCopy(bm *swBitmap, srcX, srcY, x0, y0, x1, y1, dstX, dstY
 			copy(dstRow, srcRow)
 		} else {
 			for i := 0; i < rowBytes; i += 4 {
-				blendOver(dstRow, i, srcRow[i], srcRow[i+1], srcRow[i+2], srcRow[i+3])
+				a := srcRow[i+3]
+				if a == 255 {
+					copy(dstRow[i:i+4], srcRow[i:i+4])
+				} else if a != 0 {
+					blendOver(dstRow, i, srcRow[i], srcRow[i+1], srcRow[i+2], a)
+				}
 			}
 		}
 	}

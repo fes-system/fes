@@ -400,6 +400,7 @@ type App struct {
 	roomStack           []*rooms.Instance
 	roomFrame           rooms.Frame
 	roomErr             string
+	roomStartup         roomStartup
 	homeRecovery        homeRecovery
 	roomWasParked       bool
 	roomDuringPlay      bool

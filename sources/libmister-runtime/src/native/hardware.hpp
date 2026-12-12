@@ -174,6 +174,7 @@ public:
 	Error AttachROMBitstream(AdmittedCorePackage*, const std::string&, const CoreROMLink&) override;
 	Error AttachFirmwareSource(AdmittedCorePackage*, const std::string&, const CoreROMLink&) override;
 	Error AttachROMsBitstream(AdmittedCorePackage*, const std::string&, const CoreROMLinks&) override;
+	Error QueueDreamcastFrame(std::future<DreamcastFrame>*) override;
 	Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&) override;
 	Error RecheckProgrammedBitstream(AdmittedCorePackage*) override;
 	Capabilities capabilities() const override;

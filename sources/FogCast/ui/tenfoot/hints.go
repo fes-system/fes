@@ -320,6 +320,9 @@ func (s Snapshot) headerHintWords() string {
 		}
 	}
 	if s.Room.Open {
+		if s.Room.Starting {
+			return ""
+		}
 		if s.Room.Err != "" {
 			return backWord(kind) + " home"
 		}

@@ -4,6 +4,11 @@
 #include "daemon/controller.hpp"
 
 #include <utility>
+#ifdef __linux__
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 #include "daemon/protocol.hpp"
 #include "native/diagnostic.hpp"
@@ -49,6 +54,8 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
   result=runtime_.ConfigureMenuPackage(request.package_path,request.package_id);break;
  case Operation::session_display:
   result=runtime_.SetSessionDisplay(request.expected_package_id,request.expected_generation,request.visible,request.launcher_focus);break;
+ case Operation::dreamcast_framebuffer:
+  result={ErrorCode::invalid_request,"framebuffer requires a descriptor exchange","request"};break;
  case Operation::menu_frame_grant:
  case Operation::menu_frame_begin:
  case Operation::menu_frame_commit:
@@ -254,6 +261,27 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 void Controller::RunDeferred(Deferred deferred)
 {
 	if (deferred == Deferred::idle_display_health) runtime_.CheckIdleDisplayHealth();
+}
+
+std::string Controller::CaptureDreamcastFrame(const Request& request, int* fd)
+{
+    *fd = -1;
+#ifdef __linux__
+    std::string ppm;
+    auto error = runtime_.CaptureDreamcastFrame(request.runtime_instance, request.package_id,
+        request.expected_generation, &ppm);
+    if (!error.ok()) return Respond(request.protocol, error);
+    const int image = memfd_create("fes-dreamcast-field", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (image < 0 || ppm.empty() || pwrite(image, ppm.data(), ppm.size(), 0) != ssize_t(ppm.size()) ||
+        fcntl(image, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) < 0) {
+        if (image >= 0) close(image);
+        return Respond(request.protocol, {ErrorCode::io_failed, "could not seal Dreamcast field", "capture"});
+    }
+    *fd = image;
+    return Respond(request.protocol, {});
+#else
+    return Respond(request.protocol, {ErrorCode::unsupported_target, "DE25 capture requires Linux", "capture"});
+#endif
 }
 
 std::string Controller::GrantMenuWindow(const Request& request,int* fd)

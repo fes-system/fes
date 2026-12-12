@@ -17,11 +17,12 @@ import (
 // blitTestClient is a runtime whose grant may include the blitter. It draws
 // list frames into slot the way the blitter does: B, G, R, X with X = 0.
 type blitTestClient struct {
-	mu         sync.Mutex
-	generation uint64
-	session    bool
-	packageID  string
-	blitter    bool
+	mu           sync.Mutex
+	generation   uint64
+	session      bool
+	packageID    string
+	blitter      bool
+	frameMapping bool
 	// minor is the blitter's menu-blitter minor.
 	minor int
 	// tooLarge refuses lists longer than this, as the client refuses a
@@ -45,7 +46,8 @@ func newBlitTestClient(blitter bool) *blitTestClient {
 func (c *blitTestClient) Status(context.Context) (menudisplay.Status, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return menudisplay.Status{Available: true, Generation: c.generation, Session: c.session, PackageID: c.packageID, Width: 1280, Height: 720,
+	return menudisplay.Status{Available: true, Generation: c.generation, FrameMapping: c.frameMapping,
+		Session: c.session, PackageID: c.packageID, Width: 1280, Height: 720,
 		Stride: 5120, ByteCount: menudisplay.FrameBytes, SlotBytes: menudisplay.SlotBytes, DisplayedSequence: c.seq}, nil
 }
 
@@ -537,6 +539,12 @@ func TestFrameCacheBackdropOnListFrames(t *testing.T) {
 }
 
 func TestMenuDisplayAnEmptyCPUFrameRepeatsTheLastListFrame(t *testing.T) {
+	t.Run("persistent", func(t *testing.T) { testEmptyCPUFrame(t, false) })
+	t.Run("per-frame", func(t *testing.T) { testEmptyCPUFrame(t, true) })
+}
+
+func testEmptyCPUFrame(t *testing.T, frameMapping bool) {
+	t.Helper()
 	client := newBlitTestClient(true)
 	d, err := NewMenuDisplayWithPresenter(client)
 	if err != nil {
@@ -553,7 +561,8 @@ func TestMenuDisplayAnEmptyCPUFrameRepeatsTheLastListFrame(t *testing.T) {
 		t.Fatalf("%d lists", lists)
 	}
 	client.mu.Lock()
-	client.blitter, client.generation = false, 4
+	probes := client.grants
+	client.blitter, client.generation, client.frameMapping = false, 4, frameMapping
 	client.mu.Unlock()
 	d.Present() // refused at the old generation; the grant has no blitter now
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -572,7 +581,11 @@ func TestMenuDisplayAnEmptyCPUFrameRepeatsTheLastListFrame(t *testing.T) {
 	client.mu.Lock()
 	got := client.cpu[len(client.cpu)-1]
 	frames := len(client.cpu)
+	extra := client.grants - probes
 	client.mu.Unlock()
+	if frameMapping && extra != 0 {
+		t.Fatalf("per-frame display requested %d redundant blitter grants", extra)
+	}
 	if frames != 2 {
 		t.Fatalf("%d CPU frames", frames)
 	}

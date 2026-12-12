@@ -142,6 +142,32 @@ func (c *FrameCache) CacheBackdrop() {
 	}
 }
 
+// A blinking cursor inserts or removes one mask in an otherwise identical
+// scene. Keep the pixels before that mask and replay everything after it,
+// including any controls that overlap the cursor. Explicit checkpoints win.
+func (c *FrameCache) cacheMaskBackdrop() {
+	short, long := c.previous, c.current
+	if len(short) > len(long) {
+		short, long = long, short
+	}
+	if len(long) != len(short)+1 || c.checkpoint >= 0 {
+		return
+	}
+	if _, ok := c.device.(interface{ frameSurface() *image.RGBA }); !ok {
+		return
+	}
+	i := 0
+	for i < len(short) && short[i] == long[i] {
+		if short[i].op == OpSetBlend {
+			c.backdropBlend = short[i].blend
+		}
+		i++
+	}
+	if long[i].op == OpDrawMask && slices.Equal(short[i:], long[i+1:]) {
+		c.checkpoint = i
+	}
+}
+
 func (c *FrameCache) captureBackdrop() {
 	for _, tex := range c.mutatedTextures {
 		if prefixUsesTexture(c.current[:c.checkpoint], tex) {
@@ -264,17 +290,21 @@ func (c *FrameCache) Present() {
 			changed = !equal
 			c.compareTraceSink(FrameListCompareTrace{Started: started, Duration: duration, Commands: len(c.current), Equal: equal})
 		}
+		if changed {
+			c.cacheMaskBackdrop()
+		}
 	}
 	if changed {
 		c.flush()
 		c.revision++
 		c.previous = append(c.previous[:0], c.current...)
-	}
-	if c.checkpoint >= 0 {
-		c.backdropDamage = backdropDamage(c.current[c.checkpoint:], c.backdropBounds)
-	} else {
-		// A frame drawn without this checkpoint may touch any backdrop pixel.
-		c.backdropValid = false
+		// Unchanged ticks leave both the saved pixels and the last overlay
+		// intact between blinks.
+		if c.checkpoint >= 0 {
+			c.backdropDamage = backdropDamage(c.current[c.checkpoint:], c.backdropBounds)
+		} else {
+			c.backdropValid = false
+		}
 	}
 	// A mutation after an earlier draw can make the next identical command
 	// list produce different pixels. Do not reuse that frame.

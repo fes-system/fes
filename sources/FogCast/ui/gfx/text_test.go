@@ -1,12 +1,14 @@
 package gfx
 
 import (
+	"bytes"
 	"image"
 	"image/color"
 	"strings"
 	"testing"
 
 	"golang.org/x/image/font"
+	"golang.org/x/image/font/basicfont"
 )
 
 func TestScalePxMatchesFormerDebugGlyphHeight(t *testing.T) {
@@ -217,6 +219,29 @@ func TestLayoutTextMatchesTheDrawer(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestLayoutTextCopiesStridedGlyphsAndBlendsOverlap(t *testing.T) {
+	// Each glyph is two rows in a wider atlas. B starts one pixel
+	// before A ends. The face is free to reuse its storage after Glyph.
+	atlas := image.NewAlpha(image.Rect(0, 0, 7, 4))
+	copy(atlas.Pix[0:], []byte{10, 20, 100})
+	copy(atlas.Pix[7:], []byte{30, 40, 200})
+	copy(atlas.Pix[14:], []byte{150, 50, 60})
+	copy(atlas.Pix[21:], []byte{250, 70, 80})
+	face := &basicfont.Face{
+		Advance: 2, Width: 3, Height: 2, Ascent: 2, Mask: atlas,
+		Ranges: []basicfont.Range{{Low: 'A', High: 'C'}},
+	}
+	line := LayoutText(face, "AB")
+	want := []byte{10, 20, 191, 50, 60, 30, 40, 253, 70, 80}
+	if line.Mask == nil || !bytes.Equal(line.Mask.Pix, want) {
+		t.Fatalf("overlapping glyphs = %+v, want %v", line.Mask, want)
+	}
+	clear(atlas.Pix)
+	if again := LayoutText(face, "BA"); again.Mask == nil || !bytes.Equal(again.Mask.Pix, []byte{150, 50, 67, 20, 100, 250, 70, 100, 40, 200}) {
+		t.Fatalf("glyphs retained atlas storage: %+v", again.Mask)
 	}
 }
 
@@ -434,6 +459,37 @@ func TestDrawMaskIsTheExpandedBlend(t *testing.T) {
 		}
 		if got := testing.AllocsPerRun(10, func() { s.DrawMask(m, src, -3, 5, c) }); got != 0 {
 			t.Fatalf("draw allocated %v times", got)
+		}
+	}
+}
+
+func TestMaskBlocksAndTailsMatchScalar(t *testing.T) {
+	// Unaligned starts, stride padding, empty blocks, every possible
+	// coverage and all tail lengths. Compare even the untouched bytes.
+	const stride = 280 * 4
+	mask := make([]byte, 275*4)
+	for x := 0; x < 264; x++ {
+		mask[275+1+x] = byte(x)
+		mask[2*275+1+x] = 255
+	}
+	for _, c := range []Color{RGB(252, 1, 120), RGB(0, 255, 0), RGBA(37, 91, 225, 133)} {
+		for _, width := range []int{1, 7, 8, 9, 15, 16, 17, 256, 257, 258, 259, 260, 261, 262, 263} {
+			got := make([]byte, 5*stride)
+			for i := range got {
+				got[i] = byte(i * 71)
+			}
+			want := bytes.Clone(got)
+			src, at := image.Rect(1, 1, 1+width, 4), image.Pt(3, 1)
+			for y := 0; y < src.Dy(); y++ {
+				for x := 0; x < width; x++ {
+					v := mask[(y+src.Min.Y)*275+src.Min.X+x]
+					blendOver(want, (y+at.Y)*stride+(x+at.X)*4, c.R, c.G, c.B, expandAlpha(c.A, v))
+				}
+			}
+			expandRows(got, stride, mask, 275, src, at, c)
+			if !bytes.Equal(got, want) {
+				t.Fatalf("mask differs for width %d, colour %v", width, c)
+			}
 		}
 	}
 }

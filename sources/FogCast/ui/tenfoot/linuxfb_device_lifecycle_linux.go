@@ -90,9 +90,9 @@ func (ins *nativeInputs) syncProfiles(app *App) {
 	}
 }
 
-func (ins *nativeInputs) deviceKind(fd int) InputKind {
+func (ins *nativeInputs) deviceKind(fd int) (InputKind, bool) {
 	if ins != nil && ins.kindOf != nil {
-		return ins.kindOf(fd)
+		return ins.kindOf(fd), true
 	}
 	return nativeDeviceKind(fd)
 }
@@ -124,9 +124,19 @@ func (ins *nativeInputs) hasPath(path string) bool {
 	return false
 }
 
-// maybeRescan opens event nodes that appeared after startup. Automatic mode
-// only: the supervisor is not the retry loop. Already-open paths are not
-// opened again. The cadence is one second, same classifier as startup.
+// The kernel can reuse an event number and device number on hotplug.
+// Compare the node itself to the one we classified, including inode reuse.
+type nativeNode struct {
+	dev, ino, rdev uint64
+	changed        unix.Timespec
+}
+
+func nodeIdentity(st *unix.Stat_t) nativeNode {
+	return nativeNode{uint64(st.Dev), uint64(st.Ino), uint64(st.Rdev), st.Ctim}
+}
+
+// maybeRescan opens new nodes and retries incomplete probes. Reopening and
+// closing unsupported devices can block a display tick even with O_NONBLOCK.
 func (ins *nativeInputs) maybeRescan(app *App, now time.Time) {
 	if ins == nil || !ins.automatic || ins.dir == "" {
 		return
@@ -143,7 +153,16 @@ func (ins *nativeInputs) maybeRescan(app *App, now time.Time) {
 	if err != nil {
 		return
 	}
+	for path, previous := range ins.rejected {
+		var st unix.Stat_t
+		if unix.Stat(path, &st) != nil || nodeIdentity(&st) != previous {
+			delete(ins.rejected, path)
+		}
+	}
 	for _, path := range paths {
+		if _, known := ins.rejected[path]; known {
+			continue
+		}
 		_ = ins.openPath(app, path)
 	}
 }

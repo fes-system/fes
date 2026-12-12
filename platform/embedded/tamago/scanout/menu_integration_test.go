@@ -332,6 +332,9 @@ func TestMenuActualRTL(t *testing.T) {
 				t.Fatal("wrong complete-frame receipt", s)
 			}
 		}
+		for i := 0; i < 20; i++ {
+			p.must(t, "tick 10000")
+		}
 		s, err := m.Stop(context.Background(), 7)
 		if err != nil || s != (ReaderDrain{1, 7}) {
 			t.Fatal("owned endpoint drain", s, err)
