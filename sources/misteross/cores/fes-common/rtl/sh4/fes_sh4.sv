@@ -1482,9 +1482,13 @@ module fes_sh4 #(
     assign fetch_flush = redirect || store_accepted || mmu_reg_write || mmu_ldtlb || ccr_write || mmu_array_write || cache_array_barrier ||
                          privilege_write || exception_present || take_interrupt || ubc_trap ||
                          (in_stage(stage, COMMIT) && op == SLEEP) || in_stage(stage, EXCEPTION) || in_stage(stage, STOP);
-    assign fetch_consume = fetch_valid && !ubc_trap && !ubc_wait && ((in_stage(stage, ISSUE) && !fetch_issue_fault && !interrupt_pending) ||
-                                           (in_stage(stage, COMMIT) && !ubc_enabled && !redirect && !serialize_fetch &&
-                                            !irq_ready && !nmi_ready));
+    // Only PREF can retire with the operand cache busy. In that case the
+    // I-cache is already holding the independent FTRV. Even if an interrupt
+    // prevents its issue, no subsequent instruction can pass the refill.
+    assign fetch_consume = fetch_valid && !ubc_trap && !ubc_wait &&
+        ((in_stage(stage, ISSUE) && data_ready && !fetch_issue_fault && !interrupt_pending) ||
+         (in_stage(stage, COMMIT) && (data_ready || op == PREF) && !ubc_enabled &&
+          !redirect && !serialize_fetch && !irq_ready && !nmi_ready));
     assign store_accepted = mem_valid && mem_ready && mem_wstrb != 0;
 
     assign mmu_register_index = data_addr[5:2];
@@ -1914,6 +1918,15 @@ module fes_sh4 #(
     assign data_request_accepted = ic_array ? ic_array_ready : data_ready;
     assign data_reply_valid = data_wait_ubc ? ubc_rvalid :
                               data_wait_ic_array ? ic_array_complete : data_complete;
+    // The first read request follows any dirty writeback. The D-cache now
+    // owns the entire line fill, including all remaining scalar bus beats.
+    // Require a buffered sequential FTRV XMTRX,FVn and a direct P1 PREF.
+    // Keep disabled, double-precision and trapping FP modes serialized.
+    wire prefetch_ftrv = in_stage(stage, DATA_WAIT) && plain_prefetch &&
+        data_region.p1 && data_cacheable && !mmu_enabled && !ubc_enabled &&
+        data_bus_request && !data_bus_writeback && !in_slot && fetch_valid &&
+        (fetch_instruction & 16'hf3ff) == 16'hf1fd &&
+        !sr[15] && !fpscr[19] && fpscr[11:7] == 0;
     assign execute_memory = op == LOAD || op == MAC || byte_access || ordinary_store || cache_maintenance || op == PREF;
     assign translation_immediate = (operand_ram && (plain_prefetch || cache_command != 0)) ||
                                    (plain_prefetch && (!oc_enable || bad_data_region || data_region.cache_bypass));
@@ -1938,7 +1951,7 @@ module fes_sh4 #(
             (cache_assoc ? !mmu_fault_free : mmu_array || (!sq_region && plain_prefetch && (!mmu_fault_free || !mmu_cacheable)))) ||
          (in_stage(stage, SQ_ACCESS) && op != PREF && !data_pair_pending) ||
          (in_stage(stage, SQ_SEND) && sq_word_accepted && sq_word_index == 3'd7) ||
-         (in_stage(stage, DATA_WAIT) && data_reply_valid &&
+         prefetch_ftrv || (in_stage(stage, DATA_WAIT) && data_reply_valid &&
             (data_wait_ubc || (!data_pair_pending && op != MAC && !byte_modify_pending && !ubc_finish_access))) ||
          (in_stage(stage, BYTE_MODIFY) && !byte_writes));
 
@@ -2344,7 +2357,9 @@ module fes_sh4 #(
                 end
                 in_stage(stage, DATA_REQ): if (data_request_accepted)
                     stage <= stage_code(DATA_WAIT);
-                in_stage(stage, DATA_WAIT): if (data_reply_valid) begin
+                in_stage(stage, DATA_WAIT): if (prefetch_ftrv) begin
+                    stage <= stage_code(COMMIT);
+                end else if (data_reply_valid) begin
                     if (data_wait_ubc) begin
                         stage <= stage_code(COMMIT);
                     end else begin
@@ -2373,7 +2388,7 @@ module fes_sh4 #(
             stage[STAGE_DATA_WAIT_BIT] <= !core_reset && !ubc_trap &&
                 ((in_stage(stage, DATA_REQ) && data_request_accepted) ||
                  (in_stage(stage, UBC_REG) && !is_store) ||
-                 (in_stage(stage, DATA_WAIT) && !data_reply_valid));
+                 (in_stage(stage, DATA_WAIT) && !data_reply_valid && !prefetch_ftrv));
 
             // The queue word/send loop cannot be gated by a fetch or
             // translation fault from an unrelated stage.

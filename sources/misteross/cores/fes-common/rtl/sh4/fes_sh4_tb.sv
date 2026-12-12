@@ -80,6 +80,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     logic [31:0] image [0:8191];
     logic [31:0] ext_mem [0:8191];
     int cycle, latency;
+    logic slow_prefetch = 0;
     logic held;
     logic [73:0] held_request;
     int retire_count, read_count, previous_retire_cycle;
@@ -233,6 +234,9 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
             if (dut.dcache.request && dut.dcache.ready && dut.dcache.prepared)
                 assert (dut.dcache.index == dut.dcache.saved_index)
                     else $fatal(1, "Operand index changed between lookup and request");
+            if (dut.fetch_consume && !dut.data_ready)
+                assert ($past(dut.prefetch_ftrv) && (dut.fetch_instruction & 16'hf3ff) == 16'hf1fd)
+                    else $fatal(1, "An unrelated instruction passed a pending operand refill");
             if (retired) begin
                 assert ($past(dut.redirect) == ($past(dut.fetch_pc) != $past(dut.next_pc)))
                     else $fatal(1, "Fetch redirect changed at retirement");
@@ -301,7 +305,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
                         32'ha000_0200: alias_reads <= alias_reads + 1;
                         default: ;
                     endcase
-                    latency <= 1 + cycle % 3;
+                    latency <= slow_prefetch && addr == 32'h8000_4200 ? 145 : 1 + cycle % 3;
                 end else begin
                     if (check_data_cache && addr == 32'h604)
                         assert (cold_store_line_reads == 0)
@@ -1196,6 +1200,89 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
                 dut.gpr[11] == 'h101 && dut.gpr[12] == 'hffff_ffea &&
                 ext_mem['h200 >> 2] == 'h44ea_6a11 && locked_reads == 1 && locked_writes == 1)
             else $fatal(1, "Dirty TAS.B purge, OCI or operand cache mode was incorrect");
+
+        // Evict a dirty P1 line and stall the replacement's first read long
+        // enough for a buffered FTRV to finish. R3 and R4 alias one index.
+        image = '{default:32'hfffd_fffd};
+        literal('h00, 1, 'h80);
+        literal('h02, 2, 'h84);
+        emit('h04, 'h2122); // CCR = ICE | OCE | WT | CB
+        literal('h06, 0, 'h90);
+        emit('h08, 'h406a); // LDS R0,FPSCR
+        literal('h0a, 3, 'h88);
+        literal('h0c, 4, 'h8c);
+        emit('h0e, 'he635);
+        emit('h10, 'h2362); // MOV.L R6,@R3
+        emit('h12, 'h0483); // PREF @R4
+        emit('h14, 'hf1fd); // FTRV XMTRX,FV0
+        emit('h16, 'h6242); // MOV.L @R4,R2
+        emit('h18, 'h0483); // PREF hit
+        emit('h1a, 'h6742); // MOV.L @R4,R7
+        emit('h600, 'h6942); // NMI handler reads the same word
+        image['h80 >> 2] = 'hff00_001c;
+        image['h84 >> 2] = 'h107;
+        image['h88 >> 2] = 'h8000_0200;
+        image['h8c >> 2] = 'h8000_4200;
+        image['h90 >> 2] = 0;
+        image['h200 >> 2] = 'h77;
+        image['h4200 >> 2] = 'h5a5a_a5a5;
+        slow_prefetch = 1;
+        start_bus();
+        wait (retired && retired_pc == 'h12);
+        assert (!dut.data_ready && ext_mem['h200 >> 2] == 'h35)
+            else $fatal(1, "PREF did not overlap the refill after dirty writeback");
+        wait (retired && retired_pc == 'h14);
+        assert (!dut.data_ready) else $fatal(1, "FTRV waited for the pending PREF");
+        wait (retired && retired_pc == 'h18);
+        assert (dut.data_ready && dut.gpr[2] == 'h5a5a_a5a5)
+            else $fatal(1, "Dependent load or PREF hit lost the refill");
+        expect_stop(1, 'h1c);
+        assert (dut.gpr[7] == 'h5a5a_a5a5 && read_count == 32)
+            else $fatal(1, "Repeated line read after PREF (%0d reads)", read_count);
+
+        // An NMI at PREF retirement must leave FTRV unissued. The handler
+        // cannot use the operand port until the interrupted fill is done.
+        start_bus();
+        wait (dut.prefetch_ftrv);
+        @(negedge clk);
+        nmi_while_blocked = 1;
+        nmi = 1;
+        wait (nmi_ack);
+        @(negedge clk);
+        nmi = 0;
+        nmi_while_blocked = 0;
+        @(negedge clk); // Exception entry saves SPC after acknowledgement.
+        assert (!dut.data_ready && retired_pc == 'h12 && dut.spc == 'h14)
+            else $fatal(1, "NMI lost PREF retirement or consumed FTRV");
+        wait (retired && retired_pc == 'h600);
+        assert (dut.data_ready && dut.gpr[9] == 'h5a5a_a5a5)
+            else $fatal(1, "NMI handler missed PREF result");
+
+        for (int delay = 0; delay < 140; delay += 43) begin
+            start_bus();
+            wait (retired && retired_pc == 'h12);
+            @(negedge clk);
+            repeat (delay) @(negedge clk);
+            assert (!dut.data_ready) else $fatal(1, "Missing pending PREF at reset");
+            reset = 1;
+            @(negedge clk);
+            assert (dut.data_ready && !valid) else $fatal(1, "Reset kept a pending PREF");
+        end
+
+        // A trapping vector or an ordinary load cannot take the shortcut.
+        image['h90 >> 2] = 'h800; // FPSCR.EN.V
+        start_bus();
+        wait (retired && retired_pc == 'h12);
+        assert (dut.data_ready) else $fatal(1, "Trapping FTRV overlapped PREF");
+        expect_stop(13, 'h14);
+        image['h90 >> 2] = 0;
+        emit('h14, 'h6542); // MOV.L @R4,R5
+        start_bus();
+        wait (retired && retired_pc == 'h12);
+        assert (dut.data_ready) else $fatal(1, "PREF retired early before a load");
+        expect_stop(1, 'h1c);
+        assert (dut.gpr[5] == 'h5a5a_a5a5) else $fatal(1, "Load missed PREF result");
+        slow_prefetch = 0;
 
         // The P1 copy-back bit is independent of the write-through mode
         // for direct P0. Disabling the caches also bypasses line allocation.
