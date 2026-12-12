@@ -41,11 +41,42 @@ module pc286_memory #(
         if (reset) clear_beat <= 0;
         else if (clearing && !waitrequest) clear_beat <= clear_beat + 1'd1;
     end
-    wire request = valid && !reset && ready && !unmapped && !pending;
+    // HPS DDR often takes longer than the eight fabric clocks available
+    // in Tc. Keep 1024 of its 16-byte RAM beats locally. This is behind
+    // the AT wait-state generator. A hit never shortens a 286 bus cycle.
+    // Port 0 is the only writer to guest RAM. VGA, disk and ROM bypass it.
+    (* ramstyle = "M10K" *) reg [136:0] lines [0:1023];
+    wire [9:0] index = clearing ? clear_beat[9:0] : physical[13:4];
+    wire [8:0] tag = {1'b1, physical[21:14]};
+    reg [136:0] line;
+    reg checked;
+    wire access_ram = valid && !reset && ready && ram;
+    wire hit = checked && line[136:128] == tag;
+    wire local_read = access_ram && !write && hit;
+    wire request = valid && !reset && ready && !unmapped && !pending &&
+                   (!ram || (checked && (write || !hit)));
     wire accepted = request && !waitrequest;
-    assign done = valid && !reset && ready && (unmapped || (write ? accepted : returned));
-    assign rdata = unmapped ? 16'hffff : data[16*slot +: 16];
-    assign idle = !clearing && !request && !pending && rom_idle;
+    assign done = valid && !reset && ready && (unmapped || local_read || (write ? accepted : returned));
+    wire [127:0] result = local_read ? line[127:0] : data;
+    assign rdata = unmapped ? 16'hffff : result[16*slot +: 16];
+    assign idle = !clearing && !access_ram && !request && !pending && rom_idle;
+
+    // A write always goes to DDR, including a partial store to a resident
+    // line. Merge only accepted bytes. A write miss cannot allocate a line
+    // because the untouched bytes have not been read.
+    wire [127:0] merged;
+    for (genvar n = 0; n < 16; n++) begin : merge
+        assign merged[8*n +: 8] = mask[n] ? wdata[8*(n%2) +: 8] : line[8*n +: 8];
+    end
+    wire fill = access_ram && !write && returned;
+    wire update = access_ram && write && accepted && hit;
+    wire invalidate = clearing && clear_beat[18:10] == 0;
+    always @(posedge clk) begin
+        if (access_ram && !checked) line <= lines[index];
+        checked <= access_ram && !done;
+        if (invalidate || fill || update)
+            lines[index] <= invalidate ? 137'd0 : {tag, fill ? data : merged};
+    end
     always @(posedge clk) begin
         if (reset || returned) pending <= 0;
         else if (accepted && !write) pending <= 1;

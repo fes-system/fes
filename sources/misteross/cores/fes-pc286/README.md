@@ -702,6 +702,21 @@ clock and the registers and bus phase at guest edges. It also checks
 early READY on the second interrupt acknowledge, split transfers,
 HOLD, ATA reads and the 183-fabric-clock port B read-to-write interval.
 
+On DE10 the DDR path has only eight or nine fabric clocks to respond
+once the configured AT waits have elapsed. Fetching every word from
+external DDR reduced LUTE286 from 17,598 increments per BIOS tick in
+simulation to 12,355 on Kit A at `8caa237fe`. The PIT kept running while
+the processor waited for data.
+
+The [RAM endpoint](rtl/pc286_memory.sv) now retains 1,024 aligned
+16-byte lines in FPGA RAM behind the wait-state logic. Repeated reads
+can finish within Tc. Each store still waits for DDR acceptance and
+updates the matching bytes in a resident line. Clearing RAM at launch
+invalidates the lines. ROM, VGA and disk traffic bypass this storage.
+Misses and stalled writes can still extend a bus cycle. Run
+`make sim-fes-pc286-memory` for the slow DDR, partial write, alias,
+eviction and restart cases.
+
 For a longer check, run the full system bench with the scheduled CPU
 from the same project. This replaces the native simulation CPU with
 the generated one and drives the real AT logic from its bus pins.

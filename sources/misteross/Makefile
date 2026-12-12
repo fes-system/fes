@@ -3050,7 +3050,17 @@ pc286-test-rom:
 	objcopy -O binary -j .text $(PC286_NATIVE_BUILD)/bootstrap.o $(PC286_NATIVE_BUILD)/bootstrap.bin
 	mcopy -o -i $(PC286_FLOPPY) ::KERNEL.SYS $(PC286_NATIVE_BUILD)/kernel.sys
 
-sim-fes-pc286-native: pc286-test-rom sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-refresh
+.PHONY: sim-fes-pc286-memory
+sim-fes-pc286-memory:
+	mkdir -p $(PC286_NATIVE_BUILD)/memory
+	$(VERILATOR) --cc --exe --build -Wall --top-module pc286_memory \
+		--Mdir $(PC286_NATIVE_BUILD)/memory $(VERILATOR_WAIVERS) \
+		-GROM_HEX='"test.hex"' $(PC286_AT)/rtl/pc386_rom.sv $(PC286)/rtl/pc286_memory.sv \
+		$(abspath $(PC286)/sim/memory_tb.cpp)
+	printf '@0000 1234\n@0800 abcd\n@17ff 0\n' >$(PC286_NATIVE_BUILD)/memory/test.hex
+	cd $(PC286_NATIVE_BUILD)/memory && ./Vpc286_memory
+
+sim-fes-pc286-native: pc286-test-rom sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-refresh sim-fes-pc286-memory
 	mkdir -p $(PC286_NATIVE_BUILD)/obj
 	$(VERILATOR) --cc --exe --build -Wall --top-module fes_286 \
 		--Mdir $(PC286_NATIVE_BUILD)/obj $(VERILATOR_WAIVERS) \
