@@ -246,9 +246,13 @@ using a greater-or-equal test. The TA bins modifier-volume triangles into
 their own lists and reports list completion. The region walker skips those
 lists until modifier-volume shadow rendering is implemented. Vertex fog,
 fog clamping, background fog and other blend modes remain outside this subset.
-The framebuffer writer snapshots the programmed window at STARTRENDER,
-applies its clipping and stride, and shares the external PVR memory port
-with texture reads and CPU and DMA traffic. The host diagnostic backs
+The framebuffer writer snapshots the programmed window, both base addresses
+and the scaler mode at STARTRENDER. For interlaced 2:1 output
+(`SCALER_CTL = 0x20800`), even and odd lines go to FB_W_SOF1 and FB_W_SOF2
+at half the raster row index. Clipping uses the original raster position.
+Other modes keep the linear layout. General scaler filtering is unimplemented.
+The writer shares the external PVR memory port with texture reads and CPU
+and DMA traffic. The host diagnostic backs
 the shared port with 8 MiB of VRAM.
 
 ```sh

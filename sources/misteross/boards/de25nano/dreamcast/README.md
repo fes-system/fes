@@ -18,11 +18,15 @@ with zero in the upper halfword. The same endpoint serves the Area-0 mirror
 and PVR DMA.
 
 Holly queues a 32-pixel RGB565 row or up to 16 packed RGB888 pixels per
-request. The framebuffer writer uses the low two mask bits to suppress the
+request. With the 2:1 interlaced scaler enabled, successive lines alternate
+between two field buffers. Each buffer advances by one programmed stride
+per pair of lines. The writer uses the low two mask bits to suppress the
 first and last byte of a clipped halfword. Address, payload, last lane and
 mask stay fixed through the final AXI write response. Holly can fill the
-next row in parallel. The AXI master emits masked, interleaved 256-bit
-beats. A row crossing a
+next row in parallel. Even and odd halfword lanes have separate write paths.
+The writer alternates row banks and holds the last completed row on the
+registered RAM outputs until the port accepts it.
+The AXI master emits masked, interleaved 256-bit beats. A row crossing a
 128-byte physical group uses two bursts under the same request. Frame
 completion waits for the final queued row to drain. Other PVR
 requests use single aligned beats. The adapter handles independent address

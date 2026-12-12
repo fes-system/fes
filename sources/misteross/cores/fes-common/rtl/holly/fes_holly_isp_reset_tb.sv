@@ -53,6 +53,7 @@ module fes_holly_isp_reset_tb;
         .next_opb(), .primitive_count(), .perspective_dividing(), .parameter_progress()
     );
     fes_holly_framebuffer fb (
+        .scaler_control(19'h400),
         .clk, .reset, .isp_reset(soft_reset[1]), .reg_valid, .reg_word, .reg_data(reg_data[25:0]),
         .frame_begin, .frame_end, .frame_done, .pixel_valid, .pixel_ready,
         .pixel_x(x), .pixel_y(y), .pixel_color(color), .pixel_rgb(rgb), .write_trim(), .write_valid(row_valid), .write_ready(row_ready),

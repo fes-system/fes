@@ -3,6 +3,7 @@ module fes_holly_framebuffer_tb;
     always #2.5ns clk <= !clk;
 
     logic reset = 1, reg_valid = 0, frame_begin = 0, frame_end = 0;
+    logic [18:0] scaler_control = 19'h400;
     logic [6:0] reg_word;
     logic [25:0] reg_data;
     logic frame_done, pixel_ready, write_valid;
@@ -33,10 +34,10 @@ module fes_holly_framebuffer_tb;
         frame_begin = 0;
     endtask
 
-    task automatic pixel(logic [9:0] x, logic [15:0] color);
+    task automatic pixel(logic [9:0] x, logic [15:0] color, logic [8:0] y = 9'd10);
         while (!pixel_ready) @(negedge clk);
         pixel_x = x;
-        pixel_y = 10;
+        pixel_y = y;
         pixel_color = color;
         pixel_rgb = {8'h80 + x[7:0], color};
         pixel_valid = 1;
@@ -124,7 +125,39 @@ module fes_holly_framebuffer_tb;
                 end
             @(negedge clk);
         end
-        $display("Holly RGB565/RGB888 clip, stride, lanes, snapshot and write drain passed");
+        // The interlaced scaler writes row pairs into separate surfaces.
+        // Changes between STARTRENDER and frame_begin belong to the next frame.
+        config_write(7'h12, 4);
+        config_write(7'h18, 26'h200000);
+        config_write(7'h19, 26'h600000);
+        config_write(7'h1a, 0);
+        config_write(7'h1b, 26'h1df000a);
+        scaler_control = 19'h20800;
+        config_write(7'h05, 0);
+        scaler_control = 19'h401;
+        config_write(7'h19, 26'h300000);
+        frame_begin = 1;
+        @(negedge clk);
+        frame_begin = 0;
+        pixel(0, 0, 9);
+        assert (!write_valid && pixel_ready);
+        for (int n=10; n<=11; n++) begin
+            pixel(0, 16'(n), 9'(n));
+            wait (write_valid);
+            @(negedge clk);
+            assert (write_address == (n==10 ? 29'h05202580 : 29'h05602580));
+            assert (write_pixels[0] == 16'(n) && write_trim == 2);
+        end
+        pixel(0, 16'heeee, 479);
+        wait (write_valid);
+        @(negedge clk);
+        assert (write_address == 29'h05600000 + 239*1920);
+        begin_frame();
+        pixel(0, 16'hffff, 11);
+        wait (write_valid);
+        @(negedge clk);
+        assert (write_address == 29'h05200000 + 11*1920);
+        $display("Holly RGB565/RGB888 clip, fields, stride, lanes, snapshot and write drain passed");
         $finish;
     end
 endmodule

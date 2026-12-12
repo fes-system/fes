@@ -767,6 +767,7 @@ module fes_sh4_bram_system #(
         fes_holly_framebuffer framebuffer (
             .clk, .reset, .isp_reset(pvr_soft_reset[1]),
             .reg_valid(pvr_render_update), .reg_word(pvr_render_word), .reg_data(pvr_render_data[25:0]),
+            .scaler_control(pvr_scaler_control[18:0]),
             .frame_begin, .frame_end, .frame_done(holly_frame_done),
             .pixel_valid(holly_frame_valid && holly_frame_ready), .pixel_ready,
             .pixel_x(holly_frame_x), .pixel_y(holly_frame_y), .pixel_color(holly_frame_color), .pixel_rgb(frame_rgb), .write_trim(writer_trim),
