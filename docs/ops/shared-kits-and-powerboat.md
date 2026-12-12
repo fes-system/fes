@@ -7,14 +7,14 @@ Outside agent sessions have ignored these rules. Obey them.
 1. MUST claim the kit before you touch it, and log the result when you
    finish. There is no separate Powerboat host claim. Record owner, PR,
    and start time in that kit's Powerboat status file:
-   `~/kit-status/kitA-STATUS.md`, `kitB-STATUS.md`, or
-   `de25-TRWU8J8G-STATUS.md` for Kit D25. That
+   `~/kit-status/kitA-STATUS.md`, `kitB-STATUS.md`,
+   `de25-TRWU8J8G-STATUS.md` for J8G, or `de25-TRWU8CBL-STATUS.md` for CBL. That
    log is the single source of truth. NEVER take a kit that is leased or
    claimed by someone else. NEVER use a Slack reservation, and NEVER
    require a person to be present.
-2. Kits A and B are both designated test kits. They are interchangeable.
-   DE25 paths use Kit D25 (`de25-j8g`, serial `TRWU8J8G`); never substitute
-   a DE10 kit for its HIL gate.
+2. Choose any free kit of the required board type. A and B are DE10 kits.
+   J8G and CBL are DE25 kits. Only CBL currently has HDMI capture. Use the
+   selected kit’s own locks, identity and [restore record](../de25-kit-hil.md).
 3. When a task installs a bundle, install that PR bundle on the kit's
    running image. A core-only run that does not change the bundle does not
    install one. Software goes before the image: before an image change,

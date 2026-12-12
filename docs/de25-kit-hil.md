@@ -1,24 +1,24 @@
-# DE25 Kit D25 development and HIL
+# DE25 kit development and HIL
 
-Kit D25 is the managed DE25-Nano kit with serial `TRWU8J8G` and kit id
-`de25-j8g`. The top board, `TRWU8CBL`, is a separate kit and is not available
-while its ledger says recovery hold. Never select it as a fallback.
+Use any free DE25 kit. J8G is `de25-j8g` (`TRWU8J8G`) and CBL is
+`de25-cbl` (`TRWU8CBL`). Only CBL currently has HDMI capture. Use CBL
+when the test or its restore check needs a picture. Confirm the capture
+route before using `/dev/v4l/by-id/fes-ms2109-hil`.
 
 ## Select and claim
 
-Select D25 for DE25 PRs when their changed artifacts target
+Select a free DE25 kit for DE25 PRs when their changed artifacts target
 `core:de25-menu`, `core:de25-zx81`, `core:de25-ALL`, DE25 board/runtime paths,
 or the DE25 image. DE10 PRs continue to use Kit A or Kit B. A kit mismatch
-cannot satisfy the HIL gate. The repo HIL planner and Powerboat HILQ both route
-these changes to D25 only. HILQ launches the exact-head runner through
-lander-watch with an explicit cap and PR/head identity. A/B dispatch continues
-to use the existing queue and runner paths.
+cannot satisfy the HIL gate. Match the runner to the serial in the ledger.
+Some automation still targets J8G explicitly.
 
-Before accessing D25, acquire both
-`~/kit-status/de25-TRWU8J8G-STATUS.lock` and
-`~/kit-status/de25-TRWU8J8G-STATUS.md.lock` with exclusive `flock`, inspect the
-last ledger line, and append a `KIT D25 IN USE` entry containing owner, PR,
-head, scope and evidence path. Keep both locks for the whole run. On completion
+Before accessing either kit, substitute its serial for `<SERIAL>` and acquire both
+`~/kit-status/de25-<SERIAL>-STATUS.lock` and
+`~/kit-status/de25-<SERIAL>-STATUS.md.lock` with exclusive `flock`, inspect the
+last line of `~/kit-status/de25-<SERIAL>-STATUS.md`, and append a
+`KIT D25 IN USE` entry containing owner, PR, start time, head, scope and
+evidence path. Keep both locks for the whole run. On completion
 append `KIT D25 FREE (baseline verified)` only after all restore checks pass.
 The pre-existing `.UART.lock` and `.reader.lock` are for those separate
 interfaces and do not replace the kit claim.
@@ -153,10 +153,11 @@ acceptance.
 
 ## Restore baseline
 
-The DE25 baseline is separate from the two-kit DE10 baseline. Its machine
-record is `~/fes-hil/baselines/current-restore-de25.json`; it names the
-managed image, selected bundle, target id, boot identity, and last passing
-restore evidence. A run records a fresh pre-state, then verifies after Stop:
+Use the serial-specific baseline on Powerboat. J8G uses
+`~/fes-hil/baselines/current-restore-de25.json` and CBL uses
+`~/fes-hil/baselines/current-restore-de25-TRWU8CBL.json`. Each record names the
+managed image, selected bundle, target id, boot identity and restore evidence.
+A run records a fresh pre-state, then verifies after Stop:
 
 - The target id and boot identity match the claim.
 - The managed image and active bundle match the baseline record.
@@ -250,7 +251,7 @@ SD reflash. After image recovery, restore or activate the named baseline bundle
 as image compatibility requires, boot and identify J8G, and rerun
 `scripts/de25_restore.py` before FREE. Reimage/reflash is a destructive kit
 action and needs Deano's explicit OK first (see `AGENTS.md`), even though J8G
-is a disposable dev kit. Never touch TRWU8CBL or its ttyUSB0/ttyUSB1 ports.
+is a disposable dev kit. The J8G recovery procedure must never target CBL or its serial ports.
 
 ## B1 image update, rollback and watchdog gate
 
@@ -303,15 +304,6 @@ first pass is recorded in
 Nothing on DE25 watches a runtime that hangs after its image is confirmed;
 the trial guard covers boot only
 ([#2535](https://github.com/DeanoC/fes/issues/2535)).
-
-## Add the second DE25 board later
-
-On TRWU8CBL, first wait for Deano's physical reset and explicit release of the
-recovery hold. Then independently verify serial, MAC, SSH host key, running
-image, active bundle and baseline; make a retained card backup; add its own
-serial ledger, locks, restore record, capture mapping and selection id; run the
-full claim/deploy/launch/input/capture/restore flow; and add it to promotion
-only after a passing restore. Do not reuse J8G's address, host key or baseline.
 
 ## Evidence boundary
 
