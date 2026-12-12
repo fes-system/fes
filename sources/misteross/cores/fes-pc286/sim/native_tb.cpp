@@ -815,6 +815,34 @@ void RealModeLoadall(Vfes_286 &dut) {
     std::cout << "PC286 native: LOADALL 51 words, READY waits, hidden bases and segment reloads PASS\n";
 }
 
+void WarmShortBranches(Vfes_286 &dut) {
+    // At zero waits the 286 PRM gives 7 + target bytes for either
+    // short branch. NOP and OR AL,imm8 both execute in three clocks.
+    // Time target fetches, independently of register commit or HLT.
+    for (unsigned branch : {0x75, 0xeb}) {
+        for (unsigned length : {1, 2}) {
+            Memory mem;
+            constexpr unsigned start = 0x100;
+            mem.bytes[start] = length == 1 ? 0x90 : 0x0c;
+            if (length == 2) mem.bytes[start + 1] = 3;
+            mem.bytes[start + length] = branch;
+            mem.bytes[start + length + 1] = uint8_t(0 - length - 2);
+            mem.bytes[start + length + 2] = 0xf4;
+            Begin(dut, true, 0, start, 0);
+            unsigned last = 0, targets = 0;
+            for (unsigned t = 0; t < 128 && !dut.halted && !dut.unsupported && targets < 9; ++t) {
+                if (dut.phase == Ts && dut.status == Code && dut.address == start) {
+                    if (targets) Require(t - last == 7 + length + 3, "warm short branch refill interval");
+                    last = t;
+                    ++targets;
+                }
+                mem.Step(dut);
+            }
+            Require(targets == 9 && dut.al == (length == 1 ? 0 : 3), "warm short branch target");
+        }
+    }
+}
+
 void WarmMemoryLoopRates(Vfes_286 &dut) {
     // See the loop shapes in the 2026-11-15 PC386 lute timing study. These
     // are a CPU-clock diagnostic independent of the private game's media.
@@ -853,7 +881,13 @@ void WarmMemoryLoopRates(Vfes_286 &dut) {
         const unsigned loop_bytes = program[0] == 0x83 || calibrating ? 11 : 6;
         for (unsigned i = 0; i < 32'000 && !dut.halted && !dut.unsupported; ++i) {
             if (dut.phase == Ts && dut.status == Code) {
-                if (dut.address == ip) ++starts;
+                if (dut.address == ip) {
+                    // With a stretched final write, the redirect can be
+                    // ready before the bus. Never lose that operand.
+                    Require(word_at(counter) == (calibrating ? starts : iterations - starts),
+                            "short branch overtook the counter write");
+                    ++starts;
+                }
                 // The last iteration falls through and may execute the suffix.
                 const unsigned last = (dut.address & ~1u) + ((dut.lanes & 2) != 0);
                 Require(starts == iterations || last < ip + loop_bytes + 6,
@@ -870,8 +904,10 @@ void WarmMemoryLoopRates(Vfes_286 &dut) {
         constexpr unsigned skip = 8; // exclude pipeline startup
         return double(strobes.back() - strobes[skip]) / (iterations - 1 - skip);
     };
-    for (unsigned waits : {0, 1}) {
+    for (unsigned waits : {0, 1, 4}) {
         const double cal = run(calibration, true, waits, 0x101), dec = run(delay, false, waits, 0x100);
+        // Aligned DEC [disp16] plus taken JNE, with all bytes available.
+        if (!waits) Require(dec == 7 + 7 + 4, "aligned DEC/JNE loop clocks");
         std::cout << std::fixed << std::setprecision(3) << "PC286 native: warm RAM wait clocks=" << waits
                   << ", calibration=" << cal << ", delay=" << dec << ", delay/calibration=" << dec / cal
                   << std::defaultfloat << '\n';
@@ -2320,6 +2356,7 @@ int main(int argc, char **argv) {
         WarmPortB(dut);
         WarmLoop(dut);
         RealModeLoadall(dut);
+        WarmShortBranches(dut);
         WarmMemoryLoopRates(dut);
         RegisterTimingAndPrefix(dut);
         SegmentEndAndUnsupported(dut);

@@ -347,6 +347,12 @@ module fes_286 (
                               phase == 2'd1 && status == MEMW);
     wire out_in = (eu == EU_DELAY && clocks_left == 1) || io_split;
     wire halt_status = eu == EU_HALT;
+    // Intel, 80286 PRM, Jcond and JMP short: 7 + target bytes.
+    // With a queued branch the dispatch and redirect take two clocks,
+    // then six for the first target byte. The target's own refill and
+    // decode account for longer instructions. The Harris cold branch
+    // needs two more clocks (first target Ts at T10), as on fall-through.
+    wire [2:0] short_redirect = first_after_refill ? 3'd3 : 3'd1;
     wire restart = eu == EU_REDIRECT && clocks_left == 1;
     wire inta_request = eu == EU_INTA_REQ && clocks_left == 1;
     wire select_fetch = !load_request && !halt_status && !inta_request && !out_in && !data_request;
@@ -1006,8 +1012,7 @@ module fes_286 (
                                      next_ip + (op == 8'he9 ? insn[23:8] : {{8{insn[15]}}, insn[15:8]});
                         branch_base <= op == 8'hea ? linear(insn[39:24], 16'd0) : base;
                         branch_cs <= op == 8'hea ? insn[39:24] : segment[CS];
-                        // Short JMP and taken Jcc start the target at T10.
-                        clocks_left <= op == 8'heb ? 3 : 4;
+                        clocks_left <= op == 8'heb ? short_redirect : 3'd4;
                         eu <= EU_REDIRECT;
                     end
                     8'hfa, 8'hfb, 8'hfc, 8'hfd: begin
@@ -1212,9 +1217,7 @@ module fes_286 (
                                            reg_value(reg_field, word_op), reg_field);
                     8'b0111????: begin
                         if (condition ^ op[0])
-                            // Jcc redirects one clock earlier than LOOP in
-                            // the Harris cold-start bus captures.
-                            redirect_to(next_ip + {{8{insn[15]}}, insn[15:8]}, segment[CS], base, 3);
+                            redirect_to(next_ip + {{8{insn[15]}}, insn[15:8]}, segment[CS], base, short_redirect);
                         else begin
                             // Three execution clocks for a fall-through.
                             // Cold JE captures show two extra clocks before
