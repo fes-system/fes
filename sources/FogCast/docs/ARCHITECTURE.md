@@ -2038,8 +2038,9 @@ On Linux, `menu-display` with a rooms Home starts preparing the embedded
 font metrics and icon index alongside launcher initialization. Before the
 first script runs, `rooms.New` waits for that work or does it once itself.
 The families module requests embedded icons for the families it lists.
-`rooms.Instance.Load` finishes those decodes after the load callback and
-before the first frame. This keeps font parsing, family PNG decoding and
+Each decode starts once alongside the remaining Lua setup.
+`rooms.Instance.Load` waits for those icons before the first frame.
+This keeps font parsing, family PNG decoding and
 their storage reads outside the draw deadline. The four 320×200 RGBA icons
 share up to 1,024,000 bytes of pixels across rooms. Only requested handles
 reach the renderer. Catalog icons and pack artwork still load asynchronously.

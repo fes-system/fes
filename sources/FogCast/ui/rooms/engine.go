@@ -219,7 +219,7 @@ type Instance struct {
 	gameVersion  map[string]uint64
 	gameEpoch    uint64
 	images       map[string]*Image
-	stdlibImages map[string]func() Image // process-wide embedded icon decoders
+	stdlibImages map[string]*stdlibIcon // process-wide embedded icon decoders
 	prefetch     map[string]func() Image
 	store        *store
 	logs         []string

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,24 +25,26 @@ func TestWelcomePreparesOnlyInstalledFamilyIconsBeforeDraw(t *testing.T) {
 		r := newRoom(t, pack, opts)
 		// Give this room cold decoders even when a previous test warmed
 		// the process cache. No unused icon should reach texture upload.
-		decoded := 0
+		var decoded atomic.Int32
 		icons := r.stdlibImages
-		r.stdlibImages = make(map[string]func() Image)
-		for key, decode := range icons {
-			r.stdlibImages[key] = sync.OnceValue(func() Image {
-				decoded++
-				return decode()
+		r.stdlibImages = make(map[string]*stdlibIcon)
+		for key, icon := range icons {
+			decode := sync.OnceValue(func() Image {
+				im := icon.decode()
+				decoded.Add(1)
+				return im
 			})
+			r.stdlibImages[key] = &stdlibIcon{decode: decode}
 		}
 		if err := r.Load(); err != nil {
 			t.Fatal(err)
 		}
-		if decoded != want || len(r.Images()) != 0 {
-			t.Fatalf("load decoded %d, published %d, want %d and 0", decoded, len(r.Images()), want)
+		if got := int(decoded.Load()); got != want || len(r.Images()) != 0 {
+			t.Fatalf("load decoded %d, published %d, want %d and 0", got, len(r.Images()), want)
 		}
 		f := r.Step(time.Now())
-		if r.Err() != nil || decoded != want || countKinds(f)[OpImage] != want {
-			t.Fatalf("first draw decoded %d total, drew %d, want %d: %v", decoded, countKinds(f)[OpImage], want, r.Err())
+		if got := int(decoded.Load()); r.Err() != nil || got != want || countKinds(f)[OpImage] != want {
+			t.Fatalf("first draw decoded %d total, drew %d, want %d: %v", got, countKinds(f)[OpImage], want, r.Err())
 		}
 	}
 }

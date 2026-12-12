@@ -189,18 +189,24 @@ func PrepareDrawAssets() {
 	drawAssets()
 }
 
-// Each embedded PNG is decoded once, only if a room uses it. No script
-// path can grow this process-wide table. Handles stay local to a room.
-var drawAssets = sync.OnceValue(func() map[string]func() Image {
+// A prefetch starts at most one worker per embedded PNG across all VMs.
+// The worker and synchronous callers join the same OnceValue.
+type stdlibIcon struct {
+	start  sync.Once
+	decode func() Image
+}
+
+// No script path can grow this process-wide table. Handles stay local to a room.
+var drawAssets = sync.OnceValue(func() map[string]*stdlibIcon {
 	for _, face := range []gfx.Weight{gfx.WeightRegular, gfx.WeightBold, gfx.WeightPixel, gfx.WeightTerminal} {
 		gfx.MeasureTextWeight("FES", 18, face)
 		gfx.TextHeightWeight(18, face)
 	}
-	icons := make(map[string]func() Image)
+	icons := make(map[string]*stdlibIcon)
 	names, _ := fs.Glob(stdlibFS, "stdlib/icons/*.png")
 	for _, name := range names {
 		key := stdlibPrefix + strings.TrimPrefix(name, "stdlib/")
-		icons[key] = sync.OnceValue(func() Image {
+		decode := sync.OnceValue(func() Image {
 			im := Image{Key: key, Ready: true, requested: true}
 			rgba, err := decodeStdlibImage(name)
 			if err != nil {
@@ -211,13 +217,14 @@ var drawAssets = sync.OnceValue(func() map[string]func() Image {
 			}
 			return im
 		})
+		icons[key] = &stdlibIcon{decode: decode}
 	}
 	return icons
 })
 
 // image.prefetch_stdlib(path) declares an icon during room load. Only
-// embedded images can be requested, at most once each. Load finishes
-// these decodes between the last load callback and the first frame.
+// embedded images can be requested. Start decoding alongside the remaining
+// Lua setup. Load joins each requested decoder before the first frame.
 func (r *Instance) imagePrefetchStdlib(L *lua.LState) int {
 	clean, err := cleanPackPath(L.CheckString(1))
 	if err != nil {
@@ -225,11 +232,12 @@ func (r *Instance) imagePrefetchStdlib(L *lua.LState) int {
 	}
 	if !r.loaded {
 		key := stdlibPrefix + clean
-		if decode := r.stdlibImages[key]; decode != nil {
+		if icon := r.stdlibImages[key]; icon != nil {
+			icon.start.Do(func() { go icon.decode() })
 			if r.prefetch == nil {
 				r.prefetch = make(map[string]func() Image)
 			}
-			r.prefetch[key] = decode
+			r.prefetch[key] = icon.decode
 		}
 	}
 	return 0
@@ -243,8 +251,8 @@ func (r *Instance) imageStdlib(L *lua.LState) int {
 	}
 	im, ud := r.handle(L, stdlibPrefix+clean)
 	if !im.requested {
-		if decode := r.stdlibImages[im.Key]; decode != nil {
-			*im = decode()
+		if icon := r.stdlibImages[im.Key]; icon != nil {
+			*im = icon.decode()
 		} else {
 			im.requested, im.Ready = true, true
 			im.Err = fmt.Sprintf("no embedded image %q", clean)
