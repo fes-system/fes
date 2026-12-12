@@ -182,11 +182,14 @@ module fes_holly_ta (
     // Both textured and untextured source-alpha blends can use the fog
     // table (00) or disabled fog (10). Other fog selections stay gated.
     wire source_alpha_blend = (words[2] & 32'hff40_0000) inside {32'h9400_0000, 32'h8400_0000};
+    wire inverse_source_color = (words[2] & 32'hff70_0000) == 32'h0c10_0000;
+    wire one_one = (words[2] & 32'hff60_0000) == 32'h2400_0000;
     // ZERO/ONE still participates in the depth test and presorted writes.
     wire keep_color = (words[2] & 32'hff40_0000) == 32'h0400_0000;
     assign translucent_mode = list == 2 && untextured_depth &&
                               (words[0][6:0] inside {7'h00, 7'h02, 7'h10, 7'h12}) &&
-                              (keep_color || (source_alpha_blend && words[2][20]) ||
+                              (keep_color || inverse_source_color || one_one ||
+                               (source_alpha_blend && words[2][20]) ||
                                // ONE/SRCALPHA with vertex fog. No offset
                                // colour means no vertex fog contribution.
                                (words[2] & 32'hfff0_0000) == 32'h3050_0000);
@@ -206,10 +209,8 @@ module fes_holly_ta (
     wire decal = !words[2][6];
     // With UseAlpha clear, MODULATE_ALPHA also uses unity vertex alpha.
     // Neither modulation instruction uses texture alpha for RGB.
-    wire unity_add = (modulate || (words[2][7:6] == 3 && !words[2][20])) &&
-                     (words[2] & 32'hff60_0000) == 32'h2400_0000;
-    wire translucent_texture = !words[2][12] && (source_alpha_blend ||
-        (words[2] & 32'hff70_0000) == 32'h0c10_0000 || unity_add);
+    wire unity_add = one_one && (modulate || (words[2][7:6] == 3 && !words[2][20]));
+    wire translucent_texture = !words[2][12] && (source_alpha_blend || inverse_source_color || unity_add);
     // Punch-through tests texture alpha before applying table fog.
     wire punch_texture = (words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000} ||
                          (modulate && (words[2] & 32'hfff8_1000) == 32'h9400_0000);
@@ -555,14 +556,16 @@ module fes_holly_ta (
                     end
                 end
                 VERTEX: begin
-                    strip_size <= strip_size + 1'b1;
-                    if ((strip_end || strip_size + 4'd1 == strip_limit) && strip_size >= 2) begin
-                        state <= EMIT;
-                    end else if (strip_end) begin
-                        fault <= 1;
+                    // An explicitly ended strip with fewer than three
+                    // vertices has no triangle. Keep the polygon header
+                    // for the next strip and emit nothing to the binner.
+                    if (strip_end && strip_size < 2) begin
                         strip_size <= 0;
                         state <= RECEIVE;
-                    end else state <= RECEIVE;
+                    end else begin
+                        strip_size <= strip_size + 1'b1;
+                        state <= strip_end || strip_size + 4'd1 == strip_limit ? EMIT : RECEIVE;
+                    end
                 end
                 EMIT: if (strip_ready) state <= RETAIN;
                 RETAIN: begin

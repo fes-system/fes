@@ -117,6 +117,29 @@ module fes_holly_ta_float_tb;
         assert (list_done == 1 && idle);
     endtask
 
+    task automatic short_strips();
+        init_list(1);
+        packet('{32'h848c000a, 32'hc2800000, 32'h9491a476, 32'h4006a800, 0, 0, 0, 0});
+        // One and two vertices produce no binner transaction. The next
+        // strip reuses the same punch-through header and starts afresh.
+        for (int n = 1; n <= 3; n++) begin
+            for (int j = 0; j < n; j++)
+                packet('{j == n-1 ? 32'hf0000000 : 32'he0000000,
+                         X, Y, Z, U, V, 32'(n*16+j), 0});
+            if (n < 3) assert (idle && ready && !strip_valid && strip_size == 0);
+        end
+        assert (strip_valid && strip_size == 3 && textured && tcw == 32'h4006a800);
+        read_field = 5;
+        for (int j = 0; j < 3; j++) begin
+            read_vertex = 3'(j);
+            @(negedge clk);
+            assert (vertex_word == 32'(48+j)) else $fatal(1,"stale vertex %0d", j);
+        end
+        strip_ready = 1;
+        @(negedge clk);
+        strip_ready = 0;
+    endtask
+
     task automatic reuse_face();
         init_list(1);
         // Flat intensity with offset has a second header. An intervening
@@ -154,6 +177,7 @@ module fes_holly_ta_float_tb;
             init_list(1'(i));
             send_strip(1'(i));
         end
+        short_strips();
         reuse_face();
         $display("Holly split float TA UV32/UV16, face colour reuse and reset PASS");
         $finish;

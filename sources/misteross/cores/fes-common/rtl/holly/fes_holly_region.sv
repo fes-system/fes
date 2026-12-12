@@ -209,9 +209,9 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // The blend mode in {79,71} selects SRCALPHA/INVSRCALPHA (00),
     // SRCALPHA/ONE (01), ZERO/INVSRCCOLOR (10) or ONE/SRCALPHA (11).
     wire dst_src_alpha = list_word == 3 && tsp[31:24] == 8'h30;
-    // Use the SRCALPHA/ONE datapath for two constant factors. Only
-    // modulation can take the ONE/ONE path, so substituting unity texture
-    // alpha leaves RGB unchanged. Table fog also preserves alpha.
+    // Use SRCALPHA/ONE with a constant alpha for ONE/ONE and ZERO/ONE.
+    // Textured ONE/ONE is limited to modulation, where substituting
+    // unity texture alpha leaves RGB unchanged.
     wire unity_add = list_word == 3 && tsp[31:24] == 8'h24;
     wire keep_color = list_word == 3 && tsp[31:24] == 8'h04;
     // Bits 78:72 retain the palette enable and bank. Linear textures
@@ -599,9 +599,9 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                     3: if (isp[25]) begin
                         over_u[vertex_index] <= over_uv;
                     end else begin
-                        // ZERO/ONE leaves color alone even for varying
-                        // Gouraud alpha. Keep the original depth and TSP.
-                        colors[vertex_index] <= {keep_color ? 8'd0 : batch_vertex_data[31:24],
+                        // Override every untextured vertex before Gouraud
+                        // interpolation. The original depth and TSP survive.
+                        colors[vertex_index] <= {keep_color ? 8'd0 : unity_add ? 8'hff : batch_vertex_data[31:24],
                                                  batch_vertex_data[23:0]};
                     end
                     4: begin

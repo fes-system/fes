@@ -495,24 +495,26 @@ module fes_holly_texture_tb;
         scene_ram['hc00][29] = 0;
     endtask
 
-    task automatic check_one_src_alpha();
-        // Lay down green, then add red while scaling the destination by
-        // source alpha. The two factors must not be interchanged.
+    task automatic check_untextured_blend(input logic [31:0] tsp, input logic [15:0] expected_pixel);
+        // ONE/SRCALPHA uses half alpha. The other modes must ignore
+        // varying Gouraud alpha, even on a vertex with zero alpha.
         list_init = 1;
         @(negedge clk);
         list_init = 0;
         for (int layer = 0; layer < 2; layer++) begin
             logic [31:0] color;
-            color = layer == 0 ? 32'hff00ff00 : 32'h80400000;
-            packet('{32'h828c0002, 32'hc8000000, layer == 0 ? 32'h94900000 : 32'h30580440, 0, 0, 0, 0, 0});
+            color = layer == 0 ? 32'hff20ff80 : 32'h804080ff;
+            packet('{32'h828c0002, 32'hc0800000, layer == 0 ? 32'h94900000 : tsp, 0, 0, 0, 0, 0});
+            if (layer == 1 && tsp[31:24] != 8'h30) color[31:24] = 0;
             packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, color, 0});
+            if (layer == 1 && tsp[31:24] != 8'h30) color[31:24] = 8'hff;
             packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, 0, 0, color, 0});
             packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 0, color, 0});
         end
         packet('{default:0});
         render_frame();
-        assert (pixels[1][1] == 16'h43e0 && pixels[31][31] == 0)
-            else $fatal(1,"ONE/SRCALPHA produced %h",pixels[1][1]);
+        assert (pixels[1][1] == expected_pixel && pixels[31][31] == 0)
+            else $fatal(1,"TSP %h produced %h expected %h",tsp,pixels[1][1],expected_pixel);
     endtask
 
     task automatic check_punch_through(input logic [31:0] tsp);
@@ -743,7 +745,9 @@ module fes_holly_texture_tb;
         check_translucent_fog();
         check_zero_one(0);
         check_zero_one(1);
-        check_one_src_alpha();
+        check_untextured_blend(32'h30580440, 16'h57ff); // ONE/SRCALPHA
+        check_untextured_blend(32'h24918440, 16'h67ff); // ONE/ONE
+        check_untextured_blend(32'h0c918440, 16'h1be0); // ZERO/INVSRCCOLOR
         check_punch_through(32'h949000c8);
         check_punch_through(32'h94000048);
 

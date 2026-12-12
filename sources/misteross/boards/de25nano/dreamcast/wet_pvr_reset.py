@@ -71,7 +71,7 @@ CLEAN_RENDERER = {
 # use this path. No fitted load inventory is transferable to these sources.
 DISC_RENDERER = {
     "fes_holly_frame": "556de4085554a38821168abc1ee7d701b2de83740ec53eaa7b284121de56ec40",
-    "fes_holly_region": "bb402bf519b4300088697ef4bee49cc024fa91c66867bcfa8b294afde4fed9f2",
+    "fes_holly_region": "ea5a62f6f8a8088b24c5c7da14c07e63d95da26bfce69717764241448a91ddd4",
     "fes_holly_framebuffer": "00625fae9d6985966415b91e8308632264ca922efa1ec4351d6eada85848c9a1",
     "fes_sh4_bram_system": "82e5150a87e7429bc1761370e3e8c90e57e0cc3309a51ce150121e06b3733fdb",
 }

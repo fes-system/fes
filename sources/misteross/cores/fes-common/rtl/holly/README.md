@@ -97,6 +97,8 @@ VRAM before appending. After a write by another master to the tracked 1 MiB
 page, the TA walks from the list head until the next fresh initialization.
 STARTRENDER walks the BIOS region array and fetches the
 referenced strips using PARAM_BASE. The current strip is buffered on chip.
+An explicit end-of-strip after one or two vertices produces no triangle.
+The TA clears those vertices and retains the polygon header for the next strip.
 The TA's User Tile Clip control packet sets an inclusive rectangle in tile
 coordinates. A polygon header selects clipping off, keep inside, or keep
 outside. Clipping filters the object pointer lists. As with other offscreen
@@ -131,8 +133,10 @@ ZERO/INVSRCCOLOR. ONE/ONE works with MODULATE, and with MODULATE_ALPHA
 when UseAlpha is clear. The region walker selects unity texture alpha
 for this blend without changing the modulated RGB. For source-alpha
 blends, clearing UseAlpha still leaves texture alpha active.
-Untextured packed and floating-color strips support ZERO/ONE. This
-preserves destination color and still writes depth in presorted lists.
+Untextured packed and floating-color strips support ZERO/INVSRCCOLOR,
+ONE/ONE and ZERO/ONE. The region walker substitutes constant vertex alpha
+before Gouraud interpolation for the last two modes. ZERO/ONE preserves
+destination color and still writes depth in presorted lists.
 They also support ONE/SRCALPHA when vertex fog has no offset color to
 apply. The tile adds the source to the destination scaled by source alpha.
 For an untextured XYZ+ARGB background strip, the region walker fetches the three
