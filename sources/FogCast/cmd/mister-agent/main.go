@@ -514,12 +514,12 @@ func runWithDependencies(ctx context.Context, configPath string, logger *slog.Lo
 		}
 	}
 	options = append(options, httpapi.WithCorePackages(packages, coordinator.InspectCore))
-	shellStore, shellErr := openHdmiPrShellStore(cfg, packages != nil, dependencies.hdmiPrShellRoot, dependencies.hdmiPrShellFactoryRoot)
+	shellVerifyOpts, shellStore, shellErr := openHdmiPrShellStore(cfg, packages != nil, dependencies.hdmiPrShellRoot, dependencies.hdmiPrShellFactoryRoot)
 	if shellErr != nil {
 		logger.Error("HDMI+PR shell store unavailable", "error", shellErr)
 		shellStore = nil
 	}
-	coordinator.SetHdmiPrShellStore(shellStore)
+	coordinator.SetHdmiPrShellStore(shellStore, shellVerifyOpts)
 	options = append(options, httpapi.WithHdmiPrShellStore(shellStore))
 	if dependencies.meshContentRoot != "" && targetID != "" {
 		// The kit store is served for this node's id. Pull and link are
@@ -729,14 +729,28 @@ func discoveryListener(address string) (int, bool) {
 	return port, true
 }
 
-func openHdmiPrShellStore(cfg agentconfig.Config, persistent bool, installedOverride, factoryOverride string) (*hdmiprshell.Store, error) {
+func hdmiPrShellVerifyOptions(cfg agentconfig.Config) (hdmiprshell.VerifyOptions, error) {
+	opts := hdmiprshell.VerifyOptions{
+		RequireSignature: cfg.HdmiPrShellRequireSignature || len(cfg.HdmiPrShellTrustKeys) > 0,
+	}
 	keys := make([]ed25519.PublicKey, 0, len(cfg.HdmiPrShellTrustKeys))
 	for _, encoded := range cfg.HdmiPrShellTrustKeys {
 		pub, err := hdmiprshell.ParsePublicKey(encoded)
 		if err != nil {
-			return nil, err
+			opts.RequireSignature = true
+			opts.TrustedKeys = nil
+			return opts, err
 		}
 		keys = append(keys, pub)
+	}
+	opts.TrustedKeys = keys
+	return opts, nil
+}
+
+func openHdmiPrShellStore(cfg agentconfig.Config, persistent bool, installedOverride, factoryOverride string) (hdmiprshell.VerifyOptions, *hdmiprshell.Store, error) {
+	opts, err := hdmiPrShellVerifyOptions(cfg)
+	if err != nil {
+		return opts, nil, err
 	}
 	installedRoot := installedOverride
 	if installedRoot == "" {
@@ -750,10 +764,8 @@ func openHdmiPrShellStore(cfg agentconfig.Config, persistent bool, installedOver
 	if factoryRoot == "" {
 		factoryRoot = hdmiprshell.FactoryRoot
 	}
-	return hdmiprshell.OpenStore(installedRoot, factoryRoot, hdmiprshell.VerifyOptions{
-		TrustedKeys:      keys,
-		RequireSignature: cfg.HdmiPrShellRequireSignature || len(keys) > 0,
-	})
+	store, err := hdmiprshell.OpenStore(installedRoot, factoryRoot, opts)
+	return opts, store, err
 }
 
 func main() {

@@ -313,7 +313,11 @@ func TestHdmiPrShellCoordinatorStoreSelectionAndTrust(t *testing.T) {
 	}
 	c := agent.New(rt, time.Second, time.Second)
 	c.Initialize(context.Background())
-	c.SetHdmiPrShellStore(store)
+	verifyOpts := hdmiprshell.VerifyOptions{
+		TrustedKeys:      []ed25519.PublicKey{pub},
+		RequireSignature: true,
+	}
+	c.SetHdmiPrShellStore(store, verifyOpts)
 
 	// Empty start fails when nothing is selected.
 	if _, apiErr := c.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "start"}); apiErr == nil || apiErr.Code != protocol.CodeHdmiPrShellNotFound {
@@ -373,5 +377,23 @@ func TestHdmiPrShellCoordinatorStoreSelectionAndTrust(t *testing.T) {
 	got, apiErr = c.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "start", PackageID: pkgID})
 	if apiErr != nil || len(rt.calls) != 2 || rt.calls[1].BundlePath != rt.calls[0].BundlePath {
 		t.Fatalf("package_id start = (%+v, %v) calls=%+v", got, apiErr, rt.calls)
+	}
+
+	// Nil store still preserves signature enforcement on explicit bundle_path and fails package_id cleanly.
+	rtNil := &hdmiPrShellFakeRuntime{
+		fakeRuntime: fakeRuntime{health: protocol.Health{Ready: true}, reconciled: protocol.Status{State: protocol.StateIdle}},
+		reply:       protocol.HdmiPrShellStatus{Supported: true},
+	}
+	cNil := agent.New(rtNil, time.Second, time.Second)
+	cNil.Initialize(context.Background())
+	cNil.SetHdmiPrShellStore(nil, verifyOpts)
+	if _, apiErr := cNil.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "start", BundlePath: writeDir("unsigned-nil-store", unsignedMembers)}); apiErr == nil || apiErr.Code != protocol.CodeBadRequest {
+		t.Fatalf("nil-store unsigned bundle err = %v, want BAD_REQUEST", apiErr)
+	}
+	if _, apiErr := cNil.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "start", PackageID: pkgID}); apiErr == nil || apiErr.Code != protocol.CodeHdmiPrShellStoreUnavailable {
+		t.Fatalf("nil-store package_id err = %v, want HDMI_PR_SHELL_STORE_UNAVAILABLE", apiErr)
+	}
+	if len(rtNil.calls) != 0 {
+		t.Fatalf("expected runtime not called when nil-store policy refuses, got %d calls", len(rtNil.calls))
 	}
 }

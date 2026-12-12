@@ -120,6 +120,7 @@ type Coordinator struct {
 	transitionEpochExhausted bool
 	status                   protocol.Status
 	hdmiPrShellStore         *hdmiprshell.Store
+	hdmiPrShellVerifyOpts    hdmiprshell.VerifyOptions
 	hdmiPrShellActive        bool
 	hdmiPrShellActivePkg     string
 	updateBlocked            bool

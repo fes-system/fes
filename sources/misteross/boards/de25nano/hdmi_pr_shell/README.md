@@ -41,6 +41,11 @@ and MS2109 HDMI frame capture at every stage, `underflows=0 faulted=0` throughou
 - `riscv`: dual-clock `fes_gp_crossing` (`100 MHz` <-> `74.25 MHz`), GP `caps=0x0003`, live `FES RV32I` RGB332 gradient, border, banner, and center timer-interrupt square.
 - `idle_return` (`hot_swaps=8`) + `shutdown_ok`: clean return to color bars and teardown, followed by byte-exact stock `LINUX.ITB`/`Image`/`DTB` restore and `scripts/de25_restore.py` **21/21 PASS**.
 
+Milestone #3 (`.fhshell` packaging, Ed25519 signing/trust policy, trusted-root `mister-runtime` admission, and FogCast host+target store/selection APIs) verified live on `de25-cbl` (`TRWU8CBL`):
+- Signed, wrong-key, and unsigned `.fhshell` archives generated from the sealed 5-persona bundle (`package_id=aa8596db9a84341633b856f00e5119dc9ec93016f908e90304db4bb50a599ed5`, `key_id=2350fadd8e251780`).
+- Direct C++ `mister-runtime` socket start with an untrusted path fails closed (`invalid_package`).
+- With `hdmi_pr_shell_trust_keys` + `hdmi_pr_shell_require_signature = true`, FogCast `POST /api/v1/session/hdmi-pr-shell` untrusted-path start and unsigned/wrong-key `.fhshell` uploads fail closed (`400 BAD_REQUEST`); signed `.fhshell` install returns `201` (idempotent `200`), `PUT .../selection` selects `aa8596db...`, `DELETE` while selected returns `409 HDMI_PR_SHELL_SELECTED`, empty-args `{"action":"start"}` auto-resolves the selected bundle and reports `package_id` + `signature_key_id`, full 5-persona `8`-hot-swap cycle (`zx81`, `486sx`, `pong`, `riscv`) with MS2109 HDMI captures + `shutdown` -> `idle` passes, stock boot restores byte-exact, and `scripts/de25_restore.py` passes **21/21**.
+
 ## Sealed Producer & Verifier
 Build and verify sealed `HPS FIRST` static base + `slot0` persona bundles using
 Quartus Prime Pro `26.3.0 Build 114`:

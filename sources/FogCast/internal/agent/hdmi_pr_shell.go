@@ -13,10 +13,12 @@ type hdmiPrShellRuntime interface {
 	HdmiPrShell(context.Context, protocol.HdmiPrShellRequest) (protocol.HdmiPrShellStatus, *protocol.APIError)
 }
 
-// SetHdmiPrShellStore attaches the target's verified HDMI+PR shell store.
-func (c *Coordinator) SetHdmiPrShellStore(store *hdmiprshell.Store) {
+// SetHdmiPrShellStore attaches the target's verified HDMI+PR shell store and
+// trust verification policy. The policy stays enforced even if the store is nil.
+func (c *Coordinator) SetHdmiPrShellStore(store *hdmiprshell.Store, verifyOpts hdmiprshell.VerifyOptions) {
 	c.mu.Lock()
 	c.hdmiPrShellStore = store
+	c.hdmiPrShellVerifyOpts = verifyOpts
 	c.mu.Unlock()
 }
 
@@ -77,7 +79,8 @@ func (c *Coordinator) HdmiPrShell(ctx context.Context, req protocol.HdmiPrShellR
 		stop := context.AfterFunc(ctx, cancel)
 		defer stop()
 	}
-	store := c.hdmiPrShellStoreRef()
+	store, verifyOpts := c.hdmiPrShellStoreRef()
+	policyRequired := verifyOpts.RequireSignature || len(verifyOpts.TrustedKeys) > 0 || (store != nil && store.PolicyRequired())
 	if req.Action == "start" {
 		if req.BundlePath == "" && req.PackageID == "" {
 			if store == nil {
@@ -89,15 +92,26 @@ func (c *Coordinator) HdmiPrShell(ctx context.Context, req protocol.HdmiPrShellR
 			}
 			req.BundlePath = resolvedPath
 			req.PackageID = info.PackageID
-		} else if req.BundlePath == "" && req.PackageID != "" && store != nil {
+		} else if req.BundlePath == "" && req.PackageID != "" {
+			if store == nil {
+				return empty, &protocol.APIError{Code: protocol.CodeHdmiPrShellStoreUnavailable, Message: "persistent HDMI+PR shell store is unavailable"}
+			}
 			resolvedPath, _, err := store.Resolve(opCtx, req.PackageID)
 			if err != nil {
 				return empty, hdmiPrShellStoreError(err)
 			}
 			req.BundlePath = resolvedPath
 		}
-		if req.BundlePath != "" && store != nil && store.PolicyRequired() {
-			info, err := store.VerifyDirectory(req.BundlePath)
+		if req.BundlePath != "" && policyRequired {
+			var info protocol.HdmiPrShellBundleInfo
+			var err error
+			if store != nil && store.PolicyRequired() {
+				info, err = store.VerifyDirectory(req.BundlePath)
+			} else {
+				var verified hdmiprshell.VerifiedBundle
+				verified, err = hdmiprshell.VerifyDirectory(req.BundlePath, verifyOpts, "installed")
+				info = verified.Info
+			}
 			if err != nil {
 				return empty, hdmiPrShellStoreError(err)
 			}
@@ -135,10 +149,10 @@ func (c *Coordinator) HdmiPrShell(ctx context.Context, req protocol.HdmiPrShellR
 	return got, apiErr
 }
 
-func (c *Coordinator) hdmiPrShellStoreRef() *hdmiprshell.Store {
+func (c *Coordinator) hdmiPrShellStoreRef() (*hdmiprshell.Store, hdmiprshell.VerifyOptions) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.hdmiPrShellStore
+	return c.hdmiPrShellStore, c.hdmiPrShellVerifyOpts
 }
 
 func (c *Coordinator) hdmiPrShellActiveState() bool {
