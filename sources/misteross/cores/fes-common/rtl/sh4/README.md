@@ -173,13 +173,23 @@ coarse and fine stages before applying sign and saturation.
 FMAC uses the single-precision multiply datapath, aligns the full product
 with the old FRn value, and rounds once after addition. Product capture also
 registers the significand comparison in two slices, before the alignment
-stage selects the larger operand. FIPR and FTRV
-share a four-term dot-product datapath. It retains 28 significand bits
-per product and aligns the products to 30 bits before summing them.
-FIPR writes the last lane of its destination vector. FTRV reads the
-column-major matrix from XF and buffers all four output lanes until
-FPSCR exception checks pass. The vector operations report inexact
-because they use finite-width intermediate results.
+stage selects the larger operand.
+
+FIPR computes a four-term dot product and writes the last lane of its
+destination vector. FTRV reads two XF matrix rows at a time through the
+paired FPR port and computes their dot products in parallel. Both lanes
+share one normalization and rounding unit. Each accepts terms independently
+and holds its result until the other lane finishes. FTRV collects all four
+results and combines their exception causes before checking FPSCR and
+writing any destination register.
+
+The CPU reads the next operand pair while the previous term is in flight.
+Multiplication overlaps classification. Zero and nonfinite terms bypass
+the product. Normal products need at most a one-bit shift at capture.
+Denormals use iterative normalization. Each lane keeps 28 significand bits
+per product and aligns the terms to 30 bits through pipelined coarse and
+fine shifts. The accumulator adds the rounded terms in order. Both vector
+instructions report inexact because intermediate results have finite width.
 
 FSRRA computes one digit per clock through its narrow restoring loop. It
 retains 30 root digits before division, then rounds the reciprocal once.
@@ -647,7 +657,9 @@ narrowing and integer rounding, both precisions, and preservation of SR.T
 on an invalid-operation trap. FMAC tests distinguish fused rounding from
 separate multiply and add, and check cancellation on both sides of the
 significand comparison boundary. Vector tests check the matrix bank, lane
-destination and preservation of the full destination on an FTRV trap.
+destination and preservation of the full destination on an FTRV trap. They
+also exercise an early special-case result from either dot lane while the
+other lane is still normalizing a denormal product.
 FSCA and FSRRA regressions exercise guest decode, the inexact trap,
 signed zero, infinity, and denormal inputs.
 Interrupt tests cover priority masking, delay-slot completion, RTE,
