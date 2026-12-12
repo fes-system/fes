@@ -14,8 +14,20 @@ import (
 
 	"github.com/fes-system/fes/sources/software/internal/agent"
 	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
+	"github.com/fes-system/fes/sources/software/internal/testsock"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
+
+func displayIPCTestSocket(t *testing.T, name string) string {
+	t.Helper()
+	// ListenLauncher publishes sockets via <parent>/.display-<rand>/s before renaming.
+	const nested = ".display-0123456789/s"
+	reserve := nested
+	if len(name) > len(reserve) {
+		reserve = name
+	}
+	return filepath.Join(testsock.Dir(t, reserve), name)
+}
 
 func displayIPCTestCoordinator(t *testing.T, launcherPath string) (*agent.Coordinator, *displayRuntime, protocol.DevelopmentMediaBinding) {
 	t.Helper()
@@ -44,22 +56,14 @@ func startDisplayIPCListener(t *testing.T, path string, callback func(context.Co
 
 func TestDisplayHeadlessAndExternalPrepare(t *testing.T) {
 	t.Run("headless retains direct operation", func(t *testing.T) {
-		dir := t.TempDir()
-		if err := os.Chmod(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		launcher := filepath.Join(dir, "absent.sock")
+		launcher := displayIPCTestSocket(t, "absent.sock")
 		c, runtime, b := displayIPCTestCoordinator(t, launcher)
 		if _, err := c.SetSessionDisplay(context.Background(), protocol.SessionDisplayFocused, b); err != nil || runtime.calls != 1 {
 			t.Fatalf("headless call: %v", err)
 		}
 	})
 	t.Run("live launcher prepares before mutation and acknowledges after", func(t *testing.T) {
-		dir := t.TempDir()
-		if err := os.Chmod(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		launcher := filepath.Join(dir, "launcher.sock")
+		launcher := displayIPCTestSocket(t, "launcher.sock")
 		c, runtime, b := displayIPCTestCoordinator(t, launcher)
 		phases := make(chan string, 2)
 		startDisplayIPCListener(t, launcher, func(_ context.Context, _ sessiondisplayipc.Transition) (func(context.Context, sessiondisplayipc.Outcome) error, error) {
@@ -98,11 +102,7 @@ func (r *blockedDisplayRuntime) SetSessionDisplay(context.Context, protocol.Sess
 }
 
 func TestCompetingDisplayRequestsCannotMutateBeforeAcknowledgement(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "launcher.sock")
+	path := displayIPCTestSocket(t, "launcher.sock")
 	b := protocol.DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 9, TargetID: "target-a"}
 	contract := protocol.C64DiskInterface()
 	status := protocol.Status{State: protocol.StateActive, Development: true, CorePackage: &protocol.CorePackageStatus{PackageID: b.PackageID, Generation: b.Generation, ABI: protocol.RuntimeContract{ID: "fes.computer", Major: 1}, ActiveInterfaces: []protocol.RuntimeInterface{{ID: contract.ID, Major: contract.Major, Minor: contract.Minor}, {ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.video.session-display", Major: 1}}, MediaUnits: []protocol.MediaUnitStatus{{Unit: 0, Interface: contract, MinBytes: 174848, MaxBytes: 174848, ChunkBytes: 512, State: "empty"}}}}
@@ -137,11 +137,7 @@ func TestCompetingDisplayRequestsCannotMutateBeforeAcknowledgement(t *testing.T)
 }
 
 func TestLiveLauncherRequiresAuthoritativeTargetIdentity(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "launcher.sock")
+	path := displayIPCTestSocket(t, "launcher.sock")
 	c, runtime, b := displayIPCTestCoordinator(t, path)
 	prepared := make(chan struct{}, 2)
 	startDisplayIPCListener(t, path, func(context.Context, sessiondisplayipc.Transition) (func(context.Context, sessiondisplayipc.Outcome) error, error) {
@@ -176,11 +172,7 @@ func TestReplacementWaitsForPreparedDisplayMutation(t *testing.T) {
 
 func testReplacementWaitsForDisplayMutation(t *testing.T, cancelRequest bool) {
 	t.Helper()
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "launcher.sock")
+	path := displayIPCTestSocket(t, "launcher.sock")
 	binding := protocol.DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 9, TargetID: "target-a"}
 	contract := protocol.C64DiskInterface()
 	status := protocol.Status{State: protocol.StateActive, Development: true, CorePackage: &protocol.CorePackageStatus{PackageID: binding.PackageID, Generation: binding.Generation, ABI: protocol.RuntimeContract{ID: "fes.computer", Major: 1}, ActiveInterfaces: []protocol.RuntimeInterface{{ID: contract.ID, Major: contract.Major, Minor: contract.Minor}, {ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.video.session-display", Major: 1}}, MediaUnits: []protocol.MediaUnitStatus{{Unit: 0, Interface: contract, MinBytes: 174848, MaxBytes: 174848, ChunkBytes: 512, State: "empty"}}}}
@@ -279,11 +271,7 @@ func testReplacementWaitsForDisplayMutation(t *testing.T, cancelRequest bool) {
 }
 
 func TestDisplayPublicationGuardHeldThroughFinish(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "launcher.sock")
+	path := displayIPCTestSocket(t, "launcher.sock")
 	c, runtime, binding := displayIPCTestCoordinator(t, path)
 	finishStarted, finishRelease := make(chan struct{}), make(chan struct{})
 	var release sync.Once
@@ -353,11 +341,7 @@ func (r *failingDisplayRuntime) SetSessionDisplay(context.Context, protocol.Sess
 }
 
 func TestRuntimeDisplayFailureReleasesPublicationGuard(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "launcher.sock")
+	path := displayIPCTestSocket(t, "launcher.sock")
 	_, base, b := displayIPCTestCoordinator(t, path)
 	runtime := &failingDisplayRuntime{displayRuntime: base}
 	c := agent.New(runtime, time.Second, time.Second, agent.WithSessionDisplayIPC(path, b.TargetID))
