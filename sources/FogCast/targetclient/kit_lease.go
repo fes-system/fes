@@ -588,7 +588,7 @@ func (c *Client) authorizeMutation(r *http.Request) error {
 // lease header.
 func kitMutation(path string) (gated, acquire bool) {
 	switch path {
-	case "/v1/library/core/load", "/v1/library/core/compose", "/v1/library/core/parts", "/v1/library/core/settings", "/v1/library/media/record/discard", "/v1/library/disk-images", "/v1/launch", "/v2/launch", "/v1/development/rbf", "/v1/development/core", "/v1/update/stage", "/v1/update/rollback", "/v1/update/confirm", "/v1/update/keep", "/v1/update/unkeep", "/v1/update/delete", "/v1/mesh/content/pull":
+	case "/v1/library/core/load", "/v1/library/core/compose", "/v1/library/core/parts", "/v1/library/core/settings", "/v1/library/media/record/discard", "/v1/library/disk-images", "/v1/launch", "/v2/launch", "/v1/development/rbf", "/v1/development/core", "/v1/kit/reboot", "/v1/update/stage", "/v1/update/rollback", "/v1/update/confirm", "/v1/update/keep", "/v1/update/unkeep", "/v1/update/delete", "/v1/mesh/content/pull":
 		return true, true
 	case "/v1/session/recording", "/v1/stop", "/v1/zx81-tape/capture", "/v1/zx81-tape/acknowledge", "/v1/development/reboot", "/v1/update/activate", "/v1/mesh/content/link":
 		return true, false
