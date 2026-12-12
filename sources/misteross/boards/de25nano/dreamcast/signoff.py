@@ -1063,8 +1063,15 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
 # The City implementation trades block RAM for logic. FLP-10000 is a
 # utilization advisory. The individual locations, packing and resource
 # totals below belong only to the same compiled City database and image.
-CITY_RAM_FIT = '5115335f0b455c63f1d1bd105b9c07794badc70e56b50e50a84adb8045b93579'
-CITY_RAM_DRC = '3d246c79618a7fd56e4282322794a3765f84f2966b3c1df8048e2e451062c131'
+CITY_RAM_REPORTS = {
+    # Each record binds the two native reports from a single placement.
+    wet_routes_signoff.CITY_RECORD: (
+        '5115335f0b455c63f1d1bd105b9c07794badc70e56b50e50a84adb8045b93579',
+        '3d246c79618a7fd56e4282322794a3765f84f2966b3c1df8048e2e451062c131'),
+    wet_routes_signoff.ROAD_RECORD: (
+        'c5b7eb80a6e4bef23787bd27ae49d5fb49232fcb863bf9822b9c33278afb4674',
+        '2d29e802ced1b1b00955219669c058f42661f5a642cd1ddc30c2b406ec25779d'),
+}
 CITY_RAM_GROUPS = {
     # Under-10% M20Ks, followed by implemented bits in those blocks.
     GUEST + 'console|machine|renderer.frame|': (58, 24120),
@@ -1135,13 +1142,15 @@ def reconcile_m20ks(logical, physical, warnings):
 
 
 def city_ram_finding(fit, project, drc):
-    require(wet_routes_signoff.city_fit(fit), 'M20K resource review requires the exact City fit')
+    record = wet_routes_signoff.city_record(fit)
+    require(record in CITY_RAM_REPORTS, 'M20K resource review requires the exact City fit')
+    fitter_sha, drc_sha = CITY_RAM_REPORTS[record]
     report = project / 'output_files/golden_top.fit.rpt'
     require(report.is_file() and not report.is_symlink(), 'missing or linked City fitter report')
     data = report.read_bytes()
-    require(hashlib.sha256(data).hexdigest() == CITY_RAM_FIT and
-            hashlib.sha256(drc.encode()).hexdigest() == CITY_RAM_DRC and
-            fit['fit']['artifacts'].get('project/output_files/golden_top.tq.drc.signoff.rpt') == CITY_RAM_DRC,
+    require(hashlib.sha256(data).hexdigest() == fitter_sha and
+            hashlib.sha256(drc.encode()).hexdigest() == drc_sha and
+            fit['fit']['artifacts'].get('project/output_files/golden_top.tq.drc.signoff.rpt') == drc_sha,
             'City RAM reports differ from the fitted image')
     text = data.decode()
     header, summary = fitter_ram_table(text, 'Fitter RAM Summary')
@@ -1184,12 +1193,12 @@ def city_ram_finding(fit, project, drc):
     require({k: tuple(v) for k, v in totals.items()} == CITY_RAM_GROUPS,
             'City M20K utilization by subsystem differs')
     return {'id': 'FLP-10000', 'violations': len(rows), 'basis': 'de25-city-m20k-utilization-v1',
-            'fitter_sha256': CITY_RAM_FIT, 'drc_sha256': CITY_RAM_DRC, 'rows': rows,
+            'fitter_sha256': fitter_sha, 'drc_sha256': drc_sha, 'rows': rows,
             'allocated_m20ks': len(owners) + len(reserved), 'reserved_validity_banks': sorted(reserved),
             'under_ten_percent_blocks_and_bits': dict(totals)}
 
 
-def review_findings(drc, loads, pvr_endpoints, *, wet_endpoints=()):
+def review_findings(drc, loads, pvr_endpoints, *, wet_endpoints=(), raster_control=None):
     findings = []
     for rule in ('TMC-20021', 'RES-50010', 'TMC-20602', 'LNT-30010'):
         count = unwaived_violations(drc, rule)
@@ -1212,6 +1221,9 @@ def review_findings(drc, loads, pvr_endpoints, *, wet_endpoints=()):
             require(all(row[0].startswith(prefixes) or row[0].removesuffix('~DUPLICATE') in control or
                         row[0] in pvr_endpoints or row[0] in wet_endpoints
                         for row in rows), 'an endpoint-tension warning escaped the reviewed sidecar paths')
+        elif raster_control is not None:
+            require(rows == [raster_control] and raster_control == RoadControllerPhysicalProof.CONTROL_ROW,
+                    'mixed raster control differs from the verified native loads')
         else:
             require(len(rows) == 1 and len(rows[0]) == 8, 'unexpected divider control rows')
             driver, async_pin, clear, enable, async_count, clear_count, enable_count, _ = rows[0]
@@ -1686,9 +1698,9 @@ class ControllerPhysicalProof:
             return None
         replicas = ControllerReplicaPhysicalProof
         replica_aliases = {r[0] for r in replicas.DRC_ROWS} - {replicas.LAB}
-        city = CityControllerPhysicalProof
-        city_aliases = {r[0] for r in city.DRC_ROWS} - {city.LAB}
-        cls.need(decorated in ({cls.ALIAS}, replica_aliases, city_aliases), "unknown controller fitted alias")
+        city = next((p for p in (CityControllerPhysicalProof, RoadControllerPhysicalProof)
+                     if decorated == {r[0] for r in p.DRC_ROWS} - {p.LAB}), None)
+        cls.need(city is not None or decorated in ({cls.ALIAS}, replica_aliases), "unknown controller fitted alias")
         counts = re.findall(r"^; TMC-20602 - [^;]+; Low\s*;\s*(\d+)\s*;\s*(\d+)\s*;", text, re.M)
         cls.need(len(counts) == 1 and counts[0][1] == "0" and counts[0][0] != "0",
                  "malformed or waived native DRC inventory")
@@ -1697,7 +1709,7 @@ class ControllerPhysicalProof:
                  and all(len(x) == len(columns) for x in rows) and len({r[0] for r in rows}) == len(rows)
                  and all(not row[-1] for row in rows), "malformed or waived native DRC inventory")
         related = [row for row in rows if row[0].startswith(cls.BASE)]
-        if decorated == city_aliases:
+        if city:
             cls.need(a.sha(drc) == city.DRC_SHA, "unknown City controller report")
             return city.selection(related)
         if decorated == replica_aliases:
@@ -2134,6 +2146,8 @@ class ControllerReplicaFunctionalProof(ControllerFunctionalProof):
     CONE_SHA = "75196575549f104315353d7231224ec3ef8775b8442c2af5bd4a76abb51a1a42"
 
     CITY = False
+    ROAD = False
+    VIDEO_LOADS = (17, 33)
 
     @classmethod
     def _roles(cls):
@@ -2158,7 +2172,13 @@ class ControllerReplicaFunctionalProof(ControllerFunctionalProof):
         ))
         READY = LAB
         IDLE = G + "console|vram|state.IDLE"
-        if cls.CITY:
+        if cls.ROAD:
+            TERMINAL = G + "console|vram|i417"
+            HIPI = tuple(C1 + "~BLOCK_INPUT_MUX_PASSTHROUGH_" + site + "_dff" for site in (
+                "X64_Y21_N0_I1", "X64_Y21_N0_I31", "X70_Y25_N0_I6",
+                "X70_Y25_N0_I8", "X70_Y25_N0_I30", "X70_Y25_N0_I51"))
+            READY, RESET_HIPI = HIPI[4], HIPI[3]
+        elif cls.CITY:
             # The original register is the LAB site. All HIPI registers
             # sample the bypassed duplicate. The two video LUTs use
             # different HIPIs, including before the first active edge.
@@ -2189,13 +2209,22 @@ class ControllerReplicaFunctionalProof(ControllerFunctionalProof):
             RELEASE: (RELEASE, "q"),
             **{out: (name, "combout") for name, out in zip(LUTS, (WIRE_Q, VID_Q, VCLEAR_Q, TERMINAL + "~combout"))},
         }
-        idle_q = IDLE + "~q"
+        idle_q, duplicate_q = IDLE + "~q", IDLE + "~DUPLICATE_q"
         if cls.CITY:
-            idle_q = IDLE + "~DUPLICATE_q"
-            for name, net in ((IDLE, IDLE + "~q"), (IDLE + "~DUPLICATE", idle_q)):
+            for name, net in ((IDLE, idle_q), (IDLE + "~DUPLICATE", duplicate_q)):
                 REQUIRED.add(name)
                 PROTECTED_NODES.add(net)
                 DRIVERS[net] = name, "q"
+            if not cls.ROAD:
+                idle_q = duplicate_q
+        if cls.ROAD:
+            REQUIRED.update(cls.control_loads())
+            REQUIRED.update(G + "console|vram|" + name for name, _ in cls.TERMINAL_PINS)
+            for name, port, suffix in ((cls.CONTEXT, "combout", "~combout"),
+                                       (cls.INVERT, "combout", "_combout"), (cls.LOAD, "q", "_q")):
+                REQUIRED.add(name)
+                PROTECTED_NODES.add(name + suffix)
+                DRIVERS[name + suffix] = name, port
         return SimpleNamespace(
             IDLE_Q=idle_q, READY=READY, G=G, C0=C0, RELEASE=RELEASE, WIRE=WIRE, VIDEO=VIDEO, CARRIER=CARRIER, LAB=LAB,
             RESET_HIPI=RESET_HIPI, VIDEO_CLEAR=VIDEO_CLEAR, TERMINAL=TERMINAL,
@@ -2298,10 +2327,10 @@ class ControllerReplicaFunctionalProof(ControllerFunctionalProof):
         cls._need(idle_candidates == {roles.IDLE_Q}, "changed VRAM terminal source")
         if cls.CITY:
             idle = roles.G + "console|vram|state.IDLE"
-            for name, out in ((idle, idle + "~q"), (idle + "~DUPLICATE", roles.IDLE_Q)):
+            for name, out in ((idle, idle + "~q"), (idle + "~DUPLICATE", idle + "~DUPLICATE_q")):
                 kind, params, pins = cells[name]
                 cls._need(kind == "tennm_ff" and params == {"is_wysiwyg": '"true"', "power_up": '"low"'}
-                          and pins == roles.SAFE_FF | {"d": roles.G + "console|vram|i8611~2_combout",
+                          and pins == roles.SAFE_FF | {"d": roles.G + "console|vram|" + cls.IDLE_D,
                                                        "sclr": "gnd", "q": out},
                           "changed VRAM idle or duplicate driver")
         idle_input = idle_candidates.pop()
@@ -2365,8 +2394,16 @@ class ControllerReplicaFunctionalProof(ControllerFunctionalProof):
         if cls.CITY:
             required.add("loads")
             cls._check_loads(roles, uses, physical_video_receivers.get("loads"))
+        if cls.ROAD:
+            required.add("road_loads")
+            nets = (roles.IDLE_Q, roles.IDLE_Q.removesuffix("~q") + "~DUPLICATE_q",
+                    roles.TERMINAL + "~combout", cls.LOAD + "_q")
+            loads = sorted([roles.DRIVERS[net][0], sink, pin] for net in nets for sink, pin, _ in uses[net])
+            cls._need(loads == physical_video_receivers.get("road_loads"), "road CMP and VO loads differ")
+            cls.check_controls(roles, cells, uses)
         cls._need(set(physical_video_receivers) == required, "missing physical video receiver roles")
-        for out, port, count in ((roles.VID_Q, "ena", 17), (roles.VCLEAR_Q, "sclr", 35 if cls.CITY else 33)):
+        for out, port, count in ((roles.VID_Q, "ena", cls.VIDEO_LOADS[0]),
+                                 (roles.VCLEAR_Q, "sclr", cls.VIDEO_LOADS[1])):
             edges = [(node, neg) for node, pin, neg in uses[out] if pin == port]
             cls._need(len(edges) == count and all(not neg for _, neg in edges) and
                  {node for node, _ in edges} == set(physical_video_receivers[port]),
@@ -2391,6 +2428,10 @@ class CityControllerFunctionalProof(ControllerReplicaFunctionalProof):
     """The FP32 fit distributes ready and synchronous clear on separate HIPIs."""
 
     CITY = True
+    VIDEO_LOADS = (17, 35)
+    IDLE_D = "i8611~2_combout"
+    TERMINAL_PINS = (("i450~0", "datad"), ("i450~1", "datad"), ("i450~2", "datae"),
+                     ("i450~3", "dataa"), ("i446~1xsyn", "datah"), ("i447~0", "dataa"))
     POLICY = "de25-wet-controller-city-functional-v1"
     CONE_SHA = "01a75de056934556e217190c567e19355c2eb05fd6d62cac06194952f7c3b9db"
 
@@ -2402,12 +2443,64 @@ class CityControllerFunctionalProof(ControllerReplicaFunctionalProof):
         cls._need(edges == physical and all(not neg for net in outputs.values()
                   for _, port, neg in uses[net] if port in ("d", "ena", "sclr")),
                   "different City physical and functional loads")
-        # The terminal is active low and all six receivers invert it.
+        # The terminal is active low and all of its receivers invert it.
         vram = cls.G + "console|vram|"
-        pins = (("i450~0", "datad"), ("i450~1", "datad"), ("i450~2", "datae"),
-                ("i450~3", "dataa"), ("i446~1xsyn", "datah"), ("i447~0", "dataa"))
-        cls._need(sorted(uses[r.TERMINAL + "~combout"]) == sorted((vram+n, pin, True) for n, pin in pins),
+        cls._need(sorted(uses[r.TERMINAL + "~combout"]) == sorted((vram+n, pin, True) for n, pin in cls.TERMINAL_PINS),
                   "wrong City VRAM terminal receivers or polarity")
+
+
+class RoadControllerFunctionalProof(CityControllerFunctionalProof):
+    """The projected-road fit uses the original idle Q and a bypassed stage feeding six HIPIs."""
+
+    ROAD = True
+    POLICY = "de25-wet-controller-road-functional-v1"
+    CONE_SHA = "b5555310b0571da94532c471f31d2ff6f803f56fdc508f5923e1e80192c29524"
+    IDLE_D = "i8611~0_combout"
+    VIDEO_LOADS = (18, 32)
+    TERMINAL_PINS = (("i450~0", "datae"), ("i450~1", "dataa"), ("i450~2", "datac"),
+                     ("i450~3", "dataa"), ("i446~1xsyn", "datac"), ("i446~2", "datae"),
+                     ("i447~0", "datac"))
+    RASTER = "dreamcast_guest|console|machine|renderer.frame|raster|"
+    CONTEXT = RASTER + "load_context"
+    INVERT = CONTEXT + "~xsyn"
+    LOAD = INVERT + "_R6_X32_Y23_N0_I5_dff"
+
+    @classmethod
+    def control_loads(cls):
+        prefix = cls.RASTER + "texture_raster."
+        controls = {f"{prefix}geom_{axis}_center[{bit}]~.comb": "sclr"
+                    for axis, bits in (("u", (1, 3, 5, 7, 9, 11, 15)), ("v", (13, 14, 17))) for bit in bits}
+        for lane, bits in enumerate(((0, 1, 4, 5, 8, 9, 11, 13, 16, 19, 20, 22, 23),
+                                     (0, 11, 19, 21, 23), (4, 5, 9, 12, 13, 15, 16, 18, 19, 20, 23))):
+            for bit in bits:
+                controls[f"{prefix}depth[{lane}][{bit}]~.comb"] = "ena"
+        for lane, bit in ((0, 11), (0, 23), (2, 5)):
+            controls[f"{prefix}depth[{lane}][{bit}]~DUPLICATE.comb"] = "ena"
+        return controls
+
+    @classmethod
+    def check_controls(cls, r, cells, uses):
+        # LNT-30010 names the *registered* output. Its D is an inverted
+        # copy of the active-low context LUT. Only that Q feeds this group.
+        context, data, q = cls.CONTEXT + "~combout", cls.INVERT + "_combout", cls.LOAD + "_q"
+        kind, params, pins = cells[cls.INVERT]
+        cls._need(kind == "tennm_lcell_comb" and params == {
+            "extended_lut": '"off"', "shared_arith": '"off"', "lut_mask": "64'hF0F0F0F0F0F0F0F0"} and
+            pins["datac"] == "~" + context and pins["combout"] == data, "wrong raster control polarity")
+        kind, params, pins = cells[cls.LOAD]
+        cls._need(kind == "tennm_ff" and params == {"is_wysiwyg": '"true"', "power_up": '"dont_care"'} and
+                  pins == r.SAFE_FF | {"d": data, "sclr": "gnd", "q": q},
+                  "wrong registered raster control")
+        controls = cls.control_loads()
+        cls._need(sorted(uses[q]) == sorted((n, k, False) for n, k in controls.items()),
+                  "unexpected raster clear or enable fanout")
+        for n, port in controls.items():
+            kind, params, pins = cells[n]
+            ena = q if port == "ena" else n.split("[")[0] + "[0]~0_combout"
+            want = r.SAFE_FF | {"ena": ena, "sclr": q if port == "sclr" else "gnd"}
+            cls._need(kind == "tennm_ff" and params == {"is_wysiwyg": '"true"', "power_up": '"low"',
+                      "bypassed": '"true"'} and pins.keys() == want.keys() | {"d", "q"} and
+                      all(pins[k] == v for k, v in want.items()), "changed raster control receiver " + n)
 
 
 class ControllerReplicaPhysicalProof(ControllerPhysicalProof):
@@ -2458,7 +2551,12 @@ class ControllerReplicaPhysicalProof(ControllerPhysicalProof):
                  r.RELEASE: "FF_X81_Y27_N16", r.WIRE: "MLABCELL_X84_Y35_N48",
                  r.VIDEO: "LABCELL_X64_Y25_N21", r.VIDEO_CLEAR: "MLABCELL_X72_Y17_N21",
                  **{h: h.removeprefix(cls.BASE + "~").removesuffix("_dff") for h in r.HIPI}}
-        if cls.FUNCTION.CITY:
+        if cls.FUNCTION.ROAD:
+            sites = {r.C0: "FF_X73_Y10_N49", r.CARRIER: "FF_X70_Y25_N10", r.LAB: "FF_X70_Y25_N11",
+                     r.RELEASE: "FF_X70_Y25_N16", r.WIRE: "LABCELL_X89_Y37_N51",
+                     r.VIDEO: "MLABCELL_X70_Y25_N21", r.VIDEO_CLEAR: "MLABCELL_X70_Y25_N6",
+                     **{h: h.removeprefix(cls.BASE + "~").removesuffix("_dff") for h in r.HIPI}}
+        elif cls.FUNCTION.CITY:
             sites = {r.C0: "FF_X84_Y8_N4", r.CARRIER: "FF_X64_Y27_N11", r.LAB: "FF_X64_Y27_N10",
                      r.RELEASE: "FF_X64_Y27_N31", r.WIRE: "LABCELL_X85_Y36_N48",
                      r.VIDEO: "LABCELL_X64_Y27_N3", r.VIDEO_CLEAR: "LABCELL_X69_Y24_N18",
@@ -2479,10 +2577,16 @@ class ControllerReplicaPhysicalProof(ControllerPhysicalProof):
         inputs |= {pin(r.C0, 1, "D", r.READY_IN, 0),
                    pin(r.RELEASE, 1, "D", cls.G + "fabric_reset|sync_regs[0]", 0),
                    pin(r.RELEASE, 3, "CLRN", reset_signal, 0, inv="1"),
-                   pin(r.C0, 7, "ENA"), pin(r.LAB if cls.FUNCTION.CITY else r.CARRIER, 7, "ENA")}
+                   pin(r.C0, 7, "ENA"), pin(r.LAB if r.LAB == cls.BASE else r.CARRIER, 7, "ENA")}
         inputs |= {pin(n, 1, "D", r.C0, 0) for n in (r.LAB, r.CARRIER)}
         inputs |= {pin(n, 1, "D", r.CARRIER, 0) for n in r.HIPI}
         inputs |= {pin(n, 5, "SCLR", r.WIRE, 0) for n in (r.C0, r.LAB, r.CARRIER)}
+        if cls.FUNCTION.ROAD:
+            inputs |= {pin(r.WIRE, 2, "DATAC", r.RELEASE, 0), pin(r.VIDEO, 3, "DATAD", r.READY, 0),
+                       pin(r.VIDEO, 2, "DATAC", r.RELEASE, 0), pin(r.VIDEO_CLEAR, 2, "DATAC", r.RESET_HIPI, 0),
+                       pin(r.VIDEO_CLEAR, 4, "DATAE", r.RELEASE, 0)}
+            cls.need(rows["INPUT"] == inputs, "wrong road controller clock, data, clear or video LUT driver")
+            return sites, cls.check_fanout(r, rows)
         if cls.FUNCTION.CITY:
             inputs |= {pin(r.WIRE, 3, "DATAD", r.RELEASE, 0), pin(r.VIDEO, 3, "DATAD", r.READY, 0),
                        pin(r.VIDEO, 2, "DATAC", r.RELEASE, 0), pin(r.VIDEO_CLEAR, 2, "DATAC", r.RELEASE, 0),
@@ -2532,6 +2636,7 @@ class ControllerReplicaPhysicalProof(ControllerPhysicalProof):
         directory = Path(directory)
         cls.need(directory.is_dir() and not directory.is_symlink() and
                  {p.name for p in directory.iterdir()} == cls.report_names(), "unexpected replica report inventory")
+        core_reports = cls.TEXT_REPORTS | {f"path-{i:03d}.rpt" for i in range(cls.PATH_COUNT)}
         advisory = ControllerPhysicalProof.advisory(drc)
         cls.need(advisory == cls.selection(cls.DRC_ROWS), "replica evidence lacks exact DRC selection")
         sites, receivers = cls.inspect_cmp(directory / "controller-cmp.tsv")
@@ -2569,7 +2674,7 @@ class ControllerReplicaPhysicalProof(ControllerPhysicalProof):
         minima, seen, files = {}, set(), set()
         for c, n, role, clock, k, src, dst, fc, tc, launch, latch, finv, tinv, multicycle, slack, f in rows["PATH"]:
             key = c, n, role, clock, k
-            cls.need(key in expected and key not in seen and f in cls.report_names() - cls.TEXT_REPORTS and f not in files
+            cls.need(key in expected and key not in seen and f in core_reports - cls.TEXT_REPORTS and f not in files
                      and re.fullmatch(r"[+]?[0-9]+(?:\.[0-9]+)?", slack), "unknown or negative raw controller path")
             age = (10 if clock == cls.C100 else 5) if k == "setup" else 0
             want_source = r.C0 if role == "data" else r.RELEASE if role == "reset" else n
@@ -2599,7 +2704,7 @@ class ControllerReplicaPhysicalProof(ControllerPhysicalProof):
             minima[k] = min(minima.get(k, value), value)
             seen.add(key)
             files.add(f)
-        cls.need(seen == expected and set(points) == files and files | cls.TEXT_REPORTS == cls.report_names(),
+        cls.need(seen == expected and set(points) == files and files | cls.TEXT_REPORTS == core_reports,
                  "incomplete controller fit timing proof")
         return {"advisory": advisory, "candidates": sorted(r[0] for r in advisory["rows"]),
                 "active_stage1": sorted(r.ACTIVE), "carrier_sinks": sorted(r.HIPI), "video_receivers": receivers,
@@ -2623,20 +2728,25 @@ class CityControllerPhysicalProof(ControllerReplicaPhysicalProof):
         (BLOCK + "X64_Y27_N0_I6_dff", "(64, 27)", "12244", "(59, 20)", "24", "300634", ""),
         (BLOCK + "X94_Y23_N0_I34_dff", "(94, 23)", "9800", "(102, 21)", "15", "156135", ""),
     )
-    DRC_SHA = "3d246c79618a7fd56e4282322794a3765f84f2966b3c1df8048e2e451062c131"
+    DRC_SHA = CITY_RAM_REPORTS[wet_routes_signoff.CITY_RECORD][1]
     Q_SHA = "9a8b57a193ff04cd4ad1223acc15bee28905fc19ba4db8c224f5120ae264f582"
     PATH_COUNT = 272
+    SINKS = (151, "68682964fde33296977ae4dbf5d2b276acbfc9dfc6a71b4f2dd0d7ff77832e5a")
 
     @classmethod
-    def check_fanout(cls, r, rows):
+    def output_rows(cls, r):
         counts = {r.C0: 2, r.CARRIER: 10, r.LAB: 3, r.RELEASE: 188,
                   **{n: 5 if n.endswith("_R4_X66_Y27_N0_I11_dff") else 1 for n in r.HIPI}}
         outputs = {(n, "0", "Q", n, "", str(c)) for n, c in counts.items()}
         outputs |= {(n, "0", "COMBOUT", n, mask, str(count)) for n, mask, count in (
             (r.WIRE, "FF00FF00FF00FF00", 807), (r.VIDEO, "F000F000F000F", 87),
             (r.VIDEO_CLEAR, "FFF0FFF0FFF0FFF0", 35))}
-        cls.need(rows["OUTPUT"] == outputs and len(rows["SINK"]) == 151 and
-                 cls.load_digest(rows["SINK"]) == "68682964fde33296977ae4dbf5d2b276acbfc9dfc6a71b4f2dd0d7ff77832e5a",
+        return outputs
+
+    @classmethod
+    def check_fanout(cls, r, rows):
+        cls.need(rows["OUTPUT"] == cls.output_rows(r) and
+                 (len(rows["SINK"]), cls.load_digest(rows["SINK"])) == cls.SINKS,
                  "changed City controller output, video mask or sink")
         ff = defaultdict(list)
         loads = []
@@ -2650,15 +2760,157 @@ class CityControllerPhysicalProof(ControllerReplicaPhysicalProof):
                 "loads": sorted(loads)}
 
 
+class RoadControllerPhysicalProof(CityControllerPhysicalProof):
+    """Exact ae1c892b fit. The registered duplicate drives both guest clocks."""
+
+    FUNCTION = RoadControllerFunctionalProof
+    WIRE_PIN = "datac"
+    LAYOUT = "city-road-direct-and-bypassed-replicas-v1"
+    LAB = ControllerReplicaPhysicalProof.LAB
+    CARRIER = ControllerReplicaPhysicalProof.CARRIER
+    BLOCK = ControllerPhysicalProof.BASE + "~BLOCK_INPUT_MUX_PASSTHROUGH_"
+    DRC_ROWS = (
+        (LAB, "(70, 25)", "43238", "(62, 24)", "34", "1505402", ""),
+        (BLOCK + "X70_Y25_N0_I6_dff", "(70, 25)", "12715", "(44, 21)", "23", "297667", ""),
+        (BLOCK + "X70_Y25_N0_I30_dff", "(70, 25)", "12099", "(60, 21)", "23", "284645", ""),
+        (BLOCK + "X64_Y21_N0_I1_dff", "(64, 21)", "7560", "(39, 18)", "22", "170607", ""),
+    )
+    DRC_SHA = CITY_RAM_REPORTS[wet_routes_signoff.ROAD_RECORD][1]
+    Q_SHA = "89feac077345abb05c8b2a34386eae4f4358cc8b8dd6ed6414e2aef450a0e85a"
+    PATH_COUNT = 176
+    SINKS = (147, "ad0fc64a011929a6e84d1e7f0b991c40232864f7bfbb191919f25f3e48a7c14f")
+    IDLE = ControllerPhysicalProof.G + "console|vram|state.IDLE"
+    SITES = {IDLE: "FF_X72_Y19_N20", IDLE + "~DUPLICATE": "FF_X72_Y19_N19",
+             FUNCTION.LOAD: "R6_X32_Y23_N0_I5"}
+    EXTRA_PATHS = 48
+    CMP_SHA = "9648029bd6cdca4ad38bf5559aa808ed07051e3ae9b38a9e1720c5b37cc0ccaf"
+    END_SHA = "59f6dc709a3be3766354e3a39bb4e9e0b07aae541c097038dd416dedecaa0b68"
+    POINT_SHA = "c830c91089fc217503b6ea1100d6dd293b9d53960fe0a9246a860ecde7189d6f"
+    CONTROL_ROW = [FUNCTION.LOAD, "--",
+                   FUNCTION.RASTER + "texture_raster.geom_v_center[17]~.comb|SCLR",
+                   FUNCTION.RASTER + "texture_raster.depth[1][19]~.comb|ENA", "0", "10", "32", ""]
+
+    @classmethod
+    def output_rows(cls, r):
+        counts = {r.C0: 2, r.CARRIER: 6, r.LAB: 13, r.RELEASE: 188, **dict.fromkeys(r.HIPI, 1)}
+        return {(n, "0", "Q", n, "", str(c)) for n, c in counts.items()} | {
+            (r.WIRE, "0", "COMBOUT", r.WIRE, "F0F0F0F0F0F0F0F0", "793"),
+            (r.VIDEO, "0", "COMBOUT", r.VIDEO, "F000F000F000F", "88"),
+            (r.VIDEO_CLEAR, "0", "COMBOUT", r.VIDEO_CLEAR, "FFFFF0F0FFFFF0F0", "32")}
+
+    @classmethod
+    def report_names(cls):
+        return super().report_names() | {"road-cmp.tsv", "road-grid.tsv"} | cls.extra_files()
+
+    @classmethod
+    def extra_files(cls):
+        return {f"path-{i:03d}.rpt" for i in range(cls.PATH_COUNT, cls.PATH_COUNT + cls.EXTRA_PATHS)}
+
+    @classmethod
+    def road_loads(cls, path):
+        raw = cls._rows(path, {"ATOM": 3, "KEY": 3, "INPUT": 9, "OUTPUT": 6, "SINK": 6, "CONTROL": 6})
+        roles = cls.FUNCTION._roles()
+        controls = cls.FUNCTION.control_loads()
+        # All 42 receivers are bypassed FF primitives. The upstream HIPI
+        # is the only active register on this branch of load_context.
+        loads = sorted([n, peer, pin.lower()] for n, _, _, peer, _, pin in raw["SINK"])
+        cls.need(sorted((peer, port) for n, peer, port in loads if n == cls.FUNCTION.LOAD)
+                 == sorted(controls.items()) and
+                 len(raw["CONTROL"]) == len(controls) and
+                 {v[0] for v in raw["CONTROL"]} == controls.keys() and
+                 all(v[2:] == ("1", "0", "0", "0") for v in raw["CONTROL"]),
+                 "different raster enable, clear, bypass or pin inversion")
+        cls.need(sorted((peer, pin) for n, peer, pin in loads if n == roles.TERMINAL) ==
+                 sorted((cls.G + "console|vram|" + n, pin) for n, pin in cls.FUNCTION.TERMINAL_PINS),
+                 "different fitted VRAM terminal consumers")
+        cls.need(all((n, "FF", site) in raw["ATOM"] and
+                     (n, "BOOL_FF_IS_BYPASSED", "0") in raw["KEY"] for n, site in cls.SITES.items()) and
+                 cls.load_digest((key, *row) for key, group in raw.items() for row in group) == cls.CMP_SHA,
+                 "changed idle, terminal or raster native inventory")
+        return loads
+
+    @classmethod
+    def road_timing(cls, directory):
+        raw = cls._rows(directory / "road-grid.tsv", {"CLOCK": 4, "ASYNC": 2, "COUNT": 3,
+                        "END": 4, "CORNER": 1, "PATH": 16, "POINT": 5, "TOTAL": 1})
+        expected = set(product(wet_reset.CORNERS, cls.SITES, ("in", "out"), ("setup", "hold")))
+        cls.need(raw["CLOCK"] == {(n, cls.C100, "tennm_ff_hipi" if n == cls.FUNCTION.LOAD else "tennm_ff", site)
+                                  for n, site in cls.SITES.items()} and
+                 raw["ASYNC"] == {(n, "0") for n in cls.SITES} and
+                 raw["TOTAL"] == {(str(cls.PATH_COUNT + len(expected)),)} and
+                 raw["CORNER"] == {(c,) for c in wet_reset.CORNERS}, "changed idle or raster register clocks")
+        ends = defaultdict(set)
+        for root, direction, peer, clock in raw["END"]:
+            ends[root, direction].add((peer, clock))
+        cls.need(cls.load_digest(raw["END"]) == cls.END_SHA and
+                 raw["COUNT"] == {(n, d, str(len(values))) for (n, d), values in ends.items()},
+                 "changed complete idle or raster timing fanout")
+        points = defaultdict(dict)
+        for filename, ordinal, node, kind, site in raw["POINT"]:
+            cls.need(ordinal.isdecimal() and int(ordinal) not in points[filename], "invalid road timing point")
+            points[filename][int(ordinal)] = node, kind, site
+        files = cls.extra_files()
+        minima = {}
+        cls.need(set(points) == files and cls.load_digest(raw["POINT"]) == cls.POINT_SHA,
+                 "different road timing point inventory")
+        for c, n, direction, domain, k, src, dst, fc, tc, launch, latch, finv, tinv, mc, slack, f in raw["PATH"]:
+            key = c, n, direction, k
+            cls.need(key in expected and f in files and domain == fc == tc == cls.C100 and
+                     finv == tinv == "0" and mc == "1 1 0 0" and re.fullmatch(r"[+]?\d+(?:\.\d+)?", slack) and
+                     launch == "0.000" and latch == ("10.000" if k == "setup" else "0.000"),
+                     "invalid road timing arc")
+            expected.remove(key)
+            files.remove(f)
+            incoming = direction == "in"
+            target, peer = (dst, src) if incoming else (src, dst)
+            detail = points[f]
+            pin = n + ("|d" if incoming else "|q")
+            cls.need(target == n and (peer, cls.C100) in ends[n, direction] and
+                     set(detail) == set(range(len(detail))) and
+                     [(node, site) for node, _, site in detail.values() if node == pin] == [(pin, cls.SITES[n])] and
+                     [node for node, kind, _ in detail.values() if kind == "utco"] == [src + "|q"],
+                     "wrong road physical timing endpoint")
+            value = Decimal(slack)
+            cls._check_report(directory / f, c, k, src, dst, fc, tc, value)
+            minima[k] = min(minima.get(k, value), value)
+        cls.need(not expected and not files, "missing road setup or hold report")
+        return {"timed_arcs": len(raw["PATH"]), "async_loads": 0, "endpoints": len(raw["END"]),
+                "minimum_ns": {key: str(value) for key, value in minima.items()}}
+
+    @classmethod
+    def inspect(cls, directory, drc):
+        physical = super().inspect(directory, drc)
+        text = cls.contents(drc).decode()
+        cls.need(unwaived_violations(text, "LNT-30010") == 1 and
+                 machine_findings.table(text, "LNT-30010")[1] == [cls.CONTROL_ROW],
+                 "unexpected raster mixed control warning")
+        physical["video_receivers"]["road_loads"] = cls.road_loads(directory / "road-cmp.tsv")
+        physical["road_timing"] = cls.road_timing(directory)
+        physical["raster_control"] = cls.CONTROL_ROW
+        return physical
+
+
 CONTROLLER_PROOF_POLICY = 'de25-wet-controller-ready-v1'
 CONTROLLER_PROJECT = Path('combined/hps/project')
 CONTROLLER_VO = Path('simulation/questa/golden_top.vo')
 
 
+def controller_proof_type(fit, selected):
+    if not isinstance(selected, dict):
+        proof = ControllerPhysicalProof
+    else:
+        proof = {p.LAYOUT: p for p in (ControllerReplicaPhysicalProof, CityControllerPhysicalProof,
+                                      RoadControllerPhysicalProof)}.get(selected['layout'])
+        require(proof is not None, 'unknown controller replica layout')
+    expected = {CityControllerPhysicalProof: wet_routes_signoff.CITY_RECORD,
+                RoadControllerPhysicalProof: wet_routes_signoff.ROAD_RECORD}.get(proof)
+    require(expected == wet_routes_signoff.city_record(fit), 'City controller report and hardware identity differ')
+    return proof
+
+
 def controller_selection(fit, drc):
     selected = ControllerPhysicalProof.advisory(drc)
-    city = isinstance(selected, dict) and selected['layout'] == CityControllerPhysicalProof.LAYOUT
-    require(city == wet_routes_signoff.city_fit(fit), 'City controller report and hardware identity differ')
+    controller_proof_type(fit, selected)
     return selected
 
 
@@ -2689,6 +2941,8 @@ def controller_commands(tool, output, advisory=None):
     mode = 'controller-ready-replicas' if isinstance(advisory, dict) else 'controller-ready'
     if isinstance(advisory, dict) and advisory['layout'] == CityControllerPhysicalProof.LAYOUT:
         mode = 'controller-ready-city'
+    if isinstance(advisory, dict) and advisory['layout'] == RoadControllerPhysicalProof.LAYOUT:
+        mode = 'controller-ready-road'
     native = [str(tool), '-t', str(HERE / 'signoff.tcl'),
               str(output / 'sta-inputs' / CONTROLLER_PROJECT), str(output / 'reports'), mode]
     eda = fitted_eda_command(tool)
@@ -2731,11 +2985,8 @@ def controller_proof_receipt(directory, output, tool, advisory):
     drc = directory / CONTROLLER_PROJECT / 'output_files/golden_top.tq.drc.signoff.rpt'
     require(ControllerPhysicalProof.advisory(drc) == advisory, 'controller physical nomination changed')
     replicated = isinstance(advisory, dict)
-    proof_type = ControllerReplicaPhysicalProof if replicated else ControllerPhysicalProof
-    city = replicated and advisory['layout'] == CityControllerPhysicalProof.LAYOUT
-    require(city == wet_routes_signoff.city_fit(fit), 'City controller proof and hardware identity differ')
-    if city:
-        proof_type = CityControllerPhysicalProof
+    proof_type = controller_proof_type(fit, advisory)
+    city = wet_routes_signoff.city_fit(fit)
     report_hashes = {name: a.sha(reports / name) for name in sorted(proof_type.report_names())}
     physical = proof_type.inspect(reports, drc)
     vo = project / CONTROLLER_VO
@@ -3274,7 +3525,9 @@ def verify(directory, review):
         wet_endpoints.update(route_names)
         require(city_links['controller'] in controller_ready['function']['active_stage1'],
                 'City VRAM owner uses an unproved controller stage')
-    findings = review_findings(drc, loads, pvr_timing, wet_endpoints=wet_endpoints)
+    findings = review_findings(drc, loads, pvr_timing, wet_endpoints=wet_endpoints,
+                               raster_control=controller_ready['physical'].get('raster_control')
+                               if controller_ready else None)
     if wet_routes_signoff.city_fit(fit):
         findings.append(city_ram_finding(fit, directory / 'combined/hps/project', drc))
     if wet:

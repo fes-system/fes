@@ -316,8 +316,19 @@ short queues and fragments of wider memories. The review matches every
 warning to its fitted location, logical owners, bit count and percentage.
 It reconciles the 15 shared blocks and checks storage per connected set of
 memories. The 16 I-cache validity banks appear only in the allocation
-summary. The review binds both native reports to this one fitted image
-and leaves all warnings unwaived.
+summary. The review binds both native reports to the same hardware record
+and payload and leaves all warnings unwaived.
+
+The projected-road fit at `ae1c892b` has its own controller placement.
+The original VRAM IDLE register drives the ready terminal. Its duplicate
+shares the same data input. The controller proof checks the seven active
+stage-one copies and all seven inverted terminal loads against the final
+netlist. The raster `load_context` register drives ten synchronous clears
+and 32 enables on bypassed cells. The checker compares the placed pins and
+the functional netlist, then checks 176 controller paths and 48 additional
+VRAM and raster paths across four corners. This evidence covers only the
+named paths and the RAM inventory. Package export still requires independent
+proofs for the mixer, wave service, resets, routing and readback.
 
 On the 6d area fit, Quartus retimes AICA frame route bit 0 of lane 1. Its
 package review checks the 16 × 9 register-transfer functions on a final

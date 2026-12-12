@@ -29,6 +29,8 @@ COPY_LEAVES = frozenset({A + "data[1]", A + "data[2]", A + "data[4]", A + "data[
 # The clone drives all 16 of those MMIO captures.
 CITY_RBF = "e4deaed5fec02f8c0e53fc999f10a6e5653d34fa70c245269dd9a0c896551a0b"
 CITY_RECORD = "4c1c9c577cf04cdbba87f77989092259c30653ffaef3c25a6f1b4542f4148841"
+ROAD_RBF = "d695e22e1c280c3aac717721f75a4784eb278e8c2e6d6c8f4edf9582d1967345"
+ROAD_RECORD = "98b155319f438f5d8a3197cf0322dac892aac57362fe3c6a1e877cb09606d1e0"
 CITY_DATA = A + "data[3]"
 CITY_COPIES = frozenset({CITY_DATA, A + "data[2]", A + "write_access", OUTPUT_PCM})
 COPY = "~DUPLICATE"
@@ -82,12 +84,19 @@ def split_flp_rows(drc):
     return [row for row in rows if row[0] != BUS], wet
 
 
-def city_fit(fit):
+def city_record(fit):
+    """Match a payload and hardware record as one pair, never independently."""
     match fit:
         case {"fit": {"artifacts": {"linux-boot.core.rbf": payload}, "build_record_sha256": record},
               "dreamcast_wet_wip_profile": "de25-wet-wip-v1", "city_compiled_sha256": compiled}:
-            return payload == CITY_RBF and record == CITY_RECORD and isinstance(compiled, dict) and bool(compiled)
-    return False
+            if isinstance(compiled, dict) and compiled and (payload, record) in (
+                    (CITY_RBF, CITY_RECORD), (ROAD_RBF, ROAD_RECORD)):
+                return record
+    return None
+
+
+def city_fit(fit):
+    return city_record(fit) is not None
 
 
 def input_role(cone, root, family, copies, *, city=False):

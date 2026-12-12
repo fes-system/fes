@@ -9,7 +9,7 @@ from unittest.mock import patch
 from boards.de25nano.dreamcast.signoff import (
     ControllerFunctionalProof as f, ControllerPhysicalProof as c, controller_eda_binding,
     ControllerReplicaPhysicalProof as replica, CityControllerPhysicalProof as city,
-    controller_selection, wet_routes_signoff as routes,
+    RoadControllerPhysicalProof as road, controller_selection, wet_routes_signoff as routes,
 )
 from scripts.fes_build_common import BuildError
 
@@ -40,10 +40,88 @@ class ControllerReadyProofTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     controller_selection(fit, self.drc)
 
+    def test_road_controller_requires_its_own_artifact_and_all_aliases(self):
+        fit = {"fit": {"artifacts": {"linux-boot.core.rbf": routes.ROAD_RBF}, "build_record_sha256": routes.ROAD_RECORD},
+               "dreamcast_wet_wip_profile": "de25-wet-wip-v1", "city_compiled_sha256": {"city": "compiled"}}
+        text = ("; TMC-20602 - Endpoint Tension ; Low ; 4 ; 0 ;\nStatus: FAIL\n; TMC-20602 - Endpoint Tension ;\n"
+                + "".join("; " + " ; ".join(r) + " ;\n" for r in [c.TMC_COLUMNS, *road.DRC_ROWS]))
+        self.drc.write_text(text)
+        with self.assertRaisesRegex(ValueError, "unknown City controller report"):
+            controller_selection(fit, self.drc)
+        with patch.object(road, "DRC_SHA", hashlib.sha256(text.encode()).hexdigest()):
+            self.assertEqual(controller_selection(fit, self.drc), road.selection(road.DRC_ROWS))
+            for record, payload in ((routes.CITY_RECORD, routes.ROAD_RBF), (routes.ROAD_RECORD, routes.CITY_RBF),
+                                    (routes.CITY_RECORD, routes.CITY_RBF)):
+                other = {"build_record_sha256": record, "artifacts": {"linux-boot.core.rbf": payload}}
+                with self.assertRaises(BuildError):
+                    controller_selection(fit | {"fit": other}, self.drc)
+        for bad in (text.replace("43238", "43239"), text.replace("I6_dff", "I7_dff"),
+                    text.replace("4 ; 0 ;", "4 ; 1 ;")):
+            self.drc.write_text(bad)
+            with patch.object(road, "DRC_SHA", hashlib.sha256(bad.encode()).hexdigest()), self.assertRaises(ValueError):
+                controller_selection(fit, self.drc)
+
+    def test_road_raster_receivers_must_be_bypassed_and_noninverted(self):
+        fn = road.FUNCTION
+        roles = fn._roles()
+        q = fn.LOAD + "_q"
+        data = fn.INVERT + "_combout"
+        cells = {
+            fn.INVERT: ("tennm_lcell_comb", {"extended_lut": '"off"', "shared_arith": '"off"',
+                        "lut_mask": "64'hF0F0F0F0F0F0F0F0"}, {"datac": "~" + fn.CONTEXT + "~combout", "combout": data}),
+            fn.LOAD: ("tennm_ff", {"is_wysiwyg": '"true"', "power_up": '"dont_care"'},
+                      roles.SAFE_FF | {"d": data, "q": q, "sclr": "gnd"}),
+        }
+        edges = []
+        for n, port in fn.control_loads().items():
+            pins = roles.SAFE_FF | {"d": "fixture", "q": n + "_q", "sclr": "gnd", port: q}
+            if port == "sclr":
+                pins["ena"] = n.split("[")[0] + "[0]~0_combout"
+            cells[n] = ("tennm_ff", {"is_wysiwyg": '"true"', "power_up": '"low"', "bypassed": '"true"'}, pins)
+            edges.append((n, port, False))
+        self.assertEqual([sum(p == port for _, p, _ in edges) for port in ("sclr", "ena")], [10, 32])
+        fn.check_controls(roles, cells, {q: edges})
+        clear, enable = road.CONTROL_ROW[2].removesuffix("|SCLR"), road.CONTROL_ROW[3].removesuffix("|ENA")
+        for n, index, key, value in ((fn.INVERT, 2, "datac", fn.CONTEXT + "~combout"),
+                                    (fn.LOAD, 2, "clrn", "gnd"), (enable, 1, "bypassed", '"false"'),
+                                    (clear, 2, "sclr", "gnd"), (enable, 2, "ena", "~" + q)):
+            with self.subTest(n=n), patch.dict(cells[n][index], {key: value}), self.assertRaises(ValueError):
+                fn.check_controls(roles, cells, {q: edges})
+        for bad in (edges[:-1], edges + [(enable, "sclr", False)], [(*edges[0][:2], True), *edges[1:]]):
+            with self.assertRaisesRegex(ValueError, "fanout"):
+                fn.check_controls(roles, cells, {q: bad})
+
+    def test_road_native_terminal_and_control_inventory(self):
+        fn = road.FUNCTION
+        rows = []
+        for n, site in road.SITES.items():
+            rows.extend([("ATOM", n, "FF", site), ("KEY", n, "BOOL_FF_IS_BYPASSED", "0")])
+        rows.extend([("INPUT", fn.LOAD, "1", "D", fn.INVERT, "0", "COMBOUT", "0", "0", "0"),
+                     ("OUTPUT", fn.LOAD, "0", "Q", fn.LOAD, "", "42")])
+        for n, pin in fn.control_loads().items():
+            rows.extend([("CONTROL", n, "site", "1", "0", "0", "0"),
+                         ("SINK", fn.LOAD, "0", "1", n, "FF", pin.upper())])
+        for n, pin in fn.TERMINAL_PINS:
+            rows.append(("SINK", fn._roles().TERMINAL, "0", "1", c.G + "console|vram|" + n, "LCELL_COMB", pin.upper()))
+        text = tsv(rows)
+        self.native.write_text(text)
+        with patch.object(road, "CMP_SHA", c.load_digest(rows)):
+            self.assertEqual(len(road.road_loads(self.native)), 49)
+            for old, new, reason in (("site\t1", "site\t0", "bypass"), ("site\t1\t0", "site\t1\t1", "inversion"),
+                                     ("\tSCLR\n", "\tENA\n", "enable"), ("i447~0", "i447~1", "terminal"),
+                                     ("\tD\t", "\tCLK\t", "inventory")):
+                self.assertIn(old, text)
+                self.native.write_text(text.replace(old, new, 1))
+                with self.subTest(old=old), self.assertRaisesRegex(ValueError, reason):
+                    road.road_loads(self.native)
+
     def test_city_ready_copies_and_reset_truth_table(self):
-        cls = city.FUNCTION
+        self.check_ready(city.FUNCTION, 11, 32768)
+        self.check_ready(road.FUNCTION, 7, 2048)
+
+    def check_ready(self, cls, count, cases):
         r = cls._roles()
-        self.assertEqual((len(r.ACTIVE), len(r.HIPI)), (11, 10))
+        self.assertEqual((len(r.ACTIVE), len(r.HIPI)), (count, count - 1))
         self.assertNotEqual(r.READY, r.RESET_HIPI)
         cells = {}
         for n in r.FFS:
@@ -53,9 +131,9 @@ class ControllerReadyProofTest(unittest.TestCase):
                 params["bypassed"] = '"true"'
             cells[n] = ("tennm_ff", params, r.SAFE_FF | {"d": d, "q": r.Q[n], "sclr": clear})
         idle = r.G + "console|vram|state.IDLE"
-        for name, q in ((idle, idle + "~q"), (idle + "~DUPLICATE", r.IDLE_Q)):
+        for name, q in ((idle, idle + "~q"), (idle + "~DUPLICATE", idle + "~DUPLICATE_q")):
             cells[name] = ("tennm_ff", {"is_wysiwyg": '"true"', "power_up": '"low"'},
-                           r.SAFE_FF | {"q": q, "sclr": "gnd", "d": r.G + "console|vram|i8611~2_combout"})
+                           r.SAFE_FF | {"q": q, "sclr": "gnd", "d": r.G + "console|vram|" + cls.IDLE_D})
 
         def lut(n, mask, out, **pins):
             conf = {"extended_lut": '"off"', "shared_arith": '"off"', "lut_mask": "64'h" + mask}
@@ -63,15 +141,24 @@ class ControllerReadyProofTest(unittest.TestCase):
             cells[n] = ("tennm_lcell_comb", conf,
                         base | dict(cout="", shareout="", sumout="", combout=out) | pins)
 
-        lut(r.WIRE, "FF00FF00FF00FF00", r.WIRE_Q, datad="~" + r.RELEASE)
         lut(r.VIDEO, "000F000F000F000F", r.VID_Q, datac="~" + r.RELEASE, datad="~" + r.Q[r.READY])
-        lut(r.VIDEO_CLEAR, "FFF0FFF0FFF0FFF0", r.VCLEAR_Q, datac="~" + r.RELEASE, datad="~" + r.Q[r.RESET_HIPI])
-        lut(r.TERMINAL, "FFFFF0F0FFFFF0F0", r.TERMINAL + "~combout", datac="~" + r.VID_Q, datae="~" + r.IDLE_Q)
+        if cls is road.FUNCTION:
+            self.assertEqual(r.IDLE_Q, idle + "~q")
+            lut(r.WIRE, "F0F0F0F0F0F0F0F0", r.WIRE_Q, datac="~" + r.RELEASE)
+            lut(r.VIDEO_CLEAR, "FFFFF0F0FFFFF0F0", r.VCLEAR_Q, datac="~" + r.Q[r.RESET_HIPI], datae="~" + r.RELEASE)
+            lut(r.TERMINAL, "FFFFAAAAFFFFAAAA", r.TERMINAL + "~combout", dataa="~" + r.IDLE_Q, datae="~" + r.VID_Q)
+            clear_pin, terminal_pin = "datac", "datae"
+        else:
+            self.assertEqual(r.IDLE_Q, idle + "~DUPLICATE_q")
+            lut(r.WIRE, "FF00FF00FF00FF00", r.WIRE_Q, datad="~" + r.RELEASE)
+            lut(r.VIDEO_CLEAR, "FFF0FFF0FFF0FFF0", r.VCLEAR_Q, datac="~" + r.RELEASE, datad="~" + r.Q[r.RESET_HIPI])
+            lut(r.TERMINAL, "FFFFF0F0FFFFF0F0", r.TERMINAL + "~combout", datac="~" + r.VID_Q, datae="~" + r.IDLE_Q)
+            clear_pin, terminal_pin = "datad", "datac"
         model = ({}, ["data"+k for k in "abcdef"], {(0,0): 0, (0,1): 0, (1,0): 1, (1,1): 0})
-        self.assertEqual(len(cls._evaluate(cells, model)), 32768)
+        self.assertEqual(len(cls._evaluate(cells, model)), cases)
         for node, pin, value in ((r.CARRIER, "sclr", "gnd"), (r.HIPI[0], "d", r.C0),
-                                 (r.VIDEO, "datad", r.Q[r.READY]), (r.VIDEO_CLEAR, "datad", "~" + r.Q[r.READY]),
-                                 (idle + "~DUPLICATE", "d", r.C0), (r.TERMINAL, "datac", r.VID_Q)):
+                                 (r.VIDEO, "datad", r.Q[r.READY]), (r.VIDEO_CLEAR, clear_pin, "~" + r.Q[r.READY]),
+                                 (idle + "~DUPLICATE", "d", r.C0), (r.TERMINAL, terminal_pin, r.VID_Q)):
             other = copy.deepcopy(cells)
             other[node][2][pin] = value
             with self.subTest(node=node), self.assertRaises(ValueError):

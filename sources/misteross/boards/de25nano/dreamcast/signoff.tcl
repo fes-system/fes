@@ -203,9 +203,13 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] eq "controller-re
 
 # b99d has one direct stage-1 LAB and six HIPI copies fed by a bypassed
 # carrier. Time every physical copy, separating both related output clocks.
-if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-ready-replicas controller-ready-city}} {
-    set ::city_ready [expr {[lindex $quartus(args) 2] eq "controller-ready-city"}]
+if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-ready-replicas controller-ready-city controller-ready-road}} {
+    set ::road_ready [expr {[lindex $quartus(args) 2] eq "controller-ready-road"}]
+    set ::city_ready [expr {$::road_ready || [lindex $quartus(args) 2] eq "controller-ready-city"}]
     set ::city_regs {}
+    set ::idle {dreamcast_guest|console|vram|state.IDLE}
+    set ::load {dreamcast_guest|console|machine|renderer.frame|raster|load_context}
+    set ::load_copy "${::load}~xsyn_R6_X32_Y23_N0_I5_dff"
     load_package atoms
     lassign $quartus(args) project out
     set out [file normalize $out]
@@ -231,11 +235,21 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
         set video "${g}video_memory_reset~0"
         set family [list "$base*" "${g}fabric_reset|sync_regs*" "${g}video_memory_reset*"]
         set pins_to_trace [list "${base}\[1\]~.comb" $video "${video}_Duplicate"]
+        if {$::road_ready} {
+            set aux [list $::idle "$::idle~DUPLICATE" "${g}console|vram|i417" \
+                $::load "$::load~xsyn" $::load_copy]
+            lappend family {*}$aux
+            lappend pins_to_trace $::idle "$::idle~DUPLICATE" "${g}console|vram|i417" $::load_copy
+            set controller $f
+            set extra [open [file join $out road-cmp.tsv] {WRONLY CREAT EXCL}]
+        }
         read_atom_netlist -type cmp
         foreach pat $family {
             foreach_in_collection atom [get_atom_nodes -matching $pat] {
                 set name [cmp_atom $atom NAME]
-                if {![string match "$base*" $name] && $name ni [list $release "${release}~_wirecell" $video "${video}_Duplicate"]} {
+                if {$::road_ready && $name in $aux} {
+                    set f $extra
+                } elseif {![string match "$base*" $name] && $name ni [list $release "${release}~_wirecell" $video "${video}_Duplicate"]} {
                     continue
                 }
                 set kind [cmp_atom $atom TYPE]
@@ -270,9 +284,17 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
                         if {[llength $sink] != 2} {error "unexpected fitted output load"}
                         lassign $sink n i
                         row SINK $name $o $i [cmp_atom $n NAME] [cmp_atom $n TYPE] [cmp_pin $n $i iport type]
+                        if {$::road_ready && $name eq $::load_copy} {
+                            row CONTROL [cmp_atom $n NAME] [cmp_atom $n LOCATION] [cmp_atom $n BOOL_FF_IS_BYPASSED] \
+                                [cmp_pin $n $i iport is_inverted] [cmp_pin $n $i iport is_logical_gnd] [cmp_pin $n $i iport is_logical_vcc]
+                        }
                     }
                 }
             }
+        }
+        if {$::road_ready} {
+            close $extra
+            set f $controller
         }
         unload_atom_netlist
         close $f
@@ -337,7 +359,7 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
     set release_reg [find reg $release]
     set roots {}
     if {$::city_ready} {
-        if {[dict size $::city_regs] != 11} {error "unexpected City controller stage inventory"}
+        if {[dict size $::city_regs] != ($::road_ready ? 7 : 11)} {error "unexpected City controller stage inventory"}
         foreach root [dict keys $::city_regs] {
             dict set roots $root [find reg $root]
         }
@@ -376,7 +398,7 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
         row CORNER $corner
         dict for {root reg} $roots {
             set d [find pin "$root|d"]
-            if {$root eq ($::city_ready ? $base : "$base~DUPLICATE")} {
+            if {$root eq ($::city_ready && !$::road_ready ? $base : "$base~DUPLICATE")} {
                 set clear [find pin "$root|sclr"]
             } else {
                 set clear $d
@@ -396,6 +418,40 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
     }
     row TOTAL $i
     close $f
+    if {$::road_ready} {
+        # Cover the two VRAM idle registers and the single mixed SCLR/ENA
+        # driver independently of the seven controller registers.
+        set f [open [file join $out road-grid.tsv] {WRONLY CREAT EXCL}]
+        set extra_regs {}
+        foreach root [list $::idle "$::idle~DUPLICATE" $::load_copy] {
+            set reg [find reg $root]
+            dict set extra_regs $root $reg
+            set cell [get_node_info -cell $reg]
+            row CLOCK $root [by_clock $reg] [get_cell_info -wysiwyg_type $cell] [get_cell_info -location $cell]
+            row ASYNC $root [get_collection_size [get_fanouts -through $asyncpins $reg]]
+            foreach direction {in out} query {get_fanins get_fanouts} {
+                set nodes [$query $reg]
+                row COUNT $root $direction [get_collection_size $nodes]
+                foreach_in_collection n $nodes {row END $root $direction [nm $n] [by_clock $n]}
+            }
+        }
+        foreach_in_collection c [get_available_operating_conditions] {
+            set_operating_conditions $c
+            update_timing_netlist
+            set corner [get_operating_conditions_info -display_name $c]
+            row CORNER $corner
+            dict for {root reg} $extra_regs {
+                foreach k {setup hold} {
+                    one_path $out $corner $root in $clock100 $k $i -to $reg
+                    incr i
+                    one_path $out $corner $root out $clock100 $k $i -from $reg
+                    incr i
+                }
+            }
+        }
+        row TOTAL $i
+        close $f
+    }
     delete_timing_netlist
     project_close
     return

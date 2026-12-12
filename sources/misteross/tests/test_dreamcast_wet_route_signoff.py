@@ -1,5 +1,6 @@
 """Portable exact-shape and perturbation tests for fitted wet route evidence."""
 from decimal import Decimal
+import hashlib
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -78,6 +79,17 @@ class WetRouteSignoff(unittest.TestCase):
             (project / 'output_files/golden_top.fit.rpt').write_text('different fit')
             with self.assertRaisesRegex(BuildError, 'differ from the fitted image'):
                 signoff.city_ram_finding(fit, project, '')
+            # A matching pair of reports from another City placement cannot
+            # authorize this payload, even if both have the same RAM counts.
+            road = {'artifacts': {'linux-boot.core.rbf': w.ROAD_RBF}, 'build_record_sha256': w.ROAD_RECORD}
+            with self.assertRaisesRegex(BuildError, 'exact City fit'):
+                signoff.city_ram_finding({**fit, 'fit': {**road, 'build_record_sha256': w.CITY_RECORD}}, project, '')
+            digest = hashlib.sha256(b'').hexdigest()
+            road['artifacts']['project/output_files/golden_top.tq.drc.signoff.rpt'] = digest
+            other = hashlib.sha256(b'different fit').hexdigest(), digest
+            with patch.dict(signoff.CITY_RAM_REPORTS, {w.CITY_RECORD: other}), self.assertRaisesRegex(
+                    BuildError, 'differ from the fitted image'):
+                signoff.city_ram_finding({**fit, 'fit': road}, project, '')
 
     def test_exact_bus_dispatch_and_no_waiver(self):
         wet = [w.BUS, "-1", "8.779", "144", ""]
