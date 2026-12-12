@@ -12,14 +12,6 @@ static Word bits(float value) {
     return std::bit_cast<Word>(value);
 }
 
-extern "C" Word depth_test_add(Word a, Word b) {
-    return bits(std::bit_cast<float>(a) + std::bit_cast<float>(b));
-}
-
-extern "C" Word depth_test_multiply(Word a, Word b) {
-    return bits(std::bit_cast<float>(a) * std::bit_cast<float>(b));
-}
-
 int main() {
     Vholly_depth_raster dut;
     VertexRAM geometry{};

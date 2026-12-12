@@ -11,7 +11,7 @@ module fes_holly_sort_tb;
     logic [5:0] tile_x, tile_y;
     logic [268:0] triangle;
     logic [2:0][23:0] texture_depth;
-    logic [84:0] material;
+    logic [86:0] material;
     logic [2:1][31:0] argb;
     logic [2:0][23:0] offset_rgb;
     logic [2:0][17:0] u,v;
@@ -22,7 +22,7 @@ module fes_holly_sort_tb;
     wire accepted = ready && (clear_tile || draw || write_tile);
     assign rdata = ram[address[11:2]];
     wire unused = &{1'b0,valid,address[22:12],address[1:0],tile_x,tile_y,triangle,texture_depth,
-                    material[84:52],material[19:0],argb,offset_rgb,u,v};
+                    material[86:52],material[19:0],argb,offset_rgb,u,v};
     logic [31:0] unused_clear_argb, unused_clear_depth;
     logic unused_visibility, resolve, sorted_translucent, punch_through;
     logic [26:0] primitive_tag;
@@ -69,7 +69,7 @@ module fes_holly_sort_tb;
         .caption_begin_valid(unused_caption_begin_valid), .caption_anchor_second(unused_caption_anchor_second), .caption_point_vq(unused_caption_point_vq), .caption_vq_clamp_u(unused_caption_vq_clamp_u),
         .caption_word_valid(unused_caption_word_valid), .caption_constant(unused_caption_constant), .caption_hazard(unused_caption_hazard), .caption_word_data(unused_caption_word_data),
         .caption_size_u(unused_caption_size_u), .caption_size_v(unused_caption_size_v),
-        .regular_bilinear(unused_regular_bilinear),
+        .full_color_range(1'b1), .regular_bilinear(unused_regular_bilinear),
         .uv_half(unused_uv_half),
         .batch_line_available(1'b0), .batch_snoop(1'b0), .batch_snoop_line(18'd0), .batch_allow_hit(1'b0),
         .repeat_decoded(unused_repeat_decoded), .mip_d_adjust(unused_mip_d), .fog_mode(unused_fog_mode), .region_base(23'd0), .render_context(4'd0),

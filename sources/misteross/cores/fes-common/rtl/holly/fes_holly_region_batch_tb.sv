@@ -11,7 +11,7 @@ module fes_holly_region_batch_tb;
     logic [5:0] tile_x, tile_y;
     logic wide_coordinates;
     logic [268:0] triangle;
-    logic [84:0] material;
+    logic [86:0] material;
     logic [2:0][23:0] texture_depth, offset_rgb;
     logic [2:1][31:0] argb;
     logic [2:0][17:0] u,v;
@@ -90,7 +90,7 @@ module fes_holly_region_batch_tb;
 `ifdef FES_DE25_HOLLY_FP_DEPTH
         .depth_read_address('0), .depth_read_data(raw_x0), .depth_background(unused_depth_background), .depth_clipped(unused_depth_clipped),
 `endif
-        .regular_bilinear,
+        .full_color_range(1'b1), .regular_bilinear,
         .uv_half(uv_half),
         .clk,.reset,.start,.region_base(scene_region_base),.render_context(4'd0),
         .six_words(1'b1),.feed_presort(global_presort),.background_tag(27'd0),.background_depth(32'd0),
@@ -102,7 +102,7 @@ module fes_holly_region_batch_tb;
         ,.batch_line_available(1'b1),.batch_snoop,.batch_snoop_line,.batch_allow_hit
     );
     wire unused = &{1'b0,clear_argb,clear_depth,tile_x,tile_y,wide_coordinates,triangle[268:252],
-                    texture_depth,argb,offset_rgb,u,v,material[84:52],material[19:0],
+                    texture_depth,argb,offset_rgb,u,v,material[86:52],material[19:0],
                     repeat_decoded,fog_mode,mip_d_adjust,span_first,span_last_x,physical_word[23:13],
                     physical_word[1:0],FIRST,X0,Y0,Z0,X1,Y1_NEW,X2,Y2,used_block};
 
