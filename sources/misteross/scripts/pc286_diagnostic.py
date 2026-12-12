@@ -85,6 +85,8 @@ def main() -> None:
         f"read_verilog -sv -defer {includes} {' '.join(MACHINE)}; "
         "hierarchy -check -top pc286_system; proc -norom; flatten; opt -purge; "
         "memory_collect; memory_map t:$mem_v2 r:WR_PORTS>1 %i a:ramstyle %d; "
+        # Slang emits lane muxes which the Verilog backend leaves as cell instances.
+        "techmap t:$bwmux; select -assert-none t:$bwmux; "
         "opt -purge; check -assert; scc -expect 0; stat; "
         "attrmap -remove src; attrmap -remove hdlname; rename -unescape; "
         f'write_verilog "{project}/pc286_system.v"'

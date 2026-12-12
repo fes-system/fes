@@ -466,7 +466,16 @@ module fes_286 (
     // controller. A split I/O word has no idle gap and the two INTA
     // pulses form a locked pair. The EU can still run from queued bytes.
     wire inta_pair = inta_second && (eu == EU_INTA_REQ || eu == EU_INTA_WAIT);
-    wire relinquish = hold && !inta_pair && !io_split;
+    // A memory XCHG implicitly locks the bus, including both beats of
+    // either odd operand. A pending HOLD can win before the first read
+    // or at the boundary completing the final write.
+    logic exchange_lock;
+    wire exchange_end = mem_op == MEM_XCHG_STORE && data_done;
+    wire relinquish = hold && !inta_pair && !io_split && (!exchange_lock || exchange_end);
+    always_ff @(posedge clk) begin
+        if (reset || exchange_end) exchange_lock <= 0;
+        else if (accept && data_request && mem_op == MEM_XCHG_LOAD) exchange_lock <= 1;
+    end
     assign hlda = relinquish && phase == 0;
     wire bus_request = load_request || halt_status || out_in || restart ||
                        inta_request || data_request || fetch;
@@ -735,8 +744,6 @@ module fes_286 (
                             eu <= EU_DATA_START;
                         end
                         MEM_XCHG_LOAD: begin
-                            // This slice does not yet admit HOLD/DMA between
-                            // the two halves of the exchange.
                             exchange_read <= data_rdata;
                             mem_op <= MEM_XCHG_STORE;
                             mem_write <= 1;

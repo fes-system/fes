@@ -67,6 +67,7 @@ class System {
     pc386::Port ddr2{window, 0x28600002, "display and disk"};
     bool held = true, hold_next = true, toggle = false, audio = false;
     unsigned pixel = 0, cycles = 0, stage = 0, next_key = 0;
+    unsigned bright_pixels = 0;
     AtKeys keys;
     std::string console;
 
@@ -92,6 +93,8 @@ class System {
         while (pixel >= 200) {
             top.pixel_clk = !top.pixel_clk;
             top.eval();
+            if (top.pixel_clk && stage == 3 && (top.video & (1u << 24)) &&
+                (top.video & 0x00f0f0f0) == 0x00f0f0f0) ++bright_pixels;
             pixel -= 200;
         }
         require(!top.unsupported, "unsupported opcode");
@@ -173,7 +176,16 @@ public:
                 next_key = cycles + 200000;
             }
         }
-        require(top.frames && audio, "missing video or PCM");
+        // ATVGA leaves a white mode 13h field with five coloured pixels.
+        // Allow capture and presentation to publish it, then require a
+        // full frame of active pixels from the actual display plane.
+        unsigned frames = top.frames;
+        while (top.frames - frames < 4) clock();
+        bright_pixels = 0;
+        for (int i = 0; i < 1666667; ++i) clock();
+        std::printf("PC286 system bright active pixels %u\n", bright_pixels);
+        require(bright_pixels > 650000 && bright_pixels <= 960 * 720 + 1, "missing 960x720 picture");
+        require(audio, "no speaker PCM");
         exchange(DISK_CONTROL, 0, FREEZE);
         require(exchange(DISK_DIRTY, 0, 0) == 1, "ATA dirty map");
         for (unsigned i = 0; i < 512; ++i) {

@@ -86,19 +86,51 @@ vector until the CPU completes the second Tc of the vector acknowledge.
 The test exercises early and coincident responses, split RAM words, port B,
 multiplication and shifts.
 
-The same native target runs `sim-fes-pc286-at-bus` with the 286 AT devices
-on the 100 MHz fabric. The 286 routes each interrupt acknowledgement
-through a single ISA byte slot, gating the normal I/O strobes and sampling
-the PIC at phase 8. The PC386 paired-acknowledge input stays idle. The guest exercises 8042 and port A control of
-A20, byte and word ISA accesses, PIT2 speaker output, and two independent
-PIC acknowledge cycles for IRQ0. It returns through IRET, then reads
-and executes a test boot sector at LBA 201,268 using ATA PIO. The bench checks all
-512 sector bytes in RAM, the 64 disk beats and 256 word reads. Each
-direct port B byte access adds eight guest clocks with READY low. The
-word read at 60h uses two ISA slots and is checked separately. In the
-timer handler the IN/OR/OUT read and write strobes are 17 guest clocks
-apart. The test allows either fabric phase (141 or 142 clocks at 100 MHz)
-and measured 142 clocks (1.42 µs). The ATA sector and RAM are fixtures.
+### AT bus and refresh
+
+The native target runs `sim-fes-pc286-at-bus` on a 100 MHz fabric. The
+timing model uses one normal-mode configuration from the
+[C&T CS8221 NEAT data book](https://bitsavers.trailing-edge.com/components/chipsAndTech/CS8221_NEAT_Data_Book_198710.pdf#page=25).
+The 24 MHz reference gives a 12 MHz CPU and BCLK, with SYSCLK at
+6 MHz. These are clock enables. The model implements the following
+wait fields at index and data ports `22h` and `23h`.
+
+| Register | Reset fields | Firmware | Meaning |
+| --- | --- | --- | --- |
+| [82C211 RA2, 62h](https://bitsavers.trailing-edge.com/components/chipsAndTech/CS8221_NEAT_Data_Book_198710.pdf#page=31) | 3Ch | 18h | Four byte waits and one word wait in SYSCLK units after POST |
+| [82C212 RB7, 6Bh](https://bitsavers.trailing-edge.com/components/chipsAndTech/CS8221_NEAT_Data_Book_198710.pdf#page=50) | 23h | 23h | One DRAM wait and three unshadowed ROM waits in CPU clocks |
+
+Firmware leaves RB7 at its reset waits. The bus fixture also selects
+zero DRAM waits and restores one. Only the listed fields read back.
+The clock source, normal mode, command delay and memory map are fixed.
+The VGA aperture uses the VGA device's own READY. A slow backing store
+can extend any local memory access.
+
+Each I/O transfer aligns to SYSCLK. AT-Ts, AT-Tc and each wait take
+two BCLKs apiece. A one-BCLK command delay moves the leading edge.
+After POST a direct byte access takes 12 or 13 Tc samples, including
+11 or 12 with READY low. A word at the ATA data register takes 6 or 7.
+Other word accesses use two byte commands. Each INTA uses one byte
+slot and suppresses ordinary I/O strobes. The bench checks the
+command edges, both acknowledges and the vector, then executes IRET.
+In the timer handler the `IN/OR/OUT` port B accesses are 22 CPU clocks
+apart. The test allows either fabric phase, 183 or 184 clocks, and
+measured 183 (1.83 µs). The earlier AT model measured 142.
+
+PIT channel 1 runs in mode 2 with divisor 18. Its rising edge requests
+refresh. The CPU finishes the active transfer before granting the bus
+and can continue from its queues. The controller holds REF for four
+SYSCLKs following the [82C211 waveform](https://bitsavers.trailing-edge.com/components/chipsAndTech/CS8221_NEAT_Data_Book_198710.pdf#page=37).
+Port B bit 4 toggles on granted refresh. The tests check duration,
+bus exclusion, the toggle, pending HOLD across the INTA pair and 73
+request positions covering split memory, odd I/O and an implicitly
+[locked memory exchange](https://datasheets.chipdb.org/Intel/x86/286/datashts/210253-016.pdf#page=3).
+
+The guest also exercises both A20 controls and PIT2. It reads and
+executes a test sector at LBA 201,268. The bench checks all 512 bytes
+in RAM, the 64 disk beats and 256 ATA word reads. These tests establish
+the implemented timings. The board profile still needs a continuous
+trace from a matching machine.
 
 The original synthetic tests exercise two added READY waits per selected
 transaction, consecutive no-wait transfers, the high reset alias, an odd fetch
@@ -177,7 +209,30 @@ refill change all 12,000 additional cases failed. Of the 216 remaining
 differences, 24 MOV CX,imm16 captures show HALT at T11. The other 192
 are unchanged from the 70,063-case replay. They comprise 116 IN (all at
 port 00h), 60 OUT, six LOOP, five conditional jumps, four short jumps and
-one DEC. Each first differs by one idle clock.
+one DEC. All 216 differ by one extra Ti in the RTL. Advancing
+one clock at the first discrepancy matches every remaining checked
+bus cycle and final register and flag check. Each still fails.
+
+To inspect the raw samples, capture the sweep's combined output and run
+`python3 cores/fes-pc286/sim/reference/idle_clocks.py "$CAPTURES" sweep.log`.
+The first differing Ts starts 91 HALTs, one operand read, 116 I/O reads
+and eight I/O writes. For the 236 unprefixed `IN AL,00h / HLT` cases the
+read starts at T8 in 116 records and T9 in 120. Grouping by set bits in
+the fourth prefetched word, which lies beyond HLT, gives these counts.
+
+| Set bits | T8 | T9 |
+| --- | ---: | ---: |
+| 0–6 | 68 | 1 |
+| 7–9 | 48 | 58 |
+| 10–16 | 0 | 61 |
+
+The same executable bytes at the same alignment have two observed
+timings. Addresses, other bus data and initial registers vary too.
+The [capture authors](https://github.com/SingleStepTests/80286#accuracy)
+describe repeat checks and possible clock noise. The correlation cannot
+establish a cause. Repeat with fixed registers and addresses while
+varying only the padding before changing the CPU timing rule.
+
 This check covers the selected unprefixed instruction forms in the pinned files, with no exception cases.
 It does not measure continuous execution or overall instruction coverage.
 
@@ -198,23 +253,26 @@ The script checks the source, database and assembled instruction digests.
 
 ```sh
 python3 cores/fes-pc286/sim/reference/topbench.py "$TOPBENCH" \
-    build/sim/fes-pc286-native/obj/Vfes_286
+    build/sim/fes-pc286-native/obj/Vfes_286 \
+    --at build/sim/fes-pc286-native/at-bus/Vnative_at_bus_tb
 ```
 
 All times are microseconds. The [submitted results](https://github.com/MobyGamer/TOPBENCH/blob/ffff934c87f00774aab930f4b5fbc1f91bbc8586/DATABASE.INI)
 are from eight systems listed as Intel 80286 at 12 MHz. The XT with
-a Breakthrough accelerator is excluded. The RTL uses the same fixed
-number of READY waits on fetches and data. A control run subtracts the
-initial fetch and halt overhead.
+a Breakthrough accelerator is excluded. The bare CPU runs use a fixed
+number of waits on fetches and data. The optional AT runs time the
+same verified bodies through the motherboard with PIT refresh active
+and zero or one RAM wait. Each subtracts an empty control run.
 
-| Suite | 0 waits | 1 wait | 2 waits | Submitted range |
-| --- | ---: | ---: | ---: | ---: |
-| Memory block operations | 434.25 | 544.08 | 654.25 | 507–641 |
-| Effective addresses | 210.00 | 303.50 | 404.50 | 343–424 |
-| 3D game instruction mix | 192.75 | 240.58 | 295.42 | 253–291 |
+| Suite | CPU 0 waits | CPU 1 wait | CPU 2 waits | AT 0 waits | AT 1 wait | Submitted range |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Memory block operations | 434.25 | 544.08 | 654.25 | 456.83 | 571.17 | 507–641 |
+| Effective addresses | 210.00 | 303.50 | 404.50 | 221.67 | 321.08 | 343–424 |
+| 3D game instruction mix | 192.75 | 240.58 | 295.42 | 200.17 | 252.42 | 253–291 |
 
-The zero-wait CPU finishes all three sooner than the reported machines.
-None of the tested wait settings puts all three in range. These are
+The AT with one wait puts memory in range. Effective addressing still
+takes 6.4% less time than the fastest submission. The 3D result falls
+0.58 µs below the range of integer measurements. These are
 isolated instruction streams with a fixed memory layout. Compiler
 encodings, timer overhead, refresh and machine setup can differ. The
 test omits the DOS harness, opcode and video suites, and produces no
@@ -298,10 +356,10 @@ status bits are outside this subset.
 ```sh
 make -C sources/misteross sim-fes-pc286-at-game \
     PC286_GAME_DISK=/absolute/path/to/boot.img \
-    PC286_AT_KEYS=cores/fes-pc286/sim/ultima6-lute.hid PC286_AT_CLOCKS=276000000
+    PC286_AT_KEYS=cores/fes-pc286/sim/ultima6-lute.hid PC286_AT_CLOCKS=379000000
 ```
 
-The [lute script](sim/ultima6-lute.hid) starts from the opening battle
+The [lute script](sim/ultima6-lute.hid) allows time for the opening battle
 with the PC speaker enabled and AdLib music off. It sends F4 for Iolo,
 then U, Tab, Right and Enter to select his lute, followed by 6, 1, 6, 1.
 Different startup times or inventory layouts may need a different script.
@@ -310,7 +368,7 @@ Omit `PC286_AT_KEYS` for live input only.
 The test types `cd \ultima6` and `game.exe` through the AT keyboard.
 Both the budget and the optional script use guest clocks from the
 `C:\ULTIMA6>` prompt, before the launch command. Each script line gives a
-decimal guest clock and a hexadecimal USB HID usage, such as `145000000 3d`
+decimal guest clock and a hexadecimal USB HID usage, such as `215000000 3d`
 for F4. The controller handles both make and break. The BIOS translates
 unshifted US characters, F1 through F10 and navigation keys. For letters,
 the high byte can hold the USB modifier mask 01h (left Control) or 02h
@@ -340,6 +398,35 @@ to resume and then send `stop`. The bench waits for the BIOS disk service and AT
 finish. Only an explicit stop after guest writes exports the copy. A
 timeout or an existing file cannot replace an image. The ordinary floppy
 and fixed-disk boot checks still reject writes.
+
+## DE10 system diagnostic
+
+`make -C sources/misteross sim-fes-pc286-system` runs the integrated
+[system](rtl/pc286_system.sv) with a host driving the GP mailbox,
+all three DDR ports and a separate pixel clock. It verifies the complete
+disk CRC before releasing the CPU, boots FreeDOS, sends keys through
+the event port and runs ATVGA. The test checks the presented white
+field, nonzero speaker PCM, sector contents, dirty and saved states,
+and quiescence after the host stops execution. It does not exercise
+the physical HPS bridge, PLLs or HDMI transmitter.
+
+To fit a new diagnostic with a Yosys build containing Slang and Quartus
+Lite 17.0.2 on a configured build host, run from `sources/misteross`.
+Use a fresh project directory on each run.
+
+```sh
+make pc286-de10-project PC286_PROJECT=build/pc286-de10 PC286_YOSYS=yosys
+cd build/pc286-de10
+python3 ../../scripts/quartus_jobs.py run --edition lite --cap-minutes 45 \
+    --label pc286-de10-diagnostic -- quartus_sh --flow compile top
+cat output_files/top.fit.summary output_files/top.sta.summary
+```
+
+The [project generator](../../scripts/pc286_diagnostic.py) elaborates the
+CPU with Slang and the board with the Verilog frontend. The DE10 shell
+is compiled directly by Quartus. A successful compile alone cannot
+establish timing. Inspect all corners of `top.sta.rpt`. The diagnostic
+has no package identity, seal or install target.
 
 ## FreeDOS and the diagnostic game fixture
 
@@ -539,7 +626,9 @@ the raw counts. IRQ and block overheads contribute. Each tone has 2,000
 port B updates with a 32-pass square envelope and a final disable. Compare
 it only with other runs of this probe. It does not play an Ultima VI note.
 
-The 12 MHz AT simulation under FreeDOS printed
+The NEAT model printed `WARM286 C=17927 E=00222 O=00213 Q=00137 N=00017`
+under FreeDOS. Each of the three control tones measured 801.7 Hz.
+The earlier AT simulation printed
 `WARM286 C=22713 E=00285 O=00270 Q=00178 N=00022` on both CPU revisions
 `7f240eb9a` and `67a9a3102`. Both runs returned to the command prompt.
 All 6,003 writes per run had the expected low two bits. The speaker
@@ -690,11 +779,11 @@ The hardware corpus stops at an injected HLT. Its clock counts are evidence
 for the covered sequences, not for warm instruction streams, real AT wait
 states or elapsed time on a running 12 MHz PC. The pinned corpus has other
 phase patterns for some OUT and LOOP cases. The native refill and dispatch
-rules are provisional and these other patterns are open. HOLD/interrupt
-arbitration, protection, remaining opcodes and AT board integration are
-also open. The first-party core reaches a FreeDOS prompt and plays from a
-private Ultima VI character save in the AT simulation. The ATA, keyboard and VGA paths are exercised in simulation. FPGA integration
-still needs a board memory system, physical interfaces and a fitted artifact.
+rules are provisional and these other patterns are open. Explicit LOCK,
+general DMA arbitration, protection and remaining opcodes are also open.
+The first-party core reaches a FreeDOS prompt and plays from a private
+Ultima VI character save in AT simulation. The DE10 diagnostic still
+needs timing closure, packaging and board validation.
 
 FreeDOS checks compatibility. Instruction and bus timing need longer
 warm-prefetch and mixed-instruction captures. The lute comparison needs a

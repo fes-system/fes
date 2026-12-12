@@ -698,7 +698,9 @@ The bus presents
 two normalized INTA requests and takes the second response on D7:D0,
 with the intervening idle clocks and extra vector Tc from the
 [Intel INTA timing description](https://bitsavers.org/components/intel/80286/1983_iAPX_286_Hardware_Reference.pdf#page=65).
-This does not model physical pin tri-state or LOCK and HOLD arbitration.
+HOLD inhibits new Ts starts once the active beat finishes. Split I/O,
+the paired acknowledgements and both halves of a memory XCHG retain the
+bus. Physical pin tri-state and explicit LOCK prefixes remain open.
 Refill and dispatch alignment are working hypotheses calibrated to cold-start
 captures. The immediate AL path uses three clocks in a running stream and
 an extra clock at refill. A short jump redirects at the same time as a
@@ -739,7 +741,12 @@ the 286 motherboard `pc286_at`. It applies the board's A20 mask to memory while
 preserving the high reset-ROM decode, and maps the 286 byte lanes to ISA
 byte and word requests. Each CPU INTA uses one ISA byte slot. The
 motherboard suppresses normal I/O strobes for that slot and routes the
-strobe to the PIC. The existing PC386 decoder and devices are unchanged. The fabric bench runs a guest through PIT IRQ0 and IRET,
+strobe to the PIC. The dedicated `pc286_neat_io` sequences the two BCLKs
+per SYSCLK, wait fields and command delay. `pc286_neat_refresh` requests
+HOLD from PIT1 and drives port B bit 4 on the refresh grant. The
+[board profile](../../cores/fes-pc286/README.md#at-bus-and-refresh)
+documents the C&T register subset. The PC386 decoder and devices are
+unchanged. The fabric bench runs a guest through PIT IRQ0 and IRET,
 reads a 512-byte boot sector with ATA PIO, verifies it in RAM and
 executes it. The FreeDOS fabric test uses a variant of the test ROM
 that installs the IVT and BIOS Data Area. Its read-only BIOS drive A
@@ -764,7 +771,17 @@ and holds the CPU until the single response returns. The testbench supplies
 RAM, ATA backing and the two DDR ports. It samples port B at the ISA strobe
 and counts completed mode 13h frames. The older diagnostic game fixture
 forwards INTA pulses directly to its PIC and uses BIOS disk and keyboard
-services. Production board memory, DMA arbitration and NMI remain open.
+services.
+
+The VGA bench and the DE10 diagnostic share `pc286_machine`. The latter
+uses `pc286_system` to connect the GP mailbox, key event port and storage
+endpoint. `pc286_memory` translates the aligned 16-bit beat onto DDR port 0
+with the 96 KiB ROM in front. DDR port 1 serves VGA. The capture, presenter,
+session plane and ATA disk share DDR port 2. Stopping waits for bus grant,
+memory idle and ATA writer drain before holding DDR. The CRC pass can
+use port 2 with the CPU in reset. Speaker duty is accumulated over each
+48 kHz interval, DC filtered and sent to the I2S output. The project is
+a timing diagnostic. Packaging, general DMA arbitration and NMI remain open.
 
 ## FES RISC-V
 

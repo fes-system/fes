@@ -693,14 +693,17 @@ struct Memory {
 };
 
 // Exercise HOLD at every offset across two split RAM operands and a
-// split OUT. Queued instructions may execute, but no Ts may begin while
+// split OUT and an implicitly locked XCHG. Queued instructions may execute, but no Ts may begin while
 // HLDA is asserted. Both halves must survive backpressure exactly once.
 void HoldBus(Vfes_286 &dut) {
     constexpr uint8_t body[]{
         0xb8,0x5a,0xa5,    // MOV AX,A55A
         0xa3,0x01,0x02,    // MOV [0201],AX
         0xa1,0x01,0x02,    // MOV AX,[0201]
-        0xe7,0x61,0xf4     // OUT 61h,AX / HLT
+        0xe7,0x61,         // OUT 61h,AX
+        0xb8,0x43,0xef,    // MOV AX,EF43
+        0x87,0x06,0x01,0x02, // XCHG [0201],AX
+        0xf4
     };
     Memory mem;
     std::copy(std::begin(body), std::end(body), mem.bytes.begin());
@@ -719,6 +722,8 @@ void HoldBus(Vfes_286 &dut) {
             if (dut.hlda) {
                 Require(dut.hold && dut.phase == Ti, "HLDA while the CPU owns the bus");
                 Require(mem.writes != 1, "HOLD split an I/O word");
+                Require(mem.operands.size() <= 4 || mem.operands.size() == 8,
+                        "HOLD within a locked memory exchange");
                 ++held;
             }
             if (dut.phase == Ts && dut.status == Write)
@@ -728,15 +733,15 @@ void HoldBus(Vfes_286 &dut) {
             mem.Step(dut);
         }
         Require(dut.halted && !dut.unsupported && dut.ip == sizeof(body) && dut.al == 0x5a &&
-                mem.writes == 2 && mem.operands.size() == 4 &&
-                mem.bytes[0x201] == 0x5a && mem.bytes[0x202] == 0xa5, "HOLD lost or repeated a beat");
+                mem.writes == 2 && mem.operands.size() == 8 &&
+                mem.bytes[0x201] == 0x43 && mem.bytes[0x202] == 0xef, "HOLD lost or repeated a beat");
         if (!offset) baseline = mem.tick - 1;
         else {
             Require(held == 8, "HOLD not acknowledged for eight clocks");
             ++grants;
         }
     }
-    std::cout << "PC286 native: " << grants << " HOLD offsets across RAM waits and split I/O PASS\n";
+    std::cout << "PC286 native: " << grants << " HOLD offsets across RAM waits, split I/O and XCHG PASS\n";
 }
 
 // Time one reassembled TOPBENCH body. All segments start at zero.
