@@ -248,6 +248,8 @@ module fes_sh4 #(
     logic fetch_valid, fetch_consume, instruction_capture, serialize_fetch, fetch_read, fetch_read_ready, fetch_response;
     logic fetch_lookup, fetch_cacheable, fetch_flush, redirect, redirect_pending, store_accepted;
     logic data_ready, data_complete, data_bus_request, data_bus_ready, data_bus_response;
+    logic early_load;
+    logic [31:0] prepared_word;
     logic data_request_accepted, data_reply_valid, sq_word_accepted;
     logic execute_memory, execute_fault, tlb_reply_fault;
     logic translation_immediate, ccn_access, data_pair_pending, byte_modify_pending;
@@ -991,6 +993,12 @@ module fes_sh4 #(
                     endcase
                 end
             end
+            in_stage(stage, DATA_REQ): if (op == LOAD && fp_mem) begin
+                if (fp_pair && !fp_second)
+                    fp_result[63:32] <= prepared_word;
+                else
+                    fp_result[31:0] <= prepared_word;
+            end
             in_stage(stage, DATA_WAIT): if (op == LOAD && fp_mem && !data_wait_ubc &&
                                                (data_wait_ic_array ? ic_array_complete : data_complete)) begin
                 // The lower address holds the even register of an FMOV pair.
@@ -1594,6 +1602,9 @@ module fes_sh4 #(
         {dc_index[13:3], dc_index[2] || in_stage(stage, FP_SECOND)};
     fes_sh4_dcache dcache (
         .clk, .reset(core_reset), .invalidate_all(ccr_write && data_wdata[3]), .request(in_stage(stage, DATA_REQ) && !ic_array), .ready(data_ready),
+        .allow_early_load(op == LOAD && !ubc_enabled && !sys_load && !control_transfer &&
+                          (size == LONGWORD || fp_mem)),
+        .early_load, .prepared_word,
         .prepare(in_stage(stage, DATA_TRANSLATE) || in_stage(stage, FP_SECOND) ||
                  (in_stage(stage, DATA_TLB_WAIT) && mmu_response)),
         .address(data_addr), .index(dc_lookup_index),
@@ -1918,6 +1929,8 @@ module fes_sh4 #(
                                                       direct_write_through, oc_enable} : local_read_value;
             end
             in_stage(stage, DATA_TLB_WAIT): wb_common_value <= mmu_array_rdata;
+            // A miss still replaces the candidate in DATA_WAIT.
+            in_stage(stage, DATA_REQ): wb_common_value <= prepared_word;
             in_stage(stage, DATA_WAIT): begin
                 // While stalled nothing consumes this scratch value. The
                 // completion edge samples valid data before the next stage.
@@ -1968,6 +1981,7 @@ module fes_sh4 #(
             (cache_assoc ? !mmu_fault_free : mmu_array || (!sq_region && plain_prefetch && (!mmu_fault_free || !mmu_cacheable)))) ||
          (in_stage(stage, SQ_ACCESS) && op != PREF && !data_pair_pending) ||
          (in_stage(stage, SQ_SEND) && sq_word_accepted && sq_word_index == 3'd7) ||
+         (early_load && !data_pair_pending) ||
          prefetch_ftrv || (in_stage(stage, DATA_WAIT) && data_reply_valid &&
             (data_wait_ubc || (!data_pair_pending && op != MAC && !byte_modify_pending && !ubc_finish_access))) ||
          (in_stage(stage, BYTE_MODIFY) && !byte_writes));
@@ -1996,6 +2010,7 @@ module fes_sh4 #(
                     wb_gpr <= op == LOAD && load_gpr;
             in_stage(stage, DATA_TLB_WAIT): if (mmu_response && !cache_assoc && mmu_array)
                 wb_gpr <= op == LOAD && load_gpr;
+            in_stage(stage, DATA_REQ): if (op == LOAD) wb_gpr <= load_gpr;
             in_stage(stage, DATA_WAIT):
                 if (data_reply_valid && (data_wait_ubc || op inside {LOAD, MAC} || byte_modify_pending))
                     wb_gpr <= op == LOAD && load_gpr;
@@ -2362,7 +2377,9 @@ module fes_sh4 #(
                     sq_word_index <= sq_word_index + 3'd1;
                     stage <= sq_word_index == 3'd7 ? stage_code(COMMIT) : stage_code(SQ_WORD);
                 end
-                in_stage(stage, DATA_REQ): if (data_request_accepted)
+                in_stage(stage, DATA_REQ): if (early_load)
+                    stage <= data_pair_pending ? stage_code(FP_SECOND) : stage_code(COMMIT);
+                else if (data_request_accepted)
                     stage <= stage_code(DATA_WAIT);
                 in_stage(stage, DATA_WAIT): if (prefetch_ftrv) begin
                     stage <= stage_code(COMMIT);
@@ -2393,7 +2410,7 @@ module fes_sh4 #(
         // retaining the reset and UBC trap priority.
         if (ONE_HOT_STAGE) begin
             stage[STAGE_DATA_WAIT_BIT] <= !core_reset && !ubc_trap &&
-                ((in_stage(stage, DATA_REQ) && data_request_accepted) ||
+                ((in_stage(stage, DATA_REQ) && data_request_accepted && !early_load) ||
                  (in_stage(stage, UBC_REG) && !is_store) ||
                  (in_stage(stage, DATA_WAIT) && !data_reply_valid && !prefetch_ftrv));
 

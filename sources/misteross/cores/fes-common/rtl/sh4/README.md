@@ -26,9 +26,13 @@ instruction.
 The 16 KiB direct-mapped data cache uses 512 lines of 32 bytes with synchronous
 M20K data and tags and separate valid and dirty bits. The cache reads the
 word, tag and metadata during address translation. Only the next request
-can use that lookup. A cacheable load that matches the physical tag
-returns the registered word in one DATA_WAIT clock. A warm, direct MOV.L
-retires in six clocks. Loads allocate on a miss.
+can use that lookup. A cacheable MOV.L or FMOV load can take the registered
+word directly in DATA_REQ when the physical tag matches and the user break
+controller is disabled. A warm, direct MOV.L or FMOV.S then retires in five
+clocks. A paired FMOV load checks both words and takes seven clocks if
+both hit. A miss still allocates the line and returns through DATA_WAIT.
+For a prepared copy-back store hit, DATA_REQ selects UPDATE directly.
+UPDATE applies the byte mask and marks the line dirty before completion.
 Write-through stores update resident bytes on a hit and write to the external
 bus without allocating on a miss. Copy-back stores allocate a line, update the
 selected bytes and mark it dirty. A dirty victim writes all eight words to its

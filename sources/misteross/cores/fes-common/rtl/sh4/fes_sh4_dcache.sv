@@ -4,6 +4,9 @@ module fes_sh4_dcache (
     input  logic        reset,
     input  logic        invalidate_all,
     input  logic        prepare,
+    input  logic        allow_early_load,
+    output logic        early_load,
+    output logic [31:0] prepared_word,
     input  logic        request,
     output logic        ready,
     input  logic [31:2] address,
@@ -59,6 +62,12 @@ module fes_sh4_dcache (
     // same index, with the physical tag and permissions checked then.
     // An unused lookup expires after one clock.
     assign lookup = ready && (prepare || (request && !prepared));
+    // Only the request following a live preparation may consume the RAM
+    // output. Check physical tag and permissions here, after translation.
+    wire prepared_hit = prepared && address_cacheable && !array_access &&
+                        maintenance == 0 && line_valid_q && tag_q == address[31:10];
+    assign early_load = request && ready && allow_early_load && prepared_hit && wstrb == 0;
+    assign prepared_word = word_q;
     assign hit = line_valid_q && tag_q == saved_addr[31:10];
     // Direct P1/P2 aliases and translated physical addresses can name the same
     // external memory. P4 device addresses retain their full tags.
@@ -169,9 +178,10 @@ module fes_sh4_dcache (
                     // Capture the candidate independently of the tag compare.
                     // All other reads replace it before signalling DONE.
                     rdata <= word_q;
-                    if (prepared && address_cacheable && !array_access &&
-                        maintenance == 0 && wstrb == 0 && line_valid_q && tag_q == address[31:10])
-                        state <= DONE;
+                    if (prepared_hit && wstrb == 0)
+                        state <= early_load ? IDLE : DONE;
+                    else if (prepared_hit && address_copyback)
+                        state <= UPDATE;
                     else
                         state <= CHECK;
                 end
