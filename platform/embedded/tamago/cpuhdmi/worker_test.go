@@ -3,6 +3,7 @@ package cpuhdmi
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -89,6 +90,9 @@ func (b *fakeWorkerBackend) BackSlot() (uint8, error) {
 func (b *fakeWorkerBackend) PublishScanoutSlot(slot uint8) (ScanoutInfo, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if slot != b.backSlot {
+		return ScanoutInfo{}, fmt.Errorf("invalid back slot %d (expected %d)", slot, b.backSlot)
+	}
 	b.backSlot = slot ^ 1
 	b.displayedSeq++
 	b.publishCount.Add(1)
@@ -271,6 +275,58 @@ func TestWorkerCropUnsupportedStripeAndFormats(t *testing.T) {
 	st := w.Status()
 	if st.State != "running" || st.StripesRendered < 4 || !st.HardwareStripeProgress {
 		t.Fatalf("unexpected stripe status: %+v", st)
+	}
+	if err := w.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
+func TestWorkerBeamModeOverlayRefreshUsesBackSlot(t *testing.T) {
+	fb := newFakeWorkerBackend(t)
+
+	// Active raster beacon keeps ModeBeam in direct-beam mode for new frames.
+	fb.capTrailers[0][beaconMagicWord].Store(RasterBeaconMagic)
+	fb.capTrailers[0][beaconWord].Store((1 << 10) | 120)
+
+	ovPixels := make([]uint32, OutWidth*OutHeight)
+	p := unsafe.Pointer(&ovPixels[0])
+	smp.RegisterCpuHdmiHostBuffer(p, uintptr(len(ovPixels))*4)
+	defer smp.UnregisterCpuHdmiHostBuffer(p)
+	ovPixels[10*OutWidth+PictureLeft+5] = 0x80402010
+	ov := OverlayView{
+		Pixels:            uintptr(p),
+		StrideWords:       OutWidth,
+		CenterNonEmpty:    true,
+		RowCenterNonEmpty: [OutHeight]uint8{10: 1},
+	}
+
+	w := NewWorker(nil, fb)
+	w.SetOverlay(&ov)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := w.Start(ctx, Config{Scale: ScaleNearest, Mode: ModeBeam, Stripes: 4, CRT: CRTNone, PollUS: 500}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	fb.publishCapturedFrame(0, 1, 320, 240, CaptureMagicBGRX, 0x00102030)
+	waitUntil(t, time.Second, func() bool {
+		return w.Status().FramesPresented >= 1
+	}, "initial beam frame presented")
+	before := fb.publishCount.Load()
+
+	// Update overlay without advancing capture frame -> overlay-only refresh must
+	// render and publish via the spare back slot, never the displayed slot.
+	ovPixels[10*OutWidth+PictureLeft+5] = 0xFFFF0000
+	w.SetOverlay(&ov)
+
+	waitUntil(t, time.Second, func() bool {
+		return fb.publishCount.Load() >= before+1
+	}, "overlay-only refresh published in beam mode")
+
+	st := w.Status()
+	if st.State != "running" {
+		t.Fatalf("worker failed after beam overlay refresh: %+v", st)
 	}
 	if err := w.Stop(ctx); err != nil {
 		t.Fatalf("Stop: %v", err)

@@ -24,7 +24,13 @@ type fakeSessionScanoutIO struct {
 	frozenSlots      uint32
 	frozenErrors     uint32
 	frozenUnderflows uint32
+	frozenGrantLo    uint32
+	frozenGrantSpan  uint32
 	snapshotSerial   uint32
+	grantBase        uint32
+	grantSpan        uint32
+	generation       uint64
+	acceptedSeq      uint32
 	displayedSlot    uint32
 	displayedSeq     uint32
 	pendingTicks     int
@@ -82,6 +88,10 @@ func (f *fakeSessionScanoutIO) Read32(offset uint32) (uint32, error) {
 		return f.frozenErrors, nil
 	case cg.FesDe25ScanoutSnapshotUnderflowsOffset:
 		return f.frozenUnderflows, nil
+	case cg.FesDe25ScanoutSnapshotGrantLoOffset:
+		return f.frozenGrantLo, nil
+	case cg.FesDe25ScanoutSnapshotGrantSpanOffset:
+		return f.frozenGrantSpan, nil
 	default:
 		return 0, nil
 	}
@@ -113,6 +123,24 @@ func (f *fakeSessionScanoutIO) Write32(offset, value uint32) error {
 				f.frozenErrors = cg.FesDe25ScanoutErrorCommand
 				return nil
 			}
+			configured := f.status&cg.FesDe25ScanoutStatusConfigured != 0
+			gen := uint64(f.staged[4])<<32 | uint64(f.staged[3])
+			if configured && (f.staged[0] != f.grantBase || f.staged[2] != f.grantSpan || gen != f.generation) {
+				f.status |= cg.FesDe25ScanoutStatusFault
+				f.frozenErrors |= cg.FesDe25ScanoutErrorDescriptor
+				return nil
+			}
+			if f.staged[5] == 0 || (configured && f.staged[5] <= f.acceptedSeq) || (f.staged[6]&1) == f.displayedSlot {
+				f.status |= cg.FesDe25ScanoutStatusFault
+				f.frozenErrors |= cg.FesDe25ScanoutErrorSequence
+				return nil
+			}
+			if !configured {
+				f.grantBase = f.staged[0]
+				f.grantSpan = f.staged[2]
+				f.generation = gen
+			}
+			f.acceptedSeq = f.staged[5]
 			f.status &^= cg.FesDe25ScanoutStatusDrained
 			f.status |= cg.FesDe25ScanoutStatusConfigured | cg.FesDe25ScanoutStatusRunning | cg.FesDe25ScanoutStatusPending
 			f.pendingTicks = 1
@@ -127,12 +155,15 @@ func (f *fakeSessionScanoutIO) Write32(offset, value uint32) error {
 			}
 			f.snapshotSerial++
 			f.frozenStatus = f.status
-			f.frozenGenLo = f.staged[3]
-			f.frozenGenHi = f.staged[4]
-			f.frozenAccSeq = f.staged[5]
+			f.frozenGenLo = uint32(f.generation)
+			f.frozenGenHi = uint32(f.generation >> 32)
+			f.frozenAccSeq = f.acceptedSeq
 			f.frozenDispSeq = f.displayedSeq
 			f.frozenSlots = (f.displayedSlot & 1) << cg.FesDe25ScanoutDisplayedSlotShift
+			f.frozenGrantLo = f.grantBase
+			f.frozenGrantSpan = f.grantSpan
 		case cg.FesDe25ScanoutCommandStop:
+			f.pendingTicks = 0
 			f.status &^= cg.FesDe25ScanoutStatusRunning | cg.FesDe25ScanoutStatusPending
 			f.status |= cg.FesDe25ScanoutStatusDrained
 		}
@@ -234,5 +265,57 @@ func TestSessionScanoutIdentityAndFaults(t *testing.T) {
 	}
 	if _, err := s.Publish(context.Background(), 1); !errors.Is(err, ErrReaderProtocol) {
 		t.Fatalf("injected fault err = %v, want ErrReaderProtocol", err)
+	}
+}
+
+func TestSessionScanoutReopenStoppedRecoversOwnership(t *testing.T) {
+	build := [4]uint32{0xaaaaaaaa, 0xbbbbbbbb, 0xcccccccc, 0xdddddddd}
+	io := newFakeSessionScanoutIO(build)
+	now := time.Unix(200, 0)
+	cfg := SessionScanoutConfig{
+		IO:         io,
+		BuildID:    build,
+		GrantBase:  0x95000000,
+		GrantSpan:  cg.FesDe25ScanoutAllocationBytes,
+		Generation: 9,
+		Now: func() time.Time {
+			now = now.Add(time.Millisecond)
+			return now
+		},
+		Yield:    func() {},
+		Timeout:  time.Second,
+		MaxPolls: 32,
+	}
+
+	s1, err := OpenSessionScanout(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := s1.Publish(context.Background(), 1)
+	if err != nil || info.DisplayedSequence != 1 || info.DisplayedSlot != 1 {
+		t.Fatalf("first publish = %+v err=%v", info, err)
+	}
+	if err := s1.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an aborted pending submit where accepted_sequence (5) > displayed_sequence (1).
+	io.mu.Lock()
+	io.acceptedSeq = 5
+	io.mu.Unlock()
+
+	s2, err := OpenSessionScanout(cfg)
+	if err != nil {
+		t.Fatalf("reopen stopped scanout failed: %v", err)
+	}
+	if got := s2.BackSlot(); got != 0 {
+		t.Fatalf("reopened BackSlot() = %d, want 0 (displayed slot 1)", got)
+	}
+	info2, err := s2.Publish(context.Background(), 0)
+	if err != nil {
+		t.Fatalf("Publish after reopen failed: %v", err)
+	}
+	if info2.DisplayedSequence != 6 || info2.DisplayedSlot != 0 {
+		t.Fatalf("reopened Publish(0) = %+v, want seq=6 slot=0", info2)
 	}
 }

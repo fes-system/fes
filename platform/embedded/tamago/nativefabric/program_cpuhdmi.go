@@ -357,14 +357,49 @@ func (io scanoutCPUIO) Write32(offset, value uint32) error {
 }
 
 type de25CpuHdmiBackend struct {
-	comp      *computer.Computer
-	window    *hpswindow.Window
-	capSlice  []byte
-	scanBytes []byte
-	scanSess  *scanout.SessionScanout
-	scanCfg   scanout.SessionScanoutConfig
-	order     func()
-	limits    computer.Limits
+	comp                *computer.Computer
+	window              *hpswindow.Window
+	capSlice            []byte
+	scanBytes           []byte
+	scanSess            *scanout.SessionScanout
+	scanCfg             scanout.SessionScanoutConfig
+	order               func()
+	limits              computer.Limits
+	enabledDisplay      bool
+	presenterSuppressed bool
+}
+
+func (b *de25CpuHdmiBackend) opContext() (context.Context, context.CancelFunc) {
+	timeout := b.limits.Timeout
+	if timeout <= 0 {
+		timeout = time.Second
+	}
+	return context.WithTimeout(context.Background(), timeout)
+}
+
+func (b *de25CpuHdmiBackend) ensureDisplayPlane(ctx context.Context) error {
+	if b.comp == nil {
+		return nil
+	}
+	info, err := b.comp.ReadSessionDisplayInfo(ctx)
+	if err != nil {
+		return err
+	}
+	if info.Faulted {
+		return errors.New("native program cpuhdmi: session display faulted")
+	}
+	if !info.Configured {
+		if err := b.comp.ConfigureSessionDisplay(ctx); err != nil {
+			return err
+		}
+	}
+	if !info.Enabled || info.Quiesced {
+		if err := b.comp.EnableSessionDisplay(ctx); err != nil {
+			return err
+		}
+		b.enabledDisplay = true
+	}
+	return nil
 }
 
 func defaultOpenDE25CpuHdmiBackend(_ context.Context, p *programService, view ProgramServiceStatus) (cpuhdmi.Backend, error) {
@@ -418,8 +453,15 @@ func defaultOpenDE25CpuHdmiBackend(_ context.Context, p *programService, view Pr
 }
 
 func (b *de25CpuHdmiBackend) Open() (cpuhdmi.Mapping, error) {
+	ctx, cancel := b.opContext()
+	defer cancel()
+	if err := b.ensureDisplayPlane(ctx); err != nil {
+		b.Close()
+		return cpuhdmi.Mapping{}, err
+	}
 	sess, err := scanout.OpenSessionScanout(b.scanCfg)
 	if err != nil {
+		b.Close()
 		return cpuhdmi.Mapping{}, err
 	}
 	b.scanSess = sess
@@ -434,11 +476,23 @@ func (b *de25CpuHdmiBackend) Open() (cpuhdmi.Mapping, error) {
 }
 
 func (b *de25CpuHdmiBackend) Close() {
+	if b.presenterSuppressed && b.comp != nil {
+		b.presenterSuppressed = false
+		ctx, cancel := b.opContext()
+		_ = b.comp.SetSessionDisplayPresenterSuppressed(ctx, false)
+		cancel()
+	}
 	if b.scanSess != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ctx, cancel := b.opContext()
 		_ = b.scanSess.Stop(ctx)
 		cancel()
 		b.scanSess = nil
+	}
+	if b.enabledDisplay && b.comp != nil {
+		b.enabledDisplay = false
+		ctx, cancel := b.opContext()
+		_, _ = b.comp.QuiesceSessionDisplay(ctx)
+		cancel()
 	}
 }
 
@@ -481,7 +535,7 @@ func (b *de25CpuHdmiBackend) PublishScanoutSlot(slot uint8) (cpuhdmi.ScanoutInfo
 	if b.scanSess == nil {
 		return cpuhdmi.ScanoutInfo{}, errors.New("cpuhdmi backend: scanout session not open")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), b.limits.Timeout)
+	ctx, cancel := b.opContext()
 	defer cancel()
 	info, err := b.scanSess.Publish(ctx, slot)
 	if err != nil {
@@ -499,7 +553,7 @@ func (b *de25CpuHdmiBackend) PollScanout() (cpuhdmi.ScanoutInfo, error) {
 	if b.scanSess == nil {
 		return cpuhdmi.ScanoutInfo{}, errors.New("cpuhdmi backend: scanout session not open")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), b.limits.Timeout)
+	ctx, cancel := b.opContext()
 	defer cancel()
 	info, err := b.scanSess.Poll(ctx)
 	if err != nil {
@@ -514,15 +568,25 @@ func (b *de25CpuHdmiBackend) PollScanout() (cpuhdmi.ScanoutInfo, error) {
 }
 
 func (b *de25CpuHdmiBackend) SetScanoutCrop(crop960 bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), b.limits.Timeout)
+	if b.comp == nil {
+		return nil
+	}
+	ctx, cancel := b.opContext()
 	defer cancel()
 	return b.comp.SetSessionDisplayScanoutCrop(ctx, crop960)
 }
 
 func (b *de25CpuHdmiBackend) SetPresenterSuppressed(suppressed bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), b.limits.Timeout)
+	if b.comp == nil {
+		return nil
+	}
+	ctx, cancel := b.opContext()
 	defer cancel()
-	return b.comp.SetSessionDisplayPresenterSuppressed(ctx, suppressed)
+	err := b.comp.SetSessionDisplayPresenterSuppressed(ctx, suppressed)
+	if err == nil {
+		b.presenterSuppressed = suppressed
+	}
+	return err
 }
 
 func (b *de25CpuHdmiBackend) CleanScanoutRange(int, uintptr) {

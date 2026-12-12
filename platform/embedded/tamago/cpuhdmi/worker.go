@@ -588,7 +588,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			break
 		}
 
-		useBeamDirect := (cfg.Mode == ModeBeam) && hasActiveSlot && raster.active && (useCrop == activeSlotCropped)
+		useBeamDirect := (cfg.Mode == ModeBeam) && !overlayOnlyRefresh && hasActiveSlot && raster.active && (useCrop == activeSlotCropped)
 		var targetSlot uint8
 		if useBeamDirect {
 			targetSlot = activeSlot

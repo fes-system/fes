@@ -13,8 +13,10 @@ import (
 )
 
 const (
-	sessionScanoutDefaultTimeout  = time.Second
-	sessionScanoutDefaultMaxPolls = 512
+	sessionScanoutDefaultTimeout   = time.Second
+	sessionScanoutDefaultMaxPolls  = 512
+	sessionScanoutStatusDMAReject  = uint32(0x00000100)
+	sessionScanoutStatusRetired    = uint32(0x80000000)
 )
 
 // SessionScanoutIO accesses the 32-bit CSRs of the DE25 scanout peripheral.
@@ -46,6 +48,7 @@ type SessionScanoutInfo struct {
 	Quiesced          bool
 	Faulted           bool
 	DisplayReady      bool
+	AcceptedSequence  uint32
 	DisplayedSequence uint32
 	DisplayedSlot     uint8
 	Underflows        uint32
@@ -113,12 +116,13 @@ func OpenSessionScanout(cfg SessionScanoutConfig) (*SessionScanout, error) {
 	if err != nil {
 		return nil, err
 	}
-	if status&(cg.FesDe25ScanoutStatusFault|cg.FesDe25ScanoutStatusClockFault) != 0 {
+	if status&(cg.FesDe25ScanoutStatusFault|cg.FesDe25ScanoutStatusClockFault|sessionScanoutStatusDMAReject|sessionScanoutStatusRetired) != 0 {
 		return nil, fmt.Errorf("%w: scanout faulted on open (status=%#x)", ErrReaderProtocol, status)
 	}
 
 	s := &SessionScanout{cfg: cfg}
-	if status&cg.FesDe25ScanoutStatusRunning != 0 {
+	if status&cg.FesDe25ScanoutStatusConfigured != 0 {
+		s.started = true
 		info, err := s.snapshotLocked()
 		if err != nil {
 			return nil, err
@@ -126,10 +130,16 @@ func OpenSessionScanout(cfg SessionScanoutConfig) (*SessionScanout, error) {
 		if info.Faulted {
 			return nil, fmt.Errorf("%w: scanout snapshot faulted on open", ErrReaderProtocol)
 		}
+		if !info.Enabled && !info.Quiesced {
+			return nil, fmt.Errorf("%w: scanout not drained on open", ErrReaderProtocol)
+		}
 		s.displayedSlot = info.DisplayedSlot
 		s.displayedSeq = info.DisplayedSequence
-		s.submittedSeq = info.DisplayedSequence
-		s.started = true
+		s.submittedSeq = info.AcceptedSequence
+		if info.DisplayedSequence > s.submittedSeq {
+			s.submittedSeq = info.DisplayedSequence
+		}
+		s.started = info.Enabled
 	}
 	return s, nil
 }
@@ -351,11 +361,23 @@ func (s *SessionScanout) snapshotLocked() (SessionScanoutInfo, error) {
 	if err != nil {
 		return SessionScanoutInfo{}, err
 	}
+	accSeq, err := s.cfg.IO.Read32(cg.FesDe25ScanoutSnapshotAcceptedSequenceOffset)
+	if err != nil {
+		return SessionScanoutInfo{}, err
+	}
 	dispSeq, err := s.cfg.IO.Read32(cg.FesDe25ScanoutSnapshotDisplayedSequenceOffset)
 	if err != nil {
 		return SessionScanoutInfo{}, err
 	}
 	slotsWord, err := s.cfg.IO.Read32(cg.FesDe25ScanoutSnapshotSlotsOffset)
+	if err != nil {
+		return SessionScanoutInfo{}, err
+	}
+	grantLo, err := s.cfg.IO.Read32(cg.FesDe25ScanoutSnapshotGrantLoOffset)
+	if err != nil {
+		return SessionScanoutInfo{}, err
+	}
+	grantSpan, err := s.cfg.IO.Read32(cg.FesDe25ScanoutSnapshotGrantSpanOffset)
 	if err != nil {
 		return SessionScanoutInfo{}, err
 	}
@@ -369,8 +391,13 @@ func (s *SessionScanout) snapshotLocked() (SessionScanoutInfo, error) {
 	}
 
 	gen := uint64(genHi)<<32 | uint64(genLo)
-	if s.started && gen != s.cfg.Generation {
-		return SessionScanoutInfo{}, fmt.Errorf("%w: snapshot generation mismatch (%d != %d)", ErrReaderIdentity, gen, s.cfg.Generation)
+	if s.started && status&cg.FesDe25ScanoutStatusConfigured != 0 {
+		if gen != s.cfg.Generation {
+			return SessionScanoutInfo{}, fmt.Errorf("%w: snapshot generation mismatch (%d != %d)", ErrReaderIdentity, gen, s.cfg.Generation)
+		}
+		if grantLo != uint32(s.cfg.GrantBase) || grantSpan != s.cfg.GrantSpan {
+			return SessionScanoutInfo{}, fmt.Errorf("%w: snapshot grant mismatch (%#x/%#x != %#x/%#x)", ErrReaderIdentity, grantLo, grantSpan, uint32(s.cfg.GrantBase), s.cfg.GrantSpan)
+		}
 	}
 
 	dispSlot := uint8((slotsWord >> cg.FesDe25ScanoutDisplayedSlotShift) & cg.FesDe25ScanoutSlotMask)
@@ -379,8 +406,9 @@ func (s *SessionScanout) snapshotLocked() (SessionScanoutInfo, error) {
 		Enabled:           status&cg.FesDe25ScanoutStatusRunning != 0,
 		Pending:           status&cg.FesDe25ScanoutStatusPending != 0,
 		Quiesced:          status&cg.FesDe25ScanoutStatusDrained != 0,
-		Faulted:           status&(cg.FesDe25ScanoutStatusFault|cg.FesDe25ScanoutStatusClockFault) != 0 || hwErrs != 0,
+		Faulted:           status&(cg.FesDe25ScanoutStatusFault|cg.FesDe25ScanoutStatusClockFault|sessionScanoutStatusDMAReject|sessionScanoutStatusRetired) != 0 || hwErrs != 0,
 		DisplayReady:      status&cg.FesDe25ScanoutStatusDisplayReady != 0,
+		AcceptedSequence:  accSeq,
 		DisplayedSequence: dispSeq,
 		DisplayedSlot:     dispSlot,
 		Underflows:        underflows,
