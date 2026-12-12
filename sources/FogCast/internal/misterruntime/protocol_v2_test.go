@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -874,5 +875,59 @@ func TestProtocol2ROMLinkingCapabilityIsTyped(t *testing.T) {
 		if _, err := decodeProtocol2Response([]byte(malformed)); err == nil {
 			t.Fatalf("invalid capability accepted: %s", bad)
 		}
+	}
+}
+
+// A MiSTer port runs behind the DE25 shell; the runtime proves the shell and
+// reports no observed build, as it does for the DE10 MiSTer profiles.
+func misterShellResponse(t *testing.T) Protocol2Response {
+	t.Helper()
+	r := computerResponse(t)
+	active := r.ActivePackage
+	active.Descriptor.Core.ID = "mister.template"
+	active.Descriptor.Core.System = ""
+	active.Descriptor.Target = corepackage.Target{Platform: "de25_nano", Device: "A5EB013BB23BE4SCS", ProgrammingProfile: "de25-mister-shell-v1"}
+	active.Descriptor.ABI = corepackage.Contract{ID: "fes.mister-shell", Major: 1}
+	active.Observed = Protocol2Observed{}
+	active.Descriptor.Interfaces = []corepackage.Interface{
+		{ID: "fes.video.fixed-720p60", Major: 1, Required: true}, {ID: "fes.audio.pcm-s16-stereo-48k", Major: 1, Required: true},
+		{ID: "fes.video.session-display", Major: 1, Required: true}, {ID: "fes.fabric.video.display-plane", Major: 1, Required: true},
+		{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3, Required: true},
+	}
+	supported := []Protocol2Interface{{ID: "fes.audio.pcm-s16-stereo-48k", Major: 1}, {ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3},
+		{ID: "fes.fabric.video.display-plane", Major: 1}, {ID: "fes.video.fixed-720p60", Major: 1}, {ID: "fes.video.session-display", Major: 1}}
+	r.Capabilities.ABIs = []Protocol2ABI{{ID: "fes.mister-shell", Major: 1, Interfaces: supported}}
+	r.Capabilities.ActiveInterfaces = append([]Protocol2Interface(nil), supported...)
+	r.Capabilities.ProgrammingProfiles = []string{"de25-mister-shell-v1"}
+	r.Capabilities.MediaUnits = nil
+	core := "mister.template"
+	r.Core = &core
+	return r
+}
+
+func TestProtocol2AcceptsAMisterShellPort(t *testing.T) {
+	r := misterShellResponse(t)
+	if !validActivePackage(*r.ActivePackage, r.Capabilities) {
+		t.Fatal("MiSTer shell port rejected")
+	}
+	if _, err := decodeProtocol2Response([]byte(responseLine(t, r))); err != nil {
+		t.Fatalf("MiSTer shell status rejected: %v", err)
+	}
+	for name, mutate := range map[string]func(*Protocol2ActivePackage){
+		"observed build": func(a *Protocol2ActivePackage) {
+			id := strings.Repeat("0", 32)
+			a.Observed = Protocol2Observed{ABI: &Protocol2Contract{ID: "fes.mister-shell", Major: 1}, BuildID: &id}
+		},
+		"DE10 target":   func(a *Protocol2ActivePackage) { a.Descriptor.Target.Platform = "de10_nano" },
+		"computer ABI":  func(a *Protocol2ActivePackage) { a.Descriptor.ABI = corepackage.Contract{ID: "fes.computer", Major: 1} },
+		"shell major 2": func(a *Protocol2ActivePackage) { a.Descriptor.ABI.Major = 2 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := misterShellResponse(t)
+			mutate(bad.ActivePackage)
+			if validActivePackage(*bad.ActivePackage, bad.Capabilities) {
+				t.Fatal("accepted")
+			}
+		})
 	}
 }
