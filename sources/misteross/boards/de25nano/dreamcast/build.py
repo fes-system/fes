@@ -16,7 +16,9 @@ if str(MISTEROSS) not in sys.path:
     sys.path.insert(0, str(MISTEROSS))
 
 from scripts.quartus_tools import quartus_lease  # noqa: E402
-from boards.de25nano.dreamcast import aica_live_trace, audio, gdrom_copy_publish, holly_gouraud, holly_reciprocal  # noqa: E402
+from boards.de25nano.dreamcast import (  # noqa: E402
+    aica_live_trace, audio, gapc_join_ports, gdrom_copy_publish, holly_gouraud, holly_reciprocal,
+)
 
 RTL = MISTEROSS / "cores/fes-common/rtl"
 PROJECT = "de25nano_dreamcast"
@@ -56,11 +58,12 @@ ICACHE_VALIDITY_RTL_SHA256 = "6b31b45a61db98ec28d86ed1394a1934435de1cc3df41caea7
 GDROM_SNAPSHOT_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_GDROM_SNAPSHOT_M20K=1"
 GDROM_SNAPSHOT_STORAGE = "de25-explicit-18x32-m20k-v1"
 GAPC_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_GAPC_DIAGNOSTIC=1"
-GAPC_PROFILE = "gapc-owned-related-domains-v1"
+GAPC_PROFILE = "gapc-joined-sh4-axi-v8"
 GAPC_RTL = ("gapc_roles", "fes_dreamcast_gap_related", "fes_dreamcast_gap_bridge",
             "fes_dreamcast_gap_histogram", "fes_dreamcast_gap_cpu_profile", "fes_dreamcast_gap_cpu_transport")
 GAPC_MACHINE = ("trace_ext_cpu_owner", "trace_gapk_offer", "trace_gapk_push",
-                "trace_gapk_ack", "trace_gapk_abort", "trace_gapk_cpu_roles", "trace_gapk_irq_sources",
+                "trace_gapk_ack", "trace_gapk_abort", "trace_gapk_cpu_roles", "trace_gapk_cpu_wram",
+                "trace_gapk_cpu_detail", "trace_gapk_data_wait", "trace_gapk_ifill", "trace_gapk_irq_sources",
                 "trace_gapk_irq_take", "trace_gapk_sleep_exit", "trace_gapk_bus_phase", "trace_gapk_w1c")
 GAPC_MAILBOX = ("diag_trace_value", "diag_holly_tick", "diag_select_trace", "diag_selected_index", "diag_trace_index")
 SDRAM_RTL = ("fes_sdram.v", "fes_sdram_de25.v")
@@ -159,9 +162,17 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         raise ValueError("Wet DSP requires live AICA audio")
     if aica_audio and not aica_sdram:
         raise ValueError("Live AICA audio requires board SDRAM")
-    core = ports(RTL / "sh4" / (CORE + ".sv"))
+    core_path = RTL / "sh4" / (CORE + ".sv")
+    adapter_path = HERE / (AXI + ".sv")
+    if gapc_diagnostic:
+        for name in gapc_join_ports.PORTS:
+            source = adapter_path if name == adapter_path.name else rtl_source(name)
+            (directory / name).write_bytes(gapc_join_ports.derive(name, source.read_bytes()))
+        core_path = directory / core_path.name
+        adapter_path = directory / adapter_path.name
+    core = ports(core_path)
     gapc_machine = {name: core.pop(name, None) for name in GAPC_MACHINE}
-    adapter = ports(HERE / (AXI + ".sv"))
+    adapter = ports(adapter_path)
     exposed_axi = {name: spec for name, spec in adapter.items() if name.startswith("axi_")}
     loader = ports(HERE / (LOADER + ".sv")) if board_loader else {}
     host = {name: spec for name, spec in loader.items() if name.startswith("host_")}
@@ -290,8 +301,10 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         text += "".join(wire(name, gdrom[name]) for name in GAPC_MAILBOX)
         text += """
     wire [2:0] trace_wram_phase;
+    wire [3:0] trace_wram_tag;
+    wire [9:0] trace_wram_context;
     wire [6:0] trace_wram_events;
-    wire unused_trace_wram_write;
+    wire trace_wram_write;
     wire unused_trace_wram_event_bits = &{1'b0,trace_wram_events[5:0]};
 """
 
@@ -561,9 +574,12 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         .accepted_start(trace_fb_register[32] && trace_fb_register[31:25]==7'h05),
         .raster_begin(trace_render[0]),.raster_end(trace_render[5]),
         .writer_done(trace_render[1]),.wram_phase(trace_wram_phase),
+        .wram_tag(trace_wram_tag),.cpu_wram(trace_gapk_cpu_wram),
+        .wram_context(trace_wram_context),.wram_write(trace_wram_write),
         .wram_bad(trace_wram_events[6]),.sq_offer(trace_gapk_offer),.sq_push(trace_gapk_push),
         .sq_bridge_ack(trace_gapk_ack),
-        .cpu_roles(trace_gapk_cpu_roles),
+        .cpu_roles(trace_gapk_cpu_roles),.cpu_detail(trace_gapk_cpu_detail),.retired_pc,
+        .cpu_data_wait(trace_gapk_data_wait),.cpu_ifill(trace_gapk_ifill),
         .holly_events({trace_gapk_w1c,trace_video_events[3:2]}),
         .irq_take(trace_gapk_irq_take),
         .vblank(trace_gapk_irq_sources[1]),.other(trace_gapk_irq_sources[0]),
@@ -582,8 +598,10 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         "address": "core_pvr_mem_address", "mask": "core_pvr_mem_mask", "wdata": "core_pvr_mem_wdata",
         "sys_valid": "core_ext_mem_valid && select_system", "sys_ram": "select_ram",
         "sys_read_line": "core_ext_mem_read_line", "sys_r_last": "system_r_last",
-        **({"sys_cpu_owner": "trace_ext_cpu_owner", "trace_wram_phase": "trace_wram_phase",
-            "trace_wram_events": "trace_wram_events", "trace_wram_write": "unused_trace_wram_write"}
+        **({"sys_cpu_owner": "trace_ext_cpu_owner", "sys_cpu_wram_tag": "trace_gapk_cpu_wram[3:0]",
+            "trace_wram_phase": "trace_wram_phase", "trace_wram_tag": "trace_wram_tag",
+            "trace_wram_context": "trace_wram_context", "trace_wram_events": "trace_wram_events",
+            "trace_wram_write": "trace_wram_write"}
            if gapc_diagnostic else {}),
 
         "sys_flash": "select_flash", "sys_address": "ext_mem_addr[23:0]",
@@ -951,7 +969,8 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         audio.stage(directory, archive, display, HERE, RTL)
         files.extend(audio.RTL)
     shutil.copyfile(HERE / "fes_dreamcast_flash.sv", directory / "fes_dreamcast_flash.sv")
-    shutil.copyfile(HERE / (AXI + ".sv"), directory / (AXI + ".sv"))
+    if not gapc_diagnostic:
+        shutil.copyfile(HERE / (AXI + ".sv"), directory / (AXI + ".sv"))
     shutil.copyfile(HERE / (LOADER + ".sv"), directory / (LOADER + ".sv"))
     shutil.copyfile(HERE / (PVR_TABLES + ".sv"), directory / (PVR_TABLES + ".sv"))
     shutil.copyfile(HERE.parent / "hps/fes_de25_top_reset.v", directory / "fes_de25_top_reset.v")
@@ -959,6 +978,8 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     rtl_files = re.findall(r"^set_global_assignment -name SYSTEMVERILOG_FILE (\S+)$",
                            (RTL / "sh4" / (CORE + ".qsf")).read_text(), re.M)
     for name in (*rtl_files, "fes_sh4_fsca.hex"):
+        if gapc_diagnostic and name in gapc_join_ports.PORTS:
+            continue  # prepare_system already wrote the authenticated overlay
         source = rtl_source(name)
         target = directory / name
         if holly_stream_reciprocal and name == HOLLY_SAMPLER_RTL:
@@ -1023,7 +1044,9 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         **({holly_gouraud.KEY: HOLLY_GOURAUD_POLICY} if holly_gouraud_reciprocal else {}),
         **(aica_live_trace.record_fields() if aica_live_trace_ram else {}),
         **({gdrom_copy_publish.KEY: gdrom_copy_publish.POLICY} if gdrom_copy_publish_storage else {}),
-        **({"gapc_diagnostic": GAPC_PROFILE} if gapc_diagnostic else {}),
+        **({"gapc_diagnostic": GAPC_PROFILE, gapc_join_ports.OUTPUT_KEY: {
+            name: sha256((directory / name).read_bytes()).hexdigest() for name in gapc_join_ports.PORTS
+        }} if gapc_diagnostic else {}),
         "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
                           for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl", "loader-jtag.tcl",
                                        "machine_pll.ip", PROJECT + ".qsf", *(("av_pll.ip",) if aica_audio else ()),

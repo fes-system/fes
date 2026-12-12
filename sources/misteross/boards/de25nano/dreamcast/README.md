@@ -537,8 +537,117 @@ CHCR2 bits 0–15.
 
 ### Private GAPC gap attribution
 
+The `--gapc-diagnostic` source selection exposes GPJ2, the SH-4 detail revision
+of the GPJ1 record. The window is unchanged. It measures writer DONE up to,
+but not including, the next applied `STARTRENDER`, for adjacent request IDs
+only. It counts both actual 200 MHz SH-4 edges per 100 MHz Holly tick in the
+same 0–75, 75–150 and 150+ ms bands. An incomplete, canceled, mismatched or
+overflowing interval is not reported as a complete record.
+
+A TA-only soft reset clears the list builder without invalidating the pending
+render, active raster or writer. GPJ1 keeps the bookends across that reset.
+CPU restart and the other PVR soft-reset bits still cancel the interval.
+
+The SH-4 distinguishes instruction fetch, operand read, dirty victim
+writeback and other stores using the held bus winner. A store queue draining
+to work RAM counts as a WRAM store. A TA-directed drain stays in the SQ
+bucket. The AXI observer
+captures that transaction's type and token at the actual CPU-owned WRAM
+grant. It holds them through the last logical reply and does not infer an
+owner from shared AXI traffic or a sampled PC. A stale token or inconsistent
+direction invalidates the interval. Within the exclusive CPU budget, the
+record separates pregrant and address service, accepted AR to first R,
+physical response to first logical word, the adapter's narrow tail and the
+remaining CPU-side tail. Writes distinguish AW/W service, B response and
+local completion. Time before or after a qualified adapter phase stays in
+the corresponding CPU/bridge bin. A first physical response can occur
+while the SH-4 is still in SEND.
+The observer holds the adapter phase, owner, fault and overlap sample in the CPU domain
+after a shared edge, so both CPU slots use that exact sample.
+
+Retire, sleep, FP, SQ, PIO, instruction-fetch wait, decode/execute and
+residual slots close the rest of the same interval. GPJ2 refines three of those
+bins while retaining the same CPU priority order.
+
+- `retire_callback` and `retire_outside` partition retirements on the original
+  COMMIT edge. The classifier samples the architectural PC at EXECUTE.
+  The stock City Escape loop includes even PCs in `8c12cb98..8c12cbb2`
+  and `8c12cbb8..8c12cbbe`. The two shared instructions at `8c12bf50`
+  and `8c12bf52` count only with PR `8c12cba0`. `callback_entries` counts
+  `8c12cb98` within the callback total. These are counts of instructions.
+  A gap can start or end partway through an iteration.
+- `fpu_wait` splits by the executing opcode captured at execute, not by the
+  last retired PC or by prefetched instructions. The `fp_fsrra` and other
+  opcode bins count `FP_WAIT` slots whose terminal result was not ready,
+  not instructions or all time spent executing the opcode.
+- `other_cpu` splits by core stage. The split separates issue/consume,
+  instruction translation, issue/control, data translation, data TLB,
+  request/byte modify, three data wait cases, integer result, multiply/MAC,
+  FP setup and finish, local SQ, exception/debug and the remaining residual.
+  Data wait distinguishes an owned external operand bus, a queued operand
+  request and neither. The internal bin is not a cache-hit counter.
+
+The VBT1 extension retains the three phases of `core_data_wait_internal` on
+the same CPU edge as the parent. Each band has its own counters.
+
+| Phase | Clocks counted inside the internal wait |
+|---|---|
+| `wait_cache_return` | The selected operand-cache or instruction-cache array completion is ready for the CPU, outside a line-refill handoff. This includes a store completion or an uncached read returned through the operand cache. |
+| `wait_refill_handoff` | The operand cache has accepted word seven of an actual line refill. Count the following local DONE and, on a copy-back store miss, UPDATE. The final bus beat keeps its existing owner. |
+| `wait_request_setup` | The remaining local control clocks, including tag checks on hits and misses, victim-word preparation, local updates and UBC register service. `DATA_REQ` and an already queued or externally owned operand have their own original bins. |
+
+The I-cache independently bins every edge as no event, `ifill_started`
+(first accepted cacheable read), `ifill_completed` (accepted word seven),
+or `ifill_cancelled` (first flush of an outstanding fill, including between
+words). A flush wins over the last response. Hits, uncached requests, a
+flush before acceptance and draining a discarded reply contribute no event.
+A completed line need not be consumed. A line crossing a cut contributes
+each event to the band containing that edge. The reader checks that one
+possible initial occupancy explains all three bands with at most one live
+fill. A simultaneous retirement retains its own count.
+
+VBT1 counts every outside retirement in the 0–75, 75–150 and 150 ms onward
+bands. The SH-4 registers `retired_pc` at COMMIT. On the next CPU edge we
+classify that PC with the delayed winning role. A stall cannot repeat the
+previous PC. DONE counts and START is excluded. No PC can be both an
+internal wait and a retirement, so they share the same histogram RAM.
+
+| Inclusive virtual PC range | Stock City Escape work | Flycast instructions | Entry hits |
+|---|---|---:|---:|
+| `8c141b96..8c141c00` | FTRV and FSRRA transform | 118,986 | 34 |
+| `8c155ab0..8c155c9e` | FP conversion and packing | 40,715 | 2 |
+| `8c126df4..8c1270ce` | Nested load, FMAC and store queue helper | 100,982 | 200 |
+| `8c1418ae..8c1419a4` | Second transform, excluding its helper | 83,458 | 26 |
+
+The reference columns cover two retained stock Flycast START-to-START
+intervals. Each range starts at the observed call target and ends with its
+RTS delay slot. All 344,141 hits agree with the innermost matching call in
+that trace. The counters include other paths within those bounds. They
+exclude aliases and callers outside the ranges. An entry hit counts a visit
+to that PC even if the transfer was a branch. A visit can cross a band cut.
+
+The CSV `pc_<start>` counts include `entry_<start>` hits. The four range
+counts plus `pc_other` must equal `retire_outside` in each band. Callback
+and I-cache events keep their original definitions. The counts measure
+instructions. Estimating time saved requires separate cycle evidence.
+
+One controller starts, advances, cancels and holds all five histogram banks.
+Each bank accepts one sample per CPU edge. The 100,000,000-cycle watchdog
+keeps every count below the 27-bit limit. The receiver checks the AXI,
+CPU, joined, shared wait/PC and fill totals separately against that same length.
+IRQ and video events can coincide and retain parallel counters.
+
+The legacy AXI/SQ and IRQ counters remain independent observations. Do not
+add them or the SH-4 detail to the 32-bin budget or read the residual as guest
+polling time.
+
 GAPC is off by default. For standalone simulation, generate the board mailbox
 wrapper with `python3 build.py sim --board-gdrom --gapc-diagnostic --output DIR`.
+Use the six diagnostic CPU, cache, bridge and AXI source overlays from that same
+output directory instead of compiling their stock copies. The generator and
+the managed synthesis verifier bind both the unchanged stock digests and the
+exact derived diagnostic bytes. The stock RTL, including the GD-ROM mailbox,
+retains its native signoff source pins.
 Compile the normal wrapper/board sources with the Verilog macro
 `FES_DC_GAPC_DIAGNOSTIC` and add these board files to the simulator source list:
 
@@ -547,7 +656,7 @@ Compile the normal wrapper/board sources with the Verilog macro
 - `fes_dreamcast_gap_cpu_profile.sv` and `fes_dreamcast_gap_cpu_transport.sv`
 
 Preserve the 200 MHz CPU and 100 MHz Holly related-clock phase. Use
-`make test-gapc` for asset-free packet, aperture and host-reader tests. The
+`make test-gapc` for asset-free executing-CPU, packet, aperture and host-reader tests. The
 private managed `project --gapc-diagnostic` and
 `synth --gapc-diagnostic` routes also require
 `--wip --aica-audio --aica-sdram --native-aica`. Only the latter invokes
@@ -559,21 +668,188 @@ the clock/PLL, constraints and observed-domain RTL remain bound. This route
 does not fit, assemble, run timing signoff, or export a package. A fitted
 private diagnostic needs separate timing evidence and qualification.
 
-`make gapc-hps` builds the separate diagnostic reader for Linux on the HPS.
-On a fitted diagnostic image, `gapc-hps` emits raw CSV for up
+Managed GAPC staging uses the fixed HPS-first profile's video and audio PLL
+locations and routes the existing 50 MHz audio reference from `CLOCK1_50`.
+It verifies both generated clock connections and the matching reference
+constraint. This does not select wet AICA or change the 200/100 MHz machine
+clocks. The assembled HPS I/O hash must still match the running boot profile
+before considering a kit load.
+
+`make gapc-hps` builds the matching GPJ2 reader for Linux on the HPS.
+On an independently admitted fitted diagnostic image, `gapc-hps` emits raw CSV for up
 to 60 seconds with a 5 ms delay between polls. It takes the nonblocking
-`/run/lock/fes-dreamcast-trace.lock` lock. Run exactly one cooperating
-reader and do not run frame/boot trace clients or swap the bitstream while
-collecting. The ordinary GD-ROM data service uses separate registers.
+`/run/fes-dreamcast-trace.lock` lock. `gapc-hps --check-lock` checks this lock
+without accessing the FPGA. Once the diagnostic core is loaded,
+`gapc-hps --check-aperture` checks the same lock and the GPJ2 and VBT1 identities without
+consuming a record. Run exactly one cooperating reader. Do not run frame/boot
+trace clients or swap the bitstream while collecting. The ordinary GD-ROM
+data service uses separate registers.
+
+If the CSV is empty, run `gapc-hps --health` during an actively rendering
+scene before repeating a long capture. The five-second probe consumes the
+records it reads and reports empty polls, lost pins, cursor rejections, valid
+records, and the fabric's transport drop counter. It also reports these
+totals before and after the probe and their deltas, even when nothing
+publishes. It does not report gap timing.
+
+| Counter | What it counts |
+|---|---|
+| `writer_dones` | Attempts to open a gap. Zero means no measured writer activity. |
+| `marker_discards` | Rejected DONEs and marker aborts of still-counting gaps. One edge can reject a new DONE and cancel a different, open gap. |
+| `axi_owner_discards` | First failing SH-4/AXI tag, direction, or adapter check in a candidate. |
+| `sq_owner_discards` | First failing SQ ownership check, when the same slot was not already rejected by the AXI check. |
+| `histogram_discards` | A held histogram blocked the start, or the interval ran past the histogram watchdog. |
+| `marker_pairs`, `histogram_completions` | Progress through the marker bridge and the CPU histogram. These are milestones, not counts of host-visible records. |
+
+An idle fault, a repeated fault after the gap is discarded, and the excluded
+START edge do not add another ownership discard. An abort of a still-counting
+gap takes precedence over an ownership failure on the same slot. Fabric
+transport drops and lost host reads are separate. A probe can start or end
+with a gap in flight, so the deltas are not required to balance. The reader
+does not report deltas across an observer reset, saturation, or an unstable
+read. Inspect `discard_delta_valid` before using them.
+
+If `axi_owner_discards` increases, run `gapc-hps --axi-first-failure` while
+the scene is active. It arms once, waits up to five seconds, and prints the
+first discarded CPU slot in that arm without taking a GPJ1 timing record.
+It prints `axi_failure_valid=0` and exits with status 1 if none was recorded.
+`cpu_edge=shared` means the CPU edge coincides with the 100 MHz Holly sample.
+`intervening` uses the held Holly sample and the live 200 MHz CPU inputs.
+`on_done=1` identifies a rejection on the opening slot. Expected and observed
+tags are the GPJ1 `{token, kind}` values, not the physical AXI IDs. The two
+directions are shown separately. `cpu_sq=1` identifies a selected SH-4 store
+queue drain, which can target work RAM as well as TA.
+
+`adapter_phase` is 0 for idle, 1 for pregrant, 2 for address, 3 for write data,
+4 for first response, 5 for wide tail, 6 for first logical word, and 7 for
+the logical tail. `adapter_state` is the underlying adapter FSM (0 idle,
+1 write beat, 2 write reply, 3 read address, 4 read reply, 5 read word,
+6 done, 7 framebuffer row start). The two masks identify why this slot was
+rejected, including adapter faults recorded even when the phase is idle.
+
+| Bit | `reasons` | `adapter_faults` |
+| --- | --- | --- |
+| 0 | Adapter bad flag | Previously poisoned transaction |
+| 1 | Unclassified wide tail | Memory not ready during the transaction |
+| 2 | Tag mismatch | Misaligned system grant |
+| 3 | Active phase has no valid CPU kind | AXI read response error |
+| 4 | CPU kind conflicts with phase direction | AXI read without RLAST |
+| 5 | WRAM operand role has an inconsistent kind | AXI write response error |
+
 A published interval is single-use, even if its lease expires. The reader
 rejects revoked or changed tokens, checks the mailbox epoch and rejects
 repeated or older leases, even if an ordinal restarts. Logical resets revoke a pin
 without reusing its token within the loaded image.
 
-The tagged diagnostic page reserves 34 exact aliases on this image only.
+The tagged diagnostic page keeps its 34 exact aliases on this image only.
+Under a pin, tagged `0x8c` rewinds the stream and reports the previous read
+count. Repeated `0x8d` selections return the two overlap counts followed
+by 64 words per band. Within the first 32 slots, offsets 0, 2 and 6 hold
+outside, callback except entry, and entry retirements respectively. The
+next 16 are FP opcode leaves and the final 16 are core-state leaves.
+The reader reconstructs retire, FP wait and other CPU totals in the
+original `b{0,75,150}_*` CSV columns and appends the
+leaves as `sh4_b{0,75,150}_*` columns. The mailbox source and address map
+are unchanged. The reader checks the GPJ2 identity, pin, interval length,
+all three band totals and their fold back into the coarse CPU counters.
+GPJ2 and older readers reject each other's aperture identity.
+While unpinned, tagged `0xb7` advertises `VBT1` (0x56425431). Under a pin
+it returns the original sequence. Readers reject a mismatched extension
+before acquiring a pin. Words 194–241 hold three groups of 16 in band
+order. Offsets 0–2 hold cache return, refill handoff and request setup.
+Offset 3 counts all slots outside both the internal wait and outside
+retirements. Offsets 4–11 hold four pairs in table order, each with
+non-entry hits followed by entry hits. Offset 12 is `pc_other`. The last
+three words must be zero. The reader checks the wait and PC splits against
+their independent parents and all 16 words against the band's duration.
+Words 242–253 hold three groups of four I-cache bins in the order above.
+Words 254–259 report VBlank-in timing. All 260 words share the same record,
+pin and sequence. The first four timing fields use one-based CPU slots.
+Slot 1 is the writer DONE edge. STARTRENDER is excluded. Zero means the
+event did not occur in this gap.
+
+| Word | CSV field | Observation |
+| --- | --- | --- |
+| 254 | `vblank_in_last_slot` | Last raw VBlank-in assertion |
+| 255 | `vblank_in_irq_slot` | Last SH-4 interrupt acceptance with only VBlank-in eligible at the selected Holly priority |
+| 256 | `vblank_in_shared_irq_slot` | Last acceptance with VBlank-in and another enabled source at that priority |
+| 257 | `vblank_in_w1c_slot` | Last guest write to clear VBlank-in in normal interrupt status |
+| 258 | `vblank_in_retire_callback` | Callback retirements from the last assertion through the slot before START |
+| 259 | `vblank_in_retire_outside` | Other retirements in that same suffix |
+
+Raw assertions and clears occur on shared edges, in odd-numbered slots.
+IRQ acceptance uses either CPU edge. Each stamp stands alone. An interrupt
+or clear may refer to a bit already pending at DONE. Both retirement counts
+are zero without an assertion. Each new assertion restarts both counts and
+includes its own slot. They overlap the per-band retirement counts.
+
+In VBT1, `events_5` and `events_6` select VBlank-in alone and VBlank-in
+shared respectively. VBlank-out at the same priority counts as another
+source. Earlier revisions grouped the two VBlank sources. The raw counts
+in `events_0` and `events_1` still distinguish IN and OUT.
+
+For a nonzero timestamp `s`, the elapsed time since DONE is `(s - 1) / 200000`
+ms and the time until START is `(2 * holly_ticks + 1 - s) / 200000` ms.
+The number of earlier assertions is `events_0 - 1` when IN was observed.
+
+Without a pin, the same two adjunct selectors still contain health.
+Tagged `0x8c` rewinds the health stream and returns
+`0x4744` in the high halfword and the observer reset epoch in the low one.
+Tagged `0x8d` reads one word per select. The first three words pack writer
+and marker counts, AXI and SQ counts, and the histogram discard count with a
+zero high halfword, respectively. All five counts are saturating 16-bit
+values. Words four and five are the 32-bit marker-pair and histogram-completion
+counts. The five health words are unchanged. Reading health
+does not make a packet unavailable.
+
+The optional first-failure extension appends `GAX1`, the 16-bit arm sequence
+above the 16-bit discard ordinal, and the latched slot. Both counters saturate.
+A tagged `0xb3` arms the latch only from the unpinned page after all eight
+words were selected and `0x8d` is still selected. Under a pin, `0xb3` still
+reports the lease. The reader confirms the new arm sequence in the same reset
+epoch before waiting. A later bad slot does not overwrite the first one.
+
 C5 measures CPU-owned PIO SEND backpressure at the G2/PVR boundary, not
-DMA, read replies, or full instruction stall time. Synthetic packet tests
-do not establish the causes of the gap in a live game.
+DMA, read replies, or full instruction stall time.
+
+Save the raw capture from a single reader invocation, then run
+`python3 gapc_summary.py city-gpj2.csv` in this directory. The report ranks
+exclusive buckets by their share of counted time in each band and keeps
+mailbox epochs separate. It checks the SH-4 splits against their parents
+and reports them by band and across the full gap. The `core_data_wait_internal`
+section reports each phase in milliseconds and as a fraction of that parent.
+For PIF1, LPC1, PCR1 and VBT1, `activity_by_gap_duration` compares mean counts in 180 to under
+190 ms gaps and gaps of at least 220 ms within each epoch. It reports the
+difference only when both groups exist. Historical GPJ1 and GPJ2 CSVs
+retain only the detail measured by those captures.
+For PCR1 and VBT1, `activity_by_gap_duration_and_band_ms` repeats that comparison
+for each band. A missing tail contributes zero to the whole-cohort mean.
+Use the CSV for scene-matched comparisons if gap durations have shifted.
+VBT1 adds `vblank_in` per epoch. Assertion and suffix medians include every
+record with an IN assertion. Handler medians require strictly ordered last
+assertion, unambiguous acceptance and clear, with no shared acceptance from
+the assertion onward. Check `classification` for absent, shared or incomplete
+observations. Ordering alone cannot prove which event caused the render.
+
+For historical LPC1, `outside_pc_after_150_ms` reports the most sampled addresses
+and 4 KiB page counts by duration group. A window with over 2,097,152
+eligible instructions retains its full CPU counts and is flagged and
+excluded from the PC comparison. Sample frequencies estimate instruction
+mix. They do not measure elapsed time or identify a function by name.
+Compare against an uninstrumented stock capture
+before drawing a throughput conclusion. Off-board tests validate the counter
+and its readout, not the native cause of the gap.
+
+The retained scanout-on build `a5604a024` has a separate, exact-fit private
+seal in `scripts/seal_de25_gpj1.py`. It runs from the original native review
+host using the clean `fa6076687` misteross checkout and the retained fitted
+input, platform, audio, PVR and HPS-first review records. Pass `--fit`,
+`--review` and `--source` to validate them. Add `--seal-to` for the private
+format-2 `.fcore` store. The pinned review profile and normal package reader
+reject changes to the record, databases, reports, assembled phases and payload.
+The ordinary `managed.py` GAPC selectors still cannot export packages. The
+private dry-AICA package is for a core-only diagnostic, not the registered wet
+profile, a catalog publish, hardware acceptance, or a kit claim.
 
 
 ### Cube frame profiling

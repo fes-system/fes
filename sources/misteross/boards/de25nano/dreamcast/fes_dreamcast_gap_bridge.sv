@@ -7,7 +7,7 @@ module fes_dreamcast_gap_bridge (
     input  logic accepted_start, raster_begin, raster_end, writer_done,
     input  logic cpu_clk, cpu_reset, cpu_bus_edge,
     input  logic [2:0] raw_bucket,
-    output logic gap_begin, gap_end, gap_cancel,
+    output logic gap_begin, gap_end, gap_cancel, gap_writer_rejected,
     output logic [2:0] bucket,
     // These are in the Holly domain, never a CPU bundle.
     // Marker pairing is not a guarantee of CPU record publication.
@@ -23,15 +23,19 @@ module fes_dreamcast_gap_bridge (
     logic pending, active, retired;
     logic open;
     logic [31:0] open_tick, open_request;
-    logic begin_q, end_q, cancel_q;
+    logic begin_q, end_q, cancel_q, writer_rejected_q;
     wire wrong_tag = (raster_begin && (!pending || (active && !raster_end))) ||
                      (raster_end && (!active || (retired && !writer_done))) ||
                      (writer_done && !retired);
     wire younger = writer_done && (accepted_start || pending || active ||
                                     retired_request!=latest);
     wire overlap = writer_done && open;
+    wire invalid_marker = holly_abort || wrong_tag || overlap || younger;
     always_ff @(posedge holly_clk) begin
         {begin_q,end_q,cancel_q,pair_valid} <= '0;
+        // A rejected DONE is distinct from canceling an already-open gap.
+        // On overlap the two can describe different writer candidates.
+        writer_rejected_q <= writer_done && invalid_marker;
         if (clear_status) reject_status <= '0;
         if (accepted_start) latest <= latest+1'b1;
         if (holly_abort || wrong_tag) begin
@@ -69,7 +73,7 @@ module fes_dreamcast_gap_bridge (
         if (holly_reset) begin
             {pending,active,retired,open} <= '0;
             {latest,active_request,retired_request,open_tick,open_request} <= '0;
-            {begin_q,end_q,cancel_q,pair_valid} <= '0;
+            {begin_q,end_q,cancel_q,pair_valid,writer_rejected_q} <= '0;
             {pair_done_request,pair_next_request,pair_ticks,reject_status} <= '0;
         end
     end
@@ -84,9 +88,12 @@ module fes_dreamcast_gap_bridge (
     assign gap_begin = cpu_bus_edge && begin_q;
     assign gap_end = cpu_bus_edge && end_q;
     assign gap_cancel = cpu_bus_edge && cancel_q;
+    assign gap_writer_rejected = cpu_bus_edge && writer_rejected_q;
 `ifdef VERILATOR
     assert property (@(posedge cpu_clk) disable iff (cpu_reset)
         $onehot0({gap_begin,gap_end,gap_cancel}));
+    assert property (@(posedge cpu_clk) disable iff (cpu_reset)
+        gap_writer_rejected |-> gap_cancel);
     assert property (@(posedge holly_clk) disable iff (holly_reset)
         pair_valid |-> pair_next_request==pair_done_request+1'b1 && pair_ticks!=0);
 `endif

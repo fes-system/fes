@@ -10,6 +10,9 @@ from test_dreamcast_wet_profile import build, managed
 
 ROOT = build.MISTEROSS
 REFERENCE_LINE = b"create_clock -name dreamcast_audio_ref50 -period 20.000 [get_ports CLOCK1_50]\n"
+HPS_CLOCK_QSF = ('set_location_assignment PIN_V16  -to CLOCK1_50\n'
+                 'set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CLOCK1_50\n'
+                 'set_global_assignment -name HPS_INITIALIZATION "HPS FIRST"\n')
 
 
 class WetClockSourceTests(unittest.TestCase):
@@ -43,9 +46,7 @@ class WetClockSourceTests(unittest.TestCase):
                 build.board_top(tree, core, extras, vendor, managed=True, wet_audio_ref=True)
 
     def test_locations_require_known_pin_exact_roles_and_no_conflict(self):
-        qsf = 'set_location_assignment PIN_V16  -to CLOCK1_50\n'
-        qsf += 'set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CLOCK1_50\n'
-        qsf += 'set_global_assignment -name HPS_INITIALIZATION "HPS FIRST"\n'
+        qsf = HPS_CLOCK_QSF
         staged = managed.wet_audio_locations(qsf)
         self.assertEqual(managed.wet_audio_locations(staged, staged=True), staged)
         for atom, site in managed.WET_AUDIO_PLL_SITES.items():
@@ -84,3 +85,26 @@ class WetClockSourceTests(unittest.TestCase):
             sdc.write_bytes(wet.replace(b"20.000 [get_ports CLOCK1_50]", b"40.000 [get_ports CLOCK1_50]"))
             with self.assertRaises(ValueError):
                 linux_dma.verify_managed_debug_constraints(project, wet_audio_ref=True)
+
+    def test_gapc_attests_physical_clock_path_and_constraint(self):
+        fixture = ROOT / "tests/fixtures/de25_managed_jtag_sdc.json.gz"
+        files = json.loads(gzip.decompress(fixture.read_bytes()))["files"]
+        qsf = managed.wet_audio_locations(HPS_CLOCK_QSF)
+        top = build.instance(build.PROJECT, "dreamcast_guest", {"CLOCK0_50": "CLOCK0_50", "CLOCK1_50": "CLOCK1_50"})
+        guest = build.instance("fes_dreamcast_audio", "guest_audio", {"CLOCK0_50": "CLOCK1_50"})
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "project"
+            project.mkdir()
+            for name, text in files.items():
+                (project / name).write_text(text)
+            linux_dma.retire_managed_jtag_constraints(project)
+            with self.assertRaises(ValueError):
+                managed.verify_gapc_audio_reference(project, qsf, top, guest)
+            linux_dma.add_wet_audio_reference(project)
+            managed.verify_gapc_audio_reference(project, qsf, top, guest)
+            for args in ((HPS_CLOCK_QSF, top, guest),
+                         (qsf, top.replace(".CLOCK1_50(CLOCK1_50)", ".CLOCK1_50(CLOCK0_50)"), guest),
+                         (qsf, top.replace(".CLOCK0_50(CLOCK0_50)", ".CLOCK0_50(CLOCK1_50)"), guest),
+                         (qsf, top, guest.replace(".CLOCK0_50(CLOCK1_50)", ".CLOCK0_50(CLOCK0_50)"))):
+                with self.subTest(args=args), self.assertRaises(ValueError):
+                    managed.verify_gapc_audio_reference(project, *args)
