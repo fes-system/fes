@@ -2,6 +2,7 @@ import io
 import gzip
 import hashlib
 import json
+import subprocess
 import tarfile
 from pathlib import Path
 import tempfile

@@ -5,11 +5,17 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.verilator_waivers import lint_config  # noqa: E402
+
 VERILATOR = shutil.which(os.environ.get("VERILATOR", "verilator"))
 
 # Hierarchical observation and public simulation state are confined to this
@@ -134,7 +140,7 @@ class AtariSTVideoCaptureTests(unittest.TestCase):
             build = root / "build"
             top.write_text(TOP)
             driver.write_text(DRIVER)
-            command = [VERILATOR, "--cc", "--exe", "--build", "-O2", "-j", "2", "-Wall",
+            command = [VERILATOR, *lint_config(VERILATOR), "--cc", "--exe", "--build", "-O2", "-j", "2", "-Wall",
                        "--public-flat-rw", "--top-module", "st_video_capture_test_top",
                        "-I" + str(ROOT / "cores/fes-common/generated"), "--Mdir", str(build),
                        str(top), str(ROOT / "cores/fes-atari-st/rtl/st_video.sv"), str(driver),

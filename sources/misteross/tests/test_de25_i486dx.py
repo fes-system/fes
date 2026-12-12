@@ -4,13 +4,13 @@ from types import SimpleNamespace
 from unittest import mock
 import importlib.util
 import inspect
+import json
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-import xml.etree.ElementTree as ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -42,17 +42,21 @@ def load_bench():
                 del sys.modules[name]
 
 
-def elaborated(xml):
-    """Verilator's --xml-only output: for each module, by its original name, the numeric parameter values of
+def elaborated(ast_path):
+    """Verilator's --json-only output: for each module, by its original name, the numeric parameter values of
     each of its elaborated copies."""
     modules = {}
-    for module in ElementTree.parse(xml).getroot().iter('module'):
+    for module in json.loads(Path(ast_path).read_text()).get('modulesp', []):
         values = {}
-        for var in module.findall("var[@param='true']"):
-            const = var.find('const')
-            match = CONST.fullmatch(const.get('name', '')) if const is not None else None
-            if match:
-                values[var.get('name')] = int(match[2].replace('_', ''), {'b': 2, 'o': 8, 'd': 10, 'h': 16}[match[1]])
+        for var in module.get('stmtsp', []):
+            if var.get('type') != 'VAR' or not var.get('isParam'):
+                continue
+            for const in var.get('valuep', []):
+                if const.get('type') != 'CONST':
+                    continue
+                match = CONST.fullmatch(const.get('name', ''))
+                if match:
+                    values[var.get('name')] = int(match[2].replace('_', ''), {'b': 2, 'o': 8, 'd': 10, 'h': 16}[match[1]])
         modules.setdefault(module.get('origName'), []).append(values)
     return modules
 
@@ -262,10 +266,10 @@ class De25SystemBenchTest(unittest.TestCase):
                 original = ROOT / board.PRESENTER_UPSTREAM
                 expected, _ = board.retarget_presenter_loaded(original.read_bytes())
                 self.assertEqual(presenter.read_bytes(), expected)
-            xml = work / 'bench.xml'
+            ast_path = work / 'bench.json'
             # The bench's top, flags, sources, -G parameters and defines, elaborated only: -Wno-fatal leaves
             # lint to the bench's build, and a -G parameter the top does not declare is still an error.
-            command = ['verilator', '--xml-only', '--xml-output', str(xml), '-Wno-fatal', '--top-module', call['top'],
+            command = ['verilator', '--json-only', '--json-only-output', str(ast_path), '-Wno-fatal', '--top-module', call['top'],
                        *call['flags'],
                        *(f'-I{bench.sim.COMMON / path}' for path in ('vendor/kf8259', 'vendor/kf8253', 'generated')),
                        *(f'-I{path}' for path in call['include']),
@@ -273,7 +277,7 @@ class De25SystemBenchTest(unittest.TestCase):
                        *(f'-D{name}' for name in call['defines']), *map(str, call['rtl'])]
             result = subprocess.run(command, cwd=bench.ROOT, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-2000:])
-            modules = elaborated(xml)
+            modules = elaborated(ast_path)
         self.assertEqual(len(modules['pc386_system']), 1)
         return modules['pc386_system'][0], set(modules)
 

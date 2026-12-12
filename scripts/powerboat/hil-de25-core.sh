@@ -472,7 +472,8 @@ import re
 path = Path(os.environ['C_RESULT'])
 core_id = os.environ['C_CORE_ID']
 package_id = os.environ['C_PACKAGE_ID']
-if not re.fullmatch(r'fes\.[a-z0-9.-]+', core_id):
+# The same namespaces as the package slug: FES cores and MiSTer ports.
+if not re.fullmatch(r'(fes|mister)\.[a-z0-9.-]+', core_id):
     raise SystemExit('invalid core ID from package manifest')
 if not re.fullmatch(r'[0-9a-f]{64}', package_id):
     raise SystemExit('invalid package ID from sealed package filename')

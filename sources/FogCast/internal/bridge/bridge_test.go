@@ -318,7 +318,7 @@ func TestServerRejectedFrameKeepsHealthyStreamOpen(t *testing.T) {
 		sink.mu.Lock()
 		calls := sink.applyCalls
 		sink.mu.Unlock()
-		if calls == 2 {
+		if calls == 2 && server.Metrics().Applied.Load() == 1 {
 			break
 		}
 		time.Sleep(time.Millisecond)

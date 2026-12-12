@@ -252,6 +252,11 @@ bash scripts/ci_verilator.sh "$PWD/out/tools/ci-verilator" "$PWD/out/work/ci-ver
 make -C sources/misteross VERILATOR="$PWD/out/tools/ci-verilator/bin/verilator" sim-fes-application
 ```
 
+CI `parent-tests` (`software` partition) also uses this cached Verilator build
+instead of Ubuntu's apt package. When running local `misteross` or parent unit
+tests that invoke `verilator` via `PATH`, prepend
+`"$PWD/out/tools/ci-verilator/bin"` to `PATH`.
+
 ## Incremental native image
 
 Run `make dev` for the selected `native-integration-dev` revisions. It publishes
