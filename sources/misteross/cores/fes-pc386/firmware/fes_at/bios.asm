@@ -33,6 +33,7 @@ cylinders   equ fdpt
 heads       equ fdpt+2
 spt         equ fdpt+14
 kbd_bad     equ 0x50
+native_chs  equ 0x51
 identify    equ 0x200               ; POST scratch area
 
 %macro vector 2
@@ -103,8 +104,16 @@ post:
 
     ; Leave unused DOS and application vectors null. A default IRET is
     ; sufficient for the user timer and the firmware notification hooks.
+    ; WfW switches these low vectors when a DOS VM exits. Keep real
+    ; handlers installed before DOS takes over the exception table.
+    vector 0x00, fault
+    vector 0x01, ignore
     vector 0x02, ignore
+    vector 0x03, ignore
+    vector 0x04, ignore
     vector 0x05, ignore
+    vector 0x06, fault
+    vector 0x07, fault
     vector 0x08, timer_irq
     vector 0x09, keyboard_irq
     mov di, 0x0a*4
@@ -146,7 +155,7 @@ post:
     out 0xa1, al
     mov al, 0xf8
     out 0x21, al
-    mov al, 0xff
+    mov al, 0xef                    ; allow IRQ12, controller inhibits the auxiliary port
     test byte [0x410], 2
     jz .mask
     out 0xf0, al                    ; release the AT coprocessor BUSY latch
@@ -231,6 +240,15 @@ install_irqs:
     test di, 31
     jnz .next
     ret
+
+; Unhandled divide, opcode and coprocessor faults would retry forever
+; after IRET. Stop at a distinct POST code with the fault frame intact.
+fault:
+    cli
+    stage 0xe5
+.stop:
+    hlt
+    jmp short .stop
 
 numeric_error:
     push ax

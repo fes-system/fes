@@ -400,8 +400,14 @@ mouse_service:
 .function:
     cmp ah, 1
     je .reset
+    cmp ah, 2
+    je .rate
+    cmp ah, 3
+    je .resolution
     cmp ah, 4
     je .id
+    cmp ah, 6
+    je .status
     test ah, ah
     jnz .invalid
     cmp bh, 1
@@ -413,7 +419,7 @@ mouse_service:
     in al, 0xa1
     or al, 0x10
     out 0xa1, al
-    jmp short .ok
+    jmp .ok
 .enable:
     cmp dword [mouse_hook], 0
     je .invalid
@@ -427,7 +433,7 @@ mouse_service:
     in al, 0xa1
     and al, 0xef
     out 0xa1, al
-    jmp short .ok
+    jmp .ok
 .reset:
     mov al, 0xff
     call mouse_command
@@ -446,7 +452,52 @@ mouse_service:
     call kbc_read
     jc .error
     mov bh, al
-    jmp short .ok
+    jmp .ok
+; WfW's PS/2 driver sets rate, resolution and scaling before installing
+; a callback. Translate the BIOS rate index into a PS/2 sample count.
+.rate:
+    cmp bh, 6
+    ja .invalid
+    movzx si, bh
+    mov al, 0xf3
+    call mouse_command
+    jc .error
+    mov al, [cs:.rates+si]
+    jmp short .send
+.rates: db 10,20,40,60,80,100,200
+.resolution:
+    cmp bh, 3
+    ja .invalid
+    mov al, 0xe8
+    call mouse_command
+    jc .error
+    mov al, bh
+    jmp short .send
+.status:
+    test bh, bh
+    jz .query
+    cmp bh, 2
+    ja .invalid
+    mov al, 0xe5
+    add al, bh                      ; E6h = 1:1, E7h = 2:1
+.send:
+    call mouse_command
+    jc .error
+    jmp .ok
+.query:
+    mov al, 0xe9
+    call mouse_command
+    jc .error
+    call kbc_read
+    jc .error
+    mov bl, al
+    call kbc_read
+    jc .error
+    mov [bp-6], al                  ; saved CL
+    call kbc_read
+    jc .error
+    mov dl, al
+    jmp .ok
 .install:
     mov [mouse_hook], bx
     mov [mouse_hook+2], es

@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """FES AT ROM layout and optional live QEMU checks. Run with --qemu for the latter."""
 import contextlib
+import hashlib
 import importlib
 import json
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -40,17 +42,30 @@ class RomTest(unittest.TestCase):
             self.assertEqual(rom[-2], 0xfc)
             self.assertRegex(rom[-11:-3], rb'^\d\d/\d\d/\d\d$')
             self.assertEqual(rom, bios.build(Path(work)).read_bytes())
-            for name in ('probe', 'policy'):
+            for name in ('probe', 'policy', 'video_test'):
                 disk = bios.probe_image(Path(work), name=name)
                 self.assertEqual(disk.read_bytes()[510:512], b'\x55\xaa')
             bios.probe_image(Path(work), cpu_reset=True)
 
-    def test_wrong_vga_refused(self):
-        with tempfile.TemporaryDirectory() as work, mock.patch.object(firmware, 'BUILD', Path(work)):
-            (Path(work) / firmware.read_lock()['images']['vgabios']['file']).write_bytes(bytes(32768))
-            with self.assertRaisesRegex(ValueError, 'does not match firmware.lock'):
-                bios.simulation_rom(Path(work))
-            self.assertFalse((Path(work) / 'fes-at.hex').exists())
+    def test_vga(self):
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            vga = bios.vga_image(output).read_bytes()
+            self.assertEqual(len(vga), 32768)
+            self.assertEqual(vga[:3], bytes.fromhex('55 aa 40'))
+            self.assertEqual(sum(vga) % 256, 0)
+            image = bios.simulation_rom(output)
+            self.assertEqual(vga, (output / 'fes-vga.bin').read_bytes())
+            self.assertEqual(image.read_text(), firmware.rom_hex({
+                'bios': output / 'fes-at.bin', 'vgabios': output / 'fes-vga.bin'}))
+            for height in (8, 14, 16):
+                font = bios.font(height)
+                self.assertEqual(len(font), 256 * height)
+                self.assertIn(font, vga)
+                self.assertEqual(font[219*height:220*height], b'\xff' * height)
+                self.assertEqual(font[196*height + height//2], 255)
+                self.assertEqual(font[32*height:33*height], bytes(height))
+            self.assertEqual(bios.font(16)[ord('D')*16+13:ord('D')*16+15], bytes(2))
 
 
 class Machine:
@@ -142,6 +157,7 @@ class BootTest(unittest.TestCase):
         with machine(self.rom, self.disk) as pc:
             post = pc.wait('to enter SETUP')
             self.assertIn('Pentium', post)
+            self.assertIn('VGA / VESA 2.0 2048K', post)
             self.assertIn('16384K', post)
             self.assertIn('08/24/1995', post)
             pc.capture('post')
@@ -169,6 +185,29 @@ class BootTest(unittest.TestCase):
             pc.wait('to enter SETUP')
             pc.keys('f2')
             pc.wait('[Off]')
+
+    def test_video(self):
+        from scripts import pc386_wfw as screens
+        disk = bios.probe_image(bios.BUILD, DOWNLOAD, name='video_test')
+        with machine(self.rom, disk) as pc:
+            pc.wait('to enter SETUP')
+            pc.keys('ret')
+            self.assertEqual(pc.guest_report(), 'VGA VBE PASS')
+            pc.capture('vesa')
+            frame = screens.parse_ppm((bios.BUILD / 'vesa.ppm').read_bytes())
+            self.assertEqual((frame.width, frame.height), (800, 600))
+            chart = {frame.pixel(x*22+11, y*100+50) for x in range(36) for y in range(6)}
+            self.assertEqual(len(chart), 216)
+
+    def test_scroll(self):
+        from scripts import sim_fes_pc386 as sim
+        args = SimpleNamespace(download=DOWNLOAD, jobs=4)
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(sim, 'OUTPUT', Path(work)):
+            disk = sim.fixture_with(args, 'scroll', 'scroll_test.asm', 'SCROLLT.COM')
+            with machine(self.rom, disk) as pc:
+                pc.wait('C:\\>', 12)
+                pc.keys(*'scrollt', 'ret')
+                pc.wait('SCR DONE ok', 12)
 
     def test_setup_disk_policy(self):
         disk = bios.probe_image(bios.BUILD, DOWNLOAD, name='policy')
@@ -228,6 +267,121 @@ class BootTest(unittest.TestCase):
                 self.assertIn('MOUSE X=+12 Y=+5', screen)
                 pc.keys(*'c2xx', 'ret', *'abcdefghijklmnopq')
                 pc.wait('C2 DONE ok')
+
+    @unittest.skipUnless(LIVE and '--wfw' in sys.argv, 'add --wfw to exercise the private wfw-msdos drive')
+    def test_wfw(self):
+        """WfW 3.11 enhanced mode. QEMU writes only to a disposable overlay."""
+        from scripts import build_pc386_game_drive as drives
+        from scripts import pc386_wfw as screens
+        from scripts.pc386_wfw_kit_acceptance import caption_target, cursor_tip
+
+        def frame():
+            path = pc.work / 'private.ppm'
+            pc.command('screendump', filename=str(path))
+            return screens.parse_ppm(path.read_bytes())
+
+        def desktop(maximized=False):
+            deadline = time.monotonic() + 20
+            consecutive = 0
+            reason = 'no 640x480 frame'
+            while time.monotonic() < deadline:
+                picture = frame()
+                if (picture.width, picture.height) == (640, 480):
+                    result = screens.program_manager(picture)
+                    reason = result['reason']
+                    if result['found'] and result['maximized'] == maximized:
+                        consecutive += 1
+                        if consecutive == 2:
+                            return result
+                    else:
+                        consecutive = 0
+                else:
+                    consecutive = 0
+                time.sleep(0.2)
+            self.fail(f'Program Manager (maximized={maximized}) did not settle. Last result was {reason}')
+
+        def move(dx, dy, count):
+            for _ in range(count):
+                pc.monitor(f'mouse_move {dx} {dy}')
+                time.sleep(0.015)
+            time.sleep(0.2)
+
+        def mouse():
+            target = caption_target(desktop())
+            move(-20, -20, 40)
+            parked = frame()
+            move(2, 2, 40)
+            moved = frame()
+            tip = cursor_tip(parked, moved, (0, 0))
+            self.assertTrue(tip and min(tip) > 0, 'PS/2 pointer did not move')
+            for axis in (0, 1):
+                count = round(40 * (target[axis] - tip[axis]) / tip[axis])
+                step = 2 if count > 0 else -2
+                move(step if not axis else 0, step if axis else 0, abs(count))
+            for button in (1, 0, 1, 0):
+                pc.monitor(f'mouse_button {button}')
+                time.sleep(0.065)
+            desktop(maximized=True)
+            pc.keys('alt-spc', 'r')
+            desktop()
+
+        def enter(text):
+            names = {' ': 'spc', '.': 'dot', ':': 'shift-semicolon', '\\': 'backslash', '>': 'shift-dot'}
+            pc.keys(*(names.get(char, char) for char in text), 'ret')
+
+        def run(text):
+            pc.keys('alt-f')
+            time.sleep(0.5)
+            pc.keys('r')
+            time.sleep(1)
+            enter(text)
+
+        disk, record = drives.resolve('wfw-msdos')
+        for cpu in ('486', 'pentium'):
+            with self.subTest(cpu=cpu), machine(self.rom, disk, cpu) as pc:
+                pc.wait('to enter SETUP')
+                pc.keys('ret')
+                pc.wait('C:\\>', 15)
+                enter('win')
+                # QEMU advances the sector register after the last word.
+                # Detect just that WDCTRL failure. Do not dismiss arbitrary
+                # errors or feed a key to the FES machine simulation.
+                deadline = time.monotonic() + 12
+                while time.monotonic() < deadline:
+                    cells = pc.cells()[::2]
+                    if b'WDCTRL' in cells and b'phase 07, 02' in cells:
+                        time.sleep(0.8)
+                        pc.keys('ret')
+                        break
+                    time.sleep(0.1)
+                mouse()
+                nonce = secrets.token_hex(5)
+                run('dosprmpt.pif')
+                pc.wait('>', 15)
+                self.assertEqual(frame().height, 400)
+                enter(f'echo dos{nonce}>c:\\wfwdos.txt')
+                pc.wait(nonce)
+                enter('exit')
+                desktop()
+                run('notepad c:\\wfwnote.txt')
+                time.sleep(3)
+                pc.keys('ret')                       # create the new file
+                time.sleep(1)
+                enter('note' + nonce)
+                pc.keys('alt-f', 's')
+                time.sleep(1)
+                pc.keys('alt-f', 'x')
+                desktop()
+                pc.keys('alt-f', 'x')
+                time.sleep(1)
+                pc.keys('ret')
+                time.sleep(2)
+                pc.wait('C:\\>', 15)
+                self.assertEqual(frame().height, 400)
+                for label in ('note', 'dos'):
+                    enter(f'type c:\\wfw{label}.txt')
+                    pc.wait(label + nonce)
+        self.assertEqual(hashlib.sha256(disk.read_bytes()).hexdigest(), record['sha256'])
 
     def test_dos_timing(self):
         from scripts import sim_fes_pc386 as sim

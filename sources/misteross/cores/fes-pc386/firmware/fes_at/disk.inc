@@ -70,6 +70,22 @@ detect_disk:
     je .invalid
     cmp byte [spt], 0
     je .invalid
+    ; A legacy caller can inspect the completed task file (WfW WDCTRL).
+    ; Use CHS commands only when the BIOS geometry matches the current
+    ; hardware geometry. EDD and translated disks keep LBA28.
+    movzx ax, byte [heads]
+    cmp al, 16
+    ja .translated
+    cmp ax, [identify+110]
+    jne .translated
+    movzx ax, byte [spt]
+    cmp ax, [identify+112]
+    jne .translated
+    mov ax, [cylinders]
+    cmp ax, [identify+108]
+    ja .translated
+    mov byte [native_chs], 1
+.translated:
     mov ax, [cylinders]
     mov [fdpt+12], ax
     mov word [fdpt+5], 0xffff
@@ -91,6 +107,9 @@ detect_disk:
     mov word [es:0x104], fdpt      ; INT 41h
     mov word [es:0x106], EBDA
     mov byte [es:0x475], 1
+    in al, 0xa1
+    and al, 0xbf                    ; IRQ14 must be available to protected-mode disk drivers
+    out 0xa1, al
     ret
 .invalid:
     mov dword [sectors], 0
@@ -98,7 +117,7 @@ detect_disk:
     ret
 
 ; CMOS 39h is the launcher's physical-to-logical CHS policy. Only the
-; geometry exported to software changes. The ATA device stays in LBA mode.
+; geometry exported to software changes. The ATA geometry is untouched.
 translate:
     mov al, 0x39
     call cmos_read
@@ -399,10 +418,35 @@ usable_cylinders:
 transfer:
     call ata_idle
     jc .end
-    mov dx, 0x1f6
+    cmp byte [native_chs], 0
+    je .lba
+    cmp byte [bp+saved_ax+1], 0x40
+    jae .lba
+    ; Build H:CC:S in ESI. Successive sectors can cross a track.
+    mov eax, esi
+    xor edx, edx
+    movzx ecx, byte [spt]
+    div ecx
+    push dx
+    xor edx, edx
+    movzx ecx, byte [heads]
+    div ecx
+    pop cx
+    cmp ax, [cylinders]
+    jae .lba
+    shl eax, 8
+    inc cl
+    mov al, cl
+    mov esi, eax
+    mov al, dl
+    or al, 0xa0
+    jmp short .select
+.lba:
     mov eax, esi
     shr eax, 24
     or al, 0xe0
+.select:
+    mov dx, 0x1f6
     out dx, al
     mov dx, 0x1f2
     mov al, 1

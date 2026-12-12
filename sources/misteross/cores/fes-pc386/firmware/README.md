@@ -1,8 +1,10 @@
 # pc386 firmware
 
-The experimental [FES AT System BIOS](fes_at/README.md) is a separate
-GPLv3 system ROM selectable in the DE25 486 and Pentium simulators. The
-locked production images below remain the default.
+The experimental [FES AT and Super VGA BIOS](fes_at/README.md) pair
+builds from original GPL-3.0-only sources, including the fonts. Select it
+with `--fes-bios` in the DE25 486 and Pentium simulators or the VGA,
+VBE and WfW machine suites. The locked production images below remain
+the default.
 
 The system BIOS and VGA BIOS of the [pc386 machine](../../../docs/pc386-machine-design.md#firmware),
 built from the vendored sources here by

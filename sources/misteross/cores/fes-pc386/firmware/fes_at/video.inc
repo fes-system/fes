@@ -258,7 +258,32 @@ show_post:
     number 14,20,7,[ext_kib]
     mov al, 'K'
     stosw
+    ; ATA model and geometry have been copied out of the scratch sector.
+    ; Report the actual video services available on this machine.
+    push es
+    push ds
+    pop es
+    mov di, identify
+    mov dword [di], 'VBE2'
+    mov ax, 0x4f00
+    int 0x10
+    pop es
+    cmp ax, 0x004f
+    jne .vga
+    cmp word [identify+4], 0x0200
+    jne .vga
+    text 15,5,7,'Display Type : VGA / VESA 2.0 '
+    mov ax, [identify+18]
+    shl ax, 6
+    mov bl, 7
+    call decimal
+    mov al, 'K'
+    stosw
+    jmp short .video
+.vga:
+    mov dword [identify], 0
     text 15,5,7,'Display Type : VGA'
+.video:
     text 16,5,7,'Keyboard     : Enhanced AT'
     text 13,42,7,'Disk  Cyl   Head  Sect  Size (MB)'
     text 14,42,7,' C:'

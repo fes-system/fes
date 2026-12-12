@@ -134,6 +134,10 @@ setup:
     call timestamp
     text 3,53,0x17,'Display     : '
     text 3,67,0x1f,'VGA'
+    cmp dword [identify], 'VESA'
+    jne .disk
+    text 3,70,0x1f,' / VESA'
+.disk:
     text 4,53,0x17,'Boot Device : '
     text 4,67,0x1f,'IDE-0'
     frame 8,1,0x1f,43,10

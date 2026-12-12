@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Assemble the FES AT BIOS, optionally pairing it with the locked VGA option ROM for simulation."""
+"""Assemble the FES AT system and VGA/VESA option ROMs."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -8,6 +8,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+if __package__:
+    from .font import font
+else:
+    from font import font
 
 SOURCE = Path(__file__).resolve().parent
 ROOT = (SOURCE / '../../../..').resolve()
@@ -42,22 +47,27 @@ def build(output=BUILD, download=False, jobs=4):
     return target
 
 
-def vga_image(download=False, jobs=4):
-    if not IN_TREE:
-        raise ValueError('simulation requires the misteross checkout and its VGA BIOS')
-    from scripts import build_pc386_firmware as firmware
-    pin = firmware.read_lock()['images']['vgabios']
-    vga = firmware.BUILD / pin['file']
-    if not vga.is_file():
-        vga = firmware.images(download, jobs)['vgabios']
-    if hashlib.sha256(vga.read_bytes()).hexdigest() != pin['sha256']:
-        raise ValueError(f'{vga} does not match firmware.lock')
-    return vga
+def vga_image(output=BUILD, download=False, jobs=4):
+    output.mkdir(parents=True, exist_ok=True)
+    target = output / 'fes-vga.bin'
+    with tempfile.TemporaryDirectory(dir=output) as temp:
+        raw = Path(temp) / target.name
+        for height in (8, 14, 16):
+            (raw.parent / f'font{height}.bin').write_bytes(font(height))
+        subprocess.run([assembler(download, jobs), '-f', 'bin', '-Werror', '-I', str(raw.parent.resolve()) + '/',
+                        '-l', output / 'fes-vga.lst', '-o', raw, 'vga.asm'], cwd=SOURCE, check=True)
+        data = bytearray(raw.read_bytes())
+        if len(data) != 32768 or data[:3] != bytes.fromhex('55 aa 40') or data[-1]:
+            raise ValueError('invalid VGA option ROM layout')
+        data[-1] = -sum(data) & 255
+        raw.write_bytes(data)
+        raw.replace(target)
+    return target
 
 
 def simulation_rom(output=BUILD, download=False, jobs=4):
     """Keep the experimental pair separate from the production ROM."""
-    vga = vga_image(download, jobs)
+    vga = vga_image(output, download, jobs)
     from scripts import build_pc386_firmware as firmware
     bios = build(output, download, jobs)
     path = output / 'fes-at.hex'
@@ -65,10 +75,10 @@ def simulation_rom(output=BUILD, download=False, jobs=4):
     return path
 
 
-def qemu_command(work, rom, disk, cpu='pentium', *, download=False):
+def qemu_command(work, rom, disk, cpu='pentium'):
     """Supply the VGA option ROM by name and map it into ISA memory before POST."""
     vga = work / 'vgabios.bin'
-    vga.symlink_to(vga_image(download))
+    vga.symlink_to(rom.resolve().with_name('fes-vga.bin'))
     command = ['qemu-system-i386', '-L', str(work), '-nodefaults', '-machine', 'isapc',
                '-cpu', cpu + ',-apic', '-m', '16M', '-vga', 'std', '-bios', str(rom),
                '-device', f'loader,file={vga},addr=0xc0000,force-raw=on']
@@ -96,18 +106,30 @@ def run_probe(binary, output, cpu, clock_hz, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rom', action='store_true', help='also generate a pc386_rom.sv memory file')
-    parser.add_argument('--preview', choices=('gtk', 'sdl', 'curses'), help='boot a temporary FreeDOS snapshot in QEMU')
+    parser.add_argument('--preview', choices=('gtk', 'sdl', 'curses'), help='boot a temporary disk snapshot in QEMU')
+    parser.add_argument('--wfw', action='store_true', help='preview the local wfw-msdos drive instead of FreeDOS')
     parser.add_argument('--download', action='store_true', help='allow pinned tool downloads')
     args = parser.parse_args()
+    if args.wfw and not args.preview:
+        parser.error('--wfw requires --preview')
+    if args.wfw and args.preview == 'curses':
+        parser.error('Windows needs a graphical display. Choose gtk or sdl.')
     if not IN_TREE and (args.rom or args.preview):
         parser.error('--rom and --preview require the misteross checkout')
     path = (simulation_rom if args.rom else build)(download=args.download)
-    print(f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path}', flush=True)
+    if not args.rom:
+        vga_image(download=args.download)
+    for artifact in [BUILD / 'fes-at.bin', BUILD / 'fes-vga.bin'] + ([path] if args.rom else []):
+        print(f'{hashlib.sha256(artifact.read_bytes()).hexdigest()}  {artifact}', flush=True)
     if args.preview:
-        from scripts import build_pc386_freedos_image as freedos
-        disk = freedos.image(args.download)
+        if args.wfw:
+            from scripts import build_pc386_game_drive as drives
+            disk, _ = drives.resolve('wfw-msdos')
+        else:
+            from scripts import build_pc386_freedos_image as freedos
+            disk = freedos.image(args.download)
         with tempfile.TemporaryDirectory() as work:
-            command = qemu_command(Path(work), BUILD / 'fes-at.bin', disk, download=args.download)
+            command = qemu_command(Path(work), BUILD / 'fes-at.bin', disk)
             subprocess.run([*command, '-display', args.preview, '-monitor', 'vc'], check=True)
 
 
