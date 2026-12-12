@@ -1064,12 +1064,16 @@ module fes_286 (
                     end
                     8'he0, 8'he1, 8'he2, 8'he3: begin
                         if (op[1:0] != 2'd3) gpr[CX] <= cx - 1'd1;
+                        // Intel 210498-005 B-54 and B-70 give LOOPcc,
+                        // LOOP and JCXZ the same 8/4 clocks. As for Jcc,
+                        // a cold branch takes two more clocks to issue.
                         if (loop_taken)
-                            redirect_to(next_ip + {{8{insn[15]}}, insn[15:8]}, segment[CS], base, 4);
+                            redirect_to(next_ip + {{8{insn[15]}}, insn[15:8]}, segment[CS], base,
+                                        first_after_refill ? 4 : 2);
                         else begin
                             ip <= next_ip;
                             transfer_queued <= 0;
-                            clocks_left <= op[1:0] == 2'd3 ? 2 : 5;
+                            clocks_left <= first_after_refill ? 5 : 3;
                         end
                     end
                     8'heb, 8'he9, 8'hea: begin

@@ -73,11 +73,12 @@ void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al,
     BeginRegisters(dut, replay, cs, ip, {al, cx}, flags, 0, 0, 0);
 }
 
-enum class Suite { Basic, MovSample, MovFull, MovImmediate, Ports, PortSample, Branches };
+enum class Suite { Basic, MovSample, MovFull, MovImmediate, Ports, PortSample, Branches, BranchSample };
 
 void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) {
     const bool full_registers = suite != Suite::Basic;
     const bool port_suite = suite == Suite::Ports || suite == Suite::PortSample;
+    const bool branch_suite = suite == Suite::Branches || suite == Suite::BranchSample;
     std::ifstream input(path);
     Require(input.good(), "cannot open capture table: " + path);
     unsigned nops = 0, loops = 0, reads = 0, writes = 0, jnes = 0, jes = 0, unary_words = 0, compares = 0;
@@ -98,7 +99,7 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
         Require(bool(row >> std::hex >> opcode >> std::dec >> index >> hash >> std::hex >> cs >> ip),
                 "bad capture row");
         if (full_registers) {
-            if (suite == Suite::Branches)
+            if (branch_suite)
                 Require((opcode >= 0x70 && opcode <= 0x7f && opcode != 0x74 && opcode != 0x75) ||
                         opcode == 0xe0 || opcode == 0xe1 || opcode == 0xe3, "expected held-out branch");
             else if (port_suite)
@@ -178,7 +179,7 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
             std::cerr << "opcode " << std::hex << opcode << std::dec << " " << error.what() << '\n';
         }
         ++cases;
-        if (suite == Suite::Branches) ++branches[opcode];
+        if (branch_suite) ++branches[opcode];
         else if (port_suite) ++ports[opcode - 0xe4];
         else if (suite == Suite::MovImmediate) ++immediate[opcode - 0xb8];
         else if (full_registers) ++moves[opcode - 0x88];
@@ -198,10 +199,11 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
         else if (opcode < 0x40 && (opcode & 7) == 4) ++accumulator[opcode >> 3];
         else throw std::runtime_error("unknown capture opcode");
     }
-    if (suite == Suite::Branches) {
+    if (branch_suite) {
+        const auto count = [suite](unsigned full) { return suite == Suite::BranchSample ? 2u : full; };
         for (unsigned i = 0x70; i <= 0x7f; ++i)
-            Require(branches[i] == (i == 0x74 || i == 0x75 ? 0u : 5000u), "missing or extra Jcc captures");
-        Require(branches[0xe0] == 4849 && branches[0xe1] == 4846 && branches[0xe3] == 4847,
+            Require(branches[i] == (i == 0x74 || i == 0x75 ? 0u : count(5000)), "missing or extra Jcc captures");
+        Require(branches[0xe0] == count(4849) && branches[0xe1] == count(4846) && branches[0xe3] == count(4847),
                 "missing or extra LOOPcc or JCXZ captures");
     } else if (port_suite) {
         const std::array<unsigned, 12> expected{0, 4853, 0, 4846, 0, 0, 0, 0, 4846, 4852, 4847, 4847};
@@ -1134,6 +1136,38 @@ void WarmShortBranches(Vfes_286 &dut) {
             Require(targets == 9 && dut.al == program.final_al && dut.cx == program.final_cx,
                     "warm short branch target or register result");
         }
+    }
+}
+
+void CountBranches(Vfes_286 &dut) {
+    // Intel 210498-005, JCXZ and LOOP/LOOPcond. Run a NOP before
+    // each branch to separate queued execution from cold dispatch.
+    for (unsigned op : {0xe0, 0xe1, 0xe2, 0xe3}) {
+        Memory mem;
+        const uint8_t bytes[] = {0x90, uint8_t(op), 0xfd, 0x41, 0xf4};
+        std::copy(std::begin(bytes), std::end(bytes), mem.bytes.begin());
+        const unsigned flags = op == 0xe1 ? 0x40 : 0;
+        Begin(dut, true, 0, 0, 0, op == 0xe3 ? 0 : 9, flags);
+        unsigned targets = 0;
+        for (unsigned tick = 0; tick < 128 && targets < 9; ++tick) {
+            if (dut.phase == Ts && dut.status == Code && dut.address == 0) {
+                Require(tick == targets * (8 + 1 + 3), "queued count branch target interval");
+                ++targets;
+            }
+            mem.Step(dut);
+        }
+        Require(targets == 9 && dut.cx == (op == 0xe3 ? 0 : 1), "count branch target or CX");
+
+        Begin(dut, true, 0, 0, 0, 1, flags);
+        unsigned fall = 0;
+        for (unsigned tick = 1; tick < 48 && !dut.halted; ++tick) {
+            const auto ip = dut.ip;
+            mem.Step(dut);
+            if (ip == 1 && dut.ip == 3) fall = tick;
+            if (ip == 3 && dut.ip == 4)
+                Require(fall && tick - fall == 4, "queued count branch fall-through interval");
+        }
+        Require(fall && dut.halted && dut.cx == (op == 0xe3 ? 2 : 1), "missing count branch fall-through");
     }
 }
 
@@ -2655,12 +2689,13 @@ int main(int argc, char **argv) {
                         mode == "--mov-rm" ? Suite::MovFull :
                         mode == "--mov-imm" ? Suite::MovImmediate :
                         mode == "--branches" ? Suite::Branches :
+                        mode == "--branch-sample" ? Suite::BranchSample :
                         mode == "--ports" ? Suite::Ports :
                         mode == "--port-sample" ? Suite::PortSample : Suite::Basic;
     if (argc != 5 && !game && !at_boot && !topbench && suite == Suite::Basic) {
         std::cerr << "usage: Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel"
                      " [vga-rom | private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks [key-script]]\n"
-                     "       Vfes_286 --mov-sample|--mov-rm|--mov-imm|--port-sample|--ports|--branches capture-table\n"
+                     "       Vfes_286 --mov-sample|--mov-rm|--mov-imm|--port-sample|--ports|--branch-sample|--branches capture-table\n"
                      "       Vfes_286 --topbench body.bin\n";
         return 2;
     }
@@ -2684,6 +2719,7 @@ int main(int argc, char **argv) {
         WarmLoop(dut);
         RealModeLoadall(dut);
         WarmShortBranches(dut);
+        CountBranches(dut);
         WarmMemoryLoopRates(dut);
         RegisterTimingAndPrefix(dut);
         SegmentEndAndUnsupported(dut);

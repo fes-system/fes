@@ -128,7 +128,8 @@ def full_registers(directory, revoked, args):
     # B9 already belongs to the original sweep. Keep the other seven
     # MOV r16,imm16 files separate for out-of-sample comparisons.
     ports = args.ports or args.port_sample
-    if args.branches:
+    branches = args.branches or args.branch_sample
+    if branches:
         # JE, JNE and LOOP are already in the original sweep.
         counts = {op: 5000 for op in range(0x70, 0x80) if op not in (0x74, 0x75)}
         counts.update({0xe0: 4849, 0xe1: 4846, 0xe3: 4847})
@@ -154,7 +155,7 @@ def full_registers(directory, revoked, args):
             digest = parts[b"HASH"].hex()
             code = parts[b"BYTS"][4:]
             prefix = int(code[0] in (0x26, 0x2e, 0x36, 0x3e))
-            if args.branches and (prefix or len(code) != 3):
+            if branches and (prefix or len(code) != 3):
                 continue
             if args.mov_imm and (prefix or len(code) != 4):
                 continue
@@ -166,6 +167,13 @@ def full_registers(directory, revoked, args):
             final = {**initial, **registers(parts[b"FINA"])}
             emitted += 1
             cycles = list(states(parts[b"CYCL"]))
+            if args.branch_sample:
+                # Choose the first taken and untaken cases in file order.
+                # A zero displacement would make the two IPs identical.
+                taken = final["ip"] != (initial["ip"] + 3) & 0xffff
+                if code[1] == 0 or taken in seen:
+                    continue
+                seen.add(taken)
             if args.port_sample:
                 # The first even, odd and FFFFh start port. Derive the
                 # class from the instruction and registers before replay.
@@ -190,6 +198,8 @@ def full_registers(directory, revoked, args):
             print(f"{opcode:02x} {index} {digest}", *(f"{v:04x}" for v in values), *cycles)
         if emitted != expected:
             raise ValueError(f"incomplete captures for {opcode:02x}: {emitted}")
+        if args.branch_sample and len(seen) != 2:
+            raise ValueError(f"missing branch outcome for {opcode:02x}")
 
 
 def main():
@@ -203,13 +213,15 @@ def main():
     mode.add_argument("--ports", action="store_true", help="word immediate and DX-addressed IN/OUT timing suite")
     mode.add_argument("--mov-imm", action="store_true", help="held-out MOV r16,imm16 timing suite")
     mode.add_argument("--branches", action="store_true", help="held-out Jcc, LOOPcc and JCXZ timing suite")
+    mode.add_argument("--branch-sample", action="store_true", help="compact offline branch regression")
     mode.add_argument("--mov-rm", action="store_true", help="separate MOV r/m timing suite")
     mode.add_argument("--mov-sample", action="store_true", help="compact offline MOV r/m regression")
     args = parser.parse_args()
     directory = args.capture_directory
     revoked = set(checked(directory / "revocation_list.txt").decode("ascii").splitlines())
     print(f"# SingleStepTests/80286 {REV}")
-    if args.mov_rm or args.mov_sample or args.mov_imm or args.ports or args.port_sample or args.branches:
+    if (args.mov_rm or args.mov_sample or args.mov_imm or args.ports or args.port_sample
+            or args.branches or args.branch_sample):
         print("# opcode index hash CS IP FLAGS DS SS ES GPRs final_IP final_FLAGS final_GPRs per-clock-T-state records")
         full_registers(directory, revoked, args)
         return
