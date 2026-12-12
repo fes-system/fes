@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "4218012f6e917631af2f1200dbc4e737bac8922d",
+  "source_revision": "044564758cbebd618f896fcb216001d05bbd6777",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -110,7 +110,7 @@
     "sources/libmister-runtime/src/native/video_recipe.hpp": "b471a537d3ed136028465f5dd11db0e7fe52f2534a9762a28f63c8f89583e8c0",
     "sources/libmister-runtime/src/native/video.hpp": "8fcfc89670ac03bc8f3f29718173c8d2767af0e3a75ad619d80eded73a8c874a",
     "sources/libmister-runtime/src/native/adv7513.hpp": "377562562bca4ef8fa5203870788d34c76d2480f7be40c954ca27289d38b58ae",
-    "sources/libmister-runtime/src/native/hardware.hpp": "0723c941e9638ed5b1ba40b667bfca46c3152fe5dddfb2d7256dc3ce53d335b2",
+    "sources/libmister-runtime/src/native/hardware.hpp": "1eae1350b7e2408f57b2a5ed00c57a552dc94df41e92b50e3bba595f5b18714a",
     "sources/libmister-runtime/src/native/core_package.hpp": "83d29a57ec5ccb4c5cb5e7e60a76feaa047b08a6314b9d1d86a7cac8a8bd2998",
     "sources/libmister-runtime/src/native/platform.hpp": "2b49e4ee2cce88c0505a3e092f7100ad4d453f2167efbd17d1adabb6b574c359",
     "sources/libmister-runtime/src/native/features.hpp": "69919cde790bf10ec44cf78bc9b2e2e853949567be806e697766c8fe613a9605",
@@ -130,7 +130,7 @@
     "sources/libmister-runtime/src/native/pc386_machine.hpp": "a276c03830d412271d45893c4cf397f93187bb6d103ad68dfe6f12b5dbd6d3a7",
     "sources/libmister-runtime/src/native/de25_hps_window.hpp": "72e591a33d37bcdf04c0eb32e542989bf6b946b868550df837e25dd9a73f7ea3",
     "sources/libmister-runtime/src/native/de25_computer.hpp": "b4d9232a6848bf705c9789e32ac56d2863e637ddfe4db8bb82b4394682330c52",
-    "sources/libmister-runtime/src/native/de25_core_driver.hpp": "04d014b95272bcd37899991b1c84d78dcd549d54050dcf102badf4fa5f74118c",
+    "sources/libmister-runtime/src/native/de25_core_driver.hpp": "3e02d81e6abfd2a0ffbe54798acb62ad50ba4bf9a44f4bf41e1700e9ce04047b",
     "sources/libmister-runtime/src/native/input.hpp": "b89b3a19150a5044cef8e74a346f88fe4cba737b2a2253c5fcdab657fe80bc37",
     "sources/libmister-runtime/src/native/core_data.hpp": "c1bdd767acab0c6b6164fb8fb1e502b78d26e2fae96862801218781962377a8c",
     "sources/libmister-runtime/src/native/sha256.hpp": "162b81ca65f3f2f37927a3f96adb3eea8458d7b1f8926a33bd0acd38e6554fb6",
@@ -168,7 +168,7 @@
     "sources/misteross/boards/de25nano/zx81-hps/cosim/basic_observer.hpp": "f96bed7a258b3adc04cd9eaa19aaa253e99106f8291c575080dc9b7ecad57795",
     "sources/misteross/boards/de25nano/zx81-hps/cosim/wire.hpp": "6c4163f395e78f46d897fcc005e6486c5ecc49666e6bf05a00e5279a8f9fcee9",
     "sources/misteross/boards/de25nano/zx81-hps/cosim/basic.hpp": "3e0fab18c35ede2dc5501dc9d27ba25a75da95e8e7e412eb4640801825a123f7",
-    "sources/libmister-runtime/include/libmister-runtime/runtime.h": "ba28f146ecb7077e39743df4eae28d36989eb7920b2a18af0aa61f95bf138b89",
+    "sources/libmister-runtime/include/libmister-runtime/runtime.h": "bb3ea471eab1e4e837e7319101f856b1dca76a82692fa00ba7128af26cdb7871",
     "sources/libmister-runtime/src/native/de25_computer.cpp": "2f63d82082bcd98f281d6e01cd16e6de6f9affe3fa247a8b332be5d51096dd20",
     "sources/libmister-runtime/src/native/de25_pr_control.cpp": "375bf3583a6dd6f6c908b7f0a87696620055744ce64df7830982bf35b20dfe80",
     "sources/misteross/boards/de25nano/zx81-hps/client_proof.py": "099dad0ab677b8253624d844838a23dafbe6dbd77a9881b054e936065cff2a45"
@@ -364,8 +364,8 @@
   },
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
-    "client-native": "e54ca0d5a6a98f59b50649ba25f05eb749531c99c4d4f6a2e6b70bfe524c2668",
-    "Vfes_de25_combined_sim": "ce16c200c435769de933b4e7f6dde792330c4f11dc8a65d216ebe82eb9577af8",
+    "client-native": "68fda35090937e8ee966ef89057a73b5da6b538a4fda4141c12cd17e1cd76db2",
+    "Vfes_de25_combined_sim": "19ef6a91b367f4e9b6f950903298364567c340f40998c9d42fd545b6ab516b3b",
     "client-aarch64": "848adb3e5335ec90e6ffef560e803da42e62b5a93da9c3e77fabd68e3b2d3855"
   },
   "physical_PR": "selection-mux-model-only",

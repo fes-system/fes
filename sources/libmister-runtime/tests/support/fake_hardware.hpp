@@ -140,6 +140,12 @@ public:
 		dreamcast_launch_files = files;
 		return dreamcast_prepare_result;
 	}
+    std::function<void(std::future<mister::DreamcastFrame>*)> on_dreamcast_frame;
+    mister::Error QueueDreamcastFrame(std::future<mister::DreamcastFrame>* frame) override {
+        if (!on_dreamcast_frame) return {mister::ErrorCode::unsupported_interface, "missing FBR1"};
+        on_dreamcast_frame(frame);
+        return {};
+    }
 	int dreamcast_prepare_calls = 0;
 	mister::DreamcastLaunchFiles dreamcast_launch_files;
 	mister::Error dreamcast_prepare_result;

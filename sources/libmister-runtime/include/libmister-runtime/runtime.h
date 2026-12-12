@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <future>
 #ifdef MISTER_RUNTIME_TESTING
 #include <functional>
 #endif
@@ -607,6 +608,12 @@ public:
 	virtual void ReportHardwareFault(HardwareFault fault) = 0;
 };
 
+// Single guest field copied by the running disc worker. Never a live mapping.
+struct DreamcastFrame {
+    Error error;
+    std::string ppm;
+};
+
 struct DreamcastLaunchFiles {
     std::string bios_path, gdi_path, flash_path;
 };
@@ -746,6 +753,8 @@ public:
 	// inserted while the machine is held so the BIOS boots from A:.
 	virtual Error PreparePc386Floppies(AdmittedCorePackage*, const std::vector<InitialComputerMedia>&)
 	{ return {ErrorCode::unsupported_interface, "pc386 floppy drives unavailable", "admission"}; }
+    virtual Error QueueDreamcastFrame(std::future<DreamcastFrame>*)
+    { return {ErrorCode::unsupported_interface, "Dreamcast framebuffer unavailable", "capture"}; }
     virtual Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&)
     { return {ErrorCode::unsupported_interface, "Dreamcast media unavailable", "admission"}; }
 	virtual Error PrepareInitialComputerMedia(AdmittedCorePackage*, const InitialComputerMedia&)
@@ -990,6 +999,8 @@ public:
  Error BeginMenuFrame(std::uint64_t,std::unique_ptr<MenuFrame>*);
  Error PresentMenuFrame(std::uint64_t,MenuFrame&,MenuDisplayInfo*);
 	Status status() const;
+    Error CaptureDreamcastFrame(const std::string& instance, const std::string& package_id,
+        std::uint64_t generation, std::string* ppm);
     Error LoadDreamcastCore(const std::string& directory, const std::string& package_id,
         const DreamcastLaunchFiles&);
 	Error LoadCore(const std::string& directory,

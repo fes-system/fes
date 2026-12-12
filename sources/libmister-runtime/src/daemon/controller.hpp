@@ -29,6 +29,8 @@ public:
 	std::string Handle(const std::string& line, Deferred& deferred);
 	void RunDeferred(Deferred deferred);
  // The response, and in *fd a window descriptor the caller sends and closes.
+ // One sealed PPM descriptor on success. Never exposes the loader or DMA grant.
+ std::string CaptureDreamcastFrame(const Request&,int* fd);
  std::string GrantMenuWindow(const Request&,int* fd);
  std::string BeginMenuFrame(const Request&,std::unique_ptr<MenuFrame>*);
  std::string CommitMenuFrame(const Request&,MenuFrame&);

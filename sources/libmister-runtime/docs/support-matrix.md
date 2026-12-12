@@ -5,9 +5,12 @@ Hardware-supported package paths: 0.
 The opt-in DE25 Dreamcast loader has host tests for fault detection without
 input, reselection of the status cursor, sticky-fault STOP, blocked unsafe
 restart, MENU recovery and cold relaunch. The register model exercises
-the real disc worker. Capture play over HDMI, since a separate framebuffer
-reader would compete with the driver for the loader cursor. Live memory
-fault recovery still needs an exact-bundle DE25 test.
+the real disc worker. Host tests cover local FBR1 screenshots, interrupted
+copies, descriptor seals and displayed MENU slot checks. The guest reader
+requires a package advertising FBR1. The idle MENU reader uses the existing
+DE25 DMA grant. Both are diagnostics. Live memory fault recovery and
+guest capture need exact-bundle DE25 qualification. Physical video and
+audio acceptance still require HDMI.
 
 Dreamcast GD-ROM host tests cover ATA NOP during PIO and DMA reads,
 including discarding a staged word in the Verilated mailbox and reading

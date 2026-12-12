@@ -1464,7 +1464,38 @@ public:
 		return error;
 	}
 
-	Error NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result)
+    Error CaptureDreamcastFrame(const std::string& instance, const std::string& package,
+        std::uint64_t generation, std::string* ppm)
+    {
+        if (!ppm) return Invalid("missing Dreamcast frame output");
+        ppm->clear();
+        const auto active = [&] {
+            return started_ && !stopping_ && !busy_ && !pending_fault_generation_ &&
+                status_.state == State::running_development &&
+                status_.active_package.descriptor.core.id == "fes.dreamcast" &&
+                !instance_.empty() && instance == instance_ && generation &&
+                generation == active_generation_ && generation == status_.generation &&
+                !package.empty() && package == status_.active_package.package_id;
+        };
+        std::future<DreamcastFrame> result;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!active()) return Invalid("no matching running Dreamcast session");
+            auto e = hardware_.QueueDreamcastFrame(&result);
+            if (!e.ok()) return e;
+        }
+        // Never block input, Stop or the fault worker while pixels are copied.
+        if (!result.valid() || result.wait_for(std::chrono::seconds(4)) != std::future_status::ready)
+            return {ErrorCode::io_failed, "Dreamcast capture did not complete", "capture"};
+        auto frame = result.get();
+        if (!frame.error.ok()) return frame.error;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!active()) return Invalid("Dreamcast session changed during capture");
+        *ppm = std::move(frame.ppm);
+        return {};
+    }
+
+    Error NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result)
 	{
 		if (!result || !ValidPackageId(request.id) || !ValidPackageId(request.package_id) ||
 			(request.action == NativeCaptureAction::start && !ValidPackageId(request.ticket)))
@@ -2575,6 +2606,11 @@ void Runtime::SetCpuHdmiBackendFactory(std::function<std::unique_ptr<CpuHdmiBack
 
 Runtime::~Runtime() = default;
 
+Error Runtime::CaptureDreamcastFrame(const std::string& instance, const std::string& package_id,
+    std::uint64_t generation, std::string* ppm)
+{
+    return impl_->CaptureDreamcastFrame(instance, package_id, generation, ppm);
+}
 Error Runtime::NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result)
 {
 	return impl_->NativeCapture(request, result);

@@ -165,6 +165,56 @@ presentation is a separate check of the configured idle MENU and its local
 presenter; a black frame during the volatile load does not establish that UI
 acceptance.
 
+## Dreamcast framebuffer diagnostics
+
+For Dreamcast gameplay, timing and guest image diagnostics, J8G and CBL can
+run at the same time under independent claims. Select a free board with
+`de25_pool.py --needs-video no` on Powerboat. Hold its locks, write the
+owner, PR, head and evidence path to its ledger, and use that serial's
+private host, target and native snapshots. Use a fresh private output
+directory per run. The pool supplies `DE25_SERIAL` and
+`DE25_RESTORE_BASELINE`. The reader uses that serial's kssh selector and
+checks the MAC before running. It never uses the capture switch.
+
+Build the reader with the managed AArch64 SDK. The claimed-kit helper
+streams the verified executable into a temporary directory on the selected
+kit and removes it when the operation finishes. It needs Tesseract on
+Powerboat. Run each step at the indicated point in the normal lifecycle.
+
+```sh
+make -C sources/libmister-runtime de25-framebuffer CXX="$SDK_CXX" LDFLAGS=-static
+reader=sources/libmister-runtime/build/tools/de25-framebuffer
+capture=(python3 scripts/de25_dreamcast_framebuffer.py --reader "$reader" --out "$D/out/dreamcast")
+
+# After the fresh native baseline snapshot, before changing anything
+"${capture[@]}" before --snapshot "$D/out/baseline-before.json"
+
+# While the exact runtime and a sealed FBR1 guest are running
+"${capture[@]}" guest --package "$PACKAGE_ID"
+
+# After Stop, baseline activation and a fresh idle, lease-free snapshot
+"${capture[@]}" restore --snapshot "$D/out/baseline-after.json"
+```
+
+The guest step returns a raw field. Leave scanout enabled. Take stills
+outside measured gaps since reading VRAM uses shared bandwidth. Do not
+start a standalone MMIO reader during play. A package without FBR1 cannot
+produce a guest screenshot. The MENU steps use the existing idle runtime
+grant, including after switching back to the original bundle.
+
+For these diagnostics only, the verified, freshly captured MENU framebuffer
+can satisfy the restored picture check below. Both MENU steps require the
+serial-bound native verifier. The reader checks the active allocation,
+front slot, build and displayed sequence around the copy. The helper
+recognizes Welcome or Home and rejects a room error. After restore it also
+checks that the package, build, screen and reader match the pre-run sample.
+Retain each printed receipt with its frame, OCR and native checks. Recheck
+idle, active bundle and free lease before logging release. An unsuccessful
+restore keeps the kit claimed. The helper cannot release a kit.
+
+Keep HDMI for physical picture, scanout and audio tests. The standard
+exact-head video HIL and baseline promotion gates are unchanged.
+
 ## Restore baseline
 
 The DE25 baseline is separate from the two-kit DE10 baseline. Its machine
