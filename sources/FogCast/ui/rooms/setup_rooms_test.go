@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 )
@@ -838,4 +839,50 @@ func TestSetupFoldersShowsScanningProgressWhileSaveFoldersRuns(t *testing.T) {
 		return strings.Contains(text, "SCAN RESULTS\n") && strings.Contains(text, "16 games\n")
 	})
 	_ = res
+}
+
+// More systems than fit stay reachable on the results: Up and Down scroll
+// the list once there is no row focus.
+func TestSetupFoldersResultsScroll(t *testing.T) {
+	ids := []string{"a2600", "gb", "gba", "gg", "nes", "pce", "sms", "snes"}
+	svc := &fakeFolderServices{}
+	done := hostclient.LibraryScanStatus{Generation: 1}
+	for i, id := range ids {
+		svc.settings.Libraries = append(svc.settings.Libraries, hostclient.LibraryRoot{ID: id, System: id, Root: "/games/" + id})
+		done.Roots = append(done.Roots, hostclient.LibraryScanRoot{System: id, State: "done", Checked: i + 1, Games: i + 1})
+	}
+	svc.startScan = &done
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
+		Width: 1024, Height: 600,
+		Services: svc,
+		// No presentations: the rows are the systems the host has folders for.
+		CorePresentations: func() []corecatalog.CoreV2 { return nil },
+		Setup:             Setup{Step: 3, Steps: 4},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 8 folders") })
+	focusFolderButtons(t, r)
+	if !r.Input("select") {
+		t.Fatal("Scan 8 folders did not start a scan")
+	}
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "SCAN RESULTS") })
+	if strings.Contains(frameText(f), "SNES\n") || !strings.Contains(frameText(f), "more ▼") {
+		t.Fatalf("results should start at the top with more below:\n%s", frameText(f))
+	}
+	for i := 0; i < len(ids); i++ {
+		if !r.Input("down") {
+			t.Fatal("down not handled on the results")
+		}
+	}
+	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "SNES\n") })
+	if strings.Contains(frameText(f), "more ▼") {
+		t.Fatalf("scrolled to the end but still shows more below:\n%s", frameText(f))
+	}
+	if d := r.Destination(); d.LauncherAction != "setup_continue" {
+		t.Fatalf("scrolling moved the button focus: %+v", d)
+	}
 }

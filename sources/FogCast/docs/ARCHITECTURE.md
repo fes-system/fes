@@ -5714,8 +5714,10 @@ its own host settings path. The allowlisted `"games_folders"` launcher action
 (`ui/rooms/destination.go`,
 `ui/tenfoot/room_destination.go`) opens Tenfoot **Settings › Games folders**
 (`ui/tenfoot/settings_folders.go`) over the room and resumes the room with
-`on_resume()` on close; Settings › Games folders lists per-family rows (`zx81`,
-`spectrum`, `atari-st`, `c64`, `pcxt`) with host suggestions, OSK editing, `X`
+`on_resume()` on close; Settings › Games folders lists the computer families
+(`zx81`, `spectrum`, `atari-st`, `c64`, `pcxt`), then every system an installed
+machine plays from files (the Games step's rows) and any other system with a
+folder or suggestion, with host suggestions, OSK editing, `X`
 removal, and `Rescan all folders` with `Tick` polling while a scan runs (left
 out on paired kit launchers where `client.paired` is true).
 

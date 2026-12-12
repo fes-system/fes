@@ -77,6 +77,10 @@ build_specs()
 local phase = "configure" -- "configure" | "scanning" | "results"
 local section = "buttons" -- "rows" | "buttons"
 local row_focus = 1
+-- While scanning and on the results, Up and Down scroll the list (there is
+-- no row focus then). list_top is the first row shown; fits is how many rows
+-- the last draw had room for.
+local list_top, fits = 1, 1
 local btn_focus = 1
 local user_moved = false
 local generation = 0
@@ -497,11 +501,15 @@ function on_input(cmd)
   end
 
   local list = buttons()
-  if cmd == "left" or cmd == "up" then
+  if cmd == "up" or cmd == "down" then
+    local top = math.max(1, #SPECS - fits + 1)
+    list_top = math.max(1, math.min(top, list_top + (cmd == "up" and -1 or 1)))
+    return true
+  elseif cmd == "left" then
     btn_focus = math.max(1, btn_focus - 1)
     publish()
     return true
-  elseif cmd == "right" or cmd == "down" then
+  elseif cmd == "right" then
     btn_focus = math.min(#list, btn_focus + 1)
     publish()
     return true
@@ -642,9 +650,9 @@ function draw()
       legend = "A Choose folder   X Skip system   B Back"
     end
   elseif phase == "scanning" then
-    legend = "Scanning configured folders…"
+    legend = #SPECS > fits and "Up/Down Scroll   Scanning configured folders…" or "Scanning configured folders…"
   elseif phase == "results" then
-    legend = "A Continue   B Back   D-pad Move"
+    legend = #SPECS > fits and "A Choose   B Back   Up/Down Scroll" or "A Choose   B Back   D-pad Move"
   end
   S.frame(g, room.title, legend)
 
@@ -664,7 +672,7 @@ function draw()
 
   local buttons_y = g.bottom - S.BUTTON_H
   local gap, row_h = 4, 30
-  local fits = math.max(1, math.floor((buttons_y - 12 - y + gap) / (row_h + gap)))
+  fits = math.max(1, math.floor((buttons_y - 12 - y + gap) / (row_h + gap)))
   local single = false
   if #SPECS == 0 then
     S.text(g, "No machine on this kit reads games from a folder yet.", x, y, w)
@@ -672,8 +680,12 @@ function draw()
   -- The list scrolls to keep the focused row in view.
   local first = 1
   if #SPECS > fits then
-    local anchor = (section == "rows" and phase == "configure") and row_focus or 1
-    first = math.max(1, math.min(anchor - math.floor(fits / 2), #SPECS - fits + 1))
+    if phase == "configure" then
+      local anchor = section == "rows" and row_focus or 1
+      first = math.max(1, math.min(anchor - math.floor(fits / 2), #SPECS - fits + 1))
+    else
+      first = math.max(1, math.min(list_top, #SPECS - fits + 1))
+    end
     if first > 1 then retro.text(g, "▲", g.right - 8, y - 10, { face = "pixel", color = t.highlight, on = "background" }) end
     if first + fits - 1 < #SPECS then
       local more = #SPECS - (first + fits - 1)
