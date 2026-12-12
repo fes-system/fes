@@ -177,7 +177,11 @@ local function publish_menu()
   end
 end
 
+-- Input and library, release and inventory callbacks publish after
+-- changing the menu. Artwork and the blinking cursor can change separately.
+local painted
 local function publish()
+  painted = nil
   if in_menu then
     publish_menu()
     return
@@ -613,7 +617,7 @@ end
 local function focus_hit(id, activate)
   local kind, n = string.match(id or "", "^(%a+):(%d+)$")
   n = tonumber(n)
-  if kind ~= "menu" then in_menu = false end
+  if kind ~= "menu" and in_menu then in_menu, painted = false, nil end
   if kind == "tab" and TABS[n] then
     if not activate then return false end
     if n ~= tab then switch_tab(n - tab) end
@@ -659,6 +663,11 @@ end
 local hit = retro.hit
 local footer = retro.footer
 
+local function focus(...)
+  painted.cursor = retro.cursor_on()
+  retro.focus(...)
+end
+
 local function header(grid)
   local t = th()
   retro.rect(grid, 0, 0, grid.w, 20, t.header_bar)
@@ -685,7 +694,7 @@ local function header(grid)
     if in_menu and i == menu_i then
       retro.select_bar(grid, x0 - 4, 3, w + 8, 14)
       retro.text(grid, label, x0, 3, { color = t.on_accent, on = "highlight" })
-      retro.focus(grid, x0 - 4, 3, w + 8, 14)
+      focus(grid, x0 - 4, 3, w + 8, 14)
     else
       retro.text(grid, label, x0, 3, { color = t.bevel_light, on = "header_bar", dim = true })
     end
@@ -718,7 +727,7 @@ local function draw_continue(grid)
     retro.text(grid, "▶", 8 + w - 14, 32, { face = "pixel", color = th().highlight, on = "label_bar" })
     retro.text(grid, "Finish setup", 8 + w - 18, 30, { color = th().highlight, on = "label_bar", align = "right" })
     hit(grid, "banner:1", 8, 26, w, 30)
-    if area == "continue" and not in_menu then retro.focus(grid, 8, 26, w, 30) end
+    if area == "continue" and not in_menu then focus(grid, 8, 26, w, 30) end
     return
   end
   if #continue == 0 then
@@ -731,7 +740,7 @@ local function draw_continue(grid)
     retro.bevel(grid, x, 26, w, 30, { fill = th().label_bar, inset = true })
     retro.text(grid, c.title or "", x + 4, 30, { color = th().text, on = "label_bar", max_w = w - 8 })
     hit(grid, "continue:" .. i, x, 26, w, 30)
-    if area == "continue" and i == continue_i and not in_menu then retro.focus(grid, x, 26, w, 30) end
+    if area == "continue" and i == continue_i and not in_menu then focus(grid, x, 26, w, 30) end
     x = x + w + 6
   end
 end
@@ -756,17 +765,22 @@ local function draw_cover(grid, game, i, x, y, w, h)
   hit(grid, "cover:" .. i, x, y, w, h)
 end
 
-local function draw_games(grid)
+local function draw_filters(grid)
   local t = th()
-  draw_continue(grid)
   retro.bevel(grid, 8, 64, 112, grid.h - 64 - 22)
   for i, f in ipairs(FILTERS) do
     local y = 70 + (i - 1) * 18
     if i == filter_i then retro.select_bar(grid, 12, y - 2, 104, 16) end
     retro.text(grid, f.label, 18, y, { color = t.on_accent, on = i == filter_i and "highlight" or "raised" })
     hit(grid, "filter:" .. i, 12, y - 2, 104, 16)
-    if area == "rail" and i == filter_i and not in_menu then retro.focus(grid, 12, y - 2, 104, 16) end
   end
+end
+
+local function draw_games(grid)
+  local t = th()
+  draw_continue(grid)
+  gfx.segment("filters|" .. filter_i, draw_filters, grid)
+  if area == "rail" and not in_menu then focus(grid, 12, 68 + (filter_i - 1) * 18, 104, 16) end
   local s = shelf_geom(grid)
   if page.loading and #page.games == 0 then
     retro.text(grid, "Checking the library…", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
@@ -789,9 +803,10 @@ local function draw_games(grid)
     -- A cover is a gfx.segment run, keyed by its place, its game and
     -- whether the cover image has loaded (box art until then).
     local im = game.id and image.cover(game.id)
+    if im and not im.ready and not im.err then painted.covers[#painted.covers + 1] = im end
     local key = "cover|" .. i .. "|" .. tostring(game.id) .. "|" .. (im and im.ready and "i" or "")
     gfx.segment(key, draw_cover, grid, game, i, x, y, s.cw, s.ch)
-    if area == "shelf" and i == shelf_i and not in_menu then retro.focus(grid, x, y, s.cw, s.ch) end
+    if area == "shelf" and i == shelf_i and not in_menu then focus(grid, x, y, s.cw, s.ch) end
   end
   -- Info line: title, year, readiness word and one chip per system.
   local iy = grid.h - 46
@@ -814,7 +829,7 @@ local function draw_games(grid)
     end
   end
   local total = page.total > 0 and string.format("  %d-%d of %d", page.offset + 1, page.offset + #page.games, page.total) or ""
-  footer(grid, "A Play  Y Info  X A-Z  LB/RB Tab  B Back" .. total, kit_name())
+  footer(grid, "A Play  Y Info  X A-Z  LB/RB Tab  B Back" .. total, painted.name)
 end
 
 local function tile_body(grid, L, i, y, accent)
@@ -845,21 +860,26 @@ local function tile_body(grid, L, i, y, accent)
   hit(grid, "tile:" .. i, x, y, tw, TILE_H)
 end
 
+local function icon_key(family)
+  local im = F.icon(family)
+  return im and im.key or ""
+end
+
 -- A tile is a gfx.segment run, so a draw copies the tiles that did not
 -- change (a full wall is about 9,000 instructions to draw). The key names
--- what the run depends on: the tile (class and wall generation), its place,
--- its game count and whether its icon has loaded. Focus blinks, so it is
--- drawn outside the run.
+-- the tile (class and wall generation), its place, game count and exact
+-- icon. Focus blinks, so it is drawn outside the run.
 local function draw_tile(grid, L, i, y, accent)
   local tile = shown[i]
   local sub, icon = "", ""
   if tile.family then
     sub = F.games(tile.family) or ""
-    icon = F.icon(tile.family) and "i" or ""
+    icon = icon_key(tile.family)
+    if tile.family.art.core_icon then painted.icons[tile.family] = icon end
   end
   local key = "tile|" .. wall_generation .. "|" .. class_i .. "|" .. i .. "|" .. y .. "|" .. sub .. "|" .. icon
   gfx.segment(key, tile_body, grid, L, i, y, accent)
-  if not in_rail and i == wall_i and not in_menu then retro.focus(grid, L.items[i].x, y, L.tw, TILE_H) end
+  if not in_rail and i == wall_i and not in_menu then focus(grid, L.items[i].x, y, L.tw, TILE_H) end
 end
 
 local function draw_systems(grid)
@@ -870,7 +890,7 @@ local function draw_systems(grid)
     if i == class_i then retro.select_bar(grid, 12, y - 2, 104, 16) end
     retro.text(grid, c.label .. "  " .. (counts[c.id] or 0), 18, y, { color = t.on_accent, on = i == class_i and "highlight" or "raised" })
     hit(grid, "class:" .. i, 12, y - 2, 104, 16)
-    if in_rail and i == class_i and not in_menu then retro.focus(grid, 12, y - 2, 104, 16) end
+    if in_rail and i == class_i and not in_menu then focus(grid, 12, y - 2, 104, 16) end
   end
   local L = wall_layout(grid)
   if #shown == 0 then
@@ -899,13 +919,30 @@ local function draw_systems(grid)
   if last and top + last.y + TILE_H - wall_top > bottom then
     retro.text(grid, "▼", grid.w - 14, bottom - 10, { face = "pixel", color = t.highlight, on = "background" })
   end
-  footer(grid, "A Open   Y Info   LB/RB Tab   B Back", kit_name())
+  footer(grid, "A Open   Y Info   LB/RB Tab   B Back", painted.name)
+end
+
+local function unchanged(name)
+  if not painted or painted.w ~= room.width or painted.h ~= room.height or painted.name ~= name then return false end
+  if painted.cursor ~= nil and painted.cursor ~= retro.cursor_on() then return false end
+  for _, im in ipairs(painted.covers) do
+    if im.ready then return false end
+  end
+  -- Keep asking for visible catalog icons so a late download can replace
+  -- a bundled fallback, including when reduced motion disables blinking.
+  for family, key in pairs(painted.icons) do
+    if icon_key(family) ~= key then return false end
+  end
+  return true
 end
 
 function draw()
+  local name = kit_name()
+  if room.presented and unchanged(name) and gfx.reuse() then return end
+  painted = { w = room.width, h = room.height, name = name, covers = {}, icons = {} }
   local grid = g()
-  gfx.clear(th().background)
   retro.background(grid)
-  header(grid)
+  if in_menu then header(grid) else gfx.segment("header|" .. tab, header, grid) end
   if tab == 2 then draw_systems(grid) else draw_games(grid) end
+  gfx.paint({ { "c", th().background } })
 end

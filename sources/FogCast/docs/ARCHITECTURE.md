@@ -1994,24 +1994,34 @@ local to the tenfoot process (CLI `-safe-area` / `-layout` / `-no-attract` /
 `-theme` / `-debug-hud` / `-home` / `-home-room` and optional `tenfoot.json`
 prefs). When `home` is `rooms` and `home_room` names an openable pack, start and
 Home open it as the root. If the selected Home room cannot open, the room
-picker is the fallback. A root Home room that fails on its time budget
-(`rooms.ErrBudget`: a callback deadline, a hard-limit miss, or retirement
-after consecutive soft overruns) keeps the red failed-room panel, which says
-it will retry, and is replaced by a fresh instance after 2 s, then 10 s, then
-30 s (`ui/tenfoot/home_recover.go`). The budgets and checks are unchanged. At
-most three automatic reopens run per launcher process, which is one kit boot
-unless the supervisor restarts the launcher; the count returns only after a
-Home instance has run for 10 minutes without failing, so a Home that keeps
-failing stops at the panel instead of looping. A reopen waits while the room
-picker or Settings is open. If an installed root Home misses its initial trial
-on `rooms.ErrBudget`, tenfoot keeps that selected snapshot and sends the failed
-instance through the same retry policy instead of rolling it back. Other
-script, load and API errors are never reopened automatically. Back or Confirm
-on a failed root Home reopens Home, at any time and without using an automatic
-reopen. A reopen, automatic or by hand, opens
-the selected Home pack directly: it is not an update, so it never trials the
-pack or rolls back or deletes an installed Home selection; on any other failed room Back returns to
-the parent room or, at the root, opens the picker. A library or recents read that fails in the network
+picker is the fallback.
+
+On a kit, Tenfoot waits for the local host to report an idle or failed
+session before opening the initial room. An unavailable host or a running
+game keeps the menu hidden and consumes none of the room's retry window.
+During the first five seconds from opening the initial Home or first-run
+Welcome, Tenfoot can retry a room that fails with `rooms.ErrBudget`. The
+watchdog stays active and logs each failure. While a retry is pending the
+launcher displays “Starting FES…” in the Home and Welcome theme and ignores
+Confirm. The next three attempts use fresh instances after waits of 250 ms,
+500 ms and 1 s. The original deadline includes time inside callbacks.
+A retry waits for Settings or the picker to close and expires at that same
+deadline. Room input, leaving the room or starting play ends this grace
+period. A timeout with no remaining startup attempt shows the usual error
+panel. Script errors take the normal error path immediately
+(`ui/tenfoot/room_startup.go`).
+
+Outside startup, a root Home that fails on its time budget shows the error
+panel and retries after 2 s, 10 s and 30 s (`ui/tenfoot/home_recover.go`).
+Home shares one limit of three automatic reopens per launcher process across
+both schedules. The count resets after ten minutes of healthy Home operation.
+An installed Home or initial Welcome that misses its trial deadline keeps its
+selected revision. Retries open that pack directly without triggering an
+update or rollback. Back or Confirm on a failed Home panel reopens Home
+without spending an automatic retry. On any other failed room Back returns
+to the parent room or, at the root, opens the picker.
+
+A library or recents read that fails in the network
 stack shows the temporary unreachable copy and retries with the presentation
 backoff, from 400 ms up to 8 s, until the host answers or the load is replaced.
 A host API error is not retried. An empty catalog stays the empty-library copy.
@@ -2022,6 +2032,10 @@ everything itself (`destination_panel = "none"`); Back at its root keeps it
 open in the default scope, and a kit inventory change refreshes it in place
 (`builtinHomeRoom`). In the default scope Settings is the only header route;
 Show all cores adds the Library and Systems routes and the remaining families.
+Home reuses the presented frame and its pointer targets until navigation,
+library or inventory results, visible artwork, cursor phase, kit name or
+screen size changes. The header and filter rail can also reuse their drawing
+commands when another part of the screen changes.
 Home retries each failed family read at most three times, after 1, 2 and 4
 active-room seconds, for transient network errors and temporary host responses.
 Permanent errors stay terminal. Other families retain their successful data;
@@ -2033,6 +2047,31 @@ Changing Home from
 Library to Rooms in Settings applies that default for the rest of the session.
 The implicit room stays out of `tenfoot.json`. An already selected room stays
 selected. Library home is unchanged.
+
+On Linux, `menu-display` with a rooms Home starts preparing the embedded
+font metrics and icon index alongside launcher initialization. Before the
+first script runs, `rooms.New` waits for that work or does it once itself.
+The families module requests embedded icons for the families it lists.
+Each decode starts once alongside the remaining Lua setup.
+`rooms.Instance.Load` waits for those icons before the first frame.
+This keeps font parsing, family PNG decoding and
+their storage reads outside the draw deadline. The four 320×200 RGBA icons
+share up to 1,024,000 bytes of pixels across rooms. Only requested handles
+reach the renderer. Catalog icons and pack artwork still load asynchronously.
+
+Rooms reuse immutable compiled Lua code for embedded standard library
+modules. Each VM creates its own functions and module tables. Pack files
+are read from the selected snapshot on every open. Dithered gradients
+calculate one four-pixel Bayer period per row and repeat it with row copies.
+Welcome wraps its copy and both focus hints, fits its tile labels and
+measures its tabs and buttons on load, on resize and when the kit changes
+(the `setup` stdlib remembers wrapped paragraphs, `retro.measure` remembers
+measurements). The chrome, the introduction and the machine wall are
+`gfx.segment` runs, so changing focus draws only the hint and the buttons,
+and a settled frame is reused. The room builds its
+display list before the renderer draws it. The DE25 Linux MENU runtime
+accepts pixel frames only. Tenfoot rasterizes them on the CPU and the FPGA
+scans them out. Runtimes that offer a blitter can accept drawing commands.
 
 Every room callback error names its callback: the main chunk (`main.lua chunk`), `load`, `unload`, `update`, `draw`, `on_input`, `on_hover`, `on_activate`, `on_resume`, `on_resize`, and asynchronous results with the API that produced them (`async library.query callback`, `async kit.cores callback`); the name wraps the underlying error, so `errors.Is` still reaches it. An `unload` error, which does not fail the closing room, is logged. Deadline-expiry errors also report elapsed wall time and, on Linux, the script run's wall time with, over that run, the callback thread's own CPU time, its voluntary/involuntary context switches and its major/minor page faults and KiB read from storage (`ru_inblock`, 512-byte units; faults and reads only when non-zero). Those come from one `clock_gettime` and one `getrusage` before and after the script, the only usage reads inside elapsed. A reported overrun (past its soft budget or deadline) adds a second, labelled window: from a baseline read before elapsed starts (once per Step and shared by its callbacks, or before a callback outside a Step) to a read taken after elapsed is measured, only for that overrun. It gives that window's thread CPU and run-queue wait from `/proc/thread-self/schedstat` where the kernel has it (the locked DE10-Nano 5.15 kernel has `CONFIG_SCHED_INFO`), the process-wide Go GC cycles and GC stop-the-world time (a close estimate: `/cpu/classes/gc/pause` divided by GOMAXPROCS, which understates the runtime's unscaled stopping phase), the longest sampled Go scheduler wait of any goroutine (from `runtime/metrics`, read without stopping the world; from 1ms), and the window's unaccounted rest (wall time minus that thread CPU and run-queue wait; GC stop-the-world is shown beside it, not subtracted, because a process-wide pause can overlap the thread's own time), or `thread changed` without the per-thread fields when the callback ran on another OS thread than the baseline. So a kit report separates slow script work from waiting for a CPU, waiting for storage and waiting for the Go runtime, and states what none of those explain, without the costly reads counting against any budget (`ui/rooms/thread_usage.go`, `docs/rooms.md`). A hard deadline miss, at the context deadline or found after a Go call returned late, also appends what else wanted a CPU (`ui/rooms/contention.go`): on Linux the room error gains `/proc/loadavg`, system CPU busy over the window and the three busiest processes by CPU, and the launcher log gets the busiest eight with pids and CPU time. A process is matched across the two reads by pid and start time (`/proc/<pid>/stat` field 22), never by name, because a kernel worker renames itself for each workqueue it runs and pids are reused; a process absent from the baseline counts all its CPU only if it started after the baseline read (by `/proc/uptime`), and is otherwise skipped rather than charged its lifetime CPU. Room steps request a background `/proc` baseline at most once a second, read at normal priority (a niced thread could hold a Go P while starved and stall garbage collection); the miss reads `/proc` again with its own reader, so it never waits on a background read, and diffs against a baseline whose read finished before the callback started, preferring one at least 0.5 s old because process CPU is counted in 10 ms ticks, so the window covers the callback and the second or so before it. Other platforms add nothing. Elapsed covers the whole callback, including pinning and sampling its OS thread and the cleanup after the script; the callback deadline starts with it and the soft and hard budget checks compare it. A room retired after consecutive soft overruns gives the process-wide Go GC cycles completed during that streak (context beside the times that follow; GC inside one callback is in its own usage) and the most images the launcher had already been asked to fetch, then lists each overrun's elapsed time with that script-run usage and window (the short context leads because the room error panel shows a bounded number of wrapped lines), so a kit report can correlate GC or decode contention with the script's own work (`ui/rooms/overrun_streak.go`). Scheduler pauses count against the unchanged callback deadline. Installed-core listing retries transient startup socket/time-out and catalog-warming failures for up to 60 seconds; leaving the room cancels those reads. Back from a nested room resumes its parent; Back from a root room opens the picker, except release-scoped Home stays open. Opening the Library from a room, the Home overlay's Library row or Recents suspends that room and its nested parents instead of closing them (`ui/tenfoot/library_return.go`); Back from the Library resumes the same instance with its selection, and Home reclaims a suspended home room and resumes it; either way the Library's Details, filters and view overlays close first. The Library's Back prompt names the suspended room both while readiness loads and after Play/Details actions appear. A Library refusal is cleared on that return, so the resumed room does not show it as a launch failure. Opening another room discards the suspended one. Library Details shows the focused title's readiness pill, block headline and the launcher's own reason (`classifyLibraryGame` with the snapshot's `KitPlay`: `libraryPlayDestination` plus the paired kit's unknown status or foreign lease, checked in the same order as Confirm; in a room, a chosen edition is classified itself). The Library header's readiness word, list rows and cover cells use the same classifier. A Ready title on a paired client also says "Plays on this TV", because a paired launch targets that kit, the creator beside the title, and offers A only for what Confirm will do (play, or import the Coleco BIOS). A blocked Confirm opens Details for the title that was refused, including a Home recent that is not the focused Library row. Favorite, pointer confirm, and presentation for that Details follow the same title. When a paired kit cannot report its status, the headline is that unknown status. Cancelling the BIOS picker returns to that Details. A Coleco BIOS import also refreshes a suspended room's cached titles, so Back shows the updated readiness. Library cells that cannot play carry a labelled tag from that classifier, keeping a catalog reason such as Needs BIOS, and missing art names the platform. Other backends keep their existing defaults. A room may publish an allowlisted `settings` action; Confirm opens Settings when the launcher can, and otherwise shows a short status. There is no host
 safe-area or layout API. Host attract idle, preferred regions, selected target, library roots, and
@@ -2100,9 +2139,14 @@ routes publish the same destinations as the cover Home's: Settings (an
 `example.computers`) unless `room.release_only`, and Get More (`room`
 `example.catalog`) with `room.has_catalog`. While `room.setup.unfinished`,
 its Finish setup banner publishes the `setup_resume` action. Text is laid out as coverage
-masks, one byte a pixel (`gfx.LayoutText`): each glyph is rasterized once per
-face and copied into a mask per string, and a mask draws in any colour with
-alpha `A·m/255`. Room text, labels and `DrawText` share that path. Window creation lives
+masks, one byte a pixel (`gfx.LayoutText`). The glyph cache copies OpenType
+alpha rows before the face reuses them. Line layout copies non-overlapping
+glyphs directly and composites overlapping coverage. A mask draws in any
+colour with alpha `A·m/255`. Room text, labels and `DrawText` share that path.
+On Linux ARM64 with NEON, the software renderer blends opaque ink eight
+mask pixels at a time with the same integer rounding as the scalar loop.
+Short tails, translucent ink and race builds use the scalar loop.
+Window creation lives
 in `ui/tenfoot/sdl.go`, while events, gamepad, mouse, key mapping, and smoke helpers
 are split across `ui/tenfoot/sdl_events.go`, `ui/tenfoot/sdl_keys.go`, and
 `ui/tenfoot/sdl_smoke.go` (sharing `ui/tenfoot/sdl_cgo.h`). USB keyboard is first-class browse/nav on that
@@ -2198,7 +2242,9 @@ app keeps its existing host session client and existing status reads (for
 example the kit-lease status read). The SDL, linuxfb and
 menu-display shells all use `configuredApp` and the shared App, rendering,
 catalog and session API paths.
-The software rasterizer classifies opacity at texture upload/update. Opaque
+The software rasterizer classifies opacity at texture upload/update. For
+mixed-alpha sprites it skips transparent pixels, copies opaque pixels
+directly and blends only partial coverage. Opaque
 unscaled sprites copy clipped rows; scaled sprites precompute exact float32 sample
 columns and cache repeated source/destination resizes within an 8 MiB/64-entry
 budget. Cached bitmaps cover only visible raster bounds, preserving fractional

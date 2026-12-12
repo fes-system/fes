@@ -10,6 +10,7 @@ import (
 	"github.com/fes-system/fes/sources/software/kitlease"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 const roomTexturePrefix = "room:"
@@ -157,6 +158,19 @@ func drawTextClipped(dev gfx.Device, text gpuTexture, x, y int, clip gfx.Rect, c
 func drawRoom(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTexture, used map[string]struct{}) {
 	th := drawTheme(snap)
 	room := snap.Room
+	if room.Starting {
+		// Match Home and Welcome (stdlib/families.lua) across a retry.
+		background, ink := th.SofaBackground, th.Text
+		if th.Name == theme.NameDefault {
+			background, ink = loungeBackground, loungeText
+		}
+		dev.Clear(background)
+		const text = "Starting FES…"
+		w := gfx.MeasureText(text, loungeStatePx)
+		x, y := (snap.Grid.Width-w)/2, (snap.Grid.Height-gfx.TextHeight(loungeStatePx))/2
+		drawTintedLabel(dev, labels, used, "room-starting", x, y, w+8, loungeStatePx, ink, text)
+		return
+	}
 	clear := th.SofaBackground
 	if room.Frame.HasClear {
 		clear = room.Frame.Clear

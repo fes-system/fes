@@ -31,6 +31,7 @@ local CLASSES = {
   { id = "arcade", label = "Arcade", theme = "arcade" },
 }
 local kit = { checking = true, tiles = {}, counts = {}, firmware = 0 }
+local generation = 0
 
 local function class_and_maker(f)
   for _, v in ipairs(f.variants or {}) do
@@ -46,7 +47,9 @@ local function rebuild()
   for _, f in ipairs(F.list) do
     local state = F.state(f)
     if state == "checking" then checking = true end
-    if state ~= "missing" and state ~= "checking" then
+    -- A machine still being checked is on the kit: show it now and let its
+    -- state line catch up.
+    if state ~= "missing" then
       local class, maker = class_and_maker(f)
       counts[class] = (counts[class] or 0) + 1
       if state == "firmware" then firmware = firmware + 1 end
@@ -68,14 +71,53 @@ local function rebuild()
     t.key = (t.maker ~= "" and t.maker or "\255") .. "\0" .. t.label
   end
   table.sort(tiles, function(a, b) return a.key < b.key end)
-  kit = { checking = checking and #tiles == 0, tiles = tiles, counts = counts, firmware = firmware }
+  local sig = {}
+  for i, t in ipairs(tiles) do
+    sig[i] = t.key .. "\0" .. t.class .. "\0" .. t.state
+  end
+  sig = table.concat(sig, "\1") .. "|" .. tostring(checking and #tiles == 0)
+  -- A family callback that changed nothing keeps the painted frame.
+  if sig == kit.sig then return false end
+  kit = { checking = checking and #tiles == 0, tiles = tiles, counts = counts, firmware = firmware, sig = sig }
+  generation = generation + 1
+  return true
+end
+
+-- Everything a draw would measure, worked out on load, on resize and when
+-- the kit changes, so a draw only places text: the wrapped paragraphs, the
+-- fitted tile labels, the step tabs and the buttons.
+local lay
+local TILE_W, TILE_H = 100, 62
+local STATE_LINE = { ready = "Ready", firmware = "Firmware", blocked = "Can't start", checking = "Checking…" }
+local INTRO = "Classic computers and consoles, rebuilt in this kit's chip. Pick a game, or pick a machine and start it."
+local function layout()
+  local g = S.grid()
+  local left_w = math.floor((g.right - g.left) * 0.46)
+  lay = { w = room.width, h = room.height, left_w = left_w }
+  lay.intro = S.wrap(g, INTRO, left_w)
+  lay.hints = { S.wrap(g, NEXT, left_w), S.wrap(g, SKIP, left_w) }
+  if kit.firmware > 0 then
+    local what = kit.firmware == 1 and "1 needs your firmware files." or (kit.firmware .. " need your firmware files.")
+    lay.firmware = S.wrap(g, what .. " Each one's menu says which.", left_w - 16)
+  end
+  for _, tile in ipairs(kit.tiles) do
+    tile.shown = retro.fit(g, tile.label, TILE_W - 8)
+    tile.sub = STATE_LINE[tile.state] or ""
+  end
+  S.prepare(g, BUTTONS)
+end
+
+local function changed()
+  if rebuild() then layout() end
 end
 
 function load()
-  F.load(rebuild)
-  rebuild()
+  F.load(changed)
+  changed()
   publish()
 end
+
+function on_resize() layout() end
 
 function on_resume() F.reload() end
 
@@ -102,11 +144,19 @@ end
 function on_hover(id) focus_hit(id) end
 function on_activate(id) focus_hit(id) end
 
-local STATE_LINE = { ready = "Ready", firmware = "Firmware", blocked = "Can't start" }
-local TILE_W, TILE_H = 100, 62
+local painted
 
--- The kit's machines as Home's SYSTEMS wall draws them: a maker heading,
--- then that maker's tiles, as many as fit, and how many more Home lists.
+-- wall_fits is how many columns the wall has and how many tiles it shows;
+-- the last place goes to "+N more" when not all fit.
+local function wall_fits(w, h)
+  local cols = math.max(1, math.floor((w + 6) / (TILE_W + 6)))
+  local rows = math.max(1, math.floor((h - 12 + 6) / (TILE_H + 6)))
+  local fits = cols * rows
+  if #kit.tiles > fits then fits = fits - 1 end
+  return cols, math.min(#kit.tiles, fits)
+end
+
+-- The kit's machines as tiles in maker order, each with its readiness, as many as fit, then how many more Home's SYSTEMS lists.
 local function draw_wall(g, x, y, w, h)
   local t = room.theme
   if kit.checking then
@@ -117,41 +167,50 @@ local function draw_wall(g, x, y, w, h)
     retro.text(g, "No machines on this kit yet.", x, y, { color = t.secondary, on = "background" })
     return
   end
-  local cols = math.max(1, math.floor((w + 6) / (TILE_W + 6)))
-  local bottom = y + h
-  local maker, col, drawn, started = nil, 0, 0, false
-  for _, tile in ipairs(kit.tiles) do
-    if not started or tile.maker ~= maker then
-      local hy = started and (y + TILE_H + 6) or y
-      if hy + 12 + TILE_H > bottom - 12 then break end
-      y, maker, col, started = hy, tile.maker, 0, true
-      retro.text(g, maker ~= "" and string.upper(maker) or "OTHER", x, y, { title = true, color = t.secondary, on = "background" })
-      y = y + 12
-    elseif col == cols then
-      if y + 2 * (TILE_H + 6) > bottom - 12 then break end
-      y, col = y + TILE_H + 6, 0
-    end
-    local tx = x + col * (TILE_W + 6)
-    retro.bevel(g, tx, y, TILE_W, TILE_H)
-    retro.rect(g, tx + 2, y + 2, TILE_W - 4, 2, t.classes[tile.class .. "s"] or t.classes.utilities or t.accent)
-    S.mark(g, F, tile.fam, tx + 4, y + 6, TILE_W - 8, 26)
-    retro.text(g, retro.fit(g, tile.label, TILE_W - 8), tx + 4, y + 33, { color = t.on_accent, on = "raised" })
-    retro.text(g, STATE_LINE[tile.state] or "", tx + 4, y + 47, { color = t.on_accent, on = "raised", dim = true })
-    col, drawn = col + 1, drawn + 1
+  local cols, shown = wall_fits(w, h)
+  for i = 1, shown do
+    local tile = kit.tiles[i]
+    local tx = x + ((i - 1) % cols) * (TILE_W + 6)
+    local ty = y + math.floor((i - 1) / cols) * (TILE_H + 6)
+    retro.bevel(g, tx, ty, TILE_W, TILE_H)
+    retro.rect(g, tx + 2, ty + 2, TILE_W - 4, 2, t.classes[tile.class .. "s"] or t.classes.utilities or t.accent)
+    S.mark(g, F, tile.fam, tx + 4, ty + 6, TILE_W - 8, 26)
+    retro.text(g, tile.shown or tile.label, tx + 4, ty + 33, { color = t.on_accent, on = "raised" })
+    retro.text(g, tile.sub or "", tx + 4, ty + 47, { color = t.on_accent, on = "raised", dim = true })
   end
-  if drawn < #kit.tiles then
-    retro.text(g, "+" .. (#kit.tiles - drawn) .. " more on SYSTEMS", x + w, bottom - 10, { color = t.bevel_light, on = "background", dim = true, align = "right" })
+  if shown < #kit.tiles then
+    retro.text(g, "+" .. (#kit.tiles - shown) .. " more on SYSTEMS", x + w, y + h - 10, { color = t.bevel_light, on = "background", dim = true, align = "right" })
   end
 end
 
-function draw()
-  local g = S.grid()
+-- lines draws wrapped lines and returns the y below them.
+local function lines(g, list, x, y, opts)
+  for _, line in ipairs(list) do
+    retro.text(g, line, x, y, opts)
+    y = y + 13
+  end
+  return y
+end
+
+-- A settled Welcome redraws only when focus, size, the kit, the blinking
+-- cursor or a machine's icon changes.
+local function unchanged()
+  if not painted or painted.w ~= room.width or painted.h ~= room.height then return false end
+  if painted.focus ~= focus or painted.generation ~= generation then return false end
+  if painted.cursor ~= retro.cursor_on() then return false end
+  for fam, key in pairs(painted.icons) do
+    local im = F.icon(fam)
+    if (im and im.key or "") ~= key then return false end
+  end
+  return true
+end
+
+-- The title, the introduction and the ON THIS KIT panel; returns the y
+-- below the panel, where the focus hint goes.
+local function draw_intro(g, x, y, left_w)
   local t = room.theme
-  S.frame(g, room.title, "A Choose   D-pad Move")
-  local left_w = math.floor((g.right - g.left) * 0.46)
-  local x, y = g.left, g.top
   y = S.title(g, "WELCOME TO FES", x, y, left_w)
-  y = S.text(g, "Classic computers and consoles, rebuilt in this kit's chip. Pick a game, or pick a machine and start it.", x, y, left_w)
+  y = lines(g, lay.intro, x, y, { color = t.text, on = "background" })
   y = y + 6
 
   -- On this kit: machines per class, then how many need firmware.
@@ -174,15 +233,46 @@ function draw()
         py = py + 13
       end
     end
-    if kit.firmware > 0 then
-      local what = kit.firmware == 1 and "1 needs your firmware files." or (kit.firmware .. " need your firmware files.")
-      S.text(g, what .. " Each one's menu says which.", x + 8, py + 4, left_w - 16, { on = "raised" })
+    if lay.firmware then
+      lines(g, lay.firmware, x + 8, py + 4, { color = t.on_accent, on = "raised" })
     end
   end
-  y = y + ph + 8
-  S.text(g, focus == 2 and SKIP or NEXT, x, y, left_w, { color = t.secondary, dim = true })
+  lay.hint_y = y + ph + 8
+end
 
+function draw()
+  if room.presented and unchanged() and gfx.reuse() then return end
+  if not lay or lay.w ~= room.width or lay.h ~= room.height then layout() end
+  painted = { w = room.width, h = room.height, focus = focus, generation = generation, cursor = retro.cursor_on(), icons = {} }
+  local g = S.grid()
+  local t = room.theme
+  -- The chrome, the introduction and the wall are gfx.segment runs, so a
+  -- focus change copies them and draws only the hint and the buttons.
+  local size = room.width .. "x" .. room.height .. "|" .. t.background .. t.highlight
+  gfx.segment("frame|" .. size .. "|" .. S.kit_name(), S.chrome, g, room.title, "A Choose   D-pad Move")
+  local left_w = lay.left_w
+  local x = g.left
+  gfx.segment("intro|" .. size .. "|" .. generation, draw_intro, g, x, g.top, left_w)
+  lines(g, lay.hints[focus], x, lay.hint_y, { color = t.secondary, on = "background", dim = true })
+
+  -- The wall is one gfx.segment run, so a focus change copies it. Its key
+  -- names the kit generation, the size and each tile's exact icon, so a
+  -- late catalog icon redraws it.
   local gx = g.left + left_w + 14
-  draw_wall(g, gx, g.top, g.right - gx, g.bottom - g.top)
+  local key = "wall|" .. generation .. "|" .. room.width .. "x" .. room.height
+  local _, shown = wall_fits(g.right - gx, g.bottom - g.top)
+  for i = 1, shown do
+    local fam = kit.tiles[i].fam
+    -- Only a catalog icon can arrive late; bundled art is there at once.
+    if fam.art and fam.art.core_icon then
+      local im = F.icon(fam)
+      local ik = im and im.key or ""
+      painted.icons[fam] = ik
+      key = key .. "|" .. ik
+    end
+  end
+  gfx.segment(key, draw_wall, g, gx, g.top, g.right - gx, g.bottom - g.top)
   S.buttons(g, x, g.bottom - S.BUTTON_H, BUTTONS, focus)
+  -- Painting the frame lets the next unchanged draw reuse it.
+  gfx.paint({ { "c", t.background } })
 end

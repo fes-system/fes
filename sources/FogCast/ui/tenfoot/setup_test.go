@@ -47,7 +47,7 @@ func startFirstRunThemed(t *testing.T, host *roomHost, dir string, w, h int, th 
 
 func waitRoom(t *testing.T, app *App, id string) Snapshot {
 	t.Helper()
-	return waitFor(t, app, id, func(s Snapshot) bool { return s.Room.Open && s.Room.ID == id && s.Room.Err == "" })
+	return waitFor(t, app, id, func(s Snapshot) bool { return s.Room.Open && s.Room.ID == id && !s.Room.Starting && s.Room.Err == "" })
 }
 
 func setupPrefs(t *testing.T, dir string) tenfootPrefs {

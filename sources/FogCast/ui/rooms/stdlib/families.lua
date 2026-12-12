@@ -103,7 +103,10 @@ local function build_list()
   for i = #list, 1, -1 do list[i] = nil end
   for _, family in ipairs(systems.families) do
     local art = ART[family.id]
-    if not art then
+    if art and art.icon then
+      -- The catalog icon can still be downloading at the first draw.
+      image.prefetch_stdlib(art.icon)
+    elseif not art then
       art = setmetatable({ mark = family.variants[1].mark, short = family.label, ground_key = family.id }, LAZY_GROUND)
     end
     -- The catalog icon of the family's first model that has one wins over

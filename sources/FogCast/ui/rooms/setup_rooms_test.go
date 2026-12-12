@@ -3,6 +3,7 @@ package rooms
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +64,9 @@ func TestWelcomeListsWhatIsOnTheKit(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(r.Close)
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Computers\n") })
+	f := stepUntil(t, r, func(f Frame) bool {
+		return strings.Contains(frameText(f), "Computers\n") && !strings.Contains(frameText(f), "Checking")
+	})
 	text := frameText(f)
 	for _, want := range []string{"1 WELCOME\n", "ON THIS KIT\n", "Computers\n", "1 needs your firmware files.", "Firmware\n", "Ready\n"} {
 		if !strings.Contains(text, want) {
@@ -72,6 +75,70 @@ func TestWelcomeListsWhatIsOnTheKit(t *testing.T) {
 	}
 	if strings.Contains(text, "PC 386") {
 		t.Fatalf("Welcome lists a machine the kit does not have:\n%s", text)
+	}
+}
+
+// Keep cold draw, focus changes and a settled tick separate. A kit can
+// spend most of its first callback waiting for storage, so bound the work
+// here and use the frame trace for wall time on the actual device.
+func TestWelcomeDrawWork(t *testing.T) {
+	pack := examplePack(t, "example.welcome")
+	opts := Options{Setup: Setup{Step: 1, Steps: 4}, KitName: func() string { return "CBL" }}
+	r := newRoom(t, pack, opts)
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	r.work = &workMeter{}
+	draw := func(maxMeasures int, maxInstructions uint64) Frame {
+		t.Helper()
+		before := r.measures
+		f := r.Step(time.Now())
+		if err := r.Err(); err != nil {
+			t.Fatal(err)
+		}
+		call := r.work.calls[len(r.work.calls)-1]
+		n := r.measures - before
+		t.Logf("Welcome draw: %d measurements, %d instructions, %d ops, %v", n, call.instructions, call.ops, r.LastStep().Draw)
+		if call.kind != "draw" || n > maxMeasures || call.instructions > maxInstructions {
+			t.Fatalf("draw exceeded %d measurements or %d instructions", maxMeasures, maxInstructions)
+		}
+		return f
+	}
+	// The cold frame measures only the fallback marks: Load wrapped the
+	// copy and measured the tabs and buttons. The four embedded icons were
+	// decoded before it.
+	cold := draw(10, 10000)
+	if countKinds(cold)[OpImage] != 4 || len(cold.Hits) != 2 {
+		t.Fatal("first frame needs the four embedded icons and both buttons")
+	}
+	// Readiness lands after the first frame; once it has, the kit is
+	// settled and an unchanged draw reuses the frame.
+	stepUntil(t, r, func(f Frame) bool { return !strings.Contains(frameText(f), "Checking") })
+	first := draw(10, 10000)
+	// A settled tick only asks each visible catalog icon whether a newer
+	// one arrived (at most one wall of tiles).
+	if settled := draw(0, 100); &settled.Ops[0] != &first.Ops[0] {
+		t.Fatal("unchanged Welcome did not reuse its frame")
+	}
+	// A focus change copies the chrome, introduction and wall runs.
+	r.Input("right")
+	if !strings.Contains(frameText(draw(0, 2200)), "Skip goes straight to Home.") {
+		t.Fatal("Skip hint did not follow focus")
+	}
+	r.Input("left")
+	if !reflect.DeepEqual(first, draw(0, 2200)) {
+		t.Fatal("returning focus changed the Continue frame")
+	}
+	r.Resize(800, 480)
+	compact := draw(10, 10000)
+	opts.Width, opts.Height = 800, 480
+	fresh := newRoom(t, pack, opts)
+	if err := fresh.Load(); err != nil {
+		t.Fatal(err)
+	}
+	settledFresh := stepUntil(t, fresh, func(f Frame) bool { return !strings.Contains(frameText(f), "Checking") })
+	if frameText(compact) != frameText(settledFresh) {
+		t.Fatalf("resized Welcome differs from a fresh compact layout:\n%s\n---\n%s", frameText(compact), frameText(settledFresh))
 	}
 }
 

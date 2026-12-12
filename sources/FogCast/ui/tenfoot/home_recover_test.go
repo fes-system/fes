@@ -287,19 +287,29 @@ func TestInstalledHomeStartupBudgetFailureReopensSelectedSnapshot(t *testing.T) 
 	}
 	wantSelected("after startup trial")
 
-	f := &homeRecoverFixture{t: t, app: app, now: time.Now()}
-	f.tick(0)
-	if snap := app.Snapshot(); !snap.Room.ErrHome || snap.Room.HomeRetry != 1 {
-		t.Fatalf("startup failure did not enter Home recovery: errHome=%v retry=%d", snap.Room.ErrHome, snap.Room.HomeRetry)
+	f := &homeRecoverFixture{t: t, app: app, now: app.roomStartup.due.Add(-time.Millisecond)}
+	for i := 1; i <= homeAutoReopenMax; i++ {
+		if snap := app.Snapshot(); !snap.Room.Starting || snap.Room.Err != "" || snap.Room.ErrHome || snap.Room.HomeRetry != 0 {
+			t.Fatalf("trial failure before attempt %d leaked into panel: %+v", i, snap.Room)
+		}
+		f.tick(0)
+		f.wantSame(failed, "before startup retry")
+		f.tick(time.Millisecond)
+		reopened := f.room()
+		if reopened == nil || reopened == failed || reopened.Revision() != selected.Revision || !errors.Is(reopened.Err(), rooms.ErrBudget) {
+			t.Fatalf("attempt %d did not step a fresh VM of the selected revision", i)
+		}
+		failed = reopened
+		wantSelected("after startup retry")
+		if i < homeAutoReopenMax {
+			f.now = app.roomStartup.due.Add(-time.Millisecond)
+		}
 	}
-	f.tick(homeReopenBackoff[0] - time.Millisecond)
-	f.wantSame(failed, "before startup retry")
-	f.tick(time.Millisecond)
-	reopened := f.wantFresh(failed, "startup retry")
-	if reopened.Revision() != selected.Revision {
-		t.Fatalf("startup retry opened revision %q, want selected %q", reopened.Revision(), selected.Revision)
+	if snap := app.Snapshot(); snap.Room.Starting || !snap.Room.ErrHome || snap.Room.HomeRetry != 0 || !strings.Contains(snap.Room.Err, "budget") {
+		t.Fatalf("expected the normal panel once the shared cap was used: %+v", snap.Room)
 	}
-	wantSelected("after startup retry")
+	f.tick(time.Minute)
+	f.wantSame(failed, "no second set of Home retries")
 }
 
 func TestFailedNonRootRoomsAreNotRecovered(t *testing.T) {

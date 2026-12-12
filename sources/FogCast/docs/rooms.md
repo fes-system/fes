@@ -298,6 +298,10 @@ chains of small rects (see `widgets.nodemap`).
 goroutine. `image.cover(game_id) -> img` asks the launcher for the catalog
 cover. `image.stdlib("icons/x.png") -> img` synchronously returns a cached handle
 for an embedded stdlib PNG (used by built-in rooms for v1 family icons).
+`image.prefetch_stdlib("icons/x.png")` in the main chunk or `load()` asks
+the engine to decode that icon before the first frame. Requests for the
+same embedded icon coalesce. Missing icons and requests after load are
+ignored. Use `image.stdlib` to get the handle and check its error.
 `image.core_icon(core_id, icon) -> img` decodes the icon an installed core's
 catalog entry names, as the kit downloaded it when it recorded the core; pass
 the row's `icon` digest so a changed icon gets a fresh handle. A core whose icon
@@ -644,8 +648,8 @@ directory separators inside the pack (`require "lib.paths"` →
 | `systems` | Registered model labels and family navigation (`families`, `family_by_core`); package manifests determine admission |
 | `families` | Home and first-run setup's shared computer order and readiness (`list`, `load(on_change)`, `reload`, `settled`, `state`, `tile`, `games`, `details`, `publish`, `on_kit`) plus shared art, colours and header (`grounds`, `hash`, `ground`, `mark`, `plain_mark`, `chip`, `outline`) |
 | `play_on` | One game's Play-on list: `load(game_key, fn(rows, err))` pairs each release from `library.releases` with the installed cores that run it (rows `{game, core_id, system, label, model, origin, port, ready, word}`, FES native before ports); `default(rows)` is the row to pre-select (last core picked for the last system picked, else a Ready core remembered for another listed system, else the first Ready row); `pick(row)` remembers a pick in the room's store |
-| `retro` | The 2× pixel-grid drawing kit for the late-90s look. `grid()` is `{scale, w, h, ox, oy}`: a logical grid of at least 512×300 (640×360 at 1280×720, 512×300 at 1024×600) scaled by one integer. Every call takes that grid and logical coordinates: `rect`, `bevel(g, x, y, w, h[, {fill, light, dark, inset}])`, `text(g, str, x, y[, {size=8, face, title, color, max_w, align}])` (size 8 is the pixel face's design size and half the terminal face's, so both land on whole pixels; `title = true` uses `room.theme.title_face`, otherwise `body_face`), `measure`, `fit` (cut with "..." to a width), `wrap` (lines within a width; a word wider than it is cut), `background` (the theme's dithered gradient), `select_bar` (highlight to highlight_end), `focus` (2-px frame and a ▶ that blinks unless `room.reduced_motion`), `boxart(g, x, y, w, h, {title, mark, class})` (generated cover for a title without one: class-coloured dithered body, system mark band, title in the pixel face), `cover_art()` (core id → class and mark; build it on load and `on_resume`, not per frame), `cover(g, game, x, y, w, h, art)` (the game's cover image when loaded, else `boxart` in its core's class colour), `hit` (`gfx.hit` in logical pixels), `footer(g, legend)` (the bottom legend bar) |
-| `setup` | First-run setup chrome on the `retro` grid: `grid`, `frame` (background, header with the step tabs, footer legend and kit name), `title`, `panel`, `text`, `buttons`, `chip`, `mark` |
+| `retro` | The 2× pixel-grid drawing kit for the late-90s look. `grid()` is `{scale, w, h, ox, oy}`: a logical grid of at least 512×300 (640×360 at 1280×720, 512×300 at 1024×600) scaled by one integer. Every call takes that grid and logical coordinates: `rect`, `bevel(g, x, y, w, h[, {fill, light, dark, inset}])`, `text(g, str, x, y[, {size=8, face, title, color, max_w, align}])` (size 8 is the pixel face's design size and half the terminal face's, so both land on whole pixels; `title = true` uses `room.theme.title_face`, otherwise `body_face`), `measure` (remembered per face, size and text), `fit` (cut with "..." to a width), `wrap` (lines within a width; a word wider than it is cut), `background` (the theme's dithered gradient), `select_bar` (highlight to highlight_end), `focus` (2-px frame and a ▶ that blinks unless `room.reduced_motion`), `boxart(g, x, y, w, h, {title, mark, class})` (generated cover for a title without one: class-coloured dithered body, system mark band, title in the pixel face), `cover_art()` (core id → class and mark; build it on load and `on_resume`, not per frame), `cover(g, game, x, y, w, h, art)` (the game's cover image when loaded, else `boxart` in its core's class colour), `hit` (`gfx.hit` in logical pixels), `footer(g, legend)` (the bottom legend bar) |
+| `setup` | First-run setup chrome on the `retro` grid: `grid`, `frame` (clear, background, header with the step tabs, footer legend and kit name; `chrome` is the same without the clear, for a `gfx.segment` run), `prepare` (measure the tabs and buttons ahead of a draw), `title`, `panel`, `wrap` (remembered), `text`, `buttons`, `chip`, `mark`, `kit_name` |
 | `widgets.core_screen` | The system view for one machine: model row, machine card, drive, games and a Y menu. Call the returned function; the machine comes from `room.initial_core_id` |
 | `widgets.system_workbench` | Shared system workbench; call the returned function with an optional fixed `core_id` |
 | `widgets.list` | focusable scrolling rows: `new{x,y,w,h,row_h,items,id}`, `input(cmd)`, `selected()`, `set_items`, `on_hover/on_activate(id)`, `draw{label=, background=, focus_color=}` |
@@ -673,7 +677,7 @@ packs still use the same authoring, install, rollback and nested-room APIs.
 | `example.computers` | **Systems**: prepared systems, models and editions. Confirm launches; Set up opens the selected model's setup. Add system stays available with an empty library. |
 | `example.core` | Internal **system view** for one machine, opened from Home's SYSTEMS wall for every family, ColecoVision and cores with no presentation included. `destination_panel = "none"`; retro look. The model row lists the family's models, then installed cores of the same `system` from other families (a port tagged PRT); LB/RB step it. The machine card shows the mark, an FES or PORT badge, readiness and up to five facts over one Start button (Set up, Return to play and Stop when they apply). The right column has the drive row (Confirm chooses media for next start, or changes it in a running machine; Next disk while a set runs) and the games for the model, read 50 at a time from `library.window` as the list scrolls, so every title is listed; X jumps to the next letter; a game row starts that exact entry. A PC/XT title with no disk shows the host's start disk (`start_disks`, the bundled FreeDOS disk) in drive A. Y opens the menu: About (facts, origin and catalog credits), Firmware, Expansions for the ZX81 family (opens `example.hardware`), Your disks for the Atari ST and PC/XT, and Add a disk or tape to the focused game; Back or Y closes it (`room.modal`). |
 | `example.system` | Internal **System setup** template for registered families and their hardware variants, including PC/XT and PC 386. Next system changes family; Variant chooses the model. Entry, edition, media and expansion selections keep exact core/package identities. |
-| `example.welcome` | **First-run setup, step 1** (#1345): what FES is and what is on this kit: counts per class (computers, consoles, handhelds, arcade), how many machines need firmware files, and a wall of every installed machine grouped by maker with its readiness (from `families` plus `extra_cores`). Continue (`setup_continue`) or Skip setup (`setup_skip`). Retro look. `destination_panel = "none"`. |
+| `example.welcome` | **First-run setup, step 1** (#1345): what FES is and what is on this kit: counts per class (computers, consoles, handhelds, arcade), how many machines need firmware files, and a wall of every installed machine in maker order with its readiness (machines still being checked show at once) (from `families` plus `extra_cores`). Continue (`setup_continue`) or Skip setup (`setup_skip`). Retro look. `destination_panel = "none"`. |
 | `example.setup-controllers` | **First-run setup, step 2** (#980): waits for a pad (Continue with keyboard), then lists each pad with its player, connection, layout, and `Tested` badge (`tested` from `room.pads()`, #1348), lights the shown pad's held buttons, and offers Continue, Swap A / B (`setup_swap_ab`) and Controller settings (`controllers`). Bluetooth pads pair by holding their pairing button; the step says so. The footer names choose and back with Player 1's own printed glyphs (they follow Swap A / B and saved mappings). |
 | `example.setup-folders` | **First-run setup, step 3** (#1346): shows one row per library system that an installed machine (other than utilities and machines without media) plays, from `systems.rows` (machines sharing a system share a row; configured and suggested systems first, then by maker), or, with no presentations, the systems the host's folders and suggestions name. Each row shows its configured folder or host suggestion; the list scrolls. It lets `X` skip a family or `Choose folders` (`games_folders`) open Settings › Games folders, saves chosen roots (`library.save_folders`), starts a scan (`library.start_scan`), polls `library.scan_status` (files checked, no percentages), and summarizes game and unrecognised counts. While scanning and on the results, Up and Down scroll the list. |
 | `example.setup-ready` | **First-run setup, last step**: games found, machines ready to start and machines that need firmware files (with where to add them), then games per machine; Finish (`setup_finish`) or Back (`setup_back`, also B). |
@@ -695,8 +699,8 @@ bin/fogcast-tenfoot -api http://127.0.0.1:8787 -home rooms
 | limit | default |
 | --- | --- |
 | `load()` and the file body | 250 ms |
-| `update` + `draw` per tick | 6 ms each |
-| input / pointer / resume callbacks | 4 ms |
+| `update` and `draw` per tick | 12 ms soft, 48 ms hard each |
+| input / pointer / resume callbacks | 8 ms soft, 32 ms hard each |
 | display-list ops per frame | 4096 (also hit regions) |
 | decoded image pixels per room | 16 M |
 | games per `library.query` | 2000 |
@@ -710,9 +714,12 @@ second or so before the miss; the launcher log has a longer list. A time
 failure (a callback deadline, a callback that returned past its hard limit,
 or retirement after consecutive soft overruns) is
 `errors.Is(inst.Err(), rooms.ErrBudget)`; Lua, load, compile and API errors,
-including the op cap, are not. The launcher reopens a root Home room that
-failed with `ErrBudget` after a backoff, a bounded number of times, and never
-reopens one that failed with a script error (see `docs/ARCHITECTURE.md`).
+including the op cap, are not. During the first five seconds of launcher startup, Home and
+first-run Welcome can retry `ErrBudget` failures up to three times. The
+watchdog logs every failure. “Starting FES…” appears while a retry is
+pending. Persistent failures show the normal error panel. Home also has a
+backoff for later timeouts and shares its three attempts across both paths.
+Script errors receive no automatic retries (see `docs/ARCHITECTURE.md`).
 Budgets are `rooms.Budget` in Go and can be tuned by the launcher.
 
 A time failure says where the time went, in two labelled parts that cover

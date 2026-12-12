@@ -115,11 +115,29 @@ function M.text(g, str, x, y, opts)
   })
 end
 
+-- gfx.measure results, by face and pixel size, then by string. The same
+-- labels are measured on every redraw; dropped when it grows, so changing
+-- text cannot fill it.
+local measured, measured_n = {}, 0
 function M.measure(g, str, size, face)
   face = face or face_for({})
   local s = g.scale
-  local w, h = gfx.measure(str, (size or 8) * s * (face == "terminal" and 2 or 1), face)
-  return math.ceil(w / s), math.ceil(h / s)
+  local px = (size or 8) * s * (face == "terminal" and 2 or 1)
+  local key = face .. "|" .. px
+  local by_key = measured[key]
+  local m = by_key and by_key[str]
+  if not m then
+    if measured_n >= 512 then measured, measured_n, by_key = {}, 0, nil end
+    if not by_key then
+      by_key = {}
+      measured[key] = by_key
+    end
+    local w, h = gfx.measure(str, px, face)
+    m = { w, h }
+    by_key[str] = m
+    measured_n = measured_n + 1
+  end
+  return math.ceil(m[1] / s), math.ceil(m[2] / s)
 end
 
 function M.select_bar(g, x, y, w, h)

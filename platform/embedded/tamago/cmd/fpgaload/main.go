@@ -43,6 +43,7 @@ var expectedCompiledMenuProgram, expectedCompiledSpectrum48, expectedSharedCoreS
 var expectedDE25StandardCores, expectedHPSWindowBase, expectedHPSWindowSpan string
 var hpsWindowBase, hpsWindowSpan uint64
 var expectedTenfootSerial string
+var expectedVerifyMenuArena string
 var expectedPanicReboot string
 var expectedWritableStoragePlan, expectedApplianceWritableStorage, expectedFESData3Writable, expectedSDTransferClock string
 var expectedSDBusWidth, expectedSDMultiBlock, expectedSDCMD23, expectedSDADMA2 string

@@ -27,13 +27,22 @@ end
 local function kit_name()
   return room.kit_name and room.kit_name() or ""
 end
+function M.kit_name()
+  return kit_name()
+end
 
 -- The background, the header (FES, SETUP and one tab per step, the open
 -- step on the selection bar) and the footer with legend and the kit name.
 -- Outside setup (step 0) the header names the screen instead of the steps.
 function M.frame(g, title, legend)
+  gfx.clear(th().background)
+  M.chrome(g, title, legend)
+end
+
+-- frame without the clear, for a room that draws it as a gfx.segment run
+-- and paints the clear itself.
+function M.chrome(g, title, legend)
   local t = th()
-  gfx.clear(t.background)
   retro.background(g)
   retro.rect(g, 0, 0, g.w, 20, t.header_bar)
   retro.rect(g, 0, 20, g.w, 1, t.secondary)
@@ -81,6 +90,23 @@ function M.panel(g, x, y, w, h, heading)
   return y + 18
 end
 
+-- retro.wrap, remembered by scale, face, width, line limit and text: the
+-- setup screens wrap the same few paragraphs on every redraw. Rooms call
+-- it from load and on_resize so a draw finds every paragraph wrapped.
+local wrapped, wrapped_n = {}, 0
+function M.wrap(g, str, w, max_lines)
+  local face = th().body_face or ""
+  local key = g.scale .. "|" .. face .. "|" .. w .. "|" .. (max_lines or 0) .. "|" .. (str or "")
+  local lines = wrapped[key]
+  if not lines then
+    if wrapped_n >= 128 then wrapped, wrapped_n = {}, 0 end
+    lines = retro.wrap(g, str or "", w, th().body_face, max_lines)
+    wrapped[key] = lines
+    wrapped_n = wrapped_n + 1
+  end
+  return lines
+end
+
 -- Wrapped body text in the terminal face; returns the y below it. on is the
 -- surface under it ("background" by default).
 function M.text(g, str, x, y, w, opts)
@@ -89,12 +115,33 @@ function M.text(g, str, x, y, w, opts)
   local on = opts.on or "background"
   local color = opts.color or (on == "raised" and t.on_accent or t.text)
   local step = opts.step or 13
-  local lines = retro.wrap(g, str or "", w, t.body_face, opts.max_lines)
+  local lines = M.wrap(g, str, w, opts.max_lines)
   for _, line in ipairs(lines) do
     retro.text(g, line, x, y, { color = color, on = on, dim = opts.dim })
     y = y + step
   end
   return y
+end
+
+-- prepare measures what frame and buttons will draw (the step tabs and
+-- the button labels) so the next draw finds them measured. Rooms call it
+-- from load and on_resize with their buttons.
+function M.prepare(g, list)
+  local t = th()
+  local steps = room.setup.steps or 0
+  for i = 1, steps do
+    if steps == #STEPS then
+      retro.measure(g, i .. " " .. STEPS[i], 8, t.title_face)
+      retro.measure(g, tostring(i), 8, t.title_face)
+    end
+  end
+  local step = room.setup.step or 0
+  if step >= 1 and steps ~= #STEPS then
+    retro.measure(g, "STEP " .. step .. " OF " .. steps, 8, t.title_face)
+  end
+  for _, b in ipairs(list or {}) do
+    retro.measure(g, b.label, 8, t.title_face)
+  end
 end
 
 -- The height of a button row.

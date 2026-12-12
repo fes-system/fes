@@ -462,3 +462,52 @@ func TestSerialBootSwitchAsyncRequest(t *testing.T) {
 		t.Fatalf("expected CmdQuit after Ready, got frame=%+v err=%v", frame, err)
 	}
 }
+
+func TestProgramSerialPlatformMenuFrameInterval(t *testing.T) {
+	f := serviceTest(t)
+	p, err := NewProgramSerialPlatform(f.s, func() (byte, bool) { return 0, false }, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := f.s.Status()
+	v.State = ProgramReady
+	f.s.state.publish(v)
+
+	p.SetMenuFrameInterval(5 * time.Millisecond)
+	if _, err := p.Next(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if _, err := p.Next(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Next(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed >= 45*time.Millisecond {
+		t.Fatalf("expected 5ms menu frame interval during ProgramReady (<45ms for 2 frames), took %v", elapsed)
+	}
+
+	// Non-ProgramReady states must retain the default 50ms cadence.
+	v.State = ProgramRunning
+	f.s.state.publish(v)
+	start = time.Now()
+	if _, err := p.Next(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < 40*time.Millisecond {
+		t.Fatalf("expected default 50ms interval while ProgramRunning, took %v", elapsed)
+	}
+
+	// Non-positive interval restores the default 50ms cadence during ProgramReady.
+	p.SetMenuFrameInterval(-time.Second)
+	v.State = ProgramReady
+	f.s.state.publish(v)
+	start = time.Now()
+	if _, err := p.Next(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < 40*time.Millisecond {
+		t.Fatalf("expected restored 50ms interval after SetMenuFrameInterval(-1s), took %v", elapsed)
+	}
+}

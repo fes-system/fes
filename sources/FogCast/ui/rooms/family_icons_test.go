@@ -5,12 +5,49 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 )
+
+func TestWelcomePreparesOnlyInstalledFamilyIconsBeforeDraw(t *testing.T) {
+	pack := examplePack(t, "example.welcome")
+	for _, want := range []int{0, 4} {
+		opts := Options{}
+		if want == 0 {
+			opts.CorePresentations = func() []corecatalog.CoreV2 { return nil }
+		}
+		r := newRoom(t, pack, opts)
+		// Give this room cold decoders even when a previous test warmed
+		// the process cache. No unused icon should reach texture upload.
+		var decoded atomic.Int32
+		icons := r.stdlibImages
+		r.stdlibImages = make(map[string]*stdlibIcon)
+		for key, icon := range icons {
+			decode := sync.OnceValue(func() Image {
+				im := icon.decode()
+				decoded.Add(1)
+				return im
+			})
+			r.stdlibImages[key] = &stdlibIcon{decode: decode}
+		}
+		if err := r.Load(); err != nil {
+			t.Fatal(err)
+		}
+		if got := int(decoded.Load()); got != want || len(r.Images()) != 0 {
+			t.Fatalf("load decoded %d, published %d, want %d and 0", got, len(r.Images()), want)
+		}
+		f := r.Step(time.Now())
+		if got := int(decoded.Load()); r.Err() != nil || got != want || countKinds(f)[OpImage] != want {
+			t.Fatalf("first draw decoded %d total, drew %d, want %d: %v", got, countKinds(f)[OpImage], want, r.Err())
+		}
+	}
+}
 
 func TestStdlibFamilyIconsDecodeDistinctAndValidatePaths(t *testing.T) {
 	src := `

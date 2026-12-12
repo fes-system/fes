@@ -1,6 +1,8 @@
 package rooms
 
 import (
+	"fmt"
+	"image/color"
 	"strings"
 	"testing"
 	"time"
@@ -76,6 +78,31 @@ func TestDitheredGradientBlendsBandsWithOrderedDither(t *testing.T) {
 	}
 	if len(seen) != 2 || !seen[0] || !seen[80] {
 		t.Fatalf("dithered rows hold %v, want bands 0 and 80", seen)
+	}
+}
+
+func TestGradientMatchesPerPixelDither(t *testing.T) {
+	top := gfx.Color{R: 18, G: 71, B: 0, A: 91}
+	bottom := gfx.Color{R: 207, G: 13, B: 190, A: 221}
+	for _, tc := range [][3]int{{1, 1, 2}, {3, 19, 3}, {4, 17, 8}, {13, 61, 64}, {640, 360, 8}} {
+		w, h, levels := tc[0], tc[1], tc[2]
+		img := ditheredGradient(fmt.Sprint("reference-", tc), w, h, top, bottom, levels)
+		for y := range h {
+			pos := y * (levels - 1) * 16 / max(1, h-1)
+			for x := range w {
+				i := pos / 16
+				if uint8(pos%16) > bayer4[y%4][x%4] {
+					i++
+				}
+				want := color.RGBA{
+					R: lerp8(top.R, bottom.R, i, levels-1), G: lerp8(top.G, bottom.G, i, levels-1),
+					B: lerp8(top.B, bottom.B, i, levels-1), A: lerp8(top.A, bottom.A, i, levels-1),
+				}
+				if got := img.RGBAAt(x, y); got != want {
+					t.Fatalf("%v at (%d,%d) = %v, want %v", tc, x, y, got, want)
+				}
+			}
+		}
 	}
 }
 
