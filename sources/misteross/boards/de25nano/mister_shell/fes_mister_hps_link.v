@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The HPS half of upstream MiSTer sys_top, on the core's I/O clock: the GP
+// word decode, the io_strobe/io_ack handshake, the core magic and the subset
+// of sys_top's own user-I/O replies that fes.mister-shell 1.0 answers. The
+// bit layout of gp_out, gp_in and HPS_BUS is upstream's, so a fork's own
+// hps_io.sv and Main_MiSTer-style host code see the bus they expect.
+//
+//   gp_out[15:0]  io_din        gp_in[15:0]  io_dout | sys reply
+//   gp_out[17]    io_clk        gp_in[16]    io_wide
+//   gp_out[18]    io_ss0        gp_in[17]    io_ack
+//   gp_out[19]    io_ss1        gp_in[19:18] io_ver (1)
+//   gp_out[20]    io_ss2        gp_in[31:20] 0 (no buttons, no HDMI interrupt)
+//   gp_out[31]    0: gp_in reads the core magic {24'h5CA623, 8'hA4}
+module fes_mister_hps_link (
+    input  wire        clk,            // the core's clk_sys (HPS_BUS[36])
+    input  wire [31:0] gp_out,         // whole words from fes_mister_gp_crossing
+    output wire [31:0] gp_in,
+    // HPS_BUS fields the shell drives.
+    output wire [15:0] io_din,
+    output wire        io_strobe,
+    output wire        io_uio,
+    output wire        io_fpga,
+    // HPS_BUS fields the core's hps_io drives.
+    input  wire [15:0] io_dout,
+    input  wire        io_wide,
+    input  wire        io_wait,
+    // Output-raster vertical sync (UIO 0x30 waits for its rising edge), and
+    // the core's own vertical sync for the 0x42 frame counter.
+    input  wire        out_vs,
+    input  wire        core_vs
+);
+    localparam [31:0] CORE_MAGIC = {24'h5CA623, 8'hA4};
+    localparam [1:0] IO_VER = 2'd1;
+
+    wire io_clk = gp_out[17];
+    wire io_ss0 = gp_out[18];
+    wire io_ss1 = gp_out[19];
+    wire io_ss2 = gp_out[20];
+    assign io_din  = gp_out[15:0];
+    assign io_fpga = ~io_ss1 & io_ss0;
+    assign io_uio  = ~io_ss1 & io_ss2;
+
+    reg rack = 1'b0;
+    reg io_ack = 1'b0;
+    reg vs_wait = 1'b0;
+    assign io_strobe = ~rack & io_clk;
+    always @(posedge clk)
+        if (~(io_wait | vs_wait) | io_strobe) begin
+            rack <= io_clk;
+            io_ack <= rack;
+        end
+
+    // sys_top answers these user-I/O commands itself (OR-ed over the core's
+    // io_dout). Video configuration writes are accepted and ignored: the
+    // shell's output is fixed 720p60.
+    (* async_reg = "true" *) reg [2:0] out_vs_sync = 3'd0;
+    reg core_vs_q = 1'b0;
+    reg [7:0] frame_cnt = 8'd0;
+    reg [15:0] io_dout_sys = 16'd0;
+    reg has_cmd = 1'b0;
+    always @(posedge clk) begin
+        out_vs_sync <= {out_vs_sync[1:0], out_vs};
+        if (out_vs_sync[1] && !out_vs_sync[2]) vs_wait <= 1'b0;
+        core_vs_q <= core_vs;
+        if (core_vs && !core_vs_q) frame_cnt <= frame_cnt + 8'd1;
+        if (~io_uio) begin
+            has_cmd <= 1'b0;
+            io_dout_sys <= 16'd0;
+        end else if (io_strobe) begin
+            io_dout_sys <= 16'd0;
+            if (!has_cmd) begin
+                has_cmd <= 1'b1;
+                case (io_din[7:0])
+                    8'h20, 8'h39: io_dout_sys <= 16'd3;
+                    8'h2B:        io_dout_sys <= 16'b0000000_0_00_0111;
+                    8'h2F, 8'h3E, 8'h44: io_dout_sys <= 16'd1;
+                    8'h30:        vs_wait <= 1'b1;
+                    8'h42:        io_dout_sys <= {7'd0, 1'b1, frame_cnt};
+                    default: ;
+                endcase
+            end
+        end
+    end
+
+    wire [31:0] word = {12'd0, IO_VER, io_ack, io_wide, io_dout | io_dout_sys};
+    assign gp_in = gp_out[31] ? word : CORE_MAGIC;
+endmodule
