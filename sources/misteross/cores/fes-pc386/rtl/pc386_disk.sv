@@ -45,15 +45,27 @@ module pc386_disk (
     localparam [7:0] BURST = 8'd64;  // one sector
     localparam [31:0] POLY = `FES_COMPUTER_MEDIA_CRC32_POLYNOMIAL;
 
+    // The CRC is linear over GF(2). Bit 63 contributes POLY at the
+    // output. Each earlier bit undergoes one more reflected shift.
+    // Fold the starting state into the low word and compute all 32
+    // parities in parallel, keeping the one-beat-per-clock interface.
+    function automatic [2047:0] crc_matrix();
+        integer i, j;
+        reg [31:0] column;
+        begin
+            column = POLY;
+            for (i = 63; i >= 0; i = i - 1) begin
+                for (j = 0; j < 32; j = j + 1)
+                    crc_matrix[64*j + i] = column[j];
+                column = column[0] ? (column >> 1) ^ POLY : column >> 1;
+            end
+        end
+    endfunction
+    localparam [2047:0] MATRIX = crc_matrix();
     function automatic [31:0] crc32_word(input [31:0] value, input [63:0] data);
         integer i;
-        reg [31:0] c;
-        begin
-            c = value;
-            for (i = 0; i < 64; i = i + 1)
-                c = (c[0] ^ data[i]) ? ((c >> 1) ^ POLY) : (c >> 1);
-            crc32_word = c;
-        end
+        for (i = 0; i < 32; i = i + 1)
+            crc32_word[i] = ^((data ^ {32'd0, value}) & MATRIX[64*i +: 64]);
     endfunction
 
     reg passing, finished;            // the pass runs; it has answered

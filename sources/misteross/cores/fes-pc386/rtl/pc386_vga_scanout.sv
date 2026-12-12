@@ -187,8 +187,15 @@ module pc386_vga_scanout #(
     reg pending_valid, pending_slot, pending_split;
     reg [15:0] pending_base;
     reg [4:0] pending_row;
-    wire [10:0] fetch_target = vnext + 11'd1 >= vtotal ? 11'd0 : vnext + 11'd1;
-    wire fetch_trigger = line_end && fetch_target < vde;
+    // Look ahead two lines in parallel. On a frame wrap the next
+    // line is zero and its successor is one (zero for a one-line frame).
+    // Test visibility before selecting the line, off the fetch-enable path.
+    wire wrap_next = vcount + 11'd1 >= vtotal;
+    wire [10:0] twice = vcount + 11'd2;
+    wire wrap_twice = twice >= vtotal;
+    wire [10:0] after_wrap = vtotal > 1 ? 11'd1 : 11'd0;
+    wire [10:0] fetch_target = wrap_next ? after_wrap : wrap_twice ? 11'd0 : twice;
+    wire fetch_trigger = line_end && (wrap_next ? after_wrap < vde : wrap_twice ? vde != 0 : twice < vde);
     wire [15:0] next_base = fetch_target == 0 ? start_address + {14'b0, byte_pan} :
                             fetched_line[9:0] == line_compare ? 16'd0 :
                             (double_scan && !line_double) || line_row != msl ? line_base :
