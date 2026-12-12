@@ -2514,7 +2514,8 @@ def controller_tool_inputs(tool, eda_tool, model, *, city=False):
     paths = (tool, eda_tool, model, model_root / ControllerFunctionalProof.PRIMS_REL,
              Path(__file__), HERE / 'signoff.tcl')
     if city:
-        paths += (HERE / 'wet_area_netlist.py', HERE / 'wet_area_wave.py', HERE / 'wet_wave_cdc.py')
+        paths += (HERE / 'wet_area_netlist.py', HERE / 'wet_area_wave.py', HERE / 'wet_wave_cdc.py',
+                  HERE / 'wet_audio_cdc_topology.py')
     require(all(path.is_file() and not path.is_symlink() for path in paths),
             'missing or linked controller tool/model inputs')
     return {str(path): a.sha(path) for path in paths}
@@ -2569,12 +2570,13 @@ def controller_proof_receipt(directory, output, tool, advisory):
     if city:
         # Use the same authenticated final EDA export for the retimed wave
         # bridge and its SDRAM peer. The timing receipt is joined below.
-        from boards.de25nano.dreamcast import wet_area_netlist, wet_area_wave
+        from boards.de25nano.dreamcast import wet_area_netlist, wet_area_wave, wet_audio_cdc_topology
         model_root = model.parents[len(Path(ControllerFunctionalProof.ATOMS_REL).parts) - 1]
         net = wet_area_netlist.Netlist(vo, model, model_root / ControllerFunctionalProof.PRIMS_REL)
         try:
             require(net.digest == vo_sha, 'City wave handshake used a different netlist')
             function['wave_handshake'] = wet_area_wave.inspect(net, city=True)
+            function['audio_transfer'] = wet_audio_cdc_topology.inspect_city_function(net)
         finally:
             net.close()
     require(a.sha(vo) == vo_sha and bindings(directory) == fit and
@@ -2848,7 +2850,8 @@ def audio_cdc_receipt(directory, output, tool, findings, timing_digest):
 
     hashes = report_hashes()
     log = a.sha(output/'native.log')
-    proof = wet_audio_cdc_topology.inspect(reports, area=wet_routes_signoff.area_fit(before))
+    proof = wet_audio_cdc_topology.inspect(reports, area=wet_routes_signoff.area_fit(before),
+                                           city=wet_routes_signoff.city_fit(before))
     require(proof.get('control_chains') == 3 and proof.get('pcm_lanes') == 32 and
             report_hashes() == hashes and a.sha(output/'native.log') == log and
             a.sha(timing_receipt) == timing_digest and bindings(directory) == before and
@@ -2857,6 +2860,13 @@ def audio_cdc_receipt(directory, output, tool, findings, timing_digest):
     return {'policy': AUDIO_CDC_TOPOLOGY_POLICY, 'bindings': before, 'inputs': inputs,
             'command': audio_cdc_command(tool, output), 'native_log_sha256': log, 'reports_sha256': hashes,
             'audio_timing_receipt_sha256': timing_digest, 'findings': findings, 'proof': proof}
+
+
+def verify_city_audio_join(function, topology):
+    keys = {'control_chains', 'pcm_lanes', 'held_enable', 'capture_enable', 'held_sync_clear', 'source_hold_driver'}
+    require(topology is not None and set(function) == keys and
+            all(topology.get(k) == function[k] for k in keys),
+            'City PCM topology and fitted register equations disagree')
 
 
 def collect_audio_cdc(directory, output, tool, findings, timing_digest):
@@ -3069,6 +3079,8 @@ def verify(directory, review):
         findings.extend({**finding, 'basis': AUDIO_CDC_TOPOLOGY_POLICY,
                          'topology_receipt_sha256': audio_cdc_proof['receipt_sha256'],
                          'timing_receipt_sha256': aica_timing['receipt_sha256']} for finding in audio_cdc)
+    if wet_routes_signoff.city_fit(fit):
+        verify_city_audio_join(controller_ready['function']['audio_transfer'], audio_cdc_proof)
     return {'policy': POLICY, 'receipt_sha256': a.sha(output / 'receipt.json'),
             **({'aica_audio_timing': aica_timing} if aica_audio else {}),
             **({'audio_cdc_topology_proof': audio_cdc_proof} if audio_cdc_proof else {}),

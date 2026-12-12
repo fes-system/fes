@@ -266,8 +266,14 @@ Quartus retimed the host state into 13 registers. The checker explores the
 reset, cache hits, backpressure and replies. The registered launch drives
 one two-stage request synchronizer. Its second stage and the bulk FIFO
 release each have one physical receiver. The review joins their exact
-pin and timing records to the fitted state transitions. Passing these
-individual checks alone grants no package or hardware acceptance.
+pin and timing records to the fitted state transitions.
+
+The HDMI audio review traces all 32 held sample bits and the request,
+acknowledgement and mute synchronizers. It checks the active-low fitted
+mute state, request toggle and PCM capture equations against the final
+Verilog export, then matches the drivers to the physical pins in the
+independent audio timing review. Passing these individual checks alone
+grants no package or hardware acceptance.
 
 On the 6d area fit, Quartus retimes AICA frame route bit 0 of lane 1. Its
 package review checks the 16 × 9 register-transfer functions on a final

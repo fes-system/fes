@@ -40,6 +40,23 @@ class AreaFit(unittest.TestCase):
             path = ROOT/'cores/fes-common/rtl/sh4'/name
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
 
+    def test_city_pcm_transfer_requires_matching_cdc_and_functional_roles(self):
+        from boards.de25nano.dreamcast import signoff
+        p = audio_cdc.BASE
+        function = {'pcm_lanes': 32, 'control_chains': 3, 'source_hold_driver': p+'i14~1',
+                    'held_enable': p+audio_cdc.TAKE, 'held_sync_clear': p+audio_cdc.CLEAR,
+                    'capture_enable': p+audio_cdc.EQ}
+        physical = {**function, 'policy': signoff.AUDIO_CDC_TOPOLOGY_POLICY}
+        signoff.verify_city_audio_join(function, physical)
+        for key in function:
+            with self.subTest(key=key), patch.dict(physical, {key: None}):
+                with self.assertRaisesRegex(signoff.a.BuildError, 'register equations disagree'):
+                    signoff.verify_city_audio_join(function, physical)
+        with self.assertRaisesRegex(signoff.a.BuildError, 'register equations disagree'):
+            signoff.verify_city_audio_join({}, physical)
+        with self.assertRaisesRegex(ValueError, 'conflicting audio fit identities'):
+            audio_cdc.inspect(BOARD, area=True, city=True)
+
     def test_audio_guard_masks_depend_on_the_bound_physical_pins(self):
         guards = ((audio_cdc.EQ, ('DATAD', 'DATAE'), 0xFF0000FFFF0000FF),
                   (audio_cdc.TAKE, ('DATAC', 'DATAE'), 0x0F0FF0F00F0FF0F0),

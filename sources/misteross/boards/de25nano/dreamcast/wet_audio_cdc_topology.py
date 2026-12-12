@@ -1,4 +1,4 @@
-"""Exact c2cc physical control and bundled PCM crossing topology."""
+"""Exact physical control and bundled PCM crossing topology on reviewed wet fits."""
 from collections import defaultdict
 import hashlib
 import re
@@ -25,6 +25,10 @@ PINNED = {
 AREA = {
     'physical.tsv': (979, 'ba9799c12c15b24f9a823e2bf66d2c86138840ac3b31a1bbbc782020b3fdf904'),
     'timing.tsv': (2601, '361d2828601f7729cfaf214be32853d450476f25f271e3456f67401a6f0a9b5f'),
+}
+CITY = {
+    'physical.tsv': (971, '8ed44829a8d8a4ce547bc0b890b24383583cdbeee82e535ab89a8246189736ce'),
+    'timing.tsv': (2581, 'fa4c2b02be24efcfcca8f0eb3df11b25b44e060b79bd589f90b009ca2ec82af5'),
 }
 
 
@@ -54,9 +58,10 @@ def verify_guard(lut, pins, mask):
              'incorrect physical handshake LUT truth table')
 
 
-def inspect(report_dir, *, area=False):
+def inspect(report_dir, *, area=False, city=False):
     """Check native topology only. Caller authenticates source, fit and numeric timing."""
-    expected = AREA if area else PINNED
+    need(not (city and area), 'conflicting audio fit identities')
+    expected = CITY if city else AREA if area else PINNED
     need({p.name for p in report_dir.iterdir()} == expected.keys() and
          all((report_dir / n).is_file() and not (report_dir / n).is_symlink() for n in expected),
          'unexpected native report inventory')
@@ -139,13 +144,16 @@ def inspect(report_dir, *, area=False):
                        'launch_clock': launch, 'capture_clock': capture})
     ff_data('acknowledge', 'request_sync')
     bind('request', 'D', 'request~0')
-    bind('source_hold', 'D', 'i14~0')
+    bind('source_hold', 'D', 'i14~1' if city else 'i14~0')
 
     guards = {EQ: {'DATAD': 'ack_sync', 'DATAE': 'request'},
               TAKE: {'DATAC': 'acknowledge', 'DATAE': 'request_sync'}}
     if area:
         guards = {EQ: {'DATAC': 'request', 'DATAE': 'ack_sync'},
                   TAKE: {'DATAB': 'request_sync', 'DATAC': 'acknowledge'}}
+    if city:
+        guards = {EQ: {'DATAD': 'request', 'DATAE': 'ack_sync'},
+                  TAKE: {'DATAC': 'request_sync', 'DATAE': 'acknowledge'}}
     for lut, pins in guards.items():
         atom, kind, _ = atoms[lut]
         need(kind == 'LCELL_COMB' and set(inputs[atom]) == pins.keys(), 'extra handshake LUT input')
@@ -176,6 +184,55 @@ def inspect(report_dir, *, area=False):
     return {'control_chains': len(chains), 'pcm_lanes': len(lanes),
             'controls': chains, 'lanes': lanes, 'capture_enable': BASE + EQ,
             'held_enable': BASE + TAKE, 'held_sync_clear': BASE + CLEAR,
+            **({'source_hold_driver': BASE+'i14~1'} if city else {}),
             'guard_lut_masks': {lut: f'{mask:016X}' for lut, (_, mask) in sorted(masks.items())},
             'physical_inventory_sha256': expected['physical.tsv'][1],
             'timing_inventory_sha256': expected['timing.tsv'][1]}
+
+
+def inspect_city_function(net):
+    """Check the City register equations on the same final export as the controller.
+
+    The physical source_hold bit is active low. Treat serializer tick and
+    the wave service run enable as independent inputs on every edge.
+    """
+    b = net.b
+    def var(name):
+        return b.var(BASE+name)
+    muted = 'dreamcast_guest|console|wave_service|audio_muted~0'
+    tick = BASE+'serializer|sample_tick~1'
+    for name in (muted,tick):
+        net.cutpoints[net.cell(name)[2]['combout']] = name
+    net.signal.cache_clear()
+    live = b.both(b.var(muted),var('lock_source[1]'))
+    valid = b.both(live,var('rate|pair_valid'))
+    take = b.select(var('request_sync'),b.invert(var('acknowledge')),var('acknowledge'))
+    capture = b.select(var('ack_sync'),var('request'),b.invert(var('request')))
+
+    def verify(name, clock, data, enable=1, clear=0):
+        pll,index = PLL[clock]
+        pins = net.clocked(BASE+name,pll+'~O_OUT_CLK'+index)
+        need(net.cell(BASE+name)[1]['power_up']=='"low"', 'wrong audio power-up '+name)
+        for pin,want in [('d',data),('ena',enable),('sclr',clear)]:
+            need(net.signal(pins[pin])==want, 'wrong fitted audio equation '+name+'/'+pin)
+
+    for src,meta,sync,_,clk in CHAINS:
+        verify(meta,clk,var(src))
+        verify(sync,clk,var(meta))
+    toggle = b.both(capture,b.var(tick))
+    verify('request',AUDIO,b.select(toggle,b.invert(var('request')),var('request')))
+    verify('acknowledge',HOLLY,var('request_sync'))
+    verify('source_hold',HOLLY,b.both(live,b.either(var('source_hold'),b.both(take,valid))))
+    verify('pcm_current',AUDIO,capture)
+    for bit in range(32):
+        held = f'held_sample[{bit}]'
+        verify(held,HOLLY,var(f'rate|pair_{"r" if bit<16 else "l"}[{bit%16}]'),take,b.invert(valid))
+        verify(f'pcm[{bit}]',AUDIO,var(held),capture)
+    def driver(name,pin):
+        inverse,_,source = net.resolve(net.cell(BASE+name)[2][pin])
+        need(not inverse and source and source[1]=='combout', 'invalid City audio LUT driver '+name+'/'+pin)
+        return source[0]
+
+    return {'held_enable':driver('held_sample[0]','ena'),'capture_enable':driver('pcm[0]','ena'),
+            'held_sync_clear':driver('held_sample[0]','sclr'),
+            'pcm_lanes':32,'control_chains':len(CHAINS),'source_hold_driver':driver('source_hold','d')}
