@@ -2,7 +2,9 @@ package rooms
 
 import (
 	"fmt"
+	"image"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -11,6 +13,54 @@ import (
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 )
+
+func TestHomeReusesSettledFrameUntilVisibleChange(t *testing.T) {
+	opts, _ := scaleOptions(t, 1280, 720)
+	name := "Kit A"
+	opts.KitName = func() string { return name }
+	opts.ReducedMotion = true
+	r := newRoom(t, examplePack(t, "example.home"), opts)
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	r.work = &workMeter{}
+	var previous Frame
+	var call callWork
+	idle := stepUntil(t, r, func(f Frame) bool {
+		reused := len(f.Ops) > 0 && len(previous.Ops) > 0 && &f.Ops[0] == &previous.Ops[0]
+		if reused && frameHas(f, "1-10 of 4000") {
+			call = r.work.calls[len(r.work.calls)-1]
+			if r.CheckGlobal(`require("families").settled()`) == nil {
+				return true
+			}
+		}
+		previous = f
+		return false
+	})
+	t.Logf("settled Home with ten pending covers used %d instructions and %d ops", call.instructions, call.ops)
+	if call.kind != "draw" || call.instructions > 200 || call.ops != 0 || !slices.Equal(idle.Hits, previous.Hits) {
+		t.Fatal("idle Home rebuilt the shelf or lost pointer targets")
+	}
+	covers := r.TakeCoverRequests()
+	if len(covers) != 10 {
+		t.Fatalf("got %d cover requests", len(covers))
+	}
+	r.DeliverCover(covers[0], image.NewRGBA(image.Rect(0, 0, 8, 8)), nil)
+	stepUntil(t, r, func(f Frame) bool {
+		return slices.ContainsFunc(f.Ops, func(op Op) bool { return op.Image == coverPrefix+covers[0] })
+	})
+	name = "Kit B"
+	renamed := r.Step(r.last)
+	if !frameHas(renamed, name) || !frameHas(renamed, "▶") {
+		t.Fatal("kit name or steady focus missing after rename")
+	}
+	r.SetReducedMotion(false)
+	stepUntil(t, r, func(f Frame) bool { return !frameHas(f, "▶") && frameHas(f, name) })
+	r.Input("filter_next")
+	if !frameHas(r.Step(r.last), "A Open") {
+		t.Fatal("switching tabs left the old frame visible")
+	}
+}
 
 // homeWorkOptions is a kit Home showing all cores: eight kit cores, their
 // admitted computers, library titles and three recent titles.

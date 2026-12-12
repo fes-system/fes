@@ -3,6 +3,7 @@ package rooms
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +71,59 @@ func TestWelcomeDrawsAllSixFamiliesWithoutTileKeyboards(t *testing.T) {
 		t.Fatalf("six-family Welcome draw has %d ops; simplified intro marks should stay under 64", got)
 	}
 	t.Logf("six-family Welcome draw: %d ops", len(f.Ops))
+}
+
+// Keep cold draw, focus changes and a settled tick separate. A kit can
+// spend most of its first callback waiting for storage, so bound the work
+// here and use the frame trace for wall time on the actual device.
+func TestWelcomeDrawWork(t *testing.T) {
+	pack := examplePack(t, "example.welcome")
+	opts := Options{Setup: Setup{Step: 1, Steps: 4}, KitName: func() string { return "CBL" }}
+	r := newRoom(t, pack, opts)
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	r.work = &workMeter{}
+	draw := func(maxMeasures int, maxInstructions uint64) Frame {
+		t.Helper()
+		before := r.measures
+		f := r.Step(time.Now())
+		if err := r.Err(); err != nil {
+			t.Fatal(err)
+		}
+		call := r.work.calls[len(r.work.calls)-1]
+		n := r.measures - before
+		t.Logf("Welcome draw: %d measurements, %d instructions, %d ops, %v", n, call.instructions, call.ops, r.LastStep().Draw)
+		if call.kind != "draw" || n > maxMeasures || call.instructions > maxInstructions {
+			t.Fatalf("draw exceeded %d measurements or %d instructions", maxMeasures, maxInstructions)
+		}
+		return f
+	}
+	first := draw(10, 2400)
+	if countKinds(first)[OpImage] != 4 || len(first.Hits) != 2 {
+		t.Fatal("first frame needs the four embedded icons and both buttons")
+	}
+	if settled := draw(0, 40); &settled.Ops[0] != &first.Ops[0] {
+		t.Fatal("unchanged Welcome did not reuse its frame")
+	}
+	r.Input("right")
+	if !strings.Contains(frameText(draw(0, 2200)), "Skip goes straight to Home.") {
+		t.Fatal("Skip hint did not follow focus")
+	}
+	r.Input("left")
+	if !reflect.DeepEqual(first, draw(0, 2200)) {
+		t.Fatal("returning focus changed the Continue frame")
+	}
+	r.Resize(800, 480)
+	compact := draw(10, 2400)
+	opts.Width, opts.Height = 800, 480
+	fresh := newRoom(t, pack, opts)
+	if err := fresh.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(compact, fresh.Step(time.Now())) {
+		t.Fatal("resized Welcome differs from a fresh compact layout")
+	}
 }
 
 func TestReadyListsFamiliesAndPublishesFinishAndBack(t *testing.T) {

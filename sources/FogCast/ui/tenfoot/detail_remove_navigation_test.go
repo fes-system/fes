@@ -92,10 +92,13 @@ func TestReleaseHomeLibraryRemovesOnlyDisplayedCoreEntry(t *testing.T) {
 	openKitHomeSystems(t, app)
 	focusSystemsTile(t, app, "Sinclair ZX81", func(Snapshot) bool { return true })
 	app.HandleCommand(CmdSelect, time.Now())
-	// The family tile opens the core screen; Expansions opens the workshop.
-	s := waitFor(t, app, "Sinclair core screen", func(s Snapshot) bool {
-		return s.Room.Open && s.Room.ID == coreRoomID && !s.FirmwareCard.Open && roomHit(s, "expansions").ID != ""
+	// The family tile opens the system view; Expansions, under its Y menu,
+	// opens the workshop.
+	waitFor(t, app, "Sinclair system view", func(s Snapshot) bool {
+		return s.Room.Open && s.Room.ID == coreRoomID && !s.FirmwareCard.Open && roomHit(s, "drive").ID != "" && roomTextHas(s, "Y Menu")
 	})
+	app.HandleCommand(CmdSearch, time.Now())
+	s := waitFor(t, app, "Sinclair system view menu", func(s Snapshot) bool { return roomHit(s, "expansions").ID != "" })
 	at := roomHitCenter(s, "expansions")
 	app.PointerClick(at[0], at[1], time.Now())
 	s = waitFor(t, app, "Sinclair setup", func(s Snapshot) bool {

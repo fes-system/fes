@@ -24,23 +24,7 @@ var disarmStaleReboot = rebootguard.DisarmStale
 var cancelReboot = func(handle *rebootguard.Armed) error { return handle.Cancel() }
 var runReboot = func(ctx context.Context) error { return exec.CommandContext(ctx, rebootCommand).Run() }
 
-func guardedReboot(parent context.Context) error {
-	// finish has already committed to rebooting after flushing the response. A
-	// client disconnect during the bounded watchdog handover must not drop the
-	// reboot request (which would abort the activation), so detach cancellation.
-	ctx := context.WithoutCancel(parent)
-	cancel := armRebootBackstop(ctx, "appliance")
-	err := runReboot(ctx)
-	if err != nil {
-		cancel()
-	}
-	return err
-}
-
-// startRecoveryReboot keeps the existing asynchronous recovery command, with
-// the same backstop as an appliance update. Invalid/canceled requests never arm
-// it. Once armed, command lifetime is independent of the HTTP caller.
-func startRecoveryReboot(parent context.Context, path string) error {
+func checkRebootCommand(parent context.Context, path string) error {
 	if err := parent.Err(); err != nil {
 		return err
 	}
@@ -48,7 +32,36 @@ func startRecoveryReboot(parent context.Context, path string) error {
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		return errors.New("recovery reboot command is unavailable")
 	}
-	if err := parent.Err(); err != nil {
+	return parent.Err()
+}
+
+func guardedRebootFor(parent context.Context, path, purpose string) error {
+	// finish has already committed to rebooting after flushing the response. A
+	// client disconnect during the bounded watchdog handover must not drop the
+	// reboot request (which would abort the activation), so detach cancellation.
+	ctx := context.WithoutCancel(parent)
+	cancel := armRebootBackstop(ctx, purpose)
+	var err error
+	if path == "" || path == rebootCommand {
+		err = runReboot(ctx)
+	} else {
+		err = exec.CommandContext(ctx, path).Run()
+	}
+	if err != nil {
+		cancel()
+	}
+	return err
+}
+
+func guardedReboot(parent context.Context) error {
+	return guardedRebootFor(parent, rebootCommand, "appliance")
+}
+
+// startRecoveryReboot keeps the existing asynchronous recovery command, with
+// the same backstop as an appliance update. Invalid/canceled requests never arm
+// it. Once armed, command lifetime is independent of the HTTP caller.
+func startRecoveryReboot(parent context.Context, path string) error {
+	if err := checkRebootCommand(parent, path); err != nil {
 		return err
 	}
 	cancel := armRebootBackstop(context.WithoutCancel(parent), "development")

@@ -62,6 +62,9 @@ func (c *TargetController) deliverLocal(ctx context.Context, frame protocol.Inpu
 		return nil
 	}
 	defer c.lifecycle.Unlock()
+	if c.onLocalLifecycleLocked != nil {
+		c.onLocalLifecycleLocked()
+	}
 	guard := func(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err

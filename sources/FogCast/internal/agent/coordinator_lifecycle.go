@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -374,6 +375,51 @@ func (c *Coordinator) RebootDevelopment(parent context.Context) (protocol.Status
 		return c.Status(), apiErr
 	}
 	return c.Status(), nil
+}
+
+// PrepareKitReboot validates idle state and reboot readiness under the exclusive
+// transition lock, returning a finish function to invoke after flushing 202 Accepted.
+func (c *Coordinator) PrepareKitReboot(ctx context.Context) (func(context.Context) error, *protocol.APIError) {
+	c.record(flightdiag.KindFenceRecovery, "warn", map[string]any{"operation": "kit_reboot"})
+	if !c.beginContext(ctx) {
+		return nil, &protocol.APIError{Code: protocol.CodeBusy, Message: "another launch or stop transition is running"}
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(c.end) }
+	if ctx != nil && ctx.Err() != nil {
+		release()
+		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit reboot request was canceled"}
+	}
+	if c.Status().State != protocol.StateIdle {
+		release()
+		return nil, &protocol.APIError{Code: protocol.CodeBusy, Message: "kit reboot requires an idle kit"}
+	}
+	if c.kitRebootPrepare == nil || c.kitRebootRun == nil {
+		release()
+		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit reboot is unavailable"}
+	}
+	if err := c.kitRebootPrepare(ctx); err != nil {
+		release()
+		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit reboot is unavailable"}
+	}
+	var finishOnce sync.Once
+	var finishErr error
+	finish := func(finishCtx context.Context) error {
+		finishOnce.Do(func() {
+			if finishCtx != nil && finishCtx.Err() != nil {
+				finishErr = finishCtx.Err()
+				release()
+				return
+			}
+			if finishErr = c.kitRebootRun(finishCtx); finishErr != nil {
+				release()
+				return
+			}
+			// A successful reboot request retains the transition until process death.
+		})
+		return finishErr
+	}
+	return finish, nil
 }
 
 func cloneStatus(status protocol.Status) protocol.Status {

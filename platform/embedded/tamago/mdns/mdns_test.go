@@ -21,6 +21,7 @@ type wireEndpoint struct {
 	hub    *wireHub
 	id     int
 	mu     sync.Mutex
+	sendMu sync.RWMutex
 	nextID uint64
 	taps   map[uint64]func([]byte)
 	sent   [][]byte
@@ -48,6 +49,8 @@ func (h *wireHub) newEndpoint() *wireEndpoint {
 }
 
 func (e *wireEndpoint) SendRawFrame(frame []byte) error {
+	e.sendMu.RLock()
+	defer e.sendMu.RUnlock()
 	if e.paused.Load() {
 		return network.ErrPaused
 	}
@@ -91,6 +94,18 @@ func (e *wireEndpoint) AddTap(fn func([]byte)) func() {
 		delete(e.taps, id)
 		e.mu.Unlock()
 	}
+}
+
+func (e *wireEndpoint) pauseAndDrain() {
+	e.paused.Store(true)
+	e.sendMu.Lock()
+	e.sendMu.Unlock()
+}
+
+func (e *wireEndpoint) tapCount() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.taps)
 }
 
 func (e *wireEndpoint) Err() error { return nil }
@@ -387,13 +402,6 @@ func TestBrowseExpiresStaleRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rCtx, rCancel := context.WithCancel(context.Background())
-	defer rCancel()
-	if err := resp.Start(rCtx); err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Stop()
-
 	var clockMu sync.Mutex
 	fakeNow := time.Date(2026, time.November, 26, 12, 0, 0, 0, time.UTC)
 	nowFn := func() time.Time {
@@ -402,41 +410,61 @@ func TestBrowseExpiresStaleRecords(t *testing.T) {
 		return fakeNow
 	}
 
-	// Stop the responder after its first announcement, then advance fakeNow
-	// beyond the one-second TTL so Browse must prune the received records.
 	bCtx, bCancel := context.WithCancel(context.Background())
 	defer bCancel()
-	var announced atomic.Bool
+	type browseResult struct {
+		got []DiscoveredService
+		err error
+	}
+	browseDone := make(chan browseResult, 1)
 	go func() {
-		deadline := time.NewTimer(3 * time.Second)
-		defer deadline.Stop()
-		ticker := time.NewTicker(5 * time.Millisecond)
-		defer ticker.Stop()
-		for resp.Stats().Announcements == 0 {
-			select {
-			case <-deadline.C:
-				bCancel()
-				return
-			case <-ticker.C:
-			}
-		}
-		announced.Store(true)
-		rCancel()
-		clockMu.Lock()
-		fakeNow = fakeNow.Add(2 * time.Second)
-		clockMu.Unlock()
-		bCancel()
+		got, err := Browse(bCtx, clientEP, BrowseConfig{
+			LocalMAC:      [6]byte{0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0x22},
+			LocalIP:       netip.MustParseAddr("192.0.2.99"),
+			QueryInterval: 10 * time.Millisecond,
+			StopOnFirst:   false,
+			Now:           nowFn,
+		}, FogCastServiceType)
+		browseDone <- browseResult{got: got, err: err}
 	}()
 
-	got, err := Browse(bCtx, clientEP, BrowseConfig{
-		LocalMAC:      [6]byte{0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0x22},
-		LocalIP:       netip.MustParseAddr("192.0.2.99"),
-		QueryInterval: 10 * time.Millisecond,
-		StopOnFirst:   false,
-		Now:           nowFn,
-	}, FogCastServiceType)
-	if !announced.Load() || !errors.Is(err, context.Canceled) || len(got) != 0 {
-		t.Fatalf("expected expired record to be pruned on Browse completion: got=%+v err=%v", got, err)
+	waitFor(t, 3*time.Second, func() bool { return clientEP.tapCount() > 0 }, "Browse tap registration")
+
+	rCtx, rCancel := context.WithCancel(context.Background())
+	defer rCancel()
+	if err := resp.Start(rCtx); err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Stop()
+
+	// Wait for the first announcement, pause and drain serverEP so no later
+	// query reply can refresh Browse's cache, then advance fakeNow past TTL=1s.
+	waitFor(t, 3*time.Second, func() bool { return resp.Stats().Announcements > 0 }, "first announcement")
+	serverEP.pauseAndDrain()
+	rCancel()
+	clockMu.Lock()
+	fakeNow = fakeNow.Add(2 * time.Second)
+	clockMu.Unlock()
+	bCancel()
+
+	res := <-browseDone
+	if !errors.Is(res.err, context.Canceled) || len(res.got) != 0 {
+		t.Fatalf("expected expired record to be pruned on Browse completion: got=%+v err=%v", res.got, res.err)
+	}
+}
+
+func waitFor(t *testing.T, timeout time.Duration, cond func() bool, what string) {
+	t.Helper()
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for !cond() {
+		select {
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for %s", what)
+		case <-ticker.C:
+		}
 	}
 }
 

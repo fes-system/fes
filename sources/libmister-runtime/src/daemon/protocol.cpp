@@ -619,13 +619,21 @@ Error ParseHdmiPrShell(const json::Value& root, HdmiPrShellAction action, Reques
 	auto& req = parsed->hdmi_pr_shell;
 	req.action = action;
 	if (action == HdmiPrShellAction::start) {
-		const char* const fields[] = {"protocol", "operation", "bundle_path"};
-		const std::string* bundle = nullptr;
-		if (!HasOnly(root, fields, 3, &error) || !StringMember(root, "bundle_path", &bundle, &error))
-			return error;
-		if (!Path(*bundle))
-			return Invalid("hdmi_pr_shell_start requires a valid bundle_path");
-		req.bundle_path = *bundle;
+		const char* const fields[] = {"protocol", "operation", "bundle_path", "package_id"};
+		if (!HasOnly(root, fields, 4, &error)) return error;
+		const std::string *bundle = nullptr, *pkg_id = nullptr;
+		if (Find(root, "bundle_path")) {
+			if (!StringMember(root, "bundle_path", &bundle, &error)) return error;
+			if (!Path(*bundle)) return Invalid("hdmi_pr_shell_start requires a valid bundle_path");
+			req.bundle_path = *bundle;
+		}
+		if (Find(root, "package_id")) {
+			if (!StringMember(root, "package_id", &pkg_id, &error)) return error;
+			if (!PackageID(*pkg_id)) return Invalid("hdmi_pr_shell_start requires a valid package_id");
+			req.package_id = *pkg_id;
+		}
+		if (req.bundle_path.empty() && req.package_id.empty())
+			return Invalid("hdmi_pr_shell_start requires bundle_path or package_id");
 	} else if (action == HdmiPrShellAction::switch_persona) {
 		const char* const fields[] = {"protocol", "operation", "persona", "requires_hps_window"};
 		const std::string* persona = nullptr;

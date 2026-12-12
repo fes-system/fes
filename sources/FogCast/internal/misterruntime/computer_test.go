@@ -505,16 +505,17 @@ func (c runtimeInputStatusControl) Protocol2Status(context.Context) (Protocol2Re
 	return c.status, nil
 }
 
-func TestObserveRuntimeInputRequiresOneValidCurrentStatus(t *testing.T) {
+func TestObserveRuntimeStatusRequiresOneValidCurrentInputIdentity(t *testing.T) {
 	status := computerResponse(t)
 	runtime := NewRuntime(runtimeInputStatusControl{status: status}, "", 0, 0)
-	identity, err := runtime.ObserveRuntimeInput(context.Background())
+	live, err := runtime.ObserveRuntimeStatus(context.Background())
+	identity := live.RuntimeInput
 	if err != nil || identity == nil || identity.RuntimeInstance != *status.RuntimeInstance || identity.PackageID != status.ActivePackage.PackageID || identity.Generation != *status.Generation {
 		t.Fatalf("identity=%+v err=%v", identity, err)
 	}
 	status.RuntimeInstance = nil
 	runtime = NewRuntime(runtimeInputStatusControl{status: status}, "", 0, 0)
-	if _, err := runtime.ObserveRuntimeInput(context.Background()); err == nil {
+	if _, err := runtime.ObserveRuntimeStatus(context.Background()); err == nil {
 		t.Fatal("missing instance accepted")
 	}
 }

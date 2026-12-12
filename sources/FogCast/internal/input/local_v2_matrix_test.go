@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -298,21 +299,16 @@ func TestMatrixLocalQueuedTransitionFencesBeforeWrite(t *testing.T) {
 	sink.mu.Lock()
 	code, _ := hidkeys.Code(4)
 	frame := protocol.InputFrame{Device: uint8(remoteinput.DeviceKeyboard), Kind: uint8(remoteinput.KindKey), Action: uint8(remoteinput.ActionPress), Code: uint16(code)}
+	locked := make(chan struct{})
+	var lockedOnce sync.Once
+	f.c.onLocalLifecycleLocked = func() { lockedOnce.Do(func() { close(locked) }) }
 	result := make(chan error, 1)
 	go func() { result <- f.c.deliverLocal(context.Background(), frame) }()
-	deadline := time.After(time.Second)
-	for {
-		if !f.c.lifecycle.TryLock() {
-			break
-		}
-		f.c.lifecycle.Unlock()
-		select {
-		case <-deadline:
-			sink.mu.Unlock()
-			t.Fatal("local frame did not acquire lifecycle")
-		default:
-			time.Sleep(time.Millisecond)
-		}
+	select {
+	case <-locked:
+	case err := <-result:
+		sink.mu.Unlock()
+		t.Fatalf("local frame returned before acquiring lifecycle: %v", err)
 	}
 	finish := f.c.beginLifecycleTransition()
 	sink.mu.Unlock()

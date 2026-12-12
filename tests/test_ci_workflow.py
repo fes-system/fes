@@ -114,9 +114,13 @@ class ParentWorkflowTests(unittest.TestCase):
             '      - name: Run selected parent partition\n', 1)[0]
         self.assertIn("if: matrix.partition == 'software'", step)
         self.assertIn('timeout --signal=TERM --kill-after=30s 600s', step)
-        self.assertIn('install --no-install-recommends -y mtools verilator', step)
+        self.assertIn('install --no-install-recommends -y mtools', step)
+        self.assertNotIn('install --no-install-recommends -y mtools verilator', parent)
+        self.assertIn('actions/cache@', step)
+        self.assertIn("hashFiles('scripts/ci_verilator.sh')", step)
+        self.assertIn('bash scripts/ci_verilator.sh "$RUNNER_TEMP/fes-verilator" "$RUNNER_TEMP/fes-verilator-build"', step)
         self.assertIn('mformat -V', step)
-        self.assertIn('verilator --version', step)
+        self.assertIn('verilator" --version', step)
 
     def test_pcxt_com_nightly_is_main_only_and_reports_failure(self):
         repository = Path(__file__).resolve().parents[1]

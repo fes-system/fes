@@ -24,8 +24,9 @@ func (*runtimeInputTestRuntime) RecoverDevelopment(context.Context) (string, *pr
 	return "", nil
 }
 func (*runtimeInputTestRuntime) Stop(context.Context) (string, *protocol.APIError) { return "", nil }
-func (r *runtimeInputTestRuntime) ObserveRuntimeInput(ctx context.Context) (*protocol.RuntimeInputIdentity, error) {
-	return r.observe(ctx)
+func (r *runtimeInputTestRuntime) ObserveRuntimeStatus(ctx context.Context) (protocol.Status, error) {
+	identity, err := r.observe(ctx)
+	return protocol.Status{State: protocol.StateActive, RuntimeInput: identity}, err
 }
 
 func TestFreshRuntimeInputStatusRejectsStaleAndBusy(t *testing.T) {
@@ -141,4 +142,48 @@ func TestStatusClonePreservesExplicitEmptyInterfaceList(t *testing.T) {
 	if cloneStatus(status).CorePackage.ActiveInterfaces==nil {t.Fatal("explicit empty interface list became unknown")}
 	status.CorePackage.ActiveInterfaces=nil
 	if cloneStatus(status).CorePackage.ActiveInterfaces!=nil {t.Fatal("unknown interface list became explicit")}
+}
+
+type liveFaultRuntime struct {
+	runtimeInputTestRuntime
+	live protocol.Status
+	duringRead func()
+}
+
+func (r *liveFaultRuntime) ObserveRuntimeStatus(context.Context) (protocol.Status, error) {
+	if r.duringRead != nil {
+		r.duringRead()
+	}
+	return r.live, nil
+}
+
+func TestDreamcastFaultObservationStaysWithinSession(t *testing.T) {
+	fault := protocol.Status{State: protocol.StateIdle, LastError: &protocol.APIError{Code: protocol.CodeDreamcastMemoryFault}}
+	rt := &liveFaultRuntime{live: fault}
+	c := New(rt, 0, 0)
+	read := func() protocol.Status { return c.StatusWithRuntimeInput(context.Background()) }
+	c.set(protocol.Status{State: protocol.StateActive, CorePackage: &protocol.CorePackageStatus{ProgrammingProfile: "de25-linux-computer-v1"}})
+	if got := read(); got.LastError != nil || got.State != protocol.StateActive {
+		t.Fatalf("replaced another session %+v", got)
+	}
+	c.set(protocol.Status{State: protocol.StateActive, CorePackage: &protocol.CorePackageStatus{ProgrammingProfile: "de25-linux-dreamcast-v1"}})
+	if got := read(); got.LastError == nil || got.State != protocol.StateIdle || got.CorePackage != nil {
+		t.Fatalf("retired package still advertised %+v", got)
+	}
+	c.set(protocol.Status{State: protocol.StateIdle})
+	rt.duringRead = func() {
+		if !c.begin() {
+			t.Fatal("observation blocked the transition")
+		}
+		c.end()
+	}
+	if got := read(); got.LastError != nil {
+		t.Fatal("published old fault across a transition")
+	}
+	rt.duringRead = nil
+	c.set(fault)
+	rt.live = protocol.Status{State: protocol.StateIdle}
+	if got := read(); got.LastError != nil {
+		t.Fatal("reconciled error survived a new clean observation")
+	}
 }

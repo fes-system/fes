@@ -315,3 +315,74 @@ func TestVolumeAttachWritableExt4MountAndRemount(t *testing.T) {
 		}
 	}
 }
+
+func TestRefreshMBRAndReplaceWritableMount(t *testing.T) {
+	mke2fs := findStorageTool("mke2fs")
+	if mke2fs == "" {
+		t.Skip("mke2fs not installed")
+	}
+	ctx := context.Background()
+	const (
+		totalSectors = 160000
+		fatStart     = 2048
+		fatCount     = 66600
+		p3Start      = uint64(70000)
+		p3Count      = uint64(32768) // 16 MiB initially, leaving trailing space
+	)
+	card := newSyntheticFATCard(0x7a, totalSectors, fatStart, fatCount, 0x0c, false)
+
+	p3Path := filepath.Join(t.TempDir(), "p3.ext4")
+	f, err := os.OpenFile(p3Path, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(int64(p3Count) * block.SectorSize); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if out, err := exec.Command(mke2fs, "-t", "ext4", "-F", "-m", "0", "-b", "4096", "-L", "FESDATA3", p3Path).CombinedOutput(); err != nil {
+		t.Fatalf("mke2fs: %v\n%s", err, string(out))
+	}
+	p3Raw, err := os.ReadFile(p3Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mbr := card.data[0]
+	row3 := mbr[446+32 : 462+32]
+	row3[4] = 0x83
+	binary.LittleEndian.PutUint32(row3[8:], uint32(p3Start))
+	binary.LittleEndian.PutUint32(row3[12:], uint32(p3Count))
+	card.data[0] = mbr
+	if err := card.WriteSectors(p3Start, p3Raw); err != nil {
+		t.Fatal(err)
+	}
+
+	vol, err := MountAppliance(ctx, card, AppliancePolicy{AllowAdditionalPartitions: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rwExt4, err := ext4.MountPartitionByLabel(card, "FESDATA3", ext4.Options{Writable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vol.AttachWritableMount("fesdata3", rwExt4); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate MBR p3 expansion and verify Check fails until RefreshMBR is called.
+	binary.LittleEndian.PutUint32(mbr[478+12:478+16], uint32(p3Count)+16384)
+	card.data[0] = mbr
+	if err := vol.Check(ctx); err == nil {
+		t.Fatal("expected Check to fail before RefreshMBR")
+	}
+	if err := vol.RefreshMBR(ctx); err != nil {
+		t.Fatalf("RefreshMBR: %v", err)
+	}
+	if err := vol.Check(ctx); err != nil {
+		t.Fatalf("Check after RefreshMBR: %v", err)
+	}
+	if err := vol.ReplaceWritableMount("fesdata3", rwExt4); err != nil {
+		t.Fatalf("ReplaceWritableMount: %v", err)
+	}
+}

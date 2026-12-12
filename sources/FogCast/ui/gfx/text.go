@@ -349,15 +349,23 @@ func LayoutText(face font.Face, text string) TextLine {
 	line := TextLine{Advance: dot.Round()}
 	if !ink.Empty() {
 		m := &Mask{W: ink.Dx(), H: ink.Dy(), Pix: make([]byte, ink.Dx()*ink.Dy())}
+		right := 0
 		for _, p := range glyphs {
 			r := p.g.rect.Add(p.at).Sub(ink.Min)
 			for y := 0; y < r.Dy(); y++ {
-				row := m.Pix[(r.Min.Y+y)*m.W+r.Min.X:]
-				for x, m2 := range p.g.pix[y*r.Dx() : (y+1)*r.Dx()] {
+				row := m.Pix[(r.Min.Y+y)*m.W+r.Min.X : (r.Min.Y+y)*m.W+r.Max.X]
+				src := p.g.pix[y*r.Dx() : (y+1)*r.Dx()]
+				// Beyond all previous glyphs the line is still transparent.
+				if r.Min.X >= right {
+					copy(row, src)
+					continue
+				}
+				for x, m2 := range src {
 					m1 := uint32(row[x])
 					row[x] = uint8(m1 + uint32(m2)*(255-m1)/255)
 				}
 			}
+			right = max(right, r.Max.X)
 		}
 		line.Mask, line.Origin = m, ink.Min
 	}
@@ -407,14 +415,23 @@ func glyphLocked(face font.Face, r rune) *glyph {
 	// Like font.Drawer, draw what the face returns for a rune it lacks:
 	// its .notdef box.
 	dr, mask, maskp, advance, _ := face.Glyph(fixed.Point26_6{}, r)
-	if mask == nil {
+	if mask == nil || dr.Empty() {
 		dr = image.Rectangle{}
 	}
 	g := &glyph{rect: dr, pix: make([]byte, dr.Dx()*dr.Dy()), advance: advance}
-	for y := 0; y < dr.Dy(); y++ {
-		for x := 0; x < dr.Dx(); x++ {
-			_, _, _, a := mask.At(maskp.X+x, maskp.Y+y).RGBA()
-			g.pix[y*dr.Dx()+x] = uint8(a >> 8)
+	// OpenType returns an Alpha whose storage the face reuses on the
+	// next Glyph. Copy the coverage while it is still valid.
+	if a, ok := mask.(*image.Alpha); ok && dr.Sub(dr.Min).Add(maskp).In(a.Bounds()) {
+		for y := 0; y < dr.Dy(); y++ {
+			off := a.PixOffset(maskp.X, maskp.Y+y)
+			copy(g.pix[y*dr.Dx():], a.Pix[off:off+dr.Dx()])
+		}
+	} else {
+		for y := 0; y < dr.Dy(); y++ {
+			for x := 0; x < dr.Dx(); x++ {
+				_, _, _, a := mask.At(maskp.X+x, maskp.Y+y).RGBA()
+				g.pix[y*dr.Dx()+x] = uint8(a >> 8)
+			}
 		}
 	}
 	if len(glyphs) >= maxGlyphs {

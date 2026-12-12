@@ -29,6 +29,7 @@ type programTarget struct {
 type TargetServiceOptions struct {
 	BootSwitch         agentapi.BootSwitcher
 	OnBootSwitchReboot func()
+	StorageExpander    agentapi.StorageExpander
 }
 
 // NewTargetService publishes the running native launcher on its controlled
@@ -54,6 +55,7 @@ func (s *ProgramService) NewTargetServiceWithOptions(endpoint agentapi.Endpoint,
 		Endpoint: endpoint, Port: config.Port, TargetID: config.TargetID, Token: config.Token,
 		Controller: target, KitLease: programKitLease{target}, ReadOnly: true,
 		BootSwitch: opts.BootSwitch, OnBootSwitchReboot: opts.OnBootSwitchReboot,
+		StorageExpander: opts.StorageExpander,
 		AdvertiseMDNS: true, OnError: onError,
 	})
 }
@@ -161,6 +163,7 @@ func (b *ProgramBackend) NewControllableTargetServiceWithOptions(endpoint agenta
 		ReadOnly:           false,
 		BootSwitch:         opts.BootSwitch,
 		OnBootSwitchReboot: opts.OnBootSwitchReboot,
+		StorageExpander:    opts.StorageExpander,
 		AdvertiseMDNS:      true,
 		OnError:            onError,
 	})

@@ -174,6 +174,9 @@ type Options struct {
 // launcher calls every method while holding its own state lock. Only
 // DeliverCover may be called from another goroutine.
 type Instance struct {
+	// modal is set by room.modal while the room shows a menu of its own:
+	// the launcher then gives it Back and Details (see Modal).
+	modal  bool
 	pack   Pack
 	opts   Options
 	budget Budget
@@ -216,6 +219,8 @@ type Instance struct {
 	gameVersion  map[string]uint64
 	gameEpoch    uint64
 	images       map[string]*Image
+	stdlibImages map[string]*stdlibIcon // process-wide embedded icon decoders
+	prefetch     map[string]func() Image
 	store        *store
 	logs         []string
 
@@ -447,10 +452,14 @@ func (r *Instance) Load() error {
 	if _, err := r.call(fn, r.budget.Load, 0); err != nil {
 		return r.fail(fmt.Errorf("%s chunk: %w", r.pack.Main, err))
 	}
-	r.loaded = true
 	if err := r.callGlobal("load", r.budget.Load); err != nil {
 		return r.fail(err)
 	}
+	for _, decode := range r.prefetch {
+		decode()
+	}
+	r.prefetch = nil
+	r.loaded = true
 	return nil
 }
 

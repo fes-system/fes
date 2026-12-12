@@ -53,6 +53,7 @@ const (
 	CodeUnsupportedOperation ErrorCode = "UNSUPPORTED_OPERATION"
 	CodeInvalidROMPath       ErrorCode = "INVALID_ROM_PATH"
 	CodeMiSTerUnavailable    ErrorCode = "MISTER_UNAVAILABLE"
+	CodeDreamcastMemoryFault ErrorCode = "DREAMCAST_MEMORY_FAULT"
 	CodeCoreTimeout          ErrorCode = "CORE_TIMEOUT"
 	CodeInternal             ErrorCode = "INTERNAL"
 	CodeUnrecognizedCore     ErrorCode = "UNRECOGNIZED_CORE"
@@ -67,6 +68,20 @@ const (
 	CodeVersionMismatch      ErrorCode = "VERSION_MISMATCH"
 	CodeTargetNotFound       ErrorCode = "TARGET_NOT_FOUND"
 )
+
+// DreamcastMemoryNotice gives the same safe guidance on status and session
+// surfaces. Only a verified return to idle permits a fresh launch.
+func DreamcastMemoryNotice(state State) string {
+	switch state {
+	case StateStopping:
+		return "Dreamcast memory fault. Returning to MENU."
+	case StateIdle:
+		return "Dreamcast memory fault. Launch again to restart from the beginning."
+	case StateFailed:
+		return "Dreamcast memory fault. MENU recovery failed. Restart the kit."
+	}
+	return ""
+}
 
 type APIError struct {
 	Cause error `json:"-"`

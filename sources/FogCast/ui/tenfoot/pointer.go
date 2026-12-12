@@ -555,6 +555,7 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 			return
 		}
 		if a.room != nil && hit.KeyID != "" && a.room.Err() == nil {
+			a.roomStartup = roomStartup{}
 			a.room.Activate(hit.KeyID)
 			a.applyRoomActionsLocked()
 			if a.room != nil {

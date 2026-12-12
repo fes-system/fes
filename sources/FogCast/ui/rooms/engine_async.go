@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+	"sync"
 
 	lua "github.com/yuin/gopher-lua"
 )
@@ -229,11 +230,7 @@ func (r *Instance) luaRequire(L *lua.LState) int {
 	if r.loading[name] {
 		L.RaiseError("require %q: circular dependency", name)
 	}
-	src, chunk, err := r.resolveModule(name)
-	if err != nil {
-		L.RaiseError("require %q: %s", name, err.Error())
-	}
-	fn, err := L.Load(bytes.NewReader(src), chunk)
+	fn, err := r.loadModule(name)
 	if err != nil {
 		L.RaiseError("require %q: %s", name, err.Error())
 	}
@@ -254,20 +251,32 @@ func (r *Instance) luaRequire(L *lua.LState) int {
 	return 1
 }
 
-// resolveModule maps "widgets.grid" to the embedded stdlib, else to
+// Only embedded modules have immutable source. Share their read-only Lua
+// bytecode across rooms, never functions, globals or module return values.
+var stdlibCode sync.Map // full embedded path -> *lua.FunctionProto
+
+// loadModule maps "widgets.grid" to the embedded stdlib, else to
 // <pack>/widgets/grid.lua. Module names never escape the pack.
-func (r *Instance) resolveModule(name string) ([]byte, string, error) {
+func (r *Instance) loadModule(name string) (*lua.LFunction, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || strings.Contains(name, "/") || strings.Contains(name, "..") {
-		return nil, "", errors.New("invalid module name")
+		return nil, errors.New("invalid module name")
 	}
 	rel := strings.ReplaceAll(name, ".", "/") + ".lua"
-	if data, err := fs.ReadFile(stdlibFS, "stdlib/"+rel); err == nil {
-		return data, "stdlib/" + rel, nil
+	chunk := "stdlib/" + rel
+	if proto, ok := stdlibCode.Load(chunk); ok {
+		return r.L.NewFunctionFromProto(proto.(*lua.FunctionProto)), nil
+	}
+	if data, err := fs.ReadFile(stdlibFS, chunk); err == nil {
+		fn, err := r.L.Load(bytes.NewReader(data), chunk)
+		if err == nil {
+			stdlibCode.Store(chunk, fn.Proto)
+		}
+		return fn, err
 	}
 	data, err := readPackFile(r.pack.FS, rel, maxSourceBytes)
 	if err != nil {
-		return nil, "", fmt.Errorf("module not found in stdlib or room (%v)", err)
+		return nil, fmt.Errorf("module not found in stdlib or room (%v)", err)
 	}
-	return data, r.pack.ID + "/" + rel, nil
+	return r.L.Load(bytes.NewReader(data), r.pack.ID+"/"+rel)
 }

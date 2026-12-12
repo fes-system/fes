@@ -37,11 +37,15 @@ func (c *Client) HdmiPrShell(ctx context.Context, req protocol.HdmiPrShellReques
 	var payload any
 	switch req.Action {
 	case "start":
+		if req.BundlePath == "" && req.PackageID == "" {
+			return Protocol2Response{}, status, errInvalidRuntimeRequest
+		}
 		payload = struct {
 			Protocol   int    `json:"protocol"`
 			Operation  string `json:"operation"`
-			BundlePath string `json:"bundle_path"`
-		}{2, op, req.BundlePath}
+			BundlePath string `json:"bundle_path,omitempty"`
+			PackageID  string `json:"package_id,omitempty"`
+		}{2, op, req.BundlePath, req.PackageID}
 	case "switch":
 		payload = struct {
 			Protocol          int    `json:"protocol"`

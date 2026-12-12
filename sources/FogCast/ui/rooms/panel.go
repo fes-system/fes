@@ -15,3 +15,10 @@ const (
 func (r *Instance) NoPanel() bool {
 	return r != nil && r.pack.DestinationPanel == PanelNone
 }
+
+// Modal reports whether the room has a menu of its own open (room.modal).
+// While it does, the launcher delivers Back as "back" and Y as "details" to
+// the room instead of acting on them, so the menu closes in place.
+func (r *Instance) Modal() bool {
+	return r != nil && r.modal
+}

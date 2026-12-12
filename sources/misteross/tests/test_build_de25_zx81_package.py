@@ -12,7 +12,6 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
-import xml.etree.ElementTree as ElementTree
 from unittest import mock
 from boards.de25nano.producers import build_zx81_package as producer
 from boards.de25nano.producers import build_zx81_static_package as static
@@ -167,20 +166,22 @@ class ZX81ProducerTests(unittest.TestCase):
                         + "module unit0_max_probe;\n"
                         + "localparam [31:0] UNIT0_MAX = " + expression[1] + ";\n"
                         + "endmodule\n")
-                    xml = tmp_path / "unit0_max.xml"
-                    subprocess.run([verilator, "--xml-only", "--xml-output", str(xml),
+                    elaborated = tmp_path / "unit0_max.json"
+                    subprocess.run([verilator, "--json-only", "--json-only-output", str(elaborated),
                                     "--top-module", "unit0_max_probe", "-Wno-fatal",
                                     "-I" + str(tmp_path), str(source)],
                                    check=True, capture_output=True, text=True)
                     values = []
-                    for var in ElementTree.parse(xml).getroot().iter("var"):
-                        if var.get("name") != "UNIT0_MAX":
-                            continue
-                        const = var.find("const")
-                        if const is not None:
-                            match = re.fullmatch(r"32'h([0-9a-fA-F_]+)", const.get("name", ""))
-                            if match:
-                                values.append(int(match[1].replace("_", ""), 16))
+                    for module in json.loads(elaborated.read_text()).get("modulesp", []):
+                        for var in module.get("stmtsp", []):
+                            if var.get("type") != "VAR" or var.get("name") != "UNIT0_MAX":
+                                continue
+                            for const in var.get("valuep", []):
+                                if const.get("type") != "CONST":
+                                    continue
+                                match = re.fullmatch(r"32's?h([0-9a-fA-F_]+)", const.get("name", ""))
+                                if match:
+                                    values.append(int(match[1].replace("_", ""), 16))
                     self.assertIn(expected, values)
 
     def test_each_model_builds_its_stock_ram_not_16k(self):

@@ -1932,7 +1932,7 @@ module fes_i386_decode #(
                     endcase
                     m_in_a = 1'b1;
                     mkind = reg_form ? 2'd0 : reg_f[1:0] == 2'd0 ? 2'd1 : 2'd3;
-                    lockable = 1'b1;
+                    lockable = reg_f[1:0] != 2'd0;
                     wr_cf = 1'b1;
                     wr_oszap = 1'b1;
                     s1_valid = 1'b1;
@@ -2309,7 +2309,7 @@ module fes_i386_decode #(
     assign v86_gp = vm && iopl != 2'd3 && (!two && (b0 == 8'h9c || b0 == 8'h9d || b0 == 8'hcd || b0 == 8'hcf) || q.prefixes.lock);
     assign cpl_gp = pe && (cpl != 2'd0 && priv_op || cpl > iopl && !two && b0[7:1] == 7'b1111101) || v86_gp;
     assign gd_db = dr_gd && two && op2[7:2] == 6'b001000 && op2[0];
-    assign lock_ok = lockable && mkind == 2'd3 || lock_any;
+    assign lock_ok = lockable && !reg_form || lock_any;
     assign x87_part = {4'b0, moff[3:2]};
     assign fault = q.prefixes.lock && !lock_ok ? 5'(fes_i386_pkg::FAULT_UD)
                  : !known && !cpl_gp ? 5'(fes_i386_pkg::FAULT_UNIMPLEMENTED)

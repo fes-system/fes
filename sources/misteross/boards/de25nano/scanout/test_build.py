@@ -797,25 +797,39 @@ proc set_instance_parameter_value {instance name value} {
         # Small elaboration-format fixture: this tests refusal of stale or
         # different generated storage, not actual vendor generation evidence.
         def fixture(command_width=186, response_depth=512):
-            root = ET.Element("verilator_xml")
             shapes = (("fes_ctrl_cdc", "cmd", 47, 4), ("fes_ctrl_cdc", "rsp", 35, 4),
                       ("fes_mem_cdc", "cmd", command_width, 4), ("fes_mem_cdc", "rsp", 131, response_depth),
                       (None, None, 8, 4))
+            modules = [{"name": helper.TOP, "origName": helper.TOP, "topLevel": True, "addr": "(TOP)", "stmtsp": []}]
+            by_name = {helper.TOP: modules[0]}
             for index, (bridge, role, width, depth) in enumerate(shapes):
-                name = "ram_" + str(index)
-                module = ET.SubElement(root, "module", {"name": name, "origName": "altera_syncram"})
+                mod_name = "ram_" + str(index)
+                addr = f"(R{index})"
                 hierarchy = (f"{helper.TOP}.periph.{bridge}.{bridge}.{role}_fifo."
                              f"my_altera_avalon_dc_fifo_{role}_fifo.altera_syncram_component" if bridge
                              else helper.TOP + ".ram_contract_test")
-                ET.SubElement(root, "cell", {"submodname": name, "hier": hierarchy})
+                parts = hierarchy.split(".")[1:]
+                parent = helper.TOP
+                for step in parts[:-1]:
+                    child_name = f"{parent}_{step}"
+                    if child_name not in by_name:
+                        child_addr = f"(M_{child_name})"
+                        node = {"name": child_name, "origName": child_name, "addr": child_addr, "stmtsp": []}
+                        modules.append(node)
+                        by_name[child_name] = node
+                        by_name[parent]["stmtsp"].append({"type": "CELL", "name": step, "modp": child_addr, "modName": child_name})
+                    parent = child_name
+                by_name[parent]["stmtsp"].append({"type": "CELL", "name": parts[-1], "modp": addr, "modName": mod_name})
                 values = fixed | {"width_a": width, "width_b": width, "widthad_a": depth.bit_length() - 1,
                                   "widthad_b": depth.bit_length() - 1, "numwords_a": depth, "numwords_b": depth}
+                stmts = []
                 for key, value in values.items():
                     encoded = value.encode() if isinstance(value, str) else value.to_bytes(4, "big")
-                    variable = ET.SubElement(module, "var", {"name": key, "param": "true"})
-                    ET.SubElement(variable, "const", {"name": f"{len(encoded) * 8}'h{encoded.hex()}"})
-            path = self.root / "elaboration.xml"
-            ET.ElementTree(root).write(path)
+                    stmts.append({"type": "VAR", "name": key, "isParam": True,
+                                  "valuep": [{"type": "CONST", "name": f"{len(encoded) * 8}'h{encoded.hex()}"}]})
+                modules.append({"name": mod_name, "origName": "altera_syncram", "addr": addr, "stmtsp": stmts})
+            path = self.root / "elaboration.json"
+            path.write_text(json.dumps({"modulesp": modules}))
             return path
         checked = helper.guard_elaborated_ram(fixture())
         self.assertEqual(len(checked), 5)

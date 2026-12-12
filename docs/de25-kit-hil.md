@@ -172,7 +172,12 @@ record is `~/fes-hil/baselines/current-restore-de25.json`; it names the
 managed image, selected bundle, target id, boot identity, and last passing
 restore evidence. A run records a fresh pre-state, then verifies after Stop:
 
-- The target id and boot identity match the claim.
+- The target id matches the claim. A boot id that differs from the record,
+  on its own, does not fail the restore: `scripts/de25_restore.py` accepts it
+  when every other check matches and reports `boot_id_changed`. The runner
+  then re-records the baseline boot id and native-state hash (the previous
+  record is kept beside it). An explicit serial or image-gate receipt is
+  still checked strictly.
 - The managed image and active bundle match the baseline record. A
   direct-root card reports no image hash; its record names the card-build
   receipt in `image_identity` (`kind = "card-receipt"`, `receipt`,
@@ -252,13 +257,16 @@ python3 scripts/de25_restore.py --baseline ~/fes-hil/baselines/current-restore-d
   --serial-recovery "$EVIDENCE/serial-recovery-receipt.json"
 ```
 
-The verifier permits the boot ID change only with that serial receipt, which
-must bind the observed before and after boot IDs to the same target. If the
-recorded baseline boot ID was already stale, the verifier reconstructs its
-native-state bytes by substituting that recorded boot ID into the captured
-before and after states. Both reconstructed hashes must match the recorded
-full baseline hash. Each capture must contain exactly one matching boot ID and
-its own correct native-state hash; changing any other byte fails verification.
+Passing `--serial-recovery` keeps that receipt strict: the boot ID change is
+accepted only when the receipt binds the observed before and after boot IDs
+to the same target. Without a receipt, a normal run accepts a boot ID change
+when every other check matches, reports `boot_id_changed`, and the runner
+re-records the baseline boot ID. In either case, if the recorded baseline
+boot ID was already stale, the verifier reconstructs its native-state bytes
+by substituting that recorded boot ID into the captured before and after
+states. Both reconstructed hashes must match the recorded full baseline hash.
+Each capture must contain exactly one matching boot ID and its own correct
+native-state hash; changing any other byte fails verification.
 Image, bundle, target ID, runtime idle and free lease must still match.
 
 If the kit does not return after the serial reboot, recover it from the retained

@@ -25,6 +25,7 @@ type LaunchSnapshot struct {
 // SessionSnapshot is the live host session from GET /api/v1/session (and launch/stop).
 type SessionSnapshot struct {
 	State             string
+	Notice            string // Local guidance for a recognized session notice.
 	Chrome            string
 	GameID            string
 	Title             string

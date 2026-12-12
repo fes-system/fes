@@ -63,12 +63,13 @@ module fes_i386_dops (
     // Per GPR: which result register holds its value (one-hot M1, M2, EX, WB;
     // none: the register file), or that it is pending and how far ahead its
     // producer is.
-    logic [7:0][3:0] ready_next, ready;
+    logic [7:0][3:0] ready_next;
     logic [7:0]      pend_next, pend_now;
     logic [7:0][2:0] dist_next, dist_now;
     // ESP from a stack operation stays in the result field through EX's
     // register; in WB's it is sp_new (sp_wb).
-    logic [7:0]      sp_wb_next, sp_wb;
+    logic [7:0]      sp_wb_next;
+    logic [7:0]      sel_m1, sel_m2, sel_ex, sel_wb, sel_wb_sp, sel_gpr;
     logic [7:0]      in_ag;  // the uop now in D writes this GPR
     logic            left;
 
@@ -112,15 +113,25 @@ module fes_i386_dops (
 
     always_ff @(posedge clk) begin
         if (reset) begin
-            ready <= '0;
+            sel_m1 <= '0;
+            sel_m2 <= '0;
+            sel_ex <= '0;
+            sel_wb <= '0;
+            sel_wb_sp <= '0;
+            sel_gpr <= 8'hff;
             pend_now <= '0;
-            sp_wb <= '0;
             in_ag <= '0;
             left <= 1'b0;
         end else if (!hold) begin
-            ready <= ready_next;
+            for (int r = 0; r < 8; r++) begin
+                sel_m1[r] <= ready_next[r][0];
+                sel_m2[r] <= ready_next[r][1];
+                sel_ex[r] <= ready_next[r][2];
+                sel_wb[r] <= ready_next[r][3] && !sp_wb_next[r];
+                sel_wb_sp[r] <= ready_next[r][3] && sp_wb_next[r];
+                sel_gpr[r] <= ready_next[r] == 4'b0000;
+            end
             pend_now <= pend_next;
-            sp_wb <= sp_wb_next;
             for (int r = 0; r < 8; r++) in_ag[r] <= d_writes && d_dst == 3'(r);
             left <= advance;
         end
@@ -134,13 +145,17 @@ module fes_i386_dops (
     // in the table; its result is never ready yet.
     logic [7:0][31:0] value;
     logic [7:0]       pend;
-    logic [7:0][2:0]  ahead;
+    logic [2:0][7:0]  ahead_t;
     for (genvar r = 0; r < 8; r++) begin : g_value
-        assign value[r] = ({32{ready[r][0]}} & stage_value[0]) | ({32{ready[r][1]}} & stage_value[1])
-                        | ({32{ready[r][2]}} & stage_value[2]) | ({32{ready[r][3] && !sp_wb[r]}} & stage_value[3])
-                        | ({32{ready[r][3] && sp_wb[r]}} & wb_sp) | ({32{ready[r] == 4'b0000}} & gpr[r]);
+        logic [2:0] ahead_r;
+        assign value[r] = ({32{sel_m1[r]}} & stage_value[0]) | ({32{sel_m2[r]}} & stage_value[1])
+                        | ({32{sel_ex[r]}} & stage_value[2]) | ({32{sel_wb[r]}} & stage_value[3])
+                        | ({32{sel_wb_sp[r]}} & wb_sp) | ({32{sel_gpr[r]}} & gpr[r]);
         assign pend[r] = (left && in_ag[r]) || pend_now[r];
-        assign ahead[r] = left && in_ag[r] ? 3'd1 : dist_now[r];
+        assign ahead_r = left && in_ag[r] ? 3'd1 : dist_now[r];
+        assign ahead_t[0][r] = ahead_r[0];
+        assign ahead_t[1][r] = ahead_r[1];
+        assign ahead_t[2][r] = ahead_r[2];
     end
 
     assign pend_all = pend;
@@ -151,7 +166,7 @@ module fes_i386_dops (
     assign pend_a = pend[a_reg];
     assign pend_b = pend[b_reg];
     assign pend_c = pend[1];
-    assign dist_a = ahead[a_reg];
-    assign dist_b = ahead[b_reg];
-    assign dist_c = ahead[1];
+    assign dist_a = {ahead_t[2][a_reg], ahead_t[1][a_reg], ahead_t[0][a_reg]};
+    assign dist_b = {ahead_t[2][b_reg], ahead_t[1][b_reg], ahead_t[0][b_reg]};
+    assign dist_c = {ahead_t[2][1], ahead_t[1][1], ahead_t[0][1]};
 endmodule

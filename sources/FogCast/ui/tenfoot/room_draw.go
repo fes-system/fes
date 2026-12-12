@@ -10,6 +10,7 @@ import (
 	"github.com/fes-system/fes/sources/software/kitlease"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 const roomTexturePrefix = "room:"
@@ -157,6 +158,19 @@ func drawTextClipped(dev gfx.Device, text gpuTexture, x, y int, clip gfx.Rect, c
 func drawRoom(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTexture, used map[string]struct{}) {
 	th := drawTheme(snap)
 	room := snap.Room
+	if room.Starting {
+		// Match Home and Welcome (stdlib/families.lua) across a retry.
+		background, ink := th.SofaBackground, th.Text
+		if th.Name == theme.NameDefault {
+			background, ink = loungeBackground, loungeText
+		}
+		dev.Clear(background)
+		const text = "Starting FES…"
+		w := gfx.MeasureText(text, loungeStatePx)
+		x, y := (snap.Grid.Width-w)/2, (snap.Grid.Height-gfx.TextHeight(loungeStatePx))/2
+		drawTintedLabel(dev, labels, used, "room-starting", x, y, w+8, loungeStatePx, ink, text)
+		return
+	}
 	clear := th.SofaBackground
 	if room.Frame.HasClear {
 		clear = room.Frame.Clear
@@ -435,6 +449,17 @@ func drawTapePicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 // drawRoomChrome keeps host/kit health, launch progress and the input hint
 // visible over any room without the library header.
 func drawRoomChrome(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
+	// Rooms can draw their own hints and suppress ordinary status text.
+	// Give recovery instructions the entire footer on an opaque background.
+	if line := snap.Session.Notice; line != "" {
+		g := snap.Grid
+		x, w := g.contentLeft(), g.contentWidth()
+		h := max(44, g.contentHeight()*7/100)
+		y := g.contentTop() + g.contentHeight() - h
+		dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: float32(h)}, loungeText)
+		drawTintedLabel(dev, labels, used, "session-notice", x+16, y+(h-gfx.TextHeight(20))/2, w-32, 20, loungeOnAccent, line)
+		return
+	}
 	if roomHasWorkbenchFooter(snap.Room.ID) {
 		x, y := snap.Room.OffsetX, snap.Room.OffsetY+snap.Room.Height
 		fillRect(dev, float32(x), float32(y), float32(snap.Room.Width), hardwareRoomFooterHeight, 37, 48, 45, 255)

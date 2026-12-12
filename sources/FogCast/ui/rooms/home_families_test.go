@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/png"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -188,8 +189,8 @@ func TestHomeShowsReleaseAndPCFamiliesWithLibraryState(t *testing.T) {
 		d.Status != "Add your Commodore 64 ROM files to play" || d.Confirm() != ConfirmEnterRoom || d.CoreID != "fes.c64" || d.GameID != "" {
 		t.Fatalf("C64 %+v confirm %v", d, d.Confirm())
 	}
-	// The PC/XT has its core screen (slice 5); the 386 PC keeps the workbench.
-	for _, pc := range []struct{ id, label, room string }{{"fes.pcxt-dos", "PC/XT", "example.core"}, {"fes.pc386", "PC 386", "example.system"}} {
+	// Every family opens the system view, with or without its own copy.
+	for _, pc := range []struct{ id, label, room string }{{"fes.pcxt-dos", "PC/XT", "example.core"}, {"fes.pc386", "PC 386", "example.core"}} {
 		r.Input("right")
 		f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), pc.label+"\n") })
 		if d := r.Destination(); d.Label != pc.label || d.CoreID != pc.id || d.RoomID != pc.room || d.Availability != AvailUnavailable || d.Status != "Not installed on this kit" {
@@ -767,8 +768,8 @@ func (s *staggerQueryServices) resetFamilyQueries() {
 }
 
 // Resuming an all-cores Home must not launch every family's library query
-// inside on_resume(); update() dispatches at most one family query per frame
-// and still settles with updated title counts (#1770).
+// inside on_resume(); update() dispatches at most eight family queries per
+// frame and still settles with updated title counts (#1770).
 func TestHomeResumeStaggersFamilyQueries(t *testing.T) {
 	svc := &staggerQueryServices{
 		homeServices: homeServices{
@@ -810,8 +811,8 @@ func TestHomeResumeStaggersFamilyQueries(t *testing.T) {
 		if err := r.Err(); err != nil {
 			t.Fatalf("step %d failed: %v", steps, err)
 		}
-		if got := svc.familyQueries(); got > steps {
-			t.Fatalf("after %d steps after resume, %d family queries started (want at most 1 per step)", steps, got)
+		if got := svc.familyQueries(); got > 8*steps {
+			t.Fatalf("after %d steps after resume, %d family queries started (want at most 8 per step)", steps, got)
 		}
 		time.Sleep(time.Millisecond)
 	}
@@ -922,6 +923,39 @@ func TestHomeFamilyDrawsCatalogIcon(t *testing.T) {
 			local h = require("families").icon_for("fes.zx81")
 			return h ~= nil and tostring(h) == "core-icon:fes.zx81@" .. string.rep("a", 64)
 		end)()`) == nil
+	})
+
+	// On the actual SYSTEMS wall, hold the download until the frame with
+	// the embedded icon has settled. No cursor blink or input forces a draw.
+	download := make(chan struct{}, 1)
+	defer close(download)
+	opts := homeWorkOptions(filepath.Join(t.TempDir(), "home.json"))
+	opts.Height = 1440 // Keep the Sinclair row in view below the other makers.
+	opts.CorePresentations, opts.ReducedMotion = presented, true
+	opts.CoreIcon = func(id string) ([]byte, bool) {
+		<-download
+		return icon(id)
+	}
+	wall := newRoom(t, examplePack(t, "example.home"), opts)
+	if err := wall.Load(); err != nil {
+		t.Fatal(err)
+	}
+	wall.Input("filter_next")
+	key := coreIconPrefix + "fes.zx81@" + strings.Repeat("a", 64)
+	var prev Frame
+	stepUntil(t, wall, func(f Frame) bool {
+		same := len(prev.Ops) > 0 && len(f.Ops) > 0 && &prev.Ops[0] == &f.Ops[0]
+		prev = f
+		return same && wall.images[key] != nil && wall.CheckGlobal(`require("families").settled()`) == nil
+	})
+	download <- struct{}{}
+	stepUntil(t, wall, func(f Frame) bool {
+		for _, op := range f.Ops {
+			if op.Image == key {
+				return true
+			}
+		}
+		return false
 	})
 }
 

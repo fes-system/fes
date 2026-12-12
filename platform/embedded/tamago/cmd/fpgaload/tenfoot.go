@@ -130,11 +130,12 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 		load, done := context.WithTimeout(context.Background(), 100*time.Second)
 		c64Package, c64Receipt := de25nano.C64NetworkScope()
+		emitter := newProgramMenuEmitter(uartIRQ, expectedVerifyMenuArena == "1")
 		programService, err = nativefabric.NewProgramServiceWithMenu(load, loader, store, de25nano.ReserveConfiguration, limits,
-			nativefabric.ProgramMenuOptions{NetworkInMenuOnly: de25nano.NetworkInMenuOnly(), C64NetworkPackageID: c64Package, C64MACReceipt: c64Receipt, StandardMACReceipt: de25nano.NetworkMACReceipt(), Request: startup.Menu, Reserve: de25nano.ReserveMenuMemory, BandConverter: bandConverter,
-				Observe: emitProgramMenu,
+			nativefabric.ProgramMenuOptions{NetworkInMenuOnly: de25nano.NetworkInMenuOnly(), C64NetworkPackageID: c64Package, C64MACReceipt: c64Receipt, StandardMACReceipt: de25nano.NetworkMACReceipt(), Request: startup.Menu, Reserve: de25nano.ReserveMenuMemory, BandConverter: bandConverter, SkipArenaReadback: expectedVerifyMenuArena != "1",
+				Observe: emitter.Observe,
 				Limits: scanout.MenuLimits{PublicationTimeout: 4 * time.Second,
-					ReaderLimits: scanout.ReaderLimits{Timeout: time.Second, MaxPolls: 64, Now: time.Now, Yield: func() { time.Sleep(time.Millisecond) }}}})
+					ReaderLimits: scanout.ReaderLimits{Timeout: time.Second, MaxPolls: 512, Now: time.Now, Yield: func() { serial.DrainTX(); time.Sleep(200 * time.Microsecond) }}}})
 		done()
 	} else {
 		programService, err = nativefabric.NewProgramService(loader, store, de25nano.ReserveConfiguration, limits)
@@ -177,6 +178,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		serial.FlushTX()
 		_, err := fmt.Print(string(data))
 		return err
 	})
@@ -196,6 +198,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		serialPlatform.EnableBootSwitch()
 	}
 	var targetOpts nativefabric.TargetServiceOptions
+	if programStorageCtrl != nil {
+		programStorageCtrl.setRuntime(programService, lease)
+		targetOpts.StorageExpander = programStorageCtrl
+	}
 	if programWritableVol != nil {
 		bootSwitch := newProgramBootSwitcher(programWritableVol, lease, programService, initialBootCfg, initialBootSrc, initialBootErr)
 		targetOpts.BootSwitch = bootSwitch
@@ -233,6 +239,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 	}
 	nativeProgramBackend.SetStagedSourceError(startup.StagedError)
+	if programStorageCtrl != nil {
+		nativeProgramBackend.SetStorageHandler(programStorageCtrl)
+	}
 	if err := publishNetwork(); err != nil {
 		panic(err)
 	}
@@ -245,6 +254,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		panic(err)
 	}
 	defer device.Close()
+	renderDevice := gfx.NewFrameCache(device)
 	app := tenfoot.NewApp(client, width, height, 400)
 	if err := app.SetPreferenceStore(startup.Preferences); err != nil {
 		panic(err)
@@ -343,6 +353,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 
 	display := "serial-state-only"
 	if paired {
+		serialPlatform.SetMenuFrameInterval(time.Nanosecond)
 		menu, menuErr := nativefabric.NewProgramMenuPlatform(programService, platform, device.Framebuffer)
 		if menuErr != nil {
 			panic(menuErr)
@@ -373,9 +384,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	defer stopAgent()
 	fmt.Printf("FES_NATIVE_TENFOOT_BEGIN display=%s input=%s preferences=%s\n", display, inputMode, startup.PreferencesMode)
 	nativeProgramPlatform = platform
-	if err := tenfoot.RunPlatform(context.Background(), app, device, nativeProgramPlatform); err != nil {
+	if err := tenfoot.RunPlatform(context.Background(), app, renderDevice, nativeProgramPlatform); err != nil {
 		panic(err)
 	}
+	serial.FlushTX()
 	// ProgramSerialPlatform turns Quit during a running core into owned Stop,
 	// then waits for Ready or terminal containment before exiting the App.
 	// Publish the mDNS goodbye and close listeners before final MAC containment.
@@ -490,11 +502,75 @@ func (l programBTFirmwareLoader) LoadFirmware(name string) ([]byte, error) {
 	return b, err
 }
 
-func emitProgramMenu(observation nativefabric.ProgramMenuObservation) error {
+const menuTelemetryMinInterval = 180 * time.Millisecond
+
+type programMenuEmitter struct {
+	mu             sync.Mutex
+	uartIRQ        bool
+	strictArena    bool
+	lastEmit       time.Time
+	lastUnderflows uint32
+}
+
+func newProgramMenuEmitter(uartIRQ, strictArena bool) *programMenuEmitter {
+	return &programMenuEmitter{
+		uartIRQ:     uartIRQ,
+		strictArena: strictArena,
+	}
+}
+
+func (e *programMenuEmitter) Observe(observation nativefabric.ProgramMenuObservation) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	var underflowBump bool
+	if observation.Event != "frame" || observation.Frames <= 1 {
+		// Reopening a menu generation resets its session frame sequence/baseline.
+		underflowBump = observation.Frame.Underflows > 0
+		e.lastUnderflows = observation.Frame.Underflows
+	} else {
+		underflowBump = observation.Frame.Underflows > e.lastUnderflows
+		if observation.Frame.Underflows >= e.lastUnderflows {
+			e.lastUnderflows = observation.Frame.Underflows
+		}
+	}
+	syncEmit := !e.uartIRQ || e.strictArena || observation.Event != "frame" || observation.Frames <= 1 || underflowBump
+	if !syncEmit {
+		now := time.Now()
+		if !e.lastEmit.IsZero() && now.Sub(e.lastEmit) < menuTelemetryMinInterval {
+			serial.DrainTX()
+			return nil
+		}
+		if serial.PendingTX() > 0 {
+			serial.DrainTX()
+			if serial.PendingTX() > 0 {
+				return nil
+			}
+		}
+		raw, err := json.Marshal(observation)
+		if err != nil {
+			return err
+		}
+		line := make([]byte, 0, len("FES_NATIVE_MENU_STATE ")+len(raw)+1)
+		line = append(line, "FES_NATIVE_MENU_STATE "...)
+		line = append(line, raw...)
+		line = append(line, '\n')
+		if serial.WriteTXAsync(line) {
+			e.lastEmit = now
+			return nil
+		}
+		serial.FlushTX()
+		_, err = fmt.Print(string(line))
+		e.lastEmit = now
+		return err
+	}
+
+	serial.FlushTX()
 	raw, err := json.Marshal(observation)
 	if err != nil {
 		return err
 	}
 	_, err = fmt.Printf("FES_NATIVE_MENU_STATE %s\n", raw)
+	e.lastEmit = time.Now()
 	return err
 }
