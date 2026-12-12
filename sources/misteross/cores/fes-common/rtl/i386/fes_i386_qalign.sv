@@ -73,8 +73,8 @@ module fes_i386_qalign import fes_i386_pkg::*; (
 
     // ---- Per-position view of the buffer ----------------------------------
     logic [1:0]       variant;  // {66h seen, 67h seen} among consumed prefixes
-    logic [31:0]      ok;
-    logic [31:0][4:0] next;
+    logic [31:0]      ok, pos_run, pos_prefix, pos_past_half;
+    logic [4:0][31:0] next_t;
     logic [31:0][3:0] len;
 
     assign variant = {acc.opsize, acc.adsize};
@@ -84,26 +84,36 @@ module fes_i386_qalign import fes_i386_pkg::*; (
         lbyte_t     d;
         logic [3:0] usable;
         logic [4:0] fin;  // where the instruction ends, counted as L counts
+        logic [4:0] next_j;
 
         assign d = dec[j];
         assign usable = avail[j];
         assign len[j] = d.len[variant];
-        assign fin = d.fin[variant];
+        assign fin = variant[1] ? (variant[0] ? d.fin[3] : d.fin[2])
+                                : (variant[0] ? d.fin[1] : d.fin[0]);
         // L2 wrote this byte while filling half (K < 12 ? H : 1 - H); its count
         // starts at the other half's byte 0.
-        assign next[j] = {!(fin[4] ^ ((K < 12) == (H != 0))), fin[3:0]};
+        assign next_j = {!(fin[4] ^ ((K < 12) == (H != 0))), fin[3:0]};
+        for (genvar b = 0; b < 5; b++) begin : g_next_t
+            assign next_t[b][j] = next_j[b];
+        end
         assign ok[j] = usable[variant];
+        assign pos_run[j] = d.run;
+        assign pos_prefix[j] = d.prefix;
+        assign pos_past_half[j] = d.past_half[variant];
     end
 
     // ---- The loop -----------------------------------------------------------
-    logic       run_here, prefix_here;
+    logic       run_here, prefix_here, past_half_here;
     logic       out_free, too_long_run, issue, consume, advance;
-    logic [4:0] start_next;
+    logic [4:0] next_at_start, start_next;
 
-    lbyte_t at_start;  // one select for both fields: DeanoC/yosys#59
-    assign at_start = dec[start];
-    assign run_here = at_start.run;
-    assign prefix_here = at_start.prefix;
+    assign run_here = pos_run[start];
+    assign prefix_here = pos_prefix[start];
+    assign past_half_here = pos_past_half[start];
+    for (genvar b = 0; b < 5; b++) begin : g_next_sel
+        assign next_at_start[b] = next_t[b][start];
+    end
     assign out_free = !q_valid || d_ready;
     // A prefix run that reaches a 16th byte before its opcode cannot fit in
     // 15 bytes; issue it so D raises #GP(0) instead of consuming forever.
@@ -113,11 +123,13 @@ module fes_i386_qalign import fes_i386_pkg::*; (
     assign advance = issue || consume;
     // A taken jump: jt at the start, which a prefix being consumed never takes.
     logic jt_here, jx_here, jm_here, taken, back;
+    btb_info_t jx_info;
     assign jt_here = jt[start][variant];
     assign jx_here = jx[start][variant];
     assign jm_here = jm[start][variant];
+    assign jx_info = jx_here ? half_info[1] : half_info[0];
     assign taken = jt_here && !run_here;
-    assign start_next = taken ? {!jx_here, half_info[jx_here].toff} : next[start];
+    assign start_next = taken ? {!jx_here, jx_info.toff} : next_at_start;
     // back: the branch started in the half before its last byte's.
     assign back = taken && start[4] != jx_here;
     assign release_half[0] = advance && (!start[4] && start_next[4] || back);
@@ -128,7 +140,7 @@ module fes_i386_qalign import fes_i386_pkg::*; (
     // in the CPU does, so synthesis drops it): a taken jump's target block is
     // the block that holds the branch's last byte, a loop within one block.
     logic prof_tself;
-    assign prof_tself = half_info[jx_here].tblk == half_block[jx_here];
+    assign prof_tself = jx_info.tblk == (jx_here ? half_block[1] : half_block[0]);
 
     // The instruction runs into the other half, which does not hold its
     // sequential continuation (the other half's block, or L2's while it is
@@ -139,12 +151,14 @@ module fes_i386_qalign import fes_i386_pkg::*; (
     // The paging tags of the instruction's first byte's half and of the half
     // it runs into (fetched_t pp0 to ts1): a consumed prefix's half and Q's,
     // or Q's and the other half, when the instruction ends past its own.
-    ftag_t cur_tag, other_tag, first_tag, second_tag;
+    ftag_t cur_tag, other_tag, first_tag, second_tag, start_htag, other_htag;
     logic  two_halves;
-    assign cur_tag = half_valid[start[4]] ? half_tag[start[4]] : l2_tag;
-    assign other_tag = half_valid[!start[4]] ? half_tag[!start[4]] : l2_tag;
+    assign start_htag = start[4] ? half_tag[1] : half_tag[0];
+    assign other_htag = start[4] ? half_tag[0] : half_tag[1];
+    assign cur_tag = (start[4] ? half_valid[1] : half_valid[0]) ? start_htag : l2_tag;
+    assign other_tag = (start[4] ? half_valid[0] : half_valid[1]) ? other_htag : l2_tag;
     assign first_tag = acc_count == 4'd0 ? cur_tag : acc_tag;
-    assign two_halves = acc_count != 4'd0 && acc_h != start[4] || at_start.past_half[variant];
+    assign two_halves = acc_count != 4'd0 && acc_h != start[4] || past_half_here;
     assign second_tag = acc_count != 4'd0 && acc_h != start[4] ? cur_tag : other_tag;
 
     // ---- Aligner ------------------------------------------------------------
@@ -160,7 +174,7 @@ module fes_i386_qalign import fes_i386_pkg::*; (
         assign source[j] = half_valid[j / 16] ? bytes[j] : fill_data[j % 16];
     end
     assign rotated = 104'({source, source} >> {start, 3'b000});
-    assign linear_here = {half_block[start[4]], start[3:0]};
+    assign linear_here = {start[4] ? half_block[1] : half_block[0], start[3:0]};
     // Counts of a few bits: LUTs, not a carry chain.
     assign total = 5'(acc_count) + (* no_carry *) 5'(len[start]);
     assign prefix_count = 5'(acc_count) + (* no_carry *) 5'(prefix_here);
@@ -224,11 +238,11 @@ module fes_i386_qalign import fes_i386_pkg::*; (
             q.too_long <= too_long_run || total[4];
             q.bytes <= prefix_here ? rotated[11:1] : rotated[10:0];
             q.bm <= jm_here && !run_here;
-            q.bway <= half_info[jx_here].way;
-            q.bctr <= half_info[jx_here].ctr;
+            q.bway <= jx_info.way;
+            q.bctr <= jx_info.ctr;
             q.tk <= taken;
-            q.ptgt <= {half_info[jx_here].tblk, half_info[jx_here].toff};
-            q.xbad <= at_start.past_half[variant] && !other_seq || acc_xbad;
+            q.ptgt <= {jx_info.tblk, jx_info.toff};
+            q.xbad <= past_half_here && !other_seq || acc_xbad;
             q.pp0 <= first_tag.pp;
             q.pp1 <= two_halves ? second_tag.pp : first_tag.pp;
             q.tm0 <= first_tag.tm;

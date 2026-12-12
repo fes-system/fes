@@ -26,6 +26,7 @@ class OrchestratorTest(unittest.TestCase):
         self.root = Path(self.temporary.name)
         (self.root / 'scripts').mkdir()
         self.runner = self.root / 'scripts/test_fes_i386_lockstep.py'
+        self.i486_runner = self.root / 'scripts/test_fes_i486_lockstep.py'
         self.sealer = self.root / 'cores/fes-pc386/tools/build_pc386_product.py'
         self.launcher = self.sealer.parent / 'pc386_run_lockstep.py'
         self.sealer.parent.mkdir(parents=True)
@@ -36,8 +37,9 @@ root=Path.cwd(); (root/'firmware-args.json').write_text(json.dumps(sys.argv[1:])
 with (root/'events').open('a') as f: f.write('firmware\\n')
 if (root/'firmware-fails').exists(): raise SystemExit(9)
 ''')
-        # The stock runner; the core's launcher runs it in a private directory.
+        # The stock runners; the core's launcher runs them in a private directory.
         self.runner.write_text('raise AssertionError("the launcher runs the suite")')
+        self.i486_runner.write_text('raise AssertionError("the launcher runs the 486 suite")')
         self.launcher.write_text('''import json,sys
 from pathlib import Path
 root=Path.cwd(); args=sys.argv[1:]; out=Path(args[args.index('--output')+1]); args=args[2:]
@@ -147,10 +149,22 @@ OUTPUT=Path('/unused')
 oracle=State(); oracle.BUILD=Path('/shared-oracle')
 vectors=State(); vectors.OUTPUT=Path('/shared-vectors')
 def main():
-    oracle.BUILD.mkdir(); (oracle.BUILD/'new').write_text('oracle')
-    vectors.OUTPUT.mkdir(); (vectors.OUTPUT/'new').write_text('corpus')
+    oracle.BUILD.mkdir(exist_ok=True); (oracle.BUILD/'new').write_text('oracle')
+    vectors.OUTPUT.mkdir(exist_ok=True); (vectors.OUTPUT/'new').write_text('corpus')
     (OUTPUT/'report.json').write_text(json.dumps({'arguments':sys.argv[1:],
         'oracle':str(oracle.BUILD), 'vectors':str(vectors.OUTPUT)}))
+    return 0
+''')
+        self.i486_runner.write_text('''import json,sys
+from pathlib import Path
+class State: pass
+OUTPUT=Path('/unused-i486')
+oracle=State(); oracle.BUILD=Path('/shared-oracle'); oracle.OUTPUT=Path('/shared-oracle-l4')
+def main():
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    oracle.OUTPUT.mkdir(parents=True, exist_ok=True); (oracle.OUTPUT/'new').write_text('l4')
+    (OUTPUT/'report.json').write_text(json.dumps({'arguments':sys.argv[1:],
+        'oracle_build':str(oracle.BUILD), 'oracle_out':str(oracle.OUTPUT)}))
     return 0
 ''')
         shared_oracle = self.root / 'build/sim/fes-i386-oracle'
@@ -168,6 +182,10 @@ def main():
         self.assertEqual(report['arguments'], ['--netlist', '--download', '--gpu-router', 'CUDA'])
         self.assertEqual(report['oracle'], str(output / 'oracle'))
         self.assertEqual(report['vectors'], str(output / 'vectors'))
+        self.assertEqual(report['i486']['arguments'],
+                         ['--identity', '486sx', '--netlist', '--download', '--gpu-router', 'CUDA'])
+        self.assertEqual(report['i486']['oracle_build'], str(output / 'oracle'))
+        self.assertEqual(report['i486']['oracle_out'], str(output / 'oracle/bin-level4'))
         self.assertEqual((shared_oracle / 'sentinel').read_text(), 'untouched')
         self.assertEqual((shared_corpus / 'sentinel').read_text(), 'untouched')
         refused = subprocess.run(args, cwd=self.root, capture_output=True)
@@ -185,7 +203,7 @@ def main():
                 self.assertFalse((self.root/'seal-args.json').exists())
 
     def test_symlinked_runner_launcher_or_sealer_is_refused_before_execution(self):
-        for path in (self.runner, self.launcher, self.sealer):
+        for path in (self.runner, self.i486_runner, self.launcher, self.sealer):
             with self.subTest(name=path.name):
                 saved = path.read_bytes()
                 marker = self.root / 'escaped'
