@@ -59,7 +59,7 @@ module fes_holly_frame #(
     logic [107:0] stored_uv;
     logic [1:0] stored_uv_half;
     logic regular_bilinear;
-    logic [84:0] stored_material;
+    logic [86:0] stored_material;
     logic [3:0] pending_render_context;
     logic [19:0] counts [8];
     logic [5:0] tile_x, tile_y;
@@ -88,6 +88,7 @@ module fes_holly_frame #(
     logic [1:0] palette_format, pending_palette_format, active_palette_format;
     logic [15:0] fog_density, pending_fog_density, active_fog_density;
     logic [1:0] fog_mode;
+    logic clamp_min_zero, clamp_max_full, pending_full_range, active_full_range;
     logic [3:0] mip_d_adjust;
     logic punch_through;
     logic strip_valid, strip_ready, textured, shadow, bin_idle, bin_fault, bin_valid, bin_write;
@@ -227,6 +228,7 @@ module fes_holly_frame #(
     );
     fes_holly_region #(.TILES_X(TILES_X), .TILES_Y(TILES_Y), .TAG_LANES(4)) regions (
         .clk,.reset(reset || isp_reset),.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
+        .full_color_range(active_full_range),
         .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(external_region || local_region),
         .rdata(local_region ? cached_word : scene_rdata),
         .batch_line_available(region_line_available), .batch_snoop(region_snoop),
@@ -337,6 +339,9 @@ module fes_holly_frame #(
             alpha_ref <= 8'hff;
             fog_rgb <= 0;
             fog_density <= 0;
+            // PVR config resets both clamp registers to zero.
+            clamp_min_zero <= 1;
+            clamp_max_full <= 0;
             palette_format <= 0;
             frame_fault <= 0;
             list_queue_fault <= 0;
@@ -351,6 +356,8 @@ module fes_holly_frame #(
                 7'h26: feed_presort <= reg_data[0];
                 7'h2c: fog_rgb <= reg_data[23:0];
                 7'h2e: fog_density <= reg_data[15:0];
+                7'h2f: clamp_max_full <= &reg_data;
+                7'h30: clamp_min_zero <= reg_data == 0;
                 7'h42: palette_format <= reg_data[1:0];
                 7'h47: alpha_ref <= reg_data[7:0];
                 7'h49: programmed.ol_base <= reg_data[22:0];
@@ -374,6 +381,7 @@ module fes_holly_frame #(
                 pending_alpha_ref <= alpha_ref;
                 pending_fog_rgb <= fog_rgb;
                 pending_fog_density <= fog_density;
+                pending_full_range <= clamp_min_zero && clamp_max_full;
                 pending_palette_format <= palette_format;
             end
             if (ta_valid && ta_ready && ta_last)
@@ -415,6 +423,7 @@ module fes_holly_frame #(
                     active_alpha_ref <= pending_alpha_ref;
                     active_fog_rgb <= pending_fog_rgb;
                     active_fog_density <= pending_fog_density;
+                    active_full_range <= pending_full_range;
                     active_palette_format <= pending_palette_format;
                     state <= REGIONS;
                 end

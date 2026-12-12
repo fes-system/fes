@@ -4,8 +4,8 @@ from hashlib import sha256
 from pathlib import Path
 
 
-STOCK_SHA256 = "346a325f2b7481567afe51441bbe6dc84b18c7a20f7bcdba96f50da8cffd9f7b"
-SAMPLER_SHA256 = "475084fa6a3d9a4dc2112d511c9a88ed16dc2936b61cef6450717253b64c3a83"
+STOCK_SHA256 = "a875aed2f47837057a76e32c7bcd3403c7c8574f974d013627b86e8386ec4e37"
+SAMPLER_SHA256 = "1fb1c0eba41abe5b548ce4a694f99270c3558abb126460bb1e8adde536e2c7d2"
 ROM_SHA256 = "609f2825110330bd88cf25f69f49fa292f388a24641fabe3a31c956c5bd9cb8e"
 SOURCES = ("holly_reciprocal.py", "holly_uv_reciprocal.sv")
 

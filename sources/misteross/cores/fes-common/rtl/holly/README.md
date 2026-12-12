@@ -52,7 +52,9 @@ owner updates, including ties, stalls, guard-band coordinates and cancellation.
 Once visibility has visited a complete row, it retains a conservative lower
 bound for that row's stored depth. Later spans skip the per-pixel test when
 their maximum depth is strictly below that bound. The bound is reset between
-tiles and when leaving the visibility pass.
+tiles and when leaving the visibility pass. An opaque sprite with ALWAYS
+depth also clears the bounds before it draws. Both visibility lanes store
+the sprite depth, which can lower the bound even on a partially covered row.
 Opaque resolve reads the tags in tile-row order. The Dreamcast frame reads
 four adjacent tags from separate owner RAM banks and still emits at most one
 span per clock. If a group closes more than one span, the walker resumes at
@@ -125,8 +127,10 @@ without emitting a strip. Textured sprites can also use direct, VQ,
 indexed or YUV422 images in the supported opaque and translucent modes.
 The translucent path supports source alpha, additive blending and
 ZERO/INVSRCCOLOR. With MODULATE and IgnoreTexA, the source alpha is one
-and the additive path also handles ONE/ONE. Sorted lists retain their own
-depth policy.
+and the additive path also handles ONE/ONE. Packed untextured strips
+also support ONE/SRCALPHA when vertex fog has no offset color to apply.
+The tile adds the source to the destination scaled by source alpha.
+Sorted lists retain their own depth policy.
 For an untextured XYZ+ARGB background strip, the region walker fetches the three
 packed colors through the ISP background tag at the start of the render.
 Each cleared region draws the background at the programmed reciprocal depth
@@ -155,10 +159,17 @@ intensity color for the supported opaque and translucent polygons, including
 packed 16-bit UVs and two-packet base/offset intensity headers. It expands
 packed UVs before writing the vertex words. The sampler supports twiddled or
 linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions
-and natural pitch, point or bilinear filtering, and MODULATE or
-MODULATE_ALPHA shading. Both multiply texture RGB by vertex RGB. MODULATE
+and natural pitch, with point or bilinear filtering.
+MODULATE and MODULATE_ALPHA multiply texture RGB by vertex RGB. MODULATE
 uses texture alpha alone. MODULATE_ALPHA multiplies it by vertex alpha
-when UseAlpha is set. IgnoreTexA substitutes one for texture alpha.
+when UseAlpha is set. For opaque replacement and translucent source-alpha
+blends, DECAL selects the sampled color and DECAL_ALPHA mixes vertex RGB
+toward texture RGB by the filtered texture alpha. The latter uses the
+vertex alpha for blending, or one when UseAlpha is clear. The sampler
+uses the same multiplier for modulation and the signed interpolation
+delta, then adds any offset color. IgnoreTexA substitutes one for texture
+alpha. Punch-through also accepts MODULATE with table fog and tests the
+texture alpha before applying fog.
 The sampler also accepts uncompressed, non-mipmapped twiddled PAL4 and
 PAL8 images and twiddled or linear YUV422. Indexed lookups select a bank
 of 16 or 256 entries from the mirrored 1,024-word palette. PAL_RAM_CTRL
@@ -242,7 +253,7 @@ packed ARGB for each triangle. Translucent untextured packed Gouraud strips
 interpolate vertex alpha. Both accept table fog or disabled fog.
 For textured Gouraud polygons, the sampler uses
 the normalized reciprocal-depth weights to interpolate ARGB during UV division,
-then modulates the filtered texel. For packed offset-color header `0x828c000e`,
+then shades the filtered texel. For packed offset-color header `0x828c000e`,
 the TA writes a seventh word per vertex in VRAM. The sampler interpolates its
 RGB channels, adds them to the modulated RGB with saturation, and blends the
 result into the tile using the selected alpha. Presorted translucent regions
@@ -261,8 +272,11 @@ sampler. `PT_ALPHA_REF` is latched at STARTRENDER. Fragments below the threshold
 change neither color nor depth. Accepted fragments are opaque and write depth
 using a greater-or-equal test. The TA bins modifier-volume triangles into
 their own lists and reports list completion. The region walker skips those
-lists until modifier-volume shadow rendering is implemented. Vertex fog,
-fog clamping, background fog and other blend modes remain outside this subset.
+lists until modifier-volume shadow rendering is implemented. STARTRENDER
+captures whether FOG_CLAMP_MIN is zero and FOG_CLAMP_MAX is all ones.
+The region walker accepts ColorClamp in that case and faults on a
+restricted range before shading. Vertex fog with an offset color,
+background fog and other blend modes remain outside this subset.
 The framebuffer writer snapshots the programmed window, both base addresses
 and the scaler mode at STARTRENDER. For interlaced 2:1 output
 (`SCALER_CTL = 0x20800`), even and odd lines go to FB_W_SOF1 and FB_W_SOF2

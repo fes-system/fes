@@ -169,7 +169,9 @@ module fes_holly_ta (
         (words[1][31:29] == 0 || (list == 0 && (words[1][31:29] inside {3'd4, 3'd6}) &&
          words[1][28:27] <= 1 && !words[1][26] && (words[2] & 32'hfff0_0000) == 32'h2080_0000));
     wire textured_sprite = words[0][7:0] == 8'h09 && texture_mode;
-    wire opaque_replace = (words[2] & 32'hff60_0000) == 32'h2000_0000;
+    // The region walker checks ColorClamp against the range captured
+    // at STARTRENDER, after all parameter lists have been submitted.
+    wire opaque_replace = (words[2] & 32'hff40_0000) == 32'h2000_0000;
     // Opaque replacement with table fog or disabled fog. Keep TSP intact so
     // a renderer implementing the fog table can use the original selection.
     assign opaque_mode = list == 0 && (words[1][31:29] inside {3'd4, 3'd6}) &&
@@ -178,10 +180,14 @@ module fes_holly_ta (
                         opaque_replace;
     // Both textured and untextured source-alpha blends can use the fog
     // table (00) or disabled fog (10). Other fog selections stay gated.
-    wire source_alpha_blend = (words[2] & 32'hff70_0000) inside {32'h9410_0000, 32'h8410_0000};
+    wire source_alpha_blend = (words[2] & 32'hff50_0000) inside {32'h9410_0000, 32'h8410_0000};
     assign translucent_mode = list == 2 && (words[0][7:0] inside {8'h00, 8'h02}) &&
                               (words[1][31:29] inside {3'd4, 3'd6}) &&
-                              words[1][28:27] <= 1 && !words[1][26] && source_alpha_blend;
+                              words[1][28:27] <= 1 && !words[1][26] &&
+                              (source_alpha_blend ||
+                               // ONE/SRCALPHA with vertex fog. No offset
+                               // colour means no vertex fog contribution.
+                               (words[2] & 32'hfff0_0000) == 32'h3050_0000);
     // Single-volume packed and intensity polygons, including type 2
     // with an offset, type 3 with a reused face, and split float colours.
     wire texture_object = (words[0][6:0] inside {7'h08, 7'h09, 7'h0a, 7'h0b,
@@ -192,22 +198,29 @@ module fes_holly_ta (
     wire indexed_texture = words[3][29:27] inside {3'd5,3'd6} && words[3][31:30] == 0;
     wire yuv_texture = words[3][29:27] == 3'd3 && words[3][31:30] == 0;
     wire direct_texture = words[3][29:27] <= 3'd2 && (!(|words[3][31:30]) || !words[3][26]);
-    // MODULATE takes its alpha solely from the texture. UseAlpha has
-    // no effect on that instruction, including source-alpha blending.
+    // DECAL and MODULATE use texture alpha. DECAL_ALPHA instead
+    // mixes RGB by texture alpha and retains the vertex alpha.
     wire modulate = words[2][7:6] == 1;
+    wire decal = !words[2][6];
     // With IgnoreTexA, MODULATE gives alpha 1 even after table fog.
     // Only then does the existing SRCALPHA/ONE path implement ONE/ONE.
     wire unity_add = modulate && (words[2] & 32'hff68_0000) == 32'h2408_0000;
+    wire source_alpha_no_vertex = (words[2] & 32'hff50_0000) inside {32'h9400_0000, 32'h8400_0000};
     wire translucent_texture = !words[2][12] && (source_alpha_blend ||
         (words[2] & 32'hff70_0000) == 32'h0c10_0000 || unity_add ||
-        (modulate && ((words[2] & 32'hff70_0000) inside {32'h9400_0000, 32'h8400_0000})));
+        ((modulate || decal) && source_alpha_no_vertex));
+    // Punch-through tests texture alpha before applying table fog.
+    wire punch_texture = (words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000} ||
+                         (modulate && (words[2] & 32'hfff8_1000) == 32'h9400_0000);
     assign texture_mode = ((list == 0 && opaque_replace) ||
                            (list == 2 && translucent_texture) ||
-                           (list == 4 && ((words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000}))) &&
+                           (list == 4 && punch_texture)) &&
                           texture_object &&
-                          ((words[1][31:29] inside {3'd4, 3'd6}) || (list == 2 && words[1][31:29] == 7)) &&
+                          ((words[1][31:29] inside {3'd4, 3'd6}) ||
+                           (words[1][31:29] == 7 && (list == 2 || (list == 0 && sprite_header)))) &&
                           (!sprite_header || !words[1][28]) && !words[1][26] &&
-                          words[2][14:13] <= 1 && (modulate || words[2][7:6] == 3) &&
+                          words[2][14:13] <= 1 && (!decal || list == 0 ||
+                               (list == 2 && words[2][31:24] inside {8'h94, 8'h84})) &&
                           (indexed_texture || ((yuv_texture || direct_texture) && words[3][25:21] == 0));
     assign intensity_color[31:24] = face_color[31:24];
     assign intensity_offset[31:24] = face_offset[31:24];

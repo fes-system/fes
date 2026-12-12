@@ -3,7 +3,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     input logic clk, reset, start,
     input logic [22:0] region_base,
     input logic [3:0] render_context,
-    input logic six_words, feed_presort,
+    input logic six_words, feed_presort, full_color_range,
     input logic [26:0] background_tag,
     input logic [31:0] background_depth,
     output logic valid,
@@ -30,7 +30,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     output logic [5:0] tile_x, tile_y,
     output logic wide_coordinates,
     output logic [268:0] triangle,
-    output logic [84:0] material,
+    output logic [86:0] material,
     output logic [2:0][23:0] texture_depth,
     output logic [2:1][31:0] argb,
     output logic [2:0][23:0] offset_rgb,
@@ -203,17 +203,20 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     end
     assign triangle = bg ? {1'b1,bg_flat,{3{bg_z}},bg_y,bg_x}
                          : {isp[31:29]==6,flat_rgb,z,raster_y,raster_x};
-    // Bits 71:69 carry additive blend, mip chain and VQ respectively.
-    // Translucent modifiers in 80:79 are ALWAYS depth and ZERO/INVSRCCOLOR.
+    // Bits 70:69 carry mip chain and VQ, and bit 80 is ALWAYS depth.
+    // The blend mode in {79,71} selects SRCALPHA/INVSRCALPHA (00),
+    // SRCALPHA/ONE (01), ZERO/INVSRCCOLOR (10) or ONE/SRCALPHA (11).
+    wire dst_src_alpha = list_word == 3 && tsp[31:24] == 8'h30;
     // Bits 78:72 retain the palette enable and bank. Bit 26 of a
     // paletted TCW selects the bank, never linear addressing.
     // Alternate the facing for odd triangles of the original strip,
     // even if the tile mask or the sort skipped intervening triangles.
-    // 82 and 81 select unity texture and vertex alpha respectively.
-    assign material = bg ? {22'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} :
-                       {isp[28],isp[27] ^ tri_index[0],tsp[19],!tsp[20] || !tsp[7],
-                       list_word == 3 && isp[31:29] == 7,list_word == 3 && tsp[31:24] == 8'h0c,
-                       tcw[29],tcw[26:21],list_word == 3 && tsp[28:26] == 1,tcw[31:30],
+    // 84:83 retains the TSP shading instruction. 82 and 81 select
+    // unity texture and vertex alpha respectively.
+    assign material = bg ? {24'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} :
+                       {isp[28],isp[27] ^ tri_index[0],tsp[7:6],tsp[19],!tsp[20] || !tsp[7],
+                       (list_word inside {1,3}) && isp[31:29] == 7,dst_src_alpha || (list_word == 3 && tsp[31:24] == 8'h0c),
+                       tcw[29],tcw[26:21],dst_src_alpha || (list_word == 3 && tsp[28:26] == 1),tcw[31:30],
                        list_word == 1 && isp[25],tcw[28:27],!tcw[29] && tcw[26],isp[25] ? isp[23] : list_word == 3,
                        isp[25],isp[25] ? tsp[13] : isp[23],tsp[18:15],tsp[5:0],
                        isp[23] ? colors[0] : colors[2],tcw[19:0]};
@@ -491,7 +494,10 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 endcase
                 word_ptr <= word_ptr + 4;
                 header_word <= header_word + 1'b1;
-                if (depth_only || header_word == 2) state <= (drawing_sorted || resolving) ? SORT_VERTEX : SELECT_TRI;
+                // ColorClamp is a no-op only for a full-range clamp at
+                // STARTRENDER. Reject a restricted range before shading.
+                if (header_word == 1 && rdata[21] && !full_color_range) state <= FAILED;
+                else if (depth_only || header_word == 2) state <= (drawing_sorted || resolving) ? SORT_VERTEX : SELECT_TRI;
             end
             SELECT_TRI: if (mask_bits == 0) state <= OBJECT;
             else if (!mask_bits[5]) begin

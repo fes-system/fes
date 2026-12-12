@@ -17,7 +17,8 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
     input  logic [4:0]         cmd_x, cmd_y,
     input  logic [15:0]        cmd_color,
     input  logic [31:0]        cmd_depth,
-    input  logic               cmd_depth_equal, cmd_blend, cmd_keep_depth, cmd_additive, cmd_inverse, cmd_depth_always,
+    input  logic               cmd_depth_equal, cmd_blend, cmd_keep_depth, cmd_depth_always,
+    input  logic [1:0]         cmd_blend_mode,
     input  logic [31:0]        cmd_argb,
     input  logic [1:0]         cmd_fog_mode, fog_table_wstrb,
     input  logic [23:0]        fog_rgb,
@@ -61,7 +62,9 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
     wire accept_carried_depth = BLENDING && carried_depth && fast_cmd && !visibility;
     wire legacy_depth_read = read_enable && !accept_carried_depth;
     wire fast_cmd = BLENDING && cmd_op == 3;
-    wire fast_depth_pass = base_depth > pixel_depth ||
+    // Opaque overlay sprites can replace nearer geometry. Apply ALWAYS
+    // to both visibility lanes, and still store the sprite's real depth.
+    wire fast_depth_pass = depth_always || base_depth > pixel_depth ||
                            (depth_equal && base_depth == pixel_depth);
     assign fast_resolve = fast_pending && !fast_visibility;
     wire fast_write = fast_pending && fast_visibility && fast_depth_pass;
@@ -92,7 +95,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         logic fast_pair;
         logic [31:0] pair_depth, pair_old_depth;
         wire pair_write = VIS_PAIR && !reset && fast_pair &&
-                          (pair_depth > pair_old_depth || (depth_equal && pair_depth == pair_old_depth));
+                          (depth_always || pair_depth > pair_old_depth || (depth_equal && pair_depth == pair_old_depth));
         always_ff @(posedge clk) begin
             fast_pair <= !reset && pair_accepted;
             if (pair_accepted) pair_depth <= cmd_depth_pair;
@@ -238,7 +241,8 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         wire unused_color = &{1'b0, cmd_color};
         logic [31:0] source_argb, blended;
         logic [8:0] source_factor, destination_factor;
-        logic additive, inverse;
+        logic [1:0] blend_mode;
+        localparam logic [1:0] SRC_ALPHA_ONE = 1, ZERO_INV_SRC_COLOR = 2, ONE_SRC_ALPHA = 3;
         // Top-down framebuffer coordinates. A tile spans eight whole dither periods.
         localparam logic [3:0] THRESHOLD [16] = '{
             5, 13, 7, 15, 9, 1, 11, 3, 6, 14, 4, 12, 10, 2, 8, 0
@@ -257,14 +261,15 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         assign unused_bits = &{1'b0,threshold[0],red[2:0],green[1:0],blue[2:0]};
         assign write_color = fog_resolve || (state == FOG_WAIT && fog_done) ? fogged :
                              state == BLEND_WRITE ? blended : source_argb;
-        assign source_factor = {1'b0, source_argb[31:24]} + 9'(&source_argb[31:24]);
-        assign destination_factor = additive ? 9'd256 : 9'd256 - source_factor;
+        wire [8:0] alpha = {1'b0, source_argb[31:24]} + 9'(&source_argb[31:24]);
+        assign source_factor = blend_mode == ONE_SRC_ALPHA ? 9'd256 : alpha;
+        assign destination_factor = blend_mode == ONE_SRC_ALPHA ? alpha :
+                                    blend_mode == SRC_ALPHA_ONE ? 9'd256 : 9'd256 - alpha;
 
         always_ff @(posedge clk) begin
             if (accepted) begin
                 blend <= cmd_blend;
-                additive <= cmd_additive;
-                inverse <= cmd_inverse;
+                blend_mode <= cmd_blend_mode;
                 source_argb <= cmd_argb;
                 fragment_fog_mode <= cmd_fog_mode;
             end else if (state == FOG_WAIT && fog_done)
@@ -274,11 +279,11 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
             // Each product truncates before the two terms are added.
             (* multstyle = "dsp" *) logic [16:0] source_product, destination_product;
             wire [7:0] src = source_argb[i*8+:8];
-            wire [8:0] dst_factor = inverse ? 9'd256 - {1'b0,src} - 9'(&src) : destination_factor;
+            wire [8:0] dst_factor = blend_mode == ZERO_INV_SRC_COLOR ? 9'd256 - {1'b0,src} - 9'(&src) : destination_factor;
             wire [8:0] sum = 9'(source_product >> 8) + 9'(destination_product >> 8);
             assign blended[i*8+:8] = sum[8] ? 8'hff : sum[7:0];
             always_ff @(posedge clk) if (state == BLEND_PRODUCTS) begin
-                source_product <= inverse ? 0 : src * source_factor;
+                source_product <= blend_mode == ZERO_INV_SRC_COLOR ? 0 : src * source_factor;
                 destination_product <= read_color[draw_bank][i*8+:8] * dst_factor;
             end
         end
@@ -297,7 +302,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         assign tag_data = 0;
         assign {prefetch_grant,prefetch_return} = 0;
         assign unused = &{1'b0, tag_read, tag_address, primitive_tag, cmd_blend, cmd_argb, cmd_visibility_pair, cmd_depth_pair,
-                          dither, draw_bank, drain_bank, drain_read, drain_address, cmd_additive, cmd_inverse,
+                          dither, draw_bank, drain_bank, drain_read, drain_address, cmd_blend_mode,
                           cmd_fog_mode, fog_table_wstrb, fog_rgb, fog_density, fog_table_data,
                           fog_table_word, fast_resolve, fast_carried_depth, prefetch_depth, prefetch_address, legacy_depth_read};
         assign pixel_rgb = 0;
