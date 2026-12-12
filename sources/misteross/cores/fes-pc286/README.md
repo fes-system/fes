@@ -15,16 +15,21 @@ make -C sources/misteross sim-fes-pc286
 ## First-party timing slice
 
 `sim-fes-pc286-native` advances the RTL by one guest clock per tick.
-It checks each Ti/Ts/Tc against 872 cold-start
+It checks each Ti/Ts/Tc against 936 cold-start
 [SingleStepTests/80286 hardware captures](https://github.com/SingleStepTests/80286/tree/9f14df00aa67b14ac8f4d3b8e078fa558729ea06)
-from a Harris N80C286-12. This covers the first 16 unprefixed NOPs, 18 `LOOP`
+from a Harris N80C286-12. The [capture setup](https://github.com/SingleStepTests/80286#why-not-an-intel-286)
+steps a physical chip at low speed. The part number gives its speed
+grade. The suite covers the first 16 unprefixed NOPs, 18 `LOOP`
 cases (eight even and eight odd taken targets and both fall-through cases),
-20 `JNE` and 28 `JE` cases, 224 register `INC CX` and `DEC CX` cases, 223 direct word `INC` and `DEC` cases, 109 direct
+20 `JNE` and 28 `JE` cases, 256 register `INC CX` and `DEC CX` cases, 32
+register-immediate moves, 223 direct word `INC` and `DEC` cases, 109 direct
 word `CMP` immediate cases, 16 short jumps, 122 accumulator-immediate
 operations and all unprefixed immediate byte `IN` and
-`OUT` cases for `42h`, `43h` and `61h` at that corpus revision. The memory
-cases start from even instruction addresses.
-It checks latched address and active byte lanes at Ts, active write data at Tc,
+`OUT` cases for `42h`, `43h` and `61h` at that corpus revision. All 82,063 selected
+captures start on eight-byte boundaries. Odd instruction addresses are
+covered separately by directed tests.
+
+The replay checks latched address and active byte lanes at Ts, active write data at Tc,
 and final IP, AL, CX and arithmetic status flags. It seeds the initial flags
 and drives the recorded read responses into the RTL.
 It does not read speculative Tc/Ti address pins as current transfer addresses.
@@ -34,13 +39,32 @@ DS, which is zero in the replay. One aligned `DEC` case (3094) starts its
 read one clock earlier than the other aligned word cases and remains open.
 The odd `CMP` replay covers cases that record both expected operand bytes.
 
-The 112 `FF C1` and 112 `FF C9` captures put HLT at T11. Before the
-correction all 224 reached it at T9. Both [INC](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=254)
-and [DEC](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=246)
-use Intel's two register execution clocks and one extra clock after refill.
-A mixed register sequence checks both word encodings, the byte forms and
-carry preservation. A separate branch checks that a segment override on
-NOP contributes to the following IP.
+For port `61h` specifically, the RTL matches all 21 immediate byte
+reads and 24 immediate byte writes. Counting from the first instruction
+fetch at T0, the upper byte lane is active at Ts on T9 and the transfer
+completes at Tc on T10. The HALT notification occurs at T14 after IN
+and T12 after OUT. The captures exercise one instruction at a time.
+They do not give the interval between a running IN and OUT on an AT.
+
+Intel lists two execution clocks for register
+[INC](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=254),
+[DEC](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=246)
+and [MOV immediate](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=281).
+The Harris traces distinguish the cost of the encoding on refill. The
+table uses the same T0 and HALT events as the port tests.
+
+| First instruction | Body bytes | HALT | Matches in the wider replay |
+| --- | ---: | ---: | ---: |
+| `41`, `49` (INC or DEC CX) | 1 | T10 | 2,000 / 2,000 |
+| `FF C1`, `FF C9` (INC or DEC CX) | 2 | T11 | 224 / 224 |
+| `B0` (MOV AL,imm8) | 2 | T11 | 5,000 / 5,000 |
+| `B9` (MOV CX,imm16) | 3 | T12 | 4,976 / 5,000 |
+
+The CPU charges an extra clock per body byte after the first on refill
+for these instructions. Previously the one-byte INC and DEC reached HALT
+at T11 and both immediate moves at T10. A mixed register sequence checks
+the two-clock spacing after startup, byte forms and carry preservation.
+A separate jump checks IP after a segment override on NOP.
 
 All eight AL immediate operations in this group have their halt notification
 at T12 in the pinned cold-start traces. The old core reached T9. The
@@ -48,9 +72,11 @@ at T12 in the pinned cold-start traces. The old core reached T9. The
 give three execution clocks. The model adds one clock for the first
 instruction after refill. Extending this cold-start cost to branch targets
 is provisional. The short jump target starts at T10, as for a taken Jcc.
-A running no-wait test checks the port B mask and the read-to-write
-interval at both code parities. The OR and AND paths in this sequence
-measure 10 and 9 guest clocks respectively without an ISA device.
+A running test checks the port B mask and the read-to-write interval
+at both code parities with zero-wait memory. With immediate I/O responses
+the first IN/OR/OUT takes 10 clocks from read completion to write
+completion. The following IN/AND/OUT takes 9. Each extra I/O wait adds
+one clock to that interval. The test covers 0, 1, 4 and 8 waits.
 
 `sim-fes-pc286-native` also runs the native CPU's fabric-clock test. A 100 MHz
 fabric supplies a 12 MHz guest enable, and the CPU keeps its state between
@@ -67,10 +93,12 @@ the PIC at phase 8. The PC386 paired-acknowledge input stays idle. The guest exe
 A20, byte and word ISA accesses, PIT2 speaker output, and two independent
 PIC acknowledge cycles for IRQ0. It returns through IRET, then reads
 and executes a test boot sector at LBA 201,268 using ATA PIO. The bench checks all
-512 sector bytes in RAM, the 64 disk beats and 256 word reads. A short
-port B IN/OR/OUT sequence measures 142 fabric clocks (1.42 µs) from the
-read strobe to the write strobe on this path. The ATA sector and RAM are
-bench fixtures.
+512 sector bytes in RAM, the 64 disk beats and 256 word reads. Each
+direct port B byte access adds eight guest clocks with READY low. The
+word read at 60h uses two ISA slots and is checked separately. In the
+timer handler the IN/OR/OUT read and write strobes are 17 guest clocks
+apart. The test allows either fabric phase (141 or 142 clocks at 100 MHz)
+and measured 142 clocks (1.42 µs). The ATA sector and RAM are fixtures.
 
 The original synthetic tests exercise two added READY waits per selected
 transaction, consecutive no-wait transfers, the high reset alias, an odd fetch
@@ -79,14 +107,22 @@ opcode stop. The running loop covers state and I/O counts, not calibrated timing
 
 The warm RAM-loop probe prints guest clocks for the calibration and delay
 shapes from the [lute pitch study](../../../../docs/validation/2026-11-15-pc386-u6-lute-pitch-cause/summary.md).
-It measures taken iterations from bus writes after startup, with either zero
-or one wait on both fetches and operands. It isolates code alignment by
+It measures taken iterations from bus writes after startup, with zero, one
+or four waits on both fetches and operands. It isolates code alignment by
 running each loop at both parities, and checks instruction order with a
 third loop that compares before decrementing the counter. These are native
 RTL observations. Game pitch and physical-board timing need their own captures.
-The Harris taken-branch captures place the target fetch at T10, compared
-with T11 before the Jcc redirect correction. This includes the backward
-displacement used by the calibration `JE` and the delay `JNE`.
+
+Intel gives seven clocks plus one per target byte for a taken
+[conditional branch](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=262)
+and [short JMP](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=264).
+The cold Harris cases place the first target fetch at T10. For an already
+queued short branch the model allows the redirect two clocks sooner.
+A running test checks successive target fetches for JNE and JMP with
+NOP, OR AL, both INC CX encodings and both MOV widths. The aligned
+four-byte memory DEC plus taken JNE takes 7 + 7 + 4 = 18 clocks with
+zero waits. A delayed write still holds the bus until READY.
+
 The [Intel 286 datasheet](https://datasheets.chipdb.org/Intel/x86/286/datashts/intel-80286.pdf#page=31)
 limits real-mode lookahead after a control transfer to six bytes. The old
 model decoded the following instructions before resolving the branch and
@@ -96,12 +132,14 @@ the same time with HLT or the timed probe's continuation after the loop.
 
 | READY waits per memory cycle | Calibration even/odd | Delay even/odd | Compare-first even/odd |
 | --- | --- | --- | --- |
-| 0 | 31 / 31 | 20 / 21 | 31 / 31 |
-| 1 | 37 / 37 | 24 / 25 | 38 / 38 |
+| 0 | 29 / 29 | 18 / 19 | 29 / 29 |
+| 1 | 35 / 35 | 22 / 23 | 36 / 36 |
+| 4 | 58 / 58 | 38 / 38 | 62 / 62 |
 
-These are guest clocks per warm taken iteration. The study's 12.5 MHz
-86Box reference measured two fewer clocks for compare-first than for
-calibration, so the instruction-order difference remains open.
+These are guest clocks per warm taken iteration. With zero waits the
+12 MHz 86Box interpreter gave 29 / 29, 18 / 18 and 27 / 27 respectively.
+The odd delay and both compare-first cases still diverge. The previous
+RTL took 31 clocks for calibration and 20 / 21 for the delay.
 The cold fall-through branch captures put the following HLT
 notification at T13. The warm path uses the 286 manual's three-clock
 fall-through time. Warm instruction overlap and motherboard timing still
@@ -113,8 +151,9 @@ To regenerate [the compact oracle](sim/reference/harris-12mhz.tsv), use
 script lists required names and SHA-256 digests in `SOURCES` and retains
 the case numbers and hashes. The offline table covers all 13 `OR AL,03h`
 and 13 `AND AL,FCh` samples and the first 16 cases for each remaining AL
-operation. For the full set of 40,000 AL immediate cases and the other 750
-captures, run these commands from `sources/misteross`.
+operation. The one-byte CX and immediate MOV forms contribute the
+first 16 cases each. For the full set of 40,000 accumulator ALU cases
+and the other 814 captures, run these commands from `sources/misteross`.
 
 ```sh
 python3 cores/fes-pc286/sim/reference/extract.py --all-al "$CAPTURES" >build/harris-all-al.tsv
@@ -133,11 +172,13 @@ python3 cores/fes-pc286/sim/reference/extract.py --sweep "$CAPTURES" >build/harr
 make sim-fes-pc286-native PC286_REFERENCE=build/harris-sweep.tsv
 ```
 
-With the CX register cases, 69,871 of 70,063 captures matched. The remaining
-192 cases first diverge by one idle clock. They comprise 116 IN (all at port
-00h), 60 OUT, six LOOP, five conditional jumps, four short jumps and one DEC.
-The comparison retains each difference. This check covers the selected
-unprefixed instruction forms in the pinned files, with no exception cases.
+The wider replay matched 81,847 of 82,063 captures. Before the register
+refill change all 12,000 additional cases failed. Of the 216 remaining
+differences, 24 MOV CX,imm16 captures show HALT at T11. The other 192
+are unchanged from the 70,063-case replay. They comprise 116 IN (all at
+port 00h), 60 OUT, six LOOP, five conditional jumps, four short jumps and
+one DEC. Each first differs by one idle clock.
+This check covers the selected unprefixed instruction forms in the pinned files, with no exception cases.
 It does not measure continuous execution or overall instruction coverage.
 
 JE 2512 and LOOP 3424 both branch to `FFFC`. Only two aligned words fit
@@ -145,6 +186,39 @@ before the end of CS. The CPU now spends the missing third fetch slot
 idle before dispatch, as recorded on the Harris chip. The directed tests
 also check two and four READY waits. A fourth sequential fetch can overlap
 the branch, so only the part that keeps the bus busy delays the redirect.
+
+### Timing against 12 MHz machine reports
+
+The [optional comparison](sim/reference/topbench.py) reassembles the
+timed regions of three [TOPBENCH suites](https://github.com/MobyGamer/TOPBENCH/blob/ffff934c87f00774aab930f4b5fbc1f91bbc8586/BTSUITES.PAS)
+with GNU binutils. After `make sim-fes-pc286-native`, run this from
+`sources/misteross`. Set `TOPBENCH` to a local checkout of
+[ffff934c](https://github.com/MobyGamer/TOPBENCH/tree/ffff934c87f00774aab930f4b5fbc1f91bbc8586).
+The script checks the source, database and assembled instruction digests.
+
+```sh
+python3 cores/fes-pc286/sim/reference/topbench.py "$TOPBENCH" \
+    build/sim/fes-pc286-native/obj/Vfes_286
+```
+
+All times are microseconds. The [submitted results](https://github.com/MobyGamer/TOPBENCH/blob/ffff934c87f00774aab930f4b5fbc1f91bbc8586/DATABASE.INI)
+are from eight systems listed as Intel 80286 at 12 MHz. The XT with
+a Breakthrough accelerator is excluded. The RTL uses the same fixed
+number of READY waits on fetches and data. A control run subtracts the
+initial fetch and halt overhead.
+
+| Suite | 0 waits | 1 wait | 2 waits | Submitted range |
+| --- | ---: | ---: | ---: | ---: |
+| Memory block operations | 434.25 | 544.08 | 654.25 | 507–641 |
+| Effective addresses | 210.00 | 303.50 | 404.50 | 343–424 |
+| 3D game instruction mix | 192.75 | 240.58 | 295.42 | 253–291 |
+
+The zero-wait CPU finishes all three sooner than the reported machines.
+None of the tested wait settings puts all three in range. These are
+isolated instruction streams with a fixed memory layout. Compiler
+encodings, timer overhead, refresh and machine setup can differ. The
+test omits the DOS harness, opcode and video suites, and produces no
+overall TOPBENCH score. It cannot establish the timing of the lute.
 
 ## FreeDOS through the AT disk controller
 
@@ -408,32 +482,126 @@ gate and from the speaker signal. It reports timings per note and subtracts
 the reference in capture order. It exits with 1 for no notes and 2 for
 malformed or interrupted input.
 
+#### Compare a speaker recording
+
+A WAV recording can establish audible pitch even if there is no bus
+capture. Use the same key and sound settings, with background music
+disabled. Keep the original playback speed. Identify the DOS build,
+board, CPU, clock, chipset, memory waits and turbo setting. A sound card
+recording of the soundtrack cannot establish the PC speaker note.
+
+The analyzer accepts 16-bit mono or stereo PCM at 12 kHz or higher.
+It averages stereo channels. Mark a stable 40 ms to 1 s span of one note
+without speech or other music. Each window specifies the one-based note
+number **in the simulated trace** and the start and end seconds **in the
+recording**. For example, with 6, 1, 6, 1 in the trace and two isolated
+notes from the same keys in the recording, adjust the times as needed.
+
+```sh
+python3 cores/fes-pc286/sim/lute_trace.py "$RUN/speaker.csv" \
+    --reference-wav speaker.wav --window 1:1.215:1.275 --window 2:2.310:2.370
+```
+
+`audio_reference.comparisons` reports both estimates and trace minus
+recording in Hz and cents. A positive delta means the simulation is
+sharp. Noise, harmonics or resampling can bias a short window. Repeat
+measurements on several notes. The WAV supplies no ISA or gate timing.
+
+#### Standalone DOS probe
+
+[WARM286.COM source](sim/warm286.S) provides a timing control for an
+AT owner without the game. Build it on a host with GNU binutils from
+`sources/misteross`.
+
+```sh
+mkdir -p build/sim/fes-pc286-native
+as --32 cores/fes-pc286/sim/warm286.S -o build/sim/fes-pc286-native/warm286.o
+ld -m elf_i386 -Ttext=0x100 --oformat=binary -o build/sim/fes-pc286-native/WARM286.COM \
+    build/sim/fes-pc286-native/warm286.o
+```
+
+Run `WARM286` from real-mode DOS on a 12 MHz AT with the standard BIOS
+timer rate and an idle speaker. Record the three test tones, the output
+line and the machine details listed above. The probe temporarily chains
+INT 1Ch, uses PIT channel 2 in mode 3 with divisor 60, and exits with the
+speaker gate off and the original interrupt vector restored. It leaves
+the new channel 2 divisor in place. It does not write to disk.
+
+| Field | Guest measurement |
+| --- | --- |
+| C | Calibration iterations in one BIOS tick |
+| E, O | Completed 512-iteration delay blocks at even and odd code addresses |
+| Q | Completed 512-iteration compare-first blocks at an even code address |
+| N | Integer delay count, C divided by 1,000 and rounded down |
+
+Each block test spans four ticks and completes its last block, so keep
+the raw counts. IRQ and block overheads contribute. Each tone has 2,000
+port B updates with a 32-pass square envelope and a final disable. Compare
+it only with other runs of this probe. It does not play an Ultima VI note.
+
+The 12 MHz AT simulation under FreeDOS printed
+`WARM286 C=22713 E=00285 O=00270 Q=00178 N=00022` on both CPU revisions
+`7f240eb9a` and `67a9a3102`. Both runs returned to the command prompt.
+All 6,003 writes per run had the expected low two bits. The speaker
+signal measured 826.6 Hz for each of the three 75.62 ms tones. Comparing
+the rendered WAV back to the digital trace agreed within 0.3 Hz.
+
+To repeat without a game, first build the COM above. Run these commands
+from `sources/misteross` in a shell with `set -e`. The AT runner expects a
+directory called `ULTIMA6` after AUTOEXEC returns, so this creates an
+empty directory on a fresh fixture. The inbox stops the run there.
+
+```sh
+make pc286-video-build
+b=build/sim/fes-pc286-native
+w=$(mktemp -d "$b/warm.XXXXXXXX")
+cp "$b/video/bios.bin" "$b/video/vgabios.bin" "$w/"
+python3 cores/fes-pc286/sim/build_fixed.py --download --output "$w/pc.img"
+mcopy -i "$w/pc.img@@32256" "$b/WARM286.COM" ::WARM286.COM
+printf '@ECHO OFF\r\nWARM286\r\nVER\r\n' >"$w/AUTOEXEC.BAT"
+mcopy -o -i "$w/pc.img@@32256" "$w/AUTOEXEC.BAT" ::AUTOEXEC.BAT
+mmd -i "$w/pc.img@@32256" ::ULTIMA6
+printf 'stop\n' >"$w/stop"
+PC286_AT_INBOX="$w/stop" "$b/video/obj/Vnative_board" "$w" "$w/pc.img" 3000000 ''
+python3 cores/fes-pc286/sim/lute_trace.py "$w"/capture.*/speaker.csv --wav "$w/control.wav"
+```
+
 #### Native AT results
 
-CPU revision `f8e4ba635` booted FreeDOS from FAT16 with FDXMS286 and
+CPU revision `67a9a3102` booted FreeDOS from FAT16 with FDXMS286 and
 `DOS=HIGH`, ran `GAME.EXE`, rendered the opening battle and accepted the
 [lute sequence](sim/ultima6-lute.hid) through the 8042. The character came
 from the full launcher and all seven questions on the first-party CPU
 using the diagnostic disk path. This run used the AT controller throughout
 play. The private disk and game files are excluded from the repository.
 
-The guest played 6, 1, 6, 1. Each row averages the two notes for
-that key. Gate Hz measures bit 1 of port `61h`. Speaker Hz measures
-the PIT-gated output. Both include the final disable. The timing columns give the median guest
+The guest played 6, 1, 6, 1. Each row averages two notes. Gate Hz
+measures bit 1 of port `61h`. Speaker Hz measures the PIT-gated output.
+Both include the final disable. The timing columns give the median guest
 clocks from read to write and between writes over the first 2,000 passes.
 At 12 MHz, 18 clocks take 1.50 µs and 17 take 1.42 µs.
 
 | Key | Speaker Hz | Gate Hz | Read to write | Write to write |
 | --- | ---: | ---: | ---: | ---: |
-| 6 | 890.63 | 890.53 | 18 | 539 |
-| 1 | 531.39 | 530.88 | 17 | 545 |
+| 6 | 930.20 | 931.75 | 18 | 515 |
+| 1 | 555.55 | 555.06 | 17 | 521 |
 
-The speaker frequencies are 7.51% and 7.35% below the
+Before the queued branch change, `f8e4ba635` measured 890.63 and
+531.39 Hz with median write intervals of 539 and 545 clocks on the same
+disk and inputs. The change to short branches in `7f240eb9a` brought both
+notes within 1 Hz of the new measurements. A separate boot with logging
+on RAM writes observed the game increment its counter 22,713 times and
+store CAL=545, giving 22 delay iterations by integer division by 24.
+The earlier snapshot had CAL=509 and 21 iterations.
+
+The new speaker frequencies are 3.40% and 3.14% below the
 [historical 12.5 MHz 86Box Award SCAT recording](../../../../docs/validation/2026-11-14-pc386-u6-u7-reference/summary.md#pitch-result).
-Both differences exceed the study's ±5.9% band. This comparison uses
-two short notes per key and a digital trace. The historical study used a
+Both are inside that study's ±5.9% band. This comparison uses two
+short notes per key and a digital trace. The historical study used a
 longer sequence and recorded audio. The [calibration study](../../../../docs/validation/2026-11-15-pc386-u6-lute-pitch-cause/summary.md)
 explains why scaling the recording linearly by clock speed is unreliable.
+
+#### Isolated port timing at 12 MHz
 
 A local [86Box v6.0](https://github.com/86Box/86Box/tree/4fef696a4eead1d55a28d6ac0e5bd2864e5454da)
 interpreter test ran the game's note routine from its first port read
@@ -448,20 +616,26 @@ motherboard, interrupts during the loop or a rendered speaker waveform.
 
 | 86Box gate test | Key | Gate Hz | Read to write | Write to write |
 | --- | ---: | ---: | ---: | ---: |
-| Guest delay count 21 | 6 | 1002.88 | 16 | 476 |
-| Guest delay count 21 | 1 | 597.35 | 14 | 489 |
-| Estimated 86Box count 22 | 6 | 967.12 | 16 | 494 |
-| Estimated 86Box count 22 | 1 | 575.40 | 14 | 507 |
+| Original count 21 | 6 | 1002.88 | 16 | 476 |
+| Original count 21 | 1 | 597.35 | 14 | 489 |
+| Recalibrated count 22 | 6 | 967.12 | 16 | 494 |
+| Recalibrated count 22 | 1 | 575.40 | 14 | 507 |
 
-The captured guest stored CAL=509, giving 21 delay iterations. The
-interpreter ran 22,728 calibration iterations in a nominal BIOS tick
+The interpreter ran 22,728 calibration iterations in a nominal BIOS tick
 without interrupt overhead, giving 22 by the same integer arithmetic.
-The second comparison substitutes that count only. All 8,004 values of
+The recalibrated test substitutes only that count. All 8,004 values of
 the low two output bits match each profile, including four disables.
-The guest spends more time between writes. In the separate zero-wait
-RAM benchmark the aligned delay loop takes 20 clocks on the RTL and 18
-on 86Box. The calibration loop takes 31 and 29. No physical PC/AT
-capture establishes which warm timings match a particular motherboard.
+The integrated AT gate rates are 3.66% and 3.54% below the count-22
+interpreter results.
+
+Replaying the same two count-22 snapshots on the native CPU with
+zero-wait RAM and no interrupts isolates the I/O cost. With immediate
+I/O responses the mean interval between writes is 502.00 and 502.01
+clocks, compared with 500.49 and 500.53 on 86Box. Eight Tc waits on
+each IN and OUT bring the means to 518.00 and 518.01 and the medians to
+515 and 521. The AT bus test observes those eight waits on direct port
+B transfers. No physical 12 MHz capture establishes the appropriate
+waits, interrupt timing or pitch for a particular motherboard.
 
 A separate Ctrl+S and Y test on `df19a2afe` wrote 85 ATA sectors to a
 private copy. Five files in `SAVEGAME` changed and the other 237 game

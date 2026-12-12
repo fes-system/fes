@@ -483,9 +483,11 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 
 The [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
 has a first-party real-mode CPU and a separate SPK286 control. The CPU
-matches 872 selected Harris traces and 40,750 cases in the expanded run.
-The wider check matches 69,871 of 70,063, with 192 one-clock differences.
-Warm timing, protection and remaining opcodes are open.
+matches 936 selected Harris traces and 40,814 cases in the expanded run.
+The wider check matches 81,847 of 82,063, with 216 one-clock differences.
+The zero-wait CPU finishes three [TOPBENCH instruction streams](../sources/misteross/cores/fes-pc286/README.md#timing-against-12-mhz-machine-reports)
+faster than the published 12 MHz 286 results. Warm timing, protection
+and remaining opcodes are open.
 
 The [native AT tests](../sources/misteross/cores/fes-pc286/README.md#freedos-through-the-at-disk-controller)
 boot FreeDOS from the pinned floppy and a partitioned FAT16 drive through
@@ -497,10 +499,11 @@ The first-party CPU created a character through the Ultima VI launcher
 in the diagnostic fixture. The 12 MHz AT simulation loaded that save
 from FreeDOS with XMS, reached the opening battle and played Iolo's lute.
 A separate in-game save reloaded on a fresh boot. Keys 6 and 1 measured
-890.63 and 531.39 Hz, about 7.4% below the historical 12.5 MHz 86Box
+930.20 and 555.55 Hz, 3.40% and 3.14% below the historical 12.5 MHz 86Box
 recording. See the [speaker and port 61h comparison](../sources/misteross/cores/fes-pc286/README.md#native-at-results)
-for the isolated 12 MHz interpreter test. There is no physical 12 MHz
-comparison or installable FPGA package.
+for the isolated 12 MHz interpreter test. The [standalone DOS probe](../sources/misteross/cores/fes-pc286/README.md#standalone-dos-probe)
+measures calibration and plays three control tones without the game.
+A physical 12 MHz lute comparison and FPGA package remain open.
 
 ## pc386 machine, phases M1 to M5
 
