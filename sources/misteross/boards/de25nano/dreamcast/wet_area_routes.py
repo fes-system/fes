@@ -385,6 +385,8 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     primitives = vendor_root/signoff.ControllerFunctionalProof.PRIMS_REL
     checkers = [tcl,Path(__file__),here/'wet_area_netlist.py',here/'wet_area_wave.py',
                 here/'wet_routes_signoff.py',here/'signoff.py',here/'wet_audio_cdc_topology.py']
+    if opb:
+        checkers.extend([here/'wet_reset.py', here/'wet_wave_cdc.py'])
     record = directory.parent/'build-inputs.json'
     reviewed = reader_record(record.read_bytes(), checkers, opb=opb)
     need(binding_for(copied) == fitted, "different native AICA query inputs")
@@ -414,7 +416,11 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     net = Netlist(vo,model,primitives)
     try:
         if opb:
+            from boards.de25nano.dreamcast import wet_audio_cdc_topology
+
             proof = routes.inspect(reports, fit=fitted, net=net)
+            proof['wave_handshake'] = wet_area_wave.inspect(net, opb=True)
+            proof['audio_transfer'] = wet_audio_cdc_topology.inspect_city_function(net, opb=True)
         else:
             proof = check_function(net)
             proof['wave_handshake'] = wet_area_wave.inspect(net)

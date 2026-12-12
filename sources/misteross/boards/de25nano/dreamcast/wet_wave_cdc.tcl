@@ -1,8 +1,9 @@
 # Wet wave CDC readout from a private fitted database; no SDC changes.
 load_package sta
 load_package atoms
+set opb [expr {[llength $quartus(args)] == 4 && [lindex $quartus(args) 3] eq "opb"}]
 set road [expr {[llength $quartus(args)] == 4 && [lindex $quartus(args) 3] eq "road"}]
-set city [expr {[llength $quartus(args)] == 4 && [lindex $quartus(args) 3] in {city road}}]
+set city [expr {[llength $quartus(args)] == 4 && [lindex $quartus(args) 3] in {city road opb}}]
 if {!$city && [llength $quartus(args)] != 3} { error "need fitted project, new output, literal endpoint inventory" }
 lassign $quartus(args) project output inventory
 set output [file normalize $output]
@@ -368,7 +369,7 @@ if {$bulk_regs ne [list $bulk_base] && $bulk_regs ne [list $bulk_base $bulk_copy
 if {[names [get_fanouts -no_logic $bulk_sc]] ne $bulk_regs} {
     error "bulk stage-1 direct fanout differs from exact stage-2 inventory"
 }
-if {$road} {
+if {$road || $opb} {
     # One physical output crosses to Holly. Its peer feeds the local
     # toggle logic. Select the literal register even when a glob finds both.
     set launch {dreamcast_guest|console|wave_service|bulk_completion}
@@ -547,7 +548,7 @@ delete_timing_netlist
 set cmp [open [file join $output bulk-cmp.tsv] w]
 replica_cmp_ports $cmp $bulk_regs {*|wave_service|bulk_completion_sync*}
 close $cmp
-if {$road} {
+if {$road || $opb} {
     set cmp [open [file join $output bulk-launch-cmp.tsv] w]
     replica_cmp_ports $cmp $completion_regs {*|wave_service|bulk_completion*} 1
     close $cmp

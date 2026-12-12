@@ -1633,7 +1633,10 @@ def verify_wet(directory, output, tool, expected):
         proofs[role] = helper.verify(directory, copied, result, tool, wet_copy_bindings(directory, copied))
         require(proofs[role]['policy'] == helper.POLICY and a.sha(receipt) == expected[role],
                 'fixed wet proof policy or receipt changed: ' + role)
-    if wet_routes_signoff.area_fit(bindings(directory)):
+    fit = bindings(directory)
+    if wet_routes_signoff.opb_fit(fit):
+        verify_opb_wave_join(proofs)
+    if wet_routes_signoff.area_fit(fit):
         from boards.de25nano.dreamcast import wet_wave_cdc as wave
         handshake = proofs['mix-routes']['wave_handshake']
         release = proofs['wave-cdc']['timed_arcs']['request']
@@ -1646,6 +1649,29 @@ def verify_wet(directory, output, tool, expected):
                 'wave CDC, reset roles and fitted transition proof disagree')
     verify_wave_clear_join(proofs['reset-roles'], proofs['wave-cdc']['timed_arcs'])
     return proofs
+
+
+def verify_opb_wave_join(proofs):
+    from boards.de25nano.dreamcast import wet_wave_cdc as wave
+
+    handshake = proofs['mix-routes']['wave_handshake']
+    pending = handshake['pending']
+    physical = proofs['reset-roles']['wide_pending_replica']
+    timed = proofs['wave-cdc']['timed_arcs']
+    release = timed['request']
+    copies = handshake['state_and_level_replicas']
+    require(physical['drc_binding']['layout'] == wet_reset.OPB_WIDE_LAYOUT and
+            physical['advisory'] == wet_reset.PD and
+            physical['data_sources'] == pending['data_sources'] == sorted(wet_reset.OPB_DATA_ROOTS) and
+            pending['controller_receiver'] == GUEST+'controller_sync[1]' and
+            pending['bridge_idle_inputs'] == [wave.REQ_BRIDGE+'host_state.IDLE'],
+            'OPB pending reset and fitted control proof disagree')
+    require(release['source'] == handshake['request_source'] == wave.REQ_COPY and
+            release['d'] == wave.REQ_STAGE0+'|d' and wave.REQ_COPY in copies and
+            wave.REQ_RELEASE+'~DUPLICATE' not in copies and wave.BASE+'~DUPLICATE' not in copies and
+            timed['bulk_live_release'] == handshake['bulk_live_release'] == wave.BULK_LIVE_RELEASE and
+            timed['bulk_completion_source'] == handshake['bulk_completion_source'] == wave.PREFIX+'bulk_completion',
+            'OPB wave request, release or completion disagrees with fitted transitions')
 
 
 def verify_city_wave_join(controller, proofs):
@@ -3343,7 +3369,8 @@ def audio_cdc_receipt(directory, output, tool, findings, timing_digest):
     log = a.sha(output/'native.log')
     record = wet_routes_signoff.city_record(before)
     proof = wet_audio_cdc_topology.inspect(reports, area=wet_routes_signoff.area_fit(before),
-                                           city=record is not None, road=record == wet_routes_signoff.ROAD_RECORD)
+                                           city=record is not None, road=record == wet_routes_signoff.ROAD_RECORD,
+                                           opb=wet_routes_signoff.opb_fit(before))
     require(proof.get('control_chains') == 3 and proof.get('pcm_lanes') == 32 and
             report_hashes() == hashes and a.sha(output/'native.log') == log and
             a.sha(timing_receipt) == timing_digest and bindings(directory) == before and
@@ -3607,6 +3634,8 @@ def verify(directory, review):
                          'timing_receipt_sha256': aica_timing['receipt_sha256']} for finding in audio_cdc)
     if wet_routes_signoff.city_fit(fit):
         verify_city_audio_join(controller_ready['function']['audio_transfer'], audio_cdc_proof)
+    if wet_routes_signoff.opb_fit(fit):
+        verify_city_audio_join(wet_proofs['mix-routes']['audio_transfer'], audio_cdc_proof)
     return {'policy': POLICY, 'receipt_sha256': a.sha(output / 'receipt.json'),
             **({'aica_audio_timing': aica_timing} if aica_audio else {}),
             **({'audio_cdc_topology_proof': audio_cdc_proof} if audio_cdc_proof else {}),

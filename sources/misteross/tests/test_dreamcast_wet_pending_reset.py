@@ -274,12 +274,30 @@ class WetPendingResetTests(unittest.TestCase):
         seal = wet.WAVE_REG+'group|sealed'
         self.assertEqual(wet.wide_terminal_digest({wet.P,wet.PD,seal,seal+'~DUPLICATE'}),
                          wet.ROAD_WIDE_LOADS[wet.PD])
+        self.check_seal_and_mute(wet.ROAD_WIDE_LAYOUT, wet.ROAD_WIDE_SITES, wet.ROAD_WIDE_Q)
+
+    def test_opb_original_only_drives_group_seal(self):
+        names = wet.OPB_INPUTS
+        self.assertTrue(wet.pending_roots(names, False, opb=True))
+        self.assertFalse(wet.pending_roots(names, True, opb=True))
+        self.assertFalse(wet.pending_roots(names, False, road=True))
+        for name in wet.OPB_INPUT_COPIES:
+            changed = (names - {name+'~DUPLICATE'}) | {name}
+            with self.subTest(root=name):
+                self.assertFalse(wet.pending_roots(changed, False, opb=True))
+        seal = wet.WAVE_REG+'group|sealed'
+        self.assertEqual(wet.wide_terminal_digest({seal,seal+'~DUPLICATE'}), wet.OPB_WIDE_LOADS[wet.P])
+        self.assertEqual({name for name, _, _ in wet.OPB_WIDE_Q[wet.PD]},
+                         {wet.WAVE_REG+'audio_muted~0', wet.WAVE_REG+'i14~0'})
+        self.check_seal_and_mute(wet.OPB_WIDE_LAYOUT, wet.OPB_WIDE_SITES, wet.OPB_WIDE_Q)
+
+    def check_seal_and_mute(self, layout, sites, loads):
         cmp = []
         for r in self.cmp:
             if r[0]=='REG':
-                cmp.append((*r[:-1],wet.ROAD_WIDE_SITES[r[1]]))
+                cmp.append((*r[:-1],sites[r[1]]))
             elif r[0]=='QCOUNT':
-                q = wet.ROAD_WIDE_Q[r[1]]
+                q = loads[r[1]]
                 cmp.append((*r[:-1],len(q)))
                 cmp.extend(('QEDGE',r[1],0,100+i,i,*leaf) for i,leaf in enumerate(sorted(q)))
             elif r[0]!='QEDGE':
@@ -287,13 +305,13 @@ class WetPendingResetTests(unittest.TestCase):
         path=self.root/'cmp.tsv'
         text=''.join('\t'.join(map(str,row))+'\n' for row in cmp)
         path.write_text(text)
-        wet.wide_cmp(path,layout=wet.ROAD_WIDE_LAYOUT)
-        for old,new in (('FF_X88_Y25_N8','FF_X88_Y25_N20'),('audio_muted~0','audio_muted~1'),
+        wet.wide_cmp(path,layout=layout)
+        for old,new in ((sites[wet.P],'FF_X88_Y25_N20'),('audio_muted~0','audio_muted~1'),
                         ('group|i1916~1','group|i1916~0'),('DATAE','DATAB')):
             self.assertIn(old,text)
             path.write_text(text.replace(old,new))
             with self.assertRaises(ValueError):
-                wet.wide_cmp(path,layout=wet.ROAD_WIDE_LAYOUT)
+                wet.wide_cmp(path,layout=layout)
 
     def test_city_reset_rejects_a_different_fit_even_with_expected_advisory_name(self):
         for root in (self.root/'original',self.root/'copy'):
@@ -302,6 +320,8 @@ class WetPendingResetTests(unittest.TestCase):
             report.write_text('; '+' ; '.join(wet.CITY_WIDE_DRC)+' ;')
         with self.assertRaisesRegex(ValueError,'wrong City pending DRC'):
             wet.wide_pending_advisory(self.root/'original',self.root/'copy',{},city=True)
+        with self.assertRaisesRegex(ValueError,'wrong OPB pending DRC'):
+            wet.wide_pending_advisory(self.root/'original',self.root/'copy',{},opb=True)
 
     def test_b99d_direct_copy_not_replicated_and_disjoint_arm_partition(self):
         caller = wet.G + 'console|aica|cpu|fixture'

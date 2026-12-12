@@ -280,6 +280,51 @@ class WetWaveCDCTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'fitted wave arc'):
                     check()
 
+    def test_opb_requires_single_wave_receivers_and_the_actual_request_launch(self):
+        path = self.root/'paths.tsv'
+        header = ('corner','kind','role','source','sink','from_clock','to_clock','slack_ns')
+        rows = [(c,k,role,wave.REQ_COPY if src==wave.REQ_BASE else src,dst,x,y,t)
+                for c,k,role,src,dst,x,y,t in self.paths() if dst!=wave.BASE+'~DUPLICATE']
+        def check(entries):
+            self.emit(path, [header,*entries])
+            return wave.numeric_paths(path, request_source=wave.REQ_COPY, reply_outputs={wave.BASE}, opb=True)
+        self.assertEqual(len(check(rows)),560)
+        for dst in (wave.REQ_RELEASE,wave.BULK_LIVE_RELEASE,wave.BASE):
+            one = next(row for row in rows if row[4]==dst)
+            with self.subTest(stage=dst), self.assertRaises(ValueError):
+                check(rows + [(*one[:4], dst+'~DUPLICATE', *one[5:])])
+        with self.assertRaises(ValueError):
+            wave.release_inventory(False,True,True)
+        with self.assertRaises(ValueError):
+            check([(*r[:3],wave.REQ_BASE,*r[4:]) if r[3]==wave.REQ_COPY else r for r in rows])
+
+    def test_opb_join_rejects_other_control_and_release_layouts(self):
+        from boards.de25nano.dreamcast import signoff, wet_reset as reset
+        from scripts.fes_build_common import BuildError
+        pending = {'data_sources':sorted(reset.OPB_DATA_ROOTS), 'controller_receiver':reset.G+'controller_sync[1]',
+                   'bridge_idle_inputs':[wave.REQ_BRIDGE+'host_state.IDLE']}
+        physical = {'drc_binding':{'layout':reset.OPB_WIDE_LAYOUT}, 'advisory':reset.PD,
+                    'data_sources':sorted(reset.OPB_DATA_ROOTS)}
+        shared = {'bulk_live_release':wave.BULK_LIVE_RELEASE, 'bulk_completion_source':wave.PREFIX+'bulk_completion'}
+        logic = {**shared,'request_source':wave.REQ_COPY,'state_and_level_replicas':[wave.REQ_COPY],'pending':pending}
+        request = {'source':wave.REQ_COPY, 'd':wave.REQ_STAGE0+'|d'}
+        timed = {**shared, 'request':request}
+        proofs = {'wave-cdc':{'timed_arcs':timed},'mix-routes':{'wave_handshake':logic},
+                  'reset-roles':{'wide_pending_replica':physical}}
+        signoff.verify_opb_wave_join(proofs)
+        for target, key, wrong in (
+            (pending, 'controller_receiver', reset.ROAD_CONTROLLER_COPY),
+            (physical, 'advisory', reset.P),
+            (physical, 'data_sources', sorted(reset.ROAD_DATA_ROOTS)),
+            (request, 'source', wave.REQ_BASE),
+            (request, 'd', wave.REQ_RELEASE+'|d'),
+            (logic, 'bulk_completion_source', shared['bulk_completion_source']+'~DUPLICATE'),
+            (timed, 'bulk_live_release', wave.BULK_LIVE_RELEASE+'~DUPLICATE'),
+            (logic, 'state_and_level_replicas', [wave.REQ_COPY, wave.BASE+'~DUPLICATE']),
+        ):
+            with self.subTest(key=key), patch.dict(target,{key:wrong}), self.assertRaises(BuildError):
+                signoff.verify_opb_wave_join(proofs)
+
     def test_road_uses_two_live_releases_and_one_request_release(self):
         rows=[(c,k,role,wave.REQ_COPY if src==wave.REQ_BASE else src,dst,x,y,t)
               for c,k,role,src,dst,x,y,t in self.paths()]

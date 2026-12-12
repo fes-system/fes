@@ -34,6 +34,14 @@ ROAD = {
     'physical.tsv': (971, '88e45316344a78bc573606980ec470d819327250e8540acb8480b97f4af106a9'),
     'timing.tsv': (2589, '1061d69028e83dba48cae05cd63dc40167b7375cd58f39db91c616f074c7c7fa'),
 }
+OPB = {
+    'physical.tsv': (971, '227bfb25d5e80653ef98badeb277cedccbdf95d35a053c01339244809af669c6'),
+    'timing.tsv': (2591, 'e0f389f05045fbed7b6b063c648e0f0627dff1e1990ffc1129e3c45dba913ed9'),
+}
+OPB_PHASES = {BASE+'serializer|phase[0]': BASE+'serializer|phase[0]~xsyn_combout',
+              BASE+'serializer|phase[5]': BASE+'serializer|add_0~11_sumout'}
+OPB_TICK = {BASE+'lock_sync'} | {BASE+f'serializer|phase[{i}]'+('~DUPLICATE' if i in (0,5) else '')
+                                 for i in range(8)}
 PHASE_2 = BASE + 'serializer|phase[2]'
 ROAD_TICK = {BASE + 'lock_sync', PHASE_2 + '~DUPLICATE'} | {
     BASE + f'serializer|phase[{i}]' for i in range(8) if i != 2
@@ -66,25 +74,28 @@ def verify_guard(lut, pins, mask):
              'incorrect physical handshake LUT truth table')
 
 
-def verify_road_roots(roots):
+def verify_request_roots(roots, *, opb=False):
     """Match the serializer and the held sample clear to the fitted Holly registers."""
     ready = {'dreamcast_guest|' + n for n in ('controller_sync[1]~DUPLICATE', 'calibration_sync[1]',
              'console|boot_loader|running', 'fabric_reset|sync_regs[1]', 'console|wave_service|reset_pending')}
-    valid = ready | {BASE + 'lock_source[1]', BASE + 'rate|pair_valid'}
+    if opb:
+        ready = {'dreamcast_guest|' + n for n in ('controller_sync[1]', 'calibration_sync[1]',
+                 'console|boot_loader|running', 'fabric_reset|sync_regs[1]', 'console|wave_service|reset_pending~DUPLICATE')}
+    valid = ready | {BASE + 'lock_source[1]', BASE + ('rate|pair_valid~DUPLICATE' if opb else 'rate|pair_valid')}
     request, hold = BASE + 'request', BASE + 'source_hold'
-    need(roots[request, request + '|d'] == ROAD_TICK | {request, BASE + 'ack_sync'},
-         'wrong road request timing roots')
+    need(roots[request, request + '|d'] == (OPB_TICK if opb else ROAD_TICK) | {request, BASE + 'ack_sync'},
+         'wrong request timing roots')
     need(roots[hold, hold + '|d'] == valid | {hold, BASE + 'request_sync', BASE + 'acknowledge'},
-         'wrong road source hold timing roots')
+         'wrong source hold timing roots')
     for bit in range(32):
         held = BASE + f'held_sample[{bit}]'
-        need(roots[held, held + '|sclr'] == valid, 'wrong road sample clear roots on ' + held)
+        need(roots[held, held + '|sclr'] == valid, 'wrong sample clear roots on ' + held)
 
 
-def inspect(report_dir, *, area=False, city=False, road=False):
+def inspect(report_dir, *, area=False, city=False, road=False, opb=False):
     """Check native topology only. Caller authenticates source, fit and numeric timing."""
-    need(not (city and area) and (not road or city), 'conflicting audio fit identities')
-    expected = ROAD if road else CITY if city else AREA if area else PINNED
+    need(sum((city,area,opb))<=1 and (not road or city), 'conflicting audio fit identities')
+    expected = OPB if opb else ROAD if road else CITY if city else AREA if area else PINNED
     need({p.name for p in report_dir.iterdir()} == expected.keys() and
          all((report_dir / n).is_file() and not (report_dir / n).is_symlink() for n in expected),
          'unexpected native report inventory')
@@ -167,7 +178,7 @@ def inspect(report_dir, *, area=False, city=False, road=False):
                        'launch_clock': launch, 'capture_clock': capture})
     ff_data('acknowledge', 'request_sync')
     bind('request', 'D', 'request~0')
-    bind('source_hold', 'D', 'i14~1' if city else 'i14~0')
+    bind('source_hold', 'D', 'i14~1' if city or opb else 'i14~0')
 
     guards = {EQ: {'DATAD': 'ack_sync', 'DATAE': 'request'},
               TAKE: {'DATAC': 'acknowledge', 'DATAE': 'request_sync'}}
@@ -181,7 +192,11 @@ def inspect(report_dir, *, area=False, city=False, road=False):
         # The equality LUT is symmetric. Require the actual assignment of
         # each physical driver even though swapping them leaves EQ unchanged.
         guards[EQ] = {'DATAD': 'ack_sync', 'DATAE': 'request'}
-        verify_road_roots(roots)
+    if opb:
+        guards = {EQ: {'DATAC': 'ack_sync', 'DATAF': 'request'},
+                  TAKE: {'DATAD': 'request_sync', 'DATAE': 'acknowledge'}}
+    if road or opb:
+        verify_request_roots(roots, opb=opb)
     for lut, pins in guards.items():
         atom, kind, _ = atoms[lut]
         need(kind == 'LCELL_COMB' and set(inputs[atom]) == pins.keys(), 'extra handshake LUT input')
@@ -212,28 +227,30 @@ def inspect(report_dir, *, area=False, city=False, road=False):
     return {'control_chains': len(chains), 'pcm_lanes': len(lanes),
             'controls': chains, 'lanes': lanes, 'capture_enable': BASE + EQ,
             'held_enable': BASE + TAKE, 'held_sync_clear': BASE + CLEAR,
-            **({'source_hold_driver': BASE+'i14~1'} if city else {}),
+            **({'source_hold_driver': BASE+'i14~1'} if city or opb else {}),
             'guard_lut_masks': {lut: f'{mask:016X}' for lut, (_, mask) in sorted(masks.items())},
             'physical_inventory_sha256': expected['physical.tsv'][1],
             'timing_inventory_sha256': expected['timing.tsv'][1]}
 
 
-def verify_road_tick(net, tick):
+def verify_sample_tick(net, tick, *, opb=False):
     """Prove the asynchronous lock clear and the exact serializer phase tap."""
     pll, index = PLL[AUDIO]
-    pins = {'clk': pll + '~O_OUT_CLK' + index, 'd': BASE + 'serializer|add_0~6_sumout',
+    pins = {'clk': pll + '~O_OUT_CLK' + index,
             'asdata': 'vcc', 'clrn': BASE + 'lock_sync~q', 'aload': 'gnd', 'sclr': 'gnd',
             'sload': 'gnd', 'ena': 'vcc', 'sclr1': 'gnd', 'devclrn': 'devclrn', 'devpor': 'devpor'}
-    for n, q in ((PHASE_2, PHASE_2), (PHASE_2 + '~DUPLICATE', PHASE_2 + '~DUPLICATE_q')):
-        kind, params, ports = net.cell(n)
-        need(kind == 'tennm_ff' and params == {'is_wysiwyg': '"true"', 'power_up': '"low"'} and
-             ports == {**pins, 'q': q}, 'wrong road serializer phase register ' + n)
+    phases = OPB_PHASES if opb else {PHASE_2: BASE + 'serializer|add_0~6_sumout'}
+    for phase, data in phases.items():
+        for n, q in ((phase, phase), (phase + '~DUPLICATE', phase + '~DUPLICATE_q')):
+            kind, params, ports = net.cell(n)
+            need(kind == 'tennm_ff' and params == {'is_wysiwyg': '"true"', 'power_up': '"low"'} and
+                 ports == {**pins, 'd': data, 'q': q}, 'wrong serializer phase register ' + n)
     # fes_audio_i2s asserts sample_tick only while locked at phase 0xff.
-    need(net.signal(net.cell(tick)[2]['combout']) == net.b.both(*(net.b.var(n) for n in sorted(ROAD_TICK))),
-         'wrong road serializer sample tick')
+    need(net.signal(net.cell(tick)[2]['combout']) == net.b.both(*(net.b.var(n) for n in sorted(OPB_TICK if opb else ROAD_TICK))),
+         'wrong serializer sample tick')
 
 
-def inspect_city_function(net, *, road=False):
+def inspect_city_function(net, *, road=False, opb=False):
     """Check the City register equations on the same final export as the controller.
 
     The physical source_hold bit is active low. Treat serializer tick and
@@ -244,13 +261,16 @@ def inspect_city_function(net, *, road=False):
         return b.var(BASE+name)
     muted = 'dreamcast_guest|console|wave_service|audio_muted~0'
     tick = BASE+'serializer|sample_tick~1'
-    if road:
-        verify_road_tick(net, tick)
+    need(not (road and opb), 'ambiguous fitted audio logic')
+    if opb:
+        net.replicas({BASE+'rate|pair_valid'}, PLL[HOLLY][0]+'~O_OUT_CLK1')
+    if road or opb:
+        verify_sample_tick(net, tick, opb=opb)
     for name in (muted,tick):
         net.cutpoints[net.cell(name)[2]['combout']] = name
     net.signal.cache_clear()
     live = b.both(b.var(muted),var('lock_source[1]'))
-    valid = b.both(live,var('rate|pair_valid'))
+    valid = b.both(live,var('rate|pair_valid~DUPLICATE' if opb else 'rate|pair_valid'))
     take = b.select(var('request_sync'),b.invert(var('acknowledge')),var('acknowledge'))
     capture = b.select(var('ack_sync'),var('request'),b.invert(var('request')))
 

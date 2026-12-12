@@ -1,4 +1,4 @@
-"""One-edge refinement of the two wave-service state machines on the 6d and City fits."""
+"""One-edge refinement of the two wave-service state machines on reviewed wet fits."""
 from functools import cache
 from itertools import product
 import re
@@ -15,7 +15,7 @@ HOST = ('IDLE','LOOKUP','WAIT_REPLY','RETURN','DRAIN')
 MEM = ('SD_IDLE','ISSUE','READ','WRITE_ACK','WRITE_DRAIN','ACK')
 
 
-def inspect(net, *, city=False, road=False):
+def inspect(net, *, city=False, road=False, opb=False):
     b = net.b
     var, inv, both, either, mux = b.var, b.invert, b.both, b.either, b.select
     def output(n):
@@ -24,18 +24,20 @@ def inspect(net, *, city=False, road=False):
         return net.signal(output(n))
     # These are data/valid decisions made before the handshake. Explore both
     # values on every eligible cycle, including local hits with no SDRAM beat.
-    need(not (city and road), "ambiguous City handshake layout")
-    offer_lut = 'started~0xsyn' if road else 'started~1xsyn'
+    need(sum((city,road,opb))<=1, "ambiguous City handshake layout")
+    offer_lut = 'started~0' if opb else 'started~0xsyn' if road else 'started~1xsyn'
     for name in (('i3310',) if city else (offer_lut,'i3310')):
         net.cutpoints[output(BR+name)] = name
     net.signal.cache_clear()
-    host = {} if city else {s:BR+'host_state.'+s for s in HOST}
+    host = {} if city or opb else {s:BR+'host_state.'+s for s in HOST}
     mem = {s:BR+'sd_state.'+s for s in MEM}
     request, reply = BR+'request_level', BR+'reply_level'
     req1, rep1 = BR+'request_sync[1]', BR+'reply_sync[1]'
     roles = [*mem.values(),*host.values(),req1,rep1,request]
     pairs = {n+'~DUPLICATE':n for n in roles if n+'~DUPLICATE' in net.where}
-    if road:
+    if opb:
+        expected = {mem[s] for s in ('ISSUE','READ','WRITE_DRAIN')} | {request}
+    elif road:
         expected = ({mem[s] for s in ('SD_IDLE','WRITE_ACK','WRITE_DRAIN','ACK')} |
                     {host[s] for s in ('IDLE','DRAIN','WAIT_REPLY')} | {rep1,request})
         actual = {n for n in net.where if n.startswith(BR+'host_state.') and net.cell(n)[0]=='tennm_ff'}
@@ -51,6 +53,12 @@ def inspect(net, *, city=False, road=False):
         # ISSUE uses both copies. Only collapse them after proving identical
         # physical FF controls and inputs in the SDRAM domain.
         net.replicas({BR+'active_write',BR+'active_wdata[127]'},SD)
+    sd_copies = set()
+    if opb:
+        sd_copies = {LOOK+'order_rd[0]', LOOK+'order_rd[1]', LOOK+'credits[1]',
+                     PREFIX+'bulk_offer', PREFIX+'bulk_active', LOOK+'lock_offer', LOOK+'lock_spec',
+                     *(PREFIX+f'legacy_grants[{i}]' for i in (0,4,5))}
+        net.replicas(sd_copies, SD)
     count = 0
 
     def equal(name, a, other):
@@ -72,6 +80,7 @@ def inspect(net, *, city=False, road=False):
             # Quartus uses an inverted IDLE bit. All the state FFs power up low.
             subst[n] = int((label==state) != (label==next(iter(states))))
         subst.update({copy:subst.get(n,var(n)) for copy,n in pairs.items()})
+        subst.update({n+'~DUPLICATE':var(n) for n in sd_copies})
         if road:
             subst[BR+'active_write~DUPLICATE'] = var(BR+'active_write')
         @cache
@@ -104,29 +113,32 @@ def inspect(net, *, city=False, road=False):
     if city:
         net.replicas({LOOK+'order_rd[0]',LOOK+'credits[3]',PREFIX+'bulk_writes|head_valid',
                       *(PREFIX+f'legacy_grants[{i}]' for i in (0,2,5))},SD)
-    if city or road:
+    if city or road or opb:
         mem_regs = {n for n in net.where if n.startswith(BR+'sd_state.') and net.cell(n)[0]=='tennm_ff'}
         need(mem_regs == set(mem.values()) | {copy for copy,n in pairs.items() if n in mem.values()},
              "unexpected SDRAM state registers")
 
     def routed(name, *, use_copy):
         return var(name+'~DUPLICATE' if use_copy else name)
-    ready = routed(PHY+'ready',use_copy=not (city or road))
+    ready = routed(PHY+'ready',use_copy=not (city or road or opb))
     write = var(BR+'active_write')
     wr_ack = var(PHY+'wr_ack')
     busy = comb(PHY+'busy~0')
     # Reconstruct the controller accept from its queue, the bulk quota and
     # the lookahead arbiter with an active bridge offer.
     quota_bits = [var(PREFIX+f'legacy_grants[{i}]'+('~DUPLICATE' if i in (0,2,5) else '')) for i in range(7)]
+    if opb:
+        quota_bits = [var(PREFIX+f'legacy_grants[{i}]') for i in range(7)]
+        completion_toggle(net, equal, busy, sd_live, fab_live, opb=True)
     if road:
         quota_bits[2] = comb(PREFIX+'legacy_grants[2]~1')
         quota_bits[5] = var(PREFIX+'legacy_grants[5]')
         quota_bits[6] = comb(PREFIX+'legacy_grants[6]~2')
-    bulk_turn = both(routed(PREFIX+'bulk_writes|head_valid',use_copy=city),routed(PREFIX+'bulk_writes|wlive2',use_copy=not city),
+    bulk_turn = both(routed(PREFIX+'bulk_writes|head_valid',use_copy=city),routed(PREFIX+'bulk_writes|wlive2',use_copy=not (city or opb)),
                      inv(var(PREFIX+'legacy_blocked')),quota_bits[6],*(inv(x) for x in quota_bits[:6]))
     lock = var(LOOK+'lock_offer')
-    grant = both(sd_live,ready,inv(routed(PHY+'q1_v',use_copy=not city)),inv(var(PREFIX+'bulk_offer')),
-                 inv(routed(PREFIX+'bulk_active',use_copy=not city)),inv(bulk_turn),inv(both(lock,var(LOOK+'lock_spec'))),
+    grant = both(sd_live,ready,inv(routed(PHY+'q1_v',use_copy=not (city or opb))),inv(var(PREFIX+'bulk_offer')),
+                 inv(routed(PREFIX+'bulk_active',use_copy=not (city or opb))),inv(bulk_turn),inv(both(lock,var(LOOK+'lock_spec'))),
                  either(lock,write,inv(routed(LOOK+'credits[3]',use_copy=city))))
     read_capture = net.signal(net.clocked(BR+'reply_packet[0]',SD)['ena'])
     read_event = view(mem,'READ')(read_capture)
@@ -139,7 +151,7 @@ def inspect(net, *, city=False, road=False):
     for i in range(3):
         selector = routed(LOOK+f'order_rd[{i}]',use_copy=(i>0 if road else city and i==0))
         flags = [mux(selector,flags[j+1],flags[j]) for j in range(0,len(flags),2)]
-    credits = either(*(routed(LOOK+f'credits[{i}]',use_copy=i==(2 if road else 3)) for i in range(4)))
+    credits = either(*(routed(LOOK+f'credits[{i}]',use_copy=not opb and i==(2 if road else 3)) for i in range(4)))
     equal('ordered PHY read reply',read_event,both(sd_live,var(PHY+'rd_valid'),credits,inv(flags[0])))
     busy_bits = b.support(busy)
     need(all(re.fullmatch(r'(?:q[01]_v|(?:rd_pipe|rd_beat|wr_left|wr_tail)\[\d+\])(?:~DUPLICATE)?',
@@ -174,6 +186,8 @@ def inspect(net, *, city=False, road=False):
         equal(state+' reply payload capture',apply(read_capture),both(sd_live,read_event) if state=='READ' else 0)
         equal(state+' request capture',apply(request_capture),both(sd_live,take) if state=='SD_IDLE' else 0)
     offer,miss = var(offer_lut),var('i3310')
+    if opb:
+        opb_host(net, equal, step, fab_live, miss, ack, offer)
     for state in host:
         apply = view(host,state)
         expected = {'IDLE':{'IDLE':inv(offer),'LOOKUP':offer},'LOOKUP':{'WAIT_REPLY':miss,'RETURN':inv(miss)},
@@ -199,17 +213,17 @@ def inspect(net, *, city=False, road=False):
         equal(n+' capture enable',net.signal(pins['ena']),read_capture if family=='reply_packet' else request_capture)
         if family=='active_line':
             equal(n+' line address',net.signal(pins['d']),routed(BR+f'saved_word[{bit}]',
-                  use_copy=road and int(bit) in (10,11,12)))
+                  use_copy=int(bit) in (13,15,16,20) if opb else road and int(bit) in (10,11,12)))
         elif family=='active_wdata':
             equal(n+' write data',net.signal(pins['d']),var(BR+f'saved_data[{int(bit)%32}]'))
         elif family=='active_be':
             lane,byte = divmod(int(bit),4)
-            select = [var(BR+f'saved_word[{i+2}]') for i in range(2)]
+            select = [routed(BR+f'saved_word[{i+2}]',use_copy=opb and i==0) for i in range(2)]
             mask = both(var(BR+f'saved_mask[{byte}]'),
                         *(x if lane&(1<<i) else inv(x) for i,x in enumerate(select)))
             equal(n+' byte enable',net.signal(pins['d']),mask)
         elif family=='active_write':
-            if not road:
+            if not (road or opb):
                 net.replicas({BR+'saved_write'},HOLLY)
             equal(n+' operation',net.signal(pins['d']),routed(BR+'saved_write',use_copy=not road))
         if family=='reply_packet':
@@ -221,18 +235,20 @@ def inspect(net, *, city=False, road=False):
     net.replicas(copies,SD)
     need(groups['reply_packet']=={str(i) for i in range(128)}, "incomplete fitted SDRAM reply")
     reset_copies = {PREFIX+s for s in ('reset_pending','group|sealed','loader_owner','look|outstanding[1]')}
+    if opb:
+        reset_copies = {PREFIX+'reset_pending', PREFIX+'group|sealed'}
     if city or road:
         reset_copies.remove(LOOK+'outstanding[1]')
     net.replicas(reset_copies,HOLLY)
     first, release = (PREFIX+'bulk_writes|wlive'+str(i) for i in (1,2))
-    if city or road:
+    if city or road or opb:
         pins = net.clocked(first,SD)
         equal(first+' live data',net.signal(pins['d']),both(fab_live,sd_live))
         equal(first+' live enable',net.signal(pins['ena']),1)
         equal(first+' live reset',net.signal(pins['sclr']),0)
-    if not city:
+    if not (city or opb):
         net.replicas({release},SD)
-    for n in ((release,) if city else (release,release+'~DUPLICATE')):
+    for n in ((release,) if city or opb else (release,release+'~DUPLICATE')):
         pins = net.clocked(n,SD)
         equal(n+' live data',net.signal(pins['d']),var(first))
         equal(n+' live enable',net.signal(pins['ena']),1)
@@ -241,11 +257,67 @@ def inspect(net, *, city=False, road=False):
          groups['active_be']=={str(i) for i in range(16)} and groups['active_write']=={None} and
          len(groups['active_wdata'])==32 and {int(i)%32 for i in groups['active_wdata']}==set(range(32)), "incomplete fitted SDRAM offer")
     return {'state_checks':count,'state_and_level_replicas':sorted(pairs),'read_data_replicas':sorted(copies),
-            'pending_reset_replicas':sorted(reset_copies),'bulk_live_release':release if city else release+'~DUPLICATE',
+            'pending_reset_replicas':sorted(reset_copies),'bulk_live_release':release if city or opb else release+'~DUPLICATE',
             **({'pending':inspect_city_pending(net),'retimed_host':inspect_retimed_host(net)} if city else {}),
+            **({'pending':inspect_city_pending(net,opb=True),'request_source':request+'~DUPLICATE',
+                'bulk_completion_source':PREFIX+'bulk_completion'} if opb else {}),
             **({'pending':inspect_city_pending(net,road=True),'request_source':request+'~DUPLICATE',
                 'bulk_completion_source':PREFIX+'bulk_completion'} if road else {}),
             'payload_bits':{g:len(v) for g,v in groups.items()}}
+
+
+def opb_host(net, equal, step, live, miss, ack, offer):
+    """Prove the decoder, then check every physical encoding of each host state."""
+    b = net.b
+    var, inv, both, either, mux = b.var, b.invert, b.both, b.either, b.select
+    states = {s:BR+'host_state.'+s for s in HOST if s!='DRAIN'}
+    taps = [BR+'host_state.DRAIN~LRTM'+suffix for suffix in ('','_1','_2','_3','_4')]
+    roots = set(states.values())
+    names = {n for n in net.where if n.startswith(BR+'host_state.') and net.cell(n)[0]=='tennm_ff'}
+    need(names==roots | {n+'~DUPLICATE' for n in roots} | set(taps) and
+         all(net.cell(n)[1]['power_up']=='"low"' for n in names), 'different OPB host state registers')
+    net.replicas(roots,HOLLY)
+    def decode(returned, reply, drain, valid, advancing):
+        return both(either(returned,drain),reply,valid,inv(advancing))
+    idle = states['IDLE']
+    request = BR+'request_level'
+    capture = net.signal(net.clocked(BR+'saved_write',HOLLY)['ena'])
+    saved = {BR+'saved_write', BR+'saved_no_fill'} | {
+        BR+f'saved_{field}[{i}]' for field,lo,hi in (('data',0,32),('word',2,21),('mask',0,4))
+        for i in range(lo,hi)}
+    copies = {BR+'saved_write'} | {BR+f'saved_word[{i}]' for i in (2,13,15,16,18,19,20)}
+    net.replicas(copies,HOLLY)
+    payload = {n for n in net.where if n.startswith(BR+'saved_') and net.cell(n)[0]=='tennm_ff'}
+    need(payload == saved | {n+'~DUPLICATE' for n in copies}, 'changed OPB request payload')
+    for n in payload:
+        ff = net.clocked(n,HOLLY)
+        need(net.signal(ff['ena'])==capture and net.signal(ff['sclr'])==0, 'saved request not held '+n)
+    equal('drain feedback',step(taps[2]),decode(*map(var,taps)))
+    following = decode(*map(step,taps))
+    for state in HOST:
+        # The four ordinary state bits plus this decoder form a one-hot
+        # encoding with active-low IDLE. Check this invariant inductively.
+        expected = {'IDLE':{'IDLE':inv(offer),'LOOKUP':offer},'LOOKUP':{'WAIT_REPLY':miss,'RETURN':inv(miss)},
+                    'WAIT_REPLY':{'WAIT_REPLY':inv(ack),'RETURN':ack},
+                    'RETURN':{'DRAIN':ack,'IDLE':inv(ack)},'DRAIN':{'DRAIN':ack,'IDLE':inv(ack)}}[state]
+        held = {'LOOKUP':either(var(request),miss),'WAIT_REPLY':both(var(request),inv(ack))}.get(state,var(request))
+        for values in product((0,1),repeat=len(taps)):
+            if decode(*values)!=int(state=='DRAIN'):
+                continue
+            subst = {n:int((n==idle) != (s==state)) for s,n in states.items()}
+            subst.update({n+'~DUPLICATE':v for n,v in list(subst.items())})
+            subst.update(zip(taps,values))
+            @cache
+            def apply(value):
+                if value<2:
+                    return value
+                n,lo,hi = b.nodes[value]
+                return mux(subst.get(n,var(n)),apply(hi),apply(lo))
+            for s in HOST:
+                actual = apply(following if s=='DRAIN' else step(states[s]))
+                equal(state+' -> '+s,inv(actual) if s=='IDLE' else actual,mux(live,expected.get(s,0),int(s=='IDLE')))
+            equal(state+' request',apply(step(request)),both(live,held))
+            equal(state+' payload',apply(capture),both(live,offer) if state=='IDLE' else 0)
 
 
 def road_retiming(net, equal, quota, flag, busy, sd_live, fab_live):
@@ -283,12 +355,21 @@ def road_retiming(net, equal, quota, flag, busy, sd_live, fab_live):
     old = stage(LOOK+'order_q~14LRTM',LOOK+'order_q~14RTMUX','combout')
     equal('ordered read at slot 2',flag,mux(both(new,inv(ptr[0]),ptr[1],inv(ptr[2])),spec,old))
 
+    completion_toggle(net, equal, busy, sd_live, fab_live)
+
+
+def completion_toggle(net, equal, busy, sd_live, fab_live, *, opb=False):
+    var, inv, both, mux = net.b.var, net.b.invert, net.b.both, net.b.select
     # The duplicate feeds the completion toggle. The original, with the
     # very same D, clocks the first of the three Holly sampling stages.
     source = PREFIX+'bulk_completion'
     net.replicas({source},SD)
     pins = net.clocked(source,SD)
-    complete = both(var(PREFIX+'bulk_active'),var(PREFIX+'bulk_seen_ack'),inv(busy))
+    seen = PREFIX+'bulk_seen_ack'
+    if opb:
+        net.replicas({seen},SD)
+        seen += '~DUPLICATE'
+    complete = both(var(PREFIX+'bulk_active'),var(seen),inv(busy))
     previous = var(source+'~DUPLICATE')
     equal('bulk completion toggle',net.signal(pins['d']),mux(complete,inv(previous),previous))
     equal('bulk completion enable',net.signal(pins['ena']),1)
@@ -388,19 +469,23 @@ def inspect_retimed_host(net):
             'state_registers':regs,'reachable_states':len(seen),'transitions':edges}
 
 
-def inspect_city_pending(net, *, road=False):
+def inspect_city_pending(net, *, road=False, opb=False):
     """Prove that audio stays muted until the wave queues have drained."""
     from boards.de25nano.dreamcast import wet_reset as r
     b = net.b
     var, inv, both, either = b.var, b.invert, b.both, b.either
-    copies = r.ROAD_INPUT_COPIES if road else r.CITY_INPUT_COPIES
-    controller = r.ROAD_CONTROLLER_COPY if road else r.CITY_CONTROLLER_COPY
-    data_roots = r.ROAD_DATA_ROOTS if road else r.CITY_DATA_ROOTS
+    if opb:
+        copies, controller, data_roots = r.OPB_INPUT_COPIES, r.G+'controller_sync[1]', r.OPB_DATA_ROOTS
+    else:
+        copies = r.ROAD_INPUT_COPIES if road else r.CITY_INPUT_COPIES
+        controller = r.ROAD_CONTROLLER_COPY if road else r.CITY_CONTROLLER_COPY
+        data_roots = r.ROAD_DATA_ROOTS if road else r.CITY_DATA_ROOTS
     net.replicas(copies | {r.P},HOLLY)
     # The controller check proves the routing FF samples the original
     # first synchronizer stage. The parent joins this exact name.
     aliases = {n+'~DUPLICATE':n for n in copies | {r.P}}
-    aliases[controller] = r.G+'controller_sync[1]'
+    if not opb:
+        aliases[controller] = r.G+'controller_sync[1]'
 
     @cache
     def logical(t):
@@ -421,7 +506,7 @@ def inspect_city_pending(net, *, road=False):
     # host state by inspect_retimed_host.
     muted = either(common,var(r.P))
     need(logical(lut(PREFIX+'audio_muted~0'))==inv(muted), 'wrong audio mute equation')
-    if road:
+    if road or opb:
         # The IDLE and NONE bits in this one-hot encoding are active low.
         not_idle = var(BR+'host_state.IDLE')
     else:
