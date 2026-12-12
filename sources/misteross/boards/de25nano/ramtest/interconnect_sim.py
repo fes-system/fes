@@ -11,7 +11,6 @@ import re
 import resource
 import shutil
 import subprocess
-import xml.etree.ElementTree as ET
 
 HERE = Path(__file__).resolve().parent
 TOP = "fes_de25_ram_transport_test"
@@ -52,7 +51,7 @@ def ports(source, module):
 
 
 def check_elaboration(path):
-    modules = ET.parse(path).findall(".//module")
+    modules = json.loads(Path(path).read_text()).get("modulesp", [])
     if any(m.get("origName") in ("altera_syncram", "altsyncram") for m in modules):
         raise ValueError("transport unexpectedly instantiates unmodeled hard RAM")
 
@@ -270,11 +269,11 @@ def main(argv=None):
         rtl = sorted(str(output / "sources" / p.relative_to(project)) for p in sources if p.suffix in (".v", ".sv"))
         options = ["--top-module", TOP, "-Wno-fatal", "--assert", "-DFES_DE25_RAMTEST_BUILD_ID=128'h" + inputs["ramtest"]["build_id"],
                    *("-I" + p for p in includes), str(wrapper_path), *rtl]
-        xml_path = output / "elaboration.xml"
+        elaboration_path = output / "elaboration.json"
         with (output / "elaboration.log").open("w") as log:
-            subprocess.run([verilator, "--xml-only", "--xml-output", str(xml_path), *options], check=True, stdout=log, stderr=subprocess.STDOUT)
-        check_elaboration(xml_path)
-        receipt["elaboration_sha256"] = digest(xml_path.read_bytes())
+            subprocess.run([verilator, "--json-only", "--json-only-output", str(elaboration_path), *options], check=True, stdout=log, stderr=subprocess.STDOUT)
+        check_elaboration(elaboration_path)
+        receipt["elaboration_sha256"] = digest(elaboration_path.read_bytes())
         build_id = inputs["ramtest"]["build_id"]
         expected_id = " ".join(f"-DBUILD_ID_{i}=0x{build_id[24-i*8:32-i*8]}u" for i in range(4))
         command = [verilator, "--cc", "--exe", "--build", "-j", "2", "--Mdir", str(output / "obj"),

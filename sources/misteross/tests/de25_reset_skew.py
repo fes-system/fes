@@ -14,7 +14,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 TOP = 'fes_de25_scanout_interconnect_test'
@@ -40,28 +39,10 @@ def replace(source, before, after):
     return source.replace(before, after)
 
 
-def constants(module):
-    result = {}
-    for var in module.findall('var'):
-        if var.get('param') != 'true':
-            continue
-        value = var.find('const')
-        match = re.fullmatch(r"\d+'s?h([0-9a-f]+)", value.get('name', '') if value is not None else '')
-        if match:
-            result[var.get('name')] = int(match[1], 16)
-    return result
-
-
-def check_chains(xml, injected):
-    root = ET.parse(xml).getroot()
-    modules = {m.get('name'): m for m in root.findall('.//module')}
+def check_chains(json_path, injected, transport):
     found = {}
-    for cell in root.findall('.//cell'):
-        module = modules.get(cell.get('submodname'))
-        if module is None or module.get('origName') != 'altera_reset_synchronizer':
-            continue
-        values = constants(module)
-        hierarchy = cell.get('hier')
+    for hierarchy, module in transport.elaborated_cells(json_path, 'altera_reset_synchronizer'):
+        values = {k: v for k, (_, v) in transport.param_constants(module, strict=False).items()}
         if hierarchy not in {TOP + '.' + name for name in CHAINS}:
             require(not injected or values.get('FES_DELAY_INDEX') == 0xffffffff,
                     'delay injected outside the eight FIFO chains')
@@ -85,7 +66,7 @@ def prepare(proof, output):
     # The recorded commands contain absolute output paths. Refuse a relocated
     # receipt before replay could write back into its original proof directory.
     elaborate, compile_command = receipt['elaboration_command'], receipt['build_command']
-    require(elaborate[elaborate.index('--xml-output') + 1] == str(proof / 'elaboration.xml') and
+    require(elaborate[elaborate.index('--json-only-output') + 1] == str(proof / 'elaboration.json') and
             compile_command[compile_command.index('--Mdir') + 1] == str(proof / 'obj'),
             'startup proof moved; use its original directory with the recorded absolute paths')
     helper = ROOT / 'boards/de25nano/scanout/interconnect_sim.py'
@@ -106,14 +87,14 @@ def prepare(proof, output):
         before[path] = data
     for name, expected in ((TOP + '.v', receipt['wrapper_sha256']),
                            ('modeled_m20k_storage.v', receipt['ram_storage_model']['sha256']),
-                           ('elaboration.xml', receipt['elaboration_sha256']),
+                           ('elaboration.json', receipt['elaboration_sha256']),
                            *receipt['bench_source_sha256'].items()):
         path = proof / name
         data = path.read_bytes()
         require(sha(data) == expected, 'startup input changed: ' + name)
         before[path] = data
         (output / name).write_bytes(data)
-    baseline_chains = check_chains(proof / 'elaboration.xml', False)
+    baseline_chains = check_chains(proof / 'elaboration.json', False, transport)
     model = (output / 'sources' / RESET).read_text()
     model = replace(model, 'parameter DEPTH       = 2',
                     'parameter DEPTH       = 2,\n    parameter FES_DELAY_INDEX = -1')
@@ -211,8 +192,8 @@ def main():
         elaborate = remap(receipt['elaboration_command'])
         with (output / 'elaboration.log').open('w') as log:
             subprocess.run(elaborate, check=True, stdout=log, stderr=subprocess.STDOUT)
-        result['injected_chains'] = check_chains(output / 'elaboration.xml', True)
-        result['ram_cells'] = transport.guard_elaborated_ram(output / 'elaboration.xml')
+        result['injected_chains'] = check_chains(output / 'elaboration.json', True, transport)
+        result['ram_cells'] = transport.guard_elaborated_ram(output / 'elaboration.json')
         command = remap(receipt['build_command'])
         require(command[-1] == str(output / 'startup_tb.cpp'), 'startup build bench differs')
         command[-1] = str(output / 'de25_reset_skew_tb.cpp')
@@ -240,7 +221,7 @@ def main():
         require((proof / 'receipt.json').read_bytes() == receipt_data, 'parent proof changed')
         result.update(status='pass', healthy_cases=2048, timeout_cases=256,
                       negative_release_monitor='pass: missing delay rejected')
-    except (OSError, ValueError, KeyError, ET.ParseError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError, json.JSONDecodeError, subprocess.CalledProcessError) as error:
         result['error'] = str(error)
     finally:
         result['derived_input_sha256'] = {str(p.relative_to(output)): sha(p.read_bytes())

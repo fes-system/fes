@@ -10,6 +10,10 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 BOARD = HERE.parent
 ROOT = BOARD.parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.verilator_waivers import lint_config  # noqa: E402
 C64 = ROOT / "cores/fes-c64/rtl"
 SHARED = BOARD / "shared-rtl"
 COMMON = ROOT / "cores/fes-common"
@@ -73,7 +77,7 @@ def main():
                             "-c", str(firmware / (name + ".c")), "-o", str(obj)], check=True)
             objects.append(str(obj))
         link = ["-LDFLAGS", " ".join(objects)]
-    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
                     "-Wall", *["-Wno-" + name for name in WAIVERS],
                     *defines, "--top-module", "fes_de25_c64_standard", "--Mdir", str(output),
                     "-GBUILD_ID=128'h00112233445566778899aabbccddeeff", "-GSDRAM_POWERUP_CYCLES=16",
@@ -89,7 +93,7 @@ def main():
     derive = load(HERE / "derive.py", "de25_c64_frame_derive")
     store = frame / "c64_frame_store.sv"
     store.write_bytes(derive.retarget_frame_store((C64 / "c64_frame_store.sv").read_bytes(), native=native)[0])
-    subprocess.run(["verilator", "--cc", "--exe", "--build", "-O2", "-Wall",
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-O2", "-Wall",
                     *["-Wno-" + name for name in WAIVERS], "-Wno-MULTIDRIVEN",
                     "--top-module", "c64_frame_store", "--Mdir", str(frame), str(store),
                     str(ROOT / "cores/fes-c64/sim/frame_tb.cpp")], cwd=ROOT, check=True)

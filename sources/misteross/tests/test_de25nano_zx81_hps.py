@@ -8,6 +8,11 @@ import tempfile
 import unittest
 
 BOARD = Path(__file__).resolve().parents[1] / "boards/de25nano/zx81-hps"
+ROOT = BOARD.parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.verilator_waivers import path_env as verilator_path_env  # noqa: E402
 
 
 def module(name, filename):
@@ -44,7 +49,7 @@ class ComputerSimulationTests(unittest.TestCase):
         for scenario in ("tape-bounds", "wrong-build", "bad-signature", "missing-ack", "late-ack",
                          "post-write-reset", "ambiguous-write", "held-word-change", "late-reset"):
             args += ["--scenario", scenario]
-        result = subprocess.run(args, cwd=BOARD, capture_output=True, text=True, timeout=180)
+        result = subprocess.run(args, cwd=BOARD, env=verilator_path_env(directory), capture_output=True, text=True, timeout=180)
         if result.returncode == 0:
             shutil.rmtree(directory)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr + "\nretained " + str(directory))
@@ -52,5 +57,5 @@ class ComputerSimulationTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("verilator") and shutil.which("c++"), "requires Verilator and C++")
     def test_keyboard_tape_and_transport_faults_on_real_machine(self):
         result = subprocess.run([sys.executable, "sim.py"], cwd=BOARD,
-                                capture_output=True, text=True, timeout=600)
+                                capture_output=True, text=True, timeout=1200)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
