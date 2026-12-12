@@ -38,7 +38,8 @@ INTERFACES = ("fes.video.fixed-720p60", "fes.keyboard.events", "fes.audio.pcm-s1
               "fes.media.ata-disk")
 
 
-def selected_recipe(root):
+def selected_recipe(root=ROOT):
+    root = Path(root).resolve()
     data = tomllib.loads((root.parents[1] / "config/core-recipes.toml").read_text())
     entry, = [r for r in data["recipes"] if r["core_id"] == "fes.pc286"]
     lock = load_quartus_lock(root, LOCK)
@@ -49,7 +50,7 @@ def selected_recipe(root):
                (lock.version, lock.edition, lock.device_family)
             or len(q["seeds"]) != 1 or q["threads"] < 1):
         raise board.BuildError("PC286 needs one registered Yosys/Quartus seed matching its lock")
-    return q
+    return entry
 
 
 def source_roots(root):
@@ -74,7 +75,7 @@ def authenticate_tools(root, *, cache_root=None):
     yosys = yosys_netlist.authenticate(root, cache_root=cache_root, gpu_router="OFF", lock=TOOLCHAIN_LOCK)
     _, quartus, version = locate_quartus(os.environ.get("QUARTUS_ROOTDIR", ""), root,
                                          load_quartus_lock(root, LOCK))
-    if version != selected_recipe(root)["version"]:
+    if version != selected_recipe(root)["quartus"]["version"]:
         raise board.BuildError("PC286 Quartus version differs from the recipe")
     return {"yosys": yosys, "quartus": board.AuthenticatedTool(
         quartus.resolve(), version + " sha256:" + sha(quartus))}
@@ -87,7 +88,7 @@ def create_build_record(root, repository, revision, tool_identities, *, identity
         raise board.BuildError("PC286 needs controlled Quartus and Yosys inputs")
     root = Path(root).resolve()
     top = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=root, text=True).strip())
-    q = selected_recipe(root)
+    q = selected_recipe(root)["quartus"]
     roots = source_roots(root)
     # Normalize checkout path, BUILD_ID and execution parallelism.
     qsf = project.qsf(build_id="f" * 32, seed=q["seeds"][0]).replace(str(root), "$ROOT")
@@ -157,7 +158,7 @@ def build(root=ROOT, *, package_output=None, cache_root=None, identity_version=2
         output = Path(tempfile.mkdtemp(prefix="attempt-", dir=attempts))
         print(f"Building PC286 {build_id} in {output}", flush=True)
         (output / "build-inputs.json").write_bytes(record)
-        q = selected_recipe(root)
+        q = selected_recipe(root)["quartus"]
         firmware = output / "board"
         subprocess.run(["make", "pc286-board-firmware", f"PC286_NATIVE_BUILD={output}"],
                        cwd=root, check=True, timeout=600)

@@ -17,7 +17,7 @@ The recipe registry supports the described DE10 HIP/nextpnr producers
 `fes.c64c-ntsc`, `fes.spectrum`, `fes.spectrum128`,
 `fes.spectrum-plus3`, `fes.pentagon`, `fes.riscv`, `fes.ramtest` and
 `fes.atari-st`), the DE10 Quartus Lite producers for the ZX81 family
-(`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`), `fes.pcxt-dos` and
+(`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`), `fes.pcxt-dos`, `fes.pc286` and
 `fes.pc386`, and the DE25 Quartus Pro 26.3 producers (`fes.menu`, `fes.zx81`,
 `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`,
 `fes.pc386`). The default
@@ -59,7 +59,7 @@ The FES image route is package-only. The accepted product policy allows a
 labelled `quartus` variant alongside an `oss` (HIP/nextpnr) build; see
 [Quartus-built cores](design/quartus-cores.md). The recipe registry selects
 exactly one producer per core and board: on DE10, Quartus Lite for the ZX81
-family, `fes.pcxt-dos` and `fes.pc386`, and OSS for every other core; on DE25,
+family, `fes.pcxt-dos`, `fes.pc286` and `fes.pc386`, and OSS for every other core; on DE25,
 Quartus Pro 26.3 for its registered recipes. It does not yet choose between OSS
 and Quartus variants of one core, and other Quartus recipes are bring-up or
 oracle checks. There is no `FES_OSS_ONLY` control in this tree. Each package can be
