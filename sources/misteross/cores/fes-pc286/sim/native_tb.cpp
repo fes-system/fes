@@ -69,6 +69,7 @@ void Replay(Vfes_286 &dut, const std::string &path) {
     unsigned nops = 0, loops = 0, reads = 0, writes = 0, jnes = 0, jes = 0, unary_words = 0, compares = 0;
     unsigned short_jumps = 0, cases = 0, mismatches = 0;
     std::array<unsigned, 8> accumulator{};
+    unsigned inc_cx = 0, dec_cx = 0, mov_al = 0, mov_cx = 0;
     unsigned opcode, index, cs, ip, al, cx, flags, final_ip, final_al, final_cx, final_flags;
     std::string line, hash, word;
     while (std::getline(input, line)) {
@@ -131,11 +132,17 @@ void Replay(Vfes_286 &dut, const std::string &path) {
         else if (opcode == 0xff) ++unary_words;
         else if (opcode == 0x83) ++compares;
         else if (opcode == 0xeb) ++short_jumps;
+        else if (opcode == 0x41) ++inc_cx;
+        else if (opcode == 0x49) ++dec_cx;
+        else if (opcode == 0xb0) ++mov_al;
+        else if (opcode == 0xb9) ++mov_cx;
         else if (opcode < 0x40 && (opcode & 7) == 4) ++accumulator[opcode >> 3];
         else throw std::runtime_error("unknown capture opcode");
     }
     const bool sweep = nops == 1000;
     const bool full = sweep || accumulator[0] == 5000;
+    Require(inc_cx == (sweep ? 1000u : 16u) && dec_cx == inc_cx &&
+            mov_al == (sweep ? 5000u : 16u) && mov_cx == mov_al, "missing or extra register captures");
     const std::array<unsigned, 8> compact{16, 13, 16, 16, 13, 16, 16, 16};
     for (unsigned i = 0; i < accumulator.size(); ++i)
         Require(accumulator[i] == (full ? 5000 : compact[i]), "missing or extra AL captures");
@@ -817,14 +824,26 @@ void RealModeLoadall(Vfes_286 &dut) {
 
 void WarmShortBranches(Vfes_286 &dut) {
     // At zero waits the 286 PRM gives 7 + target bytes for either
-    // short branch. NOP and OR AL,imm8 both execute in three clocks.
-    // Time target fetches, independently of register commit or HLT.
+    // short branch. Time target fetches independently of HLT. Include
+    // both INC CX encodings and both immediate MOV widths.
+    struct Target {
+        std::vector<uint8_t> bytes;
+        unsigned clocks, final_al, final_cx;
+    };
+    const Target programs[] = {
+        {{0x90},           3, 0,    0},      // NOP
+        {{0x0c,3},         3, 3,    0},      // OR AL,03h
+        {{0x41},           2, 0,    8},      // INC CX
+        {{0xff,0xc1},      2, 0,    8},      // INC CX
+        {{0xb0,0x33},      2, 0x33, 0},      // MOV AL,33h
+        {{0xb9,0x34,0x12}, 2, 0,    0x1234}, // MOV CX,1234h
+    };
     for (unsigned branch : {0x75, 0xeb}) {
-        for (unsigned length : {1, 2}) {
+        for (const auto &program : programs) {
             Memory mem;
             constexpr unsigned start = 0x100;
-            mem.bytes[start] = length == 1 ? 0x90 : 0x0c;
-            if (length == 2) mem.bytes[start + 1] = 3;
+            const unsigned length = program.bytes.size();
+            std::copy(program.bytes.begin(), program.bytes.end(), mem.bytes.begin() + start);
             mem.bytes[start + length] = branch;
             mem.bytes[start + length + 1] = uint8_t(0 - length - 2);
             mem.bytes[start + length + 2] = 0xf4;
@@ -832,13 +851,16 @@ void WarmShortBranches(Vfes_286 &dut) {
             unsigned last = 0, targets = 0;
             for (unsigned t = 0; t < 128 && !dut.halted && !dut.unsupported && targets < 9; ++t) {
                 if (dut.phase == Ts && dut.status == Code && dut.address == start) {
-                    if (targets) Require(t - last == 7 + length + 3, "warm short branch refill interval");
+                    if (targets)
+                        Require(t - last == 7 + length + program.clocks, "warm short branch refill interval");
                     last = t;
                     ++targets;
                 }
                 mem.Step(dut);
             }
-            Require(targets == 9 && dut.al == (length == 1 ? 0 : 3), "warm short branch target");
+            // The ninth fetch begins after eight completed iterations.
+            Require(targets == 9 && dut.al == program.final_al && dut.cx == program.final_cx,
+                    "warm short branch target or register result");
         }
     }
 }
@@ -2249,8 +2271,8 @@ void RegisterTimingAndPrefix(Vfes_286 &dut) {
     for (unsigned i = 0; i < 128 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
     Require(dut.halted && dut.ip == sizeof(jump) && dut.al == 0x5a, "branch after prefixed NOP");
 
-    // INC/DEC on CX in both word encodings, then on CL. One cold
-    // refill cost, then two clocks between consecutive register ops.
+    // The first INC is a single byte with no extra refill clocks.
+    // Either word encoding and the CL forms take two clocks once queued.
     const uint8_t code[] = {0x41, 0x49, 0xff,0xc1, 0xff,0xc9, 0xfe,0xc1, 0xfe,0xc9, 0xf4};
     std::copy(std::begin(code), std::end(code), mem.bytes.begin());
     Begin(dut, true, 0, 0, 0, 0x1234, 1);
@@ -2260,7 +2282,7 @@ void RegisterTimingAndPrefix(Vfes_286 &dut) {
         mem.Step(dut);
         if (cx == dut.cx) continue;
         Require(dut.cx == ((changes & 1) ? 0x1234 : 0x1235) && (dut.flags & 1), "register INC/DEC or CF");
-        if (changes) Require(t - last == (changes == 1 ? 3u : 2u), "register INC/DEC interval");
+        if (changes) Require(t - last == 2, "register INC/DEC interval");
         ++changes;
         last = t;
     }

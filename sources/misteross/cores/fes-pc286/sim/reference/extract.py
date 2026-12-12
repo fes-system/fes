@@ -10,6 +10,7 @@ import struct
 REV = "9f14df00aa67b14ac8f4d3b8e078fa558729ea06"
 AL_IMMEDIATE = range(0x04, 0x40, 8)
 SPEAKER_MASK = {0x0c: 3, 0x24: 0xfc}
+REGISTER_BYTES = {0x41: 1, 0x49: 1, 0xb0: 2, 0xb9: 3}
 SOURCES = {
     "04.MOO.gz": "10bf2a3972c2758871652a91a99cb5b1fa05496b1a0f9f3b6006f1cbd4a7c16b",
     "0C.MOO.gz": "da557c44d3b3a10e9be93e31a1b55af1e090c9a40193f82be5b5749a5447b1c3",
@@ -19,6 +20,10 @@ SOURCES = {
     "2C.MOO.gz": "051be9dbd3777a58e383b7e6e42df404e805cdc4ba0775af32c31a156c4c42ff",
     "34.MOO.gz": "251e778458b66e36c215f0e3b1a09d47b4da9e84cc8a020cca67fc6e0e84c8fd",
     "3C.MOO.gz": "5aafc339ae0c0d566f353e8867e3ca0ea6a86667db693ad510e86a80174173bb",
+    "41.MOO.gz": "84d9c1885bbd94e5138877b149a21469707e22c50e94c1142e2c884ef0b9a07a",
+    "49.MOO.gz": "7394e7f7abf196c935d9d589d2fa70767a98bda023441903f145d267cb9942ae",
+    "B0.MOO.gz": "254dbf5ba3ae85f1b8c1532b3e36813fa9c18752fc35d6fd42aea2ed911c6f75",
+    "B9.MOO.gz": "4fe3ee4302eed1e967c878b6ade0755db172eb1428655a345e485be154235308",
     "EB.MOO.gz": "632193471b36fb499c1c049fee7304f236930746ae4d8f4dfc62da01fdce07f8",
     "74.MOO.gz": "04ac839831ec5dc1eb1b09a56b1ce0fe73b77f6e8444663082e4dc678f798d7a",
     "75.MOO.gz": "79152bd4ee2583d7ef0e6fed4c5291f9abee5d55c9bf9cb648f2787cbf8b7baa",
@@ -96,7 +101,7 @@ def main():
     print("# opcode index hash CS IP AL CX FLAGS final_IP final_AL final_CX final_FLAGS per-clock-T-state records")
     for name in ("90.MOO.gz", "E2.MOO.gz", "E4.MOO.gz", "E6.MOO.gz", "74.MOO.gz", "75.MOO.gz",
                  "FF.0.MOO.gz", "FF.1.MOO.gz", "83.7.MOO.gz", "EB.MOO.gz",
-                 *(f"{op:02X}.MOO.gz" for op in AL_IMMEDIATE)):
+                 *(f"{op:02X}.MOO.gz" for op in (*AL_IMMEDIATE, *REGISTER_BYTES))):
         opcode = int(name[:2], 16)
         emitted = 0
         cx_cases = 0
@@ -116,6 +121,9 @@ def main():
             actual = parts[b"BYTS"][4:]
             if opcode == 0x90:
                 matches = actual == b"\x90\xf4"
+            elif opcode in REGISTER_BYTES:
+                matches = (len(actual) == REGISTER_BYTES[opcode] + 1 and
+                           actual[0] == opcode and actual[-1] == 0xf4)
             elif opcode in AL_IMMEDIATE or opcode in (0x74, 0x75, 0xe2, 0xe4, 0xe6, 0xeb):
                 matches = len(actual) == 3 and actual[0] == opcode and actual[2] == 0xf4
                 if matches and not args.sweep and opcode in (0xe4, 0xe6):
@@ -199,18 +207,21 @@ def main():
                   f"{final['ip']:04x} {final['ax'] & 255:02x} {final['cx']:04x} {final['flags']:04x}",
                   *cycles)
             emitted += 1
-            if not args.sweep and opcode == 0x90 and emitted == 16:
+            if not args.sweep and (opcode == 0x90 or opcode in REGISTER_BYTES) and emitted == 16:
                 break
         if opcode == 0xff and cx_cases != 112:
             raise ValueError(f"incomplete CX captures for {name}: {cx_cases}")
         if args.sweep:
             # Counts are independent of whether the current RTL matches.
-            expected = {"90.MOO.gz": 1000, "E2.MOO.gz": 4848, "E4.MOO.gz": 4847,
+            expected = {"41.MOO.gz": 1000, "49.MOO.gz": 1000,
+                        "90.MOO.gz": 1000, "E2.MOO.gz": 4848, "E4.MOO.gz": 4847,
                         "E6.MOO.gz": 4847, "EB.MOO.gz": 3964, "FF.0.MOO.gz": 224,
                         "FF.1.MOO.gz": 224, "83.7.MOO.gz": 109}.get(name, 5000)
             if emitted != expected:
                 raise ValueError(f"incomplete sweep for {name}: {emitted}")
             continue
+        if opcode in REGISTER_BYTES and emitted != 16:
+            raise ValueError(f"incomplete register sample for {name}: {emitted}")
         if opcode in AL_IMMEDIATE:
             expected = 5000 if args.all_al else 13 if opcode in SPEAKER_MASK else 16
             if emitted != expected:

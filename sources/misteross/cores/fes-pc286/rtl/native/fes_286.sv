@@ -353,6 +353,13 @@ module fes_286 (
     // decode account for longer instructions. The Harris cold branch
     // needs two more clocks (first target Ts at T10), as on fall-through.
     wire [2:0] short_redirect = first_after_refill ? 3'd3 : 3'd1;
+    // For register-only instructions the first execution clock is
+    // dispatch itself. After a refill, allow one more clock per body
+    // byte beyond the first. Harris 41/49 and FF C1/C9 separate the
+    // encodings of the same operation. B0 and B9 extend this to 3 bytes.
+    function automatic [2:0] register_delay(input logic [2:0] execution, body_bytes);
+        return (execution - 3'd1) + (first_after_refill ? body_bytes - 3'd1 : 3'd0);
+    endfunction
     wire restart = eu == EU_REDIRECT && clocks_left == 1;
     wire inta_request = eu == EU_INTA_REQ && clocks_left == 1;
     wire select_fetch = !load_request && !halt_status && !inta_request && !out_in && !data_request;
@@ -962,8 +969,6 @@ module fes_286 (
                 candidate_count != 0 && !decoded_bytes_ready)
                 unsupported <= 1;
 
-            // NOP, MOV and port setup below are the provisional execution
-            // pipeline of this slice. No game-specific divisor or I/O delay.
             if (take_intr) begin
                 halted <= 0;
                 saved_next_ip <= dispatch_ip;
@@ -981,11 +986,11 @@ module fes_286 (
                 else casez (op)
                     8'h0f: if (loadall_start) eu <= EU_LOADALL;
                            else unsupported <= 1;
-                    8'h90: begin ip <= next_ip; clocks_left <= 2; end
+                    8'h90: begin ip <= next_ip; clocks_left <= register_delay(3, 1); end
                     8'hb?: begin
                         write_reg(op[2:0], op[3], insn[23:8]);
                         ip <= next_ip;
-                        clocks_left <= 1;
+                        clocks_left <= register_delay(2, op[3] ? 3 : 2);
                     end
                     8'he4, 8'he5, 8'he6, 8'he7, 8'hec, 8'hed, 8'hee, 8'hef: begin
                         io_port <= op[3] ? gpr[DX] : {8'd0, insn[15:8]};
@@ -1044,11 +1049,8 @@ module fes_286 (
                             if (alu_op != 7 && !alu_test) write_reg(alu_dest, word_op, alu_result);
                             commit_alu_flags(alu_flags);
                             ip <= next_ip;
-                            // AL,imm8 takes three execution clocks. A cold
-                            // Harris trace leaves one more clock before HLT.
-                            // Apply that refill cost at redirect targets too.
                             if (alu_accumulate && !word_op && !alu_test)
-                                clocks_left <= first_after_refill ? 3 : 2;
+                                clocks_left <= register_delay(3, 2);
                         end
                     end
                     8'hf6, 8'hf7: if (test_immediate) begin
@@ -1201,8 +1203,7 @@ module fes_286 (
                         write_reg(alu_dest, 1, alu_result);
                         commit_masked(alu_flags, 6'b111110);
                         ip <= next_ip;
-                        // Two execution clocks, plus one after refill (Harris FF C1/C9).
-                        clocks_left <= first_after_refill ? 2 : 1;
+                        clocks_left <= register_delay(2, 1);
                     end
                     8'h91, 8'h92, 8'h93, 8'h94, 8'h95, 8'h96, 8'h97: begin
                         gpr[AX] <= gpr[op[2:0]];
@@ -1232,7 +1233,7 @@ module fes_286 (
                             write_reg(rm, word_op, alu_result);
                             commit_masked(alu_flags, 6'b111110);
                             ip <= next_ip;
-                            clocks_left <= first_after_refill ? 2 : 1;
+                            clocks_left <= register_delay(2, 2);
                         end else begin
                             mem_alu_operation <= alu_op;
                             mem_alu_preserve_carry <= 1;
