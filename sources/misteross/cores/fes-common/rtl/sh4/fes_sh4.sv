@@ -34,7 +34,7 @@ module fes_sh4 #(
         ISSUE, DECODE, EXECUTE, DATA_TRANSLATE, DATA_TLB_WAIT, DATA_REQ, DATA_WAIT,
         COMMIT, EXCEPTION, INTEGER_RESULT, MUL_PRODUCTS, MUL_SUM, MUL_RESULT,
         MAC_READ, MAC_LOW, MAC_HIGH, BYTE_MODIFY, SQ_ACCESS, SQ_WORD, SQ_SEND,
-        FP_SECOND, FP_START, FP_WAIT, FP_CHECK, FP_RETIRE,
+        FP_SECOND, FP_START, FP_WAIT, FP_RETIRE,
         FP_VECTOR_LHS, FP_VECTOR_RHS, FP_VECTOR_WRITE, UBC_REG, UBC_FINISH, ASLEEP, STOP
     } stage_t;
     typedef enum logic [1:0] {BUS_IDLE, BUS_SEND, BUS_REPLY} bus_state_t;
@@ -70,7 +70,7 @@ module fes_sh4 #(
     localparam int STAGE_COMMIT_BIT = ONE_HOT_STAGE ? int'(COMMIT) : 0;
     localparam int STAGE_SQ_WORD_BIT = ONE_HOT_STAGE ? int'(SQ_WORD) : 0;
     localparam int STAGE_SQ_SEND_BIT = ONE_HOT_STAGE ? int'(SQ_SEND) : 0;
-    localparam int STAGE_FP_CHECK_BIT = ONE_HOT_STAGE ? int'(FP_CHECK) : 0;
+    localparam int STAGE_FP_RETIRE_BIT = ONE_HOT_STAGE ? int'(FP_RETIRE) : 0;
     typedef logic [(ONE_HOT_STAGE ? STAGE_COUNT + 1 : $bits(stage_t))-1:0] stage_bits_t;
     stage_bits_t stage;
 
@@ -106,11 +106,12 @@ module fes_sh4 #(
     logic [31:0] system_load_value, fp_system_value, fp_addend;
     logic [63:0] fp_lhs, fp_arith_value, fp_trig_value;
     logic fp_arith_done, fp_normal_operands, fp_trig_done;
-    logic [5:0] fp_causes, fp_scalar_causes, fp_dot_causes, fp_vector_causes;
+    logic [5:0] fp_causes, fp_scalar_causes, fp_dot_causes;
     logic [5:0] fp_retire_causes;
     logic [1:0] fp_vector_lane, fp_vector_row;
     logic fp_vector_matrix, fp_dot_ready, fp_dot_done;
     logic fp_wait_arith, fp_wait_trig, fp_wait_final_dot, fp_check_ready;
+    logic fp_direct_commit, fp_update_exceptions;
     logic [31:0] fp_dot_value, fp_vector_value [0:3];
     logic fp_matrix_op, fp_matrix_read_pair, fp_vector_offer;
     logic fp_vector_wait, fp_vector_result_window;
@@ -955,6 +956,16 @@ module fes_sh4 #(
                             (fp_wait_trig && fp_trig_done) ||
                             (fp_wait_final_dot && fp_dot_done);
 
+    // With all traps masked, only an unimplemented operation (cause E)
+    // can stop scalar arithmetic. FSCA always reports just inexact.
+    // Enabled traps and vector results still use a registered decision.
+    assign fp_direct_commit = fpscr[11:7] == 0 &&
+                              ((fp_wait_arith && fp_arith_done && !fp_scalar_causes[5]) ||
+                               (fp_wait_trig && fp_trig_done));
+    assign fp_update_exceptions =
+        (in_stage(stage, FP_RETIRE) && (op == FLOAT_VECTOR || fp_retire_trap)) ||
+        (in_stage(stage, COMMIT) && (op == FLOAT_ARITH || op == FLOAT_TRIG));
+
     // The sequencer still checks exceptions and authorizes retirement.
     // The result latch only needs to know which producer has supplied a value.
     always_ff @(posedge clk) begin
@@ -991,7 +1002,7 @@ module fes_sh4 #(
             default: ;
         endcase
     end
-    // Vector operands, rows, and causes are only published after FP_CHECK.
+    // Vector rows are only published after the final exception check.
     // Keep their scratch updates independent of the shared exception guard.
     always_ff @(posedge clk) begin
         if (fp_vector_result_window && fp_dot_low_done)
@@ -1002,23 +1013,23 @@ module fes_sh4 #(
             in_stage(stage, EXECUTE): if (op == FLOAT_VECTOR) begin
                 fp_vector_lane <= 0;
                 fp_vector_row <= 0;
-                fp_vector_causes <= 0;
+                fp_retire_causes <= 0;
             end
             in_stage(stage, FP_START): if (op == FLOAT_VECTOR && fp_dot_ready && fp_vector_lane != 3)
                 fp_vector_lane <= fp_vector_lane + 2'd1;
             in_stage(stage, FP_VECTOR_LHS): if (fp_matrix_op)
                 fp_vector_lane <= {1'b0, !fp_vector_lane[0]};
-            in_stage(stage, FP_WAIT): if (op == FLOAT_VECTOR && fp_dot_done) begin
-                fp_vector_lane <= 0;
-                // Each lane retains causes until the next accepted lane-zero
-                // term. That cannot occur while this pair is in FP_WAIT.
-                fp_vector_causes <= fp_vector_causes | fp_dot_causes |
-                                    (fp_matrix_op ? fp_dot_high_causes : 6'b0);
-                fp_vector_row <= fp_vector_row + (fp_matrix_op ? 2'd2 : 2'd1);
-            end
-            in_stage(stage, FP_CHECK): begin
-                fp_retire_causes <= fp_causes;
+            in_stage(stage, FP_WAIT): begin
+                // Capture causes beside the result. A dot lane retains its
+                // causes until the next lane-zero term, so a completed pair
+                // includes both rows even if they finished on different edges.
+                if (op != FLOAT_VECTOR || fp_dot_done)
+                    fp_retire_causes <= fp_causes;
                 fp_retire_trap <= fp_causes[5] || |(fp_causes[4:0] & fpscr[11:7]) || fp_completion_trap;
+                if (op == FLOAT_VECTOR && fp_dot_done) begin
+                    fp_vector_lane <= 0;
+                    fp_vector_row <= fp_vector_row + (fp_matrix_op ? 2'd2 : 2'd1);
+                end
             end
             in_stage(stage, FP_RETIRE): fp_vector_row <= 0;
             in_stage(stage, FP_VECTOR_WRITE): fp_vector_row <= fp_vector_row + 2'd1;
@@ -1067,7 +1078,9 @@ module fes_sh4 #(
             fp_matrix_rows_done <= fp_matrix_rows_done | {fp_dot_high_done, fp_dot_low_done};
     end
     assign fp_causes = op == FLOAT_TRIG ? 6'b1 :
-                       op == FLOAT_VECTOR ? fp_vector_causes : fp_scalar_causes;
+                       op == FLOAT_VECTOR ? fp_retire_causes | fp_dot_causes |
+                                             (fp_matrix_op ? fp_dot_high_causes : 6'b0) :
+                       fp_scalar_causes;
     assign fp_write_number = in_stage(stage, FP_VECTOR_WRITE) ?
                              {ir[11:10], fp_vector_matrix ? fp_vector_row : 2'b11} : n;
     assign fp_write_value = in_stage(stage, FP_VECTOR_WRITE) ? {32'b0, fp_vector_value[fp_vector_row]} : fp_result;
@@ -1124,7 +1137,7 @@ module fes_sh4 #(
         .write_fpul(fp_write_fpul), .write_fpscr(fp_write_fpscr),
         .change_bank(in_stage(stage, COMMIT) && op == FLOAT_OP && ir == 16'hfbfd),
         .change_size(in_stage(stage, COMMIT) && op == FLOAT_OP && ir == 16'hf3fd),
-        .update_exceptions(in_stage(stage, FP_RETIRE)), .causes(fp_retire_causes),
+        .update_exceptions(fp_update_exceptions), .causes(fp_retire_causes),
         .fpul_value(fp_system_value), .fpscr_value(system_load_value[21:0]), .fpul, .fpscr
     );
 
@@ -1943,6 +1956,7 @@ module fes_sh4 #(
     assign commit_next = !core_reset && !ubc_trap &&
         ((in_stage(stage, EXECUTE) && !ubc_wait && !execute_fault && !execute_memory &&
             !(op inside {FLOAT_VECTOR, FLOAT_TRIG, FLOAT_ARITH, INTEGER, MULTIPLY})) ||
+         (in_stage(stage, FP_WAIT) && fp_direct_commit) ||
          (in_stage(stage, FP_RETIRE) && !fp_retire_trap && op != FLOAT_VECTOR) ||
          (in_stage(stage, FP_VECTOR_WRITE) && (!fp_vector_matrix || fp_vector_row == 3)) ||
          in_stage(stage, INTEGER_RESULT) ||
@@ -2241,12 +2255,13 @@ module fes_sh4 #(
                                  stage_code(fp_matrix_op ? FP_VECTOR_RHS : FP_VECTOR_LHS);
                 end
                 in_stage(stage, FP_WAIT): begin
-                    if (fp_check_ready)
-                        stage <= stage_code(FP_CHECK);
+                    if (fp_direct_commit)
+                        stage <= stage_code(COMMIT);
+                    else if (fp_check_ready)
+                        stage <= stage_code(FP_RETIRE);
                     else if (op == FLOAT_VECTOR && fp_dot_done)
                         stage <= stage_code(fp_matrix_op ? FP_VECTOR_RHS : FP_VECTOR_LHS);
                 end
-                in_stage(stage, FP_CHECK): stage <= stage_code(FP_RETIRE);
                 in_stage(stage, FP_RETIRE): begin
                     stage <= op == FLOAT_VECTOR ? stage_code(FP_VECTOR_WRITE) : stage_code(COMMIT);
                 end
@@ -2396,10 +2411,9 @@ module fes_sh4 #(
                 in_stage(stage, DATA_WAIT) && data_reply_valid && !data_wait_ubc &&
                 !data_pair_pending && op != MAC && byte_modify_pending;
 
-            // Only FP_WAIT can enter FP_CHECK. Synchronous FPU faults are
-            // taken later in FP_RETIRE.
-            stage[STAGE_FP_CHECK_BIT] <= !core_reset && !ubc_trap &&
-                in_stage(stage, FP_WAIT) && fp_check_ready;
+            // A direct scalar completion enters COMMIT instead.
+            stage[STAGE_FP_RETIRE_BIT] <= !core_reset && !ubc_trap &&
+                in_stage(stage, FP_WAIT) && fp_check_ready && !fp_direct_commit;
 
             // The instruction capture strobe follows only ISSUE/COMMIT.
             // Reuse the local COMMIT equation rather than the global mux.

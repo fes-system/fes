@@ -150,6 +150,14 @@ accepts those operands, the CPU captures the old FRn for classification
 on the following cycle. Register moves and sign changes prepare their
 result at execute. Only commit updates the scalar destination.
 
+The CPU captures exception causes alongside each completed result. With
+all FPSCR enables clear, scalar arithmetic and FSCA proceed directly to
+commit unless the unit reports an unimplemented operation (cause E).
+Commit updates FPSCR cause and sticky flags with the scalar result.
+Enabled exceptions and vector operations use a registered trap check.
+A trap publishes the flags without writing the destination. FTRV merges
+the causes of both row pairs before authorizing any vector write.
+
 FADD, FSUB, FMUL, FDIV, and FSQRT share classification, rounding, and
 result packing for single and double precision. Classification registers
 the exponent and significand comparisons before selecting the add/subtract
