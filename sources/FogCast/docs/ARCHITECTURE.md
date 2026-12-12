@@ -2194,16 +2194,19 @@ mask when the fitted visible text is identical. A clipped lease countdown
 therefore cannot invalidate a scene whose visible header has not changed.
 Texture mutations preserve draw order and invalidate
 reuse. Settings marks a backdrop checkpoint after dimming and painting its
-fixed panel border, background and title. CPU devices retain one RGBA
+fixed panel border, background and title. When two complete scenes differ
+only by the insertion or removal of one mask, such as the blinking Welcome
+cursor, the cache can also place a checkpoint immediately before that mask.
+An explicit checkpoint takes precedence. CPU devices retain one RGBA
 framebuffer copy (3.52 MiB at 1280×720). When only the panel changes, the cache
 restores the bounding rectangle touched by the previous overlay commands and
 draws the rows, status and later overlays. Fill and texture bounds use the
 rasterizer's clipping; text and other operations without certain bounds fall
 back to restoring the full framebuffer. Prefix command changes, framebuffer
 geometry changes and updates/destruction of textures used by the prefix rebuild
-the checkpoint. Changing panel-only textures preserves it. A frame without a
-checkpoint invalidates reuse, so closing and reopening settings cannot retain
-stale pixels. Identical whole frames still do no pixel copies. Other devices
+the checkpoint. Changing panel-only textures preserves it. Drawing a changed
+frame without a checkpoint invalidates reuse. Identical whole frames keep
+the last overlay damage and still do no pixel copies. Other devices
 replay their normal commands; the Device and runtime wire contracts are
 unchanged.
 The grid CLI and tenfoot CPU kit backends (`menu-display` / `linuxfb`) default
@@ -2286,7 +2289,11 @@ capabilities and physical gamepad identity, excluding virtual-bus devices and
 the FogCast virtual gamepad, and seeds startup affinity. Zero supported devices is not
 fatal: the UI paints, and automatic mode rescans evdev about once a second
 with the same classifier so a hotplugged keyboard or gamepad is opened
-without a restart. Unplugging a device drops it without turning held buttons
+without a restart. The display loop closes unsupported nodes and remembers
+completed probes by device, inode and change time. It checks those identities
+on each scan to avoid reopening unchanged nodes. A replacement at the same
+path gets a fresh probe. Open and capability failures retry on the next scan.
+Unplugging a device drops it without turning held buttons
 into synthetic click actions; it releases that device's held input and leaves the UI running. Explicit input paths remain
 strict. It restores the mapped display bytes on normal exit. Pointer input is
 outside this development-testing slice. The framebuffer smoke

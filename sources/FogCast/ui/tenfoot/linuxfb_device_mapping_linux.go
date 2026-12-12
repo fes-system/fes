@@ -14,20 +14,20 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// EVIOCGBIT(EV_KEY, 96) reads the Linux key capability bitmap. Only actual
-// keyboards or supported gamepad button devices belong in automatic selection.
-func nativeDeviceKind(fd int) InputKind {
+// The second result says whether a rejection is conclusive. Retry transient
+// capability or identity failures even if the device node hasn't changed.
+func nativeDeviceKind(fd int) (InputKind, bool) {
 	var keys [96]byte
 	const request = uintptr(0x80000000 | (96 << 16) | ('E' << 8) | 0x21)
 	_, _, err := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), request, uintptr(unsafe.Pointer(&keys[0])))
 	if err != 0 {
-		return InputNone
+		return InputNone, false
 	}
 	var id [8]byte
 	const idRequest = uintptr(0x80000000 | (8 << 16) | ('E' << 8) | 0x02)
 	_, _, idErr := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), idRequest, uintptr(unsafe.Pointer(&id[0])))
 	if idErr != 0 {
-		return InputNone
+		return InputNone, false
 	}
 	var relative [8]byte
 	const relativeRequest = uintptr(0x80000000 | (8 << 16) | ('E' << 8) | 0x22)
@@ -35,9 +35,9 @@ func nativeDeviceKind(fd int) InputKind {
 	bus := binary.LittleEndian.Uint16(id[:2])
 	name := nativeDeviceName(fd)
 	if relErr == 0 && controller.EligibleMouse(bus, name, relative[0]&3 == 3, nativeHasKey(keys[:], 272) || nativeHasKey(keys[:], 273)) {
-		return InputMouse
+		return InputMouse, true
 	}
-	return nativeKindWithIdentity(keys[:], bus, name)
+	return nativeKindWithIdentity(keys[:], bus, name), relErr == 0 && name != ""
 }
 
 func nativeKindWithIdentity(keys []byte, bus uint16, name string) InputKind {
