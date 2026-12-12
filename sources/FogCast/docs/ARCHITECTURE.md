@@ -1999,13 +1999,14 @@ picker is the fallback.
 During the first five seconds from opening the initial Home or first-run
 Welcome, Tenfoot can retry a room that fails with `rooms.ErrBudget`. The
 watchdog stays active and logs each failure. While a retry is pending the
-launcher displays “Starting FES…” and ignores Confirm. The next three
-attempts use fresh instances after waits of 250 ms, 500 ms and 1 s. The
-original deadline includes time inside callbacks. A retry waits for Settings
-or the picker to close and expires at that same deadline. Room input, leaving
-the room or starting play ends this grace period. A timeout with no remaining
-startup attempt shows the usual error panel. Script errors take the normal
-error path immediately (`ui/tenfoot/room_startup.go`).
+launcher displays “Starting FES…” in the Home and Welcome theme and ignores
+Confirm. The next three attempts use fresh instances after waits of 250 ms,
+500 ms and 1 s. The original deadline includes time inside callbacks.
+A retry waits for Settings or the picker to close and expires at that same
+deadline. Room input, leaving the room or starting play ends this grace
+period. A timeout with no remaining startup attempt shows the usual error
+panel. Script errors take the normal error path immediately
+(`ui/tenfoot/room_startup.go`).
 
 Outside startup, a root Home that fails on its time budget shows the error
 panel and retries after 2 s, 10 s and 30 s (`ui/tenfoot/home_recover.go`).

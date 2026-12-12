@@ -10,6 +10,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // Drive the real startup path and Lua watchdog with a controllable tick clock.
@@ -162,5 +163,20 @@ func TestStartupWelcomeNoTimeForAnotherRetry(t *testing.T) {
 	f.tick(0)
 	if snap := f.app.Snapshot(); snap.Room.Starting || !strings.Contains(snap.Room.Err, "budget") {
 		t.Fatal("timeout hidden without time for another attempt")
+	}
+}
+
+func TestStartupScreenMatchesWelcomePalette(t *testing.T) {
+	for _, th := range []theme.Theme{theme.Default(), theme.Paper(), theme.Retro(), theme.Night(), theme.Arcade()} {
+		snap := Snapshot{Grid: testDrawGrid(), Theme: th, Room: RoomSnapshot{Open: true, Starting: true}}
+		rec := gfx.NewRecorder()
+		drawRoom(rec, snap, nil, map[string]gpuTexture{}, map[string]struct{}{})
+		if th.Name == theme.NameDefault {
+			th = theme.Paper()
+		}
+		if len(rec.Calls) != 2 || rec.Calls[0].Op != "Clear" || rec.Calls[0].Color != th.SofaBackground ||
+			rec.Calls[1].Op != "DrawMask" || rec.Calls[1].Color != th.Text {
+			t.Errorf("%s startup frame: %+v", snap.Theme.Name, rec.Calls)
+		}
 	}
 }
