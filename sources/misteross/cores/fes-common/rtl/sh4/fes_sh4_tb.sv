@@ -518,12 +518,64 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         start_bus();
         for (int i = 2; i <= 8; i++) begin
             do @(negedge clk); while (!(retired && retired_pc == 2*i));
-            assert (cycle - previous_retire_cycle == 6 && dut.gpr[1] == 'h60 - 4*i)
+            assert (cycle - previous_retire_cycle == 5 && dut.gpr[1] == 'h60 - 4*i)
                 else $fatal(1, "Warm MOV.L at %h took %0d clocks, R1=%h",
                             retired_pc, cycle - previous_retire_cycle, dut.gpr[1]);
         end
         expect_stop(1, 'h12);
         assert (read_count == 16) else $fatal(1, "Warm pointer loads reread the line");
+
+        // The second word of a paired FMOV gets its own prepared lookup.
+        // Check the first hit after a cold fill and consecutive warm pairs.
+        image = '{default:32'hfffd_fffd};
+        emit('h00, 'he140); // MOV #0x40,R1
+        emit('h02, 'hf019); // FMOV.S @R1+,FR0
+        emit('h04, 'hf119); // FMOV.S @R1+,FR1
+        emit('h06, 'hf3fd); // FSCHG
+        emit('h08, 'hf419); // FMOV @R1+,DR4
+        emit('h0a, 'hf619); // FMOV @R1+,DR6
+        for (int i = 0; i < 6; i++)
+            image[16+i] = 'h1234_5670 + i;
+        start_bus();
+        for (int i = 2; i <= 5; i++) begin
+            do @(negedge clk); while (!(retired && retired_pc == 2*i));
+            if (i != 3)
+                assert (cycle - previous_retire_cycle == (i == 2 ? 5 : 7))
+                    else $fatal(1, "Warm FMOV at %h took %0d clocks", retired_pc, cycle - previous_retire_cycle);
+        end
+        expect_stop(1, 'h0c);
+        assert (read_count == 16 && dut.gpr[1] == 'h58 &&
+                dut.fpu_regs.fr_even[0] == 'h1234_5670 && dut.fpu_regs.fr_odd[0] == 'h1234_5671 &&
+                dut.fpu_regs.fr_even[2] == 'h1234_5672 && dut.fpu_regs.fr_odd[2] == 'h1234_5673 &&
+                dut.fpu_regs.fr_even[3] == 'h1234_5674 && dut.fpu_regs.fr_odd[3] == 'h1234_5675)
+            else $fatal(1, "Warm FMOV lost register order, postincrement or cache residency");
+
+        // A prepared copy-back store skips the tag check stage but still
+        // writes the selected byte and dirties the line before retirement.
+        image = '{default:32'hfffd_fffd};
+        literal('h00, 1, 'h80);
+        literal('h02, 2, 'h84);
+        emit('h04, 'h2122); // CCR=ICE|OCE
+        emit('h06, 'he140);
+        emit('h08, 'he55a);
+        emit('h0a, 'h6312); // fill 0x40
+        emit('h0c, 'h2150); // MOV.B R5,@R1
+        emit('h0e, 'h6412); // MOV.L @R1,R4
+        literal('h10, 7, 'h88);
+        emit('h12, 'h6672); // evict the dirty line
+        image['h80 >> 2] = 'hff00_001c;
+        image['h84 >> 2] = 'h101;
+        image['h88 >> 2] = 'h4040;
+        image['h40 >> 2] = 'h1122_3344;
+        image['h4040 >> 2] = 'h5566_7788;
+        start_bus();
+        do @(negedge clk); while (!(retired && retired_pc == 'h0c));
+        assert (cycle - previous_retire_cycle == 7 && ext_mem['h40 >> 2] == 'h1122_3344)
+            else $fatal(1, "Warm copy-back store took %0d clocks or wrote through", cycle - previous_retire_cycle);
+        expect_stop(1, 'h14);
+        assert (dut.gpr[3] == 'h1122_3344 && dut.gpr[4] == 'h1122_335a &&
+                dut.gpr[6] == 'h5566_7788 && ext_mem['h40 >> 2] == 'h1122_335a)
+            else $fatal(1, "Dirty byte or tag lost on a prepared store hit");
 
         // These taken branches and a register jump all target the existing
         // fetch address. The prefetched instruction remains valid.
