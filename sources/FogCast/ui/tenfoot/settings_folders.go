@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
@@ -17,15 +21,19 @@ const (
 	settingsScanPollInterval      = 350 * time.Millisecond
 )
 
-var familyFolderSpecs = []struct {
-	id    string
-	label string
-}{
+// familyFolderSpecs are the computer families Settings › Games folders always
+// lists, first and in this order, whatever is installed.
+var familyFolderSpecs = []settingsFolderSystem{
 	{id: "zx81", label: "Sinclair ZX81"},
 	{id: "spectrum", label: "ZX Spectrum"},
 	{id: "atari-st", label: "Atari ST"},
 	{id: "c64", label: "Commodore 64"},
 	{id: "pcxt", label: "PC / XT"},
+}
+
+type settingsFolderSystem struct {
+	id    string
+	label string
 }
 
 func settingsFamilyFolderRowID(system string) string {
@@ -40,8 +48,68 @@ func parseSettingsFamilyFolderRowID(id string) (string, bool) {
 	return sys, true
 }
 
-func familyFolderLabel(system string) string {
+// settingsFolderSystemsLocked lists the systems Settings › Games folders has
+// a row for: the computer families, then every system an installed machine
+// plays from files (the rows first-run setup's Games step shows, built the
+// same way from the presented cores), then any other system with a folder or
+// a host suggestion, by label.
+func (a *App) settingsFolderSystemsLocked() []settingsFolderSystem {
+	out := append([]settingsFolderSystem(nil), familyFolderSpecs...)
+	seen := map[string]bool{}
 	for _, spec := range familyFolderSpecs {
+		seen[spec.id] = true
+	}
+	var extra []settingsFolderSystem
+	index := map[string]int{}
+	add := func(sys, label string) {
+		sys = strings.TrimSpace(sys)
+		if sys == "" || seen[sys] {
+			return
+		}
+		if label == "" {
+			label = sys
+			if row, ok := systems.Lookup(protocol.System(sys)); ok && row.Label != "" {
+				label = row.Label
+			}
+		}
+		i, ok := index[sys]
+		if !ok {
+			index[sys] = len(extra)
+			extra = append(extra, settingsFolderSystem{id: sys, label: label})
+			return
+		}
+		for _, have := range strings.Split(extra[i].label, ", ") {
+			if have == label {
+				return
+			}
+		}
+		extra[i].label += ", " + label
+	}
+	for _, core := range a.coreInfo.Presented() {
+		p := core.Presentation
+		// Machines that take no media (Pong, the RAM test) need no folder.
+		if p == nil || core.CoreClass == corecatalog.ClassUtility || p.Media == "" || strings.HasPrefix(p.Media, "No media") {
+			continue
+		}
+		label := p.FamilyLabel
+		if label == "" {
+			label = core.Label
+		}
+		add(core.System, label)
+	}
+	for _, lib := range a.settingsDraftLibraries {
+		add(lib.System, "")
+	}
+	for _, sug := range a.settingsSuggestions {
+		add(sug.System, "")
+	}
+	sort.SliceStable(extra, func(i, j int) bool { return extra[i].label < extra[j].label })
+	return append(out, extra...)
+}
+
+// settingsFolderLabelLocked is the Games folders row label for system.
+func (a *App) settingsFolderLabelLocked(system string) string {
+	for _, spec := range a.settingsFolderSystemsLocked() {
 		if spec.id == system {
 			return spec.label
 		}
@@ -69,8 +137,9 @@ func (a *App) openRoomGamesFoldersLocked(focusSystem string) {
 }
 
 func (a *App) settingsFamilyFolderRowsLocked() []SettingsRow {
-	rows := make([]SettingsRow, 0, len(familyFolderSpecs)+1)
-	for _, spec := range familyFolderSpecs {
+	specs := a.settingsFolderSystemsLocked()
+	rows := make([]SettingsRow, 0, len(specs)+1)
+	for _, spec := range specs {
 		rows = append(rows, SettingsRow{
 			ID:    settingsFamilyFolderRowID(spec.id),
 			Label: spec.label,

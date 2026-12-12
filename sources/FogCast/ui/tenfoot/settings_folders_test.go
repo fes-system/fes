@@ -1318,7 +1318,7 @@ func TestSettingsFoldersDefersRoomResumeThroughUnchangedPatchScanFallback(t *tes
 	close(releaseScan)
 	waitFor(t, app, "setup-folders shows fallback scan results", func(s Snapshot) bool {
 		return !s.Settings.Open && s.Room.Open && s.Room.ID == "example.setup-folders" &&
-			roomTextHas(s, "Scan results") && roomTextHas(s, "23 games")
+			roomTextHas(s, "SCAN RESULTS") && roomTextHas(s, "23 games")
 	})
 }
 
@@ -1627,9 +1627,11 @@ func TestSetupFoldersRowSelectFocusesMatchingFamilyInSettings(t *testing.T) {
 		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "Scan 2 folders")
 	})
 
-	// Up moves onto the last row (pcxt); Up again focuses Commodore 64 (c64).
-	app.HandleCommand(CmdUp, time.Now())
-	app.HandleCommand(CmdUp, time.Now())
+	// Rows with a suggestion come first, so Up past the top row focuses
+	// Commodore 64 (c64), the first of them.
+	for i := 0; i < 24; i++ {
+		app.HandleCommand(CmdUp, time.Now())
+	}
 	waitFor(t, app, "C64 row focused", func(s Snapshot) bool {
 		return s.Room.Destination.Kind == rooms.KindAction &&
 			s.Room.Destination.LauncherAction == "games_folders" &&
@@ -1643,5 +1645,64 @@ func TestSetupFoldersRowSelectFocusesMatchingFamilyInSettings(t *testing.T) {
 		}
 		return s.Settings.Index >= 0 && s.Settings.Index < len(s.Settings.Rows) &&
 			s.Settings.Rows[s.Settings.Index].ID == "family-folder:c64"
+	})
+}
+
+// A Games step row for a system outside the five computer families opens
+// Settings › Games folders on that system's own row.
+func TestSetupFoldersRowSelectFocusesOtherSystemInSettings(t *testing.T) {
+	fh := &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{AttractIdleSeconds: 60, PreferredRegions: []string{"usa"}},
+		scan:     hostclient.LibraryScanStatus{Generation: 1, Running: false},
+	}
+	server := httptest.NewServer(fh.handler())
+	t.Cleanup(server.Close)
+
+	dir := t.TempDir()
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+	app.SetHomeRooms(true)
+	app.SetHomeRoom(defaultHomeID)
+	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
+	app.SetFirstRun(true)
+	app.Start(t.Context())
+	t.Cleanup(app.Stop)
+
+	waitRoom(t, app, "example.welcome")
+	app.HandleCommand(CmdSelect, time.Now())
+	waitRoom(t, app, "example.setup-controllers")
+	app.HandleCommand(CmdSelect, time.Now())
+	waitFor(t, app, "Games step", func(s Snapshot) bool {
+		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "WHERE ARE YOUR GAMES?")
+	})
+
+	computers := map[string]bool{}
+	for _, spec := range familyFolderSpecs {
+		computers[spec.id] = true
+	}
+	for i := 0; i < 24; i++ {
+		app.HandleCommand(CmdUp, time.Now())
+	}
+	system := ""
+	for i := 0; i < 24 && system == ""; i++ {
+		d := waitFor(t, app, "row focused", func(s Snapshot) bool { return s.Room.Destination.LauncherAction == "games_folders" }).Room.Destination
+		if !computers[d.System] {
+			system = d.System
+			break
+		}
+		app.HandleCommand(CmdDown, time.Now())
+	}
+	if system == "" {
+		t.Fatal("the Games step listed no system outside the computer families")
+	}
+
+	app.HandleCommand(CmdSelect, time.Now())
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		if !s.Settings.Open || s.Settings.Title != "Games folders" || s.Settings.Loading {
+			return false
+		}
+		return s.Settings.Index >= 0 && s.Settings.Index < len(s.Settings.Rows) &&
+			s.Settings.Rows[s.Settings.Index].ID == "family-folder:"+system
 	})
 }

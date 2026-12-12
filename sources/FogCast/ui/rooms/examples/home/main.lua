@@ -707,11 +707,22 @@ local function kit_name()
   return room.kit_name and room.kit_name() or ""
 end
 
+-- The banner names the setup steps Skip setup left, in words.
+local SKIPPED_WORDS = { controllers = "your controller", folders = "your games folders" }
+local function banner_line()
+  local left = {}
+  for _, id in ipairs(room.setup.skipped or {}) do
+    if SKIPPED_WORDS[id] then left[#left + 1] = SKIPPED_WORDS[id] end
+  end
+  if #left == 0 then return "Setup isn't finished." end
+  return "Setup isn't finished: " .. table.concat(left, " and ") .. "."
+end
+
 local function draw_continue(grid)
   if banner then
     local w = grid.w - 16
     retro.bevel(grid, 8, 26, w, 30, { fill = th().label_bar, inset = true })
-    retro.text(grid, "Setup isn't finished.", 14, 30, { color = th().text, on = "label_bar" })
+    retro.text(grid, banner_line(), 14, 30, { color = th().text, on = "label_bar", max_w = w - 120 })
     -- The terminal face has no ▶, so the arrow is drawn in the pixel face.
     retro.text(grid, "▶", 8 + w - 14, 32, { face = "pixel", color = th().highlight, on = "label_bar" })
     retro.text(grid, "Finish setup", 8 + w - 18, 30, { color = th().highlight, on = "label_bar", align = "right" })
@@ -777,6 +788,14 @@ local function draw_games(grid)
     retro.text(grid, "Can't read the library right now.", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
   elseif #page.games == 0 then
     retro.text(grid, "No games here yet.", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
+    -- Skipped setup is the usual reason on a new kit: say how to fix it.
+    if banner and FILTERS[filter_i].id == "all" then
+      local hy = s.y + 24
+      for _, line in ipairs(retro.wrap(grid, "Finish setup to tell FES where your games are, or open SYSTEMS to start a machine.", s.w, t.body_face, 3)) do
+        retro.text(grid, line, s.x, hy, { color = t.text, on = "background" })
+        hy = hy + 13
+      end
+    end
   end
   for i, game in ipairs(page.games) do
     local col, row = (i - 1) % s.cols, math.floor((i - 1) / s.cols)

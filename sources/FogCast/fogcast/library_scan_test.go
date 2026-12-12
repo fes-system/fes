@@ -182,12 +182,15 @@ func TestAsyncLibraryScanFallsBackToLastSyncReportAndCancelsOnClose(t *testing.T
 	}
 }
 
-func TestSuggestLibraryFoldersComputerFamilies(t *testing.T) {
+// Suggestions cover every system that reads game files, computer families
+// first, so a kit's consoles get a suggested folder in setup too.
+func TestSuggestLibraryFoldersComputerFamiliesFirst(t *testing.T) {
 	searchRoot := t.TempDir()
+	snesDir := filepath.Join(searchRoot, "games", "SNES")
 	spectrumDir := filepath.Join(searchRoot, "games", "Spectrum")
 	stDir := filepath.Join(searchRoot, "games", "AtariST")
 	emptyC64Dir := filepath.Join(searchRoot, "games", "C64")
-	for _, dir := range []string{spectrumDir, stDir, emptyC64Dir} {
+	for _, dir := range []string{snesDir, spectrumDir, stDir, emptyC64Dir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -199,6 +202,9 @@ func TestSuggestLibraryFoldersComputerFamilies(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(emptyC64Dir, "readme.txt"), []byte("doc"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(snesDir, "mario.sfc"), []byte("sfc"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -221,8 +227,11 @@ func TestSuggestLibraryFoldersComputerFamilies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SuggestLibraryFolders(all): %v", err)
 	}
-	if len(all) != 2 {
-		t.Fatalf("got %d suggestions, want 2: %+v", len(all), all)
+	if len(all) != 3 {
+		t.Fatalf("got %d suggestions, want 3: %+v", len(all), all)
+	}
+	if all[2].System != "snes" || all[2].GameCount != 1 || all[2].Path != filepath.Clean(snesDir) {
+		t.Fatalf("unexpected snes suggestion after the computer families: %+v", all[2])
 	}
 	if all[0].System != "spectrum" || !all[0].AlreadyAdded || all[0].GameCount != 1 || all[0].Path != filepath.Clean(spectrumDir) {
 		t.Fatalf("unexpected spectrum suggestion: %+v", all[0])

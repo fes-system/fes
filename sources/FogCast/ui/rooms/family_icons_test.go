@@ -114,7 +114,7 @@ func TestV1ScreensRenderFamilyIconsWithPreservedAspect(t *testing.T) {
 		"stdlib:icons/atari-st.png",
 		"stdlib:icons/c64.png",
 	}
-	checkOps := func(t *testing.T, name string, f Frame, maxOps int) {
+	checkOps := func(t *testing.T, name string, f Frame, maxOps int, wantKeys ...string) {
 		t.Helper()
 		seen := map[string]Op{}
 		for _, op := range f.Ops {
@@ -140,28 +140,32 @@ func TestV1ScreensRenderFamilyIconsWithPreservedAspect(t *testing.T) {
 		}
 	}
 
-	welcome := newRoom(t, examplePack(t, "example.welcome"), Options{Setup: Setup{Step: 1, Steps: 2}})
+	// Welcome draws each machine on the kit with its icon.
+	svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{
+		machineEntry("zx81", "fes.zx81", ""), machineEntry("spectrum", "fes.spectrum", ""),
+		machineEntry("atari-st", "fes.atari-st", ""), machineEntry("c64", "fes.c64", ""),
+	}}}
+	svc.computers = []hostclient.ShelfComputer{
+		computerEntry("zx81", "fes.zx81", ""), computerEntry("spectrum", "fes.spectrum", ""),
+		computerEntry("atari-st", "fes.atari-st", ""), computerEntry("c64", "fes.c64", ""),
+	}
+	welcome := newRoom(t, examplePack(t, "example.welcome"), Options{Services: svc, ReleaseOnly: true, Released: testReleased, Setup: Setup{Step: 1, Steps: 4}})
 	if err := welcome.Load(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(welcome.Close)
-	f := stepUntil(t, welcome, func(f Frame) bool { return strings.Contains(frameText(f), "Welcome to FES") })
-	checkOps(t, "welcome", f, 64)
+	f := stepUntil(t, welcome, func(f Frame) bool { return countKinds(f)[OpImage] >= len(wantKeys) })
+	checkOps(t, "welcome", f, 0, wantKeys...)
 
-	ready := newRoom(t, examplePack(t, "example.setup-ready"), Options{Services: &homeServices{}, ReleaseOnly: true, Released: testReleased})
-	if err := ready.Load(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(ready.Close)
-	f = stepUntil(t, ready, func(f Frame) bool { return strings.Contains(frameText(f), "Not on this kit") })
-	checkOps(t, "setup-ready", f, 0)
-
+	// The Games folders rows draw the icons they show without stretching.
 	folders := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: &homeServices{}, ReleaseOnly: true, Released: testReleased})
 	if err := folders.Load(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(folders.Close)
-	f = stepUntil(t, folders, func(f Frame) bool { return strings.Contains(frameText(f), "Where are your games?") })
+	f = stepUntil(t, folders, func(f Frame) bool {
+		return strings.Contains(frameText(f), "WHERE ARE YOUR GAMES?") && countKinds(f)[OpImage] > 0
+	})
 	checkOps(t, "setup-folders", f, 0)
 
 	for _, tc := range []struct {

@@ -11,6 +11,7 @@ sheet remain dated references below.
 | Reference | Kind | How to use it |
 | --- | --- | --- |
 | [Home, Game info and the system view](#home-game-info-and-the-system-view) | Production software-renderer captures of the current screens, with test fixtures, at 1280×720 and 1024×600 | Check layout, hierarchy and text against the shipped rooms. They are not physical HDMI captures or evidence that the fixture games can run. |
+| [First-run setup](#first-run-setup) | Production software-renderer captures of the four setup steps, with test fixtures, at 1280×720 and 1024×600 | Check the setup steps against the same retro look as Home. The fixture kit has three computers and one test pad. |
 | The two baseline PNGs below | Production native software-renderer captures with test fixtures | Identify the current layout and specific presentation gaps at the recorded source. They are not physical HDMI captures or evidence that the fixture games can run. |
 | [Library target](library-target.svg) | Editable vector design sheet with a 1280×720 product viewport | Implement the hierarchy, readable selection and visible action routes through the existing Library. The surrounding annotations are documentation, not product UI. |
 | [Original room concepts](../concepts/README.md) | Portable browser design studies and screenshots | Understand the wider Lounge, Club and Workshop direction. Their geometry and fictional device states do not specify native capabilities. |
@@ -62,6 +63,38 @@ FES_ROOM_SCREENSHOT_DIR="$PWD/../../out/ux-native-captures" \
 | `home/games-*.png`, `home/gameinfo-*.png` | `home-new-games-*.png`, `home-new-gameinfo-*.png` |
 | `home/systems-*.png` | `home-new-systems-*.png` |
 | `home/system-view-*.png`, `home/system-view-menu-*.png` | `home-system-view-*.png`, `home-system-view-menu-*.png` |
+
+## First-run setup
+
+Source: the four first-run setup rooms (`example.welcome`,
+`example.setup-controllers`, `example.setup-folders`, `example.setup-ready`)
+in the `retro` theme, captured on 12 December 2026 by
+`TestFirstRunNativeRender` at 1280×720 and 1024×600. They share Home's grid,
+header bar, select bar and footer; the header's tabs track the step.
+
+![Welcome: what FES is, counts per class and every machine on the kit](setup/welcome-1280x720.png)
+
+Welcome lists what is installed, grouped by maker, with each machine's
+readiness, instead of a fixed set of families.
+
+![Controller: players, the pad picture lighting held buttons, Swap A / B](setup/controllers-1280x720.png)
+
+![Games: one folder row per system an installed machine plays](setup/folders-1280x720.png)
+
+![Ready: games found, machines ready, machines needing firmware](setup/ready-1280x720.png)
+
+The same steps at 1024×600: [Welcome](setup/welcome-1024x600.png),
+[Controller](setup/controllers-1024x600.png), [Games](setup/folders-1024x600.png)
+and [Ready](setup/ready-1024x600.png).
+
+```sh
+cd sources/FogCast
+FES_ROOM_SCREENSHOT_DIR="$PWD/../../out/ux-native-captures" \
+  CGO_ENABLED=0 go test ./ui/tenfoot -run '^TestFirstRunNativeRender$' -count=1
+```
+
+`home-welcome-*.png`, `home-controllers-found-*.png`, `home-folders-*.png` and
+`home-ready-*.png` in the output are these references.
 
 ## Reviewed native baseline
 

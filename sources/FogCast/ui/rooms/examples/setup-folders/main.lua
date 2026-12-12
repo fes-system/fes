@@ -5,31 +5,82 @@
 
 local F = require "families"
 local S = require "setup"
+local retro = require "retro"
 local C = F.colors
 
 local SUGGESTED_BG = "#EFD48D"
 
-local FAMILY_SPECS = {
-  { id = "zx81", family_id = "zx81", label = "Sinclair ZX81" },
-  { id = "spectrum", family_id = "spectrum", label = "ZX Spectrum" },
-  { id = "atari-st", family_id = "fes.atari-st", label = "Atari ST" },
-  { id = "c64", family_id = "fes.c64", label = "Commodore 64" },
-  { id = "pcxt", family_id = "fes.pcxt-dos", label = "PC / XT" },
-}
+-- One row per library system that an installed machine plays (a
+-- catalog presentation's system), in maker then name order, so the step
+-- grows with the kit. A kit with no presentations lists the systems the
+-- host already has folders or suggestions for. specs is rebuilt on load,
+-- on resume and when the host's state arrives; KNOWN marks its systems.
+local systems = require "systems"
+local SPECS = {}
+local configured_by_sys = {}
+local suggestions_by_sys = {}
+local KNOWN = {}
 
-local ART_BY_FAMILY_ID = {}
-for _, fam in ipairs(F.list) do
-  ART_BY_FAMILY_ID[fam.id] = fam
+local function family_art(family_id, label, sys)
+  for _, fam in ipairs(F.list) do
+    if fam.id == family_id then return fam end
+  end
+  return { id = family_id, label = label, variants = {}, art = { mark = string.upper(sys), ground = F.ground(nil, sys) } }
 end
-local KNOWN_FAMILY = {}
-for _, spec in ipairs(FAMILY_SPECS) do
-  KNOWN_FAMILY[spec.id] = true
-  spec.fam = ART_BY_FAMILY_ID[spec.family_id] or { id = spec.family_id, label = spec.label, art = { mark = spec.id, ground = C.accent } }
+
+local function build_specs(extra_systems)
+  extra_systems = extra_systems or {}
+  systems.refresh()
+  local by_sys, list = {}, {}
+  for _, row in ipairs(systems.rows) do
+    local sys = row.system or ""
+    -- Machines that take no media (Pong, the RAM test) need no folder.
+    local media = row.media or ""
+    if sys ~= "" and row.core_class ~= "utility" and media ~= "" and not string.find(media, "^No media") then
+      local fam_id = row.family_id or row.id
+      local label = row.family_label or row.label or sys
+      local spec = by_sys[sys]
+      if not spec then
+        spec = { id = sys, family_id = fam_id, labels = {}, seen = {}, maker = row.maker or "" }
+        by_sys[sys] = spec
+        list[#list + 1] = spec
+      end
+      if not spec.seen[label] then
+        spec.seen[label] = true
+        spec.labels[#spec.labels + 1] = label
+      end
+    end
+  end
+  if #list == 0 then
+    for _, sys in ipairs(extra_systems or {}) do
+      if not by_sys[sys] then
+        local spec = { id = sys, family_id = sys, labels = { string.upper(sys) }, maker = "" }
+        by_sys[sys] = spec
+        list[#list + 1] = spec
+      end
+    end
+  end
+  for _, spec in ipairs(list) do
+    spec.label = table.concat(spec.labels, ", ")
+    -- Systems with a folder set or suggested come first: they are what
+    -- Scan works on. The rest follow by maker and name.
+    local found = configured_by_sys[spec.id] or suggestions_by_sys[spec.id]
+    spec.key = (found and "0" or "1") .. (spec.maker ~= "" and spec.maker or "\255") .. "\0" .. spec.label
+    spec.fam = family_art(spec.family_id, spec.label, spec.id)
+  end
+  table.sort(list, function(a, b) return a.key < b.key end)
+  SPECS, KNOWN = list, {}
+  for _, spec in ipairs(SPECS) do KNOWN[spec.id] = true end
 end
+build_specs()
 
 local phase = "configure" -- "configure" | "scanning" | "results"
 local section = "buttons" -- "rows" | "buttons"
 local row_focus = 1
+-- While scanning and on the results, Up and Down scroll the list (there is
+-- no row focus then). list_top is the first row shown; fits is how many rows
+-- the last draw had room for.
+local list_top, fits = 1, 1
 local btn_focus = 1
 local user_moved = false
 local generation = 0
@@ -39,8 +90,6 @@ local busy = false
 local err_note = ""
 
 local libraries = {}
-local configured_by_sys = {}
-local suggestions_by_sys = {}
 local skipped = {}
 local scan = { running = false, roots = {}, by_system = {} }
 local awaiting_resume_scan = false
@@ -66,7 +115,7 @@ end
 
 local function active_folders_count()
   local count = 0
-  for _, spec in ipairs(FAMILY_SPECS) do
+  for _, spec in ipairs(SPECS) do
     if configured_by_sys[spec.id] or (not skipped[spec.id] and suggestions_by_sys[spec.id]) then
       count = count + 1
     end
@@ -79,11 +128,11 @@ local function build_roots_to_save()
   local has_sys = {}
   for _, lib in ipairs(libraries) do
     out[#out + 1] = { id = lib.id, system = lib.system, root = lib.root }
-    if KNOWN_FAMILY[lib.system] then
+    if KNOWN[lib.system] then
       has_sys[lib.system] = true
     end
   end
-  for _, spec in ipairs(FAMILY_SPECS) do
+  for _, spec in ipairs(SPECS) do
     if not skipped[spec.id] and not has_sys[spec.id] then
       local sug = suggestions_by_sys[spec.id]
       if sug and sug.path ~= "" then
@@ -99,13 +148,13 @@ local start_scan_flow
 local function buttons()
   if phase == "scanning" then
     return {
-      { label = "Scanning…", filled = true, op = "noop" },
+      { label = "Scanning…", op = "noop" },
       { label = "Skip for now", action = "setup_continue" },
     }
   end
   if phase == "results" then
     return {
-      { prompt = "A", label = "Continue", filled = true, action = "setup_continue" },
+      { label = "Continue", action = "setup_continue" },
       { label = "Change a folder", action = "games_folders" },
       { label = "Scan again", op = "rescan" },
     }
@@ -113,23 +162,24 @@ local function buttons()
   local n = active_folders_count()
   if n > 0 then
     return {
-      { prompt = "A", label = "Scan " .. plural(n, "folder"), filled = true, op = "scan" },
+      { label = "Scan " .. plural(n, "folder"), op = "scan" },
       { label = "Choose folders", action = "games_folders" },
       { label = "Skip for now", action = "setup_continue" },
-      { prompt = "B", label = "Back", action = "setup_back" },
+      { label = "Back", action = "setup_back" },
     }
   end
   return {
-    { prompt = "A", label = "Continue", filled = true, action = "setup_continue" },
+    { label = "Continue", action = "setup_continue" },
     { label = "Choose folders", action = "games_folders" },
-    { prompt = "B", label = "Back", action = "setup_back" },
+    { label = "Back", action = "setup_back" },
   }
 end
 
 local function publish()
+  if section == "rows" and #SPECS == 0 then section = "buttons" end
   if phase == "configure" and section == "rows" then
-    row_focus = math.max(1, math.min(row_focus, #FAMILY_SPECS))
-    local spec = FAMILY_SPECS[row_focus]
+    row_focus = math.max(1, math.min(row_focus, #SPECS))
+    local spec = SPECS[row_focus]
     destination.set{ kind = "action", action = "games_folders", system = spec.id, label = "Choose folder", status = spec.label }
     return
   end
@@ -145,6 +195,13 @@ end
 
 local function apply_state(state)
   libraries = state.libraries or {}
+  local host_systems, seen = {}, {}
+  for _, lib in ipairs(libraries) do
+    if lib.system and lib.system ~= "" and not seen[lib.system] then seen[lib.system] = true; host_systems[#host_systems + 1] = lib.system end
+  end
+  for _, sug in ipairs(state.suggestions or {}) do
+    if sug.system and sug.system ~= "" and not seen[sug.system] then seen[sug.system] = true; host_systems[#host_systems + 1] = sug.system end
+  end
   configured_by_sys = {}
   for _, lib in ipairs(libraries) do
     if lib.system and lib.system ~= "" then
@@ -160,6 +217,7 @@ local function apply_state(state)
       suggestions_by_sys[sug.system] = sug
     end
   end
+  build_specs(host_systems)
   scan = state.scan or { running = false, roots = {}, by_system = {} }
   local was_resuming = awaiting_resume_scan
   local prev_stamp = resume_scan_stamp
@@ -190,8 +248,9 @@ local function refresh_state()
   library.folders_state(function(state, err)
     if seq ~= refresh_seq then return end
     if err then
-      -- Older or paired hosts may not serve folders_state; keep Continue focused.
-      err_note = err
+      -- Older or paired hosts may not serve folders_state; keep Continue
+      -- focused and say so in words rather than the transport error.
+      err_note = "Can't read the games folders on this kit right now. Continue, and add them later in Settings."
       generation = generation + 1
       publish()
       return
@@ -398,7 +457,7 @@ function on_input(cmd)
         return true
       elseif cmd == "down" then
         user_moved = true
-        if row_focus < #FAMILY_SPECS then
+        if row_focus < #SPECS then
           row_focus = row_focus + 1
         else
           section = "buttons"
@@ -407,7 +466,7 @@ function on_input(cmd)
         publish()
         return true
       elseif cmd == "sort" then
-        local sys = FAMILY_SPECS[row_focus].id
+        local sys = SPECS[row_focus].id
         if configured_by_sys[sys] then
           return false
         end
@@ -419,10 +478,10 @@ function on_input(cmd)
       return false
     end
     local list = buttons()
-    if cmd == "up" then
+    if cmd == "up" and #SPECS > 0 then
       user_moved = true
       section = "rows"
-      row_focus = #FAMILY_SPECS
+      row_focus = #SPECS
       publish()
       return true
     elseif cmd == "left" then
@@ -442,11 +501,15 @@ function on_input(cmd)
   end
 
   local list = buttons()
-  if cmd == "left" or cmd == "up" then
+  if cmd == "up" or cmd == "down" then
+    local top = math.max(1, #SPECS - fits + 1)
+    list_top = math.max(1, math.min(top, list_top + (cmd == "up" and -1 or 1)))
+    return true
+  elseif cmd == "left" then
     btn_focus = math.max(1, btn_focus - 1)
     publish()
     return true
-  elseif cmd == "right" or cmd == "down" then
+  elseif cmd == "right" then
     btn_focus = math.min(#list, btn_focus + 1)
     publish()
     return true
@@ -458,7 +521,7 @@ end
 
 local function focus_hit(id, run_local)
   local rn = tonumber(string.match(id or "", "^row:(%d+)$"))
-  if rn and FAMILY_SPECS[rn] and phase == "configure" then
+  if rn and SPECS[rn] and phase == "configure" then
     user_moved = true
     section = "rows"
     row_focus = rn
@@ -478,17 +541,6 @@ end
 
 function on_hover(id) focus_hit(id, false) end
 function on_activate(id) focus_hit(id, true) end
-
-local function draw_chip(text, x, cy, size, bg, fg)
-  local tw, th = gfx.measure(text, size, true)
-  local pad = math.floor(size * 0.5)
-  local w = tw + pad * 2
-  local h = th + math.floor(size * 0.45)
-  local y = cy - math.floor(h / 2)
-  gfx.rect(x - w, y, w, h, bg)
-  gfx.text(text, x - w + pad, y + (h - th) / 2, { size = size, bold = true, color = F.ink(fg, bg, fg == C.secondary) })
-  return w
-end
 
 local function row_info(spec)
   local sys = spec.id
@@ -577,103 +629,95 @@ local function row_info(spec)
   return "No likely folder found", "Unset", C.raised, C.secondary
 end
 
-local painted = nil
+-- The retro chip colours for row_info's state colours.
+local function chip_fill(t, bg)
+  if bg == C.accent then return t.secondary end
+  if bg == SUGGESTED_BG then return t.highlight end
+  return t.bevel_light
+end
 
 function draw()
+  local g = S.grid()
+  local t = room.theme
   local list = buttons()
-  local painted_focus = (section == "rows" and ("r:" .. row_focus) or ("b:" .. btn_focus))
-  if room.presented and painted and painted.focus == painted_focus and painted.phase == phase
-    and painted.gen == generation and painted.w == room.width and painted.h == room.height and gfx.reuse() then
-    return
-  end
 
-  local lay = S.layout()
-  local m = lay.margin
-  S.header(lay, room.title)
-  local compact = room.height < 600
-  local big = compact and 26 or (room.height >= 648 and 36 or 30)
-  local sub_size = compact and 14 or 17
-  local w = room.width - m * 2
-  local y = lay.top
-
-  local headline = "Where are your games?"
-  if phase == "scanning" then
-    headline = "Scanning your folders"
-  elseif phase == "results" then
-    headline = "Scan results"
-  end
-  gfx.text(headline, m, y, { size = big, bold = true, color = F.ink(C.text, C.background) })
-  y = y + math.floor(big * 1.32)
-
-  local sub = "Choose a folder for each computer, on a USB drive, the SD card or a network share. FES only reads these folders; it never moves, renames or creates files."
-  if err_note ~= "" then sub = err_note end
-  y = S.text(sub, m, y, w, sub_size, F.ink(err_note ~= "" and C.accent or C.secondary, C.background, err_note == ""))
-  y = y + (compact and 8 or 12)
-
-  local buttons_y = lay.bottom - 20 - 48
-  local gap = compact and 6 or 8
-  local shown = #FAMILY_SPECS
-  local row_h = math.min(78, math.floor((buttons_y - 14 - y - gap * (shown - 1)) / shown))
-  if row_h < 38 then
-    gap = 4
-    row_h = math.floor((buttons_y - 14 - y - gap * (shown - 1)) / shown)
-  end
-  local name_size = row_h < 52 and 16 or 20
-  local detail_size = row_h < 52 and 13 or 16
-  local chip_size = row_h < 52 and 13 or 15
-
-  for i, spec in ipairs(FAMILY_SPECS) do
-    local ry = y + (i - 1) * (row_h + gap)
-    gfx.rect(m, ry, w, row_h, C.surface)
-    F.outline(m, ry, w, row_h, 1, C.divider)
-    if phase == "configure" and section == "rows" and row_focus == i then
-      F.outline(m - 2, ry - 2, w + 4, row_h + 4, 3, C.accent)
-    end
-    gfx.hit("row:" .. i, m, ry, w, row_h)
-
-    local detail, chip_label, chip_bg, chip_fg = row_info(spec)
-    local single_line = row_h < 42
-    local pad = single_line and 4 or (row_h < 52 and 5 or 8)
-    local chip_w = draw_chip(chip_label, m + w - pad - 4, ry + math.floor(row_h / 2), chip_size, chip_bg, chip_fg)
-    local row_text = F.ink(C.text, C.surface)
-    local row_sec = F.ink(C.secondary, C.surface, true)
-    if single_line then
-      local tx = m + 12
-      local label_w = math.floor(w * 0.27)
-      local text_y = ry + math.floor((row_h - name_size) / 2)
-      gfx.text(spec.label, tx, text_y, { size = name_size, bold = true, color = row_text, max_w = label_w })
-      local dx = tx + label_w + 12
-      local davail = math.max(60, m + w - pad - chip_w - 16 - dx)
-      gfx.text(detail, dx, text_y + math.floor((name_size - detail_size) / 2), { size = detail_size, color = row_sec, max_w = davail })
-    else
-      local mw = math.floor((row_h - pad * 2) * 1.35)
-      F.mark(spec.fam, m + pad, ry + pad, mw, row_h - pad * 2)
-      local tx = m + pad + mw + 16
-      local avail = math.max(80, m + w - pad - chip_w - 20 - tx)
-      local text_y = ry + (row_h < 52 and 4 or math.floor(row_h * 0.16))
-      gfx.text(spec.label, tx, text_y, { size = name_size, bold = true, color = row_text, max_w = avail })
-      gfx.text(detail, tx, text_y + name_size + (row_h < 52 and 2 or 6), { size = detail_size, color = row_sec, max_w = avail })
-    end
-  end
-
-  local btn_focus_arg = (section == "buttons") and btn_focus or 0
-  S.buttons(m, buttons_y, list, btn_focus_arg)
-
-  local hint = "D-pad move  ·  A choose  ·  B back"
+  local legend = "A Choose   B Back   D-pad Move"
   if phase == "configure" and section == "rows" then
-    local spec = FAMILY_SPECS[row_focus]
+    local spec = SPECS[row_focus]
     if spec and configured_by_sys[spec.id] then
-      hint = "D-pad move  ·  A change folder  ·  B back"
+      legend = "A Change folder   B Back   D-pad Move"
     else
-      hint = "D-pad move  ·  A choose folder  ·  X skip family  ·  B back"
+      legend = "A Choose folder   X Skip system   B Back"
     end
   elseif phase == "scanning" then
-    hint = "Scanning configured folders…"
+    legend = #SPECS > fits and "Up/Down Scroll   Scanning configured folders…" or "Scanning configured folders…"
   elseif phase == "results" then
-    hint = "A continue  ·  D-pad move  ·  B back"
+    legend = #SPECS > fits and "A Choose   B Back   Up/Down Scroll" or "A Choose   B Back   D-pad Move"
   end
-  S.footer(lay, hint)
+  S.frame(g, room.title, legend)
 
-  painted = { focus = painted_focus, phase = phase, gen = generation, w = room.width, h = room.height }
-  gfx.paint({ { "c", C.background } })
+  local x, y = g.left, g.top
+  local w = g.right - g.left
+  local headline = "WHERE ARE YOUR GAMES?"
+  if phase == "scanning" then
+    headline = "SCANNING YOUR FOLDERS"
+  elseif phase == "results" then
+    headline = "SCAN RESULTS"
+  end
+  y = S.title(g, headline, x, y, w)
+  local sub = "Choose a folder for each computer, on a USB drive, the SD card or a network share. FES only reads these folders; it never moves, renames or creates files."
+  if err_note ~= "" then sub = err_note end
+  y = S.text(g, sub, x, y, w, { color = err_note ~= "" and t.highlight or t.secondary, dim = err_note == "", max_lines = 2 })
+  y = y + 4
+
+  local buttons_y = g.bottom - S.BUTTON_H
+  local gap, row_h = 4, 30
+  fits = math.max(1, math.floor((buttons_y - 12 - y + gap) / (row_h + gap)))
+  local single = false
+  if #SPECS == 0 then
+    S.text(g, "No machine on this kit reads games from a folder yet.", x, y, w)
+  end
+  -- The list scrolls to keep the focused row in view.
+  local first = 1
+  if #SPECS > fits then
+    if phase == "configure" then
+      local anchor = section == "rows" and row_focus or 1
+      first = math.max(1, math.min(anchor - math.floor(fits / 2), #SPECS - fits + 1))
+    else
+      first = math.max(1, math.min(list_top, #SPECS - fits + 1))
+    end
+    if first > 1 then retro.text(g, "▲", g.right - 8, y - 10, { face = "pixel", color = t.highlight, on = "background" }) end
+    if first + fits - 1 < #SPECS then
+      local more = #SPECS - (first + fits - 1)
+      retro.text(g, more .. " more ▼", g.right, buttons_y + 4, { face = "pixel", color = t.highlight, on = "background", align = "right" })
+    end
+  end
+  for i = first, math.min(#SPECS, first + fits - 1) do
+    local spec = SPECS[i]
+    local ry = y + (i - first) * (row_h + gap)
+    local focused = phase == "configure" and section == "rows" and row_focus == i
+    local under = "raised"
+    if focused then
+      retro.select_bar(g, x, ry, w, row_h)
+      under = "highlight"
+    else
+      retro.bevel(g, x, ry, w, row_h)
+    end
+    retro.hit(g, "row:" .. i, x, ry, w, row_h)
+    local detail, chip_label, chip_bg = row_info(spec)
+    local cw = S.chip(g, chip_label, x + w - 6, ry + math.floor((row_h - 12) / 2), chip_fill(t, chip_bg))
+    local mh = row_h - 6
+    local mw = single and 0 or math.floor(mh * 1.4)
+    if not single then S.mark(g, F, spec.fam, x + 3, ry + 3, mw, mh) end
+    local tx = x + 3 + mw + 8
+    local name_w = math.floor(w * 0.26)
+    local dx = tx + name_w + 8
+    local davail = math.max(40, x + w - 12 - cw - dx)
+    local ty = ry + math.floor((row_h - 14) / 2)
+    retro.text(g, retro.fit(g, spec.label, name_w), tx, ty, { color = t.on_accent, on = under })
+    retro.text(g, retro.fit(g, detail, davail), dx, ty, { color = t.on_accent, on = under, dim = true })
+    if focused then retro.focus(g, x, ry, w, row_h) end
+  end
+
+  S.buttons(g, x, buttons_y, list, (section == "buttons") and btn_focus or 0)
 end

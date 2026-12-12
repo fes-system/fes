@@ -2063,8 +2063,12 @@ Rooms reuse immutable compiled Lua code for embedded standard library
 modules. Each VM creates its own functions and module tables. Pack files
 are read from the selected snapshot on every open. Dithered gradients
 calculate one four-pixel Bayer period per row and repeat it with row copies.
-Welcome wraps its copy and both focus hints on load and resize. Changing
-focus uses those lines and the cached button metrics. The room builds its
+Welcome wraps its copy and both focus hints, fits its tile labels and
+measures its tabs and buttons on load, on resize and when the kit changes
+(the `setup` stdlib remembers wrapped paragraphs, `retro.measure` remembers
+measurements). The chrome, the introduction and the machine wall are
+`gfx.segment` runs, so changing focus draws only the hint and the buttons,
+and a settled frame is reused. The room builds its
 display list before the renderer draws it. The DE25 Linux MENU runtime
 accepts pixel frames only. Tenfoot rasterizes them on the CPU and the FPGA
 scans them out. Runtimes that offer a blitter can accept drawing commands.
@@ -2125,7 +2129,7 @@ WCAG contrast 4.5 (3 for secondary text) on the surface under it, else the
 theme's own colour that reads there takes its place. The built-in first-run
 setup rooms (`example.welcome`, `example.setup-controllers`,
 `example.setup-folders`, `example.setup-ready`) also inherit the active
-theme and route their text through `room.ink` via `families.ink`. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
@@ -3922,7 +3926,7 @@ one fresh read after its callback. Home discards the superseded response and
 clears old host admission if the fresh read fails. The
 default scope shows the ZX81 and Spectrum families, Atari ST, C64, PC/XT and
 PC 386. Both open the system view and retain
-each package's disk and launch checks. Welcome and the setup-completion summary include all six.
+each package's disk and launch checks. Welcome, the Games step and the setup-completion summary list whatever is installed instead of a fixed set.
 PC 386 has quality tier 1 on DE10 with documented gameplay timing exceptions;
 release-plan scopes and board-specific acceptance are independent of this
 visibility.
@@ -5739,7 +5743,7 @@ and `catalog.RootReport.Unrecognised` counts non-hidden, non-symlink regular
 files whose extensions match neither `.zip`, the configured system's extensions,
 nor companion files referenced by `.cue`/`.gdi` sheets. `fogcast.Service`
 exposes `StartLibraryScan`, `LibraryScanStatus` (canceling any active async scan
-on `Service.Close`), and `SuggestLibraryFolders`, wired to the host-local
+on `Service.Close`), and `SuggestLibraryFolders` (the five computer families first, then every other system with file extensions, from `systems.SuggestionSystems`), wired to the host-local
 endpoints `POST /api/v1/library/scan`, `GET /api/v1/library/scan`, and
 `GET /api/v1/library/suggestions` (`internal/hostapi/library_scan.go`, excluded
 from the paired-launcher allowlist) and typed `hostclient` wrappers
@@ -5756,8 +5760,10 @@ its own host settings path. The allowlisted `"games_folders"` launcher action
 (`ui/rooms/destination.go`,
 `ui/tenfoot/room_destination.go`) opens Tenfoot **Settings › Games folders**
 (`ui/tenfoot/settings_folders.go`) over the room and resumes the room with
-`on_resume()` on close; Settings › Games folders lists per-family rows (`zx81`,
-`spectrum`, `atari-st`, `c64`, `pcxt`) with host suggestions, OSK editing, `X`
+`on_resume()` on close; Settings › Games folders lists the computer families
+(`zx81`, `spectrum`, `atari-st`, `c64`, `pcxt`), then every system an installed
+machine plays from files (the Games step's rows) and any other system with a
+folder or suggestion, with host suggestions, OSK editing, `X`
 removal, and `Rescan all folders` with `Tick` polling while a scan runs (left
 out on paired kit launchers where `client.paired` is true).
 
