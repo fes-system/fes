@@ -574,16 +574,18 @@ make sim-fes-pc286-system PC286_SYSTEM_STEP=build/pc286-de10/pc286_step.v
 
 ### Cyclone V fit history
 
-The system simulation at `66f2c485d` passed, including 691,140 bright
-pixels in the presentation check. Its Cyclone V fit **failed timing**.
-All three trials used the same device, clocks and constraints. The last
-two are isolated experiments. Neither change is enabled in the core.
+Quartus Lite 17.0.2 on the 5CSEBA6U23I7 passed the diagnostic clock
+checks in a clean build of `6a317ebf1`. The table uses the same clocks,
+constraints and device throughout. The two decoder experiments were
+discarded.
 
 | Trial | ALMs | Worst system setup slack | System TNS at that corner |
 | --- | ---: | ---: | ---: |
 | `66f2c485d` | 11,174 | −15.555 ns | −30,602.248 ns |
 | Parallel prefix decode | 11,489 | −16.109 ns | −30,797.877 ns |
 | Registered decode between CPU enables | 11,069 | −14.861 ns | −28,722.297 ns |
+| Scheduled CPU, `9d277f716` | 14,281 | −2.960 ns | −520.597 ns |
+| Scheduled CPU and AT path changes, `6a317ebf1` | 14,781 | +0.462 ns | 0 ns |
 
 At 100 °C the original fit had 5,390 failing setup endpoints. Its
 longest path runs from the partial instruction count through the
@@ -592,10 +594,26 @@ CPU, disk CRC and VGA scanout also missed timing. In the staged
 experiment, the original and registered decoders agreed on every CPU
 enable in the bus and system simulations. The worst path moved to RTC
 readback into the register file. At −40 °C the staged design still
-had 4,882 failing setup endpoints. The original report also shows
-two unconstrained input ports and 34 unconstrained output ports.
-Hardware qualification still needs full I/O coverage, timing closure
-and a sealed artifact.
+had 4,882 failing setup endpoints.
+
+Scheduling the whole CPU transition exposed paths in the AT devices.
+The RTC decimal conversion, CRC and mouse scaling now use parallel
+calculations. The design uses the scanline lookahead from main and
+maps the VGA request FIFO to registers in the PC286 project. The fit
+uses speed optimization and physical synthesis. There is no multicycle
+exception on the CPU.
+
+The final CPU graph had 27 LUT levels, grouped four levels at a time,
+with 6,548 added registers. The transition check compared 1,810 state
+bits and 99 output bits. The entire fit used 18,970 registers and 180
+RAM blocks. Worst setup slack on the 100 MHz clock was +0.462 ns at
+100 °C and +0.506 ns at −40 °C. Across all clocks and corners the
+minimum hold slack was +0.090 ns, recovery +1.602 ns, removal +0.330 ns
+and pulse width margin +1.122 ns.
+
+TimeQuest still lists two unconstrained input ports and 34 output
+ports. The result covers the internal clocks. Board qualification
+requires external I/O coverage, a sealed package and a kit test.
 
 ## FreeDOS and the diagnostic game fixture
 
@@ -1103,7 +1121,7 @@ rules are provisional and these other patterns are open. Explicit LOCK,
 general DMA arbitration, protection and remaining opcodes are also open.
 The first-party core reaches a FreeDOS prompt and plays from a private
 Ultima VI character save in AT simulation. The DE10 diagnostic still
-needs timing closure, packaging and board validation.
+needs external I/O timing, packaging and board validation.
 
 FreeDOS checks compatibility. Instruction and bus timing need longer
 warm-prefetch and mixed-instruction captures. The lute comparison needs a

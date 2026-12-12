@@ -512,9 +512,11 @@ A physical 12 MHz lute comparison remains open.
 
 The [DE10 system diagnostic](../sources/misteross/cores/fes-pc286/README.md#de10-system-diagnostic)
 passed simulation with the GP mailbox, all three DDR ports, 720p display,
-speaker PCM and disk write and readback. The Quartus fit missed the
-100 MHz system clock by 15.555 ns. Timing closure, packaging and kit
-validation remain open.
+speaker PCM and disk write and readback. The scheduled CPU runs one
+guest transition between 12 MHz enables. The diagnostic fit at
+`6a317ebf1` passed the 100 MHz system, video and audio clock checks
+with +0.462 ns worst setup and +0.090 ns worst hold. External I/O
+timing, packaging, seal and kit validation remain open.
 
 ## pc386 machine, phases M1 to M5
 
