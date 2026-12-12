@@ -9,6 +9,11 @@ the real disc worker. Capture play over HDMI, since a separate framebuffer
 reader would compete with the driver for the loader cursor. Live memory
 fault recovery still needs an exact-bundle DE25 test.
 
+Dreamcast GD-ROM host tests cover ATA NOP during PIO and DMA reads,
+including discarding a staged word in the Verilated mailbox and reading
+the next sector request from its first byte. These tests give no new
+hardware support status.
+
 DE10 native PC capture is opt-in for the single sealed package identified in
 [Native PC capture](../ARCHITECTURE.md#native-pc-capture). Host tests exercise
 managed start, graceful stop, failure, abort and worker retirement on a core
