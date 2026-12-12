@@ -358,33 +358,37 @@ class AffectedTests(unittest.TestCase):
                             ('producers/build_pcxt_package.py', ['pcxt']),
                             ('pc386/derive.py', ['pc386', 'pcp5']), ('pc386/pc386-clocks.sdc', ['pc386']),
                             ('producers/build_pc386_package.py', ['pc386']),
-                            ('producers/build_machine_package.py', ['atari-st', 'c64', 'de25-ramtest', 'pc386', 'pcxt', 'spectrum']),
-                            ('machine/board.py', ['atari-st', 'c64', 'pc386', 'pcxt', 'spectrum']),
+                            ('producers/build_machine_package.py', ['atari-st', 'c64', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
+                            ('machine/board.py', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
+                            ('machine/machine_pll.ip', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum']),
+                            ('ramtest/build.py', ['sh4']), ('ramtest/emif-b.tcl', ['sh4']),
                             ('shared-rtl/fes_spectrum_core.v', ['spectrum']),
                             ('shared-rtl/fes_atari_st_core.v', ['atari-st']),
                             ('shared-rtl/fes_c64_core.v', ['c64']),
                             ('shared-rtl/fes_c64_firmware_rom.v', ['c64']),
                             ('shared-rtl/fes_pcxt_core.v', ['pcxt']),
                             ('shared-rtl/fes_media_sdram.v', ['atari-st', 'spectrum']),
-                            ('shared-rtl/generated/fes_firmware_upload.vh', ['atari-st', 'c64', 'pc386', 'pcxt', 'spectrum']),
-                            ('shared-rtl/fes_firmware_upload.v', ['atari-st', 'c64', 'pc386', 'pcxt', 'spectrum']),
-                            ('shared-rtl/fes_gp_crossing.v', ['atari-st', 'c64', 'pc386', 'pcxt', 'spectrum']),
-                            ('shared-rtl/fes_de25_machine_audio.v', ['atari-st', 'c64', 'pc386', 'pcxt', 'spectrum']),
-                            ('shared-rtl/fes_menu_reader.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('shared-rtl/fes_menu_video.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('shared-rtl/fes_menu_control.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('shared-rtl/fes_computer_mailbox.v', ['atari-st', 'c64', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('shared-rtl/fes_display_plane.v', ['atari-st', 'c64', 'pc386', 'pcxt', 'spectrum', 'zx81']),
+                            ('shared-rtl/generated/fes_firmware_upload.vh', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
+                            ('shared-rtl/fes_firmware_upload.v', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
+                            ('shared-rtl/fes_gp_crossing.v', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
+                            ('shared-rtl/fes_de25_machine_audio.v', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
+                            ('shared-rtl/fes_menu_reader.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('shared-rtl/fes_menu_video.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('shared-rtl/fes_menu_control.v', ['atari-st', 'c64', 'menu', 'pc386', 'pcp5', 'pcxt', 'spectrum', 'zx81']),
+                            ('shared-rtl/fes_computer_mailbox.v', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum', 'zx81']),
+                            ('shared-rtl/fes_display_plane.v', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum', 'zx81']),
                             ('shared-rtl/fes_zx81_core.v', ['zx81']),
-                            ('scanout/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('scanout/fes_de25_scanout.v', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('zx81-hps/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('zx81-hps/fes_de25_computer.v', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('display/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('combined/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('hps/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
-                            ('quartus.lock', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81'])):
+                            ('scanout/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('scanout/fes_de25_scanout.v', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('zx81/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'spectrum', 'zx81']),
+                            ('producers/__init__.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('zx81-hps/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('zx81-hps/fes_de25_computer.v', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('display/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('combined/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('hps/build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81']),
+                            ('quartus.lock', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum', 'zx81'])):
             with self.subTest(path=path):
                 self.assertEqual(sorted(graph([board + path])['cores']), cores)
 
@@ -818,15 +822,15 @@ class AffectedTests(unittest.TestCase):
                 self.assertEqual(result['cores'], [])
 
     def test_de25_local_producers_select_only_their_package_consumers(self):
-        standard = {'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'}
+        standard = {'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'}
         cases = {
-            'boards/de25nano/producers/build_menu_package.py': {'menu', 'zx81', *standard},
+            'boards/de25nano/producers/build_menu_package.py': {'menu', 'zx81', 'sh4', *standard},
             'boards/de25nano/producers/build_zx81_package.py': {'zx81'},
             'boards/de25nano/producers/build_zx81_static_package.py': {'zx81'},
             'boards/de25nano/producers/export_static_persona.py': {'zx81'},
             'boards/de25nano/producers/review_audio_clocks.py': {'zx81', *standard},
-            'boards/de25nano/package/core_package.py': {'menu', 'zx81', *standard},
-            'boards/de25nano/package/export_core_package.py': {'menu', 'zx81', *standard},
+            'boards/de25nano/package/core_package.py': {'menu', 'zx81', 'sh4', *standard},
+            'boards/de25nano/package/export_core_package.py': {'menu', 'zx81', 'sh4', *standard},
         }
         for path, consumers in cases.items():
             with self.subTest(path=path):
@@ -882,6 +886,41 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         for source in inputs:
             with self.subTest(source=source):
                 self.assertIn('pcp5', graph(['sources/misteross/' + source])['cores'])
+
+    def test_pcp5_and_sh4_select_their_de25_board_inputs(self):
+        # Literal board paths that pc386's machine board (which pcp5 builds
+        # through) and the Dreamcast producer read. Directory roots stand for
+        # a file inside them; Dreamcast's own directory is already sh4.
+        board = Path(__file__).resolve().parents[1] / 'sources/misteross/boards/de25nano'
+        literal = re.compile(r'BOARD \+ "([A-Za-z0-9_./-]+)"')
+        text = (board / 'machine/board.py').read_text()
+        machine = set(literal.findall(text))
+        shell = re.search(r'SHELL_FILES = \(([^)]*)\)', text).group(1)
+        machine.update('shared-rtl/' + name for name in re.findall(r'"([\w.]+)"', shell))
+        self.assertIn('shared-rtl/fes_computer_mailbox.v', machine)
+        machine.update(('scanout/build.py', 'combined/build.py', 'display/build.py', 'hps/build.py',
+                        'producers/build_machine_package.py', 'producers/build_menu_package.py',
+                        'producers/review_audio_clocks.py', 'package/core_package.py'))
+        dreamcast = set(literal.findall((board / 'dreamcast/managed.py').read_text()))
+        dreamcast.update(re.findall(r"'boards/de25nano/([A-Za-z0-9_./-]+)'",
+                                    (board / 'producers/build_menu_package.py').read_text()))
+        dreamcast.update(('scanout/build.py', 'combined/build.py', 'display/build.py', 'hps/build.py',
+                          'zx81-hps/managed_bram.py', 'producers/__init__.py',
+                          'package/core_package.py', 'package/export_core_package.py'))
+        self.assertIn('machine/machine_pll.ip', machine & dreamcast)
+        self.assertIn('ramtest/build.py', dreamcast)
+        for core, paths in (('pcp5', machine), ('sh4', dreamcast)):
+            for path in sorted(paths):
+                if path.endswith('/') or (board / path).is_dir():
+                    continue
+                with self.subTest(core=core, path=path):
+                    self.assertTrue((board / path).exists(), path)
+                    self.assertIn(core, graph(['sources/misteross/boards/de25nano/' + path])['cores'])
+        # Dreamcast reads neither the ZX81 board nor the standard machine shell.
+        for path in ('zx81/build.py', 'machine/board.py', 'shared-rtl/fes_menu_control.v',
+                     'shared-rtl/fes_firmware_upload.v', 'shared-rtl/fes_computer_mailbox.v'):
+            with self.subTest(path=path):
+                self.assertNotIn('sh4', graph(['sources/misteross/boards/de25nano/' + path])['cores'])
 
     def test_pcp5_selects_shared_paging_and_x87_simulation_inputs(self):
         # A dependency-only edit must select PCP5 without any PCP5 path in the diff.
