@@ -1,10 +1,10 @@
 # Dreamcast on DE25 · 12 December 2026
 
-[Combined source](https://github.com/fes-system/fes/commit/70350b90faa44a5f79d4fc3e43232b121cabea94) · [Changes since the Holly build](https://github.com/fes-system/fes/compare/ee2c7ee15...70350b90f) · [Disc branch input](https://github.com/fes-system/fes/commit/0dffb31d80a2fbd8d7709afb1c650548e20db8e8)
+[Combined source](https://github.com/fes-system/fes/commit/a7e148806b8d0dc57a3f85d6120ceed90b6324c2) · [Changes since the Holly build](https://github.com/fes-system/fes/compare/ee2c7ee15...a7e148806) · [Disc branch input](https://github.com/fes-system/fes/commit/0dffb31d80a2fbd8d7709afb1c650548e20db8e8)
 
 The combined renderer, SH-4 and memory changes cut the measured City Escape interval from **37.819 to 32.451 ms**. All 15 recorded outputs match. The disc changes preserve that gain. The GD-ROM mailbox completed 925 packet requests from four other games. All **99 original captures** across five games rendered, including all 19 previous failures. The 17 additional captures from the disc session also completed. A completed frame can still have visual errors.
 
-**Hardware limit.** The corrected texture cache cut the shortfall from 30 logic array blocks (LABs) to **seven**. Quartus needed **4,687 of 4,680 LABs** at `70350b90f`. Placement failed before routing or timing analysis. A separate attempt to store mip operands in block RAM needed 4,741 LABs. Neither produced a loadable image.
+**The combined design fits.** The corrected texture cache reduced the shortfall from 30 logic array blocks (LABs) to seven. Sharing the decal weights across RGB then brought the design to **4,680 of 4,680 LABs**. Quartus routed it. All 198 numeric timing checks were nonnegative. The narrowest Holly margins were 0.001 ns setup and 0.000 ns hold. The raw report flags three HDMI outputs for separate review. This diagnostic result establishes neither package admission nor hardware acceptance.
 
 ## What is in this branch
 
@@ -20,6 +20,7 @@ Each row adds to the one above it. The PR numbers below identify source changes.
 | [baede304f](https://github.com/fes-system/fes/commit/baede304f) | Disc changes through `342f92ea7`. Strip culling, reused face colours, texture and vertex alpha, table fog and constant depth for fixed-point overlays. |
 | [f80c73c79](https://github.com/fes-system/fes/commit/f80c73c79) | Disc changes through `0dffb31d8`. Decal and blend modes, cutouts, full-range clamps and sprite visibility. City retains FP32 depth and excludes modifier draws from the sprite row discard. |
 | [70350b90f](https://github.com/fes-system/fes/commit/70350b90faa44a5f79d4fc3e43232b121cabea94) | Shared texture taps, two aligned groups per write and coherent collision retries. The following commit adds regression coverage. |
+| [a7e148806](https://github.com/fes-system/fes/commit/a7e148806) | The WRAM session’s shared decal weights on top of the corrected cache and the updated bench. |
 
 [#251](https://github.com/fes-system/fes/pull/251) landed on main as [161e2f1bc](https://github.com/fes-system/fes/commit/161e2f1bc). Its PR head is the same one used here. The branch and PR inventory reflects 16:52 UTC. The disc, WRAM and SH-4 sessions continued to work independently after these inputs were selected.
 
@@ -158,6 +159,7 @@ All slack values are in ns. Each pair is the worst setup and hold slack across c
 | `baede304f` (placement failed) | 46,896 | 338 | 101 | — | — |
 | `f80c73c79` (placement failed) | 46,825 | 338 | 101 | — | — |
 | `70350b90f` (placement failed) | 46,563 | 338 | 101 | — | — |
+| `933dc59fd` (same RTL as `a7e148806`) | 46,436 | 333 | 103 | +0.003 / +0.023 | +0.001 / 0.000 |
 
 `052968d95` (build `426e615a8039856a60d6332446c09def`) missed Holly setup at 133 endpoints, with −7.911 ns total negative slack. The worst path starts at region state bit 5 and ends at a retimed copy of `wide_x[0]`. There was no timing exception on that path.
 
@@ -200,6 +202,16 @@ The two-frame replay counts the time from each raster start to its last framebuf
 
 An independent VRAM model checked two million clocks with 350,605 replies, 141,225 collisions and 14,999 wrap cases. A second 1.5-million-clock comparison checked the two-block decoder against an implementation that enumerates the affected lines. The original sampler test and the new cache regression passed. The source check now requires the new cache digest. Shared board contracts, software ABI, clocks and package checks are unchanged.
 
+### Successful route with shared RGB weights
+
+The WRAM session applied the shared decal arithmetic to `70350b90f`. The resulting diagnostic build `336b4be14b09a02cf33db2de652042ef` at `933dc59fd` used the same project file, all 11 project timing constraints and generated floating-point IP. Only the derived sampler differed among 395 FPGA files. The integration commit `a7e148806` differs from the measured source only in two Markdown files and the cache testbench. Its cache test includes the corrected write collision checks.
+
+DECAL_ALPHA uses the same texture and vertex weights for red, green and blue. The sampler adds both weighted terms before discarding the fractional byte. It keeps the offset and saturation step. Earlier tests of this arithmetic exhausted 16,777,216 colour and alpha triples. The full combination matched all 116 framebuffer hashes, TA word counts and cycle totals. It also matched 1,639,348 texture transfers over 108 distinct inputs and all 15 two-frame outputs, including timing.
+
+Quartus completed fitting and routing with **46,436 ALMs**, a decrease of 127 versus the cache alone. All 4,680 LABs were occupied. Across the 198 numeric TimeQuest summaries, including setup and hold for both machine clocks, no slack was negative. The separate unconstrained-path report lists no clocks or input ports. It flags three output ports and ten path pairs for both setup and hold. They are `HDMI_I2C_SCL`, `HDMI_I2C_SDA` and `HDMI_MCLK`. The managed checks must assess the exact build before a package can be admitted. No timing exceptions were added.
+
+The sixteen-line cache alternative matched all 15 board outputs but took 30,292,398 raster clocks, 0.12% more than the original. Its queued fit was withdrawn once the faster eight-line cache and shared weights passed placement.
+
 ### Mip calculations
 
 The affine mip selector stores the area and four gradient magnitudes in synchronous RAM. U and V share one magnitude calculation, and the selector reads operands in the original square-issue order. The arithmetic and request latency are unchanged. Against the previous selector, the test compared 975,898 square operands and 191,330 results, including the tags and ready and valid cycles, over 3.2 million clocks. All 11 output levels were exercised. The same 116 scene comparisons and 15 board outputs matched the cache-only build, including the updated board timings.
@@ -227,4 +239,6 @@ The subsequent [D=3 texture detail change](https://github.com/fes-system/fes/com
 
 The broad run of `make test-changed` from `a35e5b69a` to `b78a219d2` completed 3,131 parent tests with 26 skips and no failures. The wider FPGA module suite reported 13 failure or error entries outside the changed paths. The 4,900-second cap expired during the PC/XT simulation. The two Atari ST cases, computer memory backend and i486 bench passed separately with Verilator 5.032. The ZX81 tape test passed separately with the regular tool environment. Both C64 synthesis checks and additional DE25 simulation cases remain unresolved in the broad run.
 
-**Next integration step.** Recover the seven missing blocks. Require a completed route, multicorner timing, the native physical checks and an exact sealed package before testing a kit. No bitstream was assembled or installed and no kit was claimed for these trials.
+The WRAM checks for the combined RGB trial passed 194 Dreamcast tests and 47 build identity and signoff tests. Its full simulator run passed with the updated cache regression. These results cover the RGB trial on the corrected cache. The newer graphics and CD audio port through [7713c487f](https://github.com/fes-system/fes/commit/7713c487fcc7d2818def248a4da849cda28103fc) is separate. With RGB it passed 197 Dreamcast tests and all four generated sampler comparisons. The CD audio FIFO and control registers require the matching runtime. This PR does not include that interface change.
+
+**Next integration step.** Run the managed package checks on the combined source. Require an exact sealed package and a kit claim before testing hardware. The route and numeric timing reports above came from a diagnostic fit that assembled no image. No kit was claimed for the diagnostic.
