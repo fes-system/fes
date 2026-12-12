@@ -488,6 +488,20 @@ via `ReleaseConfiguration` once HDMI drains and reload cleanly through
 `Program`; production `NativeHardware` package/daemon dispatch remains separate
 and closed pending managed Kit D25 exact-artifact qualification.
 
+## Dreamcast GD-ROM command aborts
+
+The guest can stop G1 DMA before a sector finishes and write ATA NOP
+(`0x00`) to the command register at `0x005f709c`. The drive leaves its data
+phase immediately. The mailbox completion then discards a staged word
+that G1 has not accepted. The consumed count still includes every word
+that crossed the interface before the command.
+
+After the normal command delay, the drive sets ABRT and CHECK and requests
+an interrupt. A primary status read acknowledges it. Alternate status
+leaves it pending. The disc stays mounted and a new packet starts a fresh
+transfer. Software reset and device reset take precedence over NOP.
+Opcode zero inside a packet still means TEST UNIT READY.
+
 ## Dreamcast memory fault recovery
 
 The DE25 Dreamcast disc worker samples the loader status at a 5 ms interval
