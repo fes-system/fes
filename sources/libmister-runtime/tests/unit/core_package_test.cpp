@@ -646,10 +646,14 @@ void TestCoreSystemPresenceIsValidatedAndFesGpRequiresOmission()
 	}
 }
 
-mister::Error OpenWithSource(const std::string& source, mister::native::OpenedCorePackage* opened)
+mister::Error OpenWithSource(const std::string& source, mister::native::OpenedCorePackage* opened,
+	bool at_root = false)
 {
 	TempDirectory package = PackageFromFixture("valid-basic");
-	std::string manifest = ReadFile(package.path + "/manifest.toml") + source;
+	std::string manifest = ReadFile(package.path + "/manifest.toml");
+	// A root key must precede the first table; a [source] table can follow the last.
+	if (at_root) manifest.insert(manifest.find('\n') + 1, source);
+	else manifest += source;
 	assert(unlink((package.path + "/manifest.toml").c_str()) == 0);
 	package.entries.erase(package.entries.begin());
 	package.Add("manifest.toml", manifest);
@@ -684,11 +688,14 @@ void TestOptionalSourceProvenance()
 		"\n[source]\nlicense = \"MIT\"\nrepository = \"https://example.invalid/port\"\nrevision = \"" + revision + "\"\nnotice = \"a\\u0007b\"\n",
 		"\n[source]\nlicense = \"MIT\"\nrepository = \"https://example.invalid/port\"\nrevision = \"" + revision + "\"\nnotice = \"\"\n",
 		"\n[source]\nlicense = \"MIT\"\nrepository = \"https://example.invalid/port\"\nrevision = \"" + revision + "\"\nnotice = \"n\"\nextra = 1\n",
-		"\nsource = 1\n",
 	};
 	for (const std::string& source : bad) {
 		mister::native::OpenedCorePackage rejected;
 		assert(!OpenWithSource(source, &rejected).ok());
+	}
+	for (const std::string& scalar : {"source = 1\n", "source = \"x\"\n", "source = [1]\n"}) {
+		mister::native::OpenedCorePackage rejected;
+		assert(OpenWithSource(scalar, &rejected, true).code == mister::ErrorCode::invalid_request);
 	}
 }
 

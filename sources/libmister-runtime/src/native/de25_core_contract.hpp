@@ -319,6 +319,10 @@ inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 		{"fes.audio.pcm-s16-stereo-48k", 1, 0}, {"fes.fabric.de25-scanout", 1, 3},
 		{"fes.fabric.video.display-plane", 1, 0}, {"fes.video.fixed-720p60", 1, 0},
 		{"fes.video.session-display", 1, 0}};
+	if (descriptor.target.platform != kDe25NanoProgrammingPlatform ||
+		descriptor.target.device != kDe25NanoProgrammingDevice ||
+		descriptor.target.programming_profile != "de25-mister-shell-v1")
+		return {ErrorCode::unsupported_target, "DE25 MiSTer shell target/profile differs", "compatibility"};
 	if (descriptor.format != 2 || descriptor.core.id.compare(0, 7, "mister.") != 0 ||
 		descriptor.core.id.size() == 7 || !descriptor.core.system.empty() ||
 		descriptor.abi.id != FesMisterShellABIID || descriptor.abi.major != FesMisterShellABIMajor ||

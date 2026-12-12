@@ -399,7 +399,8 @@ static Error ParseSource(const toml::table& root, CoreSource* source)
 {
 	const toml::table* table = nullptr;
 	Error error = TableField(root, "source", &table);
-	if (error.ok()) error = CheckKeys(*table, {"license", "repository", "revision", "notice"},
+	if (!error.ok()) return error;
+	error = CheckKeys(*table, {"license", "repository", "revision", "notice"},
 		{"upstream_repository", "upstream_revision"});
 	if (error.ok()) error = StringField(*table, "license", &source->license);
 	if (error.ok()) error = StringField(*table, "repository", &source->repository);

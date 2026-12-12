@@ -28,12 +28,84 @@ Error De25MisterShellMmio::Read32(std::uint32_t offset, std::uint32_t* value)
 Error De25MisterShellMmio::Write32(std::uint32_t offset, std::uint32_t value)
 {
 	if (offset != FesMisterShellControlOffset && offset != FesMisterShellGpoOffset &&
-		offset != FesMisterShellFaultOffset)
+		offset != FesMisterShellDisplayOffset && offset != FesMisterShellFaultOffset)
 		return {ErrorCode::io_failed, "outside MiSTer shell write registers", "transport"};
 	__sync_synchronize();
 	Error error = physical_.Write32(De25MisterShellCpuBase + offset, value);
 	__sync_synchronize();
 	return error;
+}
+
+Error De25MisterShellDisplay::ReadReply(std::uint32_t* reply)
+{
+	Error error = mmio_.Read32(FesMisterShellReplyOffset, reply);
+	constexpr std::uint32_t known = FesMisterShellReplyBusy | FesMisterShellReplyToggle |
+		FesMisterShellReplyError | FesMisterShellReplyDataMask;
+	if (error.ok() && (*reply & ~known))
+		error = {ErrorCode::io_failed, "MiSTer shell display reply has unknown bits", "menu"};
+	return error;
+}
+
+Error De25MisterShellDisplay::Exchange(std::uint8_t opcode, std::uint8_t index,
+	std::uint16_t argument, std::uint64_t deadline, std::uint16_t* response)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (poisoned_) return {ErrorCode::io_failed, "MiSTer shell display exchange is ambiguous", "menu"};
+	if (opcode > 0x7fu) return {ErrorCode::io_failed, "invalid display opcode", "menu"};
+	std::uint32_t reply = 0;
+	Error error = ReadReply(&reply);
+	if (error.ok() && (reply & FesMisterShellReplyBusy))
+		error = {ErrorCode::io_failed, "MiSTer shell display is busy", "menu"};
+	if (error.ok() && clock_.NowMs() >= deadline) error = Deadline();
+	if (!error.ok()) return error;
+	// The shell flips the reply toggle once per completed command.
+	const bool toggle = reply & FesMisterShellReplyToggle;
+	error = mmio_.Write32(FesMisterShellDisplayOffset,
+		(std::uint32_t(opcode) << 24) | (std::uint32_t(index) << 16) | argument);
+	while (error.ok()) {
+		error = ReadReply(&reply);
+		if (!error.ok()) break;
+		if (!(reply & FesMisterShellReplyBusy) && bool(reply & FesMisterShellReplyToggle) != toggle) break;
+		if (clock_.NowMs() >= deadline) error = Deadline();
+	}
+	if (!error.ok()) {
+		poisoned_ = true;
+		return error;
+	}
+	if (reply & FesMisterShellReplyError)
+		return {ErrorCode::io_failed, "MiSTer shell display command rejected", "menu"};
+	if (response) *response = static_cast<std::uint16_t>(reply & FesMisterShellReplyDataMask);
+	return {};
+}
+
+bool De25MisterShellDisplay::Poisoned()
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	return poisoned_;
+}
+
+Error De25MisterShellDisplay::Recover(const CoreDescriptor&, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!poisoned_) return {};
+	for (;;) {
+		std::uint32_t id = 0, reply = 0;
+		Error error = mmio_.Read32(FesMisterShellIdOffset, &id);
+		if (error.ok() && id != FesMisterShellIdentity)
+			return {ErrorCode::core_mismatch, "FPGA image is no longer the MiSTer shell", "identity"};
+		if (error.ok()) error = ReadReply(&reply);
+		if (!error.ok()) return error;
+		if (!(reply & FesMisterShellReplyBusy)) break;
+		if (clock_.NowMs() >= deadline) return Deadline();
+	}
+	poisoned_ = false;
+	return {};
+}
+
+void De25MisterShellDisplay::BeginSession()
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	poisoned_ = false;
 }
 
 Error De25MisterShellSpi::Expired(std::uint64_t deadline) const
@@ -174,6 +246,7 @@ void De25MisterShellCoreDriver::BeginSession()
 	std::lock_guard<std::mutex> lock(mutex_);
 	shell_seen_ = identified_ = false;
 	config_.clear();
+	if (display_) display_->BeginSession();
 }
 
 Error De25MisterShellCoreDriver::Status(bool reset, std::uint64_t deadline)

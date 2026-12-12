@@ -6,6 +6,7 @@
 #include "native/generated/fes_mister_shell.hpp"
 #include "native/linux/mmio.hpp"
 #include "native/linux/spi.hpp"
+#include "native/menu_display_channel.hpp"
 
 #include <cstdint>
 #include <mutex>
@@ -49,6 +50,26 @@ private:
 	std::uint32_t gpo_ = 0;
 };
 
+// The session display's command channel: the shell's DISPLAY and REPLY
+// registers, one display-plane command in flight at a time. A command that
+// does not complete leaves the channel poisoned until it is seen idle again.
+class De25MisterShellDisplay final : public MenuDisplayChannel {
+public:
+	De25MisterShellDisplay(Mmio& registers, Clock& clock) : mmio_(registers), clock_(clock) {}
+	Error Exchange(std::uint8_t opcode, std::uint8_t index, std::uint16_t argument,
+		std::uint64_t absolute_deadline_ms, std::uint16_t* response) override;
+	bool Poisoned() override;
+	Error Recover(const CoreDescriptor&, std::uint64_t absolute_deadline_ms) override;
+	// A newly programmed shell has nothing in flight.
+	void BeginSession();
+private:
+	Error ReadReply(std::uint32_t*);
+	Mmio& mmio_;
+	Clock& clock_;
+	std::mutex mutex_;
+	bool poisoned_ = false;
+};
+
 // The first word of a configuration string read over user I/O 0x14 is the
 // command's own echo; each following word holds one byte. A string ends at
 // its first zero byte.
@@ -62,7 +83,8 @@ std::string MisterCoreName(const std::string& config);
 // The caller serializes lifecycle and control calls.
 class De25MisterShellCoreDriver final : public CoreDriver {
 public:
-	explicit De25MisterShellCoreDriver(De25MisterShellSpi& shell) : shell_(shell) {}
+	explicit De25MisterShellCoreDriver(De25MisterShellSpi& shell, De25MisterShellDisplay* display = nullptr)
+		: shell_(shell), display_(display) {}
 	void BeginSession() override;
 	Error WaitVideoReady(std::uint64_t deadline) override;
 	CoreDriverResult Identify(const CoreDriverContext&, std::uint64_t) override;
@@ -74,6 +96,7 @@ public:
 private:
 	Error Status(bool reset, std::uint64_t deadline);
 	De25MisterShellSpi& shell_;
+	De25MisterShellDisplay* display_;
 	std::mutex mutex_;
 	bool shell_seen_ = false;
 	bool identified_ = false;

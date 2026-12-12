@@ -42,6 +42,15 @@ public:
 			*value = (busy ? (--busy, FesMisterShellStatusGpoBusy) : 0) | (video_ready ? FesMisterShellStatusVideoReady : 0);
 			break;
 		case FesMisterShellFaultOffset: *value = fault; break;
+		case FesMisterShellReplyOffset:
+			// The reply completes display_latency reads after the command.
+			if (display_busy && !--display_busy && !display_hang) {
+				reply_toggle = !reply_toggle;
+				reply = displays.back() >> 24 == 0x7f ? FesMisterShellReplyError : (displays.back() & 0xffffu) ^ 0x5a5au;
+			}
+			*value = (display_busy || display_hang ? FesMisterShellReplyBusy : 0) |
+				(reply_toggle ? FesMisterShellReplyToggle : 0) | reply | extra_reply_bits;
+			break;
 		default: return {mister::ErrorCode::io_failed, "unexpected read"};
 		}
 		return {};
@@ -50,6 +59,12 @@ public:
 	{
 		if (offset == FesMisterShellControlOffset) { run = value & 1; return {}; }
 		if (offset == FesMisterShellFaultOffset) { fault &= ~value; return {}; }
+		if (offset == FesMisterShellDisplayOffset) {
+			if (display_busy) { fault |= FesMisterShellFaultDisplayBusy; return {}; }
+			displays.push_back(value);
+			display_busy = display_latency;
+			return {};
+		}
 		if (offset != FesMisterShellGpoOffset) return {mister::ErrorCode::io_failed, "unexpected write"};
 		// The shell drops a write while the last word is in flight.
 		if (busy) { dropped = true; return {}; }
@@ -80,6 +95,10 @@ public:
 	int busy = 0, stale = 0, count = -1;
 	std::uint16_t command = 0, status_word = 0xffff, joystick = 0xffff;
 	bool dropped = false, video_ready = true;
+	std::vector<std::uint32_t> displays;
+	int display_busy = 0, display_latency = 2;
+	bool reply_toggle = false, display_hang = false;
+	std::uint32_t reply = 0, extra_reply_bits = 0;
 	std::string config = "Template;;O1,Aspect ratio,4:3,16:9;";
 	std::vector<std::uint32_t> reads;
 };
@@ -175,12 +194,66 @@ void TestConfigurationStringStopsAtItsFirstZero()
 
 } // namespace
 
+// The session display's commands go through DISPLAY and complete on REPLY's toggle.
+void TestDisplayChannelExchangesOneCommandAtATime()
+{
+	FakeShell fake;
+	FixedClock clock;
+	De25MisterShellMmio registers(fake);
+	De25MisterShellDisplay display(registers, clock);
+	std::uint16_t response = 0;
+	assert(display.Exchange(0x21, 3, 0x1234, 100, &response).ok());
+	assert(fake.displays == std::vector<std::uint32_t>({0x21031234u}) && response == (0x1234 ^ 0x5a5a));
+	assert(display.Exchange(0x21, 4, 1, 100, &response).ok() && response == (1 ^ 0x5a5a));
+	// A rejected command answers with the error bit and leaves the channel usable.
+	assert(display.Exchange(0x7f, 0, 0, 100, &response).code == mister::ErrorCode::io_failed && !display.Poisoned());
+	assert(display.Exchange(0x80, 0, 0, 100, &response).code == mister::ErrorCode::io_failed);
+	assert(fake.displays.size() == 3);
+	fake.extra_reply_bits = 0x00020000u;
+	assert(!display.Exchange(0x21, 0, 0, 100, &response).ok() && fake.displays.size() == 3);
+	fake.extra_reply_bits = 0;
+}
+
+void TestAnAmbiguousDisplayCommandPoisonsUntilTheShellIsIdle()
+{
+	struct Advancing final : Clock {
+		std::uint64_t NowMs() const override { return now += 10; }
+		mutable std::uint64_t now = 0;
+	} clock;
+	FakeShell fake;
+	De25MisterShellMmio registers(fake);
+	De25MisterShellDisplay display(registers, clock);
+	const CoreDescriptor descriptor = Descriptor();
+	std::uint16_t response = 0;
+	// The deadline arrives while the command is still in flight.
+	fake.display_latency = 1000;
+	assert(!display.Exchange(0x21, 0, 0, 50, &response).ok() && display.Poisoned());
+	assert(!display.Exchange(0x21, 0, 0, clock.now + 1000, &response).ok() && fake.displays.size() == 1);
+	assert(!display.Recover(descriptor, clock.now + 30).ok() && display.Poisoned());
+	// Once the shell is idle again the channel resumes, the reply toggle resampled.
+	fake.display_busy = 0;
+	assert(display.Recover(descriptor, clock.now + 1000).ok() && !display.Poisoned());
+	fake.display_latency = 2;
+	assert(display.Exchange(0x21, 1, 2, clock.now + 1000, &response).ok() && response == (2 ^ 0x5a5a));
+	// Another image is not recovered into.
+	fake.display_latency = 1000;
+	assert(!display.Exchange(0x21, 0, 0, clock.now + 30, &response).ok() && display.Poisoned());
+	fake.display_busy = 0;
+	fake.id = 0;
+	assert(display.Recover(descriptor, clock.now + 1000).code == mister::ErrorCode::core_mismatch && display.Poisoned());
+	// A newly programmed shell starts unpoisoned.
+	display.BeginSession();
+	assert(!display.Poisoned());
+}
+
 int main()
 {
 	TestIdentifyReadsTheConfigurationStringAndHoldsReset();
 	TestAnotherImageIsRefusedBeforeAnyWrite();
 	TestAMissingMagicTimesOut();
 	TestConfigurationStringStopsAtItsFirstZero();
+	TestDisplayChannelExchangesOneCommandAtATime();
+	TestAnAmbiguousDisplayCommandPoisonsUntilTheShellIsIdle();
 	puts("de25_mister_shell_test: PASS");
 	return 0;
 }

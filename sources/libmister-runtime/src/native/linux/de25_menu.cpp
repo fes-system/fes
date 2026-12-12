@@ -259,12 +259,20 @@ LinuxDe25Menu::LinuxDe25Menu(Clock& c,std::uint32_t ms):clock_(c),owned_(new Ker
 LinuxDe25Menu::LinuxDe25Menu(Clock& c,De25MenuOperations& o,std::uint32_t ms):clock_(c),operations_(&o),revoke_ms_(ms){}
 LinuxDe25Menu::LinuxDe25Menu(Clock& c,MenuDisplay& display,std::uint32_t ms):LinuxDe25Menu(c,ms){session_endpoint_=&display;}
 LinuxDe25Menu::LinuxDe25Menu(Clock& c,De25MenuOperations& o,MenuDisplay& display,std::uint32_t ms):LinuxDe25Menu(c,o,ms){session_endpoint_=&display;}
+// A session plane belongs to a standard computer or to a MiSTer port, whose
+// shell drives the same DE25 scanout display plane.
+static Error CheckDe25SessionContract(const CoreDescriptor& descriptor) {
+ return descriptor.target.programming_profile=="de25-mister-shell-v1"?
+  CheckDe25MisterShellContract(descriptor):CheckDe25StandardComputerContract(descriptor);
+}
 Error LinuxDe25Menu::BindSession(const CoreDescriptor& descriptor,std::uint64_t d) {
- Error e=CheckDe25StandardComputerContract(descriptor);
+ Error e=CheckDe25SessionContract(descriptor);
  if(!e.ok())return e;
- if(!session_endpoint_)return Unsupported();
+ MenuDisplay* endpoint=descriptor.target.programming_profile=="de25-mister-shell-v1"?
+  mister_shell_endpoint_:session_endpoint_;
+ if(!endpoint)return Unsupported();
  std::array<std::uint32_t,4> expected{};e=De25BuildWords(descriptor.build.id,&expected);
- return e.ok()?Bind(expected,d,session_endpoint_):e;
+ return e.ok()?Bind(expected,d,endpoint):e;
 }
 LinuxDe25Menu::~LinuxDe25Menu(){(void)Revoke();if(grant_>=0)operations_->Close(grant_);}
 Error LinuxDe25Menu::Deadline(std::uint64_t d) const {
@@ -638,7 +646,7 @@ Error LinuxDe25Menu::RetireInherited(const CoreDescriptor& descriptor,std::uint6
   return fail(Failed("DE25 inherited retirement deadline overflow"));
  d=std::min(d,now+revoke_ms_);
  Error e=descriptor.target.programming_profile=="de25-linux-menu-v1"?
-  CheckDe25MenuContract(descriptor):CheckDe25StandardComputerContract(descriptor);
+  CheckDe25MenuContract(descriptor):CheckDe25SessionContract(descriptor);
  std::array<std::uint32_t,4> expected{};
  if(e.ok())e=De25BuildWords(descriptor.build.id,&expected);
  if(e.ok())e=Deadline(d);
