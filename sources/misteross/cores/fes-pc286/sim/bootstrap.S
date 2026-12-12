@@ -686,6 +686,12 @@ ata_bios_init:
     outb %al, $0x64
     movb $0x65, %al       /* Translate to set 1, IRQ1 enabled, aux disabled. */
     outb %al, $0x60
+    /* Hand real-mode DOS a wrapped address space. Programs loaded
+     * below 64 KiB can form a negative segment while unpacking. */
+    movb $0xd1, %al
+    outb %al, $0x64
+    movb $0xdd, %al
+    outb %al, $0x60
     movw $0x3f6, %dx
     movb $2, %al
     outb %al, %dx

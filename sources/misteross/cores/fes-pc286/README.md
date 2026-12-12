@@ -582,6 +582,12 @@ use read-only backing. The 24-bit disk beat address limits this model
 to 128 MiB. The fixture has 260 cylinders, 16 heads and 63 sectors per
 track.
 
+POST uses the 8042 output port to mask A20 before handing control to
+the boot sector. Both drive tests check the mask on entry at 0000:7C00.
+Older [EXEPACK loaders](https://www.os2museum.com/wp/exepack-and-the-a20-gate/)
+can rely on 1 MiB wraparound when DOS loads them below 64 KiB.
+The VGA test exercises the guest's subsequent control of A20.
+
 ### VGA, keyboard and speaker through the native AT bus
 
 Run `make -C sources/misteross sim-fes-pc286-at-video` for the integrated
