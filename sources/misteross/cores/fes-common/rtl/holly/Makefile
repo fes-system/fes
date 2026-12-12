@@ -22,7 +22,7 @@ test-region_batch: RTL := $(REGION_RTL)
 test-quad_lod: RTL := fes_holly_quad_lod.sv
 test-mate_q: RTL := narrow_vote_pipe.sv
 
-test-bin: RTL += fes_holly_bin.sv
+test-bin: RTL := fes_holly_bin.sv
 test-region_line: RTL += fes_holly_region_line.sv
 test-ta_float: RTL += fes_holly_coords.sv fes_holly_ta.sv
 

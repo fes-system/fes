@@ -368,6 +368,40 @@ Use the kit's frame-profile CSV with `mixed_scene_profile.py` for phase-level
 render time and actual scanout flips. Sort and bin busy times come separately
 from `frame-walk-profile` replay and are not kit counters.
 
+### Holly store-queue staging profile
+
+For a short Verilator replay, append [ta_stage_profile.sv](ta_stage_profile.sv)
+to the source list for `fes_de25_dreamcast_system`. The monitor binds only to
+the simulation. It emits a `TAQ` row at each 100 MHz rising edge with an
+incoming offer, a partial or committed packet, or a busy binner. Its tick
+counter advances across quiet periods and restarts at machine reset.
+
+The columns after `TAQ` are tick, committed packet count, write slot and
+lane, read slot and lane, input offer, push, pop, consumer state, binner
+state, memory phase, binner write, VRAM state, VRAM cache hit, resumed
+walk, safe to resume and end marker. Binner and VRAM state numbers follow
+the enums in `fes_holly_bin` and `fes_dreamcast_vram_axi`. Interpret cache
+hits during an owned read address phase and end markers on completed
+`WALK` reads. The memory phase tracks binner work independently of the
+consumer state.
+
+Use the pre-edge counts. A partial packet occupies the write slot but can
+still take its remaining words. A push on lane seven commits the packet.
+A pop on lane seven releases it. Push and pop can occur together. For
+example, count full ticks, blocked input ticks while full and releases
+from a single reset interval with this command.
+
+```sh
+awk '$1 == "TAQ" {
+    if ($3 == 2) { full++; blocked += ($8 && !$9) }
+    if ($10 && $7 == 7) released++
+} END { print full+0, blocked+0, released+0 }' replay.log
+```
+
+These counts describe the staging slots. To measure SH-4 stalls, correlate
+the trace with CPU execution on both 200 MHz edges. Separate list
+initialization from strip work when comparing independent replays.
+
 ### Cube tile-walk profile
 
 Build `make frame-walk-profile BUILD_DIR=/tmp/holly-profile` in this directory.

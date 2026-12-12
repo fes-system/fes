@@ -20,7 +20,8 @@ module fes_holly_bin_tb;
     logic [3:0] user_ymin=0,user_ymax=0;
     logic strip_ready,idle,fault,progress,valid,write,ready;
     logic [23:0] itp,next_opb;
-    logic [22:0] address;
+    logic [22:0] address, modifier_record_address;
+    logic parameter_write_port, modifier_record_valid;
     logic [31:0] wdata,rdata;
     logic [31:0] ram[2048];
     int cycles, opb_reads, resumed_reads;
@@ -44,13 +45,21 @@ module fes_holly_bin_tb;
             opb_reads <= opb_reads + 1;
             if (dut.resumed) resumed_reads <= resumed_reads + 1;
         end
-        if (valid && ready && write) ram[address[12:2]] <= wdata;
+        if (valid && ready && write) begin
+            // The test scenes keep the ISP and object list ranges disjoint.
+            assert (parameter_write_port == (address >= isp_base && address <= isp_limit));
+            ram[address[12:2]] <= wdata;
+        end
         if (edit) ram[edited_word] <= edit_data;
     end
     fes_holly_bin dut (.*);
     task automatic submit;
+        logic [22:0] record_start;
+        record_start=itp[22:0];
         strip_valid=1;
         do @(negedge clk); while (!strip_ready && !fault);
+        assert (modifier_record_valid == (strip_ready && list==1 && strip_size==3));
+        if (modifier_record_valid) assert (modifier_record_address==record_start);
         strip_valid=0;
         @(negedge clk);
     endtask
