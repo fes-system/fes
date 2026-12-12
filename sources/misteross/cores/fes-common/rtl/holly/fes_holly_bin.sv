@@ -83,8 +83,7 @@ module fes_holly_bin (
                        ol_base[1:0] == 0 && opb_init[1:0] == 0;
         end else if (foreign_write ||
                      (valid && write && (parameter_write ? same_page : !same_page)) ||
-                     (state == LINK && (overlapping_block || new_block[23:20] != {1'b0,opb_page})) ||
-                     (state == WALK && ready && resumed && rdata[31:28] != 4'hf))
+                     (state == LINK && (overlapping_block || new_block[23:20] != {1'b0,opb_page})))
             trusted <= 0;
     end
 
@@ -101,7 +100,8 @@ module fes_holly_bin (
         logic [4:0] index_in_block;
     } tail_t;
     wire clearing_tails = !clear_index[11];
-    wire write_tail = clearing_tails || (state == TERMINATE && ready && safe_to_resume);
+    // A live entry certifies an acknowledged end marker, not just an address.
+    wire write_tail = clearing_tails || (state == TERMINATE && ready && safe_to_resume && same_page);
     wire [10:0] tail_write_address = clearing_tails ? clear_index[10:0] : tail_index;
     wire [$bits(tail_t)-1:0] tail_write_data =
         clearing_tails ? '0 : {1'b1, tail_tag, slot[19:2], slot_index};
@@ -167,7 +167,12 @@ module fes_holly_bin (
                 wdata = state == VERTICES ? vertex_word :
                         header_word == 0 ? isp : header_word == 1 ? tsp : tcw;
             end
-            WALK: write = 0;
+            WALK: begin
+                // A resumed walk consumes the saved marker locally. Never
+                // issue a read at a stale slot, even on an invalidation.
+                valid = !resumed;
+                write = 0;
+            end
             LINK: begin
                 wdata = {8'he0,new_block};
                 valid = !new_block[23] && (sizes[20] ? new_block >= limit_ol : new_cursor-1 <= limit_ol);
@@ -281,14 +286,14 @@ module fes_holly_bin (
                 end
                 state <= WALK;
             end
-            WALK: if (ready) begin
-                if (resumed && (!safe_to_resume || rdata[31:28] != 4'hf)) begin
-                    // A write can arrive while the tail read is outstanding.
-                    // Drain that read before restarting at the physical head.
+            WALK: if (resumed || ready) begin
+                // Recheck the page snoop on the local read edge. A writer
+                // may have changed an earlier link since LOOKUP.
+                if (resumed && !safe_to_resume) begin
                     slot <= tile_head;
                     slot_index <= 0;
                     resumed <= 0;
-                end else if (rdata[31:28] == 4'hf) begin
+                end else if (resumed || rdata[31:28] == 4'hf) begin
                     if (slot_index == (block_bytes[6:2] - 5'd1))
                         state <= LINK;
                     else state <= APPEND;

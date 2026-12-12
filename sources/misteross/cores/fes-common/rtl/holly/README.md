@@ -101,10 +101,16 @@ the SH-4 store queues, channel-2 and Sort-DMA streams. The TA writes ISP/TSP ins
 32-bit VRAM aperture at TA_ISP_BASE. For each intersecting tile it appends
 a strip pointer and six-bit triangle mask to the programmed list's object
 pointer block. A full block links to an additional block allocated from
-TA_NEXT_OPB. A 2,048-entry on-chip table remembers the last append position
-for each cached tile and list. The TA checks that position's end marker in
-VRAM before appending. After a write by another master to the tracked 1 MiB
-page, the TA walks from the list head until the next fresh initialization.
+TA_NEXT_OPB. A 2,048-entry on-chip table records the end position for a
+tile and list only after VRAM acknowledges the marker write. On a tag hit the
+TA rechecks ownership of the 1 MiB page on the next clock. If the page is
+still trusted, the TA uses that marker locally and appends or links a new
+block without issuing a read. Misses walk from the list head in VRAM.
+A competing write anywhere on the page can change an earlier link. A
+write detected as late as the local read clock cancels reuse and restarts
+the walk at the head.
+Continuation, parameter writes to that page and unsafe allocations also
+disable reuse until a fresh initialization.
 STARTRENDER walks the BIOS region array and fetches the
 referenced strips using PARAM_BASE. The current strip is buffered on chip.
 The TA's User Tile Clip control packet sets an inclusive rectangle in tile
@@ -382,8 +388,10 @@ state, memory phase, binner write, VRAM state, VRAM cache hit, resumed
 walk, safe to resume and end marker. Binner and VRAM state numbers follow
 the enums in `fes_holly_bin` and `fes_dreamcast_vram_axi`. Interpret cache
 hits during an owned read address phase and end markers on completed
-`WALK` reads. The memory phase tracks binner work independently of the
-consumer state.
+`WALK` reads. A resumed `WALK` in the `LOCAL` phase with safe-to-resume
+set uses the saved marker. If the snoop clears safe-to-resume, the next
+request reads the head. The memory phase tracks binner work independently
+of the consumer state.
 
 Use the pre-edge counts. A partial packet occupies the write slot but can
 still take its remaining words. A push on lane seven commits the packet.

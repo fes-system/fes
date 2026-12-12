@@ -24,12 +24,14 @@ module fes_holly_bin_tb;
     logic parameter_write_port, modifier_record_valid;
     logic [31:0] wdata,rdata;
     logic [31:0] ram[2048];
-    int cycles, opb_reads, resumed_reads;
+    int cycles, opb_reads, forwarded;
+    logic stall=0;
     logic edit=0;
     logic [10:0] edited_word;
     logic [31:0] edit_data;
-    assign ready=cycles%4!=0;
-    assign rdata=ram[address[12:2]];
+    assign ready=!stall && cycles%4!=0;
+    assign rdata=valid && !write ? ram[address[12:2]] : 32'hdeadbeef;
+    wire local_walk = dut.state == dut.WALK && dut.resumed;
     logic [2:0] vertex_q;
     always_ff @(posedge clk) vertex_q <= read_vertex;
     assign vertex_word=32'h12340000 | (32'(vertex_q)<<8) | 32'(read_field);
@@ -41,9 +43,14 @@ module fes_holly_bin_tb;
             cycles <= cycles+1;
             assert (cycles<20000);
         end
-        if (valid && ready && !write) begin
-            opb_reads <= opb_reads + 1;
-            if (dut.resumed) resumed_reads <= resumed_reads + 1;
+        if (valid && ready && !write) opb_reads <= opb_reads + 1;
+        if (local_walk) begin
+            assert (!valid);
+            if (!reset && !init && !continuation && dut.safe_to_resume) begin
+                assert (ram[address[12:2]] == 32'hf0000000)
+                    else $fatal(1,"Missing committed OPB marker at %h",address);
+                forwarded <= forwarded + 1;
+            end
         end
         if (valid && ready && write) begin
             // The test scenes keep the ISP and object list ranges disjoint.
@@ -201,39 +208,82 @@ module fes_holly_bin_tb;
         do @(negedge clk); while (!idle);
         repeat (2048) @(negedge clk);
     endtask
-    task automatic check_external_edit;
-        int initial_reads, cached_reads;
-        ol_base='h101020; opb_init='h101800; ol_limit='h101fff;
-        clip_x=0; alloc=1;
+    task automatic check_external_edit(input bit descending);
+        int initial_reads, initial_forwards, extra;
+        ol_base='h101020; opb_init=descending ? 'h101000 : 'h101800;
+        ol_limit=descending ? 'h100800 : 'h101fff;
+        extra=descending ? 'h100fe0 : 'h101800;
+        clip_x=0; alloc=descending ? 'h100001 : 1;
         init_owned();
         initial_reads=opb_reads;
-        cached_reads=resumed_reads;
+        initial_forwards=forwarded;
         for (int i=0;i<9;i++) submit();
-        // Nine appends cross a block link, and each sees one actual marker.
-        assert (opb_reads-initial_reads==9 && resumed_reads-cached_reads==8)
-            else $fatal(1,"Unexpected OPB reads %0d, resumed %0d",opb_reads-initial_reads,resumed_reads-cached_reads);
-        assert (ram['h40f]==32'he0101800 && ram['h602]==32'hf0000000);
-        // An unrelated framebuffer page is safe. Modify an earlier object
-        // pointer while the subsequent cached-tail read is in flight.
+        // Eight hits include the link slot and the new overflow block.
+        assert (opb_reads-initial_reads==1 && forwarded-initial_forwards==8)
+            else $fatal(1,"OPB descending=%b reads=%0d forwards=%0d",descending,
+                        opb_reads-initial_reads,forwarded-initial_forwards);
+        assert (ram['h40f]==(32'he0000000 | extra) && ram[extra[12:2]+2]==32'hf0000000);
+        // An unrelated framebuffer page is safe. Shorten this chain at
+        // lookup or on the local read edge without editing its old tail.
         opb_external_write_pages=8'h80;
         @(negedge clk); opb_external_write_pages=0;
         assert (dut.trusted);
         strip_valid=1;
-        do @(negedge clk); while (!(valid && !write && dut.resumed));
+        do @(negedge clk); while (!(descending ? dut.state == dut.LOOKUP : local_walk));
         edit=1; edited_word='h409; edit_data=32'hf0000000;
         opb_external_write_pages=8'h02;
         @(negedge clk); edit=0; opb_external_write_pages=0;
+        assert (valid && !write && address==ol_base);
         do @(negedge clk); while (!strip_ready);
         strip_valid=0;
         @(negedge clk);
         assert (!dut.trusted && ram['h409]==(32'h40200000 | ('h100+9*15)));
-        assert (ram['h40a]==32'hf0000000 && ram['h602]==32'hf0000000);
-        cached_reads=resumed_reads;
+        assert (ram['h40a]==32'hf0000000 && ram[extra[12:2]+2]==32'hf0000000);
+        assert (opb_reads-initial_reads==3);
         submit();
-        assert (cached_reads==resumed_reads && ram['h40b]==32'hf0000000);
+        assert (forwarded-initial_forwards==8 && ram['h40b]==32'hf0000000);
         continuation=1; @(negedge clk); continuation=0;
         do @(negedge clk); while (!idle);
         assert (!dut.trusted);
+    endtask
+    task automatic check_tail_reset;
+        int initial_reads, initial_forwards;
+        ol_base='h101020; opb_init='h101800; ol_limit='h101fff;
+        clip_x=0; alloc=1;
+        init_owned();
+        submit();
+        initial_forwards=forwarded;
+        strip_valid=1;
+        do @(negedge clk); while (!local_walk);
+        reset=1; strip_valid=0;
+        @(negedge clk); reset=0;
+        assert (idle && !dut.trusted && forwarded==initial_forwards && ram['h409]=='hf0000000);
+        init_owned();
+        initial_reads=opb_reads;
+        submit();
+        assert (opb_reads-initial_reads==1 && forwarded==initial_forwards);
+        // A hit consumes no port cycle, even with READY held low. The
+        // following append and marker still have to complete on the bus.
+        strip_valid=1;
+        do @(negedge clk); while (!local_walk);
+        stall=1;
+        repeat (3) @(negedge clk);
+        assert (forwarded==initial_forwards+1 && valid && write && address==ol_base+4);
+        assert (ram['h409]==32'hf0000000);
+        stall=0;
+        do @(negedge clk); while (dut.state != dut.TERMINATE);
+        stall=1;
+        repeat (3) @(negedge clk);
+        assert (!dut.write_tail && valid && write && address==ol_base+8);
+        opb_external_write_pages=8'h02; stall=0;
+        @(negedge clk); opb_external_write_pages=0;
+        do @(negedge clk); while (!strip_ready);
+        strip_valid=0;
+        @(negedge clk);
+        assert (!dut.trusted);
+        initial_reads=opb_reads;
+        submit();
+        assert (opb_reads-initial_reads==3 && forwarded==initial_forwards+1);
     endtask
     task automatic check_tail_collision;
         int initial_reads;
@@ -250,6 +300,28 @@ module fes_holly_bin_tb;
         assert (!fault && dut.trusted && opb_reads-initial_reads==3);
         assert (ram['h40a]==(32'h40200000 | ('h100+4*15)) && ram['h40b]==32'hf0000000);
         assert (ram['h50a]==32'hf0000000);
+    endtask
+    task automatic check_untrusted_walk(input bit isp_on_opb_page);
+        int initial_reads, initial_forwards;
+        // The ISP starts at 0x400. On a shared page even disjoint parameter
+        // writes disable forwarding. A continuation also loses ownership.
+        ol_base=isp_on_opb_page ? 'h1020 : 'h101020;
+        opb_init=isp_on_opb_page ? 'h1800 : 'h101800;
+        ol_limit=isp_on_opb_page ? 'h1fff : 'h101fff;
+        clip_x=0; alloc=1;
+        init_owned();
+        if (!isp_on_opb_page) begin
+            submit();
+            assert (dut.trusted);
+            continuation=1; @(negedge clk); continuation=0;
+            do @(negedge clk); while (!idle);
+            repeat (2048) @(negedge clk);
+        end
+        initial_reads=opb_reads;
+        initial_forwards=forwarded;
+        submit(); submit();
+        assert (!fault && !dut.trusted && opb_reads-initial_reads==3);
+        assert (forwarded==initial_forwards && ram['h40a]==32'hf0000000);
     endtask
     task automatic check_allocation_overlap(input bit crosses_page);
         clip_x=1;
@@ -280,11 +352,15 @@ module fes_holly_bin_tb;
         exercise_bounded_strip(0);
         exercise_bounded_strip(1);
         exercise_bounded_strip(2);
-        check_external_edit();
+        check_external_edit(0);
+        check_external_edit(1);
+        check_tail_reset();
         check_tail_collision();
+        check_untrusted_walk(0);
+        check_untrusted_walk(1);
         check_allocation_overlap(0);
         check_allocation_overlap(1);
-        $display("Native ISP words, OPB links, clipping, finite masks, modifiers and bounded strip walks PASS");
+        $display("Native ISP words, OPB links and forwarding, clipping, finite masks, modifiers and bounded strip walks PASS");
         $finish;
     end
 endmodule
