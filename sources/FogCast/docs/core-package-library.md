@@ -1007,6 +1007,10 @@ list. Disk 1's name is the entry's `media_name`, set through
 
 ## pc386 hard-disk entries
 
+The experimental PC286 follows these same hard-disk commands. Its fixed
+12 MHz profile needs no machine settings. Use Stop to save disk changes
+and reopen the same game with the same base disk to restore them.
+
 A pc386 library entry binds one immutable raw hard-disk image (`.img`): 1 to
 128 MiB in whole 512-byte sectors, with the `hard-disk` media role. Import it
 through its own route, the only one that stores media above 32 MiB:

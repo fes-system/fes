@@ -39,6 +39,7 @@ version = 1
 "fes.pcxt-dos" = ["cores/fes-pcxt"]
 "fes.ramtest" = ["cores/fes-ramtest"]
 "fes.atari-st" = ["cores/fes-atari-st"]
+"fes.pc286" = ["cores/fes-pc286", "cores/fes-pc386/firmware/vgabios"]
 "fes.pc386" = ["cores/fes-pc386"]
 # The P5 links the pc386 BIOS and VGA BIOS that cores/fes-pc386/firmware pins.
 "fes.pcp5" = ["cores/fes-pcp5", "cores/fes-pc386/firmware"]

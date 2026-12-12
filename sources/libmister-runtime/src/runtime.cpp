@@ -731,7 +731,13 @@ public:
 		data.package_id = package->info().package_id;
 		data.core_id = package->info().declared_core;
 		if (!data_root.empty()) {
-			Error prepared = hardware_.PrepareCoreData(package.get(), data_root, game_id, &data);
+			// Fixed-configuration AT packages use the game only for the
+			// disk delta. Their volatile core-data namespace stays per core.
+			const auto& descriptor = package->info().descriptor;
+			const bool disk_only = disk && DeclaresComputerInterface(descriptor,
+				native::generated::FesComputerInterfaceMediaAtaDiskID) &&
+				!DeclaresComputerInterface(descriptor, native::generated::FesComputerInterfacePersistenceWordsID);
+			Error prepared = hardware_.PrepareCoreData(package.get(), data_root, disk_only ? "" : game_id, &data);
 			if (prepared.ok() && disk != nullptr)
 				prepared = hardware_.PrepareAtaDisk(package.get(), game_id, *disk);
 			if (prepared.ok() && floppies != nullptr && !floppies->empty())
@@ -890,7 +896,7 @@ public:
 			const Capabilities observed = hardware_.capabilities();
 			activated.capabilities.media_stream = observed.media_stream;
 			activated.capabilities.media_units = observed.media_units;
-			if (initial_media) activated.core_data.mode = "persistent";
+			if (initial_media || disk) activated.core_data.mode = "persistent";
    activated.menu_display=hardware_.menu_display();
 			if (activated.capabilities.media_stream.interface.id.empty()) {
 				auto& interfaces = activated.capabilities.active_interfaces;
