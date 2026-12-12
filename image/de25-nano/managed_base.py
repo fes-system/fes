@@ -346,6 +346,7 @@ def verify_receipt(output, *, producer_root=None):
 def stage_kernel_sdk(kernel, sdk, output, cache):
     """Copy the matching kernel and locked compiler without modifying inputs."""
     owner.selected_kernel(kernel.resolve())
+    owner.kernel_matches_tree(kernel.resolve(), ROOT)
     if sdk.is_symlink() or not sdk.is_file() or image.digest(sdk) != sdk_lock()['sdk_sha256']:
         raise ValueError('SDK archive differs from owner-kernel source lock')
     cached_sdk = cache / ('aarch64-sdk-' + sdk_lock()['sdk_sha256'] + '.tar.gz')

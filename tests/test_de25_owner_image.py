@@ -2,6 +2,7 @@ import io
 import gzip
 import hashlib
 import json
+import subprocess
 import tarfile
 from pathlib import Path
 import tempfile
@@ -394,14 +395,17 @@ class KernelTreeTests(unittest.TestCase):
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
+        subprocess.run(['git', 'init', '-q', str(root)], check=True)
+        subprocess.run(['git', '-C', str(root), 'add', '-A'], check=True)  # the producer digests tracked files
 
     def kernel(self, root, tree, revision='a' * 40, inputs_revision=None, write_inputs=True):
         kernel = root / 'kernel'
         kernel.mkdir()
         (kernel / 'kernel-build.json').write_text(json.dumps({'fes_revision': revision}))
         if write_inputs:
-            sources = {str(p.relative_to(tree)): hashlib.sha256(p.read_bytes()).hexdigest()
-                       for p in tree.rglob('*') if p.is_file()}
+            sources = {name: hashlib.sha256((tree / name).read_bytes()).hexdigest()
+                       for name in ('image/kernel/de25-dma/de25_dma.h', 'image/kernel/de25-dma/de25_dma_owner.c',
+                                    'image/kernel/de25-platform/source.json')}
             (kernel / 'inputs.json').write_text(json.dumps({'fes_revision': inputs_revision or revision,
                                                             'source_sha256': sources}))
         return kernel
@@ -413,6 +417,15 @@ class KernelTreeTests(unittest.TestCase):
             self.tree(tree)
             record = owner.kernel_matches_tree(self.kernel(root, tree), tree)
             self.assertEqual(record['fes_revision'], 'a' * 40)
+
+    def test_untracked_files_beside_the_driver_are_not_sources(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            tree = root / 'tree'
+            self.tree(tree)
+            kernel = self.kernel(root, tree)
+            (tree / 'image/kernel/de25-dma/de25_dma.o').write_bytes(b'kunit build output')
+            owner.kernel_matches_tree(kernel, tree)
 
     def test_changed_added_or_removed_driver_source_is_refused(self):
         for change in ('edit', 'add', 'remove'):
@@ -428,6 +441,7 @@ class KernelTreeTests(unittest.TestCase):
                     (tree / 'image/kernel/de25-dma/new.c').write_bytes(b'new\n')
                 else:
                     target.unlink()
+                subprocess.run(['git', '-C', str(tree), 'add', '-A'], check=True)
                 with self.assertRaisesRegex(ValueError, 'differ from this tree.*de25-dma'):
                     owner.kernel_matches_tree(kernel, tree)
 
