@@ -1790,11 +1790,16 @@ below their Lua content, keeping that chrome clear of the action rows.
 
 Live media, Stop and Return to play use the captured active session. A failed
 hardware refresh disables live controls until a later read succeeds. The kit
-opens a supported live picker directly; a host window selects the active
-system's workbench from the captured launch identity or a read of its exact
-active package, independently of the visible library shelf. A late package read
-can open controls only for the same session, target and package generation.
-Active package interfaces determine which live media and
+opens a supported live picker directly; for other playing setups (including
+adopted sessions and externally initiated focused session-display transitions),
+a host window resolves the active system's workbench core ID in order: first
+from the captured launch identity, next from the live session's
+`CorePackage.CoreID` metadata (so controls open even when another host owns the
+package and it is absent from the kit host's local library), and finally by
+falling back to an exact-package read (`GET /api/v1/core-packages/{id}`) only
+when `CorePackage.CoreID` is empty, independently of the visible library shelf.
+A late package read can open controls only for the same session, target and
+package generation. Active package interfaces determine which live media and
 display controls are available. These host/UI paths do not rebuild or accept
 core artifacts on hardware.
 
