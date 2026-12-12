@@ -334,14 +334,13 @@ def _folded_commands(tool, project_copy, output, *, city=False, road=False, opb=
     from boards.de25nano.dreamcast.signoff import fitted_eda_command
 
     sta = [str(tool), '-t', str(HERE/'wet-pvr-folded.tcl'), str(project_copy/PROJECT), str(output/'reports')]
-    if opb:
-        sta.append("opb")
-    elif city:
+    if city or opb:
         from boards.de25nano.dreamcast.wet_area_routes import city_advisories
-        selected = city_advisories((project_copy/PROJECT/DRC).read_text(),road=road)
-        sta.extend(["road" if road else "city", *sorted(row[0] for row in selected)])
-        if road:
-            from boards.de25nano.dreamcast.wet_pvr_folded_physical import RoadLinks as c
+        selected = city_advisories((project_copy/PROJECT/DRC).read_text(),road=road,opb=opb)
+        sta.extend(["opb" if opb else "road" if road else "city", *sorted(row[0] for row in selected)])
+        if road or opb:
+            from boards.de25nano.dreamcast.wet_pvr_folded_physical import OpbLinks, RoadLinks
+            c = OpbLinks if opb else RoadLinks
             sta.extend(n for pair in c.pairs+c.reads for n in pair)
             sta.extend(c.launches)
     return sta, fitted_eda_command(tool)
@@ -361,9 +360,10 @@ def _folded_receipt(directory, project_copy, output, tool, selected, *, has_rece
     need(output.is_dir() and not output.is_symlink() and {p.name for p in output.iterdir()} == expected,
          "unexpected folded SOFTRESET evidence inventory")
     names = set(FOLDED_REPORT_NAMES)
-    if city:
+    if city or opb:
         names.add('routes.tsv')
-        names.update(wet_pvr_folded_physical.ROAD_REPORTS if road else {'links.tsv'})
+        names.update(wet_pvr_folded_physical.OPB_REPORTS if opb else
+                     wet_pvr_folded_physical.ROAD_REPORTS if road else {'links.tsv'})
     reports = output/'reports'
     need(reports.is_dir() and not reports.is_symlink() and
          {p.name for p in reports.iterdir()} == names, "unexpected folded physical report inventory")
@@ -386,36 +386,31 @@ def _folded_receipt(directory, project_copy, output, tool, selected, *, has_rece
     evidence = report_hashes()
     export = export_hash()
     logs = {name: sha(output/name) for name in ('native.log', 'eda.log')}
-    if opb:
-        # This proof covers the three reset groups only. Bus and trace
-        # connections require their own physical and functional evidence.
-        physical, sinks = wet_pvr_folded_physical.inspect_city(reports/'physical.tsv',reports/'proof.tsv',raw,opb=True)
-        function = wet_pvr_folded_function.inspect_city(vo,atoms,primitives,physical,sinks,raw,None,opb=True)
-        startup = wet_pvr_folded_startup.inspect(directory/PROJECT,vo,city=True,opb=True)
-    elif city:
+    if city or opb:
         from boards.de25nano.dreamcast.wet_area_routes import city_advisories, city_route_report
-        physical, sinks = wet_pvr_folded_physical.inspect_city(reports/'physical.tsv',reports/'proof.tsv',raw,road=road)
-        groups = city_advisories((directory/PROJECT/DRC).read_text(),road=road)
-        physical['routes'],edges = city_route_report(reports/'routes.tsv',groups,road=road)
-        if road:
-            physical['connections'] = wet_pvr_folded_physical.road_links(reports,physical['routes']['crossings'])
+        physical, sinks = wet_pvr_folded_physical.inspect_city(reports/'physical.tsv',reports/'proof.tsv',raw,
+                                                               road=road,opb=opb)
+        groups = city_advisories((directory/PROJECT/DRC).read_text(),road=road,opb=opb)
+        physical['routes'],edges = city_route_report(reports/'routes.tsv',groups,road=road,opb=opb)
+        if road or opb:
+            physical['connections'] = wet_pvr_folded_physical.road_links(reports,physical['routes']['crossings'],opb=opb)
         else:
             physical['connections'] = wet_pvr_folded_physical.city_links(reports/'links.tsv')
-        function = wet_pvr_folded_function.inspect_city(vo,atoms,primitives,physical,sinks,groups,edges,road=road)
+        function = wet_pvr_folded_function.inspect_city(vo,atoms,primitives,physical,sinks,groups,edges,road=road,opb=opb)
+        expected = ((48,15,8,2) if opb else (47,11,9,8) if road else (60,17,7,8))
         need(set(function['placement'])==set(physical['routes']['endpoints']) and
-             function['routes']=={'registers':47 if road else 60,'g2_receivers':11 if road else 17,
-                                  'snoop_replicas':9 if road else 7,'sq_inputs':8},
+             function['routes']==dict(zip(('registers','g2_receivers','snoop_replicas','sq_inputs'),expected)),
              'City placement, clock and physical route reviews disagree')
         logic = function['connections']
         roles = physical['connections']['registers']
-        if road:
+        if road or opb:
             need(roles==logic['registers'] and logic['reply_bits']==32 and logic['trace_index_bits']==8,
                  'road trace logic and timing disagree')
         else:
             need(roles['send']==logic['send'] and roles['cmd']==logic['command'] and roles['sample']==logic['sample'] and
                  roles['readmux']==logic['readmux'] and [roles['bank'],roles['snoop']]==logic['bank_copies'] and
                  logic['reply_bit']==11, 'City connection equations differ from the physical links')
-        startup = wet_pvr_folded_startup.inspect(directory/PROJECT,vo,city=True,road=road)
+        startup = wet_pvr_folded_startup.inspect(directory/PROJECT,vo,city=True,road=road,opb=opb)
     else:
         physical = wet_pvr_folded_physical.inspect(reports/'physical.tsv', reports/'proof.tsv', raw)
         function = wet_pvr_folded_function.inspect(vo, atoms, primitives)
@@ -453,7 +448,7 @@ def _collect_folded(directory, project_copy, output, tool, bindings, selected):
     for command, logname, workdir in ((sta_argv, 'native.log', None), (eda_argv, 'eda.log', eda/PROJECT)):
         with (output/logname).open('xb') as log:
             subprocess.run(command, cwd=workdir, stdout=log, stderr=subprocess.STDOUT, check=True,
-                           timeout=ROAD_QUERY_SECONDS if road and logname=='native.log' else 600)
+                           timeout=ROAD_QUERY_SECONDS if (road or opb_fit(fit)) and logname=='native.log' else 600)
     return _folded_receipt(directory, project_copy, output, tool, selected, has_receipt=False)
 
 

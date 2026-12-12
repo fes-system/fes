@@ -2,7 +2,7 @@
 load_package atoms
 # Road adds 47 routes, 23 bus pairs, four read pairs and five reply launches.
 set road [expr {[llength $quartus(args)]==109 && [lindex $quartus(args) 2] eq "road"}]
-set opb [expr {[llength $quartus(args)]==3 && [lindex $quartus(args) 2] eq "opb"}]
+set opb [expr {[llength $quartus(args)]==126 && [lindex $quartus(args) 2] eq "opb"}]
 set city [expr {$opb || $road || ([llength $quartus(args)]==63 && [lindex $quartus(args) 2] eq "city")}]
 if {!$city && [llength $quartus(args)] != 2} {error "need project and new reports directory"}
 lassign $quartus(args) project output
@@ -305,7 +305,7 @@ proc city_cones {stream selected aps} {
     flush $stream
 }
 proc city_routes {directory selected aps} {
-    if {[llength [lsort -unique $selected]]!=($::road ? 47 : 60)} {error "missing or duplicate City route group"}
+    if {[llength [lsort -unique $selected]]!=($::opb ? 48 : ($::road ? 47 : 60))} {error "missing or duplicate City route group"}
     set stream [open [file join $directory routes.tsv] {WRONLY CREAT EXCL}]
     city_cones $stream $selected $aps
     foreach_in_collection corner [get_available_operating_conditions] {
@@ -400,12 +400,17 @@ proc road_pins {output} {
     }
     close $stream
 }
-if {$road} {
+if {$opb} {
+    city_routes $output [lrange $quartus(args) 3 50] $aps
+    road_pairs $output pairs.tsv [lrange $quartus(args) 51 112] {} $aps
+    road_pairs $output readback.tsv [lrange $quartus(args) 113 120] [lrange $quartus(args) 121 end] $aps
+    road_pins $output
+} elseif {$road} {
     city_routes $output [lrange $quartus(args) 3 49] $aps
     road_pairs $output pairs.tsv [lrange $quartus(args) 50 95] {} $aps
     road_pairs $output readback.tsv [lrange $quartus(args) 96 103] [lrange $quartus(args) 104 end] $aps
     road_pins $output
-} elseif {$city && !$opb} {
+} elseif {$city} {
     city_receivers $output $aps
     city_routes $output [lrange $quartus(args) 3 end] $aps
 }

@@ -470,15 +470,12 @@ def inspect_city(vo, model, primitives, physical, sinks, advisories, edges, *, r
              'different City final export')
         function = city_equations(net,physical,road=road,opb=opb)
         if opb:
-            need(not road and edges is None and
-                 tuple(map(tuple,advisories))==wet_pvr_folded_physical.OPB_ADVISORIES,
-                 'unexpected OPB reset roles')
-            geometry = wet_pvr_folded_physical.mapped_geometry(net,sinks,advisories)
-            return {**function,'geometry':geometry,'vendor_models_sha256':hashes,'vo_sha256':net.digest,
-                    'normalized_vo_sha256':digest.hexdigest()}
-        geometry = wet_pvr_folded_physical.city_geometry(net,sinks,road=road)
-        links = road_link_logic(net,physical['connections']) if road else city_link_logic(net)
-        roles = wet_area_routes.city_route_function(net,edges,road=road)
+            need(not road and edges is not None, 'missing OPB reset routes')
+            geometry = wet_pvr_folded_physical.mapped_geometry(net,sinks,wet_pvr_folded_physical.OPB_ADVISORIES)
+        else:
+            geometry = wet_pvr_folded_physical.city_geometry(net,sinks,road=road)
+        links = (road_link_logic(net,physical['connections'],opb=opb) if road or opb else city_link_logic(net))
+        roles = wet_area_routes.city_route_function(net,edges,road=road,opb=opb)
         # Native register fanout includes feedback. The placement rule
         # counts only other destinations. Keep feedback in the cone and
         # timing checks, and remove it only from this distance calculation.
@@ -667,7 +664,7 @@ def road_value(net, wire, fixed):
     return step(net.signal(wire))
 
 
-def road_grants(net, c):
+def road_grants(net, c, *, opb=False):
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import PLL
     b = net.b
     both,inv,either,var = b.both,b.invert,b.either,b.var
@@ -678,10 +675,30 @@ def road_grants(net, c):
     net.replicas({c.send.removesuffix('~DUPLICATE')},PLL+'~O_OUT_CLK0')
     net.replicas({c.owner},CLOCK)
     current = MACHINE+'system_cpu|system_reset~0xsyn'
-    need(comb(c.cpu+'mem_valid')==either(comb(current),inv(var(c.send))), 'wrong SH-4 SEND gate')
+    reset = inv(comb(current)) if opb else comb(current)
+    need(comb(c.cpu+'mem_valid')==either(reset,inv(var(c.send))), 'wrong SH-4 SEND gate')
+    if opb:
+        need({n for n in net.where if n.startswith(G+'controller_sync[')}=={G+'controller_sync[0]',c.ready},
+             'unexpected controller synchronizer copy')
+        net.replicas({MACHINE+'system_cpu|wdt|reset_request[0]'},CLOCK)
+        watchdog = either(var(MACHINE+'system_cpu|wdt|reset_request[0]~DUPLICATE'),
+                          var(MACHINE+'system_cpu|wdt|reset_request[1]'))
+        need(reset==either(comb(R_LUT),watchdog), 'wrong CPU reset or watchdog')
+        for n in (*c.destinations, c.writer):
+            p = net.clocked(n,CLOCK)
+            carrier = n.partition('~')[0]+'~.comb'
+            parent = net.clocked(carrier,CLOCK,bypass=True)
+            need(net.signal(p['d'])==var(carrier) and net.signal(p['sclr'])==0 and net.signal(p['ena'])==1,
+                 'wrong PVR address receiver '+n)
+            if n==c.writer:
+                need(net.signal(parent['d'])==var(MACHINE+'renderer.framebuffer|first_address[18]') and
+                     net.signal(parent['sclr'])==0, 'wrong framebuffer address launch')
+            else:
+                need(net.signal(parent['sclr'])==comb(R_LUT), 'wrong C2 destination clear')
     g = MACHINE+'renderer.'
     bank = [g+f'port_bank[{i}]~.comb' for i in range(1,5)]
-    clients = [g+'select_'+n+('~DUPLICATE.comb' if n in ('direct','port','texture') else '~.comb')
+    replicas = ('direct','scene','writer') if opb else ('direct','port','texture')
+    clients = [g+'select_'+n+('~DUPLICATE.comb' if n in replicas else '~.comb')
                for n in ('direct','port','scene','texture','writer')]
     for name in bank+clients:
         net.clocked(name,CLOCK,bypass=True)
@@ -693,7 +710,13 @@ def road_grants(net, c):
     need(comb(MACHINE+'i2072~0')==prior and comb(MACHINE+'pvr_mem_address[26]~0')==other and
          comb(MACHINE+'i2072~1')==grant, 'wrong renderer grant')
     copies = {n for n in net.where if n.startswith(MACHINE+'i2072~1_') and n.endswith('_dff')}
-    need(len(copies)==26 and {c.bank,c.snoop}<=copies, 'wrong renderer grant distribution')
+    if opb:
+        need(len(copies)==30 and {c.bank,c.snoop,c.third}<=copies, 'wrong OPB grant distribution')
+        p = net.clocked(c.table,CLOCK)
+        need(net.signal(p['d'])==prior and net.signal(p['ena'])==1 and net.signal(p['sclr'])==0,
+             'wrong table grant')
+    else:
+        need(len(copies)==26 and {c.bank,c.snoop}<=copies, 'wrong renderer grant distribution')
     for n in copies:
         p = net.clocked(n,CLOCK)
         need(net.signal(p['d'])==grant and net.signal(p['ena'])==1 and net.signal(p['sclr'])==0,
@@ -742,6 +765,61 @@ def road_capture(net, c, roots):
             need(road_roots(net,n,k)==physical, 'road trace inputs differ from TimeQuest '+n)
 
 
+def opb_capture(net, c, roots):
+    # The two samples use different command FIFO replicas. Compare their
+    # pins and asynchronous clear before treating their values as equal.
+    b = net.b
+    both,inv,var = b.both,b.invert,b.var
+    copies = set()
+    for bit in (6,10,12,42):
+        n = c.fifo+f'out_payload[{bit}]'
+        kind,params,left = net.cell(n)
+        other,mode,right = net.cell(n+'~DUPLICATE')
+        data = c.fifo+f'altera_syncram_component|auto_generated|altera_syncram_impl1|q_b[{bit}]'
+        need(kind==other=='tennm_ff' and params==mode and left.keys()==right.keys() and
+             left['clk']==CLOCK and left['d']==data and net.signal(left['clrn'])==var(c.rel) and
+             all(net.resolve(left[k])==net.resolve(right[k]) for k in left if k!='q'),
+             'wrong command FIFO copy '+n)
+        copies.add(n)
+    indices = {c.gdrom+f'trace_index[{i}]' for i in (1,2,3,5)}
+    net.replicas(indices,CLOCK)
+    copies.update(indices)
+    from functools import cache
+
+    @cache
+    def logical(t):
+        if t<2:
+            return t
+        name,lo,hi=b.nodes[t]
+        if name.removesuffix('~DUPLICATE') in copies:
+            name=name.removesuffix('~DUPLICATE')
+        return b.select(var(name),logical(hi),logical(lo))
+
+    def payload(i):
+        return var(c.fifo+f'out_payload[{i}]')
+
+    def field(start,width,value):
+        return both(*(payload(i+start) if value>>i&1 else inv(payload(i+start)) for i in range(width)))
+
+    write = both(var(c.rel),var(c.valid),inv(var(c.stop)),payload(37),field(1,4,15),field(42,4,0x2c>>2))
+    for i in range(8):
+        name = c.gdrom+f'trace_index[{i}]'
+        p = net.clocked(name,CLOCK)
+        update = b.select(net.signal(p['ena']),both(inv(net.signal(p['sclr'])),net.signal(p['d'])),var(name))
+        need(logical(update)==both(var(c.rel),b.select(write,payload(i+5),var(name))), 'wrong trace index update '+name)
+    for n,idx,src in ((c.sample,0x80,MACHINE+'pvr_mem_valid~combout'),
+                      (c.snapshot,0x88,G+'console|core_pvr_mem_ready~2_combout')):
+        p = net.clocked(n,CLOCK)
+        clear = net.signal(p['sclr'])
+        want = both(write,field(5,8,idx))
+        need(logical(net.signal(p['ena']))==b.either(want,clear) and
+             clear==(0 if n==c.sample else inv(var(c.rel))) and p['d']==src,
+             'wrong trace source or capture strobe '+n)
+        for k in ('d','ena','sclr'):
+            physical = {r.partition('\t')[2] for r in roots[n] if r.startswith(k+'\t')}
+            need(road_roots(net,n,k)==physical, 'trace inputs differ from TimeQuest '+n)
+
+
 def road_ram_inputs(net, c, name, pin, trace=False):
     """Expose unrelated memory outputs as distinct, unconstrained variables."""
     allowed = (c.gdrom+'gen_profile_history[',)
@@ -756,7 +834,7 @@ def road_ram_inputs(net, c, name, pin, trace=False):
     return inputs
 
 
-def road_read(net, c):
+def road_read(net, c, *, opb=False):
     """Check both reads at 0x30 without an outstanding loader transaction."""
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import inventory
     var = net.b.var
@@ -772,7 +850,7 @@ def road_read(net, c):
         for i in range(8):
             n = c.gdrom+f'trace_index[{i}]'
             selector(n,(idx>>i)&1)
-            if i in (1,3,4):
+            if i in ((1,2,3,5) if opb else (1,3,4)):
                 selector(n+'~DUPLICATE',(idx>>i)&1)
 
     def stage(n):
@@ -783,20 +861,25 @@ def road_read(net, c):
     for i in (37,38,42,43,44,45):
         name = c.fifo+f'out_payload[{i}]'
         selector(name,int(i in (38,44,45)))
-        if i in (43,44,45):
+        if i in ((42,) if opb else (43,44,45)):
             selector(name+'~DUPLICATE',int(i in (38,44,45)))
     index(0x83)
     for n in (c.readmux,c.host+'[26]'):
         road_ram_inputs(net,c,n,'d',trace=True)
     net.signal.cache_clear()
-    need(stage(c.readmux)==var(c.sample), 'live read misses sample 112')
-    n = c.host+'[16]~.comb'
-    p = net.clocked(n,CLOCK,bypass=True)
-    controls = {x:stage(x) for x in road_roots(net,n,'d') if x!=c.readmux and not x.startswith(c.gdrom+'Mux_63')}
-    need(road_value(net,p['d'],controls)==var(c.readmux), 'live read misses bit 16')
-    for k,v in (('ena',1),('sclr',0)):
-        orig = c.host+'[16]~'+k.upper()+'_dff'
-        need(net.signal(p[k])==var(orig) and stage(orig)==v, 'wrong live read controls')
+    if opb:
+        p = net.clocked(c.readmux,CLOCK)
+        need(road_value(net,p['d'],fixed)==var(c.sample) and road_value(net,p['ena'],fixed)==1 and
+             road_value(net,p['sclr'],fixed)==0, 'wrong direct live read at bit 16')
+    else:
+        need(stage(c.readmux)==var(c.sample), 'live read misses sample 112')
+        n = c.host+'[16]~.comb'
+        p = net.clocked(n,CLOCK,bypass=True)
+        controls = {x:stage(x) for x in road_roots(net,n,'d') if x!=c.readmux and not x.startswith(c.gdrom+'Mux_63')}
+        need(road_value(net,p['d'],controls)==var(c.readmux), 'live read misses bit 16')
+        for k,v in (('ena',1),('sclr',0)):
+            orig = c.host+'[16]~'+k.upper()+'_dff'
+            need(net.signal(p[k])==var(orig) and stage(orig)==v, 'wrong live read controls')
     index(0x88)
     p = net.clocked(c.host+'[26]',CLOCK)
     need(road_value(net,p['d'],fixed)==var(c.snapshot) and road_value(net,p['ena'],fixed)==1 and
@@ -808,6 +891,9 @@ def road_read(net, c):
         wire = net.cell(n)[2]['combout']
         need(net.resolve(wire)==(False,wire,(n,'combout')), 'unknown loader cursor input')
         net.cutpoints[wire] = n
+    if opb:
+        net.replicas({boot+'state.READ_DATA'},CLOCK)
+        fixed[boot+'state.READ_DATA'] = 0
     fixed[boot+'state.READ_DATA~DUPLICATE'] = 0
     for i in (16,26):
         road_ram_inputs(net,c,G+'console|gdrom_readdata[0]~'+str(i+2),'combout')
@@ -818,7 +904,7 @@ def road_read(net, c):
             ctrl = net.clocked(n,CLOCK)
             need(all(road_value(net,ctrl[k],fixed)==v for k,v in (('sclr',0),('ena',1),('d',0))),
                  'ordinary read selected a different response '+n)
-        register = c.host+f'[{i}]'+('~.comb' if i==16 else '')
+        register = c.host+f'[{i}]'+('~.comb' if i==16 and not opb else '')
         wire = net.cell(G+'console|gdrom_readdata[0]~'+str(i+2))[2]['combout']
         need(road_value(net,wire,dict.fromkeys(c.launches[:3],0))==var(register), 'wrong mailbox register')
     ram = inventory(k for k,v in net.cutpoints.items() if k==v)
@@ -865,13 +951,17 @@ def road_mailbox(net, c, drivers):
     return len(fifo)
 
 
-def road_link_logic(net, physical):
-    from boards.de25nano.dreamcast.wet_pvr_folded_physical import RoadLinks as c
+def road_link_logic(net, physical, *, opb=False):
+    from boards.de25nano.dreamcast.wet_pvr_folded_physical import RoadLinks, OpbLinks
+    c = OpbLinks if opb else RoadLinks
     need(not net.cutpoints, 'unexpected cut points before trace proof')
-    copies = road_grants(net,c)
-    road_capture(net,c,physical['roots'])
+    copies = road_grants(net,c,opb=opb)
+    if opb:
+        opb_capture(net,c,physical['roots'])
+    else:
+        road_capture(net,c,physical['roots'])
     try:
-        ram = road_read(net,c)
+        ram = road_read(net,c,opb=opb)
         net.cutpoints.clear()
         net.signal.cache_clear()
         bits = road_mailbox(net,c,physical['reply']['drivers'])

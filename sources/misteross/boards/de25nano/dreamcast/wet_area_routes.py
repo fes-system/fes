@@ -486,7 +486,16 @@ ROAD_CONES = {
 }
 
 
-def city_advisories(drc, *, road=False):
+OPB_CONES = {
+    'cell': (48, '07ca07d737a2998c79180861b58effd90cc7a6e26cde59bd2bd6c5a32bb08cc8'),
+    'from': (8117, '18b3c7144dec759277227e5d4ad743a34e9e0f183006c5499048630077c783a0'),
+    'path': (768, '1690cce737d3c87b518c9a32f095226cc0d085038af5078847ed6cc3b88f8964'),
+    'root': (11076, '740b0ac22be69e90f023fc9344db4f1f617cc20f6cd9cd584d0655a1e6c3be4a'),
+    'to': (457490, 'cc837031654e9deb90dd1b260bd8e98f2dd29d81f7a6380d97cb7ef55dcd5a7d'),
+}
+
+
+def city_advisories(drc, *, road=False, opb=False):
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import inventory
     from boards.de25nano.scanout import machine_findings
 
@@ -497,8 +506,10 @@ def city_advisories(drc, *, road=False):
         'renderer.port_valid','renderer.ta_pending','sort_dma|state',
         'staged_sq.slot|committed','staged_sq.slot|write_lane',
     )} | {G+'console|'+stem for stem in ('pvr_tables|pending','vram|fault','vram|region_snoop','vram|region_snoop_line')}
+    need(not (road and opb), 'ambiguous City bus layout')
+    if road or opb:
+        names.remove(G+'console|pvr_tables|pending')
     if road:
-        names.remove(G+'console|pvr_tables|pending')  # Covered by the common bus proof.
         names.update((MACHINE+'renderer.framebuffer|write_valid', MACHINE+'renderer.snoop_armed',
                       G+'console|vram|vram_owner'))
     _,rows = machine_findings.table(drc,'TMC-20602')
@@ -506,17 +517,19 @@ def city_advisories(drc, *, road=False):
     total = 406 if road else 519
     expected = ((47, '5d31b5204477e2f91db82855495fc7c78eaace826a110456094563a7a65cd7e6') if road else
                 (60,'9ae331b10eca2cab3201f903b5837d4abbf7b426ac315b6d7fed6f9edb75755a'))
+    if opb:
+        total, expected = 613, (48, '48510ea67f082c09e4b279e2b95f9f2f1cd3ae6c7762abd6af0a8096e0418f26')
     need(len(rows)==total and len({r[0] for r in rows})==total and all(not r[-1] for r in rows) and
          inventory('\t'.join(r) for r in selected)==expected,
          'changed City bus tension advisory set')
     return selected
 
 
-def city_route_report(path,advisories,*,road=False):
+def city_route_report(path,advisories,*,road=False,opb=False):
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import CLOCK_ROOT, inventory
 
     names = {row[0] for row in advisories}
-    expected = ROAD_CONES if road else CITY_CONES
+    expected = OPB_CONES if opb else ROAD_CONES if road else CITY_CONES
     need(len(names)==expected['cell'][0] and path.is_file() and not path.is_symlink() and path.stat().st_size<=110*1024*1024,
          'wrong City route count or file')
     cells, clocks, asyncs = {}, set(), set()
@@ -541,7 +554,7 @@ def city_route_report(path,advisories,*,road=False):
                 need(name not in clocks and row[2:]==[routes.H], 'wrong City route clock')
                 clocks.add(name)
             elif tag=='async':
-                need(name not in asyncs and row[2:]==['2707' if road else '2673','0'], 'wrong City async census')
+                need(name not in asyncs and row[2:]==['2706' if opb else '2707' if road else '2673','0'], 'wrong City async census')
                 asyncs.add(name)
             else:
                 need(tag in cones and len(row)==(4 if tag=='root' else 3), 'malformed City register cone')
@@ -558,20 +571,21 @@ def city_route_report(path,advisories,*,road=False):
     for n,roots in cones['root'].items():
         need('clk\t'+CLOCK_ROOT in roots and {p.split('\t')[1] for p in roots}==incoming[n],
              'City register and pin inputs disagree')
-    minima = city_route_timing(paths,names,incoming,outgoing,road=road)
+    minima = city_route_timing(paths,names,incoming,outgoing,road=road,opb=opb)
     controllers = sorted({n for group in incoming.values() for n in group if n.startswith(G+'controller_sync[')})
     feedback = {n for n in names if n in outgoing[n]}
-    need(inventory(feedback)==((8, '28d9d63df6f8e1209d48dd2c07ee18534806a77da243c13c50cf39400b836486') if road else
+    need(inventory(feedback)==((12, '1ce05a8f77bf1dfddd406d4c75cbf8c089a8345be50dd62fcf0c0c8270ed74cb') if opb else
+                               (8, '28d9d63df6f8e1209d48dd2c07ee18534806a77da243c13c50cf39400b836486') if road else
                                (18,'970542e55b88d8e1ff1d080ac707418cbdc9621c1b7aa1352ba90d773e860ee1')),
          'different City feedback inventory')
     extra = {}
-    if road:
+    if road or opb:
         minima, extra['crossings'] = minima
     return {**extra,'endpoints':sorted(names),'timing_rows':len(paths),'minimum_ns':minima,'controllers':controllers,
             'feedback':sorted(feedback),'async_loads':0,'fanout_edges':sum(map(len,outgoing.values()))}, outgoing
 
 
-def city_route_timing(paths,names,incoming,outgoing,*,road=False):
+def city_route_timing(paths,names,incoming,outgoing,*,road=False,opb=False):
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import CityLinks as c, inventory
 
     sent = {MACHINE+f'sort_dma|state[{i}]~DUPLICATE' for i in range(4)} | {MACHINE+'channel0_owner.SORT_DEVICE'}
@@ -579,13 +593,13 @@ def city_route_timing(paths,names,incoming,outgoing,*,road=False):
     need(set(paths)==set(product(routes.CORNERS,('from','to'),names,('setup','hold'))),
          'missing City route timing at a corner or direction')
     minima = {}
-    if road:
-        from boards.de25nano.dreamcast.wet_pvr_folded_physical import RoadLinks
-        crossings = set(RoadLinks.routing)
+    if road or opb:
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import RoadLinks, OpbLinks
+        crossings = set((OpbLinks if opb else RoadLinks).routing)
     observed = []
     for (corner,direction,n,kind),(src,dst,fc,tc,margin,route) in paths.items():
         points = route.split(';')
-        if road:
+        if road or opb:
             need(tc==routes.H and fc in (routes.H,c.cpu_clock), 'wrong road route clocks')
             if fc==c.cpu_clock:
                 need(direction=='to' and kind=='setup' and (src,dst) in crossings, 'wrong road SH-4 issuer')
@@ -604,17 +618,17 @@ def city_route_timing(paths,names,incoming,outgoing,*,road=False):
         label = direction+'/'+kind
         value = routes.slack(margin)
         minima[label] = min(value,minima.get(label,value))
-    need(inventory('\t'.join([*k,*v]) for k,v in paths.items())==(ROAD_CONES if road else CITY_CONES)['path'],
+    need(inventory('\t'.join([*k,*v]) for k,v in paths.items())==(OPB_CONES if opb else ROAD_CONES if road else CITY_CONES)['path'],
          'changed City route through intermediate pins')
     result = {k:str(v) for k,v in minima.items()}
-    if road:
-        need(len(observed)==14 and {(a,z) for _,a,z,_ in observed}==crossings,
+    if road or opb:
+        need(len(observed)==(20 if opb else 14) and {(a,z) for _,a,z,_ in observed}==crossings,
              'missing SH-4 routing measurements')
         return result, sorted(observed)
     return result
 
 
-def city_route_function(net,names,*,road=False):
+def city_route_function(net,names,*,road=False,opb=False):
     """Match final register modes, G2 address steering and SH-4 store queue issue."""
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import CityLinks as c, PLL, inventory
 
@@ -635,18 +649,40 @@ def city_route_function(net,names,*,road=False):
             stem = name.partition('~')[0]
             bit = int(stem.split('[')[1][:-1])
             carrier = stem+('~DUPLICATE.comb' if '~DUPLICATE_' in name else '~.comb')
-            direct(pins,'d',carrier)
-            inputs = net.clocked(carrier,CLOCK,bypass=True)
+            if opb and bit in (0,5):
+                need(name==stem, 'unexpected routed G2 input')
+                inputs = pins
+            else:
+                direct(pins,'d',carrier)
+                inputs = net.clocked(carrier,CLOCK,bypass=True)
+                need(net.signal(pins['sclr'])==0 and net.signal(pins['ena'])==1,
+                     'wrong G2 receiver controls')
             data = MACHINE+'wdata[31]' if stem.endswith('write_data[31]') else MACHINE+f'addr[{bit+2}]'
-            if bit in ((4,5) if road else (2,4)):
+            if bit in ((3,4,5) if opb else (4,5) if road else (2,4)):
                 data += '~DUPLICATE'
             direct(inputs,'d',data)
             need(net.signal(inputs['ena'])==comb(MACHINE+'c2dma|write_reg~0') and
-                 net.signal(inputs['sclr'])==net.signal(pins['sclr'])==0 and net.signal(pins['ena'])==1,
+                 net.signal(inputs['sclr'])==0,
                  'wrong G2 register controls')
             g2.add(name)
         if name.startswith(c.vram+'region_snoop_line[') and name.endswith('~DUPLICATE'):
             replica.add(name.removesuffix('~DUPLICATE'))
+    if opb:
+        need(inventory(rows)==(48,'709d9bb245caa948f7abeef39d0c86dfbf61dc61e872aa21e9e7649afe55cf94'),
+             'different OPB register data, enable or clear')
+        net.replicas(replica|{MACHINE+f'addr[{i}]' for i in (5,6,7)},CLOCK)
+        # Store-queue selection stays registered on this placement.
+        sq = c.cpu+'bus_sq'
+        mux = MACHINE+'system_cpu|bus_mux|'
+        pins = net.clocked(sq,PLL+'~O_OUT_CLK0')
+        direct(pins,'d',c.cpu+'stage[19]')
+        net.clocked(c.cpu+'stage[19]',PLL+'~O_OUT_CLK0')
+        fetch = net.clocked(c.cpu+'bus_fetch',PLL+'~O_OUT_CLK0')
+        gate = c.cpu+'bus_fetch~0'
+        need(net.resolve(pins['ena'])==net.resolve(fetch['ena'])==(False,gate+'_combout',(gate,'combout')) and
+             net.signal(pins['sclr'])==net.signal(fetch['sclr'])==0 and
+             comb(mux+'mem_sq')==both(var(sq),inv(var(mux+'dma_owner'))), 'wrong registered store queue issue')
+        return {'registers':len(rows),'g2_receivers':len(g2),'snoop_replicas':len(replica),'sq_inputs':2}
     sq = c.cpu+'bus_sq~RTM'
     if road:
         need(inventory(rows)==(47,'c35a14659e03428fe07e66200ce38175934e553485b75e2c675f1424804d047d'),

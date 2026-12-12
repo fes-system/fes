@@ -100,6 +100,61 @@ class WetPvrNative(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(data)
 
+    def test_opb_requires_all_paired_crossings_and_the_exact_mux_grants(self):
+        from boards.de25nano.dreamcast import signoff as s, wet_pvr_folded_physical as f
+        c = f.OpbLinks
+        paths, routing = {}, []
+        self.assertEqual(len(set(c.pairs)), 31)
+        self.assertEqual(len(set(c.bus)), 23)
+        for i, (a, z) in enumerate(c.bus + c.routing):
+            direction, kind = c.analyses[i] if i<len(c.bus) else ('to', 'setup')
+            target = a if direction=='from' else z
+            for j, corner in enumerate(sorted(f.CORNERS)):
+                entry = a, z, '0.080', c.cpu_clock if a==c.send else f.BUS, f.BUS
+                paths[corner, 'paired', str(c.pairs.index((a,z))), kind] = entry
+                paths[corner, direction, target, kind] = ('other', z) if i<8 and j else entry
+                if i>=len(c.bus):
+                    routing.append([corner, a, z, entry[2]])
+        timing = f.road_bus_paths(paths, sorted(routing), opb=True)
+        self.assertEqual(len(timing), 68)
+        with self.assertRaises(ValueError):
+            f.road_bus_paths(paths, sorted(routing[:-1]), opb=True)
+        key = sorted(f.CORNERS)[0], 'paired', '0', 'setup'
+        paths[key] = (*c.bus[0], '0.081', f.BUS, f.BUS)
+        with self.assertRaises(ValueError):
+            f.road_bus_paths(paths, sorted(routing), opb=True)
+
+        clients = {s.PVR_MACHINE+'renderer.select_'+n for n in ('direct','port','scene','texture','writer')}
+        grants = dict.fromkeys((c.bank, c.snoop, c.table, c.third), clients)
+        links = dict(registers=c.roles, controller=c.ready, paths=728, readback_paths=160, async_loads=0,
+                     reply=dict(pins=512, reply_paths=1136), bus=timing)
+        self.assertEqual(len(s.city_bus_timings(links, grants, opb=True)), 68)
+        for bad in (dict(links, paths=552), dict(links, bus=timing[:-1]), dict(links, async_loads=1),
+                    dict(links, reply=dict(pins=511, reply_paths=1136)), dict(links, controller=s.CONTROLLER_COPY)):
+            with self.assertRaises(ValueError):
+                s.city_bus_timings(bad, grants, opb=True)
+        del grants[c.third]
+        with self.assertRaises(ValueError):
+            s.city_bus_timings(links, grants, opb=True)
+
+    def test_opb_owner_requires_identical_inputs_and_independent_fanout(self):
+        from boards.de25nano.dreamcast import signoff as s, wet_pvr_folded_physical as f
+        c = f.OpbLinks
+        inputs = {c.owner, s.PVR_MACHINE+'pvr_dma|state.REQUEST', s.PVR_MACHINE+'system_cpu|dmac|state[0]'}
+        inputs.update(f'i{i}' for i in range(345))
+        cones = {(c.owner,'IN'): inputs, (c.copy,'IN'): inputs.copy(),
+                 (c.owner,'OUT'): {c.owner,c.copy} | {f'f{i}' for i in range(9)},
+                 (c.copy,'OUT'): {c.transfer} | {f't{i}' for i in range(9905)}}
+        links = {'owners': {n: {k: list(f.inventory(cones[n,side])) for k,side in (('from','IN'),('to','OUT'))}
+                            for n in (c.owner,c.copy)}}
+        self.assertTrue(s.verify_channel_owner(cones, {c.copy}, road_links=links, opb=True))
+        for key, old in (((c.copy,'IN'),'i0'), ((c.owner,'OUT'),c.copy), ((c.copy,'OUT'),c.transfer),
+                         ((c.copy,'OUT'),'t0')):
+            altered = dict(cones)
+            altered[key] = (cones[key] - {old}) | {'other'}
+            with self.assertRaises(ValueError):
+                s.verify_channel_owner(altered, {c.copy}, road_links=links, opb=True)
+
     def test_road_fit_needs_matching_record_payload_and_both_reset_groups(self):
         from boards.de25nano.dreamcast import wet_routes_signoff as w
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import ROAD_ADVISORIES
