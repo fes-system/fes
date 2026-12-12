@@ -141,6 +141,7 @@ func startProgramAgent(
 		}, programNetworkBootOwner, bootID, nativefabric.TargetServiceOptions{
 			BootSwitch:         bootSwitch,
 			OnBootSwitchReboot: onBootSwitchReboot,
+			StorageExpander:    programStorageCtrl,
 		}, func(err error) {
 			fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
 		})
@@ -163,6 +164,7 @@ func startProgramAgent(
 			OTA:                  otaMgr,
 			BootSwitch:           bootSwitch,
 			OnBootSwitchReboot:   onBootSwitchReboot,
+			StorageExpander:      programStorageCtrl,
 			HDMI:                 hdmiCtrl,
 			Storage:              storageMetrics,
 			Watchdog:             wdtSup,

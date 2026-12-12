@@ -1617,9 +1617,10 @@ void TestHdmiPrShellSocketLifecycleAndTier2Handoff()
 	Contains(r.line, "\"ok\":true");
 	Contains(r.line, "\"hdmi_pr_shell\":{\"supported\":true,\"active\":false");
 
-	r = rpc(R"({"protocol":2,"operation":"hdmi_pr_shell_start","bundle_path":"/tmp/pr-shell"})");
+	r = rpc(R"({"protocol":2,"operation":"hdmi_pr_shell_start","bundle_path":"/tmp/pr-shell","package_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"})");
 	Contains(r.line, "\"ok\":true");
 	Contains(r.line, "\"active\":true");
+	Contains(r.line, "\"package_id\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"");
 	Contains(r.line, "\"active_persona\":\"idle\"");
 
 	r = rpc(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"486sx","requires_hps_window":true})");

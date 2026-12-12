@@ -1734,7 +1734,7 @@ public:
 	{
 		if (!result) return Invalid("missing HDMI+PR shell status output");
 		if (request.action == HdmiPrShellAction::status) {
-			if (!request.bundle_path.empty() || !request.persona.empty() || request.requires_hps_window)
+			if (!request.bundle_path.empty() || !request.package_id.empty() || !request.persona.empty() || request.requires_hps_window)
 				return Invalid("HDMI+PR shell status takes no parameters");
 			return hardware_.GetHdmiPrShellStatus(result);
 		}
@@ -1742,16 +1742,19 @@ public:
 		case HdmiPrShellAction::status:
 			break;
 		case HdmiPrShellAction::start:
-			if (!ValidAbsolutePath(request.bundle_path) || !request.persona.empty() || request.requires_hps_window)
-				return Invalid("HDMI+PR shell start requires an absolute bundle_path");
+			if (!request.persona.empty() || request.requires_hps_window ||
+				(request.bundle_path.empty() && request.package_id.empty()) ||
+				(!request.bundle_path.empty() && !ValidAbsolutePath(request.bundle_path)) ||
+				(!request.package_id.empty() && !ValidPackageId(request.package_id)))
+				return Invalid("HDMI+PR shell start requires a valid bundle_path or package_id");
 			break;
 		case HdmiPrShellAction::switch_persona:
-			if (!request.bundle_path.empty() || !ValidShellPersona(request.persona))
+			if (!request.bundle_path.empty() || !request.package_id.empty() || !ValidShellPersona(request.persona))
 				return Invalid("HDMI+PR shell switch requires a valid persona");
 			break;
 		case HdmiPrShellAction::stop_to_idle:
 		case HdmiPrShellAction::shutdown:
-			if (!request.bundle_path.empty() || !request.persona.empty() || request.requires_hps_window)
+			if (!request.bundle_path.empty() || !request.package_id.empty() || !request.persona.empty() || request.requires_hps_window)
 				return Invalid("HDMI+PR shell request carries unexpected parameters");
 			break;
 		}
@@ -1789,7 +1792,8 @@ public:
 		}
 
 		if (request.action == HdmiPrShellAction::start) {
-			const HardwareResult started = hardware_.StartHdmiPrShell(request.bundle_path, 20000, result);
+			const HardwareResult started = hardware_.StartHdmiPrShell(
+				request.bundle_path, request.package_id, 20000, result);
 			if (started.error.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);

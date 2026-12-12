@@ -321,9 +321,15 @@ production MENU integration and timing acceptance remain open.
 
 `OpenDe25HdmiPrShellBundle` (`src/native/de25_hdmi_pr_shell.cpp`) owns raw
 directory and descriptor opening for sealed `de25-hdmi-pr-shell-v1` bundles
-(read-only, `O_NOFOLLOW`, SHA-256 `Recheck()`, STA timing admission, and POF0
-validation). `De25HdmiPrShellSession` (`src/native/de25_hdmi_pr_shell_session.cpp`)
-holds no raw file or MMIO descriptors and orchestrates:
+(read-only, `O_NOFOLLOW`, SHA-256 `Recheck()`, STA timing admission, POF0
+validation, optional `signature.json` Ed25519 metadata/digest validation, and
+trusted-root confinement + `expected_package_id` enforcement when called via the
+daemon `ProductionHardware` overload across
+`/usr/share/mister-runtime/hdmi-pr-shells`,
+`/run/fogcast/fesdata3/hdmi-pr-shells`, and
+`/tmp/fogcast-development/hdmi-pr-shells`). `De25HdmiPrShellSession`
+(`src/native/de25_hdmi_pr_shell_session.cpp`) holds no raw file or MMIO
+descriptors and orchestrates:
 
 1. `Start`: programs `shell.core.rbf` and `persona_idle.rbf` (`0xc0030001`) via
    `FpgaManager::ProgramTwoTierSlot`, then binds/activates/configures/enables

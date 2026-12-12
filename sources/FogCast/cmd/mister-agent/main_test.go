@@ -837,3 +837,30 @@ func TestStartupJoinsPackageRecoveryOnCacheFailure(t *testing.T) {
 		t.Fatal("startup returned while package recovery remained active")
 	}
 }
+
+func TestOpenHdmiPrShellStoreConfiguresTrustPolicyAndFallbackRoot(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "shells")
+	factoryDir := filepath.Join(t.TempDir(), "factory")
+	keyHex := strings.Repeat("11", 32)
+	opts, store, err := openHdmiPrShellStore(agentconfig.Config{
+		HdmiPrShellTrustKeys:        []string{keyHex},
+		HdmiPrShellRequireSignature: false,
+	}, false, dir, factoryDir)
+	if err != nil {
+		t.Fatalf("openHdmiPrShellStore: %v", err)
+	}
+	if !opts.RequireSignature || len(opts.TrustedKeys) != 1 || !store.PolicyRequired() {
+		t.Fatalf("expected PolicyRequired when trust keys are configured (opts=%+v)", opts)
+	}
+	inv, err := store.List(context.Background())
+	if err != nil || !inv.RequireSignature || len(inv.TrustedKeyIDs) != 1 {
+		t.Fatalf("inventory = %+v err=%v", inv, err)
+	}
+
+	badOpts, _, err := openHdmiPrShellStore(agentconfig.Config{
+		HdmiPrShellTrustKeys: []string{"bad-key"},
+	}, false, filepath.Join(t.TempDir(), "bad"), factoryDir)
+	if err == nil || !badOpts.RequireSignature {
+		t.Fatalf("expected invalid trust key to fail closed with RequireSignature=true, got err=%v opts=%+v", err, badOpts)
+	}
+}
