@@ -936,15 +936,25 @@ public:
 					}), interfaces.end());
 			}
 			activated.error = {};
-			busy_ = !result.error.ok();
+			const bool auto_start_cpu_hdmi =
+				result.error.ok() && !cpu_hdmi_active_ && SupportsCpuHdmiLocked();
+			busy_ = !result.error.ok() || auto_start_cpu_hdmi;
 		}
 		if (!result.error.ok())
 			return FinishLaunchFailure("load_core", info.system,
 				result.observed_core.empty() ? info.declared_core : result.observed_core,
 				result, &previous_status, &retained_owner);
-		condition_.notify_all();
-		Log("load_core", info.system, result.observed_core, "running");
-		MaybeAutoStartCpuHdmi(generation);
+		const bool auto_start_cpu_hdmi = [&]() {
+			std::lock_guard<std::mutex> lock(mutex_);
+			return busy_;
+		}();
+		if (auto_start_cpu_hdmi) {
+			Log("load_core", info.system, result.observed_core, "running");
+			MaybeAutoStartCpuHdmi(generation, true);
+		} else {
+			condition_.notify_all();
+			Log("load_core", info.system, result.observed_core, "running");
+		}
 		return {};
 	}
 
@@ -1575,10 +1585,22 @@ public:
 	}
 
 	Error CpuHdmiInternal(const CpuHdmiRequest& request, CpuHdmiStatus* result,
-		std::uint64_t expected_generation = 0)
+		std::uint64_t expected_generation = 0, bool caller_holds_busy = false)
 	{
-		if (!result) return Invalid("missing CPU HDMI status output");
+		if (!result) {
+			if (caller_holds_busy) {
+				std::lock_guard<std::mutex> lock(mutex_);
+				busy_ = false;
+				condition_.notify_all();
+			}
+			return Invalid("missing CPU HDMI status output");
+		}
 		if (request.action == CpuHdmiAction::status) {
+			if (caller_holds_busy) {
+				std::lock_guard<std::mutex> lock(mutex_);
+				busy_ = false;
+				condition_.notify_all();
+			}
 			*result = cpu_hdmi_.Status();
 			return {};
 		}
@@ -1588,9 +1610,12 @@ public:
 			std::string pkg_id;
 			{
 				std::unique_lock<std::mutex> lock(mutex_);
-				WaitForMenuFrame(lock);
-				if (busy_) return Busy("core lifecycle mutation is busy");
+				if (!caller_holds_busy) WaitForMenuFrame(lock);
+				if (!caller_holds_busy && busy_) return Busy("core lifecycle mutation is busy");
 				if (!cpu_hdmi_active_) {
+					if (caller_holds_busy) busy_ = false;
+					lock.unlock();
+					if (caller_holds_busy) condition_.notify_all();
 					*result = cpu_hdmi_.Status();
 					return {};
 				}
@@ -1629,8 +1654,14 @@ public:
 			condition_.notify_all();
 			return {};
 		}
-		if (request.cpu >= 64 || request.poll_us < 10 || request.poll_us > 5000)
+		if (request.cpu >= 64 || request.poll_us < 10 || request.poll_us > 5000) {
+			if (caller_holds_busy) {
+				std::lock_guard<std::mutex> lock(mutex_);
+				busy_ = false;
+				condition_.notify_all();
+			}
 			return Invalid("invalid CPU HDMI parameters");
+		}
 
 		bool cleanup_previous = false;
 		bool overlay_was_open = false;
@@ -1640,17 +1671,32 @@ public:
 		std::unique_ptr<CpuHdmiBackend> backend;
 		{
 			std::unique_lock<std::mutex> lock(mutex_);
-			WaitForMenuFrame(lock);
-			if (expected_generation != 0 && status_.generation != expected_generation)
+			if (!caller_holds_busy) WaitForMenuFrame(lock);
+			auto release_if_held = [&]() {
+				if (caller_holds_busy) {
+					busy_ = false;
+					lock.unlock();
+					condition_.notify_all();
+				}
+			};
+			if (expected_generation != 0 && status_.generation != expected_generation) {
+				release_if_held();
 				return {};
-			if (busy_ || !started_ || stopping_ || pending_fault_generation_ ||
-				status_.state != State::running_development)
+			}
+			if ((!caller_holds_busy && busy_) || !started_ || stopping_ || pending_fault_generation_ ||
+				status_.state != State::running_development) {
+				release_if_held();
 				return Busy("CPU HDMI requires an active core");
-			if (MenuFrameOutstanding())
+			}
+			if (!caller_holds_busy && MenuFrameOutstanding()) {
+				release_if_held();
 				return Busy("menu presentation is busy");
+			}
 			if (cpu_hdmi_active_ && cpu_hdmi_.Running()) {
 				if (SameCpuHdmiConfig(request, cpu_hdmi_active_request_)) {
+					if (caller_holds_busy) busy_ = false;
 					lock.unlock();
+					if (caller_holds_busy) condition_.notify_all();
 					*result = cpu_hdmi_.Status();
 					return {};
 				}
@@ -1658,13 +1704,17 @@ public:
 			} else {
 				cleanup_previous = cpu_hdmi_active_;
 			}
-			if (!SupportsCpuHdmiLocked())
+			if (!SupportsCpuHdmiLocked()) {
+				release_if_held();
 				return {ErrorCode::unsupported_target,
 					"active package does not support DE25 CPU HDMI capture path", "menu"};
+			}
 			overlay_was_open = status_.menu_display.available;
 			open_display = !hardware_.menu_display().available;
-			if (overlay_was_open && next_menu_generation_ == std::numeric_limits<std::uint64_t>::max())
+			if (overlay_was_open && next_menu_generation_ == std::numeric_limits<std::uint64_t>::max()) {
+				release_if_held();
 				return Invalid("menu generation exhausted");
+			}
 			core_gen = status_.generation;
 			menu_gen = status_.menu_display.generation;
 			pkg_id = status_.active_package.package_id;
@@ -1776,16 +1826,21 @@ public:
 		return desc.target.platform == "de25_nano" && has_session && has_capture;
 	}
 
-	void MaybeAutoStartCpuHdmi(std::uint64_t generation)
+	void MaybeAutoStartCpuHdmi(std::uint64_t generation, bool caller_holds_busy = false)
 	{
 		std::string system_name, core_name;
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			if (busy_ || !started_ || stopping_ || pending_fault_generation_ ||
+			if ((!caller_holds_busy && busy_) || !started_ || stopping_ || pending_fault_generation_ ||
 				status_.state != State::running_development ||
 				status_.generation != generation || cpu_hdmi_active_ ||
-				!SupportsCpuHdmiLocked())
+				!SupportsCpuHdmiLocked()) {
+				if (caller_holds_busy) {
+					busy_ = false;
+					condition_.notify_all();
+				}
 				return;
+			}
 			system_name = status_.system;
 			core_name = status_.core;
 		}
@@ -1799,7 +1854,7 @@ public:
 		req.realtime = true;
 		req.poll_us = 100;
 		CpuHdmiStatus ignored;
-		const Error err = CpuHdmiInternal(req, &ignored, generation);
+		const Error err = CpuHdmiInternal(req, &ignored, generation, caller_holds_busy);
 		if (!err.ok()) Log("cpu_hdmi", system_name, core_name, "auto_start", err);
 	}
 

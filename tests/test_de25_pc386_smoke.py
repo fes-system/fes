@@ -62,6 +62,48 @@ class Pc386SmokeTests(unittest.TestCase):
         self.assertFalse(smoke.timedemo_visible("969 frames"))
         self.assertIsNone(smoke.timedemo_result("969 frames 116.2 seconds"))
 
+    def test_quake_completion_falls_back_to_psm3_before_cropped_ocr(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.args = SimpleNamespace(console_timing=False, out=Path(tempfile.gettempdir()))
+        run.receipt = {"model": "pcp5"}
+        run.entry = Mock(return_value="bench")
+        run.boot = Mock()
+        run.dos_command = Mock(return_value=4.0)
+        run.command = Mock(return_value=10.0)
+        run.keys = Mock()
+        run.record = Mock()
+        run.stop = Mock()
+        run.sample_quake_audio = Mock(return_value=0)
+        run.record_quake_arm = Mock()
+        observed = {}
+
+        def fake_wait_for(name, predicate, timeout, *, timestamp=False):
+            if name.endswith("-console"):
+                frame = Path("console.png")
+                with patch.object(smoke, "tesseract", side_effect=[
+                    "$69 FRAMES 53.9 SECONDS 18.0 FPS",
+                    "969 FRAMES 53.9 SECONDS 18.0 FPS",
+                ]) as ocr, patch.object(smoke, "read_region") as region:
+                    observed["psm3_result"] = predicate(frame)
+                    observed["psm3_calls"] = ocr.call_args_list
+                    observed["psm3_region_calls"] = region.call_count
+                with patch.object(smoke, "tesseract", side_effect=[
+                    "$69 FRAMES",
+                    "$69 FRAMES",
+                ]), patch.object(smoke, "read_region", return_value="969 FRAMES 53.9 SECONDS") as region:
+                    observed["crop_result"] = predicate(frame)
+                    observed["crop_calls"] = region.call_args_list
+                return {"captured_by_monotonic": 58.0}
+            return {}
+
+        run.wait_for = Mock(side_effect=fake_wait_for)
+        run.quake("sound_off")
+        self.assertEqual(observed["psm3_result"], {"timedemo_complete": True})
+        self.assertEqual(observed["psm3_calls"], [call(Path("console.png"), 6), call(Path("console.png"), 3)])
+        self.assertEqual(observed["psm3_region_calls"], 0)
+        self.assertEqual(observed["crop_result"], {"timedemo_complete": True})
+        self.assertEqual(observed["crop_calls"], [call(Path("console.png"), "crop=iw*0.85:ih*0.95:iw*0.07:0,scale=1280:-1", 6)])
+
     def test_model_is_bound_to_package_manifest(self):
         for model, description in (("486sx", "Standard DE25 pc386: CPU as a 486SX (I486 = 1)"),
                                    ("486dx", "Standard DE25 pc386: the i486DX (387 on)")):

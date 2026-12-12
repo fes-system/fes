@@ -474,8 +474,10 @@ class Smoke:
 
         def complete(frame):
             screen = tesseract(frame, 6)
+            if not timedemo_visible(screen):
+                screen = tesseract(frame, 3)
             if not timedemo_visible(screen) and arm:
-                screen = read_region(frame, "crop=iw*0.85:ih*0.62:iw*0.07:0,scale=1280:-1", 6)
+                screen = read_region(frame, "crop=iw*0.85:ih*0.95:iw*0.07:0,scale=1280:-1", 6)
             return {"timedemo_complete": True} if timedemo_visible(screen) else None
 
         completion = self.wait_for(f"{prefix}-console", complete, 210, timestamp=console_timing)
@@ -631,6 +633,20 @@ def main():
                 (args.out / "capture-failure-target.txt").write_text(reply.stdout)
             except (OSError, subprocess.SubprocessError) as error:
                 print(f"could not retain capture diagnostics: {error}", flush=True)
+        if smoke.launched:
+            try:
+                reply = subprocess.run(
+                    [args.kssh, args.kit,
+                     'RT=$(for d in /proc/[0-9]*; do [ "$(cat "$d/comm" 2>/dev/null)" = "mister-runtime" ] '
+                     '&& readlink -f "$d/exe" && break; done); '
+                     'echo "=== cpu-hdmi-status ==="; '
+                     'if [ -n "$RT" ]; then "$RT" cpu-hdmi-status || true; fi; '
+                     'echo "=== supervisor tail 60 ==="; '
+                     'tail -n 60 /run/fogcast/software/supervisor.log || true'],
+                    text=True, capture_output=True, timeout=15, check=True)
+                (args.out / "cpu-hdmi-failure-target.txt").write_text(reply.stdout)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"could not retain CPU HDMI diagnostics: {error}", flush=True)
     finally:
         if smoke.launched:
             try:

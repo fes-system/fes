@@ -3113,6 +3113,20 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
 	assert(st.state != "running");
 	assert(runtime.Stop().ok());
+
+	// Even with concurrent keyboard servicing, LoadCore retains busy_ into CPU HDMI auto-start
+	// so no worker can preempt auto-start between core run and CpuHdmiInternal.
+	rig.closed = false;
+	runtime.SetCpuHdmiBackendFactory([&] {
+		return std::unique_ptr<mister::CpuHdmiBackend>(new TestBackend(hardware, rig));
+	});
+	hardware.keyboard_steps_pending = 500;
+	assert(runtime.LoadCore("/fixture", pkg).ok());
+	hardware.keyboard_steps_pending = 0;
+	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
+	assert(st.state == "running");
+	assert(runtime.status().state == mister::State::running_development);
+	assert(runtime.Stop().ok());
 }
 #endif
 
