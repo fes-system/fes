@@ -6,7 +6,7 @@ module gapc_sh4_detail_tb #(parameter bit ONE_HOT_STAGE=1);
     logic [3:0] mem_wstrb,fault,trace_gapk_cpu_detail;
     logic [31:0] mem_addr,mem_rdata,retired_pc;
     logic [6:0] trace_gapk_cpu_base,unused_wram;
-    logic [1:0] trace_gapk_data_wait;
+    logic [1:0] trace_gapk_data_wait,trace_gapk_ifill;
     logic [31:0] image [0:63];
     fes_sh4 #(.RESET_PC(0),.RESET_CCR(16'h0101),.STOP_ON_RESET_EXCEPTION(1),
               .ONE_HOT_STAGE(ONE_HOT_STAGE),.STREAM_WRAM_REFILL(1)) cpu(
@@ -18,7 +18,7 @@ module gapc_sh4_detail_tb #(parameter bit ONE_HOT_STAGE=1);
         .mem_addr,.mem_wstrb,.mem_wdata(),.mem_rvalid,.mem_r_last,.mem_rdata,
         .retired,.retired_pc,.fault,.fault_pc(),
         .trace_gapk_cpu_base,.trace_gapk_cpu_wram(unused_wram),.trace_gapk_cpu_detail,
-        .trace_gapk_data_wait,.trace_gapk_irq_take(),.trace_gapk_sleep_exit());
+        .trace_gapk_data_wait,.trace_gapk_ifill,.trace_gapk_irq_take(),.trace_gapk_sleep_exit());
 
     logic [2:0] beats_left;
     logic [5:0] next_word;
@@ -69,8 +69,29 @@ module gapc_sh4_detail_tb #(parameter bit ONE_HOT_STAGE=1);
         !unused_wram[5] && !(cpu.bus_state!=0 && !cpu.bus_fetch && !cpu.bus_sq) &&
         !cpu.data_bus_request;
     logic [15:0] core_seen;
+    int entries,body,started,completed,cancelled;
     always @(posedge clk) if (!reset) begin
         assert(fault==0);
+        if (trace_gapk_cpu_base[6]) begin
+            case (cpu.pc)
+                32'h8c12cb98: begin
+                    assert(trace_gapk_cpu_detail==2);
+                    entries<=entries+1;
+                end
+                32'h8c12cb9a,32'h8c12cb9c,32'h8c12cb9e,32'h8c12bf50,32'h8c12bf52: begin
+                    assert(trace_gapk_cpu_detail==1);
+                    body<=body+1;
+                end
+                default: assert(trace_gapk_cpu_detail==0);
+            endcase
+        end
+        assert(started-completed-cancelled inside {0,1});
+        case (trace_gapk_ifill)
+            1: started<=started+1;
+            2: completed<=completed+1;
+            3: cancelled<=cancelled+1;
+            default: ;
+        endcase
         assert(internal_wait==(trace_gapk_cpu_base==0 && !unused_wram[5] && trace_gapk_cpu_detail==6));
         if (internal_wait) begin
             assert(trace_gapk_data_wait<3);
@@ -129,6 +150,10 @@ module gapc_sh4_detail_tb #(parameter bit ONE_HOT_STAGE=1);
         emit('h2a,16'hd618); emit('h2c,16'h6262); // P2 uncached load
         emit('h2e,16'hd618); emit('h30,16'h6262); // instruction-cache array read
         emit('h32,16'hd618); emit('h34,16'h6262); // UBC register read
+        emit('h36,16'hd81c); emit('h38,16'h482b); // load 0xa8 then JMP @R8
+        image['ha8/4]=32'h8c12cb98;
+        emit('h9c,16'hb9d8); // BSR 8c12bf50, PR=8c12cba0
+        emit('h50,16'h000b); // RTS, followed by its slot
         image['h80/4]='ha0;
         image['h84/4]=32'h0c0000c0; image['h88/4]=32'h0c0000e0;
         image['h8c/4]=32'hac000060; image['h90/4]=32'hf1000000; image['h94/4]=32'hff200000;
@@ -152,6 +177,11 @@ module gapc_sh4_detail_tb #(parameter bit ONE_HOT_STAGE=1);
         assert(core_seen[3] && core_seen[5] && core_seen[6] && core_seen[7] && core_seen[10] && core_seen[11]);
         $display("PASS executing SH-4 opcode attribution, FSRRA=%0d wait clocks, core states=%h, onehot=%0d",
                  waits[0],core_seen,ONE_HOT_STAGE);
+        // The instruction before entry, both delay slots, and the shared
+        // helper must be classified on their own COMMIT edges.
+        do @(negedge clk); while (!(retired && retired_pc==32'h8c12bf52));
+        assert(entries==1 && body==5 && completed>=4);
+        $display("PASS callback and I-cache starts=%0d completed=%0d cancelled=%0d",started,completed,cancelled);
         $finish;
     end
     initial begin

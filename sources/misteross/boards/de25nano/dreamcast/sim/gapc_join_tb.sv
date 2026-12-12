@@ -23,7 +23,7 @@ module gapc_join_tb;
     logic [6:0] cpu_roles;
     logic [6:0] cpu_wram;
     logic [3:0] cpu_detail;
-    logic [1:0] cpu_data_wait;
+    logic [1:0] cpu_data_wait,cpu_ifill;
     logic [9:0] wram_context;
     logic [2:0] wram_phase;
     logic [3:0] wram_tag;
@@ -108,12 +108,13 @@ module gapc_join_tb;
         raster_end=1; pause_bus(); raster_end=0;
     endtask
 
-    int expected[204], slots;
+    int expected[216], slots;
     task automatic expect_slot(input int bucket, input logic [1:0] wait_phase);
         int band;
         band=slots>=2*BAND ? 2 : slots>=BAND ? 1 : 0;
         expected[64*band+bucket]++;
         expected[192+4*band+(bucket==54 ? int'(wait_phase) : 3)]++;
+        expected[204+4*band+int'(cpu_ifill)]++;
         slots++;
     endtask
     task automatic sample_pair(
@@ -124,11 +125,13 @@ module gapc_join_tb;
         input int first_bin,second_bin,
         input logic [3:0] first_detail=0,second_detail=0,
         input bit drop_sq_offer_inside_pair=0,
-        input logic [1:0] first_wait=0,second_wait=0
+        input logic [1:0] first_wait=0,second_wait=0,
+        input logic [1:0] first_fill=0,second_fill=0
     );
         wram_phase=phy; wram_tag=tag; cpu_wram=cpu; cpu_roles=first_role;
         cpu_detail=first_detail;
         cpu_data_wait=first_wait;
+        cpu_ifill=first_fill;
         expect_slot(first_bin,first_wait);
         @(posedge holly_clk);
         @(negedge cpu_clk);
@@ -139,6 +142,7 @@ module gapc_join_tb;
         cpu_detail=second_detail;
         if (drop_sq_offer_inside_pair) sq_offer=0;
         cpu_data_wait=second_wait;
+        cpu_ifill=second_fill;
         expect_slot(second_bin,second_wait);
         pause_bus();
         writer_done=0;
@@ -152,14 +156,14 @@ module gapc_join_tb;
         // DONE shared edge is FSRRA even with an overlapping owned AR/R.
         // The intervening edge still counts AR/R on the same adapter token.
         // The SQ offer falls between CPU edges, after the shared sample.
-        sample_pair(4,4'ha,7'h0a,7'h14,7'h04,32,16,0,9,1);
+        sample_pair(4,4'ha,7'h0a,7'h14,7'h04,32,16,0,9,1,0,0,1,0);
         sample_pair(0,0,0,0,0,54,54,6,6,0,1,2); // refill handoff then setup in band 0
         // The stock game asserts TA-only SOFTRESET to build the next list.
         pvr_soft_reset=3'b001;
-        sample_pair(6,4'ha,7'h0a,7'h04,7'h40,17,0); // post-R, then concurrent retirement
+        sample_pair(6,4'ha,7'h0a,7'h04,7'h40,17,6,0,2,0,0,0,0,2); // entry and completion at end of band
         pvr_soft_reset=0;
-        sample_pair(7,4'ha,7'h1a,7'h04,7'h04,18,18); // adapter tail on both slots
-        sample_pair(0,0,0,0,0,54,54,6,6,0,0,1); // cache return then refill handoff in band 1
+        sample_pair(7,4'ha,7'h1a,7'h04,7'h04,18,18,0,0,0,0,0,1,0); // start on band boundary
+        sample_pair(0,0,0,0,0,54,54,6,6,0,0,1,0,3); // data handoff and cancelled I-fill
         sample_pair(0,4'h0,7'h1a,7'h04,7'h04,19,19); // CPU tail without active adapter
         sample_pair(3,4'hb,7'h0b,7'h04,7'h04,23,23); // victim AW/W service
         sample_pair(4,4'hb,7'h0b,7'h04,7'h04,24,24); // victim B
@@ -168,15 +172,15 @@ module gapc_join_tb;
         sample_pair(4,4'hc,7'h0c,7'h04,7'h04,29,29); // ordinary store, not a victim
         sample_pair(0,0,0,7'h10,7'h00,33,54,1,6,0,1,2); // FTRV wins, then setup in band 2
         sample_pair(0,0,0,7'h02,0,4,54,6,6,0,1,0); // PIO wins over a local wait, then cache return
-        sample_pair(0,0,0,7'h50,7'h00,0,63,0,15); // retire wins over FP, last slot is core_other
+        sample_pair(0,0,0,7'h50,7'h40,2,0,1,0,0,0,0,1,0); // body then outside, fill spans START
 
         // The START edge is excluded, even when its sampled token is bad.
-        accepted_start=1; wram_phase=4; wram_tag=4'h2; cpu_wram=7'h0a; cpu_roles=7'h14; cpu_detail=0;
+        accepted_start=1; wram_phase=4; wram_tag=4'h2; cpu_wram=7'h0a; cpu_roles=7'h14; cpu_detail=0; cpu_ifill=2;
         pause_bus();
-        accepted_start=0; wram_phase=0; wram_tag=0; cpu_wram=0; cpu_roles=0;
+        accepted_start=0; wram_phase=0; wram_tag=0; cpu_wram=0; cpu_roles=0; cpu_ifill=0;
         repeat(PACKET_READY) pause_bus();
         read_slot(8'hb0); assert(trace_value==32'h47504a32);
-        read_slot(8'hb7); assert(trace_value==32'h44575431);
+        read_slot(8'hb7); assert(trace_value==32'h50494631);
         check_health(1,0,0,0,0,1,1); // health does not consume this publication
         read_slot(8'hb1); assert(trace_value==1) else $fatal(1,"TA reset canceled the gap");
         read_slot(8'hb5); assert(trace_value==1); // writer request
@@ -190,7 +194,7 @@ module gapc_join_tb;
                                                            i,trace_value,expected[i]);
         end
         read_slot(8'h8d); assert(trace_value==0); // overread cannot alias a legacy word
-        read_slot(8'h8c); assert(trace_value==207);
+        read_slot(8'h8c); assert(trace_value==219);
         read_slot(8'hb2);
 
         // The original health reader stops after five words and cannot arm.

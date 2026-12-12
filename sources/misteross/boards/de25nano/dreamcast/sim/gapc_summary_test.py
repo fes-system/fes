@@ -2,7 +2,7 @@ import csv
 import io
 import unittest
 
-from gapc_summary import STARTS, summarize
+from gapc_summary import ACTIVITY, STARTS, summarize
 
 
 NAMES = ["retire", "operand_read_axi_first", "fpu_wait", "other_cpu", *[f"test{i}" for i in range(28)]]
@@ -14,11 +14,13 @@ DETAIL_HEADER = [f"sh4_b{band}_{name}" for band in STARTS for name in DETAIL]
 WAIT_HEADER = [f"sh4_b{band}_wait_{phase}" for band in STARTS for phase in ("cache_return", "refill_handoff", "request_setup")]
 
 
-def capture(*changes, detail=False, wait=False, omit=None):
+def capture(*changes, detail=False, wait=False, activity=False, omit=None):
     out = io.StringIO()
     header = HEADER + DETAIL_HEADER if detail else HEADER
     if wait:
         header += WAIT_HEADER
+    if activity:
+        header += [f"sh4_b{band}_{name}" for band in STARTS for name in ACTIVITY]
     header = [name for name in header if name != omit]
     writer = csv.DictWriter(out, header)
     writer.writeheader()
@@ -28,12 +30,40 @@ def capture(*changes, detail=False, wait=False, omit=None):
                    holly_ticks=18_500_000, b0_operand_read_axi_first=15_000_000,
                    b75_retire=15_000_000, b150_retire=7_000_000)
         row.update(patch)
+        if activity:
+            for band in STARTS:
+                key = f"sh4_b{band}_retire_outside"
+                if key in header and key not in patch:
+                    row[key] = row[f"b{band}_retire"] - row.get(f"sh4_b{band}_retire_callback", 0)
         writer.writerow(row)
     out.seek(0)
     return out
 
 
 class GapcSummaryTest(unittest.TestCase):
+    def test_retirement_difference_and_fills_across_boundaries(self):
+        first = {"sh4_b75_retire_callback": 20, "sh4_b75_callback_entries": 1,
+                 "sh4_b0_ifill_completed": 1, "sh4_b75_ifill_started": 1, "sh4_b150_ifill_cancelled": 1}
+        last = {"holly_ticks": 22_000_000, "b150_retire": 14_000_000,
+                "sh4_b150_retire_callback": 100, "sh4_b150_ifill_started": 1}
+        result = summarize(capture(first, last, detail=True, wait=True, activity=True))["mailbox_epochs"][7]
+        diff = result["activity_by_gap_duration"]["long_minus_near_mean_counts"]
+        self.assertEqual((diff["retired"], diff["retire_callback"], diff["retire_outside"]),
+                         (7_000_000, 80, 6_999_920))
+        self.assertEqual(result["activity_whole_gap"]["pooled_cancelled_fraction_of_outcomes"], 0.5)
+        self.assertIsNone(result["bands_by_start_ms"][0]["activity"]["pooled_callback_fraction"])
+        self.assertNotIn("activity_whole_gap", summarize(capture({}, detail=True, wait=True))["mailbox_epochs"][7])
+
+    def test_missing_and_impossible_activity(self):
+        config = dict(detail=True, wait=True, activity=True)
+        with self.assertRaisesRegex(ValueError, "detail header"):
+            summarize(capture({}, omit="sh4_b75_ifill_started", **config))
+        for bad in ({"sh4_b75_retire_outside": 0}, {"sh4_b0_callback_entries": 1}):
+            with self.assertRaisesRegex(ValueError, "retire split"):
+                summarize(capture(bad, **config))
+        with self.assertRaisesRegex(ValueError, "impossible I-cache"):
+            summarize(capture({"sh4_b0_ifill_started": 1, "sh4_b75_ifill_cancelled": 2}, **config))
+
     def test_epoch_and_exact_bands(self):
         report = summarize(capture({}, {"mailbox_epoch": 8, "dropped": 1}))["mailbox_epochs"]
         self.assertEqual(set(report), {7, 8})

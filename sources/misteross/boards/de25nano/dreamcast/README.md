@@ -546,9 +546,16 @@ The observer holds the adapter phase, owner, fault and overlap sample in the CPU
 after a shared edge, so both CPU slots use that exact sample.
 
 Retire, sleep, FP, SQ, PIO, instruction-fetch wait, decode/execute and
-residual slots close the rest of the same interval. GPJ2 refines two of those
-bins, without allowing either to override any other role:
+residual slots close the rest of the same interval. GPJ2 refines three of those
+bins while retaining the same CPU priority order.
 
+- `retire_callback` and `retire_outside` partition retirements on the original
+  COMMIT edge. The classifier samples the architectural PC at EXECUTE.
+  The stock City Escape loop includes even PCs in `8c12cb98..8c12cbb2`
+  and `8c12cbb8..8c12cbbe`. The two shared instructions at `8c12bf50`
+  and `8c12bf52` count only with PR `8c12cba0`. `callback_entries` counts
+  `8c12cb98` within the callback total. These are counts of instructions.
+  A gap can start or end partway through an iteration.
 - `fpu_wait` splits by the executing opcode captured at execute, not by the
   last retired PC or by prefetched instructions. The `fp_fsrra` and other
   opcode bins count `FP_WAIT` slots whose terminal result was not ready,
@@ -560,7 +567,7 @@ bins, without allowing either to override any other role:
   Data wait distinguishes an owned external operand bus, a queued operand
   request and neither. The internal bin is not a cache-hit counter.
 
-The DWT1 extension counts three phases of `core_data_wait_internal` on
+The PIF1 extension retains the three phases of `core_data_wait_internal` on
 the same CPU edge as the parent. Each band has its own counters.
 
 | Phase | Clocks counted inside the internal wait |
@@ -569,13 +576,23 @@ the same CPU edge as the parent. Each band has its own counters.
 | `wait_refill_handoff` | The operand cache has accepted word seven of an actual line refill. Count the following local DONE and, on a copy-back store miss, UPDATE. The final bus beat keeps its existing owner. |
 | `wait_request_setup` | The remaining local control clocks, including tag checks on hits and misses, victim-word preparation, local updates and UBC register service. `DATA_REQ` and an already queued or externally owned operand have their own original bins. |
 
+The I-cache independently bins every edge as no event, `ifill_started`
+(first accepted cacheable read), `ifill_completed` (accepted word seven),
+or `ifill_cancelled` (first flush of an outstanding fill, including between
+words). A flush wins over the last response. Hits, uncached requests, a
+flush before acceptance and draining a discarded reply contribute no event.
+A completed line need not be consumed. A line crossing a cut contributes
+each event to the band containing that edge. The reader checks that one
+possible initial occupancy explains all three bands with at most one live
+fill. A simultaneous retirement retains its own count.
+
 The legacy AXI/SQ and IRQ counters remain independent observations. Do not
 add them or the SH-4 detail to the 32-bin budget or read the residual as guest
 polling time.
 
 GAPC is off by default. For standalone simulation, generate the board mailbox
 wrapper with `python3 build.py sim --board-gdrom --gapc-diagnostic --output DIR`.
-Use the five diagnostic CPU, operand cache, bridge and AXI source overlays from that same
+Use the six diagnostic CPU, cache, bridge and AXI source overlays from that same
 output directory instead of compiling their stock copies. The generator and
 the managed synthesis verifier bind both the unchanged stock digests and the
 exact derived diagnostic bytes. The stock RTL, including the GD-ROM mailbox,
@@ -612,7 +629,7 @@ On an independently admitted fitted diagnostic image, `gapc-hps` emits raw CSV f
 to 60 seconds with a 5 ms delay between polls. It takes the nonblocking
 `/run/fes-dreamcast-trace.lock` lock. `gapc-hps --check-lock` checks this lock
 without accessing the FPGA. Once the diagnostic core is loaded,
-`gapc-hps --check-aperture` checks the same lock and the GPJ2 and DWT1 identities without
+`gapc-hps --check-aperture` checks the same lock and the GPJ2 and PIF1 identities without
 consuming a record. Run exactly one cooperating reader. Do not run frame/boot
 trace clients or swap the bitstream while collecting. The ordinary GD-ROM
 data service uses separate registers.
@@ -676,20 +693,23 @@ without reusing its token within the loaded image.
 The tagged diagnostic page keeps its 34 exact aliases on this image only.
 Under a pin, tagged `0x8c` rewinds the stream and reports the previous read
 count. Repeated `0x8d` selections return the two overlap counts followed
-by 64 words per band. The first 32 slots use the original order, with
-`fpu_wait` and `other_cpu` empty on the wire. The next 16 are FP opcode
-leaves and the final 16 are core-state leaves. The reader reconstructs the
-two parents in the original `b{0,75,150}_*` CSV columns and appends the
+by 64 words per band. Within the first 32 slots, offsets 0, 2 and 6 hold
+outside, callback except entry, and entry retirements respectively. The
+next 16 are FP opcode leaves and the final 16 are core-state leaves.
+The reader reconstructs retire, FP wait and other CPU totals in the
+original `b{0,75,150}_*` CSV columns and appends the
 leaves as `sh4_b{0,75,150}_*` columns. The mailbox source and address map
 are unchanged. The reader checks the GPJ2 identity, pin, interval length,
 all three band totals and their fold back into the coarse CPU counters.
 GPJ2 and older readers reject each other's aperture identity.
-While unpinned, tagged `0xb7` advertises `DWT1` (0x44575431). Under a pin
-it returns the original sequence. The first 194 stream words retain their
-GPJ2 layout. Words 194–205 append three groups of four in band order. Each
+While unpinned, tagged `0xb7` advertises `PIF1` (0x50494631). Under a pin
+it returns the original sequence. Readers reject a mismatched extension
+before acquiring a pin. Words 194–205 hold three groups of four in band order. Each
 group holds cache return, refill handoff, request setup and all other slots.
 The reader checks the first three against the independently counted internal
 wait in that band and all four against its duration before emitting the row.
+Words 206–217 hold three groups of four I-cache bins in the order above.
+All 218 words share the same record, pin and sequence.
 Without a pin, the same two adjunct selectors still contain health.
 Tagged `0x8c` rewinds the health stream and returns
 `0x4744` in the high halfword and the observer reset epoch in the low one.
@@ -716,7 +736,10 @@ exclusive buckets by their share of counted time in each band and keeps
 mailbox epochs separate. It checks the SH-4 splits against their parents
 and reports them by band and across the full gap. The `core_data_wait_internal`
 section reports each phase in milliseconds and as a fraction of that parent.
-Historical GPJ1 and GPJ2 CSVs retain only the detail measured by those captures.
+For PIF1, `activity_by_gap_duration` compares mean counts in 180 to under
+190 ms gaps and gaps of at least 220 ms within each epoch. It reports the
+difference only when both groups exist. Historical GPJ1 and GPJ2 CSVs
+retain only the detail measured by those captures.
 Compare against an uninstrumented stock capture
 before drawing a throughput conclusion. Off-board tests validate the counter
 and its readout, not the native cause of the gap.

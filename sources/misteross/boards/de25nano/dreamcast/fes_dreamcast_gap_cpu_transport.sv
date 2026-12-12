@@ -32,7 +32,8 @@ module fes_dreamcast_gap_cpu_transport #(
     output logic [31:0] trace_value
 );
     localparam int BASE_JOIN_WORDS = 3*64;
-    localparam int JOIN_WORDS = BASE_JOIN_WORDS+3*4;
+    localparam int FILL_OFFSET = BASE_JOIN_WORDS+3*4;
+    localparam int JOIN_WORDS = FILL_OFFSET+3*4;
     localparam int JOIN_BASE = 32;
     localparam int PACKET_WORDS = JOIN_BASE+JOIN_WORDS;
     localparam int STREAM_WORDS = 2+JOIN_WORDS;
@@ -274,7 +275,7 @@ module fes_dreamcast_gap_cpu_transport #(
     always_comb begin
         case (trace_index)
             8'hb0: trace_value=32'h47504a32; // GPJ2, the GPJ1 window with SH-4 detail
-            8'hb7: trace_value=pinned ? host_word : 32'h44575431; // DWT1 extension; sequence under pin
+            8'hb7: trace_value=pinned ? host_word : 32'h50494631; // PIF1 extension; sequence under pin
             8'hb1,8'hb3: trace_value=pinned ? lease : '0;
             8'hb2: trace_value=drops;
             8'h8c: trace_value=pinned ? 32'(cursor_report) : {16'h4744,health_epoch};
@@ -360,17 +361,12 @@ module fes_dreamcast_gap_cpu_transport #(
                             if (rx_index==27 &&
                                 ({1'b0,rx_irq_unique}+{1'b0,rx_data}>{1'b0,rx_irq_total})) rx_cpu_bad<=1;
                         end else begin
-                            // Check the original budget before reusing its accumulator
-                            // for the independently counted DATA_WAIT split and complement.
-                            if (rx_index==8'(JOIN_BASE+BASE_JOIN_WORDS)) begin
+                            // Validate each full-slot histogram before reusing
+                            // the accumulator for DATA_WAIT, then I-cache fills.
+                            if (rx_index inside {8'(JOIN_BASE+BASE_JOIN_WORDS),8'(JOIN_BASE+FILL_OFFSET)}) begin
                                 if (rx_join_sum!=40'(rx_cycles)) rx_cpu_bad<=1;
                                 rx_join_sum<=40'(rx_data);
                             end else rx_join_sum<=rx_join_sum+40'(rx_data);
-                            // Parent slots must be empty in every band. Their
-                            // detail leaves are the only on-wire contributors.
-                            if (rx_index<8'(JOIN_BASE+BASE_JOIN_WORDS) && rx_data!=0 &&
-                                rx_index[5:0] inside {6'(JOIN_BASE+2),6'(JOIN_BASE+6)})
-                                rx_cpu_bad<=1;
                         end
                     end
                 endcase

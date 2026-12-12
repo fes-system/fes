@@ -35,7 +35,13 @@ inline constexpr std::array<const char*,3> data_wait_names{
     "wait_cache_return", "wait_refill_handoff", "wait_request_setup",
 };
 inline constexpr unsigned data_wait_band_words=data_wait_names.size()+1; // fourth word is the complement
-inline constexpr unsigned joined_stream_words=2+band_starts.size()*(joined_band_words+data_wait_band_words);
+enum Activity : unsigned { Callback, Outside, Entries, FillStarted, FillCompleted, FillCancelled };
+inline constexpr std::array<const char*,6> activity_names{
+    "retire_callback", "retire_outside", "callback_entries",
+    "ifill_started", "ifill_completed", "ifill_cancelled",
+};
+inline constexpr unsigned fill_band_words=activity_names.size()-FillStarted+1;
+inline constexpr unsigned joined_stream_words=2+band_starts.size()*(joined_band_words+data_wait_band_words+fill_band_words);
 struct Record {
     std::uint32_t ordinal, done_request, holly_ticks, sequence, lease, dropped;
     std::array<std::uint32_t, 8> owner_cpu_slots{}; // each two slots represent one Holly edge
@@ -45,6 +51,7 @@ struct Record {
     std::array<std::array<std::uint32_t, joined_names.size()>,band_starts.size()> joined_cpu{};
     std::array<std::array<std::uint32_t, sh4_detail_names.size()>,band_starts.size()> sh4_detail_cpu{};
     std::array<std::array<std::uint32_t, data_wait_names.size()>,band_starts.size()> data_wait_cpu{};
+    std::array<std::array<std::uint32_t, activity_names.size()>,band_starts.size()> activity{};
 };
 struct ReadMisses {
     std::uint32_t no_publication=0, lost_pin=0;
@@ -208,8 +215,8 @@ template<class Mmio> void verify_aperture(Mmio& io) {
     if (io.read(0x30)!=0x47504a32)
         throw std::runtime_error("not the GPJ2 SH-4 detail aperture");
     io.write(0x2c, 0x474350b7); // unpinned capability, before acquiring the record
-    if (io.read(0x30)!=0x44575431)
-        throw std::runtime_error("GPJ2 internal DATA_WAIT capture requires the unpinned DWT1 extension");
+    if (io.read(0x30)!=0x50494631)
+        throw std::runtime_error("GPJ2 callback and I-cache capture requires the unpinned PIF1 extension");
 }
 template<class Mmio> std::optional<Record> poll_once(Mmio& io, ReadMisses& misses) {
     verify_aperture(io);
@@ -250,10 +257,11 @@ template<class Mmio> std::optional<Record> poll_once(Mmio& io, ReadMisses& misse
             std::uint64_t sum=0;
             for (unsigned bucket=0; bucket<joined_names.size(); ++bucket) {
                 const auto slots=read(0x8d);
-                if (bucket==joined_fp_wait || bucket==joined_other_cpu) invalid_bins|=slots!=0;
                 r.joined_cpu[band][bucket]=slots;
                 sum+=slots;
-                folded[coarse_join(bucket)]+=slots;
+                // The former FP and residual parent slots now refine retire.
+                const bool callback=bucket==joined_fp_wait || bucket==joined_other_cpu;
+                folded[callback ? Retired : coarse_join(bucket)]+=slots;
             }
             // Detail leaves replace two on-wire parents. Restore the original
             // CSV totals without counting these leaves twice in the budget.
@@ -267,6 +275,11 @@ template<class Mmio> std::optional<Record> poll_once(Mmio& io, ReadMisses& misse
             const auto need=band==2 ? remaining : std::min<std::uint64_t>(remaining,band_slots);
             invalid_bins|=sum!=need;
             if (sum==need) {
+                auto& counts=r.activity[band];
+                counts[Entries]=r.joined_cpu[band][joined_other_cpu]; // entry is a subset of callback
+                counts[Callback]=r.joined_cpu[band][joined_fp_wait]+counts[Entries];
+                counts[Outside]=r.joined_cpu[band][0];
+                r.joined_cpu[band][0]+=counts[Callback];
                 r.joined_cpu[band][joined_fp_wait]=static_cast<std::uint32_t>(fp_slots);
                 r.joined_cpu[band][joined_other_cpu]=static_cast<std::uint32_t>(core_slots);
             }
@@ -288,6 +301,26 @@ template<class Mmio> std::optional<Record> poll_once(Mmio& io, ReadMisses& misse
             invalid_bins|=internal!=r.sh4_detail_cpu[band][core_data_wait_internal] || internal+complement!=need;
             remaining-=need;
         }
+        // The I-cache has at most one outstanding fill. It may already be
+        // active at DONE or still be active at START. Across all cuts there
+        // must be a single initial occupancy explaining every band.
+        std::int64_t balance=0, low=0, high=0;
+        remaining=2ull*r.holly_ticks;
+        for (unsigned band=0; band<band_starts.size(); ++band) {
+            auto& counts=r.activity[band];
+            std::uint64_t total=read(0x8d); // no fill event on this CPU edge
+            for (unsigned i=FillStarted;i<counts.size();++i) {
+                counts[i]=read(0x8d);
+                total+=counts[i];
+            }
+            const auto need=band==2 ? remaining : std::min<std::uint64_t>(remaining,band_slots);
+            invalid_bins|=total!=need;
+            remaining-=need;
+            balance+=std::int64_t(counts[FillStarted])-counts[FillCompleted]-counts[FillCancelled];
+            low=std::min(low,balance);
+            high=std::max(high,balance);
+        }
+        invalid_bins|=high-low>1;
         invalid_bins|=read(0x8c)!=joined_stream_words;
         const auto still_held = read(0xb3);
         r.dropped=read(0xb2);

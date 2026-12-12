@@ -5,13 +5,44 @@ import argparse
 import csv
 import json
 from collections import defaultdict
-from statistics import median
+from statistics import mean, median
 
 STARTS = (0, 75, 150)
 BAND_SLOTS = 15_000_000
 CPU_SLOTS_PER_MS = 200_000
 DETAIL_GROUPS = {"fpu_wait": "fp_", "other_cpu": "core_"}
 WAIT_NAMES = {"wait_cache_return", "wait_refill_handoff", "wait_request_setup"}
+ACTIVITY = ("retire_callback", "retire_outside", "callback_entries",
+            "ifill_started", "ifill_completed", "ifill_cancelled")
+
+
+def activity_report(rows, names):
+    """Events are counts, even when they coincide with another CPU owner."""
+    data = {k: [r[names.index(k)] for r in rows] for k in ACTIVITY}
+    retired = sum(data["retire_callback"]) + sum(data["retire_outside"])
+    starts = sum(data["ifill_started"])
+    outcomes = sum(data["ifill_completed"]) + sum(data["ifill_cancelled"])
+    return {
+        "records": len(rows),
+        "median_counts": {k: median(v) for k, v in data.items()},
+        "mean_counts": {k: mean(v) for k, v in data.items()},
+        "pooled_callback_fraction": sum(data["retire_callback"]) / retired if retired else None,
+        "pooled_fill_starts_per_1000_retired": 1000 * starts / retired if retired else None,
+        "pooled_cancelled_fraction_of_outcomes": sum(data["ifill_cancelled"]) / outcomes if outcomes else None,
+    }
+
+
+def compare_gaps(rows, totals, names):
+    groups = {}
+    for label, lo, hi in (("180_to_under_190_ms", 180, 190), ("at_least_220_ms", 220, float("inf"))):
+        selected = [v for (ticks, *_), v in zip(rows, totals) if lo*100_000 <= ticks < hi*100_000]
+        groups[label] = activity_report(selected, names) if selected else {"records": 0}
+    near, long = groups.values()
+    if near["records"] and long["records"]:
+        delta = {k: long["mean_counts"][k] - near["mean_counts"][k] for k in ACTIVITY}
+        delta["retired"] = delta["retire_callback"] + delta["retire_outside"]
+        groups["long_minus_near_mean_counts"] = delta
+    return groups
 
 
 def detail_report(rows, names, groups):
@@ -45,11 +76,14 @@ def summarize(source):
     detail_names = [name[7:] for name in header if name.startswith("sh4_b0_")]
     detail_header = {name for name in header if name.startswith("sh4_b")}
     wait_names = {name for name in detail_names if name.startswith("wait_")}
+    events = set(detail_names).intersection(ACTIVITY)
+    if events and (events != set(ACTIVITY) or not wait_names or "retire" not in names):
+        raise ValueError("incomplete GPJ2 callback and I-cache detail header")
     if wait_names and (wait_names != WAIT_NAMES or "core_data_wait_internal" not in detail_names):
         raise ValueError("incomplete GPJ2 internal DATA_WAIT detail header")
     groups = {**DETAIL_GROUPS, **({"core_data_wait_internal": "wait_"} if wait_names else {})}
     if detail_header and (
-        len(detail_names) != 32 + len(wait_names) or not {"fp_fsrra", "core_other"}.issubset(detail_names)
+        len(detail_names) != 32 + len(wait_names) + len(events) or not {"fp_fsrra", "core_other"}.issubset(detail_names)
         or not DETAIL_GROUPS.keys() <= set(names)
         or any(sum(n.startswith(p) for n in detail_names) != 16 for p in DETAIL_GROUPS.values())
         or detail_header != {f"sh4_b{band}_{name}" for band in STARTS for name in detail_names}
@@ -68,6 +102,7 @@ def summarize(source):
             raise ValueError(f"bad GPJ1 interval at line {reader.line_num}")
         last_lease = lease
         remaining = ticks * 2
+        balance = low = high = 0
         data, detail = [], []
         for band in STARTS:
             need = remaining if band == 150 else min(BAND_SLOTS, remaining)
@@ -82,6 +117,14 @@ def summarize(source):
                 for parent, prefix in groups.items():
                     if min(bins) < 0 or sum(n for k, n in zip(detail_names, bins) if k.startswith(prefix)) != parents[parent]:
                         raise ValueError(f"GPJ2 SH-4 {parent} split mismatch at line {reader.line_num} band {band} ms")
+                if events:
+                    inside, outside, entries, started, completed, cancelled = (parents[k] for k in ACTIVITY)
+                    if inside + outside != parents["retire"] or entries > inside:
+                        raise ValueError(f"GPJ2 retire split mismatch at line {reader.line_num} band {band} ms")
+                    balance += started - completed - cancelled
+                    low, high = min(low, balance), max(high, balance)
+                    if high - low > 1 or started + completed + cancelled > need:
+                        raise ValueError(f"GPJ2 impossible I-cache fills at line {reader.line_num} band {band} ms")
                 detail.append(bins)
             remaining -= need
         by_epoch[epoch].append((ticks, dropped, data, detail))
@@ -107,8 +150,10 @@ def summarize(source):
                 ],
             }
             if detail_names:
-                bands[start]["sh4_detail"] = detail_report(
-                    [r[3][i] for r in rows if sum(r[2][i]) != 0], detail_names, groups)
+                samples = [r[3][i] for r in rows if sum(r[2][i]) != 0]
+                bands[start]["sh4_detail"] = detail_report(samples, detail_names, groups)
+                if events:
+                    bands[start]["activity"] = activity_report(samples, detail_names)
         epochs[epoch] = {
             "records": len(rows),
             "median_writer_to_start_ms": median(r[0] for r in rows) / 100_000,
@@ -116,8 +161,11 @@ def summarize(source):
             "bands_by_start_ms": bands,
         }
         if detail_names:
-            epochs[epoch]["sh4_detail_whole_gap"] = detail_report(
-                [[sum(col) for col in zip(*r[3])] for r in rows], detail_names, groups)
+            totals = [[sum(col) for col in zip(*r[3])] for r in rows]
+            epochs[epoch]["sh4_detail_whole_gap"] = detail_report(totals, detail_names, groups)
+            if events:
+                epochs[epoch]["activity_whole_gap"] = activity_report(totals, detail_names)
+                epochs[epoch]["activity_by_gap_duration"] = compare_gaps(rows, totals, detail_names)
     return {"scope": "Exclusive GPJ1 CPU slots. Do not add the independent legacy AXI/SQ marginals.",
             "mailbox_epochs": epochs}
 

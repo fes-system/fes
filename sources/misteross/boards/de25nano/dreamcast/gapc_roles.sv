@@ -44,6 +44,21 @@ module gapc_sh4_fp_opcode (
     endcase
 endmodule
 
+// The stock City Escape polling path has 18 local PCs and two instructions
+// in a shared helper. Only its call returning to 8c12cba0 belongs here.
+module gapc_callback_pc (
+    input logic [31:0] pc, pr,
+    output logic [1:0] kind
+);
+    always_comb begin
+        kind=0;
+        if (pc==32'h8c12cb98) kind=2;
+        else if ((!pc[0] && pc inside {[32'h8c12cb9a:32'h8c12cbb2],[32'h8c12cbb8:32'h8c12cbbe]}) ||
+                 (pc inside {32'h8c12bf50,32'h8c12bf52} && pr==32'h8c12cba0))
+            kind=1;
+    end
+endmodule
+
 module gapc_abort_role (
     input  logic cpu_abort,
     input  logic [2:0] pvr_soft_reset,

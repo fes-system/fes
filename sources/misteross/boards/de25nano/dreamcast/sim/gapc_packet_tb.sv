@@ -58,7 +58,9 @@ module gapc_packet_tb;
         aligned_join<=cpu_reset ? 0 : prior_join;
     end
     wire join_published,base_valid,wait_valid,join_saturated,join_read;
-    wire join_valid=base_valid || wait_valid;
+    logic fill_valid;
+    logic [26:0] fill_word;
+    wire join_valid=base_valid || wait_valid || fill_valid;
     wire join_counting,join_timeout;
     wire [5:0] join_status;
     wire [26:0] join_cycles,join_raw_word,wait_word;
@@ -78,7 +80,7 @@ module gapc_packet_tb;
     fes_dreamcast_gap_histogram #(.BUCKET_BITS(2),.BAND_CYCLES(BAND)) wait_bins(
         .clk(cpu_clk),.reset(cpu_reset),.cancel(gap_cancel),
         .begin_gap(gap_begin),.end_gap(gap_end),.bucket(aligned_join==54 ? 2'd1 : 2'd3),
-        .release_record(hist_release),.clear_status(1'b0),.read_word(join_read && join_index>=192),
+        .release_record(hist_release),.clear_status(1'b0),.read_word(join_read && join_index>=192 && join_index<204),
         .read_index(join_index[3:0]),.counting(wait_counting),.published(wait_published),
         .record_cycles(wait_cycles),.record_saturated(wait_saturated),.record_sequence(wait_sequence),
         .word_valid(wait_valid),.word_count(wait_word),.timed_out(wait_timeout),.status(wait_status));
@@ -89,7 +91,22 @@ module gapc_packet_tb;
         join_counting==hist_counting && join_timeout==hist_timeout);
     bit select_trace;
     int bad_fixture;
-    wire [26:0] join_word=wait_valid ? wait_word+27'(bad_fixture==6 && wait_word!=0) :
+    // Independent one-cycle response for the last twelve words. The real
+    // simultaneous event histogram is exercised by gapc_join_tb.
+    always_ff @(posedge cpu_clk) begin
+        fill_valid<=!cpu_reset && join_read && join_index>=204;
+        if (join_read) begin
+            case (join_index)
+                204: fill_word<=join_cycles<27'(BAND) ? join_cycles : 27'(BAND);
+                208: fill_word<=join_cycles<=27'(BAND) ? 0 :
+                    join_cycles<27'(2*BAND) ? join_cycles-27'(BAND) : 27'(BAND);
+                212: fill_word<=join_cycles<=27'(2*BAND) ? 0 : join_cycles-27'(2*BAND);
+                default: fill_word<=0;
+            endcase
+        end
+    end
+    wire [26:0] join_word=fill_valid ? fill_word+27'(bad_fixture==5 && fill_word!=0) :
+                           wait_valid ? wait_word+27'(bad_fixture==6 && wait_word!=0) :
                                       join_raw_word+27'(bad_fixture==4 && join_raw_word!=0);
     bit [7:0] selected_index,trace_index;
     wire [31:0] trace_value;
@@ -121,7 +138,7 @@ module gapc_packet_tb;
 
     bit measuring;
     int samples, owners[8], profile_words[16];
-    int joined_words[204];
+    int joined_words[216];
     int total_slots,physical_edges;
     logic [31:0] old_first;
     function automatic int priority_class;
@@ -152,6 +169,7 @@ module gapc_packet_tb;
             band=samples>=2*BAND ? 2 : samples>=BAND ? 1 : 0;
             joined_words[64*band+int'(raw_join)]++;
             joined_words[192+4*band+(raw_join==54 ? 1 : 3)]++;
+            joined_words[204+4*band]++;
             samples++;
             owners[raw_bucket]++;
             begin logic [2:0] slot; slot=3'(priority_class()); profile_words[{1'b0,slot}]++; end
@@ -173,7 +191,7 @@ module gapc_packet_tb;
             7'(64>>(stim%9)) | ((stim%5)==0 ? 7'd7 : 7'd0);
         raw_bucket<=3'(stim/2); // held per Holly pair
         // Case 5 has a correct total, but an unsplit parent on the wire.
-        raw_join<=bad_fixture==5 ? 6'd2 : (6'(stim) inside {6'd2,6'd6}) ? 6'd63 : 6'(stim);
+        raw_join<=6'(stim);
         holly_events <= writer_done ? 4'b1111 : accepted_start ? 4'b0000 : 4'(stim*3);
         irq_pattern <= (stim%5)==1;
         eligible_vblank <= (stim%3)!=0;
@@ -226,7 +244,7 @@ module gapc_packet_tb;
             #1ps;
             assert(trace_value==32'(joined_words[i])) else $fatal(1,"joined band/bucket %0d",i);
         end
-        select_slot(8'h8c); #1ps; assert(trace_value==206);
+        select_slot(8'h8c); #1ps; assert(trace_value==218);
         select_slot(8'hb3);
         #1ps;
         assert(trace_value==lease);
