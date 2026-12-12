@@ -132,7 +132,7 @@ module fes_sh4_bram_system #(
     output logic [95:0] trace_c2dma
 );
     // The private RAM has no competing master or read side effects.
-    logic valid, ready, rvalid, unused_mem_lock, cpu_mem_sq, mem_sq;
+    logic valid, ready, rvalid, unused_mem_lock, cpu_mem_sq, mem_sq, sq_posted;
     logic cpu_mem_valid, cpu_mem_ready, cpu_mem_rvalid, routed_rvalid;
     logic cpu_mem_read_line, cpu_mem_r_last;
     logic [3:0] unused_mem_rmask;
@@ -465,6 +465,9 @@ module fes_sh4_bram_system #(
 
     // Hold the selected source through stalls and to the end of its TA unit.
     assign sq_ta_selected = mem_sq && addr[28:23] inside {6'h20, 6'h24};
+    // The CPU's eighth accepted word commits the packet. Its remaining
+    // bridge beats and the partial staging slot must then survive watchdog.
+    wire abort_sq = (|unused_watchdog_reset) && !sq_posted;
     if (EXTERNAL_MEMORY && INTERNAL_HOLLY) begin : staged_sq
         // Prevent a subsequent CPU command (including SOFTRESET, STARTRENDER,
         // TA list init, DMA kick or VRAM PIO) from passing an accepted packet.
@@ -473,7 +476,7 @@ module fes_sh4_bram_system #(
         wire [1:0] source;
         assign pvr_source = pvr_source_t'(source);
         fes_dreamcast_sq_stage slot (
-            .clk, .reset, .abort_partial(|unused_watchdog_reset), .ta_reset(pvr_soft_reset[0]),
+            .clk, .reset, .abort_partial(abort_sq), .ta_reset(pvr_soft_reset[0]),
             .in_valid(sq_ta_valid), .in_ready(sq_ingress_ready), .in_line(addr[28:5]), .in_data(wdata),
             .existing_owned(pvr_owned), .existing_owner(pvr_owner), .sort_offer(sort_pvr_valid), .selected_source(source),
             .ordered_access, .order_block(sq_order_block),
@@ -805,7 +808,8 @@ module fes_sh4_bram_system #(
         .RESET_PC(EXTERNAL_MEMORY ? 32'ha000_0000 : 32'b0),
         .RESET_CCR(EXTERNAL_MEMORY ? 16'b0 : 16'h0103),
         .DOUBLE_CPU_CLOCK(DOUBLE_CPU_CLOCK), .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION),
-        .ONE_HOT_STAGE(ONE_HOT_STAGE), .STREAM_WRAM_REFILL(EXTERNAL_MEMORY && STREAM_WRAM_REFILL)
+        .ONE_HOT_STAGE(ONE_HOT_STAGE), .STREAM_WRAM_REFILL(EXTERNAL_MEMORY && STREAM_WRAM_REFILL),
+        .POST_TA_SQ(EXTERNAL_MEMORY && INTERNAL_HOLLY)
     ) system_cpu (
 `ifdef FES_DC_GAPC_DIAGNOSTIC
         .trace_gapk_cpu_base,.trace_gapk_irq_take,.trace_gapk_sleep_exit,.trace_gapk_bus_phase,
@@ -831,7 +835,7 @@ module fes_sh4_bram_system #(
 `ifdef FES_DC_GAPC_DIAGNOSTIC
         .trace_cpu_owner, .trace_gap_cpu_abort,
 `endif
-        .mem_valid(cpu_mem_valid), .mem_lock(unused_mem_lock), .mem_sq(cpu_mem_sq),
+        .mem_valid(cpu_mem_valid), .mem_lock(unused_mem_lock), .mem_sq(cpu_mem_sq), .sq_posted,
         .mem_read_line(cpu_mem_read_line), .mem_r_last(cpu_mem_r_last),
         .mem_rmask(cpu_mem_rmask), .mem_ready(cpu_mem_ready),
         .mem_addr(cpu_mem_addr), .mem_wstrb(cpu_mem_wstrb), .mem_wdata(cpu_mem_wdata),
@@ -915,7 +919,7 @@ module fes_sh4_bram_system #(
         // Decode the store queue at capture rather than feeding the SEND
         // strobe and the physical address back through PVR arbitration.
         logic sq_request, line_inflight, sq_fence_waited;
-        wire bridge_watchdog = INTERNAL_HOLLY && |unused_watchdog_reset;
+        wire bridge_watchdog = INTERNAL_HOLLY && abort_sq;
         // A fenced PVR request has not issued, even if the staged packet
         // has just drained. Do not let an aborted owner leave a ghost write.
         wire watchdog_abandon = bridge_watchdog &&

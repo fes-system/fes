@@ -226,8 +226,17 @@ With translation enabled, the UTLB supplies the destination and checks
 store permission for a queue write and read permission for queue PREF.
 MMUCR.SQMD can restrict queue access to supervisor mode.
 
-The core waits for the queue transfer to complete before retiring PREF.
-The shared-bus interface marks its eight ordered longword writes with
+The core retires PREF after the SH7091 accepts the eighth word. In the
+external-memory system with internal Holly, the SH7091 buffers one TA
+packet for the windows at `0x10000000` and `0x12000000`. It can start
+draining as soon as the first word arrives. Computation can overlap the
+drain, but later CPU bus and local peripheral requests and competing DMA
+bus requests wait for the last bridge acknowledgement. A watchdog reset
+discards a partial packet and preserves a complete one. A system reset
+discards both. Other destinations, including WRAM, acknowledge each word
+only when the bus accepts it.
+
+The shared-bus interface marks the eight ordered longword writes with
 `mem_sq`, sampled with an accepted request. No CPU instruction read
 interleaves the marked writes. An adapter can use the marker and beat
 address to assemble a native 32-byte transaction. Software must initialize
