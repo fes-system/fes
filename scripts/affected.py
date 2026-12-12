@@ -689,9 +689,9 @@ def fpga_cores(path):
         if len(parts) >= 4 and parts[2] == 'package':
             return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'DE25 package format implementation'
         if parts[2] == 'spectrum':
-            # C64 native and pc386 reuse the Spectrum transport derivation.
+            # C64 native and pc386 (so pcp5) reuse the Spectrum transport derivation.
             if parts[3:] == ('derive.py',):
-                return ('spectrum', 'c64', 'pc386'), 'DE25 Spectrum derivations, shared with C64 native and pc386'
+                return ('spectrum', 'c64', 'pc386', 'pcp5'), 'DE25 Spectrum derivations, shared with C64 native, pc386 and pcp5'
             return ('spectrum',), 'DE25 Spectrum integration and its derivations'
         if parts[2] == 'atari-st':
             # The PC/XT takes the ST's SDRAM clock and transport derivations.
@@ -713,7 +713,8 @@ def fpga_cores(path):
                 return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 standard machine PLL, shared with Dreamcast'
             return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 standard machine builder'
         if parts[2:] in (('ramtest', 'build.py'), ('ramtest', 'emif-b.tcl')):
-            return ('sh4',), 'DE25 bank B EMIF helpers the Dreamcast build loads'
+            # The ramtest producer suite tests these; the Dreamcast build loads them.
+            return ('de25-ramtest', 'sh4'), 'DE25 bank B EMIF helpers, shared with the Dreamcast build'
         if len(parts) >= 4 and parts[2] == 'shared-rtl':
             name = parts[3]
             if name in ('fes_menu_reader.v', 'fes_menu_video.v'):

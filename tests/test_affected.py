@@ -349,7 +349,7 @@ class AffectedTests(unittest.TestCase):
 
     def test_de25_machine_paths_select_their_machines(self):
         board = 'sources/misteross/boards/de25nano/'
-        for path, cores in (('spectrum/derive.py', ['c64', 'pc386', 'spectrum']), ('spectrum/spectrum-clocks.sdc', ['spectrum']),
+        for path, cores in (('spectrum/derive.py', ['c64', 'pc386', 'pcp5', 'spectrum']), ('spectrum/spectrum-clocks.sdc', ['spectrum']),
                             ('atari-st/derive.py', ['atari-st', 'pcxt']), ('atari-st/sim.py', ['atari-st']),
                             ('atari-st/build.py', ['atari-st']),
                             ('c64/derive.py', ['c64']), ('c64/c64-clocks.sdc', ['c64']),
@@ -361,7 +361,7 @@ class AffectedTests(unittest.TestCase):
                             ('producers/build_machine_package.py', ['atari-st', 'c64', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
                             ('machine/board.py', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'spectrum']),
                             ('machine/machine_pll.ip', ['atari-st', 'c64', 'pc386', 'pcp5', 'pcxt', 'sh4', 'spectrum']),
-                            ('ramtest/build.py', ['sh4']), ('ramtest/emif-b.tcl', ['sh4']),
+                            ('ramtest/build.py', ['de25-ramtest', 'sh4']), ('ramtest/emif-b.tcl', ['de25-ramtest', 'sh4']),
                             ('shared-rtl/fes_spectrum_core.v', ['spectrum']),
                             ('shared-rtl/fes_atari_st_core.v', ['atari-st']),
                             ('shared-rtl/fes_c64_core.v', ['c64']),
@@ -916,6 +916,15 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 with self.subTest(core=core, path=path):
                     self.assertTrue((board / path).exists(), path)
                     self.assertIn(core, graph(['sources/misteross/boards/de25nano/' + path])['cores'])
+        # What CI runs: shared inputs keep both families and every producer
+        # suite; the EMIF helpers run the ramtest and Dreamcast producer suites.
+        for path in ('scanout/build.py', 'machine/machine_pll.ip', 'shared-rtl/fes_menu_reader.v'):
+            with self.subTest(plan=path):
+                result = plan(['sources/misteross/boards/de25nano/' + path])
+                self.assertTrue({'pcp5', 'sh4'} <= set(result['cores']))
+                self.assertEqual(result['producer_tests'], 'all')
+        result = plan(['sources/misteross/boards/de25nano/ramtest/build.py'])
+        self.assertEqual(result['producer_tests'], {'families': ['de25-ramtest', 'sh4'], 'modules': []})
         # Dreamcast reads neither the ZX81 board nor the standard machine shell.
         for path in ('zx81/build.py', 'machine/board.py', 'shared-rtl/fes_menu_control.v',
                      'shared-rtl/fes_firmware_upload.v', 'shared-rtl/fes_computer_mailbox.v'):
