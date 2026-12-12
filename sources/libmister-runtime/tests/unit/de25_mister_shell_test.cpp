@@ -199,8 +199,7 @@ void TestDisplayChannelExchangesOneCommandAtATime()
 {
 	FakeShell fake;
 	FixedClock clock;
-	De25MisterShellMmio registers(fake);
-	De25MisterShellDisplay display(registers, clock);
+	De25MisterShellDisplay display(fake, clock);
 	std::uint16_t response = 0;
 	assert(display.Exchange(0x21, 3, 0x1234, 100, &response).ok());
 	assert(fake.displays == std::vector<std::uint32_t>({0x21031234u}) && response == (0x1234 ^ 0x5a5a));
@@ -221,8 +220,7 @@ void TestAnAmbiguousDisplayCommandPoisonsUntilTheShellIsIdle()
 		mutable std::uint64_t now = 0;
 	} clock;
 	FakeShell fake;
-	De25MisterShellMmio registers(fake);
-	De25MisterShellDisplay display(registers, clock);
+	De25MisterShellDisplay display(fake, clock);
 	const CoreDescriptor descriptor = Descriptor();
 	std::uint16_t response = 0;
 	// The deadline arrives while the command is still in flight.
