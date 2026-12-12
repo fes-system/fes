@@ -10,6 +10,7 @@ import (
 	"math"
 	"sync"
 	"sync/atomic"
+	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol"
 	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
@@ -45,6 +46,7 @@ type MenuSession struct {
 	storageAttempted          bool
 	storageResumed            bool
 	nextAttempted             bool
+	skipArenaReadback         bool
 }
 
 // MenuSessionReturn exists only after independent secure master-stop, exact
@@ -60,10 +62,16 @@ type MenuSessionReturn struct {
 }
 
 func (v *HPSContextVerifier) OpenMenuSession(ctx context.Context, control, access []byte, transfer *ConfigurationTransfer, limits scanout.MenuLimits) (session *MenuSession, err error) {
-	return v.openMenuSession(ctx, ctx, control, access, transfer, limits, nil)
+	return v.openMenuSession(ctx, ctx, control, access, transfer, limits, nil, nil, false)
 }
 
-func (v *HPSContextVerifier) openMenuSession(ctx, lifetime context.Context, control, access []byte, transfer *ConfigurationTransfer, limits scanout.MenuLimits, program *selectedProgram) (session *MenuSession, err error) {
+// OpenMenuSessionWithConverter opens a MenuSession wired to an optional
+// parallel RGBABandConverter (such as an smp.Pool) for direct slot conversion.
+func (v *HPSContextVerifier) OpenMenuSessionWithConverter(ctx context.Context, control, access []byte, transfer *ConfigurationTransfer, limits scanout.MenuLimits, converter scanout.RGBABandConverter) (session *MenuSession, err error) {
+	return v.openMenuSession(ctx, ctx, control, access, transfer, limits, nil, converter, false)
+}
+
+func (v *HPSContextVerifier) openMenuSession(ctx, lifetime context.Context, control, access []byte, transfer *ConfigurationTransfer, limits scanout.MenuLimits, program *selectedProgram, converter scanout.RGBABandConverter, skipArenaReadback bool) (session *MenuSession, err error) {
 	if v == nil || ctx == nil || lifetime == nil || limits.Validate() != nil {
 		return nil, scanout.ErrReaderArgument
 	}
@@ -103,7 +111,8 @@ func (v *HPSContextVerifier) openMenuSession(ctx, lifetime context.Context, cont
 	comparison := new(arenaComparison)
 	if !v.readerMemoryReady || v.menuMemory == nil || v.readerMemoryRegion == nil ||
 		v.readerMemoryRegion.Address != v.menuMemory.CPUBase || uint64(len(v.readerMemoryRegion.Bytes)) != v.menuMemory.ArenaBytes ||
-		v.readerMemoryRegion.OrderFrameStores == nil || !comparison.equal(v.readerMemoryRegion.Bytes, v.menuExpected) {
+		v.readerMemoryRegion.OrderFrameStores == nil || len(v.menuExpected) != len(v.readerMemoryRegion.Bytes) ||
+		(!skipArenaReadback && !comparison.equal(v.readerMemoryRegion.Bytes, v.menuExpected)) {
 		return nil, errors.New("native menu: fresh full pinned arena required")
 	}
 	if transfer == nil || transfer.binding == nil {
@@ -146,7 +155,7 @@ func (v *HPSContextVerifier) openMenuSession(ctx, lifetime context.Context, cont
 		}
 	}
 	s := &MenuSession{storage: b.handoff, comparison: comparison, verifier: v, region: v.readerMemoryRegion, bytes: v.readerMemoryRegion.Bytes, source: source, opened: source.Bridges,
-		bridges: &FirmwareBridges{cpu: cpu}, context: lifetime, operationContext: ctx, controlSHA: sha256.Sum256(control), accessSHA: sha256.Sum256(access)}
+		bridges: &FirmwareBridges{cpu: cpu}, context: lifetime, operationContext: ctx, controlSHA: sha256.Sum256(control), accessSHA: sha256.Sum256(access), skipArenaReadback: skipArenaReadback}
 	s.self = s
 	session = s
 	v.menuSession = s
@@ -203,8 +212,9 @@ func (v *HPSContextVerifier) openMenuSession(ctx, lifetime context.Context, cont
 		return session, err
 	}
 	s.port.set(0, 0, 0)
+	s.port.check = func() error { return s.check(s.operationContext) }
 	s.memory = &menuFrameMemory{session: s}
-	hooks := scanout.MenuHooks{IO: s.port, Memory: s.memory, Owns: func() error { return s.check(s.operationContext) }}
+	hooks := scanout.MenuHooks{IO: s.port, Memory: s.memory, Owns: func() error { return s.check(s.operationContext) }, BandConverter: converter}
 	// The session enforces caller cancellation during frames; independent Close
 	// uses a new bounded operation even when that caller context has expired.
 	s.presenter, err = scanout.NewMenuPresenter(context.Background(), hooks, identity, 1, uint32(v.menuMemory.BusBase), limits)
@@ -247,6 +257,19 @@ func (s *MenuSession) check(ctx context.Context) error {
 	return s.progress()
 }
 
+func (s *MenuSession) checkFast(ctx context.Context) error {
+	if ctx == nil {
+		return scanout.ErrReaderArgument
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.checkRegion(); err != nil {
+		return err
+	}
+	return s.progress()
+}
+
 func (s *MenuSession) progress() error {
 	if s.serviceInput == nil {
 		return nil
@@ -259,6 +282,9 @@ func (s *MenuSession) progress() error {
 func (s *MenuSession) checkArena() error {
 	if err := s.checkRegion(); err != nil {
 		return err
+	}
+	if s.skipArenaReadback {
+		return s.progress()
 	}
 	// Read every arena byte afresh through private scratch, including both
 	// slots and their padding. No hash or earlier comparison substitutes for it.
@@ -312,7 +338,13 @@ func (s *MenuSession) presentFrame(ctx context.Context, frame *stdimage.RGBA, se
 		}
 	}()
 	s.operationContext = ctx
-	if err = s.check(ctx); err != nil {
+	selfCheckedFast := s.skipArenaReadback && s.port.SelfCheckedBatch()
+	if selfCheckedFast {
+		err = s.checkFast(ctx)
+	} else {
+		err = s.check(ctx)
+	}
+	if err != nil {
 		return result, err
 	}
 	if err = s.checkArena(); err != nil {
@@ -339,7 +371,12 @@ func (s *MenuSession) presentFrame(ctx context.Context, frame *stdimage.RGBA, se
 		s.memory.ready || s.memory.written != 3686400 {
 		return result, errors.New("native menu: incomplete or foreign frame result")
 	}
-	if err = s.check(ctx); err != nil {
+	if selfCheckedFast {
+		err = s.checkFast(ctx)
+	} else {
+		err = s.check(ctx)
+	}
+	if err != nil {
 		return result, err
 	}
 	if err = s.checkArena(); err != nil {
@@ -419,6 +456,34 @@ type menuFrameMemory struct {
 }
 
 func (m *menuFrameMemory) Size() uint64 { return scanout.MenuArenaBytes }
+
+// DirectSlot exposes the active scanout slot and shadow mirror bases so parallel
+// worker CPUs can convert 1280x720 bands in one pass without intermediate scratch.
+func (m *menuFrameMemory) DirectSlot(slot uint32) (dstBase uintptr, mirrorBase uintptr, size uint64, ok bool) {
+	s := m.session
+	if s == nil || !m.ready || slot != m.slot || slot > 1 || m.written != 0 || s.checkRegion() != nil {
+		return 0, 0, 0, false
+	}
+	base := uint64(slot) * (4 << 20)
+	if base+3686400 > uint64(len(s.bytes)) || len(s.verifier.menuExpected) != len(s.bytes) {
+		return 0, 0, 0, false
+	}
+	var mirror uintptr
+	if !s.skipArenaReadback {
+		mirror = uintptr(unsafe.Pointer(&s.verifier.menuExpected[base]))
+	}
+	return uintptr(unsafe.Pointer(&s.bytes[base])), mirror, 3686400, true
+}
+
+// RecordDirectWrite accounts for one completed direct-slot band conversion.
+func (m *menuFrameMemory) RecordDirectWrite(slot uint32, n uint64) error {
+	if !m.ready || slot != m.slot || n == 0 || n > scanout.MenuDirectBandRows*5120 || m.written+n > 3686400 {
+		return errors.New("native menu: direct write outside sequential spare slot")
+	}
+	m.written += n
+	return nil
+}
+
 func (m *menuFrameMemory) Write(offset uint64, data []byte) error {
 	s := m.session
 	base := uint64(m.slot) * (4 << 20)
@@ -427,7 +492,9 @@ func (m *menuFrameMemory) Write(offset uint64, data []byte) error {
 	}
 	// The presenter's menuMemory.Write brackets this bounded copy with
 	// the session's live ownership check on both sides.
-	copy(s.verifier.menuExpected[offset:offset+uint64(len(data))], data)
+	if !s.skipArenaReadback {
+		copy(s.verifier.menuExpected[offset:offset+uint64(len(data))], data)
+	}
 	copy(s.bytes[offset:offset+uint64(len(data))], data)
 	m.written += uint64(len(data))
 	return nil
@@ -438,7 +505,7 @@ func (m *menuFrameMemory) Publish() error {
 		return errors.New("native menu: incomplete CPU publication")
 	}
 	m.ready = false
-	if err := s.check(s.operationContext); err != nil {
+	if err := s.checkFast(s.operationContext); err != nil {
 		return err
 	}
 	if err := s.region.OrderFrameStores(); err != nil {
@@ -458,6 +525,22 @@ type menuIO struct {
 	base                    uint64
 	command, sequence, slot uint32
 	retired                 bool
+	check                   func() error
+}
+
+// SelfCheckedBatch reports whether Read32Batch and Write32Batch already run
+// full session ownership, region, and cancellation checks on entry and exit.
+func (p *menuIO) SelfCheckedBatch() bool { return p.check != nil }
+
+func (p *menuIO) checkOwner() error {
+	if p.check != nil {
+		return p.check()
+	}
+	obs, err := p.bridges.ObserveBridges()
+	if err != nil || obs != p.want {
+		return errors.New("native menu: CSR batch lost secure owner")
+	}
+	return nil
 }
 
 func (p *menuIO) set(command, sequence, slot uint32) {
@@ -473,8 +556,23 @@ func (p *menuIO) Write32(offset, value uint32) error {
 	_, err := p.access(offset, true, value)
 	return err
 }
+type menuCSRBatcher interface {
+	WithMenuCSRBatch(base uint64, access func(read func(uint32) (uint32, error), write func(uint32, uint32) error) error) error
+}
+
 func menuReadable(offset uint32) bool {
 	return offset&3 == 0 && ((offset <= 0x4c && offset != g.FesEmbeddedRegCommand) || offset >= 0x94 && offset <= 0xc8)
+}
+
+func (p *menuIO) writable(offset, value uint32) bool {
+	return offset == g.FesEmbeddedRegRequestGenerationLo && value == 1 ||
+		offset == g.FesEmbeddedRegRequestGenerationHi && value == 0 ||
+		offset == g.FesEmbeddedRegRequestCookieLo && value == 1 ||
+		offset == g.FesEmbeddedRegRequestCookieHi && value == 0 ||
+		offset == g.FesEmbeddedRegCommand && (value == g.FesEmbeddedCommandDisable || p.command == g.FesEmbeddedCommandEnable && value == g.FesEmbeddedCommandEnable) ||
+		offset == 0x84 && value == 1 || offset == 0x88 && value == 0 ||
+		offset == 0x8c && value == p.sequence || offset == 0x90 && value == p.slot ||
+		offset == 0x80 && p.command > 0 && value == p.command
 }
 
 // Read32Batch holds the same lock across one identity or result observation.
@@ -483,7 +581,7 @@ func menuReadable(offset uint32) bool {
 func (p *menuIO) Read32Batch(offsets, values []uint32) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.retired || len(offsets) == 0 || len(offsets) > 13 || len(values) != len(offsets) {
+	if p.retired || len(offsets) == 0 || len(offsets) > 20 || len(values) != len(offsets) {
 		return ErrProgramSession
 	}
 	for _, off := range offsets {
@@ -491,20 +589,33 @@ func (p *menuIO) Read32Batch(offsets, values []uint32) error {
 			return ErrProgramSession
 		}
 	}
-	before, err := p.bridges.ObserveBridges()
-	if err != nil || before != p.want {
+	if err := p.checkOwner(); err != nil {
 		p.retired = true
-		return errors.New("native menu: CSR group lost secure owner")
+		return err
 	}
-	var sample [13]uint32
-	for i, off := range offsets {
-		sample[i], err = p.cpu.ReadPhysical32(p.base + uint64(off))
-		if err != nil {
-			break
+	var err error
+	var sample [20]uint32
+	if batcher, ok := p.cpu.(menuCSRBatcher); ok {
+		err = batcher.WithMenuCSRBatch(p.base, func(read func(uint32) (uint32, error), _ func(uint32, uint32) error) error {
+			for i, off := range offsets {
+				v, rErr := read(off)
+				if rErr != nil {
+					return rErr
+				}
+				sample[i] = v
+			}
+			return nil
+		})
+	} else {
+		for i, off := range offsets {
+			sample[i], err = p.cpu.ReadPhysical32(p.base + uint64(off))
+			if err != nil {
+				break
+			}
 		}
 	}
-	after, checkErr := p.bridges.ObserveBridges()
-	if err != nil || checkErr != nil || after != p.want {
+	checkErr := p.checkOwner()
+	if err != nil || checkErr != nil {
 		p.retired = true
 		return errors.New("native menu: uncertain CSR group or changed owner")
 	}
@@ -512,16 +623,53 @@ func (p *menuIO) Read32Batch(offsets, values []uint32) error {
 	return nil
 }
 
+// Write32Batch writes a bounded sequence of owned CSR registers within a
+// single bridge-ownership and Device-mapping bracket.
+func (p *menuIO) Write32Batch(offsets, values []uint32) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.retired || len(offsets) == 0 || len(offsets) > 8 || len(values) != len(offsets) {
+		return ErrProgramSession
+	}
+	for i, off := range offsets {
+		if !p.writable(off, values[i]) {
+			return errors.New("native menu: retired/outside owned CSR contract")
+		}
+	}
+	if err := p.checkOwner(); err != nil {
+		p.retired = true
+		return err
+	}
+	var err error
+	if batcher, ok := p.cpu.(menuCSRBatcher); ok {
+		err = batcher.WithMenuCSRBatch(p.base, func(_ func(uint32) (uint32, error), write func(uint32, uint32) error) error {
+			for i, off := range offsets {
+				if wErr := write(off, values[i]); wErr != nil {
+					return wErr
+				}
+			}
+			return nil
+		})
+	} else {
+		for i, off := range offsets {
+			if err = p.cpu.WritePhysical32(p.base+uint64(off), values[i]); err != nil {
+				break
+			}
+		}
+	}
+	checkErr := p.checkOwner()
+	if err != nil || checkErr != nil {
+		p.retired = true
+		return errors.New("native menu: uncertain CSR batch or changed owner")
+	}
+	return nil
+}
+
 func (p *menuIO) access(offset uint32, write bool, value uint32) (uint32, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	readable := menuReadable(offset)
-	writable := offset == g.FesEmbeddedRegRequestGenerationLo && value == 1 || offset == g.FesEmbeddedRegRequestGenerationHi && value == 0 ||
-		offset == g.FesEmbeddedRegRequestCookieLo && value == 1 || offset == g.FesEmbeddedRegRequestCookieHi && value == 0 ||
-		offset == g.FesEmbeddedRegCommand && (value == g.FesEmbeddedCommandDisable || p.command == g.FesEmbeddedCommandEnable && value == g.FesEmbeddedCommandEnable) ||
-		offset == 0x84 && value == 1 || offset == 0x88 && value == 0 || offset == 0x8c && value == p.sequence || offset == 0x90 && value == p.slot ||
-		offset == 0x80 && p.command > 0 && value == p.command
-	if p.retired || write && !writable || !write && !readable {
+	if p.retired || write && !p.writable(offset, value) || !write && !readable {
 		return 0, errors.New("native menu: retired/outside owned CSR contract")
 	}
 	before, err := p.bridges.ObserveBridges()

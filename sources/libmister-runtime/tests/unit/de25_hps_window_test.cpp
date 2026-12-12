@@ -365,22 +365,22 @@ void TestFailedRevokeOrReleasePoisons()
  }
 }
 
-// The kernel owner's window ABI 1, scripted as de25_dma_window.c behaves:
-// one window, mmap at a page offset of its storage, REVOKE ends it.
+// The kernel owner's window ABI 2, scripted as de25_dma_window.c behaves:
+// one window, mmap at a page offset of its storage, REVOKE then REAP end it.
 class Kernel final : public mister::native::De25WindowKernel {
 public:
  Calls calls;
  mister::native::De25WindowKernelInfo info;
  bool offered = true, fail_probe = false, revoked = false, fail_revoke = false;
  bool fail_window_reap = false;
- std::uint32_t abi = 1;
+ std::uint32_t abi = mister::native::kDe25WindowAbi;
  int next = 40, open = 0, probes = 0;
  std::map<std::uint64_t, std::vector<unsigned char>> storage;  // by mapping offset
  std::map<void*, std::uint64_t> mapped;
  Kernel()
  {
   info.generation = 7;
-  info.version = 1;
+  info.version = mister::native::kDe25WindowAbi;
   info.contract = FesDe25HpsWindowVersion;
   info.span = FesDe25HpsWindowSpan;
   info.status = FesDe25HpsWindowStatusGranted | FesDe25HpsWindowStatusDrained | FesDe25HpsWindowStatusHeld;
@@ -406,7 +406,7 @@ public:
  mister::Error Info(int window, mister::native::De25WindowKernelInfo* out) override
  {
   calls.push_back("info " + std::to_string(window));
-  assert(out->version == 1 && out->reserved == 0);
+  assert(out->version == mister::native::kDe25WindowAbi && out->reserved == 0);
   *out = info;
   return {};
  }
@@ -474,10 +474,14 @@ void TestKernelOwnerProbesTheWindowAbiOnce()
   assert(kernel.calls == Calls({"abi"}));
  }
  {
-  Kernel kernel;
-  kernel.abi = 2;
-  mister::native::De25KernelWindowOwner owner(kernel);
-  assert(!owner.Available());
+  // A window ABI 1 kernel predates OWNER_WINDOW_REAP: refused at launch admission, so Stop never
+  // reaches a reap it cannot perform (#156). A newer ABI is refused the same way.
+  for (std::uint32_t other : {mister::native::kDe25WindowAbi - 1, mister::native::kDe25WindowAbi + 1}) {
+   Kernel kernel;
+   kernel.abi = other;
+   mister::native::De25KernelWindowOwner owner(kernel);
+   assert(!owner.Available());
+  }
  }
  {
   // A probe that failed is the device's error, not an answer: retried.
@@ -512,7 +516,7 @@ void TestKernelOwnerReportsOnlyATrustedExposedWindow()
  kernel.info.flags = 1;
  assert(owner.Info(40, &grant).code == mister::ErrorCode::unsupported_interface);
  kernel.info.flags = 0;
- kernel.info.version = 2;
+ kernel.info.version = mister::native::kDe25WindowAbi + 1;
  assert(owner.Info(40, &grant).code == mister::ErrorCode::unsupported_interface);
 }
 

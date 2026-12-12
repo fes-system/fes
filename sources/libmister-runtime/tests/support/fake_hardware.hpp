@@ -140,6 +140,12 @@ public:
 		dreamcast_launch_files = files;
 		return dreamcast_prepare_result;
 	}
+    std::function<void(std::future<mister::DreamcastFrame>*)> on_dreamcast_frame;
+    mister::Error QueueDreamcastFrame(std::future<mister::DreamcastFrame>* frame) override {
+        if (!on_dreamcast_frame) return {mister::ErrorCode::unsupported_interface, "missing FBR1"};
+        on_dreamcast_frame(frame);
+        return {};
+    }
 	int dreamcast_prepare_calls = 0;
 	mister::DreamcastLaunchFiles dreamcast_launch_files;
 	mister::Error dreamcast_prepare_result;
@@ -210,6 +216,119 @@ public:
 	int acknowledge_tape_calls = 0;
 	std::function<mister::Error()> on_capture_tape;
 	std::function<mister::Error()> on_acknowledge_tape;
+	mister::Error GetHdmiPrShellStatus(mister::HdmiPrShellStatus* output) override {
+		++hdmi_pr_shell_status_calls;
+		if (output) *output = hdmi_pr_shell_status;
+		return hdmi_pr_shell_status_error;
+	}
+	mister::HardwareResult StartHdmiPrShell(const std::string& bundle_dir,
+		const std::string& expected_package_id,
+		std::uint64_t timeout_ms, mister::HdmiPrShellStatus* output) override {
+		(void)timeout_ms;
+		++hdmi_pr_shell_start_calls;
+		hdmi_pr_shell_bundle_dir = bundle_dir;
+		hdmi_pr_shell_expected_package_id = expected_package_id;
+		if (on_hdmi_pr_shell_start) on_hdmi_pr_shell_start();
+		if (hdmi_pr_shell_start_result.error.ok()) {
+			hdmi_pr_shell_status.supported = true;
+			hdmi_pr_shell_status.active = true;
+			hdmi_pr_shell_status.scanout_active = true;
+			hdmi_pr_shell_status.window_open = false;
+			hdmi_pr_shell_status.core_running = false;
+			hdmi_pr_shell_status.active_persona_id = 0xc0030001u;
+			if (!expected_package_id.empty()) {
+				hdmi_pr_shell_status.package_id = expected_package_id;
+			}
+			hdmi_pr_shell_status.active_persona = "idle";
+			hdmi_pr_shell_status.active_core_id = "fes.menu";
+			hdmi_pr_shell_status.personas = {"idle", "zx81", "486sx"};
+			menu_status.available = false;
+		} else if (hdmi_pr_shell_start_poisoned) {
+			hdmi_pr_shell_status.poisoned = true;
+		}
+		if (output) *output = hdmi_pr_shell_status;
+		return hdmi_pr_shell_start_result;
+	}
+	mister::HardwareResult SwitchHdmiPrShellPersona(const std::string& persona,
+		bool requires_hps_window, std::uint64_t timeout_ms, mister::HdmiPrShellStatus* output) override {
+		(void)timeout_ms;
+		++hdmi_pr_shell_switch_calls;
+		hdmi_pr_shell_last_persona = persona;
+		hdmi_pr_shell_last_window = requires_hps_window;
+		if (hdmi_pr_shell_switch_result.error.ok()) {
+			hdmi_pr_shell_status.active_persona = persona;
+			hdmi_pr_shell_status.active_core_id = persona == "zx81" ? "fes.zx81"
+				: (persona == "486sx" ? "fes.pc386" : "fes.menu");
+			hdmi_pr_shell_status.active_persona_id = persona == "zx81" ? 0xc0030002u
+				: (persona == "486sx" ? 0xc0030003u : 0xc0030001u);
+			hdmi_pr_shell_status.window_open = requires_hps_window;
+			hdmi_pr_shell_status.core_running = persona != "idle";
+			hdmi_pr_shell_status.observed_caps = persona == "idle" ? 0 : 0x3109u;
+			++hdmi_pr_shell_status.hot_swap_count;
+		} else if (hdmi_pr_shell_switch_poisoned) {
+			hdmi_pr_shell_status.poisoned = true;
+		}
+		if (output) *output = hdmi_pr_shell_status;
+		return hdmi_pr_shell_switch_result;
+	}
+	mister::HardwareResult StopHdmiPrShellToIdle(std::uint64_t timeout_ms,
+		mister::HdmiPrShellStatus* output) override {
+		(void)timeout_ms;
+		++hdmi_pr_shell_stop_to_idle_calls;
+		if (hdmi_pr_shell_stop_to_idle_result.error.ok()) {
+			hdmi_pr_shell_status.active_persona = "idle";
+			hdmi_pr_shell_status.active_core_id = "fes.menu";
+			hdmi_pr_shell_status.active_persona_id = 0xc0030001u;
+			hdmi_pr_shell_status.window_open = false;
+			hdmi_pr_shell_status.core_running = false;
+			hdmi_pr_shell_status.observed_caps = 0;
+			++hdmi_pr_shell_status.hot_swap_count;
+		} else if (hdmi_pr_shell_stop_to_idle_poisoned) {
+			hdmi_pr_shell_status.poisoned = true;
+		}
+		if (output) *output = hdmi_pr_shell_status;
+		return hdmi_pr_shell_stop_to_idle_result;
+	}
+	mister::HardwareResult ShutdownHdmiPrShell(std::uint64_t timeout_ms,
+		mister::HdmiPrShellStatus* output) override {
+		(void)timeout_ms;
+		++hdmi_pr_shell_shutdown_calls;
+		if (hdmi_pr_shell_shutdown_result.error.ok()) {
+			hdmi_pr_shell_status.active = false;
+			hdmi_pr_shell_status.poisoned = false;
+			hdmi_pr_shell_status.scanout_active = false;
+			hdmi_pr_shell_status.window_open = false;
+			hdmi_pr_shell_status.core_running = false;
+			hdmi_pr_shell_status.active_persona_id = 0;
+			hdmi_pr_shell_status.active_persona.clear();
+			hdmi_pr_shell_status.active_core_id.clear();
+			hdmi_pr_shell_status.observed_caps = 0;
+		} else if (hdmi_pr_shell_shutdown_poisoned) {
+			hdmi_pr_shell_status.poisoned = true;
+		}
+		if (output) *output = hdmi_pr_shell_status;
+		return hdmi_pr_shell_shutdown_result;
+	}
+	mister::HdmiPrShellStatus hdmi_pr_shell_status;
+	mister::Error hdmi_pr_shell_status_error;
+	mister::HardwareResult hdmi_pr_shell_start_result{{}, true, "fes.menu"};
+	mister::HardwareResult hdmi_pr_shell_switch_result{{}, true, "fes.zx81"};
+	mister::HardwareResult hdmi_pr_shell_stop_to_idle_result{{}, true, "fes.menu"};
+	mister::HardwareResult hdmi_pr_shell_shutdown_result{{}, true, ""};
+	bool hdmi_pr_shell_start_poisoned = false;
+	bool hdmi_pr_shell_switch_poisoned = false;
+	bool hdmi_pr_shell_stop_to_idle_poisoned = false;
+	bool hdmi_pr_shell_shutdown_poisoned = false;
+	std::function<void()> on_hdmi_pr_shell_start;
+	int hdmi_pr_shell_status_calls = 0;
+	int hdmi_pr_shell_start_calls = 0;
+	int hdmi_pr_shell_switch_calls = 0;
+	int hdmi_pr_shell_stop_to_idle_calls = 0;
+	int hdmi_pr_shell_shutdown_calls = 0;
+	std::string hdmi_pr_shell_bundle_dir;
+	std::string hdmi_pr_shell_expected_package_id;
+	std::string hdmi_pr_shell_last_persona;
+	bool hdmi_pr_shell_last_window = false;
 	mister::Error EjectComputerMedia(std::uint8_t unit) override
 	{
 		++eject_media_calls;

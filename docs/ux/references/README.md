@@ -1,19 +1,100 @@
 # Native UI references
 
 Use this page with the [UX brief](../README.md), [visual language](../visual-language.md)
-and [acceptance journeys](../acceptance.md). The current pass follows the
-shared language; the earlier reviewed baseline and design sheet remain dated
-references below.
+and [acceptance journeys](../acceptance.md). [Home, Game info and the system
+view](#home-game-info-and-the-system-view) are the current screens in the
+late-90s look; the earlier reviewed baseline, the October pass and the design
+sheet remain dated references below.
 
 ## What each picture establishes
 
 | Reference | Kind | How to use it |
 | --- | --- | --- |
-| The three PNGs below | Production native software-renderer captures with test fixtures | Identify the current layout and specific presentation gaps at the recorded source. They are not physical HDMI captures or evidence that the fixture games can run. |
+| [Home, Game info and the system view](#home-game-info-and-the-system-view) | Production software-renderer captures of the current screens, with test fixtures, at 1280×720 and 1024×600 | Check layout, hierarchy and text against the shipped rooms. They are not physical HDMI captures or evidence that the fixture games can run. |
+| [First-run setup](#first-run-setup) | Production software-renderer captures of the four setup steps, with test fixtures, at 1280×720 and 1024×600 | Check the setup steps against the same retro look as Home. The fixture kit has three computers and one test pad. |
+| The two baseline PNGs below | Production native software-renderer captures with test fixtures | Identify the current layout and specific presentation gaps at the recorded source. They are not physical HDMI captures or evidence that the fixture games can run. |
 | [Library target](library-target.svg) | Editable vector design sheet with a 1280×720 product viewport | Implement the hierarchy, readable selection and visible action routes through the existing Library. The surrounding annotations are documentation, not product UI. |
 | [Original room concepts](../concepts/README.md) | Portable browser design studies and screenshots | Understand the wider Lounge, Club and Workshop direction. Their geometry and fictional device states do not specify native capabilities. |
 | [v1 first boot, Home and Settings](v1/README.md) | Proposed screens drawn by a throwaway room through the production rooms engine and software renderer, at 1280×720 and 1024×600 | Build the v1 first-run flow, Home and Settings (#1342). They are proposals, not captures of product screens. |
 | [Core screens for the tier 1 computers](core-screens/README.md) | Proposed screens made the same way, at 1280×720 and 1024×600 | Design the screen each computer family opens to: its model, drives, games, and making and keeping disks. They are proposals, not captures of product screens. |
+
+## Home, Game info and the system view
+
+Source: the GAMES / SYSTEMS Home (`example.home`), Game info
+(`example.game-info`) and the system view (`example.core`) in the built-in
+`retro` theme, which is the kit default. Captured on 12 December 2026 from the
+tests named below with `FES_ROOM_SCREENSHOT_DIR` set, at 1280×720 and
+1024×600. The fixture games have no cover art, so the shelf shows generated
+box art.
+
+![Home, GAMES: Continue strip, filter rail, cover shelf and info line](home/games-1280x720.png)
+
+GAMES lists one entry per game across systems. The info line carries the
+readiness word and one chip per system the game has a release for. X jumps
+the shelf to the next letter.
+
+![Game info: Play on lists each release with the cores that run it](home/gameinfo-1280x720.png)
+
+![Home, SYSTEMS: class rail with counts and the machine wall by maker](home/systems-1280x720.png)
+
+![System view for the ZX Spectrum 48K: model row, machine card, drive and games](home/system-view-1280x720.png)
+
+![System view menu: About, Firmware and the other setup items under Y](home/system-view-menu-1280x720.png)
+
+The same screens at 1024×600: [GAMES](home/games-1024x600.png),
+[Game info](home/gameinfo-1024x600.png), [SYSTEMS](home/systems-1024x600.png),
+[system view](home/system-view-1024x600.png) and
+[its menu](home/system-view-menu-1024x600.png).
+
+The same layouts draw in every built-in theme. Each text colour passes through
+`room.ink`, and `TestRetroRoomsReadInEveryBuiltinTheme` checks every text
+against the panel under it in Default, Paper, Arcade, Night and Retro.
+
+```sh
+cd sources/FogCast
+FES_ROOM_SCREENSHOT_DIR="$PWD/../../out/ux-native-captures" \
+  CGO_ENABLED=0 go test ./ui/tenfoot \
+  -run '^(TestNewHomeGamesShelfAndGameInfo|TestSystemViewDrawsItsMenu)$' \
+  -count=1
+```
+
+| Reference | Test output |
+| --- | --- |
+| `home/games-*.png`, `home/gameinfo-*.png` | `home-new-games-*.png`, `home-new-gameinfo-*.png` |
+| `home/systems-*.png` | `home-new-systems-*.png` |
+| `home/system-view-*.png`, `home/system-view-menu-*.png` | `home-system-view-*.png`, `home-system-view-menu-*.png` |
+
+## First-run setup
+
+Source: the four first-run setup rooms (`example.welcome`,
+`example.setup-controllers`, `example.setup-folders`, `example.setup-ready`)
+in the `retro` theme, captured on 12 December 2026 by
+`TestFirstRunNativeRender` at 1280×720 and 1024×600. They share Home's grid,
+header bar, select bar and footer; the header's tabs track the step.
+
+![Welcome: what FES is, counts per class and every machine on the kit](setup/welcome-1280x720.png)
+
+Welcome lists what is installed, grouped by maker, with each machine's
+readiness, instead of a fixed set of families.
+
+![Controller: players, the pad picture lighting held buttons, Swap A / B](setup/controllers-1280x720.png)
+
+![Games: one folder row per system an installed machine plays](setup/folders-1280x720.png)
+
+![Ready: games found, machines ready, machines needing firmware](setup/ready-1280x720.png)
+
+The same steps at 1024×600: [Welcome](setup/welcome-1024x600.png),
+[Controller](setup/controllers-1024x600.png), [Games](setup/folders-1024x600.png)
+and [Ready](setup/ready-1024x600.png).
+
+```sh
+cd sources/FogCast
+FES_ROOM_SCREENSHOT_DIR="$PWD/../../out/ux-native-captures" \
+  CGO_ENABLED=0 go test ./ui/tenfoot -run '^TestFirstRunNativeRender$' -count=1
+```
+
+`home-welcome-*.png`, `home-controllers-found-*.png`, `home-folders-*.png` and
+`home-ready-*.png` in the output are these references.
 
 ## Reviewed native baseline
 
@@ -22,16 +103,6 @@ reviewed and captured on 18 October 2026. Each PNG is **1280×720**. The tests
 render production UI code into a software framebuffer, using committed fixture
 data. Rendering checks relax timing constraints; they do not qualify callback
 budgets, input-to-picture latency, transport, scanout or a physical controller.
-
-### Home
-
-![Native Home at 9b463dce with a Ready fixture core selected](fes-home-main-9b463dce-1280x720.png)
-
-Keep the warm surface, large selected identity and useful readiness/destination
-panel. The shelf currently represents installed cores. Keep that origin clear
-until real title records are projected into Home. The visible Details button
-needs a direction-and-Confirm route for a Ready item; a screenshot alone cannot
-show whether a button is reachable.
 
 ### Library
 
@@ -95,17 +166,16 @@ git rev-parse HEAD
 cd sources/FogCast
 FES_ROOM_SCREENSHOT_DIR="$PWD/../../out/ux-native-captures" \
   CGO_ENABLED=0 go test ./ui/tenfoot \
-  -run '^(TestHomeLoungeNativeRender|TestLibraryNativeRender|TestHardwareRoomNativeRender)$' \
+  -run '^(TestLibraryNativeRender|TestHardwareRoomNativeRender)$' \
   -count=1
 ```
 
 The current capture tests also produce blocked, Checking, empty, failed-launch,
 missing-art and smaller-layout cases. Review those relevant to the change.
-The three retained references map to these test outputs:
+The two baseline references map to these test outputs:
 
 | Retained reference | Test output | Source entry point |
 | --- | --- | --- |
-| Home PNG | `home-ready-1280x720.png` | `sources/FogCast/ui/tenfoot/home_lounge_test.go` |
 | Library PNG | `library-grid-1280x720.png` | `sources/FogCast/ui/tenfoot/library_render_test.go` |
 | Workshop PNG | `hardware-running-1280x720.png` | `sources/FogCast/ui/tenfoot/hardware_render_test.go` |
 
@@ -127,15 +197,14 @@ they establish no physical viewing-distance, controller or scanout acceptance.
 Source, checks, fixture limitations and the kit follow-up are in the
 [current naming and room cleanup record](../../validation/2026-10-28-tenfoot-names/README.md).
 
-Home keeps direct Play and adds Up to the visible hero actions; Library uses
-Down from its bottom visible row. Left/Right selects Play or Details and Back
-returns to the same title. Selection, action focus and readiness remain separate.
+Library uses Down from its bottom visible row to reach its actions.
+Left/Right selects Play or Details and Back returns to the same title.
+Selection, action focus and readiness remain separate.
 The shared dialogs and workbenches use larger proportional labels and neutral
 secondary controls. Machine names omit package prefixes and diagnostic tags;
-Home leads directly to Systems. Internal setup templates stay out of startup
-and room pickers.
-
-![Home with its retained shelf selection](tenfoot-polish/home-1280x720.png)
+Internal setup templates stay out of startup and room pickers. The pass's
+Home, its hero panel and the family workbench have since been replaced by
+the screens [above](#home-game-info-and-the-system-view).
 
 ![Library with directional Details focus](tenfoot-polish/library-1280x720.png)
 

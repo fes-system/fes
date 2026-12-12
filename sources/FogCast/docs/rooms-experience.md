@@ -17,11 +17,9 @@ machine headings or default setup titles. Unknown systems retain their
 supplied name. User-authored game and setup titles remain distinct from
 machine identity.
 
-In the default scope, Settings is Home's only header route. Up moves from
-the family tiles to Recently played when present, then to the hero actions and
-header. On compact screens, Home shows a family list and hides Recently played.
-Back at the release-scoped Home root leaves Home open; the room picker remains
-the fallback when Home cannot open. Show all cores restores the Library and
+In the default scope, Settings is Home's only header route. Up from Home's
+top row reaches the header. Back at the release-scoped Home root leaves Home open; the room picker remains
+the fallback when Home cannot open. Show all cores adds the Library and
 Systems routes and the remaining families. Delayed catalog or artwork replies
 must not move focus. A changed item, readiness intent, package, media, target
 or session invalidates captured action focus before activation.

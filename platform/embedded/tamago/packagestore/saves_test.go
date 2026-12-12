@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/fes-system/fes/platform/embedded/tamago/atapaged"
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
@@ -158,5 +159,102 @@ func TestSaveMediaWordsAndATADeltaStore(t *testing.T) {
 	// Bad save keys must be rejected.
 	if err := s.SaveMedia(ctx, "../BAD", media); !errors.Is(err, ErrState) {
 		t.Fatalf("expected ErrState for traversal key, got %v", err)
+	}
+}
+
+func TestSetSavesRootAndLegacyFallback(t *testing.T) {
+	legacyMedia := []byte{9, 8, 7}
+	fsys := &rwSaveFS{MapFS: fstest.MapFS{
+		SavesRoot + "/LEGACY.BIN": &fstest.MapFile{Data: legacyMedia},
+		SavesRoot + "/WORDS.WDS":  &fstest.MapFile{Data: []byte{0x34, 0x12}},
+	}}
+	s, err := New(fsys, lease())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSavesRoot("../bad"); !errors.Is(err, ErrState) {
+		t.Fatalf("expected ErrState on invalid saves root, got %v", err)
+	}
+	if err := s.SetSavesRoot(FESData3SavesRoot); err != nil {
+		t.Fatalf("SetSavesRoot(FESData3SavesRoot): %v", err)
+	}
+
+	ctx := context.Background()
+	// Reads fall back to legacy FES/SAVES when not yet migrated to FESDATA3.
+	gotLegacy, ok, err := s.LoadSavedMedia(ctx, "LEGACY", 1024)
+	if err != nil || !ok || !bytes.Equal(gotLegacy, legacyMedia) {
+		t.Fatalf("fallback LoadSavedMedia = (%v, %t, %v)", gotLegacy, ok, err)
+	}
+	gotWords, ok, err := s.LoadMachineWords(ctx, "WORDS", 1)
+	if err != nil || !ok || len(gotWords) != 1 || gotWords[0] != 0x1234 {
+		t.Fatalf("fallback LoadMachineWords = (%v, %t, %v)", gotWords, ok, err)
+	}
+
+	// New writes go to fesdata3/saves and shadow legacy reads on future loads.
+	migrated := []byte{1, 1, 2, 3}
+	if err := s.SaveMedia(ctx, "LEGACY", migrated); err != nil {
+		t.Fatalf("SaveMedia to FESData3SavesRoot: %v", err)
+	}
+	if _, exists := fsys.MapFS[FESData3SavesRoot+"/LEGACY.BIN"]; !exists {
+		t.Fatal("expected write at fesdata3/saves/LEGACY.BIN")
+	}
+	gotNew, ok, err := s.LoadSavedMedia(ctx, "LEGACY", 1024)
+	if err != nil || !ok || !bytes.Equal(gotNew, migrated) {
+		t.Fatalf("post-write LoadSavedMedia = (%v, %t, %v)", gotNew, ok, err)
+	}
+	// Seed a legacy ATA delta store on FAT32 first, then switch saves root to FESDATA3.
+	fatDS, err := New(fsys, lease())
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyATA, err := fatDS.OpenATADeltaStore(ctx, "PC386_A")
+	if err != nil {
+		t.Fatalf("legacy OpenATADeltaStore: %v", err)
+	}
+	legacyChunk := bytes.Repeat([]byte{0x19}, 65536)
+	if err := legacyATA.SaveChunk(ctx, 1, legacyChunk); err != nil {
+		t.Fatalf("legacy SaveChunk: %v", err)
+	}
+	legacyMeta := atapaged.CommittedState{Sectors: 2048, Cylinders: 2, Heads: 16, SectorsPerTrack: 63, BaseSHA256: "0123"}
+	if err := legacyATA.SaveCommitted(ctx, legacyMeta); err != nil {
+		t.Fatalf("legacy SaveCommitted: %v", err)
+	}
+
+	ds, err := s.OpenATADeltaStore(ctx, "PC386_A")
+	if err != nil {
+		t.Fatalf("OpenATADeltaStore on FESData3SavesRoot: %v", err)
+	}
+	gotMeta, ok, err := ds.LoadCommitted(ctx)
+	if err != nil || !ok || gotMeta != legacyMeta {
+		t.Fatalf("fallback LoadCommitted = (%+v, %t, %v), want %+v", gotMeta, ok, err, legacyMeta)
+	}
+	gotLegacyChunk, ok, err := ds.LoadChunk(ctx, 1)
+	if err != nil || !ok || !bytes.Equal(gotLegacyChunk, legacyChunk) {
+		t.Fatalf("fallback LoadChunk(1) = (len=%d, %t, %v)", len(gotLegacyChunk), ok, err)
+	}
+
+	newChunk := bytes.Repeat([]byte{0x22}, 65536)
+	if err := ds.SaveChunk(ctx, 0, newChunk); err != nil {
+		t.Fatalf("SaveChunk: %v", err)
+	}
+	if err := ds.SaveCommitted(ctx, legacyMeta); err != nil {
+		t.Fatalf("SaveCommitted on primary: %v", err)
+	}
+	// Legacy chunk 1 remains readable via fallback after primary commit + chunk 0 write.
+	if got0, ok0, err0 := ds.LoadChunk(ctx, 0); err0 != nil || !ok0 || !bytes.Equal(got0, newChunk) {
+		t.Fatalf("primary LoadChunk(0) = (%t, %v)", ok0, err0)
+	}
+	if got1, ok1, err1 := ds.LoadChunk(ctx, 1); err1 != nil || !ok1 || !bytes.Equal(got1, legacyChunk) {
+		t.Fatalf("preserved fallback LoadChunk(1) = (%t, %v)", ok1, err1)
+	}
+	foundDelta := false
+	for path := range fsys.MapFS {
+		if len(path) > len(FESData3SavesRoot+"/PC386_A") && path[:len(FESData3SavesRoot+"/PC386_A")] == FESData3SavesRoot+"/PC386_A" {
+			foundDelta = true
+			break
+		}
+	}
+	if !foundDelta {
+		t.Fatal("expected ATA delta chunks under fesdata3/saves/PC386_A")
 	}
 }

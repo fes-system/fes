@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Re-record a DE25 restore baseline's boot ID after a legitimate reboot.
 
-The exact-head runners call this when their pre-mutation baseline check fails.
+The exact-head runners call this when de25_restore.py reports boot_id_changed
+on a passing verification (a clean reboot before or during the run). It also
+still accepts the older pre-check result that failed only the boot-ID checks.
 It re-records only when the boot ID is the sole difference from the record:
 
 - the before snapshot names the record's kit, serial and target ID (the runner
@@ -54,9 +56,50 @@ def _native_with_boot(state: dict, boot_id: str) -> str | None:
                    for line in lines)
 
 
+def _snapshot_ok(baseline: dict, state: dict) -> str | None:
+    """None when this snapshot is a clean boot-ID drift from the record."""
+    for field, key in (("kit", "kit_id"), ("serial", "serial"), ("target_id", "target_id")):
+        if not baseline.get(key) or state.get(field) != baseline[key]:
+            return f"{field} does not match the record"
+    status = state.get("agent_status") or {}
+    if status.get("state") != "idle" or status.get("observed_core") not in (None, ""):
+        return "kit is not idle at the MENU"
+    if (state.get("lease") or {}).get("state") != "free":
+        return "lease is not free"
+    if state.get("boot_id") == baseline.get("boot_id"):
+        return "boot ID matches the record"
+    rebuilt = _native_with_boot(state, baseline.get("boot_id") or "")
+    if rebuilt is None or hashlib.sha256(rebuilt.encode()).hexdigest() != baseline.get("baseline_state_sha256"):
+        return "native state differs from the record beyond the boot ID"
+    return None
+
+
+def _checks_proven(checks: dict) -> str | None:
+    missing = [k for k in REQUIRED_TRUE if checks.get(k) is not True]
+    after_required = ("after_kit", "after_serial", "after_target_id", "after_image", "after_bundle",
+                      "after_ready", "after_runtime_idle", "after_lease_free",
+                      "native_state_matches_baseline", "native_state_unchanged", "native_state_hash_unchanged")
+    if any(k in checks for k in after_required):
+        missing += [k for k in after_required if checks.get(k) is not True]
+    if missing:
+        return "health/identity checks not proven: " + ",".join(missing)
+    return None
+
+
 def eligibility(baseline: dict, before: dict, verification: dict) -> str | None:
-    """None when only the boot ID changed; otherwise the reason to stay blocked."""
+    """None when only the boot ID changed; otherwise the reason to stay blocked.
+
+    `before` is the snapshot whose boot ID should become the record: the
+    pre-run snapshot, or the post-restore snapshot when the kit rebooted
+    during the run.
+    """
     checks = verification.get("checks") or {}
+    if verification.get("passed") is True and verification.get("boot_id_changed") is True:
+        refused = _checks_proven(checks)
+        return refused or _snapshot_ok(baseline, before)
+    # Older verifier: a before-vs-before check failed only the boot-ID checks.
+    # native_state_matches_baseline is one of those failures, because that
+    # verifier hashed the boot_id line into the native state.
     failed = {k for k, v in checks.items() if v is not True}
     if "before_boot_id" not in failed:
         return "boot ID matches the record; the mismatch is elsewhere"
@@ -65,18 +108,7 @@ def eligibility(baseline: dict, before: dict, verification: dict) -> str | None:
     missing = [k for k in REQUIRED_TRUE if checks.get(k) is not True]
     if missing:
         return "health/identity checks not proven: " + ",".join(missing)
-    for field, key in (("kit", "kit_id"), ("serial", "serial"), ("target_id", "target_id")):
-        if not baseline.get(key) or before.get(field) != baseline[key]:
-            return f"{field} does not match the record"
-    status = before.get("agent_status") or {}
-    if status.get("state") != "idle" or status.get("observed_core") not in (None, ""):
-        return "kit is not idle at the MENU"
-    if before.get("boot_id") == baseline.get("boot_id"):
-        return "boot ID matches the record"
-    rebuilt = _native_with_boot(before, baseline.get("boot_id") or "")
-    if rebuilt is None or hashlib.sha256(rebuilt.encode()).hexdigest() != baseline.get("baseline_state_sha256"):
-        return "native state differs from the record beyond the boot ID"
-    return None
+    return _snapshot_ok(baseline, before)
 
 
 def rerecord(baseline_path: Path, before: dict, run_id: str, evidence: str, stamp: str | None = None) -> dict:
@@ -114,7 +146,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--baseline", required=True)
     parser.add_argument("--before", required=True)
-    parser.add_argument("--verification", required=True, help="de25_restore.py result for before vs before")
+    parser.add_argument("--verification", required=True,
+                        help="de25_restore.py result; a pass with boot_id_changed, or the older boot-only failure")
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--evidence", required=True)
     args = parser.parse_args(argv)
@@ -125,8 +158,11 @@ def main(argv=None) -> int:
         verification = json.loads(Path(args.verification).read_text())
         reason = eligibility(baseline, before, verification)
         if reason:
+            # The boot already matches the record: nothing to write, and not a failure.
+            # Any other reason keeps the kit blocked.
+            nothing = reason.startswith("boot ID matches the record")
             print(json.dumps({"rerecorded": False, "reason": reason}))
-            return 1
+            return 0 if nothing else 1
         result = rerecord(baseline_path, before, args.run_id, args.evidence)
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as error:
         print(json.dumps({"rerecorded": False, "reason": f"error: {error}"}))

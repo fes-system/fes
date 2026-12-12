@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
@@ -75,9 +76,26 @@ func (a *App) showHomeLocked() {
 	if !a.homeRooms {
 		return
 	}
-	if a.openHomeRoomAsRootLocked() {
+	// Kit startup can spend tens of seconds waiting for the local host.
+	// Don't run a hidden room, issue library queries or start its retry
+	// clock until the host lets us show the menu.
+	if a.hostAwaitStatus {
+		a.roomStartup = roomStartup{awaitHost: true}
 		return
 	}
+	a.roomStartup = roomStartup{until: time.Now().Add(roomStartupGrace)}
+	if a.openHomeRoomAsRootLocked() {
+		if a.rootHomeLocked() || (a.setup.step == 0 && a.setupRoomOpenLocked()) {
+			a.roomStartup.room = a.room
+			if a.room.Err() != nil {
+				a.roomFailedLocked(time.Now())
+			}
+		} else {
+			a.roomStartup = roomStartup{}
+		}
+		return
+	}
+	a.roomStartup = roomStartup{}
 	if a.roomsIndex != nil && a.roomsIndex.ValidCount() > 0 {
 		a.openRoomPickerLocked()
 	}
@@ -150,21 +168,25 @@ func (a *App) openValidRoomLocked(pack rooms.Pack, initialGameID string, initial
 		a.status = a.roomErr
 		return false
 	}
+	a.loadRoomLocked(inst)
+	return true
+}
+
+func (a *App) loadRoomLocked(inst *rooms.Instance) {
 	a.room = inst
 	a.roomErr = ""
 	a.roomWasParked = a.gpuParked
 	inst.SetSessionState(a.session.State)
 	inst.SetLiveControls(a.liveControlsOfferedLocked())
 	inst.SetOverlay(a.roomOverlayLocked())
-	a.postUIEventLocked("ui.nav", map[string]string{"reason": "room", "view": "room:" + pack.ID})
+	a.postUIEventLocked("ui.nav", map[string]string{"reason": "room", "view": "room:" + inst.ID()})
 	if err := inst.Load(); err != nil {
 		a.roomErr = err.Error()
 		a.status = "room failed: " + err.Error()
-		return true
+		return
 	}
 	a.applyRoomActionsLocked()
-	a.status = pack.Title
-	return true
+	a.status = inst.Title()
 }
 
 // openHomeRoomAsRootLocked opens home_room as the only room when Home is
@@ -317,6 +339,9 @@ func (a *App) noteHomeRoomFallbackLocked(id, reason string) {
 
 // closeRoomLocked closes the current room only; parents on roomStack stay alive.
 func (a *App) closeRoomLocked() {
+	if a.roomStartup.room != nil {
+		a.roomStartup = roomStartup{}
+	}
 	// A pending firmware lookup belongs to the room that requested it. Stop
 	// it when that room is closed so a late reply cannot overlay its successor.
 	a.closeFirmwareCardLocked()
@@ -328,7 +353,6 @@ func (a *App) closeRoomLocked() {
 	a.room.Close()
 	a.room = nil
 	a.roomWaitAck = false
-	a.roomHeroDetail = ""
 	a.roomErr = ""
 	a.roomFrame = rooms.Frame{}
 	a.closeRoomOverlaysLocked()
@@ -369,7 +393,7 @@ func (a *App) leaveRoomLocked() {
 	// The release-scoped Home is the v1 root destination. Keep it on screen
 	// when Back is pressed; the broader picker is available when Home cannot
 	// open, or when Show all cores restores the full navigation routes.
-	if a.room != nil && a.room.ID() == installedCoresHomeID &&
+	if a.room != nil && builtinHomeRoom(a.room.ID()) &&
 		a.room.ReleaseOnly() && a.room.Err() == nil {
 		return
 	}
@@ -398,7 +422,7 @@ func (a *App) resizeRoomsLocked() {
 // status and hints in the reserved footer instead of over those controls.
 func roomHasWorkbenchFooter(id string) bool {
 	switch id {
-	case hardwareRoomID, systemRoomID, coreRoomID:
+	case hardwareRoomID, systemRoomID:
 		return true
 	default:
 		return false
@@ -422,6 +446,9 @@ func (a *App) roomSnapshotLocked(withImages bool) RoomSnapshot {
 		return RoomSnapshot{}
 	}
 	w, h := a.roomContentSizeLocked(a.room.ID())
+	if a.startupRetryPendingLocked() {
+		return RoomSnapshot{Open: true, ID: a.room.ID(), Title: a.room.Title(), Starting: true, Width: w, Height: h}
+	}
 	notice := a.roomSessionNotice
 	if a.roomDuringPlay && a.room.ID() == colecoArcadeRoomID {
 		switch strings.TrimSpace(a.status) {
@@ -446,14 +473,10 @@ func (a *App) roomSnapshotLocked(withImages bool) RoomSnapshot {
 		DuringPlay:    a.roomDuringPlay,
 		Notice:        notice,
 	}
-	if a.room.Hero() {
-		_, snap.Hero = rooms.HeroPanel(w, h)
-	}
 	snap.NoPanel = a.room.NoPanel()
 	snap.ErrHome = a.failedRootHomeLocked()
 	snap.HomeRetry = a.homeRetryPendingLocked()
 	snap.WaitAck = a.roomWaitAck && snap.Destination.Confirm() == rooms.ConfirmWait
-	snap.HeroDetail = snap.Hero && a.roomHeroDetail != "" && heroDetailKey(snap.Destination) == a.roomHeroDetail
 	if withImages {
 		snap.Images = a.room.Images()
 	}

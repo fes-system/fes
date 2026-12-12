@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package agentapi
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/serial"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
+)
+
+type stubDevController struct {
+	mu           sync.Mutex
+	inspectCalls int
+	loadCalls    int
+	libCalls     int
+	rebootCalls  int
+	insertCalls  int
+	ejectCalls   int
+	liveCalls    int
+	clearCalls   int
+
+	lastLibPkgID  string
+	lastPayload   []byte
+	lastUnit      protocol.MediaUnitBinding
+	lastLive      protocol.DevelopmentMediaBinding
+	activeStatus  protocol.Status
+	inspection    protocol.CoreInspection
+	capabilities  protocol.TargetCapabilities
+}
+
+func (s *stubDevController) Capabilities(context.Context) (protocol.TargetCapabilities, *protocol.APIError) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.capabilities, nil
+}
+
+func (s *stubDevController) InspectCore(_ context.Context, size int64, r io.Reader) (protocol.CoreInspection, *protocol.APIError) {
+	b, err := io.ReadAll(r)
+	if err != nil || int64(len(b)) != size {
+		return protocol.CoreInspection{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "short body"}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inspectCalls++
+	s.lastPayload = b
+	return s.inspection, nil
+}
+
+func (s *stubDevController) LoadCore(_ context.Context, size int64, r io.Reader) (protocol.Status, *protocol.APIError) {
+	b, err := io.ReadAll(r)
+	if err != nil || int64(len(b)) != size {
+		return protocol.Status{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "short body"}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadCalls++
+	s.lastPayload = b
+	st := s.activeStatus
+	st.CorePackage.PersistenceMode = "volatile"
+	return st, nil
+}
+
+func (s *stubDevController) LoadLibraryCore(_ context.Context, size int64, r io.Reader, pkgID string) (protocol.Status, *protocol.APIError) {
+	b, err := io.ReadAll(r)
+	if err != nil || int64(len(b)) != size {
+		return protocol.Status{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "short body"}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.libCalls++
+	s.lastLibPkgID = pkgID
+	s.lastPayload = b
+	st := s.activeStatus
+	st.CorePackage.PersistenceMode = "persistent"
+	return st, nil
+}
+
+func (s *stubDevController) RebootDevelopment(context.Context) (protocol.Status, *protocol.APIError) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rebootCalls++
+	return protocol.Status{State: protocol.StateIdle}, nil
+}
+
+func (s *stubDevController) InsertMedia(_ context.Context, size int64, r io.Reader, b protocol.MediaUnitBinding) (protocol.Status, *protocol.APIError) {
+	data, err := io.ReadAll(r)
+	if err != nil || int64(len(data)) != size {
+		return protocol.Status{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "short media"}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.insertCalls++
+	s.lastUnit = b
+	s.lastPayload = data
+	return s.activeStatus, nil
+}
+
+func (s *stubDevController) EjectMedia(_ context.Context, b protocol.MediaUnitBinding) (protocol.Status, *protocol.APIError) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ejectCalls++
+	s.lastUnit = b
+	return s.activeStatus, nil
+}
+
+func (s *stubDevController) ReplaceLiveMedia(_ context.Context, size int64, r io.Reader, b protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError) {
+	data, err := io.ReadAll(r)
+	if err != nil || int64(len(data)) != size {
+		return protocol.Status{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "short live media"}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.liveCalls++
+	s.lastLive = b
+	s.lastPayload = data
+	return s.activeStatus, nil
+}
+
+func (s *stubDevController) ClearLiveMedia(_ context.Context, b protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clearCalls++
+	s.lastLive = b
+	return s.activeStatus, nil
+}
+
+func testDevStub() (*stubDevController, string) {
+	payload := bytes.Repeat([]byte{0x12}, 512)
+	sum := sha256.Sum256(payload)
+	pkgID := strings.Repeat("a", 64)
+	buildID := strings.Repeat("b", 32)
+	coreID := "fes.zx81"
+	stub := &stubDevController{
+		capabilities: protocol.TargetCapabilities{
+			Platform:            "de25_nano",
+			ProgrammingProfiles: []string{"de25-linux-computer-v1"},
+			ABIs: []protocol.RuntimeABI{{
+				ID:    "fes.computer",
+				Major: 1,
+				Minor: 1,
+				Interfaces: []protocol.RuntimeInterface{
+					{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0},
+				},
+			}},
+		},
+		inspection: protocol.CoreInspection{
+			PackageID: pkgID,
+			Descriptor: corepackage.Descriptor{
+				Format:     2,
+				Core:       corepackage.Core{ID: coreID, Name: "ZX81", Description: "test", Version: "1.0.0"},
+				Target:     corepackage.Target{Platform: "de25_nano", Device: "A5EB013BB23BE4SCS", ProgrammingProfile: "de25-linux-computer-v1"},
+				Payload:    corepackage.Payload{File: "core.rbf", Size: int64(len(payload)), SHA256: hex.EncodeToString(sum[:])},
+				ABI:        corepackage.Contract{ID: "fes.computer", Major: 1, Minor: 0},
+				Interfaces: []corepackage.Interface{{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0, Required: true}},
+				Build: corepackage.Build{
+					ID: buildID, Repository: "https://example.invalid/fes",
+					Revision: strings.Repeat("c", 40), RecipeSHA256: strings.Repeat("d", 64), Toolchain: "quartus",
+				},
+			},
+			Compatible: true,
+		},
+		activeStatus: protocol.Status{
+			State:        protocol.StateActive,
+			Development:  true,
+			ObservedCore: &coreID,
+			CorePackage: &protocol.CorePackageStatus{
+				PackageID:   pkgID,
+				CoreID:      coreID,
+				Generation:  2,
+				ABI:         protocol.RuntimeContract{ID: "fes.computer", Major: 1, Minor: 0},
+				BuildID:     buildID,
+				Gamepad:     true,
+				ActiveInterfaces: []protocol.RuntimeInterface{
+					{ID: "fes.gamepad.ports", Major: 1, Minor: 0},
+					{ID: "fes.media.zx81-tape", Major: 1, Minor: 0},
+					{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0},
+				},
+			},
+		},
+	}
+	return stub, pkgID
+}
+
+func TestDevHTTPWithTargetClientAndRoutes(t *testing.T) {
+	stub, pkgID := testDevStub()
+	var rebootHookCalled bool
+	fallback := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	})
+	mux := newDevMux(fallback, stub, stub, func() {
+		rebootHookCalled = true
+	}, false, "dev-secret", false, 0)
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	baseURL, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := targetclient.NewClient(baseURL, "dev-secret", srv.Client())
+	ctx := context.Background()
+
+	// 1. Capabilities
+	capReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/capabilities", nil)
+	capReq.Header.Set("Authorization", "Bearer dev-secret")
+	capResp, err := srv.Client().Do(capReq)
+	if err != nil || capResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/capabilities = %v err=%v", capResp, err)
+	}
+	var gotCaps protocol.TargetCapabilities
+	_ = json.NewDecoder(capResp.Body).Decode(&gotCaps)
+	_ = capResp.Body.Close()
+	if gotCaps.Platform != "de25_nano" || len(gotCaps.ABIs) != 1 {
+		t.Fatalf("unexpected capabilities: %+v", gotCaps)
+	}
+
+	// 2. targetclient InspectCore / LoadCore / LoadLibraryCore / RebootDevelopment
+	insp, err := client.InspectCore(ctx, 5, strings.NewReader("fcore"))
+	if err != nil || !insp.Compatible || insp.PackageID != pkgID {
+		t.Fatalf("InspectCore = %+v err=%v", insp, err)
+	}
+
+	stLoad, err := client.LoadCore(ctx, 5, strings.NewReader("fcore"))
+	if err != nil || stLoad.State != protocol.StateActive || !stLoad.Development {
+		t.Fatalf("LoadCore = %+v err=%v", stLoad, err)
+	}
+
+	stLib, err := client.LoadComposedCore(ctx, 5, strings.NewReader("fcore"), pkgID)
+	_ = stLib // LoadLibraryCore path is /v1/library/core/load
+	if err == nil {
+		// LoadComposedCore hits /v1/library/core/compose, so 404 on devMux alone.
+		t.Fatal("expected 404 for unmounted /v1/library/core/compose")
+	}
+	libReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/v1/library/core/load", strings.NewReader("fcore"))
+	libReq.Header.Set("Authorization", "Bearer dev-secret")
+	libReq.Header.Set("Content-Type", "application/octet-stream")
+	libReq.Header.Set("X-FogCast-Package-ID", pkgID)
+	libResp, err := srv.Client().Do(libReq)
+	if err != nil || libResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/library/core/load = %v err=%v", libResp, err)
+	}
+	_ = libResp.Body.Close()
+
+	// 3. Media unit + live media header validation & dispatch.
+	unitBinding := protocol.MediaUnitBinding{PackageID: pkgID, Generation: 2, Unit: 0}
+	insReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/v1/development/insert-media", strings.NewReader("disk"))
+	insReq.Header.Set("Authorization", "Bearer dev-secret")
+	insReq.Header.Set("Content-Type", "application/octet-stream")
+	unitBinding.SetHeaders(insReq.Header)
+	insResp, err := srv.Client().Do(insReq)
+	if err != nil || insResp.StatusCode != http.StatusOK {
+		t.Fatalf("insert-media = %v err=%v", insResp, err)
+	}
+	_ = insResp.Body.Close()
+
+	ejReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/v1/development/eject-media", nil)
+	ejReq.Header.Set("Authorization", "Bearer dev-secret")
+	unitBinding.SetHeaders(ejReq.Header)
+	ejResp, err := srv.Client().Do(ejReq)
+	if err != nil || ejResp.StatusCode != http.StatusOK {
+		t.Fatalf("eject-media = %v err=%v", ejResp, err)
+	}
+	_ = ejResp.Body.Close()
+
+	liveBinding := protocol.DevelopmentMediaBinding{PackageID: pkgID, Generation: 2}
+	lvReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/v1/development/live-media", strings.NewReader("tape"))
+	lvReq.Header.Set("Authorization", "Bearer dev-secret")
+	lvReq.Header.Set("Content-Type", "application/octet-stream")
+	liveBinding.SetHeaders(lvReq.Header)
+	lvResp, err := srv.Client().Do(lvReq)
+	if err != nil || lvResp.StatusCode != http.StatusOK {
+		t.Fatalf("live-media = %v err=%v", lvResp, err)
+	}
+	_ = lvResp.Body.Close()
+
+	clReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/v1/development/clear-media", nil)
+	clReq.Header.Set("Authorization", "Bearer dev-secret")
+	liveBinding.SetHeaders(clReq.Header)
+	clResp, err := srv.Client().Do(clReq)
+	if err != nil || clResp.StatusCode != http.StatusOK {
+		t.Fatalf("clear-media = %v err=%v", clResp, err)
+	}
+	_ = clResp.Body.Close()
+
+	// 4. RebootDevelopment triggers OnDevReboot after writing HTTP 200.
+	stReboot, err := client.RebootDevelopment(ctx)
+	if err != nil || stReboot.State != protocol.StateIdle || !rebootHookCalled {
+		t.Fatalf("RebootDevelopment = %+v hook=%t err=%v", stReboot, rebootHookCalled, err)
+	}
+
+	if stub.inspectCalls != 1 || stub.loadCalls != 1 || stub.libCalls != 1 ||
+		stub.insertCalls != 1 || stub.ejectCalls != 1 || stub.liveCalls != 1 || stub.clearCalls != 1 || stub.rebootCalls != 1 {
+		t.Fatalf("unexpected call counts: %+v", stub)
+	}
+}
+
+func TestDevHTTPReadOnlyGatingAndConsoleLogDiagnostics(t *testing.T) {
+	stub, _ := testDevStub()
+	fallback := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	})
+	roMux := newDevMux(fallback, stub, stub, nil, true, "dev-secret", false, 0)
+
+	// Read-only allows capabilities and inspect.
+	for _, tc := range []struct {
+		method, path, ct, body string
+		want                   int
+	}{
+		{http.MethodGet, "/v1/capabilities", "", "", http.StatusOK},
+		{http.MethodPost, "/v1/development/core/inspect", "application/octet-stream", "abc", http.StatusOK},
+		{http.MethodPost, "/v1/development/core", "application/octet-stream", "abc", http.StatusNotFound},
+		{http.MethodPost, "/v1/development/reboot", "", "", http.StatusNotFound},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer dev-secret")
+		if tc.ct != "" {
+			req.Header.Set("Content-Type", tc.ct)
+		}
+		rec := httptest.NewRecorder()
+		roMux.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Fatalf("%s %s in readOnly mode = %d, want %d", tc.method, tc.path, rec.Code, tc.want)
+		}
+	}
+
+	var ring serial.LogRing
+	ring.AppendByte('X')
+	diag := consoleLogDiagnostics(&ring)
+	if diag == nil || diag.TotalBytes != 1 || diag.BufferedBytes != 1 || diag.CapacityBytes != serial.ConsoleLogRingSize {
+		t.Fatalf("unexpected consoleLogDiagnostics: %+v", diag)
+	}
+
+	// Verify extendDevDeadlines handles real httptest HTTP connections cleanly.
+	dlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		extendDevDeadlines(w, 5*time.Minute)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer dlSrv.Close()
+	dlResp, err := dlSrv.Client().Get(dlSrv.URL)
+	if err != nil || dlResp.StatusCode != http.StatusOK {
+		t.Fatalf("extendDevDeadlines route = %v err=%v", dlResp, err)
+	}
+	_ = dlResp.Body.Close()
+}

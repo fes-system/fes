@@ -71,7 +71,8 @@ func catalogCoreLibraryGames(t *testing.T, specs ...coreLibraryEntrySpec) []host
 func TestEmbeddedExamplesLoadAndDraw(t *testing.T) {
 	packs := Examples()
 	want := map[string]bool{
-		"example.fes-cores":         true,
+		"example.home":              true,
+		"example.game-info":         true,
 		"example.computers":         true,
 		"example.system":            true,
 		"example.core":              true,
@@ -153,26 +154,10 @@ func TestDestinationPanelManifest(t *testing.T) {
 		value string
 		want  string
 		ok    bool
-	}{{"", PanelStrip, true}, {"strip", PanelStrip, true}, {"hero", PanelHero, true}, {"sidebar", "", false}} {
+	}{{"", PanelStrip, true}, {"strip", PanelStrip, true}, {"none", PanelNone, true}, {"hero", "", false}, {"sidebar", "", false}} {
 		m, err := DecodeManifest([]byte("id = \"x\"\ndestination_panel = \"" + tc.value + "\"\n"))
 		if (err == nil) != tc.ok || (tc.ok && m.DestinationPanel != tc.want) {
 			t.Fatalf("%q: %+v %v", tc.value, m.DestinationPanel, err)
-		}
-	}
-	if _, ok := HeroPanel(400, 300); ok {
-		t.Fatal("a tiny room got the hero layout")
-	}
-	for _, size := range [][2]int{{1280, 720}, {1024, 600}, {1920, 1080}} {
-		l, ok := HeroPanel(size[0], size[1])
-		if !ok {
-			t.Fatalf("%v: no hero layout", size)
-		}
-		inside := func(a, b PanelRect) bool {
-			return a.X >= b.X && a.Y >= b.Y && a.X+a.W <= b.X+b.W && a.Y+a.H <= b.Y+b.H
-		}
-		room := PanelRect{W: size[0], H: size[1]}
-		if !inside(l.Text, l.Card) || !inside(l.Art, l.Card) || !inside(l.Card, room) || !inside(l.Shelf, room) || l.Text.X+l.Text.W > l.Art.X || l.Card.Y+l.Card.H > l.Shelf.Y || l.Shelf.Y+l.Shelf.H > l.Footer.Y {
-			t.Fatalf("%v: overlapping layout %+v", size, l)
 		}
 	}
 }
@@ -283,11 +268,11 @@ func TestInstalledCoreRoomDefaultBudgetDwell(t *testing.T) {
 		cores = append(cores, localcores.Core{PackageID: fmt.Sprintf("%064x", i+1), CoreID: ids[i], Name: ids[i], Launchable: true})
 	}
 	fake := &fakeLocalCores{cores: cores}
-	r := newRoom(t, examplePack(t, "example.fes-cores"), Options{Local: fake, Width: 1280, Height: 720, Budget: DefaultBudget()})
+	r := newRoom(t, examplePack(t, "example.home"), Options{Local: fake, Width: 1280, Height: 720, Budget: DefaultBudget()})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
 	}
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Sinclair ZX81") })
+	stepUntil(t, r, func(Frame) bool { return r.CheckGlobal(`require("families").settled()`) == nil })
 	const frames = 10000
 	var total, maximum time.Duration
 	for i := 0; i < frames; i++ {
@@ -308,7 +293,7 @@ func TestInstalledCoreRoomDefaultBudgetDwell(t *testing.T) {
 func BenchmarkInstalledCoreRoomOneInstalledCore(b *testing.B) {
 	var pack Pack
 	for _, candidate := range Examples() {
-		if candidate.ID == "example.fes-cores" {
+		if candidate.ID == "example.home" {
 			pack = candidate
 			break
 		}
@@ -323,7 +308,7 @@ func BenchmarkInstalledCoreRoomOneInstalledCore(b *testing.B) {
 		b.Fatal(err)
 	}
 	deadline := time.Now().Add(time.Second)
-	for r.Destination().Kind != KindFamily || r.Destination().Availability != AvailReady {
+	for r.CheckGlobal(`require("families").settled()`) != nil {
 		r.Step(time.Now())
 		if r.Err() != nil {
 			b.Fatal(r.Err())

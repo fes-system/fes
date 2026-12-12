@@ -101,45 +101,58 @@ func (c *Computer) MarkMediaSaved(ctx context.Context, unit uint8) (err error) {
 // and leaves the unit resumed. If dirty and captured, it returns (data, true, nil)
 // with the snapshot frozen awaiting MarkMediaSaved or ResumeMedia.
 func (c *Computer) CaptureWritableMedia(ctx context.Context, unit uint8) (data []byte, dirty bool, err error) {
+	data, dirty, _, err = c.captureWritableMedia(ctx, unit, false)
+	return data, dirty, err
+}
+
+// CaptureWritableMediaFrozen behaves like CaptureWritableMedia except that when
+// a snapshot exists and is clean (!dirty), the snapshot remains frozen (with
+// frozen=true) so a subsequent destructive replace or eject can still block
+// concurrent guest writes.
+func (c *Computer) CaptureWritableMediaFrozen(ctx context.Context, unit uint8) (data []byte, dirty bool, frozen bool, err error) {
+	return c.captureWritableMedia(ctx, unit, true)
+}
+
+func (c *Computer) captureWritableMedia(ctx context.Context, unit uint8, keepFrozenOnClean bool) (data []byte, dirty bool, frozen bool, err error) {
 	if unit != 0 {
-		return nil, false, ErrArgument
+		return nil, false, false, ErrArgument
 	}
 	caps := c.identity.Capabilities
 	zx81 := caps&g.FesComputerCapabilityMediaZx81TapeWrite != 0
 	atari := caps&g.FesComputerCapabilityMediaAtariStFloppyWrite != 0
 	pcxt := caps&g.FesComputerCapabilityMediaPcxtFloppyWrite != 0
 	if !zx81 && !atari && !pcxt {
-		return nil, false, ErrArgument
+		return nil, false, false, ErrArgument
 	}
 	o, err := c.begin(ctx, "capture-writable-media")
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	defer func() { o.finish(err) }()
 	knownFlags := uint16(g.FesComputerMediaSnapshotReadyMask | g.FesComputerMediaSnapshotDirtyMask |
 		g.FesComputerMediaSnapshotFrozenMask | g.FesComputerMediaSnapshotBusyMask)
 	flags, err := o.exchange(g.FesComputerOpcodeMediaSnapshotInfo, 0, 0)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	if flags&^knownFlags != 0 {
-		return nil, false, ErrProtocol
+		return nil, false, false, ErrProtocol
 	}
 	if flags == 0 {
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 	if err := o.mutate(g.FesComputerOpcodeMediaSnapshotControl, uint32(unit), uint16(g.FesComputerMediaSnapshotFreeze)); err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	info, err := o.readMediaSnapshotStatus(unit)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	readyFrozen := uint16(g.FesComputerMediaSnapshotReadyMask | g.FesComputerMediaSnapshotFrozenMask)
 	if info.Flags&^knownFlags != 0 ||
 		info.Flags&(readyFrozen|uint16(g.FesComputerMediaSnapshotBusyMask)) != readyFrozen ||
 		uint32(info.ChunkMax) != g.FesComputerMediaChunkMaxBytes {
-		return nil, false, fmt.Errorf("%w: invalid frozen media snapshot flags=%#x", ErrProtocol, info.Flags)
+		return nil, false, false, fmt.Errorf("%w: invalid frozen media snapshot flags=%#x", ErrProtocol, info.Flags)
 	}
 	var minBytes, maxBytes uint32
 	validLayout := false
@@ -168,17 +181,20 @@ func (c *Computer) CaptureWritableMedia(ctx context.Context, unit uint8) (data [
 		minBytes, maxBytes = g.FesComputerAtariStFloppyGeometryMinBytes, g.FesComputerAtariStFloppyGeometryMaxBytes
 	}
 	if !validLayout || info.Size < minBytes || info.Size > maxBytes {
-		return nil, false, fmt.Errorf("%w: invalid frozen media layout or size=%d", ErrProtocol, info.Size)
+		return nil, false, false, fmt.Errorf("%w: invalid frozen media layout or size=%d", ErrProtocol, info.Size)
 	}
 	if !info.Dirty() {
-		if err := o.mutate(g.FesComputerOpcodeMediaSnapshotControl, uint32(unit), uint16(g.FesComputerMediaSnapshotResume)); err != nil {
-			return nil, false, err
+		if keepFrozenOnClean {
+			return nil, false, true, nil
 		}
-		return nil, false, nil
+		if err := o.mutate(g.FesComputerOpcodeMediaSnapshotControl, uint32(unit), uint16(g.FesComputerMediaSnapshotResume)); err != nil {
+			return nil, false, false, err
+		}
+		return nil, false, false, nil
 	}
 	budget, err := tapeTransferBudget(int(info.Size), int(minBytes), int(maxBytes), c.limits.Timeout)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	o.timeout = budget
 	out := make([]byte, 0, info.Size)
@@ -190,7 +206,7 @@ func (c *Computer) CaptureWritableMedia(ctx context.Context, unit uint8) (data [
 		}
 		for i, word := range [...]uint16{uint16(offset), uint16(offset >> 16), uint16(length)} {
 			if err := o.mutate(g.FesComputerOpcodeMediaSnapshotChunk, headerBase+uint32(i), word); err != nil {
-				return nil, false, err
+				return nil, false, false, err
 			}
 		}
 		words := length / 2
@@ -200,11 +216,11 @@ func (c *Computer) CaptureWritableMedia(ctx context.Context, unit uint8) (data [
 		for ordinal := uint32(0); ordinal < words; ordinal++ {
 			w, err := o.exchange(g.FesComputerOpcodeMediaSnapshotData, ordinal, 0)
 			if err != nil {
-				return nil, false, err
+				return nil, false, false, err
 			}
 			if length == 1 {
 				if w>>8 != 0 {
-					return nil, false, ErrProtocol
+					return nil, false, false, ErrProtocol
 				}
 				out = append(out, byte(w))
 			} else {
@@ -214,19 +230,19 @@ func (c *Computer) CaptureWritableMedia(ctx context.Context, unit uint8) (data [
 		offset += length
 	}
 	if uint32(len(out)) != info.Size {
-		return nil, false, ErrProtocol
+		return nil, false, false, ErrProtocol
 	}
 	base := uint32(unit) * g.FesComputerMediaSnapshotInfoStride
 	epoch, err := o.exchange(g.FesComputerOpcodeMediaSnapshotInfo, base+g.FesComputerMediaSnapshotEpochField, 0)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	endFlags, err := o.exchange(g.FesComputerOpcodeMediaSnapshotInfo, base+g.FesComputerMediaSnapshotFlagsField, 0)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	if epoch != info.Epoch || endFlags != info.Flags {
-		return nil, false, ErrProtocol
+		return nil, false, false, ErrProtocol
 	}
-	return out, true, nil
+	return out, true, true, nil
 }

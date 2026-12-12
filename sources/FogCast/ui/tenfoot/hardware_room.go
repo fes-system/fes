@@ -20,6 +20,9 @@ const systemRoomID = "example.system"
 // coreRoomID is the core screen a v1 family tile on Home opens.
 const coreRoomID = "example.core"
 const colecoArcadeRoomID = "example.coleco-arcade"
+
+// gameInfoRoomID is the Game info screen the GAMES Home opens on a game.
+const gameInfoRoomID = "example.game-info"
 const colecoCoreID = "fes.coleco"
 const hardwareRoomFooterHeight = 52
 const maxPendingPlayHID = 128
@@ -225,8 +228,13 @@ func (a *App) openPlayingHardwareRoomLocked() {
 	a.nativePadFenceMappingLocked()
 	directMedia := a.needsSessionDisplayLocked() && a.sessionLiveMediaOfferedLocked()
 	if !a.colecoSessionLocked() && !directMedia && a.playingSetupCoreLocked() == "" && a.session.CorePackage != nil {
-		a.resolvePlayingSetupLocked()
-		return
+		if coreID := strings.TrimSpace(a.session.CorePackage.CoreID); coreID != "" {
+			a.rememberPlayingSetupLocked(coreID)
+			a.playingSetupRoom = nil
+		} else {
+			a.resolvePlayingSetupLocked()
+			return
+		}
 	}
 	if a.kitSessionDisplayPlaneLocked() && !a.launcherDisplayFocusedLocked() {
 		a.beginSessionDisplayLocked(protocol.SessionDisplayFocused, false)

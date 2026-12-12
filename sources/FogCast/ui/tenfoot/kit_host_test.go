@@ -102,6 +102,46 @@ func TestKitHostStartupAndActiveSessionHoldDisplay(t *testing.T) {
 	}
 }
 
+func TestKitHostStartupWaitsForMenuBeforeOpeningHome(t *testing.T) {
+	state := ""
+	client := &http.Client{Transport: kitHostSessionTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/api/v1/session" || state == "" {
+			return kitHostResponse(r, http.StatusServiceUnavailable, `{"error":{"code":"TARGET_UNAVAILABLE"}}`), nil
+		}
+		return kitHostResponse(r, http.StatusOK, `{"state":"`+state+`"}`), nil
+	})}
+	app := newTestApp(NewClient("http://kit-host.invalid", client), 1280, 720, 50)
+	defer app.Stop()
+	app.kitHost, app.hostPresentsPaused, app.hostAwaitStatus = true, true, true
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, "main-menu", spinningRoomScript)}), "")
+	app.SetHomeRooms(true)
+	app.SetHomeRoom("main-menu")
+	app.showHomeLocked()
+	for _, state = range []string{"", "launching", "active", "stopping"} {
+		app.fetchSession(t.Context())
+		app.tickRoomLocked(time.Now().Add(30 * time.Second))
+		if app.room != nil || !app.roomStartup.until.IsZero() || app.homeRecovery.reopens != 0 {
+			t.Fatalf("hidden Home ran with host state %q", state)
+		}
+	}
+	state = "idle"
+	ready := time.Now()
+	app.fetchSession(t.Context())
+	if !app.rootHomeLocked() || app.roomStartup.until.Before(ready.Add(roomStartupGrace)) {
+		t.Fatal("first idle session did not start Home with a full retry window")
+	}
+	app.tickRoomLocked(time.Now())
+	if !app.startupRetryPendingLocked() || !errors.Is(app.room.Err(), rooms.ErrBudget) {
+		t.Fatalf("first visible timeout did not enter startup recovery: %+v", app.roomStartup)
+	}
+	first := app.roomStartup
+	app.fetchSession(t.Context())
+	if app.roomStartup != first {
+		t.Fatal("a later session poll restarted Home or extended its deadline")
+	}
+}
+
 func TestKitHostMenuBecomesReadyWhenHostSessionIsIdleWithoutTargetID(t *testing.T) {
 	var available atomic.Bool
 	httpClient := &http.Client{Transport: kitHostSessionTransport(func(r *http.Request) (*http.Response, error) {

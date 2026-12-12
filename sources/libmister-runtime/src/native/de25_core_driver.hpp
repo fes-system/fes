@@ -5,6 +5,7 @@
 #include "native/de25_computer.hpp"
 #include "native/video.hpp"
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <thread>
 
@@ -87,6 +88,7 @@ public:
         : menu_(menu), mmio_(mmio), clock_(clock) {}
     ~De25DreamcastCoreDriver() override;
     void BeginSession() override;
+    Error QueueFrame(std::future<DreamcastFrame>*);
     Error Install(std::unique_ptr<De25DreamcastMedia>, std::uint64_t deadline);
     Error WaitVideoReady(std::uint64_t) override;
     CoreDriverResult Identify(const CoreDriverContext&, std::uint64_t) override;
@@ -98,6 +100,20 @@ private:
     Error Read(unsigned, std::uint32_t*);
     Error Write(unsigned, std::uint32_t);
     Error WaitRegister(std::uint32_t address, std::uint32_t value, std::uint64_t);
+    Error WaitStopped(std::uint64_t);
+    Error CheckRunning();
+    // Only the disc worker accesses the loader while running. Advance at most
+    // one bounded chunk between polls and reselect the cursor every time.
+    struct Capture {
+        std::promise<DreamcastFrame> reply;
+        std::chrono::steady_clock::time_point deadline;
+        std::string ppm;
+        unsigned address = 0, stride = 0, words = 0, rows = 0, x = 0, depth = 0;
+    };
+    std::unique_ptr<Capture> capture_;
+    Error ReadAt(std::uint32_t, std::uint32_t*);
+    Error ReadFrameChunk();
+    void FinishFrame(Error);
     void StopService();
     void RunService(CoreDriverContext);
     LinuxDe25Menu& menu_;
@@ -106,8 +122,8 @@ private:
     std::unique_ptr<De25DreamcastMedia> media_;
     std::mutex registers_;
     std::thread service_;
-    std::atomic<bool> stop_service_{false};
-    bool identified_ = false, claimed_ = false;
+    std::atomic<bool> stop_service_{true};
+    bool identified_ = false, claimed_ = false, launch_ready_ = false;
 };
 
 } } // namespace mister::native

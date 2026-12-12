@@ -19,12 +19,24 @@ TEXT ·rgbaToXRGBEntry(SB),NOSPLIT|NOFRAME,$0-8
 	MOVD	R0, ret+0(FP)
 	RET
 
+TEXT ·rgbaToXRGBDualEntry(SB),NOSPLIT|NOFRAME,$0-8
+	MOVD	$·kernelRGBAToXRGBDual(SB), R0
+	MOVD	R0, ret+0(FP)
+	RET
+
 // kernelCopyWords(X0=dst, X1=src, X2=wordCount) -> X0=wordsCopied
 TEXT ·kernelCopyWords(SB),NOSPLIT|NOFRAME,$0
 	MOVD	R2, R9
 	CBZ	R0, copy_done_zero
 	CBZ	R1, copy_done_zero
 	CBZ	R2, copy_done
+copy_neon:
+	CMP	$8, R2
+	BLO	copy_vec
+	WORD	$0xacc10420		// LDP Q0, Q1, [X1], #32
+	WORD	$0xac810400		// STP Q0, Q1, [X0], #32
+	SUB	$8, R2
+	B	copy_neon
 copy_vec:
 	CMP	$4, R2
 	BLO	copy_tail
@@ -123,10 +135,85 @@ rgba_next_row:
 	ADD	R12, R2
 	ADD	R13, R3
 	SUB	$1, R15
+	TST	$31, R15
+	BNE	rgba_skip_dsb
+	DSB	$15			// DSB SY every 32 rows (160 KiB) and band end for FPGA reader QoS
+rgba_skip_dsb:
 	CBNZ	R15, rgba_row
 
 	MOVD	R9, R0
 	RET
 rgba_zero:
+	MOVD	ZR, R0
+	RET
+
+// kernelRGBAToXRGBDual(X0=&RGBAToXRGBDualArgs) -> X0=pixelsConverted
+// Converts packed RGBA8888 [R,G,B,A] to little-endian XRGB8888 [B,G,R,0xff]
+// and stores both to Dst and Mirror with streaming STNP + per-row DSB SY
+// to avoid LPDDR4 write-queue bursts starving FPGA HDMI scanout bursts.
+TEXT ·kernelRGBAToXRGBDual(SB),NOSPLIT|NOFRAME,$0
+	CBZ	R0, rgba_dual_zero
+	MOVD	0(R0), R2		// srcRow
+	MOVD	8(R0), R3		// dstRow
+	MOVD	16(R0), R7		// mirrorRow
+	MOVD	24(R0), R12		// srcStride
+	MOVD	32(R0), R13		// dstStride
+	MOVD	40(R0), R8		// mirrorStride
+	MOVD	48(R0), R14		// width
+	MOVD	56(R0), R15		// height
+	CBZ	R2, rgba_dual_zero
+	CBZ	R3, rgba_dual_zero
+	CBZ	R7, rgba_dual_zero
+	CBZ	R14, rgba_dual_zero
+	CBZ	R15, rgba_dual_zero
+
+	MUL	R15, R14, R9		// return pixel count
+	MOVW	$0xff000000, R4
+	WORD	$0x4e040c87		// DUP V7.4S, W4
+
+rgba_dual_row:
+	MOVD	R2, R10
+	MOVD	R3, R11
+	MOVD	R7, R1
+	MOVD	R14, R5
+rgba_dual_vec:
+	CMP	$8, R5
+	BLO	rgba_dual_tail
+	WORD	$0xacc10540		// LDP Q0, Q1, [X10], #32
+	WORD	$0x6e200800		// REV32 V0.16B, V0.16B
+	WORD	$0x6e200821		// REV32 V1.16B, V1.16B
+	WORD	$0x6f380400		// USHR V0.4S, V0.4S, #8
+	WORD	$0x6f380421		// USHR V1.4S, V1.4S, #8
+	WORD	$0x4ea71c00		// ORR V0.16B, V0.16B, V7.16B
+	WORD	$0x4ea71c21		// ORR V1.16B, V1.16B, V7.16B
+	WORD	$0xac000560		// STNP Q0, Q1, [X11]
+	ADD	$32, R11
+	WORD	$0xac000420		// STNP Q0, Q1, [X1]
+	ADD	$32, R1
+	SUB	$8, R5
+	B	rgba_dual_vec
+
+rgba_dual_tail:
+	CBZ	R5, rgba_dual_next_row
+	MOVWU.P	4(R10), R6
+	REVW	R6, R6
+	LSR	$8, R6
+	ORR	$0xff000000, R6
+	MOVW.P	R6, 4(R11)
+	MOVW.P	R6, 4(R1)
+	SUB	$1, R5
+	B	rgba_dual_tail
+
+rgba_dual_next_row:
+	DSB	$15			// DSB SY: cap burst to one scanline for FPGA reader QoS
+	ADD	R12, R2
+	ADD	R13, R3
+	ADD	R8, R7
+	SUB	$1, R15
+	CBNZ	R15, rgba_dual_row
+
+	MOVD	R9, R0
+	RET
+rgba_dual_zero:
 	MOVD	ZR, R0
 	RET

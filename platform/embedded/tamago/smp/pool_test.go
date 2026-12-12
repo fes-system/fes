@@ -2,6 +2,7 @@
 package smp
 
 import (
+	"bytes"
 	"errors"
 	"reflect"
 	"sync"
@@ -310,7 +311,7 @@ func TestPoolStartParallelBandsRGBAScanoutAndShutdown(t *testing.T) {
 		t.Fatalf("expected 4 parallel bands with fence and local work: tags=%v fences=%d local=%d", seenTags, b.fences, b.localCalls)
 	}
 
-	// Exercise ConvertRGBAToXRGB host orchestration with real buffer addresses.
+	// Exercise ConvertRGBAToXRGB single-worker Cortex-A76 dispatch (no concurrent CPU 0 write bursts).
 	srcRGBA := make([]byte, 32*64*4)
 	dstXRGB := make([]byte, 32*64*4)
 	if err := pool.ConvertRGBAToXRGB(
@@ -320,8 +321,27 @@ func TestPoolStartParallelBandsRGBAScanoutAndShutdown(t *testing.T) {
 	); err != nil {
 		t.Fatalf("ConvertRGBAToXRGB: %v", err)
 	}
-	if argSeen.Load() != 4 {
-		t.Fatalf("ConvertRGBAToXRGB dispatched %d bands, want 4", argSeen.Load())
+	if argSeen.Load() != 1 {
+		t.Fatalf("ConvertRGBAToXRGB dispatched %d workers, want 1", argSeen.Load())
+	}
+	for _, bandRows := range []int{16, 120} {
+		beforeSeen := argSeen.Load()
+		bandBuf := make([]byte, 32*bandRows*4)
+		if err := pool.ConvertRGBAToXRGB(
+			uintptr(unsafe.Pointer(&bandBuf[0])), 32*4,
+			uintptr(unsafe.Pointer(&bandBuf[0])), 32*4,
+			32, bandRows,
+		); err != nil {
+			t.Fatalf("ConvertRGBAToXRGB(%d rows): %v", bandRows, err)
+		}
+		if argSeen.Load() != beforeSeen+1 {
+			t.Fatalf("ConvertRGBAToXRGB(%d rows) did not dispatch to a single worker: got %d", bandRows, argSeen.Load()-beforeSeen)
+		}
+	}
+	workers := pool.Workers()
+	if workers[0].JobsCompleted != 4 || workers[1].JobsCompleted != 2 || workers[2].JobsCompleted != 1 {
+		t.Fatalf("unexpected worker job counts after ParallelBands + ConvertRGBAToXRGB: [%d,%d,%d]",
+			workers[0].JobsCompleted, workers[1].JobsCompleted, workers[2].JobsCompleted)
 	}
 	runtimeKeep := len(srcRGBA) + len(dstXRGB)
 	if runtimeKeep == 0 {
@@ -397,7 +417,300 @@ func TestPoolGracefulSingleCoreDeniedAndFaultDetection(t *testing.T) {
 }
 
 func TestBuiltInKernelDescriptors(t *testing.T) {
-	if KernelCopyWords().Name != "copy_words" || KernelFill32().Name != "fill32" || KernelRGBAToXRGB().Name != "rgba_to_xrgb" {
+	if KernelCopyWords().Name != "copy_words" || KernelFill32().Name != "fill32" || KernelRGBAToXRGB().Name != "rgba_to_xrgb" || KernelRGBAToXRGBDual().Name != "rgba_to_xrgb_dual" {
 		t.Fatal("unexpected built-in kernel descriptor name")
+	}
+}
+
+func TestRGBAToXRGBDualArgsOffsets(t *testing.T) {
+	var a RGBAToXRGBDualArgs
+	checks := []struct {
+		name string
+		got  uintptr
+		want uintptr
+	}{
+		{"Src", unsafe.Offsetof(a.Src), 0},
+		{"Dst", unsafe.Offsetof(a.Dst), 8},
+		{"Mirror", unsafe.Offsetof(a.Mirror), 16},
+		{"SrcStride", unsafe.Offsetof(a.SrcStride), 24},
+		{"DstStride", unsafe.Offsetof(a.DstStride), 32},
+		{"MirrorStride", unsafe.Offsetof(a.MirrorStride), 40},
+		{"Width", unsafe.Offsetof(a.Width), 48},
+		{"Height", unsafe.Offsetof(a.Height), 56},
+	}
+	for _, c := range checks {
+		if c.got != c.want {
+			t.Fatalf("RGBAToXRGBDualArgs.%s offset=%d, want %d", c.name, c.got, c.want)
+		}
+	}
+	if size := unsafe.Sizeof(a); size != 64 {
+		t.Fatalf("sizeof(RGBAToXRGBDualArgs)=%d, want 64", size)
+	}
+}
+
+func TestPoolConvertRGBAToXRGBDual(t *testing.T) {
+	// Non-multiple-of-8 width and padded strides to exercise tail and strides.
+	const w, h = 13, 16
+	const srcStride, dstStride, mirStride = w*4 + 8, w*4 + 12, w*4 + 16
+	src := make([]byte, h*srcStride)
+	dst := make([]byte, h*dstStride)
+	mir := make([]byte, h*mirStride)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			off := y*srcStride + x*4
+			src[off], src[off+1], src[off+2], src[off+3] = byte(x*7+y), byte(y*3+x), byte(x^y), byte(0x20+x)
+		}
+	}
+	srcBase := uint64(uintptr(unsafe.Pointer(&src[0])))
+	dstBase := uint64(uintptr(unsafe.Pointer(&dst[0])))
+	mirBase := uint64(uintptr(unsafe.Pointer(&mir[0])))
+
+	var inFlight atomic.Int32
+	var maxInFlight atomic.Int32
+	var calls atomic.Int32
+	var mu sync.Mutex
+	var lastArgs RGBAToXRGBDualArgs
+	var pool *Pool
+	dualHostKernel := Kernel{
+		Name:  "rgba_dual_stub",
+		Entry: 0,
+		HostFunc: func(a0, _, _, _ uint64) uint64 {
+			if a0 == 0 || pool == nil || a0 != uint64(uintptr(unsafe.Pointer(&pool.rgbaDualArgs))) {
+				return 0
+			}
+			cur := inFlight.Add(1)
+			for {
+				prev := maxInFlight.Load()
+				if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			time.Sleep(200 * time.Microsecond)
+			args := pool.rgbaDualArgs
+			mu.Lock()
+			lastArgs = args
+			mu.Unlock()
+			calls.Add(1)
+			sOff0 := int(args.Src - srcBase)
+			dOff0 := int(args.Dst - dstBase)
+			mOff0 := int(args.Mirror - mirBase)
+			for y := 0; y < int(args.Height); y++ {
+				srcRow := src[sOff0+y*int(args.SrcStride):]
+				dstRow := dst[dOff0+y*int(args.DstStride):]
+				mirRow := mir[mOff0+y*int(args.MirrorStride):]
+				for x := 0; x < int(args.Width); x++ {
+					off := x * 4
+					r, g, bl := srcRow[off], srcRow[off+1], srcRow[off+2]
+					dstRow[off], dstRow[off+1], dstRow[off+2], dstRow[off+3] = bl, g, r, 0xff
+					mirRow[off], mirRow[off+1], mirRow[off+2], mirRow[off+3] = bl, g, r, 0xff
+				}
+			}
+			inFlight.Add(-1)
+			return args.Width * args.Height
+		},
+	}
+
+	// 1. DE25-shaped pool (A76 on slots 0/1, A55 on slot 2): must run 1 worker at a time
+	//    round-robin on A76 cores only with zero CPU 0 DDR work.
+	b := newFakeBackend(MaxWorkers, map[uint64]Kernel{
+		uint64(KernelRGBAToXRGBDual().Entry): dualHostKernel,
+	})
+	var err error
+	pool, err = NewPool(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := pool.Start(DE25NanoTargets(0)); err != nil || n != 3 {
+		t.Fatalf("Start=(%d, %v)", n, err)
+	}
+	for call := 0; call < 6; call++ {
+		if err := pool.ConvertRGBAToXRGBDual(
+			uintptr(unsafe.Pointer(&src[0])), srcStride,
+			uintptr(unsafe.Pointer(&dst[0])), dstStride,
+			uintptr(unsafe.Pointer(&mir[0])), mirStride,
+			w, h,
+		); err != nil {
+			t.Fatalf("ConvertRGBAToXRGBDual call %d: %v", call, err)
+		}
+	}
+	if calls.Load() != 6 || maxInFlight.Load() != 1 || b.localCalls != 0 || lastArgs.Height != h {
+		t.Fatalf("unexpected DE25 dual pacing: calls=%d maxInFlight=%d local=%d height=%d",
+			calls.Load(), maxInFlight.Load(), b.localCalls, lastArgs.Height)
+	}
+	workers := pool.Workers()
+	if workers[0].JobsCompleted != 3 || workers[1].JobsCompleted != 3 || workers[2].JobsCompleted != 0 {
+		t.Fatalf("expected round-robin on A76 workers [3,3,0], got [%d,%d,%d]",
+			workers[0].JobsCompleted, workers[1].JobsCompleted, workers[2].JobsCompleted)
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			sOff := y*srcStride + x*4
+			dOff := y*dstStride + x*4
+			mOff := y*mirStride + x*4
+			want := [4]byte{src[sOff+2], src[sOff+1], src[sOff], 0xff}
+			if [4]byte(dst[dOff:dOff+4]) != want || [4]byte(mir[mOff:mOff+4]) != want {
+				t.Fatalf("pixel (%d,%d) dst=%v mir=%v want=%v", x, y, dst[dOff:dOff+4], mir[mOff:mOff+4], want)
+			}
+		}
+	}
+
+	// Invalid arguments must fail without dispatching.
+	if err := pool.ConvertRGBAToXRGBDual(0, srcStride, uintptr(unsafe.Pointer(&dst[0])), dstStride, uintptr(unsafe.Pointer(&mir[0])), mirStride, w, h); err == nil {
+		t.Fatal("expected error for zero srcBase")
+	}
+	if err := pool.ConvertRGBAToXRGBDual(uintptr(unsafe.Pointer(&src[0])), srcStride, uintptr(unsafe.Pointer(&dst[0])), dstStride, 0, mirStride, w, h); err == nil {
+		t.Fatal("expected error for zero mirrorBase")
+	}
+	if err := pool.ConvertRGBAToXRGBDual(uintptr(unsafe.Pointer(&src[0])), w*4-4, uintptr(unsafe.Pointer(&dst[0])), dstStride, uintptr(unsafe.Pointer(&mir[0])), mirStride, w, h); err == nil {
+		t.Fatal("expected error for short srcStride")
+	}
+	if err := pool.ConvertRGBAToXRGBDual(uintptr(unsafe.Pointer(&src[0])), srcStride, uintptr(unsafe.Pointer(&dst[0])), dstStride, uintptr(unsafe.Pointer(&mir[0])), w*4-4, w, h); err == nil {
+		t.Fatal("expected error for short mirrorStride")
+	}
+
+	if err := pool.Shutdown(); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	b.wg.Wait()
+	if err := pool.ConvertRGBAToXRGBDual(uintptr(unsafe.Pointer(&src[0])), srcStride, uintptr(unsafe.Pointer(&dst[0])), dstStride, uintptr(unsafe.Pointer(&mir[0])), mirStride, w, h); !errors.Is(err, ErrPoolClosed) {
+		t.Fatalf("ConvertRGBAToXRGBDual after Shutdown=%v, want ErrPoolClosed", err)
+	}
+
+	// 2. Non-A76 worker fallback (QEMU-shaped A53 targets): still runs 1 worker round-robin.
+	b2 := newFakeBackend(MaxWorkers, map[uint64]Kernel{
+		uint64(KernelRGBAToXRGBDual().Entry): dualHostKernel,
+	})
+	pool, err = NewPool(b2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := pool.Start(QEMUVirtTargets(0, 4)); err != nil || n != 3 {
+		t.Fatalf("QEMU Start=(%d, %v)", n, err)
+	}
+	for call := 0; call < 3; call++ {
+		if err := pool.ConvertRGBAToXRGBDual(
+			uintptr(unsafe.Pointer(&src[0])), srcStride,
+			uintptr(unsafe.Pointer(&dst[0])), dstStride,
+			uintptr(unsafe.Pointer(&mir[0])), mirStride,
+			w, h,
+		); err != nil {
+			t.Fatalf("QEMU ConvertRGBAToXRGBDual call %d: %v", call, err)
+		}
+	}
+	w2 := pool.Workers()
+	if w2[0].JobsCompleted != 1 || w2[1].JobsCompleted != 1 || w2[2].JobsCompleted != 1 || b2.localCalls != 0 {
+		t.Fatalf("expected round-robin across A53 workers [1,1,1], got %+v local=%d", w2, b2.localCalls)
+	}
+	_ = pool.Shutdown()
+	b2.wg.Wait()
+
+	// 3. Zero-online-workers fallback: executes locally on CPU 0 with fence.
+	b3 := newFakeBackend(MaxWorkers, map[uint64]Kernel{
+		uint64(KernelRGBAToXRGBDual().Entry): dualHostKernel,
+	})
+	pool, err = NewPool(b3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.ConvertRGBAToXRGBDual(
+		uintptr(unsafe.Pointer(&src[0])), srcStride,
+		uintptr(unsafe.Pointer(&dst[0])), dstStride,
+		uintptr(unsafe.Pointer(&mir[0])), mirStride,
+		w, h,
+	); err != nil {
+		t.Fatalf("single-core ConvertRGBAToXRGBDual: %v", err)
+	}
+	if b3.localCalls != 1 || b3.fences != 1 {
+		t.Fatalf("expected single-core ExecLocal+fence (1,1), got (%d,%d)", b3.localCalls, b3.fences)
+	}
+}
+
+func TestPoolCopyBytes(t *testing.T) {
+	src := make([]byte, 512)
+	dst := make([]byte, 512)
+	for i := range src {
+		src[i] = byte(i*13 + 7)
+	}
+	srcBase := uint64(uintptr(unsafe.Pointer(&src[0])))
+	dstBase := uint64(uintptr(unsafe.Pointer(&dst[0])))
+
+	var copyCalls atomic.Int32
+	copyKernel := Kernel{
+		Name:  "copy_stub",
+		Entry: 1,
+		HostFunc: func(d, s, words, _ uint64) uint64 {
+			copyCalls.Add(1)
+			sOff := int(s - srcBase)
+			dOff := int(d - dstBase)
+			copy(dst[dOff:dOff+int(words)*4], src[sOff:sOff+int(words)*4])
+			return words
+		},
+	}
+
+	b := newFakeBackend(MaxWorkers, map[uint64]Kernel{
+		uint64(KernelCopyWords().Entry): copyKernel,
+	})
+	pool, err := NewPool(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := pool.Start(DE25NanoTargets(0)); err != nil || n != 3 {
+		t.Fatalf("Start=(%d, %v)", n, err)
+	}
+	if err := pool.CopyBytes(uintptr(dstBase), uintptr(srcBase), 0); err != nil {
+		t.Fatalf("CopyBytes(0): %v", err)
+	}
+	if copyCalls.Load() != 0 {
+		t.Fatalf("CopyBytes(0) unexpectedly ran kernel %d times", copyCalls.Load())
+	}
+	if err := pool.CopyBytes(uintptr(dstBase), uintptr(srcBase), 6); err == nil {
+		t.Fatal("expected error for non-word-multiple copy size")
+	}
+	if err := pool.CopyBytes(0, uintptr(srcBase), 16); err == nil {
+		t.Fatal("expected error for zero dst")
+	}
+	if err := pool.CopyBytes(uintptr(dstBase), uintptr(srcBase), len(src)); err != nil {
+		t.Fatalf("CopyBytes: %v", err)
+	}
+	if copyCalls.Load() != 1 || b.localCalls != 0 || !bytes.Equal(dst, src) {
+		t.Fatalf("CopyBytes mismatch: calls=%d local=%d equal=%t", copyCalls.Load(), b.localCalls, bytes.Equal(dst, src))
+	}
+	workers := pool.Workers()
+	if workers[0].JobsCompleted != 1 || workers[1].JobsCompleted != 0 || workers[2].JobsCompleted != 0 {
+		t.Fatalf("expected Cortex-A76 worker dispatch [1,0,0], got [%d,%d,%d]",
+			workers[0].JobsCompleted, workers[1].JobsCompleted, workers[2].JobsCompleted)
+	}
+	if err := pool.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	b.wg.Wait()
+	if err := pool.CopyBytes(uintptr(dstBase), uintptr(srcBase), len(src)); !errors.Is(err, ErrPoolClosed) {
+		t.Fatalf("CopyBytes after Shutdown=%v, want ErrPoolClosed", err)
+	}
+
+	// Zero-worker fallback runs locally with write fence.
+	dst2 := make([]byte, 64)
+	dst2Base := uint64(uintptr(unsafe.Pointer(&dst2[0])))
+	b2 := newFakeBackend(MaxWorkers, map[uint64]Kernel{
+		uint64(KernelCopyWords().Entry): Kernel{
+			Name:  "copy_stub_local",
+			Entry: 1,
+			HostFunc: func(d, s, words, _ uint64) uint64 {
+				sOff := int(s - srcBase)
+				dOff := int(d - dst2Base)
+				copy(dst2[dOff:dOff+int(words)*4], src[sOff:sOff+int(words)*4])
+				return words
+			},
+		},
+	})
+	pool2, err := NewPool(b2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pool2.CopyBytes(uintptr(dst2Base), uintptr(srcBase), len(dst2)); err != nil {
+		t.Fatalf("single-core CopyBytes: %v", err)
+	}
+	if b2.localCalls != 1 || b2.fences != 1 || !bytes.Equal(dst2, src[:len(dst2)]) {
+		t.Fatalf("single-core CopyBytes mismatch: local=%d fences=%d equal=%t", b2.localCalls, b2.fences, bytes.Equal(dst2, src[:len(dst2)]))
 	}
 }

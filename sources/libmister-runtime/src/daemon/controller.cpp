@@ -4,6 +4,11 @@
 #include "daemon/controller.hpp"
 
 #include <utility>
+#ifdef __linux__
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 #include "daemon/protocol.hpp"
 #include "native/diagnostic.hpp"
@@ -40,10 +45,17 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 		result = runtime_.CpuHdmi(request.cpu_hdmi, &cpu_hdmi);
 		return Respond(request.protocol, result, nullptr, nullptr, nullptr, nullptr, nullptr, &cpu_hdmi);
 	}
+	case Operation::hdmi_pr_shell: {
+		HdmiPrShellStatus shell;
+		result = runtime_.HdmiPrShell(request.hdmi_pr_shell, &shell);
+		return Respond(request.protocol, result, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &shell);
+	}
  case Operation::configure_menu:
   result=runtime_.ConfigureMenuPackage(request.package_path,request.package_id);break;
  case Operation::session_display:
   result=runtime_.SetSessionDisplay(request.expected_package_id,request.expected_generation,request.visible,request.launcher_focus);break;
+ case Operation::dreamcast_framebuffer:
+  result={ErrorCode::invalid_request,"framebuffer requires a descriptor exchange","request"};break;
  case Operation::menu_frame_grant:
  case Operation::menu_frame_begin:
  case Operation::menu_frame_commit:
@@ -251,6 +263,27 @@ void Controller::RunDeferred(Deferred deferred)
 	if (deferred == Deferred::idle_display_health) runtime_.CheckIdleDisplayHealth();
 }
 
+std::string Controller::CaptureDreamcastFrame(const Request& request, int* fd)
+{
+    *fd = -1;
+#ifdef __linux__
+    std::string ppm;
+    auto error = runtime_.CaptureDreamcastFrame(request.runtime_instance, request.package_id,
+        request.expected_generation, &ppm);
+    if (!error.ok()) return Respond(request.protocol, error);
+    const int image = memfd_create("fes-dreamcast-field", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (image < 0 || ppm.empty() || pwrite(image, ppm.data(), ppm.size(), 0) != ssize_t(ppm.size()) ||
+        fcntl(image, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) < 0) {
+        if (image >= 0) close(image);
+        return Respond(request.protocol, {ErrorCode::io_failed, "could not seal Dreamcast field", "capture"});
+    }
+    *fd = image;
+    return Respond(request.protocol, {});
+#else
+    return Respond(request.protocol, {ErrorCode::unsupported_target, "DE25 capture requires Linux", "capture"});
+#endif
+}
+
 std::string Controller::GrantMenuWindow(const Request& request,int* fd)
 {
  *fd=-1;
@@ -284,11 +317,12 @@ std::string Controller::InvalidRequest(const std::string& message)
 
 std::string Controller::Respond(std::int64_t protocol, const Error& result,
 	const CorePackageInspection* inspection, const CoreData* data,const MenuFrameReply* frame,
-	const MediaDataInspection* media, const NativeCaptureStatus* capture, const CpuHdmiStatus* cpu_hdmi)
+	const MediaDataInspection* media, const NativeCaptureStatus* capture, const CpuHdmiStatus* cpu_hdmi,
+	const HdmiPrShellStatus* hdmi_pr_shell)
 {
 	Status observed = runtime_.status();
 	if (!result.ok()) observed.error = result;
-	return EncodeResponse(protocol, result.ok(), observed, version_, inspection, data, frame, media, capture, cpu_hdmi);
+	return EncodeResponse(protocol, result.ok(), observed, version_, inspection, data, frame, media, capture, cpu_hdmi, hdmi_pr_shell);
 }
 
 } // namespace daemon

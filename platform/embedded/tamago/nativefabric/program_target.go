@@ -29,6 +29,9 @@ type programTarget struct {
 type TargetServiceOptions struct {
 	BootSwitch         agentapi.BootSwitcher
 	OnBootSwitchReboot func()
+	StorageExpander    agentapi.StorageExpander
+	ConsoleLog         agentapi.ConsoleLogReader
+	OnDevReboot        func()
 }
 
 // NewTargetService publishes the running native launcher on its controlled
@@ -54,7 +57,11 @@ func (s *ProgramService) NewTargetServiceWithOptions(endpoint agentapi.Endpoint,
 		Endpoint: endpoint, Port: config.Port, TargetID: config.TargetID, Token: config.Token,
 		Controller: target, KitLease: programKitLease{target}, ReadOnly: true,
 		BootSwitch: opts.BootSwitch, OnBootSwitchReboot: opts.OnBootSwitchReboot,
-		AdvertiseMDNS: true, OnError: onError,
+		StorageExpander: opts.StorageExpander,
+		ConsoleLog:      opts.ConsoleLog,
+		Capabilities:    target,
+		Development:     controllableProgramTarget{programTarget: target},
+		AdvertiseMDNS:   true, OnError: onError,
 	})
 }
 
@@ -114,10 +121,15 @@ func (t programTarget) Status() protocol.Status {
 		return protocol.Status{State: protocol.StateStopping}
 	case ProgramRunning:
 		id := v.Identity
-		return protocol.Status{State: protocol.StateActive, ObservedCore: &id.CoreID,
-			CorePackage: &protocol.CorePackageStatus{CoreID: id.CoreID, PackageID: id.PackageID,
-				Generation: v.Generation, BuildID: id.BuildID, ImageSHA256: id.ProgrammedSHA256,
-				ABI: protocol.RuntimeContract{ID: id.ABI, Major: id.Major, Minor: id.Minor}}}
+		t.service.state.viewMu.Lock()
+		devMode := t.service.state.devMode
+		t.service.state.viewMu.Unlock()
+		return protocol.Status{
+			State:        protocol.StateActive,
+			Development:  devMode,
+			ObservedCore: &id.CoreID,
+			CorePackage:  buildCorePackageStatus(t.service, v),
+		}
 	default:
 		return protocol.Status{State: protocol.StateFailed, LastError: &protocol.APIError{Code: protocol.CodeUnavailable, Message: string(v.State)}}
 	}
@@ -161,6 +173,11 @@ func (b *ProgramBackend) NewControllableTargetServiceWithOptions(endpoint agenta
 		ReadOnly:           false,
 		BootSwitch:         opts.BootSwitch,
 		OnBootSwitchReboot: opts.OnBootSwitchReboot,
+		StorageExpander:    opts.StorageExpander,
+		ConsoleLog:         opts.ConsoleLog,
+		Capabilities:       target,
+		Development:        target,
+		OnDevReboot:        opts.OnDevReboot,
 		AdvertiseMDNS:      true,
 		OnError:            onError,
 	})

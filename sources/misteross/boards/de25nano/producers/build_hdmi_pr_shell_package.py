@@ -5,7 +5,9 @@ from __future__ import annotations
 QUARTUS_NEEDS_VENDOR = 'de25'
 
 import argparse
+import base64
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -14,6 +16,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 if __package__ in (None, ''):
@@ -44,8 +47,22 @@ REVIEWED_PLACEMENT = 'X2 Y5 X100 Y49'
 REVIEWED_ROUTING = 'X1 Y4 X101 Y50'
 EXPECTED_REGION_ID = '0x01000000'
 MAX_BUNDLE_FILE_BYTES = 33_554_432
+MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+MAX_KEY_BYTES = 16 * 1024
+HEX16_RE = re.compile(r'[0-9a-f]{16}\Z')
 HEX32_RE = re.compile(r'[0-9a-f]{32}\Z')
 HEX64_RE = re.compile(r'[0-9a-f]{64}\Z')
+ED25519_SPKI_PREFIX = bytes.fromhex('302a300506032b6570032100')
+SIGNATURE_DOMAIN = b'FES-HDMI-PR-SHELL-V1\n'
+SIGNATURE_KEYS = {
+    'algorithm',
+    'build_inputs_sha256',
+    'format',
+    'key_id',
+    'package_id',
+    'signature',
+    'timing_signoff_sha256',
+}
 REGION_RE = re.compile(r'(?:X[0-9]+ Y[0-9]+ X[0-9]+ Y[0-9]+(?:\s*;\s*|\s+|$))+')
 
 CSR_OFFSETS = {
@@ -54,7 +71,7 @@ CSR_OFFSETS = {
     'fes_pr_bridge_win_ctrl': '0x10400',
 }
 
-PERSONA_ORDER = ('idle', 'zx81', '486sx')
+PERSONA_ORDER = ('idle', 'zx81', '486sx', 'pong', 'riscv')
 PERSONAS = {
     'idle': {
         'hardware_id': 0xc0030001,
@@ -73,6 +90,18 @@ PERSONAS = {
         'core_id': 'fes.pc386',
         'revision': 'persona_486sx_b2',
         'entity': 'hdmi_pr_realcore_slot_486sx',
+    },
+    'pong': {
+        'hardware_id': 0xc0030004,
+        'core_id': 'fes.pong',
+        'revision': 'persona_pong_b2',
+        'entity': 'hdmi_pr_realcore_slot_pong',
+    },
+    'riscv': {
+        'hardware_id': 0xc0030005,
+        'core_id': 'fes.riscv',
+        'revision': 'persona_riscv_b2',
+        'entity': 'hdmi_pr_realcore_slot_riscv',
     },
 }
 
@@ -198,6 +227,24 @@ def source_roots_for(root: Path, personas: tuple[str, ...]) -> list[str]:
         ))
         roots.update(pc386_quartus.MACHINE_SOURCES)
         roots.update(_repo_rel(path) for path in pc386_build.SOURCES)
+    if 'pong' in personas:
+        roots.update((
+            'cores/pong/rtl/pong_game.sv',
+            'cores/fes-pong/rtl/fes_gp.v',
+            'cores/fes-pong/generated/fes_gp.vh',
+            'cores/fes-common/rtl/fes_video_720p.v',
+            'boards/de25nano/shared-rtl/fes_gp_crossing.v',
+        ))
+    if 'riscv' in personas:
+        roots.update((
+            'cores/fes-riscv/rtl',
+            'cores/fes-riscv/firmware',
+            'cores/fes-common/rtl/riscv',
+            'cores/fes-common/rtl/fes_video_720p.v',
+            'cores/fes-common/rtl/fes_application_gp.v',
+            'cores/fes-common/generated/fes_application.vh',
+            'boards/de25nano/shared-rtl/fes_gp_crossing.v',
+        ))
     for module in ('quartus_tools', 'fes_build_common', 'functional_execution',
                    'source_closure', 'compiler_read_audit', 'build_pc386_firmware'):
         roots.update(common.script_imports(module, root))
@@ -205,7 +252,7 @@ def source_roots_for(root: Path, personas: tuple[str, ...]) -> list[str]:
 
 
 def create_build_record(root, repository, revision, identities, execution,
-                        *, personas=('idle', 'zx81', '486sx'),
+                        *, personas=PERSONA_ORDER,
                         placement=REVIEWED_PLACEMENT, routing=REVIEWED_ROUTING) -> bytes:
     """Create the deterministic pre-synthesis build record for the persistent shell bundle."""
     personas = selected_personas(personas)
@@ -310,7 +357,130 @@ def _manifest_package_id(body: dict) -> str:
     return hashlib.sha256(b'fes-hdmi-pr-shell-bundle-v1\0' + _canonical_json(payload)).hexdigest()
 
 
-def verify_bundle(bundle: Path) -> dict:
+def signing_payload(package_id: str, build_inputs_sha256: str, timing_signoff_sha256: str) -> bytes:
+    """Return exact domain-separated UTF-8 payload signed in signature.json."""
+    for field_name, val in (('package_id', package_id),
+                            ('build_inputs_sha256', build_inputs_sha256),
+                            ('timing_signoff_sha256', timing_signoff_sha256)):
+        if HEX64_RE.fullmatch(val or '') is None:
+            raise BuildError(f'signing payload {field_name} must be 64-char lowercase hex')
+    return (
+        SIGNATURE_DOMAIN +
+        f'package_id={package_id}\n'
+        f'build_inputs_sha256={build_inputs_sha256}\n'
+        f'timing_signoff_sha256={timing_signoff_sha256}\n'.encode('ascii')
+    )
+
+
+def _spki_pem_from_raw_pubkey(raw_pub: bytes) -> bytes:
+    if len(raw_pub) != 32:
+        raise BuildError('Ed25519 public key must be exactly 32 bytes')
+    der = ED25519_SPKI_PREFIX + raw_pub
+    b64 = base64.b64encode(der).decode('ascii')
+    lines = [b64[i:i + 64] for i in range(0, len(b64), 64)]
+    return ('-----BEGIN PUBLIC KEY-----\n' + '\n'.join(lines) + '\n-----END PUBLIC KEY-----\n').encode('ascii')
+
+
+def _raw_pubkey_from_spki_der(der: bytes) -> bytes:
+    if len(der) != 44 or not der.startswith(ED25519_SPKI_PREFIX):
+        raise BuildError('public key is not an Ed25519 SPKI key')
+    return der[len(ED25519_SPKI_PREFIX):]
+
+
+def _key_id_for_raw_pubkey(raw_pub: bytes) -> str:
+    return hashlib.sha256(raw_pub).hexdigest()[:16]
+
+
+def _private_key_pubkey(priv_path: Path) -> tuple[bytes, str, str]:
+    priv_path = Path(priv_path)
+    _snapshot_regular(priv_path, MAX_KEY_BYTES, 'Ed25519 private key')
+    res = subprocess.run(
+        ['openssl', 'pkey', '-in', str(priv_path), '-pubout', '-outform', 'DER'],
+        capture_output=True, check=False,
+    )
+    if res.returncode != 0:
+        raise BuildError('failed loading Ed25519 private key: ' + res.stderr.decode('utf-8', 'replace').strip())
+    raw_pub = _raw_pubkey_from_spki_der(res.stdout)
+    return _spki_pem_from_raw_pubkey(raw_pub), raw_pub.hex(), _key_id_for_raw_pubkey(raw_pub)
+
+
+def _load_verify_key(spec: str | Path) -> tuple[bytes, str, str]:
+    if isinstance(spec, str):
+        candidate = spec.strip()
+        if re.fullmatch(r'[0-9a-fA-F]{64}', candidate):
+            raw_pub = bytes.fromhex(candidate.lower())
+            return _spki_pem_from_raw_pubkey(raw_pub), raw_pub.hex(), _key_id_for_raw_pubkey(raw_pub)
+    path = Path(spec)
+    raw = _snapshot_regular(path, MAX_KEY_BYTES, 'Ed25519 public key')
+    text = raw.decode('utf-8', 'strict').strip()
+    if re.fullmatch(r'[0-9a-fA-F]{64}', text):
+        raw_pub = bytes.fromhex(text.lower())
+        return _spki_pem_from_raw_pubkey(raw_pub), raw_pub.hex(), _key_id_for_raw_pubkey(raw_pub)
+    res = subprocess.run(
+        ['openssl', 'pkey', '-pubin', '-in', str(path), '-pubout', '-outform', 'DER'],
+        capture_output=True, check=False,
+    )
+    if res.returncode != 0:
+        raise BuildError('failed loading Ed25519 public key: ' + res.stderr.decode('utf-8', 'replace').strip())
+    raw_pub = _raw_pubkey_from_spki_der(res.stdout)
+    return _spki_pem_from_raw_pubkey(raw_pub), raw_pub.hex(), _key_id_for_raw_pubkey(raw_pub)
+
+
+def _parse_signature_doc(sig_bytes: bytes, *, expected_package_id: str,
+                         build_inputs_sha256: str, timing_signoff_sha256: str) -> tuple[dict, bytes]:
+    try:
+        doc = json.loads(sig_bytes.decode('utf-8', 'strict'))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise BuildError('HDMI+PR bundle signature.json is invalid JSON: ' + str(exc)) from exc
+    if not isinstance(doc, dict) or set(doc) != SIGNATURE_KEYS:
+        raise BuildError('HDMI+PR bundle signature.json keys differ from v1 schema')
+    if (doc.get('format') != 1
+            or doc.get('algorithm') != 'ed25519'
+            or HEX16_RE.fullmatch(doc.get('key_id') or '') is None
+            or doc.get('package_id') != expected_package_id
+            or doc.get('build_inputs_sha256') != build_inputs_sha256
+            or doc.get('timing_signoff_sha256') != timing_signoff_sha256):
+        raise BuildError('HDMI+PR bundle signature.json metadata or digest bindings differ')
+    sig_b64 = doc.get('signature')
+    if not isinstance(sig_b64, str) or not sig_b64:
+        raise BuildError('HDMI+PR bundle signature.json missing signature bytes')
+    try:
+        raw_sig = base64.b64decode(sig_b64.encode('ascii'), validate=True)
+    except Exception as exc:
+        raise BuildError('HDMI+PR bundle signature.json base64 is invalid') from exc
+    if len(raw_sig) != 64:
+        raise BuildError('HDMI+PR bundle Ed25519 signature must decode to 64 bytes')
+    return doc, raw_sig
+
+
+def _verify_ed25519_signature(payload: bytes, sig_doc: dict, raw_sig: bytes, verify_keys) -> None:
+    keys = list(verify_keys or ())
+    if not keys:
+        raise BuildError('HDMI+PR bundle signature verification requested without any trusted public key')
+    loaded = [_load_verify_key(spec) for spec in keys]
+    matching = [entry for entry in loaded if entry[2] == sig_doc['key_id']]
+    if not matching:
+        raise BuildError(f'HDMI+PR bundle signature key_id {sig_doc["key_id"]} is not in trusted keys')
+    with tempfile.TemporaryDirectory(prefix='fes-hdmi-pr-verify-') as td:
+        work = Path(td)
+        payload_path = work / 'payload.bin'
+        sig_path = work / 'sig.bin'
+        payload_path.write_bytes(payload)
+        sig_path.write_bytes(raw_sig)
+        for index, (pub_pem, _, _) in enumerate(matching):
+            pub_path = work / f'pub-{index}.pem'
+            pub_path.write_bytes(pub_pem)
+            res = subprocess.run(
+                ['openssl', 'pkeyutl', '-verify', '-pubin', '-inkey', str(pub_path),
+                 '-rawin', '-in', str(payload_path), '-sigfile', str(sig_path)],
+                capture_output=True, check=False,
+            )
+            if res.returncode == 0:
+                return
+    raise BuildError('HDMI+PR bundle Ed25519 signature verification failed')
+
+
+def verify_bundle(bundle: Path, *, verify_keys=None, require_signature: bool = False) -> dict:
     """Offline fail-closed verification of a sealed DE25 persistent HDMI+PR shell bundle."""
     bundle = Path(bundle)
     if bundle.is_symlink() or not bundle.is_dir():
@@ -403,13 +573,187 @@ def verify_bundle(bundle: Path) -> dict:
             raise BuildError('HDMI+PR persona selection binding differs for ' + pid)
 
     actual_files = {p.name for p in bundle.iterdir()}
+    has_signature = 'signature.json' in actual_files
+    if has_signature:
+        expected_files.add('signature.json')
     if actual_files != expected_files:
         raise BuildError('HDMI+PR bundle file set differs')
     for name in sorted(expected_files):
         path = bundle / name
         if path.is_symlink() or not path.is_file() or not _is_read_only(path):
             raise BuildError('HDMI+PR bundle file is writable or not regular: ' + name)
+
+    if require_signature and not verify_keys:
+        raise BuildError('HDMI+PR bundle --require-signature requires at least one --verify-key')
+    if (require_signature or verify_keys) and not has_signature:
+        raise BuildError('HDMI+PR bundle lacks signature.json')
+    if has_signature:
+        sig_bytes = _snapshot_regular(bundle / 'signature.json', MAX_KEY_BYTES, 'signature.json')
+        record_sha = hashlib.sha256(record_bytes).hexdigest()
+        signoff_sha = hashlib.sha256(signoff_bytes).hexdigest()
+        sig_doc, raw_sig = _parse_signature_doc(
+            sig_bytes,
+            expected_package_id=manifest['package_id'],
+            build_inputs_sha256=record_sha,
+            timing_signoff_sha256=signoff_sha,
+        )
+        if verify_keys or require_signature:
+            payload = signing_payload(manifest['package_id'], record_sha, signoff_sha)
+            _verify_ed25519_signature(payload, sig_doc, raw_sig, verify_keys)
+
     return manifest
+
+
+def sign_bundle(source: Path, destination: Path, signing_key: Path) -> Path:
+    """Verify a sealed bundle and publish a fresh Ed25519-signed read-only copy."""
+    source = Path(source).resolve()
+    destination = Path(destination).resolve()
+    if destination.is_symlink() or destination.exists():
+        raise BuildError('signed bundle destination must be a new path')
+    manifest = verify_bundle(source)
+    if (source / 'signature.json').exists():
+        raise BuildError('source HDMI+PR bundle already contains signature.json')
+
+    pub_pem, pub_hex, key_id = _private_key_pubkey(Path(signing_key))
+    record_sha = hashlib.sha256(_snapshot_regular(source / 'build-inputs.json', MAX_BUNDLE_FILE_BYTES, 'build-inputs.json')).hexdigest()
+    signoff_sha = hashlib.sha256(_snapshot_regular(source / 'timing-signoff.json', MAX_BUNDLE_FILE_BYTES, 'timing-signoff.json')).hexdigest()
+    payload = signing_payload(manifest['package_id'], record_sha, signoff_sha)
+
+    with tempfile.TemporaryDirectory(prefix='.hdmi-pr-sign-', dir=destination.parent) as temp:
+        work = Path(temp)
+        payload_path = work / 'payload.bin'
+        sig_path = work / 'sig.bin'
+        payload_path.write_bytes(payload)
+        res = subprocess.run(
+            ['openssl', 'pkeyutl', '-sign', '-inkey', str(Path(signing_key).resolve()),
+             '-rawin', '-in', str(payload_path), '-out', str(sig_path)],
+            capture_output=True, check=False,
+        )
+        if res.returncode != 0:
+            raise BuildError('failed signing HDMI+PR bundle: ' + res.stderr.decode('utf-8', 'replace').strip())
+        raw_sig = sig_path.read_bytes()
+        if len(raw_sig) != 64:
+            raise BuildError('openssl produced unexpected Ed25519 signature size')
+
+        sig_doc = {
+            'algorithm': 'ed25519',
+            'build_inputs_sha256': record_sha,
+            'format': 1,
+            'key_id': key_id,
+            'package_id': manifest['package_id'],
+            'signature': base64.b64encode(raw_sig).decode('ascii'),
+            'timing_signoff_sha256': signoff_sha,
+        }
+        sig_bytes = (json.dumps(sig_doc, indent=2, sort_keys=True) + '\n').encode('utf-8')
+
+        stage = work / 'bundle'
+        stage.mkdir(mode=0o755)
+        for entry in sorted(source.iterdir(), key=lambda p: p.name):
+            data = _snapshot_regular(entry, MAX_BUNDLE_FILE_BYTES, entry.name)
+            _write_sealed(stage / entry.name, data)
+        _write_sealed(stage / 'signature.json', sig_bytes)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        _publish_no_replace(stage, destination)
+
+    verify_bundle(destination, verify_keys=[pub_hex], require_signature=True)
+    return destination
+
+
+def pack_archive(bundle: Path, archive_path: Path, *, signing_key: Path | None = None) -> Path:
+    """Pack a verified (optionally freshly signed) sealed bundle into a deterministic .fhshell tar archive."""
+    bundle = Path(bundle).resolve()
+    archive_path = Path(archive_path).resolve()
+    if archive_path.is_symlink() or archive_path.exists():
+        raise BuildError('archive destination must be a new path')
+    verify_bundle(bundle)
+
+    archive_path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.hdmi-pr-pack-', dir=archive_path.parent) as temp:
+        work = Path(temp)
+        source_dir = bundle
+        verify_keys = None
+        require_sig = False
+        if signing_key is not None:
+            signed_dir = work / 'signed-bundle'
+            sign_bundle(bundle, signed_dir, Path(signing_key))
+            _, pub_hex, _ = _private_key_pubkey(Path(signing_key))
+            source_dir = signed_dir
+            verify_keys = [pub_hex]
+            require_sig = True
+
+        staged = work / 'archive.fhshell.tmp'
+        members = sorted((p for p in source_dir.iterdir()), key=lambda p: p.name)
+        with staged.open('xb') as stream:
+            with tarfile.open(fileobj=stream, mode='w', format=tarfile.USTAR_FORMAT) as tf:
+                for path in members:
+                    data = _snapshot_regular(path, MAX_BUNDLE_FILE_BYTES, path.name)
+                    info = tarfile.TarInfo(name=path.name)
+                    info.size = len(data)
+                    info.mode = 0o444
+                    info.uid = 0
+                    info.gid = 0
+                    info.uname = ''
+                    info.gname = ''
+                    info.mtime = 0
+                    info.type = tarfile.REGTYPE
+                    tf.addfile(info, io.BytesIO(data))
+            stream.flush()
+            os.fsync(stream.fileno())
+        if staged.stat().st_size > MAX_ARCHIVE_BYTES:
+            raise BuildError('HDMI+PR archive exceeds 64 MiB limit')
+        os.chmod(staged, 0o444)
+        _publish_no_replace(staged, archive_path)
+    verify_archive(archive_path, verify_keys=verify_keys, require_signature=require_sig)
+    return archive_path
+
+
+def verify_archive(archive_path: Path, *, verify_keys=None, require_signature: bool = False) -> dict:
+    """Strictly unpack and verify a canonical .fhshell tar archive in memory-bounded scratch space."""
+    archive_path = Path(archive_path)
+    if archive_path.is_symlink() or not archive_path.is_file():
+        raise BuildError('HDMI+PR archive must be a regular file')
+    total = archive_path.stat().st_size
+    if total <= 0 or total > MAX_ARCHIVE_BYTES:
+        raise BuildError('HDMI+PR archive size out of bounds')
+    with tempfile.TemporaryDirectory(prefix='fes-hdmi-pr-unpack-') as temp:
+        dest = Path(temp) / 'bundle'
+        dest.mkdir(mode=0o755)
+        seen = set()
+        extracted_bytes = 0
+        try:
+            with archive_path.open('rb') as stream:
+                with tarfile.open(fileobj=stream, mode='r:') as tf:
+                    for member in tf:
+                        name = member.name
+                        if (not name or name in {'.', '..'} or '/' in name or '\\' in name
+                                or '\x00' in name or name in seen):
+                            raise BuildError('HDMI+PR archive contains invalid or duplicate member name: ' + repr(name))
+                        if not member.isreg() or member.issym() or member.islnk():
+                            raise BuildError('HDMI+PR archive member is not a regular file: ' + name)
+                        if (member.mode & 0o777) != 0o444:
+                            raise BuildError('HDMI+PR archive member lacks 0444 permissions: ' + name)
+                        if member.size <= 0 or member.size > MAX_BUNDLE_FILE_BYTES:
+                            raise BuildError('HDMI+PR archive member size out of bounds: ' + name)
+                        extracted_bytes += member.size
+                        if extracted_bytes > MAX_ARCHIVE_BYTES:
+                            raise BuildError('HDMI+PR archive unpacked size exceeds 64 MiB')
+                        reader = tf.extractfile(member)
+                        if reader is None:
+                            raise BuildError('HDMI+PR archive missing regular file stream: ' + name)
+                        data = reader.read(member.size + 1)
+                        if len(data) != member.size:
+                            raise BuildError('HDMI+PR archive member truncated or oversized: ' + name)
+                        seen.add(name)
+                        _write_sealed(dest / name, data)
+        except tarfile.TarError as exc:
+            raise BuildError('invalid .fhshell tar archive: ' + str(exc)) from exc
+        os.chmod(dest, 0o555)
+        try:
+            return verify_bundle(dest, verify_keys=verify_keys, require_signature=require_signature)
+        finally:
+            os.chmod(dest, 0o755)
+            for p in dest.iterdir():
+                os.chmod(p, 0o644)
 
 
 def export_bundle(destination: Path, *, record_bytes: bytes, signoff: dict, shell_rbf: Path,
@@ -490,7 +834,7 @@ def _load_explore(root: Path):
 
 
 def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_output=None,
-          personas=('idle', 'zx81', '486sx'), placement=REVIEWED_PLACEMENT,
+          personas=PERSONA_ORDER, placement=REVIEWED_PLACEMENT,
           routing=REVIEWED_ROUTING, compile_only=False, license_file=None,
           toolchain_cache_root=None):
     """Compile and seal the DE25 persistent HDMI+PR shell and selected core personas."""
@@ -546,6 +890,10 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                     extra_qsf['zx81'] = explore.stage_zx81_sources(project, output)
                 if '486sx' in personas:
                     extra_qsf['486sx'] = explore.stage_486sx_sources(project, output)
+                if 'pong' in personas:
+                    extra_qsf['pong'] = explore.stage_pong_sources(project, output)
+                if 'riscv' in personas:
+                    extra_qsf['riscv'] = explore.stage_riscv_sources(project, output)
 
                 common_qsf, partition_qsf, sdc_lines = explore.split_qsf((project / 'golden_top.qsf').read_text())
                 reserved = explore.region_qsf(placement, routing)
@@ -662,10 +1010,43 @@ def main(argv=None):
     parser.add_argument('--package-output', type=Path)
     parser.add_argument('--compile-only', action='store_true')
     parser.add_argument('--verify', type=Path)
+    parser.add_argument('--verify-archive', type=Path)
+    parser.add_argument('--sign', type=Path)
+    parser.add_argument('--sign-output', type=Path)
+    parser.add_argument('--pack', type=Path)
+    parser.add_argument('--archive-output', type=Path)
+    parser.add_argument('--signing-key', type=Path)
+    parser.add_argument('--verify-key', action='append', default=[])
+    parser.add_argument('--require-signature', action='store_true')
     args = parser.parse_args(argv)
     try:
         if args.verify:
-            print(json.dumps(verify_bundle(args.verify.resolve()), indent=2, sort_keys=True))
+            print(json.dumps(verify_bundle(
+                args.verify.resolve(),
+                verify_keys=args.verify_key or None,
+                require_signature=args.require_signature,
+            ), indent=2, sort_keys=True))
+            return 0
+        if args.verify_archive:
+            print(json.dumps(verify_archive(
+                args.verify_archive.resolve(),
+                verify_keys=args.verify_key or None,
+                require_signature=args.require_signature,
+            ), indent=2, sort_keys=True))
+            return 0
+        if args.sign:
+            if not args.sign_output or not args.signing_key:
+                raise BuildError('--sign requires --sign-output and --signing-key')
+            print(sign_bundle(args.sign.resolve(), args.sign_output.resolve(), args.signing_key.resolve()))
+            return 0
+        if args.pack:
+            if not args.archive_output:
+                raise BuildError('--pack requires --archive-output')
+            print(pack_archive(
+                args.pack.resolve(),
+                args.archive_output.resolve(),
+                signing_key=args.signing_key.resolve() if args.signing_key else None,
+            ))
             return 0
         print(build(
             root=args.root,

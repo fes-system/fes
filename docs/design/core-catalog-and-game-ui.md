@@ -217,7 +217,7 @@ Downloads run in a **non-blocking background queue** inside the kit agent/host:
 Today visual styling is split across two mechanisms that evolved separately:
 
 - [`ui/theme/theme.go`](../../sources/FogCast/ui/theme/theme.go) stores global color, spacing, bezel, and typography tokens (still defaulting to the legacy dark-blue/yellow `fbgrid` look) and passes `room.theme.*` into Lua via [`api_room.go`](../../sources/FogCast/ui/rooms/api_room.go#L70-L88).
-- [`families.lua`](../../sources/FogCast/ui/rooms/stdlib/families.lua#L20-L30) and [`fes-cores/room.toml`](../../sources/FogCast/ui/rooms/examples/fes-cores/room.toml) define the newer warm-paper FES look (`#F4F0E8` background, `#235A46` accent) inline in Lua/TOML.
+- [`families.lua`](../../sources/FogCast/ui/rooms/stdlib/families.lua#L20-L30) defines the newer warm-paper FES look (`#F4F0E8` background, `#235A46` accent) inline in Lua (the cover Home that also carried it in TOML is removed).
 
 ### Target contract
 

@@ -10,12 +10,17 @@
 -- retro.background(g)                    -- dithered theme gradient
 -- retro.rect(g, x, y, w, h, color)
 -- retro.bevel(g, x, y, w, h [, {fill, light, dark, inset}])
--- retro.text(g, str, x, y [, {size, face, color, max_w, align}])
+-- retro.text(g, str, x, y [, {size, face, color, on, dim, max_w, align}])
+-- retro.ink(color, surface [, dim])      -- color, or one that reads there
 -- retro.measure(g, str [, size, face]) -> logical width, height
 -- retro.fit(g, str, width, face), retro.wrap(g, str, width, face, max_lines)
 -- retro.select_bar(g, x, y, w, h)       -- highlight to highlight_end
 -- retro.focus(g, x, y, w, h [, color]) -- 2-logical-px frame and a blinking ▶
 -- retro.boxart(g, x, y, w, h, {title, mark, class}) -- generated cover
+-- retro.cover_art() -> art               -- per-core class and mark (build on load)
+-- retro.cover(g, game, x, y, w, h, art)  -- cover image, else boxart
+-- retro.hit(g, id, x, y, w, h)           -- gfx.hit in logical pixels
+-- retro.footer(g, legend [, right])      -- the bottom legend bar
 --
 -- Text sizes are logical: 8 is the pixel face's design size and the
 -- terminal face's half size, so both land on whole pixels at any scale.
@@ -88,6 +93,15 @@ local function face_for(opts)
   return th.body_face or "regular"
 end
 
+-- ink keeps color where it reads on surface (a theme surface name or a
+-- #hex colour; nil means no check) and otherwise gives the theme's colour
+-- that does, so one layout stays legible in every theme. dim allows the
+-- lower contrast of secondary text.
+function M.ink(color, surface, dim)
+  if not surface or not room.ink then return color end
+  return room.ink(color, surface, dim)
+end
+
 function M.text(g, str, x, y, opts)
   opts = opts or {}
   local s = g.scale
@@ -95,17 +109,35 @@ function M.text(g, str, x, y, opts)
   gfx.text(str, g.ox + x * s, g.oy + y * s, {
     size = (opts.size or 8) * s * (face == "terminal" and 2 or 1),
     face = face,
-    color = opts.color or theme().text,
+    color = M.ink(opts.color or theme().text, opts.on, opts.dim),
     max_w = opts.max_w and opts.max_w * s or nil,
     align = opts.align,
   })
 end
 
+-- gfx.measure results, by face and pixel size, then by string. The same
+-- labels are measured on every redraw; dropped when it grows, so changing
+-- text cannot fill it.
+local measured, measured_n = {}, 0
 function M.measure(g, str, size, face)
   face = face or face_for({})
   local s = g.scale
-  local w, h = gfx.measure(str, (size or 8) * s * (face == "terminal" and 2 or 1), face)
-  return math.ceil(w / s), math.ceil(h / s)
+  local px = (size or 8) * s * (face == "terminal" and 2 or 1)
+  local key = face .. "|" .. px
+  local by_key = measured[key]
+  local m = by_key and by_key[str]
+  if not m then
+    if measured_n >= 512 then measured, measured_n, by_key = {}, 0, nil end
+    if not by_key then
+      by_key = {}
+      measured[key] = by_key
+    end
+    local w, h = gfx.measure(str, px, face)
+    m = { w, h }
+    by_key[str] = m
+    measured_n = measured_n + 1
+  end
+  return math.ceil(m[1] / s), math.ceil(m[2] / s)
 end
 
 function M.select_bar(g, x, y, w, h)
@@ -141,9 +173,26 @@ function M.focus(g, x, y, w, h, color)
   end
 end
 
+-- Wrapped box-art titles, by title, width and scale (bounded).
+local boxart_lines, boxart_count = {}, 0
+
 -- Box art for a title with no cover: a class-coloured dithered body, a dark
 -- mark band with the system mark, and the title in the pixel face, wrapped
 -- to the box. Never a blank block.
+-- mix is the colour i/n of the way from hex colour a to b, rounded as
+-- image.gradient rounds its bands.
+function M.mix(a, b, i, n)
+  local out = "#"
+  for k = 2, 6, 2 do
+    local ca, cb = tonumber(string.sub(a, k, k + 1), 16), tonumber(string.sub(b, k, k + 1), 16)
+    out = out .. string.format("%02x", math.floor(ca + (cb - ca) * i / n + 0.5))
+  end
+  return out
+end
+
+-- BOXART_LEVELS is the number of flat bands in box art's body gradient.
+local BOXART_LEVELS = 6
+
 function M.boxart(g, x, y, w, h, info)
   info = info or {}
   local th = theme()
@@ -151,17 +200,81 @@ function M.boxart(g, x, y, w, h, info)
   local base = classes[info.class or ""] or classes.utilities or th.accent or "#9696a6"
   local ink = th.label_bar or "#080810"
   M.rect(g, x, y, w, h, ink)
-  local body = image.gradient(w - 2, h - 2, ink, base, 6)
+  local body = image.gradient(w - 2, h - 2, ink, base, BOXART_LEVELS)
   gfx.image(body, g.ox + (x + 1) * g.scale, g.oy + (y + 1) * g.scale, (w - 2) * g.scale, (h - 2) * g.scale)
   M.rect(g, x + 1, y + 1, w - 2, 11, ink)
   if info.mark and info.mark ~= "" then
-    M.text(g, info.mark, x + 3, y + 3, { face = "pixel", color = th.highlight, max_w = w - 6 })
+    M.text(g, info.mark, x + 3, y + 3, { face = "pixel", color = th.highlight, on = ink, max_w = w - 6 })
   end
-  local lines = M.wrap(g, string.upper(info.title or ""), w - 6, "pixel", 4)
+  local key = (info.title or "") .. "\0" .. w .. "\0" .. g.scale
+  local lines = boxart_lines[key]
+  if not lines then
+    lines = M.wrap(g, string.upper(info.title or ""), w - 6, "pixel", 4)
+    boxart_count = boxart_count + 1
+    if boxart_count > 256 then boxart_lines, boxart_count = {}, 1 end
+    boxart_lines[key] = lines
+  end
   local ty = y + h - 4 - 10 * #lines
+  -- The title spans the gradient from the band at its first line down to
+  -- base, so its ink must read on both ends of that span.
+  local band = math.floor(math.max(0, ty - y - 1) * (BOXART_LEVELS - 1) / math.max(1, h - 3))
+  local span = { M.mix(ink, base, band, BOXART_LEVELS - 1), base }
   for _, line in ipairs(lines) do
-    M.text(g, line, x + 3, ty, { face = "pixel", color = th.text })
+    M.text(g, line, x + 3, ty, { face = "pixel", color = th.text, on = span })
     ty = ty + 10
+  end
+end
+
+-- Cover art per core: core id -> {class = theme key, mark = system mark},
+-- from each core's catalog core_class and systems mark. Build it on load
+-- and on_resume, not per frame: room.core_presentations() builds a new
+-- table on every call.
+local CLASS_THEME = {
+  computer = "computers", console = "consoles", handheld = "handhelds",
+  arcade = "arcade", utility = "utilities",
+}
+function M.cover_art()
+  local systems = require "systems"
+  local art = {}
+  for _, row in ipairs(systems.rows) do
+    art[row.id] = { class = CLASS_THEME[row.core_class or "computer"] or "utilities", mark = row.mark }
+  end
+  return art
+end
+
+-- A game's cover: its scraped image framed in label_bar when loaded, else
+-- generated box art in its core's class colour (art from cover_art; a game
+-- without a core is a scanned cartridge, drawn as a console).
+function M.cover(g, game, x, y, w, h, art)
+  local im = game.id and image.cover(game.id)
+  if im and im.ready then
+    M.rect(g, x, y, w, h, theme().label_bar)
+    gfx.image(im, g.ox + (x + 1) * g.scale, g.oy + (y + 1) * g.scale, (w - 2) * g.scale, (h - 2) * g.scale)
+    return
+  end
+  local class, mark = "consoles", string.upper(game.system or "")
+  local a = game.core_id and game.core_id ~= "" and art and art[game.core_id]
+  if game.core_id and game.core_id ~= "" then class = "computers" end
+  if a then
+    class = a.class
+    mark = a.mark or mark
+  end
+  M.boxart(g, x, y, w, h, { title = game.title or "", mark = mark, class = class })
+end
+
+function M.hit(g, id, x, y, w, h)
+  gfx.hit(id, g.ox + x * g.scale, g.oy + y * g.scale, w * g.scale, h * g.scale)
+end
+
+-- The bottom bar: a secondary rule over footer_bar with the button legend,
+-- and optional right-aligned text (Home puts the kit name there).
+function M.footer(g, legend, right)
+  local th = theme()
+  M.rect(g, 0, g.h - 17, g.w, 1, th.secondary)
+  M.rect(g, 0, g.h - 16, g.w, 16, th.footer_bar)
+  M.text(g, legend, 8, g.h - 15, { color = th.text, on = "footer_bar" })
+  if right and right ~= "" then
+    M.text(g, right, g.w - 8, g.h - 12, { title = true, color = th.bevel_light, on = "footer_bar", dim = true, align = "right" })
   end
 end
 

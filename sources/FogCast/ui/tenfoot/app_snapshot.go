@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/shared"
 )
@@ -49,6 +50,11 @@ func (a *App) Snapshot() Snapshot {
 		}
 	}
 	status := a.status
+	session := a.sessionSnapshotLocked()
+	var memoryNotice string
+	if a.session.NoticeCode == protocol.CodeDreamcastMemoryFault {
+		memoryNotice = protocol.DreamcastMemoryNotice(protocol.State(a.session.State))
+	}
 	if a.setupRoomOpenLocked() && status == setupBlockedStatus && !a.setupSessionBusyLocked() {
 		// The block is over: a notice it deferred, else the room's own line.
 		status = a.setup.deferredNotice
@@ -67,6 +73,9 @@ func (a *App) Snapshot() Snapshot {
 		status = line
 	} else if a.retryStopLock && strings.TrimSpace(a.retryStopHint) != "" {
 		status = a.retryStopHint
+	} else if memoryNotice != "" {
+		status = memoryNotice
+		session.Notice = memoryNotice
 	} else if a.inputBusy && strings.TrimSpace(a.inputMessage) != "" {
 		status = a.inputMessage
 	} else if a.developmentLoadingLocked() && strings.TrimSpace(a.devLoadMessage) != "" {
@@ -141,7 +150,7 @@ func (a *App) Snapshot() Snapshot {
 		PickerRows:          a.pickerRowsLocked(),
 		CollectionMenu:      a.collectionMenuSnapshotLocked(),
 		Controllers:         a.controllersSnapshotLocked(),
-		Session:             a.sessionSnapshotLocked(),
+		Session:             session,
 		GPUParked:           a.gpuParked,
 		Surround:            SurroundSnapshot{Active: a.surroundShownLocked()},
 		Attract:             a.attractSnapshotLocked(),
@@ -197,7 +206,7 @@ func (a *App) oskSnapshotLocked() shared.OSKSnapshot {
 		case settingsOSKLibraryPath:
 			snap.Prompt = "Library path"
 		case settingsOSKFamilyFolder:
-			if label := familyFolderLabel(a.settingsFamilyOSKSystem); label != "" {
+			if label := a.settingsFolderLabelLocked(a.settingsFamilyOSKSystem); label != "" {
 				snap.Prompt = label + " games folder"
 			} else {
 				snap.Prompt = "Games folder path"

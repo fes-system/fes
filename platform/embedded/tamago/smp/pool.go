@@ -65,8 +65,10 @@ type Pool struct {
 	pending []uint64
 	active   []bool
 	booted   []bool
-	closed   bool
-	rgbaArgs [MaxWorkers + 1]RGBAToXRGBArgs
+	closed         bool
+	rgbaArgs       RGBAToXRGBArgs
+	rgbaDualArgs   RGBAToXRGBDualArgs
+	dualNextWorker uint64
 
 	bootTimeout     time.Duration
 	shutdownTimeout time.Duration
@@ -393,7 +395,9 @@ func (p *Pool) parallelBandsLocked(totalRows, minRowsPerWorker int, makeJob func
 }
 
 // ConvertRGBAToXRGB converts a width x height RGBA8888 rectangle at srcBase
-// into opaque little-endian XRGB8888 at dstBase using online worker CPUs + CPU 0.
+// into opaque little-endian XRGB8888 at dstBase using a single online worker
+// CPU (Cortex-A76 preferred, round-robin) while CPU 0 waits quietly so
+// concurrent DDR writes never starve FPGA HDMI scanout bursts.
 func (p *Pool) ConvertRGBAToXRGB(srcBase uintptr, srcStride int, dstBase uintptr, dstStride int, width, height int) error {
 	if p == nil {
 		return ErrPoolClosed
@@ -406,21 +410,121 @@ func (p *Pool) ConvertRGBAToXRGB(srcBase uintptr, srcStride int, dstBase uintptr
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	nextBand := 0
-	kernel := KernelRGBAToXRGB()
-	err := p.parallelBandsLocked(height, 16, func(yBegin, yEnd int) (Kernel, uint64, uint64, uint64, uint64) {
-		slot := &p.rgbaArgs[nextBand]
-		nextBand++
-		*slot = RGBAToXRGBArgs{
-			Src:       uint64(srcBase) + uint64(yBegin)*uint64(srcStride),
-			Dst:       uint64(dstBase) + uint64(yBegin)*uint64(dstStride),
-			SrcStride: uint64(srcStride),
-			DstStride: uint64(dstStride),
-			Width:     uint64(width),
-			Height:    uint64(yEnd - yBegin),
+	p.rgbaArgs = RGBAToXRGBArgs{
+		Src:       uint64(srcBase),
+		Dst:       uint64(dstBase),
+		SrcStride: uint64(srcStride),
+		DstStride: uint64(dstStride),
+		Width:     uint64(width),
+		Height:    uint64(height),
+	}
+	err := p.runSingleWorkerLocked(KernelRGBAToXRGB(), uint64(uintptr(unsafe.Pointer(&p.rgbaArgs))))
+	runtime.KeepAlive(p)
+	return err
+}
+
+// CopyBytes copies n bytes (n must be a non-negative 4-byte word multiple) from
+// src to dst using a single online worker CPU (Cortex-A76 preferred, round-robin)
+// while CPU 0 waits quietly so concurrent DDR traffic never starves scanout.
+func (p *Pool) CopyBytes(dst, src uintptr, n int) error {
+	if p == nil {
+		return ErrPoolClosed
+	}
+	if n == 0 {
+		return nil
+	}
+	if dst == 0 || src == 0 || n < 0 || n&3 != 0 {
+		return errors.New("smp: invalid word-multiple copy geometry or buffer")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return ErrPoolClosed
+	}
+	words := uint64(n / 4)
+	if target := p.pickDualWorkerLocked(); target >= 0 {
+		if err := p.Dispatch(target, KernelCopyWords(), uint64(dst), uint64(src), words, 0); err != nil {
+			return err
 		}
-		return kernel, uint64(uintptr(unsafe.Pointer(slot))), 0, 0, 0
-	})
+		_, err := p.Wait(target)
+		return err
+	}
+	p.backend.ExecLocal(KernelCopyWords(), uint64(dst), uint64(src), words, 0)
+	p.backend.WindowWriteFence()
+	return nil
+}
+
+func (p *Pool) runSingleWorkerLocked(kernel Kernel, arg0 uint64) error {
+	if p.closed {
+		return ErrPoolClosed
+	}
+	var err error
+	if target := p.pickDualWorkerLocked(); target >= 0 {
+		if err = p.Dispatch(target, kernel, arg0, 0, 0, 0); err == nil {
+			_, err = p.Wait(target)
+		}
+	} else {
+		p.backend.ExecLocal(kernel, arg0, 0, 0, 0)
+		p.backend.WindowWriteFence()
+	}
+	return err
+}
+
+func (p *Pool) pickDualWorkerLocked() int {
+	a76 := make([]int, 0, len(p.slots))
+	online := make([]int, 0, len(p.slots))
+	for i, slot := range p.slots {
+		if slot.state.Load() != StateOnline {
+			continue
+		}
+		online = append(online, i)
+		if IsCortexA76(atomic.LoadUint64(&slot.midr)) {
+			a76 = append(a76, i)
+		}
+	}
+	if len(a76) > 0 {
+		idx := a76[p.dualNextWorker%uint64(len(a76))]
+		p.dualNextWorker++
+		return idx
+	}
+	if len(online) > 0 {
+		idx := online[p.dualNextWorker%uint64(len(online))]
+		p.dualNextWorker++
+		return idx
+	}
+	return -1
+}
+
+// ConvertRGBAToXRGBDual converts a width x height RGBA8888 rectangle at srcBase
+// into opaque little-endian XRGB8888 in both dstBase and mirrorBase in one pass
+// using a single online worker CPU (Cortex-A76 preferred, round-robin) while
+// CPU 0 waits quietly so concurrent DDR writes never starve HDMI scanout.
+func (p *Pool) ConvertRGBAToXRGBDual(srcBase uintptr, srcStride int, dstBase uintptr, dstStride int, mirrorBase uintptr, mirrorStride int, width, height int) error {
+	if p == nil {
+		return ErrPoolClosed
+	}
+	if width <= 0 || height <= 0 {
+		return nil
+	}
+	if srcBase == 0 || dstBase == 0 || mirrorBase == 0 || srcStride < width*4 || dstStride < width*4 || mirrorStride < width*4 {
+		return errors.New("smp: invalid dual RGBA conversion geometry or buffer")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return ErrPoolClosed
+	}
+	p.rgbaDualArgs = RGBAToXRGBDualArgs{
+		Src:          uint64(srcBase),
+		Dst:          uint64(dstBase),
+		Mirror:       uint64(mirrorBase),
+		SrcStride:    uint64(srcStride),
+		DstStride:    uint64(dstStride),
+		MirrorStride: uint64(mirrorStride),
+		Width:        uint64(width),
+		Height:       uint64(height),
+	}
+	err := p.runSingleWorkerLocked(KernelRGBAToXRGBDual(), uint64(uintptr(unsafe.Pointer(&p.rgbaDualArgs))))
 	runtime.KeepAlive(p)
 	return err
 }

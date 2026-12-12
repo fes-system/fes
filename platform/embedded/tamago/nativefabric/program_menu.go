@@ -6,7 +6,9 @@ import (
 	"errors"
 	stdimage "image"
 	"math"
+	"runtime"
 	"time"
+	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
@@ -31,6 +33,11 @@ type ProgramMenuOptions struct {
 	StandardMACReceipt  func() (maccontrol.Receipt, bool)
 	Request             packagestore.Request
 	Reserve             func([]byte) (*Region, error)
+	BandConverter       scanout.RGBABandConverter
+	// SkipArenaReadback skips per-frame uncached DDR readback and shadow mirror
+	// writes for production Tenfoot scanout while retaining bridge, region,
+	// memory-barrier and FPGA-status checks. Diagnostic callers leave it false.
+	SkipArenaReadback   bool
 	Limits              scanout.MenuLimits
 	// Observe must be bounded and must not reenter service operations. Its
 	// failure retires the owner; observations cannot authorize any transition.
@@ -44,6 +51,8 @@ type programServiceMenu struct {
 	networkInMenuOnly                     bool
 	request                               packagestore.Request
 	reserve                               func([]byte) (*Region, error)
+	bandConverter                         scanout.RGBABandConverter
+	skipArenaReadback                     bool
 	limits                                scanout.MenuLimits
 	plan                                  *StoredConfigurationPlan
 	transfer                              *ConfigurationTransfer
@@ -82,7 +91,7 @@ func NewProgramServiceWithMenu(ctx context.Context, loader *ProgramLoader, store
 		return s, err
 	}
 	p := s.state
-	p.menu = &programServiceMenu{networkInMenuOnly: options.NetworkInMenuOnly, c64NetworkPackageID: options.C64NetworkPackageID, c64MACReceipt: options.C64MACReceipt, standardMACReceipt: options.StandardMACReceipt, request: options.Request, reserve: options.Reserve, limits: options.Limits, observe: options.Observe,
+	p.menu = &programServiceMenu{networkInMenuOnly: options.NetworkInMenuOnly, c64NetworkPackageID: options.C64NetworkPackageID, c64MACReceipt: options.C64MACReceipt, standardMACReceipt: options.StandardMACReceipt, request: options.Request, reserve: options.Reserve, bandConverter: options.BandConverter, skipArenaReadback: options.SkipArenaReadback, limits: options.Limits, observe: options.Observe,
 		frame: stdimage.NewRGBA(stdimage.Rect(0, 0, 1280, 720))}
 	p.operation.Lock()
 	defer p.operation.Unlock()
@@ -147,7 +156,7 @@ func (p *programService) loadMenu(ctx context.Context) error {
 	if err = p.configureTransfer(ctx, m.transfer); err != nil {
 		return err
 	}
-	m.session, err = p.loader.openMenu(ctx, context.Background(), m.transfer, m.limits)
+	m.session, err = p.loader.openMenu(ctx, context.Background(), m.transfer, m.limits, m.bandConverter, m.skipArenaReadback)
 	m.closed = false
 	if err != nil {
 		return err
@@ -241,6 +250,11 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 	}
 	p := s.state
 	p.presentMu.Lock()
+	if p.presentWaiters > 0 {
+		p.presentMu.Unlock()
+		runtime.Gosched()
+		return nil
+	}
 	if !p.operation.TryLock() {
 		p.presentMu.Unlock()
 		return nil
@@ -252,8 +266,12 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 		p.presentMu.Lock()
 		p.presentDone = nil
 		p.operation.Unlock()
+		waiters := p.presentWaiters > 0
 		p.presentMu.Unlock()
 		close(done)
+		if waiters {
+			runtime.Gosched()
+		}
 	}()
 	view := s.Status()
 	if view.State == ProgramRebootRequired || view.State == ProgramParked {
@@ -269,13 +287,32 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 		len(frame.Pix) < 5120*720 {
 		return errors.New("native program menu: complete tightly packed 1280x720 frame required")
 	}
-	for row := 0; row < 720; row++ {
-		if serviceInput != nil && row%4 == 0 {
-			if err := serviceInput(ctx); err != nil {
+	if serviceInput == nil {
+		if copier, ok := p.menu.bandConverter.(interface {
+			CopyBytes(dst, src uintptr, n int) error
+		}); ok {
+			err := copier.CopyBytes(
+				uintptr(unsafe.Pointer(&p.menu.frame.Pix[0])),
+				uintptr(unsafe.Pointer(&frame.Pix[0])),
+				5120*720,
+			)
+			runtime.KeepAlive(p.menu.frame.Pix)
+			runtime.KeepAlive(frame.Pix)
+			if err != nil {
 				return p.fail(err)
 			}
+		} else {
+			copy(p.menu.frame.Pix, frame.Pix[:5120*720])
 		}
-		copy(p.menu.frame.Pix[row*5120:(row+1)*5120], frame.Pix[row*frame.Stride:row*frame.Stride+5120])
+	} else {
+		for row := 0; row < 720; row++ {
+			if row%4 == 0 {
+				if err := serviceInput(ctx); err != nil {
+					return p.fail(err)
+				}
+			}
+			copy(p.menu.frame.Pix[row*5120:(row+1)*5120], frame.Pix[row*frame.Stride:row*frame.Stride+5120])
+		}
 	}
 	if p.menu.session == nil || p.menu.closed {
 		return p.fail(ErrProgramSession)

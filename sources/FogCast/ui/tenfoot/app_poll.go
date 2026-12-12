@@ -86,11 +86,18 @@ func (a *App) fetchSession(ctx context.Context) {
 		a.noteKitMenuSessionObservation(result, nil)
 		return
 	}
-	if a.hostAwaitStatus && result.ErrorCode == "" && (result.State == "idle" || result.State == "active" || result.State == "failed") {
+	menuAvailable := result.ErrorCode == "" && (result.State == "idle" || result.State == "failed")
+	if a.hostAwaitStatus && (menuAvailable || (result.ErrorCode == "" && result.State == "active")) {
 		a.hostAwaitStatus = false
 		a.hostPresentsPaused = false
 	}
 	a.applySessionLocked(result)
+	if a.roomStartup.awaitHost && menuAvailable {
+		a.roomStartup = roomStartup{}
+		if !a.displayShuttingDown && a.room == nil && !a.roomPickerOpen {
+			a.showHomeLocked()
+		}
+	}
 	if result.ErrorCode == "" {
 		a.sessionObservedAt = requestStarted
 		if result.RuntimeInput != nil {

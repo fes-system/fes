@@ -168,6 +168,9 @@ func (a *App) resolveRoomLaunch(ctx context.Context, gameID, packageID, expected
 // tickRoomLocked advances the open room: session state, resume after play,
 // async results, update/draw, and any launcher requests the script made.
 func (a *App) tickRoomLocked(now time.Time) {
+	if a.roomStartup.room != nil && !a.tickRoomStartupLocked(now) {
+		return
+	}
 	if a.room == nil {
 		return
 	}
@@ -190,8 +193,7 @@ func (a *App) tickRoomLocked(now time.Time) {
 		}
 	}
 	if a.room.Err() != nil {
-		a.roomErr = a.room.Err().Error()
-		a.recoverHomeLocked(now)
+		a.roomFailedLocked(now)
 		return
 	}
 	// Generation 0 is a room that has not had its pads yet.
@@ -200,23 +202,19 @@ func (a *App) tickRoomLocked(now time.Time) {
 	}
 	a.roomFrame = a.room.Step(now)
 	a.frameLua = a.room.LastStep()
-	if a.roomWaitAck || a.roomHeroDetail != "" {
-		dest := a.roomDestinationLocked()
-		if dest.Confirm() != rooms.ConfirmWait {
-			a.roomWaitAck = false
-		}
-		if heroDetailKey(dest) != a.roomHeroDetail {
-			a.roomHeroDetail = ""
-		}
+	if a.roomWaitAck && a.roomDestinationLocked().Confirm() != rooms.ConfirmWait {
+		a.roomWaitAck = false
 	}
-	a.applyRoomActionsLocked()
+	// A failed startup step must not navigate away or launch something
+	// before we can retry it.
+	if a.roomStartup.room != a.room || a.room.Err() == nil {
+		a.applyRoomActionsLocked()
+	}
 	if a.room == nil {
 		return
 	}
-	if err := a.room.Err(); err != nil {
-		a.roomErr = err.Error()
-		a.roomFrame = rooms.Frame{}
-		a.recoverHomeLocked(now)
+	if a.room.Err() != nil {
+		a.roomFailedLocked(now)
 		return
 	}
 	a.noteHomeHealthyLocked(now)

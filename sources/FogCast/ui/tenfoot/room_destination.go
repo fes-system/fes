@@ -244,6 +244,11 @@ func (a *App) handleRoomLocked(cmd Command) {
 	if a.room == nil {
 		return
 	}
+	if a.room.Err() == nil {
+		a.roomStartup = roomStartup{}
+	} else if a.startupRetryPendingLocked() && cmd == CmdSelect {
+		return
+	}
 	if cmd == CmdHome {
 		a.closeRoomOverlaysLocked()
 		if !a.openHomeRoomAsRootLocked() {
@@ -274,17 +279,13 @@ func (a *App) handleRoomLocked(cmd Command) {
 			return
 		}
 	}
-	if a.handleBrowseActionsLocked(cmd) {
-		return
-	}
-	if cmd == CmdUp && a.browseActionsAllowedLocked() {
-		// Home's lower rows take Up first. From its top row Up reaches the
-		// hero's actions, or the header when the hero has none.
-		if a.room.Input("up") || a.enterBrowseActionsLocked(0) {
-			a.applyRoomActionsLocked()
-			return
+	if a.room.Modal() && (cmd == CmdBack || cmd == CmdSearch || cmd == CmdDetails) {
+		// The room's own menu is open: Back and Y close it in place.
+		name := "back"
+		if cmd != CmdBack {
+			name = "details"
 		}
-		a.room.Input(homeHeaderCommand)
+		a.room.Input(name)
 		a.applyRoomActionsLocked()
 		return
 	}
@@ -293,6 +294,12 @@ func (a *App) handleRoomLocked(cmd Command) {
 		// as it is over the game. Hardware cards have no details (#766).
 		if a.roomDuringPlay && a.sessionLiveMediaOfferedLocked() {
 			a.openTapePickerLocked()
+			return
+		}
+		// A room that publishes nothing has no details to show; Y is its
+		// own (the system view's menu).
+		if !a.roomDestinationLocked().Set() && a.room.Input("details") {
+			a.applyRoomActionsLocked()
 			return
 		}
 		a.openRoomDetailsLocked()
@@ -306,10 +313,6 @@ func (a *App) handleRoomLocked(cmd Command) {
 	if cmd == CmdBack && a.setupRoomOpenLocked() {
 		// Back goes one setup step back; Welcome has nowhere to go.
 		a.runSetupActionLocked("setup_back")
-		return
-	}
-	if cmd == CmdBack && a.roomHeroDetail != "" {
-		a.roomHeroDetail = ""
 		return
 	}
 	if cmd == CmdBack {
@@ -567,12 +570,6 @@ func (a *App) openRoomDetailsLocked() {
 	}
 	if game, ok := dest.Game(); ok {
 		a.openRoomDetailsForLocked(game)
-		return
-	}
-	if key := heroDetailKey(dest); key != "" && a.room != nil && a.room.Hero() {
-		// The hero shows the package's identity and verbatim local status,
-		// or a family's models.
-		a.roomHeroDetail = key
 		return
 	}
 	if dest.LeaseHeld || dest.Status == rooms.InUseStatus {

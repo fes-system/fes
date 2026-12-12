@@ -84,10 +84,11 @@ type TargetController struct {
 	localRecoverySeen   bool
 	localRecoveryReady  bool
 	localRecoveryStart  MatrixBinding
-	localTargetID       string
-	localBootID         string
-	localQueueLease     string
-	localQueueEpochs    map[string]uint64
+	localTargetID          string
+	localBootID            string
+	localQueueLease        string
+	localQueueEpochs       map[string]uint64
+	onLocalLifecycleLocked func()
 }
 
 // EnableLocalInputRecovery selects the acknowledged local input path before

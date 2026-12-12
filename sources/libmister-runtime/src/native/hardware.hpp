@@ -5,6 +5,7 @@
 
 #include "libmister-runtime/runtime.h"
 #include "native/core_driver.hpp"
+#include "native/de25_hdmi_pr_shell.hpp"
 #include "native/idle_recipe.hpp"
 #include "native/ata_disk.hpp"
 #include "native/media_data.hpp"
@@ -12,6 +13,7 @@
 #include <atomic>
 #include <cstdint>
 #include <ctime>
+#include <functional>
 #include <mutex>
 #include <memory>
 #include <string>
@@ -78,6 +80,17 @@ public:
 	{
 		return {{ErrorCode::unsupported_programming_profile, "static startup unavailable", "admission"}, false};
 	}
+	virtual bool SupportsPersistentHdmiPrShell() const { return false; }
+	virtual NativeResult ProgramTwoTierSlot(const Artifact&, const Artifact&,
+		const De25StaticSelection&, const std::function<Error()>&, std::uint64_t)
+	{
+		return {{ErrorCode::unsupported_programming_profile, "persistent HDMI+PR shell unavailable", "admission"}, false};
+	}
+	virtual NativeResult FreezeTwoTierSlot(std::uint64_t)
+	{
+		return {{ErrorCode::unsupported_programming_profile, "persistent HDMI+PR shell unavailable", "admission"}, false};
+	}
+	virtual De25TwoTierStatus TwoTierStatus() const { return {}; }
 	// fes.memory.hps-ddr: releases the SDR FPGA ports only when the loaded
 	// core's fpga2sdram mirrors equal the shared layout. A mismatch is
 	// core_mismatch; any failure leaves the ports in reset.
@@ -114,6 +127,7 @@ public:
 	// layout. disk_window must run over the same window.
 	void SetHpsWindow(De25HpsWindow*);
 	Error Shutdown();
+	HardwareResult QuiesceIdleForPersistentShell();
 	void SetFaultSink(HardwareFaultSink*) override;
 	HardwareResult LoadIdle() override;
  HardwareResult ConfigureMenuPackage(const std::string&,const std::string&) override;
@@ -160,6 +174,7 @@ public:
 	Error AttachROMBitstream(AdmittedCorePackage*, const std::string&, const CoreROMLink&) override;
 	Error AttachFirmwareSource(AdmittedCorePackage*, const std::string&, const CoreROMLink&) override;
 	Error AttachROMsBitstream(AdmittedCorePackage*, const std::string&, const CoreROMLinks&) override;
+	Error QueueDreamcastFrame(std::future<DreamcastFrame>*) override;
 	Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&) override;
 	Error RecheckProgrammedBitstream(AdmittedCorePackage*) override;
 	Capabilities capabilities() const override;
