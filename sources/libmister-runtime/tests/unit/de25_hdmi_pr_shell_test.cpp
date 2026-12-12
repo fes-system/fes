@@ -447,6 +447,19 @@ void BundleValidationTests()
 	}
 	{
 		BundleDir b;
+		b.specs.push_back({"pong", "fes.pong", "persona_pong.rbf", 0xc0030004u, "pong-persona-bytes"});
+		b.specs.push_back({"riscv", "fes.riscv", "persona_riscv.rbf", 0xc0030005u, "riscv-persona-bytes"});
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+		assert(bundle->personas.size() == 5);
+		const auto* pong = bundle->FindPersona("pong");
+		assert(pong && pong->hardware_id == 0xc0030004u && bundle->FindPersona("fes.pong") == pong);
+		const auto* riscv = bundle->FindPersona("riscv");
+		assert(riscv && riscv->hardware_id == 0xc0030005u && bundle->FindPersona("fes.riscv") == riscv);
+	}
+	{
+		BundleDir b;
 		b.Materialize();
 		std::unique_ptr<De25HdmiPrShellBundle> bundle;
 		assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
