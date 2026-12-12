@@ -164,6 +164,8 @@ help:
 		"  sim-fes-pcxt-game  Test Digger with PCXT_DIGGER_EXE=<local executable>" \
 		"  sim-fes-pc286  Run the first-party 286 silicon trace replay and SPK286 speaker control" \
 		"  sim-fes-pc286-at-dos  Boot pinned FreeDOS through the native 286 AT fabric" \
+		"  build-fes-pc286  Quartus DE10 PC/AT 286 package (real mode)" \
+		"  pc286-dos-disk  Create a local bootable FreeDOS ATA disk for PC286" \
 		"  sim-fes-pc386  Check pc386 devices, the fes.computer 1.1 exchanges, audio, OPL2, presenter and display plane on port 2" \
 		"  sim-fes-pc386-boot  Boot the Bochs BIOS and FreeDOS on the pc386 machine with the oracle CPU; replay its VGA trace" \
 		"  sim-fes-pc386-fesenv  Boot the games image and check FESENV sets BLASTER from CMOS" \
@@ -3146,20 +3148,42 @@ pc286-at-image:
 sim-fes-pc286-at-video: pc286-video-build pc286-at-image
 	$(PC286_VIDEO_BUILD)/obj/Vnative_board $(PC286_VIDEO_BUILD) $(PC286_VIDEO_BUILD)/video.img
 
-# DE10 timing diagnostic. The simulation includes the GP mailbox, all
-# three DDR ports and the presenter. No catalog entry or install target.
+# The board runs the VGA BIOS at POST. The CPU timing fixtures keep their
+# independent E9h console so they do not depend on VGA emulation.
+PC286_BOARD_FW := $(PC286_NATIVE_BUILD)/board
+.PHONY: pc286-board-firmware pc286-dos-disk
+pc286-board-firmware:
+	mkdir -p $(PC286_BOARD_FW)
+	$(PYTHON) scripts/build_pc286_vgabios.py --download --output $(PC286_BOARD_FW)/vgabios.bin
+	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 --defsym PC286_XMS=1 \
+		--defsym PC286_ATA_WRITE=1 --defsym PC286_SCREEN=1 -o $(PC286_BOARD_FW)/bios.o $(PC286)/sim/bootstrap.S
+	objcopy -O binary -j .text $(PC286_BOARD_FW)/bios.o $(PC286_BOARD_FW)/bios.bin
+
+PC286_DOS_DISK ?= $(PC286_NATIVE_BUILD)/pc286.img
+pc286-dos-disk: pc286-probes
+	@test ! -e "$(PC286_DOS_DISK)" || { echo "Disk already exists. Choose another PC286_DOS_DISK." >&2; exit 1; }
+	$(PYTHON) $(PC286)/sim/build_fixed.py --download --output "$(PC286_DOS_DISK)"
+	mcopy -i "$(PC286_DOS_DISK)@@32256" $(PC286_NATIVE_BUILD)/LUTE286.COM $(PC286_NATIVE_BUILD)/WARM286.COM ::
+
+.PHONY: build-fes-pc286
+build-fes-pc286:
+	$(SHARED_MAKE_ENV)$(PYTHON) -B scripts/build_fes_pc286_quartus.py$(if $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE), --cache-root "$(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)",) $(PC286_BUILD_ARGS)
+
 PC286_YOSYS ?= yosys
 PC286_PROJECT ?= build/pc286-de10
 PC286_QUARTUS_SH ?= quartus_sh
 PC286_PIPELINE_RTL := $(PC286)/sim/pc286_step.vlt $(PC286)/rtl/pc286_pipeline.sv
 .PHONY: pc286-de10-project pc286-de10-timing sim-fes-pc286-system
-pc286-de10-project: pc286-at-firmware
-	$(PYTHON) -B scripts/pc286_diagnostic.py --firmware $(PC286_VIDEO_BUILD) \
+pc286-de10-project: pc286-board-firmware
+	$(PYTHON) -B scripts/pc286_diagnostic.py --firmware $(PC286_BOARD_FW) \
 		--project "$(PC286_PROJECT)" --yosys "$(PC286_YOSYS)"
 
-.PHONY: pc286-de10-lockstep
+.PHONY: pc286-de10-lockstep pc286-check-step
 pc286-de10-lockstep: pc286-de10-project
-	$(MAKE) sim-fes-pc286-fabric sim-fes-pc286-at-bus \
+	$(MAKE) pc286-check-step
+
+pc286-check-step:
+	$(MAKE) sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-refresh \
 		PC286_NATIVE_BUILD="$(abspath $(PC286_PROJECT))/lockstep" \
 		PC286_LOCKSTEP="-j 4 $(PC286_PIPELINE_RTL) $(PC286)/sim/pc286_lockstep.sv $(abspath $(PC286_PROJECT))/pc286_step.v"
 
@@ -3168,8 +3192,8 @@ pc286-de10-timing: pc286-de10-lockstep
 		--cap-minutes 45 --label pc286-de10-diagnostic -- "$(PC286_QUARTUS_SH)" --flow compile top
 	$(PYTHON) -B scripts/pc286_diagnostic.py --check-timing "$(PC286_PROJECT)/output_files/top.sta.rpt"
 
-sim-fes-pc286-system: pc286-at-firmware pc286-at-image
-	$(PYTHON) -B scripts/pc286_diagnostic.py --firmware $(PC286_VIDEO_BUILD) --file-list $(PC286_VIDEO_BUILD)/system.f
+sim-fes-pc286-system: pc286-board-firmware pc286-at-image
+	$(PYTHON) -B scripts/pc286_diagnostic.py --firmware $(PC286_BOARD_FW) --file-list $(PC286_VIDEO_BUILD)/system.f
 	$(VERILATOR) --cc --exe --build -O3 -MAKEFLAGS 'OPT_FAST=-O3 OPT_GLOBAL=-O3' -Wall --top-module pc286_system_tb \
 		--Mdir $(PC286_NATIVE_BUILD)/system $(VERILATOR_WAIVERS) \
 		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -Icores/fes-common/generated -I$(PC286_PIT) -I$(PC286_PIC) \

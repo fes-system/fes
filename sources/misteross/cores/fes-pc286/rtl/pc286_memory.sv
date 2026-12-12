@@ -8,7 +8,7 @@ module pc286_memory #(
     input wire [23:0] address,
     input wire [1:0] lanes,
     input wire [15:0] wdata,
-    output wire done, idle,
+    output wire done, idle, ready,
     output wire [15:0] rdata,
     output wire [27:0] p0_address,
     output wire [7:0] p0_burstcount,
@@ -29,11 +29,23 @@ module pc286_memory #(
     wire waitrequest, returned, rom_idle;
     wire [127:0] data;
     reg pending;
-    wire request = valid && !reset && !unmapped && !pending;
+    // This machine has no pc386 settings record. Initialise its own DDR
+    // ranges before releasing either CPU or VGA, including on relaunch.
+    // The disk, presenter and UI occupy separate parts of the window.
+    reg [18:0] clear_beat;
+    assign ready = clear_beat == 19'h60000;
+    wire clearing = !reset && !ready;
+    wire [27:0] clear_address = clear_beat[18] ?
+        {11'h184, clear_beat[16:0]} : {10'h0d0, clear_beat[17:0]};
+    always @(posedge clk) begin
+        if (reset) clear_beat <= 0;
+        else if (clearing && !waitrequest) clear_beat <= clear_beat + 1'd1;
+    end
+    wire request = valid && !reset && ready && !unmapped && !pending;
     wire accepted = request && !waitrequest;
-    assign done = valid && !reset && (unmapped || (write ? accepted : returned));
+    assign done = valid && !reset && ready && (unmapped || (write ? accepted : returned));
     assign rdata = unmapped ? 16'hffff : data[16*slot +: 16];
-    assign idle = !request && !pending && rom_idle;
+    assign idle = !clearing && !request && !pending && rom_idle;
     always @(posedge clk) begin
         if (reset || returned) pending <= 0;
         else if (accepted && !write) pending <= 1;
@@ -41,9 +53,9 @@ module pc286_memory #(
 
     // DDR window + 64 MiB. The VGA aperture is handled upstream.
     pc386_rom #(.ROM_HEX(ROM_HEX)) roms (
-        .clk(clk), .reset(reset), .address({8'h34, physical[23:4]}),
-        .burstcount(8'd1), .read(request && !write), .write(request && write),
-        .writedata({8{wdata}}), .byteenable(write ? mask : 16'hffff),
+        .clk(clk), .reset(reset), .address(clearing ? clear_address : {8'h34, physical[23:4]}),
+        .burstcount(8'd1), .read(request && !write), .write(clearing || (request && write)),
+        .writedata(clearing ? 128'd0 : {8{wdata}}), .byteenable(!clearing && write ? mask : 16'hffff),
         .waitrequest(waitrequest), .readdata(data), .readdatavalid(returned), .idle(rom_idle),
         .m_address(p0_address), .m_burstcount(p0_burstcount), .m_read(p0_read), .m_write(p0_write),
         .m_writedata(p0_writedata), .m_byteenable(p0_byteenable), .m_waitrequest(p0_waitrequest),

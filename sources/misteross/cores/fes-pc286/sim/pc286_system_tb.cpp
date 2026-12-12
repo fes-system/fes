@@ -69,7 +69,15 @@ class System {
     unsigned pixel = 0, cycles = 0, stage = 0, next_key = 0;
     unsigned bright_pixels = 0;
     AtKeys keys;
-    std::string console;
+    bool prompt() {
+        for (unsigned row = 0; row < 25; ++row) {
+            std::string text;
+            for (unsigned col = 0; col < 4; ++col)
+                text += char(pc386::vram_byte(window, 2 * (row * 80 + col), 0));
+            if (text == "C:\\>") return true;
+        }
+        return false;
+    }
 
     void clock() {
         top.p0_reset = top.p1_reset = top.p2_reset = held;
@@ -105,13 +113,14 @@ class System {
         }
         require(cycles < 800000000, "system timeout");
         if (!top.exec_reset && top.sample) audio = true;
-        if (!top.debug_valid) return;
-        uint8_t c = top.debug_byte;
-        console += char(c);
-        if (!stage && console.size() >= 4 && console.compare(console.size() - 4, 4, "C:\\>") == 0) {
+        if (!stage && (cycles & 65535) == 0 && prompt()) {
+            std::puts("PC286 FreeDOS prompt visible in VGA text memory");
             keys.Queue("atvga\r");
             stage = 1;
-        } else if (stage == 1 && c == 0xa4) {
+        }
+        if (!top.debug_valid) return;
+        uint8_t c = top.debug_byte;
+        if (stage == 1 && c == 0xa4) {
             for (unsigned code : {0x3d, 0x4f, 0x0116, 0x0216, 0x16}) keys.QueueUsage(code);
             stage = 2;
         } else if (stage == 2 && c == 0xa5) stage = 3;
@@ -165,10 +174,20 @@ class System {
 public:
     void run(const char *file) {
         top.gpo = top.clk = top.pixel_clk = top.pixel_locked = 0;
+        for (unsigned i = 0; i < 4; ++i) top.build_id[i] = 0x12345670 + i;
         for (int i = 0; i < 32; ++i) clock();
         top.pixel_locked = 1;
+        require(exchange(1, 6, 0) == 1 && exchange(1, 7, 0) == 0x3009 &&
+                exchange(1, 16, 0) == 0x0101, "wrong computer ABI or capabilities");
+        for (unsigned i = 0; i < 4; ++i)
+            require(exchange(1, 8 + 2*i, 0) == 0x3412 &&
+                    exchange(1, 9 + 2*i, 0) == 0x7356 - 256*i, "build ID mismatch");
         disk(file);
+        for (unsigned off : {0x4000000, 0x43fffff, 0x800000, 0x9fffff}) *window.at(off) = 0xbd;
         exchange(EXECUTION, 0, 1);
+        for (int i = 0; i < 1000000; ++i) clock();
+        for (unsigned off : {0x43fffff, 0x9fffff})
+            require(window.byte(off) == 0, "guest memory retained across launch");
         while (stage != 3 || !keys.Finished()) {
             clock();
             if (keys.Valid() && cycles >= next_key) {

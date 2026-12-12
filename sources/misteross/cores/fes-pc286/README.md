@@ -598,12 +598,46 @@ finish. Only an explicit stop after guest writes exports the copy. A
 timeout or an existing file cannot replace an image. The ordinary floppy
 and fixed-disk boot checks still reject writes.
 
+## Using the experimental DE10 core
+
+The `fes.pc286` package runs a 12 MHz real-mode 286 with 4 MiB RAM,
+VGA, a keyboard, a PC speaker and one writable ATA disk. It has no
+protected-mode support. Full-system timing is provisional. The
+[physical comparison](https://github.com/fes-system/fes/issues/254)
+tracks the remaining Ultima VI lute and port 61h measurements.
+
+From `sources/misteross`, create a fresh, bootable FreeDOS image with
+GNU x86 binutils, NASM, mtools and Python.
+
+```sh
+make pc286-dos-disk PC286_DOS_DISK="$HOME/pc286.img"
+```
+
+Keep the image outside the checkout for play. The disk builder refuses
+to overwrite it. The disk uses a FAT16 partition starting at sector 63
+and includes `LUTE286.COM` and `WARM286.COM`. To add files before the
+first launch, use `mcopy -s -i "$HOME/pc286.img@@32256" /path/to/U6 ::`.
+Mount the image as the first hard disk when launching FES PC/AT 286.
+Wait for `C:\>` on the VGA display. Type `DIR` or run `LUTE286`.
+Save disk changes through FES before ending the session. Keep the
+original image with the saved changes.
+
+On a configured DE10 build host with the locked Yosys install, Quartus
+Lite 17.0.2, Verilator and a clean checkout, build with
+`make build-fes-pc286 CACHE_ROOT=/path/to/cache`. The
+[producer](../../scripts/build_fes_pc286_quartus.py) verifies the board
+firmware lock and the scheduled CPU, then checks two independent
+elaborations, TimeQuest reports and matching RBFs before exporting
+under `build/packages`. The disk stays separate from the package.
+Passing these checks does not establish physical kit acceptance.
+
 ## DE10 system diagnostic
 
 `make -C sources/misteross sim-fes-pc286-system` runs the integrated
 [system](rtl/pc286_system.sv) with a host driving the GP mailbox,
 all three DDR ports and a separate pixel clock. It verifies the complete
-disk CRC before releasing the CPU, boots FreeDOS, sends keys through
+disk CRC before releasing the CPU, checks memory clearing and waits for
+the FreeDOS prompt in VGA text memory. It sends keys through
 the event port and runs ATVGA. The test checks the presented white
 field, nonzero speaker PCM, sector contents, dirty and saved states,
 and quiescence after the host stops execution. It does not exercise

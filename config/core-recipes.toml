@@ -2060,6 +2060,27 @@ seeds = [1]
 threads = 2
 
 [[recipes]]
+core_id = "fes.pc286"
+identity_version = 2
+toolchain = "quartus"
+front_end = "yosys"
+producer_script = "scripts/build_fes_pc286_quartus.py"
+producer_module = "scripts.build_fes_pc286_quartus"
+authenticate = "authenticate_tools"
+lock_path = "cores/fes-pc286/quartus.lock"
+selection_filename = "fes-pc286.package-selection.toml"
+package_dir_env = "FES_PC286_PACKAGE_DIR"
+package_selection_env = "FES_PC286_PACKAGE_SELECTION"
+quartus_role = "pc286 real-mode machine package producer"
+
+[recipes.quartus]
+version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
+edition = "lite"
+device_family = "cyclonev"
+seeds = [1]
+threads = 4
+
+[[recipes]]
 core_id = "fes.pc386"
 identity_version = 2
 toolchain = "quartus"

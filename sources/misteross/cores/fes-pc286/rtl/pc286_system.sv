@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 `include "fes_computer.vh"
 
-// Diagnostic DE10 system. DDR0 serves one 286 local bus beat at a time,
+// DE10 system. DDR0 serves one 286 local bus beat at a time,
 // DDR1 serves VGA, and DDR2 shares the frame buffers, display plane and
 // ATA image. Only the presenter and display cross into the pixel domain.
 module pc286_system (
@@ -70,7 +70,7 @@ module pc286_system (
     /* verilator lint_off PINCONNECTEMPTY */
     fes_computer_mailbox_core #(
         .ENABLE_KEYBOARD_EVENTS(1), .ENABLE_AUDIO(1), .ENABLE_SESSION_DISPLAY(1),
-        .ENABLE_ATA_DISK(1), .ENABLE_PERSISTENCE(1)
+        .ENABLE_ATA_DISK(1)
     ) gp_mailbox (
         .clk(clk), .gpo(gpo), .build_id(build_id), .gpi(gpi),
         .exec_reset(exec_reset), .keyboard_rows(), .controller_buttons(),
@@ -122,14 +122,15 @@ module pc286_system (
     // Stop at a bus boundary. No new ATA command can arrive after the
     // grant. Let accepted stores finish before the DDR guard takes over.
     // The CRC engine can use port 2 while execution stays in reset.
-    wire bus_held, memory_idle;
-    reg drained = 1'b1, machine_held = 1'b1, reset = 1'b1;
+    wire bus_held, memory_idle, memory_ready;
+    reg drained = 1'b1, machine_held = 1'b1, memory_reset = 1'b1, reset = 1'b1;
     initial ddr_hold = 1'b1;
     always @(posedge clk) begin
         drained <= exec_reset && (drained || (bus_held && memory_idle && !disk_writer_busy));
         machine_held <= drained && (machine_held || p0_reset);
         ddr_hold <= drained && !verifying;
-        reset <= machine_held || p0_reset || p1_reset || p2_reset;
+        memory_reset <= machine_held || p0_reset || p1_reset || p2_reset;
+        reset <= machine_held || p0_reset || p1_reset || p2_reset || !memory_ready;
     end
 
     wire ram_valid, mem_write, ram_done;
@@ -175,7 +176,8 @@ module pc286_system (
     /* verilator lint_on PINCONNECTEMPTY */
 
     pc286_memory memory (
-        .clk(clk), .reset(reset), .valid(ram_valid), .write(mem_write), .address(mem_address),
+        .clk(clk), .reset(memory_reset), .ready(memory_ready),
+        .valid(ram_valid && !reset), .write(mem_write), .address(mem_address),
         .lanes(mem_lanes), .wdata(mem_wdata), .done(ram_done), .rdata(ram_rdata), .idle(memory_idle),
         .p0_address(p0_address), .p0_burstcount(p0_burstcount), .p0_read(p0_read), .p0_write(p0_write),
         .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable), .p0_waitrequest(p0_waitrequest),

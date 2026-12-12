@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
-/* Test firmware only. The C++ fixture installs the IVT/BDA and supplies
- * disk data on a private byte-stream port. The ATA test configures its
- * own IVT/BDA and boots either the floppy image or a fixed disk over PIO. */
+/* Real-mode AT firmware. The board initializes VGA and boots from ATA.
+ * The small standalone fixtures may instead supply the IVT/BDA and
+ * disk data from the simulator, with a debug console at port E9h. */
 .code16
 .arch i286
 rom_start:
@@ -484,6 +484,12 @@ boot:
     outb %al, $0x42
     movb $0x05, %al
     outb %al, $0x42
+.ifdef PC286_SCREEN
+    /* Install the option ROM's INT 10h before DOS writes its first
+     * character. The debug-only teletype has no physical display. */
+    lcall $0xc000, $3
+    cld
+.endif
 .Lenter_vbr:
     xorw %ax, %ax
     movw %ax, %ds
@@ -504,6 +510,18 @@ boot:
 .Lboot_failed:
     movb $0x1e, %al
     outb %al, $0xe9
+.ifdef PC286_SCREEN
+    movw $(no_boot - rom_start), %si
+    movw $7, %bx
+1:  movb %cs:(%si), %al
+    incw %si
+    testb %al, %al
+    jz 2f
+    movb $0x0e, %ah
+    int $0x10
+    jmp 1b
+2:  cli
+.endif
     hlt
 .endif
 
@@ -812,7 +830,15 @@ keyboard_irq:
     movb %al, %ah
     xorw %bx, %bx
     movb %al, %bl
+.ifdef PC286_SCREEN
+    testb $2, 0x17
+    jz 1f
+    movb %cs:(keyboard_shifted - rom_start)(%bx), %al
+    jmp 2f
+1:
+.endif
     movb %cs:(keyboard_chars - rom_start)(%bx), %al
+2:
     testb %al, %al
     jz .Lkeyboard_eoi
     cmpb $'a', %al
@@ -873,6 +899,23 @@ keyboard_chars:
 keyboard_chars_end:
 .ifdef PC286_XMS
 .include "int15_loadall.inc"
+.endif
+.ifdef PC286_SCREEN
+keyboard_shifted:
+    .byte 0, 27
+    .ascii "!@#$%^&*()_+"
+    .byte 8, 9
+    .ascii "qwertyuiop{}"
+    .byte 13, 0
+    .ascii "asdfghjkl:"
+    .byte 34, '~', 0, '|'
+    .ascii "zxcvbnm<>?"
+    .byte 0, '*', 0, ' '
+.if (. - keyboard_shifted) != (keyboard_chars_end - keyboard_chars)
+.error "shifted key table differs in size"
+.endif
+no_boot:
+    .asciz "No bootable disk. Select a bootable ATA image and restart."
 .endif
 .endif
 

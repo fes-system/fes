@@ -122,22 +122,30 @@ def verify_transition(original, scheduled):
     print(f"286 transition verified: {len(pins)} output bits, {len(state)} next-state bits", flush=True)
 
 
-def build(yosys: str, root: Path, project: Path, sources: tuple[str, ...]) -> None:
-    def run(script):
-        subprocess.run([yosys, "-Q", "-p", script], cwd=root, check=True, timeout=600)
-
+def programs(project: Path, sources: tuple[str, ...]) -> tuple[str, str]:
     mapped = project / "mapped.json"
     step = project / "step.json"
-    run(f"read_slang --single-unit --threads 2 --top pc286_step {' '.join(sources)}; "
+    mapping = (f"read_slang --single-unit --threads 2 --top pc286_step {' '.join(sources)}; "
         "hierarchy -check -top pc286_step; proc; flatten; opt; memory_map; techmap t:$bwmux; "
         "opt -purge -full; check -assert; scc -expect 0; dffunmap; opt_clean; "
         "techmap; simplemap; opt -fast -noff; abc9 -lut 5; clean; "
         f'write_json "{mapped}"')
+    emit = (f'read_json "{step}"; hierarchy -check -top pc286_step; opt_clean -purge; check -assert; scc -expect 0; '
+        "attrmap -remove src; attrmap -remove hdlname; rename -unescape; "
+        f'write_verilog -noattr "{project}/pc286_step.v"')
+    return mapping, emit
+
+
+def build(yosys: str, root: Path, project: Path, sources: tuple[str, ...]) -> None:
+    def run(script):
+        subprocess.run([yosys, "-Q", "-p", script], cwd=root, check=True, timeout=600)
+
+    mapping, emit = programs(project, sources)
+    run(mapping)
+    mapped, step = project / "mapped.json", project / "step.json"
     cpu = json.loads(mapped.read_text())["modules"]["pc286_step"]
     schedule(cpu)
     step.write_text(json.dumps({"modules": {"pc286_step": cpu}}))
     verify_transition(json.loads(mapped.read_text())["modules"]["pc286_step"],
                       json.loads(step.read_text())["modules"]["pc286_step"])
-    run(f'read_json "{step}"; hierarchy -check -top pc286_step; opt_clean -purge; check -assert; scc -expect 0; '
-        "attrmap -remove src; attrmap -remove hdlname; rename -unescape; "
-        f'write_verilog -noattr "{project}/pc286_step.v"')
+    run(emit)

@@ -1,12 +1,19 @@
 # SPDX-License-Identifier: MIT
-"""Elaborate the native 286 and generate a DE10 timing project, never a package."""
+"""Elaborate the native 286 for simulation, DE10 timing and the package producer."""
 
 import argparse
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
+
+from scripts import pc286_pipeline
+from scripts.quartus_timing_summary import DESIGN_TNS, SUMMARY_ROW_RE, WORST_SLACK, validate_timing_report
+
 PC = "cores/fes-pc286"
 AT = "cores/fes-pc386"
 COMMON = "cores/fes-common"
@@ -42,14 +49,14 @@ def firmware(directory: Path) -> None:
     target.write_text("".join(data[i:i+16][::-1].hex() + "\n" for i in range(0, len(data), 16)))
 
 
-def qsf() -> str:
+def qsf(*, build_id=None, seed=1, threads=4) -> str:
     lines = [
         'set_global_assignment -name FAMILY "Cyclone V"',
         "set_global_assignment -name DEVICE 5CSEBA6U23I7",
         "set_global_assignment -name TOP_LEVEL_ENTITY top",
         "set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files",
-        "set_global_assignment -name NUM_PARALLEL_PROCESSORS 4",
-        "set_global_assignment -name SEED 1",
+        f"set_global_assignment -name NUM_PARALLEL_PROCESSORS {threads}",
+        f"set_global_assignment -name SEED {seed}",
         "set_global_assignment -name OPTIMIZATION_TECHNIQUE SPEED",
         "set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC ON",
         "set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION ON",
@@ -61,16 +68,21 @@ def qsf() -> str:
         "set_instance_assignment -name HPS_LOCATION HPSINTERFACEPERIPHERALI2C_X52_Y60_N111 -entity top -to hdmi_i2c",
         "set_global_assignment -name VERILOG_FILE pc286_system.v",
     ]
+    if build_id is not None:
+        if not re.fullmatch(r"[a-f0-9]{32}", build_id) or not int(build_id, 16):
+            raise ValueError("invalid PC286 package design ID")
+        lines += [
+            "set_global_assignment -name GENERATE_RBF_FILE ON",
+            f"set_global_assignment -name VERILOG_MACRO \"FES_PC286_BUILD_ID=128'h{build_id}\"",
+        ]
     for source in SHELL:
         kind = "SYSTEMVERILOG_FILE" if source.endswith(".sv") else "VERILOG_FILE"
         lines.append(f'set_global_assignment -name {kind} "{ROOT}/{source}"')
     return "\n".join(lines) + "\n" + (ROOT / AT / "constraints-oss.qsf").read_text()
 
 
-def check_timing(path: Path) -> None:
+def check_timing(path: Path) -> list:
     # quartus_sh can return success with negative setup slack.
-    from quartus_timing_summary import DESIGN_TNS, SUMMARY_ROW_RE, WORST_SLACK, validate_timing_report
-
     text = path.read_text(encoding="utf-8", errors="replace")
     analyses = validate_timing_report(text, ValueError)
     clocks = re.findall(r"^; (\S+)\s*; Generated\s*; [0-9.]+\s*; ([0-9.]+) MHz\s*;", text, re.M)
@@ -96,6 +108,38 @@ def check_timing(path: Path) -> None:
                 raise ValueError(f"missing or failed setup/hold {group} for {pll}")
     for analysis in analyses:
         print(analysis["type"], analysis["slack_ns"], "ns")
+    return analyses
+
+
+def machine_program() -> str:
+    # Import the exact scheduled graph checked by the lockstep bench.
+    # Preserve the M10Ks for Quartus and expand small register arrays.
+    includes = " ".join(f"-I{path}" for path in INCLUDES)
+    # Keep project paths out of Yosys's command string. Even a change
+    # in path length can reorder parameterized FIFOs during elaboration,
+    # changing the names and statement order presented to the fitter.
+    return (
+        "read_json /dev/stdin; setattr -mod -unset top pc286_step; "
+        f"read_verilog -sv -defer -DPC286_PIPELINE {includes} "
+        f"{PC}/rtl/pc286_pipeline.sv {' '.join(MACHINE)}; "
+        "hierarchy -check -top pc286_system; proc -norom; flatten; opt -purge; "
+        "memory_collect; memory_map t:$mem_v2 r:WR_PORTS>1 %i a:ramstyle %d; "
+        # A registered head keeps the 16-entry VGA request FIFO from
+        # feeding planar writes through two M10Ks in a single clock.
+        "select -assert-count 1 c:machine.display.vga.fifo.storage.g_mlab.memory t:$mem_v2 %i; "
+        "memory_map c:machine.display.vga.fifo.storage.g_mlab.memory; "
+        # Slang emits lane muxes which the Verilog backend leaves as cell instances.
+        "techmap t:$bwmux; select -assert-none t:$bwmux; "
+        "opt -purge; check -assert; scc -expect 0; stat; "
+        "attrmap -remove src; attrmap -remove hdlname; rename -unescape; write_verilog"
+    )
+
+
+STEP_SOURCES = (f"{PC}/rtl/pc286_step.sv", *CPU)
+
+
+def canonical_elaboration() -> str:
+    return "\n".join((*pc286_pipeline.programs(Path("$PROJECT"), STEP_SOURCES), machine_program())) + "\n"
 
 
 def main() -> None:
@@ -106,6 +150,9 @@ def main() -> None:
     mode.add_argument("--file-list", type=Path, help="write the Verilator file list for system simulation")
     mode.add_argument("--check-timing", type=Path, help="check the diagnostic Multicorner TimeQuest report")
     parser.add_argument("--yosys", default="yosys")
+    parser.add_argument("--build-id")
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()
     if args.check_timing:
         try:
@@ -121,34 +168,12 @@ def main() -> None:
         return
     project = args.project.resolve()
     project.mkdir(parents=True, exist_ok=False)
-    from pc286_pipeline import build
-    build(args.yosys, ROOT, project, (f"{PC}/rtl/pc286_step.sv", *CPU))
-    # Import the exact scheduled graph checked by the lockstep bench.
-    # Preserve the M10Ks for Quartus and expand small register arrays.
-    includes = " ".join(f"-I{path}" for path in INCLUDES)
-    # Keep project paths out of Yosys's command string. Even a change
-    # in path length can reorder parameterized FIFOs during elaboration,
-    # changing the names and statement order presented to the fitter.
-    program = (
-        "read_json /dev/stdin; setattr -mod -unset top pc286_step; "
-        f"read_verilog -sv -defer -DPC286_PIPELINE {includes} "
-        f"{PC}/rtl/pc286_pipeline.sv {' '.join(MACHINE)}; "
-        "hierarchy -check -top pc286_system; proc -norom; flatten; opt -purge; "
-        "memory_collect; memory_map t:$mem_v2 r:WR_PORTS>1 %i a:ramstyle %d; "
-        # A registered head keeps the 16-entry VGA request FIFO from
-        # feeding planar writes through two M10Ks in a single clock.
-        "select -assert-count 1 c:machine.display.vga.fifo.storage.g_mlab.memory t:$mem_v2 %i; "
-        "memory_map c:machine.display.vga.fifo.storage.g_mlab.memory; "
-        # Slang emits lane muxes which the Verilog backend leaves as cell instances.
-        "techmap t:$bwmux; select -assert-none t:$bwmux; "
-        "opt -purge; check -assert; scc -expect 0; stat; "
-        "attrmap -remove src; attrmap -remove hdlname; rename -unescape; write_verilog"
-    )
+    pc286_pipeline.build(args.yosys, ROOT, project, STEP_SOURCES)
     with (project / "step.json").open("rb") as step, (project / "pc286_system.v").open("wb") as board:
-        subprocess.run([args.yosys, "-q", "-p", program], stdin=step, stdout=board,
+        subprocess.run([args.yosys, "-q", "-p", machine_program()], stdin=step, stdout=board,
                        check=True, cwd=ROOT, timeout=600)
     (project / "top.qpf").write_text('PROJECT_REVISION = "top"\n')
-    (project / "top.qsf").write_text(qsf())
+    (project / "top.qsf").write_text(qsf(build_id=args.build_id, seed=args.seed, threads=args.threads))
 
 
 if __name__ == "__main__":

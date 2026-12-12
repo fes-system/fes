@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
-// DE10-Nano diagnostic shell. The build has no package identity.
+// The product producer supplies the design identity. The diagnostic uses zero.
+`ifndef FES_PC286_BUILD_ID
+`define FES_PC286_BUILD_ID 128'h00000000000000000000000000000000
+`endif
 module top (
     input  wire        FPGA_CLK1_50,
     output wire        HDMI_TX_CLK,
@@ -48,7 +51,7 @@ module top (
     wire signed [15:0] sample;
     pc286_system system (
         .clk(clk_sys), .pixel_clk(pixel_clk), .pixel_locked(pixel_locked),
-        .gpo(hps_to_fpga), .build_id(128'd0), .gpi(fpga_to_hps),
+        .gpo(hps_to_fpga), .build_id(`FES_PC286_BUILD_ID), .gpi(fpga_to_hps),
         .exec_reset(exec_reset), .ddr_hold(ddr_hold),
         .p0_reset(p0_reset), .p1_reset(p1_reset), .p2_reset(p2_reset),
         .video(video), .sample(sample),
