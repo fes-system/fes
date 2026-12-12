@@ -96,9 +96,9 @@ module fes_sh4_fp_arithmetic (
     logic [57:0] trial_difference;
     logic [5:0] digits_left;
     logic digit, digit_sticky, digit_root, reciprocal_scaled;
-    logic [32:0] narrow_dividend, narrow_subtrahend, narrow_rest;
-    logic [33:0] narrow_difference;
-    logic narrow_digit;
+    logic [32:0] narrow_dividend, narrow_one, narrow_two, narrow_extra, narrow_rest;
+    logic [33:0] try_one, try_two, try_three;
+    logic [1:0] narrow_digit;
     wire narrow_reciprocal_root = reciprocal_root && !wide;
     logic [55:0] digit_significand;
     logic [56:0] sum;
@@ -203,16 +203,28 @@ module fes_sh4_fp_arithmetic (
     assign reciprocal_scaled = digit_value[28:0] != 0;
     assign digit_significand = wide ? {digit_value, digit_sticky} :
                                      {digit_value[25:0], 29'b0, digit_sticky};
-    // A binary32 reciprocal root needs at most 30 root digits. Its
-    // reciprocal divisor has 23 zeros in the shared datapath. Align both
-    // cases to a narrow restoring loop that can produce a digit each clock.
+    // FSRRA appends two bits d to the partial root q. The trial cost is
+    // (4*q + d)^2 - 16*q^2 = 8*q*d + d^2. Before the last pair q has
+    // at most 28 bits and the remainder is at most 2*q, so bringing
+    // down four radicand bits fits in 33 bits. For division, discard
+    // the 23 zero bits of the divisor and double the shifted remainder
+    // for the second quotient bit. Select the largest affordable digit.
     assign narrow_dividend = digit_root ?
-                             {remainder[30:0], radicand[109:108]} : remainder[55:23];
-    assign narrow_subtrahend = digit_root ? {1'b0, digit_value[29:0], 2'b01} :
-                                           {3'b0, divisor[52:23]};
-    assign narrow_difference = {1'b0, narrow_dividend} - {1'b0, narrow_subtrahend};
-    assign narrow_digit = !narrow_difference[33];
-    assign narrow_rest = narrow_digit ? narrow_difference[32:0] : narrow_dividend;
+        {remainder[28:0], radicand[109:106]} : {remainder[54:23], 1'b0};
+    assign narrow_one = digit_root ?
+        {2'b0, digit_value[27:0], 3'b001} : {3'b0, divisor[52:23]};
+    assign narrow_two = digit_root ?
+        {1'b0, digit_value[27:0], 4'b0100} : {2'b0, divisor[52:23], 1'b0};
+    // For digit three the root trial is (8*q + 1) + (16*q + 8).
+    assign narrow_extra = digit_root ?
+        {1'b0, digit_value[27:0], 4'b1000} : {2'b0, divisor[52:23], 1'b0};
+    assign try_one = {1'b0, narrow_dividend} - {1'b0, narrow_one};
+    assign try_two = {1'b0, narrow_dividend} - {1'b0, narrow_two};
+    assign try_three = {1'b0, narrow_dividend} - {1'b0, narrow_one} - {1'b0, narrow_extra};
+    assign narrow_digit = !try_three[33] ? 2'd3 : !try_two[33] ? 2'd2 :
+                          !try_one[33] ? 2'd1 : 2'd0;
+    assign narrow_rest = !try_three[33] ? try_three[32:0] : !try_two[33] ? try_two[32:0] :
+                         !try_one[33] ? try_one[32:0] : narrow_dividend;
     assign unrounded_exponent = transfer == TO_SINGLE ? single_exponent : multiply ? normalized_product_exponent : product_exponent;
     assign tiny_shift = $unsigned(13'sd1 - unrounded_exponent);
     assign product_significand = product_result[105] ?
@@ -708,14 +720,14 @@ module fes_sh4_fp_arithmetic (
                 state <= DIGIT_TEST;
             end
             DIGIT_TEST: if (narrow_reciprocal_root) begin
-                digit_value <= {digit_value[53:0], narrow_digit};
+                digit_value <= {digit_value[52:0], narrow_digit};
                 if (digit_root) begin
                     remainder <= {24'b0, narrow_rest};
-                    radicand <= {radicand[107:0], 2'b0};
+                    radicand <= {radicand[105:0], 4'b0};
                 end else
                     remainder <= {narrow_rest, 1'b0, 23'b0};
-                digits_left <= digits_left - 1'b1;
-                if (digits_left == 6'd1)
+                digits_left <= digits_left - 6'd2;
+                if (digits_left == 6'd2)
                     state <= digit_root ? RECIPROCAL_PREP : DIGIT_RESULT;
             end else begin
                 trial_difference <= {1'b0, trial_dividend} - {1'b0, trial_subtrahend};

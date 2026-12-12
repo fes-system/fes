@@ -16,17 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/internal/testsock"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func testPath(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "fesipc-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return filepath.Join(dir, "display.sock")
+	return filepath.Join(testsock.Dir(t, ".display-0123456789/s"), "display.sock")
 }
 func transition() Transition {
 	return Transition{PackageID: strings.Repeat("a", 64), Generation: 7, TargetID: "kit-a", Display: protocol.SessionDisplayFocused}

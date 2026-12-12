@@ -34,7 +34,7 @@ NETWORK_ID_SOURCE = 'image/de25-nano/rootfs/overlay/' + NETWORK_ID
 OWNER_MDEV_RULE = (b'# Preserve the permanent owner control permissions after mdev scanning.\n'
                    b'fes-de25-scanout root:root 600 @chmod 600 /dev/fes-de25-scanout\n')
 RECIPE_FILES = ('scripts/de25_owner_image.py', 'scripts/media_container.py',
-                'scripts/de25_kernel_test.py', 'scripts/de25_kernel_platform.py',
+                'scripts/de25_kernel_test.py', 'scripts/de25_kernel_platform.py', 'scripts/de25_kernel_sources.py',
                 'scripts/de25_boot_contract.py', 'scripts/de25_first_boot.py',
                 'scripts/de25_pr_bl31_fix.py', 'scripts/de25_sdm_diagnostic.py',
                 'image/de25-nano/build.py', 'image/de25-nano/boot.py',
