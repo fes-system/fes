@@ -156,8 +156,16 @@ FADD, FSUB, FMUL, FDIV, and FSQRT share classification, rounding, and
 result packing for single and double precision. Classification registers
 the exponent and significand comparisons before selecting the add/subtract
 alignment operands. Division reuses the significand comparison for its
-initial quotient scaling. FMUL uses registered
-18-bit DSP partial products and carry propagation between their columns.
+initial quotient scaling. FMUL forms diagonals of registered 18-bit DSP
+partial products during exponent setup. A single-precision significand
+has 29 trailing zeros in this datapath. The product therefore has 58
+trailing zeros. FMUL and FMAC can start at column 3 with the carry from
+the middle partial product and still retain all 48 product bits. Double
+precision uses the full column sequence.
+
+Alignment shifts by eight bits per clock while folding discarded bits
+into sticky. The final alignment clock captures the remaining zero to
+seven bits of shift for addition or rounding.
 FDIV and FSQRT use a restoring digit step with a registered trial
 subtraction. Single precision generates 26 quotient or root bits, and
 double precision generates 55, followed by a sticky bit from the remainder.
