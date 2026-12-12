@@ -2053,17 +2053,26 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         assert (dut.expevt == 'h120 && dut.fpscr == 'h80 && dut.fpu_regs.fr_even[0] == 'h3f80_0000)
             else $fatal(1, "Enabled FADD exact-result software trap was not precise");
 
-        // The divider raises FPSCR.Z and leaves the destination intact
-        // when a zero divisor trap is enabled.
+        // A masked divide by zero publishes cause and sticky bits together.
+        // The next exact operation clears the cause but leaves Z sticky.
+        // With EN.Z set the divider must trap before writeback.
         image = '{default:32'hfffd_fffd};
-        literal('h00, 0, 'h80);
-        emit('h02, 'h406a);
-        emit('h04, 'hf09d);
-        emit('h06, 'hf18d);
-        emit('h08, 'hf013);
+        emit('h00, 'hf09d);
+        emit('h02, 'hf18d);
+        emit('h04, 'hf013); // FDIV FR1,FR0
+        emit('h06, 'h086a); // STS FPSCR,R8
+        emit('h08, 'hf09d);
+        emit('h0a, 'hf000); // FADD FR0,FR0
+        emit('h0c, 'h096a);
+        literal('h0e, 0, 'h80);
+        emit('h10, 'h406a);
+        emit('h12, 'hf09d);
+        emit('h14, 'hf013);
         image['h80 >> 2] = 'h400; // FPSCR.EN.Z
         start_bus();
-        expect_stop(13, 'h08);
+        expect_stop(13, 'h14);
+        assert (dut.gpr[8] == 'h48021 && dut.gpr[9] == 'h40021)
+            else $fatal(1, "Masked FDIV lost cause or sticky status");
         assert (dut.expevt == 'h120 && dut.fpscr == 'h8420 && dut.fpu_regs.fr_even[0] == 'h3f80_0000)
             else $fatal(1, "FDIV did not trap before updating FR0");
 
@@ -2144,14 +2153,77 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         emit('h0c, 'hf21e); // FMAC FR0,FR1,FR2
         emit('h0e, 'hf21d);
         emit('h10, 'h085a);
+        emit('h12, 'h096a); // Save the FMAC status before provoking cause E.
+        emit('h14, 'hf359); // Smallest positive denormal
+        emit('h16, 'hf230); // FADD FR3,FR2 must trap even with enables clear.
         image['h80 >> 2] = 'h200;
         image['h200 >> 2] = 'h3f80_0001;
         image['h204 >> 2] = 'h3f7f_fffe;
         image['h208 >> 2] = 'hbf80_0000;
+        image['h20c >> 2] = 1;
         start_bus();
-        expect_stop(1, 'h12);
-        assert (dut.gpr[8] == 'ha880_0000 && dut.fpscr == 0)
+        expect_stop(13, 'h16);
+        assert (dut.gpr[8] == 'ha880_0000 && dut.gpr[9] == 0)
             else $fatal(1, "FMAC did not read all three operands or rounded the product early");
+        assert (dut.expevt == 'h120 && dut.fpscr == 'h20000 && retired_pc == 'h14 &&
+                dut.fpu_regs.fr_even[1] == 'ha880_0000)
+            else $fatal(1, "Masked unimplemented operation committed or lost cause E");
+
+        // Back-to-back dependencies, including FMAC with FRn == FRm
+        // and then FRn == FR0. Only count clocks after fetch acceptance.
+        image = '{default:32'hfffd_fffd};
+        emit('h00, 'hf09d); // FLDI1 FR0
+        emit('h02, 'hf000); // FADD FR0,FR0 -> 2
+        emit('h04, 'hf30c); // FMOV FR0,FR3
+        emit('h06, 'hf33e); // FMAC FR0,FR3,FR3 -> 6
+        emit('h08, 'hf03e); // FMAC FR0,FR3,FR0 -> 14
+        emit('h0a, 'hf04d); // FNEG FR0 -> -14
+        literal('h0c, 1, 'h80);
+        emit('h0e, 'h416a); // LDS R1,FPSCR
+        emit('h10, 'hf30e); // FMAC FR0,FR0,FR3 must trap before writeback
+        image['h80 >> 2] = 'h80; // FPSCR.EN.I
+        start_bus();
+        for (int fp_pc = 2; fp_pc <= 6; fp_pc += 2) begin
+            // A register move can consume its successor on its own write edge.
+            while (!(dut.fetch_consume && dut.fetch_pc == fp_pc) && fault == 0 && cycle < 500)
+                @(negedge clk);
+            repeat (3) @(negedge clk);
+            assert (dut.pc == fp_pc && (fp_pc == 4 ? dut.fp_write_register : dut.fp_arithmetic.start))
+                else $fatal(1, "Expected scalar FP launch or move at %h, got PC %h stage %h", fp_pc, dut.pc, dut.stage);
+        end
+        @(negedge clk); // First FMAC has accepted both factors and captured the addend.
+        assert (dut.fp_addend == 'h4000_0000 && dut.fpu_regs.fr_odd[1] == 'h4000_0000)
+            else $fatal(1, "FMAC lost the old destination at launch");
+        while (!dut.fp_arith_done && cycle < 500)
+            @(negedge clk);
+        @(negedge clk);
+        assert (dut.pc == 6 && dut.fp_write_register && dut.fp_update_exceptions &&
+                dut.fpu_regs.fr_odd[1] == 'h4000_0000)
+            else $fatal(1, "Masked FMAC did not reach commit immediately after completion");
+        reset = 1;
+        @(negedge clk);
+        assert (!retired && !dut.fp_arith_done && !dut.fp_write_register &&
+                dut.fpu_regs.fr_odd[1] == 'h4000_0000 && dut.fpscr == 'h40001)
+            else $fatal(1, "Reset did not cancel the direct FMAC commit");
+        start_bus();
+        expect_stop(13, 'h10);
+        assert (dut.expevt == 'h120 && dut.fpscr == 'h80 && retired_pc == 'h0e &&
+                dut.fpu_regs.fr_even[0] == 'hc160_0000 && dut.fpu_regs.fr_odd[1] == 'h40c0_0000)
+            else $fatal(1, "Aliased FMAC read stale data or a fault changed the destination");
+
+        // Only the addend is a signaling NaN. Classification must see the
+        // just-written FR3 rather than the previous FMAC's normal addend.
+        image['h80 >> 2] = 'h800; // FPSCR.EN.V
+        image['h84 >> 2] = 'h7fc0_0000;
+        literal('h10, 5, 'h84);
+        emit('h12, 'h455a); // LDS R5,FPUL
+        emit('h14, 'hf30d); // FSTS FPUL,FR3
+        emit('h16, 'hf30e); // FMAC FR0,FR0,FR3
+        start_bus();
+        expect_stop(13, 'h16);
+        assert (dut.expevt == 'h120 && dut.fpscr == 'h10840 && retired_pc == 'h14 &&
+                dut.fpu_regs.fr_odd[1] == 'h7fc0_0000)
+            else $fatal(1, "FMAC misclassified or overwrote the new addend");
 
         // FIPR writes the last lane. FTRV uses the opposite bank in column order
         // and reads every source lane before publishing the first result.

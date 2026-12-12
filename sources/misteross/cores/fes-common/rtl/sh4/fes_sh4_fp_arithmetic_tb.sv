@@ -308,8 +308,16 @@ module fes_sh4_fp_arithmetic_tb(input logic clk, output logic finished);
         check(0, 64'hbf80_0000, 0, 64'h7fbf_ffff, 16);
         check(0, 64'h0000_0001, 0, 0, 32);
         check(1, 64'h0000_0001, 0, 64'h7f80_0000, 8);
-        check(0, 64'h4000_0000, 0, 64'h3f35_04f3, 1);
-        reset_sweep(0, 64'h4080_0000, 0, 64'h3f00_0000, 1, 64);
+        // Check the final root and quotient pairs on both sides of
+        // exact scaling, both exponent parities and both rounding modes.
+        check(0, 64'h0080_0000, 0, 64'h5f00_0000, 1, 36);
+        check(0, 64'h3f7f_ffff, 0, 64'h3f80_0000, 1, 36);
+        check(0, 64'h3f80_0001, 0, 64'h3f7f_ffff, 1, 36);
+        check(0, 64'h3fc0_0000, 0, 64'h3f51_05ec, 1, 36);
+        check(2, 64'h3fc0_0000, 0, 64'h3f51_05eb, 1, 36);
+        check(0, 64'h4000_0000, 0, 64'h3f35_04f3, 1, 36);
+        check(0, 64'h7f7f_ffff, 0, 64'h1f80_0000, 1, 36);
+        reset_sweep(0, 64'h4080_0000, 0, 64'h3f00_0000, 1, 36);
         reciprocal_root = 0;
         square_root = 1;
         reset_sweep(8, 64'h4000_0000_0000_0000, 0, 64'h3ff6_a09e_667f_3bcd, 1);

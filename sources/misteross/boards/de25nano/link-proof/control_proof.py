@@ -10,11 +10,17 @@ import re
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
 BOARD = Path(__file__).resolve().parent
 ROOT = BOARD.parents[4]
+MISTEROSS = ROOT / "sources/misteross"
+if str(MISTEROSS) not in sys.path:
+    sys.path.insert(0, str(MISTEROSS))
+
+from scripts.verilator_waivers import lint_config  # noqa: E402
 SCENARIOS = ("success", "program-failure", "wrong-persona", "ambiguous-write", "missing-response", "late-reset", "wrong-build")
 EXPECTED_COUNTS = {"success": (14, 3), "program-failure": (2, 0), "wrong-persona": (4, 1),
                    "ambiguous-write": (2, 0), "missing-response": (4, 1), "late-reset": (0, 0), "wrong-build": (0, 0)}
@@ -94,7 +100,7 @@ def execute(args: argparse.Namespace) -> dict:
                  "native_cxx": run([args.cxx, "--version"], logs / "native-cxx-version.txt").decode().strip()}
     obj = output / "obj"
     rtl = board / "fpga"
-    command = [args.verilator, "--cc", "--exe", "--build", "-j", "2", "-O2", "--assert",
+    command = [args.verilator, *lint_config(args.verilator), "--cc", "--exe", "--build", "-j", "2", "-O2", "--assert",
                "-Wall", "-Wno-DECLFILENAME", "-Wno-SYNCASYNCNET", "--x-initial", "unique", "--top-module", "fes_link_sim",
                "-GTIMEOUT_CYCLES=1000000", "--Mdir", str(obj), "-I" + str(board),
                "-GBUILD_ID=128'h" + args.build_id,
