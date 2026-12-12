@@ -18,7 +18,7 @@ import (
 
 const (
 	MenuWriteRows          = 16
-	MenuDirectBandRows     = 240
+	MenuDirectBandRows     = 360
 	MenuControlABI  uint32 = 0x10203043
 	MenuArenaBytes  uint64 = 8 << 20
 	menuSlotBytes   uint64 = 4 << 20
@@ -146,13 +146,22 @@ func (v menuMemory) Publish() error {
 	if o == nil {
 		return ErrReaderArgument
 	}
-	if err := o.check(); err != nil {
+	var err error
+	if o.selfCheckedBatch() {
+		err = o.checkMeta()
+	} else {
+		err = o.check()
+	}
+	if err != nil {
 		return err
 	}
 	o.copyTime = o.last.Sub(o.start)
 	o.failure.Stage = "publish"
 	if err := v.m.hooks.Memory.Publish(); err != nil {
 		return err
+	}
+	if o.selfCheckedBatch() {
+		return o.checkMeta()
 	}
 	return o.check()
 }
@@ -364,17 +373,27 @@ func (o *menuOperation) readGroup(offsets, values []uint32) error {
 	return nil
 }
 
-func (o *menuOperation) owner() error {
+func menuOwnerOffsets() [13]uint32 {
+	return [13]uint32{0, 4, 8, 12, 16, 20, 24,
+		g.FesEmbeddedRegGenerationLo, g.FesEmbeddedRegGenerationHi, g.FesEmbeddedRegStatus,
+		g.FesEmbeddedRegGenerationLo, g.FesEmbeddedRegGenerationHi, g.FesEmbeddedRegStatus}
+}
+
+func menuSnapshotOffsets() [7]uint32 {
+	return [7]uint32{menuStatus, menuResultLo, menuResultLo + 4, menuResultLo + 8, menuResultLo + 12, menuResultLo + 16, menuResultLo + 20}
+}
+
+func (o *menuOperation) hasRead32Batch() bool {
+	_, ok := o.m.hooks.IO.(interface {
+		Read32Batch([]uint32, []uint32) error
+	})
+	return ok
+}
+
+func (o *menuOperation) checkOwnerValues(values []uint32) error {
 	o.failure.Stage = "owner"
 	want := [...]uint32{g.FesEmbeddedMagic, g.FesEmbeddedVersion, o.m.want.ABI,
 		o.m.want.Build[0], o.m.want.Build[1], o.m.want.Build[2], o.m.want.Build[3]}
-	offsets := [...]uint32{0, 4, 8, 12, 16, 20, 24,
-		g.FesEmbeddedRegGenerationLo, g.FesEmbeddedRegGenerationHi, g.FesEmbeddedRegStatus,
-		g.FesEmbeddedRegGenerationLo, g.FesEmbeddedRegGenerationHi, g.FesEmbeddedRegStatus}
-	var values [len(offsets)]uint32
-	if err := o.readGroup(offsets[:], values[:]); err != nil {
-		return err
-	}
 	for i, w := range want {
 		if values[i] != w {
 			return ErrReaderIdentity
@@ -393,13 +412,19 @@ func (o *menuOperation) owner() error {
 	}
 	return nil
 }
-func (o *menuOperation) snapshot() (s MenuFrame, flags uint32, err error) {
-	o.failure.Stage = "snapshot"
-	offsets := [...]uint32{menuStatus, menuResultLo, menuResultLo + 4, menuResultLo + 8, menuResultLo + 12, menuResultLo + 16, menuResultLo + 20}
-	var raw [len(offsets)]uint32
-	if err = o.readGroup(offsets[:], raw[:]); err != nil {
-		return
+
+func (o *menuOperation) owner() error {
+	o.failure.Stage = "owner"
+	offsets := menuOwnerOffsets()
+	var values [len(offsets)]uint32
+	if err := o.readGroup(offsets[:], values[:]); err != nil {
+		return err
 	}
+	return o.checkOwnerValues(values[:])
+}
+
+func (o *menuOperation) parseSnapshotValues(raw []uint32) (s MenuFrame, flags uint32, err error) {
+	o.failure.Stage = "snapshot"
 	flags = raw[0]
 	o.failure.Flags = flags
 	values := raw[1:]
@@ -410,6 +435,49 @@ func (o *menuOperation) snapshot() (s MenuFrame, flags uint32, err error) {
 		flags&menuStopped != 0 && flags&menuRunning != 0 {
 		err = ErrReaderProtocol
 	}
+	return
+}
+
+func (o *menuOperation) snapshot() (s MenuFrame, flags uint32, err error) {
+	o.failure.Stage = "snapshot"
+	offsets := menuSnapshotOffsets()
+	var raw [len(offsets)]uint32
+	if err = o.readGroup(offsets[:], raw[:]); err != nil {
+		return
+	}
+	return o.parseSnapshotValues(raw[:])
+}
+
+func (o *menuOperation) ownerAndSnapshot() (s MenuFrame, flags uint32, err error) {
+	o.failure.Stage = "owner"
+	ownerOff := menuOwnerOffsets()
+	snapOff := menuSnapshotOffsets()
+	var offsets [len(ownerOff) + len(snapOff)]uint32
+	var values [len(ownerOff) + len(snapOff)]uint32
+	copy(offsets[:], ownerOff[:])
+	copy(offsets[len(ownerOff):], snapOff[:])
+	if err = o.readGroup(offsets[:], values[:]); err != nil {
+		return
+	}
+	if err = o.checkOwnerValues(values[:len(ownerOff)]); err != nil {
+		return
+	}
+	return o.parseSnapshotValues(values[len(ownerOff):])
+}
+
+func (o *menuOperation) snapshotAndOwner() (s MenuFrame, flags uint32, ownerWords [13]uint32, err error) {
+	o.failure.Stage = "snapshot"
+	snapOff := menuSnapshotOffsets()
+	ownerOff := menuOwnerOffsets()
+	var offsets [len(snapOff) + len(ownerOff)]uint32
+	var values [len(snapOff) + len(ownerOff)]uint32
+	copy(offsets[:], snapOff[:])
+	copy(offsets[len(snapOff):], ownerOff[:])
+	if err = o.readGroup(offsets[:], values[:]); err != nil {
+		return
+	}
+	copy(ownerWords[:], values[len(snapOff):])
+	s, flags, err = o.parseSnapshotValues(values[:len(snapOff)])
 	return
 }
 func (o *menuOperation) command(command, sequence, slot uint32) error {
@@ -475,7 +543,9 @@ func (o *menuOperation) pollBatch() error {
 	return o.check()
 }
 func (o *menuOperation) submitReady() error {
-	waited := false
+	return o.submitReadyFrom(false)
+}
+func (o *menuOperation) submitReadyFrom(waited bool) error {
 	for {
 		if err := o.pollBatch(); err != nil {
 			return err
@@ -499,6 +569,7 @@ func (o *menuOperation) submitReady() error {
 		m.limits.Yield()
 	}
 }
+
 func (m *MenuPresenter) presentDirect(o *menuOperation, frame *image.RGBA) (used bool, err error) {
 	if m.hooks.BandConverter == nil {
 		return false, nil
@@ -544,8 +615,10 @@ func (m *MenuPresenter) presentDirect(o *menuOperation, frame *image.RGBA) (used
 		}
 		o.failure.CopiedBytes += copied
 	}
-	if err := o.check(); err != nil {
-		return true, err
+	if !o.selfCheckedBatch() {
+		if err := o.check(); err != nil {
+			return true, err
+		}
 	}
 	return true, (menuMemory{m, m.slot}).Publish()
 }
@@ -593,18 +666,39 @@ func (m *MenuPresenter) PresentFrame(ctx context.Context, frame *image.RGBA) (re
 	if err = o.phase(m.limits.Timeout); err != nil {
 		return result, err
 	}
-	if err = o.owner(); err != nil {
-		return result, err
+	batchIO := o.hasRead32Batch()
+	if m.started && batchIO {
+		if err = o.pollBatch(); err != nil {
+			return result, err
+		}
+		s, flags, err := o.ownerAndSnapshot()
+		if err != nil {
+			return result, err
+		}
+		if s.Generation != m.generation || s.Submitted != m.sequence || s.Sequence != m.sequence ||
+			s.Slot != m.slot^1 || flags&menuRunning == 0 || flags&menuStopped != 0 {
+			return result, ErrReaderProtocol
+		}
+		if flags&menuSubmitReady == 0 {
+			m.limits.Yield()
+			if err = o.submitReadyFrom(true); err != nil {
+				return result, err
+			}
+		}
+	} else {
+		if err = o.owner(); err != nil {
+			return result, err
+		}
+		if m.started {
+			if err = o.submitReady(); err != nil {
+				return result, err
+			}
+		}
 	}
 	sequence := m.sequence + 1
 	command := uint32(2)
 	if !m.started {
 		command = 1
-	}
-	if m.started {
-		if err = o.submitReady(); err != nil {
-			return result, err
-		}
 	}
 	if err = o.command(command, sequence, m.slot); err != nil {
 		return result, err
@@ -614,7 +708,13 @@ func (m *MenuPresenter) PresentFrame(ctx context.Context, frame *image.RGBA) (re
 			return result, err
 		}
 		var flags uint32
-		if result, flags, err = o.snapshot(); err != nil {
+		var ownerWords [13]uint32
+		if batchIO {
+			result, flags, ownerWords, err = o.snapshotAndOwner()
+		} else {
+			result, flags, err = o.snapshot()
+		}
+		if err != nil {
 			return MenuFrame{}, err
 		}
 		if result.Generation != m.generation || result.Underflows < m.underflows || flags&menuRunning == 0 || flags&menuStopped != 0 ||
@@ -622,7 +722,12 @@ func (m *MenuPresenter) PresentFrame(ctx context.Context, frame *image.RGBA) (re
 			return MenuFrame{}, ErrReaderProtocol
 		}
 		if result.Sequence == sequence {
-			if err = o.owner(); err != nil {
+			if batchIO {
+				err = o.checkOwnerValues(ownerWords[:])
+			} else {
+				err = o.owner()
+			}
+			if err != nil {
 				return MenuFrame{}, err
 			}
 			m.started = true

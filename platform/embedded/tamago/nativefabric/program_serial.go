@@ -84,13 +84,27 @@ type ProgramSerialPlatform struct {
 	emit                func(context.Context, []byte) error
 	decoder             input.Decoder
 	last                time.Time
-	menuFrameInterval   time.Duration
-	previous            []byte
-	quit                bool
-	stopQueued          bool
-	fetchGeneration     uint64
-	installerViews      bool
-	previousView        []byte
+	menuFrameInterval      time.Duration
+	previous               []byte
+	hasPrevState           bool
+	prevTitles             []string
+	prevFocus              int
+	prevLoading            bool
+	prevLoadErr            string
+	prevSession            string
+	prevLaunch             string
+	prevLaunchErr          string
+	prevRetryStop          bool
+	prevNative             ProgramServiceStatus
+	quit                   bool
+	stopQueued             bool
+	fetchGeneration        uint64
+	installerViews         bool
+	previousView           []byte
+	hasPrevInstallerClosed bool
+	prevInstallerOwner     uint64
+	prevInstallerGen       uint64
+	prevInstallerState     ProgramServiceState
 	wakePending         bool
 	lifecycleTrace      bool
 	keyboardTrace       lifecycleKeyboardTrace
@@ -343,27 +357,61 @@ func (p *ProgramSerialPlatform) Present(ctx context.Context, snapshot tenfoot.Sn
 		titles[i] = e.Title
 	}
 	serviceView := p.service.Status()
-	raw, err := json.Marshal(struct {
-		Scope       string               `json:"scope"`
-		Display     string               `json:"display"`
-		Titles      []string             `json:"titles"`
-		Focus       int                  `json:"focus"`
-		Loading     bool                 `json:"loading"`
-		LoadError   string               `json:"load_error"`
-		Session     string               `json:"session"`
-		Launch      string               `json:"launch"`
-		LaunchError string               `json:"launch_error"`
-		RetryStop   bool                 `json:"retry_stop"`
-		Native      ProgramServiceStatus `json:"native"`
-	}{"nano-tenfoot-serial-v1", "serial-state-only", titles, snapshot.Grid.Focus, snapshot.Loading, snapshot.LoadErr, snapshot.Session.State, snapshot.Launch.Phase, snapshot.Launch.ErrorMessage, snapshot.Session.RetryStop, serviceView})
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(raw, p.previous) {
-		if err := p.emit(ctx, append(append([]byte("FES_NATIVE_TENFOOT_STATE "), raw...), '\n')); err != nil {
-			return fmt.Errorf("native serial UI: state output: %w", err)
+	sameState := p.hasPrevState &&
+		p.prevFocus == snapshot.Grid.Focus &&
+		p.prevLoading == snapshot.Loading &&
+		p.prevLoadErr == snapshot.LoadErr &&
+		p.prevSession == snapshot.Session.State &&
+		p.prevLaunch == snapshot.Launch.Phase &&
+		p.prevLaunchErr == snapshot.Launch.ErrorMessage &&
+		p.prevRetryStop == snapshot.Session.RetryStop &&
+		p.prevNative == serviceView &&
+		len(snapshot.Games) == len(p.prevTitles)
+	if sameState {
+		for i, e := range snapshot.Games {
+			if e.Title != p.prevTitles[i] {
+				sameState = false
+				break
+			}
 		}
-		p.previous = raw
+	}
+	if !sameState {
+		titles := make([]string, len(snapshot.Games))
+		for i, e := range snapshot.Games {
+			titles[i] = e.Title
+		}
+		raw, err := json.Marshal(struct {
+			Scope       string               `json:"scope"`
+			Display     string               `json:"display"`
+			Titles      []string             `json:"titles"`
+			Focus       int                  `json:"focus"`
+			Loading     bool                 `json:"loading"`
+			LoadError   string               `json:"load_error"`
+			Session     string               `json:"session"`
+			Launch      string               `json:"launch"`
+			LaunchError string               `json:"launch_error"`
+			RetryStop   bool                 `json:"retry_stop"`
+			Native      ProgramServiceStatus `json:"native"`
+		}{"nano-tenfoot-serial-v1", "serial-state-only", titles, snapshot.Grid.Focus, snapshot.Loading, snapshot.LoadErr, snapshot.Session.State, snapshot.Launch.Phase, snapshot.Launch.ErrorMessage, snapshot.Session.RetryStop, serviceView})
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(raw, p.previous) {
+			if err := p.emit(ctx, append(append([]byte("FES_NATIVE_TENFOOT_STATE "), raw...), '\n')); err != nil {
+				return fmt.Errorf("native serial UI: state output: %w", err)
+			}
+			p.previous = raw
+		}
+		p.hasPrevState = true
+		p.prevTitles = titles
+		p.prevFocus = snapshot.Grid.Focus
+		p.prevLoading = snapshot.Loading
+		p.prevLoadErr = snapshot.LoadErr
+		p.prevSession = snapshot.Session.State
+		p.prevLaunch = snapshot.Launch.Phase
+		p.prevLaunchErr = snapshot.Launch.ErrorMessage
+		p.prevRetryStop = snapshot.Session.RetryStop
+		p.prevNative = serviceView
 	}
 	if p.installerViews {
 		return p.presentInstallerView(ctx, snapshot, serviceView)
@@ -380,6 +428,10 @@ type programInstallerPanel struct {
 }
 
 func (p *ProgramSerialPlatform) presentInstallerView(ctx context.Context, snapshot tenfoot.Snapshot, v ProgramServiceStatus) error {
+	closed := !snapshot.Settings.Open && !snapshot.CoreLibrary.Open
+	if closed && p.hasPrevInstallerClosed && p.prevInstallerOwner == v.Owner && p.prevInstallerGen == v.Generation && p.prevInstallerState == v.State {
+		return nil
+	}
 	panel := func(open bool, index int, busy bool, status string, rows []string) programInstallerPanel {
 		if !open {
 			return programInstallerPanel{Rows: []string{}}
@@ -418,13 +470,16 @@ func (p *ProgramSerialPlatform) presentInstallerView(ctx context.Context, snapsh
 	if err != nil {
 		return err
 	}
-	if bytes.Equal(raw, p.previousView) {
-		return nil
+	if !bytes.Equal(raw, p.previousView) {
+		if err = p.emit(ctx, append(append([]byte("FES_NATIVE_INSTALLER_VIEW "), raw...), '\n')); err != nil {
+			return err
+		}
+		p.previousView = raw
 	}
-	if err = p.emit(ctx, append(append([]byte("FES_NATIVE_INSTALLER_VIEW "), raw...), '\n')); err != nil {
-		return err
-	}
-	p.previousView = raw
+	p.hasPrevInstallerClosed = closed
+	p.prevInstallerOwner = v.Owner
+	p.prevInstallerGen = v.Generation
+	p.prevInstallerState = v.State
 	return nil
 }
 

@@ -423,6 +423,37 @@ func (p *Pool) ConvertRGBAToXRGB(srcBase uintptr, srcStride int, dstBase uintptr
 	return err
 }
 
+// CopyBytes copies n bytes (n must be a non-negative 4-byte word multiple) from
+// src to dst using a single online worker CPU (Cortex-A76 preferred, round-robin)
+// while CPU 0 waits quietly so concurrent DDR traffic never starves scanout.
+func (p *Pool) CopyBytes(dst, src uintptr, n int) error {
+	if p == nil {
+		return ErrPoolClosed
+	}
+	if n == 0 {
+		return nil
+	}
+	if dst == 0 || src == 0 || n < 0 || n&3 != 0 {
+		return errors.New("smp: invalid word-multiple copy geometry or buffer")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return ErrPoolClosed
+	}
+	words := uint64(n / 4)
+	if target := p.pickDualWorkerLocked(); target >= 0 {
+		if err := p.Dispatch(target, KernelCopyWords(), uint64(dst), uint64(src), words, 0); err != nil {
+			return err
+		}
+		_, err := p.Wait(target)
+		return err
+	}
+	p.backend.ExecLocal(KernelCopyWords(), uint64(dst), uint64(src), words, 0)
+	p.backend.WindowWriteFence()
+	return nil
+}
+
 func (p *Pool) runSingleWorkerLocked(kernel Kernel, arg0 uint64) error {
 	if p.closed {
 		return ErrPoolClosed

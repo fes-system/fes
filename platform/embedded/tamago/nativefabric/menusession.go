@@ -257,6 +257,19 @@ func (s *MenuSession) check(ctx context.Context) error {
 	return s.progress()
 }
 
+func (s *MenuSession) checkFast(ctx context.Context) error {
+	if ctx == nil {
+		return scanout.ErrReaderArgument
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.checkRegion(); err != nil {
+		return err
+	}
+	return s.progress()
+}
+
 func (s *MenuSession) progress() error {
 	if s.serviceInput == nil {
 		return nil
@@ -325,7 +338,13 @@ func (s *MenuSession) presentFrame(ctx context.Context, frame *stdimage.RGBA, se
 		}
 	}()
 	s.operationContext = ctx
-	if err = s.check(ctx); err != nil {
+	selfCheckedFast := s.skipArenaReadback && s.port.SelfCheckedBatch()
+	if selfCheckedFast {
+		err = s.checkFast(ctx)
+	} else {
+		err = s.check(ctx)
+	}
+	if err != nil {
 		return result, err
 	}
 	if err = s.checkArena(); err != nil {
@@ -352,7 +371,12 @@ func (s *MenuSession) presentFrame(ctx context.Context, frame *stdimage.RGBA, se
 		s.memory.ready || s.memory.written != 3686400 {
 		return result, errors.New("native menu: incomplete or foreign frame result")
 	}
-	if err = s.check(ctx); err != nil {
+	if selfCheckedFast {
+		err = s.checkFast(ctx)
+	} else {
+		err = s.check(ctx)
+	}
+	if err != nil {
 		return result, err
 	}
 	if err = s.checkArena(); err != nil {
@@ -481,7 +505,7 @@ func (m *menuFrameMemory) Publish() error {
 		return errors.New("native menu: incomplete CPU publication")
 	}
 	m.ready = false
-	if err := s.check(s.operationContext); err != nil {
+	if err := s.checkFast(s.operationContext); err != nil {
 		return err
 	}
 	if err := s.region.OrderFrameStores(); err != nil {
@@ -557,7 +581,7 @@ func (p *menuIO) writable(offset, value uint32) bool {
 func (p *menuIO) Read32Batch(offsets, values []uint32) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.retired || len(offsets) == 0 || len(offsets) > 13 || len(values) != len(offsets) {
+	if p.retired || len(offsets) == 0 || len(offsets) > 20 || len(values) != len(offsets) {
 		return ErrProgramSession
 	}
 	for _, off := range offsets {
@@ -570,7 +594,7 @@ func (p *menuIO) Read32Batch(offsets, values []uint32) error {
 		return err
 	}
 	var err error
-	var sample [13]uint32
+	var sample [20]uint32
 	if batcher, ok := p.cpu.(menuCSRBatcher); ok {
 		err = batcher.WithMenuCSRBatch(p.base, func(read func(uint32) (uint32, error), _ func(uint32, uint32) error) error {
 			for i, off := range offsets {

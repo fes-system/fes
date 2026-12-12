@@ -346,7 +346,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 
 	display := "serial-state-only"
 	if paired {
-		serialPlatform.SetMenuFrameInterval(16 * time.Millisecond)
+		serialPlatform.SetMenuFrameInterval(time.Nanosecond)
 		menu, menuErr := nativefabric.NewProgramMenuPlatform(programService, platform, device.Framebuffer)
 		if menuErr != nil {
 			panic(menuErr)

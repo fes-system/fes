@@ -48,8 +48,10 @@ done:
 
 TEXT ·dwWriteTX(SB),NOSPLIT|NOFRAME,$0-17
 	MOVD base+0(FP), R0
-	MOVWU 0x14(R0), R1
-	TBZ $5, R1, busy
+	// Check USR (0x7c) bit 1 (TFNF: TX FIFO Not Full) so DrainTX fills the
+	// DW APB TX FIFO per burst instead of stopping after 1 byte on LSR.THRE.
+	MOVWU 0x7c(R0), R1
+	TBZ $1, R1, busy
 	MOVBU c+8(FP), R2
 	MOVW R2, (R0)
 	DSB $15

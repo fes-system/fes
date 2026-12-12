@@ -30,6 +30,13 @@ TEXT ·kernelCopyWords(SB),NOSPLIT|NOFRAME,$0
 	CBZ	R0, copy_done_zero
 	CBZ	R1, copy_done_zero
 	CBZ	R2, copy_done
+copy_neon:
+	CMP	$8, R2
+	BLO	copy_vec
+	WORD	$0xacc10420		// LDP Q0, Q1, [X1], #32
+	WORD	$0xac810400		// STP Q0, Q1, [X0], #32
+	SUB	$8, R2
+	B	copy_neon
 copy_vec:
 	CMP	$4, R2
 	BLO	copy_tail
@@ -125,10 +132,13 @@ rgba_tail:
 	B	rgba_tail
 
 rgba_next_row:
-	DSB	$15			// DSB SY: cap burst to one scanline for FPGA reader QoS
 	ADD	R12, R2
 	ADD	R13, R3
 	SUB	$1, R15
+	TST	$31, R15
+	BNE	rgba_skip_dsb
+	DSB	$15			// DSB SY every 32 rows (160 KiB) and band end for FPGA reader QoS
+rgba_skip_dsb:
 	CBNZ	R15, rgba_row
 
 	MOVD	R9, R0
@@ -195,11 +205,14 @@ rgba_dual_tail:
 	B	rgba_dual_tail
 
 rgba_dual_next_row:
-	DSB	$15			// DSB SY: cap burst to one scanline for FPGA reader QoS
 	ADD	R12, R2
 	ADD	R13, R3
 	ADD	R8, R7
 	SUB	$1, R15
+	TST	$31, R15
+	BNE	rgba_dual_skip_dsb
+	DSB	$15			// DSB SY every 32 rows and band end for FPGA reader QoS
+rgba_dual_skip_dsb:
 	CBNZ	R15, rgba_dual_row
 
 	MOVD	R9, R0

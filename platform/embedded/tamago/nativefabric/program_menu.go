@@ -6,7 +6,9 @@ import (
 	"errors"
 	stdimage "image"
 	"math"
+	"runtime"
 	"time"
+	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
@@ -277,7 +279,22 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 		return errors.New("native program menu: complete tightly packed 1280x720 frame required")
 	}
 	if serviceInput == nil {
-		copy(p.menu.frame.Pix, frame.Pix[:5120*720])
+		if copier, ok := p.menu.bandConverter.(interface {
+			CopyBytes(dst, src uintptr, n int) error
+		}); ok {
+			err := copier.CopyBytes(
+				uintptr(unsafe.Pointer(&p.menu.frame.Pix[0])),
+				uintptr(unsafe.Pointer(&frame.Pix[0])),
+				5120*720,
+			)
+			runtime.KeepAlive(p.menu.frame.Pix)
+			runtime.KeepAlive(frame.Pix)
+			if err != nil {
+				return p.fail(err)
+			}
+		} else {
+			copy(p.menu.frame.Pix, frame.Pix[:5120*720])
+		}
 	} else {
 		for row := 0; row < 720; row++ {
 			if row%4 == 0 {

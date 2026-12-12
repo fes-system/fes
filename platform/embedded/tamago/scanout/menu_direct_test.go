@@ -316,10 +316,10 @@ func TestMenuPresenterDirectDualAndSingleConverterPaths(t *testing.T) {
 			t.Fatalf("slot %d written=%d, want 3686400", slot, mem.written[slot])
 		}
 	}
-	if bandRows := MenuDirectBandRows; bandRows != 240 {
-		t.Fatalf("MenuDirectBandRows=%d, want 240", bandRows)
+	if bandRows := MenuDirectBandRows; bandRows != 360 {
+		t.Fatalf("MenuDirectBandRows=%d, want 360", bandRows)
 	}
-	if mem.writes != 0 || conv.dualCalls != 6 || conv.singleCalls != 0 {
+	if mem.writes != 0 || conv.dualCalls != 4 || conv.singleCalls != 0 {
 		t.Fatalf("unexpected direct dual counts: writes=%d dual=%d single=%d", mem.writes, conv.dualCalls, conv.singleCalls)
 	}
 
@@ -334,7 +334,7 @@ func TestMenuPresenterDirectDualAndSingleConverterPaths(t *testing.T) {
 	if _, err := m2.PresentFrame(context.Background(), frame); err != nil {
 		t.Fatal(err)
 	}
-	if mem2.writes != 0 || sconv.calls != 6 {
+	if mem2.writes != 0 || sconv.calls != 4 {
 		t.Fatalf("unexpected single-converter counts: writes=%d calls=%d", mem2.writes, sconv.calls)
 	}
 	verifyXRGBSlot(t, mem2.arena[:3686400], frame)
@@ -386,7 +386,7 @@ func TestMenuPresenterDirectOwnsAndConverterFailureRetires(t *testing.T) {
 		Memory:        mem,
 		BandConverter: conv,
 		Owns: func() error {
-			if conv.dualCalls == 2 {
+			if conv.dualCalls == 1 {
 				return errors.New("lost ownership mid-band")
 			}
 			return nil
@@ -406,7 +406,7 @@ func TestMenuPresenterDirectOwnsAndConverterFailureRetires(t *testing.T) {
 
 	// Mid-copy converter error must also retire presenter without Publish.
 	mem2 := newDirectMenuMem(true)
-	conv2 := &fakeDualConverter{frame: frame, mem: mem2, failAfter: 3}
+	conv2 := &fakeDualConverter{frame: frame, mem: mem2, failAfter: 2}
 	m2, err := NewMenuPresenter(context.Background(), MenuHooks{
 		IO:            newFakeMenuIO(want, 1),
 		Memory:        mem2,
@@ -456,5 +456,83 @@ func TestMenuLimitsHighPollBudget(t *testing.T) {
 	}
 	if obs.Sequence != 1 || io.seqPolls != 80 {
 		t.Fatalf("unexpected observation=%+v seqPolls=%d", obs, io.seqPolls)
+	}
+}
+
+type fakeRWBatchMenuIO struct {
+	*fakeBatchMenuIO
+	readBatchLens []int
+	corruptGenOn  int
+}
+
+func (f *fakeRWBatchMenuIO) SelfCheckedBatch() bool { return true }
+
+func (f *fakeRWBatchMenuIO) Read32Batch(offsets, values []uint32) error {
+	if len(offsets) != len(values) {
+		return errors.New("mismatched Read32Batch lengths")
+	}
+	f.readBatchLens = append(f.readBatchLens, len(offsets))
+	for i, off := range offsets {
+		v, err := f.Read32(off)
+		if err != nil {
+			return err
+		}
+		values[i] = v
+	}
+	if f.corruptGenOn > 0 && len(f.readBatchLens) == f.corruptGenOn && len(offsets) == 20 {
+		values[len(values)-3] ^= 1
+	}
+	return nil
+}
+
+func TestMenuPresenterCombinedRead32BatchPaths(t *testing.T) {
+	want := embeddedcontrol.Identity{ABI: MenuControlABI, Build: [4]uint32{1, 2, 3, 4}}
+	limits := MenuLimits{
+		ReaderLimits:       ReaderLimits{Timeout: time.Second, MaxPolls: 16, Now: time.Now, Yield: func() {}},
+		PublicationTimeout: 4 * time.Second,
+	}
+	frame := makeTestMenuFrame(23)
+	mem := newDirectMenuMem(true)
+	conv := &fakeDualConverter{frame: frame, mem: mem}
+	io := &fakeRWBatchMenuIO{fakeBatchMenuIO: &fakeBatchMenuIO{fakeMenuIO: newFakeMenuIO(want, 1)}}
+	ownsCalls := 0
+	m, err := NewMenuPresenter(context.Background(), MenuHooks{
+		IO: io, Memory: mem, BandConverter: conv,
+		Owns: func() error { ownsCalls++; return nil },
+	}, want, 1, 0x95000000, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Frame 1 (m.started == false): owner(13), snapshotAndOwner(20).
+	obs1, err := m.PresentFrame(context.Background(), frame)
+	if err != nil || obs1.Sequence != 1 {
+		t.Fatalf("frame 1 failed: obs=%+v err=%v", obs1, err)
+	}
+	// Frame 2 (m.started == true): initial owner(13), combined ownerAndSnapshot(20), completion snapshotAndOwner(20).
+	io.readBatchLens = nil
+	ownsCalls = 0
+	obs2, err := m.PresentFrame(context.Background(), frame)
+	if err != nil || obs2.Sequence != 2 {
+		t.Fatalf("frame 2 failed: obs=%+v err=%v", obs2, err)
+	}
+	wantLens := []int{13, 20, 20}
+	if len(io.readBatchLens) != len(wantLens) {
+		t.Fatalf("unexpected frame 2 Read32Batch lengths: got %v, want %v", io.readBatchLens, wantLens)
+	}
+	for i, w := range wantLens {
+		if io.readBatchLens[i] != w {
+			t.Fatalf("batch[%d] len=%d, want %d (all=%v)", i, io.readBatchLens[i], w, io.readBatchLens)
+		}
+	}
+	if ownsCalls != 1 {
+		t.Fatalf("expected only 1 mid-band Owns call under SelfCheckedBatch, got %d", ownsCalls)
+	}
+
+	// Injected post-sequence owner corruption inside combined snapshotAndOwner must fail and retire.
+	mem.written[0] = 0
+	io.corruptGenOn = 3
+	io.readBatchLens = nil
+	if _, err := m.PresentFrame(context.Background(), frame); !errors.Is(err, ErrReaderIdentity) || !m.retired {
+		t.Fatalf("expected retired ErrReaderIdentity on combined post-sequence corruption, got err=%v retired=%t", err, m.retired)
 	}
 }

@@ -197,7 +197,10 @@ static int menu_scope(void *p,const struct fes_nano_mac_binding *b,unsigned acti
     if(!mac_window_stable(&t) || !menu_tables_valid() ||
        fes_nano_mac_phy_active(&menu_mac.phy,&scope_phy_guards))return -1;
     if(confirmed && fes_nano_mac_channel_scope(&menu_mac.channel,&scope_channel_guards,menu_mac.generation))return -1;
-    return menu_guard_fast(p,menu_mac.generation,0) && mac_window_stable(&t) ? 0:-1;
+    return menu_guard_fast(p,menu_mac.generation,0) && mac_window_resets() &&
+        mac_reg(0x80)==t.table && mac_reg(0x90)==(t.cmd|3U) && mac_reg(0xa0)==(t.evt|3U) &&
+        mac_reg(0x20)==t.control && mac_reg(0x24)==t.control &&
+        mac_reg(0x98)==t.cursor && mac_reg(0x9c)==t.cursor ? 0:-1;
 }
 static int menu_acquire(void *p,const struct fes_nano_mac_binding *b)
 {

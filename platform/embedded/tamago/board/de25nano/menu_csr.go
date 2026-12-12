@@ -36,3 +36,5 @@ func (FabricCPUTransport) WithMenuCSRBatch(base uint64, access func(read func(ui
 		return access(read, write)
 	})
 }
+
+var _ menuCSRBatcher = FabricCPUTransport{}

@@ -152,7 +152,7 @@ func TestMenuSessionConverterFailureRetiresAndClosesCleanly(t *testing.T) {
 	conv := &nativeFabricDualConverter{
 		dstRegion:    func() []byte { return f.v.readerMemoryRegion.Bytes },
 		mirrorRegion: func() []byte { return f.v.menuExpected },
-		failOnCall:   3,
+		failOnCall:   2,
 	}
 	limits := scanout.MenuLimits{ReaderLimits: windowReadLimits(), PublicationTimeout: 4 * time.Second}
 	s, err := f.v.OpenMenuSessionWithConverter(context.Background(), f.control, f.access, f.transfer, limits, conv)
@@ -361,15 +361,31 @@ func TestMenuSessionUsesMenuCSRBatcherAndWrite32Batch(t *testing.T) {
 	conv.mu.Unlock()
 	batchCPU.observeCalls = 0
 	if _, err := s.PresentFrame(context.Background(), frame); err != nil {
-		t.Fatalf("PresentFrame with batch CPU failed: %v", err)
+		t.Fatalf("PresentFrame 1 with batch CPU failed: %v", err)
 	}
 	if batchCPU.batchCalls == 0 {
 		t.Fatal("expected Read32Batch/Write32Batch to use WithMenuCSRBatch")
 	}
-	if batchCPU.observeCalls >= 25 {
-		t.Fatalf("expected deduplicated batch ObserveBridges count < 25, got %d", batchCPU.observeCalls)
+	if batchCPU.observeCalls >= 15 {
+		t.Fatalf("expected deduplicated frame-1 ObserveBridges count < 15, got %d", batchCPU.observeCalls)
 	}
-	if ret, err := s.Close(); err != nil || ret.Frames != 1 {
+	// Frame 2 (steady-state m.started == true) exercises ownerAndSnapshot + snapshotAndOwner.
+	batchCPU.observeCalls = 0
+	batchCPU.batchCalls = 0
+	if _, err := s.PresentFrame(context.Background(), frame); err != nil {
+		t.Fatalf("PresentFrame 2 with batch CPU failed: %v", err)
+	}
+	if batchCPU.batchCalls != 4 {
+		t.Fatalf("expected 4 CSR batches (3 Read32Batch + 1 Write32Batch) on steady frame, got %d", batchCPU.batchCalls)
+	}
+	if batchCPU.observeCalls >= 15 {
+		t.Fatalf("expected steady-state ObserveBridges count < 15, got %d", batchCPU.observeCalls)
+	}
+	// Read32Batch rejects > 20 offsets.
+	if err := s.port.Read32Batch(make([]uint32, 21), make([]uint32, 21)); err == nil {
+		t.Fatal("expected Read32Batch with 21 offsets to fail")
+	}
+	if ret, err := s.Close(); err != nil || ret.Frames != 2 {
 		t.Fatalf("Close=(%+v, %v)", ret, err)
 	}
 }
