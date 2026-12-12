@@ -6,6 +6,9 @@
 #include "native/hardware.hpp"
 #include "native/generated/fes_de25_scanout.hpp"
 #include "native/generated/fes_display_plane.hpp"
+#ifdef __linux__
+#include "../../tools/de25_menu_frame.hpp"
+#endif
 #include <cassert>
 #include <limits>
 #include <utility>
@@ -547,4 +550,47 @@ void StopExposureDrainsGrantWithoutReapingOwner() {
 }
 
 }
-int main(){ConfigurationDeadlineDuringSessionInfoRequiresCleanRetirement();ConfigurationCancellationPreservesNonzeroLogicalHistory();ConfigurationTimeoutRequiresExactCleanRetirementReceipt();ConfigurationIntervalPreservesExactRunningGrant();RetainedAllocationRequiresIndependentDrainAndLastPeer();SessionRetirementConfirmsPendingFrameBeforeClear();SessionRetirementRefusesUnconfirmedOrUnclearedCounters();SelectedSessionContractBindsBeforeAnyExposure();SessionReopenUsesNewStorageAndMonotonicLogicalFrames();SessionPinnedPeerAndUncertainCloseBlockReopen();SessionUncertainPublicationIsNotRetried();SelectedMenuDriverUsesItsOwnReadiness();AllocatedMenuContractRejectsFixedDdrAndOldIdentity();PollScanoutUsesKernelOnlyWithoutGpReadInfo();StopExposureDrainsGrantWithoutReapingOwner();AbiAndIdentityBeforeExposure();ConfirmBlackAndReuseOneAllocation();WaitForReadyBeforeAnyDma();RetainOnIdentityFaultAndUseKernelRetirement();FailedPollReportsCachedFaultWithoutRecovery();FailedPollReportsOnlyVerifiedFirstFault();LatePublicationDoesNotAcknowledgeOrReplay();FailedRetirementRemainsSticky();PeerReferencesCannotBecomeIdleByClosingRuntimeFd();UnsupportedPathsAndBounds();}
+void VerifyDisplayedSlot()
+{
+#ifdef __linux__
+    using namespace de25_framebuffer;
+    fes_de25_dma_info info{};
+    info.version = FES_DE25_DMA_ABI_VERSION;
+    info.generation = 3;
+    info.allocation_bytes = 8388608;
+    info.slot_bytes = 4194304;
+    info.frame_bytes = 3686400;
+    info.width = 1280;
+    info.height = 720;
+    info.stride = 5120;
+    info.slots = 2;
+    info.state = FES_DE25_DMA_EXPOSED;
+    info.hardware_status = 67;
+    info.accepted_sequence = info.displayed_sequence = 4;
+    info.pending_slot = FES_DE25_DMA_NO_SLOT;
+    info.back_slot = 1;
+    info.build_id[0] = 17;
+    assert(SameFrame(info, info, 2));
+    assert(!Displayed(info, 0) && !Displayed(info, 1));
+    for (auto field : {&fes_de25_dma_info::version, &fes_de25_dma_info::state, &fes_de25_dma_info::stride,
+            &fes_de25_dma_info::hardware_errors, &fes_de25_dma_info::underflows, &fes_de25_dma_info::displayed_slot,
+            &fes_de25_dma_info::pending_sequence, &fes_de25_dma_info::accepted_sequence,
+            &fes_de25_dma_info::hardware_status, &fes_de25_dma_info::slot_bytes}) {
+        auto changed = info;
+        ++(changed.*field);
+        assert(!SameFrame(info, changed, 2));
+    }
+    auto other = info;
+    other.displayed_slot = 1;
+    other.back_slot = 0;
+    assert(Displayed(other, 2) && !SameFrame(info, other, 2));
+    other = info;
+    ++other.generation;
+    assert(!SameFrame(info, other, 2));
+    other = info;
+    ++other.build_id[3];
+    assert(!SameFrame(info, other, 2));
+#endif
+}
+
+int main(){VerifyDisplayedSlot();ConfigurationDeadlineDuringSessionInfoRequiresCleanRetirement();ConfigurationCancellationPreservesNonzeroLogicalHistory();ConfigurationTimeoutRequiresExactCleanRetirementReceipt();ConfigurationIntervalPreservesExactRunningGrant();RetainedAllocationRequiresIndependentDrainAndLastPeer();SessionRetirementConfirmsPendingFrameBeforeClear();SessionRetirementRefusesUnconfirmedOrUnclearedCounters();SelectedSessionContractBindsBeforeAnyExposure();SessionReopenUsesNewStorageAndMonotonicLogicalFrames();SessionPinnedPeerAndUncertainCloseBlockReopen();SessionUncertainPublicationIsNotRetried();SelectedMenuDriverUsesItsOwnReadiness();AllocatedMenuContractRejectsFixedDdrAndOldIdentity();PollScanoutUsesKernelOnlyWithoutGpReadInfo();StopExposureDrainsGrantWithoutReapingOwner();AbiAndIdentityBeforeExposure();ConfirmBlackAndReuseOneAllocation();WaitForReadyBeforeAnyDma();RetainOnIdentityFaultAndUseKernelRetirement();FailedPollReportsCachedFaultWithoutRecovery();FailedPollReportsOnlyVerifiedFirstFault();LatePublicationDoesNotAcknowledgeOrReplay();FailedRetirementRemainsSticky();PeerReferencesCannotBecomeIdleByClosingRuntimeFd();UnsupportedPathsAndBounds();}

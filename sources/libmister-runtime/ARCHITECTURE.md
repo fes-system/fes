@@ -494,9 +494,9 @@ The DE25 Dreamcast disc worker samples the loader status at a 5 ms interval
 between GD-ROM polls, including while the drive is idle. Each sample selects
 the status address under the register lock. Some development images also
 use this cursor for framebuffer readback. The runtime owns the cursor
-throughout play. Use HDMI to capture a running game because an independent
-reader can interleave with a status sample. The worker releases the register
-lock before reporting one fault for its generation and exiting.
+throughout play. An independent reader can interleave with a status sample.
+The worker releases the register lock before reporting one fault for its
+generation and exiting.
 Protocol 2 exposes the fault during MENU programming and retains it at idle
 as `io_failed` in phase `transport`, with expected `dreamcast_memory_ok`
 and observed `dreamcast_memory_fault`. Failed recovery keeps the same markers
@@ -512,6 +512,33 @@ replacement. The ordinary fault worker retires the core, drains the display
 and reprograms MENU. A fresh explicit launch reopens the media, programs the
 core, clears WRAM and wave RAM, verifies the firmware and checks clean loader
 status before RUN. Each installation permits at most one start attempt.
+
+## Dreamcast framebuffer diagnostics
+
+The local protocol 2 operation `dreamcast_framebuffer` requires
+`runtime_instance`, `package_id` and `expected_generation` from current
+status. Only a running `fes.dreamcast` development session can queue a copy.
+The runtime releases its lifecycle lock while waiting and checks the same
+identity again before returning the image. Success includes one sealed
+memfd with a binary P6 PPM in RGB byte order. Failure returns no descriptor.
+The request has no address, output path or write operation.
+
+The driver accepts one outstanding field. The disc worker checks status at
+both ends of the copy, selects FBR1 at cursor 28, and reads control, size
+and source from 12, 16 and 20. The first read latches one field's metadata.
+Only an enabled, aligned RGB565, packed RGB888 or XRGB8888 layout wholly
+within 8 MiB of VRAM is accepted. Between disc polls the worker selects the
+next address again and reads up to 96 words under its register lock. Stop
+and faults discard unfinished copies. A copy has a three-second deadline.
+A field is a live read, so its contents can tear. Pausing through the
+controller can help with stills. The reader competes for bank B bandwidth.
+
+The separate `menu` diagnostic is usable after restoring the baseline
+runtime. It obtains the existing per-frame MENU grant, checks the kernel's
+displayed slot and completed sequence, copies that slot with a read-only
+mapping, and releases it before returning the image. Two initial black
+publications precede presenter sequence one. The client never reserves a
+back slot or commits a frame. Both paths are local diagnostics.
 
 ## DE25 diagnostic register client
 

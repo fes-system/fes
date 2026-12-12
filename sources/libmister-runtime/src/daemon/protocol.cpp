@@ -662,6 +662,20 @@ Error ParseHdmiPrShell(const json::Value& root, HdmiPrShellAction action, Reques
 
 Error ParseProtocol2Operation(const json::Value& root, const std::string& operation, Request* parsed)
 {
+	if (operation == "dreamcast_framebuffer") {
+		const char* const fields[] = {"protocol", "operation", "runtime_instance", "package_id", "expected_generation"};
+		const std::string *instance, *package;
+		Error e;
+		if (!HasOnly(root, fields, 5, &e) || !StringMember(root, "runtime_instance", &instance, &e) ||
+			!StringMember(root, "package_id", &package, &e)) return e;
+		if (!HexID32(*instance) || !PackageID(*package) ||
+			!Generation(Find(root, "expected_generation"), &parsed->expected_generation))
+			return Invalid("Dreamcast framebuffer needs the active runtime, package and generation");
+		parsed->operation = Operation::dreamcast_framebuffer;
+		parsed->runtime_instance = *instance;
+		parsed->package_id = *package;
+		return {};
+	}
 	if (operation == "native_capture_start") return ParseNativeCapture(root, NativeCaptureAction::start, parsed);
 	if (operation == "native_capture_status") return ParseNativeCapture(root, NativeCaptureAction::status, parsed);
 	if (operation == "native_capture_stop") return ParseNativeCapture(root, NativeCaptureAction::stop, parsed);

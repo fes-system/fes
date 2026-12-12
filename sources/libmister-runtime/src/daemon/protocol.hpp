@@ -22,6 +22,7 @@ enum class Operation {
 	inspect_core,
 	load_core,
 	load_dreamcast_core,
+	dreamcast_framebuffer,
 	load_composed_core,
 	load_parts_core,
 	load_parts_library_core,

@@ -2669,6 +2669,14 @@ Error NativeHardware::AttachROMsBitstream(AdmittedCorePackage* package,
 	return {};
 }
 
+Error NativeHardware::QueueDreamcastFrame(std::future<DreamcastFrame>* result)
+{
+    auto* driver = dynamic_cast<De25DreamcastCoreDriver*>(active_driver_);
+    if (!driver)
+        return {ErrorCode::unsupported_interface, "no active DE25 Dreamcast driver", "capture"};
+    return driver->QueueFrame(result);
+}
+
 Error NativeHardware::PrepareDreamcast(AdmittedCorePackage* package, const DreamcastLaunchFiles& files)
 {
 	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
