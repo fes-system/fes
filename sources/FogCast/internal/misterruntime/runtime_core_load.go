@@ -297,11 +297,14 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if (staged.Descriptor.ROM != nil && staged.ROMLink == nil) || (staged.Descriptor.Format == 4 && staged.ROMLinks == nil) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "ROM-bearing package requires selected ROM input", Phase: "admission"}
 	}
-	// Only a fes.computer package with a per-game record takes a game.
+	// A fixed-configuration AT binds the game to its disk delta alone.
+	// Only a machine with a settings record uses it for core data too.
 	pc386 := protocol.DeclaresPc386Machine(staged.Descriptor)
 	pcxt := protocol.DeclaresPcxtMachine(staged.Descriptor)
 	perGame := pc386 || pcxt
-	if machine != nil && (libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil || !perGame ||
+	diskOnly := machine != nil && machine.Disk != nil && protocol.DeclaresAtaDisk(staged.Descriptor) &&
+		!perGame && len(machine.Floppies) == 0 && staged.InitialMedia == nil
+	if machine != nil && (libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil || (!perGame && !diskOnly) ||
 		(staged.ROMLink != nil && (!pcxt || staged.FirmwarePath == ""))) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "a library game binds only a machine library package", Phase: "admission"}
 	}
@@ -328,7 +331,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if machine != nil {
 		_, loads := r.control.(protocol2MachineLibraryControl)
 		_, inspects := r.control.(protocol2MachineDataControl)
-		if !loads || !inspects {
+		if !loads || (perGame && !inspects) {
 			return CoreActivation{}, false, unsupportedOperationError()
 		}
 	}
@@ -356,7 +359,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		}
 		var data Protocol2Response
 		var err error
-		if machine != nil {
+		if perGame && machine != nil {
 			data, err = r.control.(protocol2MachineDataControl).InspectMachineCoreData(admission, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID)
 		} else {
 			data, err = inspector.InspectCoreData(admission, staged.Directory, staged.PackageID, CoreDataRoot)
@@ -364,7 +367,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		if err != nil {
 			return CoreActivation{}, false, unavailableError()
 		}
-		if machine != nil && (data.CoreData == nil || data.CoreData.GameID != machine.GameID) && data.OK {
+		if perGame && machine != nil && (data.CoreData == nil || data.CoreData.GameID != machine.GameID) && data.OK {
 			return CoreActivation{}, false, unavailableError()
 		}
 		if !data.OK {

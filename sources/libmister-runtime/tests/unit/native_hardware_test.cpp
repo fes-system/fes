@@ -827,7 +827,8 @@ public:
 struct Fixture {
 	explicit Fixture(mister::native::CoreDriver* gp_driver = nullptr,
 		mister::native::IdleRecipe idle_recipe = mister::native::SplashIdle(),
-        mister::native::MenuMemory* menu_memory = nullptr)
+        mister::native::MenuMemory* menu_memory = nullptr,
+		mister::native::MenuDisplay* display = nullptr)
 		: temporary(), events(), idle(temporary.File("idle.rbf", "idle")),
 		  rbf(temporary.File("megadrive.rbf", "game")),
 		  media_two(temporary.File("two.bin", "22")),
@@ -840,7 +841,7 @@ struct Fixture {
 			0x0001}), sink(), disk_operations(), disk_window(disk_operations),
 			hardware(opener, fpga, idle_video, game_video, input,
 			input_identity, clock, log, idle, {30000, 10000, 10000},
-			gp_driver, {"/tmp"}, std::move(idle_recipe), nullptr, menu_memory, &disk_window)
+			gp_driver, {"/tmp"}, std::move(idle_recipe), display, menu_memory, &disk_window)
 	{
 		hardware.SetFaultSink(&sink);
 	}
@@ -953,8 +954,9 @@ bool WaitForState(mister::Runtime& runtime, mister::State state)
 struct IntegratedFixture {
 	explicit IntegratedFixture(mister::native::CoreDriver* gp_driver = nullptr,
 		mister::native::IdleRecipe idle_recipe = mister::native::SplashIdle(),
-		mister::native::MenuMemory* menu_memory = nullptr)
-		: native(gp_driver, std::move(idle_recipe), menu_memory),
+		mister::native::MenuMemory* menu_memory = nullptr,
+		mister::native::MenuDisplay* display = nullptr)
+		: native(gp_driver, std::move(idle_recipe), menu_memory, display),
 		  runtime(native.hardware, native.log) {}
 	void Start()
 	{
@@ -4283,6 +4285,93 @@ void TestPc386WindowFaultRefusesTheDiskSave()
  }
 }
 
+// A fixed-configuration AT has no persistent settings. The ATA delta
+// is still persistent and belongs to exactly one game and base image.
+void TestPc286AtaDiskLaunchSaveAndRestore()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	const auto caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardEvents |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityVideoSessionDisplay |
+		FesComputerCapabilityMemoryHpsDdr | FesComputerCapabilityMediaAtaDisk;
+	mister_test::ComputerEndpoint endpoint(caps, {}, "0123456789abcdef0123456789abcdef");
+	endpoint.abi_minor = 1;
+	endpoint.verify_reads = 0;
+	FixedClock clock(100);
+	FesGp transport(endpoint, clock);
+	FesGpCoreDriver driver(transport);
+	MenuDisplayDriver display(transport, clock);
+	MenuOperations operations;
+	MenuWindow memory(operations);
+	IntegratedFixture fixture(&driver, SplashIdle(), &memory, &display);
+	auto& region = fixture.native.disk_operations.region;
+	region.assign(4u << 20, 0xee);
+	endpoint.window = &region;
+	fixture.Start();
+	fixture.native.fpga.on_program = [&] { endpoint.Reset(); };
+	TempDirectory package, data, media, images;
+	auto manifest = ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
+	ReplaceAll(&manifest, "fes.pong", "fes.pc286");
+	ReplaceAll(&manifest, "id = \"fes.simple-game\"\nmajor = 1\nminor = 0",
+		"id = \"fes.computer\"\nmajor = 1\nminor = 1");
+	ReplaceAll(&manifest, "fes.gamepad", "fes.keyboard.events");
+	for (const auto* id : {"fes.memory.hps-ddr", "fes.media.ata-disk", "fes.video.session-display",
+		"fes.audio.pcm-s16-stereo-48k", "fes.fabric.video.display-plane"})
+		manifest += std::string("\n[[interfaces]]\nid = \"") + id + "\"\nmajor = 1\nminor = 0\nrequired = true\n";
+	package.File("manifest.toml", manifest);
+	package.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+	OpenedCorePackage opened;
+	assert(OpenCorePackage(package.path, "", &opened).ok());
+	const std::uint32_t size = 2u << 20;
+	const std::string base(size, '\x5a');
+	Sha256 hash;
+	hash.Update(base.data(), base.size());
+	mister::AtaDiskImage disk{images.File("disk.img", base), size, Sha256Hex(hash.Final()), media.path, 4, 16, 63};
+	assert(!fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "dos").ok());
+	assert(!fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "", &disk).ok());
+	const auto launch = [&](const std::string& game) {
+		const auto result = fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, game, &disk);
+		if (!result.ok()) std::fprintf(stderr, "PC286 load %s: %s (%s)\n", game.c_str(), result.message.c_str(), result.phase.c_str());
+		assert(result.ok());
+		const auto status = fixture.runtime.status();
+		assert(status.core_data.mode == "persistent" && status.core_data.layout.id.empty() &&
+			status.core_data.game_id.empty() && status.capabilities.media_units.size() == 1);
+		const auto& unit = status.capabilities.media_units[0];
+		assert(unit.game_id == game && unit.base_media_id == disk.base_media_id &&
+			unit.persistence_mode == "persistent" && unit.state == mister::MediaUnitState::ready);
+	};
+	const auto stop = [&] {
+		const auto result = fixture.runtime.Stop();
+		if (!result.ok()) std::fprintf(stderr, "PC286 Stop: %s (%s)\n", result.message.c_str(), result.phase.c_str());
+		assert(result.ok());
+	};
+	launch("dos");
+	endpoint.GuestSectorWrite(0, 0x11);
+	stop();
+	launch("other");
+	assert(region.front() == 0x5a);
+	stop();
+	launch("dos");
+	assert(region.front() == 0x11 && region[511] == 0x11 && region[512] == 0x5a);
+	stop();
+	assert(fixture.native.disk_operations.guest_grants.empty());
+	assert(rmdir((data.path + "/" + CoreDataNamespace("fes.pc286")).c_str()) == 0);
+	for (const auto* game : {"dos", "other"}) {
+		const MediaDataIdentity identity{"fes.pc286", game, disk.base_media_id, 0};
+		const std::string ns = media.path + "/" + MediaDataNamespace(identity);
+		std::unique_ptr<AtaDeltaFile> file;
+		assert(AtaDeltaFile::Open(media.path, identity, size, &file).ok());
+		AtaDiskDelta saved;
+		assert(file->Read(&saved).ok());
+		file.reset();
+		if (!saved.chunks.empty()) {
+			assert(unlink((ns + "/record.bin").c_str()) == 0);
+			for (const auto& entry : saved.chunks) unlink((ns + "/chunk-" + entry.sha256).c_str());
+		}
+		assert(rmdir(ns.c_str()) == 0);
+	}
+}
+
 // A pc386 launch writes the base image with its game's delta into the
 // window and commits it with its CRC; Stop stores the dirty chunks and
 // publishes the merged manifest; the next launch restores them over the base.
@@ -7260,6 +7349,7 @@ int main(int argc,char** argv)
 	TestNativeStreamSnapshotSizeCleanupAndObservedCapabilities();
 	TestProductionFactoryForwardsCoreDataWithoutHardwareMutation();
 	TestProductionFactoryForwardsProgrammedBitstreamWithoutHardwareMutation();
+	TestPc286AtaDiskLaunchSaveAndRestore();
 	TestPc386AtaDiskLaunchSaveAndRestore();
 	TestPc386FloppySwapSaveAndResume();
 	TestPc386FloppySwapSaveAndResume(true);

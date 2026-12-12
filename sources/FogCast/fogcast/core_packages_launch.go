@@ -79,7 +79,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		}
 		if (protocol.DeclaresAtaDisk(inspection.Descriptor) || protocol.DeclaresPc386Machine(inspection.Descriptor)) &&
 			(inspection.Descriptor.ROM != nil || inspection.Descriptor.Format == 4) {
-			// Only the pc386 launch below sends the game and stages the disk;
+			// Only the AT launch below sends the game and stages the disk;
 			// a ROM-linked launch would send neither.
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "a package with a hard disk or a pc386 machine record cannot link a ROM"}
@@ -140,14 +140,9 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			}
 			return source, nil
 		}
-		if protocol.DeclaresAtaDisk(inspection.Descriptor) && !protocol.DeclaresPc386Machine(inspection.Descriptor) && entry.MediaID != "" {
-			// The runtime binds a disk delta to the game of a per-game
-			// record, and takes a game only from a package that has one.
-			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
-				Message: "this package has no per-game machine record, so a hard-disk image cannot be bound to it"}
-		}
-		if protocol.DeclaresPc386Machine(inspection.Descriptor) {
-			// The game keys the machine record and disk delta; the disk is
+		if protocol.DeclaresPc386Machine(inspection.Descriptor) ||
+			(protocol.DeclaresAtaDisk(inspection.Descriptor) && entry.MediaID != "") {
+			// The game keys the disk delta and any machine record. The disk is
 			// staged on the kit by digest and written by the runtime before
 			// release, so nothing is inserted after the core starts.
 			// A floppy entry boots its disk 1 with the hard disk empty.
@@ -421,7 +416,7 @@ type coreLoadSource struct {
 	size              int64
 	body              io.Reader
 	entry             *catalog.CoreEntry
-	// machine binds a pc386 library launch to its game and staged disk;
+	// machine binds an AT or XT launch to its game and media.
 	// hardDisk uploads that disk when the kit does not hold it yet.
 	machine *protocol.LibraryMachineBinding
 	// pcxtFloppy says the machine's unit 0 is the PC/XT floppy rather than
