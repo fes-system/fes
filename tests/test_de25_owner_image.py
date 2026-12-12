@@ -382,3 +382,65 @@ class KernelIdentityTests(unittest.TestCase):
                 (root / 'owner-image.json').write_text(json.dumps(without_pr))
                 with self.assertRaisesRegex(ValueError, 'changed vendor bootloader'):
                     owner.verify_candidate(root)
+
+
+class KernelTreeTests(unittest.TestCase):
+    """An IMAGE_KERNEL built from other driver sources is refused before any image work."""
+
+    def tree(self, root):
+        for name, data in (('image/kernel/de25-dma/de25_dma.h', b'#define FES_DE25_DMA_OWNER_WINDOW_REAP 1\n'),
+                           ('image/kernel/de25-dma/de25_dma_owner.c', b'owner\n'),
+                           ('image/kernel/de25-platform/source.json', b'{}\n')):
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+
+    def kernel(self, root, tree, revision='a' * 40, inputs_revision=None, write_inputs=True):
+        kernel = root / 'kernel'
+        kernel.mkdir()
+        (kernel / 'kernel-build.json').write_text(json.dumps({'fes_revision': revision}))
+        if write_inputs:
+            sources = {str(p.relative_to(tree)): hashlib.sha256(p.read_bytes()).hexdigest()
+                       for p in tree.rglob('*') if p.is_file()}
+            (kernel / 'inputs.json').write_text(json.dumps({'fes_revision': inputs_revision or revision,
+                                                            'source_sha256': sources}))
+        return kernel
+
+    def test_matching_driver_sources_are_accepted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            tree = root / 'tree'
+            self.tree(tree)
+            record = owner.kernel_matches_tree(self.kernel(root, tree), tree)
+            self.assertEqual(record['fes_revision'], 'a' * 40)
+
+    def test_changed_added_or_removed_driver_source_is_refused(self):
+        for change in ('edit', 'add', 'remove'):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                tree = root / 'tree'
+                self.tree(tree)
+                kernel = self.kernel(root, tree)
+                target = tree / 'image/kernel/de25-dma/de25_dma_owner.c'
+                if change == 'edit':
+                    target.write_bytes(b'owner with WINDOW_REAP\n')
+                elif change == 'add':
+                    (tree / 'image/kernel/de25-dma/new.c').write_bytes(b'new\n')
+                else:
+                    target.unlink()
+                with self.assertRaisesRegex(ValueError, 'differ from this tree.*de25-dma'):
+                    owner.kernel_matches_tree(kernel, tree)
+
+    def test_kernel_without_producer_inputs_or_with_other_revision_is_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            tree = root / 'tree'
+            self.tree(tree)
+            with self.assertRaisesRegex(ValueError, 'lacks its producer inputs.json'):
+                owner.kernel_matches_tree(self.kernel(root, tree, write_inputs=False), tree)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            tree = root / 'tree'
+            self.tree(tree)
+            with self.assertRaisesRegex(ValueError, 'different revisions'):
+                owner.kernel_matches_tree(self.kernel(root, tree, inputs_revision='b' * 40), tree)

@@ -1839,6 +1839,8 @@ def main():
             if any(value is None for value in (args.kernel, args.sdk, args.de25_image)):
                 raise ValueError('DE25 source builds require --kernel, --sdk and --de25-image')
             sys.path.insert(0, str(ROOT))
+            from scripts import de25_owner_image
+            de25_owner_image.kernel_matches_tree(Path(args.kernel), ROOT)
             from native_dev import build_de25_development
             return build_de25_development(ROOT, args)
     if any(value is not None for value in (args.kernel, args.sdk, args.output, args.de25_image)):

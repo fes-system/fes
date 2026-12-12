@@ -537,14 +537,17 @@ class DE25ImageCommandTests(unittest.TestCase):
 
     def test_de25_source_commands_route_and_make_forwards_sdk_selection(self):
         import native_dev
+        from scripts import de25_owner_image as owner_image
         root = Path(__file__).resolve().parents[1]
         for action in ('build', 'rebuild', 'dev'):
             argv = ['build.py', action, '--board', 'de25-nano', '--kernel', '/kernel',
                     '--sdk', '/owner-sdk', '--de25-image', '/base']
             with self.subTest(action=action), patch.object(sys, 'argv', argv), \
                     patch.dict(os.environ, {'IMAGE_PASSES': '1'}), \
-                    patch.object(native_dev, 'build_de25_development') as route:
+                    patch.object(native_dev, 'build_de25_development') as route, \
+                    patch.object(owner_image, 'kernel_matches_tree') as tree:
                 build.main()
+                tree.assert_called_once_with(Path('/kernel'), build.ROOT)
                 args = route.call_args.args[1]
                 self.assertEqual((args.board, args.profile, args.de25_image),
                                  ('de25-nano', 'de25-nano', Path('/base')))
@@ -594,18 +597,25 @@ class DE25ImageCommandTests(unittest.TestCase):
             self.assertEqual((directory, board), (args.artifacts, 'de25-nano'))
             events.append('admit')
 
+        def tree(kernel, selected_root):
+            self.assertEqual((kernel, selected_root), (args.kernel, root))
+            events.append('kernel-tree')
+
         @contextlib.contextmanager
         def held_lease():
             events.append('lease')
             yield
             events.append('release')
 
+        owner = de25_appliance.modules(root)[0].owner
         with patch.object(artifacts, 'load', side_effect=admit), \
+                patch.object(owner, 'kernel_matches_tree', side_effect=tree), \
                 patch.object(media, 'operation', side_effect=lambda *a, **kw: held_lease()) as lease, \
                 patch.object(de25_appliance.subprocess, 'run', side_effect=lambda *a, **kw: events.append('produce')) as run:
             de25_appliance.image_action(root, args)
         # Admission precedes output/lease work and is rechecked under the lease.
-        self.assertEqual(events, ['admit', 'lease', 'admit', 'produce', 'release'])
+        # A kernel built from other driver sources is refused before the lease.
+        self.assertEqual(events, ['admit', 'kernel-tree', 'lease', 'admit', 'produce', 'release'])
         lease.assert_called_once_with(root, 'de25-nano', board='de25-nano')
         command = run.call_args.args[0]
         self.assertEqual(command[1:3], [root / 'image/de25-nano/build.py', 'managed-factory'])
