@@ -230,7 +230,17 @@ the far ends of the background gradient and selection bar, which equal
 `bevel_dark`, the edges of raised panels; `title_face` and `body_face`, the
 face names for titles and body text; and `classes`, a table of accent
 colours by core class: `computers`, `consoles`, `handhelds`, `arcade`,
-`utilities`).
+`utilities`; `on_<surface>` and `dim_on_<surface>` for the surfaces
+`background`, `surface`, `raised`, `highlight`, `label_bar`, `header_bar`
+and `footer_bar`: the theme's own colour that reads on that surface at WCAG
+contrast 4.5, and its secondary colour at 3, falling back to the main one),
+and `room.ink(color, surface[, dim])`: `color` when it reaches that contrast
+on `surface` (one of those names, a `#hex` colour, or a list of them for text
+that spans several, such as a band of a gradient), else the theme colour that
+reads best on all of them. A room that draws one layout in every theme passes its text
+colours through it, as stdlib `retro` does with `retro.text`'s `on` and
+`dim` options; Home, Game info and the system view do, and a test checks
+their text in every built-in theme.
 
 ### `gfx` (inside `draw` only, except `measure`)
 
