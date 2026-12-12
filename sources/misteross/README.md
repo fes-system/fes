@@ -112,8 +112,9 @@ and BIOS/DOS/game compatibility remain open.
 
 The standalone [PC/AT 286 CPU slice](cores/fes-pc286/README.md) replays
 silicon bus traces against first-party CPU RTL and retains a separate SPK286
-speaker control. `make sim-fes-pc286` runs both. There is no registered
-package or whole-core timing claim.
+speaker control. `make sim-fes-pc286` runs both. `make build-fes-pc286`
+builds the experimental DE10 real-mode package and `make pc286-dos-disk`
+creates a local FreeDOS disk. Whole-machine timing remains provisional.
 
 The pc386 machine's AT core (phase M1 of the [machine design](docs/pc386-machine-design.md))
 boots the Bochs BIOS and FreeDOS to a prompt in host simulation with the Bochs

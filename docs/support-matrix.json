@@ -1822,31 +1822,36 @@
       "quality_tier": "1"
     },
     {
-      "id": "sim.pc286",
-      "label": "PC/AT 286 (simulation)",
-      "tier": "reference",
+      "id": "fes.pc286",
+      "label": "`fes.pc286`",
+      "tier": "bring-up",
       "covers": [
         "fes-pc286"
       ],
       "paths": [],
-      "recipe": false,
-      "library_standing": null,
+      "recipe": true,
+      "library_standing": "experimental",
       "in_bootstrap_image": false,
-      "oss_lock": null,
-      "board": "none",
-      "router": "No package recipe. Run `make sim-fes-pc286` for the CPU, motherboard and speaker tests.",
-      "quartus": "DE10-Nano timing diagnostic only. `make pc286-de10-timing` checks the TimeQuest report after compilation.",
+      "oss_lock": {
+        "path": "sources/misteross/cores/fes-pc386/toolchain.lock",
+        "yosys": "d273c1cb",
+        "mistral": "8fcc4cb4",
+        "nextpnr": "bd7a1c0d"
+      },
+      "board": "de10",
+      "router": "Yosys elaborates the CPU and board. There is no nextpnr route.",
+      "quartus": "Quartus Lite 17.0.2 with the shared AT Yosys lock. The package checks lockstep, multicorner timing and two matching payloads.",
       "features": "First-party real-mode 80286 with a 12 MHz NEAT timing model, Harris trace replay, FreeDOS, VGA, AT keyboard, ATA and PC speaker.",
-      "notes": "Simulation reaches the DOS prompt and plays the Ultima VI lute. Continuous physical timing, protected mode, FPGA timing closure, packaging and hardware acceptance remain open.",
+      "notes": "Development only. FreeDOS reaches the VGA prompt in simulation. Protected mode, real-machine timing (#254) and kit acceptance remain open.",
       "evidence": [
         "sources/misteross/cores/fes-pc286/README.md",
         "sources/misteross/cores/fes-pc286/sim/native_tb.cpp",
-        "sources/misteross/cores/fes-pc286/sim/pc286_system_tb.cpp"
+        "sources/misteross/cores/fes-pc286/sim/pc286_system_tb.cpp",
+        "sources/misteross/scripts/build_fes_pc286_quartus.py"
       ],
-      "oss_note": "No toolchain lock. This directory is not a bitstream.",
-      "tier_role": "reference",
-      "family": null,
-      "variant": null,
+      "tier_role": "bring-up",
+      "family": "pc",
+      "variant": "286",
       "signals": {
         "as_of": "2026-10-29",
         "window_start": "2026-08-30",
@@ -1864,9 +1869,18 @@
         "open_issues": [],
         "media_gen": "none",
         "image_role": "none",
-        "catalog_standing": null
+        "catalog_standing": "experimental"
       },
-      "quality_tier": null
+      "quality_tier": null,
+      "release": "held-back",
+      "display": "pc286",
+      "primary_toolchain": "quartus",
+      "quartus_role": "pc286 real-mode machine package producer",
+      "producer_script": "scripts/build_fes_pc286_quartus.py",
+      "quartus_lock": {
+        "path": "sources/misteross/cores/fes-pc286/quartus.lock",
+        "version": "17.0.2 Build 602"
+      }
     },
     {
       "id": "fes.pc386",

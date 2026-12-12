@@ -13,6 +13,7 @@ if __package__ in (None, ""):
 
 from scripts import pc286_pipeline
 from scripts.quartus_timing_summary import DESIGN_TNS, SUMMARY_ROW_RE, WORST_SLACK, validate_timing_report
+from scripts.quartus_tools import load_quartus_lock
 
 PC = "cores/fes-pc286"
 AT = "cores/fes-pc386"
@@ -71,7 +72,10 @@ def qsf(*, build_id=None, seed=1, threads=4) -> str:
     if build_id is not None:
         if not re.fullmatch(r"[a-f0-9]{32}", build_id) or not int(build_id, 16):
             raise ValueError("invalid PC286 package design ID")
+        # Quartus otherwise appends this assignment to the checked input.
+        version = load_quartus_lock(ROOT, f"{PC}/quartus.lock").qsf_version
         lines += [
+            f'set_global_assignment -name LAST_QUARTUS_VERSION "{version}"',
             "set_global_assignment -name GENERATE_RBF_FILE ON",
             f"set_global_assignment -name VERILOG_MACRO \"FES_PC286_BUILD_ID=128'h{build_id}\"",
         ]

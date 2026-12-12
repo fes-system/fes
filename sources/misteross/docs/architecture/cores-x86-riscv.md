@@ -779,15 +779,21 @@ and counts completed mode 13h frames. The older diagnostic game fixture
 forwards INTA pulses directly to its PIC and uses BIOS disk and keyboard
 services.
 
-The VGA bench and the DE10 diagnostic share `pc286_machine`. The latter
+The VGA bench and the DE10 package share `pc286_machine`. The latter
 uses `pc286_system` to connect the GP mailbox, key event port and storage
 endpoint. `pc286_memory` translates the aligned 16-bit beat onto DDR port 0
 with the 96 KiB ROM in front. DDR port 1 serves VGA. The capture, presenter,
 session plane and ATA disk share DDR port 2. Stopping waits for bus grant,
 memory idle and ATA writer drain before holding DDR. The CRC pass can
 use port 2 with the CPU in reset. Speaker duty is accumulated over each
-48 kHz interval, DC filtered and sent to the I2S output. The project is
-a timing diagnostic. Packaging, general DMA arbitration and NMI remain open.
+48 kHz interval, DC filtered and sent to the I2S output. The board clears
+4 MiB guest RAM and 2 MiB of VGA storage before the first CPU tick, then
+initializes the VGA option ROM and boots drive 80h. The fixed 12 MHz
+profile has no machine settings. The ATA disk uses the per-game media
+save path. The [producer](../../scripts/build_fes_pc286_quartus.py)
+binds firmware hashes and a nonzero design ID, checks the scheduled
+CPU against RTL and requires two matching timed builds. General DMA
+arbitration, NMI and protected mode remain open.
 
 ## FES RISC-V
 

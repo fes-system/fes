@@ -610,17 +610,30 @@ From `sources/misteross`, create a fresh, bootable FreeDOS image with
 GNU x86 binutils, NASM, mtools and Python.
 
 ```sh
-make pc286-dos-disk PC286_DOS_DISK="$HOME/pc286.img"
+make pc286-dos-disk
+cp -n build/sim/fes-pc286-native/pc286.img "$HOME/pc286.img"
 ```
 
-Keep the image outside the checkout for play. The disk builder refuses
-to overwrite it. The disk uses a FAT16 partition starting at sector 63
+The builder creates local images under the ignored `build/` directory.
+Choose another `PC286_DOS_DISK=build/another.img` to make a fresh one.
+The disk uses a FAT16 partition starting at sector 63
 and includes `LUTE286.COM` and `WARM286.COM`. To add files before the
 first launch, use `mcopy -s -i "$HOME/pc286.img@@32256" /path/to/U6 ::`.
-Mount the image as the first hard disk when launching FES PC/AT 286.
-Wait for `C:\>` on the VGA display. Type `DIR` or run `LUTE286`.
-Save disk changes through FES before ending the session. Keep the
-original image with the saved changes.
+Use a FogCast host and DE10 software bundle with support for ATA disks
+without machine settings. Import the package and disk with the local
+host CLI. Substitute the returned package and media IDs in the last
+command.
+
+```sh
+fogcast --api http://127.0.0.1:8787 --json core-install /absolute/path/to/core.fcore
+fogcast --api http://127.0.0.1:8787 --json core-hard-disk-install "$HOME/pc286.img"
+fogcast --api http://127.0.0.1:8787 --json core-entry 'FreeDOS 286' PACKAGE_ID hard-disk MEDIA_ID
+```
+
+Launch **FreeDOS 286** from the library. Wait for `C:\>` on the VGA
+display. Type `DIR` or run `LUTE286`. Stop through FES to save disk
+changes. Relaunch the same entry to restore them. FES keeps the base
+image immutable. The experimental catalog entry is under **Show all cores**.
 
 On a configured DE10 build host with the locked Yosys install, Quartus
 Lite 17.0.2, Verilator and a clean checkout, build with
