@@ -338,6 +338,13 @@ Verification joins the fitted timing and physical pin evidence with the
 state transitions, the retimed quota and queue bits, and the 19 sources
 of the pending reset. The original pending register drives the mute signal.
 The duplicate feeds back into the pending registers and seals the group.
+
+The road fit routes the HDMI sample request through a copy of serializer
+phase bit 2. Both registers must have identical data and clock inputs and
+clear on loss of lock. The sample tick requires lock and all eight phase
+bits high. The capture comparator receives `ack_sync` on DATAD and
+`request` on DATAE. The physical pins, LUT equations and timing roots
+must agree for the request, source hold and all 32 held sample clears.
 Package export still requires independent PVR reset, routing and readback
 proofs for this placement.
 

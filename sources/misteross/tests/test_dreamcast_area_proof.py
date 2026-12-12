@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -89,6 +90,54 @@ class AreaFit(unittest.TestCase):
             signoff.verify_city_audio_join({}, physical)
         with self.assertRaisesRegex(ValueError, 'conflicting audio fit identities'):
             audio_cdc.inspect(BOARD, area=True, city=True)
+        with self.assertRaisesRegex(ValueError, 'conflicting audio fit identities'):
+            audio_cdc.inspect(BOARD, road=True)
+
+    def test_road_audio_uses_phase_copy_and_original_wave_reset(self):
+        base = audio_cdc.BASE
+        valid = {base + 'lock_source[1]', base + 'rate|pair_valid',
+                 'dreamcast_guest|controller_sync[1]~DUPLICATE', 'dreamcast_guest|calibration_sync[1]',
+                 'dreamcast_guest|console|boot_loader|running', 'dreamcast_guest|fabric_reset|sync_regs[1]',
+                 'dreamcast_guest|console|wave_service|reset_pending'}
+        request, hold = base + 'request', base + 'source_hold'
+        roots = {(request, request + '|d'): {base + 'ack_sync', request, base + 'lock_sync'} |
+                 {base + f'serializer|phase[{i}]' + ('~DUPLICATE' if i == 2 else '') for i in range(8)},
+                 (hold, hold + '|d'): valid | {hold, base + 'request_sync', base + 'acknowledge'}}
+        for i in range(32):
+            held = base + f'held_sample[{i}]'
+            roots[held, held + '|sclr'] = valid.copy()
+        audio_cdc.verify_road_roots(roots)
+        for key, wrong in [((request, request + '|d'), audio_cdc.PHASE_2),
+                           ((hold, hold + '|d'), base + 'request'),
+                           ((held, held + '|sclr'), 'dreamcast_guest|console|wave_service|reset_pending~DUPLICATE')]:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'wrong road'):
+                audio_cdc.verify_road_roots({**roots, key: roots[key] | {wrong}})
+
+    def test_road_audio_tick_requires_lock_and_all_eight_phase_bits(self):
+        b = wet_area_netlist.Decisions()
+        base, phase = audio_cdc.BASE, audio_cdc.PHASE_2
+        tick = base + 'serializer|sample_tick~1'
+        inputs = {'clk': base + 'audio_clock|iopll_0|tennm_ph2_iopll~O_OUT_CLK0',
+                  'd': base + 'serializer|add_0~6_sumout', 'clrn': base + 'lock_sync~q',
+                  'asdata': 'vcc', 'aload': 'gnd', 'sload': 'gnd', 'ena': 'vcc', 'sclr': 'gnd',
+                  'sclr1': 'gnd', 'devclrn': 'devclrn', 'devpor': 'devpor'}
+        cells = {phase + suffix: ('tennm_ff', {'is_wysiwyg': '"true"', 'power_up': '"low"'}, {**inputs, 'q': q})
+                 for suffix, q in [('', phase), ('~DUPLICATE', phase + '~DUPLICATE_q')]}
+        cells[tick] = ('tennm_lcell_comb', {}, {'combout': 'pulse'})
+        bits = [b.var(base + f'serializer|phase[{i}]' + ('~DUPLICATE' if i == 2 else '')) for i in range(8)]
+        bits.append(b.var(base + 'lock_sync'))
+        signals = {'pulse': b.both(*bits)}
+        net = SimpleNamespace(b=b, cell=cells.__getitem__, signal=signals.__getitem__)
+        audio_cdc.verify_road_tick(net, tick)
+        for i in range(len(bits)):
+            signals['pulse'] = b.both(*bits[:i], *bits[i+1:])
+            with self.subTest(i=i), self.assertRaisesRegex(ValueError, 'sample tick'):
+                audio_cdc.verify_road_tick(net, tick)
+        signals['pulse'] = b.both(*bits)
+        for suffix in ('', '~DUPLICATE'):
+            for pin in ('clk', 'clrn', 'd'):
+                with patch.dict(cells[phase + suffix][2], {pin: 'vcc'}), self.assertRaisesRegex(ValueError, 'phase register'):
+                    audio_cdc.verify_road_tick(net, tick)
 
     def test_audio_guard_masks_depend_on_the_bound_physical_pins(self):
         guards = ((audio_cdc.EQ, ('DATAD', 'DATAE'), 0xFF0000FFFF0000FF),

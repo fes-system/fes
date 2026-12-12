@@ -3033,7 +3033,8 @@ def controller_proof_receipt(directory, output, tool, advisory):
             require(net.digest == vo_sha, 'City wave handshake used a different netlist')
             function['wave_handshake'] = wet_area_wave.inspect(
                 net, city=proof_type is CityControllerPhysicalProof, road=proof_type is RoadControllerPhysicalProof)
-            function['audio_transfer'] = wet_audio_cdc_topology.inspect_city_function(net)
+            function['audio_transfer'] = wet_audio_cdc_topology.inspect_city_function(
+                net, road=proof_type is RoadControllerPhysicalProof)
         finally:
             net.close()
     require(a.sha(vo) == vo_sha and bindings(directory) == fit and
@@ -3307,8 +3308,9 @@ def audio_cdc_receipt(directory, output, tool, findings, timing_digest):
 
     hashes = report_hashes()
     log = a.sha(output/'native.log')
+    record = wet_routes_signoff.city_record(before)
     proof = wet_audio_cdc_topology.inspect(reports, area=wet_routes_signoff.area_fit(before),
-                                           city=wet_routes_signoff.city_fit(before))
+                                           city=record is not None, road=record == wet_routes_signoff.ROAD_RECORD)
     require(proof.get('control_chains') == 3 and proof.get('pcm_lanes') == 32 and
             report_hashes() == hashes and a.sha(output/'native.log') == log and
             a.sha(timing_receipt) == timing_digest and bindings(directory) == before and

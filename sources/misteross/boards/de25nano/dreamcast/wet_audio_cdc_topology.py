@@ -30,6 +30,14 @@ CITY = {
     'physical.tsv': (971, '8ed44829a8d8a4ce547bc0b890b24383583cdbeee82e535ab89a8246189736ce'),
     'timing.tsv': (2581, 'fa4c2b02be24efcfcca8f0eb3df11b25b44e060b79bd589f90b009ca2ec82af5'),
 }
+ROAD = {
+    'physical.tsv': (971, '88e45316344a78bc573606980ec470d819327250e8540acb8480b97f4af106a9'),
+    'timing.tsv': (2589, '1061d69028e83dba48cae05cd63dc40167b7375cd58f39db91c616f074c7c7fa'),
+}
+PHASE_2 = BASE + 'serializer|phase[2]'
+ROAD_TICK = {BASE + 'lock_sync', PHASE_2 + '~DUPLICATE'} | {
+    BASE + f'serializer|phase[{i}]' for i in range(8) if i != 2
+}
 
 
 def need(ok, message):
@@ -58,10 +66,25 @@ def verify_guard(lut, pins, mask):
              'incorrect physical handshake LUT truth table')
 
 
-def inspect(report_dir, *, area=False, city=False):
+def verify_road_roots(roots):
+    """Match the serializer and the held sample clear to the fitted Holly registers."""
+    ready = {'dreamcast_guest|' + n for n in ('controller_sync[1]~DUPLICATE', 'calibration_sync[1]',
+             'console|boot_loader|running', 'fabric_reset|sync_regs[1]', 'console|wave_service|reset_pending')}
+    valid = ready | {BASE + 'lock_source[1]', BASE + 'rate|pair_valid'}
+    request, hold = BASE + 'request', BASE + 'source_hold'
+    need(roots[request, request + '|d'] == ROAD_TICK | {request, BASE + 'ack_sync'},
+         'wrong road request timing roots')
+    need(roots[hold, hold + '|d'] == valid | {hold, BASE + 'request_sync', BASE + 'acknowledge'},
+         'wrong road source hold timing roots')
+    for bit in range(32):
+        held = BASE + f'held_sample[{bit}]'
+        need(roots[held, held + '|sclr'] == valid, 'wrong road sample clear roots on ' + held)
+
+
+def inspect(report_dir, *, area=False, city=False, road=False):
     """Check native topology only. Caller authenticates source, fit and numeric timing."""
-    need(not (city and area), 'conflicting audio fit identities')
-    expected = CITY if city else AREA if area else PINNED
+    need(not (city and area) and (not road or city), 'conflicting audio fit identities')
+    expected = ROAD if road else CITY if city else AREA if area else PINNED
     need({p.name for p in report_dir.iterdir()} == expected.keys() and
          all((report_dir / n).is_file() and not (report_dir / n).is_symlink() for n in expected),
          'unexpected native report inventory')
@@ -154,6 +177,11 @@ def inspect(report_dir, *, area=False, city=False):
     if city:
         guards = {EQ: {'DATAD': 'request', 'DATAE': 'ack_sync'},
                   TAKE: {'DATAC': 'request_sync', 'DATAE': 'acknowledge'}}
+    if road:
+        # The equality LUT is symmetric. Require the actual assignment of
+        # each physical driver even though swapping them leaves EQ unchanged.
+        guards[EQ] = {'DATAD': 'ack_sync', 'DATAE': 'request'}
+        verify_road_roots(roots)
     for lut, pins in guards.items():
         atom, kind, _ = atoms[lut]
         need(kind == 'LCELL_COMB' and set(inputs[atom]) == pins.keys(), 'extra handshake LUT input')
@@ -190,7 +218,22 @@ def inspect(report_dir, *, area=False, city=False):
             'timing_inventory_sha256': expected['timing.tsv'][1]}
 
 
-def inspect_city_function(net):
+def verify_road_tick(net, tick):
+    """Prove the asynchronous lock clear and the exact serializer phase tap."""
+    pll, index = PLL[AUDIO]
+    pins = {'clk': pll + '~O_OUT_CLK' + index, 'd': BASE + 'serializer|add_0~6_sumout',
+            'asdata': 'vcc', 'clrn': BASE + 'lock_sync~q', 'aload': 'gnd', 'sclr': 'gnd',
+            'sload': 'gnd', 'ena': 'vcc', 'sclr1': 'gnd', 'devclrn': 'devclrn', 'devpor': 'devpor'}
+    for n, q in ((PHASE_2, PHASE_2), (PHASE_2 + '~DUPLICATE', PHASE_2 + '~DUPLICATE_q')):
+        kind, params, ports = net.cell(n)
+        need(kind == 'tennm_ff' and params == {'is_wysiwyg': '"true"', 'power_up': '"low"'} and
+             ports == {**pins, 'q': q}, 'wrong road serializer phase register ' + n)
+    # fes_audio_i2s asserts sample_tick only while locked at phase 0xff.
+    need(net.signal(net.cell(tick)[2]['combout']) == net.b.both(*(net.b.var(n) for n in sorted(ROAD_TICK))),
+         'wrong road serializer sample tick')
+
+
+def inspect_city_function(net, *, road=False):
     """Check the City register equations on the same final export as the controller.
 
     The physical source_hold bit is active low. Treat serializer tick and
@@ -201,6 +244,8 @@ def inspect_city_function(net):
         return b.var(BASE+name)
     muted = 'dreamcast_guest|console|wave_service|audio_muted~0'
     tick = BASE+'serializer|sample_tick~1'
+    if road:
+        verify_road_tick(net, tick)
     for name in (muted,tick):
         net.cutpoints[net.cell(name)[2]['combout']] = name
     net.signal.cache_clear()
