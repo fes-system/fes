@@ -194,6 +194,7 @@ type Service struct {
 	preparer            servicePreparer
 	roots               []catalog.Root
 	rootsByID           map[string]catalog.Root
+	librariesRevision   uint64
 	configPath          string
 	// storageDir is the catalog's directory; its volume is the one that
 	// library storage reports. Empty leaves disk space unknown.

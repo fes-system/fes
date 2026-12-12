@@ -218,6 +218,7 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 	service := &Service{
 		catalog: store, scanner: scanner, preparer: preparer,
 		roots: roots, rootsByID: rootsByID,
+		librariesRevision: 1,
 		targets: append([]TargetConfig(nil), config.Targets...), selectedTarget: config.SelectedTarget,
 		targetClients:       make(map[string]serviceClient),
 		pairedTargetClients: make(map[string]serviceClient),

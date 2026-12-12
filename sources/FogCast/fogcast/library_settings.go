@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,11 +34,16 @@ func (s *Service) librarySettingsSnapshot() LibraryConfig {
 	if len(regions) == 0 {
 		regions = append([]string(nil), catalog.DefaultPreferredRegions...)
 	}
+	rev := s.librariesRevision
+	if rev == 0 {
+		rev = 1
+	}
 	return LibraryConfig{
 		AttractIdleSeconds: seconds,
 		PreferredRegions:   regions,
 		VideoProfile:       defaultVideoProfile(s.videoProfile),
 		Libraries:          append([]catalog.Root(nil), s.roots...),
+		LibrariesRevision:  rev,
 		Targets:            append([]TargetConfig(nil), s.targets...),
 		SelectedTarget:     s.selectedTarget,
 		WatchRoot:          s.watchRoot,
@@ -109,6 +116,22 @@ func (s *Service) PatchLibrarySettings(ctx context.Context, patch LibraryConfigP
 	}
 	s.targetMu.Lock()
 	s.libraryMu.Lock()
+	if patch.Libraries != nil && patch.AddLibrary != nil {
+		s.libraryMu.Unlock()
+		s.targetMu.Unlock()
+		return canonicalError(protocol.CodeBadRequest, nil)
+	}
+	if patch.ExpectedLibrariesRevision != nil {
+		curRev := s.librariesRevision
+		if curRev == 0 {
+			curRev = 1
+		}
+		if *patch.ExpectedLibrariesRevision != curRev {
+			s.libraryMu.Unlock()
+			s.targetMu.Unlock()
+			return canonicalError(protocol.CodeStaleRevision, nil)
+		}
+	}
 	next := s.librarySettingsSnapshot()
 	if patch.AttractIdleSeconds != nil {
 		next.AttractIdleSeconds = *patch.AttractIdleSeconds
@@ -121,6 +144,15 @@ func (s *Service) PatchLibrarySettings(ctx context.Context, patch LibraryConfigP
 	}
 	if patch.Libraries != nil {
 		next.Libraries = append([]catalog.Root(nil), (*patch.Libraries)...)
+	}
+	if patch.AddLibrary != nil {
+		added, addErr := appendLibraryAddition(next.Libraries, *patch.AddLibrary)
+		if addErr != nil {
+			s.libraryMu.Unlock()
+			s.targetMu.Unlock()
+			return addErr
+		}
+		next.Libraries = added
 	}
 	if patch.Targets != nil {
 		next.Targets = append([]TargetConfig(nil), (*patch.Targets)...)
@@ -257,7 +289,40 @@ func (s *Service) setLibrarySettingsLocked(next LibraryConfig) (bool, error) {
 	if err := s.persistAndPublishLibrarySettingsLocked(normalized, selectedClient, selectedIdentityChanged); err != nil {
 		return false, err
 	}
+	if rootsChanged {
+		if s.librariesRevision == 0 {
+			s.librariesRevision = 1
+		}
+		s.librariesRevision++
+	}
 	return rootsChanged, nil
+}
+
+func appendLibraryAddition(libraries []catalog.Root, addition LibraryAddition) ([]catalog.Root, error) {
+	system := protocol.System(strings.TrimSpace(string(addition.System)))
+	cleanPath := filepath.Clean(strings.TrimSpace(addition.Path))
+	if system == "" || cleanPath == "" || cleanPath == "." {
+		return nil, canonicalError(protocol.CodeBadRequest, nil)
+	}
+	ids := make(map[string]bool, len(libraries))
+	for _, root := range libraries {
+		ids[root.ID] = true
+		if addition.OnlyIfSystemMissing {
+			if root.System == system {
+				return libraries, nil
+			}
+		} else if strings.EqualFold(string(root.System), string(system)) && filepath.Clean(root.Path) == cleanPath {
+			return libraries, nil
+		}
+	}
+	id := string(system) + "-main"
+	for n := 2; ids[id]; n++ {
+		id = string(system) + "-main-" + strconv.Itoa(n)
+	}
+	out := make([]catalog.Root, len(libraries), len(libraries)+1)
+	copy(out, libraries)
+	out = append(out, catalog.Root{ID: id, System: system, Path: cleanPath})
+	return out, nil
 }
 
 func (s *Service) mergeTargetAgentsLocked(next []TargetConfig) ([]TargetConfig, error) {

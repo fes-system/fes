@@ -855,3 +855,58 @@ func TestLibraryOverlayPathPrefersExplicitSibling(t *testing.T) {
 		t.Fatalf("derived = %q", derived)
 	}
 }
+
+func TestPatchLibrarySettingsAddLibraryAndRevisionCAS(t *testing.T) {
+	ctx := context.Background()
+	service := newService(
+		Config{
+			Libraries:      []catalog.Root{{ID: "snes-main", System: protocol.SystemSNES, Path: "/private/library/snes"}},
+			RequestTimeout: time.Second, UploadTimeout: 2 * time.Second,
+		},
+		Paths{Staging: "/private/staging"},
+		&fakeServiceCatalog{}, &fakeServiceScanner{}, &fakeServicePreparer{}, &fakeServiceClient{},
+	)
+	if got := service.LibrarySettings().LibrariesRevision; got != 1 {
+		t.Fatalf("initial LibrariesRevision = %d, want 1", got)
+	}
+
+	// OnlyIfSystemMissing is a no-op when snes already has a root.
+	if err := service.PatchLibrarySettings(ctx, LibraryConfigPatch{
+		AddLibrary: &LibraryAddition{System: protocol.SystemSNES, Path: "/private/library/snes-2", OnlyIfSystemMissing: true},
+	}); err != nil {
+		t.Fatalf("AddLibrary OnlyIfSystemMissing: %v", err)
+	}
+	if s := service.LibrarySettings(); len(s.Libraries) != 1 || s.LibrariesRevision != 1 {
+		t.Fatalf("unexpected change on OnlyIfSystemMissing no-op: %+v", s)
+	}
+
+	// Reject combining Libraries and AddLibrary.
+	emptyLibs := []catalog.Root{}
+	var apiErr *protocol.APIError
+	if err := service.PatchLibrarySettings(ctx, LibraryConfigPatch{
+		Libraries:  &emptyLibs,
+		AddLibrary: &LibraryAddition{System: protocol.SystemNES, Path: "/private/library/nes"},
+	}); !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeBadRequest {
+		t.Fatalf("combined Libraries + AddLibrary err = %v, want BAD_REQUEST", err)
+	}
+
+	// Adding a new system increments LibrariesRevision.
+	if err := service.PatchLibrarySettings(ctx, LibraryConfigPatch{
+		AddLibrary: &LibraryAddition{System: protocol.SystemNES, Path: "/private/library/nes"},
+	}); err != nil {
+		t.Fatalf("AddLibrary nes: %v", err)
+	}
+	if s := service.LibrarySettings(); len(s.Libraries) != 2 || s.LibrariesRevision != 2 {
+		t.Fatalf("after AddLibrary nes = %+v", s)
+	}
+
+	// Stale ExpectedLibrariesRevision is rejected.
+	stale := uint64(1)
+	apiErr = nil
+	if err := service.PatchLibrarySettings(ctx, LibraryConfigPatch{
+		Libraries:                 &emptyLibs,
+		ExpectedLibrariesRevision: &stale,
+	}); !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeStaleRevision {
+		t.Fatalf("stale revision err = %v, want STALE_REVISION", err)
+	}
+}

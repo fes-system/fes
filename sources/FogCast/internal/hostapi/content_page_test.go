@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -40,6 +44,20 @@ func (f *contentFake) PatchLibrarySettings(_ context.Context, patch fogcast.Libr
 	defer f.mu.Unlock()
 	if patch.Libraries != nil {
 		f.libraries = append([]catalog.Root(nil), (*patch.Libraries)...)
+	}
+	if patch.AddLibrary != nil {
+		ids := map[string]bool{}
+		for _, root := range f.libraries {
+			ids[root.ID] = true
+			if patch.AddLibrary.OnlyIfSystemMissing && root.System == patch.AddLibrary.System {
+				return nil
+			}
+		}
+		id := string(patch.AddLibrary.System) + "-main"
+		for n := 2; ids[id]; n++ {
+			id = string(patch.AddLibrary.System) + "-main-" + strconv.Itoa(n)
+		}
+		f.libraries = append(f.libraries, catalog.Root{ID: id, System: patch.AddLibrary.System, Path: patch.AddLibrary.Path})
 	}
 	return nil
 }
@@ -353,5 +371,157 @@ func TestContentPageAddsConcurrentNewSystemsWithoutLosingOne(t *testing.T) {
 	wg.Wait()
 	if libraries := fake.LibrarySettings().Libraries; len(libraries) != 3 {
 		t.Fatalf("libraries %+v", libraries)
+	}
+}
+
+func TestContentPageAndLibraryPatchSerializeConcurrentWritesAndRejectStaleRevision(t *testing.T) {
+	previous := contentPageFailureDelay
+	contentPageFailureDelay = 0
+	t.Cleanup(func() { contentPageFailureDelay = previous })
+
+	rootDir := t.TempDir()
+	stateDir := filepath.Join(rootDir, "state")
+	stagingDir := filepath.Join(rootDir, "staging")
+	gamesDir := filepath.Join(rootDir, "games")
+	gbDir := filepath.Join(rootDir, "extra", "gb")
+	snesDir := filepath.Join(rootDir, "extra", "snes")
+	c64Dir := filepath.Join(rootDir, "extra", "c64")
+	for _, dir := range []string{stateDir, stagingDir, gamesDir, gbDir, snesDir, c64Dir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configPath := filepath.Join(rootDir, "config.toml")
+	configText := fmt.Sprintf("base_url = \"http://127.0.0.1:8182\"\ntoken = \"secret\"\nrequest_timeout_seconds = 5\nupload_timeout_seconds = 10\nstate = %q\nstaging = %q\n\n[[libraries]]\nid = \"c64-main\"\nsystem = \"c64\"\nroot = %q\n", stateDir, stagingDir, c64Dir)
+	if err := os.WriteFile(configPath, []byte(configText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	paths := fogcast.Paths{
+		Config:          configPath,
+		Index:           filepath.Join(stateDir, "library.sqlite3"),
+		Staging:         stagingDir,
+		MetadataRoot:    filepath.Join(rootDir, "metadata"),
+		UserLibrary:     filepath.Join(stateDir, "library-user.sqlite3"),
+		LibrarySettings: filepath.Join(stateDir, "library-settings.json"),
+		MediaIndex:      filepath.Join(stateDir, "library-media.sqlite3"),
+		MediaCache:      filepath.Join(rootDir, "media-cache"),
+		CorePackages:    filepath.Join(stateDir, "core-packages"),
+	}
+	service, err := fogcast.Open(t.Context(), paths, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+
+	page, err := NewContentPage(t.Context(), service, gamesDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page.SetPort(8080)
+	contentServer := httptest.NewServer(page.Handler())
+	t.Cleanup(contentServer.Close)
+	apiServer := httptest.NewServer(New(service))
+	t.Cleanup(apiServer.Close)
+
+	contentClient := &contentClient{t: t, server: contentServer}
+	contentClient.login(contentPIN(t, page))
+	hc := hostclient.NewClient(apiServer.URL, apiServer.Client())
+
+	initialSettings, err := hc.LibrarySettings(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if initialSettings.LibrariesRevision != 1 {
+		t.Fatalf("initial LibrariesRevision = %d, want 1", initialSettings.LibrariesRevision)
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 5)
+	for _, target := range []string{
+		"/api/upload?system=sms&name=A.sms",
+		"/api/upload?system=gg&name=B.gg",
+		"/api/upload?system=nes&name=C.nes",
+	} {
+		wg.Add(1)
+		go func(target string) {
+			defer wg.Done()
+			req, reqErr := http.NewRequest(http.MethodPut, contentServer.URL+target, bytes.NewReader([]byte("rom")))
+			if reqErr != nil {
+				errs <- reqErr
+				return
+			}
+			req.Header.Set(contentHeader, "1")
+			req.AddCookie(contentClient.cookie)
+			resp, doErr := contentServer.Client().Do(req)
+			if doErr != nil {
+				errs <- doErr
+				return
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				errs <- fmt.Errorf("upload %s status = %d", target, resp.StatusCode)
+			}
+		}(target)
+	}
+	for _, addition := range []hostclient.LibraryAddition{
+		{System: "gb", Root: gbDir},
+		{System: "snes", Root: snesDir},
+	} {
+		wg.Add(1)
+		go func(addition hostclient.LibraryAddition) {
+			defer wg.Done()
+			if _, patchErr := hc.PatchLibrarySettings(t.Context(), hostclient.LibrarySettingsPatch{
+				AddLibrary: &addition,
+			}); patchErr != nil {
+				errs <- patchErr
+			}
+		}(addition)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := hc.LibrarySettings(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Libraries) != 6 {
+		t.Fatalf("libraries len = %d, want 6: %+v", len(got.Libraries), got.Libraries)
+	}
+	if got.LibrariesRevision <= initialSettings.LibrariesRevision {
+		t.Fatalf("LibrariesRevision = %d, want > %d", got.LibrariesRevision, initialSettings.LibrariesRevision)
+	}
+
+	// A stale full-list rewrite from an older revision must be refused rather
+	// than dropping concurrently registered systems.
+	staleRev := initialSettings.LibrariesRevision
+	staleLibs := []hostclient.LibraryRoot{{ID: "gb-main", System: "gb", Root: gbDir}}
+	_, err = hc.PatchLibrarySettings(t.Context(), hostclient.LibrarySettingsPatch{
+		Libraries:                 &staleLibs,
+		ExpectedLibrariesRevision: &staleRev,
+	})
+	var httpErr *hostclient.HTTPStatusError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusConflict || httpErr.Code != string(protocol.CodeStaleRevision) {
+		t.Fatalf("stale full-list patch err = %v, want 409 STALE_REVISION", err)
+	}
+	if afterStale := service.LibrarySettings().Libraries; len(afterStale) != 6 {
+		t.Fatalf("stale patch modified libraries: %+v", afterStale)
+	}
+
+	// A full-list rewrite at the current revision succeeds.
+	currentRev := got.LibrariesRevision
+	updated, err := hc.PatchLibrarySettings(t.Context(), hostclient.LibrarySettingsPatch{
+		Libraries:                 &staleLibs,
+		ExpectedLibrariesRevision: &currentRev,
+	})
+	if err != nil {
+		t.Fatalf("current-revision full-list patch: %v", err)
+	}
+	if len(updated.Libraries) != 1 || updated.LibrariesRevision != currentRev+1 {
+		t.Fatalf("updated = %+v, want 1 library and revision %d", updated, currentRev+1)
 	}
 }
