@@ -1,6 +1,6 @@
 # Exact fitted reset_pending family, read-only on an independent project copy.
 set base {dreamcast_guest|console|wave_service|reset_pending}
-set copy "$base~DUPLICATE"
+
 set holly {dreamcast_guest|fabric_pll|machine_pll_outclk1}
 set ref {fes_video_inst|video_clock|iopll_0_refclk}
 proc emit {f args} {foreach a $args {if {[regexp {[\t\n]} $a]} {error "unsafe TSV field"}}; puts $f [join $args "\t"]}
@@ -46,20 +46,20 @@ proc atom_inputs {f role a depth seenVar} {
     }
 }
 proc native_atoms {out} {
-    global base copy
+    global base pending_regs
     set f [open [file join $out cmp.tsv] {WRONLY CREAT EXCL}]
     try {
         set found {}
         foreach_in_collection a [get_atom_nodes -matching "$base*"] {
             set name [atom_name $a]
-            if {$name ni [list $base $copy]} {continue}
+            if {$name ni $pending_regs} {continue}
             if {[dict exists $found $name]} {error "ambiguous exact CMP reset atom $name"}
             dict set found $name $a
             emit $f REG $name $a [atom_type $a] [get_atom_node_info -node $a -key LOCATION]
             set seen {}
             atom_inputs $f $name $a 0 seen
         }
-        if {[lsort [dict keys $found]] ne [lsort [list $base $copy]]} {error "incomplete CMP reset family"}
+        if {[lsort [dict keys $found]] ne [lsort $pending_regs]} {error "incomplete CMP reset family"}
     } finally {close $f}
 }
 proc node {value} {get_node_info -name $value}
@@ -86,17 +86,17 @@ proc timing {f model role name kind args} {
     }
 }
 proc native_timing {out} {
-    global base copy holly ref
+    global base pending_regs holly ref
     set f [open [file join $out timing.tsv] {WRONLY CREAT EXCL}]
     try {
         set aps [get_pins -compatibility_mode -nocase -nowarn {*|clrn *|prn *|aclr *|aset *|aload *|asdata}]
         if {![get_collection_size $aps]} {error "empty native async pin census"}
         set regs {}
         foreach_in_collection r [get_registers -nowarn "$base*"] {lappend regs [node $r]}
-        if {[lsort $regs] ne [lsort [list $base $copy]]} {error "changed reset family inventory $regs"}
+        if {[lsort $regs] ne [lsort $pending_regs]} {error "changed reset family inventory $regs"}
         set srcdict {}
         set discoveries {}
-        foreach n [list $base $copy] {
+        foreach n $pending_regs {
             set r [exact reg $n]
             dict set srcdict $n $r
             set cell [get_node_info -cell $r]
@@ -164,7 +164,10 @@ proc native_timing {out} {
         }
     } finally {close $f}
 }
-proc main {project out} {
+proc main {project out family} {
+    global base pending_regs
+    if {$family ne [list $base] && $family ne [list $base "$base~DUPLICATE"]} {error "unknown pending family"}
+    set pending_regs $family
     set project [file normalize $project]
     set out [file normalize $out]
     if {![file isdirectory $out] || [string first "${project}/" "${out}/"]==0} {

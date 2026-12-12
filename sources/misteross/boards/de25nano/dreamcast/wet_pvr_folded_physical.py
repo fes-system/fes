@@ -284,11 +284,20 @@ OPB_TOPOLOGY = (66809, '16b0a146597924d0471e687fbbf654361dbd4ce8daf3f42fded82383
 OPB_CMP = (99, 'cd7469ad4df4364c88462e91dc80a223abb9af22c50d5f53604f67176fbd2a95')
 
 
-def city_paths(rows, nodes, sources, sinks, *, road=False, opb=False):
+DISC_ISP = BASE+'~BLOCK_INPUT_MUX_PASSTHROUGH_X60_Y26_N0_I67_dff'
+DISC_ADVISORIES = (
+    (CITY_TA, '(62, 26)', '12912', '(44, 22)', '24', '312491', ''),
+    (DISC_ISP, '(60, 26)', '7855', '(45, 23)', '16', '128062', ''),
+)
+DISC_CMP = (218, '9166f547c5dbeac29d3cfd25776eb34ac4515ba5a94084593d286d76775083d6')
+DISC_TOPOLOGY = (70952, 'fe8579e481938d30e593a164e88864227efd9dda1047f79a31547dcd7564b485')
+
+
+def city_paths(rows, nodes, sources, sinks, *, road=False, opb=False, disc=False):
     expected = {(corner, role, n, kind) for corner in CORNERS for role in ('from','to','data')
                 for n in nodes for kind in ('setup','hold')}
     minima = {}
-    groups = OPB_ADVISORIES if opb else ROAD_ADVISORIES if road else CITY_ADVISORIES
+    groups = DISC_ADVISORIES if disc else OPB_ADVISORIES if opb else ROAD_ADVISORIES if road else CITY_ADVISORIES
     endpoints = {r[0]: set() for r in groups}
     bypass = ROAD_CARRIER if road or opb else CITY_CARRIER
     for tag, *row in rows:
@@ -325,7 +334,7 @@ def city_paths(rows, nodes, sources, sinks, *, road=False, opb=False):
             if bit==1 and n!=bypass and not ((road or opb) and n==BASE):
                 pins += [bypass+'|d',bypass+'|q']
             if n.startswith(CITY_ABORT+'~'):
-                pins.append(CITY_ABORT+('|datad' if road or opb else '|datae'))
+                pins.append(CITY_ABORT+('|datad' if road or opb or disc else '|datae'))
             pins.append(n+'|d')
             need(a==source and [p for p in points if p in pins]==pins, 'wrong City SOFTRESET data path')
         label = role+'/'+kind
@@ -335,10 +344,13 @@ def city_paths(rows, nodes, sources, sinks, *, road=False, opb=False):
     return {k:str(v) for k,v in minima.items()}
 
 
-def inspect_city(cmp_path, timing_path, advisory_rows, *, road=False, opb=False):
-    need(not (road and opb), 'ambiguous City reset placement')
+def inspect_city(cmp_path, timing_path, advisory_rows, *, road=False, opb=False, disc=False):
+    need(sum((road,opb,disc))<=1, 'ambiguous City reset placement')
     carrier = ROAD_CARRIER if road or opb else CITY_CARRIER
-    if opb:
+    if disc:
+        groups, wiring, topology = DISC_ADVISORIES, DISC_CMP, DISC_TOPOLOGY
+        count, aborts_expected, async_pins = 28, 10, '2688'
+    elif opb:
         groups, wiring, topology = OPB_ADVISORIES, OPB_CMP, OPB_TOPOLOGY
         count, aborts_expected, async_pins = 16, 10, '2706'
     elif road:
@@ -364,7 +376,8 @@ def inspect_city(cmp_path, timing_path, advisory_rows, *, road=False, opb=False)
              all(n.startswith(BASE+'~DUPLICATE') and n.endswith('_dff') for n in receivers),
              'wrong road ISP receiver set')
     else:
-        need(len(cells)==16 and len(receivers)==13 and CITY_ISP in receivers and
+        need(len(cells)==count-aborts_expected and len(receivers)==count-aborts_expected-len(direct) and
+             (DISC_ISP if disc else CITY_ISP) in receivers and
              all(n.startswith(BASE+'~') for n in receivers), 'wrong City ISP receiver set')
     for n in cells.values():
         need(modes[n]=={'BOOL_FF_IS_BYPASSED':str(int(n==carrier)), 'BOOL_IS_LATCH':'0',
@@ -389,7 +402,7 @@ def inspect_city(cmp_path, timing_path, advisory_rows, *, road=False, opb=False)
     for n in nodes:
         need({('cell',n,'tennm_ff' if n in direct else 'tennm_ff_hipi'), ('capture',n,n+'|d'),
               ('clocks',n,BUS), ('async',n,async_pins,'0')} <= exact, 'wrong City clock, D or async fanout')
-    minima = city_paths((r for r in rows if r[0] in ('path','no_path','endpoint')),nodes,sources,sinks,road=road,opb=opb)
+    minima = city_paths((r for r in rows if r[0] in ('path','no_path','endpoint')),nodes,sources,sinks,road=road,opb=opb,disc=disc)
     return {'isp_receivers':sorted(receivers),'abort_receivers':sorted(aborts),'physical_cells':len(cells),
             'timed_paths':(3*count-1)*len(CORNERS)*2,'minimum_ns':minima,'async_loads':0}, {r[0]:sinks[r[0]] for r in advisory_rows}
 
@@ -398,7 +411,44 @@ def city_geometry(net, sinks, *, road=False):
     return mapped_geometry(net,sinks,ROAD_ADVISORIES if road else CITY_ADVISORIES)
 
 
-def mapped_geometry(net, sinks, advisories):
+def disc_packed_inputs(net, report):
+    """Match TimeQuest's DSP input register names to the multiplier that owns them."""
+    from boards.de25nano.dreamcast.signoff import CITY_RAM_REPORTS, fitter_ram_table
+    from boards.de25nano.dreamcast.wet_routes_signoff import DISC_RECORD
+
+    need(report.is_file() and not report.is_symlink(), 'missing or linked DSP packing report')
+    raw = report.read_bytes()
+    need(hashlib.sha256(raw).hexdigest()==CITY_RAM_REPORTS[DISC_RECORD][0], 'changed DSP packing report')
+    header, rows = fitter_ram_table(raw.decode(),'Fixed Point DSP Register Packing Details')
+    need(len(rows)==109 and header[5:7]==['AX/CoefSelA','AY/ScanIn'], 'unexpected DSP packing columns')
+    by_name = {r[0]:r for r in rows}
+    need(len(by_name)==len(rows),'repeated DSP packing row')
+    result = {}
+    def packed(root, index, mode, operands):
+        name = root+f'mult_{index}~DATAOUTA0'
+        need(name in by_name and by_name[name][1:3]==[mode,'partially registered'] and
+             name in net.where and net.raw[net.where[name]:net.where[name]+10]==b'tennm_mac ',
+             'unknown packed multiplier '+name)
+        for column,(role,lo,hi,suffix) in enumerate(operands,5):
+            pins = [root+role+f'[{i}]'+suffix for i in range(hi,lo-1,-1)]
+            # The report can split a bus into ascending and descending ranges.
+            # Compare the exact membership including duplicate names.
+            expected = pins if suffix else [root+role+f'[{lo}..{hi}]']
+            need(sorted(by_name[name][column].split(', '))==sorted(expected),'wrong packed DSP input '+name)
+            for pin in pins:
+                keys(result,pin,name,'packed DSP register')
+    decoder = MACHINE+'renderer.frame|decoder|'
+    for lane,suffix in enumerate(('~_Duplicate0','~_Duplicate','')):
+        for index,(color,level) in enumerate((('face_color','vertex_intensity'),('face_offset','offset_intensity'))):
+            packed(decoder,2*lane+index,'Independent 18x18',
+                   ((color,8*lane,8*lane+7,''),(level,0,8,suffix)))
+    gouraud = MACHINE+'renderer.frame|raster|texture_raster.shared_gouraud|'
+    for index,suffix in ((4,'~_Duplicate'),(9,'')):
+        packed(gouraud,index,'Independent 27x27',(('denominator',0,25,suffix),))
+    return result
+
+
+def mapped_geometry(net, sinks, advisories, *, packed=None):
     """Collapse named TimeQuest endpoints onto the physical atoms of each TMC group."""
     from fractions import Fraction
     buses = {}
@@ -413,6 +463,8 @@ def mapped_geometry(net, sinks, advisories):
                     keys(buses,part.strip()[1:].decode(),owner,'fitted bus output')
 
     def owner_of(label):
+        if packed and label in packed and label not in net.where:
+            return packed[label]
         if label in net.where:
             need(net.raw[net.where[label]:net.where[label]+9].startswith(b'tennm_ff '),'unexpected direct reset sink')
             return label
@@ -666,6 +718,61 @@ class OpbLinks(RoadLinks):
     reads = ((sample,readmux),(snapshot,host+'[26]'),(cmd,RoadLinks.history),(cmd,host+'[26]'))
 
 
+class DiscLinks(RoadLinks):
+    """Fixed TimeQuest argument order for the retimed DMA and sampler placement."""
+    cpu, snapshot, host = CityLinks.cpu, RoadLinks.snapshot, RoadLinks.host
+    ready = G+'controller_sync[1]~DUPLICATE'
+    table = MACHINE+'i2078~0_BLOCK_INPUT_MUX_PASSTHROUGH_X64_Y25_N0_I54_dff'
+    bank = MACHINE+'i2078~1_BLOCK_INPUT_MUX_PASSTHROUGH_X62_Y25_N0_I46_dff'
+    direct = MACHINE+'i2078~1_BLOCK_INPUT_MUX_PASSTHROUGH_X62_Y25_N0_I58_dff'
+    snoop = MACHINE+'i2078~1_C4_X64_Y20_N0_I37_dff'
+    address = MACHINE+'pvr_mem_address[5]~50_C4_X66_Y21_N0_I3_dff'
+    muxes = (table,bank,direct,snoop,address)
+    local = MACHINE+'renderer.frame|local_x[1][22]~RTM'
+    flush = MACHINE+'renderer.direct_flush'
+    lookup = CityLinks.vram+'lookup_issued'
+    texture = MACHINE+'renderer.texture_write_word[17]~.comb'
+    sampler = MACHINE+'renderer.frame|raster|texture_raster.sampler|'
+    active = sampler+'cache|active_address[5]~R6_X55_Y15_N0_I0_dff'
+    add = sampler+'add_81~51_BLOCK_INPUT_MUX_PASSTHROUGH_X41_Y19_N0_I29_dff'
+    destination = MACHINE+'c2dma|destination[24]~DUPLICATE'
+    tables = G+'console|pvr_tables|'
+    ram = tables+'entries_rtl_0|auto_generated|altera_syncram_impl1|ram_block2a7~reg0'
+    sq = cpu+'mem_addr[24]'
+    high, region = sq+'~LRTM', cpu+'mem_addr[27]'
+    beat, idle_capture = MACHINE+'c2dma|beat[1]~RTM_8DUPLICATE', MACHINE+'c2dma|state.IDLE~DUPLICATE'
+    issue = ((high,beat),(region,beat),(high,idle_capture),(region,idle_capture))
+    bus = ((table,local),(bank,local),(bank,snapshot),(direct,local),(direct,flush),(snoop,local),
+           (snoop,lookup),(address,local),(address,texture),(active,address),(destination,address),
+           (bank,flush),(add,address),(tables+'pending',ram),*issue)
+    analyses = (('from','setup'),) + (('from','setup'),('from','hold'))*4 + (
+        ('to','setup'),('to','hold'),('from','hold'),('to','setup'),('from','hold')) + (('to','setup'),)*4
+    dma = (MACHINE+'channel0_owner.PVR_DEVICE~RTM_2',MACHINE+'channel0_owner.PVR_DEVICE~RTM_3',
+           MACHINE+'channel0_owner.SORT_DEVICE',MACHINE+'pvr_dma|beat[2]~RTM_7',
+           *(MACHINE+f'sort_dma|state[{i}]'+('~DUPLICATE' if i in (0,3) else '') for i in range(4)))
+    routing = ((sq,MACHINE+'external_memory.sq_request'),*zip((high,)*8,dma),*zip((region,)*8,dma))
+    pairs = (*bus,*routing)
+    history, profile, loader, cmd = RoadLinks.history, RoadLinks.profile, RoadLinks.loader, RoadLinks.cmd
+    launches = (history,history+'~DUPLICATE',profile,loader,host+'[26]')
+    reads = ((snapshot,host+'[26]'),(cmd,history),(cmd,host+'[26]'))
+    roles = dict(table=table,bank=bank,direct=direct,snoop=snoop,address=address,snapshot=snapshot,
+                 host=host+'[26]',ready=ready,high=high,region=region,sq=sq)
+
+    @classmethod
+    def check_pair(cls, source, sink, kind, points):
+        pin = sink+'|d'
+        if sink==cls.texture:
+            pin = sink+('|ena' if kind=='setup' else '|d')
+        if sink==cls.ram:
+            pin = sink.removesuffix('~reg0')+('|portbre' if kind=='setup' else '|portawe')
+        need(points[-2]==pin, 'wrong disc bus capture pin')
+        inputs = {cls.high:'reduce_nor_0~4xsyn|dataa', cls.region:'reduce_nor_0~4|datac',
+                  cls.sq:'bus_mux|mem_addr[2]~39xsyn|datab'}
+        if source in inputs:
+            name = MACHINE+'system_cpu|'+inputs[source]
+            need(points[2:4]==[name,name.rsplit('|',1)[0]+'|combout'], 'changed SH-4 address decode')
+
+
 # Complete sorted inventories, including intermediate pins. Preserve the
 # independent direction, clock, cone, corner and slack checks below.
 ROAD_REPORTS = {
@@ -684,31 +791,41 @@ OPB_REPORTS = {
 }
 
 
-def road_rows(directory, report, *, opb=False):
+DISC_REPORTS = {
+    'pairs.tsv': (183095, '86529f1d6ab286d5aabc8e0f819fe29c91f7c320b7c61af38ca188d07aada406'),
+    'pins.tsv': (576, '62c8ec155fcd310243d42f526706bf122e0cc6f273969b725c786625e4447fa2'),
+    'readback.tsv': (2498, 'efeb7eb466d26d47d56494a244e5529d26c5d301092ea571686b6f716c80a75b'),
+    'reply.tsv': (1416, 'ae8dbaf86afc142f634521c6c1f0cad3a369aa41e7ddad65537866dd1d724ad7'),
+}
+
+
+def road_rows(directory, report, *, opb=False, disc=False):
     path = directory/report
     need(path.is_file() and not path.is_symlink() and path.stat().st_size<=(50 if opb and report=='pairs.tsv' else 40)*1024*1024,
          'missing, linked or unbounded road '+report)
     lines = path.read_text().splitlines()
-    need(inventory(lines)==(OPB_REPORTS if opb else ROAD_REPORTS)[report], 'changed road '+report)
+    need(inventory(lines)==(DISC_REPORTS if disc else OPB_REPORTS if opb else ROAD_REPORTS)[report], 'changed road '+report)
     for line in lines:
         yield line.split('\t')
 
 
-def road_path(a,z,margin,detail):
+def road_path(a,z,margin,detail, *, disc=False):
     value = Decimal(margin)
     points = detail.split(';')
-    need(value.is_finite() and value>=0 and all(points) and points[:2]==[a,a+'|q'] and points[-1]==z,
+    q = a.removesuffix('~reg0')+'|portbdataout[0]' if disc and a==DiscLinks.ram else a+'|q'
+    need(value.is_finite() and value>=0 and all(points) and points[:2]==[a,q] and points[-1]==z,
          'invalid road margin or path endpoints')
     return points
 
 
-def road_pairs(rows, pairs, *, opb=False):
+def road_pairs(rows, pairs, *, opb=False, disc=False):
     from itertools import product
-    c = OpbLinks if opb else RoadLinks
+    c = DiscLinks if disc else OpbLinks if opb else RoadLinks
     nodes = {n for pair in pairs for n in pair}
     if pairs==c.reads:
         nodes.update(c.launches)
-    clocks = {n:c.cpu_clock if n in (c.send,c.idle) else BUS for n in nodes}
+    cpu = {c.sq,c.region,c.high} if disc else {c.send,c.idle}
+    clocks = {n:c.cpu_clock if n in cpu else BUS for n in nodes}
     analyses = ('setup','hold')
     expected = set(product(CORNERS,('from','to'),nodes,analyses))
     expected.update(product(CORNERS,('paired',),map(str,range(len(pairs))),analyses))
@@ -717,16 +834,25 @@ def road_pairs(rows, pairs, *, opb=False):
     for tag,*row in rows:
         if tag=='clock':
             clock_rows.append(row)
+        elif tag=='no_path' and disc:
+            corner,role,index,kind = row
+            key = corner,role,index,kind
+            need(key in expected and role=='from' and index==c.texture, 'unknown bypass launch')
+            expected.remove(key)
         elif tag=='path':
             corner,role,index,kind,a,z,fc,tc,value,detail = row
             key = corner,role,index,kind
             need(key in expected and {fc,tc}<={BUS,c.cpu_clock}, 'unexpected road path or clock')
             expected.remove(key)
-            points = road_path(a,z,value,detail)
+            points = road_path(a,z,value,detail,disc=disc)
+            if disc:
+                need(a!=c.texture, 'bypassed texture carrier launched timing')
             if role=='paired':
                 need(pairs[int(index)]==(a,z) and (fc,tc)==(clocks[a],clocks[z]) and
                      z in cones[a]['to'] and a in cones[z]['from'], 'wrong paired road capture')
-                if pairs==c.pairs:
+                if disc:
+                    c.check_pair(a,z,kind,points)
+                elif pairs==c.pairs:
                     need(points[-2]==z+'|d','road pair missed D')
                 if a==c.send:
                     need(points[2:4]==[c.cpu+'mem_valid|datad',c.cpu+'mem_valid|combout'],
@@ -750,14 +876,17 @@ def road_pairs(rows, pairs, *, opb=False):
          'incomplete road timing or wrong clock waveform')
     for n,cone in cones.items():
         clock = CLOCK_ROOT.replace('~c1cntr_reg','~c0cntr_reg') if clocks[n]==c.cpu_clock else CLOCK_ROOT
-        need(controls[n,'cell'][0] in ('tennm_ff','tennm_ff_hipi') and controls[n,'clocks']==[clocks[n]]
-             and controls[n,'async']==['2706' if opb else '2707','0'] and 'clk\t'+clock in cone['root'] and
+        ram = disc and n==c.ram
+        types = ('tennm_ram_block',) if ram else ('tennm_ff','tennm_ff_hipi')
+        clock_pin = 'clk0' if ram else 'clk'
+        need(controls[n,'cell'][0] in types and controls[n,'clocks']==[clocks[n]]
+             and controls[n,'async']==['2688' if disc else '2706' if opb else '2707','0'] and clock_pin+'\t'+clock in cone['root'] and
              {item.partition('\t')[2] for item in cone['root']}==cone['from'], 'wrong road pins or async loads')
     return paths, cones
 
 
-def road_bus_paths(paths, crossings, *, opb=False):
-    c = OpbLinks if opb else RoadLinks
+def road_bus_paths(paths, crossings, *, opb=False, disc=False):
+    c = DiscLinks if disc else OpbLinks if opb else RoadLinks
     matched, routing = [], []
     for a,z in c.bus+c.routing:
         i = c.pairs.index((a,z))
@@ -772,26 +901,30 @@ def road_bus_paths(paths, crossings, *, opb=False):
                 matched.append([corner,target,'-'+direction,kind,*entry])
             else:
                 routing.append([corner,a,z,entry[2]])
-    need(len(routing)==(20 if opb else 14) and sorted(routing)==crossings and len(matched)==(68 if opb else 50) and
+    need(len(routing)==(36 if disc else 20 if opb else 14) and sorted(routing)==crossings and len(matched)==(51 if disc else 68 if opb else 50) and
          {tuple(row[4:6]) for row in matched}==set(c.bus), 'incomplete road bus or routing timing join')
     return sorted(matched)
 
 
-def road_reply(rows, pins, cones, *, opb=False):
+def road_reply(rows, pins, cones, *, opb=False, disc=False):
     """Join all five reply launch cones to their FF and RAM capture pins."""
     from itertools import product
     from collections import Counter
-    c = OpbLinks if opb else RoadLinks
+    c = DiscLinks if disc else OpbLinks if opb else RoadLinks
     ports = ('portadatain[0]','portawe')
     kinds = ('setup','hold')
     rams = {c.reply+str(i)+'~reg0' for i in range(32)}
     expected = {(corner,str(i),kind,n,z) for i,n in enumerate(c.launches)
                 for corner,kind,z in product(CORNERS,kinds,cones[n]['to'])}
-    total = 1136 if opb else 1144
-    live = {c.reply+'16~reg0'} if opb else {c.host+'[16]~.comb',c.reply+'16~reg0'}
-    need(len(expected)==total and all(rams<=cones[n]['to'] for n in c.launches[:3]) and
-         cones[c.readmux]['to']==live and
-         cones[c.host+'[26]']['to']=={c.reply+'26~reg0'}, 'wrong road reply load inventory')
+    total = 1416 if disc else 1136 if opb else 1144
+    if disc:
+        need(len(expected)==total and all(rams<=cones[n]['to'] for n in c.launches[:4]) and
+             cones[c.host+'[26]']['to']=={c.reply+'26~reg0'}, 'wrong disc reply load inventory')
+    else:
+        live = {c.reply+'16~reg0'} if opb else {c.host+'[16]~.comb',c.reply+'16~reg0'}
+        need(len(expected)==total and all(rams<=cones[n]['to'] for n in c.launches[:3]) and
+             cones[c.readmux]['to']==live and
+             cones[c.host+'[26]']['to']=={c.reply+'26~reg0'}, 'wrong road reply load inventory')
     worst, links = {}, set()
     for tag,corner,index,kind,a,z,fc,tc,value,detail in rows:
         key = corner,index,kind,a,z
@@ -804,11 +937,15 @@ def road_reply(rows, pins, cones, *, opb=False):
             need(pin==ports[0] or (pin==ports[1] and a==c.loader), 'wrong response RAM input')
             if a==c.loader:
                 worst[corner,kind,z] = (pin,Decimal(value),detail)
-            if a==c.readmux and not opb:
+            if not (disc or opb) and a==c.readmux:
                 need(c.host+'[16]~.comb|d' in points, 'sample missed host bypass')
         else:
             need(pin in ('d','ena'), 'unexpected response FF pin')
         driver = points[-3]
+        if disc and driver.endswith('~cw_la_lab/lab_lut5outb[2]'):
+            need(driver==c.reply.partition('altera_syncram_component')[0]+'i208~0~cw_la_lab/lab_lut5outb[2]' and
+                 points[-4]==driver.partition('~cw_la_lab/')[0]+'|combout', 'unexpected disc response LAB route')
+            driver = points[-4]
         if opb and driver.endswith('~cw_la_lab/laboutt[2]'):
             need(driver==c.reply.partition('altera_syncram_component')[0]+'i208~0~cw_la_lab/laboutt[2]' and
                  points[-4]==driver.partition('~cw_la_lab/')[0]+'|combout', 'unexpected response LAB route')
@@ -819,7 +956,8 @@ def road_reply(rows, pins, cones, *, opb=False):
         need(driver.endswith('|combout'), 'non-LUT response driver')
         links.add((z,pin,driver.removesuffix('|combout')))
     need(not expected and set(worst)==set(product(CORNERS,kinds,rams)) and
-         Counter(item[0] for item in worst.values())=={ports[0]:130 if opb else 158,ports[1]:126 if opb else 98},
+         Counter(item[0] for item in worst.values())=={ports[0]:211 if disc else 130 if opb else 158,
+                                                      ports[1]:45 if disc else 126 if opb else 98},
          'incomplete road reply or changed worst pin')
     selected, timing, minima = set(), {}, {}
     for tag,*row in pins:
@@ -866,3 +1004,23 @@ def road_links(directory, routing, *, opb=False):
             'bus':road_bus_paths(paths,routing,opb=opb),'async_loads':0,'reply':reply,
             'roots':{n:sorted(cones[n]['root']) for n in (c.sample,c.snapshot)},
             'owners':{n:{k:list(inventory(cones[n][k])) for k in ('from','to')} for n in (c.owner,c.copy)}}
+
+
+def disc_links(directory, routing):
+    """Join the retimed address decodes, the C2 diagnostic and the reply FIFO."""
+    c = DiscLinks
+    def rows(name):
+        return road_rows(directory,name,disc=True)
+
+    paths, cones = road_pairs(rows('pairs.tsv'),c.pairs,disc=True)
+    reads, response = road_pairs(rows('readback.tsv'),c.reads,disc=True)
+    need(cones[c.snapshot]==response[c.snapshot] and cones[c.snapshot]['to']=={c.host+'[26]'} and
+         not cones[c.texture]['to'], 'disc diagnostic or bypass has a foreign consumer')
+    history, copy = c.launches[:2]
+    need(response[history]['root']==response[copy]['root'] and
+         c.ready in cones[c.lookup]['from'], 'disc response feedback or lookup controller changed')
+    reply = road_reply(rows('reply.tsv'),rows('pins.tsv'),response,disc=True)
+    controllers = sorted({n for d in cones.values() for n in d['from'] if n.startswith(G+'controller_sync[')})
+    return {'registers':c.roles,'controller':c.ready,'controllers':controllers,'paths':len(paths),
+            'readback_paths':len(reads),'bus':road_bus_paths(paths,routing,disc=True),
+            'async_loads':0,'reply':reply,'roots':{c.snapshot:sorted(cones[c.snapshot]['root'])}}

@@ -1,9 +1,11 @@
-# Only the caller-authenticated fitted copy is read. Both profiles have fixed inventories.
+# Only the caller-authenticated fitted copy is read. Each placement has a fixed inventory.
 load_package atoms
 # Road adds 47 routes, 23 bus pairs, four read pairs and five reply launches.
 set road [expr {[llength $quartus(args)]==109 && [lindex $quartus(args) 2] eq "road"}]
 set opb [expr {[llength $quartus(args)]==126 && [lindex $quartus(args) 2] eq "opb"}]
-set city [expr {$opb || $road || ([llength $quartus(args)]==63 && [lindex $quartus(args) 2] eq "city")}]
+# The disc profile has 55 routes, 35 bus pairs, three read pairs and five launches.
+set disc [expr {[llength $quartus(args)]==139 && [lindex $quartus(args) 2] eq "disc"}]
+set city [expr {$disc || $opb || $road || ([llength $quartus(args)]==63 && [lindex $quartus(args) 2] eq "city")}]
 if {!$city && [llength $quartus(args)] != 2} {error "need project and new reports directory"}
 lassign $quartus(args) project output
 set output [file normalize $output]
@@ -16,6 +18,7 @@ set base {dreamcast_guest|console|machine|pvr_display|soft_reset[1]}
 set prefix {dreamcast_guest|console|machine|pvr_display|soft_reset*}
 set bypass "${base}~.comb"
 set isp "${base}~BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y27_N0_I9_dff"
+if {$disc} {set isp "${base}~BLOCK_INPUT_MUX_PASSTHROUGH_X60_Y26_N0_I67_dff"}
 if {$road || $opb} {
     set bypass "${base}~DUPLICATE.comb"
     set isp $base
@@ -93,7 +96,7 @@ if {$city} {
         if {[regexp {\|renderer\.frame\|aborting~.*_dff$} [node $x]]} {lappend seen [node $x]}
     }
     set regs_seen [lsort $seen]
-    if {[llength $regs_seen]!=($opb ? 16 : ($road ? 21 : 25)) || [llength [lsort -unique $regs_seen]] != [llength $regs_seen]} {error "missing or repeated City SOFTRESET register"}
+    if {[llength $regs_seen]!=($disc ? 28 : ($opb ? 16 : ($road ? 21 : 25))) || [llength [lsort -unique $regs_seen]] != [llength $regs_seen]} {error "missing or repeated City SOFTRESET register"}
 } else {
     foreach_in_collection r [get_registers -nowarn "${base}*"] {lappend seen [node $r]}
     set regs_seen [lsort $seen]
@@ -151,7 +154,8 @@ foreach name $regs_seen {
 flush $stream
 proc timing {stream corner role name kind args} {
     set paths [get_timing_paths -$kind {*}$args -npaths 1]
-    if {$::city && $role eq "from" && $name eq $::bypass} {
+    if {$::city && $role eq "from" && ($name eq $::bypass ||
+        ($::disc && $name eq {dreamcast_guest|console|machine|renderer.texture_write_word[17]~.comb}))} {
         if {[get_collection_size $paths]!=0} {error "bypassed carrier became a launch"}
         emit $stream no_path $corner $role $name $kind
         return
@@ -305,7 +309,7 @@ proc city_cones {stream selected aps} {
     flush $stream
 }
 proc city_routes {directory selected aps} {
-    if {[llength [lsort -unique $selected]]!=($::opb ? 48 : ($::road ? 47 : 60))} {error "missing or duplicate City route group"}
+    if {[llength [lsort -unique $selected]]!=($::disc ? 55 : ($::opb ? 48 : ($::road ? 47 : 60)))} {error "missing or duplicate City route group"}
     set stream [open [file join $directory routes.tsv] {WRONLY CREAT EXCL}]
     city_cones $stream $selected $aps
     foreach_in_collection corner [get_available_operating_conditions] {
@@ -400,7 +404,12 @@ proc road_pins {output} {
     }
     close $stream
 }
-if {$opb} {
+if {$disc} {
+    city_routes $output [lrange $quartus(args) 3 57] $aps
+    road_pairs $output pairs.tsv [lrange $quartus(args) 58 127] {} $aps
+    road_pairs $output readback.tsv [lrange $quartus(args) 128 133] [lrange $quartus(args) 134 end] $aps
+    road_pins $output
+} elseif {$opb} {
     city_routes $output [lrange $quartus(args) 3 50] $aps
     road_pairs $output pairs.tsv [lrange $quartus(args) 51 112] {} $aps
     road_pairs $output readback.tsv [lrange $quartus(args) 113 120] [lrange $quartus(args) 121 end] $aps

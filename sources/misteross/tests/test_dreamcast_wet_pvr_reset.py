@@ -155,6 +155,79 @@ class WetPvrNative(unittest.TestCase):
             with self.assertRaises(ValueError):
                 s.verify_channel_owner(altered, {c.copy}, road_links=links, opb=True)
 
+    def test_disc_needs_both_exact_reset_groups_and_the_correct_carrier(self):
+        from boards.de25nano.dreamcast import wet_pvr_folded_physical as f
+        rows = list(map(list, f.DISC_ADVISORIES))
+        report = drc_row(rows[0]).replace('Low ; 1 ;','Low ; 2 ;') + '; ' + ' ; '.join(rows[1]) + ' ;\n'
+        self.assertEqual(p.advisory(report,city=True,disc=True),rows)
+        for bad in (drc_row(rows[0]),report.replace(rows[1][0],f.BASE),
+                    report.replace(rows[0][2],'1'),report.replace(rows[0][1],'(61, 26)')):
+            with self.assertRaises(ValueError):
+                p.advisory(bad,city=True,disc=True)
+        for flags in ({}, {'road':True}, {'opb':True}, {'road':True,'disc':True}):
+            with self.assertRaises(ValueError):
+                p.advisory(report,city=True,**flags)
+
+    def test_disc_capture_pins_distinguish_texture_mask_and_read_enable(self):
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import DiscLinks as c, MACHINE
+        for sink, pins in ((c.texture, [c.texture+'|ena', c.texture+'|d']),
+                           (c.ram, [c.ram.removesuffix('~reg0')+name for name in ('|portbre', '|portawe')])):
+            for i, kind in enumerate(('setup','hold')):
+                c.check_pair(c.address, sink, kind, [pins[i],sink])
+                with self.assertRaises(ValueError):
+                    c.check_pair(c.address, sink, kind, [pins[1-i],sink])
+        for src, gate in ((c.high,'reduce_nor_0~4xsyn|dataa'),(c.region,'reduce_nor_0~4|datac')):
+            pin = MACHINE+'system_cpu|'+gate
+            points = [src,src+'|q',pin,pin.rsplit('|',1)[0]+'|combout',c.beat+'|d',c.beat]
+            c.check_pair(src,c.beat,'setup',points)
+            points[2] = pin+'~DUPLICATE'
+            with self.assertRaises(ValueError):
+                c.check_pair(src,c.beat,'setup',points)
+
+    def test_disc_bus_join_needs_each_grant_and_both_measurements(self):
+        from boards.de25nano.dreamcast import signoff as s, wet_pvr_folded_physical as f
+        c = f.DiscLinks
+        paths, routing = {}, []
+        # Several paired arcs can target one directional timing report.
+        # Rotate the worst peer over the four corners, retaining each pair.
+        choices = {}
+        for i, (src, dst) in enumerate(c.pairs):
+            direction, kind = c.analyses[i] if i < len(c.bus) else ('to','setup')
+            target = src if direction == 'from' else dst
+            entry = (src,dst,'0.085',c.cpu_clock if src in (c.high,c.region,c.sq) else f.BUS,f.BUS)
+            choices.setdefault((direction,target,kind),[]).append(entry)
+            for corner in f.CORNERS:
+                paths[corner,'paired',str(i),kind] = entry
+        for key, entries in choices.items():
+            for j, corner in enumerate(sorted(f.CORNERS)):
+                entry = entries[j % len(entries)]
+                # At one corner each of the five renderer grants has
+                # a different worst setup sink than its paired path.
+                if j == 3 and key[0] == 'from' and key[2] == 'setup' and key[1] in c.muxes:
+                    entry = (key[1], 'another-sink', *entry[2:])
+                paths[corner,*key] = entry
+                if entry[:2] in c.routing:
+                    routing.append([corner,*entry[:3]])
+        joined = f.road_bus_paths(paths,sorted(routing),disc=True)
+        clients = {s.PVR_MACHINE+'renderer.select_'+n for n in ('direct','port','scene','texture','writer')}
+        grants = dict.fromkeys(c.muxes,clients)
+        links = dict(registers=c.roles, controller=c.ready, paths=736, readback_paths=136, async_loads=0,
+                     reply=dict(pins=512,reply_paths=1416), bus=joined)
+        self.assertEqual(len(s.city_bus_timings(links, grants, disc=True)),51)
+        for bad in (dict(links,paths=728),dict(links,bus=joined[:-1]),dict(links,async_loads=1),
+                    dict(links,reply=dict(pins=512,reply_paths=1136))):
+            with self.assertRaises(ValueError):
+                s.city_bus_timings(bad,grants,disc=True)
+        with self.assertRaises(ValueError):
+            s.city_bus_timings(links,{**grants,c.direct:clients - {s.PVR_MACHINE+'renderer.select_scene'}},disc=True)
+        with self.assertRaises(ValueError):
+            f.road_bus_paths(paths,sorted(routing)[1:],disc=True)
+        key = sorted(f.CORNERS)[0],'paired','0','setup'
+        paths[key] = (*c.bus[0],'0.084',f.BUS,f.BUS)
+        with self.assertRaises(ValueError):
+            f.road_bus_paths(paths,sorted(routing),disc=True)
+
+
     def test_road_fit_needs_matching_record_payload_and_both_reset_groups(self):
         from boards.de25nano.dreamcast import wet_routes_signoff as w
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import ROAD_ADVISORIES

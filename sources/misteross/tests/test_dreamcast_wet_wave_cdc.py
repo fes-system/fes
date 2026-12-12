@@ -364,6 +364,51 @@ class WetWaveCDCTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'unexpected physical request/FIFO release topology'):
             wave.review_request(self.root,road=True)
 
+    def test_disc_single_pending_join_cannot_use_another_layout_or_request_copy(self):
+        from boards.de25nano.dreamcast import signoff, wet_reset as r, wet_routes_signoff as routes
+        pending = dict(controller_receiver=r.DISC_CONTROLLER_COPY, bridge_idle_inputs=sorted(r.DISC_BRIDGE_IDLE),
+                       data_sources=sorted(r.DISC_DATA_ROOTS))
+        physical = dict(drc_binding={'layout':r.DISC_WIDE_LAYOUT}, data_sources=sorted(r.DISC_DATA_ROOTS),
+                        advisory=r.P)
+        timed = dict(request={'source':wave.REQ_BASE,'d':wave.REQ_STAGE0+'|d'},
+                     bulk_live_release=wave.BULK_LIVE_RELEASE,bulk_completion_source=wave.PREFIX+'bulk_completion')
+        host = dict(request_source=wave.REQ_BASE,state_registers=sorted(r.DISC_BRIDGE_IDLE | r.DISC_OWNER_INPUTS))
+        handshake = dict(pending=pending, request_source=wave.REQ_BASE, retimed_host=host,
+                         state_and_level_replicas=[wave.BASE+'~DUPLICATE'],
+                         pending_reset_replicas=sorted(r.DISC_INPUT_COPIES),
+                         bulk_live_release=timed['bulk_live_release'],
+                         bulk_completion_source=timed['bulk_completion_source'])
+        idle = routes.IDLE+routes.COPY
+        mix = dict(verified_bank_bits=144,transitions=576,controller=r.DISC_CONTROLLER_COPY,
+                   validated_source_replicas=[idle])
+        mapping = dict(three_route_register_banks_bits=144,exact_route_output_mappings=432,
+                       timing_rows=3456,validated_source_replicas=[idle])
+        fn = dict(policy=signoff.DiscControllerFunctionalProof.POLICY,active_stage1=[r.DISC_CONTROLLER_COPY],
+                  wave_handshake=handshake,mixer=mix)
+        proofs = {'wave-cdc':{'timed_arcs':timed}, 'reset-roles':{'wide_pending_replica':physical},
+                  'mix-routes':mapping}
+        def verify():
+            signoff.verify_city_wave_join({'function':fn},proofs)
+        verify()
+        for target, key, wrong in (
+            (mix,'controller',signoff.CONTROLLER_READY), (mapping,'timing_rows',3455),
+            (mapping,'validated_source_replicas',[]), (mix,'transitions',432),
+            (physical,'advisory',r.PD), (physical,'data_sources',[]),
+            (pending,'bridge_idle_inputs',[]), (host,'state_registers',[]),
+            (host,'request_source',wave.REQ_COPY), (timed['request'],'source',wave.REQ_COPY),
+            (handshake,'state_and_level_replicas',[wave.BASE+'~DUPLICATE',wave.REQ_COPY]),
+            (handshake,'pending_reset_replicas',[r.P]), (fn,'active_stage1',[]),
+        ):
+            with self.subTest(key=key), patch.dict(target,{key:wrong}), self.assertRaises(signoff.a.BuildError):
+                verify()
+        with self.assertRaises(ValueError):
+            wave.review_paths(self.root,road=True,disc=True)
+        with self.assertRaises(ValueError):
+            r.command('sta',self.root,self.root,single=True)
+        self.assertEqual(r.command('sta',self.root,self.root,wide_pending=True,single=True)[-1],
+                         'single-pending')
+
+
     def test_road_joins_only_the_fitted_reset_and_cdc_sources(self):
         from boards.de25nano.dreamcast import signoff, wet_reset as reset
         idle = wave.REQ_BRIDGE+'host_state.IDLE'

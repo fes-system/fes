@@ -203,10 +203,12 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] eq "controller-re
 
 # b99d has one direct stage-1 LAB and six HIPI copies fed by a bypassed
 # carrier. Time every physical copy, separating both related output clocks.
-if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-ready-replicas controller-ready-city controller-ready-road}} {
+if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-ready-replicas controller-ready-city controller-ready-road controller-ready-disc}} {
+    set ::disc_ready [expr {[lindex $quartus(args) 2] eq "controller-ready-disc"}]
     set ::road_ready [expr {[lindex $quartus(args) 2] eq "controller-ready-road"}]
-    set ::city_ready [expr {$::road_ready || [lindex $quartus(args) 2] eq "controller-ready-city"}]
+    set ::city_ready [expr {$::disc_ready || $::road_ready || [lindex $quartus(args) 2] eq "controller-ready-city"}]
     set ::city_regs {}
+    set ::ready_in {dreamcast_guest|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|lock_sync_inst|dreg[1]}
     set ::idle {dreamcast_guest|console|vram|state.IDLE}
     set ::load {dreamcast_guest|console|machine|renderer.frame|raster|load_context}
     set ::load_copy "${::load}~xsyn_R6_X32_Y23_N0_I5_dff"
@@ -235,6 +237,14 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
         set video "${g}video_memory_reset~0"
         set family [list "$base*" "${g}fabric_reset|sync_regs*" "${g}video_memory_reset*"]
         set pins_to_trace [list "${base}\[1\]~.comb" $video "${video}_Duplicate"]
+        set gates {}
+        if {$::disc_ready} {
+            # Both synchronous clears were folded into the two input LUTs.
+            set gates [list "${g}i14~0" "${g}i14~1" $::idle "$::idle~DUPLICATE" "${g}console|vram|i516"]
+            lappend family {*}$gates [string range $::ready_in 0 end-3]*
+            lappend pins_to_trace {*}$gates
+            lappend gates $::ready_in
+        }
         if {$::road_ready} {
             set aux [list $::idle "$::idle~DUPLICATE" "${g}console|vram|i417" \
                 $::load "$::load~xsyn" $::load_copy]
@@ -249,7 +259,7 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
                 set name [cmp_atom $atom NAME]
                 if {$::road_ready && $name in $aux} {
                     set f $extra
-                } elseif {![string match "$base*" $name] && $name ni [list $release "${release}~_wirecell" $video "${video}_Duplicate"]} {
+                } elseif {$name ni $gates && ![string match "$base*" $name] && $name ni [list $release "${release}~_wirecell" $video "${video}_Duplicate"]} {
                     continue
                 }
                 set kind [cmp_atom $atom TYPE]
@@ -276,7 +286,7 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
                 }
                 foreach o [get_atom_oports -node $atom] {
                     set mask {}
-                    catch {set mask [cmp_pin $atom $o oport lutmask]}
+                    if {!$::disc_ready || $kind ne "FF"} {catch {set mask [cmp_pin $atom $o oport lutmask]}}
                     set sinks [cmp_pin $atom $o oport fanout]
                     row OUTPUT $name $o [cmp_pin $atom $o oport type] [cmp_pin $atom $o oport name] $mask [llength $sinks]
                     if {$name ni $pins_to_trace && !($::city_ready && [string match "$base*" $name])} {continue}
@@ -359,7 +369,7 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
     set release_reg [find reg $release]
     set roots {}
     if {$::city_ready} {
-        if {[dict size $::city_regs] != ($::road_ready ? 7 : 11)} {error "unexpected City controller stage inventory"}
+        if {[dict size $::city_regs] != ($::disc_ready ? 5 : $::road_ready ? 7 : 11)} {error "unexpected City controller stage inventory"}
         foreach root [dict keys $::city_regs] {
             dict set roots $root [find reg $root]
         }
@@ -396,9 +406,19 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
         update_timing_netlist
         set corner [get_operating_conditions_info -display_name $c]
         row CORNER $corner
+        if {$::disc_ready} {
+            set input_reg [find reg $::ready_in]
+            set stage_d [find pin "$stage|d"]
+            foreach k {setup hold} {
+                one_path $out $corner $stage data $clock100 $k $i -from $input_reg -to $stage_d
+                incr i
+                one_path $out $corner $stage reset $clock100 $k $i -from $release_reg -to $stage_d
+                incr i
+            }
+        }
         dict for {root reg} $roots {
             set d [find pin "$root|d"]
-            if {$root eq ($::city_ready && !$::road_ready ? $base : "$base~DUPLICATE")} {
+            if {!$::disc_ready && $root eq ($::city_ready && !$::road_ready ? $base : "$base~DUPLICATE")} {
                 set clear [find pin "$root|sclr"]
             } else {
                 set clear $d

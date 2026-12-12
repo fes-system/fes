@@ -170,7 +170,7 @@ def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pendi
     wide_proof = verify_wide_pending(out, edges, layout=wide_layout) if wide_pending else None
     verify_reset_cones(edges, wide_pending=wide_pending, has_copy=has_copy, pending_sources=pending_sources,
                        area_pending=area_pending, city=wide_layout==CITY_WIDE_LAYOUT, road=wide_layout==ROAD_WIDE_LAYOUT,
-                       opb=wide_layout==OPB_WIDE_LAYOUT)
+                       opb=wide_layout==OPB_WIDE_LAYOUT, disc=wide_layout==DISC_WIDE_LAYOUT)
     physical_sources = None
     if pending_sources:
         path = out/PENDING_SOURCE_REPORT
@@ -181,6 +181,8 @@ def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pendi
     must(table.pop(0)==["corner","role","direction","kind","source","sink","from_clock","to_clock","slack"],
          "wrong TMC schema")
     anchors = (P, PD, WR, F, F_COPY) if has_copy else (P, PD, WR, F)
+    if wide_layout==DISC_WIDE_LAYOUT:
+        anchors = (P, WR, F)
     exp={(c,r,d,k) for c in CORNERS for r in anchors for d in ("-from","-to") for k in ("setup","hold")}
     seen=set(); minima=defaultdict(list)
     for c,r,d,k,s,t,fc,tc,n in table:
@@ -284,8 +286,12 @@ def verify_topology(out, clear_pins):
 
 
 def verify_reset_cones(edges, *, wide_pending=False, has_copy=False, pending_sources=False, area_pending=False,
-                       city=False, road=False, opb=False):
-    if area_pending:
+                       city=False, road=False, opb=False, disc=False):
+    if disc:
+        must(wide_pending and not (city or road or opb or has_copy or pending_sources or area_pending) and
+             not any(reg==PD for reg,_ in edges) and edges[P,'in']==DISC_INPUTS and
+             wide_terminal_digest(edges[P,'out'])==DISC_WIDE_LOADS[P], 'different single pending cone')
+    elif area_pending:
         copies = {P,WAVE_REG+'loader_owner',WAVE_REG+'look|outstanding[1]'}
         inputs = (LOGICAL_PEND_INPUTS - copies) | {name+'~DUPLICATE' for name in copies}
         sealed = WAVE_REG+'group|sealed'
@@ -469,6 +475,31 @@ OPB_INPUTS = (LOGICAL_PEND_INPUTS - OPB_INPUT_COPIES) | {n+'~DUPLICATE' for n in
 OPB_DATA_ROOTS = OPB_INPUTS - {F,WR,MPLL+'~c1cntr_reg'}
 
 
+# The disc placement uses one pending FF. The IDLE, loader-owner and
+# store-queue owner predicates are decoders over retimed FFs. The wave
+# check independently refines all three from synchronous reset.
+DISC_WIDE_LAYOUT = 'physical-city-disc-pending-v1'
+DISC_CONTROLLER_COPY = G+'controller_sync[1]~DUPLICATE'
+DISC_BRIDGE_IDLE = {WAVE_REG+'bridge|host_state.'+n+'~RTM'+suffix
+                    for n,suffixes in (('DRAIN',('','_1','_2','_3')),('IDLE',('',)),('WAIT_REPLY',('','_1')))
+                    for suffix in suffixes} | {WAVE_REG+'storeq|owner.DIRECT~RTM_4'}
+DISC_OWNER_INPUTS = {WAVE_REG+n for n in ('loader_owner~RTM','loader_owner~RTM_1','loader_owner~RTM_2',
+    'storeq|favour_drain~RTM_1','storeq|favour_drain~RTM_3','storeq|owner.DIRECT~RTM_1',
+    'storeq|owner.DIRECT~RTM_2','storeq|owner.DIRECT~RTM_4','storeq|owner.NONE~RTM')}
+DISC_INPUT_COPIES = {WAVE_REG+f'look|outstanding[{i}]' for i in (0,3)} | {
+    WAVE_REG+f'storeq|occupancy[{i}]' for i in range(4)}
+DISC_INPUTS = ((LOGICAL_PEND_INPUTS - DISC_INPUT_COPIES - {G+'controller_sync[1]',WAVE_REG+'bridge|host_state.IDLE',
+                WAVE_REG+'loader_owner',WAVE_REG+'storeq|owner.NONE'}) | DISC_BRIDGE_IDLE | DISC_OWNER_INPUTS |
+               {n+'~DUPLICATE' for n in DISC_INPUT_COPIES} | {DISC_CONTROLLER_COPY})
+DISC_DATA_ROOTS = DISC_INPUTS - {F,WR,MPLL+'~c1cntr_reg'}
+
+
+DISC_WIDE_DRC = (P, '(80, 22)', '9650', '(102, 21)', '15', '152922', '')
+DISC_WIDE_LOADS = {P: (9715, '83a2c40e732e86adc96348c238083a6fb6dcb41efdcdf1d10a3db168d5e568bd')}
+DISC_WIDE_Q = {P: {(WAVE_REG+n,'LCELL_COMB',pin) for n,pin in (
+    ('audio_muted~0','DATAB'),('group|i1916~0','DATAC'),('i14~0','DATAA'))}}
+
+
 def pending_roots(names, city, road=False, opb=False):
     if opb:
         return not (city or road) and names==OPB_INPUTS
@@ -481,6 +512,8 @@ def pending_roots(names, city, road=False, opb=False):
 
 def wide_layout_roles(layout):
     """Keep the physical placement and clear topology independent."""
+    if layout == DISC_WIDE_LAYOUT:
+        return DISC_WIDE_LOADS, DISC_WIDE_Q, False, DISC_WIDE_DRC[1]
     if layout == REPLICATED_CLEAR_LAYOUT:
         return REPLICATED_CLEAR_LOADS, REPLICATED_CLEAR_Q, True, REPLICATED_CLEAR_DRC[0]
     if layout == DIRECT_CLEAR_LAYOUT:
@@ -498,10 +531,11 @@ def wide_layout_roles(layout):
 
 def wide_cmp(cmp, *, layout=None):
     _, q_roles, _, advisory_site = wide_layout_roles(layout)
+    roles = set(q_roles)
     ff={}; nodes={}; qedges=defaultdict(set); out_count={}; inports=defaultdict(dict)
     functions=defaultdict(list); truncated=set()
     for tag,n,*x in rows(cmp):
-        must(n in PENDING_NODES,'unexpected physical reset scope')
+        must(n in roles,'unexpected physical reset scope')
         if tag=='REG':
             must(n not in ff and len(x)==3 and x[2],'invalid FF role record'); ff[n]=x
         elif tag=='NODE':
@@ -521,7 +555,7 @@ def wide_cmp(cmp, *, layout=None):
             truncated.add(n)
         else:
             raise ValueError('unknown CMP row')
-    must(set(ff) == PENDING_NODES and ff[P][0] != ff[PD][0] and ff[P][2] != ff[PD][2] and
+    must(set(ff) == roles and len({ff[n][0] for n in ff}) == len({ff[n][2] for n in ff}) == len(roles) and
          all(kind == 'FF' and re.fullmatch(r'FF_X[0-9]+_Y[0-9]+_N[0-9]+', location)
              for _, kind, location in ff.values()), 'reset replicas do not occupy separate physical FFs')
     must(all(nodes.get((n, atom)) == [n, 'FF'] for n, (atom, _, _) in ff.items()),
@@ -547,17 +581,19 @@ def wide_cmp(cmp, *, layout=None):
     # If fitting duplicates a combinational driver, CMP NODE/IN/FUNC
     # records permit a separate LUT-equivalence follow-up. Don't relax to
     # a shared transitive terminal set: that does not prove a function.
-    must(ni[P] == ni[PD], 'different physical wide reset input driver or polarity')
+    must(all(ni[P] == ni[n] for n in roles), 'different physical wide reset input driver or polarity')
     must(len(ni[P]) == len(WIDE_INPUT_SIGNALS) and {
         port[0]: tuple(port[7:]) for port in ni[P] if port[2:5] == ('0', '0', '0') and port[5]
     } == WIDE_INPUT_SIGNALS, 'wide reset input does not match the reviewed clock/data/synchronous clear')
-    must({n: {tuple(edge[-3:]) for edge in qe[n]} for n in PENDING_NODES} == q_roles and
-         all(len(qe[n]) == len(q_roles[n]) for n in PENDING_NODES), 'unreviewed direct wide reset Q load')
+    must({n: {tuple(edge[-3:]) for edge in qe[n]} for n in roles} == q_roles and
+         all(len(qe[n]) == len(q_roles[n]) for n in roles), 'unreviewed direct wide reset Q load')
     if advisory_site is not None:
         # Match the advisory to the physical role after proving its FF and Q loads.
-        subject = P if layout == ROAD_WIDE_LAYOUT else PD
+        subject = P if layout in (ROAD_WIDE_LAYOUT, DISC_WIDE_LAYOUT) else PD
         x, y = re.fullmatch(r'FF_X([0-9]+)_Y([0-9]+)_N[0-9]+', ff[subject][2]).groups()
         must(f'({x}, {y})' == advisory_site, 'wide pending placement differs from the native advisory')
+    if layout == DISC_WIDE_LAYOUT:
+        must(ff[P][2] == 'FF_X80_Y22_N50', 'unknown disc pending FF site')
     if layout == B99D_WIDE_LAYOUT:
         must({n: ff[n][2] for n in ff} == B99D_WIDE_SITES, 'unknown b99d pending pair FF sites')
     if layout == CITY_WIDE_LAYOUT:
@@ -576,28 +612,29 @@ def wide_terminal_digest(terminals):
 
 def wide_timing(path, *, layout=None):
     loads, _, clear_replica, _ = wide_layout_roles(layout)
+    roles = set(loads)
     cone=defaultdict(set); clocks={}; regs={}; aps={}; async_terms=defaultdict(set)
     async_pins=defaultdict(set); pins=defaultdict(dict); roots=defaultdict(set); counts={}; results={}
     for tag,*x in rows(path):
         if tag=='TQREG':
-            n,kind=x; must(n not in regs and n in PENDING_NODES and kind=='tennm_ff','bad TQ reset FF');regs[n]=kind
+            n,kind=x; must(n not in regs and n in roles and kind=='tennm_ff','bad TQ reset FF');regs[n]=kind
         elif tag=='CLK':
             n,clk,period,wave=x
-            must(n in PENDING_NODES and n not in clocks and clk==H and Decimal(period)==10 and
+            must(n in roles and n not in clocks and clk==H and Decimal(period)==10 and
                  tuple(map(Decimal,wave.split()))==(0,5),'wrong exact reset FF clock')
             clocks[n]=clk
         elif tag in ('INFAN','OUTFAN'):
-            n,v=x;must(n in PENDING_NODES and v and v not in cone[n,tag],'duplicate exact TQ terminal');cone[n,tag].add(v)
+            n,v=x;must(n in roles and v and v not in cone[n,tag],'duplicate exact TQ terminal');cone[n,tag].add(v)
         elif tag=='INPUT_PIN':
-            n,p,s=x;must(n in PENDING_NODES and p.startswith(n+'|') and p not in pins[n],'bad FF pin census');pins[n][p]=s
+            n,p,s=x;must(n in roles and p.startswith(n+'|') and p not in pins[n],'bad FF pin census');pins[n][p]=s
         elif tag=='PIN_ROOT':
             n,p,r=x;must(p in pins[n] and r not in roots[n,p],'bad FF pin root');roots[n,p].add(r)
         elif tag=='ASYNC':
             n,bound,hits=x
-            must(n in PENDING_NODES and n not in aps and int(bound)>0 and int(hits)>=0,'incomplete async census')
+            must(n in roles and n not in aps and int(bound)>0 and int(hits)>=0,'incomplete async census')
             aps[n]=(int(bound),int(hits))
         elif tag=='ASYNC_TERM':
-            n,t=x;must(n in PENDING_NODES and t not in async_terms[n],'duped async terminal');async_terms[n].add(t)
+            n,t=x;must(n in roles and t not in async_terms[n],'duped async terminal');async_terms[n].add(t)
         elif tag=='ASYNC_PIN':
             n,t,pin=x;must(t in async_terms[n] and pin.rsplit('|',1)[-1] in PENDING_ASYNC and pin not in async_pins[n,t],'bad actual async pin')
             async_pins[n,t].add(pin)
@@ -612,11 +649,11 @@ def wide_timing(path, *, layout=None):
             must(len(pts) >= 4 and pts[:2] == [src, src + '|q'], 'missing exact physical Q launch pin')
             if r=='async':
                 origin,p=n.split(' -> ',1)
-                must(origin in PENDING_NODES and p in {v for (o,t),z in async_pins.items() if o==origin for v in z} and
+                must(origin in roles and p in {v for (o,t),z in async_pins.items() if o==origin for v in z} and
                      src==origin and dst in (p,p.rsplit('|',1)[0]) and fc==H and tc in (H,R) and
                      k in ('recovery','removal') and p in pts,'async result missing exact register pin or clock')
             else:
-                must(n in PENDING_NODES and k in ('setup','hold') and fc in (H,R) and tc in (H,R),
+                must(n in roles and k in ('setup','hold') and fc in (H,R) and tc in (H,R),
                      'unexpected reset timing clock or role')
                 if r=='outgoing':
                     peer = dst.removesuffix('|d')
@@ -635,56 +672,62 @@ def wide_timing(path, *, layout=None):
                 else:raise ValueError('unrecognized timing role')
             results[key]=Decimal(slack)
         else:raise ValueError('unknown TimeQuest row')
-    must(set(regs)==set(clocks)==set(aps)==PENDING_NODES and len(set(a for a,_ in aps.values()))==1,'incomplete two-role clock/async inventory')
-    must(all(len(async_terms[n])==aps[n][1] and all(async_pins[n,t] for t in async_terms[n]) for n in PENDING_NODES),
+    must(set(regs)==set(clocks)==set(aps)==roles and len(set(a for a,_ in aps.values()))==1,'incomplete pending clock/async inventory')
+    must(all(len(async_terms[n])==aps[n][1] and all(async_pins[n,t] for t in async_terms[n]) for n in roles),
          'async physical endpoints incomplete')
     pin_roles={}
-    for role in PENDING_NODES:
+    for role in roles:
         must(pins[role]=={role+'|'+s:s for s in ('clk','d','sclr')},'unexpected functional TimeQuest FF input pins')
         pin_roles[role]={s:sorted(roots[role,role+'|'+s]) for s in ('clk','d','sclr')}
         must(pin_roles[role]['clk']==[G+'fabric_pll|machine_pll|tennm_ph2_iopll~c1cntr_reg'] and
              set(pin_roles[role]['sclr'])=={G+'fabric_reset|sync_regs[1]', WR, F_COPY if clear_replica else F},
              'unexpected physical clock or synchronous-clear roots')
-    must(pin_roles[P]==pin_roles[PD],'physical registered pins have different terminal roots')
-    exp={(m,r,n,k) for m in CORNERS for r in ('incoming','outgoing','data') for n in PENDING_NODES for k in ('setup','hold')}
+    must(all(pin_roles[P]==pin_roles[n] for n in roles),'physical registered pins have different terminal roots')
+    exp={(m,r,n,k) for m in CORNERS for r in ('incoming','outgoing','data') for n in roles for k in ('setup','hold')}
     exp|={(m,'async',f'{n} -> {p}',k) for m in CORNERS for (n,_),pp in async_pins.items()
           for p in pp for k in ('recovery','removal')}
     must(set(counts)==set(results)==exp,'timing does not cover every required role/corner/kind')
     must(all(cone[n,'INFAN'] and cone[n,'OUTFAN'] and
-             all(x.startswith(PENDING_SCOPES) for x in cone[n,'OUTFAN']) for n in PENDING_NODES),'unreviewed terminal section')
-    must(cone[P,'INFAN']==cone[PD,'INFAN'] and
-         pending_roots(cone[P,'INFAN'],layout==CITY_WIDE_LAYOUT,layout==ROAD_WIDE_LAYOUT,layout==OPB_WIDE_LAYOUT),
-         'different or unreviewed transitive reset root inventories')
-    must(all(not async_terms[n] for n in PENDING_NODES), 'unreviewed asynchronous wide reset pending load')
-    original_only = cone[P, 'OUTFAN'] - cone[PD, 'OUTFAN']
-    if layout == CITY_WIDE_LAYOUT:
-        must(not original_only and cone[P,'OUTFAN']==PENDING_NODES and
-             set(pin_roles[P]['d'])==CITY_DATA_ROOTS and all(v==(2673,0) for v in aps.values()),
-             'unexpected City pending feedback, D pins or async census')
-    elif layout == OPB_WIDE_LAYOUT:
+             all(x.startswith(PENDING_SCOPES) for x in cone[n,'OUTFAN']) for n in roles),'unreviewed terminal section')
+    must(all(not async_terms[n] for n in roles), 'unreviewed asynchronous wide reset pending load')
+    if layout == DISC_WIDE_LAYOUT:
         seal = WAVE_REG+'group|sealed'
-        must(not original_only and cone[P,'OUTFAN']=={seal,seal+'~DUPLICATE'} and
-             PENDING_NODES<=cone[PD,'OUTFAN'] and set(pin_roles[P]['d'])==OPB_DATA_ROOTS and
-             all(v==(2706,0) for v in aps.values()), 'unexpected OPB pending feedback, D pins or async census')
-    elif layout == ROAD_WIDE_LAYOUT:
-        seal = WAVE_REG+'group|sealed'
-        must(cone[PD,'OUTFAN']=={P,PD,seal,seal+'~DUPLICATE'} and cone[PD,'OUTFAN']<=cone[P,'OUTFAN'] and
-             set(pin_roles[P]['d'])==ROAD_DATA_ROOTS and all(v==(2707,0) for v in aps.values()),
-             'unexpected road pending feedback, D pins or async census')
-    elif layout == B99D_WIDE_LAYOUT:
-        must({P, PD} <= original_only and
-             all(x.startswith(G + 'console|aica|cpu|') for x in original_only - {P, PD}) and
-             wide_terminal_digest(original_only) == B99D_WIDE_ORIGINAL_ONLY,
-             'wide reset original terminal redistribution differs')
+        must(cone[P,'INFAN']==DISC_INPUTS and set(pin_roles[P]['d'])==DISC_DATA_ROOTS and
+             {P,seal,seal+'~DUPLICATE'}<=cone[P,'OUTFAN'] and aps=={P:(2688,0)},
+             'unexpected disc pending feedback, D pins or async census')
     else:
-        must(original_only == ({P, PD} if clear_replica else set()),
-             'wide reset original terminal redistribution differs')
-    for n in PENDING_NODES:
+        must(cone[P,'INFAN']==cone[PD,'INFAN'] and
+             pending_roots(cone[P,'INFAN'],layout==CITY_WIDE_LAYOUT,layout==ROAD_WIDE_LAYOUT,layout==OPB_WIDE_LAYOUT),
+             'different or unreviewed transitive reset root inventories')
+        original_only = cone[P, 'OUTFAN'] - cone[PD, 'OUTFAN']
+        if layout == CITY_WIDE_LAYOUT:
+            must(not original_only and cone[P,'OUTFAN']==roles and
+                 set(pin_roles[P]['d'])==CITY_DATA_ROOTS and all(v==(2673,0) for v in aps.values()),
+                 'unexpected City pending feedback, D pins or async census')
+        elif layout == OPB_WIDE_LAYOUT:
+            seal = WAVE_REG+'group|sealed'
+            must(not original_only and cone[P,'OUTFAN']=={seal,seal+'~DUPLICATE'} and
+                 roles<=cone[PD,'OUTFAN'] and set(pin_roles[P]['d'])==OPB_DATA_ROOTS and
+                 all(v==(2706,0) for v in aps.values()), 'unexpected OPB pending feedback, D pins or async census')
+        elif layout == ROAD_WIDE_LAYOUT:
+            seal = WAVE_REG+'group|sealed'
+            must(cone[PD,'OUTFAN']=={P,PD,seal,seal+'~DUPLICATE'} and cone[PD,'OUTFAN']<=cone[P,'OUTFAN'] and
+                 set(pin_roles[P]['d'])==ROAD_DATA_ROOTS and all(v==(2707,0) for v in aps.values()),
+                 'unexpected road pending feedback, D pins or async census')
+        elif layout == B99D_WIDE_LAYOUT:
+            must({P, PD} <= original_only and
+                 all(x.startswith(G + 'console|aica|cpu|') for x in original_only - {P, PD}) and
+                 wide_terminal_digest(original_only) == B99D_WIDE_ORIGINAL_ONLY,
+                 'wide reset original terminal redistribution differs')
+        else:
+            must(original_only == ({P, PD} if clear_replica else set()),
+                 'wide reset original terminal redistribution differs')
+    for n in roles:
         actual = cone[n, 'OUTFAN']
         must(wide_terminal_digest(actual) == loads[n], 'unreviewed complete wide reset terminal inventory')
     return {'clock':H,'inputs':sorted(cone[P,'INFAN']),'functional_pin_roots':pin_roles[P],
-            'terminal_loads':{n:sorted(cone[n,'OUTFAN']) for n in PENDING_NODES},
-            'async_pins':{n:sorted({p for (o,_),z in async_pins.items() if o==n for p in z}) for n in PENDING_NODES},
+            'terminal_loads':{n:sorted(cone[n,'OUTFAN']) for n in roles},
+            'async_pins':{n:sorted({p for (o,_),z in async_pins.items() if o==n for p in z}) for n in roles},
             'timing_count':len(results),'minimum_ns':{k:str(min(v for key,v in results.items() if key[-1]==k))
                    for k in sorted({key[-1] for key in results})}}
 
@@ -696,18 +739,18 @@ def verify_wide_pending(out, legacy_edges=None, *, layout=None):
     timing = wide_timing(out / 'timing.tsv', layout=layout)
     loads, _, _, _ = wide_layout_roles(layout)
     if legacy_edges is not None:
-        for n in PENDING_NODES:
+        for n in loads:
             must(set(timing['inputs']) == legacy_edges[n, 'in'] and
                  set(timing['terminal_loads'][n]) == legacy_edges[n, 'out'],
                  'legacy wet reset topology disagrees with exact wide pending proof')
     return {
-        'advisory': P if layout==ROAD_WIDE_LAYOUT else PD,
+        'advisory': P if layout in (ROAD_WIDE_LAYOUT,DISC_WIDE_LAYOUT) else PD,
         'clock': timing['clock'],
-        **({'data_sources':timing['functional_pin_roots']['d']} if layout in (CITY_WIDE_LAYOUT,ROAD_WIDE_LAYOUT,OPB_WIDE_LAYOUT) else {}),
-        'physical_sites': {n: cmp['atoms'][n][2] for n in sorted(PENDING_NODES)},
-        'direct_physical_Q_load_counts': {n: len(cmp['direct_physical_Q_edges'][n]) for n in sorted(PENDING_NODES)},
+        **({'data_sources':timing['functional_pin_roots']['d']} if layout in (CITY_WIDE_LAYOUT,ROAD_WIDE_LAYOUT,OPB_WIDE_LAYOUT,DISC_WIDE_LAYOUT) else {}),
+        'physical_sites': {n: cmp['atoms'][n][2] for n in sorted(loads)},
+        'direct_physical_Q_load_counts': {n: len(cmp['direct_physical_Q_edges'][n]) for n in sorted(loads)},
         'terminal_loads': {n: {'count': loads[n][0], 'sha256': loads[n][1]}
-                           for n in sorted(PENDING_NODES)},
+                           for n in sorted(loads)},
         'async_pins': timing['async_pins'],
         'timing_count': timing['timing_count'],
         'minimum_ns': timing['minimum_ns'],
@@ -735,15 +778,17 @@ def report_names(wide_pending, pending_sources=False):
             ({PENDING_SOURCE_REPORT} if pending_sources else set()))
 
 
-def command(tool, project_copy, reports, *, wide_pending=False):
+def command(tool, project_copy, reports, *, wide_pending=False, single=False):
+    must(not single or wide_pending, 'single pending needs the full native proof')
     return [str(tool), "-t", str(HERE / "wet-reset.tcl"), str(project_copy / PROJECT), str(reports),
-            *(["wide-pending"] if wide_pending else [])]
+            *(["single-pending" if single else "wide-pending"] if wide_pending else [])]
 
 
-def wide_pending_advisory(directory, project_copy, record, *, city=False, road=False, opb=False):
+def wide_pending_advisory(directory, project_copy, record, *, city=False, road=False, opb=False, disc=False):
     """Select the additional reviewed evidence, not an admission by rule/name."""
     drc = directory / PROJECT / WIDE_DRC
-    fixed = city or road or opb
+    must(sum((city,road,opb,disc))<=1, 'ambiguous pending fit')
+    fixed = city or road or opb or disc
     if fixed:
         must(drc.is_file() and not drc.is_symlink(), 'missing City pending DRC')
     if not drc.exists():
@@ -752,8 +797,12 @@ def wide_pending_advisory(directory, project_copy, record, *, city=False, road=F
         return None
     data = contents(drc)
     text = data.decode()
-    subject = P if road else PD
-    if opb:
+    subject = P if road or disc else PD
+    if disc:
+        from boards.de25nano.dreamcast.signoff import CITY_RAM_REPORTS
+        drc_sha = CITY_RAM_REPORTS[wet_routes_signoff.DISC_RECORD][1]
+        must(hashlib.sha256(data).hexdigest()==drc_sha and subject in text, 'wrong disc pending DRC')
+    elif opb:
         from boards.de25nano.dreamcast.signoff import CITY_RAM_REPORTS
         drc_sha = CITY_RAM_REPORTS[wet_routes_signoff.OPB_RECORD][1]
         must(not (city or road) and hashlib.sha256(data).hexdigest()==drc_sha and subject in text,
@@ -767,7 +816,10 @@ def wide_pending_advisory(directory, project_copy, record, *, city=False, road=F
         return None
     cols, findings = machine_findings.table(text, 'TMC-20602')
     relevant = [row for row in findings if row[0] == subject]
-    if opb:
+    if disc:
+        must(relevant==[list(DISC_WIDE_DRC)] and not any(row[0]==PD for row in findings),
+             'different disc pending reset advisory')
+    elif opb:
         must(relevant == [list(OPB_WIDE_DRC)] and not any(row[0]==P for row in findings),
              'different OPB pending reset advisory')
     elif road:
@@ -802,7 +854,7 @@ def wide_pending_advisory(directory, project_copy, record, *, city=False, road=F
                  all(digest(root / PROJECT / 'dreamcast' / Path(name).name) == sha
                      for root in (directory, project_copy)), 'changed City wide reset consumer source' if fixed else 'changed b99d wide reset consumer source')
         reviewed_sources = {'reviewed_consumer_sources_sha256': sources}
-        layout = (OPB_WIDE_LAYOUT if opb else ROAD_WIDE_LAYOUT if road else
+        layout = (DISC_WIDE_LAYOUT if disc else OPB_WIDE_LAYOUT if opb else ROAD_WIDE_LAYOUT if road else
                   CITY_WIDE_LAYOUT if city else B99D_WIDE_LAYOUT)
     else:
         layout = (DIRECT_CLEAR_LAYOUT if tuple(relevant[0]) == DIRECT_CLEAR_DRC else
@@ -836,7 +888,8 @@ def selected_fit(directory, project_copy, bindings):
     wide = wide_pending_advisory(directory, project_copy, fields,
                                  city=selected==wet_routes_signoff.CITY_RECORD,
                                  road=selected==wet_routes_signoff.ROAD_RECORD,
-                                 opb=selected==wet_routes_signoff.OPB_RECORD)
+                                 opb=selected==wet_routes_signoff.OPB_RECORD,
+                                 disc=selected==wet_routes_signoff.DISC_RECORD)
     return {"fit_bindings": fit, "build_inputs_sha256": hashlib.sha256(record).hexdigest(),
             **({"wide_pending_advisory": wide} if wide else {})}
 
@@ -847,6 +900,7 @@ def read_reset_roles(fit, output):
     selected = pending_record(fit['fit_bindings'])
     expected = {CITY_WIDE_LAYOUT:wet_routes_signoff.CITY_RECORD,
                 ROAD_WIDE_LAYOUT:wet_routes_signoff.ROAD_RECORD,
+                DISC_WIDE_LAYOUT:wet_routes_signoff.DISC_RECORD,
                 OPB_WIDE_LAYOUT:wet_routes_signoff.OPB_RECORD}.get(advisory.get('layout') if wide else None)
     must(selected==expected,
          'City pending proof and selected hardware disagree')
@@ -919,7 +973,8 @@ def collect(directory, project_copy, output, tool, bindings):
     fit = selected_fit(directory, project_copy, bindings)
     wide = 'wide_pending_advisory' in fit
     inputs = input_digests(tool, wide_pending=wide)
-    argv = command(tool, project_copy, output / "reports", wide_pending=wide)
+    argv = command(tool, project_copy, output / "reports", wide_pending=wide,
+                   single=fit.get("wide_pending_advisory",{}).get("layout")==DISC_WIDE_LAYOUT)
     output.mkdir()
     with (output / "native.log").open("xb") as log:
         subprocess.run(argv, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
@@ -948,7 +1003,8 @@ def verify(directory, project_copy, output, tool, bindings):
     must(output.is_dir() and not output.is_symlink() and {p.name for p in output.iterdir()} == inventory,
          "unexpected wet reset sidecar inventory")
     replica = fabric_clear_replica(directory, project_copy, output, tool) if required else None
-    actual = build_receipt(fit, inputs, command(tool, project_copy, output / "reports", wide_pending=wide),
+    actual = build_receipt(fit, inputs, command(tool, project_copy, output / "reports", wide_pending=wide,
+                   single=fit.get("wide_pending_advisory",{}).get("layout")==DISC_WIDE_LAYOUT),
                            output, result, replica)
     must(json.loads(data) == actual, "wet reset receipt differs from fitted inputs, outputs or command")
     return {"policy": POLICY, "receipt_sha256": hashlib.sha256(data).hexdigest(), **actual["result"]}

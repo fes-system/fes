@@ -34,6 +34,9 @@ ROAD_RECORD = "98b155319f438f5d8a3197cf0322dac892aac57362fe3c6a1e877cb09606d1e0"
 OPB_RBF = "631ddc0eab1007d64b6fb0d0c136f30622c9e4dcc555b2e3d599954f1465368b"
 OPB_RECORD = "7d99252649569a87f5b697daa6428750c10452531d3a30c3b7f8307f5d223a41"
 OPB_BINNER = "cb723b8e39215777f7ab1851658c307b127a96ce761ed5ec365557090212f9e7"
+DISC_RBF = "85f74de5a1808a2cc66fb06e3604db50098521a2a9f2b37145a4de8e3eec25ed"
+DISC_RECORD = "7ad4b7a28616f8c1a3b4a5a09b0231fb6bb1587e1cc25a7b255f614f3954d542"
+DISC_SOURCES = "bc371059beacfac1846440566dbc15fda83f19ca60edeba0f9aadccf05e264c7"
 CITY_DATA = A + "data[3]"
 CITY_COPIES = frozenset({CITY_DATA, A + "data[2]", A + "write_access", OUTPUT_PCM})
 ROAD_DRIVERS = {A + "data[0]": A + "i52635~6", A + "data[2]": A + "i52635~10",
@@ -42,6 +45,15 @@ ROAD_DRIVERS = {A + "data[0]": A + "i52635~6", A + "data[2]": A + "i52635~10",
 OPB_COPIES = {A + name for name in ("data[2]", "data[8]", "data[9]", "data[11]", "lanes[0]")}
 OPB_CONES = "673e4ca0dad67a0b754d5d0b8936c07a2d71eaba3ea0d21512ab9b7394b23d4b"
 OPB_CMP = "cefa24ac3432c98a2098fe284480e55f9951bc9228b5be594135a25e7ec61dd1"
+# For the disc fit, retiming split the ARM/G2 write, enables and data
+# into common control terms and per-bit inputs. Qualify the entire physical
+# inventory here and prove their Boolean feedback in the controller export.
+DISC_MIXER = {
+    "register-cones.tsv": "81d0474866d696b0424d24a93e83d1c6cfe09e2422326f5322bce30de84e09d4",
+    "mixer-cmp.tsv": "0cacc42100e6f49b51154ecfcd07026a010c96fce2a6c623fba68cf5e555746f",
+    "controls.tsv": "7be2e4a01ae7d2aa7be40f3154e81e8e7f1e4cd68a4be9e2877e5e0766a6c44a",
+}
+DISC_DATA = {0: 6, 1: 5, 2: 8, 3: 10, 4: 9, 8: 11, 9: 12, 10: 13, 11: 17}
 COPY = "~DUPLICATE"
 HOLLY_PLL = "dreamcast_guest|fabric_pll|machine_pll|tennm_ph2_iopll"
 NATIVE_DRC = "output_files/golden_top.tq.drc.signoff.rpt"
@@ -98,6 +110,10 @@ def city_record(fit):
     match fit:
         case {"fit": {"artifacts": {"linux-boot.core.rbf": payload}, "build_record_sha256": record},
               "dreamcast_wet_wip_profile": "de25-wet-wip-v1", "city_compiled_sha256": compiled}:
+            if (payload, record) == (DISC_RBF, DISC_RECORD) and isinstance(compiled, dict):
+                inputs = json.dumps(compiled, sort_keys=True, separators=(",", ":")).encode()
+                if hashlib.sha256(inputs).hexdigest() == DISC_SOURCES:
+                    return record
             if isinstance(compiled, dict) and compiled and (payload, record) in (
                     (CITY_RBF, CITY_RECORD), (ROAD_RBF, ROAD_RECORD)):
                 return record
@@ -258,6 +274,23 @@ def opb_inputs(wet, frame, accepted, data, byte):
              "different retimed mixer inputs for " + prefix)
 
 
+def disc_inputs(wet, frame, accepted, index):
+    data = A + f"data[{index}]~RTM"
+    expected = {data + ("DUPLICATE" if index == 2 else ""), data + "_" + str(DISC_DATA[index])}
+    if index < 5:
+        expected.add(A + "data[6]~RTM_2")
+    mask = A + f"lanes[{int(index >= 8)}]~RTM"
+    for cone, prefix, names in (
+        (wet, A + "data[", expected),
+        (wet, (A + "lanes[0]", A + "lanes[1]"), {mask, mask + ("_6" if index < 5 else "_7_Duplicate")}),
+        (wet, A + "write_access", {A + "write_access~RTM" + s for s in ("", "_2", "_3")}),
+        (frame, A + "state.CLEAR", {A + "state.CLEAR~RTM"}),
+        (accepted, OUTPUT_PCM, {OUTPUT_PCM + "~RTM", OUTPUT_PCM + "~RTM_1"}),
+    ):
+        need({n for n in cone if n.startswith(prefix)} == names, "wrong disc mixer terms for " + data)
+    need(A + "state.REGISTERS~RTM" in wet, "retimed MMIO state missing")
+
+
 def inspect(directory, *, fit=None, net=None):
     """Verify three banks and their timings, plus the City output stages if selected."""
     inv = list(tsv(directory/"register-inventory.tsv", ["role", "register", "clocks"]))
@@ -275,13 +308,16 @@ def inspect(directory, *, fit=None, net=None):
     record = city_record(fit)
     city, road = record is not None, record == ROAD_RECORD
     opb = opb_fit(fit)
+    disc = record == DISC_RECORD
     if opb:
         need(net is not None, "OPB mixer needs a fitted functional export")
-        for name, expected in (("register-cones.tsv", OPB_CONES), ("mixer-cmp.tsv", OPB_CMP)):
+    if opb or disc:
+        pins = DISC_MIXER if disc else {"register-cones.tsv": OPB_CONES, "mixer-cmp.tsv": OPB_CMP}
+        for name, expected in pins.items():
             lines = sorted((directory / name).read_bytes().splitlines())
-            need(hashlib.sha256(b"\n".join(lines)).hexdigest() == expected, "changed OPB mixer " + name)
+            need(hashlib.sha256(b"\n".join(lines)).hexdigest() == expected, "changed retimed mixer " + name)
     if city or opb:
-        controls = city_controls(directory / "controls.tsv", road=road or opb)
+        controls = city_controls(directory / "controls.tsv", road=road or opb or disc)
         pairs["accepted_to_mix"] = {(src, dst) for src, sinks in controls.items() for dst in sinks}
     copies = set(OPB_COPIES) if opb else set()
     for lane in range(16):
@@ -295,7 +331,9 @@ def inspect(directory, *, fit=None, net=None):
                      "snapshot is driven by another epoch or lane")
             source_data = f"{A}data[{bit if bit<5 else bit+3}]"
             byte = f"{A}lanes[{int(bit >= 5)}]"
-            if opb:
+            if disc:
+                disc_inputs(cone[w,"from"], cone[f,"from"], cone[a,"from"], bit if bit < 5 else bit+3)
+            elif opb:
                 opb_inputs(cone[w,"from"], cone[f,"from"], cone[a,"from"], source_data, byte)
             else:
                 for root, family in ((source_data, A + "data["), (byte, A + "lanes["),
@@ -303,12 +341,14 @@ def inspect(directory, *, fit=None, net=None):
                     input_role(cone[w, "from"], root, family, copies, city=city, road=road)
                 input_role(cone[a, "from"], OUTPUT_PCM, OUTPUT_PCM, copies, road=road)
             input_role(cone[f, "from"], IDLE, IDLE, copies, road=road)
-            need(A+"state.REGISTERS" in cone[w,"from"], "MMIO capture state missing")
+            if not disc:
+                need(A+"state.REGISTERS" in cone[w,"from"], "MMIO capture state missing")
             pairs["mmio_to_frame"].add((w,f))
             pairs["frame_to_accepted"].add((f,a))
 
     if city:
-        need(copies == (ROAD_DRIVERS.keys() if road else CITY_COPIES), "unexpected City mixer replica inventory")
+        expected = {IDLE} if disc else ROAD_DRIVERS.keys() if road else CITY_COPIES
+        need(copies == expected, "unexpected City mixer replica inventory")
     physical_copies = inspect_copies(directory / "mixer-cmp.tsv", copies, road=road)
     timings = set()
     minima = {}
@@ -334,7 +374,7 @@ def inspect(directory, *, fit=None, net=None):
 
 
 def command(tool, project, reports, *, fit=None):
-    layout = {CITY_RECORD: "city", ROAD_RECORD: "road"}.get(city_record(fit))
+    layout = {CITY_RECORD: "city", ROAD_RECORD: "road", DISC_RECORD: "disc"}.get(city_record(fit))
     if opb_fit(fit):
         layout = "opb"
     return [str(tool), "-t", str(D / "wet-routes.tcl"), str(project), str(reports),

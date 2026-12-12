@@ -67,14 +67,23 @@ CITY_TA = G + 'console|machine|pvr_display|soft_reset[0]'
 CITY_RESET = G + 'console|i433~0'
 
 
-def _export(path, *, city=False, road=False, opb=False):
-    wanted = {n.encode(): n for n in (GPIO, PLL, ASYNC, RELEASE_INV, F0, F1, C0, C1, B0, B1+("~DUPLICATE" if road else ""), RUN, PVR, CPU_RESET)}
+POWER = G+'console|machine|system_cpu|power_reset~0'
+C_DATA0, C_DATA1 = G+'i12~0', G+'i12~1'
+B_DATA0, B_DATA1 = G+'i14~1', G+'i14~0'
+CARRIER = B1+'~.comb'
+ROUTED = B1+'~_Duplicate_3'
+
+
+def _export(path, *, city=False, road=False, opb=False, disc=False):
+    wanted = {n.encode(): n for n in (GPIO, PLL, ASYNC, RELEASE_INV, F0, F1, C0, C1, B0, B1+("~DUPLICATE" if road or disc else ""), RUN, PVR, CPU_RESET)}
     if city:
         del wanted[PVR.encode()]
-        if road or opb:
+        if road or opb or disc:
             clone = CITY_RESET+'_Duplicate'
             wanted[clone.encode()] = clone
-        for n in (CITY_TA,CITY_RESET,CPU_RESET+'xsyn',CPU_RESET+'xsyn_Duplicate'):
+        stages = (POWER, C_DATA0, C_DATA1, B_DATA0, B_DATA1, CARRIER, ROUTED) if disc else (
+            CPU_RESET+'xsyn',CPU_RESET+'xsyn_Duplicate')
+        for n in (CITY_TA,CITY_RESET,*stages):
             wanted[n.encode()] = n
     assigns = {n.encode(): n for n in (CLK, PLL + '~O_LOCK')}
     start = re.compile(rb'(tennm_\w+)\s*#\(')
@@ -143,7 +152,7 @@ def _lut(atom, node, inputs, output, truth):
         need((mask>>index)&1 == truth(*logical),f'changed physical LUT function: {node}')
 
 
-def _check_fit(atoms, assigned, *, city=False, road=False, opb=False):
+def _check_fit(atoms, assigned, *, city=False, road=False, opb=False, disc=False):
     mode,params,ports=atoms[GPIO]
     need(mode=='tennm_sdm_gpio_out' and params=={'bitpos':'15','role':'"user_reset"'} and
          ports=={'gpio_o':CONF},'SDM configuration-reset primitive differs')
@@ -154,7 +163,22 @@ def _check_fit(atoms, assigned, *, city=False, road=False, opb=False):
           'out_clk':PLL+'_OUT_CLK_bus'} and
          assigned=={CLK:PLL+'_OUT_CLK_bus[1]',PLL+'~O_LOCK':PLL+'_LOCK_driver'},
          'clock, PLL reset or lock producer differs')
-    if opb:
+    if disc:
+        _lut(atoms[ASYNC],ASYNC,{'datac':'~'+PLL+'~O_LOCK','datae':'~'+CONF},
+             ASYNC+'~combout',lambda locked,conf: bool(conf or not locked))
+        _lut(atoms[RELEASE_INV],RELEASE_INV,{'datad':'~'+F1},RELEASE_INV+'_combout',lambda f: not f)
+        ready = '~'+B1+'~DUPLICATE_q'
+        _lut(atoms[CITY_RESET],CITY_RESET,{'datab':ready,'datac':'~'+F1,'datad':'~'+C1,'datae':'~'+RUN+'~q'},
+             CITY_RESET+'_combout',lambda b,f,c,run: not (b and f and c and run))
+        clone = CITY_RESET+'_Duplicate'
+        _lut(atoms[clone],clone,{'dataa':'~'+ROUTED+'_q','datab':'~'+RUN+'~q','datac':'~'+F1,'datad':'~'+C1},
+             clone+'_combout',lambda b,run,f,c: b and f and c and run)
+        wdt = '~'+G+'console|machine|system_cpu|wdt|reset_request'
+        _lut(atoms[POWER],POWER,{'datab':ready,'datac':'~'+RUN+'~q','datad':wdt+'[0]',
+             'datae':'~'+F1,'dataf':'~'+C1},POWER+'_combout',lambda b,run,w,f,c: not (b and run and f and c) or w)
+        _lut(atoms[CPU_RESET],CPU_RESET,{'datad':'~'+POWER+'_combout','datae':wdt+'[1]'},
+             CPU_RESET+'_combout',lambda r,w: r or w)
+    elif opb:
         _lut(atoms[ASYNC],ASYNC,{'dataa':'~'+CONF,'datad':'~'+PLL+'~O_LOCK'},
              ASYNC+'~combout',lambda conf,locked: bool(conf or not locked))
         _lut(atoms[RELEASE_INV],RELEASE_INV,{'datae':'~'+F1},RELEASE_INV+'_combout',lambda f: not f)
@@ -220,15 +244,34 @@ def _check_fit(atoms, assigned, *, city=False, road=False, opb=False):
              CPU_RESET+'_combout',lambda run,w0,w1,c,b,f: not(run and c and b and f) or w0 or w1)
     ordinary={'clk':CLK,'asdata':'vcc','aload':'gnd','sload':'gnd','ena':'vcc','sclr1':'gnd',
               'devclrn':'devclrn','devpor':'devpor'}
+    masked = {C0:C_DATA0,C1:C_DATA1,B0:B_DATA0,B1+'~DUPLICATE':B_DATA1} if disc else {}
+    if disc:
+        # The second branch feeds the complementary run gate. It must
+        # sample the same masked D through an always-enabled bypass.
+        for n,d,q in ((CARRIER,B_DATA1+'_combout',CARRIER+'_q'),(ROUTED,CARRIER+'_q',ROUTED+'_q')):
+            mode,params,ports = atoms[n]
+            need(mode=='tennm_ff' and params.get('is_wysiwyg')=='"true"' and
+                 params.get('bypassed','"false"')==('"true"' if n==CARRIER else '"false"') and
+                 set(params)<= {'is_wysiwyg','power_up','bypassed'} and
+                 ports=={**ordinary,'d':d,'q':q,'clrn':'vcc','sclr':'gnd'}, 'wrong routed ready '+n)
     for n,d,q in ((F0,'vcc',F0),(F1,F0,F1),(C0,G+'calibration|r_cal_done_rst_n~q',C0),(C1,C0,C1),
                   (B0,G+'memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|lock_sync_inst|dreg[1]',B0),
-                  ((B1+"~DUPLICATE",B0,B1+"~DUPLICATE_q") if road else (B1,B0,B1)),
-                  (RUN,BOOT+('i459~1xsyn_combout' if city else 'i459~2_combout'),RUN+'~q')):
+                  ((B1+"~DUPLICATE",B0,B1+"~DUPLICATE_q") if road or disc else (B1,B0,B1)),
+                  (RUN,BOOT+('i459~2xsyn_combout' if disc else 'i459~1xsyn_combout' if city else 'i459~2_combout'),RUN+'~q')):
         mode,params,ports=atoms[n]
         asynchronous=n in (F0,F1)
+        if n in masked:
+            gate = masked[n]
+            if n==B1+'~DUPLICATE':
+                _lut(atoms[gate],gate,{'dataa':'~'+d,'datac':'~'+F1},
+                     gate+'_combout',lambda x,f: x and f)
+            else:
+                _lut(atoms[gate],gate,{'datac':'~'+F1,'datae':'~'+d},
+                     gate+'_combout',lambda f,x: x and f)
+            d = gate+'_combout'
         need(mode=='tennm_ff' and params.get('is_wysiwyg')=='"true"' and set(params)=={'is_wysiwyg','power_up'} and
              ports=={**ordinary,'d':d,'q':q,'clrn':'~'+ASYNC+'~combout' if asynchronous else 'vcc',
-                     'sclr':'gnd' if asynchronous else RELEASE_INV+'_combout'},
+                     'sclr':'gnd' if asynchronous or n in masked else RELEASE_INV+'_combout'},
              f'physical FF clock, reset or predecessor differs: {n}')
     target = CITY_TA if city else PVR
     need(atoms[target][0]=='tennm_ff' and atoms[target][2].get('clk')==CLK,
@@ -262,9 +305,10 @@ def _prove_epochs():
     return initial_cases,restart_cases
 
 
-def inspect(project, export_vo=None, *, city=False, road=False, opb=False):
+def inspect(project, export_vo=None, *, city=False, road=False, opb=False, disc=False):
     """Raise qualified ValueError unless the checked fit proves startup."""
     try:
+        need(not disc or (city and not (road or opb)), 'invalid disc startup placement')
         need(not road or city, 'road layout requires City profile')
         need(not opb or (city and not road), 'invalid OPB startup placement')
         project=Path(project)
@@ -277,8 +321,8 @@ def inspect(project, export_vo=None, *, city=False, road=False, opb=False):
                 sources['dreamcast/'+name+'.sv'] = CITY_SOURCES[name]
         for name,value in sources.items():
             need(_path_digest(project/name)==value,f'source or generated reset IP differs: {name}')
-        atoms,assigned,digest=_export(export_vo,city=city,road=road,opb=opb)
-        _check_fit(atoms,assigned,city=city,road=road,opb=opb)
+        atoms,assigned,digest=_export(export_vo,city=city,road=road,opb=opb,disc=disc)
+        _check_fit(atoms,assigned,city=city,road=road,opb=opb,disc=disc)
         initial,restart=_prove_epochs()
         return {'policy':POLICY,'reset_edge_before_observation':True,
                 'source_sha256':sources,'export_vo_sha256':digest,

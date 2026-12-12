@@ -382,6 +382,31 @@ values on bits 16 and 26. The checker leaves unrelated memory outputs
 unconstrained. It checks all 32 reply RAM data inputs and measures
 both data and write enable for each RAM in all four timing corners.
 
+The combined City and disc fit at `32a1804e6` has its own post-fit
+review. Its selector matches the payload, original build record and
+compiled City sources together. The checker verifies the reader revision
+separately. Changes to design inputs, toolchain or evidence identity
+invalidate the saved fit. Replaying the review leaves clocks, constraints
+and the original record unchanged.
+
+Four controller copies trigger endpoint warnings. The review also covers
+the fifth copy that clears the video path. It checks the reset equation at
+both synchronizer data inputs, separates 100 MHz and 200 MHz loads and
+requires all 144 four-corner timing rows. The wave bridge has one pending
+reset register. The state transition check uses the same 31 data sources
+as the placed pins. The HDMI audio, wave and mixer checks use the same
+final export as the controller.
+
+Quartus retimes both CPU arbitration and the mixer write fields. The
+review follows ARM and G2 byte enables, data shifts and feedback through
+the 16 channels. It checks 576 register transitions and 432 connections
+from MMIO capture through frame and accepted metadata to output controls.
+The PVR review joins 35 bus and routing pairs to the worst paths and
+maps packed register inputs back to their eight DSPs through the fitter
+report. The 333 allocated M20Ks include four 1024 × 8 palette banks.
+This layout still requires the complete board, timing and HPS I/O checks
+before package export.
+
 On the 6d area fit, Quartus retimes AICA frame route bit 0 of lane 1. Its
 package review checks the 16 × 9 register-transfer functions on a final
 Verilog export, including simultaneous MMIO writes and frame capture. It

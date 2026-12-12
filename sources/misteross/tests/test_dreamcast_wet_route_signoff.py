@@ -114,6 +114,29 @@ class WetRouteSignoff(unittest.TestCase):
             with self.assertRaisesRegex(BuildError, 'differ from the fitted image'):
                 signoff.city_ram_finding(fit, project, '')
 
+    def test_disc_mixer_checks_each_retimed_field_and_byte_enable(self):
+        frame = {w.A+'state.CLEAR~RTM'}
+        pcm = {w.OUTPUT_PCM+'~RTM', w.OUTPUT_PCM+'~RTM_1'}
+        for bit, index in zip((0,1,2,3,4,8,9,10,11), (6,5,8,10,9,11,12,13,17), strict=True):
+            data = w.A+f'data[{bit}]~RTM'
+            lane = w.A+f'lanes[{int(bit >= 8)}]~RTM'
+            wet = {w.A+'write_access~RTM'+suffix for suffix in ('','_2','_3')}
+            wet.update((w.A+'state.REGISTERS~RTM', data+('DUPLICATE' if bit == 2 else ''),
+                        data+'_'+str(index), lane, lane+('_6' if bit < 5 else '_7_Duplicate')))
+            if bit < 5:
+                wet.add(w.A+'data[6]~RTM_2')
+            w.disc_inputs(wet, frame, pcm, bit)
+            for i, group in enumerate((wet,frame,pcm)):
+                for name in group:
+                    args = [wet,frame,pcm]
+                    args[i] = group - {name}
+                    with self.subTest(bit=bit, missing=name), self.assertRaises(ValueError):
+                        w.disc_inputs(*args, bit)
+            for wrong in ('data[16]~RTM', 'lanes[1]' if bit < 5 else 'lanes[0]', 'write_access'):
+                with self.subTest(bit=bit, extra=wrong), self.assertRaises(ValueError):
+                    w.disc_inputs(wet | {w.A+wrong}, frame, pcm, bit)
+
+
     def test_opb_mixer_requires_all_retimed_inputs_on_each_lane(self):
         write = {w.A + 'write_access~RTM' + i for i in ('', '_2', '_3', '_4', '_5')}
         ready = {w.A + 'state.CLEAR~RTM' + i for i in ('', '_2', '_3', '_4', '_5')}

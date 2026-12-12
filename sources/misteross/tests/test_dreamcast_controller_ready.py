@@ -9,7 +9,7 @@ from unittest.mock import patch
 from boards.de25nano.dreamcast.signoff import (
     ControllerFunctionalProof as f, ControllerPhysicalProof as c, controller_eda_binding,
     ControllerReplicaPhysicalProof as replica, CityControllerPhysicalProof as city,
-    RoadControllerPhysicalProof as road, controller_selection, wet_routes_signoff as routes,
+    RoadControllerPhysicalProof as road, DiscControllerPhysicalProof as disc, controller_selection, wet_routes_signoff as routes,
 )
 from scripts.fes_build_common import BuildError
 
@@ -118,6 +118,31 @@ class ControllerReadyProofTest(unittest.TestCase):
     def test_city_ready_copies_and_reset_truth_table(self):
         self.check_ready(city.FUNCTION, 11, 32768)
         self.check_ready(road.FUNCTION, 7, 2048)
+        self.check_ready(disc.FUNCTION, 5, 512)
+
+    def test_disc_layout_requires_the_right_sources_and_fifth_clear_copy(self):
+        fit = {"fit": {"artifacts": {"linux-boot.core.rbf": routes.DISC_RBF}, "build_record_sha256": routes.DISC_RECORD},
+               "dreamcast_wet_wip_profile": "de25-wet-wip-v1", "city_compiled_sha256": {"city": "compiled"}}
+        text = ("; TMC-20602 - Endpoint Tension ; Low ; 4 ; 0 ;\nStatus: FAIL\n; TMC-20602 - Endpoint Tension ;\n"
+                + "".join("; " + " ; ".join(r) + " ;\n" for r in [c.TMC_COLUMNS, *disc.DRC_ROWS]))
+        self.drc.write_text(text)
+        r = disc.FUNCTION._roles()
+        self.assertEqual(set(r.ACTIVE) - {row[0] for row in disc.DRC_ROWS}, {r.RESET_HIPI})
+        with patch.object(disc, "DRC_SHA", hashlib.sha256(text.encode()).hexdigest()):
+            with self.assertRaises(BuildError):
+                controller_selection(fit, self.drc)
+            with patch.object(routes, "DISC_SOURCES", f._canonical_digest(fit["city_compiled_sha256"])):
+                self.assertEqual(controller_selection(fit, self.drc), disc.selection(disc.DRC_ROWS))
+                for field in ("build_record_sha256", "linux-boot.core.rbf"):
+                    other = copy.deepcopy(fit)
+                    parent = other["fit"] if field == "build_record_sha256" else other["fit"]["artifacts"]
+                    parent[field] = "0"*64
+                    with self.assertRaises(BuildError):
+                        controller_selection(other, self.drc)
+                self.drc.write_text(text.replace("~_Duplicate_2", "~_Duplicate_3"))
+                with self.assertRaises(ValueError):
+                    controller_selection(fit, self.drc)
+
 
     def check_ready(self, cls, count, cases):
         r = cls._roles()
@@ -142,7 +167,18 @@ class ControllerReadyProofTest(unittest.TestCase):
                         base | dict(cout="", shareout="", sumout="", combout=out) | pins)
 
         lut(r.VIDEO, "000F000F000F000F", r.VID_Q, datac="~" + r.RELEASE, datad="~" + r.Q[r.READY])
-        if cls is road.FUNCTION:
+        if cls is disc.FUNCTION:
+            self.assertEqual(r.IDLE_Q, idle + "~q")
+            for n, clrn in ((r.RELEASE, "~" + r.G + "fabric_reset|async_reset_n~combout"), (r.READY_IN, r.RELEASE)):
+                cells[n] = ("tennm_ff", {"is_wysiwyg": '"true"', "power_up": '"dont_care"'},
+                            r.SAFE_FF | {"d": n[:-3]+"[0]", "q": n, "clrn": clrn, "sclr": "gnd"})
+            lut(r.WIRE, "FF00FF00FF00FF00", r.WIRE_Q, datad="~" + r.RELEASE)
+            lut(cls.MASK0, "00000F0F00000F0F", cls.MASK0+"_combout", datac="~" + r.RELEASE, datae="~" + r.READY_IN)
+            lut(cls.MASK1, "0505050505050505", cls.MASK1+"_combout", dataa="~" + r.C0, datac="~" + r.RELEASE)
+            lut(r.VIDEO_CLEAR, "FAFAFAFAFAFAFAFA", r.VCLEAR_Q, dataa="~" + r.Q[r.RESET_HIPI], datac="~" + r.RELEASE)
+            lut(r.TERMINAL, "FFAAFFAAFFAAFFAA", r.TERMINAL + "~combout", dataa="~" + r.VID_Q, datad="~" + r.IDLE_Q)
+            clear_pin, terminal_pin = "dataa", "dataa"
+        elif cls is road.FUNCTION:
             self.assertEqual(r.IDLE_Q, idle + "~q")
             lut(r.WIRE, "F0F0F0F0F0F0F0F0", r.WIRE_Q, datac="~" + r.RELEASE)
             lut(r.VIDEO_CLEAR, "FFFFF0F0FFFFF0F0", r.VCLEAR_Q, datac="~" + r.Q[r.RESET_HIPI], datae="~" + r.RELEASE)
@@ -156,9 +192,14 @@ class ControllerReadyProofTest(unittest.TestCase):
             clear_pin, terminal_pin = "datad", "datac"
         model = ({}, ["data"+k for k in "abcdef"], {(0,0): 0, (0,1): 0, (1,0): 1, (1,1): 0})
         self.assertEqual(len(cls._evaluate(cells, model)), cases)
-        for node, pin, value in ((r.CARRIER, "sclr", "gnd"), (r.HIPI[0], "d", r.C0),
+        mutations = [(r.CARRIER, "sclr", "vcc" if cls.MASKED else "gnd"), (r.HIPI[0], "d", r.C0),
                                  (r.VIDEO, "datad", r.Q[r.READY]), (r.VIDEO_CLEAR, clear_pin, "~" + r.Q[r.READY]),
-                                 (idle + "~DUPLICATE", "d", r.C0), (r.TERMINAL, terminal_pin, r.VID_Q)):
+                                 (idle + "~DUPLICATE", "d", r.C0), (r.TERMINAL, terminal_pin, r.VID_Q)]
+        if cls.MASKED:
+            mutations += [(cls.MASK0, "datac", "gnd"), (cls.MASK1, "dataa", "~" + r.READY_IN),
+                          (r.READY_IN, "clrn", "vcc"), (r.RELEASE, "clk", "gnd"),
+                          (r.RESET_HIPI, "d", r.C0), (r.LAB, "ena", "gnd")]
+        for node, pin, value in mutations:
             other = copy.deepcopy(cells)
             other[node][2][pin] = value
             with self.subTest(node=node), self.assertRaises(ValueError):
