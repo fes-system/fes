@@ -264,6 +264,12 @@ module fes_sh4_fp_arithmetic_tb(input logic clk, output logic finished);
         check(8, 64'h7fef_ffff_ffff_ffff, 0, 64'h7f80_0000, 5);
         check(8, 64'h7ff7_ffff_ffff_ffff, 0, 64'h7fbf_ffff, 0);
         transfer = 7; // FMAC
+        // A zero product plus a zero addend combines all three signs.
+        // Classification must finish before the product columns run.
+        addend = 0;
+        check(0, 64'hbf80_0000, 0, 64'h8000_0000, 0, 4);
+        addend = 32'h8000_0000;
+        check(0, 0, 64'hbf80_0000, 0, 0, 4);
         addend = 32'h3f80_0000;
         check(0, 64'h3fc0_0000, 64'h3fc0_0000, 64'h4050_0000, 0, 15);
         addend = 32'hbf80_0000;
