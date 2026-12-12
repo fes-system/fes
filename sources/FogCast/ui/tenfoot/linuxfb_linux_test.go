@@ -882,7 +882,7 @@ func TestAutoInputHotplugRescanIsBounded(t *testing.T) {
 		t.Fatalf("open gamepad read: %v", err)
 	}
 
-	// Later scans must not open the pad again, and must close every rejected node.
+	// Neither the active pad nor the identified unsupported device needs reopening.
 	now := base.Add(time.Second)
 	for step := 0; step < 5; step++ {
 		now = now.Add(time.Second)
@@ -890,7 +890,7 @@ func TestAutoInputHotplugRescanIsBounded(t *testing.T) {
 			t.Fatalf("rescan %d = %v %v", step, quit, err)
 		}
 	}
-	if gamepadOpens != 1 || otherOpens != 6 || len(inputs.devices) != 1 || inputs.devices[0] != opened {
+	if gamepadOpens != 1 || otherOpens != 1 || len(inputs.devices) != 1 || inputs.devices[0] != opened {
 		t.Fatalf("unbounded rescan pad=%d other=%d devices=%d same=%v", gamepadOpens, otherOpens, len(inputs.devices), len(inputs.devices) == 1 && inputs.devices[0] == opened)
 	}
 	if n := fdsFor(rejected); n != 0 {
@@ -901,7 +901,7 @@ func TestAutoInputHotplugRescanIsBounded(t *testing.T) {
 	if quit, err := inputs.poll(app, now); err != nil || quit {
 		t.Fatalf("repeat poll = %v %v", quit, err)
 	}
-	if gamepadOpens != 1 || otherOpens != 6 {
+	if gamepadOpens != 1 || otherOpens != 1 {
 		t.Fatalf("repeat scan pad=%d other=%d", gamepadOpens, otherOpens)
 	}
 
@@ -912,6 +912,53 @@ func TestAutoInputHotplugRescanIsBounded(t *testing.T) {
 	}
 	if len(inputs.devices) != 0 {
 		t.Fatalf("unplugged devices = %d", len(inputs.devices))
+	}
+	// A replacement can arrive at the same path between two scans.
+	if err := os.Remove(gamepad); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(rejected); err != nil {
+		t.Fatal(err)
+	}
+	pipePad(t, dir, filepath.Base(rejected))
+	if quit, err := inputs.poll(app, now.Add(time.Second)); err != nil || quit {
+		t.Fatalf("replacement poll = %v %v", quit, err)
+	}
+	if otherOpens != 2 || len(inputs.devices) != 1 || inputs.devices[0].path != rejected || len(inputs.rejected) != 0 {
+		t.Fatalf("replacement not detected, opens=%d devices=%d rejected=%v", otherOpens, len(inputs.devices), inputs.rejected)
+	}
+}
+
+func TestAutoInputRetriesIncompleteProbes(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "event0")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opens := 0
+	ins := nativeInputs{automatic: true, dir: dir, openFile: func(path string) (int, error) {
+		opens++
+		if opens == 1 {
+			return -1, unix.EACCES
+		}
+		return unix.Open(path, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	}}
+	defer ins.close()
+	now := time.Now()
+	ins.maybeRescan(nil, now)
+	ins.maybeRescan(nil, now.Add(time.Second)) // Regular file fails EVIOCGBIT.
+	ins.kindOf = func(int) InputKind { return InputNone }
+	ins.maybeRescan(nil, now.Add(2*time.Second))
+	ins.maybeRescan(nil, now.Add(3*time.Second))
+	if opens != 3 || len(ins.rejected) != 1 || fdsFor(path) != 0 {
+		t.Fatalf("opens=%d rejected=%v leaked=%d", opens, ins.rejected, fdsFor(path))
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	ins.maybeRescan(nil, now.Add(4*time.Second))
+	if len(ins.rejected) != 0 {
+		t.Fatal("removed device retained")
 	}
 }
 

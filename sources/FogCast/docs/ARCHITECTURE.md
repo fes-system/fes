@@ -2289,7 +2289,11 @@ capabilities and physical gamepad identity, excluding virtual-bus devices and
 the FogCast virtual gamepad, and seeds startup affinity. Zero supported devices is not
 fatal: the UI paints, and automatic mode rescans evdev about once a second
 with the same classifier so a hotplugged keyboard or gamepad is opened
-without a restart. Unplugging a device drops it without turning held buttons
+without a restart. The display loop closes unsupported nodes and remembers
+completed probes by device, inode and change time. It checks those identities
+on each scan to avoid reopening unchanged nodes. A replacement at the same
+path gets a fresh probe. Open and capability failures retry on the next scan.
+Unplugging a device drops it without turning held buttons
 into synthetic click actions; it releases that device's held input and leaves the UI running. Explicit input paths remain
 strict. It restores the mapped display bytes on normal exit. Pointer input is
 outside this development-testing slice. The framebuffer smoke
