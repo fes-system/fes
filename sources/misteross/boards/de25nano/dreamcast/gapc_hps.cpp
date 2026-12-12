@@ -140,6 +140,8 @@ int main(int argc, char** argv) {
             for (unsigned band : gapc::band_starts)
                 for (const char* name : gapc::activity_names)
                     std::printf(",sh4_b%u_%s", band, name);
+            std::printf(",late_pc_count");
+            for (unsigned i=0; i<gapc::pc_capacity; ++i) std::printf(",late_pc_%u",i);
             std::putchar('\n');
         }
         auto drops = [&] {
@@ -181,6 +183,8 @@ int main(int argc, char** argv) {
                                 for (auto n : band) std::printf(",%u", n);
                             for (const auto& band : r.activity)
                                 for (auto n : band) std::printf(",%u", n);
+                            std::printf(",%u", r.late_pc_count);
+                            for (auto pc : r.late_pc) std::printf(",%u", pc);
                             std::putchar('\n');
                         }
                     }

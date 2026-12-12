@@ -53,7 +53,7 @@ module gapc_packet_tb;
     fes_dreamcast_gap_cpu_profile profile(.published(hist_published),
         .aligned_slot(cpu_bucket),.counts(cpu_profile),.*);
 
-    localparam int PACKET_READY=640, PIN_EDGES=2400;
+    localparam int PACKET_READY=1300, PIN_EDGES=4400;
     logic [5:0] raw_join, prior_join, aligned_join;
     always_ff @(posedge cpu_clk) begin
         prior_join<=cpu_reset ? 0 : raw_join;
@@ -64,10 +64,10 @@ module gapc_packet_tb;
     logic [26:0] fill_word;
     wire join_valid=base_valid || wait_valid || fill_valid;
     wire [26:0] join_raw_word,wait_word;
-    wire [7:0] join_index;
+    wire [8:0] join_index;
     fes_dreamcast_gap_bins #(.BUCKET_BITS(6),.BANDED(1)) joined(
         .clk(cpu_clk),.reset(cpu_reset),.kick,.tick_count,.write_count,.read_ready,.band,.bucket(aligned_join),
-        .read_word(join_read && join_index<192),.read_index(join_index),
+        .read_word(join_read && join_index<192),.read_index(join_index[7:0]),
         .word_valid(base_valid),.word_count(join_raw_word));
     fes_dreamcast_gap_bins #(.BUCKET_BITS(2),.BANDED(1)) wait_bins(
         .clk(cpu_clk),.reset(cpu_reset),.kick,.tick_count,.write_count,.read_ready,.band,
@@ -77,23 +77,27 @@ module gapc_packet_tb;
     assert property (@(posedge cpu_clk) disable iff(cpu_reset) !hist_timeout);
     bit select_trace;
     int bad_fixture;
-    // Independent one-cycle response for the last twelve words. The real
+    logic [26:0] late_outside;
+    // Independent one-cycle response for fills and sample population. The real
     // simultaneous event histogram is exercised by gapc_join_tb.
     always_ff @(posedge cpu_clk) begin
         fill_valid<=!cpu_reset && join_read && join_index>=204;
         if (join_read) begin
+            if (join_index==129) late_outside<=join_raw_word;
             case (join_index)
                 204: fill_word<=hist_cycles<27'(BAND) ? hist_cycles : 27'(BAND);
                 208: fill_word<=hist_cycles<=27'(BAND) ? 0 :
                     hist_cycles<27'(2*BAND) ? hist_cycles-27'(BAND) : 27'(BAND);
                 212: fill_word<=hist_cycles<=27'(2*BAND) ? 0 : hist_cycles-27'(2*BAND);
+                216: fill_word<=late_outside+27'(bad_fixture==8);
                 default: fill_word<=0;
             endcase
         end
     end
-    wire [26:0] join_word=fill_valid ? fill_word+27'(bad_fixture==5 && fill_word!=0) :
+    wire [26:0] hist_data=fill_valid ? fill_word+27'(bad_fixture==5 && fill_word!=0) :
                            wait_valid ? wait_word+27'(bad_fixture==6 && wait_word!=0) :
                                       join_raw_word+27'(bad_fixture==4 && join_raw_word!=0);
+    wire [31:0] join_word=32'(hist_data);
     bit [7:0] selected_index,trace_index;
     wire [31:0] trace_value;
     logic [7:0][26:0] transported;
@@ -126,7 +130,7 @@ module gapc_packet_tb;
 
     bit measuring;
     int samples, owners[8], profile_words[16];
-    int joined_words[216];
+    int joined_words[473];
     int total_slots,physical_edges;
     logic [31:0] old_first;
     function automatic int priority_class;
@@ -226,12 +230,13 @@ module gapc_packet_tb;
         end
         select_slot(8'h8c); #1ps; assert(trace_value==0);
         repeat(2) begin select_slot(8'h8d); #1ps; assert(trace_value==0); end
+        joined_words[216]=joined_words[128];
         foreach(joined_words[i]) begin
             select_slot(8'h8d);
             #1ps;
             assert(trace_value==32'(joined_words[i])) else $fatal(1,"joined band/bucket %0d",i);
         end
-        select_slot(8'h8c); #1ps; assert(trace_value==218);
+        select_slot(8'h8c); #1ps; assert(trace_value==475);
         select_slot(8'hb3);
         #1ps;
         assert(trace_value==lease);
@@ -297,7 +302,7 @@ module gapc_packet_tb;
         select_slot(8'hb1);
         select_slot(8'hb3); #1ps;
         assert(trace_value==0) else $fatal(1,"released publication offered again");
-        for(int i=1;i<=7;i++) begin
+        for(int i=1;i<=8;i++) begin
             bad_fixture=i;
             frame(0);
             repeat(PACKET_READY) @(negedge holly_clk);
@@ -331,11 +336,11 @@ module gapc_packet_tb;
         repeat(PACKET_READY) @(negedge holly_clk);
         check_packet(5);
         $display("PASS host snapshot bank overlap, %0d concurrent reads/writes",simultaneous);
-        $display("PASS true 200/100 windows, %0d exact CPU slots, three bands, pin expiry/reset and seven rejected corrupt packets",total_slots);
+        $display("PASS true 200/100 windows, %0d exact CPU slots, three bands, pin expiry/reset and eight rejected corrupt packets",total_slots);
         $finish;
     end
     initial begin
-        #160000ns;
+        #320000ns;
         $fatal(1,"timeout");
     end
 endmodule

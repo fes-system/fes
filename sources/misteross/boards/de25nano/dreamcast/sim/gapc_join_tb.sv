@@ -39,8 +39,11 @@ module gapc_join_tb;
         .cpu_bus_active(sq_probe_active),.bus_fetch(1'b0),.bus_sq(1'b1),
         .mem_region(sq_probe_region),.take_interrupt(1'b0),.nmi_ready(1'b0),
         .raw_roles(sq_probe_roles),.irq_take(),.sleep_exit());
+    logic [31:0] retired_pc;
+    always_ff @(posedge cpu_clk)
+        retired_pc<=cpu_roles[6] && cpu_detail==0 ? 32'h8c123456 : 32'h8c12cb98;
     localparam int BAND=6;
-    localparam int PACKET_READY=640;
+    localparam int PACKET_READY=1300;
     fes_dreamcast_gap_related #(.JOIN_BAND_CYCLES(BAND),.MAX_CYCLES(64)) dut(
         .holly_events(4'b0),.irq_take(1'b0),.vblank(1'b0),.other(1'b0),.sleep_exit(1'b0),.*
     );
@@ -180,7 +183,7 @@ module gapc_join_tb;
         accepted_start=0; wram_phase=0; wram_tag=0; cpu_wram=0; cpu_roles=0; cpu_ifill=0;
         repeat(PACKET_READY) pause_bus();
         read_slot(8'hb0); assert(trace_value==32'h47504a32);
-        read_slot(8'hb7); assert(trace_value==32'h50494631);
+        read_slot(8'hb7); assert(trace_value==32'h4c504331);
         check_health(1,0,0,0,0,1,1); // health does not consume this publication
         read_slot(8'hb1); assert(trace_value==1) else $fatal(1,"TA reset canceled the gap");
         read_slot(8'hb5); assert(trace_value==1); // writer request
@@ -193,8 +196,11 @@ module gapc_join_tb;
             assert(trace_value==32'(expected[i])) else $fatal(1,"joined slot %0d got %0d expected %0d",
                                                            i,trace_value,expected[i]);
         end
+        read_slot(8'h8d); assert(trace_value==1); // only the last outside retirement
+        read_slot(8'h8d); assert(trace_value==32'h8c123457);
+        repeat (255) begin read_slot(8'h8d); assert(trace_value==0); end
         read_slot(8'h8d); assert(trace_value==0); // overread cannot alias a legacy word
-        read_slot(8'h8c); assert(trace_value==219);
+        read_slot(8'h8c); assert(trace_value==476);
         read_slot(8'hb2);
 
         // The original health reader stops after five words and cannot arm.
@@ -362,7 +368,7 @@ module gapc_join_tb;
         $finish;
     end
     initial begin
-        #65000ns;
+        #150000ns;
         $fatal(1,"timeout");
     end
 endmodule

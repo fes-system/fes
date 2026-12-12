@@ -41,7 +41,21 @@ inline constexpr std::array<const char*,6> activity_names{
     "ifill_started", "ifill_completed", "ifill_cancelled",
 };
 inline constexpr unsigned fill_band_words=activity_names.size()-FillStarted+1;
-inline constexpr unsigned joined_stream_words=2+band_starts.size()*(joined_band_words+data_wait_band_words+fill_band_words);
+inline constexpr unsigned pc_stride=8192, pc_capacity=256;
+inline constexpr unsigned joined_stream_words=2+band_starts.size()*(joined_band_words+data_wait_band_words+fill_band_words)
+                                             +1+pc_capacity;
+// Reproduce the position chosen in the last (possibly partial) block.
+// The published sequence increments only when the interval closes.
+constexpr unsigned pc_sample_count(std::uint32_t sequence, std::uint32_t population) {
+    std::uint32_t x=(sequence-1u)|0x80000000u;
+    for (unsigned i=0;i<pc_capacity;++i) {
+        x^=x<<13;
+        x^=x>>17;
+        x^=x<<5;
+        if (i*pc_stride+(x&(pc_stride-1))>=population) return i;
+    }
+    return pc_capacity;
+}
 struct Record {
     std::uint32_t ordinal, done_request, holly_ticks, sequence, lease, dropped;
     std::array<std::uint32_t, 8> owner_cpu_slots{}; // each two slots represent one Holly edge
@@ -52,6 +66,8 @@ struct Record {
     std::array<std::array<std::uint32_t, sh4_detail_names.size()>,band_starts.size()> sh4_detail_cpu{};
     std::array<std::array<std::uint32_t, data_wait_names.size()>,band_starts.size()> data_wait_cpu{};
     std::array<std::array<std::uint32_t, activity_names.size()>,band_starts.size()> activity{};
+    unsigned late_pc_count=0;
+    std::array<std::uint32_t,pc_capacity> late_pc{};
 };
 struct ReadMisses {
     std::uint32_t no_publication=0, lost_pin=0;
@@ -215,8 +231,8 @@ template<class Mmio> void verify_aperture(Mmio& io) {
     if (io.read(0x30)!=0x47504a32)
         throw std::runtime_error("not the GPJ2 SH-4 detail aperture");
     io.write(0x2c, 0x474350b7); // unpinned capability, before acquiring the record
-    if (io.read(0x30)!=0x50494631)
-        throw std::runtime_error("GPJ2 callback and I-cache capture requires the unpinned PIF1 extension");
+    if (io.read(0x30)!=0x4c504331)
+        throw std::runtime_error("GPJ2 late PC sampling requires the unpinned LPC1 extension");
 }
 template<class Mmio> std::optional<Record> poll_once(Mmio& io, ReadMisses& misses) {
     verify_aperture(io);
@@ -321,6 +337,21 @@ template<class Mmio> std::optional<Record> poll_once(Mmio& io, ReadMisses& misse
             high=std::max(high,balance);
         }
         invalid_bins|=high-low>1;
+        const auto population=read(0x8d);
+        invalid_bins|=population!=r.activity.back()[Outside];
+        r.late_pc_count=pc_sample_count(r.sequence,population);
+        for (unsigned i=0;i<pc_capacity;++i) {
+            const auto word=read(0x8d);
+            if (i>=r.late_pc_count) {
+                invalid_bins|=word!=0;
+                continue;
+            }
+            const auto pc=word&~1u;
+            // Shared helper addresses can legitimately have another caller.
+            invalid_bins|=!(word&1) || (pc>=0x8c12cb98 && pc<=0x8c12cbb2)
+                                    || (pc>=0x8c12cbb8 && pc<=0x8c12cbbe);
+            r.late_pc[i]=pc;
+        }
         invalid_bins|=read(0x8c)!=joined_stream_words;
         const auto still_held = read(0xb3);
         r.dropped=read(0xb2);

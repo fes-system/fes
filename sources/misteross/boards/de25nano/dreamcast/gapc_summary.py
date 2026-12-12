@@ -4,7 +4,7 @@
 import argparse
 import csv
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from statistics import mean, median
 
 STARTS = (0, 75, 150)
@@ -14,6 +14,50 @@ DETAIL_GROUPS = {"fpu_wait": "fp_", "other_cpu": "core_"}
 WAIT_NAMES = {"wait_cache_return", "wait_refill_handoff", "wait_request_setup"}
 ACTIVITY = ("retire_callback", "retire_outside", "callback_entries",
             "ifill_started", "ifill_completed", "ifill_cancelled")
+PC_STRIDE, PC_CAPACITY = 8192, 256
+PC_FIELDS = tuple(f"late_pc_{i}" for i in range(PC_CAPACITY))
+
+
+def late_pcs(row, line):
+    """Reconstruct which outside retirements were selected before the cut."""
+    population = int(row["sh4_b150_retire_outside"])
+    seq = int(row["sequence"])
+    if not 0 <= seq <= 0xffffffff:
+        raise ValueError(f"invalid GPJ2 sequence at line {line}")
+    x = ((seq - 1) & 0xffffffff) | 0x80000000
+    result = []
+    for i, field in enumerate(PC_FIELDS):
+        x ^= (x << 13) & 0xffffffff
+        x ^= x >> 17
+        x ^= (x << 5) & 0xffffffff
+        pc = int(row[field])
+        if i * PC_STRIDE + (x & (PC_STRIDE - 1)) < population:
+            if (not 0 <= pc <= 0xffffffff or pc & 1 or 0x8c12cb98 <= pc <= 0x8c12cbb2
+                    or 0x8c12cbb8 <= pc <= 0x8c12cbbe):
+                raise ValueError(f"invalid GPJ2 outside PC at line {line}")
+            result.append(pc)
+        elif pc:
+            raise ValueError(f"stale GPJ2 PC sample at line {line}")
+    if len(result) != int(row["late_pc_count"]):
+        raise ValueError(f"wrong GPJ2 PC sample count at line {line}")
+    return population, result
+
+
+def pc_report(rows):
+    # A truncated prefix is unsuitable for a whole-band comparison.
+    complete = [(n, pcs) for n, pcs in rows if n <= PC_CAPACITY * PC_STRIDE]
+    pcs = Counter(pc for _, samples in complete for pc in samples)
+    pages = Counter()
+    for pc, count in pcs.items():
+        pages[pc & ~4095] += count
+    return {
+        "complete_windows": len(complete),
+        "truncated_windows_excluded": len(rows) - len(complete),
+        "outside_retired": sum(n for n, _ in complete),
+        "sample_count": sum(pcs.values()),
+        "top_pc_samples": {f"{pc:08x}": n for pc, n in pcs.most_common(20)},
+        "page_samples_4k": {f"{pc:08x}": n for pc, n in pages.most_common()},
+    }
 
 
 def activity_report(rows, names):
@@ -77,6 +121,9 @@ def summarize(source):
     detail_header = {name for name in header if name.startswith("sh4_b")}
     wait_names = {name for name in detail_names if name.startswith("wait_")}
     events = set(detail_names).intersection(ACTIVITY)
+    pc_fields = {name for name in header if name.startswith("late_pc_")}
+    if pc_fields and (pc_fields != {"late_pc_count", *PC_FIELDS} or not events or "sequence" not in header):
+        raise ValueError("incomplete GPJ2 late PC header")
     if events and (events != set(ACTIVITY) or not wait_names or "retire" not in names):
         raise ValueError("incomplete GPJ2 callback and I-cache detail header")
     if wait_names and (wait_names != WAIT_NAMES or "core_data_wait_internal" not in detail_names):
@@ -90,6 +137,7 @@ def summarize(source):
     ):
         raise ValueError("incomplete GPJ2 SH-4 detail header")
     by_epoch = defaultdict(list)
+    pc_rows = defaultdict(list)
     last_lease = 0
     for row in reader:
         if None in row or any(v is None for v in row.values()):
@@ -127,6 +175,8 @@ def summarize(source):
                         raise ValueError(f"GPJ2 impossible I-cache fills at line {reader.line_num} band {band} ms")
                 detail.append(bins)
             remaining -= need
+        if pc_fields:
+            pc_rows[epoch].append((ticks, late_pcs(row, reader.line_num)))
         by_epoch[epoch].append((ticks, dropped, data, detail))
     if not by_epoch:
         raise ValueError("no complete GPJ1 intervals")
@@ -166,6 +216,13 @@ def summarize(source):
             if events:
                 epochs[epoch]["activity_whole_gap"] = activity_report(totals, detail_names)
                 epochs[epoch]["activity_by_gap_duration"] = compare_gaps(rows, totals, detail_names)
+                if pc_fields:
+                    epochs[epoch]["outside_pc_after_150_ms"] = {
+                        "stride": PC_STRIDE,
+                        "all": pc_report([v for _, v in pc_rows[epoch]]),
+                        "180_to_under_190_ms": pc_report([v for t, v in pc_rows[epoch] if 18_000_000 <= t < 19_000_000]),
+                        "at_least_220_ms": pc_report([v for t, v in pc_rows[epoch] if t >= 22_000_000]),
+                    }
     return {"scope": "Exclusive GPJ1 CPU slots. Do not add the independent legacy AXI/SQ marginals.",
             "mailbox_epochs": epochs}
 

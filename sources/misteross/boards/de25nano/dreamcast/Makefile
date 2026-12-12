@@ -206,6 +206,10 @@ test-gapc: test-gapc-sh4
 		-Wno-DECLFILENAME -Wno-PINCONNECTEMPTY --Mdir "$(BUILD)/gapc-join" \
 		sim/gapc_join_tb.sv gapc_roles.sv fes_dreamcast_gap_related.sv $(GAPC_TEST_RTL)
 	"$(BUILD)/gapc-join/Vgapc_join_tb"
+	$(VERILATOR) $(VERILATOR_WAIVERS) $(GAPC_TEST_FLAGS) --top-module gapc_late_pc_tb \
+		-Wno-DECLFILENAME -Wno-PINCONNECTEMPTY --Mdir "$(BUILD)/gapc-late-pc" \
+		sim/gapc_late_pc_tb.sv fes_dreamcast_gap_related.sv
+	"$(BUILD)/gapc-late-pc/Vgapc_late_pc_tb"
 	$(VERILATOR) $(VERILATOR_WAIVERS) $(GAPC_TEST_FLAGS) --top-module gapc_packet_tb \
 		-Wno-DECLFILENAME --Mdir "$(BUILD)/gapc-packet" sim/gapc_packet_tb.sv gapc_roles.sv $(GAPC_TEST_RTL)
 	"$(BUILD)/gapc-packet/Vgapc_packet_tb"

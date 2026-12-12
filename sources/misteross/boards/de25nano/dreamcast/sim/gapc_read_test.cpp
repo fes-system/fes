@@ -6,7 +6,7 @@ struct Io {
     std::array<std::uint32_t,gapc::joined_stream_words-2> joined{};
     std::array<std::uint32_t,2> overlaps{};
     bool pinned=false;
-    std::uint32_t extension=0x50494631;
+    std::uint32_t extension=0x4c504331;
     unsigned index, releases=0, ops=0, cursor=0, stream_word=0, cursor_report=0;
     void write(std::uint32_t reg,std::uint32_t value) {
         assert(reg==0x2c && (value>>8)==0x474350);
@@ -30,7 +30,7 @@ struct Io {
     }
     void valid() {
         words.fill(0); joined.fill(0); overlaps.fill(0); releases=ops=cursor=0;
-        pinned=false; extension=0x50494631;
+        pinned=false; extension=0x4c504331;
         words[0xb0]=0x47504a32;
         words[0xb1]=words[0xb3]=1;
         words[0xb4]=words[0xb5]=words[0xb7]=1;
@@ -165,12 +165,21 @@ static void check_axi_failure() {
 }
 
 int main() {
+    static_assert(gapc::pc_sample_count(8010,8463)==1);
+    static_assert(gapc::pc_sample_count(8010,8464)==2);
+    static_assert(gapc::pc_sample_count(0,31)==0);
+    static_assert(gapc::pc_sample_count(0,32)==1);
     check_discard_counters();
     check_axi_failure();
     Io x;
     gapc::ReadMisses misses;
     x.valid();
-    auto r=gapc::poll_once(x,misses);assert(r && r->holly_ticks==100 && x.releases==1 && x.ops==506);
+    auto r=gapc::poll_once(x,misses);assert(r && r->holly_ticks==100 && x.releases==1 && x.ops==1020);
+    assert(!r->late_pc_count);
+    x.valid(); x.joined.back()=1;
+    bool stale=false;
+    try {gapc::poll_once(x,misses);} catch (const std::runtime_error&) {stale=true;}
+    assert(stale && x.releases==1);
     assert(misses.no_publication==0 && misses.lost_pin==0);
     gapc::LeaseCursor cursor;
     const auto running=0x10001u, changed_epoch=0x20001u;
@@ -186,7 +195,7 @@ int main() {
     assert(misses.no_publication==1 && misses.lost_pin==0);
     x.valid();x.words[0xb3]=99;assert(!gapc::poll_once(x,misses) && x.releases==1);
     x.valid();x.words[0xb3]=0;x.words[0xc0]=0;
-    assert(!gapc::poll_once(x,misses) && x.releases==1 && x.ops==506);
+    assert(!gapc::poll_once(x,misses) && x.releases==1 && x.ops==1020);
     assert(misses.no_publication==1 && misses.lost_pin==2);
     for (unsigned index:{0xb9u,0xc0u,0xc8u,0xcdu,0xb6u}) {
         x.valid();x.words[index]=1000;
@@ -212,8 +221,19 @@ int main() {
     // A reply from before DONE, then a line crossing the second cut.
     const std::array<std::uint32_t,12> fills{14'999'999,0,1,0, 14'999'999,1,0,0, 6'999'999,0,0,1};
     std::copy(fills.begin(),fills.end(),x.joined.begin()+204);
+    x.joined[216]=x.joined[128];
+    for (unsigned i=0;i<gapc::pc_capacity;i++) x.joined[217+i]=0x8c12bf51u+2*i;
+    x.joined[217]=1; // valid PC zero
     r=gapc::poll_once(x,misses);
     assert(r && x.releases==1);
+    assert(r->late_pc_count==256 && !r->late_pc[0] && r->late_pc[1]==0x8c12bf52u);
+    for (unsigned i:{216u,217u,472u}) {
+        auto bad=x;
+        bad.joined[i]=i==472 ? 0x8c12cb99u : 0;
+        bool refused=false;
+        try {gapc::poll_once(bad,misses);} catch (const std::runtime_error&) {refused=true;}
+        assert(refused && !bad.pinned);
+    }
     assert(r->joined_cpu[0][0]==14'999'991);
     assert((r->activity[0]==std::array<std::uint32_t,6>{20,14'999'971,1,0,1,0}));
     assert(r->activity[1][3]==1 && r->activity[2][5]==1);
@@ -244,7 +264,7 @@ int main() {
         try { gapc::poll_once(x,misses); } catch (const std::runtime_error&) { old_rejected=true; }
         assert(old_rejected && !x.releases && x.ops==2);
     }
-    x.valid(); x.extension=0x44575431; // DWT1 has no PC or I-cache counts
+    x.valid(); x.extension=0x50494631; // PIF1 has no PC samples
     bool base_only_rejected=false;
     try {gapc::poll_once(x,misses);} catch (const std::runtime_error&) {base_only_rejected=true;}
     assert(base_only_rejected && !x.releases && x.ops==4);

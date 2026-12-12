@@ -66,12 +66,12 @@ module gapc_aperture_tb;
     // This test checks the real GD-ROM selector, not histogram generation.
     // Return the window sum in one known joined slot and zero elsewhere.
     wire join_read;
-    wire [7:0] join_index;
+    wire [8:0] join_index;
     logic join_valid;
-    logic [26:0] join_word;
+    logic [31:0] join_word;
     always_ff @(posedge cpu_clk) begin
         join_valid<=join_read && !cpu_reset;
-        if (join_read) join_word<=join_index inside {8'd0,8'd195,8'd204} ? hist_cycles : 27'b0;
+        if (join_read) join_word<=join_index inside {9'd0,9'd195,9'd204} ? 32'(hist_cycles) : 32'b0;
     end
     fes_dreamcast_gap_cpu_transport dut(
         .hist_overlap_admit(27'b0),.hist_overlap_ack(27'b0),
@@ -311,13 +311,13 @@ module gapc_aperture_tb;
             legacy(32'hffffffff^32'(255-i),value);
         end
         frame(1);
-        repeat(640) @(negedge holly_clk);
+        repeat(1300) @(negedge holly_clk);
         assert(status==0 && reject_status==0);
         legacy(32'h90,value); // Populate and leave the underlying legacy profile selected.
         slot(8'hb0,value); assert(value==32'h47504a32) else $fatal(1,"diagnostic read was shadowed by the selected legacy profile");
         legacy(32'hc3,value); assert(value==32'hab010000);
         slot(8'hb0,value); assert(value==32'h47504a32) else $fatal(1,"diagnostic read was shadowed by live boot history");
-        slot(8'hb7,value); assert(value==32'h50494631);
+        slot(8'hb7,value); assert(value==32'h4c504331);
         slot(8'h8c,value); assert(value==32'h47440001);
         slot(8'h8d,value); assert(value==32'h00020001);
         slot(8'h8d,value); assert(value==32'h00040003);
@@ -337,11 +337,11 @@ module gapc_aperture_tb;
         end
         slot(8'h8c,value); assert(value==194);
         // DATA_WAIT and I-cache histograms share one pin and sequence.
-        for(int i=0;i<216+2;i++) begin
+        for(int i=0;i<475;i++) begin
             slot(8'h8d,value);
             if (i>=194) assert(value==(i inside {197,206} ? 32'(samples) : 32'd0));
         end
-        slot(8'h8c,value); assert(value==218);
+        slot(8'h8c,value); assert(value==475);
         slot(8'hb7,value); assert(value==1);
         // Select c3 as native boot history and leave the underlying legacy
         // index there with populated nonzero data. Then read every virtual
@@ -382,7 +382,7 @@ module gapc_aperture_tb;
         $finish;
     end
     initial begin
-        #100000ns;
+        #200000ns;
         $fatal(1,"timeout");
     end
 endmodule

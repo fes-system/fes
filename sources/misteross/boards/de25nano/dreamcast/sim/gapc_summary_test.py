@@ -2,7 +2,7 @@ import csv
 import io
 import unittest
 
-from gapc_summary import ACTIVITY, STARTS, summarize
+from gapc_summary import ACTIVITY, PC_FIELDS, STARTS, summarize
 
 
 NAMES = ["retire", "operand_read_axi_first", "fpu_wait", "other_cpu", *[f"test{i}" for i in range(28)]]
@@ -14,13 +14,15 @@ DETAIL_HEADER = [f"sh4_b{band}_{name}" for band in STARTS for name in DETAIL]
 WAIT_HEADER = [f"sh4_b{band}_wait_{phase}" for band in STARTS for phase in ("cache_return", "refill_handoff", "request_setup")]
 
 
-def capture(*changes, detail=False, wait=False, activity=False, omit=None):
+def capture(*changes, detail=False, wait=False, activity=False, pcs=False, omit=None):
     out = io.StringIO()
     header = HEADER + DETAIL_HEADER if detail else HEADER
     if wait:
         header += WAIT_HEADER
     if activity:
         header += [f"sh4_b{band}_{name}" for band in STARTS for name in ACTIVITY]
+    if pcs:
+        header += ["sequence", "late_pc_count", *PC_FIELDS]
     header = [name for name in header if name != omit]
     writer = csv.DictWriter(out, header)
     writer.writeheader()
@@ -41,6 +43,24 @@ def capture(*changes, detail=False, wait=False, activity=False, omit=None):
 
 
 class GapcSummaryTest(unittest.TestCase):
+    def test_outside_pc_sample_validation_and_coverage(self):
+        opts = dict(detail=True, wait=True, activity=True, pcs=True)
+        first = dict(sequence=8010, sh4_b150_retire_callback=7_000_000-8464,
+                     late_pc_count=2, late_pc_0=0x8c12bf52, late_pc_1=0)
+        last = dict(sequence=0, holly_ticks=22_000_000, b150_retire=14_000_000,
+                    late_pc_count=256, **dict.fromkeys(PC_FIELDS, 0x8c010020))
+        result = summarize(capture(first, last, **opts))["mailbox_epochs"][7]["outside_pc_after_150_ms"]
+        self.assertEqual(result["all"]["outside_retired"], 8464)
+        self.assertEqual(result["all"]["truncated_windows_excluded"], 1)
+        self.assertEqual(result["180_to_under_190_ms"]["page_samples_4k"], {"8c12b000": 1, "00000000": 1})
+        self.assertEqual(result["at_least_220_ms"]["sample_count"], 0)
+        for bad in (dict(late_pc_count=1), dict(late_pc_2=2), dict(late_pc_0=1),
+                    dict(late_pc_1=0x8c12cb98), dict(sh4_b150_retire_callback=7_000_000-8463)):
+            with self.assertRaisesRegex(ValueError, "PC"):
+                summarize(capture({**first, **bad}, **opts))
+        with self.assertRaisesRegex(ValueError, "PC header"):
+            summarize(capture(first, omit="late_pc_255", **opts))
+
     def test_retirement_difference_and_fills_across_boundaries(self):
         first = {"sh4_b75_retire_callback": 20, "sh4_b75_callback_entries": 1,
                  "sh4_b0_ifill_completed": 1, "sh4_b75_ifill_started": 1, "sh4_b150_ifill_cancelled": 1}

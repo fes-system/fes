@@ -567,7 +567,7 @@ bins while retaining the same CPU priority order.
   Data wait distinguishes an owned external operand bus, a queued operand
   request and neither. The internal bin is not a cache-hit counter.
 
-The PIF1 extension retains the three phases of `core_data_wait_internal` on
+The LPC1 extension retains the three phases of `core_data_wait_internal` on
 the same CPU edge as the parent. Each band has its own counters.
 
 | Phase | Clocks counted inside the internal wait |
@@ -586,7 +586,17 @@ each event to the band containing that edge. The reader checks that one
 possible initial occupancy explains all three bands with at most one live
 fill. A simultaneous retirement retains its own count.
 
-One controller starts, advances, cancels and holds all five RAM banks.
+The same window samples PCs only on an outside COMMIT at or after 150 ms.
+One register aligns the CPU's registered `retired_pc` with that decision.
+Each block of 8,192 eligible instructions has one selected position. For
+published sequence S, start xorshift32 at `(S-1) | 0x80000000` modulo 2³².
+Apply left 13, right 17, left 5 once per block and use the low 13 bits
+as its zero-based position. A final partial block contributes a sample
+only if it reaches that position. The selector advances on retirements,
+so a slow instruction cannot earn extra samples by stalling.
+
+One controller starts, advances, cancels and holds all five histogram banks
+and the PC sample RAM.
 Each bank accepts one sample per CPU edge. The 100,000,000-cycle watchdog
 keeps every count below the 27-bit limit. The receiver checks the AXI,
 CPU, joined, data wait and fill totals separately against that same length.
@@ -635,7 +645,7 @@ On an independently admitted fitted diagnostic image, `gapc-hps` emits raw CSV f
 to 60 seconds with a 5 ms delay between polls. It takes the nonblocking
 `/run/fes-dreamcast-trace.lock` lock. `gapc-hps --check-lock` checks this lock
 without accessing the FPGA. Once the diagnostic core is loaded,
-`gapc-hps --check-aperture` checks the same lock and the GPJ2 and PIF1 identities without
+`gapc-hps --check-aperture` checks the same lock and the GPJ2 and LPC1 identities without
 consuming a record. Run exactly one cooperating reader. Do not run frame/boot
 trace clients or swap the bitstream while collecting. The ordinary GD-ROM
 data service uses separate registers.
@@ -708,14 +718,21 @@ leaves as `sh4_b{0,75,150}_*` columns. The mailbox source and address map
 are unchanged. The reader checks the GPJ2 identity, pin, interval length,
 all three band totals and their fold back into the coarse CPU counters.
 GPJ2 and older readers reject each other's aperture identity.
-While unpinned, tagged `0xb7` advertises `PIF1` (0x50494631). Under a pin
+While unpinned, tagged `0xb7` advertises `LPC1` (0x4c504331). Under a pin
 it returns the original sequence. Readers reject a mismatched extension
 before acquiring a pin. Words 194–205 hold three groups of four in band order. Each
 group holds cache return, refill handoff, request setup and all other slots.
 The reader checks the first three against the independently counted internal
 wait in that band and all four against its duration before emitting the row.
 Words 206–217 hold three groups of four I-cache bins in the order above.
-All 218 words share the same record, pin and sequence.
+Word 218 independently counts all eligible retirements. Both receiver and
+reader check it against the last band's outside bucket. Words 219–474
+hold the first 256 sampled PCs in order, with bit zero set for a valid
+address. Unused words are zero. The reader verifies the sample count
+against the selection rule, removes the valid bit and exports
+`late_pc_count` and `late_pc_0` through `late_pc_255`. Only the first
+`late_pc_count` addresses are meaningful. All 475 stream words share
+the same record, pin and sequence.
 Without a pin, the same two adjunct selectors still contain health.
 Tagged `0x8c` rewinds the health stream and returns
 `0x4744` in the high halfword and the observer reset epoch in the low one.
@@ -742,10 +759,15 @@ exclusive buckets by their share of counted time in each band and keeps
 mailbox epochs separate. It checks the SH-4 splits against their parents
 and reports them by band and across the full gap. The `core_data_wait_internal`
 section reports each phase in milliseconds and as a fraction of that parent.
-For PIF1, `activity_by_gap_duration` compares mean counts in 180 to under
+For PIF1 and LPC1, `activity_by_gap_duration` compares mean counts in 180 to under
 190 ms gaps and gaps of at least 220 ms within each epoch. It reports the
 difference only when both groups exist. Historical GPJ1 and GPJ2 CSVs
 retain only the detail measured by those captures.
+For LPC1, `outside_pc_after_150_ms` reports the most sampled addresses
+and 4 KiB page counts by duration group. A window with over 2,097,152
+eligible instructions retains its full CPU counts and is flagged and
+excluded from the PC comparison. Sample frequencies estimate instruction
+mix. They do not measure elapsed time or identify a function by name.
 Compare against an uninstrumented stock capture
 before drawing a throughput conclusion. Off-board tests validate the counter
 and its readout, not the native cause of the gap.
