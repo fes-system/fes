@@ -20,6 +20,7 @@ const (
 type Client struct{ Path string }
 type Status struct {
 	Available                                   bool
+	FrameMapping                                bool
 	Session                                     bool
 	Focus                                       string
 	Error                                       *MenuError

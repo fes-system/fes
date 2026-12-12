@@ -93,7 +93,12 @@ func (d *MenuDisplay) rememberShownLocked(frame queuedMenuFrame, status menudisp
 // pixels, rasterizing a list; damaged presents may write only what changed.
 // It reports the damage rectangles sent and whether the blitter drew.
 func (d *MenuDisplay) presentFrame(frame queuedMenuFrame, status menudisplay.Status, damaged bool) (menudisplay.Result, int, bool, error) {
-	if blitter, ok := d.client.(MenuBlitPresenter); ok {
+	// Per-frame mappings exclude the blitter. Inspecting the grant here
+	// would map and release both slots just before Present maps them again.
+	// Present still negotiates and validates the grant for this generation.
+	if status.FrameMapping {
+		d.noteGrant(frame, menudisplay.Grant{})
+	} else if blitter, ok := d.client.(MenuBlitPresenter); ok {
 		grant, err := blitter.Grant(d.ctx, status.Generation)
 		if err != nil {
 			return menudisplay.Result{}, 0, false, err
