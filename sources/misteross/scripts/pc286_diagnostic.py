@@ -51,6 +51,10 @@ def qsf() -> str:
         "set_global_assignment -name NUM_PARALLEL_PROCESSORS 4",
         "set_global_assignment -name SEED 1",
         "set_global_assignment -name OPTIMIZATION_TECHNIQUE SPEED",
+        "set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC ON",
+        "set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION ON",
+        "set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING ON",
+        "set_global_assignment -name PHYSICAL_SYNTHESIS_EFFORT EXTRA",
         "set_global_assignment -name VERILOG_INPUT_VERSION SYSTEMVERILOG_2005",
         f'set_global_assignment -name SEARCH_PATH "{ROOT}/{INCLUDES[0]}"',
         f'set_global_assignment -name SDC_FILE "{ROOT}/{PC}/clocks.sdc"',
@@ -128,6 +132,10 @@ def main() -> None:
         f"{PC}/rtl/pc286_pipeline.sv {' '.join(MACHINE)}; "
         "hierarchy -check -top pc286_system; proc -norom; flatten; opt -purge; "
         "memory_collect; memory_map t:$mem_v2 r:WR_PORTS>1 %i a:ramstyle %d; "
+        # A registered head keeps the 16-entry VGA request FIFO from
+        # feeding planar writes through two M10Ks in a single clock.
+        "select -assert-count 1 c:machine.display.vga.fifo.storage.memory t:$mem_v2 %i; "
+        "memory_map c:machine.display.vga.fifo.storage.memory; "
         # Slang emits lane muxes which the Verilog backend leaves as cell instances.
         "techmap t:$bwmux; select -assert-none t:$bwmux; "
         "opt -purge; check -assert; scc -expect 0; stat; "
