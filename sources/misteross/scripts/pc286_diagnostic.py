@@ -50,6 +50,7 @@ def qsf() -> str:
         "set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files",
         "set_global_assignment -name NUM_PARALLEL_PROCESSORS 4",
         "set_global_assignment -name SEED 1",
+        "set_global_assignment -name OPTIMIZATION_TECHNIQUE SPEED",
         "set_global_assignment -name VERILOG_INPUT_VERSION SYSTEMVERILOG_2005",
         f'set_global_assignment -name SEARCH_PATH "{ROOT}/{INCLUDES[0]}"',
         f'set_global_assignment -name SDC_FILE "{ROOT}/{PC}/clocks.sdc"',
@@ -116,14 +117,15 @@ def main() -> None:
         return
     project = args.project.resolve()
     project.mkdir(parents=True, exist_ok=False)
-    # Slang handles the native CPU. The board and the two PIC instances
-    # use the same Verilog frontend as the AT device library.
+    from pc286_pipeline import build
+    build(args.yosys, ROOT, project, (f"{PC}/rtl/pc286_step.sv", *CPU))
+    # Import the exact scheduled graph checked by the lockstep bench.
     # Preserve the M10Ks for Quartus and expand small register arrays.
     includes = " ".join(f"-I{path}" for path in INCLUDES)
     program = (
-        f"read_slang --single-unit --threads 2 --top fes_286 {' '.join(CPU)}; "
-        "setattr -mod -unset top fes_286; "
-        f"read_verilog -sv -defer {includes} {' '.join(MACHINE)}; "
+        f'read_json "{project}/step.json"; setattr -mod -unset top pc286_step; '
+        f"read_verilog -sv -defer -DPC286_PIPELINE {includes} "
+        f"{PC}/rtl/pc286_pipeline.sv {' '.join(MACHINE)}; "
         "hierarchy -check -top pc286_system; proc -norom; flatten; opt -purge; "
         "memory_collect; memory_map t:$mem_v2 r:WR_PORTS>1 %i a:ramstyle %d; "
         # Slang emits lane muxes which the Verilog backend leaves as cell instances.

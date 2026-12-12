@@ -1,0 +1,5 @@
+`verilator_config
+// write_verilog expresses each one-bit LUT output as a shifted constant.
+lint_off -rule WIDTHTRUNC -file "*/pc286_step.v"
+// Yosys keeps names for partial internal vectors after LUT mapping.
+lint_off -rule UNUSEDSIGNAL -file "*/pc286_step.v"

@@ -19,7 +19,7 @@ module pc286_native_cpu #(
     output wire        cycle_complete,
     output wire        halted, unsupported
 );
-    localparam logic [1:0] TC = 2;
+    wire transfer;
     wire enable;
     logic response_valid;
     logic [15:0] response_data;
@@ -30,7 +30,7 @@ module pc286_native_cpu #(
         .clk(clk), .reset(reset), .tick(enable)
     );
     assign cpu_tick = enable && !reset;
-    assign target_valid = !reset && phase == TC && !response_valid;
+    assign target_valid = !reset && transfer && !response_valid;
     always_ff @(posedge clk) begin
         if (reset) begin
             response_valid <= 0;
@@ -45,8 +45,19 @@ module pc286_native_cpu #(
     end
 
     /* verilator lint_off PINCONNECTEMPTY */
+`ifdef PC286_PIPELINE
+    initial if (FABRIC_HZ != 100_000_000) $error("scheduled 286 requires a 100 MHz fabric");
+    pc286_pipeline cpu (
+        .clk(clk), .reset(reset), .cpu_tick(cpu_tick), .intr(intr), .hold(hold), .hlda(hlda),
+        .ready(ready), .rdata(response_valid ? response_data : target_rdata),
+        .phase(phase), .status(status), .address(address), .lanes(lanes), .transfer(transfer),
+        .wdata(wdata), .cycle_complete(cycle_complete), .halted(halted), .unsupported(unsupported),
+        .cs(), .ip(), .flags()
+    );
+`else
+    assign transfer = phase == 2'd2;
     fes_286 cpu (
-        .clk(clk), .reset(reset), .enable(cpu_tick), .intr(intr), .hold(hold), .hlda(hlda),
+        .clk(clk), .reset(reset), .enable(cpu_tick), .intr(intr), .hold(hold), .hlda(hlda), .grantable(),
         .replay(1'b0), .replay_cs(16'd0), .replay_ip(16'd0),
         .replay_ds(16'd0), .replay_ss(16'd0), .replay_es(16'd0), .replay_flags(16'd0),
         .replay_gpr(128'd0), .register_image(),
@@ -56,5 +67,6 @@ module pc286_native_cpu #(
         .halted(halted), .unsupported(unsupported),
         .al(), .cx(), .cs(), .ip(), .flags()
     );
+`endif
     /* verilator lint_on PINCONNECTEMPTY */
 endmodule

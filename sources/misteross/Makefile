@@ -3062,7 +3062,7 @@ sim-fes-pc286-fabric:
 	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module native_fabric_tb \
 		--Mdir $(PC286_NATIVE_BUILD)/fabric $(VERILATOR_WAIVERS) \
 		$(PC286_NATIVE_RTL) $(PC286_AT)/rtl/pc386_rate.sv $(PC286)/rtl/pc286_native_cpu.sv \
-		$(PC286)/sim/native_fabric_tb.sv
+		$(PC286)/sim/native_fabric_tb.sv $(PC286_LOCKSTEP)
 	$(PC286_NATIVE_BUILD)/fabric/Vnative_fabric_tb
 
 pc286-at-bus-build:
@@ -3074,7 +3074,7 @@ pc286-at-bus-build:
 		$(wildcard $(PC286_PIT)/KF8253*.sv) $(wildcard $(PC286_PIC)/KF8259*.sv) \
 		$(PC286_BOARD_RTL) $(PC286)/rtl/pc286_at.sv \
 		$(PC286_NATIVE_RTL) $(PC286)/rtl/pc286_native_cpu.sv $(PC286)/rtl/pc286_at_bus.sv \
-		$(PC286)/sim/native_at_bus_tb.sv
+		$(PC286)/sim/native_at_bus_tb.sv $(PC286_LOCKSTEP)
 
 sim-fes-pc286-at-bus: pc286-at-bus-build
 	$(AS) --32 -I$(PC286)/sim -o $(PC286_NATIVE_BUILD)/at-bus/boot.o $(PC286)/sim/at_bus_boot.S
@@ -3142,7 +3142,13 @@ pc286-de10-project: pc286-at-firmware
 	$(PYTHON) -B scripts/pc286_diagnostic.py --firmware $(PC286_VIDEO_BUILD) \
 		--project "$(PC286_PROJECT)" --yosys "$(PC286_YOSYS)"
 
-pc286-de10-timing: pc286-de10-project
+.PHONY: pc286-de10-lockstep
+pc286-de10-lockstep: pc286-de10-project
+	$(MAKE) sim-fes-pc286-fabric sim-fes-pc286-at-bus \
+		PC286_NATIVE_BUILD="$(abspath $(PC286_PROJECT))/lockstep" \
+		PC286_LOCKSTEP="-j 4 $(PC286)/sim/pc286_step.vlt $(PC286)/rtl/pc286_pipeline.sv $(PC286)/sim/pc286_lockstep.sv $(abspath $(PC286_PROJECT))/pc286_step.v"
+
+pc286-de10-timing: pc286-de10-lockstep
 	cd "$(PC286_PROJECT)" && $(PYTHON) -B "$(abspath scripts/quartus_jobs.py)" run --edition lite \
 		--cap-minutes 45 --label pc286-de10-diagnostic -- "$(PC286_QUARTUS_SH)" --flow compile top
 	$(PYTHON) -B scripts/pc286_diagnostic.py --check-timing "$(PC286_PROJECT)/output_files/top.sta.rpt"

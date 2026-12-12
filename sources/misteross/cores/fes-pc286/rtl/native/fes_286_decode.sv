@@ -30,11 +30,11 @@ module fes_286_decode (
                     8'h26, 8'h2e, 8'h36, 8'h3e: begin
                         segment_override = 1;
                         segment_index = bytes[i * 8 + 3 +: 2];
-                        prefix_count = prefix_count + 1'd1;
+                        prefix_count = 4'(i + 1);
                     end
                     8'hf2, 8'hf3: begin
                         repeat_kind = bytes[i * 8] ? 2'd3 : 2'd2;
-                        prefix_count = prefix_count + 1'd1;
+                        prefix_count = 4'(i + 1);
                     end
                     default: scanning = 0;
                 endcase

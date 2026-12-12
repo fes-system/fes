@@ -4,7 +4,7 @@
 // Not a board shell. Unsupported opcodes stop explicitly, never turn into NOP.
 module fes_286 (
     input  wire        clk, reset, enable, intr, hold,
-    output wire        hlda,
+    output wire        hlda, grantable,
     // Optional architectural state supplied ONLY during reset for replay of
     // cold-start silicon captures. Otherwise use the 80286 reset state.
     input  wire        replay,
@@ -495,7 +495,10 @@ module fes_286 (
         if (reset || exchange_end) exchange_lock <= 0;
         else if (accept && data_request && mem_op == MEM_XCHG_LOAD) exchange_lock <= 1;
     end
-    assign hlda = relinquish && phase == 0;
+    // Both split I/O and the final locked write require a completing Tc.
+    // At Ti the grant depends only on registered state.
+    assign grantable = phase == 0 && !inta_pair && !exchange_lock;
+    assign hlda = hold && grantable;
     wire bus_request = load_request || halt_status || out_in || restart ||
                        inta_request || data_request || fetch;
     fes_286_bus bus (
