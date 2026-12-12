@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 
 import io
+import math
+import struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import wave
@@ -114,6 +116,41 @@ class TestTrace(unittest.TestCase):
                     self.assertEqual(any(audio.readframes(4890)), not silent)
                 with self.assertRaises(FileExistsError):
                     lute.render(output, report, edges)
+
+    def test_recorded_pitch(self):
+        # A trace at 500 Hz and a separately generated 400 Hz recording.
+        # Include a silent channel and leading silence at a non-integral
+        # resampling ratio. The WAV contains no information about port B.
+        with TemporaryDirectory() as work:
+            path = Path(work) / 'reference.wav'
+            rate = 44100
+            with wave.open(str(path), 'wb') as audio:
+                audio.setparams((2, 2, rate, 0, 'NONE', 'not compressed'))
+                audio.writeframes(bytes(4 * (rate // 10)))
+                audio.writeframes(b''.join(struct.pack('<hh', 0, round(9000 * math.sin(800 * math.pi * i / rate)))
+                                           for i in range(rate // 10)))
+            trace = self.analyse(sample())
+            a = lute.compare_recording(trace, path, ['1:0.1:0.2'])
+            self.assertEqual((a['sample_rate_hz'], a['channels']), (44100, 2))
+            row, = a['comparisons']
+            self.assertAlmostEqual(row['recording_hz'], 400, delta=0.5)
+            self.assertAlmostEqual(row['delta_hz'], 100, delta=1)
+            self.assertAlmostEqual(row['delta_cents'], 1200 * math.log2(1.25), delta=3)
+            for bad in ['0:0:0.1', '2:0:0.1', '1:0:0.3', '1:0.1:0.11', '1:0:0.1',
+                        '1:nan:0.2', '1:0.1:0', '1:-1:0.1', '1:0']:
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    lute.compare_recording(trace, path, [bad])
+            with self.assertRaisesRegex(ValueError, 'both speaker pitches'):
+                lute.compare_recording(self.analyse(sample(silent=True)), path, ['1:0.1:0.2'])
+
+    def test_recorded_round_trip(self):
+        with TemporaryDirectory() as work:
+            edges = []
+            trace = lute.analyse(io.StringIO(HEADER + ''.join(sample())), speaker=edges)
+            path = Path(work) / 'speaker.wav'
+            lute.render(path, trace, edges)
+            result = lute.compare_recording(trace, path, ['1:0.01:0.09'])
+            self.assertAlmostEqual(result['comparisons'][0]['delta_hz'], 0, delta=1)
 
     def test_bad_windows(self):
         rows = sample(silent=True)

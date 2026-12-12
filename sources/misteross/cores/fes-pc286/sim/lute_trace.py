@@ -13,7 +13,7 @@ import argparse
 from collections import Counter
 import csv
 import json
-from math import exp, pi, sqrt
+from math import exp, isfinite, log2, pi, sqrt
 import struct
 import wave
 from statistics import median
@@ -70,8 +70,11 @@ def pitch(edges, hz):
     """Integrate logic levels, then find the first strong autocorrelation peak."""
     if len(edges) < 2 or (edges[-1][0] - edges[0][0]) * 25 < hz:
         return None
-    data = list(duty_samples(edges, hz, edges[0][0], edges[-1][0], AUDIO_HZ))
+    return sample_pitch(list(duty_samples(edges, hz, edges[0][0], edges[-1][0], AUDIO_HZ)))
 
+
+def sample_pitch(data):
+    """Estimate the audible pitch from at least 40 ms sampled at AUDIO_HZ."""
     # Smooth the residual PIT carrier. Search 160–1500 Hz and interpolate
     # around a local peak to avoid quantising pitch to whole sample lags.
     wave = [sum(data[i:i+5]) / 5 for i in range(len(data) - 4)]
@@ -90,6 +93,48 @@ def pitch(edges, hz):
     i = next(i for i in peaks if scores[i] >= 0.8 * best)
     left, top, right = scores[i-1], scores[i], scores[i+1]
     return AUDIO_HZ / (i + 0.5 * (left - right) / (left - 2*top + right))
+
+
+def compare_recording(test, path, windows):
+    """Compare selected notes to PCM audio. Only the digital trace has bus data."""
+    comparisons = []
+    with wave.open(str(path), 'rb') as audio:
+        rate, channels = audio.getframerate(), audio.getnchannels()
+        if audio.getsampwidth() != 2 or channels not in (1, 2) or rate < AUDIO_HZ:
+            raise ValueError('expected mono or stereo 16-bit PCM WAV at 12 kHz or higher')
+        for window in windows:
+            try:
+                note, begin, end = window.split(':')
+                note, begin, end = int(note), float(begin), float(end)
+            except ValueError as error:
+                raise ValueError('expected NOTE:START:END with times in seconds') from error
+            if not 1 <= note <= len(test['notes']):
+                raise ValueError(f'no trace note {note} (numbering starts at 1)')
+            if not (isfinite(begin) and isfinite(end) and 0 <= begin < end <= audio.getnframes() / rate):
+                raise ValueError(f'window outside recording: {window}')
+            start, stop = round(begin * rate), round(end * rate)
+            count = stop - start
+            if count * 25 < rate or count > rate:
+                raise ValueError('select 40 ms to 1 s of a single steady note')
+            audio.setpos(start)
+            raw = audio.readframes(count)
+            if len(raw) != count * channels * 2:
+                raise ValueError('truncated WAV window')
+            # Integrate each input frame over its share of a 12 kHz sample.
+            # The common clock also handles 44.1 kHz without rounding drift.
+            frames = struct.iter_unpack('<h' if channels == 1 else '<hh', raw)
+            levels = [(i * AUDIO_HZ, sum(frame) / channels) for i, frame in enumerate(frames)]
+            data = list(duty_samples(levels, rate * AUDIO_HZ, 0, count * AUDIO_HZ, AUDIO_HZ))
+            reference = sample_pitch(data)
+            measured = test['notes'][note - 1]['speaker_pitch_hz']
+            if reference is None or measured is None:
+                raise ValueError(f'could not resolve both speaker pitches for {window}')
+            comparisons.append({
+                'trace_note': note, 'start_s': start / rate, 'end_s': stop / rate,
+                'recording_hz': reference, 'trace_hz': measured,
+                'delta_hz': measured - reference, 'delta_cents': 1200 * log2(measured / reference),
+            })
+    return {'sample_rate_hz': rate, 'channels': channels, 'comparisons': comparisons}
 
 
 def events(stream):
@@ -222,7 +267,12 @@ def main():
     parser.add_argument('--wav', help='save a new 48 kHz WAV from the measured speaker signal')
     parser.add_argument('--reference')
     parser.add_argument('--reference-hz', type=int)
+    parser.add_argument('--reference-wav', help='recording for a pitch-only comparison')
+    parser.add_argument('--window', action='append', metavar='NOTE:START:END',
+                        help='1-based trace note and WAV start/end seconds, repeat for more notes')
     args = parser.parse_args()
+    if bool(args.reference_wav) != bool(args.window):
+        parser.error('use --reference-wav and --window together')
     if args.reference_hz is not None and not args.reference:
         parser.error('--reference-hz requires --reference')
     try:
@@ -234,9 +284,11 @@ def main():
             with open(args.reference, encoding='ascii', newline='') as stream:
                 result['reference'] = analyse(stream, hz)
             result['deltas'] = compare(result, result['reference'])
+        if args.reference_wav:
+            result['audio_reference'] = compare_recording(result, args.reference_wav, args.window)
         if args.wav and result['notes']:
             render(args.wav, result, speaker)
-    except (ValueError, csv.Error, OSError) as error:
+    except (ValueError, csv.Error, OSError, EOFError, wave.Error) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))
     return 0 if result['notes'] else 1
