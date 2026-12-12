@@ -12,13 +12,8 @@ import (
 
 const staleBrowseActionStatus = "The selection changed. Choose its action again."
 
-// homeHeaderCommand moves Home's focus to its header routes. Home answers
-// Up from its top row with false, so Up from there reaches the hero's
-// actions first and this command after them.
-const homeHeaderCommand = "header"
-
-// BrowseActionsSnapshot describes focus on the selected item's visible actions.
-// The item stays selected while focus moves to this row.
+// BrowseActionsSnapshot describes focus on the selected Library title's
+// visible actions. The title stays selected while focus moves to this row.
 type BrowseActionsSnapshot struct {
 	Visible, Focused bool
 	Index            int
@@ -28,7 +23,6 @@ type BrowseActionsSnapshot struct {
 type browseActionState struct {
 	open       bool
 	index      int
-	room       *rooms.Instance
 	client     *Client
 	sessionGen int
 	identity   string
@@ -42,31 +36,17 @@ func browseGameIdentity(g hostclient.Game) string {
 	return strings.Join(parts, "\x00")
 }
 
-func browseDestinationIdentity(d rooms.Destination) string {
-	parts := []string{string(d.Kind), d.PackageID, d.CoreID, d.GameID, d.RoomID, d.Label, d.Query, d.Platform, strconv.Itoa(int(d.Confirm()))}
-	for _, g := range d.Matches {
-		parts = append(parts, browseGameIdentity(g))
-	}
-	return strings.Join(parts, "\x01")
-}
-
 func (a *App) browseActionsAllowedLocked() bool {
-	if a.settingsOpen || a.settingsOSKOpenLocked() || a.filtersOpen || a.searchOpen || a.viewPickerOpen || a.nameEntryOpenLocked() || a.roomPickerOpen || a.driveSettings.Open || a.coreLibrary.Open || a.firmwarePickerOpen || a.tapePickerOpen {
+	if a.room != nil || a.settingsOpen || a.settingsOSKOpenLocked() || a.filtersOpen || a.searchOpen || a.viewPickerOpen || a.nameEntryOpenLocked() || a.roomPickerOpen || a.driveSettings.Open || a.coreLibrary.Open || a.firmwarePickerOpen || a.tapePickerOpen {
 		return false
 	}
-	if a.sessionStopOfferedLocked() || a.launch.Phase == "launching" || a.detailOpen || a.roomHeroDetail != "" {
+	if a.sessionStopOfferedLocked() || a.launch.Phase == "launching" || a.detailOpen {
 		return false
-	}
-	if a.room != nil {
-		return a.room.ID() == installedCoresHomeID && a.room.Hero() && a.room.Err() == nil && !a.roomChoiceOpen
 	}
 	return !a.loading && !a.searchPending && a.grid.Focus >= 0 && a.grid.Focus < len(a.games)
 }
 
 func (a *App) browseActionsIdentityLocked(d rooms.Destination) string {
-	if a.room != nil {
-		return browseDestinationIdentity(d)
-	}
 	return browseGameIdentity(a.games[a.grid.Focus]) + "\x01" + strconv.Itoa(int(d.Confirm()))
 }
 
@@ -75,23 +55,10 @@ func (a *App) browseActionsDestinationLocked() (rooms.Destination, string, bool)
 		return rooms.Destination{}, "", false
 	}
 	d := a.detailPlayLocked()
-	if a.room != nil {
-		d = a.roomDestinationLocked()
-		if d.Kind != rooms.KindCore && d.Kind != rooms.KindGame && d.Kind != rooms.KindFamily {
-			return rooms.Destination{}, "", false
-		}
-	}
 	return d, a.browseActionsIdentityLocked(d), true
 }
 
 func browseActionLabels(d rooms.Destination) (primary string, secondary bool) {
-	if d.Kind == rooms.KindFamily {
-		switch {
-		case d.Confirm() != rooms.ConfirmEnterRoom:
-			return "", false
-		}
-		return "Open", true
-	}
 	switch d.Confirm() {
 	case rooms.ConfirmLaunch, rooms.ConfirmLaunchCore, rooms.ConfirmLaunchKitCartridge:
 		return "Play", true
@@ -112,7 +79,7 @@ func browseActionLabels(d rooms.Destination) (primary string, secondary bool) {
 // Ordinary browse frames need neither a second classification nor an identity
 // string; only an open action row checks its captured subject.
 func (a *App) browseActionsSnapshotLocked(d rooms.Destination) BrowseActionsSnapshot {
-	if !a.browseActionsAllowedLocked() || (a.room != nil && d.Kind != rooms.KindCore && d.Kind != rooms.KindGame && d.Kind != rooms.KindFamily) {
+	if !a.browseActionsAllowedLocked() {
 		return BrowseActionsSnapshot{}
 	}
 	primary, _ := browseActionLabels(d)
@@ -122,7 +89,7 @@ func (a *App) browseActionsSnapshotLocked(d rooms.Destination) BrowseActionsSnap
 
 func (a *App) browseActionsMatchesLocked(identity string) bool {
 	s := a.browseActions
-	return s.room == a.room && s.client == a.client && s.sessionGen == a.sessionGen && s.identity == identity
+	return s.client == a.client && s.sessionGen == a.sessionGen && s.identity == identity
 }
 
 func (a *App) enterBrowseActionsLocked(index int) bool {
@@ -137,17 +104,11 @@ func (a *App) enterBrowseActionsLocked(index int) bool {
 	if !secondary || index < 0 {
 		index = 0
 	}
-	a.browseActions = browseActionState{open: true, index: index, room: a.room, client: a.client, sessionGen: a.sessionGen, identity: identity}
-	if a.room != nil {
-		a.room.Hover("native:actions")
-	}
+	a.browseActions = browseActionState{open: true, index: index, client: a.client, sessionGen: a.sessionGen, identity: identity}
 	return true
 }
 
 func (a *App) leaveBrowseActionsLocked() {
-	if a.browseActions.open && a.browseActions.room == a.room && a.room != nil {
-		a.room.Hover("native:shelf")
-	}
 	a.browseActions = browseActionState{}
 }
 
@@ -177,23 +138,11 @@ func (a *App) handleBrowseActionsLocked(cmd Command) bool {
 			a.browseActions.index = 1
 		}
 	case CmdBack, CmdDown, CmdUp:
-		isHome := a.room != nil
 		a.leaveBrowseActionsLocked()
-		if isHome && cmd == CmdUp {
-			// The hero sits above the shelf; another Up reaches its header.
-			a.room.Input(homeHeaderCommand)
-			a.applyRoomActionsLocked()
-		}
 	case CmdSelect:
 		index := a.browseActions.index
 		a.leaveBrowseActionsLocked()
-		if a.room != nil {
-			if index == 1 {
-				a.openRoomDetailsLocked()
-			} else {
-				a.applyRoomDestinationConfirmLocked()
-			}
-		} else if index == 1 {
+		if index == 1 {
 			a.openDetailLocked()
 		} else {
 			a.startLaunchLocked()
@@ -218,16 +167,16 @@ func libraryActionRects(snap Snapshot) (primary, secondary rectI) {
 		return primary, secondary
 	}
 	_, hasSecondary := browseActionLabels(snap.DetailPlay)
-	pw := heroButtonWidth(snap, selectWord(snap.Affinity), snap.BrowseActions.Primary)
+	pw := loungeButtonWidth(snap, selectWord(snap.Affinity), snap.BrowseActions.Primary)
 	sw := 0
 	if hasSecondary {
-		sw = heroButtonWidth(snap, libraryActionPrompt(snap, 1), "Details") + heroButtonGap
+		sw = loungeButtonWidth(snap, libraryActionPrompt(snap, 1), "Details") + loungeButtonGap
 	}
 	x := geom.Pane.X + geom.Pane.W - 24 - pw - sw
-	y := geom.Pane.Y + (geom.Pane.H-heroButtonH)/2
-	primary = rectI{X: x, Y: y, W: pw, H: heroButtonH}
+	y := geom.Pane.Y + (geom.Pane.H-loungeButtonH)/2
+	primary = rectI{X: x, Y: y, W: pw, H: loungeButtonH}
 	if hasSecondary {
-		secondary = rectI{X: x + pw + heroButtonGap, Y: y, W: sw - heroButtonGap, H: heroButtonH}
+		secondary = rectI{X: x + pw + loungeButtonGap, Y: y, W: sw - loungeButtonGap, H: loungeButtonH}
 	}
 	return primary, secondary
 }
@@ -249,9 +198,9 @@ func drawLibraryActions(dev gfx.Device, snap Snapshot, labels map[string]gpuText
 		if index == 1 {
 			label = "Details"
 		}
-		heroButton(snap, dev, labels, used, r.X, r.Y, r.H, libraryActionPrompt(snap, index), label, index == 0 && label == "Play")
+		loungeButton(snap, dev, labels, used, r.X, r.Y, r.H, libraryActionPrompt(snap, index), label, index == 0 && label == "Play")
 		if snap.BrowseActions.Focused && snap.BrowseActions.Index == index {
-			heroOutline(dev, r.X-4, r.Y-4, r.W+8, r.H+8, 3, heroAccent)
+			loungeOutline(dev, r.X-4, r.Y-4, r.W+8, r.H+8, 3, loungeAccent)
 		}
 	}
 }
@@ -273,9 +222,6 @@ func browseActionsHint(snap Snapshot) string {
 	label, back := snap.BrowseActions.Primary, "return to title"
 	if snap.BrowseActions.Index == 1 {
 		label = "Details"
-	}
-	if snap.Room.Open {
-		back = "return to shelf"
 	}
 	return fmt.Sprintf("Left / Right choose  ·  %s %s  ·  %s %s", selectWord(snap.Affinity), strings.ToLower(label), backWord(snap.Affinity), back)
 }

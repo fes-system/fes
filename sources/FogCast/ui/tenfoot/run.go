@@ -273,16 +273,13 @@ func (o Options) normalized() Options {
 	return o
 }
 
-// installedCoresHomeID is the embedded Installed cores room.
-const installedCoresHomeID = "example.fes-cores"
-
 // defaultHomeID is the GAMES / SYSTEMS Home a kit opens by default.
 const defaultHomeID = "example.home"
 
-// builtinHomeRoom reports a built-in Home room: the root that Back keeps
+// builtinHomeRoom reports the built-in Home room: the root that Back keeps
 // on screen and that a kit inventory change refreshes in place.
 func builtinHomeRoom(id string) bool {
-	return id == defaultHomeID || id == installedCoresHomeID
+	return id == defaultHomeID
 }
 
 // menuDisplayDefaultHome returns the GAMES / SYSTEMS Home when a

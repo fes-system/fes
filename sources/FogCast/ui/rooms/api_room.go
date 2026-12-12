@@ -49,6 +49,13 @@ func (r *Instance) installRoom() *lua.LTable {
 		L.Push(lua.LString(name))
 		return 1
 	}))
+	// room.modal(open) tells the launcher the room has a menu of its own
+	// open: Back and Y then reach on_input as "back" and "details" until
+	// the room calls room.modal(false).
+	t.RawSetString("modal", L.NewFunction(func(L *lua.LState) int {
+		r.modal = L.ToBool(1)
+		return 0
+	}))
 	// room.core_shown(core_id) follows coreShown: release-only rooms hide
 	// held-back cores except for the core this room was opened for.
 	t.RawSetString("core_shown", L.NewFunction(func(L *lua.LState) int {
@@ -57,8 +64,8 @@ func (r *Instance) installRoom() *lua.LTable {
 	}))
 	// room.core_presentations() lists the installed cores whose catalog
 	// entry carries machine copy, in catalog order: id, label, family_id,
-	// family_label, mark, model, media, disk, cassette, hint, drive, room,
-	// maker, year, shelf, icon (the icon blob's digest when the entry names
+	// family_label, mark, model, media, disk, cassette, hint, drive,
+	// maker, year, system, origin, core_class, shelf, icon (the icon blob's digest when the entry names
 	// one; pass it to image.core_icon) and facts ({label, value} pairs).
 	// stdlib/systems.lua builds its rows
 	// from it.
@@ -178,7 +185,6 @@ func (r *Instance) installRoom() *lua.LTable {
 	colors.RawSetString("classes", classes)
 	t.RawSetString("theme", colors)
 	r.roomTable = t
-	r.setHeroTable()
 	return t
 }
 
@@ -410,7 +416,7 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 		for k, v := range map[string]string{
 			"id": c.CoreID, "label": c.Label, "family_id": c.FamilyID, "family_label": p.FamilyLabel,
 			"mark": p.Mark, "model": p.Model, "media": p.Media, "disk": p.Disk,
-			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive, "room": p.Room,
+			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive,
 			"maker": p.Maker, "year": p.Year, "system": c.System, "origin": string(c.Origin),
 			"core_class": string(c.CoreClass),
 		} {

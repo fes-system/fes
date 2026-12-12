@@ -328,7 +328,6 @@ func (a *App) closeRoomLocked() {
 	a.room.Close()
 	a.room = nil
 	a.roomWaitAck = false
-	a.roomHeroDetail = ""
 	a.roomErr = ""
 	a.roomFrame = rooms.Frame{}
 	a.closeRoomOverlaysLocked()
@@ -398,7 +397,7 @@ func (a *App) resizeRoomsLocked() {
 // status and hints in the reserved footer instead of over those controls.
 func roomHasWorkbenchFooter(id string) bool {
 	switch id {
-	case hardwareRoomID, systemRoomID, coreRoomID:
+	case hardwareRoomID, systemRoomID:
 		return true
 	default:
 		return false
@@ -446,14 +445,10 @@ func (a *App) roomSnapshotLocked(withImages bool) RoomSnapshot {
 		DuringPlay:    a.roomDuringPlay,
 		Notice:        notice,
 	}
-	if a.room.Hero() {
-		_, snap.Hero = rooms.HeroPanel(w, h)
-	}
 	snap.NoPanel = a.room.NoPanel()
 	snap.ErrHome = a.failedRootHomeLocked()
 	snap.HomeRetry = a.homeRetryPendingLocked()
 	snap.WaitAck = a.roomWaitAck && snap.Destination.Confirm() == rooms.ConfirmWait
-	snap.HeroDetail = snap.Hero && a.roomHeroDetail != "" && heroDetailKey(snap.Destination) == a.roomHeroDetail
 	if withImages {
 		snap.Images = a.room.Images()
 	}

@@ -1295,8 +1295,8 @@ entries are not indexed on the hardware platform named `coleco`. While idle,
 Tab/Search opens that same filtered platform shelf, including after Stop, so
 installed Coleco packages remain visible in the ordinary library browser. The
 native-pixel shell also requires its matching Direct or Scanlines video part.
-The ColecoVision tile on Home opens `example.coleco-arcade`, which launches
-through the library and composes the selected video part. Other local cores
+The ColecoVision tile on Home opens the system view like every family; a
+cartridge row launches through the library and composes the selected video part. Other local cores
 that need a part still report incomplete display setup there.
 
 Operator/diagnostics CLI:
@@ -1722,34 +1722,50 @@ the prior row position, clamped to the new list, if that game disappears. A
 failed refresh clears both the shelf rows and list widget so Set up cannot open
 a stale entry.
 
-The **core screen** (`example.core`, `widgets.core_screen`) is what Home opens
-for the ZX81, Spectrum, Atari ST and Commodore 64 families. It shows one
-family: a Model row for its variants, the computer with its readiness and
-fixed facts on the left, and its drive and games on the right. For C64 the
+The **system view** (`example.core`, `widgets.core_screen`) is what Home's
+SYSTEMS wall opens for every family, ColecoVision included (its cartridges
+are its games; the drive row names the cartridge). A core with no
+presentation gets the same view: the view adds it as a bare row
+(`systems.add_bare`), named by `room.core_name`. It draws in the theme's tokens and faces on
+stdlib retro's whole-pixel grid. The header names the family; its model row
+lists the family's models and then other installed cores of the same
+`system` from other families, ports after native cores, a `mister-port` model
+tagged PRT. The machine card on the left has the mark, label, an FES or PORT
+badge from the core's origin, the readiness word and at most five facts, with
+one primary button at the foot (Start, Set up the model when it has no games,
+Return to play and Stop while it runs). The right column has the drive row and
+the games for the selected model. For C64 the
 default model is PAL (`fes.c64`). Show all cores also exposes the DE10 6567R8 NTSC (`fes.c64-ntsc`),
 6567R56A early NTSC (`fes.c64-early-ntsc`), Drean PAL-N (`fes.c64-pal-n`),
 and PAL and NTSC C64C
 (`fes.c64c`, `fes.c64c-ntsc`) models. Each model launches its own library
 entries and binds the user's 36 KiB firmware to its selected package. All use
-the same D64 drive interface. The screen reads the
-family with the `home_family` library query, the only one that marks a row as
+the same D64 drive interface. The view reads every model in its row with
+the `home_family` library query, the only one that marks a row as
 a machine entry or a title: the machine entry is listed first as the computer
-on its own, and the count is of titles. Home opens the screen with that
-machine entry's `game_id`, which is not a request for a game, so the screen
+on its own, and the count is of titles. Home opens the view with that
+machine entry's `game_id`, which is not a request for a game, so the view
 returns to the model and game last browsed and otherwise starts on the first
 title. Each edition of
 a title is its own row and Confirm on a row launches that exact entry, or
 returns to it when it is the running game; it does not start over another
-running game. The drive row and its button use `hardware.open_media` for next
+running game. Confirm on the drive row uses `hardware.open_media` for next
 start with the entry's package and media identity, and `session.open_tape`
-with the observed session for a running machine. An empty model offers
-`hardware.setup`. The ZX81 family adds **Expansions**, which opens
-`example.hardware` for the chosen entry. The screen keeps the workbench's
-standing first-use firmware request, its stale-query generations and its
-staged paint, and stores the last model per family and the last game per model.
-`example.system` still serves Systems, the other families and the in-session
-route. The disk shelf, new disks and the PC screens of the
-[design](../../../docs/ux/references/core-screens/README.md) are not built yet.
+with the observed session for a running machine; while a disk set runs,
+Next disk changes to the set's next disk. An empty model offers
+`hardware.setup`. LB/RB step the model. Y opens the view's menu: About (the
+model's facts, origin, and from `catalog.snapshot` its version, licence,
+source, upstream and credits), Firmware, Expansions for the ZX81 family
+(`example.hardware`), Your disks for a family with a disk shelf whose drive
+writes, and Add a disk or tape to the focused game. While the menu is open the
+room calls `room.modal(true)`, so the launcher delivers Back and Y to it
+(`rooms.Instance.Modal`) and they close the menu in place; Y in any room that
+publishes no destination is offered to the room as `details` first. The
+view has no launcher footer (`destination_panel = "none"`) and draws its own
+button legend. It keeps the standing first-use firmware request, its
+stale-query generations and its staged paint (one part rebuilt per draw), and
+stores the last model per family and the last game per model.
+`example.system` still serves the Systems list and the in-session route.
 
 The shared workbench chooses a system family, a hardware variant, a saved entry
 and a grouped title edition. `systems.families` and `systems.family_by_core`
@@ -1803,33 +1819,15 @@ hit-tested on both room and parked now-playing screens. Stop, failures and
 return still use the ordinary session lifecycle. Per-room state preserves
 focus and selection, not hardware configuration or running RAM.
 
-Kit Home reuses its presented display list while data generation, selected row
-and body, recent/family/menu selection, title and content size are unchanged.
-An asynchronous result, pointer or direction focus change, resize, or
-unpresented frame forces a redraw. Initial and data-changed hero pictures are
-assembled over several draws: the header and hero, shelf heading and recents,
-then pairs of family tiles. Each completed part is presented; a data, focus or
-geometry change restarts the partial picture. Completed parts use `gfx.paint`
-or `gfx.extend`, so a soft overrun can still present them. The header, hero,
-shelf labels and each tile are `gfx.segment` runs keyed by the focus and data
-generation they show, so a warm focus change draws the header, the hero and
-the tiles whose focus changed and copies the rest from the frame on screen
-(#1770). A resize drops every run and redraws the whole picture. Marks keep
-their keyboard keys, and recent titles their moon and hills, per exact place
-as `gfx.rects` lists, and text metrics are remembered. State-save debounce
-continues in `update` during reused frames. `TestHomeCallbackWorkCeiling`
-holds each Home callback kind under ceilings of Lua instructions and recorded
-draw ops, counted by the engine's test-only work meter (a context whose
-`Done` gopher-lua checks once per instruction), so the guard does not depend
-on the machine. It covers both the compact row with recents and the six tall
-family tiles without recents; the latter has its own `update` and `on_resume`
-instruction ceilings for publishing a family destination. The meter does not
-establish whether callbacks meet the 12 ms frame or 8 ms input budgets on a kit.
-Draw, input and lifecycle counts are exact; `update` counts
-vary within a bound with the order the family answers arrive in, because
-`update` processes whichever family answer became pending first.
-`TestHomeTourFramesMatchRecorded` holds every tour picture to hashes
-recorded from the Home script before #1770.
+`TestHomeCallbackWorkCeiling` holds each callback kind of the GAMES / SYSTEMS
+Home (`example.home`) under ceilings of Lua instructions and recorded draw ops,
+counted by the engine's test-only work meter (a context whose `Done`
+gopher-lua checks once per instruction), so the guard does not depend on the
+machine. Its tour covers both tabs, the header routes, pointer focus, a resize,
+a resume and a reopen. The meter does not establish whether callbacks meet the
+12 ms frame or 8 ms input budgets on a kit. Draw, input and lifecycle counts
+are exact; `update` and asynchronous counts vary within a bound with the order
+the family answers arrive in.
 
 Lua room callbacks run on the launcher thread under per-callback soft budgets.
 A slow update, or a slow draw that did not finish a `gfx.paint`, keeps the
@@ -1988,15 +1986,8 @@ selected by flag, saved preferences or `FOGCAST_HOME_ROOM` defaults to the
 GAMES / SYSTEMS Home (`example.home`, see `docs/rooms.md`), which draws
 everything itself (`destination_panel = "none"`); Back at its root keeps it
 open in the default scope, and a kit inventory change refreshes it in place
-(`builtinHomeRoom`). The earlier cover Home (`example.fes-cores`, titled
-Home) is still built in and selectable. That room uses `destination_panel =
-"hero"`: tenfoot draws the selected family's or recent title's identity,
-readiness, explanation and action in a large FES-owned panel
-(`ui/tenfoot/room_hero.go`, geometry `rooms.HeroPanel`), while the room draws
-the family tiles, artwork motifs and Home routes. Family Open enters the
-family's core screen or workbench; Play on a recent title starts that title. In the default scope,
-Settings is the only header route and Back at Home's root keeps Home open.
-Show all cores restores Library and Systems routes and the remaining families.
+(`builtinHomeRoom`). In the default scope Settings is the only header route;
+Show all cores adds the Library and Systems routes and the remaining families.
 Home retries each failed family read at most three times, after 1, 2 and 4
 active-room seconds, for transient network errors and temporary host responses.
 Permanent errors stay terminal. Other families retain their successful data;
@@ -2004,12 +1995,7 @@ an unavailable family's game count stays unknown. Hardware admission and the
 independent kit shelf still determine readiness; library retries cannot replace
 that admission. Closing the room cancels its reads; reloading cancels older reads and
 discards their retry schedule and callbacks.
-The footer shows full-size prompts and only actionable status. Details keeps
-the selected family's model/state information or a core's verbatim block when
-the column has to drop lines to fit. On a content box under 480×360,
-`room.hero` is nil and the room draws a compact family list with Settings above
-the destination strip; Recently played is hidden. Each family row has a pointer
-hit, and Up/Down navigate the list and the Settings route. Changing Home from
+Changing Home from
 Library to Rooms in Settings applies that default for the rest of the session.
 The implicit room stays out of `tenfoot.json`. An already selected room stays
 selected. Library home is unchanged.
@@ -2246,12 +2232,11 @@ browse-only. This option does not install or select menu firmware in an image.
 
 The built-in room set contains Home, Systems, System setup and Sinclair setup.
 The last two are internal templates opened with an exact model/entry, excluded
-from room and default-home pickers. Release Home presents recent titles and
-computer-family tiles; opening a family enters its core screen (PC/XT and PC 386:
-its workbench), while Play on a recent title launches that title. Settings is its
-only header route in the default
-scope. Show all cores restores Library and Systems routes and the remaining
-families. Back at release Home's root keeps Home open; the room picker is the
+from room and default-home pickers. Home (GAMES / SYSTEMS)
+presents the game shelf with a Continue row and the machine wall; opening a
+family enters its system view, while Confirm on a game
+plays it. Settings is its only header route in the default scope. Show all
+cores adds the Library and Systems routes and the remaining families. Back at release Home's root keeps Home open; the room picker is the
 fallback when Home cannot open. The old Lobby, Amiga Workbench, Mario, SNES,
 TMS and Coleco demo rooms and redundant C64 wrapper are removed; the
 installed-room framework and public widgets stay. Systems rereads its
@@ -2277,18 +2262,19 @@ content. Workshop secondary and disabled actions use neutral surfaces; Start
 (or Set up for an empty system) is the dominant action. Running and saved
 next-start setup remain distinct.
 
-`ui/tenfoot/browse_actions.go` owns launcher-local action focus. Direct Confirm
-on a Ready item still launches. Down from Library's bottom visible row enters
-Play/Details; Left/Right selects an action, Up/Back returns to the same item.
-On Home, Up from family tiles reaches Recently played when present, then hero
-actions and the header; Back closes Details and otherwise keeps release Home
-at the root. `Snapshot.BrowseActions` feeds paint and contextual hints. The
-captured destination, readiness intent, room/client and session generation
-must still match before activation. Home family destinations use the public
-`kind = "family"` schema (`room_id`, `core_id`, `game_id`, `availability`,
-`status`, `explain`, `models`, `needs`, and `details`); private hover IDs
-synchronize the family-tile outline. Opening Details preserves the browse
-selection and position.
+`ui/tenfoot/browse_actions.go` owns the Library's launcher-local action focus.
+Direct Confirm on a Ready item still launches. Down from Library's bottom
+visible row enters Play/Details; Left/Right selects an action, Up/Back returns
+to the same item. `Snapshot.BrowseActions` feeds paint and contextual hints.
+The captured title, readiness intent, client and session generation must still
+match before activation. Opening Details preserves the browse selection and
+position. Rooms draw their own actions: a room publishes the selected
+destination (strip or no FES panel, `destination_panel`), and on Home, Up from
+the top row reaches the header routes; Back keeps release Home at the root.
+Home family destinations use the public `kind = "family"` schema (`room_id`,
+`core_id`, `game_id`, `availability`, `status`, `explain`, `models`, `needs`,
+and `details`). The shared Lounge palette, text lines, buttons and readiness
+pills are in `ui/tenfoot/lounge_draw.go`.
 
 Tenfoot looks are data-driven. `ui/theme` loads colour, spacing,
 typography roles, cover-chrome, vignette, bezel, and cabinet tokens from a built-in name (`default`,
@@ -2440,11 +2426,9 @@ Kit UI state stays on that FAT tree at `/media/fat/fogcast/state`. The software
 supervisor creates the directory when `/media/fat/fogcast` is already present
 and sets `XDG_CONFIG_HOME` and `XDG_STATE_HOME` to it for the runtime, agent
 and launcher. Tenfoot writes `FogCast/tenfoot.json` and
-`FogCast/rooms/<room-id>.state.json` there. Home saves focus as
-`recent:<game-id>` or `family:<family-id>` in
-`FogCast/rooms/example.fes-cores.state.json` and restores it when the title or
-family is still visible. A fresh visit chooses a recent title when available,
-otherwise the first Ready family or the first family.
+`FogCast/rooms/<room-id>.state.json` there. Home saves its tab
+(`home.tab`, `GAMES` or `SYSTEMS`) in `FogCast/rooms/example.home.state.json`
+and reopens on it.
 
 The kit's name follows one path: Settings › About › Kit name (on-screen
 keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other
@@ -3816,8 +3800,8 @@ errors.
 
 ### FES Home families
 
-The embedded `example.fes-cores` Home room presents computer families and a
-Recently played row. It reads admitted host machines from the existing
+Home's SYSTEMS wall (`example.home`) is built on `stdlib/families.lua`, which
+reads admitted host machines from the existing
 `hardware.computers` projection and uses `kit.cores` for the independent local
 shelf. Selecting a cassette does not remove a host machine from Home. Host
 package, ABI, firmware, media and composition checks remain in that projection;
@@ -3827,7 +3811,7 @@ hardware refreshes requested while a previous read is pending coalesce into
 one fresh read after its callback. Home discards the superseded response and
 clears old host admission if the fresh read fails. The
 default scope shows the ZX81 and Spectrum families, Atari ST, C64, PC/XT and
-PC 386. PC/XT uses its core screen; PC 386 uses `example.system`. Both retain
+PC 386. Both open the system view and retain
 each package's disk and launch checks. Welcome and the setup-completion summary include all six.
 PC 386 has quality tier 1 on DE10 with documented gameplay timing exceptions;
 release-plan scopes and board-specific acceptance are independent of this
@@ -3850,17 +3834,11 @@ family id until the official catalog publishes icons, and a family with
 neither draws its mark.
 
 A family tile summarizes its models and readiness. Its Open action enters the
-room the core's catalog `presentation.room` names (`example.core` for the
-machines with a core screen, `example.coleco-arcade` for ColecoVision), or the
-shared `example.system` setup when it names none, with a machine entry's
+system view (`example.core`); a catalog `presentation.room` is not read. It opens with a machine entry's
 `game_id` and `core_id`; it never
 launches a core directly. When a family needs firmware, Open enters that same
-screen or workbench, where setup and firmware controls are available. Details groups the models by state and shows the library
-count. Recently played launches its selected title directly. On compact Home,
-the recent row is hidden and the family tiles use a list layout.
-
-Home persists focus as `family:<family-id>` or `recent:<game-id>` in its room
-state, so a workbench visit or play return can restore the same destination.
+view, where setup and firmware controls are available. Details groups the models by state and shows the library
+count.
 Each family read first asks the host for its machine entries, then for its
 titles, within the room's 2,000-row query budget. The host filters before
 pagination and returns a filter marker; if it cannot confirm that filter, Home
@@ -3882,7 +3860,6 @@ for and dispatches at most one queued family query per frame, and checks
 scheduled transient retries only when no pending batch or queued query remains.
 The launcher converts family rows and editions to Lua in batches of at most
 128 items per Step, and Home and setup publish only completed counts.
-Initial and data-changed Home pictures add one family tile per draw callback.
 Machine admission remains independent in `hardware.computers`; catalog rows,
 cache refreshes and editions never establish that readiness. A refresh discards
 unfinished batches from the prior read. On refresh, prior library and kit results give way
@@ -3892,9 +3869,7 @@ is still warming. A family without a ready host machine stays Checking until
 that inventory answers, so it is not falsely labelled missing. A failed kit inventory says it cannot be
 checked rather than claiming a model is not installed, and hides the installed
 count while it is unknown.
-The opening selection waits for the recent titles, admitted host machines,
-kit inventory and family library reads to settle, preventing focus from moving
-as asynchronous results arrive. A Home instance is reused only when its release scope matches the
+A Home instance is reused only when its release scope matches the
 current setting. Changing Show all cores stays in Settings until it closes,
 then returns Home with an instance built for the new scope.
 
@@ -5256,15 +5231,6 @@ active across TV surround and focused launcher overlays, compositing the
 runtime menu window overlay directly on the CPU so surround and launcher focus
 transitions do not tear down or restart `CpuHdmi`.
 
-DE25 opt-in persistent HDMI+PR shell control (`de25-hdmi-pr-shell-v1`) is exposed
-across `GET`/`POST /v1/session/hdmi-pr-shell` on the target agent (with `POST`
-mutations guarded by the kit lease and update-maintenance locks) and
-`GET`/`POST /api/v1/session/hdmi-pr-shell` on the host API (explicitly excluded
-from the paired-kit LAN launcher allowlist), backed by Protocol 2
-`hdmi_pr_shell_status`, `hdmi_pr_shell_start`, `hdmi_pr_shell_switch`,
-`hdmi_pr_shell_stop_to_idle`, and `hdmi_pr_shell_shutdown` against
-`mister-runtime` from `StateIdle` without auto-enabling the shell by default.
-
 On Stop of a running library ZX81 package that requires
 `fes.media.zx81-tape-write` 1.0, FogCast captures a completed BASIC SAVE for the
 captured game and package generation, imports its `.p` bytes into core media,
@@ -5364,7 +5330,7 @@ retained; no installed versions or user state are garbage-collected. These
 commands require a launcher containing the installer once; subsequent Lua/art
 updates use that same executable. Embedded rooms remain the offline defaults.
 To replace an embedded example, use its launcher ID (for example
-`example.fes-cores`) in the external pack's manifest.
+`example.home`) in the external pack's manifest.
 
 A development loop on the client is:
 
@@ -5680,7 +5646,7 @@ via **Settings › Display & sound › Theme** and **Settings › Updates › Th
 as well as the `example.catalog` (`Get More`) room. `ui/rooms` adds scalable
 built-in game rooms (`example.console` and `example.arcade` using
 `core_class`/`system_group`/`system_menu_label` and launch-with-system-menu
-options alongside `example.fes-cores`), `internal/systems/suggest.go` maps core
+options alongside `example.home`), `internal/systems/suggest.go` maps core
 extensions to library folder suggestions.
 
 ### Windowed game queries
