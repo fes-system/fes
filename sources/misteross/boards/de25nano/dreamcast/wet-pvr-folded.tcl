@@ -1,6 +1,6 @@
 # Only the caller-authenticated fitted copy is read. Both profiles have fixed inventories.
 load_package atoms
-set city [expr {[llength $quartus(args)]==3 && [lindex $quartus(args) 2] eq "city"}]
+set city [expr {[llength $quartus(args)]==63 && [lindex $quartus(args) 2] eq "city"}]
 if {!$city && [llength $quartus(args)] != 2} {error "need project and new reports directory"}
 lassign $quartus(args) project output
 set output [file normalize $output]
@@ -269,6 +269,46 @@ proc city_receivers {dir gates} {
     }
     close $n
 }
-if {$city} {city_receivers $output $aps}
+proc city_routes {directory selected aps} {
+    if {[llength [lsort -unique $selected]]!=60} {error "missing or duplicate City route group"}
+    set stream [open [file join $directory routes.tsv] {WRONLY CREAT EXCL}]
+    foreach name $selected {
+        set r [exact_reg $name]
+        set regs($name) $r
+        set cell [get_node_info -cell $r]
+        emit $stream cell $name [get_cell_info -wysiwyg_type $cell] [get_cell_info -location $cell]
+        set cc {}
+        foreach_in_collection c [get_clocks -nowarn -of_objects $r] {lappend cc [get_clock_info -name $c]}
+        emit $stream clocks $name {*}$cc
+        foreach_in_collection pin [get_cell_info -in_pins $cell] {
+            foreach_in_collection driver [get_fanins $pin] {
+                emit $stream root $name [get_pin_info -suffix $pin] [node $driver]
+            }
+        }
+        foreach_in_collection peer [get_fanins $r] {emit $stream from $name [node $peer]}
+        foreach_in_collection peer [get_fanouts $r] {emit $stream to $name [node $peer]}
+        set async [get_fanouts -through $aps $r]
+        emit $stream async $name [get_collection_size $aps] [get_collection_size $async]
+        foreach_in_collection peer $async {emit $stream async-load $name [node $peer]}
+    }
+    flush $stream
+    foreach_in_collection corner [get_available_operating_conditions] {
+        set_operating_conditions $corner
+        update_timing_netlist
+        set model [get_operating_conditions_info -display_name $corner]
+        foreach name $selected {
+            foreach kind {setup hold} {
+                timing $stream $model from $name $kind -from $regs($name)
+                timing $stream $model to $name $kind -to $regs($name)
+            }
+        }
+        flush $stream
+    }
+    close $stream
+}
+if {$city} {
+    city_receivers $output $aps
+    city_routes $output [lrange $quartus(args) 3 end] $aps
+}
 delete_timing_netlist
 project_close

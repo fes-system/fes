@@ -301,6 +301,14 @@ matching worst paths in the main timing report. The independent check
 requires 360 setup and hold measurements and no asynchronous loads on
 the eight selected registers.
 
+The City routing check covers 60 further groups in the store queue,
+sort DMA, G2, PVR and VRAM paths. It checks all first-register inputs
+and outputs and both timing directions at four corners. Eighteen
+sources have feedback paths. Those paths count in timing and fanout.
+Only other destination atoms contribute to the placement distances.
+The checker recomputes every centroid and tension value from the final
+netlist and checks that every controller copy has a separate proof.
+
 On the 6d area fit, Quartus retimes AICA frame route bit 0 of lane 1. Its
 package review checks the 16 × 9 register-transfer functions on a final
 Verilog export, including simultaneous MMIO writes and frame capture. It

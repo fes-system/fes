@@ -39,9 +39,39 @@ class AreaFit(unittest.TestCase):
             self.assertEqual(hashlib.sha256(src.read_bytes()).hexdigest(),wet_pvr_reset.CITY_SOURCES[name])
 
     def test_tension_register_sources_are_the_reviewed_rtl(self):
-        for name, digest in wet_area_routes.TENSION_SOURCES.items():
-            path = ROOT/'cores/fes-common/rtl/sh4'/name
-            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+        old = wet_area_routes.TENSION_SOURCES
+        city = wet_area_routes.CITY_TENSION_SOURCES
+        self.assertEqual(old['fes_sh4_bram_system.sv'],wet_pvr_reset.SOURCES['fes_sh4_bram_system'])
+        self.assertEqual(city['fes_sh4_bram_system.sv'],wet_pvr_reset.CITY_SOURCES['fes_sh4_bram_system'])
+        self.assertEqual(old['fes_dreamcast_g2.sv'],city['fes_dreamcast_g2.sv'])
+        for name,digest in city.items():
+            parent = BOARD if name in ('fes_dreamcast_pvr_tables.sv','fes_dreamcast_vram_axi.sv') else ROOT/'cores/fes-common/rtl/sh4'
+            self.assertEqual(hashlib.sha256((parent/name).read_bytes()).hexdigest(),digest)
+
+    def test_city_placement_counts_peer_registers_and_timing_keeps_feedback(self):
+        from boards.de25nano.dreamcast import wet_pvr_folded_physical as ph
+        class Net:
+            raw = b'// Location: FF_X1_Y2_N0\ntennm_ff a\n// Location: FF_X3_Y6_N0\ntennm_ff b\n'
+            where = {'a':raw.index(b'tennm_ff a'), 'b':raw.index(b'tennm_ff b')}
+            duplicates = set()
+        groups = [('a','(1, 2)','1','(3, 6)','0','0','')]
+        peer = ph.mapped_geometry(Net(),{'a':{'b'}},groups)
+        self.assertEqual(peer['a']['atoms'],1)
+        with self.assertRaisesRegex(ValueError,'distances'):
+            ph.mapped_geometry(Net(),{'a':{'a','b'}},groups)
+        with self.assertRaisesRegex(ValueError,'missing City route timing'):
+            wet_area_routes.city_route_timing({}, {'a'}, {'a':{'a'}}, {'a':{'a','b'}})
+
+    def test_city_routes_require_pinned_register_classes_and_async_inventory(self):
+        with TemporaryDirectory() as work:
+            path = Path(work)/'routes.tsv'
+            groups = [(str(i),) for i in range(60)]
+            for row,msg in [('clock\t0\tx','malformed'),('clocks\t0\tcpu','clock'),
+                            ('async\t0\t2673\t1','async'),('from\t99\tpeer','unexpected'),
+                            ('to\t1\tpeer\nto\t1\tpeer','repeated'),('path\t0','duplicate')]:
+                path.write_text(row+'\n')
+                with self.subTest(row=row), self.assertRaisesRegex(ValueError,msg):
+                    wet_area_routes.city_route_report(path,groups)
 
     def test_city_pcm_transfer_requires_matching_cdc_and_functional_roles(self):
         from boards.de25nano.dreamcast import signoff

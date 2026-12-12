@@ -381,8 +381,8 @@ def city_equations(net, physical):
             'requires_startup_reset_edge':True,'assumes_equal_power_up':False}
 
 
-def inspect_city(vo, model, primitives, physical, sinks):
-    from boards.de25nano.dreamcast import wet_area_netlist, wet_pvr_folded_physical
+def inspect_city(vo, model, primitives, physical, sinks, advisories, edges):
+    from boards.de25nano.dreamcast import wet_area_netlist, wet_area_routes, wet_pvr_folded_physical
 
     hashes, _, _ = _checked_models(model,primitives)
     net = wet_area_netlist.Netlist(vo,model,primitives)
@@ -396,7 +396,15 @@ def inspect_city(vo, model, primitives, physical, sinks):
         function = city_equations(net,physical)
         geometry = wet_pvr_folded_physical.city_geometry(net,sinks)
         links = city_link_logic(net)
-        return {**function,'geometry':geometry,'connections':links,'vendor_models_sha256':hashes,'vo_sha256':net.digest,
+        roles = wet_area_routes.city_route_function(net,edges)
+        # Native register fanout includes feedback. The placement rule
+        # counts only other destinations. Keep feedback in the cone and
+        # timing checks, and remove it only from this distance calculation.
+        for n in physical['routes']['feedback']:
+            edges[n].remove(n)
+        placed = wet_pvr_folded_physical.mapped_geometry(net,edges,advisories)
+        return {**function,'geometry':geometry,'connections':links,'vendor_models_sha256':hashes,
+                'routes':roles,'placement':placed,'vo_sha256':net.digest,
                 'normalized_vo_sha256':digest.hexdigest()}
     finally:
         net.close()

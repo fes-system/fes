@@ -350,6 +350,10 @@ def inspect_city(cmp_path, timing_path, advisory_rows):
 
 
 def city_geometry(net, sinks):
+    return mapped_geometry(net,sinks,CITY_ADVISORIES)
+
+
+def mapped_geometry(net, sinks, advisories):
     """Collapse named TimeQuest endpoints onto the physical atoms of each TMC group."""
     from fractions import Fraction
     buses = {}
@@ -391,7 +395,7 @@ def city_geometry(net, sinks):
         return tuple(map(int,loc.groups()))
 
     result = {}
-    for source,site,count,centroid,average,tension,_ in CITY_ADVISORIES:
+    for source,site,count,centroid,average,tension,_ in advisories:
         atoms = {owner_of(n) for n in sinks[source]}
         points = [position(n) for n in atoms]
         total = len(points)

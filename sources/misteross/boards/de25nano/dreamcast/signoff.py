@@ -3134,6 +3134,13 @@ def verify(directory, review):
         wet_endpoints.update(verified['candidates'] if isinstance(controller, dict) else [verified['candidate']])
     if wet_routes_signoff.city_fit(receipt['bindings']):
         verify_city_wave_join(controller_ready, wet_proofs)
+        reviewed = wet_proofs['pvr-reset']['folded_layout']['physical']['routes']
+        route_names = set(reviewed['endpoints'])
+        require(len(route_names)==60 and route_names.isdisjoint(wet_endpoints|set(pvr_timing)) and
+                reviewed['timing_rows']==960 and reviewed['async_loads']==0 and
+                set(reviewed['controllers'])<=set(controller_ready['function']['active_stage1']),
+                'incomplete City routing coverage or unproved controller stage')
+        wet_endpoints.update(route_names)
         require(city_links['controller'] in controller_ready['function']['active_stage1'],
                 'City VRAM owner uses an unproved controller stage')
     findings = review_findings(drc, loads, pvr_timing, wet_endpoints=wet_endpoints)

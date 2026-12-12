@@ -252,6 +252,11 @@ def _inputs(directory, tool, *, city=False):
             "eda": eda, "vendor_atoms": atoms, "vendor_primitives": primitives,
         }.items()}
         if city:
+            from boards.de25nano.dreamcast.wet_area_routes import CITY_TENSION_SOURCES
+            compiled = {name:sha(project/'dreamcast'/name) for name in CITY_TENSION_SOURCES}
+            need(compiled==CITY_TENSION_SOURCES, "changed City bus register sources")
+            inputs["route_sources"] = compiled
+            inputs["folded"]["routes"] = sha(HERE/"wet_area_routes.py")
             inputs["folded"]["netlist"] = sha(HERE/"wet_area_netlist.py")
             inputs["folded"]["signoff"] = sha(HERE/"signoff.py")
     return inputs, raw
@@ -299,7 +304,9 @@ def _folded_commands(tool, project_copy, output, *, city=False):
 
     sta = [str(tool), '-t', str(HERE/'wet-pvr-folded.tcl'), str(project_copy/PROJECT), str(output/'reports')]
     if city:
-        sta.append("city")
+        from boards.de25nano.dreamcast.wet_area_routes import city_advisories
+        selected = city_advisories((project_copy/PROJECT/DRC).read_text())
+        sta.extend(["city", *sorted(row[0] for row in selected)])
     return sta, fitted_eda_command(tool)
 
 
@@ -314,7 +321,7 @@ def _folded_receipt(directory, project_copy, output, tool, selected, *, has_rece
         expected.add('receipt.json')
     need(output.is_dir() and not output.is_symlink() and {p.name for p in output.iterdir()} == expected,
          "unexpected folded SOFTRESET evidence inventory")
-    names = set(FOLDED_REPORT_NAMES) | ({'links.tsv'} if city else set())
+    names = set(FOLDED_REPORT_NAMES) | ({'links.tsv','routes.tsv'} if city else set())
     reports = output/'reports'
     need(reports.is_dir() and not reports.is_symlink() and
          {p.name for p in reports.iterdir()} == names, "unexpected folded physical report inventory")
@@ -340,7 +347,13 @@ def _folded_receipt(directory, project_copy, output, tool, selected, *, has_rece
     if city:
         physical, sinks = wet_pvr_folded_physical.inspect_city(reports/'physical.tsv',reports/'proof.tsv',raw)
         physical['connections'] = wet_pvr_folded_physical.city_links(reports/'links.tsv')
-        function = wet_pvr_folded_function.inspect_city(vo,atoms,primitives,physical,sinks)
+        from boards.de25nano.dreamcast.wet_area_routes import city_advisories, city_route_report
+        groups = city_advisories((directory/PROJECT/DRC).read_text())
+        physical['routes'],edges = city_route_report(reports/'routes.tsv',groups)
+        function = wet_pvr_folded_function.inspect_city(vo,atoms,primitives,physical,sinks,groups,edges)
+        need(set(function['placement'])==set(physical['routes']['endpoints']) and
+             function['routes']=={'registers':60,'g2_receivers':17,'snoop_replicas':7,'sq_inputs':8},
+             'City placement, clock and physical route reviews disagree')
         logic = function['connections']
         roles = physical['connections']['registers']
         need(roles['send']==logic['send'] and roles['cmd']==logic['command'] and roles['sample']==logic['sample'] and
