@@ -3032,6 +3032,7 @@ PC286_BOARD_RTL := $(PC286)/rtl/pc286_neat_io.sv $(PC286)/rtl/pc286_neat_refresh
 .PHONY: sim-fes-pc286 sim-fes-pc286-native sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-at-dos sim-fes-pc286-at-fixed sim-fes-pc286-speaker sim-fes-pc286-at sim-fes-pc286-game pc286-test-rom pc286-at-build pc286-at-bus-build
 sim-fes-pc286: sim-fes-pc286-native sim-fes-pc286-speaker
 	$(PYTHON) -B $(PC286)/sim/test_lute_trace.py
+	$(PYTHON) -B $(PC286)/sim/reference/test_idle_clocks.py
 
 .PHONY: pc286-probes
 pc286-probes:

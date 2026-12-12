@@ -132,6 +132,15 @@ task automatic refresh_test;
             if (periodic) span = (PERIOD + 34) / 35;
             assert (requests == 0 && grants == 0 && held == 0 && span > 0)
                 else $fatal(1, "invalid no-refresh control");
+            // Regression baselines for the selected board and instruction
+            // stream. These do not prescribe timings in the CPU.
+            if (!periodic && step == 0)
+                assert (elapsed == (waits == 1 ? 105 : 87))
+                    else $fatal(1, "calibration control changed, got %0d clocks", elapsed);
+            if (!periodic && step != 0 && waits == 1 && delay_count == 17)
+                assert (elapsed == 1602 && min_rw == 20 && max_rw == 22)
+                    else $fatal(1, "note control changed, got %0d clocks, IN to OUT %0d..%0d",
+                                elapsed, min_rw, max_rw);
         end else begin
             if (periodic)
                 assert (grants > 3000 && requests - grants inside {0, 1}) else $fatal(1, "lost refresh");
@@ -154,6 +163,12 @@ task automatic refresh_test;
     if (cases == span || $test$plusargs("queued"))
         assert (progressed > 0 && (step == 0 || decoded > 0))
             else $fatal(1, "no execution from queued instructions during HLDA");
+    if (!periodic && cases == span && step == 0)
+        assert (low == (waits == 1 ? 9 : 8) && high == 14)
+            else $fatal(1, "calibration refresh cost changed to %0d..%0d", low, high);
+    if (!periodic && cases == span && step != 0 && waits == 1 && delay_count == 17)
+        assert (low == 6 && high == 14)
+            else $fatal(1, "note refresh cost changed to %0d..%0d", low, high);
     $display("PC286 refresh step=%0d N=%0d waits=%0d periodic=%0d span=%0d phases=%0d dispatch=%0d decode=%0d result=%0d..%0d",
              step, delay_count, waits, periodic, span, cases, progressed, decoded, low, high);
 endtask
