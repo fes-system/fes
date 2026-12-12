@@ -31,11 +31,15 @@ module fes_dreamcast_wave_service_bridge (
 
     logic request_level, reply_level;
     (* preserve, dont_merge *) logic [1:0] request_sync, reply_sync, initialized_sync;
-    logic saved_write, active_write, saved_no_fill;
-    logic [20:2] saved_word;
+    // Keep the 56-bit request registered at the clock boundary. Moving
+    // the hold mux past these flops puts the host controls on every
+    // SDRAM payload path and obscures the per-bit launch in TimeQuest.
+    (* altera_attribute = "-name ALLOW_REGISTER_RETIMING OFF" *) logic saved_write;
+    (* altera_attribute = "-name ALLOW_REGISTER_RETIMING OFF" *) logic [20:2] saved_word;
+    (* altera_attribute = "-name ALLOW_REGISTER_RETIMING OFF" *) logic [3:0] saved_mask;
+    (* altera_attribute = "-name ALLOW_REGISTER_RETIMING OFF" *) logic [31:0] saved_data;
+    logic active_write, saved_no_fill;
     logic [20:4] active_line;
-    logic [3:0] saved_mask;
-    logic [31:0] saved_data;
     logic [15:0] active_be;
     logic [127:0] active_wdata;
     logic [127:0] reply_packet;

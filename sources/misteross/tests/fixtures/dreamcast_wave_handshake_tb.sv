@@ -34,14 +34,23 @@ module wave_handshake_tb;
 
     int starts, beats, replies, finished, sequence_id, normal, aborted;
     logic prior_reply;
+    logic accepted_write;
+    logic [20:2] accepted_word;
+    logic [3:0] accepted_mask;
+    logic [31:0] accepted_data;
     always @(posedge clk) begin
-        if (started) starts++;
+        if (started) begin
+            starts++;
+            {accepted_write, accepted_word, accepted_mask, accepted_data} <=
+                {write, word_address, mask, wdata};
+        end
         if (done) finished++;
     end
     always @(posedge sdram_clk) begin
         if (!sdram_reset && req_valid) begin
-            assert (req_write == write && req_addr == {6'd0,word_address[20:4]} &&
-                    req_be == (16'(mask) << {word_address[3:2],2'd0}) && req_wdata == {4{wdata}})
+            assert (req_write == accepted_write && req_addr == {6'd0,accepted_word[20:4]} &&
+                    req_be == (16'(accepted_mask) << {accepted_word[3:2],2'd0}) &&
+                    req_wdata == {4{accepted_data}})
                  else $fatal(1,"changed offered packet, sequence %0d",sequence_id);
             if (req_ready) beats++;
         end
@@ -78,6 +87,8 @@ module wave_handshake_tb;
             host_edge(); demand_fill = 0;
         end
         valid = 1; host_edge(); valid = 0;
+        // The host can replace every input before the SDRAM offer.
+        {write, word_address, mask, wdata} = ~{write, word_address, mask, wdata};
         assert (starts==h0+1) else $fatal(1,"did not accept host request");
         if (abort_at==1) begin quiet_reset(13); aborted++; return; end
         host_edge();
