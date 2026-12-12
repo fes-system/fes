@@ -33,14 +33,13 @@ const (
 // homeReopenBackoff is the wait before automatic reopen n (0-based).
 var homeReopenBackoff = [homeAutoReopenMax]time.Duration{2 * time.Second, 10 * time.Second, 30 * time.Second}
 
-// retainFailedStartupHomeLocked keeps an initial installed root Home whose
-// trial failed on its time budget. With no working room to protect, keeping
-// the selected snapshot lets normal root-Home recovery retry a fresh instance
-// instead of rolling the selection back.
-func (a *App) retainFailedStartupHomeLocked(root bool, pack rooms.Pack, candidate *rooms.Instance, err error) bool {
-	if !root || candidate == nil || !errors.Is(err, rooms.ErrBudget) ||
-		a.room != nil || len(a.roomStack) != 0 || a.roomDuringPlay || !a.homeRooms ||
-		pack.ID != strings.TrimSpace(a.homeRoom) {
+// With no working room to protect, retain the selected Home or initial
+// Welcome snapshot for a fresh attempt instead of rolling the selection back.
+func (a *App) retainFailedStartupRoomLocked(root bool, pack rooms.Pack, candidate *rooms.Instance, err error) bool {
+	home := root && pack.ID == strings.TrimSpace(a.homeRoom)
+	welcome := !a.roomStartup.until.IsZero() && a.roomStartup.room == nil && a.setup.step == 0 && pack.ID == setupSteps[0].room
+	if (!home && !welcome) || candidate == nil || !errors.Is(err, rooms.ErrBudget) ||
+		a.room != nil || len(a.roomStack) != 0 || a.roomDuringPlay || !a.homeRooms {
 		return false
 	}
 	a.discardLibraryOriginLocked()
@@ -146,6 +145,12 @@ func (a *App) recoverHomeLocked(now time.Time) {
 		return
 	}
 	r.due = time.Time{}
+	a.noteHomeReopenLocked(inst)
+	a.reopenHomeLocked()
+}
+
+func (a *App) noteHomeReopenLocked(inst *rooms.Instance) {
+	r := &a.homeRecovery
 	r.reopens++
 	err := inst.Err()
 	fmt.Fprintf(os.Stderr, "tenfoot: reopening home room %s (automatic reopen %d of %d) after budget failure: %v\n", inst.ID(), r.reopens, homeAutoReopenMax, err)
@@ -154,7 +159,6 @@ func (a *App) recoverHomeLocked(now time.Time) {
 		"attempt": strconv.Itoa(r.reopens),
 		"error":   err.Error(),
 	})
-	a.reopenHomeLocked()
 }
 
 // reopenHomeLocked replaces a failed root Home with a fresh instance of the

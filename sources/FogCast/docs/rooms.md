@@ -298,6 +298,10 @@ chains of small rects (see `widgets.nodemap`).
 goroutine. `image.cover(game_id) -> img` asks the launcher for the catalog
 cover. `image.stdlib("icons/x.png") -> img` synchronously returns a cached handle
 for an embedded stdlib PNG (used by built-in rooms for v1 family icons).
+`image.prefetch_stdlib("icons/x.png")` in the main chunk or `load()` asks
+the engine to decode that icon before the first frame. Requests for the
+same embedded icon coalesce. Missing icons and requests after load are
+ignored. Use `image.stdlib` to get the handle and check its error.
 `image.core_icon(core_id, icon) -> img` decodes the icon an installed core's
 catalog entry names, as the kit downloaded it when it recorded the core; pass
 the row's `icon` digest so a changed icon gets a fresh handle. A core whose icon
@@ -695,8 +699,8 @@ bin/fogcast-tenfoot -api http://127.0.0.1:8787 -home rooms
 | limit | default |
 | --- | --- |
 | `load()` and the file body | 250 ms |
-| `update` + `draw` per tick | 6 ms each |
-| input / pointer / resume callbacks | 4 ms |
+| `update` and `draw` per tick | 12 ms soft, 48 ms hard each |
+| input / pointer / resume callbacks | 8 ms soft, 32 ms hard each |
 | display-list ops per frame | 4096 (also hit regions) |
 | decoded image pixels per room | 16 M |
 | games per `library.query` | 2000 |
@@ -710,9 +714,12 @@ second or so before the miss; the launcher log has a longer list. A time
 failure (a callback deadline, a callback that returned past its hard limit,
 or retirement after consecutive soft overruns) is
 `errors.Is(inst.Err(), rooms.ErrBudget)`; Lua, load, compile and API errors,
-including the op cap, are not. The launcher reopens a root Home room that
-failed with `ErrBudget` after a backoff, a bounded number of times, and never
-reopens one that failed with a script error (see `docs/ARCHITECTURE.md`).
+including the op cap, are not. During the first five seconds of launcher startup, Home and
+first-run Welcome can retry `ErrBudget` failures up to three times. The
+watchdog logs every failure. “Starting FES…” appears while a retry is
+pending. Persistent failures show the normal error panel. Home also has a
+backoff for later timeouts and shares its three attempts across both paths.
+Script errors receive no automatic retries (see `docs/ARCHITECTURE.md`).
 Budgets are `rooms.Budget` in Go and can be tuned by the launcher.
 
 A time failure says where the time went, in two labelled parts that cover

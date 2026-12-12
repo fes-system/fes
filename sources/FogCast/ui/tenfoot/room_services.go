@@ -22,6 +22,8 @@ type RoomSnapshot struct {
 	Frame  rooms.Frame
 	Images map[string]*image.RGBA
 	Err    string
+	// Starting shows the launcher's startup screen while a fresh VM is pending.
+	Starting bool
 	// OffsetX/OffsetY translate room coordinates (0,0 = top-left of the
 	// safe content area) into window pixels.
 	OffsetX, OffsetY int
