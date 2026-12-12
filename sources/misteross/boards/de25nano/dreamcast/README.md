@@ -250,6 +250,17 @@ diagnostic profile. The wet build record binds post-fit checker files and
 receipts without making those files inputs to the hardware BUILD_ID. Older
 records retain the identity policy they were built with.
 
+For the FP32 City fit at `1015e631d`, the checker requires the original
+hardware record and RBF. It traces one LAB register and ten active routing
+registers back to controller stage zero. The two video control LUTs use
+separate registered copies. The proof checks their polarity, all six VRAM
+terminal connections, the idle-state copy and 272 native timing paths.
+The mixer review checks the physical MMIO bit 3 copy and every output
+control. Two of those bits use a bypassed LAB register followed by a routing
+register. The review includes setup and hold for the entire output bank at
+all four corners. Passing these individual checks alone grants no package
+or hardware acceptance.
+
 On the 6d area fit, Quartus retimes AICA frame route bit 0 of lane 1. Its
 package review checks the 16 × 9 register-transfer functions on a final
 Verilog export, including simultaneous MMIO writes and frame capture. It

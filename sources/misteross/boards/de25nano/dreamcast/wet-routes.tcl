@@ -2,8 +2,9 @@
 # This collector neither changes constraints nor decides release eligibility.
 load_package sta
 load_package atoms
-if {[llength $quartus(args)] != 2} {error "need project and new output"}
-lassign $quartus(args) project output
+if {[llength $quartus(args)] ni {2 3}} {error "need project and new output"}
+lassign $quartus(args) project output layout
+if {$layout ni {{} city}} {error "unknown mixer layout"}
 set output [file normalize $output]
 if {[file exists $output]} {error "output already exists"}
 file mkdir $output
@@ -17,7 +18,7 @@ proc nodename {x} { return [get_node_info -name $x] }
 set ap {dreamcast_guest|console|aica|}
 set eligible_copies {}
 foreach {role leaves} {
-    wet_routes {{data[1]} {data[2]} {data[4]} {data[8]} {data[9]} {data[10]} {data[11]} {lanes[0]} {lanes[1]} write_access}
+    wet_routes {{data[1]} {data[2]} {data[3]} {data[4]} {data[8]} {data[9]} {data[10]} {data[11]} {lanes[0]} {lanes[1]} write_access}
     frame_routes {{dry_audio.with_dsp_voice.mixer|state.IDLE}}
     accepted_routes {{dry_audio.with_dsp_voice.mixer|state.OUTPUT_PCM}}
 } {
@@ -75,6 +76,10 @@ foreach bus $buses {
 }
 close $geom
 close $inv
+if {$layout eq "city"} {
+    set regs(controls) [get_registers -nowarn "${root}output_mix|controls*"]
+    if {[get_collection_size $regs(controls)] != 146} {error "unexpected City control register inventory"}
+}
 set f [open [file join $output paths.tsv] w]
 puts $f "corner\trole\tkind\tsource\tsink\tfrom_clock\tto_clock\tslack_ns"
 set models {}
@@ -84,6 +89,10 @@ foreach_in_collection corner [get_available_operating_conditions] {
     set model [get_operating_conditions_info -display_name $corner]
     lappend models $model
     foreach kind {setup hold} {
+        if {$layout eq "city"} {
+            record_paths $f $model accepted_to_mix $kind \
+                [get_timing_paths -$kind -from $regs(accepted_routes) -to $regs(controls) -npaths 1024 -nworst 1] 1024
+        }
         foreach {role a b} {mmio_to_frame wet_routes frame_routes frame_to_accepted frame_routes accepted_routes} {
             record_paths $f $model $role $kind \
                 [get_timing_paths -$kind -from $regs($a) -to $regs($b) -npaths 1024 -nworst 1] 1024
@@ -124,7 +133,7 @@ if {[dict size $required_copies]} {
         foreach name [list $role "$role~DUPLICATE"] {
             if {![dict exists $atom_by_name $name]} {error "missing physical mixer original or replica: $name"}
             set atom [dict get $atom_by_name $name]
-            if {$role in [list [format {%sdata[1]} $ap] [format {%sdata[4]} $ap] [format {%sdata[9]} $ap] [format {%slanes[0]} $ap]]} {
+            if {$layout eq "city" || $role in [list [format {%sdata[1]} $ap] [format {%sdata[4]} $ap] [format {%sdata[9]} $ap] [format {%slanes[0]} $ap]]} {
                 foreach key {BOOL_FF_IS_BYPASSED BOOL_IS_LATCH BOOL_IS_TRANSPARENT BOOL_IS_TBFF} {
                     if {[get_atom_node_info -node $atom -key $key] ne "0"} {
                         error "physical mixer source is not an ordinary active FF: $name"
@@ -147,6 +156,37 @@ if {[dict size $required_copies]} {
                     $driver $driver_port $driver_name $signal
             }
         }
+    }
+    if {$layout eq "city"} {
+        # Read the complete downstream bank. A bypass LUT and its active
+        # routing FF must still implement the same enable as other lanes.
+        set control [open [file join $output controls.tsv] {WRONLY CREAT EXCL}]
+        foreach_in_collection n [get_atom_nodes -matching "${root}output_mix|controls*"] {
+            if {[atom_name $n] eq "" || [get_atom_node_info -node $n -key TYPE] ne "FF"} continue
+            set name [atom_name $n]
+            cmp_row $control REG $name [get_atom_node_info -node $n -key LOCATION] \
+                [get_atom_node_info -node $n -key ENUM_PHYS_MODE] [get_atom_node_info -node $n -key BOOL_FF_IS_BYPASSED]
+            foreach key {BOOL_IS_LATCH BOOL_IS_TRANSPARENT BOOL_IS_TBFF} {
+                if {[get_atom_node_info -node $n -key $key] ne "0"} {error "wrong mixer control mode $name"}
+            }
+            foreach i [get_atom_iports -node $n] {
+                set pair [atom_pin $n $i iport fanin]
+                if {[llength $pair] != 2} {error "missing mixer control input $name"}
+                lassign $pair driver port
+                cmp_row $control PIN $name [atom_pin $n $i iport type] [atom_name $driver] \
+                    [atom_pin $driver $port oport name] [atom_pin $n $i iport is_inverted] \
+                    [atom_pin $n $i iport is_logical_gnd] [atom_pin $n $i iport is_logical_vcc]
+            }
+            if {[get_atom_node_info -node $n -key BOOL_FF_IS_BYPASSED]} {
+                foreach o [get_atom_oports -node $n] {
+                    foreach load [atom_pin $n $o oport fanout] {
+                        lassign $load peer pin
+                        cmp_row $control SINK $name [atom_pin $n $o oport type] [atom_name $peer] [atom_pin $peer $pin iport type]
+                    }
+                }
+            }
+        }
+        close $control
     }
     unload_atom_netlist
 }

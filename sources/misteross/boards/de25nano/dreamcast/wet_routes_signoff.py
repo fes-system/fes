@@ -25,6 +25,12 @@ IDLE = A + "dry_audio.with_dsp_voice.mixer|state.IDLE"
 OUTPUT_PCM = A + "dry_audio.with_dsp_voice.mixer|state.OUTPUT_PCM"
 COPY_LEAVES = frozenset({A + "data[1]", A + "data[2]", A + "data[4]", A + "data[8]", A + "data[9]", A + "data[10]", A + "data[11]",
                          A + "lanes[0]", A + "lanes[1]", A + "write_access", IDLE, OUTPUT_PCM})
+# The City fit uses a separate register for MMIO data bit 3.
+# The clone drives all 16 of those MMIO captures.
+CITY_RBF = "e4deaed5fec02f8c0e53fc999f10a6e5653d34fa70c245269dd9a0c896551a0b"
+CITY_RECORD = "4c1c9c577cf04cdbba87f77989092259c30653ffaef3c25a6f1b4542f4148841"
+CITY_DATA = A + "data[3]"
+CITY_COPIES = frozenset({CITY_DATA, A + "data[2]", A + "write_access", OUTPUT_PCM})
 COPY = "~DUPLICATE"
 HOLLY_PLL = "dreamcast_guest|fabric_pll|machine_pll|tennm_ph2_iopll"
 NATIVE_DRC = "output_files/golden_top.tq.drc.signoff.rpt"
@@ -76,10 +82,22 @@ def split_flp_rows(drc):
     return [row for row in rows if row[0] != BUS], wet
 
 
-def input_role(cone, root, family, copies):
+def city_fit(fit):
+    match fit:
+        case {"fit": {"artifacts": {"linux-boot.core.rbf": payload}, "build_record_sha256": record},
+              "dreamcast_wet_wip_profile": "de25-wet-wip-v1", "city_compiled_sha256": compiled}:
+            return payload == CITY_RBF and record == CITY_RECORD and isinstance(compiled, dict) and bool(compiled)
+    return False
+
+
+def input_role(cone, root, family, copies, *, city=False):
     # Never strip an arbitrary fitted suffix. Each family must select exactly
     # the requested logical bit, or the one named replica proved below.
     leaves = {term for term in cone if term.startswith(family)}
+    if city and root == CITY_DATA:
+        need(leaves == {root + COPY}, "City mixer bit 3 must use its fitted replica")
+        copies.add(root)
+        return
     if leaves == {root}:
         return
     need(root in COPY_LEAVES and leaves == {root + COPY},
@@ -124,6 +142,14 @@ def inspect_copies(path, required):
 
         original, clone = by_function(role), by_function(role + COPY)
         need(original == clone, "mixer FF replica has different physical inputs")
+        if role == CITY_DATA:
+            # Even a matched pair must not silently lose a reset or enable.
+            expected = {"CLK": (HOLLY_PLL, HOLLY_PLL + "~O_OUT_CLK1"),
+                        "D": (A + "i52635~6",) * 2, "SCLR": (A + "i52635~1",) * 2,
+                        "ENA": (A + "arm_owner~0",) * 2}
+            need(set(original) == {(pin, "") for pin in expected} and
+                 all(original[pin, ""][:3] == ("0", "0", "0") and original[pin, ""][-2:] == driver
+                     for pin, driver in expected.items()), "changed City mixer data, enable or clear")
         clocks = [value for (function, _), value in original.items() if function == "CLK"]
         data = [value for (function, _), value in original.items() if function == "D"]
         need(len(clocks) == len(data) == 1 and clocks[0][:3] == ("0", "0", "0") and
@@ -132,8 +158,54 @@ def inspect_copies(path, required):
     return sorted(role + COPY for role in required)
 
 
-def inspect(directory):
-    """Verify all 432 exact registers/mappings and 2,304 timed associations."""
+# Only these two controls have a bypassed LAB register with a physical
+# routing register at its output. With ENA high, the routing register sees
+# the current D. With ENA low, it sees the retained value. There is one
+# active capture edge in either case.
+CITY_SPLITS = {
+    W + "output_mix|controls[0][7]": ("FF_X118_Y11_N22", "C4_X119_Y11_N0_I14"),
+    W + "output_mix|controls[6][7]": ("FF_X114_Y12_N59", "C4_X118_Y10_N0_I37"),
+}
+
+
+def city_controls(path):
+    """Match every accepted bit to its complete physical output stage."""
+    rows = [tuple(row) for row in csv.reader(path.read_text().splitlines(), delimiter="\t")]
+    sites = {r[1]: r[2] for r in rows if len(r) == 5 and r[0] == "REG"}
+    need(len(sites) == len(set(sites.values())) == 146, "incomplete City mixer control sites")
+    expected = set()
+    loads = defaultdict(set)
+
+    def pin(name, port, src, signal=None):
+        expected.add(("PIN", name, port, src, signal or src, "0", "0", "0"))
+
+    def cell(name, source, site, mode, bypass):
+        expected.add(("REG", name, site, mode, str(int(bypass))))
+        pin(name, "D", source)
+        pin(name, "CLK", HOLLY_PLL, HOLLY_PLL + "~O_OUT_CLK1")
+        if mode == "LAB":
+            pin(name, "ENA", W + "output_mix|effects[15][15]~0")
+
+    for accepted in NAMES["accepted_routes"]:
+        control = accepted.replace("accepted_routes", "output_mix|controls")
+        if control in CITY_SPLITS:
+            lab, hipi = CITY_SPLITS[control]
+            carrier, capture = control + "~.comb", control + "~" + hipi + "_dff"
+            cell(carrier, accepted, lab, "LAB", True)
+            cell(capture, carrier, hipi, "HIPI", False)
+            expected.add(("SINK", carrier, "Q", capture, "D"))
+            loads[accepted].update((carrier, capture))
+        else:
+            site = sites.get(control, "")
+            need(re.fullmatch(r"FF_X\d+_Y\d+_N\d+", site), "missing City mixer control")
+            cell(control, accepted, site, "LAB", False)
+            loads[accepted].add(control)
+    need(len(rows) == len(expected) and set(rows) == expected, "changed City mixer control mode, pin or fanout")
+    return loads
+
+
+def inspect(directory, *, fit=None):
+    """Verify three banks and their timings, plus the City output stages if selected."""
     inv = list(tsv(directory/"register-inventory.tsv", ["role", "register", "clocks"]))
     need(len(inv) == len(ROLE_BY_NAME) and {r[1] for r in inv} == set(ROLE_BY_NAME)
          and all(ROLE_BY_NAME[r] == role and c == H for role, r, c in inv), "wrong register or clock inventory")
@@ -146,13 +218,17 @@ def inspect(directory):
          "missing fitted cone")
 
     pairs = {"mmio_to_frame": set(), "frame_to_accepted": set()}
+    city = city_fit(fit)
+    if city:
+        controls = city_controls(directory / "controls.tsv")
+        pairs["accepted_to_mix"] = {(src, dst) for src, sinks in controls.items() for dst in sinks}
     copies = set()
     for lane in range(16):
         for bit in range(9):
             ending = f"[{lane}][{bit}]"
             w, f, a = (W+r+ending for r in ROLES)
-            need(cone[w,"to"] == {f} and cone[f,"to"] == {a} and
-                 cone[a,"to"] == {W+"output_mix|controls"+ending}, "route has a functional bypass or wrong lane")
+            output = controls[a] if city else {W + "output_mix|controls" + ending}
+            need(cone[w,"to"] == {f} and cone[f,"to"] == {a} and cone[a,"to"] == output, "route has a functional bypass or wrong lane")
             for name, previous in ((f,w),(a,f)):
                 need({peer for peer in cone[name,"from"] if peer.startswith(tuple(W+role for role in ROLES))} == {previous},
                      "snapshot is driven by another epoch or lane")
@@ -160,13 +236,15 @@ def inspect(directory):
             byte = f"{A}lanes[{int(bit >= 5)}]"
             for root, family in ((source_data, A + "data["), (byte, A + "lanes["),
                                  (A + "write_access", A + "write_access")):
-                input_role(cone[w, "from"], root, family, copies)
+                input_role(cone[w, "from"], root, family, copies, city=city)
             input_role(cone[f, "from"], IDLE, IDLE, copies)
             need(A+"state.REGISTERS" in cone[w,"from"], "MMIO capture state missing")
             input_role(cone[a, "from"], OUTPUT_PCM, OUTPUT_PCM, copies)
             pairs["mmio_to_frame"].add((w,f))
             pairs["frame_to_accepted"].add((f,a))
 
+    if city:
+        need(copies == CITY_COPIES, "unexpected City mixer replica inventory")
     physical_copies = inspect_copies(directory / "mixer-cmp.tsv", copies)
     timings = set()
     minima = {}
@@ -187,14 +265,16 @@ def inspect(directory):
                 path_minima_ns={"/".join(k):str(v) for k,v in sorted(minima.items())})
 
 
-def command(tool, project, reports):
-    return [str(tool), "-t", str(D / "wet-routes.tcl"), str(project), str(reports)]
+def command(tool, project, reports, *, fit=None):
+    return [str(tool), "-t", str(D / "wet-routes.tcl"), str(project), str(reports),
+            *(["city"] if city_fit(fit) else [])]
 
 
-def report_hashes(reports):
+def report_hashes(reports, *, fit=None):
+    files = (*REPORTS, "controls.tsv") if city_fit(fit) else REPORTS
     need(reports.is_dir() and not reports.is_symlink() and
-         {p.name for p in reports.iterdir()} == set(REPORTS), "unexpected wet route evidence inventory")
-    return {name: sha(reports / name) for name in REPORTS}
+         {p.name for p in reports.iterdir()} == set(files), "unexpected wet route evidence inventory")
+    return {name: sha(reports / name) for name in files}
 
 
 # This exception has a replayable register-transfer proof on this fitted
@@ -227,15 +307,15 @@ def collect(directory, project_copy, output, tool, bindings):
     need(directory.resolve() != project_copy.resolve(), "wet route query needs a distinct fitted copy")
     need(isinstance(before, dict) and bool(before) and bindings(project_copy) == before, "wet route project copy differs from fitted bindings")
     hashes = {"tool": sha(tool), "collector": sha(D / "wet-routes.tcl"), "verifier": sha(Path(__file__)), "native_drc": sha(native)}
-    argv = command(tool, project, reports)
+    argv = command(tool, project, reports, fit=before)
     with (output / "native.log").open("xb") as log:
         subprocess.run(argv, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
     need(bindings(directory) == before, "fitted bindings changed during wet route query")
     need(hashes == {"tool": sha(tool), "collector": sha(D / "wet-routes.tcl"), "verifier": sha(Path(__file__)), "native_drc": sha(native)},
          "native input changed during wet route query")
-    reports_sha = report_hashes(reports)
-    inspect(reports)
-    need(report_hashes(reports) == reports_sha, "wet route evidence changed during inspection")
+    reports_sha = report_hashes(reports, fit=before)
+    inspect(reports, fit=before)
+    need(report_hashes(reports, fit=before) == reports_sha, "wet route evidence changed during inspection")
     receipt = {"policy": POLICY, "bindings": before, "inputs": hashes, "command": argv,
                "reports": reports_sha}
     (output / "receipt.json").write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n")
@@ -256,11 +336,11 @@ def verify(directory, project_copy, output, tool, bindings):
     need(isinstance(fitted, dict) and bool(fitted), "missing authenticated wet route fitted binding")
     actual = {"policy": POLICY, "bindings": fitted,
               "inputs": {"tool": sha(tool), "collector": sha(D / "wet-routes.tcl"), "verifier": sha(Path(__file__)), "native_drc": sha(native)},
-              "command": command(tool, project, reports),
-              "reports": report_hashes(reports)}
+              "command": command(tool, project, reports, fit=fitted),
+              "reports": report_hashes(reports, fit=fitted)}
     need(receipt == actual, "wet route receipt differs from fitted input, output or command")
     _, wet = split_flp_rows(native.read_text())
-    proof = inspect(reports)
-    need(report_hashes(reports) == actual["reports"] and sha(path) == receipt_sha and
+    proof = inspect(reports, fit=fitted)
+    need(report_hashes(reports, fit=fitted) == actual["reports"] and sha(path) == receipt_sha and
          bindings(directory) == fitted, "wet route evidence or fitted binding changed during verification")
     return {"policy": POLICY, "receipt_sha256": receipt_sha, "advisory": wet, **proof}

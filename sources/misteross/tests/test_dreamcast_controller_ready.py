@@ -1,5 +1,6 @@
 """Fail-closed mutations for the fitted controller-ready witness."""
 import copy
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,7 +8,8 @@ from unittest.mock import patch
 
 from boards.de25nano.dreamcast.signoff import (
     ControllerFunctionalProof as f, ControllerPhysicalProof as c, controller_eda_binding,
-    ControllerReplicaPhysicalProof as replica,
+    ControllerReplicaPhysicalProof as replica, CityControllerPhysicalProof as city,
+    controller_selection, wet_routes_signoff as routes,
 )
 from scripts.fes_build_common import BuildError
 
@@ -17,6 +19,64 @@ def tsv(rows):
 
 
 class ControllerReadyProofTest(unittest.TestCase):
+    def test_city_selection_requires_exact_report_and_payload(self):
+        fit = {"fit": {"artifacts": {"linux-boot.core.rbf": routes.CITY_RBF}, "build_record_sha256": routes.CITY_RECORD},
+               "dreamcast_wet_wip_profile": "de25-wet-wip-v1", "city_compiled_sha256": {"city": "compiled"}}
+        with self.assertRaises(BuildError):
+            controller_selection(fit, self.drc)
+        text = (f"; TMC-20602 - Endpoint Tension ; Low ; {len(city.DRC_ROWS)} ; 0 ;\n"
+                "Status: FAIL\n; TMC-20602 - Endpoint Tension ;\n"
+                + "".join("; " + " ; ".join(r) + " ;\n" for r in [c.TMC_COLUMNS, *city.DRC_ROWS]))
+        self.drc.write_text(text)
+        with self.assertRaisesRegex(ValueError, "unknown City controller report"):
+            controller_selection(fit, self.drc)
+        with patch.object(city, "DRC_SHA", hashlib.sha256(text.encode()).hexdigest()):
+            self.assertEqual(controller_selection(fit, self.drc), city.selection(city.DRC_ROWS))
+            with self.assertRaises(BuildError):
+                controller_selection({}, self.drc)
+            for bad in (text.replace("31185", "31186"), text.replace("I27_dff", "I28_dff"),
+                        text.replace("5 ; 0", "5 ; 1")):
+                self.drc.write_text(bad)
+                with self.assertRaises(ValueError):
+                    controller_selection(fit, self.drc)
+
+    def test_city_ready_copies_and_reset_truth_table(self):
+        cls = city.FUNCTION
+        r = cls._roles()
+        self.assertEqual((len(r.ACTIVE), len(r.HIPI)), (11, 10))
+        self.assertNotEqual(r.READY, r.RESET_HIPI)
+        cells = {}
+        for n in r.FFS:
+            d, clear = r.D_AND_CLEAR[n]
+            params = {"is_wysiwyg": '"true"', "power_up": '"dont_care"'}
+            if n == r.CARRIER:
+                params["bypassed"] = '"true"'
+            cells[n] = ("tennm_ff", params, r.SAFE_FF | {"d": d, "q": r.Q[n], "sclr": clear})
+        idle = r.G + "console|vram|state.IDLE"
+        for name, q in ((idle, idle + "~q"), (idle + "~DUPLICATE", r.IDLE_Q)):
+            cells[name] = ("tennm_ff", {"is_wysiwyg": '"true"', "power_up": '"low"'},
+                           r.SAFE_FF | {"q": q, "sclr": "gnd", "d": r.G + "console|vram|i8611~2_combout"})
+
+        def lut(n, mask, out, **pins):
+            conf = {"extended_lut": '"off"', "shared_arith": '"off"', "lut_mask": "64'h" + mask}
+            base = dict.fromkeys(["data"+i for i in "abcdefgh"] + ["cin", "sharein"], "gnd")
+            cells[n] = ("tennm_lcell_comb", conf,
+                        base | dict(cout="", shareout="", sumout="", combout=out) | pins)
+
+        lut(r.WIRE, "FF00FF00FF00FF00", r.WIRE_Q, datad="~" + r.RELEASE)
+        lut(r.VIDEO, "000F000F000F000F", r.VID_Q, datac="~" + r.RELEASE, datad="~" + r.Q[r.READY])
+        lut(r.VIDEO_CLEAR, "FFF0FFF0FFF0FFF0", r.VCLEAR_Q, datac="~" + r.RELEASE, datad="~" + r.Q[r.RESET_HIPI])
+        lut(r.TERMINAL, "FFFFF0F0FFFFF0F0", r.TERMINAL + "~combout", datac="~" + r.VID_Q, datae="~" + r.IDLE_Q)
+        model = ({}, ["data"+k for k in "abcdef"], {(0,0): 0, (0,1): 0, (1,0): 1, (1,1): 0})
+        self.assertEqual(len(cls._evaluate(cells, model)), 32768)
+        for node, pin, value in ((r.CARRIER, "sclr", "gnd"), (r.HIPI[0], "d", r.C0),
+                                 (r.VIDEO, "datad", r.Q[r.READY]), (r.VIDEO_CLEAR, "datad", "~" + r.Q[r.READY]),
+                                 (idle + "~DUPLICATE", "d", r.C0), (r.TERMINAL, "datac", r.VID_Q)):
+            other = copy.deepcopy(cells)
+            other[node][2][pin] = value
+            with self.subTest(node=node), self.assertRaises(ValueError):
+                cls._evaluate(other, model)
+
     def test_replica_nomination_requires_literal_unwaived_complete_shape(self):
         def write(rows, summary=True):
             self.drc.write_text(f"; TMC-20602 - Endpoint Tension ; Low ; {len(rows)} ; {int(not summary)} ;\n"

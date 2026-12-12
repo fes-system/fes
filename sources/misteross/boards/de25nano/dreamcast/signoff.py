@@ -1485,7 +1485,9 @@ class ControllerPhysicalProof:
             return None
         replicas = ControllerReplicaPhysicalProof
         replica_aliases = {r[0] for r in replicas.DRC_ROWS} - {replicas.LAB}
-        cls.need(decorated in ({cls.ALIAS}, replica_aliases), "unknown controller fitted alias")
+        city = CityControllerPhysicalProof
+        city_aliases = {r[0] for r in city.DRC_ROWS} - {city.LAB}
+        cls.need(decorated in ({cls.ALIAS}, replica_aliases, city_aliases), "unknown controller fitted alias")
         counts = re.findall(r"^; TMC-20602 - [^;]+; Low\s*;\s*(\d+)\s*;\s*(\d+)\s*;", text, re.M)
         cls.need(len(counts) == 1 and counts[0][1] == "0" and counts[0][0] != "0",
                  "malformed or waived native DRC inventory")
@@ -1494,6 +1496,9 @@ class ControllerPhysicalProof:
                  and all(len(x) == len(columns) for x in rows) and len({r[0] for r in rows}) == len(rows)
                  and all(not row[-1] for row in rows), "malformed or waived native DRC inventory")
         related = [row for row in rows if row[0].startswith(cls.BASE)]
+        if decorated == city_aliases:
+            cls.need(a.sha(drc) == city.DRC_SHA, "unknown City controller report")
+            return city.selection(related)
         if decorated == replica_aliases:
             return replicas.selection(related)
         expected = {(cls.BASE, "(72, 25)", "37622", "(62, 24)", "35", "1344088", ""),
@@ -1927,8 +1932,10 @@ class ControllerReplicaFunctionalProof(ControllerFunctionalProof):
     POLICY = "de25-wet-controller-b99d-functional-v1"
     CONE_SHA = "75196575549f104315353d7231224ec3ef8775b8442c2af5bd4a76abb51a1a42"
 
-    @staticmethod
-    def _roles():
+    CITY = False
+
+    @classmethod
+    def _roles(cls):
         from types import SimpleNamespace
         G = ControllerFunctionalProof.G
         C0, C1 = ControllerFunctionalProof.C0, ControllerFunctionalProof.C1
@@ -1948,9 +1955,24 @@ class ControllerReplicaFunctionalProof(ControllerFunctionalProof):
             "BLOCK_INPUT_MUX_PASSTHROUGH_X64_Y25_N0_I69",
             "R6_X53_Y25_N0_I19", "R6_X65_Y21_N0_I9",
         ))
+        READY = LAB
+        IDLE = G + "console|vram|state.IDLE"
+        if cls.CITY:
+            # The original register is the LAB site. All HIPI registers
+            # sample the bypassed duplicate. The two video LUTs use
+            # different HIPIs, including before the first active edge.
+            LAB, CARRIER, TERMINAL = C1, C1 + "~DUPLICATE.comb", G + "console|vram|i417"
+            BYPASS_Q = CARRIER + "_q"
+            block = C1 + "~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_"
+            READY = block + "X64_Y27_N0_I6_dff"
+            RESET_HIPI = block + "X69_Y24_N0_I31_dff"
+            HIPI = tuple(block + xyz + "_dff" for xyz in (
+                "X64_Y27_N0_I27", "X64_Y27_N0_I6", "X64_Y27_N0_I71", "X64_Y27_N0_I72",
+                "X67_Y27_N0_I8", "X69_Y24_N0_I31", "X74_Y25_N0_I6", "X94_Y23_N0_I34",
+            )) + (C1 + "~DUPLICATE_C4_X82_Y30_N0_I4_dff", C1 + "~DUPLICATE_R4_X66_Y27_N0_I11_dff")
         ACTIVE = (LAB, *HIPI)
         FFS = (C0, CARRIER, *ACTIVE)
-        Q = {name: name if name == C0 else name + "_q" for name in FFS}
+        Q = {name: name if name in (C0, C1) else name + "_q" for name in FFS}
         LUTS = (WIRE, VIDEO, VIDEO_CLEAR, TERMINAL)
         WIRE_Q = WIRE + "_combout"
         VID_Q = VIDEO + "_combout"
@@ -1966,8 +1988,15 @@ class ControllerReplicaFunctionalProof(ControllerFunctionalProof):
             RELEASE: (RELEASE, "q"),
             **{out: (name, "combout") for name, out in zip(LUTS, (WIRE_Q, VID_Q, VCLEAR_Q, TERMINAL + "~combout"))},
         }
+        idle_q = IDLE + "~q"
+        if cls.CITY:
+            idle_q = IDLE + "~DUPLICATE_q"
+            for name, net in ((IDLE, IDLE + "~q"), (IDLE + "~DUPLICATE", idle_q)):
+                REQUIRED.add(name)
+                PROTECTED_NODES.add(net)
+                DRIVERS[net] = name, "q"
         return SimpleNamespace(
-            G=G, C0=C0, RELEASE=RELEASE, WIRE=WIRE, VIDEO=VIDEO, CARRIER=CARRIER, LAB=LAB,
+            IDLE_Q=idle_q, READY=READY, G=G, C0=C0, RELEASE=RELEASE, WIRE=WIRE, VIDEO=VIDEO, CARRIER=CARRIER, LAB=LAB,
             RESET_HIPI=RESET_HIPI, VIDEO_CLEAR=VIDEO_CLEAR, TERMINAL=TERMINAL,
             READY_IN=READY_IN, BYPASS_Q=BYPASS_Q, HIPI=HIPI, ACTIVE=ACTIVE, FFS=FFS,
             Q=Q, LUTS=LUTS, WIRE_Q=WIRE_Q, VID_Q=VID_Q, VCLEAR_Q=VCLEAR_Q,
@@ -2065,7 +2094,15 @@ class ControllerReplicaFunctionalProof(ControllerFunctionalProof):
                  and all(pins[k] == "gnd" for k in ("cin", "sharein", "datag", "datah"))
                  and all(pins[k] == "" for k in ("cout", "shareout", "sumout")), "unreviewed LUT mode")
         idle_candidates = {v.removeprefix("~") for v in cells[roles.TERMINAL][2].values()} - {"gnd", "vcc", "", roles.TERMINAL + "~combout", roles.VID_Q}
-        cls._need(idle_candidates == {roles.G + "console|vram|state.IDLE~q"}, "changed VRAM terminal source")
+        cls._need(idle_candidates == {roles.IDLE_Q}, "changed VRAM terminal source")
+        if cls.CITY:
+            idle = roles.G + "console|vram|state.IDLE"
+            for name, out in ((idle, idle + "~q"), (idle + "~DUPLICATE", roles.IDLE_Q)):
+                kind, params, pins = cells[name]
+                cls._need(kind == "tennm_ff" and params == {"is_wysiwyg": '"true"', "power_up": '"low"'}
+                          and pins == roles.SAFE_FF | {"d": roles.G + "console|vram|i8611~2_combout",
+                                                       "sclr": "gnd", "q": out},
+                          "changed VRAM idle or duplicate driver")
         idle_input = idle_candidates.pop()
 
         def value(expr, signals):
@@ -2098,7 +2135,7 @@ class ControllerReplicaFunctionalProof(ControllerFunctionalProof):
             signals = {roles.RELEASE: release, roles.READY_IN: ready_in, roles.C0: stage0, idle_input: idle,
                        **dict(zip((roles.Q[n] for n in roles.ACTIVE), old, strict=True))}
             before = video(signals)
-            ready_before = release & old[0]
+            ready_before = release & signals[roles.Q[roles.READY]]
             reset_before = 1 ^ (release & signals[roles.Q[roles.RESET_HIPI]])
             cls._need(before == (ready_before, reset_before, 1 ^ (ready_before & idle)),
                  "fitted pre-edge video/LAB polarity")
@@ -2115,7 +2152,7 @@ class ControllerReplicaFunctionalProof(ControllerFunctionalProof):
 
     @classmethod
     def inspect(cls, vo, model, physical_video_receivers):
-        """Call only after the b99d literal DRC + CMP + four-corner proof passes.
+        """Call only after the literal DRC + CMP + four-corner proof passes.
 
         physical_video_receivers maps "ena" and "sclr" to the exact noninverted
         CMP receiver name sets of the nominal ready and separate reset LUTs.
@@ -2123,8 +2160,12 @@ class ControllerReplicaFunctionalProof(ControllerFunctionalProof):
         """
         roles = cls._roles()
         cells, uses, digest, size = cls._sections(vo)
-        cls._need(set(physical_video_receivers) == {"ena", "sclr"}, "missing physical video receiver roles")
-        for out, port, count in ((roles.VID_Q, "ena", 17), (roles.VCLEAR_Q, "sclr", 33)):
+        required = {"ena", "sclr"}
+        if cls.CITY:
+            required.add("loads")
+            cls._check_loads(roles, uses, physical_video_receivers.get("loads"))
+        cls._need(set(physical_video_receivers) == required, "missing physical video receiver roles")
+        for out, port, count in ((roles.VID_Q, "ena", 17), (roles.VCLEAR_Q, "sclr", 35 if cls.CITY else 33)):
             edges = [(node, neg) for node, pin, neg in uses[out] if pin == port]
             cls._need(len(edges) == count and all(not neg for _, neg in edges) and
                  {node for node, _ in edges} == set(physical_video_receivers[port]),
@@ -2145,6 +2186,29 @@ class ControllerReplicaFunctionalProof(ControllerFunctionalProof):
                 "transition_table_sha256": ControllerFunctionalProof._canonical_digest(rows)}
 
 
+class CityControllerFunctionalProof(ControllerReplicaFunctionalProof):
+    """The FP32 fit distributes ready and synchronous clear on separate HIPIs."""
+
+    CITY = True
+    POLICY = "de25-wet-controller-city-functional-v1"
+    CONE_SHA = "01a75de056934556e217190c567e19355c2eb05fd6d62cac06194952f7c3b9db"
+
+    @classmethod
+    def _check_loads(cls, r, uses, physical):
+        outputs = r.Q | {r.VIDEO: r.VID_Q, r.VIDEO_CLEAR: r.VCLEAR_Q}
+        edges = sorted([name, sink, port] for name, net in outputs.items()
+                       for sink, port, _ in uses[net])
+        cls._need(edges == physical and all(not neg for net in outputs.values()
+                  for _, port, neg in uses[net] if port in ("d", "ena", "sclr")),
+                  "different City physical and functional loads")
+        # The terminal is active low and all six receivers invert it.
+        vram = cls.G + "console|vram|"
+        pins = (("i450~0", "datad"), ("i450~1", "datad"), ("i450~2", "datae"),
+                ("i450~3", "dataa"), ("i446~1xsyn", "datah"), ("i447~0", "dataa"))
+        cls._need(sorted(uses[r.TERMINAL + "~combout"]) == sorted((vram+n, pin, True) for n, pin in pins),
+                  "wrong City VRAM terminal receivers or polarity")
+
+
 class ControllerReplicaPhysicalProof(ControllerPhysicalProof):
     """Literal b99d placement, native input roles and two-clock timing proof."""
 
@@ -2161,6 +2225,8 @@ class ControllerReplicaPhysicalProof(ControllerPhysicalProof):
     Q_SHA = "c828bd6f24b5977d90a231ba1a8e96aa849869811c65879a5fd86a3e3c5f31a9"
     TEXT_REPORTS = {"controller-cmp.tsv", "controller-grid.tsv"}
     PATH_COUNT = 176
+    FUNCTION = ControllerReplicaFunctionalProof
+    WIRE_PIN = "datae"
 
     @classmethod
     def selection(cls, related):
@@ -2185,12 +2251,17 @@ class ControllerReplicaPhysicalProof(ControllerPhysicalProof):
 
     @classmethod
     def inspect_cmp(cls, path):
-        r = ControllerReplicaFunctionalProof._roles()
+        r = cls.FUNCTION._roles()
         rows = cls._rows(path, {"ATOM": 3, "KEY": 3, "INPUT": 9, "OUTPUT": 6, "SINK": 6})
         sites = {r.C0: "FF_X75_Y7_N35", r.CARRIER: "FF_X64_Y25_N28", r.LAB: "FF_X64_Y25_N29",
                  r.RELEASE: "FF_X81_Y27_N16", r.WIRE: "MLABCELL_X84_Y35_N48",
                  r.VIDEO: "LABCELL_X64_Y25_N21", r.VIDEO_CLEAR: "MLABCELL_X72_Y17_N21",
                  **{h: h.removeprefix(cls.BASE + "~").removesuffix("_dff") for h in r.HIPI}}
+        if cls.FUNCTION.CITY:
+            sites = {r.C0: "FF_X84_Y8_N4", r.CARRIER: "FF_X64_Y27_N11", r.LAB: "FF_X64_Y27_N10",
+                     r.RELEASE: "FF_X64_Y27_N31", r.WIRE: "LABCELL_X85_Y36_N48",
+                     r.VIDEO: "LABCELL_X64_Y27_N3", r.VIDEO_CLEAR: "LABCELL_X69_Y24_N18",
+                     **{h: h.removeprefix(cls.BASE + "~DUPLICATE_").removesuffix("_dff") for h in r.HIPI}}
         ffs = {*r.FFS, r.RELEASE}
         cls.need(rows["ATOM"] == {(n, "FF" if n in ffs else "LCELL_COMB", s) for n, s in sites.items()},
                  "different controller CMP register family or site")
@@ -2207,10 +2278,16 @@ class ControllerReplicaPhysicalProof(ControllerPhysicalProof):
         inputs |= {pin(r.C0, 1, "D", r.READY_IN, 0),
                    pin(r.RELEASE, 1, "D", cls.G + "fabric_reset|sync_regs[0]", 0),
                    pin(r.RELEASE, 3, "CLRN", reset_signal, 0, inv="1"),
-                   pin(r.C0, 7, "ENA"), pin(r.CARRIER, 7, "ENA")}
+                   pin(r.C0, 7, "ENA"), pin(r.LAB if cls.FUNCTION.CITY else r.CARRIER, 7, "ENA")}
         inputs |= {pin(n, 1, "D", r.C0, 0) for n in (r.LAB, r.CARRIER)}
         inputs |= {pin(n, 1, "D", r.CARRIER, 0) for n in r.HIPI}
         inputs |= {pin(n, 5, "SCLR", r.WIRE, 0) for n in (r.C0, r.LAB, r.CARRIER)}
+        if cls.FUNCTION.CITY:
+            inputs |= {pin(r.WIRE, 3, "DATAD", r.RELEASE, 0), pin(r.VIDEO, 3, "DATAD", r.READY, 0),
+                       pin(r.VIDEO, 2, "DATAC", r.RELEASE, 0), pin(r.VIDEO_CLEAR, 2, "DATAC", r.RELEASE, 0),
+                       pin(r.VIDEO_CLEAR, 3, "DATAD", r.RESET_HIPI, 0)}
+            cls.need(rows["INPUT"] == inputs, "wrong City controller clock, data, clear or video LUT driver")
+            return sites, cls.check_fanout(r, rows)
         inputs |= {pin(r.WIRE, 4, "DATAE", r.RELEASE, 0), pin(r.VIDEO, 3, "DATAD", r.LAB, 0),
                    pin(r.VIDEO, 4, "DATAE", r.RELEASE, 0),
                    pin(r.VIDEO_CLEAR, 2, "DATAC", r.RESET_HIPI, 0), pin(r.VIDEO_CLEAR, 3, "DATAD", r.RELEASE, 0)}
@@ -2257,10 +2334,18 @@ class ControllerReplicaPhysicalProof(ControllerPhysicalProof):
         advisory = ControllerPhysicalProof.advisory(drc)
         cls.need(advisory == cls.selection(cls.DRC_ROWS), "replica evidence lacks exact DRC selection")
         sites, receivers = cls.inspect_cmp(directory / "controller-cmp.tsv")
-        r = ControllerReplicaFunctionalProof._roles()
+        r = cls.FUNCTION._roles()
         rows = cls._rows(directory / "controller-grid.tsv", {
             "Q": 3, "QCOUNT": 2, "ASYNC": 2, "CORNER": 1, "PATH": 16, "POINT": 5, "TOTAL": 1,
+            **({"CLOCK": 4, "ROOT": 3} if cls.FUNCTION.CITY else {}),
         })
+        if cls.FUNCTION.CITY:
+            cls.need(rows["CLOCK"] == {(n, cls.C100, "tennm_ff" if n == r.LAB else "tennm_ff_hipi", sites[n])
+                                      for n in r.ACTIVE} and
+                     rows["ROOT"] == ({(n, "clk", cls.CLOCK_ROOT) for n in r.ACTIVE} |
+                                      {(n, "d", r.C0) for n in r.ACTIVE} |
+                                      {(n, "sclr" if n == r.LAB else "d", r.RELEASE) for n in r.ACTIVE}),
+                     "different City register clocks, locations or roots")
         corners = set(wet_reset.CORNERS)
         kinds = {"setup", "hold"}
         expected = {(c, n, role, clock, k) for n in r.ACTIVE
@@ -2296,7 +2381,7 @@ class ControllerReplicaPhysicalProof(ControllerPhysicalProof):
                 cls.need(dst in (n, n + "|d", n + "|sclr"), "controller path did not reach its actual FF")
                 pin = "|d"
                 if role == "reset":
-                    need_points += [(r.WIRE + "|datae", "ic", sites[r.WIRE]), (r.WIRE + "|combout", "cell", sites[r.WIRE])]
+                    need_points += [(r.WIRE + "|" + cls.WIRE_PIN, "ic", sites[r.WIRE]), (r.WIRE + "|combout", "cell", sites[r.WIRE])]
                     pin = "|sclr"
                 if n in r.HIPI:
                     need_points += [(r.CARRIER + pin, "ic", sites[r.CARRIER]), (r.CARRIER + "|q", "cell", sites[r.CARRIER])]
@@ -2321,9 +2406,59 @@ class ControllerReplicaPhysicalProof(ControllerPhysicalProof):
                 "minimum_ns": {key: str(value) for key, value in minima.items()}}
 
 
+class CityControllerPhysicalProof(ControllerReplicaPhysicalProof):
+    """Native City layout with one LAB and ten active routing registers."""
+
+    FUNCTION = CityControllerFunctionalProof
+    WIRE_PIN = "datad"
+    LAYOUT = "city-direct-and-bypassed-replicas-v1"
+    LAB = ControllerPhysicalProof.BASE
+    CARRIER = LAB + "~DUPLICATE.comb"
+    BLOCK = LAB + "~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_"
+    DRC_ROWS = (
+        (LAB, "(64, 27)", "31185", "(55, 27)", "28", "887674", ""),
+        (BLOCK + "X64_Y27_N0_I27_dff", "(64, 27)", "18435", "(41, 19)", "25", "476841", ""),
+        (BLOCK + "X67_Y27_N0_I8_dff", "(67, 27)", "13268", "(45, 22)", "24", "330408", ""),
+        (BLOCK + "X64_Y27_N0_I6_dff", "(64, 27)", "12244", "(59, 20)", "24", "300634", ""),
+        (BLOCK + "X94_Y23_N0_I34_dff", "(94, 23)", "9800", "(102, 21)", "15", "156135", ""),
+    )
+    DRC_SHA = "3d246c79618a7fd56e4282322794a3765f84f2966b3c1df8048e2e451062c131"
+    Q_SHA = "9a8b57a193ff04cd4ad1223acc15bee28905fc19ba4db8c224f5120ae264f582"
+    PATH_COUNT = 272
+
+    @classmethod
+    def check_fanout(cls, r, rows):
+        counts = {r.C0: 2, r.CARRIER: 10, r.LAB: 3, r.RELEASE: 188,
+                  **{n: 5 if n.endswith("_R4_X66_Y27_N0_I11_dff") else 1 for n in r.HIPI}}
+        outputs = {(n, "0", "Q", n, "", str(c)) for n, c in counts.items()}
+        outputs |= {(n, "0", "COMBOUT", n, mask, str(count)) for n, mask, count in (
+            (r.WIRE, "FF00FF00FF00FF00", 807), (r.VIDEO, "F000F000F000F", 87),
+            (r.VIDEO_CLEAR, "FFF0FFF0FFF0FFF0", 35))}
+        cls.need(rows["OUTPUT"] == outputs and len(rows["SINK"]) == 151 and
+                 cls.load_digest(rows["SINK"]) == "68682964fde33296977ae4dbf5d2b276acbfc9dfc6a71b4f2dd0d7ff77832e5a",
+                 "changed City controller output, video mask or sink")
+        ff = defaultdict(list)
+        loads = []
+        for n, out, index, peer, kind, port in rows["SINK"]:
+            loads.append([n, peer, port.lower()])
+            if kind == "FF":
+                ff[n, port].append(peer)
+        cls.need(sorted(ff[r.C0, "D"]) == sorted((r.LAB, r.CARRIER)) and
+                 sorted(ff[r.CARRIER, "D"]) == sorted(r.HIPI), "wrong City controller stage")
+        return {"ena": sorted(ff[r.VIDEO, "ENA"]), "sclr": sorted(ff[r.VIDEO_CLEAR, "SCLR"]),
+                "loads": sorted(loads)}
+
+
 CONTROLLER_PROOF_POLICY = 'de25-wet-controller-ready-v1'
 CONTROLLER_PROJECT = Path('combined/hps/project')
 CONTROLLER_VO = Path('simulation/questa/golden_top.vo')
+
+
+def controller_selection(fit, drc):
+    selected = ControllerPhysicalProof.advisory(drc)
+    city = isinstance(selected, dict) and selected['layout'] == CityControllerPhysicalProof.LAYOUT
+    require(city == wet_routes_signoff.city_fit(fit), 'City controller report and hardware identity differ')
+    return selected
 
 
 def controller_eda_binding(directory, exported):
@@ -2351,6 +2486,8 @@ def fitted_eda_command(tool):
 def controller_commands(tool, output, advisory=None):
     project = output / 'eda-inputs' / CONTROLLER_PROJECT
     mode = 'controller-ready-replicas' if isinstance(advisory, dict) else 'controller-ready'
+    if isinstance(advisory, dict) and advisory['layout'] == CityControllerPhysicalProof.LAYOUT:
+        mode = 'controller-ready-city'
     native = [str(tool), '-t', str(HERE / 'signoff.tcl'),
               str(output / 'sta-inputs' / CONTROLLER_PROJECT), str(output / 'reports'), mode]
     eda = fitted_eda_command(tool)
@@ -2391,13 +2528,17 @@ def controller_proof_receipt(directory, output, tool, advisory):
     require(ControllerPhysicalProof.advisory(drc) == advisory, 'controller physical nomination changed')
     replicated = isinstance(advisory, dict)
     proof_type = ControllerReplicaPhysicalProof if replicated else ControllerPhysicalProof
+    city = replicated and advisory['layout'] == CityControllerPhysicalProof.LAYOUT
+    require(city == wet_routes_signoff.city_fit(fit), 'City controller proof and hardware identity differ')
+    if city:
+        proof_type = CityControllerPhysicalProof
     report_hashes = {name: a.sha(reports / name) for name in sorted(proof_type.report_names())}
     physical = proof_type.inspect(reports, drc)
     vo = project / CONTROLLER_VO
     require(vo.is_file() and vo.resolve() == vo, 'missing or linked fitted controller Verilog export')
     vo_sha = a.sha(vo)
     if replicated:
-        function = ControllerReplicaFunctionalProof.inspect(vo, model, physical['video_receivers'])
+        function = proof_type.FUNCTION.inspect(vo, model, physical['video_receivers'])
         role_matches = (physical['candidates'] == sorted(r[0] for r in advisory['rows']) and
                         set(physical['candidates']) <= set(function['active_stage1']) and
                         physical['active_stage1'] == function['active_stage1'] and
@@ -2747,7 +2888,7 @@ def collect(directory, review, quartus_sta):
     require(bindings(copied) == fit, 'private review copy differs from the fitted database')
     drc_path = directory / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt'
     drc = drc_path.read_text()
-    controller = ControllerPhysicalProof.advisory(drc_path) if wet else None
+    controller = controller_selection(fit, drc_path) if wet else None
     command = signoff_command(tool, copied / 'combined/hps/project', reports, pvr_tension_endpoints(drc),
                               [row[0] for row in trace_snapshot_rows(drc, wet=wet)], wet=wet)
     with (output / 'quartus-sta.log').open('wb') as stream:
@@ -2795,7 +2936,7 @@ def verify(directory, review):
     drc = drc_path.read_text()
     fit = bindings(directory)
     wet = WET_WIP_KEY in fit
-    controller = ControllerPhysicalProof.advisory(drc_path) if wet else None
+    controller = controller_selection(fit, drc_path) if wet else None
     require(('controller_ready_sha256' in receipt) == (controller is not None) and
             (controller is not None or not os.path.lexists(output / 'controller-ready')),
             'missing or unexpected wet controller proof')

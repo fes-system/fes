@@ -203,7 +203,9 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] eq "controller-re
 
 # b99d has one direct stage-1 LAB and six HIPI copies fed by a bypassed
 # carrier. Time every physical copy, separating both related output clocks.
-if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] eq "controller-ready-replicas"} {
+if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-ready-replicas controller-ready-city}} {
+    set ::city_ready [expr {[lindex $quartus(args) 2] eq "controller-ready-city"}]
+    set ::city_regs {}
     load_package atoms
     lassign $quartus(args) project out
     set out [file normalize $out]
@@ -239,6 +241,10 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] eq "controller-re
                 set kind [cmp_atom $atom TYPE]
                 row ATOM $name $kind [cmp_atom $atom LOCATION]
                 if {$kind eq "FF"} {
+                    if {$::city_ready && [regexp {^dreamcast_guest\|controller_sync\[1\]} $name] &&
+                        ![cmp_atom $atom BOOL_FF_IS_BYPASSED]} {
+                        dict set ::city_regs $name [cmp_atom $atom ENUM_PHYS_MODE]
+                    }
                     foreach key {BOOL_FF_IS_BYPASSED BOOL_IS_LATCH BOOL_IS_TRANSPARENT BOOL_IS_TBFF ENUM_PHYS_MODE} {
                         row KEY $name $key [cmp_atom $atom $key]
                     }
@@ -259,7 +265,7 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] eq "controller-re
                     catch {set mask [cmp_pin $atom $o oport lutmask]}
                     set sinks [cmp_pin $atom $o oport fanout]
                     row OUTPUT $name $o [cmp_pin $atom $o oport type] [cmp_pin $atom $o oport name] $mask [llength $sinks]
-                    if {$name ni $pins_to_trace} {continue}
+                    if {$name ni $pins_to_trace && !($::city_ready && [string match "$base*" $name])} {continue}
                     foreach sink $sinks {
                         if {[llength $sink] != 2} {error "unexpected fitted output load"}
                         lassign $sink n i
@@ -330,15 +336,29 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] eq "controller-re
     set stage_reg [find reg $stage]
     set release_reg [find reg $release]
     set roots {}
-    foreach suffix {DUPLICATE C4_X64_Y17_N0_I17_dff C4_X64_Y26_N0_I18_dff BLOCK_INPUT_MUX_PASSTHROUGH_X64_Y25_N0_I15_dff BLOCK_INPUT_MUX_PASSTHROUGH_X64_Y25_N0_I69_dff R6_X53_Y25_N0_I19_dff R6_X65_Y21_N0_I9_dff} {
-        set root "$base~$suffix"
-        dict set roots $root [find reg $root]
+    if {$::city_ready} {
+        if {[dict size $::city_regs] != 11} {error "unexpected City controller stage inventory"}
+        foreach root [dict keys $::city_regs] {
+            dict set roots $root [find reg $root]
+        }
+    } else {
+        foreach suffix {DUPLICATE C4_X64_Y17_N0_I17_dff C4_X64_Y26_N0_I18_dff BLOCK_INPUT_MUX_PASSTHROUGH_X64_Y25_N0_I15_dff BLOCK_INPUT_MUX_PASSTHROUGH_X64_Y25_N0_I69_dff R6_X53_Y25_N0_I19_dff R6_X65_Y21_N0_I9_dff} {
+            set root "$base~$suffix"
+            dict set roots $root [find reg $root]
+        }
     }
     set asyncpins [get_pins -compatibility_mode -nocase -nowarn {*|clrn *|prn *|aclr *|aset *|aload *|asdata}]
     if {![get_collection_size $asyncpins]} {error "empty async pin census"}
     set domains {}
     dict for {root reg} $roots {
         set names [get_fanouts $reg]
+        if {$::city_ready} {
+            set cell [get_node_info -cell $reg]
+            row CLOCK $root [by_clock $reg] [get_cell_info -wysiwyg_type $cell] [get_cell_info -location $cell]
+            foreach_in_collection ip [get_cell_info -in_pins $cell] {
+                foreach_in_collection start [get_fanins $ip] {row ROOT $root [get_pin_info -suffix $ip] [nm $start]}
+            }
+        }
         row QCOUNT $root [get_collection_size $names]
         row ASYNC $root [get_collection_size [get_fanouts -through $asyncpins $reg]]
         foreach_in_collection n $names {
@@ -356,7 +376,7 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] eq "controller-re
         row CORNER $corner
         dict for {root reg} $roots {
             set d [find pin "$root|d"]
-            if {$root eq "$base~DUPLICATE"} {
+            if {$root eq ($::city_ready ? $base : "$base~DUPLICATE")} {
                 set clear [find pin "$root|sclr"]
             } else {
                 set clear $d

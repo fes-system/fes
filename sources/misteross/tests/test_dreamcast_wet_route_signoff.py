@@ -42,6 +42,79 @@ class WetRouteSignoff(unittest.TestCase):
             with self.subTest(drc=bad), self.assertRaises(ValueError):
                 w.split_flp_rows(bad)
 
+    def test_city_replica_is_specific_to_payload_record_bus_and_physical_inputs(self):
+        fit = {"fit": {"artifacts": {"linux-boot.core.rbf": w.CITY_RBF}, "build_record_sha256": w.CITY_RECORD},
+               "dreamcast_wet_wip_profile": "de25-wet-wip-v1", "city_compiled_sha256": {"city": "compiled"}}
+        self.assertTrue(w.city_fit(fit))
+        for key in ("artifacts", "build_record_sha256"):
+            self.assertFalse(w.city_fit({**fit, "fit": {**fit["fit"], key: "different"}}))
+        self.assertFalse(w.city_fit({**fit, "city_compiled_sha256": {}}))
+        data = w.CITY_DATA
+        clone = data + w.COPY
+        used = set()
+        w.input_role({clone}, data, w.A + "data[", used, city=True)
+        self.assertEqual(used, {data})
+        for leaves, city in (({clone}, False), ({data}, True), ({clone, data}, True),
+                             ({clone + "_1"}, True), ({w.A + "data[4]" + w.COPY}, True)):
+            with self.subTest(leaves=leaves), self.assertRaises(ValueError):
+                w.input_role(leaves, data, w.A + "data[", set(), city=city)
+        with TemporaryDirectory() as work:
+            cmp = Path(work) / "mixer-cmp.tsv"
+            rows = cmp_rows({data}).replace(data + "~comb", w.A + "i52635~6").replace(data + "~ena", w.A + "arm_owner~0")
+            for name in (data, clone):
+                rows += "\t".join(("IN", data, name, "5", "SCLR", "", "0", "0", "0", "777", "0",
+                                   w.A + "i52635~1", w.A + "i52635~1")) + "\n"
+            cmp.write_text(rows)
+            self.assertEqual(w.inspect_copies(cmp, {data}), [clone])
+            for bad in (rows.replace("i52635~6", "i52635~5"), rows.replace("arm_owner~0", "arm_owner~1", 1),
+                        rows.replace("i52635~1", "i52635~2"), rows.replace("SCLR", "ALOAD")):
+                cmp.write_text(bad)
+                with self.assertRaises(ValueError):
+                    w.inspect_copies(cmp, {data})
+
+    def test_city_accepted_outputs_keep_one_active_edge_and_shared_enable(self):
+        def pin(name, role, driver, signal=None):
+            rows.append(("PIN", name, role, driver, signal or driver, "0", "0", "0"))
+
+        def clock(name):
+            pin(name, "CLK", w.HOLLY_PLL, w.HOLLY_PLL + "~O_OUT_CLK1")
+
+        rows = []
+        splits = {0: ("FF_X118_Y11_N22", "C4_X119_Y11_N0_I14"),
+                  6: ("FF_X114_Y12_N59", "C4_X118_Y10_N0_I37")}
+        for lane in range(16):
+            for bit in range(9):
+                control = w.W + f"output_mix|controls[{lane}][{bit}]"
+                site = f"FF_X10_Y{lane}_N{bit}"
+                bypass = bit == 7 and lane in splits
+                if bypass:
+                    site, location = splits[lane]
+                    reg = control + "~" + location + "_dff"
+                    control += "~.comb"
+                    rows.append(("REG", reg, location, "HIPI", "0"))
+                    clock(reg)
+                    pin(reg, "D", control)
+                    rows.append(("SINK", control, "Q", reg, "D"))
+                rows.append(("REG", control, site, "LAB", str(int(bypass))))
+                clock(control)
+                pin(control, "D", w.W + f"accepted_routes[{lane}][{bit}]")
+                pin(control, "ENA", w.W + "output_mix|effects[15][15]~0")
+        with TemporaryDirectory() as work:
+            path = Path(work) / "controls.tsv"
+            raw = "".join("\t".join(row) + "\n" for row in rows)
+            path.write_text(raw)
+            outputs = w.city_controls(path)
+            self.assertEqual(set(outputs), w.NAMES["accepted_routes"])
+            self.assertEqual({name for name, sinks in outputs.items() if len(sinks) == 2},
+                             {w.W + f"accepted_routes[{lane}][7]" for lane in (0, 6)})
+            for old, new in (("HIPI\t0", "HIPI\t1"), ("LAB\t1", "LAB\t0"), ("effects[15]", "effects[14]"),
+                             ("accepted_routes[0][7]", "accepted_routes[6][7]"), ("SINK\t", "OTHER\t"),
+                             ("~O_OUT_CLK1", "~O_OUT_CLK0"), ("\t0\t0\t0\n", "\t1\t0\t0\n")):
+                self.assertIn(old, raw)
+                path.write_text(raw.replace(old, new, 1))
+                with self.subTest(old=old), self.assertRaises(ValueError):
+                    w.city_controls(path)
+
     def test_exact_projection_and_mutations(self):
         with TemporaryDirectory() as work:
             root = Path(work)
