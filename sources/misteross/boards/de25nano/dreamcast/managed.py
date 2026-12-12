@@ -214,7 +214,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
     if gdrom:
         fields["parameters"].update(gdrom_transport="de25-hps-readonly-v1", rtc_power_on_seconds=dreamcast.GDROM_RTC)
     if live_video:
-        fields["parameters"]["dreamcast_video"] = "bank-b-rgb565-xrgb8888-720p-v2"
+        fields["parameters"]["dreamcast_video"] = "bank-b-rgb565-rgb888-xrgb8888-720p-v3"
     if wip:
         fields["parameters"].pop("diagnostic")
         fields["parameters"].update(core_id="fes.dreamcast", programming_profile="de25-linux-dreamcast-v1",
@@ -461,7 +461,7 @@ def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous
         qsf = data.decode()
         holly_reciprocal_qsf(qsf, "", selected=selected)
         holly_gouraud_qsf(qsf, "", selected=gouraud_selected)
-        holly_city.depth_assignments(qsf, "", selected=city_selected)
+        holly_city.city_assignments(qsf, "", selected=city_selected)
         expected = "set_global_assignment -name SYSTEMVERILOG_FILE " + prefix + rtl
         if [line for line in qsf.splitlines() if rtl in line] != [expected]:
             raise ValueError("unexpected managed Dreamcast Holly sampler assignment")
@@ -967,7 +967,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     assignments.extend(icache_validity_qsf(local_qsf, qsf, selected=icache_validity_tdp))
     assignments.extend(holly_reciprocal_qsf(local_qsf, qsf, selected=holly_stream_reciprocal))
     assignments.extend(holly_gouraud_qsf(local_qsf, qsf, selected=holly_gouraud_reciprocal))
-    assignments.extend(holly_city.depth_assignments(local_qsf, qsf, selected=city_renderer))
+    assignments.extend(holly_city.city_assignments(local_qsf, qsf, selected=city_renderer))
     assignments.extend(gdrom_snapshot_qsf(local_qsf, qsf, selected=aica_wave_service))
     assignments.extend(gdrom_copy_publish_qsf(local_qsf, qsf, selected=gdrom_copy_publish_storage))
     assignments.extend(gapc_qsf(local_qsf, qsf, selected=gapc_diagnostic))
@@ -1591,7 +1591,7 @@ def parse_args(argv=None):
     parser.add_argument("--aica-wave-service", action="store_true", help="Enable experimental wave-service synthesis diagnostic")
     parser.add_argument("--aica-wet-dsp", action="store_true", help="Enable experimental wet DSP in the audio diagnostic only")
     parser.add_argument("--aica-audio", action="store_true", help="Enable verified dry AICA stereo in the managed Dreamcast build")
-    parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565 live HDMI scanout")
+    parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565, RGB888 and XRGB8888 live HDMI scanout")
     parser.add_argument("--wip", action="store_true", help="Build the opt-in fes.dreamcast WIP profile")
     parser.add_argument("--gapc-diagnostic", action="store_true", help="Select GAPC for private project staging or synthesis only")
     parser.add_argument("--icache-validity-tdp", action="store_true",

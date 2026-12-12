@@ -68,10 +68,10 @@ CLEAN_RENDERER = {
     "fes_holly_region": "7405b11ac805ff6f8cbb91000125ce32e6c43fb3ae5a097c50416f3db216b4d6",
 }
 CITY_SOURCES = SOURCES | {
-    "fes_sh4_bram_system": "41a98213bce252e2e7d3204f6eb94d3f5fea2b993262b69b8104518376891033",
-    "fes_holly_frame": "f91c5a85ad7af3d290414a0280be10f8c36033ca40570fdbf2602874833b2e57",
-    "fes_holly_region": "89e7461302a57e78cde1a01c5fd1ab77d3634ca898062bfa93ae8f82f2d2b7ec",
-    "fes_holly_framebuffer": "71a3e02f432e91653ef7931096f072eb9dd524e941c211a3e0c8741568600dad",
+    "fes_sh4_bram_system": "53c6b5abcaae29291667c97f4becb153aef28a9c518e4afc3fd5c0953047b01c",
+    "fes_holly_frame": "26bfa71e7473371725548dd10f19c5016e184adecf8f49a1c5a983bdef648aee",
+    "fes_holly_region": "09fbb92deb11e8a227353736816786078e41367757f39de00275dcd953350a18",
+    "fes_holly_framebuffer": "57ae57ae7d3e7507c1cf302021617088b103a7353dc089abac1e15c071ce9a26",
     "fes_de25_dreamcast_system": "8259c0ef94cd5e3c0dbbe0a8d886000b5739da6ebe1473963cfa8bfc25dad15e",
 }
 ROAD_TRACE_SOURCES = {
@@ -81,8 +81,17 @@ ROAD_TRACE_SOURCES = {
     'fes_dreamcast_gdrom.sv': '4d949a5e9df070656c0eaabaa6b987cef0d7c76533a6fe7e6fd42d73c49960a7',
     'fes_dreamcast_hps_boot.sv': 'c32b8b250c6708311048e3cd76784d6b7045ad5917cb47cd46992b910f984dda',
     'fes_dreamcast_pvr_dma.sv': 'ac304f605127c7bb117b4c41b868df9226c5e25899dcff257c1219288ae2ab7f',
-    'fes_sh4.sv': '4f919b15cfdba8fc38521cfeed259b48fc80791f44d97c211fc74fc3749d988e',
+    'fes_sh4.sv': 'c253b6f99cdf628edb22e4a94b93b567d6532b8e82883a5a7b047666a67b4c72',
     'fes_sh7091_dmac.sv': 'b382babc66e7a13c0a5ff83e2292dfc22e6e8655f3615745ddc05110d0a1e3ed',
+}
+# The packed framebuffer and palette bus change the reset fanout again.
+# Only an exact source set with a fresh, clean native SOFTRESET result can
+# use this path. No fitted load inventory is transferable to these sources.
+DISC_RENDERER = {
+    "fes_holly_frame": "26bfa71e7473371725548dd10f19c5016e184adecf8f49a1c5a983bdef648aee",
+    "fes_holly_region": "09fbb92deb11e8a227353736816786078e41367757f39de00275dcd953350a18",
+    "fes_holly_framebuffer": "57ae57ae7d3e7507c1cf302021617088b103a7353dc089abac1e15c071ce9a26",
+    "fes_sh4_bram_system": "53c6b5abcaae29291667c97f4becb153aef28a9c518e4afc3fd5c0953047b01c",
 }
 DRC = "output_files/golden_top.tq.drc.signoff.rpt"
 PROJECT = Path("combined/hps/project")
@@ -270,7 +279,7 @@ def _inputs(directory, tool, *, city=False, road=False, opb=False):
     if city or opb:
         need(source_hashes == CITY_SOURCES, "changed City staged SOFTRESET source contract")
     else:
-        need(source_hashes == SOURCES or (raw is None and source_hashes == (SOURCES | CLEAN_RENDERER)),
+        need(source_hashes == SOURCES or (raw is None and source_hashes in (SOURCES | CLEAN_RENDERER, SOURCES | DISC_RENDERER)),
              "changed staged SOFTRESET source contract")
     inputs = {"tool": sha(tool), "collector": sha(HERE/"wet-pvr-reset.tcl"), "verifier": sha(Path(__file__)),
               "drc": hashlib.sha256(data).hexdigest(), "sources": source_hashes}

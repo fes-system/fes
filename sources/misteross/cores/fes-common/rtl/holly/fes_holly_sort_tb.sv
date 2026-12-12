@@ -11,7 +11,7 @@ module fes_holly_sort_tb;
     logic [5:0] tile_x, tile_y;
     logic [268:0] triangle;
     logic [2:0][23:0] texture_depth;
-    logic [71:0] material;
+    logic [86:0] material;
     logic [2:1][31:0] argb;
     logic [2:0][23:0] offset_rgb;
     logic [2:0][17:0] u,v;
@@ -22,7 +22,7 @@ module fes_holly_sort_tb;
     wire accepted = ready && (clear_tile || draw || write_tile);
     assign rdata = ram[address[11:2]];
     wire unused = &{1'b0,valid,address[22:12],address[1:0],tile_x,tile_y,triangle,texture_depth,
-                    material[71:52],material[19:0],argb,offset_rgb,u,v};
+                    material[86:52],material[19:0],argb,offset_rgb,u,v};
     logic [31:0] unused_clear_argb, unused_clear_depth;
     logic unused_visibility, resolve, sorted_translucent, punch_through;
     logic [26:0] primitive_tag;
@@ -52,8 +52,24 @@ module fes_holly_sort_tb;
         for (int lane = 0; lane < 4; lane++) tag_data[lane] <= owner(int'(tag_address)+lane);
     logic [1:0] unused_uv_half;
     wire unused_regular_bilinear;
+    wire unused_shadow_lookup_en, unused_modifier_draw, unused_modifier_or, unused_shadow_receiver;
+    wire [4:0] unused_shadow_lookup_index;
+    wire unused_shadow_command_valid;
+    wire [1:0] unused_shadow_command;
+    wire unused_caption_begin_valid, unused_caption_anchor_second, unused_caption_point_vq;
+    wire unused_caption_vq_clamp_u, unused_caption_word_valid, unused_caption_constant, unused_caption_hazard;
+    wire [31:0] unused_caption_word_data;
+    wire [2:0] unused_caption_size_u, unused_caption_size_v;
     fes_holly_region #(.TAG_LANES(4)) dut(
-        .regular_bilinear(unused_regular_bilinear),
+        .shadow_roster_valid(1'b1), .shadow_scope_count('0), .shadow_lookup_valid(1'b0),
+        .shadow_lookup_start('0), .shadow_lookup_end('0), .shadow_lookup_exclude(1'b0),
+        .shadow_command_ready(1'b1), .shadow_lookup_en(unused_shadow_lookup_en), .shadow_lookup_index(unused_shadow_lookup_index),
+        .modifier_draw(unused_modifier_draw), .modifier_or(unused_modifier_or), .shadow_receiver(unused_shadow_receiver), .shadow_command_valid(unused_shadow_command_valid), .shadow_command(unused_shadow_command),
+        .caption_enable(1'b0), .caption_allow_vq(1'b0), .caption_begin_ready(1'b1),
+        .caption_begin_valid(unused_caption_begin_valid), .caption_anchor_second(unused_caption_anchor_second), .caption_point_vq(unused_caption_point_vq), .caption_vq_clamp_u(unused_caption_vq_clamp_u),
+        .caption_word_valid(unused_caption_word_valid), .caption_constant(unused_caption_constant), .caption_hazard(unused_caption_hazard), .caption_word_data(unused_caption_word_data),
+        .caption_size_u(unused_caption_size_u), .caption_size_v(unused_caption_size_v),
+        .full_color_range(1'b1), .regular_bilinear(unused_regular_bilinear),
         .uv_half(unused_uv_half),
         .batch_line_available(1'b0), .batch_snoop(1'b0), .batch_snoop_line(18'd0), .batch_allow_hit(1'b0),
         .repeat_decoded(unused_repeat_decoded), .mip_d_adjust(unused_mip_d), .fog_mode(unused_fog_mode), .region_base(23'd0), .render_context(4'd0),

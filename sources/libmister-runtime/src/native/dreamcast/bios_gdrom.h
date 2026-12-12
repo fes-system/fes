@@ -8,13 +8,13 @@
 #include <cstdio>
 #include <limits>
 
-// BIOS probe task file and read-only data-sector endpoint.
+// Read-only GD-ROM task file, data sectors and CD-DA transport.
 class BiosGdrom {
     enum class Phase { idle, resetting, command_busy, receive_packet, send_reply, dma_read, pio_read, set_mode };
     static constexpr uint32_t base = 0x005f7000;
     static constexpr uint8_t ready = 0x40, busy = 0x80, request = 8, check = 1;
     static constexpr uint8_t no_disc = 7, not_ready = 2;
-    static constexpr uint8_t ata_device_reset = 0x08;
+    static constexpr uint8_t ata_nop = 0x00, ata_device_reset = 0x08;
     static constexpr uint64_t command_delay = 128;
 
     Phase phase_ = Phase::idle;
@@ -42,7 +42,46 @@ class BiosGdrom {
     unsigned mode_end_ = 0;
     uint8_t features_ = 0, sector_count_ = 0, asc_ = 0;
 
-    uint8_t drive_status() const { return media_.leadout() ? 1 : no_disc; } // Paused or empty.
+    // The reported head stays on the last sector delivered. fad_ is the
+    // data transfer cursor and can already point at the following track.
+    uint32_t head_fad_ = BiosGdromMedia::first_fad;
+    enum class Audio : uint8_t { playing = 0x11, paused = 0x12, ended = 0x13, none = 0x15 };
+    struct Playback {
+        Audio state = Audio::none;
+        uint32_t start = 0, end = 0, fraction = 0;
+        uint64_t cycle = 0;
+        uint8_t repeats = 0;
+    } audio_;
+
+    uint8_t drive_status() const {
+        if (!media_.leadout()) return no_disc;
+        return audio_.state == Audio::playing ? 3 : 1;
+    }
+
+    void advance_audio(uint64_t cycle) {
+        if (audio_.state != Audio::playing || cycle <= audio_.cycle) return;
+        // 75 frames/s at 200 MHz. Keep the fractional frame across polls and
+        // pauses. Split the quotient first so a long gap cannot overflow.
+        const uint64_t elapsed = cycle - audio_.cycle;
+        audio_.cycle = cycle;
+        const uint32_t units = uint32_t(elapsed % 8000000) * 3 + audio_.fraction;
+        audio_.fraction = units % 8000000;
+        const uint64_t frames = elapsed / 8000000 * 3 + units / 8000000;
+        if (!frames) return;
+        const uint32_t length = audio_.end - audio_.start;
+        const uint64_t offset = head_fad_ - audio_.start + frames;
+        const uint64_t loops = offset / length;
+        if (audio_.repeats != 15) {
+            if (loops > audio_.repeats) {
+                audio_.repeats = 0;
+                audio_.state = Audio::ended;
+                head_fad_ = audio_.end - 1;
+                return;
+            }
+            audio_.repeats -= uint8_t(loops);
+        }
+        head_fad_ = audio_.start + uint32_t(offset % length);
+    }
 
     uint8_t disc_type() const { return media_.gd() ? 0x80 : media_.leadout() ? 0x10 : 0; }
 
@@ -57,6 +96,8 @@ class BiosGdrom {
     }
 
     void reset_task_file() {
+        audio_ = {};
+        head_fad_ = media_.track_count() ? media_.track(1).start : BiosGdromMedia::first_fad;
         status_ = 0;
         error_ = 1;
         reason_ = 1;
@@ -86,6 +127,57 @@ class BiosGdrom {
         reply_[offset + 2] = fad;
     }
 
+    uint32_t packet_fad(unsigned offset) const {
+        return (packet_[offset] << 16) | (packet_[offset + 1] << 8) | packet_[offset + 2];
+    }
+
+    void play(uint64_t cycle) {
+        if (packet_[1] == 7) { // Resume only a previously paused range.
+            if (audio_.state != Audio::paused || !audio_.end) {
+                complete(5, 0, 0x24);
+                return;
+            }
+            audio_.cycle = cycle;
+            audio_.state = Audio::playing;
+            complete();
+            return;
+        }
+        const uint32_t start = packet_fad(2);
+        const uint32_t end = packet_fad(8) ? packet_fad(8) : media_.leadout();
+        if (packet_[1] != 1 || start >= end) {
+            complete(5, 0, 0x24);
+            return;
+        }
+        for (auto pos = start; pos < end;) {
+            const auto track = media_.track_at(pos);
+            if (!track || media_.track(track).data()) {
+                complete(5, 0, 0x21);
+                return;
+            }
+            pos = media_.track(track).end;
+        }
+        head_fad_ = start;
+        audio_ = {Audio::playing, start, end, 0, cycle, uint8_t(packet_[6] & 15)};
+        complete();
+    }
+
+    void subcode() {
+        const unsigned track = media_.track_at(head_fad_);
+        if (packet_[1] != 1 || !track) {
+            complete(5, 0, 0x24);
+            return;
+        }
+        const auto& t = media_.track(track);
+        reply_[1] = uint8_t(audio_.state);
+        reply_[3] = 14;
+        reply_[4] = t.control_adr();
+        reply_[5] = uint8_t(track);
+        reply_[6] = 1; // GDI describes INDEX 01.
+        put_fad(7, head_fad_ - t.start);
+        put_fad(11, head_fad_);
+        reply(std::min<unsigned>(14, (packet_[3] << 8) | packet_[4]));
+    }
+
     void load_sector() {
         offset_ = 0;
         if (!media_.read_sector(fad_, sector_))
@@ -103,8 +195,8 @@ class BiosGdrom {
             complete(5, 0, 0x24);
             return;
         }
-        const uint32_t start = (packet_[2] << 16) | (packet_[3] << 8) | packet_[4];
-        remaining_ = (packet_[8] << 16) | (packet_[9] << 8) | packet_[10];
+        const uint32_t start = packet_fad(2);
+        remaining_ = packet_fad(8);
         if (trace_)
             std::printf("GD-ROM %s read FAD %u, sectors %u\n", features_ & 1 ? "DMA" : "PIO", start, remaining_);
         if (!media_.readable(start, remaining_)) {
@@ -115,6 +207,7 @@ class BiosGdrom {
             complete();
             return;
         }
+        audio_ = {};
         fad_ = start;
         phase_ = features_ & 1 ? Phase::dma_read : Phase::pio_read;
         reason_ = 2;
@@ -122,7 +215,7 @@ class BiosGdrom {
         load_sector();
     }
 
-    void packet_command() {
+    void packet_command(uint64_t cycle) {
         const auto opcode = packet_[0];
         if (trace_) {
             std::printf("GD-ROM packet");
@@ -131,6 +224,7 @@ class BiosGdrom {
             std::printf(", features %02x\n", unsigned(features_));
         }
         if (!media_.leadout() && (opcode == 0x00 || opcode == 0x14 || opcode == 0x15 ||
+                          opcode == 0x20 || opcode == 0x21 || opcode == 0x40 ||
                           opcode == 0x30 || opcode == 0x31)) {
             complete(not_ready, 0, 0x3a); // Medium not present.
             return;
@@ -172,6 +266,18 @@ class BiosGdrom {
             reply(std::min<unsigned>(packet_[4], 6));
             break;
         }
+        case 0x20: // CD PLAY
+            play(cycle);
+            break;
+        case 0x21: // CD SEEK, pause
+            if (packet_[1] != 4) { complete(5, 0, 0x24); break; }
+            if (audio_.state == Audio::ended) audio_ = {};
+            audio_.state = Audio::paused;
+            complete();
+            break;
+        case 0x40: // GET SCD, Q data
+            subcode();
+            break;
         case 0x30: // CD READ
             start_read();
             break;
@@ -181,11 +287,11 @@ class BiosGdrom {
         case 0x10: { // REQUEST STATUS
             std::array<uint8_t, 10> status{drive_status()};
             if (media_.leadout()) {
-                // At a track end, report the track just read until the next request.
-                const auto number = media_.track_at(fad_);
-                const auto track = number ? number : media_.track_at(fad_ - 1);
-                status = {drive_status(), disc_type(), media_.track(track).control_adr(), uint8_t(track), 1, uint8_t(fad_ >> 16),
-                          uint8_t(fad_ >> 8), uint8_t(fad_), 0, 0};
+                const auto track = media_.track_at(head_fad_);
+                if (!track) { complete(5, 0, 0x21); break; }
+                status = {drive_status(), uint8_t(disc_type() | audio_.repeats),
+                          media_.track(track).control_adr(), uint8_t(track), 1,
+                          uint8_t(head_fad_ >> 16), uint8_t(head_fad_ >> 8), uint8_t(head_fad_), 0, 0};
             }
             const unsigned offset = std::min<unsigned>(packet_[2], status.size());
             const unsigned size = std::min<unsigned>(packet_[4], status.size() - offset);
@@ -248,12 +354,14 @@ public:
     template<class Archive> void checkpoint(Archive& a) {
         a(phase_, deadline_, status_, error_, reason_, device_, command_, control_, sense_, count_, irq_,
           unsupported_, packet_, reply_, position_, reply_size_, fad_, remaining_, sector_, offset_,
-          mode_, mode_end_, features_, sector_count_, asc_);
+          mode_, mode_end_, features_, sector_count_, asc_, head_fad_,
+          audio_.state, audio_.start, audio_.end, audio_.fraction, audio_.cycle, audio_.repeats);
     }
     bool mount(const char* path, bool gd = false, bool strict = false) {
         if (phase_ != Phase::idle || !media_.mount(path, gd, strict))
             return false;
-        fad_ = media_.track(1).start;
+        audio_ = {};
+        head_fad_ = fad_ = media_.track(1).start;
         return true;
     }
 
@@ -273,6 +381,7 @@ public:
     void advance(unsigned size) {
         offset_ += size;
         if (offset_ == sector_size) {
+            head_fad_ = fad_;
             ++fad_;
             if (--remaining_)
                 load_sector();
@@ -284,6 +393,7 @@ public:
     void accept_word() { advance(4); }
 
     void tick(uint64_t cycle) {
+        advance_audio(cycle);
         if ((phase_ != Phase::resetting && phase_ != Phase::command_busy) || cycle < deadline_)
             return;
         if (phase_ == Phase::resetting) {
@@ -291,6 +401,9 @@ public:
             return;
         }
         switch (command_) {
+        case ata_nop:
+            complete(sense_, 4, asc_); // ABRT, with the current sense key.
+            break;
         case ata_device_reset:
             reset_task_file();
             break;
@@ -321,6 +434,8 @@ public:
 
     bool interrupt() const { return irq_ && (control_ & 2) == 0; }
     bool unsupported() const { return unsupported_; }
+    uint8_t command() const { return command_; }
+    uint8_t packet_opcode() const { return packet_[0]; }
 
     bool access(uint32_t address, uint64_t cycle, uint8_t mask, bool write, uint32_t value, uint32_t& read) {
         if (address == base + 0x80) {
@@ -331,7 +446,7 @@ public:
                 packet_[position_++] = value;
                 packet_[position_++] = value >> 8;
                 if (position_ == packet_.size())
-                    packet_command();
+                    packet_command(cycle);
             } else if (write && phase_ == Phase::set_mode) {
                 mode_[position_++] = value;
                 if (position_ < mode_end_)
@@ -395,20 +510,25 @@ public:
                 device_ = value;
             read = device_;
             return true;
-        case base + 0x9c: // Primary status acknowledges the IRQ.
+        case base + 0x9c: { // Primary status acknowledges the IRQ.
+            const auto opcode = uint8_t(value);
+            const bool resetting = phase_ == Phase::resetting ||
+                                   (phase_ == Phase::command_busy && command_ == ata_device_reset);
             if (!write)
                 irq_ = false;
-            else if (phase_ == Phase::idle || ((value & 0xff) == ata_device_reset && phase_ != Phase::resetting)) {
-                // DEVICE RESET can abort a packet, reply or DMA data phase.
-                // Leaving dma_read lets the mailbox discard any unaccepted word.
+            else if (phase_ == Phase::idle || (opcode == ata_device_reset && phase_ != Phase::resetting) ||
+                     (opcode == ata_nop && !resetting)) {
+                // NOP and DEVICE RESET can interrupt a data phase. Leave
+                // dma_read now so the host discards any unaccepted word.
                 irq_ = false;
-                command_ = value;
+                command_ = opcode;
                 deadline_ = cycle + command_delay;
                 phase_ = Phase::command_busy;
                 status_ = busy;
             }
             read = status_;
             return true;
+        }
         default:
             return false;
         }

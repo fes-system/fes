@@ -25,7 +25,8 @@ module fes_holly_texture_tb;
     int cold_reads;
     logic overwrite_word = 0, white_texture = 0;
     localparam logic [28:0] CHANGED_WORD = 29'h0400_0110;
-    logic format_test = 0, linear_layout = 0;
+    logic format_test = 0, linear_layout = 0, uniform_texel = 0;
+    logic expect_clamp_fault = 0;
     logic [15:0] format_texel;
     logic overlap_test = 0;
     logic [15:0] first_order[32][32];
@@ -57,6 +58,8 @@ module fes_holly_texture_tb;
                 texture_data[lane*32+:32] = linear_layout ? {format_texel, 16'b0} : {16'b0, format_texel};
             end else if (white_texture)
                 texture_data[lane*32+:32] = 32'hffff_ffff;
+            if (uniform_texel)
+                texture_data[lane*32+:32] = {2{format_texel}};
             if (overlap_test)
                 texture_data[lane*32+:32] = word_address == 29'h0400_0100 ? 32'h07e007e0 : 32'hf800f800;
             if (overwrite_word && word_address == CHANGED_WORD)
@@ -71,7 +74,7 @@ module fes_holly_texture_tb;
     always_ff @(posedge clk) begin
         cycles <= cycles + 1;
         if (!reset) begin
-            assert (!fault);
+            assert (!fault || (expect_clamp_fault && dut.region_fault));
             if (check_prefix && dut.raster.texture_raster.sampler.full_load) begin
                 assert (dut.raster.texture_raster.sampler.load_prefix == expected_prefix)
                     else $fatal(1, "Gouraud division selected the wrong starting digit");
@@ -307,7 +310,108 @@ module fes_holly_texture_tb;
         overlap_test = 0;
     endtask
 
-    task automatic check_punch_through();
+    task automatic check_overlay_sprite(input bit redraw);
+        // Full red rows establish a depth floor at 0.5. The green ALWAYS
+        // sprite writes 0.25, so a later blue face at 0.375 wins only
+        // inside the sprite. Check both even and odd visibility lanes.
+        list_init = 1;
+        texture_invalidate = 1;
+        format_test = 0;
+        white_texture = 1;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        packet('{32'h80800000, 32'hc8800000, 32'h20800000, 0, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, 32'h3f000000, 0, 0, 32'hffff0000, 0});
+        packet('{32'he0000000, 32'h42800000, 0, 32'h3f000000, 0, 0, 32'hffff0000, 0});
+        packet('{32'hf0000000, 0, 32'h42800000, 32'h3f000000, 0, 0, 32'hffff0000, 0});
+        packet('{32'ha0000009, 32'he0000000, 32'h208804c0, 32'h08000020, 32'hff00ff00, 0, 0, 0});
+        packet('{32'hffffffff, 0, 0, 32'h3e800000, 32'h41000000, 0, 32'h3e800000, 32'h41000000});
+        packet('{32'h41000000, 32'h3e800000, 0, 32'h41000000, 0, 0, 32'h3e800000, 32'h3f803f80});
+        if (redraw) begin
+            packet('{32'h80800000, 32'hc8800000, 32'h20800000, 0, 0, 0, 0, 0});
+            packet('{32'he0000000, 0, 0, 32'h3ec00000, 0, 0, 32'hff0000ff, 0});
+            packet('{32'he0000000, 32'h42800000, 0, 32'h3ec00000, 0, 0, 32'hff0000ff, 0});
+            packet('{32'hf0000000, 0, 32'h42800000, 32'h3ec00000, 0, 0, 32'hff0000ff, 0});
+        end
+        packet('{default:0});
+        render_frame();
+        for (int y = 0; y < 32; ++y)
+            for (int x = 0; x < 32; ++x)
+                assert (pixels[y][x] == (x < 8 && y < 8 ? (redraw ? 16'h001f : 16'h07e0) : 16'hf800))
+                    else $fatal(1,"ALWAYS sprite redraw=%b at %0d,%0d got %h",redraw,x,y,pixels[y][x]);
+        white_texture = 0;
+    endtask
+
+    task automatic check_shading(input bit split, negative_face, input logic [31:0] tsp,
+                                 input logic [15:0] expected_pixel, input bit reverse_xy = 0,
+                                 input logic [31:0] argb = 32'h00ffffff);
+        // A quad with either initial determinant. Its second triangle
+        // reverses winding, sometimes in the next ISP parameter block.
+        // A uniform half-transparent red ARGB4444 texture exercises
+        // both point sampling and the pipelined bilinear path.
+        uniform_texel = 1;
+        format_test = 1;
+        linear_layout = 0;
+        format_texel = 16'h8f00;
+        list_init = 1;
+        texture_invalidate = 1;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        packet('{split ? 32'h8280000a : 32'h828c000a,
+                 negative_face ? 32'h98000000 : 32'h90000000, tsp, 32'h10000020, 0, 0, 0, 0});
+        for (int j = 0; j < 4; j++)
+            packet('{j == 3 ? 32'hf0000000 : 32'he0000000,
+                     (reverse_xy ? j[1] : j[0]) ? 32'h41000000 : 0,
+                     (reverse_xy ? j[0] : j[1]) ? 32'h41000000 : 0,
+                     32'h3f800000, 32'h3f100000, 32'h3e800000, argb, 0});
+        packet('{default:0});
+        render_frame();
+        uniform_texel = 0;
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 8; ++x)
+                assert (pixels[y][x] == expected_pixel)
+                    else $fatal(1,"cull=%b split=%b TSP=%h (%0d,%0d) got %h expected %h",
+                                negative_face, split, tsp, x, y, pixels[y][x], expected_pixel);
+    endtask
+
+    task automatic check_translucent_fog();
+        // The zeroed fog table leaves half-alpha green for the blend.
+        list_init = 1;
+        @(negedge clk);
+        list_init = 0;
+        packet('{32'h828c0102, 32'h80000000, 32'h941000c0, 0, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, 32'h8000ff00, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, 0, 0, 32'h8000ff00, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 0, 32'h8000ff00, 0});
+        packet('{default:0});
+        render_frame();
+        assert (pixels[1][1] == 16'h03e0 && pixels[31][31] == 0)
+            else $fatal(1,"untextured table fog blend produced %h",pixels[1][1]);
+    endtask
+
+    task automatic check_one_src_alpha();
+        // Lay down green, then add red while scaling the destination by
+        // source alpha. The two factors must not be interchanged.
+        list_init = 1;
+        @(negedge clk);
+        list_init = 0;
+        for (int layer = 0; layer < 2; layer++) begin
+            logic [31:0] color;
+            color = layer == 0 ? 32'hff00ff00 : 32'h80400000;
+            packet('{32'h828c0002, 32'hc8000000, layer == 0 ? 32'h94900000 : 32'h30580440, 0, 0, 0, 0, 0});
+            packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, color, 0});
+            packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, 0, 0, color, 0});
+            packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 0, color, 0});
+        end
+        packet('{default:0});
+        render_frame();
+        assert (pixels[1][1] == 16'h43e0 && pixels[31][31] == 0)
+            else $fatal(1,"ONE/SRCALPHA produced %h",pixels[1][1]);
+    endtask
+
+    task automatic check_punch_through(input logic [31:0] tsp);
         // OP at slot 0, TR at slot 2, PT at slot 4. Set the PT pointer
         // after configuration, then initialize the three bins together.
         configure_scene(1);
@@ -331,7 +435,7 @@ module fes_holly_texture_tb;
         packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, 0, 0, 32'hffff0000, 0});
         packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 0, 32'hffff0000, 0});
         packet('{default:0});
-        packet('{32'h848c000a, 32'h88800000, 32'h949000c8, 32'h10000020, 0, 0, 0, 0});
+        packet('{32'h848c000a, 32'h88800000, tsp, 32'h10000020, 0, 0, 0, 0});
         packet('{32'he0000000, 0, 0, 32'h40000000, 32'h3f100000, 32'h3e800000, '1, 0});
         packet('{32'he0000000, 32'h41000000, 0, 32'h40000000, 32'h3f100000, 32'h3e800000, '1, 0});
         packet('{32'hf0000000, 0, 32'h41000000, 32'h40000000, 32'h3f100000, 32'h3e800000, '1, 0});
@@ -505,8 +609,51 @@ module fes_holly_texture_tb;
         check_mirrored_uv_range();
         check_visibility(0);
         check_visibility(1);
+        check_overlay_sprite(0);
+        check_overlay_sprite(1);
         $display("Opaque resolve shaded only visible pixels in both draw orders");
-        check_punch_through();
+        check_shading(0, 0, 32'h94800048, 16'h8000);
+        check_shading(1, 0, 32'h94900048, 16'h8000);
+        check_shading(0, 1, 32'h94800048, 16'h0000);
+        check_shading(1, 1, 32'h94800048, 16'h0000);
+        check_shading(0, 1, 32'h84000048, 16'h8000, 1);
+        check_shading(1, 0, 32'h94800048, 16'h0000, 1);
+        check_shading(0, 0, 32'h94880048, 16'hf800);
+        check_shading(0, 0, 32'h24080048, 16'hf800);
+        check_shading(0, 0, 32'h949000c8, 16'h0000);
+        // DECAL ignores vertex RGB. DECAL_ALPHA mixes red and blue
+        // with texture alpha 136, producing red 135 and blue 119. With
+        // UseAlpha enabled, vertex alpha then scales the whole result.
+        check_shading(0, 0, 32'h94800008, 16'h8000, 0, 32'h000000ff);
+        check_shading(0, 0, 32'h94880008, 16'hf800, 0, 32'h000000ff);
+        check_shading(0, 0, 32'h94800088, 16'h800e, 0, 32'h000000ff);
+        check_shading(0, 0, 32'h94802088, 16'h800e, 0, 32'h000000ff);
+        check_shading(0, 0, 32'h94902088, 16'h4007, 0, 32'h800000ff);
+        check_shading(0, 0, 32'h94882088, 16'hf800, 0, 32'h000000ff);
+        check_translucent_fog();
+        check_one_src_alpha();
+        check_punch_through(32'h949000c8);
+        check_punch_through(32'h94000048);
+
+        // A full clamp range at STARTRENDER is an identity. A narrower
+        // range written later must fault only on the following render.
+        configure_scene(1);
+        reg_write('h2f, '1);
+        reg_write('h30, 0);
+        check_shading(0, 0, 32'h94a00048, 16'h8000);
+        start = 1;
+        @(negedge clk);
+        start = 0;
+        reg_write('h30, 1);
+        wait (frame_done);
+        @(negedge clk);
+        assert (!fault && pixels[1][1] == 16'h8000);
+        expect_clamp_fault = 1;
+        start = 1;
+        @(negedge clk);
+        start = 0;
+        wait (fault || frame_done);
+        assert (dut.region_fault) else $fatal(1,"restricted clamp range accepted");
         $display("Holly textured translucent frame and cache invalidation PASS");
         $finish;
     end

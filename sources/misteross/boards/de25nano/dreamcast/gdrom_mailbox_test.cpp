@@ -5,6 +5,7 @@
 #include <cassert>
 #include <filesystem>
 #include <fstream>
+#include <string>
 
 static void check_aica_release_irq() {
     AicaStartup aica;
@@ -162,6 +163,13 @@ public:
         return reply;
     }
 
+    void check_unsupported_command() {
+        access(0x9c, 1, true, 0xfd);
+        cycle_ += 128;
+        assert(!drive_.poll(*this, cycle_, &transaction_));
+        assert(std::string(drive_.failure()) == "Unsupported GD-ROM ATA fd");
+    }
+
     void send(bool dma, const std::array<uint8_t, 12>& packet) {
         access(0x84, 1, true, dma);
         access(0x9c, 1, true, 0xa0);
@@ -192,6 +200,23 @@ public:
         assert(!dut_.dma_valid);
         poll();
         assert(read(DreamcastGdromHost::Consumed) == consumed + 1);
+    }
+
+    void abort_read(bool dma) {
+        const auto consumed = read(DreamcastGdromHost::Consumed);
+        if (dma) {
+            poll();
+            assert(dut_.dma_valid && (read(DreamcastGdromHost::Status) & 4));
+        }
+        // The guest can stop G1 and send ATA NOP with data still in the mailbox.
+        access(0x9c, 1, true, 0);
+        assert(!dut_.irq && !dut_.dma_valid && !(read(DreamcastGdromHost::Status) & 4));
+        cycle_ += 128;
+        poll();
+        assert(access(0x18, 1) == 0x41 && dut_.irq);
+        assert(access(0x84, 1) == 4 && access(0x88, 1) == 3);
+        assert(access(0x9c, 1) == 0x41 && !dut_.irq);
+        assert(!dut_.dma_valid && read(DreamcastGdromHost::Consumed) == consumed);
     }
 
     void reset_drive(bool dma, bool device_command = false) {
@@ -844,6 +869,22 @@ int main(int argc, char** argv) {
             for (unsigned index = 0; index < 2048; ++index)
                 high.put(static_cast<char>(index ^ pattern));
     }
+    {
+        Test audio(true);
+        audio.mount(argv[1]);
+        audio.send(true, {0x21, 4});
+        assert(audio.access(0x9c, 1) == 0x40);
+        audio.send(true, {0x20, 1, 0, 2, 88, 0, 0, 0, 0, 3, 0});
+        assert(audio.access(0x9c, 1) == 0x40 && audio.access(0x8c, 1) == 0x83);
+        audio.send(false, {0x40, 1, 0, 0, 14});
+        assert(audio.access(0x9c, 1) == 0x48 && audio.access(0x90, 1) == 14);
+        for (unsigned word : {0x1100u, 0x0e00u, 0x0201u, 1u, 0u, 0u, 0x5802u})
+            assert(audio.access(0x80, 3) == word);
+        assert(audio.access(0x9c, 1) == 0x40);
+        audio.send(false, {0x21, 4});
+        assert(audio.access(0x9c, 1) == 0x40 && audio.access(0x8c, 1) == 0x81);
+        audio.check_unsupported_command();
+    }
     Test test;
     test.mount(argv[1]);
     assert(test.access(0x8c, 1) == 0x81);
@@ -910,6 +951,10 @@ int main(int argc, char** argv) {
         test.send(dma, read_sectors);
         test.check_word(dma, 0x65, 0);
         test.reset_drive(dma, true);
+        test.send(dma, read_sectors);
+        for (unsigned offset = 0; offset < 2048 - 64; offset += width)
+            test.check_word(dma, 0x65, offset);
+        test.abort_read(dma);
         test.send(dma, read_sectors);
         for (unsigned pattern : {0x65u, 0x3cu}) {
             if (!dma)

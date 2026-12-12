@@ -38,6 +38,15 @@ class DreamcastHollyReplayTests(unittest.TestCase):
         self.assertEqual(lines[first_fog + 128:first_fog + 130], ["R 2 51 80000000", "T 4 0 0"])
         self.assertEqual((directory / "scene.vram64").stat().st_size, 8 << 20)
 
+    def test_replays_full_palette_before_ta(self):
+        entries = [(i * 0x3905a27) & 0xffffffff for i in range(1024)]
+        result, directory = self.convert(bytes(0xe00) + struct.pack("<1024I", *entries))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = (directory / "scene.events").read_text().splitlines()
+        start = lines.index("P 0 0")
+        self.assertEqual(lines[start:start + 1024], [f"P {i:x} {word:x}" for i, word in enumerate(entries)])
+        self.assertEqual(lines[start + 1024], "R 2 51 80000000")
+
     def test_rejects_missing_or_incomplete_fog_table(self):
         for fog in (b"", bytes(0x200 - 4)):
             with self.subTest(fog_size=len(fog)):

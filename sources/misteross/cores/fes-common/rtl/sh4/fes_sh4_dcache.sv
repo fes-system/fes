@@ -3,6 +3,7 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     input  logic        clk,
     input  logic        reset,
     input  logic        invalidate_all,
+    input  logic        prepare,
     input  logic        request,
     output logic        ready,
     input  logic [31:2] address,
@@ -56,7 +57,7 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     logic [21:0] tag_q;
     logic [2:0] line_word;
     logic [7:0] allocation_payload_word;
-    logic lookup, line_valid_q, line_dirty_q, use_cache, copyback, purge, hit, alias_hit, store_hit;
+    logic lookup, prepared, line_valid_q, line_dirty_q, use_cache, copyback, purge, hit, alias_hit, store_hit;
     logic write_access, fills_line, discard_line, write_back;
     logic [1:0] line_maintenance;
     logic allocate, maintenance_hit, allocate_word, last_allocate;
@@ -69,7 +70,10 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     assign line_dirty_q = metadata_present_q && line_dirty_raw;
     assign ready = state == IDLE;
     assign complete = state == DONE;
-    assign lookup = request && ready;
+    // prepare reads only the index. The following request uses that
+    // same index, with the physical tag and permissions checked then.
+    // An unused lookup expires after one clock.
+    assign lookup = ready && (prepare || (request && !prepared));
     assign hit = line_valid_q && tag_q == saved_addr[31:10];
     // Direct P1/P2 aliases and translated physical addresses can name the same
     // external memory. P4 device addresses retain their full tags.
@@ -89,8 +93,21 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
 
     // The target already has a whole 32-byte physical WRAM beat. Opt in
     // only for a cacheable external work-RAM refill at its aligned start.
-    assign bus_read_line = STREAM_WRAM_REFILL && state == REQUEST && fills_line &&
-                           saved_addr[28:26] == 3'b011 && line_word == 0;
+    wire refill_request = STREAM_WRAM_REFILL && state == REQUEST && fills_line &&
+                          saved_addr[28:26] == 3'b011 && line_word == 0;
+`ifdef FES_DC_WRAM_WRITE_GATHER
+    // Qualify the original victim tag. Maintenance, aliases, array writes and
+    // TAS still publish individual ordered stores.
+    logic capacity_victim;
+    always_ff @(posedge clk)
+        if (state == CHECK)
+            capacity_victim <= !saved_array && line_maintenance == 0 && !purge &&
+                               fills_line && !alias_hit && tag_q[21:19] != 3'b111 &&
+                               tag_q[18:16] == 3'b011;
+    assign bus_read_line = refill_request || (STREAM_WRAM_REFILL && bus_writeback && capacity_victim);
+`else
+    assign bus_read_line = refill_request;
+`endif
     assign bus_writeback = state == WB_SEND;
     assign bus_request = state == REQUEST || bus_writeback;
     assign bus_address = bus_writeback ? {tag_q, saved_addr[9:5], line_word, 2'b00} :
@@ -129,9 +146,11 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
             store_hit <= use_cache && hit;
 
     always_ff @(posedge clk) begin
+        prepared <= !reset && !invalidate_all && ready && prepare;
         if (lookup || state == WB_READ)
             word_q <= words[ram_read_addr];
         if (lookup) begin
+            saved_index <= index;
             tag_q <= tags[index[13:5]];
             metadata_group_q <= metadata_groups[index[13:9]];
             metadata_group_live_q <= metadata_group_live[index[13:9]];
@@ -180,7 +199,6 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
             case (state)
                 IDLE: if (request) begin
                     saved_addr <= address;
-                    saved_index <= index;
                     saved_array <= array_access;
                     saved_data_array <= array_data;
                     saved_assoc <= array_assoc;
@@ -192,7 +210,14 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
                     line_maintenance <= maintenance;
                     allocate <= allocate_without_read && address_cacheable && address_copyback;
                     line_word <= 3'd0;
-                    state <= CHECK;
+                    // Capture the candidate independently of the tag compare.
+                    // All other reads replace it before signalling DONE.
+                    rdata <= word_q;
+                    if (prepared && address_cacheable && !array_access &&
+                        maintenance == 0 && wstrb == 0 && line_valid_q && tag_q == address[31:10])
+                        state <= DONE;
+                    else
+                        state <= CHECK;
                 end
                 CHECK: begin
                     if (saved_array) begin

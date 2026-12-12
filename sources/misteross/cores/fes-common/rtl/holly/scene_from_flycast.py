@@ -49,6 +49,9 @@ def main():
                 print(f"S {index:x} {value:x}", file=events)
         for index, (value,) in enumerate(struct.iter_unpack("<I", pvr[0x200:0x400])):
             print(f"F {index:x} {value & 0xFFFF:x}", file=events)
+        if len(pvr) >= 0x2000:
+            for index, (value,) in enumerate(struct.iter_unpack("<I", pvr[0x1000:0x2000])):
+                print(f"P {index:x} {value:x}", file=events)
         print("R 2 51 80000000", file=events)
         for index, (word,) in enumerate(struct.iter_unpack("<I", packets)):
             print(f"T {4 + 2*index:x} {word:x} {int(index % 8 == 7)}", file=events)

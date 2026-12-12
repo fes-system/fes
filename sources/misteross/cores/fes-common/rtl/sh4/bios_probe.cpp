@@ -1067,8 +1067,10 @@ int main(int argc, char** argv) {
                 for (;;) {
                     const unsigned lane = (offset >> 1) & 31;
                     const uint32_t packed = cpu.framebuffer_pixels[lane >> 1];
-                    pvr_memory.access(0x05000000 | (offset & ~3u), true,
-                                      (lane & 1) ? 12 : 3, packed);
+                    unsigned enable = 3;
+                    if (offset == (cpu.pvr_mem_address & 0x7ffffe) && (cpu.pvr_mem_mask & 1)) enable &= 2;
+                    if (lane == cpu.framebuffer_last_lane && (cpu.pvr_mem_mask & 2)) enable &= 1;
+                    pvr_memory.access(0x05000000 | (offset & ~3u), true, enable << (2 * (lane & 1)), packed);
                     if (lane == cpu.framebuffer_last_lane) break;
                     offset = (offset + 2) & 0x7fffff;
                 }

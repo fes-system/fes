@@ -36,7 +36,13 @@ The opaque top accepts three screen-space vertices in signed 12.14 format,
 unsigned Q8.24 reciprocal depth, and one RGB565 color. It uses DSP products
 to set up three edge equations and a depth plane. Coverage samples pixel
 centers, uses a top-left edge rule, accepts either winding, and clips to the
-tile. Depth setup uses a shared iterative divider with 12 fractional bits.
+tile. Textured polygons can cull either winding. The TA carries strip
+parity across parameter blocks, and the region walker uses the original
+triangle index even when tile masks or sorting change the draw order.
+The rasterizer tests the signed area before normalizing the edges.
+Depth setup uses a shared iterative divider with 12 fractional bits.
+Equal vertex depths bypass division and load the exact constant plane.
+This keeps coplanar overlays at the same depth across different triangles.
 The walker adds the edge and depth increments per sample and waits for
 the tile buffer before issuing another covered fragment.
 
@@ -62,7 +68,9 @@ owner updates, including ties, stalls, guard-band coordinates and cancellation.
 Once visibility has visited a complete row, it retains a conservative lower
 bound for that row's stored depth. Later spans skip the per-pixel test when
 their maximum depth is strictly below that bound. The bound is reset between
-tiles and when leaving the visibility pass.
+tiles and when leaving the visibility pass. An opaque sprite with ALWAYS
+depth also clears the bounds before it draws. Both visibility lanes store
+the sprite depth, which can lower the bound even on a partially covered row.
 Opaque resolve reads the tags in tile-row order. The Dreamcast frame reads
 four adjacent tags from separate owner RAM banks and still emits at most one
 span per clock. If a group closes more than one span, the walker resumes at
@@ -130,14 +138,24 @@ parts. The TA retains position, UV and end-of-strip from the first
 part, then reads the base and offset ARGB floats from the second. It
 emits the vertex only after both parts arrive. This supports both
 32-bit and 16-bit UVs within the existing textured material modes.
-`test-ta_float` checks both UV widths, base and offset colors, input stalls,
-backpressure on strip output, and a reset or new list during the second part.
+Type 2 intensity headers set the face color and optionally the face offset.
+Type 3 textured intensity headers reuse those values across intervening
+packed, floating-color and sprite headers. Both reset to white on TA
+initialization. `test-ta_float` checks both UV widths, base and offset colors,
+face reuse, input stalls, backpressure on strip output, and a reset or new
+list during the second part.
 Opaque, flat untextured sprite headers supply packed ARGB and a 64-byte
 vertex parameter per quad. For the existing opaque render states the TA emits
 a two-triangle strip and derives the fourth reciprocal depth from the other
 three vertices when they differ. Depth-never sprites consume both halves
-without emitting a strip. Visible textured and translucent sprites are not
-supported.
+without emitting a strip. Textured sprites can also use direct, VQ,
+indexed or YUV422 images in the supported opaque and translucent modes.
+The translucent path supports source alpha, additive blending and
+ZERO/INVSRCCOLOR. With MODULATE and IgnoreTexA, the source alpha is one
+and the additive path also handles ONE/ONE. Packed untextured strips
+also support ONE/SRCALPHA when vertex fog has no offset color to apply.
+The tile adds the source to the destination scaled by source alpha.
+Sorted lists retain their own depth policy.
 For an untextured XYZ+ARGB background strip, the region walker fetches the three
 packed colors through the ISP background tag at the start of the render.
 Each cleared region draws the background at the programmed reciprocal depth
@@ -160,12 +178,29 @@ produces no completion interrupt.
 
 The tile store retains eight bits per channel through opaque shading and translucent blending.
 At RGB565 writeout it applies a 4×4 ordered dither when the BIOS sets FB_W_CTRL bit 3.
-STARTRENDER latches this setting for the frame. The TA accepts packed and
+FB_W_CTRL mode 4 writes packed B, G, R bytes from the full tile color.
+STARTRENDER latches the write mode and palette format for the frame. The TA accepts packed and
 intensity color for the supported opaque and translucent polygons, including
 packed 16-bit UVs and two-packet base/offset intensity headers. It expands
 packed UVs before writing the vertex words. The sampler supports twiddled or
 linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions
-and natural pitch, point or bilinear filtering, and modulate-alpha shading.
+and natural pitch, with point or bilinear filtering.
+MODULATE and MODULATE_ALPHA multiply texture RGB by vertex RGB. MODULATE
+uses texture alpha alone. MODULATE_ALPHA multiplies it by vertex alpha
+when UseAlpha is set. For opaque replacement and translucent source-alpha
+blends, DECAL selects the sampled color and DECAL_ALPHA mixes vertex RGB
+toward texture RGB by the filtered texture alpha. The latter uses the
+vertex alpha for blending, or one when UseAlpha is clear. The sampler
+uses the same multiplier for modulation and the signed interpolation
+delta, then adds any offset color. IgnoreTexA substitutes one for texture
+alpha. Punch-through also accepts MODULATE with table fog and tests the
+texture alpha before applying fog.
+The sampler also accepts uncompressed, non-mipmapped twiddled PAL4 and
+PAL8 images and twiddled or linear YUV422. Indexed lookups select a bank
+of 16 or 256 entries from the mirrored 1,024-word palette. PAL_RAM_CTRL
+selects ARGB1555, RGB565, ARGB4444 or ARGB8888. YUV422 takes luma from
+each pixel and shares chroma across horizontal pairs. Both paths expand
+each tap to ARGB before filtering.
 For twiddled VQ textures it reads the index then the selected codebook
 halfword through the same coherent cache. Bilinear taps within one wrapped
 2×2 block share the index lookup and gather all four codebook lanes at once.
@@ -255,14 +290,23 @@ lookup during the previous sample's last horizontal multiply if its
 rows have space to advance to the vertical filter. Separate backpressured
 stages blend the rows and apply
 shade and offset without changing the horizontal or vertical rounding.
-Point samples and bilinear
-samples that straddle a cache line use individual texel lookups. Its validity masks live in RAM. A write through
-either aperture invalidates the affected group of four interleaved lines.
-Framebuffer row writes invalidate the groups of all physical lines they
-touch, including rows that split at a 64-byte aperture boundary. Raw TA
-uploads still invalidate all groups in one clock. The cache
-registers the hit decision after checking concurrent writes. It can accept
-the next address as it returns a hit, one lookup every two clocks. Opaque untextured polygons also support packed RGB Gouraud shading. The native parameters retain each vertex’s float coordinates, optional UVs and packed ARGB. For each
+Point samples and bilinear samples that straddle a cache line use individual
+texel lookups. Cache hits and refills share four tap selectors. The cache
+registers the selected halfwords and checks for a concurrent write before
+returning them. It can accept the next address as it returns a hit, one
+lookup every two clocks.
+
+The cache keeps a validity mask in RAM for each group of eight neighbouring
+lines. The cache snoops writes through both VRAM apertures. A framebuffer
+row write covers up to five consecutive lines and can touch at most two
+groups, including across the end of VRAM. A write clears the groups it
+touches. A single word write to the requested line during lookup forces
+a miss and preserves the other valid lines. Writes that interrupt a refill
+still clear the group, so a retry cannot restore an older mask. Raw TA
+uploads invalidate all groups in one clock and force any outstanding
+read to retry.
+
+Opaque untextured polygons also support packed RGB Gouraud shading. The native parameters retain each vertex’s float coordinates, optional UVs and packed ARGB. For each
 covered pixel, the rasterizer interpolates the channels with the edge weights
 before RGB565 conversion. Opaque untextured Gouraud intensity strips also use
 this path. The TA scales face RGB by each vertex intensity and keeps face
@@ -271,13 +315,15 @@ alpha, then writes packed ARGB. TSP table fog interpolates the programmed
 the depth left by visibility and accepts one fragment per clock. The
 table-fog color or replacement alpha is applied before destination blending.
 Translucent flat untextured strips blend the last vertex’s
-packed ARGB for each triangle. Translucent untextured packed Gouraud strips also
-interpolate vertex alpha and blend the ARGB result directly into the tile. For textured Gouraud polygons, the sampler uses
+packed ARGB for each triangle. Translucent untextured packed Gouraud strips
+interpolate vertex alpha. Both accept table fog or disabled fog.
+For textured Gouraud polygons, the sampler uses
 the normalized reciprocal-depth weights to interpolate ARGB during UV division,
-then modulates the filtered texel. For packed offset-color header `0x828c000e`,
+then shades the filtered texel. For packed offset-color header `0x828c000e`,
 the TA writes a seventh word per vertex in VRAM. The sampler interpolates its
 RGB channels, adds them to the modulated RGB with saturation, and blends the
-result into the tile using the modulated alpha. Presorted translucent regions follow submission order. Autosorted regions
+result into the tile using the selected alpha. Presorted translucent regions
+follow submission order. Autosorted regions
 draw triangles back to front by their minimum vertex reciprocal depth, with
 submission order breaking ties. The autosorted pass compares reciprocal depth
 with greater-or-equal and keeps the opaque depth through blending. The walker
@@ -292,11 +338,18 @@ sampler. `PT_ALPHA_REF` is latched at STARTRENDER. Fragments below the threshold
 change neither color nor depth. Accepted fragments are opaque and write depth
 using a greater-or-equal test. The TA bins modifier-volume triangles into
 their own lists and reports list completion. The region walker skips those
-lists until modifier-volume shadow rendering is implemented. Vertex fog,
-fog clamping, background fog and other blend modes remain outside this subset.
-The framebuffer writer snapshots the programmed window at STARTRENDER,
-applies its clipping and stride, and shares the external PVR memory port
-with texture reads and CPU and DMA traffic. The host diagnostic backs
+lists until modifier-volume shadow rendering is implemented. STARTRENDER
+captures whether FOG_CLAMP_MIN is zero and FOG_CLAMP_MAX is all ones.
+The region walker accepts ColorClamp in that case and faults on a
+restricted range before shading. Vertex fog with an offset color,
+background fog and other blend modes remain outside this subset.
+The framebuffer writer snapshots the programmed window, both base addresses
+and the scaler mode at STARTRENDER. For interlaced 2:1 output
+(`SCALER_CTL = 0x20800`), even and odd lines go to FB_W_SOF1 and FB_W_SOF2
+at half the raster row index. Clipping uses the original raster position.
+Other modes keep the linear layout. General scaler filtering is unimplemented.
+The writer shares the external PVR memory port with texture reads and CPU
+and DMA traffic. The host diagnostic backs
 the shared port with 8 MiB of VRAM.
 
 ```sh
@@ -346,16 +399,45 @@ with the original BIOS run.
 
 For a single-context Flycast STARTRENDER capture, save the raw TA packet
 buffer as `capture.ta-<context>`, the PVR register image as
-`capture.pvr_regs` (including the full fog table at offsets 0x200–0x3fc),
+`capture.pvr_regs` (include the fog table at 0x200–0x3fc and the palette
+at 0x1000–0x1ffc for indexed textures),
 and the 8 MiB VRAM in 64-bit aperture order as
 `capture.vram64`. Run `python3 scene_from_flycast.py capture scene` and
 `Vfes_holly_frame --scene scene frame.rgb565`. This reconstructs the TA
 lists from the raw packets against the captured guest VRAM and restores
-every entry of the fog table before submitting them. If the guest
+the fog table and any captured palette before submitting them. If the guest
 background overlaps the replay's ISP allocation, the converter advances the
 replay ISP cursor past that block to preserve the original background.
 
 Use `frame_replay --snapshot capture-prefix output.rgb565` to render the region lists already stored in a captured VRAM image with its saved PVR registers.
+
+### City Escape scene replay
+
+Run these commands from this directory. The input prefix names a matching
+`scene.events` and `scene.vram64` pair. Run the resulting binaries in the
+`city` directory so they read the staged reciprocal, Gouraud and viewport ROMs.
+
+```sh
+out="$PWD/../../../../../../out/holly"
+capture=/absolute/path/to/scene
+make test
+make city-frame-replay-model city-frame-replay-fixed
+cd "$out/city"
+./city-frame-replay-model/Vfes_holly_frame --scene "$capture" city.rgb565
+./city-frame-replay-fixed/Vfes_holly_frame --scene "$capture" fixed.rgb565
+```
+
+The first executable uses the City FP32 depth pipeline. The second keeps
+the same City sampler, modifier volumes, caption path and projected mip
+selection, changing only the depth pipeline to fixed point. The simulation
+uses host single-precision arithmetic for the FPGA add and multiply atoms.
+A complete capture produces a 640×480 RGB565 frame. Checking pixel equality
+between builds requires replaying the same input pair.
+
+`make test` runs all 26 benches. It stages the checked sampler for
+the frame, raster and associated tests and retains the stock sampler's
+stream regression. The standalone FP32 raster test and the replay share
+the same simulation atoms.
 
 ### Mixed-scene diagnostic
 

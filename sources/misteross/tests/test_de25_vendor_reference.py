@@ -164,7 +164,7 @@ class VendorReferenceTests(unittest.TestCase):
                       'dreamcast_audio': audio.POLICY, 'programming_profile': 'de25-linux-dreamcast-v1',
                       'hps_initialization': 'HPS FIRST', 'firmware_transport': 'de25-hps-boot-v1',
                       'gdrom_transport': 'de25-hps-readonly-v1',
-                      'dreamcast_video': 'bank-b-rgb565-xrgb8888-720p-v2',
+                      'dreamcast_video': 'bank-b-rgb565-rgb888-xrgb8888-720p-v3',
                       'dreamcast_aica': 'fabric-arm-boot-board-sdram-v1'}
         derivation = 'boards/de25nano/dreamcast/audio.py'
         record = {'recipe': 'boards/de25nano/dreamcast/managed.py', 'parameters': parameters,
@@ -277,7 +277,7 @@ class VendorReferenceTests(unittest.TestCase):
                       'programming_profile': 'de25-linux-dreamcast-v1',
                       'hps_initialization': 'HPS FIRST', 'firmware_transport': 'de25-hps-boot-v1',
                       'gdrom_transport': 'de25-hps-readonly-v1',
-                      'dreamcast_video': 'bank-b-rgb565-xrgb8888-720p-v2',
+                      'dreamcast_video': 'bank-b-rgb565-rgb888-xrgb8888-720p-v3',
                       'dreamcast_aica': 'fabric-arm-boot-board-sdram-v1'}
         derivation = 'boards/de25nano/dreamcast/audio.py'
         record = {'recipe': 'boards/de25nano/dreamcast/managed.py', 'parameters': parameters,

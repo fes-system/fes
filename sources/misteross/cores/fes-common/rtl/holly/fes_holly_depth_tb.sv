@@ -16,7 +16,7 @@ module fes_holly_depth_tb;
     logic unused_pair;
     logic [31:0] unused_pair_depth;
     fes_holly_triangle dut (
-        .fragment_pair(unused_pair), .fragment_depth_pair(unused_pair_depth),.visibility_rows(1'b1), .discard_rows(1'b0),
+        .cull_mode(2'b0), .fragment_pair(unused_pair), .fragment_depth_pair(unused_pair_depth),.visibility_rows(1'b1), .discard_rows(1'b0),
         .skip_depth(1'b0), .wide_coordinates(1'b0), .span_first('0), .span_last_x('0), .*);
 
     int cycle = 0, fragments = 0;
@@ -33,7 +33,6 @@ module fes_holly_depth_tb;
     );
         int seen = 0;
         int accepted = 0;
-        logic [31:0] first_depth;
         do @(negedge clk); while (!tri_ready);
         // Keep the stimulus after the backpressure counter's falling edge.
         #0.1;
@@ -48,15 +47,14 @@ module fes_holly_depth_tb;
         while (!tri_ready) begin
             @(posedge clk);
             if (fragment_valid && fragment_ready) begin
-                if (accepted == 0) first_depth = fragment_depth;
                 accepted++;
                 coverage_signature = {coverage_signature[57:0], coverage_signature[63:58]}
                                      ^ {54'd0, fragment_y, fragment_x};
                 fragments++;
                 if (flat)
-                    assert (fragment_depth == first_depth)
-                        else $fatal(1, "flat depth changed at (%0d,%0d): saw %h expected %h",
-                                    fragment_x, fragment_y, fragment_depth, first_depth);
+                    assert (fragment_depth == z[0])
+                        else $fatal(1, "flat depth at (%0d,%0d): saw %h expected %h",
+                                    fragment_x, fragment_y, fragment_depth, z[0]);
                 if (fragment_x == at_x && fragment_y == at_y) begin
                     seen++;
                     sampled_depth = fragment_depth;
@@ -93,7 +91,8 @@ module fes_holly_depth_tb;
         assert (front > back) else $fatal(1, "second road strip is under the farther surface");
         assert (fragments == 565 && coverage_signature == 64'hd53b85d09656bf1a)
             else $fatal(1, "coverage changed: %0d %h", fragments, coverage_signature);
-        // A non-axis-aligned flat triangle cannot acquire a depth slope.
+        // Equal-depth overlays must compare equal even if independent
+        // rounding of the origin weights would bias one of the planes.
         // Check the clipped row path and both edge windings.
         depth_at({26'd3, 26'd344101, 26'd1}, {26'd344103, 26'd5, 26'd2},
                  {3{32'hf1234567}}, 0, 0, 1, front);

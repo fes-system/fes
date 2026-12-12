@@ -3,6 +3,7 @@
 module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0) (
     input  logic clk, reset, visibility_rows, discard_rows,
     input  logic tri_valid, clip_rows, skip_depth, wide_coordinates,
+    input logic [1:0] cull_mode,
     input logic [9:0] span_first,
     input logic [4:0] span_last_x,
     output logic tri_ready,
@@ -31,13 +32,17 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0) (
     state_t state;
 
     logic signed [2:0][25:0] vx, vy;
-    logic wide;
+    logic wide, flat_depth;
     logic [2:0][31:0] vz;
     logic signed [26:0] dx [3], dy [3], ox [3], oy [3];
     (* multstyle = "dsp" *) logic signed [53:0] products_x [3], products_y [3];
     (* multstyle = "dsp" *) logic signed [53:0] area_a, area_b;
     typedef logic signed [54:0] setup_edge_t;
     edge_t area;
+    logic [1:0] cull;
+    // In Y-down screen space, mode 2 keeps positive determinants and
+    // mode 3 keeps negative ones. Decide before winding normalization.
+    wire keep_triangle = (area >= 64 || area <= -64) && (!cull[1] || area[46] == cull[0]);
     // Differences of two signed 26-bit vertices lie strictly inside the
     // signed 27-bit range, including after winding normalization.
     logic signed [26:0] edge_dx_narrow [3], edge_dy_narrow [3];
@@ -307,7 +312,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0) (
         else if (row_found) scan_y <= scan_y + 1'b1;
         if (reset) scanning <= 0;
         else if (state == ORIENT) begin
-            scanning <= clip_rows && (area >= 64 || area <= -64);
+            scanning <= clip_rows && keep_triangle;
         end else if (scanning && row_found) begin
             row_bounds[scan_y] <= {left_x,end_x};
             if (scan_y == last_row) scanning <= 0;
@@ -473,6 +478,8 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0) (
     end
 
     always_ff @(posedge clk) begin
+        if (state == EDGE_DELTA)
+            flat_depth <= vz[0] == vz[1] && vz[1] == vz[2];
         // Edge two is the reversed 0→2 delta. Swap the products to
         // preserve the sign of their downstream subtraction.
         if (state == EDGE_PRODUCTS) begin
@@ -491,10 +498,17 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0) (
             dot_cross <= dot_cross_p[0] + dot_cross_p[1] + dot_cross_p[2];
             dot_high <= 35'(dot_high_p[0] + dot_high_p[1] + dot_high_p[2]);
         end
-        if (state == DEPTH_SUM)
-            depth_numerator <= numerator_t'({1'b0,dot_low}) +
-                               (numerator_t'(dot_cross) <<< 17) +
-                               (numerator_t'(dot_high) <<< 34);
+        if (state == DEPTH_SUM) begin
+            // Rounded edge weights need not sum to the rounded area.
+            // For a constant plane, load the exact origin and zero slopes
+            // through the existing Q12 alignment, bypassing division.
+            if (flat_depth)
+                depth_numerator <= coefficient == 0 ? numerator_t'({1'b0,vz[0]}) : '0;
+            else
+                depth_numerator <= numerator_t'({1'b0,dot_low}) +
+                                   (numerator_t'(dot_cross) <<< 17) +
+                                   (numerator_t'(dot_high) <<< 34);
+        end
         if (state == DIVIDE_LOAD) begin
             negative <= depth_numerator[68];
             // Account for the six extra slope bits in the dividend alignment,
@@ -559,6 +573,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0) (
             case (state)
                 IDLE: if (tri_valid) begin
                     wide <= wide_coordinates;
+                    cull <= cull_mode;
                     first_pixel <= span_first;
                     last_x <= span_last_x;
                     vx <= tri_x;
@@ -574,7 +589,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0) (
                     coefficient <= 0;
                     offset_x <= 0;
                     {fragment_y,fragment_x} <= first_pixel;
-                    state <= (area > -64 && area < 64) ? IDLE : DEPTH_PRODUCTS;
+                    state <= keep_triangle ? DEPTH_PRODUCTS : IDLE;
                 end
                 DEPTH_PRODUCTS: begin
                     if (skip_depth) state <= WALK;
@@ -582,7 +597,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0) (
                     else state <= DEPTH_SUM;
                 end
                 DEPTH_SUM: state <= DIVIDE_LOAD;
-                DIVIDE_LOAD: state <= depth_numerator == 0 ? DIVIDE_SAVE : DIVIDE_PREFIX;
+                DIVIDE_LOAD: state <= flat_depth || depth_numerator == 0 ? DIVIDE_SAVE : DIVIDE_PREFIX;
                 DIVIDE_PREFIX: state <= DIVIDE;
                 DIVIDE: if (divide_step == 0)
                     state <= DIVIDE_SAVE;

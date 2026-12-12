@@ -1,4 +1,4 @@
-// Sample direct-color or VQ 16-bit texels through the 64-bit VRAM aperture.
+// Sample direct, VQ, indexed and YUV422 textures through the 64-bit VRAM aperture.
 // Texture coordinates are signed Q14. Weight each one by edge * reciprocal W
 // before dividing by the sum, so interpolation works on perspective geometry.
 module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
@@ -13,7 +13,15 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     input  logic [1:0] uv_half,
     input  logic signed [2:0][17:0] u, v,
     input  logic [62:0] material,
-    input  logic [1:0] texture_format,
+    input logic [3:0] palette_wstrb,
+    input logic [9:0] palette_word,
+    input logic [31:0] palette_data,
+    input logic [1:0] palette_format,
+    input logic [1:0] shade_instruction,
+    input logic ignore_texture_alpha, ignore_vertex_alpha,
+    input logic indexed_texture,
+    input logic [5:0] palette_bank,
+    input logic [1:0] texture_format,
     input  logic linear_texture, packed_gouraud, half_offset, vq, mipmapped,
     input  logic [3:0] mip_drop,
     input  logic mip_pending,
@@ -167,11 +175,14 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
         end
         else if(project_take) full_owned<=0;
     end
+    wire unused_wide_exact, unused_wide_retry;
     narrow_vote_pipe stream_votes(.clk,.reset(vote_reset),.in_valid(early_offer||full_offer),
         .in_ready(early_ready),.out_ready(full_owned ? project_take : fast_space),.half_texture(geom_small),.mate_enable(geom_mate),.mate_parity(qhead[20:19]),
         .q(qhead[18]?32'd0:32'(qhead[17:0])),
         .u(full_offer ? $signed(fixed_uv[0]) : $signed(reciprocal_uv[0])),
         .v(full_offer ? $signed(fixed_uv[1]) : $signed(reciprocal_uv[1])),
+        .uv_adjust('0), .wide_enable(1'b0), .wide_cap('0),
+        .wide_exact(unused_wide_exact), .wide_retry(unused_wide_retry),
         .coeff(geom_coeff),.exponent(geom_exp),.affine(mip_drop),.out_valid(fast_valid),.result(fast_raw));
     wire [4:0] fast_pick={need_fast&&fast_level!=mip_drop,fast_level};
     wire [4:0] full_pick={full_owned&&project_level!=mip_drop,project_level};
@@ -288,7 +299,10 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     logic [2:0] request_count, address_valid;
     logic [1:0] response_tap;
     logic advance_address, cache_ready, texel_valid;
-    logic [22:1] word_address;
+    // Retain the sub-word lane through the point FIFO or tap pipeline.
+    wire yuv = !indexed_texture && texture_format == 3;
+    wire packed_texture = indexed_texture || yuv;
+    logic [23:0] word_address;
     logic [15:0] texel;
     logic cache_texel_valid;
     logic [15:0] cache_texel;
@@ -316,9 +330,9 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     logic first_row_pending;
     logic point_advance, point_enqueue, point_issue, point_request, point_response, point_product, point_dequeue;
     logic [2:0] point_in_flight;
-    logic [22:1] point_address;
+    logic [23:0] point_address;
     logic point_address_valid, point_address_zero;
-    logic [22:1] point_requests [2];
+    logic [23:0] point_requests [2];
     logic [1:0] point_request_zero, point_request_count;
     logic point_request_write, point_request_read;
     logic [1:0] point_issue_slot, point_response_slot, point_write_slot, point_read_slot;
@@ -391,6 +405,12 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
         if (clamp && ($unsigned(coordinate) >> size_log) != 0)
             return mask;
         return flip && coordinate[size_log] ? wrapped ^ mask : wrapped;
+    endfunction
+
+    function automatic logic [23:0] direct_address(input logic [19:0] idx);
+        logic [19:0] offset;
+        offset = !indexed_texture ? idx : texture_format == 1 ? idx >> 2 : idx >> 1;
+        return {direct_word_base + {2'b0,offset},idx[1:0]};
     endfunction
 
     function automatic logic [19:0] texture_index(input logic [9:0] x, y);
@@ -682,7 +702,7 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
         point_wrapped_zero <= point_integer_zero;
         point_index_zero <= point_wrapped_zero;
         point_address_zero <= point_index_zero;
-        point_address <= direct_word_base + {2'b0, stream_index};
+        point_address <= direct_address(stream_index);
     end
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -809,7 +829,7 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
         first_lower <= wrap_coord($signed(bilinear_v[0][19:5]) + 15'sd1, prep_wrap_vm, prep_wrap_h, clamp_v, flip_v);
         first_vq_column <= stream_u[9:1] == first_right[9:1];
         first_vq_row <= stream_v[9:1] == first_lower[9:1];
-        first_quad <= !linear_texture && direct_word_base[3:0] == 0 &&
+        first_quad <= !packed_texture && !linear_texture && direct_word_base[3:0] == 0 &&
                       stream_u[9:2] == first_right[9:2] && stream_v[9:2] == first_lower[9:2];
         first_offsets[1] <= {first_right[1], stream_v[1], first_right[0], stream_v[0]};
         first_offsets[2] <= {stream_u[1], first_lower[1], stream_u[0], first_lower[0]};
@@ -975,7 +995,7 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
             vq_rotated[vq_quad_lanes[lane] ^ vq_lane];
     end
     assign texel = local_vq ? vq_local_block[vq_lane] : cache_texel;
-    assign texel_valid = vq ? footprint_hit || local_vq || vq_block_fill : cache_texel_valid;
+
     always_ff @(posedge clk) begin
         if (reset || invalidate_all || write_valid) vq_block_valid <= 0;
         else if (vq_block_fill) begin
@@ -1045,13 +1065,24 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
         endcase
     end
 
+    wire [23:0] direct_request = point_mode ? point_requests[point_request_read] : word_address;
+    wire cache_request = vq ? vq_request : point_mode ? point_request : address_valid[2] && sample_state == FETCH;
+    // The cache can take its next request on the same edge that registers
+    // the previous response. Hold the lane across misses and backpressure.
+    logic [1:0] active_lane, response_lane;
+    always_ff @(posedge clk) begin
+        if (cache_request && cache_ready) active_lane <= direct_request[1:0];
+        response_lane <= active_lane;
+    end
+    // YUV shares U/V across a horizontal pair. The partner lies in this
+    // same cache line at x XOR 1, bit 1 of a twiddled texel index.
+    wire [3:0] partner = direct_request[5:2] ^ (linear_texture ? 4'd1 : 4'd2);
     fes_holly_texture_cache cache (
         .clk, .reset, .invalidate_all, .write_valid, .write_word, .write_span,
-        .request_valid(vq ? vq_request : point_mode ? point_request : address_valid[2] && sample_state == FETCH),
-        .request_ready(cache_ready), .request_address(vq ? vq_address :
-                                                    point_mode ? point_requests[point_request_read] : word_address),
-        .request_quad(vq ? vq_state == VQ_TEXEL : !point_mode && quad_mode),
-        .request_adjacent(vq ? vq_quad_offsets : quad_offsets),
+        .request_valid(cache_request), .request_ready(cache_ready),
+        .request_address(vq ? vq_address : direct_request[23:2]),
+        .request_quad(vq ? vq_state == VQ_TEXEL : yuv || (!point_mode && quad_mode)),
+        .request_adjacent(vq ? vq_quad_offsets : yuv ? {8'd0,partner} : quad_offsets),
         .response_valid(cache_texel_valid), .response_data(cache_texel), .response_adjacent(cache_adjacent),
         .read_valid, .read_ready, .read_address, .read_data
     );
@@ -1067,7 +1098,44 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
                              pixel[7:4], pixel[7:4], pixel[3:0], pixel[3:0]};
         endcase
     endfunction
-    assign expanded_texel = expand_texel(texel, texture_format);
+    // One synchronous palette port services point samples and each of the
+    // four filter taps. The bank takes six bits for PAL4 and two for PAL8.
+    wire [9:0] palette_index = texture_format == 1 ?
+        {palette_bank, cache_texel[{response_lane,2'b00}+:4]} :
+        {palette_bank[5:4], response_lane[0] ? cache_texel[15:8] : cache_texel[7:0]};
+    logic [31:0] palette_color;
+    for (genvar lane = 0; lane < 4; ++lane) begin : palette_bytes
+        (* ramstyle = "M20K, no_rw_check" *) logic [7:0] entries [1024];
+        always_ff @(posedge clk) begin
+            if (palette_wstrb[lane]) entries[palette_word] <= palette_data[lane*8+:8];
+            palette_color[lane*8+:8] <= entries[palette_index];
+        end
+    end
+
+    // Full-range YUV422. Register the chroma products before adding luma
+    // and saturating. The high byte of each word is the requested luma.
+    wire odd_x = linear_texture ? response_lane[0] : response_lane[1];
+    wire signed [8:0] chroma_u = $signed({1'b0,odd_x ? cache_adjacent[1][7:0] : cache_texel[7:0]}) - 9'sd128;
+    wire signed [8:0] chroma_v = $signed({1'b0,odd_x ? cache_texel[7:0] : cache_adjacent[1][7:0]}) - 9'sd128;
+    logic signed [15:0] red_delta, green_delta, blue_delta, luma;
+    function automatic logic [7:0] saturate(input logic signed [15:0] channel);
+        return channel < 0 ? 8'd0 : channel > 255 ? 8'd255 : channel[7:0];
+    endfunction
+    logic converted_valid;
+    always_ff @(posedge clk) begin
+        converted_valid <= !reset && packed_texture && cache_texel_valid;
+        luma <= {8'd0,cache_texel[15:8]};
+        red_delta <= chroma_v * 16'sd11;
+        green_delta <= chroma_u * 16'sd11 + chroma_v * 16'sd22;
+        blue_delta <= chroma_u * 16'sd110;
+    end
+    wire [31:0] yuv_color = {8'hff, saturate(luma + (red_delta >>> 3)),
+                             saturate(luma - (green_delta >>> 5)), saturate(luma + (blue_delta >>> 6))};
+    assign texel_valid = vq ? footprint_hit || local_vq || vq_block_fill :
+                         packed_texture ? converted_valid : cache_texel_valid;
+    assign expanded_texel = indexed_texture ?
+        (palette_format == 3 ? palette_color : expand_texel(palette_color[15:0], palette_format)) :
+        yuv ? yuv_color : expand_texel(texel, texture_format);
 
     // A gathered quad feeds its first row on arrival, then its captured
     // second row. Release the fetch slot when both rows enter the vertical
@@ -1164,24 +1232,40 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
         metadata_write - metadata_read == 2'(row_valid) + 2'(vertical_valid));
 `endif
 
+    logic [31:0] blended_texel;
+    wire [31:0] sampled = direct_texel ? expanded_texel : blended_texel;
+    wire decal_alpha = shade_instruction == 2;
+    wire [8:0] texture_alpha = ignore_texture_alpha ? 9'd256 :
+                               {1'b0, sampled[31:24]} + 9'(&sampled[31:24]);
     for (genvar i = 0; i < 4; ++i) begin : channels
         logic [13:0] filter_sum_with_fraction, vertical_sum;
         logic [8:0] channel_a, channel_b;
-        logic [7:0] blend_lane;
         assign filter_sum_with_fraction = filter_product_a[i] + filter_product_b[i];
         assign filtered_lane[i] = 8'(filter_sum_with_fraction >> 5);
         assign vertical_sum = vertical_product_a[i] + vertical_product_b[i];
-        wire [7:0] texture_lane = direct_texel ? expanded_texel[8*i+:8] : blend_lane;
-        assign channel_a = {1'b0, texture_lane} + 9'(i == 3 && (&texture_lane));
         wire [7:0] shade_lane = !point_mode ? (bilinear ? blend_face[8*i+:8] : face[8*i+:8]) :
             packed_gouraud && !point_zero[point_response_slot] ? vertex_colors[0][8*i+:8] : material[20+8*i+:8];
-        assign channel_b = {1'b0, shade_lane} + 9'(&shade_lane);
+        wire [8:0] vertex_factor = {1'b0, shade_lane} + 9'(&shade_lane);
         logic [8:0] shaded;
         if (i < 3) begin : rgb
+            // DECAL_ALPHA = vertex + (texture - vertex) * texture alpha.
+            // Reuse the modulate multiplier. The delta is two's complement,
+            // so the low byte of the sum is exact for either sign. Apply
+            // the saturating offset only after the interpolation.
+            logic [7:0] base;
+            wire [7:0] texture_lane = sampled[8*i+:8];
+            assign channel_a = {1'b0, texture_lane} - (decal_alpha ? {1'b0, shade_lane} : 9'd0);
+            assign channel_b = decal_alpha ? texture_alpha :
+                               shade_instruction == 0 ? 9'd256 : vertex_factor;
+            always_ff @(posedge clk) if (advance_shade || direct_texel)
+                base <= decal_alpha ? shade_lane : 8'd0;
+            wire [7:0] rgb_lane = base + shade_product[i][15:8];
             wire [7:0] offset_lane = point_mode ? vertex_offsets[0][8*i+:8] :
                                      bilinear ? shade_offset[8*i+:8] : sample_offset[8*i+:8];
-            assign shaded = {1'b0, shade_product[i][15:8]} + {1'b0, offset_lane};
+            assign shaded = {1'b0, rgb_lane} + {1'b0, offset_lane};
         end else begin : alpha
+            assign channel_a = decal_alpha ? 9'd256 : texture_alpha;
+            assign channel_b = ignore_vertex_alpha ? 9'd256 : vertex_factor;
             assign shaded = shade_product[i][16:8];
         end
         always_ff @(posedge clk) begin
@@ -1194,9 +1278,15 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
                 vertical_product_b[i] <= vertical_row1[8*i+:8] * vertical_fraction;
             end
             if (advance_blend)
-                blend_lane <= 8'(vertical_sum >> 5);
-            if (advance_shade || direct_texel)
-                shade_product[i] <= channel_a * channel_b;
+                blended_texel[8*i+:8] <= 8'(vertical_sum >> 5);
+            if (advance_shade || direct_texel) begin
+                // RGB can have a negative delta. The alpha lane instead
+                // needs unsigned 256 for unity in either operand.
+                if (i < 3)
+                    shade_product[i] <= $signed(channel_a) * $signed({1'b0, channel_b});
+                else
+                    shade_product[i] <= channel_a * channel_b;
+            end
             if (output_push)
                 filtered_color[8*i+:8] <= shaded[8] ? 8'hff : shaded[7:0];
             if (point_product)
@@ -1226,7 +1316,7 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
                 // Morton block. Compare wrapped coordinates so flips,
                 // clamping and edges retain the same address semantics.
                 if (request_count == 0) begin
-                    quad_mode <= bilinear && !linear_texture && direct_word_base[3:0] == 0 &&
+                    quad_mode <= bilinear && !packed_texture && !linear_texture && direct_word_base[3:0] == 0 &&
                                  next_u[9:2] == right_u[9:2] && next_v[9:2] == lower_v[9:2];
                     quad_offsets[1] <= {right_u[1], next_v[1], right_u[0], next_v[0]};
                     quad_offsets[2] <= {next_u[1], lower_v[1], next_u[0], lower_v[0]};
@@ -1235,7 +1325,7 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
                 request_count <= request_count + 1'b1;
             end
             texel_index <= texture_index(wrapped_u, wrapped_v);
-            word_address <= direct_word_base + {2'b0, texel_index};
+            word_address <= direct_address(texel_index);
         end
     end
 

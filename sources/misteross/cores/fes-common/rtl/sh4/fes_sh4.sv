@@ -38,7 +38,8 @@ module fes_sh4 #(
     typedef enum logic [5:0] {
         ISSUE, DECODE, EXECUTE, DATA_TRANSLATE, DATA_TLB_WAIT, DATA_REQ, DATA_WAIT,
         COMMIT, EXCEPTION, INTEGER_RESULT, MUL_PRODUCTS, MUL_SUM, MUL_RESULT,
-        MAC_READ, MAC_LOW, MAC_HIGH, BYTE_MODIFY, SQ_ACCESS, SQ_WORD, SQ_SEND, FP_RESULT, FP_SECOND, FP_LHS, FP_ADDEND, FP_START, FP_WAIT, FP_CHECK, FP_RETIRE,
+        MAC_READ, MAC_LOW, MAC_HIGH, BYTE_MODIFY, SQ_ACCESS, SQ_WORD, SQ_SEND,
+        FP_SECOND, FP_START, FP_WAIT, FP_RETIRE,
         FP_VECTOR_LHS, FP_VECTOR_RHS, FP_VECTOR_WRITE, UBC_REG, UBC_FINISH, ASLEEP, STOP
     } stage_t;
     typedef enum logic [1:0] {BUS_IDLE, BUS_SEND, BUS_REPLY} bus_state_t;
@@ -74,7 +75,7 @@ module fes_sh4 #(
     localparam int STAGE_COMMIT_BIT = ONE_HOT_STAGE ? int'(COMMIT) : 0;
     localparam int STAGE_SQ_WORD_BIT = ONE_HOT_STAGE ? int'(SQ_WORD) : 0;
     localparam int STAGE_SQ_SEND_BIT = ONE_HOT_STAGE ? int'(SQ_SEND) : 0;
-    localparam int STAGE_FP_CHECK_BIT = ONE_HOT_STAGE ? int'(FP_CHECK) : 0;
+    localparam int STAGE_FP_RETIRE_BIT = ONE_HOT_STAGE ? int'(FP_RETIRE) : 0;
     typedef logic [(ONE_HOT_STAGE ? STAGE_COUNT + 1 : $bits(stage_t))-1:0] stage_bits_t;
     stage_bits_t stage;
 
@@ -110,11 +111,12 @@ module fes_sh4 #(
     logic [31:0] system_load_value, fp_system_value, fp_addend;
     logic [63:0] fp_lhs, fp_arith_value, fp_trig_value;
     logic fp_arith_done, fp_normal_operands, fp_trig_done;
-    logic [5:0] fp_causes, fp_scalar_causes, fp_dot_causes, fp_vector_causes;
+    logic [5:0] fp_causes, fp_scalar_causes, fp_dot_causes;
     logic [5:0] fp_retire_causes;
     logic [1:0] fp_vector_lane, fp_vector_row;
     logic fp_vector_matrix, fp_dot_ready, fp_dot_done;
     logic fp_wait_arith, fp_wait_trig, fp_wait_final_dot, fp_check_ready;
+    logic fp_direct_commit, fp_update_exceptions;
     logic [31:0] fp_dot_value, fp_vector_value [0:3];
     logic fp_matrix_op, fp_matrix_read_pair, fp_vector_offer;
     logic fp_vector_wait, fp_vector_result_window;
@@ -222,7 +224,7 @@ module fes_sh4 #(
     logic [24:0] operand_low;
     logic [7:0] operand_high, operand_high_carry;
     logic [31:0] pc_operand_address;
-    logic [13:2] data_index, dc_index;
+    logic [13:2] data_index, dc_index, dc_lookup_index;
     logic data_va25, operand_ram, area7_access;
     logic [31:0] operand_virtual_addr;
     logic [7:0] bus_ic_index;
@@ -247,6 +249,7 @@ module fes_sh4 #(
     logic sq_select;
     logic [2:0] sq_word_index;
     logic [31:0] fetch_pc, fetch_read_addr;
+    logic fetch_read_line, bus_reply_last;
     logic [15:0] fetch_instruction;
     logic fetch_valid, fetch_consume, instruction_capture, serialize_fetch, fetch_read, fetch_read_ready, fetch_response;
     logic fetch_lookup, fetch_cacheable, fetch_flush, redirect, redirect_pending, store_accepted;
@@ -924,8 +927,8 @@ module fes_sh4 #(
                                            {ir[11:10], fp_vector_lane[0], 1'b0} : {ir[11:10], fp_vector_lane};
             in_stage(stage, FP_VECTOR_RHS): fp_read_number = fp_vector_matrix ? {fp_vector_lane, fp_vector_row} :
                                            {ir[9:8], fp_vector_lane};
-            in_stage(stage, FP_LHS): fp_read_number = fp_lhs_register;
-            in_stage(stage, FP_ADDEND): fp_read_number = n;
+            in_stage(stage, EXECUTE): fp_read_number = fp_lhs_register;
+            in_stage(stage, FP_START): fp_read_number = n;
             in_stage(stage, DECODE): fp_read_number = fp_decode_register;
             default: fp_read_number = 4'b0;
         endcase
@@ -945,16 +948,18 @@ module fes_sh4 #(
                  (decoded == FLOAT_OP && !(ir[3:0] == 4'hd && (ir[7:4] inside {4'h1, 4'hf}))));
         end
     end
-    // Capture transient FPU operands from their own stage. The FPU start
-    // and architectural writes still depend on the execution state machine.
+    // The single read port supplies FRm at DECODE and FRn (FR0 for
+    // FMAC) at EXECUTE. FMAC reads the old destination at FP_START.
+    // The arithmetic unit first uses that addend in CLASSIFY, one
+    // edge after it accepts the two multiplicands.
     always_ff @(posedge clk) begin
         if (in_stage(stage, DECODE) || in_stage(stage, FP_VECTOR_RHS))
             fp_source <= fp_read_value;
-        if (in_stage(stage, FP_LHS))
+        if (in_stage(stage, EXECUTE) && op == FLOAT_ARITH)
             fp_lhs <= (fp_transfer inside {3'd3, 3'd5}) ? {32'b0, fpul} : fp_read_value;
         else if (in_stage(stage, FP_VECTOR_LHS))
             fp_lhs <= fp_read_value;
-        if (in_stage(stage, FP_ADDEND))
+        if (in_stage(stage, FP_START) && fp_transfer == 7)
             fp_addend <= fp_read_value[31:0];
         // The second matrix pair remains in fp_lhs. Keep only the first
         // pair separately for both row groups.
@@ -975,6 +980,16 @@ module fes_sh4 #(
                             (fp_wait_trig && fp_trig_done) ||
                             (fp_wait_final_dot && fp_dot_done);
 
+    // With all traps masked, only an unimplemented operation (cause E)
+    // can stop scalar arithmetic. FSCA always reports just inexact.
+    // Enabled traps and vector results still use a registered decision.
+    assign fp_direct_commit = fpscr[11:7] == 0 &&
+                              ((fp_wait_arith && fp_arith_done && !fp_scalar_causes[5]) ||
+                               (fp_wait_trig && fp_trig_done));
+    assign fp_update_exceptions =
+        (in_stage(stage, FP_RETIRE) && (op == FLOAT_VECTOR || fp_retire_trap)) ||
+        (in_stage(stage, COMMIT) && (op == FLOAT_ARITH || op == FLOAT_TRIG));
+
     // The sequencer still checks exceptions and authorizes retirement.
     // The result latch only needs to know which producer has supplied a value.
     always_ff @(posedge clk) begin
@@ -985,7 +1000,7 @@ module fes_sh4 #(
                 else if (fp_wait_arith && fp_arith_done)
                     fp_result <= fp_arith_value;
             end
-            in_stage(stage, FP_RESULT): begin
+            in_stage(stage, EXECUTE): if (op == FLOAT_OP) begin
                 fp_result <= fp_source;
                 if (ir[3:0] == 4'hd) begin
                     case (ir[7:4])
@@ -1011,7 +1026,7 @@ module fes_sh4 #(
             default: ;
         endcase
     end
-    // Vector operands, rows, and causes are only published after FP_CHECK.
+    // Vector rows are only published after the final exception check.
     // Keep their scratch updates independent of the shared exception guard.
     always_ff @(posedge clk) begin
         if (fp_vector_result_window && fp_dot_low_done)
@@ -1022,23 +1037,23 @@ module fes_sh4 #(
             in_stage(stage, EXECUTE): if (op == FLOAT_VECTOR) begin
                 fp_vector_lane <= 0;
                 fp_vector_row <= 0;
-                fp_vector_causes <= 0;
+                fp_retire_causes <= 0;
             end
             in_stage(stage, FP_START): if (op == FLOAT_VECTOR && fp_dot_ready && fp_vector_lane != 3)
                 fp_vector_lane <= fp_vector_lane + 2'd1;
             in_stage(stage, FP_VECTOR_LHS): if (fp_matrix_op)
                 fp_vector_lane <= {1'b0, !fp_vector_lane[0]};
-            in_stage(stage, FP_WAIT): if (op == FLOAT_VECTOR && fp_dot_done) begin
-                fp_vector_lane <= 0;
-                // Each lane retains causes until the next accepted lane-zero
-                // term. That cannot occur while this pair is in FP_WAIT.
-                fp_vector_causes <= fp_vector_causes | fp_dot_causes |
-                                    (fp_matrix_op ? fp_dot_high_causes : 6'b0);
-                fp_vector_row <= fp_vector_row + (fp_matrix_op ? 2'd2 : 2'd1);
-            end
-            in_stage(stage, FP_CHECK): begin
-                fp_retire_causes <= fp_causes;
+            in_stage(stage, FP_WAIT): begin
+                // Capture causes beside the result. A dot lane retains its
+                // causes until the next lane-zero term, so a completed pair
+                // includes both rows even if they finished on different edges.
+                if (op != FLOAT_VECTOR || fp_dot_done)
+                    fp_retire_causes <= fp_causes;
                 fp_retire_trap <= fp_causes[5] || |(fp_causes[4:0] & fpscr[11:7]) || fp_completion_trap;
+                if (op == FLOAT_VECTOR && fp_dot_done) begin
+                    fp_vector_lane <= 0;
+                    fp_vector_row <= fp_vector_row + (fp_matrix_op ? 2'd2 : 2'd1);
+                end
             end
             in_stage(stage, FP_RETIRE): fp_vector_row <= 0;
             in_stage(stage, FP_VECTOR_WRITE): fp_vector_row <= fp_vector_row + 2'd1;
@@ -1087,7 +1102,9 @@ module fes_sh4 #(
             fp_matrix_rows_done <= fp_matrix_rows_done | {fp_dot_high_done, fp_dot_low_done};
     end
     assign fp_causes = op == FLOAT_TRIG ? 6'b1 :
-                       op == FLOAT_VECTOR ? fp_vector_causes : fp_scalar_causes;
+                       op == FLOAT_VECTOR ? fp_retire_causes | fp_dot_causes |
+                                             (fp_matrix_op ? fp_dot_high_causes : 6'b0) :
+                       fp_scalar_causes;
     assign fp_write_number = in_stage(stage, FP_VECTOR_WRITE) ?
                              {ir[11:10], fp_vector_matrix ? fp_vector_row : 2'b11} : n;
     assign fp_write_value = in_stage(stage, FP_VECTOR_WRITE) ? {32'b0, fp_vector_value[fp_vector_row]} : fp_result;
@@ -1144,7 +1161,7 @@ module fes_sh4 #(
         .write_fpul(fp_write_fpul), .write_fpscr(fp_write_fpscr),
         .change_bank(in_stage(stage, COMMIT) && op == FLOAT_OP && ir == 16'hfbfd),
         .change_size(in_stage(stage, COMMIT) && op == FLOAT_OP && ir == 16'hf3fd),
-        .update_exceptions(in_stage(stage, FP_RETIRE)), .causes(fp_retire_causes),
+        .update_exceptions(fp_update_exceptions), .causes(fp_retire_causes),
         .fpul_value(fp_system_value), .fpscr_value(system_load_value[21:0]), .fpul, .fpscr
     );
 
@@ -1370,9 +1387,13 @@ module fes_sh4 #(
         end
     end
 
-    // Fetch consumption leaves fetch_pc at pc + 2 until this instruction
-    // retires. Only a taken BT/BF or the end of a delayed branch can change
-    // that successor. BT/BF displacement -1 targets the existing successor.
+    // At branch retirement the delay slot can already be in the fetch
+    // buffer. Use its execution clocks to look up the saved successor
+    // within the same direct, cacheable region. RTE changes privilege.
+    wire prefetch_slot_target = in_stage(stage, COMMIT) && start_slot && op != RTE &&
+        !fetch_mapped && fetch_cacheable && !delay_target[0] && delay_target[31:26] == fetch_pc[31:26];
+    // Only the end of a delay slot or a taken BT/BF can redirect fetch.
+    // BT/BF displacement -1 targets the existing successor.
     always_ff @(posedge clk) begin
         if (in_stage(stage, EXECUTE))
             redirect_pending <= in_slot ? delay_target != fetch_pc :
@@ -1515,9 +1536,13 @@ gapc_cpu_roles gapc_roles (
     assign fetch_flush = redirect || store_accepted || mmu_reg_write || mmu_ldtlb || ccr_write || mmu_array_write || cache_array_barrier ||
                          privilege_write || exception_present || take_interrupt || ubc_trap ||
                          (in_stage(stage, COMMIT) && op == SLEEP) || in_stage(stage, EXCEPTION) || in_stage(stage, STOP);
-    assign fetch_consume = fetch_valid && !ubc_trap && !ubc_wait && ((in_stage(stage, ISSUE) && !fetch_issue_fault && !interrupt_pending) ||
-                                           (in_stage(stage, COMMIT) && !ubc_enabled && !redirect && !serialize_fetch &&
-                                            !irq_ready && !nmi_ready));
+    // Only PREF can retire with the operand cache busy. In that case the
+    // I-cache is already holding the independent FTRV. Even if an interrupt
+    // prevents its issue, no subsequent instruction can pass the refill.
+    assign fetch_consume = fetch_valid && !ubc_trap && !ubc_wait &&
+        ((in_stage(stage, ISSUE) && data_ready && !fetch_issue_fault && !interrupt_pending) ||
+         (in_stage(stage, COMMIT) && (data_ready || op == PREF) && !ubc_enabled &&
+          !redirect && !serialize_fetch && !irq_ready && !nmi_ready));
     assign store_accepted = mem_valid && mem_ready && mem_wstrb != 0;
 
     assign mmu_register_index = data_addr[5:2];
@@ -1583,7 +1608,7 @@ gapc_cpu_roles gapc_roles (
         .active_asid(ubc_asid), .reg_rdata(mmu_reg_rdata), .array_rdata(mmu_array_rdata), .ldtlb(mmu_ldtlb)
     );
 
-    fes_sh4_icache icache (
+    fes_sh4_icache #(.STREAM_WRAM_REFILL(STREAM_WRAM_REFILL)) icache (
         .clk, .reset(core_reset), .flush(fetch_flush), .invalidate_all(ccr_write && data_wdata[11]),
         .invalidate(store_accepted), .invalidate_index(bus_ic_index),
         .lookup(fetch_lookup), .lookup_pc(fetch_mapped ? physical_fetch_pc : fetch_pc), .lookup_index({ic_index_mode ? fetch_pc[25] : fetch_pc[12], fetch_pc[11:5]}),
@@ -1593,13 +1618,23 @@ gapc_cpu_roles gapc_roles (
         .array_rdata(ic_array_rdata), .cacheable(fetch_cacheable),
         .instruction_valid(fetch_valid), .instruction(fetch_instruction),
         .a_register(fetched_a_register), .a_from_gbr(fetched_a_from_gbr), .consume(fetch_consume),
-        .read_valid(fetch_read), .read_addr(fetch_read_addr), .read_ready(fetch_read_ready),
-        .response_valid(fetch_response), .response_data(mem_rdata)
+        .read_valid(fetch_read), .read_line(fetch_read_line), .read_addr(fetch_read_addr), .read_ready(fetch_read_ready),
+        .response_valid(fetch_response), .response_last(bus_reply_last), .response_data(mem_rdata)
     );
 
+    // Prepare the operand RAMs before DATA_REQ. RAM mode splits the
+    // cache and RAM halves at index bit 12. A paired FP transfer
+    // changes only the word select for its second request.
+    assign dc_lookup_index = in_stage(stage, DATA_TRANSLATE) ?
+        (cache_array ? data_index :
+         {oc_index_mode ? data_va25 : data_index[13],
+          oc_ram_mode && oc_enable ? operand_ram : data_index[12], data_index[11:2]}) :
+        {dc_index[13:3], dc_index[2] || in_stage(stage, FP_SECOND)};
     fes_sh4_dcache #(.STREAM_WRAM_REFILL(STREAM_WRAM_REFILL)) dcache (
         .clk, .reset(core_reset), .invalidate_all(ccr_write && data_wdata[3]), .request(in_stage(stage, DATA_REQ) && !ic_array), .ready(data_ready),
-        .address(data_addr), .index(dc_index),
+        .prepare(in_stage(stage, DATA_TRANSLATE) || in_stage(stage, FP_SECOND) ||
+                 (in_stage(stage, DATA_TLB_WAIT) && mmu_response)),
+        .address(data_addr), .index(dc_lookup_index),
         .array_access(cache_array || operand_ram), .array_data(cache_data_array || operand_ram), .array_assoc(cache_assoc), .address_cacheable(data_cacheable), .address_copyback(data_copyback),
         .purge_before_read(op == TAS), .maintenance(cache_command), .allocate_without_read(op == MOVCA),
         .wstrb(data_wstrb), .wdata(data_wdata),
@@ -1609,8 +1644,9 @@ gapc_cpu_roles gapc_roles (
         .bus_response(data_bus_response), .bus_r_last(mem_r_last), .bus_rdata(mem_rdata)
     );
 
-    // Data gets priority between refill beats. The bus owns a registered
-    // request until acceptance and tags the read until its response arrives.
+    // Data gets priority between requests. A read retains its owner through
+    // the terminal reply, even if a redirect has abandoned the instruction.
+    assign bus_reply_last = !mem_read_line || mem_r_last;
     assign mem_valid = !reset && bus_state == BUS_SEND;
     assign data_bus_ready = mem_valid && mem_ready && !bus_fetch && !bus_sq;
     assign data_bus_response = bus_state == BUS_REPLY && mem_rvalid && !bus_fetch && !bus_sq;
@@ -1642,7 +1678,7 @@ gapc_cpu_roles gapc_roles (
     // a pending request and an unused locked payload remain stable.
     always_ff @(posedge clk) begin
         if (bus_state == BUS_IDLE && !core_reset && (!mem_lock || sq_request || data_bus_request)) begin
-            mem_read_line <= !sq_request && data_bus_request && data_bus_read_line;
+            mem_read_line <= !sq_request && (data_bus_request ? data_bus_read_line : fetch_read_line);
             if (sq_request) begin
                 mem_addr <= {3'b0, sq_line_addr, sq_word_index, 2'b00};
                 bus_ic_index <= {ic_index_mode ? sq_line_addr[25] : sq_line_addr[12], sq_line_addr[11:5]};
@@ -1694,7 +1730,7 @@ gapc_cpu_roles gapc_roles (
                     if (mem_wstrb != 0)
                         mem_lock <= 1'b0;
                 end
-                BUS_REPLY: if (mem_rvalid && (!mem_read_line || mem_r_last))
+                BUS_REPLY: if (mem_rvalid && bus_reply_last)
                     bus_state <= BUS_IDLE;
                 default: bus_state <= BUS_IDLE;
             endcase
@@ -1850,19 +1886,14 @@ gapc_cpu_roles gapc_roles (
                 classify_operand_array(translated_data_addr[31:24], translated_data_addr[3]);
         end
 
-        // In RAM mode, entry bit 7 separates the cache and RAM halves.
-        // Prepare the index in translation, before the cache can use it.
+        dc_index <= dc_lookup_index;
         if (in_stage(stage, DATA_TRANSLATE)) begin
-            dc_index <= cache_array ? data_index :
-                        {oc_index_mode ? data_va25 : data_index[13],
-                         oc_ram_mode && oc_enable ? operand_ram : data_index[12], data_index[11:2]};
             data_cacheable <= oc_enable && op != TAS && !data_region.cache_bypass;
             data_copyback <= data_region.p1 ? p1_copyback : !direct_write_through;
         end else if (in_stage(stage, DATA_TLB_WAIT) && mmu_response) begin
             data_cacheable <= oc_enable && op != TAS && mmu_cacheable;
             data_copyback <= !mmu_write_through;
-        end else if (in_stage(stage, FP_SECOND))
-            dc_index[2] <= 1'b1;
+        end
 
         // A live request holds its address through DATA_WAIT. Capture its
         // reply source at the request edge instead of decoding it at reply.
@@ -1943,6 +1974,15 @@ gapc_cpu_roles gapc_roles (
     assign data_request_accepted = ic_array ? ic_array_ready : data_ready;
     assign data_reply_valid = data_wait_ubc ? ubc_rvalid :
                               data_wait_ic_array ? ic_array_complete : data_complete;
+    // The first read request follows any dirty writeback. The D-cache now
+    // owns the entire line fill, including all remaining scalar bus beats.
+    // Require a buffered sequential FTRV XMTRX,FVn and a direct P1 PREF.
+    // Keep disabled, double-precision and trapping FP modes serialized.
+    wire prefetch_ftrv = in_stage(stage, DATA_WAIT) && plain_prefetch &&
+        data_region.p1 && data_cacheable && !mmu_enabled && !ubc_enabled &&
+        data_bus_request && !data_bus_writeback && !in_slot && fetch_valid &&
+        (fetch_instruction & 16'hf3ff) == 16'hf1fd &&
+        !sr[15] && !fpscr[19] && fpscr[11:7] == 0;
     assign execute_memory = op == LOAD || op == MAC || byte_access || ordinary_store || cache_maintenance || op == PREF;
     assign translation_immediate = (operand_ram && (plain_prefetch || cache_command != 0)) ||
                                    (plain_prefetch && (!oc_enable || bad_data_region || data_region.cache_bypass));
@@ -1955,10 +1995,11 @@ gapc_cpu_roles gapc_roles (
     // without gating a store-queue or ALU result by fetch faults.
     assign commit_next = !core_reset && !ubc_trap &&
         ((in_stage(stage, EXECUTE) && !ubc_wait && !execute_fault && !execute_memory &&
-            !(op inside {FLOAT_OP, FLOAT_VECTOR, FLOAT_TRIG, FLOAT_ARITH, INTEGER, MULTIPLY})) ||
+            !(op inside {FLOAT_VECTOR, FLOAT_TRIG, FLOAT_ARITH, INTEGER, MULTIPLY})) ||
+         (in_stage(stage, FP_WAIT) && fp_direct_commit) ||
          (in_stage(stage, FP_RETIRE) && !fp_retire_trap && op != FLOAT_VECTOR) ||
          (in_stage(stage, FP_VECTOR_WRITE) && (!fp_vector_matrix || fp_vector_row == 3)) ||
-         in_stage(stage, FP_RESULT) || in_stage(stage, INTEGER_RESULT) ||
+         in_stage(stage, INTEGER_RESULT) ||
          (in_stage(stage, MUL_RESULT) && op != MAC) || in_stage(stage, MAC_HIGH) ||
          (in_stage(stage, DATA_TRANSLATE) && !translate_address_error && !ubc_finish_access &&
             (translation_immediate || (!cache_array && !ubc_selected && (qacr_register || (ccn_access && op != MAC))))) ||
@@ -1967,7 +2008,7 @@ gapc_cpu_roles gapc_roles (
             (cache_assoc ? !mmu_fault_free : mmu_array || (!sq_region && plain_prefetch && (!mmu_fault_free || !mmu_cacheable)))) ||
          (in_stage(stage, SQ_ACCESS) && op != PREF && !data_pair_pending) ||
          (in_stage(stage, SQ_SEND) && sq_word_accepted && sq_word_index == 3'd7) ||
-         (in_stage(stage, DATA_WAIT) && data_reply_valid &&
+         prefetch_ftrv || (in_stage(stage, DATA_WAIT) && data_reply_valid &&
             (data_wait_ubc || (!data_pair_pending && op != MAC && !byte_modify_pending && !ubc_finish_access))) ||
          (in_stage(stage, BYTE_MODIFY) && !byte_writes));
 
@@ -2083,6 +2124,9 @@ gapc_cpu_roles gapc_roles (
                 fetch_region_wrap <= &next_pc[25:1];
                 {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
                  fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(next_pc[31:26]);
+            end else if (fetch_consume && prefetch_slot_target) begin
+                fetch_pc <= delay_target;
+                fetch_region_wrap <= &delay_target[25:1];
             end else if (fetch_consume) begin
                 fetch_pc <= fetch_pc + 32'd2;
                 fetch_region_wrap <= (&fetch_pc[25:2]) && !fetch_pc[1];
@@ -2224,14 +2268,10 @@ gapc_cpu_roles gapc_roles (
                     if (execute_memory) begin
                         area7_access <= 0;
                         stage <= stage_code(DATA_TRANSLATE);
-                    end else if (op == FLOAT_OP) begin
-                        stage <= stage_code(FP_RESULT);
                     end else if (op == FLOAT_VECTOR) begin
                         stage <= stage_code(FP_VECTOR_LHS);
-                    end else if (op == FLOAT_TRIG) begin
+                    end else if (op == FLOAT_TRIG || op == FLOAT_ARITH) begin
                         stage <= stage_code(FP_START);
-                    end else if (op == FLOAT_ARITH) begin
-                        stage <= stage_code(FP_LHS);
                     end else if (op == INTEGER) begin
                         stage <= stage_code(INTEGER_RESULT);
                     end else if (op == MULTIPLY) begin
@@ -2239,12 +2279,6 @@ gapc_cpu_roles gapc_roles (
                     end else begin
                         stage <= stage_code(COMMIT);
                     end
-                end
-                in_stage(stage, FP_LHS): begin
-                    stage <= fp_transfer == 7 ? stage_code(FP_ADDEND) : stage_code(FP_START);
-                end
-                in_stage(stage, FP_ADDEND): begin
-                    stage <= stage_code(FP_START);
                 end
                 in_stage(stage, FP_VECTOR_LHS): begin
                     if (!fp_matrix_op || fp_vector_lane[0])
@@ -2261,12 +2295,13 @@ gapc_cpu_roles gapc_roles (
                                  stage_code(fp_matrix_op ? FP_VECTOR_RHS : FP_VECTOR_LHS);
                 end
                 in_stage(stage, FP_WAIT): begin
-                    if (fp_check_ready)
-                        stage <= stage_code(FP_CHECK);
+                    if (fp_direct_commit)
+                        stage <= stage_code(COMMIT);
+                    else if (fp_check_ready)
+                        stage <= stage_code(FP_RETIRE);
                     else if (op == FLOAT_VECTOR && fp_dot_done)
                         stage <= stage_code(fp_matrix_op ? FP_VECTOR_RHS : FP_VECTOR_LHS);
                 end
-                in_stage(stage, FP_CHECK): stage <= stage_code(FP_RETIRE);
                 in_stage(stage, FP_RETIRE): begin
                     stage <= op == FLOAT_VECTOR ? stage_code(FP_VECTOR_WRITE) : stage_code(COMMIT);
                 end
@@ -2275,7 +2310,6 @@ gapc_cpu_roles gapc_roles (
                     if (!fp_vector_matrix || fp_vector_row == 3)
                         stage <= stage_code(COMMIT);
                 end
-                in_stage(stage, FP_RESULT): stage <= stage_code(COMMIT);
                 in_stage(stage, FP_SECOND): begin
                     fp_second <= 1'b1;
                     stage <= sq_region ? stage_code(SQ_ACCESS) : stage_code(DATA_REQ);
@@ -2370,7 +2404,9 @@ gapc_cpu_roles gapc_roles (
                 end
                 in_stage(stage, DATA_REQ): if (data_request_accepted)
                     stage <= stage_code(DATA_WAIT);
-                in_stage(stage, DATA_WAIT): if (data_reply_valid) begin
+                in_stage(stage, DATA_WAIT): if (prefetch_ftrv) begin
+                    stage <= stage_code(COMMIT);
+                end else if (data_reply_valid) begin
                     if (data_wait_ubc) begin
                         stage <= stage_code(COMMIT);
                     end else begin
@@ -2399,7 +2435,7 @@ gapc_cpu_roles gapc_roles (
             stage[STAGE_DATA_WAIT_BIT] <= !core_reset && !ubc_trap &&
                 ((in_stage(stage, DATA_REQ) && data_request_accepted) ||
                  (in_stage(stage, UBC_REG) && !is_store) ||
-                 (in_stage(stage, DATA_WAIT) && !data_reply_valid));
+                 (in_stage(stage, DATA_WAIT) && !data_reply_valid && !prefetch_ftrv));
 
             // The queue word/send loop cannot be gated by a fetch or
             // translation fault from an unrelated stage.
@@ -2415,10 +2451,9 @@ gapc_cpu_roles gapc_roles (
                 in_stage(stage, DATA_WAIT) && data_reply_valid && !data_wait_ubc &&
                 !data_pair_pending && op != MAC && byte_modify_pending;
 
-            // Only FP_WAIT can enter FP_CHECK. Synchronous FPU faults are
-            // taken later in FP_RETIRE.
-            stage[STAGE_FP_CHECK_BIT] <= !core_reset && !ubc_trap &&
-                in_stage(stage, FP_WAIT) && fp_check_ready;
+            // A direct scalar completion enters COMMIT instead.
+            stage[STAGE_FP_RETIRE_BIT] <= !core_reset && !ubc_trap &&
+                in_stage(stage, FP_WAIT) && fp_check_ready && !fp_direct_commit;
 
             // The instruction capture strobe follows only ISSUE/COMMIT.
             // Reuse the local COMMIT equation rather than the global mux.

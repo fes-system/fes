@@ -21,6 +21,9 @@ module fes_dreamcast_vram_axi (
     output logic [2:0] trace_wram_phase,
     output logic [6:0] trace_wram_events,
     output logic trace_wram_write,
+`ifdef FES_DC_WRAM_WRITE_GATHER
+    output logic [1:0] trace_gather_b,
+`endif
 `endif
     input  logic sys_read_line,
     input  logic [23:0] sys_address,
@@ -62,9 +65,12 @@ module fes_dreamcast_vram_axi (
     logic [31:0] selected_data;
     logic aw_pending, w_pending;
     logic video_hit;
+    logic gather_word, gather_pending, drain_prefix, gather_failed;
+    wire system_request = sys_valid && !gather_failed;
+    wire port_grant = state == IDLE && memory_ready && !drain_prefix;
 
-    // Each 32-pixel row spans up to 64 linear bytes. Physical VRAM interleaves
-    // the two banks by 32-bit word: a beat carries eight pixels of this bank.
+    // Each queued row spans up to 64 linear bytes. Physical VRAM interleaves
+    // the two banks by 32-bit word: a beat carries 16 bytes of this bank.
     // Holly retains the queued row slot until the final response retires.
     // Beat indices are physical quarters in that slot, not burst-relative.
     logic [22:6] row_group;
@@ -72,6 +78,9 @@ module fes_dreamcast_vram_axi (
     wire [1:0] first_beat = first_lane[4:3], last_beat = last_lane[4:3];
     logic [1:0] send_beat;
     logic burst, split_row;
+    // In framebuffer mode the low two mask bits suppress the first
+    // and last byte respectively, for odd RGB888 clip boundaries.
+    logic trim_start, trim_end;
 
     // WSTRB protects the opposite bank and clipped pixels. Replicating the
     // payload into both bank lanes keeps the data path independent of bank.
@@ -87,6 +96,10 @@ module fes_dreamcast_vram_axi (
             odd_lane = even_lane + 1'b1;
             bytes_enabled = {{2{odd_lane >= first_lane && odd_lane <= last_lane}},
                              {2{even_lane >= first_lane && even_lane <= last_lane}}};
+            if (trim_start && even_lane == first_lane) bytes_enabled[0] = 0;
+            if (trim_start && odd_lane == first_lane) bytes_enabled[2] = 0;
+            if (trim_end && !split_row && even_lane == last_lane) bytes_enabled[1] = 0;
+            if (trim_end && !split_row && odd_lane == last_lane) bytes_enabled[3] = 0;
             beat_mask[i*8+:8] = row_group[22] ? {bytes_enabled, 4'b0} : {4'b0, bytes_enabled};
         end
     endfunction
@@ -96,7 +109,7 @@ module fes_dreamcast_vram_axi (
     logic [31:0] program_data;
     fes_dreamcast_flash flash (
         .clk, .reset,
-        .command_valid(state == IDLE && memory_ready && !loader_valid && grant_system && sys_flash && selected_write),
+        .command_valid(port_grant && !loader_valid && grant_system && sys_flash && selected_write),
         .word_address(sys_address[16:2]), .byte_enable(sys_mask), .data(sys_wdata),
         .id_mode(flash_id), .program_byte(flash_program), .erase(flash_erase), .first_line, .last_line
     );
@@ -107,8 +120,8 @@ module fes_dreamcast_vram_axi (
     // Arbitration history survives loader/wave traffic. Keep it separate
     // from the active reply's one-hot route so that the reply and RAM-refill
     // controls do not also drive the next AXI request's wide select tree.
-    assign grant_wave = wave_request && ((!sys_valid && !valid) || !last_wave);
-    assign grant_system = !grant_wave && sys_valid && (!valid || !last_system);
+    assign grant_wave = wave_request && ((!system_request && !valid) || !last_wave);
+    assign grant_system = !grant_wave && system_request && (!valid || !last_system);
     wire row_grant = valid && framebuffer_write && !grant_system && !grant_wave && !loader_valid;
     // The enabled synchronous RAM read lands on the same edge that the
     // bus consumes the already prefetched word. Never issue on W stalls.
@@ -117,7 +130,7 @@ module fes_dreamcast_vram_axi (
         framebuffer_read = 0;
         framebuffer_read_beat = 0;
         if (!reset) case (state)
-            IDLE: if (memory_ready && row_grant) begin
+            IDLE: if (port_grant && row_grant) begin
                 framebuffer_read = 1;
                 framebuffer_read_beat = address[5:4];
             end
@@ -147,6 +160,58 @@ module fes_dreamcast_vram_axi (
     assign selected_write = loader_valid ? loader_write : grant_wave ? wave_write : grant_system ? |sys_mask : write;
     assign selected_mask = loader_valid ? loader_mask : grant_wave ? wave_mask : grant_system ? sys_mask : mask;
     assign selected_data = loader_valid ? loader_wdata : grant_wave ? wave_wdata : grant_system ? sys_wdata : wdata;
+    // Keep arbitrating at every scalar-word boundary. Any competing grant
+    // drains the accepted prefix before that requester starts, including
+    // physical aliases, DMA and the loader. An abandoned prefix also drains.
+`ifdef FES_DC_WRAM_WRITE_GATHER
+    logic [2:0] next_victim_word;
+    logic [3:0] prefix_age;
+    logic victim_transfer;
+    wire victim_offer = !loader_valid && grant_system && sys_ram && sys_read_line &&
+                        sys_mask == 4'hf && sys_address[1:0] == 0;
+    wire victim_error = axi_bvalid && axi_bready && axi_bresp != 0 && victim_transfer;
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    logic gathered_transfer;
+    always_ff @(posedge clk) begin
+        if (reset) gathered_transfer <= 0;
+        else if (state == IDLE && memory_ready) gathered_transfer <= drain_prefix || gather_word;
+    end
+    wire committed_gather = axi_bvalid && axi_bready && axi_bresp == 0 && gathered_transfer;
+    // A group starts in lane zero. Lane seven is enabled only on a full line.
+    assign trace_gather_b = {committed_gather && axi_wstrb[31],
+                             committed_gather && !axi_wstrb[31]};
+`endif
+    // Latch the owner at issue. A prefix can have a different requester
+    // waiting at B, and after a drain the same victim continues one word at
+    // a time. Hold the dirty line on ANY failed part, without retrying bytes
+    // of unknown disposition. Only actual groups count towards the profile.
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            victim_transfer <= 0;
+            gather_failed <= 0;
+        end else if (state == IDLE && memory_ready) begin
+            victim_transfer <= drain_prefix || victim_offer;
+        end else if (victim_error)
+            gather_failed <= 1;
+    end
+    assign gather_pending = next_victim_word != 0;
+    assign gather_word = !fault && victim_offer && sys_address[4:2] == next_victim_word &&
+                         (!gather_pending || sys_address[23:5] == captured_address[23:5]);
+    assign drain_prefix = gather_pending && !gather_word &&
+                          (loader_valid || valid || sys_valid || wave_request || &prefix_age);
+    always_ff @(posedge clk) begin
+        if (reset || (state == IDLE && memory_ready && drain_prefix))
+            next_victim_word <= 0;
+        else if (port_grant && gather_word)
+            next_victim_word <= next_victim_word + 3'd1;
+        if (reset || !gather_pending || (port_grant && gather_word))
+            prefix_age <= 0;
+        else if (!(&prefix_age))
+            prefix_age <= prefix_age + 4'd1;
+    end
+`else
+    assign {gather_word, gather_pending, drain_prefix, gather_failed} = '0;
+`endif
     assign axi_awaddr = {captured_address[24:5], 5'b0};
     assign axi_araddr = axi_awaddr;
     assign axi_awlen = burst ? {6'b0, (last_beat - first_beat)} : 8'b0;
@@ -156,14 +221,14 @@ module fes_dreamcast_vram_axi (
     assign axi_bready = !reset && state == WRITE_REPLY;
     assign axi_arvalid = !reset && state == READ_ADDR && !video_hit;
     assign axi_rready = !reset && state == READ_REPLY;
-    assign idle = !reset && state == IDLE;
+    assign idle = !reset && state == IDLE && !gather_pending;
     assign loader_started = idle && memory_ready && loader_valid;
     assign loader_ready = !reset && state == DONE && loader_owner;
     assign ready = !reset && state == DONE && vram_owner;
     logic stream_line, stream_taken, single_rvalid;
     logic [2:0] stream_lane;
     wire stream_reply = !reset && state == DONE && stream_taken;
-    assign sys_ready = !reset && state == DONE && system_owner && !stream_taken;
+    assign sys_ready = !reset && state == DONE && system_owner && !stream_taken && !gather_failed;
     assign wave_bus_ready = !reset && state == DONE && wave_owner;
     assign wave_ready = wave_fast_ready || wave_bus_ready;
     assign sys_rdata = rdata;
@@ -172,7 +237,7 @@ module fes_dreamcast_vram_axi (
     always_ff @(posedge clk) begin
         single_rvalid <= !reset && sys_ready && sys_mask == 0 && !stream_line;
         if (reset || state == IDLE) begin
-            stream_line <= !reset && memory_ready && !loader_valid && grant_system &&
+            stream_line <= !reset && port_grant && !loader_valid && grant_system &&
                            sys_ram && sys_read_line && sys_mask == 0 && sys_address[4:0] == 0;
             stream_taken <= 0;
             stream_lane <= 0;
@@ -196,7 +261,7 @@ module fes_dreamcast_vram_axi (
     always_ff @(posedge clk) begin
         if (reset)
             ram_line_valid <= 0;
-        else if (state == IDLE && memory_ready && selected_write && word_address[24] &&
+        else if (port_grant && selected_write && word_address[24] &&
                  (loader_valid || grant_system) && word_address[23:5] == ram_line_tag)
             ram_line_valid <= 0;
         else if (state == READ_REPLY && axi_rvalid && axi_rlast && axi_rresp == 0 &&
@@ -220,12 +285,12 @@ module fes_dreamcast_vram_axi (
     logic cache_ready, lookup_issued, reply_fetch, reply_cached, reply_error, return_line;
     logic [2:0] return_lane;
     logic [31:0] direct_rdata;
-    wire line_lookup = state == IDLE && memory_ready && cache_ready && !loader_valid &&
+    wire line_lookup = port_grant && cache_ready && !loader_valid &&
                        !grant_wave && !grant_system && valid && !write && !framebuffer_write;
     wire reply_store = state == READ_REPLY && axi_rvalid;
     wire reply_good = axi_rlast && axi_rresp == 0;
     wire cache_fill = vram_owner && cache_ready && memory_ready && !fault && axi_rlast && axi_rresp == 0;
-    wire word_invalidate = state == IDLE && memory_ready && selected_write &&
+    wire word_invalidate = port_grant && selected_write &&
                            word_address[24:23] == 0 &&
                            (loader_valid || (!grant_wave && !grant_system && valid && !framebuffer_write));
     wire row_invalidate = state == WRITE_BEAT && burst && w_pending && axi_wready;
@@ -329,7 +394,7 @@ module fes_dreamcast_vram_axi (
                 wave_looked_up <= 1;
             if (loader_writes_wave)
                 wave_valid_lines[loader_word[8:5]] <= 0;
-            else if (state == IDLE && memory_ready && !loader_valid && grant_wave && wave_write)
+            else if (port_grant && !loader_valid && grant_wave && wave_write)
                 wave_valid_lines[wave_index] <= 0;
             else if (wave_refill)
                 wave_valid_lines[fill_index] <= 1;
@@ -351,7 +416,18 @@ module fes_dreamcast_vram_axi (
             return_line <= 0;
         end else begin
             case (state)
-                IDLE: if ((valid || sys_valid || wave_request || loader_valid) && memory_ready) begin
+                IDLE: if (memory_ready && drain_prefix) begin
+                    // The preceding word already received its local handshake.
+                    // The pending external requester receives no ready until
+                    // its own grant after this masked write response.
+                    system_owner <= 0;
+                    vram_owner <= 0;
+                    loader_owner <= 0;
+                    wave_owner <= 0;
+                    aw_pending <= 1;
+                    w_pending <= 1;
+                    state <= WRITE_BEAT;
+                end else if ((valid || system_request || wave_request || loader_valid) && memory_ready) begin
                     if (!loader_valid && !grant_wave) last_system <= grant_system;
                     if (!loader_valid) last_wave <= grant_wave;
                     system_owner <= !loader_valid && grant_system;
@@ -361,6 +437,7 @@ module fes_dreamcast_vram_axi (
                     programming <= 0;
                     erasing <= 0;
                     if (row_grant) begin
+                        {trim_end,trim_start} <= mask[1:0];
                         row_group <= address[22:6];
                         first_lane <= address[5:1];
                         split_row <= framebuffer_last_lane < address[5:1];
@@ -396,7 +473,17 @@ module fes_dreamcast_vram_axi (
                         state <= DONE;
                     end else begin
                         captured_address <= word_address;
-                        if (selected_write) begin
+                        if (gather_word) begin
+                            // Reuse the outgoing AXI payload registers. Neither
+                            // address nor data may change once VALID is visible.
+                            axi_wdata[sys_address[4:2] * 32 +: 32] <= sys_wdata;
+                            axi_wstrb <= gather_pending ? {axi_wstrb[27:0], 4'hf} : 32'hf;
+                            if (sys_address[4:2] == 3'd7) begin
+                                aw_pending <= 1;
+                                w_pending <= 1;
+                                state <= WRITE_BEAT;
+                            end else state <= DONE;
+                        end else if (selected_write) begin
                             axi_wdata <= {8{selected_data}};
                             axi_wstrb <= {28'b0, selected_mask} << {word_address[4:2], 2'b0};
                             aw_pending <= 1;
@@ -443,6 +530,7 @@ module fes_dreamcast_vram_axi (
                         if (split_row) begin
                             row_group <= row_group + 1'b1;
                             first_lane <= 0;
+                            trim_start <= 0;
                             last_lane <= framebuffer_last_lane;
                             split_row <= 0;
                             state <= ROW_START;
@@ -496,11 +584,18 @@ module fes_dreamcast_vram_axi (
     logic wm_active, wm_write, wm_addr_seen, wm_last_w_seen;
     logic wm_first_seen, wm_wide_done, wm_word_seen, wm_poison;
     wire wm_offer = sys_valid && sys_ram && sys_cpu_owner;
-    wire wm_grant = !reset && state == IDLE && memory_ready && !loader_valid && grant_system && wm_offer;
+    wire wm_grant = !reset && port_grant && !loader_valid && grant_system && wm_offer;
     wire wm_aw = wm_active && axi_awvalid && axi_awready;
     wire wm_ar = wm_active && axi_arvalid && axi_arready;
     wire wm_last_w = wm_active && axi_wready && axi_wvalid && axi_wlast;
-    wire wm_b = wm_active && axi_bvalid && axi_bready;
+    // A drained prefix has already completed its last local word. Retain
+    // that word's tag for an error even if DMA now owns the waiting offer.
+`ifdef FES_DC_WRAM_WRITE_GATHER
+    wire wm_owner = wm_active || victim_error;
+`else
+    wire wm_owner = wm_active;
+`endif
+    wire wm_b = wm_owner && axi_bvalid && axi_bready;
     wire wm_r = wm_active && axi_rvalid && axi_rready;
     wire wm_read_word = wm_active && !wm_write && sys_rvalid;
     wire wm_done = (wm_read_word && sys_r_last) || (wm_active && wm_write && sys_ready);
@@ -511,7 +606,7 @@ module fes_dreamcast_vram_axi (
     // either one or eight logical words. Non-last wide R is already a
     // functional error in this adapter. Preserve it as a trace invalidation.
     // The direction qualifies accepted AR/AW and first R/B record bits.
-    assign trace_wram_write = !reset && (wm_active ? wm_write : wm_offer && |sys_mask);
+    assign trace_wram_write = !reset && (wm_owner ? wm_write : wm_offer && |sys_mask);
     assign trace_wram_events = reset ? 7'd0 :
           {wm_bad, wm_done, wm_read_word, wm_b || (wm_r && !wm_first_seen),
            wm_last_w, wm_aw || wm_ar, wm_grant};

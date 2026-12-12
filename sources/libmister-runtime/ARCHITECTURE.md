@@ -482,6 +482,20 @@ production hardware or establish programming, reset fencing or package support.
 Its MMIO mapping cannot interrupt a stalled bus access, so it is confined to
 an exclusively owned, externally verified configured diagnostic epoch.
 
+## Dreamcast GD-ROM command aborts
+
+The guest can stop G1 DMA before a sector finishes and write ATA NOP
+(`0x00`) to the command register at `0x005f709c`. The drive leaves its data
+phase immediately. The mailbox completion then discards a staged word
+that G1 has not accepted. The consumed count still includes every word
+that crossed the interface before the command.
+
+After the normal command delay, the drive sets ABRT and CHECK and requests
+an interrupt. A primary status read acknowledges it. Alternate status
+leaves it pending. The disc stays mounted and a new packet starts a fresh
+transfer. Software reset and device reset take precedence over NOP.
+Opcode zero inside a packet still means TEST UNIT READY.
+
 ## Package lifecycle
 
 ## DE25 PR-control diagnostic
@@ -1422,6 +1436,21 @@ execution release; a late/failed Run retains its existing uncertainty semantics.
 The resource remains32 bytes and the maintenance read allowlist expands to
 seven registers. Exact version matching rejects older images before control.
 This does not establish native factory or physical display acceptance.
+
+## DE25 Dreamcast disc transport
+
+The WIP driver and the standalone HPS client poll the same read-only GD-ROM
+task file. A data transfer advances the reported head only after its last
+word has been accepted. GET SCD format 1 returns that head as track-relative
+and absolute frame addresses, with INDEX 01 for GDI tracks. CD PLAY accepts
+an exclusive-end FAD range of audio tracks and a repeat count. CD SEEK mode
+4 pauses it and CD PLAY mode 7 resumes it. The 75 Hz position advances from
+the drive clock, including fractional frames across polls. This models
+transport and status only. The AICA mixer receives no CD-DA waveform.
+
+Malformed ranges and unsupported modes of these commands return guest
+sense data. An unmodeled opcode or an unsupported bus access still fails
+the service and reports the operation to the runtime.
 
 ## DE25 allocated MENU lifecycle
 

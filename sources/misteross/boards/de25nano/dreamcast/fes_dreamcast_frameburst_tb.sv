@@ -237,6 +237,8 @@ module fes_dreamcast_frameburst_tb;
                 lane = (i/2)*8 + (bank ? 4 : 0) + (i%2)*2;
                 if (x >= first && x <= last) begin
                     expected[lane+:2] = 2'b11;
+                    if (mask[0] && x == 29) expected[lane] = 0;
+                    if (mask[1] && x == 38) expected[lane+1] = 0;
                     assert (wdata[lane*8+:16] == 16'hd000 + 16'(x));
                 end
             end
@@ -466,7 +468,9 @@ module fes_dreamcast_frameburst_tb;
         fork
             begin
                 row(0,0,31);
+                mask = 3; // clip the outside bytes only, across both bursts
                 row(1,29,38);
+                mask = 0;
                 // Request the loader while the single-pixel row is already in flight.
                 fork
                     row(0,2,2);

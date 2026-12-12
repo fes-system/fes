@@ -54,6 +54,15 @@ void tick(Vfes_holly_frame& renderer) {
     renderer.eval();
 }
 
+void palette_entry(Vfes_holly_frame& renderer, unsigned word, uint32_t value) {
+    if (word >= 1024) throw std::runtime_error("Invalid palette entry");
+    renderer.palette_word = word;
+    renderer.palette_data = value;
+    renderer.palette_wstrb = 15;
+    tick(renderer);
+    renderer.palette_wstrb = 0;
+}
+
 void fog_entry(Vfes_holly_frame& renderer, unsigned word, uint32_t value) {
     if (word >= 128 || value > 0xffff)
         throw std::runtime_error("Invalid fog table entry");
@@ -101,7 +110,7 @@ int replay_scene(Vfes_holly_frame& r, const std::string& prefix, const char* out
     while (events >> tag) {
         uint64_t cycle = 0;
         uint32_t a,b;
-        if (tag != 'S' && tag != 'F' && !(events >> cycle))
+        if (tag != 'S' && tag != 'F' && tag != 'P' && !(events >> cycle))
             throw std::runtime_error("Missing event cycle");
         if (!(events >> a >> b)) throw std::runtime_error("Incomplete scene event");
         if (cycle && previous_cycle) {
@@ -123,6 +132,9 @@ int replay_scene(Vfes_holly_frame& r, const std::string& prefix, const char* out
             if (r.start) ++renders;
             advance();
             r.reg_valid = r.list_init = r.start = 0;
+        } else if (tag == 'P') {
+            if (previous_cycle) throw std::runtime_error("Palette must precede timed scene events");
+            palette_entry(r, a, b);
         } else if (tag == 'F') {
             if (previous_cycle) throw std::runtime_error("Fog table must precede timed scene events");
             fog_entry(r, a, b);
@@ -193,6 +205,7 @@ int main(int argc, char** argv) {
         renderer.start = 0;
         renderer.ta_valid = 0;
         renderer.reg_valid = 0;
+        renderer.palette_wstrb = 0;
         renderer.fog_table_word = 0;
         renderer.fog_table_data = 0;
         renderer.fog_table_wstrb = 0;
@@ -225,9 +238,13 @@ int main(int argc, char** argv) {
             char kind;
             unsigned word, value;
             bool has_region = false;
-            while (events >> std::hex >> kind && (kind == 'S' || kind == 'F')) {
-                if (!(events >> word >> value) || word >= 128)
+            while (events >> std::hex >> kind && (kind == 'S' || kind == 'F' || kind == 'P')) {
+                if (!(events >> word >> value) || (kind != 'P' && word >= 128))
                     throw std::runtime_error("Invalid snapshot register");
+                if (kind == 'P') {
+                    palette_entry(renderer, word, value);
+                    continue;
+                }
                 if (kind == 'F') {
                     fog_entry(renderer, word, value);
                     continue;

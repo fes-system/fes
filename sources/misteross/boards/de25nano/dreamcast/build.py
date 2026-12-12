@@ -52,7 +52,7 @@ ICACHE_VALIDITY_SHA_KEY = "sh4_icache_validity_rtl_sha256"
 ICACHE_VALIDITY_POLICY = "de25-explicit-16x16x1-tdp-m20k-v1"
 ICACHE_VALIDITY_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_ICACHE_VALIDITY_TDP=1"
 ICACHE_VALIDITY_RTL = "fes_sh4_icache.sv"
-ICACHE_VALIDITY_RTL_SHA256 = "6b31b45a61db98ec28d86ed1394a1934435de1cc3df41caea7ba5ee812003a44"
+ICACHE_VALIDITY_RTL_SHA256 = "9f07fd7fd2f0901a14a5a2e2b7290b84321b39fddac0897291efbf1e57d1a06b"
 GDROM_SNAPSHOT_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_GDROM_SNAPSHOT_M20K=1"
 GDROM_SNAPSHOT_STORAGE = "de25-grouped-read-18-bank-m20k-v2"
 GAPC_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_GAPC_DIAGNOSTIC=1"
@@ -1019,7 +1019,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
           for name, (_, width) in virtual.items()),
     ]
     if city_renderer:
-        qsf.append(holly_city.DEPTH_MACRO)
+        qsf.extend(holly_city.CITY_MACROS)
         qsf.extend(f"set_global_assignment -name SYSTEMVERILOG_FILE {name}" for name in holly_city.RTL)
         qsf.extend(f"set_global_assignment -name IP_FILE {name}" for name in holly_city.IP_INPUTS)
     (directory / (PROJECT + ".qsf")).write_text("\n".join(qsf) + "\n")

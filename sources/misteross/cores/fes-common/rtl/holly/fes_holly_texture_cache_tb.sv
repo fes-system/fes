@@ -26,7 +26,7 @@ module fes_holly_texture_cache_tb;
         @(negedge clk);
         request_valid = 0;
         while (!response_valid && !read_valid) @(negedge clk);
-        assert (read_valid == expect_miss);
+        assert (read_valid == expect_miss) else $fatal(1, "Expected miss %b at word %h", expect_miss, word_addr);
         if (read_valid) begin
             assert (read_address == {6'h08, word_addr[22:5], 5'b0});
             for (int i=0; i<16; ++i) read_data[16*i+:16] = color + 16'(i);
@@ -60,10 +60,52 @@ module fes_holly_texture_cache_tb;
             read_ready = 1;
             @(negedge clk);
             read_ready = 0;
+            // REFILL must use the taps captured with the accepted beat.
+            read_data = '1;
             while (!response_valid) @(negedge clk);
         end
         assert (response_data == 16'h1239);
         assert (response_adjacent == {16'h1243, 16'h123b, 16'h1236});
+        @(negedge clk);
+    endtask
+
+    // Change all four offsets on the edge that accepts a second hit.
+    // The first response still belongs to the previous request.
+    task automatic consecutive_gathers();
+        while (!request_ready) @(negedge clk);
+        request_valid = 1;
+        request_quad = 1;
+        request_address = 22'd15;
+        request_adjacent = {4'd0, 4'd4, 4'd6};
+        @(negedge clk);
+        assert (!request_ready && !response_valid);
+        request_address = 22'd3;
+        request_adjacent = {4'd8, 4'd12, 4'd11};
+        @(negedge clk);
+        assert (request_ready && !response_valid && !read_valid);
+        @(negedge clk);
+        request_valid = 0;
+        request_quad = 0;
+        request_adjacent = '0;
+        assert (response_valid && response_data == 16'h1243);
+        assert (response_adjacent == {16'h1234, 16'h1238, 16'h123a});
+        @(negedge clk);
+        assert (!response_valid && !read_valid);
+        @(negedge clk);
+        assert (response_valid && response_data == 16'h1237);
+        assert (response_adjacent == {16'h123c, 16'h1240, 16'h123f});
+        @(negedge clk);
+    endtask
+
+    task automatic retry_zero(input logic [15:0] replacement);
+        assert (read_valid && !response_valid && read_address == 29'h04000000);
+        read_ready = 1;
+        read_data[15:0] = replacement;
+        @(negedge clk);
+        read_ready = 0;
+        read_data = '0;
+        @(negedge clk);
+        assert (response_valid && response_data == replacement);
         @(negedge clk);
     endtask
 
@@ -74,44 +116,44 @@ module fes_holly_texture_cache_tb;
     initial begin
         repeat (2) @(negedge clk);
         reset = 0;
-        // Line addresses 0, 0x108 and 0x210 fold to indices 0, 0x100 and 0x200.
+        // Lines zero, one and two share a mask. Line 32 has another mask.
         gather(1);
         gather(0);
-        fetch('h840, 'h5678, 1);
-        fetch(8, 'h1111, 1);
+        consecutive_gathers();
+        fetch(8, 'h5678, 1);
+        fetch('h100, 'h1111, 1);
         fetch(7, 'h1234, 0);
-        fetch('h840, 'h5678, 0);
-        // A concurrent write to word zero discards the old mask as 0x210 fills.
-        fetch('h1080, 'h3333, 1, 1);
-        fetch('h1080, 'h3333, 0);
-        fetch(8, 'h1111, 0);
-        fetch('h840, 'haaaa, 1);
+        fetch(8, 'h5678, 0);
+        // A concurrent write to word zero discards the old mask as line two fills.
+        fetch(16, 'h3333, 1, 1);
+        fetch(16, 'h3333, 0);
+        fetch('h100, 'h1111, 0);
+        fetch(8, 'haaaa, 1);
         fetch(0, 'hbbbb, 1);
-        // Write a sibling in line 0x108 through the interleaved aperture,
+        // Write a sibling in line one through the interleaved aperture,
         // then through each bank of the linear aperture. All must evict it.
         for (int aperture=0; aperture<3; ++aperture) begin
             case (aperture)
-                0: write_word = 'h847;
-                1: write_word = 23'(25'h100108c >> 2);
-                2: write_word = 23'(25'h140108c >> 2);
+                0: write_word = 15;
+                1: write_word = 23'(25'h100001c >> 2);
+                2: write_word = 23'(25'h140001c >> 2);
             endcase
             write_valid = 1;
             @(negedge clk);
             write_valid = 0;
-            fetch('h840, 'haaaa, 1);
-            fetch('h847, 'haaaa, 0);
-            fetch(8, 'h1111, 0);
+            fetch(8, 'haaaa, 1);
+            fetch(15, 'haaaa, 0);
+            fetch('h100, 'h1111, 0);
         end
         invalidate_all = 1;
         @(negedge clk);
         invalidate_all = 0;
-        fetch('h840, 'hcccc, 1);
+        fetch(8, 'hcccc, 1);
         fetch(0, 'hdddd, 1);
-        fetch('h1080, 'heeee, 1);
-        fetch(8, 'hffff, 1);
+        fetch('h100, 'heeee, 1);
+        fetch(8, 'hcccc, 0);
         // A row starting at halfword 15 and ending at halfword 46
-        // crosses five lines in the 32-bit aperture. Keep both neighbors.
-        fetch(8, 'hffff, 0);
+        // crosses five lines in the 32-bit aperture. Keep the other group.
         for (int line = 2; line < 7; ++line)
             fetch(21'(8*line), 16'hb000 + 16'(line), 1);
         write_word = 23'(25'h100001e >> 2);
@@ -120,8 +162,9 @@ module fes_holly_texture_cache_tb;
         @(negedge clk);
         write_valid = 0;
         write_span = 0;
-        fetch(0, 'hdddd, 0);
-        fetch('h30, 'hb006, 0);
+        fetch('h100, 'heeee, 0);
+        fetch(0, 'hdddd, 1);
+        fetch('h30, 'hb006, 1);
         for (int line = 1; line < 6; ++line)
             fetch(21'(8*line), 16'hc000 + 16'(line), 1);
 
@@ -155,7 +198,7 @@ module fes_holly_texture_cache_tb;
         write_valid = 1;
         @(negedge clk);
         request_valid = 0;
-        write_word = 48;
+        write_word = 'h100;
         @(negedge clk);
         write_valid = 0;
         wait (read_valid);
@@ -168,7 +211,7 @@ module fes_holly_texture_cache_tb;
         wait (response_valid);
         assert (response_data == 16'h2fa2);
         @(negedge clk);
-        fetch('h30, 'hbeef, 1);
+        fetch('h100, 'hbeef, 1);
 
         // A sibling write after issue but before the returning beat forces
         // a retry. Check the high halfword in the final VRAM line as well.
@@ -192,6 +235,90 @@ module fes_holly_texture_cache_tb;
         read_ready = 0;
         wait (response_valid);
         assert (response_data == 16'hf00d);
+        @(negedge clk);
+
+        // The hash changes at the 32-line boundary. A five-line write
+        // must clear all touched groups and neither outside group.
+        invalidate_all = 1;
+        @(negedge clk);
+        invalidate_all = 0;
+        fetch(21'(8*15), 16'hd00f, 1);
+        fetch(21'(8*48), 16'hd030, 1);
+        for (int line = 29; line <= 35; ++line)
+            fetch(21'(8*line), 16'hd000 + 16'(line), 1);
+        write_word = 23'(8*30);
+        write_span = 4;
+        write_valid = 1;
+        @(negedge clk);
+        write_valid = 0;
+        write_span = 0;
+        fetch(21'(8*15), 16'hd00f, 0);
+        fetch(21'(8*48), 16'hd030, 0);
+        for (int line = 29; line <= 35; ++line)
+            fetch(21'(8*line), 16'he000 + 16'(line), 1);
+
+        // A word write during LOOKUP forces the active line to retry.
+        // The refill replaces that line without losing the other hits.
+        fetch('h840, 'h8888, 1);
+        fetch('h1080, 'h9999, 1);
+        fetch(8, 'h7777, 1);
+        fetch(0, 'h4444, 1);
+        request_address = 0;
+        request_valid = 1;
+        @(negedge clk);
+        request_valid = 0;
+        write_word = 0;
+        write_valid = 1;
+        @(negedge clk);
+        write_valid = 0;
+        @(negedge clk);
+        retry_zero(16'h5555);
+        fetch(8, 'h7777, 0);
+        fetch(0, 'h5555, 0);
+
+        // Clear the group, leaving the old mask in RAM. A second write
+        // during REFILL must not bring line one back with that old mask.
+        write_word = 8;
+        write_valid = 1;
+        @(negedge clk);
+        write_valid = 0;
+        request_address = 0;
+        request_valid = 1;
+        @(negedge clk);
+        request_valid = 0;
+        while (!read_valid && !response_valid) @(negedge clk);
+        assert (read_valid && !response_valid);
+        read_ready = 1;
+        read_data[15:0] = 16'h6666;
+        @(negedge clk);
+        read_ready = 0;
+        write_word = 0;
+        write_valid = 1;
+        @(negedge clk);
+        write_valid = 0;
+        retry_zero(16'h6789);
+        fetch(8, 'hbbbb, 1);
+        fetch(0, 'h6789, 0);
+
+        // A span from the last physical line wraps into the first.
+        // Reject the in-flight hit even though its taps have been read.
+        request_address = 0;
+        request_valid = 1;
+        @(negedge clk);
+        request_valid = 0;
+        @(negedge clk);
+        write_valid = 1;
+        write_word = 'h1ffff8;
+        write_span = 1;
+        @(negedge clk);
+        write_valid = 0;
+        write_span = 0;
+        retry_zero(16'hefed);
+        // The wrapped row clears line one's group but spares the higher
+        // hash bits of physical lines 0x108 and 0x210.
+        fetch(8, 'haaaa, 1);
+        fetch('h840, 'h8888, 0);
+        fetch('h1080, 'h9999, 0);
         $display("Texture cache group refill, concurrent snoop and global flush PASS");
         $finish;
     end

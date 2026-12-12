@@ -15,6 +15,7 @@ dreamcast_video_token {line_request[1]} {memory_line_sync1[0]}
 dreamcast_video_token frame_ack {pixel_frame_sync[0]}
 dreamcast_video_token frame_available {pixel_available_sync[0]}
 dreamcast_video_token frame_repeat {pixel_repeat_sync[0]}
+dreamcast_video_token frame_rgb24 {pixel_rgb24_sync[0]}
 dreamcast_video_token frame_rgb32 {pixel_rgb32_sync[0]}
 dreamcast_video_token {line_ack[0]} {pixel_line_sync0[0]}
 dreamcast_video_token {line_ack[1]} {pixel_line_sync1[0]}

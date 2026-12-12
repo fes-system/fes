@@ -69,7 +69,7 @@ class OutputResetTests(unittest.TestCase):
             parameters.pop('diagnostic')
             parameters.update(core_id='fes.dreamcast', programming_profile='de25-linux-dreamcast-v1',
                               firmware_transport='de25-hps-boot-v1', gdrom_transport='de25-hps-readonly-v1',
-                              dreamcast_video='bank-b-rgb565-xrgb8888-720p-v2')
+                              dreamcast_video='bank-b-rgb565-rgb888-xrgb8888-720p-v3')
             record.write_text(json.dumps({'parameters': parameters}))
             self.assertEqual(reset.bindings(candidate)['compiled_board_sha256'], async_inputs.sha(board))
             parameters['dreamcast_aica'] = 'fabric-arm-boot-bank-b-v1'

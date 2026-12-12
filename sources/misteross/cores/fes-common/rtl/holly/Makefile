@@ -12,10 +12,15 @@ QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
 HOLLY_TESTS := tile fog mip_affine opaque framebuffer texture_cache texture texture_stream gouraud intensity ta_float sprite guard_band depth visibility visibility_pair bin sort region_batch region_line isp_reset mate_q mate_qfifo quad_lod
 
+# The frame and raster consume the extra ports of the derived City sampler.
+# The stream bench exercises the stock texture interface separately.
+CITY := $(BUILD)/city
+CITY_RTL := $(FRAME_RTL) $(filter-out fes_holly_texture.sv,$(RTL)) -F "$(CITY)/city.f"
+CITY_FLAGS := -DFES_DE25_HOLLY_STREAM_RECIPROCAL=1 -DFES_DE25_HOLLY_GOURAUD_RECIPROCAL=1
+CITY_TESTS := tile visibility_pair opaque texture gouraud intensity sprite guard_band isp_reset
+
 .PHONY: test $(addprefix test-,$(HOLLY_TESTS)) ta-replay-model frame-replay-model frame-walk-profile fit
 test: $(addprefix test-,$(HOLLY_TESTS)) test-fp32_depth test-region_grid
-
-test-isp_reset: RTL += ../sh4/fes_dreamcast_pvr_display.sv
 
 test-sort: RTL += $(REGION_RTL)
 test-region_batch: RTL := $(REGION_RTL)
@@ -26,9 +31,7 @@ test-bin: RTL := fes_holly_bin.sv
 test-region_line: RTL += fes_holly_region_line.sv
 test-ta_float: RTL += fes_holly_coords.sv fes_holly_ta.sv
 
-test-texture test-gouraud test-intensity test-sprite test-guard_band test-isp_reset: RTL += $(FRAME_RTL)
-
-$(addprefix test-,$(HOLLY_TESTS)): test-%:
+$(addprefix test-,$(filter-out $(CITY_TESTS),$(HOLLY_TESTS))): test-%:
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_holly_$*_tb \
 		--Mdir "$(BUILD)/sim-$*" $(RTL) fes_holly_$*_tb.sv
@@ -48,8 +51,26 @@ test-fp32_depth:
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --assert --top-module holly_depth_raster \
 		--Mdir "$(BUILD)/sim-fp32_depth" -CFLAGS "-std=c++20 -ffp-contract=off -UNDEBUG" \
 		sim/fp32_atoms.sv holly_point_recip_normal.sv holly_depth_setup.sv \
-		holly_depth_sample_stream.sv holly_depth_raster.sv "$(abspath sim/fp32_depth.cpp)"
+		holly_depth_sample_stream.sv holly_depth_raster.sv "$(abspath sim/fp32_atoms.cpp)" "$(abspath sim/fp32_depth.cpp)"
 	"$(BUILD)/sim-fp32_depth/Vholly_depth_raster"
+
+.PHONY: stage-city city-frame-replay-model city-frame-replay-fixed
+stage-city:
+	PYTHONPATH=../../../.. $(PYTHON) -B sim/stage_city.py "$(CITY)"
+
+$(addprefix test-,$(CITY_TESTS)): test-%: stage-city
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert $(CITY_FLAGS) \
+		--top-module fes_holly_$*_tb --Mdir "$(CITY)/sim-$*" $(CITY_RTL) \
+		$(if $(filter isp_reset,$*),../sh4/fes_dreamcast_pvr_display.sv) fes_holly_$*_tb.sv
+	cd "$(CITY)" && "./sim-$*/Vfes_holly_$*_tb"
+
+city-frame-replay-model: CITY_DEPTH := -DFES_DE25_HOLLY_FP_DEPTH=1
+city-frame-replay-model city-frame-replay-fixed: stage-city
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --assert --top-module fes_holly_frame \
+		--Mdir "$(CITY)/$@" -CFLAGS "-std=c++20 -ffp-contract=off -UNDEBUG" $(CITY_FLAGS) $(CITY_DEPTH) \
+		"-GMODIFIER_VOLUMES=1'b1" "-GCAPTION_ENABLE=1'b1" "-GCAPTION_VQ_ENABLE=1'b1" \
+		"-GDIRECT_PROJECTED_MIP=1'b1" "-GPROJECTED_VQ64_MIP=1'b1" \
+		$(CITY_RTL) sim/fp32_atoms.sv "$(abspath sim/fp32_atoms.cpp)" "$(abspath frame_replay.cpp)"
 
 ta-replay-model:
 	mkdir -p "$(BUILD)"

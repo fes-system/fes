@@ -41,6 +41,10 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
     logic [19:0] user_clip_rect;
     logic [6:0][31:0] vertex_q, sprite_payload, polygon_payload;
     logic [2:0] strip_base;
+    logic [31:0] header_isp;
+    // The ring advances by exactly the number of emitted triangles.
+    // Reverse the cull direction on a continued block with odd parity.
+    assign isp = header_isp ^ {4'b0, header_isp[28] && strip_base[0], 27'b0};
     assign vertex_word = vertex_q[read_field];
 
     logic sprite_mode, sprite_never, sprite_second;
@@ -121,13 +125,13 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
     function automatic logic [31:0] plane_float(input logic [31:0] fixed_value,
                                                input logic is_negative, is_depth);
         logic [4:0] msb;
-        logic [31:0] normalized;
+        logic [30:8] normalized;
         msb = 0;
         for (int i = 0; i < 32; i++)
             if (fixed_value[i]) msb = 5'(i);
         // Move the highest bit to 31. The next 23 bits are the old mantissa.
-        normalized = fixed_value << ~msb;
-        return fixed_value == 0 ? 32'd0 : {is_negative, ({3'b0,msb} + (is_depth ? 8'd103 : 8'd109)), normalized[30:8]};
+        normalized = 23'((fixed_value << ~msb) >> 8);
+        return fixed_value == 0 ? 32'd0 : {is_negative, ({3'b0,msb} + (is_depth ? 8'd103 : 8'd109)), normalized};
     endfunction
 
     wire reset_packet = reset || new_list;
@@ -153,9 +157,9 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
         uv16 ? {words[4][15:0],16'd0} : words[5],
         textured ? (uv16 ? {words[4][31:16],16'd0} : words[4]) : decoded_argb,
         words[3], words[2], words[1]};
-    assign sprite_payload = {32'd0, textured ? face_color : 32'd0,
+    assign sprite_payload = {32'd0, textured ? decoded_argb : 32'd0,
         textured ? {vert_uv[15:0],16'd0} : 32'd0,
-        textured ? {vert_uv[31:16],16'd0} : face_color, vert_z, vert_y, vert_x};
+        textured ? {vert_uv[31:16],16'd0} : decoded_argb, vert_z, vert_y, vert_x};
 
     // Keep the last pair of a continued strip in place and advance the ring
     // base instead of copying two wide vertices. The binner prefetches one
@@ -198,34 +202,60 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
         (words[1][31:29] == 0 || (list == 0 && (words[1][31:29] inside {3'd4, 3'd6}) &&
          words[1][28:27] <= 1 && !words[1][26] && (words[2] & 32'hfff0_0000) == 32'h2080_0000));
     wire textured_sprite = words[0][7:0] == 8'h09 && texture_mode;
-    wire opaque_replace = (words[2] & 32'hff70_0000) == 32'h2000_0000;
+    // The region walker checks ColorClamp against the range captured
+    // at STARTRENDER, after all parameter lists have been submitted.
+    wire opaque_replace = (words[2] & 32'hff40_0000) == 32'h2000_0000;
     // Opaque replacement with table fog or disabled fog. Keep TSP intact so
     // a renderer implementing the fog table can use the original selection.
     assign opaque_mode = list == 0 && (words[1][31:29] inside {3'd4, 3'd6}) &&
                         words[1][28:27] <= 1 && !words[1][26] &&
                         ((words[0] & 32'h0700_007f) inside {32'h0, 32'h10, 32'h2, 32'h12, 32'h22}) &&
                         opaque_replace;
-    // Single-volume packed untextured ARGB, with optional table fog.
-    // The shadow request is an independent OPB flag, not a vertex format.
-    // Keep the flag and TSP fog selection in the normal header data path.
+    // Both textured and untextured source-alpha blends can use the fog
+    // table (00) or disabled fog (10). Other fog selections stay gated.
+    wire source_alpha_blend = (words[2] & 32'hff50_0000) inside {32'h9410_0000, 32'h8410_0000};
+    // The shadow request is an independent OPB flag.
     assign translucent_mode = list == 2 && (words[0][6:0] inside {7'h00, 7'h02}) &&
                               (words[1][31:29] inside {3'd4, 3'd6}) &&
                               words[1][28:27] <= 1 && !words[1][26] &&
-                              (words[2] & 32'hff70_0000) == 32'h9410_0000;
-    // Single-volume packed and intensity polygons with direct or VQ texture
-    // data. The sampler uses the highest stored image of a mip chain.
+                              (source_alpha_blend ||
+                               // ONE/SRCALPHA with vertex fog. No offset
+                               // colour means no vertex fog contribution.
+                               (words[2] & 32'hfff0_0000) == 32'h3050_0000);
+    // Single-volume packed and intensity polygons, including type 2
+    // with an offset, type 3 with a reused face, and split float colours.
     wire texture_object = (words[0][6:0] inside {7'h08, 7'h09, 7'h0a, 7'h0b,
-                                                 7'h0e, 7'h0f, 7'h28, 7'h2a, 7'h2b, 7'h2e}) ||
-                          words[0][6:3] == 4'b0011;
+                                                 7'h0e, 7'h0f, 7'h28, 7'h2a, 7'h2b}) ||
+                          (words[0][6:3] inside {4'b0011, 4'b0111}) || words[0][6:2] == 5'b01011;
+    // Palette selectors overlap scan order and stride. These formats and
+    // YUV422 currently use uncompressed, non-mipmapped images only.
+    wire indexed_texture = words[3][29:27] inside {3'd5,3'd6} && words[3][31:30] == 0;
+    wire yuv_texture = words[3][29:27] == 3'd3 && words[3][31:30] == 0;
+    wire direct_texture = words[3][29:27] <= 3'd2 && (!(|words[3][31:30]) || !words[3][26]);
+    // DECAL and MODULATE use texture alpha. DECAL_ALPHA instead
+    // mixes RGB by texture alpha and retains the vertex alpha.
+    wire modulate = words[2][7:6] == 1;
+    wire decal = !words[2][6];
+    // With IgnoreTexA, MODULATE gives alpha 1 even after table fog.
+    // Only then does the existing SRCALPHA/ONE path implement ONE/ONE.
+    wire unity_add = modulate && (words[2] & 32'hff68_0000) == 32'h2408_0000;
+    wire source_alpha_no_vertex = (words[2] & 32'hff50_0000) inside {32'h9400_0000, 32'h8400_0000};
+    wire translucent_texture = !words[2][12] && (source_alpha_blend ||
+        (words[2] & 32'hff70_0000) == 32'h0c10_0000 || unity_add ||
+        ((modulate || decal) && source_alpha_no_vertex));
+    // Punch-through tests texture alpha before applying table fog.
+    wire punch_texture = (words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000} ||
+                         (modulate && (words[2] & 32'hfff8_1000) == 32'h9400_0000);
     assign texture_mode = ((list == 0 && opaque_replace) ||
-                           (list == 2 && ((words[2] & 32'hff70_1000) inside {32'h9410_0000, 32'h8410_0000})) ||
-                           (list == 4 && ((words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000}))) &&
+                           (list == 2 && translucent_texture) ||
+                           (list == 4 && punch_texture)) &&
                           texture_object &&
-                          (words[1][31:29] inside {3'd4, 3'd6}) &&
-                          words[1][28:27] <= 1 && !words[1][26] &&
-                          words[2][14:13] <= 1 && words[2][7:6] == 3 &&
-                          (!(|words[3][31:30]) || !words[3][26]) && words[3][29:27] <= 3'd2 &&
-                          words[3][25:21] == 0;
+                          ((words[1][31:29] inside {3'd4, 3'd6}) ||
+                           (words[1][31:29] == 7 && (list == 2 || (list == 0 && sprite_header)))) &&
+                          (!sprite_header || !words[1][28]) && !words[1][26] &&
+                          words[2][14:13] <= 1 && (!decal || list == 0 ||
+                               (list == 2 && words[2][31:24] inside {8'h94, 8'h84})) &&
+                          (indexed_texture || ((yuv_texture || direct_texture) && words[3][25:21] == 0));
     assign intensity_color[31:24] = face_color[31:24];
     assign intensity_offset[31:24] = face_offset[31:24];
     for (genvar lane = 0; lane < 3; ++lane) begin : intensity
@@ -403,6 +433,20 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
             user_clip_rect <= {words[4][5:0], words[6][5:0], words[5][3:0], words[7][3:0]};
     end
 
+    // Only type 2 supplies new face colours. Type 3 reuses them after
+    // intervening packed, float or sprite headers, with no second packet.
+    always_ff @(posedge clk) begin
+        if (reset_packet) begin
+            face_color <= '1;
+            face_offset <= '1;
+        end else if (state == INTERPRET && color_second) begin
+            {face_color, face_offset} <= next_colors;
+        end else if (state == CONVERT && global_header && !sprite_header &&
+                     !modifier_mode && words[0][5:4] == 2 && !words[0][2]) begin
+            face_color <= packet_colors[31:0];
+        end
+    end
+
     // Reset invalidates the packet, header and strip in the control block.
     // The next complete packet and strip refill their storage before use.
     // An EMIT strip remains untouched until the binner finishes reading it.
@@ -413,8 +457,6 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
             RECEIVE: if (valid && !float_vertex_second) words[beat] <= data;
             INTERPRET: if (float_vertex_second) begin
                 {decoded_argb, decoded_offset} <= next_colors;
-            end else if (color_second) begin
-                {face_color, face_offset} <= next_colors;
             end
             CONVERT, SPRITE_CONVERT: if (state == CONVERT && global_header) begin
                 // Dummy headers in empty lists do not need renderable modes.
@@ -425,19 +467,19 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
                 sprite_never <= words[1][31:29] == 0;
                 user_clip_mode <= words[0][17:16];
                 {user_xmin, user_xmax, user_ymin, user_ymax} <= user_clip_rect;
-                isp <= modifier_mode ? (MODIFIER_VOLUMES ? normalized_modifier_isp : words[1]) : {words[1][31:26], words[0][3:0], words[1][21:0]};
+                header_isp <= modifier_mode ? (MODIFIER_VOLUMES ? normalized_modifier_isp : words[1]) : {words[1][31:26], words[0][3:0], words[1][21:0]};
                 tsp <= words[2];
                 tcw <= words[3];
                 intensity_mode <= words[0][5];
                 uv16 <= words[0][0];
-                face_color <= sprite_header ? words[4] : packet_colors[31:0];
-                float_color_mode <= words[0][4];
+                if (sprite_header) decoded_argb <= words[4];
+                float_color_mode <= words[0][5:4] == 1;
             end else begin
                 scaled_x <= converted_x[15:0];
                 scaled_y <= converted_y[15:0];
                 finite_position <= vert_x[30:23] != 8'hff && vert_y[30:23] != 8'hff &&
                                    vert_z[30:23] != 8'hff;
-                if (!split_float_vertex) begin
+                if (state == CONVERT && !split_float_vertex) begin
                     decoded_argb <= float_color_mode ? packet_colors[31:0] :
                         intensity_mode ? intensity_color : words[6];
                     decoded_offset <= intensity_mode ? intensity_offset : words[7];
