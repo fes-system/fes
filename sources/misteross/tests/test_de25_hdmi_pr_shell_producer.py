@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -54,7 +55,11 @@ def _fake_revisions(personas=('idle', 'zx81', '486sx'), *, pof_hash='a' * 64):
 
 class ProducerUnitTests(unittest.TestCase):
     def test_selected_personas_and_control_build_id(self):
-        self.assertEqual(producer.selected_personas('486sx,idle,zx81'), ('idle', 'zx81', '486sx'))
+        self.assertEqual(
+            producer.selected_personas('riscv,486sx,idle,pong,zx81'),
+            ('idle', 'zx81', '486sx', 'pong', 'riscv'),
+        )
+        self.assertEqual(producer.selected_personas(['idle', 'pong', 'riscv']), ('idle', 'pong', 'riscv'))
         self.assertEqual(producer.selected_personas(['idle', 'zx81']), ('idle', 'zx81'))
         for bad in ([], ['zx81'], ['idle', 'idle'], ['idle', 'unknown']):
             with self.subTest(bad=bad), self.assertRaises(BuildError):
@@ -78,7 +83,7 @@ class ProducerUnitTests(unittest.TestCase):
         self.assertEqual(a, b)
         decoded = json.loads(a)
         self.assertEqual(decoded['parameters']['contract'], producer.CONTRACT)
-        self.assertEqual(decoded['parameters']['personas'], 'idle,zx81,486sx')
+        self.assertEqual(decoded['parameters']['personas'], 'idle,zx81,486sx,pong,riscv')
         closure = set(decoded['source_inputs'])
         from boards.de25nano.pc386 import build as pc386_build
         from boards.de25nano.zx81 import firmware as zx81_firmware
@@ -97,6 +102,21 @@ class ProducerUnitTests(unittest.TestCase):
             'scripts/build_pc386_firmware.py',
             'boards/de25nano/link-proof/fpga/shell.v',
             'boards/de25nano/quartus.lock',
+            'boards/de25nano/hdmi_pr_shell/persona_pong_wrapper.v',
+            'boards/de25nano/hdmi_pr_shell/persona_pong_b2.sdc',
+            'boards/de25nano/hdmi_pr_shell/persona_riscv_wrapper.v',
+            'boards/de25nano/hdmi_pr_shell/persona_riscv_b2.sdc',
+            'cores/pong/rtl/pong_game.sv',
+            'cores/fes-pong/rtl/fes_gp.v',
+            'cores/fes-pong/generated/fes_gp.vh',
+            'cores/fes-common/rtl/fes_video_720p.v',
+            'boards/de25nano/shared-rtl/fes_gp_crossing.v',
+            'cores/fes-riscv/rtl/fes_riscv_system.sv',
+            'cores/fes-common/rtl/riscv/fes_rv32_cpu.sv',
+            'cores/fes-common/rtl/fes_application_gp.v',
+            'cores/fes-common/generated/fes_application.vh',
+            'cores/fes-riscv/firmware/firmware.S',
+            'cores/fes-riscv/firmware/firmware.lane0.hex',
         ):
             self.assertIn(required, closure)
         with self.assertRaises(BuildError):
@@ -185,6 +205,106 @@ class ProducerUnitTests(unittest.TestCase):
             with self.assertRaisesRegex(BuildError, 'file set differs'):
                 producer.verify_bundle(extra)
 
+    def test_sign_and_pack_archive_roundtrip_and_refusals(self):
+        if shutil.which('openssl') is None:
+            self.skipTest('openssl unavailable')
+        identities = {k: 'Version 26.3.0 sha256:' + 'b' * 64 for k in ('quartus', 'qsys', 'ipgenerate', 'pfg')}
+        execution = {'version': 2, 'toolchain': 'quartus'}
+        rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=MISTEROSS, text=True).strip()
+        personas = ('idle', 'zx81')
+        record = producer.create_build_record(MISTEROSS, 'https://github.com/fes-system/fes.git', rev,
+                                              identities, execution, personas=personas)
+        bid = build_identity(record)
+        cid = producer.control_build_id_for(bid)
+        pof_hash = 'd' * 64
+        signoff = producer.signoff_check(_fake_revisions(personas, pof_hash=pof_hash), personas)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            shell_rbf = root / 'src-shell.rbf'
+            shell_rbf.write_bytes(b'synthetic-shell-core-rbf')
+            prbfs = {}
+            for pid in personas:
+                p = root / f'src-{pid}.rbf'
+                p.write_bytes(f'synthetic-{pid}-rbf'.encode())
+                prbfs[pid] = p
+            dest = root / 'sealed-bundle'
+            producer.export_bundle(
+                dest,
+                record_bytes=record,
+                signoff=signoff,
+                shell_rbf=shell_rbf,
+                persona_rbfs=prbfs,
+                root_qdb_sha256='e' * 64,
+                pof0={'region_id': producer.EXPECTED_REGION_ID, 'hash': pof_hash},
+                control_build_id=cid,
+                personas=personas,
+            )
+
+            priv1 = root / 'key1.pem'
+            pub1 = root / 'key1.pub.pem'
+            priv2 = root / 'key2.pem'
+            pub2 = root / 'key2.pub.pem'
+            subprocess.run(['openssl', 'genpkey', '-algorithm', 'ED25519', '-out', str(priv1)], check=True)
+            subprocess.run(['openssl', 'pkey', '-in', str(priv1), '-pubout', '-out', str(pub1)], check=True)
+            subprocess.run(['openssl', 'genpkey', '-algorithm', 'ED25519', '-out', str(priv2)], check=True)
+            subprocess.run(['openssl', 'pkey', '-in', str(priv2), '-pubout', '-out', str(pub2)], check=True)
+            _, pub1_hex, key1_id = producer._private_key_pubkey(priv1)
+
+            # Unsigned bundle must fail when require_signature=True or trusted key passed.
+            with self.assertRaisesRegex(BuildError, 'lacks signature.json'):
+                producer.verify_bundle(dest, verify_keys=[pub1], require_signature=True)
+            with self.assertRaisesRegex(BuildError, 'requires at least one --verify-key'):
+                producer.verify_bundle(dest, require_signature=True)
+
+            signed_dir = root / 'signed-bundle'
+            producer.sign_bundle(dest, signed_dir, priv1)
+            verified_manifest = producer.verify_bundle(signed_dir, verify_keys=[pub1], require_signature=True)
+            self.assertEqual(verified_manifest['control_build_id'], cid)
+            verified_hex = producer.verify_bundle(signed_dir, verify_keys=[pub1_hex], require_signature=True)
+            self.assertEqual(verified_hex['package_id'], verified_manifest['package_id'])
+            sig_doc = json.loads((signed_dir / 'signature.json').read_text())
+            self.assertEqual(sig_doc['key_id'], key1_id)
+
+            # Wrong key must fail.
+            with self.assertRaisesRegex(BuildError, 'not in trusted keys'):
+                producer.verify_bundle(signed_dir, verify_keys=[pub2], require_signature=True)
+
+            # Deterministic .fhshell packing + verification.
+            arc1 = root / 'shell-1.fhshell'
+            arc2 = root / 'shell-2.fhshell'
+            producer.pack_archive(dest, arc1, signing_key=priv1)
+            producer.pack_archive(dest, arc2, signing_key=priv1)
+            self.assertEqual(arc1.read_bytes(), arc2.read_bytes())
+            self.assertEqual(
+                producer.verify_archive(arc1, verify_keys=[pub1_hex], require_signature=True)['package_id'],
+                verified_manifest['package_id'],
+            )
+            with self.assertRaisesRegex(BuildError, 'not in trusted keys'):
+                producer.verify_archive(arc1, verify_keys=[pub2], require_signature=True)
+
+            # Tampered signature or metadata must fail.
+            bad_sig_dir = root / 'bad-sig'
+            shutil.copytree(signed_dir, bad_sig_dir)
+            sig_file = bad_sig_dir / 'signature.json'
+            os.chmod(sig_file, 0o644)
+            bad_doc = json.loads(sig_file.read_text())
+            bad_doc['package_id'] = 'f' * 64
+            sig_file.write_text(json.dumps(bad_doc, indent=2, sort_keys=True) + '\n')
+            os.chmod(sig_file, 0o444)
+            with self.assertRaisesRegex(BuildError, 'signature.json metadata or digest bindings differ'):
+                producer.verify_bundle(bad_sig_dir)
+
+            # Archive member traversal or non-regular file must fail.
+            bad_arc = root / 'traversal.fhshell'
+            with tarfile.open(bad_arc, 'w', format=tarfile.USTAR_FORMAT) as tf:
+                sym = tarfile.TarInfo(name='evil')
+                sym.type = tarfile.SYMTYPE
+                sym.linkname = '/etc/passwd'
+                tf.addfile(sym)
+            with self.assertRaisesRegex(BuildError, 'not a regular file'):
+                producer.verify_archive(bad_arc)
+
     def test_promoted_shell_rtl_passes_verilator_lint(self):
         if shutil.which('verilator') is None:
             self.skipTest('verilator unavailable')
@@ -196,6 +316,43 @@ class ProducerUnitTests(unittest.TestCase):
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+
+        with self.subTest(file='persona_pong_wrapper.v'):
+            res = subprocess.run(
+                [
+                    'verilator', '--lint-only', '-Wall', '-Wno-DECLFILENAME',
+                    f'-I{MISTEROSS / "cores/fes-pong/generated"}',
+                    f'-I{MISTEROSS / "cores/fes-common/generated"}',
+                    '--top-module', 'hdmi_pr_realcore_slot_pong',
+                    str(MISTEROSS / 'cores/pong/rtl/pong_game.sv'),
+                    str(MISTEROSS / 'cores/fes-common/rtl/fes_video_720p.v'),
+                    str(MISTEROSS / 'cores/fes-pong/rtl/fes_gp.v'),
+                    str(MISTEROSS / 'boards/de25nano/shared-rtl/fes_gp_crossing.v'),
+                    str(rtl_dir / 'persona_pong_wrapper.v'),
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+
+        with self.subTest(file='persona_riscv_wrapper.v'):
+            res = subprocess.run(
+                [
+                    'verilator', '--lint-only', '-Wall', '-Wno-DECLFILENAME', '-Wno-UNUSEDSIGNAL',
+                    f'-I{MISTEROSS / "cores/fes-common/generated"}',
+                    '--top-module', 'hdmi_pr_realcore_slot_riscv',
+                    str(MISTEROSS / 'cores/fes-common/rtl/riscv/fes_rv32_alu.sv'),
+                    str(MISTEROSS / 'cores/fes-common/rtl/riscv/fes_rv32_csr.sv'),
+                    str(MISTEROSS / 'cores/fes-common/rtl/riscv/fes_rv32_cpu.sv'),
+                    str(MISTEROSS / 'cores/fes-riscv/rtl/fes_riscv_lane_ram.sv'),
+                    str(MISTEROSS / 'cores/fes-riscv/rtl/fes_riscv_system.sv'),
+                    str(MISTEROSS / 'cores/fes-common/rtl/fes_video_720p.v'),
+                    str(MISTEROSS / 'cores/fes-common/rtl/fes_application_gp.v'),
+                    str(MISTEROSS / 'boards/de25nano/shared-rtl/fes_gp_crossing.v'),
+                    str(rtl_dir / 'persona_riscv_wrapper.v'),
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
 
     def test_pr_core_bridge_registered_waitrequest_and_bounds_sim(self):
         if shutil.which('verilator') is None:
@@ -507,6 +664,337 @@ int main(int argc, char** argv) {
             )
             self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
             self.assertIn('PASS', res.stdout)
+
+    def test_pong_and_riscv_personas_dual_clock_gp_and_video_sim(self):
+        if shutil.which('verilator') is None:
+            self.skipTest('verilator unavailable')
+        fw_dir = MISTEROSS / 'cores/fes-riscv/firmware'
+        subprocess.run([sys.executable, str(fw_dir / 'assemble.py'), '--check'], cwd=fw_dir.parent, check=True)
+        rtl_dir = MISTEROSS / producer.SHELL_DIR
+
+        common_tb_head = r'''
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <set>
+
+static uint64_t sim_time = 0;
+double sc_time_stamp() { return double(sim_time); }
+
+static void fail(const char* msg, uint64_t tick) {
+    std::fprintf(stderr, "FAIL @tick=%llu: %s\n", static_cast<unsigned long long>(tick), msg);
+    std::exit(1);
+}
+'''
+        pong_tb = common_tb_head + r'''
+#include "Vhdmi_pr_realcore_slot_pong.h"
+#include "verilated.h"
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    auto* top = new Vhdmi_pr_realcore_slot_pong;
+    top->clk = 0; top->pixel_clk = 0;
+    top->reset = 1; top->pixel_reset_n = 0;
+    top->pr_req = 0; top->pr_address = 0; top->gpo = 0;
+    top->win_grant_valid = 0; top->win_waitrequest = 1;
+    top->win_readdatavalid = 0; top->win_writeresponsevalid = 0;
+    for (int i = 0; i < 4; ++i) top->win_readdata[i] = 0;
+
+    uint64_t sys_acc = 0, pix_acc = 0;
+    auto step_ps = [&](uint64_t ps) {
+        sys_acc += ps;
+        pix_acc += ps;
+        // 100 MHz (10000 ps period -> 5000 ps half) vs 74.25 MHz (~13468 ps -> 6734 ps half)
+        if (sys_acc >= 5000) { sys_acc -= 5000; top->clk ^= 1; }
+        if (pix_acc >= 6734) { pix_acc -= 6734; top->pixel_clk ^= 1; }
+        top->eval();
+        sim_time += ps;
+    };
+    uint64_t tick = 0;
+    auto step_sys = [&]() {
+        bool prev = top->clk;
+        for (int k = 0; k < 20; ++k) {
+            step_ps(2500);
+            tick++;
+            if (!prev && top->clk) break;
+            prev = top->clk;
+        }
+    };
+
+    auto step_pixel = [&]() {
+        bool prev = top->pixel_clk;
+        for (int k = 0; k < 20; ++k) {
+            step_ps(3367);
+            if (!prev && top->pixel_clk) break;
+            prev = top->pixel_clk;
+        }
+    };
+
+    for (int i = 0; i < 16; ++i) step_sys();
+    top->reset = 0;
+    for (int i = 0; i < 4; ++i) step_sys();
+    top->pixel_reset_n = 1;
+    for (int i = 0; i < 16; ++i) step_sys();
+
+    // Verify PR slot ID read at address 0
+    top->pr_address = 0; top->pr_req = 1;
+    step_sys();
+    top->pr_req = 0;
+    bool got_id = false;
+    for (int i = 0; i < 8; ++i) {
+        if (top->pr_rsp_valid) {
+            if (top->pr_rsp_data != 0xc0030004U) fail("unexpected pong PERSONA_ID", tick);
+            got_id = true;
+            break;
+        }
+        step_sys();
+    }
+    if (!got_id) fail("missing pr_rsp_valid for pong", tick);
+
+    if ((top->gpi & 0xff000000U) != 0xf5000000U) fail("missing initial FES_GP signature", tick);
+
+    bool next_toggle = true;
+    auto gp_exchange = [&](uint8_t opcode, uint8_t index, uint16_t arg) -> uint16_t {
+        uint32_t word = (next_toggle ? 0x80000000U : 0U) |
+                        (uint32_t(opcode) << 24) |
+                        (uint32_t(index) << 16) |
+                        uint32_t(arg);
+        top->gpo = word;
+        for (int wait = 0; wait < 200; ++wait) {
+            step_sys();
+            uint32_t gpi = top->gpi;
+            if ((gpi & 0xff000000U) != 0xf5000000U) fail("invalid GP signature during exchange", tick);
+            bool ack = (gpi & 0x00800000U) != 0;
+            if (ack == next_toggle) {
+                if (gpi & 0x00400000U) fail("GP command rejected with error bit", tick);
+                next_toggle = !next_toggle;
+                return uint16_t(gpi & 0xffffU);
+            }
+        }
+        fail("GP exchange timed out", tick);
+        return 0;
+    };
+
+    if (gp_exchange(1, 0, 0) != 0x4546U) fail("pong MAGIC0 mismatch", tick);
+    if (gp_exchange(1, 1, 0) != 0x3153U) fail("pong MAGIC1 mismatch", tick);
+    if (gp_exchange(1, 7, 0) != 0x000fU) fail("pong caps mismatch", tick);
+    gp_exchange(2, 0, 0); // HOLD_RESET
+    gp_exchange(2, 0, 1); // RELEASE
+
+    uint64_t active_pixels = 0, de_seen = 0, hs_seen = 0, vs_seen = 0, nonzero_pixels = 0;
+    for (int f = 0; f < 1300000; ++f) {
+        step_pixel();
+        uint32_t mv = top->machine_video;
+        bool de = (mv & (1U << 24)) != 0;
+        bool hs = (mv & (1U << 25)) != 0;
+        bool vs = (mv & (1U << 26)) != 0;
+        uint32_t rgb = mv & 0xffffffU;
+        if (top->video_active && de) {
+            active_pixels++;
+            if (rgb != 0) nonzero_pixels++;
+        }
+        if (hs) hs_seen++;
+        if (vs) vs_seen++;
+        if (de) de_seen++;
+        if (active_pixels > 900000 && nonzero_pixels > 200 && hs_seen > 0 && vs_seen > 0) break;
+    }
+    if (de_seen == 0 || hs_seen == 0 || vs_seen == 0 || nonzero_pixels < 200)
+        fail("pong failed to render active 720p pixels", tick);
+    std::printf("PASS pong active_px=%llu nonzero_px=%llu\n",
+                static_cast<unsigned long long>(active_pixels),
+                static_cast<unsigned long long>(nonzero_pixels));
+    delete top;
+    return 0;
+}
+'''
+
+        riscv_tb = common_tb_head + r'''
+#include "Vhdmi_pr_realcore_slot_riscv.h"
+#include "verilated.h"
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    auto* top = new Vhdmi_pr_realcore_slot_riscv;
+    top->clk = 0; top->pixel_clk = 0;
+    top->reset = 1; top->pixel_reset_n = 0;
+    top->pr_req = 0; top->pr_address = 0; top->gpo = 0;
+    top->win_grant_valid = 0; top->win_waitrequest = 1;
+    top->win_readdatavalid = 0; top->win_writeresponsevalid = 0;
+    for (int i = 0; i < 4; ++i) top->win_readdata[i] = 0;
+
+    uint64_t sys_acc = 0, pix_acc = 0;
+    auto step_ps = [&](uint64_t ps) {
+        sys_acc += ps;
+        pix_acc += ps;
+        if (sys_acc >= 5000) { sys_acc -= 5000; top->clk ^= 1; }
+        if (pix_acc >= 6734) { pix_acc -= 6734; top->pixel_clk ^= 1; }
+        top->eval();
+        sim_time += ps;
+    };
+    uint64_t tick = 0;
+    auto step_sys = [&]() {
+        bool prev = top->clk;
+        for (int k = 0; k < 20; ++k) {
+            step_ps(2500);
+            tick++;
+            if (!prev && top->clk) break;
+            prev = top->clk;
+        }
+    };
+
+    auto step_pixel = [&]() {
+        bool prev = top->pixel_clk;
+        for (int k = 0; k < 20; ++k) {
+            step_ps(3367);
+            if (!prev && top->pixel_clk) break;
+            prev = top->pixel_clk;
+        }
+    };
+
+    for (int i = 0; i < 16; ++i) step_sys();
+    top->reset = 0;
+    for (int i = 0; i < 4; ++i) step_sys();
+    top->pixel_reset_n = 1;
+    for (int i = 0; i < 16; ++i) step_sys();
+
+    top->pr_address = 0; top->pr_req = 1;
+    step_sys();
+    top->pr_req = 0;
+    bool got_id = false;
+    for (int i = 0; i < 8; ++i) {
+        if (top->pr_rsp_valid) {
+            if (top->pr_rsp_data != 0xc0030005U) fail("unexpected riscv PERSONA_ID", tick);
+            got_id = true;
+            break;
+        }
+        step_sys();
+    }
+    if (!got_id) fail("missing pr_rsp_valid for riscv", tick);
+
+    if ((top->gpi & 0xff000000U) != 0xf5000000U) fail("missing initial FES_APPLICATION signature", tick);
+
+    bool next_toggle = true;
+    auto gp_exchange = [&](uint8_t opcode, uint8_t index, uint16_t arg) -> uint16_t {
+        uint32_t word = (next_toggle ? 0x80000000U : 0U) |
+                        (uint32_t(opcode) << 24) |
+                        (uint32_t(index) << 16) |
+                        uint32_t(arg);
+        top->gpo = word;
+        for (int wait = 0; wait < 200; ++wait) {
+            step_sys();
+            uint32_t gpi = top->gpi;
+            if ((gpi & 0xff000000U) != 0xf5000000U) fail("invalid application GP signature", tick);
+            bool ack = (gpi & 0x00800000U) != 0;
+            if (ack == next_toggle) {
+                if (gpi & 0x00400000U) fail("application GP command rejected", tick);
+                next_toggle = !next_toggle;
+                return uint16_t(gpi & 0xffffU);
+            }
+        }
+        fail("application GP exchange timed out", tick);
+        return 0;
+    };
+
+    if (gp_exchange(1, 0, 0) != 0x4546U) fail("riscv MAGIC0 mismatch", tick);
+    if (gp_exchange(1, 1, 0) != 0x3153U) fail("riscv MAGIC1 mismatch", tick);
+    if (gp_exchange(1, 7, 0) != 0x0003U) fail("riscv caps mismatch", tick);
+    gp_exchange(2, 0, 0); // HOLD_RESET
+    gp_exchange(2, 0, 1); // RELEASE
+
+    std::set<uint32_t> colors;
+    uint64_t de_seen = 0, hs_seen = 0, vs_seen = 0, nonzero_pixels = 0;
+    // Step ~1.8M pixel_clk cycles (~1.45 frames at 74.25 MHz) so firmware draws gradient+border+banner and scans out.
+    for (int f = 0; f < 1800000; ++f) {
+        step_pixel();
+        uint32_t mv = top->machine_video;
+        bool de = (mv & (1U << 24)) != 0;
+        bool hs = (mv & (1U << 25)) != 0;
+        bool vs = (mv & (1U << 26)) != 0;
+        uint32_t rgb = mv & 0xffffffU;
+        if (top->video_active && de) {
+            if (rgb != 0) {
+                nonzero_pixels++;
+                if (colors.size() < 32) colors.insert(rgb);
+            }
+        }
+        if (hs) hs_seen++;
+        if (vs) vs_seen++;
+        if (de) de_seen++;
+        if (de_seen > 1100000 && colors.size() >= 16 && nonzero_pixels > 50000 && hs_seen > 0 && vs_seen > 0)
+            break;
+    }
+    if (de_seen == 0 || hs_seen == 0 || vs_seen == 0 || colors.size() < 8 || nonzero_pixels < 1000)
+        fail("riscv failed to render multi-color 720p framebuffer", tick);
+    std::printf("PASS riscv colors=%zu nonzero_px=%llu\n",
+                colors.size(), static_cast<unsigned long long>(nonzero_pixels));
+    delete top;
+    return 0;
+}
+'''
+
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            pong_tb_path = work / 'pong_tb.cpp'
+            pong_tb_path.write_text(pong_tb, encoding='utf-8')
+            subprocess.run(
+                [
+                    'verilator', '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME',
+                    f'-I{MISTEROSS / "cores/fes-pong/generated"}',
+                    f'-I{MISTEROSS / "cores/fes-common/generated"}',
+                    '--top-module', 'hdmi_pr_realcore_slot_pong',
+                    '--Mdir', str(work / 'obj-pong'),
+                    str(MISTEROSS / 'cores/pong/rtl/pong_game.sv'),
+                    str(MISTEROSS / 'cores/fes-common/rtl/fes_video_720p.v'),
+                    str(MISTEROSS / 'cores/fes-pong/rtl/fes_gp.v'),
+                    str(MISTEROSS / 'boards/de25nano/shared-rtl/fes_gp_crossing.v'),
+                    str(rtl_dir / 'persona_pong_wrapper.v'),
+                    str(pong_tb_path),
+                ],
+                check=True, capture_output=True, text=True,
+            )
+            res_pong = subprocess.run(
+                [str(work / 'obj-pong' / 'Vhdmi_pr_realcore_slot_pong')],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res_pong.returncode, 0, msg=res_pong.stdout + res_pong.stderr)
+            self.assertIn('PASS pong', res_pong.stdout)
+
+            lane_flags = []
+            for idx in range(4):
+                raw_lines = (fw_dir / f'firmware.lane{idx}.hex').read_text().splitlines()
+                padded = '\n'.join([*raw_lines, *(['00'] * (8192 - len(raw_lines)))]) + '\n'
+                p = work / f'riscv_lane{idx}.hex'
+                p.write_text(padded, encoding='utf-8')
+                lane_flags.append(f'-GFIRMWARE_LANE{idx}="{p}"')
+
+            riscv_tb_path = work / 'riscv_tb.cpp'
+            riscv_tb_path.write_text(riscv_tb, encoding='utf-8')
+            subprocess.run(
+                [
+                    'verilator', '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME', '-Wno-UNUSEDSIGNAL',
+                    f'-I{MISTEROSS / "cores/fes-common/generated"}',
+                    *lane_flags,
+                    '--top-module', 'hdmi_pr_realcore_slot_riscv',
+                    '--Mdir', str(work / 'obj-riscv'),
+                    str(MISTEROSS / 'cores/fes-common/rtl/riscv/fes_rv32_alu.sv'),
+                    str(MISTEROSS / 'cores/fes-common/rtl/riscv/fes_rv32_csr.sv'),
+                    str(MISTEROSS / 'cores/fes-common/rtl/riscv/fes_rv32_cpu.sv'),
+                    str(MISTEROSS / 'cores/fes-riscv/rtl/fes_riscv_lane_ram.sv'),
+                    str(MISTEROSS / 'cores/fes-riscv/rtl/fes_riscv_system.sv'),
+                    str(MISTEROSS / 'cores/fes-common/rtl/fes_video_720p.v'),
+                    str(MISTEROSS / 'cores/fes-common/rtl/fes_application_gp.v'),
+                    str(MISTEROSS / 'boards/de25nano/shared-rtl/fes_gp_crossing.v'),
+                    str(rtl_dir / 'persona_riscv_wrapper.v'),
+                    str(riscv_tb_path),
+                ],
+                check=True, capture_output=True, text=True,
+            )
+            res_riscv = subprocess.run(
+                [str(work / 'obj-riscv' / 'Vhdmi_pr_realcore_slot_riscv')],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res_riscv.returncode, 0, msg=res_riscv.stdout + res_riscv.stderr)
+            self.assertIn('PASS riscv', res_riscv.stdout)
 
 
 if __name__ == '__main__':

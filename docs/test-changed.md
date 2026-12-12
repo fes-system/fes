@@ -186,7 +186,7 @@ test IDs. For example:
 
 ```sh
 python3 scripts/parent_tests.py --video false --media false --plan-only \
-  --paths-json '["sources/FogCast/ui/rooms/examples/fes-cores/main.lua"]'
+  --paths-json '["sources/FogCast/ui/rooms/examples/home/main.lua"]'
 ```
 
 No path list, scheduled/manual runs, and `--full` retain every group. `--full`

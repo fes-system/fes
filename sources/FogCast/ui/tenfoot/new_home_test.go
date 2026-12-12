@@ -77,16 +77,22 @@ func TestNewHomeGamesShelfAndGameInfo(t *testing.T) {
 		// RB switches to SYSTEMS, which lists this kit's machines by maker.
 		app.HandleCommand(CmdFilterNext, time.Now())
 		snap = waitFor(t, app, "settled systems wall", func(s Snapshot) bool {
-			return roomTextHas(s, "Computers  3") && roomTextHas(s, "SINCLAIR") && roomTextHas(s, "4 games") && s.Room.Destination.Kind == "family"
+			return roomTextHas(s, "Computers  6") && roomTextHas(s, "1 game") && s.Room.Destination.Kind == "family"
 		})
 		writeHomeScreenshot(t, snap, "new-systems")
 		if snap.Room.Destination.Label != "Atari ST" {
 			t.Fatalf("wall focus %+v", snap.Room.Destination)
 		}
 
-		// Down moves to the next maker's row.
-		app.HandleCommand(CmdDown, time.Now())
-		waitFor(t, app, "Sinclair row focused", func(s Snapshot) bool { return s.Room.Destination.Label == "Sinclair ZX81" })
+		// Down moves row by row (Atari, Commodore, PC, Sinclair) and the wall
+		// scrolls so the focused row stays in view.
+		for i := 0; i < 3; i++ {
+			app.HandleCommand(CmdDown, time.Now())
+		}
+		snap = waitFor(t, app, "Sinclair row focused and in view", func(s Snapshot) bool {
+			return s.Room.Destination.Label == "Sinclair ZX81" && roomTextHas(s, "4 games") && !roomTextHas(s, "ATARI")
+		})
+		writeHomeScreenshot(t, snap, "new-systems-scrolled")
 	}
 }
 
@@ -128,7 +134,7 @@ func TestNewHomePointerTabsAndCovers(t *testing.T) {
 	// Clicking a tab lands on that tab's rail; nothing opens or launches.
 	clickRoomHit(t, app, snap, "tab:2")
 	snap = waitFor(t, app, "systems tab by pointer", func(s Snapshot) bool {
-		return roomTextHas(s, "SINCLAIR") && roomTextHas(s, "4 games")
+		return roomTextHas(s, "Computers  6")
 	})
 	if snap.Room.ID != "example.home" || snap.Room.Destination.Kind == "family" {
 		t.Fatalf("tab click confirmed a machine: room %s dest %+v", snap.Room.ID, snap.Room.Destination)

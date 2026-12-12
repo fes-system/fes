@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 const homeRoomScript = `
@@ -315,12 +316,12 @@ func TestConfiguredAppAppliesHomeRoom(t *testing.T) {
 	}
 }
 
-func TestInstalledCoresHomeDefault(t *testing.T) {
+func TestKitHomeDefault(t *testing.T) {
 	for _, tc := range []struct {
 		name, backend, backendEnv, home, flag, pref, env, want string
 	}{
-		{name: "kit rooms", backend: "menu-display", home: "rooms", want: "example.fes-cores"},
-		{name: "environment backend", backendEnv: "menu-display", home: "rooms", want: "example.fes-cores"},
+		{name: "kit rooms", backend: "menu-display", home: "rooms", want: defaultHomeID},
+		{name: "environment backend", backendEnv: "menu-display", home: "rooms", want: defaultHomeID},
 		{name: "explicit room", backend: "menu-display", home: "rooms", flag: "chosen", pref: "saved", env: "environment", want: "chosen"},
 		{name: "saved room", backend: "menu-display", home: "rooms", pref: "saved", env: "environment", want: "saved"},
 		{name: "environment room", backend: "menu-display", home: "rooms", env: "environment", want: "environment"},
@@ -344,7 +345,7 @@ func TestInstalledCoresHomeDefault(t *testing.T) {
 	}
 }
 
-func TestInstalledCoresDefaultOpensAndBackKeepsReleaseHome(t *testing.T) {
+func TestKitHomeDefaultOpensAndBackKeepsReleaseHome(t *testing.T) {
 	t.Setenv("FOGCAST_HOME_ROOM", "")
 	h := newRoomHost(t)
 	opts := Options{GFX: "menu-display", Home: "rooms", HomeSet: true, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
@@ -355,17 +356,17 @@ func TestInstalledCoresDefaultOpensAndBackKeepsReleaseHome(t *testing.T) {
 	app.SetHomeRoom(opts.HomeRoom)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "installed cores root", func(s Snapshot) bool {
-		return s.Room.Open && s.Room.ID == "example.fes-cores" && s.Room.Err == ""
+	waitFor(t, app, "kit Home root", func(s Snapshot) bool {
+		return s.Room.Open && s.Room.ID == defaultHomeID && s.Room.Err == ""
 	})
 	app.HandleCommand(CmdBack, time.Now())
 	snap := app.Snapshot()
-	if !snap.Room.Open || snap.Room.ID != installedCoresHomeID || snap.RoomPicker.Open {
+	if !snap.Room.Open || snap.Room.ID != defaultHomeID || snap.RoomPicker.Open {
 		t.Fatalf("Back must keep release Home open: room=%v id=%q picker=%v", snap.Room.Open, snap.Room.ID, snap.RoomPicker.Open)
 	}
 }
 
-func TestInstalledCoresAllCoresBackOpensPicker(t *testing.T) {
+func TestKitHomeAllCoresBackOpensPicker(t *testing.T) {
 	h := newRoomHost(t)
 	opts := Options{GFX: "menu-display", Home: "rooms", HomeSet: true, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
 	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
@@ -376,8 +377,8 @@ func TestInstalledCoresAllCoresBackOpensPicker(t *testing.T) {
 	app.SetAllCores(true)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "installed cores root", func(s Snapshot) bool {
-		return s.Room.Open && s.Room.ID == installedCoresHomeID && s.Room.Err == ""
+	waitFor(t, app, "kit Home root", func(s Snapshot) bool {
+		return s.Room.Open && s.Room.ID == defaultHomeID && s.Room.Err == ""
 	})
 	app.HandleCommand(CmdBack, time.Now())
 	snap := app.Snapshot()
@@ -430,7 +431,10 @@ func TestConfiguredInstalledHomeRecoversStartupList(t *testing.T) {
 	app.SetKitLocal(cores, &fakePadFeed{})
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	snap := waitFor(t, app, "usable installed home", homeFamilySettled)
+	openKitHomeSystems(t, app)
+	snap := focusSystemsTile(t, app, "Pong", func(s Snapshot) bool {
+		return s.Room.Destination.Availability == rooms.AvailReady
+	})
 	// The retried kit list is what makes Pong's family Ready.
 	if d := snap.Room.Destination; d.Label != "Pong" || d.Availability != rooms.AvailReady {
 		t.Fatalf("destination %+v", d)
@@ -443,21 +447,21 @@ func TestConfiguredInstalledHomeRecoversStartupList(t *testing.T) {
 }
 
 // A kit that boots on Library has no resolved home room. Switching to Rooms
-// in Settings must open Installed cores on confirm, before the process
+// in Settings must open the kit Home on confirm, before the process
 // restarts, without storing that implicit id as home_room.
-func TestSettingsSwitchToRoomsOpensInstalledCores(t *testing.T) {
+func TestSettingsSwitchToRoomsOpensKitHome(t *testing.T) {
 	app, path := startUnconfiguredLibraryHome(t, "menu-display", "")
 	if room := homeRoomID(app); room != "" {
 		t.Fatalf("library start resolved %q", room)
 	}
 	toggleSettingsHome(t, app)
-	if room := homeRoomID(app); room != "example.fes-cores" {
+	if room := homeRoomID(app); room != defaultHomeID {
 		t.Fatalf("settings switch home room = %q", room)
 	}
 	assertSavedHome(t, path, "rooms", "")
 	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "installed cores after settings", func(s Snapshot) bool {
-		return !s.Settings.Open && s.Room.Open && s.Room.ID == "example.fes-cores" && s.Room.Err == "" && !s.RoomPicker.Open
+	waitFor(t, app, "kit Home after settings", func(s Snapshot) bool {
+		return !s.Settings.Open && s.Room.Open && s.Room.ID == defaultHomeID && s.Room.Err == "" && !s.RoomPicker.Open
 	})
 	assertSavedHome(t, path, "rooms", "")
 }
@@ -496,7 +500,7 @@ func TestSettingsLibraryConfirmLeavesInstalledCores(t *testing.T) {
 	focusSettingsRow(t, app, "home", now)
 	app.HandleCommand(CmdSelect, now)
 	snap := app.Snapshot()
-	if snap.Settings.Open || snap.Room.ID == "example.fes-cores" || snap.Room.Open {
+	if snap.Settings.Open || snap.Room.ID == "example.home" || snap.Room.Open {
 		t.Fatalf("library confirm opened installed cores: settings=%v room=%q open=%v", snap.Settings.Open, snap.Room.ID, snap.Room.Open)
 	}
 	if !snap.RoomPicker.Open {
@@ -579,5 +583,19 @@ func assertSavedHome(t *testing.T, path, home, room string) {
 	}
 	if got.Home != home || got.HomeRoom != room {
 		t.Fatalf("saved home=%q room=%q, want home=%q room=%q", got.Home, got.HomeRoom, home, room)
+	}
+}
+
+func TestThemeDefaultsToRetro(t *testing.T) {
+	t.Setenv("FOGCAST_THEME", "")
+	path := filepath.Join(t.TempDir(), "tenfoot.json")
+	if got := (Options{PrefsPath: path}).normalized().Theme; got != theme.NameRetro {
+		t.Fatalf("default theme %q", got)
+	}
+	if err := saveTenfootPrefs(path, tenfootPrefs{Theme: theme.NameDefault}); err != nil {
+		t.Fatal(err)
+	}
+	if got := (Options{PrefsPath: path}).normalized().Theme; got != theme.NameDefault {
+		t.Fatalf("saved theme %q", got)
 	}
 }

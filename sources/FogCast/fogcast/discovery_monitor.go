@@ -264,12 +264,12 @@ func (s *Service) resetTargetInputsOutsideTargetMu(name string) {
 
 func (s *Service) probeTarget(ctx context.Context, client *targetclient.Client, selected TargetConfig) (protocol.Health, string, error) {
 	healthCtx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
-	health, err := client.Health(healthCtx)
+	health, directErr := client.Health(healthCtx)
 	cancel()
 	valid := func(h protocol.Health) bool {
 		return selected.TargetID == "" || h.TargetID == selected.TargetID
 	}
-	if err == nil && valid(health) {
+	if directErr == nil && valid(health) {
 		if err := protocol.CheckAPIVersion(health.APIVersion); err != nil {
 			return protocol.Health{}, "", err
 		}
@@ -299,18 +299,29 @@ func (s *Service) probeTarget(ctx context.Context, client *targetclient.Client, 
 			unique[origin] = true
 		}
 	}
-	if err != nil || len(unique) != 1 {
-		return protocol.Health{}, "", errors.New("Cannot uniquely find the configured kit; check its network or manual address.")
-	}
+	// FPGA programming can outlast both the direct probe and the browse.
+	// Recheck only that endpoint, once, within the original lookup budget.
+	recheck := errors.Is(directErr, context.DeadlineExceeded) &&
+		errors.Is(err, context.DeadlineExceeded) && len(candidates) == 0 && ctx.Err() == nil
 	var address string
-	for candidate := range unique {
-		address = candidate
+	switch {
+	case recheck:
+		address = client.EndpointURL().String()
+	case err == nil && len(unique) == 1:
+		for candidate := range unique {
+			address = candidate
+		}
+	default:
+		return protocol.Health{}, "", errors.New("Cannot uniquely find the configured kit; check its network or manual address.")
 	}
 	base, _ := url.Parse(address)
 	healthCtx, cancel = context.WithTimeout(ctx, 750*time.Millisecond)
 	health, err = client.Peer(base).Health(healthCtx)
 	cancel()
 	if err != nil || !valid(health) {
+		if recheck {
+			return protocol.Health{}, "", errors.New("Target unavailable; check its configured address.")
+		}
 		return protocol.Health{}, "", errors.New("Discovered kit failed identity, authentication, or protocol validation.")
 	}
 	if err := protocol.CheckAPIVersion(health.APIVersion); err != nil {

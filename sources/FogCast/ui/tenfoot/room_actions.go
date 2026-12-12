@@ -200,14 +200,8 @@ func (a *App) tickRoomLocked(now time.Time) {
 	}
 	a.roomFrame = a.room.Step(now)
 	a.frameLua = a.room.LastStep()
-	if a.roomWaitAck || a.roomHeroDetail != "" {
-		dest := a.roomDestinationLocked()
-		if dest.Confirm() != rooms.ConfirmWait {
-			a.roomWaitAck = false
-		}
-		if heroDetailKey(dest) != a.roomHeroDetail {
-			a.roomHeroDetail = ""
-		}
+	if a.roomWaitAck && a.roomDestinationLocked().Confirm() != rooms.ConfirmWait {
+		a.roomWaitAck = false
 	}
 	a.applyRoomActionsLocked()
 	if a.room == nil {

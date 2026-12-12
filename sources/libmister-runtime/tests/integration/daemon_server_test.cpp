@@ -1593,6 +1593,62 @@ void TestStatusReplyIsSentBeforeIdleDisplayHealth()
  assert(close(socket)==0);
 }
 
+void TestHdmiPrShellSocketLifecycleAndTier2Handoff()
+{
+	using namespace mister::daemon;
+	TempDirectory temporary;
+	Fixture fixture;
+	fixture.hardware.hdmi_pr_shell_status.supported = true;
+	fixture.Start();
+	const auto path = temporary.Entry("runtime.sock");
+	RunningServer server(fixture.runtime, path);
+
+	auto rpc = [&](const std::string& req) -> ReceivedFrame {
+		const int sock = Connect(path);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		assert(SendFrame(sock, req, -1, deadline).ok());
+		ReceivedFrame reply;
+		assert(ReceiveFrame(sock, deadline, &reply).ok());
+		assert(close(sock) == 0);
+		return reply;
+	};
+
+	auto r = rpc(R"({"protocol":2,"operation":"hdmi_pr_shell_status"})");
+	Contains(r.line, "\"ok\":true");
+	Contains(r.line, "\"hdmi_pr_shell\":{\"supported\":true,\"active\":false");
+
+	r = rpc(R"({"protocol":2,"operation":"hdmi_pr_shell_start","bundle_path":"/tmp/pr-shell","package_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"})");
+	Contains(r.line, "\"ok\":true");
+	Contains(r.line, "\"active\":true");
+	Contains(r.line, "\"package_id\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"");
+	Contains(r.line, "\"active_persona\":\"idle\"");
+
+	r = rpc(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"486sx","requires_hps_window":true})");
+	Contains(r.line, "\"ok\":true");
+	Contains(r.line, "\"active_persona\":\"486sx\"");
+	Contains(r.line, "\"window_open\":true");
+
+	r = rpc(R"({"protocol":2,"operation":"hdmi_pr_shell_stop_to_idle"})");
+	Contains(r.line, "\"ok\":true");
+	Contains(r.line, "\"active_persona\":\"idle\"");
+	Contains(r.line, "\"window_open\":false");
+
+	// Tier-1 -> Tier-2 handoff via LoadCore tears down the shell before loading core.
+	r = rpc(kLoad);
+	Contains(r.line, "\"ok\":true");
+	assert(fixture.hardware.hdmi_pr_shell_shutdown_calls == 1);
+	assert(fixture.hardware.core_calls == 1);
+
+	r = rpc(kStop);
+	Contains(r.line, "\"ok\":true");
+
+	r = rpc(R"({"protocol":2,"operation":"hdmi_pr_shell_start","bundle_path":"/tmp/pr-shell"})");
+	Contains(r.line, "\"ok\":true");
+	r = rpc(R"({"protocol":2,"operation":"hdmi_pr_shell_shutdown"})");
+	Contains(r.line, "\"ok\":true");
+	Contains(r.line, "\"active\":false");
+}
+
 int main()
 {
 	TestWaitForEofDeadline();
@@ -1636,6 +1692,7 @@ int main()
 	TestOversizedHardwareErrorUsesBoundedValidFallback();
 	TestDevelopmentInventsNoIdentityAndStderrEscapesFields();
 	TestComputerOperationsDispatchThroughController();
-	puts("daemon_server_test: 38 passed");
+	TestHdmiPrShellSocketLifecycleAndTier2Handoff();
+	puts("daemon_server_test: 39 passed");
 	return 0;
 }

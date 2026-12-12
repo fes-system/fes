@@ -86,7 +86,7 @@ function draw()
   S.header(lay, room.title)
   local big = room.height >= 648 and 40 or 34
   local y = lay.top
-  gfx.text(skipped_any() and "You can play now" or "You're ready to play", m, y, { size = big, bold = true, color = C.text })
+  gfx.text(skipped_any() and "You can play now" or "You're ready to play", m, y, { size = big, bold = true, color = F.ink(C.text, C.background) })
   y = y + math.floor(big * 1.6)
 
   local buttons_y = lay.bottom - 24 - 48
@@ -112,20 +112,20 @@ function draw()
     local tx = single_line and m + 12 or m + pad + mw + 18
     local text_y = single_line and ry + (row_h - name) / 2 or ry + (compact and 1 or row_h * 0.18)
     local name_w = single_line and math.floor(w * 0.29) or w - (tx - m) - 160
-    gfx.text(f.label, tx, text_y, { size = name, bold = true, color = C.text, max_w = name_w })
+    gfx.text(f.label, tx, text_y, { size = name, bold = true, color = F.ink(C.text, C.surface), max_w = name_w })
     local detail_x = single_line and tx + name_w + 12 or tx
     local detail_y = single_line and text_y + 1 or text_y + name + (compact and 0 or 8)
-    gfx.text(detail(f), detail_x, detail_y, { size = compact and 13 or name - 2, color = C.secondary, max_w = w - (detail_x - m) - (single_line and 130 or 160) })
+    gfx.text(detail(f), detail_x, detail_y, { size = compact and 13 or name - 2, color = F.ink(C.secondary, C.surface, true), max_w = w - (detail_x - m) - (single_line and 130 or 160) })
     local chip = F.tile(f)
     local chip_size = single_line and 14 or 18
     local cw = gfx.measure(chip, chip_size, true) + 24
-    F.chip(chip, m + w - cw - 16, ry + (row_h - (single_line and 21 or 30)) / 2, chip_size)
+    F.chip(chip, m + w - cw - 16, ry + (row_h - (single_line and 21 or 30)) / 2, chip_size, C.surface)
   end
 
   S.buttons(m, buttons_y, BUTTONS, focus)
   local later = "Change any of this later in Settings."
   local _, lh = gfx.measure(later, 20)
-  gfx.text(later, m, buttons_y + (48 - lh) / 2, { size = 20, color = C.secondary, max_w = room.width - m * 2, align = "right" })
+  gfx.text(later, m, buttons_y + (48 - lh) / 2, { size = 20, color = F.ink(C.secondary, C.background, true), max_w = room.width - m * 2, align = "right" })
   S.footer(lay, "D-pad move  ·  A finish  ·  B back")
   painted = { focus = focus, generation = generation, w = room.width, h = room.height }
   gfx.paint({ { "c", C.background } })

@@ -161,9 +161,9 @@ func drawDetail(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, use
 	}
 	x, y, w, h := geom.Pane.X, geom.Pane.Y, geom.Pane.W, geom.Pane.H
 	if snap.Detail.Open {
-		dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(w + 8), H: float32(h + 8)}, heroAccent)
+		dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(w + 8), H: float32(h + 8)}, loungeAccent)
 	}
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: float32(h)}, heroSurface)
+	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: float32(h)}, loungeSurface)
 	detail := snap.FocusDetail
 	pad := 24
 	title := strings.TrimSpace(detail.Title)
@@ -189,7 +189,7 @@ func drawDetail(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, use
 	}
 	titleY := y + 10
 	for _, line := range gfx.WrapTextWeight(title, 32, textW, titleLines, gfx.WeightBold) {
-		heroLine(dev, labels, used, x+pad, titleY, textW, 32, true, heroText, line)
+		loungeLine(dev, labels, used, x+pad, titleY, textW, 32, true, loungeText, line)
 		titleY += 38
 	}
 	creatorBesideTitle := false
@@ -275,7 +275,7 @@ func drawDetail(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, use
 	if action, cancel, ok := detailRemoveRects(snap); ok {
 		if snap.Detail.RemoveConfirm {
 			// Explain exactly what will happen before any removal is requested.
-			dev.FillRect(gfx.Rect{X: float32(cancel.X - 8), Y: float32(cancel.Y - 54), W: float32(action.X + action.W - cancel.X + 16), H: 91}, heroSurface)
+			dev.FillRect(gfx.Rect{X: float32(cancel.X - 8), Y: float32(cancel.Y - 54), W: float32(action.X + action.W - cancel.X + 16), H: 91}, loungeSurface)
 			message := "Remove this title? Saved data is kept."
 			if snap.Detail.RemoveDeletesFile {
 				message = "Delete this game's file from the card? Saves are kept."
@@ -286,10 +286,10 @@ func drawDetail(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, use
 			for i, line := range gfx.WrapText(message, 16, action.X+action.W-cancel.X, 2) {
 				drawFESLabel(dev, labels, used, fmt.Sprintf("d-remove-confirm-%d", i), cancel.X, cancel.Y-47+i*20, action.X+action.W-cancel.X, 16, line)
 			}
-			dev.FillRect(gfx.Rect{X: float32(cancel.X), Y: float32(cancel.Y), W: float32(cancel.W), H: float32(cancel.H)}, heroAccent)
-			drawTintedLabel(dev, labels, used, "d-remove-cancel", cancel.X+12, cancel.Y+6, cancel.W-24, 16, heroOnAccent, "Cancel")
+			dev.FillRect(gfx.Rect{X: float32(cancel.X), Y: float32(cancel.Y), W: float32(cancel.W), H: float32(cancel.H)}, loungeAccent)
+			drawTintedLabel(dev, labels, used, "d-remove-cancel", cancel.X+12, cancel.Y+6, cancel.W-24, 16, loungeOnAccent, "Cancel")
 		}
-		dev.FillRect(gfx.Rect{X: float32(action.X), Y: float32(action.Y), W: float32(action.W), H: float32(action.H)}, heroAccent)
+		dev.FillRect(gfx.Rect{X: float32(action.X), Y: float32(action.Y), W: float32(action.W), H: float32(action.H)}, loungeAccent)
 		label := "Remove..."
 		if snap.Detail.RemoveConfirm {
 			label = "Remove"
@@ -297,7 +297,7 @@ func drawDetail(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, use
 		if snap.Detail.RemoveBusy {
 			label = "Removing..."
 		}
-		drawTintedLabel(dev, labels, used, "d-remove", action.X+12, action.Y+6, action.W-24, 16, heroOnAccent, label)
+		drawTintedLabel(dev, labels, used, "d-remove", action.X+12, action.Y+6, action.W-24, 16, loungeOnAccent, label)
 	}
 }
 
@@ -305,7 +305,7 @@ func drawScreenshotCarousel(dev gfx.Device, snap Snapshot, labels map[string]gpu
 	if w < 1 || h < 1 {
 		return
 	}
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: float32(h)}, heroSurface)
+	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: float32(h)}, loungeSurface)
 	ids := snap.FocusDetail.ScreenshotIDs
 	index := clampCarouselIndex(snap.Detail.Index, len(ids))
 	captionH := 22

@@ -68,6 +68,9 @@ func (b delegatedV2Backend) withCore(ctx context.Context, identity localDelegati
 		}
 	}
 	defer c.lifecycle.Unlock()
+	if c.onLocalLifecycleLocked != nil {
+		c.onLocalLifecycleLocked()
+	}
 	if op.Err() != nil || leaseCtx.Err() != nil || c.transitionPending.Load() != 0 || c.transitionEpoch.Load() != epoch {
 		return errNoCore
 	}

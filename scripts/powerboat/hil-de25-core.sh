@@ -352,19 +352,30 @@ before_check(){
   python3 "$BEFORE_CHECK_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
     --after "$D/out/baseline-before.json" >"$D/out/baseline-before-verification.json" 2>"$D/logs/baseline-before-verification.log"
 }
-# Deano 2026-12-10: a legitimate reboot (power cycle, card reseat) changes only
-# the boot ID. When that is the sole difference, and identity, image, bundle,
-# idle MENU, lease and native state all match, re-record the boot ID (the record
-# is backed up first) and carry on. Any other mismatch still blocks below.
+# Deano 2026-12-10, and the 2026-12-11 rule: a legitimate reboot changes only
+# the boot ID. de25_restore.py accepts that when every substantive check passes
+# and sets boot_id_changed. Re-record the boot ID (the record is backed up
+# first) so the next run does not drift. Any other mismatch still blocks below.
 BOOT_RERECORD=$POLICY_DIR/de25_boot_rerecord.py
-if ! before_check && [ -f "$BOOT_RERECORD" ] && \
-    python3 "$BOOT_RERECORD" --baseline "$BASE" --before "$D/out/baseline-before.json" \
-      --verification "$D/out/baseline-before-verification.json" --run-id "hilq-$(printf '%s' "$PR" | tr -c 'A-Za-z0-9._-' '_')-${HEAD:0:8}" \
-      --evidence "$D" >"$D/out/boot-rerecord.json" 2>"$D/logs/boot-rerecord.log"; then
-  RR_OLD=$(jq -r '.old_boot_id' "$D/out/boot-rerecord.json"); RR_NEW=$(jq -r '.new_boot_id' "$D/out/boot-rerecord.json")
-  RR_BACKUP=$(jq -r '.backup' "$D/out/boot-rerecord.json")
-  echo "baseline boot ID re-recorded: $RR_OLD -> $RR_NEW (backup $RR_BACKUP)" | tee -a "$D/logs/driver.log"
-  printf -- '- %s %s baseline boot ID re-recorded by PR %s head %s: %s -> %s; only the boot ID differed; backup %s. Evidence %s\n' "$(date -Is)" "$KIT_ID" "$PR" "$HEAD" "$RR_OLD" "$RR_NEW" "$RR_BACKUP" "$D" >> "$STATUS"
+before_check || true
+if jq -e '.passed == true and .boot_id_changed == true' "$D/out/baseline-before-verification.json" >/dev/null 2>&1; then
+  if [ -f "$BOOT_RERECORD" ] && \
+      python3 "$BOOT_RERECORD" --baseline "$BASE" --before "$D/out/baseline-before.json" \
+        --verification "$D/out/baseline-before-verification.json" --run-id "hilq-$(printf '%s' "$PR" | tr -c 'A-Za-z0-9._-' '_')-${HEAD:0:8}-pre" \
+        --evidence "$D" >"$D/out/boot-rerecord.json" 2>"$D/logs/boot-rerecord.log"; then
+    if jq -e '.rerecorded == true' "$D/out/boot-rerecord.json" >/dev/null; then
+      RR_OLD=$(jq -r '.old_boot_id' "$D/out/boot-rerecord.json"); RR_NEW=$(jq -r '.new_boot_id' "$D/out/boot-rerecord.json")
+      RR_BACKUP=$(jq -r '.backup' "$D/out/boot-rerecord.json")
+      echo "baseline boot ID re-recorded: $RR_OLD -> $RR_NEW (backup $RR_BACKUP)" | tee -a "$D/logs/driver.log"
+      printf -- '- %s %s baseline boot ID re-recorded by PR %s head %s: %s -> %s; only the boot ID differed; backup %s. Evidence %s\n' "$(date -Is)" "$KIT_ID" "$PR" "$HEAD" "$RR_OLD" "$RR_NEW" "$RR_BACKUP" "$D" >> "$STATUS"
+    fi
+  else
+    RR_REASON=$(jq -r '.reason // "boot re-record failed"' "$D/out/boot-rerecord.json" 2>/dev/null || echo "boot re-record failed")
+    fail "pre-mutation baseline boot re-record refused ($RR_REASON)"
+    printf '\n## KIT D25 RESTORE_INCOMPLETE — %s; BASELINE_MISMATCH before any change: PR %s head %s found the kit off its recorded baseline %s (failed: %s). This job made no change to the kit. Check the kit, then rebase the record or recover the kit before dispatch. Evidence %s\n' "$KIT_ID" "$PR" "$HEAD" "$BASE" "$RR_REASON" "$D" >> "$STATUS"
+    CLAIMED=0
+    echo NOTSTARTED > "$D/verdict"; exit 3
+  fi
 fi
 if ! before_check; then
   PRE_FAILED=$(jq -r '[(.checks // {}) | to_entries[] | select(.value != true) | .key | select(test("^(before_|native_state_matches_baseline|image_card_receipt)"))] | join(",")' "$D/out/baseline-before-verification.json" 2>/dev/null || true)
@@ -550,8 +561,9 @@ capture_restored_menu(){
 restore_failed_checks(){ jq -r '[(.checks // {}) | to_entries[] | select(.value != true) | .key] | join(",")' "$1" 2>/dev/null || true; }
 # One snapshot right after activation can catch the kit still settling (lease
 # held, runtime not idle, bundle not yet active). Re-check only when every
-# failed check is one of those after-state checks; a reboot, image, native
-# state or record mismatch stays blocked at once.
+# failed check is one of those after-state checks. An image, native-state or
+# record mismatch stays blocked at once. A boot-ID change on its own is not a
+# failed check: the verifier accepts it and the rebase below re-records it.
 RESTORE_RECHECK_SECS=${HIL_DE25_RESTORE_RECHECK_SECS:-360}
 RESTORE_RECHECK_INTERVAL=${HIL_DE25_RESTORE_RECHECK_INTERVAL:-15}
 restore_settleable(){
@@ -602,6 +614,27 @@ else
   fail "DE25 restore verification failed on first check ($(restore_failed_checks "$D/out/restore-verification.json")); re-checking"
   if restore_recheck; then VERIFIED=1; else fail "DE25 restore verification failed; ledger remains claimed for operator recovery"; fi
 fi
+# A clean reboot during the run passes verification and sets boot_id_changed.
+# Re-record the boot the kit is on now so the saved baseline does not drift.
+RESTORE_BOOT_REASON=
+if [ "$VERIFIED" = 1 ] && jq -e '.passed == true and .boot_id_changed == true' "$D/out/restore-verification.json" >/dev/null 2>&1; then
+  BOOT_RERECORD=$POLICY_DIR/de25_boot_rerecord.py
+  if [ -f "$BOOT_RERECORD" ] && \
+      python3 "$BOOT_RERECORD" --baseline "$BASE" --before "$D/out/baseline-after.json" \
+        --verification "$D/out/restore-verification.json" --run-id "hilq-$(printf '%s' "$PR" | tr -c 'A-Za-z0-9._-' '_')-${HEAD:0:8}-post" \
+        --evidence "$D" >"$D/out/boot-rerecord.json" 2>"$D/logs/boot-rerecord.log"; then
+    if jq -e '.rerecorded == true' "$D/out/boot-rerecord.json" >/dev/null; then
+      RR_OLD=$(jq -r '.old_boot_id' "$D/out/boot-rerecord.json"); RR_NEW=$(jq -r '.new_boot_id' "$D/out/boot-rerecord.json")
+      RR_BACKUP=$(jq -r '.backup' "$D/out/boot-rerecord.json")
+      echo "baseline boot ID re-recorded: $RR_OLD -> $RR_NEW (backup $RR_BACKUP)" | tee -a "$D/logs/driver.log"
+      printf -- '- %s %s baseline boot ID re-recorded by PR %s head %s: %s -> %s; only the boot ID differed; backup %s. Evidence %s\n' "$(date -Is)" "$KIT_ID" "$PR" "$HEAD" "$RR_OLD" "$RR_NEW" "$RR_BACKUP" "$D" >> "$STATUS"
+    fi
+  else
+    RESTORE_BOOT_REASON=$(jq -r '.reason // "boot re-record failed"' "$D/out/boot-rerecord.json" 2>/dev/null || echo "boot re-record failed")
+    fail "DE25 restore boot re-record refused ($RESTORE_BOOT_REASON)"
+    VERIFIED=0
+  fi
+fi
 # Deano 2026-12-10: under load right after a restore the Tenfoot Home room can
 # miss its script budget and show "Room failed: Home ... B reopens Home". Look
 # at one frame first; only when that overlay is on screen, press Back (KEY_ESC)
@@ -642,6 +675,7 @@ if [ "$RESTORE" = 1 ]; then
   echo "restore verified; $SERIAL released FREE (baseline verified)" | tee -a "$D/logs/driver.log"
 else
   RESTORE_FAILED=$(restore_failed_checks "$D/out/restore-verification.json")
+  [ -z "${RESTORE_BOOT_REASON:-}" ] || RESTORE_FAILED="boot re-record refused: $RESTORE_BOOT_REASON"
   [ "$VERIFIED" != 1 ] || RESTORE_FAILED="restored MENU not visible"
   printf '\n## KIT D25 RESTORE_INCOMPLETE — PR %s head %s; exact-head runner could not verify restore (failed: %s). Keep %s out of dispatch. Evidence %s\n' "$PR" "$HEAD" "${RESTORE_FAILED:-no verification result}" "$SERIAL" "$D" >> "$STATUS"
 fi

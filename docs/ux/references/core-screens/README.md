@@ -374,6 +374,11 @@ their colours are new placeholders.
 
 ### Reproduce
 
+The tooling room uses the hero destination panel, which Tenfoot no longer
+has, so it renders only from a revision before that panel was removed (the
+parent of the commit that removed `ui/tenfoot/room_hero.go`). The committed
+PNGs are the record.
+
 Use a FES worktree and the Go toolchain from `sources/FogCast/go.mod`. From the
 repository root:
 
