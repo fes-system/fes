@@ -268,7 +268,7 @@ SOURCES = {
     'dreamcast/de25nano_dreamcast.sv': '80584fa03e794da7f43e40cb23b9dbd39577f6829f84016f55e4c3556fb1926d',
     'dreamcast/fes_de25_dreamcast_system.sv': '48d088db6841a9163565f0ec8c68e218fe60623c75e033fbd396366514ba9f10',
     'dreamcast/axil_driver_calibration.sv': 'e859792d2200835ee81b01d05637f0d03eb7a1f8583b183d96cbe58bd22ffa0c',
-    'dreamcast/fes_holly_texture.sv': 'aea7591e9db972b49139f443d6e1b0b51e483a331e42b4ce82e101e2cc4e5a5f',
+    'dreamcast/fes_holly_texture.sv': '16d905a422aed1b6cc3db8447cc6bbe7eddaeec09411be66980ed6b5db49351b',
     'dreamcast/fes_holly_texture_cache.sv': '2352c78caed5c29c8ec492b6db4b7b23f75d7d9717bf66b87d664b519406a9cf',
     'dreamcast/dreamcast_emif_b/synth/dreamcast_emif_b.v': '0e3f9fb4535abe6aa2698e07014f08c149c53f089037dc4774f1e4de490b8c41',
     JTAG_IP + 'synth/dreamcast_emif_b_loader_jtag.v': 'b90ba15ff9b9bbfd6800cde92a5a28a73d22875c2eba325d9c2c07a05016a232',
@@ -1127,7 +1127,7 @@ def record_audio(record):
         'dreamcast_audio': audio.POLICY, 'core_id': 'fes.dreamcast',
         'programming_profile': 'de25-linux-dreamcast-v1', 'hps_initialization': 'HPS FIRST',
         'firmware_transport': 'de25-hps-boot-v1', 'gdrom_transport': 'de25-hps-readonly-v1',
-        'dreamcast_video': 'bank-b-rgb565-xrgb8888-720p-v2', 'dreamcast_aica': 'fabric-arm-boot-board-sdram-v1',
+        'dreamcast_video': 'bank-b-rgb565-rgb888-xrgb8888-720p-v3', 'dreamcast_aica': 'fabric-arm-boot-board-sdram-v1',
     }
     require(record.get('recipe') == RECIPE and parameters.get('standard_core', False) is False and
             all(parameters.get(key) == value for key, value in expected.items()),
@@ -1195,7 +1195,7 @@ def bindings(directory):
     project = directory / 'combined/hps/project'
     record = json.loads((directory.parent / 'build-inputs.json').read_bytes())
     gdrom = record['parameters'].get('gdrom_transport') == 'de25-hps-readonly-v1'
-    live_video = record['parameters'].get('dreamcast_video') == 'bank-b-rgb565-xrgb8888-720p-v2'
+    live_video = record['parameters'].get('dreamcast_video') == 'bank-b-rgb565-rgb888-xrgb8888-720p-v3'
     wip = record['parameters'].get('core_id') == 'fes.dreamcast'
     aica = record['parameters'].get('dreamcast_aica')
     aica_sdram = aica == 'fabric-arm-boot-board-sdram-v1'

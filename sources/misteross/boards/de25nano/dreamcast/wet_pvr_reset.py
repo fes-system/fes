@@ -66,6 +66,15 @@ CLEAN_RENDERER = {
     "fes_holly_frame": "56654538a0c69f73de49c2a5d62dc0015643bcbd2940151ff5f48fca5de95a6d",
     "fes_holly_region": "7405b11ac805ff6f8cbb91000125ce32e6c43fb3ae5a097c50416f3db216b4d6",
 }
+# The packed framebuffer and palette bus change the reset fanout again.
+# Only an exact source set with a fresh, clean native SOFTRESET result can
+# use this path. No fitted load inventory is transferable to these sources.
+DISC_RENDERER = {
+    "fes_holly_frame": "e4517246834d0e6ac767d9c154221cd423a16705c632d3bd52b2efea5555b657",
+    "fes_holly_region": "faa18cb0f1a60ec327e5870c7716c36484e9b3391cd5d6e0a1dbaf53cc16ff64",
+    "fes_holly_framebuffer": "da748f909127ff06a31c090ba2b2d2f667b621e3353d0b24c006ac7462e74a6f",
+    "fes_sh4_bram_system": "9d1fab7a94d5232d7ba2b71d733a335c74de39ecec726de4a9455f9d906e6152",
+}
 DRC = "output_files/golden_top.tq.drc.signoff.rpt"
 PROJECT = Path("combined/hps/project")
 FOLDED_EDA_VO = Path("simulation/questa/golden_top.vo")
@@ -222,7 +231,8 @@ def _inputs(directory, tool):
     need(native.is_file() and not native.is_symlink(), "missing/linked " + str(native))
     data = native.read_bytes()
     raw = advisory(data.decode())
-    need(source_hashes == SOURCES or (raw is None and source_hashes == (SOURCES | CLEAN_RENDERER)),
+    clean_sources = (SOURCES | CLEAN_RENDERER, SOURCES | DISC_RENDERER)
+    need(source_hashes == SOURCES or (raw is None and source_hashes in clean_sources),
          "changed staged SOFTRESET source contract")
     inputs = {"tool": sha(tool), "collector": sha(HERE/"wet-pvr-reset.tcl"), "verifier": sha(Path(__file__)),
               "drc": hashlib.sha256(data).hexdigest(), "sources": source_hashes}

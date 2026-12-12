@@ -30,15 +30,25 @@ class AreaFit(unittest.TestCase):
             self.assertEqual(wet_routes_signoff.area_fit(fit),expected)
         self.assertFalse(wet_routes_signoff.area_fit({}))
 
-    def test_clean_renderer_pair_is_the_compiled_source(self):
-        for name,expected in wet_pvr_reset.CLEAN_RENDERER.items():
-            src = ROOT/'cores/fes-common/rtl/holly'/(name+'.sv')
-            self.assertEqual(hashlib.sha256(src.read_bytes()).hexdigest(),expected)
+    def test_disc_renderer_is_the_compiled_source(self):
+        for name, expected in wet_pvr_reset.DISC_RENDERER.items():
+            unit = 'sh4' if name == 'fes_sh4_bram_system' else 'holly'
+            src = ROOT/'cores/fes-common/rtl'/unit/(name+'.sv')
+            self.assertEqual(hashlib.sha256(src.read_bytes()).hexdigest(), expected)
+            self.assertNotEqual(expected, wet_pvr_reset.SOURCES[name])
+        self.assertEqual(set(wet_pvr_reset.DISC_RENDERER), set(wet_pvr_reset.CLEAN_RENDERER) |
+                         {'fes_holly_framebuffer', 'fes_sh4_bram_system'})
 
-    def test_tension_register_sources_are_the_reviewed_rtl(self):
-        for name, digest in wet_area_routes.TENSION_SOURCES.items():
-            path = ROOT/'cores/fes-common/rtl/sh4'/name
-            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+    def test_area_fit_tension_sources_remain_bound_to_the_original_machine(self):
+        # The saved area-fit cone census cannot sign off the new palette and
+        # framebuffer paths. Its G2 source is still shared with the new build.
+        path = ROOT/'cores/fes-common/rtl/sh4/fes_dreamcast_g2.sv'
+        self.assertEqual(wet_area_routes.TENSION_SOURCES, {
+            'fes_dreamcast_g2.sv': hashlib.sha256(path.read_bytes()).hexdigest(),
+            'fes_sh4_bram_system.sv': wet_pvr_reset.SOURCES['fes_sh4_bram_system'],
+        })
+        self.assertNotEqual(wet_area_routes.TENSION_SOURCES['fes_sh4_bram_system.sv'],
+                            wet_pvr_reset.DISC_RENDERER['fes_sh4_bram_system'])
 
     def test_audio_guard_masks_depend_on_the_bound_physical_pins(self):
         guards = ((audio_cdc.EQ, ('DATAD', 'DATAE'), 0xFF0000FFFF0000FF),

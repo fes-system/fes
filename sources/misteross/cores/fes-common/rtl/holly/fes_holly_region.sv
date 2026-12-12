@@ -30,7 +30,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     output logic [5:0] tile_x, tile_y,
     output logic wide_coordinates,
     output logic [268:0] triangle,
-    output logic [71:0] material,
+    output logic [80:0] material,
     output logic [2:0][23:0] texture_depth,
     output logic [2:1][31:0] argb,
     output logic [2:0][23:0] offset_rgb,
@@ -204,9 +204,13 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     assign triangle = bg ? {1'b1,bg_flat,{3{bg_z}},bg_y,bg_x}
                          : {isp[31:29]==6,flat_rgb,z,raster_y,raster_x};
     // Bits 71:69 carry additive blend, mip chain and VQ respectively.
-    assign material = bg ? {9'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} :
-                       {list_word == 3 && tsp[28:26] == 1,tcw[31:30],
-                       list_word == 1 && isp[25],tcw[28:27],tcw[26],isp[25] ? isp[23] : list_word == 3,
+    // Translucent modifiers in 80:79 are ALWAYS depth and ZERO/INVSRCCOLOR.
+    // Bits 78:72 retain the palette enable and bank. Bit 26 of a
+    // paletted TCW selects the bank, never linear addressing.
+    assign material = bg ? {18'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} :
+                       {list_word == 3 && isp[31:29] == 7,list_word == 3 && tsp[31:24] == 8'h0c,
+                       tcw[29],tcw[26:21],list_word == 3 && tsp[28:26] == 1,tcw[31:30],
+                       list_word == 1 && isp[25],tcw[28:27],!tcw[29] && tcw[26],isp[25] ? isp[23] : list_word == 3,
                        isp[25],isp[25] ? tsp[13] : isp[23],tsp[18:15],tsp[5:0],
                        isp[23] ? colors[0] : colors[2],tcw[19:0]};
     logic [2:0][23:0] offsets;

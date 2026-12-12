@@ -123,6 +123,40 @@ class WetPvrNative(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "changed staged SOFTRESET source contract"):
                     p.verify(original, copied, out, tool, bound)
 
+    def test_disc_renderer_requires_a_clean_fit_with_all_four_sources(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            project = root/p.PROJECT
+            (project/'dreamcast').mkdir(parents=True)
+            report = project/p.DRC
+            report.parent.mkdir()
+            tool = root/'sta'
+            tool.write_bytes(b'fixture')
+            baseline = {}
+            for name in p.SOURCES:
+                path = project/'dreamcast'/(name+'.sv')
+                baseline[name] = hashlib.sha256(name.encode()).hexdigest()
+                if name in p.DISC_RENDERER:
+                    unit = 'sh4' if name == 'fes_sh4_bram_system' else 'holly'
+                    source = Path(__file__).resolve().parents[1]/'cores/fes-common/rtl'/unit/path.name
+                    path.write_bytes(source.read_bytes())
+                else:
+                    path.write_bytes(name.encode())
+            with patch.object(p, 'SOURCES', baseline):
+                report.write_text(drc(p.G+'console|other', 17))
+                self.assertIsNone(p._inputs(root, tool)[1])
+                report.write_text(drc(p.BASE, 10183))
+                with self.assertRaisesRegex(ValueError, 'source contract'):
+                    p._inputs(root, tool)
+                report.write_text(drc(p.G+'console|other', 17))
+                for name in p.DISC_RENDERER:
+                    path = project/'dreamcast'/(name+'.sv')
+                    saved = path.read_bytes()
+                    path.write_bytes(name.encode())
+                    with self.assertRaisesRegex(ValueError, 'source contract'):
+                        p._inputs(root, tool)
+                    path.write_bytes(saved)
+
     def test_area_renderer_pair_is_admitted_only_for_an_absent_advisory(self):
         with TemporaryDirectory() as work:
             root = Path(work)

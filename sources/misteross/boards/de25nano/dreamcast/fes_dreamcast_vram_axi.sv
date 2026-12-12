@@ -61,8 +61,8 @@ module fes_dreamcast_vram_axi (
     logic aw_pending, w_pending;
     logic video_hit;
 
-    // Each 32-pixel row spans up to 64 linear bytes. Physical VRAM interleaves
-    // the two banks by 32-bit word: a beat carries eight pixels of this bank.
+    // Each queued row spans up to 64 linear bytes. Physical VRAM interleaves
+    // the two banks by 32-bit word: a beat carries 16 bytes of this bank.
     // Holly holds this request, including its payload, until the final B response.
     wire [3:0][7:0][15:0] row_pixels = framebuffer_pixels;
     logic [22:6] row_group;
@@ -70,6 +70,9 @@ module fes_dreamcast_vram_axi (
     wire [1:0] first_beat = first_lane[4:3], last_beat = last_lane[4:3];
     logic [1:0] send_beat;
     logic burst, split_row;
+    // In framebuffer mode the low two mask bits suppress the first
+    // and last byte respectively, for odd RGB888 clip boundaries.
+    logic trim_start, trim_end;
 
     // WSTRB protects the opposite bank and clipped pixels. Replicating the
     // payload into both bank lanes keeps the data path independent of bank.
@@ -85,6 +88,10 @@ module fes_dreamcast_vram_axi (
             odd_lane = even_lane + 1'b1;
             bytes_enabled = {{2{odd_lane >= first_lane && odd_lane <= last_lane}},
                              {2{even_lane >= first_lane && even_lane <= last_lane}}};
+            if (trim_start && even_lane == first_lane) bytes_enabled[0] = 0;
+            if (trim_start && odd_lane == first_lane) bytes_enabled[2] = 0;
+            if (trim_end && !split_row && even_lane == last_lane) bytes_enabled[1] = 0;
+            if (trim_end && !split_row && odd_lane == last_lane) bytes_enabled[3] = 0;
             beat_mask[i*8+:8] = row_group[22] ? {bytes_enabled, 4'b0} : {4'b0, bytes_enabled};
         end
     endfunction
@@ -329,6 +336,7 @@ module fes_dreamcast_vram_axi (
                     programming <= 0;
                     erasing <= 0;
                     if (valid && framebuffer_write && !grant_system && !grant_wave && !loader_valid) begin
+                        {trim_end,trim_start} <= mask[1:0];
                         row_group <= address[22:6];
                         first_lane <= address[5:1];
                         split_row <= framebuffer_last_lane < address[5:1];
@@ -411,6 +419,7 @@ module fes_dreamcast_vram_axi (
                         if (split_row) begin
                             row_group <= row_group + 1'b1;
                             first_lane <= 0;
+                            trim_start <= 0;
                             last_lane <= framebuffer_last_lane;
                             split_row <= 0;
                             state <= ROW_START;

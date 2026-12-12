@@ -11,15 +11,18 @@ module fes_holly_framebuffer (
     input  logic [9:0] pixel_x,
     input  logic [8:0] pixel_y,
     input  logic [15:0] pixel_color,
+    input  logic [23:0] pixel_rgb,
     output logic write_valid,
     input  logic write_ready,
     output logic [28:0] write_address,
     output logic [4:0] write_last_lane,
+    output logic [1:0] write_trim,
     output logic [511:0] write_pixels
 );
-    localparam logic [6:0] START_RENDER = 7'h05, LINESTRIDE = 7'h13,
+    localparam logic [6:0] START_RENDER = 7'h05, FB_W_CTRL = 7'h12, LINESTRIDE = 7'h13,
                            FRAME_BASE = 7'h18, CLIP_X = 7'h1a, CLIP_Y = 7'h1b;
     typedef struct packed {
+        logic rgb24;
         logic [22:2] base;
         logic [8:0] stride;
         logic [9:0] x_min, x_max, y_min, y_max;
@@ -29,12 +32,21 @@ module fes_holly_framebuffer (
     state_t state;
     logic end_pending, completed, inside_clip, single_pixel;
     logic [9:0] first_x;
-    logic [15:0] first_color;
+    logic [23:0] first_color;
+    logic [7:0] carry_red;
+    logic trim_end;
     (* multstyle = "dsp" *) logic [17:0] row_words;
     logic [22:1] first_address;
     logic [4:0] lane, last_lane;
     logic [31:0][15:0] pixels;
-    wire row_end = (&pixel_x[4:0]) || pixel_x == active.x_max;
+    // A tile row is two 48-byte requests in RGB888, each fitting in the
+    // existing 32 halfword lanes. Both can straddle a 64-byte boundary.
+    wire row_end = (active.rgb24 ? &pixel_x[3:0] : &pixel_x[4:0]) || pixel_x == active.x_max;
+    wire [23:0] incoming = active.rgb24 ? pixel_rgb : {8'b0,pixel_color};
+    wire [23:0] color = state == FIRST_PIXEL ? first_color : incoming;
+    wire odd_byte = active.rgb24 && (state == FIRST_PIXEL ? first_x[0] : pixel_x[0]);
+    wire [4:0] current_lane = state == FIRST_PIXEL ? first_address[5:1] : lane;
+    wire [4:0] next_lane = current_lane + 1'b1;
 
     assign frame_done = completed && !isp_reset;
     assign inside_clip = active.stride != 0 &&
@@ -45,7 +57,7 @@ module fes_holly_framebuffer (
     always_ff @(posedge clk) begin
         completed <= 0;
         if (reset) begin
-            programmed <= '{base:0, stride:0, x_min:0, x_max:639, y_min:0, y_max:479};
+            programmed <= '{rgb24:0, base:0, stride:0, x_min:0, x_max:639, y_min:0, y_max:479};
             pending <= '0;
             active <= '0;
             state <= EMPTY;
@@ -55,6 +67,7 @@ module fes_holly_framebuffer (
             if (write_valid && write_ready) write_valid <= 0;
             if (reg_valid) begin
                 case (reg_word)
+                    FB_W_CTRL: programmed.rgb24 <= reg_data[2:0] == 4;
                     LINESTRIDE: programmed.stride <= reg_data[8:0];
                     FRAME_BASE: programmed.base <= reg_data[22:2];
                     CLIP_X: {programmed.x_max, programmed.x_min} <= {reg_data[25:16], reg_data[9:0]};
@@ -82,29 +95,32 @@ module fes_holly_framebuffer (
                 EMPTY: if (pixel_valid && inside_clip) begin
                     row_words <= pixel_y * active.stride;
                     first_x <= pixel_x;
-                    first_color <= pixel_color;
+                    first_color <= incoming;
                     single_pixel <= row_end;
                     state <= OFFSET;
                 end
                 OFFSET: begin
-                    first_address <= {active.base, 1'b0} + {2'b0, row_words, 2'b0} + 22'(first_x);
+                    first_address <= {active.base, 1'b0} + {2'b0, row_words, 2'b0} +
+                                     22'(first_x) + (active.rgb24 ? 22'(first_x[9:1]) : 22'd0);
                     state <= FIRST_PIXEL;
                 end
-                FIRST_PIXEL: begin
-                    pixels[first_address[5:1]] <= first_color;
-                    lane <= first_address[5:1] + 1'b1;
-                    last_lane <= first_address[5:1];
-                    state <= single_pixel ? QUEUE_ROW : COLLECT;
-                end
-                COLLECT: if (pixel_valid) begin
-                    pixels[lane] <= pixel_color;
-                    lane <= lane + 1'b1;
-                    last_lane <= lane;
-                    if (row_end) state <= QUEUE_ROW;
+                FIRST_PIXEL, COLLECT: if (state == FIRST_PIXEL || pixel_valid) begin
+                    // Little-endian B,G,R. An odd pixel completes the halfword
+                    // containing its neighbour's red byte. A clipped first or
+                    // last byte is protected by the outgoing AXI strobes.
+                    pixels[current_lane] <= odd_byte ? {color[7:0],carry_red} : color[15:0];
+                    if (active.rgb24)
+                        pixels[next_lane] <= odd_byte ? color[23:8] : {8'b0,color[23:16]};
+                    carry_red <= color[23:16];
+                    lane <= next_lane + 5'(odd_byte);
+                    last_lane <= active.rgb24 ? next_lane : current_lane;
+                    trim_end <= active.rgb24 && !odd_byte;
+                    state <= (state == FIRST_PIXEL ? single_pixel : row_end) ? QUEUE_ROW : COLLECT;
                 end
                 QUEUE_ROW: if (!write_valid || write_ready) begin
                     write_address <= {6'h0a, first_address, 1'b0};
                     write_last_lane <= last_lane;
+                    write_trim <= {trim_end,active.rgb24 && first_x[0]};
                     write_pixels <= pixels;
                     write_valid <= 1;
                     state <= EMPTY;
@@ -115,6 +131,6 @@ module fes_holly_framebuffer (
     end
 `ifdef VERILATOR
     assert property (@(posedge clk) disable iff (reset)
-        write_valid && !write_ready |=> write_valid && $stable({write_address, write_last_lane, write_pixels}));
+        write_valid && !write_ready |=> write_valid && $stable({write_address, write_last_lane, write_trim, write_pixels}));
 `endif
 endmodule

@@ -387,7 +387,7 @@ void De25DreamcastCoreDriver::RunService(CoreDriverContext context)
                 std::lock_guard<std::mutex> guard(registers_);
                 if (stop_service_) break;
                 if (!media_->drive->poll(io, cycle))
-                    throw std::runtime_error("unsupported Dreamcast GD-ROM or G2 transaction");
+                    throw std::runtime_error(media_->drive->failure());
                 running = io.read(DreamcastGdromHost::Status) & 1;
             }
             if (!running) std::this_thread::sleep_for(std::chrono::milliseconds(1));

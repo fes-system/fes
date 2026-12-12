@@ -165,7 +165,7 @@ module fes_holly_ta (
         (words[1][31:29] == 0 || (list == 0 && (words[1][31:29] inside {3'd4, 3'd6}) &&
          words[1][28:27] <= 1 && !words[1][26] && (words[2] & 32'hfff0_0000) == 32'h2080_0000));
     wire textured_sprite = words[0][7:0] == 8'h09 && texture_mode;
-    wire opaque_replace = (words[2] & 32'hff70_0000) == 32'h2000_0000;
+    wire opaque_replace = (words[2] & 32'hff60_0000) == 32'h2000_0000;
     // Opaque replacement with table fog or disabled fog. Keep TSP intact so
     // a renderer implementing the fog table can use the original selection.
     assign opaque_mode = list == 0 && (words[1][31:29] inside {3'd4, 3'd6}) &&
@@ -176,21 +176,25 @@ module fes_holly_ta (
     assign translucent_mode = list == 2 && (words[0][7:0] inside {8'h00, 8'h02}) &&
                               (words[1][31:29] inside {3'd4, 3'd6}) &&
                               words[1][28:27] <= 1 && !words[1][26] &&
-                              (words[2] & 32'hfff0_0000) == 32'h9490_0000;
+                              ((words[2] & 32'hfff0_0000) inside {32'h9490_0000, 32'h8490_0000});
     // Single-volume packed and intensity polygons with direct or VQ texture
     // data. The sampler uses the highest stored image of a mip chain.
     wire texture_object = (words[0][6:0] inside {7'h08, 7'h09, 7'h0a, 7'h0b,
                                                  7'h0e, 7'h0f, 7'h28, 7'h2a, 7'h2b, 7'h2e}) ||
                           words[0][6:3] == 4'b0011;
+    // Palette selectors overlap scan order and stride. These formats and
+    // YUV422 currently use uncompressed, non-mipmapped images only.
+    wire indexed_texture = words[3][29:27] inside {3'd5,3'd6} && words[3][31:30] == 0;
+    wire yuv_texture = words[3][29:27] == 3'd3 && words[3][31:30] == 0;
+    wire direct_texture = words[3][29:27] <= 3'd2 && (!(|words[3][31:30]) || !words[3][26]);
     assign texture_mode = ((list == 0 && opaque_replace) ||
-                           (list == 2 && ((words[2] & 32'hff70_1000) inside {32'h9410_0000, 32'h8410_0000})) ||
+                           (list == 2 && ((words[2] & 32'hff70_1000) inside {32'h9410_0000, 32'h8410_0000, 32'h0c10_0000})) ||
                            (list == 4 && ((words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000}))) &&
                           texture_object &&
-                          (words[1][31:29] inside {3'd4, 3'd6}) &&
+                          ((words[1][31:29] inside {3'd4, 3'd6}) || (list == 2 && words[1][31:29] == 7)) &&
                           words[1][28:27] <= 1 && !words[1][26] &&
                           words[2][14:13] <= 1 && words[2][7:6] == 3 &&
-                          (!(|words[3][31:30]) || !words[3][26]) && words[3][29:27] <= 3'd2 &&
-                          words[3][25:21] == 0;
+                          (indexed_texture || ((yuv_texture || direct_texture) && words[3][25:21] == 0));
     assign intensity_color[31:24] = face_color[31:24];
     assign intensity_offset[31:24] = face_offset[31:24];
     for (genvar lane = 0; lane < 3; ++lane) begin : intensity

@@ -206,7 +206,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
     if gdrom:
         fields["parameters"].update(gdrom_transport="de25-hps-readonly-v1", rtc_power_on_seconds=dreamcast.GDROM_RTC)
     if live_video:
-        fields["parameters"]["dreamcast_video"] = "bank-b-rgb565-xrgb8888-720p-v2"
+        fields["parameters"]["dreamcast_video"] = "bank-b-rgb565-rgb888-xrgb8888-720p-v3"
     if wip:
         fields["parameters"].pop("diagnostic")
         fields["parameters"].update(core_id="fes.dreamcast", programming_profile="de25-linux-dreamcast-v1",
@@ -1534,7 +1534,7 @@ def parse_args(argv=None):
     parser.add_argument("--aica-wave-service", action="store_true", help="Enable experimental wave-service synthesis diagnostic")
     parser.add_argument("--aica-wet-dsp", action="store_true", help="Enable experimental wet DSP in the audio diagnostic only")
     parser.add_argument("--aica-audio", action="store_true", help="Enable verified dry AICA stereo in the managed Dreamcast build")
-    parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565 live HDMI scanout")
+    parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565, RGB888 and XRGB8888 live HDMI scanout")
     parser.add_argument("--wip", action="store_true", help="Build the opt-in fes.dreamcast WIP profile")
     parser.add_argument("--gapc-diagnostic", action="store_true", help="Select GAPC for private project staging or synthesis only")
     parser.add_argument("--icache-validity-tdp", action="store_true",

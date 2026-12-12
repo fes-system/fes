@@ -35,16 +35,18 @@ module fes_holly_isp_reset_tb;
         .fb_read_write(), .fb_read_control(), .fb_read_size(), .video_control(), .scaler_control(),
         .fb_read_address(), .border_color(), .video_start_x(), .video_start_y()
     );
+    logic [23:0] rgb;
     fes_holly_frame frame (
         .clk, .reset, .ta_reset(soft_reset[0]), .isp_reset(soft_reset[1]), .row_pending(row_valid),
         .reg_valid, .reg_word, .reg_data, .list_init(reg_valid && reg_word == 'h51),
         .start(reg_valid && reg_word == 'h05), .render_context(4'd0),
         .ta_valid, .ta_last, .ta_data(32'd0), .ta_ready, .list_done, .itp, .trace_bin,
+        .palette_wstrb('0), .palette_word('0), .palette_data('0),
         .fog_table_wstrb('0), .fog_table_data('0), .fog_table_word('0), .opb_external_write_pages('0),
         .scene_valid, .scene_ready, .scene_address, .scene_write, .scene_wdata(scene_data),
         .region_line_available(wide_scene), .region_snoop(1'b0), .region_snoop_line('0),
         .scene_rdata(mem[scene_address[13:2]]), .fault, .frame_begin, .frame_done(frame_end),
-        .frame_valid(pixel_valid), .frame_ready(pixel_ready), .frame_x(x), .frame_y(y), .frame_color(color),
+        .frame_valid(pixel_valid), .frame_ready(pixel_ready), .frame_x(x), .frame_y(y), .frame_color(color), .frame_rgb(rgb),
         .texture_half_offset(half_sampling), .texture_invalidate(invalidate), .texture_write(1'b0),
         .texture_write_span('0), .texture_write_word('0), .texture_valid(tex_valid), .texture_address(tex_address),
         .texture_ready(tex_ready), .texture_data(wide_scene ? scene_line : tex_address[10] ? {16{16'hf800}} : {16{16'h001f}}),
@@ -53,7 +55,7 @@ module fes_holly_isp_reset_tb;
     fes_holly_framebuffer fb (
         .clk, .reset, .isp_reset(soft_reset[1]), .reg_valid, .reg_word, .reg_data(reg_data[25:0]),
         .frame_begin, .frame_end, .frame_done, .pixel_valid, .pixel_ready,
-        .pixel_x(x), .pixel_y(y), .pixel_color(color), .write_valid(row_valid), .write_ready(row_ready),
+        .pixel_x(x), .pixel_y(y), .pixel_color(color), .pixel_rgb(rgb), .write_trim(), .write_valid(row_valid), .write_ready(row_ready),
         .write_address(row_address), .write_last_lane(last_lane), .write_pixels(pixels)
     );
     /* verilator lint_on PINCONNECTEMPTY */

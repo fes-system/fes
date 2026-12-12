@@ -396,7 +396,7 @@ class DE25MenuPackageTests(unittest.TestCase):
         raw = self.passing_signoff()
         selected = {'core_id': 'fes.dreamcast', 'programming_profile': 'de25-linux-dreamcast-v1',
                     'hps_initialization': 'HPS FIRST', 'firmware_transport': 'de25-hps-boot-v1',
-                    'gdrom_transport': 'de25-hps-readonly-v1', 'dreamcast_video': 'bank-b-rgb565-xrgb8888-720p-v2',
+                    'gdrom_transport': 'de25-hps-readonly-v1', 'dreamcast_video': 'bank-b-rgb565-rgb888-xrgb8888-720p-v3',
                     'dreamcast_aica': 'fabric-arm-boot-board-sdram-v1', 'dreamcast_audio': audio.POLICY}
         record = self.root.parent / 'build-inputs.json'
         record.write_text(json.dumps({'recipe': signoff.RECIPE, 'parameters': selected}))

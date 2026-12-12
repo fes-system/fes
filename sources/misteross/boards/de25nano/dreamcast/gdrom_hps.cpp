@@ -80,7 +80,7 @@ void capture_framebuffer(MediaRegisters& regs, bool sparse) {
             throw std::runtime_error("Dreamcast VRAM stopped during capture");
         std::fprintf(stderr, "Dreamcast field=%u base=0x%06x width=%u rows=%u stride=%u format=%s\n",
                      mode.parity(), mode.base, mode.width(), mode.rows, mode.stride,
-                     mode.rgb32 ? "XRGB8888" : "RGB565");
+                     mode.format());
         std::printf("P6\n%u %u\n255\n", mode.width(), mode.rows);
         if (std::fwrite(pixels.data(), 1, pixels.size(), stdout) != pixels.size() || std::fflush(stdout) != 0)
             throw std::runtime_error("could not write Dreamcast framebuffer");
@@ -306,7 +306,7 @@ int main(int argc, char* argv[]) {
                 throw std::runtime_error("diagnostic exceeded its 10 minute cap");
             const uint64_t cycle = std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count() / 5;
             if (!drive.poll(registers, cycle, trace_boot ? &transaction : nullptr))
-                throw std::runtime_error("unexpected Dreamcast GD-ROM transaction");
+                throw std::runtime_error(drive.failure());
             if (!(registers.read(DreamcastGdromHost::Status) & 1)) {
                 std::this_thread::sleep_for(1ms);
             } else if (trace_boot) {
