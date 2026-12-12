@@ -383,4 +383,3 @@ class KernelIdentityTests(unittest.TestCase):
                 (root / 'owner-image.json').write_text(json.dumps(without_pr))
                 with self.assertRaisesRegex(ValueError, 'changed vendor bootloader'):
                     owner.verify_candidate(root)
-
