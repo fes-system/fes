@@ -46,6 +46,7 @@ type serverOptions struct {
 	meshContent             meshcontent.Executor
 	input                   InputController
 	development             DevelopmentController
+	kitReboot               KitRebootController
 	diagnostics             DiagnosticController
 	update                  *applianceupdate.Service
 }

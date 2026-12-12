@@ -120,6 +120,9 @@ func New(controller Controller, token string, version string, logger *slog.Logge
 	if settings.development != nil {
 		registerDevelopmentRoutes(mux, token, settings.development)
 	}
+	if settings.kitReboot != nil {
+		registerKitRebootRoutes(mux, token, settings.kitReboot)
+	}
 	if settings.diagnostics != nil {
 		registerDiagnosticRoutes(mux, token, settings.diagnostics, settings.kitLease)
 	}

@@ -101,6 +101,14 @@ func WithSessionDisplayIPC(launcherSocket, targetID string) CoordinatorOption {
 	}
 }
 
+// WithKitReboot attaches the idle-kit reboot validation and execution hooks.
+func WithKitReboot(prepare, run func(context.Context) error) CoordinatorOption {
+	return func(coordinator *Coordinator) {
+		coordinator.kitRebootPrepare = prepare
+		coordinator.kitRebootRun = run
+	}
+}
+
 const defaultReadWaitTimeout = 2 * time.Second
 
 type Coordinator struct {
@@ -128,6 +136,8 @@ type Coordinator struct {
 	artifacts                *protocol.Artifacts
 	launcherDisplaySocket    string
 	launcherDisplayTargetID  string
+	kitRebootPrepare         func(context.Context) error
+	kitRebootRun             func(context.Context) error
 }
 
 func (c *Coordinator) record(kind, severity string, detail map[string]any) {

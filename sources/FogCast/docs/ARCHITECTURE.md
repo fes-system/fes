@@ -944,6 +944,16 @@ agent prepares the SoCFPGA watchdog reset registers, arms the 180-second
 watchdog, then executes the configured reboot command. The watchdog remains the
 fallback if shutdown signals the command before it can complete.
 
+`POST /v1/kit/reboot` provides a separate lease-gated reboot route for an idle
+kit (distinct from Path B recovery's `POST /v1/development/reboot`, which
+remains strictly gated on a failed development stop). It requires an empty POST
+body, non-hostless kit lease ownership, no active appliance-update exclusion,
+and coordinator state `idle`, flushing `202 Accepted` (`{"rebooting":true}`)
+before running the guarded reboot command. `targetclient.Client.RebootKit`
+automatically acquires the kit lease when the kit is idle and refuses if
+another session holds the lease. Bare-metal TamaGo kits do not run SSH or the
+full native agent; OS-switch reboots there use `POST /v1/boot/os`.
+
 ## FPGA product admission
 
 Only installed described FES packages are FPGA products. Historical bare Pong,
