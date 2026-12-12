@@ -1,5 +1,6 @@
 module fes_holly_quad_lod_tb;
-    logic clk=0, clear=1, claim=0, consume=0, enable=1, trusted=0;
+    bit clk;
+    logic clear=1, claim=0, consume=0, enable=1, trusted=0;
     logic [9:0] position=0;
     logic [3:0] local_level=0, affine=4;
     wire [3:0] selected_level;
