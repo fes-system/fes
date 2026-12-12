@@ -86,6 +86,19 @@ type IRQDiagnosticsSnapshot struct {
 	ActiveLines []IRQLineSnapshot `json:"active_lines,omitempty"`
 }
 
+func consoleLogDiagnostics(r ConsoleLogReader) *ConsoleLogDiagnosticsSnapshot {
+	if r == nil {
+		return nil
+	}
+	total, buffered, capBytes, dropped := r.Stats()
+	return &ConsoleLogDiagnosticsSnapshot{
+		TotalBytes:    total,
+		BufferedBytes: buffered,
+		CapacityBytes: capBytes,
+		Dropped:       dropped,
+	}
+}
+
 func storageDiagnostics(m *block.Metrics) *StorageDiagnosticsSnapshot {
 	if m == nil {
 		return nil

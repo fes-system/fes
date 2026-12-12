@@ -132,10 +132,11 @@ func txHWRelease() {
 
 // Printk emits one synchronous console byte (e.g. fmt.Printf / runtime.Printk)
 // serialized against the async TX ring so console lines and telemetry lines
-// never interleave.
+// never interleave, while recording every byte into ConsoleLog.
 //
 //go:nosplit
 func Printk(c byte) {
+	consoleLog.AppendByte(c)
 	if !irqActive.Load() && txRing.emptyNoSplit() {
 		writeTXBlocking(c)
 		return
@@ -195,6 +196,7 @@ func WriteTXAsync(p []byte) bool {
 	if !ok {
 		return false
 	}
+	consoleLog.Append(p)
 	DrainTX()
 	return true
 }

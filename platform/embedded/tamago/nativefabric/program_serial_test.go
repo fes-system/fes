@@ -463,6 +463,42 @@ func TestSerialBootSwitchAsyncRequest(t *testing.T) {
 	}
 }
 
+func TestSerialBootSwitchRetriesStopAfterRetryStop(t *testing.T) {
+	f := serviceTest(t)
+	p, err := NewProgramSerialPlatform(f.s, func() (byte, bool) { return 0, false }, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.EnableBootSwitch()
+	v := f.s.Status()
+	v.State = ProgramRunning
+	f.s.state.publish(v)
+
+	if !p.RequestBootSwitch("linux", false) {
+		t.Fatal("expected RequestBootSwitch while Running to succeed")
+	}
+	frame, err := p.Next(context.Background())
+	if err != nil || len(frame.Commands) != 1 || frame.Commands[0] != tenfoot.CmdStop {
+		t.Fatalf("initial CmdStop frame=%+v err=%v", frame, err)
+	}
+
+	// Next call before backoff elapses must not flood CmdStop.
+	frame, err = p.Next(context.Background())
+	if err != nil || len(frame.Commands) != 0 {
+		t.Fatalf("expected no duplicate CmdStop before retry backoff, got %+v err=%v", frame.Commands, err)
+	}
+
+	// Simulate transient 409 BUSY stop attempt setting RetryStop after 250ms.
+	p.stopQueuedAt = time.Now().Add(-300 * time.Millisecond)
+	if err := p.Present(context.Background(), tenfoot.Snapshot{Session: tenfoot.SessionSnapshot{RetryStop: true}}); err != nil {
+		t.Fatal(err)
+	}
+	frame, err = p.Next(context.Background())
+	if err != nil || len(frame.Commands) != 1 || frame.Commands[0] != tenfoot.CmdStop {
+		t.Fatalf("expected CmdStop retry after RetryStop, got frame=%+v err=%v", frame, err)
+	}
+}
+
 func TestProgramSerialPlatformMenuFrameInterval(t *testing.T) {
 	f := serviceTest(t)
 	p, err := NewProgramSerialPlatform(f.s, func() (byte, bool) { return 0, false }, func(context.Context, []byte) error { return nil })

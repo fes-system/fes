@@ -91,3 +91,68 @@ func TestCaptureWritableMediaAndMarkSaved(t *testing.T) {
 		t.Fatalf("MarkMediaSaved failed: ack=%t err=%v", savedAck, err)
 	}
 }
+
+func TestCaptureWritableMediaFrozenKeepsCleanUnitFrozen(t *testing.T) {
+	want := wanted()
+	want.Minor = 1
+	want.Capabilities |= g.FesComputerCapabilityMediaPcxtFloppyWrite
+	f := fixture(want)
+
+	flags := uint16(g.FesComputerMediaSnapshotReadyMask)
+	resumes := 0
+
+	f.writeHook = func(word uint32) error {
+		f.gpo = word
+		f.gpi = g.FesComputerSignature
+		if word&g.FesComputerRequestMask != 0 {
+			f.gpi |= g.FesComputerAckMask
+		}
+		op := (word >> 24) & 0x7f
+		idx := uint8((word >> 16) & 0xff)
+		arg := uint16(word & 0xffff)
+		switch op {
+		case g.FesComputerOpcodeIdentity:
+			f.gpi |= uint32(f.words[idx])
+		case g.FesComputerOpcodeMediaSnapshotControl:
+			switch uint32(arg) {
+			case g.FesComputerMediaSnapshotFreeze:
+				flags |= uint16(g.FesComputerMediaSnapshotFrozenMask)
+			case g.FesComputerMediaSnapshotResume:
+				flags &^= uint16(g.FesComputerMediaSnapshotFrozenMask)
+				resumes++
+			}
+		case g.FesComputerOpcodeMediaSnapshotInfo:
+			switch uint32(idx) {
+			case g.FesComputerMediaSnapshotFlagsField:
+				f.gpi |= uint32(flags)
+			case g.FesComputerMediaSnapshotLayoutTagField:
+				f.gpi |= g.FesComputerPcxtFloppyLayoutTag
+			case g.FesComputerMediaSnapshotLayoutMajorField:
+				f.gpi |= g.FesComputerPcxtFloppyLayoutMajor
+			case g.FesComputerMediaSnapshotLayoutMinorField:
+				f.gpi |= g.FesComputerPcxtFloppyLayoutMinor
+			case g.FesComputerMediaSnapshotSizeLoField:
+				f.gpi |= g.FesComputerPcxtFloppyBytes & 0xffff
+			case g.FesComputerMediaSnapshotSizeHiField:
+				f.gpi |= (g.FesComputerPcxtFloppyBytes >> 16) & 0xffff
+			case g.FesComputerMediaSnapshotChunkMaxField:
+				f.gpi |= g.FesComputerMediaChunkMaxBytes
+			case g.FesComputerMediaSnapshotEpochField:
+				f.gpi |= 1
+			}
+		}
+		return nil
+	}
+
+	c, err := Open(context.Background(), f, limits(), want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, dirty, frozen, err := c.CaptureWritableMediaFrozen(context.Background(), 0)
+	if err != nil || dirty || !frozen || got != nil {
+		t.Fatalf("CaptureWritableMediaFrozen clean = (%v, dirty=%t, frozen=%t, err=%v)", got != nil, dirty, frozen, err)
+	}
+	if resumes != 0 || flags&uint16(g.FesComputerMediaSnapshotFrozenMask) == 0 {
+		t.Fatalf("expected clean frozen capture not to resume: resumes=%d flags=%#x", resumes, flags)
+	}
+}

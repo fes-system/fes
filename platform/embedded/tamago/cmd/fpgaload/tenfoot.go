@@ -198,6 +198,14 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		serialPlatform.EnableBootSwitch()
 	}
 	var targetOpts nativefabric.TargetServiceOptions
+	targetOpts.ConsoleLog = serial.ConsoleLog()
+	targetOpts.OnDevReboot = func() {
+		go func() {
+			time.Sleep(250 * time.Millisecond)
+			fmt.Println("FES_NATIVE_DEV_HTTP_REBOOT")
+			serialPlatform.RequestReboot()
+		}()
+	}
 	if programStorageCtrl != nil {
 		programStorageCtrl.setRuntime(programService, lease)
 		targetOpts.StorageExpander = programStorageCtrl
@@ -455,6 +463,19 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			}
 		}
 		fmt.Printf("FES_NATIVE_BOOT_SWITCH_REBOOT target=%s\n", switchTarget)
+		if shutdownWorkers != nil {
+			shutdownWorkers()
+		}
+		if resetErr := de25nano.Reset(); resetErr != nil {
+			panic(resetErr)
+		}
+	} else if serialPlatform.RebootRequested() {
+		if lease != nil {
+			if qErr := lease.Quiesce(); qErr != nil && !errors.Is(qErr, sdhci.ErrQuiesced) {
+				fmt.Printf("FES_NATIVE_DEV_REBOOT_WARN quiesce=%v\n", qErr)
+			}
+		}
+		fmt.Println("FES_NATIVE_DEV_REBOOT")
 		if shutdownWorkers != nil {
 			shutdownWorkers()
 		}

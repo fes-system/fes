@@ -250,6 +250,11 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 	}
 	p := s.state
 	p.presentMu.Lock()
+	if p.presentWaiters > 0 {
+		p.presentMu.Unlock()
+		runtime.Gosched()
+		return nil
+	}
 	if !p.operation.TryLock() {
 		p.presentMu.Unlock()
 		return nil
@@ -261,8 +266,12 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 		p.presentMu.Lock()
 		p.presentDone = nil
 		p.operation.Unlock()
+		waiters := p.presentWaiters > 0
 		p.presentMu.Unlock()
 		close(done)
+		if waiters {
+			runtime.Gosched()
+		}
 	}()
 	view := s.Status()
 	if view.State == ProgramRebootRequired || view.State == ProgramParked {
