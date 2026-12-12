@@ -31,7 +31,10 @@ module fes_holly_plod_setup (
         if(!(reset||clear) && ((state==DOT && vertex==2)||state==SCALE_USE))
             dots[component]<=state==DOT ? next_sum : 38'(product);
     end
-    logic [37:0] late_peak;
+    // Normalization needs only the highest set bit of each unsigned
+    // maximum. OR preserves that bit, including across zero inputs.
+    // The Q range check below also tests only a power-of-two boundary.
+    logic [37:0] late_bits;
     function automatic logic [5:0] top(input logic [37:0] q0);
         logic [5:0] result;
         result=0;
@@ -41,8 +44,8 @@ module fes_holly_plod_setup (
     function automatic logic [27:0] abs28(input logic signed [27:0] d);
         return $unsigned(d<0?-d:d);
     endfunction
-    logic [27:0] emax;
-    logic [31:0] hi;
+    logic [27:0] edge_bits;
+    logic [31:0] q_bits;
     logic scan_y, allow, extended_area;
     wire signed [27:0] scan_edge = scan_y ? $signed(dy[vertex]) : $signed(dx[vertex]);
     wire [27:0] scan_abs = abs28(scan_edge);
@@ -58,7 +61,7 @@ module fes_holly_plod_setup (
     wire signed [11:0] scan_uv_q10 = 12'((19'(scan_uv)+19'sd8)>>>4);
     wire scan_uv_ok=scan_uv<18'sd32752 && scan_uv>=-18'sd32768;
     wire [31:0] scan_q = q[vertex];
-    wire [5:0] etop=top({10'b0,emax}), qtop=top({6'b0,hi});
+    wire [5:0] etop=top({10'b0,edge_bits}), qtop=top({6'b0,q_bits});
     function automatic logic [5:0] area_top(input logic [46:0] value);
         logic [5:0] result;
         result=0;
@@ -111,7 +114,7 @@ module fes_holly_plod_setup (
         q_pending |-> state==EDGE && 15'(rounded)==expected_q);
 `endif
     wire signed [11:0] coefficient = rounded>2047 ? 12'sd2047 : rounded< -2048 ? -12'sd2048 : 12'(rounded);
-    wire [5:0] late_top=top(late_peak);
+    wire [5:0] late_top=top(late_bits);
     wire [5:0] sp=late_top>10?late_top-6'd10:0;
     wire signed [8:0] exponent_calc=9'(sp)-9'sd32-9'(sa)+
          $signed({4'b0,sd})+$signed({4'b0,se})+$signed({4'b0,sq});
@@ -182,14 +185,14 @@ module fes_holly_plod_setup (
     wire signed [37:0] next_sum=acc+38'(product);
     wire signed [37:0] late_value = state==DOT ? next_sum : 38'(product);
     wire [37:0] late_abs = $unsigned(late_value<0 ? -late_value : late_value);
-    // DOT's maximum is consumed by D_NORM before SCALE may reuse it.
-    // The existing phase-entry edges seed the maximum without a new state.
+    // D_NORM consumes the DOT mask before SCALE reuses the register.
+    // Keep magnitude formation unsigned, including the most negative input.
     always_ff @(posedge clk) begin
         if (!reset && !clear) begin
             if ((state==EDGE_STORE && scan_y && vertex==2) ||
-                (state==RCP && recip_iteration==8)) late_peak <= '0;
-            else if (((state==DOT && vertex==2) || state==SCALE_USE) && late_abs>late_peak)
-                late_peak <= late_abs;
+                (state==RCP && recip_iteration==8)) late_bits <= '0;
+            else if ((state==DOT && vertex==2) || state==SCALE_USE)
+                late_bits <= late_bits | late_abs;
         end
     end
     wire [18:0] rtrial={remainder,1'b0};
@@ -239,14 +242,14 @@ module fes_holly_plod_setup (
                 valid<=0;
                 extended_area<=wide_domain || wide_xy || (|area[46:28]);
                 if(!area[46] && area >= (wide_xy ? 47'd1024 : 47'd65536)) begin
-                    emax<=0; hi<=0; allow<=1;
+                    edge_bits<=0; q_bits<=0; allow<=1;
                     vertex<=0; scan_y<=0; state<=SCAN;
                 end
             end
             SCAN:begin
-                if(scan_abs>emax) emax<=scan_abs;
+                edge_bits<=edge_bits | scan_abs;
                 if(!scan_y) begin
-                    if(scan_q>hi) hi<=scan_q;
+                    q_bits<=q_bits | scan_q;
                     allow<=allow && scan_q>=32'd4096 && scan_uv_ok;
                 end else begin
                     allow<=allow && scan_uv_ok;
@@ -316,7 +319,7 @@ module fes_holly_plod_setup (
                     // Preserve old acceptance exactly when there is no
                     // extended input. Wide policy still needs independent
                     // coefficient/threshold correctness evidence.
-                    if(!extended_area && hi<32'd262144)
+                    if(!extended_area && !(|q_bits[31:18]))
                         valid<=exponent_calc>=-8 && exponent_calc<=7;
                     else valid<=exponent_calc>=-32 && exponent_calc<=31;
                     state<=IDLE;
