@@ -538,7 +538,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +    `endif
      assign inverse_fraction = 6'd32 - fraction;
      assign fraction = {1'b0, fraction_u};
-@@ -1302,5 +1448,8 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
+@@ -1297,5 +1443,8 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
              address_valid <= 3'b010;
              request_count <= 1;
 -            quad_mode <= first_quad;
@@ -548,14 +548,14 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +            quad_mode <= first_quad && !head_direct_local;
              quad_offsets <= first_offsets;
              texel_index <= stream_index;
-@@ -1314,5 +1463,5 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
+@@ -1309,5 +1458,5 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
                  // clamping and edges retain the same address semantics.
                  if (request_count == 0) begin
 -                    quad_mode <= bilinear && !packed_texture && !linear_texture && direct_word_base[3:0] == 0 &&
 +                    quad_mode <= bilinear && !packed_texture && !linear_texture && !fetch_direct_local && direct_word_base[3:0] == 0 &&
                                   next_u[9:2] == right_u[9:2] && next_v[9:2] == lower_v[9:2];
                      quad_offsets[1] <= {right_u[1], next_v[1], right_u[0], next_v[0]};
-@@ -1322,6 +1471,7 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
+@@ -1317,6 +1466,7 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
                  request_count <= request_count + 1'b1;
              end
 -            texel_index <= texture_index(wrapped_u, wrapped_v);
@@ -565,7 +565,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +            word_address <= direct_address(direct_fetch_base, texel_index);
          end
      end
-@@ -1394,7 +1544,36 @@ module uv_reciprocal_pipe(
+@@ -1389,7 +1539,36 @@ module uv_reciprocal_pipe(
      wire [25:0] missing = 26'd33554432 - (26'(seed_product >> 25) + 26'(|seed_product[24:0]));
      logic [25:0] reciprocal;
 -    logic [25:0] den [8];
@@ -604,14 +604,14 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +    end
      logic [1:0] negative [8];
      always_ff @(posedge clk) begin
-@@ -1402,5 +1581,5 @@ module uv_reciprocal_pipe(
+@@ -1397,5 +1576,5 @@ module uv_reciprocal_pipe(
          else if (advance) valid <= {valid[7:0], input_valid};
          if (advance) begin
 -            output_zero <= den[7] == 0;
 +            output_zero <= den_output == 0;
              r0 <= seeds[normalized[24:16]];
              norm0 <= normalized;
-@@ -1410,15 +1589,13 @@ module uv_reciprocal_pipe(
+@@ -1405,15 +1584,13 @@ module uv_reciprocal_pipe(
              r0_delta <= r0_product;
              reciprocal <= {1'b0, r0_delta} + 26'(newton_product >> 25);
 -            den[0] <= denominator;
@@ -628,7 +628,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +        assign magnitude_input[n] = numerator[n][44] ? -44'(numerator[n]) : 44'(numerator[n]);
          (* multstyle = "dsp" *) logic [47:0] product_lo, product_hi;
          wire [47:0] product_upper = product_hi + {22'b0, product_lo[47:22]};
-@@ -1427,10 +1604,9 @@ module uv_reciprocal_pipe(
+@@ -1422,10 +1599,9 @@ module uv_reciprocal_pipe(
          (* multstyle = "dsp" *) logic [43:0] q_times_den;
          logic [43:0] residual;
 -        wire [17:0] corrected = q_remainder + 18'(residual >= {18'b0,den[7]});
@@ -642,7 +642,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +            product_hi <= magnitude_product[n][43:22] * reciprocal;
              case (shift[4])
                  2'd0: qhat <= product_upper[45:28];
-@@ -1438,9 +1614,9 @@ module uv_reciprocal_pipe(
+@@ -1433,9 +1609,9 @@ module uv_reciprocal_pipe(
                  default: qhat <= product_upper[43:26];
              endcase
 -            q_times_den <= qhat * den[5];

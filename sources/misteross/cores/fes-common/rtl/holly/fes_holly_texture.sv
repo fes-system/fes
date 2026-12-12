@@ -1235,8 +1235,12 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     logic [31:0] blended_texel;
     wire [31:0] sampled = direct_texel ? expanded_texel : blended_texel;
     wire decal_alpha = shade_instruction == 2;
-    wire [8:0] texture_alpha = ignore_texture_alpha ? 9'd256 :
-                               {1'b0, sampled[31:24]} + 9'(&sampled[31:24]);
+    wire [8:0] texture_alpha = ignore_texture_alpha || &sampled[31:24] ?
+                               9'd256 : {1'b0, sampled[31:24]};
+    // Both decal modes use the same weights across all three RGB lanes.
+    // Only DECAL_ALPHA needs an additive vertex term.
+    wire [8:0] decal_texture_weight = decal_alpha ? texture_alpha : 9'd256;
+    wire [8:0] decal_vertex_weight = 9'd256 - decal_texture_weight;
     for (genvar i = 0; i < 4; ++i) begin : channels
         logic [13:0] filter_sum_with_fraction, vertical_sum;
         logic [8:0] channel_a, channel_b;
@@ -1245,21 +1249,12 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
         assign vertical_sum = vertical_product_a[i] + vertical_product_b[i];
         wire [7:0] shade_lane = !point_mode ? (bilinear ? blend_face[8*i+:8] : face[8*i+:8]) :
             packed_gouraud && !point_zero[point_response_slot] ? vertex_colors[0][8*i+:8] : material[20+8*i+:8];
-        wire [8:0] vertex_factor = {1'b0, shade_lane} + 9'(&shade_lane);
+        wire [8:0] vertex_factor = (&shade_lane) ? 9'd256 : {1'b0, shade_lane};
         logic [8:0] shaded;
         if (i < 3) begin : rgb
-            // DECAL_ALPHA = vertex + (texture - vertex) * texture alpha.
-            // Reuse the modulate multiplier. The delta is two's complement,
-            // so the low byte of the sum is exact for either sign. Apply
-            // the saturating offset only after the interpolation.
-            logic [7:0] base;
-            wire [7:0] texture_lane = sampled[8*i+:8];
-            assign channel_a = {1'b0, texture_lane} - (decal_alpha ? {1'b0, shade_lane} : 9'd0);
-            assign channel_b = decal_alpha ? texture_alpha :
-                               shade_instruction == 0 ? 9'd256 : vertex_factor;
-            always_ff @(posedge clk) if (advance_shade || direct_texel)
-                base <= decal_alpha ? shade_lane : 8'd0;
-            wire [7:0] rgb_lane = base + shade_product[i][15:8];
+            assign channel_a = {1'b0, sampled[8*i+:8]};
+            assign channel_b = shade_instruction[0] ? vertex_factor : decal_texture_weight;
+            wire [7:0] rgb_lane = shade_product[i][15:8];
             wire [7:0] offset_lane = point_mode ? vertex_offsets[0][8*i+:8] :
                                      bilinear ? shade_offset[8*i+:8] : sample_offset[8*i+:8];
             assign shaded = {1'b0, rgb_lane} + {1'b0, offset_lane};
@@ -1280,10 +1275,10 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
             if (advance_blend)
                 blended_texel[8*i+:8] <= 8'(vertical_sum >> 5);
             if (advance_shade || direct_texel) begin
-                // RGB can have a negative delta. The alpha lane instead
-                // needs unsigned 256 for unity in either operand.
+                // Add both products before discarding the fractional byte.
+                // The existing next stage adds the offset and saturates.
                 if (i < 3)
-                    shade_product[i] <= $signed(channel_a) * $signed({1'b0, channel_b});
+                    shade_product[i] <= channel_a * channel_b + shade_lane * decal_vertex_weight;
                 else
                     shade_product[i] <= channel_a * channel_b;
             end

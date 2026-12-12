@@ -628,6 +628,10 @@ module fes_holly_texture_tb;
         check_shading(0, 0, 32'h94880008, 16'hf800, 0, 32'h000000ff);
         check_shading(0, 0, 32'h94800088, 16'h800e, 0, 32'h000000ff);
         check_shading(0, 0, 32'h94802088, 16'h800e, 0, 32'h000000ff);
+        // (255*136 + 2*120) >> 8 is 136. Truncating the terms
+        // separately would give 135 and drop a bit of RGB565 red.
+        check_shading(0, 0, 32'h94800088, 16'h8800, 0, 32'h00020000);
+        check_shading(0, 0, 32'h94802088, 16'h8800, 0, 32'h00020000);
         check_shading(0, 0, 32'h94902088, 16'h4007, 0, 32'h800000ff);
         check_shading(0, 0, 32'h94882088, 16'hf800, 0, 32'h000000ff);
         check_translucent_fog();
