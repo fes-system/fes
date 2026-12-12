@@ -1,0 +1,338 @@
+; SPDX-License-Identifier: GPL-3.0-only
+; FES AT system ROM. Real mode, 64 KiB at F0000h. The C000h VGA option ROM
+; is an independent program. No VGA fonts, tables or foreign BIOS code here.
+bits 16
+cpu 386
+org 0
+
+ROM     equ 0xf000
+EBDA    equ 0x9fc0                  ; last KiB of conventional memory
+VIDEO   equ 0xb800
+QUICK_TEST    equ 1
+NUM_LOCK      equ 2
+POST_BEEP     equ 4
+WRITE_PROTECT equ 8
+FAST_KEYS     equ 16
+LONG_POST     equ 32
+CHS_ONLY      equ 64
+DEFAULTS      equ QUICK_TEST | NUM_LOCK | POST_BEEP
+; Private EBDA offsets. Keep the 16-byte INT 41h table at 3Dh.
+signature   equ 2
+ext_kib     equ 4
+settings    equ 6
+edit        equ 7
+selection   equ 8
+config_bad  equ 9
+mouse_hook  equ 10
+mouse_count equ 14
+mouse_buf   equ 15
+sectors     equ 18                  ; dword, ATA IDENTIFY words 60-61
+disk_model  equ 22                  ; 32 printable characters + terminator
+fdpt        equ 0x3d
+cylinders   equ fdpt
+heads       equ fdpt+2
+spt         equ fdpt+14
+kbd_bad     equ 0x50
+identify    equ 0x200               ; POST scratch area
+
+%macro vector 2
+    mov word [%1*4], %2
+    mov word [%1*4+2], ROM
+%endmacro
+
+%macro stage 1
+    mov al, %1
+    out 0x80, al
+%endmacro
+
+post:
+    cli
+    cld
+    xor ax, ax
+    mov ds, ax
+    mov es, ax
+    mov ss, ax
+    mov sp, 0x7c00
+    ; A restored game record may contain an old shutdown request. Only the
+    ; controller's system flag survives a CPU-only reset with RAM intact.
+    in al, 0x64
+    mov ah, al
+    mov al, 0x0f
+    call cmos_read
+    mov bl, al
+    xor al, al
+    out 0x71, al
+    test ah, 4
+    jz .cold
+    cmp bl, 0x0a
+    jne .cold
+    jmp far [0x467]
+.cold:
+    stage 0x10
+    xor ax, ax
+    xor di, di
+    mov cx, 0x280
+    rep stosw
+    push word EBDA
+    pop es
+    xor di, di
+    mov cx, 512
+    rep stosw
+    mov byte [es:0], 1
+    mov [es:signature], dx
+    mov word [0x40e], EBDA
+    mov word [0x413], 639
+    mov al, 0x14
+    call cmos_read
+    and al, 0x06                    ; no floppy, serial or parallel ports
+    mov [0x410], al
+    mov al, 0x17
+    call cmos_read
+    mov [es:ext_kib], al
+    mov al, 0x18
+    call cmos_read
+    mov [es:ext_kib+1], al
+    mov word [0x41a], 0x1e
+    mov word [0x41c], 0x1e
+    mov word [0x480], 0x1e
+    mov word [0x482], 0x3e
+    mov byte [0x496], 0x10          ; enhanced keyboard
+    mov byte [0x487], 0x60          ; colour VGA, 256 KiB
+    mov byte [0x488], 0x09
+    mov byte [0x489], 0x51
+
+    ; Leave unused DOS and application vectors null. A default IRET is
+    ; sufficient for the user timer and the firmware notification hooks.
+    vector 0x02, ignore
+    vector 0x05, ignore
+    vector 0x08, timer_irq
+    vector 0x09, keyboard_irq
+    mov di, 0x0a*4
+    call install_irqs
+    mov di, 0x70*4
+    call install_irqs
+    vector 0x74, mouse_irq
+    vector 0x75, numeric_error
+    vector 0x10, ignore
+    vector 0x11, equipment
+    vector 0x12, memory
+    vector 0x13, disk
+    vector 0x14, serial
+    vector 0x15, system
+    vector 0x16, keyboard
+    vector 0x17, printer
+    vector 0x18, boot_failed
+    vector 0x19, bootstrap
+    vector 0x1a, clock
+    vector 0x1b, ignore
+    vector 0x1c, ignore
+    vector 0x4a, ignore
+
+    stage 0x20
+    ; 8259A cascade on IRQ2. Initially unmask only PIT, keyboard and cascade.
+    mov al, 0x11
+    out 0x20, al
+    out 0xa0, al
+    mov al, 8
+    out 0x21, al
+    mov al, 0x70
+    out 0xa1, al
+    mov al, 4
+    out 0x21, al
+    mov al, 2
+    out 0xa1, al
+    dec al
+    out 0x21, al
+    out 0xa1, al
+    mov al, 0xf8
+    out 0x21, al
+    mov al, 0xff
+    test byte [0x410], 2
+    jz .mask
+    out 0xf0, al                    ; release the AT coprocessor BUSY latch
+    and al, 0xdf                    ; enable IRQ13 on the DX and Pentium
+.mask:
+    out 0xa1, al
+    out 0x0d, al                    ; 8237 master clear
+    out 0xda, al
+    mov al, 0xc0                    ; cascade on channel 4
+    out 0xd6, al
+    mov al, 0x34                    ; PIT0 rate generator, 65536 clocks per tick
+    out 0x43, al
+    xor al, al
+    out 0x40, al
+    out 0x40, al
+    out 0xd4, al
+    mov al, 0x54                    ; PIT1 refresh toggle
+    out 0x43, al
+    mov al, 18
+    out 0x41, al
+    mov al, 0xb6                    ; PIT2 square wave, speaker off
+    out 0x43, al
+    mov al, 0x33
+    out 0x42, al
+    mov al, 5
+    out 0x42, al
+    in al, 0x61
+    and al, 0xfc
+    out 0x61, al
+    call init_clock
+    call init_keyboard
+
+    stage 0x30
+    ; Validate the option ROM header and the whole declared image before
+    ; dispatch. This machine decodes exactly 32 KiB at C0000h.
+    push word 0xc000
+    pop ds
+    cmp word [0], 0xaa55
+    jne .video_error
+    cmp byte [2], 64
+    jne .video_error
+    xor si, si
+    xor bl, bl
+    mov cx, 0x8000
+.sum:
+    lodsb
+    add bl, al
+    loop .sum
+    or bl, bl
+    jnz .video_error
+    xor ax, ax
+    mov ds, ax
+    mov es, ax
+    call 0xc000:3
+    cld
+    mov ax, 3
+    int 0x10
+    push word EBDA
+    pop ds
+    stage 0x40
+    call detect_disk
+    call load_setup
+    sti
+    stage 0x50
+    call show_post
+    call apply_setup
+    int 0x19
+.video_error:
+    stage 0xe1
+    jmp $
+
+install_irqs:
+    ; DI = first unused IRQ vector. Both PIC ranges end on an 8-vector boundary.
+    mov ax, master_eoi
+    cmp di, 0x70*4
+    jb .next
+    mov ax, slave_eoi
+.next:
+    mov [di], ax
+    mov word [di+2], ROM
+    add di, 4
+    test di, 31
+    jnz .next
+    ret
+
+numeric_error:
+    push ax
+    xor al, al
+    out 0xf0, al
+    mov al, 0x20
+    out 0xa0, al
+    out 0x20, al
+    pop ax
+    int 2
+    iret
+
+slave_eoi:
+    push ax
+    mov al, 0x20
+    out 0xa0, al
+    jmp short master_eoi.send
+master_eoi:
+    push ax
+    mov al, 0x20
+.send:
+    out 0x20, al
+    pop ax
+ignore:
+    iret
+
+; Enter the MBR with interrupts enabled, DL=80h, DS=ES=SS=0 and a
+; downward-growing stack below 7C00h. INT 19h also works after DOS.
+bootstrap:
+    cli
+    xor ax, ax
+    mov ss, ax
+    mov sp, 0x7c00
+    mov ds, ax
+    mov es, ax
+    cld
+    sti
+    stage 0x60
+    mov ax, 0x0201
+    mov bx, 0x7c00
+    mov cx, 1
+    mov dx, 0x80
+    int 0x13
+    jc boot_failed
+    cmp word [0x7dfe], 0xaa55
+    jne boot_failed
+    stage 0x7c
+    xor ax, ax
+    jmp 0:0x7c00
+
+boot_failed:
+    stage 0xe2
+    sti
+    push word EBDA
+    pop ds
+    call boot_error
+    jmp bootstrap
+
+equipment:
+    xor ax, ax        ; DS belongs to the caller
+    push ds
+    mov ds, ax
+    mov ax, [0x410]
+    pop ds
+    iret
+memory:
+    mov ax, 639
+    iret
+serial:
+    mov ah, 0x80                    ; timeout, no UART
+    iret
+printer:
+    mov ah, 1                       ; timeout, no LPT
+    iret
+
+; INT handlers that return CF push BP and address the interrupt frame
+; through BP. Never leak arithmetic flags or DF back into the caller.
+success:
+    and byte [bp+6], 0xfe
+    pop bp
+    iret
+unsupported:
+    mov ah, 0x86
+failure:
+    or byte [bp+6], 1
+    pop bp
+    iret
+
+%include "services.inc"
+%include "disk.inc"
+%include "keyboard.inc"
+%include "video.inc"
+%include "setup.inc"
+
+times 0xe05b-($-$$) db 0xff
+    jmp post
+times 0xe6f5-($-$$) db 0xff
+configuration:
+    dw 8
+    db 0xfc, 0, 1, 0x74, 0, 0, 0, 0
+    db 'FES AT System BIOS 1.0',0
+    db 'Compatible 1984, FES AT.',0
+times 0xfff0-($-$$) db 0xff
+    jmp ROM:0xe05b
+    db '12/12/26',0,0xfc,0           ; fixed revision date, AT model, checksum

@@ -46,20 +46,30 @@ def main():
     parser.add_argument('--disk', type=Path, help='read-only partitioned DOS image, defaults to the locked FreeDOS disk')
     parser.add_argument('--quake-bench', action='store_true', help='build the PCP5 Quake full-disk testbench')
     parser.add_argument('--build-only', action='store_true')
+    parser.add_argument('--fes-bios', choices=('probe', 'boot'),
+                        help='experimental FES AT ROM with a short Setup/IDE probe or a full boot')
     parser.add_argument('--download', action='store_true', help='provision the locked firmware/disk if missing')
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--clock', choices=clocks.PROFILES, default=clocks.DEFAULT_PROFILE, help='machine PLL and AT device rates')
     args = parser.parse_args()
+    if args.fes_bios and args.quake_bench:
+        parser.error('the Quake benchmark requires the production ROM')
+    if args.fes_bios == 'probe' and (args.disk or args.build_only):
+        parser.error('the BIOS probe runs its own disposable disk')
     if args.quake_bench and (not args.build_only or args.clock != 'bringup'):
         parser.error('--quake-bench requires --build-only --clock bringup')
     sim.OUTPUT = ROOT / 'build/sim/fes-pcp5'
     define = clocks.rtl_define(args.clock)
     if define:
         sim.OUTPUT /= args.clock
-    rom = ROOT / 'build/firmware/pc386/pc386-rom.hex'
-    if not rom.exists():
-        sim.firmware.write_rom_hex(sim.firmware.images(args.download,args.jobs))
-    build.sealer.check_rom(ROOT)
+    if args.fes_bios:
+        sim.OUTPUT /= 'fes-at'
+        rom = board.at_bios().simulation_rom(sim.OUTPUT, args.download, args.jobs)
+    else:
+        rom = ROOT / 'build/firmware/pc386/pc386-rom.hex'
+        if not rom.exists():
+            sim.firmware.write_rom_hex(sim.firmware.images(args.download, args.jobs))
+        build.sealer.check_rom(ROOT)
     name = 'quake-machine' if args.quake_bench else 'machine'
     selected = sources(sim.OUTPUT/(name+'-src')/'rtl')
     with clocks.select(build, args.clock) as selected_clock:
@@ -112,7 +122,12 @@ def main():
         (sim.OUTPUT/name/'quake-build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     if args.build_only:
         return 0
-    disk = args.disk.resolve() if args.disk else sim.freedos.image(args.download,args.jobs)
+    if args.fes_bios == 'probe':
+        return board.at_bios().run_probe(sim.OUTPUT/'machine/obj/Vpc386_system', sim.OUTPUT, 'Pentium',
+                                         selected_clock['hz'], args)
+    disk = args.disk.resolve() if args.disk else sim.freedos.image(args.download, args.jobs)
+    if args.fes_bios and not args.disk:
+        disk = sim.fixture_with(args, 'machine', 'input_test.asm', 'INPUT.COM', disk)
     command = [sim.OUTPUT/'machine/obj/Vpc386_system','--disk',disk,'--clock-hz',str(selected_clock['hz'])]
     return subprocess.call(command, cwd=ROOT)
 

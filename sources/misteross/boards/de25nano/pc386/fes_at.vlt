@@ -1,0 +1,4 @@
+`verilator_config
+// The DX cache derives its array bounds from INDEX_BITS directly. Verilator
+// 5.032 flags its redundant line count when building the BIOS test machine.
+lint_off -rule UNUSEDPARAM -file "*/boards/de25nano/pc386/i486dx/fes_i486dx_read_cache.sv" -match "*'LINES'*"
