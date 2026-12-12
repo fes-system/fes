@@ -70,7 +70,9 @@ local in_menu, menu_i = false, 1
 -- "rail" or "shelf".
 local area = "shelf"
 local filter_i, shelf_i, continue_i = 1, 1, 1
-local page = { games = {}, total = 0, offset = 0, loading = true, err = nil }
+-- want is the offset last asked for: page turns made before that page
+-- arrives count from it, so a held direction keeps turning.
+local page = { games = {}, total = 0, offset = 0, want = 0, loading = true, err = nil }
 local continue = {}
 local window_gen = 0
 local releases = {}    -- game_key -> play_on rows (nil while loading)
@@ -101,22 +103,22 @@ local function per_page()
   return s.cols * s.rows
 end
 
--- Class, maker and cover art of each core, from its catalog presentation.
--- Rebuilt on load, on_resume and when families change (installs), never
--- per frame: room.core_presentations() builds a new table on every call.
+-- Class, maker and cover art of each core, from its catalog presentation
+-- (the systems rows). Rebuilt on load, on_resume and when families change
+-- (installs), never per frame.
 local core_class, core_maker = {}, {}
 local art = {}
-local presentations_version = nil
+local systems_generation = nil
 local function refresh_classes()
-  local version = room.core_presentations_version()
-  if version == presentations_version then return end
-  presentations_version = version
+  if systems.generation == systems_generation then return false end
+  systems_generation = systems.generation
   core_class, core_maker = {}, {}
   art = retro.cover_art()
-  for _, c in ipairs(room.core_presentations()) do
+  for _, c in ipairs(systems.rows) do
     core_class[c.id] = c.core_class or "computer"
     core_maker[c.id] = c.maker or ""
   end
+  return true
 end
 
 local function core_ids_for(class)
@@ -239,13 +241,13 @@ local function load_page(offset)
     -- An empty core_ids list means no filter to the host: no cores of this
     -- class means no games, without asking.
     if #q.core_ids == 0 then
-      page = { games = {}, total = 0, offset = 0, loading = false, err = nil }
+      page = { games = {}, total = 0, offset = 0, want = 0, loading = false, err = nil }
       shelf_i = 1
       publish()
       return
     end
   end
-  page.loading = true
+  page.loading, page.want = true, q.offset
   library.window(q, function(p, err)
     if gen ~= window_gen then return end
     page.loading = false
@@ -253,7 +255,16 @@ local function load_page(offset)
     page.games = (p and p.games) or {}
     page.total = (p and p.total) or 0
     page.offset = (p and p.offset) or 0
+    page.want = page.offset
     shelf_i = math.max(1, math.min(shelf_i, #page.games))
+    -- Only the shown page's Play-on rows are kept, so paging through a
+    -- large library does not hold every game's releases.
+    local kept = {}
+    for _, game in ipairs(page.games) do
+      local key = game.game_key or ""
+      kept[key] = releases[key]
+    end
+    releases = kept
     for _, game in ipairs(page.games) do load_releases(game) end
     publish()
   end)
@@ -282,6 +293,13 @@ local function maker_of(core_ids)
   return "", nil
 end
 
+-- Tiles sort by maker (no maker last), then label.
+local function tile_key(maker, label)
+  return (maker ~= "" and maker or "\255") .. "\0" .. label
+end
+
+local counts = {}      -- class id -> number of tiles
+
 local function rebuild_tiles()
   tiles = {}
   for _, f in ipairs(F.list) do
@@ -295,32 +313,27 @@ local function rebuild_tiles()
     local maker, class = maker_of(ids)
     -- Every listed family shows, as on the cover Home: the default
     -- families stay on the wall (Unavailable) until a model is installed.
-    tiles[#tiles + 1] = { family = f, label = f.label, maker = maker, class = class or "computer", port = port, native = native, models = #f.variants }
+    tiles[#tiles + 1] = { family = f, label = f.label, maker = maker, class = class or "computer", port = port, native = native, models = #f.variants, key = tile_key(maker, f.label) }
   end
   local consoles, arcades = F.extra_cores()
   for _, c in ipairs(consoles) do
     local maker, class = maker_of({ c.core_id })
-    tiles[#tiles + 1] = { core = c, label = c.label, maker = maker, class = class or "console", native = true, models = 1 }
+    tiles[#tiles + 1] = { core = c, label = c.label, maker = maker, class = class or "console", native = true, models = 1, key = tile_key(maker, c.label) }
   end
   for _, c in ipairs(arcades) do
-    tiles[#tiles + 1] = { core = c, label = c.label, maker = "", class = "arcade", native = true, models = 1 }
+    tiles[#tiles + 1] = { core = c, label = c.label, maker = "", class = "arcade", native = true, models = 1, key = tile_key("", c.label) }
   end
-  table.sort(tiles, function(a, b)
-    if a.maker ~= b.maker then
-      if a.maker == "" then return false end
-      if b.maker == "" then return true end
-      return a.maker < b.maker
-    end
-    return a.label < b.label
-  end)
-end
-
-local function class_count(class)
-  local n = 0
-  for _, t in ipairs(tiles) do
-    if t.class == class then n = n + 1 end
+  -- table.sort without a Lua comparator runs no script instructions; the
+  -- index suffix keeps keys unique and maps each back to its tile.
+  local keys, by_key = {}, {}
+  for i, t in ipairs(tiles) do
+    local k = t.key .. "\0" .. i
+    keys[i], by_key[k] = k, t
   end
-  return n
+  table.sort(keys)
+  for i, k in ipairs(keys) do tiles[i] = by_key[k] end
+  counts = {}
+  for _, t in ipairs(tiles) do counts[t.class] = (counts[t.class] or 0) + 1 end
 end
 
 local function refresh_shown()
@@ -335,15 +348,24 @@ local function refresh_shown()
   end
 end
 
+-- Each kit, hardware and library answer lands here. The wall is rebuilt
+-- only when the families, the kit's extra cores or the catalog changed;
+-- readiness and counts are read live when drawn.
+local tiles_generation, wall_generation = nil, 0
 local function families_changed()
-  refresh_classes()
-  rebuild_tiles()
-  refresh_shown()
+  local classes = refresh_classes()
+  if classes or F.generation ~= tiles_generation then
+    tiles_generation = F.generation
+    wall_generation = wall_generation + 1
+    rebuild_tiles()
+    refresh_shown()
+  end
   publish()
 end
 
+-- F.load and F.reload refresh the catalog rows and call families_changed
+-- before they return.
 function load()
-  refresh_classes()
   F.load(families_changed, true)
   load_continue()
   load_page(0)
@@ -355,7 +377,6 @@ function update()
 end
 
 function on_resume()
-  refresh_classes()
   releases = {}
   F.reload()
   load_continue()
@@ -397,8 +418,8 @@ local function move_games(dx, dy)
   local s = shelf_geom(g())
   local col, row = (shelf_i - 1) % s.cols, math.floor((shelf_i - 1) / s.cols)
   if dx < 0 and col == 0 then
-    if page.offset > 0 then
-      load_page(page.offset - per_page())
+    if page.want > 0 then
+      load_page(page.want - per_page())
       shelf_i = shelf_i + s.cols - 1
     else
       area = "rail"
@@ -406,8 +427,8 @@ local function move_games(dx, dy)
     return true
   end
   if dx > 0 and col == s.cols - 1 then
-    if page.offset + per_page() < page.total then
-      load_page(page.offset + per_page())
+    if page.want + per_page() < page.total then
+      load_page(page.want + per_page())
       shelf_i = shelf_i - s.cols + 1
     end
     return true
@@ -422,14 +443,19 @@ local function move_games(dx, dy)
 end
 
 -- Wall layout: a maker heading, then that maker's tiles in rows of cols.
--- y is relative to the top of the wall; the wall scrolls by whole rows so
--- the focused tile stays in view.
+-- y is relative to the top of the wall. The wall turns a page when focus
+-- leaves the view: the focused row lands at the top going down and at the
+-- bottom going up, so a long wall redraws once a page, not once a row.
 local WALL_X, WALL_Y, TILE_H, GAP, HEAD_H = 130, 28, 70, 8, 12
 
+-- The layout is cached until the class or the grid width changes, so a
+-- draw or a move does not lay out the whole wall again.
+local layout_for, layout_w, layout = nil, nil, nil
 local function wall_layout(grid)
+  if layout_for == shown and layout_w == grid.w then return layout end
   local cols = grid.w >= 640 and 6 or 4
   local tw = math.floor((grid.w - WALL_X - 8 - GAP * (cols - 1)) / cols)
-  local L = { cols = cols, tw = tw, items = {}, heads = {}, rows = {} }
+  local L = { cols = cols, tw = tw, items = {}, heads = {}, rows = {}, row_y = {} }
   local y, col, maker, row = 0, 0, nil, 0
   for i, tile in ipairs(shown) do
     if tile.maker ~= maker or col == cols then
@@ -442,11 +468,13 @@ local function wall_layout(grid)
       end
       row = row + 1
       L.rows[row] = {}
+      L.row_y[row] = y
     end
     L.items[i] = { x = WALL_X + col * (tw + GAP), y = y, row = row, col = col }
     L.rows[row][#L.rows[row] + 1] = i
     col = col + 1
   end
+  layout_for, layout_w, layout = shown, grid.w, L
   return L
 end
 
@@ -458,8 +486,8 @@ local function scroll_to_focus(grid, L)
   for _, h in ipairs(L.heads) do
     if h.y == it.y - HEAD_H then from = h.y end
   end
-  if from < wall_top then wall_top = from end
-  if it.y + TILE_H > wall_top + view then wall_top = it.y + TILE_H - view end
+  if from < wall_top then wall_top = math.max(0, it.y + TILE_H - view) end
+  if it.y + TILE_H > wall_top + view then wall_top = from end
 end
 
 local function move_systems(dx, dy)
@@ -668,6 +696,11 @@ local function readiness(game)
   return "Unavailable", systems_line
 end
 
+local function draw_cover(grid, game, i, x, y, w, h)
+  retro.cover(grid, game, x, y, w, h, art)
+  hit(grid, "cover:" .. i, x, y, w, h)
+end
+
 local function draw_games(grid)
   local t = th()
   draw_continue(grid)
@@ -690,8 +723,11 @@ local function draw_games(grid)
   for i, game in ipairs(page.games) do
     local col, row = (i - 1) % s.cols, math.floor((i - 1) / s.cols)
     local x, y = s.x + col * (s.cw + s.gap), s.y + row * (s.ch + s.gap)
-    retro.cover(grid, game, x, y, s.cw, s.ch, art)
-    hit(grid, "cover:" .. i, x, y, s.cw, s.ch)
+    -- A cover is a gfx.segment run, keyed by its place, its game and
+    -- whether the cover image has loaded (box art until then).
+    local im = game.id and image.cover(game.id)
+    local key = "cover|" .. i .. "|" .. tostring(game.id) .. "|" .. (im and im.ready and "i" or "")
+    gfx.segment(key, draw_cover, grid, game, i, x, y, s.cw, s.ch)
     if area == "shelf" and i == shelf_i and not in_menu then retro.focus(grid, x, y, s.cw, s.ch) end
   end
   -- Info line: title, year, readiness word and one chip per system.
@@ -718,13 +754,58 @@ local function draw_games(grid)
   footer(grid, "A Play   Y Info   LB/RB Tab   B Back" .. total, kit_name())
 end
 
+local function tile_body(grid, L, i, y, accent)
+  local t, tile, x, tw, s = th(), shown[i], L.items[i].x, L.tw, grid.scale
+  retro.bevel(grid, x, y, tw, TILE_H)
+  retro.rect(grid, x + 2, y + 2, tw - 4, 3, accent)
+  if tile.family then
+    F.plain_mark(tile.family, grid.ox + (x + 6) * s, grid.oy + (y + 8) * s, (tw - 12) * s, 28 * s, 10)
+  else
+    retro.rect(grid, x + 6, y + 8, tw - 12, 28, t.label_bar)
+    retro.text(grid, tile.core.art.mark, x + 6, y + 16, { face = "pixel", color = t.highlight, max_w = tw - 12, align = "center" })
+  end
+  if tile.lines_w ~= tw then
+    tile.lines, tile.lines_w = retro.wrap(grid, tile.label, tw - 8, t.body_face, 2), tw
+  end
+  local lines = tile.lines
+  for n, line in ipairs(lines) do
+    retro.text(grid, line, x + 4, y + 36 + (n - 1) * 11, { color = t.on_accent })
+  end
+  local sub = tile.family and (F.games(tile.family) or "") or ""
+  -- FES cores are the norm; only a family with a MiSTer port is badged.
+  local badge = tile.port and (tile.native and "+PORT" or "PORT") or ""
+  local bw = badge ~= "" and retro.measure(grid, badge, 8, "pixel") + 4 or 0
+  retro.text(grid, sub, x + 4, y + 60, { face = "pixel", color = t.bevel_dark, max_w = tw - bw - 8 })
+  if badge ~= "" then
+    retro.text(grid, badge, x + tw - 4, y + 60, { face = "pixel", color = t.classes.handhelds, align = "right" })
+  end
+  hit(grid, "tile:" .. i, x, y, tw, TILE_H)
+end
+
+-- A tile is a gfx.segment run, so a draw copies the tiles that did not
+-- change (a full wall is about 9,000 instructions to draw). The key names
+-- what the run depends on: the tile (class and wall generation), its place,
+-- its game count and whether its icon has loaded. Focus blinks, so it is
+-- drawn outside the run.
+local function draw_tile(grid, L, i, y, accent)
+  local tile = shown[i]
+  local sub, icon = "", ""
+  if tile.family then
+    sub = F.games(tile.family) or ""
+    icon = F.icon(tile.family) and "i" or ""
+  end
+  local key = "tile|" .. wall_generation .. "|" .. class_i .. "|" .. i .. "|" .. y .. "|" .. sub .. "|" .. icon
+  gfx.segment(key, tile_body, grid, L, i, y, accent)
+  if not in_rail and i == wall_i and not in_menu then retro.focus(grid, L.items[i].x, y, L.tw, TILE_H) end
+end
+
 local function draw_systems(grid)
   local t = th()
   retro.bevel(grid, 8, 28, 112, grid.h - 28 - 22)
   for i, c in ipairs(CLASSES) do
     local y = 34 + (i - 1) * 18
     if i == class_i then retro.select_bar(grid, 12, y - 2, 104, 16) end
-    retro.text(grid, c.label .. "  " .. class_count(c.id), 18, y, { color = t.on_accent })
+    retro.text(grid, c.label .. "  " .. (counts[c.id] or 0), 18, y, { color = t.on_accent })
     hit(grid, "class:" .. i, 12, y - 2, 104, 16)
     if in_rail and i == class_i and not in_menu then retro.focus(grid, 12, y - 2, 104, 16) end
   end
@@ -740,33 +821,12 @@ local function draw_systems(grid)
       retro.text(grid, h.label, WALL_X, y, { face = "pixel", color = t.secondary })
     end
   end
-  local tw, s = L.tw, grid.scale
-  for i, tile in ipairs(shown) do
-    local it = L.items[i]
-    local x, y = it.x, top + it.y - wall_top
+  -- Only the rows in view are visited.
+  for r, row_items in ipairs(L.rows) do
+    local y = top + L.row_y[r] - wall_top
+    if y > bottom then break end
     if y >= top and y + TILE_H <= bottom then
-      retro.bevel(grid, x, y, tw, TILE_H)
-      retro.rect(grid, x + 2, y + 2, tw - 4, 3, accent)
-      if tile.family then
-        F.plain_mark(tile.family, grid.ox + (x + 6) * s, grid.oy + (y + 8) * s, (tw - 12) * s, 28 * s, 10)
-      else
-        retro.rect(grid, x + 6, y + 8, tw - 12, 28, t.label_bar)
-        retro.text(grid, tile.core.art.mark, x + 6, y + 16, { face = "pixel", color = t.highlight, max_w = tw - 12, align = "center" })
-      end
-      local lines = retro.wrap(grid, tile.label, tw - 8, t.body_face, 2)
-      for n, line in ipairs(lines) do
-        retro.text(grid, line, x + 4, y + 36 + (n - 1) * 11, { color = t.on_accent })
-      end
-      local sub = tile.family and (F.games(tile.family) or "") or ""
-      -- FES cores are the norm; only a family with a MiSTer port is badged.
-      local badge = tile.port and (tile.native and "+PORT" or "PORT") or ""
-      local bw = badge ~= "" and retro.measure(grid, badge, 8, "pixel") + 4 or 0
-      retro.text(grid, sub, x + 4, y + 60, { face = "pixel", color = t.bevel_dark, max_w = tw - bw - 8 })
-      if badge ~= "" then
-        retro.text(grid, badge, x + tw - 4, y + 60, { face = "pixel", color = t.classes.handhelds, align = "right" })
-      end
-      hit(grid, "tile:" .. i, x, y, tw, TILE_H)
-      if not in_rail and i == wall_i and not in_menu then retro.focus(grid, x, y, tw, TILE_H) end
+      for _, i in ipairs(row_items) do draw_tile(grid, L, i, y, accent) end
     end
   end
   if wall_top > 0 then

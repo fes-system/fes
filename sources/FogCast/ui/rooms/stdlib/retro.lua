@@ -190,12 +190,8 @@ local CLASS_THEME = {
 function M.cover_art()
   local systems = require "systems"
   local art = {}
-  for _, c in ipairs(room.core_presentations()) do
-    local row = systems.by_id[c.id]
-    art[c.id] = {
-      class = CLASS_THEME[c.core_class or "computer"] or "utilities",
-      mark = row and row.mark or nil,
-    }
+  for _, row in ipairs(systems.rows) do
+    art[row.id] = { class = CLASS_THEME[row.core_class or "computer"] or "utilities", mark = row.mark }
   end
   return art
 end
