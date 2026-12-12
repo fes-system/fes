@@ -194,5 +194,81 @@ if {[lsort $models] ne [lsort {{Slow fix4 100C Model} {Slow fix4 0C Model} {Slow
     error "unexpected fitted corner inventory"
 }
 close $stream
+
+# Reuse this timing netlist for the two City host paths and the physical
+# endpoints of the four Holly bus pairs in the common sidecar.
+proc city_emit_paths {n model role kind paths} {
+    foreach_in_collection path $paths {
+        set points {}
+        foreach_in_collection point [get_path_info -arrival_points $path] {
+            set ref [get_point_info -node $point]
+            if {$ref ne ""} {lappend points [node $ref]}
+        }
+        emit $n path $model $role $kind [node [get_path_info -from $path]] [node [get_path_info -to $path]] \
+            [get_clock_info -name [get_path_info -from_clock $path]] [get_clock_info -name [get_path_info -to_clock $path]] \
+            [get_path_info -slack $path] [join $points ";"]
+    }
+}
+proc city_receivers {dir gates} {
+    set n [open [file join $dir links.tsv] {WRONLY CREAT EXCL}]
+    set owner {dreamcast_guest|console|vram|vram_owner}
+    set rel {dreamcast_guest|fabric_reset|sync_regs[1]}
+    set cmd {soc_inst|subsys_periph|fes_gdrom_port|fes_gdrom_port|host_read~0_BLOCK_INPUT_MUX_PASSTHROUGH_X89_Y34_N0_I24_dff}
+    set gd {dreamcast_guest|console|gdrom|}
+    set sample "${gd}aica_trace|live_sample\[107\]"
+    set readmux "${gd}i14327~43_BLOCK_INPUT_MUX_PASSTHROUGH_X89_Y34_N0_I38_dff"
+    set machine {dreamcast_guest|console|machine|}
+    set bank "${machine}i2072~0_BLOCK_INPUT_MUX_PASSTHROUGH_X64_Y24_N0_I26_dff"
+    set snoop "${machine}i2072~0_BLOCK_INPUT_MUX_PASSTHROUGH_X64_Y24_N0_I54_dff"
+    set chan "${machine}system_cpu|dmac|channel\[1\]"
+    set arm "${machine}renderer.snoop_armed"
+    set ready {dreamcast_guest|controller_sync[1]~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X64_Y27_N0_I6_dff}
+    set send "${machine}system_cpu|cpu|bus_state.BUS_SEND~RTM_2"
+    set cpu {dreamcast_guest|fabric_pll|machine_pll_outclk0}
+    set clock [get_clocks $cpu]
+    if {[get_collection_size $clock]!=1 || [get_clock_info -name $clock] ne $cpu ||
+        abs([get_clock_info -period $clock]-5.0)>0.002} {error "wrong SH-4 issue clock"}
+    set roles [list send $send cmd $cmd sample $sample readmux $readmux bank $bank snoop $snoop arm $arm owner $owner]
+    foreach {role name} $roles {
+        set r [exact_reg $name]
+        set cell [get_node_info -cell $r]
+        set clocks {}
+        foreach_in_collection c [get_clocks -nowarn -of_objects $r] {lappend clocks [get_clock_info -name $c]}
+        emit $n clock $role $name [get_cell_info -wysiwyg_type $cell] {*}$clocks
+        foreach_in_collection pin [get_cell_info -in_pins $cell] {
+            foreach_in_collection driver [get_fanins $pin] {
+                emit $n root $role [get_pin_info -suffix $pin] [node $driver]
+            }
+        }
+        foreach_in_collection peer [get_fanouts $r] {emit $n out $role [node $peer]}
+        set async [get_fanouts -through $gates $r]
+        emit $n async $role [get_collection_size $gates] [get_collection_size $async]
+    }
+    set links [list release $rel $cmd live $sample $readmux bank $chan $bank snoop $chan $snoop arm $snoop $arm owner $ready $owner]
+    foreach {role dst} {idle c2dma|state.IDLE transfer c2dma|state.TRANSFER channel channel0_owner.PVR_DEVICE dma pvr_dma|state.TRANSFER} {
+        lappend links $role $send "$machine$dst"
+    }
+    foreach_in_collection corner [get_available_operating_conditions] {
+        set_operating_conditions $corner
+        update_timing_netlist
+        set model [get_operating_conditions_info -display_name $corner]
+        foreach {role src dst} $links {
+            foreach kind {setup hold} {
+                set paths [get_timing_paths -$kind -from [exact_reg $src] -to [exact_reg $dst] -npaths 1]
+                if {[get_collection_size $paths]!=1} {error "missing City connection $role"}
+                city_emit_paths $n $model $role $kind $paths
+            }
+        }
+        foreach {role name} [list read $cmd response $readmux] {
+            foreach kind {setup hold} {
+                set paths [get_timing_paths -$kind -from [exact_reg $name] -nworst 1 -npaths 64]
+                city_emit_paths $n $model $role $kind $paths
+            }
+        }
+        flush $n
+    }
+    close $n
+}
+if {$city} {city_receivers $output $aps}
 delete_timing_netlist
 project_close

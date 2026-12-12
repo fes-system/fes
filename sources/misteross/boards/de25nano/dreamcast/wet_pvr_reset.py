@@ -314,9 +314,10 @@ def _folded_receipt(directory, project_copy, output, tool, selected, *, has_rece
         expected.add('receipt.json')
     need(output.is_dir() and not output.is_symlink() and {p.name for p in output.iterdir()} == expected,
          "unexpected folded SOFTRESET evidence inventory")
+    names = set(FOLDED_REPORT_NAMES) | ({'links.tsv'} if city else set())
     reports = output/'reports'
     need(reports.is_dir() and not reports.is_symlink() and
-         {p.name for p in reports.iterdir()} == set(FOLDED_REPORT_NAMES), "unexpected folded physical report inventory")
+         {p.name for p in reports.iterdir()} == names, "unexpected folded physical report inventory")
     eda = output/'eda-inputs'
     need(eda.is_dir() and not eda.is_symlink(), "missing or linked folded EDA copy")
     original_record = sha(directory.parent/'build-inputs.json')
@@ -327,7 +328,7 @@ def _folded_receipt(directory, project_copy, output, tool, selected, *, has_rece
     _, atoms, primitives = _folded_tools(tool)
 
     def report_hashes():
-        return {name: sha(reports/name) for name in FOLDED_REPORT_NAMES}
+        return {name: sha(reports/name) for name in names}
 
     def export_hash():
         with vo.open('rb') as stream:
@@ -338,7 +339,13 @@ def _folded_receipt(directory, project_copy, output, tool, selected, *, has_rece
     logs = {name: sha(output/name) for name in ('native.log', 'eda.log')}
     if city:
         physical, sinks = wet_pvr_folded_physical.inspect_city(reports/'physical.tsv',reports/'proof.tsv',raw)
+        physical['connections'] = wet_pvr_folded_physical.city_links(reports/'links.tsv')
         function = wet_pvr_folded_function.inspect_city(vo,atoms,primitives,physical,sinks)
+        logic = function['connections']
+        roles = physical['connections']['registers']
+        need(roles['send']==logic['send'] and roles['cmd']==logic['command'] and roles['sample']==logic['sample'] and
+             roles['readmux']==logic['readmux'] and [roles['bank'],roles['snoop']]==logic['bank_copies'] and
+             logic['reply_bit']==11, 'City connection equations differ from the physical links')
         startup = wet_pvr_folded_startup.inspect(directory/PROJECT,vo,city=True)
         need(function['vo_sha256']==startup['export_vo_sha256']==export and
              all(physical[k]==function[k] for k in ('isp_receivers','abort_receivers')) and

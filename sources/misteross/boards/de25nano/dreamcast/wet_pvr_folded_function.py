@@ -395,7 +395,143 @@ def inspect_city(vo, model, primitives, physical, sinks):
              'different City final export')
         function = city_equations(net,physical)
         geometry = wet_pvr_folded_physical.city_geometry(net,sinks)
-        return {**function,'geometry':geometry,'vendor_models_sha256':hashes,'vo_sha256':net.digest,
+        links = city_link_logic(net)
+        return {**function,'geometry':geometry,'connections':links,'vendor_models_sha256':hashes,'vo_sha256':net.digest,
                 'normalized_vo_sha256':digest.hexdigest()}
     finally:
         net.close()
+
+
+def city_link_logic(net):
+    """Prove the sampled data, capture strobe, synchronous read and bank copies."""
+    from boards.de25nano.dreamcast.wet_pvr_folded_physical import CityLinks as c, PLL
+    b = net.b
+    var, both, inv = b.var, b.both, b.invert
+    clk = PLL+'~O_OUT_CLK1'
+
+    def ff(name, *, bypass=False):
+        pins = net.clocked(name,clk,bypass=bypass)
+        need(net.signal(pins['sclr'])==0 and net.signal(pins['ena'])==1,
+             'unexpected control on '+name)
+        return net.signal(pins['d'])
+
+    # The command FIFO has its own output register clear. Each copy must
+    # retain every input, including that clear and the same RAM output bit.
+    for bit in (7,10,12,38,42,43):
+        n = c.fifo+f'out_payload[{bit}]'
+        kind,params,left = net.cell(n)
+        other,mode,right = net.cell(n+'~DUPLICATE')
+        need(kind==other=='tennm_ff' and params==mode and left.keys()==right.keys() and
+             left['clk']==clk and net.signal(left['clrn'])==var(c.rel) and
+             left['d']==c.fifo+f'altera_syncram_component|auto_generated|altera_syncram_impl1|q_b[{bit}]' and
+             all(net.resolve(left[k])==net.resolve(right[k]) for k in left if k!='q'),
+             'different command FIFO output or replica')
+    accepted = both(var(c.rel),var(c.valid),inv(var(c.stop)))
+    need(ff(c.cmd)==both(accepted,var(c.payload(38))), 'wrong synchronous GD-ROM host read')
+    stream = c.vram+'stream_taken'
+    carrier = stream+'~DUPLICATE.comb'
+    need(ff(stream)==ff(carrier,bypass=True) and ff(c.stream)==var(carrier),
+         'streamed reply has different inputs on the trace copy')
+    sample = net.clocked(c.sample,clk)
+    # Full byte enables, write at 0x2c, low byte 0x80.
+    def field(start, width, value):
+        return both(*(var(c.payload(i+start)) if value>>i&1 else inv(var(c.payload(i+start))) for i in range(width)))
+
+    enable = both(accepted,var(c.payload(37)),field(1,4,15),field(42,4,0x2c>>2),field(5,8,0x80))
+    data = b.either(var(c.vram+'single_rvalid'),both(*(var(n) for n in c.data if not n.endswith('single_rvalid'))))
+    need(net.signal(sample['sclr'])==0 and net.signal(sample['d'])==data and net.signal(sample['ena'])==enable,
+         'wrong AICA system-read sample data or enable')
+    bank = [c.machine+f'renderer.port_bank[{i}]~.comb' for i in (1,3,4)]
+    grant = c.machine+'renderer.select_port~.comb'
+    for name in [*bank,grant]:
+        net.clocked(name,clk,bypass=True)
+    need(ff(c.bank)==ff(c.snoop)==inv(both(var(grant),b.either(*map(var,bank)))),
+         'different retimed port bank or select')
+    # The four retimed SH-4 state bits have distinct D functions. Their
+    # recombination, followed by reset qualification, drives active-low
+    # mem_valid on every measured CPU-to-DMA route.
+    base = c.cpu+'bus_state.BUS_SEND~RTM'
+    stages = [base,base+'_1',c.send,base+'_3']
+    need({n for n in net.where if n.startswith(base)}==set(stages), 'different SEND register inventory')
+    for n in stages:
+        pins = net.clocked(n,PLL+'~O_OUT_CLK0')
+        need(net.signal(pins['sclr'])==0 and net.signal(pins['ena'])==1, 'wrong SEND stage enable')
+    state,first,second,third = map(var,stages)
+    send = both(first,b.either(inv(third),both(second,state)))
+    release = net.signal(net.cell(c.machine+'system_cpu|system_reset~0xsyn')[2]['combout'])
+    need(net.signal(net.cell(base)[2]['d'])==send and
+         net.signal(net.cell(c.cpu+'mem_valid')[2]['combout'])==inv(both(release,send)),
+         'wrong SH-4 request on the retimed DMA issue paths')
+    return {**city_live_read(net,c,clk), 'send':c.send}
+
+
+def city_live_read(net,c,clk):
+    """Check index 0x83 at read address 0x30, with all saved data arbitrary."""
+    from functools import cache
+    b = net.b
+    need(not net.cutpoints, 'unexpected prior cuts in readback proof')
+    net.replicas({c.gdrom+f'trace_index[{i}]' for i in (0,2)},clk)
+    # Order the mux selectors first in the decision diagram. Even copies
+    # retain independent variables until their inputs have been proved.
+    fixed = {c.rel:1,c.valid:1,c.stop:0}
+
+    def selector(name,value):
+        pin = net.cell(name)[2]['q']
+        inverted,wire,driver = net.resolve(pin)
+        need(not inverted and driver==(name,'q') and wire not in net.cutpoints, 'invalid selector output')
+        net.cutpoints[wire] = '!'+name
+        fixed['!'+name] = value
+
+    for i in range(8):
+        name = c.gdrom+f'trace_index[{i}]'
+        selector(name,(0x83>>i)&1)
+        if i in (0,2):
+            selector(name+'~DUPLICATE',(0x83>>i)&1)
+    for i in (37,38,42,43,44,45):
+        name = c.fifo+f'out_payload[{i}]'
+        value = int(i in (38,44,45))
+        selector(name,value)
+        if i in (38,42,43):
+            selector(name+'~DUPLICATE',value)
+    for index in (11,41,73,101,131,160,192):
+        wire = (c.gdrom+'aica_trace|samples_rtl_0|auto_generated|altera_syncram_impl1|'
+                f'ram_block2a{index}_PORTBDATAOUT_bus')
+        need(net.resolve(wire)==(False,wire,None), 'unexpected trace RAM driver')
+        net.cutpoints[wire] = wire
+    net.signal.cache_clear()
+
+    def evaluate(wire,values):
+        @cache
+        def step(i):
+            if i<2:
+                return i
+            name,low,high = b.nodes[i]
+            if name in values:
+                return step(high if values[name] else low)
+            return b.node(name,step(low),step(high))
+        return step(net.signal(wire))
+
+    def stage(name):
+        pins = net.clocked(name,clk)
+        need(net.signal(pins['sclr'])==0 and net.signal(pins['ena'])==1, 'unexpected retimed mux gate')
+        return evaluate(pins['d'],fixed)
+
+    try:
+        # Keep the unrelated profile-history mux unconstrained. During
+        # this read it must have no influence on the final host bit.
+        need(stage(c.readmux)==b.var(c.sample), 'word 3 does not read live trace bit 107')
+        host = net.clocked(c.host,clk,bypass=True)
+        suffix = 'BLOCK_INPUT_MUX_PASSTHROUGH_X89_Y34_N0_I'
+        other = [c.gdrom+'i14327~45xsyn_'+suffix+'33_dff', c.gdrom+'reduce_nor_8~'+suffix+'36_dff',
+                 G+'console|i564~'+suffix+'37_dff']
+        controls = {n:stage(n) for n in other}
+        need(all(v in (0,1) for v in controls.values()) and evaluate(host['d'],controls)==b.var(c.readmux),
+             'another data source overrides the live host read')
+        for pin,level in (('ena',1),('sclr',0)):
+            reg = c.gdrom+'host_other_readdata[14]~'+pin.upper()+'_dff'
+            need(net.signal(host[pin])==b.var(reg) and stage(reg)==level, 'wrong host trace control')
+        return {'sample':c.sample, 'host':c.host, 'reply_bit':11, 'index':0x83,
+                'address':0x30, 'command':c.cmd, 'readmux':c.readmux, 'bank_copies':[c.bank,c.snoop]}
+    finally:
+        net.cutpoints.clear()
+        net.signal.cache_clear()

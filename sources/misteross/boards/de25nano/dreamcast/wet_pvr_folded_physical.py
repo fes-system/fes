@@ -402,3 +402,138 @@ def city_geometry(net, sinks):
         result[source] = {'endpoints':len(sinks[source]),'atoms':total,'tension':int(tension),
                           'mapped_sha256':inventory(atoms)[1]}
     return result
+
+
+class CityLinks:
+    """The host diagnostic and the four changed bus connections on the City fit."""
+    machine, gdrom, vram, _ = LOCAL
+    rel = G+'fabric_reset|sync_regs[1]'
+    ready = G+'controller_sync[1]~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X64_Y27_N0_I6_dff'
+    cmd = 'soc_inst|subsys_periph|fes_gdrom_port|fes_gdrom_port|host_read~0_BLOCK_INPUT_MUX_PASSTHROUGH_X89_Y34_N0_I24_dff'
+    cdc = 'soc_inst|subsys_periph|fes_gdrom_cdc|fes_gdrom_cdc|'
+    fifo = cdc+'cmd_fifo|my_altera_avalon_dc_fifo_cmd_fifo|'
+    reply = (cdc+'rsp_fifo|my_altera_avalon_dc_fifo_rsp_fifo|altera_syncram_component|'
+             'auto_generated|altera_syncram_impl1|ram_block2a')
+    valid, stop = fifo+'out_valid', cdc+'stop_cmd_r'
+    history = gdrom+'boot_history_response~BLOCK_INPUT_MUX_PASSTHROUGH_X89_Y34_N0_I31_dff'
+    sample = gdrom+'aica_trace|live_sample[107]'
+    readmux = gdrom+'i14327~43_BLOCK_INPUT_MUX_PASSTHROUGH_X89_Y34_N0_I38_dff'
+    host = gdrom+'host_other_readdata[11]~.comb'
+    chan = machine+'system_cpu|dmac|channel[1]'
+    bank = machine+'i2072~0_BLOCK_INPUT_MUX_PASSTHROUGH_X64_Y24_N0_I26_dff'
+    snoop = machine+'i2072~0_BLOCK_INPUT_MUX_PASSTHROUGH_X64_Y24_N0_I54_dff'
+    arm = machine+'renderer.snoop_armed'
+    owner = vram+'vram_owner'
+    stream = vram+'stream_taken~DUPLICATE_Duplicate_4'
+    data = {rel, G+'controller_sync[1]', stream, vram+'state.DONE', vram+'single_rvalid'}
+    cpu = machine+'system_cpu|cpu|'
+    cpu_clock = G+'fabric_pll|machine_pll_outclk0'
+    send = cpu+'bus_state.BUS_SEND~RTM_2'
+    issue = {'idle':(send,machine+'c2dma|state.IDLE'), 'transfer':(send,machine+'c2dma|state.TRANSFER'),
+             'channel':(send,machine+'channel0_owner.PVR_DEVICE'), 'dma':(send,machine+'pvr_dma|state.TRANSFER')}
+    mux_pairs = {**issue, 'bank':(chan,bank), 'snoop':(chan,snoop), 'arm':(snoop,arm), 'owner':(ready,owner)}
+    paths = {'release':(rel,cmd), 'live':(sample,readmux), **mux_pairs}
+    roles = {'send':send, 'cmd':cmd, 'sample':sample, 'readmux':readmux, 'bank':bank, 'snoop':snoop, 'arm':arm, 'owner':owner}
+
+    @classmethod
+    def payload(cls, bit):
+        suffix = '~DUPLICATE' if bit in (7,10,43) else ''
+        return cls.fifo+f'out_payload[{bit}]'+suffix
+
+    @classmethod
+    def guards(cls):
+        # The physical cone also has two selector inputs that cancel out
+        # of the active enable equation in the final vendor LUTs.
+        bits = {*range(1,13), 37, 38, 42, 43, 44, 45}
+        return {cls.rel, cls.valid, cls.stop, cls.fifo+'out_payload[43]'} | {cls.payload(i) for i in bits}
+
+
+def city_links(path):
+    c = CityLinks
+    clocks, asyncs, timing = {}, {}, {}
+    roots, outputs = defaultdict(set), defaultdict(set)
+    reply = {c.reply+str(i)+'~reg0' for i in range(32)}
+    pairs = {(role,src,dst) for role,(src,dst) in c.paths.items()}
+    pairs.update(('read',c.cmd,dst) for dst in reply|{c.history})
+    pairs.update(('response',c.readmux,dst) for dst in (c.host,c.reply+'11~reg0'))
+    expected = {(corner,link,kind,src,dst) for link,src,dst in pairs for corner in CORNERS for kind in ('setup','hold')}
+    minimum = {}
+    for row in table(path):
+        tag = row[0]
+        if tag=='path':
+            need(len(row)==10, 'malformed City connection timing row')
+            _,corner,link,kind,src,dst,fc,tc,slack,route = row
+            key = corner,link,kind,src,dst
+            need(key in expected and tc==BUS and fc==(c.cpu_clock if link in c.issue else BUS)
+                 and re.fullmatch(r'[0-9]+\.[0-9]{3}',slack),
+                 'unexpected City connection, clock or slack')
+            expected.remove(key)
+            pts = route.split(';')
+            pin = dst.removesuffix('~reg0')+'|portadatain[0]' if dst in reply else dst+'|d'
+            if link=='owner' and kind=='setup':
+                pin = dst+'|ena'
+            need(pts[:2]==[src,src+'|q'] and pts[-2:]==[pin,dst] and all(pts),
+                 'wrong launch or capture pin on City connection')
+            via = {'release':c.cmd.partition('_BLOCK')[0]+'|datae', 'live':c.gdrom+'i14327~175xsyn|datac',
+                   'bank':c.machine+'pvr_device|datac', 'snoop':c.machine+'pvr_device|datac',
+                   'arm':c.machine+'i2072~1|datad', 'owner':G+'video_memory_reset~0|datad',
+                   'read':c.gdrom+'i14259~0|datac', 'response':c.gdrom+'i14327~46|datad'}
+            if link in c.issue:
+                need(pts[2]==c.cpu+'bus_state~6|datab' and c.cpu+'mem_valid|combout' in pts,
+                     'retimed SEND did not issue through the CPU memory request')
+            else:
+                need(pts[2]==via[link], 'changed City connection input')
+            if link=='response':
+                need(pts[4]==c.host+'|d', 'trace path bypassed host bit 11')
+            if link=='read':
+                need(pts[4] in {c.gdrom+'boot_history_response~'+s+'.comb|d' for s in ('','DUPLICATE')},
+                     'host read misses the boot history selector')
+            if link in c.mux_pairs:
+                timing[corner+'/'+link+'/'+kind] = slack
+            minimum[kind] = min(minimum.get(kind,Decimal(slack)),Decimal(slack))
+            continue
+        need(len(row)>=3 and row[1] in c.roles, 'foreign City connection register')
+        role = row[1]
+        if tag=='clock':
+            typ = 'tennm_ff_hipi' if role in ('cmd','readmux','bank','snoop') else 'tennm_ff'
+            need(row[2:]==[c.roles[role],typ,c.cpu_clock if role=='send' else BUS], 'wrong City register, primitive or clock')
+            keys(clocks,role,row[2],'City clock')
+        elif tag=='async':
+            need(row[2:]==['2673','0'], 'changed physical asynchronous pin or load count')
+            keys(asyncs,role,0,'City async census')
+        else:
+            need((tag=='root' and len(row)==4) or (tag=='out' and len(row)==3), 'malformed City connection cone')
+            found = roots[role] if tag=='root' else outputs[role]
+            edge = '\t'.join(row[2:])
+            need(edge not in found, 'duplicate City connection edge')
+            found.add(edge)
+    need(not expected and clocks==c.roles and set(asyncs)==set(c.roles), 'incomplete City connection proof')
+    for role,terminals in [('cmd',{c.rel,c.valid,c.stop,c.payload(38)}), ('sample',c.data)]:
+        expected_roots = {'clk\t'+CLOCK_ROOT} | {'d\t'+n for n in terminals}
+        if role=='sample':
+            expected_roots.update('ena\t'+n for n in c.guards())
+        need(roots[role]==expected_roots, 'changed City command or sample inputs')
+    need(outputs['cmd']==reply|{c.history} and outputs['sample']=={c.readmux} and
+         outputs['readmux']=={c.host,c.reply+'11~reg0'} and 'd\t'+c.sample in roots['readmux'],
+         'changed GD-ROM reply or live trace fanout')
+    # Bind the complete pin-tagged input and output censuses as well as
+    # the particular paths. The two bank copies share their data inputs.
+    need(roots['bank']==roots['snoop'] and 'd\t'+c.chan in roots['bank'] and c.arm in outputs['snoop'] and
+         {'d\t'+c.ready,'ena\t'+c.ready}<=roots['owner'], 'unrelated City bus path')
+    pinned = {
+        ('in','send'):(59,'eaf3eda2c196d430ae745bfaba904668c842aa4da41303e5207c11d8d9970fd2'),
+        ('out','send'):(2414,'62c63577913a11b7d82160e27ee94dff63a0a67ed207a31765bc17f427ba95a8'),
+        ('in','readmux'):(55,'fa27083a972e1ec06b862b1244922e97777ee05c461c85b034bca603fe6e7b5e'),
+        ('in','bank'):(137,'99302c455b33e555cfd669d1d0f02fc56dc397d9275a9799e9dac9c33487f92e'),
+        ('in','arm'):(124,'177a7e4a22e900a1baff67ef044202057ffe1401f6091c5dd181fc567667242a'),
+        ('in','owner'):(431,'646214730e048323fb0ecdac0a12a60f79992058035f46d54d971c050bc546ec'),
+        ('out','bank'):(9544,'760865982fdbe307f8d5969887090a30f7c8cc93b3979542442ee72ed195fe40'),
+        ('out','snoop'):(10613,'d26cb76857e0ffd776a92f8b662b6aee68070bb43e43423cb631c206ba17dd47'),
+        ('out','arm'):(10077,'fafc765812df4d3f298b5eb1f8a63b2a2e89f8900c5aad5dcf13e1d5914f0361'),
+        ('out','owner'):(9291,'3701a926ff9c262cc06e9eb9c5c0fb730c0a2aeb87619d7732bd26bce21fb4e5'),
+    }
+    for (direction,role),digest in pinned.items():
+        need(inventory((roots if direction=='in' else outputs)[role])==digest, 'changed City '+role+' cone')
+    return {'registers':clocks, 'async_loads':sum(asyncs.values()), 'controller':c.ready, 'mux_slack_ns':timing,
+            'reply_bits':len(reply), 'paths':len(pairs)*2*len(CORNERS),
+            'minimum_ns':{k:str(v) for k,v in minimum.items()}}

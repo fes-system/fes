@@ -44,6 +44,52 @@ def fixture(nodes, role, count=1):
 
 
 class WetPvrNative(unittest.TestCase):
+    def test_city_common_report_uses_exact_issued_and_local_paths(self):
+        from boards.de25nano.dreamcast import signoff as s
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import CityLinks as c, CORNERS
+
+        seen = {s.PVR_MACHINE+'renderer.select_'+client for client in ('direct','port','scene','texture','writer')}
+        grants = {c.bank:seen, c.snoop:seen}
+        slacks = {corner+'/'+link+'/'+kind:'0.101' for corner in CORNERS for link in c.mux_pairs
+                  for kind in ('setup','hold')}
+        links = {'registers':c.roles, 'controller':c.ready, 'paths':360, 'reply_bits':32,
+                 'async_loads':0, 'mux_slack_ns':slacks}
+        paths = s.city_bus_timings(links,grants)
+        self.assertEqual(len(paths),32)
+        self.assertEqual(s.city_bus_timings(None,grants),{})
+        for corner in CORNERS:
+            for src,dst in c.issue.values():
+                self.assertEqual(paths[corner,dst,'-to','setup'],(src,dst,'0.101',s.CPU,s.BUS))
+            self.assertEqual(paths[corner,c.snoop,'-from','hold'],(c.snoop,c.arm,'0.101',s.BUS,s.BUS))
+            self.assertEqual(paths[corner,c.owner,'-to','hold'],(c.ready,c.owner,'0.101',s.BUS,s.BUS))
+        for change in ({'async_loads':1}, {'controller':s.CONTROLLER_READY}, {'reply_bits':31},
+                       {'paths':359}, {'registers':c.roles|{'sample':c.host}}, {'mux_slack_ns':{}}):
+            with self.subTest(change=change), self.assertRaises(s.a.BuildError):
+                s.city_bus_timings(links|change,grants)
+        with self.assertRaises(s.a.BuildError):
+            s.city_bus_timings(links,{c.bank:seen})
+        with self.assertRaises(s.a.BuildError):
+            s.review_reports(None,True,wet=False,city_links=links)
+
+    def test_city_link_review_rejects_split_clock_and_wrong_trace_bit(self):
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import CityLinks as c, BUS, city_links
+
+        with TemporaryDirectory() as work:
+            path = Path(work)/'links.tsv'
+            for row,msg in [
+                (['clock','send',c.send,'tennm_ff',BUS], 'primitive or clock'),
+                (['clock','sample',c.sample.replace('[107]','[106]'),'tennm_ff',BUS], 'primitive or clock'),
+                (['async','sample','2673','1'], 'asynchronous pin'),
+                (['root','cmd','d',c.rel,'extra'], 'malformed'),
+                (['clock','send',c.send,'tennm_ff',c.cpu_clock], 'incomplete')]:
+                path.write_text('\t'.join(row)+'\n')
+                with self.subTest(row=row), self.assertRaisesRegex(ValueError,msg):
+                    city_links(path)
+            edge = '\t'.join(['out','readmux',c.host])+'\n'
+            path.write_text(edge*2)
+            with self.assertRaisesRegex(ValueError,'duplicate'):
+                city_links(path)
+
     def test_city_uses_both_exact_reset_rows_only_on_its_own_fit(self):
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import CITY_ADVISORIES
         rows = [list(row) for row in CITY_ADVISORIES]

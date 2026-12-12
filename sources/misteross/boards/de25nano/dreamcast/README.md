@@ -291,6 +291,16 @@ Holly edge before the first observation, even with arbitrary power-up
 values in the synchronous reset receivers. The no-advisory 6d fit and
 the single-advisory c2cc fit keep their own source and topology checks.
 
+The City readback proof follows the synchronous GD-ROM command to the
+boot-history selector and all 32 reply bits. Writing `0x80` to the trace
+selector captures the live sample. Reading word 3 at index `0x83` must
+then return the system read-valid flag on bit 11. The proof leaves the
+saved trace RAM contents arbitrary. It also checks both port bank copies,
+the snoop, the VRAM owner and the retimed SH-4 SEND logic against 32
+matching worst paths in the main timing report. The independent check
+requires 360 setup and hold measurements and no asynchronous loads on
+the eight selected registers.
+
 On the 6d area fit, Quartus retimes AICA frame route bit 0 of lane 1. Its
 package review checks the 16 × 9 register-transfer functions on a final
 Verilog export, including simultaneous MMIO writes and frame capture. It
