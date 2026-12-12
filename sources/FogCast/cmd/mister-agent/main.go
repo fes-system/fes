@@ -306,7 +306,8 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 		}
 	}
 	active := status.OK && status.Error == nil && status.State == "running_development" && status.Execution == "development" && instance != "" && status.Generation != nil && *status.Generation != 0
-	idle := status.OK && status.Error == nil && status.State == "idle" && status.ActivePackage == nil && status.Generation == nil && instance != ""
+	idle := status.OK && status.State == "idle" && status.ActivePackage == nil && status.Generation == nil && instance != "" &&
+		(status.Error == nil || status.RecoveredDreamcastIdle())
 	observation := input.CoreObservation{Active: active, IdleConfirmed: idle, Keyboard: keyboard}
 	if active || idle {
 		observation.RuntimeInstance = instance
