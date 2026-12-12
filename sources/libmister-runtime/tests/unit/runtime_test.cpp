@@ -3118,35 +3118,101 @@ int main(int argc, char** argv)
 		req.persona = "zx81";
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 		assert(shell.active_persona == "zx81" && shell.core_running && !shell.window_open);
+		assert(f.runtime.status().state == State::running_development);
+		const std::uint64_t zx81_gen = f.runtime.status().generation;
+		assert(zx81_gen > 0 && f.runtime.status().core == "fes.zx81" && f.runtime.status().system == "zx81");
+		assert(f.runtime.status().capabilities.media_units.size() == 1);
+		const std::string instance_id = f.runtime.status().runtime_instance;
+		assert(f.runtime.SetKeyboardHid(instance_id, std::string(64, 'c'), zx81_gen, {}).ok());
+		assert(f.hardware.keyboard_hid_calls == 1);
+		assert(f.runtime.SetController(std::string(64, 'c'), zx81_gen, 0, 1, 0).ok());
+		assert(f.hardware.controller_calls == 1);
+		{
+			char dir_tmpl[] = "/tmp/fes-pr-rt-XXXXXX";
+			char* dir = mkdtemp(dir_tmpl);
+			assert(dir != nullptr);
+			const std::string tape = std::string(dir) + "/test.p";
+			{
+				std::ofstream out(tape, std::ios::binary);
+				out << std::string(64, 'x');
+				assert(out.good());
+			}
+			assert(f.runtime.InsertMedia(tape, std::string(64, 'c'), zx81_gen, 0, 64).ok());
+			assert(f.hardware.insert_media_calls == 1);
+			assert(f.runtime.EjectMedia(std::string(64, 'c'), zx81_gen, 0).ok());
+			assert(f.hardware.eject_media_calls == 1);
+			unlink(tape.c_str());
+			rmdir(dir);
+		}
 
 		req.action = mister::HdmiPrShellAction::switch_persona;
 		req.persona = "486sx";
 		req.requires_hps_window = true;
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 		assert(shell.active_persona == "486sx" && shell.window_open && shell.hot_swap_count == 2);
+		assert(f.runtime.status().state == State::running_development);
+		const std::uint64_t pc_gen = f.runtime.status().generation;
+		assert(pc_gen > zx81_gen && f.runtime.status().core == "fes.pc386");
+		assert(f.runtime.SendMouseRelative(std::string(64, 'c'), pc_gen, 4, -2, 1).ok());
+		assert(f.hardware.mouse_calls == 1);
+
+		// Async input fault while a PR persona is running recovers via StopHdmiPrShellToIdle
+		// (keeping persistent HDMI scanout alive instead of LoadIdle).
+		const int idle_before_shell_fault = f.hardware.idle_calls;
+		const int stop_idle_before_fault = f.hardware.hdmi_pr_shell_stop_to_idle_calls;
+		f.hardware.ReportFault(pc_gen, {ErrorCode::io_failed, "pr bridge fault", "input"});
+		for (int i = 0; i < 100 && f.runtime.status().state != State::idle; ++i) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		assert(f.runtime.status().state == State::idle);
+		assert(f.hardware.hdmi_pr_shell_stop_to_idle_calls == stop_idle_before_fault + 1);
+		assert(f.hardware.idle_calls == idle_before_shell_fault);
+
+		// Re-switch and verify Stop() tears down active running PR persona cleanly.
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(f.runtime.status().state == State::running_development);
+		const int shut_before_stop = f.hardware.hdmi_pr_shell_shutdown_calls;
+		assert(f.runtime.Stop().ok());
+		assert(f.hardware.hdmi_pr_shell_shutdown_calls == shut_before_stop + 1);
+		assert(f.runtime.status().state == State::idle && f.hardware.idle_calls == idle_before_shell_fault + 1);
+
+		// Re-start for explicit stop_to_idle -> shutdown assertions.
+		req = {};
+		req.action = mister::HdmiPrShellAction::start;
+		req.bundle_path = "/tmp/pr-shell";
+		req.package_id = std::string(64, 'c');
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "zx81";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 
 		req = {};
 		req.action = mister::HdmiPrShellAction::stop_to_idle;
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 		assert(shell.active_persona == "idle" && !shell.window_open && !shell.core_running);
+		assert(f.runtime.status().state == State::idle);
 
 		// Shutdown restores prior DE25 MENU via LoadIdle().
+		const int shut_before_explicit = f.hardware.hdmi_pr_shell_shutdown_calls;
+		const int idle_before_explicit = f.hardware.idle_calls;
 		req.action = mister::HdmiPrShellAction::shutdown;
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
-		assert(!shell.active && f.hardware.hdmi_pr_shell_shutdown_calls == 1);
-		assert(f.hardware.idle_calls == 1);
+		assert(!shell.active && f.hardware.hdmi_pr_shell_shutdown_calls == shut_before_explicit + 1);
+		assert(f.hardware.idle_calls == idle_before_explicit + 1);
 		assert(f.runtime.status().state == State::idle);
 		// Shutdown while inactive is idempotent.
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
-		assert(f.hardware.hdmi_pr_shell_shutdown_calls == 1);
+		assert(f.hardware.hdmi_pr_shell_shutdown_calls == shut_before_explicit + 1);
 
 		// Tier-1 -> Tier-2 handoff: LoadCore automatically tears down active shell before loading.
 		req = {};
 		req.action = mister::HdmiPrShellAction::start;
 		req.bundle_path = "/tmp/pr-shell";
+		const int shut_before_handoff = f.hardware.hdmi_pr_shell_shutdown_calls;
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 		assert(f.runtime.LoadCore("/tmp/core", std::string(64, 'a')).ok());
-		assert(f.hardware.hdmi_pr_shell_shutdown_calls == 2);
+		assert(f.hardware.hdmi_pr_shell_shutdown_calls == shut_before_handoff + 1);
 		assert(f.hardware.core_calls == 1);
 		assert(f.runtime.Stop().ok());
 

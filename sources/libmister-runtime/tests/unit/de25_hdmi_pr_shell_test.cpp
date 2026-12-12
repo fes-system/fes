@@ -9,12 +9,16 @@
 #include "native/de25_hdmi_pr_shell_session.hpp"
 #include "native/de25_hps_window.hpp"
 #include "native/fes_gp.hpp"
+#include "native/generated/fes_application.hpp"
+#include "native/generated/fes_computer.hpp"
 #include "native/generated/fes_de25_hps_window.hpp"
 #include "native/generated/fes_de25_pr_control.hpp"
+#include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/linux/de25_fpga_manager.hpp"
 #include "native/linux/de25_menu.hpp"
 #include "native/linux/de25_pr_bridge_mmio.hpp"
+#include "native/linux/menu_window.hpp"
 #include "native/linux/mmio.hpp"
 #include "native/sha256.hpp"
 
@@ -808,10 +812,53 @@ struct StubWindowOps final : De25WindowOperations {
 	}
 	Error Info(int, De25WindowGrant* out) override { *out = grant; return {}; }
 	Error DuplicateForCapture(int, int* fd) override { *fd = 99; return {}; }
-	Error Grant(int, std::uint64_t, std::uint64_t, int* r) override { *r = next++; return {}; }
-	Error Map(int, std::size_t, void**) override { return {ErrorCode::io_failed, "unused", "test"}; }
-	void Unmap(void*, std::size_t) override {}
-	Error Revoke(int) override { ++revokes; return {}; }
+	Error Grant(int, std::uint64_t offset, std::uint64_t bytes, int* r) override
+	{
+		const int handle = next++;
+		regions[handle] = {offset, bytes};
+		*r = handle;
+		return {};
+	}
+	Error Map(int handle, std::size_t size, void** ptr) override
+	{
+		std::vector<unsigned char>& buf = mapped_buffers[handle];
+		buf.assign(size, 0xa5); // Non-sentinel proves ZeroPc386GuestMemory cleared RAM/VRAM.
+		ptrs[buf.data()] = handle;
+		*ptr = buf.data();
+		return {};
+	}
+	void Unmap(void* p, std::size_t) override
+	{
+		auto it = ptrs.find(p);
+		if (it != ptrs.end()) {
+			const int handle = it->second;
+			const auto reg = regions.find(handle);
+			if (reg != regions.end() && mapped_buffers.count(handle)) {
+				const auto& buf = mapped_buffers[handle];
+				bool all_zero = true;
+				for (unsigned char b : buf) {
+					if (b != 0) { all_zero = false; break; }
+				}
+				recorded_zero_regions.push_back({reg->second.first, reg->second.second, all_zero});
+			}
+			ptrs.erase(it);
+		}
+	}
+	Error Revoke(int handle) override
+	{
+		++revokes;
+		mapped_buffers.erase(handle);
+		regions.erase(handle);
+		return {};
+	}
+	struct RecordedRegion {
+		std::uint64_t offset, bytes;
+		bool all_zero;
+	};
+	std::map<int, std::pair<std::uint64_t, std::uint64_t>> regions;
+	std::map<int, std::vector<unsigned char>> mapped_buffers;
+	std::map<void*, int> ptrs;
+	std::vector<RecordedRegion> recorded_zero_regions;
 	Error Release(int) override
 	{
 		// Verify fes_pr_control is FROZEN when releasing the HPS window!
@@ -952,6 +999,252 @@ void SessionLifecycleTests()
 	std::cout << "De25HdmiPrShellSession lifecycle & frozen window grant/release pass\n";
 }
 
+void PersonaDriverTests()
+{
+	struct PersonaMockBridge final : Mmio {
+		std::uint32_t gpo = 0x80000000u;
+		bool ack = false;
+		std::uint16_t abi_tag = FesComputerAbiTag;
+		std::uint16_t abi_minor = 1;
+		std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 |
+			FesComputerCapabilityKeyboardEvents | FesComputerCapabilityMouseRelative |
+			FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMemoryHpsDdr |
+			FesComputerCapabilityVideoSessionDisplay | FesComputerCapabilityMediaAtaDisk |
+			FesComputerCapabilityPersistenceWords | FesComputerCapabilityRtcWallClock |
+			FesComputerCapabilityPc386Machine | FesComputerCapabilityMediaPcFloppy;
+		std::uint32_t build_lo = 0xc0030003u;
+		bool running = false;
+		bool wall_clock_set = false;
+		std::uint16_t wall_clock_year = 0;
+		bool menu_control_seen = false;
+		bool keyboard_matrix_seen = false;
+		bool buttons_seen = false;
+		std::uint16_t last_buttons = 0;
+
+		Error Read32(std::uint32_t addr, std::uint32_t* val) override
+		{
+			const std::uint32_t off = addr - De25ComputerCpuBase;
+			if (off == 0x00u) { *val = gpo; return {}; }
+			if (off == 0x08u) { *val = 0x7u; return {}; }
+			if (off != 0x04u) { *val = 0; return {}; }
+			const std::uint8_t opcode = static_cast<std::uint8_t>((gpo & FesComputerOpcodeMask) >> 24);
+			const std::uint8_t index = static_cast<std::uint8_t>((gpo & FesComputerIndexMask) >> 16);
+			const std::uint16_t arg = static_cast<std::uint16_t>(gpo & FesComputerArgumentMask);
+			std::uint16_t rsp = 0;
+			bool err = false;
+			if (opcode == FesComputerOpcodeIdentity) {
+				if (index == FesComputerIdentityMagic0Index) rsp = static_cast<std::uint16_t>(FesComputerIdentityMagic0);
+				else if (index == FesComputerIdentityMagic1Index) rsp = static_cast<std::uint16_t>(FesComputerIdentityMagic1);
+				else if (index == FesComputerIdentityTransportMajorIndex) rsp = static_cast<std::uint16_t>(FesComputerTransportMajor);
+				else if (index == FesComputerIdentityTransportMinorIndex) rsp = static_cast<std::uint16_t>(FesComputerTransportMinor);
+				else if (index == FesComputerIdentityAbiTagIndex) rsp = abi_tag;
+				else if (index == FesComputerIdentityAbiMajorIndex) rsp = 1;
+				else if (index == FesComputerIdentityAbiMinorIndex) rsp = abi_minor;
+				else if (index == FesComputerIdentityCapabilitiesIndex) rsp = static_cast<std::uint16_t>(caps);
+				else if (index == FesComputerIdentityCapabilitiesHighIndex && abi_tag == FesComputerAbiTag)
+					rsp = static_cast<std::uint16_t>(caps >> 16);
+				else if (index >= FesComputerIdentityBuildIDStartIndex && index < FesComputerIdentityBuildIDStartIndex + 6) rsp = 0;
+				else if (index == FesComputerIdentityBuildIDStartIndex + 6)
+					rsp = static_cast<std::uint16_t>(((build_lo >> 24) & 0xffu) | (((build_lo >> 16) & 0xffu) << 8));
+				else if (index == FesComputerIdentityBuildIDStartIndex + 7)
+					rsp = static_cast<std::uint16_t>(((build_lo >> 8) & 0xffu) | ((build_lo & 0xffu) << 8));
+				else err = true;
+			} else if (opcode == FesComputerOpcodeExecution && index == FesComputerControlIndex) {
+				if (arg == FesComputerExecutionHoldReset) running = false;
+				else if (arg == FesComputerExecutionRelease) running = true;
+				else err = true;
+			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeMediaInfo) {
+				const std::uint8_t field = index & 7u;
+				if (field == FesComputerMediaInfoMinLoField) rsp = 1;
+				else if (field == FesComputerMediaInfoMaxLoField) rsp = 16384;
+				else if (field == FesComputerMediaInfoChunkMaxField) rsp = FesComputerMediaChunkMaxBytes;
+				else if (field == FesComputerMediaInfoStateField) rsp = FesComputerMediaStateEmpty;
+			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeDiskInfo) {
+				if (index == 0) rsp = static_cast<std::uint16_t>(FesComputerAtaDiskMinBytes & 0xffffu);
+				else if (index == 1) rsp = static_cast<std::uint16_t>(FesComputerAtaDiskMinBytes >> 16);
+				else if (index == 2) rsp = static_cast<std::uint16_t>(FesComputerAtaDiskMaxBytes & 0xffffu);
+				else if (index == 3) rsp = static_cast<std::uint16_t>(FesComputerAtaDiskMaxBytes >> 16);
+				else if (index == 4) rsp = FesComputerAtaDiskChunkSectors;
+				else if (index == 5) rsp = FesComputerMediaStateEmpty;
+			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeDataInfo) {
+				const std::uint16_t vals[] = {FesComputerPc386MachineWordCount, FesComputerPc386MachineTag, 1, 0};
+				rsp = index < 4 ? vals[index] : 0;
+			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeWallClock) {
+				if (index == FesComputerWallClockYearWord) wall_clock_year = arg;
+				wall_clock_set = true;
+			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeMenuControl) {
+				menu_control_seen = true;
+			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeControllerButtons) {
+				buttons_seen = true;
+				last_buttons = arg;
+			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeKeyboardHid) {
+				keyboard_matrix_seen = true;
+			} else if (abi_tag == FesGpAbiTag && opcode == FesGpOpcodeDataInfo) {
+				const std::uint16_t vals[] = {FesGpPongProgressWordCount, FesGpPongProgressTag, 1, 0};
+				rsp = index < 4 ? vals[index] : 0;
+			} else if (opcode == FesGpOpcodeButtons) {
+				buttons_seen = true;
+				last_buttons = arg;
+				rsp = (abi_tag == FesApplicationAbiTag) ? 0 : arg;
+			} else {
+				err = true;
+			}
+			*val = FesComputerSignature | (ack ? FesComputerAckMask : 0u) | (err ? FesComputerErrorMask : 0u) | rsp;
+			return {};
+		}
+
+		Error Write32(std::uint32_t addr, std::uint32_t val) override
+		{
+			if (addr != De25ComputerCpuBase) return {ErrorCode::io_failed, "bad write", "test"};
+			gpo = val;
+			ack = (val & FesComputerRequestMask) != 0;
+			return {};
+		}
+	};
+
+	BundleDir b;
+	b.specs.push_back({"pong", "fes.pong", "persona_pong.rbf", 0xc0030004u, "pong-persona-bytes"});
+	b.specs.push_back({"riscv", "fes.riscv", "persona_riscv.rbf", 0xc0030005u, "riscv-persona-bytes"});
+	b.Materialize();
+	std::unique_ptr<De25HdmiPrShellBundle> bundle;
+	assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	std::array<std::uint32_t, 4> build_words{};
+	assert(bundle->ControlBuildWords(&build_words).ok());
+
+	const char* tmp = std::getenv("TMPDIR");
+	std::string pattern = (tmp && *tmp ? tmp : "/tmp");
+	pattern += "/fes-pr-drv-XXXXXX";
+	std::vector<char> root_buf(pattern.begin(), pattern.end());
+	root_buf.push_back('\0');
+	const std::string root = mkdtemp(root_buf.data());
+	De25FpgaTestPaths paths{
+		root + "/config", root + "/firmware", root + "/state", root + "/search",
+		root + "/lease", root + "/record", root + "/notes", root + "/lib-fw", {}
+	};
+	for (const auto& p : {paths.config, paths.config + "/device-tree", paths.config + "/device-tree/overlays",
+		paths.firmware, paths.default_firmware})
+		assert(!mkdir(p.c_str(), 0700));
+	Put(paths.state, "unknown\n");
+	Put(paths.search, "\n");
+	Put(paths.notes, "test kernel notes");
+	Put(paths.record,
+		"{\"classification\":\"de25-owner-candidate\",\"kernel\":\"6.12.11-fes-de25-owner\","
+		"\"programming_contract\":\"de25-hps-first-retained-v1\","
+		"\"kernel_notes_sha256\":\"" + ShaHex("test kernel notes") + "\","
+		"\"hdmi_pr_shell_contract\":\"de25-hdmi-pr-shell-v1\"}");
+	assert(!chmod(paths.record.c_str(), 0644));
+	int lease = open(paths.lease.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	assert(lease >= 0 && !flock(lease, LOCK_EX | LOCK_NB));
+
+	Time clk;
+	mister_test::de25_pr::Endpoint endpoint;
+	SessionMmioOps mmio_ops(endpoint);
+	SessionOps ops(paths, clk, endpoint);
+	ops.startup = &mmio_ops;
+	ops.expected_base = b.shell_bytes;
+	ops.expected_persona = b.specs[0].bytes;
+	ops.loaded_hw_persona = b.specs[0].hardware_id;
+	ops.control_build_id = bundle->control_build_id;
+	mister_test::de25_menu::Operations menu_ops;
+	LinuxDe25Menu menu(clk, menu_ops);
+	LinuxDe25FpgaManager fpga(clk, lease, paths, ops, &menu);
+	StubScanout scanout;
+	StubWindowOps win_ops(endpoint, build_words);
+	De25HpsWindow window(win_ops);
+	DiskWindow disk_window(window);
+
+	PersonaMockBridge phys_gp;
+	De25PrBridgeMmio bridge_gp(phys_gp);
+	FesGp gp(bridge_gp, clk, FesGpTransport::de25_pr_bridge);
+	FesGpCoreDriver drv(gp);
+	De25HdmiPrShellSession session(clk, fpga, scanout, &window, &gp, &drv, &disk_window);
+
+	assert(session.Start(*bundle, clk.NowMs() + 500).ok());
+
+	// 1. Discover failure on build_id mismatch & missing HPS window.
+	{
+		const auto* p486 = bundle->FindPersona("486sx");
+		CoreDescriptor bad_desc;
+		assert(DiscoverDe25PrPersonaDescriptor(gp, *p486, false, clk.NowMs() + 500, &bad_desc).code == ErrorCode::invalid_request);
+		phys_gp.build_lo = 0xdeadbeefu;
+		assert(DiscoverDe25PrPersonaDescriptor(gp, *p486, true, clk.NowMs() + 500, &bad_desc).code == ErrorCode::core_mismatch);
+		phys_gp.build_lo = 0xc0030003u;
+	}
+
+	// 2. 486sx persona with HPS window: Identify + RAM/VRAM zeroing + RTC + Start, NO MenuControl!
+	ops.expected_persona = b.specs[2].bytes;
+	ops.loaded_hw_persona = b.specs[2].hardware_id;
+	std::uint16_t caps = 0;
+	CoreDescriptor active_desc;
+	std::uint32_t caps32 = 0;
+	assert(session.SwitchPersona("486sx", true, clk.NowMs() + 500, &caps, &active_desc, &caps32).ok());
+	assert(!phys_gp.menu_control_seen);
+	assert(phys_gp.running && phys_gp.wall_clock_set && phys_gp.wall_clock_year >= kWallClockSyncedFloorYear);
+	assert(drv.Pc386MachineCapable() && drv.AtaDiskCapable() && drv.PcFloppyCapable() && drv.WallClockCapable());
+	assert(active_desc.core.id == "fes.pc386" && active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 1);
+	assert(!win_ops.recorded_zero_regions.empty());
+	for (const auto& reg : win_ops.recorded_zero_regions) assert(reg.all_zero);
+	assert(session.ActiveDescriptor(&active_desc));
+
+	// 3. zx81 persona: media unit 0 discovered, keyboard HID works.
+	ops.expected_persona = b.specs[1].bytes;
+	ops.loaded_hw_persona = b.specs[1].hardware_id;
+	phys_gp.abi_tag = FesComputerAbiTag;
+	phys_gp.abi_minor = 0;
+	phys_gp.caps = 0x680fu;
+	phys_gp.build_lo = 0xc0030002u;
+	phys_gp.ack = false;
+	assert(session.SwitchPersona("zx81", false, clk.NowMs() + 500, &caps, &active_desc, &caps32).ok());
+	assert(caps32 == 0x680fu && drv.TapeWriteCapable() && drv.media_units().size() == 1);
+	assert(drv.media_units()[0].unit == 0 && drv.media_units()[0].max_bytes == 16384);
+	KeyboardHidRows rows{};
+	rows[1] = 1u;
+	assert(drv.SetKeyboardHid(rows, clk.NowMs() + 500).ok() && phys_gp.keyboard_matrix_seen);
+
+	// 4. pong (fes.simple-game) & riscv (fes.application): gamepad SetButtons works.
+	ops.expected_persona = b.specs[3].bytes;
+	ops.loaded_hw_persona = b.specs[3].hardware_id;
+	phys_gp.abi_tag = FesGpAbiTag;
+	phys_gp.abi_minor = 0;
+	phys_gp.caps = 0x000fu;
+	phys_gp.build_lo = 0xc0030004u;
+	phys_gp.ack = false;
+	phys_gp.buttons_seen = false;
+	assert(session.SwitchPersona("pong", false, clk.NowMs() + 500, &caps, &active_desc, &caps32).ok());
+	assert(active_desc.abi.id == FesGpABIID);
+	CoreDriverContext ctx;
+	ctx.descriptor = &active_desc;
+	ctx.expected_core = "fes.pong";
+	assert(drv.SetButtons(ctx, FesGpButtonUp, clk.NowMs() + 500).error.ok());
+	assert(phys_gp.buttons_seen && phys_gp.last_buttons == FesGpButtonUp);
+
+	ops.expected_persona = b.specs[4].bytes;
+	ops.loaded_hw_persona = b.specs[4].hardware_id;
+	phys_gp.abi_tag = FesApplicationAbiTag;
+	phys_gp.abi_minor = 0;
+	phys_gp.caps = 0x0003u;
+	phys_gp.build_lo = 0xc0030005u;
+	phys_gp.ack = false;
+	phys_gp.buttons_seen = false;
+	assert(session.SwitchPersona("riscv", false, clk.NowMs() + 500, &caps, &active_desc, &caps32).ok());
+	assert(active_desc.abi.id == FesApplicationABIID);
+	ctx.expected_core = "fes.riscv";
+	assert(drv.SetButtons(ctx, FesGpButtonStart, clk.NowMs() + 500).error.ok());
+	assert(phys_gp.buttons_seen && phys_gp.last_buttons == FesGpButtonStart);
+
+	// 5. StopToIdle clears ActiveDescriptor and returns idle.
+	ops.expected_persona = b.specs[0].bytes;
+	ops.loaded_hw_persona = b.specs[0].hardware_id;
+	assert(session.StopToIdle(clk.NowMs() + 500).ok());
+	assert(!session.ActiveDescriptor(&active_desc));
+	assert(session.Shutdown(clk.NowMs() + 500).ok());
+
+	close(lease);
+	std::string cmd = "rm -rf -- '" + root + "'";
+	assert(!std::system(cmd.c_str()));
+	std::cout << "De25HdmiPrShellSession persona driver bring-up & discovery pass\n";
+}
+
 } // namespace
 
 int main()
@@ -959,6 +1252,7 @@ int main()
 	BundleValidationTests();
 	BridgeMmioAndGpTests();
 	SessionLifecycleTests();
+	PersonaDriverTests();
 	std::cout << "de25_hdmi_pr_shell_test: passed\n";
 	return 0;
 }

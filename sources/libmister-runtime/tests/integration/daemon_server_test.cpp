@@ -1625,11 +1625,30 @@ void TestHdmiPrShellSocketLifecycleAndTier2Handoff()
 
 	r = rpc(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"486sx","requires_hps_window":true})");
 	Contains(r.line, "\"ok\":true");
+	Contains(r.line, "\"state\":\"running_development\"");
 	Contains(r.line, "\"active_persona\":\"486sx\"");
 	Contains(r.line, "\"window_open\":true");
+	Contains(r.line, "\"fes.mouse.relative\"");
+	Contains(r.line, "\"generation\":1");
+
+	r = rpc(R"({"protocol":2,"operation":"send_mouse_relative","package_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","expected_generation":1,"dx":5,"dy":-3,"buttons":1})");
+	Contains(r.line, "\"ok\":true");
+	assert(fixture.hardware.mouse_calls == 1);
+
+	r = rpc(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"zx81","requires_hps_window":false})");
+	Contains(r.line, "\"ok\":true");
+	Contains(r.line, "\"generation\":2");
+	Contains(r.line, "\"fes.keyboard.hid\"");
+	r = rpc(R"({"protocol":2,"operation":"set_keyboard_hid","runtime_instance":")" + fixture.runtime.status().runtime_instance + R"(","package_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","expected_generation":2,"rows":[0,2,0,0,0,0,0,0,0]})");
+	Contains(r.line, "\"ok\":true");
+	assert(fixture.hardware.keyboard_hid_calls == 1);
+	r = rpc(R"({"protocol":2,"operation":"set_controller","package_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","expected_generation":2,"port":0,"buttons":16,"keypad":0})");
+	Contains(r.line, "\"ok\":true");
+	assert(fixture.hardware.controller_calls == 1);
 
 	r = rpc(R"({"protocol":2,"operation":"hdmi_pr_shell_stop_to_idle"})");
 	Contains(r.line, "\"ok\":true");
+	Contains(r.line, "\"state\":\"idle\"");
 	Contains(r.line, "\"active_persona\":\"idle\"");
 	Contains(r.line, "\"window_open\":false");
 

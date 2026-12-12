@@ -474,6 +474,100 @@ HardwareResult NativeHardware::QuiesceIdleForPersistentShell()
     return {{}, quiesced.mutation_attempted || released.mutation_attempted, ""};
 }
 
+FesGpCoreDriver* NativeHardware::ActiveFesGpDriver() const
+{
+	if (active_driver_ == nullptr) return nullptr;
+	if (active_driver_ != fes_gp_driver_ &&
+		(pr_shell_driver_ == nullptr || active_driver_ != pr_shell_driver_))
+		return nullptr;
+	return dynamic_cast<FesGpCoreDriver*>(active_driver_);
+}
+
+Error NativeHardware::AttachPersistentShellDriver(CoreDriver* driver,
+	const CoreDescriptor& descriptor, std::uint64_t generation)
+{
+	if (driver == nullptr)
+		return {ErrorCode::invalid_request, "missing PR shell driver", "admission"};
+	const std::uint64_t deadline = Deadline(clock_, timeouts_.core_io_ms);
+	Error stopped = StopInput(deadline);
+	if (!stopped.ok()) return WithPhase(stopped, "input");
+	ForgetMediaData();
+	ForgetAtaDisk();
+	ForgetPc386Floppies();
+	keyboard_pending_ = false;
+	has_active_input_recipe_ = false;
+
+	pr_shell_descriptor_.reset(new CoreDescriptor(descriptor));
+	active_driver_ = driver;
+	active_context_ = {};
+	active_context_.descriptor = pr_shell_descriptor_.get();
+	active_context_.expected_core = descriptor.core.id;
+	active_context_.generation = generation;
+	active_context_.report_fault = [this](std::uint64_t fault_gen, Error fault_err) {
+		ForwardInputFault(fault_gen, std::move(fault_err));
+	};
+
+	if (RequiresFesGamepad(descriptor)) {
+		const InputRecipe recipe = GamepadRecipe(ProgrammingProfile::fes_gp_v1);
+		auto identity_verified = std::make_shared<std::atomic<bool>>(true);
+		auto input_delivery_enabled = std::make_shared<std::atomic<bool>>(true);
+		CoreDriver* const input_driver = driver;
+		CoreDriverContext input_context = active_context_;
+		Error error = input_.Open(input_identity_, recipe, deadline,
+			[input_driver, input_context, identity_verified, input_delivery_enabled](
+				std::uint16_t map, std::uint64_t write_deadline) {
+				if (!identity_verified->load() ||
+					(map != 0 && !input_delivery_enabled->load()))
+					return Error{};
+				return input_driver->SetButtons(input_context, map, write_deadline).error;
+			});
+		if (!error.ok()) {
+			active_driver_ = nullptr;
+			active_context_ = {};
+			pr_shell_descriptor_.reset();
+			return CoreIoError(error, "input");
+		}
+		input_open_ = true;
+		input_identity_verified_ = identity_verified;
+		input_delivery_enabled_ = input_delivery_enabled;
+		error = input_.Neutralize(deadline);
+		if (error.ok()) {
+			error = input_.Start(generation,
+				[this](std::uint64_t fault_gen, Error fault_err) {
+					ForwardInputFault(fault_gen, std::move(fault_err));
+				});
+		}
+		if (!error.ok()) {
+			(void)StopInput(Deadline(clock_, timeouts_.core_io_ms));
+			active_driver_ = nullptr;
+			active_context_ = {};
+			pr_shell_descriptor_.reset();
+			return CoreIoError(error, "input");
+		}
+		active_input_recipe_ = recipe;
+		has_active_input_recipe_ = true;
+	}
+	return {};
+}
+
+Error NativeHardware::DetachPersistentShellDriver(std::uint64_t deadline_ms)
+{
+	const Error input_err = StopInput(deadline_ms);
+	const Error floppy_err = FlushPc386FloppySaves();
+	ForgetPc386Floppies();
+	ForgetMediaData();
+	ForgetAtaDisk();
+	if (active_driver_ == pr_shell_driver_) {
+		active_driver_ = nullptr;
+		active_context_ = {};
+	}
+	pr_shell_descriptor_.reset();
+	keyboard_pending_ = false;
+	has_active_input_recipe_ = false;
+	if (!input_err.ok()) return WithPhase(input_err, "input");
+	return floppy_err;
+}
+
 void NativeHardware::SetFaultSink(HardwareFaultSink* sink)
 {
 	std::lock_guard<std::mutex> lock(fault_sink_mutex_);
@@ -530,8 +624,7 @@ Error NativeHardware::FlushSave()
 		}
 		if (!error.ok()) return WithPhase(error, "media_data");
 	}
-	auto* driver = active_driver_ == fes_gp_driver_ ?
-		dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+	auto* driver = ActiveFesGpDriver();
 	if (driver != nullptr && driver->TapeWriteCapable()) {
 		const Error tape = driver->EnsureZx81TapeSaved(Deadline(clock_, timeouts_.media_io_ms));
 		if (!tape.ok()) return tape;
@@ -592,7 +685,7 @@ Error NativeHardware::FlushFaultSave()
 Error NativeHardware::RestoreInput(std::uint64_t generation)
 {
     if (media_data_file_) {
-        auto* driver = active_driver_ == fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+        auto* driver = ActiveFesGpDriver();
         if (!driver || generation == 0) return {ErrorCode::io_failed,"active media cannot be resumed","media_data"};
         // A destructive command may have committed before its response was
         // lost. Read the state without repeating that command or allowing a
@@ -630,7 +723,7 @@ Error NativeHardware::RestoreInput(std::uint64_t generation)
 		drive.flushed = false;
 	}
 	if (ata_delta_file_) {
-		auto* driver = active_driver_ == fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+		auto* driver = ActiveFesGpDriver();
 		if (!driver || generation == 0) return {ErrorCode::io_failed, "active ATA disk cannot be resumed", "media_data"};
 		const Error resumed = driver->AtaDiskControl(generated::FesComputerDiskControlResume, Deadline(clock_, timeouts_.core_io_ms));
 		if (!resumed.ok()) return resumed;
@@ -712,6 +805,7 @@ void NativeHardware::ForgetActiveCore()
 	active_driver_ = nullptr;
 	active_context_ = {};
 	active_package_.reset();
+	pr_shell_descriptor_.reset();
 	has_active_input_recipe_ = false;
 }
 
@@ -1136,10 +1230,55 @@ Capabilities NativeHardware::capabilities() const
    // the computer first; the application belongs before it on the wire.
    result.abis.insert(result.abis.begin(), std::move(application));
   }
+  if (pr_shell_driver_ != nullptr && active_driver_ == pr_shell_driver_ && pr_shell_descriptor_) {
+   if (pr_shell_descriptor_->abi.id == generated::FesApplicationABIID &&
+       RequiresFesGamepad(*pr_shell_descriptor_)) {
+    for (auto& abi : result.abis) {
+     if (abi.id != generated::FesApplicationABIID) continue;
+     bool has_gamepad = false;
+     for (const auto& iface : abi.interfaces)
+      if (iface.id == generated::FesApplicationInterfaceGamepadID) has_gamepad = true;
+     if (!has_gamepad) {
+      abi.interfaces.push_back({generated::FesApplicationInterfaceGamepadID, 1, 0});
+      std::sort(abi.interfaces.begin(), abi.interfaces.end(),
+       [](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
+     }
+    }
+   } else if (pr_shell_descriptor_->abi.id == generated::FesGpABIID) {
+    SupportedABI simple_game;
+    simple_game.id = generated::FesGpABIID;
+    simple_game.major = generated::FesGpABIMajor;
+    simple_game.minor = generated::FesGpABIMinor;
+    simple_game.interfaces = {
+     {generated::FesGpInterfaceGamepadID, 1, 0},
+     {generated::FesGpInterfacePersistenceWordsID, 1, 0},
+     {generated::FesGpInterfacePongProgressID, 1, 0},
+     {generated::FesGpInterfaceVideoFixed720p60ID, 1, 0},
+    };
+    result.abis.push_back(std::move(simple_game));
+   } else if (pr_shell_descriptor_->abi.id == generated::FesComputerABIID) {
+    const bool has_pc_floppy = std::any_of(
+     pr_shell_descriptor_->interfaces.begin(), pr_shell_descriptor_->interfaces.end(),
+     [](const CoreInterface& iface) { return iface.id == generated::FesComputerInterfaceMediaPcFloppyID; });
+    if (has_pc_floppy) {
+     for (auto& abi : result.abis) {
+      if (abi.id != generated::FesComputerABIID) continue;
+      const bool already = std::any_of(abi.interfaces.begin(), abi.interfaces.end(),
+       [](const SupportedInterface& iface) { return iface.id == generated::FesComputerInterfaceMediaPcFloppyID; });
+      if (!already) {
+       abi.interfaces.push_back({generated::FesComputerInterfaceMediaPcFloppyID, 1, 0});
+       std::sort(abi.interfaces.begin(), abi.interfaces.end(),
+        [](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
+      }
+     }
+    }
+   }
+  }
   if (active_driver_) result.media_units = active_driver_->media_units();
-  // A DE25 machine's ATA disk and bound library disk report as on the DE10.
-  if (active_driver_ && active_driver_ == fes_gp_driver_) {
+  // A DE25 machine's ATA disk, PC386 floppies, and bound library disk report as on the DE10.
+  if (ActiveFesGpDriver() != nullptr) {
    ReportAtaDisk(&result.media_units);
+   ReportPc386Floppies(&result.media_units);
    ReportDurableMedia(&result.media_units);
   }
   if (De25StaticEnabled() && fes_gp_driver_ && menu_display_ && menu_window_ &&
@@ -1359,40 +1498,20 @@ Capabilities NativeHardware::capabilities() const
 				}
 			}
 		}
-		if (active_driver_) result.media_units = active_driver_->media_units();
-		if (active_driver_ == fes_gp_driver_) {
-			MediaStreamInfo info;
-			const auto* driver = dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_);
-            ReportAtaDisk(&result.media_units);
-            if (driver != nullptr && driver->home_computer() && driver->PcFloppyCapable()) {
-                for (std::uint8_t number = generated::FesComputerPcFloppyUnitA;
-                     number <= generated::FesComputerPcFloppyUnitB; ++number) {
-                    const Pc386Floppy& drive = floppies_[number - 1];
-                    MediaUnitCapability unit;
-                    unit.unit = number;
-                    unit.interface = {generated::FesComputerInterfaceMediaPcFloppyID,
-                        generated::FesComputerInterfaceMediaPcFloppyMajor, generated::FesComputerInterfaceMediaPcFloppyMinor};
-                    unit.min_bytes = generated::FesComputerPcFloppyMinBytes;
-                    unit.max_bytes = generated::FesComputerPcFloppyMaxBytes;
-                    unit.chunk_bytes = generated::FesComputerPcFloppySectorBytes;
-                    unit.state = drive.loaded ? MediaUnitState::ready : MediaUnitState::empty;
-                    unit.saveable = false;
-                    if (drive.file) {
-                        unit.persistence_mode = "persistent"; unit.game_id = drive.identity.game_id;
-                        unit.base_media_id = drive.identity.base_media_id; unit.revision = drive.durable.revision;
-                    }
-                    result.media_units.push_back(unit);
-                }
-            }
-            ReportDurableMedia(&result.media_units);
-			if (driver != nullptr && driver->StreamInfo(&info).ok()) {
-				result.media_stream.interface = {generated::FesSimpleComputerInterfaceMediaBlobStreamID,
-					generated::FesSimpleComputerInterfaceMediaBlobStreamMajor,
-					generated::FesSimpleComputerInterfaceMediaBlobStreamMinor};
-				result.media_stream.min_bytes = info.minimum;
-				result.media_stream.max_bytes = info.maximum;
-				result.media_stream.chunk_bytes = info.chunk_bytes;
-			}
+	}
+	if (active_driver_) result.media_units = active_driver_->media_units();
+	if (const auto* driver = ActiveFesGpDriver()) {
+		MediaStreamInfo info;
+		ReportAtaDisk(&result.media_units);
+		ReportPc386Floppies(&result.media_units);
+		ReportDurableMedia(&result.media_units);
+		if (driver->StreamInfo(&info).ok()) {
+			result.media_stream.interface = {generated::FesSimpleComputerInterfaceMediaBlobStreamID,
+				generated::FesSimpleComputerInterfaceMediaBlobStreamMajor,
+				generated::FesSimpleComputerInterfaceMediaBlobStreamMinor};
+			result.media_stream.min_bytes = info.minimum;
+			result.media_stream.max_bytes = info.maximum;
+			result.media_stream.chunk_bytes = info.chunk_bytes;
 		}
 	}
 	return result;
@@ -1403,9 +1522,10 @@ Error NativeHardware::SetController(std::uint8_t port, std::uint16_t buttons,
 {
 	if (session_display_focused_ && (buttons != 0 || keypad != 0))
 		return {}; // UI focus never sends navigation buttons to the running machine.
-	if (active_driver_ != fes_gp_driver_ || fes_gp_driver_ == nullptr)
+	auto* driver = ActiveFesGpDriver();
+	if (driver == nullptr)
 		return {ErrorCode::unsupported_interface, "controller ports are inactive", "input"};
-	return static_cast<FesGpCoreDriver*>(fes_gp_driver_)->SetController(
+	return driver->SetController(
 		port, buttons, keypad, Deadline(clock_, timeouts_.core_io_ms));
 }
 
@@ -1413,7 +1533,8 @@ Error NativeHardware::SetController(std::uint8_t port, std::uint16_t buttons,
 // controller ports has nothing to release.
 Error NativeHardware::ReleaseControllers()
 {
-	const std::uint8_t ports = active_package_->info().descriptor.abi.id == generated::FesComputerABIID ?
+	const CoreDescriptor* desc = active_package_ ? &active_package_->info().descriptor : pr_shell_descriptor_.get();
+	const std::uint8_t ports = desc && desc->abi.id == generated::FesComputerABIID ?
 		std::uint8_t(generated::FesComputerControllerPortCount) :
 		std::uint8_t(generated::FesApplicationControllerPortCount);
 	for (std::uint8_t port = 0; port < ports; ++port) {
@@ -1429,10 +1550,11 @@ Error NativeHardware::SetComputerKeyboard(std::uint64_t matrix)
 	if (matrix >> 40) return {ErrorCode::invalid_request,"invalid computer keyboard matrix","input"};
 	if (session_display_focused_ && matrix != ((std::uint64_t(1)<<40)-1))
 		return {}; // UI focus never sends navigation keys to the running machine.
-	if (active_driver_ != fes_gp_driver_ || fes_gp_driver_ == nullptr)
+	auto* driver = ActiveFesGpDriver();
+	if (driver == nullptr)
 		return {ErrorCode::unsupported_interface,
 			"FES computer is not active", "input"};
-	return static_cast<FesGpCoreDriver*>(fes_gp_driver_)->SetKeyboardMatrix(
+	return driver->SetKeyboardMatrix(
 		matrix, Deadline(clock_, timeouts_.core_io_ms));
 }
 
@@ -1674,7 +1796,7 @@ Error NativeHardware::LoadMegaCd(const std::string& path, std::uint32_t size, co
 
 Error NativeHardware::SendMouseRelative(std::int16_t dx, std::int16_t dy, std::uint8_t buttons)
 {
-	auto* driver = active_driver_ == fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+	auto* driver = ActiveFesGpDriver();
 	if (!driver) return {ErrorCode::unsupported_interface, "FES computer is not active", "input"};
 	return driver->SendMouseRelative(dx, dy, buttons, Deadline(clock_, timeouts_.core_io_ms));
 }
@@ -1699,6 +1821,7 @@ Error NativeHardware::ServiceKeyboard()
 Error NativeHardware::InsertComputerMedia(std::uint8_t unit, const std::string& path,
 	std::uint32_t size)
 {
+	if (Pc386FloppyDriver(unit)) return InsertPc386ReadOnlyFloppy(unit, path, size);
 	auto* driver = active_driver_;
 	const MediaUnitCapability* info = nullptr;
 	if (driver != nullptr)
@@ -1740,8 +1863,7 @@ Error NativeHardware::InsertComputerMedia(std::uint8_t unit, const std::string& 
 
 Error NativeHardware::CaptureZx81Tape(const std::string& path)
 {
-	auto* driver = active_driver_ == fes_gp_driver_ ?
-		dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+	auto* driver = ActiveFesGpDriver();
 	if (driver == nullptr || !driver->TapeWriteCapable())
 		return {ErrorCode::unsupported_interface, "ZX81 tape save is inactive", "request"};
 	std::string directory;
@@ -1790,8 +1912,7 @@ Error NativeHardware::CaptureZx81Tape(const std::string& path)
 
 Error NativeHardware::AcknowledgeZx81Tape()
 {
-	auto* driver = active_driver_ == fes_gp_driver_ ?
-		dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+	auto* driver = ActiveFesGpDriver();
 	if (driver == nullptr || !driver->TapeWriteCapable())
 		return {ErrorCode::unsupported_interface, "ZX81 tape save is inactive", "request"};
 	return driver->AcknowledgeZx81Tape(Deadline(clock_, timeouts_.media_io_ms));
@@ -1953,7 +2074,7 @@ Error NativeHardware::LoadAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk
 Error NativeHardware::FlushAtaDiskSave()
 {
 	if (!ata_delta_file_ || ata_flushed_) return {};
-	auto* driver = active_driver_ == fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+	auto* driver = ActiveFesGpDriver();
 	if (!driver || !driver->AtaDiskCapable() || !disk_window_)
 		return {ErrorCode::save_failed, "active ATA disk cannot be saved", "media_data"};
 	const std::uint64_t deadline = Deadline(clock_, timeouts_.media_io_ms);
@@ -2032,7 +2153,7 @@ void NativeHardware::ForgetAtaDisk()
 // list, on both boards.
 void NativeHardware::ReportAtaDisk(std::vector<MediaUnitCapability>* units) const
 {
-	const auto* driver = active_driver_ == fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+	const auto* driver = ActiveFesGpDriver();
 	if (driver == nullptr || !driver->home_computer() || !driver->AtaDiskCapable()) return;
 	MediaUnitCapability unit;
 	unit.unit = generated::FesComputerAtaDiskUnit;
@@ -2047,6 +2168,33 @@ void NativeHardware::ReportAtaDisk(std::vector<MediaUnitCapability>* units) cons
 		unit.base_media_id = ata_identity_.base_media_id; unit.revision = ata_delta_.revision;
 	}
 	units->insert(units->begin(), unit);
+}
+
+void NativeHardware::ReportPc386Floppies(std::vector<MediaUnitCapability>* units) const
+{
+	const auto* driver = ActiveFesGpDriver();
+	if (driver == nullptr || !driver->home_computer() || !driver->PcFloppyCapable()) return;
+	for (std::uint8_t number = generated::FesComputerPcFloppyUnitA;
+		 number <= generated::FesComputerPcFloppyUnitB; ++number) {
+		const Pc386Floppy& drive = floppies_[number - 1];
+		MediaUnitCapability unit;
+		unit.unit = number;
+		unit.interface = {generated::FesComputerInterfaceMediaPcFloppyID,
+			generated::FesComputerInterfaceMediaPcFloppyMajor,
+			generated::FesComputerInterfaceMediaPcFloppyMinor};
+		unit.min_bytes = generated::FesComputerPcFloppyMinBytes;
+		unit.max_bytes = generated::FesComputerPcFloppyMaxBytes;
+		unit.chunk_bytes = generated::FesComputerPcFloppySectorBytes;
+		unit.state = drive.loaded ? MediaUnitState::ready : MediaUnitState::empty;
+		unit.saveable = false;
+		if (drive.file) {
+			unit.persistence_mode = "persistent";
+			unit.game_id = drive.identity.game_id;
+			unit.base_media_id = drive.identity.base_media_id;
+			unit.revision = drive.durable.revision;
+		}
+		units->push_back(unit);
+	}
 }
 
 // The durable library disk's binding, on the unit that holds it.
@@ -2072,7 +2220,7 @@ void NativeHardware::ForgetMediaData()
 Error NativeHardware::FlushMediaSave()
 {
     if (!media_data_file_ || media_data_flushed_) return {};
-    auto* driver=active_driver_==fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+    auto* driver=ActiveFesGpDriver();
     if(!driver) return {ErrorCode::save_failed,"active media snapshot unavailable","media_data"};
     const auto deadline=Deadline(clock_,timeouts_.media_io_ms);
     Error error;
@@ -2105,7 +2253,7 @@ Error NativeHardware::InsertLibraryComputerMedia(std::uint8_t unit,const std::st
     std::uint32_t size,const std::string& root,const MediaDataBinding& binding)
 {
     if(binding.unit==unit && Pc386FloppyDriver(unit)) return InsertPc386Floppy(unit,path,size,root,binding);
-    auto* driver=active_driver_==fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+    auto* driver=ActiveFesGpDriver();
     const bool pcxt = active_context_.descriptor &&
         DeclaresMachineInterface(*active_context_.descriptor, generated::FesComputerInterfaceMediaPcxtFloppyID);
     const MediaDataLayout layout = pcxt ? MediaDataLayout::pcxt_floppy : MediaDataLayout::atari_st;
@@ -2209,11 +2357,57 @@ bool FloppyStateRejected(const Error& error) {
 
 FesGpCoreDriver* NativeHardware::Pc386FloppyDriver(std::uint8_t unit)
 {
-	auto* driver = active_driver_ == fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+	auto* driver = ActiveFesGpDriver();
 	if (!driver || !driver->PcFloppyCapable() || !disk_window_ || !active_context_.descriptor ||
 		(unit != generated::FesComputerPcFloppyUnitA && unit != generated::FesComputerPcFloppyUnitB))
 		return nullptr;
 	return driver;
+}
+
+Error NativeHardware::InsertPc386ReadOnlyFloppy(std::uint8_t unit, const std::string& path,
+	std::uint32_t size)
+{
+	FesGpCoreDriver* driver = Pc386FloppyDriver(unit);
+	if (!driver) return {ErrorCode::unsupported_interface, "floppy drive is unavailable", "request"};
+	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size);
+	if (!format || !(format->drives & (unit == generated::FesComputerPcFloppyUnitA ? kDriveA : kDriveB)))
+		return {ErrorCode::invalid_request, "that drive cannot read a disk of this size", "request"};
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	ComputerMediaSnapshot snapshot;
+	Error error = snapshot.Prepare(path, size, size, clock_, deadline);
+	if (!error.ok()) return WithPhase(error, "request");
+	if (snapshot.size() != size)
+		return {ErrorCode::invalid_request, "media size does not match request", "request"};
+	std::vector<unsigned char> image(size);
+	for (std::uint32_t offset = 0; offset < size && error.ok(); offset += 512)
+		error = snapshot.Read(offset, image.data() + offset, 512, clock_, deadline);
+	if (!error.ok()) return WithPhase(error, "request");
+	if (floppies_[unit - 1].loaded) {
+		error = EjectPc386Floppy(unit);
+		if (!error.ok()) return error;
+	}
+	error = driver->FloppyControl(unit, generated::FesComputerDiskControlPrepare, deadline);
+	if (error.ok()) {
+		const std::size_t mapped = (std::size_t(size) + 4095u) & ~std::size_t(4095u);
+		error = disk_window_->Access(Pc386FloppyWindowOffset(unit), mapped,
+			[&](unsigned char* window) { std::memcpy(window, image.data(), size); return Error{}; });
+	}
+	if (error.ok()) {
+		error = driver->CommitFloppy(unit, size / 512, format->cylinders, format->heads, format->sectors,
+			Crc32(image), true, deadline);
+	}
+	if (!error.ok()) {
+		const Error original = error;
+		driver->FloppyControl(unit, generated::FesComputerDiskControlEject,
+			Deadline(clock_, timeouts_.media_io_ms));
+		return original;
+	}
+	Pc386Floppy& drive = floppies_[unit - 1];
+	drive = Pc386Floppy{};
+	drive.loaded = true;
+	drive.write_protected = true;
+	drive.size = size;
+	return {};
 }
 
 Error NativeHardware::PreparePc386Floppies(AdmittedCorePackage* package,

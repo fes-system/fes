@@ -638,6 +638,9 @@ struct HdmiPrShellStatus {
 	std::string active_persona;
 	std::string active_core_id;
 	std::vector<std::string> personas;
+	// Internal runtime metadata (omitted from wire serialization).
+	bool has_active_descriptor = false;
+	CoreDescriptor active_descriptor;
 };
 
 class Hardware {
@@ -882,11 +885,13 @@ public:
 		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};
 	}
 	virtual HardwareResult SwitchHdmiPrShellPersona(const std::string& persona_or_core_id,
-		bool requires_hps_window, std::uint64_t timeout_ms, HdmiPrShellStatus* output)
+		bool requires_hps_window, std::uint64_t timeout_ms, HdmiPrShellStatus* output,
+		std::uint64_t generation = 0)
 	{
 		(void)persona_or_core_id;
 		(void)requires_hps_window;
 		(void)timeout_ms;
+		(void)generation;
 		if (output) *output = {};
 		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};
 	}

@@ -845,7 +845,7 @@ public:
 		}
 		Log("load_core", info.system, info.declared_core, "starting");
 		HardwareResult result = hardware_.LoadCore(std::move(package), generation);
-		if (!result.error.ok() && replacing && !result.mutation_attempted)
+		if (!result.error.ok() && (replacing || retire_shell) && !result.mutation_attempted)
 			result.mutation_attempted = true;
 		if (!result.error.ok() && !result.bound_media_may_have_run)
 			return FinishLaunchFailure("load_core", info.system,
@@ -1760,6 +1760,8 @@ public:
 		}
 		bool had_menu = false;
 		bool restore_menu = false;
+		bool prev_persona_running = false;
+		std::uint64_t next_gen = 0;
 		Status previous_status;
 		{
 			std::unique_lock<std::mutex> lock(mutex_);
@@ -1768,9 +1770,9 @@ public:
 				return Busy("runtime mutation is busy");
 			if (status_.state == State::reboot_required)
 				return status_.error;
-			if (status_.state != State::idle)
-				return Busy("persistent HDMI+PR shell requires idle runtime");
 			if (request.action == HdmiPrShellAction::start) {
+				if (status_.state != State::idle)
+					return Busy("persistent HDMI+PR shell requires idle runtime");
 				if (hdmi_pr_shell_active_)
 					return Busy("persistent HDMI+PR shell is already active");
 				had_menu = status_.menu_display.available;
@@ -1780,12 +1782,27 @@ public:
 				request.action == HdmiPrShellAction::stop_to_idle) {
 				if (!hdmi_pr_shell_active_)
 					return Invalid("persistent HDMI+PR shell is not active");
+				if (status_.state != State::idle &&
+					!(hdmi_pr_shell_persona_running_ && status_.state == State::running_development))
+					return Busy("persistent HDMI+PR shell requires idle runtime");
+				if (request.action == HdmiPrShellAction::switch_persona) {
+					if (next_generation_ == std::numeric_limits<std::uint64_t>::max())
+						return Busy("runtime generation exhausted");
+					next_gen = ++next_generation_;
+				}
+				previous_status = status_;
+				prev_persona_running = hdmi_pr_shell_persona_running_;
 				busy_ = true;
 			} else if (request.action == HdmiPrShellAction::shutdown) {
 				if (!hdmi_pr_shell_active_) {
 					lock.unlock();
 					return hardware_.GetHdmiPrShellStatus(result);
 				}
+				if (status_.state != State::idle &&
+					!(hdmi_pr_shell_persona_running_ && status_.state == State::running_development))
+					return Busy("persistent HDMI+PR shell requires idle runtime");
+				previous_status = status_;
+				prev_persona_running = hdmi_pr_shell_persona_running_;
 				restore_menu = hdmi_pr_shell_restore_menu_;
 				busy_ = true;
 			}
@@ -1850,12 +1867,39 @@ public:
 		if (request.action == HdmiPrShellAction::switch_persona ||
 			request.action == HdmiPrShellAction::stop_to_idle) {
 			const HardwareResult res = (request.action == HdmiPrShellAction::switch_persona)
-				? hardware_.SwitchHdmiPrShellPersona(request.persona, request.requires_hps_window, 20000, result)
+				? hardware_.SwitchHdmiPrShellPersona(request.persona, request.requires_hps_window, 20000, result, next_gen)
 				: hardware_.StopHdmiPrShellToIdle(20000, result);
 			const char* phase = request.action == HdmiPrShellAction::switch_persona ? "switch" : "stop_to_idle";
 			if (res.error.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
+					if (prev_persona_running) RetireCoreGeneration();
+					if (request.action == HdmiPrShellAction::switch_persona && result->core_running) {
+						status_ = FreshStatus(State::running_development);
+						active_generation_ = next_gen;
+						status_.generation = next_gen;
+						status_.execution = Execution::development;
+						status_.core = result->active_core_id;
+						status_.declared_core = result->active_core_id;
+						status_.system = result->has_active_descriptor && !result->active_descriptor.core.system.empty()
+							? result->active_descriptor.core.system
+							: result->active_persona;
+						status_.package_id = result->package_id;
+						status_.active_package.package_id = result->package_id;
+						if (result->has_active_descriptor) {
+							status_.active_package.descriptor = result->active_descriptor;
+							if (!result->package_id.empty()) {
+								status_.active_package.observed.abi = result->active_descriptor.abi;
+								status_.active_package.observed.build_id = result->active_descriptor.build.id;
+							}
+							NegotiateActiveInterfaces(result->active_descriptor, test_capture_reader_, status_.capabilities);
+						}
+						status_.capabilities.media_units = hardware_.capabilities().media_units;
+						hdmi_pr_shell_persona_running_ = true;
+					} else {
+						status_ = FreshStatus(State::idle);
+						hdmi_pr_shell_persona_running_ = false;
+					}
 					status_.error = {};
 					busy_ = false;
 				}
@@ -1868,6 +1912,8 @@ public:
 				const Error recovery = IdleFailure(res.error);
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
+					if (prev_persona_running) RetireCoreGeneration();
+					hdmi_pr_shell_persona_running_ = false;
 					status_ = FreshStatus(State::reboot_required);
 					status_.error = recovery;
 					busy_ = false;
@@ -1878,7 +1924,16 @@ public:
 			}
 			{
 				std::lock_guard<std::mutex> lock(mutex_);
-				status_.error = res.error;
+				if (res.mutation_attempted) {
+					if (prev_persona_running) RetireCoreGeneration();
+					hdmi_pr_shell_persona_running_ = false;
+					status_ = FreshStatus(State::idle);
+					status_.error = res.error;
+				} else {
+					status_ = previous_status;
+					status_.error = res.error;
+					hdmi_pr_shell_persona_running_ = prev_persona_running;
+				}
 				busy_ = false;
 			}
 			condition_.notify_all();
@@ -1890,6 +1945,8 @@ public:
 			const Error recovery = IdleFailure(shut.error);
 			{
 				std::lock_guard<std::mutex> lock(mutex_);
+				if (prev_persona_running) RetireCoreGeneration();
+				hdmi_pr_shell_persona_running_ = false;
 				status_ = FreshStatus(State::reboot_required);
 				status_.error = recovery;
 				busy_ = false;
@@ -1901,7 +1958,9 @@ public:
 		}
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
+			if (prev_persona_running) RetireCoreGeneration();
 			hdmi_pr_shell_active_ = false;
+			hdmi_pr_shell_persona_running_ = false;
 			hdmi_pr_shell_restore_menu_ = false;
 		}
 		if (restore_menu) {
@@ -1953,10 +2012,16 @@ public:
 				immediate = {"stop", "", "", "validate",
 					status_.error};
 				return_immediately = true;
-			} else if (status_.state == State::idle && hdmi_pr_shell_active_) {
+			} else if (hdmi_pr_shell_active_ &&
+				(status_.state == State::idle ||
+				 (hdmi_pr_shell_persona_running_ && status_.state == State::running_development))) {
 				busy_ = true;
 				retire_shell = true;
 				restore_menu_from_shell = hdmi_pr_shell_restore_menu_;
+				if (hdmi_pr_shell_persona_running_) {
+					retired_generation = active_generation_;
+					RetireCoreGeneration();
+				}
 			} else if (status_.state == State::idle && status_.menu_display.available) {
  busy_=true;
 			} else if (status_.state == State::idle) {
@@ -1981,6 +2046,13 @@ public:
 			return immediate.error;
 		}
 		if (retire_shell) {
+			if (retired_generation != 0) {
+				const Error saved = hardware_.FlushSave();
+				if (!saved.ok()) {
+					return RestoreAfterSaveFailure("stop", "", "",
+						retired_generation, saved);
+				}
+			}
 			const Error shut = ShutdownPersistentShellBeforeTier2("stop");
 			if (!shut.ok()) return shut;
 			if (!restore_menu_from_shell) {
@@ -2233,6 +2305,7 @@ public:
 			std::lock_guard<std::mutex> lock(mutex_);
 			RetireCoreGeneration();
 			pending_fault_generation_ = 0;
+			hdmi_pr_shell_persona_running_ = false;
 			if (status_.core_data.mode == "persistent")
 				status_.state = State::reboot_required;
 			else
@@ -2416,6 +2489,7 @@ public:
 			std::string core;
 			Status retained;
 			bool durable_state = false;
+			bool shell_persona_fault = false;
 			{
 				std::unique_lock<std::mutex> lock(mutex_);
 				condition_.wait(lock, [this]() {
@@ -2432,6 +2506,7 @@ public:
 				busy_ = true;
 				RetireCoreGeneration();
 				pending_fault_generation_ = 0;
+				shell_persona_fault = hdmi_pr_shell_active_ && hdmi_pr_shell_persona_running_;
 				system = status_.system;
 				core = status_.core;
 				// A persistent fes.computer record (the pc386 machine) is
@@ -2465,10 +2540,14 @@ public:
 					continue;
 				}
 			}
-			const HardwareResult cleanup = hardware_.LoadIdle();
+			HdmiPrShellStatus shell_ignored;
+			const HardwareResult cleanup = shell_persona_fault ?
+				hardware_.StopHdmiPrShellToIdle(20000, &shell_ignored) :
+				hardware_.LoadIdle();
 			if (cleanup.error.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
+					if (shell_persona_fault) hdmi_pr_shell_persona_running_ = false;
 					status_ = FreshStatus(State::idle);
 					status_.error = fault.error;
 					busy_ = false;
@@ -2482,6 +2561,7 @@ public:
 			const Error idle_error = IdleFailure(cleanup.error);
 			{
 				std::lock_guard<std::mutex> lock(mutex_);
+				if (shell_persona_fault) hdmi_pr_shell_persona_running_ = false;
 				status_ = FreshStatus(State::reboot_required);
 				status_.error = idle_error;
 				busy_ = false;
@@ -2511,6 +2591,7 @@ public:
 		}
 		std::lock_guard<std::mutex> lock(mutex_);
 		hdmi_pr_shell_active_ = false;
+		hdmi_pr_shell_persona_running_ = false;
 		hdmi_pr_shell_restore_menu_ = false;
 		return {};
 	}
@@ -2524,6 +2605,7 @@ public:
 	std::deque<HardwareFault> faults_;
 	bool busy_;
 	bool hdmi_pr_shell_active_ = false;
+	bool hdmi_pr_shell_persona_running_ = false;
 	bool hdmi_pr_shell_restore_menu_ = false;
 	bool keyboard_service_busy_ = false;
 	bool menu_frame_busy_=false;

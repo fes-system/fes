@@ -149,7 +149,60 @@ public:
 		const mister::CoreCompositionRequest&, std::unique_ptr<mister::AdmittedCorePackage>*) override;
 	mister::Error InspectCorePackage(const std::string&, const std::string&,
 		mister::CorePackageInspection*) override;
-	mister::Capabilities capabilities() const override { return supported; }
+	mister::Capabilities capabilities() const override
+	{
+		mister::Capabilities out = supported;
+		if (hdmi_pr_shell_status.active && hdmi_pr_shell_status.core_running &&
+			hdmi_pr_shell_status.has_active_descriptor) {
+			const auto& desc = hdmi_pr_shell_status.active_descriptor;
+			mister::SupportedABI abi;
+			abi.id = desc.abi.id;
+			abi.major = desc.abi.major;
+			abi.minor = desc.abi.minor;
+			for (const auto& iface : desc.interfaces) {
+				abi.interfaces.push_back({iface.id, iface.major, iface.minor});
+			}
+			bool replaced = false;
+			for (auto& existing : out.abis) {
+				if (existing.id == abi.id && existing.major == abi.major) {
+					if (existing.minor < abi.minor) existing.minor = abi.minor;
+					for (const auto& iface : abi.interfaces) {
+						bool seen = false;
+						for (const auto& cur : existing.interfaces)
+							if (cur.id == iface.id) seen = true;
+						if (!seen) existing.interfaces.push_back(iface);
+					}
+					replaced = true;
+					break;
+				}
+			}
+			if (!replaced) out.abis.push_back(std::move(abi));
+			if (hdmi_pr_shell_status.active_persona == "zx81" && out.media_units.empty()) {
+				mister::MediaUnitCapability u;
+				u.unit = 0;
+				u.interface = {"fes.media.zx81-tape", 1, 0};
+				u.min_bytes = 1;
+				u.max_bytes = 16384;
+				u.chunk_bytes = 512;
+				u.state = mister::MediaUnitState::empty;
+				u.saveable = true;
+				out.media_units.push_back(u);
+			} else if (hdmi_pr_shell_status.active_persona == "486sx" && out.media_units.empty()) {
+				for (std::uint8_t unit_num : {std::uint8_t(1), std::uint8_t(2)}) {
+					mister::MediaUnitCapability u;
+					u.unit = unit_num;
+					u.interface = {"fes.media.pc-floppy", 1, 0};
+					u.min_bytes = 163840;
+					u.max_bytes = 2949120;
+					u.chunk_bytes = 512;
+					u.state = mister::MediaUnitState::empty;
+					u.saveable = false;
+					out.media_units.push_back(u);
+				}
+			}
+		}
+		return out;
+	}
 	mister::Error SendMouseRelative(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) override {
 		++mouse_calls; mouse_snapshot = {dx,dy,buttons}; if(on_mouse) on_mouse(); return mouse_result;
 	}
@@ -244,21 +297,87 @@ public:
 		return hdmi_pr_shell_start_result;
 	}
 	mister::HardwareResult SwitchHdmiPrShellPersona(const std::string& persona,
-		bool requires_hps_window, std::uint64_t timeout_ms, mister::HdmiPrShellStatus* output) override {
+		bool requires_hps_window, std::uint64_t timeout_ms, mister::HdmiPrShellStatus* output,
+		std::uint64_t generation = 0) override {
 		(void)timeout_ms;
 		++hdmi_pr_shell_switch_calls;
 		hdmi_pr_shell_last_persona = persona;
 		hdmi_pr_shell_last_window = requires_hps_window;
+		hdmi_pr_shell_last_generation = generation;
 		if (hdmi_pr_shell_switch_result.error.ok()) {
 			hdmi_pr_shell_status.active_persona = persona;
 			hdmi_pr_shell_status.active_core_id = persona == "zx81" ? "fes.zx81"
-				: (persona == "486sx" ? "fes.pc386" : "fes.menu");
+				: (persona == "486sx" ? "fes.pc386"
+				: (persona == "pong" ? "fes.pong"
+				: (persona == "riscv" ? "fes.riscv" : "fes.menu")));
 			hdmi_pr_shell_status.active_persona_id = persona == "zx81" ? 0xc0030002u
-				: (persona == "486sx" ? 0xc0030003u : 0xc0030001u);
+				: (persona == "486sx" ? 0xc0030003u
+				: (persona == "pong" ? 0xc0030004u
+				: (persona == "riscv" ? 0xc0030005u : 0xc0030001u)));
 			hdmi_pr_shell_status.window_open = requires_hps_window;
 			hdmi_pr_shell_status.core_running = persona != "idle";
 			hdmi_pr_shell_status.observed_caps = persona == "idle" ? 0 : 0x3109u;
 			++hdmi_pr_shell_status.hot_swap_count;
+			if (persona == "idle") {
+				hdmi_pr_shell_status.has_active_descriptor = false;
+				hdmi_pr_shell_status.active_descriptor = {};
+			} else {
+				mister::CoreDescriptor desc;
+				desc.format = 2;
+				desc.core.id = hdmi_pr_shell_status.active_core_id;
+				desc.core.system = persona == "486sx" ? "pc386" : persona;
+				desc.core.version = "pr-persona";
+				desc.target.platform = "de25_nano";
+				desc.target.device = "A5EB013BB23BE4SCS";
+				desc.target.programming_profile = "de25-hdmi-pr-shell-v1";
+				if (persona == "zx81") {
+					desc.abi = {"fes.computer", 1, 0};
+					desc.build.id = "000000000000000000000000c0030002";
+					desc.interfaces = {
+						{"fes.audio.pcm-s16-stereo-48k", 1, 0, true},
+						{"fes.gamepad.ports", 1, 0, true},
+						{"fes.keyboard.hid", 1, 0, true},
+						{"fes.media.zx81-tape", 1, 0, true},
+						{"fes.media.zx81-tape-write", 1, 0, true},
+						{"fes.video.fixed-720p60", 1, 0, true},
+						{"fes.video.session-display", 1, 0, true},
+					};
+				} else if (persona == "486sx") {
+					desc.abi = {"fes.computer", 1, 1};
+					desc.build.id = "000000000000000000000000c0030003";
+					desc.interfaces = {
+						{"fes.audio.pcm-s16-stereo-48k", 1, 0, true},
+						{"fes.keyboard.events", 1, 0, true},
+						{"fes.media.ata-disk", 1, 0, true},
+						{"fes.media.pc-floppy", 1, 0, true},
+						{"fes.memory.hps-ddr", 1, 0, true},
+						{"fes.mouse.relative", 1, 0, true},
+						{"fes.pc386.machine", 1, 0, true},
+						{"fes.persistence.words", 1, 0, true},
+						{"fes.rtc.wall-clock", 1, 0, true},
+						{"fes.video.fixed-720p60", 1, 0, true},
+						{"fes.video.session-display", 1, 0, true},
+					};
+				} else if (persona == "pong") {
+					desc.abi = {"fes.simple-game", 1, 0};
+					desc.build.id = "000000000000000000000000c0030004";
+					desc.interfaces = {
+						{"fes.gamepad", 1, 0, true},
+						{"fes.persistence.words", 1, 0, true},
+						{"fes.pong.progress", 1, 0, true},
+						{"fes.video.fixed-720p60", 1, 0, true},
+					};
+				} else {
+					desc.abi = {"fes.application", 1, 0};
+					desc.build.id = "000000000000000000000000c0030005";
+					desc.interfaces = {
+						{"fes.gamepad", 1, 0, true},
+						{"fes.video.fixed-720p60", 1, 0, true},
+					};
+				}
+				hdmi_pr_shell_status.has_active_descriptor = true;
+				hdmi_pr_shell_status.active_descriptor = std::move(desc);
+			}
 		} else if (hdmi_pr_shell_switch_poisoned) {
 			hdmi_pr_shell_status.poisoned = true;
 		}
@@ -276,6 +395,8 @@ public:
 			hdmi_pr_shell_status.window_open = false;
 			hdmi_pr_shell_status.core_running = false;
 			hdmi_pr_shell_status.observed_caps = 0;
+			hdmi_pr_shell_status.has_active_descriptor = false;
+			hdmi_pr_shell_status.active_descriptor = {};
 			++hdmi_pr_shell_status.hot_swap_count;
 		} else if (hdmi_pr_shell_stop_to_idle_poisoned) {
 			hdmi_pr_shell_status.poisoned = true;
@@ -297,6 +418,8 @@ public:
 			hdmi_pr_shell_status.active_persona.clear();
 			hdmi_pr_shell_status.active_core_id.clear();
 			hdmi_pr_shell_status.observed_caps = 0;
+			hdmi_pr_shell_status.has_active_descriptor = false;
+			hdmi_pr_shell_status.active_descriptor = {};
 		} else if (hdmi_pr_shell_shutdown_poisoned) {
 			hdmi_pr_shell_status.poisoned = true;
 		}
@@ -323,6 +446,7 @@ public:
 	std::string hdmi_pr_shell_expected_package_id;
 	std::string hdmi_pr_shell_last_persona;
 	bool hdmi_pr_shell_last_window = false;
+	std::uint64_t hdmi_pr_shell_last_generation = 0;
 	mister::Error EjectComputerMedia(std::uint8_t unit) override
 	{
 		++eject_media_calls;
