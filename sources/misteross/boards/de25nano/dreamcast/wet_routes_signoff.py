@@ -38,6 +38,10 @@ CITY_DATA = A + "data[3]"
 CITY_COPIES = frozenset({CITY_DATA, A + "data[2]", A + "write_access", OUTPUT_PCM})
 ROAD_DRIVERS = {A + "data[0]": A + "i52635~6", A + "data[2]": A + "i52635~10",
                 A + "data[4]": A + "i52635~8", A + "write_access": A + "write_access~0"}
+# MMIO replicas and the complete physical fan-in/out of the marker-forwarding fit.
+OPB_COPIES = {A + name for name in ("data[2]", "data[8]", "data[9]", "data[11]", "lanes[0]")}
+OPB_CONES = "673e4ca0dad67a0b754d5d0b8936c07a2d71eaba3ea0d21512ab9b7394b23d4b"
+OPB_CMP = "cefa24ac3432c98a2098fe284480e55f9951bc9228b5be594135a25e7ec61dd1"
 COPY = "~DUPLICATE"
 HOLLY_PLL = "dreamcast_guest|fabric_pll|machine_pll|tennm_ph2_iopll"
 NATIVE_DRC = "output_files/golden_top.tq.drc.signoff.rpt"
@@ -240,7 +244,21 @@ def city_controls(path, *, road=False):
     return loads
 
 
-def inspect(directory, *, fit=None):
+def opb_inputs(wet, frame, accepted, data, byte):
+    """RTM terms are inputs to one Boolean function, never interchangeable copies."""
+    for name, prefix in ((data, A + "data["), (byte, A + "lanes[")):
+        expected = name + COPY if name in OPB_COPIES else name
+        need({n for n in wet if n.startswith(prefix)} == {expected}, "wrong OPB mixer input " + name)
+    for cone, prefix, suffixes in (
+        (wet, A + "write_access", ("", "_2", "_3", "_4", "_5")),
+        (frame, A + "state.CLEAR", ("", "_2", "_3", "_4", "_5")),
+        (accepted, OUTPUT_PCM, ("", "_1")),
+    ):
+        need({n for n in cone if n.startswith(prefix)} == {prefix + "~RTM" + s for s in suffixes},
+             "different retimed mixer inputs for " + prefix)
+
+
+def inspect(directory, *, fit=None, net=None):
     """Verify three banks and their timings, plus the City output stages if selected."""
     inv = list(tsv(directory/"register-inventory.tsv", ["role", "register", "clocks"]))
     need(len(inv) == len(ROLE_BY_NAME) and {r[1] for r in inv} == set(ROLE_BY_NAME)
@@ -256,27 +274,36 @@ def inspect(directory, *, fit=None):
     pairs = {"mmio_to_frame": set(), "frame_to_accepted": set()}
     record = city_record(fit)
     city, road = record is not None, record == ROAD_RECORD
-    if city:
-        controls = city_controls(directory / "controls.tsv", road=road)
+    opb = opb_fit(fit)
+    if opb:
+        need(net is not None, "OPB mixer needs a fitted functional export")
+        for name, expected in (("register-cones.tsv", OPB_CONES), ("mixer-cmp.tsv", OPB_CMP)):
+            lines = sorted((directory / name).read_bytes().splitlines())
+            need(hashlib.sha256(b"\n".join(lines)).hexdigest() == expected, "changed OPB mixer " + name)
+    if city or opb:
+        controls = city_controls(directory / "controls.tsv", road=road or opb)
         pairs["accepted_to_mix"] = {(src, dst) for src, sinks in controls.items() for dst in sinks}
-    copies = set()
+    copies = set(OPB_COPIES) if opb else set()
     for lane in range(16):
         for bit in range(9):
             ending = f"[{lane}][{bit}]"
             w, f, a = (W+r+ending for r in ROLES)
-            output = controls[a] if city else {W + "output_mix|controls" + ending}
+            output = controls[a] if city or opb else {W + "output_mix|controls" + ending}
             need(cone[w,"to"] == {f} and cone[f,"to"] == {a} and cone[a,"to"] == output, "route has a functional bypass or wrong lane")
             for name, previous in ((f,w),(a,f)):
                 need({peer for peer in cone[name,"from"] if peer.startswith(tuple(W+role for role in ROLES))} == {previous},
                      "snapshot is driven by another epoch or lane")
             source_data = f"{A}data[{bit if bit<5 else bit+3}]"
             byte = f"{A}lanes[{int(bit >= 5)}]"
-            for root, family in ((source_data, A + "data["), (byte, A + "lanes["),
-                                 (A + "write_access", A + "write_access")):
-                input_role(cone[w, "from"], root, family, copies, city=city, road=road)
+            if opb:
+                opb_inputs(cone[w,"from"], cone[f,"from"], cone[a,"from"], source_data, byte)
+            else:
+                for root, family in ((source_data, A + "data["), (byte, A + "lanes["),
+                                     (A + "write_access", A + "write_access")):
+                    input_role(cone[w, "from"], root, family, copies, city=city, road=road)
+                input_role(cone[a, "from"], OUTPUT_PCM, OUTPUT_PCM, copies, road=road)
             input_role(cone[f, "from"], IDLE, IDLE, copies, road=road)
             need(A+"state.REGISTERS" in cone[w,"from"], "MMIO capture state missing")
-            input_role(cone[a, "from"], OUTPUT_PCM, OUTPUT_PCM, copies, road=road)
             pairs["mmio_to_frame"].add((w,f))
             pairs["frame_to_accepted"].add((f,a))
 
@@ -297,19 +324,25 @@ def inspect(directory, *, fit=None):
     expected = {(corner,role,kind,src,dst) for corner in CORNERS for role, arcs in pairs.items()
                 for kind in ("setup","hold") for src,dst in arcs}
     need(timings == expected, "incomplete fitted timing coverage")
-    return dict(three_route_register_banks_bits=144, exact_route_output_mappings=432,
+    proof = dict(three_route_register_banks_bits=144, exact_route_output_mappings=432,
                 validated_source_replicas=physical_copies, timing_rows=len(timings),
                 path_minima_ns={"/".join(k):str(v) for k,v in sorted(minima.items())})
+    if opb:
+        from boards.de25nano.dreamcast import wet_area_routes
+        proof["transitions"] = wet_area_routes.check_function(net, opb=True)
+    return proof
 
 
 def command(tool, project, reports, *, fit=None):
     layout = {CITY_RECORD: "city", ROAD_RECORD: "road"}.get(city_record(fit))
+    if opb_fit(fit):
+        layout = "opb"
     return [str(tool), "-t", str(D / "wet-routes.tcl"), str(project), str(reports),
             *([layout] if layout else [])]
 
 
 def report_hashes(reports, *, fit=None):
-    files = (*REPORTS, "controls.tsv") if city_fit(fit) else REPORTS
+    files = (*REPORTS, "controls.tsv") if city_fit(fit) or opb_fit(fit) else REPORTS
     need(reports.is_dir() and not reports.is_symlink() and
          {p.name for p in reports.iterdir()} == set(files), "unexpected wet route evidence inventory")
     return {name: sha(reports / name) for name in files}
@@ -337,7 +370,7 @@ def collect(directory, project_copy, output, tool, bindings):
     project = project_copy / "combined/hps/project"
     native = directory / "combined/hps/project" / NATIVE_DRC
     before = bindings(directory)
-    if area_fit(before):
+    if area_fit(before) or opb_fit(before):
         from boards.de25nano.dreamcast import wet_area_routes
         return wet_area_routes.receipt(directory,project_copy,output,tool,before,bindings,collect=True)
     output.mkdir()
@@ -362,7 +395,7 @@ def collect(directory, project_copy, output, tool, bindings):
 def verify(directory, project_copy, output, tool, bindings):
     directory, project_copy, output, tool = map(Path, (directory, project_copy, output, tool))
     fitted = bindings(directory)
-    if area_fit(fitted):
+    if area_fit(fitted) or opb_fit(fitted):
         from boards.de25nano.dreamcast import wet_area_routes
         return wet_area_routes.receipt(directory,project_copy,output,tool,fitted,bindings,collect=False)
     project = project_copy / "combined/hps/project"

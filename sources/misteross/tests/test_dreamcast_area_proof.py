@@ -152,6 +152,48 @@ class AreaFit(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'truth table'):
                     audio_cdc.verify_guard(lut, ('DATAA', pins[1]), mask)
 
+    def test_opb_retimed_feedback_and_bus_select(self):
+        # Independent LUT truth tables from the fitted netlist. Every input
+        # on these three LUTs is inverted at its physical data pin.
+        from functools import cache
+        a, b = wet_area_routes.A, wet_area_netlist.Decisions()
+        wr, clear = a+'write_access~RTM', a+'state.CLEAR~RTM'
+        g = a+'arm_owner~0'
+        inputs = {}
+        for stem, drivers in (
+            (wr, (a+'write_access~0', a+'cpu|write~0', wet_area_routes.MACHINE+'g2_bus|port_write~0',
+                  a+'select_arm~0', g)),
+            (clear, (a+'state.REPLY~DUPLICATE', a+'i53097~6', wet_area_routes.G+'console|wave_service|audio_muted~0',
+                     a+'i53097~0', a+'i53097~5')),
+        ):
+            for i, name in enumerate(drivers, 1):
+                inputs[stem if i == 1 else stem+'_'+str(i)] = dict(d=name, ena='vcc', sclr='gnd')
+        inputs[a+'arm_owner'] = dict(d='owner', ena='vcc', sclr='gnd')
+        def lut(mask, *names):
+            return b.table(mask, tuple(b.invert(b.var(n)) for n in names))
+        reset = b.var('reset')
+        values = {
+            'vcc': 1, 'gnd': 0, inputs[clear+'_3']['d']: b.invert(reset),
+            inputs[wr]['d']: lut(0x00FFE2E2, wr+'_2', wr+'_4', wr+'_3', wr, wr+'_5'),
+            inputs[clear+'_2']['d']: lut(0x0000FFF7, clear, clear+'_2', clear+'_5', clear+'_4', clear+'_3'),
+            inputs[wr+'_4']['d']: lut(0xF0F000F0, 'unused0', 'unused1', a+'cpu|valid~0', a+'i10~0', a+'last_arm'),
+            'owner': lut(0x008CFF8C, a+'last_arm', a+'cpu|valid~0', a+'i10~0', g, a+'arm_owner'),
+        }
+        def resolve(name):
+            return False, name, (name, 'q' if name == a+'state.REPLY~DUPLICATE' else 'combout')
+        net = SimpleNamespace(b=b, cutpoints={}, cell=lambda name: (None, {}, {'combout':name}),
+                              signal=cache(values.__getitem__), resolve=resolve,
+                              clocked=lambda name, clk: inputs.get(name, {'ena': g}))
+        wet_area_routes.opb_controls(net, reset)
+        for key in values.keys() - {'gnd', 'vcc'}:
+            net.signal.cache_clear()
+            with patch.dict(values, {key: b.invert(values[key])}), self.subTest(key=key), self.assertRaises(ValueError):
+                wet_area_routes.opb_controls(net, reset)
+            self.assertFalse(net.cutpoints)
+        for name in inputs.keys() - {a+'arm_owner'}:
+            with patch.dict(inputs[name], {'d': 'other'}), self.subTest(name=name), self.assertRaisesRegex(ValueError, 'mode'):
+                wet_area_routes.opb_controls(net, reset)
+
     def test_another_saved_record_cannot_use_the_historical_reader(self):
         record = {'recipe':'recipe', 'abi_definition':'abi', 'repository':'repo', 'revision':'old'}
         with patch('boards.de25nano.package.export_core_package.verify_record_source_at_revision', return_value=record), \

@@ -1,4 +1,4 @@
-"""Quartus area fit with a retimed bit in the 16 x 9 AICA route snapshots."""
+"""Fitted AICA route snapshots with a retimed frame bit or retimed control logic."""
 from collections import defaultdict
 import csv
 import hashlib
@@ -63,10 +63,80 @@ def bank_names(lane, bit):
     return tuple(W + role + f'[{lane}][{bit}]' for role in BANKS)
 
 
-def check_function(net):
+OPB_MMIO = routes.OPB_COPIES | {A+f'access_address[{i}]' for i in (2, 5, 9, 10, 12, 14)}
+OPB_CONTROL = ({A+f'control|phase[{i}]' for i in (7, 12, 16, 26)} |
+               {W+f'effect|regs|program_words[{i}]' for i in (6, 7)} |
+               {W+'output_mix|state.IDLE', G+'console|wave_service|reset_pending'})
+OPB_SOURCES = {
+    'fes_aica_boot_wet.sv': '6072062e70496d092dd060e7144211c90df030b82ac80441041e1a6c7f40e1a5',
+    'fes_aica_boot_io.sv': 'cb4b52febb2bb47cd7f3a38a9565e0148a45c8f4bedb70f69c20082e8fa7a887',
+    'fes_aica_mixer.sv': '751ac84047ea08a4436f15042aa923a26c7ede40606e252e155ec94fbda61d45',
+    'aica_wet_pcm.sv': 'ec77b7183a50dd9de6286fdb053b78087e0cdb0772d832c0d03265a3e3bb5e71',
+}
+
+
+def opb_controls(net, reset):
+    """Recover the current write and non-CLEAR decisions from their retimed feedback."""
     b = net.b
     var, inv, both, either, mux = b.var, b.invert, b.both, b.either, b.select
-    net.replicas(SOURCES, CLOCK)
+    wr, clear = A+'write_access~RTM', A+'state.CLEAR~RTM'
+    grant = A+'arm_owner~0'
+    pins = {}
+    for stem, drivers in (
+        (wr, (A+'write_access~0', A+'cpu|write~0', MACHINE+'g2_bus|port_write~0', A+'select_arm~0', grant)),
+        (clear, (A+'state.REPLY~DUPLICATE', A+'i53097~6', G+'console|wave_service|audio_muted~0',
+                 A+'i53097~0', A+'i53097~5')),
+    ):
+        for index, src in enumerate(drivers, 1):
+            name = stem if index == 1 else stem+'_'+str(index)
+            ff = net.clocked(name, CLOCK)
+            port = 'q' if name == clear else 'combout'
+            need(net.resolve(ff['d'])[::2] == (False, (src, port)) and
+                 net.signal(ff['ena']) == 1 and net.signal(ff['sclr']) == 0,
+                 'wrong retimed control driver or mode at '+name)
+            pins[name] = ff['d']
+
+    # The inverted ARM and G2 write terms, select and grant were captured
+    # together. On a stall the feedback term retains the prior write bit.
+    write = mux(var(wr+'_5'), inv(mux(var(wr+'_4'), var(wr+'_2'), var(wr+'_3'))), var(wr))
+    ready = both(var(clear+'_3'), either(var(clear), var(clear+'_2'), inv(var(clear+'_4')), inv(var(clear+'_5'))))
+    need(net.signal(pins[wr]) == write and net.signal(pins[clear+'_2']) == ready and
+         net.signal(pins[clear+'_3']) == inv(reset), 'wrong retimed write or sample feedback')
+
+    # Prove which bus wins and that the grant captures the very same data
+    # and masks. Treat each request and the grant as independent inputs.
+    grant_pin = (False, (grant, 'combout'))
+    for src in [A+f'data[{i}]' for i in (*range(5), 8, 9, 10, 11)] + [A+'lanes[0]', A+'lanes[1]']:
+        need(net.resolve(net.clocked(src, CLOCK)['ena'])[::2] == grant_pin, 'different write grant for '+src)
+    need(not net.cutpoints, 'unexpected cutpoints before mixer arbitration')
+    try:
+        for name in (A+'cpu|valid~0', A+'i10~0', grant):
+            wire = net.cell(name)[2]['combout']
+            need(net.resolve(wire) == (False, wire, (name, 'combout')), 'aliased mixer arbiter input')
+            net.cutpoints[wire] = name
+        net.signal.cache_clear()
+        select = both(inv(var(A+'cpu|valid~0')), either(var(A+'i10~0'), inv(var(A+'last_arm'))))
+        owner = net.clocked(A+'arm_owner', CLOCK)
+        need(net.signal(pins[wr+'_4']) == select and net.signal(owner['ena']) == 1 and
+             net.signal(owner['sclr']) == 0 and
+             net.signal(owner['d']) == mux(var(grant), select, var(A+'arm_owner')),
+             'write selection disagrees with ARM ownership')
+    finally:
+        net.cutpoints.clear()
+        net.signal.cache_clear()
+    return write, ready
+
+
+def check_function(net, *, opb=False):
+    b = net.b
+    var, inv, both, either, mux = b.var, b.invert, b.both, b.either, b.select
+    controls = OPB_CONTROL if opb else {W+'effect|regs|program_words[2]'}
+    sources = OPB_MMIO | controls if opb else SOURCES
+    net.replicas(sources, CLOCK)
+
+    def control(name):
+        return var(name+'~DUPLICATE' if name in controls else name)
+
     def pins(reg):
         return net.clocked(reg, CLOCK, bypass=reg == BYPASS)
 
@@ -88,28 +158,28 @@ def check_function(net):
 
     reset = inv(both(var(G+'calibration_sync[1]'), var(G+'controller_sync[1]'),
                      var(G+'fabric_reset|sync_regs[1]'), var(G+'console|boot_loader|running'),
-                     inv(var(G+'console|wave_service|reset_pending'))))
+                     inv(control(G+'console|wave_service|reset_pending'))))
+    write, ready = opb_controls(net, reset) if opb else (None, var(A+'state.CLEAR'))
     threshold = 1
     for bit in range(2, 27):
         op = both if 99955900 & (1 << bit) else either
-        threshold = op(var(A+f'control|phase[{bit}]'), threshold)
-    start = both(inv(reset),var(A+'state.CLEAR'),inv(var(M+'state.IDLE')),threshold)
-    program = either(*(var(W+f'effect|regs|program_words[{i}]'+('~DUPLICATE' if i == 2 else ''))
-                       for i in range(10)))
-    supported = inv(var(W+'effect|dsp|unsupported~DUPLICATE.comb'))
+        threshold = op(control(A+f'control|phase[{bit}]'), threshold)
+    start = both(inv(reset),ready,inv(var(M+'state.IDLE')),threshold)
+    program = either(*(control(W+f'effect|regs|program_words[{i}]') for i in range(10)))
+    supported = inv(var(W+'effect|dsp|unsupported'+('~.comb' if opb else '~DUPLICATE.comb')))
     # The dry RTL raises pcm_valid in OUTPUT_PCM. Take its fitted next-value
     # cone independently of the retimed OUTPUT_PCM flops in the wet controller.
     finish = both(step(DRY_VALID,var(DRY_VALID)),inv(var(W+'frame_drop')),inv(var(W+'deferred_begin')),
                   either(inv(var(W+'frame_wet')),program),supported)
     load = both(inv(reset),var(W+'effect|dsp|sample_done'),supported,
-                inv(var(W+'output_mix|state.IDLE')),var(W+'pending'))
+                inv(control(W+'output_mix|state.IDLE')),var(W+'pending'))
     used = set()
     def logical(name, support):
         selected = {name, name+'~DUPLICATE'} & support
         need(len(selected) == 1, "ambiguous MMIO input " + name)
         actual = selected.pop()
         if actual != name:
-            need(name in SOURCES, "unproved MMIO input copy " + actual)
+            need(name in sources, "unproved MMIO input copy " + actual)
             used.add(name)
         return var(actual)
 
@@ -120,11 +190,11 @@ def check_function(net):
         offset = 0x2000 + 4*lane
         address = [logical(A+f'access_address[{i}]', support) for i in range(2,15)]
         wr = both(*(x if offset & (1 << i) else inv(x) for i,x in enumerate(address,2)),
-                  logical(A+f'lanes[{int(bit >= 5)}]', support), logical(A+'write_access', support),
+                  logical(A+f'lanes[{int(bit >= 5)}]', support), write if opb else logical(A+'write_access', support),
                   var(A+'state.REGISTERS'))
         data = logical(A+f'data[{bit if bit < 5 else bit+3}]', support)
         same(phys, mux(reset,0,mux(wr,data,var(wet))),wet)
-        if frame == FRAME:
+        if frame == FRAME and not opb:
             frame = BYPASS
             for reg, port, src in ((TAP,'d',wet),(frame,'d',TAP),(frame,'ena',ENABLE),(frame,'sclr',CLEAR)):
                 direct(reg,port,src)
@@ -146,9 +216,9 @@ def check_function(net):
         direct(mix,'d',accepted)
         same(step(accepted,var(accepted)),mux(reset,0,mux(finish,var(frame),var(accepted))),accepted)
         same(step(mix,var(mix)),mux(load,var(accepted),var(mix)),mix)
-    need(used | {W+'effect|regs|program_words[2]'} == SOURCES, "changed bank input replica inventory")
-    return {'ordinary_frame_bits':143, 'retimed_frame':BYPASS, 'verified_bank_bits':len(BITS),
-            'validated_source_replicas':sorted(s+'~DUPLICATE' for s in SOURCES)}
+    need(used | controls == sources, "changed bank input replica inventory")
+    return {'ordinary_frame_bits':144 if opb else 143, 'retimed_frame':None if opb else BYPASS,
+            'verified_bank_bits':len(BITS), 'validated_source_replicas':sorted(s+'~DUPLICATE' for s in sources)}
 
 
 def rows(path):
@@ -249,7 +319,7 @@ def physical(reports):
             'path_minima_ns':{'/'.join(key):str(n) for key,n in sorted(minima.items())}}
 
 
-def reader_record(fitted_record, checkers):
+def reader_record(fitted_record, checkers, *, opb=False):
     """Keep the original fit revision and authenticate the post-fit reader independently."""
     from boards.de25nano.package.export_core_package import (
         encode_build_record, source_input_closure, verify_record_source_at_revision,
@@ -269,7 +339,9 @@ def reader_record(fitted_record, checkers):
     else:
         # All original Quartus inputs, PFG receipts and the package manifest
         # must continue to identify the checkout that produced the hardware.
-        need(hashlib.sha256(fitted_record).hexdigest() == SAVED_RECORD, 'unknown historical area-fit record')
+        expected = routes.OPB_RECORD if opb else SAVED_RECORD
+        need(hashlib.sha256(fitted_record).hexdigest() == expected,
+             'unknown historical OPB record' if opb else 'unknown historical area-fit record')
         current = source_input_closure(root, fitted['source_roots'], policy=fitted['parameters']['source_closure_policy'])
         previous = fitted['source_inputs']
         changes = {p for p in current.keys() | previous.keys() if current.get(p) != previous.get(p)}
@@ -297,8 +369,16 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     exported = output/'eda-inputs'
     reports = output/'reports'
     here = Path(__file__).parent
-    tcl = here/'wet-area-routes.tcl'
-    sta_command = [str(tool),'-t',str(tcl),str(copied/project),str(reports)]
+    opb = routes.opb_fit(fitted)
+    if opb:
+        tcl = here/'wet-routes.tcl'
+        sta_command = routes.command(tool, copied/project, reports, fit=fitted)
+        sources, files = OPB_SOURCES, {*routes.REPORTS, 'controls.tsv'}
+    else:
+        need(routes.area_fit(fitted), 'unknown retimed mixer fit')
+        tcl = here/'wet-area-routes.tcl'
+        sta_command = [str(tool),'-t',str(tcl),str(copied/project),str(reports)]
+        sources, files = TENSION_SOURCES, REPORTS
     eda_command = signoff.fitted_eda_command(tool)
     model = tool.parent.parent/'eda/fv_lib/verilog/tennm/tennm_atoms.sv'
     vendor_root = model.parents[len(Path(signoff.ControllerFunctionalProof.ATOMS_REL).parts)-1]
@@ -306,7 +386,7 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     checkers = [tcl,Path(__file__),here/'wet_area_netlist.py',here/'wet_area_wave.py',
                 here/'wet_routes_signoff.py',here/'signoff.py',here/'wet_audio_cdc_topology.py']
     record = directory.parent/'build-inputs.json'
-    reviewed = reader_record(record.read_bytes(), checkers)
+    reviewed = reader_record(record.read_bytes(), checkers, opb=opb)
     need(binding_for(copied) == fitted, "different native AICA query inputs")
     if collect:
         output.mkdir()
@@ -323,34 +403,39 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     reader_digest = hashlib.sha256(reviewed).hexdigest()
     need(routes.sha(output/'reader-build-inputs.json') == reader_digest, 'post-fit reader record changed')
     for tree in (directory, copied, exported):
-        for name, digest in TENSION_SOURCES.items():
+        for name, digest in sources.items():
             signoff.verify_reviewed_source(tree/project, 'dreamcast/'+name, digest)
     diagnostics = signoff.controller_eda_binding(directory,exported)
-    need(reports.is_dir() and not reports.is_symlink() and {p.name for p in reports.iterdir()}==REPORTS,
-         "unexpected area-fit report inventory")
-    hashes = {name:routes.sha(reports/name) for name in sorted(REPORTS)}
+    need(reports.is_dir() and not reports.is_symlink() and {p.name for p in reports.iterdir()}==files,
+         "unexpected fitted mixer report inventory")
+    hashes = {name:routes.sha(reports/name) for name in sorted(files)}
     vo = exported/project/'simulation/questa/golden_top.vo'
     need(vo.is_file() and not vo.is_symlink(), "missing final simulation export")
     net = Netlist(vo,model,primitives)
     try:
-        proof = check_function(net)
-        proof['wave_handshake'] = wet_area_wave.inspect(net)
-        tension_registers(net)
-        proof.update(physical(reports))
+        if opb:
+            proof = routes.inspect(reports, fit=fitted, net=net)
+        else:
+            proof = check_function(net)
+            proof['wave_handshake'] = wet_area_wave.inspect(net)
+            tension_registers(net)
+            proof.update(physical(reports))
         identity = {'vo':net.digest,'models':net.models}
     finally:
         net.close()
     with vo.open('rb') as stream:
         need(hashlib.file_digest(stream,'sha256').hexdigest()==identity['vo'], "area-fit export changed")
-    need({name:routes.sha(reports/name) for name in REPORTS}==hashes and
+    need({name:routes.sha(reports/name) for name in files}==hashes and
          binding_for(directory)==fitted and binding_for(copied)==fitted and
          signoff.controller_eda_binding(directory,exported)==diagnostics, "area-fit evidence changed")
     raw_drc = directory/project/routes.NATIVE_DRC
     drc = raw_drc.read_text()
     _, advisory = routes.split_flp_rows(drc)
-    proof['tension'] = tension_timing(reports, drc)
+    if not opb:
+        proof['tension'] = tension_timing(reports, drc)
     proof['reader'] = {'revision':json.loads(reviewed)['revision'], 'record_sha256':reader_digest}
-    actual = {'policy':routes.POLICY,'layout':'retimed-frame-bit-1-0','bindings':fitted,
+    layout = 'opb-retimed-controls' if opb else 'retimed-frame-bit-1-0'
+    actual = {'policy':routes.POLICY,'layout':layout,'bindings':fitted,
               'inputs':{p.name:routes.sha(p) for p in [*checkers,tool,Path(eda_command[0]),model,primitives,raw_drc]},
               'reports':hashes,'commands':[sta_command,eda_command],'export':identity,'diagnostics':diagnostics,
               'proof':proof,'advisory':advisory}

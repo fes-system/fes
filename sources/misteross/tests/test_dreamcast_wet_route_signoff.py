@@ -114,6 +114,25 @@ class WetRouteSignoff(unittest.TestCase):
             with self.assertRaisesRegex(BuildError, 'differ from the fitted image'):
                 signoff.city_ram_finding(fit, project, '')
 
+    def test_opb_mixer_requires_all_retimed_inputs_on_each_lane(self):
+        write = {w.A + 'write_access~RTM' + i for i in ('', '_2', '_3', '_4', '_5')}
+        ready = {w.A + 'state.CLEAR~RTM' + i for i in ('', '_2', '_3', '_4', '_5')}
+        pcm = {w.OUTPUT_PCM + '~RTM', w.OUTPUT_PCM + '~RTM_1'}
+        for bit in (*range(5), 8, 9, 10, 11):
+            data, byte = w.A + f'data[{bit}]', w.A + f'lanes[{int(bit >= 8)}]'
+            source = data + w.COPY if bit in (2, 8, 9, 11) else data
+            mask = byte + w.COPY if bit < 5 else byte
+            wet = write | {source, mask}
+            w.opb_inputs(wet, ready, pcm, data, byte)
+            for i, group in enumerate((wet, ready, pcm)):
+                for name in group:
+                    for alt in (group - {name}, group | {name + w.COPY},
+                                (group - {name}) | {name.removesuffix(w.COPY) + '~other'}):
+                        args = [wet, ready, pcm]
+                        args[i] = alt
+                        with self.subTest(bit=bit, name=name, alt=alt), self.assertRaises(ValueError):
+                            w.opb_inputs(*args, data, byte)
+
     def test_exact_bus_dispatch_and_no_waiver(self):
         wet = [w.BUS, "-1", "8.779", "144", ""]
         near = [w.BUS+"_copy", "-1", "8.779", "144", ""]
