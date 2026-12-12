@@ -1820,6 +1820,9 @@ a resume and a reopen. The meter does not establish whether callbacks meet the
 12 ms frame or 8 ms input budgets on a kit. Draw, input and lifecycle counts
 are exact; `update` and asynchronous counts vary within a bound with the order
 the family answers arrive in.
+`TestHomeAtScale` and `TestSystemViewAtScale` hold the same callbacks under
+ceilings with 150 installed cores and 5,000 titles at both kit screen sizes,
+and allow at most three draws in a row over the eight-core Home's worst.
 
 Lua room callbacks run on the launcher thread under per-callback soft budgets.
 A slow update, or a slow draw that did not finish a `gfx.paint`, keeps the
@@ -2041,7 +2044,9 @@ dithered gradient background (`image.gradient`), bevelled panels
 (`gfx.bevel`) and the stdlib `retro` module, which lays out on a 2× logical
 grid. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
 that way (games grouped across systems by `game_key`; Confirm on a game
-with several releases opens the nested `example.game-info` Play-on list). Its header
+with several releases opens the nested `example.game-info` Play-on list; X
+(`sort`) on GAMES jumps the shelf to the next letter that has games, from the
+`letter_offsets` every `library.window` page returns). Its header
 routes publish the same destinations as the cover Home's: Settings (an
 `action` destination), plus Library (`library`) and Systems (`room`
 `example.computers`) unless `room.release_only`, and Get More (`room`
