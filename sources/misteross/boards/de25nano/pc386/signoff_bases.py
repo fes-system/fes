@@ -46,7 +46,7 @@ TABLE = 'boards/de25nano/pc386/signoff_bases.py'
 # publication and does not change its payload, ownership or CDC handshake.
 # Each fit checks its reported crossings against the same constraints and bases.
 SOURCES = {
-    'cores/fes-common/rtl/i386/fes_i386_cpu.sv': 'd2b3488f9e89ba41f19ee7560ee4e7c102a69f1b4ef24b10283ed549c45d3170',
+    'cores/fes-common/rtl/i386/fes_i386_cpu.sv': 'e3d3da17187eb2e82999cdc3d4c0a7443906f6c5444170b931c7eae205de57fa',
     'cores/fes-pc386/rtl/pc386_at_core.sv': '201ff571b0f3b4e737841f4c4d59e9cba39df85103f193b0b2e60a8c0e57d5cd',
     'cores/fes-pc386/rtl/pc386_presenter.sv': 'aed6df2bcb71cf1d975d5591d20d3c35258a25839743f088f9a29bc028a251b3',
     'cores/fes-pc386/rtl/pc386_vga_scanout.sv': 'd4e15fd374318670da8bd28a41e10ef150cb78c2aa5a3c9d603db0e45636e3be',

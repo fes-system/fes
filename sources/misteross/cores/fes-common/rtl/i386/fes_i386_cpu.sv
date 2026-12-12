@@ -1207,7 +1207,7 @@ module fes_i386_cpu #(
     // less. An INT n's never has one.
     logic        no_err;
     logic [6:0]  slot_eff;
-    logic [31:0] slot_off;
+    logic [31:0] slot_off, slot_raw_off;
     // A privilege transition (see "Privilege transitions"): xp, WB's hold
     // says the transfer changes privilege, and cg a far CALL's goes through
     // a call gate; a uop for the other case is a NOP (x_drop), as is a call
@@ -1248,8 +1248,10 @@ module fes_i386_cpu #(
     assign slot_eff = dc.slot + 7'(dc.errp && no_err && stk == fes_i386_pkg::STK_RETF);
     assign slot_x = slot_eff - 7'd2;
     assign slot_xoff = dc.opsize32 ? {{23{slot_x[6]}}, slot_x, 2'b00} : {{24{slot_x[6]}}, slot_x, 1'b0};
-    // A slot, as a shift of the signed slot (no carry chain).
+    // A slot, as a shift of the signed slot (no carry chain); st_disp uses
+    // slot_raw_off directly because STK_PEEK/STK_PROBE never have stk == STK_RETF.
     assign slot_off = dc.opsize32 ? {{23{slot_eff[6]}}, slot_eff, 2'b00} : {{24{slot_eff[6]}}, slot_eff, 1'b0};
+    assign slot_raw_off = dc.opsize32 ? {{23{dc.slot[6]}}, dc.slot, 2'b00} : {{24{dc.slot[6]}}, dc.slot, 1'b0};
     always_comb begin
         st_disp = 32'd0;
         st_sp_disp = st_size;
@@ -1261,14 +1263,14 @@ module fes_i386_cpu #(
             fes_i386_pkg::STK_RET_IMM: st_sp_disp = st_size + dc.uop.imm;
             // Its step of ESP goes past the eight slots, down from below ESP.
             fes_i386_pkg::STK_PEEK: begin
-                st_disp = slot_off;
+                st_disp = slot_raw_off;
                 st_sp_disp = dc.slot[6] ? -(st_size << 3) : st_size << 3;
             end
             // A probe reads the lowest slot: INT's three words, or a far
             // call's two pushes below ESP; or, given a slot, that slot (a
             // protected-mode transfer probes each of its slots).
             fes_i386_pkg::STK_PROBE: st_disp = dc.uop.probe == fes_i386_pkg::PROBE_INT ? -32'd6
-                                             : dc.slot != 7'd0 ? slot_off : -(st_size << 1);
+                                             : dc.slot != 7'd0 ? slot_raw_off : -(st_size << 1);
             // A far transfer's step by its slots, and RETF's imm16.
             fes_i386_pkg::STK_RETF: st_sp_disp = slot_off + dc.uop.imm;
             default: ;
@@ -1964,7 +1966,7 @@ module fes_i386_cpu #(
     logic        d_lo_unk;
     logic [11:0] d_mseg_fast, d_mdisp_fast;
     logic [11:0] d_csa1_s, d_csa1_c, d_csa2_s, d_csa2_c;
-    logic [11:0] st_a_s, st_a_c, st_b_s, st_b_c, st_3_s, st_3_c;
+    logic [11:0] st_a_s, st_a_c, st_b_s, st_b_c, st_2_s, st_2_c, st_3_s, st_3_c;
     logic [11:0] d_lo, ag_slo, st_e;
     logic [3:0]  ag_sbytes, st_span;
     logic        ag_slo_ok;
@@ -1989,25 +1991,27 @@ module fes_i386_cpu #(
                        | (d_csa1_c[10:0] & dfwd_idx_lo[10:0])), 1'b0};
     assign d_lo = d_csa2_s + d_csa2_c;
 
-    // Sum the 4 registered early terms in parallel with dfwd, then fold in
-    // dfwd_base_lo + dfwd_idx_lo in a single 3:2 CSA + 12-bit adder for st_e
-    // = d_lo - ag_slo + bytes - 1 (mod 4096).
-    logic [11:0] st_neg_slo, st_bytes12, st_early;
+    // Arrival-ordered 6:2 CSA + single 12-bit adder for st_e = d_lo - ag_slo + bytes - 1
+    // = d_mseg_fast + d_mdisp_fast + dfwd_base_lo + dfwd_idx_lo + (~ag_slo) + bytes (mod 4096).
+    logic [11:0] st_neg_slo, st_bytes12;
     assign st_neg_slo = ~ag_slo;
     assign st_bytes12 = {8'd0, dc.uop.mem.bytes};
-    assign st_a_s = d_mseg_fast ^ d_mdisp_fast ^ st_neg_slo;
-    assign st_a_c = {((d_mseg_fast[10:0] & d_mdisp_fast[10:0])
-                     | (d_mseg_fast[10:0] & st_neg_slo[10:0])
-                     | (d_mdisp_fast[10:0] & st_neg_slo[10:0])), 1'b0};
-    assign st_b_s = st_a_s ^ st_a_c ^ st_bytes12;
+    assign st_a_s = d_mseg_fast ^ st_neg_slo ^ st_bytes12;
+    assign st_a_c = {((d_mseg_fast[10:0] & st_neg_slo[10:0])
+                     | (d_mseg_fast[10:0] & st_bytes12[10:0])
+                     | (st_neg_slo[10:0] & st_bytes12[10:0])), 1'b0};
+    assign st_b_s = st_a_s ^ st_a_c ^ d_mdisp_fast;
     assign st_b_c = {((st_a_s[10:0] & st_a_c[10:0])
-                     | (st_a_s[10:0] & st_bytes12[10:0])
-                     | (st_a_c[10:0] & st_bytes12[10:0])), 1'b0};
-    assign st_early = st_b_s + st_b_c;
-    assign st_3_s = st_early ^ dfwd_base_lo ^ dfwd_idx_lo;
-    assign st_3_c = {((st_early[10:0] & dfwd_base_lo[10:0])
-                     | (st_early[10:0] & dfwd_idx_lo[10:0])
-                     | (dfwd_base_lo[10:0] & dfwd_idx_lo[10:0])), 1'b0};
+                     | (st_a_s[10:0] & d_mdisp_fast[10:0])
+                     | (st_a_c[10:0] & d_mdisp_fast[10:0])), 1'b0};
+    assign st_2_s = st_b_s ^ st_b_c ^ dfwd_base_lo;
+    assign st_2_c = {((st_b_s[10:0] & st_b_c[10:0])
+                     | (st_b_s[10:0] & dfwd_base_lo[10:0])
+                     | (st_b_c[10:0] & dfwd_base_lo[10:0])), 1'b0};
+    assign st_3_s = st_2_s ^ st_2_c ^ dfwd_idx_lo;
+    assign st_3_c = {((st_2_s[10:0] & st_2_c[10:0])
+                     | (st_2_s[10:0] & dfwd_idx_lo[10:0])
+                     | (st_2_c[10:0] & dfwd_idx_lo[10:0])), 1'b0};
     assign st_e = st_3_s + st_3_c;
     assign st_span = dc.uop.mem.bytes + ag_sbytes - 4'd2;
     assign st_near = late != 2'd0 || !ag_slo_ok || d_lo_unk || st_e[11:4] == 8'd0 && st_e[3:0] <= st_span;
