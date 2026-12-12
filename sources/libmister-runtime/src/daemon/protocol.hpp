@@ -15,6 +15,8 @@ std::string EncodeDreamcastLaunch(const std::string& path, const std::string& id
 
 enum class Operation {
 	native_capture,
+	cpu_hdmi,
+	hdmi_pr_shell,
  configure_menu,menu_frame_grant,menu_frame_begin,menu_frame_commit,session_display,
 	status,
 	inspect_core,
@@ -60,6 +62,8 @@ struct Request {
 	std::int64_t protocol = 2;
 	Operation operation = Operation::status;
 	NativeCaptureRequest capture;
+	CpuHdmiRequest cpu_hdmi;
+	HdmiPrShellRequest hdmi_pr_shell;
 	std::string rbf;
 	std::string package_path;
 	std::string package_id;
@@ -128,7 +132,8 @@ Error ParseRequest(const std::string& line, Request* request);
 std::string EncodeResponse(std::int64_t protocol, bool ok, const Status& status,
 	const std::string& version, const CorePackageInspection* inspected_package = nullptr,
 	const CoreData* core_data = nullptr,const MenuFrameReply* menu_frame = nullptr,
-	const MediaDataInspection* media_data = nullptr, const NativeCaptureStatus* capture = nullptr);
+	const MediaDataInspection* media_data = nullptr, const NativeCaptureStatus* capture = nullptr,
+	const CpuHdmiStatus* cpu_hdmi = nullptr, const HdmiPrShellStatus* hdmi_pr_shell = nullptr);
 
 } // namespace daemon
 } // namespace mister

@@ -43,6 +43,11 @@ no copy for a family. Its type sizes, order and button style are copied from
 
 ### Reproduce
 
+The tooling room uses the hero destination panel, which Tenfoot no longer
+has, so it renders only from a revision before that panel was removed (the
+parent of the commit that removed `ui/tenfoot/room_hero.go`). The committed
+PNGs are the record.
+
 Use a FES worktree and the Go toolchain from `sources/FogCast/go.mod`. From
 the repository root:
 
@@ -296,6 +301,7 @@ the rows and their order are the map.
 | Display & sound | Resolution (1280×720 default); Safe area; Volume | Partly: Safe area and the video preference row | [#1349](https://github.com/DeanoC/fes/issues/1349) |
 | Network | Wired status; Wi-Fi; Pair with a computer (optional, off) | Partly, developer-facing (targets, Prepare target) | [#1349](https://github.com/DeanoC/fes/issues/1349) |
 | Updates | System image; FES software; Cores; Check for updates; Roll back (previous version kept) | Backend yes; no UI | [#1350](https://github.com/DeanoC/fes/issues/1350) |
+| Storage | Card space; Library media; Unused media (A twice removes media no title uses) | Yes | Kit storage manager |
 | About & help | Versions; Kit ID; Run setup again; Quickstart link; Diagnostics (RAM tester, logs); Factory reset (erases settings, not the user's files) | No | [#1349](https://github.com/DeanoC/fes/issues/1349); Run setup again with [#1345](https://github.com/DeanoC/fes/issues/1345) |
 
 ![Controllers](settings-1-controllers-1280x720.png)

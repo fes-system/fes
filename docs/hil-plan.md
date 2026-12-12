@@ -1,55 +1,8 @@
 # HIL plan
 
-DE25 is part of the normal development and HIL process. Kit D25 uses the same claim, lock, exact-head result, restore, and recovery rules as A/B, with its own serial-bound baseline and promotion record. DE25 work remains D25-only and Quartus Pro 26.3-only. Its independent promotion timer is enabled after a clean first promotion. See "Kit HIL baseline tracking" in `AGENTS.md` and the [DE25 kit HIL guide](de25-kit-hil.md).
+DE25 is part of the normal development and HIL process. J8G and CBL use the same claim, lock, exact-head result, restore, and recovery rules as DE10 kits A and B. Each kit has its own serial-bound baseline. DE25 work stays on a DE25 kit and on Quartus Pro 26.3. It never falls back to a DE10 kit. Kit claims, restore and the capture switch are in [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). Promotion and per-kit restore are in [the DE25 kit HIL guide](de25-kit-hil.md).
 
-## Shared kits and Powerboat (READ FIRST)
-
-Outside agent sessions have ignored these rules. Obey them.
-
-1. MUST claim the kit before you touch it, and log the result when you
-   finish. There is no separate Powerboat host claim. Record owner, PR,
-   and start time in that kit's Powerboat status file:
-   `~/kit-status/kitA-STATUS.md`, `kitB-STATUS.md`, or the serial ledger
-   `de25-TRWU8J8G-STATUS.md` for Kit D25. That
-   log is the single source of truth. NEVER take a kit that is leased or
-   claimed by someone else. NEVER use a Slack reservation, and NEVER
-   require a person to be present.
-2. Kits A and B are both designated test kits. They are interchangeable.
-   Select Kit D25 (`de25-j8g`, serial `TRWU8J8G`) for DE25 paths; it is not a
-   substitute for a DE10 kit or vice versa.
-3. When a task installs a bundle, install that PR bundle on the kit's
-   running image. A core-only run that does not change the bundle does not
-   install one. Software goes before the image: before an image change,
-   activate a bundle the new image accepts (`fes-update` refuses an image
-   whose menu interfaces the selected bundle lacks). After use, restore the
-   designated baseline image and bundle the status file names, and log that
-   restore. Kit D25 uses its separate `current-restore-de25.json` baseline;
-   it does not use the DE10 `current.json`. Activating the baseline bundle
-   does not change the booted image.
-   If the booted image is not the named baseline, first activate the
-   baseline bundle if the running image accepts it, then restore that image
-   and verify the boot; otherwise restore and verify the image, then
-   activate the baseline bundle. Verify the active bundle before logging the
-   kit restored. Confirm the kit is idle and lease-free before you release
-   it.
-4. MUST keep Kit B's `u-boot.txt` line `usb-storage.quirks=152d:0583:i`.
-5. Destructive actions need Deano's explicit OK: reimage, an image or
-   boot-config change, killing other people's processes, and closing PRs.
-6. These stay pre-approved: deleting old images (keep the running image
-   and the previous one), SD reburn, and bundle install-then-restore.
-   Never delete a factory or known-good rollback image. Before an SD
-   reburn, verify the device path is that kit's SD card.
-7. NEVER use broad `pkill` or `killall` patterns on Powerboat (for example
-   `pkill -f run.sh`). Kill only PIDs you started. Give your scripts
-   distinctive names.
-8. NEVER run interactive OAuth or browser logins on Powerboat. Its harness
-   `BROWSER` setting makes `xdg-open` loop and fork-bomb the host.
-
-Firmware, ROMs, media and software may be placed on either kit. Use the
-applicable kit lease and supported install, activation or media-delivery path;
-these rules do not require keeping those artifacts on a host or Powerboat.
-
-GPU jobs follow the [Shared GPUs](../AGENTS.md#shared-gpus) section.
+The planner's `kit_types` is `DE10`, `DE25`, or both. `kit_targets` lists those types and the historical individual names (`A`, `B`, `D25`) so older readers that match those strings still see them. Any kit of the named type can run the job.
 
 `python3 scripts/hil_plan.py classify` decides whether a pull request can be
 hardware-tested on a kit's running image or needs a full image first.
@@ -83,17 +36,16 @@ Each changed path gets a class and a component:
   `de25:auto` seals every changed registered DE25 Quartus Pro recipe
   (`fes.menu`, `fes.zx81`, `fes.spectrum`, `fes.atari-st`, `fes.c64`,
   `fes.pcxt-dos`; see [DE25 kit HIL](de25-kit-hil.md#which-packages-a-head-seals)).
-  These require a claimed DE25 and the corresponding Quartus package. A DE10
-  test cannot satisfy them; an executor without a DE25 route must stop for that
-  hardware check. Bare-metal TamaGo work under `platform/embedded/` cannot be
-  tested on Kit D25 (`de25-j8g`) yet; use host tests, QEMU and DE25-Nano
-  cross-builds instead (`AGENTS.md`). Shared DE25 board
+  These require a claimed DE25 kit and the corresponding Quartus package. A DE10
+  test cannot satisfy them; an executor without a DE25 kit must stop for that
+  hardware check. Bare-metal TamaGo (`platform/embedded/`) needs the same
+  exact-head DE25 kit HIL. Host tests, QEMU and cross-builds are the CI lane,
+  not a waiver. A flaky kit result is investigated and rerun. Shared DE25 board
   code selects both packages, while computer-specific code selects ZX81.
   The captured ZX81 firmware generator also selects the ZX81 hardware check.
-  Select Kit D25 for those changes; a missing or held D25 route leaves HIL
-  open and never falls back to A or B. The repo planner and Powerboat HILQ select D25 only. HILQ supervises exact-head
-  D25 runs through lander-watch with an explicit cap.
-  DE25 HIL is a normal exact-head merge gate.
+  A missing or held DE25 kit leaves HIL open and never falls back to A or B.
+  DE25 HIL is a normal exact-head merge gate. Video jobs default to CBL
+  because that kit is normally routed through the shared HDMI switch.
   MENU uses volatile `fogcast core-load`; ZX81 and other DE25 machines use
   package import and launch.
   PASS requires visible capture from

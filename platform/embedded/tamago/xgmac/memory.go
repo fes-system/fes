@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"sync/atomic"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/dmaops"
+	"github.com/fes-system/fes/platform/embedded/tamago/dmaops"
 )
 
 // PoolMemory adapts an uncached dmaops.Buffer allocated from a dmaops.Pool to

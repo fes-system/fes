@@ -10,11 +10,12 @@ import (
 	"math"
 	"sync"
 	"sync/atomic"
+	"unsafe"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol"
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 )
 
 // MenuSession binds one completed compiled-source transfer and the entire
@@ -60,10 +61,16 @@ type MenuSessionReturn struct {
 }
 
 func (v *HPSContextVerifier) OpenMenuSession(ctx context.Context, control, access []byte, transfer *ConfigurationTransfer, limits scanout.MenuLimits) (session *MenuSession, err error) {
-	return v.openMenuSession(ctx, ctx, control, access, transfer, limits, nil)
+	return v.openMenuSession(ctx, ctx, control, access, transfer, limits, nil, nil)
 }
 
-func (v *HPSContextVerifier) openMenuSession(ctx, lifetime context.Context, control, access []byte, transfer *ConfigurationTransfer, limits scanout.MenuLimits, program *selectedProgram) (session *MenuSession, err error) {
+// OpenMenuSessionWithConverter opens a MenuSession wired to an optional
+// parallel RGBABandConverter (such as an smp.Pool) for direct slot conversion.
+func (v *HPSContextVerifier) OpenMenuSessionWithConverter(ctx context.Context, control, access []byte, transfer *ConfigurationTransfer, limits scanout.MenuLimits, converter scanout.RGBABandConverter) (session *MenuSession, err error) {
+	return v.openMenuSession(ctx, ctx, control, access, transfer, limits, nil, converter)
+}
+
+func (v *HPSContextVerifier) openMenuSession(ctx, lifetime context.Context, control, access []byte, transfer *ConfigurationTransfer, limits scanout.MenuLimits, program *selectedProgram, converter scanout.RGBABandConverter) (session *MenuSession, err error) {
 	if v == nil || ctx == nil || lifetime == nil || limits.Validate() != nil {
 		return nil, scanout.ErrReaderArgument
 	}
@@ -204,7 +211,7 @@ func (v *HPSContextVerifier) openMenuSession(ctx, lifetime context.Context, cont
 	}
 	s.port.set(0, 0, 0)
 	s.memory = &menuFrameMemory{session: s}
-	hooks := scanout.MenuHooks{IO: s.port, Memory: s.memory, Owns: func() error { return s.check(s.operationContext) }}
+	hooks := scanout.MenuHooks{IO: s.port, Memory: s.memory, Owns: func() error { return s.check(s.operationContext) }, BandConverter: converter}
 	// The session enforces caller cancellation during frames; independent Close
 	// uses a new bounded operation even when that caller context has expired.
 	s.presenter, err = scanout.NewMenuPresenter(context.Background(), hooks, identity, 1, uint32(v.menuMemory.BusBase), limits)
@@ -419,6 +426,30 @@ type menuFrameMemory struct {
 }
 
 func (m *menuFrameMemory) Size() uint64 { return scanout.MenuArenaBytes }
+
+// DirectSlot exposes the active scanout slot and shadow mirror bases so parallel
+// worker CPUs can convert 1280x720 bands in one pass without intermediate scratch.
+func (m *menuFrameMemory) DirectSlot(slot uint32) (dstBase uintptr, mirrorBase uintptr, size uint64, ok bool) {
+	s := m.session
+	if s == nil || !m.ready || slot != m.slot || slot > 1 || m.written != 0 || s.checkRegion() != nil {
+		return 0, 0, 0, false
+	}
+	base := uint64(slot) * (4 << 20)
+	if base+3686400 > uint64(len(s.bytes)) || len(s.verifier.menuExpected) != len(s.bytes) {
+		return 0, 0, 0, false
+	}
+	return uintptr(unsafe.Pointer(&s.bytes[base])), uintptr(unsafe.Pointer(&s.verifier.menuExpected[base])), 3686400, true
+}
+
+// RecordDirectWrite accounts for one completed direct-slot band conversion.
+func (m *menuFrameMemory) RecordDirectWrite(slot uint32, n uint64) error {
+	if !m.ready || slot != m.slot || n == 0 || n > scanout.MenuDirectBandRows*5120 || m.written+n > 3686400 {
+		return errors.New("native menu: direct write outside sequential spare slot")
+	}
+	m.written += n
+	return nil
+}
+
 func (m *menuFrameMemory) Write(offset uint64, data []byte) error {
 	s := m.session
 	base := uint64(m.slot) * (4 << 20)

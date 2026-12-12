@@ -4,6 +4,7 @@
 #include "i386_oracle.h"
 #include "bochs5_boot_video.h"
 #include "bochs5_boot_disk.h"
+#include <deque>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -17,6 +18,8 @@
 namespace {
 using namespace fes_i386;
 using Bytes = std::vector<uint8_t>;
+// One refill burst: the aligned group of cache lines the RAM unit reads.
+constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 bool device_port(unsigned port) {
     return port==0x60 || port==0x64 || port==0x92 || port==0x80 || (port>=0x3b0 && port<=0x3df) ||
            (port>=0x1f0 && port<=0x1f7) || port==0x3f6;
@@ -33,7 +36,10 @@ void require(bool v,const char* reason) { if (!v) throw std::runtime_error(reaso
 
 class BusModel final : public Bus {
 public:
-    PageMemory ram{1024*1024};
+    // 1 MiB and, with A20 enabled, the high memory area above it, which
+    // prefetch past the end of an F000 code segment reads.
+    static constexpr unsigned ram_bytes=1024*1024+65536;
+    PageMemory ram{ram_bytes};
     std::vector<Io> io;
     const std::vector<Io>* observed=nullptr;
     bool disk_attached=false;
@@ -43,7 +49,7 @@ public:
     bool video_address(uint32_t addr) const { return video && addr>=0xa0000 && addr<0xc0000; }
     static unsigned offset(uint32_t addr) {
         if (addr>=0xffff0000) addr=0xf0000+(addr&65535);
-        if (addr>=1024*1024) throw std::runtime_error("unmapped BIOS fixture address");
+        if (addr>=ram_bytes) throw std::runtime_error("unmapped BIOS fixture address");
         return addr;
     }
     bool video_rom(uint32_t addr) const { return video && addr>=0xc0000 && addr<0xc8000; }
@@ -701,7 +707,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
     refbus.observed=&dutbus.io;
     refbus.disk_attached=dutbus.disk_attached=disk!=nullptr;
     refbus.video.reset();
-    if (fixture==Fixture::VgaPost || fixture==Fixture::VgaMemory) refbus.video=pc386::make_vga_reference();
+    if (fixture==Fixture::VgaPost || fixture==Fixture::VgaMemory) refbus.video=pc386::make_vga_reference(false);
     refbus.video_bytes.clear();
     BootVideo video;
     boot_image(refbus,rom,fixture,vga);
@@ -729,8 +735,12 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
     bool entered_flat=false, cleared_bda=false, first_clear=false, font_copy=false, bios_stack32=false;
     uint32_t flags_mask=fixture==Fixture::StackFlags ? 0x247fd7 : 0x7fd7;
     std::vector<unsigned> written;
+    // DDR as the bus leaves it: refills read it and every accepted bus write,
+    // a store's or a write-back data cache's victim, lands in it. dutbus.ram
+    // holds memory as the program sees it, from the stores the CPU completes.
+    std::vector<uint8_t> ddr(dutbus.ram.data(),dutbus.ram.data()+dutbus.ram.size());
     size_t verified_io=0;
-    std::array<uint32_t,4> line{};
+    std::deque<std::array<uint32_t,4>> beats;   // owed by the accepted burst, one a clock
     unsigned return_tick=0, near_reads=0, near_transfers=0, near_held=0;
     bool near_wait=false,held_read=false;
     unsigned held_address=0,held_be=0;
@@ -742,8 +752,11 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
     const unsigned clock_limit=(fixture==Fixture::Post || fixture==Fixture::VgaPost) ? 60000000 : 5000000;
     for (unsigned tick=0; tick<clock_limit; ++tick) {
         const uint32_t address=dut.fetch_addr;
-        dut.av_wait=near ? tick%8!=7 : tick%5==1; dut.av_rvalid=return_tick && return_tick==tick;
-        for (unsigned i=0;i<4;++i) dut.av_rdata[i]=line[i];
+        dut.av_wait=near ? tick%8!=7 : tick%5==1; dut.av_rvalid=!beats.empty() && return_tick<=tick;
+        if (dut.av_rvalid) {
+            for (unsigned i=0;i<4;++i) dut.av_rdata[i]=beats.front()[i];
+            beats.pop_front();
+        }
         dut.io_ready=tick%7!=3;
         if (refbus.video) video.drive(dut,tick);
         if (disk) disk->drive(dut,tick);
@@ -826,26 +839,36 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
             std::copy_n(&dut.av_wdata[0],4,held_data.begin());
         }
         if (!dut.av_wait && (dut.av_read || dut.av_write)) {
-            require(dut.av_address>=0x3400000 && dut.av_address<0x3410000,"DDR escaped fixture window");
+            require(dut.av_address>=0x3400000 && dut.av_address<0x3400000+BusModel::ram_bytes/16,"DDR escaped fixture window");
             const unsigned base=(dut.av_address-0x3400000)<<4;
+            // A refill reads its whole group. Only the line the CPU asked
+            // for counts as a read of operand memory; a store names its own.
+            const unsigned demanded=dut.av_read ? base+16*dut.av_demand : base;
             if (near && near->mod!=3 && dut.fetch_addr==0xf0000+near->ip && dut.av_read &&
-                base==(near->source&~15u)) ++near_reads;
+                demanded==(near->source&~15u)) ++near_reads;
             if (fixture==Fixture::SelectorInvalid)
-                require(base!=0xfff0 && base!=0x10000,"invalid selector reached the addressed operand");
-            if (fixture==Fixture::UnsupportedLods) require(base!=0x8000,"unsupported LODS form read data");
-            if (fixture==Fixture::LimitFault) require(base!=0xfff0 && base!=0x10000,"faulting memory compare reached DDR");
+                require(demanded!=0xfff0 && demanded!=0x10000,"invalid selector reached the addressed operand");
+            if (fixture==Fixture::UnsupportedLods) require(demanded!=0x8000,"unsupported LODS form read data");
+            if (fixture==Fixture::LimitFault) require(demanded!=0xfff0 && demanded!=0x10000,"faulting memory compare reached DDR");
             if (dut.av_read) {
-                require(return_tick<=tick,"multiple outstanding Avalon reads");
-                return_tick=tick+3; line.fill(0);
-                for (unsigned i=0;i<16;++i)
-                    line[i/4]|=uint32_t(dutbus.ram[base+i])<<(8*(i%4));
-            } else {
-                for (unsigned i=0;i<16;++i) if (dut.av_be & (1u<<i)) {
-                    dutbus.ram[base+i]=dut.av_wdata[i/4]>>(8*(i%4));
-                    written.push_back(base+i);
+                require(beats.empty(),"multiple outstanding Avalon reads");
+                require(dut.av_burst==group_lines && base%group_bytes==0 && base+group_bytes<=dutbus.ram.size(),"refill is not one aligned group");
+                return_tick=tick+3;
+                for (unsigned n=0;n<dut.av_burst;++n) {
+                    beats.emplace_back();
+                    for (unsigned i=0;i<16;++i)
+                        beats.back()[i/4]|=uint32_t(ddr[base+16*n+i])<<(8*(i%4));
                 }
-                ++c.stores;
+            } else for (unsigned i=0;i<16;++i) if (dut.av_be & (1u<<i)) ddr[base+i]=dut.av_wdata[i/4]>>(8*(i%4));
+        }
+        if (dut.store_event) {
+            const unsigned base=dut.store_line<<4;
+            require(base+16<=dutbus.ram.size(),"store escaped the fixture's memory");
+            for (unsigned i=0;i<16;++i) if (dut.store_be & (1u<<i)) {
+                dutbus.ram[base+i]=dut.store_wdata[i/4]>>(8*(i%4));
+                written.push_back(base+i);
             }
+            ++c.stores;
         }
         dut.eval(); dut.clk=1; dut.eval(); dut.clk=0; dut.eval();
         if (dut.flat_active) entered_flat=true;
@@ -1153,7 +1176,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                 const auto s=ref.get_state();
                 const auto first=dutbus.ram[c.stop];
                 require(!c.lods && !c.stores && c.stop==s.seg[SEG_CS].base+s.eip &&
-                        (first==0xf2 || first==0xf3 || first==0x67 || ((s.cr0&1) && first==0xac)),
+                        (first==0xf2 || first==0xf3 || first==0x67),
                         "unsupported LODS form changed state");
             } else if (fixture==Fixture::PortIo) {
                 const auto s=ref.get_state();
@@ -1329,7 +1352,8 @@ int main(int argc,char **argv) {
             Bytes code={0xbe,0,0x80,0xb9,count,0,pref,0xad};
             run(*ref,refbus,reset_fixture(code),Fixture::UnsupportedLods);
         }
-        run(*ref,refbus,reset_fixture({0xbe,0,0x80,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0xac}),Fixture::UnsupportedLods);
+        // 16-bit protected-mode LODS is a supported form, so it is not among
+        // these cases. No lockstep group yet checks it against Bochs.
         Counts port_io=run(*ref,refbus,port_io_fixture(),Fixture::PortIo);
         run(*ref,refbus,reset_fixture({0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0xef}),Fixture::UnsupportedIo);
         for (uint8_t string_op : {0x6c,0x6d,0x6e,0x6f}) {

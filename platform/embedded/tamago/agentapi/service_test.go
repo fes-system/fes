@@ -19,17 +19,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
-	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
-	"github.com/DeanoC/fes/platform/embedded/tamago/mdns"
-	"github.com/DeanoC/fes/platform/embedded/tamago/network"
-	"github.com/DeanoC/fes/platform/embedded/tamago/ota"
-	"github.com/DeanoC/fes/platform/embedded/tamago/rtc"
-	"github.com/DeanoC/fes/platform/embedded/tamago/wdt"
+	"github.com/fes-system/fes/platform/embedded/tamago/adv7513"
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/mdns"
+	"github.com/fes-system/fes/platform/embedded/tamago/network"
+	"github.com/fes-system/fes/platform/embedded/tamago/ota"
+	"github.com/fes-system/fes/platform/embedded/tamago/rtc"
+	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func setupTestLinkPair(t *testing.T) (linkSrv, linkCli *network.Link, macSrv string, macCli [6]byte, cleanup func()) {

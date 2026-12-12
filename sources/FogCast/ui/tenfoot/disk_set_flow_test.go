@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // setHost is a host library holding one C64 title, enough for choosing a

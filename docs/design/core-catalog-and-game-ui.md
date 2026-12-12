@@ -183,6 +183,7 @@ Key schema changes from catalog v1:
 - **Dual artifact union:** `artifact.kind` is either `"fcore"` (`url`, `sha256`, `size`, `package_id`, optional `video_parts[]`) or `"mister-rbf-recipe"` (`upstream_url`, `rbf_sha256`, `rbf_size`, `target_device`, optional `mirror_urls[]`).
 - **UI classification:** `core_class` (`computer` | `console` | `handheld` | `arcade` | `utility`) and `system_group` (e.g. `"arcade"` for future multi-RBF grouping) drive UI presentation without hard-coding core IDs in Lua or Go.
 - **Release scope:** optional `release_scope` (`v1` | `v2` | `held-back`) is a core's place in the release plan (decided 2026-12-05: catalog data looked up by core id, not the sealed descriptor). Launchers list `v1` and `v2` cores by default and the rest only under Show all cores; an entry without it is held back. Kits ship the reader before the official catalog sets it, because `DecodeIndexV2` rejects unknown fields. Tenfoot reads it from each installed core's saved entry; a core with no entry is held back (Deano, 2026-12-06).
+- **Origin and source (ADR 0011):** `origin` is `fes-native` | `mister-rbf` | `mister-port` | `community`; launchers badge native vs port from `origin` only, never from the core id. Optional `source` names where the core was built from: `repo` and `commit` (40-hex, the corresponding source) and, together or not at all, `upstream_repo` and `upstream_commit` (the upstream commit last merged). A `mister-port` must carry `source` with its upstream. Optional `credits` is a list of up to 32 short author lines. `homepage` names the fork for a port. Kits ship the reader before the official catalog sets any of these, because `DecodeIndexV2` rejects unknown fields and values; the room API exposes them on each catalog core row as `homepage`, `source_repo`, `source_commit`, `upstream_repo`, `upstream_commit` and `credits`.
 - **Rooms & themes entries:** Include `id`, `title`, `author`, `version`, `min_ui_api`, `description`, `preview_images[]`, `url`, `sha256`, and `size`.
 
 ### Runtime compatibility filtering
@@ -216,7 +217,7 @@ Downloads run in a **non-blocking background queue** inside the kit agent/host:
 Today visual styling is split across two mechanisms that evolved separately:
 
 - [`ui/theme/theme.go`](../../sources/FogCast/ui/theme/theme.go) stores global color, spacing, bezel, and typography tokens (still defaulting to the legacy dark-blue/yellow `fbgrid` look) and passes `room.theme.*` into Lua via [`api_room.go`](../../sources/FogCast/ui/rooms/api_room.go#L70-L88).
-- [`families.lua`](../../sources/FogCast/ui/rooms/stdlib/families.lua#L20-L30) and [`fes-cores/room.toml`](../../sources/FogCast/ui/rooms/examples/fes-cores/room.toml) define the newer warm-paper FES look (`#F4F0E8` background, `#235A46` accent) inline in Lua/TOML.
+- [`families.lua`](../../sources/FogCast/ui/rooms/stdlib/families.lua#L20-L30) defines the newer warm-paper FES look (`#F4F0E8` background, `#235A46` accent) inline in Lua (the cover Home that also carried it in TOML is removed).
 
 ### Target contract
 

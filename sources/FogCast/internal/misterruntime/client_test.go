@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/testsock"
+	"github.com/fes-system/fes/sources/software/internal/testsock"
 )
 
 const idleResponse = `{"protocol":2,"ok":true,"state":"idle","execution":"none","system":null,"core":null,"error":null,"version":"git-test"}`

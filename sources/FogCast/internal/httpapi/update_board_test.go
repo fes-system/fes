@@ -10,8 +10,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	release "github.com/DeanoC/FogCast/appliance"
-	"github.com/DeanoC/FogCast/internal/httpapi"
+	release "github.com/fes-system/fes/sources/software/appliance"
+	"github.com/fes-system/fes/sources/software/internal/httpapi"
 )
 
 type observedReleaseBody struct {

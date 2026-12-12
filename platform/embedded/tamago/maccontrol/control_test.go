@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
 	"io"
 	"os"
 	"os/exec"

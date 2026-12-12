@@ -6,8 +6,8 @@ import (
 	"errors"
 	"io/fs"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/bt/hci"
-	"github.com/DeanoC/fes/platform/embedded/tamago/bt/l2cap"
+	"github.com/fes-system/fes/platform/embedded/tamago/bt/hci"
+	"github.com/fes-system/fes/platform/embedded/tamago/bt/l2cap"
 )
 
 // BondStorage is the minimal packagestore.Store subset required to load/save

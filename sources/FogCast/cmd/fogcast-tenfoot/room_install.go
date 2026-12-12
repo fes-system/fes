@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/tenfoot"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 func roomCommand(args []string, stdout, stderr io.Writer) int {

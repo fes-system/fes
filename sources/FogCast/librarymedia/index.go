@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
+	"github.com/fes-system/fes/sources/software/catalog"
 	_ "modernc.org/sqlite"
 )
 

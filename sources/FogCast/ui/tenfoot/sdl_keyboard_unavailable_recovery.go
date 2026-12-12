@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/localfeed"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/localfeed"
 )
 
 // SDL cannot supply a per-device physical keyboard snapshot. This service

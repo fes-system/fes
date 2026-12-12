@@ -1,6 +1,6 @@
 package rooms
 
-import "github.com/DeanoC/FogCast/hostclient"
+import "github.com/fes-system/fes/sources/software/hostclient"
 
 // History is household play-history chrome. It is separate from focus and
 // from destination availability (rooms-experience §7).

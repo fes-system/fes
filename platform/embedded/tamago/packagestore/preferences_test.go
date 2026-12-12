@@ -14,8 +14,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
 )
 
 // preferenceFiles models the trusted filesystem's copy-on-write replace and
@@ -420,4 +420,84 @@ func TestPreferencesRealFATWriteProtectAfterMutationRetiresStore(t *testing.T) {
 			t.Fatal("retired FAT mount left the store active", err, activeErr)
 		}
 	})
+}
+
+type mkdirPrefFiles struct {
+	*preferenceFiles
+	mapFS      fstest.MapFS
+	mkdirCalls []string
+}
+
+func (f *mkdirPrefFiles) MkdirAll(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f.mkdirCalls = append(f.mkdirCalls, name)
+	f.mapFS[name] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
+	return nil
+}
+
+func TestPreferencesPathOverrideFallbackAndCreate(t *testing.T) {
+	ctx := context.Background()
+	seedLinux := []byte(`{"layout":"shelf","attract_enabled":true}`)
+	mfs := fstest.MapFS{
+		LinuxTenfootPreferencesPath: &fstest.MapFile{Data: seedLinux},
+	}
+	fsys := &mkdirPrefFiles{
+		preferenceFiles: &preferenceFiles{
+			trackedFS: &trackedFS{
+				base:  mfs,
+				lease: lease(),
+			},
+			replace: func(path string, data []byte) error {
+				mfs[path] = &fstest.MapFile{Data: bytes.Clone(data)}
+				return nil
+			},
+		},
+		mapFS: mfs,
+	}
+	s, err := New(fsys, fsys.lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPreferencesPath("../bad", true); !errors.Is(err, ErrState) {
+		t.Fatalf("expected ErrState on invalid prefs path, got %v", err)
+	}
+	// Invalid JSON in FES/PREFS.JSON is skipped to fall back cleanly to LinuxTenfootPreferencesPath.
+	mfs[PreferencesPath] = &fstest.MapFile{Data: []byte("corrupt")}
+	if err := s.SetPreferencesPath(FESData3PreferencesPath, true); err != nil {
+		t.Fatalf("SetPreferencesPath: %v", err)
+	}
+	if !s.AllowCreatePreferences() {
+		t.Fatal("expected AllowCreatePreferences == true")
+	}
+
+	gotSeed, err := s.ReadPreferences(ctx)
+	if err != nil || !bytes.Equal(gotSeed, seedLinux) {
+		t.Fatalf("ReadPreferences fallback = %q err=%v", string(gotSeed), err)
+	}
+
+	// Valid FES/PREFS.JSON wins over Linux tenfoot.json when FESData3PreferencesPath is absent.
+	fatPrefs := []byte(`{"home":"rooms"}`)
+	mfs[PreferencesPath] = &fstest.MapFile{Data: fatPrefs}
+	gotFAT, err := s.ReadPreferences(ctx)
+	if err != nil || !bytes.Equal(gotFAT, fatPrefs) {
+		t.Fatalf("ReadPreferences FAT fallback = %q err=%v", string(gotFAT), err)
+	}
+
+	// WritePreferences creates parent directories and writes FESData3PreferencesPath without touching fogcast/.
+	updated := []byte(`{"layout":"list","attract_enabled":false}`)
+	if err := s.WritePreferences(ctx, updated); err != nil {
+		t.Fatalf("WritePreferences create on FESDATA3: %v", err)
+	}
+	if len(fsys.mkdirCalls) != 1 || fsys.mkdirCalls[0] != "fesdata3/tamago" {
+		t.Fatalf("unexpected MkdirAll calls: %v", fsys.mkdirCalls)
+	}
+	gotPrimary, err := s.ReadPreferences(ctx)
+	if err != nil || !bytes.Equal(gotPrimary, updated) {
+		t.Fatalf("ReadPreferences primary = %q err=%v", string(gotPrimary), err)
+	}
+	if !bytes.Equal(mfs[LinuxTenfootPreferencesPath].Data, seedLinux) {
+		t.Fatal("Linux tenfoot.json was unexpectedly modified")
+	}
 }

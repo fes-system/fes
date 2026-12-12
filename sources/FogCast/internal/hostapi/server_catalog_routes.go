@@ -1,14 +1,15 @@
 package hostapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"runtime"
 	"strings"
 
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/internal/version"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/internal/version"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func registerStatusAndCatalogRoutes(mux *http.ServeMux, service Service) {
@@ -85,6 +86,9 @@ func registerStatusAndCatalogRoutes(mux *http.ServeMux, service Service) {
 	mux.HandleFunc("GET /api/v1/games/window", func(w http.ResponseWriter, r *http.Request) {
 		handleGamesWindow(w, r, service)
 	})
+	mux.HandleFunc("GET /api/v1/library/releases", func(w http.ResponseWriter, r *http.Request) {
+		handleGameReleases(w, r, service)
+	})
 	mux.HandleFunc("GET /api/v1/platforms", func(w http.ResponseWriter, r *http.Request) {
 		handlePlatforms(w, r, service)
 	})
@@ -155,5 +159,38 @@ func registerStatusAndCatalogRoutes(mux *http.ServeMux, service Service) {
 			return
 		}
 		writeJSON(w, http.StatusOK, result)
+	})
+	mux.HandleFunc("DELETE /api/v1/games/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if id == "" || strings.Contains(id, "/") || protocol.ValidateGameID(id) != nil {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "game ID is invalid")
+			return
+		}
+		s, ok := service.(interface {
+			RemoveScannedGame(context.Context, string) error
+		})
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "game removal is unavailable")
+			return
+		}
+		if err := s.RemoveScannedGame(r.Context(), id); err != nil {
+			var apiErr *protocol.APIError
+			if errors.As(err, &apiErr) {
+				switch apiErr.Code {
+				case protocol.CodeBusy:
+					writeJSON(w, http.StatusConflict, map[string]any{"error": apiError{Code: string(apiErr.Code), Phase: "game-remove", Message: "A kit may be playing this game. Stop it, then retry."}})
+					return
+				case protocol.CodeStaleRevision:
+					writeJSON(w, http.StatusConflict, map[string]any{"error": apiError{Code: string(apiErr.Code), Phase: "game-remove", Message: "The game's file changed since the last scan. Rescan, then retry."}})
+					return
+				case protocol.CodeUnsupportedOperation:
+					writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: string(apiErr.Code), Phase: "game-remove", Message: "This host does not delete this game's files."}})
+					return
+				}
+			}
+			writeCoreLibraryError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"game_id": id})
 	})
 }

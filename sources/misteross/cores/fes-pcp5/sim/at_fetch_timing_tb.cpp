@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Vpcp5_at_memory.h"
+#include <deque>
 #include <array>
 #include <cstdint>
 #include <iostream>
@@ -7,6 +8,8 @@
 #include <vector>
 
 namespace {
+// One refill burst: the aligned group of cache lines the RAM unit reads.
+constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
@@ -14,7 +17,7 @@ void check(bool condition, const char* message) {
 struct Fetch {
     Vpcp5_at_memory rtl;
     std::vector<uint8_t> ram = std::vector<uint8_t>(2 << 20);
-    std::array<uint32_t,4> read_data{};
+    std::deque<std::array<uint32_t,4>> beats;   // owed by the accepted burst, one a clock
     unsigned clock = 0, return_at = 0;
 
     explicit Fetch(uint32_t pc) {
@@ -37,24 +40,32 @@ struct Fetch {
 
     void evaluate() {
         rtl.clk = 0;
+        rtl.cpu_fetch_hold = rtl.cpu_valid;
         rtl.eval();
     }
 
     void step() {
-        rtl.av_rvalid = return_at && return_at == clock;
-        for (unsigned lane=0; lane<4; ++lane) rtl.av_rdata[lane] = read_data[lane];
+        rtl.av_rvalid = !beats.empty() && return_at <= clock;
+        if (rtl.av_rvalid) {
+            for (unsigned lane=0; lane<4; ++lane) rtl.av_rdata[lane] = beats.front()[lane];
+            beats.pop_front();
+        }
         evaluate();
         check(!rtl.mmio_valid, "instruction fetch issued a device access");
-        if (rtl.av_rvalid) return_at = 0;
         if (rtl.av_read || rtl.av_write) {
             check(rtl.av_address >= 0x3400000, "fetch escaped the DDR window");
             const auto address = (rtl.av_address - 0x3400000) << 4;
             check(address+16 <= ram.size(), "fetch escaped the test RAM");
             check(address < 0xa0000 || address >= 0xc0000, "fetch read a VGA aperture through DDR");
             if (rtl.av_read) {
-                check(!return_at, "overlapping test DDR transfers");
-                read_data.fill(0);
-                for (unsigned i=0; i<16; ++i) read_data[i/4] |= uint32_t(ram[address+i]) << (8*(i%4));
+                check(beats.empty(), "overlapping test DDR transfers");
+                check(rtl.av_burst == group_lines && address%group_bytes == 0 && address+group_bytes <= ram.size(),
+                      "refill is not one aligned group");
+                for (unsigned n=0; n<rtl.av_burst; ++n) {
+                    beats.emplace_back();
+                    for (unsigned i=0; i<16; ++i)
+                        beats.back()[i/4] |= uint32_t(ram[address+16*n+i]) << (8*(i%4));
+                }
                 return_at = clock+3;
             } else {
                 for (unsigned i=0; i<16; ++i)

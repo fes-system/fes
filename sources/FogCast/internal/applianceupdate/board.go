@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 
-	release "github.com/DeanoC/FogCast/appliance"
+	release "github.com/fes-system/fes/sources/software/appliance"
 )
 
 // ImageBoard reads the immutable image's board selection when a bootstrap

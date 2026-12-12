@@ -9,10 +9,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/DeanoC/FogCast/internal/localcores"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"golang.org/x/sys/unix"
 )
 
@@ -38,7 +37,7 @@ func startHomeState(t *testing.T, cores []localcores.Core) *App {
 	app.SetAllCores(true)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)
-	app.SetHomeRoom(installedCoresHomeID)
+	app.SetHomeRoom(defaultHomeID)
 	app.SetKitLocal(&fakeLocalCores{cores: cores}, &fakePadFeed{})
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -72,21 +71,23 @@ func TestHomeRestoresSelectionFromKitStateDir(t *testing.T) {
 	restoreHomeSelection(t, homeFile, stateDir)
 }
 
+// homeOnSystems is the kit Home drawn on its SYSTEMS tab (the class rail
+// ends with Utilities).
+func homeOnSystems(s Snapshot) bool {
+	return homeFamilySettled(s) && roomTextHas(s, "Utilities")
+}
+
 func restoreHomeSelection(t *testing.T, homeFile, stateDir string) {
 	t.Helper()
 	cores := homeFixtureCores()
-	const wantKey = "family:spectrum"
+	const wantKey = `"SYSTEMS"`
 	app := startHomeState(t, cores)
-	waitFor(t, app, "first family", homeFamilySettled)
-	app.HandleCommand(CmdRight, time.Now())
-	waitFor(t, app, "moved family", func(s Snapshot) bool {
-		return s.Room.Destination.Label == "ZX Spectrum"
-	})
+	openKitHomeSystems(t, app)
 	// Closing Home runs its unload save and flushes the store. These tests
 	// cover filesystem selection, not the render loop or save debounce.
 	app.Stop()
 
-	stateFile := filepath.Join(stateDir, "FogCast", "rooms", "example.fes-cores.state.json")
+	stateFile := filepath.Join(stateDir, "FogCast", "rooms", "example.home.state.json")
 	data, err := os.ReadFile(stateFile)
 	if err != nil {
 		t.Fatalf("state file: %v", err)
@@ -99,9 +100,7 @@ func restoreHomeSelection(t *testing.T, homeFile, stateDir string) {
 	}
 
 	again := startHomeState(t, cores)
-	waitFor(t, again, "restored family", func(s Snapshot) bool {
-		return homeFamilySettled(s) && s.Room.Destination.Label == "ZX Spectrum"
-	})
+	waitFor(t, again, "restored SYSTEMS tab", homeOnSystems)
 }
 
 // TestHomeRestoresSelectionFromReadOnlyConfig keeps a Home selection that
@@ -111,11 +110,11 @@ func TestHomeRestoresSelectionFromReadOnlyConfig(t *testing.T) {
 	homeFile, kitDir := unwritableHomeFile(t)
 	config := mountTmpfs(t)
 	cores := homeFixtureCores()
-	stateFile := filepath.Join(config, "FogCast", "rooms", "example.fes-cores.state.json")
+	stateFile := filepath.Join(config, "FogCast", "rooms", "example.home.state.json")
 	if err := os.MkdirAll(filepath.Dir(stateFile), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	body := "{\n  \"focus\": \"family:spectrum\"\n}\n"
+	body := "{\n  \"home\": {\n    \"tab\": \"SYSTEMS\"\n  }\n}\n"
 	if err := os.WriteFile(stateFile, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -128,9 +127,7 @@ func TestHomeRestoresSelectionFromReadOnlyConfig(t *testing.T) {
 	useKitStateDir(t, kitDir)
 
 	app := startHomeState(t, cores)
-	waitFor(t, app, "read-only restored family", func(s Snapshot) bool {
-		return homeFamilySettled(s) && s.Room.Destination.Label == "ZX Spectrum"
-	})
+	waitFor(t, app, "read-only restored SYSTEMS tab", homeOnSystems)
 	if _, err := os.Lstat(filepath.Join(kitDir, "FogCast")); !os.IsNotExist(err) {
 		t.Fatalf("read-only config fell back to the kit directory: %v", err)
 	}
@@ -233,11 +230,8 @@ func TestHomeKeepsWorkingWhenStateDirIsUnwritable(t *testing.T) {
 	useKitStateDir(t, homeFile)
 
 	app := startHomeState(t, homeFixtureCores())
-	waitFor(t, app, "first family", homeFamilySettled)
-	app.HandleCommand(CmdRight, time.Now())
-	snap := waitFor(t, app, "moved family", func(s Snapshot) bool {
-		return s.Room.Destination.Label == "ZX Spectrum"
-	})
+	openKitHomeSystems(t, app)
+	snap := app.Snapshot()
 	if snap.Room.Err != "" {
 		t.Fatalf("room failed: %s", snap.Room.Err)
 	}

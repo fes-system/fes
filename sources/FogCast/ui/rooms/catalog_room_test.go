@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 func TestCatalogRoomRendersFiltersAndTriggersActions(t *testing.T) {
@@ -259,4 +259,28 @@ func TestFamiliesColorsFollowActiveTheme(t *testing.T) {
 
 	arcade := theme.Arcade()
 	check(arcade, FormatHexColor(arcade.SofaBackground), FormatHexColor(arcade.Text))
+}
+
+func TestCatalogSnapshotCarriesPortSourceAndCredits(t *testing.T) {
+	r := newRoom(t, examplePack(t, "example.catalog"), Options{Catalog: &fakeCatalogSvc{}, Index: NewIndex(Examples())})
+	commit := strings.Repeat("a", 40)
+	upstream := strings.Repeat("b", 40)
+	r.L.SetGlobal("snap", r.catalogSnapshotTable(CatalogSnapshot{Cores: []CatalogCoreItem{{
+		CoreID: "mister.nes", Origin: "mister-port", Homepage: "https://github.com/fes-system/NES_MiSTer",
+		SourceRepo: "https://github.com/fes-system/NES_MiSTer", SourceCommit: commit,
+		UpstreamRepo: "https://github.com/MiSTer-devel/NES_MiSTer", UpstreamCommit: upstream,
+		Credits: []string{"Ludvig Strigeus", "Sorgelig"},
+	}}}))
+	if err := r.L.DoString(`
+local c = snap.cores[1]
+assert(c.origin == "mister-port")
+assert(c.homepage == "https://github.com/fes-system/NES_MiSTer")
+assert(c.source_repo == "https://github.com/fes-system/NES_MiSTer")
+assert(c.source_commit == "` + commit + `")
+assert(c.upstream_repo == "https://github.com/MiSTer-devel/NES_MiSTer")
+assert(c.upstream_commit == "` + upstream + `")
+assert(#c.credits == 2 and c.credits[2] == "Sorgelig")
+`); err != nil {
+		t.Fatal(err)
+	}
 }

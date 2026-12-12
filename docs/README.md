@@ -12,7 +12,9 @@ a dated record. A dated record is not the schedule.
 | See v1 DE10 release scope, first-boot setup, licensing and GTM | [v1 first-boot and setup](plans/v1-first-release-first-boot-setup.md), [GTM plan](plans/de10-first-release-gtm.md), [v1 firmware licensing](plans/v1-firmware-licensing.md) |
 | See the project licence, third-party notices and what shipped artifacts still lack | [Licensing and third-party notices](licensing/README.md) |
 | Design or implement the FES user experience | [FES UX design](ux/README.md), [native references and Library target](ux/references/README.md), [concepts](ux/concepts/README.md), [acceptance](ux/acceptance.md) |
+| See who may drive a running session's input (kit pad, paired UI, host) and the open decisions | [Session input rules](design/session-input-rules.md) |
 | Plan core catalog, MiSTer RBF distribution, themes/rooms and game-core UI | [Core catalog and game UI](design/core-catalog-and-game-ui.md) |
+| Port a MiSTer core to the DE25 (fork, port metadata, licence gate, pin) | [MiSTer ports](mister-ports.md) |
 | See which cores exist, their ABI, interfaces and standing | [Core status](core-status.md) |
 | See which boards and toolchains each core supports, and its support tier | [Core support matrix](support-matrix.md) |
 | Read the accepted Quartus policy, front-end lanes, identity policies, host leases and GCP burst setup | [Quartus-built cores](design/quartus-cores.md), [RTL front-end lanes](design/rtl-frontend-lanes.md), [Quartus hosts and leases](design/quartus-hosts.md), [GCP burst host](gcp-burst-host.md) |

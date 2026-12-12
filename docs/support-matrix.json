@@ -1913,7 +1913,7 @@
       "router": "DE25-Nano development source targeting Agilex 5.",
       "quartus": "Quartus Pro 26.3 diagnostic fits measure the lean AT motherboard and the Pentium-class execution engine.",
       "features": "Verilator exercises the U/V integer engine, x87, cache and AT devices. Single-precision floating-point stores and instruction-pair samples are checked against the Pentium-level Bochs reference.",
-      "notes": "The design has no registered package or library entry. A complete Quake timedemo on PCP5 hardware is pending. The measured 486DX control belongs to fes.pc386.",
+      "notes": "The DE25 producer `boards/de25nano/producers/build_pcp5_package.py` seals the development package `fes.pcp5`: the lean AT motherboard with the P5 at the 61.44 MHz bring-up clock, fitter seed 2, with pc386's reviewed signoff bases plus the P5's TMC-20602 hierarchy and FLP-40006 x87 advisories (#38). It has no library entry. A complete Quake timedemo on PCP5 hardware is pending. The measured 486DX control belongs to fes.pc386.",
       "evidence": [
         "sources/misteross/cores/fes-pcp5/README.md",
         "sources/misteross/boards/de25nano/pcp5/README.md"
@@ -2418,7 +2418,7 @@
   "de25_tier1": {
     "note": [
       "Forward-plan phase 4: DE25-Nano stays board tier 2 until its shell hosts every tier 1 machine and its image passes update and recovery on hardware. Each tier 1 core ID has its own DE25 state, separate from its DE10 tier. Tracker: [#2329](https://github.com/DeanoC/fes/issues/2329).",
-      "A cell is sealed only when its exact package SHA-256 is recorded with an in-repo JSON smoke receipt for that core and package on Kit D25 (`kit_serial`, `core_id`, `package_sha256`, `verdict` PASS), so a rebuilt or resealed package starts again at builds. Earlier kit runs listed without a receipt predate those receipts. A smoke is not conformance or a game corpus, and update and recovery on DE25 hardware is still open."
+      "A cell is sealed only when its exact package SHA-256 is recorded with an in-repo JSON smoke receipt for that core and package on a Kit D25 board, J8G or CBL (`kit_serial`, `core_id`, `package_sha256`, `verdict` PASS), so a rebuilt or resealed package starts again at builds. Earlier kit runs listed without a receipt predate those receipts. A smoke is not conformance or a game corpus, and update and recovery on DE25 hardware is still open."
     ],
     "states": [
       {
@@ -2485,17 +2485,35 @@
       {
         "label": "Spectrum family",
         "cells": {
-          "fes.spectrum": "builds",
-          "fes.spectrum128": "builds",
-          "fes.spectrum-plus3": "builds",
-          "fes.pentagon": "builds"
+          "fes.spectrum": "sealed",
+          "fes.spectrum128": "sealed",
+          "fes.spectrum-plus3": "sealed",
+          "fes.pentagon": "sealed"
         },
         "issues": [
           2042,
           2262
         ],
-        "proven": "48K and 128K exact-head HILQ smoke 9/9 with the screens checked (#2042); +2A/+3 `.dsk` and Pentagon `.trd` boots with restore verified (#2046).",
-        "missing": "keyboard input on the +3 and Pentagon; the Pentagon ROM in the HILQ firmware table; tape and snapshot media on the board; the audio-clock review; conformance; the Fuse corpus."
+        "proven": "48K and 128K exact-head HILQ smoke 9/9 with the screens checked (#2042); +2A/+3 `.dsk` and Pentagon `.trd` boots with restore verified (#2046). The `34bb4837` Quartus Pro 26.3 packages for 48K, 128K, +2A/+3 and Pentagon each passed the lifecycle smoke on Kit D25 CBL on 7 December 2026, with its own firmware loaded, HDMI video checked and restore verified (`docs/validation/2026-12-07-de25-catalog-cbl/`).",
+        "missing": "keyboard input on the +3 and Pentagon; tape and snapshot media on the board; the audio-clock review; conformance; the Fuse corpus.",
+        "packages": {
+          "fes.spectrum": {
+            "sha256": "718e22e1ae8b3ac2052f4fb6b30b77723a65abac0673834398f56fd6a2fad6cf",
+            "evidence": "docs/validation/2026-12-07-de25-catalog-cbl/smoke-receipt-spectrum.json"
+          },
+          "fes.spectrum128": {
+            "sha256": "3ddf5dc188b748c06c19b4dad1814fd16797af2da2ef58b7b7c33821bb7b2e43",
+            "evidence": "docs/validation/2026-12-07-de25-catalog-cbl/smoke-receipt-spectrum128.json"
+          },
+          "fes.spectrum-plus3": {
+            "sha256": "12d765f45716ab5c6839e16f4d05aaadbfab3b421d4229e32ab4a9462f7aa6eb",
+            "evidence": "docs/validation/2026-12-07-de25-catalog-cbl/smoke-receipt-spectrum-plus3.json"
+          },
+          "fes.pentagon": {
+            "sha256": "0f6355ee50728c16951b244121cd6bae3496528c729bcdf83c89a6e87a6eec04",
+            "evidence": "docs/validation/2026-12-07-de25-catalog-cbl/smoke-receipt-pentagon.json"
+          }
+        }
       },
       {
         "label": "Atari ST",
@@ -2512,19 +2530,25 @@
         "issues": [
           2042
         ],
-        "proven": "exact-main (`3f0965af`) Quartus Pro 26.3 `520st` package (`f3f45ca2...`, `.fcore` SHA-256 `f276c797...`) passed the lifecycle smoke and conformance on Kit D25 in two claims, and the DE10 Hatari corpus: Xenon, Gomoku with the mouse, The Lurking Horror disk save (the saved disk equals Hatari's on the same keystrokes except one directory time byte) and the Terramex disk swap, each restore verified, with no black frame during play (#2453) (`docs/validation/2026-11-30-de25-atari-st-reacceptance/`).",
+        "proven": "exact-main (`3f0965af`) Quartus Pro 26.3 `520st` package (`f3f45ca2...`, `.fcore` SHA-256 `f276c797...`) passed the lifecycle smoke and conformance on Kit D25 in two claims, and the DE10 Hatari corpus: Xenon, Gomoku with the mouse, The Lurking Horror disk save (the saved disk equals Hatari's on the same keystrokes except one directory time byte) and the Terramex disk swap, each restore verified, with no black frame during play (#2453) (`docs/validation/2026-11-30-de25-atari-st-reacceptance/`). A rebuilt `34bb4837` package (`.fcore` SHA-256 `ea37ee15...`) also passed the lifecycle smoke on Kit D25 CBL on 7 December 2026 (`docs/validation/2026-12-07-de25-catalog-cbl/`); this cell stays on the accepted package until the rebuilt one is accepted.",
         "missing": "a long board SDRAM run, which waits on F6; the audio-clock review (F5)."
       },
       {
         "label": "C64",
         "cells": {
-          "fes.c64": "builds"
+          "fes.c64": "sealed"
         },
         "issues": [
           2262
         ],
-        "proven": "HDMI frame and D64 mount (#2234).",
-        "missing": "typed keyboard input; conformance; the corpus from `docs/validation/2026-11-07-c64-game-acceptance/`; the audio-clock review."
+        "proven": "HDMI frame and D64 mount (#2234). The `34bb4837` Quartus Pro 26.3 PAL package passed the lifecycle smoke on Kit D25 CBL on 7 December 2026, with HDMI video checked and restore verified (`docs/validation/2026-12-07-de25-catalog-cbl/`).",
+        "missing": "typed keyboard input; conformance; the corpus from `docs/validation/2026-11-07-c64-game-acceptance/`; the audio-clock review.",
+        "packages": {
+          "fes.c64": {
+            "sha256": "2cc8ddab40b37772525c8376cc7ef3422574630f3179ee0b338891d2f4597a4e",
+            "evidence": "docs/validation/2026-12-07-de25-catalog-cbl/smoke-receipt-c64.json"
+          }
+        }
       },
       {
         "label": "PC/XT",
@@ -2560,7 +2584,7 @@
           2029,
           2245
         ],
-        "proven": "warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`3f0965af`) Quartus Pro 26.3 `486sx` package (`2d525ff3...`, `.fcore` SHA-256 `644e2362...`), resealed after the #2481 HDMI clock change, passed the Kit D25 lifecycle + DOOM E1M1 + relaunch smoke in two claims, `scripts/de25_conformance.py --core fes.pc386` with nothing pending (FreeDOS ATA disk, speaker tone, `fes.mouse.relative`, write kept over Stop), the #2405 `fes.persistence.words` / `fes.pc386.machine` round-trip with the `409` stale-revision check, `fes.rtc.wall-clock` and the ATA write kept over relaunch, and the #2405 corpus (WfW 3.11 mouse/DOS/Notepad saves, U7 Black Gate and Serpent Isle FLEX saves, U6 286-12 lute against DE10, DOOM E1M1->E1M2, Wolf3D E1L1->Floor 2), each restore verified 21/21, with no black frame during play (#2453) including 8 minutes of recorded Serpent Isle (`docs/validation/2026-11-30-de25-pc386-reacceptance/`).",
+        "proven": "warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`3f0965af`) Quartus Pro 26.3 `486sx` package (`2d525ff3...`, `.fcore` SHA-256 `644e2362...`), resealed after the #2481 HDMI clock change, passed the Kit D25 lifecycle + DOOM E1M1 + relaunch smoke in two claims, `scripts/de25_conformance.py --core fes.pc386` with nothing pending (FreeDOS ATA disk, speaker tone, `fes.mouse.relative`, write kept over Stop), the #2405 `fes.persistence.words` / `fes.pc386.machine` round-trip with the `409` stale-revision check, `fes.rtc.wall-clock` and the ATA write kept over relaunch, and the #2405 corpus (WfW 3.11 mouse/DOS/Notepad saves, U7 Black Gate and Serpent Isle FLEX saves, U6 286-12 lute against DE10, DOOM E1M1->E1M2, Wolf3D E1L1->Floor 2), each restore verified 21/21, with no black frame during play (#2453) including 8 minutes of recorded Serpent Isle (`docs/validation/2026-11-30-de25-pc386-reacceptance/`). A rebuilt `34bb4837` package (`.fcore` SHA-256 `a1a002de...`) also passed the lifecycle smoke on Kit D25 CBL on 7 December 2026 (`docs/validation/2026-12-07-de25-catalog-cbl/`); this cell stays on the accepted package until the rebuilt one is accepted.",
         "missing": "`486dx` Kit D25 smoke and acceptance (#2264), plus release tag cut and DE25 update-recovery coverage for `released`."
       }
     ]

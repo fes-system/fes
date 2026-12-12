@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/sessiondisplayipc"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/menudisplay"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/menudisplay"
 )
 
 type delayedDisplayPresenter struct {
@@ -516,7 +516,7 @@ func TestExternalFocusResolvesPackageBeforePreparation(t *testing.T) {
 	display.SetChangeDriven(true)
 	app.SetMenuDisplay(display)
 	app.mu.Lock()
-	app.session.CorePackage.ActiveInterfaces = []hostclient.SessionCoreInterface{{ID: "fes.keyboard", Major: 1}, {ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.video.session-display", Major: 1}}
+	app.session.CorePackage.ActiveInterfaces = []hostclient.SessionCoreInterface{{ID: "fes.keyboard", Major: 1}, {ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.video.session-display", Major: 1}, zx81TapeSessionInterface()}
 	prior := app.session
 	app.mu.Unlock()
 	request := sessiondisplayipc.Transition{PackageID: prior.CorePackage.PackageID, Generation: prior.CorePackage.Generation, TargetID: prior.TargetID, Display: protocol.SessionDisplayFocused}

@@ -8,14 +8,15 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano"
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
-	"github.com/DeanoC/fes/platform/embedded/tamago/network"
-	"github.com/DeanoC/fes/platform/embedded/tamago/psci"
-	"github.com/DeanoC/fes/platform/embedded/tamago/rtc"
+	"github.com/fes-system/fes/platform/embedded/tamago/adv7513"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/network"
+	"github.com/fes-system/fes/platform/embedded/tamago/psci"
+	"github.com/fes-system/fes/platform/embedded/tamago/rtc"
+	"github.com/fes-system/fes/platform/embedded/tamago/smp"
 	"github.com/usbarmory/tamago/dma"
 )
 
@@ -26,8 +27,9 @@ func CounterFrequency() uint64          { return de25nano.CounterFrequency() }
 func GIC() *gic.Controller              { return de25nano.GIC() }
 func PSCI() *psci.Client                { return de25nano.PSCI() }
 func PowerOff() error                   { return de25nano.PowerOff() }
-func Reset() error                      { return de25nano.Reset() }
-func EntropySource() psci.EntropySource { return de25nano.EntropySource() }
+func Reset() error                                  { return de25nano.Reset() }
+func OpenWorkerPool(_ int) (*smp.Pool, error)       { return de25nano.OpenWorkerPool() }
+func EntropySource() psci.EntropySource             { return de25nano.EntropySource() }
 func RTC() (*rtc.PL031, error)          { return nil, rtc.ErrNotFound }
 func WallClock() *rtc.Clock             { return de25nano.WallClock() }
 func WallTime() (time.Time, bool)       { return de25nano.WallTime() }

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/testsock"
+	"github.com/fes-system/fes/sources/software/internal/testsock"
 )
 
 func TestStartupStatusPreservesPlaneAndRejectsUncertain(t *testing.T) {

@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/internal/systems"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/internal/systems"
 )
 
 func normalizeCatalogRoots(raw []catalog.Root) ([]catalog.Root, error) {

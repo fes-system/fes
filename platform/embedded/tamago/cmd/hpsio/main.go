@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"runtime"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/board"
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano"
-	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/board"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
+	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
 )
 
 var expectedBootContext, expectedHPSIO string

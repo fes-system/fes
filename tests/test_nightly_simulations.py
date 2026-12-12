@@ -7,7 +7,11 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 from scripts.ci_simulations import TARGETS
-from scripts.nightly_simulations import family_results
+from scripts.nightly_simulations import PAGE_SIZES, RETRY_DELAYS, family_results, fetch_jobs
+from unittest import mock
+import io
+import json
+import urllib.error
 import nightly_qualification as nightly
 import recipes
 
@@ -37,6 +41,77 @@ class FamilyResultsTest(unittest.TestCase):
 
 
 class CellFamiliesTest(unittest.TestCase):
+    def test_fetch_jobs_pages_until_a_short_page(self):
+        size = PAGE_SIZES[0]
+        pages = [[{'name': str(n)} for n in range(size)], [{'name': 'last'}]]
+        urls = []
+
+        def urlopen(request, timeout):
+            urls.append(request.full_url)
+            return io.BytesIO(json.dumps({'jobs': pages[len(urls) - 1]}).encode())
+
+        with mock.patch('urllib.request.urlopen', urlopen):
+            result = fetch_jobs('https://api', 'o/r', '7', '3', 't')
+        self.assertEqual(len(result), size + 1)
+        self.assertEqual(urls, [f'https://api/repos/o/r/actions/runs/7/attempts/3/jobs?per_page={size}&page={n}'
+                                for n in (1, 2)])
+
+    def test_server_error_steps_down_the_page_size_at_the_same_offset(self):
+        # 120 jobs; the first full page is read, then the larger sizes 502.
+        all_jobs = [{'name': str(n)} for n in range(2 * PAGE_SIZES[0] + 20)]
+        urls, sleeps = [], []
+
+        def urlopen(request, timeout):
+            urls.append(request.full_url)
+            query = dict(part.split('=') for part in request.full_url.split('?')[1].split('&'))
+            size, page = int(query['per_page']), int(query['page'])
+            if page > 1 and size > PAGE_SIZES[-1]:
+                raise urllib.error.HTTPError(request.full_url, 502, 'Bad Gateway', {}, None)
+            return io.BytesIO(json.dumps({'jobs': all_jobs[(page - 1) * size:page * size]}).encode())
+
+        with mock.patch('urllib.request.urlopen', urlopen):
+            result = fetch_jobs('https://api', 'o/r', '7', '2', 't', sleep=sleeps.append)
+        self.assertEqual(result, all_jobs)
+        self.assertEqual(sleeps, [])
+        small = PAGE_SIZES[-1]
+        self.assertIn(f'per_page={small}&page={PAGE_SIZES[0] // small + 1}', urls[3])
+
+    def test_fetch_jobs_retries_server_errors_and_dropped_connections(self):
+        failures = [urllib.error.HTTPError('u', 502, 'Bad Gateway', {}, None) for _ in PAGE_SIZES]
+        failures += [urllib.error.URLError('reset'), TimeoutError()]
+        calls, sleeps = [], []
+
+        def urlopen(request, timeout):
+            calls.append(request.full_url)
+            if failures:
+                raise failures.pop(0)
+            return io.BytesIO(json.dumps({'jobs': [{'name': 'only'}]}).encode())
+
+        with mock.patch('urllib.request.urlopen', urlopen):
+            result = fetch_jobs('https://api', 'o/r', '7', '1', 't', sleep=sleeps.append)
+        self.assertEqual(result, [{'name': 'only'}])
+        self.assertEqual(len(calls), len(PAGE_SIZES) + 3)
+        self.assertEqual(sleeps, list(RETRY_DELAYS[:3]))
+
+    def test_fetch_jobs_gives_up_after_the_last_retry_and_never_retries_client_errors(self):
+        def always(code):
+            def urlopen(request, timeout):
+                raise urllib.error.HTTPError('u', code, 'error', {}, None)
+            return urlopen
+
+        sleeps = []
+        with mock.patch('urllib.request.urlopen', always(502)), self.assertRaises(urllib.error.HTTPError):
+            fetch_jobs('https://api', 'o/r', '7', '1', 't', sleep=sleeps.append)
+        self.assertEqual(sleeps, list(RETRY_DELAYS))
+        sleeps.clear()
+        with mock.patch('urllib.request.urlopen', always(404)), self.assertRaises(urllib.error.HTTPError):
+            fetch_jobs('https://api', 'o/r', '7', '1', 't', sleep=sleeps.append)
+        self.assertEqual(sleeps, [])
+
+    def test_each_page_size_divides_the_one_before_it(self):
+        for larger, smaller in zip(PAGE_SIZES, PAGE_SIZES[1:]):
+            self.assertEqual(larger % smaller, 0)
+
     def test_every_registered_cell_names_known_families(self):
         for board in recipes.BOARDS:
             for core, recipe in recipes.load_recipes(board=board).items():

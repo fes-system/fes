@@ -8,11 +8,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/librarymedia"
-	"github.com/DeanoC/FogCast/libraryuser"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/librarymedia"
+	"github.com/fes-system/fes/sources/software/libraryuser"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type libraryQueryService interface {
@@ -187,6 +187,36 @@ func handleGamesWindow(w http.ResponseWriter, r *http.Request, service Service) 
 	})
 }
 
+type gameReleasesService interface {
+	GameReleases(context.Context, string) ([]catalog.Game, error)
+}
+
+// handleGameReleases lists one game's releases across systems, keyed by the
+// game_key a grouped=game query returned.
+func handleGameReleases(w http.ResponseWriter, r *http.Request, service Service) {
+	values := r.URL.Query()
+	key := strings.TrimSpace(values.Get("game_key"))
+	if key == "" || len(values) != 1 || len(values["game_key"]) != 1 {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "game_key is required")
+		return
+	}
+	releases := []catalog.Game{}
+	if lister, ok := service.(gameReleasesService); ok {
+		listed, err := lister.GameReleases(r.Context(), key)
+		if err != nil {
+			writeCatalogQueryError(w, err)
+			return
+		}
+		releases = listed
+	}
+	enriched, err := enrichGameResults(r.Context(), service, catalog.Query{}, releases)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "catalog is unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"game_key": key, "releases": enriched})
+}
+
 func fallbackGameWindow(ctx context.Context, service Service, wq catalog.WindowQuery) (catalog.WindowPage, error) {
 	page, err := fallbackGamePage(ctx, service, catalog.Query{
 		Text:           wq.Text,
@@ -278,6 +308,9 @@ func parseGameQuery(r *http.Request) (catalog.Query, error) {
 		query.Grouped = true
 	case "0", "false":
 		query.Grouped = false
+	case "game":
+		query.Grouped = true
+		query.ByGame = true
 	default:
 		return catalog.Query{}, fmt.Errorf("unsupported grouped flag")
 	}

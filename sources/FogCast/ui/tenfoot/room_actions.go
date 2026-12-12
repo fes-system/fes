@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 func (a *App) applyRoomActionsLocked() {
@@ -200,14 +200,8 @@ func (a *App) tickRoomLocked(now time.Time) {
 	}
 	a.roomFrame = a.room.Step(now)
 	a.frameLua = a.room.LastStep()
-	if a.roomWaitAck || a.roomHeroDetail != "" {
-		dest := a.roomDestinationLocked()
-		if dest.Confirm() != rooms.ConfirmWait {
-			a.roomWaitAck = false
-		}
-		if heroDetailKey(dest) != a.roomHeroDetail {
-			a.roomHeroDetail = ""
-		}
+	if a.roomWaitAck && a.roomDestinationLocked().Confirm() != rooms.ConfirmWait {
+		a.roomWaitAck = false
 	}
 	a.applyRoomActionsLocked()
 	if a.room == nil {

@@ -78,7 +78,8 @@ RULES = [
     *[(path, 'full', 'de25-nano-linux') for path in (
         'scripts/de25_kernel_test.py', 'scripts/de25_kernel_platform.py',
         'scripts/de25_owner_image.py', 'scripts/de25_boot_contract.py',
-        'scripts/de25_first_boot.py',
+        'scripts/de25_first_boot.py', 'scripts/de25_pr_bl31_fix.py',
+        'scripts/de25_sdm_diagnostic.py',
     )],
     # This separate headless image needs a DE25 serial/SSH boot check. It is
     # never installed as a DE10 kit software bundle or native-integration image.
@@ -95,9 +96,16 @@ RULES = [
     ('config/**', 'full', 'config'), ('Makefile', 'full', 'build-system'),
     ('scripts/build.py', 'full', 'build-system'),
     ('scripts/environment.py', 'full', 'build-system'),
-    # Bare-metal TamaGo is an opt-in, Linux-free target. It has no Kit D25
-    # deployment path yet; validate it with host tests, QEMU and cross-builds.
-    ('platform/embedded/**', 'none', None),
+    # Docs, host tests and fixtures under the bare-metal tree deploy nothing.
+    # Source does: TamaGo needs DE25 kit HIL, same as Linux. QEMU, host tests
+    # and cross-builds stay the CI lane and do not replace that kit run.
+    ('platform/embedded/**/*.md', 'none', None),
+    ('platform/embedded/**/*_test.go', 'none', None),
+    ('platform/embedded/**/*_test.c', 'none', None),
+    ('platform/embedded/**/*_test.cpp', 'none', None),
+    ('platform/embedded/**/tests/**', 'none', None),
+    ('platform/embedded/**/testdata/**', 'none', None),
+    ('platform/embedded/**', 'overlay', 'tamago'),
     ('scripts/media*.py', 'full', 'boot-media'), ('platform/**', 'full', 'platform'),
     ('sources/FogCast/build/**', 'full', 'image'),
     ('sources/FogCast/Makefile', 'full', 'build-system'),
@@ -181,15 +189,19 @@ RULES = [
     # Built on request but not installed by the kit image or software bundle.
     ('sources/FogCast/cmd/fes-parts/**', 'none', None),
     ('sources/FogCast/cmd/fes-catalog-publish/**', 'none', None),
+    # Regenerates the committed licenses/kit-software-notices.txt; the bundle
+    # ships that file, which the FogCast rule below classifies.
+    ('sources/FogCast/cmd/kit-software-notices/**', 'none', None),
     ('sources/FogCast/internal/catalogpublish/**', 'none', None),
     # The Spectrum simulations' restore-stream and disk-image writers; no
     # image, bundle or package ships them, and the host converts snapshots and
     # disks in fogcast-api.
     ('sources/FogCast/cmd/fes-spectrum-restore/**', 'none', None),
     ('sources/FogCast/cmd/fes-spectrum-disk/**', 'none', None),
-    # RetainArchive and Archive are currently used only by the Linux-free
-    # TamaGo target; the callsite boundary is guarded in test_hil_plan.py.
-    ('sources/FogCast/corepackage/archive.go', 'none', None),
+    # RetainArchive and Archive ship on the TamaGo kit path. The callsite
+    # boundary is guarded in test_hil_plan.py. Import reachability must not
+    # also classify this file as a Linux kit binary (see EMBEDDED_ONLY_GO_INPUTS).
+    ('sources/FogCast/corepackage/archive.go', 'overlay', 'tamago'),
     ('sources/FogCast/cmd/*/**', 'full', 'fogcast-unmapped-command'),
     # ui/** is compiled into fogcast-kit, fogcast-tenfoot and fogcast-api, so it
     # falls through to kit-go+host below.
@@ -223,11 +235,11 @@ RULES = [
     # reports the imports below. store and software are already full above.
     # Overlay code also imports these packages; missing the image binary is
     # worse than retesting an overlay edit on a full image. *_test.go is none.
-    #   github.com/DeanoC/FogCast/appliance            fes-boot, fes-kit-data
+    #   github.com/fes-system/fes/sources/software/appliance            fes-boot, fes-kit-data
     #     (sources/FogCast/appliance/*.go; release.go is the only non-test file)
-    #   github.com/DeanoC/FogCast/appliance/blockprobe fes-boot, fes-kit-data,
+    #   github.com/fes-system/fes/sources/software/appliance/blockprobe fes-boot, fes-kit-data,
     #                                                  fes-kit-software
-    #   github.com/DeanoC/FogCast/appliance/softwarecontrol
+    #   github.com/fes-system/fes/sources/software/appliance/softwarecontrol
     #                                                  fes-kit-software, and
     #                                                  fes-kit-data via
     #                                                  applianceupdate -> agent -> protocol
@@ -306,6 +318,8 @@ def classify_path(path):
             ('core:de25-zx81', ()),
         'sources/misteross/boards/de25nano/producers/build_zx81_static_package.py':
             ('core:de25-zx81', ()),
+        'sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.py':
+            ('core:de25-hdmi-pr-shell', ()),
         'sources/misteross/boards/de25nano/producers/export_static_persona.py':
             ('core:de25-zx81', ()),
         'sources/misteross/boards/de25nano/producers/review_audio_clocks.py':
@@ -329,6 +343,10 @@ def classify_path(path):
                       'fes_zx81_core.v', 'zx81_top.v', 'zx81_machine.sv',
                       'zx81_machine_clock.v'):
             local = ('core:de25-zx81', ())
+    if (local is None
+            and path.startswith('sources/misteross/boards/de25nano/hdmi_pr_shell/')
+            and not path.endswith('.md')):
+        local = ('core:de25-hdmi-pr-shell', ())
     if local is not None:
         component, consumers = local
         row = {'path': path, 'class': 'overlay', 'component': component,

@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func TestScannerTraversesIncrementallyWithoutFollowingSymlinks(t *testing.T) {

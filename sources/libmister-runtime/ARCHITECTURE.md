@@ -71,8 +71,10 @@ DE25 constructs no Cyclone V manager, fixed DDR window, GP client or Linux I2C.
 A window machine's guest memory is instead a kernel-owner window
 (`De25HpsWindow` over `De25KernelWindowOwner`): the owner allocates and
 publishes the grant, ranges are shared maps of the window fd at an offset that
-end with a barrier and their unmap, and the window ends with `WINDOW_REVOKE`.
-The machine's configuration carries the owner's window profile child, and a
+end with a barrier and their unmap, and the window ends with `WINDOW_REVOKE`
+followed by `OWNER_WINDOW_REAP` (requiring the matching kernel owner ABI with
+no older-kernel fallback) so only the revoked window retires while live
+persistent HDMI scanout stays intact across PR hot-swaps. The machine's configuration carries the owner's window profile child, and a
 fault refuses its disk save.
 A running window machine keeps its session display until it stops: the owner's
 REAP retires a scanout allocation and retires the live window first, so closing
@@ -315,6 +317,42 @@ The trace verifies full allocation unmap and cleanup. This demonstrates the
 named diagnostic and recovery after known quiescence; broader security/reset,
 production MENU integration and timing acceptance remain open.
 
+## DE25 persistent HDMI+PR shell runtime
+
+`OpenDe25HdmiPrShellBundle` (`src/native/de25_hdmi_pr_shell.cpp`) owns raw
+directory and descriptor opening for sealed `de25-hdmi-pr-shell-v1` bundles
+(read-only, `O_NOFOLLOW`, SHA-256 `Recheck()`, STA timing admission, and POF0
+validation). `De25HdmiPrShellSession` (`src/native/de25_hdmi_pr_shell_session.cpp`)
+holds no raw file or MMIO descriptors and orchestrates:
+
+1. `Start`: programs `shell.core.rbf` and `persona_idle.rbf` (`0xc0030001`) via
+   `FpgaManager::ProgramTwoTierSlot`, then binds/activates/configures/enables
+   persistent 720p60 scanout through `De25ShellScanout` (`LinuxDe25MenuShellScanout`).
+2. `SwitchPersona` / `StopToIdle`: quiesces any running guest core via
+   `FesGp` (`FesGpTransport::de25_pr_bridge` over `De25PrBridgeMmio` at
+   `0x20010300`, reading `old_ack` from `0x04` and checking `!pr_frozen_q` at
+   `0x08`), freezes `fes_pr_control` and calls `De25HpsWindow::ReleaseAfterQuiesce`
+   if an HPS DDR window is open, then hot-swaps the PR slot through
+   `ProgramTwoTierSlot`—invoking `before_resume` (`De25HpsWindow::Open`) while
+   `fes_pr_control` is verified frozen before `PR_RESUME`—without revoking
+   live HDMI scanout.
+3. `Shutdown`: quiesces the active core, freezes/releases any HPS DDR window,
+   freezes the PR slot, revokes persistent HDMI scanout, and releases FPGA
+   configuration (`ReleaseConfiguration`).
+
+`ProductionHardware` instantiates `De25PrBridgeMmio`, `FesGp(de25_pr_bridge)`,
+`LinuxDe25MenuShellScanout`, and `De25HdmiPrShellSession` on DE25 and exposes
+`GetHdmiPrShellStatus`, `StartHdmiPrShell`, `SwitchHdmiPrShellPersona`,
+`StopHdmiPrShellToIdle`, and `ShutdownHdmiPrShell` through `Runtime::HdmiPrShell`
+and the protocol-2 daemon operations (`hdmi_pr_shell_status`, `hdmi_pr_shell_start`,
+`hdmi_pr_shell_switch`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
+Before `StartHdmiPrShell` programs the persistent shell,
+`NativeHardware::QuiesceIdleForPersistentShell` retires active DE25 MENU
+scanout/configuration while preserving the configured MENU identity so
+`Shutdown` and `Stop` restore idle MENU via `LoadIdle`. Any Tier-2 transition
+(`LoadCore`, `LoadContainedDevelopmentRBF`, `ConfigureMenuPackage`, `Stop`,
+`RecoverIdle`) tears down an active persistent shell automatically first.
+
 ## DE25 computer driver integration
 
 `De25ComputerCoreDriver` consumes the existing atomic client through the shared
@@ -424,6 +462,25 @@ duplicate or different contracts refuse before image or PR-register effects.
 The opt-in kernel producer and image constructor bind this declaration to the
 actual embedded kernel configuration. Ordinary kernel receipts omit it; the
 existing full-load path remains available without a static declaration.
+
+For the two-tier persistent HDMI+PR shell (`de25-hdmi-pr-shell-v1`),
+`LinuxDe25FpgaManager::ProgramTwoTierSlot` (status observable via
+`TwoTierStatus()`) requires `hdmi_pr_shell_contract` == `de25-hdmi-pr-shell-v1`
+in `/usr/share/fes/kernel-modules.json`, emitted by `scripts/de25_kernel_platform.py`
+and `scripts/de25_owner_image.py` when static-expansion is built in. On cold
+entry or base change, it stages `fes-runtime-persona.rbf`, releases any prior
+full/partial configuration, loads the base with `De25OverlayProfile::persistent_hdmi_pr_base`
+(`fes,de25-linux-hdmi-pr-shell` plus empty `fes-expansion`), verifies the
+untouched frozen `De25PrControl(..., allow_core_personas=true)` identity, and
+applies the initial child persona. Subsequent cores sharing the same admitted
+`base_sha256` and `control_build_id` hot-swap `fes-runtime-persona` in place
+under `De25PrControl::Reconfigure` without releasing `fes-runtime` or tearing
+down live persistent HDMI scanout, while the kernel blocks both PR swap when an
+HPS DDR window is leased and new window acquisition throughout `PRE_APPLY`..`POST_APPLY`.
+Full-FPGA exceptions (such as `de25-linux-dreamcast-v1`) tear down child-then-base
+via `ReleaseConfiguration` once HDMI drains and reload cleanly through
+`Program`; production `NativeHardware` package/daemon dispatch remains separate
+and closed pending managed Kit D25 exact-artifact qualification.
 
 ## DE25 diagnostic register client
 
@@ -620,31 +677,43 @@ with runtime and wall-clock bounds and no command replay. Known acknowledged
 rejections preserve the link; uncertainty remains poisoned across BeginSession
 and Realign. The ordinary FesGpCoreDriver supplies identity, input, cassette and
 SAVE semantics. Production construction selects that same driver for
-`de25-linux-computer-v1`, whose exact standard ZX81 contract requires allocated
+`de25-linux-computer-v1`, whose standard contract requires allocated
 scanout1.1 and the shared session plane in place of reserved HPS DDR. The driver
 observes the existing DE25 bridge's idle health and FPGA video-ready bit before
 Start. The declared/live PCM capability identifies FPGA-owned audio; Linux does
 not run a Cyclone V clock or transmitter recipe. This software path establishes
 no standard DE25 hardware acceptance.
 
-The standard contract is a per-core table. Every machine declares the shell
-(video, HID, controller ports, PCM, session display, the display plane and
-scanout1.3) and exactly its own media: the ZX81, TS1000 and TS1500 cassette
-and SAVE; the ZX80 cassette without SAVE (no `fes.media.zx81-tape-write`); the
-Spectrum 48K and 128K `fes.media.spectrum-tape` 2.0, and the +3 and Pentagon
-the same plus the disk unit and its optional format controller; every Spectrum
-model also lists the optional snapshot classes its cassette unit restores
-(`spectrum-snapshot` on all, `-128` on the paged models, `-plus3` on the +3),
-and admission matches each entry's required flag; the Atari ST's relative
-mouse and floppy with write and geometry. Both Spectrum IDs and Atari ST also
-require `fes.fabric.firmware-upload` 1.0 and are format 3 with a sealed
-firmware requirement of their endpoint's image size (`fes.spectrum` accepts
-16384 or 32768 bytes, `fes.spectrum128` 32768, and Atari ST 196608).
-`NativeHardware::capabilities()`
-lists the union. Lost-process recovery asks the same table which guard a
-retained machine needs: the ZX81 SAVE check, the same unit-0 snapshot check
-for the Atari ST floppy (a dirty disk blocks retirement, as a dirty SAVE
-does), or identity alone for the read-only Spectrum.
+The standard contract is the machine a package declares, not its core id, so
+a new machine built from served interfaces needs no runtime change. Every
+machine declares the shell (video, a keyboard, PCM, session display, the
+display plane and scanout1.3, and optionally the controller ports); the
+keyboard is HID, or `fes.keyboard.events` in its place. Beside the shell it
+may declare any machine interface in `kDe25MachineInterfaces`
+(`src/native/de25_core_contract.hpp`), each at exactly its registered version
+and required flag, together with the interfaces it extends: cassette SAVE
+needs the ZX81 cassette, the snapshot classes follow the Spectrum cassette
+and one another (`spectrum-snapshot`, then `-128`, then `-plus3`; all
+optional, as on DE10), the Atari ST floppy write and geometry need its
+floppy, the PC/XT floppy write needs its floppy, and the HPS DDR window,
+memory, ATA disk and paged ATA come together. A Spectrum disk unit needs
+exactly one of its optional format controllers. An unknown optional
+interface is ignored, as on DE10; an unknown required one is refused. A
+machine that declares `fes.fabric.firmware-upload` 1.0 is format 3 with a
+sealed firmware requirement. Admission takes whatever image size the package
+declares, up to the upload limit; at launch the runtime requires the
+endpoint's reported FirmwareInfo size to equal it. A package may declare any
+supported `fes.computer` minor from the lowest one its interfaces need (1.1
+for capability bits 16..31, such as the PC/XT and pc386 ones), so a compatible
+minor rebuild needs no runtime change. The static profile needs the optional
+`fes.expansion.zx81-bus` 2.0 and the ZX81 cassette, and native recording
+(`fes.capture.pc386-native`, optional) needs `fes.pc386.machine`.
+`NativeHardware::capabilities()` lists the shell and every machine interface
+(the window ones only where a window backend exists). Lost-process recovery
+picks a retained machine's guard from what it declares: the ZX81 SAVE check
+for cassette SAVE, the same unit-0 snapshot check for a writable floppy (a
+dirty disk blocks retirement, as a dirty SAVE does), refusal for a window
+machine, or identity alone for a read-only machine.
 
 `fes.simple-computer` also accepts mid-session `replace_live_media` /
 `clear_media` on an active generation without holding execution reset. Tape
@@ -702,6 +771,8 @@ verify construction and reject old mutation authority.
 
 A sealed DE10-Nano `fes.pc386` package declares the optional interface
 `fes.capture.pc386-native` 1.0 to identify its native capture buffer format.
+The runtime offers the capture to a machine that also declares
+`fes.pc386.machine` 1.x (required), whatever its core ID.
 On 32-bit ARM Linux the `fes-gp-v1` session reports this interface in its
 active capabilities. The runtime checks this capability, runtime instance,
 exact active package ID and core generation on every capture call.
@@ -1300,6 +1371,10 @@ layout `fes.coleco-video.parts/1` and map `fes.coleco-video.socket/1`. The nativ
 map; version 1.0 fixes a 256 by 192 indexed source with four-bit TMS9918 palette
 values. Parts from the two layouts cannot be interchanged. A CPU part uses
 `fes.coleco-bus.socket/2` in either layout.
+The shell is picked by the CPU bus it declares, not by its core ID: a format-3
+`fes.computer` shell declaring optional `fes.expansion.atari-st-bus` 1.0 takes
+the Atari ST layouts (`fes.atari-st-video.parts/1`, raster only), and any other
+shell must declare the Coleco bus to be a Coleco application shell.
 
 Native admission checks the exact shell package, payload, BUILD_ID, canonical
 part manifests, role ordering, part IDs, composed digest and the
@@ -1699,3 +1774,63 @@ Recording Stop reaps the reader and releases its views without stopping the
 core. Core Stop, fault or replacement retires the reader before releasing the
 owner's grant under the existing held/drained window rule. The kernel revokes
 the released window and the next launch allocates a different grant.
+
+## DE25 CPU HDMI capture-to-scanout
+
+For an active DE25 `fes.pc386` session declaring `fes.capture.pc386-native`
+1.0 and `fes.video.session-display` 1.0, `Runtime::CpuHdmi` manages an
+in-process `CpuHdmiWorker` (`src/linux/cpu_hdmi.cpp`) that auto-starts at
+core load (`beam`, `bilinear`, `none`, `stripes=8`; non-fatal fallback if
+start fails) and is controlled over protocol 2
+(`cpu_hdmi_start` — idempotent when unchanged and atomic in-place reconfigure
+when settings differ — `cpu_hdmi_status`, `cpu_hdmi_stop`) and the `mister-runtime`
+CLI (`cpu-hdmi-start`, `cpu-hdmi-status`, `cpu-hdmi-stop`). On start, it ensures
+the session display plane is shown while preserving the current launcher focus
+flag (`visible=true, launcher_focus=...`) so `CpuHdmiWorker` can start even while
+Tenfoot holds focus. When `cpu < 0` (the default), it inspects sysfs `midr_el1`
+(`implementer 0x41`, `part 0xD0B`) across CPUs in `sched_getaffinity`: if
+`crt != none` (`scanlines`, `grille`, `shadow_mask`, or `crt_full`) and two or
+more Cortex-A76 cores are available, it pins the primary worker to the highest
+Cortex-A76 core (`cpu3` on DE25) and spawns a companion `CpuHdmiBandHelper`
+thread (executing `WindowWriteFence()` / `dsb sy` after each band) pinned to the
+second-highest Cortex-A76 core (`cpu2` on DE25), both requesting `SCHED_FIFO`
+priority `50` when `realtime` is enabled (falling back cleanly on `EPERM`); for
+`none` (or when only one Cortex-A76 core is available) it pins only the single
+primary worker to the highest Cortex-A76 core, and with zero Cortex-A76 cores
+it falls back to the highest CPU in process affinity. Passing an explicit
+`cpu >= 0` pins a single worker thread to that core with no helper thread even
+when a CRT preset is active. It opens the capture and scanout shared `mmap`
+views while closing both descriptors immediately, clears scanout pillarboxes
+once per slot when no overlay is active (`WritePillarboxesRow`), requests
+compact `FVI1` (`INDEX8`) capture via `MENU_CONTROL(index=1, arg=3)` (or `arg=7`
+with active-box `crop_960` packed `960x720` scanout when no Tenfoot overlay is
+active, cutting scanout DDR traffic by 25% while FPGA `fes_menu_video` emits
+black `alpha=0xFF` pillarboxes, and falling back atomically to `arg=3` /
+`1280x720` when overlays open or on older bitstreams), and
+scales newest valid `FVC1` (`BGRX8888`, 3,200 B/row), `FV56` (`RGB565`, 1,600
+B/row), or `FVI1` (`INDEX8`, 800 B/row + 1 KiB `BGRX8888` palette at `+0x1FF800`
+and `TRAILER+5` early format word) slots (nearest or bilinear, optional CRT
+presets, opaque alpha `0xFF`, packed `960x720` or `960x720` inside `1280x720`)
+directly into `de25-dma` back
+slots via Cortex-A76-tuned ARMv8.0-A NEON assembly kernels
+(`src/linux/cpu_hdmi_aarch64_asm.hpp` with `stnp` non-temporal stores and
+contiguous-stripe row reuse via `ScaleBandEx`). Scanout completion uses
+`Hardware::PresentMenuSlotPaced` and `LinuxDe25Menu::PollScanout`, which polls
+only kernel `FES_DE25_DMA_POLL` without GP `ReadInfo` transactions. While
+`CpuHdmi` is active, it stays running across Tenfoot surround
+(`visible=true, launcher_focus=false`) and focused launcher overlay
+(`visible=true, launcher_focus=true`) transitions while forwarding
+`SetSessionDisplay(true, launcher_focus)` to keep the kernel scanout plane
+live; `ShareMenuWindow`, `BeginMenuFrame`, and `PresentMenuFrame` route
+through `CpuHdmiWorker`'s 8 MiB 2-slot `memfd` (`fes-cpu-hdmi-overlay`,
+reporting `blitter=false` and `frame_mapping=false`) and 3-buffer staging queue.
+`CpuHdmiWorker` composites premultiplied `ARGB8888` overlay pixels over scaled
+or CRT-processed game frames (bit-exact with `fes_display_compositor`:
+`machine_weight = 256 - a - (a >> 7)`, `out_c = min(255, ov_c + ((game_c * machine_weight) >> 8))`),
+handles left/right pillarbox UI separately from the center picture, composites
+over opaque black before the first capture frame arrives, clears scanout back to
+black if hidden before capture starts, and refreshes scanout immediately when
+the overlay updates even while game capture is paused. Core `Stop`, faults,
+explicit `cpu_hdmi_stop`, or worker failures synchronously stop both threads,
+zero scanout slots before closing presenter suppression, and unmap both views
+before releasing kernel grants.

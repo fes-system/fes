@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 const maxSigBytes = 4096
@@ -28,8 +28,22 @@ type Source struct {
 	ChannelURLs map[string]string
 	Channel     string
 	PublicKey   ed25519.PublicKey
-	Official    bool
-	Enabled     bool
+	// DelegatedChannels are channels whose index is signed by a channel key
+	// that PublicKey certifies (ChannelKeyV1), not by PublicKey itself.
+	DelegatedChannels []string
+	Official          bool
+	Enabled           bool
+}
+
+// Delegates reports whether channel's index is signed by a certified channel key.
+func (s Source) Delegates(channel string) bool {
+	ch := strings.TrimSpace(channel)
+	for _, d := range s.DelegatedChannels {
+		if d == ch {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolvedBaseURL returns the channel-specific feed URL when configured via
@@ -92,9 +106,26 @@ func (c *RemoteClient) FetchIndex(ctx context.Context, src Source) (IndexV2, boo
 		return IndexV2{}, false, errors.New("catalog v2: invalid source public key")
 	}
 
-	raw, sig, fetchErr := c.readRemoteIndex(ctx, src.ResolvedBaseURL())
+	delegated := src.Delegates(src.Channel)
+	base := src.ResolvedBaseURL()
+	raw, sig, fetchErr := c.readRemotePair(ctx, base, "index.json", "index.json.sig", MaxIndexV2Size)
+	var cert, certSig []byte
+	if fetchErr == nil && delegated {
+		cert, certSig, fetchErr = c.readRemotePair(ctx, base, ChannelKeyFile, ChannelKeySigFile, maxChannelKeyBytes)
+	}
 	if fetchErr == nil {
-		idx, verifyErr := VerifyIndexV2(raw, string(sig), src.PublicKey)
+		key := src.PublicKey
+		if delegated {
+			ck, err := VerifyChannelKey(cert, string(certSig), src.PublicKey, src.ID, src.Channel)
+			if err != nil {
+				return IndexV2{}, false, err
+			}
+			if accepted := c.acceptedChannelKeySerial(src); ck.Serial < accepted {
+				return IndexV2{}, false, fmt.Errorf("catalog v2: channel key serial %d is below accepted serial %d", ck.Serial, accepted)
+			}
+			key = ck.PublicKey()
+		}
+		idx, verifyErr := VerifyIndexV2(raw, string(sig), key)
 		if verifyErr != nil {
 			return IndexV2{}, false, verifyErr
 		}
@@ -103,20 +134,61 @@ func (c *RemoteClient) FetchIndex(ctx context.Context, src Source) (IndexV2, boo
 		}
 		if c != nil && strings.TrimSpace(c.CacheDir) != "" {
 			// The verified remote index remains usable even when persistence fails.
-			_ = c.writeCachedIndex(src.ID, src.Channel, raw, sig)
+			_ = c.writeCachedIndex(src.ID, src.Channel, raw, sig, cert, certSig)
 		}
 		return idx, false, nil
 	}
 
 	if c != nil && strings.TrimSpace(c.CacheDir) != "" {
-		if cachedRaw, cachedSig, cacheErr := c.readCachedIndex(src.ID, src.Channel); cacheErr == nil {
-			idx, verifyErr := VerifyIndexV2(cachedRaw, string(cachedSig), src.PublicKey)
-			if verifyErr == nil && checkIndexChannel(idx, src.Channel) == nil {
-				return idx, true, nil
-			}
+		if idx, err := c.cachedIndex(src); err == nil {
+			return idx, true, nil
 		}
 	}
 	return IndexV2{}, false, fetchErr
+}
+
+// cachedIndex re-verifies the cached index (and, for a delegated channel, its
+// cached channel key) against the source's pinned key.
+func (c *RemoteClient) cachedIndex(src Source) (IndexV2, error) {
+	dir := c.cachedIndexDir(src.ID, src.Channel)
+	raw, sig, err := readPair(dir, "index.json", "index.json.sig")
+	if err != nil {
+		return IndexV2{}, err
+	}
+	key := src.PublicKey
+	if src.Delegates(src.Channel) {
+		ck, err := c.cachedChannelKey(src)
+		if err != nil {
+			return IndexV2{}, err
+		}
+		key = ck.PublicKey()
+	}
+	idx, err := VerifyIndexV2(raw, string(sig), key)
+	if err != nil {
+		return IndexV2{}, err
+	}
+	return idx, checkIndexChannel(idx, src.Channel)
+}
+
+func (c *RemoteClient) cachedChannelKey(src Source) (ChannelKeyV1, error) {
+	cert, certSig, err := readPair(c.cachedIndexDir(src.ID, src.Channel), ChannelKeyFile, ChannelKeySigFile)
+	if err != nil {
+		return ChannelKeyV1{}, err
+	}
+	return VerifyChannelKey(cert, string(certSig), src.PublicKey, src.ID, src.Channel)
+}
+
+// acceptedChannelKeySerial is the serial of the cached, still valid channel
+// key, or 0 when there is none. A fetched key must not go below it.
+func (c *RemoteClient) acceptedChannelKeySerial(src Source) int64 {
+	if c == nil || strings.TrimSpace(c.CacheDir) == "" {
+		return 0
+	}
+	ck, err := c.cachedChannelKey(src)
+	if err != nil {
+		return 0
+	}
+	return ck.Serial
 }
 
 func checkIndexChannel(idx IndexV2, wantChannel string) error {
@@ -127,15 +199,15 @@ func checkIndexChannel(idx IndexV2, wantChannel string) error {
 	return nil
 }
 
-func (c *RemoteClient) readRemoteIndex(ctx context.Context, baseURL string) ([]byte, []byte, error) {
+func (c *RemoteClient) readRemotePair(ctx context.Context, baseURL, file, sigFile string, limit int64) ([]byte, []byte, error) {
 	baseURL = strings.TrimSpace(baseURL)
 	if strings.HasPrefix(baseURL, "https://") {
 		base := strings.TrimRight(baseURL, "/")
-		raw, err := c.httpGetBounded(ctx, base+"/index.json", MaxIndexV2Size)
+		raw, err := c.httpGetBounded(ctx, base+"/"+file, limit)
 		if err != nil {
 			return nil, nil, err
 		}
-		sig, err := c.httpGetBounded(ctx, base+"/index.json.sig", maxSigBytes)
+		sig, err := c.httpGetBounded(ctx, base+"/"+sigFile, maxSigBytes)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -147,11 +219,11 @@ func (c *RemoteClient) readRemoteIndex(ctx context.Context, baseURL string) ([]b
 			return nil, nil, err
 		}
 		defer root.Close()
-		raw, err := readRootBounded(root, "index.json", MaxIndexV2Size)
+		raw, err := readRootBounded(root, file, limit)
 		if err != nil {
 			return nil, nil, err
 		}
-		sig, err := readRootBounded(root, "index.json.sig", maxSigBytes)
+		sig, err := readRootBounded(root, sigFile, maxSigBytes)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -207,7 +279,7 @@ func (c *RemoteClient) cachedIndexDir(sourceID, channel string) string {
 	return filepath.Join(c.CacheDir, "sources", sourceID, ch)
 }
 
-func (c *RemoteClient) writeCachedIndex(sourceID, channel string, raw, sig []byte) error {
+func (c *RemoteClient) writeCachedIndex(sourceID, channel string, raw, sig, cert, certSig []byte) error {
 	dir := c.cachedIndexDir(sourceID, channel)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -215,16 +287,24 @@ func (c *RemoteClient) writeCachedIndex(sourceID, channel string, raw, sig []byt
 	if err := writeFileAtomic(filepath.Join(dir, "index.json"), raw, 0o644); err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(dir, "index.json.sig"), sig, 0o644)
+	if err := writeFileAtomic(filepath.Join(dir, "index.json.sig"), sig, 0o644); err != nil {
+		return err
+	}
+	if cert == nil {
+		return nil
+	}
+	if err := writeFileAtomic(filepath.Join(dir, ChannelKeyFile), cert, 0o644); err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(dir, ChannelKeySigFile), certSig, 0o644)
 }
 
-func (c *RemoteClient) readCachedIndex(sourceID, channel string) ([]byte, []byte, error) {
-	dir := c.cachedIndexDir(sourceID, channel)
-	raw, err := os.ReadFile(filepath.Join(dir, "index.json"))
+func readPair(dir, file, sigFile string) ([]byte, []byte, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, file))
 	if err != nil {
 		return nil, nil, err
 	}
-	sig, err := os.ReadFile(filepath.Join(dir, "index.json.sig"))
+	sig, err := os.ReadFile(filepath.Join(dir, sigFile))
 	if err != nil {
 		return nil, nil, err
 	}

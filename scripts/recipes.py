@@ -54,8 +54,20 @@ def require_private_audit_cache(env=None):
             "unset it for normal builds")
 
 
+try:
+    from kit_types import kit_type
+    import ports
+except ImportError:  # loaded as scripts.recipes
+    from scripts.kit_types import kit_type
+    from scripts import ports
+
 HIP_ROUTER = "HIP"
 CUDA_ROUTER = "CUDA"
+METAL_ROUTER = "Metal"
+# Accelerator backends a P&R recipe may name. CPU is equal nextpnr evidence,
+# but it is not a GPU router backend; a leased GPU must still be the device
+# that ran (CPU-reference fallback stays rejected).
+GPU_BACKENDS = frozenset({HIP_ROUTER, CUDA_ROUTER, METAL_ROUTER})
 HIP_ARCHITECTURES = "gfx1100;gfx1201"
 CUDA_ARCHITECTURES = "86"
 DEFAULT_BOARD = "de10-nano"
@@ -155,8 +167,12 @@ def _relative_path(value):
                and part not in (".", "..") for part in value.split("/"))
 
 
-def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD):
-    """Load the closed version-1 data schema; never import or execute producers."""
+def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD, ports_path=ports.REGISTRY):
+    """Load the closed version-1 data schema; never import or execute producers.
+
+    MiSTer ports (config/ports.toml) add one generic producer recipe each on
+    their board; they pass the same checks as the registry's own rows.
+    """
     if board not in BOARDS:
         raise ValueError("unknown recipe board: " + str(board))
     with Path(path).open("rb") as source:
@@ -168,6 +184,9 @@ def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD):
     entries = document["recipes"]
     if not isinstance(entries, list) or not entries:
         raise ValueError("recipes must be a nonempty array of tables")
+    if ports_path is not None:
+        port_rows, quartus = ports.load(ports_path)
+        entries = [*entries, *(ports.recipe_entry(port, quartus) for port in port_rows)]
     result = {name: {} for name in BOARDS}
     selections = {name: set() for name in BOARDS}
     environment_names = {name: set() for name in BOARDS}
@@ -250,7 +269,7 @@ def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD):
                     or type(pnr["timing_allow_fail"]) is not bool
                     or type(pnr["compress_rbf"]) is not bool
                     or type(pnr["detailed_timing_report"]) is not bool
-                    or pnr["router"] != "gpu" or pnr["backend"] != "HIP"
+                    or pnr["router"] != "gpu" or pnr["backend"] not in GPU_BACKENDS
                     or pnr["gpu_device"] not in ("lease", "default")
                     or pnr["argv_style"] not in ("search", "direct")
                     or not isinstance(pnr["extra"], list)
@@ -293,15 +312,18 @@ def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD):
             raise ValueError("video profiles must select direct and scanlines in order")
         if hil_check is not None and (not isinstance(hil_check, str) or not _relative_path(hil_check)):
             raise ValueError("HIL check must be a safe repository-relative path")
-        if (not isinstance(hil_kits, list) or any(not isinstance(kit, str) or kit not in ("A", "B") for kit in hil_kits)
+        if (not isinstance(hil_kits, list) or any(not isinstance(kit, str) or kit_type(kit) is None
+                                                   for kit in hil_kits)
                 or len(hil_kits) != len(set(hil_kits))
                 or (hil_kits and hil_check is None)):
-            raise ValueError("HIL kits require a check and unique kit identifiers")
+            raise ValueError("HIL kits require a check and unique kit or kit-type identifiers")
         arguments, options = align_video_producer_choice(arguments, options)
         entry.update(producer_arguments=tuple(arguments), producer_options=tuple(sorted(options.items())),
                      video_profiles=tuple(profiles), hil_kits=tuple(hil_kits))
         core_id = entry["core_id"]
-        if not re.fullmatch(r"fes\.[a-z0-9]+(?:[._-][a-z0-9]+)*", core_id):
+        port_recipe = entry["producer_module"] == ports.PRODUCER_MODULE
+        if not (re.fullmatch(r"fes\.[a-z0-9]+(?:[._-][a-z0-9]+)*", core_id) if not port_recipe
+                else ports.mister_port.CORE_ID.fullmatch(core_id) and selected_board == ports.BOARD):
             raise ValueError("invalid recipe core_id")
         for field in ("producer_script", "lock_path"):
             if not _relative_path(entry[field]):
@@ -322,8 +344,8 @@ def load_recipes(path=REGISTRY_PATH, *, board=DEFAULT_BOARD):
         if not re.fullmatch(_IDENTIFIER, auth) or keyword.iskeyword(auth):
             raise ValueError("invalid authenticate identifier")
         if lane == "oss":
-            if entry["gpu_router"] not in (HIP_ROUTER, CUDA_ROUTER):
-                raise ValueError("OSS gpu_router must be HIP or CUDA")
+            if entry["gpu_router"] not in GPU_BACKENDS:
+                raise ValueError("OSS gpu_router must be HIP, CUDA or Metal")
             if not re.fullmatch(r"gfx[0-9a-f]+(?:;gfx[0-9a-f]+)*", entry["hip_architectures"]):
                 raise ValueError("invalid HIP architectures")
         selection = entry["selection_filename"]
@@ -366,11 +388,17 @@ def recipe_for(core_id, *, board=DEFAULT_BOARD):
 
 
 def selected_gpu_router(recipe, *, which=None, path=None):
-    """Resolve the authenticated OSS route, preferring the recipe's HIP default."""
+    """Resolve the OSS router the host can run.
+
+    An explicit CUDA or Metal recipe is used as written. A HIP default uses
+    hipcc when it is installed and nvcc otherwise, so a CUDA-only host is not
+    pinned to HIP. HIP remains the reported choice when no accelerator
+    compiler is on PATH, and authentication still reports that missing compiler.
+    """
     if recipe.toolchain != "oss":
         return None
-    if recipe.gpu_router == CUDA_ROUTER:
-        return CUDA_ROUTER
+    if recipe.gpu_router in (CUDA_ROUTER, METAL_ROUTER):
+        return recipe.gpu_router
     which = shutil.which if which is None else which
     if which("hipcc", path=path):
         return HIP_ROUTER

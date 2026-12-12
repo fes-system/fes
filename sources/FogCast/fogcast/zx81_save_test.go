@@ -14,8 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type zx81RememberClient struct {
@@ -91,8 +92,24 @@ func newZX81StopFixture(t *testing.T) (*Service, *zx81RememberClient, *catalog.S
 		}},
 		targets:       []TargetConfig{{Name: "kit", Enabled: true}},
 		targetClients: map[string]serviceClient{"kit": client},
+		corePackages: &sourcePackageFixture{installed: map[string]corepackage.Descriptor{
+			pkg:           zx81StopDescriptor("fes.zx81", true),
+			zx81NoSavePkg: zx81StopDescriptor("fes.zx80", false),
+		}},
 	}
 	return service, client, store, entry
+}
+
+// zx81NoSavePkg is an installed package that plays ZX81-family tapes but does
+// not declare fes.media.zx81-tape-write, so its ROM SAVE is never captured.
+var zx81NoSavePkg = strings.Repeat("b", 64)
+
+func zx81StopDescriptor(coreID string, writes bool) corepackage.Descriptor {
+	interfaces := []corepackage.Interface{{ID: protocol.Zx81TapeInterface().ID, Major: 1, Required: true}}
+	if writes {
+		interfaces = append(interfaces, corepackage.Interface{ID: protocol.Zx81TapeWriteInterface().ID, Major: 1, Required: true})
+	}
+	return corepackage.Descriptor{Core: corepackage.Core{ID: coreID}, ABI: corepackage.Contract{ID: "fes.computer", Major: 1}, Interfaces: interfaces}
 }
 
 func zx81SavePackageStatus(packageID string, generation uint64) *protocol.CorePackageStatus {
@@ -211,6 +228,7 @@ func TestStopSkipsZX80WithoutCapturing(t *testing.T) {
 	service, client, _, _ := newZX81StopFixture(t)
 	play := service.plays["kit"]
 	play.coreID = "fes.zx80"
+	play.packageID = zx81NoSavePkg
 	service.plays["kit"] = play
 	logs := captureZX81SaveLogs(t)
 
@@ -259,7 +277,7 @@ func TestStopPersistsCatalogIdentifiedTimexProgram(t *testing.T) {
 
 func TestStopSkipsCatalogIdentifiedZX80(t *testing.T) {
 	service, client, store, _ := newZX81StopFixture(t)
-	entry, err := store.CreateCoreEntry(context.Background(), "ZX80", "fes.zx80", strings.Repeat("a", 64))
+	entry, err := store.CreateCoreEntry(context.Background(), "ZX80", "fes.zx80", zx81NoSavePkg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,6 +306,7 @@ func TestStopDoesNotReadCatalogForLaunchBoundNonZX81Core(t *testing.T) {
 	service.catalog = catalogFailure
 	play := service.plays["kit"]
 	play.coreID = "fes.pong"
+	play.packageID = zx81NoSavePkg
 	service.plays["kit"] = play
 	logs := captureZX81SaveLogs(t)
 
@@ -304,6 +323,55 @@ func TestStopDoesNotReadCatalogForLaunchBoundNonZX81Core(t *testing.T) {
 	record := zx81LogRecord(t, logs)
 	if record["reason"] != "core_does_not_save" || record["core_id"] != play.coreID {
 		t.Fatalf("non-ZX81 skip log = %+v", record)
+	}
+}
+
+// A package that declares fes.media.zx81-tape-write gets its SAVE captured on
+// Stop whatever its core id, on both the launch-bound and catalog paths.
+func TestStopPersistsTapeWritePackageUnderNonZX81CoreID(t *testing.T) {
+	const cloneCoreID = "community.zx81-clone"
+	clonePkg := strings.Repeat("c", 64)
+	for _, path := range []string{"launch-bound", "catalog-identified"} {
+		t.Run(path, func(t *testing.T) {
+			service, client, store, _ := newZX81StopFixture(t)
+			service.corePackages.(*sourcePackageFixture).installed[clonePkg] = zx81StopDescriptor(cloneCoreID, true)
+			client.status.CorePackage = zx81SavePackageStatus(clonePkg, 3)
+			entry, err := store.CreateCoreEntry(context.Background(), "Clone", cloneCoreID, clonePkg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			play := service.plays["kit"]
+			play.gameID = entry.GameID
+			play.packageID = clonePkg
+			play.coreID = cloneCoreID
+			if path == "catalog-identified" {
+				play.coreID = ""
+			}
+			service.plays["kit"] = play
+			want := []byte{0x00, 0x0a, 0x76}
+			client.data = want
+
+			status, err := service.Stop(context.Background())
+			if err != nil || status.State != protocol.StateIdle {
+				t.Fatalf("Stop = %+v, %v", status, err)
+			}
+			if !reflect.DeepEqual(client.events, []string{"capture", "acknowledge", "stop"}) {
+				t.Fatalf("SAVE/Stop order = %v", client.events)
+			}
+			saves, err := store.ListZX81Saves(context.Background(), entry.GameID)
+			if err != nil || len(saves) != 1 || saves[0].Size != int64(len(want)) {
+				t.Fatalf("persisted saves = %+v, %v", saves, err)
+			}
+			_, reader, err := store.OpenCoreMedia(context.Background(), saves[0].MediaID)
+			if err != nil {
+				t.Fatalf("open saved media: %v", err)
+			}
+			defer reader.Close()
+			got, err := io.ReadAll(reader)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("saved tape = %v, %v; want %v", got, err, want)
+			}
+		})
 	}
 }
 

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/DeanoC/FogCast/internal/testwait"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,17 +15,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/agent"
-	"github.com/DeanoC/FogCast/internal/hostapi"
-	"github.com/DeanoC/FogCast/internal/misterruntime"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/remoteinput"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/agent"
+	"github.com/fes-system/fes/sources/software/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/internal/misterruntime"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 const colecoFormat4HILPackageID = "506110a2554a80e0952d50ab3d40d2ea27e41ba014d4a91703e7de31bcddfa9c"
@@ -403,7 +403,7 @@ func TestColecoSelectorShowsStopGuidanceAndCannotLaunchWhileRunning(t *testing.T
 	if !details.Detail.Open || details.DetailPlay.Status != colecoRunningDestinationStatus {
 		t.Fatalf("running Coleco Details copy = open %v destination %+v", details.Detail.Open, details.DetailPlay)
 	}
-	if copy := detailReadiness(details.DetailPlay); copy.State != heroStateUnavailable || copy.Headline != colecoRunningDestinationStatus {
+	if copy := detailReadiness(details.DetailPlay); copy.State != loungeStateUnavailable || copy.Headline != colecoRunningDestinationStatus {
 		t.Fatalf("running Coleco Details readiness = %+v, want unavailable Stop guidance", copy)
 	}
 	app.HandleCommand(CmdBack, time.Now())
@@ -1070,7 +1070,8 @@ func TestHardwareRoomEntryReleasesHeldKeysBeforeMenu(t *testing.T) {
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, hardwareRoomID, liveHardwareTestScript)}), "")
 	app.mu.Lock()
 	app.games = []hostclient.Game{{ID: "zx81-game", CoreID: "fes.zx81"}}
-	app.session = hostclient.SessionResult{GameID: "zx81-game", State: "active", CoreKeyboardHID: true, Input: &hostclient.SessionInput{State: "attached", Ready: true}}
+	app.session = hostclient.SessionResult{GameID: "zx81-game", State: "active", CoreKeyboardHID: true, Input: &hostclient.SessionInput{State: "attached", Ready: true},
+		CorePackage: &hostclient.SessionCorePackage{ActiveInterfaces: []hostclient.SessionCoreInterface{zx81TapeSessionInterface()}}}
 	app.rememberPlayingSetupLocked("fes.zx81")
 	app.syncGPUParkLocked()
 	app.mu.Unlock()
@@ -1175,7 +1176,8 @@ func TestF12OpensSetupRoomWithoutLiveMedia(t *testing.T) {
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, hardwareRoomID, liveHardwareTestScript)}), "")
 	app.mu.Lock()
 	app.games = []hostclient.Game{{ID: "zx81-game", CoreID: "fes.zx81"}}
-	app.session = hostclient.SessionResult{GameID: "zx81-game", State: "active", CoreKeyboardHID: true, Input: &hostclient.SessionInput{State: "attached", Ready: true}}
+	app.session = hostclient.SessionResult{GameID: "zx81-game", State: "active", CoreKeyboardHID: true, Input: &hostclient.SessionInput{State: "attached", Ready: true},
+		CorePackage: &hostclient.SessionCorePackage{ActiveInterfaces: []hostclient.SessionCoreInterface{zx81TapeSessionInterface()}}}
 	app.rememberPlayingSetupLocked("fes.zx81")
 	app.syncGPUParkLocked()
 	app.mu.Unlock()

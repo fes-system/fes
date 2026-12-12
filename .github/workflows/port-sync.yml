@@ -1,0 +1,81 @@
+# Reusable weekly upstream sync for a MiSTer port's fork (ADR 0011 D5).
+# The mirror branch is fast-forwarded to upstream's default branch (it is a
+# pure mirror; a mirror that diverged stops the job). When fes lacks the new
+# upstream commits, a PR from the mirror into fes is opened. It must be merged
+# with a merge commit, never squashed or rebased: published pins name commits
+# on fes, and the upstream commit a port follows is the merge base with the
+# mirror. Port CI runs on that PR, so a new unlicensed file blocks it there.
+#
+# A PR opened with the default GITHUB_TOKEN does not start other workflows;
+# set the fork's (or the organization's) FES_PORT_BOT_TOKEN secret so port CI
+# runs on sync PRs, and pass it with "secrets: inherit".
+name: FES upstream sync
+
+on:
+  workflow_call:
+    inputs:
+      upstream_repo:
+        description: https://github.com/<owner>/<repo> the fork follows
+        type: string
+        required: true
+      mirror_branch:
+        type: string
+        default: master
+    secrets:
+      FES_PORT_BOT_TOKEN:
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    env:
+      UPSTREAM: ${{ inputs.upstream_repo }}
+      MIRROR: ${{ inputs.mirror_branch }}
+      GH_TOKEN: ${{ secrets.FES_PORT_BOT_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: fes
+          fetch-depth: 0
+          token: ${{ secrets.FES_PORT_BOT_TOKEN || github.token }}
+      - name: Fast-forward the upstream mirror
+        id: mirror
+        run: |
+          set -euo pipefail
+          case "$UPSTREAM" in https://github.com/*/*) ;; *) echo "upstream_repo must be a GitHub https URL"; exit 1;; esac
+          default=$(git ls-remote --symref "$UPSTREAM" HEAD | sed -n 's|^ref: refs/heads/\(.*\)\tHEAD$|\1|p')
+          test -n "$default"
+          git fetch --no-tags "$UPSTREAM" "+refs/heads/$default:refs/upstream/head"
+          git fetch --no-tags origin "+refs/heads/$MIRROR:refs/remotes/origin/$MIRROR"
+          if ! git merge-base --is-ancestor "origin/$MIRROR" refs/upstream/head; then
+            echo "::error::$MIRROR is not an ancestor of upstream $default; the mirror diverged"
+            exit 1
+          fi
+          git push origin "refs/upstream/head:refs/heads/$MIRROR"
+          tip=$(git rev-parse refs/upstream/head)
+          echo "tip=$tip" >> "$GITHUB_OUTPUT"
+          if git merge-base --is-ancestor "$tip" HEAD; then
+            echo "fes already has upstream $tip"
+            echo "behind=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "behind=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Open the merge PR into fes
+        if: steps.mirror.outputs.behind == 'true'
+        env:
+          TIP: ${{ steps.mirror.outputs.tip }}
+        run: |
+          set -euo pipefail
+          open=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=fes&head=${GITHUB_REPOSITORY_OWNER}:$MIRROR" --jq length)
+          if [ "$open" != "0" ]; then
+            echo "a sync PR is already open; it now shows upstream $TIP"
+            exit 0
+          fi
+          body="Weekly upstream sync: merges $UPSTREAM at $TIP into fes.
+
+          Merge with a merge commit (never squash or rebase): published pins name commits on fes, and the merge base with $MIRROR is the upstream commit the port follows. Port CI runs the licence gate on this PR. Once merged, open the pin PR in fes-system/fes."
+          gh api "repos/$GITHUB_REPOSITORY/pulls" -f base=fes -f head="$MIRROR"             -f title="Merge upstream ${TIP:0:12} into fes" -f body="$body" --jq .html_url

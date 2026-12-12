@@ -114,6 +114,42 @@ class RealCardTests(unittest.TestCase):
         shutil.copyfile(boot / 'socfpga_agilex5_de25_nano.dtb', kernel / 'de25-owner.dtb')
         cls.kernel_record = {'files': {'Image': {'size': (kernel/'Image').stat().st_size,
                                                'sha256': MEDIA.boot.digest(kernel/'Image')}}}
+        cls.static_kernel_record = {
+            **cls.kernel_record,
+            'static_expansion_enabled': True,
+            'static_expansion_contract': MEDIA.owner.kernel.STATIC_CONTRACT,
+            'hdmi_pr_shell_contract': MEDIA.owner.kernel.PERSISTENT_SHELL_CONTRACT,
+        }
+        cls.pr_bundle = pr_bundle = root / 'pr-bl31-bundle'; pr_bundle.mkdir()
+        stock_fit_bytes = (boot / 'u-boot.itb').read_bytes()
+        # Generate a structurally valid FIT carrying the same uboot/fdt-0 + updated atf.
+        patched_fit_data = boot_fixtures.fdt(boot_fixtures.node(children=[
+            boot_fixtures.node('images', children=[
+                boot_fixtures.image('atf', b'patched trusted firmware'),
+                boot_fixtures.image('uboot', b'mmcroot=/dev/mmcblk0p2\0'),
+                boot_fixtures.image('fdt-0', (boot / 'socfpga_agilex5_de25_nano.dtb').read_bytes()),
+            ]),
+            boot_fixtures.node('configurations', [('default', b'board-good\0')], [
+                boot_fixtures.node('board-good', [
+                    ('firmware', b'atf\0'), ('loadables', b'uboot\0'), ('fdt', b'fdt-0\0'),
+                ]),
+            ]),
+        ]))
+        (pr_bundle / 'u-boot.itb').write_bytes(patched_fit_data)
+        (pr_bundle / 'stock-u-boot.itb').write_bytes(stock_fit_bytes)
+        (pr_bundle / 'bl31.bin').write_bytes(b'patched trusted firmware')
+        (pr_bundle / 'agilex5-pr-skip-isolation.patch').write_bytes(b'patch')
+        (pr_bundle / 'diagnostic.json').write_text('{"format":1}\n')
+        cls.pr_record = {
+            'classification': 'de25-pr-isolation-fix',
+            'files': {
+                'u-boot.itb': {'size': len(patched_fit_data), 'sha256': hashlib.sha256(patched_fit_data).hexdigest()},
+                'stock-u-boot.itb': {'size': len(stock_fit_bytes), 'sha256': hashlib.sha256(stock_fit_bytes).hexdigest()},
+                'bl31.bin': {'size': len(b'patched trusted firmware'),
+                             'sha256': hashlib.sha256(b'patched trusted firmware').hexdigest()},
+                'agilex5-pr-skip-isolation.patch': {'size': 5, 'sha256': hashlib.sha256(b'patch').hexdigest()},
+            },
+        }
         cls.idle = root / 'idle.rbf';cls.idle.write_bytes(b'fixture idle; not FPGA configuration')
         tree = root / 'tree'
         for name in ('.fes-bootstrap', 'etc/fes', 'sbin', 'usr/share/mister-runtime'):
@@ -187,6 +223,29 @@ class RealCardTests(unittest.TestCase):
             MEDIA.media.run('mcopy', '-i', str(image)+'@@1048576', extra, '::/unexpected')
             with self.assertRaisesRegex(ValueError, 'owned paths'):
                 MEDIA.verify(image, self.inputs, self.vendor)
+
+    def test_pr_bl31_bundle_disk_assembly_verification_and_static_guard(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as temporary:
+            root = Path(temporary)
+            pr_inputs = replace(self.inputs, pr_bl31_bundle=self.pr_bundle)
+            with mock.patch.object(MEDIA.owner.pr_fix, 'verify', return_value=self.pr_record):
+                with self.assertRaisesRegex(ValueError, '--static-expansion'):
+                    MEDIA.assemble(root / 'nonstatic.img', pr_inputs, self.vendor)
+                self.assertFalse((root / 'nonstatic.img').exists())
+                with mock.patch.object(MEDIA.owner, 'selected_kernel', return_value=self.static_kernel_record):
+                    first = MEDIA.assemble(root / 'pr-first.img', pr_inputs, self.vendor)
+                    second = MEDIA.assemble(root / 'pr-second.img', pr_inputs, self.vendor)
+                    self.assertEqual(first, second)
+                    self.assertEqual(first['uboot_itb_sha256'], self.pr_record['files']['u-boot.itb']['sha256'])
+                    self.assertEqual(first['pr_bl31_fix'], MEDIA.owner.pr_bl31_summary(self.pr_record, self.pr_bundle))
+                    extracted = root / 'extracted-u-boot.itb'
+                    MEDIA.media.run('mcopy', '-i', str(root / 'pr-first.img') + '@@1048576', '::/u-boot.itb', extracted)
+                    self.assertEqual(MEDIA.boot.digest(extracted), self.pr_record['files']['u-boot.itb']['sha256'])
+                    # Re-inserting stock u-boot.itb onto FAT must fail verify against the PR bundle.
+                    MEDIA.media.run('mcopy', '-o', '-i', str(root / 'pr-first.img') + '@@1048576',
+                                    self.boot / 'u-boot.itb', '::/u-boot.itb')
+                    with self.assertRaisesRegex(ValueError, 'FAT payload differs: /u-boot.itb'):
+                        MEDIA.verify(root / 'pr-first.img', pr_inputs, self.vendor)
 
     def test_existing_file_is_preserved_and_no_payload_can_select_another_board(self):
         with tempfile.TemporaryDirectory(dir=self.root) as temporary:

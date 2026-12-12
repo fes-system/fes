@@ -13,7 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
@@ -302,18 +302,18 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID, m
 		INSERT INTO games (
 		  game_id, library_id, system, relative_path, title, source_kind, source_state,
 		  source_size, modified_ns, seen_generation, search_text, canonical_title,
-		  group_key, first_seen_ns
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?)`,
+		  group_key, game_key, first_seen_ns
+		) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?)`,
 			gameID, corePackageLibraryID, CorePlatform, gameID, title, SourceKindCorePackage,
-			SourceStateAvailable, search, title, gameID, now,
+			SourceStateAvailable, search, title, gameID, storedGameKey(gameID, title), now,
 		); err != nil {
 			return CoreEntry{}, fmt.Errorf("insert core package game: %w", err)
 		}
 	} else {
 		// Remote source titles may have changed since removal. Refresh the
 		// visible metadata on explicit recreation and clear the retention marker.
-		if _, err := tx.ExecContext(ctx, `UPDATE games SET title = ?, canonical_title = ?, search_text = ?, reason = '' WHERE game_id = ?`,
-			title, title, search, gameID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE games SET title = ?, canonical_title = ?, search_text = ?, game_key = ?, reason = '' WHERE game_id = ?`,
+			title, title, search, storedGameKey(gameID, title), gameID); err != nil {
 			return CoreEntry{}, fmt.Errorf("restore retained core entry: %w", err)
 		}
 	}

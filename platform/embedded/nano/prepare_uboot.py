@@ -85,14 +85,14 @@ def atf_source(text, *, firmware_ram=False, firmware_ocram=False):
     return '#include <nano_cold.h>\n'+('#include <nano_firmware_ram.h>\n' if firmware_ocram else '')+text
 
 
-def prepare(source, entry_build, bl31_sha256, bl31_size, *, firmware_ram=False, firmware_mmu=False, autoboot=False, capability_observe=False,sdm_arm_probe=False,sdm_fault64=False,sdm_input_transfer=False,sdm_source_rearm=False,sdm_source_recovery=False,mac_handoff=False,mac_table_trial=False,mac_coexistence_trial=False,mac_menu_supplier=False,mac_c64_scope_supplier=False):
+def prepare(source, entry_build, bl31_sha256, bl31_size, *, firmware_ram=False, firmware_mmu=False, autoboot=False, capability_observe=False,sdm_arm_probe=False,sdm_fault64=False,sdm_input_transfer=False,sdm_source_rearm=False,sdm_source_recovery=False,mac_handoff=False,mac_table_trial=False,mac_coexistence_trial=False,mac_menu_supplier=False,mac_c64_scope_supplier=False,worker_cpus=False):
     atf_handoff=atf_descriptor(bl31_sha256,bl31_size)
     spec=importlib.util.spec_from_file_location('fes_nano_cold_profile', HERE/'cold_profile.py')
     cold=importlib.util.module_from_spec(spec);spec.loader.exec_module(cold)
     image, receipt_path=cold.entry(entry_build)
     startup_policy=startup.select(autoboot,json.loads(receipt_path.read_text()))
     profile=cold.selected_profile(json.loads(receipt_path.read_text()))
-    chain=cold.make(entry_build,firmware_ram=firmware_ram,firmware_mmu=firmware_mmu,capability_observe=capability_observe,sdm_arm_probe=sdm_arm_probe,sdm_fault64=sdm_fault64,sdm_input_transfer=sdm_input_transfer,sdm_source_rearm=sdm_source_rearm,sdm_source_recovery=sdm_source_recovery,mac_handoff=mac_handoff,mac_table_trial=mac_table_trial,mac_coexistence_trial=mac_coexistence_trial,mac_menu_supplier=mac_menu_supplier,mac_c64_scope_supplier=mac_c64_scope_supplier)
+    chain=cold.make(entry_build,firmware_ram=firmware_ram,firmware_mmu=firmware_mmu,capability_observe=capability_observe,sdm_arm_probe=sdm_arm_probe,sdm_fault64=sdm_fault64,sdm_input_transfer=sdm_input_transfer,sdm_source_rearm=sdm_source_rearm,sdm_source_recovery=sdm_source_recovery,mac_handoff=mac_handoff,mac_table_trial=mac_table_trial,mac_coexistence_trial=mac_coexistence_trial,mac_menu_supplier=mac_menu_supplier,mac_c64_scope_supplier=mac_c64_scope_supplier,worker_cpus=worker_cpus)
     if chain.get('firmware_ram') is not None:
         spec=importlib.util.spec_from_file_location('fes_affinity_call',HERE.parent/'firmware/nano_firmware_call.py')
         call=importlib.util.module_from_spec(spec);spec.loader.exec_module(call)
@@ -170,30 +170,50 @@ def prepare(source, entry_build, bl31_sha256, bl31_size, *, firmware_ram=False, 
     text,count=re.subn(r'static int initr_mmc\(void\)\n\{.*?\n\}\n','',text,count=1,flags=re.S)
     if count!=1:raise ValueError('full loader MMC implementation context changed')
     board_r.write_text(text)
+    entry_size = image.stat().st_size
+    entry_sha = sha(image)
+    chain_hex = chain['chain_sha256']
+    if (len(chain_hex) != 64 or any(c not in '0123456789abcdef' for c in chain_hex) or
+            len(entry_sha) != 64 or any(c not in '0123456789abcdef' for c in entry_sha) or
+            not 0 < entry_size <= (16 << 20)):
+        raise ValueError('invalid cold chain or entry metadata for FIT handoff')
+    def dt_bytes(hex_str):
+        return '[ ' + ' '.join(hex_str[i:i + 2] for i in range(0, len(hex_str), 2)) + ' ]'
+    fw_ocram = 1 if chain.get('firmware_ram') is not None else 0
     dts=source/'arch/arm/dts/socfpga_agilex5_de25_nano-u-boot.dtsi'
-    dts.write_text(dts.read_text()+'''
-/ {
-    reserved-memory {
-        fes_bl31: firmware@80000000 {
+    dts.write_text(dts.read_text()+f'''
+/ {{
+    reserved-memory {{
+        fes_bl31: firmware@80000000 {{
             reg = <0x0 0x80000000 0x0 0x00200000>;
             no-map;
-        };
-    };
-};
-&images {
-    fes-entry {
+        }};
+    }};
+}};
+&images {{
+    fes-entry {{
         description = "FES native serial entry";
         type = "firmware";
         os = "linux";
         arch = "arm64";
         compression = "none";
         load = <0x96080000>;
-        blob-ext { filename = "fes-entry.img"; };
-        hash { algo = "crc32"; };
-    };
-};
-&board_config { board-0 { loadables = "uboot", "fes-entry"; }; };
-/ { chosen { u-boot,spl-boot-order = &mmc; }; };
+        blob-ext {{ filename = "fes-entry.img"; }};
+        hash {{ algo = "crc32"; }};
+    }};
+}};
+&board_config {{
+    board-0 {{
+        loadables = "uboot", "fes-entry";
+        fes,cold-chain = {dt_bytes(chain_hex)};
+        fes,atf-sha256 = {dt_bytes(bl31_sha256)};
+        fes,atf-size = <{hex(bl31_size)}>;
+        fes,entry-sha256 = {dt_bytes(entry_sha)};
+        fes,entry-size = <{hex(entry_size)}>;
+        fes,firmware-ocram = <{hex(fw_ocram)}>;
+    }};
+}};
+/ {{ chosen {{ u-boot,spl-boot-order = &mmc; }}; }};
 '''+startup.dts(startup_policy))
     board_header=source/'include/configs/socfpga_agilex5_de25_nano.h'
     text=board_header.read_text();anchor='#include <configs/socfpga_soc64_common.h>\n'
@@ -203,8 +223,8 @@ def prepare(source, entry_build, bl31_sha256, bl31_size, *, firmware_ram=False, 
     makefile.write_text(makefile.read_text() + "\nobj-y += fes_nano.o fes_nano_policy.o\n")
     producer_sources = {str(p.relative_to(ROOT)): sha(p) for p in
                         (*cold.sources(), firmware/"generated/fes_embedded_bridges.h")}
-    build_id = startup.identity(producer_sources,sha(image),bl31_sha256,startup_policy)
-    digest = bytes.fromhex(sha(image))
+    build_id = startup.identity(producer_sources,entry_sha,bl31_sha256,startup_policy)
+    digest = bytes.fromhex(entry_sha)
     arenas=[]
     if chain.get('hps_configuration'):
         m=chain['hps_configuration'];arenas.append((m['base'],m['size']))
@@ -212,12 +232,13 @@ def prepare(source, entry_build, bl31_sha256, bl31_size, *, firmware_ram=False, 
         m=chain['cpu_mapping'];arenas.append((m['reader_base'],m['reader_bytes']))
     (source / "cmd/fes_nano_config.h").write_text(
         '/* Generated from the exact entry image and handoff sources. */\n#define FES_NANO_BOOT_ID "' + build_id +
-        '"\n#define FES_NANO_IMAGE_SIZE ' + str(image.stat().st_size) +
+        '"\n#define FES_NANO_IMAGE_SIZE ' + str(entry_size) +
         "ULL\n#define FES_NANO_IMAGE_SHA256 {" + ",".join(hex(b) for b in digest) + "}\n"+
         '#define FES_NANO_OWNED_ARENA_COUNT '+str(len(arenas))+'U\n'+
         '#define FES_NANO_OWNED_ARENAS {'+(','.join('{'+hex(a)+'ULL,'+hex(n)+'ULL}' for a,n in arenas) if arenas else '{0,0}')+'}\n')
-    return {"entry_image_sha256": sha(image), "entry_receipt_sha256": sha(receipt_path), "bl31_sha256": bl31_sha256,
+    return {"entry_image_sha256": entry_sha, "entry_receipt_sha256": sha(receipt_path), "bl31_sha256": bl31_sha256,
             "profile_sha256": sha(profile), "build_id": build_id,
+            "dualboot_handoff_metadata": True,
             "classification": "source-derived serial-only Nano handoff; physical gate not executed",
             "producer_sources": producer_sources, "cold_boot_profile":chain, "preloaded_entry": True,
             "atf_handoff":atf_handoff, "startup":startup_policy}

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/appliance/software"
+	"github.com/fes-system/fes/sources/software/appliance/software"
 )
 
 // These are the actual held-back e412 selection and f607 factory manifests.
@@ -102,22 +102,26 @@ exec sleep 60`
 			c.pc.children = append(c.pc.children, p)
 		}
 	}
+	// Each child opens its storage before it execs sleep. Until then a forked
+	// child can still hold this test process's descriptors, so fd 3 is only
+	// meaningful once every child is sleep.
 	deadline := time.Now().Add(2 * time.Second)
-	for {
-		_, hostErr := os.Readlink(fmt.Sprintf("/proc/%d/fd/3", c.pc.host.cmd.Process.Pid))
-		_, persistentErr := os.Stat(filepath.Join(c.directory, "persistent"))
-		_, agentErr := os.Readlink(fmt.Sprintf("/proc/%d/fd/3", c.pc.children[1].cmd.Process.Pid))
-		if hostErr == nil && (errors.Is(persistentErr, os.ErrNotExist) || agentErr == nil) {
-			return nil
+	for _, p := range append(append([]*child{}, c.pc.children...), c.pc.host) {
+		for {
+			comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", p.cmd.Process.Pid))
+			if err == nil && strings.TrimSpace(string(comm)) == "sleep" {
+				break
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if time.Now().After(deadline) {
+				return errors.New("storage child not ready")
+			}
+			time.Sleep(time.Millisecond)
 		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if time.Now().After(deadline) {
-			return errors.New("storage child not ready")
-		}
-		time.Sleep(time.Millisecond)
 	}
+	return nil
 }
 func (c *trialStorageControl) Healthy(_ context.Context, _ string) error {
 	for _, p := range append(append([]*child{}, c.pc.children...), c.pc.host) {
@@ -175,8 +179,10 @@ func TestTrialStorageRefreshReopensHeldBackFactory(t *testing.T) {
 	if got := processStoragePath(t, pc.host); got != filepath.Join(directory, "temporary/library.sqlite3") {
 		t.Fatal(got)
 	}
-	if _, err = os.Readlink(fmt.Sprintf("/proc/%d/fd/3", pc.children[1].cmd.Process.Pid)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("bootstrap agent unexpectedly opened durable packages", err)
+	// sleep's loader can briefly hold libc or locale files on a free fd 3, so
+	// only the durable packages file there is a failure.
+	if got, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/3", pc.children[1].cmd.Process.Pid)); err == nil && got == filepath.Join(directory, "durable/packages") {
+		t.Fatal("bootstrap agent unexpectedly opened durable packages")
 	}
 	// Confirmation opens persistent storage before the existing atomic handoff.
 	if err = os.WriteFile(filepath.Join(directory, "persistent"), nil, 0600); err != nil {

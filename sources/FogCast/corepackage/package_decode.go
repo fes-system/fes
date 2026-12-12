@@ -12,7 +12,7 @@ import (
 	"os"
 	"unicode/utf8"
 
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -237,8 +237,18 @@ func validateShape(root map[string]any) error {
 	} else if root["format"] == int64(5) {
 		required = append(required, "static_expansion")
 	}
-	if err := exactKeys(root, required, nil, "manifest"); err != nil {
+	if err := exactKeys(root, required, []string{"source"}, "manifest"); err != nil {
 		return err
+	}
+	if source, present := root["source"]; present {
+		table, ok := source.(map[string]any)
+		if !ok {
+			return errors.New("core package: source must be a TOML table")
+		}
+		if err := exactKeys(table, []string{"license", "repository", "revision", "notice"},
+			[]string{"upstream_repository", "upstream_revision"}, "source"); err != nil {
+			return err
+		}
 	}
 	tables := []struct {
 		name     string

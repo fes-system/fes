@@ -93,7 +93,8 @@ static inline __attribute__((always_inline)) int computer_tape_state(void *conte
         computer_rom.initialized && computer_rom.used && computer_rom.complete && !computer_rom.busy &&
         !computer_rom.failed && computer_rom.owner==owner && computer_rom.generation==generation &&
         computer_rom.bytes==configuration_program.rom_bytes &&
-        usb_platform.active==1 && usb_platform.confirmed==1 && !usb_platform.failed &&
+        usb_platform.active<=1 && usb_platform.active==usb_platform.confirmed &&
+        (usb_platform.active ? usb_platform.generation!=0 : usb_platform.generation==0) && !usb_platform.failed &&
         !sd_platform.active && !sd_platform.failed && !fes_nano_owned_sd.active && !fes_nano_owned_sd.failed;
 }
 static int computer_tape_frame_guard(void *context,uint64_t owner,uint64_t generation)

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 type fakeFolderHostServer struct {
@@ -287,7 +287,7 @@ func TestSetupFoldersOpensSettingsFoldersAndResumesOnBack(t *testing.T) {
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)
-	app.SetHomeRoom(installedCoresHomeID)
+	app.SetHomeRoom(defaultHomeID)
 	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
 	app.SetFirstRun(true)
 	app.Start(t.Context())
@@ -608,7 +608,7 @@ func TestSettingsFoldersDefersRoomResumeUntilPendingSaveSettles(t *testing.T) {
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)
-	app.SetHomeRoom(installedCoresHomeID)
+	app.SetHomeRoom(defaultHomeID)
 	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
 	app.SetFirstRun(true)
 	app.Start(t.Context())
@@ -802,7 +802,7 @@ func TestSettingsFoldersDefersRoomResumeUntilInFlightRescanStarts(t *testing.T) 
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)
-	app.SetHomeRoom(installedCoresHomeID)
+	app.SetHomeRoom(defaultHomeID)
 	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
 	app.SetFirstRun(true)
 	app.Start(t.Context())
@@ -1259,7 +1259,7 @@ func TestSettingsFoldersDefersRoomResumeThroughUnchangedPatchScanFallback(t *tes
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)
-	app.SetHomeRoom(installedCoresHomeID)
+	app.SetHomeRoom(defaultHomeID)
 	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
 	app.SetFirstRun(true)
 	app.Start(t.Context())
@@ -1613,7 +1613,7 @@ func TestSetupFoldersRowSelectFocusesMatchingFamilyInSettings(t *testing.T) {
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)
-	app.SetHomeRoom(installedCoresHomeID)
+	app.SetHomeRoom(defaultHomeID)
 	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
 	app.SetFirstRun(true)
 	app.Start(t.Context())

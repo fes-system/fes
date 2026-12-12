@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/DeanoC/FogCast/internal/localsocket"
+	"github.com/fes-system/fes/sources/software/internal/localsocket"
 )
 
 func openInventoryReadOnly(path string) (*os.File, error) {

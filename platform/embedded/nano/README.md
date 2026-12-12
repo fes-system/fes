@@ -7,6 +7,8 @@ for the opt-in Linux-free DE25-Nano stack (`FES_EXPERIMENTAL_DE25_EMBEDDED=1`).
   [../ARCHITECTURE.md](../ARCHITECTURE.md).
 - For step-by-step native SD launcher assembly and keyboard controls, see
   [launcher.md](launcher.md).
+- For Zero-QSPI dual-boot alongside DE25-Nano Linux on a single SD card, see
+  [../../../docs/de25-dualboot.md](../../../docs/de25-dualboot.md).
 - Historical hardware run records live under `docs/validation/*de25*`. Open
   whole-system qualification is tracked in
   [Issue #1867](https://github.com/DeanoC/fes/issues/1867).

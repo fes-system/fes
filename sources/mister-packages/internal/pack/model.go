@@ -1,6 +1,6 @@
 package pack
 
-import "github.com/DeanoC/mister-packages/internal/hexnum"
+import "github.com/fes-system/fes/sources/contracts/internal/hexnum"
 
 const SchemaV1 = "mister-packages.v1"
 

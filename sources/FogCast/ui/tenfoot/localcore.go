@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/localcores"
-	"github.com/DeanoC/FogCast/remoteinput"
-	"github.com/DeanoC/FogCast/ui/localfeed"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
+	"github.com/fes-system/fes/sources/software/remoteinput"
+	"github.com/fes-system/fes/sources/software/ui/localfeed"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 const (
@@ -152,7 +152,7 @@ func (a *App) refreshKitInventoryLocked(parent context.Context) {
 			a.rememberInstalled(cores, gen, listed)
 		}()
 	}
-	if a.room != nil && a.room.ID() == installedCoresHomeID {
+	if a.room != nil && builtinHomeRoom(a.room.ID()) {
 		a.room.Resume()
 	}
 }

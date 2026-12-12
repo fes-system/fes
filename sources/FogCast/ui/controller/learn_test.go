@@ -3,7 +3,7 @@ package controller
 import (
 	"testing"
 
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 // learnPad has six buttons, a hat, a centred stick and a trigger that

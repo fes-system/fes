@@ -13,7 +13,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 TAMAGO_DIR = ROOT / 'platform/embedded/tamago'
 DEFAULT_QEMU_PROGRAMS = (
-    'probe', 'mapcheck', 'fabric', 'keyboard', 'display',
+    'probe', 'mapcheck', 'smp', 'fabric', 'keyboard', 'display',
     'packages', 'admission', 'network', 'network-dhcp', 'tenfoot', 'storage', 'play',
 )
 # CI variant -> (run.py program, extra run.py arguments). Each variant keeps its

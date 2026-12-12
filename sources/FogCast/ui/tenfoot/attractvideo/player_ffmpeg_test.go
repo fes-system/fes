@@ -1,7 +1,7 @@
 package attractvideo
 
 import (
-	"github.com/DeanoC/FogCast/internal/testwait"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"os"
 	"os/exec"
 	"path/filepath"

@@ -46,7 +46,7 @@ of the current tree.
    that offers both lanes must select one explicitly, use a pinned host
    authorized for the Quartus edition and device (with a license when required)
    under the shared [Quartus lease](design/quartus-hosts.md), and pass the same
-   timing and seal checks. A failed HIP route never falls back to Quartus.
+   timing and seal checks. A failed GPU route never falls back to Quartus.
    Where a recipe still says oracle only, Quartus remains a check and does not
    produce the installed package. `FES_OSS_ONLY` is a proposed rollout option,
    not a control in this tree.
@@ -160,9 +160,11 @@ tier 2 candidates; Pong, RAM Tester and RISC-V are utilities/demos.
 
 Do not batch a pin move and a CPU swap in one seal unless the task says so.
 Each step ends with a clean-tree seal of that core on the target pin and
-the focused simulation. HIP and CUDA lanes are equivalent for that pin
-result (Deano, 2026-10-13): a CUDA seal is valid on its own, and HIP only
-adds GPUs. Kit evidence is a separate task. It does not ride along. An
+the focused simulation. HIP, CUDA, Metal and CPU nextpnr results are
+equivalent evidence for that pin result (Deano, 2026-10-13, extended
+2026-12-10): a seal from any one backend is valid on its own. misteross
+seal identity still authenticates HIP and CUDA toolchain slots. Kit evidence
+is a separate task. It does not ride along. An
 older kit note does not accept the new bytes.
 
 ### 1. Per-core lock files

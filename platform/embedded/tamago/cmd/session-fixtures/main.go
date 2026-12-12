@@ -15,9 +15,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/fes/platform/embedded/tamago/admissioncheck"
-	"github.com/DeanoC/fes/platform/embedded/tamago/modelbackend"
+	"github.com/fes-system/fes/platform/embedded/tamago/admissioncheck"
+	"github.com/fes-system/fes/platform/embedded/tamago/modelbackend"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 func run() error {

@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 func (a *App) handleSettingsRowLocked(cmd Command, id string) {
@@ -52,6 +52,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 				a.cycleThemeLocked(1)
 			}
 		}
+	case "kit-name":
+		if cmd == CmdSelect {
+			a.openKitNameOSKLocked()
+		}
 	case "reduced-motion":
 		switch cmd {
 		case CmdLeft, CmdRight, CmdSelect:
@@ -61,6 +65,27 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		switch cmd {
 		case CmdLeft, CmdRight, CmdSelect:
 			a.setSurroundLocked(!a.surround, true)
+		}
+	case "cpu-hdmi-mode":
+		switch cmd {
+		case CmdLeft:
+			a.setCpuHdmiModeLocked(stepCpuHdmiMode(a.cpuHdmiMode, -1), true)
+		case CmdRight, CmdSelect:
+			a.setCpuHdmiModeLocked(stepCpuHdmiMode(a.cpuHdmiMode, 1), true)
+		}
+	case "cpu-hdmi-crt":
+		switch cmd {
+		case CmdLeft:
+			a.setCpuHdmiCRTLocked(stepCpuHdmiCRT(a.cpuHdmiCRT, -1), true)
+		case CmdRight, CmdSelect:
+			a.setCpuHdmiCRTLocked(stepCpuHdmiCRT(a.cpuHdmiCRT, 1), true)
+		}
+	case "cpu-hdmi-scale":
+		switch cmd {
+		case CmdLeft:
+			a.setCpuHdmiScaleLocked(stepCpuHdmiScale(a.cpuHdmiScale, -1), true)
+		case CmdRight, CmdSelect:
+			a.setCpuHdmiScaleLocked(stepCpuHdmiScale(a.cpuHdmiScale, 1), true)
 		}
 	case "all-cores":
 		switch cmd {
@@ -225,6 +250,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.openCatalogRoomLocked()
 		}
+	case "kit-software":
+		if cmd == CmdSelect {
+			a.installKitSoftwareLocked()
+		}
 	case "update-channel":
 		switch cmd {
 		case CmdLeft:
@@ -245,6 +274,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 	case "release-kit":
 		if cmd == CmdSelect {
 			a.startReleaseIdleLeaseLocked()
+		}
+	case "storage-unused":
+		if cmd == CmdSelect {
+			a.removeUnusedMediaLocked()
 		}
 	case "bt-pair":
 		if cmd == CmdSelect {
@@ -283,7 +316,7 @@ func (a *App) clampSettingsIndexLocked() {
 }
 
 func (a *App) cycleThemeLocked(delta int) {
-	choices := []string{theme.NameDefault, theme.NamePaper, theme.NameArcade, theme.NameNight}
+	choices := []string{theme.NameDefault, theme.NamePaper, theme.NameArcade, theme.NameNight, theme.NameRetro}
 	seen := map[string]bool{}
 	for _, c := range choices {
 		seen[c] = true
@@ -419,7 +452,7 @@ func (a *App) toggleHomePrefLocked() {
 	}
 	a.homeRooms = !a.homeRooms
 	if a.homeRooms {
-		a.homeRoom = menuDisplayInstalledHome(a.gfxBackend, homePrefValue(true), a.homeRoom)
+		a.homeRoom = menuDisplayDefaultHome(a.gfxBackend, homePrefValue(true), a.homeRoom)
 	}
 	a.persistPrefsLocked("home")
 	a.status = "home: " + homePrefValue(a.homeRooms)

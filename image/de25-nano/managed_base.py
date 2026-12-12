@@ -33,8 +33,9 @@ from scripts.environment import build_environment
 BINARIES = {
     name: name + '-linux-aarch64' for name in
     ('mister-agent', 'fogcast-kit', 'fogcast-tenfoot', 'fes-kit-software',
-     'fes-bluetooth', 'fes-kit-data')
+     'fes-bluetooth', 'fes-kit-data', 'fes-os-select')
 }
+DUALBOOT_INIT = LANE / 'managed-init/S31fes-dualboot'
 KERNEL_FILES = ('Image', 'de25-owner.dtb', 'kernel.config', 'System.map',
                 'vmlinux.symvers', 'kernel-build.json')
 LIBRARIES = ('ld-linux-aarch64.so.1', 'libImlib2.so.1', 'libbluetooth.so.3',
@@ -142,9 +143,11 @@ def post_build(target):
         'console::respawn:/sbin/getty -L console 115200 vt100',
         'ttyS0::respawn:/sbin/getty -L ttyS0 115200 vt100'))
     image.run([ROOT / 'image/buildroot/board/fogcast-target/prepare-native-rootfs.sh', target])
-    for name in ('fes-kit-software', 'fes-bluetooth', 'fes-kit-data'):
+    for name in ('fes-kit-software', 'fes-bluetooth', 'fes-kit-data', 'fes-os-select'):
         shutil.copyfile(ROOT / 'sources/FogCast/bin' / BINARIES[name], target / 'usr/sbin' / name)
         (target / 'usr/sbin' / name).chmod(0o755)
+    shutil.copyfile(DUALBOOT_INIT, target / 'etc/init.d/S31fes-dualboot')
+    (target / 'etc/init.d/S31fes-dualboot').chmod(0o755)
     if inputs.get('profile') == 'managed-factory':
         import managed_factory
         managed_factory.post_build(target, inputs)
@@ -223,9 +226,14 @@ def verify_rootfs(directory):
                   ('/bin/busybox', '/usr/sbin/dropbear', '/usr/bin/dbus-daemon', '/usr/libexec/bluetooth/bluetoothd')]
         closure = contract.base_contract(target, paths, board='de25-nano')
         checked = set(paths)
+        dualboot_init = target / 'etc/init.d/S31fes-dualboot'
+        if (dualboot_init.is_symlink() or dualboot_init.stat().st_mode & 0o777 != 0o755 or
+                dualboot_init.read_bytes() != DUALBOOT_INIT.read_bytes()):
+            raise ValueError('managed base dual-boot startup differs')
         for path in ('etc/fes-board', 'etc/inittab', 'etc/fstab', 'etc/mdev.conf',
                      'etc/init.d/S15fpga', 'etc/init.d/S15fes-network-id',
                      'etc/init.d/S20mister-network', 'etc/init.d/S30mister-dropbear',
+                     'etc/init.d/S31fes-dualboot',
                      'usr/share/fes/kernel-modules.json', 'usr/share/fes/managed-base.json'):
             checked.add(target / path)
         for path in sorted(checked):
@@ -386,6 +394,7 @@ def publish(args):
         environment = build_environment()
         go = kit_software.build_go(source, 'de25-base-' + revision[:12], revision, environment, 'de25-nano')
         platform_build.build_kit_software(source, source / 'sources/FogCast', environment, 'aarch64')
+        platform_build.build_os_select(source, source / 'sources/FogCast', environment, 'aarch64')
         image.run(['make', '-C', source / 'sources/FogCast', 'build-fes-kit-data', 'FES_KIT_DATA_ARCH=aarch64'], env=environment)
         binaries = {name: image.digest(source / 'sources/FogCast/bin' / filename) for name, filename in BINARIES.items()}
         inputs = {'fes_revision': revision, 'recipe_sha256': recipe_key(),

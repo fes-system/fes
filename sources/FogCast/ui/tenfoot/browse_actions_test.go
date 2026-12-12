@@ -1,14 +1,12 @@
 package tenfoot
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func TestBrowseActionsRetainTheMissingTitleRemedy(t *testing.T) {
@@ -16,14 +14,6 @@ func TestBrowseActionsRetainTheMissingTitleRemedy(t *testing.T) {
 	primary, secondary := browseActionLabels(d)
 	if primary != "Open library" || secondary {
 		t.Fatalf("missing title remedy changed: primary=%q secondary=%v", primary, secondary)
-	}
-}
-
-func TestFamilyFirmwareActionNamesItsDestination(t *testing.T) {
-	d := rooms.Destination{Kind: rooms.KindFamily, Availability: rooms.AvailUnavailable, FamilyNeeds: "firmware"}
-	primary, secondary := browseActionLabels(d)
-	if primary != "Open" || !secondary {
-		t.Fatalf("family firmware action: primary=%q secondary=%v", primary, secondary)
 	}
 }
 
@@ -166,151 +156,6 @@ func TestBrowseActionsRejectChangedSubjectOrContext(t *testing.T) {
 	}
 }
 
-func TestHomeHeroActionsFollowSpatialDirectionsWithoutMovingSelection(t *testing.T) {
-	for _, size := range [][2]int{{1280, 720}, {1024, 600}} {
-		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
-			fake := &fakeLocalCores{cores: homeFixtureCores()}
-			app := startHomeLoungeAllCores(t, fake, size[0], size[1])
-			before := waitFor(t, app, "first family", homeFamilySettled)
-			app.HandleCommand(CmdUp, time.Now())
-			snap := app.Snapshot()
-			if !snap.BrowseActions.Focused || snap.BrowseActions.Primary != "Open" || snap.Room.Destination.Label != before.Room.Destination.Label {
-				t.Fatalf("Up did not enter the hero actions above the retained family: %+v", snap.BrowseActions)
-			}
-			app.HandleCommand(CmdRight, time.Now())
-			app.HandleCommand(CmdSelect, time.Now())
-			if snap := app.Snapshot(); !snap.Room.HeroDetail || app.Snapshot().Launch.Phase == "launching" {
-				t.Fatalf("Details action launched or failed to open: %+v", snap.Room)
-			}
-			app.HandleCommand(CmdBack, time.Now())
-			app.HandleCommand(CmdUp, time.Now())
-			app.HandleCommand(CmdDown, time.Now())
-			if snap := app.Snapshot(); snap.BrowseActions.Focused || snap.Room.Destination.Label != before.Room.Destination.Label {
-				t.Fatal("Down did not return to the retained family")
-			}
-			app.HandleCommand(CmdUp, time.Now())
-			app.HandleCommand(CmdUp, time.Now())
-			if snap := app.Snapshot(); snap.Room.Destination.Kind != rooms.KindLibrary || snap.BrowseActions.Focused {
-				t.Fatalf("second Up did not reach the header: %+v", snap.Room.Destination)
-			}
-			app.HandleCommand(CmdDown, time.Now())
-			if snap := app.Snapshot(); snap.Room.Destination.Label != before.Room.Destination.Label {
-				t.Fatal("header Down changed the family")
-			}
-			// Ordinary Confirm on a family opens its core screen.
-			app.HandleCommand(CmdSelect, time.Now())
-			waitFor(t, app, "core screen", func(s Snapshot) bool { return s.Room.ID == coreRoomID })
-			if app.Snapshot().Launch.Phase == "launching" {
-				t.Fatalf("Open started a launch: %s", app.Snapshot().Launch.Phase)
-			}
-		})
-	}
-}
-
-// Home family tiles now open their core screen; recently played games remain
-// direct-play items. Exercise the latter through the real Home room and the
-// sparse inputs, rather than assuming that the family test covers it.
-func TestHomeRecentDetailsAndDirectPlayWithSparseInputs(t *testing.T) {
-	inputs := []struct {
-		name                     string
-		kind                     InputKind
-		up, right, confirm, back Command
-	}{
-		{"keyboard", InputKeyboard, CommandFromKey("up"), CommandFromKey("right"), CommandFromKey("return"), CommandFromKey("escape")},
-		{"gamepad", InputGamepad, CommandFromButton(ButtonDPadUp), CommandFromButton(ButtonDPadRight), CommandFromButton(ButtonSouth), CommandFromButton(ButtonEast)},
-	}
-	for _, size := range [][2]int{{1280, 720}, {1024, 600}} {
-		for _, input := range inputs {
-			t.Run(fmt.Sprintf("%s-%dx%d", input.name, size[0], size[1]), func(t *testing.T) {
-				host := newRoomHost(t)
-				first := homeTitleEntry("lunar", "Lunar Courier", "fes.spectrum")
-				chosen := homeTitleEntry("bits", "Bit Garden", "fes.zx81")
-				host.recents = append(host.recents, first, chosen)
-				host.games = append(host.games, first, chosen)
-				app := startHomeLoungeOn(t, host, t.TempDir(), &fakeLocalCores{cores: homeFixtureCores()}, size[0], size[1], false)
-				app.NoteInput(input.kind, 1)
-				waitFor(t, app, "first ready recent", func(s Snapshot) bool {
-					return homeFamilySettled(s) && s.Room.Destination.GameID == first.ID && s.Room.Destination.Confirm() == rooms.ConfirmLaunch &&
-						roomHit(s, "recent:2").ID != "" && roomHit(s, "family:6").ID != ""
-				})
-				app.HandleCommand(input.right, time.Now())
-				before := waitFor(t, app, "second ready recent", func(s Snapshot) bool {
-					return s.Room.Destination.GameID == chosen.ID && s.Room.Destination.Confirm() == rooms.ConfirmLaunch
-				})
-				app.HandleCommand(input.up, time.Now())
-				app.HandleCommand(input.right, time.Now())
-				focused := app.Snapshot()
-				if !focused.BrowseActions.Focused || focused.BrowseActions.Index != 1 || focused.BrowseActions.Primary != "Play" || focused.Room.Destination.GameID != chosen.ID {
-					t.Fatalf("Details focus changed selected recent: actions=%+v destination=%+v", focused.BrowseActions, focused.Room.Destination)
-				}
-				writeHomeScreenshot(t, focused, "recent-details-focus-"+input.name)
-				app.HandleCommand(input.confirm, time.Now())
-				detail := app.Snapshot()
-				if !detail.Detail.Open || detail.FocusDetail.Title != chosen.Title || host.launchCount() != 0 {
-					t.Fatalf("Details launched or opened the wrong title: detail=%+v title=%q launches=%d", detail.Detail, detail.FocusDetail.Title, host.launchCount())
-				}
-				writeHomeScreenshot(t, detail, "recent-details-open-"+input.name)
-				app.HandleCommand(input.back, time.Now())
-				after := app.Snapshot()
-				if after.Detail.Open || after.Room.ID != before.Room.ID || after.Room.Destination.GameID != chosen.ID || after.BrowseActions.Focused {
-					t.Fatalf("Back did not restore selected recent: room=%+v actions=%+v", after.Room, after.BrowseActions)
-				}
-				writeHomeScreenshot(t, after, "recent-details-back-"+input.name)
-				app.HandleCommand(input.confirm, time.Now())
-				waitFor(t, app, "recent launch", func(s Snapshot) bool { return host.launchCount() == 1 })
-				host.mu.Lock()
-				launches := append([]string(nil), host.launches...)
-				host.mu.Unlock()
-				var req struct {
-					GameID string `json:"game_id"`
-				}
-				if len(launches) != 1 || json.Unmarshal([]byte(launches[0]), &req) != nil || req.GameID != chosen.ID {
-					t.Fatalf("direct Confirm launched %v, want one %q", launches, chosen.ID)
-				}
-			})
-		}
-	}
-}
-
-func TestReadyHomeActionsDoNotWaitForUnrelatedLibraryLoad(t *testing.T) {
-	for _, size := range [][2]int{{1280, 720}, {1024, 600}} {
-		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
-			index := rooms.NewIndex(rooms.Examples())
-			pack, _ := index.Find(installedCoresHomeID)
-			fake := &fakeLocalCores{cores: homeFixtureCores()}
-			app := newTestApp(nil, size[0], size[1], 50)
-			app.roomsIndex = index
-			app.localCores, app.localFeed = fake, &fakePadFeed{}
-			w, h := app.roomContentSizeLocked(pack.ID)
-			inst, err := rooms.New(pack, rooms.Options{Width: w, Height: h, Index: index, Local: fake, Services: hardwareRenderServices{}, Budget: hardwareRenderTestBudget(), CoreName: app.coreInfo.Name, CorePresentations: app.coreInfo.Presented})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(inst.Close)
-			app.room = inst
-			if err := inst.Load(); err != nil {
-				t.Fatal(err)
-			}
-			before := waitFor(t, app, "ready Home family", func(s Snapshot) bool {
-				return s.Room.Destination.Label == "Sinclair ZX81" && s.Room.Destination.Confirm() == rooms.ConfirmEnterRoom
-			})
-			// No host poller runs in this fixture: the unrelated library flags
-			// stay pending while real Home Lua and command routing run.
-			app.loading, app.searchPending = true, true
-			app.HandleCommand(CmdUp, time.Now())
-			snap := app.Snapshot()
-			if !snap.BrowseActions.Visible || !snap.BrowseActions.Focused || snap.Room.Destination.Label != before.Room.Destination.Label || snap.Room.Destination.Confirm() != rooms.ConfirmEnterRoom {
-				t.Fatalf("ready Home actions waited on the library: actions=%+v destination=%+v", snap.BrowseActions, snap.Room.Destination)
-			}
-			app.HandleCommand(CmdRight, time.Now())
-			app.HandleCommand(CmdSelect, time.Now())
-			if snap := app.Snapshot(); !snap.Room.HeroDetail || app.Snapshot().Launch.Phase == "launching" || !snap.Loading {
-				t.Fatalf("pending library blocked Home Details or changed launch state: detail=%v launch=%s loading=%v", snap.Room.HeroDetail, app.Snapshot().Launch.Phase, snap.Loading)
-			}
-		})
-	}
-}
-
 func TestLibraryActionsStillWaitForTheirOwnPendingLoad(t *testing.T) {
 	for _, flag := range []string{"loading", "search"} {
 		t.Run(flag, func(t *testing.T) {
@@ -322,33 +167,5 @@ func TestLibraryActionsStillWaitForTheirOwnPendingLoad(t *testing.T) {
 				t.Fatalf("pending Library offered stale actions: %+v", snap.BrowseActions)
 			}
 		})
-	}
-}
-
-func TestHomeHeroActionsRejectAChangedDestination(t *testing.T) {
-	fake := &fakeLocalCores{cores: homeFixtureCores()}
-	app := startHomeLoungeAllCores(t, fake, 1280, 720)
-	waitFor(t, app, "first family", homeFamilySettled)
-	app.HandleCommand(CmdUp, time.Now())
-	app.mu.Lock()
-	app.room.Hover("family:2") // A refreshed/externally selected row replaces the captured subject.
-	app.mu.Unlock()
-	app.HandleCommand(CmdSelect, time.Now())
-	snap := app.Snapshot()
-	if app.Snapshot().Launch.Phase == "launching" || snap.Room.HeroDetail || snap.Room.ID != installedCoresHomeID || snap.Status != staleBrowseActionStatus {
-		t.Fatalf("stale Home action activated replacement: status=%q launch=%s", snap.Status, app.Snapshot().Launch.Phase)
-	}
-	if !snap.Room.Hero {
-		t.Fatal("expected Home hero room")
-	}
-	dev, err := gfx.NewSoftware(snap.Grid.Width, snap.Grid.Height)
-	if err != nil {
-		t.Fatal(err)
-	}
-	labels := map[string]gpuTexture{}
-	presentFrame(dev, snap, map[string]gpuTexture{}, labels, false)
-	key := roomTextKey(rooms.Op{Kind: rooms.OpText, Text: staleBrowseActionStatus, Size: heroFooterPx, Bold: true})
-	if footer, ok := labels[key]; !ok || !labelHasInk(footer) {
-		t.Fatal("stale-action message was not drawn in the Home hero footer")
 	}
 }

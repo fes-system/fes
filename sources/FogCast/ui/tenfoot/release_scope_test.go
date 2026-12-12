@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/localcores"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 )
 
 func TestCoreLibraryListsOnlyReleaseCoresUnlessAllShown(t *testing.T) {
@@ -223,7 +223,7 @@ func TestAllCoresChangeFromSettingsRebuildsHome(t *testing.T) {
 		{PackageID: tenfootPongID, CoreID: "fes.pong", Name: "FES Pong", Needs: "none", Launchable: true},
 	}}
 	app := startHomeLoungeInWithAllCores(t, t.TempDir(), cores, 1280, 720, true)
-	waitFor(t, app, "home room", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == installedCoresHomeID })
+	waitFor(t, app, "home room", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID })
 	app.mu.Lock()
 	before := app.room
 	app.mu.Unlock()
@@ -237,7 +237,7 @@ func TestAllCoresChangeFromSettingsRebuildsHome(t *testing.T) {
 	leaveSettings(t, app, now)
 	app.mu.Lock()
 	defer app.mu.Unlock()
-	if app.settingsOpen || app.room == nil || app.room == before || !app.room.ReleaseOnly() || app.room.ID() != installedCoresHomeID {
+	if app.settingsOpen || app.room == nil || app.room == before || !app.room.ReleaseOnly() || app.room.ID() != defaultHomeID {
 		t.Fatalf("settings open %v, room %p (was %p), release only %v", app.settingsOpen, app.room, before, app.room != nil && app.room.ReleaseOnly())
 	}
 }
@@ -247,7 +247,7 @@ func TestAllCoresChangeWithLibraryHomeReloadsOpenRoom(t *testing.T) {
 		{PackageID: tenfootPongID, CoreID: "fes.pong", Name: "FES Pong", Needs: "none", Launchable: true},
 	}}
 	app := startHomeLoungeInWithAllCores(t, t.TempDir(), cores, 1280, 720, false)
-	waitFor(t, app, "v1 Home room", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == installedCoresHomeID })
+	waitFor(t, app, "v1 Home room", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID })
 	app.mu.Lock()
 	before := app.room
 	app.mu.Unlock()
@@ -263,9 +263,9 @@ func TestAllCoresChangeWithLibraryHomeReloadsOpenRoom(t *testing.T) {
 	if snap := app.Snapshot(); !snap.RoomPicker.Open || snap.Room.Open {
 		t.Fatalf("all-cores change did not close stale room and show Library Home: %+v", snap)
 	}
-	focusHomeRow(t, app, HomeKindRoom, installedCoresHomeID)
+	focusHomeRow(t, app, HomeKindRoom, defaultHomeID)
 	app.HandleCommand(CmdSelect, now)
-	waitFor(t, app, "refreshed room", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == installedCoresHomeID })
+	waitFor(t, app, "refreshed room", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID })
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	if app.room == before || app.room.ReleaseOnly() {
@@ -280,7 +280,7 @@ func TestAllCoresChangeDiscardsSuspendedLibraryRoom(t *testing.T) {
 				{PackageID: tenfootPongID, CoreID: "fes.pong", Name: "FES Pong", Needs: "none", Launchable: true},
 			}}
 			app := startHomeLounge(t, cores, 1280, 720)
-			waitFor(t, app, "home room", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == installedCoresHomeID })
+			waitFor(t, app, "home room", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID })
 			app.SetHomeRooms(homeRooms)
 			app.mu.Lock()
 			origin := app.room
@@ -305,7 +305,7 @@ func TestAllCoresChangeDiscardsSuspendedLibraryRoom(t *testing.T) {
 			if app.room == origin {
 				t.Fatal("scope change restored the old suspended room")
 			}
-			if homeRooms && (app.room == nil || app.room.ID() != installedCoresHomeID || app.room.ReleaseOnly()) {
+			if homeRooms && (app.room == nil || app.room.ID() != defaultHomeID || app.room.ReleaseOnly()) {
 				t.Fatalf("rooms Home was not rebuilt for all cores: room=%v", app.room)
 			}
 			if !homeRooms && (!app.roomPickerOpen || app.room != nil) {
@@ -320,14 +320,14 @@ func TestHomeSelectionReopensRoomWithChangedReleaseScope(t *testing.T) {
 		{PackageID: tenfootPongID, CoreID: "fes.pong", Name: "FES Pong", Needs: "none", Launchable: true},
 	}}
 	app := startHomeLounge(t, cores, 1280, 720)
-	waitFor(t, app, "v1 Home room", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == installedCoresHomeID })
+	waitFor(t, app, "v1 Home room", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID })
 	app.mu.Lock()
 	original := app.room
 	app.mu.Unlock()
 	app.SetAllCores(true)
 
 	app.mu.Lock()
-	app.activateHomeRowLocked(RoomPickerRow{Kind: HomeKindRoom, ID: installedCoresHomeID})
+	app.activateHomeRowLocked(RoomPickerRow{Kind: HomeKindRoom, ID: defaultHomeID})
 	defer app.mu.Unlock()
 	if app.room == original || app.room == nil || app.room.ReleaseOnly() {
 		t.Fatalf("Home kept a room from the old scope: original=%p current=%p release-only=%v", original, app.room, app.room != nil && app.room.ReleaseOnly())

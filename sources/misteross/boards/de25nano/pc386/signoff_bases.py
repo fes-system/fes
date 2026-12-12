@@ -345,3 +345,31 @@ BASES = (
     CPU_CONTROL_TENSION,
     RETIMED_CONTROL_TENSION,
 )
+
+PRESENTER_BASIS_NAMES = frozenset({
+    'presenter-capture',
+    'presenter-capture-buffer',
+    'presenter-fetch',
+    'presenter-loaded',
+    'status-counts',
+    'presenter-sequence-toggle',
+    'presenter-loaded-toggle',
+    'presenter-toggle-to-machine',
+    'pixel-reset',
+})
+
+BASES_NO_PRESENTER = tuple(entry for entry in BASES if entry['name'] not in PRESENTER_BASIS_NAMES)
+
+
+def toggle_assignment(record: dict) -> tuple[str, ...]:
+    """Return the SDC toggle assignment list for this build record."""
+    if record.get('parameters', {}).get('presenter_removed'):
+        return ()
+    return TOGGLE_ASSIGNMENT
+
+
+def select_bases(record: dict) -> tuple[dict, ...]:
+    """Return the timing signoff basis table matching this build record."""
+    if record.get('parameters', {}).get('presenter_removed'):
+        return BASES_NO_PRESENTER
+    return BASES

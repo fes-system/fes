@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"sort"
 
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 // admitROMParts admits video parts, and an optional CPU part, against a

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -45,7 +46,7 @@ TAMAGO_CI_INPUTS = frozenset({
     'sources/libmister-runtime/src/daemon/json.hpp',
     'sources/libmister-runtime/src/runtime.cpp',
 })
-FOGCAST_MODULE_PREFIX = 'github.com/DeanoC/FogCast'
+FOGCAST_MODULE_PREFIX = 'github.com/fes-system/fes/sources/software'
 _GO_KEYWORDS = frozenset({
     'break', 'default', 'func', 'interface', 'select', 'case', 'defer', 'go',
     'map', 'struct', 'chan', 'else', 'goto', 'package', 'switch', 'const',
@@ -422,6 +423,7 @@ def native_sd_input(path):
                              'platform/embedded/tamago/cmd/sdfile/',
                              'platform/embedded/tamago/fatcheck/',
                              'platform/embedded/tamago/storagepolicy/',
+                             'platform/embedded/tamago/ext4/',
                              'platform/embedded/tamago/fat/',
                              'platform/embedded/tamago/sdhci/')) or
             path in ('platform/embedded/firmware/nano_sd.h',
@@ -495,6 +497,7 @@ def native_fabric_input(path):
                              'platform/embedded/tamago/board/de25nano/',
                              'platform/embedded/tamago/nativefabric/',
                              'platform/embedded/tamago/storagepolicy/',
+                             'platform/embedded/tamago/ext4/',
                              'platform/embedded/tamago/packagestore/',
                              'platform/embedded/tamago/usbcontrol/',
                              'platform/embedded/tamago/nativefabriccheck/',
@@ -659,6 +662,8 @@ def fpga_cores(path):
             return ('sh4',), 'DE25 Dreamcast SH-4 and Holly simulation'
         if parts[2] == 'x87':
             return ('de25-x87',), 'standalone DE25 x87 arithmetic simulation'
+        if parts[2] == 'hdmi_pr_shell':
+            return ('zx81', 'pc386'), 'DE25 persistent HDMI+PR shell and core personas'
         if len(parts) >= 4 and parts[2] == 'producers':
             name = parts[3]
             if name in ('build_menu_package.py', 'core_package.py', 'export_core_package.py'):
@@ -679,6 +684,8 @@ def fpga_cores(path):
                 return ('c64',), 'DE25 C64 package producer'
             if name == 'build_pc386_package.py':
                 return ('pc386',), 'DE25 pc386 package producer'
+            if name == 'build_hdmi_pr_shell_package.py':
+                return ('zx81', 'pc386'), 'DE25 persistent HDMI+PR shell and core persona producer'
         if len(parts) >= 4 and parts[2] == 'package':
             return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'DE25 package format implementation'
         if parts[2] == 'spectrum':
@@ -1016,7 +1023,7 @@ def documentation(path):
     return True
 
 
-def plan(paths):
+def plan(paths, producer=True):
     selected = set()
     cores = set()
     reasons = []
@@ -1144,12 +1151,95 @@ def plan(paths):
     if not lanes['host']:
         modes['full_race'] = False
     validate_test_modes(modes, lanes)
-    return {'lanes': lanes,
+    result = {'lanes': lanes,
             'skipped': [lane for lane in LANES if lane not in selected],
             'cores': sorted(cores), 'test_modes': modes,
             'paths': sorted(set(paths)), 'reasons': reasons,
             'always': ['planner tests', 'diff whitespace checks'],
             'not_run': ['FPGA synthesis/place-and-route', 'cold image builds', 'hardware acceptance']}
+    if producer:
+        result['producer_tests'] = producer_tests(paths) if lanes['fpga'] else None
+    return result
+
+
+MISTEROSS_TEST = re.compile(r'sources/misteross/tests/(test_\w+)\.py')
+
+
+def producer_tests(paths):
+    """The misteross producer suites a change needs, or 'all'.
+
+    A change confined to core-owned directories (path_owner) runs the shared
+    suites plus those of every core that consumes the changed files
+    (fpga_cores, before PR narrowing); an edited test module runs itself. Any
+    other input that selects the fpga lane, including shared RTL, producer
+    scripts, test fixtures, embedded and runtime inputs, runs every suite.
+    Nightly always runs every suite. scripts/fpga_producer_tests.py maps suites
+    to core families.
+    """
+    families, modules = set(), set()
+    for path in sorted(set(paths)):
+        if documentation(path) or not plan([path], producer=False)['lanes']['fpga']:
+            continue
+        test = MISTEROSS_TEST.fullmatch(path)
+        if test:
+            modules.add(test.group(1))
+            continue
+        if not path.startswith(MODULE_ROOTS['fpga'] + '/') or path_owner(path) is None:
+            return 'all'
+        consumers, _ = fpga_cores(path)
+        if not consumers or set(consumers) == set(CORES):
+            return 'all'
+        families.update(consumers)
+    return {'families': sorted(families), 'modules': sorted(modules)}
+
+
+def widen_producer_tests(merged, other):
+    """Union of two producer selections; 'all' if either is 'all', None ignored."""
+    if merged == 'all' or other == 'all':
+        return 'all'
+    if merged is None:
+        return other
+    if other is None:
+        return merged
+    return {'families': sorted(set(merged['families']) | set(other['families'])),
+            'modules': sorted(set(merged['modules']) | set(other['modules']))}
+
+
+def skew_plan(merged, skew_paths, tested_head):
+    """Narrow a merged pull request's plan to what main's later changes touch.
+
+    The pull request's own CI already passed every lane in `merged` at
+    `tested_head`. Main then moved by `skew_paths` (main's changes since its
+    merge base with that head), and each of those changes ran its own push CI.
+    The merged result can only differ from what either run tested where both
+    reach the same lane, so a lane reruns when both plans select it, and a core
+    simulation when both select that core. No skew reruns nothing; nightly still
+    covers everything.
+    """
+    other = plan(skew_paths)
+    lanes = {lane: merged['lanes'][lane] and other['lanes'][lane] for lane in LANES}
+    cores = sorted(set(merged['cores']) & set(other['cores']))
+    if not lanes['fpga']:
+        cores = []
+    modes = dict(merged['test_modes'])
+    if not lanes['parent']:
+        modes['video'] = modes['media'] = False
+    if not lanes['host']:
+        modes['full_race'] = False
+    validate_test_modes(modes, lanes)
+    widened = {}
+    if 'producer_tests' in merged:
+        # Main's later changes can reach producer suites the merged pull
+        # request did not run; the rerun must cover both.
+        widened['producer_tests'] = widen_producer_tests(merged['producer_tests'],
+                                                         other.get('producer_tests'))
+    return {**merged, **widened, 'lanes': lanes,
+            'skipped': [lane for lane in LANES if not lanes[lane]],
+            'cores': cores, 'test_modes': modes,
+            'skew': {'tested_head': tested_head, 'paths': sorted(set(skew_paths))},
+            'reasons': merged['reasons'] + [
+                f'merged after passing CI at {tested_head}; rerunning only lanes and cores '
+                f'that main\'s {len(set(skew_paths))} later path(s) also reach']}
 
 
 def main():
@@ -1158,10 +1248,29 @@ def main():
     parser.add_argument('--head', default='HEAD')
     parser.add_argument('--root', type=Path, default=Path.cwd())
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--tested-head',
+                        help='pull request head whose CI passed before this push merged it')
+    parser.add_argument('--no-simulations', action='store_true',
+                        help='select no core simulations (pushes to main; nightly qualification gates production)')
     args = parser.parse_args()
     # A new branch's all-zero before SHA has no ancestor: run every lane.
-    result = plan(['<new-branch>'] if set(args.base) == {'0'} else
+    new_branch = set(args.base) == {'0'}
+    result = plan(['<new-branch>'] if new_branch else
                   changed_paths(args.root, args.base, args.head))
+    if args.tested_head and not new_branch:
+        # Main's changes since the tested head forked from it.
+        try:
+            result = skew_plan(result, changed_paths(args.root, args.tested_head, args.base),
+                               args.tested_head)
+        except Exception as error:  # narrowing is an optimisation; never fail the push
+            print(f'push runs its full plan: skew narrowing against tested head '
+                  f'{args.tested_head} failed: {error!r}', file=sys.stderr)
+    if args.no_simulations and result['cores']:
+        # Deano, 2026-12-10: core sims gate the pull request and production
+        # (nightly qualification needs each family's full suite), not main.
+        result = {**result, 'cores': [], 'reasons': result['reasons'] + [
+            'push to main: core simulations ran on the pull request; nightly covers '
+            + ', '.join(result['cores'])]}
     encoded = json.dumps(result, indent=2)
     if args.output:
         args.output.write_text(encoded + '\n')

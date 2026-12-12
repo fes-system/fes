@@ -1,6 +1,6 @@
 # FogCast
 
-Development lives only in the [FES repository](https://github.com/DeanoC/fes),
+Development lives only in the [FES repository](https://github.com/fes-system/fes),
 under `sources/FogCast/`. The former standalone repository is archived.
 Use a FES worktree and open PRs against FES; do not clone or update the old repository.
 
@@ -524,6 +524,14 @@ generation, and required active interfaces to match that inspected package.
 There is no browser file picker. Tenfoot types or pastes a local path with
 the gamepad OSK and POSTs the file bytes.
 
+A sealed manifest may carry one optional `[source]` table (ADR 0011): the
+package's SPDX `license`, its source `repository` and `revision`, an optional
+`upstream_repository`/`upstream_revision` pair, and a plain-text `notice` of
+at most 48 KiB (copyright lines per licence). The reader admits only those
+keys, validates them like the other manifest fields, and copies them into the
+inspection; being manifest bytes, they are part of the package identity.
+Licence texts themselves ship with the kit software, keyed by SPDX id.
+
 ## Repository boundaries
 
 These are modules in the FES repository. The product route builds each core
@@ -606,7 +614,7 @@ First-party room directories use their public `example.*` identities directly.
 The existing `fogcast-tenfoot room-install PACK_DIRECTORY` command installs Lua,
 metadata and artwork under the same identity as the built-in room. Reopen Rooms
 and select it to trial the update in the running launcher, without rebuilding
-Go or restarting the agent. `room-rollback example.fes-cores` restores the
+Go or restarting the agent. `room-rollback example.home` restores the
 previous selection; a first-install rollback reveals the built-in default.
 See [room delivery](docs/rooms.md#installing-and-opening-rooms). The binary's
 embedded snapshots remain offline recovery defaults, rather than a required

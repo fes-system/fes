@@ -46,15 +46,16 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
                 m.cpu.dma_valid=1; m.cpu.dma_write=0; m.cpu.dma_addr=h.bit_dma_address;
             }
         }
-        if (bit_read && !bit_write && m.cpu.pc==h.bit_test_pc) {
+        if (bit_read && !bit_write && m.cpu.pc==h.bit_test_pc)
             check(bool(m.cpu.operand_lock)==h.bit_locked,"BTS released its data-bus lock before writing");
-            if (m.cpu.operand_store) bit_write=true;
-        }
         if (h.bit_locked && m.cpu.dma_done) {
             check(bit_write,"DMA observed the incomplete BTS operand");
             dma_read=true; dma_result=m.cpu.dma_rdata; m.cpu.dma_valid=0;
         }
         m.tick(setup);
+        // The store's acknowledge follows the bus wait of its own clock, so
+        // it is taken from that clock and not from the settled state before it.
+        if (bit_read && m.operand_stored && m.operand_store_pc==h.bit_test_pc) bit_write=true;
         if (h.delivered_vector && !delivered && m.cpu.pc==h.handler_linear) {
             const auto before=ref.get_state(); const auto step=ref.step();
             check(!step.retired && step.events.size()==1 && step.events[0].kind==EventKind::Exception &&
@@ -107,6 +108,10 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
     check(delivered==bool(h.delivered_vector),"missing synchronous exception delivery");
     const auto before=ref.get_state();
     m.state(before,h.flags_mask);
+    // What the program left in memory, then DDR after a flush, before Bochs
+    // runs past the point the RTL stopped at (but for an undeliverable fault,
+    // after Bochs has made the writes that precede it, as the RTL has).
+    if (h.undelivered_write_bytes==UINT32_MAX) m.memory_matches(__func__,bus.ram.data(),Example{});
     for (auto a:h.no_data_lines)
         check(std::find(m.reads.begin(),m.reads.end(),a)==m.reads.end(),"effective-address-only operation read memory");
     if (m.cpu.pc!=bios+h.stop)
@@ -119,7 +124,9 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
               !step.events.empty() && step.events.front().kind==EventKind::Exception &&
               step.events.front().vector==h.fault && step.events.front().error_code==h.page_error &&
               m.written.size()==h.undelivered_write_bytes,"wrong pre-delivery stack fault or partial frame");
-        m.writes(step,step.events.front().writes_before,bus); return;
+        m.writes(step,step.events.front().writes_before,bus);
+        m.memory_matches(__func__,bus.ram.data(),Example{});
+        return;
     }
     check(m.cpu.pc==bios+h.stop && m.written.empty(),"BIOS helper terminal or memory footprint differs");
     if (h.fault) {

@@ -6,11 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/bridge"
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/internal/zx81keys"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/bridge"
+	"github.com/fes-system/fes/sources/software/internal/joymatrix"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/zx81keys"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func matrixFixture(t *testing.T) (*KeyboardSink, MatrixBinding) {
@@ -217,7 +218,7 @@ func TestMatrixOldRemoteBindingCannotPostAfterRuntimeRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	newInstance := strings.Repeat("c", 32)
-	if err := ports.setObservationContext(context.Background(), CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", RuntimeInstance: newInstance, PackageID: old.PackageID, Generation: old.Generation}); err != nil {
+	if err := ports.setObservationContext(context.Background(), CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, RuntimeInstance: newInstance, PackageID: old.PackageID, Generation: old.Generation}); err != nil {
 		t.Fatal(err)
 	}
 	if err := remote.Apply(frame); err == nil {

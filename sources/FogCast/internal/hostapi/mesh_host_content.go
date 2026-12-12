@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/DeanoC/FogCast/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
 )
 
 // meshHostContent is the host content node the kit reads. A service that

@@ -1,0 +1,670 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package nativefabric
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/atapaged"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+)
+
+type programMediaUnitState struct {
+	mounted    bool
+	format     string
+	bytes      int
+	sha256     string
+	baseSHA256 string
+}
+
+// ProgramMediaUnit describes an actively mounted media slot on a running core.
+type ProgramMediaUnit struct {
+	Unit    uint8  `json:"unit"`
+	Mounted bool   `json:"mounted"`
+	Format  string `json:"format,omitempty"`
+	Bytes   int    `json:"bytes,omitempty"`
+	SHA256  string `json:"sha256,omitempty"`
+}
+
+// SetHPSWindowOpener configures the trusted platform opener used when a launched
+// DE25 standard core declares fes.fabric.de25-hps-window.
+func (s *ProgramService) SetHPSWindowOpener(opener func(ctx context.Context, generation uint64, span uint64) (*hpswindow.Window, error)) error {
+	p, view, err := s.begin(context.Background())
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if view.State != ProgramReady || p.closed {
+		return ErrProgramSession
+	}
+	p.hpsWindowOpen = opener
+	return nil
+}
+
+// SetWallClock configures the wall-clock provider used for cores declaring
+// fes.rtc.wall-clock.
+func (s *ProgramService) SetWallClock(now func() time.Time) error {
+	p, view, err := s.begin(context.Background())
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if view.State != ProgramReady || p.closed {
+		return ErrProgramSession
+	}
+	p.wallClockNow = now
+	return nil
+}
+
+// MediaUnits returns the live media unit status snapshot for the running session.
+func (s *ProgramService) MediaUnits() []ProgramMediaUnit {
+	if s == nil || s.state == nil {
+		return nil
+	}
+	p := s.state
+	p.viewMu.Lock()
+	defer p.viewMu.Unlock()
+	if p.view.State != ProgramRunning {
+		return nil
+	}
+	out := make([]ProgramMediaUnit, 0, 2)
+	for u := uint8(0); u < 2; u++ {
+		st := p.mediaUnits[u]
+		if !st.mounted {
+			continue
+		}
+		out = append(out, ProgramMediaUnit{
+			Unit:    u,
+			Mounted: true,
+			Format:  st.format,
+			Bytes:   st.bytes,
+			SHA256:  st.sha256,
+		})
+	}
+	return out
+}
+
+func (p *programService) sanitizeSaveID(raw string) string {
+	var b strings.Builder
+	for i := 0; i < len(raw) && b.Len() < 24; i++ {
+		c := raw[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	if b.Len() == 0 {
+		return "core"
+	}
+	return b.String()
+}
+
+func (p *programService) machineSaveKey(id fabricmodel.PackageIdentity) string {
+	core := p.sanitizeSaveID(id.CoreID)
+	pkg := id.PackageID
+	if len(pkg) > 12 {
+		pkg = pkg[:12]
+	}
+	return fmt.Sprintf("W_%s_%s", core, pkg)
+}
+
+func (p *programService) mediaSaveKey(id fabricmodel.PackageIdentity, unit uint8, baseSHA256 string) string {
+	core := p.sanitizeSaveID(id.CoreID)
+	sum := sha256.Sum256([]byte(fmt.Sprintf("v1|%d|%s|%s|%s", unit, id.CoreID, id.PackageID, baseSHA256)))
+	return fmt.Sprintf("M%d_%s_%x", unit, core, sum[:8])
+}
+
+func standardMediaTransferBudget(format string, size int, step time.Duration) (time.Duration, error) {
+	if step <= 0 {
+		return 0, computer.ErrLimit
+	}
+	switch format {
+	case "":
+		return computer.TapeTransferBudget(size, step)
+	case packagestore.SpectrumTapeFormat:
+		return computer.SpectrumTapeTransferBudget(size, step)
+	case packagestore.SpectrumFullTapeFormat, packagestore.SpectrumSnapshotFormat:
+		return computer.SpectrumTapeFullBudget(size, step)
+	case packagestore.SpectrumDiskFormat:
+		return computer.SpectrumDiskTransferBudget(size, step)
+	case packagestore.AtariStFloppyFormat:
+		return computer.AtariStFloppyTransferBudget(size, step)
+	case packagestore.PcxtFloppyFormat:
+		return computer.PcxtFloppyTransferBudget(size, step)
+	case packagestore.C64DiskFormat:
+		return computer.C64DiskTransferBudget(size, step)
+	default:
+		if size <= 0 {
+			return 0, computer.ErrArgument
+		}
+		chunks := size/512 + 1
+		budget := time.Duration(chunks)*step + 5*step
+		if budget > 30*time.Second {
+			budget = 30 * time.Second
+		}
+		return budget, nil
+	}
+}
+
+func (p *programService) setupStandardCore(
+	ctx context.Context,
+	controlDeadline time.Time,
+	c *computer.Computer,
+	program *selectedProgram,
+	o *ProgramFetchObservation,
+	last *time.Time,
+	check func() error,
+	sample func(*computer.FetchActivity) error,
+) error {
+	if err := check(); err != nil {
+		return err
+	}
+	caps := c.Capabilities()
+	if program.hasHPSWindow {
+		if p.hpsWindowOpen == nil {
+			return errors.New("native program service: HPS window opener required for DE25 standard core")
+		}
+		win, err := p.hpsWindowOpen(ctx, o.Generation, uint64(cg.FesDe25HpsWindowSpan))
+		if err != nil {
+			return err
+		}
+		p.window = win
+		span := min(win.Config().Span, uint64(64<<10))
+		if err := win.ZeroGuestMemory(0, span); err != nil {
+			return err
+		}
+	}
+
+	now := p.limits.Now()
+	if p.wallClockNow != nil {
+		now = p.wallClockNow()
+	}
+	if caps&cg.FesComputerCapabilityRtcWallClock != 0 {
+		if err := c.SetWallClock(ctx, now); err != nil {
+			return fmt.Errorf("wall-clock: %w", err)
+		}
+	}
+
+	if caps&cg.FesComputerCapabilityPersistenceWords != 0 {
+		var layout computer.DataLayout
+		var defaults []uint16
+		switch program.identity.CoreID {
+		case "fes.pcxt-dos":
+			layout = computer.PcxtMachineLayout
+			defaults = computer.PcxtMachineDefaults()
+		case "fes.pc386":
+			layout = computer.Pc386MachineLayout
+			defaults = computer.Pc386MachineDefaults()
+		}
+		if layout.WordCount > 0 {
+			saveKey := p.machineSaveKey(program.identity)
+			words := defaults
+			if loaded, ok, loadErr := p.store.LoadMachineWords(ctx, saveKey, int(layout.WordCount)); loadErr == nil && ok {
+				words = loaded
+			} else if loadErr != nil && !errors.Is(loadErr, packagestore.ErrState) {
+				return loadErr
+			}
+			if err := c.RestoreData(ctx, layout, words); err != nil {
+				return fmt.Errorf("restore-data: %w", err)
+			}
+			p.dataLayout = layout
+			p.dataSaveKey = saveKey
+		}
+	}
+
+	if program.hasAtaPaged && program.media1Req.Format == packagestore.AtaDiskFormat {
+		if p.window == nil {
+			return errors.New("native program service: paged ATA requires an open HPS window")
+		}
+		baseImg, closer, err := p.store.OpenBaseImage(ctx, program.media1Req)
+		if err != nil {
+			return err
+		}
+		p.ataBaseCloser = closer
+		ataKey := p.mediaSaveKey(program.identity, 1, program.media1Req.SHA256)
+		ds, dsErr := p.store.OpenATADeltaStore(ctx, ataKey)
+		if dsErr != nil && !errors.Is(dsErr, block.ErrReadOnly) && !errors.Is(dsErr, packagestore.ErrState) {
+			return dsErr
+		}
+		sectors := uint32(program.media1Req.Size / int64(atapaged.SectorBytes))
+		if ds != nil {
+			committed, hasCommitted, loadErr := ds.LoadCommitted(ctx)
+			if loadErr != nil {
+				return loadErr
+			}
+			if hasCommitted && (committed.BaseSHA256 != program.media1Req.SHA256 || committed.Sectors != sectors) {
+				return fmt.Errorf("native program service: ATA delta store base mismatch (got %q/%d want %q/%d)",
+					committed.BaseSHA256, committed.Sectors, program.media1Req.SHA256, sectors)
+			}
+		}
+		srv, err := atapaged.OpenFromWindow(p.window, baseImg, sectors, ds)
+		if err != nil {
+			return err
+		}
+		if err := srv.Start(context.Background()); err != nil {
+			return err
+		}
+		p.ataServer = srv
+		const heads = uint16(16)
+		const spt = uint16(63)
+		cyls := uint16(max(1, min(65535, sectors/uint32(heads*spt))))
+		if err := c.CommitAtaDisk(ctx, sectors, cyls, heads, spt, 0, 0, controlDeadline); err != nil {
+			return fmt.Errorf("commit-ata: %w", err)
+		}
+		if ds != nil {
+			if saveErr := ds.SaveCommitted(ctx, atapaged.CommittedState{
+				Sectors:         sectors,
+				Cylinders:       cyls,
+				Heads:           heads,
+				SectorsPerTrack: spt,
+				BaseSHA256:      program.media1Req.SHA256,
+			}); saveErr != nil {
+				return saveErr
+			}
+		}
+		p.viewMu.Lock()
+		p.mediaUnits[1] = programMediaUnitState{
+			mounted:    true,
+			format:     packagestore.AtaDiskFormat,
+			bytes:      int(program.media1Req.Size),
+			sha256:     program.media1Req.SHA256,
+			baseSHA256: program.media1Req.SHA256,
+		}
+		p.viewMu.Unlock()
+	}
+
+	loadUnit := func(unit uint8, format, baseSHA string, image []byte, limit int64, isDisk bool) error {
+		if len(image) == 0 {
+			return nil
+		}
+		if baseSHA == "" {
+			baseSHA = sha256HexBytes(image)
+		}
+		if limit > 0 {
+			key := p.mediaSaveKey(program.identity, unit, baseSHA)
+			if saved, ok, err := p.store.LoadSavedMedia(ctx, key, limit); err == nil && ok && len(saved) == len(image) {
+				image = saved
+			}
+		}
+		start := *last
+		if err := loadUnitMedia(ctx, c, unit, format, image, controlDeadline); err != nil {
+			return err
+		}
+		after := p.limits.Now()
+		if after.Before(*last) {
+			return computer.ErrLimit
+		}
+		if isDisk {
+			o.DiskElapsedNS += int64(after.Sub(start))
+		} else {
+			o.TapeElapsedNS += int64(after.Sub(start))
+		}
+		*last = after
+		p.viewMu.Lock()
+		p.mediaUnits[unit] = programMediaUnitState{
+			mounted:    true,
+			format:     format,
+			bytes:      len(image),
+			sha256:     sha256HexBytes(image),
+			baseSHA256: baseSHA,
+		}
+		p.viewMu.Unlock()
+		return nil
+	}
+
+	if err := loadUnit(0, program.media0Format, program.media0BaseSHA, program.tape, int64(len(program.tape)), false); err != nil {
+		return err
+	}
+	if len(program.disk) != 0 && program.media1Format != packagestore.AtaDiskFormat {
+		if err := loadUnit(1, program.media1Format, program.media1BaseSHA, program.disk, int64(len(program.disk)), true); err != nil {
+			return err
+		}
+	}
+
+	if sample != nil {
+		var held computer.FetchActivity
+		if err := sample(&held); err != nil {
+			return err
+		}
+		if held != o.Held {
+			return fmt.Errorf("%w: fetches changed during held standard core setup", ErrProgramExecution)
+		}
+	}
+	return nil
+}
+
+func loadUnitMedia(ctx context.Context, c *computer.Computer, unit uint8, format string, data []byte, deadline time.Time) error {
+	switch format {
+	case "":
+		return c.LoadInitialTape(ctx, data)
+	case packagestore.SpectrumTapeFormat:
+		return c.LoadInitialSpectrumTape(ctx, data)
+	case packagestore.SpectrumFullTapeFormat, packagestore.SpectrumSnapshotFormat:
+		return c.LoadSpectrumTape(ctx, data, false, deadline)
+	case packagestore.SpectrumDiskFormat:
+		if unit == uint8(cg.FesComputerSpectrumDiskUnit) {
+			return c.LoadSpectrumDisk(ctx, data, false, deadline)
+		}
+		return c.InsertMedia(ctx, unit, data, cg.FesComputerSpectrumDiskMinBytes, cg.FesComputerSpectrumDiskMaxBytes, false, deadline)
+	case packagestore.AtariStFloppyFormat:
+		if unit == uint8(cg.FesComputerAtariStFloppyUnit) {
+			return c.LoadAtariStFloppy(ctx, data, false, deadline)
+		}
+		return c.InsertMedia(ctx, unit, data, cg.FesComputerAtariStFloppyBytes, cg.FesComputerAtariStFloppyGeometryMaxBytes, false, deadline)
+	case packagestore.PcxtFloppyFormat:
+		if c.Capabilities()&cg.FesComputerCapabilityMediaPcxtFloppy != 0 && unit == uint8(cg.FesComputerPcxtFloppyUnit) {
+			return c.LoadPcxtFloppy(ctx, data, false, deadline)
+		}
+		return c.InsertMedia(ctx, unit, data, 512, 3<<20, false, deadline)
+	case packagestore.C64DiskFormat:
+		return c.LoadInitialC64Disk(ctx, data, deadline)
+	default:
+		return fmt.Errorf("native fabric: unsupported live media format %q", format)
+	}
+}
+
+// SwapMedia replaces or inserts unit media on a running computer session.
+func (s *ProgramService) SwapMedia(ctx context.Context, session ProgramSession, unit uint8, format string, data []byte) error {
+	if unit > 1 || len(data) == 0 {
+		return computer.ErrArgument
+	}
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if !p.session(view, session) {
+		return ErrProgramSession
+	}
+	baseSHA := sha256HexBytes(data)
+	payload := data
+	if format == packagestore.SpectrumSnapshotFormat {
+		if p.plan == nil || p.plan.state == nil || p.plan.state.program == nil {
+			return ErrProgramSession
+		}
+		machine, zxrs, snapErr := computer.ConvertSpectrumSNA(data)
+		if snapErr != nil {
+			return errors.Join(computer.ErrArgument, snapErr)
+		}
+		if !computer.SpectrumSnapshotMachineSupported(p.plan.state.program.descriptor, machine) {
+			return fmt.Errorf("%w: snapshot machine class %d unsupported by active Spectrum core", computer.ErrArgument, machine)
+		}
+		payload = zxrs
+	}
+	budget := 30 * time.Second
+	if calc, calcErr := standardMediaTransferBudget(format, len(payload), p.limits.Timeout); calcErr == nil && calc > budget {
+		budget = calc
+	}
+	deadline := p.limits.Now().Add(budget)
+	bounded, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	c := p.computer.Computer()
+	if err := loadUnitMedia(bounded, c, unit, format, payload, deadline); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return err
+		}
+		return p.fail(err)
+	}
+	sumHex := sha256HexBytes(payload)
+	p.viewMu.Lock()
+	p.mediaUnits[unit] = programMediaUnitState{
+		mounted:    true,
+		format:     format,
+		bytes:      len(payload),
+		sha256:     sumHex,
+		baseSHA256: baseSHA,
+	}
+	if unit == 0 {
+		view.TapeSHA256, view.TapeBytes = sumHex, len(payload)
+	} else {
+		view.DiskSHA256, view.DiskBytes = sumHex, len(payload)
+	}
+	p.view = view
+	p.viewMu.Unlock()
+	return nil
+}
+
+// EjectMedia ejects a mounted removable media unit on a running core.
+func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession, unit uint8) error {
+	if unit > 1 {
+		return computer.ErrArgument
+	}
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if !p.session(view, session) {
+		return ErrProgramSession
+	}
+	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := p.computer.Computer().EjectMedia(bounded, unit); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return err
+		}
+		return p.fail(err)
+	}
+	p.viewMu.Lock()
+	p.mediaUnits[unit] = programMediaUnitState{}
+	if unit == 0 {
+		view.TapeSHA256, view.TapeBytes = "", 0
+	} else {
+		view.DiskSHA256, view.DiskBytes = "", 0
+	}
+	p.view = view
+	p.viewMu.Unlock()
+	return nil
+}
+
+// SaveMedia captures dirty writable media for unit (if modified) and persists
+// it to packagestore when storage is active and writable.
+func (s *ProgramService) SaveMedia(ctx context.Context, session ProgramSession, unit uint8) ([]byte, bool, error) {
+	if unit > 1 {
+		return nil, false, computer.ErrArgument
+	}
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	defer p.operation.Unlock()
+	if !p.session(view, session) {
+		return nil, false, ErrProgramSession
+	}
+	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	c := p.computer.Computer()
+	data, dirty, err := c.CaptureWritableMedia(bounded, unit)
+	if err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return nil, false, err
+		}
+		return nil, false, p.fail(err)
+	}
+	if !dirty || len(data) == 0 {
+		return data, dirty, nil
+	}
+	if p.store == nil {
+		if rErr := c.ResumeMedia(bounded, unit); rErr != nil {
+			return nil, false, p.fail(errors.Join(block.ErrReadOnly, rErr))
+		}
+		return nil, false, block.ErrReadOnly
+	}
+	p.viewMu.Lock()
+	baseSHA := p.mediaUnits[unit].baseSHA256
+	p.viewMu.Unlock()
+	saveKey := p.mediaSaveKey(view.Identity, unit, baseSHA)
+	if saveErr := p.store.SaveMedia(bounded, saveKey, data); saveErr != nil {
+		if rErr := c.ResumeMedia(bounded, unit); rErr != nil {
+			return nil, false, p.fail(errors.Join(saveErr, rErr))
+		}
+		if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
+			return nil, false, p.fail(errors.Join(saveErr, leaseErr))
+		}
+		return nil, false, saveErr
+	}
+	if err := c.MarkMediaSaved(bounded, unit); err != nil {
+		return nil, false, p.fail(err)
+	}
+	if err := c.ResumeMedia(bounded, unit); err != nil {
+		return nil, false, p.fail(err)
+	}
+	sumHex := sha256HexBytes(data)
+	p.viewMu.Lock()
+	p.mediaUnits[unit].bytes = len(data)
+	p.mediaUnits[unit].sha256 = sumHex
+	if unit == 0 {
+		view.TapeSHA256, view.TapeBytes = sumHex, len(data)
+	} else {
+		view.DiskSHA256, view.DiskBytes = sumHex, len(data)
+	}
+	p.view = view
+	p.viewMu.Unlock()
+	return data, true, nil
+}
+
+func (b *ProgramBackend) describeStandardMedia(v ProgramServiceStatus, wire map[string]any) {
+	if b == nil || b.service == nil || v.State != ProgramRunning {
+		return
+	}
+	units := b.service.MediaUnits()
+	if len(units) > 0 {
+		wire["media_units"] = units
+	}
+	caps := b.service.Capabilities(b.session)
+	if caps != 0 {
+		wire["capabilities"] = caps
+	}
+}
+
+func (b *ProgramBackend) mediaRequest(r *http.Request) (*http.Response, bool, error) {
+	if b == nil || b.service == nil {
+		return nil, false, nil
+	}
+	path := r.URL.Path
+	if r.Method == http.MethodGet && path == "/api/v1/health" {
+		v := b.service.Status()
+		health := map[string]any{
+			"status":     "ok",
+			"state":      v.State,
+			"owner":      v.Owner,
+			"generation": v.Generation,
+			"held":       v.Held,
+		}
+		if v.State == ProgramRunning {
+			health["capabilities"] = b.service.Capabilities(b.session)
+			health["media_units"] = b.service.MediaUnits()
+		}
+		resp, err := programResponse(r, http.StatusOK, health)
+		return resp, true, err
+	}
+	if r.Method != http.MethodPost {
+		return nil, false, nil
+	}
+	switch path {
+	case "/api/v1/session/media/swap":
+		if !b.operation.TryLock() {
+			resp, err := programError(r, http.StatusConflict, "BUSY", "another native operation is active")
+			return resp, true, err
+		}
+		defer b.operation.Unlock()
+		var req struct {
+			Unit       uint8  `json:"unit"`
+			Format     string `json:"format"`
+			DataBase64 string `json:"data_base64"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
+			resp, rErr := programError(r, http.StatusBadRequest, "INVALID_REQUEST", "invalid swap request")
+			return resp, true, rErr
+		}
+		raw, err := base64.StdEncoding.DecodeString(req.DataBase64)
+		if err != nil {
+			resp, rErr := programError(r, http.StatusBadRequest, "INVALID_REQUEST", "invalid base64 media payload")
+			return resp, true, rErr
+		}
+		if err := b.withInputPaused(r.Context(), func() error {
+			return b.service.SwapMedia(r.Context(), b.session, req.Unit, req.Format, raw)
+		}); err != nil {
+			resp, rErr := programError(r, http.StatusConflict, "MEDIA_SWAP_FAILED", err.Error())
+			return resp, true, rErr
+		}
+		b.publish()
+		resp, rErr := programResponse(r, http.StatusOK, b.snapshot())
+		return resp, true, rErr
+
+	case "/api/v1/session/media/eject":
+		if !b.operation.TryLock() {
+			resp, err := programError(r, http.StatusConflict, "BUSY", "another native operation is active")
+			return resp, true, err
+		}
+		defer b.operation.Unlock()
+		var req struct {
+			Unit uint8 `json:"unit"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+			resp, rErr := programError(r, http.StatusBadRequest, "INVALID_REQUEST", "invalid eject request")
+			return resp, true, rErr
+		}
+		if err := b.withInputPaused(r.Context(), func() error {
+			return b.service.EjectMedia(r.Context(), b.session, req.Unit)
+		}); err != nil {
+			resp, rErr := programError(r, http.StatusConflict, "MEDIA_EJECT_FAILED", err.Error())
+			return resp, true, rErr
+		}
+		b.publish()
+		resp, rErr := programResponse(r, http.StatusOK, b.snapshot())
+		return resp, true, rErr
+
+	case "/api/v1/session/media/save":
+		if !b.operation.TryLock() {
+			resp, err := programError(r, http.StatusConflict, "BUSY", "another native operation is active")
+			return resp, true, err
+		}
+		defer b.operation.Unlock()
+		var req struct {
+			Unit uint8 `json:"unit"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+			resp, rErr := programError(r, http.StatusBadRequest, "INVALID_REQUEST", "invalid save request")
+			return resp, true, rErr
+		}
+		var data []byte
+		var dirty bool
+		if err := b.withInputPaused(r.Context(), func() error {
+			var sErr error
+			data, dirty, sErr = b.service.SaveMedia(r.Context(), b.session, req.Unit)
+			return sErr
+		}); err != nil {
+			resp, rErr := programError(r, http.StatusConflict, "MEDIA_SAVE_FAILED", err.Error())
+			return resp, true, rErr
+		}
+		sumHex := ""
+		if len(data) > 0 {
+			sum := sha256.Sum256(data)
+			sumHex = hex.EncodeToString(sum[:])
+		}
+		resp, rErr := programResponse(r, http.StatusOK, map[string]any{
+			"unit":   req.Unit,
+			"dirty":  dirty,
+			"bytes":  len(data),
+			"sha256": sumHex,
+		})
+		return resp, true, rErr
+	}
+	return nil, false, nil
+}

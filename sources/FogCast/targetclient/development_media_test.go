@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/kitlease"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 func TestDevelopmentMediaClientRequiresExistingLeaseAndSendsBinding(t *testing.T) {

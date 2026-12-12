@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 func drawViewPicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
@@ -15,9 +15,9 @@ func drawViewPicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 	}
 	rows := viewPickerRows(snap)
 	x, y, panelW, panelH := panel.X, panel.Y, panel.W, panel.H
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, heroDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, heroSurface)
-	heroLine(dev, labels, used, x+16, y+10, panelW-32, 26, true, heroText, "Library view")
+	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
+	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
+	loungeLine(dev, labels, used, x+16, y+10, panelW-32, 26, true, loungeText, "Library view")
 	for i := 0; i < panel.Visible; i++ {
 		idx := panel.Start + i
 		if idx >= len(rows) {
@@ -25,8 +25,8 @@ func drawViewPicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		}
 		rowY := panel.rowY(i)
 		if idx == snap.ViewPickerIndex {
-			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY - 2), W: float32(panelW - 16), H: float32(panel.RowH - 2)}, heroRaised)
-			heroOutline(dev, x+8, rowY-2, panelW-16, panel.RowH-2, 2, heroAccent)
+			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY - 2), W: float32(panelW - 16), H: float32(panel.RowH - 2)}, loungeRaised)
+			loungeOutline(dev, x+8, rowY-2, panelW-16, panel.RowH-2, 2, loungeAccent)
 		}
 		label := rows[idx].Label
 		if label == "" {
@@ -50,18 +50,18 @@ func drawCollectionMenu(dev gfx.Device, snap Snapshot, labels map[string]gpuText
 		return
 	}
 	x, y, panelW, panelH := panel.X, panel.Y, panel.W, panel.H
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, heroDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, heroSurface)
+	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
+	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
 	title := strings.TrimSpace(menu.Title)
 	if title == "" {
 		title = "Collection"
 	}
-	heroLine(dev, labels, used, x+16, y+12, panelW-32, 26, true, heroText, title)
+	loungeLine(dev, labels, used, x+16, y+12, panelW-32, 26, true, loungeText, title)
 	for i, row := range menu.Rows {
 		rowY := panel.rowY(i)
 		if !menu.Confirm && i == menu.Index {
-			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY - 2), W: float32(panelW - 16), H: float32(panel.RowH - 2)}, heroRaised)
-			heroOutline(dev, x+8, rowY-2, panelW-16, panel.RowH-2, 2, heroAccent)
+			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY - 2), W: float32(panelW - 16), H: float32(panel.RowH - 2)}, loungeRaised)
+			loungeOutline(dev, x+8, rowY-2, panelW-16, panel.RowH-2, 2, loungeAccent)
 		}
 		drawFESLabel(dev, labels, used, fmt.Sprintf("cmenu-%d", i), x+20, rowY+7, panelW-40, 20, row)
 	}
@@ -81,9 +81,9 @@ func drawSettings(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, u
 	x, y, panelW, panelH := panel.X, panel.Y, panel.W, panel.H
 	dimOutsidePanel(dev, snap.Grid, rectI{x - 4, y - 4, panelW + 8, panelH + 8})
 	rows := snap.Settings.Rows
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, heroDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, heroSurface)
-	heroLine(dev, labels, used, x+16, y+12, panelW-32, 26, true, heroText, snap.Settings.Title)
+	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
+	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
+	loungeLine(dev, labels, used, x+16, y+12, panelW-32, 26, true, loungeText, snap.Settings.Title)
 	if cache, ok := dev.(interface{ CacheBackdrop() }); ok {
 		cache.CacheBackdrop()
 	}
@@ -98,8 +98,8 @@ func drawSettings(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, u
 		}
 		rowY := panel.rowY(i)
 		if idx == snap.Settings.Index {
-			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY - 2), W: float32(panelW - 16), H: float32(panel.RowH - 2)}, heroRaised)
-			heroOutline(dev, x+8, rowY-2, panelW-16, panel.RowH-2, 2, heroAccent)
+			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY - 2), W: float32(panelW - 16), H: float32(panel.RowH - 2)}, loungeRaised)
+			loungeOutline(dev, x+8, rowY-2, panelW-16, panel.RowH-2, 2, loungeAccent)
 		}
 		row := rows[idx]
 		drawFESLabel(dev, labels, used, fmt.Sprintf("set-l-%s", row.ID), x+20, rowY+8, labelW, 20, row.Label)
@@ -153,13 +153,13 @@ func drawFilters(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, us
 	dev.SetBlend(gfx.BlendNone)
 	x, y, panelW, panelH := panel.X, panel.Y, panel.W, panel.H
 	rows := snap.Filters.Rows
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, heroDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, heroSurface)
+	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
+	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
 	title := strings.TrimSpace(snap.Filters.Title)
 	if title == "" {
 		title = "Filters"
 	}
-	heroLine(dev, labels, used, x+16, y+12, panelW-32, 26, true, heroText, title)
+	loungeLine(dev, labels, used, x+16, y+12, panelW-32, 26, true, loungeText, title)
 	labelW := 180
 	if labelW > panelW/2 {
 		labelW = panelW / 2
@@ -171,8 +171,8 @@ func drawFilters(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, us
 		}
 		rowY := panel.rowY(i)
 		if idx == snap.Filters.Index {
-			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY - 2), W: float32(panelW - 16), H: float32(panel.RowH - 2)}, heroRaised)
-			heroOutline(dev, x+8, rowY-2, panelW-16, panel.RowH-2, 2, heroAccent)
+			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY - 2), W: float32(panelW - 16), H: float32(panel.RowH - 2)}, loungeRaised)
+			loungeOutline(dev, x+8, rowY-2, panelW-16, panel.RowH-2, 2, loungeAccent)
 		}
 		row := rows[idx]
 		label := row.Label
@@ -209,8 +209,8 @@ func drawOSK(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used m
 	dev.SetBlend(gfx.BlendNone)
 	x, y, panelW, panelH := geom.X, geom.Y, geom.W, geom.H
 	keyH := geom.KeyH
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, heroDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, heroSurface)
+	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
+	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
 	prompt := strings.TrimSpace(snap.OSK.Prompt)
 	if prompt == "" {
 		prompt = "Search"
@@ -219,10 +219,10 @@ func drawOSK(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used m
 	drawFESLabel(dev, labels, used, "osk-query", x+16, y+12, panelW-32, 22, prompt+": "+query+"_")
 	for _, key := range keys {
 		if key.Focus {
-			dev.FillRect(gfx.Rect{X: float32(key.X - 2), Y: float32(key.Y - 2), W: float32(key.W + 4), H: float32(key.H + 4)}, heroAccent)
-			dev.FillRect(gfx.Rect{X: float32(key.X), Y: float32(key.Y), W: float32(key.W), H: float32(key.H)}, heroRaised)
+			dev.FillRect(gfx.Rect{X: float32(key.X - 2), Y: float32(key.Y - 2), W: float32(key.W + 4), H: float32(key.H + 4)}, loungeAccent)
+			dev.FillRect(gfx.Rect{X: float32(key.X), Y: float32(key.Y), W: float32(key.W), H: float32(key.H)}, loungeRaised)
 		} else {
-			dev.FillRect(gfx.Rect{X: float32(key.X), Y: float32(key.Y), W: float32(key.W), H: float32(key.H)}, heroRaised)
+			dev.FillRect(gfx.Rect{X: float32(key.X), Y: float32(key.Y), W: float32(key.W), H: float32(key.H)}, loungeRaised)
 		}
 		labelSize := 20
 		if keyH < 28 {

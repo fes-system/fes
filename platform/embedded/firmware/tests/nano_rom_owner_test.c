@@ -55,8 +55,26 @@ static int rom_changing_read(void *p,uintptr_t address,uint32_t *value)
 #endif
 int FES_NANO_ROM_OWNER_ENTRY(int argc,char **argv)
 {
-    assert(argc==2);unsigned fault=(unsigned)strtoul(argv[1],0,0);assert(fault<=46);
-    char *args[]={argv[0],"0"};assert(!owner_cpu_fixture_main(2,args));
+    assert(argc==2);unsigned fault=(unsigned)strtoul(argv[1],0,0);assert(fault<=47);
+    if(fault==47) {
+        setup(&model);model.base.h.usb_owner=&usb_platform;
+        memset(&model.base.bridges,0,sizeof(model.base.bridges));
+        model.base.h.producer_bits=FES_NANO_PRODUCERS_HPS;
+        struct fes_nano_boot_policy policy={.qualifications=FES_NANO_BOOT_QUALIFIED,.history=1,.fabric=1,.producers=FES_NANO_PRODUCERS_ALL};
+        memcpy(policy.chain,provider.record.boot.chain,32);
+        struct fes_nano_master_ops masters_ops={&provider,cold_master_owns,cold_master_quiesce,cold_master_quiescent,master_per0,master_assert,barrier,barrier};
+        struct fes_nano_bridge_ops raw={.context=&model.base,.read_reset=bridge_read,.enable=no_bridge,.disable=no_bridge};
+        assert(!fes_nano_boot_accept(&model.base.master_boot,&model.base.bridges,&provider.record.boot,&policy,masters_ops,raw));
+        assert(!initialize(&model.base));
+        assert(!fes_nano_sd_init(&model.base.service,&model.base.bridges,fes_nano_sd_platform_ops(&sd_platform),FES_NANO_SD_QUALIFIED));
+        assert(fes_nano_platform_usb_setup()==1);
+        struct fes_nano_cold_observation obs;
+        assert(!observed_master_snapshot(&provider,17,provider.record.boot.epoch,&obs));
+        assert(!usb_platform.active && !usb_platform.confirmed && !usb_platform.generation);
+        original_cold_read=provider.io.read;provider.io.read=changing_cpu_read;
+    } else {
+        char *args[]={argv[0],"0"};assert(!owner_cpu_fixture_main(2,args));
+    }
     /* Install the actual strong callback body instead of the shared fixture's
      * CPU-independent supplier. Both private policy copies match production. */
     usb_master.producers.snapshot=usb_master.producer_policy.snapshot=observed_master_snapshot;
@@ -117,16 +135,31 @@ int FES_NANO_ROM_OWNER_ENTRY(int argc,char **argv)
     unsigned accesses=model.accesses,reads=model.base.h.reads,writes=model.base.h.usb_writes,requests=model.requests;
     unsigned before=cold_reads;
     int result=computer_rom_owned(&provider,owner,generation);
-    if(!fault || fault==43 || fault==44) {
-        assert(result==1 && cold_reads-before==52 && !computer_rom_diagnostic.scope);
+    if(!fault || fault==43 || fault==44 || fault==47) {
+        assert(result==1 && cold_reads-before==(fault==47 ? 26 : 52) && !computer_rom_diagnostic.scope);
         before=cold_reads;assert(computer_rom_owned(&provider,owner,generation)==1);
-        assert(cold_reads-before==52); /* Fresh proof on every callback. */
+        assert(cold_reads-before==(fault==47 ? 26 : 52)); /* Fresh proof on every callback. */
         /* Reconstruct the removed adjacent full audit before the complete
          * bridge observation, using the same real cold/USB implementation. */
         before=cold_reads;
         assert(fes_nano_cold_owns(&provider,owner,provider.record.boot.epoch)==1);
         assert(computer_rom_owned(&provider,owner,generation)==1);
-        assert(cold_reads-before==91);
+        assert(cold_reads-before==(fault==47 ? 39 : 91));
+        if(fault==47) {
+            memset(&computer_rom,0,sizeof(computer_rom));
+            computer_rom.initialized=1;computer_rom.busy=1;computer_rom.used=1;
+            computer_rom.owner=owner;computer_rom.generation=generation;computer_rom.bytes=8192;
+            memset(&computer_rom_step,0,sizeof(computer_rom_step));
+            computer_rom_step.active=1;computer_rom_step.owner=owner;computer_rom_step.generation=generation;
+            assert(computer_rom_owned(&provider,owner,generation)==1 && !computer_rom_diagnostic.scope);
+            usb_platform.confirmed=1;
+            assert(computer_rom_owned(&provider,owner,generation)==0 && computer_rom_diagnostic.scope);
+            usb_platform.confirmed=0;computer_rom_diagnostic.scope=0;
+            usb_platform.generation=1;
+            assert(computer_rom_owned(&provider,owner,generation)==0 && computer_rom_diagnostic.scope);
+            usb_platform.generation=0;computer_rom_diagnostic.scope=0;
+            computer_rom_step.active=0;
+        }
         printf("PASS ROM shared ownership: cold reads=52/91 current/combined, fresh callbacks; PHY/pin readiness independent\n");
     } else {
         assert(result==0 && computer_rom_diagnostic.scope && !fake_calls);

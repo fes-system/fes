@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
 )
 
 func TestReadInstalledPackages(t *testing.T) {

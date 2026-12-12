@@ -1,13 +1,13 @@
 module frame_probe_tb;
-    bit clk, reset, game, stop, issue_terminal;
-    logic [31:0] eip=0, u=0, v=0, edx=0;
+    bit clk, reset, game, stop, issue_terminal, executing;
+    logic [31:0] eip=0, fetch_eip=0, u=0, v=0, edx=0;
     logic [1:0] n=0;
     logic [4:0] count=0, issue_count=0;
     logic [127:0] bytes=0, issue_bytes=0;
     quake_pc_probe probe(.clk,.reset,.paged_game(game),.stopped(stop),.cs(16'ha4),
                          .linear_pc(32'h10000000+eip),.cr0(32'h80000011),.cr3(32'h36000),.cr4(32'h10),
-                         .eip,.retired_u(u),.retired_v(v),.host_frame(edx),.retired(n),.bytes,.count,
-                         .issue_terminal,.issue_bytes,.issue_count);
+                         .eip,.fetch_eip,.executing,.retired_u(u),.retired_v(v),.host_frame(edx),.retired(n),
+                         .bytes,.count,.issue_terminal,.issue_bytes,.issue_count);
     bit issue, gate_done;
     logic [31:0] stub_ip, stub_base, a, c, cr0;
     logic [15:0] op;
@@ -27,11 +27,11 @@ module frame_probe_tb;
     endtask
     task automatic set_fetch(input logic [31:0] pc, input logic [127:0] insns, input logic [4:0] valid_bytes,
                              input bit terminal=1);
-        n=0; eip=pc; bytes=insns; count=valid_bytes;
+        n=0; eip=pc; fetch_eip=pc; executing=0; bytes=insns; count=valid_bytes;
         issue_terminal=terminal; issue_bytes=insns; issue_count=valid_bytes; tick();
     endtask
     task automatic retire(input logic [31:0] pc, input logic [31:0] first, second, input logic [1:0] number);
-        eip=pc; u=first; v=second; n=number; bytes=0; count=0; issue_terminal=0; tick();
+        eip=pc; fetch_eip=pc; executing=1; u=first; v=second; n=number; bytes=0; count=0; issue_terminal=0; tick();
     endtask
     task automatic key_op(input logic valid, input logic [7:0] op,
                           input logic [31:0] address, target);
@@ -51,6 +51,12 @@ module frame_probe_tb;
         set_fetch(32'h3aad,128'h0006c98c1589,6,0);
         issue_bytes=128'h0006c98c158a; issue_terminal=1; tick();
         retire(32'h3ab3,32'h3aad,0,1);
+        set_fetch(32'h3aad,128'h0006c98c1589,6);
+        fetch_eip=32'h3ab3; executing=0; issue_terminal=0; tick(); // Abandoned in execute by a fault.
+        retire(32'h3ab3,32'h3aad,0,1);
+        set_fetch(32'h3aad,128'h0006c98c1589,6);
+        fetch_eip=32'h3ab3; executing=1; issue_terminal=0; tick(); tick(); // The store waits in execute.
+        edx=43;retire(32'h3ab3,32'h3aad,0,1);
         set_fetch(32'h3aad,128'h0006c98c1589,6,0);
         bytes=0; count=0; issue_terminal=1; tick(); // The held issue packet outlives the raw window.
         edx=44;retire(32'h3ab3,32'h3aad,0,1);

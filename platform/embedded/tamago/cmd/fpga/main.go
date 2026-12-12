@@ -5,7 +5,7 @@ package main
 
 import (
 	"fmt"
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
 )
 
 func main() {

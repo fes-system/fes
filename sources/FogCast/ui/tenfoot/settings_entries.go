@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 func (a *App) handleSettingsTargetEntryLocked(cmd Command, index, field int) {
@@ -483,6 +483,8 @@ func (a *App) submitSettingsOSKLocked() {
 		a.submitFamilyFolderOSKLocked()
 	case settingsOSKTargetName:
 		a.submitTargetNameOSKLocked()
+	case settingsOSKKitName:
+		a.submitKitNameOSKLocked()
 	case settingsOSKTargetAddress:
 		a.submitTargetAddressOSKLocked()
 	case settingsOSKTargetAgent:

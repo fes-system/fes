@@ -10,8 +10,8 @@ import (
 	"runtime/goos"
 	_ "unsafe"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/arm64map"
-	"github.com/DeanoC/fes/platform/embedded/tamago/psci"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/arm64map"
+	"github.com/fes-system/fes/platform/embedded/tamago/psci"
 	"github.com/usbarmory/tamago/arm64"
 )
 

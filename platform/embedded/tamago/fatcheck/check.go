@@ -15,9 +15,9 @@ import (
 	"io/fs"
 	"regexp"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdhci"
-	"github.com/DeanoC/fes/platform/embedded/tamago/storagepolicy"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
+	"github.com/fes-system/fes/platform/embedded/tamago/storagepolicy"
 )
 
 type Plan struct {

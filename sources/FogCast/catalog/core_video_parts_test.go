@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 // Catalog fixtures exercise bounded archive storage, not configuration-frame

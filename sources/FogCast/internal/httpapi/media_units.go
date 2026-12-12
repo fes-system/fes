@@ -5,7 +5,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type mediaUnitController interface {
@@ -43,7 +43,7 @@ func insertMediaHandler(controller DevelopmentController) http.Handler {
 			writeAPIError(w, statusForError(apiErr.Code), apiErr)
 			return
 		}
-		writeJSON(w, http.StatusOK, status)
+		writeStatus(w, r, status)
 	})
 }
 
@@ -68,6 +68,6 @@ func ejectMediaHandler(controller DevelopmentController) http.Handler {
 			writeAPIError(w, statusForError(apiErr.Code), apiErr)
 			return
 		}
-		writeJSON(w, http.StatusOK, status)
+		writeStatus(w, r, status)
 	})
 }

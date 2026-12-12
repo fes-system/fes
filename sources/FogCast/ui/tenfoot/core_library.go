@@ -8,12 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/zx81family"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/storage"
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/storage"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 type coreLibraryState struct {
@@ -78,13 +77,6 @@ func (a *App) coreLibraryRowsLocked() []FirmwarePickerRow {
 					label += " · " + detail
 				}
 				add(label, "variant:"+e.Core.CoreID)
-			}
-			if len(family) == 0 {
-				// No saved entries (TamaGo): the family by core id, named by
-				// whatever the store knows, else the id.
-				for _, id := range zx81family.CoreIDs() {
-					add(a.coreInfo.Name(id, ""), "variant:"+id)
-				}
 			}
 			return rows
 		}
@@ -427,7 +419,7 @@ func (a *App) handleCoreLibraryLocked(cmd Command) {
 	}
 	if strings.HasPrefix(row.Kind, "variant:") {
 		id := strings.TrimPrefix(row.Kind, "variant:")
-		if !a.coreInfo.InFamily(id, zx81FamilyID) && !zx81family.Known(id) {
+		if !a.coreInfo.InFamily(id, zx81FamilyID) {
 			return
 		}
 		s.FilterCoreID = id

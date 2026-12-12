@@ -10,11 +10,12 @@ import (
 	"errors"
 	"io"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
-	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fabricmodel"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
-	"github.com/DeanoC/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // These private records describe compatibility assertions, not authentication
@@ -114,6 +115,7 @@ type ProgramLoader struct {
 	menu            *menuProgramDriver
 	spectrum48      *uploadShellProgram
 	sharedCoreShell bool
+	de25Standard    bool
 	planCache       *preflightCache
 }
 
@@ -211,6 +213,16 @@ type selectedProgram struct {
 	romReceipt       string
 	tape             []byte
 	disk             []byte
+	standardCore     bool
+	hasHPSWindow     bool
+	hasAtaPaged      bool
+	hasFirmware      bool
+	descriptor       corepackage.Descriptor
+	media0Format     string
+	media0BaseSHA    string
+	media1Format     string
+	media1BaseSHA    string
+	media1Req        packagestore.TapeRequest
 }
 
 // Preflight validates the selected package and its retained metadata while SD
@@ -232,6 +244,10 @@ func (l *ProgramLoader) Preflight(selection *packagestore.Selection) (*StoredCon
 	case spectrum48Profile:
 		if l.spectrum48 != nil || l.sharedCoreShell {
 			return l.preflightUpload(selection, l.spectrum48)
+		}
+	case de25StandardProfile:
+		if l.de25Standard {
+			return l.preflightDE25Standard(selection)
 		}
 	}
 	p := l.platform
@@ -463,8 +479,9 @@ func (t *ConfigurationTransfer) ProgramIdentity() (fabricmodel.PackageIdentity, 
 // Kept local so descriptor assertions never become a boot verification call.
 func (v *HPSContextVerifier) programConfiguration(control, raw []byte, p *selectedProgram) (coldConfigurationMap, error) {
 	menu := p != nil && p.loader != nil && p.loader.boot == v && p.loader.menu != nil && p.role == programRoleMenu && p.menu != nil
-	upload := p != nil && p.loader != nil && p.loader.boot == v && (p.loader.spectrum48 != nil || p.loader.sharedCoreShell) &&
-		p.role == programRoleUploadShell && computer.ValidFirmwareUploadSize(int64(len(p.firmware))) && len(p.rom) == 0
+	firmwareOK := p != nil && ((p.standardCore && !p.hasFirmware) || computer.ValidFirmwareUploadSize(int64(len(p.firmware))))
+	upload := p != nil && p.loader != nil && p.loader.boot == v && (p.loader.spectrum48 != nil || p.loader.sharedCoreShell || p.loader.de25Standard) &&
+		p.role.isUploadShell() && firmwareOK && len(p.rom) == 0
 	if v != nil && v.rom != nil && !menu && !upload && (p == nil || len(p.rom) == 0) {
 		return coldConfigurationMap{}, errors.New("native fabric: ROM configuration requires its retained selected program")
 	}

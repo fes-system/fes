@@ -34,9 +34,9 @@ git_commit = _rules.git_commit
 
 GO_INVENTORY = 'config/hil-go-consumers.json'
 GO_ROOTS = ('sources/FogCast/', 'sources/misteross/expansion/')
-# This source file provides the retained archive API used by the opt-in
-# embedded target. Package-level build consumers are broader than its call
-# graph, so import reachability alone must not imply kit deployment.
+# RetainArchive ships on the TamaGo kit path (classified overlay/tamago by
+# the path rule). Package-level Linux build consumers are broader than that
+# call graph, so import reachability must not also mark it as a Linux kit binary.
 EMBEDDED_ONLY_GO_INPUTS = frozenset({'sources/FogCast/corepackage/archive.go'})
 # Go 1.26 go/build.fileListForExt, plus Go source.
 GO_SOURCE_SUFFIXES = ('.go', '.c', '.cc', '.cpp', '.cxx', '.m', '.h', '.hh',
@@ -54,8 +54,9 @@ REQUIRED_GO_ROLES = {
     'fogcast-tenfoot': 'kit-and-host', 'fogcast': 'host',
     'fes-spectrum-disk': 'simulation', 'fes-spectrum-restore': 'simulation',
     'fes-boot': 'image', 'fes-kit-software': 'image', 'fes-bluetooth': 'image',
+    'fes-os-select': 'image',
 }
-PLATFORM_GO_COMMANDS = {'fes-boot', 'fes-kit-software', 'fes-bluetooth'}
+PLATFORM_GO_COMMANDS = {'fes-boot', 'fes-kit-software', 'fes-bluetooth', 'fes-os-select'}
 
 
 def read_go_inventory(repo=None, revision=None):

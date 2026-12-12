@@ -13,15 +13,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/kitpackages"
-	"github.com/DeanoC/FogCast/internal/meshpref"
-	"github.com/DeanoC/FogCast/librarymedia"
-	"github.com/DeanoC/FogCast/libraryuser"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/romsource"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/kitpackages"
+	"github.com/fes-system/fes/sources/software/internal/meshpref"
+	"github.com/fes-system/fes/sources/software/librarymedia"
+	"github.com/fes-system/fes/sources/software/libraryuser"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/romsource"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 const catalogCloseScanTimeout = 2 * time.Second
@@ -106,6 +106,7 @@ func Open(ctx context.Context, paths Paths, httpClient *http.Client) (*Service, 
 		return fail("configure FogCast target", err)
 	}
 	options := []ServiceOption{WithConfigPath(paths.Config), withTargetClientFactory(targetClientFactory), func(s *Service) {
+		s.storageDir = filepath.Dir(paths.Index)
 		s.closeKitLeases = func(ctx context.Context) error {
 			leaseMu.Lock()
 			defer leaseMu.Unlock()

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/localcores"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 )
 
 func TestStdlibFamilyIconsDecodeDistinctAndValidatePaths(t *testing.T) {
@@ -152,7 +152,7 @@ func TestV1ScreensRenderFamilyIconsWithPreservedAspect(t *testing.T) {
 
 func TestHomeNotReadyFamilyStatesHaveActionableCopy(t *testing.T) {
 	// Checking state must not emit title-specific CheckingStatus copy.
-	rChecking := newRoom(t, examplePack(t, "example.fes-cores"), Options{
+	rChecking := newRoom(t, familiesProbePack(t), Options{
 		Services: &homeServices{}, Local: &fakeLocalCores{listErr: localcores.ErrWarming}, ReleaseOnly: true, Released: testReleased,
 	})
 	if err := rChecking.Load(); err != nil {

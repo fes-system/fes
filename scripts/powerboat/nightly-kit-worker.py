@@ -17,7 +17,8 @@ BASE = Path.home() / ".local/share/fes-qualification"
 FARM = "fes-build-3090"
 STORE = "/home/deano/.local/share/fes-qualification/store"
 QUEUE = Path.home() / "lander-hilq"
-REPO = Path.home() / "fes"
+# The farm's own fes-system/fes clone; ~/fes on Powerboat tracks the retired DeanoC/fes.
+REPO = BASE / "fes-system"
 sys.path.insert(0, str(REPO / "scripts"))
 from core_dev_accept import candidate_arguments
 
@@ -30,11 +31,46 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+# Family names from hil_requirements expand to the kits this worker can drive.
+# HILQ names J8G "D25"; CBL leads DE25 because it is normally on the shared
+# HDMI capture switch. Both DE25 ledgers use "KIT D25" headings.
+TYPE_KITS = {"DE10": ["B", "A"], "DE25": ["CBL", "D25"]}
+DE25_KITS = {"TRWU8J8G": "D25", "TRWU8CBL": "CBL"}
+DE25_SERIALS = {kit: serial for serial, kit in DE25_KITS.items()}
+
+
+def concrete_kits(board, names):
+    """Expand type tokens, and keep a letter or serial as that one kit."""
+    allowed = TYPE_KITS["DE25"] if board == "de25-nano" else TYPE_KITS["DE10"]
+    expanded = []
+    for name in names:
+        if name in TYPE_KITS:
+            chosen = TYPE_KITS[name]
+        elif name in DE25_KITS:
+            chosen = [DE25_KITS[name]]
+        else:
+            chosen = [name]
+        for kit in chosen:
+            if kit not in allowed:
+                raise ValueError("registered kit incompatible with board")
+            if kit not in expanded:
+                expanded.append(kit)
+    return expanded
+
+
 def kit_is_free(kit):
-    ledger = "de25-TRWU8J8G-STATUS.md" if kit == "D25" else f"kit{kit}-STATUS.md"
+    if kit in DE25_SERIALS:
+        ledger, heading_kit = f"de25-{DE25_SERIALS[kit]}-STATUS.md", "D25"
+    else:
+        ledger, heading_kit = f"kit{kit}-STATUS.md", kit
     entries = (Path.home() / "kit-status" / ledger).read_text().splitlines()
     heading = next((s for s in reversed(entries) if s.startswith("## ")), "")
-    return heading, f"KIT {kit} FREE" in heading
+    # A deliberate HELD keep-out (scripts/powerboat/kit_hold.py) is never free,
+    # whatever text follows its state.
+    state = re.search(r"\bKIT \S+ (FREE|IN USE|HELD|HOLD|RESTORE_INCOMPLETE|CLAIMED)\b", heading)
+    if state and state.group(1) in ("HELD", "HOLD"):
+        return heading, False
+    return heading, f"KIT {heading_kit} FREE" in heading
 
 
 def kit_wait_settings():
@@ -55,6 +91,20 @@ def kit_wait_settings():
     if poll == 0:
         raise ValueError("FES_NIGHTLY_KIT_POLL_SECONDS must be greater than zero")
     return wait, poll
+
+
+def j8g_video_allowed():
+    allow = os.environ.get("FES_NIGHTLY_ALLOW_J8G_VIDEO", "")
+    if allow not in ("", "0", "1"):
+        raise ValueError("FES_NIGHTLY_ALLOW_J8G_VIDEO must be unset, empty, 0, or 1")
+    switch = os.environ.get("DE25_HDMI_SWITCH", "")
+    if switch not in ("", "CBL", "J8G"):
+        raise ValueError("DE25_HDMI_SWITCH must be unset, empty, CBL, or J8G")
+    return allow == "1" or switch == "J8G"
+
+
+def cell_needs_video(req):
+    return req["board"] == "de25-nano" and req["hil"].get("video") is not False
 
 
 def kit_log(message):
@@ -152,17 +202,30 @@ def accept(binding):
             (build / "core-build.result").write_text(line)
         checker = stage_hil_check(head, req.get("policy_main", head), req["hil"], run / "checker")
         wait_seconds, poll_seconds = kit_wait_settings()
-        kits = ["D25" if name == "TRWU8J8G" else name for name in req["hil"]["kits"]]
+        requested_kits = req["hil"]["kits"]
+        kits = concrete_kits(board, requested_kits)
+        explicit_j8g = any(name in ("TRWU8J8G", "D25") for name in requested_kits)
+        automatic_de25 = board == "de25-nano" and "DE25" in requested_kits and not explicit_j8g
+        automatic_de25_video = automatic_de25 and cell_needs_video(req)
+        j8g_video_selected = automatic_de25_video and j8g_video_allowed()
+        explicit_cbl = any(name in ("TRWU8CBL", "CBL") for name in requested_kits)
+        skip_video_j8g = automatic_de25_video and not j8g_video_selected
+        skip_video_cbl = j8g_video_selected and not explicit_cbl
         kit_log(f"wait start: kits={', '.join(kits)} timeout={wait_seconds}s interval={poll_seconds}s")
         deadline = time.monotonic() + wait_seconds
         attempts = {}
         poll_round = 0
         while True:
             poll_round += 1
-            for kit_name in req["hil"]["kits"]:
-                kit = "D25" if kit_name == "TRWU8J8G" else kit_name
-                if kit not in (["D25"] if board == "de25-nano" else ["B", "A"]):
-                    raise ValueError("registered kit incompatible with board")
+            for kit in kits:
+                if kit == "CBL" and skip_video_cbl:
+                    kit_log("kit CBL skipped: DE25 video cells use J8G because the HDMI switch is on J8G "
+                            "(FES_NIGHTLY_ALLOW_J8G_VIDEO=1 or DE25_HDMI_SWITCH=J8G)")
+                    continue
+                if kit == "D25" and skip_video_j8g:
+                    kit_log("kit D25 skipped: DE25 video cells use CBL because J8G is not selected "
+                            "(FES_NIGHTLY_ALLOW_J8G_VIDEO=1 or DE25_HDMI_SWITCH=J8G)")
+                    continue
                 heading, free = kit_is_free(kit)
                 kit_log(f"poll {poll_round}: kit {kit}: {heading!r}")
                 if not free:
@@ -172,11 +235,11 @@ def accept(binding):
                 evidence = run / (kit if attempts[kit] == 1 else f"{kit}-attempt-{attempts[kit]}")
                 evidence.mkdir()
                 env = dict(os.environ, HIL_KIND="core", LW_REPO="fes-system/fes", LW_PR="main", LW_HEAD=head)
-                worker = QUEUE / ("hil-de25-watch.sh" if kit == "D25" else "hil-core.sh")
+                worker = QUEUE / ("hil-de25-watch.sh" if kit in DE25_SERIALS else "hil-core.sh")
                 if checker:
                     env["C_SERIES"] = "6:8"
                     env["FES_NIGHTLY_CHECKER"] = str(checker)
-                if kit != "D25":
+                if kit not in DE25_SERIALS:
                     # Keep HILQ's baseline, locks, host isolation and restore. Substitute
                     # only the run-local smoke entry point to observe release identities.
                     overlay = evidence / "hilq"
@@ -187,16 +250,16 @@ def accept(binding):
                     env["HILQ_HOME"] = str(overlay)
                     env["FES_NIGHTLY_CORE"] = core
                 else:
-                    # Keep the J8G claim, exact-head package smoke and verified
+                    # Keep the DE25 kit claim, exact-head package smoke and verified
                     # restore in HILQ. The source watcher selects the exact
                     # frozen core runner so its adapter hook executes before
                     # restore and release.
-                    env.update(C_KIT="D25", C_HEAD=head, C_PKG=str(archive), C_OUT=str(evidence / "out"),
+                    env.update(C_KIT=kit, C_HEAD=head, C_PKG=str(archive), C_OUT=str(evidence / "out"),
                                C_VID="/dev/v4l/by-id/fes-ms2109-hil", FES_NIGHTLY_CORE=core,
                                FES_NIGHTLY_HIL_DE25_CORE=str(Path(__file__).with_name("hil-de25-core.sh").resolve()))
                     worker = Path(__file__).with_name("hil-de25-watch.sh").resolve()
                 with (evidence / "worker.log").open("wb") as log:
-                    command = (["bash", worker] if kit == "D25" else [worker])
+                    command = (["bash", worker] if kit in DE25_SERIALS else [worker])
                     result = subprocess.run([*command, kit, "main", head, build, evidence], env=env,
                                             stdout=log, stderr=subprocess.STDOUT)
                 verdict = (evidence / "verdict").read_text().strip()
@@ -207,7 +270,7 @@ def accept(binding):
                 if result.returncode or verdict != "PASS":
                     (run / "failed").touch()
                     raise ValueError(f"kit {kit} failed, see {evidence}")
-                filename = "menu-result.json" if kit == "D25" and core == "fes.menu" else "result.json"
+                filename = "menu-result.json" if kit in DE25_SERIALS and core == "fes.menu" else "result.json"
                 smoke = json.loads((evidence / "out" / filename).read_bytes())
                 if (smoke["verdict"], smoke["kit"], smoke["head"], smoke["package_id"]) != (
                         "PASS", kit, head, req["package_id"]):
@@ -217,7 +280,7 @@ def accept(binding):
                     smoke["hil_check_sha256"] = req["hil"]["sha256"]
                 observed = evidence / "out/release-software.txt"
                 raw = canonical(dict(software=observed.read_text() if observed.exists() else None, request_sha256=binding, request=req, smoke=smoke,
-                                     kit="TRWU8J8G" if kit == "D25" else kit,
+                                     kit=DE25_SERIALS.get(kit, kit),
                                      restored=True, evidence_dir=str(evidence)))
                 tmp = run / "pass.json"
                 tmp.write_bytes(raw)

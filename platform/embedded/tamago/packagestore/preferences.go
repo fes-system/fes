@@ -8,14 +8,55 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"path"
 	"runtime"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/ext4"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
 )
 
-const PreferencesPath = "FES/PREFS.JSON"
-const MaxPreferencesBytes = 65536
+const (
+	PreferencesPath             = "FES/PREFS.JSON"
+	FESData3PreferencesPath     = "fesdata3/tamago/prefs.json"
+	LinuxTenfootPreferencesPath = "fogcast/state/FogCast/tenfoot.json"
+	MaxPreferencesBytes         = 65536
+)
+
+// SetPreferencesPath configures the primary preferences file location and
+// whether WritePreferences may create parent directories and a new file when
+// the target is absent (used on shared dual-boot FESDATA3 mounts).
+func (s *Store) SetPreferencesPath(target string, allowCreate bool) error {
+	if s == nil {
+		return ErrState
+	}
+	if target != "" && !pathOK(target) {
+		return ErrState
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.prefsPath = target
+	s.allowCreatePrefs = allowCreate
+	return nil
+}
+
+// AllowCreatePreferences reports whether startup may treat an absent
+// preferences file as initialized defaults and create it on the next write.
+func (s *Store) AllowCreatePreferences() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.allowCreatePrefs
+}
+
+func (s *Store) activePrefsPathLocked() string {
+	if s.prefsPath != "" {
+		return s.prefsPath
+	}
+	return PreferencesPath
+}
 
 func validPreferences(data []byte) bool {
 	data = bytes.TrimSpace(data)
@@ -45,7 +86,21 @@ func (s *Store) ReadPreferences(ctx context.Context) (data []byte, err error) {
 			err = errors.Join(err, e)
 		}
 	}()
-	f, err := s.files.Open(PreferencesPath)
+	primary := s.activePrefsPathLocked()
+	data, err = s.readPreferencesLocked(ctx, primary)
+	if err == nil || !errors.Is(err, fs.ErrNotExist) || primary == PreferencesPath {
+		return data, err
+	}
+	for _, fallback := range []string{PreferencesPath, LinuxTenfootPreferencesPath} {
+		if fallbackData, fallbackErr := s.readPreferencesLocked(ctx, fallback); fallbackErr == nil {
+			return fallbackData, nil
+		}
+	}
+	return nil, err
+}
+
+func (s *Store) readPreferencesLocked(ctx context.Context, target string) (data []byte, err error) {
+	f, err := s.files.Open(target)
 	if err != nil {
 		return nil, err
 	}
@@ -146,37 +201,56 @@ func (s *Store) WritePreferences(ctx context.Context, data []byte) error {
 	if !ok {
 		return block.ErrReadOnly
 	}
-	// ReplaceFile creates absent targets, so verify PreferencesPath already
-	// exists as a regular file before writing.
-	f, err := s.files.Open(PreferencesPath)
-	if err != nil {
-		if observed := s.observe(); observed != nil {
-			return errors.Join(err, observed)
+	target := s.activePrefsPathLocked()
+	if s.allowCreatePrefs {
+		if dir := path.Dir(target); dir != "." && dir != "" {
+			if mkder, hasMkdir := s.files.(interface {
+				MkdirAll(context.Context, string) error
+			}); hasMkdir {
+				if mkErr := mkder.MkdirAll(ctx, dir); mkErr != nil {
+					if observed := s.observe(); observed != nil {
+						return errors.Join(mkErr, observed)
+					}
+					if !preferenceRefusal(mkErr, block.ErrReadOnly, fat.ErrCapacity, fat.ErrNoSpace, ext4.ErrNoSpace, fs.ErrPermission) {
+						return s.retire(mkErr)
+					}
+					return mkErr
+				}
+			}
 		}
-		if !preferenceRefusal(err, block.ErrReadOnly, fs.ErrNotExist) {
+	} else {
+		// ReplaceFile creates absent targets, so verify the target already
+		// exists as a regular file before writing on non-create stores.
+		f, err := s.files.Open(target)
+		if err != nil {
+			if observed := s.observe(); observed != nil {
+				return errors.Join(err, observed)
+			}
+			if !preferenceRefusal(err, block.ErrReadOnly, fs.ErrNotExist) {
+				return s.retire(err)
+			}
+			return err
+		}
+		info, statErr := f.Stat()
+		closeErr := f.Close()
+		if err = errors.Join(statErr, closeErr); err != nil {
+			if observed := s.observe(); observed != nil {
+				return errors.Join(err, observed)
+			}
 			return s.retire(err)
 		}
-		return err
-	}
-	info, statErr := f.Stat()
-	closeErr := f.Close()
-	if err = errors.Join(statErr, closeErr); err != nil {
-		if observed := s.observe(); observed != nil {
-			return errors.Join(err, observed)
+		if !info.Mode().IsRegular() {
+			return errors.New("package store: invalid bounded preferences file")
 		}
-		return s.retire(err)
-	}
-	if !info.Mode().IsRegular() {
-		return errors.New("package store: invalid bounded preferences file")
 	}
 	// Once issued, complete the bounded filesystem replace/flush even if the
 	// requester disconnects. A context timeout is not evidence of rollback.
 	s.invalidateCacheLocked()
-	err = replacer.ReplaceFile(context.Background(), PreferencesPath, data)
+	err := replacer.ReplaceFile(context.Background(), target, data)
 	if observed := s.observe(); observed != nil {
 		return errors.Join(err, observed)
 	}
-	if err != nil && !preferenceRefusal(err, block.ErrReadOnly, fat.ErrCapacity, fat.ErrNoSpace, fs.ErrNotExist) {
+	if err != nil && !preferenceRefusal(err, block.ErrReadOnly, fat.ErrCapacity, fat.ErrNoSpace, ext4.ErrNoSpace, fs.ErrNotExist, fs.ErrPermission) {
 		return s.retire(err)
 	}
 	return err

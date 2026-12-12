@@ -60,14 +60,9 @@ local ART = {
   ["fes.pc386"] = { mark = "386", short = "PC 386", ground = "#6E8F80" },
 }
 
--- The room a family tile opens is the core's catalog presentation.room
--- (example.core for machines with a core screen); a core with none opens the
--- shared system setup.
-local SYSTEM_SETUP = "example.system"
-local function room_for(core_id)
-  local row = systems.by_id[core_id]
-  return row and row.room or SYSTEM_SETUP
-end
+-- Every family tile opens the system view (example.core), with or without
+-- a catalog presentation.
+local SYSTEM_VIEW = "example.core"
 
 function M.hash(s)
   local h = 7
@@ -86,6 +81,18 @@ local function build_list()
     local art = ART[family.id]
     if not art then
       art = { mark = family.variants[1].mark, short = family.label, ground = GROUNDS[(M.hash(family.id) % #GROUNDS) + 1] }
+    end
+    -- The catalog icon of the family's first model that has one wins over
+    -- embedded art.
+    for _, variant in ipairs(family.variants) do
+      if variant.icon then
+        local copy = {}
+        for k, v in pairs(art) do copy[k] = v end
+        copy.core_icon = variant.id
+        copy.core_icon_digest = variant.icon
+        art = copy
+        break
+      end
     end
     list[#list + 1] = { id = family.id, label = family.label, variants = family.variants, art = art }
   end
@@ -285,7 +292,7 @@ function M.publish(f)
   destination.set{
     kind = "family",
     label = f.label,
-    room_id = room_for(core_id),
+    room_id = SYSTEM_VIEW,
     core_id = core_id,
     game_id = machine and machine.game_id or "",
     availability = availability,
@@ -601,23 +608,30 @@ function M.outline(x, y, w, h, t, color)
 end
 
 -- gfx.measure, remembered: the same few labels are measured on every
--- redraw. Results are kept by weight, then by the size as given, so sizes
+-- redraw. Results are kept by face, then by the size as given, so sizes
 -- gfx.measure would round or clamp to one size are only separate entries.
+-- face is a face name, or true for bold and false or nil for regular.
 -- Dropped when it grows, so changing titles cannot fill it.
-local measured, measured_n = { [false] = {}, [true] = {} }, 0
-function M.measure(text, size, bold)
-  bold = bold and true or false
+local measured, measured_n = {}, 0
+function M.measure(text, size, face)
+  if face == true then face = "bold" elseif not face then face = "regular" end
   size = size or 18
-  local by_size = measured[bold][size]
+  local by_face = measured[face]
+  if not by_face then
+    by_face = {}
+    measured[face] = by_face
+  end
+  local by_size = by_face[size]
   local m = by_size and by_size[text]
   if m then return m[1], m[2] end
   if measured_n >= 256 then
-    measured, measured_n, by_size = { [false] = {}, [true] = {} }, 0, nil
+    measured, measured_n, by_size = { [face] = by_face }, 0, nil
+    for k in pairs(by_face) do by_face[k] = nil end
   end
-  local w, h = gfx.measure(text, size, bold)
+  local w, h = gfx.measure(text, size, face)
   if not by_size then
     by_size = {}
-    measured[bold][size] = by_size
+    by_face[size] = by_size
   end
   by_size[text] = { w, h }
   measured_n = measured_n + 1
@@ -692,8 +706,18 @@ local function icon_handle(path)
   return cached
 end
 
+-- Core icons are asked for on every draw: the launcher keeps the handle,
+-- and asking again lets an icon that was still downloading appear.
+local function core_icon_handle(core_id, digest)
+  if not core_id or not image or not image.core_icon then return nil end
+  local handle = image.core_icon(core_id, digest or "")
+  if not handle or not handle.ready or handle.err then return nil end
+  return handle
+end
+
 function M.icon(f)
-  return icon_handle(f and f.art and f.art.icon)
+  local art = f and f.art
+  return core_icon_handle(art and art.core_icon, art and art.core_icon_digest) or icon_handle(art and art.icon)
 end
 
 function M.icon_for(core_id)
@@ -777,7 +801,8 @@ function M.chip(label, x, y, size)
 end
 
 -- The FES wordmark and a screen name, as Home's header draws them, from the
--- left edge m in a header hd.h high. Returns the wordmark's right edge.
+-- left edge m in a header hd.h high, then the kit's name (room.kit_name()),
+-- small and quiet, so several kits on one desk can be told apart.
 function M.header(m, hh, title)
   gfx.rect(0, hh - 2, room.width, 2, C.divider)
   local bar = math.floor(hh * 0.11)
@@ -789,8 +814,13 @@ function M.header(m, hh, title)
   M.text("FES", m + bar * 3 + 12, (hh - th) / 2, 28, true, C.text)
   local fx = m + bar * 3 + 12 + fw + 18
   gfx.rect(fx, hh * 0.3, 2, hh * 0.4, C.divider)
-  local _, rh = M.measure(title, 22)
+  local tw, rh = M.measure(title, 22)
   M.text(title, fx + 18, (hh - rh) / 2, 22, nil, C.text)
+  local kit = room.kit_name()
+  if kit ~= "" then
+    local _, kh = M.measure(kit, 16)
+    M.text(kit, fx + 18 + tw + 16, (hh - kh) / 2 + 2, 16, nil, C.secondary)
+  end
 end
 
 return M

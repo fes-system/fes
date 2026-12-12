@@ -4,7 +4,7 @@
 
 Never rebase, force-push, or amend pushed commits on any PR branch or main. Update a PR branch by merging main into it. Don't push to a PR branch you weren't asked to work on.
 
-Never pin a GPU vendor.
+GPU work goes through `gpu-run`. HIP, CUDA, Metal and CPU are equal nextpnr evidence. Don't require a specific GPU, vendor or host. One job per physical GPU; a leased GPU must be the device that ran. Full rules: [docs/ops/shared-gpus.md](docs/ops/shared-gpus.md).
 
 Nobody touches Deano's harness (~/harnesses on Powerboat) or its processes.
 
@@ -12,7 +12,7 @@ A core's locked nextpnr is only its last known good, not a required pin. If a ne
 
 ## PR workflow: lanes, merge gate, review, stacks, HIL, ops
 
-This section is the shared rulebook for every agent (Codex, Cursor, Claude, Grok Bot) in DeanoC/fes, nextpnr, yosys and mistral.
+This section is the shared rulebook for every agent (Codex, Cursor, Claude, Grok Bot) in fes-system/fes, nextpnr, yosys and mistral.
 
 ### Lanes and labels
 - `lane:lander`: Lander's team drives the PR to merge (fixes, review, CI, HIL).
@@ -31,7 +31,7 @@ Merge only when all of these hold:
 - CI is green: `gh pr checks N --json name,bucket --jq 'if length==0 then error("no checks") else map(select(.bucket!="pass" and .bucket!="skipping")) | length end'` exits 0 and prints `0`. Any error, no checks, or a non-zero count means not green.
 - 0 unresolved review threads.
 - A clean SuperGrok or Codex review on the exact head (okay / no major issues, or only nitpicky P3 findings). One exception: a clean review carries over to a new head that only adds a merge from the base branch, when the PR's own diff against its base is unchanged and CI is green on the new head.
-- HIL is PASS on the exact head, N/A, or explicitly waived by Deano. It is owed for the cores the PR changes or rebuilds; a core that only picks up a shared change at its next build owes HIL at that build, not on this PR ([Shared RTL under D12](#shared-rtl-under-d12)). Record the disposition per affected cell on mixed PRs. HIL N/A means no kit test applies: the PR changes no kit-run bitstream, firmware or runtime (docs, CI, host tooling only), or the PR is bare-metal TamaGo work under `platform/embedded/` (which cannot be tested on the Linux-focused Kit D25 `de25-j8g` yet). pc386/i386 changes need DE10 kit HIL with restore verified (386 is DE10 tier 1). DE25 Linux hardware changes use Kit D25 (`de25-j8g`, serial TRWU8J8G) and require PASS on the exact head with the restore diff verified. A pass on a diagnostic build does not count.
+- HIL is PASS on the exact head, N/A, or explicitly waived by Deano. It is owed for the cores the PR changes or rebuilds; a core that only picks up a shared change at its next build owes HIL at that build, not on this PR ([Shared RTL under D12](#shared-rtl-under-d12)). Record the disposition per affected cell on mixed PRs. HIL N/A means no kit test applies: the PR changes no kit-run bitstream, firmware or runtime (docs, CI, host tooling, tests only). Bare-metal TamaGo (`platform/embedded/`) needs exact-head DE25 kit HIL; a flaky result is investigated and rerun, not waived. pc386/i386 changes need DE10 kit HIL with restore verified (386 is DE10 tier 1). DE25 hardware changes, Linux and TamaGo, use any DE25 kit and require PASS on the exact head with that kit's restore diff verified. A pass on a diagnostic build does not count. A DE10 pass does not satisfy DE25, or the reverse.
 - The base branch is live, and no open PR uses this head branch as its base.
 - Stacks merge top-down. After each merge, the next PR's tree must equal the reviewed tree, or it needs a fresh review.
 
@@ -57,15 +57,15 @@ Merge authority: Lander may merge `lane:lander` PRs in fes, nextpnr, yosys and m
 - Small PRs are still right for isolated fixes.
 
 ### HIL
-- Run pre-merge HIL in parallel with review. Use kit A if kit B is busy.
-- Select Kit D25 for Linux DE25 board, package, runtime or image paths. Powerboat HILQ routes these classes only to J8G and runs the exact-head D25 runner under lander-watch with an explicit cap; A/B paths retain their existing runners. DE25 work stays on Quartus Pro 26.3 and uses the managed DE25 HIL flow; a DE10 pass does not satisfy it. Bare-metal TamaGo work (`platform/embedded/`) cannot be tested on J8G yet: do not request J8G HIL in handoffs, and include `tamago` in the PR title so Lander knows how to test and merge it (use host tests, QEMU, and DE25-Nano cross-builds instead; never touch `TRWU8CBL` unless explicitly assigned by Deano under its lease). Select Kit A or Kit B for DE10 paths.
+- Run pre-merge HIL in parallel with review. Use any free kit of the required type.
+- DE25 paths (Linux board, package, runtime, image, and bare-metal TamaGo) run on any free DE25 kit (J8G or CBL). DE10 paths run on any free DE10 kit (A or B). DE25 work stays on Quartus Pro 26.3. A DE10 pass does not satisfy a DE25 check. Jobs that need HDMI default to CBL: both DE25 kits share one capture switch, and CBL is the kit normally routed to it. A J8G video job needs the owner to flip the switch by hand. Include `tamago` in the PR title for `platform/embedded/` work. QEMU, host tests and cross-builds stay the CI lane and do not replace kit HIL.
 - Stop after 2 FAILs on the same head and fix instead.
 - Report HIL as started only once the kit is claimed in its status file (see Shared kits below) and the test bundle, image or core under test is loaded on it. A core-only run does not need a bundle install or reflash.
-- For Kit A/B, restore exactly the baseline bundle and image named in its status file. For Kit D25, follow the serial-bound restore record and verifier in `docs/de25-kit-hil.md`. Log a kit FREE only after the applicable restore checks pass. Baselines are promoted only from main HIL passes.
+- For a DE10 kit, restore exactly the baseline bundle and image named in its status file. For a DE25 kit, follow that kit's serial-bound restore record and verifier in `docs/de25-kit-hil.md`. Log a kit FREE only after the applicable restore checks pass. Baselines are promoted only from main HIL passes.
 
 ### Kit HIL baseline tracking
 - The kit HIL baseline (shared host plus kit agent and software, recorded in `current.json` in Powerboat's hil-queue) tracks main. Do not pin it to an old host.
-- DE25 is a standard development kit on the same claim, lock, exact-head HIL, restore and recovery rules as DE10, using only Kit D25 (`de25-j8g`, serial `TRWU8J8G`). Its independent `current-restore-de25.json` promotion runner builds exact-main MENU and ZX81 with Quartus Pro 26.3, requires both exact-main smokes and verified restore, and updates only that record. The DE25 timer remains enabled only after a clean promotion. Use the serial-checked J8G recovery procedure in `docs/de25-kit-hil.md`; never touch TRWU8CBL or its serial ports.
+- DE25 kits (J8G `TRWU8J8G` and CBL `TRWU8CBL`) follow the same claim, lock, exact-head HIL, restore and recovery rules as DE10. Each kit has its own ledger, locks and restore baseline. J8G's promotion runner builds exact-main MENU and ZX81 with Quartus Pro 26.3, requires both exact-main smokes and verified restore, and updates J8G's record. The DE25 timer remains enabled only after a clean promotion. Recover a kit on its own serial-by-id console, as `docs/de25-kit-hil.md` describes.
 - Powerboat's `lander-baseline-promote.timer` checks every 15 minutes; `lander-baseline-nightly.timer` is the 02:30 Europe/Sofia backstop. Both start `lander-baseline-promote.service`, which runs `baseline-auto.py`. The [tracked poller and its adoption procedure](docs/kit-sharing.md#baseline-promoter-source-and-adoption) compare the complete range from the published baseline commit to `origin/main`, passing that baseline as `--since` to `post-merge-promote.sh`. Merging the tracked source does not install it; verify adoption on Powerboat before relying on this behavior. Let this automation handle main updates; do not run a manual promote after each qualifying merge. The promotion lock is non-blocking: if another run holds it, the timer records `AUTO_WAIT` and leaves the candidate for a later pass. A direct run without `--since` checks only the tip commit, so it does not catch up multiple unchecked commits.
 - Baseline promotion considers every non-documentation, non-test file under `sources/FogCast/`, `sources/libmister-runtime/`, `sources/mister-packages/`, `platform/` and `image/`, plus `Makefile`, `scripts/build.py`, `scripts/kit_software.py` and `scripts/environment.py`. ABI or capability changes, and any `abi_path` edit, select hil-queue `core+sw`; that classification does not decide whether to promote the baseline.
 - `promote-baseline.sh` builds from fetched main only. It smokes available kits and logs busy kits as `BUSY`; if neither kit is free, maintenance waits for Kit B's lock until it is `FREE`, then continues. It publishes `current.json` only after smoke and activation succeed and keeps the previous baseline. A failed candidate is latched and reported rather than retried automatically.
@@ -76,7 +76,7 @@ Merge authority: Lander may merge `lane:lander` PRs in fes, nextpnr, yosys and m
 - The scripts live in `~/lander-hilq` on Powerboat.
 
 ### Toolchains
-- Quartus is primary for DE25 (`Pro 26.3`, Kit D25), pc386, PC/XT, and DE10 ZX81; Cyclone V uses Quartus Lite. All Quartus runs take a `quartus_jobs.py` lease from a listed host pool (unlisted hosts are refused unless `FES_QUARTUS_ALLOW_UNLISTED=1` is set); remote/burst builds use `quartus_jobs.py remote` and `scripts/sim_jobs.py remote`. Full lease, pool config, cache, and burst rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#toolchains).
+- Quartus is primary for DE25 (`Pro 26.3`, any DE25 kit), pc386, PC/XT, and DE10 ZX81; Cyclone V uses Quartus Lite. All Quartus runs take a `quartus_jobs.py` lease from a listed host pool (unlisted hosts are refused unless `FES_QUARTUS_ALLOW_UNLISTED=1` is set); remote/burst builds use `quartus_jobs.py remote` and `scripts/sim_jobs.py remote`. Full lease, pool config, cache, and burst rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#toolchains).
 
 ### Shared RTL under D12
 - Cores are applications on the FES OS (Deano, 2026-12-06). A built core package stays in use until something the core owns changes (its paths in `config/core-ownership.toml`, producer script, toolchain lock or recipe), an interface it declares bumps its major version, or someone asks for a rebuild. A minor interface bump is compatible and rebuilds nothing. Full rules: [When a core is rebuilt](docs/nightly-qualification.md#when-a-core-is-rebuilt).
@@ -105,7 +105,7 @@ Merge authority: Lander may merge `lane:lander` PRs in fes, nextpnr, yosys and m
 
 ## Shared kits and Powerboat (READ FIRST)
 
-Claim any kit in Powerboat `~/kit-status/` (`kitA-STATUS.md`, `kitB-STATUS.md`, `de25-TRWU8J8G-STATUS.md`) before touching it, keep Kit B's `usb-storage.quirks=152d:0583:i`, restore and verify the baseline image & bundle before freeing, never run broad `pkill`/`killall` or interactive OAuth/browser logins on Powerboat, and never open unrelated PRs on archived component repos. Full checklist: [docs/ops/shared-kits-and-powerboat.md](docs/ops/shared-kits-and-powerboat.md).
+Claim any kit in Powerboat `~/kit-status/` (`kitA-STATUS.md`, `kitB-STATUS.md`, `de25-TRWU8J8G-STATUS.md`, `de25-TRWU8CBL-STATUS.md`) before touching it. Kits of one type are equivalent. Keep Kit B's `usb-storage.quirks=152d:0583:i`, restore and verify that kit's baseline image and bundle before freeing, never run broad `pkill`/`killall` or interactive OAuth/browser logins on Powerboat, and never open unrelated PRs on archived component repos. Full checklist: [docs/ops/shared-kits-and-powerboat.md](docs/ops/shared-kits-and-powerboat.md).
 
 ## Start every task here
 
@@ -157,7 +157,7 @@ never infer persistence from a display name, package path or raw RBF.
 
 ## Shared GPUs
 
-All GPU fits/replays on Powerboat (HIP), `chip-30x0-ai-dev` (CUDA), and Apple Silicon Macs (Metal) go through `gpu-run` leases (`GPU_LEASE_MAX_PER_OWNER=2` for Lander); HIP/CUDA/Metal yield bit-identical route outcomes. Full lease, design-identity, and setup details: [docs/ops/shared-gpus.md](docs/ops/shared-gpus.md).
+All GPU fits and replays go through `gpu-run`. HIP, CUDA, Metal and CPU are equal nextpnr evidence. One flock per physical GPU; no per-owner cap and no owner yields. Full lease, design-identity, and setup details: [docs/ops/shared-gpus.md](docs/ops/shared-gpus.md).
 
 ## Timing-failure playbook (P&R misses)
 

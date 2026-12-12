@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func (c *Client) LoadDevelopmentRBF(ctx context.Context, size int64, content io.Reader) (protocol.Status, error) {

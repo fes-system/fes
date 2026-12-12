@@ -57,6 +57,15 @@ namespace mister {
 namespace native {
 namespace {
 
+// Whether the machine declares interface id at 1.0, required: what picks its
+// media behaviour, never its core id.
+bool DeclaresMachineInterface(const CoreDescriptor& descriptor, const char* id)
+{
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == id && interface.required && interface.major == 1 && interface.minor == 0) return true;
+	return false;
+}
+
 // The System Card treats the word at 0x8010 as the length of the
 // first entry. The zero-length entry marks the end of an empty directory.
 constexpr std::uint8_t kPceEmptyDirectory[] = {
@@ -446,6 +455,25 @@ Error NativeHardware::Shutdown()
     return {};
 }
 
+HardwareResult NativeHardware::QuiesceIdleForPersistentShell()
+{
+    if (platform_ != NativePlatform::de25_nano)
+        return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell requires DE25", "platform"}, false, ""};
+    if (menu_unsafe_ || !menu_revoke_error_.ok())
+        return {{ErrorCode::io_failed, "DE25 persistent shell requires healthy idle MENU", "recovery"}, false, ""};
+    if (active_driver_ != nullptr && active_driver_ != de25_menu_driver_)
+        return {{ErrorCode::busy, "persistent HDMI+PR shell requires idle MENU", "admission"}, false, ""};
+    const HardwareResult quiesced = QuiesceForReplacement("hdmi_pr_shell_start", "", "");
+    if (!quiesced.error.ok()) return quiesced;
+    const NativeResult released = fpga_.ReleaseConfiguration(Deadline(clock_, timeouts_.core_io_ms));
+    log_.Write({"hdmi_pr_shell_start", "", "", "configuration_release", released.error});
+    if (!released.error.ok())
+        return {released.error, quiesced.mutation_attempted || released.mutation_attempted, ""};
+    ForgetActiveCore();
+    menu_status_ = {};
+    return {{}, quiesced.mutation_attempted || released.mutation_attempted, ""};
+}
+
 void NativeHardware::SetFaultSink(HardwareFaultSink* sink)
 {
 	std::lock_guard<std::mutex> lock(fault_sink_mutex_);
@@ -701,6 +729,19 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 		active_context_.expected_core == "fes.dreamcast") {
 		if (active_driver_ != nullptr) {
 			const auto deadline = Deadline(clock_, timeouts_.core_io_ms);
+			bool exposure_stopped = false;
+			if (hps_window_ && hps_window_->IsOpen() && menu_window_) {
+				const Error stopped = menu_window_->StopExposure(deadline);
+				log_.Write({operation, system, core, "menu_exposure_stop", stopped});
+				if (!stopped.ok()) {
+					ObserveHandoff(operation, stopped);
+					if (menu_status_.available) {menu_unsafe_ = true; menu_status_.available = false;
+						menu_directory_.clear(); menu_package_id_.clear();}
+					ForgetActiveCore();
+					return {WithPhase(stopped, "quiesce"), true, ""};
+				}
+				exposure_stopped = true;
+			}
 			early = active_driver_->Quiesce(active_context_, deadline);
 			log_.Write({operation, system, core, "driver_quiesce", early.error});
 			if (early.error.ok()) {
@@ -708,8 +749,9 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 				if (!early.error.ok()) early.mutation_attempted = true;
 			}
 			if (!early.error.ok()) {
+				if (exposure_stopped) early.mutation_attempted = true;
 				ObserveHandoff(operation, early.error);
-				if (menu_status_.available) {menu_unsafe_ = true; menu_status_.available = false;
+				if (exposure_stopped || menu_status_.available) {menu_unsafe_ = true; menu_status_.available = false;
 					menu_directory_.clear(); menu_package_id_.clear();}
 				if (early.mutation_attempted) ForgetActiveCore();
 				return {WithPhase(early.error, "quiesce"), early.mutation_attempted, early.observed_core};
@@ -1055,19 +1097,22 @@ Capabilities NativeHardware::capabilities() const
     computer.interfaces.push_back({generated::FesComputerInterfaceMediaZx81TapeWriteID,1,0});
     computer.interfaces.push_back({generated::FesComputerInterfaceVideoSessionDisplayID,1,0});
     computer.interfaces.push_back({"fes.fabric.video.display-plane",1,0});
-    // The standard shell's machines: every interface the per-core contract
-    // table admits, once each. Firmware upload has no capability bit; a host
-    // reads it here to know this runtime delivers a format-3 source at launch.
-    // A machine in an HPS DDR window is advertised only where the kernel
-    // owner offers a window.
-    for(const auto& core:kDe25StandardCores)
-     for(const auto& interface:core.interfaces) {
-      if(core.hps_window&&!HpsDdrAvailable())break;
-      if(!interface.id)continue;
-      bool listed=false;
-      for(const auto& known:computer.interfaces)listed=listed||known.id==interface.id;
-      if(!listed)computer.interfaces.push_back({interface.id,interface.major,interface.minor});
-     }
+    // The standard shell's machine interfaces, plus the key-events keyboard a
+    // machine may take in place of the HID one. Firmware upload has no
+    // capability bit; a host reads it here to know this runtime delivers a
+    // format-3 source at launch. Interfaces served from an HPS DDR window are
+    // advertised only where the kernel owner offers a window.
+    std::vector<SupportedInterface> machine;
+    for(const auto& entry:kDe25MachineInterfaces) {
+     if(entry.window&&!HpsDdrAvailable())continue;
+     machine.push_back({entry.contract.id,entry.contract.major,entry.contract.minor});
+    }
+    if(HpsDdrAvailable())machine.push_back({generated::FesComputerInterfaceKeyboardEventsID,1,0});
+    for(const auto& interface:machine) {
+     bool listed=false;
+     for(const auto& known:computer.interfaces)listed=listed||known.id==interface.id;
+     if(!listed)computer.interfaces.push_back(interface);
+    }
     computer.interfaces.push_back({"fes.fabric.de25-scanout",1,3});
     if(De25StaticEnabled() && fpga_.SupportsStaticComposition())
      computer.interfaces.push_back({"fes.expansion.zx81-bus",2,0});
@@ -2061,7 +2106,9 @@ Error NativeHardware::InsertLibraryComputerMedia(std::uint8_t unit,const std::st
 {
     if(binding.unit==unit && Pc386FloppyDriver(unit)) return InsertPc386Floppy(unit,path,size,root,binding);
     auto* driver=active_driver_==fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
-    const bool pcxt = active_context_.descriptor && active_context_.descriptor->core.id == "fes.pcxt-dos";
+    const bool pcxt = active_context_.descriptor &&
+        DeclaresMachineInterface(*active_context_.descriptor, generated::FesComputerInterfaceMediaPcxtFloppyID);
+    const MediaDataLayout layout = pcxt ? MediaDataLayout::pcxt_floppy : MediaDataLayout::atari_st;
     if(!driver || !active_context_.descriptor || unit!=0 || binding.unit!=unit ||
         (pcxt ? size != generated::FesComputerPcxtFloppyBytes : !AtariStSizeAdmitted(size,driver && driver->MediaGeometryCapable(unit))))
         return {ErrorCode::unsupported_interface,"library disk unit is unavailable","request"};
@@ -2084,6 +2131,7 @@ Error NativeHardware::InsertLibraryComputerMedia(std::uint8_t unit,const std::st
     error=MediaDataFile::Open(root,identity,&incoming);
     MediaDiskRecord record;
     if(error.ok()) error=incoming->Read(&record);
+    if(error.ok()) error=ExpectMediaDataLayout(&record,layout);
     if(!error.ok()) return WithPhase(error,"request");
     if(!record.bytes.empty() && record.bytes.size()!=size)
         return {ErrorCode::incompatible_data,"saved disk geometry differs from immutable base","request"};
@@ -2098,6 +2146,7 @@ Error NativeHardware::InsertLibraryComputerMedia(std::uint8_t unit,const std::st
     // Outgoing and incoming disk can be the same namespace. Restore the
     // freshly published bytes, never the earlier preflight record.
     error=incoming->Read(&record);
+    if(error.ok()) error=ExpectMediaDataLayout(&record,layout);
     // Capture and insertion are separately bounded media phases. The old
     // image stays Frozen/Saved until the next Begin actually changes it.
     const auto insert_deadline=Deadline(clock_,timeouts_.media_io_ms);
@@ -2199,10 +2248,9 @@ Error NativeHardware::PreparePc386Floppies(AdmittedCorePackage* package,
 		if (error.ok() && !floppy.binding.write_protected) {
 			std::unique_ptr<MediaDataFile> file;
 			MediaDiskRecord record;
-			record.identity = identity;
-			record.layout = MediaDataLayout::pc386_floppy;
 			error = MediaDataFile::Open(floppy.data_root, identity, &file);
 			if (error.ok()) error = file->Read(&record);
+			if (error.ok()) error = ExpectMediaDataLayout(&record, MediaDataLayout::pc386_floppy);
 			if (error.ok() && !record.bytes.empty() && record.bytes.size() != floppy.size)
 				error = {ErrorCode::incompatible_data, "saved floppy differs in size from its base", "admission"};
 			if (error.ok()) error = file->CheckWritable();
@@ -2257,6 +2305,7 @@ Error NativeHardware::InsertPc386Floppy(std::uint8_t unit, const std::string& pa
 	record.layout = MediaDataLayout::pc386_floppy;
 	const auto check_record = [&]() {
 		Error checked = file->Read(&record);
+		if (checked.ok()) checked = ExpectMediaDataLayout(&record, MediaDataLayout::pc386_floppy);
 		if (checked.ok() && !record.bytes.empty() && record.bytes.size() != size)
 			checked = {ErrorCode::incompatible_data, "saved floppy differs in size from its base"};
 		return checked;
@@ -2422,10 +2471,10 @@ Error NativeHardware::PrepareInitialComputerMedia(AdmittedCorePackage* package,
 		if (interface.id == generated::FesComputerInterfaceMediaPcxtFloppyWriteID) pcxt_writable = true;
 	}
 	// The DE10 package links its firmware (format 2); the DE25 one uploads it (format 3).
+	// Picked by the writable floppy the machine declares, never by its core id.
 	const bool pcxt = (descriptor.format == 2 || (descriptor.format == 3 && descriptor.rom.role == "firmware")) &&
-		descriptor.core.id == "fes.pcxt-dos" && pcxt_floppy && pcxt_writable;
-	const bool st = descriptor.format == 3 && descriptor.rom.role == "firmware" &&
-		descriptor.core.id == "fes.atari-st" && floppy && writable;
+		pcxt_floppy && pcxt_writable && !floppy;
+	const bool st = descriptor.format == 3 && descriptor.rom.role == "firmware" && floppy && writable && !pcxt_floppy;
 	if ((!st && !pcxt) || descriptor.abi.id != generated::FesComputerABIID)
 		return {ErrorCode::unsupported_interface, "initial disk requires a supported writable floppy", "admission"};
 	MediaDataIdentity identity{descriptor.core.id, request.binding.game_id, request.binding.base_media_id,
@@ -2448,6 +2497,7 @@ Error NativeHardware::PrepareInitialComputerMedia(AdmittedCorePackage* package,
 		return {ErrorCode::invalid_request, "initial disk source digest mismatch", "admission"};
 	error = MediaDataFile::Open(request.data_root, identity, &prepared->file);
 	if (error.ok()) error = prepared->file->Read(&prepared->record);
+	if (error.ok()) error = ExpectMediaDataLayout(&prepared->record, pcxt ? MediaDataLayout::pcxt_floppy : MediaDataLayout::atari_st);
 	if (error.ok() && !prepared->record.bytes.empty() && prepared->record.bytes.size() != request.size)
         error = {ErrorCode::incompatible_data, "saved disk geometry differs from immutable base", "admission"};
 	if (error.ok()) error = prepared->file->CheckWritable();
@@ -2466,7 +2516,9 @@ Error NativeHardware::RefreshInitialComputerMedia(AdmittedCorePackage* package)
 	if (!admitted || !admitted->initial_media_)
 		return {ErrorCode::invalid_request, "initial disk is not prepared", "admission"};
 	auto& prepared = *admitted->initial_media_;
+	const MediaDataLayout layout = prepared.record.layout;
 	Error error = prepared.file->Read(&prepared.record);
+	if (error.ok()) error = ExpectMediaDataLayout(&prepared.record, layout);
 	if (error.ok() && !prepared.record.bytes.empty() && prepared.record.bytes.size() != prepared.base.size())
         error = {ErrorCode::incompatible_data, "saved disk geometry differs from immutable base", "admission"};
 	if (error.ok()) {
@@ -3467,6 +3519,32 @@ Error NativeHardware::MenuBackSlot(std::uint8_t* slot) const
 }
 Error NativeHardware::PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,MenuDisplayInfo* output)
 {
+ return PresentMenuSlotInternal(slot,draw,200,false,output);
+}
+Error NativeHardware::PresentMenuSlotPaced(std::uint8_t slot,std::uint32_t poll_us,MenuDisplayInfo* output)
+{
+ const std::uint32_t clamped=std::max<std::uint32_t>(10,std::min<std::uint32_t>(5000,poll_us));
+ return PresentMenuSlotInternal(slot,MenuDraw{},clamped,true,output);
+}
+Error NativeHardware::PollMenuScanout(MenuDisplayInfo* output)
+{
+ if(!output||!menu_status_.available||menu_unsafe_||!menu_display_)
+  return {ErrorCode::busy,"menu presentation unavailable","menu"};
+ return menu_display_->PollScanout(Deadline(clock_,timeouts_.core_io_ms),output);
+}
+Error NativeHardware::SetCpuHdmiPresenterSuppressed(bool suppressed)
+{
+ if(!menu_status_.session||!menu_display_)return {};
+ return menu_display_->SetPresenterSuppressed(suppressed,Deadline(clock_,timeouts_.core_io_ms));
+}
+Error NativeHardware::SetCpuHdmiScanoutCrop(bool crop_960)
+{
+ if(!menu_status_.session||!menu_display_)
+  return {ErrorCode::unsupported_interface,"CPU HDMI scanout crop unsupported","menu"};
+ return menu_display_->SetScanoutCrop(crop_960,Deadline(clock_,timeouts_.core_io_ms));
+}
+Error NativeHardware::PresentMenuSlotInternal(std::uint8_t slot,const MenuDraw& draw,std::uint32_t poll_us,bool paced_scanout,MenuDisplayInfo* output)
+{
  if(!output||!menu_status_.available||menu_unsafe_||!menu_display_||!menu_window_)
   return {ErrorCode::busy,"menu presentation unavailable","menu"};
  // Scanout is reading the other slot, so a wrong slot is a client error,
@@ -3479,7 +3557,7 @@ Error NativeHardware::PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,Men
  if(draw.blit?!menu_status_.blitter:menu_status_.blitted)
   return {ErrorCode::invalid_request,draw.blit?"menu grant has no blitter":"menu grant takes only lists after its first list","menu"};
  const auto deadline=Deadline(clock_,timeouts_.core_io_ms);
- MenuDisplayInfo info;Error error=menu_display_->ReadInfo(deadline,&info);
+ MenuDisplayInfo info;Error error=paced_scanout?menu_display_->PollScanout(deadline,&info):menu_display_->ReadInfo(deadline,&info);
  // History accumulated before this present is not a reason to reject it.
  const auto baseline=error.ok()?info.underflows:0;
  if(error.ok()&&(!info.enabled||!info.configured||info.pending||info.quiesced||info.faulted||
@@ -3529,7 +3607,8 @@ Error NativeHardware::PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,Men
  if(error.ok())error=menu_display_->Submit(slot,sequence,deadline);
  const auto wait_start=Steady::now();
  while(error.ok()) {
-  error=menu_display_->ReadInfo(deadline,&info);if(!error.ok())break;
+  error=paced_scanout?menu_display_->PollScanout(deadline,&info):menu_display_->ReadInfo(deadline,&info);
+  if(!error.ok())break;
   if(!info.enabled||!info.configured||info.quiesced||info.faulted||
    (info.displayed_sequence!=menu_status_.displayed_sequence&&info.displayed_sequence!=sequence)) {
    error={ErrorCode::io_failed,"menu completion or scanout fault","menu"};break;
@@ -3559,7 +3638,7 @@ Error NativeHardware::PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,Men
    *output=info;return {};
   }
   if(clock_.NowMs()>=deadline){error={ErrorCode::io_failed,"menu display completion timed out","menu"};break;}
-  std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  std::this_thread::sleep_for(std::chrono::microseconds(poll_us));
  }
  return FailMenuPresent(error);
 }

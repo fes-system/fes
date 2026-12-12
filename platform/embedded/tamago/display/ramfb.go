@@ -12,8 +12,9 @@ import (
 	"math/bits"
 	"runtime"
 	"time"
+	"unsafe"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 	"github.com/usbarmory/tamago/dma"
 )
 
@@ -38,6 +39,12 @@ type RAMFB struct{ surface *scanout.Surface }
 type frameWindow struct{ bytes []byte }
 
 func (m frameWindow) Size() uint64 { return uint64(len(m.bytes)) }
+func (m frameWindow) DirectBuffer() (uintptr, uint64) {
+	if len(m.bytes) == 0 {
+		return 0, 0
+	}
+	return uintptr(unsafe.Pointer(&m.bytes[0])), uint64(len(m.bytes))
+}
 func (m frameWindow) Write(offset uint64, src []byte) error {
 	if offset > uint64(len(m.bytes)) || uint64(len(src)) > uint64(len(m.bytes))-offset {
 		return errors.New("ramfb: copy outside reserved window")
@@ -143,6 +150,14 @@ func (fb *RAMFB) Present(frame *image.RGBA) error {
 		return errors.New("ramfb: missing owned surface")
 	}
 	return fb.surface.Present(frame)
+}
+
+// SetBandConverter attaches an optional parallel band converter (such as an
+// smp.Pool) to accelerate RAMFB's underlying scanout.Surface.
+func (fb *RAMFB) SetBandConverter(c scanout.RGBABandConverter) {
+	if fb != nil && fb.surface != nil {
+		fb.surface.SetBandConverter(c)
+	}
 }
 
 // PresentRect copies and publishes the bounded surface-coordinate rectangle rect

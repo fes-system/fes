@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol"
 )
 
 var errMenuInjected = errors.New("menu platform uncertainty")

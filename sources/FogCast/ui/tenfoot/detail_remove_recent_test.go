@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
-// A played ZX81 core entry can be removed from Home without entering its
-// workbench, where an unacknowledged firmware card would intercept input.
+// A played ZX81 core entry can be removed from Home's Continue row without
+// entering its workbench, where an unacknowledged firmware card would intercept input.
 func TestReleaseHomeRecentRemovesDisplayedCoreEntry(t *testing.T) {
 	const targetID, targetTitle = "recent-target-zx81", "A Unique Recent Target"
 	const otherID, otherTitle = "keep-other-zx81", "Z Keep Other Title"
@@ -84,35 +84,18 @@ func TestReleaseHomeRecentRemovesDisplayedCoreEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := filepath.Join(dir, "rooms", installedCoresHomeID+".state.json")
-	if err := os.MkdirAll(filepath.Dir(state), 0755); err != nil {
-		t.Fatal(err)
-	}
-	roomBefore, err := json.MarshalIndent(map[string]string{"focus": "family:zx81", "unrelated": "preserve"}, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	roomBefore = append(roomBefore, '\n')
-	if err := os.WriteFile(state, roomBefore, 0644); err != nil {
-		t.Fatal(err)
-	}
 	cores := &fakeLocalCores{cores: homeFixtureCores()}
 	app := startHomeLoungeOn(t, host, dir, cores, 1280, 720, false)
-	waitFor(t, app, "ZX81 Home with recent", func(s Snapshot) bool {
-		return homeFamilySettled(s) && s.Room.Destination.Kind == rooms.KindFamily && s.Room.Destination.Label == "Sinclair ZX81" && roomHit(s, "recent:1").ID != ""
-	})
+	// Home opens on the GAMES shelf; Up reaches the Continue row, which
+	// leads with the played title.
+	waitFor(t, app, "Continue row", func(s Snapshot) bool { return homeFamilySettled(s) && roomHit(s, "continue:1").ID != "" })
 	app.HandleCommand(CommandFromKey("up"), time.Now())
-	snap := waitFor(t, app, "exact recent target", func(s Snapshot) bool {
-		return s.Room.Destination.Kind == rooms.KindGame && s.Room.Destination.GameID == targetID && s.Room.Destination.Label == targetTitle
+	snap := waitFor(t, app, "Continue target", func(s Snapshot) bool {
+		return homeFamilySettled(s) && s.Room.Destination.Kind == rooms.KindGame && s.Room.Destination.GameID == targetID && s.Room.Destination.Label == targetTitle
 	})
 	if snap.FirmwareCard.Open {
-		t.Fatal("recent navigation opened firmware card")
+		t.Fatal("Home opened the firmware card")
 	}
-	waitFor(t, app, "recent focus persisted", func(Snapshot) bool {
-		data, err := os.ReadFile(state)
-		var room map[string]any
-		return err == nil && json.Unmarshal(data, &room) == nil && room["focus"] == "recent:"+targetID
-	})
 	app.HandleCommand(CommandFromKey("i"), time.Now())
 	snap = waitFor(t, app, "target Details", func(s Snapshot) bool { return s.Detail.Open && s.FocusDetail.Title == targetTitle })
 	if !snap.Detail.RemoveAvailable || snap.FirmwareCard.Open {
@@ -137,19 +120,6 @@ func TestReleaseHomeRecentRemovesDisplayedCoreEntry(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		return len(deleted) == 1 && deleted[0] == targetID && len(catalog) == 1 && catalog[0].ID == otherID
-	})
-	// Returning the selected family through normal navigation also restores
-	// the per-room focus store, which is distinct from tenfoot preferences.
-	waitFor(t, app, "refreshed family", func(s Snapshot) bool {
-		return homeFamilySettled(s) && s.Room.Destination.Label == "Sinclair ZX81"
-	})
-	app.HandleCommand(CommandFromKey("right"), time.Now())
-	waitFor(t, app, "Spectrum family", func(s Snapshot) bool { return s.Room.Destination.Label == "ZX Spectrum" })
-	app.HandleCommand(CommandFromKey("left"), time.Now())
-	waitFor(t, app, "restored ZX81 family", func(s Snapshot) bool { return s.Room.Destination.Label == "Sinclair ZX81" })
-	waitFor(t, app, "original room store", func(Snapshot) bool {
-		data, err := os.ReadFile(state)
-		return err == nil && string(data) == string(roomBefore)
 	})
 	after, err := os.ReadFile(prefs)
 	if err != nil {

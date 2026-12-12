@@ -31,7 +31,7 @@ class QuakeResult(unittest.TestCase):
                             sim/'quake_pc_probe_tb.sv',sim/'quake_pc_probe.sv'],check=True,stdout=subprocess.DEVNULL)
             log = subprocess.check_output([Path(output)/'Vframe_probe_tb'],text=True)
         observed = [line.split() for line in log.splitlines() if line.startswith('QUAKE-ANCHOR ')]
-        self.assertEqual([(r[1],int(r[3])) for r in observed],[('gate',44),('message',45)])
+        self.assertEqual([(r[1],int(r[3])) for r in observed],[('gate',43),('gate',44),('message',45)])
         self.assertEqual(log.count('QUAKE-CONTEXT cs=00a4'),1)
         self.assertEqual(log.count('QUAKE-CPU-STOP cs=00a4'),1)
         self.assertEqual(log.count('QUAKE-DPMI-REQUEST cs=0084'),1)

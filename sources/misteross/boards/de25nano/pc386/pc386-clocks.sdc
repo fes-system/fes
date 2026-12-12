@@ -29,6 +29,14 @@ foreach {label source expected head second} {
         {gp_crossing|request_sync[0]} {gp_crossing|request_sync[1]}
     gp_reply {gp_crossing|reply_payload[23]} 1
         {gp_crossing|reply_sync[0]} {gp_crossing|reply_sync[1]}
+    hdmi_vsync {hdmi_vsync_toggle} 1
+        {hdmi_vsync_sync[0]} {hdmi_vsync_sync[1]}
+    hdmi_line16 {hdmi_line16_toggle} 1
+        {hdmi_line16_sync[0]} {hdmi_line16_sync[1]}
+    cpu_hdmi_owns {cpu_hdmi_owns_scanout} 1
+        {cpu_hdmi_owns_sync[0]} {cpu_hdmi_owns_sync[1]}
+    cpu_hdmi_crop {cpu_hdmi_crop_960} 1
+        {cpu_hdmi_crop_sync[0]} {cpu_hdmi_crop_sync[1]}
 } {
     set launches [get_registers "${base}|${source}"]
     set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]
@@ -153,6 +161,8 @@ foreach {label sources sinks launches_min launches_max captures_min captures_max
 # Yosys netlist's flattened names (system|machine_*: pc386_machine,
 # system|pixel_counts_*: the status counters' pc386_snapshot). Each is a
 # toggle or reset level into a synchronizer, or a bundle held behind one.
+set has_presenter [expr {[get_collection_size [get_registers -nowarn "${base}|system|machine_presenter_sequence_sync[0]"]] > 0}]
+if {$has_presenter} {
 # The machine reset into the pixel clock's reset synchronizer.
 set launches [get_registers "${base}|system|reset"]
 set first_d [get_pins -compatibility_mode -nocase "${base}|system|machine_pixel_reset_sync[0]|d"]
@@ -202,6 +212,17 @@ foreach {label sources sinks} {
     set_max_skew $bundle_max_ns -from $launches -to $captures
     set_max_delay $bundle_max_ns -from $launches -to $captures
     set_min_delay 0.000 -from $launches -to $captures
+}
+} else {
+    foreach pattern {
+        system|machine_presenter_*
+        system|pixel_counts_*
+        system|machine_pixel_reset_sync*
+    } {
+        if {[get_collection_size [get_registers -nowarn "${base}|${pattern}"]] != 0} {
+            error "DE25 pc386 presenter-removed model still contains ${pattern}"
+        }
+    }
 }
 
 # Coherent PCM: the sample is held in the machine clock until the audio clock

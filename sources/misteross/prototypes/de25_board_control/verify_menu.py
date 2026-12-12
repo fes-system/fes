@@ -109,7 +109,7 @@ def main():
     def build_board(label,wrapper):
         obj=out/(label+'-obj')
         run(out,label+'-build',['verilator','--cc','--exe','--build','-j','2','-Wall','-Wno-UNUSEDSIGNAL','-Wno-PINCONNECTEMPTY',
-        '-Wno-DECLFILENAME',
+        '-Wno-DECLFILENAME','-Wno-SYNCASYNCNET',
         '--top-module','menu_board_model',"-GBUILD_ID=128'h"+build,'--Mdir',obj,
         '-I'+str(ROOT/'sources/misteross/cores/fes-common/generated'),'-CFLAGS',
         '-std=c++17 -O2 -I'+str(ROOT/'platform/embedded/firmware/generated'),
@@ -123,7 +123,7 @@ def main():
     assert board.startswith('PASS board menu: 100/74.25 MHz, actual Tenfoot pixels, three frames, owned drain')
     pin_negatives=[]
     for label,anchor,replacement,marker in (
-        ('disconnected-rgb',b'assign HDMI_TX_D = pixel_reset_n ? video_rgb : 24\'d0;',b"assign HDMI_TX_D = 24'd0;",'wrong Tenfoot pixel at FPGA HDMI pins'),
+        ('disconnected-rgb',b'HDMI_TX_D <= visible_request && visible_sync[1] && visible_line && video_active ? video_rgb : 24\'d0;',b"HDMI_TX_D <= 24'd0;",'wrong Tenfoot pixel at FPGA HDMI pins'),
         ('missing-pixel-clock',b'assign HDMI_TX_CLK = pixel_clk;',b"assign HDMI_TX_CLK = 1'b0;",'HDMI output pixel clock differs')):
         assert board_source.count(anchor)==1
         mutant=out/(label+'.v');mutant.write_bytes(board_source.replace(anchor,replacement))

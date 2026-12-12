@@ -95,6 +95,13 @@ ASSIGNMENTS = tuple(("SYNCHRONIZER_IDENTIFICATION", "FORCED_IF_ASYNCHRONOUS", "s
     # on the same reset net. This changes mapping, not the RTL or checks.
     ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "system|cpu_q16"),
 )
+
+
+def assignments(model=None):
+    """Only keep presenter synchronizer assignments on models that retain pc386_presenter."""
+    if selected(model) == CAPTURE_MODEL:
+        return (("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "system|cpu_q16"),)
+    return ASSIGNMENTS
 # Qsys writes this peripheral subsystem for the component. Reviewed against the
 # Spectrum's (a08edf0b...): no SDRAM conduit; the window's master, control
 # slave and bridge (fes_win_cdc) added; one more reset controller, which
@@ -461,7 +468,10 @@ def record_parameters(root, model=None):
                                          sort_keys=True),
                   "x87_present": False, "signoff_findings_review_policy": "de25-pc386-reviewed-signoff-findings-v1"}
     derive = load(root / DERIVE.removeprefix(MISTEROSS), "de25_pc386_record_derive")
-    parameters["loaded_rearm_cycles"] = derive.LOADED_REARM_CYCLES
+    if model == CAPTURE_MODEL:
+        parameters["presenter_removed"] = True
+    else:
+        parameters["loaded_rearm_cycles"] = derive.LOADED_REARM_CYCLES
     if capture := capture_parameters(model):
         parameters["native_capture"] = json.dumps(capture, sort_keys=True)
     if model == DX_MODEL:
@@ -510,6 +520,8 @@ def machine_netlist(sources, derived_files, model=None, cpu=None):
             replaced = dx.cpu_sources(yosys_netlist.CPU_SOURCES, str(work / Path(dx.CPU_UPSTREAM).name))
             swap.update({old: new for old, new in zip(yosys_netlist.CPU_SOURCES, replaced) if old != new})
         drop = {"cores/fes-pc386/rtl/pc386_disk.sv"} if "pc386_de25_ata_paged.sv" in derived_files else set()
+        if "pc386_presenter.sv" not in derived_files:
+            drop |= {"cores/fes-pc386/rtl/pc386_presenter.sv", "cores/fes-pc386/rtl/pc386_snapshot.sv"}
         machine = tuple(swap.get(path, path) for path in sealer.MACHINE_SOURCES if path not in drop) + tuple(added)
         netlist = work / "pc386_system.v"
         includes = (*sealer.INCLUDE_DIRS, "boards/de25nano/pc386/generated")
@@ -529,21 +541,27 @@ def machine_netlist(sources, derived_files, model=None, cpu=None):
     return text.encode(), {"m10k_to_m20k": renamed, "duplicate_attributes_dropped": duplicates}
 
 
-def elaboration(sources, model=None):
+def elaboration(sources, model=None, *, drop_presenter=False):
     """A model's derived machine files (keyed by name, as machine_netlist takes them), the 486DX's derived
     CPU (None for the 486SX) and their records, without running Yosys."""
     model = selected(model)
     derive = board.module(sources, DERIVE, "pc386_selected_derive")
     derived = {}
-    machine, derived["pc386_machine.sv"] = derive.retarget_machine(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_machine.sv"])
-    system, derived["pc386_system.sv"] = derive.retarget_system(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"])
+    machine, derived["pc386_machine.sv"] = derive.retarget_machine(
+        sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_machine.sv"], drop_presenter=drop_presenter)
+    system, derived["pc386_system.sv"] = derive.retarget_system(
+        sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"], drop_presenter=drop_presenter)
     at_core, derived["pc386_at_core.sv"] = derive.retarget_at_core(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_at_core.sv"])
     ata, derived["pc386_ata.sv"] = derive.retarget_ata(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_ata.sv"])
     rtc, derived["pc386_rtc.sv"] = derive.retarget_rtc(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_rtc.sv"])
+    vga, derived["pc386_vga.sv"] = derive.retarget_vga(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_vga.sv"])
+    vga_scanout, derived["pc386_vga_scanout.sv"] = derive.retarget_vga_scanout(
+        sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_vga_scanout.sv"])
     storage, derived["fes_computer_storage.v"] = derive.retarget_storage(
         sources[MISTEROSS + "cores/fes-common/rtl/fes_computer_storage.v"])
     files = {"pc386_machine.sv": machine, "pc386_system.sv": system, "pc386_at_core.sv": at_core,
-             "pc386_ata.sv": ata, "pc386_rtc.sv": rtc, "fes_computer_storage.v": storage,
+             "pc386_ata.sv": ata, "pc386_rtc.sv": rtc, "pc386_vga.sv": vga,
+             "pc386_vga_scanout.sv": vga_scanout, "fes_computer_storage.v": storage,
              "pc386_de25_ata_paged.sv": sources[BOARD + "pc386/pc386_de25_ata_paged.sv"]}
     cpu = None
     if model == DX_MODEL:
@@ -556,9 +574,10 @@ def elaboration(sources, model=None):
         files["pc386_system.sv"], derived["pc386_system_486dx_cpu"] = derive.retarget_system_cpu(system)
         files[DX_READ_CACHE] = sources[BOARD + "pc386/i486dx/" + DX_READ_CACHE]
         cpu, derived[i486dx.CPU_FILE] = i486dx.derive_cpu(sources[MISTEROSS + i486dx.CPU_UPSTREAM])
-    presenter = Path(derive.PRESENTER_UPSTREAM).name
-    files[presenter], derived[presenter] = derive.retarget_presenter_loaded(
-        sources[MISTEROSS + derive.PRESENTER_UPSTREAM])
+    if not drop_presenter:
+        presenter = Path(derive.PRESENTER_UPSTREAM).name
+        files[presenter], derived[presenter] = derive.retarget_presenter_loaded(
+            sources[MISTEROSS + derive.PRESENTER_UPSTREAM])
     return files, cpu, derived
 
 
@@ -570,7 +589,7 @@ def component_files(sources, model=None):
     for name in LOCAL_FILES:
         if name.endswith((".v", ".tcl", ".vh")):
             files[name] = sources[BOARD + "pc386/" + name]
-    machine_files, cpu, derived = elaboration(sources, model)
+    machine_files, cpu, derived = elaboration(sources, model, drop_presenter=(model == CAPTURE_MODEL))
     derive = board.module(sources, BOARD + "pc386/derive.py", "pc386_selected_derive")
     guard = "fes_hps_ddr_guard.v"
     files[guard], derived[guard] = derive.retarget_window_guard(

@@ -71,10 +71,14 @@ inline bool ComputerInterfaceCurrent(const CoreInterface& interface)
 			interface.minor == generated::FesComputerInterfaceMediaSpectrumTapeMinor;
 	return interface.major == 1 && interface.minor == 0;
 }
-// Format 2 is the ROM-less shell. Format 4 links the Coleco BIOS and cartridge.
+// A Coleco shell is one that declares the Coleco CPU bus, whatever its core
+// id. Format 2 is the ROM-less shell. Format 4 links the BIOS and cartridge.
 inline bool ColecoVideoShell(const CoreDescriptor& descriptor)
 {
-	if (descriptor.core.id != "fes.coleco") return false;
+	bool bus = false;
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == "fes.expansion.coleco-bus") bus = true;
+	if (!bus) return false;
 	if (descriptor.format == 2) return true;
 	// The linked shell carries the BIOS and one 16 KiB cartridge.
 	return descriptor.format == 4 && descriptor.roms.size() == 2 &&

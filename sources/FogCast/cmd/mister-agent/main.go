@@ -18,31 +18,32 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/agent"
-	"github.com/DeanoC/FogCast/internal/agentconfig"
-	"github.com/DeanoC/FogCast/internal/appliancedata"
-	"github.com/DeanoC/FogCast/internal/applianceupdate"
-	"github.com/DeanoC/FogCast/internal/buildinputs"
-	"github.com/DeanoC/FogCast/internal/kitmemory"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/agent"
+	"github.com/fes-system/fes/sources/software/internal/agentconfig"
+	"github.com/fes-system/fes/sources/software/internal/appliancedata"
+	"github.com/fes-system/fes/sources/software/internal/applianceupdate"
+	"github.com/fes-system/fes/sources/software/internal/buildinputs"
+	"github.com/fes-system/fes/sources/software/internal/kitmemory"
 
-	"github.com/DeanoC/FogCast/internal/discovery"
-	"github.com/DeanoC/FogCast/internal/flightdiag"
-	"github.com/DeanoC/FogCast/internal/hidkeys"
-	"github.com/DeanoC/FogCast/internal/httpapi"
-	"github.com/DeanoC/FogCast/internal/input"
-	"github.com/DeanoC/FogCast/internal/kitcontent"
-	"github.com/DeanoC/FogCast/internal/kitlease"
-	"github.com/DeanoC/FogCast/internal/kitpackages"
-	"github.com/DeanoC/FogCast/internal/localcores"
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/internal/discovery"
+	"github.com/fes-system/fes/sources/software/internal/flightdiag"
+	"github.com/fes-system/fes/sources/software/internal/hidkeys"
+	"github.com/fes-system/fes/sources/software/internal/httpapi"
+	"github.com/fes-system/fes/sources/software/internal/input"
+	"github.com/fes-system/fes/sources/software/internal/joymatrix"
+	"github.com/fes-system/fes/sources/software/internal/kitcontent"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/internal/kitpackages"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
 
-	"github.com/DeanoC/FogCast/internal/misterruntime"
-	"github.com/DeanoC/FogCast/internal/sessiondisplayipc"
-	"github.com/DeanoC/FogCast/internal/targetcache"
-	"github.com/DeanoC/FogCast/internal/version"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/misterruntime"
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
+	"github.com/fes-system/fes/sources/software/internal/targetcache"
+	"github.com/fes-system/fes/sources/software/internal/version"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
@@ -308,6 +309,7 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 		if status.ActivePackage != nil {
 			observation.CoreID = status.ActivePackage.Descriptor.Core.ID
 			observation.PackageID = status.ActivePackage.PackageID
+			observation.Matrix = joymatrix.Declared(status.ActivePackage.Descriptor.Interfaces)
 		}
 		observation.Generation = *status.Generation
 	}

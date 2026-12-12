@@ -61,6 +61,11 @@ func (a *App) SetPreferenceStore(store PreferenceStore) error {
 	a.setReducedMotionLocked(prefs.ReducedMotion, false)
 	a.status = status
 	a.setSurroundLocked(prefs.Surround == nil || *prefs.Surround, false)
+	a.setCpuHdmiModeLocked(prefs.CpuHdmiMode, false)
+	a.setCpuHdmiCRTLocked(prefs.CpuHdmiCRT, false)
+	a.setCpuHdmiScaleLocked(prefs.CpuHdmiScale, false)
+	a.kitName = normalizeKitName(prefs.KitName)
+	a.publishKitNameLocked()
 	return nil
 }
 

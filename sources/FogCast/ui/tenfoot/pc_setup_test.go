@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func TestFirstRunIncludesPCFamiliesAtSupportedSizes(t *testing.T) {
@@ -66,7 +66,7 @@ func assertSetupFamilyLabels(t *testing.T, snap Snapshot, labels []string) {
 			}
 			found = true
 			weight := gfx.WeightRegular
-			if op.Bold {
+			if op.Face == gfx.WeightBold {
 				weight = gfx.WeightBold
 			}
 			w := gfx.MeasureTextWeight(op.Text, op.Size, weight)

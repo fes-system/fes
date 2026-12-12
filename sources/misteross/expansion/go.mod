@@ -1,3 +1,3 @@
-module github.com/DeanoC/misteross/expansion
+module github.com/fes-system/fes/sources/fpga/expansion
 
 go 1.26.5

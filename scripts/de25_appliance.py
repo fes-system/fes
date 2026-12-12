@@ -177,10 +177,16 @@ def export_artifacts(root, directory, output):
                                cwd=scratch, check=True, stdout=subprocess.DEVNULL)
                 if digest(appliance.regular(binaries / name)) != expected[name]:
                     raise ValueError('DE25 factory exported executable differs: ' + name)
+            # Carry the factory bundle's licence notice when its image ships one.
+            subprocess.run(['debugfs', '-R', 'dump ' + image_artifacts.SHIPPED_NOTICE + ' notice.txt', str(rootfs)],
+                           cwd=scratch, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            notice = scratch / 'notice.txt'
+            notice = notice if notice.is_file() and notice.stat().st_size > 0 else None
             packed = scratch / 'artifacts'
             image_artifacts.pack(binaries, packages[0]['directory'], packages[0]['selection_path'],
                                  selected.artifacts['provenance']['fogcast'],
-                                 selected.artifacts['provenance']['runtime'], packed, board=BOARD)
+                                 selected.artifacts['provenance']['runtime'], packed, board=BOARD,
+                                 notice=notice)
             manifest = json.loads((packed / 'artifacts.json').read_text())
             manifest.update(source_image_sha256=provenance.rootfs_sha256,
                             source_factory_receipt_sha256=provenance.image_receipt_sha256,
@@ -194,7 +200,7 @@ def export_artifacts(root, directory, output):
         return manifest
 
 
-def card_inputs(root, selection, vendor_boot, scratch, release, bootstrap, config, launcher):
+def card_inputs(root, selection, vendor_boot, scratch, release, bootstrap, config, launcher, *, pr_bl31_bundle=None):
     if not isinstance(selection, Factory) or vendor_boot is None:
         raise ValueError('DE25 card requires its selected factory and --vendor-boot')
     base, _, _, media = modules(root)
@@ -210,17 +216,27 @@ def card_inputs(root, selection, vendor_boot, scratch, release, bootstrap, confi
         shutil.copyfile(source, kernel / name)
         if digest(kernel / name) != selection.receipt['files']['kernel/' + name]:
             raise ValueError('DE25 kernel changed during card snapshot')
-    base.owner.selected_kernel(kernel)
+    kernel_record = base.owner.selected_kernel(kernel)
+    pr_copy = None
+    pr_record = None
+    if pr_bl31_bundle is not None:
+        base.owner.selected_pr_bl31_bundle(pr_bl31_bundle, kernel_record)
+        pr_copy = scratch / 'pr-bl31-bundle'
+        shutil.copytree(pr_bl31_bundle, pr_copy)
+        pr_record = base.owner.selected_pr_bl31_bundle(pr_copy, kernel_record)
     idle = scratch / 'idle.rbf'
     shutil.copyfile(appliance.regular(selection.idle), idle)
     idle_name = selection.idle.relative_to(selection.directory).as_posix()
     if digest(idle) != selection.receipt['files'][idle_name]:
         raise ValueError('DE25 factory idle changed during card snapshot')
     inputs = media.Inputs(release.image, bootstrap.image, release.manifest, idle,
-                          kernel, vendor_copy, config, launcher)
+                          kernel, vendor_copy, config, launcher, pr_bl31_bundle=pr_copy)
     bindings = {'board': BOARD, 'kernel_sha256': digest(kernel / 'Image'),
                 'owner_dtb_sha256': digest(kernel / 'de25-owner.dtb'),
                 'vendor_boot': {p.relative_to(vendor_copy).as_posix(): digest(p)
                                 for p in vendor_copy.rglob('*') if p.is_file()},
                 'idle_sha256': digest(idle), 'factory_receipt_sha256': digest(selection.directory / 'factory.json')}
+    if pr_record is not None:
+        bindings['pr_bl31_fix'] = base.owner.pr_bl31_summary(pr_record, pr_copy)
+        bindings['uboot_itb_sha256'] = digest(pr_copy / 'u-boot.itb')
     return inputs, bindings

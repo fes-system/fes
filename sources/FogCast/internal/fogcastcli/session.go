@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/DeanoC/FogCast/host"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/host"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type hostSession struct {

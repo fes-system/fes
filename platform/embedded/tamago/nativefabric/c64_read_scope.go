@@ -4,9 +4,9 @@ package nativefabric
 import (
 	"errors"
 
-	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/maccontrol"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
 )
 
 // observeC64Scope compares two independently owned generations. Acquisition,
@@ -89,9 +89,17 @@ func c64LiveMailboxWord(value uint32) bool {
 	// Live chunk words and picker registers use their own bounded BSP ports.
 	// Execution, initial ROM upload and unbatched media data stay contained.
 	switch (value & cg.FesComputerOpcodeMask) >> 24 {
-	case cg.FesComputerOpcodeKeyboardHid, cg.FesComputerOpcodeControllerButtons,
+	case cg.FesComputerOpcodeKeyboardHid, cg.FesComputerOpcodeKeyboardEvent,
+		cg.FesComputerOpcodeKeyboardStatus, cg.FesComputerOpcodeControllerButtons,
 		cg.FesComputerOpcodeMouseRelative, cg.FesComputerOpcodeMediaInfo,
-		cg.FesComputerOpcodeMediaBegin, cg.FesComputerOpcodeMediaCommit:
+		cg.FesComputerOpcodeMediaBegin, cg.FesComputerOpcodeMediaCommit,
+		cg.FesComputerOpcodeMediaEject, cg.FesComputerOpcodeMediaSnapshotInfo,
+		cg.FesComputerOpcodeMediaSnapshotControl, cg.FesComputerOpcodeMediaSnapshotChunk,
+		cg.FesComputerOpcodeMediaSnapshotData, cg.FesComputerOpcodeDiskInfo,
+		cg.FesComputerOpcodeDiskControl, cg.FesComputerOpcodeDiskCommit,
+		cg.FesComputerOpcodeDiskDirty, cg.FesComputerOpcodeDataInfo,
+		cg.FesComputerOpcodeDataControl, cg.FesComputerOpcodeDataRead,
+		cg.FesComputerOpcodeDataWrite, cg.FesComputerOpcodeWallClock:
 		return true
 	}
 	return false

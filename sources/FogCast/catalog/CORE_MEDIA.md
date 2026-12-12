@@ -81,3 +81,15 @@ household BIOS must explicitly select their BIOS for the title again.
 Favorites and play history are owned by libraryuser and keyed by stable GameID.
 Catalog migration and selection preserve that identity. Service, API, CLI, and
 runtime media delivery are separate consumers of these catalog interfaces.
+
+Schema 29 adds `core_media_imports`, the last import time of each object. Every
+local import, including a reimport of existing bytes, refreshes it; rows
+cascade with their object. Objects from before version 29 have no row.
+
+`MediaStorage` reads object and byte totals, the unused share, and the catalog
+file's page total and free pages in one read transaction. `RemoveUnusedMedia`
+deletes, under the writer transaction, every object that nothing references
+(`mediaUnreferenced`, the same rule remote-cache cleanup uses) and that was not
+imported within `UnusedMediaGrace` (15 minutes), so bytes imported for a title
+that is still being created survive. SQLite keeps the freed pages for later
+imports; the file does not shrink.

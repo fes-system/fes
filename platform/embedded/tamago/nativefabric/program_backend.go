@@ -8,16 +8,22 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"sync"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
+
+// MaxProgramEntries bounds the combined core + shared user library catalog
+// loaded into native Tenfoot RAM at startup.
+const MaxProgramEntries = 256
 
 // ProgramEntry binds a UI identifier to a platform-selected retained request.
 // Display names grant no compatibility, display, input or media capability.
 type ProgramEntry struct {
 	ID, Title string
+	System    string
 	Request   packagestore.Request
 }
 
@@ -54,10 +60,30 @@ type ProgramBackend struct {
 	catalogBytes  int
 	stagedError   error
 	c64Disks      *ProgramC64DiskSet
+	pendingMu     sync.Mutex
+	pendingLaunch *pendingMenuLaunch
+}
+
+func (b *ProgramBackend) hasPendingLaunch() bool {
+	if b == nil {
+		return false
+	}
+	b.pendingMu.Lock()
+	defer b.pendingMu.Unlock()
+	return b.pendingLaunch != nil
+}
+
+func (b *ProgramBackend) hasQueuedLaunch() bool {
+	if b == nil {
+		return false
+	}
+	b.pendingMu.Lock()
+	defer b.pendingMu.Unlock()
+	return b.pendingLaunch != nil && !b.pendingLaunch.started
 }
 
 func NewProgramBackend(service *ProgramService, entries []ProgramEntry) (*ProgramBackend, error) {
-	if service == nil || service.state == nil || len(entries) > 32 {
+	if service == nil || service.state == nil || len(entries) > MaxProgramEntries {
 		return nil, errors.New("native program backend: ready service and bounded catalog required")
 	}
 	b := &ProgramBackend{service: service}
@@ -118,6 +144,7 @@ func (b *ProgramBackend) snapshot() map[string]any {
 		pkg := &hostclient.SessionCorePackage{CoreID: v.Identity.CoreID, PackageID: v.Identity.PackageID, Generation: v.Generation, ROMLink: b.romLink, ABI: hostclient.SessionCoreABI{ID: v.Identity.ABI, Major: v.Identity.Major, Minor: v.Identity.Minor}}
 		wire["core_package"] = pkg
 		b.describeC64Disk(v, pkg, wire)
+		b.describeStandardMedia(v, wire)
 	}
 	return wire
 }
@@ -149,6 +176,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	path := r.URL.Path
+	if response, handled, err := b.mediaRequest(r); handled {
+		return response, err
+	}
 	if response, handled, err := b.c64DiskRequest(r); handled {
 		return response, err
 	}
@@ -163,12 +193,42 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 			b.viewMu.RLock()
 			games := make([]hostclient.Game, 0, len(b.entries))
 			for _, e := range b.entries {
-				games = append(games, hostclient.Game{ID: e.ID, Title: e.Title, System: "native", Execution: "fpga_native", State: "available", RootOnline: true, Launchable: true})
+				sys := e.System
+				if sys == "" {
+					sys = "native"
+				}
+				games = append(games, hostclient.Game{ID: e.ID, Title: e.Title, System: sys, Execution: "fpga_native", State: "available", RootOnline: true, Launchable: true})
 			}
 			b.viewMu.RUnlock()
 			return programResponse(r, 200, map[string]any{"games": games})
 		case "/api/v1/platforms":
-			return programResponse(r, 200, map[string]any{"platforms": []any{}})
+			b.viewMu.RLock()
+			counts := map[string]int{}
+			for _, e := range b.entries {
+				if e.System != "" {
+					counts[e.System]++
+				}
+			}
+			b.viewMu.RUnlock()
+			if len(counts) == 0 {
+				return programResponse(r, 200, map[string]any{"platforms": []any{}})
+			}
+			ids := make([]string, 0, len(counts))
+			for id := range counts {
+				ids = append(ids, id)
+			}
+			sort.Strings(ids)
+			platforms := make([]hostclient.Platform, 0, len(ids))
+			for _, id := range ids {
+				platforms = append(platforms, hostclient.Platform{
+					ID:         id,
+					Label:      coreDisplayTitle("fes."+id, id),
+					GameCount:  counts[id],
+					Online:     true,
+					Launchable: true,
+				})
+			}
+			return programResponse(r, 200, map[string]any{"platforms": platforms})
 		case "/api/v1/library/collections":
 			return programResponse(r, 200, map[string]any{"collections": []any{}})
 		case "/api/v1/library/edition-preferences":
@@ -215,6 +275,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	v := b.service.Status()
 	if path == "/api/v1/session/launch" {
+		if b.hasQueuedLaunch() {
+			return programError(r, 409, "BUSY", "a deferred launch is already pending")
+		}
 		if b.inputFault != nil {
 			return programError(r, 409, "INPUT_UNAVAILABLE", b.inputFault.Error())
 		}

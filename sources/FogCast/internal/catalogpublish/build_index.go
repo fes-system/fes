@@ -12,12 +12,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/DeanoC/FogCast/appliance/software"
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/theme"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/appliance/software"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 func (p *publisher) buildIndex(spec Spec, publishedAt string) (corecatalog.IndexV2, error) {
@@ -246,6 +246,8 @@ func (p *publisher) buildFCore(c CoreSpec, iconRef *corecatalog.BlobRef, media c
 		Standing:     corecatalog.CoreStanding(strings.TrimSpace(c.Standing)),
 		ReleaseScope: corecatalog.ReleaseScope(strings.TrimSpace(c.ReleaseScope)),
 		Presentation: c.Presentation,
+		Source:       c.Source,
+		Credits:      c.Credits,
 		Version:      version,
 		License:      strings.TrimSpace(c.License),
 		Homepage:     strings.TrimSpace(c.Homepage),
@@ -330,6 +332,8 @@ func (p *publisher) buildMiSTerRecipeCore(c CoreSpec, iconRef *corecatalog.BlobR
 		Standing:     corecatalog.CoreStanding(strings.TrimSpace(c.Standing)),
 		ReleaseScope: corecatalog.ReleaseScope(strings.TrimSpace(c.ReleaseScope)),
 		Presentation: c.Presentation,
+		Source:       c.Source,
+		Credits:      c.Credits,
 		Version:      strings.TrimSpace(c.Version),
 		License:      strings.TrimSpace(c.License),
 		Homepage:     strings.TrimSpace(c.Homepage),

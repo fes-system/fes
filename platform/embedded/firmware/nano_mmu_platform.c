@@ -108,6 +108,32 @@ static void report(const char *phase)
 #ifdef FES_NANO_CPU_JITTER
 int fes_nano_boot_jitter(void);
 #endif
+#if defined(FES_NANO_WORKER_CPUS) && FES_NANO_WORKER_CPUS
+void fes_nano_mmu_platform_secondary_boot(uint32_t flags)
+{
+    (void)flags;
+    dsbsy();
+    if(GET_EL(read_current_el())!=MODE_EL3 || mmu.stage!=FES_MMU_ACTIVE ||
+       fes_nano_platform_worker_cpu_self_authorized()!=1) {
+        for(;;) {
+            wfe();
+        }
+    }
+    tlbialle3();
+    dsbsy();
+    isb();
+    write_mair_el3(FES_NANO_MMU_MAIR);
+    write_tcr_el3(FES_NANO_MMU_TCR);
+    write_ttbr0_el3((uintptr_t)fes_nano_mmu_root);
+    dsbsy();
+    isb();
+    uint64_t sctlr=(read_sctlr_el3() & ~(SCTLR_EE_BIT | SCTLR_SA_BIT | SCTLR_A_BIT)) |
+        FES_NANO_MMU_SET | SCTLR_I_BIT;
+    write_sctlr_el3(sctlr);
+    isb();
+    dsbsy();
+}
+#endif
 
 int fes_nano_mmu_platform_boot(void)
 {

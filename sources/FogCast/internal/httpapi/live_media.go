@@ -5,7 +5,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type liveMediaController interface {
@@ -15,6 +15,8 @@ type liveMediaController interface {
 
 func registerLiveMediaRoutes(mux *http.ServeMux, token string, controller DevelopmentController) {
 	mux.Handle("/v1/session/display", authenticate(token, exactMethod(http.MethodPost, sessionDisplayHandler(controller))))
+	mux.Handle("/v1/session/cpu-hdmi", authenticate(token, exactMethod(http.MethodPost, cpuHdmiHandler(controller))))
+	mux.Handle("/v1/session/hdmi-pr-shell", authenticate(token, hdmiPrShellHandler(controller)))
 	mux.Handle("/v1/development/live-media", authenticate(token, exactMethod(http.MethodPost, replaceLiveMediaHandler(controller))))
 	mux.Handle("/v1/development/clear-media", authenticate(token, exactMethod(http.MethodPost, clearLiveMediaHandler(controller))))
 }
@@ -40,7 +42,7 @@ func replaceLiveMediaHandler(controller DevelopmentController) http.Handler {
 			writeAPIError(w, statusForError(apiErr.Code), apiErr)
 			return
 		}
-		writeJSON(w, http.StatusOK, status)
+		writeStatus(w, r, status)
 	})
 }
 
@@ -65,6 +67,6 @@ func clearLiveMediaHandler(controller DevelopmentController) http.Handler {
 			writeAPIError(w, statusForError(apiErr.Code), apiErr)
 			return
 		}
-		writeJSON(w, http.StatusOK, status)
+		writeStatus(w, r, status)
 	})
 }

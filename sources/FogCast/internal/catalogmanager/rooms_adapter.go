@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/internal/systems"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // RoomsAdapter bridges Manager and kit state to the rooms.CatalogService interface.
@@ -42,7 +42,7 @@ func (a *RoomsAdapter) RecordInstalledCores(ctx context.Context, installed map[s
 		return
 	}
 	a.Manager.RefreshSources(ctx)
-	_ = a.Manager.RecordInstalledCores(installed, platform)
+	_ = a.Manager.RecordInstalledCores(ctx, installed, platform)
 }
 
 func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.CatalogSnapshot, error) {
@@ -77,7 +77,7 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 		}
 	}
 	if refresh && capabilitiesAvailable {
-		_ = a.Manager.RecordInstalledCores(installedCores, caps.Platform)
+		_ = a.Manager.RecordInstalledCores(ctx, installedCores, caps.Platform)
 	}
 	installedRooms := map[string]rooms.Pack{}
 	if a.Manager.roomsDir != "" {
@@ -112,9 +112,9 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 		CanRemoveCore:     a.RemoveCoreByID != nil,
 		CanOnboardFolders: a.DetectFolders != nil && a.AddFolder != nil,
 		Sources:           make([]rooms.CatalogSourceItem, 0, len(states)),
-		Cores:         make([]rooms.CatalogCoreItem, 0),
-		Rooms:         make([]rooms.CatalogPackItem, 0),
-		Themes:        make([]rooms.CatalogPackItem, 0),
+		Cores:             make([]rooms.CatalogCoreItem, 0),
+		Rooms:             make([]rooms.CatalogPackItem, 0),
+		Themes:            make([]rooms.CatalogPackItem, 0),
 	}
 
 	for _, st := range states {
@@ -149,6 +149,10 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 			if c.Artifact.Kind == corecatalog.ArtifactMiSTerRBFRecipe {
 				size = c.Artifact.RBFSize
 			}
+			var source corecatalog.SourceV2
+			if c.Source != nil {
+				source = *c.Source
+			}
 			snap.Cores = append(snap.Cores, rooms.CatalogCoreItem{
 				SourceID:           st.Source.ID,
 				CoreID:             c.CoreID,
@@ -162,6 +166,12 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 				Standing:           standing,
 				Version:            c.Version,
 				License:            c.License,
+				Homepage:           c.Homepage,
+				SourceRepo:         source.Repo,
+				SourceCommit:       source.Commit,
+				UpstreamRepo:       source.UpstreamRepo,
+				UpstreamCommit:     source.UpstreamCommit,
+				Credits:            c.Credits,
 				Size:               size,
 				SupportsSaves:      c.MediaProfile.SupportsSaves,
 				RequiresMedia:      c.MediaProfile.RequiresMedia,

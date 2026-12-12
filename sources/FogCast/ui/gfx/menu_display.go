@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/menudisplay"
+	"github.com/fes-system/fes/sources/software/ui/menudisplay"
 )
 
 // MenuPresenter is the runtime menu client a MenuDisplay submits to.
@@ -131,6 +131,28 @@ func (d *MenuDisplay) SetTraceSink(sink func(MenuPresentTrace)) {
 	d.mu.Unlock()
 }
 
+// MenuPresentAck is one frame the runtime acknowledged as presented on the
+// current binding. Probe is a present sent by a status probe, which is how a
+// scanout-loss recovery or an unchanged frame reaches the runtime.
+type MenuPresentAck struct {
+	Seq               uint64
+	Generation        uint64
+	DisplayedSequence uint64
+	Probe             bool
+}
+
+// SetPresentAckSink receives one MenuPresentAck per acknowledged present,
+// from both the ordinary and the probe paths. It is called on the worker
+// goroutine without the display lock and must not block. nil disables it.
+func (d *MenuDisplay) SetPresentAckSink(sink func(MenuPresentAck)) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.presentAckSink = sink
+	d.mu.Unlock()
+}
+
 type menuSessionBinding struct {
 	packageID      string
 	coreGeneration uint64
@@ -182,6 +204,7 @@ const (
 type MenuDisplay struct {
 	*Software
 	traceSink                   func(MenuPresentTrace)
+	presentAckSink              func(MenuPresentAck)
 	client                      MenuPresenter
 	frames                      chan queuedMenuFrame
 	ctx                         context.Context

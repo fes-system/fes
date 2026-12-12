@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/gfx"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 // SetMenuDisplay connects physical presentation to the session controls. The
@@ -320,6 +320,7 @@ func (a *App) beginSessionDisplayLocked(target protocol.SessionDisplay, openTape
 			}
 			a.finishRoomSessionResumeLocked()
 		}
+		a.syncCpuHdmiLocked()
 		a.kickSessionPollLocked()
 	}()
 }
@@ -330,6 +331,9 @@ func (a *App) invalidateSessionDisplayLocked() {
 	a.sessionDisplayNonHandoff = false
 	a.sessionDisplay = protocol.SessionDisplayClosed
 	a.surroundFailed = false
+	a.cpuHdmiAppliedKey = ""
+	a.cpuHdmiFailed = false
+	a.cpuHdmiResync = false
 	a.displaySurroundOverride = nil
 	a.sessionDisplayUncertain = false
 	a.sessionDisplayBinding = hostclient.SessionResult{}

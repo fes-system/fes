@@ -35,6 +35,7 @@ constexpr const char* kFirmware = "fes-runtime-core.rbf";
 constexpr const char* kPersonaOverlay = "fes-runtime-persona";
 constexpr const char* kPersonaFirmware = "fes-runtime-persona.rbf";
 constexpr const char* kStaticContract = "de25-cold-persona-retained-v1";
+constexpr const char* kPersistentShellContract = "de25-hdmi-pr-shell-v1";
 constexpr std::uint64_t kMaximum = 32u * 1024u * 1024u;
 struct Fd {
     int n;
@@ -152,14 +153,17 @@ std::vector<unsigned char> De25ProgrammingOverlay(De25OverlayProfile profile) {
         profile != De25OverlayProfile::allocated_scanout &&
         profile != De25OverlayProfile::allocated_scanout_window &&
         profile != De25OverlayProfile::static_expansion_base &&
-        profile != De25OverlayProfile::static_expansion_persona) return {};
+        profile != De25OverlayProfile::static_expansion_persona &&
+        profile != De25OverlayProfile::persistent_hdmi_pr_base) return {};
     // FDT v17, one fragment targeting the vendor's existing SDM-managed region.
     const char names[] = "target-path\0firmware-name\0config-complete-timeout-us\0";
     const char compatible[] = "compatible";
     const char partial[] = "partial-fpga-config";
     const bool window = profile == De25OverlayProfile::allocated_scanout_window;
     const bool scanout = profile == De25OverlayProfile::allocated_scanout || window;
-    const bool base = profile == De25OverlayProfile::static_expansion_base;
+    const bool static_base = profile == De25OverlayProfile::static_expansion_base;
+    const bool persistent_base = profile == De25OverlayProfile::persistent_hdmi_pr_base;
+    const bool base = static_base || persistent_base;
     const bool persona = profile == De25OverlayProfile::static_expansion_persona;
     std::vector<unsigned char> tree;
     Node(tree, ""); Node(tree, "fragment@0");
@@ -172,8 +176,10 @@ std::vector<unsigned char> De25ProgrammingOverlay(De25OverlayProfile profile) {
     }
     if (scanout || base) {
         Node(tree, "scanout");
-        Property(tree, sizeof(names) - 1,
-                 base ? "fes,de25-linux-static-expansion" : "fes,de25-linux-dma-scanout");
+        const char* compat = "fes,de25-linux-dma-scanout";
+        if (static_base) compat = "fes,de25-linux-static-expansion";
+        else if (persistent_base) compat = "fes,de25-linux-hdmi-pr-shell";
+        Property(tree, sizeof(names) - 1, compat);
         Word(tree, 2);
     }
     if (window) {
@@ -210,6 +216,10 @@ public:
     std::array<std::uint8_t, 32> persona_digest{};
     std::uint64_t persona_size = 0;
     bool persona_known = false, static_capable = false;
+    bool persistent_shell_capable = false, persistent_shell_active = false, active_slot_frozen = false;
+    std::string active_base_sha256, active_control_build_id;
+    std::uint32_t active_persona_id = 0;
+    std::uint64_t hot_swap_count = 0;
     Fd lease;
     Error lease_error;
     bool poisoned = false, configuration_known = false, kernel_known = false, search_owned = false;
@@ -299,6 +309,7 @@ public:
             Sha256 hash; hash.Update(data.data(), data.size());
             if (Sha256Hex(hash.Final()) != expected) return Failure("running kernel differs from programming receipt");
             static_capable = field("static_expansion_contract") == kStaticContract;
+            persistent_shell_capable = field("hdmi_pr_shell_contract") == kPersistentShellContract;
             kernel_known = true;
         }
         if (!SearchExact(search, search_owned ? firmware : "")) {
@@ -703,10 +714,30 @@ public:
         }
         return {};
     }
+    Error ApplyChildPersonaOverlay(int overlays, std::uint64_t deadline) {
+        auto error = SetSearch(firmware);
+        // SetSearch may have changed the parameter even on a short/error write.
+        if (!error.ok()) return error;
+        search_owned = true;
+        if (Create(overlays, kPersonaOverlay)) return SystemError("create initial persona configuration");
+        Fd dir(openat(overlays, kPersonaOverlay, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+        Fd dtbo(dir.n < 0 ? -1 : openat(dir.n, "dtbo", O_WRONLY | O_CLOEXEC | O_NOFOLLOW));
+        if (dtbo.n < 0) return SystemError("open initial persona configuration attribute");
+        error = Check(deadline); if (!error.ok()) return error;
+        const auto blob = De25ProgrammingOverlay(De25OverlayProfile::static_expansion_persona);
+        const auto submitted = Submit(dtbo, blob, deadline);
+        if (!submitted.error.ok()) return submitted.error;
+        if (!Exact(config + "/device-tree/overlays/" + kPersonaOverlay + "/status", "applied") ||
+            !Exact(state, "operating")) return Failure("initial persona completion/status is uncertain");
+        persona_known = true;
+        return RestoreSearch();
+    }
     Error ApplyInitialPersona(std::uint64_t deadline) {
         auto error = Check(deadline); if (!error.ok()) return error;
-        if (!configuration_known || persona_known ||
-            configured_overlay != De25ProgrammingOverlay(De25OverlayProfile::static_expansion_base))
+        const bool allowed_base =
+            configured_overlay == De25ProgrammingOverlay(De25OverlayProfile::static_expansion_base) ||
+            configured_overlay == De25ProgrammingOverlay(De25OverlayProfile::persistent_hdmi_pr_base);
+        if (!configuration_known || persona_known || !allowed_base)
             return Failure("initial persona requires this context's fresh static base");
         Fd overlays(open((config + "/device-tree/overlays").c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
         Fd fw(open(firmware.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
@@ -720,33 +751,95 @@ public:
         if (error.ok()) error = VerifyPayload(fw.n, kPersonaFirmware, persona_size, persona_digest, deadline);
         if (error.ok()) error = PersonaFallbacks();
         if (!error.ok()) return error;
-        error = SetSearch(firmware);
-        // SetSearch may have changed the parameter even on a short/error write.
+        return ApplyChildPersonaOverlay(overlays.n, deadline);
+    }
+    Error HotSwapPersona(const Artifact& persona, const std::string& expected_sha256, std::uint64_t deadline) {
+        auto error = Check(deadline); if (!error.ok()) return error;
+        if (!configuration_known || !persistent_shell_active || !persona_known ||
+            configured_overlay != De25ProgrammingOverlay(De25OverlayProfile::persistent_hdmi_pr_base))
+            return Failure("hot-swap requires an active persistent HDMI+PR shell");
+        Fd overlays(open((config + "/device-tree/overlays").c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+        Fd fw(open(firmware.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+        struct stat directory{}; bool exists = false;
+        if (overlays.n < 0 || !DirectoryIsExclusive(overlays.n, &exists, true) || !exists ||
+            fw.n < 0 || fstat(fw.n, &directory) || directory.st_uid != geteuid() ||
+            (directory.st_mode & 07777) != 0700)
+            return Failure("hot-swap configuration or staging ownership differs");
+        error = VerifyOwned(overlays.n, fw.n, kOverlay, kFirmware, configured_overlay,
+                            programmed_size, programmed_digest, deadline);
+        if (error.ok())
+            error = VerifyOwned(overlays.n, fw.n, kPersonaOverlay, kPersonaFirmware,
+                                De25ProgrammingOverlay(De25OverlayProfile::static_expansion_persona),
+                                persona_size, persona_digest, deadline);
+        if (error.ok()) error = PersonaFallbacks();
         if (!error.ok()) return error;
-        search_owned = true;
-        if (Create(overlays.n, kPersonaOverlay)) return SystemError("create initial persona configuration");
-        Fd dir(openat(overlays.n, kPersonaOverlay, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
-        Fd dtbo(dir.n < 0 ? -1 : openat(dir.n, "dtbo", O_WRONLY | O_CLOEXEC | O_NOFOLLOW));
-        if (dtbo.n < 0) return SystemError("open initial persona configuration attribute");
-        error = Check(deadline); if (!error.ok()) return error;
-        const auto blob = De25ProgrammingOverlay(De25OverlayProfile::static_expansion_persona);
-        const auto submitted = Submit(dtbo, blob, deadline);
-        if (!submitted.error.ok()) return submitted.error;
-        if (!Exact(config + "/device-tree/overlays/" + kPersonaOverlay + "/status", "applied") ||
-            !Exact(state, "operating")) return Failure("initial persona completion/status is uncertain");
-        persona_known = true;
-        return RestoreSearch();
+        if (Remove(overlays.n, kPersonaOverlay))
+            return SystemError("remove outgoing PR persona overlay");
+        persona_known = false;
+        persona_size = 0;
+        if (unlinkat(fw.n, kPersonaFirmware, 0))
+            return SystemError("unlink outgoing PR persona firmware");
+        bool copied = false;
+        error = CopyFirmware(fw.n, kPersonaFirmware, persona, deadline, expected_sha256,
+                             &persona_digest, &copied);
+        if (!error.ok()) return error;
+        persona_size = persona.size();
+        return ApplyChildPersonaOverlay(overlays.n, deadline);
+    }
+    template <typename Fn>
+    Error RunWithStartupMmio(const std::vector<unsigned char>& expected_base, Mmio* injected,
+                             std::uint64_t deadline, Fn&& fn) {
+        std::unique_ptr<LinuxMmio> physical;
+        std::unique_ptr<De25PrMmio> translated;
+        if (!injected) {
+#if defined(MISTER_RUNTIME_TESTING)
+            if (test) {
+                auto* operations = test->StartupRegisters();
+                if (!operations) return Failure("startup register fixture is unavailable");
+                physical.reset(new LinuxMmio(*operations));
+            } else
+#endif
+                physical.reset(new LinuxMmio);
+            translated.reset(new De25PrMmio(*physical));
+        }
+        StartupMmio registers(injected ? *injected : *translated, [&] {
+            auto checked = Check(deadline);
+            if (!checked.ok()) return checked;
+            if (!configuration_known || configured_overlay != expected_base)
+                return Failure("startup registers lack their owned static base");
+            Fd overlays(open((config + "/device-tree/overlays").c_str(),
+                             O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+            bool exists = false;
+            if (overlays.n < 0 || !DirectoryIsExclusive(overlays.n, &exists, persona_known) || !exists)
+                return Failure("startup configuration ownership differs");
+            checked = VerifyOverlay(overlays.n, kOverlay, configured_overlay, deadline);
+            if (checked.ok() && persona_known)
+                checked = VerifyOverlay(overlays.n, kPersonaOverlay,
+                    De25ProgrammingOverlay(De25OverlayProfile::static_expansion_persona), deadline);
+            return checked;
+        });
+        auto error = fn(registers);
+        if (error.ok()) error = Check(deadline);
+        if (physical) {
+            const auto closed = physical->Close();
+            if (!closed.ok() && error.ok()) error = Failure(closed.message);
+        }
+        if (error.ok()) error = Check(deadline);
+        return error;
+    }
+    static bool ValidSelectionStrings(const De25StaticSelection& selection) {
+        const auto hex = [](const std::string& value, std::size_t size) {
+            return value.size() == size && value.find_first_not_of("0123456789abcdef") == std::string::npos;
+        };
+        return hex(selection.base_sha256, 64) && hex(selection.persona_sha256, 64) &&
+               hex(selection.control_build_id, 32) &&
+               selection.control_build_id != std::string(32, '0');
     }
     NativeResult ProgramStatic(const Artifact& base, const Artifact& persona,
                                const De25StaticSelection& selection, Mmio* injected,
                                std::uint64_t deadline) {
         using namespace generated;
-        const auto hex = [](const std::string& value, std::size_t size) {
-            return value.size() == size && value.find_first_not_of("0123456789abcdef") == std::string::npos;
-        };
-        if (!hex(selection.base_sha256,64) || !hex(selection.persona_sha256,64) ||
-            !hex(selection.control_build_id,32) ||
-            selection.control_build_id == std::string(32,'0') ||
+        if (!ValidSelectionStrings(selection) ||
             (selection.persona_id != FesDe25PrControlPersonaA && selection.persona_id != FesDe25PrControlPersonaB))
             return {Failure("invalid admitted static expansion selection"), false};
         auto error = Check(deadline);
@@ -789,53 +882,151 @@ public:
                                     De25OverlayProfile::static_expansion_base, selection.base_sha256);
         attempted = attempted || loaded.mutation_attempted;
         if (!loaded.error.ok()) return fail(loaded.error);
-        // This mapping belongs only to this full-base epoch. The outer mutex
-        // and maintenance flock cover every CSR access and its cleanup. It is
-        // never the process-wide computer/DE10 mapping and cannot escape here.
-        std::unique_ptr<LinuxMmio> physical;
-        std::unique_ptr<De25PrMmio> translated;
-        if (!injected) {
-#if defined(MISTER_RUNTIME_TESTING)
-            if (test) {
-                auto* operations = test->StartupRegisters();
-                if (!operations) return fail(Failure("startup register fixture is unavailable"));
-                physical.reset(new LinuxMmio(*operations));
-            } else
-#endif
-                physical.reset(new LinuxMmio);
-            translated.reset(new De25PrMmio(*physical));
-        }
-        StartupMmio registers(injected ? *injected : *translated, [&] {
-            auto checked = Check(deadline);
-            if (!checked.ok()) return checked;
-            if (!configuration_known || !static_capable || configured_overlay !=
-                De25ProgrammingOverlay(De25OverlayProfile::static_expansion_base))
-                return Failure("startup registers lack their owned static base");
-            Fd overlays(open((config + "/device-tree/overlays").c_str(),
-                             O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
-            bool exists = false;
-            if (overlays.n < 0 || !DirectoryIsExclusive(overlays.n, &exists, persona_known) || !exists)
-                return Failure("startup configuration ownership differs");
-            checked = VerifyOverlay(overlays.n, kOverlay, configured_overlay, deadline);
-            if (checked.ok() && persona_known)
-                checked = VerifyOverlay(overlays.n, kPersonaOverlay,
-                    De25ProgrammingOverlay(De25OverlayProfile::static_expansion_persona), deadline);
-            return checked;
+        const auto expected_base = De25ProgrammingOverlay(De25OverlayProfile::static_expansion_base);
+        error = RunWithStartupMmio(expected_base, injected, deadline, [&](Mmio& registers) {
+            if (!static_capable)
+                return Failure("startup registers lack static expansion kernel contract");
+            De25PrControl controller(registers, clock);
+            De25PrIdentity identity;
+            Error step = controller.Identify(selection.control_build_id, deadline, &identity);
+            if (step.ok() && (!identity.frozen || identity.completed_sequence || identity.persona_id))
+                step = Failure("new static base is not in its untouched cold frozen state");
+            if (step.ok())
+                step = controller.Reconfigure(selection.persona_id,
+                    [&] { return ApplyInitialPersona(deadline); }, deadline);
+            return step;
         });
-        De25PrControl controller(registers, clock);
-        De25PrIdentity identity;
-        error = controller.Identify(selection.control_build_id, deadline, &identity);
-        if (error.ok() && (!identity.frozen || identity.completed_sequence || identity.persona_id))
-            error = Failure("new static base is not in its untouched cold frozen state");
-        if (error.ok()) error = controller.Reconfigure(selection.persona_id,
-            [&] { return ApplyInitialPersona(deadline); }, deadline);
-        if (error.ok()) error = Check(deadline);
-        if (physical) {
-            const auto closed = physical->Close();
-            if (!closed.ok() && error.ok()) error = Failure(closed.message);
-        }
-        if (error.ok()) error = Check(deadline);
         if (!error.ok()) return fail(error);
+        return {{}, attempted};
+    }
+    NativeResult FreezeTwoTierSlot(Mmio* injected, std::uint64_t deadline) {
+        if (!persistent_shell_active || !configuration_known || !persona_known)
+            return {Failure("freeze requires an active persistent HDMI+PR shell"), false};
+        if (active_slot_frozen) return {{}, false};
+        auto error = Check(deadline);
+        if (!error.ok()) return {error, false};
+        const auto expected_base = De25ProgrammingOverlay(De25OverlayProfile::persistent_hdmi_pr_base);
+        bool froze = false;
+        error = RunWithStartupMmio(expected_base, injected, deadline, [&](Mmio& registers) {
+            De25PrControl controller(registers, clock, /*allow_core_personas=*/true);
+            De25PrIdentity identity;
+            Error step = controller.Identify(active_control_build_id, deadline, &identity);
+            if (step.ok() && (identity.frozen != active_slot_frozen || identity.persona_id != active_persona_id))
+                step = Failure("persistent shell slot state drifted before freeze");
+            if (step.ok()) {
+                froze = true;
+                step = controller.Freeze(deadline);
+            }
+            return step;
+        });
+        if (!error.ok()) {
+            if (froze) poisoned = true;
+            return {Failure(error.message), froze};
+        }
+        active_slot_frozen = true;
+        return {{}, true};
+    }
+    NativeResult ProgramTwoTierSlot(const Artifact& base, const Artifact& persona,
+                                    const De25StaticSelection& selection,
+                                    const std::function<Error()>& before_resume,
+                                    Mmio* injected, std::uint64_t deadline) {
+        if (!ValidSelectionStrings(selection) || selection.persona_id == 0)
+            return {Failure("invalid two-tier persistent shell selection"), false};
+        auto error = Check(deadline);
+        if (error.ok() && !persistent_shell_capable)
+            error = Failure("matched kernel receipt lacks persistent HDMI+PR shell contract");
+        if (error.ok()) error = ValidateArtifact(base);
+        if (error.ok()) error = ValidateArtifact(persona);
+        if (error.ok()) error = PersonaFallbacks();
+        std::string digest;
+        if (error.ok()) error = HashOpenedArtifact(base, &digest);
+        if (error.ok() && digest != selection.base_sha256) error = Failure("base differs from selected payload");
+        if (error.ok()) error = HashOpenedArtifact(persona, &digest);
+        if (error.ok() && digest != selection.persona_sha256) error = Failure("persona differs from selected payload");
+        if (error.ok()) error = Check(deadline);
+        if (error.ok()) error = EnsureConfigfs();
+        if (!error.ok()) return {error, false};
+
+        const auto expected_base = De25ProgrammingOverlay(De25OverlayProfile::persistent_hdmi_pr_base);
+        const bool can_hot_swap = configuration_known && persistent_shell_active && persona_known &&
+            configured_overlay == expected_base &&
+            active_base_sha256 == selection.base_sha256 &&
+            active_control_build_id == selection.control_build_id;
+        if (can_hot_swap) {
+            bool frozen_or_mutated = false;
+            error = RunWithStartupMmio(expected_base, injected, deadline, [&](Mmio& registers) {
+                De25PrControl controller(registers, clock, /*allow_core_personas=*/true);
+                De25PrIdentity identity;
+                Error step = controller.Identify(selection.control_build_id, deadline, &identity);
+                if (step.ok() && (identity.frozen != active_slot_frozen || identity.persona_id != active_persona_id))
+                    step = Failure("persistent shell slot state drifted before hot-swap");
+                if (step.ok()) {
+                    frozen_or_mutated = true;
+                    step = controller.Reconfigure(selection.persona_id, [&] {
+                        Error cfg = HotSwapPersona(persona, selection.persona_sha256, deadline);
+                        if (cfg.ok() && before_resume) cfg = before_resume();
+                        return cfg;
+                    }, deadline);
+                }
+                return step;
+            });
+            if (!error.ok()) {
+                if (frozen_or_mutated) poisoned = true;
+                return {Failure(error.message), frozen_or_mutated};
+            }
+            active_slot_frozen = false;
+            active_persona_id = selection.persona_id;
+            ++hot_swap_count;
+            return {{}, true};
+        }
+
+        if (mkdir(firmware.c_str(), 0700) && errno != EEXIST)
+            return {SystemError("create firmware directory"), false};
+        Fd fw(open(firmware.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+        struct stat directory{}, staged{};
+        if (fw.n < 0 || fstat(fw.n, &directory) || directory.st_uid != geteuid() ||
+            (directory.st_mode & 07777) != 0700)
+            return {Failure("firmware staging directory ownership/permissions differ"), false};
+        if (!persona_known && (!fstatat(fw.n, kPersonaFirmware, &staged, AT_SYMLINK_NOFOLLOW) || errno != ENOENT))
+            return {Failure("persona staging belongs to an earlier or unknown context"), false};
+        const auto released = ReleaseConfiguration(deadline);
+        if (!released.error.ok()) return released;
+        bool attempted = released.mutation_attempted, copied = false;
+        auto fail = [&](Error failure) -> NativeResult {
+            if (attempted) poisoned = true;
+            if (!poisoned && copied && unlinkat(fw.n, kPersonaFirmware, 0)) poisoned = true;
+            return {Failure(failure.message), attempted};
+        };
+        error = CopyFirmware(fw.n, kPersonaFirmware, persona, deadline, selection.persona_sha256,
+                             &persona_digest, &copied);
+        if (!error.ok()) return fail(error);
+        persona_size = persona.size();
+        const auto loaded = Program(base, ProgrammingProfile::de25_linux_computer_v1, deadline,
+                                    De25OverlayProfile::persistent_hdmi_pr_base, selection.base_sha256);
+        attempted = attempted || loaded.mutation_attempted;
+        if (!loaded.error.ok()) return fail(loaded.error);
+        error = RunWithStartupMmio(expected_base, injected, deadline, [&](Mmio& registers) {
+            De25PrControl controller(registers, clock, /*allow_core_personas=*/true);
+            De25PrIdentity identity;
+            Error step = controller.Identify(selection.control_build_id, deadline, &identity);
+            if (step.ok() && (!identity.frozen || identity.completed_sequence || identity.persona_id))
+                step = Failure("new persistent HDMI+PR base is not in its untouched cold frozen state");
+            if (step.ok()) {
+                step = controller.Reconfigure(selection.persona_id, [&] {
+                    Error cfg = ApplyInitialPersona(deadline);
+                    if (cfg.ok() && before_resume) cfg = before_resume();
+                    return cfg;
+                }, deadline);
+            }
+            return step;
+        });
+        if (!error.ok()) return fail(error);
+        persistent_shell_active = true;
+        active_slot_frozen = false;
+        active_base_sha256 = selection.base_sha256;
+        active_control_build_id = selection.control_build_id;
+        active_persona_id = selection.persona_id;
+        hot_swap_count = 0;
         return {{}, attempted};
     }
     NativeResult Program(const Artifact& artifact, ProgrammingProfile profile, std::uint64_t deadline,
@@ -848,6 +1039,7 @@ public:
         const auto normal = (profile == ProgrammingProfile::de25_linux_menu_v1 || profile == ProgrammingProfile::de25_linux_dreamcast_v1 || profile == ProgrammingProfile::de25_linux_computer_v1) ?
             De25OverlayProfile::allocated_scanout : De25OverlayProfile::firmware_only;
         if (selected != normal && !((selected == De25OverlayProfile::static_expansion_base ||
+                                     selected == De25OverlayProfile::persistent_hdmi_pr_base ||
                                      selected == De25OverlayProfile::allocated_scanout_window) &&
                                     profile == ProgrammingProfile::de25_linux_computer_v1))
             return {Failure("invalid DE25 full-load overlay selection"), false};
@@ -929,6 +1121,12 @@ public:
         configured_overlay = blob;
         programmed_digest = copied_digest;
         programmed_size = artifact.size();
+        persistent_shell_active = false;
+        active_slot_frozen = false;
+        active_base_sha256.clear();
+        active_control_build_id.clear();
+        active_persona_id = 0;
+        hot_swap_count = 0;
         return {{}, true};
     }
 
@@ -998,6 +1196,9 @@ public:
         }
         configuration_known = false; configured_overlay.clear(); programmed_size = 0;
         persona_known = false; persona_size = 0;
+        persistent_shell_active = false; active_slot_frozen = false;
+        active_base_sha256.clear(); active_control_build_id.clear();
+        active_persona_id = 0; hot_swap_count = 0;
         return {{}, true};
     }
 };
@@ -1059,7 +1260,44 @@ NativeResult LinuxDe25FpgaManager::ProgramStatic(const Artifact& base, const Art
     std::lock_guard<std::mutex> lock(impl_->mutex);
     return impl_->ProgramStatic(base, persona, selection, &registers, deadline);
 }
+NativeResult LinuxDe25FpgaManager::ProgramTwoTierSlot(const Artifact& base, const Artifact& persona,
+        const De25StaticSelection& selection, Mmio& registers, std::uint64_t deadline) {
+    return ProgramTwoTierSlot(base, persona, selection, {}, registers, deadline);
+}
+NativeResult LinuxDe25FpgaManager::ProgramTwoTierSlot(const Artifact& base, const Artifact& persona,
+        const De25StaticSelection& selection, const std::function<Error()>& before_resume,
+        Mmio& registers, std::uint64_t deadline) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->ProgramTwoTierSlot(base, persona, selection, before_resume, &registers, deadline);
+}
+NativeResult LinuxDe25FpgaManager::FreezeTwoTierSlot(Mmio& registers, std::uint64_t deadline) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->FreezeTwoTierSlot(&registers, deadline);
+}
 #endif
+bool LinuxDe25FpgaManager::SupportsPersistentHdmiPrShell() const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->kernel_known && impl_->persistent_shell_capable && !impl_->poisoned;
+}
+NativeResult LinuxDe25FpgaManager::ProgramTwoTierSlot(const Artifact& base, const Artifact& persona,
+        const De25StaticSelection& selection, std::uint64_t deadline) {
+    return ProgramTwoTierSlot(base, persona, selection, {}, deadline);
+}
+NativeResult LinuxDe25FpgaManager::ProgramTwoTierSlot(const Artifact& base, const Artifact& persona,
+        const De25StaticSelection& selection, const std::function<Error()>& before_resume,
+        std::uint64_t deadline) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->ProgramTwoTierSlot(base, persona, selection, before_resume, nullptr, deadline);
+}
+NativeResult LinuxDe25FpgaManager::FreezeTwoTierSlot(std::uint64_t deadline) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->FreezeTwoTierSlot(nullptr, deadline);
+}
+De25TwoTierStatus LinuxDe25FpgaManager::TwoTierStatus() const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return {impl_->persistent_shell_active, impl_->active_slot_frozen, impl_->active_base_sha256,
+            impl_->active_control_build_id, impl_->active_persona_id, impl_->hot_swap_count};
+}
 NativeResult LinuxDe25FpgaManager::ReleaseConfiguration(std::uint64_t d) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     return impl_->ReleaseConfiguration(d);

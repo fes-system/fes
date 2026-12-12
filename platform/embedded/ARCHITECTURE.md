@@ -257,12 +257,12 @@ flowchart LR
 | --- | --- | --- |
 | Primary app | `cmd/tenfoot` | `cmd/fpgaload` (with `-tags de25tenfootserial`) |
 | Boot memory map | Fixed `virt` layout (`0x40000000` Go RAM, `0x50000000` DMA) | Generated from schema-8 JSON profile (disjoint Go RAM + reserved regions) |
-| Storage & OTA | VirtIO block + `fat` + opt-in `ota.Manager` (`FES/OTA/*`) | Owned Cadence SDHCI (`0x10808000`) + `sdcontrol` + `block.Cache` + `storagepolicy` (incl. swappable SD mode) + `fat` + opt-in `ota.Manager` & `FATPackageStore` (writable plan) |
-| USB & BT input | xHCI (`usb/`) | Owned DWC2 PIO (`0x10b00000`) via `usbcontrol` + `dwc2` (single or 16-ch `MultiHost`) + `input/usbhub` + `input/controllers` + `bt/` |
-| Display & HDMI TX | `ramfb` framebuffer | 8 MiB two-slot DDR `scanout` through paired MENU FPGA shell; opt-in `de25nano.OpenHDMI` (`i2c` + `adv7513.HDMIController`, gated on `hdmi_i2c` profile) |
-| FPGA lifecycle | `modelbackend` + `fabricmodel` (software model) | `nativefabric` + `computer` + EL3 BL31 SMCs (`firmware/`) |
-| Network & target API | VirtIO-net + `network` (`lneto`, `HTTPServer`, DHCPv4/DNSv4/SNTP) + opt-in `agentapi` (`targethttp`, `/v1/ota*`) & `mdns` | `xgmac` + `network` (periodic `SNTPSyncer`) + opt-in `agentapi`/`mdns` in `cmd/fpgaload` (disabled/dormant in default Nano SD profile) |
-| Watchdog / RTC | PL031 RTC (`rtc/`) | DesignWare APB `L4WD0`/`L4WD1` (`wdt/`), optional SNTP wall clock |
+| Storage & OTA | VirtIO block + `fat` + opt-in `ota.Manager` (`FES/OTA/*`) | Owned Cadence SDHCI (`0x10808000`) + `sdcontrol` + `block.Cache` + `storagepolicy` (incl. swappable SD mode) + `fat` (`ReadAt`/`Seek`) + `packagestore` (dual-unit `Tape`/`Disk`, writable saves & machine words) + `atapaged` over `hpswindow` + opt-in `ota.Manager` & `FATPackageStore` |
+| USB & BT input | xHCI (`usb/`) | Owned DWC2 PIO (`0x10b00000`) via `usbcontrol` + `dwc2` (single or 16-ch `MultiHost`) + `input/usbhub` + `input/controllers` + `bt/`; `fes.keyboard.events`, relative mouse, and `F12`/`Ctrl+Alt+M` in-play media picker |
+| Display & HDMI TX | `ramfb` framebuffer | 8 MiB two-slot DDR `scanout` (`fes.video.session-display`) through paired MENU FPGA shell; opt-in `de25nano.OpenHDMI` (`i2c` + `adv7513.HDMIController`, gated on `hdmi_i2c` profile) |
+| FPGA lifecycle | `modelbackend` + `fabricmodel` (software model) | `nativefabric` (`de25-native-*` profiles + `WithDE25StandardCores()` for all 13 DE25 standard cores, live `/api/v1/session/media/{swap,eject,save}`) + `computer` (1.0/1.1 opcodes, `fes.persistence.words`) + `hpswindow` (`board/de25nano/hps_window.go`) + EL3 BL31 SMCs (`firmware/`, incl. `nano_hps_window.{h,c}`) |
+| Network & target API | VirtIO-net + `network` (`lneto`, `HTTPServer`, DHCPv4/DNSv4/SNTP) + opt-in `agentapi` (`targethttp`, `/v1/ota*`) & `mdns` | `xgmac` + `network` (periodic `SNTPSyncer`) + opt-in `agentapi` (`NewTargetService` & controllable `NewControllableTargetService`) / `mdns` in `cmd/fpgaload` |
+| Watchdog / RTC | PL031 RTC (`rtc/`) | DesignWare APB `L4WD0`/`L4WD1` (`wdt/`), optional SNTP wall clock (`fes.rtc.wall-clock`) |
 
 ---
 

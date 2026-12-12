@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const launchBoxSampleXML = `<?xml version="1.0" standalone="yes"?><LaunchBox>` +

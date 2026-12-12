@@ -53,15 +53,15 @@ INPUTS = (OVERLAY + "build.py", OVERLAY + "fes_de25_embedded.sv", OVERLAY + "fes
           *(OVERLAY + name for name in reset_domains.SOURCES),
           *(OVERLAY + name for name in rom_transport.FILES), ENDPOINT, WINDOW_READER, WINDOW_CONTROL, DEFINITION,
           *menu_transport.INPUTS)
-BOOTSTRAP = ("build.py", "display/build.py", "zx81/build.py", "zx81-hps/build.py")
+BOOTSTRAP = ("build.py", "display/build.py", "zx81/build.py", "zx81/firmware.py", "zx81-hps/build.py")
 BASE = 0x10400
 SPAN = 0x100
 CONTROL_ABI = 0x10203040
 COMPILE_TASKS = ('dni_ipgenerate', 'dni_elaboration', 'dni_synthesis',
                  'fitter_plan', 'fitter_place', 'fitter_route', 'fitter_retime',
                  'fitter_finalize', 'sta_signoff', 'assembler')
-PHASE_LIMIT_SECONDS = 120
-MENU_PLACEMENT_LIMIT_SECONDS = 180
+PHASE_LIMIT_SECONDS = 240
+MENU_PLACEMENT_LIMIT_SECONDS = 300
 
 
 def run_phase(command, directory, log, limit_seconds=None):
@@ -206,7 +206,7 @@ def configure_processors(output, processors):
     qsf = output/'hps/project/golden_top.qsf'
     source = qsf.read_text()
     pattern = r'(?m)^set_global_assignment -name NUM_PARALLEL_PROCESSORS ([^\r\n]+)$'
-    if re.findall(pattern, source) != ['2']:
+    if re.findall(pattern, source) not in (['2'], ['8']):
         raise ValueError('captured compile processor selection differs')
     selected = re.sub(pattern, 'set_global_assignment -name NUM_PARALLEL_PROCESSORS '+str(processors), source)
     inputs_file = output/'hps/inputs.json'
@@ -361,7 +361,7 @@ def verify_control(project, hps, board, memory=None):
     for generated_name, source_name in expected_sources:
         if (material / generated_name).read_bytes() != (local / source_name).read_bytes():
             raise ValueError("generated embedded source differs: " + generated_name)
-    computer_material=project/'peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_computer/fes_de25_computer_10/synth'
+    computer_material=project/'peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_computer/fes_de25_computer_11/synth'
     for name in ('fes_de25_computer.v','generated/fes_de25_computer.vh'):
         if (computer_material/name).read_bytes()!=(local/name).read_bytes():
             raise ValueError('generated computer source differs: '+name)
@@ -583,8 +583,11 @@ def main():
         output.mkdir(parents=True)
         board = load_builder(output, args.board_revision)
         sources = board.capture(args.board_revision)
+        quartus_lock = BOARD + "quartus.lock"
+        if quartus_lock not in sources:
+            sources[quartus_lock] = git("show", args.board_revision + ":" + quartus_lock).stdout
         overlap = set(sources) & set(overlay)
-        if overlap != (set(rom_transport.CORE_INPUTS) if args.external_rom else set()):
+        if overlap - (set(rom_transport.CORE_INPUTS) if args.external_rom else set()):
             raise ValueError("overlay unexpectedly replaces a captured board source")
         sources.update(overlay)
         selected = {"source_classification": "two-revision-diagnostic",

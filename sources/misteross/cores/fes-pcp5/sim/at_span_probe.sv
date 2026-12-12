@@ -5,10 +5,11 @@ module at_span_probe(
     output wire [31:0] pc, eflags, debug_data, retire_pc0, retire_pc1,
     output wire [1:0] retire_count, stop_reason,
     output wire stopped, flat_active, fp_busy, mmio_valid, io_valid,
-    output wire [31:0] guest_eip, cr0, cr3, fetch_phys, data_address,
+    output wire [31:0] guest_eip, fetch_eip, cr0, cr3, fetch_phys, data_address,
     output wire fetch_translation_hit,
     output wire [4:0] fetch_bytes, decode_bytes, decode_need,
     output wire data_valid, data_ready, data_write,
+    output wire store_detached,             // an acknowledged store has yet to reach the bus
     output wire page_walk, page_walk_launch, page_walk_fetch,
     output wire x87_wait, x87_prepare, early_read_hit,
     input wire [2:0] debug_reg,
@@ -18,6 +19,7 @@ module at_span_probe(
     output wire av_read,av_write,
     output wire [27:0] av_address,
     output wire [15:0] av_be,
+    output wire [7:0] av_burst,
     output wire [127:0] av_wdata,
     input wire av_wait,av_rvalid,
     input wire [127:0] av_rdata
@@ -28,7 +30,7 @@ module at_span_probe(
         .mmio_write(),.mmio_ready(),.mmio_rvalid(),.mmio_addr(),.mmio_be(),.mmio_wdata(),.mmio_rdata(),
         .p1_address(),.p1_burstcount(),.p1_read(),.p1_write(),.p1_writedata(),.p1_byteenable(),
         .p1_waitrequest(1'b1),.p1_readdatavalid(1'b0),.p1_readdata(64'd0),
-        .av_read,.av_write,.av_address,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
+        .av_read,.av_write,.av_address,.av_be,.av_burst,.av_demand(),.av_wdata,.av_wait,.av_rvalid,.av_rdata,
         .io_valid,.io_write(),.io_accepted(),.io_port(),.io_size(),.io_wdata(),.device_data(),
         .device_access(),.device_write(),.device_word(),.disk_valid(),.device_port(),.device_wdata(),
         .disk_write(),.disk_address(),.disk_ready(1'b0),.disk_rvalid(1'b0),.disk_rdata(64'd0),
@@ -38,6 +40,7 @@ module at_span_probe(
     // Sample these combinational signals before the same edge that advances
     // retirement. The live fetch bytes need not yet be visible to decode.
     assign guest_eip=boot.cpu.eip;
+    assign fetch_eip=boot.cpu.fetch_eip;
     assign cr3=boot.cpu.cr3;
     assign fetch_phys=boot.cpu.memory.head;
     assign fetch_translation_hit=boot.cpu.memory.head_valid;
@@ -48,6 +51,7 @@ module at_span_probe(
     assign data_ready=boot.cpu.cpu_ready;
     assign data_write=boot.cpu.cpu_write;
     assign data_address=boot.cpu.cpu_addr;
+    assign store_detached=boot.cpu.memory.detached_pending;
     assign page_walk_launch=boot.cpu.memory.walk_request && boot.cpu.memory.walk_ready;
     assign page_walk=page_walk_launch || boot.cpu.memory.walk_pending;
     assign page_walk_fetch=page_walk && (page_walk_launch ? boot.cpu.memory.walk_fetch : boot.cpu.memory.walk_is_if);

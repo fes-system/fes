@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/kitlease"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 const roomTexturePrefix = "room:"
@@ -114,11 +114,11 @@ func drawClipped(dev gfx.Device, tex gpuTexture, src *gfx.Rect, dst, clip gfx.Re
 
 // roomTextKey names a string's mask, which draws in any colour.
 func roomTextKey(op rooms.Op) string {
-	weight := "r"
-	if op.Bold {
-		weight = "b"
+	face := op.Face.String()
+	if op.Face == gfx.WeightRegular || op.Face == gfx.WeightBold {
+		face = face[:1]
 	}
-	return fmt.Sprintf("room-text|%s|%d|%s|%d", op.Text, op.Size, weight, op.MaxW)
+	return fmt.Sprintf("room-text|%s|%d|%s|%d", op.Text, op.Size, face, op.MaxW)
 }
 
 // roomText is op's text as a mask. Its box starts at the ink's left edge
@@ -129,11 +129,7 @@ func roomText(labels map[string]gpuTexture, used map[string]struct{}, op rooms.O
 	if text, ok := labels[key]; ok {
 		return text, true
 	}
-	weight := gfx.WeightRegular
-	if op.Bold {
-		weight = gfx.WeightBold
-	}
-	mask, src, width := gfx.UIText(op.Text, op.Size, weight, op.MaxW)
+	mask, src, width := gfx.UIText(op.Text, op.Size, op.Face, op.MaxW)
 	if mask == nil {
 		delete(used, key)
 		return gpuTexture{}, false
@@ -229,12 +225,6 @@ func drawRoom(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuText
 }
 
 func drawRoomDestination(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
-	if pane, ok := heroDestGeom(snap); ok {
-		// The hero is part of the room's composition, so it stays under
-		// FES overlays and keeps the selected identity visible.
-		drawHeroDestination(dev, snap, pane, labels, used)
-		return
-	}
 	pane, ok := roomDestGeom(snap)
 	if !ok {
 		return
@@ -356,15 +346,15 @@ func drawFilePicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 	if !snap.Session.MediaSelector {
 		dimOutsidePanel(dev, snap.Grid, rectI{x - 4, y - 4, panelW + 8, panelH + 8})
 	}
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, heroDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, heroSurface)
+	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
+	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
 	title := strings.TrimSpace(snap.FirmwarePicker.Title)
 	if title == "" {
 		title = firmwarePickerTitle
 	}
-	heroLine(dev, labels, used, x+16, y+12, panelW-32, 28, true, heroText, title)
+	loungeLine(dev, labels, used, x+16, y+12, panelW-32, 28, true, loungeText, title)
 	if path := strings.TrimSpace(snap.FirmwarePicker.Path); path != "" {
-		heroLine(dev, labels, used, x+16, y+49, panelW-32, 18, false, heroSecondary, path)
+		loungeLine(dev, labels, used, x+16, y+49, panelW-32, 18, false, loungeSecondary, path)
 	}
 	for i := 0; i < panel.Visible; i++ {
 		idx := panel.Start + i
@@ -373,8 +363,8 @@ func drawFilePicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		}
 		rowY := panel.rowY(i)
 		if idx == snap.FirmwarePicker.Index {
-			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY), W: float32(panelW - 16), H: float32(panel.RowH - 4)}, heroRaised)
-			heroOutline(dev, x+8, rowY, panelW-16, panel.RowH-4, 2, heroAccent)
+			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY), W: float32(panelW - 16), H: float32(panel.RowH - 4)}, loungeRaised)
+			loungeOutline(dev, x+8, rowY, panelW-16, panel.RowH-4, 2, loungeAccent)
 		}
 		drawFESLabel(dev, labels, used, fmt.Sprintf("fw-%d", idx), x+20, rowY+10, panelW-40, 22, rowLabel(rows[idx]))
 	}
@@ -405,13 +395,13 @@ func drawTapePicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 	if !snap.Session.MediaSelector {
 		dimOutsidePanel(dev, snap.Grid, rectI{x - 4, y - 4, panelW + 8, panelH + 8})
 	}
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, heroDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, heroSurface)
+	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
+	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
 	title := strings.TrimSpace(snap.TapePicker.Title)
 	if title == "" {
 		title = tapePickerTitle
 	}
-	heroLine(dev, labels, used, x+16, y+12, panelW-32, 28, true, heroText, title)
+	loungeLine(dev, labels, used, x+16, y+12, panelW-32, 28, true, loungeText, title)
 	drawFESLabel(dev, labels, used, "tape-current", x+16, y+49, panelW-32, 18, snap.TapePicker.Current)
 	for i := 0; i < panel.Visible; i++ {
 		idx := panel.Start + i
@@ -420,8 +410,8 @@ func drawTapePicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		}
 		rowY := panel.rowY(i)
 		if idx == snap.TapePicker.Index {
-			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY), W: float32(panelW - 16), H: float32(panel.RowH - 4)}, heroRaised)
-			heroOutline(dev, x+8, rowY, panelW-16, panel.RowH-4, 2, heroAccent)
+			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY), W: float32(panelW - 16), H: float32(panel.RowH - 4)}, loungeRaised)
+			loungeOutline(dev, x+8, rowY, panelW-16, panel.RowH-4, 2, loungeAccent)
 		}
 		drawFESLabel(dev, labels, used, fmt.Sprintf("tape-%d", idx), x+20, rowY+10, panelW-40, 22, tapePickerRowLabel(rows[idx]))
 	}
@@ -452,14 +442,10 @@ func drawRoomChrome(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		drawLabel(dev, labels, used, "hardware-hint", x+16, y+29, snap.Room.Width-32, 16, snap.HeaderHint())
 		return
 	}
-	if snap.Room.Hero {
-		drawHeroChrome(dev, snap, labels, used)
-		return
-	}
 	if snap.Room.NoPanel {
 		// The room draws its own footer hint; only a condition the player
 		// can act on goes on the left of that band.
-		if line := heroFooterStatus(snap); line != "" {
+		if line := roomFooterStatus(snap); line != "" {
 			footer := max(44, snap.Room.Height*7/100)
 			width := snap.Room.Width / 2
 			if line == setupBlockedStatus {
@@ -481,7 +467,7 @@ func drawRoomChrome(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 	if pane, ok := roomDestGeom(snap); ok {
 		y = pane.Y - 30
 	}
-	line := heroFooterStatus(snap)
+	line := roomFooterStatus(snap)
 	if snap.Room.ID == colecoArcadeRoomID && snap.Room.DuringPlay && snap.Session.Coleco {
 		switch strings.TrimSpace(snap.Room.Notice) {
 		case colecoCartridgeSessionStatus, runningMachineLibraryBlockedStatus:
@@ -494,13 +480,13 @@ func drawRoomChrome(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		}
 	}
 	y = max(g.contentTop(), y)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: 28}, heroText)
+	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: 28}, loungeText)
 	statusW := 0
 	if line != "" {
 		statusW = min(w/3, gfx.MeasureText(line, 16)+24)
-		drawTintedLabel(dev, labels, used, "room-status", x+12, y+4, statusW-20, 16, heroOnAccent, line)
+		drawTintedLabel(dev, labels, used, "room-status", x+12, y+4, statusW-20, 16, loungeOnAccent, line)
 	}
-	drawTintedLabel(dev, labels, used, "room-hint", x+12+statusW, y+3, w-24-statusW, 18, heroOnAccent, snap.HeaderHint())
+	drawTintedLabel(dev, labels, used, "room-hint", x+12+statusW, y+3, w-24-statusW, 18, loungeOnAccent, snap.HeaderHint())
 }
 
 func hardwareRoomStatus(snap Snapshot) string {
@@ -627,9 +613,9 @@ func drawRoomPicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 	if !snap.Session.MediaSelector {
 		dimOutsidePanel(dev, snap.Grid, rectI{x - 4, y - 4, panelW + 8, panelH + 8})
 	}
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, heroDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, heroSurface)
-	heroLine(dev, labels, used, x+20, y+14, panelW-40, 28, true, heroText, "Menu")
+	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(panelW + 8), H: float32(panelH + 8)}, loungeDivider)
+	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(panelW), H: float32(panelH)}, loungeSurface)
+	loungeLine(dev, labels, used, x+20, y+14, panelW-40, 28, true, loungeText, "Menu")
 	currentRoom := ""
 	if snap.Room.Open {
 		currentRoom = snap.Room.ID
@@ -642,8 +628,8 @@ func drawRoomPicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		row := rows[idx]
 		rowY := panel.rowY(i)
 		if idx == snap.RoomPicker.Index {
-			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY), W: float32(panelW - 16), H: float32(panel.RowH - 4)}, heroRaised)
-			heroOutline(dev, x+8, rowY, panelW-16, panel.RowH-4, 2, heroAccent)
+			dev.FillRect(gfx.Rect{X: float32(x + 8), Y: float32(rowY), W: float32(panelW - 16), H: float32(panel.RowH - 4)}, loungeRaised)
+			loungeOutline(dev, x+8, rowY, panelW-16, panel.RowH-4, 2, loungeAccent)
 		}
 		label := homeRowLabel(row, currentRoom)
 		drawFESLabel(dev, labels, used, fmt.Sprintf("rooms-%d", idx), x+24, rowY+6, panelW-48, 22, label)

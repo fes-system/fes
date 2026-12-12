@@ -11,11 +11,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/internal/meshcontent"
-	"github.com/DeanoC/FogCast/internal/metadata"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/internal/metadata"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func configuredSessionTarget(service Service, name string) bool {
@@ -185,7 +185,7 @@ func publicGame(game catalog.Game) gameResult {
 		State: game.State, RootOnline: game.RootOnline, ContentPrepared: game.Content != nil,
 		Execution: fogcast.ExecutionFPGANative, Platform: game.System, Launchable: catalog.Launchable(game.System),
 		CanonicalTitle: canonical, Region: game.Region, Revision: game.Revision, DumpFlags: game.DumpFlags,
-		GroupKey: game.GroupKey, VariantCount: game.VariantCount, Genre: game.Genre, Year: game.Year,
+		GroupKey: game.GroupKey, GameKey: game.GameKey, VariantCount: game.VariantCount, Genre: game.Genre, Year: game.Year,
 	}
 	if result.VariantCount <= 0 {
 		result.VariantCount = 1

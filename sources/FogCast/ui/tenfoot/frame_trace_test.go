@@ -8,9 +8,9 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/menudisplay"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/menudisplay"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func TestKeyRoutingTraceIsOptInBoundedAndDoesNotRecordKeys(t *testing.T) {
@@ -192,7 +192,7 @@ func TestFrameTraceDumpsDoNotOverwrite(t *testing.T) {
 }
 
 func TestTraceViewFollowsDrawnFrame(t *testing.T) {
-	room := Snapshot{Room: RoomSnapshot{Open: true, ID: "example.fes-cores"}}
+	room := Snapshot{Room: RoomSnapshot{Open: true, ID: "example.home"}}
 	cases := []struct {
 		name string
 		snap Snapshot
@@ -200,7 +200,7 @@ func TestTraceViewFollowsDrawnFrame(t *testing.T) {
 	}{
 		{"attract over a room", Snapshot{Attract: AttractSnapshot{Active: true}, Room: room.Room}, "attract"},
 		{"now playing", Snapshot{GPUParked: true, Room: room.Room}, "now-playing"},
-		{"open room", room, "room:example.fes-cores"},
+		{"open room", room, "room:example.home"},
 		{"library", Snapshot{}, "library"},
 	}
 	for _, tc := range cases {
