@@ -1864,6 +1864,23 @@ public:
 			return started.error;
 		}
 
+		std::uint64_t retired_generation = 0;
+		if ((request.action == HdmiPrShellAction::switch_persona ||
+			request.action == HdmiPrShellAction::stop_to_idle ||
+			request.action == HdmiPrShellAction::shutdown) && prev_persona_running) {
+			{
+				std::lock_guard<std::mutex> lock(mutex_);
+				retired_generation = active_generation_;
+				RetireCoreGeneration();
+			}
+			const Error saved = hardware_.FlushSave();
+			if (!saved.ok()) {
+				hardware_.GetHdmiPrShellStatus(result);
+				return RestoreAfterSaveFailure("hdmi_pr_shell", previous_status.system,
+					previous_status.core, retired_generation, saved);
+			}
+		}
+
 		if (request.action == HdmiPrShellAction::switch_persona ||
 			request.action == HdmiPrShellAction::stop_to_idle) {
 			const HardwareResult res = (request.action == HdmiPrShellAction::switch_persona)
@@ -1873,7 +1890,6 @@ public:
 			if (res.error.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
-					if (prev_persona_running) RetireCoreGeneration();
 					if (request.action == HdmiPrShellAction::switch_persona && result->core_running) {
 						status_ = FreshStatus(State::running_development);
 						active_generation_ = next_gen;
@@ -1911,7 +1927,6 @@ public:
 				const Error recovery = IdleFailure(res.error);
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
-					if (prev_persona_running) RetireCoreGeneration();
 					hdmi_pr_shell_persona_running_ = false;
 					status_ = FreshStatus(State::reboot_required);
 					status_.error = recovery;
@@ -1921,14 +1936,34 @@ public:
 				EmitFence(kDiagnosticKindFenceRecovery, "error", "hdmi_pr_shell", false);
 				return res.error;
 			}
+			if (!res.mutation_attempted && prev_persona_running) {
+				const Error restored = hardware_.RestoreInput(retired_generation);
+				if (!restored.ok()) {
+					const Error recovery = IdleFailure(restored);
+					{
+						std::lock_guard<std::mutex> lock(mutex_);
+						hdmi_pr_shell_persona_running_ = false;
+						status_ = FreshStatus(State::reboot_required);
+						status_.error = recovery;
+						busy_ = false;
+					}
+					condition_.notify_all();
+					Log("hdmi_pr_shell", previous_status.system, previous_status.core, "recovery", recovery);
+					EmitFence(kDiagnosticKindFenceRecovery, "error", "hdmi_pr_shell", false);
+					return recovery;
+				}
+			}
 			{
 				std::lock_guard<std::mutex> lock(mutex_);
 				if (res.mutation_attempted) {
-					if (prev_persona_running) RetireCoreGeneration();
 					hdmi_pr_shell_persona_running_ = false;
 					status_ = FreshStatus(State::idle);
 					status_.error = res.error;
 				} else {
+					if (prev_persona_running) {
+						active_generation_ = retired_generation;
+						pending_fault_generation_ = 0;
+					}
 					status_ = previous_status;
 					status_.error = res.error;
 					hdmi_pr_shell_persona_running_ = prev_persona_running;
@@ -1944,7 +1979,6 @@ public:
 			const Error recovery = IdleFailure(shut.error);
 			{
 				std::lock_guard<std::mutex> lock(mutex_);
-				if (prev_persona_running) RetireCoreGeneration();
 				hdmi_pr_shell_persona_running_ = false;
 				status_ = FreshStatus(State::reboot_required);
 				status_.error = recovery;
@@ -1957,7 +1991,6 @@ public:
 		}
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			if (prev_persona_running) RetireCoreGeneration();
 			hdmi_pr_shell_active_ = false;
 			hdmi_pr_shell_persona_running_ = false;
 			hdmi_pr_shell_restore_menu_ = false;

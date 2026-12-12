@@ -1184,6 +1184,7 @@ void PersonaDriverTests()
 	assert(phys_gp.running && phys_gp.wall_clock_set && phys_gp.wall_clock_year >= kWallClockSyncedFloorYear);
 	assert(drv.Pc386MachineCapable() && drv.AtaDiskCapable() && drv.PcFloppyCapable() && drv.WallClockCapable());
 	assert(DeclaresDe25AtaPaged(active_desc) && DeclaresDe25HpsWindow(active_desc));
+	assert(!De25Declares(active_desc, FesComputerInterfaceVideoSessionDisplayID));
 	assert(drv.AtaDiskMaxBytes() == FesDe25AtaPagedMaxBytes);
 	assert(active_desc.core.id == "fes.pc386" && active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 1);
 	assert(!win_ops.recorded_zero_regions.empty());
@@ -1199,6 +1200,7 @@ void PersonaDriverTests()
 	phys_gp.build_lo = 0xc0030002u;
 	phys_gp.ack = false;
 	assert(session.SwitchPersona("zx81", false, clk.NowMs() + 500, &caps, &active_desc, &caps32).ok());
+	assert(!De25Declares(active_desc, FesComputerInterfaceVideoSessionDisplayID));
 	assert(caps32 == 0x680fu && drv.TapeWriteCapable() && drv.media_units().size() == 1);
 	assert(drv.media_units()[0].unit == 0 && drv.media_units()[0].max_bytes == 16384);
 	KeyboardHidRows rows{};

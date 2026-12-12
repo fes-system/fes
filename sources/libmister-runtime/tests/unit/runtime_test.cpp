@@ -3190,6 +3190,29 @@ int main(int argc, char** argv)
 		req.persona = "zx81";
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 
+		// Pending unsaved state must abort switch, stop_to_idle, and shutdown with save_failed
+		// without tearing down the running persona or generation.
+		const auto saved_gen = f.runtime.status().generation;
+		const int sw_before_save_fail = f.hardware.hdmi_pr_shell_switch_calls;
+		const int stop_idle_before_save_fail = f.hardware.hdmi_pr_shell_stop_to_idle_calls;
+		const int shut_before_save_fail = f.hardware.hdmi_pr_shell_shutdown_calls;
+		f.hardware.flush_result = {ErrorCode::save_failed, "unsaved ZX81 tape snapshot", "media_data"};
+		for (auto action : {mister::HdmiPrShellAction::switch_persona,
+			mister::HdmiPrShellAction::stop_to_idle,
+			mister::HdmiPrShellAction::shutdown}) {
+			mister::HdmiPrShellRequest blocked;
+			blocked.action = action;
+			if (action == mister::HdmiPrShellAction::switch_persona) blocked.persona = "pong";
+			assert(f.runtime.HdmiPrShell(blocked, &shell).code == ErrorCode::save_failed);
+			assert(f.runtime.status().state == State::running_development);
+			assert(f.runtime.status().generation == saved_gen);
+			assert(f.runtime.status().core == "fes.zx81");
+		}
+		assert(f.hardware.hdmi_pr_shell_switch_calls == sw_before_save_fail);
+		assert(f.hardware.hdmi_pr_shell_stop_to_idle_calls == stop_idle_before_save_fail);
+		assert(f.hardware.hdmi_pr_shell_shutdown_calls == shut_before_save_fail);
+		f.hardware.flush_result = {};
+
 		req = {};
 		req.action = mister::HdmiPrShellAction::stop_to_idle;
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());

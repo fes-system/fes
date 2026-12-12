@@ -533,6 +533,14 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 				poisoned_ = true;
 				return error;
 			}
+			// Keep session-display withheld from the advertised active descriptor until
+			// the persistent shell path establishes active_package_ and the session menu.
+			discovered.interfaces.erase(
+				std::remove_if(discovered.interfaces.begin(), discovered.interfaces.end(),
+					[](const CoreInterface& item) {
+						return item.id == generated::FesComputerInterfaceVideoSessionDisplayID;
+					}),
+				discovered.interfaces.end());
 			active_descriptor_ = std::move(discovered);
 			has_active_descriptor_ = true;
 			core_running_ = true;
