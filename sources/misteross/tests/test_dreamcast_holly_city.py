@@ -68,14 +68,18 @@ class HollyCityTest(unittest.TestCase):
             for port in (b"framebuffer_read", b"framebuffer_read_beat", b"framebuffer_row_beat"):
                 self.assertEqual(wrapper.count(b"." + port + b"(" + port + b")"), 2)
 
-    def test_depth_selector_survives_managed_qsf_merge(self):
-        macro = holly_city.DEPTH_MACRO
-        self.assertEqual(holly_city.depth_assignments(macro, "", selected=True), [macro])
-        self.assertEqual(holly_city.depth_assignments("", "", selected=False), [])
-        for local, shell, selected in ((macro, "", False), ("", "", True), (macro, macro, True),
-                                       (macro + "\n" + macro, "", True), (macro[:-1] + "0", "", True)):
-            with self.assertRaisesRegex(ValueError, "FP32 depth selector"):
-                holly_city.depth_assignments(local, shell, selected=selected)
+    def test_city_selectors_survive_managed_qsf_merge(self):
+        macros = [holly_city.DEPTH_MACRO, holly_city.GATHER_MACRO]
+        qsf = "\n".join(macros)
+        self.assertEqual(holly_city.city_assignments(qsf, "", selected=True), macros)
+        self.assertEqual(holly_city.city_assignments("", "", selected=False), [])
+        for macro in macros:
+            for local, shell, selected in ((macro, "", False), ("", macro, False),
+                                           (qsf.replace(macro, ""), "", True), (qsf, macro, True),
+                                           (qsf + "\n" + macro, "", True),
+                                           (qsf.replace(macro, macro[:-1] + "0"), "", True)):
+                with self.assertRaisesRegex(ValueError, "City Escape selector"):
+                    holly_city.city_assignments(local, shell, selected=selected)
 
     def test_ta_reset_preservation_is_one_exact_assignment_pair(self):
         qsf = "\n".join(holly_city.TA_RESET_ASSIGNMENTS)

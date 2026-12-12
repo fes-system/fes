@@ -12,9 +12,12 @@ from boards.de25nano.scanout.shared_resets import checked_file
 
 HERE = Path(__file__).parent
 KEY = "holly_city_renderer"
-POLICY = "compact-city-escape-fp32-depth-v3"
+POLICY = "compact-city-escape-fp32-depth-wram-writeback-v4"
 DEPTH_SELECTOR = "FES_DE25_HOLLY_FP_DEPTH"
 DEPTH_MACRO = f"set_global_assignment -name VERILOG_MACRO {DEPTH_SELECTOR}=1"
+GATHER_SELECTOR = "FES_DC_WRAM_WRITE_GATHER"
+GATHER_MACRO = f"set_global_assignment -name VERILOG_MACRO {GATHER_SELECTOR}=1"
+CITY_MACROS = (DEPTH_MACRO, GATHER_MACRO)
 TA_RESET_KEY = "holly_city_ta_reset"
 TA_RESET_POLICY = "preserve-pvr-display-ta-reset-v1"
 TA_RESET_TARGET = "dreamcast_guest|console|machine|pvr_display|soft_reset[0]"
@@ -180,11 +183,12 @@ def record_fields(sources, *, preserve_ta_reset=False):
             **({TA_RESET_KEY: TA_RESET_POLICY} if preserve_ta_reset else {})}
 
 
-def depth_assignments(local_qsf, shell_qsf, *, selected):
-    expected = [DEPTH_MACRO] if selected else []
-    if [line for line in local_qsf.splitlines() if DEPTH_SELECTOR in line] != expected or DEPTH_SELECTOR in shell_qsf:
-        raise ValueError("unexpected City Escape FP32 depth selector")
-    return expected
+def city_assignments(local_qsf, shell_qsf, *, selected):
+    for selector, macro in ((DEPTH_SELECTOR, DEPTH_MACRO), (GATHER_SELECTOR, GATHER_MACRO)):
+        local = [line for line in local_qsf.splitlines() if selector in line]
+        if local != ([macro] if selected else []) or selector in shell_qsf:
+            raise ValueError(f"unexpected City Escape selector {selector}")
+    return list(CITY_MACROS) if selected else []
 
 
 def verify_reset_assignments(qsf, *, selected):
@@ -232,7 +236,7 @@ def verify_stage(project, fields, receipt):
     for root, target, prefix in ((local, "de25nano_dreamcast.qsf", ""),
                                   (project, "golden_top.qsf", "dreamcast/")):
         text = checked_file(root, target).read_text()
-        depth_assignments(text, "", selected=True)
+        city_assignments(text, "", selected=True)
         qsf = text.splitlines()
         for kind, names in (("SYSTEMVERILOG_FILE", (name for name in source_hashes if name.endswith(".sv"))),
                             ("IP_FILE", IP_INPUTS)):

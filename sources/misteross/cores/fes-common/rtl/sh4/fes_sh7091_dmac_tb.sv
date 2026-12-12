@@ -22,7 +22,7 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
     logic [31:0] dma_addr, dma_wdata;
     logic [3:0] dma_rmask, dma_wstrb;
     logic cpu_valid = 0, cpu_lock = 0, cpu_sq = 0, cpu_ready, cpu_rvalid;
-    logic [31:0] cpu_addr;
+    logic [31:0] cpu_addr, cpu_wdata = 32'hcafe_cafe;
     logic [3:0] cpu_wstrb;
     logic mem_valid, mem_lock, mem_sq, mem_rvalid = 0, mem_ready = 1;
     logic [31:0] mem_addr, mem_wdata, mem_rdata;
@@ -43,9 +43,9 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         .mem_addr(dma_addr), .mem_wdata(dma_wdata), .mem_rmask(dma_rmask),
         .mem_wstrb(dma_wstrb), .mem_rvalid(dma_rvalid), .mem_rdata, .trace_channel2(unused_trace_channel2)
     );
-    logic unused_read_line;
-    fes_sh7091_bus arbiter (
-        .clk, .reset, .cpu_valid, .cpu_lock, .cpu_sq, .cpu_read_line(1'b0), .cpu_addr, .cpu_wdata(32'hcafe_cafe),
+    logic unused_read_line, sq_posted, abort = 0;
+    fes_sh7091_bus #(.POST_TA_SQ(1)) arbiter (
+        .clk, .reset, .abort, .cpu_valid, .cpu_lock, .cpu_sq, .sq_posted, .cpu_read_line(1'b0), .cpu_addr, .cpu_wdata,
         .cpu_rmask(4'hf), .cpu_wstrb, .cpu_ready, .cpu_rvalid, .dma_valid, .dma_burst,
         .dma_addr, .dma_wdata, .dma_rmask, .dma_wstrb, .dma_ready, .dma_rvalid,
         .mem_valid, .mem_lock, .mem_sq, .mem_addr, .mem_wdata, .mem_rmask,
@@ -101,13 +101,81 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
     endtask
 
     task automatic cpu_write(input logic [31:0] address);
+        int cycles;
+        cycles = 0;
         cpu_valid = 1;
         cpu_addr = address;
         cpu_wstrb = 4'hf;
-        do @(posedge clk); while (!cpu_ready);
+        do begin
+            @(posedge clk);
+            cycles++;
+            assert (cycles < 64) else $fatal(1, "CPU write stalled at %h", address);
+        end while (!cpu_ready);
         assert (!dma_ready);
         @(negedge clk);
         cpu_valid = 0;
+    endtask
+
+    task automatic check_ta_word(input logic [31:0] base, input int word_index);
+        assert (mem_valid && mem_sq && !mem_lock && mem_wstrb == 4'hf &&
+                mem_addr == base + 4*word_index && mem_wdata == (base ^ word_index) && !dma_ready)
+            else $fatal(1, "TA word %d at %h changed to %h/%h", word_index, base, mem_addr, mem_wdata);
+    endtask
+
+    task automatic post_packet(input logic [31:0] base, input bit overlap);
+        int sent;
+        sent = 0;
+        mem_ready = 0;
+        cpu_sq = 1;
+        for (int i = 0; i < 8; i++) begin
+            // Exercise a full packet behind a stalled head and simultaneous
+            // push/pop on different lanes of the other packet.
+            mem_ready = overlap && i > 0 && i < 5;
+            if (mem_ready) begin
+                check_ta_word(base, sent);
+                sent++;
+            end
+            cpu_wdata = base ^ i;
+            cpu_write(base + 4*i);
+            assert (sq_posted == (i == 7));
+        end
+        cpu_sq = 0;
+        cpu_wdata = 32'hcafe_cafe;
+        if (!overlap) begin
+            channel(0, 'h40, 'h1f0, 1, 'h5405);
+            wait (dma_valid);
+            @(negedge clk);
+        end
+
+        // The next CPU payload and a pending DMA must both stay behind
+        // the complete packet, even across a CPU-only reset.
+        cpu_addr = 'h1c0;
+        cpu_valid = 1;
+        for (int i = sent; i < 8; i++) begin
+            abort = i == 5;
+            repeat (3) begin
+                @(negedge clk);
+                assert (sq_posted && !cpu_ready);
+                check_ta_word(base, i);
+            end
+            abort = 0;
+            mem_ready = 1;
+            #1;
+            assert (!cpu_ready);
+            check_ta_word(base, i);
+            @(negedge clk);
+            mem_ready = 0;
+        end
+        assert (!sq_posted);
+        mem_ready = 1;
+        cpu_write('h1c0);
+        if (!overlap) begin
+            wait (irq[0]);
+            assert (memory['h1f0 >> 2] == 32'h1234_0100);
+            check_reg('h0c, 'h5407);
+            write_reg('h0c, 'h5404);
+            assert (!irq[0]);
+        end
     endtask
 
     task automatic demand_request(input logic [1:0] kind, input logic [63:0] command);
@@ -139,6 +207,27 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         finished = 0;
         repeat (3) @(negedge clk);
         reset = 0;
+        // A system reset also clears a fully posted packet.
+        mem_ready = 0;
+        cpu_sq = 1;
+        for (int i = 0; i < 8; i++)
+            cpu_write(32'h1000_0000 + 4*i);
+        assert (sq_posted && mem_valid);
+        reset = 1;
+        cpu_sq = 0;
+        @(negedge clk);
+        reset = 0;
+        assert (!sq_posted && !mem_valid);
+
+        // An ordinary write in the same aperture still waits for the bus.
+        cpu_valid = 1;
+        cpu_addr = 32'h1000_0000;
+        repeat (3) begin
+            @(negedge clk);
+            assert (mem_valid && !mem_sq && !cpu_ready);
+        end
+        mem_ready = 1;
+        cpu_write(cpu_addr);
         for (int i = 0; i < 16; i++)
             memory[16+i] = 32'h1234_0100 + 32'(i);
         channel(0, 'h40, 'h80, 2, 'h5445);
@@ -188,10 +277,36 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         check_reg('h0c, 'h5407);
         write_reg('h0c, 'h5404);
 
+        // Every partial packet can be abandoned. The next grant starts at
+        // lane zero and cannot replay a stale word from the previous grant.
+        mem_ready = 0;
+        cpu_sq = 1;
+        for (int count = 1; count < 8; count++) begin
+            for (int i = 0; i < count; i++)
+                cpu_write(32'h1000_0100 + 4*i);
+            abort = 1;
+            #1;
+            assert (!cpu_ready && !mem_valid && !sq_posted);
+            @(negedge clk);
+            abort = 0;
+            @(negedge clk);
+            assert (!mem_valid && !sq_posted);
+        end
+        post_packet(32'h1000_0180, 0);
+        post_packet(32'h127f_ffe0, 1);
+
         memory['h40] = 'h4433_2211;
         memory['h48] = 'hffcc_aa99;
+        mem_ready = 0;
         cpu_sq = 1;
-        cpu_write('h180);
+        cpu_valid = 1;
+        cpu_addr = 32'h0c00_0180;
+        repeat (3) begin
+            @(negedge clk);
+            assert (mem_valid && mem_sq && !cpu_ready);
+        end
+        mem_ready = 1;
+        cpu_write(32'h0c00_0180);
         channel(2, 'h101, 'h123, 1, 'h415);
         wait (dma_valid);
         @(negedge clk);
@@ -200,7 +315,7 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
             assert (!mem_valid) else $fatal(1, "DMA interrupted an open store queue");
         end
         for (int i = 1; i < 8; i++)
-            cpu_write(32'h180 + (32'(i) << 2));
+            cpu_write(32'h0c00_0180 + (32'(i) << 2));
         cpu_sq = 0;
         wait (irq[2]);
         assert (memory['h48] == 'h22cc_aa99);

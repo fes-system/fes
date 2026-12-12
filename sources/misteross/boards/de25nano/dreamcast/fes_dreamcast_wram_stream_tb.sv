@@ -71,7 +71,12 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
     logic [14:2] beat_word;
     logic write_done;
     int wr_ar, scalar_wr_reads, stream_req, stream_beat, stream_last, lanes_pending, lock_reads, lock_writes;
-    int victim_writes, victim_a_writes, victim_b_writes;
+    int victim_writes, victim_a_writes, victim_b_writes, full_beats;
+`ifdef FES_DC_WRAM_WRITE_GATHER
+    localparam bit GATHER = STREAM;
+`else
+    localparam bit GATHER = 0;
+`endif
     logic [31:0] lane_addr;
     logic committed_store_a, fault_injected, lock_pending;
     assign axi_arready = rd_wait == 0 && !axi_rvalid && cycle[1:0] == 2'b10;
@@ -94,6 +99,7 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
             lock_reads <= 0;
             lock_writes <= 0;
             victim_writes <= 0;
+            full_beats <= 0;
             victim_a_writes <= 0;
             victim_b_writes <= 0;
             committed_store_a <= 0;
@@ -130,6 +136,11 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
             if (axi_awvalid && axi_awready && axi_wvalid && axi_wready) begin
                 assert (axi_awaddr[24:15] == 10'h200 && axi_awaddr[4:0] == 0 && axi_wlast) else $fatal(1, "non-WRAM or nonword write");
                 write_done <= 1;
+                if (&axi_wstrb) begin
+                    assert (GATHER && axi_awaddr[14:5] == 10'h010)
+                        else $fatal(1, "only the dirty capacity victim may be gathered");
+                    full_beats <= full_beats + 1;
+                end
                 for (int i = 0;i<32;i++)
                     if (axi_wstrb[i]) ram[int'(axi_awaddr[14:2])+(i>>2)][8*(i%4)+:8] <= axi_wdata[8*i+:8];
             end
@@ -137,7 +148,7 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
                 assert (system.system_cpu.mem_lock) else $fatal(1, "TAS lock dropped between accepted read/write");
             if (ext_mem_valid && ext_mem_ready && ext_work_ram) begin
                 assert (lanes_pending == 0) else $fatal(1, "new request before line release");
-                if (ext_mem_read_line) begin
+                if (ext_mem_read_line && ext_mem_wstrb == 0) begin
                     assert (STREAM && ext_mem_wstrb == 0 && ext_mem_addr[4:0] == 0 && !system.system_cpu.mem_lock)
                         else $fatal(1, "invalid stream request at %h",ext_mem_addr);
                     stream_req <= stream_req+1;
@@ -154,6 +165,8 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
                         lock_pending <= 1;
                     end
                 end else begin
+                    assert (ext_mem_read_line == (GATHER && ext_mem_addr[14:5] == 10'h010))
+                        else $fatal(1, "unexpected victim marker at %h", ext_mem_addr);
                     if (system.system_cpu.mem_lock) begin
                         assert (ext_mem_wstrb == 4'b0100) else $fatal(1, "TAS write was not byte lane two");
                         lock_writes <= lock_writes+1;
@@ -241,7 +254,7 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
                 system.system_cpu.cpu.gpr[10] == 32'h8837_6655 && system.system_cpu.cpu.gpr[11] == 0 &&
                 system.system_cpu.cpu.gpr[12] == 32'h88b7_6655 &&
                 ram['h200>>2] == 32'h4433_6a11 && ram['h4200>>2] == 32'h88b7_6655 &&
-                victim_writes == 16 && victim_a_writes == 8 && victim_b_writes == 8 && lock_reads == 1 && lock_writes == 1 &&
+                full_beats == int'(GATHER) && victim_writes == 16 && victim_a_writes == 8 && victim_b_writes == 8 && lock_reads == 1 && lock_writes == 1 &&
                 stream_req == (STREAM?2:0) && stream_beat == (STREAM?16:0) && stream_last == (STREAM?2:0) &&
                 scalar_wr_reads == (STREAM?3:19) && wr_ar == 4 && !lock_pending)
             else $fatal(1, "direct A/B/TAS result: A = %h B = %h r8 = %h r10 = %h r11 = %h r12 = %h stream = %0d/%0d wb = %0d a/b = %0d/%0d scalar = %0d lock = %0d/%0d",
@@ -252,6 +265,7 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
             assert (ram[('h200>>2)+i] == 32'h4433_2211+32'h01010101*i) else $fatal(1, "victim A collateral");
             assert (ram[('h4200>>2)+i] == 32'h8877_6655+32'h01010101*i) else $fatal(1, "victim B collateral");
         end
+        $display("WRAM full-line AXI write beats=%0d",full_beats);
         $display("P1 dirty then partial copyback store merge, P2 bypass and TAS PASS stream = %0d CPU-read-requests = %0d physical-AR = %0d",STREAM,stream_req+scalar_wr_reads,wr_ar);
         // Exercise the new eligibility decode with a real UTLB mapping for each C bit.
         for (int cacheable = 0;cacheable<2;cacheable++) begin
@@ -275,12 +289,20 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
             emit('h1a,16'h6872);
             lit('h1c,7,'ha0,32'h41c);
             emit('h1e,16'h6972);
+            // Execute through the ITLB on a different physical line.
+            // The virtual PC is outside area 3. Only PTEL.C allows a stream.
+            lit('h20,7,'ha4,32'h456);
+            emit('h22,16'h472b); // JMP @R7
+            emit('h24,16'h0009);
+            ram['h1054>>2]=32'hea47_fffd; // MOV #0x47,R10 in the upper half
+            ram['h1058>>2]=32'hfffd_fffd;
             begin_case();
-            stop_case(32'ha000_0020);
+            stop_case(32'h458);
             assert (system.system_cpu.cpu.gpr[8] == 32'h3665_0014 && system.system_cpu.cpu.gpr[9] == 32'h3665_0017 &&
-                    stream_req == ((STREAM&&cacheable != 0)?1:0) && stream_last == stream_req &&
-                    stream_beat == stream_req*8 && scalar_wr_reads == (cacheable != 0 ? (STREAM?0:8) : 2) &&
-                    wr_ar == 1 && victim_writes == 0)
+                    system.system_cpu.cpu.gpr[10] == 32'h47 &&
+                    stream_req == ((STREAM&&cacheable != 0)?2:0) && stream_last == stream_req &&
+                    stream_beat == stream_req*8 && scalar_wr_reads == (cacheable != 0 ? (STREAM?0:16) : 4) &&
+                    wr_ar == 2 && victim_writes == 0)
                 else $fatal(1, "translated WRAM cacheable = %0d r8 = %h r9 = %h streams = %0d scalar = %0d physical-ar = %0d",
                             cacheable,system.system_cpu.cpu.gpr[8],system.system_cpu.cpu.gpr[9],stream_req,scalar_wr_reads,wr_ar);
             $display("MMU translated cacheable = %0d WRAM PASS stream = %0d CPU-read-requests = %0d physical-AR = %0d",cacheable,STREAM,stream_req+scalar_wr_reads,wr_ar);

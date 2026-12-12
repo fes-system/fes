@@ -90,6 +90,15 @@ package review. Export requires the fitted source inventory, generated DSP IP, o
 Add `--city-preserve-ta-reset` to stage the separate experiment on TA reset bit 0. Its two
 Quartus settings are tied to the build record. A fitted run is needed to verify their effect.
 
+This integration experiment also selects `FES_DC_WRAM_WRITE_GATHER` only
+with `--holly-city`. An uninterrupted dirty capacity eviction writes all
+eight words in a single 32-byte beat. A competing DMA, loader, audio or
+framebuffer request waits for the accepted prefix to reach the AXI write
+response. A failed victim write holds the CPU and DMA until reset. Run
+`make test-wram-writeback test-wram-stream test-wram-clear test-frameburst`
+to check ordering and error handling. The new profile requires separate
+fit, timing and hardware evidence.
+
 ## Opt-in AICA stereo audio
 
 The managed `project`, `synth` and `build` commands accept `--aica-audio` in the

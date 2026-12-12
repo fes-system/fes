@@ -6,6 +6,10 @@ capture, execution, and retirement with registers. Only one instruction is in
 flight in the execution pipeline. A separate fetch stage looks up the next
 halfword while the current instruction executes. Sequential register instructions
 with warm cache hits and direct addressing retire every three clocks.
+When a delayed branch consumes its slot at retirement, fetch can look up
+the branch destination while the slot executes. This requires an aligned
+target in the same direct, cacheable region and excludes RTE. The slot
+still retires first, and a store or exception can discard the lookup.
 
 The banked integer register file uses two synchronous read/write ports,
 with operand reads in decode and writes at retirement. Destination writes
@@ -16,9 +20,9 @@ Warm reset retains their contents. The storage requests M20K inference.
 The 8 KiB direct-mapped instruction cache uses 256 lines of 32 bytes. Its data
 and tags use synchronous M20K RAM. The lookup reads a valid bit from each
 of 16 banks alongside the tag and selects the bank during the tag check.
-A miss fills one line with eight ordered
-32-bit reads. Data accesses take priority between refill beats. Fetch redirects
-discard the prefetched instruction and drain any abandoned response. External
+A miss fills one line with eight ordered 32-bit words. Data accesses take
+priority between requests. Fetch redirects discard the prefetched instruction
+and drain any abandoned read through its terminal reply. External
 writes accepted from the CPU, including copy-back write-backs, discard the
 prefetched instruction and invalidate the corresponding cache index.
 Software generating code in copy-back memory must first write back the data. P2 and
@@ -29,8 +33,10 @@ The 16 KiB direct-mapped data cache uses 512 lines of 32 bytes with synchronous
 M20K data and tags and separate valid and dirty bits. A 32-entry presence RAM
 records which lines contain current metadata. Reset and CCR.OCI clear only its
 group-live mask. The first update of an invalidated group starts with all its
-other lines absent. Presence is read on the same lookup edge as the tag and
-metadata. Loads allocate on a miss.
+other lines absent. The cache reads the word, tag and metadata during address
+translation. Only the next request can use that lookup. A cacheable load
+that matches the physical tag returns the registered word in one DATA_WAIT
+clock. A warm, direct MOV.L retires in six clocks. Loads allocate on a miss.
 Write-through stores update resident bytes on a hit and write to the external
 bus without allocating on a miss. Copy-back stores allocate a line, update the
 selected bytes and mark it dirty. A dirty victim writes all eight words to its
@@ -45,13 +51,14 @@ discards the operand cache's valid and dirty state. Both command bits read as
 zero. The core resets with caches disabled. The diagnostic sets its reset
 parameter to enable both caches in write-through mode for its SRAM tests.
 Data traffic, cache write-backs and instruction refills share the registered
-single-outstanding bus. Where the external board enables streaming, a
-cacheable work-RAM operand miss requests the aligned 32-byte line once.
+single-outstanding bus. Where the external board enables `STREAM_WRAM_REFILL`,
+a cacheable instruction or operand miss in physical work RAM requests the
+aligned 32-byte line once.
 The bus and its arbiter retain their owner through the terminal reply,
 and the cache collects the returned words into its existing M20K line.
 An early terminal reply falls back to scalar requests for the remaining
-words. Instruction refills, uncached loads, TAS, writes and DMA keep the
-existing scalar interface.
+words. Other refills, uncached accesses, TAS, writes and DMA use scalar
+requests.
 
 OCBI discards a matching line, OCBWB writes a dirty line back and leaves it
 resident, and OCBP writes back and invalidates. OCBI checks store permission,
@@ -152,12 +159,26 @@ The SR.FD gate distinguishes a general FPU-disable exception (0x800)
 from a delay-slot FPU-disable exception (0x820). The handler may clear FD
 in SSR and use RTE to retry.
 
+Scalar arithmetic shares the register file's read port across decode and
+execute. FMAC reads FRm at decode and FR0 at execute. As the multiplier
+accepts those operands, the CPU captures the old FRn for classification
+on the following cycle. Register moves and sign changes prepare their
+result at execute. Only commit updates the scalar destination.
+
 FADD, FSUB, FMUL, FDIV, and FSQRT share classification, rounding, and
 result packing for single and double precision. Classification registers
 the exponent and significand comparisons before selecting the add/subtract
 alignment operands. Division reuses the significand comparison for its
-initial quotient scaling. FMUL uses registered
-18-bit DSP partial products and carry propagation between their columns.
+initial quotient scaling. FMUL forms diagonals of registered 18-bit DSP
+partial products during exponent setup. A single-precision significand
+has 29 trailing zeros in this datapath. The product therefore has 58
+trailing zeros. FMUL and FMAC can start at column 3 with the carry from
+the middle partial product and still retain all 48 product bits. Double
+precision uses the full column sequence.
+
+Alignment shifts by eight bits per clock while folding discarded bits
+into sticky. The final alignment clock captures the remaining zero to
+seven bits of shift for addition or rounding.
 FDIV and FSQRT use a restoring digit step with a registered trial
 subtraction. Single precision generates 26 quotient or root bits, and
 double precision generates 55, followed by a sticky bit from the remainder.
@@ -193,8 +214,11 @@ its peer. FTRV buffers all four output lanes and combines their causes before
 checking FPSCR and committing results. The vector operations report inexact
 because they use finite-width intermediate results.
 
-FSRRA computes one digit per clock through its narrow restoring loop. It
-retains 30 root digits before division, then rounds the reciprocal once.
+FSRRA computes two bits per clock in its narrow restoring loop. Each
+iteration tests digits 1, 2 and 3 in parallel and takes the largest one
+that leaves a nonnegative remainder, or zero if none fits. It computes
+30 root bits in 15 iterations and 26 reciprocal bits in 13 iterations,
+then rounds once. The wider loop for FSQRT and FDIV is unchanged.
 FSCA uses the low 16 bits of FPUL as a fraction of a revolution. It
 interpolates one quarter-wave table for both sine and cosine and commits
 the register pair together. The high 27 bits of each ROM word hold
@@ -217,6 +241,15 @@ Outside the queue window, PREF fills a cacheable 32-byte operand line. It
 ignores disabled or uncached accesses and suppressed translation faults
 leave TEA and PTEH unchanged.
 
+A direct P1 PREF can retire during the fill when the instruction cache
+already holds the next sequential FTRV. The operand cache must have
+finished any dirty writeback and be requesting a read. Only that FTRV
+can issue before the fill finishes. Even an interrupt handler waits for
+the operand cache to return to idle before issuing its first instruction.
+This overlap excludes delay slots, enabled address translation or break
+comparisons, disabled floating point, double precision and enabled FP
+exceptions.
+
 Aligned longword stores to `0xe0000000` through `0xe3ffffff` populate the
 two 32-byte store queues. The address selects a queue at bit 5 and a word
 at bits 4–2. PREF in that window publishes the selected queue to one
@@ -226,8 +259,17 @@ With translation enabled, the UTLB supplies the destination and checks
 store permission for a queue write and read permission for queue PREF.
 MMUCR.SQMD can restrict queue access to supervisor mode.
 
-The core waits for the queue transfer to complete before retiring PREF.
-The shared-bus interface marks its eight ordered longword writes with
+The core retires a queue PREF after the SH7091 accepts the eighth word. In the
+external-memory system with internal Holly, the SH7091 buffers one TA
+packet for the windows at `0x10000000` and `0x12000000`. It can start
+draining as soon as the first word arrives. Computation can overlap the
+drain, but later CPU bus and local peripheral requests and competing DMA
+bus requests wait for the last bridge acknowledgement. A watchdog reset
+discards a partial packet and preserves a complete one. A system reset
+discards both. Other destinations, including WRAM, acknowledge each word
+only when the bus accepts it.
+
+The shared-bus interface marks the eight ordered longword writes with
 `mem_sq`, sampled with an accepted request. No CPU instruction read
 interleaves the marked writes. An adapter can use the marker and beat
 address to assemble a native 32-byte transaction. Software must initialize
