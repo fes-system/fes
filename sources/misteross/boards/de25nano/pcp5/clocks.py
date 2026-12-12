@@ -15,6 +15,11 @@ BRINGUP = {'c0': 51, 'pll_ip': 'machine_pll_bringup.ip',
 # The package clock rung: C0=48, 65.277778 MHz. Pro 26.3 kept M=188, N=3
 # and audio C1=255, and generated the bring-up parent's window body and ten
 # reset children under a new interconnect name.
+# Trial rung: C0=47, 66.666667 MHz. Pro 26.3 kept M=188, N=3 and audio
+# C1=255, and generated the same reviewed parent under a new interconnect name.
+C47 = {'c0': 47, 'pll_ip': 'machine_pll_c47.ip',
+       'pll_ip_sha256': '39f80d8a33d6a7bdacccbe99d95b0c8d039446b728c7432189c9cb294fe6a61e',
+       'parent_sha256': '11125a965d2c7060c7a006809d17cf583c3263d29fd898edc8d9cf1ec3179ece'}
 C48 = {'c0': 48, 'pll_ip': 'machine_pll_c48.ip',
        'pll_ip_sha256': 'f2397073df9ddb22712ef6a88f8eb84a21eaf55dd4123198dc09b511245813fa',
        'parent_sha256': 'f6018116c9de74b5f7ed360555e6e5cfe1404a7ad5ef4d90903dd1bc8c151d22'}
@@ -25,9 +30,9 @@ TARGET100 = {'c0': 31, 'pll_ip': 'machine_pll_target100.ip',
              # Pro 26.3 generated the same reviewed window body and ten
              # reset children as the bring-up parent.
              'parent_sha256': '81ef19943a769fe18f6f13271d265dcd92bc96344eb9ea1b5c112dd648fd9328'}
-PRIVATE_PROFILES = {'bringup': BRINGUP, 'c48': C48, 'target100': TARGET100}
+PRIVATE_PROFILES = {'bringup': BRINGUP, 'c47': C47, 'c48': C48, 'target100': TARGET100}
 # The fes.pcp5 package's clock profile.
-PACKAGE_PROFILE = 'c48'
+PACKAGE_PROFILE = 'c47'
 # The fes.pcp5 package's model and its clock, as scanout/audio_reference.py
 # reads a per-model machine's PLL pins (pc386/model_clocks.py's form).
 MODEL_CLOCKS = {'pcp5': PRIVATE_PROFILES[PACKAGE_PROFILE]}

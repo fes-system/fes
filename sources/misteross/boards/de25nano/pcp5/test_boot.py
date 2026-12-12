@@ -82,7 +82,8 @@ class BootTests(unittest.TestCase):
         pc = boot.pc
         dx = boot.fit.MODEL
         base = (boot.HERE / clocks.BRINGUP['pll_ip']).read_bytes()
-        for name, profile, hz, mhz in (('c48', clocks.C48, 65277778, b'65.277778'),):
+        for name, profile, hz, mhz in (('c47', clocks.C47, 66666667, b'66.666667'),
+                                       ('c48', clocks.C48, 65277778, b'65.277778')):
             with self.subTest(profile=name), clocks.select(pc, name) as rung:
                 self.assertEqual(pc.MODELS[dx], 'PCP5_HIGH_CLOCK')
                 self.assertEqual(rung['clock'], pc.VCO / profile['c0'])
@@ -104,7 +105,7 @@ class BootTests(unittest.TestCase):
         # profile takes the mailboxes; bring-up keeps the fabric crossings.
         self.assertIn('min(10.0, (floor($machine_period * 1000.0) - 1.0) / 1000.0)',
                       (boot.HERE.parent / 'pc386/pc386-clocks.sdc').read_text())
-        expected = {'bringup': (None, False), 'c48': ('PCP5_HIGH_CLOCK', True),
+        expected = {'bringup': (None, False), 'c47': ('PCP5_HIGH_CLOCK', True), 'c48': ('PCP5_HIGH_CLOCK', True),
                     'target100': ('PCP5_HIGH_CLOCK', True), 'performance': (None, False)}
         for name, gates in expected.items():
             with self.subTest(profile=name):
