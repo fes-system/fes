@@ -975,7 +975,7 @@ module fes_sh4_bram_system #(
             end
         end
     end else begin : diagnostic_memory
-        logic [34:0] unused_ext_response;
+        logic [35:0] unused_ext_response;
         assign ext_mem_read_line = 0;
         assign cpu_mem_r_last = 1;
         logic [31:0] ram_wdata, ram_rdata;
@@ -993,7 +993,7 @@ module fes_sh4_bram_system #(
         assign cpu_mem_ready = ready;
         assign cpu_mem_rvalid = routed_rvalid;
         assign cpu_mem_rdata = rdata;
-        assign unused_ext_response = {ext_mem_rvalid, ext_mem_rdata, ext_mem_r_last, cpu_mem_read_line};
+        assign unused_ext_response = {ext_mem_rvalid, ext_mem_rdata, ext_mem_r_last, cpu_mem_read_line, abort_sq};
         assign memory_rdata = read_in_range ? ram_rdata : 32'b0;
         // The small diagnostic RAM also stands in for the first 2 KiB of
         // Dreamcast main RAM when a protected Holly DMA accesses that area.
