@@ -91,6 +91,29 @@ class WetRouteSignoff(unittest.TestCase):
                     BuildError, 'differ from the fitted image'):
                 signoff.city_ram_finding({**fit, 'fit': road}, project, '')
 
+    def test_opb_m20k_review_is_bound_to_the_forwarding_fit_only(self):
+        source = 'dreamcast/fes_holly_bin.sv'
+        image = {'artifacts': {'linux-boot.core.rbf': w.OPB_RBF}, 'build_record_sha256': w.OPB_RECORD}
+        fit = {'fit': image, 'dreamcast_wet_wip_profile': 'de25-wet-wip-v1',
+               'city_compiled_sha256': {source: w.OPB_BINNER}}
+        self.assertTrue(w.opb_fit(fit))
+        self.assertIsNone(w.city_record(fit))
+        self.assertFalse(signoff.wet_pvr_reset.road_fit(fit))
+        with TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            for change in ({'fit': {**image, 'build_record_sha256': w.ROAD_RECORD}},
+                           {'fit': {**image, 'artifacts': {'linux-boot.core.rbf': w.ROAD_RBF}}},
+                           {'city_compiled_sha256': {}}, {'city_compiled_sha256': {source: 'different'}},
+                           {'dreamcast_wet_wip_profile': 'other'}):
+                with self.subTest(change=change), self.assertRaisesRegex(BuildError, 'exact City fit'):
+                    signoff.city_ram_finding({**fit, **change}, project, '')
+            with self.assertRaisesRegex(BuildError, 'missing or linked City fitter report'):
+                signoff.city_ram_finding(fit, project, '')
+            (project / 'output_files').mkdir()
+            (project / 'output_files/golden_top.fit.rpt').write_bytes(b'another placement')
+            with self.assertRaisesRegex(BuildError, 'differ from the fitted image'):
+                signoff.city_ram_finding(fit, project, '')
+
     def test_exact_bus_dispatch_and_no_waiver(self):
         wet = [w.BUS, "-1", "8.779", "144", ""]
         near = [w.BUS+"_copy", "-1", "8.779", "144", ""]

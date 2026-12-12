@@ -31,6 +31,9 @@ CITY_RBF = "e4deaed5fec02f8c0e53fc999f10a6e5653d34fa70c245269dd9a0c896551a0b"
 CITY_RECORD = "4c1c9c577cf04cdbba87f77989092259c30653ffaef3c25a6f1b4542f4148841"
 ROAD_RBF = "d695e22e1c280c3aac717721f75a4784eb278e8c2e6d6c8f4edf9582d1967345"
 ROAD_RECORD = "98b155319f438f5d8a3197cf0322dac892aac57362fe3c6a1e877cb09606d1e0"
+OPB_RBF = "631ddc0eab1007d64b6fb0d0c136f30622c9e4dcc555b2e3d599954f1465368b"
+OPB_RECORD = "7d99252649569a87f5b697daa6428750c10452531d3a30c3b7f8307f5d223a41"
+OPB_BINNER = "cb723b8e39215777f7ab1851658c307b127a96ce761ed5ec365557090212f9e7"
 CITY_DATA = A + "data[3]"
 CITY_COPIES = frozenset({CITY_DATA, A + "data[2]", A + "write_access", OUTPUT_PCM})
 ROAD_DRIVERS = {A + "data[0]": A + "i52635~6", A + "data[2]": A + "i52635~10",
@@ -99,6 +102,16 @@ def city_record(fit):
 
 def city_fit(fit):
     return city_record(fit) is not None
+
+
+def opb_fit(fit):
+    """The marker-forwarding placement has its own controller and reset topology."""
+    match fit:
+        case {"fit": {"artifacts": {"linux-boot.core.rbf": payload}, "build_record_sha256": record},
+              "dreamcast_wet_wip_profile": "de25-wet-wip-v1",
+              "city_compiled_sha256": {"dreamcast/fes_holly_bin.sv": binner}}:
+            return (payload, record, binner) == (OPB_RBF, OPB_RECORD, OPB_BINNER)
+    return False
 
 
 def input_role(cone, root, family, copies, *, city=False, road=False):

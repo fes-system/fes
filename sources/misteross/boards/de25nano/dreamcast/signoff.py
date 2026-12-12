@@ -1100,6 +1100,9 @@ CITY_RAM_REPORTS = {
     wet_routes_signoff.ROAD_RECORD: (
         'c5b7eb80a6e4bef23787bd27ae49d5fb49232fcb863bf9822b9c33278afb4674',
         '2d29e802ced1b1b00955219669c058f42661f5a642cd1ddc30c2b406ec25779d'),
+    wet_routes_signoff.OPB_RECORD: (
+        '9e7a924f70a8ef677818d6ae68f566b405aab5d1863a2dc5ece782a83fca1dbd',
+        '1f14198b5f979cb27b4246f3007c0796a858d5373707ef4a776ab510f47189e6'),
 }
 CITY_RAM_GROUPS = {
     # Under-10% M20Ks, followed by implemented bits in those blocks.
@@ -1171,7 +1174,8 @@ def reconcile_m20ks(logical, physical, warnings):
 
 
 def city_ram_finding(fit, project, drc):
-    record = wet_routes_signoff.city_record(fit)
+    record = (wet_routes_signoff.OPB_RECORD if wet_routes_signoff.opb_fit(fit)
+              else wet_routes_signoff.city_record(fit))
     require(record in CITY_RAM_REPORTS, 'M20K resource review requires the exact City fit')
     fitter_sha, drc_sha = CITY_RAM_REPORTS[record]
     report = project / 'output_files/golden_top.fit.rpt'
@@ -3581,7 +3585,7 @@ def verify(directory, review):
     findings = review_findings(drc, loads, pvr_timing, wet_endpoints=wet_endpoints,
                                raster_control=controller_ready['physical'].get('raster_control')
                                if controller_ready else None)
-    if wet_routes_signoff.city_fit(fit):
+    if wet_routes_signoff.city_fit(fit) or wet_routes_signoff.opb_fit(fit):
         findings.append(city_ram_finding(fit, directory / 'combined/hps/project', drc))
     if wet:
         wet_row = wet_proofs['mix-routes']['advisory']
