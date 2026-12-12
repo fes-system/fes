@@ -47,7 +47,38 @@ module fes_holly_texture_stream_tb;
     assign color_ready = !hold_color && (!stall || (material[62] ? clock_count % 71 > 54 : clock_count % 23 > 12));
 
     logic [1:0] uv_half = 0;
+`ifdef FES_TEST_CITY_SAMPLER
+    localparam int LAST_BATCH = 490;
+    logic shade_request_valid, shade_request_ready, shade_response_valid, shade_response_ready;
+    logic [2:0][23:0] shade_request_weights;
+    logic [2:0][55:0] shared_channels;
+    logic [2:0][34:0] shared_weights;
+    logic [55:0] shade_response_color;
+    for (genvar n=0;n<3;n++) begin : color_input
+        assign shared_channels[n] = {offset[n],face[n]};
+        assign shared_weights[n] = {11'b0,shade_request_weights[n]};
+    end
+    fes_holly_gouraud_shared shared_gouraud (
+        .clk,.reset,.cancel(1'b0),
+        .in_valid(shade_request_valid),.tex(1'b1),
+        .out_take(shade_response_ready),.area('0),
+        .weights(shared_weights),.channels(shared_channels),
+        .in_ready(shade_request_ready),.out_valid(shade_response_valid),
+        .out_zero(),.result(shade_response_color)
+    );
+`else
+    localparam int LAST_BATCH = 478;
+`endif
     fes_holly_texture dut (
+`ifdef FES_TEST_CITY_SAMPLER
+        .project_quad('0), .geom_sorted(1'b0), .geom_road(1'b0), .geom_uv_shift('0),
+        .geom_u_center('0),.geom_v_center('0),
+        .shade_request_valid, .shade_request_ready, .shade_request_weights,
+        .shade_response_ready, .shade_response_valid, .shade_response_color,
+        .caption_direct(1'b0), .caption_req_ready(1'b0), .caption_result_valid(1'b0),
+        .caption_result_u('0), .caption_result_v('0),
+        .caption_req_fire(), .caption_req_x(), .caption_req_y(), .caption_result_ready(),
+`endif
         .perspective_dividing(dividing), .clk, .reset,
         .invalidate_all(test_invalidate), .write_valid(test_vram_write), .write_word(test_write_word), .write_span(3'b0),
         .fragment_valid, .fragment_ready, .weights, .depth, .u, .v, .material, .uv_half,
@@ -152,7 +183,7 @@ module fes_holly_texture_stream_tb;
         for (int i = 0; i < 4; ++i)
             rgba[i] = lookup(x + (i & 1), y + (i >> 1), dw, dh);
         shade = packed_gouraud && d != 0 ? face[0] : material[51:20];
-        if (test_batch == 445) shade = w[2] != 0 ? face[2] : w[1] != 0 ? face[1] : face[0];
+        if (test_batch inside {445, 489}) shade = w[2] != 0 ? face[2] : w[1] != 0 ? face[1] : face[0];
         for (int i = 0; i < 4; ++i) begin
             int row0, row1;
             row0 = ((32-fx)*int'(rgba[0][8*i+:8]) + fx*int'(rgba[1][8*i+:8])) >> 5;
@@ -160,7 +191,7 @@ module fes_holly_texture_stream_tb;
             su = material[62] ? ((32-fy)*row0 + fy*row1) >> 5 : int'(rgba[0][8*i+:8]);
             sv = int'(shade[8*i+:8]);
             ch = ((su + int'(i == 3 && su == 255)) * (sv + int'(sv == 255))) >> 8;
-            if (i < 3) ch += int'(offset[test_batch == 445 ? (w[2] != 0 ? 2 : w[1] != 0 ? 1 : 0) : 0][8*i+:8]);
+            if (i < 3) ch += int'(offset[(test_batch inside {445, 489}) ? (w[2] != 0 ? 2 : w[1] != 0 ? 1 : 0) : 0][8*i+:8]);
             predict[8*i+:8] = ch > 255 ? 8'hff : 8'(ch);
         end
     endfunction
@@ -263,7 +294,7 @@ module fes_holly_texture_stream_tb;
         logic [31:0] alias_color;
         repeat (3) @(negedge clk);
         reset = 0;
-        for (int batch = 0; batch <= 478; ++batch) begin
+        for (int batch = 0; batch <= LAST_BATCH; ++batch) begin
             int start_cycle;
             test_batch = batch;
             uv_half = 0;
@@ -432,9 +463,39 @@ module fes_holly_texture_stream_tb;
                 u = {-18'sd81911,18'sd99521,-18'sd124512};
                 v = {18'sd122313,-18'sd94134,18'sd71211};
             end
+            if (batch >= 479) begin
+                // Twiddled quad, recoding, VQ/direct tag transitions, linear
+                // wrap, mirror, clamp, mip, write during hit, clear, Gouraud.
+                material = {1'b1, 4'b0, 6'b0, 32'hffffffff, 20'h2b4};
+                linear_texture = batch inside {483,484,485};
+                vq = batch == 481;
+                mipmapped = batch == 486;
+                half_offset = 0;
+                packed_gouraud = batch == 489;
+                texture_format = batch==480 ? 2 : 1;
+                offset = 0;
+                stall = batch != 479;
+                depth = {3{24'd2345678}};
+                u = {18'd1856,18'd960,18'd192};
+                v = {18'd256,18'd832,18'd1728};
+                if (batch inside {483,484,485}) begin
+                    u = {18'd16192,18'd15296,18'd14528};
+                    v = {-18'sd1600,-18'sd64,-18'sd960};
+                    if (batch==484) material[61:58] = 4'b1100;
+                    if (batch==485) material[61:58] = 4'b0011;
+                end
+                if(batch == 486) begin
+                    material[57:52] = 6'b001001;
+                    mip_drop = 1;
+                end
+                if(batch == 489) begin
+                    face = {32'hff80c0ff,32'hff40c050,32'hffb09020};
+                    offset = {24'h050306,24'h010b08,24'h100503};
+                end
+            end
             for (int n = 0; n < SAMPLES; ++n) begin
                 for (int i = 0; i < 3; ++i)
-                    weight_set[n][i] = (batch inside {439,445}) ? (i==n%3 ? (35'd1 << 30) : 0) :
+                    weight_set[n][i] = (batch inside {439,445,[479:490]}) ? (i==n%3 ? (35'd1 << 30) : 0) :
                                        batch >= 439 ? (35'd1 << 30) :
                                        n % 17 == 0 ? 0 : 35'({$urandom,$urandom} >> ($urandom_range(0,25)));
                 expected[n] = predict(weight_set[n]);
@@ -456,6 +517,29 @@ module fes_holly_texture_stream_tb;
                 mip_drop = 4'((batch-449) % 4);
                 mip_pending = 0;
             end else active = 1;
+            // Change the first tap while a raw hit is pending. A write
+            // installs new data, then an invalidation restores the original.
+            if (batch inside {488,490}) begin
+                do @(negedge clk); while (!dut.footprint_pending);
+                if (batch == 488) begin
+                    test_index_address = 4 * int'(material[19:0]);
+                    test_write_word = 23'(test_index_address/2);
+                    test_index_data = memory_texel(test_index_address) ^ 16'hffff;
+                    test_index_override = 1;
+                    test_vram_write = 1;
+                end else begin
+                    test_index_override = 0;
+                    test_invalidate = 1;
+                end
+                #1;
+                assert (!dut.footprint_hit && taken >= 1 && taken < SAMPLES);
+                assert (expected[taken-1] != predict(weight_set[taken-1]));
+                for (int n=taken-1; n<SAMPLES; n++) expected[n]=predict(weight_set[n]);
+                @(negedge clk);
+                test_vram_write = 0;
+                test_invalidate = 0;
+                assert (!dut.footprint_valid);
+            end
             if (batch == 440) begin
                 do @(negedge clk); while (!dut.footprint_pending);
                 test_invalidate = 1;
@@ -523,6 +607,19 @@ module fes_holly_texture_stream_tb;
                 $display("48 same-line point lookups retired in %0d clocks", clock_count - start_cycle);
                 assert (clock_count - start_cycle <= 128)
                     else $fatal(1, "48 same-line point lookups took %d cycles", clock_count - start_cycle);
+            end
+            if (batch >= 479) begin
+                $display("Bilinear reuse batch %0d hits=%0d/%0d", batch, raw_hits, received);
+                assert (expected[2]!=expected[1] || expected[0]!=expected[1] || batch inside {484,485});
+                // Every change of layout or addressing forces one
+                // miss. Changing only format or shading preserves all taps.
+                if (batch inside {488,490}) begin
+                    assert (raw_hits == SAMPLES-2);
+                end else if (batch inside {480,489}) begin
+                    assert (raw_hits == SAMPLES);
+                end else begin
+                    assert (raw_hits == SAMPLES-1);
+                end
             end
             if (batch == 257) begin
                 $display("48 same-line bilinear lookups retired in %0d clocks", clock_count - start_cycle);

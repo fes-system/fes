@@ -500,17 +500,18 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                         material[57:52]==6'b101101 && material[67:66]==0;
         wire lod_road = LOCAL_MIP && resolve && !incoming_modifier && road_geometry_ok &&
                         material[57:52]==6'b101101 && material[67:66]==1;
-        // Reuse extended normalization only for a small opaque context
-        // which cannot meet the existing uncentered setup's UV limit.
-        // Leave the original small domain and wide Road admission alone.
+        // A 128-wide VQ triangle can have a large area or large Q even
+        // with narrow XY. Use the guarded setup for both XY formats,
+        // but only recenter UVs outside the original Q14 range.
         function automatic logic lod_legacy_uv(input logic signed [17:0] uv);
             return uv<18'sd32752 && uv>=-18'sd32768;
         endfunction
         wire small_uv_out = !(lod_legacy_uv(tri_u[0]) && lod_legacy_uv(tri_u[1]) &&
                               lod_legacy_uv(tri_u[2]) && lod_legacy_uv(tri_v[0]) &&
                               lod_legacy_uv(tri_v[1]) && lod_legacy_uv(tri_v[2]));
-        wire lod_small_normalized = lod_opaque_small && !incoming_modifier && road_geometry_ok &&
-                                     !wide_coordinates && small_uv_out;
+        wire lod_small_safe = lod_opaque_small && !incoming_modifier && road_geometry_ok;
+        wire lod_extended = lod_road || lod_small_safe;
+        wire lod_small_normalized = lod_small_safe && small_uv_out;
         wire lod_normalized = lod_road || lod_small_normalized;
         // A D=1 footprint is four levels finer in the reference renderer.
         // Keep the existing centered 128-wide VQ domain and apply this bias
@@ -528,7 +529,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                         tri_depth[0]!=0 && tri_depth[1]!=0 && tri_depth[2]!=0;
         // Projected opaque RGB565 uses the winning depth. Sorted ARGB4444
         // and VQ ARGB1555 use the fragment's own depth. Centered 64-wide
-        // textures also admit rebased UVs with a common shift of one or two.
+        // textures also admit rebased UVs with up to three bits of shift.
         wire direct32 = resolve && !material[69] && material[67:66]==1 && material[57:52]==6'b010010;
         wire centered64 = resolve && (!material[69] ||
                         (PROJECTED_VQ64_MIP && (tri_uv_half!=0 || small_uv_out))) &&
@@ -563,11 +564,10 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                           3'((geom_uv_phase==2) ? uv_half[1] : uv_half[0]);
         wire [2:0] common_uv_power = uv_axis_power > first_axis_power ?
                                      uv_axis_power : first_axis_power;
-        // The 32- and 64-wide thresholds absorb up to 3 and 2 bits.
-        // Check the centered span after both axes have been inspected.
+        // Both smaller sizes allow up to three bits of common shift.
+        // Sorted 128-wide samples still require unshifted Q14.
         wire uv_scale_unsupported = common_uv_power[2] ||
-                                    (active_material[57:55]==3 ? common_uv_power>2 :
-                                     active_material[57:55]!=2 && common_uv_power!=0);
+                                    (active_material[57:55]==4 && common_uv_power!=0);
         // Restore a common physical UV scale with the separate displacements
         // p-h_U and p-h_V. Captured sampler UV and its half bits are untouched.
         wire [1:0] centered_shift_u=geom_uv_shift-2'(uv_half[0]);
@@ -581,9 +581,9 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             if(reset) begin geom_requested<=0; geom_small<=0; geom_winner<=0; geom_road<=0; geom_centered<=0; geom_wide_xy<=0; geom_uv_phase<=0; end
             else if(load_context) begin
                 geom_small<=lod_opaque_small || (lod_centered && sorted_translucent);
-                geom_road<=lod_normalized || lod_centered || lod_vq64;
+                geom_road<=lod_extended || lod_centered || lod_vq64;
                 geom_centered<=lod_centered;
-                geom_wide_xy<=(lod_road || lod_centered) && wide_coordinates;
+                geom_wide_xy<=(lod_extended || lod_centered) && wide_coordinates;
                 geom_uv_phase<=(lod_normalized || lod_centered) ? 2'd1 : 2'd0;
                 if (!(lod_normalized || lod_centered)) begin
                     geom_u_center<=0; geom_v_center<=0; geom_uv_shift<=0;
@@ -593,7 +593,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                     regular_bilinear && (mip_d_adjust==4 || lod_d1) &&
                     material[70:69]==2'b11 && !material[65] &&
                     material[64] && material[63] && material[62] &&
-                    tri_uv_half==0 && (lod_road || (!wide_coordinates &&
+                    tri_uv_half==0 && (lod_extended || (!wide_coordinates &&
                     !(|tri_depth[0][31:18]) && !(|tri_depth[1][31:18]) && !(|tri_depth[2][31:18]))));
                 // Legacy setup is requested only if all three high Q words are zero.
                 geom_q<=tri_depth;
@@ -616,12 +616,21 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         end
 `ifdef VERILATOR
         assert property (@(posedge clk) disable iff (reset)
+            geom_narrow && geom_road && geom_small && !geom_centered |->
+            geom_winner && !geom_sorted && uv_half==0 &&
+            (active_bias==4 || active_bias==1) && active_material[57:52]==6'b100100 &&
+            active_material[67:66]==1);
+        assert property (@(posedge clk) disable iff(reset)
+            geom_narrow && active_bias==1 |-> geom_small && geom_road && geom_winner &&
+            !geom_centered && !geom_sorted && uv_half==0 && geom_uv_shift>=2 &&
+            active_material[57:52]==6'b100100 && active_material[67:66]==1);
+        assert property (@(posedge clk) disable iff (reset)
             geom_narrow |-> geom_uv_phase==0 &&
             (geom_road || !(|{geom_q[0][31:18],geom_q[1][31:18],geom_q[2][31:18]})));
         assert property (@(posedge clk) disable iff(reset)
             geom_narrow && geom_centered |-> geom_road && (geom_small==geom_sorted) &&
                 (geom_sorted == (active_material[57:55]==4)) &&
-                (active_material[57:55]==2 || (active_material[57:55]==3 && geom_uv_shift<=2) ||
+                (active_material[57:55]==2 || active_material[57:55]==3 ||
                  (uv_half==0 && geom_uv_shift==0)) &&
                 geom_uv_shift>=2'(uv_half[0]) && geom_uv_shift>=2'(uv_half[1]));
         assert property (@(posedge clk) disable iff(reset)

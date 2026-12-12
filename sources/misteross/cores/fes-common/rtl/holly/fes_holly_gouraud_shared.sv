@@ -72,6 +72,7 @@ module fes_holly_gouraud_shared(
         end
         logic [25:0] estimate_product;
         logic [7:0] estimate, estimate_fix;
+        wire [8:0] next_estimate = {1'b0,estimate} + 9'd1;
         (* multstyle = "dsp" *) logic [33:0] threshold;
         always_ff @(posedge clk) begin
             if (v0) begin pair <= {1'b0,history[0]} + {1'b0,history[1]}; tail <= history[2]; end
@@ -85,7 +86,7 @@ module fes_holly_gouraud_shared(
                 endcase
             end
             if (v4) begin
-                threshold <= ({1'b0,estimate}+9'd1) * denominator[25:0];
+                threshold <= next_estimate * denominator[25:0];
                 estimate_fix <= estimate;
             end
         end

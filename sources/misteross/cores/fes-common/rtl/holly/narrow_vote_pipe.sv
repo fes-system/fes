@@ -25,17 +25,19 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
         if(PREPARED_Q || wide_enable) scaled_q=37'(q[18:0]);
         else if(exponent<=0) scaled_q=37'(q)<<4'(-exponent);
         else scaled_q=(37'(q)+(37'd1<<(4'(exponent)-1)))>>4'(exponent);
-        scaled_q=scaled_q<<half_texture;
     end
     wire front_x=!busy || step==2'd3;
     logic signed [14:0] hold_u,hold_v;
     logic [35:0] hold_coeff;
-    logic [18:0] hold_scaled;
+    // Wide inputs use q[19] as the valid bit. Opaque 128-wide
+    // textures with two or more UV shift bits can also supply q[20].
+    wire [19:0] issue_q={wide_enable && q[20],scaled_q[18:0]};
+    logic [19:0] hold_scaled;
     logic hold_half,hold_en,hold_side;
     logic [1:0] hold_uv_adjust;
     wire signed [14:0] front_u=front_x?u10:hold_u,front_v=front_x?v10:hold_v;
     wire [35:0] front_coeff=front_x?coeff[71:36]:hold_coeff;
-    wire [18:0] front_scaled=front_x?scaled_q[18:0]:hold_scaled;
+    wire [19:0] front_scaled=front_x?issue_q:hold_scaled;
     wire front_half=front_x?half_texture:hold_half;
     wire front_en=front_x?mate_enable:hold_en;
     wire front_side=front_x?mate_parity[0]:hold_side;
@@ -49,14 +51,14 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     // 128-wide VQ texture. Move it into the comparison threshold so
     // neither numerator loses low bits before the squared comparison.
     wire finer = uv_adjust[2];
-    wire [1:0] issue_uv_adjust = (direct_five || width_six || finer) ? 2'd0 : uv_adjust[1:0];
+    // At 64 texels the first two bits cancel the size bias. A
+    // third bit doubles the footprint by halving mate Q exactly.
+    wire third_bit = width_six && (&uv_adjust[1:0]);
+    wire [1:0] issue_uv_adjust = (direct_five || width_six || finer) ?
+                                 {1'b0,third_bit} : uv_adjust[1:0];
     wire [1:0] active_uv_adjust=front_x ? issue_uv_adjust : hold_uv_adjust;
-    wire signed [28:0] before_n0=(29'($signed(front_coeff[35:24]))<<<10)-29'(gu);
-    wire signed [28:0] before_n1=(29'($signed(front_coeff[23:12]))<<<10)-29'(gv);
-    wire signed [31:0] uv_n0=32'(before_n0)<<<active_uv_adjust;
-    wire signed [31:0] uv_n1=32'(before_n1)<<<active_uv_adjust;
-    wire signed [28:0] n0=uv_n0[28:0],n1=uv_n1[28:0];
-    wire safe_uv_n=uv_n0==32'(n0) && uv_n1==32'(n1);
+    wire signed [28:0] n0=(29'($signed(front_coeff[35:24]))<<<10)-29'(gu);
+    wire signed [28:0] n1=(29'($signed(front_coeff[23:12]))<<<10)-29'(gv);
     // Both vote orders store 22-bit unsigned magnitudes. Normalize
     // both out of the full representable magnitude range and still
     // reject the asymmetric two's-complement endpoint -2^22.
@@ -66,14 +68,17 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     function automatic logic [21:0] mag(input logic [28:0] n);
         return 22'(n[28] ? -n : n);
     endfunction
-    // Qualifying the original 37-bit scaled Q before taking [18:0]
-    // bounds each valid signed sum to 31 bits. Only [28:0] can be valid.
-    wire signed [30:0] at_q=$signed({2'b0,front_scaled,10'b0});
-    wire signed [30:0] grad=31'(cq)<<< (front_half ? 11 : 10);
-    wire signed [30:0] axis_q=at_q+(front_en ? (front_side?-grad:grad) : 31'sd0);
-    wire expanded_fits=safe_uv_n&&fits(n0)&&fits(n1);
-    wire mate_q_valid=!(|axis_q[30:29]) && axis_q!=0;
-    wire axis_ok=(expanded_fits || rescue_axis)&&(!front_en || mate_q_valid);
+    // Centered UVs divide both numerators by 2^p. Divide the mate
+    // denominator by the same factor before the range check. Q and
+    // its signed gradient have ten implicit zero bits, so all four
+    // shifts are exact, even after changing the 128-texel scale.
+    wire signed [21:0] at_q=$signed({2'b0,front_scaled});
+    wire signed [21:0] grad=22'(cq);
+    wire signed [21:0] mate=at_q+(front_en ? (front_side?-grad:grad) : 22'sd0);
+    wire [2:0] q_shift=3'(active_uv_adjust)+3'(!front_half);
+    wire signed [32:0] axis_q=$signed({mate,11'b0})>>>q_shift;
+    wire mate_q_valid=!(|axis_q[32:29]) && axis_q!=0;
+    wire axis_ok=fits(n0) && fits(n1) && (!front_en || mate_q_valid);
     logic both_possible;
     logic token_possible_1,token_possible_2;
     logic [3:0][21:0] mags;
@@ -85,21 +90,9 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     logic wide_mode, wide_cap_eight, wide_cap_five, wide_cap_six, wide_1, wide_2;
     logic [1:0] wide_origin_bias;
     wire [3:0] cap = wide_cap_five ? 4'd5 : wide_cap_six ? 4'd6 : wide_cap_eight ? 4'd8 : 4'd7;
-    // The overflow repair is for VQ 7/8 only. Y takes the same captured
-    // mode as its coefficients, independently of the current issue pins.
-    wire front_wide_vq=front_x ? (wide_enable&&(wide_cap==7 || wide_cap==8)) :
-                                 (wide_mode&&!wide_cap_five&&!wide_cap_six);
-    // Keep an otherwise overflowing p=1 gradient in the existing 22-bit
-    // magnitude domain by representing both parts of its ratio at half
-    // scale. Divide Q after forming the signed mate sum, and only exactly.
-    // The stock Q bounds apply before any rescue. The valid old path and
-    // the Direct threshold-relative representation are unchanged.
-    wire rescue_axis=front_wide_vq && active_uv_adjust==1 && front_en &&
-                     !expanded_fits && fits(before_n0) && fits(before_n1) &&
-                     mate_q_valid && !axis_q[0] && (|axis_q[28:1]);
-    wire [28:0] store_q=rescue_axis ? {1'b0,axis_q[28:1]} : axis_q[28:0];
-    wire [21:0] store_mag0=mag(rescue_axis ? before_n0 : n0);
-    wire [21:0] store_mag1=mag(rescue_axis ? before_n1 : n1);
+    wire [28:0] store_q=axis_q[28:0];
+    wire [21:0] store_mag0=mag(n0);
+    wire [21:0] store_mag1=mag(n1);
     // Legacy slots are X upper, Y upper, X lower, Y lower. The wide
     // mode uses X low, X high, Y low, Y high, still on four slots.
     wire axis = wide_mode ? step[1] : step[0];
@@ -209,14 +202,16 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
                 // restores that many orders at the threshold instead of
                 // widening the stored numerators.
                 wide_origin_bias<=direct_five ? ~uv_adjust[1:0] :
-                                  width_six ? 2'd2-uv_adjust[1:0] :
+                                  width_six ? (third_bit ? 2'd0 : 2'd2-uv_adjust[1:0]) :
                                   finer ? 2'd0-uv_adjust[1:0] : 2'd0;
                 possible<=((PREPARED_Q || wide_enable) ? q[19] : q!=0) && !(|scaled_q[36:19]) &&
+                          (!half_texture || issue_uv_adjust!=0 || !scaled_q[18]) &&
+                          (!issue_q[19] || (wide_cap==7 && half_texture && mate_enable && issue_uv_adjust[1])) &&
                           (wide_cap_valid ? affine<=wide_cap : affine<=7) &&
                           (!finer || (wide_enable && wide_cap==7 && half_texture && mate_enable && uv_adjust[1])) &&
-                          (!width_six || (uv_adjust[1:0]<=2 && !half_texture && mate_enable)) && axis_ok;
+                          (!width_six || (!half_texture && mate_enable)) && axis_ok;
                 hold_u<=u10;hold_v<=v10;hold_coeff<=coeff[35:0];
-                hold_scaled<=scaled_q[18:0];hold_half<=half_texture;
+                hold_scaled<=issue_q;hold_half<=half_texture;
                 hold_en<=mate_enable;hold_side<=mate_parity[1];
                 hold_uv_adjust<=issue_uv_adjust;
                 resident_q[0]<=store_q;
@@ -282,11 +277,12 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     for(genvar d=0;d<2;d=d+1) begin : reference_den
         wire signed [39:0] g=40'($signed(coeff[(3-d*3)*12+:12])) <<<
                                                 (half_texture ? 11 : 10);
-        wire signed [39:0] at=$signed({3'b000,scaled_q})<<<10;
+        wire signed [39:0] at=$signed({20'b0,issue_q})<<<(half_texture ? 11 : 10);
         assign mate_q[d]=at+(mate_enable ? (mate_parity[d] ? -g : g) : 40'sd0);
     end
-    logic [1:0][28:0] q_token;
-    logic [1:0] q_rescued;
+    // Ownership is checked against the unscaled mate by the sampler.
+    // Independently check the two stored denominators after UV scaling.
+    logic [1:0][28:0] q_token, stored_token;
     // The bounds and squared products above fit without truncation.
     always_ff @(posedge clk) if (!reset && valid_2 && valid_vote_2) begin
         assert(uncertain_hr_2[30:16]==0 && uncertain_q_2[30:16]==0);
@@ -305,15 +301,16 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     always_ff @(posedge clk) if(!reset) begin
         if(in_valid && in_ready) begin
             q_token<={mate_q[1][28:0],mate_q[0][28:0]};
-            q_rescued[0]<=rescue_axis;
+            for (int d=0;d<2;d++)
+                stored_token[d]<=29'($signed(mate_q[d])>>>issue_uv_adjust);
         end
-        if(advance && busy && step==0) q_rescued[1]<=rescue_axis;
-        if(busy) assert(resident_q[0]==(q_token[0]>>q_rescued[0]));
-        if(busy && step!=0) assert(resident_q[1]==(q_token[1]>>q_rescued[1]));
-        if(advance && rescue_axis && ((in_valid && in_ready) || (busy && step==0))) begin
-            assert(32'(before_n0)*2==uv_n0 && 32'(before_n1)*2==uv_n1);
-            assert({1'b0,store_q,1'b0}==31'($unsigned(axis_q)));
-            assert(!direct_five || !front_x);
+        for (int d=0;d<2;d++) if (busy && (d==0 || step!=0)) begin
+            assert(resident_q[d]==stored_token[d]);
+            assert((resident_q[d]<<hold_uv_adjust)==q_token[d]);
+        end
+        if(advance && ((in_valid && in_ready) || (busy && step==0))) begin
+            assert((axis_q<<<active_uv_adjust)==(33'(mate)<<<(front_half ? 11 : 10)));
+            assert(mate_q_valid==(axis_q>0 && axis_q<33'sh20000000));
         end
     end
 `endif

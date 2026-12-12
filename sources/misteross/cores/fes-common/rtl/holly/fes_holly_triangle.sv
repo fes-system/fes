@@ -372,7 +372,29 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0) (
         // endpoints. Use its low bits as the same subtraction's new probe.
         wire signed [47:0] probe_delta = 48'(probe) - 48'(stride);
         assign move_left[i] = boundary[i] != 0 && !probe_delta[47];
-        wire edge_t probe_step = probe + (move_right[i] ? stride : row_delta);
+        // On row zero the search starts at 0, so a forward step of
+        // eight lands at or before 32. If that passes the transition,
+        // back up one pixel per clock. Each backward step leaves a
+        // nonnegative probe, so the search cannot reverse again.
+        wire first_scan = EXTERNAL_DEPTH && scan_y == 0;
+        wire edge_t forward_step = first_scan ? stride <<< 3 : stride;
+        wire edge_t probe_step = probe + (move_right[i] ? forward_step : row_delta);
+        `ifdef VERILATOR
+        edge_t origin_check;
+        always_ff @(posedge clk) begin
+            if (!scanning) origin_check <= initial_probe;
+            if (!reset && first_scan && scanning) begin
+                assert (stride >= 0);
+                assert (boundary[i] <= 32);
+                if (move_right[i]) assert (boundary[i][2:0] == 0);
+                assert (probe == origin_check + edge_t'({1'b0,boundary[i]}) * stride);
+                if (row_found) begin
+                    assert (boundary[i] == 0 || probe_delta[47]);
+                    assert (boundary[i] == 32 || !probe[46]);
+                end
+            end
+        end
+        `endif
         wire edge_t row_offset_term = (direct_row_start && change_offset) ?
                                      (row_left == 0 ? '0 : edge_dx[i]) : edge_t'(edge_offset);
         wire edge_t walk_a = state == ROW_OFFSET ? edge_t'(edge_offset) <<< 1 :
@@ -392,7 +414,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0) (
             end else begin
                 if (move_right[i]) begin
                     probe <= probe_step;
-                    boundary[i] <= boundary[i] + 1'b1;
+                    boundary[i] <= boundary[i] + (first_scan ? 6'd8 : 6'd1);
                 end else if (move_left[i]) begin
                     probe <= probe_delta[46:0];
                     boundary[i] <= boundary[i] - 1'b1;

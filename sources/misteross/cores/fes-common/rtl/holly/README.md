@@ -82,7 +82,10 @@ physical page. A write reservation advances that page's epoch, and a write
 conflict or ineligible range uses the normal VRAM request path. The cache
 never publishes a partial refill or a refill invalidated by a concurrent write.
 The walker sets up edge weights at the first pixel center of each span and
-stops at its last pixel. Resolve preserves the depth from visibility.
+stops at its last pixel. The City Escape profile searches for the first
+row's edge crossings in steps of eight, then backs up one pixel at a time
+to the exact boundary. Subsequent rows start at the previous crossing.
+Resolve preserves the depth from visibility.
 The resolved color and depth remain in the tile for translucent blending
 before framebuffer writeout.
 
@@ -167,6 +170,11 @@ lets blocks 64 bytes apart occupy different entries. For constant-color
 bilinear samples, the first lookup starts as soon as the sampler accepts the
 wrapped coordinates. A bilinear sample that needs the same four texels as the
 previous VQ sample reuses them with its own interpolation weights and shading.
+In the City Escape profile this also works for direct textures. The four
+raw taps can be reused across changes in format, fractions and shading.
+The base address, VQ or direct layout, mip addressing, level dimensions,
+wrap mode and unwrapped integer origin must match. A VRAM write or cache
+invalidation cancels even a pending hit.
 For taps in different VQ blocks, the cache can read the next decoded slot
 while the current tap returns. A write to that same slot keeps the normal
 read bubble. VRAM writes and texture-cache
@@ -183,13 +191,24 @@ refines the affine mip estimate with a projected footprint for selected
 bilinear materials at D=4. Supported direct textures include square 32- and
 64-texel opaque RGB565 and 128-texel sorted ARGB4444. Sorted 128-texel
 VQ ARGB1555 uses the same calculation. The 64-texel opaque RGB565
-path accepts centered direct and VQ coordinates with up to two bits of
+path accepts centered direct and VQ coordinates with up to three bits of
 common shift, including one axis stored in Q13. The sampled UVs remain
 unchanged. Sorted 128-texel materials require unshifted Q14 coordinates.
-At D=1 the projected path also covers opaque 128×128 VQ RGB565 with
-narrow screen coordinates, Q14 UVs outside the original range and a
-centering shift of two or three bits. The voter applies the four-level
-bias before clamping. Other D=1 samples use the affine estimate.
+At D=4, opaque 128×128 VQ RGB565 accepts both narrow and wide screen
+coordinates. The projected setup retains the full Q8.24 input and the
+triangle area even when the vertex coordinates fit the narrow range.
+It recenters Q14 UVs only if they exceed the original range. D=1 uses
+this path for centering shifts of two or three bits. The voter applies
+the four-level bias before clamping. Other D=1 samples use the affine
+estimate. For a positive shift of up to three bits, the voter scales
+the neighbor's reciprocal depth down by the same power of two as the UV
+gradients. The ten implicit fractional zeroes make the division exact.
+This avoids overflowing the 22-bit gradient magnitudes. For opaque
+128-wide textures with a positive shift of two or three, the voter can
+use a 20-bit normalized reciprocal depth. The extra bit travels in a
+quad position field used only by the sorted pass. The FIFO remains 30
+bits wide and both passes retain the sample parity. Invalid signed
+depths or ratios outside the supported range keep the affine result.
 Opaque samples use the winning depth. Sorted samples use the fragment
 depth and share the covered even/even sample's selected mip across its
 2×2 quad. That choice includes the affine fallback when the projected

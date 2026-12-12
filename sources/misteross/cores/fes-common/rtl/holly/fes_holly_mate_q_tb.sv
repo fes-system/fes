@@ -83,7 +83,14 @@ module fes_holly_mate_q_tb;
         token(557056,0,0,1,2'b11,0,1);
         coeff={48'd0,12'd182,12'd0};
         token(557056,0,0,1,2'b11,1,1);
+        // The third common UV bit makes the same pair straddle
+        // the next mip boundary. Negative bias belongs to D=1 only.
         uv_adjust=3;
+        token(557056,0,0,1,2'b11,2,1);
+        coeff={48'd0,12'd181,12'd0};
+        token(557056,0,0,1,2'b11,1,1);
+        token(557056,0,0,0,2'b11,1,0);
+        uv_adjust=-3'sd1;
         token(557056,0,0,1,2'b11,1,0);
         uv_adjust=0;
         coeff={12'd1024,60'd0};
@@ -95,6 +102,44 @@ module fes_holly_mate_q_tb;
         token(557056,0,0,1,2'b11,0,1);
         coeff={48'd0,12'd363,12'd0};
         token(557056,0,0,1,2'b11,1,1);
+        // At Q=32768, the same slope gives 4 * 2^p texels per
+        // pixel. Expanding the numerator would overflow at p=2.
+        uv_adjust=1;
+        coeff={12'd1024,60'd0};
+        token(557056,0,0,1,2'b00,3,1);
+        uv_adjust=2;
+        token(557056,0,0,1,2'b00,4,1);
+        coeff={48'd0,-12'sd1024,12'd0};
+        uv_adjust=3;
+        token(557056,0,0,1,2'b11,5,1);
+        // Q=262144 exceeds the old half-texture range. Dividing
+        // the denominator by four restores the exact 2-texel slope.
+        uv_adjust=2;
+        token(786432,0,0,1,2'b11,1,1);
+        // Check signed mate Q before truncating to 29 bits. At p=1
+        // adding one overflows, subtracting one fits. At p=2 both fit.
+        coeff={12'd1024,12'd0,12'd1,36'd0};
+        uv_adjust=1;
+        token(1048575,0,0,1,2'b00,1,0);
+        token(1048575,0,0,1,2'b01,0,1);
+        uv_adjust=2;
+        token(1048575,0,0,1,2'b00,0,1);
+        token(524289,0,0,1,2'b01,1,0);
+        coeff={12'd1024,12'd0,-12'sd2,36'd0};
+        token(524289,0,0,1,2'b00,1,0);
+        // Bit 19 marks a valid sample, and bit 20 extends Q for
+        // opaque 128-wide textures. A +1 mate can carry out of
+        // that range before scaling and still fit with p=3.
+        coeff={12'd1024,12'd0,12'd1,36'd0};
+        uv_adjust=2;
+        token('h180000,0,0,1,2'b00,0,1);
+        token('h1fffff,0,0,1,2'b00,1,0);
+        token('h1fffff,0,0,1,2'b01,0,1);
+        uv_adjust=3;
+        token('h1fffff,0,0,1,2'b00,0,1);
+        token('h100000,0,0,1,2'b00,1,0);
+        uv_adjust=1;
+        token('h180000,0,0,1,2'b01,1,0);
         // D=1 moves the 128-wide footprint down by four levels. With
         // two or three normalization bits the net exponent is -2 or -1.
         // Probe both sides of sqrt(2) on each axis, then the 6/7 boundary.
