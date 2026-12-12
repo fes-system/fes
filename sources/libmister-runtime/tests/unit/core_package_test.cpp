@@ -693,7 +693,7 @@ void TestOptionalSourceProvenance()
 		mister::native::OpenedCorePackage rejected;
 		assert(!OpenWithSource(source, &rejected).ok());
 	}
-	for (const std::string& scalar : {"source = 1\n", "source = \"x\"\n", "source = [1]\n"}) {
+	for (const char* scalar : {"source = 1\n", "source = \"x\"\n", "source = [1]\n"}) {
 		mister::native::OpenedCorePackage rejected;
 		assert(OpenWithSource(scalar, &rejected, true).code == mister::ErrorCode::invalid_request);
 	}
