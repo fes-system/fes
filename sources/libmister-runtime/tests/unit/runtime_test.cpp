@@ -3271,6 +3271,23 @@ int main(int argc, char** argv)
 		assert(f.hardware.hdmi_pr_shell_shutdown_calls == shut_before_save_fail);
 		f.hardware.flush_result = {};
 
+		// Destructive detachment failure must transition runtime back to idle without restoring input.
+		const int restore_before_detach_fail = f.hardware.restore_input_calls;
+		f.hardware.hdmi_pr_shell_switch_result = {{ErrorCode::io_failed, "input detach failed", "input"}, true, ""};
+		f.hardware.hdmi_pr_shell_switch_poisoned = false;
+		mister::HdmiPrShellRequest detach_sw;
+		detach_sw.action = mister::HdmiPrShellAction::switch_persona;
+		detach_sw.persona = "pong";
+		assert(f.runtime.HdmiPrShell(detach_sw, &shell).code == ErrorCode::io_failed);
+		assert(f.runtime.status().state == State::idle);
+		assert(f.hardware.restore_input_calls == restore_before_detach_fail);
+		f.hardware.hdmi_pr_shell_switch_result = {};
+
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "zx81";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+
 		req = {};
 		req.action = mister::HdmiPrShellAction::stop_to_idle;
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());

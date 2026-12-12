@@ -516,8 +516,12 @@ public:
 		shell_has_active_descriptor_ = false;
 		shell_active_descriptor_ = {};
 		if (!detached.ok()) {
-			PopulateShellStatusLocked(output);
-			return {detached, false, ""};
+			if (had_driver) {
+				CleanupDetachedShellToIdleLocked(output);
+			} else {
+				PopulateShellStatusLocked(output);
+			}
+			return {detached, true, ""};
 		}
 		const std::uint64_t budget = timeout_ms ? timeout_ms : timeouts_.program_ms;
 		std::uint16_t caps = 0;
@@ -528,33 +532,17 @@ public:
 		const auto st = de25_shell_session_->Status();
 		if (!error.ok()) {
 			if (!st.poisoned && had_driver) {
-				(void)de25_shell_session_->StopToIdle(clock_.NowMs() + timeouts_.program_ms);
-				if (const auto* idle = de25_shell_bundle_->FindPersona("idle")) {
-					shell_active_persona_ = idle->id;
-					shell_active_core_id_ = idle->core_id;
-				} else {
-					shell_active_persona_ = "idle";
-					shell_active_core_id_ = "fes.menu";
-				}
-				shell_observed_caps_ = 0;
+				CleanupDetachedShellToIdleLocked(output);
+				return {error, true, ""};
 			}
 			PopulateShellStatusLocked(output);
-			return {error, st.poisoned || had_driver, ""};
+			return {error, st.poisoned, ""};
 		}
 		if (st.core_running && de25_pr_bridge_driver_) {
 			const Error attached = hardware_->AttachPersistentShellDriver(
 				de25_pr_bridge_driver_.get(), active_desc, generation);
 			if (!attached.ok()) {
-				(void)de25_shell_session_->StopToIdle(clock_.NowMs() + timeouts_.program_ms);
-				if (const auto* idle = de25_shell_bundle_->FindPersona("idle")) {
-					shell_active_persona_ = idle->id;
-					shell_active_core_id_ = idle->core_id;
-				} else {
-					shell_active_persona_ = "idle";
-					shell_active_core_id_ = "fes.menu";
-				}
-				shell_observed_caps_ = 0;
-				PopulateShellStatusLocked(output);
+				CleanupDetachedShellToIdleLocked(output);
 				return {attached, true, ""};
 			}
 			shell_active_descriptor_ = active_desc;
@@ -579,7 +567,8 @@ public:
 			PopulateShellStatusLocked(output);
 			return {{ErrorCode::invalid_request, "persistent HDMI+PR shell is not active", "admission"}, false, ""};
 		}
-		(void)hardware_->DetachPersistentShellDriver(clock_.NowMs() + timeouts_.core_io_ms);
+		const bool had_driver = shell_has_active_descriptor_;
+		const Error detached = hardware_->DetachPersistentShellDriver(clock_.NowMs() + timeouts_.core_io_ms);
 		shell_has_active_descriptor_ = false;
 		shell_active_descriptor_ = {};
 		const std::uint64_t budget = timeout_ms ? timeout_ms : timeouts_.program_ms;
@@ -587,7 +576,8 @@ public:
 		const auto st = de25_shell_session_->Status();
 		if (!error.ok()) {
 			PopulateShellStatusLocked(output);
-			return {error, st.poisoned, ""};
+			if (had_driver && output) output->poisoned = true;
+			return {error, st.poisoned || had_driver, ""};
 		}
 		if (const auto* idle = de25_shell_bundle_->FindPersona("idle")) {
 			shell_active_persona_ = idle->id;
@@ -598,6 +588,9 @@ public:
 		}
 		shell_observed_caps_ = 0;
 		PopulateShellStatusLocked(output);
+		if (!detached.ok()) {
+			return {detached, true, ""};
+		}
 		return {{}, true, shell_active_core_id_};
 	}
 	HardwareResult ShutdownHdmiPrShell(std::uint64_t timeout_ms, HdmiPrShellStatus* output) override
@@ -624,6 +617,26 @@ public:
 	}
 
 private:
+	bool CleanupDetachedShellToIdleLocked(HdmiPrShellStatus* output)
+	{
+		const Error stopped = de25_shell_session_->StopToIdle(clock_.NowMs() + timeouts_.program_ms);
+		const auto st = de25_shell_session_->Status();
+		if (stopped.ok() && !st.poisoned) {
+			if (const auto* idle = de25_shell_bundle_->FindPersona("idle")) {
+				shell_active_persona_ = idle->id;
+				shell_active_core_id_ = idle->core_id;
+			} else {
+				shell_active_persona_ = "idle";
+				shell_active_core_id_ = "fes.menu";
+			}
+			shell_observed_caps_ = 0;
+			PopulateShellStatusLocked(output);
+			return true;
+		}
+		PopulateShellStatusLocked(output);
+		if (output) output->poisoned = true;
+		return false;
+	}
 	void PopulateShellStatusLocked(HdmiPrShellStatus* output) const
 	{
 		if (!output) return;
