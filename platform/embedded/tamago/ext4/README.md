@@ -20,3 +20,7 @@ Used on DE25-Nano dual-boot SD cards for Linux-managed `FESDATA3` (`mmcblk0p3`) 
   `CreateFile`, `ReplaceFile`, `RemoveFile`, `Remove`, `RemoveDir`, `Rename`, and `Flush`/`Sync`.
 - **MBR label mount**: `MountPartitionByLabel(dev, "FESDATA3", opts)` validates MBR geometry
   and opens matching Linux `0x83` partitions.
+- **In-place expansion & creation**: `ExpandPartitionByLabel(dev, "FESDATA3")` plans MBR
+  updates via `sources/FogCast/ext4part`, formats a missing `FESDATA3` partition before writing
+  the MBR, or expands an existing `FESDATA3` partition in place (supporting `resize_inode` and
+  `META_BG` group descriptors), updating `StatFS()` capacity.

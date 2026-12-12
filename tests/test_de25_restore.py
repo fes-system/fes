@@ -31,6 +31,8 @@ class De25RestoreTests(unittest.TestCase):
     def test_matching_baseline_and_idle_free_restore_pass(self):
         result = restore.verify(self.baseline, self.state, self.state.copy())
         self.assertTrue(result['passed'], result['checks'])
+        self.assertFalse(result['boot_id_changed'])
+        self.assertEqual(result['boot_ids'], {'baseline': 'boot-id', 'before': 'boot-id', 'after': 'boot-id'})
 
     def test_wrong_serial_image_bundle_or_busy_runtime_fails(self):
         changed = self.state.copy()
@@ -65,6 +67,7 @@ class De25RestoreTests(unittest.TestCase):
         self.assertTrue(result['passed'], result['checks'])
         self.assertTrue(result['checks']['serial_recovery_receipt'])
         self.assertTrue(result['checks']['native_state_unchanged'])
+        self.assertTrue(result['boot_id_changed'])
 
     def card_receipt_baseline(self, directory, base_image='image-id', digest=None):
         receipt = Path(directory) / 'verdict.json'
@@ -154,7 +157,9 @@ class De25RestoreTests(unittest.TestCase):
         before, after, receipt = self.reboot_states('already-rebooted')
         result = restore.verify(self.baseline, before, after, receipt)
         self.assertTrue(result['passed'], result['checks'])
-        self.assertFalse(restore.verify(self.baseline, before, before)['passed'])
+        plain = restore.verify(self.baseline, before, before)
+        self.assertTrue(plain['passed'], plain['checks'])
+        self.assertTrue(plain['boot_id_changed'])
 
     def test_recovery_does_not_hide_existing_or_new_native_drift(self):
         before, after, receipt = self.reboot_states('already-rebooted')
@@ -230,6 +235,7 @@ class De25RestoreTests(unittest.TestCase):
         self.assertTrue(result['passed'], result['checks'])
         self.assertTrue(result['checks']['image_gate_receipt'])
         self.assertNotIn('serial_recovery_receipt', result['checks'])
+        self.assertTrue(result['boot_id_changed'])
         for field, wrong in (
             ('schema', 2), ('serial', 'TRWU8CBL'), ('target_id', 'other'),
             ('before_boot_id', 'boot-x'), ('after_boot_id', 'wrong'),
@@ -250,6 +256,114 @@ class De25RestoreTests(unittest.TestCase):
         self.assertFalse(restore.verify(self.baseline, before, wrong, gate)['passed'])
         self.set_native(after, after['native_readonly'].replace('root=ro', 'root=rw'))
         self.assertFalse(restore.verify(self.baseline, before, after, gate)['passed'])
+
+    def native_body(self, boot):
+        return (f'boot_id={boot}\nkernel=6.1\nmac=02:69:84:5a:00:43\nmounts\n'
+                '/dev/mmcblk0p2 / ext4 ro 0 0\n/dev/mmcblk0p1 /media/fat vfat rw 0 0\n')
+
+    def substantive_pair(self, before_boot='boot-id', after_boot='new-boot-id', after_text=None):
+        before = self.state.copy()
+        before['boot_id'] = before_boot
+        self.set_native(before, self.native_body(before_boot))
+        after = self.state.copy()
+        after['boot_id'] = after_boot
+        self.set_native(after, after_text if after_text is not None else self.native_body(after_boot))
+        self.baseline['baseline_state_sha256'] = hashlib.sha256(self.native_body('boot-id').encode()).hexdigest()
+        return before, after
+
+    def test_reboot_during_a_normal_run_passes_and_records_the_boot_change(self):
+        before, after = self.substantive_pair()
+        result = restore.verify(self.baseline, before, after)
+        self.assertTrue(result['passed'], result['checks'])
+        self.assertTrue(result['boot_id_changed'])
+        self.assertEqual(result['boot_ids'], {
+            'baseline': 'boot-id', 'before': 'boot-id', 'after': 'new-boot-id',
+        })
+        for name in ('before_boot_id', 'after_boot_id', 'native_state_matches_baseline',
+                     'native_state_unchanged', 'native_state_hash_unchanged',
+                     'after_kit', 'after_serial', 'after_target_id', 'after_image', 'after_bundle',
+                     'after_ready', 'after_runtime_idle', 'after_lease_free'):
+            self.assertTrue(result['checks'][name], name)
+        self.assertNotEqual(before['native_sha256'], after['native_sha256'])
+
+    def test_reboot_already_present_before_the_run_passes(self):
+        before, after = self.substantive_pair('already-rebooted', 'already-rebooted')
+        result = restore.verify(self.baseline, before, after)
+        self.assertTrue(result['passed'], result['checks'])
+        self.assertTrue(result['boot_id_changed'])
+        self.assertEqual(result['boot_ids']['before'], 'already-rebooted')
+        again, later = self.substantive_pair('already-rebooted', 'second-boot')
+        result = restore.verify(self.baseline, again, later)
+        self.assertTrue(result['passed'], result['checks'])
+        self.assertTrue(result['boot_id_changed'])
+
+    def test_reboot_does_not_hide_real_drift(self):
+        before, after = self.substantive_pair()
+        cases = {
+            'image': lambda state: state.update(host_health={'target': {
+                'artifacts': {'image_sha256': 'wrong-image'},
+                'software': {'active_bundle': 'bundle-id'},
+            }}),
+            'kit_sw': lambda state: state.update(host_health={'target': {
+                'artifacts': {'image_sha256': 'image-id'},
+                'software': {'active_bundle': 'wrong-bundle'},
+            }}),
+            'kernel': lambda state: self.set_native(
+                state, state['native_readonly'].replace('kernel=6.1', 'kernel=6.2')),
+            'mac': lambda state: self.set_native(
+                state, state['native_readonly'].replace('02:69:84:5a:00:43', '02:00:00:00:00:01')),
+            'mounts': lambda state: self.set_native(
+                state, state['native_readonly'] + '/dev/sda1 /mnt vfat rw 0 0\n'),
+            'runtime': lambda state: state.update(agent_status={'state': 'running'}),
+            'lease': lambda state: state.update(lease={'state': 'held'}),
+            'native_readonly': lambda state: self.set_native(
+                state, state['native_readonly'].replace('ext4 ro', 'ext4 rw')),
+            'kit': lambda state: state.update(kit='de25-cbl'),
+            'serial': lambda state: state.update(serial='TRWU8CBL'),
+            'target': lambda state: state.update(target_id='other-target'),
+            'ready': lambda state: state.update(agent_health={'ready': False}),
+        }
+        expected = {
+            'image': 'after_image', 'kit_sw': 'after_bundle', 'kernel': 'native_state_unchanged',
+            'mac': 'native_state_unchanged', 'mounts': 'native_state_unchanged',
+            'runtime': 'after_runtime_idle', 'lease': 'after_lease_free',
+            'native_readonly': 'native_state_unchanged', 'kit': 'after_kit',
+            'serial': 'after_serial', 'target': 'after_target_id', 'ready': 'after_ready',
+        }
+        for name, mutate in cases.items():
+            with self.subTest(name=name):
+                drifted = after.copy()
+                mutate(drifted)
+                result = restore.verify(self.baseline, before, drifted)
+                self.assertFalse(result['passed'])
+                self.assertFalse(result['checks'][expected[name]])
+                self.assertTrue(result['boot_id_changed'])
+
+    def test_forged_native_hash_or_boot_line_still_fails(self):
+        before, after = self.substantive_pair()
+        forged = after.copy()
+        forged['native_readonly'] = forged['native_readonly'].replace('kernel=6.1', 'kernel=9.9')
+        forged['native_sha256'] = self.baseline['baseline_state_sha256']
+        result = restore.verify(self.baseline, before, forged)
+        self.assertFalse(result['passed'])
+        self.assertFalse(result['checks']['native_state_hash_unchanged'])
+        disagreed = after.copy()
+        self.set_native(disagreed, self.native_body('boot-id'))
+        disagreed['boot_id'] = 'new-boot-id'
+        result = restore.verify(self.baseline, before, disagreed)
+        self.assertFalse(result['passed'])
+        self.assertFalse(result['checks']['after_boot_id'])
+        self.assertFalse(result['checks']['native_state_unchanged'])
+
+    def test_explicit_receipt_stays_strict_when_the_reboot_would_otherwise_pass(self):
+        before, after, receipt = self.reboot_states('boot-id')
+        self.assertTrue(restore.verify(self.baseline, before, after)['passed'])
+        bad = {**receipt, 'after_boot_id': 'wrong'}
+        result = restore.verify(self.baseline, before, after, bad)
+        self.assertFalse(result['passed'])
+        self.assertFalse(result['checks']['serial_recovery_receipt'])
+        self.assertFalse(result['checks']['after_boot_id'])
+        self.assertFalse(result['checks']['before_boot_id'])
 
 
 if __name__ == '__main__':

@@ -496,10 +496,41 @@ class State(Fixture):
         self.assertEqual(state["serial"], "TRWU8J8G")
         result = restore.verify(BASELINE, state, state)
         self.assertTrue(result["passed"], result)
+        self.assertFalse(result["boot_id_changed"])
         for name, after in (("after_lease_free", self.state(lease="held")), ("after_runtime_idle", self.state(status="active")),
                             ("native_state_unchanged", self.state(native=NATIVE + "/dev/sda1 /mnt vfat rw 0 0\n"))):
             with self.subTest(name):
                 self.assertFalse(restore.verify(BASELINE, state, after)["checks"][name])
+
+    def test_a_clean_reboot_passes_and_the_runner_rerecords_the_baseline(self):
+        before = self.state()
+        native = NATIVE.replace("boot_id=boot\n", "boot_id=boot-2\n", 1)
+        health = {"target": {"connection": {"target_id": run.TARGET_ID, "boot_id": "boot-2"},
+                             "artifacts": {"image_sha256": "i" * 64},
+                             "software": {"active_bundle": "k" * 64}}}
+        after = run.compose_state(health, {"ready": True}, {"state": "idle"}, {"state": "free"}, native)
+        self.assertTrue(restore.verify(BASELINE, before, after)["passed"])
+        session = run.Session.__new__(run.Session)
+        session.dry = False
+        session.logging = False
+        session.commands = []
+        session.out = self.tmp / "evidence"
+        (session.out / "out").mkdir(parents=True)
+        session.baseline = json.loads((self.tmp / "baseline.json").read_text())
+        session.restore = restore
+        session.results = {"baseline": {"boot_id": "boot"}}
+        session.args = mock.Mock(head="a" * 40, restore_tool=ROOT / "scripts/de25_restore.py")
+        (session.out / "out" / "baseline-before.json").write_text(json.dumps(before))
+        (session.out / "out" / "baseline-after.json").write_text(json.dumps(after))
+        with quiet():
+            passed, failed = session.verify_restore(
+                "baseline-before.json", "baseline-after.json", "restore-verification.json")
+        self.assertTrue(passed, failed)
+        record = json.loads((self.tmp / "baseline.json").read_text())
+        self.assertEqual(record["boot_id"], "boot-2")
+        self.assertEqual(record["baseline_state_sha256"], after["native_sha256"])
+        self.assertTrue(list(self.tmp.glob("baseline.before-boot-rerecord-*.json")))
+        self.assertEqual(session.results["baseline"]["boot_id"], "boot-2")
 
     def test_another_cards_mac_is_not_j8g(self):
         self.assertEqual(self.state(native=NATIVE.replace(run.MAC, "02:8e:2a:b1:d3:bd"))["serial"], "")

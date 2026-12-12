@@ -85,12 +85,58 @@ func (v *Volume) writeBlock(blk uint64, src []byte) error {
 	return v.writeDeviceBytes(blk*uint64(v.info.BlockSize), src)
 }
 
+func (v *Volume) descPerBlock() uint32 {
+	return v.info.BlockSize / v.descSize
+}
+
+func (v *Volume) isMetaBGGroup(group uint32) bool {
+	if v.info.Incompat&incompatMetaBG == 0 {
+		return false
+	}
+	return group >= v.firstMetaBG*v.descPerBlock()
+}
+
+func (v *Volume) metaBGDescBlocks(metaBG uint32) []uint64 {
+	dpb := v.descPerBlock()
+	firstGroup := metaBG * dpb
+	candidates := []uint32{firstGroup, firstGroup + 1, firstGroup + dpb - 1}
+	blocks := make([]uint64, 0, 3)
+	seen := make(map[uint32]struct{}, 3)
+	for _, g := range candidates {
+		if g >= v.groupCount {
+			continue
+		}
+		if _, dup := seen[g]; dup {
+			continue
+		}
+		seen[g] = struct{}{}
+		blk := uint64(v.firstDataBlock) + uint64(g)*uint64(v.blocksPerGroup)
+		if v.groupHasSuper(g) {
+			blk++
+		}
+		blocks = append(blocks, blk)
+	}
+	return blocks
+}
+
+func (v *Volume) groupDescOffset(group uint32) uint64 {
+	if v.isMetaBGGroup(group) {
+		dpb := v.descPerBlock()
+		metaBG := group / dpb
+		blocks := v.metaBGDescBlocks(metaBG)
+		if len(blocks) > 0 {
+			return blocks[0]*uint64(v.info.BlockSize) + uint64(group%dpb)*uint64(v.descSize)
+		}
+	}
+	return v.gdtBlock*uint64(v.info.BlockSize) + uint64(group)*uint64(v.descSize)
+}
+
 func (v *Volume) readGroupDescLocked(group uint32) ([]byte, error) {
 	if group >= v.groupCount {
 		return nil, fmt.Errorf("%w: group %d out of range", ErrCorrupt, group)
 	}
 	desc := make([]byte, v.descSize)
-	off := v.gdtBlock*uint64(v.info.BlockSize) + uint64(group)*uint64(v.descSize)
+	off := v.groupDescOffset(group)
 	if err := v.readDeviceBytes(off, desc); err != nil {
 		return nil, err
 	}
@@ -102,6 +148,17 @@ func (v *Volume) writeGroupDescLocked(group uint32, desc []byte) error {
 		return fmt.Errorf("%w: invalid group descriptor write", ErrCorrupt)
 	}
 	v.updateGroupDescChecksums(group, desc)
+	if v.isMetaBGGroup(group) {
+		dpb := v.descPerBlock()
+		metaBG := group / dpb
+		slotOff := uint64(group%dpb) * uint64(v.descSize)
+		for _, blk := range v.metaBGDescBlocks(metaBG) {
+			if err := v.writeDeviceBytes(blk*uint64(v.info.BlockSize)+slotOff, desc); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	off := v.gdtBlock*uint64(v.info.BlockSize) + uint64(group)*uint64(v.descSize)
 	return v.writeDeviceBytes(off, desc)
 }
@@ -300,8 +357,23 @@ func (v *Volume) loadBlockBitmapLocked(group uint32, desc []byte) ([]byte, error
 			setBitmapBit(bmp, uint32(blk-groupFirst))
 		}
 	}
-	if v.groupHasSuper(group) {
+	if v.isMetaBGGroup(group) {
+		if v.groupHasSuper(group) {
+			markIfInGroup(groupFirst)
+		}
+		dpb := v.descPerBlock()
+		if pos := group % dpb; pos == 0 || pos == 1 || pos == dpb-1 {
+			gdtOff := uint64(0)
+			if v.groupHasSuper(group) {
+				gdtOff = 1
+			}
+			markIfInGroup(groupFirst + gdtOff)
+		}
+	} else if v.groupHasSuper(group) {
 		gdtBlocks := (uint64(v.groupCount)*uint64(v.descSize) + uint64(v.info.BlockSize) - 1) / uint64(v.info.BlockSize)
+		if v.info.Incompat&incompatMetaBG != 0 && uint64(v.firstMetaBG) < gdtBlocks {
+			gdtBlocks = uint64(v.firstMetaBG)
+		}
 		rsvGDT := uint64(binary.LittleEndian.Uint16(v.sb[0xCE:0xD0]))
 		metaLen := 1 + gdtBlocks + rsvGDT
 		for off := uint64(0); off < metaLen; off++ {

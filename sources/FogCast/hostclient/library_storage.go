@@ -5,18 +5,43 @@ import (
 	"net/http"
 )
 
+// DataPartitionStatus reports whether the appliance data partition (FESDATA3)
+// has trailing unallocated space on the disk that can be expanded or created.
+type DataPartitionStatus struct {
+	Available       bool   `json:"available"`
+	Action          string `json:"action"`
+	CanExpand       bool   `json:"can_expand"`
+	BlockedReason   string `json:"blocked_reason,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+	PartitionIndex  int    `json:"partition_index,omitempty"`
+	CurrentBytes    uint64 `json:"current_bytes"`
+	TargetBytes     uint64 `json:"target_bytes"`
+	DiskBytes       uint64 `json:"disk_bytes"`
+	ExpandableBytes uint64 `json:"expandable_bytes"`
+	DiskFreeBytes   uint64 `json:"disk_free_bytes,omitempty"`
+	DiskTotalBytes  uint64 `json:"disk_total_bytes,omitempty"`
+}
+
 // LibraryStorage is GET /api/v1/library/storage: the library's stored media
 // and the space on the volume holding the catalog. Disk figures are zero when
 // the host cannot read them. FreeBytes are catalog pages later imports reuse.
 type LibraryStorage struct {
-	MediaObjects   int64 `json:"media_objects"`
-	MediaBytes     int64 `json:"media_bytes"`
-	UnusedObjects  int64 `json:"unused_objects"`
-	UnusedBytes    int64 `json:"unused_bytes"`
-	CatalogBytes   int64 `json:"catalog_bytes"`
-	FreeBytes      int64 `json:"free_bytes"`
-	DiskFreeBytes  int64 `json:"disk_free_bytes"`
-	DiskTotalBytes int64 `json:"disk_total_bytes"`
+	MediaObjects   int64                `json:"media_objects"`
+	MediaBytes     int64                `json:"media_bytes"`
+	UnusedObjects  int64                `json:"unused_objects"`
+	UnusedBytes    int64                `json:"unused_bytes"`
+	CatalogBytes   int64                `json:"catalog_bytes"`
+	FreeBytes      int64                `json:"free_bytes"`
+	DiskFreeBytes  int64                `json:"disk_free_bytes"`
+	DiskTotalBytes int64                `json:"disk_total_bytes"`
+	DataPartition  *DataPartitionStatus `json:"data_partition,omitempty"`
+}
+
+// DataPartitionExpandResult is POST /api/v1/library/storage/expand.
+type DataPartitionExpandResult struct {
+	Action         string         `json:"action"`
+	RebootRequired bool           `json:"reboot_required,omitempty"`
+	Storage        LibraryStorage `json:"storage"`
 }
 
 // UnusedMediaCleanup is what a cleanup removed and the storage after it.
@@ -30,6 +55,13 @@ type UnusedMediaCleanup struct {
 func (c *Client) LibraryStorage(ctx context.Context) (LibraryStorage, error) {
 	var result LibraryStorage
 	err := c.getJSON(ctx, "/api/v1/library/storage", &result)
+	return result, err
+}
+
+// ExpandDataPartition expands or creates the appliance data partition to fill the disk.
+func (c *Client) ExpandDataPartition(ctx context.Context) (DataPartitionExpandResult, error) {
+	var result DataPartitionExpandResult
+	err := c.libraryOperation().doJSON(ctx, http.MethodPost, "/api/v1/library/storage/expand", nil, &result)
 	return result, err
 }
 

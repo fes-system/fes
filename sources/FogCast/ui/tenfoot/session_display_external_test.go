@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/menudisplay"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 type delayedDisplayPresenter struct {
@@ -693,5 +695,95 @@ func TestExternalDisplayBusyProjectionNeedsAgentLeaseAdmission(t *testing.T) {
 	}
 	if display.ReadinessDiagnostic().Paused {
 		t.Fatal("rejected request paused display")
+	}
+}
+
+func TestExternalFocusUsesSessionCoreIDWhenPackageNotInKitLibrary(t *testing.T) {
+	var packageLookups atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/core-packages/") {
+			packageLookups.Add(1)
+			http.NotFound(w, r)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	app, _ := kitDisplayApp(t, server)
+	app.SetRooms(rooms.NewIndex([]rooms.Pack{
+		testRoomPack(t, hardwareRoomID, liveHardwareTestScript),
+		testRoomPack(t, systemRoomID, liveHardwareTestScript),
+	}), "")
+	presenter := &countingSessionMenu{}
+	display, err := gfx.NewMenuDisplayWithPresenter(presenter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(display.Close)
+	display.SetChangeDriven(true)
+	app.SetMenuDisplay(display)
+
+	const owner = "fogcast@other-host"
+	app.mu.Lock()
+	app.healthHave = true
+	app.health.Connection.State, app.health.Connection.Owner = "busy", owner
+	app.kitLeaseHave = true
+	app.kitLease = KitLeaseStatus{State: "held", Owner: owner}
+	app.session.CorePackage.CoreID = "fes.pc386"
+	app.session.CorePackage.ABI = hostclient.SessionCoreABI{ID: "fes.computer", Major: 1, Minor: 1}
+	app.session.CorePackage.ActiveInterfaces = []hostclient.SessionCoreInterface{
+		{ID: "fes.keyboard", Major: 1},
+		{ID: "fes.memory.hps-ddr", Major: 1},
+		{ID: "fes.video.session-display", Major: 1},
+		{ID: protocol.AtaDiskInterface().ID, Major: 1},
+	}
+	prior := app.session
+	app.mu.Unlock()
+
+	request := sessiondisplayipc.Transition{
+		PackageID:     prior.CorePackage.PackageID,
+		Generation:    prior.CorePackage.Generation,
+		TargetID:      prior.TargetID,
+		Display:       protocol.SessionDisplayFocused,
+		LeaseAdmitted: true,
+	}
+	finish, err := app.prepareExternalSessionDisplay(context.Background(), request)
+	if err != nil {
+		t.Fatalf("prepareExternalSessionDisplay: %v", err)
+	}
+	if lookups := packageLookups.Load(); lookups != 0 {
+		t.Fatalf("CorePackage HTTP lookups = %d, want 0 when CoreID is present", lookups)
+	}
+	presenter.set(menudisplay.Status{Available: true, Session: true, PackageID: request.PackageID, CoreGeneration: request.Generation, Generation: 4})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() { finished <- finish(ctx, sessiondisplayipc.Applied) }()
+	for app.Snapshot().displayFrameRequest == 0 {
+		select {
+		case <-ctx.Done():
+			t.Fatal("room did not request a frame")
+		default:
+			time.Sleep(time.Millisecond)
+		}
+	}
+	snap := app.Snapshot()
+	display.ForceNextFrame()
+	display.Present()
+	app.submittedDisplayFrame(snap.displayFrameRequest, display.QueuedSeq())
+	if err := <-finished; err != nil {
+		t.Fatal(err)
+	}
+	app.mu.Lock()
+	core, opened, uncertain := app.playingSetupCoreLocked(), app.roomDuringPlay, app.sessionDisplayUncertain
+	roomID := ""
+	if app.room != nil {
+		roomID = app.room.ID()
+	}
+	app.sessionDisplay = protocol.SessionDisplayClosed
+	app.mu.Unlock()
+	if core != "fes.pc386" || !opened || uncertain || roomID != systemRoomID {
+		t.Fatalf("core=%q opened=%v uncertain=%v room=%q", core, opened, uncertain, roomID)
 	}
 }
