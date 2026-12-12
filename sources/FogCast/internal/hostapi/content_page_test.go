@@ -374,6 +374,62 @@ func TestContentPageAddsConcurrentNewSystemsWithoutLosingOne(t *testing.T) {
 	}
 }
 
+func TestContentPageDoesNotCreateMissingFolderThroughEscapingSymlink(t *testing.T) {
+	realGames := t.TempDir()
+	outside := t.TempDir()
+	gamesLink := filepath.Join(t.TempDir(), "games-link")
+	if err := os.Symlink(realGames, gamesLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(realGames, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "dangling-target"), filepath.Join(realGames, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+
+	fake := &contentFake{}
+	page, err := NewContentPage(t.Context(), fake, gamesLink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page.SetPort(8080)
+	server := httptest.NewServer(page.Handler())
+	t.Cleanup(server.Close)
+	client := &contentClient{t: t, server: server}
+
+	fake.libraries = []catalog.Root{
+		{ID: "escape-main", System: "gg", Path: filepath.Join(gamesLink, "escape", "gg")},
+		{ID: "dangling-leaf", System: "nes", Path: filepath.Join(gamesLink, "dangling")},
+		{ID: "dangling-sub", System: "snes", Path: filepath.Join(gamesLink, "dangling", "sub")},
+		{ID: "sms-main", System: "sms", Path: filepath.Join(gamesLink, "sms")},
+	}
+	client.login(contentPIN(t, page))
+
+	if response := client.do(http.MethodPut, "/api/upload?system=gg&name=Game.gg", []byte("rom"), true); response.StatusCode != http.StatusConflict {
+		t.Fatalf("escape symlink upload = %d, want 409", response.StatusCode)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "gg")); err == nil {
+		t.Fatal("created folder through escaping symlink")
+	}
+
+	for _, target := range []string{"/api/upload?system=nes&name=Game.nes", "/api/upload?system=snes&name=Game.smc"} {
+		if response := client.do(http.MethodPut, target, []byte("rom"), true); response.StatusCode == http.StatusOK {
+			t.Fatalf("dangling symlink upload %s unexpectedly succeeded", target)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(outside, "dangling-target")); err == nil {
+		t.Fatal("created folder through dangling symlink")
+	}
+
+	if response := client.do(http.MethodPut, "/api/upload?system=sms&name=Game.sms", []byte("rom"), true); response.StatusCode != http.StatusOK {
+		t.Fatalf("legitimate symlinked gamesRoot upload = %d, want 200", response.StatusCode)
+	}
+	if _, err := os.Stat(filepath.Join(realGames, "sms", "Game.sms")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestContentPageAndLibraryPatchSerializeConcurrentWritesAndRejectStaleRevision(t *testing.T) {
 	previous := contentPageFailureDelay
 	contentPageFailureDelay = 0

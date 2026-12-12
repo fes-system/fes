@@ -1730,7 +1730,12 @@ entries and binds the user's 36 KiB firmware to its selected package. All use
 the same D64 drive interface. The view reads every model in its row with
 the `home_family` library query, the only one that marks a row as
 a machine entry or a title: the machine entry is listed first as the computer
-on its own, and the count is of titles. Home opens the view with that
+on its own, and the count is of titles. The answer (up to 2,000 rows) is read
+64 rows per `update`: the view keeps its own machine's rows, waits for any
+edition detail reads, then files each row under its model with its place, so
+changing model, finding the chosen or running game and the title count look
+up that index instead of walking the rows. A row's second line is worked out
+when the row is first drawn. Home opens the view with that
 machine entry's `game_id`, which is not a request for a game, so the view
 returns to the model and game last browsed and otherwise starts on the first
 title. Each edition of
@@ -3837,14 +3842,20 @@ page resolves only its returned entry IDs in one bounded batch; a missing
 identity fails the read instead of guessing. If machine entries alone exceed
 the budget, Home blocks that family instead of choosing an incomplete machine
 list while reporting its machine-admission state. Initial `families.load` dispatches
-every family's `library.query` immediately during `load`. On `on_resume`,
+the first eight families' `library.query` reads during `load` and queues the
+rest. On `on_resume`,
 `families.reload` synchronously cancels any in-flight prior family queries,
 starts fresh `kit.cores` and `hardware.read` refreshes, publishes Checking, and
-queues the per-family `library.query` reads rather than starting all of them
+queues every per-family `library.query` read rather than starting any
 inside `on_resume`; `families.update` processes at most one pending response
 batch (64 title rows) per frame and returns, otherwise lazily builds `core_ids`
-for and dispatches at most one queued family query per frame, and checks
+for and dispatches at most eight queued family queries per frame, and checks
 scheduled transient retries only when no pending batch or queued query remains.
+Once nothing is pending or queued, an update skips the request walk.
+`families.generation` changes when the family list or the cores
+`extra_cores` lists change, so Home rebuilds its wall only then and reads
+readiness and counts when it draws. A family without embedded art gets its
+ground colour from a hash of its id when it is first drawn.
 The launcher converts family rows and editions to Lua in batches of at most
 128 items per Step, and Home and setup publish only completed counts.
 Machine admission remains independent in `hardware.computers`; catalog rows,

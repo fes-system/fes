@@ -48,11 +48,14 @@ end
 -- a core installed while a room was open (Get More) appears once the room
 -- refreshes. Holders of these tables see the new contents. It reports
 -- whether anything changed; an unchanged catalog costs one call.
+-- M.generation counts the rebuilds, so a holder can tell its copy is stale.
 local seen_version, bare_changed = nil, true
+M.generation = 0
 function M.refresh()
   local version = room.core_presentations_version()
   if version == seen_version and not bare_changed then return false end
   seen_version, bare_changed = version, false
+  M.generation = M.generation + 1
   clear(M.rows); clear(M.by_id); clear(M.ids); clear(M.families); clear(M.family_by_core); clear(by_family)
   for _, row in ipairs(room.core_presentations()) do
     if room.core_shown(row.id) then add(row) end

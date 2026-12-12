@@ -100,7 +100,14 @@ local function left_w() return math.floor(W * 0.32) end
 local function right_x() return 8 + left_w() + 8 end
 local function bottom_y() return H - 22 end
 
-local games, all_entries = {}, {}
+local games = {}
+-- The library answer, indexed once as it is read (see intake below):
+-- rows[core] lists a model's rows in order, its machine entry first;
+-- machines[core] counts the machine rows; titles[core] counts the rest;
+-- machine_at[core][id] and title_at[core][id] are a row's place among its
+-- kind; by_id finds any row.
+local index = {rows = {}, machines = {}, titles = {}, machine_at = {}, title_at = {}, by_id = {}}
+-- library_loaded is set when the whole answer is indexed.
 local game_i, scroll, scroll_pending = 1, 0, true
 local focus = "game"
 local right_focus = "game"
@@ -396,48 +403,22 @@ local function keep_visible()
   if scroll > #games - visible_games then scroll = #games - visible_games end
   if scroll < 0 then scroll = 0 end
 end
--- Each edition of a title is its own row, so every row starts one exact
--- library entry.
-local function rows_for(core_id)
-  local out, seen = {}, {}
-  local function add(g)
-    if type(g) ~= "table" or g.core_id ~= core_id or not g.id or g.id == "" or seen[g.id] then return end
-    seen[g.id] = true
-    out[#out + 1] = g
-  end
-  -- The computer on its own leads the list; games follow in library order.
-  for pass = 1, 2 do
-    for _, entry in ipairs(all_entries) do
-      if (entry.core_entry_kind == "machine") == (pass == 1) then
-        add(entry)
-        for _, v in ipairs(entry.variants or {}) do
-          v.core_entry_kind = entry.core_entry_kind
-          add(v)
-        end
-      end
-    end
-  end
-  return out
-end
 local function title_count()
-  local n = 0
-  for _, g in ipairs(games) do
-    if g.core_entry_kind ~= "machine" then n = n + 1 end
-  end
-  return n
+  return index.titles[selected_core] or 0
 end
-local function place(list)
-  all_entries = list or {}
+-- A row's place in the selected model's list, or nil.
+local function place_of(id)
+  if not id then return nil end
+  local m = index.machine_at[selected_core]
+  if m and m[id] then return m[id] end
+  local t = index.title_at[selected_core]
+  if t and t[id] then return (index.machines[selected_core] or 0) + t[id] end
+  return nil
+end
+local function place()
   local asked_for_game = false
   if initial_game_id ~= "" then
-    local asked
-    for _, entry in ipairs(all_entries) do
-      if entry.id == initial_game_id then asked = entry end
-      for _, v in ipairs(entry.variants or {}) do
-        if v.id == initial_game_id then asked = v end
-      end
-      if asked then break end
-    end
+    local asked = index.by_id[initial_game_id]
     if asked and asked.core_entry_kind == "machine" then
       -- A family tile names the family's machine entry, not a game: return
       -- to the model and game last browsed there.
@@ -451,20 +432,12 @@ local function place(list)
       asked_for_game = true
     end
   end
-  games = rows_for(selected_core)
-  -- A row's second line is fixed for a listing: work it out once here, not
-  -- on every draw.
-  for _, g in ipairs(games) do g.sub_line = game_sub(g) end
-  game_i, scroll = 1, 0
-  local selected = false
-  for i, g in ipairs(games) do
-    if g.id == chosen then game_i, selected = i, true end
-  end
-  if not selected then
-    for i, g in ipairs(games) do
-      if g.core_entry_kind ~= "machine" then game_i = i break end
-    end
-  end
+  games = index.rows[selected_core] or {}
+  -- The chosen game, else the first after the machine rows.
+  local at = place_of(chosen)
+  local selected = at ~= nil
+  game_i, scroll = at or ((index.machines[selected_core] or 0) + 1), 0
+  if game_i > #games then game_i = 1 end
   if library_error == "" and asked_for_game and not selected then
     message = "That " .. spec().label .. " game is no longer in your library."
   end
@@ -516,10 +489,8 @@ end
 local painting, painted_running = false, nil
 local function find_running()
   if not live or live.state ~= "active" then return nil end
-  for _, g in ipairs(games) do
-    if g.id == live.game_id then return g end
-  end
-  return nil
+  local at = place_of(live.game_id)
+  return at and games[at] or nil
 end
 local function running_game()
   if painting then return painted_running end
@@ -556,7 +527,7 @@ local function choose_core(core_id)
   local keep = focus
   -- The library read asked for every model in the row, so the new model's
   -- games are already here.
-  place(all_entries)
+  place()
   -- A model with no games has no list or drive to keep focus on.
   if #games > 0 or not (keep == "game" or keep == "drive" or keep == "next_disk") then focus = keep end
   remember()
@@ -986,6 +957,9 @@ local function games_list()
       text(tag, right, y + 1, 8, T.on_accent, 0, BODY, "right")
       right = right - text_width(tag, 8, BODY) - 10
     end
+    -- A row's second line is fixed for a listing: worked out when the row
+    -- is first shown, not for every row on load.
+    if not g.sub_line then g.sub_line = game_sub(g) end
     local name_w = (g.sub_line ~= "" and sub_x or right) - x - 12
     text(title_of(g), x + 6, y + 1, 8, (g.launchable or is_live) and T.on_accent or T.bevel_dark, name_w, BODY)
     if g.sub_line ~= "" and sub_x < right then text(g.sub_line, sub_x, y + 1, 8, T.on_accent, right - sub_x, BODY) end
@@ -1237,6 +1211,109 @@ local function boot_step()
   paint_opening()
 end
 
+-- The library answer is read a batch of rows per update, so a family with
+-- thousands of titles never spends one callback on all of them. Stage
+-- "filter" keeps this machine's rows and notes titles whose editions need
+-- a detail read; "details" waits for those reads; "index" files each row
+-- under its model (index above). Rows that are not this view's are dropped.
+local INTAKE_BATCH = 64
+local intake = nil
+
+local function empty_index()
+  return {rows = {}, machines = {}, titles = {}, machine_at = {}, title_at = {}, by_id = {}, title_rows = {}, machine_rows = {}}
+end
+
+local function file_row(ix, g, kind)
+  if type(g) ~= "table" or not g.id or g.id == "" then return end
+  local core = g.core_id or ""
+  local machine = kind == "machine"
+  local mat, tat = ix.machine_at[core], ix.title_at[core]
+  if not mat then mat, tat = {}, {} ix.machine_at[core], ix.title_at[core] = mat, tat end
+  if mat[g.id] or tat[g.id] then return end
+  local bucket = machine and ix.machine_rows or ix.title_rows
+  local list = bucket[core]
+  if not list then list = {} bucket[core] = list end
+  list[#list + 1] = g
+  if machine then mat[g.id] = #list else tat[g.id] = #list end
+  if not ix.by_id[g.id] then ix.by_id[g.id] = g end
+end
+
+-- finish_index puts each model's machine rows before its titles. The
+-- table.insert shifts run in Go, not as script instructions.
+local function finish_index(ix)
+  for core, list in pairs(ix.title_rows) do
+    ix.rows[core] = list
+    ix.titles[core] = #list
+  end
+  for core, ms in pairs(ix.machine_rows) do
+    local list = ix.rows[core]
+    if not list then list = {} ix.rows[core] = list ix.titles[core] = 0 end
+    ix.machines[core] = #ms
+    for k = #ms, 1, -1 do table.insert(list, 1, ms[k]) end
+  end
+  ix.title_rows, ix.machine_rows = nil, nil
+end
+
+local function step_intake()
+  local st = intake
+  if not st then return end
+  if st.generation ~= library_generation then intake = nil return end
+  if st.stage == "filter" then
+    local stop = math.min(#st.found, st.i + INTAKE_BATCH - 1)
+    for k = st.i, stop do
+      local g = st.found[k]
+      if is_system(g) then
+        st.prepared[#st.prepared + 1] = g
+        -- A title with several editions lists them only in its detail.
+        if (g.variant_count or 0) > 1 and #(g.variants or {}) <= 1 then st.detail[#st.detail + 1] = g end
+      end
+    end
+    st.i = stop + 1
+    if st.i <= #st.found then return end
+    st.found, st.i, st.stage = nil, 1, "details"
+    st.pending = #st.detail
+    for _, g in ipairs(st.detail) do
+      local id, kind = g.id, g.core_entry_kind
+      library.game(id, function(detail, detail_err)
+        if st.generation ~= library_generation then return end
+        if detail and not detail_err and is_system(detail) then
+          -- A detail read does not say which kind of row it is.
+          detail.core_entry_kind = kind
+          st.replacements[id] = detail
+        end
+        st.pending = st.pending - 1
+      end)
+    end
+    return
+  end
+  if st.stage == "details" then
+    if st.pending > 0 then return end
+    st.stage = "index"
+    return
+  end
+  local ix = st.index
+  local stop = math.min(#st.prepared, st.i + INTAKE_BATCH - 1)
+  for k = st.i, stop do
+    local item = st.prepared[k]
+    local entry = st.replacements[item.id] or item
+    local kind = entry.core_entry_kind
+    -- Each edition of a title is its own row, so every row starts one
+    -- exact library entry.
+    file_row(ix, entry, kind)
+    for _, v in ipairs(entry.variants or {}) do
+      v.core_entry_kind = kind
+      file_row(ix, v, kind)
+    end
+  end
+  st.i = stop + 1
+  if st.i <= #st.prepared then return end
+  finish_index(ix)
+  intake = nil
+  index = ix
+  library_loaded = true
+  place()
+end
+
 local function load_library()
   library_generation = library_generation + 1
   local generation = library_generation
@@ -1244,44 +1321,23 @@ local function load_library()
   -- carries core_entry_kind; an ordinary query leaves it empty.
   library.query({platform = "fpga", core_ids = variant_ids(), sort = "title", limit = 2000, home_family = true}, function(found, err, _, more)
     if generation ~= library_generation then return end
-    library_loaded = true
     if err then
+      library_loaded = true
       library_more = false
       library_error = err
       message = err
-      place({})
+      index = empty_index()
+      intake = nil
+      place()
       return
     end
     library_more = more == true
     library_error, message = "", ""
-    local prepared = {}
-    for _, g in ipairs(found or {}) do
-      if is_system(g) then prepared[#prepared + 1] = g end
-    end
-    -- A title with several editions lists them only in its detail.
-    local pending, replacements = 0, {}
-    local function finish()
-      local merged = {}
-      for _, item in ipairs(prepared) do merged[#merged + 1] = replacements[item.id] or item end
-      place(merged)
-    end
-    for _, g in ipairs(prepared) do
-      if (g.variant_count or 0) > 1 and #(g.variants or {}) <= 1 then
-        pending = pending + 1
-        local id = g.id
-        library.game(id, function(detail, detail_err)
-          if generation ~= library_generation then return end
-          if detail and not detail_err and is_system(detail) then
-            -- A detail read does not say which kind of row it is.
-            detail.core_entry_kind = g.core_entry_kind
-            replacements[id] = detail
-          end
-          pending = pending - 1
-          if pending == 0 then finish() end
-        end)
-      end
-    end
-    if pending == 0 then finish() end
+    intake = {
+      generation = generation, stage = "filter", found = found or {}, i = 1,
+      prepared = {}, detail = {}, replacements = {}, pending = 0, index = empty_index(),
+    }
+    step_intake()
   end)
 end
 
@@ -1292,6 +1348,7 @@ function load()
 end
 
 function update()
+  step_intake()
   local state = session.state()
   if state ~= observed_session then
     observed_session = state

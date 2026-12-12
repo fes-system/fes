@@ -579,8 +579,49 @@ func (p *ContentPage) existingSystemFolder(system protocol.System) (string, bool
 }
 
 func contentWithin(parent, child string) bool {
-	relative, err := filepath.Rel(parent, filepath.Clean(child))
-	return err == nil && relative != "." && relative != ".." && !strings.HasPrefix(relative, "../")
+	if !filepath.IsAbs(parent) || !filepath.IsAbs(child) {
+		return false
+	}
+	resolvedParent, err := resolvePathAllowMissing(parent)
+	if err != nil {
+		return false
+	}
+	resolvedChild, err := resolvePathAllowMissing(child)
+	if err != nil {
+		return false
+	}
+	relative, err := filepath.Rel(resolvedParent, resolvedChild)
+	return err == nil && relative != "." && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+}
+
+// resolvePathAllowMissing resolves symlinks in the deepest existing ancestor of
+// path (failing closed on dangling symlinks) and reattaches missing children.
+func resolvePathAllowMissing(path string) (string, error) {
+	cur := filepath.Clean(path)
+	var tail []string
+	for {
+		_, err := os.Lstat(cur)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", err
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+	resolved, err := filepath.EvalSymlinks(cur)
+	if err != nil {
+		return "", err
+	}
+	for i := len(tail) - 1; i >= 0; i-- {
+		resolved = filepath.Join(resolved, tail[i])
+	}
+	return resolved, nil
 }
 
 func (p *ContentPage) deleteGame(w http.ResponseWriter, r *http.Request) {
