@@ -16,7 +16,6 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -530,39 +529,53 @@ func (p *ContentPage) writeContentFile(folder, name string, body io.Reader, leng
 }
 
 // systemFolder is the folder a system's uploads go to: its first library
-// folder, or a new one under the games folder that it adds to the library.
+// folder, or a new one under the games folder that it adds atomically to the
+// library.
 func (p *ContentPage) systemFolder(ctx context.Context, system protocol.System) (string, error) {
 	p.publishMu.Lock()
 	defer p.publishMu.Unlock()
-	libraries := p.service.LibrarySettings().Libraries
-	ids := map[string]bool{}
-	for _, root := range libraries {
-		if root.System == system {
-			// A kit's configured folder may not exist yet (the image ships
-			// sms-main before any game). Make it only inside the kit's games
-			// folder; elsewhere a missing folder may be an unmounted disk.
-			if _, err := os.Stat(root.Path); errors.Is(err, fs.ErrNotExist) && contentWithin(p.gamesRoot, root.Path) {
-				if err := os.MkdirAll(root.Path, 0o755); err != nil {
-					return "", err
-				}
-			}
-			return root.Path, nil
-		}
-		ids[root.ID] = true
+	if folder, ok, err := p.existingSystemFolder(system); err != nil {
+		return "", err
+	} else if ok {
+		return folder, nil
 	}
 	folder := filepath.Join(p.gamesRoot, string(system))
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return "", err
 	}
-	id := string(system) + "-main"
-	for n := 2; ids[id]; n++ {
-		id = string(system) + "-main-" + strconv.Itoa(n)
-	}
-	next := append(libraries, catalog.Root{ID: id, System: system, Path: folder})
-	if err := p.service.PatchLibrarySettings(ctx, fogcast.LibraryConfigPatch{Libraries: &next}); err != nil {
+	if err := p.service.PatchLibrarySettings(ctx, fogcast.LibraryConfigPatch{
+		AddLibrary: &fogcast.LibraryAddition{
+			System:              system,
+			Path:                folder,
+			OnlyIfSystemMissing: true,
+		},
+	}); err != nil {
 		return "", err
 	}
+	if actual, ok, err := p.existingSystemFolder(system); err != nil {
+		return "", err
+	} else if ok {
+		return actual, nil
+	}
 	return folder, nil
+}
+
+func (p *ContentPage) existingSystemFolder(system protocol.System) (string, bool, error) {
+	for _, root := range p.service.LibrarySettings().Libraries {
+		if root.System != system {
+			continue
+		}
+		// A kit's configured folder may not exist yet (the image ships
+		// sms-main before any game). Make it only inside the kit's games
+		// folder; elsewhere a missing folder may be an unmounted disk.
+		if _, err := os.Stat(root.Path); errors.Is(err, fs.ErrNotExist) && contentWithin(p.gamesRoot, root.Path) {
+			if err := os.MkdirAll(root.Path, 0o755); err != nil {
+				return "", false, err
+			}
+		}
+		return root.Path, true, nil
+	}
+	return "", false, nil
 }
 
 func contentWithin(parent, child string) bool {

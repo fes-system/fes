@@ -3,9 +3,12 @@ package rooms
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
@@ -60,9 +63,10 @@ func TestRoomInkKeepsReadableColoursAndReplacesTheRest(t *testing.T) {
 }
 
 // textContrastFailures lists text whose colour does not reach min against
-// the last opaque rectangle drawn under it. Text over an image (cover art,
-// gradients, selection bars) is not judged here, nor the blinking ▶ beside
-// a focus ring: it is the ring's colour and sits on whatever is beside it.
+// the last opaque rectangle (or the frame clear when no rect/image covers it)
+// drawn under it. Text over an image (cover art, gradients, selection bars) is
+// not judged here, nor the blinking ▶ beside a focus ring: it is the ring's
+// colour and sits on whatever is beside it.
 func textContrastFailures(f Frame, min float64) []string {
 	var out []string
 	for i, op := range f.Ops {
@@ -72,10 +76,15 @@ func textContrastFailures(f Frame, min float64) []string {
 		x, y := op.X+2, op.Y+2
 		switch op.Align {
 		case "right":
-			x = op.X - 2
+			if op.MaxW > 0 {
+				x = op.X + float32(op.MaxW) - 2
+			} else {
+				x = op.X - 2
+			}
 		case "center":
 			x = op.X + float32(op.MaxW)/2
 		}
+		covered := false
 		for j := i - 1; j >= 0; j-- {
 			under := f.Ops[j]
 			if under.Kind != OpRect && under.Kind != OpImage {
@@ -84,12 +93,18 @@ func textContrastFailures(f Frame, min float64) []string {
 			if x < under.X || y < under.Y || x >= under.X+under.W || y >= under.Y+under.H {
 				continue
 			}
+			covered = true
 			if under.Kind == OpRect && under.Color.A == 255 {
 				if c := contrastRatio(op.Color, under.Color); c < min {
 					out = append(out, fmt.Sprintf("%q %s on %s (%.2f)", op.Text, FormatHexColor(op.Color), FormatHexColor(under.Color), c))
 				}
 			}
 			break
+		}
+		if !covered && f.Clear.A == 255 {
+			if c := contrastRatio(op.Color, f.Clear); c < min {
+				out = append(out, fmt.Sprintf("%q %s on clear %s (%.2f)", op.Text, FormatHexColor(op.Color), FormatHexColor(f.Clear), c))
+			}
 		}
 	}
 	return out
@@ -134,6 +149,143 @@ func TestRetroRoomsReadInEveryBuiltinTheme(t *testing.T) {
 			if bad := textContrastFailures(view, dimMinContrast); len(bad) > 0 {
 				t.Fatalf("system view text that does not read: %v", bad)
 			}
+		})
+	}
+}
+
+// Setup rooms draw one layout across every built-in theme, so every label
+// over both the page background and shaded panels must read in all of them.
+func TestSetupRoomsReadInEveryBuiltinTheme(t *testing.T) {
+	for _, th := range []theme.Theme{theme.Default(), theme.Paper(), theme.Arcade(), theme.Night(), theme.Retro()} {
+		t.Run(th.Name, func(t *testing.T) {
+			t.Run("welcome", func(t *testing.T) {
+				r := newRoom(t, examplePack(t, "example.welcome"), Options{Width: 1280, Height: 720, Theme: th, Setup: Setup{Step: 1, Steps: 4}})
+				if err := r.Load(); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(r.Close)
+				f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Welcome to FES") })
+				var sawClear, sawPanel bool
+				for i, op := range f.Ops {
+					if op.Kind != OpText || !strings.Contains(op.Text, "Welcome") && !strings.Contains(op.Text, "built-in software") {
+						continue
+					}
+					covered := false
+					for j := i - 1; j >= 0; j-- {
+						under := f.Ops[j]
+						if under.Kind == OpRect && op.X >= under.X && op.Y >= under.Y && op.X < under.X+under.W && op.Y < under.Y+under.H {
+							covered = true
+							sawPanel = true
+							break
+						}
+					}
+					if !covered {
+						sawClear = true
+					}
+				}
+				if !sawClear || !sawPanel {
+					t.Fatalf("welcome did not exercise both page background (%v) and shaded panel (%v)", sawClear, sawPanel)
+				}
+				if bad := textContrastFailures(f, dimMinContrast); len(bad) > 0 {
+					t.Fatalf("welcome text that does not read: %v", bad)
+				}
+			})
+
+			t.Run("setup-controllers", func(t *testing.T) {
+				r := newRoom(t, examplePack(t, "example.setup-controllers"), Options{Width: 1280, Height: 720, Theme: th, Setup: Setup{Step: 2, Steps: 4}})
+				if err := r.Load(); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(r.Close)
+				waiting := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Pick up a controller") })
+				if bad := textContrastFailures(waiting, dimMinContrast); len(bad) > 0 {
+					t.Fatalf("setup-controllers waiting text that does not read: %v", bad)
+				}
+				tested := xboxPad(1)
+				tested.Tested = true
+				tested.Pressed = []string{"south"}
+				r.SetPads(1, []Pad{tested})
+				ready := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Tested") && strings.Contains(frameText(f), "Ⓐ pressed") })
+				if bad := textContrastFailures(ready, dimMinContrast); len(bad) > 0 {
+					t.Fatalf("setup-controllers ready text that does not read: %v", bad)
+				}
+			})
+
+			t.Run("setup-folders", func(t *testing.T) {
+				svc := &fakeFolderServices{
+					settings: hostclient.LibrarySettings{
+						Libraries: []hostclient.LibraryRoot{{ID: "zx81-1", System: "zx81", Root: "/usb/ZX81"}},
+					},
+					suggestions: []hostclient.LibraryFolderSuggestion{
+						{System: "spectrum", Label: "USB / Spectrum", Path: "/usb/Spectrum", GameCount: 4},
+					},
+					scan: hostclient.LibraryScanStatus{Generation: 1},
+				}
+				r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Width: 1280, Height: 720, Theme: th, Services: svc, Setup: Setup{Step: 3, Steps: 4}})
+				if err := r.Load(); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(r.Close)
+				configure := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Suggested") && strings.Contains(frameText(f), "Set") })
+				if bad := textContrastFailures(configure, dimMinContrast); len(bad) > 0 {
+					t.Fatalf("setup-folders configure text that does not read: %v", bad)
+				}
+				svc.mu.Lock()
+				svc.scan = hostclient.LibraryScanStatus{
+					Generation: 2,
+					Running:    true,
+					Roots: []hostclient.LibraryScanRoot{
+						{System: "zx81", State: "scanning", Checked: 3},
+						{System: "spectrum", State: "done", Games: 4},
+					},
+				}
+				svc.mu.Unlock()
+				r.Input("select")
+				scanning := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scanning your folders") })
+				if bad := textContrastFailures(scanning, dimMinContrast); len(bad) > 0 {
+					t.Fatalf("setup-folders scanning text that does not read: %v", bad)
+				}
+				svc.mu.Lock()
+				svc.scan = hostclient.LibraryScanStatus{
+					Generation: 2,
+					Running:    false,
+					Roots: []hostclient.LibraryScanRoot{
+						{System: "zx81", State: "done", Games: 2},
+						{System: "spectrum", State: "done", Games: 4},
+					},
+				}
+				svc.mu.Unlock()
+				results := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan results") })
+				if bad := textContrastFailures(results, dimMinContrast); len(bad) > 0 {
+					t.Fatalf("setup-folders results text that does not read: %v", bad)
+				}
+			})
+
+			t.Run("setup-ready", func(t *testing.T) {
+				svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{
+					machineEntry("zx81", "fes.zx81", ""), titleEntry("zx81-a", "fes.zx81"),
+					machineEntry("c64", "fes.c64", "rom"),
+				}}}
+				svc.computers = []hostclient.ShelfComputer{computerEntry("zx81", "fes.zx81", "")}
+				r := newRoom(t, examplePack(t, "example.setup-ready"), Options{
+					Width:       1280,
+					Height:      720,
+					Theme:       th,
+					Services:    svc,
+					Local:       &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware"}}},
+					ReleaseOnly: true,
+					Released:    testReleased,
+					Setup:       Setup{Step: 4, Steps: 4},
+				})
+				if err := r.Load(); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(r.Close)
+				f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "1 game") })
+				if bad := textContrastFailures(f, dimMinContrast); len(bad) > 0 {
+					t.Fatalf("setup-ready text that does not read: %v", bad)
+				}
+			})
 		})
 	}
 }

@@ -791,6 +791,27 @@ lease token and is not part of the bearer-authenticated software proxy.
 
 ## Agent runtime
 
+The opt-in DE25 Dreamcast launcher can run directly on the kit while the
+agent still reports idle. A bounded runtime observation on `GET /v1/status`
+checks for a memory fault even in that case. The agent discards observations
+that span a control transition. It maps the validated loader fault to
+`DREAMCAST_MEMORY_FAULT` with state `stopping` while the runtime returns to
+MENU, `idle` once it is ready, or `failed` if recovery requires a reboot.
+The host exposes the code on `/api/v1/status` and as an optional `notice_code`
+on `/api/v1/session`. Tenfoot reads the notice on its next session poll.
+When the display is available, rooms including Welcome and Home show the
+recovery instructions across the footer. The kit pauses MENU presentation
+during Stop. The notice clears on a clean session and carries no private
+media paths or input authority. Only the local launcher can restart this profile.
+
+The runtime retains the loader diagnostic after a successful return to
+MENU. The input observer accepts this as evidence of retirement only for a
+validated Protocol 2 idle response with a runtime instance, no generation,
+no package, no active interfaces and the exact memory-fault or lost-RUN
+markers. This lets the keyboard release an unbound source and the kit free
+its lease while the notice is still visible. A lost RUN indication alone
+does not produce the memory-fault notice.
+
 The agent uses only local runtime protocol 2 through `/run/mister-runtime.sock`.
 Its closed response validation requires capability ABI identities in ascending
 order. A status fixture emitted by the production C++ DE25 MENU lifecycle test
@@ -943,6 +964,16 @@ recovery on DE25.
 agent prepares the SoCFPGA watchdog reset registers, arms the 180-second
 watchdog, then executes the configured reboot command. The watchdog remains the
 fallback if shutdown signals the command before it can complete.
+
+`POST /v1/kit/reboot` provides a separate lease-gated reboot route for an idle
+kit (distinct from Path B recovery's `POST /v1/development/reboot`, which
+remains strictly gated on a failed development stop). It requires an empty POST
+body, non-hostless kit lease ownership, no active appliance-update exclusion,
+and coordinator state `idle`, flushing `202 Accepted` (`{"rebooting":true}`)
+before running the guarded reboot command. `targetclient.Client.RebootKit`
+automatically acquires the kit lease when the kit is idle and refuses if
+another session holds the lease. Bare-metal TamaGo kits do not run SSH or the
+full native agent; OS-switch reboots there use `POST /v1/boot/os`.
 
 ## FPGA product admission
 
@@ -1881,7 +1912,7 @@ Native SDL3 UI
   -> GET /api/v1/presentation/games/{id} for the focused title (studio,
     players, summary, screenshot_ids, video_id, year, genre, attribution)
   -> GET /api/v1/library/attract (idle video then stills; artwork via the same presentation artwork GET)
-  -> GET /api/v1/library/settings and PATCH /api/v1/library/settings (idle seconds, preferred regions, selected target, library roots)
+  -> GET /api/v1/library/settings and PATCH /api/v1/library/settings (idle seconds, preferred regions, selected target, full-list `libraries` with `expected_libraries_revision` CAS against `libraries_revision`, or atomic `add_library` root registration)
   -> POST /api/v1/session/launch (optional client_ts_utc / client_mono_ms JSON or X-FogCast-Client-* headers)
   -> POST /api/v1/session/development-rbf (raw octet-stream from a local path OSK)
   -> GET /api/v1/session (poll; now-playing or DIAGNOSTIC development chrome; additive flight_id)
@@ -2056,7 +2087,10 @@ dithered gradient background (`image.gradient`), bevelled panels
 grid. Those rooms draw the same layout in every theme, so each text colour
 goes through `room.ink` (`ui/rooms/theme_ink.go`): it stays when it reaches
 WCAG contrast 4.5 (3 for secondary text) on the surface under it, else the
-theme's own colour that reads there takes its place. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+theme's own colour that reads there takes its place. The built-in first-run
+setup rooms (`example.welcome`, `example.setup-controllers`,
+`example.setup-folders`, `example.setup-ready`) also inherit the active
+theme and route their text through `room.ink` via `families.ink`. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
@@ -3193,6 +3227,11 @@ The service's existing lifecycle admission serializes validation with launch,
 Stop and development operations. A one-second host monitor provides retry
 opportunities; failed lookups back off for 1, 2, 4, 8 and then 15 seconds.
 Individual health probes and multicast browse windows are bounded and cancellable.
+If the initial 750 ms health probe and the one-second browse both time out
+with no candidates, the host checks the same endpoint once more. This read
+uses the existing 750 ms probe limit within the caller's deadline. It lets
+a kit respond just after FPGA programming while preserving target identity,
+API version, ownership and status checks. Ambiguous results never trigger it.
 Browse is stopped with cancel when its deadline expires, so the DNS-SD packet readers exit.
 Settings changes cancel an in-progress lookup, and shutdown cancels and joins the
 monitor before releasing leases. Development recovery first programs idle on
@@ -5638,7 +5677,13 @@ over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
 `RoomsAdapter` also implements `rooms.CatalogFolderOnboarding` (`catalog.detect_folders`
 and `catalog.add_folder`), scanning local search roots via `systems.MatchSuggestedFolders`
 and prompting in `example.catalog` (`Get More`) when a newly installed core transitions to
-`ready` to append the detected folder via `PATCH /api/v1/library/settings`. Embedded
+`ready` to register the detected folder atomically via `PATCH /api/v1/library/settings`
+(`add_library`). Both Tenfoot folder onboarding (`addSuggestedCoreFolder`) and the
+kit LAN content page (`ContentPage.systemFolder`) use `add_library` serialized under
+`fogcast.Service`'s library-settings lock instead of read-modify-writing the full
+`libraries` slice, while full-list `libraries` rewrites from Settings carry the
+content-derived `libraries_revision` digest in `expected_libraries_revision` so stale
+rewrites fail with `409 STALE_REVISION` (including across host restarts). Embedded
 `wasip1 || tamago` builds keep a no-op catalog wiring stub so `corecatalog`, SQLite,
 `kitpackages`, and `catalogmanager` stay excluded from bare-metal images.
 

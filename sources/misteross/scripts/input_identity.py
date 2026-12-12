@@ -106,6 +106,11 @@ PC386_EVIDENCE_INPUTS = frozenset({
     'cores/fes-pc386/sim/pc386_ddr_model.h',
     'cores/fes-pc386/tools/pc386_run_lockstep.py',
     'cores/fes-pc386/tools/build_pc386_with_lockstep.py',
+    'scripts/fes_i486_oracle.py',
+    'scripts/test_fes_i486_lockstep.py',
+    'scripts/fes_i486_cases.py',
+    'cores/fes-common/sim/i386/i486_tb.cpp',
+    'cores/fes-common/sim/i386/i486-expected-stops-486sx.txt',
 })
 # design-v2 only. fes.pcxt-dos's Verilator lint configuration (cpu.vlt,
 # chipset.vlt), testbench C++ and testbench top modules: the files under

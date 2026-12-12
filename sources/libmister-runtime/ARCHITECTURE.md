@@ -488,6 +488,31 @@ via `ReleaseConfiguration` once HDMI drains and reload cleanly through
 `Program`; production `NativeHardware` package/daemon dispatch remains separate
 and closed pending managed Kit D25 exact-artifact qualification.
 
+## Dreamcast memory fault recovery
+
+The DE25 Dreamcast disc worker samples the loader status at a 5 ms interval
+between GD-ROM polls, including while the drive is idle. Each sample selects
+the status address under the register lock. Some development images also
+use this cursor for framebuffer readback. The runtime owns the cursor
+throughout play. Use HDMI to capture a running game because an independent
+reader can interleave with a status sample. The worker releases the register
+lock before reporting one fault for its generation and exiting.
+Protocol 2 exposes the fault during MENU programming and retains it at idle
+as `io_failed` in phase `transport`, with expected `dreamcast_memory_ok`
+and observed `dreamcast_memory_fault`. Failed recovery keeps the same markers
+on `idle_failed` in phase `recovery` and blocks launch. A lost RUN indication
+has its own `dreamcast_running` and `dreamcast_status_lost` markers so that
+FogCast can confirm input retirement after a successful return to idle
+without diagnosing a memory fault.
+
+The loader's memory error stays latched across STOP. Only a STOP receipt
+can accept ready and held with that bit set (5) as well as clean held (1).
+Running (3 or 7), lost readiness, invalid reads and timeouts cannot authorize
+replacement. The ordinary fault worker retires the core, drains the display
+and reprograms MENU. A fresh explicit launch reopens the media, programs the
+core, clears WRAM and wave RAM, verifies the firmware and checks clean loader
+status before RUN. Each installation permits at most one start attempt.
+
 ## DE25 diagnostic register client
 
 `De25Computer` is a separately instantiated protocol consumer for the generated

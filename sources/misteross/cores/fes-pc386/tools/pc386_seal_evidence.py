@@ -132,6 +132,20 @@ def _historical_oracle_identity(source):
     return identity, tuple(data['linked_names'])
 
 
+def _historical_i486_oracle_identity(source, level3_identity, linked_names):
+    source = Path(source)
+    suite = [(name, (source / name).read_bytes()) for name in seal.I486_SUITE_SOURCES]
+    identity = {
+        'cpu_level': 4,
+        'revision': level3_identity['revision'],
+        'provisioner_sha256': digest((source / seal.I486_ORACLE_PROVISIONER).read_bytes()),
+        'level3_provisioner_sha256': level3_identity['provisioner_sha256'],
+        'adapter_sha256': level3_identity['adapter_sha256'],
+        'suite_sha256': seal.named_sources_sha256(suite),
+    }
+    return identity, (*linked_names, 'cpudb')
+
+
 def validate(root, package, record_path, evidence_dir):
     """Recheck retained evidence against exact original record and payload."""
     evidence_dir = Path(evidence_dir)
@@ -172,9 +186,17 @@ def validate(root, package, record_path, evidence_dir):
             source = Path(temporary)
             _historical_sources(Path(root), fields, source)
             historical_oracle, linked_names = _historical_oracle_identity(source)
-            lockstep = seal.check_lockstep_metadata(source, files['lockstep-report.json'], tool, router,
-                                                    expected_oracle=historical_oracle,
-                                                    linked_names=linked_names)
+            has_i486 = seal.I486_ORACLE_PROVISIONER in fields['source_inputs']
+            if has_i486:
+                historical_i486_oracle, i486_linked_names = _historical_i486_oracle_identity(
+                    source, historical_oracle, linked_names)
+            else:
+                historical_i486_oracle, i486_linked_names = None, None
+            lockstep = seal.check_lockstep_metadata(
+                source, files['lockstep-report.json'], tool, router,
+                expected_oracle=historical_oracle, linked_names=linked_names,
+                require_i486=has_i486, expected_i486_oracle=historical_i486_oracle,
+                i486_linked_names=i486_linked_names)
         timing = seal.validate_timing_report(files['top.sta.rpt'].decode('utf-8', errors='replace'))
         resources = seal.fit_resources(files['top.fit.rpt'].decode('utf-8', errors='replace'))
         qsf = files['top.qsf'].decode('utf-8')
@@ -259,6 +281,15 @@ def _require_sealed_netlist(lockstep, sealed):
     differing = [key for key in NETLIST_BINDING if lockstep.get(key) != sealed.get(key)]
     if differing:
         raise ValueError('fresh lockstep did not test the sealed CPU netlist: ' + ', '.join(differing) + ' differ')
+    if 'i486' in lockstep or 'i486' in sealed:
+        fresh_i486, sealed_i486 = lockstep.get('i486'), sealed.get('i486')
+        if not isinstance(fresh_i486, dict) or not isinstance(sealed_i486, dict):
+            raise ValueError('fresh lockstep did not bind the sealed 486SX CPU netlist')
+        differing_i486 = [key for key in (*NETLIST_BINDING, 'parameters')
+                          if fresh_i486.get(key) != sealed_i486.get(key)]
+        if differing_i486:
+            raise ValueError('fresh lockstep did not test the sealed 486SX CPU netlist: '
+                             + ', '.join(differing_i486) + ' differ')
 
 
 def _fresh_key(original, selected):
@@ -307,7 +338,9 @@ def reuse_gate(root, package, record_path, evidence_dir, selected_record, store)
     files = {name: snapshot(directory / name) for name in FRESH_LOCKSTEP_FILES}
     tool = seal.board.AuthenticatedTool(Path('/unused/cache-validation'), original['tools']['yosys'])
     try:
-        lockstep = seal.check_lockstep_metadata(root, files['lockstep-report.json'], tool, _router(original))
+        lockstep = seal.check_lockstep_metadata(
+            root, files['lockstep-report.json'], tool, _router(original),
+            require_i486=(seal.I486_ORACLE_PROVISIONER in selected['source_inputs']))
         _require_sealed_netlist(lockstep, json.loads(snapshot(Path(evidence_dir) / 'build-summary.json'))['lockstep'])
     except seal.board.BuildError as exc:
         raise ValueError(f'pc386 fresh lockstep record is not valid for the selected tree: {exc}') from exc

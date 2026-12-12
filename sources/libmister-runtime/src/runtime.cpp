@@ -2549,8 +2549,11 @@ public:
 				for (const auto& media : status_.capabilities.media_units)
 					if (media.persistence_mode == "persistent") durable_state = true;
 				if (durable_state) retained = status_;
+				const bool dreamcast = status_.active_package.descriptor.core.id == "fes.dreamcast";
 				status_ = FreshStatus(State::starting);
 				status_.execution = Execution::none;
+				// Expose the cause while the full FPGA returns to MENU.
+				if (dreamcast) status_.error = fault.error;
 			}
 
 			Log("input_fault", system, core, "failure", fault.error);
@@ -2590,7 +2593,11 @@ public:
 				continue;
 			}
 
-			const Error idle_error = IdleFailure(cleanup.error);
+			Error idle_error = IdleFailure(cleanup.error);
+			if (fault.error.observed == "dreamcast_memory_fault") {
+				idle_error.expected = fault.error.expected;
+				idle_error.observed = fault.error.observed;
+			}
 			{
 				std::lock_guard<std::mutex> lock(mutex_);
 				if (shell_persona_fault) hdmi_pr_shell_persona_running_ = false;

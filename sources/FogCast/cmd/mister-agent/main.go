@@ -306,7 +306,8 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 		}
 	}
 	active := status.OK && status.Error == nil && status.State == "running_development" && status.Execution == "development" && instance != "" && status.Generation != nil && *status.Generation != 0
-	idle := status.OK && status.Error == nil && status.State == "idle" && status.ActivePackage == nil && status.Generation == nil && instance != ""
+	idle := status.OK && status.State == "idle" && status.ActivePackage == nil && status.Generation == nil && instance != "" &&
+		(status.Error == nil || status.RecoveredDreamcastIdle())
 	observation := input.CoreObservation{Active: active, IdleConfirmed: idle, Keyboard: keyboard}
 	if active || idle {
 		observation.RuntimeInstance = instance
@@ -454,6 +455,10 @@ func runWithDependencies(ctx context.Context, configPath string, logger *slog.Lo
 		agent.WithCoreLoadTimeout(dependencies.coreLoadTimeout),
 		agent.WithOperationContext(operationContext), agent.WithEventSink(diagnostics),
 		agent.WithArtifacts(buildinputs.Snapshot(buildinputs.Paths{}, version.Revision)),
+		agent.WithKitReboot(
+			func(ctx context.Context) error { return checkRebootCommand(ctx, rebootCommand) },
+			func(ctx context.Context) error { return guardedRebootFor(ctx, rebootCommand, "kit") },
+		),
 	}
 	if dependencies.displayControl {
 		coordinatorOptions = append(coordinatorOptions, agent.WithSessionDisplayIPC(sessiondisplayipc.LauncherSocket, targetID))
@@ -463,7 +468,7 @@ func runWithDependencies(ctx context.Context, configPath string, logger *slog.Lo
 	startup, cancel := context.WithTimeout(ctx, 40*time.Second)
 	coordinator.Initialize(startup)
 	cancel()
-	options := []httpapi.Option{httpapi.WithContent(content), httpapi.WithDevelopment(coordinator)}
+	options := []httpapi.Option{httpapi.WithContent(content), httpapi.WithDevelopment(coordinator), httpapi.WithKitReboot(coordinator)}
 	if targetID != "" {
 		options = append(options, httpapi.WithTargetID(targetID), httpapi.WithLauncherPairing(launcherConfigPath))
 	}

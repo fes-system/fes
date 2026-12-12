@@ -67,7 +67,7 @@ def publish(root, metadata, prepared, output, *, board=recipes.DEFAULT_BOARD):
                 recipes.recipe_for(row["core_id"], board=board)
                 receipt = Path(prepared[row['core_id']])
                 provenance = {}
-                arguments = candidate_arguments(receipt, provenance)
+                arguments = candidate_arguments(receipt, provenance, board=board)
                 if provenance['core_id'] != row['core_id']:
                     raise ValueError('candidate core differs from catalog')
                 archive = Path(arguments[arguments.index('--archive') + 1])

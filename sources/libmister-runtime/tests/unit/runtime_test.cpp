@@ -75,6 +75,44 @@ void TestDreamcastWipLifecycle()
 	assert(f.runtime.status().state == State::idle);
 }
 
+void TestDreamcastMemoryFaultRetiresBeforeColdLaunch()
+{
+	Fixture f;
+	assert(f.runtime.Start().ok());
+	f.hardware.core_info.declared_core = f.hardware.core_info.descriptor.core.id = "fes.dreamcast";
+	f.hardware.core_info.descriptor.core.system = "dc";
+	f.hardware.core_result.observed_core = "fes.dreamcast";
+	const mister::DreamcastLaunchFiles files{"/bios.bin", "/media/disc.gdi", "/flash.bin"};
+	const auto launch = [&] { return f.runtime.LoadDreamcastCore("/package", std::string(64, 'a'), files); };
+	const mister::Error fault{ErrorCode::io_failed, "memory fault", "transport",
+		"dreamcast_memory_ok", "dreamcast_memory_fault"};
+	assert(launch().ok());
+	const auto first = f.hardware.core_generations.back();
+	f.hardware.BlockNextIdle();
+	f.hardware.ReportFault(first, fault);
+	f.hardware.WaitUntilIdleEntered();
+	const auto recovering = f.runtime.status();
+	assert(recovering.state == State::starting && recovering.execution == Execution::none);
+	assert(recovering.error.observed == fault.observed);
+	assert(launch().code == ErrorCode::busy);
+	f.hardware.ReleaseIdle();
+	assert(WaitForState(f.runtime, State::idle));
+	assert(f.runtime.status().error.observed == fault.observed);
+	assert(f.hardware.core_calls == 1);
+	assert(launch().ok());
+	const auto second = f.hardware.core_generations.back();
+	assert(second != first && f.hardware.dreamcast_prepare_calls == 2);
+	assert(f.runtime.status().error.ok());
+	f.hardware.ReportFault(first, fault);
+	assert(!f.hardware.WaitForIdleCalls(3));
+	f.hardware.idle_result.error = {ErrorCode::program_failed, "MENU failed"};
+	f.hardware.ReportFault(second, fault);
+	assert(WaitForState(f.runtime, State::reboot_required));
+	assert(f.runtime.status().error.code == ErrorCode::idle_failed);
+	assert(f.runtime.status().error.observed == fault.observed);
+	assert(!launch().ok() && f.hardware.core_calls == 2);
+}
+
 void TestSaveFailurePreservesSessionForStopRetry()
 {
 	Fixture f;
@@ -3000,6 +3038,7 @@ int main(int argc, char** argv)
 	(void)argc; (void)argv;
 #endif
  TestDreamcastWipLifecycle();
+ TestDreamcastMemoryFaultRetiresBeforeColdLaunch();
  TestStartWithSelectedMenuAvoidsSplash();
  TestComputerSessionDisplayPresentsFramesAndRestoresVideo();
  TestSessionDisplayBindingsFocusAndFrameRevocation();

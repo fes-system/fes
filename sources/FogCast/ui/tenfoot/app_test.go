@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/testwait"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/shared"
 	"image"
@@ -3100,4 +3101,26 @@ func mustJPEG(t *testing.T, w, h int, c color.RGBA) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+func TestDreamcastMemoryNoticeFollowsLiveSession(t *testing.T) {
+	app := catalogApp(3)
+	// The kit opens a room with its own footer. A status string alone
+	// does not prove that the player sees it.
+	footer := func(snap Snapshot) string {
+		snap.Room = RoomSnapshot{Open: true, ID: defaultHomeID, NoPanel: true,
+			Width: snap.Grid.contentWidth(), Height: snap.Grid.contentHeight()}
+		return renderRoomLabelSource(t, snap, "session-notice")
+	}
+	for _, state := range []protocol.State{protocol.StateStopping, protocol.StateIdle, protocol.StateFailed} {
+		app.applySessionLocked(hostclient.SessionResult{State: string(state), NoticeCode: protocol.CodeDreamcastMemoryFault})
+		snap := app.Snapshot()
+		if got, want := footer(snap), protocol.DreamcastMemoryNotice(state); got != want || snap.Status != want {
+			t.Fatalf("state %q: footer %q, status %q, want %q", state, got, snap.Status, want)
+		}
+	}
+	app.applySessionLocked(hostclient.SessionResult{State: "idle"})
+	if snap := app.Snapshot(); strings.Contains(snap.Status, "Dreamcast") || footer(snap) != "" {
+		t.Fatal("stale memory fault after fresh status")
+	}
 }

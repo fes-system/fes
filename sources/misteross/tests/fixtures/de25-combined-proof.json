@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "7251e194cb191c0fdb70ebedc229dd15518c8289",
+  "source_revision": "f57b4e47f80397e34031959579426f427a33a9a1",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -103,14 +103,14 @@
     "sources/misteross/boards/de25nano/link-proof/zx81-computer/sim_top.v": "1626f02019a4be46227c8cba800db273dfc44d2e47ec3e2e9f2d80fd16c4a9ba",
     "sources/misteross/boards/de25nano/link-proof/zx81-computer/proof.py": "b29c5b535994b0b0a7ae52a3e7e866bd1f3fbd1e314ed16f85e7ce8e53e7661e",
     "sources/libmister-runtime/src/native/mister_pce_cd.hpp": "f637963c66f13e9dff7241f3f73bfce800a67e56e05a7feb86542c61aa8d23ee",
-    "sources/libmister-runtime/src/native/de25_hdmi_pr_shell_session.hpp": "62492d92efc28fa28d86448be3ddfafafdf6b42c867c5e320b1a22b5357a78f7",
+    "sources/libmister-runtime/src/native/de25_hdmi_pr_shell_session.hpp": "4083b8b513c75ada0eaa6a50082de75fd14e096caf827deefdec5562b7ec2ce8",
     "sources/libmister-runtime/src/native/mister_megacd.hpp": "d3abcd2b5d64a806a477f8097fe3aef7d7017519ee71fb3cf7c28b8dfab26533",
     "sources/libmister-runtime/src/native/menu_display.hpp": "486cf645b1b8fce66f518b5968c2e1a951565e5f9ae3fd4106deab668090739c",
     "sources/libmister-runtime/src/native/idle_recipe.hpp": "743d820a3bdba213a5d806dc834236b0e149ed930982b5104cba732e47e62527",
     "sources/libmister-runtime/src/native/video_recipe.hpp": "b471a537d3ed136028465f5dd11db0e7fe52f2534a9762a28f63c8f89583e8c0",
     "sources/libmister-runtime/src/native/video.hpp": "8fcfc89670ac03bc8f3f29718173c8d2767af0e3a75ad619d80eded73a8c874a",
     "sources/libmister-runtime/src/native/adv7513.hpp": "377562562bca4ef8fa5203870788d34c76d2480f7be40c954ca27289d38b58ae",
-    "sources/libmister-runtime/src/native/hardware.hpp": "60c0231633558ed9da637717b6c66030b4b3cbd2d8153f7abd603543b7a3ebb0",
+    "sources/libmister-runtime/src/native/hardware.hpp": "0723c941e9638ed5b1ba40b667bfca46c3152fe5dddfb2d7256dc3ce53d335b2",
     "sources/libmister-runtime/src/native/core_package.hpp": "83d29a57ec5ccb4c5cb5e7e60a76feaa047b08a6314b9d1d86a7cac8a8bd2998",
     "sources/libmister-runtime/src/native/platform.hpp": "2b49e4ee2cce88c0505a3e092f7100ad4d453f2167efbd17d1adabb6b574c359",
     "sources/libmister-runtime/src/native/features.hpp": "69919cde790bf10ec44cf78bc9b2e2e853949567be806e697766c8fe613a9605",
@@ -130,7 +130,7 @@
     "sources/libmister-runtime/src/native/pc386_machine.hpp": "a276c03830d412271d45893c4cf397f93187bb6d103ad68dfe6f12b5dbd6d3a7",
     "sources/libmister-runtime/src/native/de25_hps_window.hpp": "8576d62a2f9639f5b24840e9543d5d519f38461987e42d518a3ab871eef72329",
     "sources/libmister-runtime/src/native/de25_computer.hpp": "b4d9232a6848bf705c9789e32ac56d2863e637ddfe4db8bb82b4394682330c52",
-    "sources/libmister-runtime/src/native/de25_core_driver.hpp": "945cc77c75617bb98cf269c34bfe452f726843a83b5a6059cced3bb64d78fecc",
+    "sources/libmister-runtime/src/native/de25_core_driver.hpp": "04d014b95272bcd37899991b1c84d78dcd549d54050dcf102badf4fa5f74118c",
     "sources/libmister-runtime/src/native/input.hpp": "b89b3a19150a5044cef8e74a346f88fe4cba737b2a2253c5fcdab657fe80bc37",
     "sources/libmister-runtime/src/native/core_data.hpp": "c1bdd767acab0c6b6164fb8fb1e502b78d26e2fae96862801218781962377a8c",
     "sources/libmister-runtime/src/native/sha256.hpp": "162b81ca65f3f2f37927a3f96adb3eea8458d7b1f8926a33bd0acd38e6554fb6",
@@ -168,7 +168,7 @@
     "sources/misteross/boards/de25nano/zx81-hps/cosim/basic_observer.hpp": "f96bed7a258b3adc04cd9eaa19aaa253e99106f8291c575080dc9b7ecad57795",
     "sources/misteross/boards/de25nano/zx81-hps/cosim/wire.hpp": "6c4163f395e78f46d897fcc005e6486c5ecc49666e6bf05a00e5279a8f9fcee9",
     "sources/misteross/boards/de25nano/zx81-hps/cosim/basic.hpp": "3e0fab18c35ede2dc5501dc9d27ba25a75da95e8e7e412eb4640801825a123f7",
-    "sources/libmister-runtime/include/libmister-runtime/runtime.h": "a154942dd60ed0046fc79b687d6fac1c9c20d7a646ab85bf99d46fe725c5fb40",
+    "sources/libmister-runtime/include/libmister-runtime/runtime.h": "ba28f146ecb7077e39743df4eae28d36989eb7920b2a18af0aa61f95bf138b89",
     "sources/libmister-runtime/src/native/de25_computer.cpp": "2f63d82082bcd98f281d6e01cd16e6de6f9affe3fa247a8b332be5d51096dd20",
     "sources/libmister-runtime/src/native/de25_pr_control.cpp": "375bf3583a6dd6f6c908b7f0a87696620055744ce64df7830982bf35b20dfe80",
     "sources/misteross/boards/de25nano/zx81-hps/client_proof.py": "099dad0ab677b8253624d844838a23dafbe6dbd77a9881b054e936065cff2a45"
@@ -365,7 +365,7 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "e54ca0d5a6a98f59b50649ba25f05eb749531c99c4d4f6a2e6b70bfe524c2668",
-    "Vfes_de25_combined_sim": "50c9e20e37e8eba01aac91892d863003d9661118e5f8861f3ed6bf982c0749db",
+    "Vfes_de25_combined_sim": "a3536ccc9bcfbebbbe2e0530142a8148a1913f6575fb2136e5b301afb5036aa4",
     "client-aarch64": "848adb3e5335ec90e6ffef560e803da42e62b5a93da9c3e77fabd68e3b2d3855"
   },
   "physical_PR": "selection-mux-model-only",
