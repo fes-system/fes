@@ -1,11 +1,13 @@
 """Portable exact-shape and perturbation tests for fitted wet route evidence."""
+from decimal import Decimal
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from boards.de25nano.dreamcast import wet_routes_signoff as w
+from boards.de25nano.dreamcast import signoff, wet_routes_signoff as w
+from scripts.fes_build_common import BuildError
 
 
 def drc(*rows, count=None, waived=0):
@@ -33,6 +35,50 @@ def cmp_rows(copies):
 
 
 class WetRouteSignoff(unittest.TestCase):
+    def test_small_m20ks_reconcile_split_blocks_and_two_owners(self):
+        # The first RAM uses two blocks, one shared with a second RAM.
+        # Exactly 10% utilization must stay out of the under-10% report.
+        a, b = 'M20K_X1_Y2_N0', 'M20K_X1_Y3_N0'
+        logical = {'q': ([a, b], 2304, Decimal('1.5')), 'flags': ([a], 256, Decimal('0.5'))}
+        physical = [[a, '512', '2.5', 'q, flags'], [b, '2048', '10.0', 'q']]
+        warnings = [[a, '512', '2.5', 'q, flags', '']]
+        self.assertEqual(signoff.reconcile_m20ks(logical, physical, warnings),
+                         {a: {'q', 'flags'}, b: {'q'}})
+        for faulty in ([], warnings * 2, warnings + [[*physical[1], '']],
+                       [[a, '512', '2.5', 'q, flags', 'yes']], [[a, '512', '2.5', 'flags', '']]):
+            with self.subTest(warnings=faulty), self.assertRaises(BuildError):
+                signoff.reconcile_m20ks(logical, physical, faulty)
+        for faulty in (physical[:1], physical * 2, [[a, '512', '2.4', 'q, flags'], physical[1]],
+                       [physical[0], [b, '2048', '10.0', 'flags']]):
+            with self.subTest(physical=faulty), self.assertRaises(BuildError):
+                signoff.reconcile_m20ks(logical, faulty, warnings)
+        for flags in (([a], 257, Decimal('0.5')), ([a], 256, Decimal('1')), ([a, a], 256, Decimal('1'))):
+            with self.subTest(flags=flags), self.assertRaises(BuildError):
+                signoff.reconcile_m20ks(dict(logical, flags=flags), physical, warnings)
+
+    def test_m20k_bits_cannot_migrate_between_unrelated_memories(self):
+        a, b = 'M20K_X1_Y2_N0', 'M20K_X1_Y3_N0'
+        logical = {'x': ([a], 256, 1), 'y': ([b], 1024, 1)}
+        physical = [[a, '256', '1.2', 'x'], [b, '1024', '5.0', 'y']]
+        warnings = [[a, '256', '1.2', 'x', ''], [b, '1024', '5', 'y', '']]
+        signoff.reconcile_m20ks(logical, physical, warnings)
+        with self.assertRaisesRegex(BuildError, 'bit totals'):
+            signoff.reconcile_m20ks({'x': ([a], 1024, 1), 'y': ([b], 256, 1)}, physical, warnings)
+
+    def test_m20k_review_requires_the_exact_city_reports(self):
+        with TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            fit = {'fit': {'artifacts': {'linux-boot.core.rbf': w.CITY_RBF}, 'build_record_sha256': w.CITY_RECORD},
+                   'dreamcast_wet_wip_profile': 'de25-wet-wip-v1', 'city_compiled_sha256': {'test': 'pin'}}
+            with self.assertRaisesRegex(BuildError, 'exact City fit'):
+                signoff.city_ram_finding({}, project, '')
+            with self.assertRaisesRegex(BuildError, 'missing or linked'):
+                signoff.city_ram_finding(fit, project, '')
+            (project / 'output_files').mkdir()
+            (project / 'output_files/golden_top.fit.rpt').write_text('different fit')
+            with self.assertRaisesRegex(BuildError, 'differ from the fitted image'):
+                signoff.city_ram_finding(fit, project, '')
+
     def test_exact_bus_dispatch_and_no_waiver(self):
         wet = [w.BUS, "-1", "8.779", "144", ""]
         near = [w.BUS+"_copy", "-1", "8.779", "144", ""]

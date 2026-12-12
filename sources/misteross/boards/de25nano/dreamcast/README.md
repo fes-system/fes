@@ -309,6 +309,16 @@ Only other destination atoms contribute to the placement distances.
 The checker recomputes every centroid and tension value from the final
 netlist and checks that every controller copy has a separate proof.
 
+The City FP32 fit uses 329 of 358 M20Ks to help keep logic usage
+within the device budget. Quartus flags 182 blocks below 10% utilization
+with FLP-10000. Their 75,800 implemented bits include narrow data banks,
+short queues and fragments of wider memories. The review matches every
+warning to its fitted location, logical owners, bit count and percentage.
+It reconciles the 15 shared blocks and checks storage per connected set of
+memories. The 16 I-cache validity banks appear only in the allocation
+summary. The review binds both native reports to this one fitted image
+and leaves all warnings unwaived.
+
 On the 6d area fit, Quartus retimes AICA frame route bit 0 of lane 1. Its
 package review checks the 16 × 9 register-transfer functions on a final
 Verilog export, including simultaneous MMIO writes and frame capture. It

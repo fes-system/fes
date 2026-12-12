@@ -1060,6 +1060,135 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
     return {name: str(slack) for name, slack in minimum.items()}
 
 
+# The City implementation trades block RAM for logic. FLP-10000 is a
+# utilization advisory. The individual locations, packing and resource
+# totals below belong only to the same compiled City database and image.
+CITY_RAM_FIT = '5115335f0b455c63f1d1bd105b9c07794badc70e56b50e50a84adb8045b93579'
+CITY_RAM_DRC = '3d246c79618a7fd56e4282322794a3765f84f2966b3c1df8048e2e451062c131'
+CITY_RAM_GROUPS = {
+    # Under-10% M20Ks, followed by implemented bits in those blocks.
+    GUEST + 'console|machine|renderer.frame|': (58, 24120),
+    GUEST + 'console|machine|renderer.framebuffer|': (8, 1024),
+    GUEST + 'console|machine|system_cpu|': (43, 8928),
+    GUEST + 'console|gdrom|': (25, 14672),
+    GUEST + 'console|wave_service|': (22, 10392),
+    GUEST + 'console|aica|': (7, 4736),
+    GUEST + 'memory|emif_lpddr4b|': (7, 8288),
+    GUEST + 'memory|loader_jtag|': (1, 512),
+    'soc_inst|subsys_periph|': (9, 2360),
+    'soc_inst|mm_interconnect_0|': (2, 768),
+}
+RAM_COLUMNS = ['Physical RAM Location', 'Physical RAM Usage Bits',
+               'Physical RAM Usage Percentage', 'Logical RAM Name']
+
+
+def fitter_ram_table(text, title):
+    sections = re.split(r'^; ' + re.escape(title) + r' +;$', text, flags=re.M)
+    require(len(sections) == 2, 'missing or duplicate ' + title)
+    rows = [[x.strip() for x in line.split(';')[1:-1]]
+            for line in sections[1].split('\n\n', 1)[0].splitlines() if line.startswith(';')]
+    require(rows and all(len(r) == len(rows[0]) for r in rows), 'malformed ' + title)
+    return rows[0], rows[1:]
+
+
+def reconcile_m20ks(logical, physical, warnings):
+    # A logical memory can span several blocks. A physical site can hold
+    # halves of two memories. Check capacity and bit conservation for each
+    # connected set of memories, including the GD-ROM snapshot banks.
+    owners = defaultdict(set)
+    for name, (sites, bits, blocks) in logical.items():
+        require(sites and len(set(sites)) == len(sites) and bits > 0, 'invalid logical M20K')
+        for site in sites:
+            owners[site].add(name)
+    sizes, expected = {}, {}
+    for site, raw_bits, percent, names in physical:
+        require(site in owners and site not in sizes and re.fullmatch(r'M20K_X\d+_Y\d+_N0', site),
+                'unmapped or duplicate physical M20K')
+        occupants = names.split(', ')
+        require(1 <= len(occupants) <= 2 and len(occupants) == len(owners[site]) and
+                set(occupants) == owners[site], 'physical M20K owners differ')
+        bits = int(raw_bits)
+        rate = format(Decimal(bits) * 100 / 20480, '.1f')
+        require(0 < bits <= 20480 and percent == rate, 'wrong physical M20K occupancy')
+        sizes[site] = bits
+        if bits < 2048:
+            expected[site] = [site, raw_bits, rate.removesuffix('.0'), names, '']
+    require(sizes.keys() == owners.keys(), 'missing physical M20K')
+    for sites, _, blocks in logical.values():
+        require(sum(Decimal(1) / len(owners[s]) for s in sites) == blocks,
+                'wrong M20K allocation per logical RAM')
+    pending = set(logical)
+    while pending:
+        stack, group, sites = [pending.pop()], set(), set()
+        while stack:
+            name = stack.pop()
+            group.add(name)
+            for site in logical[name][0]:
+                sites.add(site)
+                for other in owners[site] & pending:
+                    pending.remove(other)
+                    stack.append(other)
+        require(sum(sizes[s] for s in sites) == sum(logical[n][1] for n in group),
+                'physical and logical M20K bit totals differ')
+    require(sorted(expected.values()) == sorted(warnings), 'FLP-10000 differs from fitted occupancy')
+    return owners
+
+
+def city_ram_finding(fit, project, drc):
+    require(wet_routes_signoff.city_fit(fit), 'M20K resource review requires the exact City fit')
+    report = project / 'output_files/golden_top.fit.rpt'
+    require(report.is_file() and not report.is_symlink(), 'missing or linked City fitter report')
+    data = report.read_bytes()
+    require(hashlib.sha256(data).hexdigest() == CITY_RAM_FIT and
+            hashlib.sha256(drc.encode()).hexdigest() == CITY_RAM_DRC and
+            fit['fit']['artifacts'].get('project/output_files/golden_top.tq.drc.signoff.rpt') == CITY_RAM_DRC,
+            'City RAM reports differ from the fitted image')
+    text = data.decode()
+    header, summary = fitter_ram_table(text, 'Fitter RAM Summary')
+    columns, physical = fitter_ram_table(text, 'Fitter Physical RAM Information')
+    warning_columns, rows = machine_findings.table(drc, 'FLP-10000')
+    require(len(header) == 29 and header[:2] == ['Name', 'Type'] and
+            header[17:19] == ['Implementation Bits', 'M20K blocks'] and header[21] == 'Location' and
+            columns == RAM_COLUMNS and warning_columns == RAM_COLUMNS + ['Waived'] and
+            len(summary) == 217 and len(physical) == 313 and
+            unwaived_violations(drc, 'FLP-10000') == len(rows) == 182, 'wrong City RAM report geometry')
+    # Quartus lists the 16 explicit I-cache valid banks in the allocation
+    # summary with zero implementation bits and omits them from the physical
+    # usage table. Account for their locations separately from the 313 rows.
+    banks = {GUEST + f'console|machine|system_cpu|cpu|icache|validity|bank[{i}].ram|'
+             'auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM' for i in range(16)}
+    reserved, logical = set(), {}
+    for row in summary:
+        if row[1] == 'MLAB':
+            continue
+        name, sites = row[0], row[21].split(', ')
+        require(row[1] == 'M20K' and name not in logical, 'wrong RAM type or duplicate logical RAM')
+        if name in banks:
+            require(row[2] == 'True Dual Port' and row[4:6] == ['16', '1'] and
+                    row[17:19] == ['0', '1.000'] and len(sites) == 1, 'wrong I-cache validity RAM')
+            banks.remove(name)
+            reserved.add(sites[0])
+        else:
+            logical[name] = sites, int(row[17]), Decimal(row[18])
+    owners = reconcile_m20ks(logical, physical, rows)
+    require(not banks and len(reserved) == 16 and reserved.isdisjoint(owners) and
+            len(logical) == 181 and len(owners) + len(reserved) == 329 and
+            sum(len(names) == 2 for names in owners.values()) == 15 and
+            sum(int(r[1]) for r in physical) == 1774616, 'City RAM inventory changed')
+    totals = defaultdict(lambda: [0, 0])
+    for site, bits, _, _, _ in rows:
+        groups = [prefix for prefix in CITY_RAM_GROUPS if all(n.startswith(prefix) for n in owners[site])]
+        require(len(groups) == 1, 'unexpected M20K resource warning')
+        totals[groups[0]][0] += 1
+        totals[groups[0]][1] += int(bits)
+    require({k: tuple(v) for k, v in totals.items()} == CITY_RAM_GROUPS,
+            'City M20K utilization by subsystem differs')
+    return {'id': 'FLP-10000', 'violations': len(rows), 'basis': 'de25-city-m20k-utilization-v1',
+            'fitter_sha256': CITY_RAM_FIT, 'drc_sha256': CITY_RAM_DRC, 'rows': rows,
+            'allocated_m20ks': len(owners) + len(reserved), 'reserved_validity_banks': sorted(reserved),
+            'under_ten_percent_blocks_and_bits': dict(totals)}
+
+
 def review_findings(drc, loads, pvr_endpoints, *, wet_endpoints=()):
     findings = []
     for rule in ('TMC-20021', 'RES-50010', 'TMC-20602', 'LNT-30010'):
@@ -3146,6 +3275,8 @@ def verify(directory, review):
         require(city_links['controller'] in controller_ready['function']['active_stage1'],
                 'City VRAM owner uses an unproved controller stage')
     findings = review_findings(drc, loads, pvr_timing, wet_endpoints=wet_endpoints)
+    if wet_routes_signoff.city_fit(fit):
+        findings.append(city_ram_finding(fit, directory / 'combined/hps/project', drc))
     if wet:
         wet_row = wet_proofs['mix-routes']['advisory']
         if wet_row is not None:
