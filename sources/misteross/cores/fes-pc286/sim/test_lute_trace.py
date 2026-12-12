@@ -56,6 +56,13 @@ class TestTrace(unittest.TestCase):
         self.assertEqual(note['pass_guest_clocks'],
                          {'0->0': 600, '0->3': 600, '3->0': 600, '3->3': 600})
 
+    def test_fractional_sample_boundaries(self):
+        edges = [(1, 1), (3, 0), (4, 1)]
+        samples = list(lute.duty_samples(edges, 5, 0, 5, 2))
+        self.assertEqual(samples, [0.6, 0.6])
+        doubled = [(2 * tick, value) for tick, value in edges]
+        self.assertEqual(list(lute.duty_samples(doubled, 10, 0, 10, 2)), samples)
+
     def test_reference_clock(self):
         original = self.analyse(sample())
         reference = self.analyse(sample(12_000_000), 12_000_000)
@@ -64,6 +71,50 @@ class TestTrace(unittest.TestCase):
             self.assertAlmostEqual(value, 0, delta=0.1)
         with self.assertRaisesRegex(ValueError, 'different note counts'):
             lute.compare(original, self.analyse([]))
+
+    def test_acquisition_clock_only(self):
+        rows = sample()
+        hardware = [',' + row.split(',', 1)[1] for row in rows]
+        trace = self.analyse(hardware)
+        note, = trace['notes']
+        self.assertEqual(note['median_write_us'], 50)
+        self.assertEqual(note['mean_write_us'], 50)
+        self.assertEqual(note['p95_write_us'], 50)
+        self.assertIsNone(note['median_write_guest_clocks'])
+        self.assertFalse(note['pass_guest_clocks'])
+        delta, = lute.compare(self.analyse(rows), trace)
+        self.assertEqual(delta['read_to_write_us'], 0)
+        self.assertIsNone(delta['read_to_write_guest_clocks'])
+        self.assertIsNone(delta['mean_write_guest_clocks'])
+        for bad in ([rows[0]] + hardware[1:], [hardware[0]] + rows[1:]):
+            with self.assertRaisesRegex(ValueError, 'partial guest clock'):
+                self.analyse(bad)
+
+    def test_gate_identity(self):
+        rows = sample(silent=True)
+        reference = self.analyse(rows)
+        rows[3] = rows[3].replace('write,3', 'write,51')
+        lute.compare(self.analyse(rows), reference)  # PIT and refresh bits may differ.
+        rows[3] = rows[3].replace('write,51', 'write,50')
+        with self.assertRaisesRegex(ValueError, 'note 1: different port'):
+            lute.compare(self.analyse(rows), reference)
+
+    def test_port_jitter_and_disable(self):
+        rows = sample(silent=True)
+        # 1,999 intervals split into 899, 800 and 300 occurrences.
+        ticks = 600
+        for i in range(1, 2001):
+            ticks += 600 if i < 900 else 612 if i < 1700 else 624 if i < 2000 else 12000
+            for index in (2 + 2*i, 3 + 2*i):
+                _, _, event, value = rows[index].split(',')
+                t = ticks - (15 if event.endswith('_read') else 0)
+                rows[index] = f'{t},{t * 100 // 12},{event},{value}'
+        note, = self.analyse(rows)['notes']
+        self.assertEqual(note['modal_write_guest_clocks'], 600)
+        self.assertEqual(note['median_write_guest_clocks'], 612)
+        self.assertEqual(note['p95_write_guest_clocks'], 624)
+        self.assertAlmostEqual(note['mean_write_guest_clocks'], (899*600 + 800*612 + 300*624) / 1999)
+        self.assertEqual(note['p95_write_us'], 52)
 
     def test_silent_gate(self):
         report = self.analyse(sample(silent=True))

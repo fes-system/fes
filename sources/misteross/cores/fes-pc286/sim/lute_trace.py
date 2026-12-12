@@ -3,7 +3,8 @@
 """Measure Ultima VI lute windows from a complete digital speaker CSV.
 
 Use guest_tick for CPU clocks and fabric_clock for acquisition ticks at
---clock-hz. Record every PIT2 write, port 61h read/write and speaker edge.
+--clock-hz. Leave the entire guest_tick column empty if only the acquisition
+clock is available. Record every PIT2 write, port 61h read/write and speaker edge.
 Missing speaker instrumentation is indistinguishable from silence. Compare
 only traces with the same keys in the same order. Deltas are test minus
 reference. An empty note list returns 1, invalid or partial input returns 2.
@@ -12,8 +13,9 @@ reference. An empty note list returns 1, invalid or partial input returns 2.
 import argparse
 from collections import Counter
 import csv
+import hashlib
 import json
-from math import exp, isfinite, log2, pi, sqrt
+from math import ceil, exp, isfinite, log2, pi, sqrt
 import struct
 import wave
 from statistics import median
@@ -27,17 +29,22 @@ def duty_samples(edges, hz, start, end, rate):
     """Integrate edge times in each sample rather than subsampling the carrier."""
     if hz < rate:
         raise ValueError('acquisition clock slower than sample rate')
-    now = start
+    # In units of 1/(hz * rate) seconds an acquisition tick spans
+    # 'rate' units and every audio sample spans exactly 'hz' units.
+    # Rounding endpoints to acquisition ticks biases comparisons
+    # between instruments with different sample rates.
+    now = start * rate
     level = i = 0
-    for n in range(1, (end - start) * rate // hz + 1):
-        stop = start + n * hz // rate
-        high, origin = 0, now
-        while i < len(edges) and edges[i][0] <= stop:
-            clock, value = edges[i]
+    for _ in range((end - start) * rate // hz):
+        stop = now + hz
+        high = 0
+        while i < len(edges) and edges[i][0] * rate <= stop:
+            tick, value = edges[i]
+            clock = tick * rate
             high += (clock - now) * level
             now, level = clock, value
             i += 1
-        yield (high + (stop - now) * level) / (stop - origin)
+        yield (high + (stop - now) * level) / hz
         now = stop
 
 
@@ -142,12 +149,16 @@ def events(stream):
     if next(rows, []) != ['guest_tick', 'fabric_clock', 'event', 'value']:
         raise ValueError('wrong speaker CSV header')
     guest = clock = 0
-    previous = None
+    has_guest = previous = None
     for row in rows:
         try:
             t, c, event, v = row
-            t, c, v = int(t), int(c), int(v)
-            if t < guest or c < clock:
+            if has_guest is None:
+                has_guest = bool(t)
+            if has_guest != bool(t):
+                raise ValueError('partial guest clock column')
+            t, c, v = int(t) if has_guest else None, int(c), int(v)
+            if (has_guest and t < guest) or c < clock:
                 raise ValueError('clocks moved backwards')
             if event not in ('pit42_write', 'pit43_write', 'port61_read', 'port61_write', 'speaker'):
                 raise ValueError('unknown event')
@@ -161,6 +172,21 @@ def events(stream):
         except ValueError as error:
             raise ValueError(f'line {rows.line_num}: {error}') from error
         yield event, v, t, c
+
+
+def intervals(reads, writes, index):
+    """Report the 2,000 passes, excluding the separate disable pair."""
+    if writes[0][index] is None:
+        return dict.fromkeys(('read_to_write', 'modal_write', 'median_write', 'mean_write', 'p95_write'))
+    delays = [w[index] - r[index] for r, w in zip(reads[:-1], writes[:-1])]
+    periods = [b[index] - a[index] for a, b in zip(writes, writes[1:-1])]
+    return {
+        'read_to_write': median(delays),
+        'modal_write': Counter(periods).most_common(1)[0][0],
+        'median_write': median(periods),
+        'mean_write': sum(periods) / len(periods),
+        'p95_write': sorted(periods)[ceil(0.95 * len(periods)) - 1],
+    }
 
 
 def measure(start, reads, writes, edges, hz):
@@ -180,28 +206,28 @@ def measure(start, reads, writes, edges, hz):
     rises = [clock for clock, value in edges if value]
     # The PIT2 divisor is 60. Ignore periods spanning closed gate intervals.
     periods = [b-a for a, b in zip(rises, rises[1:]) if 48*hz <= (b-a)*1_000_000 <= 55*hz]
-    # Independent modes, since one guest interval can span two acquisition counts.
-    read, write = [], []
-    for index in (0, 1):
-        read.append(median(w[index] - r[index] for r, w in zip(reads, writes)))
-        periods_seen = Counter(b[index] - a[index] for a, b in zip(writes, writes[1:-1]))
-        write.append(periods_seen.most_common(1)[0][0])
-    # The low path jumps over the high path. Separate both steady states
-    # and transitions, leaving out the final speaker-disable instruction.
+    # Include the final disable in the gate identity. The upper bits
+    # include PIT and refresh state and can vary with sampling phase.
+    signature = hashlib.sha256(bytes(value & 3 for _, _, value in writes)).hexdigest()
+    stats = {}
+    for index, units in enumerate(('guest_clocks', 'fabric_clocks')):
+        for label, value in intervals(reads, writes, index).items():
+            stats[f'{label}_{units}'] = value
+            if index == 1:
+                stats[f'{label}_us'] = value * 1_000_000 / hz
+    # Separate the high and low paths and the two transitions.
     paths = {}
-    for a, b in zip(writes, writes[1:-1]):
-        paths.setdefault(f'{a[2] & 3}->{b[2] & 3}', Counter())[b[0] - a[0]] += 1
+    if writes[0][0] is not None:
+        for a, b in zip(writes, writes[1:-1]):
+            paths.setdefault(f'{a[2] & 3}->{b[2] & 3}', Counter())[b[0] - a[0]] += 1
     return {
+        **stats, 'port61_gate_sha256': signature,
         'pass_guest_clocks': {k: v.most_common(1)[0][0] for k, v in paths.items()},
         'reload_fabric_clock': start, 'last_port_write_fabric_clock': writes[-1][1],
         'note_length_ms': (writes[-1][1] - writes[0][1]) * 1000 / hz,
         'port61_read_write_pairs': len(reads), 'speaker_edges': len(edges),
         'carrier_hz': hz / median(periods) if periods else None,
         'port_gate_pitch_hz': pitch(gate, hz), 'speaker_pitch_hz': pitch(edges, hz),
-        'read_to_write_guest_clocks': read[0], 'read_to_write_fabric_clocks': read[1],
-        'read_to_write_us': read[1] * 1_000_000 / hz,
-        'modal_write_guest_clocks': write[0], 'modal_write_fabric_clocks': write[1],
-        'modal_write_us': write[1] * 1_000_000 / hz,
     }
 
 
@@ -254,8 +280,15 @@ def analyse(stream, hz=CLOCK_HZ, speaker=None):
 def compare(test, reference):
     if len(test['notes']) != len(reference['notes']):
         raise ValueError('different note counts, cannot compare in order')
-    fields = ('speaker_pitch_hz', 'port_gate_pitch_hz', 'carrier_hz', 'read_to_write_us',
-              'modal_write_us', 'read_to_write_guest_clocks', 'modal_write_guest_clocks')
+    for i, (a, b) in enumerate(zip(test['notes'], reference['notes']), start=1):
+        if a['port61_gate_sha256'] != b['port61_gate_sha256']:
+            raise ValueError(f'note {i}: different port 61h gate sequence')
+    fields = ('speaker_pitch_hz', 'port_gate_pitch_hz', 'carrier_hz',
+              'read_to_write_us', 'read_to_write_guest_clocks',
+              'modal_write_us', 'modal_write_guest_clocks',
+              'median_write_us', 'median_write_guest_clocks',
+              'mean_write_us', 'mean_write_guest_clocks',
+              'p95_write_us', 'p95_write_guest_clocks')
     return [{k: a[k] - b[k] if a[k] is not None and b[k] is not None else None for k in fields}
             for a, b in zip(test['notes'], reference['notes'])]
 

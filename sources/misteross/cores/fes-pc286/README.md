@@ -600,16 +600,25 @@ The pitch measurement uses the original digital trace. A silent speaker
 remains silent even when the game toggles port B.
 
 The CSV header is `guest_tick,fabric_clock,event,value`. Record cumulative
-CPU clocks, acquisition sample index, event and decimal value. Supply
+CPU clocks, acquisition sample index, event and decimal value. If only
+the acquisition clock is available, leave the first column empty on every
+row. The tool then reports microseconds and omits CPU clock deltas. Supply
 `pit42_write`, `pit43_write`, `port61_read`, `port61_write` and digital
 `speaker` transitions on a common timebase. For hardware, capture the same
 ISA strobes and speaker logic, including the final disable edge. Record
 board, CPU, actual clock, chipset and wait settings alongside the trace.
 The station must probe the speaker line to distinguish silence from missing
 instrumentation. The analyzer estimates pitch separately from the port
-gate and from the speaker signal. It reports timings per note and subtracts
-the reference in capture order. It exits with 1 for no notes and 2 for
-malformed or interrupted input.
+gate and from the speaker signal.
+
+Before subtracting a reference in capture order, the tool checks the
+SHA-256 of each sequence of 2,001 port B writes masked to bits 1 and 0.
+The hash includes the final disable. Upper bits such as the refresh
+toggle can differ between machines. The timing statistics exclude that
+last read/write pair. They include the median read-to-write interval
+and the mode, median, mean and 95th percentile of the 1,999 intervals
+between loop writes. The tool exits with 1 for no notes and 2 for an
+invalid trace, interrupted window or different gate sequence.
 
 #### Compare a speaker recording
 
