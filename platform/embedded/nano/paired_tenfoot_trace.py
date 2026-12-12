@@ -228,7 +228,9 @@ class PairedTenfootClient(app.TenfootClient):
         require(package == dict(package_id=context['package_id'], build_id=context['build_id'],
                                 payload_sha256=context['core_sha256'], payload_bytes=context['core_size']),
                 'matched boot package differs from the original computer anchor')
-        self.menu = MenuTrace(contract)
+        verify_arena = build_record.get('verify_menu_arena', False)
+        require(type(verify_arena) is bool, 'compiled menu arena verification selection differs')
+        self.menu = MenuTrace(contract, sampled=not verify_arena)
         if self.usb is not None:
             require(self.usb.policy['hps_context'] == dict(
                 sha256=build_record['hps_context_sha256'],

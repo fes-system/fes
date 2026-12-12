@@ -144,6 +144,9 @@ static int descriptors(struct observation *o, int initial)
         if (!(i % 8) && !released(o)) return -1;
         uint32_t off = i * 16;
         uint32_t flags = channel_word(off + 12);
+        if (!initial && !(flags & OWN)) {
+            continue;
+        }
         channel_barrier();
         uint32_t address = channel_word(off), high = channel_word(off + 4);
         uint32_t size = channel_word(off + 8);
@@ -192,9 +195,8 @@ static int active_registers(uint64_t mac)
 /* The Go driver may yield while closing in this order. Such a reservation
  * stays active until the independent drain and SMMU revocation both complete.
  * A stopped engine cannot be restarted within the same confirmed generation. */
-static int progress(fes_channel *c)
+static int progress_state(fes_channel *c)
 {
-    if (!layout(c->station)) return -1;
     uint32_t tx = reg(0x3104), tx_mac = reg(0), rx_mac = reg(4), rx = reg(0x3108);
     if ((tx & ~1U) != TX_CONTROL || (tx_mac & ~1U) != TX_CONFIG ||
         (rx_mac & ~1U) != RX_CONFIG || (rx & ~1U) != RX_CONTROL) return -1;
@@ -213,6 +215,10 @@ static int progress(fes_channel *c)
     if (step < c->stop_progress) return -1;
     c->stop_progress = step;
     return 0;
+}
+static int progress(fes_channel *c)
+{
+    return layout(c->station) ? progress_state(c) : -1;
 }
 static int stopped_registers(fes_channel *c)
 {
@@ -265,7 +271,7 @@ int fes_nano_mac_channel_scope(fes_channel *c, const fes_channel_guards *g, uint
 {
     struct observation o = begin(g, generation, 0);
     if (!c || c->phase != FES_CHANNEL_ACTIVE || c->generation != generation || !released(&o) ||
-        progress(c) || descriptors(&o, 0) || !released(&o) || progress(c)) return fail(c, SCOPE);
+        progress(c) || descriptors(&o, 0) || !released(&o) || progress_state(c)) return fail(c, SCOPE);
     return 0;
 }
 int fes_nano_mac_channel_drain(fes_channel *c, const fes_channel_guards *g, uint64_t generation)

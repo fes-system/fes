@@ -4,8 +4,8 @@
 #include "textflag.h"
 
 // PL011 registers at 0x09000000 (QEMU virt UART0):
-//   0x00 UARTDR, 0x18 UARTFR (bit 4 = RXFE), 0x2c UARTLCR_H (bit 4 = FEN),
-//   0x38 UARTIMSC (bit 4 = RXIM, bit 6 = RTIM), 0x44 UARTICR.
+//   0x00 UARTDR, 0x18 UARTFR (bit 4 = RXFE, bit 5 = TXFF), 0x2c UARTLCR_H (bit 4 = FEN),
+//   0x38 UARTIMSC (bit 4 = RXIM, bit 5 = TXIM, bit 6 = RTIM), 0x44 UARTICR.
 
 TEXT ·readDR(SB),NOSPLIT|NOFRAME,$0-5
 	MOVD $0x09000000, R0
@@ -51,7 +51,42 @@ TEXT ·disableHWIRQ(SB),NOSPLIT|NOFRAME,$0
 
 TEXT ·clearHWIRQ(SB),NOSPLIT|NOFRAME,$0
 	MOVD $0x09000000, R0
-	MOVD $0x50, R1
+	MOVD $0x70, R1
 	MOVW R1, 0x44(R0)
 	DSB $15
+	RET
+
+TEXT ·pl011WriteTX(SB),NOSPLIT|NOFRAME,$0-9
+	MOVD $0x09000000, R0
+	MOVWU 0x18(R0), R1
+	TBNZ $5, R1, tx_full
+	MOVBU c+0(FP), R2
+	MOVW R2, (R0)
+	DSB $15
+	MOVD $1, R1
+	MOVB R1, ret+8(FP)
+	RET
+tx_full:
+	MOVB ZR, ret+8(FP)
+	RET
+
+TEXT ·pl011SetTXIRQ(SB),NOSPLIT|NOFRAME,$0-1
+	MOVD $0x09000000, R0
+	MOVBU enable+0(FP), R1
+	MOVD $0x50, R2
+	CMP $0, R1
+	BEQ set_imsc
+	MOVD $0x70, R2
+set_imsc:
+	MOVW R2, 0x38(R0)
+	DSB $15
+	RET
+
+TEXT ·pl011PutBlocking(SB),NOSPLIT|NOFRAME,$0-1
+	MOVD $0x09000000, R1
+	MOVBU c+0(FP), R0
+put_wait:
+	MOVWU 0x18(R1), R2
+	TBNZ $5, R2, put_wait
+	MOVW R0, (R1)
 	RET

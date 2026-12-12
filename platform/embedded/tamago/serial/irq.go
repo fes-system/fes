@@ -6,18 +6,25 @@ package serial
 
 import (
 	"errors"
+	"runtime"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/gic"
 )
 
 var (
-	rxRing    Ring
-	rxReady   = make(chan struct{}, 1)
-	rxBytes   atomic.Uint64
-	rxErrors  ErrorCounters
-	irqActive atomic.Bool
-	irqCount  atomic.Uint64
+	rxRing       Ring
+	txRing       TXRing
+	txWriteMu    sync.Mutex
+	txHWLock     atomic.Uint32
+	txSyncInLine atomic.Bool
+	rxReady      = make(chan struct{}, 1)
+	rxBytes      atomic.Uint64
+	rxErrors     ErrorCounters
+	irqActive    atomic.Bool
+	irqCount     atomic.Uint64
 )
 
 // Read returns the next received console byte without blocking.
@@ -89,6 +96,8 @@ func EnableIRQ(g *gic.Controller) error {
 	disableHWIRQ()
 	g.Disable(id)
 	rxRing.Reset()
+	txRing.Reset()
+	txSyncInLine.Store(false)
 	rxErrors.Reset()
 	rxBytes.Store(0)
 	irqCount.Store(0)
@@ -106,9 +115,63 @@ func EnableIRQ(g *gic.Controller) error {
 	return nil
 }
 
-// DisableIRQ masks the console UART's RX interrupt in both the peripheral and GIC
-// and returns Read() to direct hardware polling.
+//go:nosplit
+func txHWAcquire() bool {
+	for i := 0; i < 100000; i++ {
+		if txHWLock.CompareAndSwap(0, 1) {
+			return true
+		}
+	}
+	return false
+}
+
+//go:nosplit
+func txHWRelease() {
+	txHWLock.Store(0)
+}
+
+// Printk emits one synchronous console byte (e.g. fmt.Printf / runtime.Printk)
+// serialized against the async TX ring so console lines and telemetry lines
+// never interleave.
+//
+//go:nosplit
+func Printk(c byte) {
+	if !irqActive.Load() && txRing.emptyNoSplit() {
+		writeTXBlocking(c)
+		return
+	}
+	if !txHWAcquire() {
+		return
+	}
+	if !txSyncInLine.Load() && !txRing.emptyNoSplit() {
+		for i := 0; i < txRingSize; i++ {
+			b, ok := txRing.popNoSplit()
+			if !ok {
+				break
+			}
+			writeTXBlocking(b)
+		}
+		if irqActive.Load() {
+			setTXIRQ(false)
+		}
+	}
+	writeTXBlocking(c)
+	if c == '\n' {
+		txSyncInLine.Store(false)
+		if irqActive.Load() && !txRing.emptyNoSplit() {
+			setTXIRQ(true)
+		}
+	} else {
+		txSyncInLine.Store(true)
+	}
+	txHWRelease()
+}
+
+// DisableIRQ flushes any queued TX bytes, masks the console UART's interrupts
+// in both the peripheral and GIC, and returns Read() to direct hardware polling.
 func DisableIRQ(g *gic.Controller) {
+	FlushTX()
+	txSyncInLine.Store(false)
 	disableHWIRQ()
 	if g != nil {
 		if id, err := consoleIRQ(); err == nil {
@@ -119,10 +182,84 @@ func DisableIRQ(g *gic.Controller) {
 	irqActive.Store(false)
 }
 
+// WriteTXAsync atomically enqueues a complete line for IRQ-driven TX draining.
+// It returns false without queuing when IRQ mode is inactive or the 4 KiB
+// ring cannot fit the entire slice.
+func WriteTXAsync(p []byte) bool {
+	if !irqActive.Load() {
+		return false
+	}
+	txWriteMu.Lock()
+	ok := txRing.WriteAtomic(p)
+	txWriteMu.Unlock()
+	if !ok {
+		return false
+	}
+	DrainTX()
+	return true
+}
+
+// PendingTX returns the number of bytes queued in the async TX ring.
+func PendingTX() int {
+	return txRing.Len()
+}
+
+// DrainTX pushes queued bytes into the console UART until empty, busy, or a
+// synchronous Printk line is actively in progress, updating TX IRQ enablement.
+func DrainTX() int {
+	if !txHWAcquire() {
+		return 0
+	}
+	n := drainTXLocked()
+	txHWRelease()
+	return n
+}
+
+//go:nosplit
+func drainTXLocked() int {
+	if txSyncInLine.Load() {
+		if irqActive.Load() {
+			setTXIRQ(false)
+		}
+		return 0
+	}
+	written := 0
+	for i := 0; i < txRingSize; i++ {
+		b, ok := txRing.Peek()
+		if !ok {
+			break
+		}
+		if !writeTXRaw(b) {
+			break
+		}
+		txRing.Consume(1)
+		written++
+	}
+	if irqActive.Load() {
+		setTXIRQ(!txRing.emptyNoSplit())
+	}
+	return written
+}
+
+// FlushTX waits (bounded) for all queued async TX bytes to drain cleanly so
+// synchronous callers never interleave console output mid-line.
+func FlushTX() {
+	deadline := time.Now().Add(2 * time.Second)
+	for PendingTX() > 0 {
+		DrainTX()
+		if PendingTX() == 0 || time.Now().After(deadline) {
+			return
+		}
+		runtime.Gosched()
+		time.Sleep(250 * time.Microsecond)
+	}
+}
+
 func handleRXIRQ() {
 	irqCount.Add(1)
 	clearHWIRQ()
 	drainFIFO()
+	DrainTX()
 }
 
 func drainFIFO() {
