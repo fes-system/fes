@@ -36,7 +36,13 @@ The opaque top accepts three screen-space vertices in signed 12.14 format,
 unsigned Q8.24 reciprocal depth, and one RGB565 color. It uses DSP products
 to set up three edge equations and a depth plane. Coverage samples pixel
 centers, uses a top-left edge rule, accepts either winding, and clips to the
-tile. Depth setup uses a shared iterative divider with 12 fractional bits.
+tile. Textured polygons can cull either winding. The TA carries strip
+parity across parameter blocks, and the region walker uses the original
+triangle index even when tile masks or sorting change the draw order.
+The rasterizer tests the signed area before normalizing the edges.
+Depth setup uses a shared iterative divider with 12 fractional bits.
+Equal vertex depths bypass division and load the exact constant plane.
+This keeps coplanar overlays at the same depth across different triangles.
 The walker adds the edge and depth increments per sample and waits for
 the tile buffer before issuing another covered fragment.
 
@@ -130,8 +136,12 @@ parts. The TA retains position, UV and end-of-strip from the first
 part, then reads the base and offset ARGB floats from the second. It
 emits the vertex only after both parts arrive. This supports both
 32-bit and 16-bit UVs within the existing textured material modes.
-`test-ta_float` checks both UV widths, base and offset colors, input stalls,
-backpressure on strip output, and a reset or new list during the second part.
+Type 2 intensity headers set the face color and optionally the face offset.
+Type 3 textured intensity headers reuse those values across intervening
+packed, floating-color and sprite headers. Both reset to white on TA
+initialization. `test-ta_float` checks both UV widths, base and offset colors,
+face reuse, input stalls, backpressure on strip output, and a reset or new
+list during the second part.
 Opaque, flat untextured sprite headers supply packed ARGB and a 64-byte
 vertex parameter per quad. For the existing opaque render states the TA emits
 a two-triangle strip and derives the fourth reciprocal depth from the other
@@ -139,7 +149,9 @@ three vertices when they differ. Depth-never sprites consume both halves
 without emitting a strip. Textured sprites can also use direct, VQ,
 indexed or YUV422 images in the supported opaque and translucent modes.
 The translucent path supports source alpha, additive blending and
-ZERO/INVSRCCOLOR. Sorted lists retain their own depth policy.
+ZERO/INVSRCCOLOR. With MODULATE and IgnoreTexA, the source alpha is one
+and the additive path also handles ONE/ONE. Sorted lists retain their own
+depth policy.
 For an untextured XYZ+ARGB background strip, the region walker fetches the three
 packed colors through the ISP background tag at the start of the render.
 Each cleared region draws the background at the programmed reciprocal depth
@@ -168,7 +180,10 @@ intensity color for the supported opaque and translucent polygons, including
 packed 16-bit UVs and two-packet base/offset intensity headers. It expands
 packed UVs before writing the vertex words. The sampler supports twiddled or
 linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions
-and natural pitch, point or bilinear filtering, and modulate-alpha shading.
+and natural pitch, point or bilinear filtering, and MODULATE or
+MODULATE_ALPHA shading. Both multiply texture RGB by vertex RGB. MODULATE
+uses texture alpha alone. MODULATE_ALPHA multiplies it by vertex alpha
+when UseAlpha is set. IgnoreTexA substitutes one for texture alpha.
 The sampler also accepts uncompressed, non-mipmapped twiddled PAL4 and
 PAL8 images and twiddled or linear YUV422. Indexed lookups select a bank
 of 16 or 256 entries from the mirrored 1,024-word palette. PAL_RAM_CTRL
@@ -280,13 +295,15 @@ alpha, then writes packed ARGB. TSP table fog interpolates the programmed
 the depth left by visibility and accepts one fragment per clock. The
 table-fog color or replacement alpha is applied before destination blending.
 Translucent flat untextured strips blend the last vertex’s
-packed ARGB for each triangle. Translucent untextured packed Gouraud strips also
-interpolate vertex alpha and blend the ARGB result directly into the tile. For textured Gouraud polygons, the sampler uses
+packed ARGB for each triangle. Translucent untextured packed Gouraud strips
+interpolate vertex alpha. Both accept table fog or disabled fog.
+For textured Gouraud polygons, the sampler uses
 the normalized reciprocal-depth weights to interpolate ARGB during UV division,
 then modulates the filtered texel. For packed offset-color header `0x828c000e`,
 the TA writes a seventh word per vertex in VRAM. The sampler interpolates its
 RGB channels, adds them to the modulated RGB with saturation, and blends the
-result into the tile using the modulated alpha. Presorted translucent regions follow submission order. Autosorted regions
+result into the tile using the selected alpha. Presorted translucent regions
+follow submission order. Autosorted regions
 draw triangles back to front by their minimum vertex reciprocal depth, with
 submission order breaking ties. The autosorted pass compares reciprocal depth
 with greater-or-equal and keeps the opaque depth through blending. The walker

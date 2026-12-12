@@ -69,8 +69,8 @@ CLEAN_RENDERER = {
 }
 CITY_SOURCES = SOURCES | {
     "fes_sh4_bram_system": "53c6b5abcaae29291667c97f4becb153aef28a9c518e4afc3fd5c0953047b01c",
-    "fes_holly_frame": "25eaa14a393bb55d9bcdfdc98e0c54552865069bf66e2c16519f65f9cc04c36a",
-    "fes_holly_region": "7ddfa6c403723e890cd8e65233247646000b062f955a4502027c57493af81aa7",
+    "fes_holly_frame": "9a4cb4cfac622bb935efcfdb5eb57155a44a6363370f1432efd2b7352aeb6681",
+    "fes_holly_region": "45df9168d5471fd1baf160019515af9b125d937e36dc81b00fd8cbe6471f4eee",
     "fes_holly_framebuffer": "57ae57ae7d3e7507c1cf302021617088b103a7353dc089abac1e15c071ce9a26",
     "fes_de25_dreamcast_system": "8259c0ef94cd5e3c0dbbe0a8d886000b5739da6ebe1473963cfa8bfc25dad15e",
 }
@@ -88,8 +88,8 @@ ROAD_TRACE_SOURCES = {
 # Only an exact source set with a fresh, clean native SOFTRESET result can
 # use this path. No fitted load inventory is transferable to these sources.
 DISC_RENDERER = {
-    "fes_holly_frame": "25eaa14a393bb55d9bcdfdc98e0c54552865069bf66e2c16519f65f9cc04c36a",
-    "fes_holly_region": "7ddfa6c403723e890cd8e65233247646000b062f955a4502027c57493af81aa7",
+    "fes_holly_frame": "9a4cb4cfac622bb935efcfdb5eb57155a44a6363370f1432efd2b7352aeb6681",
+    "fes_holly_region": "45df9168d5471fd1baf160019515af9b125d937e36dc81b00fd8cbe6471f4eee",
     "fes_holly_framebuffer": "57ae57ae7d3e7507c1cf302021617088b103a7353dc089abac1e15c071ce9a26",
     "fes_sh4_bram_system": "53c6b5abcaae29291667c97f4becb153aef28a9c518e4afc3fd5c0953047b01c",
 }

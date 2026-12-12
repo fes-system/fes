@@ -26,19 +26,24 @@ class HollyCityTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "City sampler patch"):
                     holly_city.derive_sampler(prior)
 
+    @staticmethod
+    def stage_city_sampler(directory):
+        rtl = build.RTL / "holly"
+        stock = (rtl / build.HOLLY_SAMPLER_RTL).read_bytes()
+        prior = holly_gouraud.derive(holly_reciprocal.derive(stock))
+        sampler = directory / build.HOLLY_SAMPLER_RTL
+        sampler.write_bytes(holly_city.derive_sampler(prior))
+        for rom in (build.HOLLY_RECIPROCAL_ROM, build.HOLLY_GOURAUD_ROM):
+            shutil.copyfile(rtl / rom, directory / rom)
+        return rtl, sampler
+
     @unittest.skipUnless(shutil.which("verilator") and shutil.which("c++"), "Verilator and C++ required")
     def test_city_bilinear_reuse(self):
         # Exercise the actual staged sampler. The stock stream test has
         # a different divider, shade interface and VQ-only tap reuse.
-        rtl = build.RTL / "holly"
-        stock = (rtl / build.HOLLY_SAMPLER_RTL).read_bytes()
-        prior = holly_gouraud.derive(holly_reciprocal.derive(stock))
         with TemporaryDirectory() as work:
             directory = Path(work)
-            sampler = directory / build.HOLLY_SAMPLER_RTL
-            sampler.write_bytes(holly_city.derive_sampler(prior))
-            for rom in (build.HOLLY_RECIPROCAL_ROM, build.HOLLY_GOURAUD_ROM):
-                shutil.copyfile(rtl / rom, directory / rom)
+            rtl, sampler = self.stage_city_sampler(directory)
             top = "fes_holly_texture_stream_tb"
             sources = [sampler, rtl / "fes_holly_texture_cache.sv", rtl / "fes_holly_gouraud_shared.sv",
                        rtl / "fes_holly_quad_lod.sv", rtl / "fes_holly_plod_qfifo.sv",
@@ -56,6 +61,28 @@ class HollyCityTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertIn("Bilinear reuse batch 490 hits=46/48", result.stdout)
                     self.assertIn("PASS ordered point/bilinear", result.stdout)
+
+    @unittest.skipUnless(shutil.which("verilator") and shutil.which("c++"), "Verilator and C++ required")
+    def test_city_isp_reset_drains_quarter_reads(self):
+        # The frame uses the City sampler's caption and shared-shading ports.
+        # Exercise the actual derived module when abandoning a queued row.
+        with TemporaryDirectory() as work:
+            directory = Path(work)
+            rtl, sampler = self.stage_city_sampler(directory)
+            top = "fes_holly_isp_reset_tb"
+            result = subprocess.run(
+                ["verilator", "-j", "2", "--binary", "--assert", "--timing", "--timescale", "1ns/1ps",
+                 "+define+FES_DE25_HOLLY_GOURAUD_RECIPROCAL=1", "--top-module", top,
+                 "-I" + str(rtl), sampler, rtl / "fes_holly_gouraud_shared.sv",
+                 rtl / "fes_holly_quad_lod.sv", rtl / "fes_holly_coords.sv",
+                 build.RTL / "sh4/fes_dreamcast_pvr_display.sv",
+                 rtl / (top + ".sv")],
+                cwd=directory, capture_output=True, text=True, timeout=180)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            result = subprocess.run(
+                [directory / "obj_dir" / ("V" + top)], cwd=directory, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("ISP abort drains scene, texture and framebuffer requests", result.stdout)
 
     def test_wet_row_beat_wrapper(self):
         with TemporaryDirectory() as work:

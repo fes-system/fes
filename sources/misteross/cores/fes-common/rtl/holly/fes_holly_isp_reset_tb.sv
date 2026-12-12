@@ -26,7 +26,7 @@ module fes_holly_isp_reset_tb;
         else if (beat_count < 5) begin
             beat_count <= beat_count + 1'b1;
             if (beat_count != 0)
-                pixels[128*(beat_count-1)+:128] <= row_beat;
+                pixels[128*(int'(beat_count)-1)+:128] <= row_beat;
         end
     end
     logic [31:0] mem[4096];

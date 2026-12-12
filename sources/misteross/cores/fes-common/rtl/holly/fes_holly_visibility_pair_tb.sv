@@ -29,6 +29,7 @@ module fes_holly_visibility_pair_tb;
   logic [1:0][46:0] unused_mip_area;
   logic [1:0][2:0][27:0] unused_mip_dx, unused_mip_dy;
   logic [1:0][3:0][27:0] unused_tags;
+  wire [1:0] unused_shadow_ready;
   logic [1:0][23:0] unused_pixel_rgb;
   logic [1:0][15:0] unused_pixel_color;
   logic [1:0][31:0] unused_pixel_depth;
@@ -39,7 +40,7 @@ module fes_holly_visibility_pair_tb;
     assign op[j]= clearing ? 2'd0 : 2'd3;
     assign base_z[j]= clearing ? 32'd0 : z[j];
   end
-`define TPORT(i) .clk, .reset, .visibility_rows(vis), .discard_rows(clearing), .tri_valid(launch), \
+`define TPORT(i) .clk, .reset, .visibility_rows(vis), .discard_rows(clearing), .cull_mode(2'b0), .tri_valid(launch), \
                 .clip_rows(1'b1), .skip_depth(1'b0), .wide_coordinates(width), \
                 .span_first(span_begin), .span_last_x(5'd31), .tri_ready(tr_ready[i]), \
                 .tri_x(xs), .tri_y(ys), .tri_depth(zs), .fragment_valid(frag[i]), \
@@ -61,6 +62,9 @@ module fes_holly_visibility_pair_tb;
                 .fog_rgb(24'd0), .fog_density(16'd0), .fog_table_word(7'd0), .fog_table_data(16'd0), \
                 .cmd_dx(32'sd0), .cmd_dy(32'sd0), .draw_bank(1'b0), .drain_bank(1'b1), .drain_read(1'b0), \
                 .drain_address(10'd0), .pixel_valid(unused_pixel_valid[i]), .pixel_ready(1'b1), \
+                .modifier_fragment(1'b0), .modifier_or(1'b0), .shadow_seed(1'b0), .shadow_receiver(1'b0), \
+                .shadow_command_valid(1'b0), .shadow_command('0), .shadow_scale('0), \
+                .shadow_command_ready(unused_shadow_ready[i]), \
                 .pixel_rgb(unused_pixel_rgb[i]), .pixel_color(unused_pixel_color[i]), .pixel_depth(unused_pixel_depth[i])
   fes_holly_tile #(.BLENDING(1),.DEPTH_PLANE(0),.TAG_LANES(4)) d0 (`MPORT(0),.cmd_visibility_pair(1'b0),.cmd_depth_pair(32'd0));
   fes_holly_tile #(.BLENDING(1),.DEPTH_PLANE(0),.TAG_LANES(4),.VIS_PAIR(1)) d1 (`MPORT(1),.cmd_visibility_pair(pair),.cmd_depth_pair(z2));

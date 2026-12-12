@@ -22,7 +22,7 @@ module fes_holly_opaque_tb;
     logic [2:1][31:0] tri_argb = '0;
     logic [2:0][23:0] tri_offset = '0;
     logic signed [2:0][17:0] tri_u = '0, tri_v = '0;
-    logic [80:0] material = '0;
+    logic [84:0] material = '0;
     logic texture_half_offset = 0, texture_ready = 0;
     logic [255:0] texture_data = '0;
     logic texture_invalidate = 0, texture_write = 0;
@@ -35,7 +35,16 @@ module fes_holly_opaque_tb;
     wire [2:0][23:0] texture_depth = 0;
     logic unused_dividing;
     logic [27:0] unused_tag_data;
-    fes_holly_opaque dut (.tri_uv_half(2'b0), .repeat_decoded(1'b0), .mip_d_adjust(4'd0), .fog_mode(2'd2), .fog_rgb(24'd0), .fog_density(16'd0), .palette_wstrb('0), .palette_word('0), .palette_data('0), .palette_format('0),
+    wire unused_shadow_ready, unused_caption_fire, unused_caption_ready, unused_caption_busy;
+    wire [4:0] unused_caption_x, unused_caption_y;
+    fes_holly_opaque dut (
+        .road_geometry_ok(1'b0), .shadow_enable(1'b0), .modifier_draw(1'b0), .modifier_or(1'b0),
+        .shadow_receiver(1'b0), .shadow_command_valid(1'b0), .shadow_command('0), .shadow_scale('0),
+        .shadow_command_ready(unused_shadow_ready), .caption_commit(1'b0), .caption_req_ready(1'b0),
+        .caption_result_valid(1'b0), .caption_result_u('0), .caption_result_v('0),
+        .caption_req_fire(unused_caption_fire), .caption_req_x(unused_caption_x), .caption_req_y(unused_caption_y),
+        .caption_draw_busy(unused_caption_busy), .caption_result_ready(unused_caption_ready),
+        .tri_uv_half(2'b0), .repeat_decoded(1'b0), .mip_d_adjust(4'd0), .fog_mode(2'd2), .fog_rgb(24'd0), .fog_density(16'd0), .palette_wstrb('0), .palette_word('0), .palette_data('0), .palette_format('0),
         .fog_table_wstrb(2'd0), .fog_table_word(7'd0), .fog_table_data(16'd0), .draw_bank(1'b0), .drain_bank(1'b0), .drain_read(1'b0), .drain_address(10'd0), .visibility(1'b0), .resolve(1'b0), .regular_bilinear(1'b0), .sorted_translucent(1'b0), .punch_through(1'b0), .wide_coordinates(1'b0), .alpha_ref(8'hff), .primitive_tag(27'd0), .tag_read(1'b0), .tag_address(10'd0), .tag_data(unused_tag_data), .span_first(10'd0), .span_last_x(5'd31), .perspective_dividing(unused_dividing), .*);
     int short_divides, full_divides;
     always_ff @(posedge clk) if (!reset && dut.triangle.state.name() == "DIVIDE_PREFIX") begin

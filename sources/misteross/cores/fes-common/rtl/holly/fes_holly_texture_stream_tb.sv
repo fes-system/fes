@@ -81,6 +81,7 @@ module fes_holly_texture_stream_tb;
         .caption_result_u('0), .caption_result_v('0),
         .caption_req_fire(), .caption_req_x(), .caption_req_y(), .caption_result_ready(),
 `endif
+        .ignore_texture_alpha(1'b0), .ignore_vertex_alpha(1'b0),
         .perspective_dividing(dividing), .clk, .reset,
         .invalidate_all(test_invalidate), .write_valid(test_vram_write), .write_word(test_write_word), .write_span(3'b0),
         .fragment_valid, .fragment_ready, .weights, .depth, .u, .v, .material, .uv_half,

@@ -122,6 +122,33 @@ module fes_holly_ta_float_tb;
         assert (list_done == 1 && idle);
     endtask
 
+    task automatic reuse_face();
+        init_list(1);
+        // Flat intensity with offset has a second header. An intervening
+        // float header must not replace either face colour with padding.
+        packet('{32'h828c002c,32'h93000000,32'h9401a46d,TCW,0,0,0,0});
+        packet('{32'h3f800000,32'h3f000000,32'h3f800000,0,
+                 0,32'h3f800000,0,32'h3f000000});
+        packet('{32'h828c001e,32'h93000000,32'h9401a46d,TCW,0,0,0,0});
+        packet('{32'h828c003e,32'h9b000000,32'h9401a46d,TCW,0,0,0,0});
+        for (int j = 0; j < 3; j++) begin
+            packet('{j == 2 ? 32'hf0000000 : 32'he0000000, X,Y,Z,U,V,32'h3f000000,32'h3f800000});
+            assert (strip_valid == (j == 2) && strip_size == 4'(j+1));
+        end
+        for (int j = 0; j < 3; j++) begin
+            read_vertex = 3'(j);
+            read_field = 5;
+            @(negedge clk);
+            assert (vertex_word == 32'hff3f7f00) else $fatal(1,"reused base %h",vertex_word);
+            read_field = 6;
+            @(negedge clk);
+            assert (vertex_word == 32'h00ff007f) else $fatal(1,"reused offset %h",vertex_word);
+        end
+        strip_ready = 1;
+        @(negedge clk);
+        strip_ready = 0;
+    endtask
+
     initial begin
         @(negedge clk);
         init_list(0);
@@ -132,7 +159,8 @@ module fes_holly_ta_float_tb;
             init_list(1'(i));
             send_strip(1'(i));
         end
-        $display("Holly split float TA UV32/UV16 framing, ARGB, and reset PASS");
+        reuse_face();
+        $display("Holly split float TA UV32/UV16, face colour reuse and reset PASS");
         $finish;
     end
 endmodule
