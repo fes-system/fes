@@ -77,6 +77,8 @@ def build_parser(root, doc):
                         help="opt in to retaining a native C64 disk set from FES/DISKSET.JSON")
     parser.add_argument("--lifecycle-trace", action="store_true",
                         help="record native launch checkpoints and USB shortcut state changes (Nano fpgaload only)")
+    parser.add_argument("--verify-menu-arena", action="store_true",
+                        help="verify full 7.37 MB menu arena readback on every frame (DE25 fpgaload --tenfoot-serial diagnostic)")
     parser.add_argument("--watchdog-timeout", type=int, default=0,
                         help="opt-in DesignWare APB watchdog timeout in seconds [1, 60] (Nano fpgaload --tenfoot-serial only; requires --watchdog-clock-hz)")
     parser.add_argument("--watchdog-clock-hz", type=int, default=0,
@@ -174,6 +176,7 @@ def parse_and_validate_args(root, require_experiment, doc, argv=None):
             or args.usb_input is not None or args.profile is not None or args.package_id is not None or args.hps_first_project is not None
             or args.ddr_read or args.menu_present or args.computer_control or args.computer_reload or args.computer_storage_return
             or args.selected_programs or args.tenfoot_serial or args.retain_configuration or args.initial_tape or args.lifecycle_trace
+            or args.verify_menu_arena
             or args.watchdog_timeout or args.watchdog_clock_hz or args.hdmi_bus is not None or args.hdmi_clock_hz or args.hdmi_addr
             or args.hdmi_audio or args.c64_network_scope or args.paired_ethernet or args.network_dhcp or args.network_dhcp_hostname or args.network_sntp_server or args.network_sntp_port
             or args.network_allow_100m or args.network_recover_link_flap or args.agent_port or args.agent_target_id

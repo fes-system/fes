@@ -164,15 +164,19 @@ func TestSetupRoomsReadInEveryBuiltinTheme(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(r.Close)
-				f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Welcome to FES") })
+				f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "WELCOME TO FES") })
 				var sawClear, sawPanel bool
 				for i, op := range f.Ops {
-					if op.Kind != OpText || !strings.Contains(op.Text, "Welcome") && !strings.Contains(op.Text, "built-in software") {
+					if op.Kind != OpText || op.Text != "WELCOME TO FES" && op.Text != "ON THIS KIT" {
 						continue
 					}
 					covered := false
 					for j := i - 1; j >= 0; j-- {
 						under := f.Ops[j]
+						// A flat theme's page background is a full-screen rect.
+						if under.W >= 1280 && under.H >= 720 {
+							continue
+						}
 						if under.Kind == OpRect && op.X >= under.X && op.Y >= under.Y && op.X < under.X+under.W && op.Y < under.Y+under.H {
 							covered = true
 							sawPanel = true
@@ -197,7 +201,7 @@ func TestSetupRoomsReadInEveryBuiltinTheme(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(r.Close)
-				waiting := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Pick up a controller") })
+				waiting := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "PICK UP A CONTROLLER") })
 				if bad := textContrastFailures(waiting, dimMinContrast); len(bad) > 0 {
 					t.Fatalf("setup-controllers waiting text that does not read: %v", bad)
 				}
@@ -205,7 +209,9 @@ func TestSetupRoomsReadInEveryBuiltinTheme(t *testing.T) {
 				tested.Tested = true
 				tested.Pressed = []string{"south"}
 				r.SetPads(1, []Pad{tested})
-				ready := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Tested") && strings.Contains(frameText(f), "Ⓐ pressed") })
+				ready := stepUntil(t, r, func(f Frame) bool {
+					return strings.Contains(frameText(f), "TESTED") && strings.Contains(frameText(f), "Ⓐ pressed")
+				})
 				if bad := textContrastFailures(ready, dimMinContrast); len(bad) > 0 {
 					t.Fatalf("setup-controllers ready text that does not read: %v", bad)
 				}
@@ -226,7 +232,9 @@ func TestSetupRoomsReadInEveryBuiltinTheme(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(r.Close)
-				configure := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Suggested") && strings.Contains(frameText(f), "Set") })
+				configure := stepUntil(t, r, func(f Frame) bool {
+					return strings.Contains(frameText(f), "Suggested") && strings.Contains(frameText(f), "Set")
+				})
 				if bad := textContrastFailures(configure, dimMinContrast); len(bad) > 0 {
 					t.Fatalf("setup-folders configure text that does not read: %v", bad)
 				}
@@ -241,7 +249,7 @@ func TestSetupRoomsReadInEveryBuiltinTheme(t *testing.T) {
 				}
 				svc.mu.Unlock()
 				r.Input("select")
-				scanning := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scanning your folders") })
+				scanning := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "SCANNING YOUR FOLDERS") })
 				if bad := textContrastFailures(scanning, dimMinContrast); len(bad) > 0 {
 					t.Fatalf("setup-folders scanning text that does not read: %v", bad)
 				}
@@ -255,7 +263,7 @@ func TestSetupRoomsReadInEveryBuiltinTheme(t *testing.T) {
 					},
 				}
 				svc.mu.Unlock()
-				results := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan results") })
+				results := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "SCAN RESULTS") })
 				if bad := textContrastFailures(results, dimMinContrast); len(bad) > 0 {
 					t.Fatalf("setup-folders results text that does not read: %v", bad)
 				}

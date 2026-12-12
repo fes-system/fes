@@ -94,6 +94,56 @@ class MenuServiceTraceTests(unittest.TestCase):
         for key in ('opened', 'after'):row[key]['Generation'] = row['source_generation']+2
         with self.assertRaises(ValueError):trace.feed(self.line(row))
 
+    def test_sampled_telemetry_accepts_forward_jumps_and_rejects_replays(self):
+        def frame_row(base, n, event='frame'):
+            row = copy.deepcopy(base)
+            row['event'] = event
+            row['frames'] = n
+            row['frame'] = dict(Generation=1, Sequence=n, Submitted=n, Slot=(n - 1) % 2, Underflows=0)
+            return row
+
+        # Strict mode rejects skipped frame counters.
+        strict = self.trace()
+        strict.feed(self.lines[0])
+        with self.assertRaises(ValueError):
+            strict.feed(self.line(frame_row(self.rows[1], 12)))
+
+        # Sampled mode requires frames=1 at open, strictly increasing frame counters,
+        # and consistent return telemetry (including returns at a higher frame count).
+        sampled = MenuTrace(copy.deepcopy(self.contract), sampled=True)
+        sampled.feed(self.lines[0])
+        sampled.feed(self.line(frame_row(self.rows[1], 12)))
+        sampled.feed(self.line(frame_row(self.rows[1], 25)))
+        sampled.feed(self.line(frame_row(self.rows[2], 30, event='return')))
+        sampled.feed(self.line(frame_row(self.rows[3], 1)))
+        sampled.feed(self.lines[4])
+        res = sampled.finish()
+        self.assertEqual((res['menu_sessions'], res['observations']), (2, 6))
+
+        bad_open = MenuTrace(copy.deepcopy(self.contract), sampled=True)
+        with self.assertRaises(ValueError):
+            bad_open.feed(self.line(frame_row(self.rows[0], 2)))
+
+        bad_replay = MenuTrace(copy.deepcopy(self.contract), sampled=True)
+        bad_replay.feed(self.lines[0])
+        bad_replay.feed(self.line(frame_row(self.rows[1], 12)))
+        with self.assertRaises(ValueError):
+            bad_replay.feed(self.line(frame_row(self.rows[1], 12)))
+
+        bad_return_eq = MenuTrace(copy.deepcopy(self.contract), sampled=True)
+        bad_return_eq.feed(self.lines[0])
+        bad_return_eq.feed(self.line(frame_row(self.rows[1], 12)))
+        mismatch = frame_row(self.rows[2], 12, event='return')
+        mismatch['frame']['Underflows'] = 1
+        with self.assertRaises(ValueError):
+            bad_return_eq.feed(self.line(mismatch))
+
+        bad_return_back = MenuTrace(copy.deepcopy(self.contract), sampled=True)
+        bad_return_back.feed(self.lines[0])
+        bad_return_back.feed(self.line(frame_row(self.rows[1], 12)))
+        with self.assertRaises(ValueError):
+            bad_return_back.feed(self.line(frame_row(self.rows[2], 11, event='return')))
+
 
 if __name__ == '__main__':
     unittest.main()

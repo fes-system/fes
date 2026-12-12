@@ -80,12 +80,18 @@ func ditheredGradient(key string, w, h int, top, bottom gfx.Color, levels int) *
 			pos = y * steps / (h - 1)
 		}
 		lo, frac := pos/16, uint8(pos%16)
-		for x := 0; x < w; x++ {
+		// The Bayer pattern repeats every four pixels along a row.
+		// Compute one period and double the filled prefix with each copy.
+		for x := 0; x < min(w, 4); x++ {
 			c := band[lo]
-			if frac > bayer4[y&3][x&3] && lo+1 < levels {
+			if frac > bayer4[y&3][x] && lo+1 < levels {
 				c = band[lo+1]
 			}
 			img.SetRGBA(x, y, c)
+		}
+		row := img.Pix[y*img.Stride : y*img.Stride+w*4]
+		for n := 4 * 4; n < len(row); n *= 2 {
+			copy(row[n:], row[:n])
 		}
 	}
 	if gradientCache.items == nil {

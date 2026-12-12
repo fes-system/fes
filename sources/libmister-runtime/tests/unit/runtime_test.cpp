@@ -71,6 +71,25 @@ void TestDreamcastWipLifecycle()
 	assert(f.hardware.dreamcast_prepare_calls == 2 && f.hardware.core_calls == 2);
 	assert(f.hardware.dreamcast_launch_files.gdi_path == "/media/disc.gdi");
 	assert(f.runtime.status().active_package.descriptor.core.id == "fes.dreamcast");
+	const auto active = f.runtime.status();
+	std::promise<mister::DreamcastFrame> reply;
+	std::promise<void> queued;
+	f.hardware.on_dreamcast_frame = [&](std::future<mister::DreamcastFrame>* result) {
+		*result = reply.get_future();
+		queued.set_value();
+	};
+	std::string ppm = "old";
+	assert(!f.runtime.CaptureDreamcastFrame("stale", id, active.generation, &ppm).ok() && ppm.empty());
+	assert(!f.runtime.CaptureDreamcastFrame(active.runtime_instance, id, active.generation+1, &ppm).ok());
+	assert(!f.runtime.CaptureDreamcastFrame(active.runtime_instance, std::string(64,'b'), active.generation, &ppm).ok());
+	auto capture = std::async(std::launch::async, [&] {
+		return f.runtime.CaptureDreamcastFrame(active.runtime_instance, id, active.generation, &ppm);
+	});
+	assert(queued.get_future().wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+	assert(f.runtime.StopDreamcast().ok());
+	assert(f.runtime.LoadDreamcastCore("/package", id, files).ok());
+	reply.set_value({{}, "stale field"});
+	assert(!capture.get().ok() && ppm.empty());
 	assert(f.runtime.StopDreamcast().ok());
 	assert(f.runtime.status().state == State::idle);
 }
