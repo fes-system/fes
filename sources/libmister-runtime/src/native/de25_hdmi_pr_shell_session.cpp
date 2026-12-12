@@ -3,12 +3,21 @@
 
 #include "native/de25_hdmi_pr_shell_session.hpp"
 
+#include "native/de25_core_contract.hpp"
 #include "native/de25_hps_window.hpp"
 #include "native/fes_gp.hpp"
+#include "native/generated/de25_nano_programming.hpp"
+#include "native/generated/fes_application.hpp"
+#include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/hardware.hpp"
 #include "native/linux/de25_menu.hpp"
+#include "native/linux/menu_window.hpp"
 
+#include <algorithm>
+#include <cstring>
+#include <ctime>
 #include <functional>
 
 namespace mister {
@@ -16,13 +25,319 @@ namespace native {
 namespace {
 
 constexpr std::uint32_t kIdlePersonaId = 0xc0030001u;
+constexpr std::uint16_t kSupportedAbiMajor = 1u;
+
+struct CapInterfaceSpec {
+	std::uint32_t mask;
+	const char* id;
+	std::uint16_t major;
+	std::uint16_t minor;
+};
 
 Error SessionFailure(ErrorCode code, const std::string& message, const char* phase)
 {
 	return {code, message, phase};
 }
 
+std::string LowerHex8(std::uint32_t value)
+{
+	static const char kHex[] = "0123456789abcdef";
+	std::string out(8, '0');
+	for (int i = 0; i < 8; ++i) {
+		out[7 - static_cast<std::size_t>(i)] = kHex[value & 0xfu];
+		value >>= 4;
+	}
+	return out;
+}
+
+std::string DecodeBuildIdWords(const std::uint16_t* words)
+{
+	static const char kHex[] = "0123456789abcdef";
+	std::string out;
+	out.reserve(32);
+	for (int i = 0; i < 8; ++i) {
+		const std::uint16_t word = words[i];
+		for (unsigned shift : {0u, 8u}) {
+			const unsigned byte = (word >> shift) & 0xffu;
+			out.push_back(kHex[byte >> 4]);
+			out.push_back(kHex[byte & 0x0fu]);
+		}
+	}
+	return out;
+}
+
+std::string PersonaSystemName(const De25HdmiPrShellPersona& persona)
+{
+	if (persona.core_id == "fes.zx81") return "zx81";
+	if (persona.core_id == "fes.pc386") return "pc386";
+	if (persona.core_id == "fes.pong") return "pong";
+	if (persona.core_id == "fes.riscv") return "riscv";
+	return persona.id;
+}
+
+void AppendInterfacesFromCaps(std::uint32_t caps, const CapInterfaceSpec* table,
+	std::size_t count, std::vector<CoreInterface>* out)
+{
+	for (std::size_t i = 0; i < count; ++i) {
+		if (caps & table[i].mask) {
+			out->push_back({table[i].id, table[i].major, table[i].minor, true});
+		}
+	}
+}
+
+Error ZeroPc386GuestMemory(DiskWindow& disk_window)
+{
+	constexpr std::uint64_t kGuestRamOffset = 0x04000000u;
+	constexpr std::uint64_t kGuestRamBytes = 16u << 20;
+	constexpr std::uint64_t kVramOffset = 0x00800000u;
+	constexpr std::uint64_t kVramBytes = 256u << 10;
+	constexpr std::size_t kGrant = 4u << 20;
+	const struct {
+		std::uint64_t offset;
+		std::uint64_t bytes;
+	} kRegions[] = {
+		{kGuestRamOffset, kGuestRamBytes},
+		{kVramOffset, kVramBytes},
+	};
+	for (const auto& region : kRegions) {
+		for (std::uint64_t at = 0; at < region.bytes; at += kGrant) {
+			const std::size_t span = static_cast<std::size_t>(
+				std::min<std::uint64_t>(kGrant, region.bytes - at));
+			Error err = disk_window.Access(region.offset + at, span,
+				[span](unsigned char* window) {
+					std::memset(window, 0, span);
+					return Error{};
+				});
+			if (!err.ok()) return err;
+		}
+	}
+	return {};
+}
+
 } // namespace
+
+Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& persona,
+	bool window_open, std::uint64_t deadline, CoreDescriptor* out_descriptor,
+	std::uint32_t* out_caps)
+{
+	using namespace generated;
+	if (!out_descriptor)
+		return SessionFailure(ErrorCode::invalid_request, "missing descriptor output", "admission");
+	if (out_caps) *out_caps = 0;
+
+	gp.BeginSession();
+	std::array<std::uint16_t, FesGpIdentityWordCount> words{};
+	for (std::uint8_t i = 0; i < FesGpIdentityWordCount; ++i) {
+		Error error = gp.Exchange(FesGpOpcodeIdentity, i, 0, deadline, &words[i]);
+		if (!error.ok()) return error;
+	}
+	if (words[FesGpIdentityMagic0Index] != FesGpIdentityMagic0 ||
+		words[FesGpIdentityMagic1Index] != FesGpIdentityMagic1) {
+		return SessionFailure(ErrorCode::core_mismatch,
+			"PR persona GP identity magic differs", "identity");
+	}
+	if (words[FesGpIdentityTransportMajorIndex] != FesGpTransportMajor ||
+		words[FesGpIdentityTransportMinorIndex] != FesGpTransportMinor) {
+		return SessionFailure(ErrorCode::unsupported_abi,
+			"PR persona GP transport version is unsupported", "identity");
+	}
+	const std::uint16_t abi_tag = words[FesGpIdentityAbiTagIndex];
+	const std::uint16_t abi_major = words[FesGpIdentityAbiMajorIndex];
+	const std::uint16_t abi_minor = words[FesGpIdentityAbiMinorIndex];
+	if (abi_major != kSupportedAbiMajor) {
+		return SessionFailure(ErrorCode::unsupported_abi,
+			"PR persona GP ABI major version is unsupported", "identity");
+	}
+
+	std::string abi_id;
+	if (abi_tag == FesGpAbiTag) abi_id = FesGpABIID;
+	else if (abi_tag == FesSimpleComputerAbiTag) abi_id = FesSimpleComputerABIID;
+	else if (abi_tag == FesApplicationAbiTag) abi_id = FesApplicationABIID;
+	else if (abi_tag == FesComputerAbiTag) abi_id = FesComputerABIID;
+	else {
+		return SessionFailure(ErrorCode::unsupported_abi,
+			"unknown PR persona GP ABI tag", "identity");
+	}
+
+	const std::string observed_build_id =
+		DecodeBuildIdWords(&words[FesGpIdentityBuildIDStartIndex]);
+	const std::string expected_build_id =
+		std::string(24, '0') + LowerHex8(persona.hardware_id);
+	if (observed_build_id != expected_build_id) {
+		return {ErrorCode::core_mismatch,
+			"PR persona GP build ID does not match bundle persona",
+			"identity", expected_build_id, observed_build_id};
+	}
+
+	std::uint32_t caps = words[FesGpIdentityCapabilitiesIndex];
+	if (abi_tag == FesComputerAbiTag && abi_minor >= 1) {
+		std::uint16_t caps_high = 0;
+		Error error = gp.Exchange(FesGpOpcodeIdentity,
+			static_cast<std::uint8_t>(FesComputerIdentityCapabilitiesHighIndex),
+			0, deadline, &caps_high);
+		if (!error.ok()) return error;
+		caps |= static_cast<std::uint32_t>(caps_high) << 16;
+	}
+
+	const bool requires_hps_window =
+		(abi_tag == FesComputerAbiTag && (caps & FesComputerCapabilityMemoryHpsDdr)) ||
+		(abi_tag == FesApplicationAbiTag && (caps & FesApplicationCapabilityMemoryHpsDdr)) ||
+		(abi_tag == FesSimpleComputerAbiTag && (caps & FesSimpleComputerCapabilityMemoryHpsDdr));
+	if (requires_hps_window && !window_open) {
+		return SessionFailure(ErrorCode::invalid_request,
+			"PR persona declares fes.memory.hps-ddr without an open HPS DDR window",
+			"admission");
+	}
+
+	CoreDescriptor desc;
+	desc.format = 2;
+	desc.core.id = persona.core_id;
+	desc.core.name = persona.id;
+	desc.core.system = PersonaSystemName(persona);
+	desc.core.version = "0.1.0";
+	desc.target.platform = kDe25NanoProgrammingPlatform;
+	desc.target.device = kDe25NanoProgrammingDevice;
+	desc.target.programming_profile = "de25-hdmi-pr-shell-v1";
+	desc.payload.file = "core.rbf";
+	desc.payload.size = persona.size ? persona.size : 1u;
+	desc.payload.sha256 = (persona.sha256.size() == 64) ? persona.sha256 : std::string(64, '0');
+	desc.abi = {abi_id, abi_major, abi_minor};
+	desc.build.id = observed_build_id;
+	desc.build.repository = "https://github.com/fes-system/fes";
+	desc.build.revision = std::string(40, '0');
+	desc.build.recipe_sha256 = std::string(64, '0');
+	desc.build.toolchain = "de25-hdmi-pr-shell-v1";
+
+	if (abi_tag == FesComputerAbiTag) {
+		static const CapInterfaceSpec kComputerTable[] = {
+			{FesComputerCapabilityVideoFixed720p60, FesComputerInterfaceVideoFixed720p60ID,
+				FesComputerInterfaceVideoFixed720p60Major, FesComputerInterfaceVideoFixed720p60Minor},
+			{FesComputerCapabilityKeyboardHid, FesComputerInterfaceKeyboardHidID,
+				FesComputerInterfaceKeyboardHidMajor, FesComputerInterfaceKeyboardHidMinor},
+			{FesComputerCapabilityGamepadPorts, FesComputerInterfaceGamepadPortsID,
+				FesComputerInterfaceGamepadPortsMajor, FesComputerInterfaceGamepadPortsMinor},
+			{FesComputerCapabilityAudioPcmS16Stereo48k, FesComputerInterfaceAudioPcmS16Stereo48kID,
+				FesComputerInterfaceAudioPcmS16Stereo48kMajor, FesComputerInterfaceAudioPcmS16Stereo48kMinor},
+			{FesComputerCapabilityMediaApple2Floppy, FesComputerInterfaceMediaApple2FloppyID,
+				FesComputerInterfaceMediaApple2FloppyMajor, FesComputerInterfaceMediaApple2FloppyMinor},
+			{FesComputerCapabilityMediaSpectrumTape, FesComputerInterfaceMediaSpectrumTapeID,
+				FesComputerInterfaceMediaSpectrumTapeMajor, FesComputerInterfaceMediaSpectrumTapeMinor},
+			{FesComputerCapabilityMediaC64Disk, FesComputerInterfaceMediaC64DiskID,
+				FesComputerInterfaceMediaC64DiskMajor, FesComputerInterfaceMediaC64DiskMinor},
+			{FesComputerCapabilityMediaAtariStFloppy, FesComputerInterfaceMediaAtariStFloppyID,
+				FesComputerInterfaceMediaAtariStFloppyMajor, FesComputerInterfaceMediaAtariStFloppyMinor},
+			{FesComputerCapabilityMouseRelative, FesComputerInterfaceMouseRelativeID,
+				FesComputerInterfaceMouseRelativeMajor, FesComputerInterfaceMouseRelativeMinor},
+			{FesComputerCapabilityMediaAtariStFloppyWrite, FesComputerInterfaceMediaAtariStFloppyWriteID,
+				FesComputerInterfaceMediaAtariStFloppyWriteMajor, FesComputerInterfaceMediaAtariStFloppyWriteMinor},
+			{FesComputerCapabilityMediaAtariStFloppyGeometry, FesComputerInterfaceMediaAtariStFloppyGeometryID,
+				FesComputerInterfaceMediaAtariStFloppyGeometryMajor, FesComputerInterfaceMediaAtariStFloppyGeometryMinor},
+			{FesComputerCapabilityMediaZx81Tape, FesComputerInterfaceMediaZx81TapeID,
+				FesComputerInterfaceMediaZx81TapeMajor, FesComputerInterfaceMediaZx81TapeMinor},
+			{FesComputerCapabilityMemoryHpsDdr, FesComputerInterfaceMemoryHpsDdrID,
+				FesComputerInterfaceMemoryHpsDdrMajor, FesComputerInterfaceMemoryHpsDdrMinor},
+			{FesComputerCapabilityVideoSessionDisplay, FesComputerInterfaceVideoSessionDisplayID,
+				FesComputerInterfaceVideoSessionDisplayMajor, FesComputerInterfaceVideoSessionDisplayMinor},
+			{FesComputerCapabilityMediaZx81TapeWrite, FesComputerInterfaceMediaZx81TapeWriteID,
+				FesComputerInterfaceMediaZx81TapeWriteMajor, FesComputerInterfaceMediaZx81TapeWriteMinor},
+			{FesComputerCapabilityMediaSpectrumDisk, FesComputerInterfaceMediaSpectrumDiskID,
+				FesComputerInterfaceMediaSpectrumDiskMajor, FesComputerInterfaceMediaSpectrumDiskMinor},
+			{FesComputerCapabilityMediaAtaDisk, FesComputerInterfaceMediaAtaDiskID,
+				FesComputerInterfaceMediaAtaDiskMajor, FesComputerInterfaceMediaAtaDiskMinor},
+			{FesComputerCapabilityPersistenceWords, FesComputerInterfacePersistenceWordsID,
+				FesComputerInterfacePersistenceWordsMajor, FesComputerInterfacePersistenceWordsMinor},
+			{FesComputerCapabilityRtcWallClock, FesComputerInterfaceRtcWallClockID,
+				FesComputerInterfaceRtcWallClockMajor, FesComputerInterfaceRtcWallClockMinor},
+			{FesComputerCapabilityPc386Machine, FesComputerInterfacePc386MachineID,
+				FesComputerInterfacePc386MachineMajor, FesComputerInterfacePc386MachineMinor},
+			{FesComputerCapabilityMediaPcxtFloppy, FesComputerInterfaceMediaPcxtFloppyID,
+				FesComputerInterfaceMediaPcxtFloppyMajor, FesComputerInterfaceMediaPcxtFloppyMinor},
+			{FesComputerCapabilityMediaPcxtFloppyWrite, FesComputerInterfaceMediaPcxtFloppyWriteID,
+				FesComputerInterfaceMediaPcxtFloppyWriteMajor, FesComputerInterfaceMediaPcxtFloppyWriteMinor},
+			{FesComputerCapabilityMediaPcFloppy, FesComputerInterfaceMediaPcFloppyID,
+				FesComputerInterfaceMediaPcFloppyMajor, FesComputerInterfaceMediaPcFloppyMinor},
+			{FesComputerCapabilityPcxtMachine, FesComputerInterfacePcxtMachineID,
+				FesComputerInterfacePcxtMachineMajor, FesComputerInterfacePcxtMachineMinor},
+			{FesComputerCapabilityKeyboardEvents, FesComputerInterfaceKeyboardEventsID,
+				FesComputerInterfaceKeyboardEventsMajor, FesComputerInterfaceKeyboardEventsMinor},
+		};
+		AppendInterfacesFromCaps(caps, kComputerTable,
+			sizeof(kComputerTable) / sizeof(kComputerTable[0]), &desc.interfaces);
+		if (caps & FesComputerCapabilityMemoryHpsDdr) {
+			desc.interfaces.push_back({kDe25HpsWindowInterfaceID, 1, 0, true});
+		}
+		if (caps & FesComputerCapabilityMediaAtaDisk) {
+			desc.interfaces.push_back({kDe25AtaPagedInterfaceID, 1, 0, true});
+		}
+	} else if (abi_tag == FesGpAbiTag) {
+		static const CapInterfaceSpec kSimpleGameTable[] = {
+			{FesGpCapabilityGamepad, FesGpInterfaceGamepadID,
+				FesGpInterfaceGamepadMajor, FesGpInterfaceGamepadMinor},
+			{FesGpCapabilityVideoFixed720p60, FesGpInterfaceVideoFixed720p60ID,
+				FesGpInterfaceVideoFixed720p60Major, FesGpInterfaceVideoFixed720p60Minor},
+			{FesGpCapabilityPersistenceWords, FesGpInterfacePersistenceWordsID,
+				FesGpInterfacePersistenceWordsMajor, FesGpInterfacePersistenceWordsMinor},
+			{FesGpCapabilityPongProgress, FesGpInterfacePongProgressID,
+				FesGpInterfacePongProgressMajor, FesGpInterfacePongProgressMinor},
+		};
+		AppendInterfacesFromCaps(caps, kSimpleGameTable,
+			sizeof(kSimpleGameTable) / sizeof(kSimpleGameTable[0]), &desc.interfaces);
+	} else if (abi_tag == FesApplicationAbiTag) {
+		static const CapInterfaceSpec kApplicationTable[] = {
+			{FesApplicationCapabilityGamepad, FesApplicationInterfaceGamepadID,
+				FesApplicationInterfaceGamepadMajor, FesApplicationInterfaceGamepadMinor},
+			{FesApplicationCapabilityVideoFixed720p60, FesApplicationInterfaceVideoFixed720p60ID,
+				FesApplicationInterfaceVideoFixed720p60Major, FesApplicationInterfaceVideoFixed720p60Minor},
+			{FesApplicationCapabilityMediaBlob, FesApplicationInterfaceMediaBlobID,
+				FesApplicationInterfaceMediaBlobMajor, FesApplicationInterfaceMediaBlobMinor},
+			{FesApplicationCapabilityMediaBlobStream, FesApplicationInterfaceMediaBlobStreamID,
+				FesApplicationInterfaceMediaBlobStreamMajor, FesApplicationInterfaceMediaBlobStreamMinor},
+			{FesApplicationCapabilityAudioPcmS16Stereo48k, FesApplicationInterfaceAudioPcmS16Stereo48kID,
+				FesApplicationInterfaceAudioPcmS16Stereo48kMajor, FesApplicationInterfaceAudioPcmS16Stereo48kMinor},
+			{FesApplicationCapabilityGamepadPorts, FesApplicationInterfaceGamepadPortsID,
+				FesApplicationInterfaceGamepadPortsMajor, FesApplicationInterfaceGamepadPortsMinor},
+			{FesApplicationCapabilityKeypadPorts, FesApplicationInterfaceKeypadPortsID,
+				FesApplicationInterfaceKeypadPortsMajor, FesApplicationInterfaceKeypadPortsMinor},
+			{FesApplicationCapabilityMemoryHpsDdr, FesApplicationInterfaceMemoryHpsDdrID,
+				FesApplicationInterfaceMemoryHpsDdrMajor, FesApplicationInterfaceMemoryHpsDdrMinor},
+			{FesApplicationCapabilityVideoMenuDisplay, FesApplicationInterfaceVideoMenuDisplayID,
+				FesApplicationInterfaceVideoMenuDisplayMajor, FesApplicationInterfaceVideoMenuDisplayMinor},
+			{FesApplicationCapabilityVideoMenuBlitter, FesApplicationInterfaceVideoMenuBlitterID,
+				FesApplicationInterfaceVideoMenuBlitterMajor, FesApplicationInterfaceVideoMenuBlitterMinor},
+			{FesApplicationCapabilityVideoSessionDisplay, FesApplicationInterfaceVideoSessionDisplayID,
+				FesApplicationInterfaceVideoSessionDisplayMajor, FesApplicationInterfaceVideoSessionDisplayMinor},
+		};
+		AppendInterfacesFromCaps(caps, kApplicationTable,
+			sizeof(kApplicationTable) / sizeof(kApplicationTable[0]), &desc.interfaces);
+	} else {
+		static const CapInterfaceSpec kSimpleComputerTable[] = {
+			{FesSimpleComputerCapabilityKeyboard, FesSimpleComputerInterfaceKeyboardID,
+				FesSimpleComputerInterfaceKeyboardMajor, FesSimpleComputerInterfaceKeyboardMinor},
+			{FesSimpleComputerCapabilityVideoFixed720p60, FesSimpleComputerInterfaceVideoFixed720p60ID,
+				FesSimpleComputerInterfaceVideoFixed720p60Major, FesSimpleComputerInterfaceVideoFixed720p60Minor},
+			{FesSimpleComputerCapabilityMediaBlob, FesSimpleComputerInterfaceMediaBlobID,
+				FesSimpleComputerInterfaceMediaBlobMajor, FesSimpleComputerInterfaceMediaBlobMinor},
+			{FesSimpleComputerCapabilityMediaBlobStream, FesSimpleComputerInterfaceMediaBlobStreamID,
+				FesSimpleComputerInterfaceMediaBlobStreamMajor, FesSimpleComputerInterfaceMediaBlobStreamMinor},
+			{FesSimpleComputerCapabilityAudioPcmS16Stereo48k, FesSimpleComputerInterfaceAudioPcmS16Stereo48kID,
+				FesSimpleComputerInterfaceAudioPcmS16Stereo48kMajor, FesSimpleComputerInterfaceAudioPcmS16Stereo48kMinor},
+			{FesSimpleComputerCapabilityMemoryHpsDdr, FesSimpleComputerInterfaceMemoryHpsDdrID,
+				FesSimpleComputerInterfaceMemoryHpsDdrMajor, FesSimpleComputerInterfaceMemoryHpsDdrMinor},
+			{FesSimpleComputerCapabilityVideoSessionDisplay, FesSimpleComputerInterfaceVideoSessionDisplayID,
+				FesSimpleComputerInterfaceVideoSessionDisplayMajor, FesSimpleComputerInterfaceVideoSessionDisplayMinor},
+		};
+		AppendInterfacesFromCaps(caps, kSimpleComputerTable,
+			sizeof(kSimpleComputerTable) / sizeof(kSimpleComputerTable[0]), &desc.interfaces);
+	}
+
+	std::sort(desc.interfaces.begin(), desc.interfaces.end(),
+		[](const CoreInterface& left, const CoreInterface& right) {
+			return left.id < right.id;
+		});
+	*out_descriptor = std::move(desc);
+	if (out_caps) *out_caps = caps;
+	return {};
+}
 
 Error LinuxDe25MenuShellScanout::Bind(const std::array<std::uint32_t, 4>& build_words,
 	std::uint64_t deadline)
@@ -62,8 +377,10 @@ Error LinuxDe25MenuShellScanout::Revoke()
 }
 
 De25HdmiPrShellSession::De25HdmiPrShellSession(Clock& clock, FpgaManager& fpga,
-	De25ShellScanout& scanout, De25HpsWindow* hps_window, FesGp* gp)
-	: clock_(clock), fpga_(fpga), scanout_(scanout), hps_window_(hps_window), gp_(gp) {}
+	De25ShellScanout& scanout, De25HpsWindow* hps_window, FesGp* gp,
+	FesGpCoreDriver* gp_driver, DiskWindow* disk_window)
+	: clock_(clock), fpga_(fpga), scanout_(scanout), hps_window_(hps_window),
+	  gp_(gp), gp_driver_(gp_driver), disk_window_(disk_window) {}
 
 Error De25HdmiPrShellSession::Start(const De25HdmiPrShellBundle& bundle,
 	std::uint64_t deadline)
@@ -104,15 +421,20 @@ Error De25HdmiPrShellSession::Start(const De25HdmiPrShellBundle& bundle,
 	scanout_active_ = true;
 	window_open_ = false;
 	core_running_ = false;
+	has_active_descriptor_ = false;
+	active_descriptor_ = {};
 	active_persona_id_ = idle->hardware_id;
 	hot_swap_count_ = 0;
 	return {};
 }
 
 Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_core_id,
-	bool requires_hps_window, std::uint64_t deadline, std::uint16_t* observed_caps)
+	bool requires_hps_window, std::uint64_t deadline, std::uint16_t* observed_caps,
+	CoreDescriptor* active_descriptor, std::uint32_t* observed_caps_32)
 {
 	if (observed_caps) *observed_caps = 0;
+	if (observed_caps_32) *observed_caps_32 = 0;
+	if (active_descriptor) *active_descriptor = {};
 	if (poisoned_)
 		return SessionFailure(ErrorCode::io_failed, "persistent HDMI+PR session is poisoned", "recovery");
 	if (!active_ || !bundle_)
@@ -130,6 +452,8 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 
 	// Step A: cleanly quiesce outgoing core and release its HPS DDR window
 	// while continuous 720p HDMI scanout stays live.
+	has_active_descriptor_ = false;
+	active_descriptor_ = {};
 	if (core_running_ && gp_) {
 		std::uint16_t resp = 0;
 		error = gp_->Exchange(generated::FesSimpleComputerOpcodeExecution,
@@ -169,41 +493,96 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 	}
 	window_open_ = requires_hps_window;
 
-	// Step C: verify computer GP identity and start non-idle personas.
+	// Step C: verify GP identity and start non-idle personas, attaching the
+	// runtime FesGpCoreDriver + machine initialization when wired.
 	if (target->hardware_id != kIdlePersonaId && gp_) {
-		gp_->BeginSession();
-		std::uint16_t magic0 = 0, magic1 = 0, caps = 0, resp = 0;
-		error = gp_->Exchange(generated::FesSimpleComputerOpcodeIdentity,
-			generated::FesSimpleComputerIdentityMagic0Index, 0, deadline, &magic0);
-		if (error.ok()) {
+		if (gp_driver_) {
+			CoreDescriptor discovered;
+			std::uint32_t caps32 = 0;
+			error = DiscoverDe25PrPersonaDescriptor(
+				*gp_, *target, window_open_, deadline, &discovered, &caps32);
+			CoreDriverContext drv_ctx;
+			drv_ctx.descriptor = &discovered;
+			drv_ctx.expected_core = target->core_id;
+			if (error.ok()) {
+				gp_driver_->BeginSession();
+				error = gp_driver_->Identify(drv_ctx, deadline).error;
+			}
+			if (error.ok()) {
+				std::uint16_t resp = 0;
+				error = gp_->Exchange(generated::FesSimpleComputerOpcodeExecution,
+					generated::FesSimpleComputerControlIndex,
+					generated::FesSimpleComputerExecutionHoldReset, deadline, &resp);
+			}
+			if (error.ok() && gp_driver_->Pc386MachineCapable()) {
+				error = disk_window_ ? ZeroPc386GuestMemory(*disk_window_) :
+					SessionFailure(ErrorCode::unsupported_interface,
+						"guest memory window is unavailable", "input");
+			}
+			if (error.ok() && gp_driver_->WallClockCapable()) {
+				std::tm local{};
+				if (!clock_.LocalTime(&local)) {
+					local = WallClockSyncedFloor();
+				}
+				error = gp_driver_->SetWallClock(local, deadline);
+			}
+			if (error.ok()) {
+				error = gp_driver_->Start(drv_ctx, deadline).error;
+			}
+			if (!error.ok()) {
+				poisoned_ = true;
+				return error;
+			}
+			// Keep session-display withheld from the advertised active descriptor until
+			// the persistent shell path establishes active_package_ and the session menu.
+			discovered.interfaces.erase(
+				std::remove_if(discovered.interfaces.begin(), discovered.interfaces.end(),
+					[](const CoreInterface& item) {
+						return item.id == generated::FesComputerInterfaceVideoSessionDisplayID;
+					}),
+				discovered.interfaces.end());
+			active_descriptor_ = std::move(discovered);
+			has_active_descriptor_ = true;
+			core_running_ = true;
+			if (observed_caps) *observed_caps = static_cast<std::uint16_t>(caps32);
+			if (observed_caps_32) *observed_caps_32 = caps32;
+			if (active_descriptor) *active_descriptor = active_descriptor_;
+		} else {
+			gp_->BeginSession();
+			std::uint16_t magic0 = 0, magic1 = 0, caps = 0, resp = 0;
 			error = gp_->Exchange(generated::FesSimpleComputerOpcodeIdentity,
-				generated::FesSimpleComputerIdentityMagic1Index, 0, deadline, &magic1);
+				generated::FesSimpleComputerIdentityMagic0Index, 0, deadline, &magic0);
+			if (error.ok()) {
+				error = gp_->Exchange(generated::FesSimpleComputerOpcodeIdentity,
+					generated::FesSimpleComputerIdentityMagic1Index, 0, deadline, &magic1);
+			}
+			if (error.ok() && (magic0 != generated::FesSimpleComputerIdentityMagic0 ||
+				magic1 != generated::FesSimpleComputerIdentityMagic1)) {
+				error = SessionFailure(ErrorCode::core_mismatch,
+					"PR persona GP identity magic differs", "identity");
+			}
+			if (error.ok()) {
+				error = gp_->Exchange(generated::FesSimpleComputerOpcodeIdentity,
+					generated::FesSimpleComputerIdentityCapabilitiesIndex, 0, deadline, &caps);
+			}
+			if (error.ok()) {
+				error = gp_->Exchange(generated::FesSimpleComputerOpcodeExecution,
+					generated::FesSimpleComputerControlIndex,
+					generated::FesSimpleComputerExecutionHoldReset, deadline, &resp);
+			}
+			if (error.ok()) {
+				error = gp_->Exchange(generated::FesSimpleComputerOpcodeExecution,
+					generated::FesSimpleComputerControlIndex,
+					generated::FesSimpleComputerExecutionRelease, deadline, &resp);
+			}
+			if (!error.ok()) {
+				poisoned_ = true;
+				return error;
+			}
+			if (observed_caps) *observed_caps = caps;
+			if (observed_caps_32) *observed_caps_32 = caps;
+			core_running_ = true;
 		}
-		if (error.ok() && (magic0 != generated::FesSimpleComputerIdentityMagic0 ||
-			magic1 != generated::FesSimpleComputerIdentityMagic1)) {
-			error = SessionFailure(ErrorCode::core_mismatch,
-				"PR persona GP identity magic differs", "identity");
-		}
-		if (error.ok()) {
-			error = gp_->Exchange(generated::FesSimpleComputerOpcodeIdentity,
-				generated::FesSimpleComputerIdentityCapabilitiesIndex, 0, deadline, &caps);
-		}
-		if (error.ok()) {
-			error = gp_->Exchange(generated::FesSimpleComputerOpcodeExecution,
-				generated::FesSimpleComputerControlIndex,
-				generated::FesSimpleComputerExecutionHoldReset, deadline, &resp);
-		}
-		if (error.ok()) {
-			error = gp_->Exchange(generated::FesSimpleComputerOpcodeExecution,
-				generated::FesSimpleComputerControlIndex,
-				generated::FesSimpleComputerExecutionRelease, deadline, &resp);
-		}
-		if (!error.ok()) {
-			poisoned_ = true;
-			return error;
-		}
-		if (observed_caps) *observed_caps = caps;
-		core_running_ = true;
 	}
 
 	active_persona_id_ = target->hardware_id;
@@ -236,6 +615,8 @@ Error De25HdmiPrShellSession::SubmitScanoutFrame(std::uint8_t slot, std::uint32_
 Error De25HdmiPrShellSession::Shutdown(std::uint64_t deadline)
 {
 	if (!active_ && !poisoned_ && !scanout_bound_) return {};
+	has_active_descriptor_ = false;
+	active_descriptor_ = {};
 	if (core_running_ && gp_) {
 		std::uint16_t resp = 0;
 		Error error = gp_->Exchange(generated::FesSimpleComputerOpcodeExecution,
@@ -301,6 +682,13 @@ De25HdmiPrShellSessionStatus De25HdmiPrShellSession::Status() const
 	s.hot_swap_count = hot_swap_count_;
 	if (bundle_) s.control_build_id = bundle_->control_build_id;
 	return s;
+}
+
+bool De25HdmiPrShellSession::ActiveDescriptor(CoreDescriptor* out) const
+{
+	if (!has_active_descriptor_) return false;
+	if (out) *out = active_descriptor_;
+	return true;
 }
 
 } // namespace native

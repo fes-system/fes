@@ -23,9 +23,12 @@ import (
 
 type hdmiPrShellFakeRuntime struct {
 	fakeRuntime
-	calls   []protocol.HdmiPrShellRequest
-	reply   protocol.HdmiPrShellStatus
-	failErr *protocol.APIError
+	calls           []protocol.HdmiPrShellRequest
+	reply           protocol.HdmiPrShellStatus
+	failErr         *protocol.APIError
+	syncReconcile   bool
+	reconcilePkgID  string
+	generation      uint64
 }
 
 func (r *hdmiPrShellFakeRuntime) HdmiPrShell(_ context.Context, req protocol.HdmiPrShellRequest) (protocol.HdmiPrShellStatus, *protocol.APIError) {
@@ -39,19 +42,44 @@ func (r *hdmiPrShellFakeRuntime) HdmiPrShell(_ context.Context, req protocol.Hdm
 		out.Active = true
 		out.ScanoutActive = true
 		out.ActivePersona = "idle"
+		if r.syncReconcile {
+			r.reconciled = protocol.Status{State: protocol.StateIdle}
+		}
 	case "switch":
 		out.Active = true
 		out.ScanoutActive = true
 		out.ActivePersona = req.Persona
 		out.WindowOpen = req.RequiresHpsWindow
 		out.CoreRunning = true
+		if r.syncReconcile {
+			r.generation++
+			sys := protocol.System(req.Persona)
+			core := "fes." + req.Persona
+			r.reconciled = protocol.Status{
+				State:        protocol.StateActive,
+				System:       &sys,
+				ExpectedCore: &core,
+				ObservedCore: &core,
+				Development:  true,
+				CorePackage: &protocol.CorePackageStatus{
+					PackageID:  r.reconcilePkgID,
+					Generation: r.generation,
+				},
+			}
+		}
 	case "stop_to_idle":
 		out.Active = true
 		out.ScanoutActive = true
 		out.ActivePersona = "idle"
+		if r.syncReconcile {
+			r.reconciled = protocol.Status{State: protocol.StateIdle}
+		}
 	case "shutdown":
 		out.Active = false
 		out.ScanoutActive = false
+		if r.syncReconcile {
+			r.reconciled = protocol.Status{State: protocol.StateIdle}
+		}
 	}
 	return out, nil
 }
@@ -395,5 +423,48 @@ func TestHdmiPrShellCoordinatorStoreSelectionAndTrust(t *testing.T) {
 	}
 	if len(rtNil.calls) != 0 {
 		t.Fatalf("expected runtime not called when nil-store policy refuses, got %d calls", len(rtNil.calls))
+	}
+}
+
+func TestHdmiPrShellCoordinatorActivePersonaReconcile(t *testing.T) {
+	pkgID := strings.Repeat("d", 64)
+	rt := &hdmiPrShellFakeRuntime{
+		fakeRuntime:    fakeRuntime{health: protocol.Health{Ready: true}, reconciled: protocol.Status{State: protocol.StateIdle}},
+		reply:          protocol.HdmiPrShellStatus{Supported: true, PackageID: pkgID},
+		syncReconcile:  true,
+		reconcilePkgID: pkgID,
+	}
+	c := agent.New(rt, time.Second, time.Second)
+	c.Initialize(context.Background())
+
+	if _, apiErr := c.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "start", BundlePath: "/tmp/pr-shell"}); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if _, apiErr := c.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "switch", Persona: "zx81"}); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	st := c.Status()
+	if st.State != protocol.StateActive || st.CorePackage == nil || st.CorePackage.Generation != 1 ||
+		st.CorePackage.PackageID != pkgID || st.ObservedCore == nil || *st.ObservedCore != "fes.zx81" ||
+		st.System == nil || *st.System != protocol.System("zx81") {
+		t.Fatalf("status after switch zx81 = %+v", st)
+	}
+	// Starting a fresh shell while a PR persona is active must still fail busy,
+	// whereas switching to another persona or stopping to idle succeeds cleanly.
+	if _, apiErr := c.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "start", BundlePath: "/tmp/pr-shell"}); apiErr == nil || apiErr.Code != protocol.CodeBusy {
+		t.Fatalf("start while persona active err = %v, want BUSY", apiErr)
+	}
+	if _, apiErr := c.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "switch", Persona: "486sx", RequiresHpsWindow: true}); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if st = c.Status(); st.State != protocol.StateActive || st.CorePackage == nil ||
+		st.CorePackage.Generation != 2 || st.ObservedCore == nil || *st.ObservedCore != "fes.486sx" {
+		t.Fatalf("status after switch 486sx = %+v", st)
+	}
+	if _, apiErr := c.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "stop_to_idle"}); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if st = c.Status(); st.State != protocol.StateIdle {
+		t.Fatalf("status after stop_to_idle = %+v, want idle", st)
 	}
 }

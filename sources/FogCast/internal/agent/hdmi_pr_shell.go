@@ -66,7 +66,9 @@ func (c *Coordinator) HdmiPrShell(ctx context.Context, req protocol.HdmiPrShellR
 	}
 	defer c.end()
 	status := c.Status()
-	if status.State != protocol.StateIdle {
+	canTransitionRunning := req.Action == "switch" || req.Action == "stop_to_idle" || req.Action == "shutdown"
+	if status.State != protocol.StateIdle &&
+		!(canTransitionRunning && status.State == protocol.StateActive && c.hdmiPrShellActiveState()) {
 		return empty, &protocol.APIError{Code: protocol.CodeBusy, Message: "persistent HDMI+PR shell requires an idle target"}
 	}
 	rt, ok := c.runtime.(hdmiPrShellRuntime)
@@ -143,7 +145,8 @@ func (c *Coordinator) HdmiPrShell(ctx context.Context, req protocol.HdmiPrShellR
 	} else if apiErr != nil || wasActive {
 		c.setHdmiPrShellState(true, prevPkg)
 	}
-	if apiErr != nil || got.Poisoned {
+	if req.Action == "switch" || req.Action == "stop_to_idle" || req.Action == "shutdown" ||
+		apiErr != nil || got.Poisoned {
 		c.set(c.runtime.Reconcile(opCtx))
 	}
 	return got, apiErr

@@ -7171,6 +7171,183 @@ static void TestZx81CaptureDestinationDiagnostics()
  assert(rmdir(dir.c_str()) == 0);
 }
 
+void TestPersistentShellDriverAttachDetachAndFloppyIO()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	Fixture fixture;
+	assert(fixture.hardware.capabilities().media_units.empty());
+
+	auto make_interface = [](const char* id) {
+		CoreInterface iface;
+		iface.id = id;
+		iface.major = 1;
+		iface.minor = 0;
+		iface.required = true;
+		return iface;
+	};
+	auto has_unit = [](const mister::Capabilities& caps, std::uint8_t unit_id, mister::MediaUnitState state) {
+		for (const auto& unit : caps.media_units) {
+			if (unit.unit == unit_id && unit.state == state) return true;
+		}
+		return false;
+	};
+	auto find_unit = [](const mister::Capabilities& caps, std::uint8_t unit_id) -> const mister::MediaUnitCapability* {
+		for (const auto& unit : caps.media_units) {
+			if (unit.unit == unit_id) return &unit;
+		}
+		return nullptr;
+	};
+
+	// 1. ZX81 PR persona attached through SetPrShellDriver + AttachPersistentShellDriver.
+	FixedClock clock(100);
+	const std::uint16_t zx81_caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityKeyboardHid | FesComputerCapabilityGamepadPorts |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMediaZx81Tape |
+		FesComputerCapabilityMediaZx81TapeWrite;
+	mister_test::ComputerEndpoint zx81_ep(zx81_caps, {{0, {1, FesComputerZx81TapeMaxBytes}}},
+		"000000000000000000000000c0030002");
+	FesGp zx81_tp(zx81_ep, clock);
+	FesGpCoreDriver zx81_driver(zx81_tp);
+	CoreDescriptor zx81_desc;
+	zx81_desc.format = 2;
+	zx81_desc.core.id = "fes.zx81";
+	zx81_desc.core.system = "zx81";
+	zx81_desc.abi = {FesComputerABIID, 1, 0};
+	zx81_desc.build.id = "000000000000000000000000c0030002";
+	zx81_desc.interfaces = std::vector<mister::CoreInterface>{
+		make_interface(FesComputerInterfaceAudioPcmS16Stereo48kID),
+		make_interface(FesComputerInterfaceGamepadPortsID),
+		make_interface(FesComputerInterfaceKeyboardHidID),
+		make_interface(FesComputerInterfaceMediaZx81TapeID),
+		make_interface(FesComputerInterfaceMediaZx81TapeWriteID),
+		make_interface(FesComputerInterfaceVideoFixed720p60ID),
+	};
+	CoreDriverContext zx81_ctx{&zx81_desc, zx81_desc.core.id, 1, {}};
+	zx81_driver.BeginSession();
+	assert(zx81_driver.Identify(zx81_ctx, 1000).error.ok());
+	assert(zx81_driver.Start(zx81_ctx, 1000).error.ok());
+
+	fixture.hardware.SetPrShellDriver(&zx81_driver);
+	assert(fixture.hardware.capabilities().media_units.empty());
+	assert(fixture.hardware.AttachPersistentShellDriver(&zx81_driver, zx81_desc, 11).ok());
+	const auto zx81_hw_caps = fixture.hardware.capabilities();
+	assert(has_unit(zx81_hw_caps, 0, mister::MediaUnitState::empty));
+
+	mister::KeyboardHidRows keys{};
+	keys[2] = 0x1e;
+	assert(fixture.hardware.SetKeyboardHid(keys).ok());
+	assert(fixture.hardware.SetController(0, 0x05, 0).ok());
+	assert(std::any_of(zx81_ep.requests.begin(), zx81_ep.requests.end(),
+		[](const mister_test::ComputerEndpoint::Request& r) { return r.opcode == FesComputerOpcodeKeyboardHid; }));
+	assert(std::any_of(zx81_ep.requests.begin(), zx81_ep.requests.end(),
+		[](const mister_test::ComputerEndpoint::Request& r) { return r.opcode == FesComputerOpcodeControllerButtons; }));
+
+	const std::string tape_bytes = "ZX81TAPE1234";
+	const std::string tape_path = fixture.temporary.File("demo.p", tape_bytes);
+	assert(fixture.hardware.InsertComputerMedia(0, tape_path, static_cast<std::uint32_t>(tape_bytes.size())).ok());
+	assert(std::any_of(zx81_ep.requests.begin(), zx81_ep.requests.end(),
+		[](const mister_test::ComputerEndpoint::Request& r) { return r.opcode == FesComputerOpcodeMediaCommit; }));
+	assert(has_unit(fixture.hardware.capabilities(), 0, mister::MediaUnitState::ready));
+	assert(fixture.hardware.EjectComputerMedia(0).ok());
+	assert(has_unit(fixture.hardware.capabilities(), 0, mister::MediaUnitState::empty));
+
+	// 2. Switching to 486SX attaches fes.pc386, exposes ATA + floppy A/B, and supports read-only floppy I/O.
+	const std::uint32_t pc386_caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityKeyboardHid | FesComputerCapabilityAudioPcmS16Stereo48k |
+		FesComputerCapabilityMouseRelative | FesComputerCapabilityMemoryHpsDdr |
+		FesComputerCapabilityMediaAtaDisk | FesComputerCapabilityPersistenceWords |
+		FesComputerCapabilityPc386Machine | FesComputerCapabilityRtcWallClock |
+		FesComputerCapabilityMediaPcFloppy;
+	mister_test::ComputerEndpoint pc386_ep(pc386_caps, {}, "000000000000000000000000c0030003");
+	pc386_ep.abi_minor = 1;
+	pc386_ep.verify_reads = 0;
+	auto& window = fixture.disk_operations;
+	window.region.assign(4u << 20, 0xee);
+	window.floppy.assign(2 * FesComputerPcFloppyWindowStride, 0xee);
+	pc386_ep.window = &window.region;
+	for (unsigned k = 0; k < 2; ++k) {
+		pc386_ep.floppies[k].region = &window.floppy;
+		pc386_ep.floppies[k].offset = k * FesComputerPcFloppyWindowStride;
+	}
+	FesGp pc386_tp(pc386_ep, clock);
+	FesGpCoreDriver pc386_driver(pc386_tp);
+	CoreDescriptor pc386_desc;
+	pc386_desc.format = 2;
+	pc386_desc.core.id = "fes.pc386";
+	pc386_desc.core.system = "pc386";
+	pc386_desc.abi = {FesComputerABIID, 1, 1};
+	pc386_desc.build.id = "000000000000000000000000c0030003";
+	pc386_desc.interfaces = std::vector<mister::CoreInterface>{
+		make_interface(FesComputerInterfaceAudioPcmS16Stereo48kID),
+		make_interface(FesComputerInterfaceKeyboardHidID),
+		make_interface(FesComputerInterfaceMediaAtaDiskID),
+		make_interface(FesComputerInterfaceMediaPcFloppyID),
+		make_interface(FesComputerInterfaceMemoryHpsDdrID),
+		make_interface(FesComputerInterfaceMouseRelativeID),
+		make_interface(FesComputerInterfacePc386MachineID),
+		make_interface(FesComputerInterfacePersistenceWordsID),
+		make_interface(FesComputerInterfaceRtcWallClockID),
+		make_interface(FesComputerInterfaceVideoFixed720p60ID),
+	};
+	CoreDriverContext pc386_ctx{&pc386_desc, pc386_desc.core.id, 2, {}};
+	pc386_driver.BeginSession();
+	assert(pc386_driver.Identify(pc386_ctx, 1000).error.ok());
+	assert(pc386_driver.Start(pc386_ctx, 1000).error.ok());
+
+	fixture.hardware.SetPrShellDriver(&pc386_driver);
+	assert(fixture.hardware.AttachPersistentShellDriver(&pc386_driver, pc386_desc, 12).ok());
+	const auto pc386_hw_caps = fixture.hardware.capabilities();
+	const auto* unit_a = find_unit(pc386_hw_caps, FesComputerPcFloppyUnitA);
+	const auto* unit_b = find_unit(pc386_hw_caps, FesComputerPcFloppyUnitB);
+	assert(unit_a != nullptr && unit_a->max_bytes == 2949120 && unit_a->state == mister::MediaUnitState::empty);
+	assert(unit_b != nullptr && unit_b->max_bytes == 2949120 && unit_b->state == mister::MediaUnitState::empty);
+
+	assert(fixture.hardware.SetKeyboardHid(keys).ok());
+	assert(fixture.hardware.SendMouseRelative(12, -7, 0x01).ok());
+	assert(std::any_of(pc386_ep.requests.begin(), pc386_ep.requests.end(),
+		[](const mister_test::ComputerEndpoint::Request& r) { return r.opcode == FesComputerOpcodeMouseRelative; }));
+
+	std::string floppy_bytes(1474560, '\0');
+	for (std::size_t i = 0; i < floppy_bytes.size(); ++i) floppy_bytes[i] = static_cast<char>((i * 13 + 7) & 0xff);
+	const std::string floppy_path = fixture.temporary.File("boot144.img", floppy_bytes);
+	const std::string bad_size_path = fixture.temporary.File("bad360.img", std::string(368640, 'x'));
+	assert(fixture.hardware.InsertComputerMedia(FesComputerPcFloppyUnitA, bad_size_path, 368640).code ==
+		mister::ErrorCode::invalid_request);
+	assert(fixture.hardware.InsertComputerMedia(FesComputerPcFloppyUnitA, floppy_path, 1474560).ok());
+	assert(pc386_ep.floppies[0].state == 3 && pc386_ep.floppies[0].write_protect);
+	assert(std::equal(floppy_bytes.begin(), floppy_bytes.end(), window.floppy.begin(),
+		[](char a, std::uint8_t b) { return static_cast<std::uint8_t>(a) == b; }));
+	assert(fixture.hardware.EjectComputerMedia(FesComputerPcFloppyUnitA).ok());
+	assert(pc386_ep.floppies[0].state == 1);
+
+	// 3. Simple-game / application gamepad persona starts USB input delivery.
+	std::vector<std::string> pong_events;
+	RecordingDriver pong_driver(pong_events);
+	CoreDescriptor pong_desc;
+	pong_desc.format = 2;
+	pong_desc.core.id = "fes.pong";
+	pong_desc.core.system = "pong";
+	pong_desc.abi = {FesGpABIID, 1, 0};
+	pong_desc.build.id = "000000000000000000000000c0030004";
+	pong_desc.interfaces = std::vector<mister::CoreInterface>{
+		make_interface(FesGpInterfaceGamepadID),
+		make_interface(FesGpInterfaceVideoFixed720p60ID),
+	};
+	fixture.hardware.SetPrShellDriver(&pong_driver);
+	assert(fixture.hardware.AttachPersistentShellDriver(&pong_driver, pong_desc, 13).ok());
+	assert(fixture.input.open_calls >= 1 && fixture.input.start_calls >= 1);
+	assert(fixture.input.Deliver(FesGpButtonUp, 1000).ok());
+	assert(pong_driver.button_maps == std::vector<std::uint16_t>({0, FesGpButtonUp}));
+
+	// 4. Detach clears PR-shell active driver, interfaces, and media state cleanly.
+	assert(fixture.hardware.DetachPersistentShellDriver(1000).ok());
+	assert(fixture.hardware.capabilities().media_units.empty());
+	assert(fixture.hardware.SetKeyboardHid(keys).code == mister::ErrorCode::unsupported_interface);
+	assert(fixture.hardware.InsertComputerMedia(FesComputerPcFloppyUnitA, floppy_path, 1474560).code ==
+		mister::ErrorCode::unsupported_interface);
+}
+
 int main(int argc,char** argv)
 {
  if(argc==2&&std::strcmp(argv[1],"--zx81-capture-diagnostics")==0) {
@@ -7293,6 +7470,7 @@ int main(int argc,char** argv)
 	TestCompositionProgramsRetainedLinkedArtifactAndRechecksBeforeMutation();
 	TestActivationRechecksRetainedPayloadIdentityBeforeMutation();
 	TestLiveComputerStatusResponsesMatchRuntime();
+	TestPersistentShellDriverAttachDetachAndFloppyIO();
 	puts("native_hardware_test: passed");
 	return 0;
 }

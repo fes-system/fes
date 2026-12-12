@@ -496,7 +496,16 @@ func (r *Runtime) reconcileActiveCore(response Protocol2Response, recovery bool)
 		status.RuntimeInput = identity
 		return status
 	}
-	if r.corePackageRoot == "" || response.Generation == nil {
+	if response.Generation == nil {
+		return unavailableStatus()
+	}
+	if response.ActivePackage.Descriptor.Target.ProgrammingProfile == "de25-hdmi-pr-shell-v1" {
+		activation := activationFromProtocol2(response.ActivePackage.PackageID, response.ActivePackage.Descriptor, response)
+		status.CorePackage = corePackageStatus(activation)
+		status.RuntimeInput = identity
+		return status
+	}
+	if r.corePackageRoot == "" {
 		return unavailableStatus()
 	}
 	adopted, err := corepackage.Adopt(r.corePackageRoot)

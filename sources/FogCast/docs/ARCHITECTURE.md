@@ -5822,3 +5822,17 @@ component traversal across `/usr/share/mister-runtime/hdmi-pr-shells`,
 `/tmp/fogcast-development/hdmi-pr-shells`, binds `package_id` if provided, and
 verifies `signature.json` structure and SHA-256 bindings before loading PR
 bitstreams.
+
+When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`) is active,
+`De25HdmiPrShellSession` binds `FesGpCoreDriver`, constructs the live persona's
+`CoreDescriptor` (`de25-hdmi-pr-shell-v1`, including `fes.fabric.de25-hps-window`
+and `fes.fabric.de25-ata-paged` for `486sx` 2048 MiB paged ATA discovery while
+withholding `fes.video.session-display` until the persistent shell wires session
+menu state), and publishes Protocol 2 `active_package` (`volatile` `core_data`)
+and `media_units`; `Runtime::HdmiPrShell` flushes any unsaved media/save state
+(`FlushSave()`) before switching away from or shutting down a running persona. On
+the Go side, `agent.Coordinator.HdmiPrShell` permits transitions while a shell
+persona is active, and `internal/misterruntime` (`validActivePackage` and
+`reconcileActiveCore`) validates and adopts the `de25-hdmi-pr-shell-v1`
+descriptor directly from Protocol 2 status without requiring `corepackage.Adopt`
+against an installed `.fcore` package root.
