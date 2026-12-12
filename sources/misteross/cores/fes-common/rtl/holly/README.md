@@ -290,14 +290,23 @@ lookup during the previous sample's last horizontal multiply if its
 rows have space to advance to the vertical filter. Separate backpressured
 stages blend the rows and apply
 shade and offset without changing the horizontal or vertical rounding.
-Point samples and bilinear
-samples that straddle a cache line use individual texel lookups. Its validity masks live in RAM. A write through
-either aperture invalidates the affected group of four interleaved lines.
-Framebuffer row writes invalidate the groups of all physical lines they
-touch, including rows that split at a 64-byte aperture boundary. Raw TA
-uploads still invalidate all groups in one clock. The cache
-registers the hit decision after checking concurrent writes. It can accept
-the next address as it returns a hit, one lookup every two clocks. Opaque untextured polygons also support packed RGB Gouraud shading. The native parameters retain each vertex’s float coordinates, optional UVs and packed ARGB. For each
+Point samples and bilinear samples that straddle a cache line use individual
+texel lookups. Cache hits and refills share four tap selectors. The cache
+registers the selected halfwords and checks for a concurrent write before
+returning them. It can accept the next address as it returns a hit, one
+lookup every two clocks.
+
+The cache keeps a validity mask in RAM for each group of eight neighbouring
+lines. The cache snoops writes through both VRAM apertures. A framebuffer
+row write covers up to five consecutive lines and can touch at most two
+groups, including across the end of VRAM. A write clears the groups it
+touches. A single word write to the requested line during lookup forces
+a miss and preserves the other valid lines. Writes that interrupt a refill
+still clear the group, so a retry cannot restore an older mask. Raw TA
+uploads invalidate all groups in one clock and force any outstanding
+read to retry.
+
+Opaque untextured polygons also support packed RGB Gouraud shading. The native parameters retain each vertex’s float coordinates, optional UVs and packed ARGB. For each
 covered pixel, the rasterizer interpolates the channels with the edge weights
 before RGB565 conversion. Opaque untextured Gouraud intensity strips also use
 this path. The TA scales face RGB by each vertex intensity and keeps face
