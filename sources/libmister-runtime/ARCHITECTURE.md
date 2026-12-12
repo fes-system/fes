@@ -1430,9 +1430,17 @@ task file. A data transfer advances the reported head only after its last
 word has been accepted. GET SCD format 1 returns that head as track-relative
 and absolute frame addresses, with INDEX 01 for GDI tracks. CD PLAY accepts
 an exclusive-end FAD range of audio tracks and a repeat count. CD SEEK mode
-4 pauses it and CD PLAY mode 7 resumes it. The 75 Hz position advances from
-the drive clock, including fractional frames across polls. This models
-transport and status only. The AICA mixer receives no CD-DA waveform.
+4 pauses it and CD PLAY mode 7 resumes it. Headless profiles advance at
+75 sectors per second on the drive clock, retaining fractional sectors.
+
+On native PCM profiles, the HPS reads the selected GDI audio track at
+its declared file offset. Each 2,352-byte sector supplies 588 signed
+little-endian stereo pairs. The service fills a 512-pair FIFO in bursts
+of at most eight writes per mailbox poll. Only pairs taken by AICA advance
+the reported position. Pause holds the prefetched tail. A new play, data
+read or reset discards it. Missing a refill produces silence and leaves
+the cursor on the next pair. A file read failure stops the service with
+a transport error. See the [mailbox layout](../misteross/boards/de25nano/dreamcast/README.md#cd-audio).
 
 Malformed ranges and unsupported modes of these commands return guest
 sense data. An unmodeled opcode or an unsupported bus access still fails

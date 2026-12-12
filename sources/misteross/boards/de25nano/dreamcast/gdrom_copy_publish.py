@@ -6,8 +6,8 @@ KEY = "gdrom_copy_publish"
 OUTPUT_KEY = "gdrom_copy_publish_rtl_sha256"
 RECORD_KEYS = frozenset((KEY, OUTPUT_KEY))
 POLICY = "de25-three-slot-copy-publish-v1"
-RAW_SHA256 = "4499256599c9f2510870f1a478d10c3f519c488ec28a27ff11de27841aac55fc"
-OUTPUT_SHA256 = "f3d0aab9f50c48f0931154086e89c5cb2d6071f30e38e3afe871688cb8346a66"
+RAW_SHA256 = "d389b1c78d74c9e2ff7a91989f00fce11f1976add6f8e651df57ca75b276a824"
+OUTPUT_SHA256 = "77e3bb3d4b13b003c4124f5a88eb30ad02f76c5dba6024a4af3a26252bf7e9f1"
 RTL = "fes_dreamcast_gdrom.sv"
 SOURCES = ("gdrom_copy_publish.py",)
 MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_GDROM_COPY_PUBLISH=1"

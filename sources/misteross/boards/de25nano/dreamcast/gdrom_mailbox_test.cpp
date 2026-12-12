@@ -72,9 +72,16 @@ static void check_arm_fiq_return() {
     }
 }
 
+static uint32_t audio_pair(unsigned frame) {
+    // Distinct signed channels detect swapped halfwords and byte order.
+    return (0x8021 + frame) | ((0x7012 - frame) << 16);
+}
+
 class Test {
 public:
-    explicit Test(bool native_aica = false) {
+    explicit Test(bool native_aica = false, bool pcm = false) {
+        dut_.cdda_enabled = pcm;
+        dut_.cdda_tick = 0;
         dut_.reset = 1;
         dut_.running = 0;
         dut_.host_address = dut_.host_read = dut_.host_write = 0;
@@ -179,6 +186,87 @@ public:
         assert(access(0x18, 1) == 0x48);
         for (unsigned index = 0; index < packet.size(); index += 2)
             access(0x80, 3, true, packet[index] | (packet[index + 1] << 8));
+    }
+
+    uint32_t audio_sample(bool service = true) {
+        if (service) poll();
+        // Synchronous FIFO read precedes the next 44.1 kHz edge.
+        tick();
+        const uint32_t pair = dut_.cdda_sample;
+        dut_.cdda_tick = 1;
+        tick();
+        dut_.cdda_tick = 0;
+        return pair;
+    }
+
+    void check_cd_audio() {
+        auto fill = [&] { return (read(DreamcastGdromHost::Status) >> 6) & 1023; };
+        assert(read(DreamcastGdromHost::Status) & 16);
+        assert(audio_sample() == 0);
+        const std::array<uint8_t, 12> first{0x20, 1, 0, 2, 88, 0, 1, 0, 0, 2, 89};
+        send(false, first); // FAD 600, one repeat
+        assert(access(0x9c, 1) == 0x40);
+        for (unsigned i = 0; i < 80; ++i) poll();
+        assert(fill() == 512);
+        // Full writes cannot corrupt the first queued pair.
+        write(DreamcastGdromHost::AudioData, 0xdeadbeef);
+        for (unsigned i = 0; i < 512; ++i)
+            assert(audio_sample(false) == audio_pair(i));
+        assert(fill() == 0 && audio_sample(false) == 0);
+        cycle_ += 200000000;
+        assert(audio_sample() == audio_pair(512)); // no skip on starvation
+        send(false, {0x21, 4});
+        const auto held = fill();
+        assert(held > 0 && access(0x8c, 1) == 0x81);
+        for (unsigned i = 0; i < 4; ++i) assert(audio_sample() == 0);
+        assert(fill() == held);
+        send(false, {0x20, 7});
+        for (unsigned i = 513; i < 2 * 588; ++i)
+            assert(audio_sample() == audio_pair(i % 588));
+        assert(audio_sample() == 0 && fill() == 0 && access(0x8c, 1) == 0x81);
+
+        // Prefetch crosses into the next sector early. Q changes only
+        // after the 588th pair has reached AICA.
+        send(false, {0x20, 1, 0, 2, 88, 0, 0, 0, 0, 2, 90});
+        auto subcode_fad = [&] {
+            send(false, {0x40, 1, 0, 0, 14});
+            assert(access(0x9c, 1) == 0x48);
+            for (unsigned i = 0; i < 5; ++i) access(0x80, 3);
+            const auto upper = access(0x80, 3) >> 8;
+            const auto lower = access(0x80, 3);
+            return (upper << 16) | ((lower & 255) << 8) | (lower >> 8);
+        };
+        for (unsigned i = 0; i < 587; ++i) assert(audio_sample() == audio_pair(i));
+        assert(subcode_fad() == 600);
+        assert(audio_sample() == audio_pair(587));
+        assert(subcode_fad() == 601 && audio_sample() == audio_pair(588));
+        send(false, {0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 1});
+        assert(fill() == 0 && audio_sample() == 0);
+        check_word(false, 0x65, 0);
+        reset_drive(false);
+
+        send(false, {0x20, 1, 0, 2, 89, 0, 15, 0, 0, 2, 90});
+        for (unsigned i = 0; i < 3 * 588 + 13; ++i)
+            assert(audio_sample() == audio_pair(588 + i % 588));
+        send(false, first);
+        assert(audio_sample() == audio_pair(0));
+        send(false, first);
+        assert(audio_sample() == audio_pair(0));
+        reset_drive(false);
+        assert(fill() == 0 && audio_sample() == 0);
+        send(false, first);
+        assert(audio_sample() == audio_pair(0));
+        reset_drive(false, true);
+        assert(fill() == 0 && audio_sample() == 0);
+
+        send(false, first);
+        const auto epoch = read(DreamcastGdromHost::Status) & 0xffff0000;
+        dut_.running = 0;
+        tick();
+        dut_.running = 1;
+        write(DreamcastGdromHost::AudioControl, epoch | 3);
+        write(DreamcastGdromHost::AudioData, 0xdeadbeef);
+        assert(fill() == 0 && audio_sample() == 0);
     }
 
     void check_word(bool dma, unsigned pattern, unsigned offset) {
@@ -840,17 +928,26 @@ int main(int argc, char** argv) {
     const auto media = std::filesystem::path(argv[1]);
     {
         std::ofstream gdi(media);
-        gdi << "3\n1 0 4 2048 low.bin 0\n2 450 0 2352 audio.raw 0\n3 45000 4 2048 high.bin 0\n";
+        gdi << "3\n1 0 4 2048 low.bin 0\n2 450 0 2352 audio.raw 16\n3 45000 4 2048 high.bin 0\n";
         std::ofstream low(media.parent_path() / "low.bin", std::ios::binary);
         std::ofstream audio(media.parent_path() / "audio.raw", std::ios::binary);
         std::ofstream high(media.parent_path() / "high.bin", std::ios::binary);
         low.seekp(450 * 2048 - 1);
         low.put(0);
-        audio.seekp(750 * 2352 - 1);
+        audio.seekp(16); // GDI file offset
+        for (unsigned frame = 0; frame < 2 * 588; ++frame)
+            for (unsigned byte = 0; byte < 4; ++byte)
+                audio.put(static_cast<char>(audio_pair(frame) >> (byte * 8)));
+        audio.seekp(16 + 750 * 2352 - 1);
         audio.put(0);
         for (unsigned pattern : {0x65u, 0x3cu})
             for (unsigned index = 0; index < 2048; ++index)
                 high.put(static_cast<char>(index ^ pattern));
+    }
+    {
+        Test pcm(true, true);
+        pcm.mount(argv[1]);
+        pcm.check_cd_audio();
     }
     {
         Test audio(true);

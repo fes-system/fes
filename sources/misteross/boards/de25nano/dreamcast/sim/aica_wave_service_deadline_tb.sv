@@ -54,6 +54,7 @@ module aica_wave_service_deadline_tb;
     logic [31:0] g2_wdata;
     wire g2_ready,g2_route,g2_retired;
     fes_aica_boot_wet #(.MIX_AUDIO(1),.WET_DSP(1),.WAVE_SERVICE(1)) audio(
+        .cdda_sample('0), .cdda_tick(),
         .voice_probe, .voice_demand, .voice_word, .voice_slot, .voice_wanted, .voice_playing, .voice_begin, .voice_save, .voice_pos, .voice_held, .voice_cache_write, .voice_cache_invalidate, .voice_cfg, .voice_cfg_slot, .voice_cfg_low, .voice_cfg_mask, .voice_cfg_data, .dsp_idle_hint, .dsp_active_hint, .dsp_cfg_hint, .dsp_bank_hint, .dsp_addr_hint, .dsp_data_hint, .dsp_base_hint, .dsp_length_hint, .dsp_dec_hint, .wave_owner, .wave_voice_owned, .arm_store_pending, .arm_store_line, .g2_store_pending, .g2_store_line, .frame_start, .frame_terminal(), .g2_dma_allow(1'b1),
         .clk,.reset(audio_muted),.g2_valid(1'b0),.external_wave_invalidate,.g2_pio(1'b0),.g2_write(1'b0),.g2_address('0),
         .g2_mask('0),.g2_wdata('0),.g2_rdata(),.g2_ready(),.g2_selected(),

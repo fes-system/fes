@@ -27,7 +27,7 @@ HPS_BOOT = "fes_dreamcast_hps_boot"
 PVR_TABLES = "fes_dreamcast_pvr_tables"
 GDROM = "fes_dreamcast_gdrom"
 AICA_TRACE = "fes_dreamcast_aica_trace"
-AICA_RTL = ("fes_aica_boot", "fes_aica_boot_io", "fes_aica_arm_boot", "fes_aica_mixer")
+AICA_RTL = ("fes_aica_boot", "fes_aica_boot_io", "fes_aica_arm_boot", "fes_aica_mixer", "fes_aica_cdda")
 AICA_WET_RTL = ("fes_aica_boot_wet", "wet_voice_mixer", "fes_aica_attack_divide",
                 "observed_aica_dsp", "aica_dsp_regs", "banked_dsp",
                 "mixs_epoch_ram", "aica_wet_pcm")
@@ -467,6 +467,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         aica_trace = dict.fromkeys(("aica_native", "aica_running", "aica_fault", "aica_release",
                                     "aica_pc", "aica_mailbox", "aica_fault_op"), "'0")
         gd_g2_ready, gd_g2_rdata = "gd_g2_ready", "gd_g2_rdata"
+        sample = "cdda_sample" if aica_audio else "unused_cdda_sample"
+        text += f"    wire [31:0] {sample};\n"
         if native_aica:
             text += """
     wire aica_selected, aica_ready, aica_main_irq, aica_reset, aica_fault;
@@ -477,7 +479,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             if aica_wave_service:
                 text += "    assign aica_ready=group_route ? group_ready : aica_direct_ready;\n"
             if not aica_audio:
-                text += """    wire unused_aica_pcm_valid, unused_aica_pcm_overrun;
+                text += """    wire unused_aica_pcm_valid, unused_aica_pcm_overrun, unused_cdda_tick;
     wire [15:0] unused_aica_pcm_left, unused_aica_pcm_right;
 """
             text += """\
@@ -499,6 +501,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
                     "external_wave_invalidate": "external_wave_invalidate" if aica_wave_service else "1'b0",
                 }
             if aica_audio:
+                text += "    wire cdda_tick;\n"
                 text += f"    assign pcm_reset = {reset_aica};\n"
             aica_g2 = {**gd_g2, "g2_valid": "g2_valid && !group_route"} if aica_wave_service else gd_g2
             text += instance(AICA_WET_RTL[0] if aica_wet_dsp else AICA_RTL[0], "aica", {
@@ -507,6 +510,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
                 "main_irq": "aica_main_irq", "arm_reset": "aica_reset",
                 "arm_fault": "aica_fault", "arm_pc": "aica_pc", "arm_mailbox": "aica_mailbox",
                 "arm_fault_op": "aica_fault_op", **aica_ports, **pcm,
+                "cdda_sample": "cdda_sample" if aica_audio else "32'b0",
+                "cdda_tick": "cdda_tick" if aica_audio else "unused_cdda_tick",
             }, (" #(.MIX_AUDIO(1'b1), .WET_DSP(1'b1), .WAVE_SERVICE(1'b1))" if aica_wave_service else
                 " #(.MIX_AUDIO(1'b1), .WET_DSP(1'b1))" if aica_wet_dsp else
                 " #(.MIX_AUDIO(1'b1))" if aica_audio else ""))
@@ -517,6 +522,9 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             aica_trace = {name: name for name in aica_trace}
             aica_trace.update(aica_native="1'b1", aica_running="running && !aica_reset")
         text += instance(GDROM, "gdrom", {
+            "cdda_enabled": "1'b1" if aica_audio else "1'b0",
+            "cdda_tick": "cdda_tick" if aica_audio else "1'b0",
+            "cdda_sample": sample,
             **({name: name for name in GAPC_MAILBOX} if gapc_diagnostic else {}),
             **controller,
             "clk": "clk", "reset": "reset", "running": "running && !memory_reset && memory_ready",

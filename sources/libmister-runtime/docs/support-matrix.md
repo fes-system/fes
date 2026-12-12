@@ -2,9 +2,10 @@
 
 Hardware-supported package paths: 0.
 
-The opt-in DE25 Dreamcast path has task-file and mailbox coverage for Q
-subcode, CD-DA play, pause and resume. This covers drive status and timing.
-CD-DA sample playback and hardware qualification remain open.
+The opt-in DE25 Dreamcast path has host and RTL simulation coverage for Q
+subcode, CD-DA playback, pause, resume, repeats and range changes. The
+native mixer simulations cover stereo routing and both DSP external
+inputs. Hardware playback and package qualification remain open.
 
 DE10 native PC capture is opt-in for the single sealed package identified in
 [Native PC capture](../ARCHITECTURE.md#native-pc-capture). Host tests exercise

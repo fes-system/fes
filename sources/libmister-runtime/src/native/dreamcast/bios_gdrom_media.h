@@ -21,6 +21,8 @@ class BiosGdromMedia {
 public:
     static constexpr unsigned first_fad = 150, sector_size = 2048;
     using Sector = std::array<uint8_t, sector_size>;
+    using AudioSector = std::array<uint8_t, 2352>;
+    static constexpr unsigned stereo_frames = sizeof(AudioSector) / 4;
 
     struct Track {
         uint32_t start, end; // FAD, with an exclusive end.
@@ -33,7 +35,7 @@ public:
     };
 
 private:
-    static constexpr unsigned raw_size = 2352, max_fad = 0xffffff;
+    static constexpr unsigned raw_size = sizeof(AudioSector), max_fad = 0xffffff;
     static constexpr unsigned high_fad = 45150, audio_fad = 600, low_leadout = 1350;
 
     struct CloseStream { void operator()(std::FILE* p) const { std::fclose(p); } };
@@ -46,7 +48,7 @@ private:
 
     std::vector<Track> tracks_;
     std::vector<File> files_;
-    bool gd_ = false;
+    bool gd_ = false, flat_ = false;
 
     struct Directory {
         int fd = AT_FDCWD;
@@ -107,6 +109,7 @@ private:
                                uint64_t(high_fad - first_fad) * sector_size});
         }
         gd_ = gd;
+        flat_ = true;
         return true;
     }
 
@@ -220,7 +223,7 @@ public:
     }
 
     template<class Hash> uint64_t identity(Hash hash) const {
-        uint64_t value = gd_;
+        uint64_t value = gd_ | (unsigned(flat_) << 1);
         auto mix = [&](uint64_t word) { value = (value ^ word) * 1099511628211ull; };
         for (const auto& track : tracks_) {
             mix(track.start); mix(track.end); mix(track.control); mix(track.stride); mix(track.file); mix(track.offset);
@@ -249,6 +252,24 @@ public:
             fad = track(number).end;
         }
         return true;
+    }
+
+    bool read_audio(uint32_t fad, AudioSector& data) {
+        const auto number = track_at(fad);
+        if (!number || track(number).data())
+            return false;
+        // Flat BIOS fixtures advertise a silent low-density audio track.
+        // Its file only contains data sectors.
+        if (flat_) {
+            data.fill(0);
+            return true;
+        }
+        const auto& source = track(number);
+        auto* file = files_[source.file].stream.get();
+        const auto offset = source.offset + uint64_t(fad - source.start) * raw_size;
+        std::clearerr(file);
+        return fseeko(file, static_cast<off_t>(offset), SEEK_SET) == 0 &&
+               std::fread(data.data(), 1, data.size(), file) == data.size();
     }
 
     bool read_sector(uint32_t fad, Sector& data) {

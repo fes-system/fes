@@ -389,7 +389,7 @@ B99D_WIDE_Q = {
 # lookahead source, tied to the exact staged bytes.
 B99D_WIDE_SOURCES = {
     'cores/fes-common/rtl/sh4/fes_aica_boot_wet.sv':
-        '6072062e70496d092dd060e7144211c90df030b82ac80441041e1a6c7f40e1a5',
+        '4c7f604d42023a9757a719729bd828e754e25818de721e133058bd27c80a2be0',
     'boards/de25nano/dreamcast/fes_aica_wave_lookahead.sv':
         'cf37acd1d54f716d48e7633ca9e99b91b7747eac1fcfd87f409bf62281409a22',
 }

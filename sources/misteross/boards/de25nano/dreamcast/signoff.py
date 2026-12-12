@@ -208,8 +208,8 @@ AICA_VALID_SOURCES = {
 # The wet wrapper maps system_rvalid to trace flag 11. The ordinary
 # VRAM-ready flag (bit 106) remains on its pre-existing review path.
 AICA_SYSTEM_RVALID_SOURCES = {
-    'dreamcast/fes_de25_dreamcast_system.sv': 'e010f63d828421da2d154b39923634ae83af6634cad5c5920a064fdfe3cd03f2',
-    'dreamcast/fes_dreamcast_gdrom.sv': '4499256599c9f2510870f1a478d10c3f519c488ec28a27ff11de27841aac55fc',
+    'dreamcast/fes_de25_dreamcast_system.sv': '015b2b37e10ef967114f00aac3b1f6c964c837a6ea739b891b1c7a270fe13ce8',
+    'dreamcast/fes_dreamcast_gdrom.sv': 'd389b1c78d74c9e2ff7a91989f00fce11f1976add6f8e651df57ca75b276a824',
     'dreamcast/fes_dreamcast_aica_trace.sv': AICA_VALID_SOURCES['dreamcast/fes_dreamcast_aica_trace.sv'],
     'dreamcast/fes_dreamcast_vram_axi.sv': 'a1a71fd69dc42e85ff8952ddf86b08f1834768d4d3cc6756d692afeb77eb5f67',
 }
@@ -289,17 +289,17 @@ GDROM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'ce59b6882316e3c6972402bc139e574eaea6377f54abc5457bca39d6cbe3e007',
     # The boot and framebuffer traces and 239-line enable stay on the existing Holly clock.
     # The reviewed resets, clock crossings and G2/AICA wiring are unchanged.
-    'dreamcast/fes_de25_dreamcast_system.sv': '5fe2def29147c5c7d74a5bd7afb77a1df6c1e1df34a9b9e9d3605f0e12f97485',
+    'dreamcast/fes_de25_dreamcast_system.sv': '2ee3124ce8efc09b45a376f3dbe1af731204db476c323d5623a7a993d22bbd96',
 }
 
 NATIVE_AICA_WRAPPERS = {
     # AICA, its wave port and the diagnostic probes stay on the Holly clock.
-    'dreamcast/fes_de25_dreamcast_system.sv': 'e332118fb5fc763231da28e1a19bd94962ad7e5fa1f4f37afd8c756dd6666710',
+    'dreamcast/fes_de25_dreamcast_system.sv': '8b8870373ad7fd0fa4076b05c37086006be84443be58a86e8d869c10c99df717',
 }
-NATIVE_AICA_SOURCES = ('fes_aica_boot.sv', 'fes_aica_boot_io.sv', 'fes_aica_arm_boot.sv', 'fes_aica_mixer.sv')
+NATIVE_AICA_SOURCES = ('fes_aica_boot.sv', 'fes_aica_boot_io.sv', 'fes_aica_arm_boot.sv', 'fes_aica_mixer.sv', 'fes_aica_cdda.sv')
 SDRAM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'b70b5aaea8e05784f4aa6011693adaee542e096dd7ad7f222ebc6af888276ab8',
-    'dreamcast/fes_de25_dreamcast_system.sv': '723c50cf408a90f46e4d819874833ad8f34b0313a8b3f588437a0a1ad9eccde3',
+    'dreamcast/fes_de25_dreamcast_system.sv': '1f5e45ff51ea24d30f45008ad6b4506e664c465a8b4c1145cadcb3c9a11abd34',
 }
 SDRAM_RESET = GUEST + 'wave_reset|sync_regs[0]'
 SDRAM_BRIDGE = GUEST + 'console|wave_memory|'
@@ -317,13 +317,13 @@ LIVE_VIDEO_WRAPPERS = {
 # The native-AICA wrappers connect only unused PCM outputs. The dry mixer
 # remains disabled in these compiled profiles.
 WIP_WRAPPERS = {
-    'dreamcast/fes_de25_dreamcast_system.sv': 'd78432e9136625896801c868ee7de4831ebf1ff14b029c124ec35b8e6774df6d',
+    'dreamcast/fes_de25_dreamcast_system.sv': 'c0b0defa48637efafd999f60efd4196a28fee3be00cbec3a360a43684b4979cb',
 }
 WIP_AICA_WRAPPERS = {
     False: {'dreamcast/fes_de25_dreamcast_system.sv':
-            '8399ef43b96a296c49df5d11cb16597d4dbe3dddfdd3e9fe41d6f7ee929950e8'},
+            'a4404fe9394fc7512080e271763eb26aeefcc61d1d9e75673ce17932c73c192b'},
     True: {'dreamcast/fes_de25_dreamcast_system.sv':
-           '251efbb1d2e98bba57337fcdabb9766ce311ef6d9a9828db349aa48adfa3423f'},
+           '109a17a3201a7a1e4f6e61ee84fd3d5d3ec777102e4605df031a7dae204e3e87'},
 }
 
 # Prepared by the canonical managed audio generator with the locked Terasic
@@ -332,7 +332,7 @@ WIP_AICA_WRAPPERS = {
 AICA_AUDIO_WRAPPERS = {
     'golden_top.v': '3f39a5420ac6f13dee9cb4639fe9c1c7ea63d672368c60f8e5126bedec70da6a',
     'dreamcast/de25nano_dreamcast.sv': '13924e781852bd0f616945d3dacb2e7bc700a821961f3d8949230c1ec6d0fa08',
-    'dreamcast/fes_de25_dreamcast_system.sv': 'f923cccef094673ca3bf55624a080cbf2f388e172606f60901e0fada4232349f',
+    'dreamcast/fes_de25_dreamcast_system.sv': 'ced2e31d3fc4efd1bc8d7406f84d97faf1f9966f4be46e12492f1b165caab462',
     'dreamcast/av_pll.ip': 'cb8aa1bb3910b7b50d86c25c4980a8be7267715c9505e727648056b6b0f28179',
 }
 AICA_AUDIO_INPUTS = {
@@ -1054,7 +1054,7 @@ AICA_WET_WRAPPERS = {
     'golden_top.v': 'd5a79e410e65e0c97bee37a70c618442a9e1f87875f3bbb75ff18a792e839056',
     'dreamcast/de25nano_dreamcast.sv': '2d9f52aab1af4fb8a8a593fe7234303483f605e4c949eb73b5449bce300f938e',
     # Generated wrapper with the selected G2/PCM/ARM and wave service wiring.
-    'dreamcast/fes_de25_dreamcast_system.sv': 'e010f63d828421da2d154b39923634ae83af6634cad5c5920a064fdfe3cd03f2',
+    'dreamcast/fes_de25_dreamcast_system.sv': '015b2b37e10ef967114f00aac3b1f6c964c837a6ea739b891b1c7a270fe13ce8',
     'dreamcast/fes_holly_texture.sv': build.holly_gouraud.SAMPLER_SHA256,
 }
 

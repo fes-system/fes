@@ -12,6 +12,8 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
     output logic voice_cache_write,
 
     input  logic clk, reset, sample_tick,
+    input  logic cd_valid,
+    input  logic signed [16:0] cd_left, cd_right,
     input  logic [15:0] master,
     input  logic key_write, key_on, key_execute,
     input  logic [5:0] key_slot,
@@ -32,7 +34,7 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
     output logic begin_frame, prefetch, accumulate, finish_frame,
     output logic [3:0] send_lane,
     output logic signed [19:0] send,
-    output logic signed [21:0] pre_master_l,pre_master_r,
+    output logic signed [22:0] pre_master_l,pre_master_r,
     output logic [15:0] frame_master,
     output logic signed [15:0] pcm_left, pcm_right
 );
@@ -64,7 +66,8 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
     logic [9:0] new_phase;
     logic signed [15:0] first_sample, second_sample;
     logic [14:0] first_quant;
-    logic signed [21:0] left_total, right_total;
+    // Headroom for 64 voices plus two full-scale external inputs.
+    logic signed [22:0] left_total, right_total;
     (* multstyle = "dsp" *) logic signed [27:0] frac0, frac1;
     // Sample working set is separate from the ARM/DMA line cache. A flat
     // low-bit index made streams with aligned bases evict one another.
@@ -140,12 +143,12 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
     wire [16:0] wide_quant = scaled_quant[24:8];
     wire [14:0] next_quant = wide_quant < 127 ? 15'd127 : wide_quant > 24576 ? 15'd24576 : wide_quant[14:0];
 
-    function automatic logic signed [15:0] clamp16(input logic signed [38:0] value);
-        if (value > 39'sd32767) return 16'sh7fff;
-        if (value < -39'sd32768) return 16'sh8000;
+    function automatic logic signed [15:0] clamp16(input logic signed [39:0] value);
+        if (value > 40'sd32767) return 16'sh7fff;
+        if (value < -40'sd32768) return 16'sh8000;
         return 16'(value);
     endfunction
-    wire signed [15:0] decoded = adpcm ? clamp16(39'(predictor)) : control[7] ?
+    wire signed [15:0] decoded = adpcm ? clamp16(40'(predictor)) : control[7] ?
                                $signed({encoded_byte, 8'b0}) : $signed(latched_data[16*latched_lane[2] +: 16]);
 
     // Positive Q15 coefficients. Attenuation increases by one half-octave
@@ -483,6 +486,10 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
     wire signed [16:0] dsp_gain = $signed({1'b0,gain_dsp_value});
     (* multstyle = "dsp" *) wire signed [33:0] dsp_product = interpolated * dsp_gain;
     wire signed [19:0] dsp_send = 20'(dsp_product >>> 11);
+    `ifndef SYNTHESIS
+    assert property (@(posedge clk) disable iff (reset)
+        cd_valid |-> state == PICK || state == CONFIG);
+    `endif
     assign begin_frame = !reset && state == IDLE && sample_tick;
     assign prefetch = !reset && state == INTERPOLATE;
     assign accumulate = !reset && state == GAIN && (!needs_attack || (attack_done && !attack_busy));
@@ -493,11 +500,11 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
     assign pre_master_r=right_total;
     assign frame_master=master_sample;
     wire signed [16:0] master_gain = $signed({1'b0,master_gain_value});
-    wire signed [22:0] mono = 23'(left_total) + 23'(right_total);
-    wire signed [21:0] left_out = master_sample[15] ? 22'(mono >>> 1) : left_total;
-    wire signed [21:0] right_out = master_sample[15] ? 22'(mono >>> 1) : right_total;
-    (* multstyle = "dsp" *) wire signed [38:0] left_master = left_out * master_gain;
-    (* multstyle = "dsp" *) wire signed [38:0] right_master = right_out * master_gain;
+    wire signed [23:0] mono = 24'(left_total) + 24'(right_total);
+    wire signed [22:0] left_out = master_sample[15] ? 23'(mono >>> 1) : left_total;
+    wire signed [22:0] right_out = master_sample[15] ? 23'(mono >>> 1) : right_total;
+    (* multstyle = "dsp" *) wire signed [39:0] left_master = left_out * master_gain;
+    (* multstyle = "dsp" *) wire signed [39:0] right_master = right_out * master_gain;
 
     wire [3:0] octave = pitch[14:11];
     wire [17:0] fns = {7'b0, 1'b1, pitch[9:0]};
@@ -572,6 +579,11 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
             playing <= 0;
         end else begin
             if (sample_tick && state != IDLE) overrun <= 1'b1;
+            // Both external routes finish before the first slot can add.
+            if (cd_valid) begin
+                left_total <= 23'(cd_left);
+                right_total <= 23'(cd_right);
+            end
             case (state)
                 IDLE: if (sample_tick) begin
                     slot <= 0;
@@ -651,8 +663,8 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
                     state <= GAIN;
                 end
                 GAIN: if (!needs_attack || (attack_done && !attack_busy)) begin
-                    left_total <= left_total + 22'(left_product >>> 15);
-                    right_total <= right_total + 22'(right_product >>> 15);
+                    left_total <= left_total + 23'(left_product >>> 15);
+                    right_total <= right_total + 23'(right_product >>> 15);
                     // Same old-state sample enters the mix before the update.
                     case (voice.aeg_state)
                         0: if (needs_attack) begin

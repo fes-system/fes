@@ -23,7 +23,10 @@ module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0, I2S_AUDIO = 0)
         wire signed [15:0] pcm_left, pcm_right;
         bit check_pcm;
         localparam logic [31:0] FIRST = I2S_AUDIO ? {16'sd3560, -16'sd2048} : {16'sd6408, 16'sd6408};
-        localparam logic [31:0] SECOND = {-16'sd2560, 16'sd2848};
+        // On restart the nine voices contribute (-2560, 2848). Include
+        // unequal signed external samples through to the decoded I2S pins.
+        localparam logic [31:0] CD_PAIR = {16'sd191, -16'sd701};
+        localparam logic [31:0] SECOND = {-16'sd3261, 16'sd3039};
         bit second = 0;
         int samples, dma_writes, min_period = 100000, max_period;
         int cycles, previous;
@@ -86,6 +89,7 @@ module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0, I2S_AUDIO = 0)
         end
 
         fes_aica_boot #(.MIX_AUDIO(1)) audio (
+            .cdda_sample(second ? CD_PAIR : 32'd0), .cdda_tick(),
             .clk, .reset, .g2_valid, .g2_pio(1'b1), .g2_write, .g2_address,
             .g2_mask(4'hf), .g2_wdata, .g2_selected(), .g2_ready, .g2_rdata(),
             .wave_valid(valid), .wave_write(write), .wave_word(word_address),
@@ -116,6 +120,10 @@ module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0, I2S_AUDIO = 0)
                 put(29'h070000c + 29'(i*128), 32'd4);
                 put(29'h0700018 + 29'(i*128), 32'h7a00);
                 put(29'h0700024 + 29'(i*128), !I2S_AUDIO ? 32'h0f00 : i < 5 ? 32'h0f1f : 32'h0f0f);
+            end
+            if (alternate) begin
+                put(29'h0702040, 32'h0f1f);
+                put(29'h0702044, 32'h0f0f);
             end
             put(29'h0702800, 32'h000f);
             put(29'h0700000, 32'hc200);
@@ -189,7 +197,7 @@ module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0, I2S_AUDIO = 0)
                     dma_writes++;
                 end
                 assert (violations == 0);
-                $display("PASS board I2S: %0d initial, %0d silent and %0d restarted stereo frames, %0d G2 writes",
+                $display("PASS board I2S with CD-DA: %0d initial, %0d silent and %0d restarted stereo frames, %0d G2 writes",
                          stereo.serial_first, stereo.serial_quiet, stereo.serial_second, dma_writes);
                 $finish;
             end

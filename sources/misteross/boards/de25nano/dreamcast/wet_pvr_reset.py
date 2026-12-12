@@ -58,7 +58,7 @@ SOURCES = {
     "fes_holly_region": "c07b17093077c0db8d7e04c698ad933c25ba4ff3d81713b9fa5d9f49917592a3",
     "fes_holly_framebuffer": "fa5e1f42ef70e21cc917643310c1d74badb48e46fecded75acfa430a5da866f2",
     "fes_dreamcast_root_bus": "e51a98e348497be4ea75fa2fff1eb5cfd2455e2b2a590c662cc802b8a4d1330f",
-    "fes_de25_dreamcast_system": "e010f63d828421da2d154b39923634ae83af6634cad5c5920a064fdfe3cd03f2",
+    "fes_de25_dreamcast_system": "015b2b37e10ef967114f00aac3b1f6c964c837a6ea739b891b1c7a270fe13ce8",
 }
 # The 6d renderer changes the frame and region sequencers together. These
 # sources have a reviewed no-advisory fit, never an affirmative alias proof.

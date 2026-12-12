@@ -1,4 +1,4 @@
-// Headless read-only GD-ROM transport. The host polls one ordered PIO request
+// Read-only GD-ROM transport. The host polls one ordered PIO request
 // and stages one DMA word at a time. All ports are on the Holly bus clock.
 module fes_dreamcast_gdrom (
 `ifdef FES_DC_GAPC_DIAGNOSTIC
@@ -42,6 +42,8 @@ module fes_dreamcast_gdrom (
     output logic g2_ready,
     output logic [31:0] g2_rdata,
     input  logic aica_native, aica_running, aica_fault, aica_release,
+    input  logic cdda_enabled, cdda_tick,
+    output logic [31:0] cdda_sample,
     input  logic [31:0] aica_pc, aica_mailbox, aica_fault_op,
     output logic [1:0] irq,
     output logic dma_valid,
@@ -64,6 +66,43 @@ module fes_dreamcast_gdrom (
     logic [31:0] request_data, pio_reply, dma_staging, consumed;
     wire host_full_write = host_write && host_byteenable == 4'hf;
     wire current_epoch = host_writedata[31:16] == epoch;
+    // The existing trace offsets are read-only from the host's perspective.
+    // Use their write direction for signed stereo pairs and epoch-tagged
+    // control. 0 stops, 1 resumes, 2 pauses, 3 starts a new range.
+    (* ramstyle = "M20K, no_rw_check" *) logic [31:0] audio_fifo [0:511];
+    logic [8:0] audio_read, audio_write;
+    logic [9:0] audio_fill;
+    logic audio_playing, audio_valid;
+    logic [31:0] audio_head;
+    wire audio_control = running && was_running && host_full_write && host_address == 'h38 &&
+                         current_epoch && host_writedata[15:2] == 0;
+    wire audio_flush = audio_control && (host_writedata[1] == host_writedata[0]);
+    wire audio_push = !reset && running && cdda_enabled && host_full_write &&
+                      host_address == 'h34 && audio_playing && !audio_fill[9];
+    wire audio_present = running && cdda_enabled && audio_playing && audio_valid && !audio_control;
+    wire audio_pop = audio_present && cdda_tick;
+    assign cdda_sample = audio_present ? audio_head : 32'd0;
+
+    // Refill the synchronous read port after a pop. The next AICA sample
+    // is over 2,000 clocks away. Empty reads are silent and consume nothing.
+    always_ff @(posedge clk) begin
+        if (audio_push) audio_fifo[audio_write] <= host_writedata;
+        if (audio_fill != 0 && !audio_pop) audio_head <= audio_fifo[audio_read];
+        if (reset || !running || !cdda_enabled || audio_flush) begin
+            audio_read <= 0;
+            audio_write <= 0;
+            audio_fill <= 0;
+            audio_valid <= 0;
+            audio_playing <= !reset && running && cdda_enabled && audio_control && host_writedata[0];
+        end else begin
+            if (audio_control) audio_playing <= host_writedata[0];
+            audio_valid <= audio_fill != 0 && !audio_pop;
+            if (audio_push) audio_write <= audio_write + 1'b1;
+            if (audio_pop) audio_read <= audio_read + 1'b1;
+            if (audio_push != audio_pop)
+                audio_fill <= audio_push ? audio_fill + 1'b1 : audio_fill - 1'b1;
+        end
+    end
     logic [7:0] trace_index;
     logic [95:0] c2_snapshot;
     logic [31:0] selected_trace;
@@ -529,7 +568,8 @@ module fes_dreamcast_gdrom (
                 if (boot_history_read) boot_history_bank <= trace_index[1:0];
                 case (host_address)
                     'h00: host_other_readdata <= 32'h44434731; // DCG1
-                    'h04: host_other_readdata <= {epoch, 12'b0, aica_native, dma_pending, state == REQUEST, running};
+                    'h04: host_other_readdata <= {epoch, audio_fill, 1'b0, cdda_enabled,
+                                                   aica_native, dma_pending, state == REQUEST, running};
                     'h08: host_other_readdata <= {request_token, 9'b0, request_info};
                     'h0c: host_other_readdata <= request_data;
                     'h1c: host_other_readdata <= consumed;

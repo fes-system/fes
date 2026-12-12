@@ -52,21 +52,23 @@ class BiosGdrom {
         uint64_t cycle = 0;
         uint8_t repeats = 0;
     } audio_;
+    // Both clocks use the same sub-sector cursor. At 75 sectors/s one
+    // stereo frame advances 2,000,000 units and one SH-4 cycle advances 441.
+    static constexpr uint32_t sample_units = 2000000;
+    static constexpr uint32_t sector_units = BiosGdromMedia::stereo_frames * sample_units;
+    BiosGdromMedia::AudioSector audio_sector_{};
+    uint32_t cached_audio_fad_ = 0;
+    uint32_t play_serial_ = 0;
 
     uint8_t drive_status() const {
         if (!media_.leadout()) return no_disc;
         return audio_.state == Audio::playing ? 3 : 1;
     }
 
-    void advance_audio(uint64_t cycle) {
-        if (audio_.state != Audio::playing || cycle <= audio_.cycle) return;
-        // 75 frames/s at 200 MHz. Keep the fractional frame across polls and
-        // pauses. Split the quotient first so a long gap cannot overflow.
-        const uint64_t elapsed = cycle - audio_.cycle;
-        audio_.cycle = cycle;
-        const uint32_t units = uint32_t(elapsed % 8000000) * 3 + audio_.fraction;
-        audio_.fraction = units % 8000000;
-        const uint64_t frames = elapsed / 8000000 * 3 + units / 8000000;
+    void advance_audio(uint64_t frames, uint64_t units) {
+        units += audio_.fraction;
+        audio_.fraction = uint32_t(units % sector_units);
+        frames += units / sector_units;
         if (!frames) return;
         const uint32_t length = audio_.end - audio_.start;
         const uint64_t offset = head_fad_ - audio_.start + frames;
@@ -158,6 +160,7 @@ class BiosGdrom {
         }
         head_fad_ = start;
         audio_ = {Audio::playing, start, end, 0, cycle, uint8_t(packet_[6] & 15)};
+        ++play_serial_;
         complete();
     }
 
@@ -356,11 +359,13 @@ public:
           unsupported_, packet_, reply_, position_, reply_size_, fad_, remaining_, sector_, offset_,
           mode_, mode_end_, features_, sector_count_, asc_, head_fad_,
           audio_.state, audio_.start, audio_.end, audio_.fraction, audio_.cycle, audio_.repeats);
+        cached_audio_fad_ = 0;
     }
     bool mount(const char* path, bool gd = false, bool strict = false) {
         if (phase_ != Phase::idle || !media_.mount(path, gd, strict))
             return false;
         audio_ = {};
+        cached_audio_fad_ = 0;
         head_fad_ = fad_ = media_.track(1).start;
         return true;
     }
@@ -392,8 +397,47 @@ public:
 
     void accept_word() { advance(4); }
 
-    void tick(uint64_t cycle) {
-        advance_audio(cycle);
+    bool playing() const { return audio_.state == Audio::playing; }
+    bool paused() const { return audio_.state == Audio::paused && audio_.end; }
+    uint32_t play_serial() const { return play_serial_; }
+
+    // AICA may have consumed the last few words between a status read
+    // and the pause reaching hardware. Account for those even when paused.
+    void consume_audio(unsigned samples) {
+        if (samples && (playing() || paused()))
+            advance_audio(0, uint64_t(samples) * sample_units);
+    }
+
+    // Peek beyond the queued stereo pairs without moving the reported head.
+    // At a finite end, leave the tail of the FIFO to drain without padding.
+    bool audio_word(unsigned queued, uint32_t& word, bool& available) {
+        available = false;
+        if (!playing()) return true;
+        const uint32_t sample = audio_.fraction / sample_units + queued;
+        const uint32_t length = audio_.end - audio_.start;
+        const uint32_t offset = head_fad_ - audio_.start + sample / BiosGdromMedia::stereo_frames;
+        if (audio_.repeats != 15 && offset / length > audio_.repeats)
+            return true;
+        const auto fad = audio_.start + offset % length;
+        if (cached_audio_fad_ != fad) {
+            cached_audio_fad_ = 0;
+            if (!media_.read_audio(fad, audio_sector_)) return false;
+            cached_audio_fad_ = fad;
+        }
+        const auto* p = audio_sector_.data() + 4 * (sample % BiosGdromMedia::stereo_frames);
+        word = p[0] | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+        available = true;
+        return true;
+    }
+
+    void tick(uint64_t cycle, bool sample_clock = false) {
+        // Headless replay advances at 75 Hz. Split the quotient first so
+        // even a long gap cannot overflow the fractional accumulator.
+        if (!sample_clock && playing() && cycle > audio_.cycle) {
+            const uint64_t elapsed = cycle - audio_.cycle;
+            audio_.cycle = cycle;
+            advance_audio(elapsed / 8000000 * 3, (elapsed % 8000000) * 441);
+        }
         if ((phase_ != Phase::resetting && phase_ != Phase::command_busy) || cycle < deadline_)
             return;
         if (phase_ == Phase::resetting) {
@@ -471,6 +515,7 @@ public:
                 const bool resetting = (control_ & 4) != 0;
                 control_ = value & 6;
                 if (control_ & 4) {
+                    audio_ = {};
                     phase_ = Phase::resetting;
                     status_ = busy;
                     irq_ = false;
@@ -515,6 +560,7 @@ public:
                 // Leaving dma_read lets the mailbox discard any unaccepted word.
                 irq_ = false;
                 command_ = value;
+                if (command_ == ata_device_reset) audio_ = {};
                 deadline_ = cycle + command_delay;
                 phase_ = Phase::command_busy;
                 status_ = busy;

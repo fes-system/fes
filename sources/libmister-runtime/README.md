@@ -14,8 +14,9 @@ BIOS and read-only GDI inputs. It must be selected explicitly and is not
 available through ordinary library Play. See the [DE25 Dreamcast WIP workflow](../misteross/boards/de25nano/dreamcast/README.md#opt-in-de25-wip-package).
 The WIP input recipe forwards the virtual gamepad's left stick to Maple,
 keeps D-pad input separate, and centers the stick when input retires.
-The GD-ROM service supports Q subcode and CD-DA transport status. It does
-not send CD audio samples to the mixer.
+The GD-ROM service reports Q subcode and delivers 44.1 kHz stereo CD-DA
+from GDI audio tracks when the diagnostic has a native AICA mixer. Headless
+diagnostics advance playback on the drive clock.
 
 The package reader recognizes format5's sealed full base and default empty
 persona, retains both open artifacts and rechecks their exact bytes. Its package

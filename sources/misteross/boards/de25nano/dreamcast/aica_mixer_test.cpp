@@ -28,6 +28,7 @@ public:
     AicaMixerTest() {
         dut.clk = 0;
         dut.reset = 1;
+        dut.cdda_sample = 0;
         dut.g2_valid = 0;
         dut.g2_pio = 1;
         dut.g2_write = 0;
@@ -154,6 +155,48 @@ static void expect(Stereo actual, Stereo expected, unsigned sample) {
 
 static int16_t interpolate(int a, int b, unsigned frac) {
     return ((a * int(1024-frac)) >> 10) + ((b * int(frac)) >> 10);
+}
+
+static void cd_audio() {
+    AicaMixerTest t;
+    t.start();
+    t.dut.cdda_sample = 0x7fff8000;
+    expect(t.next(), {0, 0}, 0); // Routes reset muted, EXTS stays live.
+    t.g2_write(0x7045c0, 0, 3);
+    assert(t.g2_read(0x7045c0) == 0x8000 && t.g2_read(0x7045c4) == 0x7fff);
+    t.g2_write(0x702040, 0x1f, 1);
+    t.g2_write(0x702040, 0x0f00, 2);
+    t.g2_write(0x702044, 0x0f0f, 3);
+    expect(t.next(), {-32768, 32767}, 1);
+
+    // Check both Q15 truncations independently at every gain and pan.
+    constexpr int gain[] = {0,256,362,512,724,1024,1448,2048,2896,4096,5792,8192,
+                            11585,16384,23170,32768};
+    t.dut.cdda_sample = uint16_t(-21843);
+    for (unsigned level = 0; level < 16; ++level) {
+        const int16_t near = (-21843 * gain[level]) >> 15;
+        for (unsigned pan = 0; pan < 32; ++pan) {
+            const int16_t far = (near * gain[15 - (pan & 15)]) >> 15;
+            t.g2_write(0x702040, level * 256 + pan, 3);
+            expect(t.next(), pan & 16 ? Stereo{near, far} : Stereo{far, near}, level * 32 + pan);
+        }
+    }
+
+    t.g2_write(0x702040, 0x0f00, 3);
+    t.g2_write(0x702044, 0x0f00, 3);
+    t.dut.cdda_sample = 0x7fff7fff;
+    expect(t.next(), {32767, 32767}, 2);
+    t.dut.cdda_sample = 0x80008000;
+    expect(t.next(), {-32768, -32768}, 3);
+    t.g2_write(0x702800, 0x010d, 3); // Half MVOL then DAC18, before clipping.
+    expect(t.next(), {-8192, -8192}, 4);
+    t.g2_write(0x702800, 0x800f, 3);
+    t.g2_write(0x702040, 0x0f1f, 3);
+    t.g2_write(0x702044, 0x0f0f, 3);
+    t.dut.cdda_sample = 0x7fff8000;
+    expect(t.next(), {-1, -1}, 5);
+    t.dut.cdda_sample = 0;
+    expect(t.next(), {0, 0}, 6);
 }
 
 static void synthetic_pcm() {
@@ -317,11 +360,12 @@ static void sonic_pcm16(const char* state, const char* audio) {
 
 int main(int argc, char** argv) {
     assert(argc == 1 || argc == 3);
+    cd_audio();
     synthetic_pcm();
     one_shot();
     live_wave_write();
     synthetic_adpcm(0x7a00, 768);
     synthetic_adpcm(0x0bc0, 3968);
-    std::cout << "AICA key latching, wave arbitration, PCM16/8 and ADPCM looping passed\n";
+    std::cout << "AICA key latching, wave arbitration, CD-DA routes, PCM16/8 and ADPCM looping passed\n";
     if (argc == 3) sonic_pcm16(argv[1], argv[2]);
 }

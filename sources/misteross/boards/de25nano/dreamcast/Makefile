@@ -79,7 +79,7 @@ test-aica-boot-io:
 		"$(SH4)/fes_aica_boot_io.sv" "$(abspath aica_boot_io_test.cpp)"
 	"$(BUILD)/aica-boot-io/Vfes_aica_boot_io"
 
-AICA_SRC = $(addprefix $(SH4)/,fes_aica_boot_io.sv fes_aica_arm_boot.sv fes_aica_boot.sv fes_aica_mixer.sv)
+AICA_SRC = $(addprefix $(SH4)/,fes_aica_boot_io.sv fes_aica_arm_boot.sv fes_aica_boot.sv fes_aica_mixer.sv fes_aica_cdda.sv)
 AICA_WET_SRC = $(addprefix $(SH4)/,fes_aica_boot_wet.sv wet_voice_mixer.sv fes_aica_attack_divide.sv \
 	observed_aica_dsp.sv aica_dsp_regs.sv banked_dsp.sv mixs_epoch_ram.sv aica_wet_pcm.sv)
 

@@ -1,6 +1,8 @@
 // AICA endpoint. Wave RAM is supplied by the board. The guest, ARM and
 // optional dry voice engine observe the same ordered RAM and registers.
 module fes_aica_boot #(parameter bit MIX_AUDIO = 0) (
+    input  logic [31:0] cdda_sample,
+    output logic cdda_tick,
     input  logic        clk, reset,
     input  logic        g2_valid, g2_pio, g2_write,
     input  logic [28:0] g2_address,
@@ -40,6 +42,7 @@ module fes_aica_boot #(parameter bit MIX_AUDIO = 0) (
     logic scratch_reply;
     logic reply_wave;
     logic sample_tick, mixer_request;
+    logic [1:0][15:0] exts;
     logic [15:0] audio_control;
     logic [20:2] mixer_word;
     logic last_mixer;
@@ -120,6 +123,14 @@ module fes_aica_boot #(parameter bit MIX_AUDIO = 0) (
     wire [12:0] reg_word = access_address[14:2];
     wire [15:0] store_data = data[15:0] & scratch_mask(reg_word);
     if (MIX_AUDIO) begin : dry_audio
+        logic cd_valid;
+        logic signed [16:0] cd_left, cd_right;
+        fes_aica_cdda external_audio (
+            .clk, .reset, .start(cdda_tick), .samples(cdda_sample), .exts,
+            .write(state == REGISTERS && write_access && reg_word[12:1] == 12'h408),
+            .channel(reg_word[0]), .lanes(lanes[1:0]), .level(data[11:8]), .pan(data[4:0]),
+            .valid(cd_valid), .left(cd_left), .right(cd_right)
+        );
         logic cfg_read;
         logic [10:0] cfg_word;
         logic [5:0] monitor_slot;
@@ -131,6 +142,7 @@ module fes_aica_boot #(parameter bit MIX_AUDIO = 0) (
                 13'h0a03: mixer_reg_data = {1'b0, monitor_afsel, monitor_slot, 8'b0};
                 13'h0a04: mixer_reg_data = monitor_status;
                 13'h0a05: mixer_reg_data = monitor_position;
+                13'h1170, 13'h1171: mixer_reg_data = exts[reg_word[0]];
                 default: begin mixer_reg_selected = 0; mixer_reg_data = 0; end
             endcase
         end
@@ -171,6 +183,7 @@ module fes_aica_boot #(parameter bit MIX_AUDIO = 0) (
             cfg_forward_data <= store_data;
         end
         fes_aica_mixer mixer (
+            .begin_frame(cdda_tick), .cd_valid, .cd_left, .cd_right,
             .clk, .reset, .sample_tick(sample_tick && state != CLEAR), .master(audio_control),
             .key_write(scratch_write && reg_word[12:11] == 0 && reg_word[4:0] == 0 && lanes[1]),
             .key_on(data[14]), .key_execute(data[15]), .key_slot(reg_word[10:5]),
@@ -183,6 +196,8 @@ module fes_aica_boot #(parameter bit MIX_AUDIO = 0) (
             .pcm_valid, .overrun(pcm_overrun), .pcm_left, .pcm_right
         );
     end else begin : headless_audio
+        assign cdda_tick = 0;
+        assign exts = 0;
         assign mixer_request = 1'b0;
         assign mixer_word = 0;
         assign pcm_valid = 1'b0;
@@ -192,7 +207,7 @@ module fes_aica_boot #(parameter bit MIX_AUDIO = 0) (
         assign mixer_reg_selected = 1'b0;
         assign mixer_reg_data = 0;
         assign key_read = 0;
-        wire unused = &{1'b0, sample_tick, audio_control};
+        wire unused = &{1'b0, sample_tick, audio_control, cdda_sample, exts};
     end
 
     always_ff @(posedge clk) begin

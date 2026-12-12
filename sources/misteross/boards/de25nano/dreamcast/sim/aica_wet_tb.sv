@@ -22,6 +22,8 @@ endmodule
 module aica_wet_test_channel #(parameter bit WET = 1, parameter int PASSIVE_BOUNDARY = 0) (output bit passed);
 /* verilator lint_on DECLFILENAME */
     bit clk, reset=1;
+    bit [31:0] cdda_sample;
+    wire cdda_tick;
     always #5 clk=~clk;
     bit g2_valid, g2_write;
     logic [28:0] g2_address;
@@ -41,6 +43,7 @@ module aica_wet_test_channel #(parameter bit WET = 1, parameter int PASSIVE_BOUN
     int passive_frames, held_while_begin;
     if (WET) begin : opt_in
         fes_aica_boot_wet #(.MIX_AUDIO(1),.WET_DSP(1)) dut(
+            .cdda_sample, .cdda_tick,
             .voice_probe(), .voice_demand(), .voice_word(), .voice_slot(), .voice_wanted(), .voice_playing(), .voice_begin(), .voice_save(), .voice_pos(), .voice_held(), .voice_cache_write(), .voice_cache_invalidate(), .voice_cfg(), .voice_cfg_slot(), .voice_cfg_low(), .voice_cfg_mask(), .voice_cfg_data(), .dsp_idle_hint(), .dsp_active_hint(), .dsp_cfg_hint(), .dsp_bank_hint(), .dsp_addr_hint(), .dsp_data_hint(), .dsp_base_hint(), .dsp_length_hint(), .dsp_dec_hint(), .wave_owner(), .wave_voice_owned(), .arm_store_pending(), .arm_store_line(), .g2_store_pending(), .g2_store_line(), .frame_start(), .frame_terminal(), .local_voice_ready(1'b0),.local_voice_data(32'b0),.g2_dma_allow(1'b1),.external_wave_invalidate(1'b0),
             .clk,.reset,.g2_valid,.g2_pio(1'b1),.g2_write,.g2_address,.g2_mask,.g2_wdata,.g2_selected(),.g2_ready,.g2_rdata,
             .wave_valid,.wave_write,.wave_word,.wave_mask,.wave_wdata,.wave_ready(wave_valid),.wave_rdata(32'h08000400),
@@ -113,6 +116,7 @@ module aica_wet_test_channel #(parameter bit WET = 1, parameter int PASSIVE_BOUN
     end else begin : default_off
         // Omit WET_DSP entirely so a changed default fails the regression.
         fes_aica_boot_wet #(.MIX_AUDIO(1)) dut(
+            .cdda_sample, .cdda_tick,
             .voice_probe(), .voice_demand(), .voice_word(), .voice_slot(), .voice_wanted(), .voice_playing(), .voice_begin(), .voice_save(), .voice_pos(), .voice_held(), .voice_cache_write(), .voice_cache_invalidate(), .voice_cfg(), .voice_cfg_slot(), .voice_cfg_low(), .voice_cfg_mask(), .voice_cfg_data(), .dsp_idle_hint(), .dsp_active_hint(), .dsp_cfg_hint(), .dsp_bank_hint(), .dsp_addr_hint(), .dsp_data_hint(), .dsp_base_hint(), .dsp_length_hint(), .dsp_dec_hint(), .wave_owner(), .wave_voice_owned(), .arm_store_pending(), .arm_store_line(), .g2_store_pending(), .g2_store_line(), .frame_start(), .frame_terminal(), .local_voice_ready(1'b0),.local_voice_data(32'b0),.g2_dma_allow(1'b1),.external_wave_invalidate(1'b0),
             .clk,.reset,.g2_valid,.g2_pio(1'b1),.g2_write,.g2_address,.g2_mask,.g2_wdata,.g2_selected(),.g2_ready,.g2_rdata,
             .wave_valid,.wave_write,.wave_word,.wave_mask,.wave_wdata,.wave_ready(wave_valid),.wave_rdata(32'h08000400),
@@ -308,6 +312,30 @@ module aica_wet_test_channel #(parameter bit WET = 1, parameter int PASSIVE_BOUN
         end else wait(frames==16);
         @(negedge clk);score=0;
         assert(frames==16 && collisions==(WET ? 16 : 0) && samples==(WET ? 16 : 0));
+
+        // The loop is still playing. Route EXTS independently to the
+        // direct bus and select each unscaled sample as DSP input.
+        put('h702040,16'h0d1f);
+        put('h702044,16'h0f0f);
+        for(int i=0;i<2;i++) begin
+            logic signed [15:0] voice_pcm, external_effect;
+            voice_pcm=i==0 ? 16'sd1024 : 16'sd2048;
+            external_effect=i==0 ? 16'sd4095 : -16'sd8190;
+            if(WET) put('h703404,i==0 ? 16'hb800 : 16'hb880); // IRA 48, 49
+            cdda_sample=32'he0001000;
+            do @(posedge clk); while(!cdda_tick);
+            @(negedge clk);
+            cdda_sample=0; // the DSP must see the pair accepted at frame start
+            access_now(0,'h7045c0,0,reply);
+            assert(reply==16'h1000);
+            access_now(0,'h7045c4,0,reply);
+            assert(reply==16'he000);
+            do @(negedge clk); while(!pcm_valid);
+            assert(pcm_left==voice_pcm+16'sd2048+(WET ? external_effect : 16'sd0) &&
+                   pcm_right==voice_pcm-16'sd8192 && !pcm_overrun && !wet_overrun && !wet_fault)
+              else $fatal(1,"CD-DA WET=%d sample=%d left=%d right=%d",WET,i,pcm_left,pcm_right);
+            if(WET) assert(wet_ef0==16'(external_effect));
+        end
         end
         assert (dormant_address_checked)
           else $fatal(1,"dormant G2 staging scenario did not complete");

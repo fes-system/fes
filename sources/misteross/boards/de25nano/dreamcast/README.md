@@ -322,8 +322,8 @@ updates the drive interrupt, and presents one G1 DMA word at a time.
 The host advances the mounted image only after Holly accepts the word.
 Device reset discards staged DMA data and keeps the disc mounted.
 GET SCD format 1 reports the Q position. CD PLAY and pause/resume track
-the audio range and repeat count at 75 frames per second. This transport
-does not mix CD-DA samples into the audio output.
+the audio range and repeat count at 75 sectors per second. Native audio
+profiles deliver [CD audio](#cd-audio) to AICA.
 The same mailbox serves the AICA wave RAM, ARM reset, sample timers and
 disconnected modem registers. The HPS diagnostic interprets ARM-state sound
 code from shared wave RAM. The always-available wave RAM asserts the AICA DMA
@@ -384,7 +384,7 @@ replay the local City Escape V59 reference checkpoint against signed stereo
 PCM, with no game or firmware data in the test. `make test-aica-mixer-sdram`
 runs the mixer and G2 traffic through the shared SDRAM controller and pin model.
 The engine does not yet model envelopes, the voice low-pass filter, LFO,
-noise, CDDA or the effects DSP. Its PCM valid can move within a sample period,
+noise or the effects DSP. Its PCM valid can move within a sample period,
 so the board audio path still needs an output buffer and rate conversion.
 
 The managed `project` and `synth` diagnostics can select the experimental wet
@@ -392,8 +392,8 @@ path with `--wip --native-aica --aica-sdram --aica-audio --aica-wet-dsp`.
 It is not enabled for ordinary builds or packages. `make test-aica-wet` checks
 synthetic PCM, MIXS register accesses, DSP register polling at the sample
 boundary, and default-off behavior. It also runs a synthetic ARM driver that
-programs the voice and DSP while G2 accesses wave RAM. CDDA and external
-inputs are still missing. The wet path's fitted area and timing have not been qualified.
+programs the voice and DSP while G2 accesses wave RAM. The wet path's fitted
+area and timing have not been qualified.
 
 For wave-memory experiments, add `--aica-wave-service` to that diagnostic
 configuration. It uses speculative voice and DSP reads, posted DSP stores,
@@ -468,6 +468,34 @@ retail BIOS and flash paths. It stages the caller's firmware, releases the
 guest, then checks signature `0x46455344` and the loaded payload bytes.
 Use the flash settings from `gdrom-boot-test`, which match the diagnostic
 RTC at power-on. The BIOS and generated media remain local user inputs.
+
+### CD audio
+
+When native audio is enabled, the HPS streams signed 16-bit stereo pairs
+from raw GDI audio tracks. Each accepted AICA frame takes one pair at
+44.1 kHz. The direct mixer snapshots EFSDL and EFPAN at offsets `0x2040`
+and `0x2044`, applies the two Q15 gains, and sums both channels with the
+voices before mono, master volume and clipping. EXTS0 and EXTS1 at
+`0x45c0` and `0x45c4` expose the unscaled samples. The wet path also
+holds this pair for DSP inputs 48 and 49 when it publishes the frame.
+
+The private GD-ROM mailbox uses the following offsets. Reads of the two
+write ports still return the [AICA startup trace](#aica-startup-trace).
+
+| Offset and direction | Value |
+| --- | --- |
+| `0x04` read | Bit 4 advertises CD-DA. Bits 15–6 give FIFO occupancy from 0 to 512 stereo pairs. Bits 31–16 hold the run epoch. |
+| `0x34` write | Left sample in bits 15–0 and right sample in bits 31–16. Accepted only during playback with space available. |
+| `0x38` write | Current epoch in bits 31–16. Write 0 to stop and flush, 1 to resume, 2 to pause, or 3 to replace the range and start. Bits 15–2 are zero. |
+
+Pause preserves queued pairs. An empty FIFO yields silence until the
+next pair arrives. The Q position follows consumption, so an underrun
+does not skip disc samples. A headless profile keeps drive-clock timing.
+`make test-gdrom-mailbox` checks the transport with generated GDI samples.
+`make test-aica-mixer` checks all level and pan codes. `make test-aica-wet`
+combines an active voice with both direct and DSP external inputs.
+`make test-aica-i2s` decodes nine voices and a stereo CD pair from
+the simulated output pins after reset.
 
 ### Diagnostic menu input
 
