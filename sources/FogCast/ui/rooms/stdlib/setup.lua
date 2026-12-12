@@ -33,14 +33,14 @@ function M.header(lay, title)
     gfx.rect(bx + (i - 1) * (bar_w + gap), by, bar_w, bar_h, i <= step and C.accent or C.divider)
   end
   local label = "Step " .. step .. " of " .. steps
-  local tw, th = gfx.measure(label, 18)
+  local tw, th = F.measure(label, 18)
   gfx.text(label, bx - 16 - tw, (lay.header - th) / 2, { size = 18, color = F.ink(C.secondary, C.background, true) })
 end
 
 -- The footer band and its hint, right-aligned.
 function M.footer(lay, hint)
   gfx.rect(0, lay.bottom, room.width, 2, C.divider)
-  local _, th = gfx.measure(hint, 18)
+  local _, th = F.measure(hint, 18)
   gfx.text(hint, lay.margin, lay.bottom + (lay.footer - th) / 2, { size = 18, color = F.ink(C.secondary, C.background, true), max_w = room.width - lay.margin * 2, align = "right" })
 end
 
@@ -51,7 +51,7 @@ function M.buttons(x, y, list, focus)
   local size, h = 22, 48
   for i, b in ipairs(list) do
     local text = (b.prompt and b.prompt ~= "") and (b.prompt .. "  " .. b.label) or b.label
-    local tw, th = gfx.measure(text, size, true)
+    local tw, th = F.measure(text, size, true)
     local w = tw + 36
     if b.filled then
       gfx.rect(x, y, w, h, C.accent)
@@ -87,14 +87,18 @@ function M.wrap(text, size, w, bold)
   return lines
 end
 
--- Draws wrapped text and returns the y below it.
-function M.text(text, x, y, w, size, color, bold)
+-- Draw lines already measured for this layout and return the y below them.
+function M.lines(lines, x, y, size, color, bold)
   local step = math.floor(size * 1.35)
-  for _, line in ipairs(M.wrap(text, size, w, bold)) do
-    gfx.text(line, x, y, { size = size, bold = bold, color = color })
+  for _, line in ipairs(lines) do
+    F.text(line, x, y, size, bold, color)
     y = y + step
   end
   return y
+end
+
+function M.text(text, x, y, w, size, color, bold)
+  return M.lines(M.wrap(text, size, w, bold), x, y, size, color, bold)
 end
 
 return M

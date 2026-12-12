@@ -1578,6 +1578,35 @@ function draw() end`
 
 func lua_true() lua.LValue { return lua.LTrue }
 
+func TestRequireSharesOnlyEmbeddedBytecode(t *testing.T) {
+	const script = `
+local setup = require("setup")
+assert(setup.private == nil)
+setup.private = require("localdata")
+value = require("setup").private
+`
+	var first *lua.LFunction
+	for _, value := range []string{"1", "2"} {
+		// The same pack id and path can refer to a new installed revision.
+		p := memPack(t, "module-cache", script, map[string]string{"localdata.lua": "return " + value})
+		r := newRoom(t, p, Options{})
+		if err := r.Load(); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.CheckGlobal("value == " + value); err != nil {
+			t.Fatal(err)
+		}
+		fn, err := r.loadModule("setup")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first != nil && (fn.Proto != first.Proto || fn == first || fn.Env == first.Env) {
+			t.Fatal("expected shared embedded code and independent Lua functions and environments")
+		}
+		first = fn
+	}
+}
+
 func TestRequireFailureIsNotStickyAndResizeUpdatesRoom(t *testing.T) {
 	src := `
 local ok1, err1 = pcall(require, "lib.broken")

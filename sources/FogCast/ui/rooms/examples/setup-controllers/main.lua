@@ -322,7 +322,7 @@ function draw()
     local note_h = #lines * math.floor(small * 1.35) + (compact and 16 or 24)
     gfx.rect(m, y, left_w, note_h, C.raised)
     F.outline(m, y, left_w, note_h, 2, C.divider)
-    S.text(note, m + pad, y + (compact and 8 or 12), left_w - pad * 2, small, F.ink(C.text, C.raised))
+    S.lines(lines, m + pad, y + (compact and 8 or 12), small, F.ink(C.text, C.raised))
 
     local bottom = pad_picture(px + inner, lay.top + inner, pw - inner * 2, math.floor(ph * 0.62), nil)
     local cx, ch = chip("Waiting", px + inner, bottom + inner, compact and 15 or 18, false)

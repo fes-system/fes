@@ -7,11 +7,12 @@ import (
 	"image/draw"
 	_ "image/jpeg"
 	_ "image/png"
-	"path"
+	"io/fs"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 	lua "github.com/yuin/gopher-lua"
 )
 
@@ -22,11 +23,6 @@ const (
 	stdlibPrefix   = "stdlib:"
 	coreIconPrefix = "core-icon:"
 )
-
-var stdlibImageCache struct {
-	mu    sync.Mutex
-	items map[string]*image.RGBA
-}
 
 // Image is a script-visible bitmap handle. Key is "asset:<path>" for pack
 // files and "cover:<gameID>" for catalog artwork the launcher fetches.
@@ -49,6 +45,7 @@ func (im *Image) IsCover() bool { return strings.HasPrefix(im.Key, coverPrefix) 
 func (im *Image) GameID() string { return strings.TrimPrefix(im.Key, coverPrefix) }
 
 func (r *Instance) installImage() *lua.LTable {
+	r.stdlibImages = drawAssets()
 	L := r.L
 	mt := L.NewTypeMetatable(imageTypeName)
 	L.SetField(mt, "__index", L.NewFunction(r.imageIndex))
@@ -59,11 +56,12 @@ func (r *Instance) installImage() *lua.LTable {
 	}))
 	t := L.NewTable()
 	L.SetFuncs(t, map[string]lua.LGFunction{
-		"load":      r.imageLoad,
-		"cover":     r.imageCover,
-		"stdlib":    r.imageStdlib,
-		"core_icon": r.imageCoreIcon,
-		"gradient":  r.imageGradient,
+		"load":            r.imageLoad,
+		"cover":           r.imageCover,
+		"stdlib":          r.imageStdlib,
+		"prefetch_stdlib": r.imagePrefetchStdlib,
+		"core_icon":       r.imageCoreIcon,
+		"gradient":        r.imageGradient,
 	})
 	return t
 }
@@ -184,61 +182,88 @@ func (r *Instance) decodeCoreIcon(key, coreID string) {
 	r.deliver(asyncResult{imageKey: key, img: toRGBA(src)})
 }
 
-// image.stdlib("icons/zx81.png") decodes an embedded stdlib image synchronously
-// using a process-wide decoded cache so built-in icons render on Frame 1.
+// PrepareDrawAssets prepares the shared font metrics and the directory of
+// embedded icons. Menu startup can overlap this with display and input setup.
+// New joins it before any script deadline, even for an installed room's trial.
+func PrepareDrawAssets() {
+	drawAssets()
+}
+
+// Each embedded PNG is decoded once, only if a room uses it. No script
+// path can grow this process-wide table. Handles stay local to a room.
+var drawAssets = sync.OnceValue(func() map[string]func() Image {
+	for _, face := range []gfx.Weight{gfx.WeightRegular, gfx.WeightBold, gfx.WeightPixel, gfx.WeightTerminal} {
+		gfx.MeasureTextWeight("FES", 18, face)
+		gfx.TextHeightWeight(18, face)
+	}
+	icons := make(map[string]func() Image)
+	names, _ := fs.Glob(stdlibFS, "stdlib/icons/*.png")
+	for _, name := range names {
+		key := stdlibPrefix + strings.TrimPrefix(name, "stdlib/")
+		icons[key] = sync.OnceValue(func() Image {
+			im := Image{Key: key, Ready: true, requested: true}
+			rgba, err := decodeStdlibImage(name)
+			if err != nil {
+				im.Err = err.Error()
+			} else {
+				im.Img = rgba
+				im.W, im.H = rgba.Bounds().Dx(), rgba.Bounds().Dy()
+			}
+			return im
+		})
+	}
+	return icons
+})
+
+// image.prefetch_stdlib(path) declares an icon during room load. Only
+// embedded images can be requested, at most once each. Load finishes
+// these decodes between the last load callback and the first frame.
+func (r *Instance) imagePrefetchStdlib(L *lua.LState) int {
+	clean, err := cleanPackPath(L.CheckString(1))
+	if err != nil {
+		L.ArgError(1, err.Error())
+	}
+	if !r.loaded {
+		key := stdlibPrefix + clean
+		if decode := r.stdlibImages[key]; decode != nil {
+			if r.prefetch == nil {
+				r.prefetch = make(map[string]func() Image)
+			}
+			r.prefetch[key] = decode
+		}
+	}
+	return 0
+}
+
+// image.stdlib("icons/zx81.png") returns a ready handle on frame one.
 func (r *Instance) imageStdlib(L *lua.LState) int {
-	rel := L.CheckString(1)
-	clean, err := cleanPackPath(rel)
+	clean, err := cleanPackPath(L.CheckString(1))
 	if err != nil {
 		L.ArgError(1, err.Error())
 	}
 	im, ud := r.handle(L, stdlibPrefix+clean)
 	if !im.requested {
-		im.requested = true
-		rgba, loadErr := loadStdlibImage(clean)
-		if loadErr != nil {
-			im.Ready = true
-			im.Err = loadErr.Error()
+		if decode := r.stdlibImages[im.Key]; decode != nil {
+			*im = decode()
 		} else {
-			im.Img = rgba
-			im.W = rgba.Bounds().Dx()
-			im.H = rgba.Bounds().Dy()
-			im.Ready = true
+			im.requested, im.Ready = true, true
+			im.Err = fmt.Sprintf("no embedded image %q", clean)
 		}
 	}
 	L.Push(ud)
 	return 1
 }
 
-func loadStdlibImage(clean string) (*image.RGBA, error) {
-	stdlibImageCache.mu.Lock()
-	if cached := stdlibImageCache.items[clean]; cached != nil {
-		stdlibImageCache.mu.Unlock()
-		return cached, nil
-	}
-	stdlibImageCache.mu.Unlock()
-
-	data, err := readPackFile(stdlibFS, path.Join("stdlib", clean), maxAssetBytes)
+func decodeStdlibImage(name string) (*image.RGBA, error) {
+	data, err := readPackFile(stdlibFS, name, maxAssetBytes)
 	if err != nil {
 		return nil, err
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("decode %s: %w", clean, err)
+		return nil, fmt.Errorf("decode %s: %w", name, err)
 	}
-	rgba := toRGBA(src)
-
-	stdlibImageCache.mu.Lock()
-	if stdlibImageCache.items == nil {
-		stdlibImageCache.items = make(map[string]*image.RGBA)
-	}
-	if existing := stdlibImageCache.items[clean]; existing != nil {
-		rgba = existing
-	} else {
-		stdlibImageCache.items[clean] = rgba
-	}
-	stdlibImageCache.mu.Unlock()
-	return rgba, nil
+	return toRGBA(src), nil
 }
 
 func (r *Instance) decodeAsset(key, clean string) {

@@ -298,6 +298,10 @@ chains of small rects (see `widgets.nodemap`).
 goroutine. `image.cover(game_id) -> img` asks the launcher for the catalog
 cover. `image.stdlib("icons/x.png") -> img` synchronously returns a cached handle
 for an embedded stdlib PNG (used by built-in rooms for v1 family icons).
+`image.prefetch_stdlib("icons/x.png")` in the main chunk or `load()` asks
+the engine to decode that icon before the first frame. Requests for the
+same embedded icon coalesce. Missing icons and requests after load are
+ignored. Use `image.stdlib` to get the handle and check its error.
 `image.core_icon(core_id, icon) -> img` decodes the icon an installed core's
 catalog entry names, as the kit downloaded it when it recorded the core; pass
 the row's `icon` digest so a changed icon gets a fresh handle. A core whose icon
@@ -695,8 +699,8 @@ bin/fogcast-tenfoot -api http://127.0.0.1:8787 -home rooms
 | limit | default |
 | --- | --- |
 | `load()` and the file body | 250 ms |
-| `update` + `draw` per tick | 6 ms each |
-| input / pointer / resume callbacks | 4 ms |
+| `update` and `draw` per tick | 12 ms soft, 48 ms hard each |
+| input / pointer / resume callbacks | 8 ms soft, 32 ms hard each |
 | display-list ops per frame | 4096 (also hit regions) |
 | decoded image pixels per room | 16 M |
 | games per `library.query` | 2000 |
