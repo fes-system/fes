@@ -4,6 +4,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     input logic [22:0] region_base,
     input logic [3:0] render_context,
     input logic six_words, feed_presort, full_color_range,
+    input logic [4:0] stride_32,
     input logic [26:0] background_tag,
     input logic [31:0] background_depth,
     output logic valid,
@@ -51,6 +52,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     logic [5:0] mask_bits;
     logic six, presort, last_region, no_writeout;
     logic [31:0] isp,tsp,tcw;
+    logic [4:0] texture_stride;
     logic [2:0][31:0] colors;
     logic signed [2:0][31:0] x,y;
     logic [2:0] wide_x, wide_y;
@@ -212,8 +214,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // alpha leaves RGB unchanged. Table fog also preserves alpha.
     wire unity_add = list_word == 3 && tsp[31:24] == 8'h24;
     wire keep_color = list_word == 3 && tsp[31:24] == 8'h04;
-    // Bits 78:72 retain the palette enable and bank. Bit 26 of a
-    // paletted TCW selects the bank, never linear addressing.
+    // Bits 78:72 retain the palette enable and bank. Linear textures
+    // reuse bits 76:72 for the selected pitch in units of 32 texels.
     // Alternate the facing for odd triangles of the original strip,
     // even if the tile mask or the sort skipped intervening triangles.
     // 84:83 retains the TSP shading instruction. 82 and 81 select
@@ -423,6 +425,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 origin <= {render_context[2:0],20'd0};
                 six <= six_words;
                 presort <= feed_presort;
+                texture_stride <= stride_32;
                 bg_enabled <= 0;
                 bg_z <= background_depth;
                 word_ptr <= {render_context[2:0],20'd0} + {background_tag[23:3],2'b00};
@@ -495,7 +498,13 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 case (header_word)
                     0: isp <= rdata;
                     1: tsp <= rdata;
-                    default: tcw <= rdata;
+                    default: begin
+                        tcw <= rdata;
+                        // StrideSel overlaps the palette bank. Resolve it
+                        // only for linear, non-indexed textures.
+                        if (!rdata[29] && rdata[26] && rdata[25])
+                            tcw[25:21] <= texture_stride;
+                    end
                 endcase
                 word_ptr <= word_ptr + 4;
                 header_word <= header_word + 1'b1;

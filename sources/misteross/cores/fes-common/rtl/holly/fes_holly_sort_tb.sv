@@ -53,6 +53,7 @@ module fes_holly_sort_tb;
     logic [1:0] unused_uv_half;
     wire unused_regular_bilinear;
     fes_holly_region #(.TAG_LANES(4)) dut(
+        .stride_32(5'd0),
         .full_color_range(1'b1), .regular_bilinear(unused_regular_bilinear),
         .uv_half(unused_uv_half),
         .batch_line_available(1'b0), .batch_snoop(1'b0), .batch_snoop_line(18'd0), .batch_allow_hit(1'b0),

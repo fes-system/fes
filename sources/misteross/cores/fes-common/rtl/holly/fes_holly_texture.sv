@@ -410,14 +410,23 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
         return {direct_word_base + {2'b0,offset},idx[1:0]};
     endfunction
 
-    function automatic logic [19:0] texture_index(input logic [9:0] x, y);
+    function automatic logic [19:0] twiddled_index(input logic [9:0] x, y);
         logic [19:0] interleaved;
         logic [9:0] major;
         for (int i = 0; i < 10; ++i)
             interleaved[2*i+:2] = {x[i] & minor_mask[i], y[i] & minor_mask[i]};
         major = width_log > height_log ? x : y;
-        return linear_texture ? ((20'(y) << width_log) | 20'(x)) :
-               interleaved | (20'(major) >> minor_log << {minor_log, 1'b0});
+        return interleaved | (20'(major) >> minor_log << {minor_log, 1'b0});
+    endfunction
+
+    // A linear row spans at least eight texels. Zero selects the natural
+    // width. Only address generation uses the pitch, after UV wrapping.
+    wire [7:0] pitch_eights = |palette_bank[4:0] ? {1'b0, palette_bank[4:0], 2'b0}
+                                               : 8'd1 << material[57:55];
+    function automatic logic [19:0] texture_index(input logic [9:0] x, y);
+        (* multstyle = "dsp" *) logic [16:0] row;
+        row = y * pitch_eights;
+        return linear_texture ? {row + {10'd0, x[9:3]}, x[2:0]} : twiddled_index(x, y);
     endfunction
 
     function automatic logic [19:0] sample_coord(input logic signed [17:0] uv, input logic [3:0] size_log, input logic half_axis);
@@ -885,7 +894,7 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     wire [9:0] vq_v = wrap_coord(sample_v + 15'(address_tap[1]), fetch_vm, fetch_h, clamp_v, flip_v);
     wire same_vq_column = vq_u[9:1] == right_u[9:1];
     wire same_vq_row = vq_v[9:1] == lower_v[9:1];
-    wire [19:0] vq_index = fetch_token_local ? square_index(vq_u,vq_v) : texture_index(vq_u, vq_v);
+    wire [19:0] vq_index = fetch_token_local ? square_index(vq_u,vq_v) : twiddled_index(vq_u, vq_v);
     wire [22:0] vq_next_index_byte = following_vq_base + {5'b0,vq_index[19:2]};
     // The slot supplies the low address bits. Include the texture's
     // codebook base in the tag because aliasing textures can use the same

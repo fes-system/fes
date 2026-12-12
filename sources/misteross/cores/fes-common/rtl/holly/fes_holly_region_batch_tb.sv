@@ -70,7 +70,7 @@ module fes_holly_region_batch_tb;
         .full_color_range(1'b1), .regular_bilinear,
         .uv_half(uv_half),
         .clk,.reset,.start,.region_base(scene_region_base),.render_context(4'd0),
-        .six_words(1'b1),.feed_presort(global_presort),.background_tag(27'd0),.background_depth(32'd0),
+        .stride_32(5'd0),.six_words(1'b1),.feed_presort(global_presort),.background_tag(27'd0),.background_depth(32'd0),
         .valid,.address,.ready,.rdata,.clear_tile,.draw,.write_tile,.done,.fault,
         .clear_argb,.clear_depth,.visibility,.resolve,.sorted_translucent,.punch_through,
         .repeat_decoded,.fog_mode,.mip_d_adjust,.primitive_tag,.raster_idle(1'b1),

@@ -28,6 +28,8 @@ module fes_holly_texture_tb;
     logic format_test = 0, linear_layout = 0, uniform_texel = 0;
     logic expect_clamp_fault = 0;
     logic [15:0] format_texel;
+    logic check_video_row = 0;
+    logic [28:0] video_row;
     logic overlap_test = 0;
     logic [15:0] first_order[32][32];
     int shaded_winners = 0, tag_reads = 0;
@@ -95,7 +97,10 @@ module fes_holly_texture_tb;
                 shaded_winners <= shaded_winners + 1;
             end
             if (texture_valid && texture_ready) begin
-                if (overlap_test) begin
+                if (check_video_row) begin
+                    assert (texture_address == video_row)
+                        else $fatal(1, "YUV422 line %h expected %h", texture_address, video_row);
+                end else if (overlap_test) begin
                     assert (texture_address == 29'h0400_0100);
                 end else if (format_test) begin
                     assert (texture_address == (linear_layout ? 29'h0400_0140 : 29'h0400_0180));
@@ -188,6 +193,44 @@ module fes_holly_texture_tb;
         assert (reads == previous_reads + 1 && primitive_count == 1 && pixels[1][1] == expected_pixel)
             else $fatal(1, "layout %d format %d texel %h got %h expected %h",
                         linear, fmt, texel, pixels[1][1], expected_pixel);
+    endtask
+
+    task automatic check_video_pitch(input bit selected);
+        // Every vertex samples row four of a 512 by 8 YUV422 texture.
+        // Check the cache line at every read and the decoded grey pixel.
+        list_init = 1;
+        texture_invalidate = 1;
+        check_video_row = 1;
+        uniform_texel = 1;
+        format_texel = 16'h8080;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        packet('{32'h808c000a, 32'hc8800000, 32'h208000f0,
+                 selected ? 32'h1e000020 : 32'h1c000020, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 32'h3f000000, '1, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, 0, 32'h3f000000, '1, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 32'h3f000000, '1, 0});
+        packet('{default:0});
+        reg_write('h39, 10);
+        video_row = 29'h04000100 + (selected ? 320 : 512) * 8;
+        start = 1;
+        @(negedge clk);
+        start = 0;
+        reg_write('h39, 0);
+        wait (frame_done);
+        @(negedge clk);
+        assert (pixels[1][1] == 16'h8410)
+            else $fatal(1, "YUV422 pitch selection %b produced %h", selected, pixels[1][1]);
+        video_row = 29'h04000100 + 512 * 8;
+        texture_invalidate = 1;
+        @(negedge clk);
+        texture_invalidate = 0;
+        render_frame();
+        assert (pixels[1][1] == 16'h8410)
+            else $fatal(1, "Zero pitch did not restore natural width");
+        check_video_row = 0;
+        uniform_texel = 0;
     endtask
 
     task automatic check_split_intensity_and_additive();
@@ -666,6 +709,8 @@ module fes_holly_texture_tb;
             check_direct_format(layout_index[0], 0, 16'h7fff, 16'hffff, 1);
             check_direct_format(layout_index[0], 2, 16'hacf3, 16'h8544);
         end
+        check_video_pitch(1);
+        check_video_pitch(0);
         check_split_intensity_and_additive();
         check_mirrored_uv_range();
         check_visibility(0);

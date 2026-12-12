@@ -99,7 +99,9 @@ module fes_holly_texture_stream_tb;
         logic [15:0] word_at;
         x = wrap(column, 1 << dw, material[59], material[61]);
         y = wrap(row, 1 << dh, material[58], material[60]);
-        if (linear_texture) texel = (y << dw) + x;
+        if (linear_texture && texture_format == 3 && palette_bank[4:0] != 0)
+            texel = y * 32 * int'(palette_bank[4:0]) + x;
+        else if (linear_texture) texel = (y << dw) + x;
         else begin
             minor = dw < dh ? dw : dh;
             upper = dw > dh ? x : y;
@@ -311,7 +313,7 @@ module fes_holly_texture_stream_tb;
             @(negedge clk);
         end
         palette_wstrb = 0;
-        for (int batch = 0; batch <= 498; ++batch) begin
+        for (int batch = 0; batch <= 506; ++batch) begin
             int start_cycle;
             test_batch = batch;
             uv_half = 0;
@@ -485,7 +487,7 @@ module fes_holly_texture_stream_tb;
             if (batch >= 479) begin
                 indexed_texture = batch < 495;
                 palette_format = 2'((batch-479)/4);
-                palette_bank = 6'h35;
+                palette_bank = indexed_texture ? 6'h35 : 0;
                 texture_format = !indexed_texture ? 3 : batch[1] ? 1 : 2;
                 linear_texture = !indexed_texture && batch[1];
                 material = {batch[0],4'b0,3'd2,3'd1,32'hffffffff,20'h0555};
@@ -495,6 +497,20 @@ module fes_holly_texture_stream_tb;
                 packed_gouraud = 0;
                 u = {18'd757,18'd2652,18'd335};
                 v = {18'd5524,18'd1633,18'd17};
+            end
+            // Point and bilinear pairs. Exercise the minimum, movie and
+            // maximum nonzero pitches and a 1024-wide natural layout.
+            if (batch >= 499) begin
+                linear_texture = 1;
+                case (batch)
+                    499,500: palette_bank = 1;
+                    501,502: palette_bank = 10;
+                    503,504: palette_bank = 31;
+                    default: palette_bank = 0;
+                endcase
+                material[57:52] = batch <= 502 ? {3'd6,3'd5} : {3'd7,3'd7};
+                u = {-18'sd1835,18'sd16601,18'sd10175};
+                v = {18'sd16383,-18'sd45,18'sd15424};
             end
             for (int n = 0; n < SAMPLES; ++n) begin
                 for (int i = 0; i < 3; ++i)

@@ -82,6 +82,7 @@ module fes_holly_frame #(
     logic [2:0] submit_context, active_context;
     logic dither, pending_dither, active_dither;
     logic feed_presort, pending_feed_presort;
+    logic [4:0] texture_stride, pending_texture_stride;
     logic six_words,pending_six,continuation,continue_pending;
     logic [7:0] alpha_ref, pending_alpha_ref, active_alpha_ref;
     logic [23:0] fog_rgb, pending_fog_rgb, active_fog_rgb;
@@ -229,6 +230,7 @@ module fes_holly_frame #(
     fes_holly_region #(.TILES_X(TILES_X), .TILES_Y(TILES_Y), .TAG_LANES(4)) regions (
         .clk,.reset(reset || isp_reset),.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
         .full_color_range(active_full_range),
+        .stride_32(pending_texture_stride),
         .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(external_region || local_region),
         .rdata(local_region ? cached_word : scene_rdata),
         .batch_line_available(region_line_available), .batch_snoop(region_snoop),
@@ -333,6 +335,7 @@ module fes_holly_frame #(
             defer_list_clear <= 0;
             six_words <= 0;
             feed_presort <= 0;
+            texture_stride <= 0;
             dither <= 0;
             background_tag <= 0;
             background_depth <= 0;
@@ -358,6 +361,7 @@ module fes_holly_frame #(
                 7'h2e: fog_density <= reg_data[15:0];
                 7'h2f: clamp_max_full <= &reg_data;
                 7'h30: clamp_min_zero <= reg_data == 0;
+                7'h39: texture_stride <= reg_data[4:0];
                 7'h42: palette_format <= reg_data[1:0];
                 7'h47: alpha_ref <= reg_data[7:0];
                 7'h49: programmed.ol_base <= reg_data[22:0];
@@ -377,6 +381,7 @@ module fes_holly_frame #(
                 pending_background_depth <= background_depth;
                 pending_six <= six_words;
                 pending_feed_presort <= feed_presort;
+                pending_texture_stride <= texture_stride;
                 pending_dither <= dither;
                 pending_alpha_ref <= alpha_ref;
                 pending_fog_rgb <= fog_rgb;

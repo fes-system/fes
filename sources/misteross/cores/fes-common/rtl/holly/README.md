@@ -180,6 +180,12 @@ of 16 or 256 entries from the mirrored 1,024-word palette. PAL_RAM_CTRL
 selects ARGB1555, RGB565, ARGB4444 or ARGB8888. YUV422 takes luma from
 each pixel and shares chroma across horizontal pairs. Both paths expand
 each tap to ARGB before filtering.
+For linear YUV422 with StrideSel set, STARTRENDER captures TEXT_CONTROL[4:0]
+as the row pitch in units of 32 texels. A zero value or a clear StrideSel
+uses the natural width. UV scaling, wrapping and clamping still use the
+texture dimensions. This lets a movie use 320-pixel rows within a nominal
+512-pixel texture. On indexed textures the same TCW bits select the palette.
+
 For twiddled VQ textures it reads the index then the selected codebook
 halfword through the same coherent cache. Bilinear taps within one wrapped
 2×2 block share the index lookup and gather all four codebook lanes at once.

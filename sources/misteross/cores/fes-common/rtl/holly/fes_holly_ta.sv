@@ -195,8 +195,8 @@ module fes_holly_ta (
     wire texture_object = (words[0][6:0] inside {7'h08, 7'h09, 7'h0a, 7'h0b,
                                                  7'h0e, 7'h0f, 7'h28, 7'h2a, 7'h2b}) ||
                           (words[0][6:3] inside {4'b0011, 4'b0111}) || words[0][6:2] == 5'b01011;
-    // Palette selectors overlap scan order and stride. These formats and
-    // YUV422 currently use uncompressed, non-mipmapped images only.
+    // Palette selectors overlap scan order and stride. Linear YUV422
+    // may use StrideSel. Neither format admits compression or mipmaps.
     wire indexed_texture = words[3][29:27] inside {3'd5,3'd6} && words[3][31:30] == 0;
     wire yuv_texture = words[3][29:27] == 3'd3 && words[3][31:30] == 0;
     wire direct_texture = words[3][29:27] <= 3'd2 && (!(|words[3][31:30]) || !words[3][26]);
@@ -222,7 +222,8 @@ module fes_holly_ta (
                           (!sprite_header || !words[1][28]) && !words[1][26] &&
                           words[2][14:13] <= 1 && (!decal || list == 0 ||
                                (list == 2 && words[2][31:24] inside {8'h94, 8'h84})) &&
-                          (indexed_texture || ((yuv_texture || direct_texture) && words[3][25:21] == 0));
+                          (indexed_texture || ((yuv_texture || direct_texture) && words[3][24:21] == 0 &&
+                              (!words[3][25] || (yuv_texture && words[3][26]))));
     assign intensity_color[31:24] = face_color[31:24];
     assign intensity_offset[31:24] = face_offset[31:24];
     for (genvar lane = 0; lane < 3; ++lane) begin : intensity
