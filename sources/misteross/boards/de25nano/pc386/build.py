@@ -480,6 +480,44 @@ def record_parameters(root, model=None):
     return parameters
 
 
+# Where machine_netlist stages its derived sources, relative to the checkout's
+# sources/misteross.
+ELABORATION = "build/de25-pc386/elaboration"
+
+
+def elaborate(root, yosys, staged, sources, *, top, includes, parameters):
+    """Write staged ({name: bytes}) into root/ELABORATION and elaborate top from sources with the seal's
+    Yosys program, run in root; the netlist's bytes.
+
+    Yosys's names follow the paths it is given: a function's result wire carries
+    its file's path (DeanoC/yosys#80) and the module keeps a src attribute. Every
+    path it is given is relative to root, so the checkout's location never
+    reaches the netlist: the same sources elaborate to the same bytes in any
+    checkout, which an RBF reproduction, the envelope fits and a fit seed need.
+    The staging directory is shared within a checkout, so it is held under a lock.
+    """
+    root = Path(root)
+    paths = [*sources, *includes]
+    if any(Path(path).is_absolute() for path in paths):
+        raise ValueError("the elaboration's sources and includes must be relative to the checkout")
+    work = root / ELABORATION
+    work.parent.mkdir(parents=True, exist_ok=True)
+    netlist = f"{ELABORATION}/{top}.v"
+    program = yosys_netlist.program(yosys_netlist.SEAL, top=top, sources=sources, includes=includes,
+                                    parameters=parameters, netlist=netlist)
+    with open(work.parent / "elaboration.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir()
+        for name, data in staged.items():
+            (work / name).write_bytes(data)
+        yosys_netlist.run(yosys, program, cwd=root, program_file=work / "machine.ys", log=work / "yosys.log")
+        log = (work / "yosys.log").read_text(errors="replace")
+        if "implicitly declared" in log:
+            raise ValueError("the seal's Yosys reported implicit declarations (DeanoC/yosys#79)")
+        return (root / netlist).read_bytes()
+
+
 def machine_netlist(sources, derived_files, model=None, cpu=None):
     """The derived pc386_system as the pc386 lock's Yosys elaborates it (SEAL).
 
@@ -494,45 +532,28 @@ def machine_netlist(sources, derived_files, model=None, cpu=None):
         raise ValueError("the 486DX, and only it, elaborates the i486DX's CPU")
     sealer.check_rom(root)
     yosys = FRONT_END or authenticate_front_end()
-    # Yosys's auto-generated names follow every path it is given (the derived
-    # sources, the program, the log, the netlist; DeanoC/yosys#80), so it runs
-    # at one fixed path, held under a lock: a revision always elaborates to the
-    # same bytes, which an RBF reproduction and the envelope fits need.
-    work = root / "build/de25-pc386/elaboration"
-    work.parent.mkdir(parents=True, exist_ok=True)
-    with open(work.parent / "elaboration.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        shutil.rmtree(work, ignore_errors=True)
-        work.mkdir()
-        swap = {}
-        by_name = {Path(path).name: path for path in sealer.MACHINE_SOURCES}
-        added = []
-        for name, data in derived_files.items():
-            (work / name).write_bytes(data)
-            if name in by_name:
-                swap[by_name[name]] = str(work / name)
-            else:
-                added.append(str(work / name))
-        if cpu is not None:
-            # The 486DX: its derived CPU (written under fes_i386_cpu.sv's name) and the forks in place of
-            # the integer core's files.
-            (work / Path(dx.CPU_UPSTREAM).name).write_bytes(cpu)
-            replaced = dx.cpu_sources(yosys_netlist.CPU_SOURCES, str(work / Path(dx.CPU_UPSTREAM).name))
-            swap.update({old: new for old, new in zip(yosys_netlist.CPU_SOURCES, replaced) if old != new})
-        drop = {"cores/fes-pc386/rtl/pc386_disk.sv"} if "pc386_de25_ata_paged.sv" in derived_files else set()
-        if "pc386_presenter.sv" not in derived_files:
-            drop |= {"cores/fes-pc386/rtl/pc386_presenter.sv", "cores/fes-pc386/rtl/pc386_snapshot.sv"}
-        machine = tuple(swap.get(path, path) for path in sealer.MACHINE_SOURCES if path not in drop) + tuple(added)
-        netlist = work / "pc386_system.v"
-        includes = (*sealer.INCLUDE_DIRS, "boards/de25nano/pc386/generated")
-        program = yosys_netlist.program(yosys_netlist.SEAL, top=sealer.MACHINE_TOP, sources=machine,
-                                        includes=includes, parameters=machine_parameters(model),
-                                        netlist=netlist.as_posix())
-        yosys_netlist.run(yosys.path, program, cwd=root, program_file=work / "machine.ys", log=work / "yosys.log")
-        log = (work / "yosys.log").read_text(errors="replace")
-        if "implicitly declared" in log:
-            raise ValueError("the seal's Yosys reported implicit declarations (DeanoC/yosys#79)")
-        data = netlist.read_bytes()
+    swap = {}
+    by_name = {Path(path).name: path for path in sealer.MACHINE_SOURCES}
+    added = []
+    staged = dict(derived_files)
+    for name in derived_files:
+        if name in by_name:
+            swap[by_name[name]] = f"{ELABORATION}/{name}"
+        else:
+            added.append(f"{ELABORATION}/{name}")
+    if cpu is not None:
+        # The 486DX: its derived CPU (written under fes_i386_cpu.sv's name) and the forks in place of
+        # the integer core's files.
+        staged[Path(dx.CPU_UPSTREAM).name] = cpu
+        replaced = dx.cpu_sources(yosys_netlist.CPU_SOURCES, f"{ELABORATION}/{Path(dx.CPU_UPSTREAM).name}")
+        swap.update({old: new for old, new in zip(yosys_netlist.CPU_SOURCES, replaced) if old != new})
+    drop = {"cores/fes-pc386/rtl/pc386_disk.sv"} if "pc386_de25_ata_paged.sv" in derived_files else set()
+    if "pc386_presenter.sv" not in derived_files:
+        drop |= {"cores/fes-pc386/rtl/pc386_presenter.sv", "cores/fes-pc386/rtl/pc386_snapshot.sv"}
+    machine = tuple(swap.get(path, path) for path in sealer.MACHINE_SOURCES if path not in drop) + tuple(added)
+    data = elaborate(root, yosys.path, staged, machine, top=sealer.MACHINE_TOP,
+                     includes=(*sealer.INCLUDE_DIRS, "boards/de25nano/pc386/generated"),
+                     parameters=machine_parameters(model))
     # As every Agilex 5 fit of this netlist prepares it (fit_i386_device): M20K
     # where the RTL names Cyclone V's M10K, and no bare attribute repeated beside
     # its valued form, which Quartus Pro 26.3 refuses (Error 22074).
