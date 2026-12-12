@@ -4,14 +4,12 @@ import (
 	"context"
 	"fmt"
 	"github.com/fes-system/fes/sources/software/internal/testwait"
-	"math"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 type loadingSystemsServices struct {
@@ -577,23 +575,4 @@ func assertRowContrast(t *testing.T, frame Frame) {
 	if rows == 0 && !strings.Contains(frameText(frame), "No prepared") {
 		t.Fatal("no row text to check")
 	}
-}
-
-func contrastRatio(a, b gfx.Color) float64 {
-	la, lb := relativeLuminance(a), relativeLuminance(b)
-	if la < lb {
-		la, lb = lb, la
-	}
-	return (la + 0.05) / (lb + 0.05)
-}
-
-func relativeLuminance(c gfx.Color) float64 {
-	channel := func(v uint8) float64 {
-		s := float64(v) / 255
-		if s <= 0.04045 {
-			return s / 12.92
-		}
-		return math.Pow((s+0.055)/1.055, 2.4)
-	}
-	return 0.2126*channel(c.R) + 0.7152*channel(c.G) + 0.0722*channel(c.B)
 }

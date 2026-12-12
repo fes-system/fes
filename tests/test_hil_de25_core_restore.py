@@ -329,12 +329,32 @@ class De25RestoreRecheckTests(unittest.TestCase):
         self.assertIn("repeating Stop and baseline activation once", log)
         self.assertEqual(verdict, "FAIL\n")
 
-    def test_reboot_is_not_rechecked(self) -> None:
+    def test_reboot_during_run_rerecords_boot_and_releases(self) -> None:
+        # A clean Linux reboot changes only boot_id. That must not take the kit
+        # out of dispatch, and the saved baseline moves to the new boot.
         result, ledger, log, verdict = self.run_segment(
             self.epilogue(), kit_state(), [kit_state(boot_id="boot-2"), kit_state()])
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("failed: after_boot_id", ledger)
+        self.assertEqual(result.returncode, 0, result.stderr + log)
+        self.assertIn("KIT D25 FREE (baseline verified)", ledger)
+        self.assertNotIn("RESTORE_INCOMPLETE", ledger)
         self.assertNotIn("re-check ", log)
+        self.assertIn("baseline boot ID re-recorded by PR 2246", ledger)
+        self.assertIn("boot-1 -> boot-2", ledger)
+        self.assertEqual(self.record["boot_id"], "boot-2")
+        self.assertEqual(self.record["baseline_state_sha256"], kit_state(boot_id="boot-2")["native_sha256"])
+        self.assertEqual(len(self.backups), 1)
+        self.assertEqual(verdict, "PASS\n")
+
+    def test_reboot_with_native_drift_stays_blocked(self) -> None:
+        changed = NATIVE.replace("boot_id=boot-1", "boot_id=boot-2").replace("kernel=6.1", "kernel=6.2")
+        result, ledger, log, verdict = self.run_segment(
+            self.epilogue(), kit_state(), [kit_state(boot_id="boot-2", native=changed)])
+        self.assertEqual(result.returncode, 1, result.stderr + log)
+        self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
+        self.assertNotIn("re-check ", log)
+        self.assertNotIn("re-recorded", ledger)
+        self.assertEqual(self.record["boot_id"], "boot-1")
+        self.assertEqual(self.backups, [])
         self.assertEqual(verdict, "FAIL\n")
 
     def test_reboot_alone_rerecords_boot_id_and_continues(self) -> None:
@@ -375,7 +395,8 @@ class De25RestoreRecheckTests(unittest.TestCase):
         self.assert_blocked_without_rerecord(kit_state(boot_id="boot-2", lease="held"), "before_lease_free")
 
     def test_reboot_with_a_core_running_blocks(self) -> None:
-        self.assert_blocked_without_rerecord(kit_state(boot_id="boot-2", core="fes.zx81"), "before_boot_id")
+        self.assert_blocked_without_rerecord(kit_state(boot_id="boot-2", core="fes.zx81"),
+                                             "kit is not idle at the MENU")
 
     def test_boot_line_disagreeing_with_snapshot_blocks(self) -> None:
         self.assert_blocked_without_rerecord(kit_state(boot_id="boot-2", native=NATIVE), "before_boot_id")

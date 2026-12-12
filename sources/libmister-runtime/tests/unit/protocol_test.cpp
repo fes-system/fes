@@ -1905,11 +1905,77 @@ void TestCpuHdmiProtocolParsingAndEncoding()
 	assert(encoded.find("\"frames_presented\":42") != std::string::npos);
 }
 
+void TestHdmiPrShellProtocolParsingAndEncoding()
+{
+	Request parsed;
+	assert(Parse(R"({"protocol":2,"operation":"hdmi_pr_shell_status"})", &parsed).ok());
+	assert(parsed.operation == Operation::hdmi_pr_shell);
+	assert(parsed.hdmi_pr_shell.action == mister::HdmiPrShellAction::status);
+
+	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_status","extra":1})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_start"})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_start","bundle_path":"relative/path"})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_start","package_id":"not-hex"})", ErrorCode::invalid_request);
+
+	assert(Parse(R"({"protocol":2,"operation":"hdmi_pr_shell_start","bundle_path":"/tmp/pr-shell"})", &parsed).ok());
+	assert(parsed.operation == Operation::hdmi_pr_shell);
+	assert(parsed.hdmi_pr_shell.action == mister::HdmiPrShellAction::start);
+	assert(parsed.hdmi_pr_shell.bundle_path == "/tmp/pr-shell");
+	assert(parsed.hdmi_pr_shell.package_id.empty());
+
+	const std::string pkg_hex(64, 'a');
+	assert(Parse(std::string(R"({"protocol":2,"operation":"hdmi_pr_shell_start","package_id":")") + pkg_hex + "\"}", &parsed).ok());
+	assert(parsed.hdmi_pr_shell.action == mister::HdmiPrShellAction::start);
+	assert(parsed.hdmi_pr_shell.bundle_path.empty());
+	assert(parsed.hdmi_pr_shell.package_id == pkg_hex);
+
+	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"bad persona"})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"zx81","requires_hps_window":"yes"})", ErrorCode::invalid_request);
+
+	assert(Parse(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"486sx","requires_hps_window":true})", &parsed).ok());
+	assert(parsed.operation == Operation::hdmi_pr_shell);
+	assert(parsed.hdmi_pr_shell.action == mister::HdmiPrShellAction::switch_persona);
+	assert(parsed.hdmi_pr_shell.persona == "486sx");
+	assert(parsed.hdmi_pr_shell.requires_hps_window);
+
+	assert(Parse(R"({"protocol":2,"operation":"hdmi_pr_shell_stop_to_idle"})", &parsed).ok());
+	assert(parsed.hdmi_pr_shell.action == mister::HdmiPrShellAction::stop_to_idle);
+	assert(Parse(R"({"protocol":2,"operation":"hdmi_pr_shell_shutdown"})", &parsed).ok());
+	assert(parsed.hdmi_pr_shell.action == mister::HdmiPrShellAction::shutdown);
+
+	Status current;
+	mister::HdmiPrShellStatus shell;
+	shell.supported = true;
+	shell.active = true;
+	shell.scanout_active = true;
+	shell.window_open = true;
+	shell.core_running = true;
+	shell.active_persona_id = 0xc0030003u;
+	shell.observed_caps = 0x3109u;
+	shell.hot_swap_count = 3;
+	shell.build_id = "b8945449396e8f537747ebbf29d00108";
+	shell.control_build_id = "fbd02415e0fcabcdf0bd290d81aadb20";
+	shell.package_id = pkg_hex;
+	shell.signature_key_id = "0123456789abcdef";
+	shell.active_persona = "486sx";
+	shell.active_core_id = "fes.pc386";
+	shell.personas = {"idle", "zx81", "486sx"};
+	const auto encoded = mister::daemon::EncodeResponse(
+		2, true, current, "test", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &shell);
+	assert(encoded.find("\"hdmi_pr_shell\":{\"supported\":true,\"active\":true,\"poisoned\":false") != std::string::npos);
+	assert(encoded.find("\"active_persona_id\":3221422083") != std::string::npos);
+	assert(encoded.find("\"observed_caps\":12553") != std::string::npos);
+	assert(encoded.find("\"package_id\":\"" + pkg_hex + "\"") != std::string::npos);
+	assert(encoded.find("\"signature_key_id\":\"0123456789abcdef\"") != std::string::npos);
+	assert(encoded.find("\"personas\":[\"idle\",\"zx81\",\"486sx\"]") != std::string::npos);
+}
+
 int main(int argc, char** argv)
 {
  TestDreamcastWipProtocol();
  TestNativeCaptureProtocol();
  TestCpuHdmiProtocolParsingAndEncoding();
+ TestHdmiPrShellProtocolParsingAndEncoding();
  TestMediaDataRecordProtocol();
  TestDeveloperPartsProtocol();
  TestLibraryDiskProtocol();

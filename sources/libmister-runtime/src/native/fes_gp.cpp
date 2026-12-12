@@ -251,9 +251,11 @@ std::string WordEvidence(std::size_t index, std::uint16_t value)
 FesGp::FesGp(Mmio& mmio, Clock& clock, FesGpTransport transport)
 	: mmio_(mmio), clock_(clock), transport_(transport),
 	  command_address_(transport == FesGpTransport::de25_computer ?
-		FesDe25ComputerGpoOffset : generated::kFpgaGpoAddress),
+		FesDe25ComputerGpoOffset :
+		transport == FesGpTransport::de25_pr_bridge ? 0x00u : generated::kFpgaGpoAddress),
 	  response_address_(transport == FesGpTransport::de25_computer ?
-		FesDe25ComputerGpiOffset : generated::kSpiGpiAddress) {}
+		FesDe25ComputerGpiOffset :
+		transport == FesGpTransport::de25_pr_bridge ? 0x04u : generated::kSpiGpiAddress) {}
 
 void FesGp::BeginSession()
 {
@@ -310,7 +312,8 @@ Error FesGp::Realign(std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!poisoned_) return {};
-	if (transport_ == FesGpTransport::de25_computer)
+	if (transport_ == FesGpTransport::de25_computer ||
+		transport_ == FesGpTransport::de25_pr_bridge)
 		return Io("FES GP DE25 transport uncertainty requires a new hardware context");
 	if (clock_.NowMs() >= deadline)
 		return Io("FES GP exchange deadline exceeded");
@@ -419,6 +422,8 @@ Error FesGp::Exchange(std::uint8_t opcode, std::uint8_t index,
 		EncodeField(argument, FesGpArgumentMask);
 	if (transport_ == FesGpTransport::de25_computer)
 		return ExchangeDe25(fields, exchange_deadline, response);
+	if (transport_ == FesGpTransport::de25_pr_bridge)
+		return ExchangeDe25PrBridge(fields, exchange_deadline, response);
 	const std::uint32_t settled = fields |
 		(request_toggle_ ? FesGpRequestMask : 0u);
 	Error error = mmio_.Write32(command_address_, settled);
@@ -548,6 +553,73 @@ Error FesGp::ExchangeDe25(std::uint32_t fields, std::uint64_t deadline,
 		if ((confirmed & FesGpErrorMask) &&
 			(*response < FesComputerErrorInvalidOpcode || *response > FesComputerErrorInvalidState))
 			return Io("FES GP DE25 returned an unknown rejection code");
+		request_toggle_ = toggle;
+		poisoned_ = false;
+		return (confirmed & FesGpErrorMask) ?
+			Io("FES GP command rejected with response " + std::to_string(*response)) : Error{};
+	}
+}
+
+Error FesGp::ExchangeDe25PrBridge(std::uint32_t fields, std::uint64_t deadline,
+	std::uint16_t* response)
+{
+	poisoned_ = true;
+	std::uint64_t last_time = clock_.NowMs();
+	if (last_time >= deadline) return Io("FES GP exchange deadline exceeded");
+	const auto wall_end = MonotonicWallNs() + (deadline - last_time) * 1000000u;
+	auto timely = [&]() -> Error {
+		const auto now = clock_.NowMs();
+		if (now < last_time || now >= deadline || MonotonicWallNs() >= wall_end)
+			return Io("FES GP DE25 PR bridge completion deadline exceeded");
+		last_time = now;
+		return {};
+	};
+	auto read = [&](std::uint32_t address, std::uint32_t* value) -> Error {
+		Error error = timely();
+		if (error.ok()) error = mmio_.Read32(address, value);
+		return error.ok() ? timely() : error;
+	};
+	auto status = [&]() -> Error {
+		std::uint32_t value = 0;
+		Error error = read(0x08u, &value);
+		if (!error.ok()) return error;
+		if ((value & ~0x7u) || !(value & 0x1u))
+			return Io("FES GP DE25 PR bridge slot is frozen or status invalid");
+		return {};
+	};
+	std::uint32_t previous = 0;
+	Error error = status();
+	if (error.ok()) error = read(response_address_, &previous);
+	if (!error.ok()) return error;
+	if ((previous & kResponseFixedMask) != FesGpSignature)
+		return Io("invalid FES GP response signature or reserved bits");
+	const bool toggle = (previous & FesGpAckMask) == 0;
+	const std::uint32_t word = fields | (toggle ? FesGpRequestMask : 0u);
+	error = timely();
+	if (error.ok()) error = mmio_.Write32(command_address_, word);
+	if (!error.ok()) return error;
+	std::uint32_t held = 0;
+	error = read(command_address_, &held);
+	if (!error.ok()) return error;
+	if (held != word) return Io("FES GP DE25 PR bridge submitted word changed");
+	for (;;) {
+		error = status();
+		std::uint32_t observed = 0;
+		if (error.ok()) error = read(response_address_, &observed);
+		if (!error.ok()) return error;
+		if ((observed & kResponseFixedMask) != FesGpSignature)
+			return Io("invalid FES GP response signature or reserved bits");
+		if (((observed & FesGpAckMask) != 0) != toggle) continue;
+		std::uint32_t confirmed = 0;
+		error = ReadSettledResponse(toggle, deadline, &confirmed);
+		if (error.ok()) error = status();
+		if (error.ok()) error = read(command_address_, &held);
+		if (!error.ok()) return error;
+		if (held != word) return Io("FES GP DE25 PR bridge completed word changed");
+		*response = static_cast<std::uint16_t>(confirmed & FesGpResponseMask);
+		if ((confirmed & FesGpErrorMask) &&
+			(*response < FesComputerErrorInvalidOpcode || *response > FesComputerErrorInvalidState))
+			return Io("FES GP DE25 PR bridge returned an unknown rejection code");
 		request_toggle_ = toggle;
 		poisoned_ = false;
 		return (confirmed & FesGpErrorMask) ?

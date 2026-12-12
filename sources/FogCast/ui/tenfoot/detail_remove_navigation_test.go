@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
@@ -88,14 +89,16 @@ func TestReleaseHomeLibraryRemovesOnlyDisplayedCoreEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := startHomeLoungeOn(t, h, dir, cores, 1280, 720, false)
-	waitFor(t, app, "Sinclair Home", func(s Snapshot) bool {
-		return homeFamilySettled(s) && s.Room.Destination.Label == "Sinclair ZX81"
-	})
+	openKitHomeSystems(t, app)
+	focusSystemsTile(t, app, "Sinclair ZX81", func(Snapshot) bool { return true })
 	app.HandleCommand(CmdSelect, time.Now())
-	// The family tile opens the core screen; Expansions opens the workshop.
-	s := waitFor(t, app, "Sinclair core screen", func(s Snapshot) bool {
-		return s.Room.Open && s.Room.ID == coreRoomID && !s.FirmwareCard.Open && roomHit(s, "expansions").ID != ""
+	// The family tile opens the system view; Expansions, under its Y menu,
+	// opens the workshop.
+	waitFor(t, app, "Sinclair system view", func(s Snapshot) bool {
+		return s.Room.Open && s.Room.ID == coreRoomID && !s.FirmwareCard.Open && roomHit(s, "drive").ID != "" && roomTextHas(s, "Y Menu")
 	})
+	app.HandleCommand(CmdSearch, time.Now())
+	s := waitFor(t, app, "Sinclair system view menu", func(s Snapshot) bool { return roomHit(s, "expansions").ID != "" })
 	at := roomHitCenter(s, "expansions")
 	app.PointerClick(at[0], at[1], time.Now())
 	s = waitFor(t, app, "Sinclair setup", func(s Snapshot) bool {
@@ -111,7 +114,7 @@ func TestReleaseHomeLibraryRemovesOnlyDisplayedCoreEntry(t *testing.T) {
 			return false
 		}
 		for _, op := range s.Room.Frame.Ops {
-			if op.Kind == rooms.OpText && op.Text == label && op.Bold &&
+			if op.Kind == rooms.OpText && op.Text == label && op.Face == gfx.WeightBold &&
 				op.X >= hit.X && op.X < hit.X+hit.W && op.Y >= hit.Y && op.Y < hit.Y+hit.H {
 				return true
 			}

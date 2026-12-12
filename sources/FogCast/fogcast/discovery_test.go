@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -779,6 +780,111 @@ func TestReconnectValidatesIdentityAndNeverMutates(t *testing.T) {
 			if mutations != 0 {
 				t.Fatalf("mutations %d", mutations)
 			}
+		})
+	}
+}
+
+func TestDiscoveryHealthRecheck(t *testing.T) {
+	const id = "f2bb8d43-3cf5-4407-9a11-dfb7cb0086aa"
+	const address = "http://kit.test"
+	for _, tc := range []struct {
+		name, state           string
+		health, lease, status int
+	}{
+		{"recovered", "ready", 2, 1, 1},
+		{"foreign lease", "busy", 2, 1, 1},
+		{"missing generation", "disconnected", 2, 1, 0},
+		{"wrong identity", "disconnected", 2, 0, 0},
+		{"wrong version", "version_mismatch", 2, 0, 0},
+		{"still offline", "disconnected", 2, 0, 0},
+		{"initial rejection", "disconnected", 1, 0, 0},
+		{"initial mismatch", "disconnected", 1, 0, 0},
+		{"ambiguous", "disconnected", 1, 0, 0},
+		{"browse error", "disconnected", 1, 0, 0},
+		{"canceled", "disconnected", 1, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var health, lease, status, browses int
+				transport := discoveredStopTransport(func(r *http.Request) (*http.Response, error) {
+					if r.Method != http.MethodGet || r.URL.Host != "kit.test" || r.Header.Get("Authorization") != "Bearer secret" {
+						t.Fatalf("unexpected request %s %s", r.Method, r.URL)
+					}
+					w := httptest.NewRecorder()
+					enc := json.NewEncoder(w)
+					switch r.URL.Path {
+					case "/v1/health":
+						health++
+						h := protocol.Health{Ready: true, APIVersion: "v1", TargetID: id, BootID: "same"}
+						switch {
+						case tc.name == "initial rejection":
+							w.WriteHeader(http.StatusUnauthorized)
+						case tc.name == "initial mismatch":
+							h.TargetID = "another-kit"
+						case health == 1 || tc.name == "still offline":
+							<-r.Context().Done()
+							return nil, r.Context().Err()
+						case tc.name == "wrong identity":
+							h.TargetID = "another-kit"
+						case tc.name == "wrong version":
+							h.APIVersion = "v2"
+						}
+						enc.Encode(h)
+					case "/v1/kit/lease":
+						lease++
+						o := targetclient.KitOwnership{State: "free"}
+						if tc.name == "foreign lease" {
+							o.State, o.Generation = "held", "other"
+						} else if tc.name == "missing generation" {
+							o.State = "held"
+						}
+						enc.Encode(o)
+					case "/v1/status":
+						status++
+						enc.Encode(protocol.Status{State: protocol.StateIdle})
+					default:
+						t.Fatalf("unexpected path %s", r.URL.Path)
+					}
+					return w.Result(), nil
+				})
+				base, _ := url.Parse(address)
+				client := targetclient.NewClient(base, "secret", &http.Client{Transport: transport})
+				target := TargetConfig{Name: "kit", Enabled: true, TargetID: id, Address: address, Agent: "secret"}
+				s := newService(Config{Targets: []TargetConfig{target}, SelectedTarget: target.Name, RequestTimeout: 5 * time.Second}, Paths{}, &fakeServiceCatalog{}, &fakeServiceScanner{}, &fakeServicePreparer{}, client)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				s.resolveTarget = func(browse context.Context, targetID string) ([]string, error) {
+					browses++
+					if targetID != id {
+						t.Fatalf("unexpected target %q", targetID)
+					}
+					if tc.name == "browse error" {
+						return nil, errors.New("unavailable")
+					}
+					<-browse.Done()
+					if tc.name == "canceled" {
+						cancel()
+					}
+					if tc.name == "ambiguous" {
+						return []string{address, "http://other.test"}, browse.Err()
+					}
+					return nil, browse.Err()
+				}
+				start := time.Now()
+				_, err := s.Health(ctx)
+				got := s.TargetConnection()
+				if (err == nil) != (tc.status == 1) || got.State != tc.state || got.LeaseOwned {
+					t.Fatalf("connection %+v, error %v", got, err)
+				}
+				if health != tc.health || browses != 1 || lease != tc.lease || status != tc.status {
+					t.Fatalf("health=%d browse=%d lease=%d status=%d", health, browses, lease, status)
+				}
+				if tc.name == "still offline" {
+					if elapsed := time.Since(start); elapsed != 2500*time.Millisecond || !s.nextLookup.After(time.Now()) {
+						t.Fatalf("elapsed=%v, next lookup in %v", elapsed, time.Until(s.nextLookup))
+					}
+				}
+			})
 		})
 	}
 }

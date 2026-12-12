@@ -138,7 +138,7 @@ func TestSettingsFactoryResetAsksTwiceThenErasesMenuSettings(t *testing.T) {
 	app := startFirstRun(t, dir, 1280, 720)
 	app.SetSafeAreaPct(0.08)
 	app.SetReducedMotion(true)
-	waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == installedCoresHomeID })
+	waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID })
 	app.mu.Lock()
 	manager := app.driveManagerLocked()
 	app.mu.Unlock()
@@ -204,7 +204,7 @@ func TestSettingsFactoryResetWithoutTheGateGoesHome(t *testing.T) {
 	focusSettingsRow(t, app, "factory-reset", now)
 	app.HandleCommand(CmdSelect, now)
 	app.HandleCommand(CmdSelect, now)
-	snap := waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == installedCoresHomeID })
+	snap := waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID })
 	if snap.Settings.Open {
 		t.Fatal("reset left Settings open")
 	}
@@ -287,7 +287,7 @@ func TestSettingsSectionsNativeRender(t *testing.T) {
 			app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 			app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 			app.SetHomeRooms(true)
-			app.SetHomeRoom(installedCoresHomeID)
+			app.SetHomeRoom(defaultHomeID)
 			app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
 			app.SetFirstRun(true)
 			app.Start(t.Context())

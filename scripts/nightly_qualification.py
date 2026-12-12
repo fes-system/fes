@@ -335,7 +335,7 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
             sync_directory(candidate.parent)
     prepared = candidate / "prepared.json"
     provenance = {}
-    candidate_arguments(prepared, provenance)
+    candidate_arguments(prepared, provenance, board=recipe.board)
     result = read(prepared)
     if result["core_id"] != recipe.core_id:
         raise ValueError("prepared candidate names a different core")
@@ -375,14 +375,14 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
         raise ValueError("missing designated-kit acceptance and restore")
     if hil["check"] and receipt.get("hil_check_sha256") != hil["sha256"]:
         raise ValueError("missing registered HIL check result")
-    candidate_arguments(prepared)
+    candidate_arguments(prepared, board=recipe.board)
     if digest(prepared.read_bytes()) != request["prepared_sha256"]:
         raise ValueError("prepared identity changed during acceptance")
     with tempfile.TemporaryDirectory(dir=store / "objects") as tmp:
         root = Path(tmp) / "result"
         shutil.copytree(candidate, root, symlinks=True)
         copied = {}
-        candidate_arguments(root / "prepared.json", copied)
+        candidate_arguments(root / "prepared.json", copied, board=recipe.board)
         if copied != provenance:
             raise ValueError("qualified copy differs from the tested candidate")
         if digest((root / "simulations.json").read_bytes()) != request["simulations_sha256"]:
@@ -410,7 +410,7 @@ def selection(store, release, objects):
             raise ValueError("missing or corrupt qualified object " + identity)
         prepared = root / "prepared.json"
         provenance = {}
-        candidate_arguments(prepared, provenance)
+        candidate_arguments(prepared, provenance, board=release["board"])
         qualification = read(root / "qualification.json")
         q = qualification["request"]
         verify_evidence(store, qualification["receipt"])

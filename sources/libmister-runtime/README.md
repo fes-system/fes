@@ -189,6 +189,25 @@ down live HDMI scanout when base/control identities match, and cleanly tears
 down via `ReleaseConfiguration`/`Program` for full-FPGA exceptions (e.g.
 Dreamcast). Production package/daemon admission remains closed pending managed
 Kit D25 qualification.
+
+For sealed `de25-hdmi-pr-shell-v1` bundles, `OpenDe25HdmiPrShellBundle` validates
+directory/entry read-only permissions, no-symlink opening, STA timing sign-off
+records, POF0 consistency, optional `signature.json` digest bindings, and SHA-256
+digests (`De25HdmiPrShellBundle::Recheck`); daemon `ProductionHardware` further
+enforces trusted-root confinement (`/usr/share/mister-runtime/hdmi-pr-shells`,
+`/run/fogcast/fesdata3/hdmi-pr-shells`,
+`/tmp/fogcast-development/hdmi-pr-shells`) and optional `package_id` binding.
+`De25HdmiPrShellSession` coordinates persistent 720p60 scanout startup
+(`Start`), live persona hot-swaps (`SwitchPersona`) with `before_resume` HPS DDR
+window granting while `fes_pr_control` is verified frozen and GP validation
+over `De25PrBridgeMmio` (`0x20010300`, `FesGpTransport::de25_pr_bridge`),
+quiesced `StopToIdle`, and full Tier-2 `Shutdown`. `make de25-hdmi-pr-shell` builds
+the `de25-hdmi-pr-shell` CLI wrapper over these runtime APIs. `Runtime::HdmiPrShell`
+and `mister-runtime` (`hdmi_pr_shell_status`, `hdmi_pr_shell_start`,
+`hdmi_pr_shell_switch`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`,
+plus `hdmi-pr-shell-*` CLI subcommands) expose this opt-in session over protocol
+2 with automatic Tier-1 teardown before Tier-2 full-FPGA transitions and idle
+MENU restoration on `shutdown` / `stop`.
 Partial, failed or late programming poisons the context and retains the
 configuration. Software deadlines cannot abort an opaque configfs/SDM call.
 On DE25, TERM/INT request a normal server stop. Once socket workers have ended,

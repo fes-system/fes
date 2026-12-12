@@ -279,6 +279,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.removeUnusedMediaLocked()
 		}
+	case "storage-expand":
+		if cmd == CmdSelect {
+			a.expandDataPartitionLocked()
+		}
 	case "bt-pair":
 		if cmd == CmdSelect {
 			a.toggleSettingsBluetoothPairingLocked()
@@ -316,7 +320,7 @@ func (a *App) clampSettingsIndexLocked() {
 }
 
 func (a *App) cycleThemeLocked(delta int) {
-	choices := []string{theme.NameDefault, theme.NamePaper, theme.NameArcade, theme.NameNight}
+	choices := []string{theme.NameDefault, theme.NamePaper, theme.NameArcade, theme.NameNight, theme.NameRetro}
 	seen := map[string]bool{}
 	for _, c := range choices {
 		seen[c] = true
@@ -452,7 +456,7 @@ func (a *App) toggleHomePrefLocked() {
 	}
 	a.homeRooms = !a.homeRooms
 	if a.homeRooms {
-		a.homeRoom = menuDisplayInstalledHome(a.gfxBackend, homePrefValue(true), a.homeRoom)
+		a.homeRoom = menuDisplayDefaultHome(a.gfxBackend, homePrefValue(true), a.homeRoom)
 	}
 	a.persistPrefsLocked("home")
 	a.status = "home: " + homePrefValue(a.homeRooms)

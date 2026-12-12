@@ -56,13 +56,16 @@ var (
 )
 
 type Store struct {
-	mu       sync.Mutex
-	files    fs.FS
-	lease    Lease
-	last     sdcontrol.Receipt
-	returned sdcontrol.Receipt
-	retired  bool
-	cache    *retainCache
+	mu               sync.Mutex
+	files            fs.FS
+	lease            Lease
+	last             sdcontrol.Receipt
+	returned         sdcontrol.Receipt
+	retired          bool
+	cache            *retainCache
+	savesRoot        string
+	prefsPath        string
+	allowCreatePrefs bool
 }
 
 // Selection contains only privately retained archive/linker bytes. No open

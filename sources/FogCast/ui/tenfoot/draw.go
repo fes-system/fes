@@ -184,7 +184,7 @@ func drawFrame(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTex
 		drawRoomChoice(dev, snap, labels, used)
 		drawLaunchOverlay(dev, snap, labels, used)
 	} else {
-		background := heroBackground
+		background := loungeBackground
 		if th := drawTheme(snap); th.Name != theme.NameDefault && th.Name != theme.NameNight {
 			background = th.SofaBackground
 		}
@@ -238,9 +238,9 @@ func drawCoverCells(dev gfx.Device, snap Snapshot, textures, labels map[string]g
 		game := snap.Games[i]
 		focused := i == snap.Grid.Focus && !snap.BrowseActions.Focused
 		if focused {
-			dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(snap.Grid.CellW + 8), H: float32(snap.Grid.CellH + 8)}, heroAccent)
+			dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(snap.Grid.CellW + 8), H: float32(snap.Grid.CellH + 8)}, loungeAccent)
 		}
-		dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(snap.Grid.CellW), H: float32(snap.Grid.CellH)}, heroSurface)
+		dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(snap.Grid.CellW), H: float32(snap.Grid.CellH)}, loungeSurface)
 		if tex, ok := textures[game.ID]; ok {
 			dx, dy, dw, dh := shared.CoverDestRect(x, y, snap.Grid.CellW, snap.Grid.CellH-40, tex.w, tex.h)
 			drawGPU(dev, tex, dx, dy, dw, dh)
@@ -248,13 +248,13 @@ func drawCoverCells(dev gfx.Device, snap Snapshot, textures, labels map[string]g
 			r, g, b := placeholderColor(game.Title)
 			fillRect(dev, float32(x+8), float32(y+8), float32(snap.Grid.CellW-16), float32(snap.Grid.CellH-52), r, g, b, 255)
 			// Keep missing-art identity on paper rather than variable colour.
-			dev.FillRect(gfx.Rect{X: float32(x + 12), Y: float32(y + 16), W: float32(snap.Grid.CellW - 24), H: 30}, heroSurface)
+			dev.FillRect(gfx.Rect{X: float32(x + 12), Y: float32(y + 16), W: float32(snap.Grid.CellW - 24), H: 30}, loungeSurface)
 			// Missing art names the platform, not an acronym; the full
 			// title is the label under the art.
 			drawFESLabel(dev, labels, used, "i:"+game.ID, x+16, y+20, snap.Grid.CellW-32, 18, placeholderSystem(snap, game))
 		}
 		drawCellBlockTag(dev, labels, used, x+8, y+snap.Grid.CellH-44, snap.Grid.CellW-16, game, snap.KitPlay)
-		heroLine(dev, labels, used, x+6, y+snap.Grid.CellH-31, snap.Grid.CellW-12, 20, i == snap.Grid.Focus, heroText, game.Title)
+		loungeLine(dev, labels, used, x+6, y+snap.Grid.CellH-31, snap.Grid.CellW-12, 20, i == snap.Grid.Focus, loungeText, game.Title)
 	}
 }
 
@@ -268,11 +268,11 @@ func drawListRows(dev gfx.Device, snap Snapshot, textures, labels map[string]gpu
 		game := snap.Games[i]
 		focused := i == snap.Grid.Focus && !snap.BrowseActions.Focused
 		if focused {
-			dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 2), W: float32(snap.Grid.CellW + 8), H: float32(snap.Grid.CellH + 4)}, heroAccent)
+			dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 2), W: float32(snap.Grid.CellW + 8), H: float32(snap.Grid.CellH + 4)}, loungeAccent)
 		}
-		dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(snap.Grid.CellW), H: float32(snap.Grid.CellH)}, heroSurface)
+		dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(snap.Grid.CellW), H: float32(snap.Grid.CellH)}, loungeSurface)
 		tx, ty, tw, th := snap.Grid.listThumbRect(x, y)
-		dev.FillRect(gfx.Rect{X: float32(tx), Y: float32(ty), W: float32(tw), H: float32(th)}, heroSurface)
+		dev.FillRect(gfx.Rect{X: float32(tx), Y: float32(ty), W: float32(tw), H: float32(th)}, loungeSurface)
 		if tex, ok := textures[game.ID]; ok {
 			dx, dy, dw, dh := shared.CoverDestRect(tx, ty, tw, th, tex.w, tex.h)
 			drawGPU(dev, tex, dx, dy, dw, dh)
@@ -289,7 +289,7 @@ func drawListRows(dev gfx.Device, snap Snapshot, textures, labels map[string]gpu
 		if game.Favorite {
 			title = "* " + title
 		}
-		heroLine(dev, labels, used, textX, y+12, textW, 22, i == snap.Grid.Focus, heroText, title)
+		loungeLine(dev, labels, used, textX, y+12, textW, 22, i == snap.Grid.Focus, loungeText, title)
 		meta := strings.TrimSpace(game.System)
 		if year := strings.TrimSpace(game.Year); year != "" {
 			if meta != "" {
@@ -316,7 +316,7 @@ func drawLabel(dev gfx.Device, labels map[string]gpuTexture, used map[string]str
 // Native Library and shared dialogs use the same paper and ink as Home.
 // Keep the dark playback labels independent of this presentation.
 func drawFESLabel(dev gfx.Device, labels map[string]gpuTexture, used map[string]struct{}, key string, x, y, maxW, sizePx int, text string) {
-	drawTintedLabel(dev, labels, used, key, x, y, maxW, sizePx, heroText, text)
+	drawTintedLabel(dev, labels, used, key, x, y, maxW, sizePx, loungeText, text)
 }
 
 func drawTintedLabel(dev gfx.Device, labels map[string]gpuTexture, used map[string]struct{}, key string, x, y, maxW, sizePx int, color gfx.Color, text string) {
@@ -357,18 +357,18 @@ func drawTintedLabel(dev gfx.Device, labels map[string]gpuTexture, used map[stri
 
 func drawHeader(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
 	x, y, w := snap.Grid.contentLeft(), snap.Grid.headerY(), snap.Grid.contentWidth()
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: float32(snap.Grid.HeaderHeight)}, heroBackground)
+	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: float32(snap.Grid.HeaderHeight)}, loungeBackground)
 	title := "FES  |  Library"
 	if snap.GPUParked || snap.Session.State == "active" {
 		title = "FES  |  Now playing"
 	}
-	heroLine(dev, labels, used, x+24, y+6, w-150, 28, true, heroText, title)
-	heroLine(dev, labels, used, x+w-128, y+14, 104, 16, false, heroSecondary, snap.AffinityBadge())
+	loungeLine(dev, labels, used, x+24, y+6, w-150, 28, true, loungeText, title)
+	loungeLine(dev, labels, used, x+w-128, y+14, 104, 16, false, loungeSecondary, snap.AffinityBadge())
 	drawFESLabel(dev, labels, used, "chrome", x+24, y+43, w-48, 18, snap.chromeBody())
 	for i, line := range gfx.WrapText(snap.HeaderHint(), 18, w-48, 2) {
-		heroLine(dev, labels, used, x+24, y+68+i*22, w-48, 18, false, heroSecondary, line)
+		loungeLine(dev, labels, used, x+24, y+68+i*22, w-48, 18, false, loungeSecondary, line)
 	}
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y + snap.Grid.HeaderHeight - 2), W: float32(w), H: 2}, heroDivider)
+	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y + snap.Grid.HeaderHeight - 2), W: float32(w), H: 2}, loungeDivider)
 }
 
 func fillRect(dev gfx.Device, x, y, w, h float32, r, g, b, a uint8) {

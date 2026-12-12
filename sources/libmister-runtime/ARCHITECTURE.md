@@ -317,6 +317,48 @@ The trace verifies full allocation unmap and cleanup. This demonstrates the
 named diagnostic and recovery after known quiescence; broader security/reset,
 production MENU integration and timing acceptance remain open.
 
+## DE25 persistent HDMI+PR shell runtime
+
+`OpenDe25HdmiPrShellBundle` (`src/native/de25_hdmi_pr_shell.cpp`) owns raw
+directory and descriptor opening for sealed `de25-hdmi-pr-shell-v1` bundles
+(read-only, `O_NOFOLLOW`, SHA-256 `Recheck()`, STA timing admission, POF0
+validation, optional `signature.json` Ed25519 metadata/digest validation, and
+trusted-root confinement + `expected_package_id` enforcement when called via the
+daemon `ProductionHardware` overload across
+`/usr/share/mister-runtime/hdmi-pr-shells`,
+`/run/fogcast/fesdata3/hdmi-pr-shells`, and
+`/tmp/fogcast-development/hdmi-pr-shells`). `De25HdmiPrShellSession`
+(`src/native/de25_hdmi_pr_shell_session.cpp`) holds no raw file or MMIO
+descriptors and orchestrates:
+
+1. `Start`: programs `shell.core.rbf` and `persona_idle.rbf` (`0xc0030001`) via
+   `FpgaManager::ProgramTwoTierSlot`, then binds/activates/configures/enables
+   persistent 720p60 scanout through `De25ShellScanout` (`LinuxDe25MenuShellScanout`).
+2. `SwitchPersona` / `StopToIdle`: quiesces any running guest core via
+   `FesGp` (`FesGpTransport::de25_pr_bridge` over `De25PrBridgeMmio` at
+   `0x20010300`, reading `old_ack` from `0x04` and checking `!pr_frozen_q` at
+   `0x08`), freezes `fes_pr_control` and calls `De25HpsWindow::ReleaseAfterQuiesce`
+   if an HPS DDR window is open, then hot-swaps the PR slot through
+   `ProgramTwoTierSlot`—invoking `before_resume` (`De25HpsWindow::Open`) while
+   `fes_pr_control` is verified frozen before `PR_RESUME`—without revoking
+   live HDMI scanout.
+3. `Shutdown`: quiesces the active core, freezes/releases any HPS DDR window,
+   freezes the PR slot, revokes persistent HDMI scanout, and releases FPGA
+   configuration (`ReleaseConfiguration`).
+
+`ProductionHardware` instantiates `De25PrBridgeMmio`, `FesGp(de25_pr_bridge)`,
+`LinuxDe25MenuShellScanout`, and `De25HdmiPrShellSession` on DE25 and exposes
+`GetHdmiPrShellStatus`, `StartHdmiPrShell`, `SwitchHdmiPrShellPersona`,
+`StopHdmiPrShellToIdle`, and `ShutdownHdmiPrShell` through `Runtime::HdmiPrShell`
+and the protocol-2 daemon operations (`hdmi_pr_shell_status`, `hdmi_pr_shell_start`,
+`hdmi_pr_shell_switch`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
+Before `StartHdmiPrShell` programs the persistent shell,
+`NativeHardware::QuiesceIdleForPersistentShell` retires active DE25 MENU
+scanout/configuration while preserving the configured MENU identity so
+`Shutdown` and `Stop` restore idle MENU via `LoadIdle`. Any Tier-2 transition
+(`LoadCore`, `LoadContainedDevelopmentRBF`, `ConfigureMenuPackage`, `Stop`,
+`RecoverIdle`) tears down an active persistent shell automatically first.
+
 ## DE25 computer driver integration
 
 `De25ComputerCoreDriver` consumes the existing atomic client through the shared

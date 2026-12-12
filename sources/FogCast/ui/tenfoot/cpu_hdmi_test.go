@@ -53,6 +53,18 @@ func TestCpuHdmiSettingsCycleAndPersist(t *testing.T) {
 	if got := settingsRowByID(t, app, "cpu-hdmi-mode").Value; got != "Stripe" {
 		t.Fatalf("after select mode = %q", got)
 	}
+	app.HandleCommand(CmdSelect, now)
+	if got := settingsRowByID(t, app, "cpu-hdmi-mode").Value; got != "Frame" {
+		t.Fatalf("after second select mode = %q", got)
+	}
+	app.HandleCommand(CmdSelect, now)
+	if got := settingsRowByID(t, app, "cpu-hdmi-mode").Value; got != "Beam" {
+		t.Fatalf("after wrap select mode = %q", got)
+	}
+	app.HandleCommand(CmdSelect, now)
+	if got := settingsRowByID(t, app, "cpu-hdmi-mode").Value; got != "Stripe" {
+		t.Fatalf("after fourth select mode = %q", got)
+	}
 	focusSettingsRow(t, app, "cpu-hdmi-crt", now)
 	app.HandleCommand(CmdRight, now)
 	if got := settingsRowByID(t, app, "cpu-hdmi-crt").Value; got != "Scanlines" {
@@ -222,16 +234,21 @@ func TestCpuHdmiSessionDispatchKeepsSurroundAndRestartsOnChange(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 
-	// Switching mode back to off stops CPU HDMI and re-enables surround offer.
+	// When CPU HDMI fails during an active session, surround offer returns without sending an extra request.
 	app.mu.Lock()
-	app.setCpuHdmiModeLocked("off", false)
+	app.cpuHdmiFailed = true
+	app.syncCpuHdmiLocked()
 	offered := app.surroundOfferedLocked()
 	surround, failed, desired, dispCap := app.surround, app.surroundFailed, app.cpuHdmiDesiredLocked(), hostclient.SessionDisplayCapable(app.session.CorePackage)
 	app.mu.Unlock()
 	if !offered {
-		t.Fatalf("surround should be offered again after CPU HDMI mode turns off (surround=%v failed=%v desired=%v dispCap=%v)", surround, failed, desired, dispCap)
+		t.Fatalf("surround should be offered again after CPU HDMI fails (surround=%v failed=%v desired=%v dispCap=%v)", surround, failed, desired, dispCap)
 	}
-	awaitAction("stop", "")
+	select {
+	case req := <-gotReq:
+		t.Fatalf("unexpected cpu-hdmi request after failure: %+v", req)
+	case <-time.After(20 * time.Millisecond):
+	}
 }
 
 func TestCpuHdmiKeepsRunningAcrossSurroundAndFocusedOverlay(t *testing.T) {
@@ -340,21 +357,23 @@ func TestCpuHdmiKeepsRunningAcrossSurroundAndFocusedOverlay(t *testing.T) {
 	case <-time.After(20 * time.Millisecond):
 	}
 
-	// Turning CPU HDMI mode off stops CPU HDMI while preserving surround.
+	// Legacy "off" normalizes to "beam" while keeping CPU HDMI running without dispatching stop.
 	app.mu.Lock()
 	app.setCpuHdmiModeLocked("off", false)
+	mode := app.cpuHdmiMode
+	desired := app.cpuHdmiDesiredLocked()
 	app.mu.Unlock()
+	if mode != "beam" || !desired {
+		t.Fatalf("legacy off set mode=%q desired=%v, want beam/true", mode, desired)
+	}
 	select {
 	case req := <-cpuReqs:
-		if req.Action != "stop" {
-			t.Fatalf("expected cpu-hdmi stop, got %+v", req)
-		}
-	case <-time.After(testwait.Timeout):
-		t.Fatal("timed out waiting for cpu-hdmi stop")
+		t.Fatalf("unexpected cpu-hdmi request on idempotent beam normalization: %+v", req)
+	case <-time.After(20 * time.Millisecond):
 	}
 }
 
-func TestCpuHdmiStopsAutoStartOnceWhenPreferenceOff(t *testing.T) {
+func TestCpuHdmiLegacyOffPreferenceNormalizesToBeam(t *testing.T) {
 	cpuReqs := make(chan protocol.CpuHdmiRequest, 4)
 	sess := cpuHdmiKitSession()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -367,13 +386,16 @@ func TestCpuHdmiStopsAutoStartOnceWhenPreferenceOff(t *testing.T) {
 			t.Error(err)
 		}
 		cpuReqs <- req
-		_ = json.NewEncoder(w).Encode(protocol.CpuHdmiStatus{State: "stopped"})
+		_ = json.NewEncoder(w).Encode(protocol.CpuHdmiStatus{State: "running"})
 	}))
 	t.Cleanup(server.Close)
 
 	app, _ := kitDisplayApp(t, server)
 	app.SetCpuHdmiMode("off")
 	app.mu.Lock()
+	if app.cpuHdmiMode != "beam" {
+		t.Fatalf("legacy off preference = %q, want beam", app.cpuHdmiMode)
+	}
 	app.session = sess
 	app.menuDisplay = &gfx.MenuDisplay{}
 	app.syncCpuHdmiLocked()
@@ -381,11 +403,11 @@ func TestCpuHdmiStopsAutoStartOnceWhenPreferenceOff(t *testing.T) {
 
 	select {
 	case req := <-cpuReqs:
-		if req.Action != "stop" {
-			t.Fatalf("expected single stop to turn off auto-started CPU HDMI, got %+v", req)
+		if req.Action != "start" || req.Mode != "beam" {
+			t.Fatalf("expected start in beam mode for legacy off pref, got %+v", req)
 		}
 	case <-time.After(testwait.Timeout):
-		t.Fatal("timed out waiting for cpu-hdmi stop")
+		t.Fatal("timed out waiting for cpu-hdmi start")
 	}
 	deadline := time.Now().Add(testwait.Timeout)
 	for {
@@ -406,7 +428,7 @@ func TestCpuHdmiStopsAutoStartOnceWhenPreferenceOff(t *testing.T) {
 	app.mu.Unlock()
 	select {
 	case req := <-cpuReqs:
-		t.Fatalf("unexpected repeated stop request: %+v", req)
+		t.Fatalf("unexpected duplicate start request: %+v", req)
 	case <-time.After(20 * time.Millisecond):
 	}
 }

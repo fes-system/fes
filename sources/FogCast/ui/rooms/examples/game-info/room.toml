@@ -1,0 +1,7 @@
+id = "example.game-info"
+title = "Game info"
+author = "FES"
+description = "One game across systems: cover, facts and the Play-on list of cores that run it. Home opens it; Back returns to Home."
+version = 1
+main = "main.lua"
+destination_panel = "none"

@@ -66,7 +66,7 @@ func assertSetupFamilyLabels(t *testing.T, snap Snapshot, labels []string) {
 			}
 			found = true
 			weight := gfx.WeightRegular
-			if op.Bold {
+			if op.Face == gfx.WeightBold {
 				weight = gfx.WeightBold
 			}
 			w := gfx.MeasureTextWeight(op.Text, op.Size, weight)

@@ -40,6 +40,11 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 		result = runtime_.CpuHdmi(request.cpu_hdmi, &cpu_hdmi);
 		return Respond(request.protocol, result, nullptr, nullptr, nullptr, nullptr, nullptr, &cpu_hdmi);
 	}
+	case Operation::hdmi_pr_shell: {
+		HdmiPrShellStatus shell;
+		result = runtime_.HdmiPrShell(request.hdmi_pr_shell, &shell);
+		return Respond(request.protocol, result, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &shell);
+	}
  case Operation::configure_menu:
   result=runtime_.ConfigureMenuPackage(request.package_path,request.package_id);break;
  case Operation::session_display:
@@ -284,11 +289,12 @@ std::string Controller::InvalidRequest(const std::string& message)
 
 std::string Controller::Respond(std::int64_t protocol, const Error& result,
 	const CorePackageInspection* inspection, const CoreData* data,const MenuFrameReply* frame,
-	const MediaDataInspection* media, const NativeCaptureStatus* capture, const CpuHdmiStatus* cpu_hdmi)
+	const MediaDataInspection* media, const NativeCaptureStatus* capture, const CpuHdmiStatus* cpu_hdmi,
+	const HdmiPrShellStatus* hdmi_pr_shell)
 {
 	Status observed = runtime_.status();
 	if (!result.ok()) observed.error = result;
-	return EncodeResponse(protocol, result.ok(), observed, version_, inspection, data, frame, media, capture, cpu_hdmi);
+	return EncodeResponse(protocol, result.ok(), observed, version_, inspection, data, frame, media, capture, cpu_hdmi, hdmi_pr_shell);
 }
 
 } // namespace daemon

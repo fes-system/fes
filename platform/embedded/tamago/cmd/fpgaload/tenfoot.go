@@ -113,11 +113,25 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		panic(err)
 	}
 	limits := computer.Limits{Timeout: time.Second, MaxPolls: 64, Now: time.Now, Yield: runtime.Gosched}
+	var shutdownWorkers func()
 	if paired {
+		var bandConverter scanout.RGBABandConverter
+		if workerPool, poolErr := de25nano.OpenWorkerPool(); poolErr != nil {
+			fmt.Printf("FES_NATIVE_SMP_WORKERS WARN err=%v\n", poolErr)
+		} else {
+			fmt.Printf("FES_NATIVE_SMP_WORKERS online=%d a76=%d\n", workerPool.OnlineCount(), len(workerPool.CortexA76Workers()))
+			bandConverter = workerPool
+			shutdownWorkers = sync.OnceFunc(func() {
+				if shutdownErr := workerPool.Shutdown(); shutdownErr != nil {
+					fmt.Printf("FES_NATIVE_SMP_WORKERS WARN shutdown=%v\n", shutdownErr)
+				}
+			})
+			defer shutdownWorkers()
+		}
 		load, done := context.WithTimeout(context.Background(), 100*time.Second)
 		c64Package, c64Receipt := de25nano.C64NetworkScope()
 		programService, err = nativefabric.NewProgramServiceWithMenu(load, loader, store, de25nano.ReserveConfiguration, limits,
-			nativefabric.ProgramMenuOptions{NetworkInMenuOnly: de25nano.NetworkInMenuOnly(), C64NetworkPackageID: c64Package, C64MACReceipt: c64Receipt, StandardMACReceipt: de25nano.NetworkMACReceipt(), Request: startup.Menu, Reserve: de25nano.ReserveMenuMemory,
+			nativefabric.ProgramMenuOptions{NetworkInMenuOnly: de25nano.NetworkInMenuOnly(), C64NetworkPackageID: c64Package, C64MACReceipt: c64Receipt, StandardMACReceipt: de25nano.NetworkMACReceipt(), Request: startup.Menu, Reserve: de25nano.ReserveMenuMemory, BandConverter: bandConverter,
 				Observe: emitProgramMenu,
 				Limits: scanout.MenuLimits{PublicationTimeout: 4 * time.Second,
 					ReaderLimits: scanout.ReaderLimits{Timeout: time.Second, MaxPolls: 64, Now: time.Now, Yield: func() { time.Sleep(time.Millisecond) }}}})
@@ -182,6 +196,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		serialPlatform.EnableBootSwitch()
 	}
 	var targetOpts nativefabric.TargetServiceOptions
+	if programStorageCtrl != nil {
+		programStorageCtrl.setRuntime(programService, lease)
+		targetOpts.StorageExpander = programStorageCtrl
+	}
 	if programWritableVol != nil {
 		bootSwitch := newProgramBootSwitcher(programWritableVol, lease, programService, initialBootCfg, initialBootSrc, initialBootErr)
 		targetOpts.BootSwitch = bootSwitch
@@ -219,6 +237,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 	}
 	nativeProgramBackend.SetStagedSourceError(startup.StagedError)
+	if programStorageCtrl != nil {
+		nativeProgramBackend.SetStorageHandler(programStorageCtrl)
+	}
 	if err := publishNetwork(); err != nil {
 		panic(err)
 	}
@@ -429,6 +450,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			}
 		}
 		fmt.Printf("FES_NATIVE_BOOT_SWITCH_REBOOT target=%s\n", switchTarget)
+		if shutdownWorkers != nil {
+			shutdownWorkers()
+		}
 		if resetErr := de25nano.Reset(); resetErr != nil {
 			panic(resetErr)
 		}

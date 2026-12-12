@@ -174,6 +174,9 @@ type Options struct {
 // launcher calls every method while holding its own state lock. Only
 // DeliverCover may be called from another goroutine.
 type Instance struct {
+	// modal is set by room.modal while the room shows a menu of its own:
+	// the launcher then gives it Back and Details (see Modal).
+	modal  bool
 	pack   Pack
 	opts   Options
 	budget Budget

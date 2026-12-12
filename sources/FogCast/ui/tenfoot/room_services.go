@@ -36,17 +36,11 @@ type RoomSnapshot struct {
 	// DuringPlay means the room owns local navigation while the core runs.
 	DuringPlay bool
 	Notice     string
-	// Hero means the room asked for the large FES destination panel and the
-	// content box is big enough for it.
-	Hero bool
 	// NoPanel is a room that draws its own copy and actions, with no FES
 	// destination panel.
 	NoPanel bool
 	// WaitAck acknowledges a Confirm received while Checking.
 	WaitAck bool
-	// HeroDetail shows the selected installed package's or family's Details
-	// in the hero.
-	HeroDetail bool
 	// ErrHome means the failed room is the root Home, so Back reopens Home.
 	ErrHome bool
 	// HomeRetry is the 1-based automatic Home reopen waiting, or 0.
@@ -78,6 +72,7 @@ type roomServices struct {
 
 var (
 	_ rooms.WindowedServices   = roomServices{}
+	_ rooms.ReleaseServices    = roomServices{}
 	_ rooms.FolderScanServices = roomServices{}
 )
 
@@ -102,7 +97,8 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 		Letter:        q.Letter,
 		FavoritesOnly: q.FavoritesOnly,
 		PlayedOnly:    q.PlayedOnly,
-		Grouped:       true,
+		Grouped:       !q.Editions,
+		ByGame:        q.ByGame,
 	})
 	if err != nil {
 		return rooms.GameWindowPage{}, err
@@ -113,6 +109,13 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 		Offset:        page.Offset,
 		LetterOffsets: page.LetterOffsets,
 	}, nil
+}
+
+func (s roomServices) GameReleases(ctx context.Context, gameKey string) ([]hostclient.Game, error) {
+	if !s.connected() {
+		return nil, errNoHostClient
+	}
+	return s.client.GameReleases(ctx, gameKey)
 }
 
 func (s roomServices) QueryGames(ctx context.Context, q hostclient.GameListQuery, max int) ([]hostclient.Game, bool, error) {

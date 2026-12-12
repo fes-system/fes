@@ -46,10 +46,10 @@ TABLE = 'boards/de25nano/pc386/signoff_bases.py'
 # publication and does not change its payload, ownership or CDC handshake.
 # Each fit checks its reported crossings against the same constraints and bases.
 SOURCES = {
-    'cores/fes-common/rtl/i386/fes_i386_cpu.sv': '87c3eebf2a8c3f69abe29f936cd75c340afe71ab1c139c4028b90efd579a13ef',
+    'cores/fes-common/rtl/i386/fes_i386_cpu.sv': 'e3d3da17187eb2e82999cdc3d4c0a7443906f6c5444170b931c7eae205de57fa',
     'cores/fes-pc386/rtl/pc386_at_core.sv': '201ff571b0f3b4e737841f4c4d59e9cba39df85103f193b0b2e60a8c0e57d5cd',
     'cores/fes-pc386/rtl/pc386_presenter.sv': 'aed6df2bcb71cf1d975d5591d20d3c35258a25839743f088f9a29bc028a251b3',
-    'cores/fes-pc386/rtl/pc386_vga_scanout.sv': 'e7600d87e8fb8fa024dbec60ad64f59f910b3ccd096228aa00fc9839a819bf1a',
+    'cores/fes-pc386/rtl/pc386_vga_scanout.sv': 'd4e15fd374318670da8bd28a41e10ef150cb78c2aa5a3c9d603db0e45636e3be',
     'cores/fes-pc386/rtl/pc386_snapshot.sv': '795254ffa671badf5c158abdc4b660461ad239683030546f4c5a9fd7bc5237c4',
     'cores/fes-pc386/rtl/pc386_machine.sv': '2a1a6c65b9ac93fb5ef5bce3fcaa75443c9e6e0dc0bbc7356101b7850d7adf65',
     'cores/fes-pc386/rtl/pc386_io.sv': '85405a7a1fea16fbe0259fc9c4cbfecc830458dff6d4659a66281cf84fed5f0f',
@@ -345,3 +345,31 @@ BASES = (
     CPU_CONTROL_TENSION,
     RETIMED_CONTROL_TENSION,
 )
+
+PRESENTER_BASIS_NAMES = frozenset({
+    'presenter-capture',
+    'presenter-capture-buffer',
+    'presenter-fetch',
+    'presenter-loaded',
+    'status-counts',
+    'presenter-sequence-toggle',
+    'presenter-loaded-toggle',
+    'presenter-toggle-to-machine',
+    'pixel-reset',
+})
+
+BASES_NO_PRESENTER = tuple(entry for entry in BASES if entry['name'] not in PRESENTER_BASIS_NAMES)
+
+
+def toggle_assignment(record: dict) -> tuple[str, ...]:
+    """Return the SDC toggle assignment list for this build record."""
+    if record.get('parameters', {}).get('presenter_removed'):
+        return ()
+    return TOGGLE_ASSIGNMENT
+
+
+def select_bases(record: dict) -> tuple[dict, ...]:
+    """Return the timing signoff basis table matching this build record."""
+    if record.get('parameters', {}).get('presenter_removed'):
+        return BASES_NO_PRESENTER
+    return BASES

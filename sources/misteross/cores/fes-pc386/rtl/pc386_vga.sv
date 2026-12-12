@@ -134,7 +134,7 @@ module pc386_vga #(
     wire [ENTRY-1:0] head;
     reg fifo_push, fifo_pop;
     reg [ENTRY-1:0] fifo_in;
-    pc386_fifo #(.WIDTH(ENTRY), .DEPTH(16)) fifo (
+    pc386_fifo #(.WIDTH(ENTRY), .DEPTH(16), .MLAB(1)) fifo (
         .clk(clk), .reset(reset), .push(fifo_push), .din(fifo_in), .full(fifo_full),
         .pop(fifo_pop), .dout(head), .empty(fifo_empty), .count(fifo_count)
     );

@@ -14,6 +14,37 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
   - `idle` (`0xc0030001`, `fes.menu`, `persona_idle_b2` / `hdmi_pr_realcore_slot_idle`)
   - `zx81` (`0xc0030002`, `fes.zx81`, `persona_zx81_b2` / `hdmi_pr_realcore_slot_zx81`)
   - `486sx` (`0xc0030003`, `fes.pc386`, `persona_486sx_b2` / `hdmi_pr_realcore_slot_486sx`)
+  - `pong` (`0xc0030004`, `fes.pong`, `persona_pong_b2` / `hdmi_pr_realcore_slot_pong`)
+  - `riscv` (`0xc0030005`, `fes.riscv`, `persona_riscv_b2` / `hdmi_pr_realcore_slot_riscv`)
+
+## Resource & Timing Summary (5-Persona Sealed Build `45f7c1b24f6a549a30c3e8213bf1e9a2`)
+Sealed with Quartus Prime Pro `26.3.0 Build 114` (`100.00%` static `root_partition` reuse,
+POF0 region `0x01000000`, `0/19` negative STA rows across all revisions):
+
+| Revision | Persona ID | Core / ABI | `slot0` ALMs (`37,840` cap) | `slot0` M20Ks (`301` cap) | `slot0` DSPs (`135` cap) | Worst STA Slack |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `pr_base_b2` | — | static base (`6,176.6 / 8,960` static ALMs) | `347.5` | `1.0` | `0` | `+0.033 ns` |
+| `persona_idle_b2` | `0xc0030001` | `fes.menu` | `370.2` | `1.0` | `0` | `+0.033 ns` |
+| `persona_zx81_b2` | `0xc0030002` | `fes.zx81` (`fes.computer` `0x680f`) | `3,357.3` | `149.0` | `0` | `+0.033 ns` |
+| `persona_486sx_b2` | `0xc0030003` | `fes.pc386` (`fes.computer` `0x3109`, 256 MiB HPS window) | `33,373.9` | `167.0` | `22` | `+0.002 ns` |
+| `persona_pong_b2` | `0xc0030004` | `fes.pong` (`fes.simple-game` `0x000f`) | `797.5` | `0.0` | `0` | `+0.003 ns` |
+| `persona_riscv_b2` | `0xc0030005` | `fes.riscv` (`fes.application` `0x0003`) | `1,623.2` | `42.0` | `0` | `+0.001 ns` |
+
+## Live DE25-Nano Hardware Acceptance (`de25-cbl` / `TRWU8CBL`)
+Verified live on `de25-cbl` at code commit `1d9134ab1` using `de25-hdmi-pr-shell` against
+the sealed 5-persona bundle (`--verify-only` + `--run-cycle` with persistent 720p60 scanout
+and MS2109 HDMI frame capture at every stage, `underflows=0 faulted=0` throughout):
+- `idle`: continuous 720p60 SMPTE color bars (`seq=1`).
+- `zx81`: GP `caps=0x680f`, live Sinclair `[K]` prompt over HDMI.
+- `486sx`: 256 MiB HPS DDR SMMU window granted while frozen, GP `caps=0x3109`, live Bochs VGABios/BIOS POST over HDMI.
+- `pong`: dual-clock `fes_gp_crossing` (`100 MHz` <-> `74.25 MHz`), GP `caps=0x000f`, live 720p Pong paddles, ball, and `0  0` score.
+- `riscv`: dual-clock `fes_gp_crossing` (`100 MHz` <-> `74.25 MHz`), GP `caps=0x0003`, live `FES RV32I` RGB332 gradient, border, banner, and center timer-interrupt square.
+- `idle_return` (`hot_swaps=8`) + `shutdown_ok`: clean return to color bars and teardown, followed by byte-exact stock `LINUX.ITB`/`Image`/`DTB` restore and `scripts/de25_restore.py` **21/21 PASS**.
+
+Milestone #3 (`.fhshell` packaging, Ed25519 signing/trust policy, trusted-root `mister-runtime` admission, and FogCast host+target store/selection APIs) verified live on `de25-cbl` (`TRWU8CBL`):
+- Signed, wrong-key, and unsigned `.fhshell` archives generated from the sealed 5-persona bundle (`package_id=aa8596db9a84341633b856f00e5119dc9ec93016f908e90304db4bb50a599ed5`, `key_id=2350fadd8e251780`).
+- Direct C++ `mister-runtime` socket start with an untrusted path fails closed (`invalid_package`).
+- With `hdmi_pr_shell_trust_keys` + `hdmi_pr_shell_require_signature = true`, FogCast `POST /api/v1/session/hdmi-pr-shell` untrusted-path start and unsigned/wrong-key `.fhshell` uploads fail closed (`400 BAD_REQUEST`); signed `.fhshell` install returns `201` (idempotent `200`), `PUT .../selection` selects `aa8596db...`, `DELETE` while selected returns `409 HDMI_PR_SHELL_SELECTED`, empty-args `{"action":"start"}` auto-resolves the selected bundle and reports `package_id` + `signature_key_id`, full 5-persona `8`-hot-swap cycle (`zx81`, `486sx`, `pong`, `riscv`) with MS2109 HDMI captures + `shutdown` -> `idle` passes, stock boot restores byte-exact, and `scripts/de25_restore.py` passes **21/21**.
 
 ## Sealed Producer & Verifier
 Build and verify sealed `HPS FIRST` static base + `slot0` persona bundles using
@@ -27,4 +58,14 @@ python3 sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.
 
 python3 sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.py \
   --verify out/de25-hdmi-pr-shell-sealed
+
+python3 sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.py \
+  --pack out/de25-hdmi-pr-shell-sealed \
+  --archive-output out/de25-hdmi-pr-shell.fhshell \
+  --signing-key /path/to/ed25519-priv.pem
+
+python3 sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.py \
+  --verify-archive out/de25-hdmi-pr-shell.fhshell \
+  --verify-key /path/to/ed25519-pub.pem \
+  --require-signature
 ```

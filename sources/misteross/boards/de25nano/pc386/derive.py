@@ -386,7 +386,7 @@ def _record(source, result, changes):
     return {"source_sha256": sha(source), "derived_sha256": sha(result), "changes": changes}
 
 
-MACHINE_EXTRA = (
+MACHINE_EXTRA_COMMON = (
     (b"    output wire [27:0] presenter_video\n);",
      b"    output wire [27:0] presenter_video,\n"
      b"    input wire suppress_presenter,\n"
@@ -397,15 +397,63 @@ MACHINE_EXTRA = (
      b"        .cap_writedata(capture_writedata), .cap_waitrequest(capture_waitrequest),\n"
      b"        .compact_index8(compact_index8),\n"
      b"        .beacon_valid(beacon_valid), .beacon_word(beacon_word),\n", 1),
+)
+MACHINE_EXTRA_PRESENTER = (
     (b"        .frame_sequence(frame_sequence), .present_buffer(present_buffer),\n"
      b"        .ddr_address(present_address),",
      b"        .frame_sequence(frame_sequence), .present_buffer(present_buffer),\n"
      b"        .suppress_ddr(suppress_presenter),\n"
      b"        .ddr_address(present_address),", 1),
 )
+MACHINE_EXTRA = MACHINE_EXTRA_COMMON + MACHINE_EXTRA_PRESENTER
+
+PRESENTER_START = b'    (* async_reg = "true" *) reg [1:0] pixel_reset_sync;\n'
+PRESENTER_END = b"    // DE25: the board's fes_de25_session_display"
+PRESENTER_SHA256 = "c8bd7cd097957b6c75194b24b1b044e83a1f9ec49685fe2a9724012878b209e1"
+PRESENTER_AFTER = (
+    b'    // DE25 486sx: CPU HDMI owns display scanout; keep only pure-black 720p60\n'
+    b'    // CEA-861 timing and 3-slot capture buffer rotation without the presenter.\n'
+    b'    (* async_reg = "true" *) reg [1:0] timing_reset_sync;\n'
+    b'    always @(posedge pixel_clk) timing_reset_sync <= {timing_reset_sync[0], !pixel_locked};\n'
+    b'    wire timing_reset = timing_reset_sync[1];\n'
+    b'    initial timing_reset_sync = 2\'b11;\n'
+    b'\n'
+    b'    reg [10:0] timing_h;\n'
+    b'    reg [9:0] timing_v;\n'
+    b'    reg [27:0] timing_video;\n'
+    b'    always @(posedge pixel_clk) begin\n'
+    b'        if (timing_reset) begin\n'
+    b'            timing_h <= 11\'d0;\n'
+    b'            timing_v <= 10\'d0;\n'
+    b'            timing_video <= 28\'h8000000;\n'
+    b'        end else begin\n'
+    b'            timing_h <= (timing_h == 11\'d1649) ? 11\'d0 : (timing_h + 11\'d1);\n'
+    b'            if (timing_h == 11\'d1649)\n'
+    b'                timing_v <= (timing_v == 10\'d749) ? 10\'d0 : (timing_v + 10\'d1);\n'
+    b'            timing_video <= {1\'b1,\n'
+    b'                             timing_v >= 10\'d725 && timing_v < 10\'d730,\n'
+    b'                             timing_h >= 11\'d1390 && timing_h < 11\'d1430,\n'
+    b'                             timing_h < 11\'d1280 && timing_v < 10\'d720,\n'
+    b'                             24\'d0};\n'
+    b'        end\n'
+    b'    end\n'
+    b'    assign presenter_video = timing_video;\n'
+    b'    assign present_buffer = (frame_buffer == 2\'d0) ? 2\'d2 :\n'
+    b'                            (frame_buffer == 2\'d1) ? 2\'d0 : 2\'d1;\n'
+    b'    wire [28:0] present_address = 29\'d0;\n'
+    b'    wire [7:0] present_burstcount = 8\'d0;\n'
+    b'    wire present_read = 1\'b0;\n'
+    b'    wire present_waitrequest, present_readdatavalid;\n'
+    b'    assign present_underflows = 32\'d0;\n'
+    b'    assign frames_shown = 32\'d0;\n'
+    b'    /* verilator lint_off UNUSEDSIGNAL */\n'
+    b'    wire presenter_unused = ^{suppress_presenter, present_waitrequest, present_readdatavalid};\n'
+    b'    /* verilator lint_on UNUSEDSIGNAL */\n'
+    b'\n'
+)
 
 
-def retarget_machine(source):
+def retarget_machine(source, *, drop_presenter=False):
     """pc386_machine without its display plane, with 28-bit paged ATA disk ports."""
     result, changes = source, []
     for start, end, pinned, after in MACHINE:
@@ -417,7 +465,18 @@ def retarget_machine(source):
             raise ValueError("pc386 machine plane block changed")
         result = result[:first] + after + result[last:]
         changes.append({"removed_sha256": pinned, "removed_bytes": len(removed), "after": after.decode()})
-    for before, after, count in (*MACHINE_PAGED, *MACHINE_EXTRA):
+    if drop_presenter:
+        if result.count(PRESENTER_START) != 1 or result.count(PRESENTER_END) != 1:
+            raise ValueError("pc386 machine presenter boundary changed")
+        first, last = result.index(PRESENTER_START), result.index(PRESENTER_END)
+        removed = result[first:last]
+        if first > last or sha(removed) != PRESENTER_SHA256:
+            raise ValueError("pc386 machine presenter block changed")
+        result = result[:first] + PRESENTER_AFTER + result[last:]
+        changes.append({"removed_sha256": PRESENTER_SHA256, "removed_bytes": len(removed),
+                        "after": PRESENTER_AFTER.decode()})
+    extra = MACHINE_EXTRA_COMMON if drop_presenter else MACHINE_EXTRA
+    for before, after, count in (*MACHINE_PAGED, *extra):
         if result.count(before) != count:
             raise ValueError("pc386 machine anchor changed")
         result = result.replace(before, after)
@@ -425,10 +484,24 @@ def retarget_machine(source):
     return result, _record(source, result, changes)
 
 
-def retarget_system(source):
+SYSTEM_SNAPSHOT_NO_PRESENTER = (
+    b"    /* verilator lint_off UNUSEDSIGNAL */\n"
+    b"    wire pixel_counts_unused = ^{frames_shown, plane_underflows, present_underflows};\n"
+    b"    /* verilator lint_on UNUSEDSIGNAL */\n"
+    b"    assign {frames_shown_sys, plane_underflows_sys, present_underflows_sys} = 96'd0;\n"
+)
+
+
+def retarget_system(source, *, drop_presenter=False):
     """pc386_system with board display opcodes and the ATA-only media contract."""
     result = source
-    for before, after, count in SYSTEM:
+    steps = list(SYSTEM)
+    if drop_presenter:
+        steps = [
+            (SYSTEM_SNAPSHOT_BEFORE, SYSTEM_SNAPSHOT_NO_PRESENTER, 1) if item[0] == SYSTEM_SNAPSHOT_BEFORE else item
+            for item in steps
+        ]
+    for before, after, count in steps:
         if result.count(before) != count:
             raise ValueError("pc386 system adaptation contract changed")
         result = result.replace(before, after)
@@ -440,7 +513,7 @@ def retarget_system(source):
         raise ValueError("pc386 system storage block changed")
     result = result[:first] + SYSTEM_STORAGE_AFTER + result[last:]
     changes = [{"before": before.decode(), "after": after.decode(), "count": count}
-               for before, after, count in SYSTEM]
+               for before, after, count in steps]
     changes.append({"removed_sha256": SYSTEM_STORAGE_SHA256, "removed_bytes": len(removed),
                     "after": SYSTEM_STORAGE_AFTER.decode()})
     return result, _record(source, result, changes)
@@ -615,7 +688,7 @@ def retarget_presenter_loaded(source: bytes) -> tuple[bytes, dict]:
 
 
 VGA_UPSTREAM = "cores/fes-pc386/rtl/pc386_vga.sv"
-VGA_UPSTREAM_SHA256 = "d80f6f1f9ab94c2cf53704efb577a484b284d5b21d541cda4af3f6a17520a1b3"
+VGA_UPSTREAM_SHA256 = "8bf65ea96ef86af99700741114832f9324ebed5d29780df72338c9d42b34a250"
 VGA_EDITS = (
     (b"    input wire cap_waitrequest,\n",
      b"    input wire cap_waitrequest,\n"
@@ -734,7 +807,7 @@ def retarget_vga(source: bytes) -> tuple[bytes, dict]:
 
 
 VGA_SCANOUT_UPSTREAM = "cores/fes-pc386/rtl/pc386_vga_scanout.sv"
-VGA_SCANOUT_UPSTREAM_SHA256 = "e7600d87e8fb8fa024dbec60ad64f59f910b3ccd096228aa00fc9839a819bf1a"
+VGA_SCANOUT_UPSTREAM_SHA256 = "d4e15fd374318670da8bd28a41e10ef150cb78c2aa5a3c9d603db0e45636e3be"
 VGA_SCANOUT_EDITS = (
     (b"    output wire fetch_request,\n"
      b"    output wire [17:0] fetch_beat,\n"

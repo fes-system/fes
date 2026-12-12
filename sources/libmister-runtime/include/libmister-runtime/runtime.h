@@ -611,6 +611,35 @@ struct DreamcastLaunchFiles {
     std::string bios_path, gdi_path, flash_path;
 };
 
+enum class HdmiPrShellAction { status, start, switch_persona, stop_to_idle, shutdown };
+
+struct HdmiPrShellRequest {
+	HdmiPrShellAction action = HdmiPrShellAction::status;
+	std::string bundle_path;
+	std::string package_id;
+	std::string persona;
+	bool requires_hps_window = false;
+};
+
+struct HdmiPrShellStatus {
+	bool supported = false;
+	bool active = false;
+	bool poisoned = false;
+	bool scanout_active = false;
+	bool window_open = false;
+	bool core_running = false;
+	std::uint32_t active_persona_id = 0;
+	std::uint16_t observed_caps = 0;
+	std::uint64_t hot_swap_count = 0;
+	std::string build_id;
+	std::string control_build_id;
+	std::string package_id;
+	std::string signature_key_id;
+	std::string active_persona;
+	std::string active_core_id;
+	std::vector<std::string> personas;
+};
+
 class Hardware {
 public:
 	virtual ~Hardware() {}
@@ -837,6 +866,42 @@ public:
 	{
 		return {ErrorCode::unsupported_interface, "ZX81 tape acknowledgement is inactive", "request"};
 	}
+	virtual Error GetHdmiPrShellStatus(HdmiPrShellStatus* output)
+	{
+		if (output) *output = {};
+		return {};
+	}
+	virtual HardwareResult StartHdmiPrShell(const std::string& bundle_dir,
+		const std::string& expected_package_id,
+		std::uint64_t timeout_ms, HdmiPrShellStatus* output)
+	{
+		(void)bundle_dir;
+		(void)expected_package_id;
+		(void)timeout_ms;
+		if (output) *output = {};
+		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};
+	}
+	virtual HardwareResult SwitchHdmiPrShellPersona(const std::string& persona_or_core_id,
+		bool requires_hps_window, std::uint64_t timeout_ms, HdmiPrShellStatus* output)
+	{
+		(void)persona_or_core_id;
+		(void)requires_hps_window;
+		(void)timeout_ms;
+		if (output) *output = {};
+		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};
+	}
+	virtual HardwareResult StopHdmiPrShellToIdle(std::uint64_t timeout_ms, HdmiPrShellStatus* output)
+	{
+		(void)timeout_ms;
+		if (output) *output = {};
+		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};
+	}
+	virtual HardwareResult ShutdownHdmiPrShell(std::uint64_t timeout_ms, HdmiPrShellStatus* output)
+	{
+		(void)timeout_ms;
+		if (output) *output = {};
+		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};
+	}
 };
 
 enum class NativeCaptureAction { start, status, stop, abort };
@@ -915,6 +980,7 @@ public:
 	Error Start(const std::string& menu_directory = {}, const std::string& menu_package_id = {});
 	Error NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result);
 	Error CpuHdmi(const CpuHdmiRequest& request, CpuHdmiStatus* result);
+	Error HdmiPrShell(const HdmiPrShellRequest& request, HdmiPrShellStatus* result);
  Error ConfigureMenuPackage(const std::string&,const std::string&);
  Error SetSessionDisplay(const std::string& expected_package_id,
   std::uint64_t expected_generation,bool visible,bool launcher_focus);

@@ -33,10 +33,11 @@ type Op struct {
 	Src   *gfx.Rect
 
 	// Text fields for OpText. MaxW 0 means unbounded; Align is left, center
-	// or right and is resolved against X by the replayer.
+	// or right and is resolved against X by the replayer. Face is the UI
+	// face the text draws in.
 	Text  string
 	Size  int
-	Bold  bool
+	Face  gfx.Weight
 	MaxW  int
 	Align string
 

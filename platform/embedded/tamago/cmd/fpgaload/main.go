@@ -291,6 +291,7 @@ func main() {
 		panic(err)
 	}
 	var volume fs.FS
+	fesData3AttachedWritable := false
 	if writablePlan != nil {
 		check, done := context.WithTimeout(context.Background(), 100*time.Second)
 		writableVol, mountErr := storagepolicy.Mount(check, meteredSDDevice{Metrics: programBlockMetrics, identity: lease.Identity}, *writablePlan)
@@ -319,11 +320,15 @@ func main() {
 				if attachErr != nil {
 					fmt.Printf("FES_NATIVE_FESDATA3_WARN err=%v\n", attachErr)
 				} else {
+					fesData3AttachedWritable = fesData3Writable
 					info := ext4Vol.Info()
 					fmt.Printf("FES_NATIVE_FESDATA3_MOUNTED label=%s block_size=%d blocks=%d writable=%t\n", info.Label, info.BlockSize, info.BlockCount, fesData3Writable)
 				}
 			} else if !errors.Is(ext4Err, ext4.ErrPartitionNotFound) {
 				fmt.Printf("FES_NATIVE_FESDATA3_WARN err=%v\n", ext4Err)
+			}
+			if fesData3Writable && (ext4Err == nil || errors.Is(ext4Err, ext4.ErrPartitionNotFound)) {
+				programStorageCtrl = newProgramStorageController(programBlockMetrics, writableVol, ext4Vol)
 			}
 		}
 	} else {
@@ -341,6 +346,15 @@ func main() {
 	store, err := packagestore.New(volume, lease)
 	if err != nil {
 		panic(err)
+	}
+	if fesData3AttachedWritable {
+		if err := store.SetSavesRoot(packagestore.FESData3SavesRoot); err != nil {
+			panic(err)
+		}
+		if err := store.SetPreferencesPath(packagestore.FESData3PreferencesPath, true); err != nil {
+			panic(err)
+		}
+		fmt.Printf("FES_NATIVE_FESDATA3_STORAGE saves=%s prefs=%s\n", packagestore.FESData3SavesRoot, packagestore.FESData3PreferencesPath)
 	}
 	if err := store.EnableCache(64 << 20); err != nil {
 		panic(err)

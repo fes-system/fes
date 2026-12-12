@@ -20,7 +20,6 @@ var (
 		{id: "beam", label: "Beam"},
 		{id: "stripe", label: "Stripe"},
 		{id: "frame", label: "Frame"},
-		{id: "off", label: "Off"},
 	}
 	cpuHdmiCRTOptions = []cpuHdmiOption{
 		{id: "none", label: "Off"},
@@ -139,8 +138,7 @@ func (a *App) setCpuHdmiScaleLocked(scale string, persist bool) {
 }
 
 func (a *App) cpuHdmiDesiredLocked() bool {
-	return normalizeCpuHdmiMode(a.cpuHdmiMode) != "off" &&
-		!a.cpuHdmiFailed &&
+	return !a.cpuHdmiFailed &&
 		a.session.State == "active" &&
 		hostclient.CpuHdmiCapable(a.session.CorePackage)
 }
@@ -153,10 +151,7 @@ func (a *App) syncCpuHdmiLocked() {
 	mode := normalizeCpuHdmiMode(a.cpuHdmiMode)
 	scale := normalizeCpuHdmiScale(a.cpuHdmiScale)
 	crt := normalizeCpuHdmiCRT(a.cpuHdmiCRT)
-	desiredKey := "off"
-	if a.cpuHdmiDesiredLocked() {
-		desiredKey = fmt.Sprintf("%s|%s|%s", mode, scale, crt)
-	}
+	desiredKey := fmt.Sprintf("%s|%s|%s", mode, scale, crt)
 	if desiredKey == a.cpuHdmiAppliedKey {
 		return
 	}
@@ -172,21 +167,16 @@ func (a *App) syncCpuHdmiLocked() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		var err error
-		if desiredKey == "off" {
-			_, err = client.CpuHdmi(ctx, prior, protocol.CpuHdmiRequest{Action: "stop"})
-		} else {
-			req := protocol.CpuHdmiRequest{
-				Action: "start",
-				Mode:   mode,
-				Scale:  scale,
-				CRT:    crt,
-			}
-			if mode == "beam" || mode == "stripe" {
-				req.Stripes = 8
-			}
-			_, err = client.CpuHdmi(ctx, prior, req)
+		req := protocol.CpuHdmiRequest{
+			Action: "start",
+			Mode:   mode,
+			Scale:  scale,
+			CRT:    crt,
 		}
+		if mode == "beam" || mode == "stripe" {
+			req.Stripes = 8
+		}
+		_, err := client.CpuHdmi(ctx, prior, req)
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.cpuHdmiBusy = false
@@ -205,8 +195,6 @@ func (a *App) syncCpuHdmiLocked() {
 		if a.cpuHdmiResync {
 			a.cpuHdmiResync = false
 			a.syncCpuHdmiLocked()
-		} else if a.cpuHdmiAppliedKey == "off" && a.menuDisplay != nil {
-			a.syncSurroundLocked()
 		}
 	}()
 }

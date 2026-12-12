@@ -49,6 +49,13 @@ func (r *Instance) installRoom() *lua.LTable {
 		L.Push(lua.LString(name))
 		return 1
 	}))
+	// room.modal(open) tells the launcher the room has a menu of its own
+	// open: Back and Y then reach on_input as "back" and "details" until
+	// the room calls room.modal(false).
+	t.RawSetString("modal", L.NewFunction(func(L *lua.LState) int {
+		r.modal = L.ToBool(1)
+		return 0
+	}))
 	// room.core_shown(core_id) follows coreShown: release-only rooms hide
 	// held-back cores except for the core this room was opened for.
 	t.RawSetString("core_shown", L.NewFunction(func(L *lua.LState) int {
@@ -57,8 +64,8 @@ func (r *Instance) installRoom() *lua.LTable {
 	}))
 	// room.core_presentations() lists the installed cores whose catalog
 	// entry carries machine copy, in catalog order: id, label, family_id,
-	// family_label, mark, model, media, disk, cassette, hint, drive, room,
-	// maker, year, shelf, icon (the icon blob's digest when the entry names
+	// family_label, mark, model, media, disk, cassette, hint, drive,
+	// maker, year, system, origin, core_class, shelf, icon (the icon blob's digest when the entry names
 	// one; pass it to image.core_icon) and facts ({label, value} pairs).
 	// stdlib/systems.lua builds its rows
 	// from it.
@@ -155,9 +162,118 @@ func (r *Instance) installRoom() *lua.LTable {
 	colors.RawSetString("header_bar", lua.LString(FormatHexColor(th.HeaderBar)))
 	colors.RawSetString("footer_bar", lua.LString(FormatHexColor(th.FooterBar)))
 	colors.RawSetString("cover_frame", lua.LString(FormatHexColor(th.CoverFrame)))
+	// The 2× pixel-grid look: gradient end, bevel edges, selection bar end,
+	// faces and class accents. A theme that sets none of them draws flat.
+	backgroundEnd := background
+	if th.BackgroundEnd.A != 0 && r.pack.Theme.Background == "" {
+		backgroundEnd = FormatHexColor(th.BackgroundEnd)
+	}
+	highlightEnd := FormatHexColor(th.Highlight)
+	if th.HighlightEnd.A != 0 {
+		highlightEnd = FormatHexColor(th.HighlightEnd)
+	}
+	colors.RawSetString("background_end", lua.LString(backgroundEnd))
+	colors.RawSetString("highlight_end", lua.LString(highlightEnd))
+	colors.RawSetString("bevel_light", lua.LString(FormatHexColor(th.BevelLight)))
+	colors.RawSetString("bevel_dark", lua.LString(FormatHexColor(th.BevelDark)))
+	// on_<surface> is the main text colour that reads on that surface in
+	// this theme, and dim_on_<surface> the secondary one (theme_ink.go).
+	main := []string{textColor, FormatHexColor(th.Label), FormatHexColor(th.Header), onAccent,
+		FormatHexColor(th.Flash), FormatHexColor(th.LabelBar), background}
+	dim := []string{secondary, FormatHexColor(th.Status), divider,
+		FormatHexColor(th.BevelDark), FormatHexColor(th.BevelLight)}
+	inks := map[string][]string{}
+	for _, s := range []struct {
+		name    string
+		surface []string
+	}{
+		{"background", []string{background, backgroundEnd}},
+		{"surface", []string{surface}},
+		{"raised", []string{raised}},
+		{"highlight", []string{FormatHexColor(th.Highlight), highlightEnd}},
+		{"label_bar", []string{FormatHexColor(th.LabelBar)}},
+		{"header_bar", []string{FormatHexColor(th.HeaderBar)}},
+		{"footer_bar", []string{FormatHexColor(th.FooterBar)}},
+	} {
+		on := inkFor(s.surface, main, inkMinContrast, true)
+		colors.RawSetString("on_"+s.name, lua.LString(on))
+		d := inkFor(s.surface, dim, dimMinContrast, false)
+		if d == "" {
+			d = on
+		}
+		colors.RawSetString("dim_on_"+s.name, lua.LString(d))
+		inks[s.name] = s.surface
+	}
+	// room.ink(color, surface[, dim]) is color when it reads on surface,
+	// else the theme colour that reads best there. surface is a name
+	// (background, surface, raised, highlight, label_bar, header_bar,
+	// footer_bar), a #hex colour, or a list of them when text spans several
+	// (a gradient's colours under it); the colour must read on all of them.
+	// A layout keeps its own colours where they read and stays legible in
+	// every theme. Answers are cached for the room's theme.
+	inkCache := map[string]string{}
+	surfaceColors := func(L *lua.LState, v lua.LValue) ([]string, string) {
+		var out []string
+		var key strings.Builder
+		add := func(item lua.LValue) {
+			name, ok := item.(lua.LString)
+			if !ok {
+				L.ArgError(2, "surface must be a theme surface name, a #hex colour or a list of them")
+			}
+			key.WriteString(string(name) + ",")
+			if colors, ok := inks[string(name)]; ok {
+				out = append(out, colors...)
+				return
+			}
+			if _, err := ParseHexColor(string(name)); err != nil {
+				L.ArgError(2, "surface must be a theme surface name, a #hex colour or a list of them")
+			}
+			out = append(out, string(name))
+		}
+		if tbl, ok := v.(*lua.LTable); ok {
+			tbl.ForEach(func(_, item lua.LValue) { add(item) })
+		} else {
+			add(v)
+		}
+		return out, key.String()
+	}
+	t.RawSetString("ink", L.NewFunction(func(L *lua.LState) int {
+		c, dimmed := L.CheckString(1), L.ToBool(3)
+		surface, skey := surfaceColors(L, L.Get(2))
+		key := c + "|" + skey
+		if dimmed {
+			key += "|dim"
+		}
+		if got, ok := inkCache[key]; ok {
+			L.Push(lua.LString(got))
+			return 1
+		}
+		// The colour itself comes first, so it stays whenever it reads, and
+		// also when nothing reads better.
+		got := ""
+		if _, err := ParseHexColor(c); err == nil {
+			if dimmed {
+				got = inkFor(surface, append([]string{c}, dim...), dimMinContrast, false)
+			}
+			if got == "" {
+				got = inkFor(surface, append([]string{c}, main...), inkMinContrast, true)
+			}
+		} else {
+			got = inkFor(surface, main, inkMinContrast, true)
+		}
+		inkCache[key] = got
+		L.Push(lua.LString(got))
+		return 1
+	}))
+	colors.RawSetString("title_face", lua.LString(th.TitleWeight().String()))
+	colors.RawSetString("body_face", lua.LString(th.BodyWeight().String()))
+	classes := L.NewTable()
+	for name, c := range th.Classes {
+		classes.RawSetString(name, lua.LString(FormatHexColor(c)))
+	}
+	colors.RawSetString("classes", classes)
 	t.RawSetString("theme", colors)
 	r.roomTable = t
-	r.setHeroTable()
 	return t
 }
 
@@ -389,8 +505,9 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 		for k, v := range map[string]string{
 			"id": c.CoreID, "label": c.Label, "family_id": c.FamilyID, "family_label": p.FamilyLabel,
 			"mark": p.Mark, "model": p.Model, "media": p.Media, "disk": p.Disk,
-			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive, "room": p.Room,
-			"maker": p.Maker, "year": p.Year,
+			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive,
+			"maker": p.Maker, "year": p.Year, "system": c.System, "origin": string(c.Origin),
+			"core_class": string(c.CoreClass),
 		} {
 			if v != "" {
 				row.RawSetString(k, lua.LString(v))

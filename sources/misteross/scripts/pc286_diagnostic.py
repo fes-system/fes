@@ -134,8 +134,8 @@ def main() -> None:
         "memory_collect; memory_map t:$mem_v2 r:WR_PORTS>1 %i a:ramstyle %d; "
         # A registered head keeps the 16-entry VGA request FIFO from
         # feeding planar writes through two M10Ks in a single clock.
-        "select -assert-count 1 c:machine.display.vga.fifo.storage.memory t:$mem_v2 %i; "
-        "memory_map c:machine.display.vga.fifo.storage.memory; "
+        "select -assert-count 1 c:machine.display.vga.fifo.storage.g_mlab.memory t:$mem_v2 %i; "
+        "memory_map c:machine.display.vga.fifo.storage.g_mlab.memory; "
         # Slang emits lane muxes which the Verilog backend leaves as cell instances.
         "techmap t:$bwmux; select -assert-none t:$bwmux; "
         "opt -purge; check -assert; scc -expect 0; stat; "

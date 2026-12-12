@@ -128,6 +128,7 @@ module pc386_vga_scanout #(
     reg vbe_double_x, vbe_double_y, vbe_fast, vbe_bpp8;
     reg [11:0] vbe_width;        // pixels a line
     reg [11:0] vbe_lines;        // display lines, doubled ones counted
+    reg [10:0] vbe_vtotal;       // registered vtotal for VBE frames
     wire [8:0] crtc_htotal = {1'b0, crtc0} + 9'd5;
     wire [8:0] crtc_hde = {1'b0, crtc1} + 9'd1;
     wire [10:0] crtc_vtotal = {1'b0, crtc7[5], crtc7[0], crtc6} + 11'd2;
@@ -136,7 +137,7 @@ module pc386_vga_scanout #(
     wire [11:0] vbe_dots = vbe_double_x ? {vbe_width[10:0], 1'b0} : vbe_width;
     wire [8:0] htotal = vbe ? (vbe_fast ? 9'd132 : 9'd100) : crtc_htotal;
     wire [8:0] hde = vbe ? 9'((vbe_dots + 12'd7) >> 3) : crtc_hde;
-    wire [10:0] vtotal = vbe ? 11'(vbe_lines + (vbe_fast ? 12'd28 : vbe_lines <= 12'd400 ? 12'd49 : 12'd45)) : crtc_vtotal;
+    wire [10:0] vtotal = vbe ? vbe_vtotal : crtc_vtotal;
     wire [10:0] vde = vbe ? vbe_lines[10:0] : crtc_vde;
     wire [9:0] vrs = vbe ? 10'(vbe_lines + (vbe_fast ? 12'd1 : vbe_lines <= 12'd400 ? 12'd12 : 12'd10)) : crtc_vrs;
     wire [9:0] vre = vrs + (vbe_fast ? 10'd4 : 10'd2);
@@ -172,7 +173,10 @@ module pc386_vga_scanout #(
     reg [1:0] byte_pan;
     wire char_end = dot && dot_count >= dots - 4'd1;
     wire line_end = char_end && hcount >= htotal - 9'd1;
-    wire [10:0] vnext = vcount + 11'd1 >= vtotal ? 11'd0 : vcount + 11'd1;
+    wire [10:0] vc1 = vcount + 11'd1;
+    wire [10:0] vc2 = vcount + 11'd2;
+    wire        vwrap1 = vc1 >= vtotal;
+    wire [10:0] vnext = vwrap1 ? 11'd0 : vc1;
     wire display_area = hcount < hde && vcount < vde;
     assign status = {4'b0, retrace, 2'b0, !display_area};
 
@@ -187,15 +191,8 @@ module pc386_vga_scanout #(
     reg pending_valid, pending_slot, pending_split;
     reg [15:0] pending_base;
     reg [4:0] pending_row;
-    // Look ahead two lines in parallel. On a frame wrap the next
-    // line is zero and its successor is one (zero for a one-line frame).
-    // Test visibility before selecting the line, off the fetch-enable path.
-    wire wrap_next = vcount + 11'd1 >= vtotal;
-    wire [10:0] twice = vcount + 11'd2;
-    wire wrap_twice = twice >= vtotal;
-    wire [10:0] after_wrap = vtotal > 1 ? 11'd1 : 11'd0;
-    wire [10:0] fetch_target = wrap_next ? after_wrap : wrap_twice ? 11'd0 : twice;
-    wire fetch_trigger = line_end && (wrap_next ? after_wrap < vde : wrap_twice ? vde != 0 : twice < vde);
+    wire [10:0] fetch_target = vwrap1 ? 11'd1 : (vc2 >= vtotal ? 11'd0 : vc2);
+    wire fetch_trigger = line_end && fetch_target < vde;
     wire [15:0] next_base = fetch_target == 0 ? start_address + {14'b0, byte_pan} :
                             fetched_line[9:0] == line_compare ? 16'd0 :
                             (double_scan && !line_double) || line_row != msl ? line_base :
@@ -309,18 +306,21 @@ module pc386_vga_scanout #(
     wire [20:0] v_next_address = fetch_target == 0 ? (vbe_switch && !vbe ? vbe_start : v_start) :
                                  vbe_double_y && !v_second ? v_line_address : v_line_address + vbe_line_offset;
     wire [12:0] v_span = {10'b0, pending_vaddress[2:0]} + {1'b0, vbe_width} + 13'd7;
+    wire vbe_next_fast = (vbe_xres <= 12'd400 ? {vbe_xres[10:0], 1'b0} : vbe_xres) > 12'd640;
+    wire [11:0] vbe_next_lines = vbe_yres <= 12'd300 ? {vbe_yres[10:0], 1'b0} : vbe_yres;
     always @(posedge clk) begin
         if (reset) begin
             vbe <= 0; vbe_double_x <= 0; vbe_double_y <= 0; vbe_fast <= 0; vbe_bpp8 <= 0;
-            vbe_width <= 0; vbe_lines <= 0;
+            vbe_width <= 0; vbe_lines <= 0; vbe_vtotal <= 11'd45;
         end else if (vbe_switch) begin
             vbe <= VBE && vbe_enabled;
             vbe_double_x <= vbe_xres <= 12'd400;
             vbe_double_y <= vbe_yres <= 12'd300;
-            vbe_fast <= (vbe_xres <= 12'd400 ? {vbe_xres[10:0], 1'b0} : vbe_xres) > 12'd640;
+            vbe_fast <= vbe_next_fast;
             vbe_bpp8 <= vbe_bpp == 6'd8;
             vbe_width <= vbe_xres;
-            vbe_lines <= vbe_yres <= 12'd300 ? {vbe_yres[10:0], 1'b0} : vbe_yres;
+            vbe_lines <= vbe_next_lines;
+            vbe_vtotal <= 11'(vbe_next_lines + (vbe_next_fast ? 12'd28 : vbe_next_lines <= 12'd400 ? 12'd49 : 12'd45));
         end
     end
 

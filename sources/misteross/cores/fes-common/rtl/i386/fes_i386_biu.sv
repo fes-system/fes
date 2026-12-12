@@ -269,6 +269,10 @@ module fes_i386_biu import fes_i386_pkg::*; #(
     assign i_beat = who == WHO_I && state == S_RDATA && ddr_readdatavalid;
     assign rdata = state == S_MRDATA ? {96'd0, mmio_rdata} : ddr_readdata;
 
+    logic [LW-1:0] head_line;
+    assign head_line = head[1] ? (head[0] ? e_line[3] : e_line[2])
+                               : (head[0] ? e_line[1] : e_line[0]);
+
     // Port outputs, from the state.
     always_comb begin
         ddr_read = state == S_RCMD;
@@ -280,7 +284,7 @@ module fes_i386_biu import fes_i386_pkg::*; #(
                        : state == S_DW ? 16'(16'd1 << dma_a[3:0]) : 16'hffff;
         mmio_valid = state == S_MW || state == S_MRCMD;
         mmio_write = state == S_MW;
-        mmio_address = state == S_MW ? {e_line[head], mw_k} : d_addr;
+        mmio_address = state == S_MW ? {head_line, mw_k} : d_addr;
         mmio_byteenable = state == S_MW ? e_mask[head][4 * mw_k +: 4] : d_be;
         mmio_wdata = e_data[head][4 * mw_k +: 4];
     end
@@ -288,7 +292,7 @@ module fes_i386_biu import fes_i386_pkg::*; #(
     always_ff @(posedge clk) begin
         // The read's or write's word address, registered as its command starts.
         if (state == S_IDLE) begin
-            wr_address <= BASE_WORD + {{(28-LW-1){1'b0}}, e_line[head], 1'b0};
+            wr_address <= BASE_WORD + {{(28-LW-1){1'b0}}, head_line, 1'b0};
         end
     end
     assign ddr_address = state == S_W0 || state == S_W1 ? wr_address : rd_address;

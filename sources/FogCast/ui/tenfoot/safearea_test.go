@@ -304,7 +304,7 @@ func TestPersistentConfigDirLoadsReadOnlyKitState(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(state, "FogCast", "tenfoot.json"), []byte("{\n  \"safe_area_pct\": 0.08,\n  \"layout\": \"shelf\"\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(state, "FogCast", "rooms", "example.fes-cores.state.json"), []byte("{\"package_id\":\"example.pong\"}\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(state, "FogCast", "rooms", "example.home.state.json"), []byte("{\"package_id\":\"example.pong\"}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	makeTreeReadOnly(t, state)
@@ -319,7 +319,7 @@ func TestPersistentConfigDirLoadsReadOnlyKitState(t *testing.T) {
 	if opts.Layout != "shelf" || opts.SafeAreaPct != 0.08 {
 		t.Fatalf("opts = %#v", opts)
 	}
-	room := filepath.Join(filepath.Dir(defaultPrefsPath()), "rooms", "example.fes-cores.state.json")
+	room := filepath.Join(filepath.Dir(defaultPrefsPath()), "rooms", "example.home.state.json")
 	data, err := os.ReadFile(room)
 	if err != nil {
 		t.Fatal(err)
@@ -373,7 +373,7 @@ func TestPersistentConfigDirKeepsReadableReadOnlyState(t *testing.T) {
 		t.Fatal(err)
 	}
 	const roomBody = "{\n  \"package_id\": \"example.pong\"\n}\n"
-	roomFile := filepath.Join(user, "FogCast", "rooms", "example.fes-cores.state.json")
+	roomFile := filepath.Join(user, "FogCast", "rooms", "example.home.state.json")
 	if err := os.WriteFile(roomFile, []byte(roomBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +398,7 @@ func TestPersistentConfigDirKeepsReadableReadOnlyState(t *testing.T) {
 	if prefsPath != filepath.Join(user, "FogCast", "tenfoot.json") {
 		t.Fatalf("prefs path = %q", prefsPath)
 	}
-	roomPath := filepath.Join(filepath.Dir(prefsPath), "rooms", "example.fes-cores.state.json")
+	roomPath := filepath.Join(filepath.Dir(prefsPath), "rooms", "example.home.state.json")
 	data, err := os.ReadFile(roomPath)
 	if err != nil {
 		t.Fatal(err)
@@ -505,7 +505,7 @@ func TestPersistentConfigDirKeepsReadOnlyRoomState(t *testing.T) {
 	if err := os.MkdirAll(kit, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(roomDir, "example.fes-cores.state.json"), []byte("{\"package_id\":\"example.pong\"}\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(roomDir, "example.home.state.json"), []byte("{\"package_id\":\"example.pong\"}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	makeTreeReadOnly(t, user)

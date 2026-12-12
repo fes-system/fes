@@ -62,7 +62,9 @@ module pc386_system #(
     parameter bit I486 = 1'b0,
     // VBE (docs/pc386-machine-design.md, VBE): Bochs DISPI and the linear
     // frame buffer at 03E00000h. A build parameter, no record word.
-    parameter bit VBE = 1'b0
+    parameter bit VBE = 1'b0,
+    // Optional direct-mapped DDR port 0 read cache (2^L2_INDEX_BITS lines of 32 bytes; 0 = off).
+    parameter integer L2_INDEX_BITS = 0
 ) (
     input wire clk, pixel_clk, pixel_locked,
     // The HPS's GP mailbox
@@ -589,6 +591,7 @@ module pc386_system #(
     );
     /* verilator lint_on PINCONNECTEMPTY */
 
+    generate if (L2_INDEX_BITS == 0) begin : direct_rom
     pc386_rom #(.ROM_HEX(ROM_HEX)) rom (
         .clk(clk), .reset(p0_reset),
         .address(cpu_ddr_address), .burstcount(cpu_ddr_burstcount), .read(cpu_ddr_read), .write(cpu_ddr_write),
@@ -598,6 +601,33 @@ module pc386_system #(
         .m_writedata(p0_writedata), .m_byteenable(p0_byteenable), .m_waitrequest(p0_waitrequest),
         .m_readdata(p0_readdata), .m_readdatavalid(p0_readdatavalid), .idle(rom_idle)
     );
+    end else begin : cached_rom
+        wire [27:0] l2_addr;
+        wire [7:0] l2_burst;
+        wire l2_read, l2_write, l2_wait, l2_rvalid;
+        wire [127:0] l2_wdata, l2_rdata;
+        wire [15:0] l2_be;
+        wire l2_rom_idle, l2_cache_idle;
+        assign rom_idle = l2_rom_idle && l2_cache_idle;
+        pc386_rom #(.ROM_HEX(ROM_HEX)) rom_cached (
+            .clk(clk), .reset(p0_reset),
+            .address(cpu_ddr_address), .burstcount(cpu_ddr_burstcount), .read(cpu_ddr_read), .write(cpu_ddr_write),
+            .writedata(cpu_ddr_writedata), .byteenable(cpu_ddr_byteenable), .waitrequest(cpu_ddr_waitrequest),
+            .readdata(cpu_ddr_readdata), .readdatavalid(cpu_ddr_readdatavalid),
+            .m_address(l2_addr), .m_burstcount(l2_burst), .m_read(l2_read), .m_write(l2_write),
+            .m_writedata(l2_wdata), .m_byteenable(l2_be), .m_waitrequest(l2_wait),
+            .m_readdata(l2_rdata), .m_readdatavalid(l2_rvalid), .idle(l2_rom_idle)
+        );
+        pc386_read_cache #(.INDEX_BITS(L2_INDEX_BITS > 0 ? L2_INDEX_BITS : 10), .MAX_BURST(2)) read_cache (
+            .clk(clk), .reset(p0_reset), .invalidate(cpu_reset || flush_done),
+            .address(l2_addr), .burstcount(l2_burst), .read(l2_read), .write(l2_write),
+            .writedata(l2_wdata), .byteenable(l2_be), .waitrequest(l2_wait),
+            .readdata(l2_rdata), .readdatavalid(l2_rvalid),
+            .m_address(p0_address), .m_burstcount(p0_burstcount), .m_read(p0_read), .m_write(p0_write),
+            .m_writedata(p0_writedata), .m_byteenable(p0_byteenable), .m_waitrequest(p0_waitrequest),
+            .m_readdata(p0_readdata), .m_readdatavalid(p0_readdatavalid), .idle(l2_cache_idle)
+        );
+    end endgenerate
 
     // ---- The status words
     wire [31:0] present_underflows_sys, plane_underflows_sys, frames_shown_sys;

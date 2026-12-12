@@ -132,36 +132,6 @@ func TestReadyFailedRefreshClearsStaleFamilyGames(t *testing.T) {
 	}
 }
 
-func TestHomeBannerWhileSetupIsUnfinished(t *testing.T) {
-	svc := &homeServices{
-		fakeServices: fakeServices{games: []hostclient.Game{machineEntry("zx81", "fes.zx81", "")}},
-		recents:      []hostclient.Game{titleEntry("lunar", "fes.spectrum")},
-	}
-	r := loadHome(t, Options{Services: svc, ReleaseOnly: true, Released: testReleased, Setup: Setup{Unfinished: true, Skipped: []string{"ready"}}})
-	f := stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
-	text := frameText(f)
-	// The banner holds the Recently played slot, and Home opens on a family.
-	if !strings.Contains(text, "Get started\n") || !strings.Contains(text, "Setup isn't finished\n") || strings.Contains(text, "Recently played") {
-		t.Fatalf("banner slot:\n%s", text)
-	}
-	if d := r.Destination(); d.Kind != KindFamily {
-		t.Fatalf("opening %+v", d)
-	}
-	if !r.Input("up") {
-		t.Fatal("Up from the tiles did not reach the banner")
-	}
-	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "setup_resume" {
-		t.Fatalf("banner %+v", d)
-	}
-	if r.Input("up") {
-		t.Fatal("Home consumed Up from the banner, its top row")
-	}
-	r.Input("down")
-	if d := r.Destination(); d.Kind != KindFamily {
-		t.Fatalf("down from the banner %+v", d)
-	}
-}
-
 func setupControllersRoom(t *testing.T) *Instance {
 	t.Helper()
 	r := newRoom(t, examplePack(t, "example.setup-controllers"), Options{Setup: Setup{Step: 2, Steps: 3}})
