@@ -76,6 +76,13 @@ func (a *App) showHomeLocked() {
 	if !a.homeRooms {
 		return
 	}
+	// Kit startup can spend tens of seconds waiting for the local host.
+	// Don't run a hidden room, issue library queries or start its retry
+	// clock until the host lets us show the menu.
+	if a.hostAwaitStatus {
+		a.roomStartup = roomStartup{awaitHost: true}
+		return
+	}
 	a.roomStartup = roomStartup{until: time.Now().Add(roomStartupGrace)}
 	if a.openHomeRoomAsRootLocked() {
 		if a.rootHomeLocked() || (a.setup.step == 0 && a.setupRoomOpenLocked()) {

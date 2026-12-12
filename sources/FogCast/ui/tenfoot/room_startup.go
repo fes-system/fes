@@ -16,10 +16,11 @@ var roomStartupBackoff = [...]time.Duration{250 * time.Millisecond, 500 * time.M
 // Only the first root opened by Start gets a grace period. Neither replacing
 // its VM nor spending time inside a callback extends the original deadline.
 type roomStartup struct {
-	room    *rooms.Instance
-	until   time.Time
-	due     time.Time
-	reopens int
+	awaitHost bool
+	room      *rooms.Instance
+	until     time.Time
+	due       time.Time
+	reopens   int
 }
 
 func (a *App) startupRetryPendingLocked() bool {

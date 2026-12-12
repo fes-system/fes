@@ -1996,6 +1996,9 @@ prefs). When `home` is `rooms` and `home_room` names an openable pack, start and
 Home open it as the root. If the selected Home room cannot open, the room
 picker is the fallback.
 
+On a kit, Tenfoot waits for the local host to report an idle or failed
+session before opening the initial room. An unavailable host or a running
+game keeps the menu hidden and consumes none of the room's retry window.
 During the first five seconds from opening the initial Home or first-run
 Welcome, Tenfoot can retry a room that fails with `rooms.ErrBudget`. The
 watchdog stays active and logs each failure. While a retry is pending the
@@ -2029,6 +2032,10 @@ everything itself (`destination_panel = "none"`); Back at its root keeps it
 open in the default scope, and a kit inventory change refreshes it in place
 (`builtinHomeRoom`). In the default scope Settings is the only header route;
 Show all cores adds the Library and Systems routes and the remaining families.
+Home reuses the presented frame and its pointer targets until navigation,
+library or inventory results, visible artwork, cursor phase, kit name or
+screen size changes. The header and filter rail can also reuse their drawing
+commands when another part of the screen changes.
 Home retries each failed family read at most three times, after 1, 2 and 4
 active-room seconds, for transient network errors and temporary host responses.
 Permanent errors stay terminal. Other families retain their successful data;
