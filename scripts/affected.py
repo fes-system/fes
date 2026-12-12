@@ -667,13 +667,13 @@ def fpga_cores(path):
         if len(parts) >= 4 and parts[2] == 'producers':
             name = parts[3]
             if name in ('build_menu_package.py', 'core_package.py', 'export_core_package.py'):
-                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'DE25 package producer and format implementation'
+                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'DE25 package producer and format implementation'
             if name in ('build_zx81_package.py', 'build_zx81_static_package.py', 'export_static_persona.py'):
                 return ('zx81',), 'DE25 ZX81 package producer'
             if name == 'review_audio_clocks.py':
-                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'DE25 qualified audio clock review'
+                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'), 'DE25 qualified audio clock review'
             if name == 'build_machine_package.py':
-                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'DE25 standard machine package producer'
+                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'), 'DE25 standard machine package producer'
             if name == 'build_pcxt_package.py':
                 return ('pcxt',), 'DE25 PC/XT package producer'
             if name == 'build_spectrum_package.py':
@@ -687,11 +687,11 @@ def fpga_cores(path):
             if name == 'build_hdmi_pr_shell_package.py':
                 return ('zx81', 'pc386'), 'DE25 persistent HDMI+PR shell and core persona producer'
         if len(parts) >= 4 and parts[2] == 'package':
-            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'DE25 package format implementation'
+            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'DE25 package format implementation'
         if parts[2] == 'spectrum':
-            # C64 native and pc386 reuse the Spectrum transport derivation.
+            # C64 native and pc386 (so pcp5) reuse the Spectrum transport derivation.
             if parts[3:] == ('derive.py',):
-                return ('spectrum', 'c64', 'pc386'), 'DE25 Spectrum derivations, shared with C64 native and pc386'
+                return ('spectrum', 'c64', 'pc386', 'pcp5'), 'DE25 Spectrum derivations, shared with C64 native, pc386 and pcp5'
             return ('spectrum',), 'DE25 Spectrum integration and its derivations'
         if parts[2] == 'atari-st':
             # The PC/XT takes the ST's SDRAM clock and transport derivations.
@@ -708,11 +708,20 @@ def fpga_cores(path):
                 return ('pc386', 'pcp5'), 'DE25 AT motherboard shared with the Pentium diagnostic'
             return ('pc386',), 'DE25 pc386 integration and its derivations'
         if parts[2] == 'machine':
-            return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386'), 'DE25 standard machine builder'
+            # pcp5 builds through pc386's machine board; Dreamcast takes only the PLL.
+            if parts[3:] == ('machine_pll.ip',):
+                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 standard machine PLL, shared with Dreamcast'
+            return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 standard machine builder'
+        if parts[2:] in (('ramtest', 'build.py'), ('ramtest', 'emif-b.tcl')):
+            # The ramtest producer suite tests these; the Dreamcast build loads them.
+            return ('de25-ramtest', 'sh4'), 'DE25 bank B EMIF helpers, shared with the Dreamcast build'
         if len(parts) >= 4 and parts[2] == 'shared-rtl':
             name = parts[3]
-            if name in ('fes_menu_reader.v', 'fes_menu_video.v', 'fes_menu_control.v'):
-                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386'), 'DE25 local display, menu and standard machine consumers'
+            if name in ('fes_menu_reader.v', 'fes_menu_video.v'):
+                # The Dreamcast producer captures both and its combined shell builds the menu pattern.
+                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 local display, menu, standard machine and Dreamcast consumers'
+            if name == 'fes_menu_control.v':
+                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 local display, menu and standard machine consumers'
             if name in ('fes_spectrum_core.v', 'fes_spectrum_firmware_rom.v'):
                 return ('spectrum',), 'DE25 Spectrum machine shell'
             if name in ('fes_atari_st_core.v', 'fes_st_rom_sdram.v'):
@@ -725,15 +734,18 @@ def fpga_cores(path):
                 return ('spectrum', 'atari-st'), 'DE25 board SDRAM media store'
             if (parts[3:] == ('generated', 'fes_firmware_upload.vh')
                     or name in ('fes_firmware_upload.v', 'fes_gp_crossing.v', 'fes_de25_machine_audio.v')):
-                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386'), 'DE25 standard machine shell'
+                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 standard machine shell'
             if name in ('fes_computer_mailbox.v', 'fes_display_plane.v'):
-                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386'), 'DE25 computer mailbox and display-plane consumers'
+                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 computer mailbox and display-plane consumers'
             if name in ('fes_zx81_core.v', 'zx81_machine.sv', 'zx81_machine_clock.v',
                         'zx81_top.v'):
                 return ('zx81',), 'DE25 local ZX81 computer consumer'
-        if (parts[2] in ('scanout', 'zx81-hps', 'zx81', 'display', 'combined', 'hps')
+        if parts[2] == 'zx81':
+            # The machine board loads zx81/build.py; Dreamcast's scanout closure does not.
+            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'), 'shared DE25 board, scanout, HPS and Quartus closure'
+        if (parts[2] in ('scanout', 'zx81-hps', 'display', 'combined', 'hps')
                 or parts[2:] in (('build.py',), ('quartus.lock',), ('producers', '__init__.py'))):
-            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'shared DE25 board, scanout, HPS and Quartus closure'
+            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'shared DE25 board, scanout, HPS and Quartus closure'
         return (), 'standalone DE25-Nano diagnostic; FPGA software tests; no existing core consumer'
     if relative.as_posix() == 'cores/fes-pong/rtl/pixel_pll.v':
         return ('pong', 'ramtest', 'riscv'), 'shared fixed-raster clock consumers'
