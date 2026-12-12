@@ -356,9 +356,13 @@ FAT. Confirmation promotes a trial to known-good, atomically publishes that
 image's sealed idle core to FAT `/idle.rbf`, and only then lets the watchdog
 disarm. A non-trial boot, including factory fallback, republishes the running
 image's splash when FAT does not already match. The assembler still ships the
-fixed 1 GiB image; expanding leftover space is a live-card mutation. Build the operator client with
-`make build-fes-update`, then use `bin/fes-update --action status` with the existing
-private host configuration. See [appliance updates](docs/appliance-updates.md).
+fixed 1 GiB image; expanding leftover card capacity is an explicit live-card
+mutation (`fes-kit-data expand`, Tenfoot Settings → Storage → Data partition via
+`POST /api/v1/library/storage/expand`, or on bare-metal DE25 TamaGo
+`POST /v1/storage/data-partition/expand` and `POST /api/v1/library/storage/expand`)
+gated on the update gate and never run automatically at boot. Build the operator
+client with `make build-fes-update`, then use `bin/fes-update --action status`
+with the existing private host configuration. See [appliance updates](docs/appliance-updates.md).
 Hardware acceptance of this new boot path is tracked separately from game tests.
 
 The normal FPGA launch path is:

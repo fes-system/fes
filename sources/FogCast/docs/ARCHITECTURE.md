@@ -2384,10 +2384,22 @@ marker is published with a same-directory rename. On the next successful p3
 bind it copies missing game files added during the FAT-only interval, syncs p3,
 and clears the marker. This one-time reconciliation does not overwrite an
 existing p3 file or repeat on normal startup. Without p3, all these paths
-continue to use FAT. The helper does
-not create, grow, or format partitions and does not run from the fixed
-bootstrap. Bind is refused while `GET /v1/update` shows trial, pending, or
-corrupt; the agent still starts and keeps those trees on FAT.
+continue to use FAT. Startup preparation (`fes-kit-data prepare` /
+`appliancedata.Prepare`) never automatically creates, grows, or formats
+partitions and does not run from the fixed bootstrap. On-demand partition
+expansion or creation (`fes-kit-data expand`, and Tenfoot Settings → Storage via
+`POST /api/v1/library/storage/expand` in kit mode) runs `ext4part` and
+`appliancedata.ExpandDataPartition` under the same update-gate check (`GET
+/v1/update` must not be trial, pending, or corrupt) plus an exclusive disk flock:
+when p3 exists with at least 64 MiB of trailing unallocated space (or unexpanded
+ext4 space inside p3), it writes MBR slot 3, updates the kernel partition table
+with `BLKPG_RESIZE_PARTITION`, mounts p3 if needed, and grows ext4 online via
+`EXT4_IOC_RESIZE_FS`; when p3 is absent, it formats a new `FESDATA3` ext4 volume
+in trailing space with `ext4part.FormatExt4`, writes MBR slot 3, notifies the
+kernel with `BLKPG_ADD_PARTITION`, runs `Prepare`, and sets `reboot_required`
+when the running catalog index is not yet on `/run/fogcast/fesdata3/`. Both
+bind and partition mutation are refused while `GET /v1/update` shows trial,
+pending, or corrupt; the agent still starts and keeps those trees on FAT.
 
 While that gate is closed, the helper leaves `/run/fogcast/fesdata3` unmounted;
 the path is on `/run` tmpfs, so persistent-store checks correctly reject it and
@@ -3390,9 +3402,15 @@ the database or promise additional filesystem free space.
 ### Library storage
 
 `GET /api/v1/library/storage` reports the catalog's stored media (objects and
-bytes), the unused share, the catalog file's size and free pages, and the free
+bytes), the unused share, the catalog file's size and free pages, the free
 and total bytes of the volume holding the catalog (FESDATA3 on a kit; zero
-where the platform cannot read it). `POST
+where the platform cannot read it), and (on kit hosts) `data_partition`
+expansion/creation eligibility from `appliancedata.InspectDataPartition` (`expand`,
+`create`, `none`, or update-gate block reason). `POST
+/api/v1/library/storage/expand` is registered only when a kit data-partition
+expander is attached, acquires the service's lifecycle admission, and expands or
+creates `FESDATA3` to fill trailing SD capacity (`reboot_required: true` when
+newly created while the active catalog stays off `/run/fogcast/fesdata3/`). `POST
 /api/v1/library/storage/unused-media/cleanup` removes, in one writer
 transaction, every object that no title, named ROM, expansion, video part,
 disk-set member, saved ZX81 program or remote origin references, whatever its
@@ -3401,7 +3419,7 @@ service's lifecycle admission, so it does not interleave with launch
 preparation or title edits in the same host. Removing a title keeps its bytes;
 this is what then frees them. Like remote-cache cleanup, freed pages are reused
 by later imports and the file does not shrink. Tenfoot's Settings → Storage
-calls both routes. Neither is exposed by the paired-launcher or source
+calls these routes. None of them are exposed by the paired-launcher or source
 listeners.
 
 ### Kit games page
