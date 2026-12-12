@@ -417,6 +417,41 @@ module fes_holly_texture_tb;
             else $fatal(1,"untextured table fog blend produced %h",pixels[1][1]);
     endtask
 
+    task automatic check_zero_one(input bit presorted);
+        // Green at 0.25, a smaller ZERO/ONE triangle at 1, blue at 0.5.
+        // Presorted lists must keep green under the depth-only triangle.
+        // Autosort draws blue first and the final blend must preserve it.
+        scene_ram['hc00][29] = presorted;
+        list_init = 1;
+        @(negedge clk);
+        list_init = 0;
+        for (int layer = 0; layer < 3; layer++) begin
+            logic [31:0] z, size, color;
+            z = layer == 0 ? 32'h3e800000 : layer == 1 ? 32'h3f800000 : 32'h3f000000;
+            size = layer == 1 ? 32'h40800000 : 32'h41000000;
+            color = layer == 0 ? 32'hff00ff00 : 32'hff0000ff;
+            if (layer == 1)
+                packet('{32'h828c0012, 32'hc8800000, 32'h0411a4d2, 0, 0, 0, 0, 0});
+            else
+                packet('{32'h828c0002, 32'hc8000000, 32'h94900000, 0, 0, 0, 0, 0});
+            for (int j = 0; j < 3; j++) begin
+                logic [31:0] pcw, x, y;
+                pcw = j == 2 ? 32'hf0000000 : 32'he0000000;
+                x = j == 1 ? size : 0;
+                y = j == 2 ? size : 0;
+                if (layer == 1)
+                    packet('{pcw, x, y, z, j == 0 ? 32'h3f000000 : 32'h3f800000, 32'h3f800000, 0, 0});
+                else
+                    packet('{pcw, x, y, z, 0, 0, color, 0});
+            end
+        end
+        packet('{default:0});
+        render_frame();
+        assert (pixels[1][1] == (presorted ? 16'h07e0 : 16'h001f) && pixels[1][4] == 16'h001f)
+            else $fatal(1,"ZERO/ONE presort=%b inside=%h outside=%h", presorted, pixels[1][1], pixels[1][4]);
+        scene_ram['hc00][29] = 0;
+    endtask
+
     task automatic check_one_src_alpha();
         // Lay down green, then add red while scaling the destination by
         // source alpha. The two factors must not be interchanged.
@@ -647,6 +682,10 @@ module fes_holly_texture_tb;
         check_shading(0, 0, 32'h94880048, 16'hf800);
         check_shading(0, 0, 32'h24080048, 16'hf800);
         check_shading(0, 0, 32'h949000c8, 16'h0000);
+        // MODULATE_ALPHA with UseAlpha clear ignores zero vertex alpha.
+        // SRCALPHA still uses half texture alpha, while ONE/ONE does not.
+        check_shading(0, 0, 32'h948020c8, 16'h8000);
+        check_shading(0, 0, 32'h248020c8, 16'h7800, 0, 32'h0080ffff);
         // DECAL ignores vertex RGB. DECAL_ALPHA mixes red and blue
         // with texture alpha 136, producing red 135 and blue 119. With
         // UseAlpha enabled, vertex alpha then scales the whole result.
@@ -657,6 +696,8 @@ module fes_holly_texture_tb;
         check_shading(0, 0, 32'h94902088, 16'h4007, 0, 32'h800000ff);
         check_shading(0, 0, 32'h94882088, 16'hf800, 0, 32'h000000ff);
         check_translucent_fog();
+        check_zero_one(0);
+        check_zero_one(1);
         check_one_src_alpha();
         check_punch_through(32'h949000c8);
         check_punch_through(32'h94000048);

@@ -181,10 +181,12 @@ module fes_holly_ta (
                         opaque_replace;
     // Both textured and untextured source-alpha blends can use the fog
     // table (00) or disabled fog (10). Other fog selections stay gated.
-    wire source_alpha_blend = (words[2] & 32'hff50_0000) inside {32'h9410_0000, 32'h8410_0000};
+    wire source_alpha_blend = (words[2] & 32'hff40_0000) inside {32'h9400_0000, 32'h8400_0000};
+    // ZERO/ONE still participates in the depth test and presorted writes.
+    wire keep_color = (words[2] & 32'hff40_0000) == 32'h0400_0000;
     assign translucent_mode = list == 2 && untextured_depth &&
-                              (words[0][6:0] inside {7'h00, 7'h02}) &&
-                              (source_alpha_blend ||
+                              (words[0][6:0] inside {7'h00, 7'h02, 7'h10, 7'h12}) &&
+                              (keep_color || (source_alpha_blend && words[2][20]) ||
                                // ONE/SRCALPHA with vertex fog. No offset
                                // colour means no vertex fog contribution.
                                (words[2] & 32'hfff0_0000) == 32'h3050_0000);
@@ -202,13 +204,12 @@ module fes_holly_ta (
     // mixes RGB by texture alpha and retains the vertex alpha.
     wire modulate = words[2][7:6] == 1;
     wire decal = !words[2][6];
-    // With IgnoreTexA, MODULATE gives alpha 1 even after table fog.
-    // Only then does the existing SRCALPHA/ONE path implement ONE/ONE.
-    wire unity_add = modulate && (words[2] & 32'hff68_0000) == 32'h2408_0000;
-    wire source_alpha_no_vertex = (words[2] & 32'hff50_0000) inside {32'h9400_0000, 32'h8400_0000};
+    // With UseAlpha clear, MODULATE_ALPHA also uses unity vertex alpha.
+    // Neither modulation instruction uses texture alpha for RGB.
+    wire unity_add = (modulate || (words[2][7:6] == 3 && !words[2][20])) &&
+                     (words[2] & 32'hff60_0000) == 32'h2400_0000;
     wire translucent_texture = !words[2][12] && (source_alpha_blend ||
-        (words[2] & 32'hff70_0000) == 32'h0c10_0000 || unity_add ||
-        ((modulate || decal) && source_alpha_no_vertex));
+        (words[2] & 32'hff70_0000) == 32'h0c10_0000 || unity_add);
     // Punch-through tests texture alpha before applying table fog.
     wire punch_texture = (words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000} ||
                          (modulate && (words[2] & 32'hfff8_1000) == 32'h9400_0000);

@@ -21,9 +21,9 @@ unsigned Q8.24 reciprocal depth, and one RGB565 color. It uses DSP products
 to set up three edge equations and a depth plane. Coverage samples pixel
 centers, uses a top-left edge rule, accepts either winding, and clips to the
 tile. Textured polygons and untextured opaque and translucent strips can
-cull either winding. The TA carries strip parity across parameter blocks,
-and the region walker uses the original
-triangle index even when tile masks or sorting change the draw order.
+cull either winding. The TA carries strip parity across parameter blocks.
+The region walker uses the original triangle index even when tile masks
+or sorting change the draw order.
 The rasterizer tests the signed area before normalizing the edges.
 Depth setup uses a shared iterative divider with 12 fractional bits.
 Equal vertex depths bypass division and load the exact constant plane.
@@ -127,11 +127,14 @@ three vertices when they differ. Depth-never sprites consume both halves
 without emitting a strip. Textured sprites can also use direct, VQ,
 indexed or YUV422 images in the supported opaque and translucent modes.
 The translucent path supports source alpha, additive blending and
-ZERO/INVSRCCOLOR. With MODULATE and IgnoreTexA, the source alpha is one
-and the additive path also handles ONE/ONE. Packed untextured strips
-also support ONE/SRCALPHA when vertex fog has no offset color to apply.
-The tile adds the source to the destination scaled by source alpha.
-Sorted lists retain their own depth policy.
+ZERO/INVSRCCOLOR. ONE/ONE works with MODULATE, and with MODULATE_ALPHA
+when UseAlpha is clear. The region walker selects unity texture alpha
+for this blend without changing the modulated RGB. For source-alpha
+blends, clearing UseAlpha still leaves texture alpha active.
+Untextured packed and floating-color strips support ZERO/ONE. This
+preserves destination color and still writes depth in presorted lists.
+They also support ONE/SRCALPHA when vertex fog has no offset color to
+apply. The tile adds the source to the destination scaled by source alpha.
 For an untextured XYZ+ARGB background strip, the region walker fetches the three
 packed colors through the ISP background tag at the start of the render.
 Each cleared region draws the background at the programmed reciprocal depth

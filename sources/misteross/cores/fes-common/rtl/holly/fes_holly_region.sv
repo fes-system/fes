@@ -207,6 +207,11 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // The blend mode in {79,71} selects SRCALPHA/INVSRCALPHA (00),
     // SRCALPHA/ONE (01), ZERO/INVSRCCOLOR (10) or ONE/SRCALPHA (11).
     wire dst_src_alpha = list_word == 3 && tsp[31:24] == 8'h30;
+    // Use the SRCALPHA/ONE datapath for two constant factors. Only
+    // modulation can take the ONE/ONE path, so substituting unity texture
+    // alpha leaves RGB unchanged. Table fog also preserves alpha.
+    wire unity_add = list_word == 3 && tsp[31:24] == 8'h24;
+    wire keep_color = list_word == 3 && tsp[31:24] == 8'h04;
     // Bits 78:72 retain the palette enable and bank. Bit 26 of a
     // paletted TCW selects the bank, never linear addressing.
     // Alternate the facing for odd triangles of the original strip,
@@ -214,7 +219,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // 84:83 retains the TSP shading instruction. 82 and 81 select
     // unity texture and vertex alpha respectively.
     assign material = bg ? {24'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} :
-                       {isp[28],isp[27] ^ tri_index[0],tsp[7:6],tsp[19],!tsp[20] || !tsp[7],
+                       {isp[28],isp[27] ^ tri_index[0],tsp[7:6],tsp[19] || unity_add,!tsp[20] || !tsp[7],
                        (list_word inside {1,3}) && isp[31:29] == 7,dst_src_alpha || (list_word == 3 && tsp[31:24] == 8'h0c),
                        tcw[29],tcw[26:21],dst_src_alpha || (list_word == 3 && tsp[28:26] == 1),tcw[31:30],
                        list_word == 1 && isp[25],tcw[28:27],!tcw[29] && tcw[26],isp[25] ? isp[23] : list_word == 3,
@@ -584,7 +589,12 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                     end
                     3: if (isp[25]) begin
                         over_u[vertex_index] <= over_uv;
-                    end else colors[vertex_index] <= batch_vertex_data;
+                    end else begin
+                        // ZERO/ONE leaves color alone even for varying
+                        // Gouraud alpha. Keep the original depth and TSP.
+                        colors[vertex_index] <= {keep_color ? 8'd0 : batch_vertex_data[31:24],
+                                                 batch_vertex_data[23:0]};
+                    end
                     4: begin
                         over_v[vertex_index] <= over_uv;
                     end
