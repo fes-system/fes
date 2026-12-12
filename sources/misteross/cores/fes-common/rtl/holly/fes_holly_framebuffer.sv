@@ -44,7 +44,7 @@ module fes_holly_framebuffer (
     (* multstyle = "dsp" *) logic [17:0] row_words;
     logic [22:1] first_address;
     logic [4:0] lane, last_lane;
-    logic fill_bank;
+    logic [2:0] fill_slot;
     // A tile row is two 48-byte requests in RGB888, each fitting in the
     // existing 32 halfword lanes. Both can straddle a 64-byte boundary.
     wire row_end = (active.rgb24 ? &pixel_x[3:0] : &pixel_x[4:0]) || pixel_x == active.x_max;
@@ -56,8 +56,9 @@ module fes_holly_framebuffer (
 
     // A pixel touches at most one even and one odd halfword, including
     // the wrap from lane 31 to 0. Share the two data muxes across all
-    // pairs. Each RAM holds both the row under construction and the row
-    // being drained. Only publishing a completed row updates its output.
+    // pairs. Rotate through 8 slots to infer synchronous block RAM on
+    // Agilex 5. Two entries are live at most, the row under construction
+    // and the row held on the read port until the next publication.
     wire collect = !reset && !isp_reset && (state == FIRST_PIXEL || (state == COLLECT && pixel_valid));
     wire publish = !reset && !isp_reset && state == QUEUE_ROW && (!write_valid || write_ready);
     wire [15:0] low_word = odd_byte ? {color[7:0],carry_red} : color[15:0];
@@ -65,15 +66,16 @@ module fes_holly_framebuffer (
     wire [15:0] even_word = current_lane[0] ? high_word : low_word;
     wire [15:0] odd_word = current_lane[0] ? low_word : high_word;
     for (genvar i=0; i<16; i++) begin : pair
-        (* ramstyle = "M20K, no_rw_check" *) logic [15:0] even_mem [2], odd_mem [2];
+        (* ramstyle = "M20K, no_rw_check" *) logic [15:0] even_mem [8];
+        (* ramstyle = "M20K, no_rw_check" *) logic [15:0] odd_mem [8];
         always_ff @(posedge clk) begin
             if (collect && (active.rgb24 || !current_lane[0]) && next_lane[4:1] == i)
-                even_mem[fill_bank] <= even_word;
+                even_mem[fill_slot] <= even_word;
             if (collect && (active.rgb24 || current_lane[0]) && current_lane[4:1] == i)
-                odd_mem[fill_bank] <= odd_word;
+                odd_mem[fill_slot] <= odd_word;
             if (publish) begin
-                write_pixels[32*i+:16] <= even_mem[fill_bank];
-                write_pixels[32*i+16+:16] <= odd_mem[fill_bank];
+                write_pixels[32*i+:16] <= even_mem[fill_slot];
+                write_pixels[32*i+16+:16] <= odd_mem[fill_slot];
             end
         end
     end
@@ -90,7 +92,7 @@ module fes_holly_framebuffer (
             programmed <= '{rgb24:0, base:0, field_base:0, stride:0, x_min:0, x_max:639, y_min:0, y_max:479};
             pending <= '0;
             active <= '0;
-            fill_bank <= 0;
+            fill_slot <= 0;
             pending_fields <= 0;
             active_fields <= 0;
             state <= EMPTY;
@@ -158,7 +160,7 @@ module fes_holly_framebuffer (
                     write_address <= {6'h0a, first_address, 1'b0};
                     write_last_lane <= last_lane;
                     write_trim <= {trim_end,active.rgb24 && first_x[0]};
-                    fill_bank <= !fill_bank;
+                    fill_slot <= fill_slot + 1'b1;
                     write_valid <= 1;
                     state <= EMPTY;
                 end

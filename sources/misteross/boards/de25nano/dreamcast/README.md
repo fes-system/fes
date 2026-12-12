@@ -24,8 +24,9 @@ per pair of lines. The writer uses the low two mask bits to suppress the
 first and last byte of a clipped halfword. Address, payload, last lane and
 mask stay fixed through the final AXI write response. Holly can fill the
 next row in parallel. Even and odd halfword lanes have separate write paths.
-The writer alternates row banks and holds the last completed row on the
-registered RAM outputs until the port accepts it.
+Eight physical slots per lane let Quartus infer M20K storage. Only the row
+being filled and one completed row are live. The registered RAM outputs
+hold that completed row until the port accepts it.
 The AXI master emits masked, interleaved 256-bit beats. A row crossing a
 128-byte physical group uses two bursts under the same request. Frame
 completion waits for the final queued row to drain. Other PVR
