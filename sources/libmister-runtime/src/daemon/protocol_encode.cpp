@@ -828,6 +828,10 @@ void AppendHdmiPrShell(BoundedOutput* output, const HdmiPrShellStatus* shell)
 	AppendQuoted(output, shell->build_id);
 	output->Append(",\"control_build_id\":");
 	AppendQuoted(output, shell->control_build_id);
+	output->Append(",\"package_id\":");
+	AppendQuoted(output, shell->package_id);
+	output->Append(",\"signature_key_id\":");
+	AppendQuoted(output, shell->signature_key_id);
 	output->Append(",\"active_persona\":");
 	AppendQuoted(output, shell->active_persona);
 	output->Append(",\"active_core_id\":");

@@ -53,4 +53,14 @@ python3 sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.
 
 python3 sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.py \
   --verify out/de25-hdmi-pr-shell-sealed
+
+python3 sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.py \
+  --pack out/de25-hdmi-pr-shell-sealed \
+  --archive-output out/de25-hdmi-pr-shell.fhshell \
+  --signing-key /path/to/ed25519-priv.pem
+
+python3 sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.py \
+  --verify-archive out/de25-hdmi-pr-shell.fhshell \
+  --verify-key /path/to/ed25519-pub.pem \
+  --require-signature
 ```

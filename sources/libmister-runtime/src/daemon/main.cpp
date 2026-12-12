@@ -191,13 +191,29 @@ int HdmiPrShellCommand(int argc, char** argv, mister::HdmiPrShellAction action)
 			std::chrono::seconds(30));
 	}
 	if (action == mister::HdmiPrShellAction::start) {
-		if (argc != 4 || std::string(argv[2]) != "--bundle" || !ValidShellToken(argv[3])) {
-			std::fputs("usage: mister-runtime hdmi-pr-shell-start --bundle DIR\n", stderr);
+		std::string bundle, package_id;
+		for (int i = 2; i < argc; ++i) {
+			const std::string arg = argv[i];
+			if (arg == "--bundle" && i + 1 < argc) {
+				bundle = argv[++i];
+			} else if (arg == "--package-id" && i + 1 < argc) {
+				package_id = argv[++i];
+			} else {
+				std::fputs("usage: mister-runtime hdmi-pr-shell-start [--bundle DIR] [--package-id SHA256]\n", stderr);
+				return 2;
+			}
+		}
+		if ((bundle.empty() && package_id.empty()) ||
+			(!bundle.empty() && !ValidShellToken(bundle)) ||
+			(!package_id.empty() && !ValidShellToken(package_id))) {
+			std::fputs("usage: mister-runtime hdmi-pr-shell-start [--bundle DIR] [--package-id SHA256]\n", stderr);
 			return 2;
 		}
-		return SendSocketCommand(
-			std::string("{\"protocol\":2,\"operation\":\"hdmi_pr_shell_start\",\"bundle_path\":\"") + argv[3] + "\"}",
-			std::chrono::seconds(30));
+		std::string payload = "{\"protocol\":2,\"operation\":\"hdmi_pr_shell_start\"";
+		if (!bundle.empty()) payload += ",\"bundle_path\":\"" + bundle + "\"";
+		if (!package_id.empty()) payload += ",\"package_id\":\"" + package_id + "\"";
+		payload += "}";
+		return SendSocketCommand(payload, std::chrono::seconds(30));
 	}
 	std::string persona;
 	bool hps_window = false;

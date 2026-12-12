@@ -5,11 +5,19 @@ import (
 	"strings"
 )
 
+const (
+	CodeHdmiPrShellStoreUnavailable ErrorCode = "HDMI_PR_SHELL_STORE_UNAVAILABLE"
+	CodeHdmiPrShellNotFound         ErrorCode = "HDMI_PR_SHELL_NOT_FOUND"
+	CodeHdmiPrShellSelected         ErrorCode = "HDMI_PR_SHELL_SELECTED"
+	CodeHdmiPrShellInUse            ErrorCode = "HDMI_PR_SHELL_IN_USE"
+)
+
 // HdmiPrShellRequest controls the opt-in DE25 persistent HDMI+PR shell
 // (Tier 1) session on an idle DE25 target.
 type HdmiPrShellRequest struct {
 	Action            string `json:"action"`
 	BundlePath        string `json:"bundle_path,omitempty"`
+	PackageID         string `json:"package_id,omitempty"`
 	Persona           string `json:"persona,omitempty"`
 	RequiresHpsWindow bool   `json:"requires_hps_window,omitempty"`
 }
@@ -32,17 +40,23 @@ func validShellPersonaName(persona string) bool {
 func (r HdmiPrShellRequest) Valid() bool {
 	switch r.Action {
 	case "status", "stop_to_idle", "shutdown":
-		return r.BundlePath == "" && r.Persona == "" && !r.RequiresHpsWindow
+		return r.BundlePath == "" && r.PackageID == "" && r.Persona == "" && !r.RequiresHpsWindow
 	case "start":
-		if r.Persona != "" || r.RequiresHpsWindow || r.BundlePath == "" || len(r.BundlePath) > 4095 {
+		if r.Persona != "" || r.RequiresHpsWindow {
 			return false
 		}
-		if !strings.HasPrefix(r.BundlePath, "/") || strings.ContainsRune(r.BundlePath, 0) {
+		if r.BundlePath != "" {
+			if len(r.BundlePath) > 4095 || !strings.HasPrefix(r.BundlePath, "/") ||
+				strings.ContainsRune(r.BundlePath, 0) || path.Clean(r.BundlePath) == "/" {
+				return false
+			}
+		}
+		if r.PackageID != "" && ValidateDigest(r.PackageID) != nil {
 			return false
 		}
-		return path.Clean(r.BundlePath) != "/"
+		return true
 	case "switch":
-		return r.BundlePath == "" && validShellPersonaName(r.Persona)
+		return r.BundlePath == "" && r.PackageID == "" && validShellPersonaName(r.Persona)
 	default:
 		return false
 	}
@@ -62,9 +76,44 @@ type HdmiPrShellStatus struct {
 	HotSwapCount    uint64   `json:"hot_swap_count"`
 	BuildID         string   `json:"build_id"`
 	ControlBuildID  string   `json:"control_build_id"`
+	PackageID       string   `json:"package_id,omitempty"`
+	SignatureKeyID  string   `json:"signature_key_id,omitempty"`
 	ActivePersona   string   `json:"active_persona"`
 	ActiveCoreID    string   `json:"active_core_id"`
 	Personas        []string `json:"personas"`
+}
+
+// HdmiPrShellBundleInfo summarizes one verified DE25 persistent HDMI+PR shell
+// bundle stored on the target (factory or installed).
+type HdmiPrShellBundleInfo struct {
+	PackageID      string   `json:"package_id"`
+	BuildID        string   `json:"build_id"`
+	ControlBuildID string   `json:"control_build_id"`
+	Personas       []string `json:"personas"`
+	Signed         bool     `json:"signed"`
+	SignatureKeyID string   `json:"signature_key_id,omitempty"`
+	Source         string   `json:"source"`
+}
+
+// KitHdmiPrShellInventory lists installed/factory persistent shell bundles and
+// the target's active selection & Ed25519 trust policy.
+type KitHdmiPrShellInventory struct {
+	Bundles           []HdmiPrShellBundleInfo `json:"bundles"`
+	SelectedPackageID string                  `json:"selected_package_id,omitempty"`
+	RequireSignature  bool                    `json:"require_signature"`
+	TrustedKeyIDs     []string                `json:"trusted_key_ids"`
+}
+
+// KitHdmiPrShellInstall reports the outcome of POST /v1/hdmi-pr-shells.
+type KitHdmiPrShellInstall struct {
+	Bundle  HdmiPrShellBundleInfo `json:"bundle"`
+	Created bool                  `json:"created"`
+}
+
+// KitHdmiPrShellSelectionRequest selects an installed or factory persistent shell
+// bundle by package_id.
+type KitHdmiPrShellSelectionRequest struct {
+	PackageID string `json:"package_id"`
 }
 
 // Valid reports whether s obeys core persistent HDMI+PR shell invariants.

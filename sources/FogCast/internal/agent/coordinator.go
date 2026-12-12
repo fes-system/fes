@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/internal/flightdiag"
-
+	"github.com/fes-system/fes/sources/software/internal/hdmiprshell"
 	"github.com/fes-system/fes/sources/software/internal/misterruntime"
 
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -119,7 +119,9 @@ type Coordinator struct {
 	transitionEpoch          uint64
 	transitionEpochExhausted bool
 	status                   protocol.Status
+	hdmiPrShellStore         *hdmiprshell.Store
 	hdmiPrShellActive        bool
+	hdmiPrShellActivePkg     string
 	updateBlocked            bool
 	events                   flightdiag.Sink
 	artifacts                *protocol.Artifacts

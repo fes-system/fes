@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/internal/discovery"
 	"github.com/fes-system/fes/sources/software/internal/flightdiag"
+	"github.com/fes-system/fes/sources/software/internal/hdmiprshell"
 	"github.com/fes-system/fes/sources/software/internal/hidkeys"
 	"github.com/fes-system/fes/sources/software/internal/httpapi"
 	"github.com/fes-system/fes/sources/software/internal/input"
@@ -89,7 +91,11 @@ type runDependencies struct {
 	// packageRoots are the directories the node document scans for
 	// described packages. Nil uses the installed and development roots.
 	packageRoots []string
-	newUpdate    func(*agent.Coordinator, func(context.Context) error) (*applianceupdate.Service, error)
+	// hdmiPrShellRoot and hdmiPrShellFactoryRoot override the default store
+	// directories in tests so parallel runs stay isolated from /tmp.
+	hdmiPrShellRoot        string
+	hdmiPrShellFactoryRoot string
+	newUpdate              func(*agent.Coordinator, func(context.Context) error) (*applianceupdate.Service, error)
 	// localControlSocket is the root-only kit-local HTTP socket.
 	// Empty leaves it off. Tests stay empty; production main passes the flag.
 	localControlSocket    string
@@ -508,6 +514,13 @@ func runWithDependencies(ctx context.Context, configPath string, logger *slog.Lo
 		}
 	}
 	options = append(options, httpapi.WithCorePackages(packages, coordinator.InspectCore))
+	shellStore, shellErr := openHdmiPrShellStore(cfg, packages != nil, dependencies.hdmiPrShellRoot, dependencies.hdmiPrShellFactoryRoot)
+	if shellErr != nil {
+		logger.Error("HDMI+PR shell store unavailable", "error", shellErr)
+		shellStore = nil
+	}
+	coordinator.SetHdmiPrShellStore(shellStore)
+	options = append(options, httpapi.WithHdmiPrShellStore(shellStore))
 	if dependencies.meshContentRoot != "" && targetID != "" {
 		// The kit store is served for this node's id. Pull and link are
 		// kit-lease mutations and their bodies stay empty. mesh_content
@@ -714,6 +727,33 @@ func discoveryListener(address string) (int, bool) {
 		return port, false
 	}
 	return port, true
+}
+
+func openHdmiPrShellStore(cfg agentconfig.Config, persistent bool, installedOverride, factoryOverride string) (*hdmiprshell.Store, error) {
+	keys := make([]ed25519.PublicKey, 0, len(cfg.HdmiPrShellTrustKeys))
+	for _, encoded := range cfg.HdmiPrShellTrustKeys {
+		pub, err := hdmiprshell.ParsePublicKey(encoded)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, pub)
+	}
+	installedRoot := installedOverride
+	if installedRoot == "" {
+		if persistent {
+			installedRoot = hdmiprshell.PersistentRoot
+		} else {
+			installedRoot = hdmiprshell.DevelopmentRoot
+		}
+	}
+	factoryRoot := factoryOverride
+	if factoryRoot == "" {
+		factoryRoot = hdmiprshell.FactoryRoot
+	}
+	return hdmiprshell.OpenStore(installedRoot, factoryRoot, hdmiprshell.VerifyOptions{
+		TrustedKeys:      keys,
+		RequireSignature: cfg.HdmiPrShellRequireSignature || len(keys) > 0,
+	})
 }
 
 func main() {
