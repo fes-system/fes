@@ -17,10 +17,18 @@ tables honor byte strobes. Fog entries store the low 16 bits and read back
 with zero in the upper halfword. The same endpoint serves the Area-0 mirror
 and PVR DMA.
 
-Holly collects each visible 32-pixel tile row before requesting the shared
-memory port. One queued row holds its address, RGB565 pixels and last lane
-through the final AXI write response. Holly can fill the next row in parallel.
-The AXI master emits masked, interleaved 256-bit beats; a row crossing a
+Holly queues a 32-pixel RGB565 row or up to 16 packed RGB888 pixels per
+request. With the 2:1 interlaced scaler enabled, successive lines alternate
+between two field buffers. Each buffer advances by one programmed stride
+per pair of lines. The writer uses the low two mask bits to suppress the
+first and last byte of a clipped halfword. Address, payload, last lane and
+mask stay fixed through the final AXI write response. Holly can fill the
+next row in parallel. Even and odd halfword lanes have separate write paths.
+Eight 16-bit banks each hold four beats for each of the two row slots.
+A read returns one 128-bit quarter of the published row on the next clock.
+The build slot can update adjacent halfwords in different banks even when
+a packed pixel crosses a beat or wraps from lane 31 to lane 0.
+The AXI master emits masked, interleaved 256-bit beats. A row crossing a
 128-byte physical group uses two bursts under the same request. Frame
 completion waits for the final queued row to drain. Other PVR
 requests use single aligned beats. The adapter handles independent address
@@ -89,6 +97,11 @@ package review. Export requires the fitted source inventory, generated DSP IP, o
 200/100 MHz constraints, and the wet profile's native reset, audio and HPS I/O checks.
 Add `--city-preserve-ta-reset` to stage the separate experiment on TA reset bit 0. Its two
 Quartus settings are tied to the build record. A fitted run is needed to verify their effect.
+
+The City sampler keeps raw four-tap reuse for direct and VQ textures.
+Indexed and YUV422 requests use the full conversion path because a cached
+halfword alone lacks the palette lane or the neighbouring chroma sample.
+The combined profile needs a fresh fit and hardware qualification.
 
 This integration experiment also selects `FES_DC_WRAM_WRITE_GATHER` only
 with `--holly-city`. An uninterrupted dirty capacity eviction writes all
@@ -393,10 +406,12 @@ from `sources/misteross`.
 
 Set `MANAGED_GDROM=1 MANAGED_LIVE_VIDEO=1` on `make fit-managed` to enable
 the Dreamcast viewport in the managed 720p HDMI raster. The guest framebuffer
-appears at its native 640-pixel width. The 480-line progressive RGB565 layout
-is displayed directly. The 238- to 240-line RGB565 and XRGB8888 field layouts
-repeat each selected field line vertically, with unused lines left black.
-XRGB8888 retains all eight bits of each color channel. The viewport samples
+appears at its native 640-pixel width. Progressive RGB565 and RGB888
+layouts display all 480 lines. The 238- to 240-line field layouts repeat
+each selected field line vertically, with unused lines left black.
+RGB888 uses 480 words per line with either contiguous or interlaced field
+stride. XRGB8888 uses 640 words per line with interlaced stride. Both
+retain all eight bits of each color channel. The viewport samples
 the guest scanout base and format once per HDMI frame and uses two line
 buffers between the 100 MHz memory and HDMI pixel clocks. A missed line
 blanks the remaining picture for that frame. The board keeps its existing
@@ -408,7 +423,7 @@ the guest. It fetches up to eight 32-byte beats per turn and alternates
 with waiting guest reads between bursts. Each burst stays within a
 256-byte block and decodes each beat into the selected linear VRAM bank.
 Guest writes retain their original path. Run `make test-live-video` for
-a full-raster check of progressive RGB565, 238- and 239-line RGB565 fields, and
+a full-raster check of progressive RGB565 and RGB888, their 238- and 239-line fields, and
 both XRGB8888 fields with delayed memory responses, continuous guest
 read traffic, and framebuffer flips.
 
@@ -443,6 +458,9 @@ at `0x20010400`. Platform Designer crosses the MMIO transactions into the
 updates the drive interrupt, and presents one G1 DMA word at a time.
 The host advances the mounted image only after Holly accepts the word.
 Device reset discards staged DMA data and keeps the disc mounted.
+GET SCD format 1 reports the Q position. CD PLAY and pause/resume track
+the audio range and repeat count at 75 frames per second. This transport
+does not mix CD-DA samples into the audio output.
 The same mailbox serves the AICA wave RAM, ARM reset, sample timers and
 disconnected modem registers. The HPS diagnostic interprets ARM-state sound
 code from shared wave RAM. The always-available wave RAM asserts the AICA DMA
@@ -766,8 +784,8 @@ signoff. It uses 200 MHz SH-4 and 100 MHz Holly. It neither replaces
 path. The WIP package stages firmware through the HPS and does not use JTAG.
 
 During a running WIP session, `gdrom-hps --framebuffer` writes one raw guest
-field as PPM to stdout without using HDMI or JTAG. Both RGB565 and XRGB8888
-are supported. The first metadata read latches the size, base and parity
+field as PPM to stdout without using HDMI or JTAG. RGB565, packed RGB888 and
+XRGB8888 are supported. The first metadata read latches the size, base and parity
 before row reads, so field selection does not change partway through the
 read. The guest can still render into memory, so pause it for a stable image.
 `gdrom-hps --framebuffer-probe` samples 64 spaced VRAM words per observation

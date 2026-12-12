@@ -7,6 +7,10 @@ including discarding a staged word in the Verilated mailbox and reading
 the next sector request from its first byte. These tests give no new
 hardware support status.
 
+The opt-in DE25 Dreamcast path has task-file and mailbox coverage for Q
+subcode, CD-DA play, pause and resume. This covers drive status and timing.
+CD-DA sample playback and hardware qualification remain open.
+
 DE10 native PC capture is opt-in for the single sealed package identified in
 [Native PC capture](../ARCHITECTURE.md#native-pc-capture). Host tests exercise
 managed start, graceful stop, failure, abort and worker retirement on a core

@@ -405,7 +405,7 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         parameters = {'dreamcast_audio': signoff.audio.POLICY, 'core_id': 'fes.dreamcast',
                       'programming_profile': 'de25-linux-dreamcast-v1', 'hps_initialization': 'HPS FIRST',
                       'firmware_transport': 'de25-hps-boot-v1', 'gdrom_transport': 'de25-hps-readonly-v1',
-                      'dreamcast_video': 'bank-b-rgb565-xrgb8888-720p-v2',
+                      'dreamcast_video': 'bank-b-rgb565-rgb888-xrgb8888-720p-v3',
                       'dreamcast_aica': 'fabric-arm-boot-board-sdram-v1'}
         record = {'recipe': signoff.RECIPE, 'parameters': parameters}
         self.assertTrue(signoff.record_audio(record))

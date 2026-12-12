@@ -270,7 +270,7 @@ SOURCES = {
     'dreamcast/de25nano_dreamcast.sv': '80584fa03e794da7f43e40cb23b9dbd39577f6829f84016f55e4c3556fb1926d',
     'dreamcast/fes_de25_dreamcast_system.sv': '9bb93562f46581354f2ca94f6a27b9830c42c2836de9966ffdbf3d92c2189051',
     'dreamcast/axil_driver_calibration.sv': 'e859792d2200835ee81b01d05637f0d03eb7a1f8583b183d96cbe58bd22ffa0c',
-    'dreamcast/fes_holly_texture.sv': 'aea7591e9db972b49139f443d6e1b0b51e483a331e42b4ce82e101e2cc4e5a5f',
+    'dreamcast/fes_holly_texture.sv': '645048eb077058cd731e6cb87ee02b9c7a3f28d06378796dcd7aa9d474778ea4',
     'dreamcast/fes_holly_texture_cache.sv': '2352c78caed5c29c8ec492b6db4b7b23f75d7d9717bf66b87d664b519406a9cf',
     'dreamcast/dreamcast_emif_b/synth/dreamcast_emif_b.v': '0e3f9fb4535abe6aa2698e07014f08c149c53f089037dc4774f1e4de490b8c41',
     JTAG_IP + 'synth/dreamcast_emif_b_loader_jtag.v': 'b90ba15ff9b9bbfd6800cde92a5a28a73d22875c2eba325d9c2c07a05016a232',
@@ -1372,7 +1372,7 @@ def record_audio(record):
         'dreamcast_audio': audio.POLICY, 'core_id': 'fes.dreamcast',
         'programming_profile': 'de25-linux-dreamcast-v1', 'hps_initialization': 'HPS FIRST',
         'firmware_transport': 'de25-hps-boot-v1', 'gdrom_transport': 'de25-hps-readonly-v1',
-        'dreamcast_video': 'bank-b-rgb565-xrgb8888-720p-v2', 'dreamcast_aica': 'fabric-arm-boot-board-sdram-v1',
+        'dreamcast_video': 'bank-b-rgb565-rgb888-xrgb8888-720p-v3', 'dreamcast_aica': 'fabric-arm-boot-board-sdram-v1',
     }
     require(record.get('recipe') == RECIPE and parameters.get('standard_core', False) is False and
             all(parameters.get(key) == value for key, value in expected.items()),
@@ -1444,7 +1444,7 @@ def bindings(directory):
     project = directory / 'combined/hps/project'
     record = json.loads((directory.parent / 'build-inputs.json').read_bytes())
     gdrom = record['parameters'].get('gdrom_transport') == 'de25-hps-readonly-v1'
-    live_video = record['parameters'].get('dreamcast_video') == 'bank-b-rgb565-xrgb8888-720p-v2'
+    live_video = record['parameters'].get('dreamcast_video') == 'bank-b-rgb565-rgb888-xrgb8888-720p-v3'
     wip = record['parameters'].get('core_id') == 'fes.dreamcast'
     aica = record['parameters'].get('dreamcast_aica')
     aica_sdram = aica == 'fabric-arm-boot-board-sdram-v1'
@@ -3581,8 +3581,8 @@ def verify(directory, review):
             witnessed_sources.update({
                 'dreamcast/fes_de25_dreamcast_system.sv': wet_pvr_reset.CITY_SOURCES['fes_de25_dreamcast_system'],
                 'dreamcast/fes_dreamcast_gdrom.sv': '4d949a5e9df070656c0eaabaa6b987cef0d7c76533a6fe7e6fd42d73c49960a7',
-                'dreamcast/fes_dreamcast_vram_axi.sv': '43c7ed29428c07a1f86bc727f0fff686e414f6f83c2ff058842e5c21f7973fc6',
-                'dreamcast/fes_sh4.sv': '4f919b15cfdba8fc38521cfeed259b48fc80791f44d97c211fc74fc3749d988e',
+                'dreamcast/fes_dreamcast_vram_axi.sv': '83e07cedef9a4c2514f2855a7c657946d5d72b6433165cdc05e5bfaa55b09e87',
+                'dreamcast/fes_sh4.sv': 'c253b6f99cdf628edb22e4a94b93b567d6532b8e82883a5a7b047666a67b4c72',
                 'dreamcast/fes_dreamcast_c2dma.sv': 'dfb1dfc8dab93850d2901b2b92bf7d4c7d2d55324d903d425dbbfb616ce4ef55',
                 'dreamcast/fes_sh7091_dmac.sv': 'b382babc66e7a13c0a5ff83e2292dfc22e6e8655f3615745ddc05110d0a1e3ed',
                 'dreamcast/fes_dreamcast_pvr_dma.sv': 'ac304f605127c7bb117b4c41b868df9226c5e25899dcff257c1219288ae2ab7f',

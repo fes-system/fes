@@ -208,7 +208,7 @@ def project_reference(directory, members):
                 parameters.get('hps_initialization') == 'HPS FIRST' and
                 parameters.get('firmware_transport') == 'de25-hps-boot-v1' and
                 parameters.get('gdrom_transport') == 'de25-hps-readonly-v1' and
-                parameters.get('dreamcast_video') == 'bank-b-rgb565-xrgb8888-720p-v2' and
+                parameters.get('dreamcast_video') == 'bank-b-rgb565-rgb888-xrgb8888-720p-v3' and
                 parameters.get('dreamcast_aica') == 'fabric-arm-boot-board-sdram-v1',
                 'unsupported Dreamcast transmitter audio selection')
         derivation = 'boards/de25nano/dreamcast/audio.py'

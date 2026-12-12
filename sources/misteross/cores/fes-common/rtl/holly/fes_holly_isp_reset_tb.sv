@@ -17,7 +17,18 @@ module fes_holly_isp_reset_tb;
     logic [8:0] y;
     logic [15:0] color;
     logic [4:0] last_lane;
+    logic [2:0] beat_count;
+    logic [127:0] row_beat;
     logic [511:0] pixels;
+    wire accept_row = row_ready && beat_count == 5;
+    always_ff @(posedge clk) begin
+        if (reset || !row_valid || accept_row) beat_count <= 0;
+        else if (beat_count < 5) begin
+            beat_count <= beat_count + 1'b1;
+            if (beat_count != 0)
+                pixels[128*(beat_count-1)+:128] <= row_beat;
+        end
+    end
     logic [31:0] mem[4096];
     bit wide_scene;
     logic [255:0] scene_line;
@@ -35,26 +46,30 @@ module fes_holly_isp_reset_tb;
         .fb_read_write(), .fb_read_control(), .fb_read_size(), .video_control(), .scaler_control(),
         .fb_read_address(), .border_color(), .video_start_x(), .video_start_y()
     );
+    logic [23:0] rgb;
     fes_holly_frame frame (
         .clk, .reset, .ta_reset(soft_reset[0]), .isp_reset(soft_reset[1]), .row_pending(row_valid),
         .reg_valid, .reg_word, .reg_data, .list_init(reg_valid && reg_word == 'h51),
         .start(reg_valid && reg_word == 'h05), .render_context(4'd0),
         .ta_valid, .ta_last, .ta_data(32'd0), .ta_ready, .list_done, .itp, .trace_bin,
+        .palette_wstrb('0), .palette_word('0), .palette_data('0),
         .fog_table_wstrb('0), .fog_table_data('0), .fog_table_word('0), .opb_external_write_pages('0),
         .scene_valid, .scene_ready, .scene_address, .scene_write, .scene_wdata(scene_data),
         .region_line_available(wide_scene), .region_snoop(1'b0), .region_snoop_line('0),
         .scene_rdata(mem[scene_address[13:2]]), .fault, .frame_begin, .frame_done(frame_end),
-        .frame_valid(pixel_valid), .frame_ready(pixel_ready), .frame_x(x), .frame_y(y), .frame_color(color),
+        .frame_valid(pixel_valid), .frame_ready(pixel_ready), .frame_x(x), .frame_y(y), .frame_color(color), .frame_rgb(rgb),
         .texture_half_offset(half_sampling), .texture_invalidate(invalidate), .texture_write(1'b0),
         .texture_write_span('0), .texture_write_word('0), .texture_valid(tex_valid), .texture_address(tex_address),
         .texture_ready(tex_ready), .texture_data(wide_scene ? scene_line : tex_address[10] ? {16{16'hf800}} : {16{16'h001f}}),
         .next_opb(), .primitive_count(), .perspective_dividing(), .parameter_progress()
     );
     fes_holly_framebuffer fb (
+        .scaler_control(19'h400),
         .clk, .reset, .isp_reset(soft_reset[1]), .reg_valid, .reg_word, .reg_data(reg_data[25:0]),
         .frame_begin, .frame_end, .frame_done, .pixel_valid, .pixel_ready,
-        .pixel_x(x), .pixel_y(y), .pixel_color(color), .write_valid(row_valid), .write_ready(row_ready),
-        .write_address(row_address), .write_last_lane(last_lane), .write_pixels(pixels)
+        .pixel_x(x), .pixel_y(y), .pixel_color(color), .pixel_rgb(rgb), .write_trim(), .write_valid(row_valid), .write_ready(accept_row),
+        .write_address(row_address), .write_last_lane(last_lane),
+        .write_read(row_valid && beat_count < 4), .write_read_beat(beat_count[1:0]), .write_beat(row_beat)
     );
     /* verilator lint_on PINCONNECTEMPTY */
 
@@ -102,7 +117,7 @@ module fes_holly_isp_reset_tb;
                 if (tex_address == 'h04000200) old_tex_reads <= old_tex_reads + 1;
                 if (tex_address == 'h04000400) new_tex_reads <= new_tex_reads + 1;
             end
-            if (row_valid && row_ready) begin
+            if (row_valid && accept_row) begin
                 rows <= rows + 1;
                 if (save_image) image[rows[4:0]] <= pixels;
                 if (compare_image) begin

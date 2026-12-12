@@ -19,6 +19,9 @@ module fes_holly_frame #(
     input logic reg_valid,
     input logic [6:0] reg_word,
     input logic [31:0] reg_data,
+    input logic [3:0] palette_wstrb,
+    input logic [9:0] palette_word,
+    input logic [31:0] palette_data,
     input logic [1:0] fog_table_wstrb,
     input logic [6:0] fog_table_word,
     input logic [15:0] fog_table_data,
@@ -42,6 +45,7 @@ module fes_holly_frame #(
     input  logic [255:0] texture_data,
     output logic [9:0] frame_x,
     output logic [8:0] frame_y,
+    output logic [23:0] frame_rgb,
     output logic [15:0] frame_color
 );
     typedef enum logic [2:0] {COLLECT, REGIONS, CLEAR_TILE, POSITION, BOUNDS, ISSUE, FINISH, CAPTION_WAIT} state_t;
@@ -59,7 +63,7 @@ module fes_holly_frame #(
     logic [107:0] stored_uv;
     logic [1:0] stored_uv_half;
     logic regular_bilinear;
-    logic [71:0] stored_material;
+    logic [80:0] stored_material;
     logic [3:0] pending_render_context;
     logic [19:0] counts [8];
     logic [5:0] tile_x, tile_y;
@@ -85,6 +89,7 @@ module fes_holly_frame #(
     logic six_words,pending_six,continuation,continue_pending;
     logic [7:0] alpha_ref, pending_alpha_ref, active_alpha_ref;
     logic [23:0] fog_rgb, pending_fog_rgb, active_fog_rgb;
+    logic [1:0] palette_format, pending_palette_format, active_palette_format;
     logic [15:0] fog_density, pending_fog_density, active_fog_density;
     logic [1:0] fog_mode;
     logic [3:0] mip_d_adjust;
@@ -507,6 +512,7 @@ module fes_holly_frame #(
         .shadow_command_valid(shadow_command_valid && !bank_conflict && !aborting && state==REGIONS),
         .shadow_command,.shadow_command_ready,
         .fog_mode, .mip_d_adjust, .regular_bilinear, .fog_rgb(active_fog_rgb), .fog_density(active_fog_density),
+        .palette_wstrb, .palette_word, .palette_data, .palette_format(active_palette_format),
         .fog_table_wstrb, .fog_table_data, .fog_table_word,
         .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .primitive_tag, .clear_argb, .clear_depth, .cmd_depth_equal(stored[268]),
 `ifdef FES_DE25_HOLLY_FP_DEPTH
@@ -522,7 +528,7 @@ module fes_holly_frame #(
         .texture_valid(cache_read_valid), .texture_ready(texture_ready && allow_texture), .texture_address, .texture_data,
         .draw_bank, .drain_bank, .drain_read, .drain_address(read_address),
         .pixel_valid(tile_pixel_valid), .pixel_ready(tile_pixel_ready),
-        .pixel_color(frame_color), .pixel_depth(unused_pixel_depth),
+        .pixel_rgb(frame_rgb), .pixel_color(frame_color), .pixel_depth(unused_pixel_depth),
         .caption_commit(cap_commit),.caption_req_ready(cap_lookup_ready),
         .caption_req_fire(cap_lookup_fire),.caption_req_x(cap_lookup_x),.caption_req_y(cap_lookup_y),
         .caption_result_valid(cap_row_valid),.caption_result_u(cap_row_u),.caption_result_v(cap_row_v),
@@ -547,6 +553,7 @@ module fes_holly_frame #(
             shadow_scale <= 0;
             fog_rgb <= 0;
             fog_density <= 0;
+            palette_format <= 0;
             frame_fault <= 0;
             list_queue_fault <= 0;
             for (int i=0;i<8;i++) counts[i] <= 0;
@@ -565,6 +572,7 @@ module fes_holly_frame #(
                 7'h26: feed_presort <= reg_data[0];
                 7'h2c: fog_rgb <= reg_data[23:0];
                 7'h2e: fog_density <= reg_data[15:0];
+                7'h42: palette_format <= reg_data[1:0];
                 7'h47: alpha_ref <= reg_data[7:0];
                 7'h49: programmed.ol_base <= reg_data[22:0];
                 7'h4a: programmed.isp_base <= reg_data[22:0];
@@ -588,6 +596,7 @@ module fes_holly_frame #(
                 pending_shadow_scale <= shadow_scale;
                 pending_fog_rgb <= fog_rgb;
                 pending_fog_density <= fog_density;
+                pending_palette_format <= palette_format;
             end
             if (ta_valid && ta_ready && ta_last)
                 submit_has_packets <= 1;
@@ -629,6 +638,7 @@ module fes_holly_frame #(
                     active_shadow_scale <= pending_shadow_scale;
                     active_fog_rgb <= pending_fog_rgb;
                     active_fog_density <= pending_fog_density;
+                    active_palette_format <= pending_palette_format;
                     state <= REGIONS;
                 end
                 REGIONS: if (region_done)
@@ -657,7 +667,7 @@ module fes_holly_frame #(
     wire unused_fields = &{1'b0, reg_data[30:23]};
 `ifdef VERILATOR
     assert property (@(posedge clk) disable iff (reset || isp_reset)
-        frame_valid && !frame_ready |=> frame_valid && $stable({frame_x, frame_y, frame_color}));
+        frame_valid && !frame_ready |=> frame_valid && $stable({frame_x, frame_y, frame_color, frame_rgb}));
     // Soft reset cancels the consumer. An already published VRAM transaction
     // retains its owner, address and payload until the ordinary acknowledgement.
     assert property (@(posedge clk) disable iff (reset)

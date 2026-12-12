@@ -5,6 +5,7 @@
 #include <cassert>
 #include <filesystem>
 #include <fstream>
+#include <string>
 
 static void check_aica_release_irq() {
     AicaStartup aica;
@@ -160,6 +161,13 @@ public:
         assert(!dut_.pio_rvalid);
         tick();
         return reply;
+    }
+
+    void check_unsupported_command() {
+        access(0x9c, 1, true, 0xfd);
+        cycle_ += 128;
+        assert(!drive_.poll(*this, cycle_, &transaction_));
+        assert(std::string(drive_.failure()) == "Unsupported GD-ROM ATA fd");
     }
 
     void send(bool dma, const std::array<uint8_t, 12>& packet) {
@@ -860,6 +868,22 @@ int main(int argc, char** argv) {
         for (unsigned pattern : {0x65u, 0x3cu})
             for (unsigned index = 0; index < 2048; ++index)
                 high.put(static_cast<char>(index ^ pattern));
+    }
+    {
+        Test audio(true);
+        audio.mount(argv[1]);
+        audio.send(true, {0x21, 4});
+        assert(audio.access(0x9c, 1) == 0x40);
+        audio.send(true, {0x20, 1, 0, 2, 88, 0, 0, 0, 0, 3, 0});
+        assert(audio.access(0x9c, 1) == 0x40 && audio.access(0x8c, 1) == 0x83);
+        audio.send(false, {0x40, 1, 0, 0, 14});
+        assert(audio.access(0x9c, 1) == 0x48 && audio.access(0x90, 1) == 14);
+        for (unsigned word : {0x1100u, 0x0e00u, 0x0201u, 1u, 0u, 0u, 0x5802u})
+            assert(audio.access(0x80, 3) == word);
+        assert(audio.access(0x9c, 1) == 0x40);
+        audio.send(false, {0x21, 4});
+        assert(audio.access(0x9c, 1) == 0x40 && audio.access(0x8c, 1) == 0x81);
+        audio.check_unsupported_command();
     }
     Test test;
     test.mount(argv[1]);

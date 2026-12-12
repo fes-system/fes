@@ -1437,6 +1437,21 @@ The resource remains32 bytes and the maintenance read allowlist expands to
 seven registers. Exact version matching rejects older images before control.
 This does not establish native factory or physical display acceptance.
 
+## DE25 Dreamcast disc transport
+
+The WIP driver and the standalone HPS client poll the same read-only GD-ROM
+task file. A data transfer advances the reported head only after its last
+word has been accepted. GET SCD format 1 returns that head as track-relative
+and absolute frame addresses, with INDEX 01 for GDI tracks. CD PLAY accepts
+an exclusive-end FAD range of audio tracks and a repeat count. CD SEEK mode
+4 pauses it and CD PLAY mode 7 resumes it. The 75 Hz position advances from
+the drive clock, including fractional frames across polls. This models
+transport and status only. The AICA mixer receives no CD-DA waveform.
+
+Malformed ranges and unsupported modes of these commands return guest
+sense data. An unmodeled opcode or an unsupported bus access still fails
+the service and reports the operation to the runtime.
+
 ## DE25 allocated MENU lifecycle
 
 The DE25 capability list orders the application ABI before the computer ABI.

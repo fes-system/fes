@@ -12,7 +12,7 @@ from boards.de25nano.scanout.shared_resets import checked_file
 
 HERE = Path(__file__).parent
 KEY = "holly_city_renderer"
-POLICY = "compact-city-escape-fp32-depth-wram-writeback-v4"
+POLICY = "compact-city-escape-fp32-depth-wram-disc-v5"
 DEPTH_SELECTOR = "FES_DE25_HOLLY_FP_DEPTH"
 DEPTH_MACRO = f"set_global_assignment -name VERILOG_MACRO {DEPTH_SELECTOR}=1"
 GATHER_SELECTOR = "FES_DC_WRAM_WRITE_GATHER"
@@ -26,8 +26,8 @@ TA_RESET_ASSIGNMENTS = tuple(
     for name, value in (("PRESERVE_REGISTER", "ON"), ("ALLOW_REGISTER_RETIMING", "OFF"))
 )
 SAMPLER_PATCH = "holly_city_sampler.patch"
-SAMPLER_PATCH_SHA256 = "d266703172606a1f7805f888f609e3cf4fd92491facdcb7ac18b4cee484e7805"
-SAMPLER_SHA256 = "01b3161ce8307ed22916d908e6af88cd6a048fe6d49b2aa5232b943629a34a15"
+SAMPLER_PATCH_SHA256 = "445084b21ea2f87ddca31d1d105d2552963b83266fa9765c0c60db6be0ef8672"
+SAMPLER_SHA256 = "3b6810df2336ee895151fb7aae76f063ec50812a587fb6ea36a671d01ff594f2"
 VIEWPORT = "holly-caption-viewport.hex"
 VIEWPORT_SHA256 = "1b47cee259e61ce7e22f3fa3b35c6e8419b089290a2cc6073ee0d64253e1006e"
 IP_INPUTS = {

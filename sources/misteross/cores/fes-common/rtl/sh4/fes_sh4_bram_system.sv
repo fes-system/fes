@@ -530,6 +530,8 @@ module fes_sh4_bram_system #(
         logic texture_write, texture_invalidate;
         logic [24:2] texture_write_word;
         logic [28:0] writer_address;
+        logic [1:0] writer_trim;
+        logic [23:0] frame_rgb;
         logic [4:0] completed_lists;
         logic [19:0] submitted_primitives;
         logic scene_valid, scene_write, select_scene;
@@ -611,7 +613,8 @@ module fes_sh4_bram_system #(
                                  ({29{select_direct}} & {5'h04 + 5'(c2_pvr_lmmode),c2_pvr_address[23:0]}) |
                                  ({29{select_port}} & {port_bank,pvr_port_address[23:0]});
         assign pvr_mem_mask = {4{select_scene || select_texture || select_direct}} |
-                              ({4{select_port}} & pvr_port_mask);
+                              ({4{select_port}} & pvr_port_mask) |
+                              {2'b0, {2{select_writer}} & writer_trim};
         assign pvr_mem_wdata = ({32{select_scene}} & scene_wdata) |
                                ({32{select_direct}} & c2_pvr_data) | ({32{select_port}} & pvr_port_wdata);
         assign framebuffer_write = select_writer && writer_valid;
@@ -707,12 +710,19 @@ module fes_sh4_bram_system #(
             end
         end
 
-        // Mirror accepted CPU writes into the renderer's private fog read
-        // port. This does not contend with CPU palette or fog readback.
+        // Mirror accepted root-bus writes (including DMA) without contending
+        // with guest readback. Preserve partial writes on both RAMs.
+        logic [3:0] palette_wstrb;
+        logic [9:0] palette_word;
+        logic [31:0] palette_data;
         logic [1:0] fog_wstrb;
         logic [6:0] fog_word;
         logic [15:0] fog_data;
         always_ff @(posedge clk) begin
+            palette_wstrb <= !reset && select_port && port_done && pvr_port_write &&
+                             pvr_mem_address[28:12] == 17'h005f9 ? pvr_port_mask : '0;
+            palette_word <= pvr_mem_address[11:2];
+            palette_data <= pvr_mem_wdata;
             fog_wstrb <= !reset && select_port && port_done && pvr_port_write && port_fog ?
                          pvr_port_mask[1:0] : 2'b0;
             fog_word <= pvr_mem_address[8:2];
@@ -747,6 +757,7 @@ module fes_sh4_bram_system #(
             .ta_ready(renderer_ready), .ta_data(ta_word), .list_done(completed_lists),
             .parameter_progress(renderer_progress), .next_opb, .itp,
             .reg_valid(pvr_render_update), .reg_word(pvr_render_word), .reg_data(pvr_render_data),
+            .palette_wstrb, .palette_word, .palette_data,
             .fog_table_wstrb(fog_wstrb), .fog_table_word(fog_word), .fog_table_data(fog_data),
             .scene_valid, .scene_write, .scene_address, .scene_wdata, .opb_external_write_pages,
             .scene_ready(select_scene && port_done), .scene_rdata(pvr_mem_rdata),
@@ -757,15 +768,16 @@ module fes_sh4_bram_system #(
             .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word, .texture_write_span,
             .texture_valid, .texture_ready, .texture_address, .texture_data(texture_line),
             .frame_ready(pixel_ready && holly_frame_ready), .frame_x(holly_frame_x),
-            .frame_y(holly_frame_y), .frame_color(holly_frame_color)
+            .frame_y(holly_frame_y), .frame_color(holly_frame_color), .frame_rgb
         );
 
         fes_holly_framebuffer framebuffer (
             .clk, .reset, .isp_reset(pvr_soft_reset[1]),
             .reg_valid(pvr_render_update), .reg_word(pvr_render_word), .reg_data(pvr_render_data[25:0]),
+            .scaler_control(pvr_scaler_control[18:0]),
             .frame_begin, .frame_end, .frame_done(holly_frame_done),
             .pixel_valid(holly_frame_valid && holly_frame_ready), .pixel_ready,
-            .pixel_x(holly_frame_x), .pixel_y(holly_frame_y), .pixel_color(holly_frame_color),
+            .pixel_x(holly_frame_x), .pixel_y(holly_frame_y), .pixel_color(holly_frame_color), .pixel_rgb(frame_rgb), .write_trim(writer_trim),
             .write_valid(writer_valid), .write_ready(writer_ready), .write_address(writer_address),
             .write_last_lane(framebuffer_last_lane), .write_read(framebuffer_read),
             .write_read_beat(framebuffer_read_beat), .write_beat(framebuffer_row_beat)

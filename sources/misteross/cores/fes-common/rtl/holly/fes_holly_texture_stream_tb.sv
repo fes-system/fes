@@ -14,7 +14,12 @@ module fes_holly_texture_stream_tb;
     logic [2:0][23:0] depth;
     logic signed [2:0][17:0] u, v;
     logic [62:0] material;
-    logic [1:0] texture_format;
+    logic [1:0] texture_format, palette_format = 0;
+    logic [3:0] palette_wstrb = 0;
+    logic [9:0] palette_word;
+    logic [31:0] palette_data;
+    logic indexed_texture = 0;
+    logic [5:0] palette_bank = 0;
     logic linear_texture, packed_gouraud, half_offset, stall, vq, mipmapped;
     logic [3:0] mip_drop = 0;
     logic mip_pending = 0;
@@ -48,7 +53,6 @@ module fes_holly_texture_stream_tb;
 
     logic [1:0] uv_half = 0;
 `ifdef FES_TEST_CITY_SAMPLER
-    localparam int LAST_BATCH = 490;
     logic shade_request_valid, shade_request_ready, shade_response_valid, shade_response_ready;
     logic [2:0][23:0] shade_request_weights;
     logic [2:0][55:0] shared_channels;
@@ -66,8 +70,6 @@ module fes_holly_texture_stream_tb;
         .in_ready(shade_request_ready),.out_valid(shade_response_valid),
         .out_zero(),.result(shade_response_color)
     );
-`else
-    localparam int LAST_BATCH = 478;
 `endif
     fes_holly_texture dut (
 `ifdef FES_TEST_CITY_SAMPLER
@@ -82,6 +84,7 @@ module fes_holly_texture_stream_tb;
         .perspective_dividing(dividing), .clk, .reset,
         .invalidate_all(test_invalidate), .write_valid(test_vram_write), .write_word(test_write_word), .write_span(3'b0),
         .fragment_valid, .fragment_ready, .weights, .depth, .u, .v, .material, .uv_half,
+        .palette_wstrb, .palette_word, .palette_data, .palette_format, .indexed_texture, .palette_bank,
         .texture_format, .linear_texture, .packed_gouraud, .half_offset, .vq, .mipmapped, .mip_drop, .mip_pending,
         .project_q('0), .project_parity('0), .geom_mate(1'b0),
         .geom_wait(1'b0), .geom_enable(1'b0), .geom_track(1'b0), .geom_clear(1'b0),
@@ -107,6 +110,14 @@ module fes_holly_texture_stream_tb;
         mask = size - 1;
         if (clamp) return c < 0 ? 0 : c > mask ? mask : c;
         return flip && (c & size) != 0 ? (~c & mask) : (c & mask);
+    endfunction
+
+    function automatic logic [31:0] palette_value(input int address);
+        return (address * 32'h3f5a78b1) ^ 32'h47c25a83;
+    endfunction
+
+    function automatic logic [7:0] clip_byte(input int value);
+        return 8'(value < 0 ? 0 : value > 255 ? 255 : value);
     endfunction
 
     function automatic logic [31:0] lookup(input int column, row, dw, dh);
@@ -135,7 +146,29 @@ module fes_holly_texture_stream_tb;
             code = (index_byte & 1) != 0 ? indices[15:8] : indices[7:0];
             word_at = memory_texel((base_word + int'(code)*4 + (dw == 0 ? 3 : texel & 3)) & 32'h003fffff);
         end else word_at = memory_texel((base_word + (dw == 0 ? 3 : mip_block_count*4) + texel) & 32'h003fffff);
-        case (texture_format)
+        if (indexed_texture) begin
+            int index;
+            logic [31:0] entry;
+            if (texture_format == 1) begin
+                word_at = memory_texel(base_word + texel/4);
+                index = int'(palette_bank)*16 + ((int'(word_at) >> ((texel%4)*4)) & 15);
+            end else begin
+                word_at = memory_texel(base_word + texel/2);
+                index = int'(palette_bank[5:4])*256 + ((int'(word_at) >> ((texel%2)*8)) & 255);
+            end
+            entry = palette_value(index);
+            if (palette_format == 3) return entry;
+            word_at = entry[15:0];
+        end else if (texture_format == 3) begin
+            int step_x, luma, cb, cr;
+            step_x = linear_texture ? 1 : 2;
+            luma = int'(word_at[15:8]);
+            cb = (int'(memory_texel(base_word + (texel & ~step_x))) & 255) - 128;
+            cr = (int'(memory_texel(base_word + (texel | step_x))) & 255) - 128;
+            return {8'hff,clip_byte(luma + ((11*cr) >>> 3)),
+                    clip_byte(luma - ((11*cb + 22*cr) >>> 5)),clip_byte(luma + ((110*cb) >>> 6))};
+        end
+        case (indexed_texture ? palette_format : texture_format)
             0: return {{8{word_at[15]}}, word_at[14:10], word_at[14:12],
                        word_at[9:5], word_at[9:7], word_at[4:0], word_at[4:2]};
             1: return {8'hff, word_at[15:11], word_at[15:13],
@@ -294,8 +327,21 @@ module fes_holly_texture_stream_tb;
         logic [31:0] alias_color;
         repeat (3) @(negedge clk);
         reset = 0;
-        for (int batch = 0; batch <= LAST_BATCH; ++batch) begin
+        for (int entry=0; entry<1024; ++entry) begin
+            palette_word = 10'(entry);
+            palette_data = palette_value(entry) ^ 32'hff00ff00;
+            palette_wstrb = 4'b0101;
+            @(negedge clk);
+            palette_data = palette_value(entry) ^ 32'h00ff00ff;
+            palette_wstrb = 4'b1010;
+            @(negedge clk);
+        end
+        palette_wstrb = 0;
+        for (int batch = 0; batch <= 510; ++batch) begin
             int start_cycle;
+`ifndef FES_TEST_CITY_SAMPLER
+            if (batch inside {[479:490]}) continue;
+`endif
             test_batch = batch;
             uv_half = 0;
             mip_drop = 0;
@@ -330,7 +376,7 @@ module fes_holly_texture_stream_tb;
             end
             // Same VQ 2x2 at (0.25, 0.25), then across the 2x2 boundary
             // at (1.75, 0.25). The latter also uses mip-base and stalls.
-            if (batch >= 439) begin
+            if (batch inside {[439:478]}) begin
                 material = {1'b1, 4'b0, 6'b0, 32'hffffffff, 20'h203};
                 stall = batch == 440;
                 linear_texture = 0;
@@ -463,7 +509,7 @@ module fes_holly_texture_stream_tb;
                 u = {-18'sd81911,18'sd99521,-18'sd124512};
                 v = {18'sd122313,-18'sd94134,18'sd71211};
             end
-            if (batch >= 479) begin
+            if (batch inside {[479:490]}) begin
                 // Twiddled quad, recoding, VQ/direct tag transitions, linear
                 // wrap, mirror, clamp, mip, write during hit, clear, Gouraud.
                 material = {1'b1, 4'b0, 6'b0, 32'hffffffff, 20'h2b4};
@@ -493,10 +539,26 @@ module fes_holly_texture_stream_tb;
                     offset = {24'h050306,24'h010b08,24'h100503};
                 end
             end
+            // Each palette format, both index sizes, and both YUV layouts.
+            // Vary the low address bits on every request under backpressure.
+            if (batch >= 491) begin
+                indexed_texture = batch < 507;
+                palette_format = 2'((batch-491)/4);
+                palette_bank = 6'h35;
+                texture_format = !indexed_texture ? 3 : batch[1] ? 1 : 2;
+                linear_texture = !indexed_texture && batch[1];
+                material = {batch[0],4'b0,3'd2,3'd1,32'hffffffff,20'h0555};
+                vq = 0;
+                mipmapped = 0;
+                offset = 0;
+                packed_gouraud = 0;
+                u = {18'd757,18'd2652,18'd335};
+                v = {18'd5524,18'd1633,18'd17};
+            end
             for (int n = 0; n < SAMPLES; ++n) begin
                 for (int i = 0; i < 3; ++i)
                     weight_set[n][i] = (batch inside {439,445,[479:490]}) ? (i==n%3 ? (35'd1 << 30) : 0) :
-                                       batch >= 439 ? (35'd1 << 30) :
+                                       (batch inside {[439:478]}) ? (35'd1 << 30) :
                                        n % 17 == 0 ? 0 : 35'({$urandom,$urandom} >> ($urandom_range(0,25)));
                 expected[n] = predict(weight_set[n]);
             end
@@ -608,7 +670,7 @@ module fes_holly_texture_stream_tb;
                 assert (clock_count - start_cycle <= 128)
                     else $fatal(1, "48 same-line point lookups took %d cycles", clock_count - start_cycle);
             end
-            if (batch >= 479) begin
+            if (batch inside {[479:490]}) begin
                 $display("Bilinear reuse batch %0d hits=%0d/%0d", batch, raw_hits, received);
                 assert (expected[2]!=expected[1] || expected[0]!=expected[1] || batch inside {484,485});
                 // Every change of layout or addressing forces one
@@ -653,7 +715,7 @@ module fes_holly_texture_stream_tb;
             else $fatal(1, "VQ tap/quad hazards were not exercised");
         $display("VQ tap/quad directed coverage RAW=%0d snoop=%0d seam=%0d blocked=%0d released=%0d",
                  raw_cycles,snoop_folds,seam_folds,blocked_quads,released_quads);
-        $display("PASS ordered point/bilinear, VQ and mip-base samples with signed UVs and stalls (last divide=%b)", dividing);
+        $display("PASS ordered point/bilinear, PAL4/8, YUV422, VQ and mip-base samples with signed UVs and stalls (last divide=%b)", dividing);
         $finish;
     end
 endmodule

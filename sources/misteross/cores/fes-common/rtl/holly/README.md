@@ -136,8 +136,10 @@ Opaque, flat untextured sprite headers supply packed ARGB and a 64-byte
 vertex parameter per quad. For the existing opaque render states the TA emits
 a two-triangle strip and derives the fourth reciprocal depth from the other
 three vertices when they differ. Depth-never sprites consume both halves
-without emitting a strip. Visible textured and translucent sprites are not
-supported.
+without emitting a strip. Textured sprites can also use direct, VQ,
+indexed or YUV422 images in the supported opaque and translucent modes.
+The translucent path supports source alpha, additive blending and
+ZERO/INVSRCCOLOR. Sorted lists retain their own depth policy.
 For an untextured XYZ+ARGB background strip, the region walker fetches the three
 packed colors through the ISP background tag at the start of the render.
 Each cleared region draws the background at the programmed reciprocal depth
@@ -160,12 +162,19 @@ produces no completion interrupt.
 
 The tile store retains eight bits per channel through opaque shading and translucent blending.
 At RGB565 writeout it applies a 4×4 ordered dither when the BIOS sets FB_W_CTRL bit 3.
-STARTRENDER latches this setting for the frame. The TA accepts packed and
+FB_W_CTRL mode 4 writes packed B, G, R bytes from the full tile color.
+STARTRENDER latches the write mode and palette format for the frame. The TA accepts packed and
 intensity color for the supported opaque and translucent polygons, including
 packed 16-bit UVs and two-packet base/offset intensity headers. It expands
 packed UVs before writing the vertex words. The sampler supports twiddled or
 linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions
 and natural pitch, point or bilinear filtering, and modulate-alpha shading.
+The sampler also accepts uncompressed, non-mipmapped twiddled PAL4 and
+PAL8 images and twiddled or linear YUV422. Indexed lookups select a bank
+of 16 or 256 entries from the mirrored 1,024-word palette. PAL_RAM_CTRL
+selects ARGB1555, RGB565, ARGB4444 or ARGB8888. YUV422 takes luma from
+each pixel and shares chroma across horizontal pairs. Both paths expand
+each tap to ARGB before filtering.
 For twiddled VQ textures it reads the index then the selected codebook
 halfword through the same coherent cache. Bilinear taps within one wrapped
 2×2 block share the index lookup and gather all four codebook lanes at once.
@@ -294,9 +303,13 @@ using a greater-or-equal test. The TA bins modifier-volume triangles into
 their own lists and reports list completion. The region walker skips those
 lists until modifier-volume shadow rendering is implemented. Vertex fog,
 fog clamping, background fog and other blend modes remain outside this subset.
-The framebuffer writer snapshots the programmed window at STARTRENDER,
-applies its clipping and stride, and shares the external PVR memory port
-with texture reads and CPU and DMA traffic. The host diagnostic backs
+The framebuffer writer snapshots the programmed window, both base addresses
+and the scaler mode at STARTRENDER. For interlaced 2:1 output
+(`SCALER_CTL = 0x20800`), even and odd lines go to FB_W_SOF1 and FB_W_SOF2
+at half the raster row index. Clipping uses the original raster position.
+Other modes keep the linear layout. General scaler filtering is unimplemented.
+The writer shares the external PVR memory port with texture reads and CPU
+and DMA traffic. The host diagnostic backs
 the shared port with 8 MiB of VRAM.
 
 ```sh
@@ -346,12 +359,13 @@ with the original BIOS run.
 
 For a single-context Flycast STARTRENDER capture, save the raw TA packet
 buffer as `capture.ta-<context>`, the PVR register image as
-`capture.pvr_regs` (including the full fog table at offsets 0x200–0x3fc),
+`capture.pvr_regs` (include the fog table at 0x200–0x3fc and the palette
+at 0x1000–0x1ffc for indexed textures),
 and the 8 MiB VRAM in 64-bit aperture order as
 `capture.vram64`. Run `python3 scene_from_flycast.py capture scene` and
 `Vfes_holly_frame --scene scene frame.rgb565`. This reconstructs the TA
 lists from the raw packets against the captured guest VRAM and restores
-every entry of the fog table before submitting them. If the guest
+the fog table and any captured palette before submitting them. If the guest
 background overlaps the replay's ISP allocation, the converter advances the
 replay ISP cursor past that block to preserve the original background.
 

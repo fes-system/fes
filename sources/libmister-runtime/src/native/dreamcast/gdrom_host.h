@@ -4,6 +4,7 @@
 #include "bios_g2_devices.h"
 
 #include <cstdint>
+#include <cstdio>
 
 // DE25 Dreamcast read-only drive and G2 service. The Linux runtime, private
 // HPS diagnostic and Verilator board test all use the same MMIO protocol.
@@ -39,6 +40,7 @@ public:
                 arm.enabled(), arm.fault(), drive_.dma_valid()};
     }
     bool native_aica() const { return native_aica_; }
+    const char* failure() const { return failure_; }
 
     bool mount(const char* path, bool trace = false, bool strict = false) {
         drive_.trace(trace);
@@ -66,6 +68,7 @@ public:
         const uint64_t sample = sample_at(cycle);
         if (epoch != epoch_) {
             epoch_ = epoch;
+            failure_[0] = 0;
             native_aica_ = (status & 8) != 0;
             issued_ = false;
             irq_ = 0;
@@ -90,8 +93,11 @@ public:
         }
         const uint32_t consumed = io.read(Consumed);
         if (consumed != consumed_) {
-            if (!issued_ || consumed != consumed_ + 1 || !drive_.dma_valid())
+            if (!issued_ || consumed != consumed_ + 1 || !drive_.dma_valid()) {
+                std::snprintf(failure_, sizeof failure_, "GD-ROM DMA completion %u after %u (issued %d, valid %d)",
+                              consumed, consumed_, issued_, drive_.dma_valid());
                 return false;
+            }
             drive_.accept_word();
             issued_ = false;
             consumed_ = consumed;
@@ -113,8 +119,9 @@ public:
                                         empty_g2_expansion_access(address, pio, reply)) :
                                        drive_.access(address, cycle, mask, write, data, reply);
             if (!accepted) {
-                std::fprintf(stderr, "Unsupported %s %s at %08x (mask %x)\n",
-                             g2 ? "G2" : "GD-ROM", write ? "write" : "read", unsigned(address), unsigned(mask));
+                std::snprintf(failure_, sizeof failure_, "Unsupported %s %s at %08x (mask %x)",
+                              g2 ? "G2" : "GD-ROM", write ? "write" : "read", unsigned(address), unsigned(mask));
+                std::fprintf(stderr, "%s\n", failure_);
                 return false;
             }
             if (!arm_was_running && aica_.arm().enabled())
@@ -140,7 +147,15 @@ public:
                 issued_ = (io.read(Status) & 4) || io.read(Consumed) != consumed_;
             }
         }
-        return !drive_.unsupported();
+        if (drive_.unsupported()) {
+            if (drive_.command() == 0xa0)
+                std::snprintf(failure_, sizeof failure_, "Unsupported GD-ROM packet %02x",
+                              unsigned(drive_.packet_opcode()));
+            else
+                std::snprintf(failure_, sizeof failure_, "Unsupported GD-ROM ATA %02x", unsigned(drive_.command()));
+            return false;
+        }
+        return true;
     }
 
 private:
@@ -148,6 +163,7 @@ private:
     uint32_t interrupts() const { return (!native_aica_ && aica_.interrupt() ? 2u : 0u) | drive_.interrupt(); }
 
     BiosGdrom drive_;
+    char failure_[96]{};
     AicaStartup aica_;
     OfflineModem modem_;
     uint64_t sample_ = 0, arm_release_sample_ = 0;

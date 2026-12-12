@@ -16,8 +16,13 @@ module fes_holly_ta_float_tb;
     wire [5:0] unused_user_xmin, unused_user_xmax;
     wire [3:0] unused_user_ymin, unused_user_ymax;
     wire [4:0] list_done;
+    wire unused_modifier_valid, unused_modifier_end;
+    wire [31:0] unused_modifier_isp;
+    wire [1:0] unused_modifier_clip;
     fes_holly_ta dut (.list(unused_list), .vx(unused_vx), .vy(unused_vy),
         .finite_vertex(unused_finite_vertex),
+        .modifier_header_valid(unused_modifier_valid), .modifier_list_end(unused_modifier_end),
+        .modifier_header_isp(unused_modifier_isp), .modifier_header_clip(unused_modifier_clip),
         .user_clip_mode(unused_user_clip_mode), .user_xmin(unused_user_xmin),
         .user_xmax(unused_user_xmax), .user_ymin(unused_user_ymin), .user_ymax(unused_user_ymax), .*);
 

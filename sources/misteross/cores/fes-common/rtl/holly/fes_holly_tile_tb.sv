@@ -6,6 +6,8 @@ module fes_holly_tile_tb;
     logic cmd_ready, pixel_valid;
     logic [1:0] cmd_op;
     logic [4:0] cmd_x, cmd_y;
+    logic [23:0] pixel_rgb;
+    wire unused_rgb = &{1'b0,pixel_rgb};
     logic [15:0] cmd_color, pixel_color;
     logic [31:0] cmd_depth, pixel_depth;
     logic cmd_depth_equal = 0;
@@ -13,7 +15,7 @@ module fes_holly_tile_tb;
     logic [47:0] expected [0:1023];
 
     logic cmd_blend = 0;
-    logic cmd_additive = 0;
+    logic cmd_additive = 0, cmd_inverse = 0, cmd_depth_always = 0;
     logic [31:0] cmd_argb = '0;
     logic [27:0] unused_tag_data;
     wire unused_prefetch_grant, unused_prefetch_return;

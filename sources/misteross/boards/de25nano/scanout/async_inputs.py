@@ -162,7 +162,7 @@ def dreamcast_parameters(params):
         params.get('core_id'), params.get('programming_profile'), params.get('firmware_transport'),
         params.get('gdrom_transport'), params.get('dreamcast_video')) == (
         'fes.dreamcast', 'de25-linux-dreamcast-v1', 'de25-hps-boot-v1',
-        'de25-hps-readonly-v1', 'bank-b-rgb565-xrgb8888-720p-v2')
+        'de25-hps-readonly-v1', 'bank-b-rgb565-rgb888-xrgb8888-720p-v3')
 
 
 def _dreamcast_record(fields):

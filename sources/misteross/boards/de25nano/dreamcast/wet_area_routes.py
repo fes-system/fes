@@ -461,12 +461,12 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
 # registers. Historical area fits retain the separate source set above.
 CITY_TENSION_SOURCES = {
     **TENSION_SOURCES,
-    'fes_sh4_bram_system.sv':'41a98213bce252e2e7d3204f6eb94d3f5fea2b993262b69b8104518376891033',
+    'fes_sh4_bram_system.sv':'53c6b5abcaae29291667c97f4becb153aef28a9c518e4afc3fd5c0953047b01c',
     'fes_dreamcast_pvr_config.sv':'b1562d9a957266ef2280e2ed9045a0303999581a373d3d1631ca3e9275023e69',
     'fes_dreamcast_pvr_tables.sv':'68ac8a01e5a125b50c8157d7983e9ddb315b027bdf19a29f2a15702eb02132db',
     'fes_dreamcast_sort_dma.sv':'2c6a70c4a724beba13c2eae1bcd30f1b5cd4131fe9955d59f2032d2f2afee9e4',
-    'fes_sh7091_bus.sv':'a15f6ff48aea0b39aa48c9babd47a069a7c431ce0abf6cf36c24567c4e575e30',
-    'fes_dreamcast_vram_axi.sv':'43c7ed29428c07a1f86bc727f0fff686e414f6f83c2ff058842e5c21f7973fc6',
+    'fes_sh7091_bus.sv':'0b3cb4f8f8160dfc95385be5f2b59fc940c8d7c77a5146c950d78ea14080769c',
+    'fes_dreamcast_vram_axi.sv':'83e07cedef9a4c2514f2855a7c657946d5d72b6433165cdc05e5bfaa55b09e87',
 }
 CITY_CONES = {
     'cell':(60,'d8615366917b4028ce935225fc45c54702f033f3b9c88069179967085c4e02f7'),
