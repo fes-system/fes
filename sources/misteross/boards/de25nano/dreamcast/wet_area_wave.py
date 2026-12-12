@@ -1,5 +1,6 @@
-"""One-edge refinement of the two wave-service state machines on the 6d fit."""
+"""One-edge refinement of the two wave-service state machines on the 6d and City fits."""
 from functools import cache
+from itertools import product
 import re
 
 from boards.de25nano.dreamcast.wet_area_netlist import need
@@ -14,7 +15,7 @@ HOST = ('IDLE','LOOKUP','WAIT_REPLY','RETURN','DRAIN')
 MEM = ('SD_IDLE','ISSUE','READ','WRITE_ACK','WRITE_DRAIN','ACK')
 
 
-def inspect(net):
+def inspect(net, *, city=False):
     b = net.b
     var, inv, both, either, mux = b.var, b.invert, b.both, b.either, b.select
     def output(n):
@@ -23,17 +24,21 @@ def inspect(net):
         return net.signal(output(n))
     # These are data/valid decisions made before the handshake. Explore both
     # values on every eligible cycle, including local hits with no SDRAM beat.
-    for name in ('started~1xsyn','i3310'):
+    for name in (('i3310',) if city else ('started~1xsyn','i3310')):
         net.cutpoints[output(BR+name)] = name
     net.signal.cache_clear()
-    host = {s:BR+'host_state.'+s for s in HOST}
+    host = {} if city else {s:BR+'host_state.'+s for s in HOST}
     mem = {s:BR+'sd_state.'+s for s in MEM}
     request, reply = BR+'request_level', BR+'reply_level'
     req1, rep1 = BR+'request_sync[1]', BR+'reply_sync[1]'
     roles = [*mem.values(),*host.values(),req1,rep1,request]
     pairs = {n+'~DUPLICATE':n for n in roles if n+'~DUPLICATE' in net.where}
-    expected = {mem[s] for s in ('ISSUE','WRITE_DRAIN')} | {host[s] for s in ('IDLE','DRAIN','WAIT_REPLY')}
-    need(set(pairs.values()) == expected | {req1,rep1,request}, "changed handshake register replicas")
+    if city:
+        expected = {mem[s] for s in ('SD_IDLE','ISSUE','READ','WRITE_DRAIN','ACK')} | {rep1,request}
+    else:
+        expected = ({mem[s] for s in ('ISSUE','WRITE_DRAIN')} |
+                    {host[s] for s in ('IDLE','DRAIN','WAIT_REPLY')} | {req1,rep1,request})
+    need(set(pairs.values()) == expected, "changed handshake register replicas")
     count = 0
 
     def equal(name, a, other):
@@ -69,7 +74,7 @@ def inspect(net):
     for prefix,source in (('request',request+'~DUPLICATE'),('reply',reply)):
         first,second = (BR+prefix+f'_sync[{i}]' for i in range(2))
         equal(first,step(first),var(source))
-        for n in (second,second+'~DUPLICATE'):
+        for n in ((second,second+'~DUPLICATE') if second in expected else (second,)):
             equal(n,step(n),var(first))
 
     sd_live = comb(PREFIX+'transport_sd~0')
@@ -79,26 +84,35 @@ def inspect(net):
     equal('SD reset',sd_live,both(fabric_release,wave_release,var(PREFIX+'sd_rst[1]')))
     equal('fabric reset',fab_live,both(fabric_release,wave_release,var(PREFIX+'fab_rst[1]')))
     req,ack = var(req1),var(rep1)
-    ready = var(PHY+'ready~DUPLICATE')
+    if city:
+        net.replicas({LOOK+'order_rd[0]',LOOK+'credits[3]',PREFIX+'bulk_writes|head_valid',
+                      *(PREFIX+f'legacy_grants[{i}]' for i in (0,2,5))},SD)
+        mem_regs = {n for n in net.where if n.startswith(BR+'sd_state.') and net.cell(n)[0]=='tennm_ff'}
+        need(mem_regs == set(mem.values()) | {copy for copy,n in pairs.items() if n in mem.values()},
+             "unexpected SDRAM state registers")
+
+    def routed(name, *, use_copy):
+        return var(name+'~DUPLICATE' if use_copy else name)
+    ready = routed(PHY+'ready',use_copy=not city)
     write = var(BR+'active_write')
     wr_ack = var(PHY+'wr_ack')
     busy = comb(PHY+'busy~0')
     # Reconstruct the controller accept from its queue, the bulk quota and
     # the lookahead arbiter with an active bridge offer.
     quota_bits = [var(PREFIX+f'legacy_grants[{i}]'+('~DUPLICATE' if i in (0,2,5) else '')) for i in range(7)]
-    bulk_turn = both(var(PREFIX+'bulk_writes|head_valid'),var(PREFIX+'bulk_writes|wlive2~DUPLICATE'),
+    bulk_turn = both(routed(PREFIX+'bulk_writes|head_valid',use_copy=city),routed(PREFIX+'bulk_writes|wlive2',use_copy=not city),
                      inv(var(PREFIX+'legacy_blocked')),quota_bits[6],*(inv(x) for x in quota_bits[:6]))
     lock = var(LOOK+'lock_offer')
-    grant = both(sd_live,ready,inv(var(PHY+'q1_v~DUPLICATE')),inv(var(PREFIX+'bulk_offer')),
-                 inv(var(PREFIX+'bulk_active~DUPLICATE')),inv(bulk_turn),inv(both(lock,var(LOOK+'lock_spec'))),
-                 either(lock,write,inv(var(LOOK+'credits[3]'))))
+    grant = both(sd_live,ready,inv(routed(PHY+'q1_v',use_copy=not city)),inv(var(PREFIX+'bulk_offer')),
+                 inv(routed(PREFIX+'bulk_active',use_copy=not city)),inv(bulk_turn),inv(both(lock,var(LOOK+'lock_spec'))),
+                 either(lock,write,inv(routed(LOOK+'credits[3]',use_copy=city))))
     read_capture = net.signal(net.clocked(BR+'reply_packet[0]',SD)['ena'])
     read_event = view(mem,'READ')(read_capture)
     # The lookahead queue steers returned reads. Each five-bit entry ends
     # with a speculative flag. Only the head legacy entry may complete here.
     flags = [var(LOOK+f'order_q~{5*i+4}') for i in range(8)]
     for i in range(3):
-        flags = [mux(var(LOOK+f'order_rd[{i}]'),flags[j+1],flags[j]) for j in range(0,len(flags),2)]
+        flags = [mux(routed(LOOK+f'order_rd[{i}]',use_copy=city and i==0),flags[j+1],flags[j]) for j in range(0,len(flags),2)]
     credits = either(*(var(LOOK+f'credits[{i}]'+('~DUPLICATE' if i==3 else '')) for i in range(4)))
     equal('ordered PHY read reply',read_event,both(sd_live,var(PHY+'rd_valid'),credits,inv(flags[0])))
     busy_bits = b.support(busy)
@@ -107,7 +121,8 @@ def inspect(net):
          "unknown PHY busy source")
     equal('physical write drain',busy,either(*(var(n) for n in busy_bits)))
     request_capture = net.signal(net.clocked(BR+'active_write',SD)['ena'])
-    equal('routed PHY issue',view(mem,'ISSUE')(inv(comb(BR+'i4481~2xsyn'))),grant)
+    issue = BR+('i4481~2' if city else 'i4481~2xsyn')
+    equal('routed PHY issue',view(mem,'ISSUE')(inv(comb(issue))),grant)
 
     def verify_state(states, state, apply, live, successors):
         for target,n in states.items():
@@ -133,7 +148,7 @@ def inspect(net):
         equal(state+' reply payload capture',apply(read_capture),both(sd_live,read_event) if state=='READ' else 0)
         equal(state+' request capture',apply(request_capture),both(sd_live,take) if state=='SD_IDLE' else 0)
     offer,miss = var('started~1xsyn'),var('i3310')
-    for state in HOST:
+    for state in host:
         apply = view(host,state)
         expected = {'IDLE':{'IDLE':inv(offer),'LOOKUP':offer},'LOOKUP':{'WAIT_REPLY':miss,'RETURN':inv(miss)},
                     'WAIT_REPLY':{'WAIT_REPLY':inv(ack),'RETURN':ack},
@@ -176,10 +191,18 @@ def inspect(net):
     net.replicas(copies,SD)
     need(groups['reply_packet']=={str(i) for i in range(128)}, "incomplete fitted SDRAM reply")
     reset_copies = {PREFIX+s for s in ('reset_pending','group|sealed','loader_owner','look|outstanding[1]')}
+    if city:
+        reset_copies.remove(LOOK+'outstanding[1]')
     net.replicas(reset_copies,HOLLY)
     first, release = (PREFIX+'bulk_writes|wlive'+str(i) for i in (1,2))
-    net.replicas({release},SD)
-    for n in (release,release+'~DUPLICATE'):
+    if city:
+        pins = net.clocked(first,SD)
+        equal(first+' live data',net.signal(pins['d']),both(fab_live,sd_live))
+        equal(first+' live enable',net.signal(pins['ena']),1)
+        equal(first+' live reset',net.signal(pins['sclr']),0)
+    else:
+        net.replicas({release},SD)
+    for n in ((release,) if city else (release,release+'~DUPLICATE')):
         pins = net.clocked(n,SD)
         equal(n+' live data',net.signal(pins['d']),var(first))
         equal(n+' live enable',net.signal(pins['ena']),1)
@@ -188,5 +211,91 @@ def inspect(net):
          groups['active_be']=={str(i) for i in range(16)} and groups['active_write']=={None} and
          len(groups['active_wdata'])==32 and {int(i)%32 for i in groups['active_wdata']}==set(range(32)), "incomplete fitted SDRAM offer")
     return {'state_checks':count,'state_and_level_replicas':sorted(pairs),'read_data_replicas':sorted(copies),
-            'pending_reset_replicas':sorted(reset_copies),'bulk_live_release':release+'~DUPLICATE',
+            'pending_reset_replicas':sorted(reset_copies),'bulk_live_release':release if city else release+'~DUPLICATE',
+            **({'retimed_host':inspect_retimed_host(net)} if city else {}),
             'payload_bits':{g:len(v) for g,v in groups.items()}}
+
+
+def inspect_retimed_host(net):
+    """Refine the fitted 13-bit machine from power-up, including synchronous reset.
+
+    No assumptions on when replies arrive, or on prior loader or cache decisions.
+    The two physical reply sinks have already been checked for identical sampling.
+    """
+    b = net.b
+    regs = sorted(n for n in net.where if n.startswith(BR+'host_state.') and net.cell(n)[0]=='tennm_ff')
+    need(len(regs)==13 and all(net.cell(n)[1]['power_up']=='"low"' for n in regs),
+         "changed retimed wave host state or initial values")
+    request = BR+'request_level'
+    reply = BR+'reply_sync[1]'
+    init = BR+'initialized_sync[1]'
+    net.replicas({request,reply,init},HOLLY)
+    def output(n):
+        return net.cell(n)[2]['combout']
+    # Reset was proved against the domain release FFs before this cut.
+    for n,role in ((PREFIX+'transport_fab','reset'),(PREFIX+'storeq|bridge_valid~2xsyn','blocked'),
+                   (PREFIX+'loader_offer~0','load'),(BR+'i3310','miss')):
+        net.cutpoints[output(n)] = role
+    net.signal.cache_clear()
+    def step(n):
+        pins = net.clocked(n,HOLLY)
+        return b.select(net.signal(pins['ena']),b.both(b.invert(net.signal(pins['sclr'])),
+                                                       net.signal(pins['d'])),b.var(n))
+    capture = net.signal(output(BR+'saved_word[20]~0'))
+    fields = {'saved_write','saved_no_fill'} | {f'saved_{key}[{i}]' for key,lo,hi in
+               [('data',0,32),('word',2,21),('mask',0,4)] for i in range(lo,hi)}
+    copies = {BR+'saved_write'} | {BR+f'saved_word[{i}]' for i in (12,13,14)}
+    payload = {n for n in net.where if n.startswith(BR+'saved_') and net.cell(n)[0]=='tennm_ff'}
+    need(payload == {BR+f for f in fields} | {n+'~DUPLICATE' for n in copies}, "changed saved request payload")
+    net.replicas(copies,HOLLY)
+    for n in payload:
+        pins = net.clocked(n,HOLLY)
+        need(net.signal(pins['ena'])==capture and net.signal(pins['sclr'])==0, "saved request not held "+n)
+    def state_bit(i):
+        return net.signal(output(BR+'host_state~'+str(i)))
+    decode = [b.invert(state_bit(9)),b.var(BR+'host_state.LOOKUP'),state_bit(10),state_bit(8),state_bit(12)]
+    transitions = [step(n) for n in regs+[request]]+[capture]
+
+    def evaluate(case, values):
+        result = []
+        for t in values:
+            while t>1:
+                name,low,high = b.nodes[t]
+                need(name in case, "unexpected wave feedback "+name)
+                t = high if case[name] else low
+            result.append(t)
+        return tuple(result)
+
+    # The request FF has don't-care power-up. Both values must converge on
+    # the first reset edge. All subsequent reset edges are arbitrary inputs.
+    work = {((0,)*len(regs),0,0)}
+    seen = set()
+    edges = 0
+    while work:
+        held,req,state = work.pop()
+        seen.add((held,req,state))
+        case = dict(zip(regs,held,strict=True))
+        case[request] = req
+        need(evaluate(case,decode)==tuple(int(i==state) for i in range(len(HOST))),
+             "wave host state decode differs from "+HOST[state])
+        for reset,hit,ack,initialized,load,blocked in product((0,1),repeat=6):
+            case.update({'reset':reset,'blocked':blocked,'load':load,'miss':1-hit,reply:ack,
+                         reply+'~DUPLICATE':ack,init:initialized})
+            start = int(not reset and not state and not ack and initialized and (load or not blocked))
+            new = evaluate(case,transitions)
+            if reset and not any(held) and not req:
+                need(new==evaluate({**case,request:1},transitions), "uninitialized request survives reset")
+            need(new[-1]==start, "wrong saved request strobe")
+            # HOST order is IDLE, LOOKUP, WAIT_REPLY, RETURN, DRAIN.
+            next_state = 0 if reset else (start,3 if hit else 2,3 if ack else 2,
+                                          4 if ack else 0,4 if ack else 0)[state]
+            level = 0 if reset else 1 if state==1 and not hit else 0 if state==2 and ack else req
+            need(new[-2]==level, "wave request changed at "+HOST[state])
+            successor = (new[:-2],level,next_state)
+            if successor not in seen:
+                work.add(successor)
+            edges += 1
+    need(len(seen)==42 and edges==2688 and {s for _,_,s in seen}==set(range(len(HOST))),
+         "incomplete wave host transition coverage")
+    return {'request_source':request+'~DUPLICATE','saved_payload_registers':len(payload),
+            'state_registers':regs,'reachable_states':len(seen),'transitions':edges}

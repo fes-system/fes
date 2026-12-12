@@ -260,6 +260,57 @@ class WetWaveCDCTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'not the same physical stage-1 function'):
             wave.review_paths(self.root)
 
+    def test_city_requires_only_the_fitted_release_arcs(self):
+        rows=[(c,k,role,wave.REQ_COPY if a==wave.REQ_BASE else a,b,x,y,t)
+              for c,k,role,a,b,x,y,t in self.paths()]
+        header=('corner','kind','role','source','sink','from_clock','to_clock','slack_ns')
+        path=self.root/'paths.tsv'
+        self.emit(path,[header,*rows])
+        def check(city=True):
+            return wave.numeric_paths(path,request_source=wave.REQ_COPY,city=city)
+        self.assertEqual(len(check()),568)
+        with self.assertRaisesRegex(ValueError,'incomplete'):
+            check(False)
+        for reg in (wave.REQ_RELEASE,wave.BULK_LIVE_RELEASE,wave.REQ_STAGE0):
+            i=next(i for i,row in enumerate(rows) if row[4]==reg)
+            row=rows[i]
+            extra=(*row[:4],reg+'~DUPLICATE',*row[5:])
+            for broken in (rows[:i]+rows[i+1:],rows+[extra]):
+                self.emit(path,[header,*broken])
+                with self.assertRaisesRegex(ValueError,'fitted wave arc'):
+                    check()
+
+    def test_city_rejects_unreviewed_launch_and_release_inventory(self):
+        self.make_paths()
+        with self.assertRaisesRegex(ValueError,'missing City physical request launch'):
+            wave.review_paths(self.root,city=True)
+        self.make_request(True)
+        p=self.root/'request-topology.tsv'
+        p.write_text(p.read_text().replace(wave.REQ_COPY,'TEMP').replace(wave.REQ_BASE,wave.REQ_COPY)
+                     .replace('TEMP',wave.REQ_BASE))
+        for file in wave.CITY_RELEASE_CMP:
+            self.emit(file,[('REG','unreviewed')])
+        with self.assertRaisesRegex(ValueError,'unexpected physical request/FIFO release topology'):
+            wave.review_request(self.root,city=True)
+
+    def test_city_joins_physical_release_to_functional_request(self):
+        from boards.de25nano.dreamcast import signoff
+        handshake={'retimed_host':{'request_source':wave.REQ_COPY},
+                   'state_and_level_replicas':[wave.REQ_COPY],
+                   'pending_reset_replicas':[wave.PREFIX+'reset_pending'],
+                   'bulk_live_release':wave.BULK_LIVE_RELEASE}
+        controller={'function':{'wave_handshake':handshake}}
+        request={'source':wave.REQ_COPY,'d':wave.REQ_STAGE0+'|d'}
+        proofs={'wave-cdc':{'timed_arcs':{'request':request}}}
+        signoff.verify_city_wave_join(controller,proofs)
+        for obj,key,bad in [(request,'source',wave.REQ_BASE),(request,'d',wave.REQ_RELEASE+'|d'),
+                            (handshake['retimed_host'],'request_source',wave.REQ_BASE),
+                            (handshake,'state_and_level_replicas',[wave.REQ_COPY,wave.REQ_RELEASE+'~DUPLICATE']),
+                            (handshake,'bulk_live_release',wave.BULK_LIVE_RELEASE+'~DUPLICATE'),
+                            (handshake,'pending_reset_replicas',[])]:
+            with patch.dict(obj,{key:bad}), self.assertRaisesRegex(signoff.a.BuildError,'transition proof disagree'):
+                signoff.verify_city_wave_join(controller,proofs)
+
     def test_exact_native_arc_roles_and_sites_reject_changed_d_pin(self):
         self.make_paths()
         summary=wave.review_paths(self.root)

@@ -1425,6 +1425,20 @@ def verify_wet(directory, output, tool, expected):
     return proofs
 
 
+def verify_city_wave_join(controller, proofs):
+    from boards.de25nano.dreamcast import wet_wave_cdc as wave
+    require(controller is not None, 'missing City fitted transition proof')
+    handshake = controller['function']['wave_handshake']
+    release = proofs['wave-cdc']['timed_arcs']['request']
+    copies = handshake['state_and_level_replicas']
+    require(release['source'] == handshake['retimed_host']['request_source'] == wave.REQ_COPY and
+            release['d'] == wave.REQ_STAGE0+'|d' and wave.REQ_COPY in copies and
+            wave.REQ_RELEASE+'~DUPLICATE' not in copies and
+            handshake['bulk_live_release'] == wave.BULK_LIVE_RELEASE and
+            wet_reset.P in handshake['pending_reset_replicas'],
+            'City wave CDC and fitted transition proof disagree')
+
+
 def verify_wave_clear_join(reset, cdc):
     """Require both same-fit witnesses for any replica used in wave CDC."""
     copy = wet_reset.F_COPY
@@ -2495,10 +2509,12 @@ def controller_commands(tool, output, advisory=None):
     return native, eda, project, model
 
 
-def controller_tool_inputs(tool, eda_tool, model):
+def controller_tool_inputs(tool, eda_tool, model, *, city=False):
     model_root = model.parents[len(Path(ControllerFunctionalProof.ATOMS_REL).parts) - 1]
     paths = (tool, eda_tool, model, model_root / ControllerFunctionalProof.PRIMS_REL,
              Path(__file__), HERE / 'signoff.tcl')
+    if city:
+        paths += (HERE / 'wet_area_netlist.py', HERE / 'wet_area_wave.py', HERE / 'wet_wave_cdc.py')
     require(all(path.is_file() and not path.is_symlink() for path in paths),
             'missing or linked controller tool/model inputs')
     return {str(path): a.sha(path) for path in paths}
@@ -2550,12 +2566,23 @@ def controller_proof_receipt(directory, output, tool, advisory):
             physical['physical_stage_identity'] is True and function['functional_polarity_proven'] is True and
             function['vo_sha256'] == vo_sha,
             'controller physical and functional proofs did not establish the nominated role')
+    if city:
+        # Use the same authenticated final EDA export for the retimed wave
+        # bridge and its SDRAM peer. The timing receipt is joined below.
+        from boards.de25nano.dreamcast import wet_area_netlist, wet_area_wave
+        model_root = model.parents[len(Path(ControllerFunctionalProof.ATOMS_REL).parts) - 1]
+        net = wet_area_netlist.Netlist(vo, model, model_root / ControllerFunctionalProof.PRIMS_REL)
+        try:
+            require(net.digest == vo_sha, 'City wave handshake used a different netlist')
+            function['wave_handshake'] = wet_area_wave.inspect(net, city=True)
+        finally:
+            net.close()
     require(a.sha(vo) == vo_sha and bindings(directory) == fit and
             all(a.sha(reports / name) == digest for name, digest in report_hashes.items()),
             'controller fitted evidence changed while verifying')
     return {'policy': CONTROLLER_PROOF_POLICY, 'bindings': fit, 'advisory': advisory,
             'commands': {'native': native, 'eda': eda, 'eda_workdir': str(project)},
-            'tool_inputs_sha256': controller_tool_inputs(tool, Path(eda[0]), model),
+            'tool_inputs_sha256': controller_tool_inputs(tool, Path(eda[0]), model, city=city),
             'report_sha256': report_hashes, 'vo_sha256': vo_sha, 'eda_diagnostics': eda_diagnostics,
             'logs_sha256': {name: a.sha(output / name) for name in ('native.log', 'eda.log')},
             'physical': physical, 'function': function}
@@ -2570,7 +2597,7 @@ def collect_controller_proof(directory, output, tool, advisory):
     require(all(bindings(output / leaf) == before for leaf in ('sta-inputs', 'eda-inputs')),
             'controller proof copies differ from the selected fitted inputs')
     native, eda, project, model = controller_commands(tool, output, advisory)
-    inputs = controller_tool_inputs(tool, Path(eda[0]), model)
+    inputs = controller_tool_inputs(tool, Path(eda[0]), model, city=wet_routes_signoff.city_fit(before))
     for command, logname, wd in ((native, 'native.log', None), (eda, 'eda.log', project)):
         with (output / logname).open('xb') as log:
             subprocess.run(command, cwd=wd, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
@@ -3021,6 +3048,8 @@ def verify(directory, review):
                                                    receipt['controller_ready_sha256'])
         verified = controller_ready['physical']
         wet_endpoints.update(verified['candidates'] if isinstance(controller, dict) else [verified['candidate']])
+    if wet_routes_signoff.city_fit(receipt['bindings']):
+        verify_city_wave_join(controller_ready, wet_proofs)
     findings = review_findings(drc, loads, pvr_timing, wet_endpoints=wet_endpoints)
     if wet:
         wet_row = wet_proofs['mix-routes']['advisory']

@@ -1,7 +1,8 @@
 # Wet wave CDC readout from a private fitted database; no SDC changes.
 load_package sta
 load_package atoms
-if {[llength $quartus(args)] != 3} { error "need fitted project, new output, literal endpoint inventory" }
+set city [expr {[llength $quartus(args)] == 4 && [lindex $quartus(args) 3] eq "city"}]
+if {!$city && [llength $quartus(args)] != 3} { error "need fitted project, new output, literal endpoint inventory" }
 lassign $quartus(args) project output inventory
 set output [file normalize $output]
 set inventory [file normalize $inventory]
@@ -68,6 +69,11 @@ proc replica_cmp_ports {stream targets pattern {record_q 0}} {
             continue
         }
         if {$name in $seen} {error "ambiguous physical replica FF $name"}
+        if {$::city && $record_q} {
+            foreach key {BOOL_FF_IS_BYPASSED BOOL_IS_LATCH BOOL_IS_TRANSPARENT BOOL_IS_TBFF} {
+                if {[get_atom_node_info -node $atom -key $key] ne "0"} {error "unexpected City FF mode $key on $name"}
+            }
+        }
         lappend seen $name
         puts $stream [join [list REG [lindex $targets 0] $name $atom [get_atom_node_info -node $atom -key TYPE] \
             [get_atom_node_info -node $atom -key LOCATION]] "\t"]
@@ -181,21 +187,23 @@ if {[llength $req_roots] != 1 || $req_roots ne $req_direct || [lindex $req_roots
     error "ambiguous or indirect wave request launch"
 }
 set req_launch [lindex $req_roots 0]
+if {$city && $req_launch ne $req_copy} {error "missing City request launch"}
 set req_second {dreamcast_guest|console|wave_service|bridge|request_sync[1]}
 set req_second_copy "$req_second~DUPLICATE"
 set req_pins {}
 if {$req_launch eq $req_copy} {
     set stages {}
-    set stage_names [list $req_stage0 $req_second $req_second_copy]
+    set stage_names [list $req_stage0 $req_second]
+    if {!$city} {lappend stage_names $req_second_copy}
     foreach_in_collection n [get_registers -nowarn {*|wave_service|bridge|request_sync*}] {
         set name [get_node_info -name $n]
         if {$name ni $stage_names || [dict exists $stages $name]} {error "unexpected request synchronizer $name"}
         dict set stages $name $n
         dict set request_regs $name $n
     }
-    if {[dict size $stages] != 3} {error "missing request synchronizer stage"}
+    if {[dict size $stages] != [llength $stage_names]} {error "missing request synchronizer stage"}
     set sc [dict get $stages $req_stage0]
-    set sinks [lsort [list $req_second $req_second_copy]]
+    set sinks [lsort [lrange $stage_names 1 end]]
     if {[names [get_fanouts $sc]] ne $sinks || [names [get_fanouts -no_logic $sc]] ne $sinks} {
         error "unexpected request stage-0 Q loads"
     }
@@ -213,11 +221,12 @@ if {$req_launch eq $req_copy} {
         }
         lappend renamed $arc
     }
-    lappend renamed [list bridge_control_release $req_stage0 $req_second_copy ref50 ref50]
+    if {!$city} {lappend renamed [list bridge_control_release $req_stage0 $req_second_copy ref50 ref50]}
     set bulk_first {dreamcast_guest|console|wave_service|bulk_writes|wlive1}
     set bulk_release {dreamcast_guest|console|wave_service|bulk_writes|wlive2}
     set bulk_release_copy "$bulk_release~DUPLICATE"
-    set bulk_live_names [list $bulk_first $bulk_release $bulk_release_copy]
+    set bulk_live_names [list $bulk_first $bulk_release]
+    if {!$city} {lappend bulk_live_names $bulk_release_copy}
     set members {}
     foreach_in_collection n [get_registers -nowarn {*|wave_service|bulk_writes|wlive*}] {
         set name [get_node_info -name $n]
@@ -225,7 +234,7 @@ if {$req_launch eq $req_copy} {
         lappend members $name
         dict set request_regs $name $n
     }
-    set sinks [lsort [list $bulk_release $bulk_release_copy]]
+    set sinks [lsort [lrange $bulk_live_names 1 end]]
     set first [dict get $request_regs $bulk_first]
     if {[lsort $members] ne [lsort $bulk_live_names] || [names [get_fanouts $first]] ne $sinks ||
         [names [get_fanouts -no_logic $first]] ne $sinks} {error "unexpected bulk FIFO live receiver"}
@@ -235,7 +244,7 @@ if {$req_launch eq $req_copy} {
             [names [get_fanins -no_logic $d]] ne [list $bulk_first]} {error "wrong bulk live release D"}
         dict set req_pins $sink $d
     }
-    lappend renamed [list live_release $bulk_first $bulk_release_copy ref50 ref50]
+    if {!$city} {lappend renamed [list live_release $bulk_first $bulk_release_copy ref50 ref50]}
     set live_arcs $renamed
 }
 set request_topo [open [file join $output request-topology.tsv] w]

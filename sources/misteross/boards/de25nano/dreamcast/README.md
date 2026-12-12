@@ -258,8 +258,16 @@ terminal connections, the idle-state copy and 272 native timing paths.
 The mixer review checks the physical MMIO bit 3 copy and every output
 control. Two of those bits use a bypassed LAB register followed by a routing
 register. The review includes setup and hold for the entire output bank at
-all four corners. Passing these individual checks alone grants no package
-or hardware acceptance.
+all four corners.
+
+The same City export must reproduce both sides of the wave RAM handshake.
+Quartus retimed the host state into 13 registers. The checker explores the
+42 reachable states with all 64 input combinations per state, including
+reset, cache hits, backpressure and replies. The registered launch drives
+one two-stage request synchronizer. Its second stage and the bulk FIFO
+release each have one physical receiver. The review joins their exact
+pin and timing records to the fitted state transitions. Passing these
+individual checks alone grants no package or hardware acceptance.
 
 On the 6d area fit, Quartus retimes AICA frame route bit 0 of lane 1. Its
 package review checks the 16 × 9 register-transfer functions on a final
