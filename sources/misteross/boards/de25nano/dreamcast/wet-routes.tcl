@@ -4,7 +4,7 @@ load_package sta
 load_package atoms
 if {[llength $quartus(args)] ni {2 3}} {error "need project and new output"}
 lassign $quartus(args) project output layout
-if {$layout ni {{} city}} {error "unknown mixer layout"}
+if {$layout ni {{} city road}} {error "unknown mixer layout"}
 set output [file normalize $output]
 if {[file exists $output]} {error "output already exists"}
 file mkdir $output
@@ -25,6 +25,10 @@ foreach {role leaves} {
     foreach leaf $leaves {
         dict set eligible_copies "$ap$leaf~DUPLICATE" [list $role "$ap$leaf"]
     }
+}
+if {$layout eq "road"} {
+    set data0 [format {%sdata[0]} $ap]
+    dict set eligible_copies "$data0~DUPLICATE" [list wet_routes $data0]
 }
 set required_copies {}
 proc graph {stream role reg} {
@@ -76,9 +80,9 @@ foreach bus $buses {
 }
 close $geom
 close $inv
-if {$layout eq "city"} {
+if {$layout in {city road}} {
     set regs(controls) [get_registers -nowarn "${root}output_mix|controls*"]
-    if {[get_collection_size $regs(controls)] != 146} {error "unexpected City control register inventory"}
+    if {[get_collection_size $regs(controls)] != ($layout eq "road" ? 144 : 146)} {error "unexpected City control register inventory"}
 }
 set f [open [file join $output paths.tsv] w]
 puts $f "corner\trole\tkind\tsource\tsink\tfrom_clock\tto_clock\tslack_ns"
@@ -89,7 +93,7 @@ foreach_in_collection corner [get_available_operating_conditions] {
     set model [get_operating_conditions_info -display_name $corner]
     lappend models $model
     foreach kind {setup hold} {
-        if {$layout eq "city"} {
+        if {$layout in {city road}} {
             record_paths $f $model accepted_to_mix $kind \
                 [get_timing_paths -$kind -from $regs(accepted_routes) -to $regs(controls) -npaths 1024 -nworst 1] 1024
         }
@@ -133,7 +137,7 @@ if {[dict size $required_copies]} {
         foreach name [list $role "$role~DUPLICATE"] {
             if {![dict exists $atom_by_name $name]} {error "missing physical mixer original or replica: $name"}
             set atom [dict get $atom_by_name $name]
-            if {$layout eq "city" || $role in [list [format {%sdata[1]} $ap] [format {%sdata[4]} $ap] [format {%sdata[9]} $ap] [format {%slanes[0]} $ap]]} {
+            if {$layout in {city road} || $role in [list [format {%sdata[1]} $ap] [format {%sdata[4]} $ap] [format {%sdata[9]} $ap] [format {%slanes[0]} $ap]]} {
                 foreach key {BOOL_FF_IS_BYPASSED BOOL_IS_LATCH BOOL_IS_TRANSPARENT BOOL_IS_TBFF} {
                     if {[get_atom_node_info -node $atom -key $key] ne "0"} {
                         error "physical mixer source is not an ordinary active FF: $name"
@@ -157,7 +161,7 @@ if {[dict size $required_copies]} {
             }
         }
     }
-    if {$layout eq "city"} {
+    if {$layout in {city road}} {
         # Read the complete downstream bank. A bypass LUT and its active
         # routing FF must still implement the same enable as other lanes.
         set control [open [file join $output controls.tsv] {WRONLY CREAT EXCL}]

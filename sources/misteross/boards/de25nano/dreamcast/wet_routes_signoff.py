@@ -33,6 +33,8 @@ ROAD_RBF = "d695e22e1c280c3aac717721f75a4784eb278e8c2e6d6c8f4edf9582d1967345"
 ROAD_RECORD = "98b155319f438f5d8a3197cf0322dac892aac57362fe3c6a1e877cb09606d1e0"
 CITY_DATA = A + "data[3]"
 CITY_COPIES = frozenset({CITY_DATA, A + "data[2]", A + "write_access", OUTPUT_PCM})
+ROAD_DRIVERS = {A + "data[0]": A + "i52635~6", A + "data[2]": A + "i52635~10",
+                A + "data[4]": A + "i52635~8", A + "write_access": A + "write_access~0"}
 COPY = "~DUPLICATE"
 HOLLY_PLL = "dreamcast_guest|fabric_pll|machine_pll|tennm_ph2_iopll"
 NATIVE_DRC = "output_files/golden_top.tq.drc.signoff.rpt"
@@ -99,10 +101,18 @@ def city_fit(fit):
     return city_record(fit) is not None
 
 
-def input_role(cone, root, family, copies, *, city=False):
+def input_role(cone, root, family, copies, *, city=False, road=False):
     # Never strip an arbitrary fitted suffix. Each family must select exactly
     # the requested logical bit, or the one named replica proved below.
     leaves = {term for term in cone if term.startswith(family)}
+    if road:
+        # Every lane uses the same four replicas. A mixture of original and
+        # replicated bits would otherwise be invisible in the union of copies.
+        use_copy = root in ROAD_DRIVERS
+        need(leaves == {root + COPY if use_copy else root}, "wrong road mixer source for " + root)
+        if use_copy:
+            copies.add(root)
+        return
     if city and root == CITY_DATA:
         need(leaves == {root + COPY}, "City mixer bit 3 must use its fitted replica")
         copies.add(root)
@@ -114,7 +124,7 @@ def input_role(cone, root, family, copies, *, city=False):
     copies.add(root)
 
 
-def inspect_copies(path, required):
+def inspect_copies(path, required, *, road=False):
     """Prove each used literal copy has the same physical FF drivers and polarities."""
     cells, inputs = {}, defaultdict(dict)
     with path.open(newline="") as stream:
@@ -151,11 +161,14 @@ def inspect_copies(path, required):
 
         original, clone = by_function(role), by_function(role + COPY)
         need(original == clone, "mixer FF replica has different physical inputs")
-        if role == CITY_DATA:
+        if role == CITY_DATA or road:
             # Even a matched pair must not silently lose a reset or enable.
+            data = ROAD_DRIVERS[role] if road else A + "i52635~6"
             expected = {"CLK": (HOLLY_PLL, HOLLY_PLL + "~O_OUT_CLK1"),
-                        "D": (A + "i52635~6",) * 2, "SCLR": (A + "i52635~1",) * 2,
-                        "ENA": (A + "arm_owner~0",) * 2}
+                        "D": (data,) * 2}
+            if role != A + "write_access":
+                expected["SCLR"] = (A + ("i52635~3" if road else "i52635~1"),) * 2
+                expected["ENA"] = (A + "arm_owner~0",) * 2
             need(set(original) == {(pin, "") for pin in expected} and
                  all(original[pin, ""][:3] == ("0", "0", "0") and original[pin, ""][-2:] == driver
                      for pin, driver in expected.items()), "changed City mixer data, enable or clear")
@@ -177,11 +190,12 @@ CITY_SPLITS = {
 }
 
 
-def city_controls(path):
+def city_controls(path, *, road=False):
     """Match every accepted bit to its complete physical output stage."""
     rows = [tuple(row) for row in csv.reader(path.read_text().splitlines(), delimiter="\t")]
     sites = {r[1]: r[2] for r in rows if len(r) == 5 and r[0] == "REG"}
-    need(len(sites) == len(set(sites.values())) == 146, "incomplete City mixer control sites")
+    splits = {} if road else CITY_SPLITS
+    need(len(sites) == len(set(sites.values())) == 144 + len(splits), "incomplete City mixer control sites")
     expected = set()
     loads = defaultdict(set)
 
@@ -197,8 +211,8 @@ def city_controls(path):
 
     for accepted in NAMES["accepted_routes"]:
         control = accepted.replace("accepted_routes", "output_mix|controls")
-        if control in CITY_SPLITS:
-            lab, hipi = CITY_SPLITS[control]
+        if control in splits:
+            lab, hipi = splits[control]
             carrier, capture = control + "~.comb", control + "~" + hipi + "_dff"
             cell(carrier, accepted, lab, "LAB", True)
             cell(capture, carrier, hipi, "HIPI", False)
@@ -227,9 +241,10 @@ def inspect(directory, *, fit=None):
          "missing fitted cone")
 
     pairs = {"mmio_to_frame": set(), "frame_to_accepted": set()}
-    city = city_fit(fit)
+    record = city_record(fit)
+    city, road = record is not None, record == ROAD_RECORD
     if city:
-        controls = city_controls(directory / "controls.tsv")
+        controls = city_controls(directory / "controls.tsv", road=road)
         pairs["accepted_to_mix"] = {(src, dst) for src, sinks in controls.items() for dst in sinks}
     copies = set()
     for lane in range(16):
@@ -245,16 +260,16 @@ def inspect(directory, *, fit=None):
             byte = f"{A}lanes[{int(bit >= 5)}]"
             for root, family in ((source_data, A + "data["), (byte, A + "lanes["),
                                  (A + "write_access", A + "write_access")):
-                input_role(cone[w, "from"], root, family, copies, city=city)
-            input_role(cone[f, "from"], IDLE, IDLE, copies)
+                input_role(cone[w, "from"], root, family, copies, city=city, road=road)
+            input_role(cone[f, "from"], IDLE, IDLE, copies, road=road)
             need(A+"state.REGISTERS" in cone[w,"from"], "MMIO capture state missing")
-            input_role(cone[a, "from"], OUTPUT_PCM, OUTPUT_PCM, copies)
+            input_role(cone[a, "from"], OUTPUT_PCM, OUTPUT_PCM, copies, road=road)
             pairs["mmio_to_frame"].add((w,f))
             pairs["frame_to_accepted"].add((f,a))
 
     if city:
-        need(copies == CITY_COPIES, "unexpected City mixer replica inventory")
-    physical_copies = inspect_copies(directory / "mixer-cmp.tsv", copies)
+        need(copies == (ROAD_DRIVERS.keys() if road else CITY_COPIES), "unexpected City mixer replica inventory")
+    physical_copies = inspect_copies(directory / "mixer-cmp.tsv", copies, road=road)
     timings = set()
     minima = {}
     for corner,role,kind,src,dst,fc,tc,s in tsv(directory/"paths.tsv",
@@ -275,8 +290,9 @@ def inspect(directory, *, fit=None):
 
 
 def command(tool, project, reports, *, fit=None):
+    layout = {CITY_RECORD: "city", ROAD_RECORD: "road"}.get(city_record(fit))
     return [str(tool), "-t", str(D / "wet-routes.tcl"), str(project), str(reports),
-            *(["city"] if city_fit(fit) else [])]
+            *([layout] if layout else [])]
 
 
 def report_hashes(reports, *, fit=None):

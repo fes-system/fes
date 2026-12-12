@@ -1623,6 +1623,24 @@ def verify_city_wave_join(controller, proofs):
     copies = handshake['state_and_level_replicas']
     pending = handshake['pending']
     physical = proofs['reset-roles']['wide_pending_replica']
+    if controller['function'].get('policy') == RoadControllerFunctionalProof.POLICY:
+        timed = proofs['wave-cdc']['timed_arcs']
+        require(physical['drc_binding']['layout']==wet_reset.ROAD_WIDE_LAYOUT and
+                physical['advisory']==wet_reset.P and
+                physical['data_sources']==pending['data_sources']==sorted(wet_reset.ROAD_DATA_ROOTS) and
+                pending['controller_receiver']==wet_reset.ROAD_CONTROLLER_COPY and
+                pending['controller_receiver'] in controller['function']['active_stage1'] and
+                pending['bridge_idle_inputs']==[wave.REQ_BRIDGE+'host_state.IDLE'] and
+                wave.REQ_BRIDGE+'host_state.IDLE~DUPLICATE' in copies,
+                'road pending reset and fitted control proof disagree')
+        require(release['source']==handshake['request_source']==wave.REQ_COPY and
+                release['d']==wave.REQ_STAGE0+'|d' and wave.REQ_COPY in copies and
+                wave.REQ_RELEASE+'~DUPLICATE' not in copies and
+                handshake['bulk_live_release']==timed['bulk_live_release']==wave.BULK_LIVE_RELEASE+'~DUPLICATE' and
+                handshake['bulk_completion_source']==timed['bulk_completion_source']==wave.PREFIX+'bulk_completion' and
+                wet_reset.P in handshake['pending_reset_replicas'],
+                'road wave CDC and fitted transition proof disagree')
+        return
     require(physical['drc_binding']['layout']==wet_reset.CITY_WIDE_LAYOUT and
             physical['data_sources']==pending['data_sources']==sorted(wet_reset.CITY_DATA_ROOTS) and
             pending['controller_receiver']==wet_reset.CITY_CONTROLLER_COPY and
@@ -3013,7 +3031,8 @@ def controller_proof_receipt(directory, output, tool, advisory):
         net = wet_area_netlist.Netlist(vo, model, model_root / ControllerFunctionalProof.PRIMS_REL)
         try:
             require(net.digest == vo_sha, 'City wave handshake used a different netlist')
-            function['wave_handshake'] = wet_area_wave.inspect(net, city=True)
+            function['wave_handshake'] = wet_area_wave.inspect(
+                net, city=proof_type is CityControllerPhysicalProof, road=proof_type is RoadControllerPhysicalProof)
             function['audio_transfer'] = wet_audio_cdc_topology.inspect_city_function(net)
         finally:
             net.close()
@@ -3505,7 +3524,7 @@ def verify(directory, review):
         elif pvr_proof['role'] is not None:
             wet_endpoints.add(pvr_proof['role'])
         if 'wide_pending_replica' in wet_proofs['reset-roles']:
-            wet_endpoints.add(wet_reset.PD)
+            wet_endpoints.add(wet_proofs['reset-roles']['wide_pending_replica']['advisory'])
         if replica is not None:
             wet_endpoints.add(wet_reset.F_COPY)
     controller_ready = None

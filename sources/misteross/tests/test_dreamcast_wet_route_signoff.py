@@ -130,7 +130,41 @@ class WetRouteSignoff(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     w.inspect_copies(cmp, {data})
 
+    def test_road_mixer_sources_are_exact_per_lane(self):
+        copies = set()
+        for root in (w.A + "data[0]", w.A + "data[2]", w.A + "data[4]", w.A + "write_access",
+                     w.A + "data[3]", w.IDLE, w.OUTPUT_PCM):
+            expected = root + w.COPY if root in w.ROAD_DRIVERS else root
+            w.input_role({expected}, root, root, copies, road=True)
+            for other in (root, root + w.COPY):
+                if other != expected:
+                    with self.assertRaises(ValueError):
+                        w.input_role({other}, root, root, copies, road=True)
+        self.assertEqual(copies, {w.A + name for name in ("data[0]", "data[2]", "data[4]", "write_access")})
+        with TemporaryDirectory() as work:
+            path = Path(work) / "mixer-cmp.tsv"
+            original = cmp_rows(copies)
+            original = "".join(line for line in original.splitlines(True)
+                               if not ("write_access" in line and "\tENA\t" in line))
+            for role, driver in w.ROAD_DRIVERS.items():
+                original = original.replace(role + "~comb", driver).replace(role + "~ena", w.A + "arm_owner~0")
+                if role != w.A + "write_access":
+                    for name in (role, role + w.COPY):
+                        original += "\t".join(("IN", role, name, "5", "SCLR", "", "0", "0", "0", "777", "0",
+                                               w.A + "i52635~3", w.A + "i52635~3")) + "\n"
+            path.write_text(original)
+            self.assertEqual(len(w.inspect_copies(path, copies, road=True)), 4)
+            # Give both physical copies the same wrong input.
+            for driver in ("arm_owner~0", "i52635~3", "i52635~6", "write_access~0"):
+                path.write_text(original.replace(driver, driver + "_other"))
+                with self.assertRaises(ValueError):
+                    w.inspect_copies(path, copies, road=True)
+
     def test_city_accepted_outputs_keep_one_active_edge_and_shared_enable(self):
+        self.check_controls(False)
+        self.check_controls(True)
+
+    def check_controls(self, road):
         def pin(name, role, driver, signal=None):
             rows.append(("PIN", name, role, driver, signal or driver, "0", "0", "0"))
 
@@ -138,7 +172,7 @@ class WetRouteSignoff(unittest.TestCase):
             pin(name, "CLK", w.HOLLY_PLL, w.HOLLY_PLL + "~O_OUT_CLK1")
 
         rows = []
-        splits = {0: ("FF_X118_Y11_N22", "C4_X119_Y11_N0_I14"),
+        splits = {} if road else {0: ("FF_X118_Y11_N22", "C4_X119_Y11_N0_I14"),
                   6: ("FF_X114_Y12_N59", "C4_X118_Y10_N0_I37")}
         for lane in range(16):
             for bit in range(9):
@@ -161,17 +195,22 @@ class WetRouteSignoff(unittest.TestCase):
             path = Path(work) / "controls.tsv"
             raw = "".join("\t".join(row) + "\n" for row in rows)
             path.write_text(raw)
-            outputs = w.city_controls(path)
+            with self.assertRaises(ValueError):
+                w.city_controls(path, road=not road)
+            outputs = w.city_controls(path, road=road)
             self.assertEqual(set(outputs), w.NAMES["accepted_routes"])
             self.assertEqual({name for name, sinks in outputs.items() if len(sinks) == 2},
-                             {w.W + f"accepted_routes[{lane}][7]" for lane in (0, 6)})
-            for old, new in (("HIPI\t0", "HIPI\t1"), ("LAB\t1", "LAB\t0"), ("effects[15]", "effects[14]"),
-                             ("accepted_routes[0][7]", "accepted_routes[6][7]"), ("SINK\t", "OTHER\t"),
-                             ("~O_OUT_CLK1", "~O_OUT_CLK0"), ("\t0\t0\t0\n", "\t1\t0\t0\n")):
+                             {w.W + f"accepted_routes[{lane}][7]" for lane in splits})
+            mutations = [("LAB\t0", "LAB\t1"), ("effects[15]", "effects[14]"),
+                         ("accepted_routes[0][7]", "accepted_routes[6][7]"),
+                         ("~O_OUT_CLK1", "~O_OUT_CLK0"), ("\t0\t0\t0\n", "\t1\t0\t0\n")]
+            if not road:
+                mutations.extend([("HIPI\t0", "HIPI\t1"), ("LAB\t1", "LAB\t0"), ("SINK\t", "OTHER\t")])
+            for old, new in mutations:
                 self.assertIn(old, raw)
                 path.write_text(raw.replace(old, new, 1))
                 with self.subTest(old=old), self.assertRaises(ValueError):
-                    w.city_controls(path)
+                    w.city_controls(path, road=road)
 
     def test_exact_projection_and_mutations(self):
         with TemporaryDirectory() as work:

@@ -1,7 +1,8 @@
 # Wet wave CDC readout from a private fitted database; no SDC changes.
 load_package sta
 load_package atoms
-set city [expr {[llength $quartus(args)] == 4 && [lindex $quartus(args) 3] eq "city"}]
+set road [expr {[llength $quartus(args)] == 4 && [lindex $quartus(args) 3] eq "road"}]
+set city [expr {[llength $quartus(args)] == 4 && [lindex $quartus(args) 3] in {city road}}]
 if {!$city && [llength $quartus(args)] != 3} { error "need fitted project, new output, literal endpoint inventory" }
 lassign $quartus(args) project output inventory
 set output [file normalize $output]
@@ -226,7 +227,7 @@ if {$req_launch eq $req_copy} {
     set bulk_release {dreamcast_guest|console|wave_service|bulk_writes|wlive2}
     set bulk_release_copy "$bulk_release~DUPLICATE"
     set bulk_live_names [list $bulk_first $bulk_release]
-    if {!$city} {lappend bulk_live_names $bulk_release_copy}
+    if {!$city || $road} {lappend bulk_live_names $bulk_release_copy}
     set members {}
     foreach_in_collection n [get_registers -nowarn {*|wave_service|bulk_writes|wlive*}] {
         set name [get_node_info -name $n]
@@ -244,7 +245,7 @@ if {$req_launch eq $req_copy} {
             [names [get_fanins -no_logic $d]] ne [list $bulk_first]} {error "wrong bulk live release D"}
         dict set req_pins $sink $d
     }
-    if {!$city} {lappend renamed [list live_release $bulk_first $bulk_release_copy ref50 ref50]}
+    if {!$city || $road} {lappend renamed [list live_release $bulk_first $bulk_release_copy ref50 ref50]}
     set live_arcs $renamed
 }
 set request_topo [open [file join $output request-topology.tsv] w]
@@ -366,6 +367,28 @@ if {$bulk_regs ne [list $bulk_base] && $bulk_regs ne [list $bulk_base $bulk_copy
 }
 if {[names [get_fanouts -no_logic $bulk_sc]] ne $bulk_regs} {
     error "bulk stage-1 direct fanout differs from exact stage-2 inventory"
+}
+if {$road} {
+    # One physical output crosses to Holly. Its peer feeds the local
+    # toggle logic. Select the literal register even when a glob finds both.
+    set launch {dreamcast_guest|console|wave_service|bulk_completion}
+    set first_sync {dreamcast_guest|console|wave_service|bulk_completion_sync[0]}
+    set completion_regs [lsort [list $launch "$launch~DUPLICATE" $first_sync $bulk_src {*}$bulk_regs]]
+    set members {}
+    foreach_in_collection n [get_registers -nowarn "$launch*"] {
+        set name [get_node_info -name $n]
+        lappend members $name
+        dict set request_regs $name $n
+    }
+    if {[lsort $members] ne $completion_regs} {error "wrong road completion register family"}
+    set source [dict get $request_regs $launch]
+    set pin [literal_pin "$first_sync|d"]
+    if {[names [get_fanouts $source]] ne [list $first_sync] ||
+        [names [get_fanins -no_logic $pin]] ne [list $launch] ||
+        [names [get_fanouts -no_logic -through $pin $source]] ne [list $first_sync]} {
+        error "wrong road completion source at stage zero"
+    }
+    dict set req_pins $first_sync $pin
 }
 set bf [open [file join $output bulk-topology.tsv] w]
 puts $bf "role\tregister\tpin\tpeer"
@@ -524,6 +547,11 @@ delete_timing_netlist
 set cmp [open [file join $output bulk-cmp.tsv] w]
 replica_cmp_ports $cmp $bulk_regs {*|wave_service|bulk_completion_sync*}
 close $cmp
+if {$road} {
+    set cmp [open [file join $output bulk-launch-cmp.tsv] w]
+    replica_cmp_ports $cmp $completion_regs {*|wave_service|bulk_completion*} 1
+    close $cmp
+}
 set cmp [open [file join $output fab-cmp.tsv] w]
 replica_cmp_ports $cmp $fab_names {*|wave_service|fab_rst*}
 close $cmp

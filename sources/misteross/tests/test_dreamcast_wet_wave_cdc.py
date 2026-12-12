@@ -280,6 +280,28 @@ class WetWaveCDCTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'fitted wave arc'):
                     check()
 
+    def test_road_uses_two_live_releases_and_one_request_release(self):
+        rows=[(c,k,role,wave.REQ_COPY if src==wave.REQ_BASE else src,dst,x,y,t)
+              for c,k,role,src,dst,x,y,t in self.paths()]
+        header=('corner','kind','role','source','sink','from_clock','to_clock','slack_ns')
+        extra=[(c,k,role,src,dst+'~DUPLICATE',x,y,t) for c,k,role,src,dst,x,y,t in rows
+               if dst==wave.BULK_LIVE_RELEASE]
+        self.assertEqual(len(extra),8)
+        path=self.root/'paths.tsv'
+        self.emit(path,[header,*rows,*extra])
+        def verify():
+            return wave.numeric_paths(path,request_source=wave.REQ_COPY,road=True)
+        self.assertEqual(len(verify()),576)
+        for city in (False,True):
+            with self.assertRaises(ValueError):
+                wave.numeric_paths(path,request_source=wave.REQ_COPY,city=city)
+        foreign=(*extra[0][:2],'bridge_control_release',wave.REQ_STAGE0,
+                 wave.REQ_RELEASE+'~DUPLICATE',*extra[0][5:])
+        for suffix in (extra[1:],extra+[foreign],extra[:-1]+[(*extra[-1][:-1],'-0.001')]):
+            self.emit(path,[header,*rows,*suffix])
+            with self.assertRaises(ValueError):
+                verify()
+
     def test_city_rejects_unreviewed_launch_and_release_inventory(self):
         self.make_paths()
         with self.assertRaisesRegex(ValueError,'missing City physical request launch'):
@@ -292,6 +314,36 @@ class WetWaveCDCTests(unittest.TestCase):
             self.emit(file,[('REG','unreviewed')])
         with self.assertRaisesRegex(ValueError,'unexpected physical request/FIFO release topology'):
             wave.review_request(self.root,city=True)
+        for file in wave.ROAD_RELEASE_CMP:
+            self.emit(file,[('REG','unreviewed')])
+        with self.assertRaisesRegex(ValueError,'unexpected physical request/FIFO release topology'):
+            wave.review_request(self.root,road=True)
+
+    def test_road_joins_only_the_fitted_reset_and_cdc_sources(self):
+        from boards.de25nano.dreamcast import signoff, wet_reset as reset
+        idle = wave.REQ_BRIDGE+'host_state.IDLE'
+        pending = {'controller_receiver':reset.ROAD_CONTROLLER_COPY,'bridge_idle_inputs':[idle],
+                   'data_sources':sorted(reset.ROAD_DATA_ROOTS)}
+        physical = {'drc_binding':{'layout':reset.ROAD_WIDE_LAYOUT},'data_sources':sorted(reset.ROAD_DATA_ROOTS),
+                    'advisory':reset.P}
+        timed = {'request':{'source':wave.REQ_COPY,'d':wave.REQ_STAGE0+'|d'},
+                 'bulk_live_release':wave.BULK_LIVE_RELEASE+'~DUPLICATE',
+                 'bulk_completion_source':wave.PREFIX+'bulk_completion'}
+        handshake = {'request_source':wave.REQ_COPY,'pending':pending,
+                     'state_and_level_replicas':[wave.REQ_COPY,idle+'~DUPLICATE'],
+                     'pending_reset_replicas':[reset.P],'bulk_live_release':timed['bulk_live_release'],
+                     'bulk_completion_source':timed['bulk_completion_source']}
+        controller = {'function':{'policy':signoff.RoadControllerFunctionalProof.POLICY,
+                                  'wave_handshake':handshake,'active_stage1':[reset.ROAD_CONTROLLER_COPY]}}
+        proofs = {'wave-cdc':{'timed_arcs':timed},'reset-roles':{'wide_pending_replica':physical}}
+        signoff.verify_city_wave_join(controller,proofs)
+        for obj,key,bad in ((physical,'advisory',reset.PD),(physical,'data_sources',[]),
+                            (pending,'controller_receiver',reset.CITY_CONTROLLER_COPY),
+                            (pending,'bridge_idle_inputs',[]),(timed['request'],'source',wave.REQ_BASE),
+                            (timed,'bulk_live_release',wave.BULK_LIVE_RELEASE),
+                            (handshake,'bulk_completion_source',timed['bulk_completion_source']+'~DUPLICATE')):
+            with patch.dict(obj,{key:bad}), self.assertRaises(signoff.a.BuildError):
+                signoff.verify_city_wave_join(controller,proofs)
 
     def test_city_joins_physical_release_to_functional_request(self):
         from boards.de25nano.dreamcast import signoff

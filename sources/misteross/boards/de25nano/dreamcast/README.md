@@ -326,9 +326,20 @@ stage-one copies and all seven inverted terminal loads against the final
 netlist. The raster `load_context` register drives ten synchronous clears
 and 32 enables on bypassed cells. The checker compares the placed pins and
 the functional netlist, then checks 176 controller paths and 48 additional
-VRAM and raster paths across four corners. This evidence covers only the
-named paths and the RAM inventory. Package export still requires independent
-proofs for the mixer, wave service, resets, routing and readback.
+VRAM and raster paths across four corners.
+
+The same road fit has 144 direct mixer outputs. Its MMIO captures use
+copies of data bits 0, 2 and 4 and the write strobe. The checker requires
+the same copy on every lane, with the original input, enable and clear
+functions. The wave bridge has one request release, two FIFO live releases
+and one initialization release. The original bulk completion register
+drives the first Holly stage. Its copy feeds the local toggle logic.
+Verification joins the fitted timing and physical pin evidence with the
+state transitions, the retimed quota and queue bits, and the 19 sources
+of the pending reset. The original pending register drives the mute signal.
+The duplicate feeds back into the pending registers and seals the group.
+Package export still requires independent PVR reset, routing and readback
+proofs for this placement.
 
 On the 6d area fit, Quartus retimes AICA frame route bit 0 of lane 1. Its
 package review checks the 16 × 9 register-transfer functions on a final

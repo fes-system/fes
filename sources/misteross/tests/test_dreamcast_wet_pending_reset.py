@@ -263,6 +263,38 @@ class WetPendingResetTests(unittest.TestCase):
         self.assertEqual(wet.wide_layout_roles(wet.CITY_WIDE_LAYOUT),
                          (wet.CITY_WIDE_LOADS,wet.CITY_WIDE_Q,False,wet.CITY_WIDE_DRC[1]))
 
+    def test_road_reset_uses_the_original_for_mute_and_copy_for_group_seal(self):
+        names = wet.ROAD_INPUTS
+        self.assertTrue(wet.pending_roots(names, False, True))
+        self.assertFalse(wet.pending_roots(names, True))
+        self.assertFalse(wet.pending_roots(wet.CITY_INPUTS, False, True))
+        for n in names:
+            with self.subTest(root=n):
+                self.assertFalse(wet.pending_roots(names-{n}, False, True))
+        seal = wet.WAVE_REG+'group|sealed'
+        self.assertEqual(wet.wide_terminal_digest({wet.P,wet.PD,seal,seal+'~DUPLICATE'}),
+                         wet.ROAD_WIDE_LOADS[wet.PD])
+        cmp = []
+        for r in self.cmp:
+            if r[0]=='REG':
+                cmp.append((*r[:-1],wet.ROAD_WIDE_SITES[r[1]]))
+            elif r[0]=='QCOUNT':
+                q = wet.ROAD_WIDE_Q[r[1]]
+                cmp.append((*r[:-1],len(q)))
+                cmp.extend(('QEDGE',r[1],0,100+i,i,*leaf) for i,leaf in enumerate(sorted(q)))
+            elif r[0]!='QEDGE':
+                cmp.append(r)
+        path=self.root/'cmp.tsv'
+        text=''.join('\t'.join(map(str,row))+'\n' for row in cmp)
+        path.write_text(text)
+        wet.wide_cmp(path,layout=wet.ROAD_WIDE_LAYOUT)
+        for old,new in (('FF_X88_Y25_N8','FF_X88_Y25_N20'),('audio_muted~0','audio_muted~1'),
+                        ('group|i1916~1','group|i1916~0'),('DATAE','DATAB')):
+            self.assertIn(old,text)
+            path.write_text(text.replace(old,new))
+            with self.assertRaises(ValueError):
+                wet.wide_cmp(path,layout=wet.ROAD_WIDE_LAYOUT)
+
     def test_city_reset_rejects_a_different_fit_even_with_expected_advisory_name(self):
         for root in (self.root/'original',self.root/'copy'):
             report = root/wet.PROJECT/wet.WIDE_DRC

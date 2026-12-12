@@ -51,6 +51,14 @@ CITY_RELEASE_CMP = {
     'request-release-cmp.tsv': (14,'720f33bf3b26204d74a680656a6b164620df37672682e16b03a71172d53e23d9'),
     'bulk-live-cmp.tsv': (15,'540cc953ee51819643a25cd373e3f41b0f2d3b2e06b7989f2537fd0151c07823'),
 }
+# The road fit duplicates the live release, not the request release. The
+# original completion FF crosses to Holly and the copy feeds local feedback.
+# Include both launch FFs and all three capture stages in the CMP inventory.
+ROAD_RELEASE_CMP = {
+    'request-release-cmp.tsv': (15,'ba890dbe92eac60504bdd0bb27c0c8add10c2c8ad81cc37c0259875492fc83a8'),
+    'bulk-live-cmp.tsv': (21,'b091888d6b572dca43862bb459cda609b4e93abd43d974fcac6392638f8d013c'),
+    'bulk-launch-cmp.tsv': (35,'a09f4f16251d507d946eea3690bdfac58a5097db06957f4643acb0a2df1c9b79'),
+}
 REQ_REPORTS={'request-topology.tsv','request-cmp.tsv'}
 INIT_ZERO=REQ_BRIDGE+'initialized_sync[0]'
 INIT_BASE=REQ_BRIDGE+'initialized_sync[1]'
@@ -106,7 +114,8 @@ def nonnegative(s):
     return n
 
 
-def numeric_paths(report, bulk_outputs=(), reply_outputs=OUTPUTS, *, fab_outputs=None, fab_live=None, init_outputs=(), request_source=REQ_BASE, city=False):
+def numeric_paths(report, bulk_outputs=(), reply_outputs=OUTPUTS, *, fab_outputs=None, fab_live=None,
+                  init_outputs=(), request_source=REQ_BASE, city=False, road=False):
     fab_outputs={FAB_BASE} if fab_outputs is None else fab_outputs
     fab_live=dict.fromkeys(FAB_LIVE,FAB_BASE) if fab_live is None else fab_live
     arcs=[(role,fab_live[b] if role=='live_cross' and a==FAB_BASE else a,b,x,y)
@@ -114,8 +123,9 @@ def numeric_paths(report, bulk_outputs=(), reply_outputs=OUTPUTS, *, fab_outputs
     if request_source == REQ_COPY:
         arcs=[(role,REQ_COPY if (a,b)==(REQ_BASE,REQ_STAGE0) else a,b,x,y) for role,a,b,x,y in arcs]
     if request_source == REQ_COPY and not city:
-        arcs.extend([('bridge_control_release',REQ_STAGE0,REQ_RELEASE+'~DUPLICATE','ref50','ref50'),
-                     ('live_release',BULK_LIVE_FIRST,BULK_LIVE_RELEASE+'~DUPLICATE','ref50','ref50')])
+        if not road:
+            arcs.append(('bridge_control_release',REQ_STAGE0,REQ_RELEASE+'~DUPLICATE','ref50','ref50'))
+        arcs.append(('live_release',BULK_LIVE_FIRST,BULK_LIVE_RELEASE+'~DUPLICATE','ref50','ref50'))
     if FAB_COPY in fab_outputs:
         arcs.append(('local_reset_release',FAB_SRC,FAB_COPY,'holly','holly'))
     if BASE+'~DUPLICATE' in reply_outputs:
@@ -368,7 +378,7 @@ def reply_topology(root):
     return outputs
 
 
-def review_request(root, *, city=False):
+def review_request(root, *, city=False, road=False):
     """Prove a single physical Holly launch and its exact REF stage-0 D."""
     rows=tsv(root/'request-topology.tsv')
     entries=set(map(tuple,rows))
@@ -377,11 +387,13 @@ def review_request(root, *, city=False):
     need(members in ({REQ_BASE},{REQ_BASE,REQ_COPY}),'unexpected fitted request source inventory')
     fanouts={tuple(r) for r in rows if len(r)==3 and r[0]=='FANOUT'}
     source = REQ_COPY if ('D_ROOT',REQ_STAGE0,REQ_COPY) in entries else REQ_BASE
-    need(not city or source==REQ_COPY, 'missing City physical request launch')
+    need(not (city and road), 'ambiguous City layout')
+    need(not (city or road) or source==REQ_COPY, 'missing City physical request launch')
     feedback = REQ_BASE if source==REQ_COPY else REQ_COPY
     if source==REQ_COPY:
         need(members == {REQ_BASE,REQ_COPY},'missing original wave request')
-        for file,expected in (CITY_RELEASE_CMP if city else AREA_RELEASE_CMP).items():
+        releases = ROAD_RELEASE_CMP if road else CITY_RELEASE_CMP if city else AREA_RELEASE_CMP
+        for file,expected in releases.items():
             raw = tsv(root/file)
             contents = ''.join('\t'.join(row)+'\n' for row in sorted(raw)).encode()
             need((len(raw),hashlib.sha256(contents).hexdigest())==expected,
@@ -443,9 +455,10 @@ def review_request(root, *, city=False):
         need({tuple(e[-3:]) for e in edges if e[0]==source}=={(REQ_STAGE0,'FF','D')},
              'unexpected original request Q receiver')
         d_atom,_,d_name,d_signal=base['D']
+        feedback_pin = 'DATAE' if road or source==REQ_BASE else 'DATAD' if city else 'DATAC'
         need(d_name==d_signal==REQ_BRIDGE+'Select_101~0' and
              {(e[2],*e[-3:]) for e in edges if e[0]==feedback}==
-             {(d_atom,d_name,'LCELL_COMB','DATAD' if city else 'DATAC' if source==REQ_COPY else 'DATAE')},'unexpected request replica Q receiver')
+             {(d_atom,d_name,'LCELL_COMB',feedback_pin)},'unexpected request replica Q receiver')
     return {'source':source,'d':REQ_STAGE0+'|d','sites':{n:site for n,(_,site) in regs.items()}}
 
 
@@ -461,7 +474,7 @@ def initialized_topology(root):
     return sinks
 
 
-def review_initialized_cmp(root, sinks, sites, *, city=False):
+def review_initialized_cmp(root, sinks, sites, *, city=False, road=False):
     members=sinks|{INIT_ZERO}
     regs,pins,outputs,edges={}, {}, {}, {}
     for typ,role,n,*rest in tsv(root/'initialized-cmp.tsv'):
@@ -501,6 +514,13 @@ def review_initialized_cmp(root, sinks, sites, *, city=False):
     need(all(pins[n]['D']==(regs[INIT_ZERO],outputs[INIT_ZERO][0],INIT_ZERO,INIT_ZERO) for n in sinks) and
          edges[INIT_ZERO]=={(regs[n],'1',n,'FF','D') for n in sinks},'wrong initialized physical stage-1 D')
     need(not city or set(sinks)=={INIT_BASE,INIT_COPY}, 'missing City initialized split')
+    if road:
+        console=PREFIX.removesuffix('wave_service|')
+        allowed={(console+'boot_memory_ready~0','LCELL_COMB','DATAE'),
+                 (REQ_BRIDGE+'started~0','LCELL_COMB','DATAB'),
+                 (console+'i476~2xsyn','LCELL_COMB','DATAB')}
+        need(set(sinks)=={INIT_BASE} and len(edges[INIT_BASE])==len(allowed) and
+             {e[-3:] for e in edges[INIT_BASE]}==allowed, 'wrong road initialized fanout')
     if INIT_COPY in sinks:
         # Exact fitted fanout of the reviewed split. Both branches reach
         # only their own combinational loads, never another sync receiver.
@@ -519,7 +539,7 @@ def review_initialized_cmp(root, sinks, sites, *, city=False):
              'unreviewed initialized replica Q receivers')
 
 
-def review_initialized(root, sinks, seen, *, city=False):
+def review_initialized(root, sinks, seen, *, city=False, road=False):
     manifest=tsv(root/'initialized-reports.tsv')
     need(manifest.pop(0)==['corner','kind','file'],'wrong initialized native full-report manifest')
     reports={}; numbers={}; sites={}
@@ -538,19 +558,22 @@ def review_initialized(root, sinks, seen, *, city=False):
     need(set(reports)=={(c,k) for c in CORNERS for k in KINDS} and len(set(numbers.values()))==4 and
          set(sites)==sinks|{INIT_ZERO} and len(set(sites.values()))==len(sites),
          'incomplete initialized timing coverage or shared FF site')
-    review_initialized_cmp(root,sinks,sites,city=city)
+    review_initialized_cmp(root,sinks,sites,city=city,road=road)
     return {'sites':sites,'reports':sorted(reports.values())}
 
 
-def review_paths(root, *, city=False):
-    request=review_request(root,city=city)
+def review_paths(root, *, city=False, road=False):
+    request=review_request(root,city=city,road=road)
     init_outputs=initialized_topology(root)
     fab_outputs,fab_live=fabric_topology(root)
     bulk_outputs=bulk_topology(root,fab_outputs)
     outputs=reply_topology(root)
+    if road:
+        need(fab_outputs=={FAB_BASE} and bulk_outputs=={BULK_BASE} and outputs=={BASE,BASE+'~DUPLICATE'},
+             'changed road reset, completion or reply stages')
     seen=numeric_paths(root/'paths.tsv',bulk_outputs,outputs,fab_outputs=fab_outputs,fab_live=fab_live,
-                       init_outputs=init_outputs,request_source=request['source'],city=city)
-    initialized=review_initialized(root,init_outputs,seen,city=city)
+                       init_outputs=init_outputs,request_source=request['source'],city=city,road=road)
+    initialized=review_initialized(root,init_outputs,seen,city=city,road=road)
     bulk=review_bulk(root,bulk_outputs,seen)
     clocks=tsv(root/'clocks.tsv')
     need(clocks.pop(0)==['role','clock','period_ns','waveform','master','targets'] and len(clocks)==2,
@@ -586,6 +609,8 @@ def review_paths(root, *, city=False):
     need('Report Exceptions Summary' in exceptions and PREFIX not in exceptions and CONSTRAINT not in exceptions,
          'unexpected explicit wave CDC timing exception')
     return {'arcs':len(seen)//(len(CORNERS)*len(KINDS)),'rows':len(seen),'bulk':bulk,'request':request,'initialized':initialized,'fabric_live_d_sources':fab_live,
+            **({'bulk_live_release':BULK_LIVE_RELEASE+'~DUPLICATE',
+                'bulk_completion_source':PREFIX+'bulk_completion'} if road else {}),
             **({'fabric_clear_copy_used':FAB_COPY} if FAB_COPY in fab_outputs else {}),
             'sites':dict((n,{'source':a,'destination':b}) for n,a,b in next(iter(all_sites))),
             'minimum_ns':{k:str(min(v for key,v in seen.items() if key[1]==k)) for k in sorted(KINDS)},
@@ -634,15 +659,16 @@ def _receipt(output, build, tool, profile, constraint, bindings):
     reports=output/'reports'
     need((output/'expected-arcs.tsv').read_text()==_inventory(),'fitted wave CDC query inventory changed')
     need(isinstance(bindings,dict) and bool(bindings),'missing independent enclosing fit bindings')
-    from boards.de25nano.dreamcast.wet_routes_signoff import area_fit, city_fit
-    city=city_fit(bindings)
-    paths=review_paths(reports,city=city)
+    from boards.de25nano.dreamcast.wet_routes_signoff import area_fit, city_record, CITY_RECORD, ROAD_RECORD
+    record=city_record(bindings)
+    city, road = record==CITY_RECORD, record==ROAD_RECORD
+    paths=review_paths(reports,city=city,road=road)
     skew=review_skew(reports)
     names=set(paths['reports'])|set(skew['reports'])|set(paths['bulk']['reports'])|BULK_REPORTS|FAB_REPORTS|REQ_REPORTS|INIT_REPORTS|set(paths['initialized']['reports'])|{'paths.tsv','clocks.tsv','reply-reports.tsv','reply-topology.tsv','skew-reports.tsv',
                                                         'exceptions.rpt','ignored.rpt'}
     if paths['request']['source']==REQ_COPY:
-        need(city or area_fit(bindings),'wave release proof requires its authenticated fitted payload')
-        names.update(CITY_RELEASE_CMP if city else AREA_RELEASE_CMP)
+        need(city or road or area_fit(bindings),'wave release proof requires its authenticated fitted payload')
+        names.update(ROAD_RELEASE_CMP if road else CITY_RELEASE_CMP if city else AREA_RELEASE_CMP)
     need({p.name for p in reports.iterdir()}==names and
          all(p.is_file() and not p.is_symlink() for p in reports.iterdir()),'wrong wave CDC report inventory')
     return {'policy':POLICY,'identity':profile,'bindings':bindings,
@@ -661,10 +687,11 @@ def collect(directory, project_copy, output, tool, bindings):
     inventory=output/'expected-arcs.tsv'
     inventory.write_text(_inventory())
     identity=(sha(tool),sha(TCL),sha(build),sha(inventory))
-    from boards.de25nano.dreamcast.wet_routes_signoff import city_fit
+    from boards.de25nano.dreamcast.wet_routes_signoff import city_record, CITY_RECORD, ROAD_RECORD
     command=[str(tool),'-t',str(TCL),str(project),str(output/'reports'),str(inventory)]
-    if city_fit(bound):
-        command.append('city')
+    layout={CITY_RECORD:'city', ROAD_RECORD:'road'}.get(city_record(bound))
+    if layout:
+        command.append(layout)
     with (output/'quartus-sta.log').open('xb') as log:
         subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
     need(_inputs(directory,project_copy,tool)==(project,tool,build,profile,sdc) and
