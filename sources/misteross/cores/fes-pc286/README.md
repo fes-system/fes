@@ -44,7 +44,22 @@ reads and 24 immediate byte writes. Counting from the first instruction
 fetch at T0, the upper byte lane is active at Ts on T9 and the transfer
 completes at Tc on T10. The HALT notification occurs at T14 after IN
 and T12 after OUT. The captures exercise one instruction at a time.
-They do not give the interval between a running IN and OUT on an AT.
+The wider replay adds 22 word reads and 24 word writes at 61h, all
+matching. These 91 records cannot measure the delay between consecutive
+instructions on an AT.
+
+The DX forms reach Ts at T8 after refill, one clock ahead of immediate
+ports. Once queued, both encodings use the same execution timings in
+Intel's tables for [IN](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=253)
+and [OUT](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=289).
+A split word OUT releases the execution unit on the second Ts. The bus
+unit holds the last byte through READY waits. A word at FFFFh carries
+into A16 on the second transfer. The AT decodes the low 16 bits.
+
+The default test runs [16 more records](sim/reference/harris-ports.tsv)
+for E5, E7 and EC through EF, including even, odd and FFFFh starting
+ports. Regenerate them with `extract.py --port-sample` using the pinned
+captures. All eight general registers are checked for these tests.
 
 Intel lists two execution clocks for register
 [INC](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=254),
@@ -276,8 +291,57 @@ describe repeat checks and possible clock noise. The correlation cannot
 establish a cause. Repeat with fixed registers and addresses while
 varying only the padding before changing the CPU timing rule.
 
-This check covers the selected unprefixed instruction forms in the pinned files, with no exception cases.
-It does not measure continuous execution or overall instruction coverage.
+### Independent check of idle-clock differences
+
+The full sets are disjoint. The MOV-immediate set holds out B8 and
+BA through BF. The port set adds E5, E7 and EC through EF. It caught
+three errors in DX dispatch, split OUT retirement and address carry.
+The strict match count for this set rose from 7,089 to 28,885.
+
+| Capture table | Exact | Extra Ti in RTL | Other |
+| --- | ---: | ---: | ---: |
+| Original sweep | 81,847 | 216 | 0 |
+| MOV r/m | 17,481 | 29 | 0 |
+| Other MOV r16,imm16 | 34,830 | 170 | 0 |
+| Additional ports | 28,885 | 204 | 2 |
+| Total | 163,043 | 619 | 2 |
+
+The [pin diagnostic](sim/reference/idle_clocks.py) selects raw records
+by hash. It checks whether the second fetch address was already on
+the pins during the preceding Tc. For those traces it looks for the
+first non-code Ts that loses this lead. It flags a transition from
+FFFFFFh following a code fetch or write. A prior read can end the
+lead independently. The rule uses no RTL results. It identified
+the first difference by hash and clock in all 245 original cases
+and all 170 held-out MOV cases. On the additional ports it flagged
+205 records, including all 204 one-clock differences.
+
+The remaining two records have unusual pin samples. E7 case 1100
+has AX=F6CAh and records 0000h without an I/O write strobe on the
+recorded Tc. EF case 4927 reports C00007h at HALT, where every other
+record reports 000002h. Both remain failures. The observations cannot
+distinguish a capture problem from silicon behavior. The diagnostic
+never shifts a sample or changes the CPU's timing.
+
+Run the following from `sources/misteross` after building the native
+bench. Without a log, the diagnostic prints predictions before replay.
+Each full replay returns failure on every unresolved difference. The
+port diagnostic also returns failure for the two non-timing differences.
+
+```sh
+r=cores/fes-pc286/sim/reference
+b=build/sim/fes-pc286-native/obj/Vfes_286
+python3 "$r/extract.py" --mov-imm "$CAPTURES" >build/imm.tsv
+python3 "$r/idle_clocks.py" "$CAPTURES" --table build/imm.tsv >build/imm.pins
+"$b" --mov-imm build/imm.tsv >build/imm.log 2>&1
+python3 "$r/idle_clocks.py" "$CAPTURES" build/imm.log --table build/imm.tsv
+python3 "$r/extract.py" --ports "$CAPTURES" >build/ports.tsv
+"$b" --ports build/ports.tsv >build/ports.log 2>&1
+python3 "$r/idle_clocks.py" "$CAPTURES" build/ports.log --table build/ports.tsv
+```
+
+These cold-start checks exclude exceptions. They do not measure
+continuous execution or overall instruction coverage.
 
 JE 2512 and LOOP 3424 both branch to `FFFC`. Only two aligned words fit
 before the end of CS. The CPU now spends the missing third fetch slot

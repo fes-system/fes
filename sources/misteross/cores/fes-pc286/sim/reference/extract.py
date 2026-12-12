@@ -11,6 +11,9 @@ REV = "9f14df00aa67b14ac8f4d3b8e078fa558729ea06"
 AL_IMMEDIATE = range(0x04, 0x40, 8)
 SPEAKER_MASK = {0x0c: 3, 0x24: 0xfc}
 REGISTER_BYTES = {0x41: 1, 0x49: 1, 0xb0: 2, 0xb9: 3}
+SWEEP_FILES = ("90.MOO.gz", "E2.MOO.gz", "E4.MOO.gz", "E6.MOO.gz", "74.MOO.gz", "75.MOO.gz",
+               "FF.0.MOO.gz", "FF.1.MOO.gz", "83.7.MOO.gz", "EB.MOO.gz",
+               *(f"{op:02X}.MOO.gz" for op in (*AL_IMMEDIATE, *REGISTER_BYTES)))
 SOURCES = {
     "04.MOO.gz": "10bf2a3972c2758871652a91a99cb5b1fa05496b1a0f9f3b6006f1cbd4a7c16b",
     "0C.MOO.gz": "da557c44d3b3a10e9be93e31a1b55af1e090c9a40193f82be5b5749a5447b1c3",
@@ -27,7 +30,14 @@ SOURCES = {
     "8A.MOO.gz": "23289e354bf85df5588714dcb1c800a68abb0b17b0489dd8724c95f441d0458a",
     "8B.MOO.gz": "e5dd8b00f130cef7f5d3a403813899a976acd92293bc30c8c997bb550a40dbad",
     "B0.MOO.gz": "254dbf5ba3ae85f1b8c1532b3e36813fa9c18752fc35d6fd42aea2ed911c6f75",
+    "B8.MOO.gz": "fae795c4f4f9589531543a1b08f7a0e19e40e924e0d0eb9cf92392c6252e24e2",
     "B9.MOO.gz": "4fe3ee4302eed1e967c878b6ade0755db172eb1428655a345e485be154235308",
+    "BA.MOO.gz": "802342806c81d4003dcaf8c8d7381f2f80ef3808e3f2b17d788c65b11a16be62",
+    "BB.MOO.gz": "684bd1ba84ae8605fcbcb7a4208d9663d473a58c15f6192f7bba01fbe7463442",
+    "BC.MOO.gz": "4a0ed1a6a51a5ee12814488abaa6bc045c710804dc77f0a3c64bc8cd41b90bb3",
+    "BD.MOO.gz": "b5ef9e5cfcc94d6379292878ff697714b7056f9f180d4e4258171ca182edb467",
+    "BE.MOO.gz": "7aa334ca3ab6ed27c0cd61743e3f3da0fdcc4d3b8afb9508e9dce26d6d3c0919",
+    "BF.MOO.gz": "8f95cef4762b9dc9893bf204e6e8270cad7c0a2a2bfabf42ff6158b849778b17",
     "EB.MOO.gz": "632193471b36fb499c1c049fee7304f236930746ae4d8f4dfc62da01fdce07f8",
     "74.MOO.gz": "04ac839831ec5dc1eb1b09a56b1ce0fe73b77f6e8444663082e4dc678f798d7a",
     "75.MOO.gz": "79152bd4ee2583d7ef0e6fed4c5291f9abee5d55c9bf9cb648f2787cbf8b7baa",
@@ -35,7 +45,13 @@ SOURCES = {
     "90.MOO.gz": "e3de903bcd733ed6aaee5d908572eb309de0116cc7d1702998f5ec99e689ba54",
     "E2.MOO.gz": "3a7255b71fbb9ae205e71e8e23c4815ec21c5282d28bac14c1e6d3014db50d3f",
     "E4.MOO.gz": "85835d74d6ee24f51ebbc5c6a6fb8428a5f943482d6c3fee7aad8fa6dfe1ff18",
+    "E5.MOO.gz": "9efdbf5652b27fbc516a3b4a8338b2b653effbdb03c45e2403d32b62e9214366",
     "E6.MOO.gz": "480bce9b9e4a5447c664dc5a08eb282d9291f1e03be45e8da013676a3b224ba4",
+    "E7.MOO.gz": "e163ff1271d61ed9e4cbf6a0150ca3e7b1c756ce7cbcd189e4312eb77b70b729",
+    "EC.MOO.gz": "a2b9fcc198d51e502cb369a999f140299f7fc73d9ecf9e970c17cd87ecf0aa95",
+    "ED.MOO.gz": "cf53b57f66bd1f7d8870efb73c315d3792d84f2b0005d9b2a7621ad0703d9172",
+    "EE.MOO.gz": "317c83e132a3daab822f2620279f776196dc78f27925371343e1426b95d6504d",
+    "EF.MOO.gz": "56bde41c9abf18d2aa22cf2a624a19609ee9279359bac37916b84bdd1a88d50b",
     "FF.0.MOO.gz": "fe80a3b132671b3c06f5cee5c7842143a3f430281c7784a387e9b37f032dd340",
     "FF.1.MOO.gz": "9f109aa7438167ac129dc74b89164825cfe60616601faca42d4ae73e1ae094c3",
     "revocation_list.txt": "219381caae2bd5f86d616fd9ee7309193c1dc254589ef032c0059dd42db3716f",
@@ -91,11 +107,21 @@ def checked(path):
     return data
 
 
-def mov_rm(directory, revoked, compact):
+def full_registers(directory, revoked, args):
+    # B9 already belongs to the original sweep. Keep the other seven
+    # MOV r16,imm16 files separate for out-of-sample comparisons.
+    ports = args.ports or args.port_sample
+    if args.mov_imm:
+        counts = {op: 5000 for op in range(0xb8, 0xc0) if op != 0xb9}
+    elif ports:
+        # E4 and E6 are in the original sweep.
+        counts = {0xe5: 4853, 0xe7: 4846, 0xec: 4846, 0xed: 4852, 0xee: 4847, 0xef: 4847}
+    else:
+        counts = {0x88: 4391, 0x89: 4370, 0x8a: 4391, 0x8b: 4358}
     # No prefix or a single segment override. Preserve physical
     # addresses, all segment selectors and all eight general registers.
     order = ("ax", "cx", "dx", "bx", "sp", "bp", "si", "di")
-    for opcode, expected in zip(range(0x88, 0x8c), (4391, 4370, 4391, 4358)):
+    for opcode, expected in counts.items():
         emitted = 0
         seen = set()
         data = checked(directory / f"{opcode:02X}.MOO.gz")
@@ -107,13 +133,25 @@ def mov_rm(directory, revoked, compact):
             digest = parts[b"HASH"].hex()
             code = parts[b"BYTS"][4:]
             prefix = int(code[0] in (0x26, 0x2e, 0x36, 0x3e))
+            if args.mov_imm and (prefix or len(code) != 4):
+                continue
+            if ports and (prefix or len(code) != (2 if opcode & 8 else 3)):
+                continue
             if digest in revoked or b"EXCP" in parts or code[prefix] != opcode or code[-1] != 0xf4:
                 continue
             initial = registers(parts[b"INIT"])
             final = {**initial, **registers(parts[b"FINA"])}
             emitted += 1
             cycles = list(states(parts[b"CYCL"]))
-            if compact:
+            if args.port_sample:
+                # The first even, odd and FFFFh start port. Derive the
+                # class from the instruction and registers before replay.
+                port = initial["dx"] if opcode & 8 else code[1]
+                key = (port & 1, port == 0xffff)
+                if key in seen:
+                    continue
+                seen.add(key)
+            if args.mov_sample:
                 # Take the first test of each addressing class and lane
                 # sequence, independently of any timing result.
                 mod, rm = divmod(code[prefix + 1], 64)
@@ -128,7 +166,7 @@ def mov_rm(directory, revoked, compact):
             values.extend(final[k] for k in ("ip", "flags", *order))
             print(f"{opcode:02x} {index} {digest}", *(f"{v:04x}" for v in values), *cycles)
         if emitted != expected:
-            raise ValueError(f"incomplete MOV r/m captures for {opcode:02x}: {emitted}")
+            raise ValueError(f"incomplete captures for {opcode:02x}: {emitted}")
 
 
 def main():
@@ -138,20 +176,21 @@ def main():
     mode.add_argument("--sweep", action="store_true",
                       help="all supported unprefixed cases, including known timing disagreements")
     mode.add_argument("--all-al", action="store_true", help="include all 40,000 AL immediate captures")
+    mode.add_argument("--port-sample", action="store_true", help="compact offline port regression")
+    mode.add_argument("--ports", action="store_true", help="word immediate and DX-addressed IN/OUT timing suite")
+    mode.add_argument("--mov-imm", action="store_true", help="held-out MOV r16,imm16 timing suite")
     mode.add_argument("--mov-rm", action="store_true", help="separate MOV r/m timing suite")
     mode.add_argument("--mov-sample", action="store_true", help="compact offline MOV r/m regression")
     args = parser.parse_args()
     directory = args.capture_directory
     revoked = set(checked(directory / "revocation_list.txt").decode("ascii").splitlines())
     print(f"# SingleStepTests/80286 {REV}")
-    if args.mov_rm or args.mov_sample:
+    if args.mov_rm or args.mov_sample or args.mov_imm or args.ports or args.port_sample:
         print("# opcode index hash CS IP FLAGS DS SS ES GPRs final_IP final_FLAGS final_GPRs per-clock-T-state records")
-        mov_rm(directory, revoked, args.mov_sample)
+        full_registers(directory, revoked, args)
         return
     print("# opcode index hash CS IP AL CX FLAGS final_IP final_AL final_CX final_FLAGS per-clock-T-state records")
-    for name in ("90.MOO.gz", "E2.MOO.gz", "E4.MOO.gz", "E6.MOO.gz", "74.MOO.gz", "75.MOO.gz",
-                 "FF.0.MOO.gz", "FF.1.MOO.gz", "83.7.MOO.gz", "EB.MOO.gz",
-                 *(f"{op:02X}.MOO.gz" for op in (*AL_IMMEDIATE, *REGISTER_BYTES))):
+    for name in SWEEP_FILES:
         opcode = int(name[:2], 16)
         emitted = 0
         cx_cases = 0

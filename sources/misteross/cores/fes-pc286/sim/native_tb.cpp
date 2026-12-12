@@ -73,10 +73,11 @@ void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al,
     BeginRegisters(dut, replay, cs, ip, {al, cx}, flags, 0, 0, 0);
 }
 
-enum class Suite { Basic, MovSample, MovFull };
+enum class Suite { Basic, MovSample, MovFull, MovImmediate, Ports, PortSample };
 
 void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) {
-    const bool mov_rm = suite != Suite::Basic;
+    const bool full_registers = suite != Suite::Basic;
+    const bool port_suite = suite == Suite::Ports || suite == Suite::PortSample;
     std::ifstream input(path);
     Require(input.good(), "cannot open capture table: " + path);
     unsigned nops = 0, loops = 0, reads = 0, writes = 0, jnes = 0, jes = 0, unary_words = 0, compares = 0;
@@ -85,6 +86,8 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
     unsigned inc_cx = 0, dec_cx = 0, mov_al = 0, mov_cx = 0;
     unsigned opcode, index, cs, ip, flags, final_ip, final_al, final_cx, final_flags;
     std::array<unsigned, 4> moves{};
+    std::array<unsigned, 8> immediate{};
+    std::array<unsigned, 12> ports{};
     std::string line, hash, word;
     while (std::getline(input, line)) {
         if (line.empty() || line[0] == '#') continue;
@@ -93,8 +96,12 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
         unsigned ds = 0, ss = 0, es = 0;
         Require(bool(row >> std::hex >> opcode >> std::dec >> index >> hash >> std::hex >> cs >> ip),
                 "bad capture row");
-        if (mov_rm) {
-            Require(opcode >= 0x88 && opcode <= 0x8b, "expected MOV r/m");
+        if (full_registers) {
+            if (port_suite)
+                Require(opcode == 0xe5 || opcode == 0xe7 || (opcode >= 0xec && opcode <= 0xef), "expected I/O");
+            else if (suite == Suite::MovImmediate)
+                Require(opcode >= 0xb8 && opcode <= 0xbf && opcode != 0xb9, "expected held-out MOV r16,imm16");
+            else Require(opcode >= 0x88 && opcode <= 0x8b, "expected MOV r/m");
             row >> flags >> ds >> ss >> es;
             for (auto &reg : initial) row >> reg;
             row >> final_ip >> final_flags;
@@ -149,10 +156,10 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
             }
             Require(saw_halt && dut.halted && dut.ip == final_ip && dut.al == final_al &&
                     dut.cx == final_cx && dut.phase == Ti, label + ": final architectural state");
-            if (mov_rm)
+            if (full_registers)
                 for (unsigned i = 0; i < 4; ++i)
                     Require(dut.register_image[i] == (expected[2*i] | (expected[2*i+1] << 16)),
-                            label + ": final MOV registers");
+                            label + ": final registers");
             constexpr unsigned status_flags = 0x08d5; // OF, SF, ZF, AF, PF, CF
             Require(((dut.flags ^ final_flags) & status_flags) == 0, label + ": final status flags");
             if (!extra_idle.empty()) {
@@ -165,7 +172,9 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
             std::cerr << "opcode " << std::hex << opcode << std::dec << " " << error.what() << '\n';
         }
         ++cases;
-        if (mov_rm) ++moves[opcode - 0x88];
+        if (port_suite) ++ports[opcode - 0xe4];
+        else if (suite == Suite::MovImmediate) ++immediate[opcode - 0xb8];
+        else if (full_registers) ++moves[opcode - 0x88];
         else if (opcode == 0x90) ++nops;
         else if (opcode == 0xe2) ++loops;
         else if (opcode == 0xe4) ++reads;
@@ -182,7 +191,14 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
         else if (opcode < 0x40 && (opcode & 7) == 4) ++accumulator[opcode >> 3];
         else throw std::runtime_error("unknown capture opcode");
     }
-    if (mov_rm) {
+    if (port_suite) {
+        const std::array<unsigned, 12> expected{0, 4853, 0, 4846, 0, 0, 0, 0, 4846, 4852, 4847, 4847};
+        const std::array<unsigned, 12> sample{0, 2, 0, 2, 0, 0, 0, 0, 3, 3, 3, 3};
+        Require(ports == (suite == Suite::Ports ? expected : sample), "missing or extra port captures");
+    } else if (suite == Suite::MovImmediate) {
+        for (unsigned i = 0; i < immediate.size(); ++i)
+            Require(immediate[i] == (i == 1 ? 0u : 5000u), "missing or extra MOV immediate captures");
+    } else if (full_registers) {
         const std::array<unsigned, 4> sample{30, 30, 30, 30}, full{4391, 4370, 4391, 4358};
         Require(moves == (suite == Suite::MovFull ? full : sample), "missing or extra MOV captures");
     } else {
@@ -2579,12 +2595,16 @@ int main(int argc, char **argv) {
     const bool at_boot = false;
 #endif
     const bool topbench = argc == 3 && std::string_view(argv[1]) == "--topbench";
-    const bool mov_sample = argc == 3 && std::string_view(argv[1]) == "--mov-sample";
-    const bool mov_rm = mov_sample || (argc == 3 && std::string_view(argv[1]) == "--mov-rm");
-    if (argc != 5 && !game && !at_boot && !topbench && !mov_rm) {
+    const std::string_view mode = argc == 3 ? argv[1] : "";
+    const Suite suite = mode == "--mov-sample" ? Suite::MovSample :
+                        mode == "--mov-rm" ? Suite::MovFull :
+                        mode == "--mov-imm" ? Suite::MovImmediate :
+                        mode == "--ports" ? Suite::Ports :
+                        mode == "--port-sample" ? Suite::PortSample : Suite::Basic;
+    if (argc != 5 && !game && !at_boot && !topbench && suite == Suite::Basic) {
         std::cerr << "usage: Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel"
                      " [vga-rom | private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks [key-script]]\n"
-                     "       Vfes_286 --mov-sample|--mov-rm capture-table\n"
+                     "       Vfes_286 --mov-sample|--mov-rm|--mov-imm|--port-sample|--ports capture-table\n"
                      "       Vfes_286 --topbench body.bin\n";
         return 2;
     }
@@ -2592,9 +2612,9 @@ int main(int argc, char **argv) {
         const unsigned game_clocks = game ? unsigned(std::stoul(argv[9])) : 0;
         const auto game_keys = ReadGuestKeys(game && argc == 11 ? argv[10] : nullptr, game_clocks);
         Vfes_286 dut;
-        if (topbench || mov_rm) {
+        if (topbench || suite != Suite::Basic) {
             if (topbench) Topbench(dut, argv[2]);
-            else Replay(dut, argv[2], mov_sample ? Suite::MovSample : Suite::MovFull);
+            else Replay(dut, argv[2], suite);
             dut.final();
             return 0;
         }

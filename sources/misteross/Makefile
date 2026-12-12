@@ -3054,6 +3054,7 @@ sim-fes-pc286-native: pc286-test-rom sim-fes-pc286-fabric sim-fes-pc286-at-bus
 		$(PC286_NATIVE_RTL) \
 		$(abspath $(PC286)/sim/native_tb.cpp)
 	$(PC286_NATIVE_BUILD)/obj/Vfes_286 --mov-sample $(PC286)/sim/reference/harris-mov.tsv
+	$(PC286_NATIVE_BUILD)/obj/Vfes_286 --port-sample $(PC286)/sim/reference/harris-ports.tsv
 	$(PC286_NATIVE_BUILD)/obj/Vfes_286 $(PC286_REFERENCE) $(PC286_FLOPPY) \
 		$(PC286_NATIVE_BUILD)/bootstrap.bin $(PC286_NATIVE_BUILD)/kernel.sys
 

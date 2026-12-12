@@ -137,9 +137,12 @@ module fes_286 (
     wire accept, complete;
     assign cycle_complete = complete;
     wire code_done = complete && status == CODE;
-    wire io_done = complete && (status == IOR || status == IOW);
+    wire io_done = eu == EU_IORW && complete && (status == IOR || status == IOW);
     wire io_split = io_done && io_word && io_port[0] && !io_second;
-    wire io_finish = io_done && !io_split;
+    // A split OUT can hand off the EU at the second Ts. The BIU
+    // retains its latched high byte through any remaining READY waits.
+    wire out_finish = eu == EU_IORW && !io_read &&
+                      (io_second ? phase == 1 : io_done && !io_split);
     wire [2:0] fill = code_done ? (lanes == 2'b11 ? 3'd2 : 3'd1) : 3'd0;
     wire decoded_t assembled;
     wire decoded_bytes_ready, decode_halt, decode_transfer;
@@ -259,8 +262,7 @@ module fes_286 (
 
     wire [23:0] source_segment = seg_base[decoded[0].segment_override ? decoded[0].segment_index : DS];
     wire cold_ready = refill_slots == 2'd3;
-    wire instruction_boundary = clocks_left == 0 &&
-                                (eu == EU_IDLE || (eu == EU_IORW && io_finish && !io_read));
+    wire instruction_boundary = clocks_left == 0 && (eu == EU_IDLE || out_finish);
     // REP checks INTR before the next iteration. Wait for the final
     // byte of the final operand, then commit the completed iteration's
     // index, count and flags even when the interrupt wins the next bus
@@ -274,7 +276,7 @@ module fes_286 (
     wire take_intr = intr_pending && (!data_busy || repeat_boundary);
     wire dispatch = instruction_boundary && !intr_pending && cold_ready &&
                     decoded_count != 0 && !unsupported && !halted;
-    wire [15:0] dispatch_ip = io_finish ? io_next_ip : ip;
+    wire [15:0] dispatch_ip = out_finish ? io_next_ip : ip;
     wire [15:0] next_ip = dispatch_ip + 16'(decoded[0].length);
     wire decode = decoded_bytes_ready && (decoded_count < 3 || dispatch) &&
                   !stop_decode && !unsupported && !halted;
@@ -385,8 +387,10 @@ module fes_286 (
     wire select_fetch = !load_request && !halt_status && !inta_request && !out_in && !data_request;
     wire [3:0] req_status = load_request ? MEMR : halt_status ? HALT : inta_request ? INTA : out_in ? (io_read ? IOR : IOW) :
                             data_request ? (data_write ? MEMW : MEMR) : CODE;
-    wire [15:0] io_address = io_port + 16'(io_split);
-    wire [23:0] req_address = load_request ? load_address : halt_status ? 24'd2 : inta_request ? 24'd0 : out_in ? {8'd0, io_address} :
+    // The local address pins carry FFFFh + 1 into A16. The AT I/O
+    // decoder independently selects the low sixteen bits of the port.
+    wire [16:0] io_address = {1'b0, io_port} + 17'(io_split);
+    wire [23:0] req_address = load_request ? load_address : halt_status ? 24'd2 : inta_request ? 24'd0 : out_in ? {7'd0, io_address} :
                              data_request ? data_address :
                              restart ? branch_base + {8'd0, branch_ip} :
                              base + {8'd0, fetch_ip[15:0]};
@@ -680,18 +684,18 @@ module fes_286 (
                         clocks_left <= 0;
                         eu <= EU_IORW;
                     end
-                EU_IORW: if (io_done) begin
+                EU_IORW: if (out_finish) begin
+                    ip <= io_next_ip;
+                    eu <= EU_IDLE;
+                end else if (io_done) begin
                     if (io_split) begin
                         io_byte <= rdata[15:8];
                         io_second <= 1;
-                    end else if (io_read) begin
+                    end else begin
                         io_value <= io_second ? {rdata[7:0], io_byte} :
                                     io_word ? rdata : {8'd0, lanes[1] ? rdata[15:8] : rdata[7:0]};
                         // Bus sampling and accumulator commit occupy separate clocks.
                         eu <= EU_IN_STORE;
-                    end else begin
-                        ip <= io_next_ip;
-                        eu <= EU_IDLE;
                     end
                 end
                 EU_IN_STORE: begin
@@ -1039,7 +1043,9 @@ module fes_286 (
                         io_word <= word_op;
                         io_second <= 0;
                         io_next_ip <= next_ip;
-                        clocks_left <= 2;
+                        // After refill the single-byte DX forms reach Ts
+                        // at T8, immediate ports at T9. Queued costs agree.
+                        clocks_left <= first_after_refill && op[3] ? 1 : 2;
                         eu <= EU_DELAY;
                     end
                     8'he0, 8'he1, 8'he2, 8'he3: begin
