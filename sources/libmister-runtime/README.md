@@ -12,6 +12,12 @@ The opt-in `de25-linux-dreamcast-v1` profile uses the ordinary package
 admission and Stop lifecycle with a separate local launch request for private
 BIOS and read-only GDI inputs. It must be selected explicitly and is not
 available through ordinary library Play. See the [DE25 Dreamcast WIP workflow](../misteross/boards/de25nano/dreamcast/README.md#opt-in-de25-wip-package).
+During play the disc service also checks the loader for memory faults. A fault
+retires that session and starts a return to MENU. After status confirms
+`idle`, repeat `dreamcast-launch` with the original package and media for a
+cold start. In-game progress in memory is lost. No failed write is retried.
+Use HDMI for live video capture. The driver owns the loader cursor during
+play, including on images that share it with a framebuffer probe.
 
 The package reader recognizes format5's sealed full base and default empty
 persona, retains both open artifacts and rechecks their exact bytes. Its package
@@ -192,7 +198,11 @@ Kit D25 qualification.
 
 For sealed `de25-hdmi-pr-shell-v1` bundles, `OpenDe25HdmiPrShellBundle` validates
 directory/entry read-only permissions, no-symlink opening, STA timing sign-off
-records, POF0 consistency, and SHA-256 digests (`De25HdmiPrShellBundle::Recheck`).
+records, POF0 consistency, optional `signature.json` digest bindings, and SHA-256
+digests (`De25HdmiPrShellBundle::Recheck`); daemon `ProductionHardware` further
+enforces trusted-root confinement (`/usr/share/mister-runtime/hdmi-pr-shells`,
+`/run/fogcast/fesdata3/hdmi-pr-shells`,
+`/tmp/fogcast-development/hdmi-pr-shells`) and optional `package_id` binding.
 `De25HdmiPrShellSession` coordinates persistent 720p60 scanout startup
 (`Start`), live persona hot-swaps (`SwitchPersona`) with `before_resume` HPS DDR
 window granting while `fes_pr_control` is verified frozen and GP validation

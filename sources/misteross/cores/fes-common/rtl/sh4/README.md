@@ -6,6 +6,10 @@ capture, execution, and retirement with registers. Only one instruction is in
 flight in the execution pipeline. A separate fetch stage looks up the next
 halfword while the current instruction executes. Sequential register instructions
 with warm cache hits and direct addressing retire every three clocks.
+When a delayed branch consumes its slot at retirement, fetch can look up
+the branch destination while the slot executes. This requires an aligned
+target in the same direct, cacheable region and excludes RTE. The slot
+still retires first, and a store or exception can discard the lookup.
 
 The 8 KiB direct-mapped instruction cache uses 256 lines of 32 bytes. Its data
 and tags use synchronous M20K RAM. The lookup reads a valid bit from each
@@ -20,7 +24,11 @@ P4 instruction reads bypass the cache and issue only when the CPU needs the
 instruction.
 
 The 16 KiB direct-mapped data cache uses 512 lines of 32 bytes with synchronous
-M20K data and tags and separate valid and dirty bits. Loads allocate on a miss.
+M20K data and tags and separate valid and dirty bits. The cache reads the
+word, tag and metadata during address translation. Only the next request
+can use that lookup. A cacheable load that matches the physical tag
+returns the registered word in one DATA_WAIT clock. A warm, direct MOV.L
+retires in six clocks. Loads allocate on a miss.
 Write-through stores update resident bytes on a hit and write to the external
 bus without allocating on a miss. Copy-back stores allocate a line, update the
 selected bytes and mark it dirty. A dirty victim writes all eight words to its
@@ -140,8 +148,16 @@ FADD, FSUB, FMUL, FDIV, and FSQRT share classification, rounding, and
 result packing for single and double precision. Classification registers
 the exponent and significand comparisons before selecting the add/subtract
 alignment operands. Division reuses the significand comparison for its
-initial quotient scaling. FMUL uses registered
-18-bit DSP partial products and carry propagation between their columns.
+initial quotient scaling. FMUL forms diagonals of registered 18-bit DSP
+partial products during exponent setup. A single-precision significand
+has 29 trailing zeros in this datapath. The product therefore has 58
+trailing zeros. FMUL and FMAC can start at column 3 with the carry from
+the middle partial product and still retain all 48 product bits. Double
+precision uses the full column sequence.
+
+Alignment shifts by eight bits per clock while folding discarded bits
+into sticky. The final alignment clock captures the remaining zero to
+seven bits of shift for addition or rounding.
 FDIV and FSQRT use a restoring digit step with a registered trial
 subtraction. Single precision generates 26 quotient or root bits, and
 double precision generates 55, followed by a sticky bit from the remainder.
@@ -157,15 +173,25 @@ coarse and fine stages before applying sign and saturation.
 FMAC uses the single-precision multiply datapath, aligns the full product
 with the old FRn value, and rounds once after addition. Product capture also
 registers the significand comparison in two slices, before the alignment
-stage selects the larger operand. FIPR and FTRV
-share a four-term dot-product datapath. It retains 28 significand bits
-per product and aligns the products to 30 bits before summing them.
-FIPR writes the last lane of its destination vector. FTRV reads the
-column-major matrix from XF and buffers all four output lanes until
-FPSCR exception checks pass. The vector operations report inexact
-because they use finite-width intermediate results.
+stage selects the larger operand.
 
-FSRRA reuses the digit engine to compute a reciprocal square root. It
+FIPR computes a four-term dot product and writes the last lane of its
+destination vector. FTRV reads two XF matrix rows at a time through the
+paired FPR port and computes their dot products in parallel. Both lanes
+share one normalization and rounding unit. Each accepts terms independently
+and holds its result until the other lane finishes. FTRV collects all four
+results and combines their exception causes before checking FPSCR and
+writing any destination register.
+
+The CPU reads the next operand pair while the previous term is in flight.
+Multiplication overlaps classification. Zero and nonfinite terms bypass
+the product. Normal products need at most a one-bit shift at capture.
+Denormals use iterative normalization. Each lane keeps 28 significand bits
+per product and aligns the terms to 30 bits through pipelined coarse and
+fine shifts. The accumulator adds the rounded terms in order. Both vector
+instructions report inexact because intermediate results have finite width.
+
+FSRRA computes one digit per clock through its narrow restoring loop. It
 retains 30 root digits before division, then rounds the reciprocal once.
 FSCA uses the low 16 bits of FPUL as a fraction of a revolution. It
 interpolates one quarter-wave table for both sine and cosine and commits
@@ -189,6 +215,15 @@ Outside the queue window, PREF fills a cacheable 32-byte operand line. It
 ignores disabled or uncached accesses and suppressed translation faults
 leave TEA and PTEH unchanged.
 
+A direct P1 PREF can retire during the fill when the instruction cache
+already holds the next sequential FTRV. The operand cache must have
+finished any dirty writeback and be requesting a read. Only that FTRV
+can issue before the fill finishes. Even an interrupt handler waits for
+the operand cache to return to idle before issuing its first instruction.
+This overlap excludes delay slots, enabled address translation or break
+comparisons, disabled floating point, double precision and enabled FP
+exceptions.
+
 Aligned longword stores to `0xe0000000` through `0xe3ffffff` populate the
 two 32-byte store queues. The address selects a queue at bit 5 and a word
 at bits 4–2. PREF in that window publishes the selected queue to one
@@ -198,8 +233,22 @@ With translation enabled, the UTLB supplies the destination and checks
 store permission for a queue write and read permission for queue PREF.
 MMUCR.SQMD can restrict queue access to supervisor mode.
 
-The core waits for the queue transfer to complete before retiring PREF.
-The shared-bus interface marks its eight ordered longword writes with
+The core retires a queue PREF after the SH7091 accepts the eighth word. In the
+external-memory system with internal Holly, the SH7091 buffers one TA
+packet for the windows at `0x10000000` and `0x12000000`. It can start
+draining as soon as the first word arrives. Computation can overlap the
+drain, but later CPU bus and local peripheral requests and competing DMA
+bus requests wait for the last bridge acknowledgement. A watchdog reset
+discards a partial packet and preserves a complete one. A system reset
+discards both. Other destinations, including WRAM, acknowledge each word
+only when the bus accepts it.
+
+The bridge to internal Holly stages two complete packets in the
+external-memory system. It can accept a new packet while the previous
+one drains. Sort DMA keeps an existing claim. Ordered PVR and TA commands
+wait for both slots, including a partial packet, to drain.
+
+The shared-bus interface marks the eight ordered longword writes with
 `mem_sq`, sampled with an accepted request. No CPU instruction read
 interleaves the marked writes. An adapter can use the marker and beat
 address to assemble a native 32-byte transaction. Software must initialize
@@ -631,7 +680,9 @@ narrowing and integer rounding, both precisions, and preservation of SR.T
 on an invalid-operation trap. FMAC tests distinguish fused rounding from
 separate multiply and add, and check cancellation on both sides of the
 significand comparison boundary. Vector tests check the matrix bank, lane
-destination and preservation of the full destination on an FTRV trap.
+destination and preservation of the full destination on an FTRV trap. They
+also exercise an early special-case result from either dot lane while the
+other lane is still normalizing a denormal product.
 FSCA and FSRRA regressions exercise guest decode, the inexact trap,
 signed zero, infinity, and denormal inputs.
 Interrupt tests cover priority masking, delay-slot completion, RTE,

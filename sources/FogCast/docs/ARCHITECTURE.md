@@ -791,6 +791,27 @@ lease token and is not part of the bearer-authenticated software proxy.
 
 ## Agent runtime
 
+The opt-in DE25 Dreamcast launcher can run directly on the kit while the
+agent still reports idle. A bounded runtime observation on `GET /v1/status`
+checks for a memory fault even in that case. The agent discards observations
+that span a control transition. It maps the validated loader fault to
+`DREAMCAST_MEMORY_FAULT` with state `stopping` while the runtime returns to
+MENU, `idle` once it is ready, or `failed` if recovery requires a reboot.
+The host exposes the code on `/api/v1/status` and as an optional `notice_code`
+on `/api/v1/session`. Tenfoot reads the notice on its next session poll.
+When the display is available, rooms including Welcome and Home show the
+recovery instructions across the footer. The kit pauses MENU presentation
+during Stop. The notice clears on a clean session and carries no private
+media paths or input authority. Only the local launcher can restart this profile.
+
+The runtime retains the loader diagnostic after a successful return to
+MENU. The input observer accepts this as evidence of retirement only for a
+validated Protocol 2 idle response with a runtime instance, no generation,
+no package, no active interfaces and the exact memory-fault or lost-RUN
+markers. This lets the keyboard release an unbound source and the kit free
+its lease while the notice is still visible. A lost RUN indication alone
+does not produce the memory-fault notice.
+
 The agent uses only local runtime protocol 2 through `/run/mister-runtime.sock`.
 Its closed response validation requires capability ABI identities in ascending
 order. A status fixture emitted by the production C++ DE25 MENU lifecycle test
@@ -1727,18 +1748,21 @@ default model is PAL (`fes.c64`). Show all cores also exposes the DE10 6567R8 NT
 and PAL and NTSC C64C
 (`fes.c64c`, `fes.c64c-ntsc`) models. Each model launches its own library
 entries and binds the user's 36 KiB firmware to its selected package. All use
-the same D64 drive interface. The view reads every model in its row with
-the `home_family` library query, the only one that marks a row as
-a machine entry or a title: the machine entry is listed first as the computer
-on its own, and the count is of titles. The answer (up to 2,000 rows) is read
-64 rows per `update`: the view keeps its own machine's rows, waits for any
-edition detail reads, then files each row under its model with its place, so
-changing model, finding the chosen or running game and the title count look
-up that index instead of walking the rows. A row's second line is worked out
+the same D64 drive interface. The view reads every model's machine entry
+once (`library.query` with `core_entry_kind = "machine"`) and lists it first
+as the computer on its own. The model's titles come from `library.window`
+(`core_entry_kind = "title"`, `editions = true`, title order), 50 rows a
+window, read as the list scrolls; at most six windows are kept, around the
+focus. The count is the window's total, so a model with any number of titles
+lists and counts all of them. X jumps the list to the next letter that has
+titles, from the window's `letter_offsets`. The list reopens on the place
+and game last chosen for the model. A row's second line is worked out
 when the row is first drawn. Home opens the view with that
 machine entry's `game_id`, which is not a request for a game, so the view
 returns to the model and game last browsed and otherwise starts on the first
-title. Each edition of
+title. Opened on a title, it reads the title's detail for its model and
+looks for it through its letter's windows, from the letter's first, until it
+is found or the letter ends. Each edition of
 a title is its own row and Confirm on a row launches that exact entry, or
 returns to it when it is the running game; it does not start over another
 running game. Confirm on the drive row uses `hardware.open_media` for next
@@ -1795,11 +1819,16 @@ below their Lua content, keeping that chrome clear of the action rows.
 
 Live media, Stop and Return to play use the captured active session. A failed
 hardware refresh disables live controls until a later read succeeds. The kit
-opens a supported live picker directly; a host window selects the active
-system's workbench from the captured launch identity or a read of its exact
-active package, independently of the visible library shelf. A late package read
-can open controls only for the same session, target and package generation.
-Active package interfaces determine which live media and
+opens a supported live picker directly; for other playing setups (including
+adopted sessions and externally initiated focused session-display transitions),
+a host window resolves the active system's workbench core ID in order: first
+from the captured launch identity, next from the live session's
+`CorePackage.CoreID` metadata (so controls open even when another host owns the
+package and it is absent from the kit host's local library), and finally by
+falling back to an exact-package read (`GET /api/v1/core-packages/{id}`) only
+when `CorePackage.CoreID` is empty, independently of the visible library shelf.
+A late package read can open controls only for the same session, target and
+package generation. Active package interfaces determine which live media and
 display controls are available. These host/UI paths do not rebuild or accept
 core artifacts on hardware.
 
@@ -1873,7 +1902,7 @@ Native SDL3 UI
   -> GET /api/v1/presentation/games/{id} for the focused title (studio,
     players, summary, screenshot_ids, video_id, year, genre, attribution)
   -> GET /api/v1/library/attract (idle video then stills; artwork via the same presentation artwork GET)
-  -> GET /api/v1/library/settings and PATCH /api/v1/library/settings (idle seconds, preferred regions, selected target, library roots)
+  -> GET /api/v1/library/settings and PATCH /api/v1/library/settings (idle seconds, preferred regions, selected target, full-list `libraries` with `expected_libraries_revision` CAS against `libraries_revision`, or atomic `add_library` root registration)
   -> POST /api/v1/session/launch (optional client_ts_utc / client_mono_ms JSON or X-FogCast-Client-* headers)
   -> POST /api/v1/session/development-rbf (raw octet-stream from a local path OSK)
   -> GET /api/v1/session (poll; now-playing or DIAGNOSTIC development chrome; additive flight_id)
@@ -2045,7 +2074,13 @@ design pixel is a whole block of screen pixels. Rooms pick a face with
 (`title_face`, `body_face`). The `retro` built-in theme uses them with a
 dithered gradient background (`image.gradient`), bevelled panels
 (`gfx.bevel`) and the stdlib `retro` module, which lays out on a 2× logical
-grid. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+grid. Those rooms draw the same layout in every theme, so each text colour
+goes through `room.ink` (`ui/rooms/theme_ink.go`): it stays when it reaches
+WCAG contrast 4.5 (3 for secondary text) on the surface under it, else the
+theme's own colour that reads there takes its place. The built-in first-run
+setup rooms (`example.welcome`, `example.setup-controllers`,
+`example.setup-folders`, `example.setup-ready`) also inherit the active
+theme and route their text through `room.ink` via `families.ink`. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
@@ -3182,6 +3217,11 @@ The service's existing lifecycle admission serializes validation with launch,
 Stop and development operations. A one-second host monitor provides retry
 opportunities; failed lookups back off for 1, 2, 4, 8 and then 15 seconds.
 Individual health probes and multicast browse windows are bounded and cancellable.
+If the initial 750 ms health probe and the one-second browse both time out
+with no candidates, the host checks the same endpoint once more. This read
+uses the existing 750 ms probe limit within the caller's deadline. It lets
+a kit respond just after FPGA programming while preserving target identity,
+API version, ownership and status checks. Ambiguous results never trigger it.
 Browse is stopped with cancel when its deadline expires, so the DNS-SD packet readers exit.
 Settings changes cancel an in-progress lookup, and shutdown cancels and joins the
 monitor before releasing leases. Development recovery first programs idle on
@@ -5627,7 +5667,13 @@ over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
 `RoomsAdapter` also implements `rooms.CatalogFolderOnboarding` (`catalog.detect_folders`
 and `catalog.add_folder`), scanning local search roots via `systems.MatchSuggestedFolders`
 and prompting in `example.catalog` (`Get More`) when a newly installed core transitions to
-`ready` to append the detected folder via `PATCH /api/v1/library/settings`. Embedded
+`ready` to register the detected folder atomically via `PATCH /api/v1/library/settings`
+(`add_library`). Both Tenfoot folder onboarding (`addSuggestedCoreFolder`) and the
+kit LAN content page (`ContentPage.systemFolder`) use `add_library` serialized under
+`fogcast.Service`'s library-settings lock instead of read-modify-writing the full
+`libraries` slice, while full-list `libraries` rewrites from Settings carry the
+content-derived `libraries_revision` digest in `expected_libraries_revision` so stale
+rewrites fail with `409 STALE_REVISION` (including across host restarts). Embedded
 `wasip1 || tamago` builds keep a no-op catalog wiring stub so `corecatalog`, SQLite,
 `kitpackages`, and `catalogmanager` stay excluded from bare-metal images.
 
@@ -5716,3 +5762,53 @@ pressure and a fixed terminal failure reason. The host can report recognized
 target failures through recording status. The capture ticket stays out of the
 logs. These diagnostics do not change the stream, the recording checks or the
 FPGA HDMI path.
+
+### DE25 persistent HDMI+PR shell packaging, trust policy, and session control
+
+On DE25-Nano (`de25-hdmi-pr-shell-v1`), opt-in persistent HDMI+PR shell
+sessions keep a single 720p60 scanout pipeline live across partial
+reconfiguration slot swaps:
+
+```text
+hostclient / UI / CLI
+  -> internal/hostapi (/api/v1/session/hdmi-pr-shells*, /api/v1/session/hdmi-pr-shell)
+  -> fogcast.Service -> targetclient.Client
+  -> internal/httpapi (/v1/hdmi-pr-shells*, /v1/session/hdmi-pr-shell)
+  -> agent.Coordinator + internal/hdmiprshell.Store
+  -> internal/misterruntime.Client -> mister-runtime (OpenDe25HdmiPrShellBundle)
+```
+
+`internal/hdmiprshell.Store` verifies deterministic `.fhshell` uncompressed
+USTAR tar archives (canonical `build-inputs.json` `design-v1` + `manifest.json`
+`package_id` SHA-256 digests, read-only member modes, timing sign-off, and
+optional or mandatory Ed25519 signatures over `signing_payload(package_id,
+build_inputs_sha256, timing_signoff_sha256)`) and installs verified bundles under
+`/run/fogcast/fesdata3/hdmi-pr-shells/<package_id>` (when FESDATA3 is bound) or
+`/tmp/fogcast-development/hdmi-pr-shells/<package_id>`, alongside read-only
+factory bundles under `/usr/share/mister-runtime/hdmi-pr-shells`.
+
+Target configuration (`agent.toml`) configures `hdmi_pr_shell_trust_keys`
+(Ed25519 raw/SPKI public keys) and `hdmi_pr_shell_require_signature`. When
+trusted keys are present or `hdmi_pr_shell_require_signature = true`, `POST
+/v1/hdmi-pr-shells`, `PUT /v1/hdmi-pr-shells/selection`, `Store.List`,
+`Store.Resolve`, and `Coordinator.HdmiPrShell` (`start`) enforce Ed25519
+signature admission fail closed before dispatching `mister-runtime`.
+`mister-agent` computes the `hdmiprshell.VerifyOptions` policy independently of
+opening the on-disk store and attaches both to `Coordinator`, so an explicit
+`bundle_path` start still verifies Ed25519 signatures (and refuses unverified
+starts) even if store open failed.
+
+`POST /v1/session/hdmi-pr-shell` (`action="start"`) supports explicit
+`bundle_path`, `package_id` resolution, or empty arguments (resolving the
+persisted `selection.json` entry), and requires a held kit lease and
+maintenance admission guard; bundle management routes (`GET /v1/hdmi-pr-shells`,
+`POST /v1/hdmi-pr-shells`, `PUT /v1/hdmi-pr-shells/selection`, `DELETE
+/v1/hdmi-pr-shells/{package_id}`) acquire no kit lease, respect maintenance
+admission on mutations, and reject deletion with `409 Conflict`
+(`HDMI_PR_SHELL_SELECTED` / `HDMI_PR_SHELL_IN_USE`) while selected or active.
+Downstream in C++, `mister-runtime` enforces trusted-root `O_NOFOLLOW`
+component traversal across `/usr/share/mister-runtime/hdmi-pr-shells`,
+`/run/fogcast/fesdata3/hdmi-pr-shells`, and
+`/tmp/fogcast-development/hdmi-pr-shells`, binds `package_id` if provided, and
+verifies `signature.json` structure and SHA-256 bindings before loading PR
+bitstreams.

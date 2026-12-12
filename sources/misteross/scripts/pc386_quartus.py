@@ -86,6 +86,14 @@ FIRMWARE_IMAGES = ("bios", "vgabios")
 ORACLE_PROVISIONER = "scripts/fes_i386_oracle.py"
 ORACLE_SOURCES_FILE = "cores/fes-common/sim/i386/oracle_sources.toml"
 ORACLE_SIM = "cores/fes-common/sim/i386"
+I486_ORACLE_PROVISIONER = "scripts/fes_i486_oracle.py"
+I486_SUITE_SOURCES = (
+    "scripts/test_fes_i486_lockstep.py",
+    "scripts/fes_i486_cases.py",
+    "cores/fes-common/sim/i386/i486_tb.cpp",
+    "cores/fes-common/sim/i386/i486-expected-stops-486sx.txt",
+)
+CPU_PARAMETERS = {"I486": 1}
 
 
 def _oracle_sources(root: Path) -> dict:
@@ -110,8 +118,9 @@ BOCHS_PATCH = _ORACLE["bochs_patch"]
 ORACLE_SOURCES = tuple(_ORACLE["oracle_sources"])
 SUITE_SOURCES = tuple(_ORACLE["suite_sources"])
 LINKED_NAMES = tuple(_ORACLE["linked_names"])
-SYSTEM_CLOCK_HZ = 61_440_000
-SYSTEM_CLOCK = "61.44 MHz"
+I486_LINKED_NAMES = (*LINKED_NAMES, "cpudb")
+SYSTEM_CLOCK_HZ = 67_584_000
+SYSTEM_CLOCK = "67.584 MHz"
 PIXEL_CLOCK_MHZ = 74.25
 AUDIO_CLOCK_MHZ = 12.288
 I2C_SITE = "HPSINTERFACEPERIPHERALI2C_X52_Y60_N111"
@@ -161,7 +170,7 @@ MACHINE_SOURCES = (
         "calc_phase_inc", "calc_envelope_shift", "calc_rhythm_phase", "envelope_generator", "phase_generator",
         "operator", "control_operators", "dac_prep", "channels")),
     *(f"cores/fes-pc386/rtl/{name}.sv" for name in (
-        "pc386_opl2", "pc386_sb", "pc386_mixer", "pc386_audio", "pc386_rom", "pc386_disk", "pc386_floppy_media",
+        "pc386_opl2", "pc386_sb", "pc386_mixer", "pc386_audio", "pc386_rom", "pc386_read_cache", "pc386_disk", "pc386_floppy_media",
         "pc386_snapshot",
         "pc386_status", "pc386_native_pcm", "pc386_system")),
 )
@@ -175,6 +184,7 @@ PINNED_INPUTS = (
     "scripts/pc386_quartus.py", FIRMWARE_RECIPE, FIRMWARE_LOCK, "scripts/quartus_tools.py", "scripts/fes_build_common.py",
     "scripts/source_provenance.py", "scripts/yosys_netlist.py", "scripts/lockfile.py", ABI_DEFINITION, LOCK,
     I386_LOCK, QUARTUS_LOCK, QSF, SDC, ORACLE_PROVISIONER, ORACLE_SOURCES_FILE, BOCHS_PATCH,
+    I486_ORACLE_PROVISIONER, *I486_SUITE_SOURCES,
     *(f"{ORACLE_SIM}/{name}" for name in ORACLE_SOURCES),
     *(name for name in SUITE_SOURCES if name != "scripts/yosys_netlist.py"),
     *INCLUDES, *SHELL_SOURCES,
@@ -223,6 +233,7 @@ GUEST_RATES = {
     "DMA": Fraction(25_000_000, 6),           # 4.17 MHz DMA clock
     "DOT0": Fraction(25_175_000),
     "DOT1": Fraction(28_322_000),
+    "DOT2": Fraction(40_000_000),
     "OPL2": Fraction(315_000_000, 88 * 72),   # 49,715.9 Hz OPL2 samples
     "AUDIO": Fraction(48_000),                # the mixer's frame request
     "GOV": Fraction(100_000),                 # the governor's frequency unit (fes_i386_governor)
@@ -305,7 +316,7 @@ def machine_program(netlist: Path, sources: str | None = None, x87: dict[str, in
     reads ROM_HEX while it is read in. sources stands in for MACHINE_SOURCES. x87 sets
     pc386_system's X87_PRESENT for a diagnostic fit; the DE10 seal passes none, so
     its machine keeps the RTL's 0."""
-    parameters = {**guest_rates(), "NATIVE_CAPTURE": 1}
+    parameters = {**guest_rates(), "NATIVE_CAPTURE": 1, **CPU_PARAMETERS, "VBE": 1, "L2_INDEX_BITS": 12}
     if x87:
         if set(x87) - {"X87_PRESENT"} or set(x87.values()) - {0, 1}:
             raise board.BuildError(f"the x87 setting is X87_PRESENT, 0 or 1: {x87!r}")
@@ -530,15 +541,145 @@ def require_same_oracle(root: Path, expected: dict) -> None:
         raise board.BuildError("Bochs oracle or lockstep suite source changed during build")
 
 
+def i486_oracle_identity(root: Path) -> dict[str, object]:
+    """The source identity of this tree's declared level-4 oracle and suite,
+    hashed as data without importing scripts/fes_i486_oracle.py."""
+    level3 = oracle_identity(root)
+    try:
+        target = board._regular_input(root, I486_ORACLE_PROVISIONER).read_bytes()
+        if target != board._regular_input(ROOT, I486_ORACLE_PROVISIONER).read_bytes():
+            raise board.BuildError("target level-4 oracle provisioning script differs from the running one")
+        suite = [(name, board._regular_input(root, name).read_bytes()) for name in I486_SUITE_SOURCES]
+        return {
+            "cpu_level": 4,
+            "revision": BOCHS_REVISION,
+            "provisioner_sha256": hashlib.sha256(target).hexdigest(),
+            "level3_provisioner_sha256": level3["provisioner_sha256"],
+            "adapter_sha256": level3["adapter_sha256"],
+            "suite_sha256": named_sources_sha256(suite),
+        }
+    except OSError as exc:
+        raise board.BuildError(f"cannot read the 486 oracle or suite source: {exc}") from exc
+
+
+def require_same_i486_oracle(root: Path, expected: dict) -> None:
+    actual = i486_oracle_identity(root)
+    if any(expected.get(key) != value for key, value in actual.items()):
+        raise board.BuildError("Bochs level-4 oracle or 486 lockstep suite source changed during build")
+
+
 def valid_sha256(value) -> bool:
     return isinstance(value, str) and board.HEX64_RE.fullmatch(value) is not None
 
 
-def check_lockstep_report(root: Path, data: bytes, yosys: board.AuthenticatedTool, gpu_router: str,
-                          output: Path) -> dict:
-    """The lockstep gate (#1581 S5). data is the report's bytes. Returns the
-    seal summary's "lockstep" record, or raises if the report does not bind
-    to this build."""
+def _require_verilator(root: Path, verilator: object, label: str) -> dict:
+    try:
+        pinned = lockfile.load_lock(root / I386_LOCK)["verilator"].commit
+    except (OSError, lockfile.LockfileError, KeyError, ValueError) as exc:
+        raise board.BuildError(f"cannot read {I386_LOCK}: {exc}") from exc
+    if not isinstance(verilator, dict) or verilator.get("lock") != I386_LOCK or verilator.get("commit") != pinned:
+        raise board.BuildError(f"{label}'s Verilator is not {I386_LOCK}'s {pinned}: {verilator!r}")
+    return verilator
+
+
+def _require_netlist_metadata(netlist: object, expected: dict, label: str) -> str:
+    if not isinstance(netlist, dict):
+        raise board.BuildError(f"{label} is not a --netlist run")
+    for key, value in expected.items():
+        if netlist.get(key) != value:
+            raise board.BuildError(f"{label}'s netlist {key} is {netlist.get(key)!r}, this build's is {value!r}")
+    digest = netlist.get("netlist_sha256")
+    if not valid_sha256(digest):
+        raise board.BuildError(f"{label}'s CPU netlist digest is invalid")
+    return digest
+
+
+def _check_i486_lockstep_metadata(
+    root: Path,
+    i486_report: object,
+    expected_netlist: dict,
+    yosys: board.AuthenticatedTool,
+    expected_i486_oracle: dict | None = None,
+    i486_linked_names: tuple[str, ...] | None = None,
+) -> dict:
+    if not isinstance(i486_report, dict):
+        raise board.BuildError("lockstep report lacks the 486SX section")
+    run = i486_report.get("run")
+    if not isinstance(run, dict) or run.get("passed") is not True:
+        raise board.BuildError("486SX lockstep report did not pass")
+    if run.get("default_suite") is not True or run.get("identity") not in ("486sx", "both"):
+        raise board.BuildError(f"486SX lockstep report is not the default 486SX suite: {run!r}")
+    if i486_report.get("failures") != []:
+        raise board.BuildError("486SX lockstep report recorded failures")
+    self_check = i486_report.get("self_check")
+    if (not isinstance(self_check, dict)
+            or not isinstance(self_check.get("reset"), list) or not self_check["reset"]
+            or not isinstance(self_check.get("cases"), list) or not self_check["cases"]
+            or any(not isinstance(row, dict) or row.get("pass") is not True
+                   for row in (*self_check["reset"], *self_check["cases"]))):
+        raise board.BuildError("486SX lockstep self-check did not pass")
+    lockstep = i486_report.get("lockstep")
+    sx = lockstep.get("486sx") if isinstance(lockstep, dict) else None
+    if not isinstance(sx, dict):
+        raise board.BuildError("486SX lockstep report lacks the 486sx identity run")
+    if (sx.get("i486") != CPU_PARAMETERS["I486"]
+            or sx.get("expected") != "i486-expected-stops-486sx.txt"
+            or sx.get("runs_equal") is not True
+            or not isinstance(sx.get("cases"), list) or not sx["cases"]
+            or any(not isinstance(row, dict) or row.get("isolated") is not True or row.get("as_expected") is not True
+                   for row in sx["cases"])):
+        raise board.BuildError("486SX lockstep directed cases did not match i486-expected-stops-486sx.txt")
+    digest = _require_netlist_metadata(sx.get("netlist"), expected_netlist, "486SX lockstep report")
+    rand = i486_report.get("random")
+    if (not isinstance(rand, dict) or rand.get("failure_count") != 0 or rand.get("failures") != []
+            or rand.get("missing_forms") != [] or rand.get("latency_free_mismatches") != []
+            or rand.get("netlist") != sx.get("netlist")):
+        raise board.BuildError("486SX lockstep random suite did not pass cleanly on the same I486=1 netlist")
+    verilator = _require_verilator(root, i486_report.get("verilator"), "486SX lockstep report")
+    if expected_i486_oracle is None:
+        expected_i486_oracle = i486_oracle_identity(root)
+    measured_oracle = i486_report.get("oracle")
+    if (not isinstance(measured_oracle, dict)
+            or set(measured_oracle) != set(expected_i486_oracle) | {"opcode_table_sha256", "linked_sha256",
+                                                                    "testbench_sha256"}
+            or any(measured_oracle.get(key) != value for key, value in expected_i486_oracle.items())):
+        raise board.BuildError(f"486SX lockstep report's oracle identity {measured_oracle!r} is not "
+                               f"{expected_i486_oracle!r}")
+    linked = measured_oracle["linked_sha256"]
+    if (not isinstance(linked, dict) or set(linked) != set(i486_linked_names or I486_LINKED_NAMES)
+            or not all(valid_sha256(value) for value in linked.values())
+            or not valid_sha256(measured_oracle["opcode_table_sha256"])
+            or not valid_sha256(measured_oracle["testbench_sha256"])):
+        raise board.BuildError("486SX lockstep report's oracle binary digests are missing or invalid")
+    return {
+        "parameters": dict(CPU_PARAMETERS),
+        "netlist_sha256": digest,
+        "netlist_program_sha256": expected_netlist["program_sha256"],
+        "yosys_tool": yosys.identity,
+        "cpu_source_closure_sha256": expected_netlist["cpu_source_sha256"],
+        "simulator": verilator,
+        "oracle": measured_oracle,
+    }
+
+
+def check_lockstep_metadata(
+    root: Path,
+    data: bytes,
+    yosys: board.AuthenticatedTool,
+    gpu_router: str,
+    *,
+    expected_oracle: dict | None = None,
+    linked_names: tuple[str, ...] | None = None,
+    require_i486: bool = True,
+    expected_i486_oracle: dict | None = None,
+    i486_linked_names: tuple[str, ...] | None = None,
+    lock: str = LOCK,
+) -> dict:
+    """Validate source and tool binding in a full default lockstep report.
+
+    Fresh seals additionally regenerate both CPU netlists in
+    check_lockstep_report. This metadata check alone is not a seal.
+    """
     try:
         report = json.loads(data)
     except ValueError as exc:
@@ -550,42 +691,51 @@ def check_lockstep_report(root: Path, data: bytes, yosys: board.AuthenticatedToo
         raise board.BuildError("lockstep report does not prove a complete corpus; use the current lockstep runner")
     if run.get("default_suite") is not True:
         raise board.BuildError(f"lockstep report is not the default suite: {run.get('arguments')}")
-    netlist = report.get("netlist")
-    if not isinstance(netlist, dict):
-        raise board.BuildError("lockstep report is not a --netlist run")
     expected = {"program_sha256": yosys_netlist.program_sha256(yosys_netlist.SEAL),
                 "cpu_source_sha256": yosys_netlist.cpu_source_sha256(root),
-                "yosys": yosys_netlist.lock_record(root, yosys, gpu_router, LOCK)}
-    for key, value in expected.items():
-        if netlist.get(key) != value:
-            raise board.BuildError(f"lockstep report's netlist {key} is {netlist.get(key)!r}, this build's is {value!r}")
-    verilator = report.get("verilator")
-    try:
-        pinned = lockfile.load_lock(root / I386_LOCK)["verilator"].commit
-    except (OSError, lockfile.LockfileError, KeyError, ValueError) as exc:
-        raise board.BuildError(f"cannot read {I386_LOCK}: {exc}") from exc
-    if not isinstance(verilator, dict) or verilator.get("lock") != I386_LOCK or verilator.get("commit") != pinned:
-        raise board.BuildError(f"lockstep report's Verilator is not {I386_LOCK}'s {pinned}: {verilator!r}")
-    expected_oracle = oracle_identity(root)
+                "yosys": yosys_netlist.lock_record(root, yosys, gpu_router, lock)}
+    digest = _require_netlist_metadata(report.get("netlist"), expected, "lockstep report")
+    verilator = _require_verilator(root, report.get("verilator"), "lockstep report")
+    if expected_oracle is None:
+        expected_oracle = oracle_identity(root)
     measured_oracle = report.get("oracle")
     if (not isinstance(measured_oracle, dict)
             or set(measured_oracle) != set(expected_oracle) | {"linked_sha256", "testbench_sha256"}
             or any(measured_oracle.get(key) != value for key, value in expected_oracle.items())):
         raise board.BuildError(f"lockstep report's oracle identity {measured_oracle!r} is not {expected_oracle!r}")
     linked = measured_oracle["linked_sha256"]
-    if (not isinstance(linked, dict) or set(linked) != set(LINKED_NAMES)
+    if (not isinstance(linked, dict) or set(linked) != set(linked_names or LINKED_NAMES)
             or not all(valid_sha256(value) for value in linked.values())
             or not valid_sha256(measured_oracle["testbench_sha256"])):
         raise board.BuildError("lockstep report's oracle binary digests are missing or invalid")
-    try:
-        regenerated = yosys_netlist.seal_netlist(yosys.path, output / "lockstep", root)
-    except yosys_netlist.NetlistError as exc:
-        raise board.BuildError(f"cannot regenerate the CPU netlist: {exc}") from exc
-    digest = board._sha256(regenerated)
-    if digest != netlist.get("netlist_sha256"):
-        raise board.BuildError(f"lockstep report's CPU netlist {netlist.get('netlist_sha256')!r} is not the one "
-                               f"this build's Yosys writes ({digest})")
-    return {"report_sha256": hashlib.sha256(data).hexdigest(), "netlist_sha256": digest,
-            "netlist_program_sha256": expected["program_sha256"], "yosys_tool": yosys.identity,
-            "cpu_source_closure_sha256": expected["cpu_source_sha256"], "simulator": verilator,
-            "oracle": measured_oracle}
+    out = {"report_sha256": hashlib.sha256(data).hexdigest(), "netlist_sha256": digest,
+           "netlist_program_sha256": expected["program_sha256"], "yosys_tool": yosys.identity,
+           "cpu_source_closure_sha256": expected["cpu_source_sha256"], "simulator": verilator,
+           "oracle": measured_oracle}
+    if require_i486:
+        out["i486"] = _check_i486_lockstep_metadata(
+            root, report.get("i486"), expected, yosys,
+            expected_i486_oracle=expected_i486_oracle, i486_linked_names=i486_linked_names,
+        )
+    return out
+
+
+def check_lockstep_report(root: Path, data: bytes, yosys: board.AuthenticatedTool, gpu_router: str,
+                          output: Path) -> dict:
+    """The lockstep gate (#1581 S5), extended to bind the shipped I486=1
+    configuration. data is the report's bytes. Returns the seal summary's
+    "lockstep" record, or raises if the report does not bind to this build."""
+    summary = check_lockstep_metadata(root, data, yosys, gpu_router, require_i486=True)
+    for label, subdir, params, expected_digest in (
+        ("CPU", "lockstep", None, summary["netlist_sha256"]),
+        ("486SX CPU", "lockstep-i486", CPU_PARAMETERS, summary["i486"]["netlist_sha256"]),
+    ):
+        try:
+            regenerated = yosys_netlist.seal_netlist(yosys.path, output / subdir, root, parameters=params)
+        except yosys_netlist.NetlistError as exc:
+            raise board.BuildError(f"cannot regenerate the {label} netlist: {exc}") from exc
+        digest = board._sha256(regenerated)
+        if digest != expected_digest:
+            raise board.BuildError(f"lockstep report's {label} netlist {expected_digest!r} is not the one "
+                                   f"this build's Yosys writes ({digest})")
+    return summary

@@ -568,18 +568,28 @@ type LibrarySettings struct {
 	SelectedTarget     string          `json:"selected_target"`
 	Targets            []LibraryTarget `json:"targets"`
 	Libraries          []LibraryRoot   `json:"libraries"`
+	LibrariesRevision  string          `json:"libraries_revision,omitempty"`
 	Systems            []LibrarySystem `json:"systems"`
+}
+
+// LibraryAddition atomically adds one library root inside PATCH /api/v1/library/settings.
+type LibraryAddition struct {
+	System              string `json:"system"`
+	Root                string `json:"root"`
+	OnlyIfSystemMissing bool   `json:"only_if_system_missing,omitempty"`
 }
 
 // LibrarySettingsPatch is a partial PATCH /api/v1/library/settings body.
 type LibrarySettingsPatch struct {
-	AttractIdleSeconds *int                  `json:"attract_idle_seconds,omitempty"`
-	PreferredRegions   *[]string             `json:"preferred_regions,omitempty"`
-	VideoProfile       *string               `json:"video_profile,omitempty"`
-	SelectedTarget     *string               `json:"selected_target,omitempty"`
-	Targets            *[]LibraryTargetWrite `json:"targets,omitempty"`
-	Libraries          *[]LibraryRoot        `json:"libraries,omitempty"`
-	PrepareTarget      *string               `json:"prepare_target,omitempty"`
+	AttractIdleSeconds        *int                  `json:"attract_idle_seconds,omitempty"`
+	PreferredRegions          *[]string             `json:"preferred_regions,omitempty"`
+	VideoProfile              *string               `json:"video_profile,omitempty"`
+	SelectedTarget            *string               `json:"selected_target,omitempty"`
+	Targets                   *[]LibraryTargetWrite `json:"targets,omitempty"`
+	Libraries                 *[]LibraryRoot        `json:"libraries,omitempty"`
+	AddLibrary                *LibraryAddition      `json:"add_library,omitempty"`
+	ExpectedLibrariesRevision *string               `json:"expected_libraries_revision,omitempty"`
+	PrepareTarget             *string               `json:"prepare_target,omitempty"`
 }
 
 func (p LibrarySettingsPatch) payload() (map[string]any, error) {
@@ -616,6 +626,12 @@ func (p LibrarySettingsPatch) payload() (map[string]any, error) {
 			libraries = []LibraryRoot{}
 		}
 		raw["libraries"] = libraries
+	}
+	if p.AddLibrary != nil {
+		raw["add_library"] = *p.AddLibrary
+	}
+	if p.ExpectedLibrariesRevision != nil {
+		raw["expected_libraries_revision"] = *p.ExpectedLibrariesRevision
 	}
 	if p.PrepareTarget != nil {
 		raw["prepare_target"] = *p.PrepareTarget

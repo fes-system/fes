@@ -61,6 +61,7 @@ type sessionProgress struct {
 }
 
 type sessionResult struct {
+	NoticeCode         protocol.ErrorCode             `json:"notice_code,omitempty"`
 	ID                 string                         `json:"id"`
 	Target             string                         `json:"target,omitempty"`
 	TargetID           string                         `json:"target_id,omitempty"`
@@ -496,6 +497,9 @@ func publicSession(st protocol.Status, progress *sessionProgress) sessionResult 
 	}
 	result := sessionResult{State: st.State, GameID: gameID, System: system, Progress: progress,
 		CorePackage: cloneCorePackageStatus(st.CorePackage)}
+	if st.LastError != nil && st.LastError.Code == protocol.CodeDreamcastMemoryFault && protocol.DreamcastMemoryNotice(st.State) != "" {
+		result.NoticeCode = st.LastError.Code
+	}
 	if st.State == protocol.StateActive && st.RuntimeInput != nil && st.RuntimeInput.Validate() == nil {
 		identity := *st.RuntimeInput
 		if (identity.Kind == protocol.RuntimeInputDescribed && st.CorePackage != nil && st.CorePackage.PackageID == identity.PackageID && st.CorePackage.Generation == identity.Generation) ||

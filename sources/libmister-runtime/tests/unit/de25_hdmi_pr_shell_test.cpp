@@ -468,6 +468,80 @@ void BundleValidationTests()
 		assert(!chmod((b.dir + "/persona_zx81.rbf").c_str(), 0444));
 		assert(!bundle->Recheck().ok());
 	}
+	{
+		// Trusted-root confinement, expected_package_id binding, resolution, and signature.json.
+		BundleDir trusted_b;
+		trusted_b.Materialize();
+		BundleDir outside_b;
+		outside_b.Materialize();
+
+		std::unique_ptr<De25HdmiPrShellBundle> raw;
+		assert(OpenDe25HdmiPrShellBundle(trusted_b.dir, &raw).ok());
+		const std::string pkg_id = raw->package_id;
+		const std::string bi_sha = ShaHex(Get(trusted_b.dir + "/build-inputs.json"));
+		const std::string ts_sha = ShaHex(Get(trusted_b.dir + "/timing-signoff.json"));
+
+		const std::string trusted_root = trusted_b.root + "/shells";
+		assert(mkdir(trusted_root.c_str(), 0755) == 0);
+		const std::string installed = trusted_root + "/" + pkg_id;
+		assert(mkdir(installed.c_str(), 0755) == 0);
+		for (const char* name : {"build-inputs.json", "manifest.json", "timing-signoff.json",
+				"shell.core.rbf", "persona_idle.rbf", "persona_zx81.rbf", "persona_486sx.rbf"}) {
+			const std::string dst = installed + "/" + name;
+			Put(dst, Get(trusted_b.dir + "/" + name));
+			assert(!chmod(dst.c_str(), 0444));
+		}
+
+		const std::vector<std::string> roots = {trusted_root};
+		std::string resolved;
+		assert(ResolveDe25HdmiPrShellBundlePath(roots, pkg_id, &resolved).ok());
+		assert(resolved == installed);
+		assert(ResolveDe25HdmiPrShellBundlePath(roots, std::string(64, '0'), &resolved).code == ErrorCode::invalid_package);
+
+		std::unique_ptr<De25HdmiPrShellBundle> confined;
+		assert(OpenDe25HdmiPrShellBundle(roots, installed, pkg_id, &confined).ok());
+		assert(!confined->signed_bundle && confined->signature_key_id.empty());
+
+		// Outside trusted root, dotdot escape, symlink, or package_id mismatch must fail closed.
+		assert(OpenDe25HdmiPrShellBundle(roots, outside_b.dir, pkg_id, &confined).code == ErrorCode::invalid_package);
+		assert(OpenDe25HdmiPrShellBundle(roots, trusted_root + "/../bundle", "", &confined).code == ErrorCode::invalid_package);
+		const std::string sym_bundle = trusted_root + "/symlinked";
+		assert(symlink(outside_b.dir.c_str(), sym_bundle.c_str()) == 0);
+		assert(OpenDe25HdmiPrShellBundle(roots, sym_bundle, "", &confined).code == ErrorCode::invalid_package);
+		assert(OpenDe25HdmiPrShellBundle(roots, installed, std::string(64, 'f'), &confined).code == ErrorCode::invalid_package);
+
+		// Valid signature.json metadata sets signed_bundle and signature_key_id.
+		const std::string b64_64(86, 'A');
+		const std::string sig_ok =
+			"{"
+			"\"algorithm\":\"ed25519\","
+			"\"build_inputs_sha256\":\"" + bi_sha + "\","
+			"\"format\":1,"
+			"\"key_id\":\"0123456789abcdef\","
+			"\"package_id\":\"" + pkg_id + "\","
+			"\"signature\":\"" + b64_64 + "==\","
+			"\"timing_signoff_sha256\":\"" + ts_sha + "\""
+			"}\n";
+		Put(installed + "/signature.json", sig_ok);
+		assert(!chmod((installed + "/signature.json").c_str(), 0444));
+		assert(OpenDe25HdmiPrShellBundle(roots, installed, pkg_id, &confined).ok());
+		assert(confined->signed_bundle && confined->signature_key_id == "0123456789abcdef");
+
+		// Mismatched signature digest must fail closed.
+		assert(!chmod((installed + "/signature.json").c_str(), 0644));
+		Put(installed + "/signature.json",
+			"{"
+			"\"algorithm\":\"ed25519\","
+			"\"build_inputs_sha256\":\"" + std::string(64, '0') + "\","
+			"\"format\":1,"
+			"\"key_id\":\"0123456789abcdef\","
+			"\"package_id\":\"" + pkg_id + "\","
+			"\"signature\":\"" + b64_64 + "==\","
+			"\"timing_signoff_sha256\":\"" + ts_sha + "\""
+			"}\n");
+		assert(!chmod((installed + "/signature.json").c_str(), 0444));
+		assert(!OpenDe25HdmiPrShellBundle(roots, installed, pkg_id, &confined).ok());
+	}
 	std::cout << "bundle validation & tamper detection pass\n";
 }
 

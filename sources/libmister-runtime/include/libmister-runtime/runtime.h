@@ -616,6 +616,7 @@ enum class HdmiPrShellAction { status, start, switch_persona, stop_to_idle, shut
 struct HdmiPrShellRequest {
 	HdmiPrShellAction action = HdmiPrShellAction::status;
 	std::string bundle_path;
+	std::string package_id;
 	std::string persona;
 	bool requires_hps_window = false;
 };
@@ -632,6 +633,8 @@ struct HdmiPrShellStatus {
 	std::uint64_t hot_swap_count = 0;
 	std::string build_id;
 	std::string control_build_id;
+	std::string package_id;
+	std::string signature_key_id;
 	std::string active_persona;
 	std::string active_core_id;
 	std::vector<std::string> personas;
@@ -869,9 +872,11 @@ public:
 		return {};
 	}
 	virtual HardwareResult StartHdmiPrShell(const std::string& bundle_dir,
+		const std::string& expected_package_id,
 		std::uint64_t timeout_ms, HdmiPrShellStatus* output)
 	{
 		(void)bundle_dir;
+		(void)expected_package_id;
 		(void)timeout_ms;
 		if (output) *output = {};
 		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};

@@ -68,6 +68,9 @@ func registerStatusAndCatalogRoutes(mux *http.ServeMux, service Service) {
 		}
 		if status.LastError != nil {
 			result.Error = &apiError{Code: string(status.LastError.Code), Message: publicErrorMessage(status.LastError.Code)}
+			if status.LastError.Code == protocol.CodeDreamcastMemoryFault {
+				result.Error.Message = protocol.DreamcastMemoryNotice(status.State)
+			}
 		}
 		writeJSON(w, http.StatusOK, result)
 	})

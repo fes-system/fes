@@ -694,7 +694,7 @@ module fes_i386_cpu #(
     logic     d_stop;   // D issued a uop nothing after which can retire
     logic     issue;
     logic     dc_load;  // dc takes the next instruction
-    logic     dc_branch, dc_stack;  // dc_branch: not used yet
+    logic     dc_branch, dc_stack, dc_decode_stop;  // dc_branch, dc_decode_stop: unused (D recomputes stop from dc.uop)
     logic     q_two;                // a two-byte opcode: the ModRM is byte 2
     assign q_two = qd.bytes[0] == 8'h0f;
     logic [7:0] q_modrm;
@@ -713,12 +713,13 @@ module fes_i386_cpu #(
         .q(qd), .code32, .stack(dc_stack), .wait_nm(cr0_mp && cr0_ts), .esc_nm(cr0_em || cr0_ts), .x87(x87_present),
         .x87_insn(dc_q.x87), .x87_wait(dc_q.x87_wait), .x87_fmt(dc_q.x87_fmt), .x87_op(dc_q.x87_op), .x87_part(dc_q.x87_part), .pe(cr0_pe), .vm(eflags[17]), .cpl, .iopl(eflags[13:12]), .nt(eflags[14]), .dr_gd(dr7[13]), .uop(q_uop), .opsize32(q_opsize32), .lea(q_lea), .lea_early(dc_q.lea_early),
         .lea_disp(q_lea_disp), .branch(dc_branch), .consumes(dc_q.consumes), .reads_seg(dc_q.reads_seg),
-        .seg_index(dc_q.seg_index), .stop(dc_q.stop), .stk(q_stk), .push_eip(dc_q.push_eip),
+        .seg_index(dc_q.seg_index), .stop(dc_decode_stop), .stk(q_stk), .push_eip(dc_q.push_eip),
         .cs_base(dc_q.cs_base), .seq(q_seq), .sel_part(dc_q.sel_part), .far_jmp(dc_q.far_jmp), .far_chk(dc_q.far_chk),
         .far_sel(dc_q.far_sel), .wseg(dc_q.wseg), .upc(q_upc), .direct(q_direct), .xlat(q_xlat),
         .m_seg(dc_q.m_seg), .slot(q_slot), .str_op(dc_q.str_op), .str_rep(dc_q.str_rep), .ecnt(dc_q.ecnt),
         .b_sys(q_b_sys), .sys_idx(dc_q.sys_idx), .moff(dc_q.moff)
     );
+    assign dc_q.stop = 1'b0;
     // A stack operation's address is ESP, or EBP for LEAVE, with no index:
     // chosen here, so D's operand lookups start from dc's register.
     logic       am_has_base, am_has_index;
@@ -732,49 +733,124 @@ module fes_i386_cpu #(
     assign dc_q.opsize32 = q_opsize32;
     assign dc_q.lea = q_lea;
     assign dc_q.stk = q_stk;
+    // ---- Early ALU predecode & DC critical-path split -----------------------
+    // Non-early-ALU memory/stack address operands, separated from q_ealu so
+    // dc_q.rd_str and dc0 do not wait on q_ealu.
+    logic       q_mem_has_base, q_mem_has_index;
+    logic [2:0] q_mem_base, q_mem_index;
+    logic [1:0] q_mem_scale;
+    assign q_mem_has_base = q_stk != fes_i386_pkg::STK_NONE || am_has_base && !q_direct || q_xlat;
+    assign q_mem_base = q_stk == fes_i386_pkg::STK_LEAVE ? 3'd5 : q_stk != fes_i386_pkg::STK_NONE ? 3'd4
+                      : q_xlat ? 3'd3 : am_base;
+    assign q_mem_has_index = q_stk == fes_i386_pkg::STK_NONE && (am_has_index && !q_direct || q_xlat);
+    assign q_mem_index = q_xlat ? 3'd0 : am_index;
+    assign q_mem_scale = q_stk == fes_i386_pkg::STK_NONE && !q_xlat ? am_scale : 2'd0;
+
     // The early ALU's uops (decoded_t ealu): a one-uop ADD, INC, DEC or MOV
     // to a GPR, of GPRs and an immediate, with no memory operand, at a 32-bit
     // operand size; at a 16-bit one, ADD r, imm, INC and DEC. AG's adder
-    // gives its result as base + index + displacement: ADD r, imm is r + imm,
-    // ADD r, r2 is r + r2, INC and DEC are r + 1 and r - 1, MOV r, imm is imm
-    // and MOV r, r2 is r2. At 16 bits the sum wraps as a 16-bit address does
-    // and keeps r's high half, as a 16-bit stack's ESP does. The second
-    // operand of a MOV or ADD is src2, else imm; D's other sources of its b
-    // (a system register, a far selector) leave it out.
-    logic q_ealu, q_add, q_inc, q_dec, q_mov, q_gpr2;
-    assign q_add = q_uop.op == 5'(fes_i386_pkg::ALU_ADD);
-    assign q_inc = q_uop.op == 5'(fes_i386_pkg::ALU_INC);
-    assign q_dec = q_uop.op == 5'(fes_i386_pkg::ALU_DEC);
-    assign q_mov = q_uop.op == 5'(fes_i386_pkg::ALU_MOV);
-    assign q_gpr2 = q_uop.src2.space == fes_i386_pkg::RS_GPR;
-    assign q_ealu = q_seq == fes_i386_pkg::SEQ_NONE && q_uop.cls == fes_i386_pkg::UOP_ALU && !q_lea
-                 && q_uop.mem.kind == fes_i386_pkg::MEM_NONE && q_stk == fes_i386_pkg::STK_NONE
-                 && (q_uop.size == fes_i386_pkg::SIZE_32
-                     || q_uop.size == fes_i386_pkg::SIZE_16 && (q_inc || q_dec || q_add && !q_uop.src2.valid))
-                 && !q_uop.sp_write && !q_uop.seg2 && q_uop.io == 2'd0
-                 && q_uop.dst.valid && q_uop.dst.space == fes_i386_pkg::RS_GPR && !q_b_sys
-                 && (q_mov || (q_add || q_inc || q_dec) && q_uop.src1.valid && q_uop.src1.space == fes_i386_pkg::RS_GPR
-                              && q_uop.src1.index == q_uop.dst.index)
-                 && (q_inc || q_dec || !q_uop.src2.valid || q_gpr2);
+    // gives its result as base + index + displacement. Decoded directly from qd
+    // in parallel with fes_i386_decode so it stays off decode's output path.
+    logic        q_ealu, q_ealu_has_base, q_ealu_has_index;
+    logic [2:0]  q_ealu_base, q_ealu_index;
+    logic [31:0] q_ealu_disp;
+    logic [7:0]  qe_b0, qe_op2;
+    logic        qe_reg_form, qe_osz32, qe_ok, qe_umov_mov;
+    logic [2:0]  qe_reg, qe_rm;
+    assign qe_b0 = qd.bytes[0];
+    assign qe_op2 = qd.bytes[1];
+    assign qe_reg_form = q_modrm[7:6] == 2'b11;
+    assign qe_reg = q_modrm[5:3];
+    assign qe_rm = q_modrm[2:0];
+    assign qe_osz32 = code32 ^ qd.prefixes.opsize;
+    assign qe_ok = !qd.prefixes.lock && !qd.too_long;
+    assign qe_umov_mov = q_two && (qe_op2 == 8'h11 || qe_op2 == 8'h13);
+
+    always_comb begin
+        q_ealu = 1'b0;
+        q_ealu_has_base = 1'b0;
+        q_ealu_base = 3'd0;
+        q_ealu_has_index = 1'b0;
+        q_ealu_index = 3'd0;
+        q_ealu_disp = 32'd0;
+        if (qe_ok) begin
+            if (!q_two && qe_b0 == 8'h05) begin
+                // ADD eAX, imm16/32
+                q_ealu = 1'b1;
+                q_ealu_has_base = 1'b1;
+                q_ealu_disp = qe_osz32 ? {qd.bytes[4], qd.bytes[3], qd.bytes[2], qd.bytes[1]}
+                                       : {16'd0, qd.bytes[2], qd.bytes[1]};
+            end else if (!q_two && (qe_b0 == 8'h01 || qe_b0 == 8'h03) && qe_reg_form && qe_osz32) begin
+                // ADD r32, r32
+                q_ealu = 1'b1;
+                q_ealu_has_base = 1'b1;
+                q_ealu_base = qe_b0[1] ? qe_reg : qe_rm;
+                q_ealu_has_index = 1'b1;
+                q_ealu_index = qe_b0[1] ? qe_rm : qe_reg;
+            end else if (!q_two && qe_b0[7:4] == 4'h4) begin
+                // INC / DEC r16/32
+                q_ealu = 1'b1;
+                q_ealu_has_base = 1'b1;
+                q_ealu_base = qe_b0[2:0];
+                q_ealu_disp = qe_b0[3] ? 32'hffff_ffff : 32'd1;
+            end else if (!q_two && (qe_b0 == 8'h81 || qe_b0 == 8'h83) && qe_reg_form && qe_reg == 3'd0) begin
+                // ADD r16/32, imm
+                q_ealu = 1'b1;
+                q_ealu_has_base = 1'b1;
+                q_ealu_base = qe_rm;
+                q_ealu_disp = qe_b0[1] ? {{24{qd.bytes[2][7]}}, qd.bytes[2]}
+                            : qe_osz32 ? {qd.bytes[5], qd.bytes[4], qd.bytes[3], qd.bytes[2]}
+                                       : {16'd0, qd.bytes[3], qd.bytes[2]};
+            end else if (((!q_two && (qe_b0 == 8'h89 || qe_b0 == 8'h8b)) || qe_umov_mov) && qe_reg_form && qe_osz32) begin
+                // MOV / UMOV r32, r32
+                q_ealu = 1'b1;
+                q_ealu_has_base = 1'b1;
+                q_ealu_base = (q_two ? qe_op2[1] : qe_b0[1]) ? qe_rm : qe_reg;
+            end else if (!q_two && qe_b0[7:3] == 5'b10111 && qe_osz32) begin
+                // MOV r32, imm32
+                q_ealu = 1'b1;
+                q_ealu_disp = {qd.bytes[4], qd.bytes[3], qd.bytes[2], qd.bytes[1]};
+            end else if (!q_two && qe_b0 == 8'hc7 && qe_reg_form && qe_reg == 3'd0 && qe_osz32) begin
+                // MOV r32, imm32 (ModRM)
+                q_ealu = 1'b1;
+                q_ealu_disp = {qd.bytes[5], qd.bytes[4], qd.bytes[3], qd.bytes[2]};
+            end else if (!q_two && qe_b0 == 8'hff && qe_reg_form && qe_reg[2:1] == 2'b00) begin
+                // INC / DEC r16/32 (ModRM)
+                q_ealu = 1'b1;
+                q_ealu_has_base = 1'b1;
+                q_ealu_base = qe_rm;
+                q_ealu_disp = qe_reg[0] ? 32'hffff_ffff : 32'd1;
+            end else if (!q_two && qe_b0 == 8'h87 && qe_reg_form && qe_reg == qe_rm && qe_osz32) begin
+                // XCHG r32, r32 (same register -> MOV)
+                q_ealu = 1'b1;
+                q_ealu_has_base = 1'b1;
+                q_ealu_base = qe_reg;
+            end else if (I486 && q_two && qe_op2 == 8'hc1 && qe_reg_form && qe_reg == qe_rm && qe_osz32) begin
+                // XADD r32, r32 (same register -> ADD)
+                q_ealu = 1'b1;
+                q_ealu_has_base = 1'b1;
+                q_ealu_base = qe_rm;
+                q_ealu_has_index = 1'b1;
+                q_ealu_index = qe_reg;
+            end
+        end
+    end
+
     assign dc_q.ealu = q_ealu;
     assign dc_q.b_sys = q_b_sys;
-    assign dc_q.lea_disp = !q_ealu ? q_lea_disp : q_inc ? 32'd1 : q_dec ? 32'hffff_ffff
-                         : q_uop.src2.valid ? 32'd0 : q_uop.imm;
+    assign dc_q.lea_disp = q_ealu ? q_ealu_disp : q_lea_disp;
     // XLAT's address is BX (or EBX) plus AL, zero-extended (index8).
-    assign q_has_base = q_ealu ? !q_mov || q_uop.src2.valid
-                      : q_stk != fes_i386_pkg::STK_NONE || am_has_base && !q_direct || q_xlat;
-    assign q_base = q_ealu ? (q_mov ? q_uop.src2.index[2:0] : q_uop.src1.index[2:0])
-                  : q_stk == fes_i386_pkg::STK_LEAVE ? 3'd5 : q_stk != fes_i386_pkg::STK_NONE ? 3'd4
-                  : q_xlat ? 3'd3 : am_base;
-    assign q_has_index = q_ealu ? q_add && q_uop.src2.valid
-                       : q_stk == fes_i386_pkg::STK_NONE && (am_has_index && !q_direct || q_xlat);
-    assign q_index = q_ealu ? q_uop.src2.index[2:0] : q_xlat ? 3'd0 : am_index;
+    assign q_has_base = q_ealu ? q_ealu_has_base : q_mem_has_base;
+    assign q_base = q_ealu ? q_ealu_base : q_mem_base;
+    assign q_has_index = q_ealu ? q_ealu_has_index : q_mem_has_index;
+    assign q_index = q_ealu ? q_ealu_index : q_mem_index;
     assign dc_q.has_base = q_has_base;
     assign dc_q.base = q_base;
     assign dc_q.has_index = q_has_index;
     assign dc_q.index = q_index;
-    assign dc_q.rd_str = fes_i386_pkg::str_reads(q_uop, q_lea, q_has_base, q_base, q_has_index, q_index);
-    assign dc_q.scale = q_stk == fes_i386_pkg::STK_NONE && !q_xlat && !q_ealu ? am_scale : 2'd0;
+    // Computed from registered dc fields in stage D (d_rd_str) to keep str_reads off DC's path.
+    assign dc_q.rd_str = 3'd0;
+    assign dc_q.scale = q_ealu ? 2'd0 : q_mem_scale;
     assign dc_q.index8 = q_xlat;
     // The ModRM operand's address registers, kept for a later uop when a
     // stack uop holds the fields above (POP r/m).
@@ -967,6 +1043,19 @@ module fes_i386_cpu #(
         dc_xs.upc = xs_upc;
         dc_xs.tsw = xs_tsw;
     end
+    // dc0 holds the first uop of multi-uop sequences (where q_ealu == 0), so
+    // decouple dc0's address/disp fields from q_ealu.
+    decoded_t dc_q0;
+    always_comb begin
+        dc_q0 = dc_q;
+        dc_q0.ealu = 1'b0;
+        dc_q0.lea_disp = q_lea_disp;
+        dc_q0.has_base = q_mem_has_base;
+        dc_q0.base = q_mem_base;
+        dc_q0.has_index = q_mem_has_index;
+        dc_q0.index = q_mem_index;
+        dc_q0.scale = q_mem_scale;
+    end
     // A string's first element ends the instruction when its count is 0 or 1
     // (s_end1, see the string engine), which seq does not know when it
     // builds that element.
@@ -988,7 +1077,7 @@ module fes_i386_cpu #(
             end
         end
         if (!dc_valid || issue) dc <= dc_valid && dc_more ? dc_next : dc_skid_valid && dc_skid_exc ? dc_xs : dc_q;
-        if (dc_load) dc0 <= dc_skid_valid && dc_skid_exc ? dc_xs : dc_q;
+        if (dc_load) dc0 <= dc_skid_valid && dc_skid_exc ? dc_xs : dc_q0;
         if (exc_inject) begin
             dc_skid_exc <= 1'b1;
             xs_far_sel <= dc_exc.far_sel;
@@ -1118,7 +1207,7 @@ module fes_i386_cpu #(
     // less. An INT n's never has one.
     logic        no_err;
     logic [6:0]  slot_eff;
-    logic [31:0] slot_off;
+    logic [31:0] slot_off, slot_raw_off;
     // A privilege transition (see "Privilege transitions"): xp, WB's hold
     // says the transfer changes privilege, and cg a far CALL's goes through
     // a call gate; a uop for the other case is a NOP (x_drop), as is a call
@@ -1159,8 +1248,10 @@ module fes_i386_cpu #(
     assign slot_eff = dc.slot + 7'(dc.errp && no_err && stk == fes_i386_pkg::STK_RETF);
     assign slot_x = slot_eff - 7'd2;
     assign slot_xoff = dc.opsize32 ? {{23{slot_x[6]}}, slot_x, 2'b00} : {{24{slot_x[6]}}, slot_x, 1'b0};
-    // A slot, as a shift of the signed slot (no carry chain).
+    // A slot, as a shift of the signed slot (no carry chain); st_disp uses
+    // slot_raw_off directly because STK_PEEK/STK_PROBE never have stk == STK_RETF.
     assign slot_off = dc.opsize32 ? {{23{slot_eff[6]}}, slot_eff, 2'b00} : {{24{slot_eff[6]}}, slot_eff, 1'b0};
+    assign slot_raw_off = dc.opsize32 ? {{23{dc.slot[6]}}, dc.slot, 2'b00} : {{24{dc.slot[6]}}, dc.slot, 1'b0};
     always_comb begin
         st_disp = 32'd0;
         st_sp_disp = st_size;
@@ -1172,14 +1263,14 @@ module fes_i386_cpu #(
             fes_i386_pkg::STK_RET_IMM: st_sp_disp = st_size + dc.uop.imm;
             // Its step of ESP goes past the eight slots, down from below ESP.
             fes_i386_pkg::STK_PEEK: begin
-                st_disp = slot_off;
+                st_disp = slot_raw_off;
                 st_sp_disp = dc.slot[6] ? -(st_size << 3) : st_size << 3;
             end
             // A probe reads the lowest slot: INT's three words, or a far
             // call's two pushes below ESP; or, given a slot, that slot (a
             // protected-mode transfer probes each of its slots).
             fes_i386_pkg::STK_PROBE: st_disp = dc.uop.probe == fes_i386_pkg::PROBE_INT ? -32'd6
-                                             : dc.slot != 7'd0 ? slot_off : -(st_size << 1);
+                                             : dc.slot != 7'd0 ? slot_raw_off : -(st_size << 1);
             // A far transfer's step by its slots, and RETF's imm16.
             fes_i386_pkg::STK_RETF: st_sp_disp = slot_off + dc.uop.imm;
             default: ;
@@ -1468,8 +1559,12 @@ module fes_i386_cpu #(
     assign seg_index = dc.seg_index;
     // A far transfer's offset past CS's limit faults at this uop, so D
     // issues nothing after it; CALL r/m's push past it (cpast) does not, and
-    // its jump issues.
-    assign stop = dc.xbad || d_ifw || !s_kill1 && (dc.stop || d_unimpl || cs_gp || far_bad && !chk_calli || cr0_gp);
+    // its jump issues. Recompute decode's stop check from registered dc.uop
+    // here to cut mkind -> fault -> stop out of decode's critical path.
+    logic d_dc_stop;
+    assign d_dc_stop = dc.uop.ctl.fault != fes_i386_pkg::FAULT_NONE
+                    || dc.uop.cls == fes_i386_pkg::UOP_SPECIAL && dc.uop.op == 5'd1;
+    assign stop = dc.xbad || d_ifw || !s_kill1 && (d_dc_stop || d_unimpl || cs_gp || far_bad && !chk_calli || cr0_gp);
 
     // The producers in AG, M1, M2 and EX.
     logic [3:0]       prod_valid, prod_early, prod_sp;
@@ -1521,13 +1616,15 @@ module fes_i386_cpu #(
     logic [1:0]  late, late_hi;
     logic [31:0] row, last;
     logic [15:0] sp_hi, base_hi;
+    logic [11:0] dfwd_base_lo, dfwd_idx_lo;
     assign d_sp = cur_valid && u.sp_write;
     fes_i386_dfwd dfwd (
         .clk, .reset(reset || wb_flush), .has_base((a_addr || dc.ealu) && dc.has_base), .base(dc.base),
         .has_index((a_addr || dc.ealu) && dc.has_index), .index(dc.index), .index8(dc.index8), .scale(dc.scale),
         .addr32(dc.ealu ? opsize32 : a_addr32), .d_writes, .d_dst(u.dst.index[2:0]), .d_kind(d_early ? EARLY : LATE), .d_sp,
         .advance(issue), .hold(freeze), .prod_valid, .prod_dst, .prod_kind, .prod_sp, .gpr, .stage_value,
-        .wb_sp(wb_s.sp_new), .ex_ld(ex_s.ld), .row, .last, .late, .late_hi, .stall(lea_stall), .sp_hi, .base_hi, .sp_wait
+        .wb_sp(wb_s.sp_new), .ex_ld(ex_s.ld), .row, .last, .late, .late_hi, .stall(lea_stall), .sp_hi, .base_hi, .sp_wait,
+        .base_lo(dfwd_base_lo), .idx_lo(dfwd_idx_lo)
     );
     assign d_early = lea && lea_early || dc.ealu && !lea_stall;
 
@@ -1640,7 +1737,9 @@ module fes_i386_cpu #(
                  && (v.imm[3:0] == 4'd5 || v.imm[3:0] == 4'd6 || v.imm[3:0] == 4'd9);  // CLD, STD, LOAD
     endfunction
     logic str_hazard;
-    assign str_hazard = |(dc.rd_str & str_busy);
+    logic [2:0] d_rd_str;
+    assign d_rd_str = fes_i386_pkg::str_reads(dc.uop, dc.lea, dc.has_base && !dc.ealu, dc.base, dc.has_index && !dc.ealu, dc.index);
+    assign str_hazard = |(d_rd_str & str_busy);
 
     // A protected-mode IRET's routine is picked in DC by NT as it stands
     // (fes_i386_decode: UC_TSSAVE with NT set, else the stack return). An
@@ -1864,16 +1963,61 @@ module fes_i386_cpu #(
     // Modulo 4096, a misaligned access, one that crosses a line or a page,
     // and an offset that wraps at 64 KiB (a multiple of 4096) all count each
     // byte where it lands. Unknown bits 11:0, on either side, wait.
+    logic        d_lo_unk;
+    logic [11:0] d_mseg_fast, d_mdisp_fast;
+    logic [11:0] d_csa1_s, d_csa1_c, d_csa2_s, d_csa2_c;
+    logic [11:0] st_a_s, st_a_c, st_b_s, st_b_c, st_2_s, st_2_c, st_3_s, st_3_c;
     logic [11:0] d_lo, ag_slo, st_e;
     logic [3:0]  ag_sbytes, st_span;
     logic        ag_slo_ok;
-    assign d_lo = d_mseg_lo[11:0] + row[11:0] + last[11:0] + d_mdisp_lo[11:0];
-    assign st_e = d_lo - ag_slo + 12'(dc.uop.mem.bytes) - 12'd1;
+    // Treat rare uops whose displacement or segment uses an extra adder as unknown for
+    // store-to-load alias filtering (matching d_xaddr's conservative rule), so normal
+    // loads/stores feed st_e directly from registered dc/seg_base fields with zero adders.
+    assign d_lo_unk = d_xaddr || dc.far_jmp || dc.disp_t1 || dc.str_fin
+                   || dc.sel_part || dc.moff != 7'd0 || dc.esp_adj != 6'd0
+                   || dc.uop.desc != 4'd0 || dc.uop.mem.system;
+    assign d_mseg_fast = seg_base[mseg][11:0];
+    assign d_mdisp_fast = dc.str_a ? r_src[11:0] : dc.str_b ? r_dst[11:0]
+                        : stk != fes_i386_pkg::STK_NONE ? st_disp[11:0] : dc.lea_disp[11:0];
+
+    // 4:2 CSA + single 12-bit adder for d_lo (latched into ag_slo).
+    assign d_csa1_s = d_mseg_fast ^ d_mdisp_fast ^ dfwd_base_lo;
+    assign d_csa1_c = {((d_mseg_fast[10:0] & d_mdisp_fast[10:0])
+                       | (d_mseg_fast[10:0] & dfwd_base_lo[10:0])
+                       | (d_mdisp_fast[10:0] & dfwd_base_lo[10:0])), 1'b0};
+    assign d_csa2_s = d_csa1_s ^ d_csa1_c ^ dfwd_idx_lo;
+    assign d_csa2_c = {((d_csa1_s[10:0] & d_csa1_c[10:0])
+                       | (d_csa1_s[10:0] & dfwd_idx_lo[10:0])
+                       | (d_csa1_c[10:0] & dfwd_idx_lo[10:0])), 1'b0};
+    assign d_lo = d_csa2_s + d_csa2_c;
+
+    // Arrival-ordered 6:2 CSA + single 12-bit adder for st_e = d_lo - ag_slo + bytes - 1
+    // = d_mseg_fast + d_mdisp_fast + dfwd_base_lo + dfwd_idx_lo + (~ag_slo) + bytes (mod 4096).
+    logic [11:0] st_neg_slo, st_bytes12;
+    assign st_neg_slo = ~ag_slo;
+    assign st_bytes12 = {8'd0, dc.uop.mem.bytes};
+    assign st_a_s = d_mseg_fast ^ st_neg_slo ^ st_bytes12;
+    assign st_a_c = {((d_mseg_fast[10:0] & st_neg_slo[10:0])
+                     | (d_mseg_fast[10:0] & st_bytes12[10:0])
+                     | (st_neg_slo[10:0] & st_bytes12[10:0])), 1'b0};
+    assign st_b_s = st_a_s ^ st_a_c ^ d_mdisp_fast;
+    assign st_b_c = {((st_a_s[10:0] & st_a_c[10:0])
+                     | (st_a_s[10:0] & d_mdisp_fast[10:0])
+                     | (st_a_c[10:0] & d_mdisp_fast[10:0])), 1'b0};
+    assign st_2_s = st_b_s ^ st_b_c ^ dfwd_base_lo;
+    assign st_2_c = {((st_b_s[10:0] & st_b_c[10:0])
+                     | (st_b_s[10:0] & dfwd_base_lo[10:0])
+                     | (st_b_c[10:0] & dfwd_base_lo[10:0])), 1'b0};
+    assign st_3_s = st_2_s ^ st_2_c ^ dfwd_idx_lo;
+    assign st_3_c = {((st_2_s[10:0] & st_2_c[10:0])
+                     | (st_2_s[10:0] & dfwd_idx_lo[10:0])
+                     | (st_2_c[10:0] & dfwd_idx_lo[10:0])), 1'b0};
+    assign st_e = st_3_s + st_3_c;
     assign st_span = dc.uop.mem.bytes + ag_sbytes - 4'd2;
-    assign st_near = late != 2'd0 || !ag_slo_ok || d_xaddr || st_e[11:4] == 8'd0 && st_e[3:0] <= st_span;
+    assign st_near = late != 2'd0 || !ag_slo_ok || d_lo_unk || st_e[11:4] == 8'd0 && st_e[3:0] <= st_span;
     always_ff @(posedge clk) if (!freeze) begin
         ag_slo <= d_lo;
-        ag_slo_ok <= late == 2'd0 && !d_xaddr;
+        ag_slo_ok <= late == 2'd0 && !d_lo_unk;
         ag_sbytes <= dc.uop.mem.bytes;
     end
     // A system register as src2's value (decoded_t b_sys). LAR's kin take
@@ -2937,8 +3081,11 @@ module fes_i386_cpu #(
             ex_flags_q <= FLW'(flags_keep);
         end
         if (!freeze) begin
-            wb_rlin <= ex_pt && !ex_out.taken ? ex_fall : ex_out.target;
-            wb_reip <= ex_pt && !ex_out.taken ? ex_s.eip_next : ex_out.target_eip;
+            // wb_rlin and wb_reip are used only when !wb_faulted, so ex_out.taken
+            // equals ex_taken and ex_pt equals ex_s.pt; drop the CS-limit fault
+            // comparator from this register mux.
+            wb_rlin <= ex_s.pt && !ex_taken ? ex_fall : ex_out.target;
+            wb_reip <= ex_s.pt && !ex_taken ? ex_s.eip_next : ex_out.target_eip;
             wb_fall <= ex_fall;
         end
         if (reset || wb_flush) begin

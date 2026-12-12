@@ -9,7 +9,7 @@ import (
 )
 
 type nativeCaptureRuntime interface {
-	runtimeInputObserver
+	runtimeStatusObserver
 	NativeCapture(context.Context, protocol.NativeCaptureRequest, string, string) (protocol.NativeCaptureResult, *protocol.APIError)
 }
 

@@ -48,6 +48,8 @@ struct De25HdmiPrShellBundle {
 	std::string root_qdb_sha256;
 	std::string interface_sha256;
 	std::string clock_reset_sha256;
+	bool signed_bundle = false;
+	std::string signature_key_id;
 	Artifact shell;
 	std::string shell_sha256;
 	std::uint64_t shell_size = 0;
@@ -66,6 +68,18 @@ struct De25HdmiPrShellBundle {
 // exact SHA-256 digests for `shell.core.rbf` and all declared persona RBFs.
 Error OpenDe25HdmiPrShellBundle(const std::string& directory,
 	std::unique_ptr<De25HdmiPrShellBundle>* out);
+
+// Trusted-root admission variant for daemon operation: confines `directory`
+// inside `trusted_roots` without following symlinks and optionally checks
+// exact `expected_package_id` (64 lowercase hex).
+Error OpenDe25HdmiPrShellBundle(const std::vector<std::string>& trusted_roots,
+	const std::string& directory, const std::string& expected_package_id,
+	std::unique_ptr<De25HdmiPrShellBundle>* out);
+
+// Probes `<root>/<package_id>` across `trusted_roots` in order with O_NOFOLLOW
+// and returns the first existing directory path for trusted-root admission.
+Error ResolveDe25HdmiPrShellBundlePath(const std::vector<std::string>& trusted_roots,
+	const std::string& package_id, std::string* resolved_path);
 
 } // namespace native
 } // namespace mister

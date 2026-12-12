@@ -150,3 +150,38 @@ func TestNativeConfigHasNoMainSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadAgentConfigHdmiPrShellTrustPolicy(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	base := "listen_address = \"127.0.0.1:18182\"\ntoken = \"test-token\"\n"
+
+	badReqSig := filepath.Join(dir, "req-nokeys.toml")
+	if err := os.WriteFile(badReqSig, []byte(base+"hdmi_pr_shell_require_signature = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agentconfig.Load(badReqSig); err == nil {
+		t.Fatal("require_signature without trust keys must fail")
+	}
+
+	badKey := filepath.Join(dir, "badkey.toml")
+	if err := os.WriteFile(badKey, []byte(base+"hdmi_pr_shell_trust_keys = [\"not-a-key\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agentconfig.Load(badKey); err == nil {
+		t.Fatal("malformed trust key must fail")
+	}
+
+	good := filepath.Join(dir, "good.toml")
+	keyHex := strings.Repeat("ab", 32)
+	if err := os.WriteFile(good, []byte(base+"hdmi_pr_shell_require_signature = true\nhdmi_pr_shell_trust_keys = [\""+keyHex+"\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := agentconfig.Load(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.HdmiPrShellRequireSignature || len(cfg.HdmiPrShellTrustKeys) != 1 || cfg.HdmiPrShellTrustKeys[0] != keyHex {
+		t.Fatalf("unexpected trust policy config: %+v", cfg)
+	}
+}

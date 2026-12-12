@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -203,6 +204,106 @@ class ProducerUnitTests(unittest.TestCase):
             os.chmod(extra / 'rogue.txt', 0o444)
             with self.assertRaisesRegex(BuildError, 'file set differs'):
                 producer.verify_bundle(extra)
+
+    def test_sign_and_pack_archive_roundtrip_and_refusals(self):
+        if shutil.which('openssl') is None:
+            self.skipTest('openssl unavailable')
+        identities = {k: 'Version 26.3.0 sha256:' + 'b' * 64 for k in ('quartus', 'qsys', 'ipgenerate', 'pfg')}
+        execution = {'version': 2, 'toolchain': 'quartus'}
+        rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=MISTEROSS, text=True).strip()
+        personas = ('idle', 'zx81')
+        record = producer.create_build_record(MISTEROSS, 'https://github.com/fes-system/fes.git', rev,
+                                              identities, execution, personas=personas)
+        bid = build_identity(record)
+        cid = producer.control_build_id_for(bid)
+        pof_hash = 'd' * 64
+        signoff = producer.signoff_check(_fake_revisions(personas, pof_hash=pof_hash), personas)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            shell_rbf = root / 'src-shell.rbf'
+            shell_rbf.write_bytes(b'synthetic-shell-core-rbf')
+            prbfs = {}
+            for pid in personas:
+                p = root / f'src-{pid}.rbf'
+                p.write_bytes(f'synthetic-{pid}-rbf'.encode())
+                prbfs[pid] = p
+            dest = root / 'sealed-bundle'
+            producer.export_bundle(
+                dest,
+                record_bytes=record,
+                signoff=signoff,
+                shell_rbf=shell_rbf,
+                persona_rbfs=prbfs,
+                root_qdb_sha256='e' * 64,
+                pof0={'region_id': producer.EXPECTED_REGION_ID, 'hash': pof_hash},
+                control_build_id=cid,
+                personas=personas,
+            )
+
+            priv1 = root / 'key1.pem'
+            pub1 = root / 'key1.pub.pem'
+            priv2 = root / 'key2.pem'
+            pub2 = root / 'key2.pub.pem'
+            subprocess.run(['openssl', 'genpkey', '-algorithm', 'ED25519', '-out', str(priv1)], check=True)
+            subprocess.run(['openssl', 'pkey', '-in', str(priv1), '-pubout', '-out', str(pub1)], check=True)
+            subprocess.run(['openssl', 'genpkey', '-algorithm', 'ED25519', '-out', str(priv2)], check=True)
+            subprocess.run(['openssl', 'pkey', '-in', str(priv2), '-pubout', '-out', str(pub2)], check=True)
+            _, pub1_hex, key1_id = producer._private_key_pubkey(priv1)
+
+            # Unsigned bundle must fail when require_signature=True or trusted key passed.
+            with self.assertRaisesRegex(BuildError, 'lacks signature.json'):
+                producer.verify_bundle(dest, verify_keys=[pub1], require_signature=True)
+            with self.assertRaisesRegex(BuildError, 'requires at least one --verify-key'):
+                producer.verify_bundle(dest, require_signature=True)
+
+            signed_dir = root / 'signed-bundle'
+            producer.sign_bundle(dest, signed_dir, priv1)
+            verified_manifest = producer.verify_bundle(signed_dir, verify_keys=[pub1], require_signature=True)
+            self.assertEqual(verified_manifest['control_build_id'], cid)
+            verified_hex = producer.verify_bundle(signed_dir, verify_keys=[pub1_hex], require_signature=True)
+            self.assertEqual(verified_hex['package_id'], verified_manifest['package_id'])
+            sig_doc = json.loads((signed_dir / 'signature.json').read_text())
+            self.assertEqual(sig_doc['key_id'], key1_id)
+
+            # Wrong key must fail.
+            with self.assertRaisesRegex(BuildError, 'not in trusted keys'):
+                producer.verify_bundle(signed_dir, verify_keys=[pub2], require_signature=True)
+
+            # Deterministic .fhshell packing + verification.
+            arc1 = root / 'shell-1.fhshell'
+            arc2 = root / 'shell-2.fhshell'
+            producer.pack_archive(dest, arc1, signing_key=priv1)
+            producer.pack_archive(dest, arc2, signing_key=priv1)
+            self.assertEqual(arc1.read_bytes(), arc2.read_bytes())
+            self.assertEqual(
+                producer.verify_archive(arc1, verify_keys=[pub1_hex], require_signature=True)['package_id'],
+                verified_manifest['package_id'],
+            )
+            with self.assertRaisesRegex(BuildError, 'not in trusted keys'):
+                producer.verify_archive(arc1, verify_keys=[pub2], require_signature=True)
+
+            # Tampered signature or metadata must fail.
+            bad_sig_dir = root / 'bad-sig'
+            shutil.copytree(signed_dir, bad_sig_dir)
+            sig_file = bad_sig_dir / 'signature.json'
+            os.chmod(sig_file, 0o644)
+            bad_doc = json.loads(sig_file.read_text())
+            bad_doc['package_id'] = 'f' * 64
+            sig_file.write_text(json.dumps(bad_doc, indent=2, sort_keys=True) + '\n')
+            os.chmod(sig_file, 0o444)
+            with self.assertRaisesRegex(BuildError, 'signature.json metadata or digest bindings differ'):
+                producer.verify_bundle(bad_sig_dir)
+
+            # Archive member traversal or non-regular file must fail.
+            bad_arc = root / 'traversal.fhshell'
+            with tarfile.open(bad_arc, 'w', format=tarfile.USTAR_FORMAT) as tf:
+                sym = tarfile.TarInfo(name='evil')
+                sym.type = tarfile.SYMTYPE
+                sym.linkname = '/etc/passwd'
+                tf.addfile(sym)
+            with self.assertRaisesRegex(BuildError, 'not a regular file'):
+                producer.verify_archive(bad_arc)
 
     def test_promoted_shell_rtl_passes_verilator_lint(self):
         if shutil.which('verilator') is None:

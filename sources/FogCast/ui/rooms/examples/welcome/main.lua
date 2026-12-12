@@ -58,10 +58,13 @@ function draw()
   local compact = room.height < 600
   local big = compact and 28 or (room.height >= 648 and 40 or 34)
   local body = compact and 17 or (room.height >= 648 and 24 or 21)
-  gfx.text("Welcome to FES", m, y, { size = big, bold = true, color = C.text })
+  local text_bg = F.ink(C.text, C.background)
+  local sec_bg = F.ink(C.secondary, C.background, true)
+  local text_raised = F.ink(C.text, C.raised)
+  gfx.text("Welcome to FES", m, y, { size = big, bold = true, color = text_bg })
   y = y + math.floor(big * 1.5)
   local intro = compact and "Classic home and personal computers, rebuilt in this kit." or "FES turns this kit into classic home and personal computers, rebuilt in its chip."
-  y = S.text(intro, m, y, left_w, body, C.text)
+  y = S.text(intro, m, y, left_w, body, text_bg)
   y = y + (compact and 8 or 12)
   local note = compact and "Some computers include firmware. Others and your games need your own files. No network or computer is needed to start." or "Some computers have their built-in software (firmware) included. For the others, and for your games, you use your own files. You don't need a network or a computer to start."
   local note_size = compact and 14 or body - 4
@@ -70,13 +73,13 @@ function draw()
   local note_h = #lines * math.floor(note_size * 1.35) + (compact and 16 or 24)
   gfx.rect(m, y, left_w, note_h, C.raised)
   F.outline(m, y, left_w, note_h, 2, C.divider)
-  S.text(note, m + pad, y + (compact and 8 or 12), left_w - pad * 2, note_size, C.text)
+  S.text(note, m + pad, y + (compact and 8 or 12), left_w - pad * 2, note_size, text_raised)
   y = y + note_h + (compact and 8 or 14)
   local hint = focus == 2 and SKIP or NEXT
   if compact then
     hint = focus == 2 and "Skip goes straight to Home. Finish setup there or run it again from Settings." or "Continue to see which computers are ready."
   end
-  S.text(hint, m, y, left_w, note_size, C.secondary)
+  S.text(hint, m, y, left_w, note_size, sec_bg)
 
   -- The six default families, two columns, each name outside its mark.
   -- Other experimental cores do not become part of the introduction when
@@ -95,7 +98,7 @@ function draw()
     local cx = gx + ((i - 1) % 2) * (cell_w + gap)
     local cy = lay.top + math.floor((i - 1) / 2) * (cell_h + gap)
     F.plain_mark(f, cx, cy, cell_w, mark_h)
-    gfx.text(f.label, cx, cy + mark_h + 6, { size = name, bold = true, color = C.text, max_w = cell_w })
+    gfx.text(f.label, cx, cy + mark_h + 6, { size = name, bold = true, color = text_bg, max_w = cell_w })
   end
 
   S.buttons(m, lay.bottom - 24 - 48, BUTTONS, focus)

@@ -133,12 +133,12 @@ func newScaleServices(cores []corecatalog.CoreV2) *scaleServices {
 	return s
 }
 
-func (s *scaleServices) QueryWindow(_ context.Context, q GameWindowQuery) (GameWindowPage, error) {
+func (s *scaleServices) QueryWindow(ctx context.Context, q GameWindowQuery) (GameWindowPage, error) {
 	s.windowMu.Lock()
 	s.windows++
 	s.windowMu.Unlock()
 	if !q.ByGame {
-		return GameWindowPage{}, fmt.Errorf("the scale host serves only the by-game window")
+		return fallbackQueryWindow(ctx, &s.fakeServices, q, 1<<20)
 	}
 	wanted := map[string]bool{}
 	for _, id := range q.Query.CoreIDs {
@@ -386,17 +386,17 @@ func TestHomeAtScale(t *testing.T) {
 }
 
 // TestSystemViewAtScale opens the system view on the fixture's largest
-// family (2,500 titles on one model, past the 2,000-row read) and on a
+// family (2,517 titles on one model, more than one library read holds) and on a
 // console with a MiSTer port, scrolls its games to the end, changes model
 // and opens About, holding the worst callbacks under ceilings.
 func TestSystemViewAtScale(t *testing.T) {
 	ceilings := map[string]uint64{
 		"main":     17800, // 14211
 		"load":     2050,  // 1622
-		"async":    4250,  // 3386: the first rows of the library answer
-		"update":   5900,  // 4735: 64 library rows a frame
-		"draw":     11500, // 9228
-		"on_input": 950,   // 760
+		"async":    850,   // 661: a window of 50 titles
+		"update":   40,    // 13
+		"draw":     11500, // 9192
+		"on_input": 960,   // 766
 	}
 	for _, size := range [][2]int{{1280, 720}, {1024, 600}} {
 		for _, core := range []string{scaleBigCore, "scale.con-60"} {
@@ -410,9 +410,15 @@ func TestSystemViewAtScale(t *testing.T) {
 				if err := r.Load(); err != nil {
 					t.Fatal(err)
 				}
-				stepUntil(t, r, func(f Frame) bool { w.take(); return coreScreenSettled(f) && frameHas(f, "in your library") })
+				want := map[string]string{scaleBigCore: "2517 in your library"}[core]
+				if want == "" {
+					want = " in your library"
+				}
+				stepUntil(t, r, func(f Frame) bool { w.take(); return coreScreenSettled(f) && frameHas(f, want) })
 				w.phase = "games"
-				for i := 0; i < 2100; i++ {
+				r.Input("down")
+				r.Input("down")
+				for i := 0; i < 2600; i++ {
 					r.Input("down")
 					r.Step(time.Now())
 					w.take()

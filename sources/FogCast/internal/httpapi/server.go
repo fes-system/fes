@@ -102,6 +102,15 @@ func New(controller Controller, token string, version string, logger *slog.Logge
 		}
 		registerCorePackageRoutes(mux, token, settings.corePackages, settings.corePackageInspect, protected)
 	}
+	if settings.hdmiPrShellStoreEnabled {
+		activeShell := func() string {
+			if tracker, ok := controller.(interface{ ActiveHdmiPrShellPackageID() string }); ok {
+				return tracker.ActiveHdmiPrShellPackageID()
+			}
+			return ""
+		}
+		registerHdmiPrShellStoreRoutes(mux, token, settings.hdmiPrShellStore, activeShell)
+	}
 	if settings.content != nil {
 		registerContentRoutes(mux, token, settings.content)
 	}
@@ -491,11 +500,9 @@ func statusForError(code protocol.ErrorCode) int {
 		return http.StatusBadRequest
 	case protocol.CodeUnauthorized:
 		return http.StatusUnauthorized
-	case protocol.CodeROMNotFound:
+	case protocol.CodeROMNotFound, protocol.CodeContentNotCached, protocol.CodeHdmiPrShellNotFound:
 		return http.StatusNotFound
-	case protocol.CodeContentNotCached:
-		return http.StatusNotFound
-	case protocol.CodeBusy, protocol.CodeStaleRevision, protocol.CodeIncompatibleData, protocol.CodeCorruptData:
+	case protocol.CodeBusy, protocol.CodeStaleRevision, protocol.CodeIncompatibleData, protocol.CodeCorruptData, protocol.CodeHdmiPrShellSelected, protocol.CodeHdmiPrShellInUse:
 		return http.StatusConflict
 	case protocol.CodeUnsupportedSystem, protocol.CodeUnsupportedOperation, protocol.CodeInvalidROMPath, protocol.CodeSourceUnavailable, protocol.CodeInvalidArchive, protocol.CodeDigestMismatch:
 		return http.StatusUnprocessableEntity
@@ -503,7 +510,7 @@ func statusForError(code protocol.ErrorCode) int {
 		return http.StatusBadRequest
 	case protocol.CodeCacheFull:
 		return http.StatusInsufficientStorage
-	case protocol.CodeMiSTerUnavailable, protocol.CodeCoreTimeout:
+	case protocol.CodeMiSTerUnavailable, protocol.CodeCoreTimeout, protocol.CodeHdmiPrShellStoreUnavailable:
 		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
