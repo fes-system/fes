@@ -276,6 +276,17 @@ def _unverified_mutation(run_dir: str | None) -> str:
     return ""
 
 
+def _explicitly_unmutated(run_dir: str | None) -> bool:
+    """True only when ``DE25_RUN_DIR/state.json`` explicitly records ``mutated: false``."""
+    if not run_dir:
+        return False
+    try:
+        state = json.loads((Path(run_dir) / "state.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(state, dict) and state.get("mutated") is False
+
+
 def _release_text(board: dict, name: str, rc, end: str) -> str:
     """Ledger entry written when a pool job exits. FREE only when nothing is left unrestored."""
     last = _last_heading(board["status"])
@@ -283,13 +294,16 @@ def _release_text(board: dict, name: str, rc, end: str) -> str:
         return ""  # the runner already marked the kit; never write FREE over it
     if _heading_free(board, last):
         return ""  # the child runner already verified restore and released FREE
+    run_dir = os.environ.get("DE25_RUN_DIR")
     reason = ""
     if rc is None:
         reason = "pool interrupted before the child exited"
     elif rc == 75:
         reason = "child exited rc=75 (runner reports no verified restore)"
-    else:
-        reason = _unverified_mutation(os.environ.get("DE25_RUN_DIR"))
+    elif unverified := _unverified_mutation(run_dir):
+        reason = unverified
+    elif rc != 0 and not _explicitly_unmutated(run_dir):
+        reason = "child exited non-zero without verified restore or explicit no-mutation state"
     if reason:
         return (f"\n## KIT D25 RESTORE_INCOMPLETE \u2014 {board['kit_id']}; de25-pool-run ended {end} rc={rc}; "
                 f"{reason}. Needs a human restore check before the kit is FREE.\n")

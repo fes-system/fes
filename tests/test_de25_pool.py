@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
 import fcntl
+import json
 import os
 from pathlib import Path
 import signal
@@ -274,7 +275,27 @@ class De25PoolQueueTests(unittest.TestCase):
             board["status"].write_text(
                 "## KIT D25 IN USE (TRWU8CBL) — owner de25-pool-run\n"
             )
-            self.assertIn("KIT D25 FREE (baseline verified)", pool._release_text(board, "TRWU8CBL", 0, "now"))
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("DE25_RUN_DIR", None)
+                self.assertIn("KIT D25 FREE (baseline verified)", pool._release_text(board, "TRWU8CBL", 0, "now"))
+                self.assertIn("KIT D25 RESTORE_INCOMPLETE", pool._release_text(board, "TRWU8CBL", 1, "now"))
+
+            board["status"].write_text(
+                "## KIT D25 FREE (baseline verified) — released after rc=1 cleanup\n"
+            )
+            self.assertEqual(pool._release_text(board, "TRWU8CBL", 1, "now"), "")
+
+            board["status"].write_text(
+                "## KIT D25 IN USE (TRWU8CBL) — owner de25-pool-run\n"
+            )
+            run_dir = root / "child-run"
+            run_dir.mkdir()
+            with patch.dict(os.environ, {"DE25_RUN_DIR": str(run_dir)}):
+                (run_dir / "state.json").write_text(json.dumps({"mutated": False}))
+                self.assertIn("KIT D25 FREE (baseline verified)", pool._release_text(board, "TRWU8CBL", 3, "now"))
+
+                (run_dir / "state.json").write_text(json.dumps({"mutated": True}))
+                self.assertIn("KIT D25 RESTORE_INCOMPLETE", pool._release_text(board, "TRWU8CBL", 0, "now"))
 
 
 if __name__ == "__main__":
