@@ -174,7 +174,6 @@ module pcp5_system_exec (
     // sixteen or more bytes on leaves no successor here.
     wire [3:0] step_one = flat_fp ? flat_fp_length : head_length;
     wire [4:0] step_two = {1'b0,step_one} + {1'b0,live_lengths[step_one]};
-    wire [3:0] step = flat_pair ? step_two[3:0] : step_one;
     wire head_ends_line = front_matches && head_count == arriving_count;
     wire join_head = insn_arriving_ahead && head_ends_line && head_count != 5'd16;
     wire join_next = insn_arriving_ahead && head_ends_line;
@@ -302,6 +301,81 @@ module pcp5_system_exec (
 `endif
     wire [32:0] to_resume_end = {1'b0,cs_limit} - {1'b0,handoff_pc};
     wire [4:0] resume_room = to_resume_end[32] ? 5'd0 : |to_resume_end[31:4] ? 5'd16 : to_resume_end[4:0] + 5'd1;
+    // The head as decode leaves it. Decode's finish and pair are the last
+    // signals of the clock: every other term picks among the candidates
+    // first, and those two select one at the head registers. A packet
+    // that starts without finishing holds the head.
+    typedef struct packed {
+        logic valid;
+        logic [31:0] eip;
+        logic [127:0] bytes;
+        logic [4:0] count, room;
+        logic [3:0] length;
+        pcp5_fp_geometry_pkg::geometry_t fp_geometry;
+    } head_t;
+    wire head_t head_now = '{valid: head_valid, eip: head_eip, bytes: head_bytes, count: head_count,
+                             room: head_room, length: head_length, fp_geometry: head_fp_geometry};
+    wire front_lost = front_block || fetch_invalidate;
+    (* keep *) head_t head_pair, head_single, head_idle;
+    always_comb begin
+        head_pair = head_now;
+        head_single = head_now;
+        head_idle = head_now;
+        if (front_lost) begin
+            head_pair.valid = 0;
+            head_single.valid = 0;
+            if (!front_claimed) head_idle.valid = 0;
+        end else begin
+            // The byte extent and x87 interpretation are one snapshot.
+            head_pair.eip = flat_fetch + 32'(step_two[3:0]);
+            head_pair.valid = !step_two[4] && live_counts[step_two[3:0]] != 0;
+            head_pair.bytes = 128'(insn_window >> {step_two[3:0],3'b000});
+            head_pair.count = live_counts[step_two[3:0]];
+            head_pair.room = live_rooms[step_two[3:0]];
+            head_pair.length = live_lengths[step_two[3:0]];
+            if (STAGE_FP_GEOMETRY) head_pair.fp_geometry = live_fp_geometry[step_two[3:0]];
+            head_single.eip = flat_fetch + 32'(step_one);
+            head_single.room = live_rooms[step_one];
+            if (join_next) begin
+                head_single.valid = 1;
+                head_single.bytes = next_joined_bytes;
+                head_single.count = 5'd16;
+                head_single.length = next_joined_length;
+                if (STAGE_FP_GEOMETRY) head_single.fp_geometry = next_joined_fp_geometry;
+            end else begin
+                head_single.valid = live_counts[step_one] != 0;
+                head_single.bytes = 128'(insn_window >> {step_one,3'b000});
+                head_single.count = live_counts[step_one];
+                head_single.length = live_lengths[step_one];
+                if (STAGE_FP_GEOMETRY) head_single.fp_geometry = live_fp_geometry[step_one];
+            end
+            // With no packet starting on this clock.
+            if (!front_claimed && insn_arriving_head) begin
+                head_idle.valid = 1;
+                head_idle.eip = flat_fetch;
+                head_idle.bytes = arriving_bytes;
+                head_idle.count = arriving_count;
+                head_idle.room = live_rooms[0];
+                head_idle.length = arriving_length;
+                if (STAGE_FP_GEOMETRY) head_idle.fp_geometry = arriving_fp_geometry;
+            end else if (!front_claimed && join_head) begin
+                head_idle.bytes = joined_bytes;
+                head_idle.count = 5'd16;
+                head_idle.length = joined_length;
+                if (STAGE_FP_GEOMETRY) head_idle.fp_geometry = joined_fp_geometry;
+            end else if (!front_claimed && (!front_matches || head_count != live_counts[0])) begin
+                // Not at pc, or the window has since fetched more of it.
+                head_idle.valid = live_counts[0] != 0;
+                head_idle.eip = flat_fetch;
+                head_idle.bytes = insn_window[127:0];
+                head_idle.count = live_counts[0];
+                head_idle.room = live_rooms[0];
+                head_idle.length = live_lengths[0];
+                if (STAGE_FP_GEOMETRY) head_idle.fp_geometry = live_fp_geometry[0];
+            end
+        end
+    end
+    wire head_t head_next = flat_finish ? (flat_pair ? head_pair : head_single) : head_idle;
     always_ff @(posedge clk) begin
         if (reset || reclaim || (!flat_active && !resume_head)) begin
             head_valid <= 0;
@@ -318,55 +392,16 @@ module pcp5_system_exec (
         end else begin
             if (flat_finish) front_claimed <= 0;
             else if (flat_start) front_claimed <= 1;
-            if (front_block || fetch_invalidate) begin
-                if (!front_claimed || flat_finish) head_valid <= 0;
-            end else if (flat_finish) begin
-                head_eip <= flat_fetch + 32'(step);
-                // The byte extent and x87 interpretation are one snapshot.
-                if (flat_pair) begin
-                    head_valid <= !step_two[4] && live_counts[step_two[3:0]] != 0;
-                    head_bytes <= 128'(insn_window >> {step_two[3:0],3'b000});
-                    head_count <= live_counts[step_two[3:0]];
-                    head_room <= live_rooms[step_two[3:0]];
-                    head_length <= live_lengths[step_two[3:0]];
-                    if (STAGE_FP_GEOMETRY) head_fp_geometry <= live_fp_geometry[step_two[3:0]];
-                end else if (join_next) begin
-                    head_valid <= 1;
-                    head_bytes <= next_joined_bytes;
-                    head_count <= 5'd16;
-                    head_room <= live_rooms[step_one];
-                    head_length <= next_joined_length;
-                    if (STAGE_FP_GEOMETRY) head_fp_geometry <= next_joined_fp_geometry;
-                end else begin
-                    head_valid <= live_counts[step_one] != 0;
-                    head_bytes <= 128'(insn_window >> {step_one,3'b000});
-                    head_count <= live_counts[step_one];
-                    head_room <= live_rooms[step_one];
-                    head_length <= live_lengths[step_one];
-                    if (STAGE_FP_GEOMETRY) head_fp_geometry <= live_fp_geometry[step_one];
-                end
-            end else if (!front_claimed && !flat_start && insn_arriving_head) begin
-                head_valid <= 1;
-                head_eip <= flat_fetch;
-                head_bytes <= arriving_bytes;
-                head_count <= arriving_count;
-                head_room <= live_rooms[0];
-                head_length <= arriving_length;
-                if (STAGE_FP_GEOMETRY) head_fp_geometry <= arriving_fp_geometry;
-            end else if (!front_claimed && !flat_start && join_head) begin
-                head_bytes <= joined_bytes;
-                head_count <= 5'd16;
-                head_length <= joined_length;
-                if (STAGE_FP_GEOMETRY) head_fp_geometry <= joined_fp_geometry;
-            end else if (!front_claimed && !flat_start && (!front_matches || head_count != live_counts[0])) begin
-                // Not at pc, or the window has since fetched more of it.
-                head_valid <= live_counts[0] != 0;
-                head_eip <= flat_fetch;
-                head_bytes <= insn_window[127:0];
-                head_count <= live_counts[0];
-                head_room <= live_rooms[0];
-                head_length <= live_lengths[0];
-                if (STAGE_FP_GEOMETRY) head_fp_geometry <= live_fp_geometry[0];
+            if (flat_finish || !flat_start) begin
+                head_valid <= head_next.valid;
+                head_eip <= head_next.eip;
+                head_bytes <= head_next.bytes;
+                head_count <= head_next.count;
+                head_room <= head_next.room;
+                head_length <= head_next.length;
+                if (STAGE_FP_GEOMETRY) head_fp_geometry <= head_next.fp_geometry;
+            end else if (front_lost && !front_claimed) begin
+                head_valid <= 0;
             end
         end
     end
@@ -416,12 +451,10 @@ module pcp5_system_exec (
     assign mem_user = flat_active ? cs[1:0]==3 : boot_mem_user;
     assign mem_addr = flat_active ? ds_base + flat_addr : boot_addr;
     logic flat_announce;
-    logic [31:0] flat_announce_addr;
     assign mem_announce = flat_active && flat_announce;
     // Two offsets share a line only if the segment base keeps its alignment.
     logic flat_announce_pair;
     assign mem_announce_pair = flat_announce_pair && ds_base[3:0] == 0;
-    assign mem_announce_addr = ds_base + flat_announce_addr;
     assign mem_wdata = flat_active ? flat_wdata : boot_wdata;
     assign mem_be = flat_active ? flat_be : boot_be;
     wire unhandled_fp_exception = (flat_fp_unavailable || flat_fp_error_wait) && !protected_irq_enable;
@@ -561,10 +594,9 @@ module pcp5_system_exec (
         .insn_count(allow_fast_head && !shadow_packet ? fast_count : 5'd0),.fp_decode_count,
         .packet_admit(front_visible && allow_fast_head && !shadow_packet),.fetch_required(flat_need),.fetch_target_valid(flat_target_valid),.fetch_target,.pc(flat_fetch),.commit_pc(flat_commit),
         .mem_valid(flat_mem),.mem_write(flat_store),.mem_write_intent(flat_write_intent),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
-.mem_announce(flat_announce),.mem_announce_void,.mem_announce_write,.mem_announce_write_intent,.mem_announce_addr(flat_announce_addr),.mem_announce_be,
+.mem_announce(flat_announce),.mem_announce_void,.mem_announce_write,.mem_announce_write_intent,.announce_base(ds_base),.mem_announce_addr,.mem_announce_be,
         .mem_announce_pair(flat_announce_pair),.mem_announce_second,.mem_second_wdata,.mem_pair_done,.mem_second_rdata,
-        .mem_ready(mem_ready || bounded_operand_fault),.mem_fault(mem_fault || bounded_operand_fault),
-        .mem_late_ready(mem_late_ready || bounded_operand_fault),.mem_late_rdata,
+        .mem_ready,.mem_fault,.mem_late_ready,.mem_late_rdata,.mem_bounded_fault(bounded_operand_fault),
         .mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),
         .retire_pc0(),.retire_pc1(),.eflags,.debug_reg,.debug_data,.fp_busy(fast_fp_busy),.wide_operand_active,.fp_st0_valid(),.fp_st0(),
         .fp_status(),.fp_control(),.bounded_offset,.bounded_size,.fp_mem_ss,.fp_mem_valid,

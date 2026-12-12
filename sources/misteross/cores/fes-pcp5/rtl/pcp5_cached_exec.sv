@@ -54,7 +54,7 @@ module pcp5_cached_exec (
         .pc,.commit_pc(),.mem_valid(data_valid),.mem_write(data_write),.mem_write_intent(),.mem_addr(data_addr),.mem_wdata(data_wdata),
         .mem_be(data_be),.mem_span(),.mem_announce(),.mem_announce_void(),.mem_announce_write(),.mem_announce_write_intent(),.mem_announce_addr(),.mem_announce_be(),
         .mem_announce_pair(),.mem_announce_second(),.mem_second_wdata(),.mem_pair_done(1'b0),.mem_second_rdata(32'd0),
-        .mem_ready(data_ready),.mem_fault(1'b0),.mem_rdata(data_rdata),.mem_late_ready(data_ready),.mem_late_rdata(data_rdata),
+        .mem_ready(data_ready),.mem_fault(1'b0),.mem_bounded_fault(1'b0),.announce_base(32'd0),.mem_rdata(data_rdata),.mem_late_ready(data_ready),.mem_late_rdata(data_rdata),
         .stopped,.stop_reason,.retire_count,.retire_pc0,.retire_pc1,.eflags(),.debug_reg(3'd0),.debug_data(),
         .fp_busy,.wide_operand_active(),.fp_st0_valid(),.fp_st0(),.fp_status(),.fp_control()
     );

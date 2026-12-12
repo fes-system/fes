@@ -9,6 +9,9 @@ module pcp5_uv #(
     parameter bit REGISTERED_U_LENGTH = 0,
     // The owner of the scalar port raises issue_hold on every clock it may
     // redirect or write through that port, so decode need not look at either.
+    // It also offers no bytes (insn_count 0) on any clock it writes through
+    // the port without holding or advances pc externally, so decode need not
+    // look at advance_external.
     parameter bit HELD_BY_OWNER = 0
 ) (
     input wire clk, reset, redirect_valid, advance_external, pair_enable,
@@ -51,6 +54,9 @@ module pcp5_uv #(
     // The announcing packet is entering behind a branch that resolves the
     // other way on this clock, so its transfer will never be requested.
     output logic announce_void,
+    // announce_addr includes announce_base, the owner's data segment base,
+    // added before the carry chain of a decoded address.
+    input wire [31:0] announce_base,
     output logic [31:0] announce_addr,
     output logic [3:0] announce_be,
     // The announced transfer has a second of its kind in the same
@@ -614,10 +620,22 @@ module pcp5_uv #(
     for (genvar r=0; r<8; r++) begin : agu_read
         assign agu_gpr[r] = r == 4 ? d_esp : gpr[r];
     end
-    function automatic logic [31:0] agu(input decoded_t d);
-        return (d.base_used ? agu_gpr[d.base] : 0) +
-               (d.index_used ? agu_gpr[d.index] << d.scale : 0) + d.displacement;
+    // Base, scaled index and displacement compress to two addends before
+    // one carry chain.
+    typedef struct packed {
+        logic [31:0] sum, carry;
+    } agu_terms_t;
+    function automatic agu_terms_t compress(input logic [31:0] a, b, c);
+        agu_terms_t t;
+        t.sum = a ^ b ^ c;
+        t.carry = ((a & b) | (a & c) | (b & c)) << 1;
+        return t;
     endfunction
+    function automatic agu_terms_t agu(input decoded_t d);
+        return compress(d.base_used ? agu_gpr[d.base] : 0,
+                        d.index_used ? agu_gpr[d.index] << d.scale : 0, d.displacement);
+    endfunction
+    agu_terms_t u_terms, v_terms, announce_terms;
     function automatic logic in_line(input decoded_t d, input logic [3:0] offset);
         return (d.byte_size || d.byte_src) || ((d.word_size || d.word_src) ? offset != 15 : offset <= 12);
     endfunction
@@ -701,8 +719,10 @@ module pcp5_uv #(
         vd = reg_id(v.dst, v.byte_size);
         vpc = pc + {28'b0,u.len};
         v_fallthrough = vpc + {28'b0,v.len};
-        u_addr = agu(u);
-        v_addr = agu(v);
+        u_terms = agu(u);
+        v_terms = agu(v);
+        u_addr = u_terms.sum + u_terms.carry;
+        v_addr = v_terms.sum + v_terms.carry;
         // Intervals may cross the 32-bit wrap. With one store, either region's
         // first byte is inside the other iff these unsigned differences overlap.
         patches_v = u.memory && u.store &&
@@ -757,7 +777,7 @@ module pcp5_uv #(
         reads = (u.memory ? address_reads(u) | (u.pushm ? 8'h10 : 8'd0) : 8'd0) |
                 (memory_in_v ? address_reads(v) : 8'd0);
         hazard = x_valid && !x_wrong && |(x_writes & reads);
-        issue = !reset && !held && !advance_external && !stopped &&
+        issue = !reset && !held && (HELD_BY_OWNER || !advance_external) && !stopped &&
                 {1'b0,u.len} <= insn_count && u.supported && !hazard &&
                 (!x_valid || x_wrong || (x_issue_done && !x_control));
         // The second load's address must be final.
@@ -879,7 +899,10 @@ module pcp5_uv #(
         announce_void = mispredict;
         announce_write = announce_held || (dm.store && !dm.pushm);
         announce_write_intent = !announce_held && u.rmw;
-        announce_addr = x_gap ? x_addr : x_push_read ? x_esp : u.memory ? u_addr : v_addr;
+        announce_terms = u.memory ? u_terms : v_terms;
+        announce_terms = compress(announce_terms.sum, announce_terms.carry, announce_base);
+        announce_addr = x_gap || x_push_read ? (x_gap ? x_addr : x_esp) + announce_base :
+                        announce_terms.sum + announce_terms.carry;
         announce_be = x_gap ? mem_be : x_push_read ? 4'b1111 : (dm.byte_size || dm.byte_src) ? 4'b0001 :
                       (dm.word_src || dm.word_size) ? 4'b0011 : 4'b1111;
         announce_pair = enter_announce && dual;
@@ -1053,7 +1076,9 @@ module pcp5_uv #(
         // pc holds at a return or indirect transfer until it commits, so the
         // head decode shows is that packet's own and the pipes never refuse it.
         assert (!(x_valid && x_control && !x_wrong) || pc == x_pc);
-        assert (!HELD_BY_OWNER || issue_hold || !(redirect_valid || port_busy));
+        assert (!HELD_BY_OWNER || issue_hold || !redirect_valid);
+        assert (!HELD_BY_OWNER || issue_hold || insn_count == 0 || !port_busy);
+        assert (!HELD_BY_OWNER || insn_count == 0 || !advance_external);
     end
 `endif
 endmodule
