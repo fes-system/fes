@@ -1,10 +1,10 @@
 # Dreamcast on DE25 · 12 December 2026
 
-[Combined source](https://github.com/fes-system/fes/commit/f80c73c79ea1993d9c6d0fc15d6d81fb1b5028cd) · [Changes since the Holly build](https://github.com/fes-system/fes/compare/ee2c7ee15...f80c73c79) · [Disc branch input](https://github.com/fes-system/fes/commit/0dffb31d80a2fbd8d7709afb1c650548e20db8e8)
+[Combined source](https://github.com/fes-system/fes/commit/70350b90faa44a5f79d4fc3e43232b121cabea94) · [Changes since the Holly build](https://github.com/fes-system/fes/compare/ee2c7ee15...70350b90f) · [Disc branch input](https://github.com/fes-system/fes/commit/0dffb31d80a2fbd8d7709afb1c650548e20db8e8)
 
 The combined renderer, SH-4 and memory changes cut the measured City Escape interval from **37.819 to 32.451 ms**. All 15 recorded outputs match. The disc changes preserve that gain. The GD-ROM mailbox completed 925 packet requests from four other games. All **99 original captures** across five games rendered, including all 19 previous failures. The 17 additional captures from the disc session also completed. A completed frame can still have visual errors.
 
-**Hardware limit.** At `f80c73c79` Quartus needed **4,710 of 4,680 logic array blocks (LABs)**. Placement stopped 30 blocks over capacity. The WRAM session’s converter trial on the same renderer was 35 over. Neither reached timing analysis or produced a loadable image.
+**Hardware limit.** The corrected texture cache cut the shortfall from 30 logic array blocks (LABs) to **seven**. Quartus needed **4,687 of 4,680 LABs** at `70350b90f`. Placement failed before routing or timing analysis. A separate attempt to store mip operands in block RAM needed 4,741 LABs. Neither produced a loadable image.
 
 ## What is in this branch
 
@@ -19,6 +19,7 @@ Each row adds to the one above it. The PR numbers below identify source changes.
 | [052968d95](https://github.com/fes-system/fes/commit/052968d95) | The first three disc commits through `cc77aebc3`. Q subcode and CD audio transport, indexed and YUV422 texture sampling, packed RGB888, interlaced fields and scanout. |
 | [baede304f](https://github.com/fes-system/fes/commit/baede304f) | Disc changes through `342f92ea7`. Strip culling, reused face colours, texture and vertex alpha, table fog and constant depth for fixed-point overlays. |
 | [f80c73c79](https://github.com/fes-system/fes/commit/f80c73c79) | Disc changes through `0dffb31d8`. Decal and blend modes, cutouts, full-range clamps and sprite visibility. City retains FP32 depth and excludes modifier draws from the sprite row discard. |
+| [70350b90f](https://github.com/fes-system/fes/commit/70350b90faa44a5f79d4fc3e43232b121cabea94) | Shared texture taps, two aligned groups per write and coherent collision retries. The following commit adds regression coverage. |
 
 [#251](https://github.com/fes-system/fes/pull/251) landed on main as [161e2f1bc](https://github.com/fes-system/fes/commit/161e2f1bc). Its PR head is the same one used here. The branch and PR inventory reflects 16:52 UTC. The disc, WRAM and SH-4 sessions continued to work independently after these inputs were selected.
 
@@ -54,8 +55,9 @@ Verilator replay used the same saved input, passive observer, memory schedule an
 | Add disc transport and formats | 6,490,126 | 32.45063 | 201,554 |
 | Add strip and alpha handling | 6,490,126 | 32.45063 | 201,554 |
 | Add decals, cutouts and sprite fixes | 6,490,126 | 32.45063 | 201,554 |
+| Add the corrected texture cache | 6,490,144 | 32.45072 | 201,572 |
 
-The full gap fell **14.20%** versus the control and **9.10%** versus forwarding alone. [#251](https://github.com/fes-system/fes/pull/251) saved 4,680 clocks in this window. Each render visited 307,200 pixels exactly once. The two RGB565 frames, the accepted TA stream, ordered writes, final memories and all other recorded checksums matched across all eight runs. At `baede304f` the board model shared 93 source files byte for byte with the staged DE25 project. Simulation used its own system wrapper, FP models and observer.
+The full gap fell **14.20%** versus the control and **9.10%** versus forwarding alone. [#251](https://github.com/fes-system/fes/pull/251) saved 4,680 clocks in this window. Each render visited 307,200 pixels exactly once. The two RGB565 frames, the accepted TA stream, ordered writes, final memories and all other recorded checksums matched across all nine runs. At `baede304f` the board model shared 93 source files byte for byte with the staged DE25 project. Simulation used its own system wrapper, FP models and observer.
 
 A different workload replayed 58 captured guest calls through the CPU and bus. The measurement ends after the queue drains. Per-call checks covered the retired state, PC sequence, load addresses, queue contents, TA data and writes.
 
@@ -115,7 +117,22 @@ In a standalone `synth -flatten -lut 6` comparison of `fes_holly_modifier_roster
 
 **Wider sample.** Across [all 54 captures with reference video](2026-12-12-dreamcast-city-shadows.csv), the experiment reduced mean error on 38 of the 44 Crazy Taxi captures. The remaining six and all ten Shenmue captures kept identical output. No sampled frame had higher mean error. For Crazy Taxi the average fell from 9.730 to 3.702 levels, at a **34.75% increase in total replay cycles**. Across both games cycles rose from 438,745,426 to 558,199,092 (+27.23%). These counts include a complete scene replay and cannot predict hardware FPS.
 
-The largest proportional increase was Crazy Taxi attract 16, from 6,243,079 to 21,391,776 cycles. Drive 19 rose from 10,895,732 to 30,964,941. Profile the extra work per shadow group in these scenes before integrating the patch. Smaller differences are also visible in the timing, including three byte-identical frames that took additional cycles.
+The largest proportional increase was Crazy Taxi attract 16, from 6,243,079 to 21,391,776 cycles. Drive 19 rose from 10,895,732 to 30,964,941. Smaller differences are also visible in the timing, including three byte-identical frames that took additional cycles.
+
+### Clipping cost in the shadow experiment
+
+In attract 16 the region machine spent 13,186,559 of the 15,148,697 extra cycles waiting for clipping and clipped draws. It sent 7,094 requests for just 28 distinct raw triangles. In drive 19 that state took 19,177,629 of the 20,069,209 additional cycles, with 11,025 requests for 189 geometries.
+
+A separate trial grew the clip cache from eight to 256 slots, still comparing all nine raw words before a hit. It can reuse empty results, one triangle or a pair. It streams longer fans without publishing partial results. A direct comparison with the clipper covered 2,400 synthetic requests with random stalls, resets and slot collisions.
+
+| Replay | Original | Ownership fix | Ownership fix and clip cache |
+| --- | ---: | ---: | ---: |
+| Crazy Taxi attract 16 | 6,243,079 | 21,391,776 | 9,208,715 |
+| Crazy Taxi drive 19 | 10,895,732 | 30,964,941 | 18,347,636 |
+| All 44 Crazy Taxi captures | 343,779,074 | 463,232,740 | 406,604,208 |
+| All ten Shenmue captures | 94,966,352 | 94,966,352 | 94,966,352 |
+
+All 54 output hashes, TA counts and shadow group counts matched the ownership experiment. Thirteen captures finished sooner and 41 took the same number of cycles. The remaining Crazy Taxi overhead fell from **34.75% to 18.27%**. The larger keys and results require more memory. This experiment used the earlier combined renderer and stays separate from all physical trials.
 
 ### Repeating the checks
 
@@ -140,6 +157,7 @@ All slack values are in ns. Each pair is the worst setup and hold slack across c
 | `052968d95` | 46,536 | 333 | 101 | +0.002 / +0.002 | −0.101 / 0.000 |
 | `baede304f` (placement failed) | 46,896 | 338 | 101 | — | — |
 | `f80c73c79` (placement failed) | 46,825 | 338 | 101 | — | — |
+| `70350b90f` (placement failed) | 46,563 | 338 | 101 | — | — |
 
 `052968d95` (build `426e615a8039856a60d6332446c09def`) missed Holly setup at 133 endpoints, with −7.911 ns total negative slack. The worst path starts at region state bit 5 and ends at a retimed copy of `wide_x[0]`. There was no timing exception on that path.
 
@@ -149,7 +167,7 @@ The provisional ALM count is a separate estimate. It rose by 360, from 46,536 to
 
 The WRAM session tested a single-addition rounding change (`a8aadffde`) separately on `baede304f` with the same seed and clocks. It recovered 23 LABs, leaving **4,698 / 4,680** despite an estimate of 46,695 ALMs. On `052968d95` the same rounding change (`420786806`) raised the required ALMs to 46,804 and failed placement at 4,711 LABs, so it could not establish a timing improvement. These experiments and the later carry-chain follow-up are outside the integration.
 
-**Latest combined build.** Quartus stopped on `f80c73c79` (build `21cac85eb28d4e5304c32b7ace8712ec`) with error 22191 at 4,710 LABs. This requires 11 fewer LABs than `baede304f`. The six changed staged inputs relative to `baede304f` are the frame, opaque, region, TA, texture and tile RTL. The two-frame model shares 93 source files byte for byte with this project, including the derived sampler.
+**Disc integration control.** Quartus stopped on `f80c73c79` (build `21cac85eb28d4e5304c32b7ace8712ec`) with error 22191 at 4,710 LABs. This requires 11 fewer LABs than `baede304f`. The six changed staged inputs relative to `baede304f` are the frame, opaque, region, TA, texture and tile RTL. The two-frame model shares 93 source files byte for byte with this project, including the derived sampler.
 
 **Controlled WRAM comparison.** The shared converter (`1d92e780f`) needed 4,707 LABs on `baede304f`, still 27 over capacity. On `f80c73c79` the same converter (`dfde23587`, build `992dfbe1b4365248292bff0557b5c2d8`) needed 4,715 LABs and 46,846 ALMs. The trial added 5 LABs and increased the provisional count by 21 ALMs. Only `dreamcast/fes_holly_region.sv` differed among 395 staged files. Both builds used the same Quartus tools, project settings, 11 SDCs and generated FP inputs, with 338 M20Ks and 101 DSPs. No timing comparison is possible after failed placement.
 
@@ -163,4 +181,50 @@ The first CI run used Verilator 5.054, which flagged `PROCASSINIT` in the quad L
 
 In a separate run of the remaining affected simulations, PC/XT passed with the newer Verilator. Atari ST, PC/XT DOS and C64 reached their time caps. The batch ended during Spectrum before ZX81 started. These results leave the full repository run open.
 
-**Next integration step.** Recover packing margin on the full renderer. Check one area change at a time against the same seed 4 control. A candidate needs a complete fit, multicorner timing, the physical route checks and an exact package before a hardware comparison. Keep the CPU and Holly clocks and all package checks intact. No FPGA image was assembled or installed and no kit was claimed for these integration trials.
+## Recovering FPGA capacity
+
+The control for these changes is `a35e5b69a`. Its hardware matches `f80c73c79`. Each trial kept the same seed, clocks, QSF, all 11 SDCs and the generated floating-point IP. Logic array blocks (LABs) are a placement constraint. Quartus can estimate fewer than 46,800 adaptive logic modules (ALMs) and still fail to pack them into the available LABs.
+
+| Change | LABs required | Over 4,680 | Provisional ALMs | Two-frame raster clocks |
+| --- | ---: | ---: | ---: | ---: |
+| Original combined renderer | 4,710 | 30 | 46,825 | 30,257,096 |
+| Share hit and refill tap selectors | 4,704 | 24 | 46,743 | 30,257,096 |
+| Eight neighbouring lines, discard all on collision | 4,685 | 5 | 46,546 | 30,096,668 |
+| Keep neighbours on a single-word lookup retry | 4,687 | 7 | 46,563 | 30,096,668 |
+
+The five-block result fails the original sampler test. A collision on one line led to four memory reads where the filter expected one. Preserving neighbours on every retry could return a stale texel after two writes interrupted a refill. The new directed test reproduces this case. The corrected logic preserves neighbouring lines only on a single-word write to the requested line during lookup. A refill retry always clears the group.
+
+At `70350b90f` (build `8a3a75bc4e0a7b45824c540522dbff4d`), only the texture cache changed among 395 staged inputs. It keeps all 1,024 lines. A framebuffer write spanning up to five lines can touch at most two aligned groups of eight. This reduces the number of addresses checked per write. The fitter reported 1,200 combinational ALUTs and 314 registers for that cache, down from 1,804 and 471. Placement stopped with error 22191.
+
+The two-frame replay counts the time from each raster start to its last framebuffer write. The combined total fell by 160,428 CPU clocks (0.53%). The separate gap between the first completed write and the next render grew by 18 clocks. All 15 recorded outputs matched. In isolated scene replays all 116 captures matched the earlier output hashes, TA word counts and cycle totals. The board replay also has live memory traffic.
+
+An independent VRAM model checked two million clocks with 350,605 replies, 141,225 collisions and 14,999 wrap cases. A second 1.5-million-clock comparison checked the two-block decoder against an implementation that enumerates the affected lines. The original sampler test and the new cache regression passed. The source check now requires the new cache digest. Shared board contracts, software ABI, clocks and package checks are unchanged.
+
+### Mip calculations
+
+The affine mip selector stores the area and four gradient magnitudes in synchronous RAM. U and V share one magnitude calculation, and the selector reads operands in the original square-issue order. The arithmetic and request latency are unchanged. Against the previous selector, the test compared 975,898 square operands and 191,330 results, including the tags and ready and valid cycles, over 3.2 million clocks. All 11 output levels were exercised. The same 116 scene comparisons and 15 board outputs matched the cache-only build, including the updated board timings.
+
+**Rejected for placement.** This variant changed one more file, `fes_holly_mip_affine.sv`. The module used 228 fewer registers and 74 fewer combinational ALUTs in synthesis. The fit (build `c5cd588dad5d994ed76c8ac13869fe9f`) needed 4,741 LABs and an estimated 47,129 ALMs, with 340 RAM blocks and 101 DSPs. The whole-device logic grew despite the local savings. It missed capacity by 61 LABs and stays outside the branch.
+
+### Separate disc compatibility results
+
+A separate simulation added four disc commits after `0dffb31d8` through [a6ca74b67](https://github.com/fes-system/fes/commit/a6ca74b67868370570e3262fba102ada90a1351f). These cover separate TA banks, strip culling and short strips, additional blends and YUV422 pitch. It used the corrected cache and the RAM-based mip selector. It passed 196 Dreamcast tests. All 116 controls remained identical. The additional 69 captures matched the corresponding disc session’s City framebuffer hashes, TA counts and replay cycles.
+
+| Additional title | Captures |
+| --- | ---: |
+| MDK2 | 26 |
+| Fighting Force 2 | 19 |
+| Skies of Arcadia | 14 |
+| Soul Reaver | 10 |
+
+That gives 185 checks over 177 distinct inputs across nine games. Each comparison uses the appropriate reference for that input. These are captured rendering commands. Boot, sustained performance and a hardware fit for the additional disc changes remain open.
+
+The subsequent [D=3 texture detail change](https://github.com/fes-system/fes/commit/e2c64a5e5f61234f7e61a0e8d012785966cd612a) shares the mip selector with the RAM experiment. A separate comparison with that disc revision matched all 975,898 square operands and 191,330 tagged results. All 69 additional captures matched the updated City reference. Of the 32 that use D=3, 26 produced different pixels from the previous reference. Their total over all 32 rose from 265,030,023 to 273,438,408 cycles. The unmodified 116 controls above apply to the earlier disc port. The D=3 bias follows an emulator approximation.
+
+### Checks for the corrected cache
+
+`make check` and 194 Dreamcast tests passed on `70350b90f`. With the added regression at `b78a219d2`, `make sim-fes-sh4` passed on Verilator 5.054, including the AICA SDRAM test, SH-4 and all 26 Holly benches. The added test and documentation do not enter the FPGA build.
+
+The broad run of `make test-changed` from `a35e5b69a` to `b78a219d2` completed 3,131 parent tests with 26 skips and no failures. The wider FPGA module suite reported 13 failure or error entries outside the changed paths. The 4,900-second cap expired during the PC/XT simulation. The two Atari ST cases, computer memory backend and i486 bench passed separately with Verilator 5.032. The ZX81 tape test passed separately with the regular tool environment. Both C64 synthesis checks and additional DE25 simulation cases remain unresolved in the broad run.
+
+**Next integration step.** Recover the seven missing blocks. Require a completed route, multicorner timing, the native physical checks and an exact sealed package before testing a kit. No bitstream was assembled or installed and no kit was claimed for these trials.
