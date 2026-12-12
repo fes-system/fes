@@ -19,6 +19,8 @@ func TestRoomInkKeepsReadableColoursAndReplacesTheRest(t *testing.T) {
 				text_on_raised = room.ink(th.text, "raised"),
 				on_black = room.ink("#101010", "#000000"),
 				dim_on_black = room.ink("#101010", "#000000", true),
+				on_teal = room.ink(th.text, "#20a0a0"),
+				on_teal_ramp = room.ink(th.text, {"#165656", "#20a0a0"}),
 			})
 		end
 		function draw() gfx.clear("#000000") end
@@ -44,6 +46,14 @@ func TestRoomInkKeepsReadableColoursAndReplacesTheRest(t *testing.T) {
 		}
 		if got["on_black"] == "#101010" || got["dim_on_black"] == "#101010" {
 			t.Fatalf("%s: near-black kept on black: %+v", tc.th.Name, got)
+		}
+		if tc.th.Name == "retro" {
+			// Retro's white misses 4.5:1 on its teal box art alone, but a
+			// title that also spans the darker band above keeps white,
+			// which reads best across both.
+			if got["on_teal"] != "#080810" || got["on_teal_ramp"] != "#f0f0fa" {
+				t.Fatalf("box-art ink: %+v", got)
+			}
 		}
 		r.Close()
 	}

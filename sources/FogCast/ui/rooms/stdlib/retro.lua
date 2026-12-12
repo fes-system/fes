@@ -161,6 +161,20 @@ local boxart_lines, boxart_count = {}, 0
 -- Box art for a title with no cover: a class-coloured dithered body, a dark
 -- mark band with the system mark, and the title in the pixel face, wrapped
 -- to the box. Never a blank block.
+-- mix is the colour i/n of the way from hex colour a to b, rounded as
+-- image.gradient rounds its bands.
+function M.mix(a, b, i, n)
+  local out = "#"
+  for k = 2, 6, 2 do
+    local ca, cb = tonumber(string.sub(a, k, k + 1), 16), tonumber(string.sub(b, k, k + 1), 16)
+    out = out .. string.format("%02x", math.floor(ca + (cb - ca) * i / n + 0.5))
+  end
+  return out
+end
+
+-- BOXART_LEVELS is the number of flat bands in box art's body gradient.
+local BOXART_LEVELS = 6
+
 function M.boxart(g, x, y, w, h, info)
   info = info or {}
   local th = theme()
@@ -168,7 +182,7 @@ function M.boxart(g, x, y, w, h, info)
   local base = classes[info.class or ""] or classes.utilities or th.accent or "#9696a6"
   local ink = th.label_bar or "#080810"
   M.rect(g, x, y, w, h, ink)
-  local body = image.gradient(w - 2, h - 2, ink, base, 6)
+  local body = image.gradient(w - 2, h - 2, ink, base, BOXART_LEVELS)
   gfx.image(body, g.ox + (x + 1) * g.scale, g.oy + (y + 1) * g.scale, (w - 2) * g.scale, (h - 2) * g.scale)
   M.rect(g, x + 1, y + 1, w - 2, 11, ink)
   if info.mark and info.mark ~= "" then
@@ -183,8 +197,12 @@ function M.boxart(g, x, y, w, h, info)
     boxart_lines[key] = lines
   end
   local ty = y + h - 4 - 10 * #lines
+  -- The title spans the gradient from the band at its first line down to
+  -- base, so its ink must read on both ends of that span.
+  local band = math.floor(math.max(0, ty - y - 1) * (BOXART_LEVELS - 1) / math.max(1, h - 3))
+  local span = { M.mix(ink, base, band, BOXART_LEVELS - 1), base }
   for _, line in ipairs(lines) do
-    M.text(g, line, x + 3, ty, { face = "pixel", color = th.text, on = base })
+    M.text(g, line, x + 3, ty, { face = "pixel", color = th.text, on = span })
     ty = ty + 10
   end
 end

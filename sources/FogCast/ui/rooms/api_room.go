@@ -182,11 +182,7 @@ func (r *Instance) installRoom() *lua.LTable {
 		FormatHexColor(th.Flash), FormatHexColor(th.LabelBar), background}
 	dim := []string{secondary, FormatHexColor(th.Status), divider,
 		FormatHexColor(th.BevelDark), FormatHexColor(th.BevelLight)}
-	type inkSurface struct {
-		colors  []string
-		on, dim string
-	}
-	inks := map[string]inkSurface{}
+	inks := map[string][]string{}
 	for _, s := range []struct {
 		name    string
 		surface []string
@@ -206,18 +202,45 @@ func (r *Instance) installRoom() *lua.LTable {
 			d = on
 		}
 		colors.RawSetString("dim_on_"+s.name, lua.LString(d))
-		inks[s.name] = inkSurface{colors: s.surface, on: on, dim: d}
+		inks[s.name] = s.surface
 	}
-	// room.ink(color, surface[, dim]) is color when it reads on surface, a
-	// name (background, surface, raised, highlight, label_bar, header_bar,
-	// footer_bar) or a #hex colour, else the theme colour that reads best
-	// there (for a name, its on_ or dim_on_ token).
+	// room.ink(color, surface[, dim]) is color when it reads on surface,
+	// else the theme colour that reads best there. surface is a name
+	// (background, surface, raised, highlight, label_bar, header_bar,
+	// footer_bar), a #hex colour, or a list of them when text spans several
+	// (a gradient's colours under it); the colour must read on all of them.
 	// A layout keeps its own colours where they read and stays legible in
 	// every theme. Answers are cached for the room's theme.
 	inkCache := map[string]string{}
+	surfaceColors := func(L *lua.LState, v lua.LValue) ([]string, string) {
+		var out []string
+		var key strings.Builder
+		add := func(item lua.LValue) {
+			name, ok := item.(lua.LString)
+			if !ok {
+				L.ArgError(2, "surface must be a theme surface name, a #hex colour or a list of them")
+			}
+			key.WriteString(string(name) + ",")
+			if colors, ok := inks[string(name)]; ok {
+				out = append(out, colors...)
+				return
+			}
+			if _, err := ParseHexColor(string(name)); err != nil {
+				L.ArgError(2, "surface must be a theme surface name, a #hex colour or a list of them")
+			}
+			out = append(out, string(name))
+		}
+		if tbl, ok := v.(*lua.LTable); ok {
+			tbl.ForEach(func(_, item lua.LValue) { add(item) })
+		} else {
+			add(v)
+		}
+		return out, key.String()
+	}
 	t.RawSetString("ink", L.NewFunction(func(L *lua.LState) int {
-		c, name, dimmed := L.CheckString(1), L.CheckString(2), L.ToBool(3)
-		key := c + "|" + name
+		c, dimmed := L.CheckString(1), L.ToBool(3)
+		surface, skey := surfaceColors(L, L.Get(2))
+		key := c + "|" + skey
 		if dimmed {
 			key += "|dim"
 		}
@@ -225,24 +248,18 @@ func (r *Instance) installRoom() *lua.LTable {
 			L.Push(lua.LString(got))
 			return 1
 		}
-		sf, ok := inks[name]
-		if !ok {
-			if _, err := ParseHexColor(name); err != nil {
-				L.ArgError(2, "surface must be a theme surface name or a #hex colour")
+		// The colour itself comes first, so it stays whenever it reads, and
+		// also when nothing reads better.
+		got := ""
+		if _, err := ParseHexColor(c); err == nil {
+			if dimmed {
+				got = inkFor(surface, append([]string{c}, dim...), dimMinContrast, false)
 			}
-			sf = inkSurface{colors: []string{name}, on: inkFor([]string{name}, main, inkMinContrast, true)}
-			sf.dim = inkFor([]string{name}, dim, dimMinContrast, false)
-			if sf.dim == "" {
-				sf.dim = sf.on
+			if got == "" {
+				got = inkFor(surface, append([]string{c}, main...), inkMinContrast, true)
 			}
-		}
-		min, fallback := inkMinContrast, sf.on
-		if dimmed {
-			min, fallback = dimMinContrast, sf.dim
-		}
-		got := fallback
-		if _, err := ParseHexColor(c); err == nil && inkFor(sf.colors, []string{c}, min, false) != "" {
-			got = c
+		} else {
+			got = inkFor(surface, main, inkMinContrast, true)
 		}
 		inkCache[key] = got
 		L.Push(lua.LString(got))
