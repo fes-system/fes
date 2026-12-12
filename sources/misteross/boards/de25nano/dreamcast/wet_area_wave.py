@@ -212,7 +212,7 @@ def inspect(net, *, city=False):
          len(groups['active_wdata'])==32 and {int(i)%32 for i in groups['active_wdata']}==set(range(32)), "incomplete fitted SDRAM offer")
     return {'state_checks':count,'state_and_level_replicas':sorted(pairs),'read_data_replicas':sorted(copies),
             'pending_reset_replicas':sorted(reset_copies),'bulk_live_release':release if city else release+'~DUPLICATE',
-            **({'retimed_host':inspect_retimed_host(net)} if city else {}),
+            **({'pending':inspect_city_pending(net),'retimed_host':inspect_retimed_host(net)} if city else {}),
             'payload_bits':{g:len(v) for g,v in groups.items()}}
 
 
@@ -299,3 +299,48 @@ def inspect_retimed_host(net):
          "incomplete wave host transition coverage")
     return {'request_source':request+'~DUPLICATE','saved_payload_registers':len(payload),
             'state_registers':regs,'reachable_states':len(seen),'transitions':edges}
+
+
+def inspect_city_pending(net):
+    """Prove that audio stays muted until the wave queues have drained."""
+    from boards.de25nano.dreamcast import wet_reset as r
+    b = net.b
+    var, inv, both, either = b.var, b.invert, b.both, b.either
+    net.replicas(r.CITY_INPUT_COPIES | {r.P},HOLLY)
+    # The controller check proves the routing FF samples the original
+    # first synchronizer stage. The parent joins this exact name.
+    aliases = {n+'~DUPLICATE':n for n in r.CITY_INPUT_COPIES | {r.P}}
+    aliases[r.CITY_CONTROLLER_COPY] = r.G+'controller_sync[1]'
+
+    @cache
+    def logical(t):
+        if t<2:
+            return t
+        name, low, high = b.nodes[t]
+        return b.select(var(aliases.get(name,name)),logical(high),logical(low))
+
+    def lut(name):
+        return net.signal(net.cell(name)[2]['combout'])
+
+    common = inv(both(*(var(r.G+name) for name in ('calibration_sync[1]','controller_sync[1]',
+                                                   'console|boot_loader|running','fabric_reset|sync_regs[1]'))))
+    need(lut(r.G+'console|i433~0')==common, 'wrong audio-reset source')
+    # The fitted mute and ack LUTs are active low. The one-hot NONE
+    # state is inverted. The IDLE decoder is verified on every reachable
+    # host state by inspect_retimed_host.
+    muted = either(common,var(r.P))
+    need(logical(lut(PREFIX+'audio_muted~0'))==inv(muted), 'wrong audio mute equation')
+    not_idle = lut(BR+'host_state~9')
+    need(b.support(not_idle)==r.CITY_BRIDGE_IDLE, 'wrong drain state inputs')
+    busy = either(not_idle,var(BR+'reply_sync[1]'),var(PREFIX+'group|active'),
+                  var(PREFIX+'loader_owner'),var(PREFIX+'storeq|owner.NONE'),
+                  *(var(PREFIX+q+f'[{i}]') for q in ('look|outstanding','storeq|occupancy') for i in range(4)))
+    ack = both(muted,inv(busy))
+    need(logical(lut(PREFIX+'powered_reset_ack~0'))==inv(ack), 'wrong powered reset acknowledgement')
+    pins = net.clocked(r.P,HOLLY)
+    d = net.signal(pins['d'])
+    need(b.support(d)==r.CITY_DATA_ROOTS and net.signal(pins['ena'])==1 and
+         net.signal(pins['sclr'])==lut(PREFIX+'transport_fab') and
+         logical(d)==either(common,both(var(r.P),inv(ack))), 'wrong pending reset state transition')
+    return {'data_sources':sorted(b.support(d)),'controller_receiver':r.CITY_CONTROLLER_COPY,
+            'bridge_idle_inputs':sorted(b.support(not_idle)),'replicas':sorted(aliases)}

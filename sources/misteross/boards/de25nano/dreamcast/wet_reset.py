@@ -169,7 +169,7 @@ def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pendi
         must(has_copy == clear_replica, 'selected pending layout has a different fitted fabric clear role')
     wide_proof = verify_wide_pending(out, edges, layout=wide_layout) if wide_pending else None
     verify_reset_cones(edges, wide_pending=wide_pending, has_copy=has_copy, pending_sources=pending_sources,
-                       area_pending=area_pending)
+                       area_pending=area_pending, city=wide_layout==CITY_WIDE_LAYOUT)
     physical_sources = None
     if pending_sources:
         path = out/PENDING_SOURCE_REPORT
@@ -282,7 +282,7 @@ def verify_topology(out, clear_pins):
     return fanout[WR]
 
 
-def verify_reset_cones(edges, *, wide_pending=False, has_copy=False, pending_sources=False, area_pending=False):
+def verify_reset_cones(edges, *, wide_pending=False, has_copy=False, pending_sources=False, area_pending=False, city=False):
     if area_pending:
         copies = {P,WAVE_REG+'loader_owner',WAVE_REG+'look|outstanding[1]'}
         inputs = (LOGICAL_PEND_INPUTS - copies) | {name+'~DUPLICATE' for name in copies}
@@ -294,7 +294,7 @@ def verify_reset_cones(edges, *, wide_pending=False, has_copy=False, pending_sou
              'different area-fit pending reset sources or destinations')
     elif wide_pending:
         must(edges[P, 'in'] == edges[PD, 'in'] and
-             {name.removesuffix('~DUPLICATE') for name in edges[P, 'in']} == LOGICAL_PEND_INPUTS,
+             pending_roots(edges[P, 'in'],city),
              'wide reset-pending registered control roles differ')
     else:
         expected = PEND_INPUTS_REPLICA_LAYOUT if pending_sources else PEND_INPUTS
@@ -395,12 +395,52 @@ B99D_WIDE_SOURCES = {
 }
 
 
+# The City controller proof verifies this clocked routing copy against
+# controller_sync[0]. The wave proof verifies the six retimed IDLE inputs.
+CITY_WIDE_LAYOUT = 'physical-city-pending-v1'
+CITY_WIDE_DRC = (PD, '(88, 25)', '9799', '(102, 21)', '15', '156115', '')
+CITY_WIDE_SITES = {P:'FF_X88_Y25_N20', PD:'FF_X88_Y25_N19'}
+CITY_WIDE_LOADS = {
+    P: (2, '01f7d134b0e5cd7d72ca1882bf93a4a3ef2c05d68bc60bf9a8adf4989714309b'),
+    PD: (9864, 'd519e6c6b9ab7da3ab11ff4c925c87e85c8f14ff5523cd79ee96b6945ff9f481'),
+}
+CITY_WIDE_Q = {
+    P: {(WAVE_REG+'i14~0','LCELL_COMB','DATAD')},
+    PD: {(WAVE_REG+'audio_muted~0','LCELL_COMB','DATAC'),
+         (WAVE_REG+'group|i1916~0','LCELL_COMB','DATAC')},
+}
+CITY_CONTROLLER_COPY = G+'controller_sync[1]~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X94_Y23_N0_I34_dff'
+CITY_BRIDGE_IDLE = {WAVE_REG+'bridge|host_state.IDLE~LRTM'} | {
+    WAVE_REG+'bridge|host_state.DRAIN~RTM'+(f'_{i}' if i else '') for i in range(5)}
+CITY_INPUT_COPIES = {WAVE_REG+n for n in ('bridge|reply_sync[1]', 'look|outstanding[0]')} | {
+    WAVE_REG+f'storeq|occupancy[{i}]' for i in range(4)}
+CITY_INPUTS = ((LOGICAL_PEND_INPUTS - CITY_INPUT_COPIES - {WAVE_REG+'bridge|host_state.IDLE'}) |
+               {n+'~DUPLICATE' for n in CITY_INPUT_COPIES} | {PD,CITY_CONTROLLER_COPY} | CITY_BRIDGE_IDLE)
+CITY_DATA_ROOTS = CITY_INPUTS - {F,WR,MPLL+'~c1cntr_reg'}
+CITY_WIDE_SOURCES = B99D_WIDE_SOURCES | {
+    'boards/de25nano/dreamcast/fes_aica_wave_store_queue.sv':
+        'f83b16192177667fa8821e678b41e134eb715535bd8a52385ce399973e03316d',
+    'boards/de25nano/dreamcast/aica_g2_unit_combine.sv':
+        'c33f774200c38b9c3d4e7c0e31184fde86d828bdac1c8180e9450f0f95dd8b11',
+    'boards/de25nano/dreamcast/fes_dreamcast_wave_service_bridge.sv':
+        'befa87b40b520f281c367709b9285a5a3612adcbb1a6c4c4928ddc6d146899e8',
+}
+
+
+def pending_roots(names, city):
+    if city:
+        return names==CITY_INPUTS
+    return {n.removesuffix('~DUPLICATE') for n in names}==LOGICAL_PEND_INPUTS
+
+
 def wide_layout_roles(layout):
     """Keep the physical placement and clear topology independent."""
     if layout == REPLICATED_CLEAR_LAYOUT:
         return REPLICATED_CLEAR_LOADS, REPLICATED_CLEAR_Q, True, REPLICATED_CLEAR_DRC[0]
     if layout == DIRECT_CLEAR_LAYOUT:
         return DIRECT_CLEAR_LOADS, DIRECT_CLEAR_Q, False, DIRECT_CLEAR_DRC[1]
+    if layout == CITY_WIDE_LAYOUT:
+        return CITY_WIDE_LOADS, CITY_WIDE_Q, False, CITY_WIDE_DRC[1]
     if layout == B99D_WIDE_LAYOUT:
         return B99D_WIDE_LOADS, B99D_WIDE_Q, False, B99D_WIDE_DRC[1]
     must(layout is None, 'unreviewed pending reset layout')
@@ -469,6 +509,8 @@ def wide_cmp(cmp, *, layout=None):
         must(f'({x}, {y})' == advisory_site, 'wide pending placement differs from the native advisory')
     if layout == B99D_WIDE_LAYOUT:
         must({n: ff[n][2] for n in ff} == B99D_WIDE_SITES, 'unknown b99d pending pair FF sites')
+    if layout == CITY_WIDE_LAYOUT:
+        must({n: ff[n][2] for n in ff} == CITY_WIDE_SITES, 'unknown City pending reset FF sites')
     must(not truncated,'bounded physical function evidence truncated')
     return {'atoms':ff,'raw_common_input_signature':ni[P],'direct_physical_Q_edges':qe}
 
@@ -556,11 +598,15 @@ def wide_timing(path, *, layout=None):
     must(all(cone[n,'INFAN'] and cone[n,'OUTFAN'] and
              all(x.startswith(PENDING_SCOPES) for x in cone[n,'OUTFAN']) for n in PENDING_NODES),'unreviewed terminal section')
     must(cone[P,'INFAN']==cone[PD,'INFAN'] and
-         {x.removesuffix('~DUPLICATE') for x in cone[P,'INFAN']}==LOGICAL_PEND_INPUTS,
+         pending_roots(cone[P,'INFAN'],layout==CITY_WIDE_LAYOUT),
          'different or unreviewed transitive reset root inventories')
     must(all(not async_terms[n] for n in PENDING_NODES), 'unreviewed asynchronous wide reset pending load')
     original_only = cone[P, 'OUTFAN'] - cone[PD, 'OUTFAN']
-    if layout == B99D_WIDE_LAYOUT:
+    if layout == CITY_WIDE_LAYOUT:
+        must(not original_only and cone[P,'OUTFAN']==PENDING_NODES and
+             set(pin_roles[P]['d'])==CITY_DATA_ROOTS and all(v==(2673,0) for v in aps.values()),
+             'unexpected City pending feedback, D pins or async census')
+    elif layout == B99D_WIDE_LAYOUT:
         must({P, PD} <= original_only and
              all(x.startswith(G + 'console|aica|cpu|') for x in original_only - {P, PD}) and
              wide_terminal_digest(original_only) == B99D_WIDE_ORIGINAL_ONLY,
@@ -592,6 +638,7 @@ def verify_wide_pending(out, legacy_edges=None, *, layout=None):
     return {
         'advisory': PD,
         'clock': timing['clock'],
+        **({'data_sources':timing['functional_pin_roots']['d']} if layout==CITY_WIDE_LAYOUT else {}),
         'physical_sites': {n: cmp['atoms'][n][2] for n in sorted(PENDING_NODES)},
         'direct_physical_Q_load_counts': {n: len(cmp['direct_physical_Q_edges'][n]) for n in sorted(PENDING_NODES)},
         'terminal_loads': {n: {'count': loads[n][0], 'sha256': loads[n][1]}
@@ -628,45 +675,55 @@ def command(tool, project_copy, reports, *, wide_pending=False):
             *(["wide-pending"] if wide_pending else [])]
 
 
-def wide_pending_advisory(directory, project_copy, record):
+def wide_pending_advisory(directory, project_copy, record, *, city=False):
     """Select the additional reviewed evidence, not an admission by rule/name."""
     drc = directory / PROJECT / WIDE_DRC
+    if city:
+        must(drc.is_file() and not drc.is_symlink(), 'missing City pending DRC')
     if not drc.exists():
         # The enclosing real fitted bindings require this artifact already.
         # Leave the legacy no-advisory shape usable by focused report fixtures.
         return None
     data = contents(drc)
     text = data.decode()
+    if city:
+        from boards.de25nano.dreamcast.signoff import CityControllerPhysicalProof
+        must(hashlib.sha256(data).hexdigest()==CityControllerPhysicalProof.DRC_SHA and PD in text,
+             'wrong City pending DRC')
     if PD not in text:
         return None
     cols, findings = machine_findings.table(text, 'TMC-20602')
     relevant = [row for row in findings if row[0] == PD]
-    must(len(cols) >= 4 and cols[:3] == ['Register Name', 'Register Location', 'Number of Endpoints'] and
-         cols[-1] == 'Waived' and len(relevant) == 1 and len(relevant[0]) == len(cols) and
-         relevant[0][-1] == '' and (relevant[0][2] == WIDE_DRC_COUNT or
-                                    tuple(relevant[0][1:3]) == REPLICATED_CLEAR_DRC or
-                                    tuple(relevant[0]) in (DIRECT_CLEAR_DRC, B99D_WIDE_DRC)),
-         'unreviewed or waived wide reset pending DRC role')
+    if city:
+        must(relevant == [list(CITY_WIDE_DRC)], 'different City pending reset advisory')
+    else:
+        must(len(cols) >= 4 and cols[:3] == ['Register Name', 'Register Location', 'Number of Endpoints'] and
+             cols[-1] == 'Waived' and len(relevant) == 1 and len(relevant[0]) == len(cols) and
+             relevant[0][-1] == '' and (relevant[0][2] == WIDE_DRC_COUNT or
+                                        tuple(relevant[0][1:3]) == REPLICATED_CLEAR_DRC or
+                                        tuple(relevant[0]) in (DIRECT_CLEAR_DRC, B99D_WIDE_DRC)),
+             'unreviewed or waived wide reset pending DRC role')
     must(contents(project_copy / PROJECT / WIDE_DRC) == data,
          'wide pending copied DRC differs from selected fit')
     must(record.get('source_inputs', {}).get(WIDE_SVC_SOURCE) == WIDE_SVC_SHA and
          all(digest(root / PROJECT / 'dreamcast/fes_dreamcast_aica_wave_service.sv') == WIDE_SVC_SHA
              for root in (directory, project_copy)), 'changed wide reset pending source function')
     reviewed_sources = {}
-    if tuple(relevant[0]) == B99D_WIDE_DRC:
+    if city or tuple(relevant[0]) == B99D_WIDE_DRC:
         from boards.de25nano.dreamcast.wet_pvr_reset import TMC_COLUMNS
         count = re.findall(r'^; TMC-20602 - [^;]+; Low\s*;\s*(\d+)\s*;\s*(\d+)\s*;', text, re.M)
         must(cols == TMC_COLUMNS and count == [(str(len(findings)), '0')] and
              all(len(r) == len(cols) and not r[-1] for r in findings) and
              len({r[0] for r in findings}) == len(findings),
-             'b99d wide reset needs a complete unwaived TMC inventory')
+             'wide reset needs a complete unwaived TMC inventory')
         source_inputs = record.get('source_inputs', {})
-        for name, sha in B99D_WIDE_SOURCES.items():
+        sources = CITY_WIDE_SOURCES if city else B99D_WIDE_SOURCES
+        for name, sha in sources.items():
             must(source_inputs.get(name) == sha and
                  all(digest(root / PROJECT / 'dreamcast' / Path(name).name) == sha
-                     for root in (directory, project_copy)), 'changed b99d wide reset consumer source')
-        reviewed_sources = {'reviewed_consumer_sources_sha256': B99D_WIDE_SOURCES}
-        layout = B99D_WIDE_LAYOUT
+                     for root in (directory, project_copy)), 'changed City wide reset consumer source' if city else 'changed b99d wide reset consumer source')
+        reviewed_sources = {'reviewed_consumer_sources_sha256': sources}
+        layout = CITY_WIDE_LAYOUT if city else B99D_WIDE_LAYOUT
     else:
         layout = (DIRECT_CLEAR_LAYOUT if tuple(relevant[0]) == DIRECT_CLEAR_DRC else
                   REPLICATED_CLEAR_LAYOUT if tuple(relevant[0][1:3]) == REPLICATED_CLEAR_DRC else None)
@@ -687,7 +744,10 @@ def selected_fit(directory, project_copy, bindings):
          "wet reset copied build record differs")
     fit = bindings(directory)
     must(fit == bindings(project_copy), "wet reset private project copy differs from fitted bindings")
-    wide = wide_pending_advisory(directory, project_copy, fields)
+    city = wet_routes_signoff.city_fit(fit)
+    if city:
+        must(hashlib.sha256(record).hexdigest()==wet_routes_signoff.CITY_RECORD, 'changed City hardware record')
+    wide = wide_pending_advisory(directory, project_copy, fields, city=city)
     return {"fit_bindings": fit, "build_inputs_sha256": hashlib.sha256(record).hexdigest(),
             **({"wide_pending_advisory": wide} if wide else {})}
 
@@ -695,6 +755,8 @@ def read_reset_roles(fit, output):
     reports = output / "reports"
     advisory = fit.get('wide_pending_advisory')
     wide = advisory is not None
+    must(bool(wide and advisory.get('layout')==CITY_WIDE_LAYOUT)==wet_routes_signoff.city_fit(fit['fit_bindings']),
+         'City pending proof and selected hardware disagree')
     result = inspect(reports, wide_pending=wide, wide_layout=advisory.get('layout') if wide else None,
                      area_pending=wet_routes_signoff.area_fit(fit['fit_bindings']))
     if wide:

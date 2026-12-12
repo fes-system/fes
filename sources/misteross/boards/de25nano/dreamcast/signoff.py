@@ -1431,6 +1431,15 @@ def verify_city_wave_join(controller, proofs):
     handshake = controller['function']['wave_handshake']
     release = proofs['wave-cdc']['timed_arcs']['request']
     copies = handshake['state_and_level_replicas']
+    pending = handshake['pending']
+    physical = proofs['reset-roles']['wide_pending_replica']
+    require(physical['drc_binding']['layout']==wet_reset.CITY_WIDE_LAYOUT and
+            physical['data_sources']==pending['data_sources']==sorted(wet_reset.CITY_DATA_ROOTS) and
+            pending['controller_receiver']==wet_reset.CITY_CONTROLLER_COPY and
+            pending['controller_receiver'] in controller['function']['active_stage1'] and
+            set(pending['bridge_idle_inputs'])==wet_reset.CITY_BRIDGE_IDLE and
+            wet_reset.CITY_BRIDGE_IDLE<=set(handshake['retimed_host']['state_registers']),
+            'City pending reset and fitted control proof disagree')
     require(release['source'] == handshake['retimed_host']['request_source'] == wave.REQ_COPY and
             release['d'] == wave.REQ_STAGE0+'|d' and wave.REQ_COPY in copies and
             wave.REQ_RELEASE+'~DUPLICATE' not in copies and
@@ -2515,7 +2524,7 @@ def controller_tool_inputs(tool, eda_tool, model, *, city=False):
              Path(__file__), HERE / 'signoff.tcl')
     if city:
         paths += (HERE / 'wet_area_netlist.py', HERE / 'wet_area_wave.py', HERE / 'wet_wave_cdc.py',
-                  HERE / 'wet_audio_cdc_topology.py')
+                  HERE / 'wet_audio_cdc_topology.py', HERE / 'wet_reset.py')
     require(all(path.is_file() and not path.is_symlink() for path in paths),
             'missing or linked controller tool/model inputs')
     return {str(path): a.sha(path) for path in paths}

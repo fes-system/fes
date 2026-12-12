@@ -268,6 +268,12 @@ one two-stage request synchronizer. Its second stage and the bulk FIFO
 release each have one physical receiver. The review joins their exact
 pin and timing records to the fitted state transitions.
 
+On this fit the reset-pending register and its copy have the same D,
+clock and synchronous clear. The original feeds the two pending registers.
+The copy controls mute and G2 write grouping. The proof checks that reset
+stays pending through an outstanding write, lookup, group or bridge reply.
+It joins the 25 fitted D inputs with the controller and wave state proofs.
+
 The HDMI audio review traces all 32 held sample bits and the request,
 acknowledgement and mute synchronizers. It checks the active-low fitted
 mute state, request toggle and PCM capture equations against the final

@@ -245,6 +245,32 @@ class WetPendingResetTests(unittest.TestCase):
                     wet.wide_pending_advisory(original, copy, record)
                 row[column] = before
 
+    def test_city_reset_exact_roots_feedback_and_controller_copy(self):
+        names = wet.CITY_INPUTS
+        self.assertEqual(len(names),28)
+        self.assertTrue(wet.pending_roots(names, True))
+        self.assertFalse(wet.pending_roots(names, False))
+        self.assertFalse(wet.pending_roots(wet.LOGICAL_PEND_INPUTS, True))
+        for name in names:
+            self.assertFalse(wet.pending_roots(names - {name}, True))
+        replacements = {wet.CITY_CONTROLLER_COPY:wet.G+'controller_sync[1]~OTHER',
+                        wet.PD:wet.P+'~DUPLICATE_1',
+                        wet.WAVE_REG+'bridge|host_state.IDLE~LRTM':wet.WAVE_REG+'bridge|host_state.IDLE'}
+        for name,other in replacements.items():
+            with self.subTest(name=name):
+                self.assertFalse(wet.pending_roots((names-{name})|{other}, True))
+        self.assertEqual(wet.wide_terminal_digest(wet.PENDING_NODES),wet.CITY_WIDE_LOADS[wet.P])
+        self.assertEqual(wet.wide_layout_roles(wet.CITY_WIDE_LAYOUT),
+                         (wet.CITY_WIDE_LOADS,wet.CITY_WIDE_Q,False,wet.CITY_WIDE_DRC[1]))
+
+    def test_city_reset_rejects_a_different_fit_even_with_expected_advisory_name(self):
+        for root in (self.root/'original',self.root/'copy'):
+            report = root/wet.PROJECT/wet.WIDE_DRC
+            report.parent.mkdir(parents=True)
+            report.write_text('; '+' ; '.join(wet.CITY_WIDE_DRC)+' ;')
+        with self.assertRaisesRegex(ValueError,'wrong City pending DRC'):
+            wet.wide_pending_advisory(self.root/'original',self.root/'copy',{},city=True)
+
     def test_b99d_direct_copy_not_replicated_and_disjoint_arm_partition(self):
         caller = wet.G + 'console|aica|cpu|fixture'
         cmp = []

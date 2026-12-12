@@ -299,10 +299,21 @@ class WetWaveCDCTests(unittest.TestCase):
                    'state_and_level_replicas':[wave.REQ_COPY],
                    'pending_reset_replicas':[wave.PREFIX+'reset_pending'],
                    'bulk_live_release':wave.BULK_LIVE_RELEASE}
-        controller={'function':{'wave_handshake':handshake}}
+        from boards.de25nano.dreamcast import wet_reset as reset
+        handshake['retimed_host']['state_registers']=sorted(reset.CITY_BRIDGE_IDLE)
+        handshake['pending']={'controller_receiver':reset.CITY_CONTROLLER_COPY,
+                              'data_sources':sorted(reset.CITY_DATA_ROOTS),
+                              'bridge_idle_inputs':sorted(reset.CITY_BRIDGE_IDLE)}
+        physical={'data_sources':sorted(reset.CITY_DATA_ROOTS),'drc_binding':{'layout':reset.CITY_WIDE_LAYOUT}}
+        function={'wave_handshake':handshake,'active_stage1':[reset.CITY_CONTROLLER_COPY]}
+        controller={'function':function}
         request={'source':wave.REQ_COPY,'d':wave.REQ_STAGE0+'|d'}
-        proofs={'wave-cdc':{'timed_arcs':{'request':request}}}
+        proofs={'wave-cdc':{'timed_arcs':{'request':request}},'reset-roles':{'wide_pending_replica':physical}}
         signoff.verify_city_wave_join(controller,proofs)
+        for obj,key in [(handshake['pending'],'bridge_idle_inputs'),(physical,'data_sources'),
+                        (handshake['retimed_host'],'state_registers'),(function,'active_stage1')]:
+            with patch.dict(obj,{key:[]}), self.assertRaisesRegex(signoff.a.BuildError,'control proof disagree'):
+                signoff.verify_city_wave_join(controller,proofs)
         for obj,key,bad in [(request,'source',wave.REQ_BASE),(request,'d',wave.REQ_RELEASE+'|d'),
                             (handshake['retimed_host'],'request_source',wave.REQ_BASE),
                             (handshake,'state_and_level_replicas',[wave.REQ_COPY,wave.REQ_RELEASE+'~DUPLICATE']),
