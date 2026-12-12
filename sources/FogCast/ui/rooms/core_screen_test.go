@@ -81,35 +81,62 @@ func TestCoreScreenShowsTheComputerItsDrivesAndItsGames(t *testing.T) {
 	}
 }
 
-func TestCoreScreenReportsTruncatedFamilyLibrary(t *testing.T) {
-	games := make([]hostclient.Game, 2001)
+// fullWindowServices serves the library window over every fixture row, as
+// the host does, instead of the 2,000-row fallback.
+type fullWindowServices struct{ fakeServices }
+
+func (*fullWindowServices) Hardware(context.Context) (hostclient.HardwareSnapshot, error) {
+	return hostclient.HardwareSnapshot{}, nil
+}
+
+func (*fullWindowServices) SelectCoreEntryExpansion(context.Context, string, string, string, string) (hostclient.CoreEntryExpansion, error) {
+	return hostclient.CoreEntryExpansion{}, nil
+}
+
+func (f *fullWindowServices) QueryWindow(ctx context.Context, q GameWindowQuery) (GameWindowPage, error) {
+	return fallbackQueryWindow(ctx, &f.fakeServices, q, 1<<20)
+}
+
+// A model with more titles than one library read lists every one of them:
+// the list reads a window at a time as it scrolls, the count is exact, and
+// X jumps by letter.
+func TestCoreScreenListsEveryTitleOfALargeLibrary(t *testing.T) {
+	games := make([]hostclient.Game, 2500)
 	for i := range games {
-		game := preparedComputer(fmt.Sprintf("large-%04d", i), fmt.Sprintf("Large Library %04d", i), "fes.spectrum-plus3")
+		// A hundred titles for each letter, A to Y.
+		title := fmt.Sprintf("%c Library %04d", 'A'+i/100, i)
+		game := preparedComputer(fmt.Sprintf("large-%04d", i), title, "fes.spectrum-plus3")
 		game.CoreEntryKind = "title"
 		games[i] = game
 	}
-	services := &fakeServices{games: games}
-	r := loadCoreScreen(t, services, "", "fes.spectrum", Options{})
-	text := frameText(stepUntil(t, r, func(f Frame) bool {
-		return coreScreenSettled(f) && frameHas(f, "Count incomplete") && frameHas(f, "List incomplete") &&
-			frameHas(f, "More than 2,000 family entries; some games may be hidden.")
-	}))
-	if strings.Contains(text, "No 48K games yet") || strings.Contains(text, "Set up the 48K") {
-		t.Fatalf("truncated family query was treated as an empty 48K library:\n%s", text)
-	}
-	if limits := services.recordedQueryLimits(); len(limits) != 1 || limits[0] != 2000 {
-		t.Fatalf("core screen query limits %v, want one 2000-row query", limits)
-	}
-
-	// The page contains no 48K entries, but it does contain the +3 entries.
-	// Switching models must show a lower-bound count for the truncated result.
+	r := loadCoreScreen(t, &fullWindowServices{fakeServices{games: games}}, "", "fes.spectrum", Options{})
+	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Set up the 48K") })
 	r.Activate("model:fes.spectrum-plus3")
-	text = frameText(stepUntil(t, r, func(f Frame) bool {
-		return coreScreenSettled(f) && frameHas(f, "GAMES FOR THE +2A/+3") &&
-			frameHas(f, "At least 2000 in your library") && frameHas(f, "Large Library 0000")
-	}))
-	if !strings.Contains(text, "More than 2,000 family entries; some games may be hidden.") {
-		t.Fatalf("truncation notice disappeared after changing models:\n%s", text)
+	stepUntil(t, r, func(f Frame) bool {
+		return coreScreenSettled(f) && frameHas(f, "2500 in your library") && frameHas(f, "A Library 0000")
+	})
+	// From the model row: the drive, then the list.
+	r.Input("down")
+	r.Input("down")
+	for i := 0; i < 2600; i++ {
+		r.Input("down")
+		r.Step(time.Now())
+	}
+	text := frameText(stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Y Library 2499") }))
+	if strings.Contains(text, "A Library 0000") {
+		t.Fatalf("the end of the list still shows its first title:\n%s", text)
+	}
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != "large-2499" {
+		t.Fatalf("Confirm on the last title: %+v", acts)
+	}
+	// X jumps a letter at a time, wrapping from Y to A.
+	r.Input("sort")
+	r.Input("sort")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "B Library 0100") })
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].GameID != "large-0100" {
+		t.Fatalf("two letter jumps from Y did not land on B: %+v", acts)
 	}
 }
 
@@ -318,6 +345,25 @@ func TestCoreScreenListsEachEditionAsItsOwnRow(t *testing.T) {
 	acts := r.TakeActions()
 	if len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != edition.ID {
 		t.Fatalf("edition launch %+v", acts)
+	}
+}
+
+// A running title past the windows the list has read still shows as
+// running: the view reads it on its own.
+func TestCoreScreenRunningTitleOutsideTheReadWindows(t *testing.T) {
+	var games []hostclient.Game
+	for i := 0; i < 200; i++ {
+		g := preparedComputer(fmt.Sprintf("c64-%03d", i), fmt.Sprintf("Canyon %03d", i), "fes.c64")
+		g.CoreEntryKind, g.PackageID, g.MediaID, g.MediaRole = "title", strings.Repeat("ab", 32), strings.Repeat("c", 64), "disk"
+		games = append(games, g)
+	}
+	host := &c64Host{fakeServices: fakeServices{games: games}}
+	host.snap.Session = c64DiskSession("c64-180")
+	r := loadCoreScreen(t, host, "", "fes.c64", Options{})
+	r.SetSessionState("active")
+	text := frameText(stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Return to play") }))
+	if !strings.Contains(text, "Canyon 180 is running.") || strings.Contains(text, "Canyon 180\n") {
+		t.Fatalf("the running title is not named, or its window was read:\n%s", text)
 	}
 }
 

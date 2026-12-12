@@ -100,14 +100,24 @@ local function left_w() return math.floor(W * 0.32) end
 local function right_x() return 8 + left_w() + 8 end
 local function bottom_y() return H - 22 end
 
+-- The selected model's list: its machine rows (the computer on its own),
+-- then its titles, read a window of PAGE (50) rows at a time from the host's
+-- library window, so a model with any number of titles lists all of them.
+-- games[i] is row i, or nil while its window is not read; game_count()
+-- is how many rows there are. A few windows are kept around the focus.
 local games = {}
--- The library answer, indexed once as it is read (see intake below):
--- rows[core] lists a model's rows in order, its machine entry first;
--- machines[core] counts the machine rows; titles[core] counts the rest;
--- machine_at[core][id] and title_at[core][id] are a row's place among its
--- kind; by_id finds any row.
-local index = {rows = {}, machines = {}, titles = {}, machine_at = {}, title_at = {}, by_id = {}}
--- library_loaded is set when the whole answer is indexed.
+-- lst holds the rest of the list's state in one local (a Lua function has
+-- at most 200, and this one is near that):
+--   PAGE, KEEP: rows a window, windows kept
+--   machine_rows: core_id -> machine rows, from one read of every model
+--   title_total: the model's title count, once a window answered
+--   pages: window index -> "reading" or the room time it arrived
+--   letters: letter -> offset of its first title
+--   seek: a game to find as windows arrive ({id, left, asked, letter})
+--   row_at: id -> place of a loaded row
+--   jumped: the letter X last jumped to
+--   running: the running title when no window read holds it
+local lst = {PAGE = 50, KEEP = 6, machine_rows = {}, title_total = nil, pages = {}, letters = {}, seek = nil, row_at = {}, generation = 0}
 local game_i, scroll, scroll_pending = 1, 0, true
 local focus = "game"
 local right_focus = "game"
@@ -128,7 +138,6 @@ local observed_session = session.state()
 local library_generation = 0
 local library_error = ""
 local library_loaded = false
-local library_more = false
 -- The Y menu: nil when closed; "items" or "about" when open.
 local menu, menu_i = nil, 1
 -- The About page's catalog entry for the selected core, once read.
@@ -391,64 +400,63 @@ local function remember()
   local game_id = game and game.id or chosen
   if game_id ~= "" then chosen = game_id end
   family_variants[home_family] = selected_core
-  core_choices[selected_core] = {game_id = game_id}
+  -- at is the game's place, so the list reopens on its window.
+  core_choices[selected_core] = {game_id = game_id, at = game and game_i or (core_choices[selected_core] or {}).at}
   store.set("navigation", {
     family_variants = family_variants, core_choices = core_choices,
     core_id = selected_core,
   })
 end
+local function machine_count()
+  return #(lst.machine_rows[selected_core] or {})
+end
+local function title_count()
+  return lst.title_total or 0
+end
+local function game_count()
+  return machine_count() + title_count()
+end
 local function keep_visible()
   if game_i <= scroll then scroll = game_i - 1 end
   if game_i > scroll + visible_games then scroll = game_i - visible_games end
-  if scroll > #games - visible_games then scroll = #games - visible_games end
+  if scroll > game_count() - visible_games then scroll = game_count() - visible_games end
   if scroll < 0 then scroll = 0 end
 end
-local function title_count()
-  return index.titles[selected_core] or 0
-end
--- A row's place in the selected model's list, or nil.
+-- A loaded row's place in the list, or nil.
 local function place_of(id)
-  if not id then return nil end
-  local m = index.machine_at[selected_core]
-  if m and m[id] then return m[id] end
-  local t = index.title_at[selected_core]
-  if t and t[id] then return (index.machines[selected_core] or 0) + t[id] end
-  return nil
+  if not id or id == "" then return nil end
+  return lst.row_at[id]
 end
-local function place()
-  local asked_for_game = false
-  if initial_game_id ~= "" then
-    local asked = index.by_id[initial_game_id]
-    if asked and asked.core_entry_kind == "machine" then
-      -- A family tile names the family's machine entry, not a game: return
-      -- to the model and game last browsed there.
-      local last = family_variants[home_family]
-      if last and in_view(last) then selected_core = last end
-      chosen = (core_choices[selected_core] or {}).game_id or ""
-    elseif asked then
-      selected_core = asked.core_id
-      asked_for_game = true
-    else
-      asked_for_game = true
+
+local read_window, open_list
+-- want_rows asks for the windows holding rows first to last, and drops
+-- windows far from them once more than KEEP are held.
+local function want_rows(first, last)
+  local m = machine_count()
+  if lst.title_total and lst.title_total == 0 then return end
+  local from = math.max(0, math.floor((first - m - 1) / lst.PAGE))
+  local to = math.max(from, math.floor((last - m - 1) / lst.PAGE))
+  if lst.title_total then to = math.min(to, math.floor(math.max(0, lst.title_total - 1) / lst.PAGE)) end
+  for p = from, to do
+    if not lst.pages[p] then read_window(p) end
+  end
+  local held = {}
+  for p in pairs(lst.pages) do held[#held + 1] = p end
+  if #held <= lst.KEEP then return end
+  local centre = (from + to) / 2
+  table.sort(held, function(a, b) return math.abs(a - centre) > math.abs(b - centre) end)
+  for k = 1, #held - lst.KEEP do
+    local p = held[k]
+    if p < from or p > to then
+      lst.pages[p] = nil
+      for i = m + p * lst.PAGE + 1, m + (p + 1) * lst.PAGE do
+        local g = games[i]
+        if g then lst.row_at[g.id], games[i] = nil, nil end
+      end
     end
   end
-  games = index.rows[selected_core] or {}
-  -- The chosen game, else the first after the machine rows.
-  local at = place_of(chosen)
-  local selected = at ~= nil
-  game_i, scroll = at or ((index.machines[selected_core] or 0) + 1), 0
-  if game_i > #games then game_i = 1 end
-  if library_error == "" and asked_for_game and not selected then
-    message = "That " .. spec().label .. " game is no longer in your library."
-  end
-  initial_game_id = ""
-  if #games == 0 and (focus == "game" or focus == "drive" or focus == "next_disk") then focus = "start" end
-  -- The list's height is known only when it is drawn; it places the window.
-  scroll_pending = true
-  rev = rev + 1
-  -- selected_core is final here, including for an opening by game.
-  firmware_info(true)
 end
+
 local function read_hardware()
   if hw_busy then
     hw_refresh_pending = true
@@ -476,6 +484,18 @@ local function read_hardware()
       live = nil
       hardware_unavailable = true
     end
+    if live and live.state == "active" and live.game_id and live.game_id ~= "" and
+        not lst.row_at[live.game_id] and not (lst.running and lst.running.id == live.game_id) then
+      local id = live.game_id
+      lst.running = {id = id}
+      library.game(id, function(detail, detail_err)
+        if lst.running and lst.running.id == id and detail and not detail_err then
+          detail.core_entry_kind = "title"
+          lst.running = detail
+          rev = rev + 1
+        end
+      end)
+    end
     rev = rev + 1
   end)
 end
@@ -490,7 +510,11 @@ local painting, painted_running = false, nil
 local function find_running()
   if not live or live.state ~= "active" then return nil end
   local at = place_of(live.game_id)
-  return at and games[at] or nil
+  if at then return games[at] end
+  -- A running title outside the windows read is read on its own.
+  local r = lst.running
+  if r and r.id == live.game_id and r.core_id == selected_core then return r end
+  return nil
 end
 local function running_game()
   if painting then return painted_running end
@@ -524,12 +548,9 @@ local function choose_core(core_id)
   selected_core = core_id
   chosen = (core_choices[core_id] or {}).game_id or ""
   message = library_error
-  local keep = focus
-  -- The library read asked for every model in the row, so the new model's
-  -- games are already here.
-  place()
-  -- A model with no games has no list or drive to keep focus on.
-  if #games > 0 or not (keep == "game" or keep == "drive" or keep == "next_disk") then focus = keep end
+  -- The machine rows of every model are here; the titles are read for
+  -- this model as its windows are wanted.
+  open_list(core_choices[core_id])
   remember()
 end
 local function step_model(d)
@@ -769,9 +790,7 @@ local function left_buttons()
   if running_game() then
     out[#out + 1] = {id = "stop", label = "Stop the " .. name, enabled = true, fn = function() if live then session.stop(live) end end}
     out[#out + 1] = {id = "start", label = "Return to play", enabled = true, primary = true, fn = function() session.resume() end}
-  elseif library_more and #games == 0 then
-    out[#out + 1] = {id = "start", label = "List incomplete", enabled = false}
-  elseif #games == 0 then
+  elseif game_count() == 0 then
     out[#out + 1] = {id = "start", label = "Set up the " .. name, enabled = idle and library_loaded, primary = true, fn = function()
       hardware.setup({core_id = selected_core})
     end}
@@ -871,9 +890,6 @@ local function drive_part()
   elseif message ~= "" then
     y = note(message, x, y, w) + 4
   end
-  if library_more then
-    y = note("More than 2,000 family entries; some games may be hidden.", x, y, w) + 4
-  end
   text(live_here and "IN THE DRIVE NOW" or "MEDIA", x, y, 8, T.secondary, w, TITLE)
   text(spec().media or "Media", x + w, y - 3, 8, T.secondary, w, BODY, "right")
   y = y + 11
@@ -928,41 +944,44 @@ local function games_list()
   local x, w, y = right_x(), W - right_x() - 8, games_y
   local titles = title_count()
   local count = titles == 1 and "1 in your library" or (titles .. " in your library")
-  if library_more then
-    count = titles == 0 and "Count incomplete" or ("At least " .. titles .. " in your library")
-  end
   text("GAMES FOR THE " .. string.upper(model_name(spec())), x, y, 8, T.secondary, w - 110, TITLE)
   text(library_loaded and count or "Reading your library…", x + w, y - 3, 8, T.secondary, 0, BODY, "right")
   y = y + 11
   visible_games = math.max(1, math.floor((bottom_y() - y + ROW_GAP) / (ROW_H + ROW_GAP)))
   if scroll_pending then scroll, scroll_pending = 0, false end
   keep_visible()
-  if #games == 0 then
+  if game_count() == 0 then
     local line = library_error ~= "" and library_error or
-      (library_loaded and (library_more and "The library list is incomplete; this model may have more games." or
-        ("No " .. model_name(spec()) .. " games yet. Set it up to add one.")) or "")
+      (library_loaded and ("No " .. model_name(spec()) .. " games yet. Set it up to add one.") or "")
     for i, l in ipairs(wrap(line, w)) do text(l, x, y + 2 + (i - 1) * 14, 8, T.text, w, BODY) end
     return
   end
   local sub_x = x + math.floor(w * 0.68)
+  -- The rows in view and a little either side are read ahead.
+  want_rows(scroll + 1 - 10, scroll + visible_games + 10)
   for n = 1, visible_games do
     local i = scroll + n
+    if i > game_count() then break end
     local g = games[i]
-    if not g then break end
-    local is_live = live and live.state == "active" and live.game_id == g.id
-    local tag = is_live and "Running" or ((not g.launchable) and "Can't start yet" or "")
     if i == game_i then select_bar(x, y, w, ROW_H) else bevel(x, y, w, ROW_H) end
-    local right = x + w - 6
-    if tag ~= "" then
-      text(tag, right, y + 1, 8, T.on_accent, 0, BODY, "right")
-      right = right - text_width(tag, 8, BODY) - 10
+    if not g then
+      -- Its window is still being read.
+      text("…", x + 6, y + 1, 8, T.bevel_dark, w - 12, BODY)
+    else
+      local is_live = live and live.state == "active" and live.game_id == g.id
+      local tag = is_live and "Running" or ((not g.launchable) and "Can't start yet" or "")
+      local right = x + w - 6
+      if tag ~= "" then
+        text(tag, right, y + 1, 8, T.on_accent, 0, BODY, "right")
+        right = right - text_width(tag, 8, BODY) - 10
+      end
+      -- A row's second line is fixed for a listing: worked out when the row
+      -- is first shown.
+      if not g.sub_line then g.sub_line = game_sub(g) end
+      local name_w = (g.sub_line ~= "" and sub_x or right) - x - 12
+      text(title_of(g), x + 6, y + 1, 8, (g.launchable or is_live) and T.on_accent or T.bevel_dark, name_w, BODY)
+      if g.sub_line ~= "" and sub_x < right then text(g.sub_line, sub_x, y + 1, 8, T.on_accent, right - sub_x, BODY) end
     end
-    -- A row's second line is fixed for a listing: worked out when the row
-    -- is first shown, not for every row on load.
-    if not g.sub_line then g.sub_line = game_sub(g) end
-    local name_w = (g.sub_line ~= "" and sub_x or right) - x - 12
-    text(title_of(g), x + 6, y + 1, 8, (g.launchable or is_live) and T.on_accent or T.bevel_dark, name_w, BODY)
-    if g.sub_line ~= "" and sub_x < right then text(g.sub_line, sub_x, y + 1, 8, T.on_accent, right - sub_x, BODY) end
     if i == game_i and focus == "game" and not menu then focus_mark(x, y, w, ROW_H) end
     hit("game:" .. i, x, y, w, ROW_H)
     y = y + ROW_H + ROW_GAP
@@ -997,6 +1016,7 @@ local function footer()
   else
     parts[#parts + 1] = {"Y Menu", "menu"}
     if #variants() > 1 then parts[#parts + 1] = {"LB/RB Model"} end
+    if focus == "game" and title_count() > visible_games then parts[#parts + 1] = {"X A-Z"} end
     parts[#parts + 1] = {"B Back", "back"}
   end
   local x = 8
@@ -1103,7 +1123,7 @@ local function upper_sig()
   return table.concat({
     selected_core, at, play_state(), run and run.id or "", tostring(this_machine()),
     tostring(game and game.launchable), tostring(game and game.firmware_required and not game.firmware_ready),
-    tostring(game ~= nil), tostring(hardware_unavailable), tostring(library_loaded), tostring(#games),
+    tostring(game ~= nil), tostring(hardware_unavailable), tostring(library_loaded), tostring(game_count()),
     tostring(c and c.ready), c and c.unavailable_reason or "", tostring(overlay),
     room.width, room.height,
   }, "|")
@@ -1211,133 +1231,133 @@ local function boot_step()
   paint_opening()
 end
 
--- The library answer is read a batch of rows per update, so a family with
--- thousands of titles never spends one callback on all of them. Stage
--- "filter" keeps this machine's rows and notes titles whose editions need
--- a detail read; "details" waits for those reads; "index" files each row
--- under its model (index above). Rows that are not this view's are dropped.
-local INTAKE_BATCH = 64
-local intake = nil
-
-local function empty_index()
-  return {rows = {}, machines = {}, titles = {}, machine_at = {}, title_at = {}, by_id = {}, title_rows = {}, machine_rows = {}}
-end
-
-local function file_row(ix, g, kind)
-  if type(g) ~= "table" or not g.id or g.id == "" then return end
-  local core = g.core_id or ""
-  local machine = kind == "machine"
-  local mat, tat = ix.machine_at[core], ix.title_at[core]
-  if not mat then mat, tat = {}, {} ix.machine_at[core], ix.title_at[core] = mat, tat end
-  if mat[g.id] or tat[g.id] then return end
-  local bucket = machine and ix.machine_rows or ix.title_rows
-  local list = bucket[core]
-  if not list then list = {} bucket[core] = list end
-  list[#list + 1] = g
-  if machine then mat[g.id] = #list else tat[g.id] = #list end
-  if not ix.by_id[g.id] then ix.by_id[g.id] = g end
-end
-
--- finish_index puts each model's machine rows before its titles. The
--- table.insert shifts run in Go, not as script instructions.
-local function finish_index(ix)
-  for core, list in pairs(ix.title_rows) do
-    ix.rows[core] = list
-    ix.titles[core] = #list
-  end
-  for core, ms in pairs(ix.machine_rows) do
-    local list = ix.rows[core]
-    if not list then list = {} ix.rows[core] = list ix.titles[core] = 0 end
-    ix.machines[core] = #ms
-    for k = #ms, 1, -1 do table.insert(list, 1, ms[k]) end
-  end
-  ix.title_rows, ix.machine_rows = nil, nil
-end
-
-local function step_intake()
-  local st = intake
-  if not st then return end
-  if st.generation ~= library_generation then intake = nil return end
-  if st.stage == "filter" then
-    local stop = math.min(#st.found, st.i + INTAKE_BATCH - 1)
-    for k = st.i, stop do
-      local g = st.found[k]
-      if is_system(g) then
-        st.prepared[#st.prepared + 1] = g
-        -- A title with several editions lists them only in its detail.
-        if (g.variant_count or 0) > 1 and #(g.variants or {}) <= 1 then st.detail[#st.detail + 1] = g end
+-- read_window reads window p (rows p*PAGE+1 on) of the model's titles.
+-- Each edition is its own row. A game being sought is looked for in each
+-- window that arrives: the saved place's window, then a few after it, and
+-- for a game asked for by id the window of its title's letter.
+read_window = function(p)
+  lst.pages[p] = "reading"
+  local generation, core = lst.generation, selected_core
+  library.window({platform = "fpga", core_ids = {core}, core_entry_kind = "title", sort = "title",
+      editions = true, limit = lst.PAGE, offset = p * lst.PAGE}, function(page, err)
+    if generation ~= lst.generation then return end
+    library_loaded = true
+    if err then
+      lst.pages[p] = nil
+      library_error, message = err, err
+      lst.title_total = lst.title_total or 0
+      rev = rev + 1
+      return
+    end
+    library_error = ""
+    lst.title_total = page.total or 0
+    lst.letters = page.letter_offsets or {}
+    lst.pages[p] = room.time
+    local base = machine_count() + p * lst.PAGE
+    for k, g in ipairs(page.games or {}) do
+      g.core_entry_kind = "title"
+      games[base + k], lst.row_at[g.id] = g, base + k
+    end
+    if lst.seek then
+      local at = lst.row_at[lst.seek.id]
+      if at then
+        game_i, lst.seek = at, nil
+      elseif lst.seek.letter and lst.letters[lst.seek.letter] then
+        local q = math.floor(lst.letters[lst.seek.letter] / lst.PAGE)
+        lst.seek.letter = nil
+        if not lst.pages[q] then read_window(q) end
+      elseif lst.seek.left > 0 and (p + 1) * lst.PAGE < lst.title_total and not lst.pages[p + 1] then
+        lst.seek.left = lst.seek.left - 1
+        read_window(p + 1)
+      else
+        if lst.seek.asked and library_error == "" then
+          message = "That " .. spec().label .. " game is no longer in your library."
+        end
+        lst.seek = nil
       end
     end
-    st.i = stop + 1
-    if st.i <= #st.found then return end
-    st.found, st.i, st.stage = nil, 1, "details"
-    st.pending = #st.detail
-    for _, g in ipairs(st.detail) do
-      local id, kind = g.id, g.core_entry_kind
-      library.game(id, function(detail, detail_err)
-        if st.generation ~= library_generation then return end
-        if detail and not detail_err and is_system(detail) then
-          -- A detail read does not say which kind of row it is.
-          detail.core_entry_kind = kind
-          st.replacements[id] = detail
-        end
-        st.pending = st.pending - 1
-      end)
-    end
-    return
-  end
-  if st.stage == "details" then
-    if st.pending > 0 then return end
-    st.stage = "index"
-    return
-  end
-  local ix = st.index
-  local stop = math.min(#st.prepared, st.i + INTAKE_BATCH - 1)
-  for k = st.i, stop do
-    local item = st.prepared[k]
-    local entry = st.replacements[item.id] or item
-    local kind = entry.core_entry_kind
-    -- Each edition of a title is its own row, so every row starts one
-    -- exact library entry.
-    file_row(ix, entry, kind)
-    for _, v in ipairs(entry.variants or {}) do
-      v.core_entry_kind = kind
-      file_row(ix, v, kind)
-    end
-  end
-  st.i = stop + 1
-  if st.i <= #st.prepared then return end
-  finish_index(ix)
-  intake = nil
-  index = ix
-  library_loaded = true
-  place()
+    if game_i > game_count() then game_i = math.max(1, machine_count() + math.min(1, lst.title_total)) end
+    if game_count() == 0 and (focus == "game" or focus == "drive" or focus == "next_disk") then focus = "start" end
+    rev = rev + 1
+  end)
 end
 
+-- open_list starts the selected model's list at choice (its saved game and
+-- place) or at a game asked for by id (find).
+open_list = function(choice, find)
+  lst.generation = lst.generation + 1
+  games, lst.row_at, lst.pages, lst.letters, lst.title_total = {}, {}, {}, {}, nil
+  library_loaded = false
+  local m = machine_count()
+  local at = choice and tonumber(choice.at)
+  lst.seek = find
+  if not lst.seek and chosen ~= "" then lst.seek = {id = chosen, left = 2} end
+  game_i = (at and at >= 1) and math.floor(at) or (m + 1)
+  for i, g in ipairs(lst.machine_rows[selected_core] or {}) do
+    lst.row_at[g.id] = i
+    games[i] = g
+  end
+  if lst.seek and lst.row_at[lst.seek.id] then
+    game_i, lst.seek = lst.row_at[lst.seek.id], nil
+  end
+  scroll_pending = true
+  read_window(math.max(0, math.floor((math.max(game_i, m + 1) - m - 1) / lst.PAGE)))
+  rev = rev + 1
+  -- selected_core is final here, including for an opening by game.
+  firmware_info(true)
+end
+
+-- load_library reads every model's machine entry (the computer on its own),
+-- then opens the list: on the game asked for, else where it was left.
 local function load_library()
   library_generation = library_generation + 1
   local generation = library_generation
-  -- home_family asks for machine entries and titles separately, so each row
-  -- carries core_entry_kind; an ordinary query leaves it empty.
-  library.query({platform = "fpga", core_ids = variant_ids(), sort = "title", limit = 2000, home_family = true}, function(found, err, _, more)
+  library.query({platform = "fpga", core_ids = variant_ids(), core_entry_kind = "machine", limit = 200}, function(found, err)
     if generation ~= library_generation then return end
+    lst.machine_rows = {}
     if err then
-      library_loaded = true
-      library_more = false
-      library_error = err
-      message = err
-      index = empty_index()
-      intake = nil
-      place()
+      library_error, message = err, err
+    else
+      library_error, message = "", ""
+      for _, g in ipairs(found or {}) do
+        if is_system(g) then
+          g.core_entry_kind = "machine"
+          local rows = lst.machine_rows[g.core_id]
+          if not rows then rows = {} lst.machine_rows[g.core_id] = rows end
+          rows[#rows + 1] = g
+        end
+      end
+    end
+    local asked = initial_game_id
+    initial_game_id = ""
+    if asked == "" then
+      open_list(core_choices[selected_core])
       return
     end
-    library_more = more == true
-    library_error, message = "", ""
-    intake = {
-      generation = generation, stage = "filter", found = found or {}, i = 1,
-      prepared = {}, detail = {}, replacements = {}, pending = 0, index = empty_index(),
-    }
-    step_intake()
+    for _, rows in pairs(lst.machine_rows) do
+      for _, g in ipairs(rows) do
+        if g.id == asked then
+          -- A family tile names the family's machine entry, not a game:
+          -- return to the model and game last browsed there.
+          local last = family_variants[home_family]
+          if last and in_view(last) then selected_core = last end
+          chosen = (core_choices[selected_core] or {}).game_id or ""
+          open_list(core_choices[selected_core])
+          return
+        end
+      end
+    end
+    library.game(asked, function(detail, detail_err)
+      if generation ~= library_generation then return end
+      if detail and not detail_err and is_system(detail) then
+        selected_core, chosen = detail.core_id, asked
+        local first = string.upper(string.sub(detail.title or "", 1, 1))
+        open_list(nil, {id = asked, left = 2, asked = true, letter = (first >= "A" and first <= "Z") and first or "#"})
+      else
+        open_list(core_choices[selected_core])
+        if library_error == "" then message = "That " .. spec().label .. " game is no longer in your library." end
+      end
+    end)
   end)
 end
 
@@ -1348,7 +1368,6 @@ function load()
 end
 
 function update()
-  step_intake()
   local state = session.state()
   if state ~= observed_session then
     observed_session = state
@@ -1393,7 +1412,7 @@ local function pointer(id)
   local i = tonumber(id:match("^game:(%d+)$") or "")
   if i then
     return "game", function()
-      if games[i] and i ~= game_i then
+      if i <= game_count() and i ~= game_i then
         game_i = i
         rev = rev + 1
       end
@@ -1498,6 +1517,38 @@ local function menu_input(cmd)
   end
   return true
 end
+-- X in the games list jumps to the next letter that has titles ("#", then
+-- A to Z, wrapping), from the focused title's letter. The window gives
+-- each letter's first offset.
+function lst.jump_letter()
+  if focus ~= "game" or title_count() == 0 then return false end
+  -- While the jumped-to window is read, the next press counts from there.
+  local game = focused()
+  local from = lst.jumped or ""
+  if game and game.core_entry_kind == "title" then
+    local first = string.upper(string.sub(game.title or "", 1, 1))
+    from = (first >= "A" and first <= "Z") and first or "#"
+  end
+  local at = 0
+  local letters = "#ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  if from ~= "" then at = string.find(letters, from, 1, true) or 0 end
+  for step = 1, #letters do
+    local k = (at - 1 + step) % #letters + 1
+    local l = string.sub(letters, k, k)
+    local offset = lst.letters[l]
+    if offset then
+      game_i = machine_count() + offset + 1
+      lst.jumped = l
+      want_rows(game_i, game_i)
+      keep_visible()
+      rev = rev + 1
+      remember()
+      return true
+    end
+  end
+  return true
+end
+
 function on_input(cmd)
   if menu then return menu_input(cmd) end
   if cmd == "details" then
@@ -1509,11 +1560,12 @@ function on_input(cmd)
     return true
   end
   if cmd == "select" then return activate(focus) end
+  if cmd == "sort" then return lst.jump_letter() end
   if cmd ~= "left" and cmd ~= "right" and cmd ~= "up" and cmd ~= "down" and cmd ~= "tab" and cmd ~= "tab_prev" then
     return false
   end
   if not has_control(focus) then
-    set_focus(has_control("game") and #games > 0 and "game" or "start")
+    set_focus(has_control("game") and game_count() > 0 and "game" or "start")
     return true
   end
   local left = left_ids()
@@ -1524,7 +1576,7 @@ function on_input(cmd)
     for _, id in ipairs(left) do order[#order + 1] = id end
     order[#order + 1] = "drive"
     if has_control("next_disk") then order[#order + 1] = "next_disk" end
-    if #games > 0 then order[#order + 1] = "game" end
+    if game_count() > 0 then order[#order + 1] = "game" end
     local i = index_of(order, focus) or 1
     set_focus(order[(i - 1 + (cmd == "tab" and 1 or -1)) % #order + 1])
     return true
@@ -1540,7 +1592,7 @@ function on_input(cmd)
     elseif cmd == "down" then set_focus(left[li + 1] or focus)
     elseif cmd == "right" then
       local to = right_focus
-      if to == "game" and #games == 0 then to = "drive" end
+      if to == "game" and game_count() == 0 then to = "drive" end
       if not has_control(to) then to = "drive" end
       set_focus(to)
     end
@@ -1549,11 +1601,11 @@ function on_input(cmd)
       local to = top_stop()
       if to then set_focus(to) end
     elseif cmd == "down" then
-      if has_control("next_disk") then set_focus("next_disk") elseif #games > 0 then set_focus("game") end
+      if has_control("next_disk") then set_focus("next_disk") elseif game_count() > 0 then set_focus("game") end
     elseif cmd == "left" then set_focus("start") end
   elseif focus == "next_disk" then
     if cmd == "up" then set_focus("drive")
-    elseif cmd == "down" then if #games > 0 then set_focus("game") end
+    elseif cmd == "down" then if game_count() > 0 then set_focus("game") end
     elseif cmd == "left" then set_focus("start") end
   elseif focus == "game" then
     if cmd == "left" then set_focus("start")
@@ -1566,7 +1618,7 @@ function on_input(cmd)
       else
         set_focus(has_control("next_disk") and "next_disk" or "drive")
       end
-    elseif cmd == "down" and game_i < #games then
+    elseif cmd == "down" and game_i < game_count() then
       game_i = game_i + 1
       keep_visible()
       rev = rev + 1
