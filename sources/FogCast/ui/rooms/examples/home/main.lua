@@ -247,7 +247,7 @@ local function load_page(offset)
       return
     end
   end
-  page.loading, page.want = true, q.offset
+  page.loading, page.want, page.jump = true, q.offset, nil
   library.window(q, function(p, err)
     if gen ~= window_gen then return end
     page.loading = false
@@ -256,6 +256,10 @@ local function load_page(offset)
     page.total = (p and p.total) or 0
     page.offset = (p and p.offset) or 0
     page.want = page.offset
+    page.letters = (p and p.letter_offsets) or {}
+    -- The letter index belongs to this filter; a jump waits for the index
+    -- of the filter now shown.
+    page.letters_filter = f.id
     shelf_i = math.max(1, math.min(shelf_i, #page.games))
     -- Only the shown page's Play-on rows are kept, so paging through a
     -- large library does not hold every game's releases.
@@ -530,7 +534,45 @@ local function switch_tab(delta)
   remember()
 end
 
+-- X on GAMES jumps to the next letter that has games ("#", then A to Z,
+-- wrapping), from the letter of the focused game. The host's window gives
+-- each letter's first offset with every page.
+local LETTERS = { "#" }
+for c = string.byte("A"), string.byte("Z") do LETTERS[#LETTERS + 1] = string.char(c) end
+
+local function letter_of(title)
+  local c = string.upper(string.sub(title or "", 1, 1))
+  if c >= "A" and c <= "Z" then return c end
+  return "#"
+end
+
+local function jump_letter()
+  if page.letters_filter ~= FILTERS[filter_i].id then return true end
+  local letters = page.letters or {}
+  -- While a jump's page loads, the next press counts from that letter.
+  local game = page.games[shelf_i]
+  local from = (page.loading and page.jump) or (game and letter_of(game.title)) or "#"
+  local at = 1
+  for i, l in ipairs(LETTERS) do
+    if l == from then at = i end
+  end
+  for step = 1, #LETTERS do
+    local l = LETTERS[(at - 1 + step) % #LETTERS + 1]
+    if letters[l] then
+      area, shelf_i = "shelf", 1
+      load_page(letters[l])
+      page.jump = l
+      publish()
+      return true
+    end
+  end
+  return true
+end
+
 function on_input(cmd)
+  if cmd == "sort" and tab == 1 and not in_menu then
+    return jump_letter()
+  end
   if cmd == "filter_prev" or cmd == "filter_next" then
     switch_tab(cmd == "filter_next" and 1 or -1)
     publish()
@@ -751,7 +793,7 @@ local function draw_games(grid)
     end
   end
   local total = page.total > 0 and string.format("  %d-%d of %d", page.offset + 1, page.offset + #page.games, page.total) or ""
-  footer(grid, "A Play   Y Info   LB/RB Tab   B Back" .. total, kit_name())
+  footer(grid, "A Play  Y Info  X A-Z  LB/RB Tab  B Back" .. total, kit_name())
 end
 
 local function tile_body(grid, L, i, y, accent)

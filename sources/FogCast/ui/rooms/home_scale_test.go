@@ -78,6 +78,12 @@ func scaleCores() []corecatalog.CoreV2 {
 	return out
 }
 
+var scaleWords = []string{
+	"Alpha", "Bravo", "Comet", "Delta", "Echo", "Falcon", "Gamma", "Harbour", "Ion",
+	"Jet", "Kite", "Lunar", "Meteor", "Nova", "Orbit", "Pulsar", "Quasar", "Rocket",
+	"Star", "Thunder", "Ultra", "Vector", "Wing", "Xenon", "Yonder", "Zephyr", "3D",
+}
+
 // scaleServices is a host with the fixture's library: a by-game window that
 // pages on the host as the real one does, releases by game key, and every
 // core's admitted computer.
@@ -103,9 +109,11 @@ func newScaleServices(cores []corecatalog.CoreV2) *scaleServices {
 		if i%5 == 4 {
 			n = i - 3
 		}
-		key := fmt.Sprintf("game %04d", n)
+		// Titles start with every letter, and a few with a digit.
+		title := fmt.Sprintf("%s %04d", scaleWords[n%len(scaleWords)], n)
+		key := strings.ToLower(title)
 		g := titleEntry(fmt.Sprintf("t%04d", i), core)
-		g.Title, g.GameKey, g.Year = fmt.Sprintf("Game %04d", n), key, fmt.Sprint(1980+n%20)
+		g.Title, g.GameKey, g.Year = title, key, fmt.Sprint(1980+n%20)
 		games = append(games, g)
 		if _, ok := s.byKey[key]; !ok {
 			s.keys = append(s.keys, key)
@@ -153,10 +161,23 @@ func (s *scaleServices) QueryWindow(_ context.Context, q GameWindowQuery) (GameW
 		}
 		rows = append(rows, releases[0])
 	}
+	letters := map[string]int{}
+	for i, g := range rows {
+		bucket := "#"
+		if c := strings.ToUpper(g.Title[:1]); c >= "A" && c <= "Z" {
+			bucket = c
+		}
+		if _, ok := letters[bucket]; !ok {
+			letters[bucket] = i
+		}
+	}
 	total := len(rows)
 	from := min(max(q.Offset, 0), total)
+	if q.Letter != "" {
+		from = letters[q.Letter]
+	}
 	to := min(from+q.Limit, total)
-	return GameWindowPage{Games: rows[from:to], Total: total, Offset: from, LetterOffsets: map[string]int{}}, nil
+	return GameWindowPage{Games: rows[from:to], Total: total, Offset: from, LetterOffsets: letters}, nil
 }
 
 func (s *scaleServices) GameReleases(_ context.Context, key string) ([]hostclient.Game, error) {
@@ -319,6 +340,13 @@ func TestHomeAtScale(t *testing.T) {
 			input(50, "left")
 			want := map[int]string{1280: "201-210 of 4000", 1024: "201-208 of 4000"}[size[0]]
 			stepUntil(t, r, func(f Frame) bool { return frameHas(f, want) })
+			// X jumps a letter at a time from the focused game's.
+			input(1, "sort")
+			stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Bravo 0001") })
+			input(25, "sort")
+			stepUntil(t, r, func(f Frame) bool { return frameHas(f, "3D 0026") })
+			input(1, "sort")
+			stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Alpha 0000") && frameHas(f, "  149-") })
 			// The class filters.
 			input(1, "left")
 			input(1, "left")
@@ -404,5 +432,24 @@ func TestSystemViewAtScale(t *testing.T) {
 				w.check(t, ceilings)
 			})
 		}
+	}
+}
+
+// A letter jump pressed while a new filter's first page loads must not use
+// the previous filter's letter index: those offsets point elsewhere, or past
+// the end, of the new filter's list.
+func TestHomeLetterJumpWaitsForTheFiltersIndex(t *testing.T) {
+	opts, _ := scaleOptions(t, 1280, 720)
+	r := newRoom(t, examplePack(t, "example.home"), opts)
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "1-10 of 4000") })
+	r.Hover("filter:5") // Consoles; its first page is still loading
+	r.Input("sort")
+	f := stepUntil(t, r, func(f Frame) bool { return frameHas(f, " of ") && !frameHas(f, "of 4000") })
+	if !frameHas(f, "  1-10 of ") {
+		t.Fatalf("the shelf left the Consoles filter's first page: %q", frameText(f))
 	}
 }
