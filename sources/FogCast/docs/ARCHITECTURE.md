@@ -3193,6 +3193,11 @@ The service's existing lifecycle admission serializes validation with launch,
 Stop and development operations. A one-second host monitor provides retry
 opportunities; failed lookups back off for 1, 2, 4, 8 and then 15 seconds.
 Individual health probes and multicast browse windows are bounded and cancellable.
+If the initial 750 ms health probe and the one-second browse both time out
+with no candidates, the host checks the same endpoint once more. This read
+uses the existing 750 ms probe limit within the caller's deadline. It lets
+a kit respond just after FPGA programming while preserving target identity,
+API version, ownership and status checks. Ambiguous results never trigger it.
 Browse is stopped with cancel when its deadline expires, so the DNS-SD packet readers exit.
 Settings changes cancel an in-progress lookup, and shutdown cancels and joins the
 monitor before releasing leases. Development recovery first programs idle on
