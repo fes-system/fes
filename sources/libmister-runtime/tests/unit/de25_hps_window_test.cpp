@@ -365,8 +365,8 @@ void TestFailedRevokeOrReleasePoisons()
  }
 }
 
-// The kernel owner's window ABI 1, scripted as de25_dma_window.c behaves:
-// one window, mmap at a page offset of its storage, REVOKE ends it.
+// The kernel owner's window ABI 2, scripted as de25_dma_window.c behaves:
+// one window, mmap at a page offset of its storage, REVOKE then REAP end it.
 class Kernel final : public mister::native::De25WindowKernel {
 public:
  Calls calls;
