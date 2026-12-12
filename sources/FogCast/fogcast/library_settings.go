@@ -34,16 +34,12 @@ func (s *Service) librarySettingsSnapshot() LibraryConfig {
 	if len(regions) == 0 {
 		regions = append([]string(nil), catalog.DefaultPreferredRegions...)
 	}
-	rev := s.librariesRevision
-	if rev == 0 {
-		rev = 1
-	}
 	return LibraryConfig{
 		AttractIdleSeconds: seconds,
 		PreferredRegions:   regions,
 		VideoProfile:       defaultVideoProfile(s.videoProfile),
 		Libraries:          append([]catalog.Root(nil), s.roots...),
-		LibrariesRevision:  rev,
+		LibrariesRevision:  librariesRevision(s.roots),
 		Targets:            append([]TargetConfig(nil), s.targets...),
 		SelectedTarget:     s.selectedTarget,
 		WatchRoot:          s.watchRoot,
@@ -121,16 +117,10 @@ func (s *Service) PatchLibrarySettings(ctx context.Context, patch LibraryConfigP
 		s.targetMu.Unlock()
 		return canonicalError(protocol.CodeBadRequest, nil)
 	}
-	if patch.ExpectedLibrariesRevision != nil {
-		curRev := s.librariesRevision
-		if curRev == 0 {
-			curRev = 1
-		}
-		if *patch.ExpectedLibrariesRevision != curRev {
-			s.libraryMu.Unlock()
-			s.targetMu.Unlock()
-			return canonicalError(protocol.CodeStaleRevision, nil)
-		}
+	if patch.ExpectedLibrariesRevision != nil && *patch.ExpectedLibrariesRevision != librariesRevision(s.roots) {
+		s.libraryMu.Unlock()
+		s.targetMu.Unlock()
+		return canonicalError(protocol.CodeStaleRevision, nil)
 	}
 	next := s.librarySettingsSnapshot()
 	if patch.AttractIdleSeconds != nil {
@@ -289,13 +279,26 @@ func (s *Service) setLibrarySettingsLocked(next LibraryConfig) (bool, error) {
 	if err := s.persistAndPublishLibrarySettingsLocked(normalized, selectedClient, selectedIdentityChanged); err != nil {
 		return false, err
 	}
-	if rootsChanged {
-		if s.librariesRevision == 0 {
-			s.librariesRevision = 1
-		}
-		s.librariesRevision++
-	}
 	return rootsChanged, nil
+}
+
+func librariesRevision(roots []catalog.Root) string {
+	sum := sha256.New()
+	for _, root := range roots {
+		_, _ = sum.Write([]byte(strconv.Itoa(len(root.ID))))
+		_, _ = sum.Write([]byte{':'})
+		_, _ = sum.Write([]byte(root.ID))
+		_, _ = sum.Write([]byte{'|'})
+		_, _ = sum.Write([]byte(strconv.Itoa(len(root.System))))
+		_, _ = sum.Write([]byte{':'})
+		_, _ = sum.Write([]byte(root.System))
+		_, _ = sum.Write([]byte{'|'})
+		_, _ = sum.Write([]byte(strconv.Itoa(len(root.Path))))
+		_, _ = sum.Write([]byte{':'})
+		_, _ = sum.Write([]byte(root.Path))
+		_, _ = sum.Write([]byte{'\n'})
+	}
+	return hex.EncodeToString(sum.Sum(nil))
 }
 
 func appendLibraryAddition(libraries []catalog.Root, addition LibraryAddition) ([]catalog.Root, error) {

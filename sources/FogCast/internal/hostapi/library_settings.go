@@ -48,7 +48,7 @@ type settingsWrite struct {
 	VideoProfile              *string                  `json:"video_profile"`
 	Libraries                 *[]settingsLibraryWrite  `json:"libraries"`
 	AddLibrary                *settingsLibraryAddition `json:"add_library"`
-	ExpectedLibrariesRevision *uint64                  `json:"expected_libraries_revision"`
+	ExpectedLibrariesRevision *string                  `json:"expected_libraries_revision"`
 	Targets                   *[]settingsTargetWrite   `json:"targets"`
 	SelectedTarget            *string                  `json:"selected_target"`
 }

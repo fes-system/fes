@@ -431,8 +431,8 @@ func TestContentPageAndLibraryPatchSerializeConcurrentWritesAndRejectStaleRevisi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if initialSettings.LibrariesRevision != 1 {
-		t.Fatalf("initial LibrariesRevision = %d, want 1", initialSettings.LibrariesRevision)
+	if initialSettings.LibrariesRevision == "" {
+		t.Fatal("initial LibrariesRevision is empty")
 	}
 
 	var wg sync.WaitGroup
@@ -492,15 +492,38 @@ func TestContentPageAndLibraryPatchSerializeConcurrentWritesAndRejectStaleRevisi
 	if len(got.Libraries) != 6 {
 		t.Fatalf("libraries len = %d, want 6: %+v", len(got.Libraries), got.Libraries)
 	}
-	if got.LibrariesRevision <= initialSettings.LibrariesRevision {
-		t.Fatalf("LibrariesRevision = %d, want > %d", got.LibrariesRevision, initialSettings.LibrariesRevision)
+	if got.LibrariesRevision == "" || got.LibrariesRevision == initialSettings.LibrariesRevision {
+		t.Fatalf("LibrariesRevision = %q, want distinct from %q", got.LibrariesRevision, initialSettings.LibrariesRevision)
+	}
+
+	// Reopen the service to verify that the revision identity survives a host
+	// restart and still rejects the pre-restart stale snapshot.
+	apiServer.Close()
+	if err := service.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := fogcast.Open(t.Context(), paths, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close() })
+	restartedServer := httptest.NewServer(New(restarted))
+	t.Cleanup(restartedServer.Close)
+	restartedClient := hostclient.NewClient(restartedServer.URL, restartedServer.Client())
+
+	restartedSettings, err := restartedClient.LibrarySettings(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restartedSettings.LibrariesRevision != got.LibrariesRevision {
+		t.Fatalf("post-restart LibrariesRevision = %q, want %q", restartedSettings.LibrariesRevision, got.LibrariesRevision)
 	}
 
 	// A stale full-list rewrite from an older revision must be refused rather
-	// than dropping concurrently registered systems.
+	// than dropping concurrently registered systems, even across a restart.
 	staleRev := initialSettings.LibrariesRevision
 	staleLibs := []hostclient.LibraryRoot{{ID: "gb-main", System: "gb", Root: gbDir}}
-	_, err = hc.PatchLibrarySettings(t.Context(), hostclient.LibrarySettingsPatch{
+	_, err = restartedClient.PatchLibrarySettings(t.Context(), hostclient.LibrarySettingsPatch{
 		Libraries:                 &staleLibs,
 		ExpectedLibrariesRevision: &staleRev,
 	})
@@ -508,20 +531,20 @@ func TestContentPageAndLibraryPatchSerializeConcurrentWritesAndRejectStaleRevisi
 	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusConflict || httpErr.Code != string(protocol.CodeStaleRevision) {
 		t.Fatalf("stale full-list patch err = %v, want 409 STALE_REVISION", err)
 	}
-	if afterStale := service.LibrarySettings().Libraries; len(afterStale) != 6 {
+	if afterStale := restarted.LibrarySettings().Libraries; len(afterStale) != 6 {
 		t.Fatalf("stale patch modified libraries: %+v", afterStale)
 	}
 
 	// A full-list rewrite at the current revision succeeds.
-	currentRev := got.LibrariesRevision
-	updated, err := hc.PatchLibrarySettings(t.Context(), hostclient.LibrarySettingsPatch{
+	currentRev := restartedSettings.LibrariesRevision
+	updated, err := restartedClient.PatchLibrarySettings(t.Context(), hostclient.LibrarySettingsPatch{
 		Libraries:                 &staleLibs,
 		ExpectedLibrariesRevision: &currentRev,
 	})
 	if err != nil {
 		t.Fatalf("current-revision full-list patch: %v", err)
 	}
-	if len(updated.Libraries) != 1 || updated.LibrariesRevision != currentRev+1 {
-		t.Fatalf("updated = %+v, want 1 library and revision %d", updated, currentRev+1)
+	if len(updated.Libraries) != 1 || updated.LibrariesRevision == "" || updated.LibrariesRevision == currentRev {
+		t.Fatalf("updated = %+v, want 1 library and updated revision != %q", updated, currentRev)
 	}
 }

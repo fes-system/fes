@@ -119,7 +119,7 @@ type LibraryConfig struct {
 	PreferredRegions   []string
 	VideoProfile       string
 	Libraries          []catalog.Root
-	LibrariesRevision  uint64
+	LibrariesRevision  string
 	Targets            []TargetConfig
 	SelectedTarget     string
 	// WatchRoot is the SMB share root containing table-mapped library folders.
@@ -141,7 +141,7 @@ type LibraryConfigPatch struct {
 	VideoProfile              *string
 	Libraries                 *[]catalog.Root
 	AddLibrary                *LibraryAddition
-	ExpectedLibrariesRevision *uint64
+	ExpectedLibrariesRevision *string
 	Targets                   *[]TargetConfig
 	SelectedTarget            *string
 }

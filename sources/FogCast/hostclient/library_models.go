@@ -568,7 +568,7 @@ type LibrarySettings struct {
 	SelectedTarget     string          `json:"selected_target"`
 	Targets            []LibraryTarget `json:"targets"`
 	Libraries          []LibraryRoot   `json:"libraries"`
-	LibrariesRevision  uint64          `json:"libraries_revision,omitempty"`
+	LibrariesRevision  string          `json:"libraries_revision,omitempty"`
 	Systems            []LibrarySystem `json:"systems"`
 }
 
@@ -588,7 +588,7 @@ type LibrarySettingsPatch struct {
 	Targets                   *[]LibraryTargetWrite `json:"targets,omitempty"`
 	Libraries                 *[]LibraryRoot        `json:"libraries,omitempty"`
 	AddLibrary                *LibraryAddition      `json:"add_library,omitempty"`
-	ExpectedLibrariesRevision *uint64               `json:"expected_libraries_revision,omitempty"`
+	ExpectedLibrariesRevision *string               `json:"expected_libraries_revision,omitempty"`
 	PrepareTarget             *string               `json:"prepare_target,omitempty"`
 }
 

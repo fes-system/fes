@@ -866,8 +866,9 @@ func TestPatchLibrarySettingsAddLibraryAndRevisionCAS(t *testing.T) {
 		Paths{Staging: "/private/staging"},
 		&fakeServiceCatalog{}, &fakeServiceScanner{}, &fakeServicePreparer{}, &fakeServiceClient{},
 	)
-	if got := service.LibrarySettings().LibrariesRevision; got != 1 {
-		t.Fatalf("initial LibrariesRevision = %d, want 1", got)
+	initialRev := service.LibrarySettings().LibrariesRevision
+	if initialRev == "" {
+		t.Fatal("initial LibrariesRevision is empty")
 	}
 
 	// OnlyIfSystemMissing is a no-op when snes already has a root.
@@ -876,7 +877,7 @@ func TestPatchLibrarySettingsAddLibraryAndRevisionCAS(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AddLibrary OnlyIfSystemMissing: %v", err)
 	}
-	if s := service.LibrarySettings(); len(s.Libraries) != 1 || s.LibrariesRevision != 1 {
+	if s := service.LibrarySettings(); len(s.Libraries) != 1 || s.LibrariesRevision != initialRev {
 		t.Fatalf("unexpected change on OnlyIfSystemMissing no-op: %+v", s)
 	}
 
@@ -890,22 +891,21 @@ func TestPatchLibrarySettingsAddLibraryAndRevisionCAS(t *testing.T) {
 		t.Fatalf("combined Libraries + AddLibrary err = %v, want BAD_REQUEST", err)
 	}
 
-	// Adding a new system increments LibrariesRevision.
+	// Adding a new system changes LibrariesRevision.
 	if err := service.PatchLibrarySettings(ctx, LibraryConfigPatch{
 		AddLibrary: &LibraryAddition{System: protocol.SystemNES, Path: "/private/library/nes"},
 	}); err != nil {
 		t.Fatalf("AddLibrary nes: %v", err)
 	}
-	if s := service.LibrarySettings(); len(s.Libraries) != 2 || s.LibrariesRevision != 2 {
+	if s := service.LibrarySettings(); len(s.Libraries) != 2 || s.LibrariesRevision == initialRev || s.LibrariesRevision == "" {
 		t.Fatalf("after AddLibrary nes = %+v", s)
 	}
 
 	// Stale ExpectedLibrariesRevision is rejected.
-	stale := uint64(1)
 	apiErr = nil
 	if err := service.PatchLibrarySettings(ctx, LibraryConfigPatch{
 		Libraries:                 &emptyLibs,
-		ExpectedLibrariesRevision: &stale,
+		ExpectedLibrariesRevision: &initialRev,
 	}); !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeStaleRevision {
 		t.Fatalf("stale revision err = %v, want STALE_REVISION", err)
 	}

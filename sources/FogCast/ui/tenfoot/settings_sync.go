@@ -154,7 +154,7 @@ func (a *App) patchSettingsWithScanLocked(patch hostclient.LibrarySettingsPatch,
 	if a.settingsBusy {
 		return
 	}
-	if patch.Libraries != nil && patch.ExpectedLibrariesRevision == nil && a.hostSettings.LibrariesRevision > 0 {
+	if patch.Libraries != nil && patch.ExpectedLibrariesRevision == nil && a.hostSettings.LibrariesRevision != "" {
 		rev := a.hostSettings.LibrariesRevision
 		patch.ExpectedLibrariesRevision = &rev
 	}
