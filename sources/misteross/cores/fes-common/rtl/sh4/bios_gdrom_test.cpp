@@ -48,6 +48,21 @@ int main(int argc, char** argv) {
     set_features(3, 0x7f, false);
     set_features(0xff, 0, false);
 
+    // ATA NOP is a command-register write. SPI TEST UNIT READY also uses
+    // opcode zero, but is carried in the packet after ATA PACKET.
+    assert(access(0x9c, 1, true, 0) == 0x80);
+    drive.tick(cycle += 127);
+    assert(!drive.interrupt() && access(0x18, 1, false) == 0x80);
+    drive.tick(++cycle);
+    assert(!drive.unsupported() && drive.interrupt());
+    assert(access(0x84, 1, false) == 4 && access(0x9c, 1, false) == 0x41);
+    assert(!drive.interrupt());
+    access(0x9c, 1, true, 0x08);
+    drive.tick(cycle += 64);
+    access(0x9c, 1, true, 0);
+    drive.tick(cycle += 64);
+    assert(access(0x18, 1, false) == 0 && !drive.interrupt());
+
     for (unsigned opcode : {0x30u, 0x31u}) {
         send_packet(1, {uint8_t(opcode)});
         assert(!drive.dma_valid());
@@ -261,6 +276,7 @@ int main(int argc, char** argv) {
         // Assert SRST without masking interrupts so a stale IRQ would be visible.
         access(0x18, 1, true, 4);
         assert_reset();
+        access(0x9c, 1, true, 0); // NOP cannot override an asserted SRST.
         drive.tick(cycle += 128);
         assert_reset();
         access(0x18, 1, true, 0);

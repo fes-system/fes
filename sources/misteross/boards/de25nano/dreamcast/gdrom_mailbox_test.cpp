@@ -194,6 +194,23 @@ public:
         assert(read(DreamcastGdromHost::Consumed) == consumed + 1);
     }
 
+    void abort_read(bool dma) {
+        const auto consumed = read(DreamcastGdromHost::Consumed);
+        if (dma) {
+            poll();
+            assert(dut_.dma_valid && (read(DreamcastGdromHost::Status) & 4));
+        }
+        // The guest can stop G1 and send ATA NOP with data still in the mailbox.
+        access(0x9c, 1, true, 0);
+        assert(!dut_.irq && !dut_.dma_valid && !(read(DreamcastGdromHost::Status) & 4));
+        cycle_ += 128;
+        poll();
+        assert(access(0x18, 1) == 0x41 && dut_.irq);
+        assert(access(0x84, 1) == 4 && access(0x88, 1) == 3);
+        assert(access(0x9c, 1) == 0x41 && !dut_.irq);
+        assert(!dut_.dma_valid && read(DreamcastGdromHost::Consumed) == consumed);
+    }
+
     void reset_drive(bool dma, bool device_command = false) {
         const auto consumed = read(DreamcastGdromHost::Consumed);
         if (dma) {
@@ -910,6 +927,10 @@ int main(int argc, char** argv) {
         test.send(dma, read_sectors);
         test.check_word(dma, 0x65, 0);
         test.reset_drive(dma, true);
+        test.send(dma, read_sectors);
+        for (unsigned offset = 0; offset < 2048 - 64; offset += width)
+            test.check_word(dma, 0x65, offset);
+        test.abort_read(dma);
         test.send(dma, read_sectors);
         for (unsigned pattern : {0x65u, 0x3cu}) {
             if (!dma)
