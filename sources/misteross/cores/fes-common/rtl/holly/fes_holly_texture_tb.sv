@@ -27,6 +27,8 @@ module fes_holly_texture_tb;
     localparam logic [28:0] CHANGED_WORD = 29'h0400_0110;
     logic format_test = 0, linear_layout = 0, uniform_texel = 0;
     logic expect_clamp_fault = 0;
+    bit checking_layers;
+    int layer_cycles = 0;
     logic [15:0] format_texel;
     logic check_video_row = 0;
     logic [28:0] video_row;
@@ -460,7 +462,7 @@ module fes_holly_texture_tb;
             else $fatal(1,"untextured table fog blend produced %h",pixels[1][1]);
     endtask
 
-    task automatic check_zero_one(input bit presorted);
+    task automatic check_zero_one(input bit presorted, disable_write);
         // Green at 0.25, a smaller ZERO/ONE triangle at 1, blue at 0.5.
         // Presorted lists must keep green under the depth-only triangle.
         // Autosort draws blue first and the final blend must preserve it.
@@ -474,7 +476,7 @@ module fes_holly_texture_tb;
             size = layer == 1 ? 32'h40800000 : 32'h41000000;
             color = layer == 0 ? 32'hff00ff00 : 32'hff0000ff;
             if (layer == 1)
-                packet('{32'h828c0012, 32'hc8800000, 32'h0411a4d2, 0, 0, 0, 0, 0});
+                packet('{32'h828c0012, disable_write ? 32'hcc800000 : 32'hc8800000, 32'h0411a4d2, 0, 0, 0, 0, 0});
             else
                 packet('{32'h828c0002, 32'hc8000000, 32'h94900000, 0, 0, 0, 0, 0});
             for (int j = 0; j < 3; j++) begin
@@ -490,7 +492,7 @@ module fes_holly_texture_tb;
         end
         packet('{default:0});
         render_frame();
-        assert (pixels[1][1] == (presorted ? 16'h07e0 : 16'h001f) && pixels[1][4] == 16'h001f)
+        assert (pixels[1][1] == (presorted && !disable_write ? 16'h07e0 : 16'h001f) && pixels[1][4] == 16'h001f)
             else $fatal(1,"ZERO/ONE presort=%b inside=%h outside=%h", presorted, pixels[1][1], pixels[1][4]);
         scene_ram['hc00][29] = 0;
     endtask
@@ -515,6 +517,63 @@ module fes_holly_texture_tb;
         render_frame();
         assert (pixels[1][1] == expected_pixel && pixels[31][31] == 0)
             else $fatal(1,"TSP %h produced %h expected %h",tsp,pixels[1][1],expected_pixel);
+    endtask
+
+    task automatic check_sprite_layers();
+        // UV_16 is ignored on untextured quads. An opaque blue sprite,
+        // a half-alpha red overlay, then a red texture multiplied by
+        // the destination on the left. The right edge keeps the blend.
+        list_init = 1;
+        texture_invalidate = 1;
+        format_test = 0;
+        uniform_texel = 1;
+        format_texel = 16'hff00;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        for (int layer=0; layer<3; layer++) begin
+            logic [31:0] width, z;
+            width = layer == 2 ? 32'h40800000 : 32'h41000000;
+            z = layer == 0 ? 32'h3e800000 : layer == 1 ? 32'h3f000000 : 32'h3f800000;
+            if (layer==2)
+                packet('{32'ha28c0009,32'h86400000,32'h089180f6,32'h10000020,32'hffffffff,0,0,0});
+            else
+                packet('{layer==0 ? 32'ha08c0001 : 32'ha28c0001,32'h80400000,32'h9491a4c0,0,
+                         layer==0 ? 32'hff0000ff : 32'h80ff0000,0,0,0});
+            packet('{32'hf0000000,0,0,z,width,0,z,width});
+            packet('{32'h41000000,z,0,32'h41000000,0,0,0,0});
+            if (layer==0) packet('{default:0});
+        end
+        packet('{default:0});
+        render_frame();
+        uniform_texel = 0;
+        assert (pixels[1][1] == 16'h7800 && pixels[1][6] == 16'h780f)
+            else $fatal(1,"sprite layers %h %h", pixels[1][1],pixels[1][6]);
+    endtask
+
+    task automatic check_vertex_fog();
+        // Use the vertex fog register, not table fog. The saturated red
+        // texture becomes green, then blends with its original alpha.
+        reg_write('h2f, '1);
+        reg_write('h30, 0);
+        reg_write('h2d, 32'h0000ff00);
+        list_init = 1;
+        texture_invalidate = 1;
+        format_test = 0;
+        uniform_texel = 1;
+        format_texel = 16'h8f00;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        packet('{32'h828c000e,32'h83800000,32'h947024c0,32'h10000020,0,0,0,0});
+        for (int i=0; i<3; i++)
+            packet('{i == 2 ? 32'hf0000000 : 32'he0000000,
+                     i == 1 ? 32'h41000000 : 0, i == 2 ? 32'h41000000 : 0,
+                     32'h3f800000,0,0,32'hffffffff,32'hff000000});
+        packet('{default:0});
+        render_frame();
+        uniform_texel = 0;
+        assert (pixels[1][1] == 16'h0420) else $fatal(1,"vertex fog %h",pixels[1][1]);
     endtask
 
     task automatic check_punch_through(input logic [31:0] tsp);
@@ -743,8 +802,14 @@ module fes_holly_texture_tb;
         check_shading(0, 0, 32'h94902088, 16'h4007, 0, 32'h800000ff);
         check_shading(0, 0, 32'h94882088, 16'hf800, 0, 32'h000000ff);
         check_translucent_fog();
-        check_zero_one(0);
-        check_zero_one(1);
+        check_zero_one(0, 0);
+        check_zero_one(1, 0);
+        checking_layers = 1;
+        check_zero_one(1, 1);
+        check_untextured_blend(32'h009020c1, 16'h0000); // ZERO/ZERO
+        check_sprite_layers();
+        check_vertex_fog();
+        checking_layers = 0;
         check_untextured_blend(32'h30580440, 16'h57ff); // ONE/SRCALPHA
         check_untextured_blend(32'h24918440, 16'h67ff); // ONE/ONE
         check_untextured_blend(32'h0c918440, 16'h1be0); // ZERO/INVSRCCOLOR
@@ -776,8 +841,11 @@ module fes_holly_texture_tb;
         $finish;
     end
 
-    initial begin
-        repeat (200000) @(posedge clk);
-        $fatal(1, "textured frame timed out");
+    // Give the four layer and fog frames their own budget while
+    // retaining the original bound for the rest of the sequence.
+    always @(posedge clk) begin
+        if (checking_layers) layer_cycles <= layer_cycles + 1;
+        if (layer_cycles >= 20000) $fatal(1, "layer checks timed out");
+        if (cycles - layer_cycles >= 200000) $fatal(1, "textured frame timed out");
     end
 endmodule

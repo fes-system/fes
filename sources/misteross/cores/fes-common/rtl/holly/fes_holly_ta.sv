@@ -165,17 +165,27 @@ module fes_holly_ta (
         if (reset_packet || (state == RETAIN && strip_end)) strip_base <= 0;
         else if (state == RETAIN) strip_base <= strip_base + (strip_size[2:0] - 3'd2);
     end
-    wire untextured_sprite = (list inside {3'd0, 3'd2, 3'd4}) && words[0][7:0] == 0 &&
-        (words[1][31:29] == 0 || (list == 0 && (words[1][31:29] inside {3'd4, 3'd6}) &&
-         words[1][28:27] <= 1 && !words[1][26] && (words[2] & 32'hfff0_0000) == 32'h2080_0000));
+    // UV_16 has no effect when the sprite does not fetch a texture.
+    // SRCALPHA/INVSRCALPHA is replacement on the opaque list only
+    // when the flat face alpha is unity. The translucent list blends it.
+    wire sprite_alpha = (words[2] & 32'hfff0_0000) == 32'h9490_0000;
+    wire untextured_sprite = (list inside {3'd0, 3'd2, 3'd4}) && words[0][7:1] == 0 &&
+        (words[1][31:29] == 0 || ((words[1][31:29] inside {3'd4, 3'd6}) &&
+         words[1][28:27] <= 1 && !words[1][26] &&
+         ((list == 0 && ((words[2] & 32'hfff0_0000) == 32'h2080_0000 ||
+                         (sprite_alpha && &words[4][31:24]))) ||
+          (list == 2 && sprite_alpha))));
     wire textured_sprite = words[0][7:0] == 8'h09 && texture_mode;
     // The region walker checks ColorClamp against the range captured
     // at STARTRENDER, after all parameter lists have been submitted.
-    wire opaque_replace = (words[2] & 32'hff40_0000) == 32'h2000_0000;
+    // Vertex fog uses interpolated offset alpha. Keep modes with
+    // table fog, disabled fog and no-offset polygons distinct.
+    wire vertex_fog = words[2][23:22] == 1 && words[0][3:2] == 2'b11 && !sprite_header;
+    wire opaque_replace = words[2][31:24] == 8'h20 && (!words[2][22] || vertex_fog);
     // Untextured polygons use the same strip parity and winding test as
     // textured polygons. PCW bit 7 requests a shadow independently of
     // the vertex format, and is carried into the object pointer.
-    wire untextured_depth = (words[1][31:29] inside {3'd4, 3'd6}) && !words[1][26];
+    wire untextured_depth = (words[1][31:29] inside {3'd4, 3'd6}) && (list == 2 || !words[1][26]);
     assign opaque_mode = list == 0 && untextured_depth &&
                         ((words[0] & 32'h0700_007f) inside {32'h0, 32'h10, 32'h2, 32'h12, 32'h22}) &&
                         opaque_replace;
@@ -185,10 +195,11 @@ module fes_holly_ta (
     wire inverse_source_color = (words[2] & 32'hff70_0000) == 32'h0c10_0000;
     wire one_one = (words[2] & 32'hff60_0000) == 32'h2400_0000;
     // ZERO/ONE still participates in the depth test and presorted writes.
+    wire clear_color = (words[2] & 32'hffc0_0000) == 32'h0080_0000;
     wire keep_color = (words[2] & 32'hff40_0000) == 32'h0400_0000;
     assign translucent_mode = list == 2 && untextured_depth &&
                               (words[0][6:0] inside {7'h00, 7'h02, 7'h10, 7'h12}) &&
-                              (keep_color || inverse_source_color || one_one ||
+                              (keep_color || clear_color || inverse_source_color || one_one ||
                                (source_alpha_blend && words[2][20]) ||
                                // ONE/SRCALPHA with vertex fog. No offset
                                // colour means no vertex fog contribution.
@@ -199,8 +210,8 @@ module fes_holly_ta (
                                                  7'h0e, 7'h0f, 7'h28, 7'h2a, 7'h2b}) ||
                           (words[0][6:3] inside {4'b0011, 4'b0111}) || words[0][6:2] == 5'b01011;
     // Palette selectors overlap scan order and stride. Linear YUV422
-    // may use StrideSel. Neither format admits compression or mipmaps.
-    wire indexed_texture = words[3][29:27] inside {3'd5,3'd6} && words[3][31:30] == 0;
+    // may use StrideSel. Indexed mipmaps are twiddled and uncompressed.
+    wire indexed_texture = words[3][29:27] inside {3'd5,3'd6} && !words[3][30];
     wire yuv_texture = words[3][29:27] == 3'd3 && words[3][31:30] == 0;
     wire direct_texture = words[3][29:27] <= 3'd2 && (!(|words[3][31:30]) || !words[3][26]);
     // DECAL and MODULATE use texture alpha. DECAL_ALPHA instead
@@ -210,7 +221,9 @@ module fes_holly_ta (
     // With UseAlpha clear, MODULATE_ALPHA also uses unity vertex alpha.
     // Neither modulation instruction uses texture alpha for RGB.
     wire unity_add = one_one && (modulate || (words[2][7:6] == 3 && !words[2][20]));
-    wire translucent_texture = !words[2][12] && (source_alpha_blend || inverse_source_color || unity_add);
+    wire multiply_color = words[2][31:24] == 8'h08 && (!words[2][22] || vertex_fog);
+    wire translucent_texture = !words[2][12] && (source_alpha_blend || inverse_source_color || unity_add ||
+        multiply_color || (vertex_fog && words[2][31:24] inside {8'h94, 8'h84}));
     // Punch-through tests texture alpha before applying table fog.
     wire punch_texture = (words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000} ||
                          (modulate && (words[2] & 32'hfff8_1000) == 32'h9400_0000);
@@ -220,7 +233,7 @@ module fes_holly_ta (
                           texture_object &&
                           ((words[1][31:29] inside {3'd4, 3'd6}) ||
                            (words[1][31:29] == 7 && (list == 2 || (list == 0 && sprite_header)))) &&
-                          (!sprite_header || !words[1][28]) && !words[1][26] &&
+                          (!sprite_header || !words[1][28]) && (list == 2 || !words[1][26]) &&
                           words[2][14:13] <= 1 && (!decal || list == 0 ||
                                (list == 2 && words[2][31:24] inside {8'h94, 8'h84})) &&
                           (indexed_texture || ((yuv_texture || direct_texture) && words[3][24:21] == 0 &&

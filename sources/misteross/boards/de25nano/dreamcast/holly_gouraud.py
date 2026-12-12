@@ -6,7 +6,7 @@ from pathlib import Path
 from boards.de25nano.dreamcast.holly_reciprocal import SAMPLER_SHA256 as STREAM_SHA256
 
 
-SAMPLER_SHA256 = "145f6c9ceee05ccf340a920d36825d488361fa77647c778092695c82589ae964"
+SAMPLER_SHA256 = "33c6bbbab771b5b0c1d60f289bde6ce2042c50146d72dd108765eeaa311faa9f"
 ROM_SHA256 = "3361cead2e3eca3e3831c3c836ebf78720b3e68f0ac8cbb46ffa26cade9d6fb0"
 SOURCES = ("holly_gouraud.py", "holly_gouraud_pipeline.sv.in")
 KEY = "holly_gouraud_reciprocal"

@@ -31,10 +31,10 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     output logic [5:0] tile_x, tile_y,
     output logic wide_coordinates,
     output logic [268:0] triangle,
-    output logic [86:0] material,
+    output logic [88:0] material,
     output logic [2:0][23:0] texture_depth,
     output logic [2:1][31:0] argb,
-    output logic [2:0][23:0] offset_rgb,
+    output logic [2:0][31:0] offset_argb,
     output logic [1:0] uv_half,
     output logic [2:0][17:0] u,v
 );
@@ -208,6 +208,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // Bits 70:69 carry mip chain and VQ, and bit 80 is ALWAYS depth.
     // The blend mode in {79,71} selects SRCALPHA/INVSRCALPHA (00),
     // SRCALPHA/ONE (01), ZERO/INVSRCCOLOR (10) or ONE/SRCALPHA (11).
+    wire zero_zero = list_word == 3 && tsp[31:24] == 8'h00;
     wire dst_src_alpha = list_word == 3 && tsp[31:24] == 8'h30;
     // Use SRCALPHA/ONE with a constant alpha for ONE/ONE and ZERO/ONE.
     // Textured ONE/ONE is limited to modulation, where substituting
@@ -220,15 +221,21 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // even if the tile mask or the sort skipped intervening triangles.
     // 84:83 retains the TSP shading instruction. 82 and 81 select
     // unity texture and vertex alpha respectively.
-    assign material = bg ? {24'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} :
-                       {isp[28],isp[27] ^ tri_index[0],tsp[7:6],tsp[19] || unity_add,!tsp[20] || !tsp[7],
+    // Preserve ZWriteDis on presorted translucent lists. Bit 87
+    // selects ZERO/SRCCOLOR (100) and ZERO/ZERO (101).
+    assign material = bg ? {26'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} :
+                       {list_word == 3 && isp[26],zero_zero || (list_word == 3 && tsp[31:24] == 8'h08),
+                       isp[28],isp[27] ^ tri_index[0],tsp[7:6],tsp[19] || unity_add,!tsp[20] || !tsp[7],
                        (list_word inside {1,3}) && isp[31:29] == 7,dst_src_alpha || (list_word == 3 && tsp[31:24] == 8'h0c),
-                       tcw[29],tcw[26:21],dst_src_alpha || (list_word == 3 && tsp[28:26] == 1),tcw[31:30],
+                       tcw[29],tcw[26:21],zero_zero || dst_src_alpha || (list_word == 3 && tsp[28:26] == 1),tcw[31:30],
                        list_word == 1 && isp[25],tcw[28:27],!tcw[29] && tcw[26],isp[25] ? isp[23] : list_word == 3,
                        isp[25],isp[25] ? tsp[13] : isp[23],tsp[18:15],tsp[5:0],
                        isp[23] ? colors[0] : colors[2],tcw[19:0]};
-    logic [2:0][23:0] offsets;
-    assign offset_rgb = isp[24] && skip == 4 ? offsets : '0;
+    logic [2:0][31:0] offsets;
+    for (genvar n = 0; n < 3; n++) begin : offset_color
+        assign offset_argb[n] = isp[24] && skip == 4 ?
+            {tsp[23:22] == 1 ? offsets[n][31:24] : 8'd0, offsets[n][23:0]} : '0;
+    end
     assign argb = bg ? {bg_colors[2], (second ? bg_colors[2] : bg_colors[1])} : colors[2:1];
     logic resolving, saw_opaque;
     // Each winner carries its parameter-block address, vertex stride and strip index.
@@ -608,7 +615,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                         over_v[vertex_index] <= over_uv;
                     end
                     5: colors[vertex_index] <= batch_vertex_data;
-                    6: offsets[vertex_index] <= batch_vertex_data[23:0];
+                    6: offsets[vertex_index] <= batch_vertex_data;
                     default: ;
                 endcase
                 if (depth_only ? field_index == 2 : field_index == skip+3'd2) begin

@@ -16,7 +16,7 @@
             color_shift <= color_normalize_shift;
         end
     end
-    for (genvar c = 0; c < 7; ++c) begin : gouraud_channel
+    for (genvar c = 0; c < 8; ++c) begin : gouraud_channel
         logic [2:0][7:0] vertex_channel;
         (* multstyle = "dsp" *) logic [31:0] weighted_channel [3];
         logic [32:0] pair_sum;

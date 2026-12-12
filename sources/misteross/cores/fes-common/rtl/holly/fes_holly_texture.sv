@@ -32,14 +32,15 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     input logic [71:0] geom_coeff,
     input logic signed [3:0] geom_exp,
     input  logic [2:0][31:0] vertex_colors,
-    input  logic [2:0][23:0] vertex_offsets,
+    input  logic [2:0][31:0] vertex_offsets,
     output logic read_valid,
     input  logic read_ready,
     output logic [28:0] read_address,
     input  logic [255:0] read_data,
     output logic color_valid,
     input  logic color_ready,
-    output logic [31:0] color
+    output logic [31:0] color,
+    output logic [7:0] fog_alpha
 );
     typedef enum logic [2:0] {
         WAIT_UV, FETCH, SHADE, ROW_SUM, QUAD_ROW1
@@ -66,8 +67,8 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
                                 (y[17:14] == 0 || (&y[17:14] && |y[13:0]));
     end
     wire [31:0] color_diff = (vertex_colors[0] ^ vertex_colors[1]) | (vertex_colors[0] ^ vertex_colors[2]);
-    wire [23:0] offset_diff = (vertex_offsets[0] ^ vertex_offsets[1]) | (vertex_offsets[0] ^ vertex_offsets[2]);
-    wire common_top = !(|(color_diff & 32'h80808080)) && !(|(offset_diff & 24'h808080));
+    wire [31:0] offset_diff = (vertex_offsets[0] ^ vertex_offsets[1]) | (vertex_offsets[0] ^ vertex_offsets[2]);
+    wire common_top = !(|(color_diff & 32'h80808080)) && !(|(offset_diff & 32'h80808080));
     logic [1:0] load_prefix;
     logic [3:0] divide_digit;
     logic [25:0] divisor, load_divisor;
@@ -156,10 +157,10 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     // the original divider slot, retaining that exact winner Q head.
     logic full_owned;
     logic [1:0][17:0] full_uv_q;
-    logic [55:0] full_color_q;
+    logic [63:0] full_color_q;
     logic full_zero_q;
     wire [1:0][17:0] take_fixed_uv = full_owned ? full_uv_q : fixed_uv;
-    wire [55:0] take_interpolated_color = full_owned ? full_color_q : interpolated_color;
+    wire [63:0] take_interpolated_color = full_owned ? full_color_q : interpolated_color;
     wire take_full_zero = full_owned ? full_zero_q : (divisor == 0);
     wire full_offer=project_start && !qempty && !full_owned && !geom_wait && !vote_reset;
     wire full_fire=full_offer && early_ready;
@@ -350,8 +351,8 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     logic [3:1][3:0] first_offsets;
     logic row_valid, vertical_valid, blend_valid, bilinear_shade_valid;
     logic [31:0] blend_face;
-    logic [23:0] blend_offset, shade_offset;
-    logic [55:0] filter_metadata [4];
+    logic [31:0] blend_offset, shade_offset;
+    logic [63:0] filter_metadata [4];
     logic [1:0] metadata_write, metadata_read;
     logic [31:0] vertical_row0, vertical_row1;
     logic [5:0] vertical_fraction, vertical_inverse;
@@ -407,7 +408,9 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     function automatic logic [23:0] direct_address(input logic [19:0] idx);
         logic [19:0] offset;
         offset = !indexed_texture ? idx : texture_format == 1 ? idx >> 2 : idx >> 1;
-        return {direct_word_base + {2'b0,offset},idx[1:0]};
+        // The smallest level occupies the last texel of the first
+        // four-texel group, including the subword palette selector.
+        return {direct_word_base + {2'b0,offset},single_texel ? 2'b11 : idx[1:0]};
     endfunction
 
     function automatic logic [19:0] twiddled_index(input logic [9:0] x, y);
@@ -475,11 +478,11 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     assign width_mask = (10'b1 << width_log) - 1'b1;
     assign height_mask = (10'b1 << height_log) - 1'b1;
     assign minor_mask = (10'b1 << minor_log) - 1'b1;
-    logic [55:0] interpolated_color;
-    logic [23:0] sample_offset;
+    logic [63:0] interpolated_color;
+    logic [31:0] sample_offset;
     // Use the normalized reciprocal-depth weights from the UV pipeline.
     // During the last eight divider cycles, accumulate one ARGB bit per lane.
-    for (genvar c = 0; c < 7; ++c) begin : gouraud_channel
+    for (genvar c = 0; c < 8; ++c) begin : gouraud_channel
         logic [25:0] remainder;
         logic [27:0] sum;
         logic [25:0] contribution;
@@ -550,6 +553,12 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     assign setup_advance = !setup_valid[6] || (use_full ? full_ready : stream_accept);
     assign fragment_ready = setup_advance && !reset && (!qtrack || !qfull || qpop);
     assign color_valid = !reset && (point_mode ? point_buffered != 0 : output_pending);
+    // The point stream has constant vertex attributes. In the full
+    // path carry the offset alpha with the very same output handshake.
+    logic [7:0] filtered_fog_alpha;
+    always_ff @(posedge clk) if (output_push)
+        filtered_fog_alpha <= bilinear ? shade_offset[31:24] : sample_offset[31:24];
+    assign fog_alpha = point_mode ? vertex_offsets[0][31:24] : filtered_fog_alpha;
     assign color = point_mode ? point_colors[point_read_slot] : filtered_color;
     always_ff @(posedge clk) begin
         if (reset) output_pending <= 0;
@@ -870,7 +879,9 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     endfunction
     wire [16:0] mip_offset = mipmapped ? mip_blocks(width_log) : 17'd0;
     wire single_texel = width_log == 0;
-    wire [18:0] direct_mip_offset = single_texel ? 19'd3 : {mip_offset,2'b0};
+    wire [18:0] mip_texels = single_texel ? 19'd3 : {mip_offset,2'b0};
+    wire [18:0] direct_mip_offset = !indexed_texture ? mip_texels :
+                                     texture_format == 1 ? mip_texels >> 2 : mip_texels >> 1;
     always_ff @(posedge clk) begin
         direct_word_base <= {material[19:0],2'b0} + {3'b0,direct_mip_offset};
         vq_index_base <= {material[19:0],3'b0} + 23'd2048 + {6'b0,mip_offset};
@@ -1369,7 +1380,7 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
             if (take_uv) begin
                 face <= !packed_gouraud || filter_zero ? material[51:20] :
                         interpolate_shade ? take_interpolated_color[31:0] : vertex_colors[0];
-                sample_offset <= interpolate_shade && !take_full_zero ? take_interpolated_color[55:32] : vertex_offsets[0];
+                sample_offset <= interpolate_shade && !take_full_zero ? take_interpolated_color[63:32] : vertex_offsets[0];
                 {sample_u, fraction_u} <= tex_u;
                 {sample_v, fraction_v} <= tex_v;
                 response_tap <= 0;

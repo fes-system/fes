@@ -56,9 +56,9 @@ module fes_holly_visibility_pair_tb;
                 .prefetch_depth(1'b0), .carried_depth(1'b0), .prefetch_address(10'd0), \
                 .prefetch_grant(unused_prefetch_grant[i]), .prefetch_return(unused_prefetch_return[i]), \
                 .tag_data(unused_tags[i]), .cmd_x(x[i]), .cmd_y(y[i]), .cmd_color(16'd0), .cmd_depth(base_z[i]), \
-                .cmd_depth_equal(equal), .cmd_blend(1'b0), .cmd_keep_depth(1'b0), .cmd_blend_mode(2'b00), .cmd_depth_always(1'b0), \
+                .cmd_depth_equal(equal), .cmd_blend(1'b0), .cmd_keep_depth(1'b0), .cmd_blend_mode(3'b000), .cmd_depth_always(1'b0), \
                 .cmd_argb(placeholder), .cmd_fog_mode(2'd2), .fog_table_wstrb(2'd0), \
-                .fog_rgb(24'd0), .fog_density(16'd0), .fog_table_word(7'd0), .fog_table_data(16'd0), \
+                .fog_rgb(24'd0), .vertex_fog_rgb('0), .cmd_fog_alpha('0), .fog_density(16'd0), .fog_table_word(7'd0), .fog_table_data(16'd0), \
                 .cmd_dx(32'sd0), .cmd_dy(32'sd0), .draw_bank(1'b0), .drain_bank(1'b1), .drain_read(1'b0), \
                 .drain_address(10'd0), .pixel_valid(unused_pixel_valid[i]), .pixel_ready(1'b1), \
                 .pixel_rgb(unused_pixel_rgb[i]), .pixel_color(unused_pixel_color[i]), .pixel_depth(unused_pixel_depth[i])

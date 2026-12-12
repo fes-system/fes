@@ -229,7 +229,9 @@ module fes_holly_isp_reset_tb;
         mem[704] = 32'h40600300;
         mem[705] = 32'hf0000000;
         mem[768] = 32'hc2000000;
-        mem[769] = 32'h00800000;
+        // SRCALPHA/INVSRCALPHA keeps the opaque texel visible in the
+        // translucent pass. ZERO/ZERO would clear the reference to black.
+        mem[769] = 32'h94800000;
         mem[770] = 32'h08000080;
         for (int i=0; i<3; i++) begin
             mem[771+i*6] = i==1 ? 32'h42000000 : 0;

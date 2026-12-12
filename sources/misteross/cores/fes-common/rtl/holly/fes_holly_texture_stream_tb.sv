@@ -28,7 +28,8 @@ module fes_holly_texture_stream_tb;
     logic [15:0] test_index_data;
     int test_index_address = VQ_TEST_INDEX;
     logic [2:0][31:0] face;
-    logic [2:0][23:0] offset;
+    logic [2:0][31:0] offset;
+    logic [7:0] fog_alpha;
     int sent, received, clock_count, test_batch, vq_quads, vq_pairs, decoded_hits, raw_hits, taken;
     logic active;
     logic hold_color = 0;
@@ -64,7 +65,7 @@ module fes_holly_texture_stream_tb;
         .geom_wait(1'b0), .geom_enable(1'b0), .geom_track(1'b0), .geom_clear(1'b0),
         .geom_small(1'b0), .geom_coeff('0), .geom_exp('0),
         .vertex_colors(face), .vertex_offsets(offset),
-        .read_valid, .read_ready, .read_address, .read_data, .color_valid, .color_ready, .color
+        .read_valid, .read_ready, .read_address, .read_data, .color_valid, .color_ready, .color, .fog_alpha
     );
 
     function automatic logic [15:0] memory_texel(input int address);
@@ -125,6 +126,11 @@ module fes_holly_texture_stream_tb;
         if (indexed_texture) begin
             int index;
             logic [31:0] entry;
+            // Each packed level follows three pad texels and all smaller squares.
+            if (mipmapped) begin
+                texel += 3;
+                for (int level = 0; level < dw; level++) texel += 1 << (2*level);
+            end
             if (texture_format == 1) begin
                 word_at = memory_texel(base_word + texel/4);
                 index = int'(palette_bank)*16 + ((int'(word_at) >> ((texel%4)*4)) & 15);
@@ -206,7 +212,7 @@ module fes_holly_texture_stream_tb;
     endfunction
 
     assert property (@(posedge clk) disable iff (reset)
-        color_valid && !color_ready |=> color_valid && $stable(color));
+        color_valid && !color_ready |=> color_valid && $stable({color,fog_alpha}));
 
     task automatic change_footprint_index(input int first_changed_sample);
         logic [31:0] old_color;
@@ -289,6 +295,12 @@ module fes_holly_texture_stream_tb;
                 assert (received < sent && color == expected[received])
                     else $fatal(1, "batch %d bilinear=%b result %d wanted %h got %h",
                                 test_batch, material[62], received, expected[received], color);
+                if (test_batch == 445) begin
+                    assert (fog_alpha == offset[weight_set[received][2] != 0 ? 2 :
+                                                weight_set[received][1] != 0 ? 1 : 0][31:24]);
+                end else begin
+                    assert (fog_alpha == offset[0][31:24]);
+                end
                 received <= received + 1;
             end
         end
@@ -313,7 +325,7 @@ module fes_holly_texture_stream_tb;
             @(negedge clk);
         end
         palette_wstrb = 0;
-        for (int batch = 0; batch <= 506; ++batch) begin
+        for (int batch = 0; batch <= 530; ++batch) begin
             int start_cycle;
             test_batch = batch;
             uv_half = 0;
@@ -330,7 +342,7 @@ module fes_holly_texture_stream_tb;
             packed_gouraud = 1'($urandom);
             face[0] = $urandom;
             face[2:1] = {2{face[0]}};
-            offset[0] = 24'($urandom);
+            offset[0] = $urandom;
             offset[2:1] = {2{offset[0]}};
             for (int i = 0; i < 3; ++i) begin
                 depth[i] = 24'($urandom);
@@ -465,7 +477,7 @@ module fes_holly_texture_stream_tb;
                 // Four separate taps and a different shade/offset for each sample.
                 packed_gouraud = 1;
                 face = {32'hff80c0ff,32'hff40c050,32'hffb09020};
-                offset = {24'h050306,24'h010b08,24'h100503};
+                offset = {32'h8a050306,32'h42010b08,32'hff100503};
             end
             if (batch inside {[474:478]}) begin
                 uv_half = batch == 474 ? 2'b01 : batch == 475 ? 2'b10 :
@@ -500,7 +512,7 @@ module fes_holly_texture_stream_tb;
             end
             // Point and bilinear pairs. Exercise the minimum, movie and
             // maximum nonzero pitches and a 1024-wide natural layout.
-            if (batch >= 499) begin
+            if (batch inside {[499:506]}) begin
                 linear_texture = 1;
                 case (batch)
                     499,500: palette_bank = 1;
@@ -511,6 +523,16 @@ module fes_holly_texture_stream_tb;
                 material[57:52] = batch <= 502 ? {3'd6,3'd5} : {3'd7,3'd7};
                 u = {-18'sd1835,18'sd16601,18'sd10175};
                 v = {18'sd16383,-18'sd45,18'sd15424};
+            end
+            // Both index widths, point and bilinear, through the 1x1 tail.
+            if (batch > 506) begin
+                indexed_texture = 1;
+                texture_format = batch[1] ? 1 : 2;
+                palette_bank = 6'h35;
+                linear_texture = 0;
+                mipmapped = 1;
+                mip_drop = 4'((batch - 507) / 4);
+                stall = 1;
             end
             for (int n = 0; n < SAMPLES; ++n) begin
                 for (int i = 0; i < 3; ++i)

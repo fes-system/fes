@@ -1,8 +1,9 @@
-// PVR look-up table fog before destination blending. Accepts one fragment per
+// PVR look-up table and vertex fog before destination blending. Accepts one fragment per
 // clock. Render configuration is stable until the last fragment retires.
 module fes_holly_fog #(parameter int META_WIDTH = 11) (
     input logic clk, reset,
-    input logic [23:0] fog_rgb,
+    input logic [23:0] fog_rgb, vertex_fog_rgb,
+    input logic [7:0] vertex_alpha,
     input logic [15:0] fog_density,
     input logic [6:0] table_word,
     input logic [1:0] table_wstrb,
@@ -94,7 +95,16 @@ module fes_holly_fog #(parameter int META_WIDTH = 11) (
         interp_step <= delta * $signed({1'b0,table_frac});
     end
     wire signed [17:0] interp_sum = $signed({2'b0,interp_base,8'd0}) + interp_step;
-    wire [7:0] factor = interp_sum[15:8];
+    // Match the source-color RAM latency, including bubbles. Vertex
+    // fog preserves the shaded alpha used by the later blend.
+    logic [7:0] vertex_pipe[5];
+    always_ff @(posedge clk) begin
+        vertex_pipe[0] <= vertex_alpha;
+        for (int j=1; j<5; j++) vertex_pipe[j] <= vertex_pipe[j-1];
+    end
+    wire vertex_mode = color_s4[33:32] == 1;
+    wire [7:0] factor = vertex_mode ? vertex_pipe[4] : interp_sum[15:8];
+    wire [23:0] fog_color = vertex_mode ? vertex_fog_rgb : fog_rgb;
     logic [7:0] fog_alpha;
     wire unused_interp = &{1'b0,interp_sum[17:16],interp_sum[7:0]};
     wire [7:0] inverse = 8'hff-factor;
@@ -109,10 +119,10 @@ module fes_holly_fog #(parameter int META_WIDTH = 11) (
         always_ff @(posedge clk) begin
             if (valid_pipe[4]) begin
                 own_product <= color_s4[channel*8+:8] * inverse;
-                fog_product <= fog_rgb[channel*8+:8] * factor;
+                fog_product <= fog_color[channel*8+:8] * factor;
             end
             if (valid_pipe[5]) case (color_s5[33:32])
-                2'd0: out_argb[channel*8+:8] <= rounded[15:8];
+                2'd0, 2'd1: out_argb[channel*8+:8] <= rounded[15:8];
                 2'd3: out_argb[channel*8+:8] <= fog_rgb[channel*8+:8];
                 default: out_argb[channel*8+:8] <= color_s5[channel*8+:8];
             endcase

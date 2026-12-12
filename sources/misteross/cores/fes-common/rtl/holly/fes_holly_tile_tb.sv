@@ -15,7 +15,7 @@ module fes_holly_tile_tb;
     logic [47:0] expected [0:1023];
 
     logic cmd_blend = 0;
-    logic [1:0] cmd_blend_mode = 0;
+    logic [2:0] cmd_blend_mode = 0;
     logic cmd_depth_always = 0;
     logic [31:0] cmd_argb = '0;
     logic [27:0] unused_tag_data;
@@ -23,7 +23,7 @@ module fes_holly_tile_tb;
     fes_holly_tile dut (
         .prefetch_depth(1'b0), .carried_depth(1'b0), .prefetch_address(10'd0),
         .prefetch_grant(unused_prefetch_grant), .prefetch_return(unused_prefetch_return),
-        .cmd_visibility_pair(1'b0), .cmd_depth_pair(32'd0), .cmd_fog_mode(2'd2), .fog_rgb(24'd0), .fog_density(16'd0), .fog_table_wstrb(2'd0), .fog_table_word(7'd0), .fog_table_data(16'd0), .draw_bank(1'b0), .drain_bank(1'b0), .drain_read(1'b0), .drain_address(10'd0), .visibility(1'b0), .cmd_keep_depth(1'b0), .primitive_tag(27'd0), .tag_read(1'b0), .tag_address(10'd0), .tag_data(unused_tag_data), .*);
+        .cmd_visibility_pair(1'b0), .cmd_depth_pair(32'd0), .cmd_fog_mode(2'd2), .fog_rgb(24'd0), .vertex_fog_rgb('0), .cmd_fog_alpha('0), .fog_density(16'd0), .fog_table_wstrb(2'd0), .fog_table_word(7'd0), .fog_table_data(16'd0), .draw_bank(1'b0), .drain_bank(1'b0), .drain_read(1'b0), .drain_address(10'd0), .visibility(1'b0), .cmd_keep_depth(1'b0), .primitive_tag(27'd0), .tag_read(1'b0), .tag_address(10'd0), .tag_data(unused_tag_data), .*);
 
     task automatic command(
         input logic [1:0] op,

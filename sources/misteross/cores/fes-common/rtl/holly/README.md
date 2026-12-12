@@ -122,21 +122,27 @@ packed, floating-color and sprite headers. Both reset to white on TA
 initialization. `test-ta_float` checks both UV widths, base and offset colors,
 face reuse, input stalls, backpressure on strip output, and a reset or new
 list during the second part.
-Opaque, flat untextured sprite headers supply packed ARGB and a 64-byte
-vertex parameter per quad. For the existing opaque render states the TA emits
+Flat untextured sprite headers supply packed ARGB and a 64-byte
+vertex parameter per quad. UV_16 has no effect on these sprites.
+SRCALPHA/INVSRCALPHA blends the flat color on the translucent list.
+On the opaque list that mode requires full face alpha. The TA emits
 a two-triangle strip and derives the fourth reciprocal depth from the other
 three vertices when they differ. Depth-never sprites consume both halves
 without emitting a strip. Textured sprites can also use direct, VQ,
 indexed or YUV422 images in the supported opaque and translucent modes.
-The translucent path supports source alpha, additive blending and
-ZERO/INVSRCCOLOR. ONE/ONE works with MODULATE, and with MODULATE_ALPHA
+The translucent path supports source alpha, additive blending,
+ZERO/INVSRCCOLOR and ZERO/SRCCOLOR. The last mode multiplies each
+destination channel by the corresponding shaded source channel.
+ONE/ONE works with MODULATE, and with MODULATE_ALPHA
 when UseAlpha is clear. The region walker selects unity texture alpha
 for this blend without changing the modulated RGB. For source-alpha
 blends, clearing UseAlpha still leaves texture alpha active.
 Untextured packed and floating-color strips support ZERO/INVSRCCOLOR,
-ONE/ONE and ZERO/ONE. The region walker substitutes constant vertex alpha
+ZERO/ZERO, ONE/ONE and ZERO/ONE. ZERO/ZERO clears the covered color.
+The region walker substitutes constant vertex alpha
 before Gouraud interpolation for the last two modes. ZERO/ONE preserves
-destination color and still writes depth in presorted lists.
+destination color. Presorted translucent polygons write depth unless
+the ISP sets ZWriteDis. They still test depth when writes are disabled.
 They also support ONE/SRCALPHA when vertex fog has no offset color to
 apply. The tile adds the source to the destination scaled by source alpha.
 For an untextured XYZ+ARGB background strip, the region walker fetches the three
@@ -178,8 +184,10 @@ uses the same multiplier for modulation and the signed interpolation
 delta, then adds any offset color. IgnoreTexA substitutes one for texture
 alpha. Punch-through also accepts MODULATE with table fog and tests the
 texture alpha before applying fog.
-The sampler also accepts uncompressed, non-mipmapped twiddled PAL4 and
-PAL8 images and twiddled or linear YUV422. Indexed lookups select a bank
+The sampler also accepts uncompressed twiddled PAL4 and PAL8 images,
+including mipmaps, and non-mipmapped twiddled or linear YUV422. Indexed
+levels use the direct layout in texels, packed four or two per halfword.
+The 1×1 level occupies texel 3. Indexed lookups select a bank
 of 16 or 256 entries from the mirrored 1,024-word palette. PAL_RAM_CTRL
 selects ARGB1555, RGB565, ARGB4444 or ARGB8888. YUV422 takes luma from
 each pixel and shares chroma across horizontal pairs. Both paths expand
@@ -208,7 +216,7 @@ from restoring stale samples.
 Mipmapped textured polygons choose the nearest level from the affine U/V
 gradients and the projected triangle area. The tile can reuse that level across
 visible spans of the same primitive. Opaque, punch-through and translucent
-lists use the same direct/VQ mip layouts and TSP D adjust, down to 1×1.
+lists use the same direct, indexed and VQ mip layouts and TSP D adjust, down to 1×1.
 Relative to neutral D=4, the affine selector chooses four levels finer for
 D=1 and one level finer for D=3 before clamping. Both offsets follow
 Flycast's approximation. Other D settings keep the existing scale.
@@ -271,7 +279,10 @@ the normalized reciprocal-depth weights to interpolate ARGB during UV division,
 then shades the filtered texel. For packed offset-color header `0x828c000e`,
 the TA writes a seventh word per vertex in VRAM. The sampler interpolates its
 RGB channels, adds them to the modulated RGB with saturation, and blends the
-result into the tile using the selected alpha. Presorted translucent regions
+result into the tile using the selected alpha. In vertex fog mode the
+sampler also interpolates offset alpha. It mixes the shaded RGB toward
+FOG_COL_VERT, captured at STARTRENDER, before destination blending.
+The fragment retains its original alpha. Presorted translucent regions
 follow submission order. Autosorted regions
 draw triangles back to front by their minimum vertex reciprocal depth, with
 submission order breaking ties. The autosorted pass compares reciprocal depth
@@ -290,8 +301,8 @@ their own lists and reports list completion. The region walker skips those
 lists until modifier-volume shadow rendering is implemented. STARTRENDER
 captures whether FOG_CLAMP_MIN is zero and FOG_CLAMP_MAX is all ones.
 The region walker accepts ColorClamp in that case and faults on a
-restricted range before shading. Vertex fog with an offset color,
-background fog and other blend modes remain outside this subset.
+restricted range before shading. Background fog and other blend modes
+remain outside this subset.
 The framebuffer writer snapshots the programmed window, both base addresses
 and the scaler mode at STARTRENDER. For interlaced 2:1 output
 (`SCALER_CTL = 0x20800`), even and odd lines go to FB_W_SOF1 and FB_W_SOF2
