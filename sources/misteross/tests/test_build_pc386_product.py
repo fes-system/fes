@@ -547,8 +547,9 @@ class GpuRouterTest(unittest.TestCase):
                 patch(quartus.yosys_netlist, 'lock_record', return_value={})
                 patch(quartus, 'manifest', return_value=b'')
                 patch(quartus, 'export_package', return_value=root / ('b' * 64))
-                gate = patch(quartus, 'check_lockstep_report', return_value={'oracle': {}})
+                gate = patch(quartus, 'check_lockstep_report', return_value={'oracle': {}, 'i486': {'oracle': {}}})
                 patch(quartus, 'require_same_oracle')
+                patch(quartus, 'require_same_i486_oracle')
                 patch(pc386_seal_evidence, 'publish', return_value=root / 'ev')
                 patch(pc386_seal_evidence, 'publish_local', return_value=root / 'package')
                 self.assertEqual(quartus.build(root, cache_root=Path('/cache'), gpu_router='CUDA',
@@ -592,36 +593,65 @@ class LockstepGateTest(unittest.TestCase):
         self.output = Path(self.temporary.name)
         self.yosys = mock.Mock(path=Path("yosys"), identity=IDENTITIES["yosys"])
         self.netlist = b"module fes_i386_cpu(); endmodule\n"
+        self.netlist_486 = b"module fes_i386_cpu_486sx(); endmodule\n"
         verilator = lockfile.load_lock(ROOT / quartus.I386_LOCK)["verilator"].commit
+        netlist_386 = {"program_sha256": yosys_netlist.program_sha256(yosys_netlist.SEAL),
+                       "cpu_source_sha256": yosys_netlist.cpu_source_sha256(ROOT),
+                       "netlist_sha256": hashlib.sha256(self.netlist).hexdigest(),
+                       "yosys": yosys_netlist.lock_record(ROOT, self.yosys, "HIP", quartus.TOOLCHAIN_LOCK)}
+        netlist_486 = {**netlist_386, "netlist_sha256": hashlib.sha256(self.netlist_486).hexdigest()}
+        verilator_rec = {"lock": quartus.I386_LOCK, "commit": verilator, "sha256": "v", "version": "V",
+                         "slot": "s"}
         self.report = {
             "run": {"passed": True, "default_suite": True, "complete_corpus": True, "arguments": {}},
             "oracle": {**quartus.oracle_identity(ROOT), "linked_sha256": {
                 name: "1" * 64 for name in quartus.LINKED_NAMES}, "testbench_sha256": "2" * 64},
-            "verilator": {"lock": quartus.I386_LOCK, "commit": verilator, "sha256": "v", "version": "V",
-                          "slot": "s"},
-            "netlist": {"program_sha256": yosys_netlist.program_sha256(yosys_netlist.SEAL),
-                        "cpu_source_sha256": yosys_netlist.cpu_source_sha256(ROOT),
-                        "netlist_sha256": hashlib.sha256(self.netlist).hexdigest(),
-                        "yosys": yosys_netlist.lock_record(ROOT, self.yosys, "HIP", quartus.TOOLCHAIN_LOCK)},
+            "verilator": verilator_rec,
+            "netlist": netlist_386,
+            "i486": {
+                "run": {"passed": True, "default_suite": True, "identity": "486sx", "arguments": {}},
+                "failures": [],
+                "self_check": {"reset": [{"field": "cr0", "pass": True}],
+                               "cases": [{"label": "cpuid-1", "pass": True}]},
+                "lockstep": {"486sx": {
+                    "i486": 1, "expected": "i486-expected-stops-486sx.txt", "runs_equal": True,
+                    "cases": [{"label": "cpuid-1", "isolated": True, "as_expected": True}],
+                    "netlist": netlist_486,
+                }},
+                "random": {"failure_count": 0, "failures": [], "missing_forms": [],
+                           "latency_free_mismatches": [], "netlist": netlist_486},
+                "verilator": verilator_rec,
+                "oracle": {**quartus.i486_oracle_identity(ROOT),
+                           "opcode_table_sha256": "9" * 64,
+                           "linked_sha256": {name: "8" * 64 for name in quartus.I486_LINKED_NAMES},
+                           "testbench_sha256": "7" * 64},
+            },
         }
 
     def tearDown(self):
         self.temporary.cleanup()
 
-    def check(self, report, netlist=None):
-        def regenerate(yosys, output, root, **_):
+    def check(self, report, netlist=None, netlist_486=None):
+        def regenerate(yosys, output, root, parameters=None, **_):
             output.mkdir(parents=True, exist_ok=True)
-            (output / "fes_i386_cpu.netlist.v").write_bytes(self.netlist if netlist is None else netlist)
+            is_486 = parameters == {"I486": 1}
+            body = (self.netlist_486 if netlist_486 is None else netlist_486) if is_486 else (
+                self.netlist if netlist is None else netlist)
+            (output / "fes_i386_cpu.netlist.v").write_bytes(body)
             return output / "fes_i386_cpu.netlist.v"
         data = json.dumps(report).encode()
         with mock.patch.object(quartus.yosys_netlist, "seal_netlist", side_effect=regenerate) as seal:
             result = quartus.check_lockstep_report(ROOT, data, self.yosys, "HIP", self.output)
-        self.assertEqual(seal.call_args.args, (Path("yosys"), self.output / "lockstep", ROOT))
+        self.assertEqual(len(seal.call_args_list), 2)
+        self.assertEqual(seal.call_args_list[0].args, (Path("yosys"), self.output / "lockstep", ROOT))
+        self.assertEqual(seal.call_args_list[0].kwargs.get("parameters"), None)
+        self.assertEqual(seal.call_args_list[1].args, (Path("yosys"), self.output / "lockstep-i486", ROOT))
+        self.assertEqual(seal.call_args_list[1].kwargs.get("parameters"), {"I486": 1})
         return data, result
 
-    def refused(self, report, pattern, netlist=None):
+    def refused(self, report, pattern, netlist=None, netlist_486=None):
         with self.assertRaisesRegex(board.BuildError, pattern):
-            self.check(report, netlist)
+            self.check(report, netlist=netlist, netlist_486=netlist_486)
 
     def test_a_matching_report_seals_and_is_recorded(self):
         data, result = self.check(self.report)
@@ -631,7 +661,17 @@ class LockstepGateTest(unittest.TestCase):
             "netlist_program_sha256": self.report["netlist"]["program_sha256"],
             "yosys_tool": IDENTITIES["yosys"],
             "cpu_source_closure_sha256": self.report["netlist"]["cpu_source_sha256"],
-            "simulator": self.report["verilator"], "oracle": self.report["oracle"]})
+            "simulator": self.report["verilator"], "oracle": self.report["oracle"],
+            "i486": {
+                "parameters": {"I486": 1},
+                "netlist_sha256": self.report["i486"]["lockstep"]["486sx"]["netlist"]["netlist_sha256"],
+                "netlist_program_sha256": self.report["netlist"]["program_sha256"],
+                "yosys_tool": IDENTITIES["yosys"],
+                "cpu_source_closure_sha256": self.report["netlist"]["cpu_source_sha256"],
+                "simulator": self.report["i486"]["verilator"],
+                "oracle": self.report["i486"]["oracle"],
+            },
+        })
 
     def test_a_missing_report_is_refused(self):
         with self.assertRaisesRegex(board.BuildError, "needs --lockstep-report"):
@@ -729,6 +769,23 @@ class LockstepGateTest(unittest.TestCase):
 
     def test_the_regenerated_cpu_netlist_must_match(self):
         self.refused(self.report, "CPU netlist", netlist=b"module other(); endmodule\n")
+        self.refused(self.report, "486SX CPU netlist", netlist_486=b"module other486(); endmodule\n")
+
+    def test_i486_section_is_required_and_bound_to_486sx_netlist(self):
+        self.refused({k: v for k, v in self.report.items() if k != "i486"}, "lacks the 486SX section")
+        self.refused({**self.report, "i486": {**self.report["i486"], "run": {
+            **self.report["i486"]["run"], "default_suite": False}}}, "not the default 486SX suite")
+        bad_sx = {**self.report["i486"]["lockstep"]["486sx"], "i486": 0}
+        self.refused({**self.report, "i486": {**self.report["i486"], "lockstep": {"486sx": bad_sx}}},
+                     "i486-expected-stops-486sx.txt")
+        bad_rand = {**self.report["i486"]["random"], "missing_forms": ["bswap32"]}
+        self.refused({**self.report, "i486": {**self.report["i486"], "random": bad_rand}},
+                     "same I486=1 netlist")
+        bad_oracle = {**self.report["i486"]["oracle"], "suite_sha256": "0" * 64}
+        self.refused({**self.report, "i486": {**self.report["i486"], "oracle": bad_oracle}},
+                     "oracle identity")
+        with self.assertRaisesRegex(board.BuildError, "changed during build"):
+            quartus.require_same_i486_oracle(ROOT, bad_oracle)
 
     def test_the_gate_reads_pinned_inputs(self):
         for path in (quartus.I386_LOCK, "scripts/lockfile.py", "scripts/yosys_netlist.py",
