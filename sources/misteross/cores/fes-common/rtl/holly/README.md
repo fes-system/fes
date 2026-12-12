@@ -209,8 +209,9 @@ Mipmapped textured polygons choose the nearest level from the affine U/V
 gradients and the projected triangle area. The tile can reuse that level across
 visible spans of the same primitive. Opaque, punch-through and translucent
 lists use the same direct/VQ mip layouts and TSP D adjust, down to 1×1.
-The D=1 approximation biases the unclamped choice four levels finer than
-neutral D=4, matching Flycast. Other D settings keep the existing scale.
+Relative to neutral D=4, the affine selector chooses four levels finer for
+D=1 and one level finer for D=3 before clamping. Both offsets follow
+Flycast's approximation. Other D settings keep the existing scale.
 Texture interpolation remains perspective-correct. The mip level itself is
 an approximation, and per-fragment LOD and trilinear filtering are not
 implemented. Texture setup runs in parallel and waits only before the
