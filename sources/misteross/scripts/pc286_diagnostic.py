@@ -126,8 +126,11 @@ def main() -> None:
     # Import the exact scheduled graph checked by the lockstep bench.
     # Preserve the M10Ks for Quartus and expand small register arrays.
     includes = " ".join(f"-I{path}" for path in INCLUDES)
+    # Keep project paths out of Yosys's command string. Even a change
+    # in path length can reorder parameterized FIFOs during elaboration,
+    # changing the names and statement order presented to the fitter.
     program = (
-        f'read_json "{project}/step.json"; setattr -mod -unset top pc286_step; '
+        "read_json /dev/stdin; setattr -mod -unset top pc286_step; "
         f"read_verilog -sv -defer -DPC286_PIPELINE {includes} "
         f"{PC}/rtl/pc286_pipeline.sv {' '.join(MACHINE)}; "
         "hierarchy -check -top pc286_system; proc -norom; flatten; opt -purge; "
@@ -139,10 +142,11 @@ def main() -> None:
         # Slang emits lane muxes which the Verilog backend leaves as cell instances.
         "techmap t:$bwmux; select -assert-none t:$bwmux; "
         "opt -purge; check -assert; scc -expect 0; stat; "
-        "attrmap -remove src; attrmap -remove hdlname; rename -unescape; "
-        f'write_verilog "{project}/pc286_system.v"'
+        "attrmap -remove src; attrmap -remove hdlname; rename -unescape; write_verilog"
     )
-    subprocess.run([args.yosys, "-Q", "-p", program], check=True, cwd=ROOT, timeout=600)
+    with (project / "step.json").open("rb") as step, (project / "pc286_system.v").open("wb") as board:
+        subprocess.run([args.yosys, "-q", "-p", program], stdin=step, stdout=board,
+                       check=True, cwd=ROOT, timeout=600)
     (project / "top.qpf").write_text('PROJECT_REVISION = "top"\n')
     (project / "top.qsf").write_text(qsf())
 

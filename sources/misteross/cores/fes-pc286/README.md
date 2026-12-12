@@ -526,16 +526,45 @@ Use a fresh project directory on each run.
 make pc286-de10-timing PC286_PROJECT=build/pc286-de10 PC286_YOSYS=yosys
 ```
 
-This runs Quartus through the local lease and checks TimeQuest after
-compilation. The check rejects a missing clock, an unexpected frequency,
-incomplete setup or hold coverage and negative multicorner timing.
-Use `pc286-de10-project` for elaboration alone.
+This builds the project, runs `pc286-de10-lockstep`, then runs Quartus
+through the local lease and checks TimeQuest. The check rejects a missing
+clock, an unexpected frequency, incomplete setup or hold coverage on
+the three PLL clocks and negative multicorner timing. Use
+`pc286-de10-project` for elaboration alone.
 
 The [project generator](../../scripts/pc286_diagnostic.py) elaborates the
 CPU with Slang and the board with the Verilog frontend. The DE10 shell
 is compiled directly by Quartus. A successful compile alone cannot
 establish timing. Inspect all corners of `top.sta.rpt`. The diagnostic
 has no package identity, seal or install target.
+
+### One CPU transition per guest clock
+
+The [scheduler](../../scripts/pc286_pipeline.py) maps one active edge
+of the same native CPU used in simulation. The [wrapper](rtl/pc286_pipeline.sv)
+samples READY, data, INTR and HOLD at each 12 MHz guest edge. With a
+100 MHz fabric, successive guest edges are eight or nine clocks apart.
+The wrapper holds the sample and old CPU state for six intermediate
+edges and commits the next state on the seventh. Reset follows the same
+path. Only one guest transition can be in flight.
+
+The scheduler groups the LUTs by depth and registers connections
+between groups. Shorter paths can settle early. A separate check
+reads the graphs before and after scheduling. It starts every added
+register with an independent unknown value, then compares the ordered
+LUT expressions for every state input at commit and every output
+directly from committed state. This checks the transformation of
+the mapped logic. It cannot establish the timing of a physical 286.
+
+The board needs the entire Tc interval to return READY. The transfer
+signal therefore opens on the guest edge ending Ts, using the descriptor
+already available on that edge. The [lockstep bench](sim/pc286_lockstep.sv)
+compares the transfer window and completion on every fabric clock and
+the registers, bus phase and HLDA at guest edges. It also checks
+early READY on the second interrupt acknowledge, split transfers,
+HOLD, ATA reads and the 183-fabric-clock port B read-to-write interval.
+
+### Cyclone V fit history
 
 The system simulation at `66f2c485d` passed, including 691,140 bright
 pixels in the presentation check. Its Cyclone V fit **failed timing**.

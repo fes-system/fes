@@ -73,6 +73,55 @@ def schedule(module):
           f"{len(state)} state bits, {len(cuts)} pipeline registers", flush=True)
 
 
+def verify_transition(original, scheduled):
+    """Unroll the emitted graph independently of the scheduler's level numbers.
+
+    The wrapper holds the inputs and state until commit. Intern identical
+    expressions across both graphs by truth table and ordered arguments.
+    No initial value is assumed for a pipeline register.
+    """
+    expressions = {}
+    ports = original["ports"]
+    if ports != {k: v for k, v in scheduled["ports"].items() if k != "commit"}:
+        raise ValueError("scheduled CPU interface changed")
+    outputs = [b for p in ports.values() if p["direction"] == "output" for b in p["bits"]]
+
+    def unroll(module, staged):
+        state, cuts, luts = {}, {}, {}
+        for cell in module["cells"].values():
+            pins = cell["connections"]
+            kind = cell["type"]
+            if kind == "$lut":
+                luts[pins["Y"][0]] = cell["parameters"]["LUT"], pins["A"]
+            elif pins.get("C") != ports["clk"]["bits"]:
+                raise ValueError("unexpected clock in transition graph")
+            elif kind == "$_DFF_P_":
+                (cuts if staged else state)[pins["Q"][0]] = pins["D"][0]
+            elif staged and kind == "$_DFFE_PP_" and pins["E"] == module["ports"]["commit"]["bits"]:
+                state[pins["Q"][0]] = pins["D"][0]
+            else:
+                raise ValueError("unexpected state or enable in transition graph")
+
+        @cache
+        def term(bit, age):
+            if bit in cuts:
+                return term(cuts[bit], age - 1) if age else ("initial", bit)
+            if bit not in luts:
+                return ("snapshot", bit)
+            table, args = luts[bit]
+            key = table, tuple(term(arg, age) for arg in args)
+            return expressions.setdefault(key, len(expressions))
+
+        # Outputs must be valid immediately. State D is sampled on the
+        # final edge, after the preceding STAGES - 1 intermediate edges.
+        return [term(b, 0) for b in outputs], {q: term(d, STAGES - 1) for q, d in state.items()}
+
+    pins, state = unroll(original, False)
+    if (pins, state) != unroll(scheduled, True):
+        raise ValueError("scheduled CPU changed an output or next-state expression")
+    print(f"286 transition verified: {len(pins)} output bits, {len(state)} next-state bits", flush=True)
+
+
 def build(yosys: str, root: Path, project: Path, sources: tuple[str, ...]) -> None:
     def run(script):
         subprocess.run([yosys, "-Q", "-p", script], cwd=root, check=True, timeout=600)
@@ -87,6 +136,8 @@ def build(yosys: str, root: Path, project: Path, sources: tuple[str, ...]) -> No
     cpu = json.loads(mapped.read_text())["modules"]["pc286_step"]
     schedule(cpu)
     step.write_text(json.dumps({"modules": {"pc286_step": cpu}}))
+    verify_transition(json.loads(mapped.read_text())["modules"]["pc286_step"],
+                      json.loads(step.read_text())["modules"]["pc286_step"])
     run(f'read_json "{step}"; hierarchy -check -top pc286_step; opt_clean -purge; check -assert; scc -expect 0; '
         "attrmap -remove src; attrmap -remove hdlname; rename -unescape; "
         f'write_verilog -noattr "{project}/pc286_step.v"')

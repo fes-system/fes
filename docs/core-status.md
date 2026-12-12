@@ -482,11 +482,12 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 ## PC/AT 286 CPU development
 
 The [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
-has a first-party real-mode CPU and a separate SPK286 control. The CPU
-matches 936 selected Harris traces and 40,814 in the expanded run.
-The wider check matches 81,847 of 82,063. A separate [MOV replay](../sources/misteross/cores/fes-pc286/README.md#register-and-memory-mov-timing)
-matches 120 selected cases and 17,481 of 17,510 in the full run. Both
-wide runs still fail on one-clock differences. The [12 MHz NEAT model](../sources/misteross/cores/fes-pc286/README.md#at-bus-and-refresh)
+has a first-party real-mode CPU and a separate SPK286 control. The
+default tests match 1,072 selected Harris captures. The [four wider
+replays](../sources/misteross/cores/fes-pc286/README.md#independent-check-of-idle-clock-differences)
+match 163,043 of 163,664, including all 91 port 61h records. Strict
+replay still fails on 619 extra idle clocks, one write-data difference
+and one HALT address. The [12 MHz NEAT model](../sources/misteross/cores/fes-pc286/README.md#at-bus-and-refresh)
 with one RAM wait falls inside the published ranges for two of three
 [TOPBENCH instruction streams](../sources/misteross/cores/fes-pc286/README.md#timing-against-12-mhz-machine-reports).
 Effective addressing takes 5.9% less time than the fastest submission.
