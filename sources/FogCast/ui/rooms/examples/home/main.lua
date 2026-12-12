@@ -703,7 +703,9 @@ local function draw_continue(grid)
     local w = grid.w - 16
     retro.bevel(grid, 8, 26, w, 30, { fill = th().label_bar, inset = true })
     retro.text(grid, "Setup isn't finished.", 14, 30, { color = th().text, on = "label_bar" })
-    retro.text(grid, "Finish setup ▶", 8 + w - 6, 30, { color = th().highlight, on = "label_bar", align = "right" })
+    -- The terminal face has no ▶, so the arrow is drawn in the pixel face.
+    retro.text(grid, "▶", 8 + w - 14, 32, { face = "pixel", color = th().highlight, on = "label_bar" })
+    retro.text(grid, "Finish setup", 8 + w - 18, 30, { color = th().highlight, on = "label_bar", align = "right" })
     hit(grid, "banner:1", 8, 26, w, 30)
     if area == "continue" and not in_menu then retro.focus(grid, 8, 26, w, 30) end
     return
