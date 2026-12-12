@@ -1727,18 +1727,21 @@ default model is PAL (`fes.c64`). Show all cores also exposes the DE10 6567R8 NT
 and PAL and NTSC C64C
 (`fes.c64c`, `fes.c64c-ntsc`) models. Each model launches its own library
 entries and binds the user's 36 KiB firmware to its selected package. All use
-the same D64 drive interface. The view reads every model in its row with
-the `home_family` library query, the only one that marks a row as
-a machine entry or a title: the machine entry is listed first as the computer
-on its own, and the count is of titles. The answer (up to 2,000 rows) is read
-64 rows per `update`: the view keeps its own machine's rows, waits for any
-edition detail reads, then files each row under its model with its place, so
-changing model, finding the chosen or running game and the title count look
-up that index instead of walking the rows. A row's second line is worked out
+the same D64 drive interface. The view reads every model's machine entry
+once (`library.query` with `core_entry_kind = "machine"`) and lists it first
+as the computer on its own. The model's titles come from `library.window`
+(`core_entry_kind = "title"`, `editions = true`, title order), 50 rows a
+window, read as the list scrolls; at most six windows are kept, around the
+focus. The count is the window's total, so a model with any number of titles
+lists and counts all of them. X jumps the list to the next letter that has
+titles, from the window's `letter_offsets`. The list reopens on the place
+and game last chosen for the model. A row's second line is worked out
 when the row is first drawn. Home opens the view with that
 machine entry's `game_id`, which is not a request for a game, so the view
 returns to the model and game last browsed and otherwise starts on the first
-title. Each edition of
+title. Opened on a title, it reads the title's detail for its model and
+looks for it through its letter's windows, from the letter's first, until it
+is found or the letter ends. Each edition of
 a title is its own row and Confirm on a row launches that exact entry, or
 returns to it when it is the running game; it does not start over another
 running game. Confirm on the drive row uses `hardware.open_media` for next
