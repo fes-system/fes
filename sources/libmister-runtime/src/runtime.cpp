@@ -1881,11 +1881,10 @@ public:
 						status_.execution = Execution::development;
 						status_.core = result->active_core_id;
 						status_.declared_core = result->active_core_id;
-						status_.system = result->has_active_descriptor && !result->active_descriptor.core.system.empty()
-							? result->active_descriptor.core.system
-							: result->active_persona;
+						status_.system.clear();
 						status_.package_id = result->package_id;
 						status_.active_package.package_id = result->package_id;
+						status_.core_data.mode = "volatile";
 						if (result->has_active_descriptor) {
 							status_.active_package.descriptor = result->active_descriptor;
 							if (!result->package_id.empty()) {

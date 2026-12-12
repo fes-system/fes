@@ -1231,19 +1231,49 @@ Capabilities NativeHardware::capabilities() const
    result.abis.insert(result.abis.begin(), std::move(application));
   }
   if (pr_shell_driver_ != nullptr && active_driver_ == pr_shell_driver_ && pr_shell_descriptor_) {
-   if (pr_shell_descriptor_->abi.id == generated::FesApplicationABIID &&
-       RequiresFesGamepad(*pr_shell_descriptor_)) {
+   if (std::find(result.programming_profiles.begin(), result.programming_profiles.end(),
+       "de25-hdmi-pr-shell-v1") == result.programming_profiles.end()) {
+    result.programming_profiles.push_back("de25-hdmi-pr-shell-v1");
+    std::sort(result.programming_profiles.begin(), result.programming_profiles.end());
+   }
+   if (pr_shell_descriptor_->abi.id == generated::FesApplicationABIID) {
+    SupportedABI* app_abi = nullptr;
     for (auto& abi : result.abis) {
-     if (abi.id != generated::FesApplicationABIID) continue;
-     bool has_gamepad = false;
-     for (const auto& iface : abi.interfaces)
-      if (iface.id == generated::FesApplicationInterfaceGamepadID) has_gamepad = true;
-     if (!has_gamepad) {
-      abi.interfaces.push_back({generated::FesApplicationInterfaceGamepadID, 1, 0});
-      std::sort(abi.interfaces.begin(), abi.interfaces.end(),
-       [](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
+     if (abi.id == generated::FesApplicationABIID) {
+      app_abi = &abi;
+      break;
      }
     }
+    if (app_abi == nullptr) {
+     SupportedABI added;
+     added.id = generated::FesApplicationABIID;
+     added.major = generated::FesApplicationABIMajor;
+     added.minor = generated::FesApplicationABIMinor;
+     result.abis.push_back(std::move(added));
+     app_abi = &result.abis.back();
+    }
+    for (const auto& declared : pr_shell_descriptor_->interfaces) {
+     if (!declared.required) continue;
+     bool present = false;
+     for (const auto& existing : app_abi->interfaces) {
+      if (existing.id == declared.id && existing.major == declared.major &&
+          existing.minor == declared.minor) {
+       present = true;
+       break;
+      }
+     }
+     if (!present) {
+      app_abi->interfaces.push_back({declared.id, declared.major, declared.minor});
+     }
+    }
+    std::sort(app_abi->interfaces.begin(), app_abi->interfaces.end(),
+     [](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
+    std::sort(result.abis.begin(), result.abis.end(),
+     [](const SupportedABI& a, const SupportedABI& b) {
+      if (a.id != b.id) return a.id < b.id;
+      if (a.major != b.major) return a.major < b.major;
+      return a.minor < b.minor;
+     });
    } else if (pr_shell_descriptor_->abi.id == generated::FesGpABIID) {
     SupportedABI simple_game;
     simple_game.id = generated::FesGpABIID;
@@ -1256,6 +1286,12 @@ Capabilities NativeHardware::capabilities() const
      {generated::FesGpInterfaceVideoFixed720p60ID, 1, 0},
     };
     result.abis.push_back(std::move(simple_game));
+    std::sort(result.abis.begin(), result.abis.end(),
+     [](const SupportedABI& a, const SupportedABI& b) {
+      if (a.id != b.id) return a.id < b.id;
+      if (a.major != b.major) return a.major < b.major;
+      return a.minor < b.minor;
+     });
    } else if (pr_shell_descriptor_->abi.id == generated::FesComputerABIID) {
     const bool has_pc_floppy = std::any_of(
      pr_shell_descriptor_->interfaces.begin(), pr_shell_descriptor_->interfaces.end(),

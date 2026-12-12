@@ -191,13 +191,21 @@ Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& p
 	CoreDescriptor desc;
 	desc.format = 2;
 	desc.core.id = persona.core_id;
+	desc.core.name = persona.id;
 	desc.core.system = PersonaSystemName(persona);
-	desc.core.version = "pr-persona";
+	desc.core.version = "0.1.0";
 	desc.target.platform = kDe25NanoProgrammingPlatform;
 	desc.target.device = kDe25NanoProgrammingDevice;
 	desc.target.programming_profile = "de25-hdmi-pr-shell-v1";
+	desc.payload.file = "core.rbf";
+	desc.payload.size = persona.size ? persona.size : 1u;
+	desc.payload.sha256 = (persona.sha256.size() == 64) ? persona.sha256 : std::string(64, '0');
 	desc.abi = {abi_id, abi_major, abi_minor};
 	desc.build.id = observed_build_id;
+	desc.build.repository = "https://github.com/fes-system/fes";
+	desc.build.revision = std::string(40, '0');
+	desc.build.recipe_sha256 = std::string(64, '0');
+	desc.build.toolchain = "de25-hdmi-pr-shell-v1";
 
 	if (abi_tag == FesComputerAbiTag) {
 		static const CapInterfaceSpec kComputerTable[] = {

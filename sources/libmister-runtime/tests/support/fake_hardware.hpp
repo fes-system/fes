@@ -5,6 +5,7 @@
 
 #include "libmister-runtime/runtime.h"
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <fcntl.h>
@@ -154,6 +155,11 @@ public:
 		mister::Capabilities out = supported;
 		if (hdmi_pr_shell_status.active && hdmi_pr_shell_status.core_running &&
 			hdmi_pr_shell_status.has_active_descriptor) {
+			if (std::find(out.programming_profiles.begin(), out.programming_profiles.end(),
+				"de25-hdmi-pr-shell-v1") == out.programming_profiles.end()) {
+				out.programming_profiles.push_back("de25-hdmi-pr-shell-v1");
+				std::sort(out.programming_profiles.begin(), out.programming_profiles.end());
+			}
 			const auto& desc = hdmi_pr_shell_status.active_descriptor;
 			mister::SupportedABI abi;
 			abi.id = desc.abi.id;
@@ -325,11 +331,19 @@ public:
 				mister::CoreDescriptor desc;
 				desc.format = 2;
 				desc.core.id = hdmi_pr_shell_status.active_core_id;
+				desc.core.name = persona;
 				desc.core.system = persona == "486sx" ? "pc386" : persona;
-				desc.core.version = "pr-persona";
+				desc.core.version = "0.1.0";
 				desc.target.platform = "de25_nano";
 				desc.target.device = "A5EB013BB23BE4SCS";
 				desc.target.programming_profile = "de25-hdmi-pr-shell-v1";
+				desc.payload.file = "core.rbf";
+				desc.payload.size = 1u;
+				desc.payload.sha256 = std::string(64, '0');
+				desc.build.repository = "https://github.com/fes-system/fes";
+				desc.build.revision = std::string(40, '0');
+				desc.build.recipe_sha256 = std::string(64, '0');
+				desc.build.toolchain = "de25-hdmi-pr-shell-v1";
 				if (persona == "zx81") {
 					desc.abi = {"fes.computer", 1, 0};
 					desc.build.id = "000000000000000000000000c0030002";

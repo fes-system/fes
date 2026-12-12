@@ -3120,7 +3120,10 @@ int main(int argc, char** argv)
 		assert(shell.active_persona == "zx81" && shell.core_running && !shell.window_open);
 		assert(f.runtime.status().state == State::running_development);
 		const std::uint64_t zx81_gen = f.runtime.status().generation;
-		assert(zx81_gen > 0 && f.runtime.status().core == "fes.zx81" && f.runtime.status().system == "zx81");
+		assert(zx81_gen > 0 && f.runtime.status().core == "fes.zx81" &&
+			f.runtime.status().system.empty() &&
+			f.runtime.status().active_package.descriptor.core.system == "zx81" &&
+			f.runtime.status().core_data.mode == "volatile");
 		assert(f.runtime.status().capabilities.media_units.size() == 1);
 		const std::string instance_id = f.runtime.status().runtime_instance;
 		assert(f.runtime.SetKeyboardHid(instance_id, std::string(64, 'c'), zx81_gen, {}).ok());

@@ -388,6 +388,13 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 		if active.Observed.ABI == nil || active.Descriptor.Target.Platform != "de25_nano" || !abiOK {
 			return false
 		}
+	case "de25-hdmi-pr-shell-v1":
+		abiOK := corepackage.SupportedComputerABI(active.Descriptor.ABI) ||
+			active.Descriptor.ABI == (corepackage.Contract{ID: "fes.application", Major: 1, Minor: 0}) ||
+			active.Descriptor.ABI == (corepackage.Contract{ID: "fes.simple-game", Major: 1, Minor: 0})
+		if active.Observed.ABI == nil || active.Descriptor.Target.Platform != "de25_nano" || !abiOK {
+			return false
+		}
 	default:
 		return false
 	}
