@@ -79,7 +79,7 @@ class Pc386SmokeTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "revision"):
                     smoke.package_contract(package, "base", f"fes.pc386-{model}")
 
-    def test_pcp5_contract_never_uses_the_native_486sx_capture(self):
+    def test_native_capture_contract_accepts_486sx_486dx_and_pcp5_only_with_optional_marker(self):
         case = {'build': {'revision': 'head'}, 'target': {'platform': 'de25_nano'},
                 'core': {'id': 'fes.pcp5'}}
         with patch.object(smoke.tarfile, 'open'), patch.object(smoke.tomllib, 'loads', return_value=case):
@@ -87,10 +87,18 @@ class Pc386SmokeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'pcp5 package and slug'):
                 smoke.package_contract(None, 'head', 'fes.pc386')
             case['interfaces'] = [smoke.CAPTURE]
-            with self.assertRaisesRegex(RuntimeError, 'fixed DE25 486SX contract'):
+            self.assertEqual(smoke.package_contract(None, 'head', 'fes.pcp5'), ('pcp5', True))
+            case['interfaces'] = [{**smoke.CAPTURE, 'required': True}]
+            with self.assertRaisesRegex(RuntimeError, 'fixed DE25 pc386-native contract'):
                 smoke.package_contract(None, 'head', 'fes.pcp5')
+            case['interfaces'] = [smoke.CAPTURE]
             case['core'] = {'id': 'fes.pc386', 'description': '486SX'}
             self.assertEqual(smoke.package_contract(None, 'head', 'fes.pc386-486sx'), ('486sx', True))
+            case['core'] = {'id': 'fes.pc386', 'description': '486DX'}
+            self.assertEqual(smoke.package_contract(None, 'head', 'fes.pc386-486dx'), ('486dx', True))
+            case['interfaces'] = [{**smoke.CAPTURE, 'required': True}]
+            with self.assertRaisesRegex(RuntimeError, 'fixed DE25 pc386-native contract'):
+                smoke.package_contract(None, 'head', 'fes.pc386-486dx')
 
     def test_only_fixed_read_only_capture_views_with_no_setup_fd(self):
         maps = ("reader 22 456\n"

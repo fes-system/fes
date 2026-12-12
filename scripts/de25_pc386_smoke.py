@@ -55,16 +55,17 @@ def package_contract(package, head, slug):
     if descriptor["core"]["id"] == "fes.pcp5":
         require(descriptor["target"]["platform"] == "de25_nano" and slug == "fes.pcp5",
                 "pcp5 requires the DE25 pcp5 package and slug")
-        require(not markers, "native capture marker requires the fixed DE25 486SX contract")
-        return "pcp5", False
+        require(not markers or markers == [CAPTURE],
+                "native capture marker requires the fixed DE25 pc386-native contract")
+        return "pcp5", bool(markers)
     require(descriptor["core"]["id"] == "fes.pc386" and descriptor["target"]["platform"] == "de25_nano",
             "expected a DE25 pc386 package")
     models = set(re.findall(r"\bi?(486sx|486dx)\b", descriptor["core"]["description"].lower()))
     require(len(models) == 1, "pc386 manifest must identify one supported CPU model")
     model = models.pop()
     require(slug in {"fes.pc386", f"fes.pc386-{model}"}, f"pc386 slug {slug} disagrees with manifest model {model}")
-    require(not markers or (model == "486sx" and markers == [CAPTURE]),
-            "native capture marker requires the fixed DE25 486SX contract")
+    require(not markers or markers == [CAPTURE],
+            "native capture marker requires the fixed DE25 pc386-native contract")
     return model, bool(markers)
 
 

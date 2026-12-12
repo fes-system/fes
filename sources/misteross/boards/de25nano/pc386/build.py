@@ -74,7 +74,6 @@ VBE = 1
 VBE_RATES = {"DOT2": Fraction(40_000_000)}
 # The 486DX model: pc386_system's CPU is i486dx/'s, with the 387 on.
 DX_MODEL = "486dx"
-CAPTURE_MODEL = "486sx"
 # The board: its own machine PLL on CLOCK1_50. Each model has its own machine
 # clock (pc386/model_clocks.py: C0 on the one VCO, the model's PLL IP and the
 # reviewed Qsys parent digest its clock generates); model_clock() gives it to
@@ -82,25 +81,21 @@ CAPTURE_MODEL = "486sx"
 # builds). No board SDRAM; a window.
 BOARD_SDRAM = False
 WINDOW = True
-# pc386_system's presenter and pixel-reset synchronizers (pc386_presenter.sv,
-# pc386_machine.sv) carry only async_reg in the Yosys netlist. Name them
-# synchronizers on the board, as the board's own chains name themselves, so
-# Quartus Pro's design assistant sees each chain. Each stage 0 drives only
-# stage 1; pc386-clocks.sdc names the launch into each stage 0.
-ASSIGNMENTS = tuple(("SYNCHRONIZER_IDENTIFICATION", "FORCED_IF_ASYNCHRONOUS", "system|" + name) for name in (
-    "machine_presenter_sequence_sync[*]", "machine_presenter_request_sync[*]",
-    "machine_presenter_loaded_sync[*]", "machine_pixel_reset_sync[*]")) + (
-    # q16 samples the queue mode on a BIU reset, which also clears other
-    # state. Implement q16's hold in its data path, not a physical enable
-    # on the same reset net. This changes mapping, not the RTL or checks.
-    ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "system|cpu_q16"),
-)
+# q16 samples the queue mode on a BIU reset, which also clears other
+# state. Implement q16's hold in its data path, not a physical enable
+# on the same reset net. This changes mapping, not the RTL or checks.
+ASSIGNMENTS = (("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "system|cpu_q16"),)
+# In fes_i386_x87.sv (`ub_mul <= 64'd1 << sh_pow`), Quartus synthesis maps
+# data bit cpu_x87_sh_pow[5] onto opposite-polarity physical SCLR pins of
+# cpu_x87_mul_p[*] (LNT-30023). Implement that clear in the LUT data path
+# instead of SCLR; this changes mapping, not the RTL or checks.
+DX_ASSIGNMENTS = (("ALLOW_SYNCH_CTRL_USAGE", "OFF", "system|cpu_x87_mul_p[*]"),)
 
 
 def assignments(model=None):
-    """Only keep presenter synchronizer assignments on models that retain pc386_presenter."""
-    if selected(model) == CAPTURE_MODEL:
-        return (("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "system|cpu_q16"),)
+    """Keep the q16 clock-enable assignment; 486dx also disables SCLR inference on x87 mul_p."""
+    if selected(model) == DX_MODEL:
+        return ASSIGNMENTS + DX_ASSIGNMENTS
     return ASSIGNMENTS
 # Qsys writes this peripheral subsystem for the component. Reviewed against the
 # Spectrum's (a08edf0b...): no SDRAM conduit; the window's master, control
@@ -421,16 +416,15 @@ def selected(model=None):
     return model
 
 
-def capture_parameters(model):
-    if model != CAPTURE_MODEL:
-        return {}
+def capture_parameters(model=None):
+    model = selected(model)
     # Use the exact PLL rational, not the rounded MHz in the Quartus IP.
     pcm = Fraction(48_000) / model_clock(model)["clock"]
     return {"NATIVE_CAPTURE": 1, "CAPTURE_AUDIO_N": pcm.numerator, "CAPTURE_AUDIO_D": pcm.denominator}
 
 
 def machine_parameters(model=None):
-    """Top parameters: guest rates, the 486 identity, VBE, the DX's 387 and the SX capture publisher."""
+    """Top parameters: guest rates, the 486 identity, VBE, native capture and the DX's 387."""
     model = selected(model)
     return {**guest_rates(model), "I486": I486, "VBE": VBE, **capture_parameters(model),
             **({"X87_PRESENT": 1} if model == DX_MODEL else {})}
@@ -460,20 +454,15 @@ def authenticate_front_end(*, cache_root=None, gpu_router=None):
 
 def record_parameters(root, model=None):
     """A producer record's machine parameters, from the source module at root: guest rates, the
-    linked firmware, the CPU and x87 identity and the presenter re-arm interval."""
+    linked firmware, the CPU and x87 identity and native capture with presenter removed."""
     root, model = Path(root), selected(model)
     parameters = {"front_end": "yosys-seal-netlist", "guest_rates": json.dumps(guest_rates(model), sort_keys=True),
                   "i486": I486, "vbe": VBE,
                   "firmware": json.dumps({**sealer.firmware_digests(root), "rom_hex": sealer.pinned_rom_digest(root)},
                                          sort_keys=True),
-                  "x87_present": False, "signoff_findings_review_policy": "de25-pc386-reviewed-signoff-findings-v1"}
-    derive = load(root / DERIVE.removeprefix(MISTEROSS), "de25_pc386_record_derive")
-    if model == CAPTURE_MODEL:
-        parameters["presenter_removed"] = True
-    else:
-        parameters["loaded_rearm_cycles"] = derive.LOADED_REARM_CYCLES
-    if capture := capture_parameters(model):
-        parameters["native_capture"] = json.dumps(capture, sort_keys=True)
+                  "x87_present": False, "presenter_removed": True,
+                  "native_capture": json.dumps(capture_parameters(model), sort_keys=True),
+                  "signoff_findings_review_policy": "de25-pc386-reviewed-signoff-findings-v1"}
     if model == DX_MODEL:
         selected_dx = load(root / dx.BOARD / "derive.py", "de25_pc386_record_i486dx")
         parameters.update(cpu=selected_dx.TOP, x87_present=True, x87_queue_depth=selected_dx.QUEUE_DEPTH)
@@ -589,7 +578,7 @@ def component_files(sources, model=None):
     for name in LOCAL_FILES:
         if name.endswith((".v", ".tcl", ".vh")):
             files[name] = sources[BOARD + "pc386/" + name]
-    machine_files, cpu, derived = elaboration(sources, model, drop_presenter=(model == CAPTURE_MODEL))
+    machine_files, cpu, derived = elaboration(sources, model, drop_presenter=True)
     derive = board.module(sources, BOARD + "pc386/derive.py", "pc386_selected_derive")
     guard = "fes_hps_ddr_guard.v"
     files[guard], derived[guard] = derive.retarget_window_guard(

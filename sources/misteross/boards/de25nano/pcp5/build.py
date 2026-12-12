@@ -93,17 +93,18 @@ load = pc.load
 
 def record_parameters(root, model=None):
     """A producer record's machine parameters: pc386's AT motherboard ones at the bring-up clock,
-    the P5 CPU and its x87, and the reviewed signoff policy."""
+    the P5 CPU and its x87, native capture with presenter removed, and the reviewed signoff policy."""
     root = Path(root)
     selected(model)
-    derive = pc.load(root / pc.DERIVE.removeprefix(pc.MISTEROSS), "de25_pcp5_record_derive")
+    with clocks.select(pc, PROFILE):
+        capture = pc.capture_parameters(AT_MODEL)
     return {"front_end": "yosys-seal-netlist", "guest_rates": json.dumps(guest_rates(model), sort_keys=True),
             "i486": pc.I486, "vbe": pc.VBE,
             "firmware": json.dumps({**pc.sealer.firmware_digests(root), "rom_hex": pc.sealer.pinned_rom_digest(root)},
                                    sort_keys=True),
             "cpu": "pcp5_at_cpu", "x87_present": True, "at_model": AT_MODEL, "lean_motherboard": True,
             "clock_profile": PROFILE, "pll_ip_sha256": clocks.BRINGUP["pll_ip_sha256"],
-            "loaded_rearm_cycles": derive.LOADED_REARM_CYCLES,
+            "presenter_removed": True, "native_capture": json.dumps(capture, sort_keys=True),
             "signoff_findings_review_policy": SIGNOFF_POLICY}
 
 

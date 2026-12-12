@@ -145,7 +145,7 @@ class DE25ModelsTest(unittest.TestCase):
         cls.sources = cls.build.board.capture(cls.build, model='486dx')
 
     def model(self, model):
-        files, cpu, _ = self.build.elaboration(self.sources, model, drop_presenter=(model == self.build.CAPTURE_MODEL))
+        files, cpu, _ = self.build.elaboration(self.sources, model, drop_presenter=True)
         return files, cpu, self.build.machine_parameters(model)
 
     def test_the_models(self):
@@ -171,11 +171,11 @@ class DE25ModelsTest(unittest.TestCase):
     def test_the_models_differ_in_the_cpu_and_clock(self):
         sx, _, psx = self.model('486sx')
         dxf, _, pdx = self.model('486dx')
-        self.assertEqual(set(dxf) - set(sx), {self.build.DX_READ_CACHE, 'pc386_presenter.sv'})
+        self.assertEqual(set(dxf) - set(sx), {self.build.DX_READ_CACHE})
         self.assertTrue(set(sx) <= set(dxf))
         self.assertNotIn(b"fes_i486dx_read_cache", sx["pc386_system.sv"])
         self.assertNotIn('pc386_presenter.sv', sx)
-        self.assertIn('pc386_presenter.sv', dxf)
+        self.assertNotIn('pc386_presenter.sv', dxf)
         for name in sx:
             if name not in ('pc386_machine.sv', 'pc386_system.sv'):
                 self.assertEqual(sx[name], dxf[name], name)
@@ -186,9 +186,10 @@ class DE25ModelsTest(unittest.TestCase):
         self.assertEqual((sx['x87_present'], 'cpu' in sx), (False, False))
         self.assertEqual((ddx['x87_present'], ddx['cpu']), (True, 'fes_i486dx_cpu'))
         self.assertTrue(sx['presenter_removed'])
+        self.assertTrue(ddx['presenter_removed'])
         self.assertNotIn('loaded_rearm_cycles', sx)
-        self.assertNotIn('presenter_removed', ddx)
-        self.assertEqual(ddx['loaded_rearm_cycles'], board.LOADED_REARM_CYCLES)
+        self.assertNotIn('loaded_rearm_cycles', ddx)
+        self.assertEqual(json.loads(ddx['native_capture']), self.build.capture_parameters('486dx'))
 
     def calls(self, model):
         """What the board's own path (machine/board.py component_files) hands the elaboration for a model."""
@@ -210,9 +211,8 @@ class DE25ModelsTest(unittest.TestCase):
         self.assertEqual(model, '486dx')
         self.assertIn(b'fes_i486dx_cpu #(', system)
         self.assertIsNotNone(cpu)
-        expected, record = board.retarget_presenter_loaded((ROOT / board.PRESENTER_UPSTREAM).read_bytes())
-        self.assertEqual(presenter, expected)
-        self.assertEqual(derived['pc386_presenter.sv'], record)
+        self.assertIsNone(presenter)
+        self.assertNotIn('pc386_presenter.sv', derived)
         [(model, system, presenter, cpu)], derived = self.calls('486sx')
         self.assertEqual(model, '486sx')
         self.assertIn(b'fes_i386_cpu #(', system)
@@ -257,15 +257,8 @@ class De25SystemBenchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             work = Path(work)
             bench, call = self.bench_call(work, model)
-            presenters = [path for path in call['rtl'] if path.name == 'pc386_presenter.sv']
-            if model == '486sx':
-                self.assertEqual(presenters, [])
-                self.assertEqual([path for path in call['rtl'] if path.name == 'pc386_snapshot.sv'], [])
-            else:
-                [presenter] = presenters
-                original = ROOT / board.PRESENTER_UPSTREAM
-                expected, _ = board.retarget_presenter_loaded(original.read_bytes())
-                self.assertEqual(presenter.read_bytes(), expected)
+            self.assertEqual([path for path in call['rtl'] if path.name == 'pc386_presenter.sv'], [])
+            self.assertEqual([path for path in call['rtl'] if path.name == 'pc386_snapshot.sv'], [])
             ast_path = work / 'bench.json'
             # The bench's top, flags, sources, -G parameters and defines, elaborated only: -Wno-fatal leaves
             # lint to the bench's build, and a -G parameter the top does not declare is still an error.
