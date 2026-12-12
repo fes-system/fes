@@ -36,7 +36,7 @@ SOURCES = {
     'dreamcast/fes_de25_top_reset.v': '02b156aa9c08bbe5e1e4244f6c068fcfba84ea96f4132624d14de4034e79ce8a',
     'dreamcast/fes_dreamcast_loader.sv': '4e9f27c99cd25f3ff34312de47ff6733c79034ed9398521939f5fe27485c9113',
     'dreamcast/fes_dreamcast_hps_boot.sv': 'c32b8b250c6708311048e3cd76784d6b7045ad5917cb47cd46992b910f984dda',
-    'dreamcast/fes_sh4_bram_system.sv': '05eaaf0ef7b69d0249b60d96573b75779745526c9e0e90fb95f6120069e0a306',
+    'dreamcast/fes_sh4_bram_system.sv': '79c16178eff949daeb96ef33d76c9421ccb99462b9d300bf21b6dad07e931007',
     'dreamcast/fes_dreamcast_pvr_display.sv': '81e8315b375fa8212b91fc8c2c0452aad628ecb9f1dbcbb2ff9df5b585b9ab26',
     'dreamcast/machine_pll.ip': '0f00ad62cea695cbd40cc83012060505e4b4bc1fcb6ea4b45529f2483f717dec',
     'qsys_top/synth/qsys_top.v': '4682f07784d451ee4060d265adfb56c94fe2eae25ee967e21f62cd7d8e6a46b2',
