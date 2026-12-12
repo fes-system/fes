@@ -1730,7 +1730,12 @@ entries and binds the user's 36 KiB firmware to its selected package. All use
 the same D64 drive interface. The view reads every model in its row with
 the `home_family` library query, the only one that marks a row as
 a machine entry or a title: the machine entry is listed first as the computer
-on its own, and the count is of titles. Home opens the view with that
+on its own, and the count is of titles. The answer (up to 2,000 rows) is read
+64 rows per `update`: the view keeps its own machine's rows, waits for any
+edition detail reads, then files each row under its model with its place, so
+changing model, finding the chosen or running game and the title count look
+up that index instead of walking the rows. A row's second line is worked out
+when the row is first drawn. Home opens the view with that
 machine entry's `game_id`, which is not a request for a game, so the view
 returns to the model and game last browsed and otherwise starts on the first
 title. Each edition of
@@ -1815,6 +1820,9 @@ a resume and a reopen. The meter does not establish whether callbacks meet the
 12 ms frame or 8 ms input budgets on a kit. Draw, input and lifecycle counts
 are exact; `update` and asynchronous counts vary within a bound with the order
 the family answers arrive in.
+`TestHomeAtScale` and `TestSystemViewAtScale` hold the same callbacks under
+ceilings with 150 installed cores and 5,000 titles at both kit screen sizes,
+and allow at most three draws in a row over the eight-core Home's worst.
 
 Lua room callbacks run on the launcher thread under per-callback soft budgets.
 A slow update, or a slow draw that did not finish a `gfx.paint`, keeps the
@@ -1999,7 +2007,10 @@ The Home overlay's Library row clears any room-specific core filter and
 reloads the full title list for the selected platform. Cycling platforms also
 clears that filter before reloading the library.
 
-Attract prefers a playlist `video` handle when present. Darwin CGO builds
+Attract starts after the host's idle time on Home, which is the configured
+Home room at the root of the room stack, and never over another room, a room
+nested on Home, an overlay or a session. The press that dismisses it does not
+reach the room. Attract prefers a playlist `video` handle when present. Darwin CGO builds
 decode with AVFoundation (`ui/tenfoot/attractvideo`) after streaming
 `Accept: video/*` to a temp file (128 MiB cap). Linux uses the same download
 when `ffmpeg` is on PATH and decodes with the ffmpeg CLI; otherwise it skips
@@ -2036,7 +2047,9 @@ dithered gradient background (`image.gradient`), bevelled panels
 (`gfx.bevel`) and the stdlib `retro` module, which lays out on a 2× logical
 grid. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
 that way (games grouped across systems by `game_key`; Confirm on a game
-with several releases opens the nested `example.game-info` Play-on list). Its header
+with several releases opens the nested `example.game-info` Play-on list; X
+(`sort`) on GAMES jumps the shelf to the next letter that has games, from the
+`letter_offsets` every `library.window` page returns). Its header
 routes publish the same destinations as the cover Home's: Settings (an
 `action` destination), plus Library (`library`) and Systems (`room`
 `example.computers`) unless `room.release_only`, and Get More (`room`
@@ -2376,10 +2389,22 @@ marker is published with a same-directory rename. On the next successful p3
 bind it copies missing game files added during the FAT-only interval, syncs p3,
 and clears the marker. This one-time reconciliation does not overwrite an
 existing p3 file or repeat on normal startup. Without p3, all these paths
-continue to use FAT. The helper does
-not create, grow, or format partitions and does not run from the fixed
-bootstrap. Bind is refused while `GET /v1/update` shows trial, pending, or
-corrupt; the agent still starts and keeps those trees on FAT.
+continue to use FAT. Startup preparation (`fes-kit-data prepare` /
+`appliancedata.Prepare`) never automatically creates, grows, or formats
+partitions and does not run from the fixed bootstrap. On-demand partition
+expansion or creation (`fes-kit-data expand`, and Tenfoot Settings → Storage via
+`POST /api/v1/library/storage/expand` in kit mode) runs `ext4part` and
+`appliancedata.ExpandDataPartition` under the same update-gate check (`GET
+/v1/update` must not be trial, pending, or corrupt) plus an exclusive disk flock:
+when p3 exists with at least 64 MiB of trailing unallocated space (or unexpanded
+ext4 space inside p3), it writes MBR slot 3, updates the kernel partition table
+with `BLKPG_RESIZE_PARTITION`, mounts p3 if needed, and grows ext4 online via
+`EXT4_IOC_RESIZE_FS`; when p3 is absent, it formats a new `FESDATA3` ext4 volume
+in trailing space with `ext4part.FormatExt4`, writes MBR slot 3, notifies the
+kernel with `BLKPG_ADD_PARTITION`, runs `Prepare`, and sets `reboot_required`
+when the running catalog index is not yet on `/run/fogcast/fesdata3/`. Both
+bind and partition mutation are refused while `GET /v1/update` shows trial,
+pending, or corrupt; the agent still starts and keeps those trees on FAT.
 
 While that gate is closed, the helper leaves `/run/fogcast/fesdata3` unmounted;
 the path is on `/run` tmpfs, so persistent-store checks correctly reject it and
@@ -3382,9 +3407,15 @@ the database or promise additional filesystem free space.
 ### Library storage
 
 `GET /api/v1/library/storage` reports the catalog's stored media (objects and
-bytes), the unused share, the catalog file's size and free pages, and the free
+bytes), the unused share, the catalog file's size and free pages, the free
 and total bytes of the volume holding the catalog (FESDATA3 on a kit; zero
-where the platform cannot read it). `POST
+where the platform cannot read it), and (on kit hosts) `data_partition`
+expansion/creation eligibility from `appliancedata.InspectDataPartition` (`expand`,
+`create`, `none`, or update-gate block reason). `POST
+/api/v1/library/storage/expand` is registered only when a kit data-partition
+expander is attached, acquires the service's lifecycle admission, and expands or
+creates `FESDATA3` to fill trailing SD capacity (`reboot_required: true` when
+newly created while the active catalog stays off `/run/fogcast/fesdata3/`). `POST
 /api/v1/library/storage/unused-media/cleanup` removes, in one writer
 transaction, every object that no title, named ROM, expansion, video part,
 disk-set member, saved ZX81 program or remote origin references, whatever its
@@ -3393,7 +3424,7 @@ service's lifecycle admission, so it does not interleave with launch
 preparation or title edits in the same host. Removing a title keeps its bytes;
 this is what then frees them. Like remote-cache cleanup, freed pages are reused
 by later imports and the file does not shrink. Tenfoot's Settings → Storage
-calls both routes. Neither is exposed by the paired-launcher or source
+calls these routes. None of them are exposed by the paired-launcher or source
 listeners.
 
 ### Kit games page
@@ -3837,14 +3868,20 @@ page resolves only its returned entry IDs in one bounded batch; a missing
 identity fails the read instead of guessing. If machine entries alone exceed
 the budget, Home blocks that family instead of choosing an incomplete machine
 list while reporting its machine-admission state. Initial `families.load` dispatches
-every family's `library.query` immediately during `load`. On `on_resume`,
+the first eight families' `library.query` reads during `load` and queues the
+rest. On `on_resume`,
 `families.reload` synchronously cancels any in-flight prior family queries,
 starts fresh `kit.cores` and `hardware.read` refreshes, publishes Checking, and
-queues the per-family `library.query` reads rather than starting all of them
+queues every per-family `library.query` read rather than starting any
 inside `on_resume`; `families.update` processes at most one pending response
 batch (64 title rows) per frame and returns, otherwise lazily builds `core_ids`
-for and dispatches at most one queued family query per frame, and checks
+for and dispatches at most eight queued family queries per frame, and checks
 scheduled transient retries only when no pending batch or queued query remains.
+Once nothing is pending or queued, an update skips the request walk.
+`families.generation` changes when the family list or the cores
+`extra_cores` lists change, so Home rebuilds its wall only then and reads
+readiness and counts when it draws. A family without embedded art gets its
+ground colour from a hash of its id when it is first drawn.
 The launcher converts family rows and editions to Lua in batches of at most
 128 items per Step, and Home and setup publish only completed counts.
 Machine admission remains independent in `hardware.computers`; catalog rows,

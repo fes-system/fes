@@ -5,11 +5,16 @@ import (
 	"net/http"
 
 	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 type libraryStorageService interface {
 	LibraryStorage(context.Context) (fogcast.LibraryStorage, error)
 	RemoveUnusedMedia(context.Context) (fogcast.UnusedMediaCleanup, error)
+}
+
+type dataPartitionExpandService interface {
+	ExpandDataPartition(context.Context) (hostclient.DataPartitionExpandResult, error)
 }
 
 func registerLibraryStorage(mux *http.ServeMux, service Service) {
@@ -39,4 +44,17 @@ func registerLibraryStorage(mux *http.ServeMux, service Service) {
 		}
 		writeJSON(w, http.StatusOK, result)
 	}))
+	mux.HandleFunc("POST /api/v1/library/storage/expand", func(w http.ResponseWriter, r *http.Request) {
+		s, ok := service.(dataPartitionExpandService)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "data partition expansion is unavailable")
+			return
+		}
+		result, err := s.ExpandDataPartition(r.Context())
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	})
 }

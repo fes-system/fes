@@ -298,6 +298,9 @@ func (a *App) currentAttractItemLocked() (hostclient.AttractItem, bool) {
 	return a.attractItems[a.attractIndex%len(a.attractItems)], true
 }
 
+// attractBlockedLocked keeps attract off while anything but Home has the
+// screen. The configured Home room at the root of the room stack is Home, so
+// attract runs over it; any other room, or a room nested on Home, blocks it.
 func (a *App) attractBlockedLocked() bool {
 	switch a.session.State {
 	case "active", "launching", "stopping":
@@ -310,7 +313,7 @@ func (a *App) attractBlockedLocked() bool {
 	if a.developmentLoadingLocked() {
 		return true
 	}
-	return a.coreLibrary.Open || a.attractDisabled || a.stopPhase == "stopping" || a.inputBusy || a.searchOpen || a.viewPickerOpen || a.settingsOpen || a.filtersOpen || a.nameEntryOpenLocked() || a.collectionManageOpen || a.collectionConfirmOpen || a.detailOpen || a.roomPickerOpen || a.room != nil
+	return a.coreLibrary.Open || a.attractDisabled || a.stopPhase == "stopping" || a.inputBusy || a.searchOpen || a.viewPickerOpen || a.settingsOpen || a.filtersOpen || a.nameEntryOpenLocked() || a.collectionManageOpen || a.collectionConfirmOpen || a.detailOpen || a.roomPickerOpen || (a.room != nil && !a.rootHomeLocked())
 }
 
 func (a *App) tickAttractLocked(now time.Time) {
