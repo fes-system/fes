@@ -376,6 +376,32 @@ module fes_holly_texture_tb;
                                 negative_face, split, tsp, x, y, pixels[y][x], expected_pixel);
     endtask
 
+    task automatic check_untextured_cull(input bit translucent, reverse_xy, negative_face);
+        // A three-vertex limit splits this quad after the first triangle.
+        // Both halves must keep the original facing, including when the
+        // header requests a shadow (PCW bit 7) as in MDK2's save dialog.
+        logic [15:0] expected_pixel;
+        expected_pixel = reverse_xy != negative_face ? 0 : (translucent ? 16'h7800 : 16'hf800);
+        list_init = 1;
+        @(negedge clk);
+        list_init = 0;
+        packet('{translucent ? 32'h82800082 : 32'h80800082,
+                 negative_face ? 32'hd8800000 : 32'hd0800000,
+                 translucent ? 32'h94b004c0 : 32'h20a00440, 0, 0, 0, 0, 0});
+        for (int j = 0; j < 4; j++)
+            packet('{j == 3 ? 32'hf0000000 : 32'he0000000,
+                     (reverse_xy ? j[1] : j[0]) ? 32'h41000000 : 0,
+                     (reverse_xy ? j[0] : j[1]) ? 32'h41000000 : 0,
+                     32'h3f800000, 0, 0, 32'h80ff0000, 0});
+        packet('{default:0});
+        render_frame();
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 8; ++x)
+                assert (pixels[y][x] == expected_pixel)
+                    else $fatal(1,"Untextured strip blend=%b reverse=%b facing=%b at %0d,%0d got %h",
+                                translucent, reverse_xy, negative_face, x, y, pixels[y][x]);
+    endtask
+
     task automatic check_translucent_fog();
         // The zeroed fog table leaves half-alpha green for the blend.
         list_init = 1;
@@ -640,6 +666,8 @@ module fes_holly_texture_tb;
         configure_scene(1);
         reg_write('h2f, '1);
         reg_write('h30, 0);
+        for (int mode = 0; mode < 8; mode++)
+            check_untextured_cull(mode[2], mode[1], mode[0]);
         check_shading(0, 0, 32'h94a00048, 16'h8000);
         start = 1;
         @(negedge clk);

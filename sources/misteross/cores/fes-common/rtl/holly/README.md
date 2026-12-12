@@ -20,8 +20,9 @@ The opaque top accepts three screen-space vertices in signed 12.14 format,
 unsigned Q8.24 reciprocal depth, and one RGB565 color. It uses DSP products
 to set up three edge equations and a depth plane. Coverage samples pixel
 centers, uses a top-left edge rule, accepts either winding, and clips to the
-tile. Textured polygons can cull either winding. The TA carries strip
-parity across parameter blocks, and the region walker uses the original
+tile. Textured polygons and untextured opaque and translucent strips can
+cull either winding. The TA carries strip parity across parameter blocks,
+and the region walker uses the original
 triangle index even when tile masks or sorting change the draw order.
 The rasterizer tests the signed area before normalizing the edges.
 Depth setup uses a shared iterative divider with 12 fractional bits.
@@ -332,11 +333,23 @@ reproduced renderer failure. Compare the fault flags, state and packet words
 with the original BIOS run.
 
 For a single-context Flycast STARTRENDER capture, save the raw TA packet
-buffer as `capture.ta-<context>`, the PVR register image as
+buffer as `capture.ta-<context>` using the hexadecimal TA_OL_BASE of the
+submitted list. Save the PVR register image as
 `capture.pvr_regs` (include the fog table at 0x200–0x3fc and the palette
 at 0x1000–0x1ffc for indexed textures),
 and the 8 MiB VRAM in 64-bit aperture order as
-`capture.vram64`. Run `python3 scene_from_flycast.py capture scene` and
+`capture.vram64`.
+
+Games such as MDK2 can set up the next TA list before rendering the
+current one. At TA_LIST_INIT save the first 0x200 bytes of the PVR
+registers by TA_OL_BASE. At STARTRENDER write the matching list's image
+to `capture.ta_regs`. The converter takes the list and parameter bounds,
+tile clip, allocation control and initial overflow pointer from that file.
+All render state still comes from `capture.pvr_regs`. A single snapshot
+suffices when the list configuration has stayed unchanged. The converter
+rejects a TA_OL_BASE that disagrees with the packet filename.
+
+Run `python3 scene_from_flycast.py capture scene` and
 `Vfes_holly_frame --scene scene frame.rgb565`. This reconstructs the TA
 lists from the raw packets against the captured guest VRAM and restores
 the fog table and any captured palette before submitting them. If the guest

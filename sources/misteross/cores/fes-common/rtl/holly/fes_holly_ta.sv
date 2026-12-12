@@ -172,18 +172,18 @@ module fes_holly_ta (
     // The region walker checks ColorClamp against the range captured
     // at STARTRENDER, after all parameter lists have been submitted.
     wire opaque_replace = (words[2] & 32'hff40_0000) == 32'h2000_0000;
-    // Opaque replacement with table fog or disabled fog. Keep TSP intact so
-    // a renderer implementing the fog table can use the original selection.
-    assign opaque_mode = list == 0 && (words[1][31:29] inside {3'd4, 3'd6}) &&
-                        words[1][28:27] <= 1 && !words[1][26] &&
+    // Untextured polygons use the same strip parity and winding test as
+    // textured polygons. PCW bit 7 requests a shadow independently of
+    // the vertex format, and is carried into the object pointer.
+    wire untextured_depth = (words[1][31:29] inside {3'd4, 3'd6}) && !words[1][26];
+    assign opaque_mode = list == 0 && untextured_depth &&
                         ((words[0] & 32'h0700_007f) inside {32'h0, 32'h10, 32'h2, 32'h12, 32'h22}) &&
                         opaque_replace;
     // Both textured and untextured source-alpha blends can use the fog
     // table (00) or disabled fog (10). Other fog selections stay gated.
     wire source_alpha_blend = (words[2] & 32'hff50_0000) inside {32'h9410_0000, 32'h8410_0000};
-    assign translucent_mode = list == 2 && (words[0][7:0] inside {8'h00, 8'h02}) &&
-                              (words[1][31:29] inside {3'd4, 3'd6}) &&
-                              words[1][28:27] <= 1 && !words[1][26] &&
+    assign translucent_mode = list == 2 && untextured_depth &&
+                              (words[0][6:0] inside {7'h00, 7'h02}) &&
                               (source_alpha_blend ||
                                // ONE/SRCALPHA with vertex fog. No offset
                                // colour means no vertex fog contribution.
