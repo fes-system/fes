@@ -7,7 +7,7 @@ module native_at_bus_tb;
         forever #5 clk = !clk;
     end
     logic reset;
-    wire intr, a20m, halted, unsupported;
+    wire intr, a20m, halted, unsupported, cpu_tick;
     wire mem_valid, mem_write, io_valid, io_write, io_done, inta_valid, inta_done;
     wire [23:0] mem_address;
     wire [1:0] mem_lanes, io_size;
@@ -37,7 +37,7 @@ module native_at_bus_tb;
     /* verilator lint_off PINCONNECTEMPTY */
     pc286_at_bus bus (
         .clk(clk), .reset(reset), .intr(intr), .a20m(a20m),
-        .cpu_tick(), .halted(halted), .unsupported(unsupported),
+        .cpu_tick(cpu_tick), .halted(halted), .unsupported(unsupported),
         .mem_valid(mem_valid), .mem_write(mem_write), .mem_address(mem_address),
         .mem_lanes(mem_lanes), .mem_wdata(mem_wdata), .mem_done(mem_valid),
         .mem_rdata(mem_rdata), .io_valid(io_valid), .io_write(io_write),
@@ -66,6 +66,7 @@ module native_at_bus_tb;
     localparam logic [7:0] EXPECTED [6] = '{8'h5a, 8'ha5, 8'h03, 8'ha3, 8'h7d, 8'h1d};
     int unsigned debug_count, irq_requests, irq_cycles, port_b_reads, port_b_writes, speaker_edges;
     int unsigned fabric_clocks, port_b_read_clock, port_b_spacing;
+    int unsigned port_b_waits, port_b_direct;
     int unsigned disk_reads, pio_words;
     logic saw_reset_alias, speaker_last;
     int unsigned inta_start, inta_width;
@@ -98,6 +99,8 @@ module native_at_bus_tb;
             fabric_clocks <= 0;
             port_b_read_clock <= 0;
             port_b_spacing <= 0;
+            port_b_waits <= 0;
+            port_b_direct <= 0;
             disk_reads <= 0;
             pio_words <= 0;
             disk_rdata <= 0;
@@ -153,6 +156,17 @@ module native_at_bus_tb;
                 end
             end
             if (at.cycle_access && at.cycle_inta) irq_cycles <= irq_cycles + 1;
+            // Count only CPU Tc samples with READY low. A word read at 60h
+            // also reaches port B, but takes two ISA slots and is excluded.
+            if (!dos && io_port == 16'h61) begin
+                if (cpu_tick && io_valid) port_b_waits <= port_b_waits + 1;
+                if (io_done) begin
+                    assert (port_b_waits == 8)
+                        else $fatal(1, "port B waited %0d Tc clocks", port_b_waits);
+                    port_b_waits <= 0;
+                    port_b_direct <= port_b_direct + 1;
+                end
+            end
             if (at.access && at.select_port_b) begin
                 if (at.cycle_write) begin
                     port_b_writes <= port_b_writes + 1;
@@ -304,9 +318,12 @@ module native_at_bus_tb;
                 else $fatal(1, "AT boot stopped at marker %0d with %0d acknowledgements and %0d PIO words",
                             debug_count, irq_requests, pio_words);
             assert (saw_reset_alias && irq_requests == 2 && irq_cycles == 2 &&
-                    port_b_writes == 2 && port_b_reads == 2 && port_b_spacing > 0 && speaker_edges > 4 &&
+                    port_b_writes == 2 && port_b_reads == 2 && port_b_direct == 3 && speaker_edges > 4 &&
                     disk_reads == 64 && pio_words == 256)
                 else $fatal(1, "missing or repeated AT bus cycle");
+            // 17 guest clocks at 12 MHz span 141 or 142 fabric clocks.
+            assert (port_b_spacing == 141 || port_b_spacing == 142)
+                else $fatal(1, "port B IN/OR/OUT spacing %0d", port_b_spacing);
             for (int i = 0; i < 512; i++)
                 assert (ram[32'h0600 + i] == boot_sector[i])
                     else $fatal(1, "boot sector byte %0d differs in guest RAM", i);

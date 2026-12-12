@@ -276,38 +276,46 @@ void WarmPortB(Vfes_286 &dut) {
         0xe4,0x61,0x24,0xfc,0xe6,0x61,0xeb,0x06,
         0xe4,0x61,0x0c,0x03,0xe6,0x61,0xf4,
     };
-    for (unsigned ip : {0x100, 0x101}) {
-        Begin(dut, true, 0, ip, 0);
-        const auto byte_at = [&](unsigned a) -> unsigned {
-            return a - ip < sizeof(program) ? program[a - ip] : 0x90;
-        };
-        unsigned read_at = 0, transfers = 0, port = 0xa0;
-        for (unsigned t = 0; t < 128 && !dut.halted && !dut.unsupported; ++t) {
-            dut.ready = dut.phase == Tc;
-            if (dut.ready) {
-                unsigned a = dut.address & ~1u;
-                if (dut.status == Code) {
-                    dut.rdata = byte_at(a) | (byte_at(a + 1) << 8);
-                } else {
-                    Require(dut.address == 0x61 && dut.lanes == 2 &&
-                            dut.status == (transfers % 2 ? Write : Read), "warm port B transfer");
-                    if (dut.status == Read) {
-                        read_at = t;
-                        dut.rdata = port << 8;
+    // The AT fixture adds eight Tc waits to each byte access. Keep
+    // memory at zero waits and vary I/O response time independently.
+    for (unsigned waits : {0, 1, 4, 8}) {
+        for (unsigned ip : {0x100, 0x101}) {
+            Begin(dut, true, 0, ip, 0);
+            const auto byte_at = [&](unsigned a) -> unsigned {
+                return a - ip < sizeof(program) ? program[a - ip] : 0x90;
+            };
+            unsigned read_at = 0, transfers = 0, port = 0xa0, pending = 0;
+            for (unsigned t = 0; t < 128 && !dut.halted && !dut.unsupported; ++t) {
+                if (dut.phase == Ts && (dut.status == Read || dut.status == Write))
+                    pending = waits;
+                dut.ready = dut.phase == Tc && !pending;
+                if (dut.phase == Tc && pending) --pending;
+                if (dut.ready) {
+                    unsigned a = dut.address & ~1u;
+                    if (dut.status == Code) {
+                        dut.rdata = byte_at(a) | (byte_at(a + 1) << 8);
                     } else {
-                        port = dut.wdata >> 8;
-                        Require(port == (transfers == 1 ? 0xa3 : 0xa0), "warm port B mask");
-                        // Regression for this no-wait bus, including the first
-                        // prefetch collision. ISA strobes have separate timing.
-                        Require(t - read_at == (transfers == 1 ? 10 : 9), "warm port B interval");
+                        Require(dut.address == 0x61 && dut.lanes == 2 &&
+                                dut.status == (transfers % 2 ? Write : Read), "warm port B transfer");
+                        if (dut.status == Read) {
+                            read_at = t;
+                            dut.rdata = port << 8;
+                        } else {
+                            port = dut.wdata >> 8;
+                            Require(port == (transfers == 1 ? 0xa3 : 0xa0), "warm port B mask");
+                            // The first path collides with prefetch. Count from
+                            // the completed IN, so only OUT waits add to this gap.
+                            Require(t - read_at == (transfers == 1 ? 10 : 9) + waits,
+                                    "warm port B interval");
+                        }
+                        ++transfers;
                     }
-                    ++transfers;
                 }
+                Clock(dut);
             }
-            Clock(dut);
+            Require(dut.halted && dut.ip == ip + sizeof(program) && transfers == 4,
+                    "warm port B sequence or short jump");
         }
-        Require(dut.halted && dut.ip == ip + sizeof(program) && transfers == 4,
-                "warm port B sequence or short jump");
     }
 }
 
