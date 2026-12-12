@@ -191,6 +191,21 @@ func (r *Runtime) ObserveRuntimeStatus(ctx context.Context) (protocol.Status, er
 	return protocol.Status{State: protocol.StateActive, RuntimeInput: identity}, nil
 }
 
+// RecoveredDreamcastIdle confirms that the fault worker retired the core.
+// The retained diagnostic must not keep an unbound keyboard from releasing
+// the kit lease. It is never proof of an active input binding.
+func (response Protocol2Response) RecoveredDreamcastIdle() bool {
+	e := response.Error
+	if e == nil || response.RuntimeInstance == nil || !validIdle(response) || !validProtocol2Response(response) {
+		return false
+	}
+	if _, ok := dreamcastFaultStatus(response); ok {
+		return true
+	}
+	return e.Code == "io_failed" && e.Phase == "transport" && e.Expected != nil && *e.Expected == "dreamcast_running" &&
+		e.Observed != nil && *e.Observed == "dreamcast_status_lost"
+}
+
 // Only the driver's typed loader indication is a Dreamcast memory fault.
 // Never pass loader diagnostics, file paths or arbitrary error text to the UI.
 func dreamcastFaultStatus(response Protocol2Response) (protocol.Status, bool) {

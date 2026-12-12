@@ -19,7 +19,7 @@ using namespace mister_test::de25_menu;
 // Model the boot mailbox independently of GD-ROM status. No input, disc
 // request or explicit Stop should be needed to discover a memory fault.
 struct Mailbox final : Mmio {
-    std::atomic<unsigned> status{1}, polls{0};
+    std::atomic<unsigned> status{1}, polls{0}, health_reads{0};
     unsigned cursor = 0, clears = 0, starts = 0, verified = 0;
     bool claimed = false, fail_clear = false, stuck = false;
 
@@ -31,7 +31,15 @@ struct Mailbox final : Mmio {
         case DreamcastGdromHost::Status: *value = 4; ++polls; break; // DMA, not a fault
         case 0x10: *value = claimed ? 0xc4434231 : 0x44434231; break;
         case 0x18:
-            if (cursor == 4) *value = status;
+            if (cursor == 4) {
+                *value = status;
+                // A completed framebuffer probe may have left the shared
+                // cursor in VRAM between two samples during play.
+                if (*value == 3) {
+                    ++health_reads;
+                    cursor = 0x02000000;
+                }
+            } else if (cursor == 0x02000000) *value = 7; // pixels, not status
             else if (cursor == 24) *value = fail_clear ? 0x57524103 : 0x57524102;
             else {
                 assert(cursor >= 0x800000 && cursor < 0xa20000);
@@ -111,9 +119,10 @@ struct Session {
         assert(Install().ok());
         assert(driver.WaitVideoReady(1000).ok());
         assert(driver.Start(context, 1000).error.ok());
-        for (int i = 0; i < 500 && box.polls < 10; ++i)
+        const unsigned reads = box.health_reads;
+        for (int i = 0; i < 500 && (box.polls < 10 || box.health_reads < reads + 2); ++i)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        assert(box.polls >= 10 && reports == 0);
+        assert(box.polls >= 10 && box.health_reads >= reads + 2 && reports == 0);
     }
 
     Error Inject(unsigned value)
@@ -158,7 +167,7 @@ int main()
     Session invalid;
     invalid.Start();
     const auto error = invalid.Inject(0xffffffff);
-    assert(error.code == ErrorCode::io_failed && error.observed.empty());
+    assert(error.code == ErrorCode::io_failed && error.observed == "dreamcast_status_lost");
     assert(!invalid.driver.Quiesce(invalid.context, 1000).error.ok());
     Session stuck;
     stuck.Start();

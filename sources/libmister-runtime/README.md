@@ -16,6 +16,8 @@ During play the disc service also checks the loader for memory faults. A fault
 retires that session and starts a return to MENU. After status confirms
 `idle`, repeat `dreamcast-launch` with the original package and media for a
 cold start. In-game progress in memory is lost. No failed write is retried.
+Use HDMI for live video capture. The driver owns the loader cursor during
+play, including on images that share it with a framebuffer probe.
 
 The package reader recognizes format5's sealed full base and default empty
 persona, retains both open artifacts and rechecks their exact bytes. Its package

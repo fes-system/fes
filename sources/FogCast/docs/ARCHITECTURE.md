@@ -804,6 +804,14 @@ recovery instructions across the footer. The kit pauses MENU presentation
 during Stop. The notice clears on a clean session and carries no private
 media paths or input authority. Only the local launcher can restart this profile.
 
+The runtime retains the loader diagnostic after a successful return to
+MENU. The input observer accepts this as evidence of retirement only for a
+validated Protocol 2 idle response with a runtime instance, no generation,
+no package, no active interfaces and the exact memory-fault or lost-RUN
+markers. This lets the keyboard release an unbound source and the kit free
+its lease while the notice is still visible. A lost RUN indication alone
+does not produce the memory-fault notice.
+
 The agent uses only local runtime protocol 2 through `/run/mister-runtime.sock`.
 Its closed response validation requires capability ABI identities in ascending
 order. A status fixture emitted by the production C++ DE25 MENU lifecycle test

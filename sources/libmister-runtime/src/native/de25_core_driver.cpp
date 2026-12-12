@@ -394,15 +394,17 @@ Error De25DreamcastCoreDriver::WaitVideoReady(std::uint64_t deadline)
 }
 Error De25DreamcastCoreDriver::CheckRunning()
 {
-    // RUN left the boot cursor at status. Only firmware accesses advance it.
-    // GD-ROM status is a separate register whose bit 2 describes DMA.
+    // The mailbox cursor is shared with framebuffer readback on wet builds.
+    // Select status for every sample. The GD-ROM status bit 2 describes DMA.
     std::uint32_t value = 0;
-    Error e = Read(kBootRead, &value);
+    Error e = Write(kBootCursor, kStatus);
+    if (e.ok()) e = Read(kBootRead, &value);
     if (!e.ok() || value == (kReady | kRunning)) return e;
     if (value >= kMemoryFault && value <= (kReady | kRunning | kMemoryFault))
         return {ErrorCode::io_failed, "Dreamcast memory fault during play", "transport",
                 "dreamcast_memory_ok", "dreamcast_memory_fault"};
-    return {ErrorCode::io_failed, "Dreamcast loader lost running status", "transport"};
+    return {ErrorCode::io_failed, "Dreamcast loader lost running status", "transport",
+            "dreamcast_running", "dreamcast_status_lost"};
 }
 void De25DreamcastCoreDriver::RunService(CoreDriverContext context)
 {
