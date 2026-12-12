@@ -434,3 +434,22 @@ func TestSystemViewAtScale(t *testing.T) {
 		}
 	}
 }
+
+// A letter jump pressed while a new filter's first page loads must not use
+// the previous filter's letter index: those offsets point elsewhere, or past
+// the end, of the new filter's list.
+func TestHomeLetterJumpWaitsForTheFiltersIndex(t *testing.T) {
+	opts, _ := scaleOptions(t, 1280, 720)
+	r := newRoom(t, examplePack(t, "example.home"), opts)
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "1-10 of 4000") })
+	r.Hover("filter:5") // Consoles; its first page is still loading
+	r.Input("sort")
+	f := stepUntil(t, r, func(f Frame) bool { return frameHas(f, " of ") && !frameHas(f, "of 4000") })
+	if !frameHas(f, "  1-10 of ") {
+		t.Fatalf("the shelf left the Consoles filter's first page: %q", frameText(f))
+	}
+}
