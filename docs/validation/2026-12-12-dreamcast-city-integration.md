@@ -4,7 +4,7 @@
 
 The combined renderer, SH-4 and memory changes cut the measured City Escape interval from **37.819 to 32.451 ms**. All 15 recorded outputs match. The disc changes preserve that gain. The GD-ROM mailbox completed 925 packet requests from four other games. All **99 original captures** across five games rendered, including all 19 previous failures. The 17 additional captures from the disc session also completed. A completed frame can still have visual errors.
 
-**Hardware status.** No combined image is ready for hardware. The most recent completed placement on the unmodified branch, `baede304f`, exceeded DE25 capacity by 41 logic array blocks (LABs). The earlier `052968d95` fit but missed Holly setup by 0.101 ns. The exact `f80c73c79` fit is queued behind the WRAM converter comparison.
+**Hardware limit.** At `f80c73c79` Quartus needed **4,710 of 4,680 logic array blocks (LABs)**. Placement stopped 30 blocks over capacity. The WRAM session’s converter trial on the same renderer was 35 over. Neither reached timing analysis or produced a loadable image.
 
 ## What is in this branch
 
@@ -139,7 +139,7 @@ All slack values are in ns. Each pair is the worst setup and hold slack across c
 | `013570f88` | 46,343 | 329 | 100 | +0.046 / +0.004 | +0.035 / 0.000 |
 | `052968d95` | 46,536 | 333 | 101 | +0.002 / +0.002 | −0.101 / 0.000 |
 | `baede304f` (placement failed) | 46,896 | 338 | 101 | — | — |
-| `f80c73c79` (queued) | — | — | — | — | — |
+| `f80c73c79` (placement failed) | 46,825 | 338 | 101 | — | — |
 
 `052968d95` (build `426e615a8039856a60d6332446c09def`) missed Holly setup at 133 endpoints, with −7.911 ns total negative slack. The worst path starts at region state bit 5 and ends at a retimed copy of `wide_x[0]`. There was no timing exception on that path.
 
@@ -149,14 +149,18 @@ The provisional ALM count is a separate estimate. It rose by 360, from 46,536 to
 
 The WRAM session tested a single-addition rounding change (`a8aadffde`) separately on `baede304f` with the same seed and clocks. It recovered 23 LABs, leaving **4,698 / 4,680** despite an estimate of 46,695 ALMs. On `052968d95` the same rounding change (`420786806`) raised the required ALMs to 46,804 and failed placement at 4,711 LABs, so it could not establish a timing improvement. These experiments and the later carry-chain follow-up are outside the integration.
 
-The shared converter (`1d92e780f`) needed 4,707 LABs on `baede304f`, still 27 over capacity. The WRAM session is checking its port (`dfde23587`) on `f80c73c79`. The unmodified `f80c73c79` control uses the same seed, clocks and constraints. The results above do not transfer to either revision.
+**Latest combined build.** Quartus stopped on `f80c73c79` (build `21cac85eb28d4e5304c32b7ace8712ec`) with error 22191 at 4,710 LABs. This requires 11 fewer LABs than `baede304f`. The six changed staged inputs relative to `baede304f` are the frame, opaque, region, TA, texture and tile RTL. The two-frame model shares 93 source files byte for byte with this project, including the derived sampler.
+
+**Controlled WRAM comparison.** The shared converter (`1d92e780f`) needed 4,707 LABs on `baede304f`, still 27 over capacity. On `f80c73c79` the same converter (`dfde23587`, build `992dfbe1b4365248292bff0557b5c2d8`) needed 4,715 LABs and 46,846 ALMs. The trial added 5 LABs and increased the provisional count by 21 ALMs. Only `dreamcast/fes_holly_region.sv` differed among 395 staged files. Both builds used the same Quartus tools, project settings, 11 SDCs and generated FP inputs, with 338 M20Ks and 101 DSPs. No timing comparison is possible after failed placement.
 
 **Checks.** All 194 Dreamcast tests passed on `f80c73c79`, including the staged sampler and framebuffer reset regression. Both City replay models built. The full `make sim-fes-sh4` target passed, including AICA SDRAM, SH-4 and all 26 Holly benches. That target uses the derived sampler for the affected benches. The initial stock setup failed on missing City ports and lint. The updated Makefile selects the derived sampler for nine benches with assertions and default Verilator warnings. The remaining targets keep their existing flags, including the stock texture-stream test.
 
 The earlier combined revision passed the SH-4 one-hot suite, six identity and 36 display tests, the DE25 runtime menu test and seven board targets covering the mailbox, framebuffer tooling, burst writes, live video and WRAM streaming, writeback and clearing. The newer renderer changes no CPU, bus, drive, runtime or board interface source.
 
+The first CI run used Verilator 5.054, which flagged `PROCASSINIT` in the quad LOD bench after the local suite passed on 5.032. A two-state clock removed the conflicting declaration initializer. The targeted test reproduced the failure on 5.054 and passed after the change, then all of `make sim-fes-sh4` passed locally on that version with warnings enabled. The bench is excluded from the staged FPGA sources.
+
 **Repository checks.** `make check` passed on `f80c73c79`. The broader `make test-changed` run from `ee2c7ee15` to `052968d95` timed out after 75½ minutes during the FPGA module suite, at the PC/XT simulation. The two selector suites, whitespace checks, 3,131 parent tests (26 skipped), host and runtime stages had passed. Eight FPGA tests had reported errors or failures with the system tools. Six passed separately with newer Yosys or Verilator. Both C64 synthesis checks reached their time caps with the pinned Yosys. The broader run remains incomplete.
 
 In a separate run of the remaining affected simulations, PC/XT passed with the newer Verilator. Atari ST, PC/XT DOS and C64 reached their time caps. The batch ended during Spectrum before ZX81 started. These results leave the full repository run open.
 
-**Next integration step.** Compare placement on `f80c73c79` with the WRAM session’s converter trial, then recover packing margin. A candidate needs a complete fit, multicorner timing, the physical route checks and an exact package before a hardware comparison. Keep the CPU and Holly clocks and all package checks intact. No FPGA image was assembled or installed and no kit was claimed for these integration trials.
+**Next integration step.** Recover packing margin on the full renderer. Check one area change at a time against the same seed 4 control. A candidate needs a complete fit, multicorner timing, the physical route checks and an exact package before a hardware comparison. Keep the CPU and Holly clocks and all package checks intact. No FPGA image was assembled or installed and no kit was claimed for these integration trials.
