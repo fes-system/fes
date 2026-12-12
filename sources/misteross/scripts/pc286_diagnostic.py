@@ -64,24 +64,31 @@ def qsf() -> str:
 
 def check_timing(path: Path) -> None:
     # quartus_sh can return success with negative setup slack.
-    from quartus_timing_summary import SUMMARY_ROW_RE, validate_timing_report
+    from quartus_timing_summary import DESIGN_TNS, SUMMARY_ROW_RE, WORST_SLACK, validate_timing_report
 
     text = path.read_text(encoding="utf-8", errors="replace")
     analyses = validate_timing_report(text, ValueError)
     clocks = re.findall(r"^; (\S+)\s*; Generated\s*; [0-9.]+\s*; ([0-9.]+) MHz\s*;", text, re.M)
+    # The validated multicorner summary lists each PLL twice. Slack
+    # precedes Design-wide TNS and per-clock TNS follows it. A TNS
+    # value of zero cannot establish that a path was timed.
     rows = SUMMARY_ROW_RE.findall(text)
+    labels = [row[0] for row in rows]
+    split = labels.index(DESIGN_TNS)
+    slack, tns = rows[labels.index(WORST_SLACK) + 1:split], rows[split + 1:]
     for pll, target, tolerance in (("system_clock", 100, .01), ("video_clock", 74.25, .03),
                                    ("sound_clock", 12.288, .01)):
-        outputs = {(name, float(rate)) for name, rate in clocks
-                   if name.startswith(pll + "|") and name.endswith("|divclk")}
+        outputs = [(name, float(rate)) for name, rate in clocks
+                   if name.startswith(pll + "|") and name.endswith("|divclk")]
         if len(outputs) != 1:
             raise ValueError(f"expected a single {pll} output clock")
-        name, rate = outputs.pop()
+        name, rate = outputs[0]
         if abs(target - rate) > tolerance:
             raise ValueError(f"unexpected {pll} frequency {rate} MHz")
-        coverage = [(setup, hold) for clock, setup, hold, *_ in rows if clock == name]
-        if len(coverage) != 1 or any(v == "N/A" or v.startswith("-") for v in coverage[0]):
-            raise ValueError(f"missing or failed setup/hold for {pll}")
+        for group, section in (("slack", slack), ("TNS", tns)):
+            coverage = [(setup, hold) for clock, setup, hold, *_ in section if clock == name]
+            if len(coverage) != 1 or any(v == "N/A" or v.startswith("-") for v in coverage[0]):
+                raise ValueError(f"missing or failed setup/hold {group} for {pll}")
     for analysis in analyses:
         print(analysis["type"], analysis["slack_ns"], "ns")
 
