@@ -48,7 +48,8 @@ module pc286_native_cpu #(
     fes_286 cpu (
         .clk(clk), .reset(reset), .enable(cpu_tick), .intr(intr), .hold(hold), .hlda(hlda),
         .replay(1'b0), .replay_cs(16'd0), .replay_ip(16'd0),
-        .replay_cx(16'd0), .replay_flags(16'd0), .replay_al(8'd0),
+        .replay_ds(16'd0), .replay_ss(16'd0), .replay_es(16'd0), .replay_flags(16'd0),
+        .replay_gpr(128'd0), .register_image(),
         .ready(ready), .rdata(response_valid ? response_data : target_rdata),
         .phase(phase), .status(status), .address(address), .lanes(lanes),
         .wdata(wdata), .cycle_complete(cycle_complete),

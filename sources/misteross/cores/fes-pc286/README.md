@@ -192,6 +192,46 @@ python3 cores/fes-pc286/sim/reference/extract.py --all-al "$CAPTURES" >build/har
 make sim-fes-pc286-native PC286_REFERENCE=build/harris-all-al.tsv
 ```
 
+### Register and memory MOV timing
+
+The native target also runs [120 MOV traces](sim/reference/harris-mov.tsv)
+from the same revision and license. These cover 88h to 8Bh, register
+and memory operands, byte lanes, aligned and split words, all four
+ModR/M addressing modes and segment overrides. The first available
+case of each opcode, prefix presence, addressing class and lane
+sequence is selected in file order. The test restores all eight
+general registers, CS, DS, ES, SS, IP and flags. It uses physical
+operand addresses and checks all eight general registers on exit.
+
+Intel gives [two clocks between registers, three for a store and
+five for a load](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=281)
+and [another clock for base plus index plus displacement](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=214).
+On refill the captures put the first unprefixed operand Ts at T9
+without displacement, T11 with displacement and T12 for the three-term
+form. A segment override shifts the operand by one clock. Its cost
+overlaps the decode of a five-byte instruction. The bus can retain
+the last store beat after execution advances. The directed tests
+sweep HOLD across back-to-back stores and readback at both instruction
+alignments with zero, one and three READY waits (523 runs).
+
+To regenerate the sample and run the complete MOV comparison, place
+`88.MOO.gz`, `89.MOO.gz`, `8A.MOO.gz`, `8B.MOO.gz` and the revocation list
+in `$CAPTURES`. Run from `sources/misteross` after the native target.
+
+```sh
+r=cores/fes-pc286/sim/reference
+python3 "$r/extract.py" --mov-sample "$CAPTURES" >build/harris-mov.tsv
+cmp "$r/harris-mov.tsv" build/harris-mov.tsv
+python3 "$r/extract.py" --mov-rm "$CAPTURES" >build/harris-all-mov.tsv
+build/sim/fes-pc286-native/obj/Vfes_286 --mov-rm build/harris-all-mov.tsv
+```
+
+The full MOV run matches 17,481 of 17,510 non-exception captures with
+no prefix or one segment override. It exits with failure for 29
+one-clock differences. The unprefixed memory subset went from zero
+exact phase matches to 11,986 of 12,012. These results are separate
+from the older sweep below.
+
 ### Wider cold-start timing check
 
 Use the same pinned inputs for an expanded check of the supported forms.
@@ -267,12 +307,13 @@ and zero or one RAM wait. Each subtracts an empty control run.
 | Suite | CPU 0 waits | CPU 1 wait | CPU 2 waits | AT 0 waits | AT 1 wait | Submitted range |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Memory block operations | 434.25 | 544.08 | 654.25 | 456.83 | 571.17 | 507–641 |
-| Effective addresses | 210.00 | 303.50 | 404.50 | 221.67 | 321.08 | 343–424 |
-| 3D game instruction mix | 192.75 | 240.58 | 295.42 | 200.17 | 252.42 | 253–291 |
+| Effective addresses | 218.50 | 305.00 | 404.67 | 229.67 | 322.75 | 343–424 |
+| 3D game instruction mix | 195.08 | 243.33 | 296.00 | 204.00 | 254.00 | 253–291 |
 
-The AT with one wait puts memory in range. Effective addressing still
-takes 6.4% less time than the fastest submission. The 3D result falls
-0.58 µs below the range of integer measurements. These are
+With one RAM wait the AT falls inside the memory and 3D ranges.
+Effective addressing still takes 5.9% less time than the fastest
+submission. Before correcting MOV timing, `0fb4ab6d4` measured 571.17,
+321.08 and 252.42 µs respectively with one wait. These are
 isolated instruction streams with a fixed memory layout. Compiler
 encodings, timer overhead, refresh and machine setup can differ. The
 test omits the DOS harness, opcode and video suites, and produces no
@@ -415,12 +456,13 @@ Lite 17.0.2 on a configured build host, run from `sources/misteross`.
 Use a fresh project directory on each run.
 
 ```sh
-make pc286-de10-project PC286_PROJECT=build/pc286-de10 PC286_YOSYS=yosys
-cd build/pc286-de10
-python3 ../../scripts/quartus_jobs.py run --edition lite --cap-minutes 45 \
-    --label pc286-de10-diagnostic -- quartus_sh --flow compile top
-cat output_files/top.fit.summary output_files/top.sta.summary
+make pc286-de10-timing PC286_PROJECT=build/pc286-de10 PC286_YOSYS=yosys
 ```
+
+This runs Quartus through the local lease and checks TimeQuest after
+compilation. The check rejects a missing clock, an unexpected frequency,
+incomplete setup or hold coverage and negative multicorner timing.
+Use `pc286-de10-project` for elaboration alone.
 
 The [project generator](../../scripts/pc286_diagnostic.py) elaborates the
 CPU with Slang and the board with the Verilog frontend. The DE10 shell
@@ -626,7 +668,7 @@ the raw counts. IRQ and block overheads contribute. Each tone has 2,000
 port B updates with a 32-pass square envelope and a final disable. Compare
 it only with other runs of this probe. It does not play an Ultima VI note.
 
-The NEAT model printed `WARM286 C=17927 E=00222 O=00213 Q=00137 N=00017`
+The NEAT model at `0fb4ab6d4` printed `WARM286 C=17927 E=00222 O=00213 Q=00137 N=00017`
 under FreeDOS. Each of the three control tones measured 801.7 Hz.
 The earlier AT simulation printed
 `WARM286 C=22713 E=00285 O=00270 Q=00178 N=00022` on both CPU revisions

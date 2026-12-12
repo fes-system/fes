@@ -3045,6 +3045,7 @@ sim-fes-pc286-native: pc286-test-rom sim-fes-pc286-fabric sim-fes-pc286-at-bus
 		--Mdir $(PC286_NATIVE_BUILD)/obj $(VERILATOR_WAIVERS) \
 		$(PC286_NATIVE_RTL) \
 		$(abspath $(PC286)/sim/native_tb.cpp)
+	$(PC286_NATIVE_BUILD)/obj/Vfes_286 --mov-sample $(PC286)/sim/reference/harris-mov.tsv
 	$(PC286_NATIVE_BUILD)/obj/Vfes_286 $(PC286_REFERENCE) $(PC286_FLOPPY) \
 		$(PC286_NATIVE_BUILD)/bootstrap.bin $(PC286_NATIVE_BUILD)/kernel.sys
 
@@ -3127,10 +3128,16 @@ sim-fes-pc286-at-video: pc286-video-build pc286-at-image
 # three DDR ports and the presenter. No catalog entry or install target.
 PC286_YOSYS ?= yosys
 PC286_PROJECT ?= build/pc286-de10
-.PHONY: pc286-de10-project sim-fes-pc286-system
+PC286_QUARTUS_SH ?= quartus_sh
+.PHONY: pc286-de10-project pc286-de10-timing sim-fes-pc286-system
 pc286-de10-project: pc286-at-firmware
 	$(PYTHON) -B scripts/pc286_diagnostic.py --firmware $(PC286_VIDEO_BUILD) \
 		--project "$(PC286_PROJECT)" --yosys "$(PC286_YOSYS)"
+
+pc286-de10-timing: pc286-de10-project
+	cd "$(PC286_PROJECT)" && $(PYTHON) -B "$(abspath scripts/quartus_jobs.py)" run --edition lite \
+		--cap-minutes 45 --label pc286-de10-diagnostic -- "$(PC286_QUARTUS_SH)" --flow compile top
+	$(PYTHON) -B scripts/pc286_diagnostic.py --check-timing "$(PC286_PROJECT)/output_files/top.sta.rpt"
 
 sim-fes-pc286-system: pc286-at-firmware pc286-at-image
 	$(PYTHON) -B scripts/pc286_diagnostic.py --firmware $(PC286_VIDEO_BUILD) --file-list $(PC286_VIDEO_BUILD)/system.f

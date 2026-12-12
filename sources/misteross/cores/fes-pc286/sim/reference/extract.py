@@ -22,6 +22,10 @@ SOURCES = {
     "3C.MOO.gz": "5aafc339ae0c0d566f353e8867e3ca0ea6a86667db693ad510e86a80174173bb",
     "41.MOO.gz": "84d9c1885bbd94e5138877b149a21469707e22c50e94c1142e2c884ef0b9a07a",
     "49.MOO.gz": "7394e7f7abf196c935d9d589d2fa70767a98bda023441903f145d267cb9942ae",
+    "88.MOO.gz": "a2bff3d7fb3dd82e6605a0595e79f3bff973a5d7c0ee9c1babcf5156c25557f9",
+    "89.MOO.gz": "1a6a71595cf302acbdd65a56d1da7503c339db59c1317281e477f1f974b2208a",
+    "8A.MOO.gz": "23289e354bf85df5588714dcb1c800a68abb0b17b0489dd8724c95f441d0458a",
+    "8B.MOO.gz": "e5dd8b00f130cef7f5d3a403813899a976acd92293bc30c8c997bb550a40dbad",
     "B0.MOO.gz": "254dbf5ba3ae85f1b8c1532b3e36813fa9c18752fc35d6fd42aea2ed911c6f75",
     "B9.MOO.gz": "4fe3ee4302eed1e967c878b6ade0755db172eb1428655a345e485be154235308",
     "EB.MOO.gz": "632193471b36fb499c1c049fee7304f236930746ae4d8f4dfc62da01fdce07f8",
@@ -87,6 +91,46 @@ def checked(path):
     return data
 
 
+def mov_rm(directory, revoked, compact):
+    # No prefix or a single segment override. Preserve physical
+    # addresses, all segment selectors and all eight general registers.
+    order = ("ax", "cx", "dx", "bx", "sp", "bp", "si", "di")
+    for opcode, expected in zip(range(0x88, 0x8c), (4391, 4370, 4391, 4358)):
+        emitted = 0
+        seen = set()
+        data = checked(directory / f"{opcode:02X}.MOO.gz")
+        for tag, record in chunks(gzip.decompress(data)):
+            if tag != b"TEST":
+                continue
+            index, = struct.unpack_from("<I", record)
+            parts = dict(chunks(record[4:]))
+            digest = parts[b"HASH"].hex()
+            code = parts[b"BYTS"][4:]
+            prefix = int(code[0] in (0x26, 0x2e, 0x36, 0x3e))
+            if digest in revoked or b"EXCP" in parts or code[prefix] != opcode or code[-1] != 0xf4:
+                continue
+            initial = registers(parts[b"INIT"])
+            final = {**initial, **registers(parts[b"FINA"])}
+            emitted += 1
+            cycles = list(states(parts[b"CYCL"]))
+            if compact:
+                # Take the first test of each addressing class and lane
+                # sequence, independently of any timing result.
+                mod, rm = divmod(code[prefix + 1], 64)
+                rm &= 7
+                kind = 'reg' if mod == 3 else 'direct' if mod == 0 and rm == 6 else 'pair' if rm < 4 else 'base'
+                lanes = tuple(c[8] for c in cycles if c[:2] in ("15", "16"))
+                key = (prefix, mod, kind, lanes)
+                if key in seen:
+                    continue
+                seen.add(key)
+            values = [initial[k] for k in ("cs", "ip", "flags", "ds", "ss", "es", *order)]
+            values.extend(final[k] for k in ("ip", "flags", *order))
+            print(f"{opcode:02x} {index} {digest}", *(f"{v:04x}" for v in values), *cycles)
+        if emitted != expected:
+            raise ValueError(f"incomplete MOV r/m captures for {opcode:02x}: {emitted}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture_directory", type=Path)
@@ -94,10 +138,16 @@ def main():
     mode.add_argument("--sweep", action="store_true",
                       help="all supported unprefixed cases, including known timing disagreements")
     mode.add_argument("--all-al", action="store_true", help="include all 40,000 AL immediate captures")
+    mode.add_argument("--mov-rm", action="store_true", help="separate MOV r/m timing suite")
+    mode.add_argument("--mov-sample", action="store_true", help="compact offline MOV r/m regression")
     args = parser.parse_args()
     directory = args.capture_directory
     revoked = set(checked(directory / "revocation_list.txt").decode("ascii").splitlines())
     print(f"# SingleStepTests/80286 {REV}")
+    if args.mov_rm or args.mov_sample:
+        print("# opcode index hash CS IP FLAGS DS SS ES GPRs final_IP final_FLAGS final_GPRs per-clock-T-state records")
+        mov_rm(directory, revoked, args.mov_sample)
+        return
     print("# opcode index hash CS IP AL CX FLAGS final_IP final_AL final_CX final_FLAGS per-clock-T-state records")
     for name in ("90.MOO.gz", "E2.MOO.gz", "E4.MOO.gz", "E6.MOO.gz", "74.MOO.gz", "75.MOO.gz",
                  "FF.0.MOO.gz", "FF.1.MOO.gz", "83.7.MOO.gz", "EB.MOO.gz",

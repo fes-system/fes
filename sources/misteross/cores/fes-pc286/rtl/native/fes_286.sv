@@ -8,8 +8,9 @@ module fes_286 (
     // Optional architectural state supplied ONLY during reset for replay of
     // cold-start silicon captures. Otherwise use the 80286 reset state.
     input  wire        replay,
-    input  wire [15:0] replay_cs, replay_ip, replay_cx, replay_flags,
-    input  wire [7:0]  replay_al,
+    input  wire [15:0] replay_cs, replay_ip, replay_ds, replay_ss, replay_es, replay_flags,
+    input  wire [127:0] replay_gpr,
+    output wire [127:0] register_image,
     input  wire        ready,
     input  wire [15:0] rdata,
     output wire [1:0]  phase,
@@ -34,7 +35,7 @@ module fes_286 (
         EU_OPERAND_ADDRESS, EU_LOADALL
     } eu_state_t;
     typedef enum logic [5:0] {
-        MEM_STORE, MEM_GPR, MEM_SEG, MEM_MOVS_LOAD, MEM_MOVS_STORE, MEM_ALU_LOAD, MEM_ALU_STORE, MEM_CMP_IMMEDIATE,
+        MEM_STORE, MEM_GPR, MEM_MOV_STORE, MEM_MOV_LOAD, MEM_SEG, MEM_MOVS_LOAD, MEM_MOVS_STORE, MEM_ALU_LOAD, MEM_ALU_STORE, MEM_CMP_IMMEDIATE,
         MEM_MULDIV_LOAD, MEM_SHIFT_LOAD, MEM_SHIFT_STORE, MEM_PTR_OFFSET, MEM_PTR_SEG,
         MEM_LODS, MEM_STOS, MEM_CMPS_SRC, MEM_CMPS_DST, MEM_SCAS,
         MEM_NOT_LOAD, MEM_NEG_LOAD, MEM_XCHG_LOAD, MEM_XCHG_STORE,
@@ -54,6 +55,9 @@ module fes_286 (
         segment[which] <= value;
         seg_base[which] <= {4'd0, value, 4'd0};
     endtask
+    for (genvar i = 0; i < 8; i++) begin : gen_readback
+        assign register_image[16*i +: 16] = gpr[i];
+    end
     assign al = gpr[AX][7:0];
     assign cx = gpr[CX];
     assign cs = segment[CS];
@@ -300,6 +304,19 @@ module fes_286 (
     // handoff if a prefetch completes on that edge.
     wire cmp_prefetch_hold = eu == EU_OPERAND_ADDRESS && mem_op == MEM_CMP_IMMEDIATE &&
                             clocks_left == 2 && code_done;
+    // Intel 80286 PRM: add one clock for base + index + displacement.
+    // In the Harris 88h-8Bh traces the segment prefix costs one clock.
+    // On refill either displacement width takes another word, with a
+    // one-clock pause before prefetch for an unprefixed 8-bit displacement.
+    wire indexed_disp = !rm[2] && (mode == 1 || mode == 2);
+    // If the instruction needs the third fetch word, the decoder has
+    // already spent the prefix clock waiting for the displacement.
+    wire mov_prefix_wait = decoded[0].segment_override &&
+                           !(first_after_refill && decoded[0].length > 4);
+    wire [2:0] mov_prefix_clocks = {2'd0, mov_prefix_wait};
+    wire [2:0] mov_address_clocks = {1'b0, first_after_refill && disp_bytes != 0, indexed_disp}
+                                    + mov_prefix_clocks;
+    logic mov_fetch_hold;
     // A code descriptor installed by LOADALL is readable but not
     // writable. Stop before issuing even the read half of a modifying
     // access. A normal real-mode far transfer reloads writable CS.
@@ -333,19 +350,21 @@ module fes_286 (
     // fetch at T6), then hold sequential requests until resolution.
     wire fetch = !(transfer_queued && cold_ready) &&
                  !loadall && !loadall_start && !halted && !unsupported && !take_intr &&
-                 !cmp_prefetch_hold &&
+                 !cmp_prefetch_hold && !mov_fetch_hold &&
                  eu != EU_INTA_REQ && eu != EU_INTA_WAIT && !fetch_ip[16] &&
                  next_byte_count + (one_byte ? 4'd1 : 4'd2) <= 4'd6 &&
                  !(refill_after_branch && halt_queued &&
                    (cold_ready || (refill_slots == 2 && code_done)));
-    // The captured direct word INC/DEC cases overlap the final write with
+    // The captured MOV stores and direct INC/DEC overlap the final write with
     // the following instruction. An odd operand can retire as its second
     // byte enters Ts. The aligned write leaves one more execution clock.
     // The operand latch retains the actual write through READY, independent
     // of the instruction boundary, and inhibits interrupt entry until done.
-    wire unary_write_retire = mem_op == MEM_ALU_STORE && mem_direct_unary &&
-                             (mem_address[0] ? accept && data_request && data_write && data_lanes == 2'b01 :
-                              phase == 2'd1 && status == MEMW);
+    wire unary_store = mem_op == MEM_ALU_STORE && mem_direct_unary;
+    wire write_retire = (unary_store || mem_op == MEM_MOV_STORE) &&
+                        ((mem_word && mem_address[0]) ?
+                         accept && data_request && data_write && data_lanes == 2'b01 :
+                         phase == 2'd1 && status == MEMW);
     wire out_in = (eu == EU_DELAY && clocks_left == 1) || io_split;
     wire halt_status = eu == EU_HALT;
     // Intel, 80286 PRM, Jcond and JMP short: 7 + target bytes.
@@ -493,16 +512,17 @@ module fes_286 (
         if (reset) begin
             fetch_ip <= replay ? {1'b0, replay_ip} : 17'h0fff0;
             ip <= replay ? replay_ip : 16'hfff0;
-            for (int i = 0; i < 8; i++) gpr[i] <= 0;
-            for (int i = 0; i < 4; i++) load_segment(2'(i), 0);
-            gpr[AX] <= replay ? {8'd0, replay_al} : 16'd0;
-            gpr[CX] <= replay ? replay_cx : 16'd0;
+            for (int i = 0; i < 8; i++) gpr[i] <= replay ? replay_gpr[16*i +: 16] : 16'd0;
+            load_segment(ES, replay ? replay_es : 16'd0);
+            load_segment(SS, replay ? replay_ss : 16'd0);
+            load_segment(DS, replay ? replay_ds : 16'd0);
             segment[CS] <= replay ? replay_cs : 16'hf000;
             seg_base[CS] <= replay ? {4'd0, replay_cs, 4'd0} : 24'hff0000;
             flags <= replay ? loaded_flags(replay_flags) : 16'h0002;
             branch_cs <= 0;
             branch_base <= 0;
             mem_op <= MEM_STORE;
+            mov_fetch_hold <= 0;
             pop_base <= 0;
             pop_destination <= 0;
             pusha_sp <= 0;
@@ -576,6 +596,7 @@ module fes_286 (
         end else if (enable) begin
             intr_q <= intr;
             intr_eligible <= intr_q && intr;
+            mov_fetch_hold <= 0;
             if (accept && select_fetch)
                 fetch_ip <= fetch_ip + (one_byte ? 17'd1 : 17'd2);
             // The first three fetch slots set the earliest dispatch.
@@ -680,15 +701,16 @@ module fes_286 (
                     if (clocks_left == 1) eu <= EU_DATA_START;
                 end
                 EU_DATA_START: if (!data_busy) eu <= EU_DATA_WAIT;
-                EU_DATA_WAIT: if (unary_write_retire) begin
-                    commit_masked(pending_alu_flags, 6'b111110);
+                EU_DATA_WAIT: if (write_retire) begin
+                    if (unary_store) commit_masked(pending_alu_flags, 6'b111110);
                     finish_memory();
                 end else if (data_done) begin
                     if (mem_op inside {STACK_CALL_CS, STACK_RETF_CS, INT_READ_CS, IRET_READ_CS} ||
                         (mem_op == MEM_PTR_SEG && pointer_action == PTR_JUMP)) cs_read_only <= 0;
                     case (mem_op)
                         MEM_STORE: finish_memory();
-                        MEM_GPR: begin
+                        MEM_GPR, MEM_MOV_LOAD: begin
+                            if (mem_op == MEM_MOV_LOAD) clocks_left <= 1;
                             write_reg(mem_dest, mem_word, data_rdata);
                             finish_memory();
                         end
@@ -1130,8 +1152,17 @@ module fes_286 (
                         if (mode == 3) begin
                             write_reg(op[1] ? reg_field : rm, word_op, reg_value(op[1] ? rm : reg_field, word_op));
                             ip <= next_ip;
-                        end else if (op[1]) access_memory(MEM_GPR, 0, word_op, ea_seg, ea_offset, 0, reg_field);
-                        else access_memory(MEM_STORE, 1, word_op, ea_seg, ea_offset, reg_value(reg_field, word_op), 0);
+                            clocks_left <= register_delay(2, 2) + mov_prefix_clocks;
+                        end else begin
+                            if (op[1]) access_memory(MEM_MOV_LOAD, 0, word_op, ea_seg, ea_offset, 0, reg_field);
+                            else access_memory(MEM_MOV_STORE, 1, word_op, ea_seg, ea_offset,
+                                               reg_value(reg_field, word_op), 0);
+                            if (mov_address_clocks != 0 && !(word_op && ea_offset == 16'hffff)) begin
+                                mov_fetch_hold <= first_after_refill && mode == 1 && !decoded[0].segment_override;
+                                clocks_left <= mov_address_clocks;
+                                eu <= EU_OPERAND_ADDRESS;
+                            end
+                        end
                     end
                     8'h8c, 8'h8e: if (!reg_field[2] && !(op[1] && reg_field[1:0] == CS)) begin
                         if (op[1] && reg_field[1:0] == SS) intr_shadow <= 1;

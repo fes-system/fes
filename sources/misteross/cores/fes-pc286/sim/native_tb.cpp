@@ -44,8 +44,10 @@ void Clock(Vfes_286 &dut) {
     dut.eval();
 }
 
-void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al,
-           unsigned cx = 0, unsigned flags = 0) {
+using Registers = std::array<unsigned, 8>;
+
+void BeginRegisters(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, const Registers &gpr,
+                    unsigned flags, unsigned ds, unsigned ss, unsigned es) {
     dut.enable = 1;
     dut.hold = 0;
     dut.ready = 0;
@@ -54,8 +56,10 @@ void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al,
     dut.replay = replay;
     dut.replay_cs = cs;
     dut.replay_ip = ip;
-    dut.replay_al = al;
-    dut.replay_cx = cx;
+    dut.replay_ds = ds;
+    dut.replay_ss = ss;
+    dut.replay_es = es;
+    for (unsigned i = 0; i < 4; ++i) dut.replay_gpr[i] = gpr[2*i] | (gpr[2*i+1] << 16);
     dut.replay_flags = flags;
     dut.reset = 1;
     Clock(dut);
@@ -64,24 +68,44 @@ void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al,
     Clock(dut);
 }
 
-void Replay(Vfes_286 &dut, const std::string &path) {
+void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al,
+           unsigned cx = 0, unsigned flags = 0) {
+    BeginRegisters(dut, replay, cs, ip, {al, cx}, flags, 0, 0, 0);
+}
+
+enum class Suite { Basic, MovSample, MovFull };
+
+void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) {
+    const bool mov_rm = suite != Suite::Basic;
     std::ifstream input(path);
     Require(input.good(), "cannot open capture table: " + path);
     unsigned nops = 0, loops = 0, reads = 0, writes = 0, jnes = 0, jes = 0, unary_words = 0, compares = 0;
     unsigned short_jumps = 0, cases = 0, mismatches = 0, idle_only = 0;
     std::array<unsigned, 8> accumulator{};
     unsigned inc_cx = 0, dec_cx = 0, mov_al = 0, mov_cx = 0;
-    unsigned opcode, index, cs, ip, al, cx, flags, final_ip, final_al, final_cx, final_flags;
+    unsigned opcode, index, cs, ip, flags, final_ip, final_al, final_cx, final_flags;
+    std::array<unsigned, 4> moves{};
     std::string line, hash, word;
     while (std::getline(input, line)) {
         if (line.empty() || line[0] == '#') continue;
         std::istringstream row(line);
-        Require(bool(row >> std::hex >> opcode >> std::dec >> index >> hash >>
-                     std::hex >> cs >> ip >> al >> cx >> flags
-                     >> final_ip >> final_al >> final_cx >> final_flags), "bad capture row");
+        Registers initial{}, expected{};
+        unsigned ds = 0, ss = 0, es = 0;
+        Require(bool(row >> std::hex >> opcode >> std::dec >> index >> hash >> std::hex >> cs >> ip),
+                "bad capture row");
+        if (mov_rm) {
+            Require(opcode >= 0x88 && opcode <= 0x8b, "expected MOV r/m");
+            row >> flags >> ds >> ss >> es;
+            for (auto &reg : initial) row >> reg;
+            row >> final_ip >> final_flags;
+            for (auto &reg : expected) row >> reg;
+            final_al = expected[0] & 255;
+            final_cx = expected[1];
+        } else row >> initial[0] >> initial[1] >> flags >> final_ip >> final_al >> final_cx >> final_flags;
+        Require(bool(row), "bad register image");
         const auto label = hash + " (case " + std::to_string(index) + ")";
         try {
-            Begin(dut, true, cs, ip, al, cx, flags);
+            BeginRegisters(dut, true, cs, ip, initial, flags, ds, ss, es);
             unsigned previous_status = 0, previous_address = 0, previous_lanes = 0;
             unsigned t = 0;
             bool saw_halt = false;
@@ -125,6 +149,10 @@ void Replay(Vfes_286 &dut, const std::string &path) {
             }
             Require(saw_halt && dut.halted && dut.ip == final_ip && dut.al == final_al &&
                     dut.cx == final_cx && dut.phase == Ti, label + ": final architectural state");
+            if (mov_rm)
+                for (unsigned i = 0; i < 4; ++i)
+                    Require(dut.register_image[i] == (expected[2*i] | (expected[2*i+1] << 16)),
+                            label + ": final MOV registers");
             constexpr unsigned status_flags = 0x08d5; // OF, SF, ZF, AF, PF, CF
             Require(((dut.flags ^ final_flags) & status_flags) == 0, label + ": final status flags");
             if (!extra_idle.empty()) {
@@ -137,7 +165,8 @@ void Replay(Vfes_286 &dut, const std::string &path) {
             std::cerr << "opcode " << std::hex << opcode << std::dec << " " << error.what() << '\n';
         }
         ++cases;
-        if (opcode == 0x90) ++nops;
+        if (mov_rm) ++moves[opcode - 0x88];
+        else if (opcode == 0x90) ++nops;
         else if (opcode == 0xe2) ++loops;
         else if (opcode == 0xe4) ++reads;
         else if (opcode == 0xe6) ++writes;
@@ -153,21 +182,26 @@ void Replay(Vfes_286 &dut, const std::string &path) {
         else if (opcode < 0x40 && (opcode & 7) == 4) ++accumulator[opcode >> 3];
         else throw std::runtime_error("unknown capture opcode");
     }
-    const bool sweep = nops == 1000;
-    const bool full = sweep || accumulator[0] == 5000;
-    Require(inc_cx == (sweep ? 1000u : 16u) && dec_cx == inc_cx &&
-            mov_al == (sweep ? 5000u : 16u) && mov_cx == mov_al, "missing or extra register captures");
-    const std::array<unsigned, 8> compact{16, 13, 16, 16, 13, 16, 16, 16};
-    for (unsigned i = 0; i < accumulator.size(); ++i)
-        Require(accumulator[i] == (full ? 5000 : compact[i]), "missing or extra AL captures");
-    if (sweep)
-        Require(short_jumps == 3964 && loops == 4848 && reads == 4847 && writes == 4847 &&
-                jnes == 5000 && jes == 5000 && unary_words == 448 && compares == 109,
-                "missing or extra sweep rows");
-    else
-        Require(short_jumps == 16 && nops == 16 && loops == 18 && reads == 44 && writes == 52 &&
-                jnes == 20 && jes == 28 && unary_words == 447 && compares == 109,
-                "missing or extra capture rows");
+    if (mov_rm) {
+        const std::array<unsigned, 4> sample{30, 30, 30, 30}, full{4391, 4370, 4391, 4358};
+        Require(moves == (suite == Suite::MovFull ? full : sample), "missing or extra MOV captures");
+    } else {
+        const bool sweep = nops == 1000;
+        const bool full = sweep || accumulator[0] == 5000;
+        Require(inc_cx == (sweep ? 1000u : 16u) && dec_cx == inc_cx &&
+                mov_al == (sweep ? 5000u : 16u) && mov_cx == mov_al, "missing or extra register captures");
+        const std::array<unsigned, 8> compact{16, 13, 16, 16, 13, 16, 16, 16};
+        for (unsigned i = 0; i < accumulator.size(); ++i)
+            Require(accumulator[i] == (full ? 5000 : compact[i]), "missing or extra AL captures");
+        if (sweep)
+            Require(short_jumps == 3964 && loops == 4848 && reads == 4847 && writes == 4847 &&
+                    jnes == 5000 && jes == 5000 && unary_words == 448 && compares == 109,
+                    "missing or extra sweep rows");
+        else
+            Require(short_jumps == 16 && nops == 16 && loops == 18 && reads == 44 && writes == 52 &&
+                    jnes == 20 && jes == 28 && unary_words == 447 && compares == 109,
+                    "missing or extra capture rows");
+    }
     std::cout << "PC286 native: " << cases - mismatches << "/" << cases
               << " silicon captures match, " << mismatches << " differences\n";
     if (mismatches)
@@ -692,9 +726,67 @@ struct Memory {
     }
 };
 
-// Exercise HOLD at every offset across two split RAM operands and a
-// split OUT and an implicitly locked XCHG. Queued instructions may execute, but no Ts may begin while
-// HLDA is asserted. Both halves must survive backpressure exactly once.
+// A queued store can retire before its last READY. Exercise back-to-back
+// stores, immediate readback, both default segments and an override.
+// Vary HOLD across every cycle, including either half of the split word.
+void QueuedMoves(Vfes_286 &dut) {
+    constexpr uint8_t body[]{
+        0x89,0x40,0x01,           // MOV [BX+SI+1],AX
+        0x89,0x48,0x03,           // MOV [BX+SI+3],CX
+        0x8b,0x90,0x01,0x00,      // MOV DX,[BX+SI+1] with disp16
+        0x26,0x89,0x50,0x04,      // MOV ES:[BX+SI+4],DX
+        0x8b,0x40,0x03,           // MOV AX,[BX+SI+3]
+        0x88,0x6b,0x01,           // MOV [BP+DI+1],CH
+        0x8a,0x7b,0x01,           // MOV BH,[BP+DI+1]
+        0xf4
+    };
+    constexpr unsigned addresses[]{0x1151,0x1152,0x1153,0x1154,0x1151,0x1152,
+                                   0x2154,0x1153,0x1154,0x3155,0x3155};
+    Memory mem;
+    unsigned runs = 0;
+    for (unsigned parity : {0u, 1u}) for (unsigned waits : {0u, 1u, 3u}) {
+        mem.code_waits = waits;
+        mem.data_waits = waits;
+        std::copy(std::begin(body), std::end(body), mem.bytes.begin() + parity);
+        unsigned baseline = 0;
+        for (unsigned offset = 0; offset <= baseline; ++offset) {
+            BeginRegisters(dut, true, 0, parity, {0x5aa5,0x3241,0,0x120,0,0x140,0x30,0x14},
+                           0, 0x100, 0x300, 0x200);
+            for (unsigned addr : addresses) mem.bytes[addr] = 0;
+            mem.bytes[0x2155] = 0;
+            mem.tick = 0;
+            mem.operands.clear();
+            unsigned held = 0;
+            while (mem.tick < 256 && !dut.halted && !dut.unsupported) {
+                dut.hold = offset && mem.tick >= offset && held < 8;
+                dut.eval();
+                if (dut.hlda) {
+                    Require(dut.hold && dut.phase == Ti, "bus activity during MOV hold");
+                    ++held;
+                }
+                mem.Step(dut);
+            }
+            Require(dut.halted && !dut.unsupported && dut.ip == parity + sizeof(body) &&
+                    dut.register_image[0] == 0x32413241 && dut.register_image[1] == 0x32205aa5 &&
+                    mem.bytes[0x2154] == 0xa5 && mem.bytes[0x2155] == 0x5a &&
+                    mem.bytes[0x3155] == 0x32, "queued MOV state");
+            Require(mem.operands.size() == std::size(addresses), "queued MOV beat count");
+            for (unsigned i = 0; i < mem.operands.size(); ++i) {
+                const auto &beat = mem.operands[i];
+                const bool write = i < 4 || i == 6 || i == 9;
+                Require(beat.addr == addresses[i] && beat.status == (write ? MemWrite : MemRead) &&
+                        beat.lanes == (i == 6 ? 3u : 1u << (addresses[i] & 1)), "queued MOV beat");
+            }
+            if (!offset) baseline = mem.tick - 1;
+            else Require(held == 8, "missing MOV bus grant");
+            ++runs;
+        }
+    }
+    std::cout << "PC286 native: " << runs << " queued MOV alignment, READY and HOLD cases PASS\n";
+}
+
+// Exercise HOLD across two split RAM operands, a split OUT and an
+// implicitly locked XCHG. Both halves must survive backpressure once.
 void HoldBus(Vfes_286 &dut) {
     constexpr uint8_t body[]{
         0xb8,0x5a,0xa5,    // MOV AX,A55A
@@ -2487,9 +2579,12 @@ int main(int argc, char **argv) {
     const bool at_boot = false;
 #endif
     const bool topbench = argc == 3 && std::string_view(argv[1]) == "--topbench";
-    if (argc != 5 && !game && !at_boot && !topbench) {
+    const bool mov_sample = argc == 3 && std::string_view(argv[1]) == "--mov-sample";
+    const bool mov_rm = mov_sample || (argc == 3 && std::string_view(argv[1]) == "--mov-rm");
+    if (argc != 5 && !game && !at_boot && !topbench && !mov_rm) {
         std::cerr << "usage: Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel"
                      " [vga-rom | private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks [key-script]]\n"
+                     "       Vfes_286 --mov-sample|--mov-rm capture-table\n"
                      "       Vfes_286 --topbench body.bin\n";
         return 2;
     }
@@ -2497,8 +2592,9 @@ int main(int argc, char **argv) {
         const unsigned game_clocks = game ? unsigned(std::stoul(argv[9])) : 0;
         const auto game_keys = ReadGuestKeys(game && argc == 11 ? argv[10] : nullptr, game_clocks);
         Vfes_286 dut;
-        if (topbench) {
-            Topbench(dut, argv[2]);
+        if (topbench || mov_rm) {
+            if (topbench) Topbench(dut, argv[2]);
+            else Replay(dut, argv[2], mov_sample ? Suite::MovSample : Suite::MovFull);
             dut.final();
             return 0;
         }
@@ -2507,6 +2603,7 @@ int main(int argc, char **argv) {
         PortWidths(dut);
         WarmPortB(dut);
         HoldBus(dut);
+        QueuedMoves(dut);
         WarmLoop(dut);
         RealModeLoadall(dut);
         WarmShortBranches(dut);

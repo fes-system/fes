@@ -37,7 +37,7 @@ def inspect(directory, extra):
     padding = Counter()
     seen = set()
     for name in SOURCES:
-        if not name.endswith('.MOO.gz'):
+        if not name.endswith('.MOO.gz') or name[:2] in ('88', '89', '8A', '8B'):
             continue
         for tag, record in chunks(gzip.decompress(checked(directory / name))):
             if tag != b'TEST':

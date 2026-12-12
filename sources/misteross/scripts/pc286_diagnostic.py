@@ -3,6 +3,7 @@
 
 import argparse
 from pathlib import Path
+import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,14 +62,47 @@ def qsf() -> str:
     return "\n".join(lines) + "\n" + (ROOT / AT / "constraints-oss.qsf").read_text()
 
 
+def check_timing(path: Path) -> None:
+    # quartus_sh can return success with negative setup slack.
+    from quartus_timing_summary import SUMMARY_ROW_RE, validate_timing_report
+
+    text = path.read_text(encoding="utf-8", errors="replace")
+    analyses = validate_timing_report(text, ValueError)
+    clocks = re.findall(r"^; (\S+)\s*; Generated\s*; [0-9.]+\s*; ([0-9.]+) MHz\s*;", text, re.M)
+    rows = SUMMARY_ROW_RE.findall(text)
+    for pll, target, tolerance in (("system_clock", 100, .01), ("video_clock", 74.25, .03),
+                                   ("sound_clock", 12.288, .01)):
+        outputs = {(name, float(rate)) for name, rate in clocks
+                   if name.startswith(pll + "|") and name.endswith("|divclk")}
+        if len(outputs) != 1:
+            raise ValueError(f"expected a single {pll} output clock")
+        name, rate = outputs.pop()
+        if abs(target - rate) > tolerance:
+            raise ValueError(f"unexpected {pll} frequency {rate} MHz")
+        coverage = [(setup, hold) for clock, setup, hold, *_ in rows if clock == name]
+        if len(coverage) != 1 or any(v == "N/A" or v.startswith("-") for v in coverage[0]):
+            raise ValueError(f"missing or failed setup/hold for {pll}")
+    for analysis in analyses:
+        print(analysis["type"], analysis["slack_ns"], "ns")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--firmware", required=True, type=Path)
+    parser.add_argument("--firmware", type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--project", type=Path)
     mode.add_argument("--file-list", type=Path, help="write the Verilator file list for system simulation")
+    mode.add_argument("--check-timing", type=Path, help="check the diagnostic Multicorner TimeQuest report")
     parser.add_argument("--yosys", default="yosys")
     args = parser.parse_args()
+    if args.check_timing:
+        try:
+            check_timing(args.check_timing)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        return
+    if not args.firmware:
+        parser.error("--firmware is required for elaboration")
     firmware(args.firmware)
     if args.file_list:
         args.file_list.write_text("\n".join((*CPU, *MACHINE)) + "\n")
