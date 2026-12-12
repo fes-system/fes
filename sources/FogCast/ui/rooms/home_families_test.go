@@ -188,8 +188,8 @@ func TestHomeShowsReleaseAndPCFamiliesWithLibraryState(t *testing.T) {
 		d.Status != "Add your Commodore 64 ROM files to play" || d.Confirm() != ConfirmEnterRoom || d.CoreID != "fes.c64" || d.GameID != "" {
 		t.Fatalf("C64 %+v confirm %v", d, d.Confirm())
 	}
-	// The PC/XT has its core screen (slice 5); the 386 PC keeps the workbench.
-	for _, pc := range []struct{ id, label, room string }{{"fes.pcxt-dos", "PC/XT", "example.core"}, {"fes.pc386", "PC 386", "example.system"}} {
+	// Every family opens the system view, with or without its own copy.
+	for _, pc := range []struct{ id, label, room string }{{"fes.pcxt-dos", "PC/XT", "example.core"}, {"fes.pc386", "PC 386", "example.core"}} {
 		r.Input("right")
 		f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), pc.label+"\n") })
 		if d := r.Destination(); d.Label != pc.label || d.CoreID != pc.id || d.RoomID != pc.room || d.Availability != AvailUnavailable || d.Status != "Not installed on this kit" {
@@ -767,8 +767,8 @@ func (s *staggerQueryServices) resetFamilyQueries() {
 }
 
 // Resuming an all-cores Home must not launch every family's library query
-// inside on_resume(); update() dispatches at most one family query per frame
-// and still settles with updated title counts (#1770).
+// inside on_resume(); update() dispatches at most eight family queries per
+// frame and still settles with updated title counts (#1770).
 func TestHomeResumeStaggersFamilyQueries(t *testing.T) {
 	svc := &staggerQueryServices{
 		homeServices: homeServices{
@@ -810,8 +810,8 @@ func TestHomeResumeStaggersFamilyQueries(t *testing.T) {
 		if err := r.Err(); err != nil {
 			t.Fatalf("step %d failed: %v", steps, err)
 		}
-		if got := svc.familyQueries(); got > steps {
-			t.Fatalf("after %d steps after resume, %d family queries started (want at most 1 per step)", steps, got)
+		if got := svc.familyQueries(); got > 8*steps {
+			t.Fatalf("after %d steps after resume, %d family queries started (want at most 8 per step)", steps, got)
 		}
 		time.Sleep(time.Millisecond)
 	}

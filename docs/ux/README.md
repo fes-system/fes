@@ -1,7 +1,9 @@
 # FES UX design
 
-**Status:** Home, Library/Details and ZX81 Workshop are implemented, with
-slice-specific kit evidence. The next milestone is a coherent, dependable
+**Status:** The kit opens on the GAMES / SYSTEMS Home in the late-90s
+front-end look, with Game info and one system view for every machine
+([decisions](#home-games-and-systems)). Library/Details and the ZX81 Workshop
+are implemented, with slice-specific kit evidence. The next milestone is a coherent, dependable
 native play-and-setup journey. Remaining design changes are labelled below;
 the individual slice results do not establish acceptance of every journey on
 the combined current build.
@@ -71,11 +73,10 @@ for current owners, ordering and evidence.
    network-startup recovery (#730). An older launcher configuration,
    unpaired kit, empty library and temporarily unreachable host each need a
    usable, truthful first screen. These are separate implementation scopes.
-4. **Bring real games to the foreground.** Project existing playable title
-   records into Home and, where supported, a small Games for this machine row.
-   Keep machine startup and Utilities explicit. Preserve a useful installed-core
-   view labelled "On this kit" until real title data exists; do not relabel an
-   inventory as a game library or invent recents, creators or compatibility.
+4. **Real games are in the foreground.** Home's GAMES tab lists the library's
+   titles grouped by game across systems, and each system view lists its
+   games. Machine startup and Utilities stay explicit on the SYSTEMS wall; do
+   not invent recents, creators or compatibility.
 5. **Qualify the assembled journey.** Exercise the remaining readiness and
    Workshop cases, input routes, cold entry and frame timings on the actual
    combined result. Use the existing trace tools and #811; a faster old sample
@@ -120,7 +121,8 @@ control requirements, current readiness and one clear primary action. A modest
 shelf offers nearby choices. Recent and favourite content appears only when
 real data supports it; empty sections disappear gracefully.
 
-This is the proposed default visual direction. Home remains the household's
+The GAMES tab of today's Home grew out of this concept: a cover shelf, a
+Continue strip and an info line with readiness. Home remains the household's
 chosen starting room, with dependable routes to the Library and room selector.
 The concept's names, content and compositions are illustrative.
 
@@ -335,72 +337,53 @@ demonstration and the evidence class it actually earned. Concept/browser checks,
 host checks, hardware diagnostics and exact-artifact acceptance are distinct.
 The design package alone establishes none of the latter. See [acceptance](acceptance.md).
 
-## Native Home: first-slice decisions
+## Home: GAMES and SYSTEMS
 
-**Status:** superseded as the kit default by the GAMES / SYSTEMS Home
-(`example.home`); the cover Home and the hero destination panel below were removed. Implemented in #776 and #787 on the kit path
-(`fogcast-tenfoot -gfx menu-display`, rooms home `example.fes-cores`).
-[The Home HIL](https://github.com/DeanoC/fes/pull/776#issuecomment-6234640302)
-and [exit-route HIL](https://github.com/DeanoC/fes/pull/787#issuecomment-6236689248)
-record the tested artifacts. Persistent room state subsequently landed in #786
-with [kit persistence evidence](https://github.com/DeanoC/fes/pull/786#issuecomment-6239802675).
-See the [remaining acceptance cases](acceptance.md) and
-[current host renders](references/README.md), rather than treating those results
-as a blanket pass for the combined build.
+**Status:** the kit default since December 2026 (`example.home`, with
+`example.game-info` and the system view `example.core`), in the built-in
+`retro` theme. It replaced the cover Home (`example.fes-cores`) and its hero
+destination panel, which were removed. Captures are in the
+[references](references/README.md#home-game-info-and-the-system-view).
 
-- **Entry path.** Every kit opens rooms Home on `menu-display`, whose default
-  room is `example.fes-cores`. The Lounge applies to that room. The grid
-  launcher and its `kit_ui` opt-in were removed (#728).
-- **Ownership split.** The room manifest selects
-  `destination_panel = "hero"`. FES draws the selected item's title,
-  required inputs, readiness name, consequence, destination and actions from
-  the launcher's own classification (lease and unknown-status included). The
-  room draws only the card, artwork motif, shelf and header routes, so a room
-  cannot claim Ready.
-- **Content.** The shelf is the kit's installed machines and prepared systems, using plain
-  model names rather than package/build labels.
-  Missing art is a deliberate motif chosen from the core id (colour) and
-  required inputs (keyboard motif); titles stay outside the art. Creator is
-  not shown because packages carry no creator. The shelf never says Ready.
-- **Input requirements.** A required `fes.keyboard.hid` or `fes.mouse*`
-  interface becomes "Needs a keyboard" / "Needs a mouse" before Play. Plain
-  `fes.keyboard` 1.0 is shown only when the package also requires
-  `fes.video.session-display` 1.0 and has no cartridge ROM, which is the
-  ZX81 bring-up computer. Master System, SG-1000 and the earlier
-  ColecoVision package use that matrix as a joystick and are not shown.
-  Pads are not listed.
-- **Destination.** A kit-host session plays on the kit's own HDMI output, so
-  the hero says "Plays on this TV". No chooser is shown: this path has one
-  destination.
-- **Readiness copy.** Checking, Ready, Needs a choice and Unavailable appear
-  as a labelled pill whose shape also differs (filled, outlined, outlined with
-  a solid bar). Opaque blocks become consequences: `parts` is "Display setup
-  incomplete" with "Start it from the FogCast library instead". Details
-  (Y, or A on a blocked core) shows the core id, short package id and the
-  kit's verbatim block in the hero; Back closes it.
-  A Ready item also has a directional route: Up enters Play/Details,
-  Left/Right chooses, and Confirm opens the focused action. Back returns to
-  the same shelf item without launching it.
-- **Confirm during Checking.** Acknowledged ("Still checking. Press A again
-  once it has finished.") and not queued, so a press can never start an item
-  the player has not seen. This is the reviewed policy for #764's warm-up
-  window.
-- **Routes.** In the default scope, Settings is Home's only header route.
-  Up from the family tiles reaches Recently played when it is present, then
-  the hero actions and Settings. On a content box under 480×360, Settings is
-  above the compact family list and Recently played is hidden. Show all cores
-  restores Library and Systems. Back at the release Home root keeps Home open;
-  the room picker is used when Home cannot open.
-- **Return.** The room instance is suspended during play, so Stop returns to
-  the same selection. Home's room `store` remembers focus by family ID or
-  recent game ID for the next visit. Launch failure keeps the selection and
-  shows the reason in the footer.
-- **Type and layout at 1280×720.** Title 36 px bold, readiness and headline
-  20–22 px, supporting lines 20 px, footer prompts 18 px in full words. The
-  card takes 42% of the height. The shelf shows four cards at a full 1280
-  content width and three with the default 5% TV safe area (as on the kit)
-  or at 1024. A long title, explanation or Details list shrinks (one-line
-  explanation, one-line title, no kicker) before it can reach the buttons.
+- **Two tabs.** LB/RB switch between GAMES and SYSTEMS; the last tab used
+  opens next time. Home publishes its own destination
+  (`destination_panel = "none"`), so the launcher draws no panel over it.
+- **GAMES.** A Continue strip (recently played, or a Finish setup banner
+  while setup is unfinished), a filter rail and a cover shelf read a page at
+  a time from `library.window{by_game = true}`. One entry stands for a game
+  on every system (`game_key`). The info line gives the title, year, a
+  readiness word and one chip per system. Confirm plays a game that runs on
+  exactly one Ready system and core; any other opens Game info, whose Play on
+  list pairs each release with the cores that run it. X jumps to the next
+  first letter.
+- **SYSTEMS.** A class rail (Computers, Consoles, Handhelds, Arcade,
+  Utilities) with counts, and a wall of machine tiles grouped by maker under
+  headings. A tile names the machine and its game count. Only a machine with
+  a MiSTer port is badged (PORT, or +PORT beside FES models). The wall turns
+  whole pages as focus moves.
+- **System view.** Every machine opens the same screen: the model row
+  (LB/RB), a machine card with an FES or PORT badge, readiness and up to five
+  facts over one Start button, the drive row, and every game for the model,
+  read 50 at a time as the list scrolls, with X jumping by letter. Y opens the
+  menu: About (facts, origin and catalog credits), Firmware, Expansions, Your
+  disks and Add a disk.
+- **Readiness.** The shelf and Play on list use the four names (Checking,
+  Ready, Needs a choice, Unavailable) with a mark beside the word, so colour
+  never carries the state alone.
+- **Routes and return.** Settings is the only header route in the default
+  scope; Show all cores adds Library and Systems, and Get More appears with a
+  catalog. Up from the top row reaches them. Back at Home's root keeps Home
+  open. The room is suspended during play, so Stop returns to the same tab
+  and selection, and Home's store remembers them for the next visit.
+- **Idle.** After the host's idle time, attract cycles the playlist's clips
+  and covers over Home; the press that dismisses it does nothing else.
+- **Themes.** The layout draws in every built-in theme; `room.ink` keeps each
+  text colour readable on the panel under it.
+- **Scale.** 150 cores and 5,000 titles stay within the kit's Lua work budget
+  on every Home and system view callback (`TestHomeAtScale`,
+  `TestSystemViewAtScale`).
+- **Not yet.** Menu sounds need an audio path in the MENU core
+  ([#211](https://github.com/fes-system/fes/issues/211)).
 - **Gameplay exit.** Holding Select+Start on one pad for one second stops
   the active kit session. F12 and Guide can open playing controls when
   available; in supported roomless sessions they stop instead.
@@ -420,7 +403,7 @@ completed presentation/behavior scope.
   import refreshes that suspended room's cached titles, so the resumed room
   shows the updated readiness.
 - **Same rules as Home.** Library Details uses the same readiness pill and
-  wording family as the Home hero, on the dark pane's seed roles. The block's
+  wording family as the launcher's readiness copy, on the dark pane's seed roles. The block's
   short name is the headline and the launcher's sentence is the explanation,
   for example "Needs BIOS" with "Coleco BIOS required. Import household
   firmware before Play." Ready on a paired kit says "Plays on this TV": a

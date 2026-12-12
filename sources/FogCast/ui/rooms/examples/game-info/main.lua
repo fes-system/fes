@@ -111,26 +111,26 @@ function draw()
   retro.background(grid)
   retro.rect(grid, 0, 0, grid.w, 20, t.header_bar)
   retro.rect(grid, 0, 20, grid.w, 1, t.secondary)
-  retro.text(grid, "GAME INFO", 8, 6, { title = true, color = t.highlight })
+  retro.text(grid, "GAME INFO", 8, 6, { title = true, color = t.highlight, on = "header_bar" })
 
   local x, y, w, h = 24, 30, grid.w - 48, grid.h - 30 - 24
   retro.bevel(grid, x, y, w, h)
   if not game then
     local msg = err and "Can't read this game right now." or "Checking the library…"
-    retro.text(grid, msg, x + 10, y + 10, { color = t.on_accent })
+    retro.text(grid, msg, x + 10, y + 10, { color = t.on_accent, on = "raised" })
     retro.footer(grid, "B Back")
     return
   end
   retro.cover(grid, game, x + 8, y + 8, 120, 160, art)
   local tx = x + 140
   local tw = w - 148
-  retro.text(grid, game.title or "", tx, y + 10, { title = true, color = t.on_accent, max_w = tw })
-  retro.text(grid, facts_line(), tx, y + 26, { color = t.on_accent, max_w = tw })
-  retro.text(grid, "PLAY ON", tx, y + 50, { title = true, color = t.on_accent })
+  retro.text(grid, game.title or "", tx, y + 10, { title = true, color = t.on_accent, on = "raised", max_w = tw })
+  retro.text(grid, facts_line(), tx, y + 26, { color = t.on_accent, on = "raised", max_w = tw })
+  retro.text(grid, "PLAY ON", tx, y + 50, { title = true, color = t.on_accent, on = "raised" })
   if rows == nil then
-    retro.text(grid, "Checking where it plays…", tx, y + 64, { color = t.on_accent })
+    retro.text(grid, "Checking where it plays…", tx, y + 64, { color = t.on_accent, on = "raised" })
   elseif #rows == 0 then
-    retro.text(grid, "No installed core runs this game.", tx, y + 64, { color = t.on_accent })
+    retro.text(grid, "No installed core runs this game.", tx, y + 64, { color = t.on_accent, on = "raised" })
   else
     local ry = y + 64
     local visible = math.max(1, math.floor((y + h - 8 - ry) / 20))
@@ -141,11 +141,12 @@ function draw()
       if i == sel then retro.select_bar(grid, tx - 2, ry - 2, rw, 18) end
       local label = r.label
       if r.model ~= "" and r.model ~= r.label then label = label .. " · " .. r.model end
-      retro.text(grid, label, tx + 2, ry, { color = t.on_accent, max_w = rw - 110 })
+      local under = i == sel and "highlight" or "raised"
+      retro.text(grid, label, tx + 2, ry, { color = t.on_accent, on = under, max_w = rw - 110 })
       local badge = r.port and "PORT" or "FES"
-      retro.text(grid, badge, tx + rw - 92, ry + 4, { face = "pixel", color = r.port and t.classes.handhelds or t.classes.computers })
+      retro.text(grid, badge, tx + rw - 92, ry + 4, { face = "pixel", color = r.port and t.classes.handhelds or t.classes.computers, on = under, dim = true })
       local mark = r.ready and "● " or "○ "
-      retro.text(grid, mark .. r.word, tx + rw - 4, ry, { color = t.on_accent, align = "right" })
+      retro.text(grid, mark .. r.word, tx + rw - 4, ry, { color = t.on_accent, on = under, align = "right" })
       retro.hit(grid, "playon:" .. i, tx - 2, ry - 2, rw, 18)
       if i == sel then retro.focus(grid, tx - 2, ry - 2, rw, 18) end
       ry = ry + 20

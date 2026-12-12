@@ -228,8 +228,13 @@ func (a *App) openPlayingHardwareRoomLocked() {
 	a.nativePadFenceMappingLocked()
 	directMedia := a.needsSessionDisplayLocked() && a.sessionLiveMediaOfferedLocked()
 	if !a.colecoSessionLocked() && !directMedia && a.playingSetupCoreLocked() == "" && a.session.CorePackage != nil {
-		a.resolvePlayingSetupLocked()
-		return
+		if coreID := strings.TrimSpace(a.session.CorePackage.CoreID); coreID != "" {
+			a.rememberPlayingSetupLocked(coreID)
+			a.playingSetupRoom = nil
+		} else {
+			a.resolvePlayingSetupLocked()
+			return
+		}
 	}
 	if a.kitSessionDisplayPlaneLocked() && !a.launcherDisplayFocusedLocked() {
 		a.beginSessionDisplayLocked(protocol.SessionDisplayFocused, false)

@@ -192,7 +192,11 @@ Kit D25 qualification.
 
 For sealed `de25-hdmi-pr-shell-v1` bundles, `OpenDe25HdmiPrShellBundle` validates
 directory/entry read-only permissions, no-symlink opening, STA timing sign-off
-records, POF0 consistency, and SHA-256 digests (`De25HdmiPrShellBundle::Recheck`).
+records, POF0 consistency, optional `signature.json` digest bindings, and SHA-256
+digests (`De25HdmiPrShellBundle::Recheck`); daemon `ProductionHardware` further
+enforces trusted-root confinement (`/usr/share/mister-runtime/hdmi-pr-shells`,
+`/run/fogcast/fesdata3/hdmi-pr-shells`,
+`/tmp/fogcast-development/hdmi-pr-shells`) and optional `package_id` binding.
 `De25HdmiPrShellSession` coordinates persistent 720p60 scanout startup
 (`Start`), live persona hot-swaps (`SwitchPersona`) with `before_resume` HPS DDR
 window granting while `fes_pr_control` is verified frozen and GP validation

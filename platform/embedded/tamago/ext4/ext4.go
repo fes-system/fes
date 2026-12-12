@@ -48,10 +48,12 @@ const (
 
 	rootInode = uint32(2)
 
+	compatResizeInode = uint32(0x0010)
 	compatSparseSuper2 = uint32(0x0200)
 
 	incompatFileType = uint32(0x0002)
 	incompatRecover  = uint32(0x0004)
+	incompatMetaBG   = uint32(0x0010)
 	incompatExtents  = uint32(0x0040)
 	incompat64Bit    = uint32(0x0080)
 	incompatFlexBG   = uint32(0x0200)
@@ -60,6 +62,7 @@ const (
 
 	supportedIncompatMask = incompatFileType |
 		incompatRecover |
+		incompatMetaBG |
 		incompatExtents |
 		incompat64Bit |
 		incompatFlexBG |
@@ -159,6 +162,7 @@ type Volume struct {
 	descSize       uint32
 	groupCount     uint32
 	gdtBlock       uint64
+	firstMetaBG    uint32
 	revLevel       uint32
 	inodeEpoch     map[uint32]uint64
 
@@ -322,9 +326,16 @@ func parseAndInitVolume(dev block.Device, partStartLBA uint64, sb []byte, opts O
 	if uint64(inodeCount) > groupCount64*uint64(inodesPerGroup) {
 		return nil, fmt.Errorf("%w: inode count exceeds group table", ErrCorrupt)
 	}
+	firstMetaBG := binary.LittleEndian.Uint32(sb[0x104:0x108])
 	gdtBlock := uint64(firstDataBlock) + 1
 	gdtBlocks := (groupCount64*uint64(descSize) + uint64(blockSize) - 1) / uint64(blockSize)
-	if gdtBlock+gdtBlocks > blocksCount {
+	checkedGDTBlocks := gdtBlocks
+	if incompat&incompatMetaBG != 0 {
+		if uint64(firstMetaBG) < checkedGDTBlocks {
+			checkedGDTBlocks = uint64(firstMetaBG)
+		}
+	}
+	if gdtBlock+checkedGDTBlocks > blocksCount {
 		return nil, fmt.Errorf("%w: group descriptor table exceeds filesystem", ErrCorrupt)
 	}
 
@@ -352,6 +363,7 @@ func parseAndInitVolume(dev block.Device, partStartLBA uint64, sb []byte, opts O
 		descSize:       descSize,
 		groupCount:     uint32(groupCount64),
 		gdtBlock:       gdtBlock,
+		firstMetaBG:    firstMetaBG,
 		revLevel:       revLevel,
 		info: Info{
 			Label:      string(labelBytes),
@@ -385,6 +397,37 @@ func (v *Volume) currentTimeLocked() time.Time {
 		return v.clock().UTC()
 	}
 	return time.Now().UTC()
+}
+
+// VolumeStats summarizes block capacity and free space on the mounted volume.
+type VolumeStats struct {
+	BlockSize   uint32
+	TotalBlocks uint64
+	FreeBlocks  uint64
+	TotalBytes  uint64
+	FreeBytes   uint64
+}
+
+// StatFS returns total and free capacity of the mounted ext4 volume.
+func (v *Volume) StatFS() VolumeStats {
+	if v == nil {
+		return VolumeStats{}
+	}
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	total := v.info.BlockCount
+	free := v.sbFreeBlocksLocked()
+	if free > total {
+		free = total
+	}
+	bs := uint64(v.info.BlockSize)
+	return VolumeStats{
+		BlockSize:   v.info.BlockSize,
+		TotalBlocks: total,
+		FreeBlocks:  free,
+		TotalBytes:  total * bs,
+		FreeBytes:   free * bs,
+	}
 }
 
 // Info returns the parsed superblock metadata for this volume.
@@ -631,7 +674,7 @@ func (v *Volume) readInode(ino uint32) (inodeMeta, error) {
 	if group >= v.groupCount {
 		return inodeMeta{}, fmt.Errorf("%w: inode group %d out of range", ErrCorrupt, group)
 	}
-	descOffset := v.gdtBlock*uint64(v.info.BlockSize) + uint64(group)*uint64(v.descSize)
+	descOffset := v.groupDescOffset(group)
 	desc := make([]byte, v.descSize)
 	if err := v.readDeviceBytes(descOffset, desc); err != nil {
 		return inodeMeta{}, err

@@ -20,9 +20,10 @@ comes only from the guest's own files, read back from the saved ATA delta after 
   6. Stop, removal of the package if this run put it on the kit (the bench.img media and the
      saved-disk deltas stay: FogCast has no removal for them), a fresh post-state snapshot and
      scripts/de25_restore.py. Only on a pass is KIT D25 FREE (baseline verified) appended;
-     otherwise KIT D25 RESTORE_INCOMPLETE, with the claim kept. It never reboots, reimages,
-     writes QSPI or a JIC, installs a bundle, sends SysRq or cycles power, and it names no kit
-     other than the one --kit selects.
+     otherwise KIT D25 RESTORE_INCOMPLETE, with the claim kept. A clean reboot (the boot ID
+     changed and every other restore check passed) is re-recorded on the baseline. It never
+     reboots, reimages, writes QSPI or a JIC, installs a bundle, sends SysRq or cycles power,
+     and it names no kit other than the one --kit selects.
 
 --dry-run makes every local check and prints every command and ledger line in order; it contacts
 no kit, takes no lock and writes nothing. SIGKILL of this script is the one exit it cannot close
@@ -646,8 +647,29 @@ class Session:
         result = self.restore.verify(self.baseline, json.loads((self.out / "out" / before_name).read_text()),
                                      json.loads((self.out / "out" / after_name).read_text()))
         (self.out / "out" / output).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+        self.rebase_recorded_boot(after_name, result)
         failed = sorted(name for name, ok in result["checks"].items() if not ok)
         return result["passed"], ",".join(failed)
+
+    def rebase_recorded_boot(self, snapshot_name, verification):
+        """Move the baseline's boot ID when a clean reboot is the only change."""
+        if self.dry or not verification.get("passed") or not verification.get("boot_id_changed"):
+            return
+        tool = load_module(HERE / "de25_boot_rerecord.py", "de25_boot_rerecord_tool")
+        snapshot = json.loads((self.out / "out" / snapshot_name).read_text())
+        reason = tool.eligibility(self.baseline, snapshot, verification)
+        if reason:
+            if reason.startswith("boot ID matches the record"):
+                return
+            raise Abort(f"baseline boot re-record refused: {reason}")
+        phase = re.sub(r"[^A-Za-z0-9._-]", "_", snapshot_name)[:24]
+        run_id = "quake-" + re.sub(r"[^A-Za-z0-9._-]", "_", (self.args.head or "run")[:12]) + "-" + phase
+        recorded = tool.rerecord(BASELINE, snapshot, run_id, str(self.out))
+        self.baseline = json.loads(BASELINE.read_text())
+        if isinstance(self.results.get("baseline"), dict):
+            self.results["baseline"]["boot_id"] = self.baseline.get("boot_id")
+        self.note("LOCAL", f"baseline boot ID re-recorded: {recorded['old_boot_id']} -> {recorded['new_boot_id']} "
+                           f"(backup {recorded['backup']})")
 
     def prestate(self):
         state = self.snapshot("baseline-before.json")

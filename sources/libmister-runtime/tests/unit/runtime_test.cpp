@@ -3098,8 +3098,11 @@ int main(int argc, char** argv)
 
 		req.action = mister::HdmiPrShellAction::start;
 		req.bundle_path = "/tmp/pr-shell";
+		req.package_id = std::string(64, 'c');
 		assert(f.runtime.HdmiPrShell(req, &shell).ok());
 		assert(shell.active && shell.scanout_active && shell.active_persona == "idle");
+		assert(f.hardware.hdmi_pr_shell_expected_package_id == std::string(64, 'c'));
+		assert(shell.package_id == std::string(64, 'c'));
 		assert(!f.runtime.status().menu_display.available);
 		// Starting twice refuses busy without mutating hardware.
 		assert(f.runtime.HdmiPrShell(req, &shell).code == ErrorCode::busy);

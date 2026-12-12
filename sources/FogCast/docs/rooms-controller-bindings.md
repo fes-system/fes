@@ -91,15 +91,16 @@ shoulder buttons that are not Back / Home / Settings are passed through:
 | A / South | `select` |
 | B / East | `back` |
 | X / West | `sort` |
-| Y / North | `details` (launcher opens the shared game-info panel; not delivered as `search`) |
+| Y / North | `details` (launcher opens the shared game-info panel; not delivered as `search`). A room with no published destination is offered `details` first (the system view opens its menu); while `room.modal(true)`, Y and Back go to the room |
 | LB / RB | `filter_prev` / `filter_next` |
 | Select / View / `BACK` | `layout_cycle` |
 | Start / Menu | `quit` (launcher; not a room action) |
 | Guide | settings overlay (not delivered). A room can publish an allowlisted Settings destination; that is not this button |
 | hold B | Home (`CmdHome`; not delivered). Opens `home_room` when that pack can be opened; otherwise the rooms picker |
 
-Home's family tiles open their core screen or workbench; they do not launch a
-core. Confirm on a game or a Continue title starts it. Up from Home's top row
+Home's family tiles open their system view; they do not launch a
+core. X on Home's GAMES tab, and in a system view's games list, jumps to
+the next letter. Confirm on a game or a Continue title starts it. Up from Home's top row
 reaches the header. In the v1 release scope, Settings is the only Home header
 route and Back at the Home root keeps Home open. Show all cores adds the
 Library and Systems routes. Library Down
