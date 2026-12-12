@@ -430,13 +430,20 @@ func (s *ProgramService) SwapMedia(ctx context.Context, session ProgramSession, 
 	p.viewMu.Lock()
 	mounted := p.mediaUnits[unit].mounted
 	p.viewMu.Unlock()
+	var frozen bool
 	if mounted && !p.skipPersistence {
-		if _, _, saveErr := saveMountedMediaLocked(bounded, p, c, &view, unit, true, true); saveErr != nil {
+		var saveErr error
+		if _, _, frozen, saveErr = saveMountedMediaLocked(bounded, p, c, &view, unit, true, true, false); saveErr != nil {
 			return saveErr
 		}
 	}
 	if err := loadUnitMedia(bounded, c, unit, format, payload, deadline, true); err != nil {
 		if errors.Is(err, computer.ErrArgument) {
+			if frozen {
+				if rErr := c.ResumeMedia(bounded, unit); rErr != nil {
+					return p.fail(errors.Join(err, rErr))
+				}
+			}
 			return err
 		}
 		return p.fail(err)
@@ -487,13 +494,20 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 	bounded, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	c := p.computer.Computer()
+	var frozen bool
 	if mounted && !p.skipPersistence {
-		if _, _, saveErr := saveMountedMediaLocked(bounded, p, c, &view, unit, true, true); saveErr != nil {
+		var saveErr error
+		if _, _, frozen, saveErr = saveMountedMediaLocked(bounded, p, c, &view, unit, true, true, false); saveErr != nil {
 			return saveErr
 		}
 	}
 	if err := c.EjectMedia(bounded, unit); err != nil {
 		if errors.Is(err, computer.ErrArgument) {
+			if frozen {
+				if rErr := c.ResumeMedia(bounded, unit); rErr != nil {
+					return p.fail(errors.Join(err, rErr))
+				}
+			}
 			return err
 		}
 		return p.fail(err)
@@ -533,7 +547,8 @@ func (s *ProgramService) SaveMedia(ctx context.Context, session ProgramSession, 
 	defer p.finishNetwork(&result)
 	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	return saveMountedMediaLocked(bounded, p, p.computer.Computer(), &view, unit, false, false)
+	saved, dirty, _, err = saveMountedMediaLocked(bounded, p, p.computer.Computer(), &view, unit, false, false, true)
+	return saved, dirty, err
 }
 
 func saveMountedMediaLocked(
@@ -544,28 +559,44 @@ func saveMountedMediaLocked(
 	unit uint8,
 	ignoreUnsupported bool,
 	ignoreReadOnly bool,
-) ([]byte, bool, error) {
-	data, isDirty, err := c.CaptureWritableMedia(bounded, unit)
+	resumeOnSuccess bool,
+) ([]byte, bool, bool, error) {
+	var data []byte
+	var isDirty, frozen bool
+	var err error
+	if resumeOnSuccess {
+		data, isDirty, err = c.CaptureWritableMedia(bounded, unit)
+		frozen = isDirty && len(data) > 0
+	} else {
+		data, isDirty, frozen, err = c.CaptureWritableMediaFrozen(bounded, unit)
+	}
 	if err != nil {
 		if errors.Is(err, computer.ErrArgument) {
 			if ignoreUnsupported {
-				return nil, false, nil
+				return nil, false, false, nil
 			}
-			return nil, false, err
+			return nil, false, false, err
 		}
-		return nil, false, p.fail(err)
+		return nil, false, false, p.fail(err)
 	}
 	if !isDirty || len(data) == 0 {
-		return data, isDirty, nil
+		if !resumeOnSuccess && frozen {
+			// RTL requires saved_authorized before accepting MediaBegin/MediaEject while frozen.
+			if err := c.MarkMediaSaved(bounded, unit); err != nil {
+				return nil, false, false, p.fail(err)
+			}
+			return data, false, true, nil
+		}
+		return data, isDirty, false, nil
 	}
 	if p.store == nil {
 		if rErr := c.ResumeMedia(bounded, unit); rErr != nil {
-			return nil, false, p.fail(errors.Join(block.ErrReadOnly, rErr))
+			return nil, false, false, p.fail(errors.Join(block.ErrReadOnly, rErr))
 		}
 		if ignoreReadOnly {
-			return nil, false, nil
+			return nil, false, false, nil
 		}
-		return nil, false, block.ErrReadOnly
+		return nil, false, false, block.ErrReadOnly
 	}
 	p.viewMu.Lock()
 	baseSHA := p.mediaUnits[unit].baseSHA256
@@ -573,21 +604,23 @@ func saveMountedMediaLocked(
 	saveKey := p.mediaSaveKey(view.Identity, unit, baseSHA)
 	if saveErr := p.store.SaveMedia(bounded, saveKey, data); saveErr != nil {
 		if rErr := c.ResumeMedia(bounded, unit); rErr != nil {
-			return nil, false, p.fail(errors.Join(saveErr, rErr))
+			return nil, false, false, p.fail(errors.Join(saveErr, rErr))
 		}
 		if errors.Is(saveErr, block.ErrReadOnly) && ignoreReadOnly {
-			return nil, false, nil
+			return nil, false, false, nil
 		}
 		if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
-			return nil, false, p.fail(errors.Join(saveErr, leaseErr))
+			return nil, false, false, p.fail(errors.Join(saveErr, leaseErr))
 		}
-		return nil, false, saveErr
+		return nil, false, false, saveErr
 	}
 	if err := c.MarkMediaSaved(bounded, unit); err != nil {
-		return nil, false, p.fail(err)
+		return nil, false, false, p.fail(err)
 	}
-	if err := c.ResumeMedia(bounded, unit); err != nil {
-		return nil, false, p.fail(err)
+	if resumeOnSuccess {
+		if err := c.ResumeMedia(bounded, unit); err != nil {
+			return nil, false, false, p.fail(err)
+		}
 	}
 	sumHex := sha256HexBytes(data)
 	p.viewMu.Lock()
@@ -600,7 +633,7 @@ func saveMountedMediaLocked(
 	}
 	p.view = *view
 	p.viewMu.Unlock()
-	return data, true, nil
+	return data, true, !resumeOnSuccess, nil
 }
 
 func (b *ProgramBackend) describeStandardMedia(v ProgramServiceStatus, wire map[string]any) {

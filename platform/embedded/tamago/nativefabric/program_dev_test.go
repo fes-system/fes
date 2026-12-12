@@ -568,12 +568,22 @@ func TestLibraryPersistentSessionSavesBeforeEjectAndInsertMedia(t *testing.T) {
 	if pcxtPort.mediaUnits[0].data[0] != 0x99 || !pcxtPort.mediaUnits[0].dirty {
 		t.Fatalf("expected failed save to leave disk A intact in unit 0")
 	}
+	if pcxtPort.mediaUnits[0].frozen || pcxtPort.mediaUnits[0].resumeCount == 0 {
+		t.Fatalf("expected recoverable save failure to resume disk A: frozen=%t resumes=%d", pcxtPort.mediaUnits[0].frozen, pcxtPort.mediaUnits[0].resumeCount)
+	}
 
-	// Re-enable writable storage: InsertMedia must persist dirty disk A before mounting disk B.
+	// Re-enable writable storage: InsertMedia must persist dirty disk A and keep
+	// it frozen right up until MediaBegin clears the freeze (no ResumeMedia in between).
 	fsWrap.failWrite = nil
+	resumesBeforeInsert := pcxtPort.mediaUnits[0].resumeCount
+	pcxtPort.mediaUnits[0].frozenAtBegin = false
 	stIns, apiErr := target.InsertMedia(ctx, int64(len(floppyB)), bytes.NewReader(floppyB), binding)
 	if apiErr != nil || stIns.CorePackage == nil || len(stIns.CorePackage.MediaUnits) == 0 || stIns.CorePackage.MediaUnits[0].State != protocol.MediaUnitReady {
 		t.Fatalf("InsertMedia(floppyB) failed: st=%+v err=%v", stIns, apiErr)
+	}
+	if !pcxtPort.mediaUnits[0].frozenAtBegin || pcxtPort.mediaUnits[0].frozen || pcxtPort.mediaUnits[0].resumeCount != resumesBeforeInsert {
+		t.Fatalf("expected disk A to stay frozen until MediaBegin without ResumeMedia: atBegin=%t frozen=%t resumes=%d->%d",
+			pcxtPort.mediaUnits[0].frozenAtBegin, pcxtPort.mediaUnits[0].frozen, resumesBeforeInsert, pcxtPort.mediaUnits[0].resumeCount)
 	}
 	keyA := r.f.s.state.mediaSaveKey(id, 0, floppyASum)
 	savedA := fsWrap.MapFS["FES/SAVES/"+keyA+".BIN"]
@@ -581,16 +591,45 @@ func TestLibraryPersistentSessionSavesBeforeEjectAndInsertMedia(t *testing.T) {
 		t.Fatalf("expected InsertMedia to persist dirty disk A before replacing unit 0, savedA=%v", savedA != nil)
 	}
 
-	// Dirty disk B and EjectMedia: EjectMedia must persist dirty disk B before clearing unit 0.
+	// Recoverable SwapMedia argument error must resume the frozen persistent unit
+	// instead of leaving the mounted disk frozen.
+	resumesBeforeBadSwap := pcxtPort.mediaUnits[0].resumeCount
+	badFloppy := make([]byte, 512)
+	if err := r.f.s.SwapMedia(ctx, target.backend.session, 0, "", badFloppy); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected SwapMedia with invalid floppy length to return ErrArgument, got %v", err)
+	}
+	if pcxtPort.mediaUnits[0].frozen || pcxtPort.mediaUnits[0].resumeCount != resumesBeforeBadSwap+1 || len(pcxtPort.mediaUnits[0].data) != len(floppyB) {
+		t.Fatalf("expected failed SwapMedia ErrArgument to resume intact disk B: frozen=%t resumes=%d->%d len=%d",
+			pcxtPort.mediaUnits[0].frozen, resumesBeforeBadSwap, pcxtPort.mediaUnits[0].resumeCount, len(pcxtPort.mediaUnits[0].data))
+	}
+
+	// Standalone SaveMedia on a dirty disk must resume on success.
 	pcxtPort.mediaUnits[0].dirty = true
-	pcxtPort.mediaUnits[0].data[0] = 0xab
+	pcxtPort.mediaUnits[0].data[0] = 0xa5
+	resumesBeforeSave := pcxtPort.mediaUnits[0].resumeCount
+	if savedBytes, dirty, err := r.f.s.SaveMedia(ctx, target.backend.session, 0); err != nil || !dirty || len(savedBytes) != len(floppyB) || savedBytes[0] != 0xa5 {
+		t.Fatalf("standalone SaveMedia failed: len=%d dirty=%t err=%v", len(savedBytes), dirty, err)
+	}
+	if pcxtPort.mediaUnits[0].frozen || pcxtPort.mediaUnits[0].resumeCount != resumesBeforeSave+1 {
+		t.Fatalf("expected standalone SaveMedia to resume cleanly: frozen=%t resumes=%d->%d",
+			pcxtPort.mediaUnits[0].frozen, resumesBeforeSave, pcxtPort.mediaUnits[0].resumeCount)
+	}
+
+	// EjectMedia on the clean disk must freeze it through MarkMediaSaved and keep
+	// it frozen right up until MediaEject without calling ResumeMedia.
+	resumesBeforeEject := pcxtPort.mediaUnits[0].resumeCount
+	pcxtPort.mediaUnits[0].frozenAtEject = false
 	stEj, apiErr := target.EjectMedia(ctx, binding)
 	if apiErr != nil || stEj.CorePackage == nil || len(stEj.CorePackage.MediaUnits) == 0 || stEj.CorePackage.MediaUnits[0].State != protocol.MediaUnitEmpty {
 		t.Fatalf("EjectMedia(floppyB) failed: st=%+v err=%v", stEj, apiErr)
 	}
+	if !pcxtPort.mediaUnits[0].frozenAtEject || pcxtPort.mediaUnits[0].frozen || pcxtPort.mediaUnits[0].resumeCount != resumesBeforeEject {
+		t.Fatalf("expected disk B to stay frozen through MediaEject without ResumeMedia: atEject=%t frozen=%t resumes=%d->%d",
+			pcxtPort.mediaUnits[0].frozenAtEject, pcxtPort.mediaUnits[0].frozen, resumesBeforeEject, pcxtPort.mediaUnits[0].resumeCount)
+	}
 	keyB := r.f.s.state.mediaSaveKey(id, 0, floppyBSum)
 	savedB := fsWrap.MapFS["FES/SAVES/"+keyB+".BIN"]
-	if savedB == nil || len(savedB.Data) != len(floppyB) || savedB.Data[0] != 0xab {
-		t.Fatalf("expected EjectMedia to persist dirty disk B before clearing unit 0, savedB=%v", savedB != nil)
+	if savedB == nil || len(savedB.Data) != len(floppyB) || savedB.Data[0] != 0xa5 {
+		t.Fatalf("expected EjectMedia unit 0 save to match standalone saved disk B, savedB=%v", savedB != nil)
 	}
 }
