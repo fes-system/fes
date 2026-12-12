@@ -39,9 +39,10 @@ module gapc_join_tb;
         .cpu_bus_active(sq_probe_active),.bus_fetch(1'b0),.bus_sq(1'b1),
         .mem_region(sq_probe_region),.take_interrupt(1'b0),.nmi_ready(1'b0),
         .raw_roles(sq_probe_roles),.irq_take(),.sleep_exit());
-    logic [31:0] retired_pc;
+    logic [31:0] retired_pc,commit_pc;
+    // Match the SH-4, including stale PC on non-COMMIT edges.
     always_ff @(posedge cpu_clk)
-        retired_pc<=cpu_roles[6] && cpu_detail==0 ? 32'h8c123456 : 32'h8c12cb98;
+        if (cpu_roles[6]) retired_pc<=commit_pc;
     localparam int BAND=6;
     localparam int PACKET_READY=1300;
     fes_dreamcast_gap_related #(.JOIN_BAND_CYCLES(BAND),.MAX_CYCLES(64)) dut(
@@ -111,13 +112,13 @@ module gapc_join_tb;
         raster_end=1; pause_bus(); raster_end=0;
     endtask
 
-    int expected[216], slots;
-    task automatic expect_slot(input int bucket, input logic [1:0] wait_phase);
+    int expected[252], slots;
+    task automatic expect_slot(input int bucket, input logic [1:0] wait_phase, input int pc_bin);
         int band;
         band=slots>=2*BAND ? 2 : slots>=BAND ? 1 : 0;
         expected[64*band+bucket]++;
-        expected[192+4*band+(bucket==54 ? int'(wait_phase) : 3)]++;
-        expected[204+4*band+int'(cpu_ifill)]++;
+        expected[192+16*band+(bucket==54 ? int'(wait_phase) : bucket==0 ? pc_bin : 3)]++;
+        expected[240+4*band+int'(cpu_ifill)]++;
         slots++;
     endtask
     task automatic sample_pair(
@@ -129,13 +130,16 @@ module gapc_join_tb;
         input logic [3:0] first_detail=0,second_detail=0,
         input bit drop_sq_offer_inside_pair=0,
         input logic [1:0] first_wait=0,second_wait=0,
-        input logic [1:0] first_fill=0,second_fill=0
+        input logic [1:0] first_fill=0,second_fill=0,
+        input logic [31:0] first_pc=0,second_pc=0,
+        input int first_pc_bin=12,second_pc_bin=12
     );
         wram_phase=phy; wram_tag=tag; cpu_wram=cpu; cpu_roles=first_role;
         cpu_detail=first_detail;
         cpu_data_wait=first_wait;
         cpu_ifill=first_fill;
-        expect_slot(first_bin,first_wait);
+        commit_pc=first_pc;
+        expect_slot(first_bin,first_wait,first_pc_bin);
         @(posedge holly_clk);
         @(negedge cpu_clk);
         #1ps;
@@ -146,9 +150,14 @@ module gapc_join_tb;
         if (drop_sq_offer_inside_pair) sq_offer=0;
         cpu_data_wait=second_wait;
         cpu_ifill=second_fill;
-        expect_slot(second_bin,second_wait);
+        commit_pc=second_pc;
+        expect_slot(second_bin,second_wait,second_pc_bin);
         pause_bus();
         writer_done=0;
+    endtask
+
+    task automatic pc_pair(input logic [31:0] a,b, input int x,y);
+        sample_pair(0,0,0,7'h40,7'h40,0,0,0,0,0,0,0,0,0,a,b,x,y);
     endtask
 
     initial begin
@@ -183,7 +192,7 @@ module gapc_join_tb;
         accepted_start=0; wram_phase=0; wram_tag=0; cpu_wram=0; cpu_roles=0; cpu_ifill=0;
         repeat(PACKET_READY) pause_bus();
         read_slot(8'hb0); assert(trace_value==32'h47504a32);
-        read_slot(8'hb7); assert(trace_value==32'h4c504331);
+        read_slot(8'hb7); assert(trace_value==32'h50435231);
         check_health(1,0,0,0,0,1,1); // health does not consume this publication
         read_slot(8'hb1); assert(trace_value==1) else $fatal(1,"TA reset canceled the gap");
         read_slot(8'hb5); assert(trace_value==1); // writer request
@@ -196,11 +205,8 @@ module gapc_join_tb;
             assert(trace_value==32'(expected[i])) else $fatal(1,"joined slot %0d got %0d expected %0d",
                                                            i,trace_value,expected[i]);
         end
-        read_slot(8'h8d); assert(trace_value==1); // only the last outside retirement
-        read_slot(8'h8d); assert(trace_value==32'h8c123457);
-        repeat (255) begin read_slot(8'h8d); assert(trace_value==0); end
         read_slot(8'h8d); assert(trace_value==0); // overread cannot alias a legacy word
-        read_slot(8'h8c); assert(trace_value==476);
+        read_slot(8'h8c); assert(trace_value==255);
         read_slot(8'hb2);
 
         // The original health reader stops after five words and cannot arm.
@@ -364,7 +370,37 @@ module gapc_join_tb;
                 $fatal(1,"WRAM SQ versus TA: bucket %0d got %0d expected %0d",i,trace_value,expected[i]);
         end
         read_slot(8'hb2);
-        $display("PASS joined slots, SH-4 detail on both edges, WRAM-store and TA-SQ roles, exact discards and health reset");
+        reset=1; repeat(6) pause_bus(); reset=0;
+        slots=0; foreach (expected[i]) expected[i]=0;
+        preceding_raster(1,0);
+        writer_done=1;
+        pc_pair('h8c141b96,'h8c141c00,5,4); // DONE, inclusive delay slot
+        pc_pair('h8c141b94,'h8c141c02,12,12);
+        pc_pair('h8c155ab0,'h8c155c9e,7,6);
+        pc_pair('h8c155c9e,'h8c155aae,6,12); // same PC across the cut
+        pc_pair('h8c155ca0,'h8c126df4,12,9);
+        pc_pair('h8c1270ce,'h8c1418ae,8,11);
+        pc_pair('h8c1419a4,'h8c1418ac,10,12);
+        pc_pair('h8c1419a6,'h8c126df2,12,12);
+        pc_pair('h8c1270d0,'hac141b96,12,12); // virtual alias stays outside the range
+        pc_pair('h8c141b98,'h8c141b98,4,4);
+        // Held PC while stalled, callback override, coincident fill and
+        // COMMIT immediately before the excluded START.
+        sample_pair(0,0,0,7'h10,7'h40,32,2,0,1,0,0,0,0,0,0,'h8c141b96);
+        sample_pair(0,0,0,7'h40,7'h40,0,0,0,0,0,0,0,1,2,'h8c155ab0,'h8c126df4,7,9);
+        commit_pc='h8c141b96;
+        next_start(); repeat(PACKET_READY) pause_bus();
+        read_slot(8'hb1); assert(trace_value==4);
+        read_slot(8'h8c); assert(trace_value==0);
+        repeat(2) begin read_slot(8'h8d); assert(trace_value==0); end
+        foreach (expected[i]) begin
+            read_slot(8'h8d);
+            assert(trace_value==32'(expected[i])) else
+                $fatal(1,"PCR1 bucket %0d got %0d expected %0d",i,trace_value,expected[i]);
+        end
+        read_slot(8'h8c); assert(trace_value==254);
+        read_slot(8'hb2);
+        $display("PASS joined slots, PCR1 ranges on both edges, WRAM-store and TA-SQ roles, exact discards and health reset");
         $finish;
     end
     initial begin

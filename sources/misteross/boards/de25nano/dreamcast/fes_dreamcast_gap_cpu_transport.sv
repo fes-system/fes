@@ -30,9 +30,8 @@ module fes_dreamcast_gap_cpu_transport #(
     output logic [31:0] trace_value
 );
     localparam int BASE_JOIN_WORDS = 3*64;
-    localparam int FILL_OFFSET = BASE_JOIN_WORDS+3*4;
-    localparam int PC_OFFSET = FILL_OFFSET+3*4;
-    localparam int JOIN_WORDS = PC_OFFSET+1+256;
+    localparam int FILL_OFFSET = BASE_JOIN_WORDS+3*16;
+    localparam int JOIN_WORDS = FILL_OFFSET+3*4;
     localparam int JOIN_BASE = 32;
     localparam int PACKET_WORDS = JOIN_BASE+JOIN_WORDS;
     localparam int STREAM_WORDS = 2+JOIN_WORDS;
@@ -170,7 +169,6 @@ module fes_dreamcast_gap_cpu_transport #(
     logic [8:0] rx_index;
     logic [39:0] rx_sum;
     logic rx_cpu_bad;
-    logic [31:0] rx_outside;
     logic [31:0] rx_irq_total,rx_irq_unique;
     typedef enum logic [2:0] {RX_IDLE,RX_READ,RX_TAKE,RX_SEAL,RX_META} rx_t;
     rx_t rx;
@@ -272,7 +270,7 @@ module fes_dreamcast_gap_cpu_transport #(
     always_comb begin
         case (trace_index)
             8'hb0: trace_value=32'h47504a32; // GPJ2, the GPJ1 window with SH-4 detail
-            8'hb7: trace_value=pinned ? host_word : 32'h4c504331; // LPC1 extension; sequence under pin
+            8'hb7: trace_value=pinned ? host_word : 32'h50435231; // PCR1 extension, sequence under pin
             8'hb1,8'hb3: trace_value=pinned ? lease : '0;
             8'hb2: trace_value=drops;
             8'h8c: trace_value=pinned ? 32'(cursor_report) : {16'h4744,health_epoch};
@@ -349,12 +347,8 @@ module fes_dreamcast_gap_cpu_transport #(
                         if (rx_index inside {9'd13,9'd21,9'(JOIN_BASE+BASE_JOIN_WORDS),9'(JOIN_BASE+FILL_OFFSET)}) begin
                             if (rx_sum!=40'(rx_cycles)) rx_cpu_bad<=1;
                             rx_sum<=rx_index==21 ? 0 : 40'(rx_data);
-                        end else if (rx_index<=20 || (rx_index>=9'(JOIN_BASE) && rx_index<9'(JOIN_BASE+PC_OFFSET)))
+                        end else if (rx_index<=20 || rx_index>=9'(JOIN_BASE))
                             rx_sum<=rx_sum+40'(rx_data);
-                        // The independent sample population must match the
-                        // last band's outside bucket. PCs are not CPU slots.
-                        if (rx_index==9'(JOIN_BASE+2*64)) rx_outside<=rx_data;
-                        if (rx_index==9'(JOIN_BASE+PC_OFFSET) && rx_data!=rx_outside) rx_cpu_bad<=1;
                         if (rx_index>=6 && rx_index<=10)
                             rx_wram_sum<=rx_wram_sum+35'(rx_data);
                         if (rx_index>=21 && rx_index<=28) begin

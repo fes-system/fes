@@ -71,7 +71,7 @@ module gapc_aperture_tb;
     logic [31:0] join_word;
     always_ff @(posedge cpu_clk) begin
         join_valid<=join_read && !cpu_reset;
-        if (join_read) join_word<=join_index inside {9'd0,9'd195,9'd204} ? 32'(hist_cycles) : 32'b0;
+        if (join_read) join_word<=join_index inside {9'd0,9'd204,9'd240} ? 32'(hist_cycles) : 32'b0;
     end
     fes_dreamcast_gap_cpu_transport dut(
         .hist_overlap_admit(27'b0),.hist_overlap_ack(27'b0),
@@ -317,7 +317,7 @@ module gapc_aperture_tb;
         slot(8'hb0,value); assert(value==32'h47504a32) else $fatal(1,"diagnostic read was shadowed by the selected legacy profile");
         legacy(32'hc3,value); assert(value==32'hab010000);
         slot(8'hb0,value); assert(value==32'h47504a32) else $fatal(1,"diagnostic read was shadowed by live boot history");
-        slot(8'hb7,value); assert(value==32'h4c504331);
+        slot(8'hb7,value); assert(value==32'h50435231);
         slot(8'h8c,value); assert(value==32'h47440001);
         slot(8'h8d,value); assert(value==32'h00020001);
         slot(8'h8d,value); assert(value==32'h00040003);
@@ -336,12 +336,12 @@ module gapc_aperture_tb;
             assert(value==(i==0 ? 32'(samples) : 32'd0)) else $fatal(1,"joined aperture %0d",i);
         end
         slot(8'h8c,value); assert(value==194);
-        // DATA_WAIT and I-cache histograms share one pin and sequence.
-        for(int i=0;i<475;i++) begin
+        // DATA_WAIT, PC and I-cache histograms share one pin and sequence.
+        for(int i=0;i<254;i++) begin
             slot(8'h8d,value);
-            if (i>=194) assert(value==(i inside {197,206} ? 32'(samples) : 32'd0));
+            if (i>=194) assert(value==(i inside {206,242} ? 32'(samples) : 32'd0));
         end
-        slot(8'h8c,value); assert(value==475);
+        slot(8'h8c,value); assert(value==254);
         slot(8'hb7,value); assert(value==1);
         // Select c3 as native boot history and leave the underlying legacy
         // index there with populated nonzero data. Then read every virtual

@@ -2,7 +2,7 @@ import csv
 import io
 import unittest
 
-from gapc_summary import ACTIVITY, PC_FIELDS, STARTS, summarize
+from gapc_summary import ACTIVITY, PC_COUNTS, PC_FIELDS, STARTS, summarize
 
 
 NAMES = ["retire", "operand_read_axi_first", "fpu_wait", "other_cpu", *[f"test{i}" for i in range(28)]]
@@ -14,13 +14,15 @@ DETAIL_HEADER = [f"sh4_b{band}_{name}" for band in STARTS for name in DETAIL]
 WAIT_HEADER = [f"sh4_b{band}_wait_{phase}" for band in STARTS for phase in ("cache_return", "refill_handoff", "request_setup")]
 
 
-def capture(*changes, detail=False, wait=False, activity=False, pcs=False, omit=None):
+def capture(*changes, detail=False, wait=False, activity=False, pcs=False, routines=False, omit=None):
     out = io.StringIO()
     header = HEADER + DETAIL_HEADER if detail else HEADER
     if wait:
         header += WAIT_HEADER
     if activity:
         header += [f"sh4_b{band}_{name}" for band in STARTS for name in ACTIVITY]
+    if routines:
+        header += [f"sh4_b{band}_{name}" for band in STARTS for name in PC_COUNTS]
     if pcs:
         header += ["sequence", "late_pc_count", *PC_FIELDS]
     header = [name for name in header if name != omit]
@@ -37,12 +39,36 @@ def capture(*changes, detail=False, wait=False, activity=False, pcs=False, omit=
                 key = f"sh4_b{band}_retire_outside"
                 if key in header and key not in patch:
                     row[key] = row[f"b{band}_retire"] - row.get(f"sh4_b{band}_retire_callback", 0)
+                other = f"sh4_b{band}_pc_other"
+                if other in header and other not in patch:
+                    row[other] = row[key] - sum(row.get(f"sh4_b{band}_{name}", 0)
+                                               for name in PC_COUNTS[:-1] if name.startswith("pc_"))
         writer.writerow(row)
     out.seek(0)
     return out
 
 
 class GapcSummaryTest(unittest.TestCase):
+    def test_pc_counts_are_per_band_and_entry_is_a_subset(self):
+        opts = dict(detail=True, wait=True, activity=True, routines=True)
+        first = dict(sh4_b75_pc_8c141b96=5, sh4_b75_entry_8c141b96=2, sh4_b150_retire_callback=100)
+        last = dict(holly_ticks=22_000_000, b150_retire=14_000_000, sh4_b75_pc_8c141b96=7,
+                    sh4_b150_pc_8c141b96=11, sh4_b150_entry_8c141b96=1, sh4_b150_pc_8c126df4=3)
+        report = summarize(capture(first, last, **opts))["mailbox_epochs"][7]
+        delta = report["activity_by_gap_duration"]["long_minus_near_mean_counts"]
+        bands = report["activity_by_gap_duration_and_band_ms"]
+        self.assertEqual((delta["pc_8c141b96"], delta["entry_8c141b96"], delta["pc_other"]), (13, -1, 7_000_084))
+        self.assertEqual(bands[150]["long_minus_near_mean_counts"]["pc_8c141b96"], 11)
+        for k, value in delta.items():
+            self.assertEqual(sum(bands[b]["long_minus_near_mean_counts"][k] for b in STARTS), value)
+        with self.assertRaisesRegex(ValueError, "header"):
+            summarize(capture({}, omit="sh4_b75_entry_8c141b96", **opts))
+        with self.assertRaisesRegex(ValueError, "mixed"):
+            summarize(capture({}, pcs=True, **opts))
+        for bad in (dict(sh4_b150_pc_other=23), dict(sh4_b75_entry_8c141b96=6)):
+            with self.assertRaisesRegex(ValueError, "outside PC split"):
+                summarize(capture({**first, **bad}, **opts))
+
     def test_outside_pc_sample_validation_and_coverage(self):
         opts = dict(detail=True, wait=True, activity=True, pcs=True)
         first = dict(sequence=8010, sh4_b150_retire_callback=7_000_000-8464,

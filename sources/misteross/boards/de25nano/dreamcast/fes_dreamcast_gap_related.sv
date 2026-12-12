@@ -55,10 +55,11 @@ module fes_dreamcast_gap_related #(
     wire [9:0] raw_wram_context=cpu_bus_edge ? wram_context : held_wram_context;
     logic [4:0] raw_join,prior_join;
     logic [3:0] prior_detail;
-    logic [1:0] prior_data_wait,aligned_data_wait;
+    logic [1:0] prior_data_wait;
     logic [1:0] prior_ifill,aligned_ifill;
     logic [5:0] aligned_join;
-    logic [31:0] aligned_pc;
+    logic [3:0] pc_bucket,aligned_detail;
+    gapc_city_pc city_pc(.pc(retired_pc),.bucket(pc_bucket));
     logic [4:0] mismatch;
     logic raw_join_bad,prior_join_bad,aligned_join_bad;
     gapc_wram_class join_class(.cpu_roles,.cpu_wram(cpu_wram[5:0]),.bucket(raw_join),.bad(raw_join_bad),
@@ -82,9 +83,6 @@ module fes_dreamcast_gap_related #(
         aligned_extra<=reset ? '0 : prior_extra;
         prior_join<=reset ? '0 : raw_join;
         prior_detail<=cpu_detail;
-        // The CPU registers retired_pc on COMMIT, one edge after the
-        // raw role. Delay it once to meet the second classifier stage.
-        aligned_pc<=retired_pc;
         prior_data_wait<=cpu_data_wait;
         prior_ifill<=cpu_ifill;
         aligned_ifill<=prior_ifill;
@@ -95,9 +93,11 @@ module fes_dreamcast_gap_related #(
                                    prior_join==5'd6 ? {2'b11,prior_detail} :
                                    prior_join==0 && prior_detail==1 ? 6'd2 :
                                    prior_join==0 && prior_detail==2 ? 6'd6 : {1'b0,prior_join};
-        // Only a slot that won the original core_data_wait_internal bin can
-        // contribute a child. The fourth bin accounts for the rest of the band.
-        aligned_data_wait<=!reset && prior_join==5'd6 && prior_detail==4'd6 ? prior_data_wait : 2'd3;
+        // Internal waits and outside retirements are mutually exclusive.
+        // Share their existing RAM port. Bin 3 completes the slot budget.
+        if (prior_join==5'd6 && prior_detail==4'd6) aligned_detail<={2'b0,prior_data_wait};
+        else if (prior_join==0 && prior_detail==0) aligned_detail<=pc_bucket;
+        else aligned_detail<=3;
         prior_join_bad<=!reset && raw_join_bad;
         aligned_join_bad<=!reset && prior_join_bad;
         prior_axi_context<={raw_wram_context[9:7],raw_wram_context[5:0],
@@ -141,29 +141,22 @@ module fes_dreamcast_gap_related #(
     logic join_valid,join_read,wait_valid,fill_valid;
     logic [26:0] join_word,wait_word,fill_word;
     logic [8:0] join_index;
-    wire read_wait=join_index>=192 && join_index<204;
-    wire read_fill=join_index>=204 && join_index<216;
+    wire read_wait=join_index>=192 && join_index<240;
+    wire read_fill=join_index>=240;
     fes_dreamcast_gap_bins #(.BUCKET_BITS(6),.BANDED(1)) joined(
         .clk(cpu_clk),.reset,.kick,.tick_count,.write_count,.read_ready,.band,.bucket(aligned_join),
         .read_word(join_read && join_index<192),.read_index(join_index[7:0]),
         .word_valid(join_valid),.word_count(join_word));
-    fes_dreamcast_gap_bins #(.BUCKET_BITS(2),.BANDED(1)) data_wait(
-        .clk(cpu_clk),.reset,.kick,.tick_count,.write_count,.read_ready,.band,.bucket(aligned_data_wait),
-        .read_word(join_read && read_wait),.read_index(join_index[3:0]),
+    fes_dreamcast_gap_bins #(.BUCKET_BITS(4),.BANDED(1)) wait_and_pc(
+        .clk(cpu_clk),.reset,.kick,.tick_count,.write_count,.read_ready,.band,.bucket(aligned_detail),
+        .read_word(join_read && read_wait),.read_index(join_index[5:0]),
         .word_valid(wait_valid),.word_count(wait_word));
     // A speculative fill can finish or be flushed on any CPU edge, including
     // a retirement or a data wait. Do not steal its original slot.
     fes_dreamcast_gap_bins #(.BUCKET_BITS(2),.BANDED(1)) fills(
         .clk(cpu_clk),.reset,.kick,.tick_count,.write_count,.read_ready,.band,.bucket(aligned_ifill),
-        .read_word(join_read && read_fill),.read_index(4'(join_index-9'd204)),
+        .read_word(join_read && read_fill),.read_index(4'(join_index-9'd240)),
         .word_valid(fill_valid),.word_count(fill_word));
-    logic pc_valid;
-    logic [31:0] pc_word;
-    fes_dreamcast_late_pc late_pc(
-        .clk(cpu_clk),.reset,.kick,.previous_sequence(seq[30:0]),
-        .eligible(tick_count && band==2 && aligned_join==0),.pc(aligned_pc),
-        .read_word(read_ready && join_read && join_index>=216),
-        .read_index(join_index-9'd216),.word_valid(pc_valid),.word_data(pc_word));
     logic [7:0][26:0] cpu_profile;
     fes_dreamcast_gap_cpu_profile profile(.cpu_clk,.cpu_reset(reset),.cpu_bus_edge,
         .kick,.tick_count,.published,
@@ -221,8 +214,8 @@ module fes_dreamcast_gap_related #(
         .hist_cycles(cycles),.hist_word(word_count),.hist_valid(valid),
         .hist_overlap_admit(admit_overlap),.hist_overlap_ack(ack_overlap),
         .hist_sequence(seq),.hist_read(read_word),.hist_release(release_record),.hist_index(index),
-        .join_word(pc_valid ? pc_word : {5'b0,fill_valid ? fill_word : wait_valid ? wait_word : join_word}),
-        .join_valid(join_valid || wait_valid || fill_valid || pc_valid),
+        .join_word({5'b0,fill_valid ? fill_word : wait_valid ? wait_word : join_word}),
+        .join_valid(join_valid || wait_valid || fill_valid),
         .join_read,.join_index,
         .cpu_profile,.holly_clk,.holly_reset(reset),.pair_valid,
         .pair_done_request,.pair_next_request,.pair_ticks,.select_trace,
@@ -231,50 +224,23 @@ module fes_dreamcast_gap_related #(
         .selected_index,.trace_index,.trace_value);
 endmodule
 
-// One pseudo-random position per 8192 consecutive outside retirements.
-// The selector advances per block, independent of instruction latency.
-// Send the exact population first, even if it exceeds the sample RAM.
-module fes_dreamcast_late_pc (
-    input logic clk,reset,kick,eligible,read_word,
-    input logic [30:0] previous_sequence,
+// PCR1. The SH-4 registers retired_pc on COMMIT. Classify that address
+// one edge later, with the delayed winner from that exact CPU slot.
+// Ranges are inclusive, including the RTS delay slot. Count the entry
+// separately so visits can be distinguished from more work per visit.
+module gapc_city_pc (
     input logic [31:0] pc,
-    input logic [8:0] read_index,
-    output logic word_valid,
-    output logic [31:0] word_data
+    output logic [3:0] bucket
 );
-    function automatic logic [31:0] advance(input logic [31:0] x);
-        x=x^(x<<13);
-        x=x^(x>>17);
-        return x^(x<<5);
-    endfunction
-    (* ramstyle="M20K, no_rw_check" *) logic [31:0] samples [0:255];
-    logic [26:0] population;
-    logic [31:0] random_state;
-    logic [8:0] used;
-    logic [31:0] sample_q;
-    logic header,present;
-    wire capture=eligible && !reset && !kick && !used[8] &&
-                 population[12:0]==random_state[12:0];
-    wire [7:0] address=read_index[7:0]-1'b1;
-    always_ff @(posedge clk) begin
-        if (capture) samples[used[7:0]]<=pc^32'd1;
-        if (read_word) sample_q<=samples[address];
+    always_comb begin
+        bucket=12; // any other outside retirement
+        if (pc>=32'h8c141b96 && pc<=32'h8c141c00)
+            bucket=pc==32'h8c141b96 ? 5 : 4;
+        else if (pc>=32'h8c155ab0 && pc<=32'h8c155c9e)
+            bucket=pc==32'h8c155ab0 ? 7 : 6;
+        else if (pc>=32'h8c126df4 && pc<=32'h8c1270ce)
+            bucket=pc==32'h8c126df4 ? 9 : 8;
+        else if (pc>=32'h8c1418ae && pc<=32'h8c1419a4)
+            bucket=pc==32'h8c1418ae ? 11 : 10;
     end
-    always_ff @(posedge clk) begin
-        if (reset || kick) begin
-            population<=0;
-            used<=0;
-            random_state<=advance({1'b1,previous_sequence});
-        end else if (eligible) begin
-            population<=population+1'b1;
-            if (&population[12:0]) random_state<=advance(random_state);
-            if (capture) used<=used+1'b1;
-        end
-        word_valid<=!reset && read_word;
-        header<=read_index==0;
-        present<=read_index<=used;
-    end
-    // The low valid bit distinguishes PC zero from unused RAM. Never
-    // expose stale data from a cancelled, reset or longer predecessor.
-    assign word_data=header ? 32'(population) : present ? sample_q : 0;
 endmodule

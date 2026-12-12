@@ -14,6 +14,8 @@ DETAIL_GROUPS = {"fpu_wait": "fp_", "other_cpu": "core_"}
 WAIT_NAMES = {"wait_cache_return", "wait_refill_handoff", "wait_request_setup"}
 ACTIVITY = ("retire_callback", "retire_outside", "callback_entries",
             "ifill_started", "ifill_completed", "ifill_cancelled")
+ROUTINES = ("8c141b96", "8c155ab0", "8c126df4", "8c1418ae")
+PC_COUNTS = tuple(f"{prefix}_{pc}" for pc in ROUTINES for prefix in ("pc", "entry")) + ("pc_other",)
 PC_STRIDE, PC_CAPACITY = 8192, 256
 PC_FIELDS = tuple(f"late_pc_{i}" for i in range(PC_CAPACITY))
 
@@ -62,7 +64,8 @@ def pc_report(rows):
 
 def activity_report(rows, names):
     """Events are counts, even when they coincide with another CPU owner."""
-    data = {k: [r[names.index(k)] for r in rows] for k in ACTIVITY}
+    counts = ACTIVITY + PC_COUNTS if "pc_other" in names else ACTIVITY
+    data = {k: [r[names.index(k)] for r in rows] for k in counts}
     retired = sum(data["retire_callback"]) + sum(data["retire_outside"])
     starts = sum(data["ifill_started"])
     outcomes = sum(data["ifill_completed"]) + sum(data["ifill_cancelled"])
@@ -83,7 +86,7 @@ def compare_gaps(rows, totals, names):
         groups[label] = activity_report(selected, names) if selected else {"records": 0}
     near, long = groups.values()
     if near["records"] and long["records"]:
-        delta = {k: long["mean_counts"][k] - near["mean_counts"][k] for k in ACTIVITY}
+        delta = {k: value - near["mean_counts"][k] for k, value in long["mean_counts"].items()}
         delta["retired"] = delta["retire_callback"] + delta["retire_outside"]
         groups["long_minus_near_mean_counts"] = delta
     return groups
@@ -122,6 +125,9 @@ def summarize(source):
     wait_names = {name for name in detail_names if name.startswith("wait_")}
     events = set(detail_names).intersection(ACTIVITY)
     pc_fields = {name for name in header if name.startswith("late_pc_")}
+    routines = {name for name in detail_names if name.startswith(("pc_", "entry_"))}
+    if routines and (routines != set(PC_COUNTS) or not events or pc_fields):
+        raise ValueError("incomplete or mixed GPJ2 PC range header")
     if pc_fields and (pc_fields != {"late_pc_count", *PC_FIELDS} or not events or "sequence" not in header):
         raise ValueError("incomplete GPJ2 late PC header")
     if events and (events != set(ACTIVITY) or not wait_names or "retire" not in names):
@@ -130,7 +136,8 @@ def summarize(source):
         raise ValueError("incomplete GPJ2 internal DATA_WAIT detail header")
     groups = {**DETAIL_GROUPS, **({"core_data_wait_internal": "wait_"} if wait_names else {})}
     if detail_header and (
-        len(detail_names) != 32 + len(wait_names) + len(events) or not {"fp_fsrra", "core_other"}.issubset(detail_names)
+        len(detail_names) != 32 + len(wait_names) + len(events) + len(routines)
+        or not {"fp_fsrra", "core_other"}.issubset(detail_names)
         or not DETAIL_GROUPS.keys() <= set(names)
         or any(sum(n.startswith(p) for n in detail_names) != 16 for p in DETAIL_GROUPS.values())
         or detail_header != {f"sh4_b{band}_{name}" for band in STARTS for name in detail_names}
@@ -169,6 +176,10 @@ def summarize(source):
                     inside, outside, entries, started, completed, cancelled = (parents[k] for k in ACTIVITY)
                     if inside + outside != parents["retire"] or entries > inside:
                         raise ValueError(f"GPJ2 retire split mismatch at line {reader.line_num} band {band} ms")
+                    if routines:
+                        classified = parents["pc_other"] + sum(parents[f"pc_{pc}"] for pc in ROUTINES)
+                        if classified != outside or any(parents[f"entry_{pc}"] > parents[f"pc_{pc}"] for pc in ROUTINES):
+                            raise ValueError(f"GPJ2 outside PC split mismatch at line {reader.line_num} band {band} ms")
                     balance += started - completed - cancelled
                     low, high = min(low, balance), max(high, balance)
                     if high - low > 1 or started + completed + cancelled > need:
@@ -216,6 +227,13 @@ def summarize(source):
             if events:
                 epochs[epoch]["activity_whole_gap"] = activity_report(totals, detail_names)
                 epochs[epoch]["activity_by_gap_duration"] = compare_gaps(rows, totals, detail_names)
+                if routines:
+                    # Include empty bands as zero so deltas add back to the
+                    # whole gap even if one cohort ends before a cut.
+                    epochs[epoch]["activity_by_gap_duration_and_band_ms"] = {
+                        start: compare_gaps(rows, [r[3][i] for r in rows], detail_names)
+                        for i, start in enumerate(STARTS)
+                    }
                 if pc_fields:
                     epochs[epoch]["outside_pc_after_150_ms"] = {
                         "stride": PC_STRIDE,

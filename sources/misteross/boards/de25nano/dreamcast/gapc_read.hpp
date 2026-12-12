@@ -34,28 +34,20 @@ inline constexpr unsigned core_data_wait_internal=16+6;
 inline constexpr std::array<const char*,3> data_wait_names{
     "wait_cache_return", "wait_refill_handoff", "wait_request_setup",
 };
-inline constexpr unsigned data_wait_band_words=data_wait_names.size()+1; // fourth word is the complement
+// Shared RAM per band: 3 waits, complement, 4 (non-entry, entry)
+// pairs, other outside retirements, 3 reserved zeros.
+inline constexpr unsigned detail_band_words=16;
+inline constexpr std::array<const char*,9> routine_names{
+    "pc_8c141b96", "entry_8c141b96", "pc_8c155ab0", "entry_8c155ab0",
+    "pc_8c126df4", "entry_8c126df4", "pc_8c1418ae", "entry_8c1418ae", "pc_other",
+};
 enum Activity : unsigned { Callback, Outside, Entries, FillStarted, FillCompleted, FillCancelled };
 inline constexpr std::array<const char*,6> activity_names{
     "retire_callback", "retire_outside", "callback_entries",
     "ifill_started", "ifill_completed", "ifill_cancelled",
 };
 inline constexpr unsigned fill_band_words=activity_names.size()-FillStarted+1;
-inline constexpr unsigned pc_stride=8192, pc_capacity=256;
-inline constexpr unsigned joined_stream_words=2+band_starts.size()*(joined_band_words+data_wait_band_words+fill_band_words)
-                                             +1+pc_capacity;
-// Reproduce the position chosen in the last (possibly partial) block.
-// The published sequence increments only when the interval closes.
-constexpr unsigned pc_sample_count(std::uint32_t sequence, std::uint32_t population) {
-    std::uint32_t x=(sequence-1u)|0x80000000u;
-    for (unsigned i=0;i<pc_capacity;++i) {
-        x^=x<<13;
-        x^=x>>17;
-        x^=x<<5;
-        if (i*pc_stride+(x&(pc_stride-1))>=population) return i;
-    }
-    return pc_capacity;
-}
+inline constexpr unsigned joined_stream_words=2+band_starts.size()*(joined_band_words+detail_band_words+fill_band_words);
 struct Record {
     std::uint32_t ordinal, done_request, holly_ticks, sequence, lease, dropped;
     std::array<std::uint32_t, 8> owner_cpu_slots{}; // each two slots represent one Holly edge
@@ -66,8 +58,7 @@ struct Record {
     std::array<std::array<std::uint32_t, sh4_detail_names.size()>,band_starts.size()> sh4_detail_cpu{};
     std::array<std::array<std::uint32_t, data_wait_names.size()>,band_starts.size()> data_wait_cpu{};
     std::array<std::array<std::uint32_t, activity_names.size()>,band_starts.size()> activity{};
-    unsigned late_pc_count=0;
-    std::array<std::uint32_t,pc_capacity> late_pc{};
+    std::array<std::array<std::uint32_t, routine_names.size()>,band_starts.size()> routines{};
 };
 struct ReadMisses {
     std::uint32_t no_publication=0, lost_pin=0;
@@ -231,8 +222,8 @@ template<class Mmio> void verify_aperture(Mmio& io) {
     if (io.read(0x30)!=0x47504a32)
         throw std::runtime_error("not the GPJ2 SH-4 detail aperture");
     io.write(0x2c, 0x474350b7); // unpinned capability, before acquiring the record
-    if (io.read(0x30)!=0x4c504331)
-        throw std::runtime_error("GPJ2 late PC sampling requires the unpinned LPC1 extension");
+    if (io.read(0x30)!=0x50435231)
+        throw std::runtime_error("GPJ2 PC ranges require the unpinned PCR1 extension");
 }
 template<class Mmio> std::optional<Record> poll_once(Mmio& io, ReadMisses& misses) {
     verify_aperture(io);
@@ -314,7 +305,20 @@ template<class Mmio> std::optional<Record> poll_once(Mmio& io, ReadMisses& misse
             }
             const auto need=band==2 ? remaining : std::min<std::uint64_t>(remaining,band_slots);
             const auto complement=read(0x8d);
-            invalid_bins|=internal!=r.sh4_detail_cpu[band][core_data_wait_internal] || internal+complement!=need;
+            auto& pcs=r.routines[band];
+            std::uint64_t outside=0;
+            for (unsigned i=0;i+1<pcs.size();i+=2) {
+                const auto body=read(0x8d);
+                pcs[i+1]=read(0x8d);
+                outside+=std::uint64_t(body)+pcs[i+1];
+                pcs[i]=body+pcs[i+1]; // CSV range total includes entry hits
+            }
+            pcs.back()=read(0x8d);
+            outside+=pcs.back();
+            for (unsigned i=data_wait_names.size()+1+pcs.size();i<detail_band_words;++i)
+                invalid_bins|=read(0x8d)!=0;
+            invalid_bins|=internal!=r.sh4_detail_cpu[band][core_data_wait_internal] ||
+                          outside!=r.activity[band][Outside] || internal+outside+complement!=need;
             remaining-=need;
         }
         // The I-cache has at most one outstanding fill. It may already be
@@ -337,21 +341,6 @@ template<class Mmio> std::optional<Record> poll_once(Mmio& io, ReadMisses& misse
             high=std::max(high,balance);
         }
         invalid_bins|=high-low>1;
-        const auto population=read(0x8d);
-        invalid_bins|=population!=r.activity.back()[Outside];
-        r.late_pc_count=pc_sample_count(r.sequence,population);
-        for (unsigned i=0;i<pc_capacity;++i) {
-            const auto word=read(0x8d);
-            if (i>=r.late_pc_count) {
-                invalid_bins|=word!=0;
-                continue;
-            }
-            const auto pc=word&~1u;
-            // Shared helper addresses can legitimately have another caller.
-            invalid_bins|=!(word&1) || (pc>=0x8c12cb98 && pc<=0x8c12cbb2)
-                                    || (pc>=0x8c12cbb8 && pc<=0x8c12cbbe);
-            r.late_pc[i]=pc;
-        }
         invalid_bins|=read(0x8c)!=joined_stream_words;
         const auto still_held = read(0xb3);
         r.dropped=read(0xb2);

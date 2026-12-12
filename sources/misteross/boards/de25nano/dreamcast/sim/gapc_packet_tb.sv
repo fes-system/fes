@@ -69,27 +69,25 @@ module gapc_packet_tb;
         .clk(cpu_clk),.reset(cpu_reset),.kick,.tick_count,.write_count,.read_ready,.band,.bucket(aligned_join),
         .read_word(join_read && join_index<192),.read_index(join_index[7:0]),
         .word_valid(base_valid),.word_count(join_raw_word));
-    fes_dreamcast_gap_bins #(.BUCKET_BITS(2),.BANDED(1)) wait_bins(
+    fes_dreamcast_gap_bins #(.BUCKET_BITS(4),.BANDED(1)) wait_bins(
         .clk(cpu_clk),.reset(cpu_reset),.kick,.tick_count,.write_count,.read_ready,.band,
-        .bucket(aligned_join==54 ? 2'd1 : 2'd3),
-        .read_word(join_read && join_index>=192 && join_index<204),
-        .read_index(join_index[3:0]),.word_valid(wait_valid),.word_count(wait_word));
+        .bucket(aligned_join==54 ? 4'd1 : 4'd3),
+        .read_word(join_read && join_index>=192 && join_index<240),
+        .read_index(join_index[5:0]),.word_valid(wait_valid),.word_count(wait_word));
     assert property (@(posedge cpu_clk) disable iff(cpu_reset) !hist_timeout);
     bit select_trace;
     int bad_fixture;
-    logic [26:0] late_outside;
-    // Independent one-cycle response for fills and sample population. The real
+    // Independent one-cycle response for fills. The real
     // simultaneous event histogram is exercised by gapc_join_tb.
     always_ff @(posedge cpu_clk) begin
-        fill_valid<=!cpu_reset && join_read && join_index>=204;
+        fill_valid<=!cpu_reset && join_read && join_index>=240;
         if (join_read) begin
-            if (join_index==129) late_outside<=join_raw_word;
             case (join_index)
-                204: fill_word<=hist_cycles<27'(BAND) ? hist_cycles : 27'(BAND);
-                208: fill_word<=hist_cycles<=27'(BAND) ? 0 :
+                240: fill_word<=hist_cycles<27'(BAND) ? hist_cycles : 27'(BAND);
+                244: fill_word<=hist_cycles<=27'(BAND) ? 0 :
                     hist_cycles<27'(2*BAND) ? hist_cycles-27'(BAND) : 27'(BAND);
-                212: fill_word<=hist_cycles<=27'(2*BAND) ? 0 : hist_cycles-27'(2*BAND);
-                216: fill_word<=late_outside+27'(bad_fixture==8);
+                248: fill_word<=hist_cycles<=27'(2*BAND) ? 0 : hist_cycles-27'(2*BAND);
+                251: fill_word<=27'(bad_fixture==8); // last word must enter the sum
                 default: fill_word<=0;
             endcase
         end
@@ -130,7 +128,7 @@ module gapc_packet_tb;
 
     bit measuring;
     int samples, owners[8], profile_words[16];
-    int joined_words[473];
+    int joined_words[252];
     int total_slots,physical_edges;
     logic [31:0] old_first;
     function automatic int priority_class;
@@ -160,8 +158,8 @@ module gapc_packet_tb;
             int expected_band;
             expected_band=samples>=2*BAND ? 2 : samples>=BAND ? 1 : 0;
             joined_words[64*expected_band+int'(raw_join)]++;
-            joined_words[192+4*expected_band+(raw_join==54 ? 1 : 3)]++;
-            joined_words[204+4*expected_band]++;
+            joined_words[192+16*expected_band+(raw_join==54 ? 1 : 3)]++;
+            joined_words[240+4*expected_band]++;
             samples++;
             owners[raw_bucket]++;
             begin logic [2:0] slot; slot=3'(priority_class()); profile_words[{1'b0,slot}]++; end
@@ -230,13 +228,12 @@ module gapc_packet_tb;
         end
         select_slot(8'h8c); #1ps; assert(trace_value==0);
         repeat(2) begin select_slot(8'h8d); #1ps; assert(trace_value==0); end
-        joined_words[216]=joined_words[128];
         foreach(joined_words[i]) begin
             select_slot(8'h8d);
             #1ps;
             assert(trace_value==32'(joined_words[i])) else $fatal(1,"joined band/bucket %0d",i);
         end
-        select_slot(8'h8c); #1ps; assert(trace_value==475);
+        select_slot(8'h8c); #1ps; assert(trace_value==254);
         select_slot(8'hb3);
         #1ps;
         assert(trace_value==lease);
