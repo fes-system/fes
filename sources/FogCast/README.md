@@ -73,9 +73,10 @@ and content selection; the MiSTer is a small, directly controlled target.
   configured entries. It refreshes the library and preserves ordinary launch
   checks.
 
-  Home and first-run setup include the ZX81 and Spectrum families, Atari ST,
-  Commodore 64, PC/XT and PC 386. Both PCs use the shared system workbench
-  for installed packages and saved disk selections. A writable PC/XT title
+  Home includes the ZX81 and Spectrum families, Atari ST, Commodore 64, PC/XT
+  and PC 386; first-run setup lists whatever machines the kit has installed.
+  Both PCs use the shared system workbench for installed packages and saved
+  disk selections. A writable PC/XT title
   starts from its own 360 KiB disk or, without one, the FreeDOS boot disk the
   host bundles; a format-2 package carries its BIOS in the bitstream, and the
   DE25 format-3 package is a firmware upload that sends the start disk

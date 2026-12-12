@@ -1318,7 +1318,7 @@ func TestSettingsFoldersDefersRoomResumeThroughUnchangedPatchScanFallback(t *tes
 	close(releaseScan)
 	waitFor(t, app, "setup-folders shows fallback scan results", func(s Snapshot) bool {
 		return !s.Settings.Open && s.Room.Open && s.Room.ID == "example.setup-folders" &&
-			roomTextHas(s, "Scan results") && roomTextHas(s, "23 games")
+			roomTextHas(s, "SCAN RESULTS") && roomTextHas(s, "23 games")
 	})
 }
 
@@ -1627,9 +1627,11 @@ func TestSetupFoldersRowSelectFocusesMatchingFamilyInSettings(t *testing.T) {
 		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "Scan 2 folders")
 	})
 
-	// Up moves onto the last row (pcxt); Up again focuses Commodore 64 (c64).
-	app.HandleCommand(CmdUp, time.Now())
-	app.HandleCommand(CmdUp, time.Now())
+	// Rows with a suggestion come first, so Up past the top row focuses
+	// Commodore 64 (c64), the first of them.
+	for i := 0; i < 24; i++ {
+		app.HandleCommand(CmdUp, time.Now())
+	}
 	waitFor(t, app, "C64 row focused", func(s Snapshot) bool {
 		return s.Room.Destination.Kind == rooms.KindAction &&
 			s.Room.Destination.LauncherAction == "games_folders" &&

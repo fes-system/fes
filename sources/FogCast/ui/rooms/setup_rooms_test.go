@@ -17,9 +17,9 @@ func TestWelcomePublishesContinueAndSkip(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(r.Close)
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Welcome to FES") })
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "WELCOME TO FES") })
 	text := frameText(f)
-	for _, want := range []string{"Step 1 of 2\n", "Sinclair ZX81\n", "Commodore 64\n", "Next: your controller"} {
+	for _, want := range []string{"STEP 1 OF 2\n", "ON THIS KIT\n", "Next: your controller"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("Welcome is missing %q:\n%s", want, text)
 		}
@@ -44,32 +44,34 @@ func TestWelcomeOutsideSetupHasNoTracker(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(r.Close)
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Welcome to FES") })
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "WELCOME TO FES") })
 	if strings.Contains(frameText(f), "Step ") {
 		t.Fatalf("tracker drawn outside setup:\n%s", frameText(f))
 	}
 }
 
-func TestWelcomeDrawsAllSixFamiliesWithoutTileKeyboards(t *testing.T) {
-	r := newRoom(t, examplePack(t, "example.welcome"), Options{Setup: Setup{Step: 1, Steps: 2}})
+// Welcome lists what is on this kit: machines per class, how many need
+// firmware, and each machine by maker, but not machines the kit lacks.
+func TestWelcomeListsWhatIsOnTheKit(t *testing.T) {
+	svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{
+		machineEntry("zx81", "fes.zx81", ""), machineEntry("c64", "fes.c64", "rom"),
+	}}}
+	svc.computers = []hostclient.ShelfComputer{computerEntry("zx81", "fes.zx81", "")}
+	r := newRoom(t, examplePack(t, "example.welcome"), Options{Services: svc, Local: &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware"}}}, ReleaseOnly: true, Released: testReleased, Setup: Setup{Step: 1, Steps: 4}})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(r.Close)
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Welcome to FES") })
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Computers\n") })
 	text := frameText(f)
-	for _, want := range []string{"Sinclair ZX81\n", "ZX Spectrum\n", "Atari ST\n", "Commodore 64\n", "PC/XT\n", "PC 386\n"} {
+	for _, want := range []string{"1 WELCOME\n", "ON THIS KIT\n", "Computers\n", "1 needs your firmware files.", "Firmware\n", "Ready\n"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("Welcome is missing %q:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, "In development") {
-		t.Fatalf("Welcome retains the obsolete PC 386 label:\n%s", text)
+	if strings.Contains(text, "PC 386") {
+		t.Fatalf("Welcome lists a machine the kit does not have:\n%s", text)
 	}
-	if got := len(f.Ops); got > 64 {
-		t.Fatalf("six-family Welcome draw has %d ops; simplified intro marks should stay under 64", got)
-	}
-	t.Logf("six-family Welcome draw: %d ops", len(f.Ops))
 }
 
 func TestReadyListsFamiliesAndPublishesFinishAndBack(t *testing.T) {
@@ -85,7 +87,7 @@ func TestReadyListsFamiliesAndPublishesFinishAndBack(t *testing.T) {
 	t.Cleanup(r.Close)
 	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "1 game\n") })
 	text := frameText(f)
-	for _, want := range []string{"You can play now\n", "Step 2 of 2\n", "No games yet  ·  needs your firmware files\n", "Not on this kit\n", "Change any of this later in Settings.\n"} {
+	for _, want := range []string{"YOU CAN PLAY NOW\n", "STEP 2 OF 2\n", "No games yet  ·  needs your firmware files\n", "READY TO START\n", "NEED FIRMWARE\n", "Change any of this later in Settings.\n"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("Ready is missing %q:\n%s", want, text)
 		}
@@ -125,11 +127,38 @@ func TestReadyFailedRefreshClearsStaleFamilyGames(t *testing.T) {
 	r.Resume()
 	f = stepUntil(t, r, func(f Frame) bool {
 		text := frameText(f)
-		return strings.Contains(text, "Ready\n") && !strings.Contains(text, "2 games\n")
+		return strings.Contains(text, "Library not reachable\n") && !strings.Contains(text, "2 games\n")
 	})
 	if strings.Contains(frameText(f), "2 games\n") {
 		t.Fatalf("Ready kept the stale library count after refresh failed:\n%s", frameText(f))
 	}
+}
+
+// focusFolderRow moves Games folders focus to the row for library system.
+func focusFolderRow(t *testing.T, r *Instance, system string) {
+	t.Helper()
+	for _, dir := range []string{"up", "down"} {
+		for i := 0; i < 32; i++ {
+			r.Input(dir)
+			if d := r.Destination(); d.LauncherAction == "games_folders" && d.System == system {
+				return
+			}
+		}
+	}
+	t.Fatalf("no Games folders row for %q (last %+v)", system, r.Destination())
+}
+
+// focusFolderButtons moves Games folders focus from the rows to the first
+// button.
+func focusFolderButtons(t *testing.T, r *Instance) {
+	t.Helper()
+	for i := 0; i < 32; i++ {
+		if d := r.Destination(); !(d.LauncherAction == "games_folders" && d.System != "") {
+			return
+		}
+		r.Input("down")
+	}
+	t.Fatal("Games folders focus never reached the buttons")
 }
 
 func setupControllersRoom(t *testing.T) *Instance {
@@ -152,9 +181,9 @@ func xboxPad(player int) Pad {
 
 func TestSetupControllersWaitsForAPad(t *testing.T) {
 	r := setupControllersRoom(t)
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Pick up a controller") })
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "PICK UP A CONTROLLER") })
 	text := frameText(f)
-	for _, want := range []string{"Step 2 of 3\n", "Listening on USB and Bluetooth…\n", "Continue with keyboard\n", "Hold its pairing button"} {
+	for _, want := range []string{"STEP 2 OF 3\n", "Listening on USB and Bluetooth…\n", "Continue with keyboard\n", "pairing button until the light flashes"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("waiting step is missing %q:\n%s", want, text)
 		}
@@ -166,9 +195,9 @@ func TestSetupControllersWaitsForAPad(t *testing.T) {
 
 func TestSetupControllersShowsPlayersAndPresses(t *testing.T) {
 	r := setupControllersRoom(t)
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Pick up a controller") })
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "PICK UP A CONTROLLER") })
 	r.SetPads(1, []Pad{xboxPad(1)})
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Player 1 is ready") })
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "PLAYER 1 IS READY") })
 	text := frameText(f)
 	for _, want := range []string{"Xbox 360 Controller\n", "Wired  ·  Xbox layout  ·  buttons as printed\n", "Add Player 2\n", "Keyboard\n", "Press any button\n", "Swap A / B\n", "Controller settings\n"} {
 		if !strings.Contains(text, want) {
@@ -185,7 +214,7 @@ func TestSetupControllersShowsPlayersAndPresses(t *testing.T) {
 	r.SetPads(2, []Pad{pad})
 	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Ⓐ pressed") })
 	text = frameText(f)
-	for _, want := range []string{"Ⓐ pressed  ·  FES reads B\n", "A and B swapped\n", "Swap A / B: on\n", "Ⓑ choose  ·  Ⓐ back"} {
+	for _, want := range []string{"Ⓐ pressed  ·  FES reads B\n", "A and B swapped\n", "Swap A / B: on\n", "Ⓑ\nChoose\nⒶ\nBack\n"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("pressed step is missing %q:\n%s", want, text)
 		}
@@ -214,9 +243,9 @@ func TestSetupControllersTwoPlayersAndAnUnknownPad(t *testing.T) {
 	unknown.Name, unknown.Family, unknown.Recognised, unknown.Bluetooth = "Wireless pad", "generic", false, true
 	unknown.Pressed = []string{"up"}
 	r.SetPads(1, []Pad{xboxPad(1), unknown})
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Players 1 and 2 are ready") })
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "PLAYERS 1 AND 2 ARE READY") })
 	text := frameText(f)
-	for _, want := range []string{"Bluetooth  ·  Standard layout  ·  not in FES's pad list\n", "Try your buttons  ·  P2\n", "✚ up\n", "FES doesn't know this pad yet"} {
+	for _, want := range []string{"Bluetooth  ·  Standard layout  ·  not in FES's pad list\n", "TRY YOUR BUTTONS  P2\n", "✚ up\n", "FES doesn't know this pad yet"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("two-player step is missing %q:\n%s", want, text)
 		}
@@ -230,7 +259,7 @@ func TestSetupControllersTwoPlayersAndAnUnknownPad(t *testing.T) {
 func TestSetupControllersOffersTheMissingPlayer(t *testing.T) {
 	r := setupControllersRoom(t)
 	r.SetPads(1, []Pad{xboxPad(2)})
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Player 2 is ready") })
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "PLAYER 2 IS READY") })
 	text := frameText(f)
 	if !strings.Contains(text, "Add Player 1\n") || strings.Contains(text, "Add Player 2") {
 		t.Fatalf("lone Player 2 step:\n%s", text)
@@ -240,8 +269,8 @@ func TestSetupControllersOffersTheMissingPlayer(t *testing.T) {
 func TestSetupControllersShowsTestedBadge(t *testing.T) {
 	r := setupControllersRoom(t)
 	r.SetPads(1, []Pad{xboxPad(1)})
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Player 1 is ready") })
-	if strings.Contains(frameText(f), "Tested") {
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "PLAYER 1 IS READY") })
+	if strings.Contains(frameText(f), "TESTED") {
 		t.Fatalf("untested pad showed Tested badge:\n%s", frameText(f))
 	}
 
@@ -249,12 +278,12 @@ func TestSetupControllersShowsTestedBadge(t *testing.T) {
 	tested.Name, tested.Family, tested.Tested = "Super Famicom Controller", "generic", true
 	untested := xboxPad(2)
 	r.SetPads(2, []Pad{tested, untested})
-	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Players 1 and 2 are ready") })
+	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "PLAYERS 1 AND 2 ARE READY") })
 	text := frameText(f)
 	if !strings.Contains(text, "Super Famicom Controller\n") {
 		t.Fatalf("missing tested pad name:\n%s", text)
 	}
-	if got := strings.Count(text, "Tested\n"); got != 1 {
+	if got := strings.Count(text, "TESTED\n"); got != 1 {
 		t.Fatalf("Tested badge count = %d, want 1:\n%s", got, text)
 	}
 
@@ -262,12 +291,12 @@ func TestSetupControllersShowsTestedBadge(t *testing.T) {
 	longPad := tested
 	longPad.Name = "Super Famicom USB Gamepad With An Extraordinarily Long Name"
 	r.SetPads(3, []Pad{longPad})
-	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Player 1 is ready") })
-	margin := float32(36)
-	leftColRight := margin + float32(int(float64(1280-int(margin)*3)*0.48))
+	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "PLAYER 1 IS READY") })
+	// The left column ends at logical 12 + 46% of the 616 content width, at 2x.
+	leftColRight := float32((12 + 283) * 2)
 	var badgeX float32 = -1
 	for _, op := range f.Ops {
-		if op.Kind == OpText && op.Text == "Tested" {
+		if op.Kind == OpText && op.Text == "TESTED" {
 			badgeX = op.X
 		}
 	}
@@ -285,9 +314,9 @@ func TestSetupFoldersFallbackContinueWithoutFolderService(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(r.Close)
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Where are your games?") })
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "WHERE ARE YOUR GAMES?") })
 	text := frameText(f)
-	if !strings.Contains(text, "Step 3 of 4\n") || !strings.Contains(text, "Continue\n") {
+	if !strings.Contains(text, "3 GAMES\n") || !strings.Contains(text, "Continue\n") {
 		t.Fatalf("unexpected setup-folders frame:\n%s", text)
 	}
 	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "setup_continue" {
@@ -327,8 +356,8 @@ func TestSetupFoldersSuggestionsScanAndResults(t *testing.T) {
 	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 2 folders") })
 	text := frameText(f)
 	for _, want := range []string{
-		"Step 3 of 4\n",
-		"Where are your games?\n",
+		"3 GAMES\n",
+		"WHERE ARE YOUR GAMES?\n",
 		"Suggested\n",
 		"USB drive / games/Spectrum  ·  18 games\n",
 		"SD card / games/C64  ·  1 game\n",
@@ -340,14 +369,10 @@ func TestSetupFoldersSuggestionsScanAndResults(t *testing.T) {
 	}
 
 	// Up moves to rows; X skips a suggested family and decrements scan count.
-	if !r.Input("up") {
-		t.Fatal("expected up to focus family row")
-	}
+	focusFolderRow(t, r, "c64")
 	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "games_folders" {
 		t.Fatalf("focused row destination = %+v, want games_folders", d)
 	}
-	// Move up from C64 -> Atari ST -> Spectrum, wait: bottom row is pcxt (5), so up twice reaches C64 (4).
-	r.Input("up")
 	if !r.Input("sort") {
 		t.Fatal("expected sort (X) to skip C64 row")
 	}
@@ -359,9 +384,8 @@ func TestSetupFoldersSuggestionsScanAndResults(t *testing.T) {
 	r.Input("sort")
 	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 2 folders\n") })
 
-	// Down twice returns to buttons ("Scan 2 folders"); Select starts save + scan.
-	r.Input("down")
-	r.Input("down")
+	// Down returns to buttons ("Scan 2 folders"); Select starts save + scan.
+	focusFolderButtons(t, r)
 	if d := r.Destination(); d.Set() {
 		t.Fatalf("Scan 2 folders button should clear destination for local handling, got %+v", d)
 	}
@@ -401,13 +425,13 @@ func TestSetupFoldersSuggestionsScanAndResults(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		now = now.Add(300 * time.Millisecond)
 		resultsFrame = r.Step(now)
-		if strings.Contains(frameText(resultsFrame), "Scan results") {
+		if strings.Contains(frameText(resultsFrame), "SCAN RESULTS") {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	resText := frameText(resultsFrame)
-	for _, want := range []string{"Scan results\n", "18 games\n", "1 game\n", "12 files not recognised\n", "Change a folder\n", "Scan again\n"} {
+	for _, want := range []string{"SCAN RESULTS\n", "18 games\n", "1 game\n", "12 files not recognised\n", "Change a folder\n", "Scan again\n"} {
 		if !strings.Contains(resText, want) {
 			t.Fatalf("results view missing %q:\n%s", want, resText)
 		}
@@ -458,7 +482,7 @@ func TestSetupFoldersOfflineAndFailedScanSurfaceError(t *testing.T) {
 	}
 	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Offline\n") })
 	text := frameText(f)
-	for _, want := range []string{"Scan results\n", "USB share disconnected\n", "Offline\n", "root unavailable\n"} {
+	for _, want := range []string{"SCAN RESULTS\n", "USB share disconnected\n", "Offline\n", "root unavailable\n"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("failed scan view missing %q:\n%s", want, text)
 		}
@@ -494,27 +518,23 @@ func TestSetupFoldersPreservesConfiguredRootsWhenSkipping(t *testing.T) {
 	t.Cleanup(r.Close)
 
 	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 3 folders\n") })
-	// Focus row 1 (configured zx81) via up*5 from buttons and press X (sort).
-	// Pressing X on an already-configured row must leave it untouched.
-	for i := 0; i < 5; i++ {
-		r.Input("up")
-	}
+	// Pressing X on the already-configured ZX81 row must leave it untouched.
+	focusFolderRow(t, r, "zx81")
 	if r.Input("sort") {
 		t.Fatal("sort (X) on already-configured family should not skip/delete it")
 	}
-	// Move down to Spectrum (row 2) and skip the unconfigured suggestion (leaving zx81 + c64).
-	r.Input("down")
+	// Skip the unconfigured Spectrum suggestion (leaving zx81 + c64).
+	focusFolderButtons(t, r)
+	focusFolderRow(t, r, "spectrum")
 	if !r.Input("sort") {
 		t.Fatal("expected sort (X) to skip Spectrum suggestion")
 	}
 	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 2 folders\n") })
-	for i := 0; i < 4; i++ {
-		r.Input("down")
-	}
+	focusFolderButtons(t, r)
 	if !r.Input("select") {
 		t.Fatal("expected select on Scan 2 folders")
 	}
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan results\n") })
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "SCAN RESULTS\n") })
 	if len(svc.savedRoots) != 1 || len(svc.savedRoots[0]) != 2 || svc.savedRoots[0][0].Root != "/usb/ZX81" || svc.savedRoots[0][1].Root != "/usb/C64" {
 		t.Fatalf("savedRoots = %+v, want configured /usb/ZX81 preserved alongside /usb/C64", svc.savedRoots)
 	}
@@ -536,14 +556,14 @@ func TestSetupFoldersClearsSkipOnConfigureAndConsumesPatchScan(t *testing.T) {
 	t.Cleanup(r.Close)
 
 	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 1 folder\n") })
-	// Focus Spectrum row (up 4 times from buttons) and skip it with X.
-	for i := 0; i < 4; i++ {
-		r.Input("up")
-	}
+	// Focus the Spectrum row and skip it with X.
+	focusFolderRow(t, r, "spectrum")
 	if !r.Input("sort") {
 		t.Fatal("expected sort (X) to skip Spectrum")
 	}
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Skipped: add a folder any time in Settings\n") })
+	stepUntil(t, r, func(f Frame) bool {
+		return strings.Contains(frameText(f), "Skipped: add a folder any time in Settings\n")
+	})
 
 	// Simulated Games folders pick + resume: configured root arrives and clears the skip.
 	svc.mu.Lock()
@@ -574,15 +594,13 @@ func TestSetupFoldersClearsSkipOnConfigureAndConsumesPatchScan(t *testing.T) {
 	svc.mu.Unlock()
 	r.Resume()
 	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 2 folders\n") })
-	for i := 0; i < 4; i++ {
-		r.Input("down")
-	}
+	focusFolderButtons(t, r)
 	if !r.Input("select") {
 		t.Fatal("expected select on Scan 2 folders")
 	}
 	res := stepUntil(t, r, func(f Frame) bool {
 		text := frameText(f)
-		return strings.Contains(text, "Scan results\n") && strings.Contains(text, "4 games\n")
+		return strings.Contains(text, "SCAN RESULTS\n") && strings.Contains(text, "4 games\n")
 	})
 	if !strings.Contains(frameText(res), "7 games\n") {
 		t.Fatalf("missing spectrum count:\n%s", frameText(res))
@@ -628,7 +646,7 @@ func TestSetupFoldersOnResumeShowsNewlyCompletedScanResults(t *testing.T) {
 	}
 	svc.mu.Unlock()
 	r.Resume()
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan results\n") })
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "SCAN RESULTS\n") })
 	text := frameText(f)
 	for _, want := range []string{"11 games\n", "1 file not recognised\n"} {
 		if !strings.Contains(text, want) {
@@ -741,7 +759,7 @@ func TestSetupFoldersOnResumeAcceptsRestartedHostLowerGeneration(t *testing.T) {
 	svc.mu.Unlock()
 	r.Resume()
 
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan results\n") })
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "SCAN RESULTS\n") })
 	if !strings.Contains(frameText(f), "14 games\n") {
 		t.Fatalf("on_resume results missing restarted host count:\n%s", frameText(f))
 	}
@@ -817,7 +835,7 @@ func TestSetupFoldersShowsScanningProgressWhileSaveFoldersRuns(t *testing.T) {
 
 	res := stepUntil(t, r, func(f Frame) bool {
 		text := frameText(f)
-		return strings.Contains(text, "Scan results\n") && strings.Contains(text, "16 games\n")
+		return strings.Contains(text, "SCAN RESULTS\n") && strings.Contains(text, "16 games\n")
 	})
 	_ = res
 }

@@ -219,6 +219,13 @@ function M.games(f)
   return count_line(n, capped[f.id])
 end
 
+-- The family's number of titles and whether the count is capped, or nil
+-- while the library is unknown.
+function M.title_count(f)
+  if not titles or not known[f.id] then return nil end
+  return titles[f.id] or 0, capped[f.id] == true
+end
+
 -- "4 models: ZX81, ZX80, TS1000, TS1500", or the one model's name.
 function M.models_line(f)
   if f.models_line then return f.models_line end
@@ -837,7 +844,8 @@ function M.plain_mark(f, x, y, w, h, min_size)
   gfx.rect(x, y, w, h, art.ground)
   local size = math.max(min_size or 20, math.min(math.floor(h * 0.55), math.floor(w / (#art.mark * 0.62 + 0.5))))
   local tw, th = M.measure(art.mark, size, true)
-  M.text(art.mark, x + (w - tw) / 2, y + (h - th) / 2, size, true, FALLBACK_INK)
+  -- A theme's own grounds can be dark, so the mark takes an ink that reads.
+  M.text(art.mark, x + (w - tw) / 2, y + (h - th) / 2, size, true, M.ink(FALLBACK_INK, art.ground))
 end
 
 -- The shared state chip: Ready filled, Unavailable a raised plate with a
