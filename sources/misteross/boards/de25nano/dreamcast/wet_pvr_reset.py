@@ -108,6 +108,11 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+# The two large TimeQuest censuses may exceed ten minutes on the
+# second Pro builder. Keep the report sets and the enclosing job cap.
+ROAD_QUERY_SECONDS = 1500
+
+
 def road_fit(fit):
     from boards.de25nano.dreamcast.wet_routes_signoff import city_record, ROAD_RECORD
     return city_record(fit)==ROAD_RECORD
@@ -429,7 +434,7 @@ def _collect_folded(directory, project_copy, output, tool, bindings, selected):
     for command, logname, workdir in ((sta_argv, 'native.log', None), (eda_argv, 'eda.log', eda/PROJECT)):
         with (output/logname).open('xb') as log:
             subprocess.run(command, cwd=workdir, stdout=log, stderr=subprocess.STDOUT, check=True,
-                           timeout=900 if road and logname=='native.log' else 600)
+                           timeout=ROAD_QUERY_SECONDS if road and logname=='native.log' else 600)
     return _folded_receipt(directory, project_copy, output, tool, selected, has_receipt=False)
 
 

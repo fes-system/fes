@@ -3420,7 +3420,8 @@ def collect(directory, review, quartus_sta):
         # Keep every corner and both path directions even when a denser
         # fit reports many more endpoints. The managed job still has its
         # own cap in addition to this bounded STA subprocess.
-        subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=600)
+        seconds = wet_pvr_reset.ROAD_QUERY_SECONDS if wet_pvr_reset.road_fit(fit) else 600
+        subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=seconds)
     require(bindings(directory) == fit and a.sha(tool) == digest, 'fit or tool changed during review')
     receipt = {'bindings': fit, 'tool_sha256': digest, 'command': command,
                'reports_sha256': {name: a.sha(reports / name) for name in
