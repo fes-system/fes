@@ -88,6 +88,30 @@ func (v *Volume) AttachWritableMount(prefix string, sub WritableMount) error {
 	return nil
 }
 
+// ReplaceWritableMount attaches or replaces a writable secondary mount under
+// prefix (for example after expanding or creating FESDATA3 in place).
+func (v *Volume) ReplaceWritableMount(prefix string, sub WritableMount) error {
+	if v == nil || v.Volume == nil {
+		return fmt.Errorf("storage policy: missing checked volume")
+	}
+	if sub == nil || validateMountPrefix(prefix) != nil {
+		return fmt.Errorf("storage policy: invalid writable mount %q", prefix)
+	}
+	if ro, ok := sub.(interface{ Writable() bool }); ok && !ro.Writable() {
+		return fmt.Errorf("%w: %s", block.ErrReadOnly, prefix)
+	}
+	v.mountMu.Lock()
+	defer v.mountMu.Unlock()
+	if _, exists := v.readOnlyMounts[prefix]; exists {
+		return fmt.Errorf("storage policy: mount %q is read-only", prefix)
+	}
+	if v.writableMounts == nil {
+		v.writableMounts = make(map[string]WritableMount)
+	}
+	v.writableMounts[prefix] = sub
+	return nil
+}
+
 func (v *Volume) copyMountsTo(dst *Volume) {
 	if v == nil || dst == nil {
 		return
