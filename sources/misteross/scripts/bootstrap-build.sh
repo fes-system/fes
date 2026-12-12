@@ -40,6 +40,11 @@ HIP_ARCHITECTURES="${FES_TOOLCHAIN_HIP_ARCHITECTURES:-gfx1100;gfx1201}"
 # Native sm_86 code avoids PTX JIT, which fails when the NVIDIA driver is
 # older than the CUDA toolkit.
 CUDA_ARCHITECTURES="${FES_TOOLCHAIN_CUDA_ARCHITECTURES:-86}"
+# Yosys's netlist output (wire numbering and its banner) depends on the
+# compiler that built it, so every host builds it with GCC 14 by name rather
+# than the host's default cc/c++. The seals compare netlists across hosts.
+YOSYS_CC=gcc-14
+YOSYS_CXX=g++-14
 CACHE_HELPER="$SCRIPT_DIR/toolchain_cache.py"
 CACHE_ENABLED=0
 CACHE_ROOT_REQUEST="${FES_TOOLCHAIN_CACHE_ROOT:-}"
@@ -90,7 +95,7 @@ fi
 
 # SRC_ROOT, BUILD_ROOT and INSTALL_ROOT stay writable: the shared cache points
 # them at each tool's own install directory in turn.
-readonly SCRIPT_DIR OPEN_MISTER_ROOT LOCKFILE PYTHON TOOLCHAIN_ROOT TOOLCHAIN_LOCK_PATH JOBS GPU_ROUTER HIP_ARCHITECTURES CUDA_ARCHITECTURES CACHE_HELPER CACHE_ENABLED CACHE_ROOT_REQUEST CACHE_MAX_GB_REQUEST CACHE_TOOL_KEY CACHE_TOOL_DIRECTORY CACHE_TOOL_LOCK INHERITED_TOOLCHAIN_ROOT INHERITED_TOOLCHAIN_INSTALL INHERITED_TOOLCHAIN_BUILD INHERITED_ROCM_PATH INHERITED_HIPCC INHERITED_CUDA_HOME INHERITED_CUDACXX INHERITED_CUDA_PATH
+readonly SCRIPT_DIR OPEN_MISTER_ROOT LOCKFILE PYTHON TOOLCHAIN_ROOT TOOLCHAIN_LOCK_PATH JOBS GPU_ROUTER HIP_ARCHITECTURES CUDA_ARCHITECTURES YOSYS_CC YOSYS_CXX CACHE_HELPER CACHE_ENABLED CACHE_ROOT_REQUEST CACHE_MAX_GB_REQUEST CACHE_TOOL_KEY CACHE_TOOL_DIRECTORY CACHE_TOOL_LOCK INHERITED_TOOLCHAIN_ROOT INHERITED_TOOLCHAIN_INSTALL INHERITED_TOOLCHAIN_BUILD INHERITED_ROCM_PATH INHERITED_HIPCC INHERITED_CUDA_HOME INHERITED_CUDACXX INHERITED_CUDA_PATH
 
 TOOLS=(yosys mistral nextpnr verilator openfpgaloader)
 declare -A REPO COMMIT ORDER
@@ -295,6 +300,8 @@ check_prereqs() {
     check_command git git
     check_command cc build-essential
     check_command c++ build-essential
+    check_command "$YOSYS_CC" gcc-14
+    check_command "$YOSYS_CXX" g++-14
     check_command cmake cmake
     check_command ninja ninja-build
     check_command make make
@@ -327,7 +334,7 @@ check_prereqs() {
 
     printf '\nPrerequisites: missing capabilities detected; no package manager was run.\n'
     printf 'Debian/Ubuntu suggestion (review before running):\n'
-    printf '  sudo apt-get install build-essential git cmake ninja-build python3-dev '
+    printf '  sudo apt-get install build-essential gcc-14 g++-14 git cmake ninja-build python3-dev '
     printf 'libboost-dev libboost-program-options-dev libboost-iostreams-dev libboost-thread-dev '
     printf 'libeigen3-dev libffi-dev libreadline-dev tcl-dev zlib1g-dev '
     printf 'liblzma-dev libusb-1.0-0-dev libftdi1-dev pkg-config autoconf flex bison help2man perl\n'
@@ -533,8 +540,10 @@ artifact_verified() {
 build_yosys() {
     local source_dir="$SRC_ROOT/yosys"
     if [[ -f "$source_dir/Makefile" ]]; then
-        run_logged yosys make -C "$source_dir" PREFIX="$INSTALL_ROOT" -j"$JOBS"
-        run_logged yosys make -C "$source_dir" PREFIX="$INSTALL_ROOT" install
+        run_logged yosys make -C "$source_dir" PREFIX="$INSTALL_ROOT" \
+            CC="$YOSYS_CC" CXX="$YOSYS_CXX" -j"$JOBS"
+        run_logged yosys make -C "$source_dir" PREFIX="$INSTALL_ROOT" \
+            CC="$YOSYS_CC" CXX="$YOSYS_CXX" install
     else
         # The locked 2026-08-26 Yosys commit has moved to its CMake build
         # surface and ships no Makefile. Keep the upstream Makefile path for
@@ -542,6 +551,7 @@ build_yosys() {
         printf 'Yosys pin has no Makefile; using its CMake build surface\n' | tee -a "$BUILD_ROOT/yosys/build.log"
         run_logged yosys cmake -S "$source_dir" -B "$BUILD_ROOT/yosys" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$INSTALL_ROOT" \
+            -DCMAKE_C_COMPILER="$YOSYS_CC" -DCMAKE_CXX_COMPILER="$YOSYS_CXX" \
             -DYOSYS_ENABLE_UNIT_TESTS=OFF -DYOSYS_ENABLE_FUNCTIONAL_TESTS=OFF
         run_logged yosys ninja -C "$BUILD_ROOT/yosys" -j"$JOBS"
         run_logged yosys cmake --install "$BUILD_ROOT/yosys"
@@ -656,7 +666,7 @@ prepare_shared_build_environment() {
     while IFS= read -r name; do
         case "$name" in
             PATH|HOME|USER|LOGNAME|TMPDIR|SHELL|TERM|LANG|LC_ALL|TZ) ;;
-            SCRIPT_DIR|OPEN_MISTER_ROOT|LOCKFILE|PYTHON|TOOLCHAIN_ROOT|TOOLCHAIN_LOCK_PATH|SRC_ROOT|BUILD_ROOT|INSTALL_ROOT|JOBS|GPU_ROUTER|HIP_ARCHITECTURES|CUDA_ARCHITECTURES|CACHE_HELPER|CACHE_ENABLED|CACHE_ROOT_REQUEST|CACHE_MAX_GB_REQUEST|CACHE_LOCK_FD|INHERITED_TOOLCHAIN_ROOT|INHERITED_TOOLCHAIN_INSTALL|INHERITED_TOOLCHAIN_BUILD)
+            SCRIPT_DIR|OPEN_MISTER_ROOT|LOCKFILE|PYTHON|TOOLCHAIN_ROOT|TOOLCHAIN_LOCK_PATH|SRC_ROOT|BUILD_ROOT|INSTALL_ROOT|JOBS|GPU_ROUTER|HIP_ARCHITECTURES|CUDA_ARCHITECTURES|YOSYS_CC|YOSYS_CXX|CACHE_HELPER|CACHE_ENABLED|CACHE_ROOT_REQUEST|CACHE_MAX_GB_REQUEST|CACHE_LOCK_FD|INHERITED_TOOLCHAIN_ROOT|INHERITED_TOOLCHAIN_INSTALL|INHERITED_TOOLCHAIN_BUILD)
                 # These are shell-only bootstrap state.  Keep their values for
                 # the functions above, but remove any inherited export bit.
                 export -n "$name"
