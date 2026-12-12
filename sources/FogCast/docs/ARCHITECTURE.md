@@ -5727,3 +5727,53 @@ pressure and a fixed terminal failure reason. The host can report recognized
 target failures through recording status. The capture ticket stays out of the
 logs. These diagnostics do not change the stream, the recording checks or the
 FPGA HDMI path.
+
+### DE25 persistent HDMI+PR shell packaging, trust policy, and session control
+
+On DE25-Nano (`de25-hdmi-pr-shell-v1`), opt-in persistent HDMI+PR shell
+sessions keep a single 720p60 scanout pipeline live across partial
+reconfiguration slot swaps:
+
+```text
+hostclient / UI / CLI
+  -> internal/hostapi (/api/v1/session/hdmi-pr-shells*, /api/v1/session/hdmi-pr-shell)
+  -> fogcast.Service -> targetclient.Client
+  -> internal/httpapi (/v1/hdmi-pr-shells*, /v1/session/hdmi-pr-shell)
+  -> agent.Coordinator + internal/hdmiprshell.Store
+  -> internal/misterruntime.Client -> mister-runtime (OpenDe25HdmiPrShellBundle)
+```
+
+`internal/hdmiprshell.Store` verifies deterministic `.fhshell` uncompressed
+USTAR tar archives (canonical `build-inputs.json` `design-v1` + `manifest.json`
+`package_id` SHA-256 digests, read-only member modes, timing sign-off, and
+optional or mandatory Ed25519 signatures over `signing_payload(package_id,
+build_inputs_sha256, timing_signoff_sha256)`) and installs verified bundles under
+`/run/fogcast/fesdata3/hdmi-pr-shells/<package_id>` (when FESDATA3 is bound) or
+`/tmp/fogcast-development/hdmi-pr-shells/<package_id>`, alongside read-only
+factory bundles under `/usr/share/mister-runtime/hdmi-pr-shells`.
+
+Target configuration (`agent.toml`) configures `hdmi_pr_shell_trust_keys`
+(Ed25519 raw/SPKI public keys) and `hdmi_pr_shell_require_signature`. When
+trusted keys are present or `hdmi_pr_shell_require_signature = true`, `POST
+/v1/hdmi-pr-shells`, `PUT /v1/hdmi-pr-shells/selection`, `Store.List`,
+`Store.Resolve`, and `Coordinator.HdmiPrShell` (`start`) enforce Ed25519
+signature admission fail closed before dispatching `mister-runtime`.
+`mister-agent` computes the `hdmiprshell.VerifyOptions` policy independently of
+opening the on-disk store and attaches both to `Coordinator`, so an explicit
+`bundle_path` start still verifies Ed25519 signatures (and refuses unverified
+starts) even if store open failed.
+
+`POST /v1/session/hdmi-pr-shell` (`action="start"`) supports explicit
+`bundle_path`, `package_id` resolution, or empty arguments (resolving the
+persisted `selection.json` entry), and requires a held kit lease and
+maintenance admission guard; bundle management routes (`GET /v1/hdmi-pr-shells`,
+`POST /v1/hdmi-pr-shells`, `PUT /v1/hdmi-pr-shells/selection`, `DELETE
+/v1/hdmi-pr-shells/{package_id}`) acquire no kit lease, respect maintenance
+admission on mutations, and reject deletion with `409 Conflict`
+(`HDMI_PR_SHELL_SELECTED` / `HDMI_PR_SHELL_IN_USE`) while selected or active.
+Downstream in C++, `mister-runtime` enforces trusted-root `O_NOFOLLOW`
+component traversal across `/usr/share/mister-runtime/hdmi-pr-shells`,
+`/run/fogcast/fesdata3/hdmi-pr-shells`, and
+`/tmp/fogcast-development/hdmi-pr-shells`, binds `package_id` if provided, and
+verifies `signature.json` structure and SHA-256 bindings before loading PR
+bitstreams.
