@@ -233,6 +233,43 @@ func TestProtocol2DecoderRejectsClosedShapeAndSemanticViolations(t *testing.T) {
 	}
 }
 
+// A package's [source] comes back from the runtime inside its descriptor.
+func TestProtocol2DecoderAcceptsTheDescriptorSource(t *testing.T) {
+	inspection := fixtureLines(t, "protocol-v2.jsonl")[3]
+	if !strings.Contains(inspection, `"toolchain":"synthetic fixture generator 1.0 (test-only)"}}`) {
+		t.Fatal("fixture descriptor no longer ends with its build")
+	}
+	with := func(source string) string {
+		return strings.Replace(inspection, `"toolchain":"synthetic fixture generator 1.0 (test-only)"}}`,
+			`"toolchain":"synthetic fixture generator 1.0 (test-only)"},"source":`+source+`}`, 1)
+	}
+	revision := strings.Repeat("3", 40)
+	port := `{"license":"GPL-2.0-or-later","repository":"https://example.invalid/port","revision":"` + revision +
+		`","upstream_repository":"https://example.invalid/upstream","upstream_revision":"` + strings.Repeat("4", 40) +
+		`","notice":"Source: port\nCopyright"}`
+	native := `{"license":"MIT","repository":"https://example.invalid/core","revision":"` + revision + `","notice":"n"}`
+	for name, line := range map[string]string{"port": with(port), "native": with(native)} {
+		response, err := decodeProtocol2Response([]byte(line))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if response.InspectedPackage == nil || response.InspectedPackage.Descriptor.Source == nil ||
+			response.InspectedPackage.Descriptor.Source.Revision != revision {
+			t.Fatalf("%s: source lost: %#v", name, response.InspectedPackage)
+		}
+	}
+	for name, source := range map[string]string{
+		"extra field":    strings.Replace(native, `"notice":"n"`, `"notice":"n","extra":0`, 1),
+		"missing notice": strings.Replace(native, `,"notice":"n"`, ``, 1),
+		"number licence": strings.Replace(native, `"license":"MIT"`, `"license":1`, 1),
+		"not an object":  `"MIT"`,
+	} {
+		if _, err := decodeProtocol2Response([]byte(with(source))); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+}
+
 func TestProtocol2ErrorAcceptsMediaDataPhase(t *testing.T) {
 	if !validProtocol2Error(Protocol2Error{Code: "corrupt_data", Message: "bad ATA chunk", Phase: "media_data"}) {
 		t.Fatal("rejected media_data error phase")
