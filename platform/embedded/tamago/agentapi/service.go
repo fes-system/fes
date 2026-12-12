@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/adv7513"
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
@@ -205,6 +206,10 @@ type ServiceConfig struct {
 	BootSwitch           BootSwitcher
 	OnBootSwitchReboot   func()
 	StorageExpander      StorageExpander
+	ConsoleLog           ConsoleLogReader
+	Capabilities         CapabilitiesProvider
+	Development          DevelopmentController
+	OnDevReboot          func()
 	HDMI                 *adv7513.HDMIController
 	Storage              *block.Metrics
 	Watchdog             *wdt.Supervisor
@@ -226,9 +231,10 @@ type DiagnosticsSnapshot struct {
 	HTTP     HTTPDiagnosticsSnapshot          `json:"http"`
 	Agent    targethttp.AgentStats            `json:"agent"`
 	MDNS     MDNSDiagnosticsSnapshot          `json:"mdns"`
-	OTA      *ota.State                       `json:"ota,omitempty"`
-	Packages *PackageStoreDiagnosticsSnapshot `json:"packages,omitempty"`
-	HDMI     *adv7513.DisplaySummary          `json:"hdmi,omitempty"`
+	OTA        *ota.State                       `json:"ota,omitempty"`
+	Packages   *PackageStoreDiagnosticsSnapshot `json:"packages,omitempty"`
+	ConsoleLog *ConsoleLogDiagnosticsSnapshot   `json:"console_log,omitempty"`
+	HDMI       *adv7513.DisplaySummary          `json:"hdmi,omitempty"`
 	Storage  *StorageDiagnosticsSnapshot      `json:"storage,omitempty"`
 	Watchdog *WatchdogDiagnosticsSnapshot     `json:"watchdog,omitempty"`
 	Clock    *ClockDiagnosticsSnapshot        `json:"clock,omitempty"`
@@ -350,11 +356,20 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.StorageExpander != nil {
 		rootHandler = newStorageMux(rootHandler, cfg.StorageExpander, cfg.Token, cfg.AllowUnauthenticated)
 	}
+	if cfg.ConsoleLog != nil {
+		rootHandler = newLogsMux(rootHandler, cfg.ConsoleLog, cfg.Token, cfg.AllowUnauthenticated)
+	}
+	if cfg.Development != nil || cfg.Capabilities != nil {
+		rootHandler = newDevMux(rootHandler, cfg.Development, cfg.Capabilities, cfg.OnDevReboot, cfg.ReadOnly, cfg.Token, cfg.AllowUnauthenticated, cfg.MaxUploadBytes)
+	}
 
 	httpSrv, err := cfg.Endpoint.NewHTTPServer(network.ServerConfig{
-		Port:      cfg.Port,
-		Handler:   rootHandler,
-		TLSConfig: cfg.TLSConfig,
+		Port:              cfg.Port,
+		Handler:           rootHandler,
+		TLSConfig:         cfg.TLSConfig,
+		ReadHeaderTimeout: 30 * time.Second,
+		ReadTimeout:       5 * time.Minute,
+		WriteTimeout:      5 * time.Minute,
 	})
 	if err != nil {
 		return nil, err
@@ -555,9 +570,10 @@ func (s *Service) DiagnosticsSnapshot() DiagnosticsSnapshot {
 			QueriesReceived: st.MDNS.QueriesReceived,
 			ResponsesSent:   st.MDNS.ResponsesSent,
 		},
-		OTA:      otaState,
-		Packages: pkgState,
-		HDMI:     hdmiState,
+		OTA:        otaState,
+		Packages:   pkgState,
+		ConsoleLog: consoleLogDiagnostics(s.cfg.ConsoleLog),
+		HDMI:       hdmiState,
 		Storage:  storageDiagnostics(s.cfg.Storage),
 		Watchdog: watchdogDiagnostics(s.cfg.Watchdog),
 		Clock:    clockDiagnostics(s.cfg.Clock),

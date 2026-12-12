@@ -19,6 +19,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/tamago/network"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // Enclosing configuration budget; shorter control/command limits remain separate.
@@ -113,9 +114,14 @@ type programService struct {
 	window         *hpswindow.Window
 	ataServer      *atapaged.Server
 	ataBaseCloser  io.Closer
-	dataLayout     computer.DataLayout
-	dataSaveKey    string
-	mediaUnits     [2]programMediaUnitState
+	dataLayout      computer.DataLayout
+	dataSaveKey     string
+	mediaUnits      [2]programMediaUnitState
+	skipPersistence bool
+	devMode         bool
+	devPersistent   bool
+	activeDesc      corepackage.Descriptor
+	activeROMLink   *corepackage.ROMLinkIdentity
 }
 
 // NewProgramService takes exclusive lifecycle ownership of this verifier once.
@@ -270,7 +276,35 @@ func (p *programService) fail(err error) error {
 // Content rejection leaves healthy SD usable. After containment, any uncertainty
 // retires the service. Success requires live identity, stable held fetch samples
 // and independent fetch-counter progress after one Run, within the existing bound.
-func (s *ProgramService) Launch(ctx context.Context, generation uint64, request packagestore.Request) (_ ProgramSession, result error) {
+func (s *ProgramService) Launch(ctx context.Context, generation uint64, request packagestore.Request) (ProgramSession, error) {
+	reqCopy := request
+	reqCopy.Sources = append([]packagestore.Source(nil), request.Sources...)
+	reqCopy.Parts = append([]packagestore.Part(nil), request.Parts...)
+	return s.launchWithRetainer(ctx, generation, func(rctx context.Context) (*packagestore.Selection, error) {
+		return pStoreRetain(s, rctx, reqCopy)
+	}, true, false)
+}
+
+func pStoreRetain(s *ProgramService, ctx context.Context, req packagestore.Request) (*packagestore.Selection, error) {
+	return s.state.store.Retain(ctx, req)
+}
+
+// LaunchUploaded launches an in-memory validated core package and optional
+// linked ROM / initial unit-0 media over the same hardware ownership and
+// containment pipeline as Launch.
+func (s *ProgramService) LaunchUploaded(ctx context.Context, generation uint64, uploaded packagestore.UploadedSelection, persistent bool) (ProgramSession, error) {
+	return s.launchWithRetainer(ctx, generation, func(rctx context.Context) (*packagestore.Selection, error) {
+		return s.state.store.RetainUploaded(rctx, uploaded)
+	}, persistent, true)
+}
+
+func (s *ProgramService) launchWithRetainer(
+	ctx context.Context,
+	generation uint64,
+	retain func(context.Context) (*packagestore.Selection, error),
+	persistent bool,
+	development bool,
+) (_ ProgramSession, result error) {
 	p, view, err := s.begin(ctx)
 	if err != nil {
 		return ProgramSession{}, err
@@ -302,15 +336,13 @@ func (s *ProgramService) Launch(ctx context.Context, generation uint64, request 
 	if trace := p.launchTrace; trace != nil {
 		trace(view, "menu-closed", nil)
 	}
-	request.Sources = append([]packagestore.Source(nil), request.Sources...)
-	request.Parts = append([]packagestore.Part(nil), request.Parts...)
 	err = p.checkpointPreferences(ctx)
 	if trace := p.launchTrace; trace != nil {
 		trace(view, "preferences-complete", err)
 	}
 	var selection *packagestore.Selection
 	if err == nil {
-		selection, err = p.store.Retain(ctx, request)
+		selection, err = retain(ctx)
 	}
 	if trace := p.launchTrace; trace != nil {
 		trace(view, "retention-complete", err)
@@ -342,6 +374,7 @@ func (s *ProgramService) Launch(ctx context.Context, generation uint64, request 
 		trace(view, "preflight-complete", nil)
 	}
 	p.plan = plan // Pin the plan before containment or a possibly partial reservation.
+	p.skipPersistence = !persistent
 	view.Generation++
 	view.Identity = plan.Identity()
 	view.ROMReceiptSHA256 = plan.ROMReceiptSHA256()
@@ -397,9 +430,22 @@ func (s *ProgramService) Launch(ctx context.Context, generation uint64, request 
 		sum := sha256.Sum256(program.disk)
 		view.DiskSHA256, view.DiskBytes = hex.EncodeToString(sum[:]), len(program.disk)
 	}
+	var activeDesc corepackage.Descriptor
+	if selection != nil {
+		activeDesc = selection.Inspection().Descriptor
+	}
+	var romLink *corepackage.ROMLinkIdentity
+	if selection != nil && selection.Linked() != nil && selection.Linked().Receipt().ROMLink != nil {
+		cp := *selection.Linked().Receipt().ROMLink
+		romLink = &cp
+	}
 	p.viewMu.Lock()
 	p.execution, p.view = execution, view
 	p.capabilities = p.computer.Computer().Capabilities()
+	p.devMode = development
+	p.devPersistent = persistent
+	p.activeDesc = activeDesc
+	p.activeROMLink = romLink
 	p.viewMu.Unlock()
 	return ProgramSession{p, view.Generation}, nil
 }
@@ -535,6 +581,13 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.dataLayout = computer.DataLayout{}
 	p.dataSaveKey = ""
 	p.mediaUnits = [2]programMediaUnitState{}
+	p.skipPersistence = false
+	p.viewMu.Lock()
+	p.devMode = false
+	p.devPersistent = false
+	p.activeDesc = corepackage.Descriptor{}
+	p.activeROMLink = nil
+	p.viewMu.Unlock()
 	if err = control.Err(); err != nil {
 		return observed, p.fail(err)
 	}

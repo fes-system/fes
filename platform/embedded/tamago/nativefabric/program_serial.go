@@ -87,6 +87,7 @@ type ProgramSerialPlatform struct {
 	previous            []byte
 	quit                bool
 	stopQueued          bool
+	stopQueuedAt        time.Time
 	fetchGeneration     uint64
 	installerViews      bool
 	previousView        []byte
@@ -99,6 +100,7 @@ type ProgramSerialPlatform struct {
 	bootSwitchRequested bool
 	bootSwitchTarget    string
 	bootSwitchPersist   bool
+	devRebootRequested  bool
 	bootSwitchWake      chan struct{}
 }
 
@@ -160,6 +162,31 @@ func (p *ProgramSerialPlatform) RequestBootSwitch(target string, persist bool) b
 	return true
 }
 
+// RequestReboot asynchronously exits Tenfoot cleanly (stopping any running core
+// and parking MENU) to perform a board reboot without modifying FESBOOT.CFG.
+func (p *ProgramSerialPlatform) RequestReboot() bool {
+	p.bootSwitchMu.Lock()
+	defer p.bootSwitchMu.Unlock()
+	if p.bootSwitchRequested || p.devRebootRequested {
+		return false
+	}
+	p.devRebootRequested = true
+	if p.bootSwitchWake != nil {
+		select {
+		case p.bootSwitchWake <- struct{}{}:
+		default:
+		}
+	}
+	return true
+}
+
+// RebootRequested reports whether an unconditional board reboot was requested.
+func (p *ProgramSerialPlatform) RebootRequested() bool {
+	p.bootSwitchMu.Lock()
+	defer p.bootSwitchMu.Unlock()
+	return p.devRebootRequested
+}
+
 // SetReady installs an optional interrupt wakeup channel so Next wakes
 // immediately on console RX instead of waiting for the 50 ms frame delay.
 func (p *ProgramSerialPlatform) SetReady(ready <-chan struct{}) { p.ready = ready }
@@ -205,7 +232,7 @@ func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput
 	p.last = now
 	frame := tenfoot.PlatformInput{At: now}
 	p.bootSwitchMu.Lock()
-	asyncBootSwitch := p.bootSwitchRequested && !p.quit
+	asyncBootSwitch := (p.bootSwitchRequested || p.devRebootRequested) && !p.quit
 	p.bootSwitchMu.Unlock()
 	triggerQuit := func() {
 		p.quit = true
@@ -214,6 +241,7 @@ func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput
 		case ProgramRunning:
 			frame.Commands = []tenfoot.Command{tenfoot.CmdStop}
 			p.stopQueued = true
+			p.stopQueuedAt = now
 		case ProgramReady, ProgramParked, ProgramRebootRequired:
 			frame.Commands = []tenfoot.Command{tenfoot.CmdQuit}
 		}
@@ -230,6 +258,7 @@ func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput
 			if !p.stopQueued {
 				frame.Commands = []tenfoot.Command{tenfoot.CmdStop}
 				p.stopQueued = true
+				p.stopQueuedAt = now
 			}
 		}
 		return p.observedFrame(ctx, frame)
@@ -328,6 +357,10 @@ func (p *ProgramSerialPlatform) Present(ctx context.Context, snapshot tenfoot.Sn
 		titles[i] = e.Title
 	}
 	serviceView := p.service.Status()
+	if p.quit && serviceView.State == ProgramRunning && snapshot.Session.RetryStop &&
+		p.stopQueued && time.Since(p.stopQueuedAt) >= 250*time.Millisecond {
+		p.stopQueued = false
+	}
 	raw, err := json.Marshal(struct {
 		Scope       string               `json:"scope"`
 		Display     string               `json:"display"`

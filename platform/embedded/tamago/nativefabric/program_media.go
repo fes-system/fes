@@ -200,7 +200,7 @@ func (p *programService) setupStandardCore(
 		}
 	}
 
-	if caps&cg.FesComputerCapabilityPersistenceWords != 0 {
+	if !p.skipPersistence && caps&cg.FesComputerCapabilityPersistenceWords != 0 {
 		var layout computer.DataLayout
 		var defaults []uint16
 		switch program.identity.CoreID {
@@ -295,14 +295,14 @@ func (p *programService) setupStandardCore(
 		if baseSHA == "" {
 			baseSHA = sha256HexBytes(image)
 		}
-		if limit > 0 {
+		if !p.skipPersistence && limit > 0 {
 			key := p.mediaSaveKey(program.identity, unit, baseSHA)
 			if saved, ok, err := p.store.LoadSavedMedia(ctx, key, limit); err == nil && ok && len(saved) == len(image) {
 				image = saved
 			}
 		}
 		start := *last
-		if err := loadUnitMedia(ctx, c, unit, format, image, controlDeadline); err != nil {
+		if err := loadUnitMedia(ctx, c, unit, format, image, controlDeadline, false); err != nil {
 			return err
 		}
 		after := p.limits.Now()
@@ -348,11 +348,17 @@ func (p *programService) setupStandardCore(
 	return nil
 }
 
-func loadUnitMedia(ctx context.Context, c *computer.Computer, unit uint8, format string, data []byte, deadline time.Time) error {
+func loadUnitMedia(ctx context.Context, c *computer.Computer, unit uint8, format string, data []byte, deadline time.Time, live bool) error {
 	switch format {
 	case "":
+		if live {
+			return c.LoadTape(ctx, data)
+		}
 		return c.LoadInitialTape(ctx, data)
 	case packagestore.SpectrumTapeFormat:
+		if live {
+			return c.LoadSpectrumTape(ctx, data, false, deadline)
+		}
 		return c.LoadInitialSpectrumTape(ctx, data)
 	case packagestore.SpectrumFullTapeFormat, packagestore.SpectrumSnapshotFormat:
 		return c.LoadSpectrumTape(ctx, data, false, deadline)
@@ -372,6 +378,9 @@ func loadUnitMedia(ctx context.Context, c *computer.Computer, unit uint8, format
 		}
 		return c.InsertMedia(ctx, unit, data, 512, 3<<20, false, deadline)
 	case packagestore.C64DiskFormat:
+		if live {
+			return c.InsertMedia(ctx, unit, data, cg.FesComputerC64DiskBytes, cg.FesComputerC64DiskBytes, false, deadline)
+		}
 		return c.LoadInitialC64Disk(ctx, data, deadline)
 	default:
 		return fmt.Errorf("native fabric: unsupported live media format %q", format)
@@ -379,7 +388,7 @@ func loadUnitMedia(ctx context.Context, c *computer.Computer, unit uint8, format
 }
 
 // SwapMedia replaces or inserts unit media on a running computer session.
-func (s *ProgramService) SwapMedia(ctx context.Context, session ProgramSession, unit uint8, format string, data []byte) error {
+func (s *ProgramService) SwapMedia(ctx context.Context, session ProgramSession, unit uint8, format string, data []byte) (result error) {
 	if unit > 1 || len(data) == 0 {
 		return computer.ErrArgument
 	}
@@ -406,6 +415,10 @@ func (s *ProgramService) SwapMedia(ctx context.Context, session ProgramSession, 
 		}
 		payload = zxrs
 	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
+	}
+	defer p.finishNetwork(&result)
 	budget := 30 * time.Second
 	if calc, calcErr := standardMediaTransferBudget(format, len(payload), p.limits.Timeout); calcErr == nil && calc > budget {
 		budget = calc
@@ -414,7 +427,7 @@ func (s *ProgramService) SwapMedia(ctx context.Context, session ProgramSession, 
 	bounded, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	c := p.computer.Computer()
-	if err := loadUnitMedia(bounded, c, unit, format, payload, deadline); err != nil {
+	if err := loadUnitMedia(bounded, c, unit, format, payload, deadline, true); err != nil {
 		if errors.Is(err, computer.ErrArgument) {
 			return err
 		}
@@ -440,7 +453,7 @@ func (s *ProgramService) SwapMedia(ctx context.Context, session ProgramSession, 
 }
 
 // EjectMedia ejects a mounted removable media unit on a running core.
-func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession, unit uint8) error {
+func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession, unit uint8) (result error) {
 	if unit > 1 {
 		return computer.ErrArgument
 	}
@@ -452,6 +465,10 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 	if !p.session(view, session) {
 		return ErrProgramSession
 	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
+	}
+	defer p.finishNetwork(&result)
 	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := p.computer.Computer().EjectMedia(bounded, unit); err != nil {
@@ -474,7 +491,7 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 
 // SaveMedia captures dirty writable media for unit (if modified) and persists
 // it to packagestore when storage is active and writable.
-func (s *ProgramService) SaveMedia(ctx context.Context, session ProgramSession, unit uint8) ([]byte, bool, error) {
+func (s *ProgramService) SaveMedia(ctx context.Context, session ProgramSession, unit uint8) (saved []byte, dirty bool, result error) {
 	if unit > 1 {
 		return nil, false, computer.ErrArgument
 	}
@@ -486,16 +503,21 @@ func (s *ProgramService) SaveMedia(ctx context.Context, session ProgramSession, 
 	if !p.session(view, session) {
 		return nil, false, ErrProgramSession
 	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return nil, false, err
+	}
+	defer p.finishNetwork(&result)
 	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	c := p.computer.Computer()
-	data, dirty, err := c.CaptureWritableMedia(bounded, unit)
+	data, isDirty, err := c.CaptureWritableMedia(bounded, unit)
 	if err != nil {
 		if errors.Is(err, computer.ErrArgument) {
 			return nil, false, err
 		}
 		return nil, false, p.fail(err)
 	}
+	dirty = isDirty
 	if !dirty || len(data) == 0 {
 		return data, dirty, nil
 	}
