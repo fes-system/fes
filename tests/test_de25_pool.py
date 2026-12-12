@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+from contextlib import ExitStack, contextmanager
+import fcntl
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS_POWERBOAT = ROOT / "scripts/powerboat"
+if str(SCRIPTS_POWERBOAT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_POWERBOAT))
+
+import de25_pool as pool  # noqa: E402
+
+
+_WAITER_SHIM = """
+import pathlib, sys
+sys.path.insert(0, sys.argv[1])
+import de25_pool as pool
+root = pathlib.Path(sys.argv[2])
+pool.BOARDS = {
+    serial: {
+        "kit_id": kit_id,
+        "serial": serial,
+        "capabilities": frozenset({"serial", "ssh"}),
+        "status": root / f"de25-{serial}-STATUS.md",
+        "locks": (
+            root / f"de25-{serial}-STATUS.lock",
+            root / f"de25-{serial}-STATUS.md.lock",
+            root / f"de25-{serial}-UART.lock",
+            root / f"{kit_id}.lock",
+        ),
+        "free_marker": "KIT D25 FREE (baseline verified)",
+        "free_markers": ("KIT D25 FREE (baseline verified)",),
+        "restore_baseline": str(root / f"baseline-{serial}.json"),
+    }
+    for serial, kit_id in (("TRWU8J8G", "de25-j8g"), ("TRWU8CBL", "de25-cbl"))
+}
+sys.argv = [sys.argv[0], *sys.argv[3:]]
+sys.exit(pool.main())
+"""
+
+
+def _make_boards(root: Path, initial: str = "## KIT D25 FREE (baseline verified)\n") -> dict:
+    boards = {}
+    for serial, kit_id in (("TRWU8J8G", "de25-j8g"), ("TRWU8CBL", "de25-cbl")):
+        status = root / f"de25-{serial}-STATUS.md"
+        status.write_text(initial)
+        boards[serial] = {
+            "kit_id": kit_id,
+            "serial": serial,
+            "capabilities": frozenset({"serial", "ssh"}),
+            "status": status,
+            "locks": (
+                root / f"de25-{serial}-STATUS.lock",
+                root / f"de25-{serial}-STATUS.md.lock",
+                root / f"de25-{serial}-UART.lock",
+                root / f"{kit_id}.lock",
+            ),
+            "free_marker": "KIT D25 FREE (baseline verified)",
+            "free_markers": ("KIT D25 FREE (baseline verified)", "KIT D25 FREE (Linux image verified)"),
+            "restore_baseline": str(root / f"baseline-{serial}.json"),
+        }
+    return boards
+
+
+@contextmanager
+def _lock_board(board: dict):
+    fds = []
+    try:
+        for lock in board["locks"]:
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o664)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fds.append(fd)
+        yield
+    finally:
+        for fd in reversed(fds):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+
+def _spawn_waiter(root: Path, qdir: Path, order_log: Path, label: str, *,
+                  needs_video: str = "yes", hold_seconds: float = 0.2,
+                  kit: str | None = None, owner: str | None = None,
+                  wait_timeout: float = 15.0) -> subprocess.Popen[str]:
+    child_code = (
+        "import os, pathlib, time; "
+        "p = pathlib.Path(os.environ['ORDER_LOG']); "
+        "p.open('a').write(f\"{os.environ['WAITER_LABEL']}:{os.environ['DE25_SERIAL']}:{os.environ.get('DE25_POOL_HELD','')}\\n\"); "
+        f"time.sleep({hold_seconds!r})"
+    )
+    runner_args = [
+        sys.executable, "-c", _WAITER_SHIM,
+        str(SCRIPTS_POWERBOAT), str(root),
+        "--wait",
+        "--needs-video", needs_video,
+        "--wait-timeout", str(wait_timeout),
+        *(["--kit", kit] if kit else []),
+        *(["--owner", owner] if owner else []),
+        "--run", "--", sys.executable, "-c", child_code,
+    ]
+    env = os.environ.copy()
+    env.update({
+        "DE25_QUEUE_DIR": str(qdir),
+        "DE25_QUEUE_POLL_SECONDS": "0.05",
+        "ORDER_LOG": str(order_log),
+        "WAITER_LABEL": label,
+    })
+    return subprocess.Popen(runner_args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def _wait_for_tickets(qdir: Path, count: int, procs: list[subprocess.Popen[str]], timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while len(list(qdir.glob("*.json"))) < count:
+        for proc in procs:
+            if proc.poll() is not None:
+                out, err = proc.communicate()
+                raise AssertionError(f"waiter exited early (rc={proc.returncode}): stdout={out!r} stderr={err!r}")
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timed out waiting for {count} queue tickets in {qdir}")
+        time.sleep(0.02)
+
+
+class De25PoolQueueTests(unittest.TestCase):
+    def test_capability_routing_matrix_passes(self) -> None:
+        report = pool.check()
+        self.assertTrue(report["passed"], report)
+
+    def test_wait_preserves_strict_fifo_order_and_sets_pool_held_env(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fes-pool-fifo-") as tmp:
+            root = Path(tmp)
+            qdir = root / "queue"
+            boards = _make_boards(root)
+            order_log = root / "order.log"
+            procs: list[subprocess.Popen[str]] = []
+
+            try:
+                with ExitStack() as stack:
+                    stack.enter_context(_lock_board(boards["TRWU8CBL"]))
+                    p1 = _spawn_waiter(root, qdir, order_log, "first", owner="pr-1")
+                    procs.append(p1)
+                    _wait_for_tickets(qdir, 1, procs)
+                    p2 = _spawn_waiter(root, qdir, order_log, "second", owner="pr-2")
+                    procs.append(p2)
+                    _wait_for_tickets(qdir, 2, procs)
+                    p3 = _spawn_waiter(root, qdir, order_log, "third", owner="pr-3")
+                    procs.append(p3)
+                    _wait_for_tickets(qdir, 3, procs)
+
+                    with patch.object(pool, "BOARDS", boards), patch.dict(os.environ, {"DE25_QUEUE_DIR": str(qdir)}):
+                        snap = pool.queue_status(qdir)
+                        self.assertEqual([w["owner"] for w in snap["waiters"]], ["pr-1", "pr-2", "pr-3"])
+
+                        # Even if CBL unlocks outside the test, a non-waiting caller cannot cut ahead of waiters.
+                        self.assertEqual(pool.run_job(True, [sys.executable, "-c", "pass"],
+                                                      queue_dir_override=qdir), 3)
+
+                for proc in procs:
+                    out, err = proc.communicate(timeout=15)
+                    self.assertEqual(proc.returncode, 0, f"out={out}\nerr={err}")
+
+                self.assertEqual(
+                    order_log.read_text().splitlines(),
+                    ["first:TRWU8CBL:1", "second:TRWU8CBL:1", "third:TRWU8CBL:1"],
+                )
+                self.assertEqual(list(qdir.glob("*.json")), [])
+            finally:
+                for proc in procs:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
+
+    def test_crashed_sigkill_waiter_ticket_is_pruned_for_next_waiter(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fes-pool-crash-") as tmp:
+            root = Path(tmp)
+            qdir = root / "queue"
+            boards = _make_boards(root)
+            order_log = root / "order.log"
+            procs: list[subprocess.Popen[str]] = []
+
+            try:
+                with ExitStack() as stack:
+                    stack.enter_context(_lock_board(boards["TRWU8CBL"]))
+                    p_crash = _spawn_waiter(root, qdir, order_log, "doomed", owner="crashed-pr")
+                    procs.append(p_crash)
+                    _wait_for_tickets(qdir, 1, procs)
+                    p_live = _spawn_waiter(root, qdir, order_log, "survivor", owner="live-pr")
+                    procs.append(p_live)
+                    _wait_for_tickets(qdir, 2, procs)
+
+                    os.kill(p_crash.pid, signal.SIGKILL)
+                    p_crash.wait(timeout=5)
+                    procs.remove(p_crash)
+
+                out, err = p_live.communicate(timeout=15)
+                self.assertEqual(p_live.returncode, 0, f"out={out}\nerr={err}")
+                self.assertEqual(order_log.read_text().splitlines(), ["survivor:TRWU8CBL:1"])
+                self.assertEqual(list(qdir.glob("*.json")), [])
+            finally:
+                for proc in procs:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
+
+    def test_nonvideo_job_runs_on_j8g_even_while_video_waiter_queues_for_cbl(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fes-pool-cap-") as tmp:
+            root = Path(tmp)
+            qdir = root / "queue"
+            boards = _make_boards(root)
+            order_log = root / "order.log"
+            procs: list[subprocess.Popen[str]] = []
+
+            try:
+                with _lock_board(boards["TRWU8CBL"]):
+                    p_vid = _spawn_waiter(root, qdir, order_log, "video-waiter", hold_seconds=0.05)
+                    procs.append(p_vid)
+                    _wait_for_tickets(qdir, 1, procs)
+
+                    p_nonvid = _spawn_waiter(root, qdir, order_log, "nonvideo", needs_video="no", hold_seconds=0.05)
+                    procs.append(p_nonvid)
+                    out, err = p_nonvid.communicate(timeout=10)
+                    self.assertEqual(p_nonvid.returncode, 0, f"out={out}\nerr={err}")
+                    self.assertEqual(order_log.read_text().splitlines(), ["nonvideo:TRWU8J8G:1"])
+
+                out, err = p_vid.communicate(timeout=10)
+                self.assertEqual(p_vid.returncode, 0, f"out={out}\nerr={err}")
+                self.assertEqual(order_log.read_text().splitlines(), ["nonvideo:TRWU8J8G:1", "video-waiter:TRWU8CBL:1"])
+            finally:
+                for proc in procs:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
+
+    def test_wait_timeout_exits_124_and_cleans_up_ticket(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fes-pool-timeout-") as tmp:
+            root = Path(tmp)
+            qdir = root / "queue"
+            boards = _make_boards(root)
+
+            with _lock_board(boards["TRWU8CBL"]), patch.object(pool, "BOARDS", boards):
+                rc = pool.run_job(
+                    True, [sys.executable, "-c", "pass"],
+                    wait=True, wait_timeout=0.15, owner="timeout-pr",
+                    queue_dir_override=qdir, poll_seconds=0.04,
+                )
+            self.assertEqual(rc, 124)
+            self.assertEqual(list(qdir.glob("*.json")), [])
+
+    def test_release_text_respects_child_free_and_restore_incomplete_headings(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="fes-pool-release-") as tmp:
+            root = Path(tmp)
+            boards = _make_boards(root)
+            board = boards["TRWU8CBL"]
+
+            board["status"].write_text(
+                "## KIT D25 FREE (baseline verified) — de25-cbl; smoke=PASS restore=PASS\n"
+            )
+            self.assertEqual(pool._release_text(board, "TRWU8CBL", 0, "now"), "")
+
+            board["status"].write_text(
+                "## KIT D25 RESTORE_INCOMPLETE — PR 201 head abc\n"
+            )
+            self.assertEqual(pool._release_text(board, "TRWU8CBL", 1, "now"), "")
+
+            board["status"].write_text(
+                "## KIT D25 IN USE (TRWU8CBL) — owner de25-pool-run\n"
+            )
+            self.assertIn("KIT D25 FREE (baseline verified)", pool._release_text(board, "TRWU8CBL", 0, "now"))
+
+
+if __name__ == "__main__":
+    unittest.main()

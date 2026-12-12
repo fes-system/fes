@@ -37,6 +37,18 @@ append the FREE (baseline verified) line only after all restore checks pass.
 The pre-existing `.UART.lock` and `.reader.lock` are for those separate
 interfaces and do not replace the kit claim.
 
+Direct runs can use [scripts/powerboat/de25_pool.py](../scripts/powerboat/de25_pool.py)
+with `--wait` (and optional `--owner`, `--wait-timeout`, or `--kit CBL|J8G`) to
+join the file-backed FIFO lease queue (`DE25_QUEUE_DIR`, default
+`/home/deano/fes-hil/locks/de25-queue`). Each queued waiter holds an exclusive
+`flock` on its own ticket file so crashed processes are pruned automatically,
+and video jobs waiting on `CBL` do not block non-video (`--needs-video no`)
+jobs from claiming `J8G`. Inspect the queue read-only with `--queue`. When
+invoking [scripts/powerboat/hil-de25-core.sh](../scripts/powerboat/hil-de25-core.sh)
+under `--wait`, `de25_pool.py` exports `DE25_POOL_HELD=1` and `DE25_SERIAL` so
+the child inherits the held claim cleanly (note: Powerboat adoption copies the
+tracked file to `~/lander-hilq/de25_pool.py`).
+
 ## Run and capture
 
 Use the sealed DE25 packages from the exact PR head.
