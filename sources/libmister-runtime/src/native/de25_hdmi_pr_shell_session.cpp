@@ -3,6 +3,7 @@
 
 #include "native/de25_hdmi_pr_shell_session.hpp"
 
+#include "native/de25_core_contract.hpp"
 #include "native/de25_hps_window.hpp"
 #include "native/fes_gp.hpp"
 #include "native/generated/de25_nano_programming.hpp"
@@ -262,6 +263,12 @@ Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& p
 		};
 		AppendInterfacesFromCaps(caps, kComputerTable,
 			sizeof(kComputerTable) / sizeof(kComputerTable[0]), &desc.interfaces);
+		if (caps & FesComputerCapabilityMemoryHpsDdr) {
+			desc.interfaces.push_back({kDe25HpsWindowInterfaceID, 1, 0, true});
+		}
+		if (caps & FesComputerCapabilityMediaAtaDisk) {
+			desc.interfaces.push_back({kDe25AtaPagedInterfaceID, 1, 0, true});
+		}
 	} else if (abi_tag == FesGpAbiTag) {
 		static const CapInterfaceSpec kSimpleGameTable[] = {
 			{FesGpCapabilityGamepad, FesGpInterfaceGamepadID,

@@ -236,6 +236,8 @@ func TestHdmiPrShellActivePersonaValidationAndReconcile(t *testing.T) {
 		"state":       "empty",
 	}}
 	pcIfaces := []map[string]any{
+		{"id": "fes.fabric.de25-ata-paged", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.fabric.de25-hps-window", "major": 1, "minor": 0, "required": true},
 		{"id": "fes.keyboard.events", "major": 1, "minor": 0, "required": true},
 		{"id": "fes.media.ata-disk", "major": 1, "minor": 0, "required": true},
 		{"id": "fes.media.pc-floppy", "major": 1, "minor": 0, "required": true},
@@ -247,6 +249,7 @@ func TestHdmiPrShellActivePersonaValidationAndReconcile(t *testing.T) {
 		{"id": "fes.video.fixed-720p60", "major": 1, "minor": 0, "required": true},
 	}
 	pcUnits := []map[string]any{
+		{"unit": 0, "interface": map[string]any{"id": "fes.media.ata-disk", "major": 1, "minor": 0}, "min_bytes": 1048576, "max_bytes": int64(2147483648), "chunk_bytes": 65536, "state": "empty", "saveable": false},
 		{"unit": 1, "interface": map[string]any{"id": "fes.media.pc-floppy", "major": 1, "minor": 0}, "min_bytes": 163840, "max_bytes": 2949120, "chunk_bytes": 512, "state": "empty", "saveable": false},
 		{"unit": 2, "interface": map[string]any{"id": "fes.media.pc-floppy", "major": 1, "minor": 0}, "min_bytes": 163840, "max_bytes": 2949120, "chunk_bytes": 512, "state": "empty", "saveable": false},
 	}

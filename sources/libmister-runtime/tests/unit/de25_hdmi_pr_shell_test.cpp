@@ -5,12 +5,14 @@
 #include "de25_pr_endpoint.hpp"
 #include "native/artifacts.hpp"
 #include "native/core_package.hpp"
+#include "native/de25_core_contract.hpp"
 #include "native/de25_hdmi_pr_shell.hpp"
 #include "native/de25_hdmi_pr_shell_session.hpp"
 #include "native/de25_hps_window.hpp"
 #include "native/fes_gp.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_de25_ata_paged.hpp"
 #include "native/generated/fes_de25_hps_window.hpp"
 #include "native/generated/fes_de25_pr_control.hpp"
 #include "native/generated/fes_gp.hpp"
@@ -1062,8 +1064,8 @@ void PersonaDriverTests()
 			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeDiskInfo) {
 				if (index == 0) rsp = static_cast<std::uint16_t>(FesComputerAtaDiskMinBytes & 0xffffu);
 				else if (index == 1) rsp = static_cast<std::uint16_t>(FesComputerAtaDiskMinBytes >> 16);
-				else if (index == 2) rsp = static_cast<std::uint16_t>(FesComputerAtaDiskMaxBytes & 0xffffu);
-				else if (index == 3) rsp = static_cast<std::uint16_t>(FesComputerAtaDiskMaxBytes >> 16);
+				else if (index == 2) rsp = static_cast<std::uint16_t>(FesDe25AtaPagedMaxBytes & 0xffffu);
+				else if (index == 3) rsp = static_cast<std::uint16_t>(FesDe25AtaPagedMaxBytes >> 16);
 				else if (index == 4) rsp = FesComputerAtaDiskChunkSectors;
 				else if (index == 5) rsp = FesComputerMediaStateEmpty;
 			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeDataInfo) {
@@ -1181,6 +1183,8 @@ void PersonaDriverTests()
 	assert(!phys_gp.menu_control_seen);
 	assert(phys_gp.running && phys_gp.wall_clock_set && phys_gp.wall_clock_year >= kWallClockSyncedFloorYear);
 	assert(drv.Pc386MachineCapable() && drv.AtaDiskCapable() && drv.PcFloppyCapable() && drv.WallClockCapable());
+	assert(DeclaresDe25AtaPaged(active_desc) && DeclaresDe25HpsWindow(active_desc));
+	assert(drv.AtaDiskMaxBytes() == FesDe25AtaPagedMaxBytes);
 	assert(active_desc.core.id == "fes.pc386" && active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 1);
 	assert(!win_ops.recorded_zero_regions.empty());
 	for (const auto& reg : win_ops.recorded_zero_regions) assert(reg.all_zero);
