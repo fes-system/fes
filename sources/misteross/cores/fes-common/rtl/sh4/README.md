@@ -215,6 +215,15 @@ Outside the queue window, PREF fills a cacheable 32-byte operand line. It
 ignores disabled or uncached accesses and suppressed translation faults
 leave TEA and PTEH unchanged.
 
+A direct P1 PREF can retire during the fill when the instruction cache
+already holds the next sequential FTRV. The operand cache must have
+finished any dirty writeback and be requesting a read. Only that FTRV
+can issue before the fill finishes. Even an interrupt handler waits for
+the operand cache to return to idle before issuing its first instruction.
+This overlap excludes delay slots, enabled address translation or break
+comparisons, disabled floating point, double precision and enabled FP
+exceptions.
+
 Aligned longword stores to `0xe0000000` through `0xe3ffffff` populate the
 two 32-byte store queues. The address selects a queue at bit 5 and a word
 at bits 4–2. PREF in that window publishes the selected queue to one
@@ -224,7 +233,7 @@ With translation enabled, the UTLB supplies the destination and checks
 store permission for a queue write and read permission for queue PREF.
 MMUCR.SQMD can restrict queue access to supervisor mode.
 
-The core retires PREF after the SH7091 accepts the eighth word. In the
+The core retires a queue PREF after the SH7091 accepts the eighth word. In the
 external-memory system with internal Holly, the SH7091 buffers one TA
 packet for the windows at `0x10000000` and `0x12000000`. It can start
 draining as soon as the first word arrives. Computation can overlap the
