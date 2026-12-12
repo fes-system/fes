@@ -17,6 +17,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from scripts import de25_kernel_sources as sources
 from scripts import de25_kernel_test as dep
 PROFILE = "image/kernel/de25-platform"
 DTB = "intel/socfpga_agilex5_de25_nano.dtb"
@@ -288,14 +289,6 @@ def run_container(argv, runtime, name, output, cap):
             raise ValueError("candidate kernel build reached its time cap")
 
 
-def source_digests(source):
-    """Digest the committed owner-kernel platform and driver files, by repository path."""
-    source = Path(source)
-    names = subprocess.run(["git", "-C", str(source), "ls-files", "-z", "--", PROFILE, dep.DRIVER],
-                           check=True, capture_output=True).stdout.decode().split("\0")
-    return {name: dep.digest(source / name) for name in sorted(filter(None, names))}
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, required=False)
@@ -347,7 +340,7 @@ def main(argv=None):
             "builder_execution_reference": builder,
             "static_expansion_enabled": args.static_expansion,
             "sdm_containment_enabled": args.sdm_containment,
-            "source_sha256": source_digests(source),
+            "source_sha256": sources.source_digests(source),
             "runner_sha256": dep.digest(source / "scripts/de25_kernel_platform.py")})
         name = volume
         command = [args.container_runtime, "run", "--rm", "--name", name, "--network", "none",

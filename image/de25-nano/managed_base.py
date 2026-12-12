@@ -23,6 +23,7 @@ import tomllib
 LANE = Path(__file__).resolve().parent
 ROOT = LANE.parents[1]
 sys.path.insert(0, str(ROOT))
+from scripts import de25_kernel_sources as kernel_sources
 from scripts import de25_owner_image as owner
 image = owner.build
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -68,7 +69,7 @@ def recipe_key(root=ROOT):
         'scripts/de25_kernel_test.py', 'scripts/kit_software.py', 'scripts/platform.py'))
     # A recorded Git producer may predate these execution-address inputs.
     # Hash the files present in that authenticated archive without executing it.
-    paths.update(root / p for p in ('scripts/de25_builder.py',)
+    paths.update(root / p for p in ('scripts/de25_builder.py', 'scripts/de25_kernel_sources.py')
                  if (root / p).is_file())
     value = hashlib.sha256(b'FES-DE25-MANAGED-BASE-1\n')
     for path in sorted(paths):
@@ -346,7 +347,7 @@ def verify_receipt(output, *, producer_root=None):
 def stage_kernel_sdk(kernel, sdk, output, cache):
     """Copy the matching kernel and locked compiler without modifying inputs."""
     owner.selected_kernel(kernel.resolve())
-    owner.kernel_matches_tree(kernel.resolve(), ROOT)
+    kernel_sources.kernel_matches_tree(kernel.resolve(), ROOT)
     if sdk.is_symlink() or not sdk.is_file() or image.digest(sdk) != sdk_lock()['sdk_sha256']:
         raise ValueError('SDK archive differs from owner-kernel source lock')
     cached_sdk = cache / ('aarch64-sdk-' + sdk_lock()['sdk_sha256'] + '.tar.gz')

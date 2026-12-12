@@ -134,7 +134,7 @@ class ManagedBaseTests(unittest.TestCase):
             root = Path(temporary)
             (root / 'cache').mkdir()
             with mock.patch.object(BASE.owner, 'selected_kernel', return_value={}), \
-                    mock.patch.object(BASE.owner, 'kernel_matches_tree',
+                    mock.patch.object(BASE.kernel_sources, 'kernel_matches_tree',
                                       side_effect=ValueError('owner kernel driver sources differ')) as tree:
                 with self.assertRaisesRegex(ValueError, 'driver sources differ'):
                     BASE.stage_kernel_sdk(root / 'kernel', root / 'sdk.tar.gz', root / 'output', root / 'cache')

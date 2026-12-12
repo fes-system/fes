@@ -16,6 +16,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from . import appliance
+from . import de25_kernel_sources
 from .environment import build_environment
 from .media_inputs import digest
 
@@ -114,7 +115,7 @@ def image_action(root, args):
             raise ValueError('DE25 image assembly requires --kernel, --sdk and --artifacts')
         # Independent board/ELF/interface checks precede tools and output creation.
         image_artifacts.load(args.artifacts, board=BOARD)
-        modules(root)[0].owner.kernel_matches_tree(Path(args.kernel), root)
+        de25_kernel_sources.kernel_matches_tree(Path(args.kernel), root)
         with media.operation(root, PROFILE, board=BOARD):
             _build_factory(root, output, kernel=args.kernel, sdk=args.sdk, artifacts=args.artifacts)
         return

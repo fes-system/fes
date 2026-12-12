@@ -1839,11 +1839,9 @@ def main():
             if any(value is None for value in (args.kernel, args.sdk, args.de25_image)):
                 raise ValueError('DE25 source builds require --kernel, --sdk and --de25-image')
             sys.path.insert(0, str(ROOT))
-            # native_dev binds `build` to this script; import it before the owner-image
-            # module, whose image builder load would otherwise shadow that name.
+            from scripts import de25_kernel_sources
+            de25_kernel_sources.kernel_matches_tree(Path(args.kernel), ROOT)
             from native_dev import build_de25_development
-            from scripts import de25_owner_image
-            de25_owner_image.kernel_matches_tree(Path(args.kernel), ROOT)
             return build_de25_development(ROOT, args)
     if any(value is not None for value in (args.kernel, args.sdk, args.output, args.de25_image)):
         raise ValueError('--kernel, --sdk and --output require explicitly selected DE25')

@@ -34,7 +34,7 @@ NETWORK_ID_SOURCE = 'image/de25-nano/rootfs/overlay/' + NETWORK_ID
 OWNER_MDEV_RULE = (b'# Preserve the permanent owner control permissions after mdev scanning.\n'
                    b'fes-de25-scanout root:root 600 @chmod 600 /dev/fes-de25-scanout\n')
 RECIPE_FILES = ('scripts/de25_owner_image.py', 'scripts/media_container.py',
-                'scripts/de25_kernel_test.py', 'scripts/de25_kernel_platform.py',
+                'scripts/de25_kernel_test.py', 'scripts/de25_kernel_platform.py', 'scripts/de25_kernel_sources.py',
                 'scripts/de25_boot_contract.py', 'scripts/de25_first_boot.py',
                 'scripts/de25_pr_bl31_fix.py', 'scripts/de25_sdm_diagnostic.py',
                 'image/de25-nano/build.py', 'image/de25-nano/boot.py',
@@ -92,33 +92,6 @@ def kernel_notes(directory):
     if image[56:60] != b'ARMd' or not 0 <= start < end <= len(image) or end - start > 4096:
         raise ValueError('kernel note range or AArch64 Image header differs')
     return hashlib.sha256(image[start:end]).hexdigest()
-
-
-def kernel_matches_tree(directory, root=ROOT):
-    """Refuse an owner kernel whose recorded driver/platform sources differ from this tree.
-
-    The kernel producer writes inputs.json beside kernel-build.json. Its source_sha256 must equal
-    the producer's own digest of this tree's committed de25-dma and de25-platform files, and its revision must be the one kernel-build.json records. A kernel built before
-    a runtime/kernel ABI change (for example OWNER_WINDOW_REAP) is refused here, at image build,
-    instead of failing on the kit.
-    """
-    directory, root = Path(directory), Path(root)
-    record = json.loads(boot.regular_file(directory / 'kernel-build.json').read_text())
-    try:
-        inputs = json.loads(boot.regular_file(directory / 'inputs.json').read_text())
-    except (OSError, ValueError) as error:
-        raise ValueError('owner kernel lacks its producer inputs.json; rebuild it from this tree') from error
-    if inputs.get('fes_revision') != record.get('fes_revision'):
-        raise ValueError('owner kernel inputs.json and kernel-build.json name different revisions')
-    recorded = inputs.get('source_sha256')
-    if not isinstance(recorded, dict):
-        raise ValueError('owner kernel inputs.json lacks source digests')
-    current = kernel.source_digests(root)
-    if recorded != current:
-        changed = sorted(name for name in set(recorded) | set(current) if recorded.get(name) != current.get(name))
-        raise ValueError('owner kernel driver sources differ from this tree: ' + ', '.join(changed[:8])
-                         + (' ...' if len(changed) > 8 else ''))
-    return record
 
 
 def selected_kernel(directory):

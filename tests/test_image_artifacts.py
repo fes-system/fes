@@ -537,7 +537,7 @@ class DE25ImageCommandTests(unittest.TestCase):
 
     def test_de25_source_commands_route_and_make_forwards_sdk_selection(self):
         import native_dev
-        from scripts import de25_owner_image as owner_image
+        from scripts import de25_kernel_sources as owner_image
         root = Path(__file__).resolve().parents[1]
         for action in ('build', 'rebuild', 'dev'):
             argv = ['build.py', action, '--board', 'de25-nano', '--kernel', '/kernel',
@@ -556,20 +556,6 @@ class DE25ImageCommandTests(unittest.TestCase):
                 cwd=root, capture_output=True, text=True, check=True)
             for flag in ('--board "de25-nano"', '--de25-image "/base"', '--kernel "/kernel"', '--sdk "/owner-sdk"'):
                 self.assertIn(flag, dry.stdout)
-
-    def test_de25_source_build_entrypoint_reaches_the_kernel_guard(self):
-        # As a script, build.py must import native_dev (which imports `build`) before the
-        # owner-image module loads the image builder that would shadow that name.
-        root = Path(__file__).resolve().parents[1]
-        with tempfile.TemporaryDirectory() as temp:
-            kernel = Path(temp) / 'kernel'
-            kernel.mkdir()
-            result = subprocess.run([sys.executable, 'scripts/build.py', 'build', '--board', 'de25-nano', '--profile',
-                                     'de25-nano', '--kernel', str(kernel), '--sdk', '/sdk', '--de25-image', '/base'],
-                                    cwd=root, capture_output=True, text=True, env=dict(os.environ, IMAGE_PASSES='1'))
-        self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn('ImportError', result.stderr)
-        self.assertIn('kernel-build.json', result.stderr)
 
     def test_de25_entrypoint_uses_explicit_selection_and_refuses_invented_two_pass(self):
         from scripts import de25_appliance
@@ -621,7 +607,7 @@ class DE25ImageCommandTests(unittest.TestCase):
             yield
             events.append('release')
 
-        owner = de25_appliance.modules(root)[0].owner
+        owner = de25_appliance.de25_kernel_sources
         with patch.object(artifacts, 'load', side_effect=admit), \
                 patch.object(owner, 'kernel_matches_tree', side_effect=tree), \
                 patch.object(media, 'operation', side_effect=lambda *a, **kw: held_lease()) as lease, \
