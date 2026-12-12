@@ -1258,28 +1258,58 @@ read_window = function(p)
       g.core_entry_kind = "title"
       games[base + k], lst.row_at[g.id] = g, base + k
     end
-    if lst.seek then
-      local at = lst.row_at[lst.seek.id]
-      if at then
-        game_i, lst.seek = at, nil
-      elseif lst.seek.letter and lst.letters[lst.seek.letter] then
-        local q = math.floor(lst.letters[lst.seek.letter] / lst.PAGE)
-        lst.seek.letter = nil
-        if not lst.pages[q] then read_window(q) end
-      elseif lst.seek.left > 0 and (p + 1) * lst.PAGE < lst.title_total and not lst.pages[p + 1] then
-        lst.seek.left = lst.seek.left - 1
-        read_window(p + 1)
-      else
-        if lst.seek.asked and library_error == "" then
-          message = "That " .. spec().label .. " game is no longer in your library."
-        end
-        lst.seek = nil
-      end
-    end
+    if lst.seek then lst.seek_step(p) end
     if game_i > game_count() then game_i = math.max(1, machine_count() + math.min(1, lst.title_total)) end
     if game_count() == 0 and (focus == "game" or focus == "drive" or focus == "next_disk") then focus = "start" end
     rev = rev + 1
   end)
+end
+
+-- seek_step looks for the sought game once window p has arrived. A saved
+-- place is looked for in its window and the two after it. A game asked for
+-- by id is looked for through its title's whole letter bucket, a window at
+-- a time from the bucket's first, until it is found or the bucket ends.
+lst.seek_step = function(p)
+  local seek = lst.seek
+  local at = lst.row_at[seek.id]
+  if at then
+    game_i, lst.seek = at, nil
+    return
+  end
+  if seek.letter then
+    if not seek.next then
+      local first = lst.letters[seek.letter]
+      if not first then seek.next = -1 else seek.next = math.floor(first / lst.PAGE) end
+    end
+    while seek.next >= 0 and seek.next * lst.PAGE < lst.title_total do
+      local state = lst.pages[seek.next]
+      if state == "reading" then return end
+      if not state then
+        read_window(seek.next)
+        return
+      end
+      -- Rows are in title order, so a loaded window whose last row is in
+      -- another bucket ends the search.
+      local last = games[machine_count() + math.min((seek.next + 1) * lst.PAGE, lst.title_total)]
+      if last and lst.bucket(last.title) ~= seek.letter then break end
+      seek.next = seek.next + 1
+    end
+  elseif seek.left > 0 and (p + 1) * lst.PAGE < lst.title_total and not lst.pages[p + 1] then
+    seek.left = seek.left - 1
+    read_window(p + 1)
+    return
+  end
+  if seek.asked and library_error == "" then
+    message = "That " .. spec().label .. " game is no longer in your library."
+  end
+  lst.seek = nil
+end
+
+-- bucket is the host's letter bucket for a title: its first letter, or "#".
+lst.bucket = function(title)
+  local c = string.upper(string.sub(string.match(title or "", "^%s*(.-)%s*$"), 1, 1))
+  if c >= "A" and c <= "Z" then return c end
+  return "#"
 end
 
 -- open_list starts the selected model's list at choice (its saved game and
@@ -1351,8 +1381,7 @@ local function load_library()
       if generation ~= library_generation then return end
       if detail and not detail_err and is_system(detail) then
         selected_core, chosen = detail.core_id, asked
-        local first = string.upper(string.sub(detail.title or "", 1, 1))
-        open_list(nil, {id = asked, left = 2, asked = true, letter = (first >= "A" and first <= "Z") and first or "#"})
+        open_list(nil, {id = asked, left = 2, asked = true, letter = lst.bucket(detail.title)})
       else
         open_list(core_choices[selected_core])
         if library_error == "" then message = "That " .. spec().label .. " game is no longer in your library." end
