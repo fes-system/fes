@@ -67,11 +67,11 @@ CITY_TA = G + 'console|machine|pvr_display|soft_reset[0]'
 CITY_RESET = G + 'console|i433~0'
 
 
-def _export(path, *, city=False, road=False):
+def _export(path, *, city=False, road=False, opb=False):
     wanted = {n.encode(): n for n in (GPIO, PLL, ASYNC, RELEASE_INV, F0, F1, C0, C1, B0, B1+("~DUPLICATE" if road else ""), RUN, PVR, CPU_RESET)}
     if city:
         del wanted[PVR.encode()]
-        if road:
+        if road or opb:
             clone = CITY_RESET+'_Duplicate'
             wanted[clone.encode()] = clone
         for n in (CITY_TA,CITY_RESET,CPU_RESET+'xsyn',CPU_RESET+'xsyn_Duplicate'):
@@ -143,7 +143,7 @@ def _lut(atom, node, inputs, output, truth):
         need((mask>>index)&1 == truth(*logical),f'changed physical LUT function: {node}')
 
 
-def _check_fit(atoms, assigned, *, city=False, road=False):
+def _check_fit(atoms, assigned, *, city=False, road=False, opb=False):
     mode,params,ports=atoms[GPIO]
     need(mode=='tennm_sdm_gpio_out' and params=={'bitpos':'15','role':'"user_reset"'} and
          ports=={'gpio_o':CONF},'SDM configuration-reset primitive differs')
@@ -154,7 +154,25 @@ def _check_fit(atoms, assigned, *, city=False, road=False):
           'out_clk':PLL+'_OUT_CLK_bus'} and
          assigned=={CLK:PLL+'_OUT_CLK_bus[1]',PLL+'~O_LOCK':PLL+'_LOCK_driver'},
          'clock, PLL reset or lock producer differs')
-    if city:
+    if opb:
+        _lut(atoms[ASYNC],ASYNC,{'dataa':'~'+CONF,'datad':'~'+PLL+'~O_LOCK'},
+             ASYNC+'~combout',lambda conf,locked: bool(conf or not locked))
+        _lut(atoms[RELEASE_INV],RELEASE_INV,{'datae':'~'+F1},RELEASE_INV+'_combout',lambda f: not f)
+        _lut(atoms[CITY_RESET],CITY_RESET,{'dataa':'~'+C1,'datac':'~'+RUN+'~q','datad':'~'+F1,'datae':'~'+B1},
+             CITY_RESET+'_combout',lambda c,run,f,b: not (b and f and c and run))
+        clone=CITY_RESET+'_Duplicate'
+        _lut(atoms[clone],clone,{'datab':'~'+RUN+'~q','datac':'~'+C1,'datae':'~'+B1,'dataf':'~'+F1},
+             clone+'_combout',lambda run,c,b,f: b and f and c and run)
+        wdt = '~'+G+'console|machine|system_cpu|wdt|reset_request'
+        _lut(atoms[CPU_RESET],CPU_RESET,{'datad':wdt+'[1]','datae':wdt+'[0]~DUPLICATE_q'},
+             CPU_RESET+'_combout',lambda w1,w0: w0 or w1)
+        run = CPU_RESET+'xsyn'
+        stop = run+'_Duplicate'
+        _lut(atoms[run],run,{'datad':'~'+CPU_RESET+'_combout','datae':'~'+CITY_RESET+'_combout'},
+             run+'_combout',lambda w,r: not (w or r))
+        _lut(atoms[stop],stop,{'datac':'~'+CPU_RESET+'_combout','datae':'~'+CITY_RESET+'_combout'},
+             stop+'_combout',lambda w,r: r or w)
+    elif city:
         _lut(atoms[ASYNC],ASYNC,{'datad':'~'+PLL+'~O_LOCK','datae':'~'+CONF},
              ASYNC+'~combout',lambda locked,conf: bool(conf or not locked))
         if road:
@@ -244,10 +262,11 @@ def _prove_epochs():
     return initial_cases,restart_cases
 
 
-def inspect(project, export_vo=None, *, city=False, road=False):
+def inspect(project, export_vo=None, *, city=False, road=False, opb=False):
     """Raise qualified ValueError unless the checked fit proves startup."""
     try:
         need(not road or city, 'road layout requires City profile')
+        need(not opb or (city and not road), 'invalid OPB startup placement')
         project=Path(project)
         need(export_vo is not None,'checked fitted Verilog is required')
         export_vo=Path(export_vo)
@@ -258,8 +277,8 @@ def inspect(project, export_vo=None, *, city=False, road=False):
                 sources['dreamcast/'+name+'.sv'] = CITY_SOURCES[name]
         for name,value in sources.items():
             need(_path_digest(project/name)==value,f'source or generated reset IP differs: {name}')
-        atoms,assigned,digest=_export(export_vo,city=city,road=road)
-        _check_fit(atoms,assigned,city=city,road=road)
+        atoms,assigned,digest=_export(export_vo,city=city,road=road,opb=opb)
+        _check_fit(atoms,assigned,city=city,road=road,opb=opb)
         initial,restart=_prove_epochs()
         return {'policy':POLICY,'reset_edge_before_observation':True,
                 'source_sha256':sources,'export_vo_sha256':digest,

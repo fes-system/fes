@@ -44,6 +44,62 @@ def fixture(nodes, role, count=1):
 
 
 class WetPvrNative(unittest.TestCase):
+    def test_opb_requires_all_three_exact_reset_groups(self):
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import OPB_ADVISORIES, ROAD_ADVISORIES
+
+        def report(rows):
+            text = drc_row(rows[0]).replace('Low ; 1 ;', f'Low ; {len(rows)} ;')
+            return text + ''.join('; ' + ' ; '.join(r) + ' ;\n' for r in rows[1:])
+
+        rows = list(map(list, OPB_ADVISORIES))
+        text = report(rows)
+        self.assertEqual(p.advisory(text, opb=True), rows)
+        for kwargs in ({}, {'city': True}, {'city': True, 'road': True}, {'opb': True, 'city': True}):
+            with self.assertRaises(ValueError):
+                p.advisory(text, **kwargs)
+        for bad in (report(ROAD_ADVISORIES), report(rows[::-1]), report(rows + [rows[1]]),
+                    text.replace('Low ; 3 ; 0', 'Low ; 3 ; 1')):
+            with self.assertRaises(ValueError):
+                p.advisory(bad, opb=True)
+        for i, row in enumerate(rows):
+            for bad in (report(rows[:i] + rows[i+1:]), text.replace(row[2], '1'),
+                        text.replace(row[3], '(1, 1)'), text.replace(row[5], '2')):
+                with self.assertRaises(ValueError):
+                    p.advisory(bad, opb=True)
+
+    def test_opb_requires_direct_and_bypassed_data_on_every_corner(self):
+        from boards.de25nano.dreamcast import wet_pvr_folded_physical as f
+        nodes = [r[0] for r in f.OPB_ADVISORIES]
+        sources = {n: {f.MACHINE+f'g2|write_data[{int(n != f.CITY_TA)}]'} for n in nodes}
+        sinks = {n: {n+'|out'} for n in nodes}
+        rows = [['endpoint', n, n+'|out', '0.1'] for n in nodes]
+        for n in nodes:
+            src, = sources[n]
+            pins = [src, src+'|q']
+            if n==nodes[2]:
+                pins += [f.ROAD_CARRIER+'|d', f.ROAD_CARRIER+'|q']
+            path = ';'.join([*pins, n+'|d', n])
+            for corner in f.CORNERS:
+                for kind in ('setup', 'hold'):
+                    for role in ('from', 'to', 'data'):
+                        a, z = (n, n+'|out') if role=='from' else (src, n)
+                        rows.append(['path', corner, role, n, kind, a, z, f.BUS, f.BUS, '0.1', path])
+
+        def check(data):
+            return f.city_paths(data, set(nodes), sources, sinks, opb=True)
+
+        self.assertEqual(len(check(rows)), 6)
+        for bad in (rows[1:], rows[:-1], rows+[rows[-1]], rows+[rows[1]]):
+            with self.assertRaises(ValueError):
+                check(bad)
+        for n, i, value in ((nodes[1], 10, rows[-1][-1].replace(nodes[2], nodes[1])),
+                            (nodes[2], 10, rows[-1][-1].replace(f.ROAD_CARRIER+'|q', 'other')),
+                            (nodes[2], 9, '-0.001'), (nodes[0], 7, 'other clock')):
+            data = [r.copy() for r in rows]
+            next(r for r in data if r[0]=='path' and r[2:4]==['data', n])[i] = value
+            with self.assertRaises(ValueError):
+                check(data)
+
     def test_road_fit_needs_matching_record_payload_and_both_reset_groups(self):
         from boards.de25nano.dreamcast import wet_routes_signoff as w
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import ROAD_ADVISORIES

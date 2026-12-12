@@ -251,7 +251,7 @@ CITY_SLOTS = (2,16,17,20,21,23,50,51,52,53,54,55,56,58,59,60,61,67,68,69)
 ROAD_NORMALIZED_SHA = 'dd51969d8ff74bbdf5556d73b3dcea4bdc826d8160ce7f3afe2c573e9f39029c'
 
 
-def city_equations(net, physical, *, road=False):
+def city_equations(net, physical, *, road=False, opb=False):
     """Prove both reset words and the abort fanout from the registered SH-4 write.
 
     Use the checked vendor LUT order, FF mode and bypass equations. A bypass
@@ -259,7 +259,7 @@ def city_equations(net, physical, *, road=False):
     """
     from functools import cache
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import CITY_TA, CITY_CARRIER, CITY_ABORT, ROAD_CARRIER
-    isp_carrier = ROAD_CARRIER if road else CITY_CARRIER
+    isp_carrier = ROAD_CARRIER if road or opb else CITY_CARRIER
     b = net.b
     var, inv, both, either = b.var, b.invert, b.both, b.either
 
@@ -283,11 +283,12 @@ def city_equations(net, physical, *, road=False):
              'wrong City register input or hold '+n)
 
     reset = comb(R_LUT)
-    if road:
+    if road or opb:
         ready = {n.removesuffix('~q') for n in READY}
-        ready.remove(G+'controller_sync[1]')
-        ready.add(G+'controller_sync[1]~DUPLICATE')
-        need(reset==inv(both(*(var(n) for n in ready))), 'wrong road common reset')
+        if road:
+            ready.remove(G+'controller_sync[1]')
+            ready.add(G+'controller_sync[1]~DUPLICATE')
+        need(reset==inv(both(*(var(n) for n in ready))), 'wrong City common reset')
         net.replicas({MACHINE+'system_cpu|wdt|reset_request[0]'},CLOCK)
         # Check every repeated address register before normalizing its Q.
         selected = inv(comb(PVR+'reg_selected~0'))
@@ -300,7 +301,8 @@ def city_equations(net, physical, *, road=False):
             addr[int(m[1])] = var(orig)
             if m[2]:
                 copies.add(orig)
-        need(copies=={MACHINE+f'addr[{i}]' for i in (5,6,8,9,10,18,20)}, 'wrong road decode copies')
+        replicas = (5,6,8,9,11,12,13,15,17,21,28) if opb else (5,6,8,9,10,18,20)
+        need(copies=={MACHINE+f'addr[{i}]' for i in replicas}, 'wrong PVR decode copies')
         net.replicas(copies,CLOCK)
         # Fold replica variables only for the address-space comparison.
         # The pending FF must still follow the actual physical decoder.
@@ -358,9 +360,10 @@ def city_equations(net, physical, *, road=False):
         if upstream!=source:
             copies.add(source)
 
-    enable = comb(PVR+('i1084~0' if road else 'i1083~1'))
+    pending = PENDING_COPY if opb else PENDING
+    enable = comb(PVR+('i1084~0' if road or opb else 'i1083~1'))
     word = {}
-    for n in b.support(enable) - b.support(reset) - {PENDING}:
+    for n in b.support(enable) - b.support(reset) - {pending}:
         m = re.fullmatch(re.escape(MACHINE)+r'(?:g2\|write_word|pvr_config\|write_slot|pvr_display\|write_slot)\[(\d)\].*',n)
         need(m and int(m[1]) not in word, 'unexpected City staged address bit')
         i = int(m[1])
@@ -368,7 +371,7 @@ def city_equations(net, physical, *, road=False):
         word[i] = var(n)
     need(set(word)==set(range(8)), 'incomplete City staged address')
     soft = both(*(v if i==1 else inv(v) for i,v in word.items()))
-    write = both(var(PENDING),soft)
+    write = both(var(pending),soft)
     need(enable==either(reset,write),'wrong City SOFTRESET write enable')
 
     # The bypassed ISP source retains its previous value on a disabled
@@ -385,7 +388,7 @@ def city_equations(net, physical, *, road=False):
         expected = b.select(reset,1,b.select(write,var(data),var(n)))
         need(d==either(reset,var(data)) and actual==expected, 'wrong City soft reset recurrence '+n)
         next_bits.append(actual)
-    if road:
+    if road or opb:
         direct = ff(PVR+'soft_reset[1]')
         alternate = ff(isp_carrier,bypass=True)
         need(all(net.resolve(direct[k])==net.resolve(alternate[k]) for k in direct if k!='q'),'ISP D, controls differ')
@@ -404,8 +407,8 @@ def city_equations(net, physical, *, road=False):
     # The abort-pending and flush inputs are also supplied through
     # bypasses. Their active FFs capture the same D with synchronous clear.
     abort_inputs = []
-    if road:
-        for family,amount in (('abort_pending',2),('raster_flush',5)):
+    if road or opb:
+        for family,amount in (('abort_pending',2),('raster_flush',4 if opb else 5)):
             prefix = FRAME+family
             name = prefix+'~.comb'
             pins = ff(name,bypass=True)
@@ -450,7 +453,7 @@ def city_equations(net, physical, *, road=False):
             'requires_startup_reset_edge':True,'assumes_equal_power_up':False}
 
 
-def inspect_city(vo, model, primitives, physical, sinks, advisories, edges, *, road=False):
+def inspect_city(vo, model, primitives, physical, sinks, advisories, edges, *, road=False, opb=False):
     from boards.de25nano.dreamcast import wet_area_netlist, wet_area_routes, wet_pvr_folded_physical
 
     hashes, _, _ = _checked_models(model,primitives)
@@ -461,9 +464,18 @@ def inspect_city(vo, model, primitives, physical, sinks, advisories, edges, *, r
         digest = sha256(header)
         digest.update(memoryview(net.raw)[4096:])
         size, expected = (263133345,ROAD_NORMALIZED_SHA) if road else (263847502,CITY_NORMALIZED_SHA)
+        if opb:
+            size, expected = 262902584, '73da2c3f95d314d93b135f6eb0555be20a7accefd76ff2c434e70e9bfc7acaf8'
         need(count==1 and len(net.raw)==size and digest.hexdigest()==expected,
              'different City final export')
-        function = city_equations(net,physical,road=road)
+        function = city_equations(net,physical,road=road,opb=opb)
+        if opb:
+            need(not road and edges is None and
+                 tuple(map(tuple,advisories))==wet_pvr_folded_physical.OPB_ADVISORIES,
+                 'unexpected OPB reset roles')
+            geometry = wet_pvr_folded_physical.mapped_geometry(net,sinks,advisories)
+            return {**function,'geometry':geometry,'vendor_models_sha256':hashes,'vo_sha256':net.digest,
+                    'normalized_vo_sha256':digest.hexdigest()}
         geometry = wet_pvr_folded_physical.city_geometry(net,sinks,road=road)
         links = road_link_logic(net,physical['connections']) if road else city_link_logic(net)
         roles = wet_area_routes.city_route_function(net,edges,road=road)

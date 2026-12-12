@@ -272,12 +272,25 @@ ROAD_CMP = (151, '07763160133ec872b6a41c2e022be2fe9a8e5ac514b0f927c65f79ac0110bd
 ROAD_TOPOLOGY = (64984, '22e4134838b59de8b597fb0c9f40d9aa88f5e17928ca88a8c4c9c9084903536e')
 
 
-def city_paths(rows, nodes, sources, sinks, *, road=False):
+# This fit reports three distinct tension groups. Both the direct ISP
+# register and one routed copy exceed the threshold independently.
+OPB_ADVISORIES = (
+    (CITY_TA, '(63, 28)', '12690', '(42, 23)', '23', '298614', ''),
+    (BASE, '(63, 28)', '5636', '(44, 23)', '20', '113983', ''),
+    (BASE+'~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X63_Y28_N0_I73_dff',
+     '(63, 28)', '7408', '(41, 23)', '15', '112892', ''),
+)
+OPB_TOPOLOGY = (66809, '16b0a146597924d0471e687fbbf654361dbd4ce8daf3f42fded82383a10b7ea9')
+OPB_CMP = (99, 'cd7469ad4df4364c88462e91dc80a223abb9af22c50d5f53604f67176fbd2a95')
+
+
+def city_paths(rows, nodes, sources, sinks, *, road=False, opb=False):
     expected = {(corner, role, n, kind) for corner in CORNERS for role in ('from','to','data')
                 for n in nodes for kind in ('setup','hold')}
     minima = {}
-    endpoints = {r[0]: set() for r in (ROAD_ADVISORIES if road else CITY_ADVISORIES)}
-    bypass = ROAD_CARRIER if road else CITY_CARRIER
+    groups = OPB_ADVISORIES if opb else ROAD_ADVISORIES if road else CITY_ADVISORIES
+    endpoints = {r[0]: set() for r in groups}
+    bypass = ROAD_CARRIER if road or opb else CITY_CARRIER
     for tag, *row in rows:
         if tag == 'endpoint':
             source, sink, value = row
@@ -305,10 +318,14 @@ def city_paths(rows, nodes, sources, sinks, *, road=False):
             points = detail.split(';')
             source = MACHINE+f'g2|write_data[{bit}]'
             pins = [source+'|q']
-            if bit==1 and n!=bypass and not (road and n==BASE):
+            if opb:
+                need(points[0]==source and points[-1]==n and
+                     (n!=BASE or not {bypass+'|d',bypass+'|q'}.intersection(points)),
+                     'wrong OPB reset data terminals or direct register route')
+            if bit==1 and n!=bypass and not ((road or opb) and n==BASE):
                 pins += [bypass+'|d',bypass+'|q']
             if n.startswith(CITY_ABORT+'~'):
-                pins.append(CITY_ABORT+('|datad' if road else '|datae'))
+                pins.append(CITY_ABORT+('|datad' if road or opb else '|datae'))
             pins.append(n+'|d')
             need(a==source and [p for p in points if p in pins]==pins, 'wrong City SOFTRESET data path')
         label = role+'/'+kind
@@ -318,22 +335,32 @@ def city_paths(rows, nodes, sources, sinks, *, road=False):
     return {k:str(v) for k,v in minima.items()}
 
 
-def inspect_city(cmp_path, timing_path, advisory_rows, *, road=False):
-    carrier = ROAD_CARRIER if road else CITY_CARRIER
-    need(tuple(map(tuple,advisory_rows)) == (ROAD_ADVISORIES if road else CITY_ADVISORIES), 'wrong City reset advisories')
+def inspect_city(cmp_path, timing_path, advisory_rows, *, road=False, opb=False):
+    need(not (road and opb), 'ambiguous City reset placement')
+    carrier = ROAD_CARRIER if road or opb else CITY_CARRIER
+    if opb:
+        groups, wiring, topology = OPB_ADVISORIES, OPB_CMP, OPB_TOPOLOGY
+        count, aborts_expected, async_pins = 16, 10, '2706'
+    elif road:
+        groups, wiring, topology = ROAD_ADVISORIES, ROAD_CMP, ROAD_TOPOLOGY
+        count, aborts_expected, async_pins = 21, 10, '2707'
+    else:
+        groups, wiring, topology = CITY_ADVISORIES, CITY_CMP, CITY_TOPOLOGY
+        count, aborts_expected, async_pins = 25, 9, '2673'
+    need(tuple(map(tuple,advisory_rows)) == groups, 'wrong City reset advisories')
     cmp_rows = table(cmp_path)
-    need(inventory('\t'.join(r) for r in cmp_rows)==(ROAD_CMP if road else CITY_CMP), 'changed City reset physical connections')
+    need(inventory('\t'.join(r) for r in cmp_rows)==wiring, 'changed City reset physical connections')
     cells = {r[1]:r[2] for r in cmp_rows if r[0]=='ATOM'}
     modes = defaultdict(dict)
     for tag, atom, *row in cmp_rows:
         if tag=='FFKEY':
             modes[cells[atom]][row[0]] = row[1]
     direct = {CITY_TA,carrier,P+'soft_reset[2]'}
-    if road:
+    if road or opb:
         direct.add(BASE)
     receivers = set(cells.values())-direct
-    if road:
-        need(len(cells)==11 and len(receivers)==7 and
+    if road or opb:
+        need(len(cells)==count-aborts_expected and len(receivers)==count-aborts_expected-len(direct) and
              all(n.startswith(BASE+'~DUPLICATE') and n.endswith('_dff') for n in receivers),
              'wrong road ISP receiver set')
     else:
@@ -343,16 +370,16 @@ def inspect_city(cmp_path, timing_path, advisory_rows, *, road=False):
         need(modes[n]=={'BOOL_FF_IS_BYPASSED':str(int(n==carrier)), 'BOOL_IS_LATCH':'0',
                         'BOOL_IS_TRANSPARENT':'0','BOOL_IS_TBFF':'0',
                         'ENUM_PHYS_MODE':'HIPI' if n in receivers else 'LAB'}, 'wrong City reset primitive')
-    # This file includes all endpoint names for the two high-fanout warnings.
+    # The report includes all endpoint names for each high-fanout warning.
     need(timing_path.is_file() and not timing_path.is_symlink() and timing_path.stat().st_size<=24*1024*1024,
          'missing, linked or oversized City reset report')
     rows = [r.split('\t') for r in timing_path.read_text().splitlines()]
     meta = [r for r in rows if r[0] not in ('path','no_path','endpoint')]
-    need(inventory('\t'.join(r) for r in meta)==(ROAD_TOPOLOGY if road else CITY_TOPOLOGY), 'changed City reset register cones')
+    need(inventory('\t'.join(r) for r in meta)==topology, 'changed City reset register cones')
     nodes = set(meta[0][1:])
     aborts = nodes - set(cells.values())
     need(meta[0]==['inventory',*sorted(nodes)] and meta[1]==['clock',BUS,'10.000','0.000 5.000'] and
-         (len(nodes),len(aborts))==((21,10) if road else (25,9)) and all(n.startswith(CITY_ABORT+'~') for n in aborts),
+         (len(nodes),len(aborts))==(count,aborts_expected) and all(n.startswith(CITY_ABORT+'~') for n in aborts),
          'wrong City abort inventory')
     exact = set(map(tuple,meta))
     sources, sinks = defaultdict(set), defaultdict(set)
@@ -361,10 +388,10 @@ def inspect_city(cmp_path, timing_path, advisory_rows, *, road=False):
             (sources if row[0]=='from' else sinks)[row[1]].add(row[2])
     for n in nodes:
         need({('cell',n,'tennm_ff' if n in direct else 'tennm_ff_hipi'), ('capture',n,n+'|d'),
-              ('clocks',n,BUS), ('async',n,'2707' if road else '2673','0')} <= exact, 'wrong City clock, D or async fanout')
-    minima = city_paths((r for r in rows if r[0] in ('path','no_path','endpoint')),nodes,sources,sinks,road=road)
+              ('clocks',n,BUS), ('async',n,async_pins,'0')} <= exact, 'wrong City clock, D or async fanout')
+    minima = city_paths((r for r in rows if r[0] in ('path','no_path','endpoint')),nodes,sources,sinks,road=road,opb=opb)
     return {'isp_receivers':sorted(receivers),'abort_receivers':sorted(aborts),'physical_cells':len(cells),
-            'timed_paths':496 if road else 592,'minimum_ns':minima,'async_loads':0}, {r[0]:sinks[r[0]] for r in advisory_rows}
+            'timed_paths':(3*count-1)*len(CORNERS)*2,'minimum_ns':minima,'async_loads':0}, {r[0]:sinks[r[0]] for r in advisory_rows}
 
 
 def city_geometry(net, sinks, *, road=False):

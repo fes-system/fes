@@ -3585,6 +3585,11 @@ def verify(directory, review):
                     pvr_proof['roles']==[row[0] for row in pvr_proof['advisory']],
                     'City PVR reset proof does not cover both advisory groups')
             wet_endpoints.update(pvr_proof['roles'])
+        elif wet_routes_signoff.opb_fit(fit):
+            require(wet_pvr_reset.opb_groups(pvr_proof['advisory']) and
+                    pvr_proof['roles']==[row[0] for row in pvr_proof['advisory']],
+                    'OPB PVR reset proof does not cover all three advisory groups')
+            wet_endpoints.update(pvr_proof['roles'])
         elif pvr_proof['role'] is not None:
             wet_endpoints.add(pvr_proof['role'])
         if 'wide_pending_replica' in wet_proofs['reset-roles']:

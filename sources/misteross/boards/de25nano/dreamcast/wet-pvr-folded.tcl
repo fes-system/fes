@@ -2,7 +2,8 @@
 load_package atoms
 # Road adds 47 routes, 23 bus pairs, four read pairs and five reply launches.
 set road [expr {[llength $quartus(args)]==109 && [lindex $quartus(args) 2] eq "road"}]
-set city [expr {$road || ([llength $quartus(args)]==63 && [lindex $quartus(args) 2] eq "city")}]
+set opb [expr {[llength $quartus(args)]==3 && [lindex $quartus(args) 2] eq "opb"}]
+set city [expr {$opb || $road || ([llength $quartus(args)]==63 && [lindex $quartus(args) 2] eq "city")}]
 if {!$city && [llength $quartus(args)] != 2} {error "need project and new reports directory"}
 lassign $quartus(args) project output
 set output [file normalize $output]
@@ -15,10 +16,12 @@ set base {dreamcast_guest|console|machine|pvr_display|soft_reset[1]}
 set prefix {dreamcast_guest|console|machine|pvr_display|soft_reset*}
 set bypass "${base}~.comb"
 set isp "${base}~BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y27_N0_I9_dff"
-if {$road} {
+if {$road || $opb} {
     set bypass "${base}~DUPLICATE.comb"
     set isp $base
 }
+set groups [list {dreamcast_guest|console|machine|pvr_display|soft_reset[0]} $isp]
+if {$opb} {lappend groups "${base}~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X63_Y28_N0_I73_dff"}
 set f [open [file join $output physical.tsv] {WRONLY CREAT EXCL}]
 proc atom_info {atom key} {get_atom_node_info -node $atom -key $key}
 proc pin {atom port dir key} {get_atom_port_info -node $atom -port_id $port -type $dir -key $key}
@@ -90,7 +93,7 @@ if {$city} {
         if {[regexp {\|renderer\.frame\|aborting~.*_dff$} [node $x]]} {lappend seen [node $x]}
     }
     set regs_seen [lsort $seen]
-    if {[llength $regs_seen]!=($road ? 21 : 25) || [llength [lsort -unique $regs_seen]] != [llength $regs_seen]} {error "missing or repeated City SOFTRESET register"}
+    if {[llength $regs_seen]!=($opb ? 16 : ($road ? 21 : 25)) || [llength [lsort -unique $regs_seen]] != [llength $regs_seen]} {error "missing or repeated City SOFTRESET register"}
 } else {
     foreach_in_collection r [get_registers -nowarn "${base}*"] {lappend seen [node $r]}
     set regs_seen [lsort $seen]
@@ -180,8 +183,9 @@ foreach_in_collection corner [get_available_operating_conditions] {
             set data_node [format {dreamcast_guest|console|machine|g2|write_data[%d]} $bit]
             set src [exact_reg $data_node]
             set r $regs($name)
-            if {[llength $models]==1 && $name in [list {dreamcast_guest|console|machine|pvr_display|soft_reset[0]} $isp]} {
+            if {[llength $models]==1 && $name in $groups} {
                 set ps [get_timing_paths -setup -from $r -npaths 24000 -nworst 1]
+                if {[get_collection_size $ps]>=24000} {error "truncated reset endpoint census"}
                 foreach_in_collection p $ps {
                     emit $stream endpoint $name [node [get_path_info -to $p]] [get_path_info -slack $p]
                 }
@@ -401,7 +405,7 @@ if {$road} {
     road_pairs $output pairs.tsv [lrange $quartus(args) 50 95] {} $aps
     road_pairs $output readback.tsv [lrange $quartus(args) 96 103] [lrange $quartus(args) 104 end] $aps
     road_pins $output
-} elseif {$city} {
+} elseif {$city && !$opb} {
     city_receivers $output $aps
     city_routes $output [lrange $quartus(args) 3 end] $aps
 }

@@ -386,7 +386,9 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     checkers = [tcl,Path(__file__),here/'wet_area_netlist.py',here/'wet_area_wave.py',
                 here/'wet_routes_signoff.py',here/'signoff.py',here/'wet_audio_cdc_topology.py']
     if opb:
-        checkers.extend([here/'wet_reset.py', here/'wet_wave_cdc.py'])
+        checkers.extend([here/'wet_reset.py', here/'wet_wave_cdc.py', here/'wet-pvr-folded.tcl',
+                         here/'wet_pvr_folded_physical.py', here/'wet_pvr_folded_function.py',
+                         here/'wet_pvr_folded_startup.py'])
     record = directory.parent/'build-inputs.json'
     reviewed = reader_record(record.read_bytes(), checkers, opb=opb)
     need(binding_for(copied) == fitted, "different native AICA query inputs")
