@@ -676,6 +676,41 @@ struct Memory {
     }
 };
 
+// Time one reassembled TOPBENCH body. All segments start at zero.
+// Subtract an empty run with the same initial fetch and trailing HLT.
+void Topbench(Vfes_286 &dut, const char *path) {
+    constexpr unsigned start = 0x1000;
+    std::ifstream input(path, std::ios::binary);
+    const std::vector<uint8_t> code(std::istreambuf_iterator<char>(input), {});
+    Require(code.size() > 3 && code.size() < 0x1000 && code[code.size() - 3] == 0xf4,
+            "missing or invalid TOPBENCH body");
+    const auto run = [&](unsigned waits, bool empty) {
+        Memory mem;
+        std::fill_n(mem.bytes.begin(), 65536, 0);
+        std::copy(code.begin(), code.end(), mem.bytes.begin() + start);
+        if (empty) mem.bytes[start] = 0xf4;
+        // Two far pointers to word-aligned, nonoverlapping 257-byte buffers.
+        mem.bytes[0x2201] = 0x30;
+        mem.bytes[0x2204] = 0x02;
+        mem.bytes[0x2205] = 0x31;
+        mem.data_waits = mem.code_waits = waits;
+        Begin(dut, true, 0, start, 0);
+        while (mem.tick < 100'000 && !dut.halted && !dut.unsupported)
+            mem.Step(dut);
+        const unsigned end = start + (empty ? 1 : code.size() - 2);
+        Require(dut.halted && !dut.unsupported && dut.ip == end && !mem.writes,
+                "TOPBENCH did not reach its final HLT");
+        return mem.tick;
+    };
+    for (unsigned waits : {0, 1, 2}) {
+        const auto control = run(waits, true);
+        const auto total = run(waits, false);
+        Require(total > control, "invalid TOPBENCH time");
+        std::cout << waits << ' ' << total - control << '\n';
+    }
+}
+
+
 void RealModeLoadall(Vfes_286 &dut) {
     constexpr unsigned ds = 0x226820, es = 0x3394e0, ss = 0x37a600;
     constexpr uint8_t caller[] {
@@ -2371,15 +2406,22 @@ int main(int argc, char **argv) {
     const bool game = false;
     const bool at_boot = false;
 #endif
-    if (argc != 5 && !game && !at_boot) {
+    const bool topbench = argc == 3 && std::string_view(argv[1]) == "--topbench";
+    if (argc != 5 && !game && !at_boot && !topbench) {
         std::cerr << "usage: Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel"
-                     " [vga-rom | private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks [key-script]]\n";
+                     " [vga-rom | private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks [key-script]]\n"
+                     "       Vfes_286 --topbench body.bin\n";
         return 2;
     }
     try {
         const unsigned game_clocks = game ? unsigned(std::stoul(argv[9])) : 0;
         const auto game_keys = ReadGuestKeys(game && argc == 11 ? argv[10] : nullptr, game_clocks);
         Vfes_286 dut;
+        if (topbench) {
+            Topbench(dut, argv[2]);
+            dut.final();
+            return 0;
+        }
         Replay(dut, argv[1]);
         WaitStates(dut);
         PortWidths(dut);
