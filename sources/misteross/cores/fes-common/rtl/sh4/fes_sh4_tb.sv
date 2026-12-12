@@ -2055,12 +2055,94 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         image['h258 >> 2] = 'h40e0_0000;
         image['h25c >> 2] = 'h4100_0000;
         start_bus();
+        begin : measure_vector_latency
+            int cycles, lower_terms, upper_terms;
+            wait (retired && retired_pc == 'h3a);
+            cycles = 0;
+            lower_terms = 0;
+            upper_terms = 0;
+            do begin
+                @(negedge clk);
+                cycles++;
+                if (dut.fp_dot_low_offer && dut.fp_dot_low_ready)
+                    lower_terms++;
+                if (dut.fp_dot_high_offer && dut.fp_dot_high_ready)
+                    upper_terms++;
+            end while (!(retired && retired_pc == 'h3c) && fault == 0 && cycles <= 90);
+            assert (retired && retired_pc == 'h3c && cycles <= 90)
+                else $fatal(1, "Paired FTRV missed 90 clocks after FIPR (%0d clocks)", cycles);
+            assert (lower_terms == 8 && upper_terms == 8)
+                else $fatal(1, "Wrong per-lane accepted term count %0d/%0d", lower_terms, upper_terms);
+            $display("PAIRED_FTRV_CYCLES %0d LOWER %0d UPPER %0d", cycles, lower_terms, upper_terms);
+        end
         expect_stop(13, 'h44);
         assert (dut.fpu_regs.fr_odd[5] == 'h428c_0000 &&
                 dut.fpu_regs.fr_even[2] == 'h4188_0000 && dut.fpu_regs.fr_odd[2] == 'h4080_0000 &&
                 dut.fpu_regs.fr_even[3] == 'h3f80_0000 && dut.fpu_regs.fr_odd[3] == 'h4080_0000 &&
                 dut.gpr[8] == 'h1004 && dut.fpscr == 'h1804)
             else $fatal(1, "Vector execution or precise FTRV software trap failed");
+
+        // A special row can finish term 3 before the other row even
+        // accepts it (DN=0, minsub * minsub in term 2). Exercise both
+        // physical lanes and require precise invalid handling before writes.
+        for (int fast = 0; fast < 2; fast++) begin
+            for (int trap = 0; trap < 2; trap++) begin
+                int early_done, lower_terms, upper_terms, cycles;
+                logic [31:0] v0, v1, v2, v3;
+                image = '{default:32'hfffd_fffd};
+                literal('h00, 0, 'h80);
+                emit('h02, 'h406a); // DN=0; optionally enable invalid.
+                literal('h04, 5, 'h84);
+                emit('h06, 'hfbfd);
+                for (int i = 0; i < 16; i++)
+                    emit('h08 + 2*i, {4'hf, 4'(i), 8'h59});
+                emit('h28, 'hfbfd);
+                for (int i = 0; i < 4; i++)
+                    emit('h2a + 2*i, {4'hf, 4'(i), 8'h59});
+                emit('h32, 'hf1fd);
+                image['h80 >> 2] = trap != 0 ? 32'h800 : 0;
+                image['h84 >> 2] = 'h200;
+                for (int i = 0; i < 16; i++) image[('h200 >> 2) + i] = 0;
+                image[('h200 >> 2) + fast] = 'h7f80_0000;
+                image[('h220 >> 2) + (1 - fast)] = 1;
+                image[('h230 >> 2) + (1 - fast)] = 'h3f80_0000;
+                image['h238 >> 2] = 'h4000_0000;
+                image['h23c >> 2] = 'h4040_0000;
+                image['h240 >> 2] = trap != 0 ? 0 : 'h3f80_0000;
+                image['h244 >> 2] = 0;
+                image['h248 >> 2] = 1;
+                image['h24c >> 2] = 'h3f80_0000;
+                early_done = 0;
+                lower_terms = 0;
+                upper_terms = 0;
+                start_bus();
+                for (cycles = 0; fault == 0 && cycles < 1200; cycles++) begin
+                    @(negedge clk);
+                    if (dut.fp_dot_low_offer && dut.fp_dot_low_ready) lower_terms++;
+                    if (dut.fp_dot_high_offer && dut.fp_dot_high_ready) upper_terms++;
+                    if (dut.fp_vector_offer && dut.fp_vector_lane == 3 && !dut.fp_dot_ready &&
+                        (fast == 0 ? dut.fp_dot_low_done : dut.fp_dot_high_done)) early_done++;
+                end
+                assert (early_done == 1 && lower_terms == 8 && upper_terms == 8)
+                    else $fatal(1, "Early FTRV result was lost or a term was duplicated");
+                v0 = dut.fpu_regs.fr_even[0];
+                v1 = dut.fpu_regs.fr_odd[0];
+                v2 = dut.fpu_regs.fr_even[1];
+                v3 = dut.fpu_regs.fr_odd[1];
+                if (trap != 0) begin
+                    assert (fault == 13 && fault_pc == 'h32 && dut.expevt == 'h120 && dut.fpscr == 'h11844 &&
+                            {v0, v1, v2, v3} == 128'h00000000_00000000_00000001_3f800000)
+                        else $fatal(1, "Early invalid FTRV result wrote a destination or lost its cause");
+                end else begin
+                    assert (fault == 1 && fault_pc == 'h34 && dut.fpscr == 'h1004 &&
+                            v0 == (fast == 0 ? 32'h7f80_0000 : 32'h3f80_0000) &&
+                            v1 == (fast == 1 ? 32'h7f80_0000 : 32'h3f80_0000) &&
+                            v2 == 'h4000_0000 && v3 == 'h4040_0000)
+                        else $fatal(1, "Early FTRV result did not retire in the correct vector lane");
+                end
+            end
+        end
+        $display("PAIRED_FTRV_ASYMMETRIC PASS");
 
         // The three compound instructions are illegal in double-precision mode.
         for (int instruction = 0; instruction < 3; instruction++) begin
