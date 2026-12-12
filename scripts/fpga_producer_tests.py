@@ -27,9 +27,9 @@ MISTEROSS = ROOT / MODULE_ROOTS['fpga']
 # PC family that instantiates them; z80 and fes-common suites stay shared.
 NAME_TOKENS = {
     'zx81': ('zx81',), 'zonx': ('zx81', 'atari-st'),
-    'pc386': ('pc386',), 'i386': ('pc386',), 'i486': ('pc386',), 'dev86': ('pc386',),
+    'pc286': ('pc286',), 'pc386': ('pc386',), 'i386': ('pc386',), 'i486': ('pc386',), 'dev86': ('pc286', 'pc386'),
     'x87': ('de25-x87', 'pc386'), 'pcxt': ('pcxt',), 'pcp5': ('pcp5',),
-    'kf8253': ('pcxt', 'pc386', 'pcp5'), 'kf8259': ('pcxt', 'pc386', 'pcp5'),
+    'kf8253': ('pcxt', 'pc286', 'pc386', 'pcp5'), 'kf8259': ('pcxt', 'pc286', 'pc386', 'pcp5'),
     'dma8237': ('pcxt', 'pc386', 'pcp5'),
     'coleco': ('coleco',), 'sg1000': ('sg1000',), 'sms': ('sms',), 'c64': ('c64',),
     'spectrum': ('spectrum',), 'apple2': ('apple2',), 'atari_st': ('atari-st',),

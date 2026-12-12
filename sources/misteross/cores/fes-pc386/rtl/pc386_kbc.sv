@@ -481,15 +481,18 @@ module pc386_ps2_mouse #(
     wire signed [9:0] report_x = whole_x > 255 ? 10'sd255 : whole_x < -255 ? -10'sd255 : 10'(whole_x);
     wire signed [9:0] report_y = whole_y > 255 ? 10'sd255 : whole_y < -255 ? -10'sd255 : 10'(whole_y);
     function automatic signed [9:0] scale21(input signed [9:0] value);
-        reg [9:0] magnitude;
-        reg [9:0] scaled;
-        magnitude = value < 0 ? 10'(-value) : 10'(value);
-        case (magnitude)
-            10'd0: scaled = 0; 10'd1: scaled = 1; 10'd2: scaled = 1; 10'd3: scaled = 3;
-            10'd4: scaled = 6; 10'd5: scaled = 9;
-            default: scaled = magnitude * 2 > 255 ? 10'd255 : magnitude * 2;
+        // Keep the signed value throughout. Only the small magnitudes
+        // need the nonlinear part of the PS/2 transfer function.
+        case (value)
+            10'sd1, 10'sd2: scale21 = 10'sd1;
+            -10'sd1, -10'sd2: scale21 = -10'sd1;
+            10'sd3, -10'sd3: scale21 = value;
+            10'sd4: scale21 = 10'sd6;
+            -10'sd4: scale21 = -10'sd6;
+            10'sd5: scale21 = 10'sd9;
+            -10'sd5: scale21 = -10'sd9;
+            default: scale21 = value > 127 ? 10'sd255 : value < -127 ? -10'sd255 : value <<< 1;
         endcase
-        scale21 = value < 0 ? -$signed(scaled) : $signed(scaled);
     endfunction
     wire signed [9:0] sent_x = scaling && !read_data ? scale21(report_x) : report_x;
     wire signed [9:0] sent_y = scaling && !read_data ? scale21(report_y) : report_y;

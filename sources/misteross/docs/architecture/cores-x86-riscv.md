@@ -660,6 +660,141 @@ the selected FPGA. Hardware diagnostics then verify the exact package's BIOS
 boot, game input, HDMI, audio, disk persistence and Stop/relaunch under the kit
 lease. Factory-image selection and exact-image acceptance are later FES decisions.
 
+## FES PC/AT 286
+
+The [PC286 development core](../../cores/fes-pc286/README.md) has two
+separate simulation paths. The first-party core supplies its own 80286
+address/fetch, bus, instruction decode and execution logic. The 12 MHz SPK286
+speaker control remains available without sharing CPU execution with it.
+
+The [Intel local-bus reference](https://www.dosdays.co.uk/media/intel/210760-002_80286_Hardware_Reference_Manual_1987.pdf#page=68)
+permits back-to-back Ts/Tc cycles and repeated Tc on a READY wait. The native
+bus can accept the next request at the same clock that completes Tc. The
+address output is latched at Ts for the board adapter. It does not model
+electrical CPU pins or the next-address presentation inside Tc. The address
+unit retains the hidden reset CS base and limits sequential prefetch to the
+code segment. The bus feeds six raw bytes and the instruction unit holds up
+to three decoded instructions, following the
+[Intel pipeline partition](https://bitsavers.org/components/intel/80286/1983_iAPX_286_Hardware_Reference.pdf#page=46).
+The execution unit includes the bootstrap real-mode transfers, legacy ALU
+and string operations, branches, stack, software interrupts and signed and
+unsigned multiply/divide. A queued transfer stops subsequent decode
+and holds sequential prefetch once the initial burst is complete. A
+fall-through reopens the existing queue. A redirect replaces both queues at
+target admission. The [Intel prefetch rule](https://datasheets.chipdb.org/Intel/x86/286/datashts/intel-80286.pdf#page=31)
+sets a six-byte upper bound. The precise visibility of the stop signal
+during refill is inferred from the cold-start traces.
+The instruction unit can assemble a long instruction across fills without
+reserving space for both the buffered bytes and the next fetch word.
+The operand sequencer keeps address and byte lanes stable until READY and
+can follow the first half of an odd word directly with its second Ts.
+Maskable INTR is accepted at instruction boundaries, with the STI and
+stack-segment interrupt shadows and wake from HLT. A repeated string
+instruction also accepts INTR after a complete element if another iteration
+is due, following the [Intel REP algorithm](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=301).
+The handler sees updated indices and count. IRET returns to the first
+prefix, or to the next instruction if the comparison ended the repeat.
+The bus presents
+two normalized INTA requests and takes the second response on D7:D0,
+with the intervening idle clocks and extra vector Tc from the
+[Intel INTA timing description](https://bitsavers.org/components/intel/80286/1983_iAPX_286_Hardware_Reference.pdf#page=65).
+HOLD is sampled on the CPU clock. An active transfer finishes and the
+bus passes through Ti before HLDA rises. Both bytes of a split memory
+or I/O word, the paired acknowledgements and both halves of a memory
+XCHG retain the bus. The CPU can dispatch queued instructions during
+the grant. HLDA falls one clock after sampling release and a new Ts
+can follow one clock later. The scheduled CPU updates HLDA at the
+same guest edge, using the previous committed state. See the
+[refresh phase tests](../../cores/fes-pc286/README.md#refresh-phase-and-calibration).
+Physical pin tri-state and explicit LOCK prefixes remain open.
+Refill and dispatch alignment are working hypotheses calibrated to cold-start
+captures. The immediate AL path uses three clocks in a running stream and
+an extra clock at refill. A short jump redirects at the same time as a
+taken conditional jump. Near and far jumps retain provisional timings.
+
+For timing, published per-clock hardware observations take precedence over
+instruction tables and emulator accounting. For example, the pinned
+[86Box I/O handler](https://github.com/86Box/86Box/blob/e3e60363b09eee6e9573687056ce2a0c76c4f01c/src/cpu/x86_ops_io.h#L21-L72)
+charges IN and OUT separately and accounts for prefetch, while
+[MAME's i286 model](https://github.com/mamedev/mame/blob/148ff819fe7d13dde7a208f65566f4e747b5f3c5/src/devices/cpu/i86/i286.cpp#L93-L135)
+uses an instruction timing table. These help check architectural behavior
+and identify timing questions. Neither accounts for this particular capture's
+exact Ts/Tc transitions or qualifies a physical AT audio result.
+
+In the FreeDOS fixture, the test ROM and model provide a read-only disk
+endpoint and an initial sector in RAM. The guest loader executes the normal
+FAT boot code, loads the kernel with software-interrupt calls and transfers
+control to it. The data, stack and vector transactions pass through the CPU's
+local bus. The fixture verifies the loaded and relocated kernel, reaches
+the FreeCOM prompt, and uses the BIOS keyboard ring to enter a command
+that reads a file from the floppy. Diagnostic BIOS services and the
+testbench-managed BIOS tick count are not an AT controller, interrupt
+timing or graphics validation.
+
+The opt-in private game probe attaches a CHS fixed disk to that fixture.
+It forwards native CPU I/O and VGA window accesses to the existing VGA,
+ISA sequencer, PIT, PICs and port B RTL. Timer IRQ0 now enters the guest
+BIOS through the PIC and native INTA cycles rather than a host BDA write.
+The backend runs at a separate 100 MHz
+simulated fabric rate and can stretch the native CPU's READY wait. The
+diagnostic option-ROM path uses a 286 build of LGPL VGA BIOS with VBE and
+PCI disabled, not the PC386 firmware artifact. The PC-speaker trace
+records simulated port B writes and speaker edges on the common timebase.
+It is not a measurement of a physical AT.
+
+The native fabric adapter `pc286_at_bus` connects the local bus to
+the 286 motherboard `pc286_at`. It applies the board's A20 mask to memory while
+preserving the high reset-ROM decode, and maps the 286 byte lanes to ISA
+byte and word requests. Each CPU INTA uses one ISA byte slot. The
+motherboard suppresses normal I/O strobes for that slot and routes the
+strobe to the PIC. The dedicated `pc286_neat_io` sequences the two BCLKs
+per SYSCLK, wait fields and command delay. `pc286_neat_refresh` requests
+HOLD from PIT1 and drives port B bit 4 on the refresh grant. The
+[board profile](../../cores/fes-pc286/README.md#at-bus-and-refresh)
+documents the C&T register subset. The PC386 decoder and devices are
+unchanged. The fabric bench runs a guest through PIT IRQ0 and IRET,
+reads a 512-byte boot sector with ATA PIO, verifies it in RAM and
+executes it. The FreeDOS fabric test uses a variant of the test ROM
+that installs the IVT and BIOS Data Area. Its read-only BIOS drive A
+translates the pinned floppy image's CHS calls into ATA LBA reads on the
+same board. The drive 80h variant reads CMOS type 47 geometry, executes
+the MBR and boots the FAT16 partition from LBA 63. Keyboard events pass through the shared 8042 and IRQ1 to
+the guest BIOS keyboard ring.
+
+The native VGA bench has 4 MiB of memory with CMOS size reporting and
+8042 A20 control. Its BIOS reserves the last KiB of conventional memory
+and runs INT 15h block moves on the CPU using LOADALL and REP MOVSW.
+`fes_286_loadall` stages 51 reads from 800h through 865h before committing
+the real-mode registers and hidden bases together. Fetch byte lanes follow
+the physical address even when the code base is odd. A segment reload
+restores the ordinary paragraph base. The supported descriptor types and
+timing assumptions are documented in the [core guide](../../cores/fes-pc286/README.md#vga-keyboard-and-speaker-through-the-native-at-bus).
+
+`pc286_vga` steers A0000h through BFFFFh into the VGA
+memory FIFO. A1 selects the half dword and the CPU lanes select bytes.
+A write completes at FIFO acceptance. A read drops its request on acceptance
+and holds the CPU until the single response returns. The testbench supplies
+RAM, ATA backing and the two DDR ports. It samples port B at the ISA strobe
+and counts completed mode 13h frames. The older diagnostic game fixture
+forwards INTA pulses directly to its PIC and uses BIOS disk and keyboard
+services.
+
+The VGA bench and the DE10 package share `pc286_machine`. The latter
+uses `pc286_system` to connect the GP mailbox, key event port and storage
+endpoint. `pc286_memory` translates the aligned 16-bit beat onto DDR port 0
+with the 96 KiB ROM in front. DDR port 1 serves VGA. The capture, presenter,
+session plane and ATA disk share DDR port 2. Stopping waits for bus grant,
+memory idle and ATA writer drain before holding DDR. The CRC pass can
+use port 2 with the CPU in reset. Speaker duty is accumulated over each
+48 kHz interval, DC filtered and sent to the I2S output. The board clears
+4 MiB guest RAM and 2 MiB of VGA storage before the first CPU tick, then
+initializes the VGA option ROM and boots drive 80h. The fixed 12 MHz
+profile has no machine settings. The ATA disk uses the per-game media
+save path. The [producer](../../scripts/build_fes_pc286_quartus.py)
+binds firmware hashes and a nonzero design ID, checks the scheduled
+CPU against RTL and requires two matching timed builds. General DMA
+arbitration, NMI and protected mode remain open.
+
 ## FES RISC-V
 
 `cores/fes-riscv` places the original first-party RV32I CPU

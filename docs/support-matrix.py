@@ -49,7 +49,8 @@ DE25_KIT_SERIALS = ('TRWU8J8G', 'TRWU8CBL')
 # C64 and the Spectrum models declare no write interface.
 DE25_PERSISTENT = frozenset({'fes.zx81', 'fes.ts1000', 'fes.ts1500', 'fes.atari-st',
                              'fes.pcxt-dos', 'fes.pc386'})
-# i386, pc386 and PC/XT. nextpnr on these rows is advisory.
+# PC286 has a Quartus-only producer outside the older primary-toolchain policy.
+QUARTUS_ONLY_IDS = frozenset({'fes.pc286'})
 QUARTUS_PRIMARY_IDS = frozenset({'i386', 'fes.pc386', 'fes.pcxt-dos',
                                  'fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500'})
 BOARDS = frozenset({'de10', 'device', 'none'})
@@ -82,6 +83,7 @@ HIGHLIGHTS = {
     'fes.riscv': 'pad, HDMI',
     'sim.pong': '—',
     'fes.pcxt-dos': 'disk, keys, HDMI',
+    'fes.pc286': 'DOS, VGA, keys, ATA, speaker',
     'fes.pc386': 'disk, keys, mouse, HDMI',
     'pcp5': 'U/V, x87, AT sim',
     'i386': '—',
@@ -122,6 +124,7 @@ DETAILS = {
     'fes.riscv': ('sources/misteross/cores/fes-riscv/README.md', 'README'),
     'sim.pong': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.pcxt-dos': ('sources/misteross/cores/fes-pcxt/README.md', 'README'),
+    'fes.pc286': ('sources/misteross/cores/fes-pc286/README.md', 'README'),
     'fes.pc386': ('sources/misteross/cores/fes-pc386/README.md', 'README'),
     'pcp5': ('sources/misteross/cores/fes-pcp5/README.md', 'README'),
     'i386': ('sources/misteross/docs/i386-cpu-design.md', 'design'),
@@ -970,10 +973,10 @@ def validate(root: Path, data: dict) -> list[str]:
             errors.append(f'library core {core_id} has no matrix row')
 
     claimed_primary = {row['id'] for row in rows if row.get('primary_toolchain') == 'quartus'}
-    if claimed_primary != QUARTUS_PRIMARY_IDS:
+    if claimed_primary != QUARTUS_PRIMARY_IDS | QUARTUS_ONLY_IDS:
         errors.append(
             'Quartus-primary rows '
-            f'{sorted(claimed_primary)} != {sorted(QUARTUS_PRIMARY_IDS)}'
+            f'{sorted(claimed_primary)} != {sorted(QUARTUS_PRIMARY_IDS | QUARTUS_ONLY_IDS)}'
         )
     for core_id in sorted(QUARTUS_PRIMARY_IDS & set(by_id)):
         recorded = by_id[core_id].get('quartus') or ''
@@ -1122,9 +1125,9 @@ def validate(root: Path, data: dict) -> list[str]:
             pin = lock.get(name)
             if pin and rendered is not None and pin in rendered:
                 errors.append(f"{row['id']} {name} pin leaked into the human page")
-        if de10_cell(row) == 'Quartus' and row['id'] not in QUARTUS_PRIMARY_IDS:
+        if de10_cell(row) == 'Quartus' and row['id'] not in QUARTUS_PRIMARY_IDS | QUARTUS_ONLY_IDS:
             errors.append(f"{row['id']} DE10 cell says Quartus without the primary policy")
-        if row['id'] in QUARTUS_PRIMARY_IDS and row['board'] == 'de10' and de10_cell(row) != 'Quartus':
+        if row['id'] in QUARTUS_PRIMARY_IDS | QUARTUS_ONLY_IDS and row['board'] == 'de10' and de10_cell(row) != 'Quartus':
             errors.append(f"{row['id']} DE10 cell should say Quartus")
     for item in data.get('unverified') or []:
         detail = item.get('detail') or ''

@@ -4849,7 +4849,12 @@ retains package/generation attribution in failed status and blocks input.
 Existing post-activation HostOnly cleanup recovery remains unchanged.
 
 
-## pc386 hard disk and machine record
+## AT hard disk and pc386 machine record
+
+The fixed-profile PC286 uses the ATA path below. The library sends a
+game ID with a staged disk to bind its changes to that entry. Core data
+stays volatile, so the agent inspects it without a game ID. A diskless
+286 launch sends neither a game binding nor a machine record.
 
 `fes.computer` 1.1 adds identity word 16 and the pc386 interfaces; FogCast
 admits 1.0 and 1.1, and the agent accepts the runtime advertising one ABI at

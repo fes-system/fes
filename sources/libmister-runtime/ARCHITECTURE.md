@@ -1155,6 +1155,12 @@ Compatibility admission requires `fes.persistence.words` to pair with exactly
 one registered layout before programming, including volatile developer loads
 that omit a data root.
 
+For a fixed-profile AT with `fes.media.ata-disk` and no settings layout,
+the game ID on a disk load belongs to the disk delta alone. The runtime
+inspects the core's volatile namespace without that ID. A bound disk
+makes the running session persistent until Stop saves its changes.
+A diskless launch of that package has no game ID.
+
 An empty ATA unit does not remove the pc386 package's persistent core-data
 mode. Rejected insert/eject operations for that fixed unit leave the package's
 persistence mode unchanged.

@@ -39,6 +39,6 @@ This index keeps high-level entrypoints concise and links to topic files under [
 | Identity, recipes & lanes | [architecture/identity-and-lanes.md](architecture/identity-and-lanes.md) | Functional input identity, PnR recipes, build lanes, SDRAM external timing, shared compilers, experiments, freeze-scaffold cartridges, video parts & display plane |
 | Z80, Pong & Sinclair cores | [architecture/cores-z80.md](architecture/cores-z80.md) | ColecoVision, SG-1000, Master System, Pong, ZX81, ZX Spectrum |
 | Apple II, C64 & Atari ST cores | [architecture/cores-6502-68k.md](architecture/cores-6502-68k.md) | Apple II, Commodore 64, Atari 520ST |
-| IBM PC/XT & RISC-V cores | [architecture/cores-x86-riscv.md](architecture/cores-x86-riscv.md) | Proposed IBM PC/XT core, RISC-V |
+| IBM PC/XT, PC/AT 286 & RISC-V cores | [architecture/cores-x86-riscv.md](architecture/cores-x86-riscv.md) | PC/XT, PC/AT 286 CPU slice, RISC-V |
 | DE25 Pentium-class PC (experimental) | [P5 architecture and simulation](../cores/fes-pcp5/README.md) | U/V integer pairing, independently scheduled x87, lean AT motherboard, Pentium oracle and DOS Quake workload |
 | Packages, ownership & menu | [architecture/packages-and-menu.md](architecture/packages-and-menu.md) | Shared native kit client, core package boundary, FPGA producer/RTL ownership, native menu display |

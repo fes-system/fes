@@ -692,10 +692,10 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/rtl/fes_application_gp.v': {'application', 'coleco', 'sg1000', 'menu', 'ramtest', 'riscv'},
             'cores/fes-common/rtl/fes_video_720p.v': {'pong', 'ramtest', 'riscv'},
             'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
-                                                 'pc386', 'pcxt'},
-            'cores/fes-common/rtl/fes_audio_pll.v': {'pcxt'},
+                                                 'pc286', 'pc386', 'pcxt'},
+            'cores/fes-common/rtl/fes_audio_pll.v': {'pcxt', 'pc286'},
             'cores/fes-common/rtl/fes_audio_output.v': {'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st',
-                                                    'pc386', 'pcxt'},
+                                                    'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_sn76489.sv': {'coleco', 'sg1000'},
             'cores/fes-common/rtl/fes_z80_ce.sv': {'coleco', 'sg1000', 'sms'},
             'cores/fes-pong/sim/board_models.v': {'pong', 'riscv'},
@@ -710,9 +710,9 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/generated/exchanges.json': {'application'},
             'cores/fes-common/generated/controller-exchanges.json': {'application'},
             'cores/fes-common/generated/fes_application.vh': set(CORES),
-            'cores/fes-menu/rtl/fes_menu_reader.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
-            'cores/fes-menu/rtl/fes_menu_control.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
-            'cores/fes-menu/rtl/fes_menu_video.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_reader.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_control.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_video.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-menu/rtl/fes_menu_ddr.v': {'menu'},
             'cores/fes-menu/sim/ddr_model.v': {'menu', 'zx81', 'spectrum', 'c64', 'coleco'},
             'scripts/sim_fes_menu.py': {'menu'},
@@ -721,14 +721,14 @@ class AffectedTests(unittest.TestCase):
             'scripts/build_zx81_openrom.py': {'zx81'},
             'scripts/z80asm.py': {'zx81'},
             'cores/fes-zx81/openrom/core.asm': {'zx81'},
-            'cores/fes-common/rtl/fes_display_plane.v': {'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
-            'cores/fes-common/rtl/fes_display_cdc.v': {'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
+            'cores/fes-common/rtl/fes_display_plane.v': {'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-common/rtl/fes_display_cdc.v': {'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-common/sim/display_plane_tb.cpp': {'zx81'},
-            'cores/fes-common/generated/fes_display_plane.vh': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'},
+            'cores/fes-common/generated/fes_display_plane.vh': {'menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-apple2/rtl/apple2_machine.sv': {'apple2'},
             'cores/fes-c64/rtl/c64_machine.sv': {'c64'},
             'cores/fes-common/rtl/cpu6502/cpu6502.v': {'apple2', 'c64'},
-            'cores/fes-common/rtl/fes_computer_mailbox.v': {'apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc386', 'pcp5', 'pcxt'},
+            'cores/fes-common/rtl/fes_computer_mailbox.v': {'apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'},
             'cores/fes-common/rtl/t80pa.v': {'coleco', 'sms'},
             'scripts/apple2_slots.py': {'apple2'},
             'scripts/build_apple2_slot_card.py': {'apple2'},
@@ -763,20 +763,20 @@ class AffectedTests(unittest.TestCase):
             'scripts/sim_fes_pcxt_dos.py': {'pcxt'},
             'scripts/build_pcxt_freedos_image.py': {'pcxt'},
             'scripts/pcxt_acceptance_media.py': {'pcxt'},
-            'cores/fes-common/vendor/kf8259/KF8259.sv': {'pcxt', 'pc386', 'pcp5'},
-            'cores/fes-common/vendor/kf8253/read_back.patch': {'pcxt', 'pc386', 'pcp5'},
-            'cores/fes-common/vendor/kf8253/control_word_reset.patch': {'pcxt', 'pc386', 'pcp5'},
-            'cores/fes-common/vendor/kf8253/terminal_count_wrap.patch': {'pcxt', 'pc386', 'pcp5'},
+            'cores/fes-common/vendor/kf8259/KF8259.sv': {'pcxt', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-common/vendor/kf8253/read_back.patch': {'pcxt', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-common/vendor/kf8253/control_word_reset.patch': {'pcxt', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-common/vendor/kf8253/terminal_count_wrap.patch': {'pcxt', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-common/rtl/fes_dma8237.sv': {'pcxt', 'pc386', 'pcp5'},
             'cores/fes-pc386/rtl/pc386_at_core.sv': {'pc386', 'pcp5'},
-            'cores/fes-pc386/sim/pc386.vlt': {'pc386', 'pcp5'},
+            'cores/fes-pc386/sim/pc386.vlt': {'pc286', 'pc386', 'pcp5'},
             'cores/fes-common/rtl/i386/fes_x87_round.sv': {'pc386', 'pcp5', 'de25-x87'},
             'cores/fes-pcp5/rtl/pcp5_fp.sv': {'pcp5'},
             'boards/de25nano/pcp5/fit_shell.py': {'pcp5'},
             'cores/fes-pc386/firmware/rombios/rombios.c': {'pc386', 'pcp5'},
             'scripts/sim_fes_pc386.py': {'pc386', 'pcp5'},
-            'scripts/build_pc386_firmware.py': {'pc386', 'pcp5'},
-            'scripts/build_pc386_freedos_image.py': {'pc386', 'pcp5'},
+            'scripts/build_pc386_firmware.py': {'pc286', 'pc386', 'pcp5'},
+            'scripts/build_pc386_freedos_image.py': {'pc286', 'pc386', 'pcp5'},
             'scripts/pc386_quartus.py': {'pc386'},
             'scripts/yosys_netlist.py': {'pc386'},
             # The pc386 sealer's lockstep gate pins it (#1581 S5).
@@ -909,6 +909,22 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         mixed = plan(['sources/misteross/cores/fes-common/rtl/i386/fes_i386_cpu.sv',
                       'sources/misteross/cores/fes-zx81/rtl/zx81.v'])
         self.assertEqual(set(mixed['cores']), {'pc386', 'zx81'})
+
+    def test_pc286_package_and_shared_at_dependencies(self):
+        for path in ('rtl/pc286_cpu.sv', 'rtl/pc286_at.sv', 'vendor/spk286/rtl/timed/spk286_profiled.sv', 'sim/speaker.S'):
+            with self.subTest(path=path):
+                result = plan(['sources/misteross/cores/fes-pc286/' + path])
+                self.assertEqual(result['cores'], ['pc286'])
+                self.assertEqual(result['producer_tests'], {'families': ['pc286'], 'modules': []})
+        for script in ('build_fes_pc286_quartus.py', 'pc286_diagnostic.py', 'pc286_pipeline.py', 'build_pc286_vgabios.py'):
+            self.assertEqual(graph(['sources/misteross/scripts/' + script])['cores'], ['pc286'])
+        for source in ('pc386_vga.sv', 'pc386_disk.sv', 'pc386_rate.sv', 'pc386_io.sv', 'pc386_sysctl.sv',
+                       'pc386_ata.sv', 'pc386_kbc.sv', 'pc386_pic.sv', 'pc386_ram.sv', 'pc386_rtc.sv'):
+            with self.subTest(source=source):
+                result = graph(['sources/misteross/cores/fes-pc386/rtl/' + source])
+                self.assertEqual(set(result['cores']), {'pc286', 'pc386', 'pcp5'})
+        boot_disk = 'sources/misteross/cores/fes-pcxt/firmware/freedos-1.4-xt-360.img'
+        self.assertEqual(set(graph([boot_disk])['cores']), {'pcxt', 'pc286'})
 
     def test_pc386_cpu_profile_only_selects_its_simulation_family(self):
         result = plan(['sources/misteross/scripts/pc386_cpu_profile.py'])
