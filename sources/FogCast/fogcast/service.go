@@ -198,6 +198,7 @@ type Service struct {
 	// storageDir is the catalog's directory; its volume is the one that
 	// library storage reports. Empty leaves disk space unknown.
 	storageDir          string
+	dataExpander        DataPartitionExpander
 	configWriteMu       sync.Mutex
 	librarySources      []LibrarySourceConfig // guarded by libraryMu
 	targets             []TargetConfig

@@ -471,7 +471,9 @@ func (m *CatalogTransitions) prune() error {
 	newestSource := make(map[string]bool)
 	maxSchema := make(map[string]int)
 	for _, record := range records { // sequence descending
-		if !selectionSources[record.Source] {
+		// Apply skips records with Request.Generation > op.Generation, so a
+		// higher-generation record must not shadow an eligible rollback snapshot.
+		if !selectionSources[record.Source] || record.Request.Generation > state.Generation {
 			continue
 		}
 		if !newestSource[record.Source] && record.Phase != "preparing" {
