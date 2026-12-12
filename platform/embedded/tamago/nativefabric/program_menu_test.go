@@ -403,6 +403,59 @@ func TestProgramServiceLaunchWaitsForInFlightPresentMenu(t *testing.T) {
 	}
 }
 
+func TestProgramServiceLaunchDoesNotStarveUnderTightPresentMenuLoop(t *testing.T) {
+	prevProcs := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(prevProcs)
+
+	f := newProgramMenuFixture(t, "")
+	request, _, _ := addROMProgram(t, f.r, 0, 8192)
+	frame := menuFrame(0x41)
+
+	started := make(chan struct{})
+	stop := make(chan struct{})
+	loopDone := make(chan error, 1)
+	go func() {
+		var once sync.Once
+		for {
+			select {
+			case <-stop:
+				loopDone <- nil
+				return
+			default:
+			}
+			if err := f.s.presentMenu(context.Background(), frame, func(context.Context) error {
+				once.Do(func() { close(started) })
+				time.Sleep(time.Millisecond)
+				return nil
+			}); err != nil {
+				select {
+				case <-stop:
+					loopDone <- nil
+				default:
+					loopDone <- err
+				}
+				return
+			}
+		}
+	}()
+	defer func() {
+		close(stop)
+		if err := <-loopDone; err != nil {
+			t.Fatalf("presentMenu loop failed: %v", err)
+		}
+	}()
+	<-started
+
+	launchCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := f.s.Launch(launchCtx, 0, request); err != nil {
+		t.Fatalf("Launch starved under tight presentMenu loop: %v", err)
+	}
+	if f.s.Status().State != ProgramRunning {
+		t.Fatalf("expected ProgramRunning, got %+v", f.s.Status())
+	}
+}
+
 func TestParkMenuWithStorageResumesClosedBridgeSDAndQuiesces(t *testing.T) {
 	f := newProgramMenuFixture(t, "")
 	if f.r.f.lease.r.Active {

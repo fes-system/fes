@@ -89,6 +89,7 @@ type programService struct {
 	operation      sync.Mutex
 	presentMu      sync.Mutex
 	presentDone    chan struct{}
+	presentWaiters int
 	viewMu         sync.Mutex
 	view           ProgramServiceStatus
 	loader         *ProgramLoader
@@ -196,17 +197,38 @@ func (s *ProgramService) begin(ctx context.Context) (*programService, ProgramSer
 		return nil, ProgramServiceStatus{}, err
 	}
 	p := s.state
+	waiting := false
+	defer func() {
+		if waiting {
+			p.presentMu.Lock()
+			p.presentWaiters--
+			p.presentMu.Unlock()
+		}
+	}()
 	for {
 		p.presentMu.Lock()
 		if p.operation.TryLock() {
+			if waiting {
+				p.presentWaiters--
+				waiting = false
+			}
 			p.presentMu.Unlock()
 			break
 		}
 		done := p.presentDone
-		p.presentMu.Unlock()
 		if done == nil {
+			if waiting {
+				p.presentWaiters--
+				waiting = false
+			}
+			p.presentMu.Unlock()
 			return nil, ProgramServiceStatus{}, ErrProgramBusy
 		}
+		if !waiting {
+			p.presentWaiters++
+			waiting = true
+		}
+		p.presentMu.Unlock()
 		select {
 		case <-ctx.Done():
 			return nil, ProgramServiceStatus{}, ctx.Err()
