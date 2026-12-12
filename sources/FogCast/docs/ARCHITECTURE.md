@@ -5227,15 +5227,15 @@ For described cores, enrichment requires the observed package and core generatio
 to match the record. This keeps the captured game identity consistent between
 session reads and display replies.
 
-MENU generations that advertise `frame_mapping` require the client to opt in
-when requesting their grant. The client checks the returned lifetime, closes
-the received fd and unmaps before sending a frame commit. Its pixels remain in
-the runtime's allocation; the next frame remaps the same generation while
-preserving damage history. Grant inspection also releases the view. This lets
-runtime recovery finish before a failed commit reply without pinning storage
-through a peer VMA. Older persistent-window servers receive the existing grant
-request, and DE10 keeps its persistent mapping and blitter behavior. This
-prepares allocation-backed MENU; it does not enable a DE25 physical presenter.
+MENU generations that advertise `frame_mapping` on Linux DE25 require a fresh
+mapping for each frame and exclude the blitter. Tenfoot reads that flag from
+display status and skips the separate blitter probe. A queued command list
+from a previous generation is rasterized on the CPU when resubmitted.
+The client still opts in when requesting the write grant, checks the returned
+generation and lifetime, closes the received fd and unmaps before commit.
+This lets runtime recovery finish without a peer mapping pinning the storage.
+The next frame remaps the same allocation and keeps the damage history.
+DE10 uses a persistent mapping and inspects its grant for blitter support.
 The target agent also accepts this optional boolean in strict runtime status
 validation; nonbooleans and unrelated unknown fields remain errors.
 
