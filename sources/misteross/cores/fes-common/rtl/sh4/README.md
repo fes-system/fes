@@ -6,6 +6,10 @@ capture, execution, and retirement with registers. Only one instruction is in
 flight in the execution pipeline. A separate fetch stage looks up the next
 halfword while the current instruction executes. Sequential register instructions
 with warm cache hits and direct addressing retire every three clocks.
+When a delayed branch consumes its slot at retirement, fetch can look up
+the branch destination while the slot executes. This requires an aligned
+target in the same direct, cacheable region and excludes RTE. The slot
+still retires first, and a store or exception can discard the lookup.
 
 The 8 KiB direct-mapped instruction cache uses 256 lines of 32 bytes. Its data
 and tags use synchronous M20K RAM. The lookup reads a valid bit from each
@@ -20,7 +24,11 @@ P4 instruction reads bypass the cache and issue only when the CPU needs the
 instruction.
 
 The 16 KiB direct-mapped data cache uses 512 lines of 32 bytes with synchronous
-M20K data and tags and separate valid and dirty bits. Loads allocate on a miss.
+M20K data and tags and separate valid and dirty bits. The cache reads the
+word, tag and metadata during address translation. Only the next request
+can use that lookup. A cacheable load that matches the physical tag
+returns the registered word in one DATA_WAIT clock. A warm, direct MOV.L
+retires in six clocks. Loads allocate on a miss.
 Write-through stores update resident bytes on a hit and write to the external
 bus without allocating on a miss. Copy-back stores allocate a line, update the
 selected bytes and mark it dirty. A dirty victim writes all eight words to its
@@ -140,8 +148,16 @@ FADD, FSUB, FMUL, FDIV, and FSQRT share classification, rounding, and
 result packing for single and double precision. Classification registers
 the exponent and significand comparisons before selecting the add/subtract
 alignment operands. Division reuses the significand comparison for its
-initial quotient scaling. FMUL uses registered
-18-bit DSP partial products and carry propagation between their columns.
+initial quotient scaling. FMUL forms diagonals of registered 18-bit DSP
+partial products during exponent setup. A single-precision significand
+has 29 trailing zeros in this datapath. The product therefore has 58
+trailing zeros. FMUL and FMAC can start at column 3 with the carry from
+the middle partial product and still retain all 48 product bits. Double
+precision uses the full column sequence.
+
+Alignment shifts by eight bits per clock while folding discarded bits
+into sticky. The final alignment clock captures the remaining zero to
+seven bits of shift for addition or rounding.
 FDIV and FSQRT use a restoring digit step with a registered trial
 subtraction. Single precision generates 26 quotient or root bits, and
 double precision generates 55, followed by a sticky bit from the remainder.
@@ -165,7 +181,7 @@ column-major matrix from XF and buffers all four output lanes until
 FPSCR exception checks pass. The vector operations report inexact
 because they use finite-width intermediate results.
 
-FSRRA reuses the digit engine to compute a reciprocal square root. It
+FSRRA computes one digit per clock through its narrow restoring loop. It
 retains 30 root digits before division, then rounds the reciprocal once.
 FSCA uses the low 16 bits of FPUL as a fraction of a revolution. It
 interpolates one quarter-wave table for both sine and cosine and commits

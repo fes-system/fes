@@ -21,13 +21,13 @@ module fes_sh4_fp_arithmetic (
     output logic        normal_operands
 );
     typedef enum logic [5:0] {
-        IDLE, CLASSIFY, RESOLVE_CLASS, ORDER, ALIGN_COARSE, ALIGN_FINE, SUM,
+        IDLE, CLASSIFY, RESOLVE_CLASS, ORDER, ALIGN, SUM,
         SHIFT_CARRY, NORMALIZE, ROUND, PACK, DONE,
-        PRODUCT, DIAGONALS, MIDDLE, COLUMN_1, COLUMN_2, COLUMN_3,
+        PRODUCT, MIDDLE, COLUMN_1, COLUMN_2, COLUMN_3,
         COLUMN_4, PRODUCT_NORMALIZE, DIVIDE_PREP, ROOT_PREP,
         DIGIT_TEST, DIGIT_NEXT, DIGIT_RESULT,
         CONVERT, COMPARE, INTEGER_FINE, INTEGER_RESULT,
-        MAC_CLASSIFY, MAC_PRODUCT, MAC_ORDER, MAC_ALIGN, RECIPROCAL_PREP,
+        MAC_PRODUCT, MAC_ORDER, MAC_ALIGN, RECIPROCAL_PREP,
         NORMALIZE_SHIFT
     } state_t;
     state_t state;
@@ -96,6 +96,10 @@ module fes_sh4_fp_arithmetic (
     logic [57:0] trial_difference;
     logic [5:0] digits_left;
     logic digit, digit_sticky, digit_root, reciprocal_scaled;
+    logic [32:0] narrow_dividend, narrow_subtrahend, narrow_rest;
+    logic [33:0] narrow_difference;
+    logic narrow_digit;
+    wire narrow_reciprocal_root = reciprocal_root && !wide;
     logic [55:0] digit_significand;
     logic [56:0] sum;
     logic [3:0] leading, left_count;
@@ -166,17 +170,18 @@ module fes_sh4_fp_arithmetic (
                 partial[i][j] <= product_a[18*i +: 18] * product_b[18*j +: 18];
         end
     end
-    // A canceled product cannot reach its columns. Each new product
-    // overwrites the diagonal scratch on the original producer edges.
+    // The registered DSP outputs are ready on entry to PRODUCT. Form
+    // the diagonals alongside exponent setup and FMAC classification.
     always_ff @(posedge clk) begin
-        if (state == DIAGONALS) begin
-            incremented_product_exponent <= product_exponent + 13'sd1;
+        if (state == PRODUCT) begin
             diagonal_1 <= {1'b0, partial[0][1]} + {1'b0, partial[1][0]};
             diagonal_2_first <= {1'b0, partial[0][2]} + {1'b0, partial[1][1]};
             diagonal_3 <= {1'b0, partial[1][2]} + {1'b0, partial[2][1]};
         end
         if (state == MIDDLE)
             diagonal_2 <= {1'b0, diagonal_2_first} + {2'b0, partial[2][0]};
+        if (state == COLUMN_3)
+            incremented_product_exponent <= product_exponent + 13'sd1;
     end
     assign column_1 = {1'b0, diagonal_1} + {20'b0, partial[0][0][35:18]};
     assign column_2 = diagonal_2 + {18'b0, column_carry};
@@ -198,6 +203,16 @@ module fes_sh4_fp_arithmetic (
     assign reciprocal_scaled = digit_value[28:0] != 0;
     assign digit_significand = wide ? {digit_value, digit_sticky} :
                                      {digit_value[25:0], 29'b0, digit_sticky};
+    // A binary32 reciprocal root needs at most 30 root digits. Its
+    // reciprocal divisor has 23 zeros in the shared datapath. Align both
+    // cases to a narrow restoring loop that can produce a digit each clock.
+    assign narrow_dividend = digit_root ?
+                             {remainder[30:0], radicand[109:108]} : remainder[55:23];
+    assign narrow_subtrahend = digit_root ? {1'b0, digit_value[29:0], 2'b01} :
+                                           {3'b0, divisor[52:23]};
+    assign narrow_difference = {1'b0, narrow_dividend} - {1'b0, narrow_subtrahend};
+    assign narrow_digit = !narrow_difference[33];
+    assign narrow_rest = narrow_digit ? narrow_difference[32:0] : narrow_dividend;
     assign unrounded_exponent = transfer == TO_SINGLE ? single_exponent : multiply ? normalized_product_exponent : product_exponent;
     assign tiny_shift = $unsigned(13'sd1 - unrounded_exponent);
     assign product_significand = product_result[105] ?
@@ -328,13 +343,12 @@ module fes_sh4_fp_arithmetic (
     assign product_or_digit_sig = transfer == TO_SINGLE ? {a_sig, 3'b0} :
                                   multiply ? product_significand : digit_significand;
 
-    // Fine alignment publishes on its original edge. SUM uses that sample
-    // directly and a direct ROUND uses it instead of the normalize feedback.
-    // The coarse shifter no longer sees either consumer's write mux.
+    // Sample the fine shift on every alignment edge. Only the last
+    // sample, with fewer than eight bits left, reaches SUM or ROUND.
     always_ff @(posedge clk) begin
         aligned_sig <= fine_shifted;
         aligned_hint <= aligned_hint_options[distance[2:0]];
-        aligned_round <= state == ALIGN_FINE;
+        aligned_round <= state == ALIGN;
         // Product, divide and carry-out results go directly to ROUND.
         // They do not update the feedback used by iterative normalization.
         direct_round <= state == DIGIT_RESULT || state == PRODUCT_NORMALIZE || (state == SHIFT_CARRY && sum[56]);
@@ -404,7 +418,7 @@ module fes_sh4_fp_arithmetic (
                                    (transfer == ARITHMETIC && a_class == NORMAL && b_class == NORMAL);
                 state <= DONE;
                 if (transfer == MAC)
-                    state <= MAC_CLASSIFY;
+                    state <= PRODUCT;
                 else if (transfer != ARITHMETIC)
                     state <= CONVERT;
                 else if (a_class == SIGNALING_NAN || (!digit_root && b_class == SIGNALING_NAN)) begin
@@ -458,9 +472,20 @@ module fes_sh4_fp_arithmetic (
                 else
                     state <= multiply ? PRODUCT : ORDER;
             end
-            MAC_CLASSIFY: begin
+            PRODUCT: begin
+                negative <= a_sign ^ b_sign;
+                product_exponent <= $signed({2'b0, a_exponent}) + $signed({2'b0, b_exponent}) -
+                                    (wide ? 13'sd1023 : 13'sd127);
+                // Binary32 significands have 29 trailing zeros. Below bit
+                // 54 the product is zero, and only the upper half of the
+                // middle-limb product carries into column 3. Binary64
+                // overwrites both seeds in columns 1 and 2.
+                product_result[53:0] <= '0;
+                column_carry <= {2'b0, partial[1][1][35:18]};
                 state <= DONE;
-                if (a_class == SIGNALING_NAN || b_class == SIGNALING_NAN || addend_class == SIGNALING_NAN) begin
+                if (transfer != MAC)
+                    state <= input_wide ? MIDDLE : COLUMN_3;
+                else if (a_class == SIGNALING_NAN || b_class == SIGNALING_NAN || addend_class == SIGNALING_NAN) begin
                     result_payload <= 64'h7fbf_ffff;
                     causes[4] <= 1'b1;
                 end else if (a_class == QUIET_NAN || b_class == QUIET_NAN)
@@ -487,7 +512,7 @@ module fes_sh4_fp_arithmetic (
                     result_payload <= addend_class == ZERO ?
                              pack(mac_product_sign ^ addend[31], '0, '0) : {32'b0, addend};
                 else
-                    state <= PRODUCT;
+                    state <= input_wide ? MIDDLE : COLUMN_3;
             end
             MAC_PRODUCT: begin
                 // Preserve the full 48-bit product before aligning the addend.
@@ -509,8 +534,7 @@ module fes_sh4_fp_arithmetic (
             end
             MAC_ORDER: begin
                 // Decide the source beside distance, before the next edge
-                // loads the wide operands. The operands are held through
-                // MAC_ALIGN and ALIGN_COARSE still consumes them as before.
+                // loads the wide operands in MAC_ALIGN.
                 if (addend_class == ZERO) begin
                     subtract_magnitude <= 0;
                     mac_large_product <= !mac_tiny_exponent;
@@ -537,7 +561,7 @@ module fes_sh4_fp_arithmetic (
                 large_sig <= ({56{mac_large_product}} & mac_significand) | ({56{mac_large_addend}} & addend_significand);
                 small_sig <= ({56{mac_small_product}} & mac_significand) | ({56{mac_small_addend}} & addend_significand);
                 distance <= mac_distance >= 13'd56 ? 6'd56 : mac_distance[5:0];
-                state <= ALIGN_COARSE;
+                state <= ALIGN;
             end
             CONVERT: begin
                 state <= DONE;
@@ -628,18 +652,14 @@ module fes_sh4_fp_arithmetic (
                 large_sig <= {b_larger ? b_sig : a_sig, 3'b0};
                 small_sig <= {b_larger ? a_sig : b_sig, 3'b0};
                 distance <= exp_distance >= 11'd56 ? 6'd56 : exp_distance[5:0];
-                state <= ALIGN_COARSE;
+                state <= ALIGN;
             end
-            ALIGN_COARSE: begin
+            ALIGN: begin
                 // Iterative eight-bit shifts fold each group into sticky.
                 if (distance >= 8) begin
                     small_sig <= {8'b0, small_sig[55:9], |small_sig[8:0]};
                     distance <= distance - 6'd8;
-                end else
-                    state <= ALIGN_FINE;
-            end
-            ALIGN_FINE: begin
-                if (multiply || divide || transfer == TO_SINGLE)
+                end else if (multiply || divide || transfer == TO_SINGLE)
                     state <= ROUND;
                 else
                     state <= SUM;
@@ -649,13 +669,6 @@ module fes_sh4_fp_arithmetic (
                                             {1'b0, large_sig} + {1'b0, aligned_sig};
                 state <= SHIFT_CARRY;
             end
-            PRODUCT: begin
-                negative <= a_sign ^ b_sign;
-                product_exponent <= $signed({2'b0, a_exponent}) + $signed({2'b0, b_exponent}) -
-                                    (wide ? 13'sd1023 : 13'sd127);
-                state <= DIAGONALS;
-            end
-            DIAGONALS: state <= MIDDLE;
             MIDDLE: state <= COLUMN_1;
             COLUMN_1: begin
                 product_result[35:0] <= {column_1[17:0], partial[0][0][17:0]};
@@ -694,7 +707,17 @@ module fes_sh4_fp_arithmetic (
                 digits_left <= wide ? 6'd55 : reciprocal_root ? 6'd30 : 6'd26;
                 state <= DIGIT_TEST;
             end
-            DIGIT_TEST: begin
+            DIGIT_TEST: if (narrow_reciprocal_root) begin
+                digit_value <= {digit_value[53:0], narrow_digit};
+                if (digit_root) begin
+                    remainder <= {24'b0, narrow_rest};
+                    radicand <= {radicand[107:0], 2'b0};
+                end else
+                    remainder <= {narrow_rest, 1'b0, 23'b0};
+                digits_left <= digits_left - 1'b1;
+                if (digits_left == 6'd1)
+                    state <= digit_root ? RECIPROCAL_PREP : DIGIT_RESULT;
+            end else begin
                 trial_difference <= {1'b0, trial_dividend} - {1'b0, trial_subtrahend};
                 trial_original <= trial_dividend;
                 state <= DIGIT_NEXT;
@@ -727,7 +750,7 @@ module fes_sh4_fp_arithmetic (
                     exp_result <= 11'd1;
                     distance <= tiny_shift >= 13'd56 ? 6'd56 : tiny_shift[5:0];
                     small_sig <= product_or_digit_sig;
-                    state <= ALIGN_COARSE;
+                    state <= ALIGN;
                 end else begin
                     exp_result <= unrounded_exponent >= $signed({2'b0, max_exponent}) ?
                                   max_exponent : unrounded_exponent[10:0];
