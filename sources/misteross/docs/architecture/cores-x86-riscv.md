@@ -698,9 +698,15 @@ The bus presents
 two normalized INTA requests and takes the second response on D7:D0,
 with the intervening idle clocks and extra vector Tc from the
 [Intel INTA timing description](https://bitsavers.org/components/intel/80286/1983_iAPX_286_Hardware_Reference.pdf#page=65).
-HOLD inhibits new Ts starts once the active beat finishes. Split I/O,
-the paired acknowledgements and both halves of a memory XCHG retain the
-bus. Physical pin tri-state and explicit LOCK prefixes remain open.
+HOLD is sampled on the CPU clock. An active transfer finishes and the
+bus passes through Ti before HLDA rises. Both bytes of a split memory
+or I/O word, the paired acknowledgements and both halves of a memory
+XCHG retain the bus. The CPU can dispatch queued instructions during
+the grant. HLDA falls one clock after sampling release and a new Ts
+can follow one clock later. The scheduled CPU updates HLDA at the
+same guest edge, using the previous committed state. See the
+[refresh phase tests](../../cores/fes-pc286/README.md#refresh-phase-and-calibration).
+Physical pin tri-state and explicit LOCK prefixes remain open.
 Refill and dispatch alignment are working hypotheses calibrated to cold-start
 captures. The immediate AL path uses three clocks in a running stream and
 an extra clock at refill. A short jump redirects at the same time as a

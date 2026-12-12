@@ -483,14 +483,14 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 
 The [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
 has a first-party real-mode CPU and a separate SPK286 control. The
-default tests match 1,072 selected Harris captures. The [four wider
+default tests match 1,106 selected Harris captures. The [five wider
 replays](../sources/misteross/cores/fes-pc286/README.md#independent-check-of-idle-clock-differences)
-match 163,043 of 163,664, including all 91 port 61h records. Strict
-replay still fails on 619 extra idle clocks, one write-data difference
-and one HALT address. The [12 MHz NEAT model](../sources/misteross/cores/fes-pc286/README.md#at-bus-and-refresh)
+match 247,549 of 248,206, including all 91 port 61h records. Strict
+replay still fails on 657 extra idle clocks. Two of those records
+also differ on write data or the HALT address. The [12 MHz NEAT model](../sources/misteross/cores/fes-pc286/README.md#at-bus-and-refresh)
 with one RAM wait falls inside the published ranges for two of three
 [TOPBENCH instruction streams](../sources/misteross/cores/fes-pc286/README.md#timing-against-12-mhz-machine-reports).
-Effective addressing takes 5.9% less time than the fastest submission.
+Effective addressing takes 4.4% less time than the fastest submission.
 Warm timing, protection and remaining opcodes are open.
 
 The [native AT tests](../sources/misteross/cores/fes-pc286/README.md#freedos-through-the-at-disk-controller)
@@ -504,8 +504,9 @@ in the diagnostic fixture. The 12 MHz NEAT simulation loaded that save
 from FreeDOS with XMS, reached the opening battle and played Iolo's lute.
 A separate in-game save reloaded on a fresh boot. The [speaker and port
 61h measurements](../sources/misteross/cores/fes-pc286/README.md#native-at-results)
-give 860.55 and 513.73 Hz for keys 6 and 1. The game selected 17 delay
-iterations. Median port read-to-write time was 22 guest clocks.
+give 851.20 and 506.63 Hz for keys 6 and 1. The game counted 17,598
+calibration iterations and selected 17 delay iterations. Median port
+timing was 22 guest clocks from read to write and 568 between writes.
 The [DOS probes](../sources/misteross/cores/fes-pc286/README.md#standalone-dos-probe)
 exercise the gate pattern and calibration without game files.
 A physical 12 MHz lute comparison remains open.
@@ -513,9 +514,9 @@ A physical 12 MHz lute comparison remains open.
 The [DE10 system diagnostic](../sources/misteross/cores/fes-pc286/README.md#de10-system-diagnostic)
 passed simulation with the GP mailbox, all three DDR ports, 720p display,
 speaker PCM and disk write and readback. The scheduled CPU runs one
-guest transition between 12 MHz enables. The diagnostic fit at
-`6a317ebf1` passed the 100 MHz system, video and audio clock checks
-with +0.462 ns worst setup and +0.090 ns worst hold. External I/O
+guest transition between 12 MHz enables. The diagnostic fit with
+`a74307b48` RTL passed the 100 MHz system, video and audio clock checks
+with +0.517 ns worst setup and +0.079 ns worst hold. External I/O
 timing, packaging, seal and kit validation remain open.
 
 ## pc386 machine, phases M1 to M5
