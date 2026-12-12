@@ -1881,7 +1881,7 @@ Native SDL3 UI
   -> GET /api/v1/presentation/games/{id} for the focused title (studio,
     players, summary, screenshot_ids, video_id, year, genre, attribution)
   -> GET /api/v1/library/attract (idle video then stills; artwork via the same presentation artwork GET)
-  -> GET /api/v1/library/settings and PATCH /api/v1/library/settings (idle seconds, preferred regions, selected target, library roots)
+  -> GET /api/v1/library/settings and PATCH /api/v1/library/settings (idle seconds, preferred regions, selected target, full-list `libraries` with `expected_libraries_revision` CAS against `libraries_revision`, or atomic `add_library` root registration)
   -> POST /api/v1/session/launch (optional client_ts_utc / client_mono_ms JSON or X-FogCast-Client-* headers)
   -> POST /api/v1/session/development-rbf (raw octet-stream from a local path OSK)
   -> GET /api/v1/session (poll; now-playing or DIAGNOSTIC development chrome; additive flight_id)
@@ -5638,7 +5638,13 @@ over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
 `RoomsAdapter` also implements `rooms.CatalogFolderOnboarding` (`catalog.detect_folders`
 and `catalog.add_folder`), scanning local search roots via `systems.MatchSuggestedFolders`
 and prompting in `example.catalog` (`Get More`) when a newly installed core transitions to
-`ready` to append the detected folder via `PATCH /api/v1/library/settings`. Embedded
+`ready` to register the detected folder atomically via `PATCH /api/v1/library/settings`
+(`add_library`). Both Tenfoot folder onboarding (`addSuggestedCoreFolder`) and the
+kit LAN content page (`ContentPage.systemFolder`) use `add_library` serialized under
+`fogcast.Service`'s library-settings lock instead of read-modify-writing the full
+`libraries` slice, while full-list `libraries` rewrites from Settings carry the
+content-derived `libraries_revision` digest in `expected_libraries_revision` so stale
+rewrites fail with `409 STALE_REVISION` (including across host restarts). Embedded
 `wasip1 || tamago` builds keep a no-op catalog wiring stub so `corecatalog`, SQLite,
 `kitpackages`, and `catalogmanager` stay excluded from bare-metal images.
 

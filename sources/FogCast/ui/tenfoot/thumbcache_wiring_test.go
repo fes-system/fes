@@ -191,6 +191,13 @@ func TestCatalogFolderOnboardingWiringAndPairedIsolation(t *testing.T) {
 			if patch.Libraries != nil {
 				settings.Libraries = *patch.Libraries
 			}
+			if patch.AddLibrary != nil {
+				settings.Libraries = append(settings.Libraries, hostclient.LibraryRoot{
+					ID:     fmt.Sprintf("%s-%d", patch.AddLibrary.System, len(settings.Libraries)+1),
+					System: patch.AddLibrary.System,
+					Root:   patch.AddLibrary.Root,
+				})
+			}
 			updated := settings
 			mu.Unlock()
 			patchCount.Add(1)

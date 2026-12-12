@@ -565,27 +565,12 @@ func (a *App) addSuggestedCoreFolder(ctx context.Context, system, path string) e
 	if err != nil || !info.IsDir() {
 		return fmt.Errorf("folder %q does not exist or is not a directory", cleanPath)
 	}
-	settings, err := a.client.LibrarySettings(ctx)
-	if err != nil {
-		return err
-	}
-	targetCanon := canonicalFolderPath(cleanPath)
-	for _, lib := range settings.Libraries {
-		if strings.EqualFold(strings.TrimSpace(lib.System), system) && canonicalFolderPath(lib.Root) == targetCanon {
-			a.mu.Lock()
-			a.reloadLocked()
-			a.mu.Unlock()
-			return nil
-		}
-	}
-	id := nextLibraryRootID(system, settings.Libraries)
-	libs := cloneLibraryRoots(settings.Libraries)
-	libs = append(libs, hostclient.LibraryRoot{
-		ID:     id,
-		System: system,
-		Root:   cleanPath,
+	updated, err := a.client.PatchLibrarySettings(ctx, hostclient.LibrarySettingsPatch{
+		AddLibrary: &hostclient.LibraryAddition{
+			System: system,
+			Root:   cleanPath,
+		},
 	})
-	updated, err := a.client.PatchLibrarySettings(ctx, hostclient.LibrarySettingsPatch{Libraries: &libs})
 	if err != nil {
 		return err
 	}
@@ -670,32 +655,6 @@ func canonicalFolderPath(p string) string {
 		return filepath.Clean(resolved)
 	}
 	return clean
-}
-
-func nextLibraryRootID(system string, existing []hostclient.LibraryRoot) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(strings.TrimSpace(system)) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
-			b.WriteRune(r)
-		}
-	}
-	base := b.String()
-	if base == "" {
-		base = "library"
-	}
-	used := make(map[string]struct{}, len(existing))
-	for _, lib := range existing {
-		used[strings.ToLower(strings.TrimSpace(lib.ID))] = struct{}{}
-	}
-	if _, ok := used[base]; !ok {
-		return base
-	}
-	for n := 2; ; n++ {
-		cand := fmt.Sprintf("%s-%d", base, n)
-		if _, ok := used[cand]; !ok {
-			return cand
-		}
-	}
 }
 
 func isDefaultOfficialSource(s corecatalog.Source) bool {
