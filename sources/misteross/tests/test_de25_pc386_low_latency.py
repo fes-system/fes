@@ -9,6 +9,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PC386 = ROOT / 'boards/de25nano/pc386'
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.verilator_waivers import lint_config  # noqa: E402
 
 
 def load(path: Path, name: str):
@@ -983,7 +987,7 @@ int main(int argc, char** argv) {
             cpp.write_text(tb_cpp)
             mdir = work / 'obj'
             subprocess.run([
-                'verilator', '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME',
+                'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME',
                 '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM', '--public-flat-rw', '--top-module', 'fes_de25_pc386_standard',
                 '--Mdir', str(mdir),
                 str(PC386 / 'fes_de25_pc386_standard.v'),
@@ -1548,7 +1552,7 @@ int main(int argc, char** argv) {
             cpp.write_text(tb_cpp)
             mdir = work / 'obj'
             subprocess.run([
-                'verilator', '--cc', '--exe', '--build', '-O3', '-Wall', '-Wno-DECLFILENAME',
+                'verilator', *lint_config(), '--cc', '--exe', '--build', '-O3', '-Wall', '-Wno-DECLFILENAME',
                 '-Wno-UNUSEDSIGNAL', '-Wno-PINCONNECTEMPTY', '--top-module', 'fes_menu_video',
                 '-GDYNAMIC_BASE=1\'b1', '-GMAX_BURST_BEATS=8\'d64', '-GMAX_OUTSTANDING_BEATS=9\'d511',
                 '-GEXTERNAL_RASTER=1\'b1', '-GCOMPLETE_FRAME_ACK=1\'b0', '-GCHECK_PRESENTATION=1\'b1',

@@ -3,10 +3,15 @@
 from pathlib import Path
 import argparse
 import subprocess
+import sys
 from build import load
 
 HERE = Path(__file__).resolve().parent
 MISTEROSS = HERE.parents[2]
+if str(MISTEROSS) not in sys.path:
+    sys.path.insert(0, str(MISTEROSS))
+
+from scripts.verilator_waivers import lint_config  # noqa: E402
 DISPLAY = load(HERE.parent / "display/build.py", "scanout_sim_display")
 ROOT = MISTEROSS / "build/sim/de25-scanout"
 
@@ -15,7 +20,7 @@ def run(case, top, rtl, bench, extra=(), shared=True, arguments=()):
     output = ROOT / case; output.mkdir(parents=True, exist_ok=True)
     reader, _ = DISPLAY.retarget_menu_ram((MISTEROSS / "boards/de25nano/shared-rtl/fes_menu_reader.v").read_bytes())
     adapted = output / "fes_menu_reader_de25.v"; adapted.write_bytes(reader)
-    subprocess.run(["verilator", "--cc", "--exe", "--build", "--public-flat-rw", "-O3", "-Wall",
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "--public-flat-rw", "-O3", "-Wall",
         "-Wno-PINCONNECTEMPTY", "-Wno-UNUSEDSIGNAL", "-Wno-DECLFILENAME", "--top-module", top,
         # Qualification can assert between independent domain clock edges.
         "-Wno-SYNCASYNCNET",

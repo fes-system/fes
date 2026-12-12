@@ -19,6 +19,7 @@ if str(MISTEROSS) not in sys.path:
 from boards.de25nano.package.export_core_package import build_identity  # noqa: E402
 from boards.de25nano.producers import build_hdmi_pr_shell_package as producer  # noqa: E402
 from scripts.fes_build_common import BuildError  # noqa: E402
+from scripts.verilator_waivers import lint_config  # noqa: E402
 
 
 def _fake_revisions(personas=('idle', 'zx81', '486sx'), *, pof_hash='a' * 64):
@@ -312,7 +313,7 @@ class ProducerUnitTests(unittest.TestCase):
         for name in ('fes_de25_pr_core_bridge.v', 'pr_shell_bus.v', 'pr_video_mux.v', 'personas_realcore.v'):
             with self.subTest(file=name):
                 res = subprocess.run(
-                    ['verilator', '--lint-only', '-Wall', '-Wno-DECLFILENAME', str(rtl_dir / name)],
+                    ['verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME', str(rtl_dir / name)],
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
@@ -320,7 +321,7 @@ class ProducerUnitTests(unittest.TestCase):
         with self.subTest(file='persona_pong_wrapper.v'):
             res = subprocess.run(
                 [
-                    'verilator', '--lint-only', '-Wall', '-Wno-DECLFILENAME',
+                    'verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME',
                     f'-I{MISTEROSS / "cores/fes-pong/generated"}',
                     f'-I{MISTEROSS / "cores/fes-common/generated"}',
                     '--top-module', 'hdmi_pr_realcore_slot_pong',
@@ -337,7 +338,7 @@ class ProducerUnitTests(unittest.TestCase):
         with self.subTest(file='persona_riscv_wrapper.v'):
             res = subprocess.run(
                 [
-                    'verilator', '--lint-only', '-Wall', '-Wno-DECLFILENAME', '-Wno-UNUSEDSIGNAL',
+                    'verilator', *lint_config(), '--lint-only', '-Wall', '-Wno-DECLFILENAME', '-Wno-UNUSEDSIGNAL',
                     f'-I{MISTEROSS / "cores/fes-common/generated"}',
                     '--top-module', 'hdmi_pr_realcore_slot_riscv',
                     str(MISTEROSS / 'cores/fes-common/rtl/riscv/fes_rv32_alu.sv'),
@@ -651,7 +652,7 @@ int main(int argc, char** argv) {
             tb_path.write_text(tb_cpp, encoding='utf-8')
             subprocess.run(
                 [
-                    'verilator', '--cc', '--exe', '--build', '-O2', '-Wall',
+                    'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall',
                     '--top-module', 'fes_de25_pr_core_bridge',
                     '--Mdir', str(work / 'obj'),
                     str(bridge_v), str(tb_path),
@@ -938,7 +939,7 @@ int main(int argc, char** argv) {
             pong_tb_path.write_text(pong_tb, encoding='utf-8')
             subprocess.run(
                 [
-                    'verilator', '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME',
+                    'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME',
                     f'-I{MISTEROSS / "cores/fes-pong/generated"}',
                     f'-I{MISTEROSS / "cores/fes-common/generated"}',
                     '--top-module', 'hdmi_pr_realcore_slot_pong',
@@ -971,7 +972,7 @@ int main(int argc, char** argv) {
             riscv_tb_path.write_text(riscv_tb, encoding='utf-8')
             subprocess.run(
                 [
-                    'verilator', '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME', '-Wno-UNUSEDSIGNAL',
+                    'verilator', *lint_config(), '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME', '-Wno-UNUSEDSIGNAL',
                     f'-I{MISTEROSS / "cores/fes-common/generated"}',
                     *lane_flags,
                     '--top-module', 'hdmi_pr_realcore_slot_riscv',

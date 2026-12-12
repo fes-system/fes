@@ -11,7 +11,6 @@ import re
 import shutil
 import subprocess
 import sys
-import xml.etree.ElementTree as ET
 
 TOP = "fes_de25_scanout_interconnect_test"
 MASTER = "subsys_periph_fes_scanout_mem_"
@@ -136,10 +135,66 @@ def guard_ram_primitives(sources):
     return checked, conditional
 
 
-def guard_elaborated_ram(xml_path):
+def elaborated_cells(json_path, orig_name):
+    """Return [(hierarchy, module_dict)] for every elaborated instance of orig_name."""
+    modules = json.loads(Path(json_path).read_text()).get("modulesp", [])
+    by_addr = {m["addr"]: m for m in modules if m.get("addr")}
+    by_name = {m["name"]: m for m in modules if m.get("name")}
+    top = next((m for m in modules if m.get("topLevel") or m.get("origName") == TOP or m.get("name") == TOP), None)
+    if top is None:
+        return []
+    found = []
+
+    def visit_stmts(stmts, prefix):
+        for stmt in stmts:
+            if not isinstance(stmt, dict):
+                continue
+            kind = stmt.get("type")
+            if kind == "CELL":
+                hierarchy = f"{prefix}.{stmt['name']}"
+                module = by_addr.get(stmt.get("modp")) or by_name.get(stmt.get("modName"))
+                if module is None:
+                    continue
+                if module.get("origName") == orig_name:
+                    found.append((hierarchy, module))
+                visit_module(module, hierarchy)
+            elif kind in ("GENBLOCK", "BEGIN") and stmt.get("name"):
+                next_prefix = f"{prefix}.{stmt['name']}"
+                for key in ("itemsp", "stmtsp"):
+                    if isinstance(stmt.get(key), list):
+                        visit_stmts(stmt[key], next_prefix)
+            else:
+                for key in ("itemsp", "stmtsp", "thensp", "elsesp", "genforp", "casesp"):
+                    if isinstance(stmt.get(key), list):
+                        visit_stmts(stmt[key], prefix)
+
+    def visit_module(module, prefix):
+        for key in ("stmtsp", "itemsp"):
+            if isinstance(module.get(key), list):
+                visit_stmts(module[key], prefix)
+
+    visit_module(top, TOP)
+    return found
+
+
+def param_constants(module, *, strict=True):
+    """Extract raw (bit_width, value) tuples for parameter variables on a JSON module node."""
+    values = {}
+    for var in module.get("stmtsp", []):
+        if var.get("type") != "VAR" or not var.get("isParam"):
+            continue
+        const = next((c for c in var.get("valuep", []) if c.get("type") == "CONST"), None)
+        match = re.fullmatch(r"(\d+)'s?h([0-9a-fA-F_]+)", const.get("name", "") if const is not None else "")
+        if not match:
+            if strict:
+                raise ValueError("unsupported elaborated RAM parameter constant")
+            continue
+        values[var.get("name")] = (int(match[1]), int(match[2].replace("_", ""), 16))
+    return values
+
+
+def guard_elaborated_ram(json_path):
     """Prove the exact five active RAM cells, not source-text branch guesses."""
-    root = ET.parse(xml_path).getroot()
-    modules = {m.get("name"): m for m in root.findall(".//module")}
     expected = {}
     for bridge, shapes in (("fes_ctrl_cdc", ((47, 4), (35, 4))),
                            ("fes_mem_cdc", ((186, 4), (131, 512)))):
@@ -153,24 +208,11 @@ def guard_elaborated_ram(xml_path):
              "outdata_reg_b": "UNREGISTERED", "power_up_uninitialized": "TRUE", "ram_block_type": "M20K",
              "read_during_write_mode_mixed_ports": "DONT_CARE", "width_byteena_a": 1}
     result = []
-    for cell in root.findall(".//cell"):
-        module = modules.get(cell.get("submodname"))
-        if module is None or module.get("origName") != "altera_syncram":
-            continue
-        hierarchy = cell.get("hier")
+    for hierarchy, module in elaborated_cells(json_path, "altera_syncram"):
         if hierarchy not in expected:
             raise ValueError(f"unexpected actually elaborated RAM primitive: {hierarchy}")
-        values = {}
-        for var in module.findall("var"):
-            if var.get("param") != "true":
-                continue
-            constant = var.find("const")
-            match = re.fullmatch(r"(\d+)'s?h([0-9a-f]+)", constant.get("name", "") if constant is not None else "")
-            if not match:
-                raise ValueError("unsupported elaborated RAM parameter constant")
-            value = int(match[2], 16)
-            name = var.get("name")
-            values[name] = value.to_bytes((int(match[1]) + 7) // 8, "big").decode("ascii").lstrip("\0") if isinstance(fixed.get(name), str) else value
+        values = {name: value.to_bytes((bits + 7) // 8, "big").decode("ascii").lstrip("\0") if isinstance(fixed.get(name), str) else value
+                  for name, (bits, value) in param_constants(module).items()}
         width, depth = expected[hierarchy]
         wanted = fixed | {"width_a": width, "width_b": width, "widthad_a": depth.bit_length() - 1,
                           "widthad_b": depth.bit_length() - 1, "numwords_a": depth, "numwords_b": depth}
@@ -605,17 +647,17 @@ def main(argv=None):
             boundary_path.write_text(board_model.IO_MODEL)
             receipt["board_model"]["boundary_sha256"] = sha(boundary_path.read_bytes())
             rtl_args.append(str(boundary_path))
-        xml_path = output / "elaboration.xml"
-        elaborate = [verilator, "--xml-only", "--xml-output", str(xml_path), "-Wno-fatal", "--assert", "--top-module", TOP, *rtl_args]
+        elaboration_path = output / "elaboration.json"
+        elaborate = [verilator, "--json-only", "--json-only-output", str(elaboration_path), "-Wno-fatal", "--assert", "--top-module", TOP, *rtl_args]
         receipt["elaboration_command"] = elaborate
         with (output / "elaboration.log").open("w") as log:
             subprocess.run(elaborate, check=True, stdout=log, stderr=subprocess.STDOUT)
-        cells = guard_elaborated_ram(xml_path)
+        cells = guard_elaborated_ram(elaboration_path)
         receipt["ram_storage_model"]["actual_elaborated_cells"] = cells
         receipt["ram_storage_model"]["actual_shapes"] = [
             {"width": cell["parameters"]["width_a"], "depth": cell["parameters"]["numwords_a"]}
             for cell in cells if cell["hierarchy"] != TOP + ".ram_contract_test"]
-        receipt["elaboration_sha256"] = sha(xml_path.read_bytes())
+        receipt["elaboration_sha256"] = sha(elaboration_path.read_bytes())
         command = [verilator, "--cc", "--exe", "--build", "-j", "2", "-O2", "-Wno-fatal", "--assert",
                    "--top-module", TOP, "--Mdir", str(output / "obj"),
                    "-CFLAGS", "-I" + str(output / "sources/fes_mailbox") + " " + identity_flags,
@@ -647,7 +689,7 @@ def main(argv=None):
         if args.board and board_path.read_bytes() != board_data:
             raise ValueError("board composition helper changed during simulation")
         receipt["status"] = "pass"
-    except (OSError, ValueError, ET.ParseError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, json.JSONDecodeError, subprocess.CalledProcessError) as error:
         receipt["error"] = str(error)
     finally:
         for name in ("elaboration.log", "build.log", "simulation.log"):
