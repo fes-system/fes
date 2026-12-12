@@ -11,7 +11,7 @@ module fes_holly_sort_tb;
     logic [5:0] tile_x, tile_y;
     logic [268:0] triangle;
     logic [2:0][23:0] texture_depth;
-    logic [80:0] material;
+    logic [84:0] material;
     logic [2:1][31:0] argb;
     logic [2:0][23:0] offset_rgb;
     logic [2:0][17:0] u,v;
@@ -22,7 +22,7 @@ module fes_holly_sort_tb;
     wire accepted = ready && (clear_tile || draw || write_tile);
     assign rdata = ram[address[11:2]];
     wire unused = &{1'b0,valid,address[22:12],address[1:0],tile_x,tile_y,triangle,texture_depth,
-                    material[80:52],material[19:0],argb,offset_rgb,u,v};
+                    material[84:52],material[19:0],argb,offset_rgb,u,v};
     logic [31:0] unused_clear_argb, unused_clear_depth;
     logic unused_visibility, resolve, sorted_translucent, punch_through;
     logic [26:0] primitive_tag;

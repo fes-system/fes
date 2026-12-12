@@ -307,6 +307,50 @@ module fes_holly_texture_tb;
         overlap_test = 0;
     endtask
 
+    task automatic check_modulate(input bit split, negative_face, input logic [31:0] tsp,
+                                  input logic [15:0] expected_pixel, input bit reverse_xy = 0);
+        // A quad with either initial determinant. Its second triangle
+        // reverses winding, sometimes in the next ISP parameter block.
+        // Use zero vertex alpha and a half-transparent red ARGB4444 texel.
+        format_test = 1;
+        linear_layout = 0;
+        format_texel = 16'h8f00;
+        list_init = 1;
+        texture_invalidate = 1;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        packet('{split ? 32'h8280000a : 32'h828c000a,
+                 negative_face ? 32'h98000000 : 32'h90000000, tsp, 32'h10000020, 0, 0, 0, 0});
+        for (int j = 0; j < 4; j++)
+            packet('{j == 3 ? 32'hf0000000 : 32'he0000000,
+                     (reverse_xy ? j[1] : j[0]) ? 32'h41000000 : 0,
+                     (reverse_xy ? j[0] : j[1]) ? 32'h41000000 : 0,
+                     32'h3f800000, 32'h3f100000, 32'h3e800000, 32'h00ffffff, 0});
+        packet('{default:0});
+        render_frame();
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 8; ++x)
+                assert (pixels[y][x] == expected_pixel)
+                    else $fatal(1,"cull=%b split=%b TSP=%h (%0d,%0d) got %h expected %h",
+                                negative_face, split, tsp, x, y, pixels[y][x], expected_pixel);
+    endtask
+
+    task automatic check_translucent_fog();
+        // The zeroed fog table leaves half-alpha green for the blend.
+        list_init = 1;
+        @(negedge clk);
+        list_init = 0;
+        packet('{32'h828c0102, 32'h80000000, 32'h941000c0, 0, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, 32'h8000ff00, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, 0, 0, 32'h8000ff00, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 0, 32'h8000ff00, 0});
+        packet('{default:0});
+        render_frame();
+        assert (pixels[1][1] == 16'h03e0 && pixels[31][31] == 0)
+            else $fatal(1,"untextured table fog blend produced %h",pixels[1][1]);
+    endtask
+
     task automatic check_punch_through();
         // OP at slot 0, TR at slot 2, PT at slot 4. Set the PT pointer
         // after configuration, then initialize the three bins together.
@@ -506,6 +550,16 @@ module fes_holly_texture_tb;
         check_visibility(0);
         check_visibility(1);
         $display("Opaque resolve shaded only visible pixels in both draw orders");
+        check_modulate(0, 0, 32'h94800048, 16'h8000);
+        check_modulate(1, 0, 32'h94900048, 16'h8000);
+        check_modulate(0, 1, 32'h94800048, 16'h0000);
+        check_modulate(1, 1, 32'h94800048, 16'h0000);
+        check_modulate(0, 1, 32'h84000048, 16'h8000, 1);
+        check_modulate(1, 0, 32'h94800048, 16'h0000, 1);
+        check_modulate(0, 0, 32'h94880048, 16'hf800);
+        check_modulate(0, 0, 32'h24080048, 16'hf800);
+        check_modulate(0, 0, 32'h949000c8, 16'h0000);
+        check_translucent_fog();
         check_punch_through();
         $display("Holly textured translucent frame and cache invalidation PASS");
         $finish;

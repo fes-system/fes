@@ -39,7 +39,7 @@ module fes_holly_visibility_pair_tb;
     assign op[j]= clearing ? 2'd0 : 2'd3;
     assign base_z[j]= clearing ? 32'd0 : z[j];
   end
-`define TPORT(i) .clk, .reset, .visibility_rows(vis), .discard_rows(clearing), .tri_valid(launch), \
+`define TPORT(i) .clk, .reset, .visibility_rows(vis), .discard_rows(clearing), .cull_mode(2'b0), .tri_valid(launch), \
                 .clip_rows(1'b1), .skip_depth(1'b0), .wide_coordinates(width), \
                 .span_first(span_begin), .span_last_x(5'd31), .tri_ready(tr_ready[i]), \
                 .tri_x(xs), .tri_y(ys), .tri_depth(zs), .fragment_valid(frag[i]), \

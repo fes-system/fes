@@ -70,8 +70,8 @@ CLEAN_RENDERER = {
 # Only an exact source set with a fresh, clean native SOFTRESET result can
 # use this path. No fitted load inventory is transferable to these sources.
 DISC_RENDERER = {
-    "fes_holly_frame": "e4517246834d0e6ac767d9c154221cd423a16705c632d3bd52b2efea5555b657",
-    "fes_holly_region": "faa18cb0f1a60ec327e5870c7716c36484e9b3391cd5d6e0a1dbaf53cc16ff64",
+    "fes_holly_frame": "47c58969435760351ccb3bdcfee499b00781d1cc3bba0e46560464bad6d7623e",
+    "fes_holly_region": "2ab6d2e800008daa683852bfd653d2d3484a234d76e9983396a071c5cdd0f05a",
     "fes_holly_framebuffer": "00625fae9d6985966415b91e8308632264ca922efa1ec4351d6eada85848c9a1",
     "fes_sh4_bram_system": "82e5150a87e7429bc1761370e3e8c90e57e0cc3309a51ce150121e06b3733fdb",
 }

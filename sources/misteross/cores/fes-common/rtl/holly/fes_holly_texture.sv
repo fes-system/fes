@@ -17,6 +17,7 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     input logic [9:0] palette_word,
     input logic [31:0] palette_data,
     input logic [1:0] palette_format,
+    input logic ignore_texture_alpha, ignore_vertex_alpha,
     input logic indexed_texture,
     input logic [5:0] palette_bank,
     input logic [1:0] texture_format,
@@ -1235,10 +1236,12 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
         assign filtered_lane[i] = 8'(filter_sum_with_fraction >> 5);
         assign vertical_sum = vertical_product_a[i] + vertical_product_b[i];
         wire [7:0] texture_lane = direct_texel ? expanded_texel[8*i+:8] : blend_lane;
-        assign channel_a = {1'b0, texture_lane} + 9'(i == 3 && (&texture_lane));
+        assign channel_a = i == 3 && ignore_texture_alpha ? 9'd256 :
+                           {1'b0, texture_lane} + 9'(i == 3 && (&texture_lane));
         wire [7:0] shade_lane = !point_mode ? (bilinear ? blend_face[8*i+:8] : face[8*i+:8]) :
             packed_gouraud && !point_zero[point_response_slot] ? vertex_colors[0][8*i+:8] : material[20+8*i+:8];
-        assign channel_b = {1'b0, shade_lane} + 9'(&shade_lane);
+        assign channel_b = i == 3 && ignore_vertex_alpha ? 9'd256 :
+                           {1'b0, shade_lane} + 9'(&shade_lane);
         logic [8:0] shaded;
         if (i < 3) begin : rgb
             wire [7:0] offset_lane = point_mode ? vertex_offsets[0][8*i+:8] :
