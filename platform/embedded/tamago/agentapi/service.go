@@ -204,6 +204,7 @@ type ServiceConfig struct {
 	OTA                  *ota.Manager
 	BootSwitch           BootSwitcher
 	OnBootSwitchReboot   func()
+	StorageExpander      StorageExpander
 	HDMI                 *adv7513.HDMIController
 	Storage              *block.Metrics
 	Watchdog             *wdt.Supervisor
@@ -345,6 +346,9 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	}
 	if cfg.BootSwitch != nil {
 		rootHandler = newBootOSMux(rootHandler, cfg.BootSwitch, cfg.OnBootSwitchReboot, cfg.Token, cfg.AllowUnauthenticated)
+	}
+	if cfg.StorageExpander != nil {
+		rootHandler = newStorageMux(rootHandler, cfg.StorageExpander, cfg.Token, cfg.AllowUnauthenticated)
 	}
 
 	httpSrv, err := cfg.Endpoint.NewHTTPServer(network.ServerConfig{

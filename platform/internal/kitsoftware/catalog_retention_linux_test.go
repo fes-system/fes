@@ -211,3 +211,123 @@ func TestCatalogTransitionPruneErrorDoesNotFailApplyOrBreakJournal(t *testing.T)
 		t.Fatalf("records() failed after partial retirement: %v", err)
 	}
 }
+
+func TestCatalogCrossSchemaRollbackRestoreAfterRetentionPruning(t *testing.T) {
+	f := newCatalogFixture(t)
+	f.set(28, "factory-schema-28")
+	upgrade := f.operation("1", testCandidateID)
+	if err := f.manager.Apply(context.Background(), upgrade, upgrade.Previous); err != nil {
+		t.Fatalf("initial upgrade Apply: %v", err)
+	}
+	f.accepted(upgrade)
+
+	// Add enough later transitions for another source so retention prunes all
+	// unpinned older records, leaving only the pinned schema-28 snapshot.
+	otherSource := retentionID(90)
+	for i := 2; i <= catalogTransitionRetention+3; i++ {
+		writeRetentionRecord(t, f.manager, uint64(i), retentionID(i), otherSource, 29, "")
+	}
+	if err := f.manager.prune(); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	got := transitionIDs(t, f.manager)
+	if !got[upgrade.ID] {
+		t.Fatalf("pinned rollback snapshot %s was pruned", upgrade.ID)
+	}
+	if got[retentionID(2)] {
+		t.Fatalf("older unpinned transition %s was not pruned", retentionID(2))
+	}
+
+	// Candidate advances live catalog to schema 29, then rolls back to testFactoryID.
+	f.set(29, "candidate-schema-29")
+	rollback := f.operation("a", testFactoryID)
+	if err := f.manager.Apply(context.Background(), rollback, rollback.Previous); err != nil {
+		t.Fatalf("cross-schema rollback Apply after pruning: %v", err)
+	}
+	if f.restores != 1 {
+		t.Fatalf("restores = %d, want 1", f.restores)
+	}
+	if f.schema != 28 || string(f.live()) != "factory-schema-28" {
+		t.Fatalf("restored catalog = schema %d %q, want schema 28 %q", f.schema, string(f.live()), "factory-schema-28")
+	}
+	record, err := f.manager.read(rollback.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Target != upgrade.ID || record.Phase != "applied" {
+		t.Fatalf("rollback record = %+v, want Target=%s Phase=applied", record, upgrade.ID)
+	}
+}
+
+func TestCatalogTransitionRetentionIsGenerationAware(t *testing.T) {
+	f := newCatalogFixture(t)
+	if err := f.repo.Update(func(state *State) error {
+		state.Generation = 4
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seq 1 has Generation 4; accepted() increments state.Generation to 5.
+	f.set(28, "factory-gen4-schema-28")
+	eligible := Request{ID: retentionID(1), Candidate: testCandidateID, Requester: "retention-test", Generation: 4}
+	if err := Queue(f.repo, eligible); err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.repo.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := *s.Pending
+	if err := transition(f.repo, op, "queued", "applying", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.manager.Apply(context.Background(), op, op.Previous); err != nil {
+		t.Fatalf("Apply eligible snapshot: %v", err)
+	}
+	f.accepted(op)
+
+	// Seq 2 has a higher sequence for the same Source=testFactoryID, but
+	// Request.Generation=9 > state.Generation (5), so Apply must skip it.
+	root := f.manager.opRoot(retentionID(2))
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ineligible := catalogRecord{
+		Version: 1, Sequence: 2,
+		Request:     Request{ID: retentionID(2), Candidate: retentionID(91), Requester: "retention-test", Generation: 9},
+		Previous:    testFactoryID, Source: testFactoryID, HostRoot: f.manager.hostRoot,
+		Directories: f.manager.identities, Helper: f.manager.helper, Phase: "applied",
+		Before:      imageFor([]byte("factory-gen9-schema-28"), 28),
+	}
+	raw, err := json.Marshal(ineligible)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "operation.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Push both seq 1 and seq 2 outside the newest-N window.
+	otherSource := retentionID(90)
+	for i := 3; i <= catalogTransitionRetention+3; i++ {
+		writeRetentionRecord(t, f.manager, uint64(i), retentionID(i), otherSource, 29, "")
+	}
+	if err := f.manager.prune(); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	got := transitionIDs(t, f.manager)
+	if !got[retentionID(1)] {
+		t.Fatalf("eligible generation-4 rollback record was shadowed and pruned")
+	}
+
+	// Now roll back at generation 5 from schema 29 and verify Apply restores from seq 1.
+	f.set(29, "candidate-gen5-schema-29")
+	rollback := f.operation("b", testFactoryID)
+	if err := f.manager.Apply(context.Background(), rollback, rollback.Previous); err != nil {
+		t.Fatalf("rollback Apply: %v", err)
+	}
+	if f.restores != 1 || f.schema != 28 || string(f.live()) != "factory-gen4-schema-28" {
+		t.Fatalf("restores=%d schema=%d live=%q, want 1/28/%q", f.restores, f.schema, string(f.live()), "factory-gen4-schema-28")
+	}
+}

@@ -54,7 +54,7 @@ CSR_OFFSETS = {
     'fes_pr_bridge_win_ctrl': '0x10400',
 }
 
-PERSONA_ORDER = ('idle', 'zx81', '486sx')
+PERSONA_ORDER = ('idle', 'zx81', '486sx', 'pong', 'riscv')
 PERSONAS = {
     'idle': {
         'hardware_id': 0xc0030001,
@@ -73,6 +73,18 @@ PERSONAS = {
         'core_id': 'fes.pc386',
         'revision': 'persona_486sx_b2',
         'entity': 'hdmi_pr_realcore_slot_486sx',
+    },
+    'pong': {
+        'hardware_id': 0xc0030004,
+        'core_id': 'fes.pong',
+        'revision': 'persona_pong_b2',
+        'entity': 'hdmi_pr_realcore_slot_pong',
+    },
+    'riscv': {
+        'hardware_id': 0xc0030005,
+        'core_id': 'fes.riscv',
+        'revision': 'persona_riscv_b2',
+        'entity': 'hdmi_pr_realcore_slot_riscv',
     },
 }
 
@@ -198,6 +210,24 @@ def source_roots_for(root: Path, personas: tuple[str, ...]) -> list[str]:
         ))
         roots.update(pc386_quartus.MACHINE_SOURCES)
         roots.update(_repo_rel(path) for path in pc386_build.SOURCES)
+    if 'pong' in personas:
+        roots.update((
+            'cores/pong/rtl/pong_game.sv',
+            'cores/fes-pong/rtl/fes_gp.v',
+            'cores/fes-pong/generated/fes_gp.vh',
+            'cores/fes-common/rtl/fes_video_720p.v',
+            'boards/de25nano/shared-rtl/fes_gp_crossing.v',
+        ))
+    if 'riscv' in personas:
+        roots.update((
+            'cores/fes-riscv/rtl',
+            'cores/fes-riscv/firmware',
+            'cores/fes-common/rtl/riscv',
+            'cores/fes-common/rtl/fes_video_720p.v',
+            'cores/fes-common/rtl/fes_application_gp.v',
+            'cores/fes-common/generated/fes_application.vh',
+            'boards/de25nano/shared-rtl/fes_gp_crossing.v',
+        ))
     for module in ('quartus_tools', 'fes_build_common', 'functional_execution',
                    'source_closure', 'compiler_read_audit', 'build_pc386_firmware'):
         roots.update(common.script_imports(module, root))
@@ -205,7 +235,7 @@ def source_roots_for(root: Path, personas: tuple[str, ...]) -> list[str]:
 
 
 def create_build_record(root, repository, revision, identities, execution,
-                        *, personas=('idle', 'zx81', '486sx'),
+                        *, personas=PERSONA_ORDER,
                         placement=REVIEWED_PLACEMENT, routing=REVIEWED_ROUTING) -> bytes:
     """Create the deterministic pre-synthesis build record for the persistent shell bundle."""
     personas = selected_personas(personas)
@@ -490,7 +520,7 @@ def _load_explore(root: Path):
 
 
 def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_output=None,
-          personas=('idle', 'zx81', '486sx'), placement=REVIEWED_PLACEMENT,
+          personas=PERSONA_ORDER, placement=REVIEWED_PLACEMENT,
           routing=REVIEWED_ROUTING, compile_only=False, license_file=None,
           toolchain_cache_root=None):
     """Compile and seal the DE25 persistent HDMI+PR shell and selected core personas."""
@@ -546,6 +576,10 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                     extra_qsf['zx81'] = explore.stage_zx81_sources(project, output)
                 if '486sx' in personas:
                     extra_qsf['486sx'] = explore.stage_486sx_sources(project, output)
+                if 'pong' in personas:
+                    extra_qsf['pong'] = explore.stage_pong_sources(project, output)
+                if 'riscv' in personas:
+                    extra_qsf['riscv'] = explore.stage_riscv_sources(project, output)
 
                 common_qsf, partition_qsf, sdc_lines = explore.split_qsf((project / 'golden_top.qsf').read_text())
                 reserved = explore.region_qsf(placement, routing)
