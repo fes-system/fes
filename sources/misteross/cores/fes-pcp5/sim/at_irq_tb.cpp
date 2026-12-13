@@ -3397,6 +3397,7 @@ void flat_scalar_fallback() {
                  0x0f,0x01,0x05,0,0x60,1,0,    // SGDT [16000h]
                  0x0f,0x01,0x0d,8,0x60,1,0,    // SIDT [16008h]
                  0xbc,0,0x70,1,0,0xbd,0x78,0x56,0x34,0x12,
+                 0xf9,0x9c,0x5a,0xf8,0xf5,    // STC; PUSHFD; POP EDX; CLC; CMC
                  0xc8,0xb4,0,0,0x89,0xe1,0xc9, // ENTER B4h,0; MOV ECX,ESP; LEAVE
                  0xf4});
     m.put_dword(0x4004,0x1234dcba);
@@ -3405,7 +3406,7 @@ void flat_scalar_fallback() {
     m.until([&]{return m.cpu.flat_active || m.cpu.stopped;});
     check(m.cpu.flat_active,"flat XCHG fixture did not enter the fast engine");
     m.until([&]{return bool(m.cpu.stopped);});
-    check(m.cpu.pc==0x10155 && m.reg(0)==0x56785678 && m.dword(0x4004)==0xbeefdcba &&
+    check(m.cpu.pc==0x1015a && m.reg(0)==0x56785678 && m.dword(0x4004)==0xbeefdcba &&
           m.reg(3)==2 && m.reg(6)==0x14002 && m.reg(7)==0x15002 &&
           m.dword(0x15000)==0xdead5678,"flat word XCHG, LOOP, LODSW or STOSW did not retire through the scalar sequencer");
     check(m.word(0x16000)==0x17 && m.dword(0x16002)==0x500 &&
@@ -3414,6 +3415,7 @@ void flat_scalar_fallback() {
     check(m.reg(1)==0x16f48 && m.reg(4)==0x17000 && m.reg(5)==0x12345678 &&
           m.dword(0x16ffc)==0x12345678 && m.dword(0x16f48)==0xbecabeca,
           "flat ENTER or LEAVE lost the 32-bit stack frame");
+    check((m.reg(2)&1) && (m.cpu.eflags&1),"flat carry controls lost CF");
 }
 
 // CWSDPMI r1 (CWSDPMI.EXE SHA-256 0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2,
