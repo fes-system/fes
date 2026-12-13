@@ -66,6 +66,23 @@ class WetRouteSignoff(unittest.TestCase):
         with self.assertRaisesRegex(BuildError, 'bit totals'):
             signoff.reconcile_m20ks({'x': ([a], 1024, 1), 'y': ([b], 256, 1)}, physical, warnings)
 
+    def test_combined_resource_review_is_bound_to_both_selectors_and_exact_fit(self):
+        fit = {"fit": {"artifacts": {"linux-boot.core.rbf": w.COMBINED_RBF},
+                       "build_record_sha256": w.COMBINED_RECORD},
+               "dreamcast_wet_wip_profile": "de25-wet-wip-v1",
+               "dreamcast_loader_host": "hps-boot-only-v1",
+               "dreamcast_lean_telemetry": "de25-gdrom-live-counters-v1",
+               "city_compiled_sha256": {"sampler": "fixture"}}
+        with patch.object(w, "COMBINED_SOURCES", hashlib.sha256(b'{"sampler":"fixture"}').hexdigest()):
+            self.assertTrue(w.combined_fit(fit))
+            self.assertIsNone(w.city_record(fit))
+            for key in fit:
+                self.assertFalse(w.combined_fit(fit | {key: None}))
+            for changes in ({"build_record_sha256": w.DISC_RECORD},
+                            {"artifacts": {"linux-boot.core.rbf": w.DISC_RBF}}):
+                self.assertFalse(w.combined_fit(fit | {"fit": fit["fit"] | changes}))
+            self.assertFalse(w.combined_fit(fit | {"city_compiled_sha256": {"sampler": "changed"}}))
+
     def test_combined_sampler_lerp_dsp_channels(self):
         header = ['Name', 'Mode', 'Register Usage'] + [''] * 23
         header[5:10] = ['AX/CoefSelA', 'AY/ScanIn', 'AZ', 'BX/CoefSelB', 'BY/ScanIn']

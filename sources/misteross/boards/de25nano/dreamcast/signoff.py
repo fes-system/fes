@@ -1153,6 +1153,9 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
 # utilization advisory. The individual locations, packing and resource
 # totals below belong only to the same compiled City database and image.
 CITY_RAM_REPORTS = {
+    wet_routes_signoff.COMBINED_RECORD: (
+        'ec3cfeb2f8b6e8637f92297ef985f892a56700e76bc6e957a68247615ccadfcd',
+        'b9d278b1836e91e374885efd4dbaefd1f55adde0ce184f33b80d44262e9271ec'),
     # Each record binds the two native reports from a single placement.
     wet_routes_signoff.CITY_RECORD: (
         '5115335f0b455c63f1d1bd105b9c07794badc70e56b50e50a84adb8045b93579',
@@ -1237,8 +1240,10 @@ def reconcile_m20ks(logical, physical, warnings):
 
 
 def city_ram_finding(fit, project, drc):
-    record = (wet_routes_signoff.OPB_RECORD if wet_routes_signoff.opb_fit(fit)
-              else wet_routes_signoff.city_record(fit))
+    combined = wet_routes_signoff.combined_fit(fit)
+    record = (wet_routes_signoff.COMBINED_RECORD if combined else
+              wet_routes_signoff.OPB_RECORD if wet_routes_signoff.opb_fit(fit) else
+              wet_routes_signoff.city_record(fit))
     require(record in CITY_RAM_REPORTS, 'M20K resource review requires the exact City fit')
     fitter_sha, drc_sha = CITY_RAM_REPORTS[record]
     report = project / 'output_files/golden_top.fit.rpt'
@@ -1248,7 +1253,7 @@ def city_ram_finding(fit, project, drc):
             hashlib.sha256(drc.encode()).hexdigest() == drc_sha and
             fit['fit']['artifacts'].get('project/output_files/golden_top.tq.drc.signoff.rpt') == drc_sha,
             'City RAM reports differ from the fitted image')
-    return check_city_ram_tables(data.decode(), drc,
+    return check_city_ram_tables(data.decode(), drc, combined=combined,
                                  disc=record == wet_routes_signoff.DISC_RECORD)
 
 

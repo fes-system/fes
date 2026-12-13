@@ -34,6 +34,10 @@ ROAD_RECORD = "98b155319f438f5d8a3197cf0322dac892aac57362fe3c6a1e877cb09606d1e0"
 OPB_RBF = "631ddc0eab1007d64b6fb0d0c136f30622c9e4dcc555b2e3d599954f1465368b"
 OPB_RECORD = "7d99252649569a87f5b697daa6428750c10452531d3a30c3b7f8307f5d223a41"
 OPB_BINNER = "cb723b8e39215777f7ab1851658c307b127a96ce761ed5ec365557090212f9e7"
+# Seed 4, 97ea003fe. A distinct placement from the disc and OPB fits.
+COMBINED_RECORD = "3ba9ed7e4b14024d85d4535c79e1a419467ca3cc324d228095edf21b5e90a2a1"
+COMBINED_RBF = "2dbfa2db5d7998e08966781fe7c036b9453d8248837b371a7d214bb86b26b248"
+COMBINED_SOURCES = "894739c8ece86aa55da1d84b614877a9049f4f3f3fd437fbb5c2c1407f95e0a3"
 DISC_RBF = "85f74de5a1808a2cc66fb06e3604db50098521a2a9f2b37145a4de8e3eec25ed"
 DISC_RECORD = "7ad4b7a28616f8c1a3b4a5a09b0231fb6bb1587e1cc25a7b255f614f3954d542"
 DISC_SOURCES = "bc371059beacfac1846440566dbc15fda83f19ca60edeba0f9aadccf05e264c7"
@@ -103,6 +107,18 @@ def split_flp_rows(drc):
         need(wet[1] == "-1" and wet[3] == "144", "changed wet route FLP geometry")
         slack(wet[2])
     return [row for row in rows if row[0] != BUS], wet
+
+
+def combined_fit(fit):
+    """Select the City area proof without inheriting any previous layout."""
+    match fit:
+        case {"fit": {"artifacts": {"linux-boot.core.rbf": payload}, "build_record_sha256": record},
+              "dreamcast_wet_wip_profile": "de25-wet-wip-v1", "city_compiled_sha256": dict() as compiled,
+              "dreamcast_loader_host": "hps-boot-only-v1", "dreamcast_lean_telemetry": "de25-gdrom-live-counters-v1"}:
+            inputs = json.dumps(compiled, sort_keys=True, separators=(",", ":")).encode()
+            return ((payload, record) == (COMBINED_RBF, COMBINED_RECORD) and
+                    hashlib.sha256(inputs).hexdigest() == COMBINED_SOURCES)
+    return False
 
 
 def city_record(fit):
