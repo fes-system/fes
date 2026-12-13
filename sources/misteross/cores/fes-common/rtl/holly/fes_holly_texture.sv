@@ -388,8 +388,8 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
                            (filter_quad || response_tap[0]);
     logic [5:0] fraction, inverse_fraction;
     logic [7:0] filtered_lane [4];
-    (* multstyle = "dsp" *) logic [13:0] filter_product_a [4], filter_product_b [4];
-    (* multstyle = "dsp" *) logic [13:0] vertical_product_a [4], vertical_product_b [4];
+    // Each bilinear lane registers one sum of two products per filter stage.
+    logic [13:0] filter_sum [4], vertical_sum [4];
     (* multstyle = "dsp" *) logic [17:0] shade_product [4];
 
     function automatic logic [9:0] wrap_coord(
@@ -1242,11 +1242,15 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     wire [8:0] decal_texture_weight = decal_alpha ? texture_alpha : 9'd256;
     wire [8:0] decal_vertex_weight = 9'd256 - decal_texture_weight;
     for (genvar i = 0; i < 4; ++i) begin : channels
-        logic [13:0] filter_sum_with_fraction, vertical_sum;
+        // Quartus honours multstyle only on a net that a multiplier drives.
+        // The registered sum of each pair then fits one sum-of-two DSP block.
+        (* multstyle = "dsp" *) logic [13:0] filter_term_a, filter_term_b, vertical_term_a, vertical_term_b;
         logic [8:0] channel_a, channel_b;
-        assign filter_sum_with_fraction = filter_product_a[i] + filter_product_b[i];
-        assign filtered_lane[i] = 8'(filter_sum_with_fraction >> 5);
-        assign vertical_sum = vertical_product_a[i] + vertical_product_b[i];
+        assign filter_term_a = filter_a[8*i+:8] * inverse_fraction;
+        assign filter_term_b = filter_b[8*i+:8] * fraction;
+        assign vertical_term_a = vertical_row0[8*i+:8] * vertical_inverse;
+        assign vertical_term_b = vertical_row1[8*i+:8] * vertical_fraction;
+        assign filtered_lane[i] = 8'(filter_sum[i] >> 5);
         wire [7:0] shade_lane = !point_mode ? (bilinear ? blend_face[8*i+:8] : face[8*i+:8]) :
             packed_gouraud && !point_zero[point_response_slot] ? vertex_colors[0][8*i+:8] : material[20+8*i+:8];
         wire [8:0] vertex_factor = (&shade_lane) ? 9'd256 : {1'b0, shade_lane};
@@ -1264,16 +1268,12 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
             assign shaded = shade_product[i][16:8];
         end
         always_ff @(posedge clk) begin
-            if (horizontal_pair || sample_state == QUAD_ROW1) begin
-                filter_product_a[i] <= filter_a[8*i+:8] * inverse_fraction;
-                filter_product_b[i] <= filter_b[8*i+:8] * fraction;
-            end
-            if (advance_vertical) begin
-                vertical_product_a[i] <= vertical_row0[8*i+:8] * vertical_inverse;
-                vertical_product_b[i] <= vertical_row1[8*i+:8] * vertical_fraction;
-            end
+            if (horizontal_pair || sample_state == QUAD_ROW1)
+                filter_sum[i] <= filter_term_a + filter_term_b;
+            if (advance_vertical)
+                vertical_sum[i] <= vertical_term_a + vertical_term_b;
             if (advance_blend)
-                blended_texel[8*i+:8] <= 8'(vertical_sum >> 5);
+                blended_texel[8*i+:8] <= 8'(vertical_sum[i] >> 5);
             if (advance_shade || direct_texel) begin
                 // Add both products before discarding the fractional byte.
                 // The existing next stage adds the offset and saturates.
