@@ -476,8 +476,11 @@ class Session:
                 manifest = tomllib.loads(archive.extractfile("manifest.toml").read().decode())
         except (RuntimeError, KeyError, OSError, tarfile.TarError, tomllib.TOMLDecodeError) as error:
             raise Abort(f"the package is not this head's fes.pcp5 package: {error}") from None
-        if (model, capture) != ("pcp5", False) or manifest["core"]["id"] != CORE:
+        # A package may offer native capture (fes.capture.pc386-native). This run starts no
+        # recording, so the core's capture port stays idle either way.
+        if model != "pcp5" or manifest["core"]["id"] != CORE:
             raise Abort(f"the package is not a {CORE} package")
+        self.results["native_capture_offered"] = capture
         self.results["build_id"] = manifest.get("build", {}).get("id")
 
         self.bench = (args.drives / "bench.img").resolve()
