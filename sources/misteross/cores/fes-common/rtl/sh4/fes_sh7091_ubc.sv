@@ -14,7 +14,10 @@ module fes_sh7091_ubc (
     localparam logic [3:0] BBRA = 2, BBRB = 5, BRCR = 8, BASRA = 9, BASRB = 10;
     // BARA, BAMRA, BARB, BAMRB, BDRB, BDMRB, BASRA and BASRB have no reset
     // value. Narrow registers are stored zero-extended.
-    (* ramstyle = "MLAB" *) logic [31:0] comparand [0:15];
+    // A read needs wstrb == 0 and a write wstrb == lanes, so one access never
+    // does both. Without no_rw_check Quartus assumes old-data read-during-write,
+    // which an MLAB cannot give, and builds the array from 512 registers.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] comparand [0:15];
     logic [6:0] break_bus [0:1];
     logic [1:0] matched;
     logic pc_after_a, pc_after_b, data_enable, sequence_enable, debug_vector;
