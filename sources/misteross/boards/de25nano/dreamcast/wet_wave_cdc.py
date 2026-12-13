@@ -130,23 +130,16 @@ def nonnegative(s):
     return n
 
 
-def combined_arcs():
-    # The local toggle feeds back from the original FF. Its physical peer
-    # alone drives the synchronizer. No other launch or sink is renamed.
-    return [(role, a+'~DUPLICATE' if (role,a,b)==('bulk_complete',PREFIX+'bulk_completion',
-                                                PREFIX+'bulk_completion_sync[0]') else a,b,x,y)
-            for role,a,b,x,y in expected_arcs()]
-
-
-def combined_bulk(root):
-    # This placement uses plain reference FFs (no ENA or SCLR). Both have
-    # the very same i695~0 D pin and CLOCK0_50 input. Check all port IDs,
-    # feedback, stage 0 through 2, the clear net and downstream consumers.
-    raw=tsv(root/'bulk-launch-cmp.tsv')
-    contents=''.join('\t'.join(row)+'\n' for row in sorted(raw)).encode()
-    need(len(raw)==32 and hashlib.sha256(contents).hexdigest()==
-         'b88bdc15aea7571eb19c626b337dc90de4809081b58004b17c861e5d32ad5ebc',
-         'changed combined wave completion replica or synchronizer')
+def combined_launches(root):
+    # The bulk toggle feeds back and drives stage zero. The bridge reply
+    # pair shares CLOCK0_50 and i4482~1. Only the original crosses to Holly.
+    for name, count, expected in (
+            ('bulk-launch-cmp.tsv',28,'6fe22bb7a74740f2c9c0899520bdf243b76a6e56e2769807e411111d1b9dbb77'),
+            ('reply-launch-cmp.tsv',10,'90fe2decc823889cdcc0d65892d12a427d3b25812567d878dd26e8a585f6d890')):
+        raw=tsv(root/name)
+        contents=''.join('\t'.join(row)+'\n' for row in sorted(raw)).encode()
+        need(len(raw)==count and hashlib.sha256(contents).hexdigest()==expected,
+             'changed combined wave completion or bridge reply launch')
 
 
 def numeric_paths(report, bulk_outputs=(), reply_outputs=OUTPUTS, *, fab_outputs=None, fab_live=None,
@@ -154,7 +147,7 @@ def numeric_paths(report, bulk_outputs=(), reply_outputs=OUTPUTS, *, fab_outputs
     fab_outputs={FAB_BASE} if fab_outputs is None else fab_outputs
     fab_live=dict.fromkeys(FAB_LIVE,FAB_BASE) if fab_live is None else fab_live
     arcs=[(role,fab_live[b] if role=='live_cross' and a==FAB_BASE else a,b,x,y)
-          for role,a,b,x,y in (combined_arcs() if combined else expected_arcs())]
+          for role,a,b,x,y in expected_arcs()]
     if request_source == REQ_COPY:
         arcs=[(role,REQ_COPY if (a,b)==(REQ_BASE,REQ_STAGE0) else a,b,x,y) for role,a,b,x,y in arcs]
     if request_source == REQ_COPY and not (city or opb):
@@ -413,7 +406,7 @@ def reply_topology(root):
     return outputs
 
 
-def review_request(root, *, city=False, road=False, opb=False, disc=False):
+def review_request(root, *, city=False, road=False, opb=False, disc=False, combined=False):
     """Prove a single physical Holly launch and its exact REF stage-0 D."""
     rows=tsv(root/'request-topology.tsv')
     entries=set(map(tuple,rows))
@@ -484,11 +477,11 @@ def review_request(root, *, city=False, road=False, opb=False, disc=False):
          'wrong fitted request clock, data or clear')
     need({(e[0],*e[-3:]) for e in edges if e[-3].startswith(REQ_BRIDGE+'request_sync')}==
          {(source,REQ_STAGE0,'FF','D')},'unexpected fitted request synchronizer Q receiver')
-    if disc:
+    if disc or combined:
         driver = REQ_BRIDGE+'Select_101~0'
         need(members=={REQ_BASE} and source==REQ_BASE and base['D'][2:]==(driver,driver) and
              fanouts=={('FANOUT',source,n) for n in (REQ_STAGE0,source)} and len(edges)==2 and
-             {(e[2],*e[-3:]) for e in edges if e[-2]=='LCELL_COMB'}=={(base['D'][0],driver,'LCELL_COMB','DATAB')},
+             {(e[2],*e[-3:]) for e in edges if e[-2]=='LCELL_COMB'}=={(base['D'][0],driver,'LCELL_COMB','DATAC' if combined else 'DATAB')},
              'unexpected disc request feedback or synchronizer')
     if REQ_COPY in members:
         need(base==pins[REQ_COPY],'request replica has different physical input driver')
@@ -608,15 +601,15 @@ def review_initialized(root, sinks, seen, *, city=False, road=False, opb=False):
 
 def review_paths(root, *, city=False, road=False, opb=False, disc=False, combined=False):
     need(sum((city,road,opb,disc,combined))<=1, 'ambiguous wave timing layout')
-    request=review_request(root,city=city,road=road,opb=opb,disc=disc or combined)
+    request=review_request(root,city=city,road=road,opb=opb,disc=disc,combined=combined)
     init_outputs=initialized_topology(root)
     fab_outputs,fab_live=fabric_topology(root)
     bulk_outputs=bulk_topology(root,fab_outputs)
     outputs=reply_topology(root)
     if combined:
-        combined_bulk(root)
+        combined_launches(root)
         need(request['source']==REQ_BASE and fab_outputs=={FAB_BASE} and bulk_outputs=={BULK_BASE} and
-             outputs=={BASE} and init_outputs=={INIT_BASE}, 'changed combined wave synchronizer layout')
+             outputs=={BASE,BASE+'~DUPLICATE'} and init_outputs=={INIT_BASE}, 'changed combined wave synchronizer layout')
     if disc:
         need(request['source']==REQ_BASE and fab_outputs=={FAB_BASE} and bulk_outputs=={BULK_BASE} and
              outputs=={BASE,BASE+'~DUPLICATE'} and init_outputs=={INIT_BASE},
@@ -667,7 +660,7 @@ def review_paths(root, *, city=False, road=False, opb=False, disc=False, combine
     return {'arcs':len(seen)//(len(CORNERS)*len(KINDS)),'rows':len(seen),'bulk':bulk,'request':request,'initialized':initialized,'fabric_live_d_sources':fab_live,
             **({'bulk_live_release':BULK_LIVE_RELEASE if opb or disc else BULK_LIVE_RELEASE+'~DUPLICATE',
                 'bulk_completion_source':PREFIX+'bulk_completion'} if road or opb or disc else {}),
-            **({'bulk_completion_source':PREFIX+'bulk_completion~DUPLICATE'} if combined else {}),
+            **({'bulk_completion_source':PREFIX+'bulk_completion'} if combined else {}),
             **({'fabric_clear_copy_used':FAB_COPY} if FAB_COPY in fab_outputs else {}),
             'sites':dict((n,{'source':a,'destination':b}) for n,a,b in next(iter(all_sites))),
             'minimum_ns':{k:str(min(v for key,v in seen.items() if key[1]==k)) for k in sorted(KINDS)},
@@ -709,7 +702,7 @@ def _inputs(directory, project_copy, tool):
 
 
 def _inventory(*, combined=False):
-    return ''.join('\t'.join(arc) + '\n' for arc in (combined_arcs() if combined else expected_arcs()))
+    return ''.join('\t'.join(arc) + '\n' for arc in expected_arcs())
 
 
 def _receipt(output, build, tool, profile, constraint, bindings):
@@ -727,7 +720,7 @@ def _receipt(output, build, tool, profile, constraint, bindings):
     names=set(paths['reports'])|set(skew['reports'])|set(paths['bulk']['reports'])|BULK_REPORTS|FAB_REPORTS|REQ_REPORTS|INIT_REPORTS|set(paths['initialized']['reports'])|{'paths.tsv','clocks.tsv','reply-reports.tsv','reply-topology.tsv','skew-reports.tsv',
                                                         'exceptions.rpt','ignored.rpt'}
     if combined:
-        names.add('bulk-launch-cmp.tsv')
+        names.update(('bulk-launch-cmp.tsv','reply-launch-cmp.tsv'))
     if paths['request']['source']==REQ_COPY:
         need(city or road or opb or area_fit(bindings),'wave release proof requires its authenticated fitted payload')
         names.update(release_inventory(city,road,opb))

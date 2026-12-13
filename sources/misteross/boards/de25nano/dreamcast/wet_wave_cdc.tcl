@@ -371,27 +371,44 @@ if {[names [get_fanouts -no_logic $bulk_sc]] ne $bulk_regs} {
     error "bulk stage-1 direct fanout differs from exact stage-2 inventory"
 }
 if {$road || $opb || $combined} {
-    # One physical output crosses to Holly. Its peer feeds the local
-    # toggle logic. Select the literal register even when a glob finds both.
+    # One physical output crosses to Holly. The joint fit also feeds local
+    # feedback on that same FF. Require the exact register inventory.
     set launch {dreamcast_guest|console|wave_service|bulk_completion}
     set first_sync {dreamcast_guest|console|wave_service|bulk_completion_sync[0]}
     set completion_regs [lsort [list $launch "$launch~DUPLICATE" $first_sync $bulk_src {*}$bulk_regs]]
+    if {$combined} {set completion_regs [lsort [list $launch $first_sync $bulk_src {*}$bulk_regs]]}
     set members {}
     foreach_in_collection n [get_registers -nowarn "$launch*"] {
         set name [get_node_info -name $n]
         lappend members $name
         dict set request_regs $name $n
     }
-    if {[lsort $members] ne $completion_regs} {error "wrong road completion register family"}
-    if {$combined} {set launch "$launch~DUPLICATE"}
+    if {[lsort $members] ne $completion_regs} {error "wrong road completion register family $members"}
+
     set source [dict get $request_regs $launch]
     set pin [literal_pin "$first_sync|d"]
-    if {[names [get_fanouts $source]] ne [list $first_sync] ||
+    set completion_sinks [list $first_sync]
+    if {$combined} {set completion_sinks [lsort [list $launch $first_sync]]}
+    if {[names [get_fanouts $source]] ne $completion_sinks ||
         [names [get_fanins -no_logic $pin]] ne [list $launch] ||
         [names [get_fanouts -no_logic -through $pin $source]] ne [list $first_sync]} {
         error "wrong road completion source at stage zero"
     }
     dict set req_pins $first_sync $pin
+}
+
+if {$combined} {
+    set reply_origin {dreamcast_guest|console|wave_service|bridge|reply_level}
+    set reply_pair [lsort [list $reply_origin "$reply_origin~DUPLICATE"]]
+    set members {}
+    foreach_in_collection n [get_registers -nowarn "$reply_origin*"] {
+        set name [get_node_info -name $n]
+        lappend members $name
+        dict set request_regs $name $n
+    }
+    if {[lsort $members] ne $reply_pair} {error "wrong reply pair $members"}
+    set stage {dreamcast_guest|console|wave_service|bridge|reply_sync[0]}
+    if {[names [get_fanins -no_logic [literal_pin "$stage|d"]]] ne [list $reply_origin]} {error "wrong reply launch"}
 }
 set bf [open [file join $output bulk-topology.tsv] w]
 puts $bf "role\tregister\tpin\tpeer"
@@ -547,6 +564,11 @@ if {[lsort $models] ne [lsort $expected_corners]} { error "unexpected timing cor
 report_exceptions -file [file join $output exceptions.rpt]
 report_sdc -ignored -file [file join $output ignored.rpt]
 delete_timing_netlist
+if {$combined} {
+    set raw [open [file join $output reply-launch-cmp.tsv] w]
+    replica_cmp_ports $raw $reply_pair {*|wave_service|bridge|reply_level*} 1
+    close $raw
+}
 set cmp [open [file join $output bulk-cmp.tsv] w]
 replica_cmp_ports $cmp $bulk_regs {*|wave_service|bulk_completion_sync*}
 close $cmp

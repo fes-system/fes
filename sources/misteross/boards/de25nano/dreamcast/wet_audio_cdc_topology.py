@@ -80,10 +80,10 @@ def verify_guard(lut, pins, mask):
 
 
 COMBINED = {
-    'physical.tsv': (973,'5a9b0673adaa7fb35044d46a5e3331a0a649d4b11806196fd9bfaa3be2d164af'),
-    'timing.tsv': (2586,'b56d9b4cdb482cc6da2deaaf907ea5e1991f11d3afa94726469533e3d3eaa26c'),
+    'physical.tsv': (981,'e6a936877941a3ba260a0440b54f0aec7942f9c1c6caef51d89a529f9c20695b'),
+    'timing.tsv': (2582,'8a6c78d7177e534f981e5ff0571908befe8d53256e48c9141aaef76296af5205'),
 }
-COMBINED_TICK = {BASE+'lock_sync'} | {BASE+f'serializer|phase[{i}]'+('~DUPLICATE' if i==5 else '')
+COMBINED_TICK = {BASE+'lock_sync'} | {BASE+f'serializer|phase[{i}]'+('~DUPLICATE' if i==3 else '')
                                       for i in range(8)}
 
 
@@ -96,8 +96,8 @@ def verify_request_roots(roots, *, opb=False, disc=False, combined=False):
                  'console|boot_loader|running', 'fabric_reset|sync_regs[1]', 'console|wave_service|reset_pending~DUPLICATE')}
     if combined:
         ready = {'dreamcast_guest|' + n for n in ('controller_sync[1]', 'calibration_sync[1]',
-                 'console|boot_loader|running~DUPLICATE', 'fabric_reset|sync_regs[1]', 'console|wave_service|reset_pending')}
-    valid = ready | {BASE + 'lock_source[1]', BASE + ('rate|pair_valid~DUPLICATE' if opb or disc or combined else 'rate|pair_valid')}
+                 'console|boot_loader|running~DUPLICATE', 'fabric_reset|sync_regs[1]', 'console|wave_service|reset_pending~DUPLICATE')}
+    valid = ready | {BASE + 'lock_source[1]', BASE + ('rate|pair_valid~DUPLICATE' if opb or disc else 'rate|pair_valid')}
     request, hold = BASE + 'request', BASE + 'source_hold'
     need(roots[request, request + '|d'] == (COMBINED_TICK if combined else DISC_TICK if disc else OPB_TICK if opb else ROAD_TICK) | {request, BASE + 'ack_sync'},
          'wrong request timing roots')
@@ -198,7 +198,7 @@ def inspect(report_dir, *, area=False, city=False, road=False, opb=False, disc=F
         need(roots[BASE+'acknowledge',BASE+'acknowledge|ena']=={BASE+'request_sync',BASE+'acknowledge'},
              'unexpected acknowledge enable roots')
     bind('request', 'D', 'request~0')
-    hold_driver = 'i14~1' if (city and not disc) or opb or combined else 'i14~0'
+    hold_driver = 'i14~1' if (city and not disc) or opb else 'i14~0'
     bind('source_hold', 'D', hold_driver)
 
     guards = {EQ: {'DATAD': 'ack_sync', 'DATAE': 'request'},
@@ -220,7 +220,7 @@ def inspect(report_dir, *, area=False, city=False, road=False, opb=False, disc=F
         guards = {EQ: {'DATAD': 'ack_sync', 'DATAE': 'request'},
                   TAKE: {'DATAD': 'request_sync', 'DATAE': 'acknowledge'}}
     if combined:
-        guards = {EQ: {'DATAC':'request','DATAE':'ack_sync'},
+        guards = {EQ: {'DATAC':'ack_sync','DATAF':'request'},
                   TAKE: {'DATAC':'request_sync','DATAE':'acknowledge'}}
     if road or opb or disc or combined:
         verify_request_roots(roots, opb=opb, disc=disc, combined=combined)
@@ -307,7 +307,7 @@ def inspect_city_function(net, *, road=False, opb=False, disc=False, combined=Fa
         net.cutpoints[net.cell(name)[2]['combout']] = name
     net.signal.cache_clear()
     live = b.both(b.var(muted),var('lock_source[1]'))
-    valid = b.both(live,var('rate|pair_valid~DUPLICATE' if opb or disc or combined else 'rate|pair_valid'))
+    valid = b.both(live,var('rate|pair_valid~DUPLICATE' if opb or disc else 'rate|pair_valid'))
     take = b.select(var('request_sync'),b.invert(var('acknowledge')),var('acknowledge'))
     capture = b.select(var('ack_sync'),var('request'),b.invert(var('request')))
 

@@ -689,7 +689,7 @@ def verify_pvr_mux_cones(reports, endpoints, *, combined=False):
     rows = (reports / 'pvr-mux-cones.tsv').read_text().splitlines()
     if combined:
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks as c, inventory
-        require(inventory(rows)==(131, '7be6a63d9cc8c204ec671046a2269e96501a059f3e7affe94070d0839ac0c44c') and
+        require(inventory(rows)==(137, 'e1fac3f9cd3774821f4726b0de1e0d6c40f99a2b311e13d4376e0becd7e8171c') and
                 {n for n,_ in expected}==set(c.decodes+c.banks), 'changed combined region or grant cone')
         for n in c.decodes:
             expected.remove((n,'-to'))
@@ -803,7 +803,7 @@ def verify_pvr_c2_cones(reports, endpoints):
     return set(links)
 
 
-def verify_channel_owner(neighbors, endpoints, *, road_links=None, opb=False):
+def verify_channel_owner(neighbors, endpoints, *, road_links=None, opb=False, combined=False):
     if CHANNEL_OWNER_COPY not in endpoints:
         return False
     original = neighbors.get((CHANNEL_OWNER, 'IN'), set())
@@ -815,6 +815,15 @@ def verify_channel_owner(neighbors, endpoints, *, road_links=None, opb=False):
         # The transfer uses the original on road and the replica on OPB.
         owners = {n:{k:list(inventory(neighbors.get((n,side),()))) for k,side in (('from','IN'),('to','OUT'))}
                   for n in (c.owner,c.copy)}
+        if combined:
+            require(not opb and owners==road_links['owners'] and original==copy and len(original)==342 and
+                    {c.owner,c.copy,PVR_MACHINE+'pvr_dma|state.REQUEST',PVR_MACHINE+'system_cpu|cpu|bus_state.BUS_SEND',
+                     PVR_MACHINE+'system_cpu|dmac|state[0]~DUPLICATE'}<=original and
+                    {c.owner,c.copy}<=neighbors[c.owner,'OUT'] and
+                    {c.owner,c.copy,PVR_MACHINE+'pvr_dma|state.TRANSFER',PVR_MACHINE+'pvr_dma|state.TRANSFER~DUPLICATE'}<=neighbors[c.copy,'OUT'] and
+                    len(neighbors[c.owner,'OUT'])==11 and len(neighbors[c.copy,'OUT'])==9834,
+                    'joint channel owner fanout, feedback or replica differs')
+            return True
         if opb:
             require(owners==road_links['owners'] and original==copy and len(original)==348 and
                     {c.owner,PVR_MACHINE+'pvr_dma|state.REQUEST',PVR_MACHINE+'system_cpu|dmac|state[0]'}<=original and
@@ -903,7 +912,7 @@ def pvr_connections(wet):
     return PVR_CONNECTIONS | WET_PVR_CONNECTIONS if wet else PVR_CONNECTIONS
 
 
-def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=(), *, wet=False, city_links=None, road=False, opb=False, disc=False):
+def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=(), *, wet=False, city_links=None, road=False, opb=False, disc=False, combined=False):
     # Pair timing covers only the named PVR or trace connection and its required
     # synchronizer stages. Other registers sharing a fanout are not eligible.
     timed = {}
@@ -1000,6 +1009,10 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=(), *,
             require(GUEST + 'fabric_reset|sync_regs[0]' in neighbors.get((source, 'IN'), ()) and
                     any(PVR_READY_WORD.fullmatch(p) for p in neighbors.get((sink, 'OUT'), ())),
                     'VRAM owner lacks the fabric release stage or functional ready consumer')
+    if combined:
+        require(wet and not (road or opb or disc) and city_links is not None and set(timed)=={(FABRIC_RELEASE,PVR_OWNER)}
+                and CHANNEL_OWNER_COPY in endpoints, 'unexpected combined common connections')
+        return links, trace_pairs, verify_channel_owner(neighbors,endpoints,road_links=city_links,combined=True)
     if disc:
         require(wet and not (road or opb) and city_links is not None and not timed and
                 CHANNEL_OWNER_COPY not in endpoints, 'unexpected disc common connection')
@@ -1025,11 +1038,11 @@ def city_bus_timings(links, grants, *, road=False, opb=False, disc=False, combin
     clients = {PVR_MACHINE+'renderer.select_'+n for n in ('direct','port','scene','texture','writer')}
     if combined:
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks as r
-        require(links['controller']==r.ready and links['paths']==720 and links['pairs']==30 and
+        require(links['controller']==r.ready and links['paths']==696 and links['pairs']==28 and
                 links['async_loads']==0 and grants=={n:clients for n in r.banks},
                 'combined PVR bus or renderer grant mismatch')
         result = {tuple(row[:4]):tuple(row[4:]) for row in links['bus']}
-        require(len(result)==len(links['bus'])==72 and {v[:2] for v in result.values()}==set(r.pairs_for_fit()[:25]),
+        require(len(result)==len(links['bus'])==62 and {v[:2] for v in result.values()}==set(r.pairs_for_fit()[:21]),
                 'combined register pair coverage differs')
         return result
     if disc:
@@ -1095,7 +1108,7 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
     if combined:
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks
         require(wet and not (road or opb or disc) and city_links is not None, 'missing combined bus proof')
-        issue_pairs = CombinedLinks.pairs_for_fit()[20:24]
+        issue_pairs = CombinedLinks.pairs_for_fit()[16:21]
     elif road or opb or disc:
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import RoadLinks, DiscLinks
         require(wet and sum((road,opb,disc))==1 and city_links is not None, 'missing or ambiguous paired bus proof')
@@ -3444,7 +3457,7 @@ class DiscClearProof:
 
 
 class CombinedClearProof(DiscClearProof):
-    """97ea003fe uses POST on four byte masks and two copies of written[1]."""
+    """0146e2914 uses POST on four byte masks and two copies of written[1]."""
 
     DRC_SHA = CITY_RAM_REPORTS[wet_routes_signoff.COMBINED_RECORD][1]
     POST, MASK, COUNT = DiscClearProof.POST, DiscClearProof.MASK, DiscClearProof.COUNT
@@ -3454,11 +3467,11 @@ class CombinedClearProof(DiscClearProof):
         INVERTERS[POST][0]: (POST, COUNT, {1}, 2),
     }
     ROWS = [[POST, MASK + '[0]|SCLR', '4', COUNT + '[1]|SCLR', '2', '']]
-    CMP_SHA = 'c790e892fa89acd0f7499348759f9515b55ebb1785fa953c8f63ddf2dc9a09c2'
-    POINT_SHA = '906a002d797b29e1bf7fc84273b9d8400dd6150e124dd5f010e062ee575cef0f'
-    CONE_SHA = 'd65563c966008e9a54c9535c91b6c71ce994be72460669c4427e4cd6380e731c'
+    CMP_SHA = 'a99d5168f0582af9f756d1f9d6b393023139a3c2517a5411156fdbf334462776'
+    POINT_SHA = '903c66dcaf31606c5ff6e3e13f66d93e38f6a531eff4a5f70df8a5df6d369ffc'
+    CONE_SHA = '3967d928a396902da502119e4af3eaf4a95287a43917881a3f6fb4c90123926c'
     SINKS, DIRECT, CARRIERS, CELLS = 6, 6, 0, 16
-    CENSUS = ('2329', '14963')
+    CENSUS = ('2332', '15099')
     PATHS = SINKS * 2 * len(wet_reset.CORNERS)
     FILES = {f'path-{i:03d}.rpt' for i in range(PATHS)}
 
@@ -4192,7 +4205,7 @@ def verify(directory, review):
     mux_grants = verify_pvr_mux_cones(reports, pvr, combined=combined)
     c2_links = verify_pvr_c2_cones(reports, pvr)
     connections, trace_connections, owner_copy = verify_fitted_connections(
-        reports, pvr, mux_grants, trace_buses, wet=wet, city_links=None if combined else city_links, road=road, opb=opb, disc=disc)
+        reports, pvr, mux_grants, trace_buses, wet=wet, city_links=city_links, road=road, opb=opb, disc=disc, combined=combined)
     writer = writer_reset_selection(reports, wet=wet)
     require(('writer_reset_sha256' in receipt) == bool(writer) and
             (writer or not os.path.lexists(output / 'writer-reset')), 'missing or unexpected writer reset proof')
@@ -4272,7 +4285,7 @@ def verify(directory, review):
             active = set(controller_ready['function']['active_stage1'])
         reviewed = wet_proofs['pvr-reset']['folded_layout']['physical']['routes']
         route_names = set(reviewed['endpoints'])
-        route_count = 38 if combined else 55 if disc else 48 if opb else 47 if road else 60
+        route_count = 33 if combined else 55 if disc else 48 if opb else 47 if road else 60
         require(len(route_names)==route_count and route_names.isdisjoint(wet_endpoints|set(pvr_timing)) and
                 reviewed['timing_rows']==route_count*16 and reviewed['async_loads']==0 and
                 (set(reviewed['controllers'])==active if opb or combined else set(reviewed['controllers'])<=active),

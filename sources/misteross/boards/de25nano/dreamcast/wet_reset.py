@@ -306,7 +306,7 @@ def verify_reset_cones(edges, *, wide_pending=False, has_copy=False, pending_sou
     sdm, sections = wave_sources(hps_only)
     if combined:
         must(wide_pending and hps_only and not (city or road or opb or disc or has_copy or pending_sources or area_pending)
-             and edges[P,'in']==edges[PD,'in']==COMBINED_INPUTS and edges[PD,'out']=={P,PD},
+             and edges[P,'in']==edges[PD,'in']==COMBINED_INPUTS and edges[P,'out']=={P,PD},
              'unexpected combined reset sources or feedback')
     elif disc:
         must(wide_pending and not (city or road or opb or has_copy or pending_sources or area_pending) and
@@ -531,29 +531,25 @@ def pending_roots(names, city, road=False, opb=False):
     return {n.removesuffix('~DUPLICATE') for n in names}==LOGICAL_PEND_INPUTS
 
 
-# On the combined City fit only the duplicate feeds the two D feedback
-# cones. The original drives mute and group logic, with no asynchronous load.
+# Both copies feed the two D inputs. Only the duplicate also feeds mute
+# and group logic. Neither has asynchronous loads.
 COMBINED_LAYOUT = 'physical-city-combined-pending-v1'
 COMBINED_DRC = (PD, '(79, 27)', '9336', '(103, 22)', '16', '150697', '')
 COMBINED_LOADS = {
-    P: (9222, '6b612439e33605fcbef6b6f9e981772f6de1cdec15f32917872aeb53f3f634a3'),
-    PD: (2, '01f7d134b0e5cd7d72ca1882bf93a4a3ef2c05d68bc60bf9a8adf4989714309b'),
+    P: (2, '01f7d134b0e5cd7d72ca1882bf93a4a3ef2c05d68bc60bf9a8adf4989714309b'),
+    PD: (9433, '66125a1969e898d69f18d783001c342536536e3a3abcc49260e1fe24bbb1509c'),
 }
 COMBINED_Q = {
-    P: {(WAVE_REG+'audio_muted~0','LCELL_COMB','DATAA'), (WAVE_REG+'group|i1916~1','LCELL_COMB','DATAE')},
-    PD: {(WAVE_REG+'i14~0','LCELL_COMB','DATAE')},
+    P: {(WAVE_REG+'i14~0','LCELL_COMB','DATAF')},
+    PD: {(WAVE_REG+'audio_muted~0','LCELL_COMB','DATAE'), (WAVE_REG+'group|i1916~2','LCELL_COMB','DATAC')},
 }
 COMBINED_DATA = {
     G+'calibration_sync[1]', G+'controller_sync[1]', G+'fabric_reset|sync_regs[1]',
-    G+'console|boot_loader|running~DUPLICATE', PD,
-    *(WAVE_REG+leaf for leaf in ('bridge|reply_sync[1]', 'group|active',
-                                 'storeq|direct_word[18]~RTM_4', 'storeq|direct_word[18]~RTM_6',
-                                 'storeq|owner.NONE~RTM', 'storeq|owner.NONE~RTM_2')),
-    *(WAVE_REG+leaf+'~RTM'+(f'_{i}' if i else '')
-      for leaf,count in (('bridge|host_state.IDLE',1), ('bridge|host_state.WAIT_REPLY',2),
-                         ('bridge|host_state.DRAIN',4), ('loader_owner',5)) for i in range(count)),
-    *(WAVE_REG+f'look|outstanding[{i}]'+('' if i==1 else '~DUPLICATE') for i in range(4)),
-    *(WAVE_REG+f'storeq|occupancy[{i}]~DUPLICATE' for i in range(4)),
+    G+'console|boot_loader|running~DUPLICATE', P, PD,
+    *(WAVE_REG+leaf for leaf in ('bridge|reply_sync[1]~DUPLICATE', 'group|active~DUPLICATE',
+                                 'storeq|owner.NONE', 'bridge|host_state.IDLE', 'loader_owner~DUPLICATE')),
+    *(WAVE_REG+f'look|outstanding[{i}]' for i in range(4)),
+    *(WAVE_REG+f'storeq|occupancy[{i}]'+('' if i==3 else '~DUPLICATE') for i in range(4)),
 }
 COMBINED_INPUTS = COMBINED_DATA | {F,WR,MPLL+'~c1cntr_reg'}
 
@@ -643,7 +639,7 @@ def wide_cmp(cmp, *, layout=None):
         x, y = re.fullmatch(r'FF_X([0-9]+)_Y([0-9]+)_N[0-9]+', ff[subject][2]).groups()
         must(f'({x}, {y})' == advisory_site, 'wide pending placement differs from the native advisory')
     if layout == COMBINED_LAYOUT:
-        must({n: ff[n][2] for n in ff} == {P:'FF_X82_Y24_N5',PD:'FF_X82_Y24_N4'},
+        must({n: ff[n][2] for n in ff} == {P:'FF_X79_Y27_N50',PD:'FF_X79_Y27_N49'},
              'unexpected combined pending placement')
     if layout == DISC_WIDE_LAYOUT:
         must(ff[P][2] == 'FF_X80_Y22_N50', 'unknown disc pending FF site')
@@ -740,12 +736,17 @@ def wide_timing(path, *, layout=None):
     exp|={(m,'async',f'{n} -> {p}',k) for m in CORNERS for (n,_),pp in async_pins.items()
           for p in pp for k in ('recovery','removal')}
     must(set(counts)==set(results)==exp,'timing does not cover every required role/corner/kind')
+    scopes = PENDING_SCOPES
+    if layout == COMBINED_LAYOUT:
+        # CDDA pop advances the synchronous GD-ROM FIFO read side.
+        scopes += tuple(G+'console|gdrom|audio_'+leaf for leaf in
+                        ('fifo_rtl_0|', 'read[', 'fill[', 'valid'))
     must(all(cone[n,'INFAN'] and cone[n,'OUTFAN'] and
-             all(x.startswith(PENDING_SCOPES) for x in cone[n,'OUTFAN']) for n in roles),'unreviewed terminal section')
+             all(x.startswith(scopes) for x in cone[n,'OUTFAN']) for n in roles),'unreviewed terminal section')
     must(all(not async_terms[n] for n in roles), 'unreviewed asynchronous wide reset pending load')
     if layout == COMBINED_LAYOUT:
         must(cone[P,'INFAN']==cone[PD,'INFAN']==COMBINED_INPUTS and set(pin_roles[P]['d'])==COMBINED_DATA and
-             cone[PD,'OUTFAN']==roles and all(v==(2329,0) for v in aps.values()),
+             cone[P,'OUTFAN']==roles and all(v==(2332,0) for v in aps.values()),
              'unexpected combined pending inputs, feedback or async census')
     elif layout == DISC_WIDE_LAYOUT:
         seal = WAVE_REG+'group|sealed'
@@ -914,6 +915,9 @@ def wide_pending_advisory(directory, project_copy, record, *, city=False, road=F
              'wide reset needs a complete unwaived TMC inventory')
         source_inputs = record.get('source_inputs', {})
         sources = CITY_WIDE_SOURCES if fixed else B99D_WIDE_SOURCES
+        if combined:
+            sources = sources | {'boards/de25nano/dreamcast/fes_dreamcast_gdrom.sv':
+                                 'e66bbd426e4b47b2a1d9f340c26531f299cdad2ccdcd408fcd62f2578e0910cf'}
         for name, sha in sources.items():
             must(source_inputs.get(name) == sha and
                  all(digest(root / PROJECT / 'dreamcast' / Path(name).name) == sha

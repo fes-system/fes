@@ -30,15 +30,6 @@ if {$layout eq "road"} {
     set data0 [format {%sdata[0]} $ap]
     dict set eligible_copies "$data0~DUPLICATE" [list wet_routes $data0]
 }
-if {$layout eq "combined"} {
-    foreach {role leaves} {
-        wet_routes {{access_address[7]} {access_address[9]} {access_address[11]} {access_address[14]}}
-        frame_routes {{control|phase[16]} {control|phase[25]}}
-        accepted_routes {{wet_audio.effect|regs|program_words[1]} {wet_audio.effect|regs|program_words[3]} {wet_audio.effect|regs|program_words[5]} {wet_audio.effect|regs|program_words[6]} {wet_audio.effect|regs|program_words[8]} wet_audio.deferred_begin}
-    } {
-        foreach leaf $leaves {dict set eligible_copies "$ap$leaf~DUPLICATE" [list $role "$ap$leaf"]}
-    }
-}
 set required_copies {}
 proc graph {stream role reg} {
     global required_copies eligible_copies

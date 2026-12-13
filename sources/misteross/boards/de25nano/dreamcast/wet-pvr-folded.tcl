@@ -5,7 +5,7 @@ set road [expr {[llength $quartus(args)]==109 && [lindex $quartus(args) 2] eq "r
 set opb [expr {[llength $quartus(args)]==126 && [lindex $quartus(args) 2] eq "opb"}]
 # The disc profile has 55 routes, 35 bus pairs, three read pairs and five launches.
 set disc [expr {[llength $quartus(args)]==139 && [lindex $quartus(args) 2] eq "disc"}]
-set combined [expr {[llength $quartus(args)]==101 && [lindex $quartus(args) 2] eq "combined"}]
+set combined [expr {[llength $quartus(args)]==92 && [lindex $quartus(args) 2] eq "combined"}]
 set city [expr {$combined || $disc || $opb || $road || ([llength $quartus(args)]==63 && [lindex $quartus(args) 2] eq "city")}]
 if {!$city && [llength $quartus(args)] != 2} {error "need project and new reports directory"}
 lassign $quartus(args) project output
@@ -98,7 +98,7 @@ if {$city} {
         if {[regexp {\|renderer\.frame\|aborting~.*_dff$} [node $x]]} {lappend seen [node $x]}
     }
     set regs_seen [lsort $seen]
-    if {[llength $regs_seen]!=($combined ? 30 : ($disc ? 28 : ($opb ? 16 : ($road ? 21 : 25)))) || [llength [lsort -unique $regs_seen]] != [llength $regs_seen]} {error "missing or repeated City SOFTRESET register"}
+    if {[llength $regs_seen]!=($combined ? 22 : ($disc ? 28 : ($opb ? 16 : ($road ? 21 : 25)))) || [llength [lsort -unique $regs_seen]] != [llength $regs_seen]} {error "missing or repeated City SOFTRESET register"}
 } else {
     foreach_in_collection r [get_registers -nowarn "${base}*"] {lappend seen [node $r]}
     set regs_seen [lsort $seen]
@@ -157,7 +157,7 @@ flush $stream
 proc timing {stream corner role name kind args} {
     set paths [get_timing_paths -$kind {*}$args -npaths 1]
     if {$::city && $role eq "from" && ($name eq $::bypass ||
-        ($::combined && $name eq "${::base}~DUPLICATE.comb") ||
+        ($::combined && $name eq {dreamcast_guest|console|machine|renderer.frame|init_pending~DUPLICATE.comb}) ||
         ($::disc && $name eq {dreamcast_guest|console|machine|renderer.texture_write_word[17]~.comb}))} {
         if {[get_collection_size $paths]!=0} {error "bypassed carrier became a launch"}
         emit $stream no_path $corner $role $name $kind
@@ -312,7 +312,7 @@ proc city_cones {stream selected aps} {
     flush $stream
 }
 proc city_routes {directory selected aps} {
-    if {[llength [lsort -unique $selected]]!=($::combined ? 38 : ($::disc ? 55 : ($::opb ? 48 : ($::road ? 47 : 60))))} {error "missing or duplicate City route group"}
+    if {[llength [lsort -unique $selected]]!=($::combined ? 33 : ($::disc ? 55 : ($::opb ? 48 : ($::road ? 47 : 60))))} {error "missing or duplicate City route group"}
     set stream [open [file join $directory routes.tsv] {WRONLY CREAT EXCL}]
     city_cones $stream $selected $aps
     foreach_in_collection corner [get_available_operating_conditions] {
@@ -408,8 +408,8 @@ proc road_pins {output} {
     close $stream
 }
 if {$combined} {
-    city_routes $output [lrange $quartus(args) 3 40] $aps
-    road_pairs $output pairs.tsv [lrange $quartus(args) 41 end] {} $aps
+    city_routes $output [lrange $quartus(args) 3 35] $aps
+    road_pairs $output pairs.tsv [lrange $quartus(args) 36 end] {} $aps
 } elseif {$disc} {
     city_routes $output [lrange $quartus(args) 3 57] $aps
     road_pairs $output pairs.tsv [lrange $quartus(args) 58 127] {} $aps

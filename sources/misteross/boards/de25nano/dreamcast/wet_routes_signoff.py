@@ -209,14 +209,18 @@ def inspect_copies(path, required, *, road=False, combined_net=None):
             return values
 
         original, clone = by_function(role), by_function(role + COPY)
-        if combined_net is not None and role in COMBINED_UNUSED_ENA:
-            # CMP lists an unconnected ENA only on the original. Require
-            # literal high enables on both FFs in the final vendor export.
-            need(original.pop(("ENA", ""), None) == ("0", "0", "0", "", "", "", "") and
-                 all(combined_net.clocked(n, HOLLY_PLL+"~O_OUT_CLK1")["ena"] == "vcc"
-                     for n in (role, role+COPY)), "combined mixer replica enable differs")
         need(original == clone, "mixer FF replica has different physical inputs")
-        if role == CITY_DATA or road:
+        if combined_net is not None:
+            combined_net.replicas({role}, HOLLY_PLL+"~O_OUT_CLK1")
+            data = {A+"data[3]":"9", A+"data[8]":"69xsyn", A+"data[10]":"79xsyn"}[role]
+            expected = {"CLK": (HOLLY_PLL, HOLLY_PLL+"~O_OUT_CLK1"),
+                        "D": (A+"i52812~"+data,)*2, "ENA": (A+"arm_owner~0",)*2}
+            if role == A+"data[3]":
+                expected["SCLR"] = (A+"i52812~3",)*2
+            need(set(original)=={(key,"") for key in expected} and
+                 all(original[key,""][:3]==("0","0","0") and original[key,""][-2:]==driver
+                     for key,driver in expected.items()), "changed joint mixer field")
+        elif role == CITY_DATA or road:
             # Even a matched pair must not silently lose a reset or enable.
             data = ROAD_DRIVERS[role] if road else A + "i52635~6"
             expected = {"CLK": (HOLLY_PLL, HOLLY_PLL + "~O_OUT_CLK1"),
@@ -313,14 +317,11 @@ def disc_inputs(wet, frame, accepted, index):
     need(A + "state.REGISTERS~RTM" in wet, "retimed MMIO state missing")
 
 
-COMBINED_UNUSED_ENA = {A+"control|phase[16]", A+"control|phase[25]", W+"deferred_begin"}
-COMBINED_COPIES = ({A+f"access_address[{i}]" for i in (7,9,11,14)} |
-                   {A+f"control|phase[{i}]" for i in (16,25)} |
-                   {W+f"effect|regs|program_words[{i}]" for i in (1,3,5,6,8)} | {W+"deferred_begin"})
+COMBINED_COPIES = {A+f"data[{i}]" for i in (3,8,10)}
 COMBINED_MIXER = {
-    "register-cones.tsv": "ce08ba4032a9e9b442fc16a31b629dfe2db7f591dd949f628f79c7288fc8ec75",
-    "mixer-cmp.tsv": "d3c7f011b20544bc857d9f8d3f12d03f67f18c291dc934f876644eb2b066bbb9",
-    "controls.tsv": "11ecaf4995dc4c012dc97aa506572b0de8da202041e8bf410d3c4fe7c4129aa9",
+    "register-cones.tsv": "98acad063e14efd0d6b18d9a29fb111cc2e96712983855ce5668132173a0826b",
+    "mixer-cmp.tsv": "ae386005d09457b7da30009cf4e1bce6999358dde3e7e80ba01ff093d20ee142",
+    "controls.tsv": "7c951b0233f2582da1a2318479fad78b0c1cab916cb1c6b94a86c9d967d9e2b8",
 }
 
 

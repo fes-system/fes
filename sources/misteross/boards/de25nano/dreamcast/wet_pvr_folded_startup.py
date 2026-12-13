@@ -173,15 +173,15 @@ def _check_fit(atoms, assigned, *, city=False, road=False, opb=False, disc=False
         reset = G+'console|i397~0'
         clone = reset+'_Duplicate'
         running = '~'+RUN+'~DUPLICATE_q'
-        _lut(atoms[reset],reset,{'dataa':'~'+C1,'datac':running,'datad':'~'+B1,'datae':'~'+F1},
-             reset+'_combout',lambda c,run,b,f: not (c and run and b and f))
-        _lut(atoms[clone],clone,{'dataa':'~'+C1,'datac':'~'+B1,'datad':'~'+RUN+'~q','datae':'~'+F1},
-             clone+'_combout',lambda c,b,run,f: c and b and run and f)
+        _lut(atoms[reset],reset,{'datab':running,'datac':'~'+B1,'datad':'~'+F1,'datae':'~'+C1},
+             reset+'_combout',lambda run,b,f,c: not (c and run and b and f))
+        _lut(atoms[clone],clone,{'datab':'~'+F1,'datac':'~'+B1,'datad':running,'datae':'~'+C1},
+             clone+'_combout',lambda f,b,run,c: c and b and run and f)
         wdt = '~'+G+'console|machine|system_cpu|wdt|reset_request'
-        _lut(atoms[POWER],POWER,{'dataa':'~'+C1,'datab':'~'+B1,'datac':'~'+F1,'datad':running,'datae':wdt+'[0]'},
-             POWER+'_combout',lambda c,b,f,run,w: not (c and b and f and run) or w)
-        _lut(atoms[CPU_RESET],CPU_RESET,{'datac':wdt+'[1]','datad':'~'+POWER+'_combout'},
-             CPU_RESET+'_combout',lambda w,power: w or power)
+        _lut(atoms[POWER],POWER,{'dataa':'~'+F1,'datab':wdt+'[0]','datac':'~'+C1,'datad':'~'+B1,'datae':'~'+RUN+'~q'},
+             POWER+'_combout',lambda f,w,c,b,run: not (c and b and f and run) or w)
+        _lut(atoms[CPU_RESET],CPU_RESET,{'datad':'~'+POWER+'_combout','datae':wdt+'[1]'},
+             CPU_RESET+'_combout',lambda power,w: w or power)
         mode, params, pins = atoms[RUN]
         need(atoms[RUN+'~DUPLICATE']==(mode, params, dict(pins,q=RUN+'~DUPLICATE_q')),
              'different input, reset or mode on the boot-running copy')
