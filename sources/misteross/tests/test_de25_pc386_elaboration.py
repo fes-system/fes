@@ -93,7 +93,7 @@ class ProgramTest(unittest.TestCase):
                 calls.append((staged, machine, arguments))
                 return b'module pc386_system; endmodule\n'
 
-            files, cpu, _ = build.elaboration(sources, model, drop_presenter=(model == build.CAPTURE_MODEL))
+            files, cpu, _ = build.elaboration(sources, model, drop_presenter=True)
             with mock.patch.object(build, 'elaborate', elaborate), \
                     mock.patch.object(build.sealer, 'check_rom'), \
                     mock.patch.object(build, 'FRONT_END', SimpleNamespace(path='yosys')):
