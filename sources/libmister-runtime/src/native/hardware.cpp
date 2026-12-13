@@ -528,11 +528,11 @@ Error NativeHardware::AttachPersistentShellDriver(CoreDriver* driver,
 		CoreDriverContext input_context = active_context_;
 		Error error = input_.Open(input_identity_, recipe, deadline,
 			[input_driver, input_context, identity_verified, input_delivery_enabled](
-				std::uint16_t map, std::uint64_t write_deadline) {
+				const InputSnapshot& input, std::uint64_t write_deadline) {
 				if (!identity_verified->load() ||
-					(map != 0 && !input_delivery_enabled->load()))
+					(!input.IsNeutral() && !input_delivery_enabled->load()))
 					return Error{};
-				return input_driver->SetButtons(input_context, map, write_deadline).error;
+				return SendControllerInput(*input_driver, input_context, input, write_deadline);
 			});
 		if (!error.ok()) {
 			active_driver_ = nullptr;

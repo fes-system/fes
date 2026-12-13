@@ -27,6 +27,11 @@ DE10 native PC capture is opt-in for the single sealed package identified in
 managed start, graceful stop, failure, abort and worker retirement on a core
 change or fault. The managed command path awaits exact-bundle kit qualification.
 
+The persistent GP shell has host coverage for button delivery from a full
+controller snapshot, neutral input on detach and late callbacks after detach.
+The Dreamcast controller word has a separate stick and button encoding test.
+These checks do not qualify either path on hardware.
+
 Selected-MENU startup and its DE10 splash fallback have host unit coverage.
 When MENU fails and splash loads successfully, the runtime remains idle without
 a MENU display. DE25 rejects the Cyclone V splash before programming. Failure

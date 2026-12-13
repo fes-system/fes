@@ -352,6 +352,12 @@ descriptors and orchestrates:
 `StopHdmiPrShellToIdle`, and `ShutdownHdmiPrShell` through `Runtime::HdmiPrShell`
 and the protocol-2 daemon operations (`hdmi_pr_shell_status`, `hdmi_pr_shell_start`,
 `hdmi_pr_shell_switch`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
+
+The persistent shell consumes the same controller snapshot as a loaded core.
+GP personas receive the button bits. The Dreamcast driver also consumes the
+stick coordinates. Detach sends neutral input before retiring the writer.
+A callback retained from a detached persona cannot write to its driver.
+
 Before `StartHdmiPrShell` programs the persistent shell,
 `NativeHardware::QuiesceIdleForPersistentShell` retires active DE25 MENU
 scanout/configuration while preserving the configured MENU identity so

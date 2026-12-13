@@ -7437,9 +7437,17 @@ void TestPersistentShellDriverAttachDetachAndFloppyIO()
 	assert(fixture.input.open_calls >= 1 && fixture.input.start_calls >= 1);
 	assert(fixture.input.Deliver(FesGpButtonUp, 1000).ok());
 	assert(pong_driver.button_maps == std::vector<std::uint16_t>({0, FesGpButtonUp}));
+	const auto shell_input = fixture.input.writers.back();
+	assert(shell_input({FesGpButtonA, -32, 63}, 1000).ok());
+	assert(pong_driver.button_maps == std::vector<std::uint16_t>({0, FesGpButtonUp, FesGpButtonA}));
 
 	// 4. Detach clears PR-shell active driver, interfaces, and media state cleanly.
 	assert(fixture.hardware.DetachPersistentShellDriver(1000).ok());
+	const std::vector<std::uint16_t> retired_maps = {0, FesGpButtonUp, FesGpButtonA, 0};
+	assert(pong_driver.button_maps == retired_maps);
+	assert(shell_input({FesGpButtonUp, -32, 63}, 1000).ok());
+	assert(shell_input({}, 1000).ok());
+	assert(pong_driver.button_maps == retired_maps);
 	assert(fixture.hardware.capabilities().media_units.empty());
 	assert(fixture.hardware.SetKeyboardHid(keys).code == mister::ErrorCode::unsupported_interface);
 	assert(fixture.hardware.InsertComputerMedia(FesComputerPcFloppyUnitA, floppy_path, 1474560).code ==
