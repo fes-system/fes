@@ -689,7 +689,7 @@ def verify_pvr_mux_cones(reports, endpoints, *, combined=False):
     rows = (reports / 'pvr-mux-cones.tsv').read_text().splitlines()
     if combined:
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks as c, inventory
-        require(inventory(rows)==(137, 'e1fac3f9cd3774821f4726b0de1e0d6c40f99a2b311e13d4376e0becd7e8171c') and
+        require(inventory(rows)==(75, '1cdf5ac1a402836bfae961fb2ce19079820aa7670096ba1c397a22276e9fb09f') and
                 {n for n,_ in expected}==set(c.decodes+c.banks), 'changed combined region or grant cone')
         for n in c.decodes:
             expected.remove((n,'-to'))
@@ -700,7 +700,12 @@ def verify_pvr_mux_cones(reports, endpoints, *, combined=False):
         require(len(row) == 3, 'malformed fitted PVR mux cone')
         target, direction, peer = row
         key = target, direction
-        require(key in expected and (pvr_mux_grant(peer) if direction == '-to'
+        grant = pvr_mux_grant(peer)
+        if combined:
+            grant = re.fullmatch(re.escape(PVR_MACHINE) +
+                                 r'renderer\.select_(?:writer|scene|direct|port|texture)~'
+                                 r'(?:RTM(?:_1)?)?(?:DUPLICATE)?_Duplicate(?:_\d+)?',peer)
+        require(key in expected and (grant if direction == '-to'
                                     else peer.startswith(PVR_MUX_REGION)),
                 'unexpected fitted PVR mux cone')
         seen.add(key)
@@ -1010,8 +1015,8 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=(), *,
                     any(PVR_READY_WORD.fullmatch(p) for p in neighbors.get((sink, 'OUT'), ())),
                     'VRAM owner lacks the fabric release stage or functional ready consumer')
     if combined:
-        require(wet and not (road or opb or disc) and city_links is not None and set(timed)=={(FABRIC_RELEASE,PVR_OWNER)}
-                and CHANNEL_OWNER_COPY in endpoints, 'unexpected combined common connections')
+        require(wet and not (road or opb or disc) and city_links is not None and not timed
+                and CHANNEL_OWNER_COPY not in endpoints, 'unexpected combined common connections')
         return links, trace_pairs, verify_channel_owner(neighbors,endpoints,road_links=city_links,combined=True)
     if disc:
         require(wet and not (road or opb) and city_links is not None and not timed and
@@ -1038,11 +1043,11 @@ def city_bus_timings(links, grants, *, road=False, opb=False, disc=False, combin
     clients = {PVR_MACHINE+'renderer.select_'+n for n in ('direct','port','scene','texture','writer')}
     if combined:
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks as r
-        require(links['controller']==r.ready and links['paths']==696 and links['pairs']==28 and
+        require(links['controller']==r.ready and links['paths']==568 and links['pairs']==25 and
                 links['async_loads']==0 and grants=={n:clients for n in r.banks},
                 'combined PVR bus or renderer grant mismatch')
         result = {tuple(row[:4]):tuple(row[4:]) for row in links['bus']}
-        require(len(result)==len(links['bus'])==62 and {v[:2] for v in result.values()}==set(r.pairs_for_fit()[:21]),
+        require(len(result)==len(links['bus'])==60 and {v[:2] for v in result.values()}==set(r.pairs_for_fit()[:18]),
                 'combined register pair coverage differs')
         return result
     if disc:
@@ -1109,12 +1114,11 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks
         require(wet and not (road or opb or disc) and city_links is not None, 'missing combined bus proof')
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import inventory
-        low = CombinedLinks.banks[0]
         rows = (reports / 'pvr-tension.tsv').read_text().splitlines()
-        require(low in aliases and inventory(line for line in rows if line.split('\t')[1:2]==[low])==
-                (16, '952257eedfd40ce8cfb5cd04a449006d1f28567025900996656765159ceb524b'),
-                'changed renderer low bank setup or hold coverage')
-        issue_pairs = CombinedLinks.pairs_for_fit()[16:21]
+        require(aliases==set(CombinedLinks.banks) and len(rows)==496 and
+                sum(line.split('\t')[1] in aliases for line in rows)==48,
+                'changed renderer bank setup or hold coverage')
+        issue_pairs = CombinedLinks.pairs_for_fit()[13:14]
     elif road or opb or disc:
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import RoadLinks, DiscLinks
         require(wet and sum((road,opb,disc))==1 and city_links is not None, 'missing or ambiguous paired bus proof')
@@ -1196,8 +1200,8 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
 # totals below belong only to the same compiled City database and image.
 CITY_RAM_REPORTS = {
     wet_routes_signoff.COMBINED_RECORD: (
-        '8a40fba46f6a4d37e370154a41fb847d99ba54de688fb1520e6f397fe299224b',
-        '1d17ff3f8b2d82fdafd7cc2bea4350c156b4944902af57d5c9d9b40804c7ca58'),
+        '4ca737236c22b7a6d7d2bf33ebe4d35a242a908b4b1dcf8ff434da407edfcd92',
+        'ef768b9f4a528bc92c847ca3511405088e594e2a6c20d47df398389cde8c8b3a'),
     # Each record binds the two native reports from a single placement.
     wet_routes_signoff.CITY_RECORD: (
         '5115335f0b455c63f1d1bd105b9c07794badc70e56b50e50a84adb8045b93579',
@@ -3427,7 +3431,8 @@ class DiscClearProof:
                 if root == cls.BG:
                     bit = int(pin.removeprefix(cls.DEPTH + '[').split(']')[0])
                     output = 15 if bit in {11, 14, 16, 20, 27} else 14
-                    route.append((inv + f'~cw_ml_mlab/laboutb[{output}]', 'cell', sites[inv]))
+                    pad = cls.DEPTH_PAD if hasattr(cls, 'DEPTH_PAD') else f'laboutb[{output}]'
+                    route.append((inv + '~cw_ml_mlab/' + pad, 'cell', sites[inv]))
             route.append((pin + '|sclr', 'ic', sites[pin]))
             if pin != dst:
                 route += [(pin + '|q', 'cell', sites[pin]), (dst + '|d', 'ic', sites[dst])]
@@ -3463,21 +3468,27 @@ class DiscClearProof:
 
 
 class CombinedClearProof(DiscClearProof):
-    """0146e2914 uses POST on four byte masks and two copies of written[1]."""
+    """0944a43cc uses both bus POST and the retimed background selector."""
 
     DRC_SHA = CITY_RAM_REPORTS[wet_routes_signoff.COMBINED_RECORD][1]
     POST, MASK, COUNT = DiscClearProof.POST, DiscClearProof.MASK, DiscClearProof.COUNT
-    INVERTERS = {POST: (POST + '~xsyn', 'datac')}
+    BG = DiscClearProof.MACHINE + 'renderer.frame|regions|state[3]~RTM'
+    MATERIAL, DEPTH = DiscClearProof.MATERIAL, DiscClearProof.DEPTH
+    DEPTH_PAD = 'laboutt[9]'
+    INVERTERS = {POST: (POST + '~xsyn', 'dataa'), BG: (DiscClearProof.INVERTERS[DiscClearProof.BG][0], 'datac')}
     GROUPS = {
         POST: (POST, MASK, {0, 1, 2, 3}, 4),
         INVERTERS[POST][0]: (POST, COUNT, {1}, 2),
+        BG: (BG, MATERIAL, {*range(1, 10), 11, *range(13, 19), 74, 77, 80}, 20),
+        INVERTERS[BG][0]: (BG, DEPTH, {20, 24}, 2),
     }
-    ROWS = [[POST, MASK + '[0]|SCLR', '4', COUNT + '[1]|SCLR', '2', '']]
-    CMP_SHA = 'a99d5168f0582af9f756d1f9d6b393023139a3c2517a5411156fdbf334462776'
-    POINT_SHA = '903c66dcaf31606c5ff6e3e13f66d93e38f6a531eff4a5f70df8a5df6d369ffc'
-    CONE_SHA = '3967d928a396902da502119e4af3eaf4a95287a43917881a3f6fb4c90123926c'
-    SINKS, DIRECT, CARRIERS, CELLS = 6, 6, 0, 16
-    CENSUS = ('2332', '15099')
+    ROWS = [[POST, MASK + '[0]|SCLR', '4', COUNT + '[1]|SCLR', '2', ''],
+            [BG, MATERIAL + '[17]|SCLR', '20', DEPTH + '[20]|SCLR', '2', '']]
+    CMP_SHA = 'a43d79dea0a04f66995df17b0e0204f20a8dab837857e17896dbe2339176c6ff'
+    POINT_SHA = 'dcb83905f582a18d159ad2dbcd8924df674eb43ceac4aa1f1945f8bda04ff6da'
+    CONE_SHA = 'a418dd145bc20bdd16d8828a8f2e11f9ba295ee034533d5208dbb406f2fd67e3'
+    SINKS, DIRECT, CARRIERS, CELLS = 56, 28, 6, 92
+    CENSUS = ('2340', '14352')
     PATHS = SINKS * 2 * len(wet_reset.CORNERS)
     FILES = {f'path-{i:03d}.rpt' for i in range(PATHS)}
 
@@ -4280,18 +4291,20 @@ def verify(directory, review):
         wet_endpoints.update(verified['candidates'] if isinstance(controller, dict) else [verified['candidate']])
     if wet_routes_signoff.city_fit(receipt['bindings']) or opb or combined:
         if opb or combined:
-            # The single ready synchronizer is proved in the startup netlist.
-            # A replicated controller would require its own separate review.
+            # Both width-fit controller receivers also require direct stage-zero timing.
             startup = wet_proofs['pvr-reset']['folded_layout']['startup']
             require(controller_ready is None and startup['reset_edge_before_observation'],
                     'unexpected OPB controller layout or missing startup reset')
             active = {CONTROLLER_READY}
+            if combined:
+                active.add(CONTROLLER_READY+'~DUPLICATE')
+                require(active<=set(city_links['registers']), 'untimed controller copy')
         else:
             verify_city_wave_join(controller_ready, wet_proofs)
             active = set(controller_ready['function']['active_stage1'])
         reviewed = wet_proofs['pvr-reset']['folded_layout']['physical']['routes']
         route_names = set(reviewed['endpoints'])
-        route_count = 33 if combined else 55 if disc else 48 if opb else 47 if road else 60
+        route_count = 72 if combined else 55 if disc else 48 if opb else 47 if road else 60
         require(len(route_names)==route_count and route_names.isdisjoint(wet_endpoints|set(pvr_timing)) and
                 reviewed['timing_rows']==route_count*16 and reviewed['async_loads']==0 and
                 (set(reviewed['controllers'])==active if opb or combined else set(reviewed['controllers'])<=active),
@@ -4312,9 +4325,9 @@ def verify(directory, review):
         clear = mixer['polarity']
         require(clear['drivers'] == CombinedClearProof.ROWS and clear['cmp_sha256'] == CombinedClearProof.CMP_SHA and
                 clear['cone_sha256'] == CombinedClearProof.CONE_SHA and clear['timed_arcs'] == CombinedClearProof.PATHS and
-                (clear['clear_pins'], clear['bypassed'], clear['hyper_registers'], clear['async_loads']) == (6,0,0,0),
-                'incomplete combined POST clear proof')
-        findings.append({'id':'LNT-30023', 'violations':1, 'basis':POLICY, 'rows':CombinedClearProof.ROWS,
+                (clear['clear_pins'], clear['bypassed'], clear['hyper_registers'], clear['async_loads']) == (28,6,28,0),
+                'incomplete combined POST and region clear proof')
+        findings.append({'id':'LNT-30023', 'violations':2, 'basis':POLICY, 'rows':CombinedClearProof.ROWS,
                          'mixer_receipt_sha256':mixer['receipt_sha256']})
     if disc:
         findings.append(DiscClearProof.finding(drc, controller_ready))

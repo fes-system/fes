@@ -35,9 +35,9 @@ OPB_RBF = "631ddc0eab1007d64b6fb0d0c136f30622c9e4dcc555b2e3d599954f1465368b"
 OPB_RECORD = "7d99252649569a87f5b697daa6428750c10452531d3a30c3b7f8307f5d223a41"
 OPB_BINNER = "cb723b8e39215777f7ab1851658c307b127a96ce761ed5ec365557090212f9e7"
 # Seed 4, 97ea003fe. A distinct placement from the disc and OPB fits.
-COMBINED_RECORD = "e8e2c4c61f5b90cef0c51c4302df4527f072c71f303cf9a3fd2630eb0bdc7c87"
-COMBINED_RBF = "0a36fc9d86cbefab15235f558d980a511cb3da24e0f34aa0edc285a93f81b782"
-COMBINED_SOURCES = "e8ab1572ac1b4fb380d535c1363c7c8a91e2a0c8dc39afe133a828c639a04bec"
+COMBINED_RECORD = "9868c7aed37627ff8d2abb5c5321affe86fa78a56fb524e433b3c3044e535f97"
+COMBINED_RBF = "524776643e10f62a873a3fc40f64174298f50762bb79e74c898f219f8a15ff2f"
+COMBINED_SOURCES = "d91e7aa824cfca4dfc70c5bc6793d12e54d44f861bb6fb819cc38f9ba5f5ff18"
 DISC_RBF = "85f74de5a1808a2cc66fb06e3604db50098521a2a9f2b37145a4de8e3eec25ed"
 DISC_RECORD = "7ad4b7a28616f8c1a3b4a5a09b0231fb6bb1587e1cc25a7b255f614f3954d542"
 DISC_SOURCES = "bc371059beacfac1846440566dbc15fda83f19ca60edeba0f9aadccf05e264c7"
@@ -212,11 +212,10 @@ def inspect_copies(path, required, *, road=False, combined_net=None):
         need(original == clone, "mixer FF replica has different physical inputs")
         if combined_net is not None:
             combined_net.replicas({role}, HOLLY_PLL+"~O_OUT_CLK1")
-            data = {A+"data[3]":"9", A+"data[8]":"69xsyn", A+"data[10]":"79xsyn"}[role]
+            data = {A+"access_address[2]":"17", A+"access_address[3]":"18",
+                    A+"access_address[12]":"5"}[role]
             expected = {"CLK": (HOLLY_PLL, HOLLY_PLL+"~O_OUT_CLK1"),
-                        "D": (A+"i52812~"+data,)*2, "ENA": (A+"arm_owner~0",)*2}
-            if role == A+"data[3]":
-                expected["SCLR"] = (A+"i52812~3",)*2
+                        "D": (A+"i52720~"+data,)*2, "ENA": (A+"i52699~0",)*2}
             need(set(original)=={(key,"") for key in expected} and
                  all(original[key,""][:3]==("0","0","0") and original[key,""][-2:]==driver
                      for key,driver in expected.items()), "changed joint mixer field")
@@ -317,11 +316,11 @@ def disc_inputs(wet, frame, accepted, index):
     need(A + "state.REGISTERS~RTM" in wet, "retimed MMIO state missing")
 
 
-COMBINED_COPIES = {A+f"data[{i}]" for i in (3,8,10)}
+COMBINED_COPIES = {A+f"access_address[{i}]" for i in (2,3,12)}
 COMBINED_MIXER = {
-    "register-cones.tsv": "98acad063e14efd0d6b18d9a29fb111cc2e96712983855ce5668132173a0826b",
-    "mixer-cmp.tsv": "ae386005d09457b7da30009cf4e1bce6999358dde3e7e80ba01ff093d20ee142",
-    "controls.tsv": "7c951b0233f2582da1a2318479fad78b0c1cab916cb1c6b94a86c9d967d9e2b8",
+    "register-cones.tsv": "ed900a13b92c671d3e2b12020dd44c86799395752d6961f3ff2911a8331dba6f",
+    "mixer-cmp.tsv": "ee7f9ff912da8126208df441a2801c42a186dd442bd764e3620814a6f4b44341",
+    "controls.tsv": "a6ba54fdfef61728114ae25bcaa73dff914f623376258549be7c1772444d838b",
 }
 
 

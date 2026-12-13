@@ -255,9 +255,9 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
         set ::clear_loads {}
         set bus {dreamcast_guest|console|machine|system_cpu|bus_mux|state.POST}
         set region {dreamcast_guest|console|machine|renderer.frame|regions|}
-        set bg "${region}state\[5\]~RTM"
+        set state_bit [expr {$::post_only ? 3 : 5}]
+        set bg "${region}state\[$state_bit\]~RTM"
         set origins [dict create $bus $bus "$bus~xsyn" $bus $bg $bg "${region}bg~0RTINV" $bg]
-        if {$::post_only} {set origins [dict create $bus $bus "$bus~xsyn" $bus]}
         foreach pat [list "$bus*" "${region}state*" "${region}bg~0RTINV"] {
             foreach_in_collection atom [get_atom_nodes -matching $pat] {
                 set name [cmp_atom $atom NAME]
@@ -436,7 +436,7 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
     if {$::post_only} {
         # The combined placement has no physical controller replica.
         # Its six POST clears are independent of that historical query.
-        if {[dict size $::clear_loads] != 6} {error "wrong combined POST inventory"}
+        if {[dict size $::clear_loads] != 56} {error "wrong combined POST and region inventory"}
     } elseif {$::city_ready} {
         if {[dict size $::city_regs] != ($::disc_ready ? 5 : $::road_ready ? 7 : 11)} {error "unexpected City controller stage inventory"}
         foreach root [dict keys $::city_regs] {

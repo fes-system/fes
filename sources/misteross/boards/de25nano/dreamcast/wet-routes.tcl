@@ -30,6 +30,11 @@ if {$layout eq "road"} {
     set data0 [format {%sdata[0]} $ap]
     dict set eligible_copies "$data0~DUPLICATE" [list wet_routes $data0]
 }
+if {$layout eq "combined"} {
+    foreach leaf {{access_address[2]} {access_address[3]} {access_address[12]}} {
+        dict set eligible_copies "$ap$leaf~DUPLICATE" [list wet_routes "$ap$leaf"]
+    }
+}
 set required_copies {}
 proc graph {stream role reg} {
     global required_copies eligible_copies

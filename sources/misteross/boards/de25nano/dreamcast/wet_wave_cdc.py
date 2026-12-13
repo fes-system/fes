@@ -131,11 +131,11 @@ def nonnegative(s):
 
 
 def combined_launches(root):
-    # The bulk toggle feeds back and drives stage zero. The bridge reply
-    # pair shares CLOCK0_50 and i4482~1. Only the original crosses to Holly.
+    # The bulk toggle feeds back and drives stage zero. The sole bridge reply
+    # on CLOCK0_50 drives reply_sync[0] and the i4482~2xsyn feedback LUT.
     for name, count, expected in (
-            ('bulk-launch-cmp.tsv',28,'6fe22bb7a74740f2c9c0899520bdf243b76a6e56e2769807e411111d1b9dbb77'),
-            ('reply-launch-cmp.tsv',10,'90fe2decc823889cdcc0d65892d12a427d3b25812567d878dd26e8a585f6d890')):
+            ('bulk-launch-cmp.tsv',28,'2882cc3d9f9584b5db084b75e38f038e99faf6b9f93275d920082b9edb12d741'),
+            ('reply-launch-cmp.tsv',6,'a9534630b11e97a483dea1fe81f1ec6bae0f56a6d195162e9cf7d600d671462c')):
         raw=tsv(root/name)
         contents=''.join('\t'.join(row)+'\n' for row in sorted(raw)).encode()
         need(len(raw)==count and hashlib.sha256(contents).hexdigest()==expected,
@@ -481,7 +481,7 @@ def review_request(root, *, city=False, road=False, opb=False, disc=False, combi
         driver = REQ_BRIDGE+'Select_101~0'
         need(members=={REQ_BASE} and source==REQ_BASE and base['D'][2:]==(driver,driver) and
              fanouts=={('FANOUT',source,n) for n in (REQ_STAGE0,source)} and len(edges)==2 and
-             {(e[2],*e[-3:]) for e in edges if e[-2]=='LCELL_COMB'}=={(base['D'][0],driver,'LCELL_COMB','DATAC' if combined else 'DATAB')},
+             {(e[2],*e[-3:]) for e in edges if e[-2]=='LCELL_COMB'}=={(base['D'][0],driver,'LCELL_COMB','DATAD' if combined else 'DATAB')},
              'unexpected disc request feedback or synchronizer')
     if REQ_COPY in members:
         need(base==pins[REQ_COPY],'request replica has different physical input driver')

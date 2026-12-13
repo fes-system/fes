@@ -79,7 +79,9 @@ def _export(path, *, city=False, road=False, opb=False, disc=False, combined=Fal
     if city:
         del wanted[PVR.encode()]
         if combined:
-            for n in (G+'console|i397~0', G+'console|i397~0_Duplicate', POWER, RUN+'~DUPLICATE', CITY_TA):
+            for n in (G+'console|i397~0', G+'console|i397~0_Duplicate', POWER, RUN+'~DUPLICATE', B1+'~DUPLICATE', CITY_TA,
+                      G+'console|machine|system_cpu|wdt|reset_request[0]',
+                      G+'console|machine|system_cpu|wdt|reset_request[0]~DUPLICATE'):
                 wanted[n.encode()] = n
         elif road or opb or disc:
             clone = CITY_RESET+'_Duplicate'
@@ -167,24 +169,27 @@ def _check_fit(atoms, assigned, *, city=False, road=False, opb=False, disc=False
          assigned=={CLK:PLL+'_OUT_CLK_bus[1]',PLL+'~O_LOCK':PLL+'_LOCK_driver'},
          'clock, PLL reset or lock producer differs')
     if combined:
-        _lut(atoms[ASYNC],ASYNC,{'datac':'~'+PLL+'~O_LOCK','datad':'~'+CONF},
-             ASYNC+'~combout',lambda locked,conf: bool(conf or not locked))
-        _lut(atoms[RELEASE_INV],RELEASE_INV,{'datae':'~'+F1},RELEASE_INV+'_combout',lambda f: not f)
+        _lut(atoms[ASYNC],ASYNC,{'datac':'~'+CONF,'datae':'~'+PLL+'~O_LOCK'},
+             ASYNC+'~combout',lambda conf,locked: bool(conf or not locked))
+        _lut(atoms[RELEASE_INV],RELEASE_INV,{'datab':'~'+F1},RELEASE_INV+'_combout',lambda f: not f)
         reset = G+'console|i397~0'
         clone = reset+'_Duplicate'
         running = '~'+RUN+'~DUPLICATE_q'
-        _lut(atoms[reset],reset,{'datab':running,'datac':'~'+B1,'datad':'~'+F1,'datae':'~'+C1},
-             reset+'_combout',lambda run,b,f,c: not (c and run and b and f))
-        _lut(atoms[clone],clone,{'datab':'~'+F1,'datac':'~'+B1,'datad':running,'datae':'~'+C1},
-             clone+'_combout',lambda f,b,run,c: c and b and run and f)
-        wdt = '~'+G+'console|machine|system_cpu|wdt|reset_request'
-        _lut(atoms[POWER],POWER,{'dataa':'~'+F1,'datab':wdt+'[0]','datac':'~'+C1,'datad':'~'+B1,'datae':'~'+RUN+'~q'},
-             POWER+'_combout',lambda f,w,c,b,run: not (c and b and f and run) or w)
-        _lut(atoms[CPU_RESET],CPU_RESET,{'datad':'~'+POWER+'_combout','datae':wdt+'[1]'},
+        _lut(atoms[reset],reset,{'datab':'~'+C1,'datac':'~'+B1+'~DUPLICATE_q','datad':'~'+F1,'datae':running},
+             reset+'_combout',lambda c,b,f,run: c and b and f and run)
+        _lut(atoms[clone],clone,{'datac':'~'+F1,'datad':running,'datae':'~'+B1,'dataf':'~'+C1},
+             clone+'_combout',lambda f,run,b,c: not (f and run and b and c))
+        wdt = G+'console|machine|system_cpu|wdt|reset_request'
+        _lut(atoms[POWER],POWER,{'dataa':'~'+wdt+'[0]~DUPLICATE_q','datab':'~'+F1,
+             'datac':'~'+C1,'datad':'~'+B1,'datae':running},
+             POWER+'_combout',lambda w,f,c,b,run: not (c and b and f and run) or w)
+        _lut(atoms[CPU_RESET],CPU_RESET,{'datad':'~'+POWER+'_combout','datae':'~'+wdt+'[1]'},
              CPU_RESET+'_combout',lambda power,w: w or power)
-        mode, params, pins = atoms[RUN]
-        need(atoms[RUN+'~DUPLICATE']==(mode, params, dict(pins,q=RUN+'~DUPLICATE_q')),
-             'different input, reset or mode on the boot-running copy')
+        for original in (RUN,B1,wdt+'[0]'):
+            mode, params, pins = atoms[original]
+            copy = original+'~DUPLICATE'
+            need(mode=='tennm_ff' and atoms[copy]==(mode, params, dict(pins,q=copy+'_q')),
+                 'different input, reset or mode on '+copy)
     elif disc:
         _lut(atoms[ASYNC],ASYNC,{'datac':'~'+PLL+'~O_LOCK','datae':'~'+CONF},
              ASYNC+'~combout',lambda locked,conf: bool(conf or not locked))
@@ -343,6 +348,7 @@ def inspect(project, export_vo=None, *, city=False, road=False, opb=False, disc=
             for name in ('fes_sh4_bram_system','fes_de25_dreamcast_system'):
                 sources['dreamcast/'+name+'.sv'] = CITY_SOURCES[name]
         if combined:
+            sources['dreamcast/fes_dreamcast_pvr_display.sv'] = CITY_SOURCES['fes_dreamcast_pvr_display']
             from boards.de25nano.dreamcast.holly_city import HPS_ONLY_SYSTEM_SHA256
             sources['dreamcast/de25nano_dreamcast.sv']='bc495b13f4056e1e592b72331d90e03abca4b4be4b5dca1bd7db50d42d4501de'
             sources['dreamcast/fes_de25_dreamcast_system.sv']=HPS_ONLY_SYSTEM_SHA256

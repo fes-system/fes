@@ -80,10 +80,10 @@ def verify_guard(lut, pins, mask):
 
 
 COMBINED = {
-    'physical.tsv': (981,'e6a936877941a3ba260a0440b54f0aec7942f9c1c6caef51d89a529f9c20695b'),
-    'timing.tsv': (2582,'8a6c78d7177e534f981e5ff0571908befe8d53256e48c9141aaef76296af5205'),
+    'physical.tsv': (973,'10b711c0b308f8136ca9d654fd7fb91f3edb0383501acd9bedbde9ed69ee6102'),
+    'timing.tsv': (2590,'f959fafa20b098fe826da648f1fc1e7ae536c68fd386d2d823afa0ac0614d074'),
 }
-COMBINED_TICK = {BASE+'lock_sync'} | {BASE+f'serializer|phase[{i}]'+('~DUPLICATE' if i==3 else '')
+COMBINED_TICK = {BASE+'lock_sync'} | {BASE+f'serializer|phase[{i}]'+('~DUPLICATE' if i==6 else '')
                                       for i in range(8)}
 
 
@@ -96,8 +96,8 @@ def verify_request_roots(roots, *, opb=False, disc=False, combined=False):
                  'console|boot_loader|running', 'fabric_reset|sync_regs[1]', 'console|wave_service|reset_pending~DUPLICATE')}
     if combined:
         ready = {'dreamcast_guest|' + n for n in ('controller_sync[1]', 'calibration_sync[1]',
-                 'console|boot_loader|running~DUPLICATE', 'fabric_reset|sync_regs[1]', 'console|wave_service|reset_pending~DUPLICATE')}
-    valid = ready | {BASE + 'lock_source[1]', BASE + ('rate|pair_valid~DUPLICATE' if opb or disc else 'rate|pair_valid')}
+                 'console|boot_loader|running~DUPLICATE', 'fabric_reset|sync_regs[1]', 'console|wave_service|reset_pending')}
+    valid = ready | {BASE + 'lock_source[1]', BASE + ('rate|pair_valid~DUPLICATE' if opb or disc or combined else 'rate|pair_valid')}
     request, hold = BASE + 'request', BASE + 'source_hold'
     need(roots[request, request + '|d'] == (COMBINED_TICK if combined else DISC_TICK if disc else OPB_TICK if opb else ROAD_TICK) | {request, BASE + 'ack_sync'},
          'wrong request timing roots')
@@ -198,7 +198,7 @@ def inspect(report_dir, *, area=False, city=False, road=False, opb=False, disc=F
         need(roots[BASE+'acknowledge',BASE+'acknowledge|ena']=={BASE+'request_sync',BASE+'acknowledge'},
              'unexpected acknowledge enable roots')
     bind('request', 'D', 'request~0')
-    hold_driver = 'i14~1' if (city and not disc) or opb else 'i14~0'
+    hold_driver = 'i14~1' if (city and not disc) or opb or combined else 'i14~0'
     bind('source_hold', 'D', hold_driver)
 
     guards = {EQ: {'DATAD': 'ack_sync', 'DATAE': 'request'},
@@ -220,7 +220,7 @@ def inspect(report_dir, *, area=False, city=False, road=False, opb=False, disc=F
         guards = {EQ: {'DATAD': 'ack_sync', 'DATAE': 'request'},
                   TAKE: {'DATAD': 'request_sync', 'DATAE': 'acknowledge'}}
     if combined:
-        guards = {EQ: {'DATAC':'ack_sync','DATAF':'request'},
+        guards = {EQ: {'DATAD':'request','DATAE':'ack_sync'},
                   TAKE: {'DATAC':'request_sync','DATAE':'acknowledge'}}
     if road or opb or disc or combined:
         verify_request_roots(roots, opb=opb, disc=disc, combined=combined)
@@ -276,7 +276,7 @@ def verify_sample_tick(net, tick, *, opb=False, disc=False, combined=False):
     phases = DISC_PHASES if disc else OPB_PHASES if opb else {PHASE_2: BASE + 'serializer|add_0~6_sumout'}
     if combined:
         phases = {BASE+f'serializer|phase[{i}]':BASE+f'serializer|add_0~{adder}_sumout'
-                  for i,adder in ((3,21),(5,11))}
+                  for i,adder in ((2,6),(5,11),(6,31))}
     for phase, data in phases.items():
         for n, q in ((phase, phase), (phase + '~DUPLICATE', phase + '~DUPLICATE_q')):
             kind, params, ports = net.cell(n)
@@ -307,7 +307,7 @@ def inspect_city_function(net, *, road=False, opb=False, disc=False, combined=Fa
         net.cutpoints[net.cell(name)[2]['combout']] = name
     net.signal.cache_clear()
     live = b.both(b.var(muted),var('lock_source[1]'))
-    valid = b.both(live,var('rate|pair_valid~DUPLICATE' if opb or disc else 'rate|pair_valid'))
+    valid = b.both(live,var('rate|pair_valid~DUPLICATE' if opb or disc or combined else 'rate|pair_valid'))
     take = b.select(var('request_sync'),b.invert(var('acknowledge')),var('acknowledge'))
     capture = b.select(var('ack_sync'),var('request'),b.invert(var('request')))
 

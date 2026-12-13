@@ -68,10 +68,11 @@ CLEAN_RENDERER = {
     "fes_holly_region": "7405b11ac805ff6f8cbb91000125ce32e6c43fb3ae5a097c50416f3db216b4d6",
 }
 CITY_SOURCES = SOURCES | {
-    "fes_sh4_bram_system": "53c6b5abcaae29291667c97f4becb153aef28a9c518e4afc3fd5c0953047b01c",
-    "fes_holly_frame": "2a13182f5ea815e92da081295ce9fcf3bdc1ae7ebd87a74dedb9e2f8f292aa27",
-    "fes_holly_region": "5434cefe2aecfd98b1964f76db566ed92fa6380e418092e140b7a01b3126972a",
-    "fes_holly_framebuffer": "57ae57ae7d3e7507c1cf302021617088b103a7353dc089abac1e15c071ce9a26",
+    "fes_dreamcast_pvr_display": "de8dfe21f5f99c908127c628ecdf4946240c43eddae78bae2ae1c68b0a1b762f",
+    "fes_sh4_bram_system": "a98ca8a731107d5ab9bac16917aeaeee72c5ced52058cdb9ac31917cc826c719",
+    "fes_holly_frame": "9e20965fe50bb34d7e068792ef7bf788ff892ba631ca9107a3235ccce02b73b7",
+    "fes_holly_region": "d7a652d40787991bc2fb43955608f79eef32072770bb16306f2bdfcd9afa0bba",
+    "fes_holly_framebuffer": "42dd6216733d531d76fed2bb2c62b40ed02d9fd7ce64daf5fc51d3d5db4d0002",
     "fes_de25_dreamcast_system": "bb9df0eb7b71efaefe6cb52086ce5574a1795908fc15f78c09fa0b01002d6487",
 }
 ROAD_TRACE_SOURCES = {
@@ -88,10 +89,10 @@ ROAD_TRACE_SOURCES = {
 # Only an exact source set with a fresh, clean native SOFTRESET result can
 # use this path. No fitted load inventory is transferable to these sources.
 DISC_RENDERER = {
-    "fes_holly_frame": "2a13182f5ea815e92da081295ce9fcf3bdc1ae7ebd87a74dedb9e2f8f292aa27",
-    "fes_holly_region": "5434cefe2aecfd98b1964f76db566ed92fa6380e418092e140b7a01b3126972a",
-    "fes_holly_framebuffer": "57ae57ae7d3e7507c1cf302021617088b103a7353dc089abac1e15c071ce9a26",
-    "fes_sh4_bram_system": "53c6b5abcaae29291667c97f4becb153aef28a9c518e4afc3fd5c0953047b01c",
+    "fes_holly_frame": "9e20965fe50bb34d7e068792ef7bf788ff892ba631ca9107a3235ccce02b73b7",
+    "fes_holly_region": "d7a652d40787991bc2fb43955608f79eef32072770bb16306f2bdfcd9afa0bba",
+    "fes_holly_framebuffer": "42dd6216733d531d76fed2bb2c62b40ed02d9fd7ce64daf5fc51d3d5db4d0002",
+    "fes_sh4_bram_system": "a98ca8a731107d5ab9bac16917aeaeee72c5ced52058cdb9ac31917cc826c719",
 }
 DRC = "output_files/golden_top.tq.drc.signoff.rpt"
 PROJECT = Path("combined/hps/project")
@@ -442,7 +443,7 @@ def _folded_receipt(directory, project_copy, output, tool, selected, *, has_rece
         function = wet_pvr_folded_function.inspect_city(
             vo,atoms,primitives,physical,sinks,groups,edges,road=road,opb=opb,disc=disc,combined=combined,
             fitter=directory/PROJECT/'output_files/golden_top.fit.rpt' if disc or combined else None)
-        expected = ((33,2,6,3) if combined else (55,7,8,3) if disc else (48,15,8,2) if opb else (47,11,9,8) if road else (60,17,7,8))
+        expected = ((72,8,0,8) if combined else (55,7,8,3) if disc else (48,15,8,2) if opb else (47,11,9,8) if road else (60,17,7,8))
         need(set(function['placement'])==set(physical['routes']['endpoints']) and
              function['routes']==dict(zip(('registers','g2_receivers','snoop_replicas','sq_inputs'),expected)),
              'City placement, clock and physical route reviews disagree')
@@ -451,11 +452,10 @@ def _folded_receipt(directory, project_copy, output, tool, selected, *, has_rece
         if combined:
             c = wet_pvr_folded_physical.CombinedLinks
             paired = {reg for pair in c.pairs_for_fit() for reg in pair}
-            # Bank zero has only common PVR paths. verify_pvr_tension binds
-            # its four corners, and verify_pvr_mux_cones checks all grants.
+            # Every bank participates in both paired and common timing.
             need(logic['decodes']==list(c.decodes) and logic['banks']==list(c.banks) and
-                 set(roles)==paired and len(roles)==30 and
-                 set(c.decodes+c.banks)-paired=={c.banks[0]},
+                 set(roles)==paired and len(roles)==23 and
+                 set(c.decodes+c.banks)<=paired,
                  'combined mux logic and physical paths disagree')
         elif road or opb or disc:
             need(roles==logic['registers'] and logic['reply_bits']==32 and logic['trace_index_bits']==8,

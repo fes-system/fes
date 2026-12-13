@@ -399,14 +399,14 @@ if {$road || $opb || $combined} {
 
 if {$combined} {
     set reply_origin {dreamcast_guest|console|wave_service|bridge|reply_level}
-    set reply_pair [lsort [list $reply_origin "$reply_origin~DUPLICATE"]]
+    set reply_pair [list $reply_origin]
     set members {}
     foreach_in_collection n [get_registers -nowarn "$reply_origin*"] {
         set name [get_node_info -name $n]
         lappend members $name
         dict set request_regs $name $n
     }
-    if {[lsort $members] ne $reply_pair} {error "wrong reply pair $members"}
+    if {[lsort $members] ne $reply_pair} {error "wrong reply launch inventory $members"}
     set stage {dreamcast_guest|console|wave_service|bridge|reply_sync[0]}
     if {[names [get_fanins -no_logic [literal_pin "$stage|d"]]] ne [list $reply_origin]} {error "wrong reply launch"}
 }

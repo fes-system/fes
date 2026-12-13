@@ -182,7 +182,7 @@ def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pendi
     must(table.pop(0)==["corner","role","direction","kind","source","sink","from_clock","to_clock","slack"],
          "wrong TMC schema")
     anchors = (P, PD, WR, F, F_COPY) if has_copy else (P, PD, WR, F)
-    if wide_layout==DISC_WIDE_LAYOUT:
+    if wide_layout in (DISC_WIDE_LAYOUT,COMBINED_LAYOUT):
         anchors = (P, WR, F)
     exp={(c,r,d,k) for c in CORNERS for r in anchors for d in ("-from","-to") for k in ("setup","hold")}
     seen=set(); minima=defaultdict(list)
@@ -306,7 +306,8 @@ def verify_reset_cones(edges, *, wide_pending=False, has_copy=False, pending_sou
     sdm, sections = wave_sources(hps_only)
     if combined:
         must(wide_pending and hps_only and not (city or road or opb or disc or has_copy or pending_sources or area_pending)
-             and edges[P,'in']==edges[PD,'in']==COMBINED_INPUTS and edges[P,'out']=={P,PD},
+             and not any(reg==PD for reg,_ in edges) and edges[P,'in']==COMBINED_INPUTS
+             and wide_terminal_digest(edges[P,'out'])==COMBINED_LOADS[P],
              'unexpected combined reset sources or feedback')
     elif disc:
         must(wide_pending and not (city or road or opb or has_copy or pending_sources or area_pending) and
@@ -337,6 +338,16 @@ def verify_reset_cones(edges, *, wide_pending=False, has_copy=False, pending_sou
         must(edges[F_COPY, 'in'] == edges[F, 'in'] and F_COPY in edges[WR, 'out'],
              'fabric clear replica lacks the fitted release or stage-0 input')
     scopes = {P: sections + (AUDIO_REG,), F: sections}
+    if combined:
+        # CDDA pop drives FIFO read data, read position, fill and validity.
+        audio=G+'console|gdrom|audio_'
+        fifo=audio+'fifo_rtl_0|auto_generated|altera_syncram_impl1|ram_block2a'
+        expected = {audio+'valid', *(fifo+str(i)+'~reg'+str(j) for i in range(32) for j in (0,1)),
+                    *(audio+f'fill[{i}]' for i in range(10)), *(audio+f'read[{i}]' for i in range(9)),
+                    *(audio+f'fill[{i}]~DUPLICATE' for i in (3,4,5,7,8)), audio+'read[1]~DUPLICATE'}
+        must({n for n in edges[P,'out'] if n.startswith(audio)}==expected,
+             'unexpected CDDA reset pending consumer')
+        scopes[P] += (audio,)
     if has_copy:
         scopes[F_COPY] = sections
     for reg, allowed in scopes.items():
@@ -534,23 +545,45 @@ def pending_roots(names, city, road=False, opb=False):
 # Both copies feed the two D inputs. Only the duplicate also feeds mute
 # and group logic. Neither has asynchronous loads.
 COMBINED_LAYOUT = 'physical-city-combined-pending-v1'
-COMBINED_DRC = (PD, '(79, 27)', '9336', '(103, 22)', '16', '150697', '')
-COMBINED_LOADS = {
-    P: (2, '01f7d134b0e5cd7d72ca1882bf93a4a3ef2c05d68bc60bf9a8adf4989714309b'),
-    PD: (9433, '66125a1969e898d69f18d783001c342536536e3a3abcc49260e1fe24bbb1509c'),
-}
-COMBINED_Q = {
-    P: {(WAVE_REG+'i14~0','LCELL_COMB','DATAF')},
-    PD: {(WAVE_REG+'audio_muted~0','LCELL_COMB','DATAE'), (WAVE_REG+'group|i1916~2','LCELL_COMB','DATAC')},
-}
-COMBINED_DATA = {
-    G+'calibration_sync[1]', G+'controller_sync[1]', G+'fabric_reset|sync_regs[1]',
-    G+'console|boot_loader|running~DUPLICATE', P, PD,
-    *(WAVE_REG+leaf for leaf in ('bridge|reply_sync[1]~DUPLICATE', 'group|active~DUPLICATE',
-                                 'storeq|owner.NONE', 'bridge|host_state.IDLE', 'loader_owner~DUPLICATE')),
-    *(WAVE_REG+f'look|outstanding[{i}]' for i in range(4)),
-    *(WAVE_REG+f'storeq|occupancy[{i}]'+('' if i==3 else '~DUPLICATE') for i in range(4)),
-}
+COMBINED_DRC = (P, '(85, 26)', '10007', '(102, 28)', '17', '170191', '')
+COMBINED_LOADS = {P: (10104,'bafe6ba44b4e636a2b1450c18ed093dea3934a26f5fa982683bb4310cf52d82a')}
+COMBINED_Q = {P: {(WAVE_REG+n,'LCELL_COMB',pin) for n,pin in (
+    ('audio_muted~0','DATAA'),('i14~0','DATAC'),('group|i1916~2','DATAE'))}}
+COMBINED_DATA = {G+name for name in (
+    'calibration_sync[1]',
+    'console|boot_loader|running~DUPLICATE',
+    'console|wave_service|bridge|host_state.DRAIN~RTM',
+    'console|wave_service|bridge|host_state.DRAIN~RTM_1',
+    'console|wave_service|bridge|host_state.DRAIN~RTM_2',
+    'console|wave_service|bridge|host_state.DRAIN~RTM_3',
+    'console|wave_service|bridge|host_state.IDLE~RTM',
+    'console|wave_service|bridge|host_state.IDLE~RTMDUPLICATE',
+    'console|wave_service|bridge|host_state.WAIT_REPLY~RTM',
+    'console|wave_service|bridge|host_state.WAIT_REPLY~RTM_1',
+    'console|wave_service|bridge|reply_sync[1]~DUPLICATE',
+    'console|wave_service|group|active~DUPLICATE',
+    'console|wave_service|loader_owner~RTM',
+    'console|wave_service|loader_owner~RTM_1',
+    'console|wave_service|loader_owner~RTM_2',
+    'console|wave_service|look|outstanding[0]',
+    'console|wave_service|look|outstanding[1]~DUPLICATE',
+    'console|wave_service|look|outstanding[2]~DUPLICATE',
+    'console|wave_service|look|outstanding[3]~DUPLICATE',
+    'console|wave_service|reset_pending',
+    'console|wave_service|storeq|direct_word[11]~RTM_4',
+    'console|wave_service|storeq|direct_word[11]~RTM_6',
+    'console|wave_service|storeq|favour_drain~RTM_1',
+    'console|wave_service|storeq|favour_drain~RTM_3',
+    'console|wave_service|storeq|occupancy[0]',
+    'console|wave_service|storeq|occupancy[1]~DUPLICATE',
+    'console|wave_service|storeq|occupancy[2]',
+    'console|wave_service|storeq|occupancy[3]~DUPLICATE',
+    'console|wave_service|storeq|owner.DRAIN~RTM_1',
+    'console|wave_service|storeq|owner.NONE~RTM',
+    'controller_sync[1]',
+    'controller_sync[1]~DUPLICATE',
+    'fabric_reset|sync_regs[1]',
+)}
 COMBINED_INPUTS = COMBINED_DATA | {F,WR,MPLL+'~c1cntr_reg'}
 
 
@@ -635,11 +668,11 @@ def wide_cmp(cmp, *, layout=None):
          all(len(qe[n]) == len(q_roles[n]) for n in roles), 'unreviewed direct wide reset Q load')
     if advisory_site is not None:
         # Match the advisory to the physical role after proving its FF and Q loads.
-        subject = P if layout in (ROAD_WIDE_LAYOUT, DISC_WIDE_LAYOUT) else PD
+        subject = P if layout in (ROAD_WIDE_LAYOUT, DISC_WIDE_LAYOUT, COMBINED_LAYOUT) else PD
         x, y = re.fullmatch(r'FF_X([0-9]+)_Y([0-9]+)_N[0-9]+', ff[subject][2]).groups()
         must(f'({x}, {y})' == advisory_site, 'wide pending placement differs from the native advisory')
     if layout == COMBINED_LAYOUT:
-        must({n: ff[n][2] for n in ff} == {P:'FF_X79_Y27_N50',PD:'FF_X79_Y27_N49'},
+        must({n: ff[n][2] for n in ff} == {P:'FF_X85_Y26_N7'},
              'unexpected combined pending placement')
     if layout == DISC_WIDE_LAYOUT:
         must(ff[P][2] == 'FF_X80_Y22_N50', 'unknown disc pending FF site')
@@ -745,8 +778,8 @@ def wide_timing(path, *, layout=None):
              all(x.startswith(scopes) for x in cone[n,'OUTFAN']) for n in roles),'unreviewed terminal section')
     must(all(not async_terms[n] for n in roles), 'unreviewed asynchronous wide reset pending load')
     if layout == COMBINED_LAYOUT:
-        must(cone[P,'INFAN']==cone[PD,'INFAN']==COMBINED_INPUTS and set(pin_roles[P]['d'])==COMBINED_DATA and
-             cone[P,'OUTFAN']==roles and all(v==(2332,0) for v in aps.values()),
+        must(cone[P,'INFAN']==COMBINED_INPUTS and set(pin_roles[P]['d'])==COMBINED_DATA and
+             {P,WAVE_REG+'group|sealed'}<=cone[P,'OUTFAN'] and aps=={P:(2340,0)},
              'unexpected combined pending inputs, feedback or async census')
     elif layout == DISC_WIDE_LAYOUT:
         seal = WAVE_REG+'group|sealed'
@@ -802,7 +835,7 @@ def verify_wide_pending(out, legacy_edges=None, *, layout=None):
                  set(timing['terminal_loads'][n]) == legacy_edges[n, 'out'],
                  'legacy wet reset topology disagrees with exact wide pending proof')
     return {
-        'advisory': P if layout in (ROAD_WIDE_LAYOUT,DISC_WIDE_LAYOUT) else PD,
+        'advisory': P if layout in (ROAD_WIDE_LAYOUT,DISC_WIDE_LAYOUT,COMBINED_LAYOUT) else PD,
         'clock': timing['clock'],
         **({'data_sources':timing['functional_pin_roots']['d']} if layout in (CITY_WIDE_LAYOUT,ROAD_WIDE_LAYOUT,OPB_WIDE_LAYOUT,DISC_WIDE_LAYOUT,COMBINED_LAYOUT) else {}),
         'physical_sites': {n: cmp['atoms'][n][2] for n in sorted(loads)},
@@ -856,7 +889,7 @@ def wide_pending_advisory(directory, project_copy, record, *, city=False, road=F
         return None
     data = contents(drc)
     text = data.decode()
-    subject = P if road or disc else PD
+    subject = P if road or disc or combined else PD
     if combined:
         from boards.de25nano.dreamcast.signoff import CITY_RAM_REPORTS
         drc_sha = CITY_RAM_REPORTS[wet_routes_signoff.COMBINED_RECORD][1]
@@ -880,7 +913,7 @@ def wide_pending_advisory(directory, project_copy, record, *, city=False, road=F
     cols, findings = machine_findings.table(text, 'TMC-20602')
     relevant = [row for row in findings if row[0] == subject]
     if combined:
-        must(relevant==[list(COMBINED_DRC)] and not any(row[0]==P for row in findings),
+        must(relevant==[list(COMBINED_DRC)] and not any(row[0]==PD for row in findings),
              'different combined pending reset advisory')
     elif disc:
         must(relevant==[list(DISC_WIDE_DRC)] and not any(row[0]==PD for row in findings),
@@ -1048,7 +1081,7 @@ def collect(directory, project_copy, output, tool, bindings):
     wide = 'wide_pending_advisory' in fit
     inputs = input_digests(tool, wide_pending=wide)
     argv = command(tool, project_copy, output / "reports", wide_pending=wide,
-                   single=fit.get("wide_pending_advisory",{}).get("layout")==DISC_WIDE_LAYOUT,
+                   single=fit.get("wide_pending_advisory",{}).get("layout") in (DISC_WIDE_LAYOUT,COMBINED_LAYOUT),
                    hps_only=combined_fit(fit["fit_bindings"]))
     output.mkdir()
     with (output / "native.log").open("xb") as log:
@@ -1079,7 +1112,7 @@ def verify(directory, project_copy, output, tool, bindings):
          "unexpected wet reset sidecar inventory")
     replica = fabric_clear_replica(directory, project_copy, output, tool) if required else None
     actual = build_receipt(fit, inputs, command(tool, project_copy, output / "reports", wide_pending=wide,
-                   single=fit.get("wide_pending_advisory",{}).get("layout")==DISC_WIDE_LAYOUT,
+                   single=fit.get("wide_pending_advisory",{}).get("layout") in (DISC_WIDE_LAYOUT,COMBINED_LAYOUT),
                    hps_only=combined_fit(fit["fit_bindings"])),
                            output, result, replica)
     must(json.loads(data) == actual, "wet reset receipt differs from fitted inputs, outputs or command")
