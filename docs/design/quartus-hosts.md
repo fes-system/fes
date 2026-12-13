@@ -234,7 +234,12 @@ python3 -c 'from pathlib import Path; from scripts.quartus_workloads import _sou
 
 Copy that value into `source_tree` in the measurement row. Committing or editing
 the ledger does not change it. Unknown, changed, and stale workloads use the
-full configured Pro peak. Missing, stale, or incompatible
+full configured Pro peak. A job smaller than a full fit, such as synthesis
+alone or a timing report on a finished fit, can declare its own peak with
+`--peak-gib N` on `run` or `remote` (class `declared`). The figure only lowers
+the reservation: N at or above the full peak is ignored, and a declared job
+that grows past N is charged what it uses, up to the full peak, like any other
+class. Missing, stale, or incompatible
 holder metadata is also charged at full peak. Each active lease publishes its
 verified class and reservation beside the slot lock; process identity and start
 time bind that record to the lock holder. An idle
