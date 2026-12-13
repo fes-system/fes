@@ -5,7 +5,7 @@ a free slot.
     quartus_jobs.py status [--edition E]
         This host's slots for each edition and who holds them.
 
-    quartus_jobs.py run --edition E [--label L] -- COMMAND...
+    quartus_jobs.py run --edition E [--label L] [--peak-gib N] -- COMMAND...
         Hold a slot of this host's pool for E while COMMAND runs. For a shell
         script, a manual quartus_sh, or a script whose bytes cannot change.
 
@@ -15,7 +15,7 @@ a free slot.
         nothing. --needs-vendor de25 (or FES_QUARTUS_NEEDS_VENDOR=de25) requires
         the Terasic resource zip on a burst host before that host is chosen.
 
-    quartus_jobs.py remote --edition E [--host auto|HOST] [--commit REV] [--label L] [--needs-vendor de25] -- COMMAND...
+    quartus_jobs.py remote --edition E [--host auto|HOST] [--commit REV] [--label L] [--peak-gib N] [--needs-vendor de25] -- COMMAND...
         Check a pushed commit out, clean, into a new run directory under
         /data/projects/fes-quartus on the chosen host and run COMMAND there
         from sources/misteross, under `run`. In COMMAND, `{run}` becomes a new run directory on /data and
@@ -37,6 +37,13 @@ filesystem with under 30 GiB free (exit 75). It reports the peak resident set si
 processes, and
 writes it to $FES_QUARTUS_RUN_DIR/peak-rss.json when that is set: the figure
 the pools in quartus_tools are sized from.
+
+A Pro job is reserved its full peak unless a verified measurement
+(quartus-workload-measurements.toml) matches it. --peak-gib N declares a
+smaller job's own peak instead, such as synthesis alone or a timing report on
+a finished fit. It only lowers the reservation (N at or above the full peak
+is ignored), and a job that grows past N is charged what it uses, up to the
+full peak.
 
 The lease itself lives in scripts/quartus_tools.py; this file is the command
 line around it and is not imported by any producer.
@@ -275,9 +282,19 @@ def is_ready(p: dict, edition: str, workload: dict | None = None) -> bool:
     return not_ready_reason(p, edition, workload) is None
 
 
+# The job's own peak from --peak-gib, for this process: every reservation it
+# makes (admission, host choice, the remote wrapper's record) uses it.
+DECLARED_PEAK_GIB: int | None = None
+
+
+def _classify(command: list[str], edition: str, full_peak_gib: int, **kwargs) -> dict:
+    return quartus_workloads.classify(command, edition, full_peak_gib,
+                                      declared_peak_gib=DECLARED_PEAK_GIB, **kwargs)
+
+
 def _workload_for(command: list[str] | None, edition: str, host: str,
                   revision: str = "HEAD") -> dict:
-    return quartus_workloads.classify(
+    return _classify(
         command or [], quartus_tools.edition_class(edition),
         quartus_tools.peak_rss_gib(edition, host), repo=REPO, revision=revision)
 
@@ -940,7 +957,7 @@ def admit(edition: str, slot: str, deadline: float = float("inf"),
     pool = quartus_tools.resolve_pool()
     edition = quartus_tools.edition_class(edition)
     gib_kib = 1024 * 1024
-    workload = quartus_workloads.classify(command or [], edition, pool.peaks[edition], repo=REPO)
+    workload = _classify(command or [], edition, pool.peaks[edition], repo=REPO)
     need = workload["reserved_peak_gib"] * gib_kib
     reserve = (pool.reserve_gib or 0) * gib_kib
     pool_cap = None if pool.ram_gib is None else (pool.ram_gib - (pool.reserve_gib or 0)) * gib_kib
@@ -1318,7 +1335,7 @@ def run(edition: str, label: str, command: list[str], sample_seconds: float = 5.
     """_run, with a notification of how it ended: finished, failed, refused
     or a wrapper error."""
     peak = quartus_tools.peak_rss_gib(edition)
-    workload = quartus_workloads.classify(
+    workload = _classify(
         command, quartus_tools.edition_class(edition), peak, repo=REPO)
     base = {"host": local_host(), "edition": edition, "label": label, "command": command,
             "workload": workload, "reserved_peak_gib": workload["reserved_peak_gib"],
@@ -1364,7 +1381,7 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
     if not math.isfinite(cap_seconds) or cap_seconds <= 0:
         raise SystemExit(f"the time cap must be finite and positive, not {cap_seconds}")
     run_dir = os.environ.get("FES_QUARTUS_RUN_DIR")
-    workload = quartus_workloads.classify(
+    workload = _classify(
         command, quartus_tools.edition_class(edition),
         quartus_tools.peak_rss_gib(edition), repo=REPO)
     for place in {Path.cwd(), *([Path(run_dir)] if run_dir else [])}:
@@ -1547,7 +1564,7 @@ def remote_script(*, commit: str, host: str, home: str, edition: str, label: str
     cache = expand(TOOLCHAIN_CACHES[host])
     inner = [part.replace("{run}", run_dir).replace("{cache}", cache) for part in command]
     q = shlex.quote
-    workload = quartus_workloads.classify(
+    workload = _classify(
         command, quartus_tools.edition_class(edition),
         quartus_tools.peak_rss_gib(edition, host), repo=REPO, revision=commit)
     job = {"commit": commit, "host": host, "edition": edition, "command": inner,
@@ -1594,7 +1611,8 @@ def remote_script(*, commit: str, host: str, home: str, edition: str, label: str
         f"printf '%s\\n' {q(json.dumps(job))} > {q(run_dir)}/job.json",
         f"exec python3 scripts/quartus_jobs.py run --edition {q(edition)} --label {q(tag)} "
         f"--cap-minutes {cap_minutes:g} "
-        + (f"--deadline-epoch {deadline_epoch:.0f} " if deadline_epoch else "") + "-- "
+        + (f"--deadline-epoch {deadline_epoch:.0f} " if deadline_epoch else "")
+        + (f"--peak-gib {DECLARED_PEAK_GIB} " if DECLARED_PEAK_GIB is not None else "") + "-- "
         f"{shlex.join(inner)} > >(tee {q(run_dir)}/job.log) 2>&1",
     ])
     return script, run_dir
@@ -1855,6 +1873,17 @@ def cap_minutes(text: str) -> float:
     return value
 
 
+def peak_gib(text: str) -> int:
+    """A declared peak: a whole, positive number of GiB."""
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"the peak must be a whole, positive number of GiB, not {text}")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -1887,6 +1916,10 @@ def main(argv: list[str] | None = None) -> int:
                              help="an absolute end (Unix time) the cap may not pass; set by remote")
         sub.add_argument("--cap-minutes", type=cap_minutes, default=DEFAULT_CAP_MINUTES,
                          help="stop the job after this long (default %(default)s); exit 124")
+        sub.add_argument("--peak-gib", type=peak_gib, default=None,
+                         help="the job's own peak memory in GiB, for a job smaller than a full fit "
+                              "(synthesis alone, timing analysis): it may only lower the reservation, "
+                              "and a job that grows past it is charged what it uses")
         if name == "remote":
             sub.add_argument("--host", default="auto")
             sub.add_argument("--commit", default="HEAD")
@@ -1898,6 +1931,8 @@ def main(argv: list[str] | None = None) -> int:
                                   "QUARTUS_NEEDS_VENDOR = \"de25\", sealed entrypoints are registered)")
         sub.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
+    global DECLARED_PEAK_GIB
+    DECLARED_PEAK_GIB = getattr(args, "peak_gib", None)
     command = getattr(args, "command", [])
     if command[:1] == ["--"]:
         command = command[1:]

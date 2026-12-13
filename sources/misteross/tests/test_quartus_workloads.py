@@ -186,6 +186,33 @@ class WorkloadClassificationTests(unittest.TestCase):
 
         self.assertEqual((result["class"], result["reserved_peak_gib"]), ("full-pro", 26))
 
+    def test_declared_peak_only_lowers_the_reservation(self):
+        command = ["quartus_syn", "core"]
+        small = workloads.classify(command, "pro", 26, declared_peak_gib=8)
+        self.assertEqual((small["class"], small["reserved_peak_gib"]), ("declared", 8))
+        self.assertEqual(small["evidence"], {"kind": "caller-declared", "declared_peak_gib": 8})
+        for declared in (26, 40):
+            with self.subTest(declared=declared):
+                result = workloads.classify(command, "pro", 26, declared_peak_gib=declared)
+                self.assertEqual((result["class"], result["reserved_peak_gib"]), ("full-pro", 26))
+        for declared in (0, -1, True, 8.5):
+            with self.subTest(declared=declared):
+                result = workloads.classify(command, "pro", 26, declared_peak_gib=declared)
+                self.assertEqual((result["class"], result["reserved_peak_gib"]), ("full-pro", 26))
+        lite = workloads.classify(command, "lite", 6, declared_peak_gib=2)
+        self.assertEqual((lite["class"], lite["reserved_peak_gib"]), ("full", 6))
+        empty = workloads.classify([], "pro", 26, declared_peak_gib=8)
+        self.assertEqual((empty["class"], empty["reserved_peak_gib"]), ("full-pro", 26))
+
+    def test_holder_metadata_accepts_a_declared_job(self):
+        record = {"schema_version": 1, "pid": 42, "start_time": "current",
+                  "class": "declared", "reserved_peak_gib": 8,
+                  "evidence": {"kind": "caller-declared", "declared_peak_gib": 8}}
+        self.assertEqual(workloads.valid_holder_metadata(
+            record, pid=42, start_time="current", full_peak_gib=26), 8)
+        self.assertIsNone(workloads.valid_holder_metadata(
+            dict(record, reserved_peak_gib=30), pid=42, start_time="current", full_peak_gib=26))
+
     def test_holder_metadata_requires_current_schema_and_process_start(self):
         record = {"schema_version": 1, "pid": 42, "start_time": "current",
                   "class": "identity-probe", "reserved_peak_gib": 1,

@@ -1500,6 +1500,31 @@ class JobsTests(unittest.TestCase):
         self.assertIn('"reserved_peak_gib": 1', script)
         self.assertIn("quartus-pro-identity-v1", script)
 
+    def test_remote_declared_peak_reaches_the_receipt_and_the_host_run(self):
+        self.addCleanup(setattr, self.jobs, "DECLARED_PEAK_GIB", None)
+        self.jobs.DECLARED_PEAK_GIB = 8
+        script, _ = self.jobs.remote_script(
+            commit="a" * 40, host="powerboat", home="/home/u", edition="pro",
+            label="syn", command=["quartus_syn", "core"],
+            stamp="20261209T000000Z", origin="https://github.com/fes-system/fes.git")
+
+        self.assertIn('"class": "declared"', script)
+        self.assertIn('"reserved_peak_gib": 8', script)
+        self.assertIn("--peak-gib 8 -- quartus_syn core", script)
+
+    def test_remote_without_a_declared_peak_passes_none_on(self):
+        script, _ = self.jobs.remote_script(
+            commit="a" * 40, host="powerboat", home="/home/u", edition="pro",
+            label="syn", command=["quartus_syn", "core"],
+            stamp="20261209T000000Z", origin="https://github.com/fes-system/fes.git")
+        self.assertNotIn("--peak-gib", script)
+
+    def test_cli_peak_gib_must_be_a_positive_whole_number(self):
+        for text in ("0", "-2", "1.5", "lots"):
+            with self.subTest(text=text), self.assertRaises(SystemExit), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.jobs.main(["run", "--edition", "pro", "--peak-gib", text, "--", "true"])
+
     def test_cli_run_accepts_standard_as_lite_alias(self):
         marker = Path(self.directory.name) / "standard-started"
         command = "from pathlib import Path; Path(%r).touch()" % str(marker)
