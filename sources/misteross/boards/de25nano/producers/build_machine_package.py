@@ -83,18 +83,22 @@ class Machine:
         self.model_interfaces = dict(model_interfaces or {})
         self.label = 'DE25 ' + name
 
-    def spec(self, root, *, fes_bios=False):
+    def spec(self, root):
         path = Path(root) / 'boards/de25nano' / self.directory / 'build.py'
         spec = importlib.util.spec_from_file_location(
             'de25_canonical_' + self.directory.replace('-', '_'), path)
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
-        if fes_bios:
-            if not hasattr(module, 'select_fes_bios'):
-                raise BuildError(self.label + ' does not support FES AT firmware')
-            module.select_fes_bios()
         return module
+
+    def selected_spec(self, root, fes_bios):
+        spec = self.spec(root)
+        if fes_bios:
+            if not hasattr(spec, 'select_fes_bios'):
+                raise BuildError(self.label + ' does not support FES AT firmware')
+            spec.select_fes_bios()
+        return spec
 
     def model(self, spec, model):
         model = model or next(iter(spec.MODELS))
@@ -146,7 +150,7 @@ class Machine:
         if type(identity_version) is not int or identity_version != 2:
             raise BuildError(self.label + ' requires functional build identity 2')
         root = Path(root).resolve()
-        spec = self.spec(root, fes_bios=fes_bios)
+        spec = self.selected_spec(root, fes_bios)
         if execution.get('toolchain') != 'quartus' or set(identities) != self.tool_set(spec):
             raise BuildError(self.label + ' requires actual controlled Quartus execution inputs')
         model = self.model(spec, model)
@@ -232,7 +236,7 @@ class Machine:
         if output is not None and not compile_only and not Path(output).resolve().is_relative_to(root):
             raise BuildError('package build output must remain inside its declared source module')
         repository, revision = self.require_clean_source(root)
-        spec = self.spec(root, fes_bios=fes_bios)
+        spec = self.selected_spec(root, fes_bios)
         gpu_router = gpu_router or self.gpu_router
         board = spec.board
         model = self.model(spec, model)
