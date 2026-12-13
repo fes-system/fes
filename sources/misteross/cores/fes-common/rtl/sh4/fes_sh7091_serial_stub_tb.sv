@@ -1,8 +1,11 @@
 // Register contract of the SCI and SCIF stubs (FES_DC_STUB_SERIAL), first at
 // their ports and then through the SH7091 with the DE25 pin ties.
 module fes_sh7091_serial_stub_tb;
-    logic clk = 0;
-    always #5 clk <= ~clk;
+    logic clk;
+    initial begin
+        clk = 0;
+        forever #5 clk = ~clk;
+    end
 
     logic reset = 1, request = 0, sci_stopped = 0, scif_stopped = 0;
     logic [1:0] port = 0;
