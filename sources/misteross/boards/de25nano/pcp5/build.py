@@ -18,6 +18,7 @@ retimed basis admits.
 
 QUARTUS_NEEDS_VENDOR = "de25"
 import json
+from functools import partial
 from pathlib import Path
 import sys
 from unittest.mock import patch
@@ -65,6 +66,15 @@ SOURCES = (set(pc.SOURCES) | {pc.BOARD + "pcp5/" + name for name in LOCAL_FILES}
            {fit_boot.ADAPTOR, fit_boot.LEAN, *FP_FILES, *cpu_sources()})
 
 
+FES_BIOS = False
+
+
+def select_fes_bios():
+    global FES_BIOS, SOURCES
+    FES_BIOS = True
+    SOURCES = SOURCES | pc.fes_bios_sources()
+
+
 def selected(model=None):
     model = model or MODEL
     if model not in MODELS:
@@ -100,8 +110,7 @@ def record_parameters(root, model=None):
         capture = pc.capture_parameters(AT_MODEL)
     return {"front_end": "yosys-seal-netlist", "guest_rates": json.dumps(guest_rates(model), sort_keys=True),
             "i486": pc.I486, "vbe": pc.VBE,
-            "firmware": json.dumps({**pc.sealer.firmware_digests(root), "rom_hex": pc.sealer.pinned_rom_digest(root)},
-                                   sort_keys=True),
+            **pc.firmware_parameters(root, fes_bios=FES_BIOS),
             "cpu": "pcp5_at_cpu", "x87_present": True, "at_model": AT_MODEL, "lean_motherboard": True,
             "clock_profile": PROFILE, "pll_ip_sha256": clocks.BRINGUP["pll_ip_sha256"],
             "presenter_removed": True, "native_capture": json.dumps(capture, sort_keys=True),
@@ -120,7 +129,7 @@ def component_files(sources, model=None):
     selected(model)
     boot = boot_selection(sources)
     derivations = {}
-    elaborate = pc.machine_netlist
+    elaborate = partial(pc.machine_netlist, fes_bios=True) if FES_BIOS else pc.machine_netlist
 
     def netlist(*arguments):
         return fit_boot.boot_netlist(*arguments, connect=boot["connect"], bus=boot["bus"], core=boot["core"],

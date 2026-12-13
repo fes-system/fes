@@ -83,13 +83,17 @@ class Machine:
         self.model_interfaces = dict(model_interfaces or {})
         self.label = 'DE25 ' + name
 
-    def spec(self, root):
+    def spec(self, root, *, fes_bios=False):
         path = Path(root) / 'boards/de25nano' / self.directory / 'build.py'
         spec = importlib.util.spec_from_file_location(
             'de25_canonical_' + self.directory.replace('-', '_'), path)
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
+        if fes_bios:
+            if not hasattr(module, 'select_fes_bios'):
+                raise BuildError(self.label + ' does not support FES AT firmware')
+            module.select_fes_bios()
         return module
 
     def model(self, spec, model):
@@ -138,11 +142,11 @@ class Machine:
         return {**memory, **record}
 
     def create_build_record(self, root, repository, revision, identities, execution, captured=None, *,
-                            model=None, identity_version=2, seed=1):
+                            model=None, identity_version=2, seed=1, fes_bios=False):
         if type(identity_version) is not int or identity_version != 2:
             raise BuildError(self.label + ' requires functional build identity 2')
         root = Path(root).resolve()
-        spec = self.spec(root)
+        spec = self.spec(root, fes_bios=fes_bios)
         if execution.get('toolchain') != 'quartus' or set(identities) != self.tool_set(spec):
             raise BuildError(self.label + ' requires actual controlled Quartus execution inputs')
         model = self.model(spec, model)
@@ -194,7 +198,9 @@ class Machine:
             board += (WINDOW_INTERFACE,)
         return encode_manifest({'format': 2,
             'core': {'id': fields['parameters']['core_id'], 'name': self.name, 'version': self.version,
-                     'description': self.descriptions[fields['parameters']['model']]},
+                     'description': (self.descriptions[parameters['model']].replace(
+                         'the Bochs BIOS and LGPL VGABios', 'the FES AT BIOS and Super VGA BIOS')
+                         if parameters.get('firmware_profile') == 'fes-at' else self.descriptions[parameters['model']])},
             'target': {'platform': 'de25_nano', 'device': DEVICE,
                        'programming_profile': fields['parameters']['programming_profile']},
             'payload': {'file': 'core.rbf', 'size': payload.stat().st_size, 'sha256': sha(payload)},
@@ -217,7 +223,7 @@ class Machine:
                           separators=(',', ':')).encode()
 
     def build(self, root=ROOT, *, quartus_root, vendor_archive, model=None, output=None, package_output=None,
-              compile_only=False, license_file=None, cache_root=None, gpu_router=None, seed=1):
+              compile_only=False, license_file=None, cache_root=None, gpu_router=None, seed=1, fes_bios=False):
         root = Path(root).resolve()
         if vendor_archive is None:
             raise BuildError(self.label + ' requires --vendor-archive or FES_DE25_VENDOR_ARCHIVE')
@@ -226,7 +232,7 @@ class Machine:
         if output is not None and not compile_only and not Path(output).resolve().is_relative_to(root):
             raise BuildError('package build output must remain inside its declared source module')
         repository, revision = self.require_clean_source(root)
-        spec = self.spec(root)
+        spec = self.spec(root, fes_bios=fes_bios)
         gpu_router = gpu_router or self.gpu_router
         board = spec.board
         model = self.model(spec, model)
@@ -245,7 +251,7 @@ class Machine:
             env = common.execution_environment(Path(home), paths, license_file=license_file)
             execution = common.execution_inputs(paths, env)
             record = self.create_build_record(root, repository, revision, identities, execution, captured,
-                                              model=model, seed=seed)
+                                              model=model, seed=seed, fes_bios=fes_bios)
             selected_id = build_identity(record)
             native_shell = profile in (NATIVE_SPECTRUM_PROFILE, NATIVE_C64_PROFILE)
             if native_shell:
@@ -302,7 +308,7 @@ class Machine:
                     common.execution_inputs(paths, env) != execution or
                     self.create_build_record(root, repository, revision, identities, execution,
                                              board.capture(spec, revision, native=profile == NATIVE_C64_PROFILE, model=model),
-                                             model=model, seed=seed) != record):
+                                             model=model, seed=seed, fes_bios=fes_bios) != record):
                 raise BuildError(self.label + ' source/tool/execution inputs changed during build')
             shutil.copyfile(payload, output / 'core.rbf')
             kind = 'de25-' + self.directory
@@ -345,11 +351,15 @@ class Machine:
         parser.add_argument('--compile-only', action='store_true')
         parser.add_argument('--seed', type=int, default=1,
                             help='the fitter seed, recorded in the build record (default 1, the shipped seed)')
+        if self.directory in ('pc386', 'pcp5'):
+            parser.add_argument('--fes-bios', action='store_true',
+                                help='link the experimental GPLv3 FES AT and Super VGA ROM pair')
         args = parser.parse_args(argv)
         try:
             print(self.build(root=args.root, quartus_root=args.quartus_root, vendor_archive=args.vendor_archive,
                              model=args.model, output=args.output, package_output=args.package_output,
                              compile_only=args.compile_only, license_file=args.license_file,
-                             cache_root=args.cache_root, gpu_router=args.gpu_router, seed=args.seed))
+                             cache_root=args.cache_root, gpu_router=args.gpu_router, seed=args.seed,
+                             fes_bios=getattr(args, 'fes_bios', False)))
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
             parser.exit(1, 'de25-' + self.directory + ': ' + str(error) + '\n')

@@ -172,10 +172,15 @@ system reset exercises saved settings across a fresh POST.
 
 Use `--fes-bios boot` for the longer FreeDOS machine bench. Omitting
 `--fes-bios` selects the existing locked firmware. The experimental
-outputs live in a separate `fes-at/` simulation directory. No production
-firmware lock, package, timing check or seal changes. A shipping build
-needs its own recorded ROM identity, timing, seal and exact-artifact
-DE25 hardware validation on each affected model.
+outputs live in a separate `fes-at/` simulation directory. For a DE25 package, first run the `build.py --rom` command above, then
+pass `--fes-bios` to `boards/de25nano/producers/build_pc386_package.py`
+(for `--model 486sx` or `--model 486dx`) or
+`boards/de25nano/producers/build_pcp5_package.py` (for `--model pcp5`).
+Use the normal Quartus Pro 26.3 package arguments and lease. The producer
+checks both ROMs and their combined hex against `roms.lock` and binds all
+three digests to the build record. Without the flag the DE25 producer uses
+the existing `firmware.lock`. Each candidate goes through the normal
+timing, seal and exact-artifact DE25 hardware checks.
 
 
 ## Windows for Workgroups 3.11
