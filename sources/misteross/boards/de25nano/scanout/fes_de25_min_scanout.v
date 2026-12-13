@@ -171,7 +171,7 @@ module fes_de25_min_scanout #(
     reg frame_end_seen = 1'b0;
     reg drain_ack_seen = 1'b0;
     (* preserve, dont_merge *) reg frame_started_ok_cap = 1'b0;
-    (* preserve, dont_merge *) reg frame_complete_ok_cap = 1'b0;
+    (* preserve, dont_merge, noprune *) reg frame_complete_ok_cap = 1'b0;
     (* preserve, dont_merge *) reg frame_underflow_cap = 1'b0;
     (* preserve, dont_merge *) reg [10:0] fault_h_cap = 11'd0;
     (* preserve, dont_merge *) reg [9:0]  fault_v_cap = 10'd0;
@@ -188,7 +188,7 @@ module fes_de25_min_scanout #(
     (* preserve, dont_merge *) reg frame_started_toggle_pix = 1'b0;
     (* preserve, dont_merge *) reg frame_started_ok_pix = 1'b0;
     (* preserve, dont_merge *) reg frame_end_toggle_pix = 1'b0;
-    (* preserve, dont_merge *) reg frame_complete_ok_pix = 1'b0;
+    (* preserve, dont_merge, noprune *) reg frame_complete_ok_pix = 1'b0;
     (* preserve, dont_merge *) reg frame_underflow_pix = 1'b0;
     (* preserve, dont_merge *) reg [10:0] fault_h_pix = 11'd0;
     (* preserve, dont_merge *) reg [9:0]  fault_v_pix = 10'd0;
