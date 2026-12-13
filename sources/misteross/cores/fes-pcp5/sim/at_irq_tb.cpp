@@ -3433,6 +3433,28 @@ void flat_scalar_fallback() {
           "flat POP m did not use the incremented ESP");
 }
 
+void flat_bit_scan() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,1,0,8,0});
+    m.put(0x200,{0x17,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x10100,{0xb8,16,0,0,0,0x8e,0xd0,0x8e,0xd8,0x8e,0xc0,
+                 0xb8,0xef,0xbe,0x78,0x56,0xb9,0x10,0,0,0x80,
+                 0x31,0xd2,0x31,0xed,       // EDX=EBP=0 and ZF=1
+                 0x0f,0xbc,0xf9,           // BSF EDI,ECX
+                 0x0f,0x95,0xc2,           // SETNZ DL
+                 0x66,0x0f,0xbd,0x05,0,0x40,0,0, // BSR AX,[4000h]
+                 0x0f,0xbd,0x1d,0,0x40,0,0,     // BSR EBX,[4000h]
+                 0x0f,0xbc,0xc5,           // BSF EAX,EBP (zero)
+                 0xf4});
+    m.put_dword(0x4000,0x80008010);
+    m.until([&]{return m.cpu.flat_active || m.cpu.stopped;});
+    check(m.cpu.flat_active,"bit-scan fixture did not enter the fast engine");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.reg(7)==4 && m.reg(2)==1 && m.reg(3)==31 && m.reg(0)==0x5678000f &&
+          (m.cpu.eflags&0x40),"bit scan returned the wrong index, width or zero flag");
+}
+
 // CWSDPMI r1 (CWSDPMI.EXE SHA-256 0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2,
 // shipped beside the benchmark QUAKE.EXE) runs its client at CPL3. Once the client
 // installs a protected-mode IRQ handler (INT 31h/0205h), an IRQ taken in protected
@@ -4026,7 +4048,7 @@ int main() {
         for (unsigned hold=0;hold<10;++hold) for (auto access : {PagedAccess::MemoryAlu,PagedAccess::SplitMemoryAlu,PagedAccess::PushMemory})
             protected_page_fault(access,false,hold);
         paged_packet_throughput();
-        protected_xchg_and_lds(false); protected_xchg_and_lds(true); flat_scalar_fallback();
+        protected_xchg_and_lds(false); protected_xchg_and_lds(true); flat_scalar_fallback(); flat_bit_scan();
         cwsdpmi_ring3_irq(false); cwsdpmi_ring3_irq(true);
         std::cout<<"PASS PCP5 AT IRQ and faults: 8259, protected frames, IRET/EOI, held accesses, flags, and paged restart\n";
     } catch (const std::exception& error) {
