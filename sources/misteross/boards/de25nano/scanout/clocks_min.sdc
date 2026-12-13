@@ -55,16 +55,40 @@ foreach {name source head} {
 # Dual-clock fes_de25_min_scanout CDCs (100 MHz clk_sys <-> 74.25 MHz pixel_clk).
 set min_base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
 
+# Quartus Router may clone CDC launch/capture FFs as foo~DUPLICATE[0-9]* for routability.
+# Verify the logical register set equals $expected fail-closed while returning all physical
+# copies so every replica inherits the same cross-clock constraints.
+proc _min_scanout_logical_regs {base patterns expected err_msg} {
+    set full_patterns {}
+    foreach pat $patterns {
+        lappend full_patterns "${base}|${pat}" "${base}|${pat}~DUPLICATE*"
+    }
+    set col [get_registers -nowarn $full_patterns]
+    set logical_seen {}
+    foreach_in_collection node $col {
+        set name [get_node_info -name $node]
+        regsub {~DUPLICATE[0-9]*$} $name {} logical
+        if {[string first "~" $logical] >= 0} {
+            error "${err_msg} (unexpected replica suffix: ${name})"
+        }
+        dict set logical_seen $logical 1
+    }
+    if {[dict size $logical_seen] != $expected} {
+        error "${err_msg} (expected ${expected} logical regs, got [dict size $logical_seen], physical [get_collection_size $col])"
+    }
+    return $col
+}
+
 # Gray-coded FIFO pointers: cut raw launch->stage0 setup/hold while bounding total skew/flight below 9.9 ns.
 foreach {label src dst} {
     wr_gray {wr_gray_sys[*]} {wr_gray_sync0[*]}
     rd_gray {rd_gray_pix[*]} {rd_gray_sync0[*]}
 } {
-    set src_regs [get_registers "${min_base}|${src}"]
+    set src_regs [_min_scanout_logical_regs $min_base [list $src] 10 "DE25 minimal scanout Gray pointer launch registers changed: $label"]
     set dst_regs [get_registers "${min_base}|${dst}"]
     set dst_pins [get_pins -compatibility_mode -nocase "${min_base}|${dst}|d"]
-    if {[get_collection_size $src_regs] != 10 || [get_collection_size $dst_regs] != 10 || [get_collection_size $dst_pins] != 10} {
-        error "DE25 minimal scanout Gray pointer registers changed: $label"
+    if {[get_collection_size $dst_regs] != 10 || [get_collection_size $dst_pins] != 10} {
+        error "DE25 minimal scanout Gray pointer sync0 registers changed: $label"
     }
     set_false_path -from $src_regs -to $dst_pins
     set_net_delay -max 8.000 -from $src_regs -to $dst_regs
@@ -84,11 +108,11 @@ foreach {label src dst_pin dst_next} {
     frame_end      {frame_end_toggle_pix}     {frame_end_sync[0]|d}      {frame_end_sync[1]}
     drain_ack      {drain_ack_toggle_pix}     {drain_ack_sync[0]|d}      {drain_ack_sync[1]}
 } {
-    set sreg [get_registers "${min_base}|${src}"]
+    set sreg [_min_scanout_logical_regs $min_base [list $src] 1 "DE25 minimal scanout single-bit CDC launch changed: $label"]
     set dpin [get_pins -compatibility_mode -nocase "${min_base}|${dst_pin}"]
     set dnext [get_registers "${min_base}|${dst_next}"]
-    if {[get_collection_size $sreg] != 1 || [get_collection_size $dpin] != 1 || [get_collection_size $dnext] != 1} {
-        error "DE25 minimal scanout single-bit CDC changed: $label"
+    if {[get_collection_size $dpin] != 1 || [get_collection_size $dnext] != 1} {
+        error "DE25 minimal scanout single-bit CDC sync changed: $label"
     }
     set_false_path -from $sreg -to $dpin
 }
@@ -100,15 +124,8 @@ foreach {label src dst expected} {
     frame_end_meta {frame_complete_ok_pix frame_underflow_pix fault_h_pix[*] fault_v_pix[*] fault_lane_pix[*]}
         {frame_complete_ok_cap frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]} 25
 } {
-    set slist {}
-    foreach pat $src {lappend slist "${min_base}|${pat}"}
-    set dlist {}
-    foreach pat $dst {lappend dlist "${min_base}|${pat}"}
-    set launches [get_registers $slist]
-    set captures [get_registers $dlist]
-    if {[get_collection_size $launches] != $expected || [get_collection_size $captures] != $expected} {
-        error "DE25 minimal scanout held $label bundle endpoints changed"
-    }
+    set launches [_min_scanout_logical_regs $min_base $src $expected "DE25 minimal scanout held $label bundle launch endpoints changed"]
+    set captures [_min_scanout_logical_regs $min_base $dst $expected "DE25 minimal scanout held $label bundle capture endpoints changed"]
     set_net_delay -max 9.500 -from $launches -to $captures
     set_data_delay 9.500 -from $launches -to $captures
     set_max_skew 9.500 -from $launches -to $captures
