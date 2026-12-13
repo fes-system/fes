@@ -88,9 +88,16 @@ module fes_sh7091 #(
     logic cpu_lock, cpu_sq, cpu_read_line, dma_valid, dma_burst, dma_ready, dma_rvalid, capture_accept;
     logic [3:0] cpu_rmask, cpu_wstrb, dma_rmask, dma_wstrb;
     logic [4:0] dma_irq;
+`ifdef FES_DC_STUB_SERIAL
+    logic [3:0] sci_irq, scif_irq;
+    logic [1:0] serial_select, serial_rvalid, unused_dma_serial;
+    // Nothing is attached to either serial port. Their inputs are not sampled.
+    wire unused_serial_pins = &{1'b0, sci_rxd, sci_sck, scif_rxd, scif_cts_n, scif_tick};
+`else
     logic [3:0] sci_irq, scif_irq, serial_request;
     logic [1:0] sci_ready, scif_ready;
     logic [1:0] serial_select, serial_grant, serial_dma_owner, serial_rvalid, dma_serial;
+`endif
     logic dma_ext_ready, dma_ext_rvalid;
     logic [31:0] sci_rdata, scif_rdata, dma_rdata;
     logic [31:0] cpu_addr, cpu_wdata, dma_addr, dma_wdata, dmac_rdata, capture_value;
@@ -108,7 +115,11 @@ module fes_sh7091 #(
     // A retired SQ PREF may overlap computation but no later CPU request
     // (including a local register write) can pass the posted packet.
     assign cpu_valid = core_valid && !sq_posted;
+`ifdef FES_DC_STUB_SERIAL
+    wire local_ready = local_select && !sq_posted;
+`else
     wire local_ready = local_select && !(|(serial_select & serial_grant)) && !sq_posted;
+`endif
 
     wire core_clk = DOUBLE_CPU_CLOCK ? cpu_clk : clk;
     logic bus_edge;
@@ -253,7 +264,12 @@ module fes_sh7091 #(
         .device_valid, .device_write, .device_last, .device_unit_done, .device_channel, .device_mask,
         .device_wdata, .device_ready, .device_rdata,
         .capture_pending(capture_dma), .capture_value, .capture_accept,
+`ifdef FES_DC_STUB_SERIAL
+        // A channel that selects a serial resource (CHCR.RS 8 to 11) is never requested.
+        .serial_request(4'b0), .mem_valid(dma_valid), .mem_burst(dma_burst), .mem_serial(unused_dma_serial), .mem_ready(dma_ready),
+`else
         .serial_request(serial_request & {{2{!scif_stop}}, {2{!sci_stop}}}), .mem_valid(dma_valid), .mem_burst(dma_burst), .mem_serial(dma_serial), .mem_ready(dma_ready),
+`endif
         .mem_addr(dma_addr), .mem_wdata(dma_wdata), .mem_rmask(dma_rmask), .mem_wstrb(dma_wstrb),
         .mem_rvalid(dma_rvalid), .mem_rdata(dma_rdata), .trace_channel2
     );
@@ -272,6 +288,29 @@ module fes_sh7091 #(
         .irq(rtc_irq), .tmu_tick(rtc_tmu_tick), .clock_out(tclk_output), .oscillator_enabled
     );
 
+`ifdef FES_DC_STUB_SERIAL
+    // Register stubs: only the CPU reaches them and the DMAC owns no serial beat.
+    assign serial_select[0] = cpu_addr[31:5] == 27'h7ff0000;
+    assign serial_select[1] = cpu_addr[31:6] == 26'h3ffa000;
+    assign dma_ready = dma_ext_ready;
+    assign dma_rvalid = dma_ext_rvalid;
+    assign dma_rdata = mem_rdata;
+    assign {sci_txd, sci_txd_enable, sci_sck_out, sci_sck_enable} = 4'b1010;
+    assign {scif_txd, scif_txd_enable, scif_rts_n} = 3'b101;
+
+    fes_sh7091_sci sci (
+        .clk, .reset(peripheral_reset), .stopped(sci_stop), .request(cpu_valid && serial_select[0]),
+        .index(cpu_addr[5:2]), .rmask(cpu_rmask), .wstrb(cpu_wstrb), .wdata(cpu_wdata[7:0]),
+        .rvalid(serial_rvalid[0]), .rdata(sci_rdata), .irq(sci_irq)
+    );
+
+    fes_sh7091_scif scif (
+        .clk, .reset(peripheral_reset), .stopped(scif_stop), .request(cpu_valid && serial_select[1]),
+        .index(cpu_addr[5:2]), .rmask(cpu_rmask), .wstrb(cpu_wstrb), .wdata(cpu_wdata[7:0]),
+        .rvalid(serial_rvalid[1]), .rdata(scif_rdata), .irq(scif_irq)
+    );
+
+`else
     // A DMA beat targeting the serial block holds that local register port
     // for one cycle. A CPU request to the same block retries on the next cycle.
     assign serial_select[0] = cpu_addr[31:5] == 27'h7ff0000;
@@ -308,11 +347,16 @@ module fes_sh7091 #(
         .irq(scif_irq), .dma_request(serial_request[3:2]), .dma_ready(scif_ready)
     );
 
+`endif
     fes_sh7091_bus #(.POST_TA_SQ(POST_TA_SQ)) bus_mux (
         .clk, .reset, .abort(peripheral_reset), .sq_posted,
         .cpu_valid(cpu_valid && !local_select), .cpu_lock, .cpu_sq, .cpu_read_line,
         .cpu_addr, .cpu_wdata, .cpu_rmask, .cpu_wstrb, .cpu_ready(cpu_ext_ready), .cpu_rvalid(cpu_ext_rvalid),
+`ifdef FES_DC_STUB_SERIAL
+        .dma_valid, .dma_burst, .dma_addr, .dma_wdata, .dma_rmask, .dma_wstrb,
+`else
         .dma_valid(dma_valid && !(|dma_serial)), .dma_burst, .dma_addr, .dma_wdata, .dma_rmask, .dma_wstrb,
+`endif
         .dma_ready(dma_ext_ready), .dma_rvalid(dma_ext_rvalid),
         .mem_valid, .mem_lock, .mem_sq, .mem_addr, .mem_wdata, .mem_rmask, .mem_wstrb, .mem_ready, .mem_rvalid,
 `ifdef FES_DC_GAPC_DIAGNOSTIC
@@ -325,6 +369,16 @@ module fes_sh7091 #(
     assign trace_gap_cpu_abort = (|watchdog_reset) || peripheral_restart;
 `endif
     assign local_select = pm_select || bsc_select || cpg_select || gpio_select || tmu_select || intc_select || dmac_select || wdt_select || rtc_select || (|serial_select);
+`ifdef FES_DC_STUB_SERIAL
+    assign cpu_rvalid = pm_rvalid || bsc_rvalid || cpg_rvalid || gpio_rvalid || tmu_rvalid || intc_rvalid || dmac_rvalid || wdt_rvalid || rtc_rvalid || (|serial_rvalid) || cpu_ext_rvalid;
+    assign cpu_rdata = ({32{pm_rvalid}} & pm_rdata) | ({32{bsc_rvalid}} & bsc_rdata) | ({32{cpg_rvalid}} & cpg_rdata) |
+                       ({32{gpio_rvalid}} & gpio_rdata) | ({32{tmu_rvalid}} & tmu_rdata) |
+                       ({32{intc_rvalid}} & intc_rdata) | ({32{dmac_rvalid}} & dmac_rdata) |
+                       ({32{wdt_rvalid}} & wdt_rdata) | ({32{rtc_rvalid}} & rtc_rdata) |
+                       ({32{serial_rvalid[0]}} & sci_rdata) |
+                       ({32{serial_rvalid[1]}} & scif_rdata) |
+                       ({32{cpu_ext_rvalid}} & mem_rdata);
+`else
     assign cpu_rvalid = pm_rvalid || bsc_rvalid || cpg_rvalid || gpio_rvalid || tmu_rvalid || intc_rvalid || dmac_rvalid || wdt_rvalid || rtc_rvalid || (|(serial_rvalid & ~serial_dma_owner)) || cpu_ext_rvalid;
     assign cpu_rdata = ({32{pm_rvalid}} & pm_rdata) | ({32{bsc_rvalid}} & bsc_rdata) | ({32{cpg_rvalid}} & cpg_rdata) |
                        ({32{gpio_rvalid}} & gpio_rdata) | ({32{tmu_rvalid}} & tmu_rdata) |
@@ -333,4 +387,5 @@ module fes_sh7091 #(
                        ({32{serial_rvalid[0] && !serial_dma_owner[0]}} & sci_rdata) |
                        ({32{serial_rvalid[1] && !serial_dma_owner[1]}} & scif_rdata) |
                        ({32{cpu_ext_rvalid}} & mem_rdata);
+`endif
 endmodule

@@ -1344,6 +1344,10 @@ def verify_reviewed_source(project, name, expected):
             'reviewed compiled source changed: ' + name)
 
 
+# The fitted reviews were authored on the full SCI and SCIF.
+STUB_SERIAL_REVIEW = 'the serial stub variant has no fitted signoff'
+
+
 def record_wet_profile(record):
     p = record['parameters']
     city_keys = {holly_city.KEY, holly_city.TA_RESET_KEY, 'holly_city_sampler_sha256'}
@@ -1410,6 +1414,7 @@ def record_audio(record):
 
 
 def require_wet_admission(record, timing, payload, *, wip, live_video):
+    require(build.STUB_SERIAL_KEY not in record['parameters'], STUB_SERIAL_REVIEW)
     timing = timing or {}
     review = timing.get('async_input_review', {}).get('dreamcast_sidecar_review', {})
     seal = review.get('wet_fit', {})
@@ -1472,6 +1477,7 @@ def bindings(directory):
     directory = Path(directory)
     project = directory / 'combined/hps/project'
     record = json.loads((directory.parent / 'build-inputs.json').read_bytes())
+    require(build.STUB_SERIAL_KEY not in record['parameters'], STUB_SERIAL_REVIEW)
     gdrom = record['parameters'].get('gdrom_transport') == 'de25-hps-readonly-v1'
     live_video = record['parameters'].get('dreamcast_video') == 'bank-b-rgb565-rgb888-xrgb8888-720p-v3'
     wip = record['parameters'].get('core_id') == 'fes.dreamcast'
