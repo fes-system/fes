@@ -202,7 +202,10 @@ def verify_generated_reset_timing(directory, *, extra_reset_sdcs=()):
     if ((project / "fes_mailbox/clocks.sdc").read_bytes() != expected_sdc or
             inputs["scanout"]["source_sha256"]["clocks.sdc"] != sha(expected_sdc)):
         raise ValueError("canonical MENU same-clock reset SDC differs from captured source")
-    verify_reset_synchronizers(project, split_first_lock=inputs['scanout'].get('split_first_lock', False))
+    if is_minimal:
+        _verify_minimal_clocks_sdc(project)
+    else:
+        verify_reset_synchronizers(project, split_first_lock=inputs['scanout'].get('split_first_lock', False))
     return verify_vendor_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs, minimal_scanout=is_minimal)
 
 

@@ -880,6 +880,37 @@ proc set_instance_parameter_value {instance name value} {
             with self.assertRaisesRegex(ValueError, "four files"):
                 B.reset_sdc_files(project, minimal_scanout=True)
 
+    def test_canonical_minimal_scanout_reset_timing_verifies_four_files(self):
+        min_sources = B.capture(None, minimal_scanout=True)
+        min_sources.update(self.fixture.sources)
+        with mock.patch.object(B, "capture", return_value=min_sources):
+            output, _, _, _ = B.prepare(
+                self.fixture.archive, self.root / "prepared-min-canon", None,
+                hps_first=True, linux_dma=False, minimal_scanout=True)
+        directory = output / "combined/hps"
+        inputs = json.loads((directory / "inputs.json").read_text())
+        inputs["f2sdram_master_profile"] = "scanout-only"
+        inputs["scanout"].update(build_identity_scheme="canonical-functional-record-v2",
+                                 reset_timing=B.TIMED_RESET_RELEASE, managed_fabric=B.MANAGED_FABRIC)
+        (directory / "inputs.json").write_text(json.dumps(inputs))
+        vendor = gzip.decompress((B.HERE.parents[2] /
+            "tests/fixtures/de25_reset_controller.sdc.gz").read_bytes())
+        for i in range(4):
+            p = directory / f"project/generated-{i}/altera_reset_controller.sdc"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(vendor)
+        record = B.repair_generated_reset_timing(directory)
+        self.assertEqual(len(record["files"]), 4)
+        self.assertEqual(B.verify_generated_reset_timing(directory), record)
+        sdc = directory / "project/fes_mailbox/clocks.sdc"
+        original_sdc = sdc.read_bytes()
+        try:
+            sdc.write_text(original_sdc.decode() + "\n# clock_fault_meta\n")
+            with self.assertRaisesRegex(ValueError, "SDC"):
+                B.verify_generated_reset_timing(directory)
+        finally:
+            sdc.write_bytes(original_sdc)
+
 
 if __name__ == "__main__": unittest.main()
 
