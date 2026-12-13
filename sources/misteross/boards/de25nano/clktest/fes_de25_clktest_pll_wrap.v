@@ -30,7 +30,7 @@ module fes_de25_clktest_pll_wrap #(
     output reg  dps_overrun_reg = 1'b0,
     output reg  dps_step_toggle = 1'b0
 );
-    wire pll1_rst, pll2_permit_cal, pll2_rst;
+    wire pll1_rst, pll2_rst;
     wire pll1_locked, pll2_locked, cascade_locked;
     wire mid_clk;
 
@@ -66,16 +66,19 @@ module fes_de25_clktest_pll_wrap #(
         .pll1_locked     (pll1_locked),
         .pll2_locked     (pll2_locked),
         .pll1_rst        (pll1_rst),
-        .pll2_permit_cal (pll2_permit_cal),
+        .pll2_permit_cal (),
         .pll2_rst        (pll2_rst),
         .cascade_locked  (cascade_locked),
         .lock_loss_count ()
     );
 
+    // Agilex 5 (tennm_ph2_iopll, Error 20181) requires downstream .permit_cal
+    // to connect structurally to upstream .locked with no intervening logic;
+    // cascade_ctrl continues to hold pll2_rst until pll1_locked settles.
     clktest_pll2 pll2 (
         .refclk     (mid_clk),
         .rst        (pll2_rst),
-        .permit_cal (pll2_permit_cal),
+        .permit_cal (pll1_locked),
         .locked     (pll2_locked),
         .outclk_0   (cascade_clk)
     );

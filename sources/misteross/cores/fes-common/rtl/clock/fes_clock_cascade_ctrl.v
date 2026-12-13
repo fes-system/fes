@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Sequencer for two cascaded Agilex 5 integer IOPLLs using core clock routing.
 // Releases upstream PLL1 reset, waits for LOCK_SETTLE_CYCLES of stable lock,
-// asserts permit_cal on downstream PLL2 for CAL_SETTLE_CYCLES before releasing
-// PLL2 reset, and tracks lock loss cleanly.
+// holds settled calibration-status output pll2_permit_cal for CAL_SETTLE_CYCLES
+// before releasing PLL2 reset, and tracks lock loss cleanly. Note: Agilex 5
+// (tennm_ph2_iopll, Error 20181) requires downstream .permit_cal to wire
+// structurally to upstream .locked, so wire .permit_cal(pll1_locked) directly
+// in the board wrapper while this sequencer gates pll2_rst and cascade_locked.
 module fes_clock_cascade_ctrl #(
     parameter integer LOCK_SETTLE_CYCLES = 64,
     parameter integer CAL_SETTLE_CYCLES  = 64

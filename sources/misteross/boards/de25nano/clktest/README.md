@@ -12,7 +12,7 @@ reference:
 2. **Technique 1 — Cascaded integer IOPLLs (`CASCADE`)**: `clktest_pll1.outclk_2`
    (`C2=5 -> 204 MHz`) routed over core clock routing to `clktest_pll2`
    (`N=17, M=128, C0=125, VCO=1536 MHz -> 12,288,000.00 Hz`, `0.0000 ppm`)
-   sequenced by `fes_clock_cascade_ctrl` (`permit_cal`).
+   with `.permit_cal(pll1_locked)` wired directly (`Error 20181`) and `pll2_rst` sequenced by `fes_clock_cascade_ctrl`.
 3. **Technique 2 — Single IOPLL + Dynamic Phase Shifting (`DPS`)**:
    `clktest_pll1.outclk_3` (`C3=83`) dynamically delayed at `5/332` of
    `machine_clk` (`51 MHz`) by `fes_dps_frac_stepper` + `fes_dps_hvio_avl`
