@@ -13,6 +13,40 @@ void dos_helpers(Oracle &ref,Memory &bus) {
         ++runs; faults+=bool(h.fault);
     };
     auto little=[](uint32_t v,unsigned n) { Bytes b; while (n--) { b.push_back(v); v>>=8; } return b; };
+    // MS-DOS IO.SYS executes AAD 10 during startup. Check other radices,
+    // modulo-256 wrap, flags and preservation of the upper half of EAX.
+    for (auto [ax,base]:std::array<std::pair<uint16_t,uint8_t>,5>{{
+            {0x0909,10},{0x1906,10},{0x01fa,10},{0x0201,0},{0x02ff,0xd1}}}) {
+        HelperCase h; h.code=segments;
+        mov32(h.code,REG_EAX,0x89ab0000|ax);
+        h.code.insert(h.code.end(),{0xd5,base});
+        run(h);
+    }
+    // The startup character table uses CS:XLAT. Check the segment override,
+    // unsigned AL, 16-bit address wrap, and an address-size override.
+    for (bool code_table:{false,true}) {
+        HelperCase h; h.code=segments;
+        mov32(h.code,REG_EAX,0xabcd4080);
+        mov32(h.code,REG_EBX,code_table ? 0x220 : 0xcafefff0);
+        if (code_table) h.code.insert(h.code.end(),{0x2e,0x67});
+        h.code.push_back(0xd7);
+        h.initial_memory={{code_table ? bios+0x2a0 : 0x10070,{0x5e}}};
+        run(h);
+    }
+    // HIMEM uses ROL AX,CL. Also exercise ROR, the zero-count no-op, full
+    // rotations, and register aliasing at all three operand sizes.
+    for (unsigned width:{1u,2u,4u}) for (bool right:{false,true}) {
+        for (unsigned count:{0u,1u,3u,16u,31u,32u}) {
+            HelperCase h; h.code=segments;
+            mov32(h.code,REG_EAX,0x89ab93e1); mov32(h.code,REG_ECX,count);
+            h.code.push_back(0xf9);
+            if (width==4) h.code.push_back(0x66);
+            h.code.insert(h.code.end(),{uint8_t(width==1 ? 0xd2 : 0xd3),
+                                       uint8_t(0xc0|(unsigned(right)<<3)|(width==1 ? 4 : 0))});
+            if ((count&31)>1) h.flags_mask&=~(1u<<11); // OF is undefined.
+            run(h);
+        }
+    }
     for (bool wide:{false,true}) {
         unsigned size=wide ? 4 : 2;
         auto prefix=[&](Bytes &b) { if (wide) b.push_back(0x66); };

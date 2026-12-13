@@ -242,7 +242,8 @@ module pcp5_system_exec (
     wire double_shift_head = fast_raw_count>opcode_count+1'b1 && opcode==8'h0f && third_opcode_byte[7:6]==3 &&
                              (second_opcode_byte inside {8'ha4,8'ha5,8'hac,8'had});
     wire shift_head = (opcode[7:1]==7'h60 || opcode[7:2]==6'h34) &&
-                      (second_opcode_byte[5:3] inside {3'd4,3'd5,3'd7});
+                      ((second_opcode_byte[5:3] inside {3'd4,3'd5,3'd7}) ||
+                       (!memory_mode && second_opcode_byte[5:4]==2'b00));
     wire bit_test_head = fast_raw_count>opcode_count+1'b1 && opcode==8'h0f &&
                          (second_opcode_byte==8'hab ||
                           (third_opcode_byte[7:6]==3 && ((second_opcode_byte & 8'he7)==8'ha3 ||
@@ -260,7 +261,7 @@ module pcp5_system_exec (
                         (string_head || segment_stack_head || immediate_multiply_head || scalar_prefix_head ||
                          (opcode[7:2] inside {6'h39,6'h3b}) ||
                          (opcode inside {8'h60,8'h61,8'h8c,8'h8e,8'h9a,8'h9c,8'h9d,8'hca,8'hcb,8'hcd,8'hcf,
-                                         8'hea,8'hfa,8'hfb}))) ||
+                                         8'hd5,8'hd7,8'hea,8'hfa,8'hfb}))) ||
                        (fast_raw_count > opcode_count && (word_memory_alu_head || memory_stack_head ||
                         near_transfer_head || far_transfer_head ||
                         divide_head || modrm_multiply_head || shift_head || double_shift_head || bit_test_head ||
