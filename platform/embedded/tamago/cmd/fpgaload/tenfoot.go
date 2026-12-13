@@ -226,6 +226,11 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		targetOpts.OnBootSwitchReboot = func() {
 			go func() {
 				time.Sleep(250 * time.Millisecond)
+				if bootSwitch.PendingUploadReboot() {
+					fmt.Println("FES_NATIVE_BOOT_UPLOAD_HTTP_REBOOT")
+					serialPlatform.RequestReboot()
+					return
+				}
 				if target, persist, ok := bootSwitch.PendingReboot(); ok {
 					fmt.Printf("FES_NATIVE_BOOT_SWITCH_HTTP_REBOOT target=%s persist=%t\n", target, persist)
 					serialPlatform.RequestBootSwitch(target, persist)

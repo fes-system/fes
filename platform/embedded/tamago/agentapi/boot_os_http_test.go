@@ -4,6 +4,9 @@ package agentapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,13 +15,18 @@ import (
 	"testing"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/bootconfig"
+	"github.com/fes-system/fes/platform/embedded/tamago/storagepolicy"
 )
 
 type stubBootSwitcher struct {
-	status BootOSStatus
-	err    error
-	last   BootOSRequest
-	calls  int
+	status      BootOSStatus
+	err         error
+	uploadErr   error
+	last        BootOSRequest
+	calls       int
+	uploadCalls int
+	lastPayload []byte
+	lastReboot  bool
 }
 
 func (s *stubBootSwitcher) BootOSStatus(context.Context) (BootOSStatus, error) {
@@ -51,6 +59,47 @@ func (s *stubBootSwitcher) SelectBootOS(_ context.Context, req BootOSRequest) (B
 		Selected:     req.Target,
 		Persist:      req.Persist,
 	}, nil
+}
+
+func (s *stubBootSwitcher) UploadBootImage(_ context.Context, payload []byte, reboot bool) (BootUploadResult, error) {
+	s.uploadCalls++
+	s.lastPayload = bytes.Clone(payload)
+	s.lastReboot = reboot
+	if s.uploadErr != nil {
+		return BootUploadResult{}, s.uploadErr
+	}
+	next := s.status
+	if reboot {
+		next.Next = bootconfig.OSTamago
+	}
+	next.Source = "file"
+	s.status = next
+	sum := sha256.Sum256(payload)
+	return BootUploadResult{
+		Path:     storagepolicy.DualBootUploadPath,
+		Bytes:    int64(len(payload)),
+		SHA256:   hex.EncodeToString(sum[:]),
+		Verified: true,
+		BootOS:   next,
+	}, nil
+}
+
+func syntheticFITForTest(tail []byte) []byte {
+	const totalsize = 56
+	buf := make([]byte, totalsize+len(tail))
+	binary.BigEndian.PutUint32(buf[0:4], 0xd00dfeed)
+	binary.BigEndian.PutUint32(buf[4:8], totalsize)
+	binary.BigEndian.PutUint32(buf[8:12], 40)
+	binary.BigEndian.PutUint32(buf[12:16], 56)
+	binary.BigEndian.PutUint32(buf[16:20], 40)
+	binary.BigEndian.PutUint32(buf[20:24], 17)
+	binary.BigEndian.PutUint32(buf[24:28], 16)
+	binary.BigEndian.PutUint32(buf[36:40], 16)
+	binary.BigEndian.PutUint32(buf[40:44], 1) // FDT_BEGIN_NODE
+	binary.BigEndian.PutUint32(buf[48:52], 2) // FDT_END_NODE
+	binary.BigEndian.PutUint32(buf[52:56], 9) // FDT_END
+	copy(buf[totalsize:], tail)
+	return buf
 }
 
 func TestBootOSHTTPAuthAndSelection(t *testing.T) {
@@ -189,5 +238,134 @@ func TestBootOSHTTPAuthAndSelection(t *testing.T) {
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || fallbackCalled != 1 || rec.Body.String() != "fallback:/v1/health" {
 		t.Fatalf("fallback mismatch: code=%d called=%d body=%q", rec.Code, fallbackCalled, rec.Body.String())
+	}
+}
+
+func TestBootUploadHTTPRoute(t *testing.T) {
+	sw := &stubBootSwitcher{
+		status: BootOSStatus{
+			Active:  bootconfig.OSTamago,
+			Default: bootconfig.OSLinux,
+			Source:  "file",
+		},
+	}
+	rebootCount := 0
+	var lastRec *httptest.ResponseRecorder
+	mux := newBootOSMux(http.NotFoundHandler(), sw, func() {
+		if lastRec == nil || lastRec.Code != http.StatusOK || lastRec.Body.Len() == 0 {
+			t.Fatal("onReboot fired before HTTP upload response")
+		}
+		rebootCount++
+	}, "secret-token", false)
+
+	fit := syntheticFITForTest([]byte("valid-fit-payload"))
+	sum := sha256.Sum256(fit)
+	goodHex := hex.EncodeToString(sum[:])
+
+	// 401 unauthenticated.
+	req := httptest.NewRequest(http.MethodPost, "/v1/boot/upload", bytes.NewReader(fit))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated = %d, want 401", rec.Code)
+	}
+
+	// 400 validation errors (bad Content-Type, bad X-FES-SHA256, digest mismatch, bad FIT, bad/conflicting reboot flag).
+	badCases := []struct {
+		name    string
+		url     string
+		ct      string
+		headers map[string]string
+		body    []byte
+	}{
+		{"wrong-content-type", "/v1/boot/upload", "application/json", nil, fit},
+		{"malformed-sha", "/v1/boot/upload", "application/octet-stream", map[string]string{"X-FES-SHA256": "NOTHEX"}, fit},
+		{"sha-mismatch", "/v1/boot/upload", "application/octet-stream", map[string]string{"X-FES-SHA256": strings.Repeat("0", 64)}, fit},
+		{"invalid-fit", "/v1/boot/upload", "application/octet-stream", nil, []byte("not-a-fit-image-at-all-bytes-01234567890123")},
+		{"bad-reboot-query", "/v1/boot/upload?reboot=maybe", "application/octet-stream", nil, fit},
+		{"conflict-reboot", "/v1/boot/upload?reboot=1", "application/octet-stream", map[string]string{"X-FES-Reboot": "0"}, fit},
+		{"empty-body", "/v1/boot/upload", "application/octet-stream", nil, nil},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, tc.url, bytes.NewReader(tc.body))
+			r.Header.Set("Authorization", "Bearer secret-token")
+			if tc.ct != "" {
+				r.Header.Set("Content-Type", tc.ct)
+			}
+			for k, v := range tc.headers {
+				r.Header.Set(k, v)
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("%s = %d %s, want 400", tc.name, w.Code, w.Body.String())
+			}
+		})
+	}
+	if sw.uploadCalls != 0 || rebootCount != 0 {
+		t.Fatalf("validation failures reached uploader: calls=%d reboots=%d", sw.uploadCalls, rebootCount)
+	}
+
+	// 413 oversized payload (read stops at MaxDualBootUploadBytes).
+	big := make([]byte, storagepolicy.MaxDualBootUploadBytes+1)
+	rBig := httptest.NewRequest(http.MethodPost, "/v1/boot/upload", bytes.NewReader(big))
+	rBig.Header.Set("Authorization", "Bearer secret-token")
+	rBig.Header.Set("Content-Type", "application/octet-stream")
+	wBig := httptest.NewRecorder()
+	mux.ServeHTTP(wBig, rBig)
+	if wBig.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized = %d, want 413", wBig.Code)
+	}
+
+	// 409 busy upload.
+	sw.uploadErr = ErrBootUploadBusy
+	rBusy := httptest.NewRequest(http.MethodPost, "/v1/boot/upload", bytes.NewReader(fit))
+	rBusy.Header.Set("Authorization", "Bearer secret-token")
+	rBusy.Header.Set("Content-Type", "application/octet-stream")
+	wBusy := httptest.NewRecorder()
+	mux.ServeHTTP(wBusy, rBusy)
+	if wBusy.Code != http.StatusConflict {
+		t.Fatalf("busy = %d %s, want 409", wBusy.Code, wBusy.Body.String())
+	}
+	sw.uploadErr = nil
+
+	// 200 stage-only (reboot=false, onReboot not called).
+	rStage := httptest.NewRequest(http.MethodPost, "/v1/boot/upload?reboot=0", bytes.NewReader(fit))
+	rStage.Header.Set("Authorization", "Bearer secret-token")
+	rStage.Header.Set("Content-Type", "application/octet-stream")
+	rStage.Header.Set("X-FES-SHA256", goodHex)
+	wStage := httptest.NewRecorder()
+	lastRec = wStage
+	mux.ServeHTTP(wStage, rStage)
+	if wStage.Code != http.StatusOK {
+		t.Fatalf("stage-only = %d %s", wStage.Code, wStage.Body.String())
+	}
+	var stageRes BootUploadResult
+	if err := json.Unmarshal(wStage.Body.Bytes(), &stageRes); err != nil {
+		t.Fatal(err)
+	}
+	if stageRes.Path != storagepolicy.DualBootUploadPath || stageRes.SHA256 != goodHex || !stageRes.Verified || stageRes.Rebooting || rebootCount != 0 {
+		t.Fatalf("unexpected stage-only result: %+v rebootCount=%d", stageRes, rebootCount)
+	}
+
+	// 200 stage + reboot (?reboot=1 -> onReboot fires, Rebooting=true).
+	rBoot := httptest.NewRequest(http.MethodPost, "/v1/boot/upload?reboot=1", bytes.NewReader(fit))
+	rBoot.Header.Set("Authorization", "Bearer secret-token")
+	rBoot.Header.Set("Content-Type", "application/octet-stream")
+	rBoot.Header.Set("X-FES-SHA256", goodHex)
+	wBoot := httptest.NewRecorder()
+	lastRec = wBoot
+	mux.ServeHTTP(wBoot, rBoot)
+	if wBoot.Code != http.StatusOK {
+		t.Fatalf("stage+reboot = %d %s", wBoot.Code, wBoot.Body.String())
+	}
+	var bootRes BootUploadResult
+	if err := json.Unmarshal(wBoot.Body.Bytes(), &bootRes); err != nil {
+		t.Fatal(err)
+	}
+	if !bootRes.Rebooting || !bootRes.Verified || bootRes.BootOS.Next != bootconfig.OSTamago || rebootCount != 1 {
+		t.Fatalf("unexpected stage+reboot result: %+v rebootCount=%d", bootRes, rebootCount)
 	}
 }

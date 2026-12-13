@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package storagepolicy
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"testing"
+)
+
+func makeSyntheticFIT(t *testing.T, externalTail []byte) []byte {
+	t.Helper()
+	// Minimal FDT header (40 bytes) + root FDT_BEGIN_NODE(1), "", align4, FDT_END_NODE(2), FDT_END(9).
+	// Total FDT struct = 16 bytes -> totalsize = 56 bytes, plus optional external data.
+	totalsize := uint32(56)
+	buf := make([]byte, int(totalsize)+len(externalTail))
+	binary.BigEndian.PutUint32(buf[0:4], fdtMagic)
+	binary.BigEndian.PutUint32(buf[4:8], totalsize)
+	binary.BigEndian.PutUint32(buf[8:12], 40)  // off_dt_struct
+	binary.BigEndian.PutUint32(buf[12:16], 56) // off_dt_strings
+	binary.BigEndian.PutUint32(buf[16:20], 40) // off_mem_rsvmap
+	binary.BigEndian.PutUint32(buf[20:24], 17) // version
+	binary.BigEndian.PutUint32(buf[24:28], 16) // last_comp_version
+	binary.BigEndian.PutUint32(buf[32:36], 0)  // size_dt_strings
+	binary.BigEndian.PutUint32(buf[36:40], 16) // size_dt_struct
+	binary.BigEndian.PutUint32(buf[40:44], fdtBeginNodeTok)
+	binary.BigEndian.PutUint32(buf[44:48], 0) // empty root node name + pad
+	binary.BigEndian.PutUint32(buf[48:52], 2) // FDT_END_NODE
+	binary.BigEndian.PutUint32(buf[52:56], 9) // FDT_END
+	copy(buf[totalsize:], externalTail)
+	return buf
+}
+
+func TestValidateDualBootFIT(t *testing.T) {
+	valid := makeSyntheticFIT(t, []byte("fit-external-payload-bytes"))
+	if err := ValidateDualBootFIT(valid); err != nil {
+		t.Fatalf("ValidateDualBootFIT valid failed: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		mut  func([]byte) []byte
+	}{
+		{
+			name: "too_small",
+			mut:  func([]byte) []byte { return []byte("short") },
+		},
+		{
+			name: "oversized",
+			mut:  func([]byte) []byte { return make([]byte, MaxDualBootUploadBytes+1) },
+		},
+		{
+			name: "bad_magic",
+			mut: func(b []byte) []byte {
+				cp := bytes.Clone(b)
+				binary.BigEndian.PutUint32(cp[0:4], 0xdeadbeef)
+				return cp
+			},
+		},
+		{
+			name: "truncated_totalsize",
+			mut: func(b []byte) []byte {
+				cp := bytes.Clone(b)
+				binary.BigEndian.PutUint32(cp[4:8], uint32(len(cp)+4))
+				return cp
+			},
+		},
+		{
+			name: "unaligned_off_struct",
+			mut: func(b []byte) []byte {
+				cp := bytes.Clone(b)
+				binary.BigEndian.PutUint32(cp[8:12], 41)
+				return cp
+			},
+		},
+		{
+			name: "bad_root_token",
+			mut: func(b []byte) []byte {
+				cp := bytes.Clone(b)
+				binary.BigEndian.PutUint32(cp[40:44], 9)
+				return cp
+			},
+		},
+		{
+			name: "bad_version",
+			mut: func(b []byte) []byte {
+				cp := bytes.Clone(b)
+				binary.BigEndian.PutUint32(cp[20:24], 15)
+				return cp
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateDualBootFIT(tc.mut(valid))
+			if !errors.Is(err, ErrInvalidBootUpload) {
+				t.Fatalf("ValidateDualBootFIT(%s) = %v, want ErrInvalidBootUpload", tc.name, err)
+			}
+		})
+	}
+}
+
+func TestReplaceDualBootUpload(t *testing.T) {
+	ctx := context.Background()
+	card := newSyntheticFATCard(0x5b, 131072, 2048, 66600, 0x0c, false)
+
+	prep, err := MountAppliance(ctx, card, AppliancePolicy{AllowAdditionalPartitions: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := prep.MkdirAll(ctx, "FES"); err != nil {
+		t.Fatal(err)
+	}
+	origSelector := []byte("selector-uboot")
+	origLinux := []byte("linux-itb")
+	origUpload := makeSyntheticFIT(t, []byte("initial-upload-fit"))
+	for name, data := range map[string][]byte{
+		"u-boot.itb":     origSelector,
+		"FES/LINUX.ITB":  origLinux,
+		"FES/UPLOAD.BIN": origUpload,
+	} {
+		if err := prep.CreateFile(ctx, name, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Non-dual-boot / raw policy volume must reject ReplaceDualBootUpload.
+	if _, err := prep.ReplaceDualBootUpload(ctx, makeSyntheticFIT(t, []byte("next"))); !errors.Is(err, ErrBootUploadUnsupported) {
+		t.Fatalf("non-dual-boot ReplaceDualBootUpload = %v, want ErrBootUploadUnsupported", err)
+	}
+
+	vol, err := MountAppliance(ctx, card, DualBootAppliancePolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Ordinary ReplaceFile on FES/UPLOAD.BIN must stay blocked by policy.
+	if err := vol.ReplaceFile(ctx, DualBootUploadPath, []byte("bad")); !errors.Is(err, ErrWriteProtected) {
+		t.Fatalf("ReplaceFile(UPLOAD.BIN) = %v, want ErrWriteProtected", err)
+	}
+
+	nextFIT := makeSyntheticFIT(t, bytes.Repeat([]byte("hot-deploy-fit-"), 4096))
+	wantDigest := sha256.Sum256(nextFIT)
+	gotDigest, err := vol.ReplaceDualBootUpload(ctx, nextFIT)
+	if err != nil {
+		t.Fatalf("ReplaceDualBootUpload failed: %v", err)
+	}
+	if gotDigest != wantDigest {
+		t.Fatalf("digest mismatch: got %x want %x", gotDigest, wantDigest)
+	}
+
+	readback, err := vol.ReadFile(DualBootUploadPath)
+	if err != nil || !bytes.Equal(readback, nextFIT) {
+		t.Fatalf("readback mismatch: err=%v len=%d want=%d", err, len(readback), len(nextFIT))
+	}
+
+	// Shared selector and Linux ITB remain untouched.
+	for name, want := range map[string][]byte{
+		"u-boot.itb":    origSelector,
+		"FES/LINUX.ITB": origLinux,
+	} {
+		got, err := vol.ReadFile(name)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("%s modified: err=%v got=%q want=%q", name, err, got, want)
+		}
+	}
+
+	// Volume stays healthy under full FAT verification.
+	if err := vol.Check(ctx); err != nil {
+		t.Fatalf("vol.Check failed after ReplaceDualBootUpload: %v", err)
+	}
+}
