@@ -4,6 +4,7 @@
 #pragma once
 
 #include "native/generated/de10_nano.hpp"
+#include "native/generated/fes_application.hpp"
 #include "native/generated/fes_computer.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/linux/mmio.hpp"
@@ -65,6 +66,25 @@ public:
 	{
 		using namespace mister::native::generated;
 		enum { opcode_error = 1, index_error = 2, argument_error = 3, state_error = 4 };
+		// The AT session plane shares the mailbox. The launch/stop tests
+		// configure it and prove it drained without presenting an overlay.
+		if (capabilities_ & FesComputerCapabilityVideoSessionDisplay) {
+			if (op == FesApplicationOpcodeMenuInfo) {
+				const std::uint16_t info[] = {1280,720,5120,16384,56,0,64,2,2,
+					static_cast<std::uint16_t>(FesApplicationMenuStateQuiesced |
+						(plane_configured ? FesApplicationMenuStateConfigured : 0)),
+					0,0,0,0,160,0,960,720};
+				if (arg) return {argument_error, 0};
+				if (index >= sizeof(info) / sizeof(*info)) return {index_error, 0};
+				return {0, info[index]};
+			}
+			if (op == FesApplicationOpcodeMenuConfigure && !index && arg == FesApplicationMenuLayout) {
+				plane_configured = true;
+				return {0, 0};
+			}
+			if (op == FesApplicationOpcodeMenuControl && !index && arg == FesApplicationMenuControlQuiesce)
+				return {0, 0};
+		}
 		if (op == FesComputerOpcodeIdentity) {
 			if (index > FesComputerIdentityCapabilitiesHighIndex ||
 				(index == FesComputerIdentityCapabilitiesHighIndex && abi_minor < FesComputerExtendedAbiMinor))
@@ -406,6 +426,7 @@ public:
         snapshot_at = 0; snapshot_remaining = 0; snapshot_ordinal = 0;
         snapshot_words.clear();
 		held = true;
+		plane_configured = false;
 		rows = std::vector<std::uint16_t>(9, 0);
 		ports = {0, 0};
 		for (auto& unit : units_) {
@@ -520,6 +541,7 @@ public:
 	std::int32_t mouse_x = 0, mouse_y = 0;
 	std::uint8_t mouse_buttons = 0;
 	bool held = true;
+	bool plane_configured = false;
 	std::vector<std::uint16_t> rows = std::vector<std::uint16_t>(9, 0);
 	std::vector<std::uint16_t> ports = {0, 0};
 	bool corrupt_next_data = false;

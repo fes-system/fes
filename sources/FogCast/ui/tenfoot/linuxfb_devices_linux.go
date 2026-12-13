@@ -74,6 +74,7 @@ type nativeInput struct {
 
 type nativeInputs struct {
 	devices   []*nativeInput
+	rejected  map[string]nativeNode
 	held      map[Command]bool
 	automatic bool
 	label     string
@@ -237,8 +238,16 @@ func (ins *nativeInputs) openPath(app *App, path string) error {
 		}
 		return fmt.Errorf("%s input %s: %w", ins.label, path, err)
 	}
-	kind := ins.deviceKind(fd)
+	kind, complete := ins.deviceKind(fd)
 	if ins.automatic && kind == InputNone {
+		// Record the opened node, even if a replacement already has its path.
+		var st unix.Stat_t
+		if complete && unix.Fstat(fd, &st) == nil {
+			if ins.rejected == nil {
+				ins.rejected = make(map[string]nativeNode)
+			}
+			ins.rejected[path] = nodeIdentity(&st)
+		}
 		unix.Close(fd)
 		return nil
 	}

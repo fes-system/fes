@@ -362,11 +362,11 @@ def tamago_input(path):
     return (any(path == root or path.startswith(root + '/') for root in TAMAGO_CI_ROOTS) or
             path in TAMAGO_CI_INPUTS or
             tamago_fogcast_input(path))
-# Application, z80, pc386 and the DE25 x87 backend are simulation-only
-# families; PC/XT also has a package producer.
+# Simulation-only families use the simulation planner rather than the generic
+# build_fes_* package producer classifier.
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'atari-st', 'ramtest', 'riscv', 'pcxt',
-         'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'sh4', 'sdram')
-SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'sh4', 'sdram'})
+         'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'sh4', 'sdram')
+SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'sh4', 'sdram'})
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
     'sources/mister-packages/packages/fabric/fes_fabric_embedded_control.yaml',
@@ -571,7 +571,7 @@ CORE_DIRECTORIES = {
     'fes-menu': ('menu',), 'fes-sg1000': ('sg1000',), 'fes-sms': ('sms',), 'fes-apple2': ('apple2',),
     'fes-c64': ('c64',), 'fes-spectrum': ('spectrum',), 'fes-atari-st': ('atari-st',),
     'fes-ramtest': ('ramtest',), 'fes-riscv': ('riscv',), 'fes-pcxt': ('pcxt',), 'fes-pc386': ('pc386',),
-    'fes-pcp5': ('pcp5',),
+    'fes-pc286': ('pc286',), 'fes-pcp5': ('pcp5',),
 }
 # The shared session-display plane reuses these MENU scanout units and DDR model.
 # Other MENU implementation files remain owned solely by the idle core.
@@ -597,18 +597,18 @@ SHARED_RTL = {
     'fes_computer_gp.v': COLECO_CONSUMERS,
     'fes_application_gp.v': ('application', 'coleco', 'sg1000', 'menu', 'ramtest', 'riscv'),
     'fes_video_720p.v': ('pong', 'ramtest', 'riscv'),
-    'fes_audio_i2s.v': ('application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc386', 'pcxt'),
-    'fes_audio_pll.v': ('pcxt',),
-    'fes_audio_output.v': ('zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc386', 'pcxt'),
+    'fes_audio_i2s.v': ('application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_pll.v': ('pcxt', 'pc286'),
+    'fes_audio_output.v': ('zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
     'fes_sn76489.sv': ('coleco', 'sg1000'),
     'fes_z80_ce.sv': COLECO_CONSUMERS,
-    'fes_computer_mailbox.v': ('apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc386', 'pcp5', 'pcxt'),
+    'fes_computer_mailbox.v': ('apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
     't80pa.v': ('coleco', 'sms'),
     'fes_video_part_direct.v': ('coleco', 'atari-st', 'pcxt'),
     'fes_video_part_scanlines.v': ('coleco', 'atari-st', 'pcxt'),
-    'fes_display_plane.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'),
+    'fes_display_plane.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'),
     'fes_dma8237.sv': ('pcxt', 'pc386', 'pcp5'),
-    'fes_display_cdc.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'),
+    'fes_display_cdc.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'),
 }
 # Apple II socket generator and card producer regenerate or build its RTL.
 APPLE2_SCRIPTS = frozenset({'apple2_slots.py', 'build_apple2_slot_card.py'})
@@ -667,13 +667,13 @@ def fpga_cores(path):
         if len(parts) >= 4 and parts[2] == 'producers':
             name = parts[3]
             if name in ('build_menu_package.py', 'core_package.py', 'export_core_package.py'):
-                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'DE25 package producer and format implementation'
+                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'DE25 package producer and format implementation'
             if name in ('build_zx81_package.py', 'build_zx81_static_package.py', 'export_static_persona.py'):
                 return ('zx81',), 'DE25 ZX81 package producer'
             if name == 'review_audio_clocks.py':
-                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'DE25 qualified audio clock review'
+                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'), 'DE25 qualified audio clock review'
             if name == 'build_machine_package.py':
-                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'DE25 standard machine package producer'
+                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'), 'DE25 standard machine package producer'
             if name == 'build_pcxt_package.py':
                 return ('pcxt',), 'DE25 PC/XT package producer'
             if name == 'build_spectrum_package.py':
@@ -687,11 +687,11 @@ def fpga_cores(path):
             if name == 'build_hdmi_pr_shell_package.py':
                 return ('zx81', 'pc386'), 'DE25 persistent HDMI+PR shell and core persona producer'
         if len(parts) >= 4 and parts[2] == 'package':
-            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'DE25 package format implementation'
+            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'DE25 package format implementation'
         if parts[2] == 'spectrum':
-            # C64 native and pc386 reuse the Spectrum transport derivation.
+            # C64 native and pc386 (so pcp5) reuse the Spectrum transport derivation.
             if parts[3:] == ('derive.py',):
-                return ('spectrum', 'c64', 'pc386'), 'DE25 Spectrum derivations, shared with C64 native and pc386'
+                return ('spectrum', 'c64', 'pc386', 'pcp5'), 'DE25 Spectrum derivations, shared with C64 native, pc386 and pcp5'
             return ('spectrum',), 'DE25 Spectrum integration and its derivations'
         if parts[2] == 'atari-st':
             # The PC/XT takes the ST's SDRAM clock and transport derivations.
@@ -708,11 +708,20 @@ def fpga_cores(path):
                 return ('pc386', 'pcp5'), 'DE25 AT motherboard shared with the Pentium diagnostic'
             return ('pc386',), 'DE25 pc386 integration and its derivations'
         if parts[2] == 'machine':
-            return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386'), 'DE25 standard machine builder'
+            # pcp5 builds through pc386's machine board; Dreamcast takes only the PLL.
+            if parts[3:] == ('machine_pll.ip',):
+                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 standard machine PLL, shared with Dreamcast'
+            return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 standard machine builder'
+        if parts[2:] in (('ramtest', 'build.py'), ('ramtest', 'emif-b.tcl')):
+            # The ramtest producer suite tests these; the Dreamcast build loads them.
+            return ('de25-ramtest', 'sh4'), 'DE25 bank B EMIF helpers, shared with the Dreamcast build'
         if len(parts) >= 4 and parts[2] == 'shared-rtl':
             name = parts[3]
-            if name in ('fes_menu_reader.v', 'fes_menu_video.v', 'fes_menu_control.v'):
-                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386'), 'DE25 local display, menu and standard machine consumers'
+            if name in ('fes_menu_reader.v', 'fes_menu_video.v'):
+                # The Dreamcast producer captures both and its combined shell builds the menu pattern.
+                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 local display, menu, standard machine and Dreamcast consumers'
+            if name == 'fes_menu_control.v':
+                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 local display, menu and standard machine consumers'
             if name in ('fes_spectrum_core.v', 'fes_spectrum_firmware_rom.v'):
                 return ('spectrum',), 'DE25 Spectrum machine shell'
             if name in ('fes_atari_st_core.v', 'fes_st_rom_sdram.v'):
@@ -725,15 +734,18 @@ def fpga_cores(path):
                 return ('spectrum', 'atari-st'), 'DE25 board SDRAM media store'
             if (parts[3:] == ('generated', 'fes_firmware_upload.vh')
                     or name in ('fes_firmware_upload.v', 'fes_gp_crossing.v', 'fes_de25_machine_audio.v')):
-                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386'), 'DE25 standard machine shell'
+                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 standard machine shell'
             if name in ('fes_computer_mailbox.v', 'fes_display_plane.v'):
-                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386'), 'DE25 computer mailbox and display-plane consumers'
+                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 computer mailbox and display-plane consumers'
             if name in ('fes_zx81_core.v', 'zx81_machine.sv', 'zx81_machine_clock.v',
                         'zx81_top.v'):
                 return ('zx81',), 'DE25 local ZX81 computer consumer'
-        if (parts[2] in ('scanout', 'zx81-hps', 'zx81', 'display', 'combined', 'hps')
+        if parts[2] == 'zx81':
+            # The machine board loads zx81/build.py; Dreamcast's scanout closure does not.
+            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'), 'shared DE25 board, scanout, HPS and Quartus closure'
+        if (parts[2] in ('scanout', 'zx81-hps', 'display', 'combined', 'hps')
                 or parts[2:] in (('build.py',), ('quartus.lock',), ('producers', '__init__.py'))):
-            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'shared DE25 board, scanout, HPS and Quartus closure'
+            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'shared DE25 board, scanout, HPS and Quartus closure'
         return (), 'standalone DE25-Nano diagnostic; FPGA software tests; no existing core consumer'
     if relative.as_posix() == 'cores/fes-pong/rtl/pixel_pll.v':
         return ('pong', 'ramtest', 'riscv'), 'shared fixed-raster clock consumers'
@@ -751,7 +763,7 @@ def fpga_cores(path):
     if relative.as_posix() == 'cores/fes-common/generated/fes_pcxt_isa.vh':
         return ('pcxt',), 'PC/XT ISA fabric consumer'
     if relative.as_posix() == 'cores/fes-common/generated/fes_display_plane.vh':
-        return ('menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'), 'display-plane fabric consumers'
+        return ('menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'), 'display-plane fabric consumers'
     if relative.as_posix() in ('cores/fes-common/sim/hps_ddr_guard_tb.sv',
                                 'tests/test_fes_hps_ddr_guard.py',
                                 'tests/test_sim_fes_ramtest_hook.py'):
@@ -801,6 +813,8 @@ def fpga_cores(path):
             if name in ('sim/sdram/fes_sdram_chip.v', 'sim/sdram/fes_sdram_bench.v'):
                 return ('sdram', 'ramtest', 'sh4'), 'shared SDRAM timing model and its simulation consumers'
             return ('sdram', 'ramtest'), 'shared SDRAM controller, its bench and the DE10 RAM tester'
+        if parts[1:4] in (('fes-common', 'vendor', 'kf8253'), ('fes-common', 'vendor', 'kf8259')):
+            return ('pcxt', 'pc286', 'pc386', 'pcp5'), 'shared PIT and PIC RTL consumers'
         if len(parts) >= 4 and parts[1:3] == ('fes-common', 'vendor'):
             return ('pcxt', 'pc386', 'pcp5'), 'shared PIC and PIT imports'
         if len(parts) >= 5 and parts[1:4] == ('fes-common', 'sim', 'i386'):
@@ -808,13 +822,26 @@ def fpga_cores(path):
         if len(parts) >= 5 and parts[1:4] == ('fes-common', 'rtl', 'i386'):
             return ('pc386',), 'i386 CPU RTL and its pc386 consumer'
         if parts[1] == 'fes-menu' and '/'.join(parts[2:]) in MENU_SESSION_INPUTS:
-            # pc386 uses the plane's RTL with its own DDR model.
-            pc386 = ('pc386', 'pcp5') if parts[2] == 'rtl' else ()
-            return ('menu', 'zx81', 'spectrum', 'c64', 'coleco', *pc386), 'idle and running-session display consumers'
+            # AT machines use the plane's RTL with their own DDR model.
+            at = ('pc286', 'pc386', 'pcp5') if parts[2] == 'rtl' else ()
+            return ('menu', 'zx81', 'spectrum', 'c64', 'coleco', *at), 'idle and running-session display consumers'
+        if parts[1:] == ('fes-pcxt', 'firmware', 'freedos-1.4-xt-360.img'):
+            return ('pcxt', 'pc286'), 'PC/XT DOS disk and PC286 real-mode bootstrap fixture'
         if parts[1:4] == ('fes-pcxt', 'rtl', 'pcxt_machine_settings.sv'):
             return ('pcxt', 'pc386'), 'PC/XT machine settings RTL and shared storage exchange suite'
+        if parts[1:4] in (('fes-pc386', 'firmware', 'vgabios'), ('fes-pc386', 'firmware', 'firmware.lock')):
+            return ('pc286', 'pc386', 'pcp5'), 'AT VGA firmware'
+        if parts[1] == 'fes-pc386' and parts[2:] in (
+                ('rtl', 'pc386_vga.sv'), ('rtl', 'pc386_vga_scanout.sv'), ('rtl', 'pc386_presenter.sv'),
+                ('rtl', 'pc386_plane_bridge.sv'), ('rtl', 'pc386_port2.sv'), ('rtl', 'pc386_disk.sv'),
+                ('rtl', 'pc386_rom.sv'), ('sim', 'pc386_ddr_model.h'),
+                ('rtl', 'pc386_rate.sv'), ('rtl', 'pc386_io.sv'), ('rtl', 'pc386_sysctl.sv'),
+                ('rtl', 'pc386_ata.sv'), ('rtl', 'pc386_kbc.sv'), ('rtl', 'pc386_pic.sv'),
+                ('rtl', 'pc386_ram.sv'), ('rtl', 'pc386_rtc.sv'), ('sim', 'pc386.vlt'),
+                ('sim', 'pc386_verilator_5054.vlt')):
+            return ('pc286', 'pc386', 'pcp5'), 'AT motherboard and ISA simulation inputs'
         if (parts[1] == 'fes-pc386' and (parts[2] in ('rtl', 'vendor', 'firmware')
-                or parts[2:] in (('sim', 'system_tb.cpp'), ('sim', 'pc386_ddr_model.h'), ('sim', 'pc386.vlt')))):
+                or parts[2:] == ('sim', 'system_tb.cpp'))):
             return ('pc386', 'pcp5'), 'AT motherboard hardware, firmware and system testbench'
         if parts[1] in CORE_DIRECTORIES:
             return CORE_DIRECTORIES[parts[1]], 'core family and dependent consumers'
@@ -838,7 +865,11 @@ def fpga_cores(path):
                        for suffix in ('', '_oss'))
         if producer or parts[1] in FPGA_PRODUCER_HELPERS:
             return (), 'FPGA producer/package software tests; RTL unchanged'
-        if parts[1] in ('sim_fes_pc386.py', 'build_pc386_firmware.py', 'build_pc386_freedos_image.py'):
+        if parts[1] in ('build_fes_pc286_quartus.py', 'pc286_diagnostic.py', 'pc286_pipeline.py', 'build_pc286_vgabios.py'):
+            return ('pc286',), 'PC286 package, simulation and firmware'
+        if parts[1] in ('build_pc386_firmware.py', 'build_pc386_freedos_image.py'):
+            return ('pc286', 'pc386', 'pcp5'), 'AT firmware and DOS image'
+        if parts[1] == 'sim_fes_pc386.py':
             return ('pc386', 'pcp5'), 'AT simulation sources, firmware and DOS image'
         if parts[1] in ('sim_fes_application.py', 'sim_fes_menu.py', 'sim_fes_z80.py', 'sim_fes_riscv.py', 'sim_fes_pcxt.py',
                         'sim_fes_ramtest.py', 'sim_fes_sdram.py'):

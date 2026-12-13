@@ -1,0 +1,1377 @@
+// SPDX-License-Identifier: MIT
+
+// First real-mode 286 execution slice. An enabled rising edge advances one guest clock.
+// Not a board shell. Unsupported opcodes stop explicitly, never turn into NOP.
+module fes_286 (
+    input  wire        clk, reset, enable, intr, hold,
+    output logic       hlda,
+    output wire        grantable,
+    // Optional architectural state supplied ONLY during reset for replay of
+    // cold-start silicon captures. Otherwise use the 80286 reset state.
+    input  wire        replay,
+    input  wire [15:0] replay_cs, replay_ip, replay_ds, replay_ss, replay_es, replay_flags,
+    input  wire [127:0] replay_gpr,
+    output wire [127:0] register_image,
+    input  wire        ready,
+    input  wire [15:0] rdata,
+    output wire [1:0]  phase,
+    output wire [3:0]  status,
+    output wire [23:0] address,
+    output wire [1:0]  lanes,
+    output wire [15:0] wdata,
+    output wire        cycle_complete,
+    output logic       halted, unsupported,
+    output wire [7:0]  al,
+    output wire [15:0] cx, cs,
+    output logic [15:0] ip, flags
+);
+    localparam logic [3:0] CODE = 4'hd, IOR = 4'h9, IOW = 4'ha, HALT = 4'h4,
+                           MEMR = 4'h5, MEMW = 4'h6, INTA = 4'h0;
+    localparam logic [2:0] AX=0, CX=1, DX=2, BX=3, SP=4, BP=5, SI=6, DI=7;
+    localparam logic [1:0] ES=0, CS=1, SS=2, DS=3;
+    localparam int CF=0, PF=2, AF=4, ZF=6, SF=7, TF=8, IF_BIT=9, DF=10, OF=11;
+    typedef enum logic [3:0] {
+        EU_IDLE, EU_DELAY, EU_IORW, EU_IN_STORE, EU_HALT, EU_REDIRECT, EU_DATA_START, EU_DATA_WAIT,
+        EU_MULDIV_START, EU_MULDIV_WAIT, EU_SHIFT_START, EU_SHIFT_WAIT, EU_INTA_REQ, EU_INTA_WAIT,
+        EU_OPERAND_ADDRESS, EU_LOADALL
+    } eu_state_t;
+    typedef enum logic [5:0] {
+        MEM_STORE, MEM_GPR, MEM_MOV_STORE, MEM_MOV_LOAD, MEM_SEG, MEM_MOVS_LOAD, MEM_MOVS_STORE, MEM_ALU_LOAD, MEM_ALU_STORE, MEM_CMP_IMMEDIATE,
+        MEM_MULDIV_LOAD, MEM_SHIFT_LOAD, MEM_SHIFT_STORE, MEM_PTR_OFFSET, MEM_PTR_SEG,
+        MEM_LODS, MEM_STOS, MEM_CMPS_SRC, MEM_CMPS_DST, MEM_SCAS,
+        MEM_NOT_LOAD, MEM_NEG_LOAD, MEM_XCHG_LOAD, MEM_XCHG_STORE,
+        STACK_PUSH, STACK_PUSH_LOAD, STACK_POP_GPR, STACK_POP_SEG, STACK_POP_FLAGS, STACK_POP_LOAD, STACK_POP_STORE,
+        STACK_PUSHA, STACK_POPA,
+        STACK_CALL_IP, STACK_CALL_CS, NEAR_CALL_LOAD, NEAR_JUMP_LOAD, STACK_RET, STACK_RETF_IP, STACK_RETF_CS,
+        INT_PUSH_FLAGS, INT_PUSH_CS, INT_PUSH_IP, INT_READ_IP, INT_READ_CS,
+        IRET_READ_IP, IRET_READ_CS, IRET_READ_FLAGS
+    } mem_op_t;
+    typedef enum logic [1:0] {PTR_LOAD, PTR_JUMP, PTR_CALL} pointer_action_t;
+    eu_state_t eu;
+    logic [2:0] clocks_left;
+    logic [15:0] gpr [0:7];
+    logic [15:0] segment [0:3];
+    logic [23:0] seg_base [0:3];
+    task automatic load_segment(input logic [1:0] which, input logic [15:0] value);
+        segment[which] <= value;
+        seg_base[which] <= {4'd0, value, 4'd0};
+    endtask
+    for (genvar i = 0; i < 8; i++) begin : gen_readback
+        assign register_image[16*i +: 16] = gpr[i];
+    end
+    assign al = gpr[AX][7:0];
+    assign cx = gpr[CX];
+    assign cs = segment[CS];
+    logic [15:0] branch_ip, branch_cs;
+    logic [23:0] branch_base;
+    mem_op_t mem_op;
+    pointer_action_t pointer_action;
+    logic [23:0] pop_base, string_base, pointer_base;
+    logic [15:0] pop_destination;
+    logic mem_write, mem_word;
+    logic [1:0] string_repeat;
+    logic [15:0] string_value;
+    logic [23:0] mem_address;
+    logic [15:0] mem_wdata, saved_next_ip, return_adjust;
+    logic [15:0] exchange_read;
+    logic [7:0] int_vector;
+    logic intr_q, intr_eligible, intr_shadow, inta_second, inta_second_tc;
+    wire [15:0] push_offset = gpr[SP] - 16'd2;
+    wire [15:0] pop_offset = gpr[SP] + 16'd2;
+    logic [15:0] pusha_sp;
+    logic [2:0] stack_multi_index;
+    wire [2:0] pusha_index = stack_multi_index + 3'd1;
+    wire [2:0] popa_index = stack_multi_index == BP ? BX : stack_multi_index - 3'd1;
+    logic [2:0] mem_dest, mem_alu_operation;
+    logic mem_alu_dest_memory;
+    logic [15:0] mem_alu_other;
+    logic [5:0] pending_alu_flags, pending_shift_mask;
+    logic [2:0] sh_operation;
+    logic sh_word, sh_mem;
+    logic [4:0] sh_count;
+    logic [15:0] sh_value, pointer_offset, pointer_next;
+    logic [1:0] pointer_segment;
+    wire sh_busy, sh_done;
+    wire [15:0] sh_result;
+    wire [5:0] sh_flags, sh_mask;
+    logic md_divide, md_word, md_signed, md_immediate;
+    logic [2:0] md_dest;
+    logic [15:0] md_value, md_factor;
+    wire md_busy, md_done, md_error, md_high;
+    wire [15:0] md_ax, md_dx;
+    wire data_request, data_write, data_done, data_busy, data_split;
+    wire [23:0] data_address;
+    wire [1:0] data_lanes;
+    wire [15:0] data_wdata, data_rdata;
+    wire [15:0] movs_step = flags[DF] ? (mem_word ? 16'hfffe : 16'hffff) :
+                                                 (mem_word ? 16'd2 : 16'd1);
+    logic refill_after_branch, first_after_refill;
+    logic [15:0] io_port, io_next_ip, io_value;
+    logic io_read, io_word, io_second;
+    logic [7:0] io_byte;
+
+    // The address unit has a hidden CS base on reset. A 17-bit cursor
+    // detects the segment limit before the visible 16-bit IP rolls over.
+    wire [23:0] base = seg_base[CS];
+    logic [16:0] fetch_ip;
+    logic [2:0] refill_clocks;
+    wire [1:0] refill_slots = refill_clocks[2:1];
+    logic [47:0] bytes_q;
+    logic [2:0] byte_count;
+    logic [3:0] partial_count;
+    logic [79:0] partial_bytes;
+    wire [79:0] candidate = partial_bytes | ({32'd0, bytes_q} << (8 * partial_count));
+    wire [3:0] candidate_count = 4'(byte_count) + partial_count;
+    // The instruction FIFO carries complete instruction bytes and length.
+    typedef struct packed {
+        logic [3:0] length;
+        logic [1:0] repeat_kind;
+        logic [1:0] segment_index;
+        logic segment_override;
+        logic [47:0] body;
+    } decoded_t;
+    decoded_t decoded [0:2];
+    logic [1:0] decoded_count;
+    logic halt_queued, transfer_queued;
+    wire stop_decode = halt_queued || transfer_queued;
+
+    wire accept, complete;
+    assign cycle_complete = complete;
+    wire code_done = complete && status == CODE;
+    wire io_done = eu == EU_IORW && complete && (status == IOR || status == IOW);
+    wire io_split = io_done && io_word && io_port[0] && !io_second;
+    // A split OUT can hand off the EU at the second Ts. The BIU
+    // retains its latched high byte through any remaining READY waits.
+    wire out_finish = eu == EU_IORW && !io_read &&
+                      (io_second ? phase == 1 : io_done && !io_split);
+    wire [2:0] fill = code_done ? (lanes == 2'b11 ? 3'd2 : 3'd1) : 3'd0;
+    wire decoded_t assembled;
+    wire decoded_bytes_ready, decode_halt, decode_transfer;
+    fes_286_decode decoder (
+        .bytes(candidate), .count(candidate_count), .size(assembled.length),
+        .body(assembled.body), .repeat_kind(assembled.repeat_kind),
+        .segment_index(assembled.segment_index), .segment_override(assembled.segment_override),
+        .complete(decoded_bytes_ready), .halt(decode_halt), .transfer(decode_transfer)
+    );
+
+    function automatic [23:0] linear(input logic [15:0] selector, offset);
+        return {4'd0, selector, 4'd0} + {8'd0, offset};
+    endfunction
+
+    function automatic [15:0] reg_value(input logic [2:0] r, input logic word_access);
+        if (word_access) return gpr[r];
+        return r[2] ? {8'd0, gpr[{1'b0, r[1:0]}][15:8]} : {8'd0, gpr[{1'b0, r[1:0]}][7:0]};
+    endfunction
+
+    task automatic write_reg(input logic [2:0] r, input logic word_access, input logic [15:0] value);
+        if (word_access) gpr[r] <= value;
+        else if (r[2]) gpr[{1'b0, r[1:0]}][15:8] <= value[7:0];
+        else gpr[{1'b0, r[1:0]}][7:0] <= value[7:0];
+    endtask
+
+    wire [47:0] insn = decoded[0].body;
+    wire [7:0] op = insn[7:0];
+    wire [1:0] mode = insn[15:14];
+    wire [2:0] reg_field = insn[13:11], rm = insn[10:8];
+    wire word_op = op[0];
+    wire direct = mode == 0 && rm == 6;
+    wire [2:0] disp_bytes = mode == 2 || direct ? 3'd2 : mode == 1 ? 3'd1 : 3'd0;
+    wire [15:0] disp = disp_bytes == 2 ? insn[31:16] :
+                       disp_bytes == 1 ? {{8{insn[23]}}, insn[23:16]} : 16'd0;
+    wire uses_bp = rm == 2 || rm == 3 || (rm == 6 && !direct);
+    logic [15:0] ea_base;
+    always_comb begin
+        case (rm)
+            0: ea_base = gpr[BX] + gpr[SI];
+            1: ea_base = gpr[BX] + gpr[DI];
+            2: ea_base = gpr[BP] + gpr[SI];
+            3: ea_base = gpr[BP] + gpr[DI];
+            4: ea_base = gpr[SI];
+            5: ea_base = gpr[DI];
+            6: ea_base = direct ? 16'd0 : gpr[BP];
+            7: ea_base = gpr[BX];
+        endcase
+    end
+    wire [15:0] ea_offset = ea_base + disp;
+    wire [23:0] ea_seg = seg_base[decoded[0].segment_override ? decoded[0].segment_index : uses_bp ? SS : DS];
+    wire [15:0] mov_imm = 16'(insn >> (8 * (3'd2 + disp_bytes)));
+    wire alu_group = op[7] && (op == 8'h80 || op == 8'h81 || op == 8'h83);
+    wire test_immediate = op[7:1] == 7'h7b && reg_field == 0;
+    wire negate = op[7:1] == 7'h7b && reg_field == 3;
+    wire alu_accumulate = op == 8'ha8 || op == 8'ha9 || (!op[7] && op[2]);
+    wire alu_mem_access = mode != 3 && !alu_accumulate;
+    wire alu_test = test_immediate || op inside {8'h84, 8'h85, 8'ha8, 8'ha9};
+    wire compact_incdec = op[7:4] == 4'h4;
+    wire grouped_incdec = op[7:1] == 7'h7f && reg_field < 2;
+    wire alu_incdec = compact_incdec || grouped_incdec;
+    wire alu_dest_rm = alu_group || alu_test || !op[1];
+    wire [2:0] alu_dest = compact_incdec ? op[2:0] : grouped_incdec ? rm :
+                         alu_accumulate ? AX : alu_dest_rm ? rm : reg_field;
+    wire [2:0] alu_op = alu_incdec ? ((compact_incdec ? op[3] : reg_field[0]) ? 3'd5 : 3'd0) :
+                       alu_test ? 3'd4 : alu_group ? reg_field : op[5:3];
+    wire [15:0] alu_immediate = alu_accumulate ? insn[23:8] :
+                                 op == 8'h83 ? {{8{mov_imm[7]}}, mov_imm[7:0]} : mov_imm;
+    wire [15:0] direct_alu_lhs = reg_value(alu_dest, word_op || compact_incdec);
+    wire [15:0] direct_alu_rhs = alu_incdec ? 16'd1 : (alu_accumulate || alu_group || test_immediate) ? alu_immediate :
+                                  reg_value(alu_dest_rm ? reg_field : rm, word_op);
+    logic mem_alu_test, mem_alu_preserve_carry, mem_direct_unary;
+    wire [4:0] effective_shift_count = op[7:4] == 4'hc ? mov_imm[4:0] :
+                                      op[1] ? cx[4:0] : 5'd1;
+    wire loop_taken = op[1:0] == 2'd3 ? cx == 0 :
+                      cx != 1 && (op[1] || flags[ZF] == op[0]);
+    logic condition;
+    always_comb begin
+        case (op[3:1])
+            0: condition = flags[OF];
+            1: condition = flags[CF];
+            2: condition = flags[ZF];
+            3: condition = flags[CF] || flags[ZF];
+            4: condition = flags[SF];
+            5: condition = flags[PF];
+            6: condition = flags[SF] ^ flags[OF];
+            7: condition = flags[ZF] || (flags[SF] ^ flags[OF]);
+        endcase
+    end
+    wire alu_from_mem = eu == EU_DATA_WAIT && (mem_op == MEM_ALU_LOAD || mem_op == MEM_CMP_IMMEDIATE);
+    wire negate_from_mem = eu == EU_DATA_WAIT && mem_op == MEM_NEG_LOAD;
+    wire cmp_string = eu == EU_DATA_WAIT && mem_op inside {MEM_CMPS_DST, MEM_SCAS};
+    wire active_negate = negate_from_mem || (!alu_from_mem && !cmp_string && negate);
+    wire [15:0] string_lhs = mem_op == MEM_SCAS ? gpr[AX] : string_value;
+    wire [2:0] active_alu_op = active_negate ? 3'd5 :
+                              cmp_string ? 3'd7 : alu_from_mem ? mem_alu_operation : alu_op;
+    wire [15:0] alu_result;
+    wire [5:0] alu_flags;
+    fes_286_alu alu (
+        .operation(active_alu_op), .word_access(alu_from_mem || cmp_string || negate_from_mem ? mem_word :
+                                               word_op || compact_incdec), .carry_in(flags[CF]),
+        .lhs(active_negate ? 16'd0 :
+             cmp_string ? string_lhs : alu_from_mem ? (mem_alu_dest_memory ? data_rdata : mem_alu_other) : direct_alu_lhs),
+        .rhs(negate_from_mem || cmp_string ? data_rdata :
+             alu_from_mem ? (mem_alu_dest_memory ? mem_alu_other : data_rdata) :
+             negate ? reg_value(rm, word_op) : direct_alu_rhs),
+        .result(alu_result), .flags(alu_flags)
+    );
+
+    task automatic commit_alu_flags(input logic [5:0] update);
+        {flags[OF], flags[SF], flags[ZF], flags[AF], flags[PF], flags[CF]} <= update;
+    endtask
+    task automatic commit_masked(input logic [5:0] update, mask);
+        {flags[OF], flags[SF], flags[ZF], flags[AF], flags[PF], flags[CF]} <=
+            ({flags[OF], flags[SF], flags[ZF], flags[AF], flags[PF], flags[CF]} & ~mask) |
+            (update & mask);
+    endtask
+
+    wire [23:0] source_segment = seg_base[decoded[0].segment_override ? decoded[0].segment_index : DS];
+    wire cold_ready = refill_slots == 2'd3;
+    wire instruction_boundary = clocks_left == 0 && (eu == EU_IDLE || out_finish);
+    // REP checks INTR before the next iteration. Wait for the final
+    // byte of the final operand, then commit the completed iteration's
+    // index, count and flags even when the interrupt wins the next bus
+    // slot. IP still points to the first prefix until finish_memory().
+    wire repeat_more = string_repeat != 0 && cx != 1 &&
+                       (!cmp_string || alu_flags[3] == string_repeat[0]);
+    wire repeat_boundary = eu == EU_DATA_WAIT && data_done && repeat_more &&
+                           mem_op inside {MEM_MOVS_STORE, MEM_LODS, MEM_STOS, MEM_CMPS_DST, MEM_SCAS};
+    wire intr_pending = (instruction_boundary || repeat_boundary) &&
+                        intr_eligible && !intr_shadow && flags[IF_BIT] && !unsupported;
+    wire take_intr = intr_pending && (!data_busy || repeat_boundary);
+    wire dispatch = instruction_boundary && !intr_pending && cold_ready &&
+                    decoded_count != 0 && !unsupported && !halted;
+    wire [15:0] dispatch_ip = out_finish ? io_next_ip : ip;
+    wire [15:0] next_ip = dispatch_ip + 16'(decoded[0].length);
+    wire decode = decoded_bytes_ready && (decoded_count < 3 || dispatch) &&
+                  !stop_decode && !unsupported && !halted;
+    // Let the decoder retain the existing partial instruction before
+    // the incoming read fills the queue, so the bus can accept the next word.
+    wire collect_partial = (4'(byte_count) + 4'(fill)) >= 5 && !decoded_bytes_ready &&
+                           !stop_decode && !unsupported && !halted;
+    wire [2:0] consume = decode ? 3'(assembled.length - partial_count) : collect_partial ? byte_count : 3'd0;
+    wire [2:0] retained = byte_count - consume;
+    wire [3:0] next_byte_count = {1'b0, retained} + {1'b0, fill};
+    wire [47:0] remaining_bytes = bytes_q >> (8 * consume);
+
+    // Advance the fetch cursor on Ts admission, so the next fetch can start
+    // at the end of Tc. Include any in-flight response in the reservation.
+    // LOADALL can give CS an odd physical base. Select lanes by the
+    // physical address while keeping the segment limit relative to IP.
+    function automatic [1:0] code_lanes(input logic base_odd, input logic [15:0] offset);
+        if (base_odd ^ offset[0]) return 2'b10;
+        return offset == 16'hffff ? 2'b01 : 2'b11;
+    endfunction
+    wire [1:0] fetch_lanes = code_lanes(base[0], fetch_ip[15:0]);
+    wire [1:0] restart_lanes = code_lanes(branch_base[0], branch_ip);
+    wire one_byte = fetch_lanes != 2'b11;
+    wire [15:0] fetch_data = lanes == 2'b11 ? rdata :
+                             lanes[0] ? {8'd0, rdata[7:0]} : {8'd0, rdata[15:8]};
+    // The Harris direct CMP immediate traces leave a Ti at the address
+    // handoff if a prefetch completes on that edge.
+    wire cmp_prefetch_hold = eu == EU_OPERAND_ADDRESS && mem_op == MEM_CMP_IMMEDIATE &&
+                            clocks_left == 2 && code_done;
+    // Intel 80286 PRM: add one clock for base + index + displacement.
+    // In the Harris 88h-8Bh traces the segment prefix costs one clock.
+    // On refill either displacement width takes another word, with a
+    // one-clock pause before prefetch for an unprefixed 8-bit displacement.
+    wire indexed_disp = !rm[2] && (mode == 1 || mode == 2);
+    // If the instruction needs the third fetch word, the decoder has
+    // already spent the prefix clock waiting for the displacement.
+    wire mov_prefix_wait = decoded[0].segment_override &&
+                           !(first_after_refill && decoded[0].length > 4);
+    wire [2:0] mov_prefix_clocks = {2'd0, mov_prefix_wait};
+    wire [2:0] mov_address_clocks = {1'b0, first_after_refill && disp_bytes != 0, indexed_disp}
+                                    + mov_prefix_clocks;
+    logic mov_fetch_hold;
+    // A code descriptor installed by LOADALL is readable but not
+    // writable. Stop before issuing even the read half of a modifying
+    // access. A normal real-mode far transfer reloads writable CS.
+    logic cs_read_only;
+    wire code_override = decoded[0].segment_override && decoded[0].segment_index == CS;
+    wire modifies_rm = (op inside {8'h86, 8'h87, 8'h88, 8'h89, 8'h8c, 8'h8f, 8'hc6, 8'hc7}) ||
+                       (op[7:1] == 7'h7b && reg_field inside {2,3}) || grouped_incdec ||
+                       ((op inside {8'hc0,8'hc1,8'hd0,8'hd1,8'hd2,8'hd3}) && effective_shift_count != 0) ||
+                       ((op[7:6] == 0 && op[2:1] == 0 || alu_group) && alu_op != 7);
+    wire blocked_cs_write = cs_read_only && code_override &&
+                            (op inside {8'ha2,8'ha3} || (mode != 3 && modifies_rm));
+
+    wire loadall = eu == EU_LOADALL;
+    wire loadall_start = dispatch && insn[15:0] == 16'h050f && decoded[0].repeat_kind == 0;
+    wire load_request, load_finish, load_invalid;
+    wire [23:0] load_address;
+    wire [15:0] load_flags, load_ip;
+    wire [7:0][15:0] load_gpr;
+    wire [3:0][15:0] load_selector;
+    wire [3:0][23:0] load_base;
+    fes_286_loadall state_load (
+        .clk(clk), .reset(reset), .enable(enable), .start(loadall_start),
+        .admitted(accept && load_request), .completed(complete && status == MEMR),
+        .stretched((phase == 2 && !ready) || (hlda && load_request)), .rdata(rdata),
+        .request(load_request), .address(load_address), .finish(load_finish), .invalid(load_invalid),
+        .flags(load_flags), .ip(load_ip), .gpr(load_gpr), .selector(load_selector), .seg_base(load_base)
+    );
+    // Intel 80286 datasheet, Instruction Fetching. Once the IU queues
+    // a transfer, don't consume any more bytes from the six-byte FIFO.
+    // Complete the initial refill burst (Harris cold Jcc has a fourth
+    // fetch at T6), then hold sequential requests until resolution.
+    wire fetch = !(transfer_queued && cold_ready) &&
+                 !loadall && !loadall_start && !halted && !unsupported && !take_intr &&
+                 !cmp_prefetch_hold && !mov_fetch_hold &&
+                 eu != EU_INTA_REQ && eu != EU_INTA_WAIT && !fetch_ip[16] &&
+                 next_byte_count + (one_byte ? 4'd1 : 4'd2) <= 4'd6 &&
+                 !(refill_after_branch && halt_queued &&
+                   (cold_ready || (refill_slots == 2 && code_done)));
+    // The captured MOV stores and direct INC/DEC overlap the final write with
+    // the following instruction. An odd operand can retire as its second
+    // byte enters Ts. The aligned write leaves one more execution clock.
+    // The operand latch retains the actual write through READY, independent
+    // of the instruction boundary, and inhibits interrupt entry until done.
+    wire unary_store = mem_op == MEM_ALU_STORE && mem_direct_unary;
+    wire write_retire = (unary_store || mem_op == MEM_MOV_STORE) &&
+                        ((mem_word && mem_address[0]) ?
+                         accept && data_request && data_write && data_lanes == 2'b01 :
+                         phase == 2'd1 && status == MEMW);
+    wire out_in = (eu == EU_DELAY && clocks_left == 1) || io_split;
+    wire halt_status = eu == EU_HALT;
+    // Intel, 80286 PRM, Jcond and JMP short: 7 + target bytes.
+    // With a queued branch the dispatch and redirect take two clocks,
+    // then six for the first target byte. The target's own refill and
+    // decode account for longer instructions. The Harris cold branch
+    // needs two more clocks (first target Ts at T10), as on fall-through.
+    wire [2:0] short_redirect = first_after_refill ? 3'd3 : 3'd1;
+    // For register-only instructions the first execution clock is
+    // dispatch itself. After a refill, allow one more clock per body
+    // byte beyond the first. Harris 41/49 and FF C1/C9 separate the
+    // encodings of the same operation. B0 and B9 extend this to 3 bytes.
+    function automatic [2:0] register_delay(input logic [2:0] execution, body_bytes);
+        return (execution - 3'd1) + (first_after_refill ? body_bytes - 3'd1 : 3'd0);
+    endfunction
+    wire restart = eu == EU_REDIRECT && clocks_left == 1;
+    wire inta_request = eu == EU_INTA_REQ && clocks_left == 1;
+    wire select_fetch = !load_request && !halt_status && !inta_request && !out_in && !data_request;
+    wire [3:0] req_status = load_request ? MEMR : halt_status ? HALT : inta_request ? INTA : out_in ? (io_read ? IOR : IOW) :
+                            data_request ? (data_write ? MEMW : MEMR) : CODE;
+    // The local address pins carry FFFFh + 1 into A16. The AT I/O
+    // decoder independently selects the low sixteen bits of the port.
+    wire [16:0] io_address = {1'b0, io_port} + 17'(io_split);
+    wire [23:0] req_address = load_request ? load_address : halt_status ? 24'd2 : inta_request ? 24'd0 : out_in ? {7'd0, io_address} :
+                             data_request ? data_address :
+                             restart ? branch_base + {8'd0, branch_ip} :
+                             base + {8'd0, fetch_ip[15:0]};
+    // INTA has no driven address. The normalized lane tag says whether
+    // the board should supply a vector, which arrives on D7:D0 only.
+    wire [1:0] req_lanes = load_request ? 2'b11 : halt_status ? 2'b00 : inta_request ? {1'b0, inta_second} : out_in ? (io_split ? 2'b01 :
+                          io_port[0] ? 2'b10 : io_word ? 2'b11 : 2'b01) :
+                          data_request ? data_lanes :
+                          restart ? restart_lanes : fetch_lanes;
+    wire [15:0] req_wdata = io_split ? {8'd0, gpr[AX][15:8]} : io_port[0] ? {al, 8'd0} :
+                           io_word ? gpr[AX] : {8'd0, al};
+
+    fes_286_data operand (
+        .clk(clk), .reset(reset), .enable(enable), .start(eu == EU_DATA_START), .write(mem_write),
+        .word_access(mem_word), .linear(mem_address), .store_data(mem_wdata),
+        .busy(data_busy), .done(data_done), .split(data_split), .load_data(data_rdata),
+        .request(data_request), .req_write(data_write), .req_address(data_address),
+        .req_lanes(data_lanes), .req_wdata(data_wdata),
+        .admitted(accept && data_request), .cycle_done(complete && (status == MEMR || status == MEMW)),
+        .bus_rdata(rdata)
+    );
+
+    task automatic continue_memory(
+        input mem_op_t operation, input logic write, word_access,
+        input logic [23:0] operand_base, input logic [15:0] offset, value
+    );
+        // A 286 word at offset FFFF faults instead of wrapping to offset 0.
+        // This slice stops before the bus operation until #GP/#SS are implemented.
+        if (word_access && offset == 16'hffff) unsupported <= 1;
+        else begin
+            mem_op <= operation;
+            mem_write <= write;
+            mem_word <= word_access;
+            mem_address <= operand_base + {8'd0, offset};
+            mem_wdata <= value;
+            eu <= EU_DATA_START;
+        end
+    endtask
+
+    task automatic access_memory(
+        input mem_op_t operation, input logic write, word_access,
+        input logic [23:0] operand_base, input logic [15:0] offset, value, input logic [2:0] dest
+    );
+        continue_memory(operation, write, word_access, operand_base, offset, value);
+        mem_dest <= dest;
+        saved_next_ip <= next_ip;
+    endtask
+
+    task automatic finish_memory();
+        ip <= saved_next_ip;
+        eu <= EU_IDLE;
+    endtask
+
+    task automatic start_call(
+        input logic far_call, input logic [15:0] offset, selector,
+        input logic [23:0] code_base, input logic [15:0] return_ip
+    );
+        branch_ip <= offset;
+        branch_cs <= selector;
+        branch_base <= code_base;
+        saved_next_ip <= return_ip;
+        continue_memory(far_call ? STACK_CALL_CS : STACK_CALL_IP, 1, 1, seg_base[SS],
+                        push_offset, far_call ? segment[CS] : return_ip);
+    endtask
+
+    task automatic redirect_to(
+        input logic [15:0] offset, selector, input logic [23:0] code_base, input logic [2:0] delay_clocks
+    );
+        branch_ip <= offset;
+        branch_cs <= selector;
+        branch_base <= code_base;
+        clocks_left <= delay_clocks;
+        eu <= EU_REDIRECT;
+    endtask
+
+    function automatic [15:0] loaded_flags(input logic [15:0] value);
+        return (value & 16'h7fd5) | 16'h0002;
+    endfunction
+
+    fes_286_muldiv muldiv (
+        .clk(clk), .reset(reset), .enable(enable), .start(eu == EU_MULDIV_START), .divide(md_divide),
+        .word_access(md_word), .signed_operands(md_signed),
+        .ax_in(md_immediate ? md_factor : gpr[AX]), .dx_in(gpr[DX]), .operand(md_value),
+        .busy(md_busy), .done(md_done), .divide_error(md_error), .mul_high(md_high),
+        .ax_out(md_ax), .dx_out(md_dx)
+    );
+
+    fes_286_shift shifter (
+        .clk(clk), .reset(reset), .enable(enable), .start(eu == EU_SHIFT_START),
+        .word_access(sh_word), .carry_in(flags[CF]), .operation(sh_operation), .count(sh_count),
+        .operand(sh_value), .busy(sh_busy), .done(sh_done), .result(sh_result),
+        .flags(sh_flags), .flag_mask(sh_mask)
+    );
+
+    // Harris 80C286 fig. 29 and Local Bus Usage Priorities. The second
+    // byte of an odd word (memory or I/O) takes precedence over HOLD.
+    wire inta_pair = inta_second && (eu == EU_INTA_REQ || eu == EU_INTA_WAIT);
+    // A memory XCHG implicitly locks the bus, including both beats of
+    // either odd operand. A pending HOLD can win before the first read
+    // or at the boundary completing the final write.
+    logic exchange_lock;
+    wire exchange_end = mem_op == MEM_XCHG_STORE && data_done;
+    logic hold_sample, hold_pending;
+    wire relinquish = hlda || (hold_sample && !inta_pair && !io_split && !data_split &&
+                               (!exchange_lock || exchange_end));
+    always_ff @(posedge clk) begin
+        if (reset || exchange_end) exchange_lock <= 0;
+        else if (accept && data_request && mem_op == MEM_XCHG_LOAD) exchange_lock <= 1;
+    end
+    // Intel 210760-002 figs. 3-63..65. From the first sampling edge,
+    // allow two BCLKs to enter Th and one to drop HLDA. The last Tc
+    // must pass through Ti. Keep the final Th after HLDA falls clear
+    // of Ts. Only the bus stops, the IU and EU can use queued bytes.
+    assign grantable = hold_sample && hold_pending && phase == 0 && !inta_pair && !exchange_lock;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            hold_sample <= 0;
+            hold_pending <= 0;
+            hlda <= 0;
+        end else if (enable) begin
+            hold_sample <= hold;
+            hold_pending <= hold_sample;
+            hlda <= grantable;
+        end
+    end
+    wire bus_request = load_request || halt_status || out_in || restart ||
+                       inta_request || data_request || fetch;
+    fes_286_bus bus (
+        .clk(clk), .reset(reset), .enable(enable),
+        .request(bus_request && !relinquish),
+        .accept(accept), .req_status(req_status), .req_address(req_address),
+        .req_lanes(req_lanes), .req_wdata(data_request ? data_wdata : req_status == IOW ? req_wdata : 16'd0),
+        // Intel specifies at least two Tc clocks for the vector cycle.
+        .ready(ready && !(status == INTA && inta_second && !inta_second_tc)), .complete(complete), .phase(phase),
+        .status(status), .address(address), .lanes(lanes), .wdata(wdata)
+    );
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            fetch_ip <= replay ? {1'b0, replay_ip} : 17'h0fff0;
+            ip <= replay ? replay_ip : 16'hfff0;
+            for (int i = 0; i < 8; i++) gpr[i] <= replay ? replay_gpr[16*i +: 16] : 16'd0;
+            load_segment(ES, replay ? replay_es : 16'd0);
+            load_segment(SS, replay ? replay_ss : 16'd0);
+            load_segment(DS, replay ? replay_ds : 16'd0);
+            segment[CS] <= replay ? replay_cs : 16'hf000;
+            seg_base[CS] <= replay ? {4'd0, replay_cs, 4'd0} : 24'hff0000;
+            flags <= replay ? loaded_flags(replay_flags) : 16'h0002;
+            branch_cs <= 0;
+            branch_base <= 0;
+            mem_op <= MEM_STORE;
+            mov_fetch_hold <= 0;
+            pop_base <= 0;
+            pop_destination <= 0;
+            pusha_sp <= 0;
+            stack_multi_index <= 0;
+            mem_write <= 0;
+            mem_word <= 0;
+            mem_address <= 0;
+            mem_wdata <= 0;
+            exchange_read <= 0;
+            mem_dest <= 0;
+            mem_alu_operation <= 0;
+            mem_alu_preserve_carry <= 0;
+            mem_direct_unary <= 0;
+            mem_alu_dest_memory <= 0;
+            mem_alu_test <= 0;
+            pending_shift_mask <= 0;
+            sh_operation <= 0;
+            sh_word <= 0;
+            sh_mem <= 0;
+            sh_count <= 0;
+            sh_value <= 0;
+            pointer_base <= 0;
+            pointer_offset <= 0;
+            pointer_next <= 0;
+            pointer_segment <= ES;
+            mem_alu_other <= 0;
+            pending_alu_flags <= 0;
+            md_divide <= 0;
+            md_word <= 0;
+            md_signed <= 0;
+            md_immediate <= 0;
+            md_dest <= 0;
+            md_factor <= 0;
+            md_value <= 0;
+            string_repeat <= 0;
+            string_base <= 0;
+            string_value <= 0;
+            pointer_action <= PTR_LOAD;
+            saved_next_ip <= 0;
+            return_adjust <= 0;
+            int_vector <= 0;
+            intr_q <= 0;
+            intr_eligible <= 0;
+            intr_shadow <= 0;
+            inta_second <= 0;
+            inta_second_tc <= 0;
+            branch_ip <= 0;
+            refill_after_branch <= 0;
+            first_after_refill <= 1;
+            cs_read_only <= 0;
+            refill_clocks <= 0;
+            bytes_q <= 0;
+            byte_count <= 0;
+            partial_count <= 0;
+            partial_bytes <= 0;
+            decoded_count <= 0;
+            halt_queued <= 0;
+            transfer_queued <= 0;
+            for (int i = 0; i < 3; i++) decoded[i] <= 0;
+            clocks_left <= 0;
+            io_port <= 0;
+            io_next_ip <= 0;
+            io_value <= 0;
+            io_read <= 0;
+            io_word <= 0;
+            io_second <= 0;
+            io_byte <= 0;
+            halted <= 0;
+            unsupported <= 0;
+            eu <= EU_IDLE;
+        end else if (enable) begin
+            intr_q <= intr;
+            intr_eligible <= intr_q && intr;
+            mov_fetch_hold <= 0;
+            if (accept && select_fetch)
+                fetch_ip <= fetch_ip + (one_byte ? 17'd1 : 17'd2);
+            // The first three fetch slots set the earliest dispatch.
+            // At the CS limit the BIU leaves the bus idle, but the IU
+            // still takes the two clocks of each suppressed slot. Harris
+            // LOOP 3424 and JE 2512 both redirect to FFFC and show this.
+            if (!cold_ready) begin
+                if (code_done)
+                    refill_clocks <= refill_clocks + 3'd2;
+                else if (fetch_ip[16] && phase == 0)
+                    refill_clocks <= refill_clocks + 3'd1;
+            end
+
+            byte_count <= next_byte_count[2:0];
+            if (code_done)
+                bytes_q <= remaining_bytes |
+                           ({32'd0, fetch_data} << (8 * retained));
+            else
+                bytes_q <= remaining_bytes;
+
+            if (dispatch) begin
+                decoded[0] <= decoded[1];
+                decoded[1] <= decoded[2];
+            end
+            if (decode) begin
+                decoded[decoded_count - 2'(dispatch)] <= assembled;
+                partial_count <= 0;
+                partial_bytes <= 0;
+                if (decode_halt) halt_queued <= 1;
+                if (decode_transfer) transfer_queued <= 1;
+            end else if (collect_partial) begin
+                partial_count <= candidate_count;
+                partial_bytes <= candidate;
+            end
+            decoded_count <= decoded_count + 2'(decode) - 2'(dispatch);
+
+            case (eu)
+                EU_LOADALL: if (load_finish) begin
+                    if (load_invalid) unsupported <= 1;
+                    else begin
+                        for (int i = 0; i < 8; i++) gpr[i] <= load_gpr[i];
+                        for (int i = 0; i < 4; i++) begin
+                            segment[i] <= load_selector[i];
+                            seg_base[i] <= load_base[i];
+                        end
+                        ip <= load_ip;
+                        cs_read_only <= 1;
+                        // Real-mode LOADALL also clears the upper nibble.
+                        flags <= loaded_flags(load_flags) & 16'h0fff;
+                        redirect_to(load_ip, load_selector[CS], load_base[CS], 1);
+                    end
+                end
+                EU_REDIRECT:
+                    if (clocks_left > 1) clocks_left <= clocks_left - 1'd1;
+                    else if (accept) begin
+                        // Ts already carries the target, so cancel the
+                        // sequential response and both queues on this edge.
+                        fetch_ip <= {1'b0, branch_ip} + (restart_lanes == 2'b11 ? 17'd2 : 17'd1);
+                        ip <= branch_ip;
+                        seg_base[CS] <= branch_base;
+                        segment[CS] <= branch_cs;
+                        bytes_q <= 0;
+                        byte_count <= 0;
+                        partial_count <= 0;
+                        partial_bytes <= 0;
+                        decoded_count <= 0;
+                        halt_queued <= 0;
+                        transfer_queued <= 0;
+                        refill_clocks <= 0;
+                        refill_after_branch <= 1;
+                        first_after_refill <= 1;
+                        clocks_left <= 0;
+                        eu <= EU_IDLE;
+                    end
+                EU_DELAY:
+                    if (clocks_left > 1) clocks_left <= clocks_left - 1'd1;
+                    else if (accept) begin
+                        clocks_left <= 0;
+                        eu <= EU_IORW;
+                    end
+                EU_IORW: if (out_finish) begin
+                    ip <= io_next_ip;
+                    eu <= EU_IDLE;
+                end else if (io_done) begin
+                    if (io_split) begin
+                        io_byte <= rdata[15:8];
+                        io_second <= 1;
+                    end else begin
+                        io_value <= io_second ? {rdata[7:0], io_byte} :
+                                    io_word ? rdata : {8'd0, lanes[1] ? rdata[15:8] : rdata[7:0]};
+                        // Bus sampling and accumulator commit occupy separate clocks.
+                        eu <= EU_IN_STORE;
+                    end
+                end
+                EU_IN_STORE: begin
+                    write_reg(AX, io_word, io_value);
+                    ip <= io_next_ip;
+                    eu <= EU_IDLE;
+                end
+                EU_OPERAND_ADDRESS: begin
+                    clocks_left <= clocks_left - 1'd1;
+                    if (clocks_left == 1) eu <= EU_DATA_START;
+                end
+                EU_DATA_START: if (!data_busy) eu <= EU_DATA_WAIT;
+                EU_DATA_WAIT: if (write_retire) begin
+                    if (unary_store) commit_masked(pending_alu_flags, 6'b111110);
+                    finish_memory();
+                end else if (data_done) begin
+                    if (mem_op inside {STACK_CALL_CS, STACK_RETF_CS, INT_READ_CS, IRET_READ_CS} ||
+                        (mem_op == MEM_PTR_SEG && pointer_action == PTR_JUMP)) cs_read_only <= 0;
+                    case (mem_op)
+                        MEM_STORE: finish_memory();
+                        MEM_GPR, MEM_MOV_LOAD: begin
+                            if (mem_op == MEM_MOV_LOAD) clocks_left <= 1;
+                            write_reg(mem_dest, mem_word, data_rdata);
+                            finish_memory();
+                        end
+                        MEM_SEG: begin
+                            load_segment(mem_dest[1:0], data_rdata);
+                            finish_memory();
+                        end
+                        MEM_MOVS_LOAD:
+                            continue_memory(MEM_MOVS_STORE, 1, mem_word, seg_base[ES], gpr[DI], data_rdata);
+                        MEM_MOVS_STORE: begin
+                            gpr[DI] <= gpr[DI] + movs_step;
+                            gpr[SI] <= gpr[SI] + movs_step;
+                            if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
+                            if (!repeat_more) finish_memory();
+                            else if (!take_intr)
+                                continue_memory(MEM_MOVS_LOAD, 0, mem_word, string_base, gpr[SI] + movs_step, 0);
+                        end
+                        MEM_ALU_LOAD: begin
+                            if (mem_alu_operation != 7 && !mem_alu_test && mem_alu_dest_memory) begin
+                                // Preserve the resolved operand address from the read.
+                                mem_op <= MEM_ALU_STORE;
+                                mem_write <= 1;
+                                mem_wdata <= alu_result;
+                                pending_alu_flags <= alu_flags;
+                                eu <= EU_DATA_START;
+                            end else begin
+                                if (mem_alu_operation != 7 && !mem_alu_test) write_reg(mem_dest, mem_word, alu_result);
+                                commit_alu_flags(alu_flags);
+                                finish_memory();
+                            end
+                        end
+                        MEM_CMP_IMMEDIATE: begin
+                            commit_alu_flags(alu_flags);
+                            finish_memory();
+                            clocks_left <= 2;
+                        end
+                        MEM_ALU_STORE: begin
+                            commit_masked(pending_alu_flags, {5'b11111, !mem_alu_preserve_carry});
+                            finish_memory();
+                        end
+                        MEM_NOT_LOAD: begin
+                            mem_op <= MEM_STORE;
+                            mem_write <= 1;
+                            mem_wdata <= ~data_rdata;
+                            eu <= EU_DATA_START;
+                        end
+                        MEM_NEG_LOAD: begin
+                            mem_op <= MEM_ALU_STORE;
+                            mem_write <= 1;
+                            mem_wdata <= alu_result;
+                            pending_alu_flags <= alu_flags;
+                            mem_alu_preserve_carry <= 0;
+                            eu <= EU_DATA_START;
+                        end
+                        MEM_XCHG_LOAD: begin
+                            exchange_read <= data_rdata;
+                            mem_op <= MEM_XCHG_STORE;
+                            mem_write <= 1;
+                            eu <= EU_DATA_START;
+                        end
+                        MEM_XCHG_STORE: begin
+                            write_reg(mem_dest, mem_word, exchange_read);
+                            finish_memory();
+                        end
+                        MEM_MULDIV_LOAD: begin
+                            md_value <= data_rdata;
+                            eu <= EU_MULDIV_START;
+                        end
+                        MEM_SHIFT_LOAD: begin
+                            sh_value <= data_rdata;
+                            eu <= EU_SHIFT_START;
+                        end
+                        MEM_SHIFT_STORE: begin
+                            commit_masked(pending_alu_flags, pending_shift_mask);
+                            finish_memory();
+                        end
+                        MEM_PTR_OFFSET: begin
+                            pointer_offset <= data_rdata;
+                            continue_memory(MEM_PTR_SEG, 0, 1, pointer_base, pointer_next, 0);
+                        end
+                        MEM_PTR_SEG: case (pointer_action)
+                            PTR_JUMP: redirect_to(pointer_offset, data_rdata, linear(data_rdata, 0), 1);
+                            PTR_CALL: start_call(1, pointer_offset, data_rdata, linear(data_rdata, 0), saved_next_ip);
+                            default: begin
+                                load_segment(pointer_segment, data_rdata);
+                                write_reg(mem_dest, 1, pointer_offset);
+                                finish_memory();
+                            end
+                        endcase
+                        MEM_LODS: begin
+                            write_reg(AX, mem_word, data_rdata);
+                            gpr[SI] <= gpr[SI] + movs_step;
+                            if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
+                            if (!repeat_more) finish_memory();
+                            else if (!take_intr)
+                                continue_memory(MEM_LODS, 0, mem_word, string_base, gpr[SI] + movs_step, 0);
+                        end
+                        MEM_STOS: begin
+                            gpr[DI] <= gpr[DI] + movs_step;
+                            if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
+                            if (!repeat_more) finish_memory();
+                            else if (!take_intr)
+                                continue_memory(MEM_STOS, 1, mem_word, seg_base[ES], gpr[DI] + movs_step, gpr[AX]);
+                        end
+                        MEM_CMPS_SRC: begin
+                            string_value <= data_rdata;
+                            continue_memory(MEM_CMPS_DST, 0, mem_word, seg_base[ES], gpr[DI], 0);
+                        end
+                        MEM_CMPS_DST, MEM_SCAS: begin
+                            commit_alu_flags(alu_flags);
+                            if (mem_op == MEM_CMPS_DST) gpr[SI] <= gpr[SI] + movs_step;
+                            gpr[DI] <= gpr[DI] + movs_step;
+                            if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
+                            if (!repeat_more) finish_memory();
+                            else if (!take_intr) begin
+                                if (mem_op == MEM_SCAS)
+                                    continue_memory(MEM_SCAS, 0, mem_word, seg_base[ES], gpr[DI] + movs_step, 0);
+                                else
+                                    continue_memory(MEM_CMPS_SRC, 0, mem_word, string_base, gpr[SI] + movs_step, 0);
+                            end
+                        end
+                        STACK_PUSH: begin
+                            gpr[SP] <= push_offset;
+                            finish_memory();
+                        end
+                        STACK_PUSH_LOAD:
+                            continue_memory(STACK_PUSH, 1, 1, seg_base[SS], push_offset, data_rdata);
+                        STACK_POP_LOAD:
+                            continue_memory(STACK_POP_STORE, 1, 1, pop_base, pop_destination, data_rdata);
+                        STACK_POP_STORE: begin
+                            gpr[SP] <= pop_offset;
+                            finish_memory();
+                        end
+                        STACK_PUSHA: begin
+                            gpr[SP] <= push_offset;
+                            if (stack_multi_index == DI) finish_memory();
+                            else begin
+                                stack_multi_index <= pusha_index;
+                                continue_memory(STACK_PUSHA, 1, 1, seg_base[SS], push_offset - 16'd2,
+                                                pusha_index == SP ? pusha_sp : gpr[pusha_index]);
+                            end
+                        end
+                        STACK_POPA: begin
+                            // The saved SP slot is skipped. SP follows the
+                            // stack, not the value saved in that slot.
+                            write_reg(stack_multi_index, 1, data_rdata);
+                            gpr[SP] <= pop_offset + (stack_multi_index == BP ? 16'd2 : 16'd0);
+                            if (stack_multi_index == AX) finish_memory();
+                            else begin
+                                stack_multi_index <= popa_index;
+                                continue_memory(STACK_POPA, 0, 1, seg_base[SS],
+                                                pop_offset + (stack_multi_index == BP ? 16'd2 : 16'd0), 0);
+                            end
+                        end
+                        STACK_POP_GPR, STACK_POP_SEG, STACK_POP_FLAGS: begin
+                            gpr[SP] <= pop_offset;
+                            case (mem_op)
+                                STACK_POP_GPR: write_reg(mem_dest, 1, data_rdata);
+                                STACK_POP_SEG: load_segment(mem_dest[1:0], data_rdata);
+                                default: flags <= loaded_flags(data_rdata);
+                            endcase
+                            finish_memory();
+                        end
+                        NEAR_CALL_LOAD: start_call(0, data_rdata, segment[CS], base, saved_next_ip);
+                        NEAR_JUMP_LOAD: redirect_to(data_rdata, segment[CS], base, 1);
+                        STACK_CALL_CS: begin
+                            gpr[SP] <= push_offset;
+                            continue_memory(STACK_CALL_IP, 1, 1, seg_base[SS], push_offset - 16'd2, saved_next_ip);
+                        end
+                        STACK_CALL_IP: begin
+                            gpr[SP] <= push_offset;
+                            redirect_to(branch_ip, branch_cs, branch_base, 1);
+                        end
+                        STACK_RET: begin
+                            gpr[SP] <= pop_offset + return_adjust;
+                            redirect_to(data_rdata, segment[CS], base, 1);
+                        end
+                        STACK_RETF_IP: begin
+                            gpr[SP] <= pop_offset;
+                            branch_ip <= data_rdata;
+                            continue_memory(STACK_RETF_CS, 0, 1, seg_base[SS], pop_offset, 0);
+                        end
+                        STACK_RETF_CS: begin
+                            gpr[SP] <= pop_offset + return_adjust;
+                            redirect_to(branch_ip, data_rdata, linear(data_rdata, 0), 1);
+                        end
+                        INT_PUSH_FLAGS: begin
+                            gpr[SP] <= push_offset;
+                            flags[IF_BIT] <= 0;
+                            flags[TF] <= 0;
+                            continue_memory(INT_PUSH_CS, 1, 1, seg_base[SS], push_offset - 16'd2, segment[CS]);
+                        end
+                        INT_PUSH_CS: begin
+                            gpr[SP] <= push_offset;
+                            continue_memory(INT_PUSH_IP, 1, 1, seg_base[SS], push_offset - 16'd2, saved_next_ip);
+                        end
+                        INT_PUSH_IP: begin
+                            gpr[SP] <= push_offset;
+                            continue_memory(INT_READ_IP, 0, 1, 0, {6'd0, int_vector, 2'b00}, 0);
+                        end
+                        INT_READ_IP: begin
+                            branch_ip <= data_rdata;
+                            continue_memory(INT_READ_CS, 0, 1, 0, {6'd0, int_vector, 2'b10}, 0);
+                        end
+                        INT_READ_CS: redirect_to(branch_ip, data_rdata, linear(data_rdata, 0), 1);
+                        IRET_READ_IP: begin
+                            gpr[SP] <= pop_offset;
+                            branch_ip <= data_rdata;
+                            continue_memory(IRET_READ_CS, 0, 1, seg_base[SS], pop_offset, 0);
+                        end
+                        IRET_READ_CS: begin
+                            gpr[SP] <= pop_offset;
+                            branch_cs <= data_rdata;
+                            branch_base <= linear(data_rdata, 0);
+                            continue_memory(IRET_READ_FLAGS, 0, 1, seg_base[SS], pop_offset, 0);
+                        end
+                        IRET_READ_FLAGS: begin
+                            gpr[SP] <= pop_offset;
+                            flags <= loaded_flags(data_rdata);
+                            redirect_to(branch_ip, branch_cs, branch_base, 1);
+                        end
+                        default: unsupported <= 1;
+                    endcase
+                end
+                EU_MULDIV_START: if (!md_busy) eu <= EU_MULDIV_WAIT;
+                EU_MULDIV_WAIT: if (md_done) begin
+                    if (md_error) begin
+                        // #DE stacks the faulting IP, not the following IP.
+                        // Leave AX/DX unchanged and enter the real-mode IVT path.
+                        int_vector <= 0;
+                        saved_next_ip <= ip;
+                        continue_memory(INT_PUSH_FLAGS, 1, 1, seg_base[SS], push_offset, flags);
+                    end else begin
+                        if (md_immediate) gpr[md_dest] <= md_ax;
+                        else begin
+                            gpr[AX] <= md_ax;
+                            if (md_word) gpr[DX] <= md_dx;
+                        end
+                        if (!md_divide) begin
+                            flags[CF] <= md_high;
+                            flags[OF] <= md_high;
+                        end
+                        finish_memory();
+                    end
+                end
+                EU_SHIFT_START: if (!sh_busy) eu <= EU_SHIFT_WAIT;
+                EU_SHIFT_WAIT: if (sh_done) begin
+                    if (sh_mem) begin
+                        mem_op <= MEM_SHIFT_STORE;
+                        mem_write <= 1;
+                        mem_wdata <= sh_result;
+                        pending_alu_flags <= sh_flags;
+                        pending_shift_mask <= sh_mask;
+                        eu <= EU_DATA_START;
+                    end else begin
+                        write_reg(mem_dest, sh_word, sh_result);
+                        commit_masked(sh_flags, sh_mask);
+                        finish_memory();
+                    end
+                end
+                EU_INTA_REQ:
+                    if (clocks_left > 1) clocks_left <= clocks_left - 1'd1;
+                    else if (accept) begin
+                        clocks_left <= 0;
+                        eu <= EU_INTA_WAIT;
+                    end
+                EU_INTA_WAIT: begin
+                    if (inta_second && phase == 2'd2) inta_second_tc <= 1;
+                    if (complete) begin
+                        if (!inta_second) begin
+                            // Three Ti clocks before the vector request.
+                            inta_second <= 1;
+                            clocks_left <= 3;
+                            eu <= EU_INTA_REQ;
+                        end else begin
+                            int_vector <= rdata[7:0];
+                            continue_memory(INT_PUSH_FLAGS, 1, 1, seg_base[SS], push_offset, flags);
+                        end
+                    end
+                end
+                EU_HALT: if (accept) begin
+                    halted <= 1;
+                    ip <= saved_next_ip;
+                    eu <= EU_IDLE;
+                end
+                default: if (clocks_left != 0) clocks_left <= clocks_left - 1'd1;
+            endcase
+
+            // Do not wait forever for an instruction straddling the CS
+            // limit. A pending transfer can still discard a speculative
+            // partial instruction, so wait until the EU and FIFO are idle.
+            if (eu == EU_IDLE && clocks_left == 0 && !take_intr && !halted &&
+                fetch_ip[16] && phase == 0 && decoded_count == 0 &&
+                candidate_count != 0 && !decoded_bytes_ready)
+                unsupported <= 1;
+
+            if (take_intr) begin
+                halted <= 0;
+                saved_next_ip <= dispatch_ip;
+                inta_second <= 0;
+                inta_second_tc <= 0;
+                clocks_left <= 1;
+                eu <= EU_INTA_REQ;
+            end else if (dispatch) begin
+                intr_shadow <= 0;
+                mem_direct_unary <= 0;
+                first_after_refill <= 0;
+                if (blocked_cs_write) unsupported <= 1;
+                else if (decoded[0].repeat_kind != 0 && !(op inside {8'ha4,8'ha5,8'ha6,8'ha7,8'haa,8'hab,8'hac,8'had,8'hae,8'haf}))
+                    unsupported <= 1;
+                else casez (op)
+                    8'h0f: if (loadall_start) eu <= EU_LOADALL;
+                           else unsupported <= 1;
+                    8'h90: begin ip <= next_ip; clocks_left <= register_delay(3, 1); end
+                    8'hb?: begin
+                        write_reg(op[2:0], op[3], insn[23:8]);
+                        ip <= next_ip;
+                        clocks_left <= register_delay(2, op[3] ? 3 : 2);
+                    end
+                    8'he4, 8'he5, 8'he6, 8'he7, 8'hec, 8'hed, 8'hee, 8'hef: begin
+                        io_port <= op[3] ? gpr[DX] : {8'd0, insn[15:8]};
+                        io_read <= !op[1];
+                        io_word <= word_op;
+                        io_second <= 0;
+                        io_next_ip <= next_ip;
+                        // After refill the single-byte DX forms reach Ts
+                        // at T8, immediate ports at T9. Queued costs agree.
+                        clocks_left <= first_after_refill && op[3] ? 1 : 2;
+                        eu <= EU_DELAY;
+                    end
+                    8'he0, 8'he1, 8'he2, 8'he3: begin
+                        if (op[1:0] != 2'd3) gpr[CX] <= cx - 1'd1;
+                        // Intel 210498-005 B-54 and B-70 give LOOPcc,
+                        // LOOP and JCXZ the same 8/4 clocks. As for Jcc,
+                        // a cold branch takes two more clocks to issue.
+                        if (loop_taken)
+                            redirect_to(next_ip + {{8{insn[15]}}, insn[15:8]}, segment[CS], base,
+                                        first_after_refill ? 4 : 2);
+                        else begin
+                            ip <= next_ip;
+                            transfer_queued <= 0;
+                            clocks_left <= first_after_refill ? 5 : 3;
+                        end
+                    end
+                    8'heb, 8'he9, 8'hea: begin
+                        if (op == 8'hea) cs_read_only <= 0;
+                        branch_ip <= op == 8'hea ? insn[23:8] :
+                                     next_ip + (op == 8'he9 ? insn[23:8] : {{8{insn[15]}}, insn[15:8]});
+                        branch_base <= op == 8'hea ? linear(insn[39:24], 16'd0) : base;
+                        branch_cs <= op == 8'hea ? insn[39:24] : segment[CS];
+                        clocks_left <= op == 8'heb ? short_redirect : 3'd4;
+                        eu <= EU_REDIRECT;
+                    end
+                    8'hfa, 8'hfb, 8'hfc, 8'hfd: begin
+                        if (op[2]) flags[DF] <= op[0];
+                        else begin
+                            flags[IF_BIT] <= op[0];
+                            if (op[0] && !flags[IF_BIT]) intr_shadow <= 1;
+                        end
+                        ip <= next_ip;
+                    end
+                    8'hf5, 8'hf8, 8'hf9: begin
+                        flags[CF] <= op[3] ? op[0] : !flags[CF];
+                        ip <= next_ip;
+                    end
+                    8'b00???00?, 8'b00???01?, 8'b00???10?, 8'h80, 8'h81, 8'h83, 8'h84, 8'h85, 8'ha8, 8'ha9: begin
+                        if (alu_mem_access) begin
+                            mem_alu_operation <= alu_op;
+                            mem_alu_preserve_carry <= 0;
+                            mem_alu_test <= alu_test;
+                            mem_alu_dest_memory <= alu_dest_rm;
+                            mem_alu_other <= alu_dest_rm ? direct_alu_rhs : direct_alu_lhs;
+                            access_memory(MEM_ALU_LOAD, 0, word_op, ea_seg, ea_offset, 0, alu_dest);
+                            if (op == 8'h83 && reg_field == 7 && direct && ea_offset != 16'hffff) begin
+                                mem_op <= MEM_CMP_IMMEDIATE;
+                                clocks_left <= 3;
+                                eu <= EU_OPERAND_ADDRESS;
+                            end
+                        end else begin
+                            if (alu_op != 7 && !alu_test) write_reg(alu_dest, word_op, alu_result);
+                            commit_alu_flags(alu_flags);
+                            ip <= next_ip;
+                            if (alu_accumulate && !word_op && !alu_test)
+                                clocks_left <= register_delay(3, 2);
+                        end
+                    end
+                    8'hf6, 8'hf7: if (test_immediate) begin
+                        if (mode == 3) begin
+                            commit_alu_flags(alu_flags);
+                            ip <= next_ip;
+                        end else begin
+                            mem_alu_operation <= alu_op;
+                            mem_alu_test <= 1;
+                            mem_alu_dest_memory <= 1;
+                            mem_alu_other <= alu_immediate;
+                            access_memory(MEM_ALU_LOAD, 0, word_op, ea_seg, ea_offset, 0, 0);
+                        end
+                    end else if (reg_field == 2) begin
+                        if (mode == 3) begin
+                            write_reg(rm, word_op, ~reg_value(rm, word_op));
+                            ip <= next_ip;
+                        end else access_memory(MEM_NOT_LOAD, 0, word_op, ea_seg, ea_offset, 0, 0);
+                    end else if (reg_field == 3) begin
+                        if (mode == 3) begin
+                            write_reg(rm, word_op, alu_result);
+                            commit_alu_flags(alu_flags);
+                            ip <= next_ip;
+                        end else access_memory(MEM_NEG_LOAD, 0, word_op, ea_seg, ea_offset, 0, 0);
+                    end else if (reg_field[2]) begin
+                        md_divide <= reg_field[1];
+                        md_word <= word_op;
+                        md_signed <= reg_field[0];
+                        md_immediate <= 0;
+                        if (mode == 3) begin
+                            md_value <= reg_value(rm, word_op);
+                            saved_next_ip <= next_ip;
+                            eu <= EU_MULDIV_START;
+                        end else access_memory(MEM_MULDIV_LOAD, 0, word_op, ea_seg, ea_offset, 0, 0);
+                    end else unsupported <= 1;
+                    8'h69, 8'h6b: begin
+                        md_divide <= 0;
+                        md_word <= 1;
+                        md_signed <= 1;
+                        md_immediate <= 1;
+                        md_dest <= reg_field;
+                        md_factor <= op[1] ? {{8{mov_imm[7]}}, mov_imm[7:0]} : mov_imm;
+                        if (mode == 3) begin
+                            md_value <= gpr[rm];
+                            saved_next_ip <= next_ip;
+                            eu <= EU_MULDIV_START;
+                        end else access_memory(MEM_MULDIV_LOAD, 0, 1, ea_seg, ea_offset, 0, 0);
+                    end
+                    8'h98, 8'h99: begin
+                        if (op[0]) gpr[DX] <= {16{gpr[AX][15]}};
+                        else gpr[AX][15:8] <= {8{gpr[AX][7]}};
+                        ip <= next_ip;
+                    end
+                    8'h9e, 8'h9f: begin
+                        if (op[0]) gpr[AX][15:8] <= (flags[7:0] & 8'hd5) | 8'h02;
+                        else {flags[SF], flags[ZF], flags[AF], flags[PF], flags[CF]} <=
+                             {gpr[AX][15],gpr[AX][14],gpr[AX][12],gpr[AX][10],gpr[AX][8]};
+                        ip <= next_ip;
+                    end
+                    8'h88, 8'h89, 8'h8a, 8'h8b: begin
+                        if (mode == 3) begin
+                            write_reg(op[1] ? reg_field : rm, word_op, reg_value(op[1] ? rm : reg_field, word_op));
+                            ip <= next_ip;
+                            clocks_left <= register_delay(2, 2) + mov_prefix_clocks;
+                        end else begin
+                            if (op[1]) access_memory(MEM_MOV_LOAD, 0, word_op, ea_seg, ea_offset, 0, reg_field);
+                            else access_memory(MEM_MOV_STORE, 1, word_op, ea_seg, ea_offset,
+                                               reg_value(reg_field, word_op), 0);
+                            if (mov_address_clocks != 0 && !(word_op && ea_offset == 16'hffff)) begin
+                                mov_fetch_hold <= first_after_refill && mode == 1 && !decoded[0].segment_override;
+                                clocks_left <= mov_address_clocks;
+                                eu <= EU_OPERAND_ADDRESS;
+                            end
+                        end
+                    end
+                    8'h8c, 8'h8e: if (!reg_field[2] && !(op[1] && reg_field[1:0] == CS)) begin
+                        if (op[1] && reg_field[1:0] == SS) intr_shadow <= 1;
+                        if (mode == 3) begin
+                            if (op[1]) load_segment(reg_field[1:0], gpr[rm]);
+                            else write_reg(rm, 1, segment[reg_field[1:0]]);
+                            ip <= next_ip;
+                        end else if (op[1]) access_memory(MEM_SEG, 0, 1, ea_seg, ea_offset, 0, reg_field);
+                        else access_memory(MEM_STORE, 1, 1, ea_seg, ea_offset, segment[reg_field[1:0]], 0);
+                    end else unsupported <= 1;
+                    8'h8d: if (mode != 3) begin
+                        write_reg(reg_field, 1, ea_offset);
+                        ip <= next_ip;
+                    end else unsupported <= 1;
+                    8'h8f: if (reg_field == 0) begin
+                        if (mode == 3)
+                            access_memory(STACK_POP_GPR, 0, 1, seg_base[SS], gpr[SP], 0, rm);
+                        else if (ea_offset == 16'hffff) unsupported <= 1;
+                        else begin
+                            pop_base <= ea_seg;
+                            pop_destination <= ea_offset;
+                            access_memory(STACK_POP_LOAD, 0, 1, seg_base[SS], gpr[SP], 0, 0);
+                        end
+                    end else unsupported <= 1;
+                    8'hc6, 8'hc7: if (reg_field == 0) begin
+                        if (mode == 3) begin
+                            write_reg(rm, word_op, mov_imm);
+                            ip <= next_ip;
+                        end else access_memory(MEM_STORE, 1, word_op, ea_seg, ea_offset, mov_imm, 0);
+                    end else unsupported <= 1;
+                    8'ha0, 8'ha1, 8'ha2, 8'ha3: begin
+                        if (op[1]) access_memory(MEM_STORE, 1, word_op, source_segment, insn[23:8], gpr[AX], 0);
+                        else access_memory(MEM_GPR, 0, word_op, source_segment, insn[23:8], 0, AX);
+                    end
+                    8'ha4, 8'ha5, 8'ha6, 8'ha7, 8'haa, 8'hab, 8'hac, 8'had, 8'hae, 8'haf: begin
+                        if (decoded[0].repeat_kind != 0 && cx == 0) ip <= next_ip;
+                        else begin
+                            string_repeat <= decoded[0].repeat_kind;
+                            string_base <= source_segment;
+                            case (op[3:1])
+                                2: access_memory(MEM_MOVS_LOAD, 0, word_op, source_segment, gpr[SI], 0, 0);
+                                3: access_memory(MEM_CMPS_SRC, 0, word_op, source_segment, gpr[SI], 0, 0);
+                                5: access_memory(MEM_STOS, 1, word_op, seg_base[ES], gpr[DI], gpr[AX], 0);
+                                7: access_memory(MEM_SCAS, 0, word_op, seg_base[ES], gpr[DI], 0, 0);
+                                default: access_memory(MEM_LODS, 0, word_op, source_segment, gpr[SI], 0, 0);
+                            endcase
+                        end
+                    end
+                    8'h50, 8'h51, 8'h52, 8'h53, 8'h54, 8'h55, 8'h56, 8'h57:
+                        access_memory(STACK_PUSH, 1, 1, seg_base[SS], push_offset, gpr[op[2:0]], 0);
+                    8'h58, 8'h59, 8'h5a, 8'h5b, 8'h5c, 8'h5d, 8'h5e, 8'h5f:
+                        access_memory(STACK_POP_GPR, 0, 1, seg_base[SS], gpr[SP], 0, op[2:0]);
+                    8'h60: begin
+                        if (gpr[SP] < 16) unsupported <= 1;
+                        else begin
+                            pusha_sp <= gpr[SP];
+                            stack_multi_index <= AX;
+                            access_memory(STACK_PUSHA, 1, 1, seg_base[SS], push_offset, gpr[AX], 0);
+                        end
+                    end
+                    8'h61: begin
+                        if (gpr[SP] > 16'hfff0) unsupported <= 1;
+                        else begin
+                            stack_multi_index <= DI;
+                            access_memory(STACK_POPA, 0, 1, seg_base[SS], gpr[SP], 0, 0);
+                        end
+                    end
+                    8'h68, 8'h6a: access_memory(STACK_PUSH, 1, 1, seg_base[SS], push_offset,
+                                              op[1] ? {{8{insn[15]}}, insn[15:8]} : insn[23:8], 0);
+                    8'h06, 8'h0e, 8'h16, 8'h1e:
+                        access_memory(STACK_PUSH, 1, 1, seg_base[SS], push_offset, segment[op[4:3]], 0);
+                    8'h07, 8'h17, 8'h1f: begin
+                        if (op == 8'h17) intr_shadow <= 1;
+                        access_memory(STACK_POP_SEG, 0, 1, seg_base[SS], gpr[SP], 0, {1'b0, op[4:3]});
+                    end
+                    8'h9c: access_memory(STACK_PUSH, 1, 1, seg_base[SS], push_offset, flags, 0);
+                    8'h9d: access_memory(STACK_POP_FLAGS, 0, 1, seg_base[SS], gpr[SP], 0, 0);
+                    8'h9a: start_call(1, insn[23:8], insn[39:24], linear(insn[39:24], 0), next_ip);
+                    8'he8: start_call(0, next_ip + insn[23:8], segment[CS], base, next_ip);
+                    8'hc2, 8'hc3, 8'hca, 8'hcb: begin
+                        return_adjust <= op[0] ? 16'd0 : insn[23:8];
+                        access_memory(op[3] ? STACK_RETF_IP : STACK_RET, 0, 1, seg_base[SS], gpr[SP], 0, 0);
+                    end
+                    8'b0100????: begin
+                        write_reg(alu_dest, 1, alu_result);
+                        commit_masked(alu_flags, 6'b111110);
+                        ip <= next_ip;
+                        clocks_left <= register_delay(2, 1);
+                    end
+                    8'h91, 8'h92, 8'h93, 8'h94, 8'h95, 8'h96, 8'h97: begin
+                        gpr[AX] <= gpr[op[2:0]];
+                        gpr[op[2:0]] <= gpr[AX];
+                        ip <= next_ip;
+                    end
+                    8'h86, 8'h87: if (mode == 3) begin
+                        write_reg(reg_field, word_op, reg_value(rm, word_op));
+                        write_reg(rm, word_op, reg_value(reg_field, word_op));
+                        ip <= next_ip;
+                    end else access_memory(MEM_XCHG_LOAD, 0, word_op, ea_seg, ea_offset,
+                                           reg_value(reg_field, word_op), reg_field);
+                    8'b0111????: begin
+                        if (condition ^ op[0])
+                            redirect_to(next_ip + {{8{insn[15]}}, insn[15:8]}, segment[CS], base, short_redirect);
+                        else begin
+                            // Three execution clocks for a fall-through.
+                            // Cold JE captures show two extra clocks before
+                            // the following instruction can issue.
+                            ip <= next_ip;
+                            transfer_queued <= 0;
+                            clocks_left <= first_after_refill ? 4 : 2;
+                        end
+                    end
+                    8'hfe, 8'hff: if (grouped_incdec) begin
+                        if (mode == 3) begin
+                            write_reg(rm, word_op, alu_result);
+                            commit_masked(alu_flags, 6'b111110);
+                            ip <= next_ip;
+                            clocks_left <= register_delay(2, 2);
+                        end else begin
+                            mem_alu_operation <= alu_op;
+                            mem_alu_preserve_carry <= 1;
+                            mem_alu_test <= 0;
+                            mem_alu_dest_memory <= 1;
+                            mem_alu_other <= 16'd1;
+                            access_memory(MEM_ALU_LOAD, 0, word_op, ea_seg, ea_offset, 0, 0);
+                            if (word_op && direct && ea_offset != 16'hffff) begin
+                                mem_direct_unary <= 1;
+                                clocks_left <= 2;
+                                eu <= EU_OPERAND_ADDRESS;
+                            end
+                        end
+                    end else if (word_op && reg_field == 6) begin
+                        if (mode == 3)
+                            access_memory(STACK_PUSH, 1, 1, seg_base[SS], push_offset, gpr[rm], 0);
+                        else access_memory(STACK_PUSH_LOAD, 0, 1, ea_seg, ea_offset, 0, 0);
+                    end else if (word_op && (reg_field == 2 || reg_field == 4)) begin
+                        if (mode == 3) begin
+                            if (reg_field == 2) start_call(0, gpr[rm], segment[CS], base, next_ip);
+                            else redirect_to(gpr[rm], segment[CS], base, 1);
+                        end else access_memory(reg_field == 2 ? NEAR_CALL_LOAD : NEAR_JUMP_LOAD,
+                                               0, 1, ea_seg, ea_offset, 0, 0);
+                    end else if (word_op && mode != 3 && ea_offset <= 16'hfffc && (reg_field == 3 || reg_field == 5)) begin
+                        pointer_action <= reg_field == 3 ? PTR_CALL : PTR_JUMP;
+                        pointer_base <= ea_seg;
+                        pointer_next <= ea_offset + 16'd2;
+                        access_memory(MEM_PTR_OFFSET, 0, 1, ea_seg, ea_offset, 0, reg_field);
+                    end else unsupported <= 1;
+                    8'hc4, 8'hc5: if (mode != 3 && ea_offset <= 16'hfffc) begin
+                        pointer_action <= PTR_LOAD;
+                        pointer_base <= ea_seg;
+                        pointer_next <= ea_offset + 16'd2;
+                        pointer_segment <= op[0] ? DS : ES;
+                        access_memory(MEM_PTR_OFFSET, 0, 1, ea_seg, ea_offset, 0, reg_field);
+                    end else unsupported <= 1;
+                    8'hc0, 8'hc1, 8'hd0, 8'hd1, 8'hd2, 8'hd3: begin
+                        if (reg_field == 6) unsupported <= 1;
+                        else if (effective_shift_count == 0) ip <= next_ip;
+                        else begin
+                            sh_operation <= reg_field;
+                            sh_count <= effective_shift_count;
+                            sh_word <= word_op;
+                            sh_mem <= mode != 3;
+                            if (mode == 3) begin
+                                sh_value <= reg_value(rm, word_op);
+                                mem_dest <= rm;
+                                saved_next_ip <= next_ip;
+                                eu <= EU_SHIFT_START;
+                            end else access_memory(MEM_SHIFT_LOAD, 0, word_op, ea_seg, ea_offset, 0, 0);
+                        end
+                    end
+                    8'hcc, 8'hcd: begin
+                        int_vector <= op[0] ? insn[15:8] : 8'd3;
+                        access_memory(INT_PUSH_FLAGS, 1, 1, seg_base[SS], push_offset, flags, 0);
+                    end
+                    8'hcf: access_memory(IRET_READ_IP, 0, 1, seg_base[SS], gpr[SP], 0, 0);
+                    8'hf4: begin
+                        saved_next_ip <= next_ip;
+                        eu <= EU_HALT;
+                    end
+                    default: unsupported <= 1;
+                endcase
+            end
+        end
+    end
+endmodule

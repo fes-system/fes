@@ -79,12 +79,13 @@ class ParentWorkflowTests(unittest.TestCase):
         self.assertIn('the strictest SDRAM mask delay (2)', readme)
         self.assertIn('each runs at DQM delay 2', readme)
 
-    def test_pc386_image_simulations_install_mtools_on_their_runner(self):
+    def test_pc_image_simulations_install_mtools_on_their_runner(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/check.yml').read_text()
-        step = workflow.split('      - name: Install PC/XT and PC386 image tools\n', 1)[1].split(
+        step = workflow.split('      - name: Install PC image tools\n', 1)[1].split(
             '      - name: Simulate selected core scenarios\n', 1)[0]
         condition = ' '.join(step.split('if: >-', 1)[1].split('run:', 1)[0].split())
-        self.assertEqual(condition, "matrix.target == 'sim-fes-pcxt-dos' || matrix.target == 'sim-fes-pc386-fesenv' "
+        self.assertEqual(condition, "matrix.target == 'sim-fes-pcxt-dos' || matrix.target == 'sim-fes-pc286-native' "
+                                    "|| matrix.target == 'sim-fes-pc386-fesenv' "
                                     "|| matrix.target == 'sim-fes-pc386-mem' "
                                     "|| matrix.target == 'sim-fes-pc386-a20' || matrix.target == 'sim-fes-pc386-c2xx' "
                                     "|| matrix.target == 'sim-fes-pc386-wait' || matrix.target == 'sim-fes-pc386-scroll' "
