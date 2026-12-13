@@ -43,6 +43,15 @@ void dos_helpers(Oracle &ref,Memory &bus) {
         h.initial_memory={{4*h.delivered_vector,{0,8,0,0xf0}}};
         run(h);
     }
+    {
+        HelperCase h; h.code=segments;
+        h.code.insert(h.code.end(),{0x0f,0x01,0x16,0,0x10, // LGDT [1000h]
+                                  0x0f,0x01,0x1e,6,0x10, // LIDT [1006h]
+                                  0x0f,0x01,0x06,0,0x13, // SGDT [1300h]
+                                  0x67,0x0f,0x01,0x0d,8,0x13,0,0}); // SIDT [00001308h]
+        h.initial_memory={{0x11000,{0x34,0x12,0x21,0x43,0x65,0,0x78,0x56,0xef,0xcd,0xab,0}}};
+        run(h);
+    }
     // WIN sets a bit in a real-mode word. Large immediates must stay within
     // that word, and a second BTS must return the old set bit in CF.
     for (uint8_t index:{1,0x31}) {

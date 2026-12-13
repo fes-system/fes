@@ -3393,15 +3393,21 @@ void flat_scalar_fallback() {
                  0x66,0x87,0x46,0x06, // XCHG [ESI+6],AX
                  0x47,0xe2,0xfd,      // count the two LOOP iterations in EDI
                  0x89,0xfb,0xbe,0,0x40,1,0,0xbf,0,0x50,1,0,
-                 0x66,0xad,0x66,0xab,0xf4}); // LODSW; STOSW, with full ESI and EDI
+                 0x66,0xad,0x66,0xab, // LODSW; STOSW, with full ESI and EDI
+                 0x0f,0x01,0x05,0,0x60,1,0,    // SGDT [16000h]
+                 0x0f,0x01,0x0d,8,0x60,1,0,    // SIDT [16008h]
+                 0xf4});
     m.put_dword(0x4004,0x1234dcba);
     m.put_dword(0x14000,0x01235678); m.put_dword(0x15000,0xdeadbeef);
     m.until([&]{return m.cpu.flat_active || m.cpu.stopped;});
     check(m.cpu.flat_active,"flat XCHG fixture did not enter the fast engine");
     m.until([&]{return bool(m.cpu.stopped);});
-    check(m.cpu.pc==0x10136 && m.reg(0)==0x56785678 && m.dword(0x4004)==0xbeefdcba &&
+    check(m.cpu.pc==0x10144 && m.reg(0)==0x56785678 && m.dword(0x4004)==0xbeefdcba &&
           m.reg(1)==0 && m.reg(3)==2 && m.reg(6)==0x14002 && m.reg(7)==0x15002 &&
           m.dword(0x15000)==0xdead5678,"flat word XCHG, LOOP, LODSW or STOSW did not retire through the scalar sequencer");
+    check(m.word(0x16000)==0x17 && m.dword(0x16002)==0x500 &&
+          m.word(0x16008)==0x3ff && m.dword(0x1600a)==0,
+          "flat SGDT or SIDT did not write the six-byte table register");
 }
 
 // CWSDPMI r1 (CWSDPMI.EXE SHA-256 0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2,
