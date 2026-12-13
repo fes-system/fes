@@ -112,6 +112,25 @@ response. A failed victim write holds the CPU and DMA until reset. Run
 to check ordering and error handling. The new profile requires separate
 fit, timing and hardware evidence.
 
+## Fit without user breaks
+
+Add `--no-user-break` to `managed.py project`, `synth` or `build` with
+`--wet-wip-profile de25-wet-wip-v1` (with or without `--holly-city`) to define
+`FES_DC_NO_USER_BREAK` for the SH-4. It is an area measurement, not a product:
+the build record carries `dreamcast_user_break`, so its `BUILD_ID` differs, and
+`build` stops after `timing.json` with no fitted review, signoff or package.
+Without the flag the profile is unchanged.
+
+The SH-4 keeps the user break registers and has no address, ASID or data
+comparator, no probe wait and no break exception. A guest can still write and
+read BARA, BAMRA, BBRA, BARB, BAMRB, BBRB, BDRB, BDMRB and BRCR at
+`0xff200000`–`0xff200020` and BASRA and BASRB at `0xff000014` and
+`0xff000018`, at the same widths and with the same reset values. BASRB holds
+its own byte here, where the full controller returns BRCR. No access
+raises EXPEVT `0x1e0`, and BRCR.CMFA and CMFB change only when the guest writes
+them. Run `make -C ../../../cores/fes-common/rtl/sh4 test NO_USER_BREAK=1`
+with both `TEST_ONE_HOT_STAGE` values to check this.
+
 ## Opt-in AICA stereo audio
 
 The managed `project`, `synth` and `build` commands accept `--aica-audio` in the

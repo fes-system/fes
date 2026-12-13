@@ -1502,6 +1502,8 @@ def bindings(directory):
     # The fitted reviews name the removed capture registers as witnesses.
     require(build.LEAN_TELEMETRY_KEY not in record['parameters'], 'lean telemetry has no fitted review')
     require(build.STUB_SERIAL_KEY not in record['parameters'], STUB_SERIAL_REVIEW)
+    # The fitted reviews were authored for the SH-4 with its break controller.
+    require(build.NO_USER_BREAK_KEY not in record['parameters'], 'no user break has no fitted review')
     gdrom = record['parameters'].get('gdrom_transport') == 'de25-hps-readonly-v1'
     live_video = record['parameters'].get('dreamcast_video') == 'bank-b-rgb565-rgb888-xrgb8888-720p-v3'
     wip = record['parameters'].get('core_id') == 'fes.dreamcast'
@@ -4020,7 +4022,7 @@ def verify(directory, review):
                 'dreamcast/fes_de25_dreamcast_system.sv': wet_pvr_reset.CITY_SOURCES['fes_de25_dreamcast_system'],
                 'dreamcast/fes_dreamcast_gdrom.sv': '53f1ce3f8f3d3197b2b585b111891963a6bc24a0554c3216ecc79509c46f24fa',
                 'dreamcast/fes_dreamcast_vram_axi.sv': '83e07cedef9a4c2514f2855a7c657946d5d72b6433165cdc05e5bfaa55b09e87',
-                'dreamcast/fes_sh4.sv': 'c253b6f99cdf628edb22e4a94b93b567d6532b8e82883a5a7b047666a67b4c72',
+                'dreamcast/fes_sh4.sv': 'e5ae01c07a89ad2a74badf29d99d33226722cde6f0830a790d8b7bf3aeea6d9e',
                 'dreamcast/fes_dreamcast_c2dma.sv': 'dfb1dfc8dab93850d2901b2b92bf7d4c7d2d55324d903d425dbbfb616ce4ef55',
                 'dreamcast/fes_sh7091_dmac.sv': 'b382babc66e7a13c0a5ff83e2292dfc22e6e8655f3615745ddc05110d0a1e3ed',
                 'dreamcast/fes_dreamcast_pvr_dma.sv': 'ac304f605127c7bb117b4c41b868df9226c5e25899dcff257c1219288ae2ab7f',
