@@ -1029,5 +1029,6 @@ no_boot:
 .org 0xfff0, 0xf4
 reset_vector:
     ljmp $0xf000, $(boot - rom_start)
-.org 0xffff, 0xf4
+.org 0xfffe, 0xf4
+    .byte 0xfc                  /* AT model byte at FFFF:000E */
     hlt

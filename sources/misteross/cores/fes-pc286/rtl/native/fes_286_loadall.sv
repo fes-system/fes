@@ -71,7 +71,9 @@ module fes_286_loadall (
                             // Real-mode CS can also contain a writable
                             // data descriptor, as in HIMEM's move routine.
                             // A 9Ah code descriptor stays read-only.
+                            // DOS 3.30 RAMDrive uses 82h for all four caches.
                             if ((rdata[15:8] & 8'hfe) != 8'h92 &&
+                                rdata[15:8] != 8'h82 &&
                                 !(code && (rdata[15:8] & 8'hfe) == 8'h9a)) bad <= 1;
                             if (code) code_read_only <= rdata[11];
                             case (index)
