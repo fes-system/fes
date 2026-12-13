@@ -837,6 +837,49 @@ proc set_instance_parameter_value {instance name value} {
             with self.subTest(width=width, depth=depth), self.assertRaisesRegex(ValueError, "RAM parameters differ"):
                 helper.guard_elaborated_ram(fixture(width, depth))
 
+    def test_minimal_scanout_removes_cdc_bridges_and_connects_directly(self):
+        min_sources = B.capture(None, minimal_scanout=True)
+        min_sources.update(self.fixture.sources)
+        with mock.patch.object(B, "capture", return_value=min_sources):
+            output, _, hps, _ = B.prepare(
+                self.fixture.archive, self.root / "prepared-min", None,
+                hps_first=True, linux_dma=False, minimal_scanout=True)
+        project = output / "combined/hps/project"
+        script = (project / "integrate-mailbox.tcl").read_text()
+        self.assertIn("add_instance fes_scanout fes_de25_min_scanout 1.0", script)
+        self.assertIn("add_connection periph_clk.out_clk fes_scanout.clk_sys", script)
+        self.assertIn("add_connection fes_pixel_clk.out_clk fes_scanout.pixel_clk", script)
+        self.assertIn("add_connection fes_scanout_guard.avm fes_scanout.avs", script)
+        self.assertIn("set_interface_property fes_scanout_mem EXPORT_OF fes_scanout.avm", script)
+        self.assertNotIn("add_instance fes_ctrl_cdc", script)
+        self.assertNotIn("add_instance fes_mem_cdc", script)
+        sdc = (project / "fes_mailbox/clocks.sdc").read_text()
+        self.assertNotIn("clock_fault_meta", sdc)
+        self.assertIn("wr_gray_sys", sdc)
+        inputs = json.loads((project.parent / "inputs.json").read_text())
+        self.assertTrue(inputs["scanout"]["minimal_scanout"])
+        for name, value in inputs["scanout"]["source_sha256"].items():
+            self.assertEqual(hps.digest(project / "fes_mailbox" / name), value)
+
+    def test_reset_sdc_files_accepts_four_minimal_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp)
+            for rel in (
+                "hps_subsys/ip/a/altera_reset_controller.sdc",
+                "qsys_top/ip/b/altera_reset_controller.sdc",
+                "peripheral_subsys/ip/c/altera_reset_controller.sdc",
+                "peripheral_subsys/ip/d/altera_reset_controller.sdc",
+            ):
+                p = project / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("# reset\n")
+            files = B.reset_sdc_files(project, minimal_scanout=True)
+            self.assertEqual(len(files), 4)
+            (project / "peripheral_subsys/ip/e/altera_reset_controller.sdc").parent.mkdir(parents=True, exist_ok=True)
+            (project / "peripheral_subsys/ip/e/altera_reset_controller.sdc").write_text("# extra\n")
+            with self.assertRaisesRegex(ValueError, "four files"):
+                B.reset_sdc_files(project, minimal_scanout=True)
+
 
 if __name__ == "__main__": unittest.main()
 
