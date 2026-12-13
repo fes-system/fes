@@ -28,6 +28,7 @@ ENDPOINT = "soc_inst|subsys_periph|fes_scanout|fes_scanout"
 OFFSET = 0x10300
 MACHINE_HZ = 51000000
 AUDIO_HZ = 12289157
+PARENT_SHA256 = "d5c0770d48f786e6bc56884168603e43ab54b86b7da61a3b10c0b7b81ceef84e"
 
 COMPONENT_VERILOG = (
     BOARD + "clktest/fes_de25_clktest_standard.v",
@@ -358,7 +359,9 @@ def main(argv=None):
         with quartus_lease():
             combined.generate(output / "combined", hps, display, tool, version)
             scanout.repair_generated_reset_timing(directory)
-            scanout.shared_reset_helper(directory).apply(directory)
+            helper = scanout.shared_reset_helper(directory)
+            helper.STANDARD_PARENT_SHA256 = PARENT_SHA256
+            helper.apply(directory)
             if args.action == "build":
                 artifact = hps.compile_project(directory, tool)
                 hps.linux_configuration_artifacts(directory, tool, artifact, hps_initialization="HPS FIRST")
