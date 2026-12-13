@@ -1289,8 +1289,8 @@ void client_indirect_branch(Oracle &ref,Memory &bus,bool call,bool wide,NearIndi
 enum class MemBTS { Stack, Indexed, Addr16, Split, Missing, ReadOnlyPage, LimitSS, LimitDS,
                     ReadOnlyDS, OverrideFS, Wrap16, IllegalRegister };
 
-void protected_memory_bts(Oracle &ref,Memory &bus,bool wide,bool locked,MemBTS form,int32_t index,
-                          bool immediate=false) {
+void protected_memory_bit(Oracle &ref,Memory &bus,bool wide,bool locked,MemBTS form,int32_t index,
+                          bool immediate=false,bool set=true) {
     const unsigned width=wide ? 4 : 2;
     const int64_t signed_index=wide ? int64_t(index) : int64_t(int16_t(index));
     const int64_t element=signed_index>=0 ? signed_index/(8*width) : -((-signed_index+8*width-1)/(8*width));
@@ -1299,7 +1299,7 @@ void protected_memory_bts(Oracle &ref,Memory &bus,bool wide,bool locked,MemBTS f
     const bool selected_ss=form==MemBTS::Stack || form==MemBTS::LimitSS;
     const bool under_ss=selected_ss || form==MemBTS::OverrideFS;
     const bool page=form==MemBTS::Missing || form==MemBTS::ReadOnlyPage || form==MemBTS::Split;
-    const bool segment=form==MemBTS::LimitSS || form==MemBTS::LimitDS || form==MemBTS::ReadOnlyDS;
+    const bool segment=form==MemBTS::LimitSS || form==MemBTS::LimitDS || (set && form==MemBTS::ReadOnlyDS);
     const bool register_form=form==MemBTS::IllegalRegister;
     constexpr unsigned ip=0x32f50;
     const unsigned offset=form==MemBTS::Wrap16 ? 2 : form==MemBTS::Split ? 0xfff : page ? 0x1200 : 0x750;
@@ -1331,8 +1331,8 @@ void protected_memory_bts(Oracle &ref,Memory &bus,bool wide,bool locked,MemBTS f
         code.push_back(0x64);
         if (locked) code.push_back(0xf0);
     }
-    code.insert(code.end(),{0x0f,uint8_t(immediate ? 0xba : 0xab)});
-    const uint8_t reg=immediate ? 0x28 : 0x38; // /5 or EDI
+    code.insert(code.end(),{0x0f,uint8_t(immediate ? 0xba : set ? 0xab : 0xa3)});
+    const uint8_t reg=immediate ? (set ? 0x28 : 0x20) : 0x38; // /5, /4 or EDI
     if (register_form) code.push_back(0xf8); // BTS EAX,EDI; LOCK is illegal.
     else if (selected_ss) code.insert(code.end(),{uint8_t(0x44|reg),0x24,0x18});
     else if (addr16) code.insert(code.end(),{uint8_t(0x40|reg),0x10}); // [BX+SI+10h]
@@ -1346,7 +1346,7 @@ void protected_memory_bts(Oracle &ref,Memory &bus,bool wide,bool locked,MemBTS f
             h.page_fault_ip=ip; h.page_error=form==MemBTS::ReadOnlyPage ? 3 : 2;
             h.fault_address=phys+(form==MemBTS::Split ? 1 : 0);
         }
-    } else if (!register_form) {
+    } else if (!register_form && set) {
         h.bit_test_pc=0x10000000+ip; h.bit_locked=locked;
         h.bit_dma_address=phys+((uint32_t(index)&(8*width-1))>>3);
     }
@@ -1429,21 +1429,25 @@ void mode_controls(Oracle &ref,Memory &bus) {
         bit_last_linear_byte(ref,bus,wide,flat,readonly); ++bit_sets;
     }
     for (bool wide:{false,true}) for (bool locked:{false,true}) {
-        protected_memory_bts(ref,bus,wide,locked,MemBTS::Indexed,0x3f,true);
+        protected_memory_bit(ref,bus,wide,locked,MemBTS::Indexed,0x3f,true);
         ++bit_sets;
         for (int index:{0,1,15,16,31,32,63,-1,-16,-32,-33,127,-256,32767,-32768,INT32_MAX,INT32_MIN})
             for (auto form:{MemBTS::Stack,MemBTS::Indexed,MemBTS::Addr16}) {
-                try {protected_memory_bts(ref,bus,wide,locked,form,index);}
+                try {protected_memory_bit(ref,bus,wide,locked,form,index);}
                 catch (...) {std::fprintf(stderr,"BTS wide=%u lock=%u form=%u index=%d\n",wide,locked,unsigned(form),index);throw;}
                 ++bit_sets;
             }
         for (auto form:{MemBTS::Split,MemBTS::Missing,MemBTS::ReadOnlyPage,MemBTS::LimitSS,MemBTS::LimitDS,
                         MemBTS::ReadOnlyDS,MemBTS::OverrideFS,MemBTS::Wrap16,MemBTS::IllegalRegister}) {
-            try {protected_memory_bts(ref,bus,wide,locked,form,wide ? 32 : 16);}
+            try {protected_memory_bit(ref,bus,wide,locked,form,wide ? 32 : 16);}
             catch (...) {std::fprintf(stderr,"BTS fault wide=%u lock=%u form=%u\n",wide,locked,unsigned(form));throw;}
             ++bit_sets;
         }
     }
+    // BT uses the same signed address adjustment and immediate masking as
+    // BTS. A read-only segment exposes any accidental write intent.
+    for (bool wide:{false,true}) for (bool immediate:{false,true})
+        protected_memory_bit(ref,bus,wide,false,MemBTS::ReadOnlyDS,immediate ? 0x3f : -33,immediate,false);
     quake_memory_bts(ref,bus); ++bit_sets;
     for (bool call:{false,true}) for (bool wide:{false,true}) for (auto mode:{
         NearIndirect::Captured,NearIndirect::Register,NearIndirect::Memory,NearIndirect::Address16,
