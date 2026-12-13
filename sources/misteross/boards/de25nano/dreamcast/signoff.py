@@ -1493,6 +1493,10 @@ def verify_reviewed_source(project, name, expected):
             'reviewed compiled source changed: ' + name)
 
 
+# The fitted reviews were authored on the full SCI and SCIF.
+STUB_SERIAL_REVIEW = 'the serial stub variant has no fitted signoff'
+
+
 def record_hps_only_loader(record):
     p = record['parameters']
     if LOADER_HOST_KEY not in p:
@@ -1666,6 +1670,7 @@ COMBINED_TIMING = '49529497f07b03e07690e27ab25019be8bb56e117930c527e8119d3f8f656
 
 
 def require_wet_admission(record, timing, payload, *, wip, live_video):
+    require(build.STUB_SERIAL_KEY not in record['parameters'], STUB_SERIAL_REVIEW)
     timing = timing or {}
     combined = record_hps_only_loader(record)
     mvc = mvc_record(record)
@@ -1797,6 +1802,7 @@ def bindings(directory):
     directory = Path(directory)
     project = directory / 'combined/hps/project'
     record = json.loads((directory.parent / 'build-inputs.json').read_bytes())
+    require(build.STUB_SERIAL_KEY not in record['parameters'], STUB_SERIAL_REVIEW)
     combined = combined_area_record(record)
     gdrom = record['parameters'].get('gdrom_transport') == 'de25-hps-readonly-v1'
     live_video = record['parameters'].get('dreamcast_video') == 'bank-b-rgb565-rgb888-xrgb8888-720p-v3'
