@@ -142,7 +142,7 @@ def timed_vendor_reset_sdc(original, *, timed_instances=TIMED_RESET_INSTANCES):
     return source.encode()
 
 
-def reset_sdc_files(project, *, no_debug=False, extra_reset_sdcs=(), minimal_scanout=False):
+def reset_sdc_files(project, *, no_debug=False, extra_reset_sdcs=()):
     files = sorted(project.rglob("altera_reset_controller.sdc"))
     names = {path.relative_to(project).as_posix() for path in files}
     if len(set(extra_reset_sdcs)) != len(extra_reset_sdcs) or not set(extra_reset_sdcs) <= names:
@@ -151,9 +151,9 @@ def reset_sdc_files(project, *, no_debug=False, extra_reset_sdcs=(), minimal_sca
         owners = sorted(path.relative_to(project).parts[0] for path in files)
         if owners != ["hps_subsys", "peripheral_subsys", "qsys_top"]:
             raise ValueError("generated native reset SDC owners differ from the three reviewed subsystems")
-    expected_count = 3 if no_debug else (4 if minimal_scanout else 6)
+    expected_count = 3 if no_debug else 6
     if len(files) != expected_count + len(extra_reset_sdcs) or any(path.is_symlink() for path in files):
-        count = {3: "three", 4: "four", 6: "six"}[expected_count]
+        count = "three" if no_debug else "six"
         raise ValueError(f"generated reset SDC inventory differs from the reviewed {count} files")
     for path in files:
         if any(parent.is_symlink() for parent in path.parents if parent.is_relative_to(project)):
@@ -165,18 +165,16 @@ def repair_generated_reset_timing(directory, *, extra_reset_sdcs=()):
     inputs = json.loads((directory / "inputs.json").read_text())
     if not timed_reset_release(inputs):
         raise ValueError("same-clock reset repair requires canonical MENU")
-    is_minimal = bool(inputs.get("scanout", {}).get("minimal_scanout"))
-    write_vendor_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs, minimal_scanout=is_minimal)
+    write_vendor_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
     return verify_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
 
 
-def write_vendor_reset_timing(directory, *, no_debug=False, extra_reset_sdcs=(), minimal_scanout=False):
+def write_vendor_reset_timing(directory, *, no_debug=False, extra_reset_sdcs=()):
     project = directory / "project"
     originals = directory / "reset-timing-originals"
     originals.mkdir(exist_ok=False)
     files = {}
-    for path in reset_sdc_files(project, no_debug=no_debug, extra_reset_sdcs=extra_reset_sdcs,
-                                minimal_scanout=minimal_scanout):
+    for path in reset_sdc_files(project, no_debug=no_debug, extra_reset_sdcs=extra_reset_sdcs):
         relative = path.relative_to(project).as_posix()
         original = path.read_bytes()
         changed = timed_vendor_reset_sdc(original)
@@ -206,15 +204,14 @@ def verify_generated_reset_timing(directory, *, extra_reset_sdcs=()):
         _verify_minimal_clocks_sdc(project)
     else:
         verify_reset_synchronizers(project, split_first_lock=inputs['scanout'].get('split_first_lock', False))
-    return verify_vendor_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs, minimal_scanout=is_minimal)
+    return verify_vendor_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
 
 
-def verify_vendor_reset_timing(directory, *, no_debug=False, extra_reset_sdcs=(), minimal_scanout=False):
+def verify_vendor_reset_timing(directory, *, no_debug=False, extra_reset_sdcs=()):
     record = json.loads((directory / "reset-timing.json").read_text())
     project = directory / "project"
     names = {p.relative_to(project).as_posix() for p in
-             reset_sdc_files(project, no_debug=no_debug, extra_reset_sdcs=extra_reset_sdcs,
-                             minimal_scanout=minimal_scanout)}
+             reset_sdc_files(project, no_debug=no_debug, extra_reset_sdcs=extra_reset_sdcs)}
     if (set(record) != {"policy", "clock", "timed_instances", "files"} or
             record["policy"] != TIMED_RESET_RELEASE or record["clock"] != "pll_inst|iopll_0_outclk0" or
             record["timed_instances"] != list(TIMED_RESET_INSTANCES) or set(record["files"]) != names):

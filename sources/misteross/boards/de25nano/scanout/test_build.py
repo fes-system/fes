@@ -861,26 +861,7 @@ proc set_instance_parameter_value {instance name value} {
         for name, value in inputs["scanout"]["source_sha256"].items():
             self.assertEqual(hps.digest(project / "fes_mailbox" / name), value)
 
-    def test_reset_sdc_files_accepts_four_minimal_files(self):
-        with tempfile.TemporaryDirectory() as temp:
-            project = Path(temp)
-            for rel in (
-                "hps_subsys/ip/a/altera_reset_controller.sdc",
-                "qsys_top/ip/b/altera_reset_controller.sdc",
-                "peripheral_subsys/ip/c/altera_reset_controller.sdc",
-                "peripheral_subsys/ip/d/altera_reset_controller.sdc",
-            ):
-                p = project / rel
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text("# reset\n")
-            files = B.reset_sdc_files(project, minimal_scanout=True)
-            self.assertEqual(len(files), 4)
-            (project / "peripheral_subsys/ip/e/altera_reset_controller.sdc").parent.mkdir(parents=True, exist_ok=True)
-            (project / "peripheral_subsys/ip/e/altera_reset_controller.sdc").write_text("# extra\n")
-            with self.assertRaisesRegex(ValueError, "four files"):
-                B.reset_sdc_files(project, minimal_scanout=True)
-
-    def test_canonical_minimal_scanout_reset_timing_verifies_four_files(self):
+    def test_canonical_minimal_scanout_reset_timing_verifies_six_files(self):
         min_sources = B.capture(None, minimal_scanout=True)
         min_sources.update(self.fixture.sources)
         with mock.patch.object(B, "capture", return_value=min_sources):
@@ -895,12 +876,12 @@ proc set_instance_parameter_value {instance name value} {
         (directory / "inputs.json").write_text(json.dumps(inputs))
         vendor = gzip.decompress((B.HERE.parents[2] /
             "tests/fixtures/de25_reset_controller.sdc.gz").read_bytes())
-        for i in range(4):
+        for i in range(6):
             p = directory / f"project/generated-{i}/altera_reset_controller.sdc"
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(vendor)
         record = B.repair_generated_reset_timing(directory)
-        self.assertEqual(len(record["files"]), 4)
+        self.assertEqual(len(record["files"]), 6)
         self.assertEqual(B.verify_generated_reset_timing(directory), record)
         sdc = directory / "project/fes_mailbox/clocks.sdc"
         original_sdc = sdc.read_bytes()
