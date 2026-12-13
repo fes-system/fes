@@ -33,6 +33,10 @@ foreach {label source expected head second} {
         {dps_en_sync[0]} {dps_en_sync[1]}
     dps_ctrl {dps_ctrl_en_src} 1
         {dps_ctrl_sync[0]} {dps_ctrl_sync[1]}
+    ui_active {ui_active_src} 1
+        {ui_active_sync[0]} {ui_active_sync[1]}
+    display_faulted {display_faulted_src} 1
+        {display_faulted_sync[0]} {display_faulted_sync[1]}
 } {
     set launches [get_registers "${base}|${source}"]
     set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]

@@ -305,6 +305,22 @@ module fes_de25_clktest_standard #(
     assign dps_pass  = dps_pass_r;
     assign dps_fail  = dps_fail_r;
 
+    // Synchronize pixel_clk display status into clk_sys before telemetry_readdata.
+    (* preserve, dont_merge *) reg ui_active_src = 1'b0;
+    (* preserve, dont_merge *) reg display_faulted_src = 1'b0;
+    always @(posedge pixel_clk) begin
+        ui_active_src       <= ui_active;
+        display_faulted_src <= display_faulted;
+    end
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg [1:0] ui_active_sync = 2'b00;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg [1:0] display_faulted_sync = 2'b00;
+    always @(posedge clk_sys) begin
+        ui_active_sync       <= {ui_active_sync[0], ui_active_src};
+        display_faulted_sync <= {display_faulted_sync[0], display_faulted_src};
+    end
+
     // 64-byte LWH2F read-only telemetry + DPS runtime control CSR (offset 0x10400).
     assign telemetry_waitrequest = 1'b0;
     assign telemetry_response    = 2'b00;
@@ -322,8 +338,8 @@ module fes_de25_clktest_standard #(
                     4'h1: telemetry_readdata <= 32'h0001_0000;
                     4'h2: telemetry_readdata <= {
                         18'd0,
-                        display_faulted,
-                        ui_active,
+                        display_faulted_sync[1],
+                        ui_active_sync[1],
                         dps_alive,
                         casc_alive,
                         base_alive,
