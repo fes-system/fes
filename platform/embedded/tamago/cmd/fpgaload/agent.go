@@ -412,6 +412,10 @@ func (s *programBootSwitcher) SelectBootOS(ctx context.Context, req agentapi.Boo
 }
 
 func (s *programBootSwitcher) UploadBootImage(ctx context.Context, payload []byte, reboot bool) (agentapi.BootUploadResult, error) {
+	return s.UploadBootImageChunks(ctx, [][]byte{payload}, int64(len(payload)), reboot)
+}
+
+func (s *programBootSwitcher) UploadBootImageChunks(ctx context.Context, chunks [][]byte, total int64, reboot bool) (agentapi.BootUploadResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.rebootPending {
@@ -427,7 +431,11 @@ func (s *programBootSwitcher) UploadBootImage(ctx context.Context, payload []byt
 	defer cancel()
 	var digest [32]byte
 	var cfg bootconfig.Config
+	var payload []byte
 	err := s.runWithStorage(uploadCtx, func(actionCtx context.Context) error {
+		if payload == nil {
+			payload = agentapi.FlattenBootUploadChunks(chunks, total)
+		}
 		var rErr error
 		digest, rErr = s.vol.ReplaceDualBootUpload(actionCtx, payload)
 		if rErr != nil {
@@ -440,10 +448,11 @@ func (s *programBootSwitcher) UploadBootImage(ctx context.Context, payload []byt
 			}
 		}
 		if rErr == nil {
-			fmt.Printf("FES_NATIVE_BOOT_UPLOAD bytes=%d sha256=%x reboot=%t\n", len(payload), digest, reboot)
+			fmt.Printf("FES_NATIVE_BOOT_UPLOAD bytes=%d sha256=%x reboot=%t\n", total, digest, reboot)
 		}
 		return rErr
 	})
+	payload = nil
 	if err != nil {
 		if errors.Is(err, nativefabric.ErrProgramSession) {
 			return agentapi.BootUploadResult{}, agentapi.ErrBootUploadBusy
@@ -469,7 +478,7 @@ func (s *programBootSwitcher) UploadBootImage(ctx context.Context, payload []byt
 	}
 	return agentapi.BootUploadResult{
 		Path:     storagepolicy.DualBootUploadPath,
-		Bytes:    int64(len(payload)),
+		Bytes:    total,
 		SHA256:   fmt.Sprintf("%x", digest),
 		Verified: true,
 		BootOS:   status,

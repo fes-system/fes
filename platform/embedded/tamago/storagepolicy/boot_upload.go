@@ -37,26 +37,71 @@ var (
 	ErrBootUploadVerify = errors.New("storage policy: dual-boot upload readback digest mismatch")
 )
 
+func readChunksAt(chunks [][]byte, off uint64, dst []byte) bool {
+	if len(dst) == 0 {
+		return true
+	}
+	var cur uint64
+	copied := 0
+	for _, chunk := range chunks {
+		end := cur + uint64(len(chunk))
+		if end < cur {
+			return false
+		}
+		target := off + uint64(copied)
+		if target < end {
+			pos := target - cur
+			n := copy(dst[copied:], chunk[pos:])
+			copied += n
+			if copied == len(dst) {
+				return true
+			}
+		}
+		cur = end
+	}
+	return false
+}
+
 // ValidateDualBootFIT validates that data begins with a well-formed big-endian
 // Flattened Image Tree (FDT) header bounded by len(data) and MaxDualBootUploadBytes.
 func ValidateDualBootFIT(data []byte) error {
-	if len(data) < int(fdtHeaderBytes) || len(data) > MaxDualBootUploadBytes {
-		return fmt.Errorf("%w: size %d out of range [%d, %d]", ErrInvalidBootUpload, len(data), fdtHeaderBytes, MaxDualBootUploadBytes)
+	return ValidateDualBootFITChunks([][]byte{data}, int64(len(data)))
+}
+
+// ValidateDualBootFITChunks validates a chunked dual-boot FIT payload without
+// flattening the chunks into one contiguous buffer first.
+func ValidateDualBootFITChunks(chunks [][]byte, total int64) error {
+	if total < int64(fdtHeaderBytes) || total > MaxDualBootUploadBytes {
+		return fmt.Errorf("%w: size %d out of range [%d, %d]", ErrInvalidBootUpload, total, fdtHeaderBytes, MaxDualBootUploadBytes)
 	}
-	magic := binary.BigEndian.Uint32(data[0:4])
+	var actual int64
+	for _, chunk := range chunks {
+		actual += int64(len(chunk))
+		if actual > total {
+			return fmt.Errorf("%w: chunked size exceeds declared %d", ErrInvalidBootUpload, total)
+		}
+	}
+	if actual != total {
+		return fmt.Errorf("%w: chunked size %d != %d", ErrInvalidBootUpload, actual, total)
+	}
+	var hdr [fdtHeaderBytes]byte
+	if !readChunksAt(chunks, 0, hdr[:]) {
+		return fmt.Errorf("%w: truncated FDT header", ErrInvalidBootUpload)
+	}
+	magic := binary.BigEndian.Uint32(hdr[0:4])
 	if magic != fdtMagic {
 		return fmt.Errorf("%w: bad FIT magic %#x", ErrInvalidBootUpload, magic)
 	}
-	totalsize := binary.BigEndian.Uint32(data[4:8])
-	offStruct := binary.BigEndian.Uint32(data[8:12])
-	offStrings := binary.BigEndian.Uint32(data[12:16])
-	version := binary.BigEndian.Uint32(data[20:24])
-	lastComp := binary.BigEndian.Uint32(data[24:28])
-	sizeStrings := binary.BigEndian.Uint32(data[32:36])
-	sizeStruct := binary.BigEndian.Uint32(data[36:40])
+	totalsize := binary.BigEndian.Uint32(hdr[4:8])
+	offStruct := binary.BigEndian.Uint32(hdr[8:12])
+	offStrings := binary.BigEndian.Uint32(hdr[12:16])
+	version := binary.BigEndian.Uint32(hdr[20:24])
+	lastComp := binary.BigEndian.Uint32(hdr[24:28])
+	sizeStrings := binary.BigEndian.Uint32(hdr[32:36])
+	sizeStruct := binary.BigEndian.Uint32(hdr[36:40])
 
-	if totalsize < fdtHeaderBytes || uint64(totalsize) > uint64(len(data)) {
-		return fmt.Errorf("%w: totalsize %d invalid for %d-byte image", ErrInvalidBootUpload, totalsize, len(data))
+	if totalsize < fdtHeaderBytes || uint64(totalsize) > uint64(total) {
+		return fmt.Errorf("%w: totalsize %d invalid for %d-byte image", ErrInvalidBootUpload, totalsize, total)
 	}
 	if version < fdtMinVersion || lastComp > version {
 		return fmt.Errorf("%w: unsupported FDT version %d (last_comp %d)", ErrInvalidBootUpload, version, lastComp)
@@ -76,7 +121,11 @@ func ValidateDualBootFIT(data []byte) error {
 	if uint64(offStruct)+4 > uint64(totalsize) {
 		return fmt.Errorf("%w: struct block too small for root node", ErrInvalidBootUpload)
 	}
-	if tok := binary.BigEndian.Uint32(data[offStruct : offStruct+4]); tok != fdtBeginNodeTok {
+	var tokBuf [4]byte
+	if !readChunksAt(chunks, uint64(offStruct), tokBuf[:]) {
+		return fmt.Errorf("%w: truncated root node", ErrInvalidBootUpload)
+	}
+	if tok := binary.BigEndian.Uint32(tokBuf[:]); tok != fdtBeginNodeTok {
 		return fmt.Errorf("%w: expected FDT_BEGIN_NODE (%d), got %d", ErrInvalidBootUpload, fdtBeginNodeTok, tok)
 	}
 	return nil

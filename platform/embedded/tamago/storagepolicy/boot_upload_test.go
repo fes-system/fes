@@ -104,6 +104,34 @@ func TestValidateDualBootFIT(t *testing.T) {
 	}
 }
 
+func TestValidateDualBootFITChunks(t *testing.T) {
+	valid := makeSyntheticFIT(t, []byte("chunked-fit-tail-0123456789abcdef"))
+
+	// Split right across the 40-byte header and the 4-byte FDT_BEGIN_NODE token at [40:44].
+	split := [][]byte{
+		valid[0:3],
+		{},
+		valid[3:39],
+		valid[39:42],
+		valid[42:50],
+		valid[50:],
+	}
+	if err := ValidateDualBootFITChunks(split, int64(len(valid))); err != nil {
+		t.Fatalf("ValidateDualBootFITChunks(valid split) = %v", err)
+	}
+	if err := ValidateDualBootFITChunks(split, int64(len(valid)-1)); !errors.Is(err, ErrInvalidBootUpload) {
+		t.Fatalf("ValidateDualBootFITChunks(wrong total) = %v, want ErrInvalidBootUpload", err)
+	}
+	badToken := [][]byte{
+		bytes.Clone(valid[0:41]),
+		{0, 0, 0, 9},
+		bytes.Clone(valid[45:]),
+	}
+	if err := ValidateDualBootFITChunks(badToken, int64(len(valid))); !errors.Is(err, ErrInvalidBootUpload) {
+		t.Fatalf("ValidateDualBootFITChunks(bad split token) = %v, want ErrInvalidBootUpload", err)
+	}
+}
+
 func TestReplaceDualBootUpload(t *testing.T) {
 	ctx := context.Background()
 	card := newSyntheticFATCard(0x5b, 131072, 2048, 66600, 0x0c, false)

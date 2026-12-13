@@ -369,3 +369,74 @@ func TestBootUploadHTTPRoute(t *testing.T) {
 		t.Fatalf("unexpected stage+reboot result: %+v rebootCount=%d", bootRes, rebootCount)
 	}
 }
+
+type chunkedStubBootSwitcher struct {
+	stubBootSwitcher
+	chunkCalls int
+	gotChunks  [][]byte
+	gotTotal   int64
+}
+
+func (s *chunkedStubBootSwitcher) UploadBootImageChunks(ctx context.Context, chunks [][]byte, total int64, reboot bool) (BootUploadResult, error) {
+	s.chunkCalls++
+	s.gotTotal = total
+	s.gotChunks = make([][]byte, len(chunks))
+	for i, c := range chunks {
+		s.gotChunks[i] = bytes.Clone(c)
+	}
+	return s.stubBootSwitcher.UploadBootImage(ctx, FlattenBootUploadChunks(chunks, total), reboot)
+}
+
+func TestBootUploadChunkedAndFastOversize(t *testing.T) {
+	sw := &chunkedStubBootSwitcher{
+		stubBootSwitcher: stubBootSwitcher{
+			status: BootOSStatus{
+				Active:  bootconfig.OSTamago,
+				Default: bootconfig.OSLinux,
+				Source:  "file",
+			},
+		},
+	}
+	mux := newBootOSMux(http.NotFoundHandler(), sw, func() {}, "secret-token", false)
+
+	// Multi-chunk FIT (> 64 KiB) streams cleanly into UploadBootImageChunks across 3 chunks.
+	bigFIT := syntheticFITForTest(bytes.Repeat([]byte("chunk-"), 25000)) // ~150 KiB
+	sum := sha256.Sum256(bigFIT)
+	goodHex := hex.EncodeToString(sum[:])
+
+	// Bad SHA on multi-chunk upload is rejected before touching uploader or flattening.
+	rBadSHA := httptest.NewRequest(http.MethodPost, "/v1/boot/upload", bytes.NewReader(bigFIT))
+	rBadSHA.Header.Set("Authorization", "Bearer secret-token")
+	rBadSHA.Header.Set("Content-Type", "application/octet-stream")
+	rBadSHA.Header.Set("X-FES-SHA256", strings.Repeat("a", 64))
+	wBadSHA := httptest.NewRecorder()
+	mux.ServeHTTP(wBadSHA, rBadSHA)
+	if wBadSHA.Code != http.StatusBadRequest || sw.chunkCalls != 0 {
+		t.Fatalf("bad sha multi-chunk code=%d calls=%d, want 400/0", wBadSHA.Code, sw.chunkCalls)
+	}
+
+	// Fast-path 413 when declared Content-Length exceeds MaxDualBootUploadBytes even if body is short.
+	rFastBig := httptest.NewRequest(http.MethodPost, "/v1/boot/upload", bytes.NewReader(bigFIT[:16]))
+	rFastBig.ContentLength = storagepolicy.MaxDualBootUploadBytes + 1
+	rFastBig.Header.Set("Authorization", "Bearer secret-token")
+	rFastBig.Header.Set("Content-Type", "application/octet-stream")
+	wFastBig := httptest.NewRecorder()
+	mux.ServeHTTP(wFastBig, rFastBig)
+	if wFastBig.Code != http.StatusRequestEntityTooLarge || sw.chunkCalls != 0 {
+		t.Fatalf("fast oversize code=%d calls=%d, want 413/0", wFastBig.Code, sw.chunkCalls)
+	}
+
+	// Valid multi-chunk upload invokes UploadBootImageChunks with 64 KiB chunks.
+	rOK := httptest.NewRequest(http.MethodPost, "/v1/boot/upload", bytes.NewReader(bigFIT))
+	rOK.Header.Set("Authorization", "Bearer secret-token")
+	rOK.Header.Set("Content-Type", "application/octet-stream")
+	rOK.Header.Set("X-FES-SHA256", goodHex)
+	wOK := httptest.NewRecorder()
+	mux.ServeHTTP(wOK, rOK)
+	if wOK.Code != http.StatusOK {
+		t.Fatalf("multi-chunk upload = %d %s", wOK.Code, wOK.Body.String())
+	}
+	if sw.chunkCalls != 1 || len(sw.gotChunks) != 3 || sw.gotTotal != int64(len(bigFIT)) || !bytes.Equal(sw.lastPayload, bigFIT) {
+		t.Fatalf("chunked mismatch: calls=%d chunks=%d total=%d eq=%v", sw.chunkCalls, len(sw.gotChunks), sw.gotTotal, bytes.Equal(sw.lastPayload, bigFIT))
+	}
+}

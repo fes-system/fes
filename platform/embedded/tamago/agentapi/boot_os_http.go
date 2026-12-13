@@ -17,7 +17,10 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/storagepolicy"
 )
 
-const maxBootOSBodyBytes = 4096
+const (
+	maxBootOSBodyBytes   = 4096
+	bootUploadChunkBytes = 64 << 10
+)
 
 // ErrBootUploadBusy indicates hot-deploy upload is rejected while a session or reboot is active.
 var ErrBootUploadBusy = errors.New("boot upload unavailable while session or reboot is active")
@@ -66,6 +69,62 @@ type BootUploadResult struct {
 // and optionally stages a one-shot Tamago reboot.
 type BootImageUploader interface {
 	UploadBootImage(ctx context.Context, payload []byte, reboot bool) (BootUploadResult, error)
+}
+
+// ChunkedBootImageUploader accepts 64 KiB chunked uploads so implementations can
+// defer building a contiguous buffer until exclusive storage access is active.
+type ChunkedBootImageUploader interface {
+	UploadBootImageChunks(ctx context.Context, chunks [][]byte, total int64, reboot bool) (BootUploadResult, error)
+}
+
+// FlattenBootUploadChunks concatenates uploaded chunks into one contiguous slice
+// of size total and releases chunk references as it goes.
+func FlattenBootUploadChunks(chunks [][]byte, total int64) []byte {
+	if total <= 0 {
+		return nil
+	}
+	if len(chunks) == 1 && int64(len(chunks[0])) == total {
+		out := chunks[0]
+		chunks[0] = nil
+		return out
+	}
+	out := make([]byte, total)
+	off := 0
+	for i, chunk := range chunks {
+		off += copy(out[off:], chunk)
+		chunks[i] = nil
+	}
+	return out
+}
+
+func readBootUploadChunks(w http.ResponseWriter, r *http.Request) ([][]byte, int64, [32]byte, error) {
+	if r.ContentLength > storagepolicy.MaxDualBootUploadBytes {
+		return nil, 0, [32]byte{}, &http.MaxBytesError{Limit: storagepolicy.MaxDualBootUploadBytes}
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, storagepolicy.MaxDualBootUploadBytes)
+	hasher := sha256.New()
+	var (
+		chunks [][]byte
+		total  int64
+	)
+	for {
+		buf := make([]byte, bootUploadChunkBytes)
+		n, err := io.ReadFull(r.Body, buf)
+		if n > 0 {
+			chunks = append(chunks, buf[:n])
+			total += int64(n)
+			hasher.Write(buf[:n])
+		}
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			break
+		}
+		if err != nil {
+			return nil, 0, [32]byte{}, err
+		}
+	}
+	var sum [32]byte
+	copy(sum[:], hasher.Sum(nil))
+	return chunks, total, sum, nil
 }
 
 type bootOSHandler struct {
@@ -229,8 +288,7 @@ func (h *bootOSHandler) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, storagepolicy.MaxDualBootUploadBytes)
-	payload, err := io.ReadAll(r.Body)
+	chunks, total, sum, err := readBootUploadChunks(w, r)
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
@@ -240,23 +298,25 @@ func (h *bootOSHandler) handleUpload(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	if len(payload) == 0 {
+	if total == 0 {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "empty dual-boot upload payload")
 		return
 	}
-	if expectedSHA != "" {
-		sum := sha256.Sum256(payload)
-		if hex.EncodeToString(sum[:]) != expectedSHA {
-			writeAPIError(w, http.StatusBadRequest, "sha256_mismatch", "dual-boot upload SHA-256 mismatch")
-			return
-		}
+	if expectedSHA != "" && hex.EncodeToString(sum[:]) != expectedSHA {
+		writeAPIError(w, http.StatusBadRequest, "sha256_mismatch", "dual-boot upload SHA-256 mismatch")
+		return
 	}
-	if err := storagepolicy.ValidateDualBootFIT(payload); err != nil {
+	if err := storagepolicy.ValidateDualBootFITChunks(chunks, total); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid_boot_image", err.Error())
 		return
 	}
 
-	res, err := h.uploader.UploadBootImage(r.Context(), payload, reboot)
+	var res BootUploadResult
+	if cu, ok := h.uploader.(ChunkedBootImageUploader); ok {
+		res, err = cu.UploadBootImageChunks(r.Context(), chunks, total, reboot)
+	} else {
+		res, err = h.uploader.UploadBootImage(r.Context(), FlattenBootUploadChunks(chunks, total), reboot)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrBootUploadBusy):
