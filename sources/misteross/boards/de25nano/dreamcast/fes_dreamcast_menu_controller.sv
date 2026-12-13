@@ -11,6 +11,7 @@ module fes_dreamcast_menu_controller (
     output logic rx_valid, rx_last,
     output logic [31:0] rx_data,
     input  logic [15:0] buttons,
+    input  logic [15:0] stick,
     output logic [15:0] last_buttons
 );
     localparam logic [31:0] CONTROLLER_FUNCTION = 32'h01000000;
@@ -24,6 +25,7 @@ module fes_dreamcast_menu_controller (
     logic [7:0] reply_code;
     logic [4:0] reply_words, reply_index;
     logic [31:0] descriptor_word;
+    logic [15:0] last_stick;
 
     assign header = request_words == 0 ? tx_data : request_header;
     assign packet_words = request_words + 9'd1;
@@ -41,7 +43,9 @@ module fes_dreamcast_menu_controller (
             1: rx_data = {3'b0, reply_words, 16'h0020, reply_code};
             2: rx_data = CONTROLLER_FUNCTION;
             3: rx_data = reply_code == 8 ? {16'b0, ~last_buttons} : 32'hfe060f00;
-            4: rx_data = reply_code == 8 ? 32'h80808080 : 0;
+            // Unsigned Maple axes are low X, then Y. The HPS uses signed
+            // bytes so a zero command still releases the entire controller.
+            4: rx_data = reply_code == 8 ? {16'h8080, last_stick ^ 16'h8080} : 0;
             5: rx_data = 0;
             default: rx_data = {descriptor_word[7:0], descriptor_word[15:8],
                                 descriptor_word[23:16], descriptor_word[31:24]};
@@ -56,6 +60,7 @@ module fes_dreamcast_menu_controller (
             reply_words <= 0;
             reply_index <= 0;
             last_buttons <= 0;
+            last_stick <= 0;
         end else if (cancel) begin
             request_words <= 0;
             reply_index <= 0;
@@ -86,6 +91,7 @@ module fes_dreamcast_menu_controller (
                                 reply_code <= 8;
                                 reply_words <= 3;
                                 last_buttons <= buttons;
+                                last_stick <= stick;
                             end else begin
                                 reply_code <= 8'hfe;
                                 reply_words <= 0;

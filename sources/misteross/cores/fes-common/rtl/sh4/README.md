@@ -11,12 +11,18 @@ the branch destination while the slot executes. This requires an aligned
 target in the same direct, cacheable region and excludes RTE. The slot
 still retires first, and a store or exception can discard the lookup.
 
+The banked integer register file uses two synchronous read/write ports,
+with operand reads in decode and writes at retirement. Destination writes
+win if both writers select the same register. Three mirrored registers
+provide the direct R0 and R15 taps, and initialize with the RAM at power-up.
+Warm reset retains their contents. The storage requests M20K inference.
+
 The 8 KiB direct-mapped instruction cache uses 256 lines of 32 bytes. Its data
 and tags use synchronous M20K RAM. The lookup reads a valid bit from each
 of 16 banks alongside the tag and selects the bank during the tag check.
-A miss fills one line with eight ordered
-32-bit reads. Data accesses take priority between refill beats. Fetch redirects
-discard the prefetched instruction and drain any abandoned response. External
+A miss fills one line with eight ordered 32-bit words. Data accesses take
+priority between requests. Fetch redirects discard the prefetched instruction
+and drain any abandoned read through its terminal reply. External
 writes accepted from the CPU, including copy-back write-backs, discard the
 prefetched instruction and invalidate the corresponding cache index.
 Software generating code in copy-back memory must first write back the data. P2 and
@@ -24,11 +30,13 @@ P4 instruction reads bypass the cache and issue only when the CPU needs the
 instruction.
 
 The 16 KiB direct-mapped data cache uses 512 lines of 32 bytes with synchronous
-M20K data and tags and separate valid and dirty bits. The cache reads the
-word, tag and metadata during address translation. Only the next request
-can use that lookup. A cacheable load that matches the physical tag
-returns the registered word in one DATA_WAIT clock. A warm, direct MOV.L
-retires in six clocks. Loads allocate on a miss.
+M20K data and tags and separate valid and dirty bits. A 32-entry presence RAM
+records which lines contain current metadata. Reset and CCR.OCI clear only its
+group-live mask. The first update of an invalidated group starts with all its
+other lines absent. The cache reads the word, tag and metadata during address
+translation. Only the next request can use that lookup. A cacheable load
+that matches the physical tag returns the registered word in one DATA_WAIT
+clock. A warm, direct MOV.L retires in six clocks. Loads allocate on a miss.
 Write-through stores update resident bytes on a hit and write to the external
 bus without allocating on a miss. Copy-back stores allocate a line, update the
 selected bytes and mark it dirty. A dirty victim writes all eight words to its
@@ -43,7 +51,14 @@ discards the operand cache's valid and dirty state. Both command bits read as
 zero. The core resets with caches disabled. The diagnostic sets its reset
 parameter to enable both caches in write-through mode for its SRAM tests.
 Data traffic, cache write-backs and instruction refills share the registered
-single-outstanding bus.
+single-outstanding bus. Where the external board enables `STREAM_WRAM_REFILL`,
+a cacheable instruction or operand miss in physical work RAM requests the
+aligned 32-byte line once.
+The bus and its arbiter retain their owner through the terminal reply,
+and the cache collects the returned words into its existing M20K line.
+An early terminal reply falls back to scalar requests for the remaining
+words. Other refills, uncached accesses, TAS, writes and DMA use scalar
+requests.
 
 OCBI discards a matching line, OCBWB writes a dirty line back and leaves it
 resident, and OCBP writes back and invalidates. OCBI checks store permission,
@@ -187,23 +202,25 @@ coarse and fine stages before applying sign and saturation.
 FMAC uses the single-precision multiply datapath, aligns the full product
 with the old FRn value, and rounds once after addition. Product capture also
 registers the significand comparison in two slices, before the alignment
-stage selects the larger operand.
-
-FIPR computes a four-term dot product and writes the last lane of its
-destination vector. FTRV reads two XF matrix rows at a time through the
-paired FPR port and computes their dot products in parallel. Both lanes
-share one normalization and rounding unit. Each accepts terms independently
-and holds its result until the other lane finishes. FTRV collects all four
-results and combines their exception causes before checking FPSCR and
-writing any destination register.
-
-The CPU reads the next operand pair while the previous term is in flight.
-Multiplication overlaps classification. Zero and nonfinite terms bypass
-the product. Normal products need at most a one-bit shift at capture.
-Denormals use iterative normalization. Each lane keeps 28 significand bits
-per product and aligns the terms to 30 bits through pipelined coarse and
-fine shifts. The accumulator adds the rounded terms in order. Both vector
-instructions report inexact because intermediate results have finite width.
+stage selects the larger operand. FIPR uses one four-term dot-product
+head, and FTRV runs two heads in parallel. The two heads share a terminal
+normalization and rounding unit, so overlapping finite results finish in
+sequence. Each head retains 28 significand
+bits per product and aligns the products to 30 bits before summing them. The four
+terms overlap through the coarse shift, fine shift and rounding stages before
+the accumulator accepts them in order. The CPU reads the next operand
+pair while the preceding term is in flight. The DSP product starts from
+registered operands during classification. Nonfinite and zero terms bypass
+that product. Normal significands can
+only require a one-bit product shift, which the product capture stage
+handles directly. The same multiplier and iterative path still handle
+denormals.
+FIPR writes the last lane of its destination vector. FTRV reads two XF matrix
+rows at a time through the paired FPR read port. Each engine accepts its term
+independently, and the CPU retains either row result if it finishes ahead of
+its peer. FTRV buffers all four output lanes and combines their causes before
+checking FPSCR and committing results. The vector operations report inexact
+because they use finite-width intermediate results.
 
 FSRRA computes two bits per clock in its narrow restoring loop. Each
 iteration tests digits 1, 2 and 3 in parallel and takes the largest one
@@ -259,11 +276,6 @@ bus requests wait for the last bridge acknowledgement. A watchdog reset
 discards a partial packet and preserves a complete one. A system reset
 discards both. Other destinations, including WRAM, acknowledge each word
 only when the bus accepts it.
-
-The bridge to internal Holly stages two complete packets in the
-external-memory system. It can accept a new packet while the previous
-one drains. Sort DMA keeps an existing claim. Ordered PVR and TA commands
-wait for both slots, including a partial packet, to drain.
 
 The shared-bus interface marks the eight ordered longword writes with
 `mem_sq`, sampled with an accepted request. No CPU instruction read
@@ -585,8 +597,10 @@ TA_ITP_CURRENT from their programmed starting addresses. The command reads
 as zero. TA_LIST_CONT reaches the backend and preserves both pointers.
 `pvr_ta_progress` samples both current pointers from the backend on the
 same edge. A longword STARTRENDER write forwards the command on the update
-port and reads as zero. The renderer supplies its actual completion events
-through the existing Holly interrupt inputs.
+port and reads as zero. The accepted write edge captures the STARTRENDER
+or TA_LIST_INIT qualification alongside its address and data, so forwarding
+does not decode the captured slot again. The renderer supplies completion
+events through the existing Holly interrupt inputs.
 
 PVR SOFTRESET exposes the three reset controls to the backend. The scan
 generator advances on a 27 MHz reference enable and uses FB_R_CTRL to select

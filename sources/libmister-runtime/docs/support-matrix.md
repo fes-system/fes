@@ -17,6 +17,11 @@ including discarding a staged word in the Verilated mailbox and reading
 the next sector request from its first byte. These tests give no new
 hardware support status.
 
+The opt-in DE25 Dreamcast path has host and RTL simulation coverage for Q
+subcode, CD-DA playback, pause, resume, repeats and range changes. The
+native mixer simulations cover stereo routing and both DSP external
+inputs. Hardware playback and package qualification remain open.
+
 DE10 native PC capture is opt-in for the single sealed package identified in
 [Native PC capture](../ARCHITECTURE.md#native-pc-capture). Host tests exercise
 managed start, graceful stop, failure, abort and worker retirement on a core

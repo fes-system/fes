@@ -5,14 +5,21 @@ module fes_sh4_bram_system #(
     parameter bit EXTERNAL_MEMORY = 0,
     parameter bit INTERNAL_HOLLY = 0,
     parameter bit DOUBLE_CPU_CLOCK = 0,
+    parameter bit STREAM_WRAM_REFILL = 0,
     parameter bit ONE_HOT_STAGE = 0,
     parameter logic [31:0] AICA_RTC_POWER_ON_SECONDS = 0
 ) (
     input  logic        clk, cpu_clk,
     input  logic        reset, rtc_tick,
     input  logic        bus_tick, watchdog_tick, peripheral_tick,
-    output logic        ext_mem_valid,
-    input  logic        ext_mem_ready, ext_mem_rvalid,
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    output logic [6:0] trace_gapk_cpu_roles,
+    output logic [1:0] trace_gapk_irq_sources,trace_gapk_w1c,
+    output logic trace_gapk_irq_take,trace_gapk_sleep_exit,trace_gapk_bus_phase,
+    output logic        trace_ext_cpu_owner, trace_gapk_offer, trace_gapk_push, trace_gapk_ack, trace_gapk_abort,
+`endif
+    output logic        ext_mem_valid, ext_mem_read_line,
+    input  logic        ext_mem_ready, ext_mem_rvalid, ext_mem_r_last,
     output logic [3:0]  ext_mem_rmask, ext_mem_wstrb,
     output logic [31:0] ext_mem_addr, ext_mem_wdata,
     input  logic [31:0] ext_mem_rdata,
@@ -49,6 +56,8 @@ module fes_sh4_bram_system #(
     input  logic        pvr_mem_ready,
     input  logic [31:0] pvr_mem_rdata,
     input  logic [255:0] texture_line,
+    input  logic pvr_region_line_available, pvr_region_snoop,
+    input  logic [17:0] pvr_region_snoop_line,
     output logic [31:0] pvr_sdram_config, pvr_sdram_refresh, pvr_sdram_arb_config,
     input  logic        pvr_ta_progress,
     input  logic [31:0] pvr_ta_next_opb, pvr_ta_itp_current,
@@ -95,6 +104,7 @@ module fes_sh4_bram_system #(
     input  logic        g2_ready,
     input  logic [31:0] g2_rdata,
     input  logic [4:0]  g2_timeout,
+    input  logic        g2_retire_pending=1'b0, g2_retired=1'b0,
     output logic [31:0] g2_ds_timeout, g2_tr_timeout,
     output logic [7:0]  g2_modem_timeout, g2_modem_wait,
     input  logic [3:0]  irq_level,
@@ -114,14 +124,19 @@ module fes_sh4_bram_system #(
     output logic [3:0]  fault,
     output logic [31:0] fault_pc,
     output logic        framebuffer_write,
-    output logic [511:0] framebuffer_pixels,
+    input  logic        framebuffer_read,
+    input  logic [1:0]  framebuffer_read_beat,
+    output logic [127:0] framebuffer_row_beat,
     output logic [4:0] framebuffer_last_lane,
-    output logic [4:0] trace_render,
+    output logic [5:0] trace_render,
+    output logic [12:0] trace_ta,
+    output logic [32:0] trace_fb_register,
     output logic [95:0] trace_c2dma
 );
     // The private RAM has no competing master or read side effects.
     logic valid, ready, rvalid, unused_mem_lock, cpu_mem_sq, mem_sq, sq_posted;
     logic cpu_mem_valid, cpu_mem_ready, cpu_mem_rvalid, routed_rvalid;
+    logic cpu_mem_read_line, cpu_mem_r_last;
     logic [3:0] unused_mem_rmask;
     logic [3:0] cpu_mem_rmask, cpu_mem_wstrb;
     logic [1:0] unused_refresh_irq, unused_sdram_command, unused_dreq_ack, unused_watchdog_reset;
@@ -229,7 +244,24 @@ module fes_sh4_bram_system #(
         internal_error_event[28] = sort_parameter_error;
     end
 
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    logic trace_gapk_vblank,trace_gapk_other;
+    logic [6:0] trace_gapk_cpu_base;
+    logic trace_cpu_pio_send_wait;
+    // Use the latched bridge SEND transaction and its endpoint handshake.
+    // Upstream valid can already belong to the following CPU request.
+    gapc_pio_roles gapc_pio (
+        .bridge_send(EXTERNAL_MEMORY && valid), .cpu_owner(trace_cpu_owner), .bridge_sq(mem_sq),
+        .g2_selected(g2_pio_selected), .g2_ready(g2_pio_ready),
+        .pvr_selected(pvr_pio_selected), .pvr_ready(pvr_pio_ready), .send_wait(trace_cpu_pio_send_wait)
+    );
+    assign trace_gapk_cpu_roles={trace_gapk_cpu_base[6:2],
+        trace_cpu_pio_send_wait || trace_gapk_cpu_base[1],trace_gapk_cpu_base[0]};
+`endif
     fes_dreamcast_root_bus root_bus (
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+        .trace_gapk_vblank,.trace_gapk_other,.trace_gapk_w1c,
+`endif
         .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
         .reg_selected(root_selected), .reg_rvalid(root_rvalid), .reg_rdata(root_rdata),
         .g2_fifo_status, .normal_event(holly_normal_event | internal_normal_event | render_events),
@@ -289,7 +321,7 @@ module fes_sh4_bram_system #(
         .device_done(channel0_done && g2_device), .device_ready(g2_device_ready), .device_data(device_wdata),
         .device_rdata(g2_device_rdata), .g2_valid(g2_dma_valid), .g2_write(g2_dma_write), .g2_last(g2_dma_last),
         .g2_channel(g2_dma_channel), .g2_address(g2_dma_address), .g2_wdata(g2_dma_wdata),
-        .g2_ready(g2_dma_ready), .g2_rdata(g2_bus_rdata), .g2_timeout(g2_dma_timeout), .ds_timeout(g2_ds_timeout), .tr_timeout(g2_tr_timeout),
+        .g2_ready(g2_dma_ready), .g2_retire_pending, .g2_retired, .g2_rdata(g2_bus_rdata), .g2_timeout(g2_dma_timeout), .ds_timeout(g2_ds_timeout), .tr_timeout(g2_tr_timeout),
         .modem_timeout(g2_modem_timeout), .modem_wait(g2_modem_wait)
     );
 
@@ -330,6 +362,7 @@ module fes_sh4_bram_system #(
         .dma_ready(g2_dma_ready), .dma_timeout(g2_dma_timeout), .port_valid(g2_bus_valid), .port_write(g2_write),
         .port_pio(g2_pio), .port_last(g2_last), .port_channel(g2_channel), .port_address(g2_bus_address),
         .port_mask(g2_mask), .port_wdata(g2_wdata), .port_ready(rtc_selected || g2_ready), .port_rdata(g2_bus_rdata),
+        .port_retire_pending(!rtc_selected && g2_retire_pending), .port_retired(g2_retired),
         .port_timeout(rtc_selected ? 5'd0 : g2_timeout)
     );
 
@@ -346,7 +379,7 @@ module fes_sh4_bram_system #(
         .dma_ready(pvr_dma_mem_ready), .dma_timeout(unused_pvr_dma_timeout), .port_valid(pvr_port_valid),
         .port_write(pvr_port_write), .port_pio(pvr_port_pio), .port_last(pvr_port_last), .port_channel(unused_pvr_channel),
         .port_address(pvr_port_address), .port_mask(pvr_port_mask), .port_wdata(pvr_port_wdata), .port_ready(pvr_port_ready),
-        .port_rdata(pvr_mem_rdata), .port_timeout(5'b0)
+        .port_rdata(pvr_mem_rdata), .port_retire_pending(1'b0),.port_retired(1'b0), .port_timeout(5'b0)
     );
 
     fes_dreamcast_pvr_config pvr_config (
@@ -452,7 +485,7 @@ module fes_sh4_bram_system #(
             .out_valid(sq_sink_valid), .out_last(sq_sink_last), .out_address(sq_sink_address),
             .out_data(sq_sink_data), .out_ready(pvr_source == PVR_SQ && pvr_target_ready)
         );
-    end else begin : direct_sq
+    end else begin : legacy_sq
         assign pvr_source = pvr_owned ? pvr_owner : sort_pvr_valid ? PVR_SORT :
                             sq_ta_valid ? PVR_SQ : PVR_C2;
         assign sq_order_block = 0;
@@ -497,6 +530,8 @@ module fes_sh4_bram_system #(
         logic texture_write, texture_invalidate;
         logic [24:2] texture_write_word;
         logic [28:0] writer_address;
+        logic [1:0] writer_trim;
+        logic [23:0] frame_rgb;
         logic [4:0] completed_lists;
         logic [19:0] submitted_primitives;
         logic scene_valid, scene_write, select_scene;
@@ -539,18 +574,28 @@ module fes_sh4_bram_system #(
         // holds its payload through the ready edge. A waiting CPU request
         // cannot change another client's address or completion enable.
         wire port_granted = select_port || select_direct || select_writer || select_texture || select_scene;
+        wire grant_port = !port_granted && !writer_valid && pvr_port_valid;
         wire direct_request = c2_pvr_valid && direct_selected;
         wire port_valid = (select_port && pvr_port_valid) || (select_direct && c2_pvr_valid) ||
                           (select_writer && writer_valid) || (select_texture && texture_valid) ||
                           (select_scene && scene_valid);
         logic port_open;
+        logic [4:0] port_bank;
+        logic port_fog;
         wire port_done = port_open && pvr_mem_ready;
+        // The bank affects memory-slave selection, snoop launch and
+        // completion. Capture it on the existing grant edge so those cones
+        // do not fan out from the DMA's running address.
+        always_ff @(posedge clk) if (!reset && grant_port) begin
+            port_bank <= pvr_port_address[28:24];
+            port_fog <= pvr_port_address[28:9] == 20'h02fc1;
+        end
         always_ff @(posedge clk) begin
             if (reset)
                 {select_port,select_direct,select_writer,select_texture,select_scene} <= 0;
             else if (!port_granted) begin
                 if (writer_valid) select_writer <= 1;
-                else if (pvr_port_valid) select_port <= 1;
+                else if (grant_port) select_port <= 1;
                 else if (direct_request) select_direct <= 1;
                 else if (texture_valid) select_texture <= 1;
                 else if (scene_valid) select_scene <= 1;
@@ -566,9 +611,10 @@ module fes_sh4_bram_system #(
                                  ({29{select_writer}} & writer_address) |
                                  ({29{select_texture}} & texture_address) |
                                  ({29{select_direct}} & {5'h04 + 5'(c2_pvr_lmmode),c2_pvr_address[23:0]}) |
-                                 ({29{select_port}} & pvr_port_address);
+                                 ({29{select_port}} & {port_bank,pvr_port_address[23:0]});
         assign pvr_mem_mask = {4{select_scene || select_texture || select_direct}} |
-                              ({4{select_port}} & pvr_port_mask);
+                              ({4{select_port}} & pvr_port_mask) |
+                              {2'b0, {2{select_writer}} & writer_trim};
         assign pvr_mem_wdata = ({32{select_scene}} & scene_wdata) |
                                ({32{select_direct}} & c2_pvr_data) | ({32{select_port}} & pvr_port_wdata);
         assign framebuffer_write = select_writer && writer_valid;
@@ -592,6 +638,7 @@ module fes_sh4_bram_system #(
         wire [2:0] writer_span = select_writer ?
             {writer_split, framebuffer_last_lane[4:3]} - {1'b0, writer_first_lane[4:3]} : 3'd0;
         logic [2:0] texture_write_span;
+        logic opb_row_crosses_page;
         always_ff @(posedge clk) begin
             texture_write <= 0;
             if (reset || !port_valid || port_done)
@@ -601,9 +648,32 @@ module fes_sh4_bram_system #(
                 texture_write <= 1;
                 texture_write_word <= pvr_mem_address[24:2];
                 texture_write_span <= writer_span;
+                opb_row_crosses_page <= select_writer && writer_split && (&writer_address[19:6]);
             end
         end
+        // The binner uses 1 MiB pages in the linear (0x05) aperture. In
+        // the interleaved (0x04) aperture, address bit 2 selects the 4 MiB bank.
+        // The grant stays put until after this pre-write snoop. Scene writes
+        // are the binner's own, while both halves of a split framebuffer row
+        // can overwrite software's object lists.
+        wire [2:0] opb_page = texture_write_word[24] ? texture_write_word[22:20] :
+                              {texture_write_word[2], texture_write_word[22:21]};
+        wire [7:0] opb_first_page = 8'b1 << opb_page;
+        wire [7:0] opb_row_next_page = opb_row_crosses_page ? {opb_first_page[6:0], opb_first_page[7]} : 8'b0;
+        wire raw_write_request = pvr_valid && !ta_selected && !direct_selected;
+        wire [7:0] opb_external_write_pages = {8{raw_write_request}} |
+            ({8{texture_write && !select_scene}} & (opb_first_page | opb_row_next_page));
 `ifdef VERILATOR
+        wire [4:0] row_pixel_delta = framebuffer_last_lane - writer_first_lane;
+        wire [2:0] row_last_page = 3'((writer_address[22:0] + {17'b0, row_pixel_delta, 1'b0}) >> 20);
+        assert property (@(posedge clk) disable iff (reset)
+            texture_write && select_writer |-> opb_external_write_pages[writer_address[22:20]] &&
+                                                opb_external_write_pages[row_last_page]);
+        assert property (@(posedge clk) disable iff (reset)
+            texture_write && select_scene && !raw_write_request |-> opb_external_write_pages == 0);
+        assert property (@(posedge clk) disable iff (reset)
+            select_port && port_valid |-> port_bank == pvr_port_address[28:24] &&
+                port_fog == (pvr_port_address[28:9] == 20'h02fc1));
         assert property (@(posedge clk) disable iff (reset)
             $rose(pvr_mem_valid && snooped_write) |-> texture_write);
         assert property (@(posedge clk) disable iff (reset)
@@ -618,7 +688,7 @@ module fes_sh4_bram_system #(
         logic direct_flush;
         always_ff @(posedge clk)
             direct_flush <= !reset && pvr_valid && !ta_selected && direct_selected && direct_ready;
-        assign texture_invalidate = direct_flush || (pvr_valid && !ta_selected && !direct_selected && pvr_ready);
+        assign texture_invalidate = direct_flush || (raw_write_request && pvr_ready);
 
         always_ff @(posedge clk) begin
             if (reset) texture_half_offset <= 1;
@@ -640,12 +710,46 @@ module fes_sh4_bram_system #(
             end
         end
 
+        // Mirror accepted root-bus writes (including DMA) without contending
+        // with guest readback. Preserve partial writes on both RAMs.
+        logic [3:0] palette_wstrb;
+        logic [9:0] palette_word;
+        logic [31:0] palette_data;
+        logic [1:0] fog_wstrb;
+        logic [6:0] fog_word;
+        logic [15:0] fog_data;
+        always_ff @(posedge clk) begin
+            palette_wstrb <= !reset && select_port && port_done && pvr_port_write &&
+                             pvr_mem_address[28:12] == 17'h005f9 ? pvr_port_mask : '0;
+            palette_word <= pvr_mem_address[11:2];
+            palette_data <= pvr_mem_wdata;
+            fog_wstrb <= !reset && select_port && port_done && pvr_port_write && port_fog ?
+                         pvr_port_mask[1:0] : 2'b0;
+            fog_word <= pvr_mem_address[8:2];
+            fog_data <= pvr_mem_wdata[15:0];
+        end
         logic dividing;
-        assign trace_render = {dividing, texture_valid && !texture_ready,
+        logic [4:0] trace_bin;
+        logic [12:0] ta_events;
+        // The profiler does not drive TA or raster control. Stage the event
+        // pulses as a group before they fan into the board trace counters.
+        always_ff @(posedge clk) begin
+            ta_events <= reset ? '0 : {completed_lists, c2_complete &&
+                          (c2_pvr_address[28:23] inside {6'h20, 6'h24}),
+                          pvr_soft_reset[0], ta_pending && renderer_ready && ta_last_word,
+                          trace_bin};
+        end
+        assign trace_ta = ta_events;
+        // Same Holly-clock register transaction that the framebuffer consumes.
+        assign trace_fb_register = {pvr_render_update, pvr_render_word, pvr_render_data[24:0]};
+        assign trace_render = {frame_end, dividing, texture_valid && !texture_ready,
                                writer_valid && !writer_ready, holly_frame_done, frame_begin};
-        fes_holly_frame frame (
+        fes_holly_frame #(.MODIFIER_VOLUMES(1'b1), .CAPTION_ENABLE(1'b1),
+                          .CAPTION_VQ_ENABLE(1'b1), .DIRECT_PROJECTED_MIP(1'b1),
+                          .PROJECTED_VQ64_MIP(1'b1)) frame (
             .perspective_dividing(dividing),
-            .clk, .reset, .ta_reset(pvr_soft_reset[0]),
+            .clk, .reset, .ta_reset(pvr_soft_reset[0]), .isp_reset(pvr_soft_reset[1]),
+            .row_pending(writer_valid),
             .list_init(pvr_render_update && pvr_render_word == 7'h51),
             .render_context,
             .start(pvr_render_update && pvr_render_word == 7'h05),
@@ -653,29 +757,38 @@ module fes_sh4_bram_system #(
             .ta_ready(renderer_ready), .ta_data(ta_word), .list_done(completed_lists),
             .parameter_progress(renderer_progress), .next_opb, .itp,
             .reg_valid(pvr_render_update), .reg_word(pvr_render_word), .reg_data(pvr_render_data),
-            .scene_valid, .scene_write, .scene_address, .scene_wdata,
+            .palette_wstrb, .palette_word, .palette_data,
+            .fog_table_wstrb(fog_wstrb), .fog_table_word(fog_word), .fog_table_data(fog_data),
+            .scene_valid, .scene_write, .scene_address, .scene_wdata, .opb_external_write_pages,
             .scene_ready(select_scene && port_done), .scene_rdata(pvr_mem_rdata),
-            .primitive_count(submitted_primitives), .fault(holly_scene_fault),
+            .region_line_available(pvr_region_line_available), .region_snoop(pvr_region_snoop),
+            .region_snoop_line(pvr_region_snoop_line),
+            .primitive_count(submitted_primitives), .fault(holly_scene_fault), .trace_bin,
             .frame_begin, .frame_valid(holly_frame_valid), .frame_done(frame_end),
             .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word, .texture_write_span,
             .texture_valid, .texture_ready, .texture_address, .texture_data(texture_line),
             .frame_ready(pixel_ready && holly_frame_ready), .frame_x(holly_frame_x),
-            .frame_y(holly_frame_y), .frame_color(holly_frame_color)
+            .frame_y(holly_frame_y), .frame_color(holly_frame_color), .frame_rgb
         );
 
         fes_holly_framebuffer framebuffer (
-            .clk, .reset,
+            .clk, .reset, .isp_reset(pvr_soft_reset[1]),
             .reg_valid(pvr_render_update), .reg_word(pvr_render_word), .reg_data(pvr_render_data[25:0]),
+            .scaler_control(pvr_scaler_control[18:0]),
             .frame_begin, .frame_end, .frame_done(holly_frame_done),
             .pixel_valid(holly_frame_valid && holly_frame_ready), .pixel_ready,
-            .pixel_x(holly_frame_x), .pixel_y(holly_frame_y), .pixel_color(holly_frame_color),
+            .pixel_x(holly_frame_x), .pixel_y(holly_frame_y), .pixel_color(holly_frame_color), .pixel_rgb(frame_rgb), .write_trim(writer_trim),
             .write_valid(writer_valid), .write_ready(writer_ready), .write_address(writer_address),
-            .write_last_lane(framebuffer_last_lane), .write_pixels(framebuffer_pixels)
+            .write_last_lane(framebuffer_last_lane), .write_read(framebuffer_read),
+            .write_read_beat(framebuffer_read_beat), .write_beat(framebuffer_row_beat)
         );
     end else begin : external_renderer
-        wire unused_texture_line = &{1'b0, texture_line};
-        assign {framebuffer_write, framebuffer_last_lane, framebuffer_pixels} = 0;
+        wire unused_texture_line = &{1'b0, texture_line, pvr_region_line_available, pvr_region_snoop, pvr_region_snoop_line,
+                                     framebuffer_read, framebuffer_read_beat};
+        assign {framebuffer_write, framebuffer_last_lane, framebuffer_row_beat} = 0;
         assign trace_render = 0;
+        assign trace_ta = 0;
+        assign trace_fb_register = 0;
         logic unused_frame_ready;
         assign unused_frame_ready = holly_frame_ready;
         assign pvr_target_ready = pvr_ready;
@@ -705,12 +818,22 @@ module fes_sh4_bram_system #(
     assign device_last = sys_device_last;
     assign use_holly_irq = holly_irq_level > irq_level;
 
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    logic trace_cpu_owner, trace_gap_cpu_abort;
+    assign trace_ext_cpu_owner = ext_mem_valid && trace_cpu_owner;
+`endif
     fes_sh7091 #(
         .RESET_PC(EXTERNAL_MEMORY ? 32'ha000_0000 : 32'b0),
         .RESET_CCR(EXTERNAL_MEMORY ? 16'b0 : 16'h0103),
         .DOUBLE_CPU_CLOCK(DOUBLE_CPU_CLOCK), .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION),
-        .ONE_HOT_STAGE(ONE_HOT_STAGE), .POST_TA_SQ(EXTERNAL_MEMORY && INTERNAL_HOLLY)
+        .ONE_HOT_STAGE(ONE_HOT_STAGE), .STREAM_WRAM_REFILL(EXTERNAL_MEMORY && STREAM_WRAM_REFILL),
+        .POST_TA_SQ(EXTERNAL_MEMORY && INTERNAL_HOLLY)
     ) system_cpu (
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+        .trace_gapk_cpu_base,.trace_gapk_irq_take,.trace_gapk_sleep_exit,.trace_gapk_bus_phase,
+        .trace_gapk_holly_irq_sources(use_holly_irq ? {trace_gapk_vblank,trace_gapk_other} : 2'b0),
+        .trace_gapk_cpu_irq_sources(trace_gapk_irq_sources),
+`endif
         .clk, .cpu_clk, .reset, .bus_tick(EXTERNAL_MEMORY ? bus_tick : 1'b1),
         .watchdog_tick(EXTERNAL_MEMORY ? watchdog_tick : 1'b1), .watchdog_reset(unused_watchdog_reset),
         .peripheral_tick(EXTERNAL_MEMORY ? peripheral_tick : 1'b1), .rtc_tick, .tclk(1'b0),
@@ -727,7 +850,11 @@ module fes_sh4_bram_system #(
         .ddt_ready(sys_ddt_ready), .device_valid(sys_device_valid), .device_write(sys_device_write),
         .device_last(sys_device_last), .device_unit_done(sys_device_unit_done), .device_channel(sys_device_channel), .device_mask,
         .device_wdata, .device_ready(routed_device_ready), .device_rdata(routed_device_rdata),
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+        .trace_cpu_owner, .trace_gap_cpu_abort,
+`endif
         .mem_valid(cpu_mem_valid), .mem_lock(unused_mem_lock), .mem_sq(cpu_mem_sq), .sq_posted,
+        .mem_read_line(cpu_mem_read_line), .mem_r_last(cpu_mem_r_last),
         .mem_rmask(cpu_mem_rmask), .mem_ready(cpu_mem_ready),
         .mem_addr(cpu_mem_addr), .mem_wstrb(cpu_mem_wstrb), .mem_wdata(cpu_mem_wdata),
         .mem_rvalid(cpu_mem_rvalid), .mem_rdata(cpu_mem_rdata),
@@ -737,6 +864,15 @@ module fes_sh4_bram_system #(
     );
 
     assign peripheral_selected = g2_pio_selected || pvr_pio_selected || sq_ta_selected;
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    // External memory board path only. No observation feeds ingress/READY.
+    assign trace_gapk_offer = EXTERNAL_MEMORY && INTERNAL_HOLLY && sq_ta_valid;
+    assign trace_gapk_push = trace_gapk_offer && sq_ingress_ready;
+    assign trace_gapk_ack = EXTERNAL_MEMORY && INTERNAL_HOLLY && cpu_mem_ready &&
+                           cpu_mem_valid && trace_cpu_owner && mem_sq &&
+                           (addr[28:23] inside {6'h20,6'h24});
+    assign trace_gapk_abort = trace_gap_cpu_abort || (|pvr_soft_reset);
+`endif
     assign ext_mem_valid = EXTERNAL_MEMORY && valid && !holly_selected && !peripheral_selected;
     assign ext_mem_addr = EXTERNAL_MEMORY ? addr : 0;
     assign ext_mem_rmask = EXTERNAL_MEMORY ? unused_mem_rmask : 0;
@@ -800,7 +936,7 @@ module fes_sh4_bram_system #(
         assign memory_rdata = ext_mem_rdata;
         // Decode the store queue at capture rather than feeding the SEND
         // strobe and the physical address back through PVR arbitration.
-        logic sq_request, sq_fence_waited;
+        logic sq_request, line_inflight, sq_fence_waited;
         wire bridge_watchdog = INTERNAL_HOLLY && abort_sq;
         // A fenced PVR request has not issued, even if the staged packet
         // has just drained. Do not let an aborted owner leave a ghost write.
@@ -817,18 +953,28 @@ module fes_sh4_bram_system #(
             sq_fence_waited <= !reset && !watchdog_abandon &&
                                request_state == SEND && (sq_order_block || sq_fence_waited);
             cpu_mem_rvalid <= !reset && routed_rvalid;
-            if (routed_rvalid)
+            if (routed_rvalid) begin
                 cpu_mem_rdata <= rdata;
+                cpu_mem_r_last <= !ext_mem_rvalid || ext_mem_r_last;
+            end
             if (reset) begin
                 request_state <= CAPTURE;
+                ext_mem_read_line <= 0;
+                line_inflight <= 0;
                 sq_request <= 0;
             end else if (watchdog_abandon) begin
                 request_state <= CAPTURE;
                 sq_request <= 0;
             end else begin
+                if (line_inflight && ext_mem_rvalid && ext_mem_r_last)
+                    line_inflight <= 0;
                 case (request_state)
-                    CAPTURE: if (cpu_mem_valid && !bridge_watchdog) begin
+                    // A watchdog reset can abort the upstream owner before
+                    // the memory adapter drains the line. In that case do
+                    // not acknowledge a replacement external transaction.
+                    CAPTURE: if (cpu_mem_valid && !line_inflight && !bridge_watchdog) begin
                         addr <= cpu_mem_addr;
+                        ext_mem_read_line <= cpu_mem_read_line;
                         sq_request <= cpu_mem_sq && cpu_mem_addr[28:23] inside {6'h20, 6'h24};
                         mem_sq <= cpu_mem_sq;
                         wdata <= cpu_mem_wdata;
@@ -838,6 +984,12 @@ module fes_sh4_bram_system #(
                     end
                     SEND: if (ready) begin
                         sq_request <= 0;
+`ifdef FES_DC_WRAM_WRITE_GATHER
+                        // A tagged write has no logical read tail to drain.
+                        line_inflight <= ext_mem_read_line && wstrb == 0;
+`else
+                        line_inflight <= ext_mem_read_line;
+`endif
                         request_state <= ACKNOWLEDGE;
                     end
                     ACKNOWLEDGE: request_state <= CAPTURE;
@@ -846,7 +998,9 @@ module fes_sh4_bram_system #(
             end
         end
     end else begin : diagnostic_memory
-        logic [33:0] unused_ext_response;
+        logic [35:0] unused_ext_response;
+        assign ext_mem_read_line = 0;
+        assign cpu_mem_r_last = 1;
         logic [31:0] ram_wdata, ram_rdata;
         logic [3:0] ram_wstrb;
         logic [8:0] ram_addr;
@@ -862,7 +1016,7 @@ module fes_sh4_bram_system #(
         assign cpu_mem_ready = ready;
         assign cpu_mem_rvalid = routed_rvalid;
         assign cpu_mem_rdata = rdata;
-        assign unused_ext_response = {ext_mem_rvalid, ext_mem_rdata, abort_sq};
+        assign unused_ext_response = {ext_mem_rvalid, ext_mem_rdata, ext_mem_r_last, cpu_mem_read_line, abort_sq};
         assign memory_rdata = read_in_range ? ram_rdata : 32'b0;
         // The small diagnostic RAM also stands in for the first 2 KiB of
         // Dreamcast main RAM when a protected Holly DMA accesses that area.

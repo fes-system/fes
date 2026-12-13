@@ -1,8 +1,10 @@
 """Build a managed DE25 MENU shell with the headless Dreamcast diagnostic."""
 from argparse import ArgumentParser
+from contextlib import ExitStack
 import hashlib
 import json
 from pathlib import Path
+import os
 import re
 import shutil
 import subprocess
@@ -13,34 +15,153 @@ import xml.etree.ElementTree as ET
 import build as dreamcast
 
 from boards.de25nano.package.core_package import encode_manifest  # noqa: E402
-from boards.de25nano.dreamcast import signoff  # noqa: E402
+from boards.de25nano.dreamcast import audio, holly_city, signoff  # noqa: E402
 from boards.de25nano.package.export_core_package import (  # noqa: E402
     build_identity, encode_build_record, export_package,
 )
 from boards.de25nano.producers import build_menu_package as menu  # noqa: E402
 from boards.de25nano.scanout import output_reset  # noqa: E402
-from boards.de25nano.scanout.shared_resets import instance_ports  # noqa: E402
-from scripts.input_identity import with_identities  # noqa: E402
+from boards.de25nano.scanout.shared_resets import checked_file, instance_ports  # noqa: E402
+from scripts.input_identity import (  # noqa: E402
+    DESIGN_V2, DREAMCAST_WET_REVIEW_ROLE_KEY, DREAMCAST_WET_REVIEW_ROLE_V1, with_identities,
+)
 
 ROOT = dreamcast.MISTEROSS
 BOARD = "boards/de25nano/"
 QUARTUS_NEEDS_VENDOR = "de25"
 RECIPE = BOARD + "dreamcast/managed.py"
 OPTIMIZATION_MODE = "HIGH PERFORMANCE EFFORT WITH MAXIMUM PLACEMENT EFFORT"
+FITTER_DENSITY_PACKING_EFFORT = "HIGH"
+GAPC_RECORD_KEY = "dreamcast_gapc_diagnostic"
+GAPC_AV_PLL_KEY = "dreamcast_gapc_audio_pll_sha256"
+WET_WIP_KEY = signoff.WET_WIP_KEY
+WET_WIP_PROFILE = signoff.WET_WIP_PROFILE
+WET_AUDIO_PLL_SITES = {
+    "fes_video_inst|video_clock|iopll_0|tennm_ph2_iopll": "IOPLL_X63_Y0_N91",
+    "dreamcast_guest|guest_audio|audio_clock|iopll_0|tennm_ph2_iopll": "IOPLL_X106_Y53_N346",
+}
+WET_WIP_SEED = signoff.WET_WIP_SEED
+WET_WIP_FLAGS = (
+    "wip", "gdrom", "live_video", "native_aica", "aica_sdram", "aica_audio",
+    "aica_wet_dsp", "aica_wave_service", "mmu_cam_m20k", "icache_validity_tdp",
+    "holly_stream_reciprocal", "holly_gouraud_reciprocal",
+)
+WET_WIP_EXCLUDED = ("gapc_diagnostic", "gdrom_copy_publish", "gdrom_copy_publish_storage", "aica_live_trace_ram")
+LOADER_HOST_KEY = signoff.LOADER_HOST_KEY
+LOADER_HOST_HPS_ONLY = signoff.LOADER_HOST_HPS_ONLY
+JTAG_LOADER_IP = "dreamcast_emif_b_loader_jtag"
+
+
+def validate_wet_wip_profile(profile, seed, options, *, action=None, package=False):
+    if profile is not None and (profile != WET_WIP_PROFILE or seed != WET_WIP_SEED or
+            not all(options.get(flag) is True for flag in WET_WIP_FLAGS) or
+            any(options.get(flag, False) for flag in WET_WIP_EXCLUDED) or
+            action not in (None, "project", "synth", "build") or package != (action == "build")):
+        raise ValueError("the fixed wet WIP profile requires its exact project, synthesis or reviewed build options")
+
+# Observed in the locked Quartus 26.3 managed projects. No arbitrary
+# assignment, comment, path, or source reordering is admitted.
+GAPC_NATIVE_LAST = 'set_global_assignment -name LAST_QUARTUS_VERSION "25.1.1 Pro Edition"'
+GAPC_NATIVE_OLD_OPT = 'set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT WITH MAXIMUM PLACEMENT EFFORT"'
+GAPC_NATIVE_OPT = (
+    'set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT" -comment "Use High Performance Effort optimization mode when optimizing for performance. High Performance Effort with Maximum Placement Effort optimization mode has been deprecated and will be removed in 27.1.1."',
+    'set_global_assignment -name GLOBAL_PLACEMENT_EFFORT "MAXIMUM EFFORT"',
+)
+GAPC_NATIVE_IP = (
+    'set_global_assignment -name IP_FILE dreamcast/ip/dreamcast_emif_b/dreamcast_emif_b_fabric100.ip',
+    'set_global_assignment -name IP_FILE dreamcast/ip/dreamcast_emif_b/dreamcast_emif_b_control50.ip',
+    'set_global_assignment -name IP_FILE dreamcast/ip/dreamcast_emif_b/dreamcast_emif_b_loader_jtag.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_mailbox.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_pixel_clk.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_scanout_pixel_reset.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_scanout_system_reset.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_scanout.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_ctrl_cdc.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_mem_cdc.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_scanout_guard.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_gdrom_clock.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_gdrom_reset.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_gdrom_cdc.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_gdrom_port.ip',
+    'set_global_assignment -name IP_FILE ip/qsys_top/qsys_top_fes_scanout_top_reset.ip',
+    'set_global_assignment -name IP_FILE ip/qsys_top/qsys_top_fes_scanout_pixel_clock.ip',
+    'set_global_assignment -name IP_FILE ip/qsys_top/qsys_top_fes_gdrom_top_clock.ip',
+    'set_global_assignment -name IP_FILE ip/qsys_top/qsys_top_fes_gdrom_top_reset.ip',
+)
+# These compiled files own its sampled ports or serve its tagged MMIO page.
+GAPC_PORT_SOURCES = tuple(
+    "cores/fes-common/rtl/sh4/" + name + ".sv" for name in (
+        "fes_sh4", "fes_sh4_bram_system", "fes_sh7091", "fes_sh7091_bus",
+        "fes_sh7091_intc", "fes_dreamcast_root_bus",
+    )
+) + tuple(BOARD + "dreamcast/" + name + ".sv" for name in (
+    *dreamcast.GAPC_RTL, "fes_dreamcast_gdrom", "fes_dreamcast_vram_axi",
+))
+
 RESET_SDCS = (
     "dreamcast/ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0/altera_reset_controller_1925/synth/altera_reset_controller.sdc",
     "dreamcast/ip/dreamcast_emif_b/dreamcast_emif_b_loader_jtag/altera_reset_controller_1925/synth/altera_reset_controller.sdc",
 )
 
 
+def reset_sdcs(*, jtag_loader=True):
+    """Without the JTAG master only the bank B reset controller is generated."""
+    return RESET_SDCS if jtag_loader else tuple(name for name in RESET_SDCS if JTAG_LOADER_IP not in name)
+
+
+RESPONSE_FIFO_POLICY = "dreamcast-scanout-response-m20k-v1"
+PERIPHERAL = "peripheral_subsys/peripheral_subsys/"
+RESPONSE_FIFO_MODULE = "peripheral_subsys_altera_avalon_sc_fifo_1932_22gxxgi"
+RESPONSE_FIFO_MODEL = PERIPHERAL + f"altera_avalon_sc_fifo_1932/synth/{RESPONSE_FIFO_MODULE}.v"
+RESPONSE_FIFO_PARENT = (PERIPHERAL + "altera_mm_interconnect_1920/synth/"
+                        "peripheral_subsys_altera_mm_interconnect_1920_gskaniy.v")
+RESPONSE_FIFO_MODEL_SHA256 = "59f88c1bf872bc6cdfe2b1852bda13fc4cdb259f8c0d96e64530f71d057ff143"
+RESPONSE_FIFO_PARENT_SHA256 = "e1991140580c5e71f2db4ef713012943097dfdac332242562a7f5108fc384d38"
+HPS_READ_FIFO_POLICY = "dreamcast-hps-read-response-ram-v1"
+HPS_NI = "qsys_top/altera_merlin_axi_slave_ni_19135/synth/"
+HPS_READ_FIFO_WRAPPER = HPS_NI + "qsys_top_altera_merlin_axi_slave_ni_altera_avalon_sc_fifo_19135_tk4g2fi.v"
+HPS_READ_FIFO_SOURCE_HASHES = {
+    HPS_READ_FIFO_WRAPPER: "7110bef3c734a17f5e3e7fadd79b03f71eb66a50f9793aee295389b602633818",
+    HPS_NI + "qsys_top_altera_merlin_axi_slave_ni_19135_s2jsurq.sv":
+        "a083fd14d1933b7bc38c51b29d0a491a87430e0bfb1a5670d81ad5d9dd20edb7",
+    "qsys_top/altera_mm_interconnect_1920/synth/qsys_top_altera_mm_interconnect_1920_j4hjxli.v":
+        "60bf2b6577ab5e33b67a2e7a70e251940e25fbdcd4b8bd6ff5081dba7e28b334",
+    "qsys_top/altera_avalon_sc_fifo_1932/synth/qsys_top_altera_avalon_sc_fifo_1932_22gxxgi.v":
+        "c564a429fc05dd521d9000ba7c696247266d952ab33103849f7e95dbc38b9881",
+}
+
+
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
-                 wip=False, *, native_aica=False, aica_sdram=False):
+                 wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
+                 mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False, aica_live_trace_ram=False,
+                 wet_wip_profile=None, pfg_native_identity=None, city_renderer=False, city_preserve_ta_reset=False,
+                 jtag_loader=True, lean_telemetry=False):
+    validate_wet_wip_profile(wet_wip_profile, seed, locals())
+    if not jtag_loader and wet_wip_profile is None:
+        raise ValueError("removing the JTAG loader requires the fixed wet WIP profile")
+    if lean_telemetry and wet_wip_profile is None:
+        raise ValueError("lean telemetry requires the fixed wet WIP profile")
+    if city_renderer and wet_wip_profile is None:
+        raise ValueError("City Escape source record requires the wet profile")
+    if city_preserve_ta_reset and not city_renderer:
+        raise ValueError("TA reset preservation requires the City renderer")
+    if (pfg_native_identity is not None and not isinstance(pfg_native_identity, str) or
+            (wet_wip_profile is not None) != (pfg_native_identity is not None)):
+        raise ValueError("only the fixed wet profile requires the native PFG identity")
+    if aica_live_trace_ram and not (wip and gdrom and aica_audio and aica_wet_dsp and aica_wave_service):
+        raise ValueError("AICA live trace RAM requires the private managed wet wave profile")
+    if gdrom_copy_publish_storage and not (gdrom and aica_wave_service):
+        raise ValueError("GD-ROM copy-on-publish requires the managed wave profile")
+    if holly_gouraud_reciprocal and not holly_stream_reciprocal:
+        raise ValueError("Holly Gouraud reciprocal requires the streaming sampler")
+    if gapc_diagnostic and not all((wip, gdrom, live_video, native_aica, aica_sdram, aica_audio)):
+        raise ValueError("GAPC requires the managed boot, video, and audio diagnostic")
     captured = scanout.capture(revision)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
     sh4 = dreamcast.RTL / "sh4"
     core_qsf = sh4 / (dreamcast.CORE + ".qsf")
     rtl_files = re.findall(r"^set_global_assignment -name SYSTEMVERILOG_FILE (\S+)$", core_qsf.read_text(), re.M)
-    rtl_paths = [dreamcast.RTL / ("holly" if name.startswith("fes_holly") else "sh4") / name for name in rtl_files]
+    rtl_paths = [dreamcast.rtl_source(name) for name in rtl_files]
     source_roots = [*menu.SOURCE_ROOTS, BOARD + "dreamcast", BOARD + "ramtest/build.py", BOARD + "ramtest/emif-b.tcl",
                     BOARD + "machine/machine_pll.ip",
                     *(str(path.relative_to(ROOT)) for path in (*rtl_paths, core_qsf, sh4 / "fes_sh4_fsca.hex"))]
@@ -48,14 +169,67 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         source_roots.extend(str((sh4 / (name + ".sv")).relative_to(ROOT)) for name in dreamcast.AICA_RTL)
     if aica_sdram:
         source_roots.extend("cores/fes-common/rtl/sdram/" + name for name in dreamcast.SDRAM_RTL)
+    if aica_wet_dsp and not aica_audio:
+        raise ValueError("Wet DSP requires the diagnostic live AICA audio profile")
+    if aica_wet_dsp:
+        source_roots.extend(str((sh4 / (name + ".sv")).relative_to(ROOT))
+                            for name in dreamcast.AICA_WET_RTL)
+    if aica_audio:
+        source_roots.append("cores/fes-common/rtl/fes_audio_i2s.v")
+    if holly_stream_reciprocal:
+        source_roots.append("cores/fes-common/rtl/holly/" + dreamcast.HOLLY_RECIPROCAL_ROM)
+    if holly_gouraud_reciprocal:
+        source_roots.append("cores/fes-common/rtl/holly/" + dreamcast.HOLLY_GOURAUD_ROM)
+    if city_renderer:
+        source_roots.extend(holly_city.ROOTS)
     roots, closure = menu.captured_source_closure(ROOT, source_roots, captured, RECIPE, menu.REVIEW_INPUTS)
+    if city_renderer:
+        fields["parameters"].update(holly_city.record_fields(closure, preserve_ta_reset=city_preserve_ta_reset))
     fields.update(recipe=RECIPE, recipe_sha256=closure[RECIPE], source_roots=roots, source_inputs=closure)
     fields["parameters"].update(diagnostic="dreamcast-lpddr4-readback", cpu_clock_hz=200000000,
-                                holly_clock_hz=100000000, seed=seed, optimization_mode=OPTIMIZATION_MODE)
+                                holly_clock_hz=100000000, seed=seed, optimization_mode=OPTIMIZATION_MODE,
+                                fitter_density_packing_effort=FITTER_DENSITY_PACKING_EFFORT)
+    if holly_stream_reciprocal:
+        prefix = "cores/fes-common/rtl/holly/"
+        required = {prefix + dreamcast.HOLLY_SAMPLER_RTL, prefix + dreamcast.HOLLY_RECIPROCAL_ROM,
+                    *(BOARD + "dreamcast/" + name for name in dreamcast.holly_reciprocal.SOURCES)}
+        if not required <= closure.keys():
+            raise ValueError("Holly reciprocal source closure is incomplete")
+        fields["parameters"].update(holly_stream_reciprocal=dreamcast.HOLLY_RECIPROCAL_POLICY,
+                                    holly_stream_reciprocal_sampler_sha256=dreamcast.holly_reciprocal.SAMPLER_SHA256)
+    if holly_gouraud_reciprocal:
+        gouraud = dreamcast.holly_gouraud
+        required = {BOARD + "dreamcast/" + name for name in gouraud.SOURCES}
+        if (not required <= closure.keys() or
+                closure.get(prefix + dreamcast.HOLLY_GOURAUD_ROM) != gouraud.ROM_SHA256):
+            raise ValueError("Holly Gouraud source closure is incomplete or changed")
+        fields["parameters"].update({gouraud.KEY: dreamcast.HOLLY_GOURAUD_POLICY,
+                                     gouraud.OUTPUT_KEY: gouraud.SAMPLER_SHA256})
+    if aica_live_trace_ram:
+        trace = dreamcast.aica_live_trace
+        prefix = BOARD + "dreamcast/"
+        if (closure.get(prefix + trace.RTL) != trace.RAW_SHA256 or
+                closure.get(prefix + dreamcast.GDROM_SNAPSHOT_RTL) != trace.WRAPPER_SHA256 or
+                prefix + trace.DERIVATION not in closure):
+            raise ValueError("AICA live trace source closure is incomplete or changed")
+        fields["parameters"].update(trace.record_fields())
+    if gdrom_copy_publish_storage:
+        copy_publish = dreamcast.gdrom_copy_publish
+        prefix = BOARD + "dreamcast/"
+        if (closure.get(prefix + copy_publish.RTL) != copy_publish.RAW_SHA256 or
+                not {prefix + name for name in copy_publish.SOURCES} <= closure.keys()):
+            raise ValueError("GD-ROM copy-on-publish source closure is incomplete or changed")
+        fields["parameters"].update({copy_publish.KEY: copy_publish.POLICY,
+                                     copy_publish.OUTPUT_KEY: copy_publish.OUTPUT_SHA256})
+    if mmu_cam_m20k:
+        fields["parameters"]["sh4_mmu_cam_storage"] = dreamcast.MMU_CAM_POLICY
+    if icache_validity_tdp:
+        source = "cores/fes-common/rtl/sh4/" + dreamcast.ICACHE_VALIDITY_RTL
+        fields["parameters"].update(dreamcast.icache_validity_record(closure.get(source)))
     if gdrom:
         fields["parameters"].update(gdrom_transport="de25-hps-readonly-v1", rtc_power_on_seconds=dreamcast.GDROM_RTC)
     if live_video:
-        fields["parameters"]["dreamcast_video"] = "bank-b-rgb565-xrgb8888-720p-v2"
+        fields["parameters"]["dreamcast_video"] = "bank-b-rgb565-rgb888-xrgb8888-720p-v3"
     if wip:
         fields["parameters"].pop("diagnostic")
         fields["parameters"].update(core_id="fes.dreamcast", programming_profile="de25-linux-dreamcast-v1",
@@ -65,7 +239,112 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
                                                  else "fabric-arm-boot-bank-b-v1")
     if aica_sdram:
         fields["parameters"]["dreamcast_scanout_reset"] = output_reset.SPLIT_RELEASE
-    return encode_build_record(with_identities(fields, root=ROOT))
+    if aica_audio:
+        fields["parameters"]["dreamcast_audio"] = audio.POLICY
+    if aica_wave_service:
+        if not aica_wet_dsp:
+            raise ValueError("AICA wave service requires experimental wet DSP")
+        fields["parameters"]["dreamcast_aica_wave_service"] = "experimental-open-dma-v1"
+        fields["parameters"]["dreamcast_gdrom_snapshot_storage"] = (
+            dreamcast.gdrom_copy_publish.SNAPSHOT_STORAGE if gdrom_copy_publish_storage else dreamcast.GDROM_SNAPSHOT_STORAGE)
+    if aica_wet_dsp:
+        fields["parameters"]["dreamcast_aica_wet_dsp"] = "experimental-g2-wet-v1"
+    if wip and gdrom and live_video and native_aica and aica_sdram:
+        fields["parameters"]["dreamcast_response_fifo"] = RESPONSE_FIFO_POLICY
+        fields["parameters"]["dreamcast_hps_read_fifo"] = HPS_READ_FIFO_POLICY
+    if gapc_diagnostic:
+        if not isinstance(synthesis_entrypoint_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", synthesis_entrypoint_sha256):
+            raise ValueError("GAPC requires an authenticated synthesis entrypoint")
+        fields["tools"]["quartus_syn"] = "sha256:" + synthesis_entrypoint_sha256
+        if not isinstance(gapc_av_pll_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", gapc_av_pll_sha256):
+            raise ValueError("GAPC requires the pinned archive audio PLL digest")
+        fields["parameters"][GAPC_AV_PLL_KEY] = gapc_av_pll_sha256
+        if not set(GAPC_PORT_SOURCES) <= closure.keys():
+            raise ValueError("GAPC source closure is incomplete")
+        fields["parameters"][GAPC_RECORD_KEY] = dreamcast.GAPC_PROFILE
+    if wet_wip_profile is not None:
+        # The shared MENU builder validates its four standard tool identities.
+        # The native PFG executable is additional Dreamcast evidence only.
+        fields["tools"]["pfg_native"] = pfg_native_identity
+        fields["parameters"][WET_WIP_KEY] = wet_wip_profile
+        fields["parameters"]["optimization_technique"] = signoff.WET_OPTIMIZATION_TECHNIQUE
+        fields["parameters"]["dreamcast_hps_io_compatibility"] = signoff.wet_hps_compat.POLICY
+        fields["parameters"][DREAMCAST_WET_REVIEW_ROLE_KEY] = DREAMCAST_WET_REVIEW_ROLE_V1
+    if not jtag_loader:
+        fields["parameters"][LOADER_HOST_KEY] = LOADER_HOST_HPS_ONLY
+    if lean_telemetry:
+        fields["parameters"][dreamcast.LEAN_TELEMETRY_KEY] = dreamcast.LEAN_TELEMETRY_POLICY
+    return encode_build_record(with_identities(fields, root=ROOT, policy=DESIGN_V2))
+
+
+def derive_response_fifo(scanout, project, original):
+    # The reviewed parent fixes all ports and parameters of the 274-bit,
+    # 193-entry packet FIFO, including its one-cycle empty latency.
+    model = checked_file(project, RESPONSE_FIFO_MODEL).read_bytes()
+    if (hashlib.sha256(original).hexdigest() != RESPONSE_FIFO_PARENT_SHA256 or
+            hashlib.sha256(model).hexdigest() != RESPONSE_FIFO_MODEL_SHA256):
+        raise ValueError("Dreamcast response FIFO generated source differs")
+    text = original.decode()
+    _, parameters = text.split(f"{RESPONSE_FIFO_MODULE} #(\n")
+    parameters, _ = parameters.split(") fes_mem_cdc_s0_agent_rsp_fifo (")
+    changed = scanout.replace_once(parameters, ".USE_MEMORY_BLOCKS   (0)", ".USE_MEMORY_BLOCKS   (1)")
+    return scanout.replace_once(text, parameters, changed).encode()
+
+
+def response_fifo_storage(scanout, directory, *, apply=False):
+    project = directory / "project"
+    parent = checked_file(project, RESPONSE_FIFO_PARENT)
+    original_path = checked_file(directory, "dreamcast-response-fifo-original.v")
+    original = (parent if apply else original_path).read_bytes()
+    derived = derive_response_fifo(scanout, project, original)
+    generation_path = directory / "generation.json"
+    generation = json.loads(generation_path.read_text())
+    receipt = {"policy": RESPONSE_FIFO_POLICY, "instance": "fes_mem_cdc_s0_agent_rsp_fifo",
+               "path": RESPONSE_FIFO_PARENT, "original_sha256": RESPONSE_FIFO_PARENT_SHA256,
+               "compiled_sha256": hashlib.sha256(derived).hexdigest(), "fifo_source": RESPONSE_FIFO_MODEL,
+               "fifo_source_sha256": RESPONSE_FIFO_MODEL_SHA256}
+    if apply:
+        if "dreamcast_response_fifo" in generation:
+            raise ValueError("Dreamcast response FIFO already selected")
+        with original_path.open("xb") as output:
+            output.write(original)
+        parent.write_bytes(derived)
+        generation["dreamcast_response_fifo"] = receipt
+        generation_path.write_text(json.dumps(generation, indent=2, sort_keys=True) + "\n")
+    elif parent.read_bytes() != derived or generation.get("dreamcast_response_fifo") != receipt:
+        raise ValueError("Dreamcast response FIFO source or generation receipt differs")
+
+
+def hps_read_fifo_storage(scanout, directory, *, apply=False):
+    project = directory / "project"
+    wrapper = checked_file(project, HPS_READ_FIFO_WRAPPER)
+    original_path = checked_file(directory, "dreamcast-hps-read-fifo-original.v")
+    original = (wrapper if apply else original_path).read_bytes()
+    # The generated parents select the registered 441-bit, 16-entry read
+    # queue. Change only the inner FIFO parameter to leave the AXI NI's
+    # separate R-channel logic and write queue on their existing paths.
+    for path, digest in HPS_READ_FIFO_SOURCE_HASHES.items():
+        source = original if path == HPS_READ_FIFO_WRAPPER else checked_file(project, path).read_bytes()
+        if hashlib.sha256(source).hexdigest() != digest:
+            raise ValueError(f"Dreamcast HPS read FIFO generated source differs: {path}")
+    derived = scanout.replace_once(original.decode(), ".USE_MEMORY_BLOCKS   (USE_MEMORY_BLOCKS),",
+                                   ".USE_MEMORY_BLOCKS   (1),").encode()
+    generation_path = directory / "generation.json"
+    generation = json.loads(generation_path.read_text())
+    key = "dreamcast_hps_read_fifo"
+    receipt = {"policy": HPS_READ_FIFO_POLICY, "instance": "read_rsp_fifo.my_altera_avalon_sc_fifo_rd",
+               "path": HPS_READ_FIFO_WRAPPER, "source_sha256": HPS_READ_FIFO_SOURCE_HASHES,
+               "compiled_sha256": hashlib.sha256(derived).hexdigest()}
+    if apply:
+        if key in generation:
+            raise ValueError("Dreamcast HPS read FIFO already selected")
+        with original_path.open("xb") as output:
+            output.write(original)
+        wrapper.write_bytes(derived)
+        generation[key] = receipt
+        generation_path.write_text(json.dumps(generation, indent=2, sort_keys=True) + "\n")
+    elif wrapper.read_bytes() != derived or generation.get(key) != receipt:
+        raise ValueError("Dreamcast HPS read FIFO source or generation receipt differs")
 
 
 def integrate_gdrom(scanout, hps, project, top, media):
@@ -135,15 +414,548 @@ def verify_gdrom_route(project, hps):
         raise ValueError("Dreamcast GD-ROM endpoint must attach directly to the clock bridge")
 
 
+def holly_reciprocal_qsf(local_qsf, shell_qsf, *, selected):
+    """Carry the reviewed sampler selector across the managed QSF merge."""
+    macro = dreamcast.HOLLY_RECIPROCAL_MACRO
+    name = macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
+    expected = [macro] if selected else []
+    if [line for line in local_qsf.splitlines() if name in line] != expected or name in shell_qsf:
+        raise ValueError("unexpected managed Dreamcast Holly reciprocal macro")
+    return expected
+
+
+def holly_gouraud_qsf(local_qsf, shell_qsf, *, selected):
+    """Preserve exactly the diagnostic Gouraud marker and reject shell injection."""
+    macro = dreamcast.HOLLY_GOURAUD_MACRO
+    name = macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
+    expected = [macro] if selected else []
+    if [line for line in local_qsf.splitlines() if name in line] != expected or name in shell_qsf:
+        raise ValueError("unexpected managed Dreamcast Holly Gouraud macro")
+    return expected
+
+
+def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous_qsf=None):
+    """Bind the compiled sampler, project and CWD-relative ROM to the design record."""
+    key = "holly_stream_reciprocal"
+    rtl = dreamcast.HOLLY_SAMPLER_RTL
+    rom = dreamcast.HOLLY_RECIPROCAL_ROM
+    source_prefix = "cores/fes-common/rtl/holly/"
+    local = project / "dreamcast"
+    receipt = json.loads((project.parent / "inputs.json").read_text())["dreamcast"]
+    board = receipt["board_inputs"]
+    policy = fields["parameters"].get(key)
+    if policy not in (None, dreamcast.HOLLY_RECIPROCAL_POLICY):
+        raise ValueError("unknown managed Dreamcast Holly reciprocal identity")
+    selected = policy is not None
+    for data in (fields["parameters"], receipt, board):
+        if data.get(key) != policy or (key in data) != selected:
+            raise ValueError("mismatched managed Dreamcast Holly reciprocal identity")
+
+    gouraud = dreamcast.holly_gouraud
+    params = fields["parameters"]
+    gouraud_policy = params.get(gouraud.KEY)
+    gouraud_selected = gouraud_policy is not None
+    if gouraud_selected and (not selected or gouraud_policy != dreamcast.HOLLY_GOURAUD_POLICY):
+        raise ValueError("unexpected managed Dreamcast Holly Gouraud identity")
+    for data in (params, receipt, board):
+        if (data.get(gouraud.KEY) != gouraud_policy or
+                (gouraud.KEY in data) != gouraud_selected):
+            raise ValueError("mismatched managed Dreamcast Holly Gouraud identity")
+
+    city_selected = holly_city.KEY in params
+    if city_selected and not gouraud_selected:
+        raise ValueError("City Escape sampler requires the exact Gouraud source")
+    if not city_selected and any(holly_city.KEY in data for data in (receipt, board)):
+        raise ValueError("unselected staged City Escape sources")
+    city_hashes = holly_city.verify_stage(
+        project, fields, receipt,
+        **({"hps_only_loader": True} if signoff.record_hps_only_loader(fields) else {})) if city_selected else {}
+    def read(path):
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("missing or linked managed Dreamcast Holly reciprocal input: " + str(path))
+        return path.read_bytes()
+
+    local_qsf_name = dreamcast.PROJECT + ".qsf"
+    local_qsf = read(local / local_qsf_name)
+    combined_qsf = read(project / "golden_top.qsf")
+    for data, prefix in ((local_qsf, ""), (combined_qsf, "dreamcast/")):
+        qsf = data.decode()
+        holly_reciprocal_qsf(qsf, "", selected=selected)
+        holly_gouraud_qsf(qsf, "", selected=gouraud_selected)
+        holly_city.city_assignments(qsf, "", selected=city_selected)
+        expected = "set_global_assignment -name SYSTEMVERILOG_FILE " + prefix + rtl
+        if [line for line in qsf.splitlines() if rtl in line] != [expected]:
+            raise ValueError("unexpected managed Dreamcast Holly sampler assignment")
+    sampler_sha = hashlib.sha256(read(local / rtl)).hexdigest()
+    sources = fields["source_inputs"]
+    stock_sha = sources.get(source_prefix + rtl)
+    derived_key = "holly_stream_reciprocal_sampler_sha256"
+    derive = dreamcast.holly_reciprocal
+    if sampler_sha != board["source_sha256"].get(rtl):
+        raise ValueError("managed Dreamcast Holly sampler differs from staged receipt")
+    if selected:
+        if (stock_sha != derive.STOCK_SHA256 or fields["parameters"].get(derived_key) != derive.SAMPLER_SHA256 or
+                sampler_sha != (holly_city.SAMPLER_SHA256 if city_selected else
+                                gouraud.SAMPLER_SHA256 if gouraud_selected else derive.SAMPLER_SHA256)):
+            raise ValueError("managed Dreamcast Holly reciprocal sampler differs from reviewed derivation")
+        for name in derive.SOURCES:
+            if sources.get(BOARD + "dreamcast/" + name) != hashlib.sha256(read(dreamcast.HERE / name)).hexdigest():
+                raise ValueError("managed Dreamcast Holly reciprocal derivation differs from canonical input: " + name)
+    elif sampler_sha != stock_sha or derived_key in fields["parameters"]:
+        raise ValueError("managed Dreamcast stock Holly sampler differs from canonical input")
+    color = dreamcast.HOLLY_GOURAUD_ROM
+    color_paths = (local / color, project / color)
+    gouraud_hashes = {}
+    if gouraud_selected:
+        if params.get(gouraud.OUTPUT_KEY) != gouraud.SAMPLER_SHA256:
+            raise ValueError("unexpected managed Dreamcast Holly Gouraud derivation identity")
+        for name in gouraud.SOURCES:
+            if sources.get(BOARD + "dreamcast/" + name) != hashlib.sha256(read(dreamcast.HERE / name)).hexdigest():
+                raise ValueError("managed Dreamcast Holly Gouraud derivation differs from canonical input: " + name)
+        if receipt.get(gouraud.ROM_PATH_KEY) != color:
+            raise ValueError("unexpected managed Dreamcast Holly Gouraud ROM path")
+        if (sources.get(source_prefix + color) != gouraud.ROM_SHA256 or
+                board["source_sha256"].get(color) != gouraud.ROM_SHA256 or
+                any(hashlib.sha256(read(path)).hexdigest() != gouraud.ROM_SHA256 for path in color_paths)):
+            raise ValueError("managed Dreamcast Holly Gouraud ROM differs from canonical input")
+        gouraud_hashes = {f"dreamcast/{color}": gouraud.ROM_SHA256, color: gouraud.ROM_SHA256}
+    elif (gouraud.OUTPUT_KEY in params or gouraud.ROM_PATH_KEY in receipt or
+          source_prefix + color in sources or color in board["source_sha256"] or
+          any(path.exists() or path.is_symlink() for path in color_paths)):
+        raise ValueError("unselected managed Dreamcast Holly Gouraud input")
+    if not selected:
+        if (source_prefix + rom in sources or rom in board["source_sha256"] or
+                "holly_stream_reciprocal_rom_path" in receipt or
+                any(path.exists() or path.is_symlink() for path in (local / rom, project / rom))):
+            raise ValueError("unselected managed Dreamcast Holly reciprocal ROM")
+        return {}
+
+    if receipt.get("holly_stream_reciprocal_rom_path") != rom:
+        raise ValueError("unexpected managed Dreamcast Holly reciprocal ROM path")
+    rom_sha = hashlib.sha256(read(project / rom)).hexdigest()
+    if (rom_sha != derive.ROM_SHA256 or rom_sha != sources.get(source_prefix + rom) or
+            rom_sha != board["source_sha256"].get(rom) or
+            rom_sha != hashlib.sha256(read(local / rom)).hexdigest()):
+        raise ValueError("managed Dreamcast Holly reciprocal ROM differs from canonical input")
+
+    initial_qsf = combined_qsf if staged_qsf is None else staged_qsf
+    initial_sha = hashlib.sha256(initial_qsf).hexdigest()
+    local_sha = hashlib.sha256(local_qsf).hexdigest()
+    if initial_sha != receipt.get("qsf_sha256") or local_sha != board["source_sha256"].get(local_qsf_name):
+        raise ValueError("managed Dreamcast Holly reciprocal staged QSF digest changed")
+    gapc_native_qsf(initial_qsf, combined_qsf, previous=previous_qsf)
+    return {f"dreamcast/{rtl}": sampler_sha, f"dreamcast/{rom}": rom_sha, rom: rom_sha,
+            "staged_golden_top.qsf": initial_sha, f"dreamcast/{local_qsf_name}": local_sha,
+            **gouraud_hashes, **city_hashes}
+
+
+def mmu_cam_qsf(local_qsf, shell_qsf, *, selected):
+    """Carry the reviewed MMU storage selector across the managed QSF merge."""
+    macro = dreamcast.MMU_CAM_MACRO
+    macro_name = macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
+    expected = [macro] if selected else []
+    if [line for line in local_qsf.splitlines() if macro_name in line] != expected or macro_name in shell_qsf:
+        raise ValueError("unexpected managed Dreamcast MMU CAM macro")
+    return expected
+
+
+def verify_mmu_cam_inputs(project, fields):
+    """Verify which storage implementation and RTL byte stream enter Quartus."""
+    rtl_name = dreamcast.MMU_CAM_RTL
+    source_path = "cores/fes-common/rtl/sh4/" + rtl_name
+    local = project / "dreamcast"
+    receipt = json.loads((project.parent / "inputs.json").read_text())["dreamcast"]
+    board = receipt["board_inputs"]
+    policy = fields["parameters"].get("sh4_mmu_cam_storage")
+    if policy not in (None, dreamcast.MMU_CAM_POLICY):
+        raise ValueError("unknown managed Dreamcast MMU CAM storage identity")
+    selected = policy is not None
+    for parameters in (fields["parameters"], receipt, board):
+        if (parameters.get("sh4_mmu_cam_storage") != policy or
+                ("sh4_mmu_cam_storage" in parameters) != selected):
+            raise ValueError("mismatched managed Dreamcast MMU CAM storage identity")
+
+    for path, prefix in ((local / (dreamcast.PROJECT + ".qsf"), ""), (project / "golden_top.qsf", "dreamcast/")):
+        qsf = path.read_text()
+        mmu_cam_qsf(qsf, "", selected=selected)
+        expected = "set_global_assignment -name SYSTEMVERILOG_FILE " + prefix + rtl_name
+        if [line for line in qsf.splitlines() if rtl_name in line] != [expected]:
+            raise ValueError("unexpected managed Dreamcast MMU CAM source assignment")
+    rtl = local / rtl_name
+    if not rtl.is_file() or rtl.is_symlink():
+        raise ValueError("missing or linked managed Dreamcast MMU CAM source")
+    digest = menu.sha(rtl)
+    if digest != fields["source_inputs"].get(source_path) or digest != board["source_sha256"].get(rtl_name):
+        raise ValueError("managed Dreamcast MMU CAM source differs from canonical input")
+    return digest
+
+
+def icache_validity_qsf(local_qsf, shell_qsf, *, selected):
+    macro = dreamcast.ICACHE_VALIDITY_MACRO
+    name = macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
+    expected = [macro] if selected else []
+    if [line for line in local_qsf.splitlines() if name in line] != expected or name in shell_qsf:
+        raise ValueError("unexpected managed Dreamcast I-cache validity macro")
+    return expected
+
+
+def verify_icache_validity_inputs(project, fields, *, staged_qsf=None, previous_qsf=None):
+    """Check I-cache selector, exact compiled source, and optional native QSF transition."""
+    project = Path(project)
+    local = project / "dreamcast"
+    rtl = dreamcast.ICACHE_VALIDITY_RTL
+    source = "cores/fes-common/rtl/sh4/" + rtl
+    keys = {dreamcast.ICACHE_VALIDITY_KEY, dreamcast.ICACHE_VALIDITY_SHA_KEY}
+
+    def blob(path):
+        if not path.is_file() or path.is_symlink() or path.resolve() != path.absolute():
+            raise ValueError("missing or linked Dreamcast I-cache validity input: " + str(path))
+        return path.read_bytes()
+
+    parameters = fields["parameters"]
+    inputs = json.loads(blob(project.parent / "inputs.json"))
+    receipt = inputs["dreamcast"]
+    board = receipt["board_inputs"]
+    selected = dreamcast.ICACHE_VALIDITY_KEY in parameters
+    identity = receipt.get("icache_validity_build_id")
+    if identity is not None and (not selected or identity != build_identity(encode_build_record(fields)) or
+                                 inputs["scanout"].get("build_id") != identity):
+        raise ValueError("managed Dreamcast I-cache staged BUILD_ID differs from canonical synthesis identity")
+    digest = hashlib.sha256(blob(local / rtl)).hexdigest()
+    marker = dreamcast.icache_validity_record(digest) if selected else {}
+    for location in (parameters, receipt, board):
+        if {key: location[key] for key in keys & location.keys()} != marker:
+            raise ValueError("mismatched managed Dreamcast I-cache validity identity")
+    if digest != fields["source_inputs"].get(source) or digest != board["source_sha256"].get(rtl):
+        raise ValueError("managed Dreamcast I-cache source differs from canonical input")
+
+    name = dreamcast.PROJECT + ".qsf"
+    local_qsf = blob(local / name)
+    combined_qsf = blob(project / "golden_top.qsf")
+    if hashlib.sha256(local_qsf).hexdigest() != board["source_sha256"].get(name):
+        raise ValueError("managed Dreamcast I-cache local QSF differs from staged input")
+    for data, prefix in ((local_qsf, ""), (combined_qsf, "dreamcast/")):
+        qsf = data.decode()
+        icache_validity_qsf(qsf, "", selected=selected)
+        expected = "set_global_assignment -name SYSTEMVERILOG_FILE " + prefix + rtl
+        if [line for line in qsf.splitlines() if rtl in line] != [expected]:
+            raise ValueError("unexpected managed Dreamcast I-cache source assignment")
+    if staged_qsf is not None:
+        if hashlib.sha256(staged_qsf).hexdigest() != receipt.get("qsf_sha256"):
+            raise ValueError("managed Dreamcast I-cache staged QSF digest changed")
+        gapc_native_qsf(staged_qsf, combined_qsf, previous=previous_qsf)
+    elif previous_qsf is not None:
+        raise ValueError("I-cache native QSF verification requires the staged QSF")
+    return digest
+
+
+def gdrom_snapshot_qsf(local_qsf, shell_qsf, *, selected):
+    """Carry the only reviewed diagnostic macro across the managed QSF merge."""
+    macro = dreamcast.GDROM_SNAPSHOT_MACRO
+    macro_name = macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
+    local = [line for line in local_qsf.splitlines() if macro_name in line]
+    if local != ([macro] if selected else []) or macro_name in shell_qsf:
+        raise ValueError("unexpected Dreamcast GD-ROM profile storage macro")
+    return local
+
+
+def gdrom_copy_publish_qsf(local_qsf, shell_qsf, *, selected):
+    macro = dreamcast.gdrom_copy_publish.MACRO
+    name = macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
+    expected = [macro] if selected else []
+    if [line for line in local_qsf.splitlines() if name in line] != expected or name in shell_qsf:
+        raise ValueError("unexpected managed Dreamcast GD-ROM copy-on-publish macro")
+    return expected
+
+
+def verify_gdrom_copy_publish_inputs(project, fields, *, staged_qsf=None, previous_qsf=None):
+    """Bind the compiled derived endpoint, hard bank wrapper, and staged assignment."""
+    copy_publish = dreamcast.gdrom_copy_publish
+    params = fields["parameters"]
+    src = fields["source_inputs"]
+    prefix = BOARD + "dreamcast/"
+    local = project / "dreamcast"
+    receipt = json.loads((project.parent / "inputs.json").read_text())["dreamcast"]
+    board = receipt["board_inputs"]
+    selected = copy_publish.KEY in params
+    if not selected:
+        if (copy_publish.RECORD_KEYS & receipt.keys() or copy_publish.OUTPUT_KEY in params or
+                copy_publish.RECORD_KEYS & board.keys()):
+            raise ValueError("unselected managed Dreamcast GD-ROM copy-on-publish identity")
+    elif (params.get(copy_publish.KEY) != copy_publish.POLICY or
+            params.get(copy_publish.OUTPUT_KEY) != copy_publish.OUTPUT_SHA256 or
+            params.get("dreamcast_gdrom_snapshot_storage") != copy_publish.SNAPSHOT_STORAGE or
+            receipt.get("gdrom_snapshot_storage") != copy_publish.SNAPSHOT_STORAGE or
+            receipt.get(copy_publish.KEY) != copy_publish.POLICY or
+            receipt.get(copy_publish.OUTPUT_KEY) != copy_publish.OUTPUT_SHA256 or
+            board.get(copy_publish.KEY) != copy_publish.POLICY or
+            src.get(prefix + copy_publish.RTL) != copy_publish.RAW_SHA256):
+        raise ValueError("wrong managed Dreamcast GD-ROM copy-on-publish identity")
+
+    def read(path):
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("missing or linked GD-ROM copy-on-publish input: " + str(path))
+        return path.read_bytes()
+
+    def sha(data):
+        return hashlib.sha256(data).hexdigest()
+
+    local_qsf_name = dreamcast.PROJECT + ".qsf"
+    local_qsf = read(local / local_qsf_name)
+    combined_qsf = read(project / "golden_top.qsf")
+    for data, assignment_prefix in ((local_qsf, ""), (combined_qsf, "dreamcast/")):
+        qsf = data.decode()
+        gdrom_copy_publish_qsf(qsf, "", selected=selected)
+        if selected:
+            gdrom_snapshot_qsf(qsf, "", selected=True)
+            for name in (copy_publish.RTL, dreamcast.GDROM_SNAPSHOT_RTL):
+                expected = "set_global_assignment -name SYSTEMVERILOG_FILE " + assignment_prefix + name
+                if [line for line in qsf.splitlines() if name in line] != [expected]:
+                    raise ValueError("unexpected managed Dreamcast GD-ROM assignment: " + name)
+    if not selected:
+        rtl = local / copy_publish.RTL
+        if rtl.is_file() and sha(read(rtl)) == copy_publish.OUTPUT_SHA256:
+            raise ValueError("unselected managed Dreamcast derived GD-ROM source")
+        return {}
+
+    for name in copy_publish.SOURCES:
+        if sha(read(dreamcast.HERE / name)) != src.get(prefix + name):
+            raise ValueError("managed Dreamcast GD-ROM derivation differs from captured source")
+    hashes = {}
+    for name, pin in ((copy_publish.RTL, copy_publish.OUTPUT_SHA256),
+                      (dreamcast.GDROM_SNAPSHOT_RTL, src.get(prefix + dreamcast.GDROM_SNAPSHOT_RTL))):
+        digest = sha(read(local / name))
+        if digest != pin or digest != board["source_sha256"].get(name):
+            raise ValueError("managed Dreamcast GD-ROM compiled input differs from reviewed bytes: " + name)
+        hashes[f"dreamcast/{name}"] = digest
+    initial_qsf = combined_qsf if staged_qsf is None else staged_qsf
+    initial_sha = sha(initial_qsf)
+    local_sha = sha(local_qsf)
+    if initial_sha != receipt.get("qsf_sha256") or local_sha != board["source_sha256"].get(local_qsf_name):
+        raise ValueError("managed Dreamcast GD-ROM staged QSF digest changed")
+    gapc_native_qsf(initial_qsf, combined_qsf, previous=previous_qsf)
+    return {**hashes, "staged_golden_top.qsf": initial_sha, f"dreamcast/{local_qsf_name}": local_sha}
+
+
+def verify_aica_live_trace_inputs(project, fields, *, staged_qsf=None, previous_qsf=None, build_id=None):
+    """Check selected staged bytes, existing snapshot assignments, and QSF phases."""
+    trace = dreamcast.aica_live_trace
+    params = fields["parameters"]
+    src = fields["source_inputs"]
+    prefix = BOARD + "dreamcast/"
+    local = project / "dreamcast"
+    receipt = json.loads((project.parent / "inputs.json").read_text())
+    dc = receipt["dreamcast"]
+    board = dc["board_inputs"]
+    expected = trace.record_fields()
+    def read(path):
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("missing or linked AICA live trace input: " + str(path))
+        return path.read_bytes()
+    def digest(raw):
+        return hashlib.sha256(raw).hexdigest()
+
+    if not trace.RECORD_KEYS & params.keys():
+        if (trace.RECORD_KEYS & (dc.keys() | board.keys()) or
+                "aica_live_trace_build_id" in dc or
+                digest(read(local / trace.RTL)) != trace.RAW_SHA256):
+            raise ValueError("unselected AICA live trace identity or source differs")
+        return {}
+    if (any(m.get(k) != h for m in (params, dc, board) for k, h in expected.items()) or
+            params.get("dreamcast_gdrom_snapshot_storage") != dreamcast.GDROM_SNAPSHOT_STORAGE or
+            dc.get("gdrom_snapshot_storage") != dreamcast.GDROM_SNAPSHOT_STORAGE):
+        raise ValueError("wrong AICA live trace diagnostic identity")
+    if (build_id is not None and (dc.get("aica_live_trace_build_id") != build_id or
+            receipt["scanout"].get("build_id") != build_id)):
+        raise ValueError("wrong AICA live trace synthesis BUILD_ID")
+    for n, h in ((trace.RTL, trace.RAW_SHA256), (dreamcast.GDROM_SNAPSHOT_RTL, trace.WRAPPER_SHA256),
+                 (trace.DERIVATION, src.get(prefix + trace.DERIVATION))):
+        if digest(read(dreamcast.HERE / n)) != h or src.get(prefix + n) != h:
+            raise ValueError("AICA live trace canonical input differs: " + n)
+
+    qsf_name = dreamcast.PROJECT + ".qsf"
+    local_qsf = read(local / qsf_name)
+    actual = read(project / "golden_top.qsf")
+    initial = actual if staged_qsf is None else staged_qsf
+    if (digest(initial) != dc.get("qsf_sha256") or
+            digest(local_qsf) != board["source_sha256"].get(qsf_name)):
+        raise ValueError("AICA live trace QSF staging digest changed")
+    for qsf, component_prefix in ((local_qsf.decode(), ""), (actual.decode(), "dreamcast/")):
+        gdrom_snapshot_qsf(qsf, "", selected=True)
+        for name in (trace.RTL, dreamcast.GDROM_SNAPSHOT_RTL):
+            expected_line = "set_global_assignment -name SYSTEMVERILOG_FILE " + component_prefix + name
+            if [line for line in qsf.splitlines() if name in line] != [expected_line]:
+                raise ValueError("unexpected AICA live trace project assignment: " + name)
+    gapc_native_qsf(initial, actual, previous=previous_qsf)
+    compiled = {}
+    for n, h in ((trace.RTL, trace.OUTPUT_SHA256), (dreamcast.GDROM_SNAPSHOT_RTL, trace.WRAPPER_SHA256)):
+        if digest(read(local / n)) != h or board["source_sha256"].get(n) != h:
+            raise ValueError("AICA live trace compiled input differs: " + n)
+        compiled["dreamcast/" + n] = h
+    return {**compiled, "staged_golden_top.qsf": digest(initial), "dreamcast/" + qsf_name: digest(local_qsf)}
+
+
+def lean_telemetry_qsf(local_qsf, shell_qsf, *, selected):
+    macro = dreamcast.LEAN_TELEMETRY_MACRO
+    name = macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
+    local = [line for line in local_qsf.splitlines() if name in line]
+    if local != ([macro] if selected else []) or name in shell_qsf:
+        raise ValueError("unexpected Dreamcast lean telemetry macro")
+    return local
+
+
+def verify_lean_telemetry_inputs(project, fields):
+    """Bind the lean GD-ROM selection to the record, both receipts and both QSFs."""
+    key, policy = dreamcast.LEAN_TELEMETRY_KEY, dreamcast.LEAN_TELEMETRY_POLICY
+    receipt = json.loads((project.parent / "inputs.json").read_text())["dreamcast"]
+    selected = key in fields["parameters"]
+    marker = {key: policy} if selected else {}
+    for location in (fields["parameters"], receipt, receipt["board_inputs"]):
+        if {name: location[name] for name in location.keys() & {key}} != marker:
+            raise ValueError("mismatched managed Dreamcast lean telemetry identity")
+    for path in (project / "dreamcast" / (dreamcast.PROJECT + ".qsf"), project / "golden_top.qsf"):
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("missing or linked lean telemetry QSF: " + str(path))
+        lean_telemetry_qsf(path.read_text(), "", selected=selected)
+    return selected
+
+
+def gapc_qsf(local_qsf, shell_qsf, *, selected):
+    gapc_macro = dreamcast.GAPC_MACRO
+    gapc_macro_name = gapc_macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
+    gapc_lines = [line for line in local_qsf.splitlines() if gapc_macro_name in line]
+    if gapc_lines != ([gapc_macro] if selected else []) or gapc_macro_name in shell_qsf:
+        raise ValueError("unexpected Dreamcast GAPC macro")
+    return gapc_lines
+
+
+
+def gapc_native_qsf(staged, actual, *, previous=None):
+    """Admit only the observed, monotonic native rewrite of an exact staged QSF."""
+    lines = staged.decode().split("\n")
+    if lines[-1] != "":
+        raise ValueError("GAPC initial QSF lacks its staged line terminator")
+    lines.pop()
+    if (lines.count(GAPC_NATIVE_LAST) != 1 or lines.count(GAPC_NATIVE_OLD_OPT) != 1 or
+            set(lines) & set((*GAPC_NATIVE_OPT, *GAPC_NATIVE_IP))):
+        raise ValueError("unexpected GAPC initial QSF normalization inputs")
+
+    def reviewed_delta(native):
+        after = native.decode().split("\n")
+        if after[-1] != "":
+            raise ValueError("unexpected native GAPC QSF change")
+        after.pop()
+        last_removed = GAPC_NATIVE_LAST not in after
+        opt_normalized = GAPC_NATIVE_OLD_OPT not in after
+        ip_files = tuple(line for line in GAPC_NATIVE_IP if line in after)
+        removed = ({GAPC_NATIVE_LAST} if last_removed else set()) | (
+            {GAPC_NATIVE_OLD_OPT} if opt_normalized else set())
+        expected = [line for line in lines if line not in removed]
+        if opt_normalized:
+            expected.extend(GAPC_NATIVE_OPT)
+        expected.extend(ip_files)
+        if after != expected:
+            raise ValueError("unexpected native GAPC QSF change")
+        return last_removed, opt_normalized, ip_files
+
+    last, opt, files = reviewed_delta(actual)
+    if previous is not None:
+        old_last, old_opt, old_files = reviewed_delta(previous)
+        if (old_last and not last) or (old_opt and not opt) or not set(old_files) <= set(files):
+            raise ValueError("native GAPC QSF normalization regressed")
+
+
+def authenticate_gapc_synthesis(synthesis, quartus_identity):
+    expected = quartus_identity.rpartition(" sha256:")[2]
+    if (not re.fullmatch(r"[a-f0-9]{64}", expected) or not synthesis.is_file() or
+            synthesis.is_symlink() or not os.access(synthesis, os.X_OK) or menu.sha(synthesis) != expected):
+        raise ValueError("GAPC quartus_syn must match the pinned executable Quartus wrapper")
+    return expected
+
+
+def gapc_audio_pll_bytes(archive):
+    hps = dreamcast.load(dreamcast.HERE.parent / "hps/build.py", "de25_hps_tools")
+    if hps.digest(archive) != hps.lock()["archive"]["sha256"]:
+        raise ValueError("GAPC audio PLL requires the locked vendor archive")
+    display = dreamcast.load(dreamcast.HERE.parent / "display/build.py", "de25_display_tools")
+    return audio.pll_bytes(archive, display)
+
+
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
-            wip=False, *, native_aica=False, aica_sdram=False):
+            wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None,
+            mmu_cam_m20k=False, icache_validity_tdp=False, icache_validity_build_id=None, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False,
+            holly_gouraud_build_id=None, gdrom_copy_publish_storage=False, gdrom_copy_publish_build_id=None,
+            aica_live_trace_ram=False, aica_live_trace_build_id=None, wet_wip_profile=None, city_renderer=False,
+            city_preserve_ta_reset=False, jtag_loader=True, lean_telemetry=False):
+    validate_wet_wip_profile(wet_wip_profile, seed, locals(), package=package_build_id is not None)
+    if not jtag_loader and wet_wip_profile is None:
+        raise ValueError("removing the JTAG loader requires the fixed wet WIP profile")
+    if lean_telemetry and wet_wip_profile is None:
+        raise ValueError("lean telemetry requires the fixed wet WIP profile")
+    if city_preserve_ta_reset and not city_renderer:
+        raise ValueError("TA reset preservation requires the City renderer")
+    if city_renderer and (wet_wip_profile is None or package_build_id is not None):
+        raise ValueError("City Escape project generation uses the wet profile without a package ID")
+    if aica_live_trace_ram and not (wip and gdrom and aica_audio and aica_wet_dsp and aica_wave_service and
+                                    package_build_id is None):
+        raise ValueError("AICA live trace RAM requires a private non-package wet wave project")
+    if aica_live_trace_build_id is not None and (not aica_live_trace_ram or
+            not re.fullmatch(r"[a-f0-9]{32}", aica_live_trace_build_id) or any(
+                other not in (None, aica_live_trace_build_id)
+                for other in (gapc_build_id, holly_gouraud_build_id, gdrom_copy_publish_build_id, icache_validity_build_id))):
+        raise ValueError("invalid private AICA live trace synthesis identity")
+    if icache_validity_tdp and package_build_id is not None:
+        raise ValueError("I-cache validity TDP requires a private non-package managed project")
+    if icache_validity_build_id is not None and (not icache_validity_tdp or
+            not re.fullmatch(r"[a-f0-9]{32}", icache_validity_build_id) or any(
+                other not in (None, icache_validity_build_id)
+                for other in (gapc_build_id, holly_gouraud_build_id, gdrom_copy_publish_build_id))):
+        raise ValueError("invalid private I-cache validity synthesis identity")
+    if gdrom_copy_publish_storage and not (gdrom and aica_wave_service and package_build_id is None):
+        raise ValueError("GD-ROM copy-on-publish requires a private non-package managed wave project")
+    if gdrom_copy_publish_build_id is not None and (not gdrom_copy_publish_storage or
+            not re.fullmatch(r"[a-f0-9]{32}", gdrom_copy_publish_build_id) or
+            holly_gouraud_build_id not in (None, gdrom_copy_publish_build_id) or
+            gapc_build_id not in (None, gdrom_copy_publish_build_id)):
+        raise ValueError("invalid private GD-ROM copy-on-publish synthesis identity")
+    if holly_gouraud_reciprocal and not holly_stream_reciprocal:
+        raise ValueError("Holly Gouraud reciprocal requires the streaming sampler")
+    if holly_gouraud_reciprocal and package_build_id is not None:
+        raise ValueError("Holly Gouraud reciprocal cannot export a package")
+    if gapc_diagnostic and (not (wip and gdrom and aica_audio) or package_build_id is not None):
+        raise ValueError("GAPC requires a private non-package managed audio project")
+    if holly_gouraud_build_id is not None and (not holly_gouraud_reciprocal or
+            not re.fullmatch(r"[a-f0-9]{32}", holly_gouraud_build_id) or
+            gapc_build_id not in (None, holly_gouraud_build_id)):
+        raise ValueError("invalid private Holly Gouraud synthesis identity")
+    if gapc_build_id is not None and (not gapc_diagnostic or not re.fullmatch(r"[a-f0-9]{32}", gapc_build_id)):
+        raise ValueError("invalid private GAPC synthesis identity")
     output.mkdir(parents=True, exist_ok=False)
     staging = output / "board-inputs"
     staging.mkdir()
     _, ports, media = dreamcast.prepare(staging, archive, managed=True, board_gdrom=gdrom, live_video=live_video,
-                                       hps_boot=wip, native_aica=native_aica, aica_sdram=aica_sdram)
-    inputs = (staging / "inputs.json").read_bytes()
-    build_id = package_build_id or hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32]
+                                       hps_boot=wip, native_aica=native_aica, aica_sdram=aica_sdram, aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service,
+                                       gapc_diagnostic=gapc_diagnostic, mmu_cam_m20k=mmu_cam_m20k,
+                                       icache_validity_tdp=icache_validity_tdp,
+                                       holly_stream_reciprocal=holly_stream_reciprocal,
+                                       holly_gouraud_reciprocal=holly_gouraud_reciprocal,
+                                       gdrom_copy_publish_storage=gdrom_copy_publish_storage,
+                                       aica_live_trace_ram=aica_live_trace_ram,
+                                       **({"wet_audio_ref": True} if wet_wip_profile is not None else {}),
+                                       **({"city_renderer": True} if city_renderer else {}),
+                                       **({} if jtag_loader else {"jtag_loader": False}),
+
+                                       **({"lean_telemetry": True} if lean_telemetry else {}))
+    inputs_path = staging / "inputs.json"
+    if city_preserve_ta_reset:
+        data = json.loads(inputs_path.read_bytes())
+        data[holly_city.TA_RESET_KEY] = holly_city.TA_RESET_POLICY
+        inputs_path.write_text(json.dumps(data, indent=2) + "\n")
+    inputs = inputs_path.read_bytes()
+    build_id = (package_build_id or icache_validity_build_id or gapc_build_id or
+                holly_gouraud_build_id or gdrom_copy_publish_build_id or aica_live_trace_build_id or
+                hashlib.sha256(revision.encode() + inputs + str(seed).encode() +
+                               (b"\x00" + wet_wip_profile.encode() if wet_wip_profile else b"")).hexdigest()[:32])
     selected, combined, hps, display = scanout.prepare(
         archive, output / "managed", revision, hps_first=True, linux_dma=True, package_build_id=build_id)
     directory = selected / "combined/hps"
@@ -152,7 +964,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     staging.rename(local)
     emif_script = local / "prepare-emif.tcl"
     script = emif_script.read_text()
-    for filename in ("EMIF_Qsys.qsys", "loader-jtag.tcl", "dreamcast_emif_b.qsys"):
+    for filename in ("EMIF_Qsys.qsys", *(("loader-jtag.tcl",) if jtag_loader else ()), "dreamcast_emif_b.qsys"):
         script = scanout.replace_once(script, filename, hps.tcl_word(local / filename))
     emif_script.write_text(script)
 
@@ -178,12 +990,24 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         top = scanout.replace_once(top, ".video_rgb(scanout_rgb), .video_de(scanout_de),",
                                   ".video_rgb(guest_video_select ? guest_video_rgb : scanout_rgb), "
                                   ".video_de(guest_video_select ? guest_video_de : scanout_de),")
-    sidecar = dreamcast.instance(dreamcast.PROJECT, "dreamcast_guest",
-                                  {**{name: name for name in ports | media}, **video})
+    audio_status = {}
+    if aica_audio:
+        # The scanout shell still supplies video and configures the transmitter.
+        # Disconnect its silent pins before the Dreamcast sidecar takes ownership.
+        for pin in audio.PINS:
+            top = scanout.replace_once(top, f".{pin}({pin})", f".{pin}()")
+        audio_status = {name: "dreamcast_" + name for name in audio.STATUS}
+    sidecar = "".join(f'    (* keep = "true" *) wire {net};\n' for net in audio_status.values())
+    clock_connection = {"CLOCK1_50": "CLOCK1_50"} if wet_wip_profile is not None else {}
+    sidecar += dreamcast.instance(dreamcast.PROJECT, "dreamcast_guest",
+                                   {**clock_connection, **{name: name for name in ports | media},
+                                    **video, **audio_status})
     top_path.write_text(scanout.replace_once(top, "\nendmodule", "\n" + sidecar + "\nendmodule"))
     qsf_path = project / "golden_top.qsf"
     qsf = scanout.replace_once(qsf_path.read_text(), "set_global_assignment -name SEED 1\n",
                                f"set_global_assignment -name SEED {seed}\n")
+    if aica_audio:
+        audio.check_pins(qsf)
     for name in ports:
         if name != "ninit_done" and not re.search(rf"-name.* -to {name}(?:\[|\s|$)", qsf, re.M):
             raise ValueError("managed board shell lacks a Dreamcast pin assignment: " + name)
@@ -192,13 +1016,34 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                        local_qsf, re.M)
     assignments = [f"set_global_assignment -name {kind} dreamcast/{name}" for kind, name in files
                    if name not in {"agilex_reset_release.ip", "fes_de25_top_reset.v"}]
+    assignments.extend(mmu_cam_qsf(local_qsf, qsf, selected=mmu_cam_m20k))
+    assignments.extend(icache_validity_qsf(local_qsf, qsf, selected=icache_validity_tdp))
+    assignments.extend(holly_reciprocal_qsf(local_qsf, qsf, selected=holly_stream_reciprocal))
+    assignments.extend(holly_gouraud_qsf(local_qsf, qsf, selected=holly_gouraud_reciprocal))
+    assignments.extend(holly_city.city_assignments(local_qsf, qsf, selected=city_renderer))
+    assignments.extend(gdrom_snapshot_qsf(local_qsf, qsf, selected=aica_wave_service))
+    assignments.extend(gdrom_copy_publish_qsf(local_qsf, qsf, selected=gdrom_copy_publish_storage))
+    assignments.extend(gapc_qsf(local_qsf, qsf, selected=gapc_diagnostic))
+    assignments.extend(lean_telemetry_qsf(local_qsf, qsf, selected=lean_telemetry))
     clocks = (local / "clocks.sdc").read_text()
     clocks = scanout.replace_once(clocks, "create_clock -name board_ref50 -period 20.000 [get_ports CLOCK0_50]\n", "")
     clocks = scanout.replace_once(clocks, "foreach dc_reset_chain {fabric_reset calibration_reset}",
                                   "foreach dc_reset_chain {dreamcast_guest|fabric_reset dreamcast_guest|calibration_reset}")
     (local / "clocks.sdc").write_text(clocks)
     assignments.append(f'set_global_assignment -name OPTIMIZATION_MODE "{OPTIMIZATION_MODE}"')
+    if wet_wip_profile is not None:
+        assignments.append(f"set_global_assignment -name OPTIMIZATION_TECHNIQUE {signoff.WET_OPTIMIZATION_TECHNIQUE}")
+    assignments.append(f"set_global_assignment -name FITTER_DENSITY_PACKING_EFFORT {FITTER_DENSITY_PACKING_EFFORT}")
     assignments.append("set_global_assignment -name SDC_FILE dreamcast/clocks.sdc")
+    # Keep both calibration synchronizer stages intact. In a dense fit
+    # Quartus otherwise replicates stage 1, giving stage 0 two destinations.
+    assignments.extend((
+        "set_instance_assignment -name PRESERVE_FOR_DEBUG_ENABLE ON -to dreamcast_guest",
+        "set_instance_assignment -name PRESERVE_FOR_DEBUG ON -to {dreamcast_guest|calibration_sync[0]}",
+        "set_instance_assignment -name PRESERVE_FOR_DEBUG ON -to {dreamcast_guest|calibration_sync[1]}",
+        "set_global_assignment -name SDC_FILE dreamcast/bank-b-ready.sdc",
+    ))
+    shutil.copyfile(dreamcast.HERE / "bank-b-ready.sdc", local / "bank-b-ready.sdc")
     if gdrom:
         shutil.copyfile(dreamcast.HERE / "gdrom-resets.sdc", local / "gdrom-resets.sdc")
         assignments.append("set_global_assignment -name SDC_FILE dreamcast/gdrom-resets.sdc")
@@ -208,9 +1053,36 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     if aica_sdram:
         shutil.copyfile(dreamcast.HERE / "aica-sdram.sdc", local / "aica-sdram.sdc")
         assignments.append("set_global_assignment -name SDC_FILE dreamcast/aica-sdram.sdc")
-    assignments.append("set_global_assignment -name SDC_FILE jtag.sdc")
-    qsf_path.write_text(qsf + "\n" + "\n".join(assignments) + "\n")
+    if aica_wave_service:
+        constraint = dreamcast.AICA_SERVICE_CONSTRAINTS
+        shutil.copyfile(dreamcast.HERE / constraint, local / constraint)
+        assignments.append("set_global_assignment -name SDC_FILE dreamcast/" + constraint)
+    if aica_audio:
+        shutil.copyfile(dreamcast.HERE / audio.CDC_CONSTRAINTS, local / audio.CDC_CONSTRAINTS)
+        assignments.append("set_global_assignment -name SDC_FILE dreamcast/" + audio.CDC_CONSTRAINTS)
+    if jtag_loader:
+        # These constraints only have objects while the fabric holds a JTAG node.
+        assignments.append("set_global_assignment -name SDC_FILE jtag.sdc")
+    qsf = qsf + "\n" + "\n".join(assignments) + "\n"
+    if wet_wip_profile is not None:
+        qsf = wet_audio_locations(qsf)
+        scanout.managed_fabric_helper(directory).add_wet_audio_reference(project)
+    if city_preserve_ta_reset:
+        qsf += "\n".join(holly_city.TA_RESET_ASSIGNMENTS) + "\n"
+    holly_city.verify_reset_assignments(qsf, selected=city_preserve_ta_reset)
+    qsf_path.write_text(qsf)
     shutil.copyfile(local / "fes_sh4_fsca.hex", project / "fes_sh4_fsca.hex")
+    if holly_stream_reciprocal:
+        # The sampler uses a literal $readmemh basename. Quartus runs in project.
+        rom = dreamcast.HOLLY_RECIPROCAL_ROM
+        shutil.copyfile(local / rom, project / rom)
+    if holly_gouraud_reciprocal:
+        rom = dreamcast.HOLLY_GOURAUD_ROM
+        shutil.copyfile(local / rom, project / rom)
+
+    if city_renderer:
+        rom = dreamcast.holly_city.VIEWPORT
+        shutil.copyfile(local / rom, project / rom)
 
     receipt_path = directory / "inputs.json"
     receipt = json.loads(receipt_path.read_text())
@@ -218,7 +1090,48 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     receipt["dreamcast"] = {"board_inputs": json.loads(inputs), "clock_constraints_sha256": hps.digest(local / "clocks.sdc"),
                             "emif_script_sha256": hps.digest(emif_script),
                             "qsf_sha256": hps.digest(qsf_path), "memory": "dedicated FPGA LPDDR4 B",
-                            "host_access": "separate JTAG loader; managed HPS initiators unchanged"}
+                            "host_access": "separate JTAG loader; managed HPS initiators unchanged" if jtag_loader else
+                                           "HPS boot aperture only, no fabric JTAG loader; managed HPS initiators unchanged"}
+    if not jtag_loader:
+        receipt["dreamcast"][LOADER_HOST_KEY] = LOADER_HOST_HPS_ONLY
+    if wet_wip_profile is not None:
+        receipt["dreamcast"][WET_WIP_KEY] = wet_wip_profile
+    if holly_stream_reciprocal:
+        receipt["dreamcast"]["holly_stream_reciprocal"] = dreamcast.HOLLY_RECIPROCAL_POLICY
+        receipt["dreamcast"]["holly_stream_reciprocal_rom_path"] = dreamcast.HOLLY_RECIPROCAL_ROM
+    if holly_gouraud_reciprocal:
+        receipt["dreamcast"][dreamcast.holly_gouraud.KEY] = dreamcast.HOLLY_GOURAUD_POLICY
+        receipt["dreamcast"][dreamcast.holly_gouraud.ROM_PATH_KEY] = dreamcast.HOLLY_GOURAUD_ROM
+    if city_renderer:
+        city = dreamcast.holly_city
+        receipt["dreamcast"][city.KEY] = city.POLICY
+        if city_preserve_ta_reset:
+            receipt["dreamcast"][city.TA_RESET_KEY] = city.TA_RESET_POLICY
+        receipt["dreamcast"]["city_viewport_sha256"] = hps.digest(project / city.VIEWPORT)
+    if mmu_cam_m20k:
+        receipt["dreamcast"]["sh4_mmu_cam_storage"] = dreamcast.MMU_CAM_POLICY
+    if icache_validity_tdp:
+        receipt["dreamcast"].update(dreamcast.icache_validity_record(hps.digest(local / dreamcast.ICACHE_VALIDITY_RTL)))
+        if icache_validity_build_id is not None:
+            receipt["dreamcast"]["icache_validity_build_id"] = icache_validity_build_id
+    if lean_telemetry:
+        receipt["dreamcast"][dreamcast.LEAN_TELEMETRY_KEY] = dreamcast.LEAN_TELEMETRY_POLICY
+    if gapc_diagnostic:
+        receipt["dreamcast"]["gapc_diagnostic"] = dreamcast.GAPC_PROFILE
+        if gapc_build_id is not None:
+            receipt["dreamcast"]["gapc_build_id"] = gapc_build_id
+
+    if gdrom_copy_publish_storage:
+        copy_publish = dreamcast.gdrom_copy_publish
+        receipt["dreamcast"][copy_publish.KEY] = copy_publish.POLICY
+        receipt["dreamcast"][copy_publish.OUTPUT_KEY] = copy_publish.OUTPUT_SHA256
+    if aica_live_trace_ram:
+        receipt["dreamcast"].update(dreamcast.aica_live_trace.record_fields())
+        if aica_live_trace_build_id is not None:
+            receipt["dreamcast"]["aica_live_trace_build_id"] = aica_live_trace_build_id
+    if aica_wave_service:
+        receipt["dreamcast"]["gdrom_snapshot_storage"] = (
+            dreamcast.gdrom_copy_publish.SNAPSHOT_STORAGE if gdrom_copy_publish_storage else dreamcast.GDROM_SNAPSHOT_STORAGE)
     if gdrom:
         receipt["dreamcast"]["gdrom_integration_sha256"] = hps.digest(project / "integrate-mailbox.tcl")
     if aica_sdram:
@@ -227,40 +1140,472 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         board.write_text(output_reset.separate_scanout_reset(board.read_text()))
         receipt["scanout"]["source_sha256"][board.name] = hps.digest(board)
         receipt["scanout"]["split_first_lock"] = True
+    if aica_audio:
+        receipt["dreamcast"]["aica_audio"] = audio.configure_transmitter(project, receipt)
+        receipt["dreamcast"]["aica_audio"]["cdc_constraints_sha256"] = hps.digest(local / audio.CDC_CONSTRAINTS)
     receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
     return scanout, selected, combined, hps, display, local
 
 
+def verify_gapc_synthesis_inputs(project, record, *, staged_qsf=None, previous_qsf=None):
+    """Bind the compiled GAPC overlay, not a seal or fitter admission."""
+    fields = json.loads(record)
+    parameters = fields["parameters"]
+    if (fields.get("format") != 2 or not isinstance(fields.get("identities"), dict) or
+            parameters.get(GAPC_RECORD_KEY) != dreamcast.GAPC_PROFILE or
+            (parameters.get("cpu_clock_hz"), parameters.get("holly_clock_hz")) != (200_000_000, 100_000_000)):
+        raise ValueError("missing canonical GAPC policy or clock identity")
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", fields.get("tools", {}).get("quartus_syn", "")):
+        raise ValueError("missing canonical GAPC synthesis entrypoint")
+    source_inputs = fields["source_inputs"]
+    if encode_build_record(fields) != record:
+        raise ValueError("GAPC synthesis record is not canonical")
+
+    def blob(path):
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("missing or linked GAPC synthesis input: " + str(path))
+        return path.read_bytes()
+
+    def digest(data):
+        return hashlib.sha256(data).hexdigest()
+
+    local = project / "dreamcast"
+    inputs = json.loads(blob(project.parent / "inputs.json"))
+    receipt = inputs["dreamcast"]
+    board = receipt["board_inputs"]
+    identity = build_identity(record)
+    integrate = blob(project / "integrate-mailbox.tcl")
+    build_ids = re.findall(r"^set_instance_parameter_value fes_scanout BUILD_ID (\S+)$",
+                           integrate.decode(), re.M)
+    if inputs["scanout"].get("build_id") != identity or build_ids != ["0x" + identity]:
+        raise ValueError("GAPC staged mailbox BUILD_ID differs from canonical synthesis identity")
+    staged = board["source_sha256"]
+    if (receipt.get("gapc_diagnostic") != dreamcast.GAPC_PROFILE or
+            board.get("gapc_diagnostic") != dreamcast.GAPC_PROFILE or
+            receipt.get("gapc_build_id") != identity):
+        raise ValueError("GAPC staging receipt is not bound to the synthesis identity")
+    local_name = dreamcast.PROJECT + ".qsf"
+    local_qsf = blob(local / local_name)
+    qsf = blob(project / "golden_top.qsf")
+    for data in (local_qsf, qsf):
+        gapc_qsf(data.decode(), "", selected=True)
+    initial_qsf = qsf if staged_qsf is None else staged_qsf
+    if staged.get(local_name) != digest(local_qsf) or receipt.get("qsf_sha256") != digest(initial_qsf):
+        raise ValueError("GAPC staged QSF digest changed")
+    gapc_native_qsf(initial_qsf, qsf, previous=previous_qsf)
+    board_sdcs = ["bank-b-ready.sdc", "gdrom-resets.sdc", "live-video.sdc", "aica-sdram.sdc"]
+    if parameters.get("dreamcast_aica_wave_service"):
+        board_sdcs.append(dreamcast.AICA_SERVICE_CONSTRAINTS)
+    board_sdcs.append(audio.CDC_CONSTRAINTS)
+    sdc_files = ["ghrd_timing.sdc", "fes_mailbox/fes_de25_top.sdc", "fes_mailbox/clocks.sdc",
+                 "dreamcast/clocks.sdc", *("dreamcast/"+name for name in board_sdcs), "jtag.sdc"]
+    if (re.findall(r"^.*-name SDC_FILE[^\n]*$", local_qsf.decode(), re.M) !=
+            ["set_global_assignment -name SDC_FILE clocks.sdc"] or
+            re.findall(r"^.*-name SDC_FILE[^\n]*$", qsf.decode(), re.M) !=
+            ["set_global_assignment -name SDC_FILE "+name for name in sdc_files]):
+        raise ValueError("unexpected GAPC compiled SDC list")
+    shell_top = digest(blob(project / "golden_top.v"))
+    if shell_top != inputs["scanout"]["compiled_top_sha256"]:
+        raise ValueError("GAPC staged shell wrapper changed")
+    hashes = {"staged_golden_top.qsf": digest(initial_qsf), "golden_top.v": shell_top,
+              "dreamcast/" + local_name: digest(local_qsf), "integrate-mailbox.tcl": digest(integrate)}
+
+    def assigned(qsf_text, kind, expected, basename):
+        lines = [line for line in qsf_text.splitlines()
+                 if ("-name " + kind) in line and basename in line]
+        if lines != [f"set_global_assignment -name {kind} {expected}"]:
+            raise ValueError("unexpected GAPC compiled assignment for " + basename)
+
+    for original in GAPC_PORT_SOURCES:
+        name = Path(original).name
+        actual = digest(blob(local / name))
+        if actual != source_inputs.get(original) or actual != staged.get(name):
+            raise ValueError("GAPC staged source differs from canonical input: " + original)
+        assigned(local_qsf.decode(), "SYSTEMVERILOG_FILE", name, name)
+        assigned(qsf.decode(), "SYSTEMVERILOG_FILE", "dreamcast/" + name, name)
+        hashes["dreamcast/" + name] = actual
+    for name in (dreamcast.SYSTEM + ".sv", dreamcast.PROJECT + ".sv", "machine_pll.ip", "av_pll.ip"):
+        actual = digest(blob(local / name))
+        if actual != staged.get(name):
+            raise ValueError("GAPC generated wrapper or PLL digest changed: " + name)
+        kind = "IP_FILE" if name.endswith(".ip") else "SYSTEMVERILOG_FILE"
+        assigned(qsf.decode(), kind, "dreamcast/" + name, name)
+        hashes["dreamcast/" + name] = actual
+    display = dreamcast.load(dreamcast.HERE.parent / "display/build.py", "de25_display_tools")
+    source_pll = blob(dreamcast.HERE.parent / "machine/machine_pll.ip")
+    if (digest(source_pll) != source_inputs.get(BOARD + "machine/machine_pll.ip") or
+            blob(local / "machine_pll.ip") != dreamcast.machine_pll_bytes(source_pll, display)):
+        raise ValueError("GAPC machine PLL differs from the canonical 200/100 MHz transform")
+    if hashes["dreamcast/av_pll.ip"] != parameters.get(GAPC_AV_PLL_KEY):
+        raise ValueError("GAPC audio PLL differs from the canonical locked archive transform")
+    clocks = digest(blob(local / "clocks.sdc"))
+    source_clocks = blob(dreamcast.HERE / "clocks.sdc")
+    original = BOARD + "dreamcast/clocks.sdc"
+    reference = source_clocks.replace(
+        b"create_clock -name board_ref50 -period 20.000 [get_ports CLOCK0_50]\n", b"").replace(
+        b"foreach dc_reset_chain {fabric_reset calibration_reset}",
+        b"foreach dc_reset_chain {dreamcast_guest|fabric_reset dreamcast_guest|calibration_reset}")
+    if (digest(source_clocks) != source_inputs.get(original) or
+            clocks != receipt["clock_constraints_sha256"] or clocks != digest(reference)):
+        raise ValueError("GAPC staged clocks changed")
+    assigned(qsf.decode(), "SDC_FILE", "dreamcast/clocks.sdc", "dreamcast/clocks.sdc")
+    hashes["dreamcast/clocks.sdc"] = clocks
+    for name in board_sdcs:
+        original = BOARD + "dreamcast/" + name
+        actual = digest(blob(local / name))
+        if actual != source_inputs.get(original):
+            raise ValueError("GAPC staged SDC differs from canonical input: " + original)
+        assigned(qsf.decode(), "SDC_FILE", "dreamcast/" + name, "dreamcast/" + name)
+        hashes["dreamcast/" + name] = actual
+    return hashes
+
+
+def gapc_presyn_files(project, qsf):
+    """Pin reviewed generated IP and all assigned SDC bytes after IP verification."""
+    def hash_file(path):
+        file = project / path
+        if not file.is_file() or file.is_symlink() or file.resolve() != file.absolute():
+            raise ValueError("missing or linked GAPC generated input: " + path)
+        return menu.sha(file)
+
+    sdcs = re.findall(r"^set_global_assignment -name SDC_FILE (\S+)$", qsf.decode(), re.M)
+    return {path: hash_file(path) for path in (
+        *sdcs, *RESET_SDCS, *(line.split()[-1] for line in GAPC_NATIVE_IP),
+    )}
+
+
+
+def wet_audio_locations(qsf, *, staged=False):
+    for pin in ('set_location_assignment PIN_V16  -to CLOCK1_50',
+                'set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CLOCK1_50',
+                'set_global_assignment -name HPS_INITIALIZATION "HPS FIRST"'):
+        if qsf.splitlines().count(pin) != 1:
+            raise ValueError("the wet audio reference requires the stock V16 and HPS-first assignments")
+    ref_locs = re.findall(r"""(?m)^[ \t]*set_location_assignment[ \t]+(\S+)[ \t]+-to[ \t]+['"{]?CLOCK1_50['"}]?[ \t]*$""", qsf)
+    if ref_locs != ["PIN_V16"]:
+        raise ValueError("the wet audio reference has conflicting CLOCK1_50 locations")
+    for atom, site in WET_AUDIO_PLL_SITES.items():
+        assignment = f"set_location_assignment {site} -to {{{atom}}}"
+        matches = [line.strip() for line in qsf.splitlines() if
+                   re.match(r"[ \t]*set_location_assignment[ \t]", line) and
+                   (atom in line or re.search(r"\b" + site + r"\b", line))]
+        if matches != ([assignment] if staged else []):
+            raise ValueError("wet PLL location assignment changed or is ambiguous: " + atom)
+    if staged:
+        return qsf
+    return qsf + "\n# Keep video outside the HPS I/O bank and move audio to CLOCK1_50.\n" + "".join(
+        f"set_location_assignment {site} -to {{{atom}}}\n"
+        for atom, site in WET_AUDIO_PLL_SITES.items())
+
+
+def verify_loader_host(project, fields, receipt, qsf):
+    """Bind the loader's host selection to the record, receipts and staged project."""
+    local = project / "dreamcast"
+    board = receipt["board_inputs"]
+    hps_only = signoff.record_hps_only_loader(fields)
+    expected = LOADER_HOST_HPS_ONLY if hps_only else None
+    if any(data.get(LOADER_HOST_KEY) != expected or (LOADER_HOST_KEY in data) == (not hps_only)
+           for data in (receipt, board)):
+        raise ValueError("mismatched Dreamcast loader host selection")
+    script = (local / "prepare-emif.tcl").read_text()
+    jtag_sdc = [line for line in qsf.splitlines() if re.search(r"-name\s+SDC_FILE\s+jtag\.sdc\s*$", line)]
+    staged = {
+        "script": "loader-jtag.tcl" in script or "loader_jtag" in script,
+        "file": (local / "loader-jtag.tcl").exists() or (local / "loader-jtag.tcl").is_symlink(),
+        "receipt": "loader-jtag.tcl" in board["source_sha256"],
+        "sdc": jtag_sdc == ["set_global_assignment -name SDC_FILE jtag.sdc"],
+    }
+    if any(present == hps_only for present in staged.values()) or (hps_only and (jtag_sdc or JTAG_LOADER_IP in qsf)):
+        raise ValueError("staged Dreamcast JTAG loader differs from the selected loader host")
+    # The wrapper exports the loader bus only for the bank B JTAG master.
+    for name, port in ((dreamcast.SYSTEM, "    input wire host_read,\n"),
+                       (dreamcast.PROJECT, "        .loader_read(host_read),\n")):
+        if (local / (name + ".sv")).read_text().count(port) != (0 if hps_only else 1):
+            raise ValueError("compiled Dreamcast loader bus differs from the selected loader host")
+
+
+def verify_wet_wip_inputs(project, fields):
+    """Bind the profile selection and stock trace across the native stages."""
+    inputs = json.loads((project.parent / "inputs.json").read_text())
+    receipt = inputs["dreamcast"]
+    identity = build_identity(encode_build_record(fields))
+    tcl = (project / "integrate-mailbox.tcl").read_text()
+    if (not signoff.record_wet_profile(fields) or
+            receipt.get(WET_WIP_KEY) != WET_WIP_PROFILE or
+            inputs["scanout"].get("build_id") != identity or
+            re.findall(r"^set_instance_parameter_value fes_scanout BUILD_ID (\S+)$", tcl, re.M) != ["0x" + identity]):
+        raise ValueError("wrong fixed wet WIP profile staging identity")
+    qsf = (project / "golden_top.qsf").read_text()
+    wet_audio_locations(qsf, staged=True)
+    verify_loader_host(project, fields, receipt, qsf)
+    verify_lean_telemetry_inputs(project, fields)
+    trace = dreamcast.aica_live_trace
+    verify_aica_live_trace_inputs(project, fields)
+    signoff.verify_reviewed_source(project, "dreamcast/" + trace.RTL, trace.RAW_SHA256)
+
+
 def build(args, scanout, archive, output):
+    wet_wip_profile = getattr(args, "wet_wip_profile", None)
+    wet = wet_wip_profile is not None
+    city_renderer = getattr(args, "holly_city", False)
+    city_preserve_ta_reset = getattr(args, "city_preserve_ta_reset", False)
+    jtag_loader = not getattr(args, "no_jtag_loader", False)
+    loader_option = {} if jtag_loader else {"jtag_loader": False}
+    if not jtag_loader and not wet:
+        raise ValueError("removing the JTAG loader requires the fixed wet WIP profile")
+    lean_telemetry = getattr(args, "lean_telemetry", False)
+    if city_renderer and not wet:
+        raise ValueError("City Escape compilation requires the fixed wet WIP profile")
+    if lean_telemetry and not wet:
+        raise ValueError("lean telemetry requires the fixed wet WIP profile")
+    if wet:
+        validate_wet_wip_profile(wet_wip_profile, args.seed, vars(args), action=args.action, package=args.package)
+    aica_live_trace_ram = getattr(args, "aica_live_trace_ram", False)
+    if aica_live_trace_ram and not (args.wip and args.gdrom and args.aica_audio and args.aica_wet_dsp and
+                                    args.aica_wave_service and args.action == "synth" and not args.package):
+        raise ValueError("AICA live trace RAM requires wet wave synthesis and cannot export a package")
+    gdrom_copy_publish_storage = getattr(args, "gdrom_copy_publish", False)
+    if gdrom_copy_publish_storage and not (args.gdrom and args.aica_wave_service and
+                                           args.action == "synth" and not args.package):
+        raise ValueError("GD-ROM copy-on-publish requires wave synthesis and cannot export a package")
+    holly_gouraud_reciprocal = getattr(args, "holly_gouraud_reciprocal", False)
+    if holly_gouraud_reciprocal and not wet and (not args.holly_stream_reciprocal or args.action != "synth" or args.package):
+        raise ValueError("Holly Gouraud reciprocal requires the streaming sampler and cannot export a package")
+    if args.holly_stream_reciprocal and not wet and (args.action != "synth" or args.package):
+        raise ValueError("Holly stream reciprocal is synthesis-only and cannot export a package")
+    icache_validity_tdp = getattr(args, "icache_validity_tdp", False)
+    if icache_validity_tdp and not wet and (args.action != "synth" or args.package):
+        raise ValueError("I-cache validity TDP is synthesis-only and cannot export a package")
+    if args.mmu_cam_m20k and not wet and (args.action != "synth" or args.package):
+        raise ValueError("MMU CAM M20K is synthesis-only and cannot export a package")
+    if args.gapc_diagnostic and (args.action != "synth" or args.package):
+        raise ValueError("GAPC is synthesis-only and cannot export a package")
+    if args.aica_wet_dsp and not wet and (args.package or args.action == "build"):
+        raise ValueError("experimental wet DSP supports project and synthesis only")
     repository, revision = menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI))
     if args.package and not output.is_relative_to(ROOT):
         raise ValueError("a managed package build must remain inside misteross")
-    with dreamcast.quartus_lease("pro", label="de25-dreamcast-managed"), TemporaryDirectory(
-            prefix="dreamcast-build-home-", dir=output.parent) as home:
+    with dreamcast.quartus_lease("pro", label="de25-dreamcast-managed"), ExitStack() as scratch:
+        home = scratch.enter_context(TemporaryDirectory(prefix="dreamcast-build-home-", dir=output.parent))
         tools, identities = menu.authenticate_tools(scanout, args.quartus_root)
+        pfg_native_identity = None
+        if wet:
+            pfg = signoff.wet_hps_compat.pfg_digests(tools["pfg"])
+            quartus_version, launcher_digest = identities["pfg"].rsplit(" sha256:", 1)
+            if pfg["launcher"] != launcher_digest:
+                raise ValueError("the wet PFG launcher changed after toolchain authentication")
+            pfg_native_identity = quartus_version + " sha256:" + pfg["native"]
+        synthesis = tools["quartus"].with_name("quartus_syn") if args.action == "synth" else None
+        if args.gapc_diagnostic:
+            synthesis_sha = authenticate_gapc_synthesis(synthesis, identities["quartus"])
+            gapc_av_pll_sha = hashlib.sha256(gapc_audio_pll_bytes(archive)).hexdigest()
+        else:
+            synthesis_sha = menu.sha(synthesis) if synthesis is not None else None
+            gapc_av_pll_sha = None
         env = menu.execution_environment(Path(home), tools, license_file=args.license_file)
         execution = menu.execution_inputs(tools, env)
-        record = build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video,
-                              args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram)
+        record_args = (scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video, args.wip)
+        record_options = dict(native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio,
+                              aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
+                              gapc_diagnostic=args.gapc_diagnostic, synthesis_entrypoint_sha256=synthesis_sha,
+                              gapc_av_pll_sha256=gapc_av_pll_sha, mmu_cam_m20k=args.mmu_cam_m20k,
+                              icache_validity_tdp=icache_validity_tdp, holly_stream_reciprocal=args.holly_stream_reciprocal,
+                              holly_gouraud_reciprocal=holly_gouraud_reciprocal, gdrom_copy_publish_storage=gdrom_copy_publish_storage,
+                              aica_live_trace_ram=aica_live_trace_ram, wet_wip_profile=wet_wip_profile,
+                              pfg_native_identity=pfg_native_identity, city_renderer=city_renderer,
+                              city_preserve_ta_reset=city_preserve_ta_reset, **loader_option,
+
+                              **({"lean_telemetry": True} if lean_telemetry else {}))
+        record = build_record(*record_args, **record_options)
         with menu.controlled_environment(env):
+            identity = build_identity(record)
             scanout, selected, combined, hps, display, local = prepare(
-                scanout, output, archive, revision, args.seed, package_build_id=build_identity(record),
+                scanout, output, archive, revision, args.seed,
+                package_build_id=None if (args.gapc_diagnostic or holly_gouraud_reciprocal or
+                                          gdrom_copy_publish_storage or icache_validity_tdp or aica_live_trace_ram) else identity,
+                icache_validity_tdp=icache_validity_tdp,
+                icache_validity_build_id=identity if icache_validity_tdp else None,
+                gapc_build_id=identity if args.gapc_diagnostic else None,
+                holly_gouraud_build_id=identity if holly_gouraud_reciprocal else None,
+                gapc_diagnostic=args.gapc_diagnostic,
                 gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
-                native_aica=args.native_aica, aica_sdram=args.aica_sdram)
+                native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
+                mmu_cam_m20k=args.mmu_cam_m20k, holly_stream_reciprocal=args.holly_stream_reciprocal,
+                holly_gouraud_reciprocal=holly_gouraud_reciprocal,
+                gdrom_copy_publish_storage=gdrom_copy_publish_storage,
+                gdrom_copy_publish_build_id=identity if gdrom_copy_publish_storage else None,
+                aica_live_trace_ram=aica_live_trace_ram,
+                aica_live_trace_build_id=identity if aica_live_trace_ram else None,
+                wet_wip_profile=wet_wip_profile, city_renderer=city_renderer,
+                city_preserve_ta_reset=city_preserve_ta_reset, **loader_option,
+
+                **({"lean_telemetry": True} if lean_telemetry else {}))
+            fields = json.loads(record)
+            if wet_wip_profile is not None:
+                verify_wet_wip_inputs(local.parent, fields)
+            mmu_cam_sha = verify_mmu_cam_inputs(local.parent, fields)
+            qsf_path = local.parent / "golden_top.qsf"
+            track_qsf = (args.gapc_diagnostic or args.holly_stream_reciprocal or
+                         gdrom_copy_publish_storage or icache_validity_tdp or aica_live_trace_ram)
+            staged_qsf = qsf_path.read_bytes() if track_qsf else None
+            if icache_validity_tdp:
+                icache_sha = verify_icache_validity_inputs(local.parent, fields, staged_qsf=staged_qsf)
+                cached_receipt = json.loads((local.parent.parent / "inputs.json").read_text())["dreamcast"]
+                if cached_receipt.get("icache_validity_build_id") != identity:
+                    raise ValueError("missing canonical I-cache validity staging identity")
+            if aica_live_trace_ram:
+                trace_inputs = verify_aica_live_trace_inputs(local.parent, fields, staged_qsf=staged_qsf, build_id=identity)
+            copy_publish_inputs = verify_gdrom_copy_publish_inputs(local.parent, fields, staged_qsf=staged_qsf)
+            holly_inputs = verify_holly_reciprocal_inputs(local.parent, fields, staged_qsf=staged_qsf)
+            if args.gapc_diagnostic:
+                gapc_inputs = verify_gapc_synthesis_inputs(local.parent, record, staged_qsf=staged_qsf)
             if args.package:
-                # Reject stale exact wrapper bindings before spending a Pro slot
-                # on fitting. The fitted database is still checked at signoff.
-                signoff.verify_wrappers(local.parent, gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
-                                        native_aica=args.native_aica, aica_sdram=args.aica_sdram)
+                # Check the reviewed wrappers and sampler before spending a Pro
+                # slot on fitting. Signoff still checks the fitted database.
+                signoff.verify_project_sources(local.parent, gdrom=args.gdrom, live_video=args.live_video,
+                                               wip=args.wip, native_aica=args.native_aica,
+                                               aica_sdram=args.aica_sdram, aica_audio=args.aica_audio,
+                                               source_inputs=fields["source_inputs"] if args.aica_audio else None,
+                                               wet=wet, city_renderer=city_renderer, **loader_option)
             (output / "build-inputs.json").write_bytes(record)
             (output / "execution.json").write_text(json.dumps(execution, indent=2, sort_keys=True) + "\n")
             version = identities["quartus"].split(" sha256:")[0]
             hps.run_logged([tools["qsys"], "--quartus-project=golden_top", "--script=dreamcast/prepare-emif.tcl"],
                            local.parent, output / "emif-generation.log")
-            scanout.generate(selected, combined, hps, display, tools["quartus"], version, extra_reset_sdcs=RESET_SDCS)
+            managed_clock_options = {"wet_audio_ref": True} if wet else {}
+            scanout.generate(selected, combined, hps, display, tools["quartus"], version,
+                             extra_reset_sdcs=reset_sdcs(**loader_option), **managed_clock_options)
+            if wet_wip_profile is not None:
+                verify_wet_wip_inputs(local.parent, fields)
+            verify_mmu_cam_inputs(local.parent, fields)
+            if icache_validity_tdp:
+                verify_icache_validity_inputs(local.parent, fields, staged_qsf=staged_qsf)
+            parameters = fields["parameters"]
+            fifo_recipes = (
+                ("dreamcast_response_fifo", RESPONSE_FIFO_POLICY, response_fifo_storage),
+                ("dreamcast_hps_read_fifo", HPS_READ_FIFO_POLICY, hps_read_fifo_storage),
+            )
+            generated_fifos = [storage for key, policy, storage in fifo_recipes if parameters.get(key) == policy]
+            for storage in generated_fifos:
+                storage(scanout, selected / "combined/hps", apply=True)
+                storage(scanout, selected / "combined/hps")
             if args.gdrom:
                 verify_gdrom_route(local.parent, hps)
-            scanout.compile_project(selected, hps, display, tools["quartus"], extra_reset_sdcs=RESET_SDCS)
+            if aica_live_trace_ram and verify_aica_live_trace_inputs(
+                    local.parent, fields, staged_qsf=staged_qsf, build_id=identity) != trace_inputs:
+                raise ValueError("AICA live trace inputs changed during IP generation")
+            if verify_holly_reciprocal_inputs(local.parent, fields, staged_qsf=staged_qsf) != holly_inputs:
+                raise ValueError("Holly reciprocal inputs changed during IP generation")
+            city_ip = holly_city.verify_generated_ip(local.parent) if city_renderer else {}
+            if verify_gdrom_copy_publish_inputs(local.parent, fields, staged_qsf=staged_qsf) != copy_publish_inputs:
+                raise ValueError("GD-ROM copy-on-publish inputs changed during IP generation")
+            if synthesis is not None:
+                if track_qsf:
+                    presyn_qsf = qsf_path.read_bytes()
+                if icache_validity_tdp:
+                    verify_icache_validity_inputs(local.parent, fields, staged_qsf=staged_qsf)
+                if args.gapc_diagnostic:
+                    if verify_gapc_synthesis_inputs(local.parent, record, staged_qsf=staged_qsf) != gapc_inputs:
+                        raise ValueError("GAPC compiled inputs changed during IP generation")
+                    generated_inputs = gapc_presyn_files(local.parent, presyn_qsf)
+                    authenticate_gapc_synthesis(synthesis, identities["quartus"])
+                hps.run_logged([synthesis, "golden_top"], local.parent, output / "synthesis.log")
+                if wet_wip_profile is not None:
+                    verify_wet_wip_inputs(local.parent, fields)
+                verify_mmu_cam_inputs(local.parent, fields)
+                if aica_live_trace_ram and verify_aica_live_trace_inputs(
+                        local.parent, fields, staged_qsf=staged_qsf, previous_qsf=presyn_qsf,
+                        build_id=identity) != trace_inputs:
+                    raise ValueError("AICA live trace inputs changed during synthesis")
+                if gdrom_copy_publish_storage and verify_gdrom_copy_publish_inputs(local.parent, fields, staged_qsf=staged_qsf, previous_qsf=presyn_qsf) != copy_publish_inputs:
+                    raise ValueError("GD-ROM copy-on-publish inputs changed during synthesis")
+                previous_qsf = presyn_qsf if args.holly_stream_reciprocal else None
+                if verify_holly_reciprocal_inputs(local.parent, fields, staged_qsf=staged_qsf,
+                                                 previous_qsf=previous_qsf) != holly_inputs:
+                    raise ValueError("Holly reciprocal inputs changed during synthesis")
+                if city_renderer and holly_city.verify_generated_ip(local.parent) != city_ip:
+                    raise ValueError("City Escape floating-point IP changed during synthesis")
+                if track_qsf:
+                    postsyn_qsf = qsf_path.read_bytes()
+                if icache_validity_tdp:
+                    verify_icache_validity_inputs(local.parent, fields, staged_qsf=staged_qsf,
+                                                  previous_qsf=presyn_qsf)
+                if args.gapc_diagnostic:
+                    if verify_gapc_synthesis_inputs(local.parent, record, staged_qsf=staged_qsf,
+                                                    previous_qsf=presyn_qsf) != gapc_inputs:
+                        raise ValueError("GAPC compiled inputs changed during synthesis")
+                    if gapc_presyn_files(local.parent, postsyn_qsf) != generated_inputs:
+                        raise ValueError("GAPC native IP or SDC bytes changed during synthesis")
+                    authenticate_gapc_synthesis(synthesis, identities["quartus"])
+                reports = {path.name: hps.digest(path) for path in (local.parent / "output_files").glob("golden_top.syn.*")
+                           if path.suffix in (".rpt", ".summary") and path.is_file() and path.stat().st_size}
+                if "golden_top.syn.rpt" not in reports:
+                    raise ValueError("Quartus produced no AICA synthesis report")
+                # Tool HOME may be a non-ignored sibling of the build output.
+                scratch.close()
+                if menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI)) != (repository, revision):
+                    raise ValueError("Dreamcast build source changed during synthesis")
+                if menu.sha(synthesis) != synthesis_sha:
+                    raise ValueError("Quartus synthesis entrypoint changed during synthesis")
+                (output / "synthesis.json").write_text(json.dumps({
+                    "revision": revision, "profile": audio.POLICY, "quartus": identities["quartus"],
+                    "synthesis_entrypoint_sha256": synthesis_sha,
+                    "build_inputs_sha256": hashlib.sha256(record).hexdigest(), "reports_sha256": reports,
+                    **({WET_WIP_KEY: wet_wip_profile, "wet_wip_build_id": identity}
+                       if wet_wip_profile is not None else {}),
+                    **({"mmu_cam_input_sha256": mmu_cam_sha} if args.mmu_cam_m20k else {}),
+                    **({holly_city.KEY: holly_city.POLICY, "city_fp_generated_sha256": city_ip}
+                       if city_renderer else {}),
+                    **({dreamcast.LEAN_TELEMETRY_KEY: dreamcast.LEAN_TELEMETRY_POLICY} if lean_telemetry else {}),
+                    **({**dreamcast.icache_validity_record(icache_sha),
+                        "icache_validity_input_sha256": icache_sha,
+                        "icache_validity_build_id": identity,
+                        "icache_validity_qsf_phase_sha256": {
+                            stage: hashlib.sha256(data).hexdigest() for stage, data in
+                            (("staged", staged_qsf), ("pre_syn", presyn_qsf), ("post_syn", postsyn_qsf))
+                        }} if icache_validity_tdp else {}),
+                    **({"holly_reciprocal_compiled_sha256": holly_inputs,
+                        "holly_reciprocal_qsf_phase_sha256": {
+                            stage: hashlib.sha256(data).hexdigest() for stage, data in
+                            (("staged", staged_qsf), ("pre_syn", presyn_qsf), ("post_syn", postsyn_qsf))
+                        }} if args.holly_stream_reciprocal else {}),
+                    **({**dreamcast.aica_live_trace.record_fields(), "aica_live_trace_build_id": identity,
+                        "aica_live_trace_compiled_sha256": trace_inputs,
+                        "aica_live_trace_qsf_phase_sha256": {
+                            stage: hashlib.sha256(data).hexdigest() for stage, data in
+                            (("staged", staged_qsf), ("pre_syn", presyn_qsf), ("post_syn", postsyn_qsf))
+                        }} if aica_live_trace_ram else {}),
+                    **({"gdrom_copy_publish_compiled_sha256": copy_publish_inputs,
+                        "gdrom_copy_publish_qsf_phase_sha256": {
+                            stage: hashlib.sha256(data).hexdigest() for stage, data in
+                            (("staged", staged_qsf), ("pre_syn", presyn_qsf), ("post_syn", postsyn_qsf))
+                        }} if gdrom_copy_publish_storage else {}),
+                    "scope": "synthesis only, no fitting, timing signoff, or bitstream",
+                    **({"gapc_diagnostic": dreamcast.GAPC_PROFILE, "gapc_build_id": identity,
+                        "gapc_compiled_sha256": gapc_inputs, "gapc_generated_sha256": generated_inputs,
+                        "gapc_qsf_phase_sha256": {
+                            stage: hashlib.sha256(data).hexdigest() for stage, data in
+                            (("staged", staged_qsf), ("pre_syn", presyn_qsf), ("post_syn", postsyn_qsf))
+                        }} if args.gapc_diagnostic else {}),
+                }, indent=2, sort_keys=True) + "\n")
+                return
+            prefit_qsf = qsf_path.read_bytes() if wet else None
+            scanout.compile_project(selected, hps, display, tools["quartus"],
+                                    extra_reset_sdcs=reset_sdcs(**loader_option), **managed_clock_options)
+            if wet:
+                verify_wet_wip_inputs(local.parent, fields)
+                if city_renderer and holly_city.verify_generated_ip(local.parent) != city_ip:
+                    raise ValueError("City Escape native DSP inputs changed during fitting")
+                verify_mmu_cam_inputs(local.parent, fields)
+                verify_icache_validity_inputs(local.parent, fields, staged_qsf=staged_qsf, previous_qsf=prefit_qsf)
+                if verify_gdrom_copy_publish_inputs(local.parent, fields, staged_qsf=staged_qsf,
+                                                   previous_qsf=prefit_qsf) != copy_publish_inputs:
+                    raise ValueError("GD-ROM copy-on-publish inputs changed during fitting")
+            if verify_holly_reciprocal_inputs(local.parent, fields, staged_qsf=staged_qsf,
+                                             previous_qsf=prefit_qsf) != holly_inputs:
+                raise ValueError("Holly reciprocal inputs changed during fitting")
+            for storage in generated_fifos:
+                storage(scanout, selected / "combined/hps")
             if args.gdrom:
                 verify_gdrom_route(local.parent, hps)
             timing_path = output / "timing.json"
@@ -276,23 +1621,62 @@ def build(args, scanout, archive, output):
                 raise ValueError("managed Dreamcast timing did not meet the clock targets; retained timing.json")
             if not args.package:
                 return
+            if lean_telemetry:
+                # The fitted reviews name the removed capture registers as
+                # witnesses. Stop before them instead of collecting a partial proof.
+                raise ValueError("lean telemetry fit met timing but has no fitted review: "
+                                 "no signoff or package; retained timing.json")
+            if not jtag_loader:
+                # The fitted reviews still name the JTAG master's reset chains,
+                # IP sources and RAM. Stop before them until they are re-authored.
+                print("fitted the Dreamcast HPS-only loader variant for measurement; "
+                      "it has no fitted signoff and exports no package", flush=True)
+                return
             review = menu.async_inputs.collect(selected, tools["quartus"].with_name("quartus_sta"), vendor_archive=archive)
             signoff.collect(selected, review, tools["quartus"].with_name("quartus_sta"))
             timing = menu.timing_evidence(selected, async_review=review)
             timing_path.write_text(json.dumps(timing, indent=2, sort_keys=True) + "\n")
         if not timing["package_timing_admission"]:
             raise ValueError("managed Dreamcast timing/signoff did not admit a package; retained timing.json")
+        # No Quartus invocation follows. Remove its private HOME before checking
+        # the same source closure again, without ignoring any checkout files.
+        scratch.close()
         if (menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI)) != (repository, revision) or
-                build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video,
-                             args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram) != record):
+                build_record(*record_args, **record_options) != record):
             raise ValueError("Dreamcast build source changed during fitting")
+        if wet:
+            _, _, expected_pfg = signoff.wet_hps_compat.tool_identities(record)
+            if signoff.wet_hps_compat.pfg_digests(tools["pfg"]) != expected_pfg:
+                raise ValueError("the wet PFG executable changed before package export")
         payload = output / "core.rbf"
         shutil.copyfile(selected / "combined/hps/linux-boot.core.rbf", payload)
-        print(export_package(package_manifest(record, payload, wip=args.wip, live_video=args.live_video),
+        proof = {"timing": timing} if wet else {}
+        print(export_package(package_manifest(record, payload, wip=args.wip, live_video=args.live_video, **proof),
                              payload, output / "packages"), flush=True)
 
 
-def package_manifest(record, payload, *, wip, live_video):
+def package_manifest(record, payload, *, wip, live_video, timing=None):
+    fields = json.loads(record)
+    wet = signoff.record_wet_profile(fields)
+    if wet:
+        signoff.require_wet_admission(fields, timing, payload, wip=wip, live_video=live_video)
+    if dreamcast.LEAN_TELEMETRY_KEY in fields["parameters"]:
+        raise ValueError("lean telemetry records cannot export a package")
+    if dreamcast.aica_live_trace.RECORD_KEYS & fields["parameters"].keys():
+        raise ValueError("AICA live trace diagnostic records cannot export a package")
+    if dreamcast.gdrom_copy_publish.RECORD_KEYS & fields["parameters"].keys():
+        raise ValueError("GD-ROM copy-on-publish diagnostic records cannot export a package")
+    if not wet and dreamcast.holly_gouraud.RECORD_KEYS & fields["parameters"].keys():
+        raise ValueError("Holly Gouraud reciprocal diagnostic records cannot export a package")
+    if GAPC_RECORD_KEY in fields["parameters"]:
+        raise ValueError("GAPC diagnostic records cannot export a package")
+    if not wet and {"holly_stream_reciprocal", "holly_stream_reciprocal_sampler_sha256"} & fields["parameters"].keys():
+        raise ValueError("Holly stream reciprocal diagnostic records cannot export a package")
+    if not wet and {dreamcast.ICACHE_VALIDITY_KEY, dreamcast.ICACHE_VALIDITY_SHA_KEY} & fields["parameters"].keys():
+        raise ValueError("I-cache validity TDP diagnostic records cannot export a package")
+    if not wet and "sh4_mmu_cam_storage" in fields["parameters"]:
+        raise ValueError("MMU CAM M20K diagnostic records cannot export a package")
+    signoff.record_audio(fields)
     manifest = tomllib.loads(menu.manifest(record, payload).decode())
     if wip:
         manifest["core"].update(id="fes.dreamcast", system="dc", name="Dreamcast (DE25 WIP)", version="0.1.0",
@@ -307,23 +1691,98 @@ def package_manifest(record, payload, *, wip, live_video):
     return encode_manifest(manifest)
 
 
-def main():
+def parse_args(argv=None):
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("project", "build"))
+    parser.add_argument("action", choices=("project", "build", "synth"))
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--vendor-archive", required=True, type=Path)
     parser.add_argument("--quartus-root", default="/data/altera_pro/26.3/quartus")
-    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--seed", type=int)
     parser.add_argument("--license-file", type=Path)
     parser.add_argument("--package", action="store_true", help="Export a private volatile-load package after signoff")
     parser.add_argument("--gdrom", action="store_true", help="Add the private HPS read-only GD-ROM transport")
     parser.add_argument("--native-aica", action="store_true", help="Enable the fabric ARM/AICA boot endpoint")
     parser.add_argument("--aica-sdram", action="store_true", help="Route the fabric AICA wave memory to board SDRAM")
-    parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565 live HDMI scanout")
+    parser.add_argument("--aica-wave-service", action="store_true", help="Enable experimental wave-service synthesis diagnostic")
+    parser.add_argument("--aica-wet-dsp", action="store_true", help="Enable experimental wet DSP in the audio diagnostic only")
+    parser.add_argument("--aica-audio", action="store_true", help="Enable verified dry AICA stereo in the managed Dreamcast build")
+    parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565, RGB888 and XRGB8888 live HDMI scanout")
     parser.add_argument("--wip", action="store_true", help="Build the opt-in fes.dreamcast WIP profile")
-    args = parser.parse_args()
+    parser.add_argument("--gapc-diagnostic", action="store_true", help="Select GAPC for private project staging or synthesis only")
+    parser.add_argument("--icache-validity-tdp", action="store_true",
+                        help="Select experimental SH-4 I-cache validity RAM for project or synthesis only")
+    parser.add_argument("--mmu-cam-m20k", action="store_true", help="Select experimental SH-4 MMU hard CAM for project or synthesis only")
+    parser.add_argument("--holly-stream-reciprocal", action="store_true",
+                        help="Select experimental exact Holly UV reciprocal for project or synthesis only")
+    parser.add_argument("--holly-gouraud-reciprocal", action="store_true",
+                        help="Select experimental exact Holly Gouraud reciprocal with the streaming sampler")
+    parser.add_argument("--gdrom-copy-publish", action="store_true",
+                        help="Select experimental exact GD-ROM copy-on-publish storage for managed wave synthesis")
+    parser.add_argument("--aica-live-trace-ram", action="store_true",
+                        help="Select the exact live AICA trace RAM for a private wet wave project or synth")
+    parser.add_argument("--wet-wip-profile", choices=(WET_WIP_PROFILE,),
+                        help="Select the fixed wet WIP design and its fitted signoff for build")
+    parser.add_argument("--holly-city", action="store_true",
+                        help="Select the City Escape renderer in the fixed wet profile")
+    parser.add_argument("--city-preserve-ta-reset", action="store_true",
+                        help="Measure the one-bit PVR TA reset preservation assignment")
+    parser.add_argument("--no-jtag-loader", action="store_true",
+                        help="Omit the bank B JTAG loader master from the fixed wet profile; fits without signoff or a package")
+    parser.add_argument("--lean-telemetry", action="store_true",
+                        help="Fit the wet profile without the GD-ROM profile, history and trace captures; no package")
+    args = parser.parse_args(argv)
+    wet = args.wet_wip_profile is not None
+    if args.no_jtag_loader and not wet:
+        parser.error("--no-jtag-loader requires --wet-wip-profile")
+    if args.lean_telemetry and not wet:
+        parser.error("--lean-telemetry requires --wet-wip-profile")
+    if args.city_preserve_ta_reset and not args.holly_city:
+        parser.error("--city-preserve-ta-reset requires --holly-city")
+    if args.holly_city and not wet:
+        parser.error("--holly-city requires --wet-wip-profile")
+    if wet:
+        if (args.package or args.seed not in (None, WET_WIP_SEED) or
+                any(getattr(args, flag, False) for flag in (*WET_WIP_FLAGS, *WET_WIP_EXCLUDED))):
+            parser.error("--wet-wip-profile cannot be combined with individual design options or --package")
+        for flag in WET_WIP_FLAGS:
+            setattr(args, flag, True)
+        args.seed = WET_WIP_SEED
+    elif args.seed is None:
+        args.seed = 1
+    if args.aica_live_trace_ram and (not (args.wip and args.aica_wave_service) or
+            args.action not in {"project", "synth"} or args.package):
+        parser.error("--aica-live-trace-ram requires --wip --aica-wave-service with project or synth without --package")
+    if args.gdrom_copy_publish and (not args.aica_wave_service or
+            args.action not in {"project", "synth"} or args.package):
+        parser.error("--gdrom-copy-publish requires --aica-wave-service with project or synth without --package")
+    if args.holly_gouraud_reciprocal and not wet and (not args.holly_stream_reciprocal or
+            args.action not in {"project", "synth"} or args.package):
+        parser.error("--holly-gouraud-reciprocal requires --holly-stream-reciprocal with project or synth without --package")
+    if args.holly_stream_reciprocal and not wet and (args.action not in {"project", "synth"} or args.package):
+        parser.error("--holly-stream-reciprocal requires project or synth without --package")
+    if args.icache_validity_tdp and not wet and (args.action not in {"project", "synth"} or args.package):
+        parser.error("--icache-validity-tdp requires project or synth without --package")
+    if args.mmu_cam_m20k and not wet and (args.action not in {"project", "synth"} or args.package):
+        parser.error("--mmu-cam-m20k requires project or synth without --package")
+    if args.gapc_diagnostic and (args.action not in {"project", "synth"} or args.package or not (args.wip and args.aica_audio)):
+        parser.error("--gapc-diagnostic requires project or synth with --wip --aica-audio and without --package")
+    if args.aica_wave_service and not args.aica_wet_dsp:
+        parser.error("--aica-wave-service requires --aica-wet-dsp")
+    if args.aica_wet_dsp and not args.aica_audio:
+        parser.error("--aica-wet-dsp requires --aica-audio")
+    if args.aica_wet_dsp and not wet and (args.action == "build" or args.package):
+        parser.error("--aica-wet-dsp supports project and synthesis only")
+    if args.aica_audio and not (args.wip and args.aica_sdram and args.native_aica):
+        parser.error("--aica-audio requires --wip --native-aica --aica-sdram")
+    if args.aica_audio and args.package and args.action != "build":
+        parser.error("an AICA audio package requires the build action")
+    if args.action == "synth" and not args.aica_audio:
+        parser.error("synth is for the --aica-audio diagnostic")
     if args.wip:
-        args.package = args.gdrom = args.live_video = True
+        args.gdrom = args.live_video = True
+        args.package = (args.action == "build" if wet else
+                        (not args.aica_audio or args.action == "build") and not (
+                            args.mmu_cam_m20k or args.holly_stream_reciprocal or args.icache_validity_tdp))
     if args.live_video and not args.gdrom:
         parser.error("--live-video requires --gdrom for the guest display timing")
     if args.native_aica and not args.gdrom:
@@ -332,14 +1791,31 @@ def main():
         parser.error("--aica-sdram requires --native-aica")
     if not 1 <= args.seed < 2**31:
         parser.error("the fitter seed must be a positive 32-bit signed integer")
+    return args
+
+
+def main():
+    args = parse_args()
     scanout = menu.scanout(ROOT)
     output, archive = args.output.resolve(), args.vendor_archive.resolve()
-    if args.action == "build":
+    if args.action in ("build", "synth"):
         build(args, scanout, archive, output)
     else:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
         prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
-                native_aica=args.native_aica, aica_sdram=args.aica_sdram)
+                native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
+                gapc_diagnostic=args.gapc_diagnostic, mmu_cam_m20k=args.mmu_cam_m20k,
+                icache_validity_tdp=args.icache_validity_tdp,
+                holly_stream_reciprocal=args.holly_stream_reciprocal,
+                holly_gouraud_reciprocal=args.holly_gouraud_reciprocal,
+                gdrom_copy_publish_storage=args.gdrom_copy_publish,
+                aica_live_trace_ram=args.aica_live_trace_ram,
+                wet_wip_profile=args.wet_wip_profile,
+                **({"city_renderer": True} if args.holly_city else {}),
+                **({"city_preserve_ta_reset": True} if args.city_preserve_ta_reset else {}),
+                **({"jtag_loader": False} if args.no_jtag_loader else {}),
+
+                **({"lean_telemetry": True} if args.lean_telemetry else {}))
 
 
 if __name__ == "__main__":

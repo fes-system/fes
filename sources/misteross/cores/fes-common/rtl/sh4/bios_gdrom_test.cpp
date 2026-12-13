@@ -63,7 +63,7 @@ int main(int argc, char** argv) {
     drive.tick(cycle += 64);
     assert(access(0x18, 1, false) == 0 && !drive.interrupt());
 
-    for (unsigned opcode : {0x30u, 0x31u}) {
+    for (unsigned opcode : {0x20u, 0x21u, 0x30u, 0x31u, 0x40u}) {
         send_packet(1, {uint8_t(opcode)});
         assert(!drive.dma_valid());
         assert(!drive.unsupported());
@@ -166,6 +166,47 @@ int main(int argc, char** argv) {
     for (unsigned i = 0; i < data.size(); ++i)
         assert(data[i] == uint8_t(i ^ 0x65));
     assert(!drive.dma_valid());
+
+    // Q subcode reports the sector just transferred, even at a track boundary.
+    constexpr std::array<uint8_t, 12> subcode{0x40, 1, 0, 0, 14};
+    assert(pio(subcode, 14) == std::vector<uint8_t>(
+        {0, 0x15, 0, 14, 0x41, 3, 1, 0, 0, 0, 0, 0, 0xb0, 0x5e}));
+    assert(pio({0x40, 1, 0, 0, 5}, 5) == std::vector<uint8_t>({0, 0x15, 0, 14, 0x41}));
+    reject({0x40, 2, 0, 0, 14}, 0x24);
+    const auto command = [&](std::array<uint8_t, 12> packet) {
+        send_packet(1, packet);
+        assert(!drive.unsupported() && drive.interrupt() && !drive.dma_valid());
+        assert(access(0x9c, 1, false) == 0x40);
+    };
+    command({0x40, 1}); // No data requested.
+    command({0x21, 4}); // A pause before the first play is legal.
+    assert(pio(subcode, 14)[1] == 0x12);
+    reject({0x20, 1, 0, 0, 150, 0, 0, 0, 0, 0, 151}, 0x21); // Data track.
+    reject({0x20, 1, 0, 2, 88, 0, 0, 0, 0, 5, 71}, 0x21); // Gap.
+    reject({0x20, 1, 0, 2, 88, 0, 0, 0, 0, 2, 88}, 0x24);
+    reject({0x21, 0}, 0x24);
+    // Flat GD fixture has CD audio from FAD 600 to 1350.
+    command({0x20, 1, 0, 2, 88, 0, 1, 0, 0, 2, 94});
+    assert(access(0x8c, 1, false) == 0x83);
+    drive.tick(cycle += 8000000); // Three frames at 75 Hz on a 200 MHz clock.
+    assert(pio({0x10, 0, 0, 0, 10}, 10) ==
+           std::vector<uint8_t>({3, 0x81, 1, 2, 1, 0, 2, 91, 0, 0}));
+    command({0x21, 4});
+    drive.tick(cycle += 200000000);
+    assert(pio(subcode, 14) == std::vector<uint8_t>(
+        {0, 0x12, 0, 14, 1, 2, 1, 0, 0, 3, 0, 0, 2, 91}));
+    command({0x20, 7});
+    drive.tick(cycle += 8000000);
+    assert(pio(subcode, 14) == std::vector<uint8_t>(
+        {0, 0x11, 0, 14, 1, 2, 1, 0, 0, 0, 0, 0, 2, 88}));
+    drive.tick(cycle += 16000000);
+    assert(access(0x8c, 1, false) == 0x81);
+    assert(pio(subcode, 14)[1] == 0x13);
+    command({0x20, 1, 0, 2, 88, 0, 15, 0, 0, 2, 94});
+    drive.tick(cycle += 200000000);
+    assert(pio(subcode, 14)[1] == 0x11);
+    drive.reset();
+    assert(pio(subcode, 14)[1] == 0x15);
 
     const auto version = pio({0x11, 0, 18, 0, 8}, 8);
     assert(std::string(version.begin(), version.end()) == "Rev 6.43");

@@ -3,7 +3,7 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
     logic reset = 1, flush = 0, lookup = 0, consume = 0;
     logic invalidate = 0;
     logic read_ready = 0, response_valid = 0;
-    logic instruction_valid, read_valid;
+    logic instruction_valid, read_valid, read_line, response_last = 1;
     logic cacheable = 1;
     logic [31:0] lookup_pc, read_addr, response_data;
     logic [15:0] instruction;
@@ -12,27 +12,29 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
 
     logic unused_array_ready, unused_array_complete;
     logic [31:0] unused_array_rdata;
-    fes_sh4_icache dut (
+    fes_sh4_icache #(.STREAM_WRAM_REFILL(1)) dut (
         .lookup_index(lookup_pc[12:5]), .array_request(1'b0), .array_data(1'b0), .array_assoc(1'b0),
         .array_write(1'b0), .array_address(11'b0), .array_wdata(32'b0),
         .array_ready(unused_array_ready), .array_complete(unused_array_complete), .array_rdata(unused_array_rdata),
         .invalidate_all(1'b0),
         .clk, .reset, .flush, .invalidate, .invalidate_index(8'hf0),
         .lookup, .lookup_pc, .cacheable, .instruction_valid, .instruction, .a_register, .a_from_gbr, .consume,
-        .read_valid, .read_addr, .read_ready, .response_valid, .response_data
+        .read_valid, .read_line, .read_addr, .read_ready, .response_valid, .response_last, .response_data
     );
 
-    task automatic accept_beat(input logic [31:0] address);
+    task automatic accept_beat(input logic [31:0] address, input logic line = 0);
         wait (read_valid);
         @(negedge clk);
         assert (read_addr == address) else $fatal(1, "Refill address %h, expected %h", read_addr, address);
+        assert (read_line == line) else $fatal(1, "Wrong refill type at %h", address);
         read_ready = 1;
         @(negedge clk);
         read_ready = 0;
     endtask
 
-    task automatic return_beat(input logic [31:0] data);
+    task automatic return_beat(input logic [31:0] data, input logic last = 1);
         response_data = data;
+        response_last = last;
         response_valid = 1;
         @(negedge clk);
         response_valid = 0;
@@ -163,7 +165,45 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
         assert (!a_from_gbr && a_register == 4'd7)
             else $fatal(1, "Upper cache-hit lane did not select Rm");
 
+        // Redirect on every possible beat, including the requested word
+        // and the line's final beat. No replacement can use the old reply.
+        for (int cancel = 0; cancel < 8; cancel++) begin
+            next_lookup(32'h8c00_0016);
+            accept_beat(32'h8c00_0000, 1);
+            for (int beat = 0; beat < 8; beat++) begin
+                flush = beat == cancel;
+                return_beat(32'hdead_beef, beat == 7);
+                flush = 0;
+                assert (!instruction_valid && !read_valid) else $fatal(1, "Abandoned fetch escaped");
+                if (beat != 7) repeat (3) begin
+                    @(negedge clk);
+                    assert (!instruction_valid && !read_valid) else $fatal(1, "Lost line ownership");
+                end
+            end
+        end
+        accept_beat(32'h8c00_0000, 1);
+        for (int beat = 0; beat < 8; beat++) begin
+            return_beat(32'h6000_0100 + (beat << 16), beat == 7);
+            if (beat != 7) assert (!instruction_valid && !read_valid) else $fatal(1, "Short refill");
+        end
+        assert (instruction_valid && instruction == 16'h6005) else $fatal(1, "Wrong streamed opcode");
+        next_lookup(32'h8c00_001c);
+        check_hit(16'h0100);
+
+        // A terminal first reply requests scalar words 1 through 7.
+        next_lookup(32'h8c00_003c);
+        accept_beat(32'h8c00_0020, 1);
+        return_beat(32'hffff_ffff);
+        for (int beat = 1; beat < 8; beat++) begin
+            accept_beat(32'h8c00_0020 + 4*beat);
+            return_beat(32'h1100_3000 + beat);
+        end
+        assert (instruction_valid && instruction == 16'h3007) else $fatal(1, "Missing scalar tail");
         cacheable = 0;
+        next_lookup(32'hac00_0002);
+        accept_beat(32'hac00_0000);
+        return_beat(32'h3456_1234);
+        assert (instruction_valid && instruction == 16'h3456) else $fatal(1, "Uncached WRAM fetch");
         next_lookup(32'ha2);
         accept_beat(32'ha0);
         return_beat(32'hcafe_0123);

@@ -2,8 +2,13 @@ module fes_sh4 #(
     parameter logic [31:0] RESET_PC = 32'ha000_0000,
     parameter logic [15:0] RESET_CCR = 16'b0,
     parameter bit STOP_ON_RESET_EXCEPTION = 0,
-    parameter bit ONE_HOT_STAGE = 0
+    parameter bit ONE_HOT_STAGE = 0,
+    parameter bit STREAM_WRAM_REFILL = 0
 ) (
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    output logic [6:0] trace_gapk_cpu_base,
+    output logic trace_gapk_irq_take, trace_gapk_sleep_exit,
+`endif
     input  logic        clk,
     input  logic        reset, manual_reset,
     input  logic        peripheral_restart_ready,
@@ -17,13 +22,13 @@ module fes_sh4 #(
     output logic        irq_ack, nmi_ack,
     output logic        mem_valid,
     output logic        mem_lock,
-    output logic        mem_sq,
+    output logic        mem_sq, mem_read_line,
     output logic [3:0]  mem_rmask,
     input  logic        mem_ready,
     output logic [31:0] mem_addr,
     output logic [3:0]  mem_wstrb,
     output logic [31:0] mem_wdata,
-    input  logic        mem_rvalid,
+    input  logic        mem_rvalid, mem_r_last,
     input  logic [31:0] mem_rdata,
     output logic        retired,
     output logic [31:0] retired_pc,
@@ -35,7 +40,7 @@ module fes_sh4 #(
         COMMIT, EXCEPTION, INTEGER_RESULT, MUL_PRODUCTS, MUL_SUM, MUL_RESULT,
         MAC_READ, MAC_LOW, MAC_HIGH, BYTE_MODIFY, SQ_ACCESS, SQ_WORD, SQ_SEND,
         FP_SECOND, FP_START, FP_WAIT, FP_RETIRE,
-        FP_VECTOR_LHS, FP_VECTOR_RHS, FP_VECTOR_WRITE, UBC_REG, UBC_FINISH, ASLEEP, STOP
+        FP_VECTOR_RHS, UBC_REG, UBC_FINISH, ASLEEP, STOP
     } stage_t;
     typedef enum logic [1:0] {BUS_IDLE, BUS_SEND, BUS_REPLY} bus_state_t;
     typedef enum logic [5:0] {
@@ -85,7 +90,7 @@ module fes_sh4 #(
     function automatic logic in_stage(input stage_bits_t current, input stage_t value);
         return ONE_HOT_STAGE ? current[int'(value)] : current == stage_bits_t'(value);
     endfunction
-    (* ramstyle = "logic" *) logic [31:0] gpr_storage [0:23];
+    (* ramstyle = "M20K, no_rw_check" *) logic [31:0] gpr_storage [0:31];
     logic gpr_commit, gpr_write_base, gpr_write_dst;
     logic [4:0] gpr_read_index [0:1];
     logic [31:0] gpr_read_data [0:1];
@@ -104,21 +109,22 @@ module fes_sh4 #(
     logic [3:0] fp_decode_register, fp_lhs_register, fp_read_number, fp_write_number;
     logic [63:0] fp_read_value, fp_source, fp_result;
     logic [31:0] system_load_value, fp_system_value, fp_addend;
-    logic [63:0] fp_lhs, fp_arith_value, fp_trig_value;
+    logic [63:0] fp_lhs, fp_arith_lhs, fp_arith_value, fp_trig_value;
+    logic fp_scalar_launch;
     logic fp_arith_done, fp_normal_operands, fp_trig_done;
     logic [5:0] fp_causes, fp_scalar_causes, fp_dot_causes;
     logic [5:0] fp_retire_causes;
-    logic [1:0] fp_vector_lane, fp_vector_row;
+    logic [1:0] fp_vector_lane;
+    logic fp_matrix_upper;
     logic fp_vector_matrix, fp_dot_ready, fp_dot_done;
-    logic fp_wait_arith, fp_wait_trig, fp_wait_final_dot, fp_check_ready;
+    logic fp_wait_arith, fp_wait_trig, fp_wait_dot, fp_check_ready;
     logic fp_direct_commit, fp_update_exceptions;
     logic [31:0] fp_dot_value, fp_vector_value [0:3];
-    logic fp_matrix_op, fp_matrix_read_pair, fp_vector_offer;
-    logic fp_vector_wait, fp_vector_result_window;
-    logic [63:0] fp_matrix_fv_lo;
-    logic [31:0] fp_matrix_lhs, fp_dot_high_value;
+    logic fp_matrix_op, fp_vector_offer;
+    logic fp_vector_result_window;
+    logic [31:0] fp_vector_lhs, fp_dot_high_value;
     logic [5:0] fp_dot_high_causes;
-    logic [1:0] fp_matrix_term_sent, fp_matrix_rows_done;
+    logic [1:0] fp_matrix_term_sent, fp_matrix_first_done, fp_matrix_rows_done;
     logic fp_dot_low_offer, fp_dot_high_offer;
     logic fp_dot_low_ready, fp_dot_high_ready, fp_dot_low_done, fp_dot_high_done;
     logic [63:0] fp_write_value;
@@ -159,11 +165,11 @@ module fes_sh4 #(
     logic [3:0] n, m, dst_register, dec_write_base_reg;
     logic [3:0] fetched_a_register, a_register;
     logic fetched_a_from_gbr, a_from_gbr;
-    logic [23:0] gpr_dst_select;
+    logic [4:0] gpr_dst_index;
     // This is a decoded address, not a reset. Keep the two register banks'
     // complementary selects on the data path instead of inferring SCLR.
     (* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *)
-    logic [23:0] gpr_base_select;
+    logic [4:0] gpr_base_index;
     logic dst_other_bank;
     op_t decoded, fp_opcode_tail, fp_decoded, op;
     size_t dec_size, size;
@@ -244,10 +250,13 @@ module fes_sh4 #(
     logic sq_select;
     logic [2:0] sq_word_index;
     logic [31:0] fetch_pc, fetch_read_addr;
+    logic fetch_read_line, bus_reply_last;
     logic [15:0] fetch_instruction;
     logic fetch_valid, fetch_consume, instruction_capture, serialize_fetch, fetch_read, fetch_read_ready, fetch_response;
     logic fetch_lookup, fetch_cacheable, fetch_flush, redirect, redirect_pending, store_accepted;
-    logic data_ready, data_complete, data_bus_request, data_bus_ready, data_bus_response;
+    logic data_ready, data_complete, data_bus_request, data_bus_ready, data_bus_response, data_bus_read_line;
+    logic early_load;
+    logic [31:0] prepared_word;
     logic data_request_accepted, data_reply_valid, sq_word_accepted;
     logic execute_memory, execute_fault, tlb_reply_fault;
     logic translation_immediate, ccn_access, data_pair_pending, byte_modify_pending;
@@ -303,35 +312,53 @@ module fes_sh4 #(
     // operand. Only the instruction class is known ahead of DECODE. Use the
     // current SR bank after any preceding instruction has retired.
     assign gpr_read_index[1] = gpr_index({m[3] && !b_from_other_bank, m[2:0]}, bank_one ^ b_from_other_bank);
-    assign r0_low = gpr_storage[0];
-    assign r0_high = gpr_storage[16];
-    assign r15 = gpr_storage[15];
     assign r0_active = bank_one ? r0_high : r0_low;
-
-    // Both COMMIT writers can update different physical registers together.
-    // Destination wins when they overlap. Keep the two operand read edges
-    // unchanged and use the local fabric for the banked data path.
-    for (genvar r = 0; r < 24; ++r) begin : register_write
-        always_ff @(posedge clk) begin
-            if (gpr_write_dst && gpr_dst_select[r])
-                gpr_storage[r] <= wb_value;
-            else if (gpr_write_base && gpr_base_select[r])
-                gpr_storage[r] <= writeback_base;
+    wire gpr_decode = !reset && in_stage(stage, DECODE);
+    wire write_base_port = gpr_write_base && !(gpr_write_dst && gpr_dst_index == gpr_base_index);
+    wire [4:0] gpr_addr_a = gpr_write_dst ? gpr_dst_index : gpr_read_index[0];
+    wire [4:0] gpr_addr_b = write_base_port ? gpr_base_index : gpr_read_index[1];
+    logic [31:0] gpr_a_q, gpr_gbr_q;
+    logic gpr_use_gbr;
+    // COMMIT writers borrow the two ports from DECODE. Never allow
+    // both ports to write a common address; destination has priority.
+    always @(posedge clk) begin
+        if (gpr_write_dst)
+            gpr_storage[gpr_addr_a] <= wb_value;
+        else if (gpr_decode)
+            gpr_a_q <= gpr_storage[gpr_addr_a];
+    end
+    always @(posedge clk) begin
+        if (write_base_port)
+            gpr_storage[gpr_addr_b] <= writeback_base;
+        else if (gpr_decode)
+            gpr_read_data[1] <= gpr_storage[gpr_addr_b];
+    end
+    always_ff @(posedge clk) begin
+        if (gpr_decode) begin
+            gpr_gbr_q <= gbr;
+            gpr_use_gbr <= a_from_gbr;
         end
+        if (gpr_write_dst && gpr_dst_index == 5'd0)
+            r0_low <= wb_value;
+        else if (write_base_port && gpr_base_index == 5'd0)
+            r0_low <= writeback_base;
+        if (gpr_write_dst && gpr_dst_index == 5'd16)
+            r0_high <= wb_value;
+        else if (write_base_port && gpr_base_index == 5'd16)
+            r0_high <= writeback_base;
+        if (gpr_write_dst && gpr_dst_index == 5'd15)
+            r15 <= wb_value;
+        else if (write_base_port && gpr_base_index == 5'd15)
+            r15 <= writeback_base;
     end
-    for (genvar port = 0; port < 2; ++port) begin : register_read
-        // Read in three small banks. DECODE refreshes both operand outputs
-        // before any consumer, including after a retiring write or RB change.
-        wire [4:0] read_index = gpr_read_index[port];
-        wire [31:0] low = gpr_storage[{2'b00, read_index[2:0]}];
-        wire [31:0] shared = gpr_storage[{2'b01, read_index[2:0]}];
-        wire [31:0] opposite = gpr_storage[{2'b10, read_index[2:0]}];
-        // Select a GBR-relative address base on the same read edge as
-        // its GPR alternative, before the effective-address carry path.
-        always_ff @(posedge clk)
-            gpr_read_data[port] <= port == 0 && a_from_gbr ? gbr :
-                                   read_index[4] ? opposite : read_index[3] ? shared : low;
+    assign gpr_read_data[0] = gpr_use_gbr ? gpr_gbr_q : gpr_a_q;
+    initial begin
+        for (int i=0; i<32; ++i) gpr_storage[i]='0;
+        r0_low='0;
+        r0_high='0;
+        r15='0;
     end
+
 
     // Simulation view for the architectural comparison and debug probes.
     // synthesis translate_off
@@ -899,12 +926,11 @@ module fes_sh4 #(
                          ir[3:0] == 4'hd ? (ir[7:4] inside {4'h4, 4'h5}) && fpscr[19] : fpscr[20];
     always_comb begin
         unique case (1'b1)
-            in_stage(stage, FP_VECTOR_LHS): fp_read_number = fp_matrix_op ?
-                                           {ir[11:10], fp_vector_lane[0], 1'b0} : {ir[11:10], fp_vector_lane};
-            in_stage(stage, FP_VECTOR_RHS): fp_read_number = fp_vector_matrix ? {fp_vector_lane, fp_vector_row} :
-                                           {ir[9:8], fp_vector_lane};
+            in_stage(stage, FP_VECTOR_RHS): fp_read_number = fp_vector_matrix ? {fp_vector_lane, fp_matrix_upper, 1'b0} :
+                                                                              {ir[9:8], 2'b10};
+            in_stage(stage, FP_START): fp_read_number = {ir[11:10], !fp_vector_lane[1], 1'b0};
             in_stage(stage, EXECUTE): fp_read_number = fp_lhs_register;
-            in_stage(stage, FP_START): fp_read_number = n;
+            in_stage(stage, FP_WAIT): fp_read_number = n;
             in_stage(stage, DECODE): fp_read_number = fp_decode_register;
             default: fp_read_number = 4'b0;
         endcase
@@ -919,42 +945,43 @@ module fes_sh4 #(
             fp_transfer <= dec_fp_transfer;
             fp_mem <= dec_fp_mem;
             fp_commit_register <= !fp_format_error &&
-                ((decoded == LOAD && dec_fp_mem) || decoded == FLOAT_TRIG ||
+                ((decoded == LOAD && dec_fp_mem) || decoded == FLOAT_TRIG || decoded == FLOAT_VECTOR ||
                  (decoded == FLOAT_ARITH && !(dec_fp_transfer inside {3'd1, 3'd2, 3'd4, 3'd6})) ||
                  (decoded == FLOAT_OP && !(ir[3:0] == 4'hd && (ir[7:4] inside {4'h1, 4'hf}))));
         end
     end
-    // The single read port supplies FRm at DECODE and FRn (FR0 for
-    // FMAC) at EXECUTE. FMAC reads the old destination at FP_START.
-    // The arithmetic unit first uses that addend in CLASSIFY, one
-    // edge after it accepts the two multiplicands.
+    // DECODE registers FRm. EXECUTE delivers FRn (FR0 for FMAC)
+    // directly to the arithmetic input registers. A rejected or held
+    // EXECUTE must not leave the unit busy for the next instruction.
+    // The unit starts only for legal arithmetic/FSCA opcodes. They
+    // have no address, privilege or slot faults, so only SR.FD applies.
+    assign fp_scalar_launch = in_stage(stage, EXECUTE) && !ubc_wait && !ubc_trap && !sr[15];
+    assign fp_arith_lhs = (fp_transfer inside {3'd3, 3'd5}) ? {32'b0, fpul} : fp_read_value;
     always_ff @(posedge clk) begin
         if (in_stage(stage, DECODE) || in_stage(stage, FP_VECTOR_RHS))
             fp_source <= fp_read_value;
-        if (in_stage(stage, EXECUTE) && op == FLOAT_ARITH)
-            fp_lhs <= (fp_transfer inside {3'd3, 3'd5}) ? {32'b0, fpul} : fp_read_value;
-        else if (in_stage(stage, FP_VECTOR_LHS))
+        // Each pair supplies two successive terms. The port is free
+        // during the offer. Keep the current pair until all participating
+        // rows accept its odd term, including an independently stalled row.
+        if (in_stage(stage, EXECUTE) ||
+            (in_stage(stage, FP_START) && fp_vector_lane[0] && fp_dot_ready))
             fp_lhs <= fp_read_value;
-        if (in_stage(stage, FP_START) && fp_transfer == 7)
+        // The old FMAC destination remains stable through FP_WAIT.
+        // Capture it alongside classification of the two multiplicands.
+        if (in_stage(stage, FP_WAIT) && fp_transfer == 7)
             fp_addend <= fp_read_value[31:0];
-        // The second matrix pair remains in fp_lhs. Keep only the first
-        // pair separately for both row groups.
-        if (in_stage(stage, FP_VECTOR_LHS) && fp_matrix_op && !fp_vector_lane[0])
-            fp_matrix_fv_lo <= fp_read_value;
     end
     // The issuing stage knows which completion ends this instruction.
-    // A vector launch also has its lane and row before the dot product starts.
     always_ff @(posedge clk) begin
-        if (in_stage(stage, FP_START)) begin
+        if (in_stage(stage, EXECUTE)) begin
             fp_wait_arith <= op == FLOAT_ARITH;
             fp_wait_trig <= op == FLOAT_TRIG;
-            fp_wait_final_dot <= op == FLOAT_VECTOR && fp_vector_lane == 3 &&
-                                 (!fp_vector_matrix || fp_vector_row == 2);
+            fp_wait_dot <= op == FLOAT_VECTOR;
         end
     end
     assign fp_check_ready = (fp_wait_arith && fp_arith_done) ||
                             (fp_wait_trig && fp_trig_done) ||
-                            (fp_wait_final_dot && fp_dot_done);
+                            (fp_wait_dot && fp_dot_done);
 
     // With all traps masked, only an unimplemented operation (cause E)
     // can stop scalar arithmetic. FSCA always reports just inexact.
@@ -991,6 +1018,12 @@ module fes_sh4 #(
                     endcase
                 end
             end
+            in_stage(stage, DATA_REQ): if (op == LOAD && fp_mem) begin
+                if (fp_pair && !fp_second)
+                    fp_result[63:32] <= prepared_word;
+                else
+                    fp_result[31:0] <= prepared_word;
+            end
             in_stage(stage, DATA_WAIT): if (op == LOAD && fp_mem && !data_wait_ubc &&
                                                (data_wait_ic_array ? ic_array_complete : data_complete)) begin
                 // The lower address holds the even register of an FMOV pair.
@@ -1002,88 +1035,76 @@ module fes_sh4 #(
             default: ;
         endcase
     end
-    // Vector rows are only published after the final exception check.
-    // Keep their scratch updates independent of the shared exception guard.
+    // Each worker returns its two rows in order. Either can finish
+    // while the other worker is still accepting terms. Count results
+    // independently of the input column and accumulate only valid flags.
     always_ff @(posedge clk) begin
-        if (fp_vector_result_window && fp_dot_low_done)
-            fp_vector_value[fp_vector_row] <= fp_dot_value;
-        if (fp_vector_result_window && fp_matrix_op && fp_dot_high_done)
-            fp_vector_value[{fp_vector_row[1], 1'b1}] <= fp_dot_high_value;
-        unique case (1'b1)
-            in_stage(stage, EXECUTE): if (op == FLOAT_VECTOR) begin
-                fp_vector_lane <= 0;
-                fp_vector_row <= 0;
-                fp_retire_causes <= 0;
-            end
-            in_stage(stage, FP_START): if (op == FLOAT_VECTOR && fp_dot_ready && fp_vector_lane != 3)
+        if (in_stage(stage, EXECUTE) && op == FLOAT_VECTOR) begin
+            fp_vector_lane <= 0;
+            fp_matrix_upper <= 0;
+            fp_matrix_first_done <= 0;
+            fp_matrix_rows_done <= 0;
+            fp_retire_causes <= 0;
+        end else if (fp_vector_result_window) begin
+            if (fp_vector_offer && fp_dot_ready) begin
                 fp_vector_lane <= fp_vector_lane + 2'd1;
-            in_stage(stage, FP_VECTOR_LHS): if (fp_matrix_op)
-                fp_vector_lane <= {1'b0, !fp_vector_lane[0]};
-            in_stage(stage, FP_WAIT): begin
-                // Capture causes beside the result. A dot lane retains its
-                // causes until the next lane-zero term, so a completed pair
-                // includes both rows even if they finished on different edges.
-                if (op != FLOAT_VECTOR || fp_dot_done)
-                    fp_retire_causes <= fp_causes;
-                fp_retire_trap <= fp_causes[5] || |(fp_causes[4:0] & fpscr[11:7]) || fp_completion_trap;
-                if (op == FLOAT_VECTOR && fp_dot_done) begin
-                    fp_vector_lane <= 0;
-                    fp_vector_row <= fp_vector_row + (fp_matrix_op ? 2'd2 : 2'd1);
-                end
+                if (fp_vector_lane == 3)
+                    fp_matrix_upper <= 1;
             end
-            in_stage(stage, FP_RETIRE): fp_vector_row <= 0;
-            in_stage(stage, FP_VECTOR_WRITE): fp_vector_row <= fp_vector_row + 2'd1;
-            default: ;
-        endcase
+            if (fp_dot_low_done) begin
+                fp_vector_value[{fp_matrix_first_done[0], 1'b0}] <= fp_dot_value;
+                fp_matrix_rows_done[0] <= fp_matrix_first_done[0];
+                fp_matrix_first_done[0] <= 1;
+            end
+            if (fp_dot_high_done) begin
+                fp_vector_value[{fp_matrix_first_done[1], 1'b1}] <= fp_dot_high_value;
+                fp_matrix_rows_done[1] <= fp_matrix_first_done[1];
+                fp_matrix_first_done[1] <= 1;
+            end
+            fp_retire_causes <= fp_causes;
+        end else if (in_stage(stage, FP_WAIT))
+            fp_retire_causes <= fp_causes;
+
+        if (in_stage(stage, FP_WAIT))
+            fp_retire_trap <= fp_causes[5] || |(fp_causes[4:0] & fpscr[11:7]) || fp_completion_trap;
     end
     assign fp_vector_matrix = ir[4];
     assign fp_matrix_op = op == FLOAT_VECTOR && fp_vector_matrix;
-    assign fp_matrix_read_pair = fp_matrix_op &&
-                                 (in_stage(stage, FP_VECTOR_LHS) || in_stage(stage, FP_VECTOR_RHS));
-    always_comb begin
-        case (fp_vector_lane)
-            0: fp_matrix_lhs = fp_matrix_fv_lo[63:32];
-            1: fp_matrix_lhs = fp_matrix_fv_lo[31:0];
-            2: fp_matrix_lhs = fp_lhs[63:32];
-            3: fp_matrix_lhs = fp_lhs[31:0];
-            default: fp_matrix_lhs = 0;
-        endcase
-    end
+    assign fp_vector_lhs = fp_vector_lane[0] ? fp_lhs[31:0] : fp_lhs[63:32];
 
     // Ready from a finite and a special/denormal row can arrive on
     // different edges. A term advances only after both accept it once.
     assign fp_vector_offer = in_stage(stage, FP_START) && op == FLOAT_VECTOR;
-    assign fp_vector_wait = in_stage(stage, FP_WAIT) && op == FLOAT_VECTOR;
-    // A special result can finish while its peer is still accepting the
-    // final term. Capture results before FP_WAIT as well as within it.
-    assign fp_vector_result_window = fp_vector_wait ||
-                                     (fp_matrix_op && fp_vector_offer && fp_vector_lane == 3);
+    assign fp_vector_result_window = op == FLOAT_VECTOR &&
+                                     (in_stage(stage, FP_START) || in_stage(stage, FP_VECTOR_RHS) ||
+                                      in_stage(stage, FP_WAIT));
     assign fp_dot_low_offer = fp_vector_offer && (!fp_matrix_op || !fp_matrix_term_sent[0]);
     assign fp_dot_high_offer = fp_vector_offer && fp_matrix_op && !fp_matrix_term_sent[1];
     assign fp_dot_ready = fp_matrix_op ?
                           (fp_matrix_term_sent[0] || fp_dot_low_ready) &&
                           (fp_matrix_term_sent[1] || fp_dot_high_ready) : fp_dot_low_ready;
     assign fp_dot_done = fp_matrix_op ?
-                         (fp_matrix_rows_done[0] || fp_dot_low_done) &&
-                         (fp_matrix_rows_done[1] || fp_dot_high_done) : fp_dot_low_done;
+                         (fp_matrix_rows_done[0] || (fp_matrix_first_done[0] && fp_dot_low_done)) &&
+                         (fp_matrix_rows_done[1] || (fp_matrix_first_done[1] && fp_dot_high_done)) : fp_dot_low_done;
     always_ff @(posedge clk) begin
         if (core_reset || !fp_vector_offer || fp_dot_ready)
             fp_matrix_term_sent <= 0;
         else if (fp_matrix_op)
             fp_matrix_term_sent <= fp_matrix_term_sent |
                                     {fp_dot_high_offer && fp_dot_high_ready, fp_dot_low_offer && fp_dot_low_ready};
-        if (core_reset || !fp_matrix_op || !fp_vector_result_window || (fp_vector_wait && fp_dot_done))
-            fp_matrix_rows_done <= 0;
-        else
-            fp_matrix_rows_done <= fp_matrix_rows_done | {fp_dot_high_done, fp_dot_low_done};
     end
     assign fp_causes = op == FLOAT_TRIG ? 6'b1 :
-                       op == FLOAT_VECTOR ? fp_retire_causes | fp_dot_causes |
-                                             (fp_matrix_op ? fp_dot_high_causes : 6'b0) :
+                       op == FLOAT_VECTOR ? fp_retire_causes | (fp_dot_low_done ? fp_dot_causes : 6'b0) |
+                                             (fp_dot_high_done ? fp_dot_high_causes : 6'b0) :
                        fp_scalar_causes;
-    assign fp_write_number = in_stage(stage, FP_VECTOR_WRITE) ?
-                             {ir[11:10], fp_vector_matrix ? fp_vector_row : 2'b11} : n;
-    assign fp_write_value = in_stage(stage, FP_VECTOR_WRITE) ? {32'b0, fp_vector_value[fp_vector_row]} : fp_result;
+    // Resolve every exception before publishing any row. Use the existing
+    // pair port for FV[0:1], then FV[2:3] at commit. FIPR only writes FV[3].
+    assign fp_write_number = op == FLOAT_VECTOR ?
+                             {ir[11:10], fp_vector_matrix ? {in_stage(stage, COMMIT), 1'b0} : 2'b11} : n;
+    assign fp_write_value = op != FLOAT_VECTOR ? fp_result :
+                            !fp_vector_matrix ? {32'b0, fp_vector_value[0]} :
+                            in_stage(stage, COMMIT) ? {fp_vector_value[2], fp_vector_value[3]} :
+                                                      {fp_vector_value[0], fp_vector_value[1]};
     assign fp_system = (ir[7:4] inside {4'h5, 4'h6}) &&
                        ((ir[15:12] == 4'h0 && ir[3:0] == 4'ha) ||
                         (ir[15:12] == 4'h4 && (ir[3:0] inside {4'h2, 4'h6, 4'ha})));
@@ -1117,7 +1138,8 @@ module fes_sh4 #(
                                (fp_decoded == FLOAT_OP && ir[3:0] == 4'hd &&
                                 ((ir[7:4] inside {4'h8, 4'h9, 4'hf}) ||
                                  ((ir[7:4] inside {4'h4, 4'h5}) && n[0])))));
-    assign fp_write_register = in_stage(stage, FP_VECTOR_WRITE) || (in_stage(stage, COMMIT) && fp_commit_register);
+    assign fp_write_register = (in_stage(stage, FP_RETIRE) && fp_matrix_op && !fp_retire_trap) ||
+                               (in_stage(stage, COMMIT) && fp_commit_register);
     assign fp_write_fpul = in_stage(stage, COMMIT) && (fp_to_fpul || (op == FLOAT_OP && ir[7:0] == 8'h1d) ||
                            (fp_system && ir[7:4] == 4'h5 && ((op == LDS) || (op == LOAD && sys_load))));
     assign fp_write_fpscr = in_stage(stage, COMMIT) && fp_system && ir[7:4] == 4'h6 &&
@@ -1131,9 +1153,10 @@ module fes_sh4 #(
 
     fes_sh4_fpu_regs fpu_regs (
         .clk, .reset(core_reset), .read_number(fp_read_number),
-        .read_pair(fp_matrix_read_pair || (in_stage(stage, DECODE) ? dec_fp_pair : fp_pair)), .read_value(fp_read_value),
+        .read_pair(in_stage(stage, DECODE) ? (dec_fp_pair || fp_decoded == FLOAT_VECTOR) :
+                                               (fp_pair || op == FLOAT_VECTOR)), .read_value(fp_read_value),
         .read_other_bank(in_stage(stage, FP_VECTOR_RHS) && fp_vector_matrix),
-        .write_register(fp_write_register), .write_number(fp_write_number), .write_pair(fp_pair), .write_value(fp_write_value),
+        .write_register(fp_write_register), .write_number(fp_write_number), .write_pair(fp_pair || fp_matrix_op), .write_value(fp_write_value),
         .write_fpul(fp_write_fpul), .write_fpscr(fp_write_fpscr),
         .change_bank(in_stage(stage, COMMIT) && op == FLOAT_OP && ir == 16'hfbfd),
         .change_size(in_stage(stage, COMMIT) && op == FLOAT_OP && ir == 16'hf3fd),
@@ -1142,24 +1165,24 @@ module fes_sh4 #(
     );
 
     fes_sh4_fp_arithmetic fp_arithmetic (
-        .clk, .reset(core_reset), .start(in_stage(stage, FP_START) && op == FLOAT_ARITH), .wide(fp_pair), .subtract(ir[3:0] == 4'h1),
+        .clk, .reset(core_reset), .start(fp_scalar_launch && op == FLOAT_ARITH), .wide(fp_pair), .subtract(ir[3:0] == 4'h1),
         .multiply(ir[3:0] == 4'h2), .divide(ir[3:0] == 4'h3), .square_root(ir[7:0] == 8'h6d),
         .reciprocal_root(ir[7:0] == 8'h7d), .transfer(fp_transfer),
-        .toward_zero(fpscr[0]), .flush_denormals(fpscr[18]), .lhs(fp_lhs), .rhs(fp_source), .addend(fp_addend),
+        .toward_zero(fpscr[0]), .flush_denormals(fpscr[18]), .lhs(fp_arith_lhs), .rhs(fp_source), .addend(fp_addend),
         .done(fp_arith_done), .value(fp_arith_value), .causes(fp_scalar_causes), .normal_operands(fp_normal_operands)
     );
 
     fes_sh4_fp_dot_pair dot_pair (
         .clk, .reset(core_reset), .start({fp_dot_high_offer,fp_dot_low_offer}), .lane(fp_vector_lane),
         .toward_zero(fpscr[0]), .flush_denormals(fpscr[18]),
-        .lhs({fp_matrix_lhs, fp_matrix_op ? fp_matrix_lhs : fp_lhs[31:0]}),
-        .rhs({fp_source[31:0], fp_matrix_op ? fp_source[63:32] : fp_source[31:0]}),
+        .lhs({2{fp_vector_lhs}}),
+        .rhs({fp_source[31:0], fp_matrix_op || !fp_vector_lane[0] ? fp_source[63:32] : fp_source[31:0]}),
         .ready({fp_dot_high_ready,fp_dot_low_ready}), .done({fp_dot_high_done,fp_dot_low_done}),
         .value({fp_dot_high_value,fp_dot_value}), .causes({fp_dot_high_causes,fp_dot_causes})
     );
 
     fes_sh4_fsca fp_trig (
-        .clk, .reset(core_reset), .start(in_stage(stage, FP_START) && op == FLOAT_TRIG),
+        .clk, .reset(core_reset), .start(fp_scalar_launch && op == FLOAT_TRIG),
         .toward_zero(fpscr[0]), .angle(fpul[15:0]), .done(fp_trig_done), .value(fp_trig_value)
     );
 
@@ -1393,6 +1416,20 @@ module fes_sh4 #(
     assign plain_prefetch = op == PREF && !sq_region;
     assign sq_store = ordinary_store && (size inside {LONGWORD, QUADWORD});
     assign sq_request = in_stage(stage, SQ_SEND);
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+gapc_cpu_roles gapc_roles (
+    .core_reset,.commit(in_stage(stage,COMMIT) && !ubc_trap),
+    .asleep(sleeping),
+    .fp_pending(in_stage(stage,FP_WAIT) && !fp_check_ready && !ubc_trap),
+    .sq_pending(in_stage(stage,SQ_SEND) && !sq_word_accepted &&
+                (sq_line_addr[28:23] inside {6'h20,6'h24})),
+    .cpu_bus_active(bus_state inside {BUS_SEND,BUS_REPLY}),.bus_fetch,.bus_sq,.mem_region(mem_addr[28:26]),
+    .fetch_wait(in_stage(stage,ISSUE) && !fetch_valid && !ubc_wait && !ubc_trap &&
+                !fetch_issue_fault && !interrupt_pending && !(fetch_mapped && !fetch_tlb_valid)),
+    .take_interrupt,.nmi_ready,.raw_roles(trace_gapk_cpu_base),.irq_take(trace_gapk_irq_take),.sleep_exit(trace_gapk_sleep_exit)
+);
+
+`endif
     assign sq_word_accepted = mem_valid && mem_ready && bus_sq;
 
     // The SQ state authorizes consumption. Keep global exception and
@@ -1570,7 +1607,7 @@ module fes_sh4 #(
         .active_asid(ubc_asid), .reg_rdata(mmu_reg_rdata), .array_rdata(mmu_array_rdata), .ldtlb(mmu_ldtlb)
     );
 
-    fes_sh4_icache icache (
+    fes_sh4_icache #(.STREAM_WRAM_REFILL(STREAM_WRAM_REFILL)) icache (
         .clk, .reset(core_reset), .flush(fetch_flush), .invalidate_all(ccr_write && data_wdata[11]),
         .invalidate(store_accepted), .invalidate_index(bus_ic_index),
         .lookup(fetch_lookup), .lookup_pc(fetch_mapped ? physical_fetch_pc : fetch_pc), .lookup_index({ic_index_mode ? fetch_pc[25] : fetch_pc[12], fetch_pc[11:5]}),
@@ -1580,8 +1617,8 @@ module fes_sh4 #(
         .array_rdata(ic_array_rdata), .cacheable(fetch_cacheable),
         .instruction_valid(fetch_valid), .instruction(fetch_instruction),
         .a_register(fetched_a_register), .a_from_gbr(fetched_a_from_gbr), .consume(fetch_consume),
-        .read_valid(fetch_read), .read_addr(fetch_read_addr), .read_ready(fetch_read_ready),
-        .response_valid(fetch_response), .response_data(mem_rdata)
+        .read_valid(fetch_read), .read_line(fetch_read_line), .read_addr(fetch_read_addr), .read_ready(fetch_read_ready),
+        .response_valid(fetch_response), .response_last(bus_reply_last), .response_data(mem_rdata)
     );
 
     // Prepare the operand RAMs before DATA_REQ. RAM mode splits the
@@ -1592,8 +1629,11 @@ module fes_sh4 #(
          {oc_index_mode ? data_va25 : data_index[13],
           oc_ram_mode && oc_enable ? operand_ram : data_index[12], data_index[11:2]}) :
         {dc_index[13:3], dc_index[2] || in_stage(stage, FP_SECOND)};
-    fes_sh4_dcache dcache (
+    fes_sh4_dcache #(.STREAM_WRAM_REFILL(STREAM_WRAM_REFILL)) dcache (
         .clk, .reset(core_reset), .invalidate_all(ccr_write && data_wdata[3]), .request(in_stage(stage, DATA_REQ) && !ic_array), .ready(data_ready),
+        .allow_early_load(op == LOAD && !ubc_enabled && !sys_load && !control_transfer &&
+                          (size == LONGWORD || fp_mem)),
+        .early_load, .prepared_word,
         .prepare(in_stage(stage, DATA_TRANSLATE) || in_stage(stage, FP_SECOND) ||
                  (in_stage(stage, DATA_TLB_WAIT) && mmu_response)),
         .address(data_addr), .index(dc_lookup_index),
@@ -1601,13 +1641,14 @@ module fes_sh4 #(
         .purge_before_read(op == TAS), .maintenance(cache_command), .allocate_without_read(op == MOVCA),
         .wstrb(data_wstrb), .wdata(data_wdata),
         .complete(data_complete), .rdata(data_read_word),
-        .bus_request(data_bus_request), .bus_writeback(data_bus_writeback), .bus_ready(data_bus_ready),
+        .bus_request(data_bus_request), .bus_writeback(data_bus_writeback), .bus_read_line(data_bus_read_line), .bus_ready(data_bus_ready),
         .bus_address(data_bus_addr), .bus_wstrb(data_bus_wstrb), .bus_wdata(data_bus_wdata),
-        .bus_response(data_bus_response), .bus_rdata(mem_rdata)
+        .bus_response(data_bus_response), .bus_r_last(mem_r_last), .bus_rdata(mem_rdata)
     );
 
-    // Data gets priority between refill beats. The bus owns a registered
-    // request until acceptance and tags the read until its response arrives.
+    // Data gets priority between requests. A read retains its owner through
+    // the terminal reply, even if a redirect has abandoned the instruction.
+    assign bus_reply_last = !mem_read_line || mem_r_last;
     assign mem_valid = !reset && bus_state == BUS_SEND;
     assign data_bus_ready = mem_valid && mem_ready && !bus_fetch && !bus_sq;
     assign data_bus_response = bus_state == BUS_REPLY && mem_rvalid && !bus_fetch && !bus_sq;
@@ -1639,6 +1680,7 @@ module fes_sh4 #(
     // a pending request and an unused locked payload remain stable.
     always_ff @(posedge clk) begin
         if (bus_state == BUS_IDLE && !core_reset && (!mem_lock || sq_request || data_bus_request)) begin
+            mem_read_line <= !sq_request && (data_bus_request ? data_bus_read_line : fetch_read_line);
             if (sq_request) begin
                 mem_addr <= {3'b0, sq_line_addr, sq_word_index, 2'b00};
                 bus_ic_index <= {ic_index_mode ? sq_line_addr[25] : sq_line_addr[12], sq_line_addr[11:5]};
@@ -1690,7 +1732,7 @@ module fes_sh4 #(
                     if (mem_wstrb != 0)
                         mem_lock <= 1'b0;
                 end
-                BUS_REPLY: if (mem_rvalid)
+                BUS_REPLY: if (mem_rvalid && bus_reply_last)
                     bus_state <= BUS_IDLE;
                 default: bus_state <= BUS_IDLE;
             endcase
@@ -1725,9 +1767,11 @@ module fes_sh4 #(
             direct_b_decode <= decode_direct_b(fetch_instruction);
             direct_offset_decode <= decode_offset(fetch_instruction);
             fp_opcode_tail <= decode_fp_tail(fetch_instruction[11:0]);
-            fp_decode_register <= fetch_instruction[3:0] == 4'hd ?
-                                  fetch_instruction[11:8] : fetch_instruction[7:4];
-            fp_lhs_register <= fetch_instruction[3:0] == 4'he ? 4'b0 : fetch_instruction[11:8];
+            fp_decode_register <= fetch_instruction[7:0] == 8'hed ? {fetch_instruction[9:8], 2'b00} :
+                                  fetch_instruction[3:0] == 4'hd ? fetch_instruction[11:8] : fetch_instruction[7:4];
+            fp_lhs_register <= fetch_instruction[3:0] == 4'he ? 4'b0 :
+                               fetch_instruction[7:0] == 8'hed || fetch_instruction[9:0] == 10'h1fd ?
+                               {fetch_instruction[11:10], 2'b00} : fetch_instruction[11:8];
             casez (fetch_instruction)
                 16'h000b, 16'h4?2b, 16'h4?0b, 16'h0?23, 16'h0?03,
                 16'ha???, 16'hb???, 16'h8d??, 16'h8f??: ubc_slot_eligible <= 1'b1;
@@ -1775,8 +1819,8 @@ module fes_sh4 #(
             // Retirement still authorizes each writer and resolves overlap.
             // The opposite-bank cases are integer LDC/LDC.L, so a
             // floating-point format fault cannot qualify this selector.
-            gpr_dst_select <= 24'b1 << gpr_index(dst_register, bank_one ^ dst_other_bank);
-            gpr_base_select <= 24'b1 << gpr_index(dec_write_base_reg, bank_one);
+            gpr_dst_index <= gpr_index(dst_register, bank_one ^ dst_other_bank);
+            gpr_base_index <= gpr_index(dec_write_base_reg, bank_one);
             pc_plus_two <= pc + 32'd2;
             pc_plus_four <= pc + 32'd4;
             // PC+4 keeps the low two bits. Reuse the already aligned
@@ -1918,6 +1962,8 @@ module fes_sh4 #(
                                                       direct_write_through, oc_enable} : local_read_value;
             end
             in_stage(stage, DATA_TLB_WAIT): wb_common_value <= mmu_array_rdata;
+            // A miss still replaces the candidate in DATA_WAIT.
+            in_stage(stage, DATA_REQ): wb_common_value <= prepared_word;
             in_stage(stage, DATA_WAIT): begin
                 // While stalled nothing consumes this scratch value. The
                 // completion edge samples valid data before the next stage.
@@ -1957,8 +2003,7 @@ module fes_sh4 #(
         ((in_stage(stage, EXECUTE) && !ubc_wait && !execute_fault && !execute_memory &&
             !(op inside {FLOAT_VECTOR, FLOAT_TRIG, FLOAT_ARITH, INTEGER, MULTIPLY})) ||
          (in_stage(stage, FP_WAIT) && fp_direct_commit) ||
-         (in_stage(stage, FP_RETIRE) && !fp_retire_trap && op != FLOAT_VECTOR) ||
-         (in_stage(stage, FP_VECTOR_WRITE) && (!fp_vector_matrix || fp_vector_row == 3)) ||
+         (in_stage(stage, FP_RETIRE) && !fp_retire_trap) ||
          in_stage(stage, INTEGER_RESULT) ||
          (in_stage(stage, MUL_RESULT) && op != MAC) || in_stage(stage, MAC_HIGH) ||
          (in_stage(stage, DATA_TRANSLATE) && !translate_address_error && !ubc_finish_access &&
@@ -1968,6 +2013,7 @@ module fes_sh4 #(
             (cache_assoc ? !mmu_fault_free : mmu_array || (!sq_region && plain_prefetch && (!mmu_fault_free || !mmu_cacheable)))) ||
          (in_stage(stage, SQ_ACCESS) && op != PREF && !data_pair_pending) ||
          (in_stage(stage, SQ_SEND) && sq_word_accepted && sq_word_index == 3'd7) ||
+         (early_load && !data_pair_pending) ||
          prefetch_ftrv || (in_stage(stage, DATA_WAIT) && data_reply_valid &&
             (data_wait_ubc || (!data_pair_pending && op != MAC && !byte_modify_pending && !ubc_finish_access))) ||
          (in_stage(stage, BYTE_MODIFY) && !byte_writes));
@@ -1996,6 +2042,7 @@ module fes_sh4 #(
                     wb_gpr <= op == LOAD && load_gpr;
             in_stage(stage, DATA_TLB_WAIT): if (mmu_response && !cache_assoc && mmu_array)
                 wb_gpr <= op == LOAD && load_gpr;
+            in_stage(stage, DATA_REQ): if (op == LOAD) wb_gpr <= load_gpr;
             in_stage(stage, DATA_WAIT):
                 if (data_reply_valid && (data_wait_ubc || op inside {LOAD, MAC} || byte_modify_pending))
                     wb_gpr <= op == LOAD && load_gpr;
@@ -2229,9 +2276,9 @@ module fes_sh4 #(
                         area7_access <= 0;
                         stage <= stage_code(DATA_TRANSLATE);
                     end else if (op == FLOAT_VECTOR) begin
-                        stage <= stage_code(FP_VECTOR_LHS);
+                        stage <= fp_vector_matrix ? stage_code(FP_VECTOR_RHS) : stage_code(FP_START);
                     end else if (op == FLOAT_TRIG || op == FLOAT_ARITH) begin
-                        stage <= stage_code(FP_START);
+                        stage <= stage_code(FP_WAIT);
                     end else if (op == INTEGER) begin
                         stage <= stage_code(INTEGER_RESULT);
                     end else if (op == MULTIPLY) begin
@@ -2240,36 +2287,20 @@ module fes_sh4 #(
                         stage <= stage_code(COMMIT);
                     end
                 end
-                in_stage(stage, FP_VECTOR_LHS): begin
-                    if (!fp_matrix_op || fp_vector_lane[0])
-                        stage <= stage_code(FP_VECTOR_RHS);
-                end
-                in_stage(stage, FP_VECTOR_RHS): begin
-                    stage <= stage_code(FP_START);
-                end
+                in_stage(stage, FP_VECTOR_RHS): stage <= stage_code(FP_START);
                 in_stage(stage, FP_START): begin
-                    if (op != FLOAT_VECTOR)
-                        stage <= stage_code(FP_WAIT);
-                    else if (fp_dot_ready)
-                        stage <= fp_vector_lane == 3 ? stage_code(FP_WAIT) :
-                                 stage_code(fp_matrix_op ? FP_VECTOR_RHS : FP_VECTOR_LHS);
+                    if (fp_dot_ready)
+                        stage <= fp_vector_lane == 3 && (!fp_matrix_op || fp_matrix_upper) ?
+                                 stage_code(FP_WAIT) : fp_matrix_op || fp_vector_lane[0] ?
+                                 stage_code(FP_VECTOR_RHS) : stage_code(FP_START);
                 end
                 in_stage(stage, FP_WAIT): begin
                     if (fp_direct_commit)
                         stage <= stage_code(COMMIT);
                     else if (fp_check_ready)
                         stage <= stage_code(FP_RETIRE);
-                    else if (op == FLOAT_VECTOR && fp_dot_done)
-                        stage <= stage_code(fp_matrix_op ? FP_VECTOR_RHS : FP_VECTOR_LHS);
                 end
-                in_stage(stage, FP_RETIRE): begin
-                    stage <= op == FLOAT_VECTOR ? stage_code(FP_VECTOR_WRITE) : stage_code(COMMIT);
-                end
-                in_stage(stage, FP_VECTOR_WRITE): begin
-                    // Read all sources and resolve exceptions before publishing any row.
-                    if (!fp_vector_matrix || fp_vector_row == 3)
-                        stage <= stage_code(COMMIT);
-                end
+                in_stage(stage, FP_RETIRE): stage <= stage_code(COMMIT);
                 in_stage(stage, FP_SECOND): begin
                     fp_second <= 1'b1;
                     stage <= sq_region ? stage_code(SQ_ACCESS) : stage_code(DATA_REQ);
@@ -2362,7 +2393,9 @@ module fes_sh4 #(
                     sq_word_index <= sq_word_index + 3'd1;
                     stage <= sq_word_index == 3'd7 ? stage_code(COMMIT) : stage_code(SQ_WORD);
                 end
-                in_stage(stage, DATA_REQ): if (data_request_accepted)
+                in_stage(stage, DATA_REQ): if (early_load)
+                    stage <= data_pair_pending ? stage_code(FP_SECOND) : stage_code(COMMIT);
+                else if (data_request_accepted)
                     stage <= stage_code(DATA_WAIT);
                 in_stage(stage, DATA_WAIT): if (prefetch_ftrv) begin
                     stage <= stage_code(COMMIT);
@@ -2393,7 +2426,7 @@ module fes_sh4 #(
         // retaining the reset and UBC trap priority.
         if (ONE_HOT_STAGE) begin
             stage[STAGE_DATA_WAIT_BIT] <= !core_reset && !ubc_trap &&
-                ((in_stage(stage, DATA_REQ) && data_request_accepted) ||
+                ((in_stage(stage, DATA_REQ) && data_request_accepted && !early_load) ||
                  (in_stage(stage, UBC_REG) && !is_store) ||
                  (in_stage(stage, DATA_WAIT) && !data_reply_valid && !prefetch_ftrv));
 

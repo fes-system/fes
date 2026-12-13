@@ -5,7 +5,10 @@ bank B for texture reads, framebuffer writes, SH-4 PIO, and PVR DMA. Direct
 TA texture uploads join the same port and use the aperture selected by
 LMMODE. The 64-bit aperture interleaves four-byte words from the two Dreamcast
 banks. The 32-bit aperture places those banks end to end. Both views share
-the same LPDDR4 bytes. The upper half of each aperture reads as all ones
+the same LPDDR4 bytes. Both apertures use an 8 KiB direct-mapped M20K cache
+with 256 physical 32-byte lines. A byte write from the loader or PVR invalidates
+the affected line. A framebuffer burst invalidates each line as AXI accepts
+its data beat. The upper half of each aperture reads as all ones
 and discards writes.
 
 The PVR memory port also serves 128 fog-table entries at `0x005f8200–0x005f83fc`
@@ -14,10 +17,18 @@ tables honor byte strobes. Fog entries store the low 16 bits and read back
 with zero in the upper halfword. The same endpoint serves the Area-0 mirror
 and PVR DMA.
 
-Holly collects each visible 32-pixel tile row before requesting the shared
-memory port. One queued row holds its address, RGB565 pixels and last lane
-through the final AXI write response. Holly can fill the next row in parallel.
-The AXI master emits masked, interleaved 256-bit beats; a row crossing a
+Holly queues a 32-pixel RGB565 row or up to 16 packed RGB888 pixels per
+request. With the 2:1 interlaced scaler enabled, successive lines alternate
+between two field buffers. Each buffer advances by one programmed stride
+per pair of lines. The writer uses the low two mask bits to suppress the
+first and last byte of a clipped halfword. Address, payload, last lane and
+mask stay fixed through the final AXI write response. Holly can fill the
+next row in parallel. Even and odd halfword lanes have separate write paths.
+Eight 16-bit banks each hold four beats for each of the two row slots.
+A read returns one 128-bit quarter of the published row on the next clock.
+The build slot can update adjacent halfwords in different banks even when
+a packed pixel crosses a beat or wraps from lane 31 to lane 0.
+The AXI master emits masked, interleaved 256-bit beats. A row crossing a
 128-byte physical group uses two bursts under the same request. Frame
 completion waits for the final queued row to drain. Other PVR
 requests use single aligned beats. The adapter handles independent address
@@ -41,6 +52,21 @@ peripheral models.
 | Settings flash, 128 KiB | `0x00200000` | `0x0a00000` |
 | Work RAM, 16 MiB | `0x0c000000` (mirrored through `0x0fffffff`) | `0x1000000` |
 
+The SH-4 operand cache can request one aligned whole WRAM line using the
+same Bank B port. The adapter streams eight 32-bit replies on consecutive
+100 MHz edges from its held line or one physical 256-bit LPDDR4 reply.
+The 200 MHz CPU samples only the shared bus edges. A non-OK or malformed
+AXI reply ends the stream as an ordinary scalar reply, so the cache can
+request the remaining words individually. DMA and loader writes cannot
+split an accepted line, and existing RAM tag invalidation still applies.
+
+The external-memory Holly system stages two 32-byte SH-4 store-queue
+packets. The CPU can fill the next packet while Holly drains the current
+one. The selected owner retains its turn through that packet's last
+accepted word. Ordered guest PVR/TA commands wait for both slots to drain,
+including any packet the CPU has only partially filled.
+Other boards and the private BRAM diagnostic retain the unbuffered path.
+
 The simulator preloads BIOS and settings bytes into the LPDDR4 model before
 reset release. Fetches, settings reads, byte programming, erases, and RAM reads
 and writes pass through RTL. The BIOS window ignores writes. The flash command
@@ -59,6 +85,68 @@ the SH-4 guest reaches its pass loop after checking RAM mirrors, ROM write prote
 erase, and both VRAM aliases with byte strobes at the end of the 8 MiB window. Captured-frame guests may submit TA packets, upload textures
 by channel-2 DMA, and use `BIOS_FRAMES` and `BIOS_FRAME_OUT` to record and verify
 framebuffer output.
+
+## Compact City Escape project
+
+Stage the compact renderer with `managed.py project --wet-wip-profile de25-wet-wip-v1 --holly-city`
+and the usual output directory and pinned vendor archive. The project selects the checked-in
+Holly sources, the exact City delta on the Gouraud sampler, the viewport ROM and two native
+floating-point IP inputs. Use the same options with `synth` from a clean commit to verify those
+inputs through Quartus IP generation and synthesis. Use `build` for a whole-console fit and
+package review. Export requires the fitted source inventory, generated DSP IP, original
+200/100 MHz constraints, and the wet profile's native reset, audio and HPS I/O checks.
+Add `--city-preserve-ta-reset` to stage the separate experiment on TA reset bit 0. Its two
+Quartus settings are tied to the build record. A fitted run is needed to verify their effect.
+
+The City sampler keeps raw four-tap reuse for direct and VQ textures.
+Indexed and YUV422 requests use the full conversion path because a cached
+halfword alone lacks the palette lane or the neighbouring chroma sample.
+The combined profile needs a fresh fit and hardware qualification.
+
+This integration experiment also selects `FES_DC_WRAM_WRITE_GATHER` only
+with `--holly-city`. An uninterrupted dirty capacity eviction writes all
+eight words in a single 32-byte beat. A competing DMA, loader, audio or
+framebuffer request waits for the accepted prefix to reach the AXI write
+response. A failed victim write holds the CPU and DMA until reset. Run
+`make test-wram-writeback test-wram-stream test-wram-clear test-frameburst`
+to check ordering and error handling. The new profile requires separate
+fit, timing and hardware evidence.
+
+## Opt-in AICA stereo audio
+
+The managed `project`, `synth` and `build` commands accept `--aica-audio` in the
+`--wip --native-aica --aica-sdram` configuration. This routes the native
+AICA dry mixer through a stereo rate converter and the DE25 HDMI I²S
+serializer. The mixer-visible configuration words are mirrored into two
+byte RAMs, so feeding the mixer does not add a read port to the full
+ARM/G2 scratch RAM. Wave samples still use the board SDRAM controller.
+The dry audio diagnostic uses the same physical 50 MHz reference as the
+200/100 MHz machine PLL. The fixed wet profile described below uses the
+board's separate `CLOCK1_50` reference for the same nominal 12.288 MHz audio
+PLL. Only the Dreamcast sidecar drives the audio pins.
+The diagnostic SDC places a 10 ns flight bound on the 32 held PCM bits
+and three first-stage control paths between Holly and the audio PLL.
+It leaves the receiving-domain stages and downstream PLL reset recovery
+timed. The two reset-release chains receive asynchronous PLL lock loss.
+The first four clear pins are constrained as asynchronous inputs.
+Mute crosses from one Holly-clock register and stays asserted until a
+fresh sample has been published after reset.
+I²S data and word select use falling audio-master-clock output registers.
+Their receiver setup and hold are checked against the forwarded bit clock.
+
+```sh
+make -C sources/misteross/boards/de25nano/dreamcast test-aica-i2s
+python3 sources/misteross/boards/de25nano/dreamcast/managed.py synth \
+  --wip --native-aica --aica-sdram --aica-audio \
+  --vendor-archive "$DE25_VENDOR_ARCHIVE" --output "$DREAMCAST_SYNTH_OUTPUT"
+```
+
+The synthesis command retains its input identity and Quartus reports,
+and produces no fitted or loadable artifact. A managed build runs the
+normal fitter and package checks, including the audio PLL, PCM crossings,
+and routed receiver setup and hold; it exports a package only if they pass.
+The default managed WIP profile still selects the silent path. The current
+dry path does not implement the AICA effects DSP.
 
 ## Headless board readback
 
@@ -116,6 +204,36 @@ the existing MENU interfaces. The Dreamcast bus and JTAG loader reach only
 FPGA-side LPDDR4 bank B. The HPS and its Linux-managed DMA routes come from
 the standard managed shell.
 
+The managed Dreamcast recipe uses High density packing to give the dense
+build more placement room. It records that Fitter setting in the package
+build identity and keeps the existing clock and timing signoff requirements.
+
+The optional `--mmu-cam-m20k` selector for private managed `project` and
+`synth` diagnostics uses 32 hard M20Ks for the SH-4 unified TLB comparison
+keys. Each block holds two 33-bit keys. The MMU compares one half in each of
+its existing MATCH and GROUP cycles. The recipe binds the storage selection
+and staged MMU RTL in the build identity. By default, including in packages
+and portable simulations, the original 64-entry parallel compare remains
+selected. The diagnostic does not admit a package or change the 200 MHz CPU
+target or timing signoff requirements.
+
+Use `managed.py project --holly-stream-reciprocal` with the usual output and
+vendor archive options to stage the exact Holly streaming UV reciprocal
+diagnostic. It can also be added to the existing managed AICA `synth`
+command. The selector replaces only streaming point and bilinear coordinate
+division, leaving the full Gouraud divider and its cadence unchanged. By
+default the original divider remains selected. This diagnostic is rejected
+for build, package export, and signoff. It retains the original clock and
+timing requirements.
+
+The recipe derives the reviewed diagnostic sampler from the unchanged
+stock RTL using the board-local reciprocal helper. Its build identity
+binds the stock, derivation, helper, ROM, and exact generated sampler digest.
+The generated project keeps `uv-reciprocal.hex` in the Dreamcast source
+directory and beside the combined QSF, where Quartus runs the sampler's
+relative `$readmemh`. The synthesis receipt binds both ROM copies and the
+initial, post-IP, and post-synthesis QSF hashes.
+
 The build retains the fitted SOF, HPS-first split, core RBF and reports under
 `BUILD_DIR/fit-managed/managed/combined/hps`. With `MANAGED_PACKAGE=1` and
 `BUILD_DIR` inside `sources/misteross`, the standard MENU timing and signoff
@@ -127,16 +245,207 @@ The sidecar signoff review binds the JTAG and calibration reset inventories,
 their recovery and removal at all four corners, and the Bank B hard-IP
 setup and hold reports to the fitted database. The review also checks the
 listed calibration and divider advisories against their compiled sources.
-Changed rows and unreviewed findings block package export.
+Fitted PVR passthrough registers must have a named PVR grant in their input
+cone and a renderer region register in their output cone, in addition to
+nonnegative setup and hold in both directions at all four corners on the
+Holly clock. Quartus's generated register numbers and coordinates are not
+used as proof of the connection. Changed rows and unreviewed findings block
+package export.
+
+For the fixed wet WIP profile, a mixer snapshot may consume one of the exact
+reviewed replicas only if the fitted data, clock and control drivers and
+polarities match the original. The wave reset pending replica requires its
+own fitted load census and timing proof. A fitted fabric-reset stage copy
+also requires a separate Q/D/clear-pin proof. Its eight fabric-release
+timings must match the common reset census exactly, and its related SDRAM
+clock consumers are timed independently. Both wave-service synchronizers
+require four-corner recovery and removal through their physical clear pins.
+For the reviewed folded controller-ready stage, verify its fitted bypass and
+video reset polarity from a final Verilog export as well as four-corner
+native timing. The reviewed physical replica layout also times each active
+copy and its sinks on both related clocks. When fabric release is the
+worst setup peer of the reviewed framebuffer writer captures, a separate
+fitted proof checks the actual address enable path and its directed setup
+and hold at all four corners. A new stage or an unreviewed alias still fails.
+These checks do not replace the common board timing or change the dry
+diagnostic profile. The wet build record binds post-fit checker files and
+receipts without making those files inputs to the hardware BUILD_ID. Older
+records retain the identity policy they were built with.
+
+For the FP32 City fit at `1015e631d`, the checker requires the original
+hardware record and RBF. It traces one LAB register and ten active routing
+registers back to controller stage zero. The two video control LUTs use
+separate registered copies. The proof checks their polarity, all six VRAM
+terminal connections, the idle-state copy and 272 native timing paths.
+The mixer review checks the physical MMIO bit 3 copy and every output
+control. Two of those bits use a bypassed LAB register followed by a routing
+register. The review includes setup and hold for the entire output bank at
+all four corners.
+
+The same City export must reproduce both sides of the wave RAM handshake.
+Quartus retimed the host state into 13 registers. The checker explores the
+42 reachable states with all 64 input combinations per state, including
+reset, cache hits, backpressure and replies. The registered launch drives
+one two-stage request synchronizer. Its second stage and the bulk FIFO
+release each have one physical receiver. The review joins their exact
+pin and timing records to the fitted state transitions.
+
+On this fit the reset-pending register and its copy have the same D,
+clock and synchronous clear. The original feeds the two pending registers.
+The copy controls mute and G2 write grouping. The proof checks that reset
+stays pending through an outstanding write, lookup, group or bridge reply.
+It joins the 25 fitted D inputs with the controller and wave state proofs.
+
+The HDMI audio review traces all 32 held sample bits and the request,
+acknowledgement and mute synchronizers. It checks the active-low fitted
+mute state, request toggle and PCM capture equations against the final
+Verilog export, then matches the drivers to the physical pins in the
+independent audio timing review. Passing these individual checks alone
+grants no package or hardware acceptance.
+
+The City SOFTRESET check covers two endpoint groups. Bit zero resets the
+TA and bit one resets the ISP. The final Verilog must agree with the
+native register and pin inventory. The checker traces the staged write
+address, enable and data, the thirteen ISP receivers and the nine abort
+receivers. It maps timing endpoints back to placed atoms and recomputes
+both centroids and total distances. The startup proof requires an asserted
+Holly edge before the first observation, even with arbitrary power-up
+values in the synchronous reset receivers. The no-advisory 6d fit and
+the single-advisory c2cc fit keep their own source and topology checks.
+
+The City readback proof follows the synchronous GD-ROM command to the
+boot-history selector and all 32 reply bits. Writing `0x80` to the trace
+selector captures the live sample. Reading word 3 at index `0x83` must
+then return the system read-valid flag on bit 11. The proof leaves the
+saved trace RAM contents arbitrary. It also checks both port bank copies,
+the snoop, the VRAM owner and the retimed SH-4 SEND logic against 32
+matching worst paths in the main timing report. The independent check
+requires 360 setup and hold measurements and no asynchronous loads on
+the eight selected registers.
+
+The City routing check covers 60 further groups in the store queue,
+sort DMA, G2, PVR and VRAM paths. It checks all first-register inputs
+and outputs and both timing directions at four corners. Eighteen
+sources have feedback paths. Those paths count in timing and fanout.
+Only other destination atoms contribute to the placement distances.
+The checker recomputes every centroid and tension value from the final
+netlist and checks that every controller copy has a separate proof.
+
+The City FP32 fit uses 329 of 358 M20Ks to help keep logic usage
+within the device budget. Quartus flags 182 blocks below 10% utilization
+with FLP-10000. Their 75,800 implemented bits include narrow data banks,
+short queues and fragments of wider memories. The review matches every
+warning to its fitted location, logical owners, bit count and percentage.
+It reconciles the 15 shared blocks and checks storage per connected set of
+memories. The 16 I-cache validity banks appear only in the allocation
+summary. The review binds both native reports to the same hardware record
+and payload and leaves all warnings unwaived.
+
+The projected-road fit at `ae1c892b` has its own controller placement.
+The original VRAM IDLE register drives the ready terminal. Its duplicate
+shares the same data input. The controller proof checks the seven active
+stage-one copies and all seven inverted terminal loads against the final
+netlist. The raster `load_context` register drives ten synchronous clears
+and 32 enables on bypassed cells. The checker compares the placed pins and
+the functional netlist, then checks 176 controller paths and 48 additional
+VRAM and raster paths across four corners.
+
+The same road fit has 144 direct mixer outputs. Its MMIO captures use
+copies of data bits 0, 2 and 4 and the write strobe. The checker requires
+the same copy on every lane, with the original input, enable and clear
+functions. The wave bridge has one request release, two FIFO live releases
+and one initialization release. The original bulk completion register
+drives the first Holly stage. Its copy feeds the local toggle logic.
+Verification joins the fitted timing and physical pin evidence with the
+state transitions, the retimed quota and queue bits, and the 19 sources
+of the pending reset. The original pending register drives the mute signal.
+The duplicate feeds back into the pending registers and seals the group.
+
+The road fit routes the HDMI sample request through a copy of serializer
+phase bit 2. Both registers must have identical data and clock inputs and
+clear on loss of lock. The sample tick requires lock and all eight phase
+bits high. The capture comparator receives `ack_sync` on DATAD and
+`request` on DATAE. The physical pins, LUT equations and timing roots
+must agree for the request, source hold and all 32 held sample clears.
+
+On this placement the ISP reset has a direct register and a bypassed
+duplicate. The reset proof checks their common inputs, seven routing
+registers and ten abort receivers. TimeQuest measures both ends of 23
+bus pairs and four trace readback pairs. The common bus and routing
+reports must reproduce the selected paths at each applicable corner.
+The original channel owner drives both feedback inputs and the transfer.
+
+For a full mailbox write to 0x2c, low byte 0x80 captures live trace
+bit 112 and 0x88 captures C2 snapshot bit 26. With no loader read in
+flight, reads at 0x30 with index 0x83 or 0x88 return the respective
+values on bits 16 and 26. The checker leaves unrelated memory outputs
+unconstrained. It checks all 32 reply RAM data inputs and measures
+both data and write enable for each RAM in all four timing corners.
+
+The combined City and disc fit at `32a1804e6` has its own post-fit
+review. Its selector matches the payload, original build record and
+compiled City sources together. The checker verifies the reader revision
+separately. Changes to design inputs, toolchain or evidence identity
+invalidate the saved fit. Replaying the review leaves clocks, constraints
+and the original record unchanged.
+
+Four controller copies trigger endpoint warnings. The review also covers
+the fifth copy that clears the video path. It checks the reset equation at
+both synchronizer data inputs, separates 100 MHz and 200 MHz loads and
+requires all 144 four-corner timing rows. The wave bridge has one pending
+reset register. The state transition check uses the same 31 data sources
+as the placed pins. The HDMI audio, wave and mixer checks use the same
+final export as the controller.
+
+The two LNT-30023 reports involve synchronous zero-data muxes. Posting
+a TA packet zeros the read mask. Entry to that state initializes the
+word counter. Background triangles clear texture fields while ordinary
+triangles clear constant depth. The checker joins all 56 SCLR pins to
+the fitted logic, including 19 bypassed cells feeding 89 Hyper-Registers.
+It checks both polarities with arbitrary data, enable and prior state,
+requires zero asynchronous loads, and verifies 1,160 setup and hold
+paths through the actual pins across four corners.
+
+Quartus retimes both CPU arbitration and the mixer write fields. The
+review follows ARM and G2 byte enables, data shifts and feedback through
+the 16 channels. It checks 576 register transitions and 432 connections
+from MMIO capture through frame and accepted metadata to output controls.
+The PVR review joins 35 bus and routing pairs to the worst paths and
+maps packed register inputs back to their eight DSPs through the fitter
+report. The 333 allocated M20Ks include four 1024 × 8 palette banks.
+This layout still requires the complete board, timing and HPS I/O checks
+before package export.
+
+On the 6d area fit, Quartus retimes AICA frame route bit 0 of lane 1. Its
+package review checks the 16 × 9 register-transfer functions on a final
+Verilog export, including simultaneous MMIO writes and frame capture. It
+also verifies the two placed wave-request release registers, their shared
+first stage, and the packet and acknowledgement state transitions under
+backpressure and reset. The same native fit supplies the four-corner
+timing, the bulk FIFO live release, and the pending-reset consumers. Two
+additional high-fanout advisories require the full registered cones and
+the worst incoming and outgoing paths for the Holly texture half-offset and
+G2 write-word registers. The HDMI audio crossing proof checks both guard
+LUT truth tables at their placed pins, all three control chains and all
+32 held PCM lanes. The alternate layout is selected only for its
+authenticated RBF. Replaying a saved fit preserves its original build
+record in the package. The area proof also records the clean checker
+revision, verifies both Git source closures and compares the design,
+toolchain and evidence identities. To run the
+staged bridge regression at both clock alignments, use
+`python3 -m unittest discover -s tests -p test_dreamcast_area_proof.py`
+from `sources/misteross`.
 
 ## Live HDMI diagnostic
 
 Set `MANAGED_GDROM=1 MANAGED_LIVE_VIDEO=1` on `make fit-managed` to enable
 the Dreamcast viewport in the managed 720p HDMI raster. The guest framebuffer
-appears at its native 640-pixel width. The 480-line progressive RGB565 layout
-is displayed directly. The 238- to 240-line RGB565 and XRGB8888 field layouts
-repeat each selected field line vertically, with unused lines left black.
-XRGB8888 retains all eight bits of each color channel. The viewport samples
+appears at its native 640-pixel width. Progressive RGB565 and RGB888
+layouts display all 480 lines. The 238- to 240-line field layouts repeat
+each selected field line vertically, with unused lines left black.
+RGB888 uses 480 words per line with either contiguous or interlaced field
+stride. XRGB8888 uses 640 words per line with interlaced stride. Both
+retain all eight bits of each color channel. The viewport samples
 the guest scanout base and format once per HDMI frame and uses two line
 buffers between the 100 MHz memory and HDMI pixel clocks. A missed line
 blanks the remaining picture for that frame. The board keeps its existing
@@ -148,7 +457,7 @@ the guest. It fetches up to eight 32-byte beats per turn and alternates
 with waiting guest reads between bursts. Each burst stays within a
 256-byte block and decodes each beat into the selected linear VRAM bank.
 Guest writes retain their original path. Run `make test-live-video` for
-a full-raster check of progressive RGB565, 238- and 239-line RGB565 fields, and
+a full-raster check of progressive RGB565 and RGB888, their 238- and 239-line fields, and
 both XRGB8888 fields with delayed memory responses, continuous guest
 read traffic, and framebuffer flips.
 
@@ -183,6 +492,9 @@ at `0x20010400`. Platform Designer crosses the MMIO transactions into the
 updates the drive interrupt, and presents one G1 DMA word at a time.
 The host advances the mounted image only after Holly accepts the word.
 Device reset discards staged DMA data and keeps the disc mounted.
+GET SCD format 1 reports the Q position. CD PLAY and pause/resume track
+the audio range and repeat count at 75 sectors per second. Native audio
+profiles deliver [CD audio](#cd-audio) to AICA.
 The same mailbox serves the AICA wave RAM, ARM reset, sample timers and
 disconnected modem registers. The HPS diagnostic interprets ARM-state sound
 code from shared wave RAM. The always-available wave RAM asserts the AICA DMA
@@ -205,7 +517,8 @@ before acknowledging the write.
 The loader's existing clear command clears this range after main RAM, before
 releasing the guest. The HPS still services GD-ROM media and non-AICA G2
 devices, but its AICA interpreter and timer loop are disabled in this mode.
-This path does not implement Thumb, synthesis, mixing or the AICA effects DSP.
+Managed bitstreams still run headless. They do not implement Thumb or emit
+mixed PCM. The optional `MIX_AUDIO` RTL path is used by the simulations below.
 `--boot-trace` reads the fabric ARM PC, fault and wave mailbox for this profile.
 
 For the separate board-SDRAM comparison, add `MANAGED_AICA_SDRAM=1`, or
@@ -213,11 +526,11 @@ For the separate board-SDRAM comparison, add `MANAGED_AICA_SDRAM=1`, or
 AICA wave aperture moves. SH-4 main RAM, firmware and Holly VRAM remain on
 FPGA LPDDR4 Bank B. AICA and G2 still share one ordered wave-memory port.
 The loader clears main RAM and then clears wave RAM on its new bus before
-releasing the guest. The SDRAM path retains the same 16-line wave read cache.
-Each miss fills one line in two BL8 commands using the shared DE25 PHY at
-50 MHz. Word writes carry four byte strobes and acknowledge after the
-controller drains the burst. The request, response, and output-pin timing
-remain checked at all fitted corners.
+releasing the guest. The SDRAM path has a 128-line wave read cache with
+16-byte lines. Each miss takes one BL8 command on the shared 50 MHz DE25
+PHY. Word writes invalidate only the matching line, carry four byte
+strobes and acknowledge after the controller drains the burst. The
+request, response, and output-pin timing remain checked at all fitted corners.
 
 `make test-aica-sdram` drives that path through the real shared controller
 and SDRAM pin models. `BIOS_AICA_SDRAM=1` selects the same bridge with the
@@ -232,6 +545,83 @@ through G2 with wave-traffic backpressure. Optionally set `AICA_WAVE_IMAGE` to
 an operator-supplied 2 MiB replay image that posts `EXEC` at wave offset
 `0xf8`. For the complete DE25 AXI simulation, set
 `BIOS_BOARD_GDROM=1 BIOS_NATIVE_AICA=1` on the SH-4 `bios-lpddr4-model` target.
+
+`make test-aica-mixer` exercises the optional dry voice engine through the
+native AICA endpoint. It walks 64 slots at 44.1 kHz, with PCM16, PCM8 and
+Yamaha ADPCM decoding, pitch and loop state, key execution, pan, attenuation,
+and the position/loop monitor. An independent 64-word sample cache snoops
+accepted wave writes. `AICA_FLYCAST_STATE` and `AICA_FLYCAST_PCM` optionally
+replay the local City Escape V59 reference checkpoint against signed stereo
+PCM, with no game or firmware data in the test. `make test-aica-mixer-sdram`
+runs the mixer and G2 traffic through the shared SDRAM controller and pin model.
+The engine does not yet model envelopes, the voice low-pass filter, LFO,
+noise or the effects DSP. Its PCM valid can move within a sample period,
+so the board audio path still needs an output buffer and rate conversion.
+
+The managed `project` and `synth` diagnostics can select the experimental wet
+path with `--wip --native-aica --aica-sdram --aica-audio --aica-wet-dsp`.
+It is not enabled for ordinary builds or packages. `make test-aica-wet` checks
+synthetic PCM, MIXS register accesses, DSP register polling at the sample
+boundary, and default-off behavior. It also runs a synthetic ARM driver that
+programs the voice and DSP while G2 accesses wave RAM. The wet path's fitted
+area and timing have not been qualified.
+
+For wave-memory experiments, add `--aica-wave-service` to that diagnostic
+configuration. It uses speculative voice and DSP reads, posted DSP stores,
+and grouped G2 writes to reduce contention on the 50 MHz SDRAM interface.
+The integrated lookahead shares a comparator for the upper address of a
+write snoop and keeps separate enables for the two 16-byte halves. Grouped
+G2 writes only reserve the queue when no older store remains. While a group
+owns it, ordinary writes cannot enter. Demand and speculative cache tags
+remain full-width.
+It remains default-off and cannot be selected for a build or package. The
+`make test-aica-wave-service` regression exercises store forwarding, grouped
+writes and their reset and timeout boundaries against the SDRAM pin model.
+The saturation case forces synthetic lookahead descriptors, not handshakes or
+responses, and checks that a grouped unit retires while the real controller
+continues servicing reads. It compares all enabled write bytes at the pins and
+reads the unit back through the bridge. It observes natural legacy stalls and
+competing reads between bulk grants. A powered-reset variant uses the PHY's
+test-controlled stop input to stall a bulk offer and checks that the offer
+stays stable across reset and later drains without a G2 completion. The
+arbiter lets up to 64 competing PHY
+requests through per queued bulk line, then lets the PHY drain and grants the
+line. This limits competing grants, not elapsed cycles under PHY stalls. Clock
+crossings, device fit and timing require fitted verification before hardware use.
+
+`make test-aica-wave-deadline` runs an asset-free 64-voice PCM16 boundary
+workload through the wet mixer, DSP join and SDRAM pin model. It checks each
+sample against the 2,267-cycle service deadline, using both ordinary sample
+placement and a legal placement that aliases a tested cache index. Separate
+24-voice runs exercise DSP ring reads and writes in the same model, with and
+without competing grouped G2 writes. They score stereo PCM, DSP request
+address, order and data, and the words written at the SDRAM pins. The G2
+pressure runs also require acceptance and retirement of different halves of
+one unit on the same clock, without forcing a DUT handshake. These are
+synthetic service-deadline tests, not retail audio or board timing signoff.
+
+The same experimental synthesis lane requests 18 Agilex 5 M20Ks for the frozen
+PRF1 and TAT1 host snapshots, one 32-bit word per block. A selector
+write publishes all 18 words to the next slot. A host read selects one word
+from the current slot, which never aliases the next write slot. The RAM samples
+the slot at the host request edge and supplies the existing response in that
+cycle, with no added host wait. The holding register preserves that response
+while the host is idle. Reset invalidates the slot and reads return zero until
+the next capture. `make test-gdrom-mailbox` tests the normal path and a model
+of the primitive port contract, including wrap, reset and idle response hold.
+Quartus must still verify the block allocation and timing.
+
+For a private managed wave-service project or synthesis, add
+`--gdrom-copy-publish` to the existing `--aica-wave-service` options.
+This variant reuses three slots in each of the same 18 hard profile banks.
+The existing host selector publishes the previous producer records even
+when a producer updates on that edge. Host read latency and idle-response
+hold are unchanged. The selector is opt-in and cannot export a package or
+enter signoff. The managed synthesis receipt binds the unchanged raw
+source, the exact derived endpoint and both local and combined selectors
+across tool generation. The original waveform/profile mailbox tests
+remain applicable. Quartus must still establish timing and placement for
+a combined build.
 
 `make test-gdrom-mailbox` drives the Verilated endpoint from the same
 GDI reader used in the diagnostic service and checks PIO and DMA sector
@@ -250,16 +640,46 @@ guest, then checks signature `0x46455344` and the loaded payload bytes.
 Use the flash settings from `gdrom-boot-test`, which match the diagnostic
 RTC at power-on. The BIOS and generated media remain local user inputs.
 
+### CD audio
+
+When native audio is enabled, the HPS streams signed 16-bit stereo pairs
+from raw GDI audio tracks. Each accepted AICA frame takes one pair at
+44.1 kHz. The direct mixer snapshots EFSDL and EFPAN at offsets `0x2040`
+and `0x2044`, applies the two Q15 gains, and sums both channels with the
+voices before mono, master volume and clipping. EXTS0 and EXTS1 at
+`0x45c0` and `0x45c4` expose the unscaled samples. The wet path also
+holds this pair for DSP inputs 48 and 49 when it publishes the frame.
+
+The private GD-ROM mailbox uses the following offsets. Reads of the two
+write ports still return the [AICA startup trace](#aica-startup-trace).
+
+| Offset and direction | Value |
+| --- | --- |
+| `0x04` read | Bit 4 advertises CD-DA. Bits 15–6 give FIFO occupancy from 0 to 512 stereo pairs. Bits 31–16 hold the run epoch. |
+| `0x34` write | Left sample in bits 15–0 and right sample in bits 31–16. Accepted only during playback with space available. |
+| `0x38` write | Current epoch in bits 31–16. Write 0 to stop and flush, 1 to resume, 2 to pause, or 3 to replace the range and start. Bits 15–2 are zero. |
+
+Pause preserves queued pairs. An empty FIFO yields silence until the
+next pair arrives. The Q position follows consumption, so an underrun
+does not skip disc samples. A headless profile keeps drive-clock timing.
+`make test-gdrom-mailbox` checks the transport with generated GDI samples.
+`make test-aica-mixer` checks all level and pan codes. `make test-aica-wet`
+combines an active voice with both direct and DSP external inputs.
+`make test-aica-i2s` decodes nine voices and a stereo CD pair from
+the simulated output pins after reset.
+
 ### Diagnostic menu input
 
 The managed GD-ROM wrapper exposes a single Maple controller on port A.
 It consumes transmit frames for the disconnected ports and leaves them to
-time out normally. This endpoint handles enumeration and controller polling
-using a neutral stick and triggers. Use a full 32-bit HPS write to
-`0x2001043c` to set the active-high button mask in bits 15–0. Read the
-same word to check the requested mask in bits 15–0 and the mask sampled by
-the most recent valid GETCOND command in bits 31–16. The mask clears when
-the guest stops. For example, Right is `0x0080` and A is `0x0004`.
+time out normally. A full 32-bit HPS write to `0x2001043c` sets active-high
+buttons in bits 15–0, signed main-stick X in bits 23–16 and signed Y in
+bits 31–24. GETCOND snapshots all three inputs together. The Maple reply
+adds 128 to each axis and leaves both triggers unpressed. Read the same
+register to check the requested buttons in bits 15–0 and the buttons
+sampled by the most recent valid GETCOND in bits 31–16. Zero releases all
+controls, and the input resets when the guest stops. For example, Right
+is `0x0080`, A is `0x0004` and full stick left with A is `0x00800004`.
 
 The board model keeps its external Maple interface by default. Set
 `BIOS_BOARD_GDROM=1 BIOS_MENU_CONTROLLER=1` on the SH-4
@@ -326,6 +746,77 @@ stop. Bits 3–6 hold the DMA state, 7–8 the selected channel, 9–11 the
 channel-2 queue depth, 12–14 DMAOR bits 0–2, 15 DMAOR bit 15, and 16–31
 CHCR2 bits 0–15.
 
+### Private GAPC gap attribution
+
+GAPC is off by default. For standalone simulation, generate the board mailbox
+wrapper with `python3 build.py sim --board-gdrom --gapc-diagnostic --output DIR`.
+Compile the normal wrapper/board sources with the Verilog macro
+`FES_DC_GAPC_DIAGNOSTIC` and add these board files to the simulator source list:
+
+- `gapc_roles.sv` and `fes_dreamcast_gap_related.sv`
+- `fes_dreamcast_gap_bridge.sv` and `fes_dreamcast_gap_histogram.sv`
+- `fes_dreamcast_gap_cpu_profile.sv` and `fes_dreamcast_gap_cpu_transport.sv`
+
+Preserve the 200 MHz CPU and 100 MHz Holly related-clock phase. Use
+`make test-gapc` for asset-free packet, aperture and host-reader tests. The
+private managed `project --gapc-diagnostic` and
+`synth --gapc-diagnostic` routes also require
+`--wip --aica-audio --aica-sdram --native-aica`. Only the latter invokes
+`quartus_syn`, with a GAPC-specific canonical build ID. The executable
+must match the pinned Quartus wrapper. The staged QSF and raw native QSF
+hashes are retained separately. The verifier admits only the known native
+generated-IP assignments and equivalent placement-option rewrite, while
+the clock/PLL, constraints and observed-domain RTL remain bound. This route
+does not fit, assemble, run timing signoff, or export a package. A fitted
+private diagnostic needs separate timing evidence and qualification.
+
+`make gapc-hps` builds the separate diagnostic reader for Linux on the HPS.
+On a fitted diagnostic image, `gapc-hps` emits raw CSV for up
+to 60 seconds with a 5 ms delay between polls. It takes the nonblocking
+`/run/lock/fes-dreamcast-trace.lock` lock. Run exactly one cooperating
+reader and do not run frame/boot trace clients or swap the bitstream while
+collecting. The ordinary GD-ROM data service uses separate registers.
+A published interval is single-use, even if its lease expires. The reader
+rejects revoked or changed tokens, checks the mailbox epoch and rejects
+repeated or older leases, even if an ordinal restarts. Logical resets revoke a pin
+without reusing its token within the loaded image.
+
+The tagged diagnostic page reserves 34 exact aliases on this image only.
+C5 measures CPU-owned PIO SEND backpressure at the G2/PVR boundary, not
+DMA, read replies, or full instruction stall time. Synthetic packet tests
+do not establish the causes of the gap in a live game.
+
+
+### Lean telemetry fit
+
+`managed.py build --wet-wip-profile de25-wet-wip-v1 --lean-telemetry` (with or
+without `--holly-city`) defines `FES_DC_LEAN_TELEMETRY` for the GD-ROM endpoint.
+It is an area measurement, not a product: the build stops after `timing.json`
+with no fitted review, signoff or package, because those reviews name the
+removed capture registers. Without the flag the profile is unchanged.
+
+The lean endpoint keeps the PIO/DMA transport, the menu controller, the
+239-line control (`0xa0`, `0xa1`, `0xa6`) and the AICA status words
+(`0xac`–`0xaf`). It removes the PRF1 frame profile, the TAT1 bank trace, their
+18 RAM banks, the VBT1 history and snapshot, the C2D1 snapshot and the AICA
+reset trace. Offsets `0x34` and `0x38` and every removed selector read zero.
+
+Selector `0x99` reads `LTM1` (`0x4c544d31`) in place of `PRF1`. `0xa1` is then
+live status: bit 7 is the running guest and bit 6 the 239-line enable. Three
+live words remain for frame rates:
+
+| Selector | Value |
+| --- | --- |
+| `0x90` | Holly clock ticks at 100 MHz while the guest runs |
+| `0x91` | Accepted render starts |
+| `0x92` | HDMI source acquisitions |
+
+`gdrom-hps --fps` samples them once a second for 60 seconds and prints both
+rates. On an LTM1 bitstream `--frame-profile`, `--ta-bank-trace` and
+`--video-boot-report` say the report is not in this bitstream and exit zero.
+`--boot-trace` prints one `BOOT_AICA_TRACE` line when `0x38` has no `0xa1ca`
+identifier.
+
 ### Cube frame profiling
 
 On the leased kit, run `gdrom-hps --frame-profile` alongside the media service
@@ -343,9 +834,37 @@ its source. Bits 23:0 of field_address are the actual VRAM address and bit 24
 is the guest field. Match both interlaced addresses of each cube buffer when
 counting flips. Sequence gaps identify missed observations.
 
+Each raster writes its start timestamp into the slot it owns. Raster retirement
+hands that slot to the writer without copying the timestamp. If a new raster
+starts while the old framebuffer completion is recorded, the writer and host
+snapshot still observe the pre-edge records.
+
 The private mailbox selector at 0x2c accepts 0x90 to freeze both records. Read
 0x30 after selecting each word 0x90–0x98 in CSV order. Selector 0x99 identifies
 this layout as PRF1.
+
+`gdrom-hps --ta-bank-trace` samples the render profile together with the last
+raster's pending STARTRENDER sequence, latched FB_W_SOF1, REGION_BASE and
+PARAM_BASE context. It records that geometry half's accepted TA packets,
+completed strips, applied list-init generation, polygon C2 completions and
+list-done mask both at the kick and at raster begin. An applied continuation
+sets the corresponding sticky bit until that bank is initialized again.
+Counters other than the global rising-edge TA soft-reset stamp are per
+physical 4 MiB half. Counts are modulo 16 bits for packets and strips and
+modulo 8 bits for init, reset and C2. TA events use a one-clock observation
+stage. A trace snapshot contains the events already counted before that edge.
+Each context register has a live and a frozen slot. STARTRENDER records the
+live slot selections, and later register writes leave the frozen values
+untouched until the next kick. The host trace layout and capture edges are
+unchanged.
+
+The separate raster sequence lets the reader associate a render kick with
+the correct completed framebuffer profile even if the next raster begins
+while the previous frame's last row is retiring. Never tie the two records
+by row position. Both are frozen by the same 0x90 selector. TAT1 at 0xa8
+identifies the extension, which is read at 0x9a–0x9f and 0xa9–0xab. The capture
+time in Unix nanoseconds uses the same kit clock as the HDMI-independent
+framebuffer probe.
 
 ## Opt-in DE25 WIP package
 
@@ -356,12 +875,48 @@ signoff. It uses 200 MHz SH-4 and 100 MHz Holly. It neither replaces
 `fes.menu` nor adds a catalog entry. Diagnostic builds retain their JTAG boot
 path. The WIP package stages firmware through the HPS and does not use JTAG.
 
+The fixed wet profile still compiles the bank B JTAG-to-Avalon master.
+`--no-jtag-loader`, valid only with `--wet-wip-profile`, omits that master:
+`prepare-emif.tcl` does not source `loader-jtag.tcl`, the project does not
+assign `jtag.sdc`, and the wrapper connects the HPS boot stager straight to
+the loader. The build record carries `dreamcast_loader_host` so the design
+identity differs from the sealed profile. This variant fits and must meet
+timing, but it has no fitted signoff and exports no package: the fitted
+reviews name the JTAG reset chains, IP sources and RAM. `boot.tcl` readback
+does not work on it.
+
+During a running WIP session, `gdrom-hps --framebuffer` writes one raw guest
+field as PPM to stdout without using HDMI or JTAG. RGB565, packed RGB888 and
+XRGB8888 are supported. The first metadata read latches the size, base and parity
+before row reads, so field selection does not change partway through the
+read. The guest can still render into memory, so pause it for a stable image.
+`gdrom-hps --framebuffer-probe` samples 64 spaced VRAM words per observation
+for ten seconds and prints CSV with start/end wall timestamps, source address,
+field parity and nonblack-word count. Run one such diagnostic after the
+runtime has finished booting, and finish it before asking the runtime to
+stop. The HPS framebuffer capability is `FBR1` at loader cursor 28. The
+loader's VRAM aperture remains read-only, is inactive while the guest is held,
+and does not expose work RAM through the HPS. `make test-hps-boot` checks
+that fencing and both banks. `make test-framebuffer-tool` checks field layout
+and pixel conversion off-kit.
+
 For the board-SDRAM WIP variant, add
 `MANAGED_NATIVE_AICA=1 MANAGED_AICA_SDRAM=1` to the managed build, or pass
 `--wip --native-aica --aica-sdram` together with `--gdrom --live-video` to
 the producer. The HPS still boots the firmware and services disc requests.
 The FPGA runs the AICA ARM boot subset and uses the board SDRAM for its
 2 MiB wave RAM. This variant does not add a catalog entry.
+
+The board-SDRAM WIP build selects M20K storage for the HPS scanout
+interconnect’s 193-entry, 274-bit response FIFO. The producer checks the
+generated FIFO and its parent against the reviewed sources, records the
+original and derived parent digests in `combined/hps/generation.json`, and
+verifies the one-parameter change before and after the compile.
+
+The same build enables inferred RAM for the HPS SDRAM adapter’s 16-entry,
+441-bit AXI read-response FIFO. It checks the generated adapter, interconnect
+and FIFO sources and records the derived wrapper digest. The change applies
+inside the read FIFO wrapper, leaving the adapter and write FIFO settings intact.
 
 On the managed Linux DE25 kit, use kit software built from the same revision.
 Stage the sealed core package under the runtime's existing package root (for
@@ -385,7 +940,69 @@ until Stop. No BIOS, flash or game media is distributed by the build.
 Stop holds the SH-4, ends the disc service, drains the managed scanout and
 returns to the selected idle MENU using the normal runtime lifecycle.
 The dedicated Stop refuses to stop a different core. This WIP is intended
-for kit-local use and currently offers HDMI and one digital controller.
+for kit-local use and offers HDMI and one controller with digital buttons
+and the main analog stick.
 It does not offer mixed audio, VMU, saved flash, disc swapping, or
 automatic recovery of an interrupted WIP daemon. Use Stop before changing
 the software bundle or restarting the service.
+
+The private managed `project` and `synth` diagnostics can select
+`--icache-validity-tdp`. This moves the SH-4 instruction-cache validity bits
+into 16 explicit M20K banks while preserving the original fetch and
+array-access schedule. The selector binds the reviewed I-cache source and
+the staged and native QSFs. Standard builds leave it off. This option does
+not admit a fitted artifact to packaging or sealing, and a synthesis
+result does not establish 200 MHz timing.
+
+The wet renderer uses the perspective quotient at the paired pixel in
+each axis to select the texture level for supported small opaque VQ and
+mipmapped 256-pixel opaque or sorted translucent VQ materials. The vote
+stays with the winning fragment through tile replay and stalls. If the
+paired quotient is outside the supported signed range, the sampler retains
+the existing affine estimate. The stock non-Gouraud profile retains its
+original selection. The Holly `test-mate_q` and `test-mate_qfifo` targets
+exercise parity, stalled outputs, reset, and queue wrap.
+
+For the exact reciprocal Gouraud diagnostic, append
+`--holly-gouraud-reciprocal` to an existing managed `project` or `synth`
+command using `--holly-stream-reciprocal`. It is not a build, package, or seal
+option. Staging derives the reviewed Gouraud sampler from the exact streaming
+sampler, preserving the stock checked-in sampler. Both the project and its
+Dreamcast source directory carry identical `uv-reciprocal.hex` and
+`color-seeds.hex` files, because the inferred ROMs use literal basenames.
+The managed checks bind the sampler, ROMs and QSF phases before and after the
+native tools. The matched whole-sampler OOC experiment measured 5,873 to 5,636
+estimated ALMs at the cost of 32 additional DSP blocks. This is not a
+whole-board fit or timing result.
+
+The private managed wet wave `project` and `synth` actions can opt into
+`--aica-live-trace-ram` alongside `--wip --aica-wave-service` and its normal
+audio options. The option derives the reviewed e625 live trace leaf into
+the existing staged source path and uses the existing GD-ROM snapshot
+macro. It leaves the tracked stock trace source and ordinary package
+source pin unchanged. Selected builds bind the derivation, exact output and
+native QSF phases and cannot be packaged or sealed. The mode is off by default
+and conveys no fitted or hardware signoff.
+
+The managed `project`, `synth` and `build` actions also support
+`--wet-wip-profile de25-wet-wip-v1`. This selects the fixed 200 MHz SH-4 and
+100 MHz Holly combination with seed 4, native wet AICA and board wave SDRAM,
+the explicit MMU and instruction-cache RAM, the streaming and Gouraud samplers,
+and the stock AICA trace. Quartus synthesizes this profile for area and uses
+maximum placement effort with the high-performance fitter. Do not combine the
+profile with individual design selectors.
+The profile has its own build identity and does not change ordinary `--wip`.
+Only `build` can export a private WIP package. It runs the existing managed
+source, timing, async input, reset and HDMI reviews, plus fitted wet mixer
+routes, reset roles, SDRAM, wave CDC and PVR reset-copy checks. The fixed wet
+layout keeps the video PLL at `IOPLL_X63_Y0_N91` and places the audio PLL at
+`IOPLL_X106_Y53_N346` off `CLOCK1_50`, outside the HPS I/O bank. Neither change
+alters the SH-4 or Holly clock target or audio crossing bounds.
+
+Wet package admission also checks the HPS-first compatibility of the exact
+compiled phase pair. The Quartus assembler and native PFG must report the
+board baseline HPS I/O hash. The conversion receipt and assembler checksum
+bind the phase files to the same fitted SOF whose timing was reviewed. PFG
+must also report an intact fabric payload. This is a package check, not a
+flash, boot-image change or claim of kit acceptance. Project/synthesis output
+and a private placement fit cannot qualify a package for the kit.
