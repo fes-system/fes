@@ -29,8 +29,9 @@ static constexpr GeneratedDe25NanoProgrammingProfilePair kDe25NanoProgrammingPro
   {"de25-linux-dreamcast-v1", "fes.application", 1, false},
   {"de25-linux-computer-v1", "fes.computer", 1, false},
   {"de25-linux-static-computer-v1", "fes.computer", 1, false},
+  {"de25-mister-shell-v1", "fes.mister-shell", 1, false},
 };
-constexpr std::size_t kDe25NanoProgrammingProfilePairCount = 5;
+constexpr std::size_t kDe25NanoProgrammingProfilePairCount = 6;
 
 } // namespace generated
 } // namespace native
