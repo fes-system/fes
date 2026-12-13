@@ -256,6 +256,7 @@ module pcp5_boot16 (
     input wire [6:0] scalar_x87_span,
     output wire scalar_x87_limit_fault,
     output logic mem_valid, mem_write, mem_write_intent, mem_lock,
+    output wire mem_probe,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
     output wire [6:0] mem_span,
@@ -675,15 +676,17 @@ module pcp5_boot16 (
                     (task_image && task_mem_lock) ||
                     (!stopped && ((exchange_memory && (phase==ALU_READ || phase==MOV_MEM)) ||
                                   (bit_lock && (phase==ALU_EA || phase==ALU_READ || phase==ALU_EXEC))));
-    assign mem_write_intent=phase==ALU_READ && (mem_rmw || shifted_memory || exchange_memory);
+    assign mem_probe=phase==FRAME_SP && allocating_frame && cr0[0];
+    assign mem_write_intent=mem_probe || (phase==ALU_READ && (mem_rmw || shifted_memory || exchange_memory));
     wire memory_stack=(group_push || group_pop) && mr[7:6]!=3;
     logic group_push_mem, group_pop_mem;
     wire near_ret=op==8'hc2 || op==8'hc3;
     wire protected_relative=cr0[0] && code32 && (op==8'he8 || op==8'he9 || op==8'heb);
     wire protected_leave=cr0[0] && code32 && op==8'hc9;
+    wire protected_enter=cr0[0] && code32 && op==8'hc8 && bytes[28:24]==0;
     logic allocating_frame;
     wire [15:0] frame_bytes=wide ? 16'd4 : 16'd2;
-    wire [15:0] frame_slot=op[0] ? data_a[15:0] : data_b[15:0]-frame_bytes;
+    wire [31:0] frame_slot=stack_pointer(data_b,data_b-{16'd0,frame_bytes});
     // frame_slot+frame_bytes passes 64 KiB: for the subtracted slot that is
     // a nonzero offset below frame_bytes, which needs no subtraction first.
     wire frame_wraps=op[0] ? past16(data_a[15:0],{1'b0,frame_bytes}) :
@@ -703,11 +706,11 @@ module pcp5_boot16 (
     wire push_wraps=data_a[15:0]!=0 && data_a[15:0]<(pref32 ? 16'd4 : 16'd2);
     wire flags_stack=op==8'h9c || op==8'h9d;
     wire all_stack=op[7:1]==7'h30;
-    wire direct_stack_access=phase==RUN && (seg_stack || register_stack || flags_stack || protected_leave || op==8'he8);
+    wire direct_stack_access=phase==RUN && (seg_stack || register_stack || flags_stack || protected_leave || protected_enter || op==8'he8);
     wire protected_return_read=phase==PM_RET_CS || phase==PM_RET_IP;
     wire protected_call_write=phase==PM_CALL_CS || phase==PM_CALL_IP;
     wire staged_stack_access=protected_call_write || protected_return_read || phase==PUSH_STACK || (phase==NEAR_TRANSFER && branch_call) ||
-                             phase==POP_MEM_READ || (phase==RET_IP && return_near);
+                             phase==POP_MEM_READ || (phase==RET_IP && return_near) || mem_probe;
     wire target_in_cs=target_ip <= (cr0[0] ? cs_limit : 32'hffff);
     // 00..3D encode the operation in [5:3] and the direction/width in [2:0].
     wire alu_acc=op[7:6]==0 && op[2:1]==2'b10;
@@ -1079,10 +1082,10 @@ module pcp5_boot16 (
                 supported=(!code32 || protected_pointer) && addr_mr[7:6]!=3;
                 length=length+(ext_ptr ? 2 : 1)+5'(modrm_extra);
             end else if (stack_frame) begin
-                supported=protected_leave || (!code32 && !cr0[0] && (op[0] || bytes[28:24]==0));
+                supported=protected_leave || protected_enter || (!code32 && !cr0[0] && (op[0] || bytes[28:24]==0));
                 length=length+(op[0] ? 0 : 3);
                 mem_valid=1; mem_write=!op[0]; mem_be=wide ? 15 : 3;
-                stack_bus_offset=op[0] ? stack_offset(data_a) : {16'd0,frame_slot};
+                stack_bus_offset=stack_offset(op[0] ? data_a : frame_slot);
                 mem_addr=ss_base+stack_bus_offset; mem_wdata=data_a;
             end else if (ext_move) begin
                 supported=cr0[0] || !code32; byte_mode=!mr[0];
@@ -1557,7 +1560,14 @@ module pcp5_boot16 (
         XCHG_WRITE: begin
             reg_we=1; write_reg=reg_a; write_data=merge(data_a,saved,mem_alu_byte,exchange_high,pref32);
         end
-        FRAME_SP: begin reg_we=1; write_reg=4; write_data=stack_pointer(data_a,stack_cursor); end
+        FRAME_SP: begin
+            // ENTER pushes the old BP before checking write access at
+            // the allocated SP. The check itself transfers no operand.
+            mem_valid=mem_probe; mem_be=pref32 ? 15 : 3;
+            stack_bus_offset=stack_offset(stack_cursor);
+            mem_addr=ss_base+stack_bus_offset;
+            reg_we=1; write_reg=4; write_data=stack_pointer(data_a,stack_cursor);
+        end
         FRAME_BP: begin reg_we=1; write_reg=5; write_data=merge(data_a,saved,0,0,pref32); end
         POP_MEM_READ: begin
             stack_bus_offset=stack_offset(data_a);
@@ -1784,9 +1794,9 @@ module pcp5_boot16 (
         if (phase==RET_NEAR && (cr0[0] ? !target_in_cs : target_ip[31:16]!=0)) range_error=1;
         if (phase==PTR_SELECTOR && !mem_checked && first_ea_offset[15:0]==16'hffff) range_error=1;
         if (phase==PTR_OFFSET && !mem_checked && past16(mem_alu_disp,pref32 ? 17'd4 : 17'd2)) range_error=1;
-        if (phase==RUN && stack_frame && !protected_leave && supported && frame_wraps) range_error=1;
+        if (phase==RUN && stack_frame && !protected_leave && !protected_enter && supported && frame_wraps) range_error=1;
         // ENTER checks the final allocated stack operand after the saved BP write.
-        if (phase==FRAME_SP && allocating_frame &&
+        if (phase==FRAME_SP && allocating_frame && !cr0[0] &&
             past16(stack_cursor[15:0],pref32 ? 17'd4 : 17'd2)) range_error=1;
         if ((int_push || iret_pop || call_push || (ret_pop && !(return_near && (stack_addr32 || (cr0[0] && code32))))) &&
             past16(frame_offset,{1'b0,stack_step})) range_error=1;
@@ -2052,8 +2062,8 @@ module pcp5_boot16 (
                         phase<=RET_IP;
                     end else if (stack_frame) begin
                         allocating_frame<=!op[0]; pref32<=wide; pending_ip<=n_ip;
-                        stack_cursor<=op[0] ? data_a+{16'd0,frame_bytes} : 32'(frame_slot-bytes[23:8]);
-                        saved<=op[0] ? mem_rdata : {data_b[31:16],frame_slot};
+                        stack_cursor<=op[0] ? data_a+{16'd0,frame_bytes} : frame_slot-{16'd0,bytes[23:8]};
+                        saved<=op[0] ? mem_rdata : frame_slot;
                         phase<=FRAME_SP;
                     end else if (all_stack) begin
                         stack_cursor<=stack_offset(data_a); pending_ip<=n_ip; all_wide<=wide;

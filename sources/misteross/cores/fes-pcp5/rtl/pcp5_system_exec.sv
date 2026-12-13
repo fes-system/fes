@@ -34,6 +34,7 @@ module pcp5_system_exec (
     // mem_fetch_hold marks a request whose owner still decodes from the
     // fetched head. speculative marks a fetch PC ahead of the committed one.
     output logic mem_valid, mem_write, mem_write_intent, mem_lock, mem_user, mem_fetch_hold, speculative,
+    output wire mem_probe,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
     output logic [6:0] mem_span,
@@ -266,7 +267,7 @@ module pcp5_system_exec (
     wire system_head = (fast_raw_count >= opcode_count &&
                         (string_head || opcode[7:1]==7'h56 || segment_stack_head || immediate_multiply_head || scalar_prefix_head ||
                          (opcode[7:2] inside {6'h39,6'h3b}) ||
-                         (opcode inside {8'h60,8'h61,8'h8c,8'h8e,8'h9a,8'h9c,8'h9d,8'hca,8'hcb,8'hcd,8'hcf,
+                         (opcode inside {8'h60,8'h61,8'h8c,8'h8e,8'h9a,8'h9c,8'h9d,8'hc8,8'hca,8'hcb,8'hcd,8'hcf,
                                          8'hd5,8'hd7,8'hea,8'hfa,8'hfb}))) ||
                        (fast_raw_count > opcode_count && (word_memory_alu_head || memory_stack_head ||
                         opcode[7:1]==7'h43 || opcode[7:2]==6'h38 ||
@@ -547,7 +548,7 @@ module pcp5_system_exec (
         .scalar_x87_active,.scalar_x87,.scalar_x87_base,.scalar_x87_span,.scalar_x87_limit_fault,
         .scalar_x87_done(flat_retire!=0),.scalar_x87_stopped(flat_stop),
         .scalar_x87_unavailable(flat_fp_unavailable),.scalar_x87_error(flat_fp_error_wait),.scalar_x87_memory(fp_mem_valid),
-        .mem_valid(boot_mem),.mem_write(boot_store),.mem_write_intent(boot_write_intent),.mem_lock,
+        .mem_valid(boot_mem),.mem_write(boot_store),.mem_write_intent(boot_write_intent),.mem_lock,.mem_probe,
         .mem_user(boot_mem_user),.mem_be(boot_be),.mem_span(boot_span),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
         .mem_ready(mem_late_ready),.mem_fault,.mem_rdata(mem_late_rdata),.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
         .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.handoff_next,.flat_pc(handoff_pc),
