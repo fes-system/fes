@@ -36,6 +36,11 @@ if ! command -v ffmpeg >/dev/null || ! command -v tesseract >/dev/null; then
   echo "DE25 restore capture requires ffmpeg and tesseract"
   exit 3
 fi
+if [ "${FES_DE25_COMPANION_BIOS:-0}" = 1 ] && [ "$KIT" != CBL ]; then
+  echo NOTSTARTED > "$D/verdict"
+  echo "The companion BIOS Windows check requires the CBL capture"
+  exit 3
+fi
 SOURCE_WORKTREE=; HOSTPID=; TMPDIR_PATH=
 CLAIMED=0; MUTATED=0
 # A claim that aborts before the kit-software install has changed nothing on
@@ -450,11 +455,25 @@ for i in "${!PKGS[@]}"; do
       timeout 1800 python3 "$MENU_SMOKE" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
   elif [[ "$CORE_ID" = fes.pc386 || "$CORE_ID" = fes.pcp5 ]]; then
-    OMP_THREAD_LIMIT=1 timeout --kill-after=15s 1200 python3 "$PC386_SMOKE" --api "http://$API" --fogcast "$PRIVATE_FOGCAST" \
-      --target-id "$TARGET_ID" --head "$HEAD" --package "$PKG" --slug "$SLUG" \
-      --drives "$PC386_DRIVES" --out "$OUT" --recordings "$D/out/recordings" \
-      $([ "$KIT" = D25 ] || printf -- '--kit %s' "$KIT") >"$SMOKE_LOG" 2>&1
-    SMOKE_RC=$?
+    if [ "${FES_DE25_COMPANION_BIOS:-0}" = 1 ]; then
+      CBL_SSH=$TMPDIR_PATH/cbl-ssh
+      printf '%s\n' '#!/bin/sh' 'exec /home/deano/lander-hilq/kits/kssh CBL "$@"' >"$CBL_SSH"
+      chmod 700 "$CBL_SSH"
+      OMP_THREAD_LIMIT=1 timeout --kill-after=90s 1500 python3 \
+        "$FES_SOURCE/sources/misteross/scripts/pc386_wfw_de25.py" --package "$PKG" \
+        --out "$OUT/private-wfw" --owner HILQ --kit-ssh "$CBL_SSH" \
+        --config "$SWAP_HOME/.config/fogcast/config.toml" >"$SMOKE_LOG" 2>&1
+      SMOKE_RC=$?
+      if [ -f "$OUT/private-wfw/result.json" ]; then
+        cp "$OUT/private-wfw/result.json" "$OUT/result.json"
+      fi
+    else
+      OMP_THREAD_LIMIT=1 timeout --kill-after=15s 1200 python3 "$PC386_SMOKE" --api "http://$API" --fogcast "$PRIVATE_FOGCAST" \
+        --target-id "$TARGET_ID" --head "$HEAD" --package "$PKG" --slug "$SLUG" \
+        --drives "$PC386_DRIVES" --out "$OUT" --recordings "$D/out/recordings" \
+        $([ "$KIT" = D25 ] || printf -- '--kit %s' "$KIT") >"$SMOKE_LOG" 2>&1
+      SMOKE_RC=$?
+    fi
   else
     C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$FES_SOURCE/scripts/de25_boot_screen.py" C_CONFORMANCE_TOOL="$FES_SOURCE/scripts/de25_conformance.py" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
       timeout 1800 python3 "$SMOKE_DRIVER" >"$SMOKE_LOG" 2>&1

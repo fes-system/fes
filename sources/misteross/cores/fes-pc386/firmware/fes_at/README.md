@@ -209,3 +209,11 @@ Manager frames without acknowledging a disk warning or handing execution
 back to the oracle. The private frames stay under the ignored simulation
 directory. This checks startup. Verifying 32-bit disk access in Control
 Panel and running the full kit workflow are separate checks.
+
+
+On CBL, set `FES_DE25_COMPANION_BIOS=1` for the managed DE25 runner with
+an exact-head sealed package and the local `wfw-msdos` drive. The test enters
+Setup over HDMI and launches Windows from MS-DOS. It uses the existing mouse,
+DOS session and Notepad checks, verifies the files after Stop and relaunch,
+and reads the active disk mode in Control Panel. Keep Windows frames and the
+private drive off the repository and out of uploaded evidence.

@@ -341,5 +341,14 @@ class KitGoalTest(unittest.TestCase):
                 kit.check_claim(status, 'D25', 'Claude-pc386')
 
 
+class DiskAccessDisplayTest(unittest.TestCase):
+    def test_reads_active_disk_access_separately_from_file_access(self):
+        from scripts.pc386_wfw_de25 import active_disk_mode
+
+        self.assertEqual(active_disk_mode("disk access: using bios\nfile access: 32-bit"), "BIOS")
+        self.assertEqual(active_disk_mode("disk access:\nusing 32-bit access\nfile access: 16-bit"), "32-bit")
+        self.assertEqual(active_disk_mode("disk access:\nfile access: 32-bit"), "unknown")
+
+
 if __name__ == '__main__':
     unittest.main()
