@@ -172,8 +172,7 @@ for path, row in config["peaks"].items():
             if (metadata.get("schema_version") == 1 and metadata.get("pid") == pid
                     and metadata.get("start_time") == start
                     and metadata.get("edition") == row["edition"]
-                    and metadata.get("class") in ("identity-probe", "measured-fit",
-                                                  "observed-growth", "full-pro", "full")
+                    and metadata.get("class") in __HOLDER_CLASSES__
                     and isinstance(measured, int) and not isinstance(measured, bool)
                     and 1 <= measured <= peak
                     and (metadata.get("class") not in ("full-pro", "full") or measured == peak)
@@ -205,7 +204,7 @@ print(json.dumps({"slots": {p: key(p) in held for p in config["slots"]},
                   "committed_kib": committed, "pool_cap_kib": config.get("pool_cap_kib"),
                   "host_reserve_kib": config.get("host_reserve_kib", 0),
                   "home": os.path.expanduser("~")}))
-"""
+""".replace("__HOLDER_CLASSES__", repr(quartus_workloads.HOLDER_CLASSES))
 
 
 def local_host() -> str:

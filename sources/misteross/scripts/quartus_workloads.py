@@ -25,6 +25,9 @@ IDENTITY_CLASS = "identity-probe"
 MEASURED_FIT_CLASS = "measured-fit"
 GROWN_CLASS = "observed-growth"
 DECLARED_CLASS = "declared"
+# Every class a live lease's holder record may carry. quartus_jobs' host probe
+# reads the same list, so host choice and admission charge a holder alike.
+HOLDER_CLASSES = (IDENTITY_CLASS, MEASURED_FIT_CLASS, GROWN_CLASS, DECLARED_CLASS, FULL_CLASS, "full")
 GIB_KIB = 1024 * 1024
 MEASUREMENT_LEDGER = b"sources/misteross/scripts/quartus-workload-measurements.toml"
 
@@ -180,7 +183,7 @@ def valid_holder_metadata(data: object, *, pid: int, start_time: str,
     if data.get("pid") != pid or not start_time or data.get("start_time") != start_time:
         return None
     job_class = data.get("class")
-    if job_class not in {IDENTITY_CLASS, MEASURED_FIT_CLASS, GROWN_CLASS, DECLARED_CLASS, FULL_CLASS, "full"}:
+    if job_class not in HOLDER_CLASSES:
         return None
     peak = data.get("reserved_peak_gib")
     if isinstance(peak, bool) or not isinstance(peak, int) or not 1 <= peak <= full_peak_gib:

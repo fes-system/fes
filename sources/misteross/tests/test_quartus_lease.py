@@ -1519,6 +1519,13 @@ class JobsTests(unittest.TestCase):
             stamp="20261209T000000Z", origin="https://github.com/fes-system/fes.git")
         self.assertNotIn("--peak-gib", script)
 
+    def test_the_host_probe_honours_every_holder_class(self):
+        # pick charges a live holder as admission does: a declared holder its
+        # declared peak, not the full peak.
+        self.assertNotIn("__HOLDER_CLASSES__", self.jobs.PROBE)
+        self.assertIn(repr(self.jobs.quartus_workloads.HOLDER_CLASSES), self.jobs.PROBE)
+        self.assertIn("declared", self.jobs.quartus_workloads.HOLDER_CLASSES)
+
     def test_cli_peak_gib_must_be_a_positive_whole_number(self):
         for text in ("0", "-2", "1.5", "lots"):
             with self.subTest(text=text), self.assertRaises(SystemExit), \
@@ -2053,6 +2060,24 @@ class JobsTests(unittest.TestCase):
         data = self.jobs.probe(host, "lite")
         self.assertNotIn("error", data, data)
         self.assertGreater(data["reserved_kib"], 8 * 1024 ** 2)
+
+    def test_probe_charges_a_declared_holder_its_declared_peak(self):
+        slot = self.pools["pro"][0]
+        holder = subprocess.Popen(["flock", slot, "sleep", "30"])
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.terminate)
+        deadline = time.monotonic() + 10
+        while not qt.flock_holders(slot) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(qt.flock_holders(slot), "the test holder did not acquire its slot")
+        Path(slot + ".quartus-job.json").write_text(json.dumps({
+            "schema_version": 1, "pid": holder.pid, "start_time": self.jobs._start_time(holder.pid),
+            "edition": "pro", "class": "declared", "reserved_peak_gib": 8,
+            "evidence": {"kind": "caller-declared", "declared_peak_gib": 8}}))
+
+        data = self.jobs.probe(self.jobs.local_host(), "pro")
+        self.assertNotIn("error", data, data)
+        self.assertEqual(data["committed_kib"], 8 * 1024 ** 2)
 
     def test_remote_waits_rather_than_dispatching_onto_a_host_without_memory(self):
         gib = 1024 ** 2
