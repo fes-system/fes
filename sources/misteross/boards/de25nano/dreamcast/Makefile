@@ -70,6 +70,11 @@ test-gdrom-mailbox:
 		fes_dreamcast_gdrom.sv fes_dreamcast_profile_m20k.sv sim/altsyncram.sv \
 		fes_dreamcast_aica_trace.sv fes_dreamcast_menu_controller.sv "$(abspath gdrom_mailbox_test.cpp)"
 	"$(BUILD)/gdrom-mailbox-m20k/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox-m20k/diagnostic.gdi"
+	$(VERILATOR) --assert --cc --exe --build -j 2 -Wall -DFES_DC_LEAN_TELEMETRY -DFES_DE25_GDROM_SNAPSHOT_M20K \
+		--top-module fes_dreamcast_gdrom --Mdir "$(BUILD)/gdrom-mailbox-lean" \
+		-CFLAGS "-UNDEBUG -DFES_DC_LEAN_TELEMETRY -I$(RUNTIME)/src" \
+		fes_dreamcast_gdrom.sv fes_dreamcast_menu_controller.sv "$(abspath gdrom_mailbox_test.cpp)"
+	"$(BUILD)/gdrom-mailbox-lean/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox-lean/diagnostic.gdi"
 
 
 test-aica-boot-io:

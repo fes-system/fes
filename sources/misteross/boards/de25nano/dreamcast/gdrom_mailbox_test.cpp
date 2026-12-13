@@ -347,6 +347,7 @@ public:
         check_word(true, 0x65, 0);
     }
 
+#ifndef FES_DC_LEAN_TELEMETRY
     void check_aica_trace() {
         assert(read(0x34) == 0 && read(0x38) == 0xa1ca0000);
         g2(0x00702c00, true, 0x301);
@@ -760,6 +761,79 @@ public:
         assert(read(0x34) >> 16 == 2);
     }
 
+#else
+    // The lean image keeps the 239-line control, its live status and three
+    // free-running counters. Every removed report reads as absent.
+    void check_lean_telemetry() {
+        auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
+        assert(word(0x99) == 0x4c544d31 && word(0xa0) == 0x56425431);
+        assert(word(0xa8) == 0 && word(0x8b) == 0 && read(0x34) == 0 && read(0x38) == 0);
+        dut_.trace_retired_pc = 0x8c00b9ac;
+        dut_.trace_bus_address = 0x0021a000;
+        dut_.trace_bus_flags = 0x03080181;
+        dut_.trace_c2dma[0] = 0x04400072;
+        g2(0x00702c00, true, 0x300);
+        assert(read(0x34) == 0 && read(0x38) == 0);
+        for (unsigned index = 0; index < 256; ++index) {
+            const bool kept = (index >= 0x90 && index <= 0x92) || index == 0x99 || index == 0xa0 ||
+                              index == 0xa1 || index == 0xa6 || (index >= 0xac && index <= 0xaf);
+            assert(kept || word(index) == 0);
+        }
+        dut_.trace_retired_pc = dut_.trace_bus_address = dut_.trace_bus_flags = dut_.trace_c2dma[0] = 0;
+
+        const uint32_t first = word(0x90), frames = word(0x91), scans = word(0x92);
+        dut_.trace_render = 1;
+        tick();
+        dut_.trace_render = 0x3e; // Only a render start counts a frame.
+        dut_.scanout_latch = 1;
+        tick();
+        tick();
+        dut_.trace_render = dut_.scanout_latch = 0;
+        assert(word(0x91) == frames + 1 && word(0x92) == scans + 2);
+        const uint32_t later = word(0x90);
+        assert(word(0x90) - later == 2 && later - first > 4); // One select and one read per sample.
+
+        dut_.aica_pc = 0x1234;
+        dut_.aica_mailbox = 0x89abcdef;
+        dut_.aica_fault_op = 0xe7f000f0;
+        dut_.aica_running = dut_.aica_fault = 1;
+        assert(word(0xac) == 0x1234 && word(0xad) == 0x89abcdef && word(0xae) == 3 && word(0xaf) == 0xe7f000f0);
+        dut_.aica_pc = dut_.aica_mailbox = dut_.aica_fault_op = dut_.aica_running = dut_.aica_fault = 0;
+
+        // The mode commands read live status: running in bit 7, enable in bit 6.
+        assert(word(0xa1) == 0x80 && word(0xa6) == 2);
+        write(0x30, 0x56494401);
+        assert(word(0xa6) == 2); // Live writes are ignored.
+        dut_.running = 0;
+        tick();
+        assert(word(0xa1) == 0 && word(0x90) == 0 && word(0x91) == 0 && word(0x92) == 0);
+        dut_.host_byteenable = 1;
+        write(0x30, 0x56494401);
+        dut_.host_byteenable = 15;
+        assert(word(0xa6) == 2);
+        write(0x30, 0x56494401);
+        assert(word(0xa6) == 0x11 && word(0xa1) == 0x40 && dut_.scanout_239_enable);
+        write(0x30, 0x56494400);
+        assert(word(0xa6) == 0 && !dut_.scanout_239_enable);
+        write(0x30, 0x56494402);
+        write(0x30, 0x56494403); // Reserved command does not change policy.
+        assert(word(0xa6) == 2);
+        dut_.trace_fb_control = 5;
+        dut_.trace_fb_size = 0x1413b53f; // 238 lines do not arm the 239-line path.
+        dut_.running = 1;
+        tick();
+        assert(word(0xa6) == 2 && word(0xa1) == 0x80 && !dut_.scanout_239_enable);
+        dut_.trace_fb_size = 0x1413b93f;
+        tick();
+        assert(word(0xa6) == 0x12 && word(0xa1) == 0xc0 && dut_.scanout_239_enable);
+        dut_.trace_fb_size = 0x1413bd3f; // A switch back to 240 lines disarms the gate.
+        tick();
+        assert(word(0xa6) == 2 && !dut_.scanout_239_enable);
+        dut_.trace_fb_control = dut_.trace_fb_size = 0;
+        tick();
+    }
+#endif
+
     void check_menu_controller() {
         maple_request(0x00002001, true, 1);
         assert(!dut_.maple_rx_valid);
@@ -923,6 +997,12 @@ int main(int argc, char** argv) {
         native.mount(argv[1]);
         native.check_native_aica();
     }
+#ifdef FES_DC_LEAN_TELEMETRY
+    {
+        Test lean;
+        lean.check_lean_telemetry();
+    }
+#else
     test.check_aica_trace();
     test.check_c2_trace();
     test.check_frame_profile();
@@ -940,6 +1020,7 @@ int main(int argc, char** argv) {
         boot.check_boot_video();
         boot.check_on_demand_scanout();
     }
+#endif
     test.check_menu_controller();
     const std::array<uint8_t, 12> read_sectors{0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 2};
     for (bool dma : {false, true}) {
@@ -964,5 +1045,9 @@ int main(int argc, char** argv) {
         }
         assert(test.access(0x9c, 1) == 0x40);
     }
+#ifdef FES_DC_LEAN_TELEMETRY
+    std::puts("PASS Dreamcast lean-telemetry HPS GDI PIO and DMA sector reads with reset-and-retry");
+#else
     std::puts("PASS Dreamcast HPS GDI PIO and DMA sector reads with reset-and-retry");
+#endif
 }

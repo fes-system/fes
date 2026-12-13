@@ -759,6 +759,36 @@ DMA, read replies, or full instruction stall time. Synthetic packet tests
 do not establish the causes of the gap in a live game.
 
 
+### Lean telemetry fit
+
+`managed.py build --wet-wip-profile de25-wet-wip-v1 --lean-telemetry` (with or
+without `--holly-city`) defines `FES_DC_LEAN_TELEMETRY` for the GD-ROM endpoint.
+It is an area measurement, not a product: the build stops after `timing.json`
+with no fitted review, signoff or package, because those reviews name the
+removed capture registers. Without the flag the profile is unchanged.
+
+The lean endpoint keeps the PIO/DMA transport, the menu controller, the
+239-line control (`0xa0`, `0xa1`, `0xa6`) and the AICA status words
+(`0xac`–`0xaf`). It removes the PRF1 frame profile, the TAT1 bank trace, their
+18 RAM banks, the VBT1 history and snapshot, the C2D1 snapshot and the AICA
+reset trace. Offsets `0x34` and `0x38` and every removed selector read zero.
+
+Selector `0x99` reads `LTM1` (`0x4c544d31`) in place of `PRF1`. `0xa1` is then
+live status: bit 7 is the running guest and bit 6 the 239-line enable. Three
+live words remain for frame rates:
+
+| Selector | Value |
+| --- | --- |
+| `0x90` | Holly clock ticks at 100 MHz while the guest runs |
+| `0x91` | Accepted render starts |
+| `0x92` | HDMI source acquisitions |
+
+`gdrom-hps --fps` samples them once a second for 60 seconds and prints both
+rates. On an LTM1 bitstream `--frame-profile`, `--ta-bank-trace` and
+`--video-boot-report` say the report is not in this bitstream and exit zero.
+`--boot-trace` prints one `BOOT_AICA_TRACE` line when `0x38` has no `0xa1ca`
+identifier.
+
 ### Cube frame profiling
 
 On the leased kit, run `gdrom-hps --frame-profile` alongside the media service
