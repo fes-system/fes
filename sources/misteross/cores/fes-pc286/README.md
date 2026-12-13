@@ -700,6 +700,13 @@ CheckIt 2.1 uses this pattern during its hardware scan. The clock
 handler allows a pending IRQ0 to run while keeping the tick access
 itself atomic. IRET restores the caller's IF.
 
+Civilization sets the BIOS diskette motor timeout at 0040:0040h to 1
+and waits for the value to change during its opening animation. As in
+the [IBM AT timer handler](https://github.com/Gawlas/IBM-PC-BIOS/blob/master/IBM%20PC%20AT/AT%20BIOS%20V3/BIOS2.ASM#L2296-L2310),
+IRQ0 decrements this byte on every tick, including 00h to FFh. On expiry
+it clears the four motor bits before calling INT 1Ch. The guest tests
+the countdown even on an ATA boot with no floppy controller present.
+
 Through INT 13h the guest writes two sectors from an odd address
 into the unused gap before the partition, then reads them back into a
 different buffer. The bench checks the 512 PIO writes, all 128 backing
@@ -1171,7 +1178,12 @@ exit code 0. Failure returns 1 and identifies the stage.
 3. Call INT 1Ah with AX=B001h, CX=4D52h, DX=4349h and CF clear.
    Check for carry set and the three registers unchanged. Then poll
    INT 1Ah with interrupts disabled. Check that the BIOS tick advances
-   within 8,192 calls and each call restores IF clear.
+   within 8,192 calls and each call restores IF clear. Set the diskette
+   motor timeout at 0040:0040h to 2. On three successive IRQ0 ticks check
+   for 1, 0 and FFh. The four motor bits in 0040:003Fh must clear on
+   expiry, preserving the upper nibble and the status byte at 0040:0041h.
+   The test restores the original bytes. Run it with the diskette drive
+   idle.
 
 ##### XMS286
 

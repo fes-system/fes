@@ -557,6 +557,13 @@ timer_irq:
     movw %ax, 0x6e
     incb 0x70
 .Lclock_callback:
+    /* AT software also uses the BDA diskette motor timeout as a delay.
+     * Its eight-bit count wraps. Expiry clears the four running bits
+     * before INT 1Ch, even without a diskette controller. */
+    decb 0x40
+    jnz .Lclock_to_user
+    andb $0xf0, 0x3f
+.Lclock_to_user:
     popw %ds
     int $0x1c
     movb $0x20, %al

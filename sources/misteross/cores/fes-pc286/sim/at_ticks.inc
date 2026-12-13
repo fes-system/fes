@@ -36,4 +36,46 @@
     jnz .Ltick_wait
     jmp fail
 .Ltick_advanced:
+    /* AT software can time a delay by polling the diskette motor
+     * timeout. Check three consecutive IRQ0 ticks and restore the
+     * BDA bytes even on failure. A word decrement would also corrupt
+     * the adjacent diskette status byte on wraparound. */
+    pushw %es
+    movw $0x40, %ax
+    movw %ax, %es
+    pushw %es:0x3f
+    movb %es:0x41, %dh
+    movw $0x02a7, %es:0x3f
+    call .Lmotor_tick
+    jne .Lmotor_done
+    cmpw $0x01a7, %es:0x3f
+    jne .Lmotor_done
+    call .Lmotor_tick
+    jne .Lmotor_done
+    cmpw $0x00a0, %es:0x3f
+    jne .Lmotor_done
+    call .Lmotor_tick
+    jne .Lmotor_done
+    cmpw $0xffa0, %es:0x3f
+    jne .Lmotor_done
+    cmpb %dh, %es:0x41
+.Lmotor_done:
+    /* Preserve ZF from the last check while restoring the test bytes. */
+    movb %dh, %es:0x41
+    popw %es:0x3f
+    popw %es
+    jne fail
     sti
+    jmp .Lmotor_pass
+.Lmotor_tick:
+    /* Return ZF set only if we saw the next tick within 65,536 polls. */
+    movw %es:0x6c, %ax
+    incw %ax
+    xorw %cx, %cx
+    sti
+.Lmotor_poll:
+    cmpw %ax, %es:0x6c
+    loopne .Lmotor_poll
+    cli
+    ret
+.Lmotor_pass:
