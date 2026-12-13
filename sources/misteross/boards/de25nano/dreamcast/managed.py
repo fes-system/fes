@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 import build as dreamcast
 
 from boards.de25nano.package.core_package import encode_manifest  # noqa: E402
-from boards.de25nano.dreamcast import audio, holly_city, signoff  # noqa: E402
+from boards.de25nano.dreamcast import audio, holly_city, shell_latency, signoff  # noqa: E402
 from boards.de25nano.package.export_core_package import (  # noqa: E402
     build_identity, encode_build_record, export_package,
 )
@@ -124,10 +124,13 @@ HPS_READ_FIFO_SOURCE_HASHES = {
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
                  wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
                  mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False, aica_live_trace_ram=False,
-                 wet_wip_profile=None, pfg_native_identity=None, city_renderer=False, city_preserve_ta_reset=False):
+                 wet_wip_profile=None, pfg_native_identity=None, city_renderer=False, city_preserve_ta_reset=False,
+                 shell_latency_0=False):
     validate_wet_wip_profile(wet_wip_profile, seed, locals())
     if city_renderer and wet_wip_profile is None:
         raise ValueError("City Escape source record requires the wet profile")
+    if shell_latency_0 and wet_wip_profile is None:
+        raise ValueError("Shell latency 0 requires the fixed wet WIP profile")
     if city_preserve_ta_reset and not city_renderer:
         raise ValueError("TA reset preservation requires the City renderer")
     if (pfg_native_identity is not None and not isinstance(pfg_native_identity, str) or
@@ -255,6 +258,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         fields["parameters"]["optimization_technique"] = signoff.WET_OPTIMIZATION_TECHNIQUE
         fields["parameters"]["dreamcast_hps_io_compatibility"] = signoff.wet_hps_compat.POLICY
         fields["parameters"][DREAMCAST_WET_REVIEW_ROLE_KEY] = DREAMCAST_WET_REVIEW_ROLE_V1
+    if shell_latency_0:
+        fields["parameters"][shell_latency.KEY] = shell_latency.POLICY
     return encode_build_record(with_identities(fields, root=ROOT, policy=DESIGN_V2))
 
 
@@ -298,14 +303,20 @@ def response_fifo_storage(scanout, directory, *, apply=False):
 
 def hps_read_fifo_storage(scanout, directory, *, apply=False):
     project = directory / "project"
-    wrapper = checked_file(project, HPS_READ_FIFO_WRAPPER)
     original_path = checked_file(directory, "dreamcast-hps-read-fifo-original.v")
+    wrapper_name, pins = HPS_READ_FIFO_WRAPPER, HPS_READ_FIFO_SOURCE_HASHES
+    if shell_latency.selected(json.loads(checked_file(directory, "inputs.json").read_text())["dreamcast"]):
+        # Platform Designer renames the latency-0 sources. Find them by
+        # instance and hold them to that variant's own recorded pins.
+        wrapper_name, pins = shell_latency.read_fifo_pins(
+            project, lambda name: (checked_file(project, name) if apply else original_path).read_bytes())
+    wrapper = checked_file(project, wrapper_name)
     original = (wrapper if apply else original_path).read_bytes()
     # The generated parents select the registered 441-bit, 16-entry read
     # queue. Change only the inner FIFO parameter to leave the AXI NI's
     # separate R-channel logic and write queue on their existing paths.
-    for path, digest in HPS_READ_FIFO_SOURCE_HASHES.items():
-        source = original if path == HPS_READ_FIFO_WRAPPER else checked_file(project, path).read_bytes()
+    for path, digest in pins.items():
+        source = original if path == wrapper_name else checked_file(project, path).read_bytes()
         if hashlib.sha256(source).hexdigest() != digest:
             raise ValueError(f"Dreamcast HPS read FIFO generated source differs: {path}")
     derived = scanout.replace_once(original.decode(), ".USE_MEMORY_BLOCKS   (USE_MEMORY_BLOCKS),",
@@ -314,7 +325,7 @@ def hps_read_fifo_storage(scanout, directory, *, apply=False):
     generation = json.loads(generation_path.read_text())
     key = "dreamcast_hps_read_fifo"
     receipt = {"policy": HPS_READ_FIFO_POLICY, "instance": "read_rsp_fifo.my_altera_avalon_sc_fifo_rd",
-               "path": HPS_READ_FIFO_WRAPPER, "source_sha256": HPS_READ_FIFO_SOURCE_HASHES,
+               "path": wrapper_name, "source_sha256": pins,
                "compiled_sha256": hashlib.sha256(derived).hexdigest()}
     if apply:
         if key in generation:
@@ -840,8 +851,10 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
             mmu_cam_m20k=False, icache_validity_tdp=False, icache_validity_build_id=None, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False,
             holly_gouraud_build_id=None, gdrom_copy_publish_storage=False, gdrom_copy_publish_build_id=None,
             aica_live_trace_ram=False, aica_live_trace_build_id=None, wet_wip_profile=None, city_renderer=False,
-            city_preserve_ta_reset=False):
+            city_preserve_ta_reset=False, shell_latency_0=False):
     validate_wet_wip_profile(wet_wip_profile, seed, locals(), package=package_build_id is not None)
+    if shell_latency_0 and wet_wip_profile is None:
+        raise ValueError("Shell latency 0 requires the fixed wet WIP profile")
     if city_preserve_ta_reset and not city_renderer:
         raise ValueError("TA reset preservation requires the City renderer")
     if city_renderer and (wet_wip_profile is None or package_build_id is not None):
@@ -898,6 +911,10 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         data = json.loads(inputs_path.read_bytes())
         data[holly_city.TA_RESET_KEY] = holly_city.TA_RESET_POLICY
         inputs_path.write_text(json.dumps(data, indent=2) + "\n")
+    if shell_latency_0:
+        data = json.loads(inputs_path.read_bytes())
+        data[shell_latency.KEY] = shell_latency.POLICY
+        inputs_path.write_text(json.dumps(data, indent=2) + "\n")
     inputs = inputs_path.read_bytes()
     build_id = (package_build_id or icache_validity_build_id or gapc_build_id or
                 holly_gouraud_build_id or gdrom_copy_publish_build_id or aica_live_trace_build_id or
@@ -921,6 +938,11 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     top = scanout.replace_once(top_path.read_text(), "//`define ENABLE_LPDDR4B", "`define ENABLE_LPDDR4B")
     if gdrom:
         top = integrate_gdrom(scanout, hps, project, top, media)
+    integration = project / "integrate-mailbox.tcl"
+    if shell_latency_0:
+        integration.write_text(shell_latency.stage(
+            integration.read_text(), "save_system " + hps.tcl_word(project / "qsys_top.qsys") + "\n"))
+    shell_latency.verify_staged(integration.read_text(), chosen=shell_latency_0)
     video = {}
     if live_video:
         video = {
@@ -1049,6 +1071,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         if city_preserve_ta_reset:
             receipt["dreamcast"][city.TA_RESET_KEY] = city.TA_RESET_POLICY
         receipt["dreamcast"]["city_viewport_sha256"] = hps.digest(project / city.VIEWPORT)
+    if shell_latency_0:
+        receipt["dreamcast"][shell_latency.KEY] = shell_latency.POLICY
     if mmu_cam_m20k:
         receipt["dreamcast"]["sh4_mmu_cam_storage"] = dreamcast.MMU_CAM_POLICY
     if icache_validity_tdp:
@@ -1248,6 +1272,9 @@ def verify_wet_wip_inputs(project, fields):
             inputs["scanout"].get("build_id") != identity or
             re.findall(r"^set_instance_parameter_value fes_scanout BUILD_ID (\S+)$", tcl, re.M) != ["0x" + identity]):
         raise ValueError("wrong fixed wet WIP profile staging identity")
+    if receipt.get(shell_latency.KEY) != fields["parameters"].get(shell_latency.KEY):
+        raise ValueError("Dreamcast shell latency staging differs from the build record")
+    shell_latency.verify_staged(tcl, chosen=shell_latency.selected(receipt))
     wet_audio_locations((project / "golden_top.qsf").read_text(), staged=True)
     trace = dreamcast.aica_live_trace
     verify_aica_live_trace_inputs(project, fields)
@@ -1259,8 +1286,11 @@ def build(args, scanout, archive, output):
     wet = wet_wip_profile is not None
     city_renderer = getattr(args, "holly_city", False)
     city_preserve_ta_reset = getattr(args, "city_preserve_ta_reset", False)
+    shell_latency_0 = getattr(args, "shell_latency_0", False)
     if city_renderer and not wet:
         raise ValueError("City Escape compilation requires the fixed wet WIP profile")
+    if shell_latency_0 and not wet:
+        raise ValueError("Shell latency 0 requires the fixed wet WIP profile")
     if wet:
         validate_wet_wip_profile(wet_wip_profile, args.seed, vars(args), action=args.action, package=args.package)
     aica_live_trace_ram = getattr(args, "aica_live_trace_ram", False)
@@ -1316,7 +1346,7 @@ def build(args, scanout, archive, output):
                               holly_gouraud_reciprocal=holly_gouraud_reciprocal, gdrom_copy_publish_storage=gdrom_copy_publish_storage,
                               aica_live_trace_ram=aica_live_trace_ram, wet_wip_profile=wet_wip_profile,
                               pfg_native_identity=pfg_native_identity, city_renderer=city_renderer,
-                              city_preserve_ta_reset=city_preserve_ta_reset)
+                              city_preserve_ta_reset=city_preserve_ta_reset, shell_latency_0=shell_latency_0)
         record = build_record(*record_args, **record_options)
         with menu.controlled_environment(env):
             identity = build_identity(record)
@@ -1338,7 +1368,7 @@ def build(args, scanout, archive, output):
                 aica_live_trace_ram=aica_live_trace_ram,
                 aica_live_trace_build_id=identity if aica_live_trace_ram else None,
                 wet_wip_profile=wet_wip_profile, city_renderer=city_renderer,
-                city_preserve_ta_reset=city_preserve_ta_reset)
+                city_preserve_ta_reset=city_preserve_ta_reset, shell_latency_0=shell_latency_0)
             fields = json.loads(record)
             if wet_wip_profile is not None:
                 verify_wet_wip_inputs(local.parent, fields)
@@ -1376,6 +1406,15 @@ def build(args, scanout, archive, output):
                              extra_reset_sdcs=RESET_SDCS, **managed_clock_options)
             if wet_wip_profile is not None:
                 verify_wet_wip_inputs(local.parent, fields)
+            if shell_latency_0:
+                # Before the FIFO recipes: they follow the regenerated interconnect.
+                shell_interconnects = shell_latency.verify_generated(local.parent)
+                generation_path = selected / "combined/hps/generation.json"
+                generation = json.loads(generation_path.read_text())
+                if shell_latency.KEY in generation:
+                    raise ValueError("Dreamcast shell latency already recorded")
+                generation[shell_latency.KEY] = shell_interconnects
+                generation_path.write_text(json.dumps(generation, indent=2, sort_keys=True) + "\n")
             verify_mmu_cam_inputs(local.parent, fields)
             if icache_validity_tdp:
                 verify_icache_validity_inputs(local.parent, fields, staged_qsf=staged_qsf)
@@ -1411,6 +1450,8 @@ def build(args, scanout, archive, output):
                 hps.run_logged([synthesis, "golden_top"], local.parent, output / "synthesis.log")
                 if wet_wip_profile is not None:
                     verify_wet_wip_inputs(local.parent, fields)
+                if shell_latency_0 and shell_latency.verify_generated(local.parent) != shell_interconnects:
+                    raise ValueError("Dreamcast shell latency interconnects changed during synthesis")
                 verify_mmu_cam_inputs(local.parent, fields)
                 if aica_live_trace_ram and verify_aica_live_trace_inputs(
                         local.parent, fields, staged_qsf=staged_qsf, previous_qsf=presyn_qsf,
@@ -1455,6 +1496,7 @@ def build(args, scanout, archive, output):
                     **({"mmu_cam_input_sha256": mmu_cam_sha} if args.mmu_cam_m20k else {}),
                     **({holly_city.KEY: holly_city.POLICY, "city_fp_generated_sha256": city_ip}
                        if city_renderer else {}),
+                    **({shell_latency.KEY: shell_interconnects} if shell_latency_0 else {}),
                     **({**dreamcast.icache_validity_record(icache_sha),
                         "icache_validity_input_sha256": icache_sha,
                         "icache_validity_build_id": identity,
@@ -1504,6 +1546,11 @@ def build(args, scanout, archive, output):
                 raise ValueError("Holly reciprocal inputs changed during fitting")
             for storage in generated_fifos:
                 storage(scanout, selected / "combined/hps")
+            if shell_latency_0 and (
+                    shell_latency.verify_generated(local.parent) != shell_interconnects or
+                    json.loads((selected / "combined/hps/generation.json").read_text()).get(shell_latency.KEY)
+                    != shell_interconnects):
+                raise ValueError("Dreamcast shell latency interconnects changed during fitting")
             if args.gdrom:
                 verify_gdrom_route(local.parent, hps)
             timing_path = output / "timing.json"
@@ -1518,6 +1565,13 @@ def build(args, scanout, archive, output):
             if args.package and not timing["all_reported_timing_pass"]:
                 raise ValueError("managed Dreamcast timing did not meet the clock targets; retained timing.json")
             if not args.package:
+                return
+            if shell_latency_0:
+                # The fit, its reports and timing.json are the measurement. The
+                # fitted wet reviews were authored against the latency-4 shell,
+                # so this variant is not offered to them and is never sealed.
+                print("Dreamcast shell latency 0 is a measurement variant: fit and timing.json retained, "
+                      "no fitted review, seal or package", flush=True)
                 return
             review = menu.async_inputs.collect(selected, tools["quartus"].with_name("quartus_sta"), vendor_archive=archive)
             signoff.collect(selected, review, tools["quartus"].with_name("quartus_sta"))
@@ -1544,6 +1598,9 @@ def build(args, scanout, archive, output):
 
 def package_manifest(record, payload, *, wip, live_video, timing=None):
     fields = json.loads(record)
+    if shell_latency.KEY in fields["parameters"]:
+        # Before wet admission: no fitted review of the latency-4 shell admits this one.
+        raise ValueError("Shell latency 0 measurement records cannot export a package")
     wet = signoff.record_wet_profile(fields)
     if wet:
         signoff.require_wet_admission(fields, timing, payload, wip=wip, live_video=live_video)
@@ -1611,8 +1668,12 @@ def parse_args(argv=None):
                         help="Select the City Escape renderer in the fixed wet profile")
     parser.add_argument("--city-preserve-ta-reset", action="store_true",
                         help="Measure the one-bit PVR TA reset preservation assignment")
+    parser.add_argument("--shell-latency-0", action="store_true",
+                        help="Measure qsys_top without interconnect pipeline stages; fitted but never sealed or packaged")
     args = parser.parse_args(argv)
     wet = args.wet_wip_profile is not None
+    if args.shell_latency_0 and not wet:
+        parser.error("--shell-latency-0 requires --wet-wip-profile")
     if args.city_preserve_ta_reset and not args.holly_city:
         parser.error("--city-preserve-ta-reset requires --holly-city")
     if args.holly_city and not wet:
@@ -1689,7 +1750,8 @@ def main():
                 aica_live_trace_ram=args.aica_live_trace_ram,
                 wet_wip_profile=args.wet_wip_profile,
                 **({"city_renderer": True} if args.holly_city else {}),
-                **({"city_preserve_ta_reset": True} if args.city_preserve_ta_reset else {}))
+                **({"city_preserve_ta_reset": True} if args.city_preserve_ta_reset else {}),
+                **({"shell_latency_0": True} if args.shell_latency_0 else {}))
 
 
 if __name__ == "__main__":

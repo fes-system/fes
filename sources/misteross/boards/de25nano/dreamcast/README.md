@@ -98,6 +98,17 @@ package review. Export requires the fitted source inventory, generated DSP IP, o
 Add `--city-preserve-ta-reset` to stage the separate experiment on TA reset bit 0. Its two
 Quartus settings are tied to the build record. A fitted run is needed to verify their effect.
 
+Add `--shell-latency-0` to any wet profile action to measure the shell without Platform
+Designer's interconnect pipeline stages. It sets `qsys_mm.maxAdditionalLatency` to 0 on
+`qsys_top`, as the window profile does, and the generated system is refused unless every
+`qsys_top` connection carries 0 and neither interconnect has a pipeline stage. The setting was
+scoped to the window profile on 22 Nov 2026
+([method](../../../../../docs/validation/2026-11-22-de25-window-latency/method.md)), so this is a
+measurement only: `build` stops after the fit and its timing check, runs no fitted review and
+exports no package. Platform Designer renames the regenerated sources. The first generation
+stops at the HPS read-response FIFO and prints the four new paths and digests; review them and
+record them as `HPS_READ_FIFO_SOURCE_HASHES` in `shell_latency.py` before the next run.
+
 The City sampler keeps raw four-tap reuse for direct and VQ textures.
 Indexed and YUV422 requests use the full conversion path because a cached
 halfword alone lacks the palette lane or the neighbouring chroma sample.
