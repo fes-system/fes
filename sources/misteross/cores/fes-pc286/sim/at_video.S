@@ -4,6 +4,46 @@
 .code16
 .arch i286
 start:
+    /* DOS calls these services even when the BDA lists no ports. */
+    movw $0x00a3, %ax
+    movw $3, %dx
+    int $0x14
+    cmpw $0x80a3, %ax
+    jne fail
+    movw $0x0155, %ax
+    movw $2, %dx
+    int $0x17
+    cmpw $0x0155, %ax
+    jne fail
+    movb $2, %ah
+    int $0x17
+    cmpw $0x0155, %ax
+    jne fail
+    movw $0x92f4, %ax
+    int $0x16
+    cmpw $0x92f4, %ax
+    jne fail
+    movb $0xa2, %ah
+    int $0x16
+    cmpw $0xa2f4, %ax
+    jne fail
+    /* DOS Shell offers an optional resident hook on entry and exit.
+     * With no hook, neither call may return the 4D4Bh signature. */
+    movw $0x55fe, %ax
+    xorw %dx, %dx
+    int $0x16
+    cmpw $0x55fe, %ax
+    jne fail
+    movw $0xffff, %dx
+    int $0x16
+    cmpw $0x55fe, %ax
+    jne fail
+    /* Norton probes the Compaq speed extension with AL=FFh. */
+    movw $0xf1ff, %ax
+    int $0x16
+    cmpw $0xf1ff, %ax
+    jne fail
+    .include "at_ticks.inc"
     .include "at_write.inc"
     /* Read the installed size through INT 15h and write an inverted
      * BIOS data word to its high alias. Only the HMA may change. */
@@ -16,6 +56,14 @@ start:
     pushw %ds
     xorw %ax, %ax
     movw %ax, %ds
+    /* A20 probes compare the #UD/#NM vectors with their HMA aliases.
+     * The AT must install handlers before any memory manager starts. */
+    movw 0x18, %bx
+    orw 0x1a, %bx
+    jz fail
+    movw 0x1c, %bx
+    orw 0x1e, %bx
+    jz fail
     decw %ax
     movw %ax, %es
     movw 0x413, %bx
@@ -105,6 +153,30 @@ start:
     sti
     movw $0x0013, %ax
     int $0x10
+    /* Civilization programs the VGA DAC with REP OUTSB. Write two
+     * unused entries and read back all six components with REP INSB. */
+    cld
+    pushw %cs
+    popw %es
+    movw $0x3c8, %dx
+    movb $0x7d, %al
+    outb %al, %dx
+    incw %dx
+    movw $(0x100 + palette - start), %si
+    movw $6, %cx
+    rep outsb
+    movw $0x3c7, %dx
+    movb $0x7d, %al
+    outb %al, %dx
+    movw $0x3c9, %dx
+    movw $(0x100 + readback - start), %di
+    movw $6, %cx
+    rep insb
+    movw $(0x100 + palette - start), %si
+    movw $(0x100 + readback - start), %di
+    movw $6, %cx
+    repe cmpsb
+    jne fail
     /* Reload PIT2 without touching its mode, then use both speaker paths. */
     movb $60, %al
     outb %al, $0x42
@@ -184,3 +256,7 @@ move_down:
     .word 1, 0x0003, 0x9311, 0
     .word 1, 0x0415, 0x9310, 0
     .zero 16
+palette:
+    .byte 1, 7, 31, 63, 42, 16
+readback:
+    .zero 6

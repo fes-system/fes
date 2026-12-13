@@ -2,6 +2,7 @@
 #include "Vfes_286.h"
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
@@ -73,12 +74,17 @@ void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al,
     BeginRegisters(dut, replay, cs, ip, {al, cx}, flags, 0, 0, 0);
 }
 
-enum class Suite { Basic, MovSample, MovFull, MovImmediate, Ports, PortSample, Branches, BranchSample };
+enum class Suite {
+    Basic, MovSample, MovFull, MovImmediate, Ports, PortSample,
+    Branches, BranchSample, DosOps, DosSample
+};
 
 void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) {
     const bool full_registers = suite != Suite::Basic;
     const bool port_suite = suite == Suite::Ports || suite == Suite::PortSample;
     const bool branch_suite = suite == Suite::Branches || suite == Suite::BranchSample;
+    const bool dos_suite = suite == Suite::DosOps || suite == Suite::DosSample;
+    std::array<unsigned, 256> dos{};
     std::ifstream input(path);
     Require(input.good(), "cannot open capture table: " + path);
     unsigned nops = 0, loops = 0, reads = 0, writes = 0, jnes = 0, jes = 0, unary_words = 0, compares = 0;
@@ -99,7 +105,9 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
         Require(bool(row >> std::hex >> opcode >> std::dec >> index >> hash >> std::hex >> cs >> ip),
                 "bad capture row");
         if (full_registers) {
-            if (branch_suite)
+            if (dos_suite)
+                Require(opcode < dos.size(), "invalid DOS opcode");
+            else if (branch_suite)
                 Require((opcode >= 0x70 && opcode <= 0x7f && opcode != 0x74 && opcode != 0x75) ||
                         opcode == 0xe0 || opcode == 0xe1 || opcode == 0xe3, "expected held-out branch");
             else if (port_suite)
@@ -166,7 +174,8 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
                     Require(dut.register_image[i] == (expected[2*i] | (expected[2*i+1] << 16)),
                             label + ": final registers");
             constexpr unsigned status_flags = 0x08d5; // OF, SF, ZF, AF, PF, CF
-            Require(((dut.flags ^ final_flags) & status_flags) == 0, label + ": final status flags");
+            const unsigned mask = dos_suite ? 0xffff : status_flags;
+            Require(((dut.flags ^ final_flags) & mask) == 0, label + ": final flags");
             if (!extra_idle.empty()) {
                 ++idle_only;
                 throw std::runtime_error(std::exchange(extra_idle, "") + ": one extra Ti before Ts, remainder matched");
@@ -179,7 +188,8 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
             std::cerr << "opcode " << std::hex << opcode << std::dec << " " << error.what() << '\n';
         }
         ++cases;
-        if (branch_suite) ++branches[opcode];
+        if (dos_suite) ++dos[opcode];
+        else if (branch_suite) ++branches[opcode];
         else if (port_suite) ++ports[opcode - 0xe4];
         else if (suite == Suite::MovImmediate) ++immediate[opcode - 0xb8];
         else if (full_registers) ++moves[opcode - 0x88];
@@ -199,7 +209,31 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
         else if (opcode < 0x40 && (opcode & 7) == 4) ++accumulator[opcode >> 3];
         else throw std::runtime_error("unknown capture opcode");
     }
-    if (branch_suite) {
+    if (dos_suite) {
+        std::array<unsigned, 256> expected{};
+        const auto count = [suite](unsigned sample, unsigned full) { return suite == Suite::DosSample ? sample : full; };
+        for (unsigned op : {0x27,0x2f,0x37,0x3f}) expected[op] = count(10, 5000);
+        expected[0x60] = count(3, 4853);
+        expected[0x61] = count(3, 4831);
+        expected[0x69] = count(8, 3950);
+        expected[0x6b] = count(8, 3946);
+        expected[0x6c] = count(14, 1652);
+        expected[0x6d] = count(14, 1559);
+        expected[0x6e] = count(14, 1652);
+        expected[0x6f] = count(14, 1563);
+        expected[0x9b] = count(1, 5000);
+        expected[0x9c] = count(2, 4847);
+        expected[0x9d] = count(2, 4850);
+        expected[0xc8] = count(16, 3959);
+        expected[0xc9] = count(2, 3769);
+        expected[0xd4] = count(5, 4834);
+        expected[0xd5] = count(6, 4845);
+        expected[0xd7] = count(10, 4379);
+        expected[0xd8] = count(8, 3927);
+        expected[0xf6] = count(32, 11391);
+        expected[0xf7] = count(32, 11100);
+        Require(dos == expected, "missing or extra DOS opcode captures");
+    } else if (branch_suite) {
         const auto count = [suite](unsigned full) { return suite == Suite::BranchSample ? 2u : full; };
         for (unsigned i = 0x70; i <= 0x7f; ++i)
             Require(branches[i] == (i == 0x74 || i == 0x75 ? 0u : count(5000)), "missing or extra Jcc captures");
@@ -858,6 +892,97 @@ void QueuedMoves(Vfes_286 &dut) {
     std::cout << "PC286 native: " << runs << " queued MOV alignment, READY and HOLD cases PASS\n";
 }
 
+// A retiring MOV must release the operand latch before XLAT reads it.
+// Check offset wrap, unsigned AL, a CS table and a return to DS:FFFF.
+void QueuedXlat(Vfes_286 &dut) {
+    constexpr uint8_t body[]{
+        0x88,0x16,0x01,0x00,      // MOV [0001h],DL
+        0xd7,                     // XLAT, FF80h + 81h
+        0x2e,0xd7,                // CS:XLAT, FF80h + FEh
+        0xd7,                     // XLAT, FF80h + 7Fh
+        0xf4
+    };
+    constexpr unsigned addresses[]{0x2001,0x2001,0x7e,0x11fff};
+    Memory mem;
+    mem.bytes[0x7e] = 0x7f;
+    mem.bytes[0x11fff] = 0x42;
+    for (unsigned parity : {0u, 1u}) for (unsigned waits : {0u, 1u, 5u}) {
+        std::copy(std::begin(body), std::end(body), mem.bytes.begin() + parity);
+        mem.data_waits = waits;
+        unsigned baseline = 0;
+        for (unsigned offset = 0; offset <= baseline; ++offset) {
+            BeginRegisters(dut, true, 0, parity, {0x5a81,0,0xfe,0xff80}, 0xcd7, 0x200, 0, 0);
+            mem.bytes[0x2001] = 0;
+            mem.tick = 0;
+            mem.operands.clear();
+            BusHold request{offset};
+            while (mem.tick < 128 && (!dut.halted || request.Pending()) && !dut.unsupported) {
+                request.Drive(dut, mem.tick);
+                mem.Step(dut);
+            }
+            Require(dut.halted && !dut.unsupported && dut.ip == parity + sizeof(body) &&
+                    dut.register_image[0] == 0x5a42 && dut.register_image[1] == 0xff8000fe &&
+                    dut.flags == 0xcd7 && !request.Pending(), "queued XLAT state");
+            Require(mem.operands.size() == std::size(addresses), "queued XLAT beat count");
+            for (unsigned i = 0; i < mem.operands.size(); ++i) {
+                const auto &beat = mem.operands[i];
+                Require(beat.addr == addresses[i] && beat.status == (i ? MemRead : MemWrite) &&
+                        beat.lanes == 1u << (addresses[i] & 1), "queued XLAT beat");
+            }
+            if (!offset) baseline = mem.tick - 1;
+        }
+    }
+}
+
+// A DOS program tests for a 287 by clearing a word, issuing FNINIT
+// and trying to store the control word. An empty socket cannot request
+// that store. The three ESC instructions must still reach the bus.
+void EmptyCoprocessor(Vfes_286 &dut) {
+    constexpr uint8_t probe[]{
+        0xdb,0xe3,                   // FNINIT
+        0xd9,0x3e,0x58,0x00,         // FNSTCW [0058h]
+        0x9b,                        // WAIT
+        0x26,0xdd,0x7e,0xfc,         // FNSTSW ES:[BP-4]
+        0xf4
+    };
+    constexpr unsigned words[]{
+        0xe3db,0x100,0x400, 0x3ed9,0x102,0x400,0x58,0x200,
+        0x7edd,0x107,0x400,0x1230,0x300
+    };
+    Memory mem;
+    std::copy(std::begin(probe), std::end(probe), mem.bytes.begin() + 0x4100);
+    for (unsigned waits : {0u, 3u}) {
+        unsigned baseline = 0;
+        for (unsigned offset = 0; offset <= baseline; ++offset) {
+            BeginRegisters(dut, true, 0x400, 0x100, {0xa55a,0,0,0,0,0x1234}, 0x46, 0x200, 0x100, 0x300);
+            mem.tick = 0;
+            BusHold request{offset};
+            unsigned index = 0, pending = 0;
+            while (mem.tick < 300 && (!dut.halted || request.Pending()) && !dut.unsupported) {
+                request.Drive(dut, mem.tick);
+                if (dut.phase == Ti || dut.status == Code || dut.status == Halt) {
+                    mem.Step(dut);
+                    continue;
+                }
+                const bool command = index == 0 || index == 3 || index == 8;
+                Require(dut.status == Write && dut.address == (command ? 0xf8 : 0xfc) &&
+                        dut.lanes == 3 && index < std::size(words) && dut.wdata == words[index],
+                        "empty 287 socket: unexpected transfer or pointer");
+                if (dut.phase == Ts) pending = waits;
+                dut.ready = dut.phase == Tc && !pending;
+                if (dut.ready) ++index;
+                else if (dut.phase == Tc) --pending;
+                Clock(dut);
+                ++mem.tick;
+            }
+            Require(dut.halted && !request.Pending() && !dut.unsupported && index == std::size(words) &&
+                    dut.ip == 0x100 + sizeof(probe) && dut.flags == 0x46 && dut.register_image[0] == 0xa55a,
+                    "empty 287 socket: ESC or WAIT lost under HOLD");
+            if (!offset) baseline = mem.tick - 1;
+        }
+    }
+}
+
 // Exercise HOLD across two split RAM operands, a split OUT and an
 // implicitly locked XCHG. Both halves must survive backpressure once.
 void HoldBus(Vfes_286 &dut) {
@@ -920,12 +1045,15 @@ void Topbench(Vfes_286 &dut, const char *path) {
         std::fill_n(mem.bytes.begin(), 65536, 0);
         std::copy(code.begin(), code.end(), mem.bytes.begin() + start);
         if (empty) mem.bytes[start] = 0xf4;
+        // Match at_bench.S. INT 1Ch and the local FAR call return with IRET.
+        mem.bytes[0x71] = 3;
+        mem.bytes[0x300] = 0xcf;
         // Two far pointers to word-aligned, nonoverlapping 257-byte buffers.
         mem.bytes[0x2201] = 0x30;
         mem.bytes[0x2204] = 0x02;
         mem.bytes[0x2205] = 0x31;
         mem.data_waits = mem.code_waits = waits;
-        Begin(dut, true, 0, start, 0);
+        BeginRegisters(dut, true, 0, start, {0,0,0,0,0x9000}, 2, 0, 0, 0);
         while (mem.tick < 100'000 && !dut.halted && !dut.unsupported)
             mem.Step(dut);
         const unsigned end = start + (empty ? 1 : code.size() - 2);
@@ -941,6 +1069,63 @@ void Topbench(Vfes_286 &dut, const char *path) {
     }
 }
 
+
+void DescriptorStores(Vfes_286 &dut) {
+    // Include 0F 01 05 (SGDT [DI]) so a displaced ModR/M can never
+    // alias 0F 05 (LOADALL). Exercise a split 6-byte operand and the
+    // last legal offset with stalls at every word.
+    constexpr uint8_t code[]{
+        0x0f,0x01,0xe1,                     // SMSW CX
+        0x2e,0x0f,0x01,0x26,0x01,0x03,      // SMSW CS:[0301]
+        0x0f,0x01,0x05,                     // SGDT [DI]
+        0x0f,0x01,0x4e,0xfa,                // SIDT [BP-6]
+        0xf4
+    };
+    Memory mem;
+    std::copy(std::begin(code), std::end(code), mem.bytes.begin());
+    const auto word = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
+    for (unsigned waits : {0u, 3u}) {
+        mem.data_waits = waits;
+        unsigned baseline = 0;
+        for (unsigned offset = 0; offset <= baseline; ++offset) {
+            BeginRegisters(dut, true, 0, 0, {0,0,0,0,0,0,0,0x41}, 0xcd7, 0x200, 0x400, 0);
+            mem.tick = 0;
+            mem.operands.clear();
+            BusHold request{offset};
+            while (mem.tick < 256 && (!dut.halted || request.Pending()) && !dut.unsupported) {
+                request.Drive(dut, mem.tick);
+                mem.Step(dut);
+            }
+            Require(dut.halted && !dut.unsupported && !request.Pending() && dut.ip == sizeof(code) &&
+                    dut.flags == 0xcd7 && dut.cx == 0xfff0 && word(0x301) == 0xfff0 &&
+                    word(0x2041) == 0 && word(0x2043) == 0 && word(0x2045) == 0xff00 &&
+                    word(0x13ffa) == 0x03ff && word(0x13ffc) == 0 && word(0x13ffe) == 0xff00,
+                    "SMSW, SGDT or SIDT state");
+            Require(mem.operands.size() == 11, "repeated or missing table store");
+            for (unsigned i = 0; i < mem.operands.size(); ++i) {
+                const auto &beat = mem.operands[i];
+                const auto addr = i < 2 ? 0x301 + i : i < 8 ? 0x2041 + i - 2 : 0x13ffa + 2 * (i - 8);
+                Require(beat.status == MemWrite && beat.addr == addr &&
+                        beat.lanes == (i < 8 ? 1u << (addr & 1) : 3u), "table store lane or address");
+            }
+            if (!offset) baseline = mem.tick - 1;
+        }
+    }
+    for (unsigned modrm : {0x06, 0x0e, 0x26, 0xc0, 0xc8, 0xf0}) {
+        // A table extending beyond FFFFh, SMSW at FFFFh, register
+        // table destinations and LMSW all stop before the first beat.
+        mem.bytes[0] = 0x0f;
+        mem.bytes[1] = 1;
+        mem.bytes[2] = modrm;
+        mem.bytes[3] = modrm == 0x26 ? 0xff : 0xfb;
+        mem.bytes[4] = 0xff;
+        mem.bytes[5] = 0xf4;
+        mem.operands.clear();
+        Begin(dut, true, 0, 0, 0);
+        for (unsigned i = 0; i < 64 && !dut.unsupported; ++i) mem.Step(dut);
+        Require(dut.unsupported && dut.ip == 0 && mem.operands.empty(), "invalid system operand issued");
+    }
+}
 
 void RealModeLoadall(Vfes_286 &dut) {
     constexpr unsigned ds = 0x226820, es = 0x3394e0, ss = 0x37a600;
@@ -966,13 +1151,14 @@ void RealModeLoadall(Vfes_286 &dut) {
     constexpr uint8_t target[] {0xb8,0x5c,0x45,0x2e,0xa3,0,4,0xf4};
     constexpr unsigned registers[] {0xabcd,2,0xd37a,0xb456,0x400,0xb00b,0x122,0x242};
     enum class Image { Valid, OddCode, LastByte, Protected, ReadOnlyStack, ShortData, RelocatedIdt,
-                       StoreCode, ModifyCode };
+                       StoreCode, ModifyCode, StoreTable, WritableCode };
     constexpr Image cases[] {Image::Valid, Image::OddCode, Image::LastByte, Image::Protected,
                              Image::ReadOnlyStack, Image::ShortData, Image::RelocatedIdt,
-                             Image::StoreCode, Image::ModifyCode};
+                             Image::StoreCode, Image::ModifyCode, Image::StoreTable, Image::WritableCode};
     for (unsigned waits : {0, 1, 7}) for (Image image : cases) {
-        const bool blocked = image == Image::StoreCode || image == Image::ModifyCode;
-        const bool valid = blocked || image == Image::Valid || image == Image::OddCode || image == Image::LastByte;
+        const bool blocked = image == Image::StoreCode || image == Image::ModifyCode || image == Image::StoreTable;
+        const bool valid = blocked || image == Image::Valid || image == Image::OddCode ||
+                           image == Image::LastByte || image == Image::WritableCode;
         const unsigned cs = image == Image::Valid ? 0x115240 : 0x115241;
         const unsigned entry = image == Image::LastByte ? 0xffff : 0x180;
         Memory mem;
@@ -1010,13 +1196,25 @@ void RealModeLoadall(Vfes_286 &dut) {
         put(ds + 0x162, 0x2300);
         std::copy(std::begin(caller), std::end(caller), mem.bytes.begin() + 0x71100);
         std::copy(std::begin(program), std::end(program), mem.bytes.begin() + cs + 0x180);
-        if (blocked) {
-            // CS: MOV [0400h],AX or INC word [0400h].
+        constexpr uint8_t save[]{
+            0x2e,0x0f,0x01,0x06,0x01,0x04, // SGDT CS:[0401h]
+            0x0f,0x01,0xe0,0xf4            // SMSW AX, HLT
+        };
+        if (blocked || image == Image::WritableCode) {
+            // Write via the hidden CS base before the next far transfer.
             constexpr uint8_t store[] {0x2e,0xa3,0,4,0xf4};
             constexpr uint8_t modify[] {0x2e,0xff,0x06,0,4,0xf4};
             auto at = mem.bytes.begin() + cs + entry;
             if (image == Image::StoreCode) std::copy(std::begin(store), std::end(store), at);
-            else std::copy(std::begin(modify), std::end(modify), at);
+            else if (image == Image::ModifyCode) std::copy(std::begin(modify), std::end(modify), at);
+            else std::copy(std::begin(save), std::end(save), at);
+            if (image == Image::WritableCode) {
+                cache(0x83c, cs, 0x92);
+                put(0x806, 0xfff2);
+                put(0x84e, 0x3412);
+                put(0x850, 0x0056);
+                put(0x852, 0xa39e);
+            }
         }
         mem.bytes[cs + 0xffff] = 0xf4;
         std::copy(std::begin(target), std::end(target), mem.bytes.begin() + 0x120a0);
@@ -1061,6 +1259,14 @@ void RealModeLoadall(Vfes_286 &dut) {
                     beat == mem.operands.size(), "LOADALL code restriction survived reset");
             continue;
         }
+        if (image == Image::WritableCode) {
+            for (unsigned i = 0; i < 6; i += 2) expect(MemWrite, cs + 0x401 + i);
+            Require(entered && dut.halted && !dut.unsupported && dut.ip == entry + sizeof(save) &&
+                    (dut.register_image[0] & 0xffff) == 0xfff2 && word(cs + 0x401) == 0xa39e &&
+                    word(cs + 0x403) == 0x3412 && word(cs + 0x405) == 0xff56 &&
+                    beat == mem.operands.size(), "LOADALL writable CS, GDTR and MSW");
+            continue;
+        }
         if (image == Image::LastByte) {
             Require(entered && dut.halted && !dut.unsupported && dut.ip == 0 &&
                     mem.operands.size() == 51, "LOADALL low-byte segment limit");
@@ -1068,7 +1274,8 @@ void RealModeLoadall(Vfes_286 &dut) {
         }
         Require(entered && dut.halted && !dut.unsupported && dut.cs == 0x1200 && dut.ip == 0xa8 &&
                 dut.al == 0x5c && dut.cx == 0 && dut.flags == 0x0e57, "LOADALL final state or CS reload");
-        for (unsigned i = 0; i < 13; ++i) expect(MemWrite, ss + 0x3fe - 2 * i);
+        for (unsigned i = 0; i < 8; ++i) expect(MemWrite, ss + 0x3f0 + 2 * i); // PUSHA
+        for (unsigned i = 0; i < 5; ++i) expect(MemWrite, ss + 0x3ee - 2 * i);
         for (unsigned i = 0; i < 8; ++i)
             Require(word(ss + 0x3fe - 2 * i) == registers[i], "LOADALL register image or hidden SS");
         Require(word(ss + 0x3ee) == 0x0e57 && word(ss + 0x3ec) == 0x2300 &&
@@ -1417,19 +1624,21 @@ void ExternalInterrupt(Vfes_286 &dut) {
 void InterruptibleRep(Vfes_286 &dut) {
     // INTR arrives during element two. The last CMPSB case ends on its
     // comparison despite nonzero CX. Only that case must skip the prefixes.
-    enum { Movs, Stos, Cmps, CmpsEnd };
-    for (auto test : {Movs, Stos, Cmps, CmpsEnd}) for (unsigned waits : {0, 2}) {
+    enum { Movs, Stos, Cmps, CmpsEnd, Ins, Outs };
+    for (auto test : {Movs, Stos, Cmps, CmpsEnd, Ins, Outs}) for (unsigned waits : {0, 2}) {
         Memory mem;
         mem.code_waits = mem.data_waits = waits;
         const bool backwards = test == Stos, compare = test == Cmps || test == CmpsEnd;
         const unsigned count = test == CmpsEnd ? 2 : compare ? 3 : 4;
         const unsigned size = compare ? 1 : 2;
         const unsigned flags = backwards ? 0x602 : 0x202;
-        const auto si = [&](unsigned n) { return 0x301 + (backwards ? 0 : n * size); };
-        const auto di = [&](unsigned n) { return backwards ? 0x407 - 2 * n : 0x401 + n * size; };
+        const bool dest_only = backwards || test == Ins;
+        const auto si = [&](unsigned n) { return 0x301 + (dest_only ? 0 : n * size); };
+        const auto di = [&](unsigned n) { return backwards ? 0x407 - 2 * n : 0x401 + (test == Outs ? 0 : n * size); };
+        const uint8_t opcode = test == Ins ? 0x6d : test == Outs ? 0x6f : compare ? 0xa6 : backwards ? 0xab : 0xa5;
         const uint8_t caller[] {
             0xbc,0x00,0x02, 0xbe,0x01,0x03, 0xbf,uint8_t(di(0)),0x04, // SP, SI, DI
-            0x2e,0xf3,uint8_t(compare ? 0xa6 : backwards ? 0xab : 0xa5), // CS: REP
+            0x2e,0xf3,opcode, // CS: REP
             0x89,0x36,0x20,0x05, 0x89,0x3e,0x22,0x05, 0xf4 // save SI, DI and halt
         };
         const uint8_t handler[] {
@@ -1446,12 +1655,13 @@ void InterruptibleRep(Vfes_286 &dut) {
         }
         const auto word = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
         Begin(dut, true, 0x1000, 0, 0x5a, 4, flags);
-        unsigned acks = 0;
+        unsigned acks = 0, ports = 0;
         for (unsigned t = 0; t < 1024 && !dut.halted && !dut.unsupported; ++t) {
-            if (dut.phase == Ts && dut.status == (backwards ? MemWrite : MemRead) &&
-                dut.address == (backwards ? di(1) : 0x10000 + si(1))) dut.intr = 1;
+            if (dut.phase == Ts && dut.status == (dest_only ? MemWrite : MemRead) &&
+                dut.address == (dest_only ? di(1) : 0x10000 + si(1))) dut.intr = 1;
             if (dut.phase == Ts && dut.status == Inta) {
-                Require(dut.cx == 2 && mem.operands.size() == (test == Movs ? 8 : 4),
+                Require(dut.cx == 2 && mem.operands.size() == (test == Movs ? 8 : 4) &&
+                        ports == (test == Ins || test == Outs ? 2 : 0),
                         "REP must acknowledge only after two complete elements");
                 ++acks;
             }
@@ -1459,6 +1669,14 @@ void InterruptibleRep(Vfes_286 &dut) {
                 dut.ready = 1;
                 dut.rdata = 0x5a;
                 if (!dut.lanes) dut.intr = 0;
+                Clock(dut);
+            } else if (dut.phase == Tc && (dut.status == Read || dut.status == Write)) {
+                Require(dut.address == 0 && dut.lanes == 3 && ports < count &&
+                        dut.status == (test == Ins ? Read : Write), "unexpected REP port transfer");
+                dut.ready = 1;
+                dut.rdata = word(0x10000 + si(0) + ports * size);
+                if (test == Outs) Require(dut.wdata == dut.rdata, "REP OUTSW word across IRET");
+                ++ports;
                 Clock(dut);
             } else mem.Step(dut);
         }
@@ -1482,10 +1700,11 @@ void InterruptibleRep(Vfes_286 &dut) {
                 ++dst;
             }
         }
-        Require(src == (backwards ? 0 : count * size) && dst == count * size,
+        Require(src == (dest_only ? 0 : count * size) && dst == (test == Outs ? 0 : count * size) &&
+                ports == (test == Ins || test == Outs ? count : 0),
                 "REP transferred a byte twice or skipped one");
-        for (unsigned n = 0; !compare && n < count; ++n)
-            Require(word(di(n)) == (backwards ? (n < 2 ? 0x5a : 0xa5) : word(0x10000 + si(n))),
+        for (unsigned n = 0; !compare && test != Outs && n < count; ++n)
+            Require(word(di(n)) == (backwards ? (n < 2 ? 0x5a : 0xa5) : word(0x10301 + n * size)),
                     "REP word data before or after IRET");
     }
 }
@@ -1524,6 +1743,25 @@ void StackSegmentInterruptShadow(Vfes_286 &dut) {
     }
 }
 
+void RealModeFlags(Vfes_286 &dut) {
+    // Detect a 286 the way DOS does. Save the value seen by PUSHF
+    // after each path, including an IRET with IOPL and NT set.
+    constexpr uint8_t code[]{
+        0x68,0xff,0xfe, 0x9d, 0x9c,0x58, // POPF (except TF), PUSHF / POP AX
+        0x68,0x00,0x00, 0x9d, 0x9c,0x59, // clear writable flags, sample in CX
+        0x68,0x41,0x70, 0x0e,            // push flags and CS
+        0x68,0x14,0x00, 0xcf,            // push return IP / IRET
+        0x9c,0x5a,0xf4
+    };
+    Memory mem;
+    std::copy(std::begin(code), std::end(code), mem.bytes.begin());
+    BeginRegisters(dut, true, 0, 0, {0,0,0,0,0x200}, 2, 0, 0, 0);
+    for (unsigned i = 0; i < 256 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && dut.ip == sizeof(code) && dut.register_image[0] == 0x00020ed7 &&
+            dut.register_image[1] == 0x43 && dut.flags == 0x43 &&
+            dut.register_image[2] == 0x200, "real-mode POPF/IRET writable bits");
+}
+
 void IntegerFlags(Vfes_286 &dut) {
     Memory mem;
     const uint8_t code[] {
@@ -1558,6 +1796,114 @@ void IntegerFlags(Vfes_286 &dut) {
             }) == 4, "CMP wrote its operand or ADC did not execute");
     std::cout << "PC286 native: legacy ALU signed overflow, carry, borrow and odd RMW PASS\n";
 }
+
+void AdjustDigits(Vfes_286 &dut) {
+    // All AL, AF and CF inputs. Vary AH to check carry into and out
+    // of the unpacked high digit. NOP alone reaches HALT at T10.
+    Memory mem;
+    mem.bytes[0] = 0x90;
+    mem.bytes[2] = 0xf4;
+    for (unsigned opcode : {0x27,0x2f,0x37,0x3f}) {
+        mem.bytes[1] = opcode;
+        const bool ascii = opcode == 0x37 || opcode == 0x3f;
+        const bool sub = opcode == 0x2f || opcode == 0x3f;
+        for (unsigned ah : {0,0x55,0xff}) for (unsigned al = 0; al < 256; ++al)
+        for (unsigned flags : {0x602,0xec7,0xed6,0x613}) {
+            const unsigned ax = (ah << 8) | al;
+            BeginRegisters(dut, true, 0, 0, {ax,0xa55a}, flags, 0, 0, 0);
+            for (unsigned t = 0; t <= 13; ++t) mem.Step(dut);
+            Require(dut.phase == Ts && dut.status == Halt && dut.halted, "queued digit adjust timing");
+            const bool low = al % 16 > 9 || (flags & 16);
+            const bool high = !ascii && (al > 0x99 || (flags & 1));
+            const int delta = sub ? -1 : 1;
+            int value = int(al);
+            if (low) value += 6 * delta;
+            if (high) value += 96 * delta;
+            const unsigned byte = unsigned(value) & 255;
+            const unsigned expected = ascii ? ((ax + (low ? 0x106 * delta : 0)) & 0xff0f) :
+                                              (ah << 8) | byte;
+            const int signed_result = al >= 128 ? value - 256 : value;
+            const bool overflow = signed_result < -128 || signed_result > 127;
+            const bool carry = ascii ? low : high || value < 0;
+            const unsigned status = 0x602 | (overflow ? 0x800 : 0) | (byte & 128) |
+                (byte ? 0 : 64) | (low ? 16 : 0) | (std::bitset<8>(byte).count() % 2 ? 0 : 4) | carry;
+            Require(dut.register_image[0] == (0xa55a0000u | expected) && dut.flags == status,
+                    "digit adjust accumulator or flags");
+        }
+    }
+    std::cout << "PC286 native: 12288 queued DAA/DAS/AAA/AAS cases PASS\n";
+}
+
+void DecimalAdjust(Vfes_286 &dut) {
+    // Intel 210498-005 gives 16 and 14 clocks respectively. The NOP
+    // queues both instructions and would reach HALT at T10 by itself.
+    Memory mem;
+    constexpr uint8_t bytes[]{0x90,0xd4,10,0xd5,10,0xf4};
+    std::copy(std::begin(bytes), std::end(bytes), mem.bytes.begin());
+    for (unsigned value = 0; value < 256; ++value) {
+        BeginRegisters(dut, true, 0, 0, {0xff00u | value,0,0x7654}, 0, 0, 0, 0);
+        bool split = false;
+        for (unsigned t = 0; t <= 40; ++t) {
+            if (dut.ip == 3) {
+                Require(dut.register_image[0] == (value / 10) * 256 + value % 10, "AAM decimal digits");
+                split = true;
+            }
+            mem.Step(dut);
+        }
+        Require(dut.phase == Ts && dut.status == Halt, "queued AAM/AAD timing");
+        Require(dut.halted && split && dut.register_image[0] == value && dut.register_image[1] == 0x7654,
+                "AAM/AAD round trip");
+    }
+}
+
+void QueuedMultiplyDivide(Vfes_286 &dut) {
+    Memory mem;
+    // A NOP and MUL DI put the following instruction in the queue.
+    // With just those two instructions the HALT status appears at T31.
+    mem.bytes[0] = 0x90;
+    mem.bytes[1] = 0xf7;
+    mem.bytes[2] = 0xe7;
+    mem.bytes[0x200] = 2;
+    mem.bytes[0x201] = 0;
+    for (unsigned op : {0xf6,0xf7,0x69,0x6b}) {
+        const bool immediate = op == 0x69 || op == 0x6b;
+        for (unsigned group = 4; group <= (immediate ? 4u : 7u); ++group) {
+            // CX/CL, [BX], [BX+disp], [BX+DI+disp] and direct.
+            for (unsigned rm : {0xc1,7,0x47,0x41,0x87,0x81,6}) {
+                unsigned n = 3;
+                mem.bytes[n++] = op;
+                mem.bytes[n++] = rm | (immediate ? 0 : group << 3);
+                if (rm == 6) { mem.bytes[n++] = 0; mem.bytes[n++] = 2; }
+                if ((rm >> 6) == 1 || (rm >> 6) == 2) mem.bytes[n++] = 0;
+                if ((rm >> 6) == 2) mem.bytes[n++] = 0;
+                if (immediate) mem.bytes[n++] = 2;
+                if (op == 0x69) mem.bytes[n++] = 0;
+                mem.bytes[n] = 0xf4;
+                const unsigned extra = group == 7 ? 4 : group == 6 ? 1 : 0;
+                const unsigned address = rm == 0xc1 ? 0 : (rm == 0x41 || rm == 0x81 ? 4 : 3);
+                const unsigned clocks = (op == 0xf6 ? 13 : 21) + extra + address;
+                BeginRegisters(dut, true, 0, 0, {0,2,0,0x200}, 0, 0, 0, 0);
+                for (unsigned t = 0; t <= 31 + clocks; ++t) mem.Step(dut);
+                Require(dut.phase == Ts && dut.status == Halt && dut.halted && dut.ip == n + 1,
+                        "queued multiply/divide timing");
+            }
+        }
+    }
+
+    // Isolate the repeated word multiply from the loop and timer I/O
+    // in the DOS speed test. A NOP alone reaches HALT at T10.
+    for (unsigned i = 0; i < 1000; ++i) {
+        mem.bytes[1 + 2*i] = 0xf7;
+        mem.bytes[2 + 2*i] = 0xe7;
+    }
+    mem.bytes[2001] = 0xf4;
+    BeginRegisters(dut, true, 0, 0, {17,0,0,0,0,0,0,0x8000}, 0, 0, 0, 0);
+    for (unsigned t = 0; t <= 21010; ++t) mem.Step(dut);
+    Require(dut.phase == Ts && dut.status == Halt && dut.halted && dut.ip == 2002,
+            "1000 queued MUL DI instructions");
+    std::cout << "PC286 native: 70 queued multiply/divide timings and 1000 MUL DI in 21000 clocks PASS\n";
+}
+
 
 void MultiplyDivide(Vfes_286 &dut) {
     Memory mem;
@@ -1601,15 +1947,20 @@ void MultiplyDivide(Vfes_286 &dut) {
     std::copy(std::begin(faulting), std::end(faulting), mem.bytes.begin() + 0x20000);
     std::copy(std::begin(isr), std::end(isr), mem.bytes.begin() + 0x40100);
     std::copy(std::begin(vector), std::end(vector), mem.bytes.begin());
-    Begin(dut, true, 0x2000, 0, 0);
-    bool fault_ip = false;
-    for (unsigned i = 0; i < 256 && !dut.halted && !dut.unsupported; ++i) {
-        if (dut.phase == Ts && dut.status == Code && dut.address == 0x40100)
-            fault_ip = word(0x2fa) == 0x0c;
-        mem.Step(dut);
+    for (unsigned opcode : {0xf3f7, 0x00d4}) { // DIV BX overflow, AAM with a zero radix
+        mem.bytes[0x2000c] = uint8_t(opcode);
+        mem.bytes[0x2000d] = uint8_t(opcode >> 8);
+        mem.bytes[0x200] = mem.bytes[0x202] = 0;
+        Begin(dut, true, 0x2000, 0, 0);
+        bool fault_ip = false;
+        for (unsigned i = 0; i < 256 && !dut.halted && !dut.unsupported; ++i) {
+            if (dut.phase == Ts && dut.status == Code && dut.address == 0x40100)
+                fault_ip = word(0x2fa) == 0x0c;
+            mem.Step(dut);
+        }
+        Require(dut.halted && dut.ip == sizeof(faulting) && fault_ip &&
+                word(0x200) == 0x5678 && word(0x202) == 1, "#DE did not preserve the faulting IP and operands");
     }
-    Require(dut.halted && dut.ip == sizeof(faulting) && fault_ip &&
-            word(0x200) == 0x5678 && word(0x202) == 1, "#DE did not preserve the faulting IP and operands");
     std::cout << "PC286 native: unsigned byte/word MUL/DIV and real-mode divide error PASS\n";
 }
 
@@ -1941,6 +2292,280 @@ void StackMultiple(Vfes_286 &dut) {
         Require(word(0x3fe - 2 * i) == 0x1001 + i &&
                 word(0x2fe - 2 * i) == 0x1001 + i, "PUSHA/POPA register order");
     }
+}
+
+void StackTransfers(Vfes_286 &dut) {
+    // Keep SS separate from code. SP=0 occurs in BIOS calls made by
+    // small-stack programs. The SP=8 frame crosses the segment end.
+    Memory mem;
+    mem.bytes[0] = 0x60;
+    mem.bytes[1] = 0x61;
+    mem.bytes[2] = 0xf4;
+    unsigned runs = 0;
+    for (unsigned sp : {0u, 8u, 0x11u, 0xffffu}) for (unsigned waits : {0u, 3u}) {
+        const Registers regs{0xa123,0xb234,0xc345,0xd456,sp,0xe567,0xf678,0x1789};
+        unsigned baseline = 0;
+        mem.data_waits = waits;
+        for (unsigned offset = 0; offset <= baseline; ++offset) {
+            BeginRegisters(dut, true, 0, 0, regs, 0xcd7, 0, 0x2000, 0);
+            mem.tick = 0;
+            mem.operands.clear();
+            BusHold request{offset};
+            while (mem.tick < 256 && (!dut.halted || request.Pending()) && !dut.unsupported) {
+                request.Drive(dut, mem.tick);
+                Require(!dut.hlda || !(sp & 1) || !(mem.operands.size() & 1), "HOLD split stack word");
+                mem.Step(dut);
+            }
+            Require(dut.halted && !dut.unsupported && dut.ip == 3 && dut.flags == 0xcd7 &&
+                    !request.Pending(), "PUSHA/POPA did not finish");
+            for (unsigned i = 0; i < 4; ++i)
+                Require(dut.register_image[i] == (regs[2*i] | (regs[2*i+1] << 16)), "PUSHA/POPA register");
+            unsigned n = 0;
+            for (unsigned i = 0; i < 16; ++i) {
+                const unsigned slot = i < 8 ? i : (i - 1) & 7;
+                const unsigned addr = 0x20000 + ((sp - 16 + 2 * slot) & 0xffff);
+                const unsigned word = mem.bytes[addr] | (unsigned(mem.bytes[addr + 1]) << 8);
+                Require(word == regs[7 - slot], "stack word or address wrap");
+                for (unsigned b = 0; b <= (sp & 1); ++b) {
+                    const auto &beat = mem.operands.at(n++);
+                    Require(beat.status == (i < 8 ? MemWrite : MemRead) && beat.addr == addr + b &&
+                            beat.lanes == (sp & 1 ? 2u - b : 3u), "stack beat order or lane");
+                }
+            }
+            Require(mem.operands.size() == n, "unexpected stack transfer");
+            if (!offset) baseline = mem.tick - 1;
+            ++runs;
+        }
+    }
+    for (unsigned i = 1; i < 16; i += 2) for (bool pop : {false,true}) {
+        mem.bytes[0] = pop ? 0x61 : 0x60;
+        BeginRegisters(dut, true, 0, 0, {0,0,0,0,pop ? 0xfff0 + i : i}, 0, 0, 0x2000, 0);
+        mem.operands.clear();
+        for (unsigned t = 0; t < 64 && !dut.unsupported; ++t) mem.Step(dut);
+        Require(dut.unsupported && !dut.ip && mem.operands.empty(), "stack word crossed SS:FFFF");
+    }
+    std::cout << "PC286 native: " << runs << " PUSHA/POPA stack, READY and HOLD cases PASS\n";
+}
+
+// Independently expand the operands into individual 286 bus cycles. In
+// particular, an odd port uses A16 on its second beat at FFFFh, while an
+// invalid memory word must stop INS before its destructive port read.
+void StringPorts(Vfes_286 &dut) {
+    struct Beat { unsigned status, addr, lanes, data; };
+    unsigned runs = 0;
+    for (unsigned op : {0x6c,0x6d,0x6e,0x6f}) for (bool reverse : {false,true})
+    for (unsigned port : {0x60,0xffff}) for (unsigned prefix : {0,0xf2,0xf3})
+    for (unsigned start : {0,1,0xfffd,0xfffe,0xffff}) {
+        const bool input = op < 0x6e, wide = op & 1;
+        const unsigned flags = reverse ? 0x4d7 : 0xd7;
+        const unsigned count = prefix == 0xf2 && start == 0xffff ? 0 : 3;
+        const unsigned base = input ? 0x50000 : prefix ? 0x40000 : 0x30000;
+        std::vector<uint8_t> program;
+        if (prefix) program = {0x36,uint8_t(prefix)}; // SS applies to OUTS only
+        program.push_back(op);
+        program.push_back(0xf4);
+        std::vector<Beat> beats;
+        auto operand = [&](unsigned status, unsigned addr, unsigned value) {
+            if (!(addr & 1)) beats.push_back({status,addr,wide ? 3u : 1u,value});
+            else {
+                beats.push_back({status,addr,2,(value & 255) << 8});
+                if (wide) beats.push_back({status,addr+1,1,value >> 8});
+            }
+        };
+        unsigned index = start, left = count;
+        bool fault = false;
+        while (!prefix || left) {
+            if (wide && index == 0xffff) { fault = true; break; }
+            unsigned value = 0x369c + 0x107 * left;
+            operand(input ? Read : MemRead, input ? port : base+index, value);
+            operand(input ? MemWrite : Write, input ? base+index : port, value);
+            index = (index + (reverse ? -1 : 1) * (wide ? 2 : 1)) & 0xffff;
+            if (!prefix) break;
+            --left;
+        }
+        for (unsigned waits : {0,2}) {
+            unsigned baseline = 0;
+            for (unsigned offset = 0; offset <= baseline; ++offset) {
+                BeginRegisters(dut, true, 0, 0, {0, count, port, 0, 0, 0, start, start},
+                               flags, 0x3000, 0x4000, 0x5000);
+                BusHold request{offset};
+                unsigned tick = 0, next = 0, pending = 0;
+                for (; tick < 240 && (!dut.halted || request.Pending()) && !dut.unsupported; ++tick) {
+                    request.Drive(dut, tick);
+                    if (wide && dut.hlda && next)
+                        Require(beats[next-1].lanes != 2, "HOLD split string I/O word");
+                    dut.ready = dut.phase == Tc;
+                    dut.rdata = 0x9090;
+                    if (dut.phase == Tc && dut.status == Code) {
+                        unsigned a = dut.address & ~1u;
+                        if (a+1 < program.size()) dut.rdata = program[a] | (program[a+1] << 8);
+                    }
+                    if (dut.phase != Ti && (dut.status == Read || dut.status == Write ||
+                                            dut.status == MemRead || dut.status == MemWrite)) {
+                        const auto &b = beats.at(next);
+                        Require(dut.status == b.status && dut.address == b.addr && dut.lanes == b.lanes,
+                                "string I/O operand order or lanes");
+                        if (dut.phase == Ts) pending = waits;
+                        else {
+                            if (b.status == Write || b.status == MemWrite)
+                                Require(((dut.wdata ^ b.data) & LaneMask(b.lanes)) == 0, "string I/O data");
+                            if (pending) { --pending; dut.ready = 0; }
+                            else { dut.rdata = b.data; ++next; }
+                        }
+                    }
+                    Clock(dut);
+                }
+                Require(dut.unsupported == fault && dut.halted != fault &&
+                        dut.ip == (fault ? 0 : program.size()) && next == beats.size() &&
+                        dut.cx == left && dut.flags == flags && dut.register_image[1] == port &&
+                        dut.register_image[3] == (input ? (index << 16) | start : (start << 16) | index),
+                        "string I/O count, indices, flags or completion");
+                if (!offset) baseline = tick-1;
+                ++runs;
+            }
+        }
+    }
+    std::cout << "PC286 native: " << runs << " string I/O wait, HOLD, segment and wrap checks PASS\n";
+}
+
+void StringPortTiming(Vfes_286 &dut) {
+    // Intel 210498-005, aligned memory and ports with queued instructions.
+    for (unsigned op : {0x6c,0x6d,0x6e,0x6f}) for (bool repeat : {false,true})
+    for (unsigned count : {0u,1u,2u,3u,9u}) {
+        if (!repeat && count != 1) continue;
+        const uint8_t program[] = {0x90,0x90,uint8_t(repeat ? 0xf3 : 0x90),uint8_t(op),0x41,0xf4};
+        BeginRegisters(dut, true, 0, 0, {0,count,0x60}, 2, 0x3000, 0x4000, 0x5000);
+        unsigned begin = 0, end = 0;
+        for (unsigned tick = 1; tick < 160 && !dut.halted && !dut.unsupported; ++tick) {
+            const auto prior = dut.ip;
+            dut.ready = dut.phase == Tc;
+            unsigned a = dut.address & ~1u;
+            dut.rdata = dut.status == Code && a + 1 < sizeof(program)
+                            ? program[a] | (program[a+1] << 8) : 0x9090;
+            Clock(dut);
+            if (prior == (repeat ? 1 : 2) && dut.ip == (repeat ? 2 : 3)) begin = tick;
+            if (prior == 4 && dut.ip == 5) end = tick;
+        }
+        // Exclude the three clocks of the NOP before the string.
+        Require(dut.halted && begin && end && end-begin-3 == 5 + (repeat ? 4 * count : 0),
+                "queued string I/O timing");
+    }
+}
+
+void ProcedureTiming(Vfes_286 &dut) {
+    Memory mem;
+    for (unsigned level : {0u,1u,2u,3u,4u,31u}) {
+        const uint8_t program[] = {
+            0x90,0x90,0xc8,0x12,0x00,uint8_t(level),0x41,0xc9,0x41,0xf4
+        };
+        std::copy(std::begin(program), std::end(program), mem.bytes.begin());
+        BeginRegisters(dut, true, 0, 0, {0,0,0,0,0x800,0x200}, 2, 0, 0x3000, 0);
+        unsigned begin = 0, middle = 0, last = 0;
+        mem.tick = 0;
+        for (unsigned tick = 1; tick < 256 && !dut.halted && !dut.unsupported; ++tick) {
+            const auto prior = dut.ip;
+            mem.Step(dut);
+            if (prior == 1 && dut.ip == 2) begin = tick;
+            if (prior == 6 && dut.ip == 7) middle = tick;
+            if (prior == 8 && dut.ip == 9) last = tick;
+        }
+        // Intel 210498-005, aligned memory with no waits. Subtract
+        // the first witness instruction (NOP or INC CX) in each pair.
+        const unsigned clocks = level == 0 ? 11 : level == 1 ? 15 : 12 + 4*level;
+        Require(dut.halted && !dut.unsupported && begin && middle - begin == 3 + clocks &&
+                last - middle == 2 + 5, "queued ENTER/LEAVE timing");
+    }
+}
+
+void ProcedureFrames(Vfes_286 &dut) {
+    // Capture SP and BP between ENTER and LEAVE. Different segment
+    // selectors catch use of DS (including a deliberate DS override).
+    constexpr unsigned base = 0x30000;
+    Memory mem;
+    const auto address = [](unsigned offset) { return base + (offset & 0xffff); };
+    struct Frame { unsigned sp, bp, level, locals; };
+    unsigned runs = 0;
+    for (auto [sp, bp, level, locals] : {
+             Frame{0, 0x2345, 0, 0}, Frame{0x41, 0xc000, 1, 0xffff},
+             Frame{6, 0x201, 3, 0x10}, Frame{0x801, 0x600, 0xe2, 0x132},
+             Frame{0x303, 0x505, 3, 7}, Frame{0x1000, 0, 31, 0x48},
+             Frame{0x80, 0x80, 4, 9}}) {
+        const unsigned n = level & 31;
+        const uint8_t program[] = {
+            0x3e,0xc8,uint8_t(locals),uint8_t(locals >> 8),uint8_t(level),
+            0x89,0xe0,0x89,0xe9,0xc9,0xf4
+        };
+        std::copy(std::begin(program), std::end(program), mem.bytes.begin());
+        std::array<uint8_t,65536> original{};
+        for (unsigned i = 0; i < original.size(); ++i) original[i] = uint8_t(i ^ (i >> 8));
+        auto expected = original;
+        auto put = [&](unsigned offset, unsigned word) {
+            expected[offset & 0xffff] = uint8_t(word);
+            expected[(offset+1) & 0xffff] = uint8_t(word >> 8);
+        };
+        // The last case aliases the caller's display. Model the words
+        // in transfer order, including reads of a just-written pointer.
+        put(sp-2, bp);
+        for (unsigned i = 1; i < n; ++i) {
+            const unsigned pos = (bp - 2*i) & 0xffff;
+            put(sp - 2*i - 2, expected[pos] | (expected[pos+1] << 8));
+        }
+        if (n) put(sp - 2*n - 2, sp - 2);
+        for (unsigned waits : {0u, 3u}) {
+            mem.data_waits = waits;
+            unsigned baseline = 0;
+            for (unsigned offset = 0; offset <= baseline; ++offset) {
+                std::copy(original.begin(), original.end(), mem.bytes.begin() + base);
+                BeginRegisters(dut, true, 0, 0, {0,0,0,0,sp,bp}, 0xcd7, 0x1000, 0x3000, 0x5000);
+                mem.tick = 0;
+                mem.operands.clear();
+                BusHold request{offset};
+                while (mem.tick < 1200 && (!dut.halted || request.Pending()) && !dut.unsupported) {
+                    request.Drive(dut, mem.tick);
+                    if (dut.hlda && !mem.operands.empty())
+                        Require(mem.operands.back().lanes != 2, "HOLD split ENTER/LEAVE word");
+                    mem.Step(dut);
+                }
+                Require(dut.halted && !dut.unsupported && !request.Pending() && dut.ip == sizeof(program)
+                        && dut.flags == 0xcd7, "ENTER/LEAVE completion");
+                Require(dut.register_image[0] == (((sp-2) << 16) | ((sp - 2 - 2*n - locals) & 0xffff)) &&
+                        dut.register_image[2] == ((bp << 16) | sp), "ENTER/LEAVE frame pointers");
+                Require(std::equal(expected.begin(), expected.end(), mem.bytes.begin() + base),
+                        "ENTER display contents");
+                unsigned beat = 0;
+                auto word = [&](unsigned status, unsigned at) {
+                    for (unsigned i = 0; i <= (at & 1); ++i) {
+                        const auto &b = mem.operands.at(beat++);
+                        Require(b.status == status && b.addr == address(at) + i &&
+                                b.lanes == (at & 1 ? 2-i : 3), "ENTER/LEAVE stack bus order");
+                    }
+                };
+                word(MemWrite, sp-2);
+                for (unsigned i = 1; i < n; ++i) {
+                    word(MemRead, bp - 2*i);
+                    word(MemWrite, sp - 2*i - 2);
+                }
+                if (n) word(MemWrite, sp - 2*n - 2);
+                word(MemRead, sp-2);
+                Require(mem.operands.size() == beat, "extra frame transfer");
+                if (!offset) baseline = mem.tick-1;
+                ++runs;
+            }
+        }
+    }
+    for (auto [sp,bp,level,locals] : {Frame{1,0,0,0}, Frame{5,0,2,0},
+                                      Frame{0,3,3,0}, Frame{0,0xffff,0,0}}) {
+        mem.bytes[0] = bp == 0xffff ? 0xc9 : 0xc8;
+        mem.bytes[1] = uint8_t(locals);
+        mem.bytes[2] = 0;
+        mem.bytes[3] = uint8_t(level);
+        BeginRegisters(dut, true, 0, 0, {0,0,0,0,sp,bp}, 2, 0, 0x3000, 0);
+        mem.operands.clear();
+        for (unsigned t = 0; t < 64 && !dut.unsupported; ++t) mem.Step(dut);
+        Require(dut.unsupported && !dut.ip && mem.operands.empty() &&
+                dut.register_image[2] == ((bp << 16) | sp), "cross-limit frame partially applied");
+    }
+    std::cout << "PC286 native: " << runs << " ENTER/LEAVE stack, READY and HOLD cases PASS\n";
 }
 
 void TestImmediate(Vfes_286 &dut) {
@@ -2688,6 +3313,8 @@ int main(int argc, char **argv) {
     const Suite suite = mode == "--mov-sample" ? Suite::MovSample :
                         mode == "--mov-rm" ? Suite::MovFull :
                         mode == "--mov-imm" ? Suite::MovImmediate :
+                        mode == "--dos-ops" ? Suite::DosOps :
+                        mode == "--dos-sample" ? Suite::DosSample :
                         mode == "--branches" ? Suite::Branches :
                         mode == "--branch-sample" ? Suite::BranchSample :
                         mode == "--ports" ? Suite::Ports :
@@ -2695,7 +3322,8 @@ int main(int argc, char **argv) {
     if (argc != 5 && !game && !at_boot && !topbench && suite == Suite::Basic) {
         std::cerr << "usage: Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel"
                      " [vga-rom | private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks [key-script]]\n"
-                     "       Vfes_286 --mov-sample|--mov-rm|--mov-imm|--port-sample|--ports|--branch-sample|--branches capture-table\n"
+                     "       Vfes_286 --mov-sample|--mov-rm|--mov-imm|--dos-ops|--dos-sample capture-table\n"
+                     "       Vfes_286 --port-sample|--ports|--branch-sample|--branches capture-table\n"
                      "       Vfes_286 --topbench body.bin\n";
         return 2;
     }
@@ -2716,7 +3344,10 @@ int main(int argc, char **argv) {
         HoldEdges(dut);
         HoldBus(dut);
         QueuedMoves(dut);
+        QueuedXlat(dut);
+        EmptyCoprocessor(dut);
         WarmLoop(dut);
+        DescriptorStores(dut);
         RealModeLoadall(dut);
         WarmShortBranches(dut);
         CountBranches(dut);
@@ -2729,8 +3360,12 @@ int main(int argc, char **argv) {
         InterruptibleRep(dut);
         std::cout << "PC286 native: interrupt and restart REP at element boundaries PASS\n";
         StackSegmentInterruptShadow(dut);
+        RealModeFlags(dut);
         IntegerFlags(dut);
         MultiplyDivide(dut);
+        QueuedMultiplyDivide(dut);
+        AdjustDigits(dut);
+        DecimalAdjust(dut);
         SignedMultiplyDivide(dut);
         ImmediateMultiply(dut);
         InterruptAfterUnaryWrite(dut);
@@ -2740,6 +3375,11 @@ int main(int argc, char **argv) {
         StackOperands(dut);
         ControlOperands(dut);
         StackMultiple(dut);
+        StackTransfers(dut);
+        StringPorts(dut);
+        StringPortTiming(dut);
+        ProcedureFrames(dut);
+        ProcedureTiming(dut);
         TestImmediate(dut);
         ExchangeMemory(dut);
         NegateAndFlagTransfer(dut);

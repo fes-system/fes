@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Compare three isolated 286 instruction streams to TOPBENCH submissions.
+"""Compare four isolated 286 instruction streams to TOPBENCH submissions.
 
 Use a checkout of https://github.com/MobyGamer/TOPBENCH at
 ffff934c87f00774aab930f4b5fbc1f91bbc8586. Only the timed instruction
@@ -23,6 +23,9 @@ SUITES = {
     '_EA': ('MemEATest',
             'd346debd2d622922e95a104107108f9a113326d4a43d24e1bc3c8a0a4b372e2e',
             '9f801ef15c78d181068cd02e22d5cfd0ba57b48d5d024bb5526780ff278e8d88'),
+    '_OPCODES': ('OpcodeTest',
+                 '249a3256b5274677016f141760f21f1e5fdb34acd0babc9aa0a0018808b14a2e',
+                 'de17a78fe65fc53edcd91ac2a3cae8bee28075b035e1808d5d077776432d8571'),
     '_3DGAMES': ('3DGameTest',
                  'a924d0b024570ec305d49e1b211ac0583ae8ca8c90e9248bf99d691dcd5df110',
                  '2d4fbdea2253683b3141813ebfee2a949b5b033976502fdd602c976e683797c2'),
@@ -74,6 +77,17 @@ def assemble(body, work):
     src = src.replace('imul [w]', 'imul word ptr [w]').replace('add [w],0x', 'add word ptr [w],0x')
     src = src.replace('cmp [b],0x', 'cmp byte ptr [b],0x')
     src = src.replace('call donothingfar', 'lcall 0,offset donothingfar')
+    if 'foow' in src:
+        # _OPCODES uses typed Pascal variables both with and without
+        # brackets. FOOw and FOOb are constants in BTSUITES.PAS.
+        src = src.replace('foow', '0x1234').replace('foob', '0x12')
+        src = re.sub(r'\[b\]|\bb\b', 'byte ptr [b]', src)
+        src = re.sub(r'\[w\]|\bw\b', 'word ptr [w]', src)
+        src = re.sub(r'\b([0-9][0-9a-f]*)h\b', r'0x\1', src)
+        src = re.sub(r'\bseg(cs|ds|ss) ', r'\1 ', src)
+        src = src.replace('db ', '.byte ')
+        # Match the IRET stub at 0000:0300 used for INT 1Ch.
+        src = src.replace('call donothinginterrupt', 'lcall 0,0x300')
     subprocess.run(['as', '--32', '-o', 'body.o'], cwd=work, check=True,
                    text=True, input=HEADER + src + TRAILER)
     subprocess.run(['ld', '-m', 'elf_i386', '--oformat=binary', '-Ttext=0x1000',

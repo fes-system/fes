@@ -688,6 +688,11 @@ The instruction unit can assemble a long instruction across fills without
 reserving space for both the buffered bytes and the next fetch word.
 The operand sequencer keeps address and byte lanes stable until READY and
 can follow the first half of an odd word directly with its second Ts.
+PUSHA, POPA, SGDT and SIDT can chain words on the last Tc. HOLD may
+separate words and the sequencer retains the next address until admission.
+The [DOS instruction tests](../../cores/fes-pc286/README.md#stack-transfers-and-flags)
+also exercise XLAT, the byte arithmetic used in AAM and AAD, and the I/O
+sequence emitted by ESC with an empty 287 socket.
 Maskable INTR is accepted at instruction boundaries, with the STI and
 stack-segment interrupt shadows and wake from HLT. A repeated string
 instruction also accepts INTR after a complete element if another iteration
@@ -765,7 +770,9 @@ The native VGA bench has 4 MiB of memory with CMOS size reporting and
 8042 A20 control. Its BIOS reserves the last KiB of conventional memory
 and runs INT 15h block moves on the CPU using LOADALL and REP MOVSW.
 `fes_286_loadall` stages 51 reads from 800h through 865h before committing
-the real-mode registers and hidden bases together. Fetch byte lanes follow
+the real-mode registers and hidden bases together. SMSW and SGDT expose
+the machine status and global table saved by a 286 XMS manager. SIDT
+reports the default interrupt table. PE remains clear. Fetch byte lanes follow
 the physical address even when the code base is odd. A segment reload
 restores the ordinary paragraph base. The supported descriptor types and
 timing assumptions are documented in the [core guide](../../cores/fes-pc286/README.md#vga-keyboard-and-speaker-through-the-native-at-bus).

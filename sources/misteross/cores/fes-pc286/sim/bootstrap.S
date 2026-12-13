@@ -326,6 +326,11 @@ keyboard:
     popw %bp
     iret
 .Lkeyboard_unsupported:
+    /* Above the AT services, software probes for resident handlers
+     * and vendor extensions. Leave AX and the keyboard ring alone.
+     * This declines KEYB, DOS Shell and Compaq speed queries. */
+    cmpb $0x12, %ah
+    ja .Lkeyboard_done
     movb %ah, %al
     outb %al, $0xeb  /* Trap on an unknown fixture BIOS function. */
     hlt
@@ -345,8 +350,13 @@ keyboard:
 
 .org 0x600, 0xf4
 rtc:
+    /* AT callers can poll the tick count with IF clear. Let a pending
+     * IRQ0 run after STI's shadow, then make the BDA or CMOS access
+     * atomic. IRET restores the caller's interrupt flag. */
+    sti
     /* Deterministic BCD CMOS registers, not a ticking RTC. */
     testb %ah, %ah
+    cli
     je .Lclock_ticks
     cmpb $1, %ah
     je .Lclock_set_ticks
@@ -407,15 +417,20 @@ rtc:
     popw %ds
     popw %ax
 .Lclock_success:
+    sti
     pushw %bp
     movw %sp, %bp
     andw $0xfffe, 6(%bp)
     popw %bp
     iret
 .Lclock_unsupported:
-    movb %ah, %al
-    outb %al, $0xec
-    hlt
+    /* Unknown INT 1Ah calls return carry on the AT. ScanDisk probes
+     * for a ROM compression server here. Never echo a server signature. */
+    pushw %bp
+    movw %sp, %bp
+    orw $1, 6(%bp)
+    popw %bp
+    iret
 
 .org 0x700, 0xf4
 floppy_parameters:
@@ -555,6 +570,17 @@ default_iret:
      * Only IRQ0 is wired, so IRQ7 does not need an EOI. */
     iret
 
+.ifdef PC286_ATA_DOS
+/* The BDA advertises no COM or LPT ports. DOS probes the BIOS
+ * services during boot anyway. Report a timeout, preserving AL. */
+serial_absent:
+    movb $0x80, %ah
+    iret
+printer_absent:
+    movb $0x01, %ah
+    iret
+.endif
+
 .org 0xb00, 0xf4
 system_service:
     pushw %bp
@@ -620,17 +646,26 @@ ata_bios_init:
     movw $0x400, %di
     movw $128, %cx
     rep stosw
+    /* Initialize the AT interrupt vectors before installing services.
+     * INT 1Dh..1Fh are parameter pointers, not code. */
+    xorw %di, %di
+    movw $0x1d, %cx
+1:  movw $(default_iret - rom_start), %ax
+    stosw
+    movw %cs, %ax
+    stosw
+    loop 1b
     ata_vector 0x08, timer_irq
     ata_vector 0x09, keyboard_irq
-    ata_vector 0x0f, default_iret
     ata_vector 0x10, tty
     ata_vector 0x11, equipment_list
     ata_vector 0x12, base_memory
     ata_vector 0x13, disk
+    ata_vector 0x14, serial_absent
     ata_vector 0x15, system_service
     ata_vector 0x16, keyboard
+    ata_vector 0x17, printer_absent
     ata_vector 0x1a, rtc
-    ata_vector 0x1c, default_iret
     ata_vector 0x1e, floppy_parameters
 .ifdef PC286_ATA_FIXED
     movw $0x20, 0x410
@@ -659,6 +694,12 @@ ata_bios_init:
     movb $0x60, %al
     outb %al, $0x64
     movb $0x65, %al       /* Translate to set 1, IRQ1 enabled, aux disabled. */
+    outb %al, $0x60
+    /* Hand real-mode DOS a wrapped address space. Programs loaded
+     * below 64 KiB can form a negative segment while unpacking. */
+    movb $0xd1, %al
+    outb %al, $0x64
+    movb $0xdd, %al
     outb %al, $0x60
     movw $0x3f6, %dx
     movb $2, %al

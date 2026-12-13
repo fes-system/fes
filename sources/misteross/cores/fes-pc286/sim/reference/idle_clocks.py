@@ -57,8 +57,8 @@ def predict(directory, table):
             wanted.add(digest)
             opcodes.add(opcode.upper())
     count = len(wanted)
-    if count not in (82063, 17510, 35000, 29091, 84542):
-        raise ValueError('expected a complete sweep, MOV, port or branch table')
+    if count not in (82063, 17510, 35000, 29091, 84542, 106907):
+        raise ValueError('expected a complete sweep, MOV, port, branch or DOS opcode table')
     revoked = set(checked(directory / 'revocation_list.txt').decode('ascii').splitlines())
     predicted = {}
     leads = Counter()
@@ -197,6 +197,9 @@ def main():
         for line in other.values():
             print(line)
         if actual != predicted:
+            for digest in sorted(actual.keys() | predicted.keys()):
+                if actual.get(digest) != predicted.get(digest):
+                    print(f'{digest} pin prediction {predicted.get(digest)}, RTL first difference {actual.get(digest)}')
             raise SystemExit('pin pattern does not match all extra idle clocks')
         if other:
             raise SystemExit('non-timing differences remain')

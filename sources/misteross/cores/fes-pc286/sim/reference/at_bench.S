@@ -4,6 +4,12 @@
 .code16
 .arch i286
 
+/* Unhooked timer callback and TOPBENCH's local interrupt test. */
+.org 0x70
+.word 0x300, 0
+.org 0x300
+    iret
+
 .org 0x1000
 .incbin "body.bin"
 .org 0x2200

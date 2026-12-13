@@ -9,6 +9,10 @@ module fes_286_loadall (
     output wire request,
     output wire [23:0] address,
     output wire finish, invalid,
+    output logic [3:1] msw,
+    output logic [23:0] gdt_base,
+    output logic [15:0] gdt_limit,
+    output logic code_read_only,
     output logic [15:0] flags, ip,
     output logic [7:0][15:0] gpr,
     output logic [3:0][15:0] selector,
@@ -32,6 +36,10 @@ module fes_286_loadall (
             clocks <= 0;
             issued <= 0;
             bad <= 0;
+            msw <= 0;
+            gdt_base <= 0;
+            gdt_limit <= 0;
+            code_read_only <= 0;
             ip <= 0;
             flags <= 0;
             gpr <= 0;
@@ -47,7 +55,10 @@ module fes_286_loadall (
                 if (admitted) issued <= issued + 1'd1;
                 if (completed) begin
                     case (index)
-                        3: if (rdata[0]) bad <= 1; // MSW.PE
+                        3: begin
+                            if (rdata[0]) bad <= 1; // MSW.PE
+                            msw <= rdata[3:1];
+                        end
                         12: flags <= rdata;
                         13: ip <= rdata;
                         15,16,17,18: selector[2'(18 - index)] <= rdata;
@@ -57,8 +68,12 @@ module fes_286_loadall (
                         33: seg_base[2][15:0] <= rdata;
                         36: seg_base[3][15:0] <= rdata;
                         28,31,34,37: begin
-                            // Allow the accessed bit in code 9Ah and data 92h.
-                            if ((rdata[15:8] & 8'hfe) != (code ? 8'h9a : 8'h92)) bad <= 1;
+                            // Real-mode CS can also contain a writable
+                            // data descriptor, as in HIMEM's move routine.
+                            // A 9Ah code descriptor stays read-only.
+                            if ((rdata[15:8] & 8'hfe) != 8'h92 &&
+                                !(code && (rdata[15:8] & 8'hfe) == 8'h9a)) bad <= 1;
+                            if (code) code_read_only <= rdata[11];
                             case (index)
                                 28: seg_base[0][23:16] <= rdata[7:0];
                                 31: seg_base[1][23:16] <= rdata[7:0];
@@ -67,6 +82,9 @@ module fes_286_loadall (
                             endcase
                         end
                         29,32,35,38: if (rdata != 16'hffff) bad <= 1;
+                        39: gdt_base[15:0] <= rdata;
+                        40: gdt_base[23:16] <= rdata[7:0];
+                        41: gdt_limit <= rdata;
                         45: if (rdata != 0) bad <= 1; // IDTR base, then limit
                         46: if (rdata[7:0] != 0) bad <= 1;
                         47: if (rdata != 16'h03ff) bad <= 1;

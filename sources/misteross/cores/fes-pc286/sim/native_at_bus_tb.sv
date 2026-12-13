@@ -269,6 +269,7 @@ module native_at_bus_tb;
                     kbc_reads <= kbc_reads + 1;
                 if (!vbr_checked && bus.cpu.cpu.cs == 16'h0000 && bus.cpu.cpu.ip == 16'h7c00) begin
                     if (!first_sector_checked) begin
+                        assert (a20m) else $fatal(1, "A20 must be masked on entry to the boot sector");
                         assert (disk_reads == 64 && pio_words == 256) else $fatal(1, "early boot sector entry");
                         for (int i = 0; i < 512; i++)
                             assert (ram[32'h7c00 + i] == boot_sector[i]) else $fatal(1, "wrong boot byte %0d", i);

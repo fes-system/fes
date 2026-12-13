@@ -322,6 +322,156 @@ one-clock differences. The unprefixed memory subset went from zero
 exact phase matches to 11,986 of 12,012. These results are separate
 from the older sweep below.
 
+### Instructions exercised by DOS
+
+The [234 offline cases](sim/reference/harris-dos.tsv) cover stack
+transfers, FLAGS, decimal conversion, byte lookup, multiplication, division,
+string I/O and coprocessor probes. The bench checks the complete FLAGS word for this group.
+
+#### Byte lookup and decimal conversion
+
+The TOPBENCH opcode test uses DAA, DAS, AAA and AAS. DAA and DAS
+adjust packed digits in AL. DAS also sets carry when subtracting six
+borrows from AL even if the high digit needs no correction. AAA and AAS
+add or subtract 0106h from AX when adjusting and always clear the high
+nibble of AL. The [Intel manual](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=244)
+documents three clocks per instruction and leaves some flags undefined.
+On the Harris part, the status bits reflect the byte result before
+masking that nibble. A queued test checks 12,288 combinations of AL,
+AH, AF and CF. All 20,000 unprefixed hardware records match, including
+the full FLAGS word and HALT at T11.
+
+DOS uses `CS:XLAT` while starting up. XLAT reads one byte at the
+16-bit sum of BX and unsigned AL, using DS unless a segment prefix
+selects another table. The Harris captures issue the read at T8 and
+HALT at T13. A single segment override moves both one clock later.
+The offline sample checks both byte
+lanes for every segment and for the unprefixed form. The queued test
+varies HOLD and READY across a store, an offset wrap, a CS override
+and a read at DS:FFFF.
+
+The date prompt in DOS 3.x uses AAM to split a number into digits.
+AAM and AAD share the existing byte divider and multiplier and use
+the radix encoded in the second byte. The unprefixed captures reach
+HALT at T25 and T23, respectively. On the Harris part, AAM clears
+OF, AF and CF. AAD sets AF from the low-nibble addition and sets
+both OF and CF from the byte carry. Intel leaves these three flags
+undefined. The offline sample
+includes decimal and other bases. A separate queued test round-trips
+all 256 inputs in 16 + 14 clocks, using the execution times in the
+[80286 reference manual, pp. B-16 and B-17](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=224).
+AAM with radix zero takes the divide-error path. The directed test
+checks the faulting IP, preserved operands and IRET. Exception timing
+is outside the replay.
+
+#### Stack transfers and FLAGS
+
+The PUSHA and POPA sample covers aligned, odd
+and wrapping frames. PUSHA writes DI through AX at increasing offsets
+from SP−16. POPA reads AX at SP+14 first, then DI through CX from SP,
+including a read of the saved SP slot whose value it discards.
+The offset wraps between words. In particular PUSHA with SP=0 writes
+SS:FFF0 through SS:FFFF. The core stops before any operand if a word
+would cross the segment limit. The exception and shutdown paths for
+these odd starting offsets are still unimplemented.
+
+The next word may start on the preceding word's last READY clock.
+HOLD may separate words but cannot interrupt a split word. The
+queued round-trip test varies HOLD across 776 combinations of
+alignment, wrap and READY waits. PUSHF and POPF use the same
+implicit stack address calculation. Real-mode POPF and IRET leave
+the top four flag bits clear. A DOS memory manager can test those
+bits to distinguish the 286 from a 386. The directed test sets and
+clears the writable bits and checks both paths with PUSHF.
+
+#### Procedure stack frames
+
+CheckIt 2.1 reads the machine status word and executes `ENTER 0,0`
+during its hardware scan. ENTER pushes BP and uses the low five bits
+of the nesting level. A nonzero level copies the caller's pointers
+in order from SS, then pushes the new frame pointer. The CPU can
+start each stack write on the preceding read's last READY clock,
+including when their word alignments differ. LEAVE restores both
+SP and BP. A word crossing SS:FFFF still stops the core before any
+operand transfer. Stack fault delivery remains open.
+
+The [Intel reference manual](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=248)
+gives 11, 15 and 12 + 4n clocks for queued ENTER at levels 0, 1
+and n ≥ 2. The directed tests check these counts and five clocks for
+LEAVE on aligned RAM without waits. They also check 1,184 combinations
+of alignment, stack wrap, overlapping frames, READY and HOLD. The
+unprefixed hardware replay matches 3,939 of 3,959 ENTER records and
+all 3,769 LEAVE records. The remaining 20 each have one extra idle
+clock in the RTL.
+
+#### Integer multiplication and division
+
+A DOS CPU speed check opens the port 61h gate around 1,000 repetitions
+of `MUL DI` plus loop control. The original implementation took 19 clocks
+per queued multiply. The test now isolates the same operation and checks
+21,000 clocks from the first multiply to the following HALT, after
+subtracting the NOP and HALT overhead.
+
+| Operation | Byte register | Word register | Byte memory | Word memory |
+| --- | ---: | ---: | ---: | ---: |
+| [MUL](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=284) | 13 | 21 | 16 | 24 |
+| [IMUL](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=252) | 13 | 21 | 16 | 24 |
+| [DIV](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=247) | 14 | 22 | 17 | 25 |
+| [IDIV](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=251) | 17 | 25 | 20 | 28 |
+
+The directed tests check 70 queued cases, including both immediate
+encodings of IMUL. These times assume aligned operands and no wait states.
+Base plus index plus displacement adds one clock. On refill, the immediate
+and displacement can move the next prefetch by a clock.
+
+The Harris part sets AF and derives SF, ZF and PF from the high product
+or remainder. DIV and IDIV also leave CF and OF equal. These flags
+are undefined in the Intel manual. The replay still compares all of them.
+Of 30,387 unprefixed, non-exception captures, 30,317 match exactly.
+In 67 the RTL inserts one extra idle clock. The remaining three are
+byte IDIV cases 952, 1085 and 4297. The recorded quotient is −128 even
+though the mathematical quotient is below −128. The RTL raises divide
+error on overflow. Keep these differences visible pending more captures.
+
+#### String I/O
+
+Civilization uses `REP OUTSB` to program the VGA palette at 3C9h.
+INS transfers from DX to ES:DI. OUTS uses DS:SI or its segment
+override and writes to DX. Only the memory index steps with DF.
+A word at port FFFFh carries into address bit 16. A word at memory
+offset FFFFh stops before touching the port, even on a later iteration.
+An interrupt between elements stacks the address of the first prefix.
+
+With queued instructions, aligned words and no waits, the tests check
+five clocks for a single transfer and
+[5 + 4 × CX for REP](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=300).
+The directed bench checks 12,544 combinations of direction, alignment,
+count, segment, READY and HOLD. It also interrupts INSW and OUTSW on
+the second element and resumes with IRET. The cold replay matches
+6,423 of 6,426 records with no prefix or a single F2h or F3h prefix.
+All three differences include an extra idle clock in the RTL.
+
+#### Empty 287 socket
+
+The AT has no 80287. The CPU still issues the
+[processor extension commands](https://www.dosdays.co.uk/media/intel/210760-002_80286_Hardware_Reference_Manual_1987.pdf#page=214)
+for D8h through DFh. It sends the opcode and ModR/M to port F8h,
+then the instruction pointer and, for memory forms, the operand
+pointer to FCh. With PEREQ inactive no transfer to or from the
+operand takes place. This lets a DOS program test for a 287 with
+FNINIT and FNSTCW. A directed test also checks FNSTSW with a segment
+override, WAIT, READY stalls and HOLD. The SingleStepTests captures
+cover WAIT and D8h only. Warm ESC timing and the other escape
+opcodes still need hardware traces.
+
+The complete DOS opcode table uses the pinned `.MOO.gz` files for
+`27 2F 37 3F 60 61 69 6B 6C 6D 6E 6F 9B 9C 9D C8 C9 D4 D5 D7 D8`,
+groups 4 through 7 of F6 and F7, and the revocation list. It accepts one segment override on XLAT and
+a single F2h or F3h prefix on INS and OUTS. The other cases are
+unprefixed. Strict replay matches 106,803 of 106,907. Of the 104
+differences, 101 have an extra idle clock, one of those also has a
+different HALT address, and three concern IDIV overflow.
+
 ### Wider cold-start timing check
 
 Use the same pinned inputs for an expanded check of the supported forms.
@@ -377,7 +527,8 @@ The strict match count for this set rose from 7,089 to 28,885.
 | Other MOV r16,imm16 | 34,830 | 170 | 0 |
 | Additional ports | 28,885 | 204 | 2 |
 | Additional short branches | 84,506 | 36 | 0 |
-| Total | 247,549 | 655 | 2 |
+| DOS opcodes | 106,803 | 100 | 4 |
+| Total | 354,352 | 755 | 6 |
 
 The branch set adds 14 Jcc opcodes, LOOPNE, LOOPE and JCXZ. It exposed
 a three-clock error in all 4,601 JCXZ fall-throughs. Their HALT starts
@@ -399,20 +550,25 @@ The rule uses no RTL results. Before replay it predicted 31 discrepancies
 at T17 for Jcc and five at T18 for LOOPcc. All 36 matched by hash and
 clock. The separate JCXZ errors had no such pin pattern.
 
-Across the five tables, both signals lost their lead in 655 records.
-Only the address did so in 88 case 952 and only the status did so in
-EF case 4927. Together they identify all 657 first discrepancies,
-including two with additional problems. E7 case 1100 starts OUT at
+Across the six tables both signals lost their lead in 751 records.
+Another four lost it on the address alone and three on status alone.
+The diagnostic identifies all 758 records with an extra idle clock.
+It predicts the exact first difference for 757. In 6B case 3346 the
+pin pattern appears at T12, two clocks after the RTL first differs.
+The three IDIV overflow differences have no such pattern.
+
+Three records with an extra idle clock have additional differences. E7 case 1100 starts OUT at
 T8 and records 0000h at T9 without an I/O write strobe despite AX=F6CAh.
-EF case 4927 reports C00007h at HALT at T10, where every other record
-reports 000002h. Both remain failures. These observations cannot
+EF case 4927 and 6F case 332 report C00007h at HALT at T10 and T14
+respectively. All three remain failures. These observations cannot
 distinguish a capture problem from silicon behavior. The diagnostic
 never shifts a sample or changes the CPU's timing.
 
 Run the following from `sources/misteross` after building the native
 bench. Without a log, the diagnostic prints predictions before replay.
 Each full replay returns failure on every unresolved difference. The
-port diagnostic also returns failure for the two non-timing differences.
+port and DOS diagnostics also report non-timing differences. The DOS
+diagnostic fails its prediction check on 6B case 3346.
 
 ```sh
 r=cores/fes-pc286/sim/reference
@@ -429,6 +585,10 @@ python3 "$r/extract.py" --branches "$CAPTURES" >build/branches.tsv
 python3 "$r/idle_clocks.py" "$CAPTURES" --table build/branches.tsv >build/branches.pins
 "$b" --branches build/branches.tsv >build/branches.log 2>&1
 python3 "$r/idle_clocks.py" "$CAPTURES" build/branches.log --table build/branches.tsv
+python3 "$r/extract.py" --dos-sample "$CAPTURES" | cmp "$r/harris-dos.tsv" -
+python3 "$r/extract.py" --dos-ops "$CAPTURES" >build/dos.tsv
+"$b" --dos-ops build/dos.tsv >build/dos.log 2>&1
+python3 "$r/idle_clocks.py" "$CAPTURES" build/dos.log --table build/dos.tsv
 ```
 
 These cold-start checks exclude exceptions. They do not measure
@@ -443,7 +603,7 @@ the branch, so only the part that keeps the bus busy delays the redirect.
 ### Timing against 12 MHz machine reports
 
 The [optional comparison](sim/reference/topbench.py) reassembles the
-timed regions of three [TOPBENCH suites](https://github.com/MobyGamer/TOPBENCH/blob/ffff934c87f00774aab930f4b5fbc1f91bbc8586/BTSUITES.PAS)
+timed regions of four [TOPBENCH suites](https://github.com/MobyGamer/TOPBENCH/blob/ffff934c87f00774aab930f4b5fbc1f91bbc8586/BTSUITES.PAS)
 with GNU binutils. After `make sim-fes-pc286-native`, run this from
 `sources/misteross`. Set `TOPBENCH` to a local checkout of
 [ffff934c](https://github.com/MobyGamer/TOPBENCH/tree/ffff934c87f00774aab930f4b5fbc1f91bbc8586).
@@ -466,15 +626,18 @@ and zero or one RAM wait. Each subtracts an empty control run.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Memory block operations | 434.25 | 544.08 | 654.25 | 464.17 | 582.92 | 507–641 |
 | Effective addresses | 218.50 | 305.00 | 404.67 | 233.42 | 327.83 | 343–424 |
-| 3D game instruction mix | 193.58 | 241.75 | 294.75 | 204.75 | 257.42 | 253–291 |
+| Opcode mix | 193.67 | 250.42 | 314.42 | 205.25 | 264.50 | 264–337 |
+| 3D game instruction mix | 197.42 | 245.58 | 297.42 | 207.00 | 259.92 | 253–291 |
 
-With one RAM wait the AT at `a74307b48` falls inside the memory and 3D ranges.
-Effective addressing still takes 4.4% less time than the fastest
+With one RAM wait the AT falls inside the memory, opcode and 3D
+ranges. The database records whole microseconds. The opcode fixture models an
+unhooked INT 1Ch and the local interrupt procedure with an IRET at
+0000:0300. Effective addressing takes 4.4% less time than the fastest
 submission. Before correcting MOV timing, `0fb4ab6d4` measured 571.17,
 321.08 and 252.42 µs respectively with one wait. These are
 isolated instruction streams with a fixed memory layout. Compiler
 encodings, timer overhead, refresh and machine setup can differ. The
-test omits the DOS harness, opcode and video suites, and produces no
+test omits the DOS harness and video suite and produces no
 overall TOPBENCH score. It cannot establish the timing of the lute.
 
 ## FreeDOS through the AT disk controller
@@ -508,12 +671,36 @@ use read-only backing. The 24-bit disk beat address limits this model
 to 128 MiB. The fixture has 260 cylinders, 16 heads and 63 sectors per
 track.
 
+POST uses the 8042 output port to mask A20 before handing control to
+the boot sector. Both drive tests check the mask on entry at 0000:7C00.
+Older [EXEPACK loaders](https://www.os2museum.com/wp/exepack-and-the-a20-gate/)
+can rely on 1 MiB wraparound when DOS loads them below 64 KiB.
+The VGA test exercises the guest's subsequent control of A20.
+
 ### VGA, keyboard and speaker through the native AT bus
 
 Run `make -C sources/misteross sim-fes-pc286-at-video` for the integrated
 test. It adds a 286 build of the LGPL VGA BIOS, the VGA RTL and its DDR
 model to the FAT16 machine. FreeCOM loads an assembled `ATVGA.COM` from
-the disk. Through INT 13h it writes two sectors from an odd address
+the disk. The guest verifies that INT 14h and INT 17h return timeout
+status for the absent serial and parallel ports. It also checks that
+unhandled INT 16h extensions above AH=12h leave AX unchanged. These
+include KEYB's keyboard probes, the [DOS Shell callback](https://delorie.com/djgpp/doc/rbinter/id/22/18.html)
+on entry and exit, and the [Compaq speed query](https://delorie.com/djgpp/doc/rbinter/id/27/19.html)
+used by Norton System Information. Unsupported INT 16h calls in the AT
+range still stop the fixture.
+
+The guest issues the [compression ROM query](https://delorie.com/djgpp/doc/rbinter/id/79/23.html)
+used by MS-DOS 6.22 ScanDisk. The BIOS has no compression server.
+As on the [IBM AT](https://github.com/Gawlas/IBM-PC-BIOS/blob/master/IBM%20PC%20AT/AT%20BIOS%20V3/BIOS2.ASM#L83-L102),
+an unknown INT 1Ah function sets carry and preserves the request
+registers. With interrupts disabled, the guest then polls INT 1Ah
+until the tick count changes and checks IF on return.
+CheckIt 2.1 uses this pattern during its hardware scan. The clock
+handler allows a pending IRQ0 to run while keeping the tick access
+itself atomic. IRET restores the caller's IF.
+
+Through INT 13h the guest writes two sectors from an odd address
 into the unused gap before the partition, then reads them back into a
 different buffer. The bench checks the 512 PIO writes, all 128 backing
 addresses and their data, and the idle gap between sector commands.
@@ -522,9 +709,10 @@ The guest queries the installed 3 MiB of extended RAM and
 checks the 8042 A20 gate against a low-memory alias. It copies a word
 through the odd address 110003h and back into the HMA with INT 15h/AH=87h
 and verifies rejection of a short descriptor. It copies a word from the
-active interrupt frame and checks that writing there is rejected. It then sets mode 13h,
-fills the screen, writes an odd word across a dword boundary and reads
-the bytes back. The bench checks every pixel of a completed 320 by 400
+active interrupt frame and checks that writing there is rejected.
+In mode 13h it writes and reads back two VGA palette entries with
+REP OUTSB and REP INSB. It fills the screen, writes an odd word across
+a dword boundary and reads the bytes back. The bench checks every pixel of a completed 320 by 400
 raster with doubled scan lines, PIT2 output after a count-only reload,
 two speaker gate updates and all 28 keyboard controller reads. The
 guest verifies F4, extended Right, Ctrl+S, Shift+S, plain s and the
@@ -546,11 +734,19 @@ The [Intel LOADALL note](https://www.pcjs.org/documents/manuals/intel/80286/load
 gives two clock counts, 195 and 190. The model uses 195 plus READY waits.
 The placement of idle clocks needs measurement. Tests check all 51 word
 reads with zero, one and seven waits, independent 24-bit segment bases,
-odd instruction fetches and the final byte of a segment. Only the real-mode
-subset with full 64 KiB data and readable code segments and the default
-interrupt table is implemented. Unsupported tables stop execution.
-Protected mode, task and descriptor registers and the remaining machine
-status bits are outside this subset.
+odd instruction fetches and the final byte of a segment. LOADALL accepts
+full 64 KiB real-mode data segments, a writable (92h/93h) or read-only
+(9Ah/9Bh) CS cache and the default interrupt table. A far transfer reloads
+CS. Unsupported tables stop execution.
+
+The real-mode state save used by HIMEM includes SMSW, SGDT and SIDT.
+SMSW returns FFF0h at reset. LOADALL can change the three low control
+bits above PE and the global table base and limit. The interrupt table
+stays at 000000h with limit 03FFh. The table stores write a limit, a
+24-bit base and FFh in three words. Directed tests check the results,
+lane order, odd addresses, HOLD, READY and segment limits. Their timing
+has no hardware replay yet. LMSW, protected mode, task switching and
+descriptor lookups remain outside this subset.
 
 ```sh
 make -C sources/misteross sim-fes-pc286-at-game \
@@ -950,14 +1146,51 @@ recording in Hz and cents. A positive delta means the simulation is
 sharp. Noise, harmonics or resampling can bias a short window. Repeat
 measurements on several notes. The WAV supplies no ISA or gate timing.
 
-#### Standalone DOS probe
+#### Standalone DOS probes
 
-[The DOS probes](sim/warm286.S) run without game files. Build both
-with GNU binutils for x86 from `sources/misteross`.
+Build the [speaker probes](sim/warm286.S), [CPU and BIOS probe](sim/frame286.S)
+and [XMS memory test](sim/xms286.S)
+with GNU binutils for x86 from `sources/misteross`. None needs game files.
 
 ```sh
 make pc286-probes
 ```
+
+##### FRAME286
+
+Copy `build/sim/fes-pc286-native/FRAME286.COM` to a test disk and run
+it under real-mode DOS at 12 MHz with the standard timer rate. Look for
+`FRAME286 PASS SMSW ENTER LEAVE XLAT AAM PUSHA POPA AAD DAA DAS AAA AAS TICKS` and
+exit code 0. Failure returns 1 and identifies the stage.
+
+1. Check real mode, a level-zero frame and a nested level-three display.
+   Verify both caller locals and the restored SP and BP.
+2. Look up 45 in a byte table, split it into decimal digits, save and
+   restore them on the stack, then recombine them. Check packed and
+   unpacked decimal carry and borrow in both directions.
+3. Call INT 1Ah with AX=B001h, CX=4D52h, DX=4349h and CF clear.
+   Check for carry set and the three registers unchanged. Then poll
+   INT 1Ah with interrupts disabled. Check that the BIOS tick advances
+   within 8,192 calls and each call restores IF clear.
+
+##### XMS286
+
+Copy `build/sim/fes-pc286-native/XMS286.COM` to a writable test disk.
+Start real-mode DOS with a 286 XMS manager and at least 256 KiB free
+in one block. Run `XMS286 > RESULT.TXT` and check for
+`XMS286 PASS 256K alloc move verify free` and exit code 0.
+The test allocates one block, copies 2 KiB to offset FF00h, then
+copies it within XMS to 2FE00h. Both moves cross 64 KiB boundaries.
+It overwrites the original with the inverse pattern and reads both
+regions back separately, compares every word and frees the block.
+The addresses are offsets in the allocated block, not physical addresses.
+
+On failure the program returns 1 and prints the stage. Stage 1 is XMS
+detection, 2 allocation, 3 upload, 4 the XMS-to-XMS move, 5 overwrite,
+6 and 7 readback of the original and the copy, and 8 release. A transfer
+or comparison failure also attempts to release the allocation.
+
+##### Speaker probes
 
 Copy `build/sim/fes-pc286-native/LUTE286.COM` and `WARM286.COM` to a
 12 MHz AT. Use real-mode DOS, the standard BIOS timer rate and an idle
