@@ -360,7 +360,7 @@ def main(argv=None):
             combined.generate(output / "combined", hps, display, tool, version)
             scanout.repair_generated_reset_timing(directory)
             helper = scanout.shared_reset_helper(directory)
-            helper.STANDARD_PARENT_SHA256 = PARENT_SHA256
+            helper.ORIGINAL_SHA256 = {**helper.ORIGINAL_SHA256, helper.PARENT: PARENT_SHA256}
             helper.apply(directory)
             if args.action == "build":
                 artifact = hps.compile_project(directory, tool)
