@@ -31,6 +31,8 @@ foreach {label source expected head second} {
         {status_video|ack_sync[0]} {status_video|ack_sync[1]}
     dps_enable {dps_en_source} 1
         {dps_en_sync[0]} {dps_en_sync[1]}
+    dps_ctrl {dps_ctrl_en_src} 1
+        {dps_ctrl_sync[0]} {dps_ctrl_sync[1]}
 } {
     set launches [get_registers "${base}|${source}"]
     set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]

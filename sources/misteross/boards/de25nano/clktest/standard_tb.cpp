@@ -58,6 +58,11 @@ struct Board {
         dut.clock_fault = 0;
         dut.computer_read = 0;
         dut.computer_write = 0;
+        dut.telemetry_read = 0;
+        dut.telemetry_write = 0;
+        dut.telemetry_byteenable = 0xf;
+        dut.telemetry_address = 0;
+        dut.telemetry_writedata = 0;
         dut.scanout_read = 0;
         dut.scanout_write = 0;
         dut.avm_waitrequest = 0;
@@ -157,6 +162,42 @@ struct Board {
         fail("computer read stalled");
     }
 
+    uint32_t telemetry_read(uint32_t offset) {
+        dut.telemetry_address = offset;
+        dut.telemetry_read = 1;
+        dut.eval();
+        for (int i = 0; i < 16; ++i) {
+            const bool accepted = !dut.telemetry_waitrequest;
+            run_sys(1);
+            if (accepted) {
+                dut.telemetry_read = 0;
+                require(dut.telemetry_readdatavalid && dut.telemetry_response == 0,
+                        "telemetry read refused");
+                return dut.telemetry_readdata;
+            }
+        }
+        fail("telemetry read stalled");
+    }
+
+    void telemetry_write(uint32_t offset, uint32_t val) {
+        dut.telemetry_address = offset;
+        dut.telemetry_writedata = val;
+        dut.telemetry_byteenable = 0xf;
+        dut.telemetry_write = 1;
+        dut.eval();
+        for (int i = 0; i < 16; ++i) {
+            const bool accepted = !dut.telemetry_waitrequest;
+            run_sys(1);
+            if (accepted) {
+                dut.telemetry_write = 0;
+                require(dut.telemetry_writeresponsevalid && dut.telemetry_response == 0,
+                        "telemetry write refused");
+                return;
+            }
+        }
+        fail("telemetry write stalled");
+    }
+
     uint32_t request(uint32_t opcode, uint32_t index, uint32_t argument) {
         toggle = !toggle;
         write(kGpo, (opcode << 24) | (index << 16) | argument | (toggle ? 0x80000000u : 0));
@@ -197,6 +238,27 @@ int main(int argc, char **argv) {
             "unexpected cascade_hz_obs");
     require(b.dut.base_hz_obs >= 12280000u && b.dut.base_hz_obs <= 12300000u,
             "unexpected base_hz_obs");
+
+    // Verify LWH2F telemetry CSR reads and live DPS enable/disable control.
+    require(b.telemetry_read(0x00) == 0x434C4B54u, "telemetry MAGIC mismatch");
+    require(b.telemetry_read(0x04) == 0x00010000u, "telemetry VERSION mismatch");
+    const uint32_t st = b.telemetry_read(0x08);
+    require((st & 0x5u) == 0x5u, "telemetry STATUS missing casc_pass/dps_pass");
+    require((st & 0xau) == 0u, "telemetry STATUS unexpected fail bits");
+    require((st & 0xff0u) == 0xf70u, "telemetry STATUS missing lock/init/alive/dps_en bits (or overrun set)");
+    require(b.telemetry_read(0x0c) == 12288000u, "telemetry TARGET_HZ mismatch");
+    require(b.telemetry_read(0x10) == b.dut.base_hz_obs, "telemetry BASE_HZ mismatch");
+    require(b.telemetry_read(0x14) == b.dut.cascade_hz_obs, "telemetry CASCADE_HZ mismatch");
+    require(b.telemetry_read(0x18) == b.dut.dps_hz_obs, "telemetry DPS_HZ mismatch");
+    require(b.telemetry_read(0x20) > 0u && b.telemetry_read(0x24) > 0u && b.telemetry_read(0x28) > 0u,
+            "telemetry sample counters should be > 0");
+    require(b.telemetry_read(0x34) == 1u, "telemetry DPS_CTRL should default to 1");
+    b.telemetry_write(0x34, 0u);
+    b.run_sys(64);
+    require(b.telemetry_read(0x34) == 0u && b.dut.dps_enable == 0, "telemetry DPS_CTRL=0 did not disable DPS");
+    b.telemetry_write(0x34, 1u);
+    b.run_sys(64);
+    require(b.telemetry_read(0x34) == 1u && b.dut.dps_enable == 1, "telemetry DPS_CTRL=1 did not re-enable DPS");
 
     // Negative control: detune dps_clk back to unpulled 12.289157 MHz with tight TOLERANCE?
     // Wait: SCALE_MUL=1000 gives 1 kHz quantum; simulate an unpulled frequency outside TOLERANCE_HZ (12.310 MHz)

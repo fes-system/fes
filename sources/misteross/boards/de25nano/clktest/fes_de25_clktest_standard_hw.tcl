@@ -39,6 +39,7 @@ add_interface machine_clk clock sink
 add_interface_port machine_clk machine_clk clk Input 1
 foreach {name prefix clock reset bits span} {
     computer computer_ clk_sys system_reset 5 32
+    telemetry telemetry_ clk_sys system_reset 6 64
     avs scanout_ clk reset 7 128
 } {
     add_interface $name avalon end

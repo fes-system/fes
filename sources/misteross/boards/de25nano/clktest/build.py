@@ -26,6 +26,7 @@ CORE_ID = "fes.clktest"
 COMPONENT = "fes_de25_clktest_standard"
 ENDPOINT = "soc_inst|subsys_periph|fes_scanout|fes_scanout"
 OFFSET = 0x10300
+TELEMETRY_OFFSET = 0x10400
 MACHINE_HZ = 51000000
 AUDIO_HZ = 12289157
 PARENT_SHA256 = "d5c0770d48f786e6bc56884168603e43ab54b86b7da61a3b10c0b7b81ceef84e"
@@ -275,6 +276,8 @@ def prepare(archive, output, revision=None):
          "add_connection periph_rst_in.out_reset fes_scanout.system_reset\n"
          "add_connection pb_cpu_0.m0 fes_scanout.computer\n"
          f"set_connection_parameter_value pb_cpu_0.m0/fes_scanout.computer baseAddress {OFFSET:#x}\n"
+         "add_connection pb_cpu_0.m0 fes_scanout.telemetry\n"
+         f"set_connection_parameter_value pb_cpu_0.m0/fes_scanout.telemetry baseAddress {TELEMETRY_OFFSET:#x}\n"
          "add_instance fes_machine_clk altera_clock_bridge 19.2.0\n"
          f"set_instance_parameter_value fes_machine_clk EXPLICIT_CLOCK_RATE {MACHINE_HZ}\n"
          "add_interface fes_scanout_machine_clk clock sink\n"
@@ -337,6 +340,7 @@ def prepare(archive, output, revision=None):
     inputs["clktest"] = {
         "core": CORE_ID,
         "build_id": build_id,
+        "telemetry_offset": TELEMETRY_OFFSET,
         "machine_clock_hz": MACHINE_HZ,
         "audio_clock_hz": AUDIO_HZ,
         "target_hz": 12288000,

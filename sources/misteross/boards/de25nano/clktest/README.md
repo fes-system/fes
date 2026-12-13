@@ -28,3 +28,24 @@ make -C sources/misteross sim-fes-clock
 make -C sources/misteross sim-fes-de25-clktest
 python3 -m unittest -v sources/misteross/boards/de25nano/clktest/test_build.py
 ```
+
+## LWH2F Telemetry & Control CSR (`0x10400` / HPS `0x20010400`, 64 B)
+
+| Offset | Name | Access | Description |
+| --- | --- | --- | --- |
+| `0x00` | `MAGIC` | RO | `0x434C4B54` (`"CLKT"`) |
+| `0x04` | `VERSION` | RO | `0x00010000` |
+| `0x08` | `STATUS` | RO | `[0]` `casc_pass`, `[1]` `casc_fail`, `[2]` `dps_pass`, `[3]` `dps_fail`, `[4]` `pll1_lock`, `[5]` `casc_lock`, `[6]` `hvio_init`, `[7]` `dps_overrun`, `[8]` `dps_en`, `[9]` `base_alive`, `[10]` `casc_alive`, `[11]` `dps_alive`, `[12]` `ui_active`, `[13]` `display_faulted` |
+| `0x0C` | `TARGET_HZ` | RO | Target frequency (`12288000`) |
+| `0x10` | `BASE_HZ` | RO | Measured `clktest_pll1.outclk_1` unpulled frequency (Hz) |
+| `0x14` | `CASCADE_HZ` | RO | Measured `clktest_pll2.outclk_0` cascaded frequency (Hz) |
+| `0x18` | `DPS_HZ` | RO | Measured `clktest_pll1.outclk_3` DPS frequency (Hz) |
+| `0x1C` | `DPS_STEPS` | RO | Dynamic phase shift step count |
+| `0x20` | `BASE_SEQ` | RO | `BASE` frequency-meter sample sequence count |
+| `0x24` | `CASCADE_SEQ` | RO | `CASCADE` frequency-meter sample sequence count |
+| `0x28` | `DPS_SEQ` | RO | `DPS` frequency-meter sample sequence count |
+| `0x2C` | `TOLERANCE_HZ` | RO | Pass/fail tolerance (`5` Hz) |
+| `0x30` | `BUILD_ID_LO` | RO | `BUILD_ID[31:0]` |
+| `0x34` | `DPS_CTRL` | RW | `[0]` runtime DPS pull enable (`1` default; `0` pauses `5/332` stepping) |
+| `0x38` | `BUILD_ID_HI` | RO | `BUILD_ID[127:96]` |
+| `0x3C` | `GATE_CYCLES` | RO | Reference gate window cycles in `clk_sys` (`100000000` on hardware) |

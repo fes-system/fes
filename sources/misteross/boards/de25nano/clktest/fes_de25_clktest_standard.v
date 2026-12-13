@@ -27,6 +27,16 @@ module fes_de25_clktest_standard #(
     output wire        computer_writeresponsevalid,
     output wire        computer_waitrequest,
     output wire [1:0]  computer_response,
+    input  wire [5:0]  telemetry_address,
+    input  wire        telemetry_read,
+    input  wire        telemetry_write,
+    input  wire [3:0]  telemetry_byteenable,
+    input  wire [31:0] telemetry_writedata,
+    output reg  [31:0] telemetry_readdata = 32'd0,
+    output reg         telemetry_readdatavalid = 1'b0,
+    output reg         telemetry_writeresponsevalid = 1'b0,
+    output wire        telemetry_waitrequest,
+    output wire [1:0]  telemetry_response,
     input  wire [6:0]  scanout_address,
     input  wire        scanout_read,
     input  wire        scanout_write,
@@ -139,14 +149,30 @@ module fes_de25_clktest_standard #(
         .storage_response_error(1'b0), .storage_response_data(16'd0), .execution_accepted()
     );
 
-    // Controller button 0 toggles DPS pull on/off at runtime in machine_clk.
+    // Controller button 0 and MMIO CSR toggle DPS pull on/off at runtime in machine_clk.
+    (* preserve, dont_merge *) reg dps_ctrl_en_src = 1'b1;
+    always @(posedge clk_sys) begin
+        if (!reset_n)
+            dps_ctrl_en_src <= 1'b1;
+        else if (telemetry_write && telemetry_address[5:2] == 4'hD && telemetry_byteenable[0])
+            dps_ctrl_en_src <= telemetry_writedata[0];
+    end
+
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg [1:0] dps_ctrl_sync = 2'b11;
     reg btn0_prev = 1'b0;
+    reg btn0_toggle = 1'b0;
     always @(posedge machine_clk) begin
-        btn0_prev <= controller_buttons[0];
-        if (!transport_ready_sync[1])
-            dps_enable <= 1'b1;
-        else if (controller_buttons[0] && !btn0_prev)
-            dps_enable <= ~dps_enable;
+        dps_ctrl_sync <= {dps_ctrl_sync[0], dps_ctrl_en_src};
+        btn0_prev     <= controller_buttons[0];
+        if (!transport_ready_sync[1]) begin
+            btn0_toggle <= 1'b0;
+            dps_enable  <= 1'b1;
+        end else begin
+            if (controller_buttons[0] && !btn0_prev)
+                btn0_toggle <= ~btn0_toggle;
+            dps_enable <= dps_ctrl_sync[1] ^ btn0_toggle;
+        end
     end
     (* preserve, dont_merge *) reg dps_en_source = 1'b1;
     always @(posedge machine_clk) dps_en_source <= dps_enable;
@@ -219,16 +245,23 @@ module fes_de25_clktest_standard #(
     reg casc_pass_r = 1'b0, casc_fail_r = 1'b0;
     reg dps_pass_r  = 1'b0, dps_fail_r  = 1'b0;
     reg casc_seen_r = 1'b0, dps_seen_r  = 1'b0;
+    reg [31:0] base_samples = 32'd0, casc_samples = 32'd0, dps_samples = 32'd0;
 
     always @(posedge clk_sys or negedge reset_n) begin
         if (!reset_n) begin
-            casc_pass_r <= 1'b0;
-            casc_fail_r <= 1'b0;
-            dps_pass_r  <= 1'b0;
-            dps_fail_r  <= 1'b0;
-            casc_seen_r <= 1'b0;
-            dps_seen_r  <= 1'b0;
+            casc_pass_r  <= 1'b0;
+            casc_fail_r  <= 1'b0;
+            dps_pass_r   <= 1'b0;
+            dps_fail_r   <= 1'b0;
+            casc_seen_r  <= 1'b0;
+            dps_seen_r   <= 1'b0;
+            base_samples <= 32'd0;
+            casc_samples <= 32'd0;
+            dps_samples  <= 32'd0;
         end else begin
+            if (base_valid) base_samples <= base_samples + 32'd1;
+            if (casc_valid) casc_samples <= casc_samples + 32'd1;
+            if (dps_valid)  dps_samples  <= dps_samples + 32'd1;
             if (casc_valid) begin
                 if (casc_lock_sync[1] && casc_alive) begin
                     casc_seen_r <= 1'b1;
@@ -271,6 +304,57 @@ module fes_de25_clktest_standard #(
     assign casc_fail = casc_fail_r;
     assign dps_pass  = dps_pass_r;
     assign dps_fail  = dps_fail_r;
+
+    // 64-byte LWH2F read-only telemetry + DPS runtime control CSR (offset 0x10400).
+    assign telemetry_waitrequest = 1'b0;
+    assign telemetry_response    = 2'b00;
+    always @(posedge clk_sys) begin
+        if (!reset_n) begin
+            telemetry_readdatavalid      <= 1'b0;
+            telemetry_writeresponsevalid <= 1'b0;
+            telemetry_readdata           <= 32'd0;
+        end else begin
+            telemetry_readdatavalid      <= telemetry_read;
+            telemetry_writeresponsevalid <= telemetry_write;
+            if (telemetry_read) begin
+                case (telemetry_address[5:2])
+                    4'h0: telemetry_readdata <= 32'h434C_4B54; // "CLKT"
+                    4'h1: telemetry_readdata <= 32'h0001_0000;
+                    4'h2: telemetry_readdata <= {
+                        18'd0,
+                        display_faulted,
+                        ui_active,
+                        dps_alive,
+                        casc_alive,
+                        base_alive,
+                        dps_en_sync[1],
+                        dps_over_sync[1],
+                        hvio_init_sync[1],
+                        casc_lock_sync[1],
+                        pll1_lock_sync[1],
+                        dps_fail_r,
+                        dps_pass_r,
+                        casc_fail_r,
+                        casc_pass_r
+                    };
+                    4'h3: telemetry_readdata <= TARGET_HZ;
+                    4'h4: telemetry_readdata <= base_hz;
+                    4'h5: telemetry_readdata <= casc_hz;
+                    4'h6: telemetry_readdata <= dps_hz;
+                    4'h7: telemetry_readdata <= dps_steps_sys;
+                    4'h8: telemetry_readdata <= base_samples;
+                    4'h9: telemetry_readdata <= casc_samples;
+                    4'hA: telemetry_readdata <= dps_samples;
+                    4'hB: telemetry_readdata <= TOLERANCE_HZ;
+                    4'hC: telemetry_readdata <= BUILD_ID[31:0];
+                    4'hD: telemetry_readdata <= {31'd0, dps_ctrl_en_src};
+                    4'hE: telemetry_readdata <= BUILD_ID[127:96];
+                    4'hF: telemetry_readdata <= GATE_CYCLES;
+                    default: telemetry_readdata <= 32'd0;
+                endcase
+            end
+        end
+    end
 
     fes_de25_clktest_video status_video (
         .clk_sys     (clk_sys),
