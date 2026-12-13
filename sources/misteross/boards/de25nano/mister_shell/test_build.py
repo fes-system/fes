@@ -41,6 +41,11 @@ PLL_SETTINGS = """altera_pll #(
 \t) altera_pll_i ();
 """
 
+# Template_MiSTer's tie-offs of the memories 1.0 holds idle.
+TIE_OFFS = ("assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, "
+            "SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;\n"
+            "assign {DDRAM_CLK, DDRAM_BURSTCNT, DDRAM_ADDR, DDRAM_DIN, DDRAM_BE, DDRAM_RD, DDRAM_WE} = '0;\n")
+
 
 def tree(directory, *, sdc="derive_pll_clocks\nderive_clock_uncertainty\n"):
     root = Path(directory)
@@ -55,7 +60,7 @@ def tree(directory, *, sdc="derive_pll_clocks\nderive_clock_uncertainty\n"):
         "rtl/cpu.vh": "`define CPU 1\n",
         "rtl/rom.mif": "DEPTH = 1;\n",
         "rtl/unused.txt": "notes\n",
-        "Core.sv": "module emu;\npll pll\n(\n\t.refclk(CLK_50M)\n);\nendmodule\n",
+        "Core.sv": "module emu;\n" + TIE_OFFS + "pll pll\n(\n\t.refclk(CLK_50M)\n);\nendmodule\n",
         "Core.sdc": sdc,
         "rtl/pll.v": PLL_WRAPPER,
         "rtl/pll/pll_0002.v": PLL_SETTINGS,
@@ -123,6 +128,20 @@ class PortSpecTest(unittest.TestCase):
         self.assertEqual(len(problems), 2, problems)
         self.assertTrue(any("exactly one instance" in problem for problem in problems))
         self.assertTrue(any("timing constraints" in problem for problem in problems))
+
+    def test_refuses_a_core_that_uses_sdram_or_ddram(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            core = root / "Core.sv"
+            core.write_text(core.read_text().replace("SDRAM_CLK, ", "").replace(
+                "endmodule", "assign SDRAM_CLK = clk; // assign SDRAM_CLK = 0;\nendmodule"))
+            problems = build.check_port(root)
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("Core.sv: the core uses SDRAM (SDRAM_CLK not tied off)", problems[0])
+            core.write_text("module emu;\npll pll (.refclk(CLK_50M));\nddram ddram (.*);\nendmodule\n")
+            problems = build.check_port(root)
+        self.assertEqual([p.split(" (")[0] for p in problems],
+                         ["Core.sv: the core uses SDRAM", "Core.sv: the core uses DDRAM"])
 
     def test_check_action_reports_problems_and_builds_nothing(self):
         import subprocess

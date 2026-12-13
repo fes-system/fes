@@ -156,6 +156,33 @@ def rename_pll_instance(files):
     return result, renamed[0]
 
 
+# The emu outputs of the memories 1.0 holds idle (fes_de25_mister_shell.v).
+# A core may only tie them to constants, as Template_MiSTer does: a core that
+# uses SDRAM or DDRAM would build and then not run. The refusal goes with the
+# shell version that connects that memory.
+IDLE_MEMORIES = {
+    "SDRAM": ("SDRAM_CLK", "SDRAM_CKE", "SDRAM_A", "SDRAM_BA", "SDRAM_DQ", "SDRAM_DQML", "SDRAM_DQMH",
+              "SDRAM_nCS", "SDRAM_nCAS", "SDRAM_nRAS", "SDRAM_nWE"),
+    "DDRAM": ("DDRAM_CLK", "DDRAM_BURSTCNT", "DDRAM_ADDR", "DDRAM_DIN", "DDRAM_BE", "DDRAM_RD", "DDRAM_WE"),
+}
+EMU_MODULE = re.compile(r"\bmodule\s+emu\b")
+COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+TIE_OFF = re.compile(r"\bassign\s+(\{[^}]*\}|\w+)\s*=\s*(?:'[01zZ]|\d*'[bBhHdD][0-9a-fA-FzZxX_]+|\d+)\s*;")
+
+
+def _memory_problems(tree):
+    """A problem for each memory 1.0 holds idle whose emu outputs the core does not tie to constants."""
+    tops = [path for path in port.core_sources(tree)
+            if path.suffix.lower() in (".v", ".sv") and EMU_MODULE.search(COMMENTS.sub("", path.read_text(errors="replace")))]
+    if len(tops) != 1:
+        return ["fes.mister-shell 1.0 needs exactly one module emu in the listed files; found " + str(len(tops))]
+    text = COMMENTS.sub("", tops[0].read_text(errors="replace"))
+    tied = {name for match in TIE_OFF.finditer(text) for name in re.findall(r"\w+", match.group(1))}
+    return [f"{tops[0].relative_to(tree)}: the core uses {memory} ({', '.join(n for n in names if n not in tied)} "
+            f"not tied off); fes.mister-shell 1.0 holds {memory} idle"
+            for memory, names in IDLE_MEMORIES.items() if not set(names) <= tied]
+
+
 def _constraint_problems(tree):
     return [f"{path.relative_to(tree)}:{number}: a port's own timing constraints "
             "need review before fes.mister-shell 1.0 applies them"
@@ -170,6 +197,10 @@ def _inspect(tree):
     try:
         files = _port_files(tree)
     except (port.PortError, PortSpecError) as error:
+        problems.append(str(error))
+    try:
+        problems += _memory_problems(tree)
+    except port.PortError as error:
         problems.append(str(error))
     try:
         problems += _constraint_problems(tree)
