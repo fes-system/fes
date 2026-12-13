@@ -600,6 +600,17 @@ pressure runs also require acceptance and retirement of different halves of
 one unit on the same clock, without forcing a DUT handshake. These are
 synthetic service-deadline tests, not retail audio or board timing signoff.
 
+`make measure-aica-wave-capacity` reuses that bench with `+measure`. It never
+fails on a late sample. For 8 to 64 voices it prints the samples dropped in
+256 sample periods, and the worst mixer, publish and fetch-stall cycles against
+the 2,267-cycle period, with the speculative lookahead on (`+look_enable=1`,
+the build setting) and off. `+stagger` starts voice `i` at sample `i % 8` of
+its 16-byte line; without it every voice crosses a line boundary on the same
+sample. `+spread` gives every voice its own bridge cache sets; without it all
+voices share one set per line. `+dsp_stores` runs 16 DSP delay-line stores per
+sample, and `+ring_traffic` runs 12 reads and 4 stores. It measures simulated
+service latency only.
+
 The same experimental synthesis lane requests 18 Agilex 5 M20Ks for the frozen
 PRF1 and TAT1 host snapshots, one 32-bit word per block. A selector
 write publishes all 18 words to the next slot. A host read selects one word

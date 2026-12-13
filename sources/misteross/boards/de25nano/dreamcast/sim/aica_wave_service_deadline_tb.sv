@@ -50,6 +50,19 @@ module aica_wave_service_deadline_tb;
     wire local_voice_ready,external_wave_invalidate;
     wire [31:0] look_data;
     bit ring_traffic,bulk_pressure,g2_valid,g2_last;
+    // Runtime knobs. With none given the bench is the sealed deadline check.
+    // +look_enable=0 ties the service's speculative lookahead off.
+    // +voices=N overrides the active voice count.
+    // +measure records capacity instead of failing on the first late sample:
+    //   +stagger     voice i starts i%8 samples into its 16-byte line, so
+    //                line boundaries are crossed on different samples
+    //   +spread      voice i's lines use bridge cache sets 2i+k instead of
+    //                all 64 voices sharing set k
+    //   +dsp_stores  the 16-step DSP program is 16 delay-line stores
+    //                (+ring_traffic alone is 12 reads and 4 stores)
+    //   +ticks=N     sample ticks to observe (default 256)
+    bit look_on=1,measure,stagger,spread,dsp_stores;
+    int voices_arg,ticks_arg;
     logic [28:0] g2_address;
     logic [31:0] g2_wdata;
     wire g2_ready,g2_route,g2_retired;
@@ -67,7 +80,7 @@ module aica_wave_service_deadline_tb;
         .combine_enable(1'b1),.g2_valid,.g2_pio(1'b0),.g2_write(1'b1),.g2_last,
         .g2_abort(1'b0),.g2_address,.g2_mask(4'hf),.g2_wdata,
         .group_route(g2_route),.group_ready(g2_ready),.external_wave_invalidate,.g2_retire_pending(),.g2_retired,
-        .look_enable(1'b1),.store_enable(1'b1),
+        .look_enable(look_on),.store_enable(1'b1),
         .valid,.write,.word_address,.mask,.wdata,.done,.rdata,
         .loader_valid(1'b0),.loader_write(1'b0),.loader_word('0),
         .loader_mask('0),.loader_data('0),.loader_started(),.loader_done(),.loader_rdata(),
@@ -115,7 +128,7 @@ module aica_wave_service_deadline_tb;
         return ((op * 136) + START_DEC - frame) & 'h1fff;
     endfunction
     function automatic bit ring_write(input int op);
-        return op % 4 == 3;
+        return dsp_stores || op % 4 == 3;
     endfunction
     function automatic logic [31:0] bulk_data(input int frame,input int beat);
         return 32'hbada_4000 | (32'(frame) << 4) | 32'(beat);
@@ -126,7 +139,18 @@ module aica_wave_service_deadline_tb;
         ring_traffic=$test$plusargs("ring_traffic");
         bulk_pressure=$test$plusargs("bulk_pressure");
         assert(!bulk_pressure || ring_traffic) else $fatal(1,"bulk pressure requires ring traffic");
+        measure=$test$plusargs("measure");
+        stagger=$test$plusargs("stagger");
+        spread=$test$plusargs("spread");
+        dsp_stores=$test$plusargs("dsp_stores");
+        if(dsp_stores) ring_traffic=1;
+        void'($value$plusargs("look_enable=%d",look_on));
+        if(!$value$plusargs("ticks=%d",ticks_arg)) ticks_arg=256;
+        assert(measure || !(stagger || spread || dsp_stores))
+            else $fatal(1,"+stagger, +spread and +dsp_stores need +measure");
         active_voices=ring_traffic ? VOICES : 64;
+        if($value$plusargs("voices=%d",voices_arg)) active_voices=voices_arg;
+        assert(active_voices>=1 && active_voices<=64) else $fatal(1,"voices out of range");
         repeat (8) @(negedge clk);
         bridge_reset=0; sdram_reset=0;
         wait(initialized);
@@ -168,6 +192,8 @@ module aica_wave_service_deadline_tb;
             // low three line bits so this XOR-folded set index is zero:
             // line[2:0] ^ line[10:8] ^ line[13:11] ^ line[16:14].
             if(alias_sets) addr|=16*((addr>>12 ^ addr>>15 ^ addr>>18)&7);
+            if(spread) addr+=32*i;
+            if(stagger) addr+=2*(i%8);
             control=16'h4200 | 16'(addr>>16);
             low_word=16'(addr);
             audio.dry_audio.cfg_byte[0].storage[16*i]=control[7:0];
@@ -175,6 +201,8 @@ module aica_wave_service_deadline_tb;
             audio.dry_audio.cfg_byte[0].storage[16*i+1]=low_word[7:0];
             audio.dry_audio.cfg_byte[1].storage[16*i+1]=low_word[15:8];
             audio.dry_audio.cfg_byte[0].storage[16*i+3]=8'h80;
+            // The default loop end is sample 128. A capacity run is longer.
+            if(measure) audio.dry_audio.cfg_byte[1].storage[16*i+3]=8'h07;
             audio.dry_audio.cfg_byte[1].storage[16*i+9]=8'h0f;
             service.look.cfg_control[i]=control;
             service.look.cfg_low[i]=low_word;
@@ -182,10 +210,10 @@ module aica_wave_service_deadline_tb;
             `MIX.saved[i]='{position:0,phase:512,previous:0,loop_previous:0,
                            quant:127,loop_quant:127,loop_seen:0,
                            aeg:0,aeg_state:2,aeg_held_key:1};
-            for(int j=0;j<=32;j++)
+            for(int j=0;j<=(measure ? ticks_arg+16 : 32);j++)
                 board.chip[0].model.mem[chip_index((addr>>1)+j)]=16'(sample_value(i,j));
         end
-        `MIX.key_bits=ring_traffic ? (64'd1<<VOICES)-1 : '1;
+        `MIX.key_bits=active_voices==64 ? '1 : (64'd1<<active_voices)-1;
         `MIX.playing=`MIX.key_bits; `MIX.wanted=`MIX.key_bits;
         checking=1;
     end
@@ -211,7 +239,7 @@ module aica_wave_service_deadline_tb;
             bulk_groups++;
         end
     end
-    always @(posedge clk) if(checking) begin
+    always @(posedge clk) if(checking && !measure) begin
         cycle++;
         assert(!pcm_overrun && !wet_overrun && !wet_fault && violations==0 &&
                (!frame_open || cycle-start_cycle<=DEADLINE))
@@ -307,7 +335,93 @@ module aica_wave_service_deadline_tb;
             end
         end
     end
-    initial begin #2000000000; $fatal(1,"PCM16 boundary watchdog"); end
+    // Capacity measurement. Nothing here stops the run early. A sample
+    // period that publishes no PCM is counted as dropped, with its cause:
+    // the mixer was still busy at the tick, or the mixer ran but the wet
+    // join refused the frame because the previous one had not published.
+    // The first WARM periods (cold caches) are reported separately.
+    localparam int WARM=4;
+    function automatic int expected_pcm(input int frame);
+        int total;
+        total=0;
+        for(int i=0;i<active_voices;i++)
+            total+=(sample_value(i,frame)>>>1)+(sample_value(i,frame+1)>>>1);
+        return total;
+    endfunction
+    int m_cycle,ticks,mix_frames,mix_start,mix_worst,mix_cold;
+    int published,published_cold,mixer_busy,join_refused,deferred;
+    int stall,stall_worst,stall_run,stall_run_worst,admit_start,publish_worst,publish_cold;
+    int pcm_matched,pcm_wrong,bridge_hits,bridge_reads,bridge_writes,dsp_reads,dsp_writes;
+    int local_hits;
+    bit mix_scored,admit_scored;
+    wire mix_idle=`MIX.state==0;
+    wire scored=ticks>WARM;
+    always @(posedge clk) if(checking && measure) begin
+        m_cycle++;
+        if(service.bridge.host_state==3'd1) begin
+            if(service.bridge.saved_write) bridge_writes++;
+            else if(service.bridge.hit) bridge_hits++;
+            else bridge_reads++;
+        end
+        if(local_voice_ready && voice_demand) local_hits++;
+        if(`DSP.wave_valid && `DSP.wave_ready) begin
+            if(`DSP.wave_write) dsp_writes++; else dsp_reads++;
+        end
+        if(`MIX.wave_valid && !`MIX.wave_ready) begin
+            stall++; stall_run++;
+            if(scored && stall_run>stall_run_worst) stall_run_worst=stall_run;
+        end else stall_run=0;
+        if(`MIX.sample_tick) begin
+            ticks++;
+            if(ticks==WARM+ticks_arg+1) begin
+                $display("MEASURE look=%0d voices=%0d stagger=%0d spread=%0d alias_sets=%0d dsp=%0s ticks=%0d published=%0d dropped=%0d mixer_busy=%0d join_refused=%0d deferred=%0d mix_worst=%0d publish_worst=%0d stall_worst=%0d stall_run_worst=%0d cold_dropped=%0d mix_cold=%0d publish_cold=%0d pcm_ok=%0d pcm_wrong=%0d sticky_pcm=%0d sticky_dry=%0d sticky_bank=%0d sticky_join=%0d sticky_wet=%0d fault=%0d violations=%0d bridge_reads=%0d bridge_hits=%0d bridge_writes=%0d look_issues=%0d look_hits=%0d local_hits=%0d dsp_reads=%0d dsp_writes=%0d",
+                    look_on,active_voices,stagger,spread,alias_sets,
+                    dsp_stores ? "stores16" : ring_traffic ? "read12store4" : "none",
+                    ticks_arg,published,ticks_arg-published,mixer_busy,join_refused,deferred,
+                    mix_worst,publish_worst,stall_worst,stall_run_worst,
+                    WARM-published_cold,mix_cold,publish_cold,pcm_matched,pcm_wrong,
+                    pcm_overrun,audio.dry_overrun,audio.wet_audio.bank_overrun,audio.wet_audio.join_overrun,
+                    wet_overrun,wet_fault,violations,bridge_reads,bridge_hits,bridge_writes,
+                    service.prefetch_issues,service.prefetch_hits,local_hits,dsp_reads,dsp_writes);
+                $finish;
+            end
+            if(mix_idle) begin
+                mix_start=m_cycle; stall=0; mix_frames++; mix_scored=ticks>WARM;
+                if(audio.wet_audio.admit_frame) begin admit_start=m_cycle; admit_scored=ticks>WARM; end
+                else if(audio.wet_audio.defer_frame) deferred++;
+                else if(ticks>WARM) join_refused++;
+            end else if(ticks>WARM) mixer_busy++;
+        end
+        if(`MIX.pcm_valid) begin
+            int length;
+            length=m_cycle-mix_start;
+            if(!mix_scored) begin if(length>mix_cold) mix_cold=length; end
+            else begin
+                if(length>mix_worst) mix_worst=length;
+                if(stall>stall_worst) stall_worst=stall;
+            end
+        end
+        if(pcm_valid) begin
+            bit found;
+            int length;
+            length=m_cycle-admit_start;
+            if(scored) published++; else published_cold++;
+            if(!admit_scored) begin if(length>publish_cold) publish_cold=length; end
+            else if(length>publish_worst) publish_worst=length;
+            // A dropped tick skips no wave data, so every published sample
+            // must still be one of the mixed frames, in order.
+            found=0;
+            for(int k=pcm_matched+pcm_wrong;k<mix_frames && !found;k++)
+                if(pcm_left==16'(expected_pcm(k)) && pcm_right==16'(expected_pcm(k))) found=1;
+            if(found) pcm_matched++; else pcm_wrong++;
+        end
+    end
+    initial begin
+        #2000000000;
+        if(!measure) $fatal(1,"PCM16 boundary watchdog");
+        #(64'd30000000*64'(ticks_arg));
+        $fatal(1,"capacity measurement watchdog");
+    end
     `undef MIX
     `undef DSP
 endmodule

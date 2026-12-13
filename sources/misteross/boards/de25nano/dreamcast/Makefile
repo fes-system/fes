@@ -177,6 +177,12 @@ test-aica-wave-deadline:
 	"$(BUILD)/aica-wave-deadline/Vaica_wave_service_deadline_tb" +ring_traffic +bulk_pressure
 	"$(BUILD)/aica-wave-deadline/Vaica_wave_service_deadline_tb" +ring_traffic +bulk_pressure +alias_sets
 
+# Capacity table for the same bench: lookahead on and off, 8 to 64 voices.
+# Reports dropped samples and worst latency. It never fails on a late sample.
+.PHONY: measure-aica-wave-capacity
+measure-aica-wave-capacity: test-aica-wave-deadline
+	$(PYTHON) sim/aica_wave_capacity_sweep.py "$(BUILD)/aica-wave-deadline/Vaica_wave_service_deadline_tb"
+
 test-aica-mixer-sdram:
 	mkdir -p "$(BUILD)/aica-mixer-sdram"
 	$(VERILATOR) $(WAVE_SDRAM_FLAGS) "-GMIX_AUDIO=1'b1" --Mdir "$(BUILD)/aica-mixer-sdram" $(WAVE_SDRAM_SRC) $(AICA_SRC)
