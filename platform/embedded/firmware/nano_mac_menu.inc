@@ -260,6 +260,14 @@ static int menu_stop(void *p,const struct fes_nano_mac_binding *b)
         menu_mac.channel.status,(unsigned long long)menu_mac.channel.dwell_us,mac_handoff.cursor);
     return 0;
 }
+#if defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER && \
+    defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
+static int menu_mac_shared_valid(void *p,const struct fes_nano_mac *m)
+{
+    return p==&menu_mac && m==&fes_nano_owned_mac && mac_controller_expected() &&
+        !mac_handoff.failed && !sdm_source_failed;
+}
+#endif
 int fes_nano_menu_mac_admit(void)
 {
     if(!mac_controller_expected() || mac_handoff.failed || menu_mac.phase==MENU_REVOKED)return -1;
@@ -298,8 +306,14 @@ int fes_nano_menu_mac_admit(void)
     /* The matched supplier provides all five independent operations. Actual
      * PHY, channel confirmation and terminal drain are checked when performed.
      * The observed FMS1/translation proof is required before the first offer. */
+#if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
+    struct fes_nano_mac_shared_ops shared={&menu_mac,menu_mac_shared_valid,0};
+    if(fes_nano_mac_init_shared(&fes_nano_owned_mac,b,ops,FES_NANO_MAC_BOOT_SCOPE|
+       FES_NANO_MAC_DMA_WINDOW|FES_NANO_MAC_CLOCK_PHY|FES_NANO_MAC_INDEPENDENT_DRAIN|FES_NANO_MAC_COEXISTENCE,shared))return -1;
+#else
     if(fes_nano_mac_init(&fes_nano_owned_mac,b,ops,FES_NANO_MAC_BOOT_SCOPE|
        FES_NANO_MAC_DMA_WINDOW|FES_NANO_MAC_CLOCK_PHY|FES_NANO_MAC_INDEPENDENT_DRAIN|FES_NANO_MAC_COEXISTENCE))return -1;
+#endif
     return 1;
 }
 
