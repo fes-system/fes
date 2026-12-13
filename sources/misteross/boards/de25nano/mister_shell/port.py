@@ -1,0 +1,148 @@
+"""Read a MiSTer core's tree the way fes.mister-shell 1.0 builds it.
+
+A port is an upstream-shaped core: its `emu` top in <name>.sv, its own HDL
+listed (recursively) in files.qip, its PLL as module `pll` in rtl/pll.v with
+the Altera PLL settings in rtl/pll/pll_0002.v. The shell compiles the core's
+own HDL and nothing of its sys/: the shell's pinned sys/ replaces it, and a
+generated Agilex 5 IOPLL replaces rtl/pll.v.
+
+Nothing here runs a tool or touches the network; every function reads files.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+import re
+
+HDL_KINDS = {"VERILOG_FILE": "verilog", "SYSTEMVERILOG_FILE": "systemverilog", "VHDL_FILE": "vhdl"}
+ASSIGNMENT = re.compile(r"^\s*set_global_assignment\s+(?:-library\s+\S+\s+)?-name\s+(\w+)\s+(.+?)\s*$")
+QIP_JOIN = re.compile(r"^\[\s*file\s+join\s+\$::quartus\(qip_path\)\s+(.+?)\s*\]$")
+# The PLL files a core carries for altera_pll; the shell generates their replacement.
+PLL_MODULE = "pll"
+
+
+class PortError(ValueError):
+    """The tree is not a shape fes.mister-shell 1.0 builds."""
+
+
+def _relative(value: str, qip_dir: Path, tree: Path) -> Path:
+    value = value.strip().strip('"').strip("{}")
+    joined = QIP_JOIN.match(value)
+    path = (qip_dir / joined.group(1).strip().strip('"')) if joined else (tree / value)
+    if "$" in str(path) or "[" in str(path):
+        raise PortError(f"unsupported Tcl expression in a qip assignment: {value}")
+    resolved = path.resolve()
+    if not resolved.is_relative_to(tree):
+        raise PortError(f"qip names a file outside the core tree: {value}")
+    return resolved
+
+
+def _walk(qip: Path, tree: Path, seen: set[Path]):
+    if qip in seen:
+        return
+    seen.add(qip)
+    for line in qip.read_text(errors="replace").splitlines():
+        match = ASSIGNMENT.match(line)
+        if not match:
+            continue
+        name, value = match.groups()
+        if name == "QIP_FILE":
+            yield from _walk(_relative(value, qip.parent, tree), tree, seen)
+        elif name in HDL_KINDS or name == "SDC_FILE":
+            yield name, _relative(value, qip.parent, tree)
+
+
+def _in_sys(path: Path, tree: Path) -> bool:
+    return PurePosixPath(path.relative_to(tree).as_posix()).parts[0] == "sys"
+
+
+def _is_pll(path: Path, tree: Path) -> bool:
+    relative = path.relative_to(tree).as_posix()
+    return relative == "rtl/pll.v" or relative.startswith("rtl/pll/")
+
+
+def listed_files(tree: Path):
+    """(kind, path) for every assignment files.qip reaches, the core's own only."""
+    tree = Path(tree).resolve()
+    root = tree / "files.qip"
+    if not root.is_file():
+        raise PortError("core tree has no files.qip")
+    for kind, path in _walk(root, tree, set()):
+        if _in_sys(path, tree) or _is_pll(path, tree):
+            continue
+        if not path.is_file():
+            raise PortError(f"files.qip names a missing file: {path.relative_to(tree)}")
+        yield kind, path
+
+
+def core_sources(tree: Path) -> list[Path]:
+    """The core's HDL files in files.qip order, without sys/ and without its PLL."""
+    return [path for kind, path in listed_files(tree) if kind in HDL_KINDS]
+
+
+def core_constraints(tree: Path) -> list[Path]:
+    return [path for kind, path in listed_files(tree) if kind == "SDC_FILE"]
+
+
+@dataclass(frozen=True)
+class PllOutput:
+    index: int
+    frequency_mhz: float
+    phase_ps: float
+    duty_cycle: int
+
+
+@dataclass(frozen=True)
+class CorePll:
+    reference_mhz: float
+    outputs: tuple[PllOutput, ...]
+    ports: tuple[str, ...]
+
+
+_PARAMETER = re.compile(r"\.(\w+)\s*\(\s*\"?([^\")]*)\"?\s*\)")
+
+
+def _mhz(text: str) -> float:
+    match = re.fullmatch(r"\s*([0-9.]+)\s*MHz\s*", text)
+    if not match:
+        raise PortError(f"unreadable PLL frequency: {text!r}")
+    return float(match.group(1))
+
+
+def _ps(text: str) -> float:
+    match = re.fullmatch(r"\s*(-?[0-9.]+)\s*ps\s*", text)
+    if not match:
+        raise PortError(f"unreadable PLL phase: {text!r}")
+    return float(match.group(1))
+
+
+def core_pll(tree: Path) -> CorePll:
+    """The core's altera_pll settings: reference, every used output, and the ports of module pll."""
+    tree = Path(tree).resolve()
+    wrapper = tree / "rtl/pll.v"
+    settings = sorted((tree / "rtl/pll").glob("*_0002.v"))
+    if not wrapper.is_file() or len(settings) != 1:
+        raise PortError("core has no rtl/pll.v with one rtl/pll/*_0002.v")
+    header = re.search(r"\bmodule\s+pll\s*\((.*?)\);", wrapper.read_text(errors="replace"), re.S)
+    if not header:
+        raise PortError("rtl/pll.v does not declare module pll")
+    ports = tuple(re.findall(r"\b(?:input|output)\s+wire\s+(?:\[[^]]*\]\s*)?(\w+)", header.group(1)))
+    allowed = re.compile(r"refclk|rst|locked|outclk_\d+")
+    extra = [port for port in ports if not allowed.fullmatch(port)]
+    if extra:
+        raise PortError("fes.mister-shell 1.0 does not offer PLL ports " + ", ".join(extra) +
+                        " (dynamic reconfiguration is not in 1.0)")
+    parameters = dict(_PARAMETER.findall(settings[0].read_text(errors="replace")))
+    if parameters.get("fractional_vco_multiplier", "false") not in ("false", "true"):
+        raise PortError("unreadable fractional_vco_multiplier")
+    reference = _mhz(parameters["reference_clock_frequency"])
+    count = int(parameters["number_of_clocks"])
+    outputs = []
+    for index in range(count):
+        outputs.append(PllOutput(index, _mhz(parameters[f"output_clock_frequency{index}"]),
+                                 _ps(parameters.get(f"phase_shift{index}", "0 ps")),
+                                 int(parameters.get(f"duty_cycle{index}", "50"))))
+    used = {int(port.split("_")[1]) for port in ports if port.startswith("outclk_")}
+    if used != set(range(count)):
+        raise PortError("module pll's outclk ports do not match number_of_clocks")
+    return CorePll(reference, tuple(outputs), ports)
