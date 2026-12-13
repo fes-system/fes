@@ -422,7 +422,9 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
         for (int i = 0; i < 10; ++i)
             interleaved[2*i+:2] = {x[i] & minor_mask[i], y[i] & minor_mask[i]};
         major = width_log > height_log ? x : y;
-        return interleaved | (20'(major) >> minor_log << {minor_log, 1'b0});
+        // The low bits are already interleaved. Place the upper
+        // bits of the longer axis immediately above those pairs.
+        return interleaved | ({10'd0, major & ~minor_mask} << minor_log);
     endfunction
 
     // A linear row spans at least eight texels. Zero selects the natural
@@ -833,11 +835,20 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
         end
     end
 
+    // Only the stream pushes a new tap into the bilinear pipeline.
+    // The full divider uses the same scale units when that stream is off.
+    wire [19:0] scaled_u = sample_coord(
+        $signed(bilinear_stream ? bilinear_uv[0] : take_fixed_uv[0]),
+        bilinear_stream ? prep_uv_w : head_w, uv_half[0]);
+    wire [19:0] scaled_v = sample_coord(
+        $signed(bilinear_stream ? bilinear_uv[1] : take_fixed_uv[1]),
+        bilinear_stream ? (prep_uv_local ? prep_uv_w : height_log) : head_h, uv_half[1]);
+
     // Prepare the first tap in the perspective stream. The held payload
     // includes Q5 coordinates and all metadata for a same-line quad.
     always_ff @(posedge clk) if (stream_advance && bilinear_stream) begin
-        bilinear_u[0] <= sample_coord($signed(bilinear_uv[0]), prep_uv_w, uv_half[0]);
-        bilinear_v[0] <= sample_coord($signed(bilinear_uv[1]), prep_uv_local ? prep_uv_w : height_log, uv_half[1]);
+        bilinear_u[0] <= scaled_u;
+        bilinear_v[0] <= scaled_v;
         for (int i = 1; i < 3; ++i) begin
             bilinear_u[i] <= bilinear_u[i-1];
             bilinear_v[i] <= bilinear_v[i-1];
@@ -854,10 +865,17 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
         first_offsets[3] <= {first_right[1], first_lower[1], first_right[0], first_lower[0]};
     end
     wire filter_zero = bilinear_stream ? bilinear_zero[2] : take_full_zero;
-    assign tex_u = bilinear_stream ? bilinear_u[2] : sample_coord($signed(take_fixed_uv[0]), head_w, uv_half[0]);
-    assign tex_v = bilinear_stream ? bilinear_v[2] : sample_coord($signed(take_fixed_uv[1]), head_h, uv_half[1]);
-    wire [9:0] next_u = wrap_coord(sample_u + 15'(request_count[0]), width_mask, width_log, clamp_u, flip_u);
-    wire [9:0] next_v = wrap_coord(sample_v + 15'(request_count[1]), height_mask, height_log, clamp_v, flip_v);
+    assign tex_u = bilinear_stream ? bilinear_u[2] : scaled_u;
+    assign tex_v = bilinear_stream ? bilinear_v[2] : scaled_v;
+    // Direct requests advance only with VQ off. Select the active tap
+    // before wrapping so both paths can use the same coordinate pair.
+    wire [1:0] address_tap;
+    wire [1:0] fetch_tap = vq ? address_tap : request_count[1:0];
+    wire use_fetch_size = vq;
+    wire [9:0] next_u = wrap_coord(sample_u + 15'(fetch_tap[0]),
+        use_fetch_size ? fetch_um : width_mask, use_fetch_size ? fetch_w : width_log, clamp_u, flip_u);
+    wire [9:0] next_v = wrap_coord(sample_v + 15'(fetch_tap[1]),
+        use_fetch_size ? fetch_vm : height_mask, use_fetch_size ? fetch_h : height_log, clamp_v, flip_v);
     wire [9:0] right_u = wrap_coord(sample_u + 15'sd1, fetch_um, fetch_w, clamp_u, flip_u);
     wire [9:0] lower_v = wrap_coord(sample_v + 15'sd1, fetch_vm, fetch_h, clamp_v, flip_v);
     wire [2:0] tap_count = bilinear && !quad_mode ? 3'd4 : 3'd1;
@@ -897,18 +915,16 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     // The address selector is independent of the current RAM response.
     wire [1:0] following_tap = vq_pair && response_tap == 0 ?
         (vq_pair_x ? 2'd1 : 2'd2) : response_tap + 1'b1;
-    wire [1:0] address_tap = vq_state == VQ_ADDRESS ? response_tap : following_tap;
+    assign address_tap = vq_state == VQ_ADDRESS ? response_tap : following_tap;
 
     // A codebook fill can replace the next decode slot on the same edge.
     // Keep the original bubble for read-during-write of that one RAM slot.
     wire fold_vq_address = vq && bilinear && sample_state == FETCH && texel_valid &&
         !filter_quad && !(&response_tap) &&
         !(decoded_vq_fill && decoded_slot(vq_next_index_byte) == decoded_write_slot);
-    wire [9:0] vq_u = wrap_coord(sample_u + 15'(address_tap[0]), fetch_um, fetch_w, clamp_u, flip_u);
-    wire [9:0] vq_v = wrap_coord(sample_v + 15'(address_tap[1]), fetch_vm, fetch_h, clamp_v, flip_v);
-    wire same_vq_column = vq_u[9:1] == right_u[9:1];
-    wire same_vq_row = vq_v[9:1] == lower_v[9:1];
-    wire [19:0] vq_index = fetch_token_local ? square_index(vq_u,vq_v) : twiddled_index(vq_u, vq_v);
+    wire same_vq_column = next_u[9:1] == right_u[9:1];
+    wire same_vq_row = next_v[9:1] == lower_v[9:1];
+    wire [19:0] vq_index = fetch_token_local ? square_index(next_u,next_v) : twiddled_index(next_u, next_v);
     wire [22:0] vq_next_index_byte = following_vq_base + {5'b0,vq_index[19:2]};
     // The slot supplies the low address bits. Include the texture's
     // codebook base in the tag because aliasing textures can use the same
@@ -952,11 +968,11 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
         else if (vq && sample_state == FETCH && vq_state == VQ_INDEX_WAIT && cache_texel_valid) begin
             vq_memo_valid <= 1;
             vq_memo_address <= vq_index_byte[22:1];
-            vq_memo_data <= texel;
+            vq_memo_data <= cache_texel;
         end
     end
     wire [21:0] vq_address = vq_state == VQ_INDEX ? vq_index_byte[22:1] :
-                            {vq_book_address, vq_lane};
+                            {vq_book_address, 2'b00};
 
     // A footprint crossing a 2x2 boundary can alternate between two
     // codebook entries. Cache the complete aligned blocks locally so a
@@ -977,16 +993,16 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     wire vq_request = sample_state == FETCH && !footprint_hit && ((vq_state == VQ_INDEX && !vq_memo_hit && !decoded_vq_hit) ||
                                                 (vq_state == VQ_TEXEL && !vq_block_reuse));
 
-    // The cache returns the requested lane first and the other three
-    // relative to it. Save the block in codebook order so taps can use it
-    // after wrap or mirror changes their order.
-    wire [3:0][15:0] vq_rotated = {cache_adjacent, cache_texel};
-    wire [3:0][15:0] vq_block_return;
+    // Each aligned codebook entry occupies four consecutive halfwords
+    // of one cache line. Request all four in storage order, even for
+    // point samples. Hits and refills now share one set of tap selectors.
+    wire [3:0][15:0] vq_block_return = {cache_adjacent, cache_texel};
     wire [3:1][3:0] vq_quad_offsets;
-    for (genvar lane = 0; lane < 4; ++lane) begin : vq_unrotate
-        assign vq_block_return[lane] = vq_rotated[2'(lane) ^ vq_lane];
-    end
-    wire [3:0][15:0] vq_local_block = decoded_vq_hit ? decoded_vq_q.block : vq_block_data[vq_block_way];
+    // Each phase has one possible data source. Select it in parallel
+    // with the tag comparisons. A miss cannot advance the filter or
+    // write the decoded cache.
+    wire [3:0][15:0] vq_book_block = vq_state == VQ_TEXEL ? vq_block_data[vq_block_way] : vq_block_return;
+    wire [3:0][15:0] vq_sample_block = vq_state == VQ_INDEX ? decoded_vq_q.block : vq_book_block;
     wire local_vq = decoded_vq_hit || vq_block_reuse;
     wire decoded_vq_fill = decoded_fill_allowed && (vq_block_fill || vq_block_reuse);
     always_ff @(posedge clk) begin
@@ -1002,19 +1018,16 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
         end else begin
             if (decoded_vq_read) decoded_fill_allowed <= 1;
             if (decoded_vq_fill) begin
-                decoded_vq[decoded_write_slot] <= {vq_index_byte[22:VQ_DECODED_BITS], material[19:0],
-                                                  vq_block_reuse ? vq_block_data[vq_block_way] : vq_block_return};
+                decoded_vq[decoded_write_slot] <= {vq_index_byte[22:VQ_DECODED_BITS], material[19:0], vq_book_block};
                 decoded_vq_valid[decoded_write_slot] <= 1;
             end
         end
     end
     for (genvar lane = 1; lane <= 3; ++lane) begin : vq_neighbor
-        assign vq_quad_offsets[lane] = {vq_book_address[3:2], vq_lane ^ 2'(lane)};
-        assign adjacent_texels[lane] = !vq ? cache_adjacent[lane] :
-            local_vq ? vq_local_block[vq_quad_lanes[lane]] :
-            vq_rotated[vq_quad_lanes[lane] ^ vq_lane];
+        assign vq_quad_offsets[lane] = {vq_book_address[3:2], 2'(lane)};
+        assign adjacent_texels[lane] = vq ? vq_sample_block[vq_quad_lanes[lane]] : cache_adjacent[lane];
     end
-    assign texel = local_vq ? vq_local_block[vq_lane] : cache_texel;
+    assign texel = vq ? vq_sample_block[vq_lane] : cache_texel;
 
     always_ff @(posedge clk) begin
         if (reset || invalidate_all || write_valid) vq_block_valid <= 0;
@@ -1045,8 +1058,8 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
             vq_lane <= fetch_w==0 ? 2'b11 : vq_index[1:0];
             vq_quad <= 0;
             // Grouped second halves still use the wrapped neighbor lanes.
-            vq_quad_lanes[1] <= fetch_w==0 ? 2'b11 : {right_u[0], vq_v[0]};
-            vq_quad_lanes[2] <= fetch_w==0 ? 2'b11 : {vq_u[0], lower_v[0]};
+            vq_quad_lanes[1] <= fetch_w==0 ? 2'b11 : {right_u[0], next_v[0]};
+            vq_quad_lanes[2] <= fetch_w==0 ? 2'b11 : {next_u[0], lower_v[0]};
             vq_quad_lanes[3] <= fetch_w==0 ? 2'b11 : {right_u[0], lower_v[0]};
             vq_state <= VQ_INDEX;
         end else case (vq_state)
@@ -1064,8 +1077,8 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
                     vq_pair <= bilinear && !linear_texture && (same_vq_column != same_vq_row);
                     vq_pair_x <= !same_vq_column;
                 end
-                vq_quad_lanes[1] <= fetch_w==0 ? 2'b11 : {right_u[0], vq_v[0]};
-                vq_quad_lanes[2] <= fetch_w==0 ? 2'b11 : {vq_u[0], lower_v[0]};
+                vq_quad_lanes[1] <= fetch_w==0 ? 2'b11 : {right_u[0], next_v[0]};
+                vq_quad_lanes[2] <= fetch_w==0 ? 2'b11 : {next_u[0], lower_v[0]};
                 vq_quad_lanes[3] <= fetch_w==0 ? 2'b11 : {right_u[0], lower_v[0]};
                 vq_state <= VQ_INDEX;
             end
@@ -1134,25 +1147,31 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
         palette_color <= palette[palette_index];
     end
 
-    // Full-range YUV422. Register the chroma products before adding luma
-    // and saturating. The high byte of each word is the requested luma.
+    // A signed chroma component is in [-128,127]. Share the factor
+    // of eleven, retaining the exact arithmetic shifts before saturation.
+    // The three deltas are in [-220,218] and luma adds at most 255.
     wire odd_x = linear_texture ? response_lane[0] : response_lane[1];
-    wire signed [8:0] chroma_u = $signed({1'b0,odd_x ? cache_adjacent[1][7:0] : cache_texel[7:0]}) - 9'sd128;
-    wire signed [8:0] chroma_v = $signed({1'b0,odd_x ? cache_texel[7:0] : cache_adjacent[1][7:0]}) - 9'sd128;
-    logic signed [15:0] red_delta, green_delta, blue_delta, luma;
-    function automatic logic [7:0] saturate(input logic signed [15:0] channel);
-        return channel < 0 ? 8'd0 : channel > 255 ? 8'd255 : channel[7:0];
+    wire [7:0] u_byte = odd_x ? cache_adjacent[1][7:0] : cache_texel[7:0];
+    wire [7:0] v_byte = odd_x ? cache_texel[7:0] : cache_adjacent[1][7:0];
+    wire signed [7:0] chroma_u = {~u_byte[7], u_byte[6:0]};
+    wire signed [7:0] chroma_v = {~v_byte[7], v_byte[6:0]};
+    wire signed [11:0] u11 = chroma_u * 12'sd11;
+    wire signed [11:0] v11 = chroma_v * 12'sd11;
+    logic signed [8:0] red_delta, green_delta, blue_delta;
+    logic signed [9:0] luma;
+    function automatic logic [7:0] saturate(input logic signed [9:0] channel);
+        return channel[9] ? 8'd0 : channel[8] ? 8'd255 : channel[7:0];
     endfunction
     logic converted_valid;
     always_ff @(posedge clk) begin
         converted_valid <= !reset && packed_texture && cache_texel_valid;
-        luma <= {8'd0,cache_texel[15:8]};
-        red_delta <= chroma_v * 16'sd11;
-        green_delta <= chroma_u * 16'sd11 + chroma_v * 16'sd22;
-        blue_delta <= chroma_u * 16'sd110;
+        luma <= {2'd0, cache_texel[15:8]};
+        red_delta <= 9'(v11 >>> 3);
+        green_delta <= 9'((14'(u11) + (14'(v11) <<< 1)) >>> 5);
+        blue_delta <= 9'((15'(u11) * 15'sd10) >>> 6);
     end
-    wire [31:0] yuv_color = {8'hff, saturate(luma + (red_delta >>> 3)),
-                             saturate(luma - (green_delta >>> 5)), saturate(luma + (blue_delta >>> 6))};
+    wire [31:0] yuv_color = {8'hff, saturate(luma + 10'(red_delta)),
+                             saturate(luma - 10'(green_delta)), saturate(luma + 10'(blue_delta))};
     assign texel_valid = vq ? footprint_hit || local_vq || vq_block_fill :
                          packed_texture ? converted_valid : cache_texel_valid;
     assign expanded_texel = indexed_texture ?
