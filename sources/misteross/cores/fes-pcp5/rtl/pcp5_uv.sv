@@ -51,6 +51,9 @@ module pcp5_uv #(
     // The announcing packet is entering behind a branch that resolves the
     // other way on this clock, so its transfer will never be requested.
     output logic announce_void,
+    // announce_addr includes announce_base, the owner's data segment base,
+    // added before the one carry chain of a decoded address.
+    input wire [31:0] announce_base,
     output logic [31:0] announce_addr,
     output logic [3:0] announce_be,
     // The announced transfer has a second of its kind in the same
@@ -614,10 +617,24 @@ module pcp5_uv #(
     for (genvar r=0; r<8; r++) begin : agu_read
         assign agu_gpr[r] = r == 4 ? d_esp : gpr[r];
     end
-    function automatic logic [31:0] agu(input decoded_t d);
-        return (d.base_used ? agu_gpr[d.base] : 0) +
-               (d.index_used ? agu_gpr[d.index] << d.scale : 0) + d.displacement;
+    // Three addends compress to two before one carry chain, so an address
+    // and everything derived from it costs a single carry propagation.
+    typedef struct packed {
+        logic [31:0] sum, carry;
+    } agu_terms_t;
+    function automatic agu_terms_t compress(input logic [31:0] a, b, c);
+        agu_terms_t t;
+        t.sum = a ^ b ^ c;
+        t.carry = ((a & b) | (a & c) | (b & c)) << 1;
+        return t;
     endfunction
+    // Base, scaled index and displacement.
+    function automatic agu_terms_t agu(input decoded_t d);
+        return compress(d.base_used ? agu_gpr[d.base] : 0,
+                        d.index_used ? agu_gpr[d.index] << d.scale : 0, d.displacement);
+    endfunction
+    agu_terms_t u_terms, v_terms, announce_terms, u_past_v, v_past_u;
+    logic [31:0] u_from_v, v_from_u;
     function automatic logic in_line(input decoded_t d, input logic [3:0] offset);
         return (d.byte_size || d.byte_src) || ((d.word_size || d.word_src) ? offset != 15 : offset <= 12);
     endfunction
@@ -701,13 +718,23 @@ module pcp5_uv #(
         vd = reg_id(v.dst, v.byte_size);
         vpc = pc + {28'b0,u.len};
         v_fallthrough = vpc + {28'b0,v.len};
-        u_addr = agu(u);
-        v_addr = agu(v);
+        u_terms = agu(u);
+        v_terms = agu(v);
+        u_addr = u_terms.sum + u_terms.carry;
+        v_addr = v_terms.sum + v_terms.carry;
+        // u_addr - vpc and vpc - u_addr, each from U's address terms in one
+        // carry chain rather than after u_addr's own: -x is ~x + 1, and
+        // ~(a + b) is ~a + ~b + 1. A compressed carry has no bit 0, which
+        // takes one of the ones.
+        u_past_v = compress(u_terms.sum, u_terms.carry, ~vpc);
+        u_from_v = u_past_v.sum + (u_past_v.carry | 32'd1);
+        v_past_u = compress(~u_terms.sum, ~u_terms.carry, vpc);
+        v_from_u = v_past_u.sum + (v_past_u.carry | 32'd1) + 32'd1;
         // Intervals may cross the 32-bit wrap. With one store, either region's
         // first byte is inside the other iff these unsigned differences overlap.
         patches_v = u.memory && u.store &&
-                    ((u_addr - vpc < {28'b0,v.len}) ||
-                     (vpc - u_addr < (u.byte_size ? 32'd1 : u.word_size ? 32'd2 : 32'd4)));
+                    ((u_from_v < {28'b0,v.len}) ||
+                     (v_from_u < (u.byte_size ? 32'd1 : u.word_size ? 32'd2 : 32'd4)));
         // U must fit before pairing. Calculate the rest of the window
         // from U's length while the second instruction is being decoded.
         v_available = insn_count - {1'b0,u.len};
@@ -879,7 +906,10 @@ module pcp5_uv #(
         announce_void = mispredict;
         announce_write = announce_held || (dm.store && !dm.pushm);
         announce_write_intent = !announce_held && u.rmw;
-        announce_addr = x_gap ? x_addr : x_push_read ? x_esp : u.memory ? u_addr : v_addr;
+        announce_terms = u.memory ? u_terms : v_terms;
+        announce_terms = compress(announce_terms.sum, announce_terms.carry, announce_base);
+        announce_addr = x_gap || x_push_read ? (x_gap ? x_addr : x_esp) + announce_base :
+                        announce_terms.sum + announce_terms.carry;
         announce_be = x_gap ? mem_be : x_push_read ? 4'b1111 : (dm.byte_size || dm.byte_src) ? 4'b0001 :
                       (dm.word_src || dm.word_size) ? 4'b0011 : 4'b1111;
         announce_pair = enter_announce && dual;
