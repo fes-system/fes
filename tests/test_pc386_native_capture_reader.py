@@ -529,3 +529,33 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
         profile = json.loads(error.splitlines()[-1])
         self.assertEqual(profile['failure_reason'], 'transport_send')
         self.assertEqual(profile['sender_errno'], errno.EPIPE)
+
+    def test_source_clock_converts_de25_model_ticks_and_rejects_unknown(self):
+        cases = [
+            ('de25-486sx', 390, 47),
+            ('de25-486dx', 420, 47),
+            ('de25-pcp5', 765, 47),
+        ]
+        for index, (name, num, den) in enumerate(cases, start=1):
+            with self.subTest(clock=name):
+                base_seq = index * 10
+                self.publish(0, base_seq)
+                with self.capture('--source-clock', name) as child:
+                    try:
+                        time.sleep(0.05)
+                        fresh_seq = base_seq + 1
+                        self.publish(0, fresh_seq)
+                        out, err = child.communicate(timeout=3)
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                            child.communicate()
+                self.assertEqual(child.returncode, 0, err)
+                kind, width, height, seq, pts_ns = struct.unpack_from('<4sHHQQ', out, 0)
+                self.assertEqual((kind, width, height, seq), (b'FVC1', 2, 2, fresh_seq))
+                ticks = 61440000 * fresh_seq
+                expected_ns = (ticks // den) * num + (ticks % den) * num // den
+                self.assertEqual(pts_ns, expected_ns)
+        with self.capture('--source-clock', 'de25-586') as bad:
+            _, err = bad.communicate(timeout=3)
+        self.assertEqual(bad.returncode, 2, err)

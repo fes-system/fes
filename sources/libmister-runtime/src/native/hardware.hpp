@@ -149,6 +149,7 @@ public:
  Error PollMenuScanout(MenuDisplayInfo*) override;
  Error SetCpuHdmiPresenterSuppressed(bool) override;
  Error SetCpuHdmiScanoutCrop(bool) override;
+ Error SetCpuHdmiCompactIndex8(bool) override;
 	Error FlushSave() override;
 	Error FlushFaultSave() override;
 	bool HasPersistentCartridge() const override { return bool(cartridge_backup_); }

@@ -2401,6 +2401,79 @@ static void PrepareCaptureComputer(mister_test::FakeHardware& hardware)
 	hardware.supported.abis = {{"fes.computer", 1, 1, {}}};
 }
 
+static int CaptureDe25TestReader(int argc, char** argv)
+{
+	const std::vector<std::string> args(argv + 1, argv + argc);
+	const std::string want_clock = std::getenv("FES_TEST_DE25_CLOCK") ? std::getenv("FES_TEST_DE25_CLOCK") : "";
+	const std::vector<std::string> fixed = {"--de25-window-fd", "3", "--seconds", "1800",
+		"--source-rate", "--audio", "--profile", "--split-cpus", "1", "0", "--video-size", "320", "400",
+		"--queue-frames", "128", "--capture-rt", "--strict", "--tcp-output", "192.168.1.2"};
+	if (args.size() != fixed.size() + 7 || !std::equal(fixed.begin(), fixed.end(), args.begin()) ||
+		args[fixed.size() + 1] != "--tcp-ticket" || args[fixed.size() + 2] != std::string(64, 'e') ||
+		args[fixed.size() + 3] != "--capture-id" || args[fixed.size() + 4].size() != 64 ||
+		args[fixed.size() + 5] != "--source-clock" || args[fixed.size() + 6] != want_clock) return 90;
+	int flags = fcntl(3, F_GETFD);
+	if (flags < 0) return 91;
+	return 0;
+}
+
+static void TestDe25NativeCaptureClocks()
+{
+	using Action = mister::NativeCaptureAction;
+	mister_test::FakeHardware hardware;
+	mister_test::CaptureLog log;
+	mister::Runtime runtime(hardware, log, std::string(32,'d'), "/proc/self/exe");
+	hardware.duplicate_native_capture_window = [](int* out) -> mister::Error {
+		*out = open("/dev/null", O_RDONLY);
+		return *out >= 0 ? mister::Error{} : mister::Error{mister::ErrorCode::io_failed, "open", "capture"};
+	};
+	const std::string package(64, 'c');
+	assert(runtime.Start().ok());
+	auto configure = [&](const char* core_id, const char* description) {
+		PrepareCaptureComputer(hardware);
+		hardware.core_info.descriptor.target.platform = "de25_nano";
+		hardware.core_info.descriptor.target.programming_profile = "de25-linux-computer-v1";
+		hardware.core_info.descriptor.core.id = core_id;
+		hardware.core_info.descriptor.core.description = description;
+	};
+	struct Case { const char* core_id; const char* description; const char* clock; char capture_id; };
+	for (const Case& item : {
+		Case{"fes.pc386", "Standard DE25 pc386: the i486DX with 387", "de25-486dx", 'a'},
+		Case{"fes.pc386", "Standard DE25 pc386: fes_i386_cpu as a 486SX", "de25-486sx", 'b'},
+		Case{"fes.pcp5", "DE25 Pentium-class PC: P5 CPU", "de25-pcp5", 'c'},
+	}) {
+		assert(setenv("FES_TEST_DE25_CLOCK", item.clock, 1) == 0);
+		configure(item.core_id, item.description);
+		assert(runtime.LoadCore("/fixture", package).ok());
+		mister::NativeCaptureRequest req{Action::start, std::string(64, item.capture_id), package, std::string(32,'d'),
+			runtime.status().generation, "192.168.1.2", std::string(64,'e'), 12345};
+		mister::NativeCaptureStatus result;
+		assert(runtime.NativeCapture(req, &result).ok());
+		for (int i = 0; i < 400 && result.state == "running"; ++i) {
+			req.action = Action::status;
+			req.port = 0;
+			req.ticket.clear();
+			assert(runtime.NativeCapture(req, &result).ok());
+			if (result.state != "running") break;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		assert(result.state == "complete");
+		assert((hardware.compact_index8_history.size() >= 2 &&
+			!hardware.compact_index8_history[hardware.compact_index8_history.size() - 2] &&
+			hardware.compact_index8_history.back()));
+		assert(hardware.cpu_hdmi_compact_index8);
+		assert(runtime.Stop().ok());
+	}
+	configure("fes.pc386", "DE25 pc386 with unknown clock");
+	assert(runtime.LoadCore("/fixture", package).ok());
+	mister::NativeCaptureRequest bad{Action::start, std::string(64,'d'), package, std::string(32,'d'),
+		runtime.status().generation, "192.168.1.2", std::string(64,'e'), 12345};
+	mister::NativeCaptureStatus bad_res;
+	assert(runtime.NativeCapture(bad, &bad_res).code == mister::ErrorCode::unsupported_target);
+	assert(runtime.Stop().ok());
+	unsetenv("FES_TEST_DE25_CLOCK");
+}
+
 static int CaptureTestDaemon()
 {
 	mister_test::FakeHardware hardware;
@@ -3044,6 +3117,20 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
 	assert(st.state != "running");
 	assert(runtime.Stop().ok());
+
+	// Even with concurrent keyboard servicing, LoadCore retains busy_ into CPU HDMI auto-start
+	// so no worker can preempt auto-start between core run and CpuHdmiInternal.
+	rig.closed = false;
+	runtime.SetCpuHdmiBackendFactory([&] {
+		return std::unique_ptr<mister::CpuHdmiBackend>(new TestBackend(hardware, rig));
+	});
+	hardware.keyboard_steps_pending = 500;
+	assert(runtime.LoadCore("/fixture", pkg).ok());
+	hardware.keyboard_steps_pending = 0;
+	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
+	assert(st.state == "running");
+	assert(runtime.status().state == mister::State::running_development);
+	assert(runtime.Stop().ok());
 }
 #endif
 
@@ -3051,8 +3138,10 @@ int main(int argc, char** argv)
 {
 #if defined(__linux__)
 	if (argc > 1 && std::string(argv[1]) == "--persistent-video") return CaptureTestReader(argc,argv);
+	if (argc > 1 && std::string(argv[1]) == "--de25-window-fd") return CaptureDe25TestReader(argc, argv);
 	if (argc == 2 && std::string(argv[1]) == "--capture-daemon") return CaptureTestDaemon();
 	TestNativeCaptureLifecycle();
+	TestDe25NativeCaptureClocks();
 #else
 	(void)argc; (void)argv;
 #endif

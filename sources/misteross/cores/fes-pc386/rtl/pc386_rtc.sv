@@ -94,11 +94,16 @@ module pc386_rtc #(
 
     pc386_rate #(.N(RTC_N), .D(RTC_D)) rtc_rate (.clk(clk), .reset(reset), .tick(tick));
 
+    // Decimal and binary share bit 0. Each other output bit fits a
+    // six-input truth table. Keep the high digit saturated for 100..127.
+    function automatic [511:0] decimal_table();
+        integer i;
+        for (i = 0; i < 64; i = i + 1)
+            decimal_table[8*i +: 8] = {1'b0, i >= 45 ? 4'd9 : 4'(i / 5), 3'(i % 5)};
+    endfunction
+    localparam [511:0] DECIMAL = decimal_table();
     function automatic [7:0] to_bcd(input [6:0] value);
-        to_bcd = {value >= 7'd90 ? 4'd9 : value >= 7'd80 ? 4'd8 : value >= 7'd70 ? 4'd7 :
-                  value >= 7'd60 ? 4'd6 : value >= 7'd50 ? 4'd5 : value >= 7'd40 ? 4'd4 :
-                  value >= 7'd30 ? 4'd3 : value >= 7'd20 ? 4'd2 : value >= 7'd10 ? 4'd1 : 4'd0,
-                  4'(value % 7'd10)};
+        to_bcd = {DECIMAL[8*value[6:1] +: 7], value[0]};
     endfunction
     function automatic [6:0] from_bcd(input [7:0] value);
         from_bcd = 7'(value[7:4] * 4'd10) + 7'(value[3:0]);

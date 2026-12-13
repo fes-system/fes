@@ -20,6 +20,10 @@ import (
 )
 
 func recordingFixture(footer bool) []byte {
+	return recordingFixtureForClock(footer, 61_440_000, 1_000_000_000, 61_440_000)
+}
+
+func recordingFixtureForClock(footer bool, clockNum, nsNum, nsDen uint64) []byte {
 	var stream bytes.Buffer
 	add := func(kind string, w, h uint16, seq, ticks uint64) {
 		stream.WriteString(kind)
@@ -29,15 +33,16 @@ func recordingFixture(footer bool) []byte {
 		binary.Write(&stream, binary.LittleEndian, seq)
 		binary.Write(&stream, binary.LittleEndian, ticks)
 	}
-	ns := func(ticks uint64) uint64 { return ticks * 1_000_000_000 / 61_440_000 }
+	ns := func(ticks uint64) uint64 { return (ticks/nsDen)*nsNum + (ticks%nsDen)*nsNum/nsDen }
 	pixels := make([]byte, 320*400*4)
+	base := clockNum
 	for i := uint64(0); i < 3; i++ {
-		add("FVC2", 320, 400, i+1, ns(61_440_000+i*882769920/1007))
+		add("FVC2", 320, 400, i+1, ns(base+i*(clockNum*1796/125875)))
 		binary.Write(&stream, binary.LittleEndian, crc32.ChecksumIEEE(pixels))
 		stream.Write(pixels)
 	}
 	for i := uint64(0); i < 9; i++ {
-		add("FAC1", 256, 0, i+1, ns(61_440_000+i*327680))
+		add("FAC1", 256, 0, i+1, ns(base+i*(clockNum*256/48_000)))
 		stream.Write(make([]byte, 512))
 	}
 	if footer {
@@ -312,5 +317,92 @@ func TestRecordingStaleStop(t *testing.T) {
 		if _, err := m.currentAction(context.Background(), item.session, wrong, item.id, "stop"); err == nil {
 			t.Fatal("accepted stale stop")
 		}
+	}
+}
+
+func TestNativeRecordingPassesModelSourceClockToEncoder(t *testing.T) {
+	encoder, err := filepath.Abs("../../../../scripts/pc386_native_capture.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(encoder); err != nil {
+		t.Skip("FES encoder not present")
+	}
+	for _, tool := range []string{"ffmpeg", "python3"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " unavailable")
+		}
+	}
+	for _, tc := range []struct {
+		sourceClock               string
+		clockNum, clockDen        uint64
+		nsNum, nsDen              uint64
+	}{
+		{sourceClock: "de25-486dx", clockNum: 2_350_000_000, clockDen: 21, nsNum: 420, nsDen: 47},
+		{sourceClock: "de25-pcp5", clockNum: 9_400_000_000, clockDen: 153, nsNum: 765, nsDen: 47},
+	} {
+		t.Run(tc.sourceClock, func(t *testing.T) {
+			dir := t.TempDir()
+			work, err := os.MkdirTemp(dir, ".work")
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.Create(filepath.Join(work, "raw"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer := net.ParseIP("127.0.0.1")
+			l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: peer})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, ticket := strings.Repeat("c", 64), strings.Repeat("d", 64)
+			r := &hostRecording{
+				result:      recordingResult{State: "recording", ID: id},
+				request:     protocol.NativeCaptureRequest{CaptureID: id},
+				sourceClock: tc.sourceClock,
+				control: func(context.Context, protocol.NativeCaptureRequest) (protocol.NativeCaptureResult, error) {
+					return protocol.NativeCaptureResult{CaptureID: id, CaptureState: "complete"}, nil
+				},
+			}
+			m := &recordingManager{dir: dir, encoder: encoder, current: r}
+			completed := make(chan struct{})
+			go func() { m.finish(r, work, l, peer, ticket, raw); close(completed) }()
+			var stream bytes.Buffer
+			stream.WriteString(ticket + "\n")
+			writeRecord := func(kind string, w, h uint16, seq, ticks uint64) {
+				stream.WriteString(kind)
+				for _, n := range []uint16{w, h} {
+					binary.Write(&stream, binary.LittleEndian, n)
+				}
+				binary.Write(&stream, binary.LittleEndian, seq)
+				binary.Write(&stream, binary.LittleEndian, ticks)
+			}
+			ns := func(ticks uint64) uint64 { return (ticks/tc.nsDen)*tc.nsNum + (ticks%tc.nsDen)*tc.nsNum/tc.nsDen }
+			pixels := make([]byte, 320*400*4)
+			const base uint64 = 1_000_000
+			for i := uint64(0); i < 3; i++ {
+				writeRecord("FVC2", 320, 400, i+1, ns(base+(i*tc.clockNum*1796)/(tc.clockDen*125875)))
+				binary.Write(&stream, binary.LittleEndian, crc32.ChecksumIEEE(pixels))
+				stream.Write(pixels)
+			}
+			for i := uint64(0); i < 9; i++ {
+				writeRecord("FAC1", 256, 0, i+1, ns(base+(i*tc.clockNum*256)/(tc.clockDen*48_000)))
+				stream.Write(make([]byte, 512))
+			}
+			writeRecord("FVE1", 0, 0, 3, 9)
+			conn, err := net.Dial("tcp4", l.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := conn.Write(stream.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+			conn.Close()
+			<-completed
+			if r.result.State != "complete" || r.result.File == "" {
+				t.Fatalf("got %+v, want complete", r.result)
+			}
+		})
 	}
 }

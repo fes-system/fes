@@ -103,7 +103,7 @@ func (s *Service) SetCoreEntryDiskGeometry(parent context.Context, gameID, expec
 	return entry, nil
 }
 
-// hardDiskSource is a pc386 launch's disk: the staged identity and the
+// hardDiskSource is an AT launch's disk: the staged identity and the
 // verified catalog snapshot to upload when the kit does not hold it yet.
 type hardDiskSource struct {
 	disk   protocol.StagedDisk
@@ -132,7 +132,7 @@ func (s *Service) readHardDisk(ctx context.Context, entry catalog.CoreEntry, max
 	}
 	if entry.MediaRole != protocol.HardDiskRole || protocol.ValidateDigest(entry.MediaID) != nil {
 		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
-			Message: "a pc386 entry launches only a selected hard-disk image"}
+			Message: "select a hard-disk image for this AT entry"}
 	}
 	store, ok := s.catalog.(coreMediaCatalog)
 	if !ok {
@@ -163,7 +163,7 @@ func (s *Service) readHardDisk(ctx context.Context, entry catalog.CoreEntry, max
 	return &hardDiskSource{disk: disk, reader: readCloser{Reader: io.MultiReader(bytes.NewReader(sector), reader), Closer: reader}}, nil
 }
 
-// machineCoreClient is the kit surface of pc386 library launches.
+// machineCoreClient is the kit surface of AT library launches.
 type machineCoreClient interface {
 	DiskImage(context.Context, string) (protocol.DiskImageStatus, error)
 	StageDiskImage(context.Context, string, int64, io.Reader) (protocol.DiskImageStatus, error)

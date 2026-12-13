@@ -117,8 +117,25 @@ void TestPresenterSuppressedControl()
  assert(display.SetPresenterSuppressed(true,1000).ok()&&e.suppress_presenter&&e.compact_index8&&!e.crop_960);
  assert(display.SetScanoutCrop(true,1000).ok()&&e.suppress_presenter&&e.compact_index8&&e.crop_960);
  assert(display.SetScanoutCrop(false,1000).ok()&&e.suppress_presenter&&e.compact_index8&&!e.crop_960);
+ assert(display.SetCompactIndex8(false,1000).ok()&&e.suppress_presenter&&!e.compact_index8&&!e.crop_960);
+ assert(display.SetScanoutCrop(true,1000).ok()&&e.suppress_presenter&&!e.compact_index8&&e.crop_960);
+ assert(display.SetCompactIndex8(false,1000).ok()&&e.suppress_presenter&&!e.compact_index8&&e.crop_960);
+ assert(display.SetScanoutCrop(false,1000).ok()&&e.suppress_presenter&&!e.compact_index8&&!e.crop_960);
+ assert(display.SetCompactIndex8(true,1000).ok()&&e.suppress_presenter&&e.compact_index8&&!e.crop_960);
+ assert(display.SetScanoutCrop(true,1000).ok()&&e.suppress_presenter&&e.compact_index8&&e.crop_960);
+ assert(display.SetCompactIndex8(false,1000).ok()&&e.suppress_presenter&&!e.compact_index8&&e.crop_960);
+ assert(display.SetCompactIndex8(true,1000).ok()&&e.suppress_presenter&&e.compact_index8&&e.crop_960);
  assert(display.SetPresenterSuppressed(false,1000).ok()&&!e.suppress_presenter&&!e.compact_index8&&!e.crop_960);
- assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,3}},{{20,1,7}},{{20,1,3}},{{20,1,0}}}));
+ assert((e.commands==std::vector<std::array<unsigned,3>>{
+  {{20,1,3}},{{20,1,7}},{{20,1,3}},
+  {{20,1,1}},{{20,1,5}},{{20,1,5}},{{20,1,1}},
+  {{20,1,3}},{{20,1,7}},{{20,1,5}},{{20,1,7}},{{20,1,0}}}));
+ e.commands.clear();
+ assert(display.SetCompactIndex8(false,1000).ok()&&e.commands.empty());
+ assert(display.SetPresenterSuppressed(true,1000).ok()&&e.suppress_presenter&&!e.compact_index8&&!e.crop_960);
+ assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,1}}}));
+ assert(display.SetCompactIndex8(true,1000).ok()&&e.suppress_presenter&&e.compact_index8&&!e.crop_960);
+ assert(display.SetPresenterSuppressed(false,1000).ok()&&!e.suppress_presenter&&!e.compact_index8&&!e.crop_960);
  e.commands.clear();
  e.reject_crop_960=true;
  const Error crop_err=display.SetScanoutCrop(true,1000);

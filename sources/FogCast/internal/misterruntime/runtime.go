@@ -342,7 +342,10 @@ func corePackageStatus(activation CoreActivation) *protocol.CorePackageStatus {
 		interfaces[index] = protocol.RuntimeInterface{ID: value.ID, Major: value.Major, Minor: value.Minor}
 	}
 	return &protocol.CorePackageStatus{StaticComposition: cloneStaticComposition(activation.StaticComposition), PartsComposition: clonePartsComposition(activation.PartsComposition), ROMLink: cloneROMLink(activation.ROMLink), ROMLinks: cloneROMLinks(activation.ROMLinks), Composition: cloneComposition(activation.Composition), PackageID: activation.PackageID, CoreID: activation.Descriptor.Core.ID,
-		ProgrammingProfile: activation.Descriptor.Target.ProgrammingProfile, Generation: activation.Generation, PersistenceMode: activation.PersistenceMode,
+		ProgrammingProfile: activation.Descriptor.Target.ProgrammingProfile,
+		CaptureSourceClock: protocol.NativeCaptureClockForActivation(activation.Descriptor.Target.ProgrammingProfile,
+			activation.Descriptor.Core.ID, activation.Descriptor.Core.Description, interfaces),
+		Generation: activation.Generation, PersistenceMode: activation.PersistenceMode,
 		SlotComposition: cloneSlotComposition(activation.SlotComposition), ExpansionSocket: ExpansionSocketReceipt(activation), MediaUnits: cloneMediaUnits(activation.MediaUnits),
 		MediaStream: activation.MediaStream,
 		ABI:         protocol.RuntimeContract{ID: activation.Descriptor.ABI.ID, Major: uint16(activation.Descriptor.ABI.Major), Minor: uint16(activation.Descriptor.ABI.Minor)},
