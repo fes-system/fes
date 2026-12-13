@@ -3,10 +3,15 @@ package computer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	g "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
+
+// ErrSessionDisplayCropUnsupported is returned when a core's GP mailbox
+// rejects MENU_CONTROL(index=1, arg=7) with invalid-argument (code 3).
+var ErrSessionDisplayCropUnsupported = errors.New("computer: session display scanout crop unsupported")
 
 const (
 	sessionDisplayMenuWidth               uint16 = 1280
@@ -26,6 +31,10 @@ const (
 	sessionDisplayStateFaulted            uint16 = 16
 	sessionDisplayControlEnable           uint16 = 1
 	sessionDisplayControlQuiesce          uint16 = 0
+	sessionDisplayControlCpuHdmiIndex     uint32 = 1
+	sessionDisplayControlCpuHdmiOff       uint16 = 0
+	sessionDisplayControlCpuHdmiSuppress  uint16 = 3
+	sessionDisplayControlCpuHdmiCrop960   uint16 = 7
 	sessionDisplaySubmitSequenceLoIndex   uint32 = 0
 	sessionDisplaySubmitSequenceHiIndex   uint32 = 1
 	sessionDisplaySubmitCommitIndex       uint32 = 2
@@ -188,4 +197,63 @@ func (c *Computer) QuiesceSessionDisplay(ctx context.Context) (info SessionDispl
 		return SessionDisplayInfo{}, fmt.Errorf("%w: session display did not reach quiesced state", ErrProtocol)
 	}
 	return info, nil
+}
+
+type gpRejectionError struct {
+	opcode uint32
+	code   uint16
+}
+
+func (e *gpRejectionError) Error() string {
+	return fmt.Sprintf("%s: opcode %d rejected with code %d", ErrProtocol, e.opcode, e.code)
+}
+
+func (e *gpRejectionError) Unwrap() error {
+	return ErrProtocol
+}
+
+// SetSessionDisplayPresenterSuppressed toggles FPGA presenter suppression for
+// CPU-driven HDMI scanout via MENU_CONTROL(index=1, arg=3|0).
+func (c *Computer) SetSessionDisplayPresenterSuppressed(ctx context.Context, suppressed bool) (err error) {
+	if c.identity.Capabilities&g.FesComputerCapabilityVideoSessionDisplay == 0 {
+		return ErrArgument
+	}
+	o, err := c.begin(ctx, "session-display-presenter-suppressed")
+	if err != nil {
+		return err
+	}
+	defer func() { o.finish(err) }()
+	arg := sessionDisplayControlCpuHdmiOff
+	if suppressed {
+		arg = sessionDisplayControlCpuHdmiSuppress
+	}
+	return o.mutate(g.FesComputerOpcodeMenuControl, sessionDisplayControlCpuHdmiIndex, arg)
+}
+
+// SetSessionDisplayScanoutCrop requests 960x720 packed scanout cropping via
+// MENU_CONTROL(index=1, arg=7|3). If the active core rejects crop_960 with
+// invalid-argument (code 3), ErrSessionDisplayCropUnsupported is returned without
+// retiring the session so the caller can fall back cleanly to 1280-wide frames.
+func (c *Computer) SetSessionDisplayScanoutCrop(ctx context.Context, crop960 bool) error {
+	if c.identity.Capabilities&g.FesComputerCapabilityVideoSessionDisplay == 0 {
+		return ErrArgument
+	}
+	o, err := c.begin(ctx, "session-display-scanout-crop")
+	if err != nil {
+		return err
+	}
+	arg := sessionDisplayControlCpuHdmiSuppress
+	if crop960 {
+		arg = sessionDisplayControlCpuHdmiCrop960
+	}
+	err = o.mutate(g.FesComputerOpcodeMenuControl, sessionDisplayControlCpuHdmiIndex, arg)
+	if crop960 {
+		var rej *gpRejectionError
+		if errors.As(err, &rej) && rej.code == uint16(g.FesComputerErrorInvalidArgument) {
+			o.finish(nil)
+			return fmt.Errorf("%w: %w", ErrSessionDisplayCropUnsupported, err)
+		}
+	}
+	o.finish(err)
+	return err
 }

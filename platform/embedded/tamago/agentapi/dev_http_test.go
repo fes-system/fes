@@ -33,12 +33,15 @@ type stubDevController struct {
 	ejectCalls   int
 	liveCalls    int
 	clearCalls   int
+	cpuHdmiCalls int
 
 	lastLibPkgID  string
 	lastPayload   []byte
 	lastUnit      protocol.MediaUnitBinding
 	lastLive      protocol.DevelopmentMediaBinding
+	lastCpuHdmi   protocol.CpuHdmiRequest
 	activeStatus  protocol.Status
+	cpuHdmiStatus protocol.CpuHdmiStatus
 	inspection    protocol.CoreInspection
 	capabilities  protocol.TargetCapabilities
 }
@@ -356,4 +359,109 @@ func TestDevHTTPReadOnlyGatingAndConsoleLogDiagnostics(t *testing.T) {
 		t.Fatalf("extendDevDeadlines route = %v err=%v", dlResp, err)
 	}
 	_ = dlResp.Body.Close()
+}
+
+func (s *stubDevController) CpuHdmi(_ context.Context, req protocol.CpuHdmiRequest, binding protocol.DevelopmentMediaBinding) (protocol.CpuHdmiStatus, *protocol.APIError) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !binding.Valid() || binding.PackageID != s.activeStatus.CorePackage.PackageID || binding.Generation != s.activeStatus.CorePackage.Generation {
+		return protocol.CpuHdmiStatus{}, protocol.CpuHdmiIdentityError()
+	}
+	s.cpuHdmiCalls++
+	s.lastCpuHdmi = req
+	switch req.Action {
+	case "start":
+		s.cpuHdmiStatus.State = "running"
+		if req.Mode != "" {
+			s.cpuHdmiStatus.Mode = req.Mode
+		} else {
+			s.cpuHdmiStatus.Mode = "frame"
+		}
+		if req.Scale != "" {
+			s.cpuHdmiStatus.Scale = req.Scale
+		} else {
+			s.cpuHdmiStatus.Scale = "bilinear"
+		}
+		if req.CRT != "" {
+			s.cpuHdmiStatus.CRT = req.CRT
+		} else {
+			s.cpuHdmiStatus.CRT = "none"
+		}
+	case "stop":
+		s.cpuHdmiStatus.State = "stopped"
+	}
+	return s.cpuHdmiStatus, nil
+}
+
+func TestDevHTTPCpuHdmiRoute(t *testing.T) {
+	stub, _ := testDevStub()
+	stub.cpuHdmiStatus = protocol.CpuHdmiStatus{State: "idle", Scale: "bilinear", Mode: "frame", CRT: "none"}
+	mux := newDevMux(http.NotFoundHandler(), stub, stub, nil, false, "dev-secret", false, 0)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	setHeaders := func(req *http.Request, gen uint64) {
+		req.Header.Set("Authorization", "Bearer dev-secret")
+		req.Header.Set("Content-Type", "application/json")
+		protocol.DevelopmentMediaBinding{
+			PackageID:  stub.activeStatus.CorePackage.PackageID,
+			Generation: gen,
+		}.SetHeaders(req.Header)
+	}
+
+	// 1. Unauthorized rejected
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/session/cpu-hdmi", strings.NewReader(`{"action":"status"}`))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth status=%v err=%v", resp, err)
+	}
+	_ = resp.Body.Close()
+
+	// 2. Bad action rejected with 400
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/session/cpu-hdmi", strings.NewReader(`{"action":"bogus"}`))
+	setHeaders(req, stub.activeStatus.CorePackage.Generation)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad action status=%v err=%v", resp, err)
+	}
+	_ = resp.Body.Close()
+
+	// 3. Stale generation returns 409 Conflict
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/session/cpu-hdmi", strings.NewReader(`{"action":"status"}`))
+	setHeaders(req, stub.activeStatus.CorePackage.Generation+9)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusConflict {
+		t.Fatalf("stale gen status=%v err=%v", resp, err)
+	}
+	_ = resp.Body.Close()
+
+	// 4. Start + Status + Stop succeed with 200
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/session/cpu-hdmi", strings.NewReader(`{"action":"start","mode":"beam","scale":"nearest","crt":"scanlines","stripes":4}`))
+	setHeaders(req, stub.activeStatus.CorePackage.Generation)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("start status=%v err=%v", resp, err)
+	}
+	var st protocol.CpuHdmiStatus
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatalf("decode start status: %v", err)
+	}
+	_ = resp.Body.Close()
+	if st.State != "running" || st.Mode != "beam" || st.Scale != "nearest" || st.CRT != "scanlines" {
+		t.Fatalf("unexpected start status: %+v", st)
+	}
+
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/session/cpu-hdmi", strings.NewReader(`{"action":"stop"}`))
+	setHeaders(req, stub.activeStatus.CorePackage.Generation)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("stop status=%v err=%v", resp, err)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatalf("decode stop status: %v", err)
+	}
+	_ = resp.Body.Close()
+	if st.State != "stopped" || stub.cpuHdmiCalls != 2 {
+		t.Fatalf("unexpected stop status=%+v calls=%d", st, stub.cpuHdmiCalls)
+	}
 }
