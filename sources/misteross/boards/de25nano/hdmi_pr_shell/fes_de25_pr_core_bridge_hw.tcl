@@ -84,7 +84,7 @@ add_interface win avalon start
 set_interface_property win associatedClock clk
 set_interface_property win associatedReset reset
 foreach {key value} {addressUnits SYMBOLS bitsPerSymbol 8 burstcountUnits WORDS
-    maximumPendingReadTransactions 32 maximumPendingWriteTransactions 255 waitrequestAllowance 0
+    maximumPendingReadTransactions 32 maximumPendingWriteTransactions 16 waitrequestAllowance 0
     linewrapBursts false burstOnBurstBoundariesOnly false doStreamReads false doStreamWrites false} {
     set_interface_property win $key $value
 }
