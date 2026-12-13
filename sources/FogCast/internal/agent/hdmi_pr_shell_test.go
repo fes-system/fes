@@ -23,9 +23,12 @@ import (
 
 type hdmiPrShellFakeRuntime struct {
 	fakeRuntime
-	calls   []protocol.HdmiPrShellRequest
-	reply   protocol.HdmiPrShellStatus
-	failErr *protocol.APIError
+	calls           []protocol.HdmiPrShellRequest
+	reply           protocol.HdmiPrShellStatus
+	failErr         *protocol.APIError
+	syncReconcile   bool
+	reconcilePkgID  string
+	generation      uint64
 }
 
 func (r *hdmiPrShellFakeRuntime) HdmiPrShell(_ context.Context, req protocol.HdmiPrShellRequest) (protocol.HdmiPrShellStatus, *protocol.APIError) {
@@ -39,19 +42,44 @@ func (r *hdmiPrShellFakeRuntime) HdmiPrShell(_ context.Context, req protocol.Hdm
 		out.Active = true
 		out.ScanoutActive = true
 		out.ActivePersona = "idle"
+		if r.syncReconcile {
+			r.reconciled = protocol.Status{State: protocol.StateIdle}
+		}
 	case "switch":
 		out.Active = true
 		out.ScanoutActive = true
 		out.ActivePersona = req.Persona
 		out.WindowOpen = req.RequiresHpsWindow
 		out.CoreRunning = true
+		if r.syncReconcile {
+			r.generation++
+			sys := protocol.System(req.Persona)
+			core := "fes." + req.Persona
+			r.reconciled = protocol.Status{
+				State:        protocol.StateActive,
+				System:       &sys,
+				ExpectedCore: &core,
+				ObservedCore: &core,
+				Development:  true,
+				CorePackage: &protocol.CorePackageStatus{
+					PackageID:  r.reconcilePkgID,
+					Generation: r.generation,
+				},
+			}
+		}
 	case "stop_to_idle":
 		out.Active = true
 		out.ScanoutActive = true
 		out.ActivePersona = "idle"
+		if r.syncReconcile {
+			r.reconciled = protocol.Status{State: protocol.StateIdle}
+		}
 	case "shutdown":
 		out.Active = false
 		out.ScanoutActive = false
+		if r.syncReconcile {
+			r.reconciled = protocol.Status{State: protocol.StateIdle}
+		}
 	}
 	return out, nil
 }
@@ -395,5 +423,136 @@ func TestHdmiPrShellCoordinatorStoreSelectionAndTrust(t *testing.T) {
 	}
 	if len(rtNil.calls) != 0 {
 		t.Fatalf("expected runtime not called when nil-store policy refuses, got %d calls", len(rtNil.calls))
+	}
+}
+
+func TestHdmiPrShellCoordinatorActivePersonaReconcile(t *testing.T) {
+	pkgID := strings.Repeat("d", 64)
+	rt := &hdmiPrShellFakeRuntime{
+		fakeRuntime:    fakeRuntime{health: protocol.Health{Ready: true}, reconciled: protocol.Status{State: protocol.StateIdle}},
+		reply:          protocol.HdmiPrShellStatus{Supported: true, PackageID: pkgID},
+		syncReconcile:  true,
+		reconcilePkgID: pkgID,
+	}
+	c := agent.New(rt, time.Second, time.Second)
+	c.Initialize(context.Background())
+
+	if _, apiErr := c.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "start", BundlePath: "/tmp/pr-shell"}); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if _, apiErr := c.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "switch", Persona: "zx81"}); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	st := c.Status()
+	if st.State != protocol.StateActive || st.CorePackage == nil || st.CorePackage.Generation != 1 ||
+		st.CorePackage.PackageID != pkgID || st.ObservedCore == nil || *st.ObservedCore != "fes.zx81" ||
+		st.System == nil || *st.System != protocol.System("zx81") {
+		t.Fatalf("status after switch zx81 = %+v", st)
+	}
+	// Starting a fresh shell while a PR persona is active must still fail busy,
+	// whereas switching to another persona or stopping to idle succeeds cleanly.
+	if _, apiErr := c.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "start", BundlePath: "/tmp/pr-shell"}); apiErr == nil || apiErr.Code != protocol.CodeBusy {
+		t.Fatalf("start while persona active err = %v, want BUSY", apiErr)
+	}
+	if _, apiErr := c.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "switch", Persona: "486sx", RequiresHpsWindow: true}); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if st = c.Status(); st.State != protocol.StateActive || st.CorePackage == nil ||
+		st.CorePackage.Generation != 2 || st.ObservedCore == nil || *st.ObservedCore != "fes.486sx" {
+		t.Fatalf("status after switch 486sx = %+v", st)
+	}
+	if _, apiErr := c.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "stop_to_idle"}); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if st = c.Status(); st.State != protocol.StateIdle {
+		t.Fatalf("status after stop_to_idle = %+v, want idle", st)
+	}
+}
+
+func TestHdmiPrShellCoordinatorRediscoversActivePersonaAfterRestart(t *testing.T) {
+	pkgID := strings.Repeat("e", 64)
+	activeStatus := func(profile string) protocol.Status {
+		sys := protocol.System("zx81")
+		core := "fes.zx81"
+		return protocol.Status{
+			State:        protocol.StateActive,
+			System:       &sys,
+			ExpectedCore: &core,
+			ObservedCore: &core,
+			Development:  true,
+			CorePackage: &protocol.CorePackageStatus{
+				PackageID:          pkgID,
+				ProgrammingProfile: profile,
+				Generation:         1,
+			},
+		}
+	}
+
+	// 1. Reconciled StateActive carrying de25-hdmi-pr-shell-v1 restores shell state on Initialize.
+	for _, action := range []string{"switch", "stop_to_idle", "shutdown"} {
+		rt := &hdmiPrShellFakeRuntime{
+			fakeRuntime:    fakeRuntime{health: protocol.Health{Ready: true}, reconciled: activeStatus("de25-hdmi-pr-shell-v1")},
+			reply:          protocol.HdmiPrShellStatus{Supported: true, PackageID: pkgID},
+			syncReconcile:  true,
+			reconcilePkgID: pkgID,
+		}
+		c := agent.New(rt, time.Second, time.Second)
+		c.Initialize(context.Background())
+		if gotPkg := c.ActiveHdmiPrShellPackageID(); gotPkg != pkgID {
+			t.Fatalf("(%s) ActiveHdmiPrShellPackageID = %q, want %q", action, gotPkg, pkgID)
+		}
+		if _, apiErr := c.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "start", BundlePath: "/tmp/pr-shell"}); apiErr == nil || apiErr.Code != protocol.CodeBusy {
+			t.Fatalf("(%s) start while active err = %v, want BUSY", action, apiErr)
+		}
+		req := protocol.HdmiPrShellRequest{Action: action}
+		if action == "switch" {
+			req.Persona = "486sx"
+			req.RequiresHpsWindow = true
+		}
+		if _, apiErr := c.HdmiPrShell(context.Background(), req); apiErr != nil {
+			t.Fatalf("(%s) after restart failed: %v", action, apiErr)
+		}
+		if len(rt.calls) != 1 || rt.calls[0].Action != action {
+			t.Fatalf("(%s) calls = %+v, want single %s without extra status probe", action, rt.calls, action)
+		}
+	}
+
+	// 2. Reconciled StateActive without ProgrammingProfile probes runtime status before allowing transition.
+	rtProbeActive := &hdmiPrShellFakeRuntime{
+		fakeRuntime:    fakeRuntime{health: protocol.Health{Ready: true}, reconciled: activeStatus("")},
+		reply:          protocol.HdmiPrShellStatus{Supported: true, Active: true, ScanoutActive: true, ActivePersona: "zx81", CoreRunning: true, PackageID: pkgID},
+		syncReconcile:  true,
+		reconcilePkgID: pkgID,
+	}
+	cProbeActive := agent.New(rtProbeActive, time.Second, time.Second)
+	cProbeActive.Initialize(context.Background())
+	if _, apiErr := cProbeActive.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "switch", Persona: "486sx", RequiresHpsWindow: true}); apiErr != nil {
+		t.Fatalf("switch via runtime status probe failed: %v", apiErr)
+	}
+	if len(rtProbeActive.calls) != 2 || rtProbeActive.calls[0].Action != "status" || rtProbeActive.calls[1].Action != "switch" {
+		t.Fatalf("calls = %+v, want [status, switch]", rtProbeActive.calls)
+	}
+	if gotPkg := cProbeActive.ActiveHdmiPrShellPackageID(); gotPkg != pkgID {
+		t.Fatalf("ActiveHdmiPrShellPackageID after probe = %q, want %q", gotPkg, pkgID)
+	}
+
+	// 3. Ordinary Tier 2 active core probes status, sees Active: false, and returns BUSY.
+	rtTier2 := &hdmiPrShellFakeRuntime{
+		fakeRuntime: fakeRuntime{health: protocol.Health{Ready: true}, reconciled: activeStatus("de25-linux-computer-v1")},
+		reply:       protocol.HdmiPrShellStatus{Supported: true, Active: false},
+	}
+	cTier2 := agent.New(rtTier2, time.Second, time.Second)
+	cTier2.Initialize(context.Background())
+	for i, action := range []string{"switch", "stop_to_idle", "shutdown"} {
+		req := protocol.HdmiPrShellRequest{Action: action}
+		if action == "switch" {
+			req.Persona = "zx81"
+		}
+		if _, apiErr := cTier2.HdmiPrShell(context.Background(), req); apiErr == nil || apiErr.Code != protocol.CodeBusy {
+			t.Fatalf("tier2 %s err = %v, want BUSY", action, apiErr)
+		}
+		if len(rtTier2.calls) != i+1 || rtTier2.calls[i].Action != "status" {
+			t.Fatalf("tier2 %s calls = %+v, want only status probe", action, rtTier2.calls)
+		}
 	}
 }

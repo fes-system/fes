@@ -389,6 +389,7 @@ func TestDe25ProfileMatchesRealBoard(t *testing.T) {
 		{"de25-linux-dreamcast-v1", "fes.application"},
 		{"de25-linux-computer-v1", "fes.computer"},
 		{"de25-linux-static-computer-v1", "fes.computer"},
+		{"de25-mister-shell-v1", "fes.mister-shell"},
 	}
 	if len(profiles.Profiles) != len(want) {
 		t.Fatalf("got %d DE25 programming profiles, want %d", len(profiles.Profiles), len(want))

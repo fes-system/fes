@@ -308,6 +308,12 @@ Error FesGp::WaitVideoReady(std::uint64_t deadline)
  }
 }
 
+Error FesGp::Recover(const CoreDescriptor& identity, std::uint64_t deadline)
+{
+	Error error = Realign(deadline);
+	return error.ok() ? Identify(identity, deadline) : error;
+}
+
 Error FesGp::Realign(std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);

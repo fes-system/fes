@@ -229,7 +229,26 @@ void AppendDescriptor(BoundedOutput* output, const CoreDescriptor& descriptor)
 	AppendQuoted(output, descriptor.build.recipe_sha256);
 	output->Append(",\"toolchain\":");
 	AppendQuoted(output, descriptor.build.toolchain);
-	output->Append("}}");
+	output->Append("}");
+	if (descriptor.has_source) {
+		const CoreSource& source = descriptor.source;
+		output->Append(",\"source\":{\"license\":");
+		AppendQuoted(output, source.license);
+		output->Append(",\"repository\":");
+		AppendQuoted(output, source.repository);
+		output->Append(",\"revision\":");
+		AppendQuoted(output, source.revision);
+		if (!source.upstream_repository.empty()) {
+			output->Append(",\"upstream_repository\":");
+			AppendQuoted(output, source.upstream_repository);
+			output->Append(",\"upstream_revision\":");
+			AppendQuoted(output, source.upstream_revision);
+		}
+		output->Append(",\"notice\":");
+		AppendQuoted(output, source.notice);
+		output->Append("}");
+	}
+	output->Append("}");
 }
 
 void AppendError(BoundedOutput* output, const Error& error)

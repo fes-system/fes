@@ -4,9 +4,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"sync"
 	"time"
@@ -28,6 +30,8 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/serial"
 	"github.com/fes-system/fes/platform/embedded/tamago/storagepolicy"
 	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targethttp"
 )
 
@@ -140,10 +144,17 @@ func startProgramAgent(
 			Token:    token,
 			Port:     spec.Port,
 		}, programNetworkBootOwner, bootID, nativefabric.TargetServiceOptions{
+			Packages:           pkgStore,
 			BootSwitch:         bootSwitch,
 			OnBootSwitchReboot: onBootSwitchReboot,
 			StorageExpander:    programStorageCtrl,
 			ConsoleLog:         serial.ConsoleLog(),
+			HDMI:               hdmiCtrl,
+			Storage:            storageMetrics,
+			Watchdog:           wdtSup,
+			Clock:              de25nano.WallClock(),
+			SNTP:               sntpSyncer,
+			GIC:                g,
 			OnDevReboot: func() {
 				go func() {
 					time.Sleep(250 * time.Millisecond)
@@ -208,18 +219,19 @@ func startProgramAgent(
 }
 
 type programBootSwitcher struct {
-	mu               sync.Mutex
-	vol              *storagepolicy.Volume
-	lease            *sdcontrol.Session
-	service          *nativefabric.ProgramService
-	deferRebootWrite bool
-	hasCache         bool
-	cached           bootconfig.Config
-	cachedSource     string
-	cachedErr        error
-	rebootPending    bool
-	pendingTarget    string
-	pendingPersist   bool
+	mu                  sync.Mutex
+	vol                 *storagepolicy.Volume
+	lease               *sdcontrol.Session
+	service             *nativefabric.ProgramService
+	deferRebootWrite    bool
+	hasCache            bool
+	cached              bootconfig.Config
+	cachedSource        string
+	cachedErr           error
+	rebootPending       bool
+	pendingUploadReboot bool
+	pendingTarget       string
+	pendingPersist      bool
 }
 
 func newProgramBootSwitcher(
@@ -246,6 +258,53 @@ func (s *programBootSwitcher) PendingReboot() (string, bool, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.pendingTarget, s.pendingPersist, s.rebootPending
+}
+
+func (s *programBootSwitcher) PendingUploadReboot() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rebootPending && s.pendingUploadReboot
+}
+
+func (s *programBootSwitcher) runWithStorage(ctx context.Context, action func(context.Context) error) error {
+	if s.service != nil {
+		return s.service.RunWithStorage(ctx, action)
+	}
+	err := action(ctx)
+	if errors.Is(err, sdhci.ErrQuiesced) && s.lease != nil {
+		if rErr := s.lease.Resume(); rErr == nil {
+			defer func() { _ = s.lease.Quiesce() }()
+			err = action(ctx)
+		}
+	}
+	return err
+}
+
+func (s *programBootSwitcher) currentBootOSStatusLocked() agentapi.BootOSStatus {
+	var cfg bootconfig.Config
+	var src string
+	var err error
+	if s.hasCache {
+		cfg, src, err = s.cached, s.cachedSource, s.cachedErr
+	} else {
+		cfg, src, err = bootconfig.Load(s.vol)
+		if errors.Is(err, sdhci.ErrQuiesced) && s.lease != nil {
+			if rErr := s.lease.Resume(); rErr == nil {
+				defer func() { _ = s.lease.Quiesce() }()
+				cfg, src, err = bootconfig.Load(s.vol)
+			}
+		}
+	}
+	st := agentapi.BootOSStatus{
+		Active:  bootconfig.OSTamago,
+		Default: cfg.Default,
+		Next:    cfg.Next,
+		Source:  src,
+	}
+	if err != nil {
+		st.Error = err.Error()
+	}
+	return st
 }
 
 func (s *programBootSwitcher) BootOSStatus(_ context.Context) (agentapi.BootOSStatus, error) {
@@ -322,26 +381,14 @@ func (s *programBootSwitcher) SelectBootOS(ctx context.Context, req agentapi.Boo
 	selectCtx, cancel := context.WithTimeout(ctx, 100*time.Second)
 	defer cancel()
 	var cfg bootconfig.Config
-	var err error
-	selectAction := func(actionCtx context.Context) error {
+	err := s.runWithStorage(selectCtx, func(actionCtx context.Context) error {
 		var writeErr error
 		cfg, writeErr = bootconfig.SelectOS(actionCtx, s.vol, req.Target, req.Persist)
 		if writeErr == nil {
 			writeErr = s.vol.Flush()
 		}
 		return writeErr
-	}
-	if s.service != nil {
-		err = s.service.RunWithStorage(selectCtx, selectAction)
-	} else {
-		err = selectAction(selectCtx)
-		if errors.Is(err, sdhci.ErrQuiesced) && s.lease != nil {
-			if rErr := s.lease.Resume(); rErr == nil {
-				defer func() { _ = s.lease.Quiesce() }()
-				err = selectAction(selectCtx)
-			}
-		}
-	}
+	})
 	if err != nil {
 		return agentapi.BootOSResult{}, err
 	}
@@ -362,4 +409,145 @@ func (s *programBootSwitcher) SelectBootOS(ctx context.Context, req agentapi.Boo
 		Selected: req.Target,
 		Persist:  req.Persist,
 	}, nil
+}
+
+func (s *programBootSwitcher) UploadBootImage(ctx context.Context, payload []byte, reboot bool) (agentapi.BootUploadResult, error) {
+	return s.UploadBootImageChunks(ctx, [][]byte{payload}, int64(len(payload)), reboot)
+}
+
+func (s *programBootSwitcher) UploadBootImageChunks(ctx context.Context, chunks [][]byte, total int64, reboot bool) (agentapi.BootUploadResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.rebootPending {
+		return agentapi.BootUploadResult{}, agentapi.ErrBootUploadBusy
+	}
+	if s.vol == nil {
+		return agentapi.BootUploadResult{}, storagepolicy.ErrBootUploadUnsupported
+	}
+	if s.service != nil && s.service.Status().State != nativefabric.ProgramReady {
+		return agentapi.BootUploadResult{}, agentapi.ErrBootUploadBusy
+	}
+	uploadCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	defer cancel()
+	var digest [32]byte
+	var cfg bootconfig.Config
+	var payload []byte
+	err := s.runWithStorage(uploadCtx, func(actionCtx context.Context) error {
+		if payload == nil {
+			payload = agentapi.FlattenBootUploadChunks(chunks, total)
+		}
+		var rErr error
+		digest, rErr = s.vol.ReplaceDualBootUpload(actionCtx, payload)
+		if rErr != nil {
+			return rErr
+		}
+		if reboot {
+			cfg, rErr = bootconfig.SelectOS(actionCtx, s.vol, bootconfig.OSTamago, false)
+			if rErr == nil {
+				rErr = s.vol.Flush()
+			}
+		}
+		if rErr == nil {
+			fmt.Printf("FES_NATIVE_BOOT_UPLOAD bytes=%d sha256=%x reboot=%t\n", total, digest, reboot)
+		}
+		return rErr
+	})
+	payload = nil
+	if err != nil {
+		if errors.Is(err, nativefabric.ErrProgramSession) {
+			return agentapi.BootUploadResult{}, agentapi.ErrBootUploadBusy
+		}
+		return agentapi.BootUploadResult{}, err
+	}
+	var status agentapi.BootOSStatus
+	if reboot {
+		s.cached = cfg
+		s.cachedSource = "file"
+		s.cachedErr = nil
+		s.hasCache = true
+		s.rebootPending = true
+		s.pendingUploadReboot = true
+		status = agentapi.BootOSStatus{
+			Active:  bootconfig.OSTamago,
+			Default: cfg.Default,
+			Next:    cfg.Next,
+			Source:  "file",
+		}
+	} else {
+		status = s.currentBootOSStatusLocked()
+	}
+	return agentapi.BootUploadResult{
+		Path:     storagepolicy.DualBootUploadPath,
+		Bytes:    total,
+		SHA256:   fmt.Sprintf("%x", digest),
+		Verified: true,
+		BootOS:   status,
+	}, nil
+}
+
+type programPackageStore struct {
+	store   *agentapi.FATPackageStore
+	service *nativefabric.ProgramService
+}
+
+func (s *programPackageStore) List(ctx context.Context) ([]corepackage.Inspection, error) {
+	return s.store.List(ctx)
+}
+
+func (s *programPackageStore) Read(ctx context.Context, packageID string) (corepackage.Inspection, error) {
+	return s.store.Read(ctx, packageID)
+}
+
+func (s *programPackageStore) Selections(ctx context.Context) ([]protocol.KitCoreSelection, error) {
+	return s.store.Selections(ctx)
+}
+
+func (s *programPackageStore) Stats() agentapi.PackageStoreDiagnosticsSnapshot {
+	return s.store.Stats()
+}
+
+func (s *programPackageStore) Install(ctx context.Context, size int64, r io.Reader) (corepackage.Inspection, bool, error) {
+	if r == nil {
+		return corepackage.Inspection{}, false, fmt.Errorf("%w: missing package archive reader", corepackage.ErrInvalidPackage)
+	}
+	if size < 1 || size > agentapi.DefaultMaxArchiveBytes {
+		return corepackage.Inspection{}, false, fmt.Errorf("%w: archive size %d outside [1, %d]", corepackage.ErrInvalidPackage, size, agentapi.DefaultMaxArchiveBytes)
+	}
+	payload := make([]byte, size+1)
+	n, readErr := io.ReadFull(r, payload)
+	if int64(n) > size {
+		return corepackage.Inspection{}, false, fmt.Errorf("%w: package archive larger than declared %d bytes", corepackage.ErrInvalidPackage, size)
+	}
+	if int64(n) != size || (readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF)) {
+		if readErr == nil {
+			readErr = io.ErrUnexpectedEOF
+		}
+		return corepackage.Inspection{}, false, fmt.Errorf("%w: %v", corepackage.ErrInvalidPackage, readErr)
+	}
+	payload = payload[:size]
+	var (
+		insp    corepackage.Inspection
+		created bool
+	)
+	runErr := s.service.RunWithStorage(ctx, func(runCtx context.Context) error {
+		var err error
+		insp, created, err = s.store.Install(runCtx, size, bytes.NewReader(payload))
+		return err
+	})
+	if runErr != nil {
+		return corepackage.Inspection{}, false, runErr
+	}
+	return insp, created, nil
+}
+
+func (s *programPackageStore) Select(ctx context.Context, coreID string, req protocol.KitCoreSelectionRequest) *protocol.APIError {
+	var apiErr *protocol.APIError
+	runErr := s.service.RunWithStorage(ctx, func(runCtx context.Context) error {
+		apiErr = s.store.Select(runCtx, coreID, req)
+		return nil
+	})
+	if runErr != nil {
+		return &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: runErr.Error()}
+	}
+	return apiErr
 }

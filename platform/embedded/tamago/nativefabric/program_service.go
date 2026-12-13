@@ -15,10 +15,12 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/atapaged"
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/tamago/network"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/smp"
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
@@ -87,6 +89,7 @@ type ProgramService struct{ state *programService }
 
 type programService struct {
 	operation      sync.Mutex
+	storageMu      sync.Mutex
 	presentMu      sync.Mutex
 	presentDone    chan struct{}
 	presentWaiters int
@@ -105,7 +108,10 @@ type programService struct {
 	capabilities   uint32
 	execution      ProgramFetchObservation
 	launchTrace    func(ProgramServiceStatus, string, error)
-	menu           *programServiceMenu
+	menu               *programServiceMenu
+	workerPool         *smp.Pool
+	cpuHdmi            programCpuHdmi
+	cpuHdmiBackendOpen func(context.Context, *programService, ProgramServiceStatus) (cpuhdmi.Backend, error)
 	preferences    *ProgramPreferences
 	network        *network.Controller
 	networkStartup *network.Controller // Retain a partial startup; never reuse it after failure.
@@ -153,6 +159,19 @@ func NewProgramService(loader *ProgramLoader, store *packagestore.Store, reserve
 	// verifies the immutable boot source and exact owner after SD containment.
 	p.view.Owner = receipt.Owner
 	return s, nil
+}
+
+// SharedStorage reports whether the service uses a concurrent PIO SD lease.
+func (s *ProgramService) SharedStorage() bool {
+	return s != nil && s.state != nil && s.state.store != nil && s.state.store.Shared()
+}
+
+func (p *programService) lockSharedStorage() func() {
+	if p == nil || p.store == nil || !p.store.Shared() {
+		return func() {}
+	}
+	p.storageMu.Lock()
+	return p.storageMu.Unlock
 }
 
 func (s *ProgramService) Status() ProgramServiceStatus {
@@ -257,6 +276,7 @@ func (p *programService) fail(err error) error {
 	if p.networkCancel != nil {
 		p.networkCancel()
 	}
+	err = errors.Join(err, p.stopCpuHdmi(context.Background()))
 	p.preferences.seal(err)
 	if p.ataServer != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -358,6 +378,8 @@ func (s *ProgramService) launchWithRetainer(
 	if trace := p.launchTrace; trace != nil {
 		trace(view, "menu-closed", nil)
 	}
+	releaseStorage := sync.OnceFunc(p.lockSharedStorage())
+	defer releaseStorage()
 	err = p.checkpointPreferences(ctx)
 	if trace := p.launchTrace; trace != nil {
 		trace(view, "preferences-complete", err)
@@ -383,6 +405,7 @@ func (s *ProgramService) launchWithRetainer(
 		if _, storageErr := p.store.ActiveReceipt(); storageErr != nil {
 			return ProgramSession{}, p.fail(errors.Join(err, storageErr))
 		}
+		releaseStorage()
 		if p.menu != nil {
 			if restoreErr := p.restoreMenu(); restoreErr != nil {
 				return ProgramSession{}, p.fail(errors.Join(err, restoreErr))
@@ -454,6 +477,7 @@ func (s *ProgramService) launchWithRetainer(
 			return ProgramSession{}, p.fail(err)
 		}
 	}
+	releaseStorage()
 	view.State, view.Held = ProgramRunning, false
 	if program := plan.state.program; program != nil && len(program.tape) != 0 {
 		sum := sha256.Sum256(program.tape)
@@ -551,6 +575,9 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.publish(view)
 	control, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if stopErr := p.stopCpuHdmi(control); stopErr != nil {
+		return ComputerObservation{}, p.fail(stopErr)
+	}
 
 	// Before holding execution, capture dirty machine persistence words (which
 	// require unheld execution). Then hold the core to capture writable media.
@@ -626,6 +653,8 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	if err = control.Err(); err != nil {
 		return observed, p.fail(err)
 	}
+	releaseStorage := sync.OnceFunc(p.lockSharedStorage())
+	defer releaseStorage()
 	if resume {
 		if p.store.Shared() {
 			active, err := p.store.ActiveReceipt()
@@ -663,6 +692,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		}
 		view.State = ProgramReady
 		p.rearm = true
+		releaseStorage()
 		if p.menu != nil {
 			// The known core close/SD return keeps its original five-second
 			// bound. A fresh menu load has the existing request budget; its
@@ -687,6 +717,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 			}
 		}
 		view.State = ProgramParked
+		releaseStorage()
 		p.preferences.seal(errors.New("native program UI: storage remains contained at shutdown"))
 	}
 	view.Generation++

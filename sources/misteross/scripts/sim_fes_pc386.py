@@ -1599,7 +1599,8 @@ def system_testbench(args) -> Path:
     from scripts import pc386_quartus as producer
     images = firmware.images(args.download, args.jobs)
     rom = firmware.write_rom_hex(images)
-    parameters = {**producer.guest_rates(producer.SYSTEM_CLOCK_HZ), 'ROM_HEX': f'"{rom}"'}
+    # The bench checks the status ring, so it builds with it on.
+    parameters = {**producer.guest_rates(producer.SYSTEM_CLOCK_HZ), 'ROM_HEX': f'"{rom}"', 'STATUS_RING': "1'b1"}
     # The OPL2 import declares a timescale and the CPU and KF imports do not.
     return verilate(args.verilator, 'system', 'pc386_system', SYSTEM_RTL, CORE / 'sim/system_tb.cpp', [],
                     args.jobs, parameters, flags=('-Wno-TIMESCALEMOD', str(CORE / 'sim/system_probe.vlt')))

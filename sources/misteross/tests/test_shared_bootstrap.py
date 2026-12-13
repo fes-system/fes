@@ -23,7 +23,7 @@ def _prepare_fixture(
     root: Path,
     log: Path,
     *,
-    yosys_commit: str = "d273c1cb774f70d58c890745ac1b7dd106d32a26",
+    yosys_commit: str = "a4f4f071d05121a0c961dacd49fe7403b56bf8de",
     nextpnr_commit: str = "9128800fa6e77c4138088a7107a95376ba47ff15",
 ) -> Path:
     scripts = root / "scripts"

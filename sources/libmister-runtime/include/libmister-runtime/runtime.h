@@ -140,6 +140,17 @@ struct CoreBuild {
 	std::string toolchain;
 };
 
+// Optional [source]: the licence of a core's compiled files, the repository
+// and commit they were built from and, for a port, the upstream it follows.
+struct CoreSource {
+	std::string license;
+	std::string repository;
+	std::string revision;
+	std::string upstream_repository;
+	std::string upstream_revision;
+	std::string notice;
+};
+
 struct CoreStaticExpansion {
 	std::string file, sha256, control_build_id;
 	std::uint64_t size = 0;
@@ -159,6 +170,8 @@ struct CoreDescriptor {
 	std::vector<CoreInterface> interfaces;
 	CoreBuild build;
 	CoreStaticExpansion static_expansion;
+	bool has_source = false;
+	CoreSource source;
 };
 
 struct SupportedInterface {
@@ -645,6 +658,9 @@ struct HdmiPrShellStatus {
 	std::string active_persona;
 	std::string active_core_id;
 	std::vector<std::string> personas;
+	// Internal runtime metadata (omitted from wire serialization).
+	bool has_active_descriptor = false;
+	CoreDescriptor active_descriptor;
 };
 
 class Hardware {
@@ -710,13 +726,6 @@ public:
  virtual Error SetCpuHdmiScanoutCrop(bool crop_960) {
   (void)crop_960;
   return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
- }
- // Enables or disables FVI1 compact index8 capture encoding when CPU HDMI
- // owns scanout. Native capture disables it so mid-frame VGA DAC writes
- // never drop frames or create strict sequence gaps.
- virtual Error SetCpuHdmiCompactIndex8(bool enabled) {
-  (void)enabled;
-  return {};
  }
 	virtual bool HasPersistentCartridge() const { return false; }
 	virtual Error FlushSave() { return {}; }
@@ -898,11 +907,13 @@ public:
 		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};
 	}
 	virtual HardwareResult SwitchHdmiPrShellPersona(const std::string& persona_or_core_id,
-		bool requires_hps_window, std::uint64_t timeout_ms, HdmiPrShellStatus* output)
+		bool requires_hps_window, std::uint64_t timeout_ms, HdmiPrShellStatus* output,
+		std::uint64_t generation = 0)
 	{
 		(void)persona_or_core_id;
 		(void)requires_hps_window;
 		(void)timeout_ms;
+		(void)generation;
 		if (output) *output = {};
 		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};
 	}

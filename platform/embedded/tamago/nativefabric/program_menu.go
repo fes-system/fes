@@ -15,6 +15,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/smp"
 )
 
 // ProgramMenuOptions belongs to trusted board startup, not a launch request.
@@ -33,6 +34,7 @@ type ProgramMenuOptions struct {
 	StandardMACReceipt  func() (maccontrol.Receipt, bool)
 	Request             packagestore.Request
 	Reserve             func([]byte) (*Region, error)
+	WorkerPool          *smp.Pool
 	BandConverter       scanout.RGBABandConverter
 	// SkipArenaReadback skips per-frame uncached DDR readback and shadow mirror
 	// writes for production Tenfoot scanout while retaining bridge, region,
@@ -91,6 +93,7 @@ func NewProgramServiceWithMenu(ctx context.Context, loader *ProgramLoader, store
 		return s, err
 	}
 	p := s.state
+	p.workerPool = options.WorkerPool
 	p.menu = &programServiceMenu{networkInMenuOnly: options.NetworkInMenuOnly, c64NetworkPackageID: options.C64NetworkPackageID, c64MACReceipt: options.C64MACReceipt, standardMACReceipt: options.StandardMACReceipt, request: options.Request, reserve: options.Reserve, bandConverter: options.BandConverter, skipArenaReadback: options.SkipArenaReadback, limits: options.Limits, observe: options.Observe,
 		frame: stdimage.NewRGBA(stdimage.Rect(0, 0, 1280, 720))}
 	p.operation.Lock()
@@ -124,6 +127,8 @@ func (p *programService) loadMenu(ctx context.Context) error {
 	if m == nil || m.index == math.MaxUint64 || (m.session != nil && !m.closed) {
 		return ErrProgramSession
 	}
+	unlockStorage := p.lockSharedStorage()
+	defer unlockStorage()
 	if err := p.checkpointPreferences(ctx); err != nil {
 		return err
 	}
@@ -336,8 +341,39 @@ func (s *ProgramService) ParkMenu(ctx context.Context) error {
 // MENU closure (or directly when shared storage is active), restoring MENU and
 // resuming network before returning.
 func (s *ProgramService) RunWithStorage(ctx context.Context, action func(context.Context) error) (result error) {
-	if action == nil {
+	if s == nil || s.state == nil || ctx == nil || action == nil {
 		return ErrProgramSession
+	}
+	if s.state.store != nil && s.state.store.Shared() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		p := s.state
+		p.storageMu.Lock()
+		view := s.Status()
+		if view.State == ProgramRebootRequired || view.State == ProgramParked {
+			p.storageMu.Unlock()
+			return view.retiredError()
+		}
+		if view.State != ProgramReady && view.State != ProgramRunning {
+			p.storageMu.Unlock()
+			return ErrProgramSession
+		}
+		_, storageErr := p.store.ActiveReceipt()
+		if storageErr == nil {
+			result = action(ctx)
+			_, storageErr = p.store.ActiveReceipt()
+		}
+		p.storageMu.Unlock()
+		if storageErr != nil {
+			p.operation.Lock()
+			defer p.operation.Unlock()
+			if cur := s.Status(); cur.State == ProgramRebootRequired {
+				return errors.Join(ErrProgramRetired, result, storageErr)
+			}
+			return p.fail(errors.Join(result, storageErr))
+		}
+		return result
 	}
 	p, view, err := s.begin(ctx)
 	if err != nil {
@@ -346,20 +382,6 @@ func (s *ProgramService) RunWithStorage(ctx context.Context, action func(context
 	defer p.operation.Unlock()
 	if view.State != ProgramReady || view.Generation >= math.MaxUint64-1 {
 		return ErrProgramSession
-	}
-	if p.store.Shared() {
-		err = action(ctx)
-		if _, storageErr := p.store.ActiveReceipt(); storageErr != nil {
-			return p.fail(errors.Join(err, storageErr))
-		}
-		view.Generation++
-		if err != nil {
-			view.Error = err.Error()
-		} else {
-			view.Error = ""
-		}
-		p.publish(view)
-		return err
 	}
 	if err := p.pauseNetwork(ctx); err != nil {
 		return err
@@ -420,6 +442,8 @@ func (s *ProgramService) ParkMenuWithStorage(ctx context.Context, action func(co
 		return p.fail(err)
 	}
 	if shared || needSD {
+		unlockStorage := p.lockSharedStorage()
+		defer unlockStorage()
 		var err error
 		if checkpoint {
 			write, cancel := context.WithTimeout(ctx, 100*time.Second)

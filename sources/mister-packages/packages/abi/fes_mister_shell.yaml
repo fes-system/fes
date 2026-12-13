@@ -1,0 +1,115 @@
+schema: mister-packages.v1
+kind: abi
+id: fes.mister-shell
+description: >-
+  The DE25 shell that runs an upstream-shaped MiSTer core (its own emu top and
+  hps_io) in place of MiSTer's sys_top. The host speaks upstream's GP
+  protocol unchanged: gp_out and gp_in are MiSTer's words, bit for bit, behind
+  a DE25 MMIO block at the board's computer offset, and the core magic is
+  upstream's single-SDRAM generic core. 1.0 offers CLK_50M, RESET, HPS_BUS
+  user and file I/O, the sys_top replies the shell answers itself, native
+  video up to 1280x720 shown in 720p60, and AUDIO_L/R. SDRAM, DDRAM,
+  CLK_AUDIO, SD-SPI, UART, the user port, the ADC and the framebuffer are not
+  offered in 1.0; a minor adds each. Every port declares the major it was
+  built against, and a major bump rebuilds every port. The tag is this ABI's
+  registry number; the wire carries no FES identity words.
+major: 1
+minor: 0
+tag: 5
+constants:
+  # The DE25 MMIO block, peripheral-relative.
+  - name: FesMisterShellIdentity
+    value: 0x44324d53
+  - name: FesMisterShellVersion
+    value: 0x00010000
+  - name: FesMisterShellPeripheralOffset
+    value: 0x00010300
+  - name: FesMisterShellSpan
+    value: 64
+  - name: FesMisterShellAddressBits
+    value: 6
+  - name: FesMisterShellIdOffset
+    value: 0x00
+  - name: FesMisterShellVersionOffset
+    value: 0x04
+  - name: FesMisterShellControlOffset
+    value: 0x08
+  - name: FesMisterShellGpoOffset
+    value: 0x0c
+  - name: FesMisterShellGpiOffset
+    value: 0x10
+  - name: FesMisterShellStatusOffset
+    value: 0x14
+  - name: FesMisterShellDisplayOffset
+    value: 0x18
+  - name: FesMisterShellReplyOffset
+    value: 0x1c
+  - name: FesMisterShellFaultOffset
+    value: 0x20
+  - name: FesMisterShellPictureOffset
+    value: 0x24
+  # CONTROL: RUN releases the core's RESET.
+  - name: FesMisterShellControlRun
+    value: 0x00000001
+  # STATUS.
+  - name: FesMisterShellStatusGpoBusy
+    value: 0x00000001
+  - name: FesMisterShellStatusVideoReady
+    value: 0x00000002
+  - name: FesMisterShellStatusDisplayBusy
+    value: 0x00000004
+  - name: FesMisterShellStatusPictureValid
+    value: 0x00000008
+  - name: FesMisterShellStatusFault
+    value: 0x00000010
+  # FAULT, write one to clear.
+  - name: FesMisterShellFaultGpoBusy
+    value: 0x00000001
+  - name: FesMisterShellFaultPartial
+    value: 0x00000002
+  - name: FesMisterShellFaultAddress
+    value: 0x00000004
+  - name: FesMisterShellFaultDisplayBusy
+    value: 0x00000008
+  # REPLY.
+  - name: FesMisterShellReplyBusy
+    value: 0x80000000
+  - name: FesMisterShellReplyToggle
+    value: 0x40000000
+  - name: FesMisterShellReplyError
+    value: 0x00010000
+  - name: FesMisterShellReplyDataMask
+    value: 0x0000ffff
+  # Upstream's GP words (sys_top.v). gp_out:
+  - name: FesMisterShellGpDataMask
+    value: 0x0000ffff
+  - name: FesMisterShellGpStrobeMask
+    value: 0x00020000
+  - name: FesMisterShellGpFileSelectMask
+    value: 0x00040000
+  - name: FesMisterShellGpOsdSelectMask
+    value: 0x00080000
+  - name: FesMisterShellGpUserSelectMask
+    value: 0x00100000
+  - name: FesMisterShellGpCoreIdStrobeMask
+    value: 0x80000000
+  # gp_in:
+  - name: FesMisterShellGpWideMask
+    value: 0x00010000
+  - name: FesMisterShellGpAckMask
+    value: 0x00020000
+  - name: FesMisterShellGpVersionMask
+    value: 0x000c0000
+  - name: FesMisterShellGpVersionShift
+    value: 18
+  - name: FesMisterShellGpVersion
+    value: 1
+  - name: FesMisterShellCoreMagic
+    value: 0x5ca623a4
+  # 1.0 picture limits.
+  - name: FesMisterShellMaxPixels
+    value: 131072
+  - name: FesMisterShellMaxWidth
+    value: 1280
+  - name: FesMisterShellMaxHeight
+    value: 720

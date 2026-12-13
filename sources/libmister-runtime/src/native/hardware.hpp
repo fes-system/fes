@@ -119,13 +119,17 @@ public:
 		DiskWindow* disk_window = nullptr,
 		NativePlatform platform = NativePlatform::de10_nano,
 		CoreDriver* de25_driver = nullptr, CoreDriver* de25_menu_driver = nullptr,
-		CoreDriver* megadrive_driver = nullptr, CoreDriver* sms_driver = nullptr, CoreDriver* gameboy_driver = nullptr, CoreDriver* snes_driver = nullptr, CoreDriver* nes_driver = nullptr, CoreDriver* pce_driver = nullptr, CoreDriver* megacd_driver = nullptr, CoreDriver* gba_driver = nullptr, CoreDriver* dreamcast_driver = nullptr);
+		CoreDriver* megadrive_driver = nullptr, CoreDriver* sms_driver = nullptr, CoreDriver* gameboy_driver = nullptr, CoreDriver* snes_driver = nullptr, CoreDriver* nes_driver = nullptr, CoreDriver* pce_driver = nullptr, CoreDriver* megacd_driver = nullptr, CoreDriver* gba_driver = nullptr, CoreDriver* dreamcast_driver = nullptr, CoreDriver* mister_shell_driver = nullptr);
 	~NativeHardware();
 	// The DE25's fes.memory.hps-ddr: a window the kernel owner grants per
 	// session (fes.fabric.de25-hps-window). Without one, or where its owner
 	// offers none, the interface stays refused as on a DE10 without the boot
 	// layout. disk_window must run over the same window.
 	void SetHpsWindow(De25HpsWindow*);
+	void SetPrShellDriver(CoreDriver* driver) { pr_shell_driver_ = driver; }
+	Error AttachPersistentShellDriver(CoreDriver* driver,
+		const CoreDescriptor& descriptor, std::uint64_t generation);
+	Error DetachPersistentShellDriver(std::uint64_t deadline_ms);
 	Error Shutdown();
 	HardwareResult QuiesceIdleForPersistentShell();
 	void SetFaultSink(HardwareFaultSink*) override;
@@ -145,7 +149,6 @@ public:
  Error PollMenuScanout(MenuDisplayInfo*) override;
  Error SetCpuHdmiPresenterSuppressed(bool) override;
  Error SetCpuHdmiScanoutCrop(bool) override;
- Error SetCpuHdmiCompactIndex8(bool) override;
 	Error FlushSave() override;
 	Error FlushFaultSave() override;
 	bool HasPersistentCartridge() const override { return bool(cartridge_backup_); }
@@ -289,12 +292,14 @@ private:
 	Error LoadGba(const std::string&, std::uint32_t, const MediaDataQuery&);
 	Error LoadMegaCd(const std::string&, std::uint32_t, const MediaDataQuery&);
 	CoreDriver* fes_gp_driver_;
+	CoreDriver* pr_shell_driver_ = nullptr;
 	ContainedCoreDriver contained_driver_;
 	CoreDriverRegistry driver_registry_;
 	std::vector<std::string> package_roots_;
 	CoreDriver* active_driver_;
 	CoreDriverContext active_context_;
 	std::unique_ptr<AdmittedCorePackage> active_package_;
+	std::unique_ptr<CoreDescriptor> pr_shell_descriptor_;
 	std::mutex fault_sink_mutex_;
 	bool keyboard_pending_ = false;
 	HardwareFaultSink* fault_sink_;
@@ -344,11 +349,14 @@ private:
 		MediaDiskRecord durable;
 	};
 	Pc386Floppy floppies_[2];
+	FesGpCoreDriver* ActiveFesGpDriver() const;
+	void ReportPc386Floppies(std::vector<MediaUnitCapability>* units) const;
 	FesGpCoreDriver* Pc386FloppyDriver(std::uint8_t unit);
 	Error ReadPc386FloppyImage(const std::string& path, std::uint32_t size, const std::string& base_media_id,
 		const char* phase, std::vector<unsigned char>* image);
 	Error InsertPc386Floppy(std::uint8_t unit, const std::string& path, std::uint32_t size,
 		const std::string& root, const MediaDataBinding& binding);
+	Error InsertPc386ReadOnlyFloppy(std::uint8_t unit, const std::string& path, std::uint32_t size);
 	Error SavePc386Floppy(FesGpCoreDriver& driver, std::uint8_t unit, std::uint64_t deadline);
 	Error EjectPc386Floppy(std::uint8_t unit);
 	Error FlushPc386FloppySaves();

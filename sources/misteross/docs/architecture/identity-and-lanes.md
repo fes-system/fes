@@ -301,7 +301,7 @@ The `0a253257` schema review is recorded in the
 Each lock resolves to the shared installs of the tools it pins. Menu and ZX81 pin
 nextpnr `1eecf877` (ZX81 fes#936; Menu moved when its blitter took DSP
 multipliers), Pong's lock pins `552ba246` (fes#887), RISC-V's `8f453ebc`
-(fes#945), and Coleco's pins Yosys `5391eeb1` with nextpnr `bec82e36`
+(fes#945), and Coleco's pins Yosys `a4f4f071` with nextpnr `bec82e36`
 (current main includes #296 and #299, retaining #289, #290, #292); each
 of those nextpnr pins is its own install. Apple II, Atari ST (fes#910) and C64 pin nextpnr
 `5fe55f3d` for nextpnr #276's F0/F1 boundary `$ROUTETHRU` map. Spectrum pins
@@ -658,7 +658,7 @@ Registered FES producers select compiler pins from their corresponding
 commit and build configuration, not one per lock, so locks that pin the same
 Yosys or Verilator share it: Menu and ZX81 (nextpnr `1eecf877`), Pong
 (`552ba246`), RISC-V (`8f453ebc`), Apple II, C64 and Atari ST (`5fe55f3d`),
-Spectrum (nextpnr main `bd7a1c0d`) and Coleco (Yosys `5391eeb1` with nextpnr
+Spectrum (nextpnr main `bd7a1c0d`) and Coleco (Yosys `a4f4f071` with nextpnr
 `bec82e36`) differ only in the installs those pins name.
 Producers select that cache only through an explicit `--cache-root` argument or the Make
 `CACHE_ROOT=` variable. Ambient `FES_TOOLCHAIN_CACHE_ROOT` is not a policy

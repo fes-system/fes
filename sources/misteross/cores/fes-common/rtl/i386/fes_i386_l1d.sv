@@ -127,6 +127,7 @@ module fes_i386_l1d import fes_i386_pkg::*; (
     input  logic             tx_user,
     input  logic             tx_ifw,
     input  logic             wb_empty,   // the write buffer is empty (fes_i386_biu)
+    output logic             wb_drain,   // the walker waits on wb_empty to write A/D
     // M2: its pages, a #PF (with CR2 and the error code), and whether it
     // walked (its bytes are memory's, with nothing forwarded).
     output logic [3:0][PA-12:0] pg_out,
@@ -404,6 +405,7 @@ module fes_i386_l1d import fes_i386_pkg::*; (
     assign wr_tag = state == L_TAGS;
     assign refresh = state == L_REFRESH;
     assign d_req = state == L_WAIT || state == W_WAIT;
+    assign wb_drain = state == W_APDE || state == W_APTE;
 
     // ---- The walker -----------------------------------------------------------
     // Each page the uop uses (q_need: A, A1, T, T1, lowest first, the order

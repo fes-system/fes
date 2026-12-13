@@ -1,0 +1,77 @@
+# DE25-Nano Three-Tier Video Architecture and Minimal Scanout
+
+On the DE25-Nano (`Agilex 5 A5EB013BB23BE4SCS`), HDMI display output uses a dedicated CPU-composited 720p60 framebuffer scanout contract (`fes.fabric.video.de25-scanout` 1.3) rather than duplicating FPGA scalers, scanline filters, TV surrounds, or OSD blending planes across cores. For every option except the rarely used custom escape hatch, the FPGA fabric produces only raw core frames (plus audio/input/state) while the HPS ARM CPUs handle scaling, CRT effects, TV surround art, and launcher/hardware-room overlays (see [cpu-hdmi-capture-path.md](cpu-hdmi-capture-path.md)).
+
+## The Three Video Options
+
+| Option | Bitstream model | FPGA video hardware | Who owns scaling, CRT effects, surround, OSD | Intended scope |
+| --- | --- | --- | --- | --- |
+| **1. Persistent HDMI + PR shell** | Static HPS + HDMI base (`hdmi_pr_shell`) stays live across core loads; cores load into the Partial Reconfiguration region (`slot_inst`) | Static `fes_de25_min_scanout` + `fes_de25_scanout_board`; PR core writes frames into the 8 MiB two-slot DDR window | HPS ARM CPU (libmister-runtime / FogCast / `de25_dma`) | Default for every core that fits inside the PR region (`fes.zx81`, `fes.pc386` `486sx`, etc.) |
+| **2. Built-in minimal scanout** | Standalone full-chip bitstream built around the core | Identical `fes_de25_min_scanout` + `fes_de25_scanout_board` embedded in the full-chip peripheral subsystem | HPS ARM CPU (same kernel DMA + userspace presenter/OSD path as Option 1) | Cores that exceed the PR region footprint (for example Dreamcast or large SoC cores) |
+| **3. Optional custom video** | Standalone full-chip bitstream | Core drives ADV7513 (`HDMI_TX_*`) directly | Core-specific | Rarely used escape hatch only when CPU-composited 720p60 scanout cannot satisfy hard raster/timing requirements |
+
+Options 1 and 2 share the exact same scanout CSR ABI (`0x00..0x7C`), kernel SMMU DMA driver contract (`fes.fabric.de25-scanout` 1.3), and CPU presentation pipeline. Selecting between Option 1 and Option 2 depends only on whether a core fits inside the PR partition — never on separate host/runtime display stacks.
+
+## Minimal Dual-Clock Scanout (`fes_de25_min_scanout`)
+
+Standard DE25 scanout instantiated `fes_de25_scanout` on `pixel_clk` (74.25 MHz) behind Qsys Avalon clock-crossing bridges (`fes_ctrl_cdc` for CSR access and `fes_mem_cdc` + `fes_mem_cdc_s0_agent_rsp_fifo` for 128-bit F2SDRAM burst reads). Together, the endpoint and its two Qsys CDC bridges consumed `2,392.6` ALMs and `17.0` M20Ks.
+
+[`fes_de25_min_scanout.v`](../../sources/misteross/boards/de25nano/scanout/fes_de25_min_scanout.v) eliminates both Qsys CDC bridges by splitting domains directly at the M20K pixel FIFO:
+
+1. **`clk_sys` (100 MHz `periph_clk`) owns the CSR slave (`avs`), frame state machine, and 128-bit F2SDRAM burst reader (`avm`)**, connecting directly to `pb_cpu_0` (via `fes_de25_scanout_guard`) and `subsys_hps.f2sdram_adapter_axi4_sub` (`integrate_min.tcl`).
+2. **Inferred dual-clock M20K FIFO (`fifo_mem`, 512 × 128 bits)** absorbs returning DDR beats on `clk_sys` (`wr_bin_sys` / `wr_gray_sys`) and feeds a 2-stage FWFT pixel unpacker on `pixel_clk` (`rd_bin_pix` / `rd_gray_pix`).
+3. **`pixel_clk` (74.25 MHz) owns only the CEA-861 720p60 timing generator, `crop_960` pillarbox gating, beacon toggles (`hdmi_vsync_toggle`, `hdmi_line16_toggle`), and small Gray-pointer / toggle-handshake CDC registers** constrained in [`clocks_min.sdc`](../../sources/misteross/boards/de25nano/scanout/clocks_min.sdc).
+
+Separately, [`fes_de25_pr_core_bridge_hw.tcl`](../../sources/misteross/boards/de25nano/hdmi_pr_shell/fes_de25_pr_core_bridge_hw.tcl) capped the PR core window AXI/Avalon write master `maximumPendingWriteTransactions` from `255` down to `16` so Qsys stops sizing `subsys_hps_f2sdram_adapter_axi4_sub_agent|write_rsp_fifo` at 255 deep (`991.4` ALMs / `2,110` FFs in `pr_base_b2.fit.rpt`).
+
+## Measured Quartus Pro 26.3 Results
+
+All measurements below were captured on Agilex 5 (`A5EB013BB23BE4SCS`) with Quartus Prime Pro `26.3.0 Build 114 SC Pro Edition`:
+
+- **Baseline standard scanout + CDC**: from PR `#242` static PR base fit (`pr_base_b2.fit.rpt`).
+- **Minimal scanout (`fes_de25_min_scanout`)**: from commit `24a1889d8` diagnostic HPS-first Linux-DMA build (`--minimal-scanout`) compiled via `quartus_jobs.py remote` (`chip-30x0-ai-dev`, `golden_top.fit.rpt` and `golden_top.sta.rpt`).
+
+### Scanout & CDC Resource Comparison
+
+| Component | Standard (`fes_de25_scanout` + CDC, `pr_base_b2`) | Minimal (`fes_de25_min_scanout`, `golden_top`) | Delta |
+| --- | ---: | ---: | ---: |
+| `fes_scanout` ALMs (Regs) | `1,225.7` ALMs | `1,088.7` ALMs (`1,592` regs) | `-137.0` ALMs (`-11.2%`) |
+| `fes_scanout` M20Ks | `10.0` M20Ks | `3.0` M20Ks (`0.0` ALM mem) | `-7.0` M20Ks |
+| `fes_mem_cdc` | `129.9` ALMs, `4.0` M20Ks | Removed (`0`) | `-129.9` ALMs, `-4.0` M20Ks |
+| `fes_mem_cdc_s0_agent_rsp_fifo` | `981.9` ALMs | Removed (`0`) | `-981.9` ALMs |
+| `fes_ctrl_cdc` | `55.1` ALMs, `3.0` M20Ks | Removed (`0`) | `-55.1` ALMs, `-3.0` M20Ks |
+| **Total scanout + CDC** | **`2,392.6` ALMs, `17.0` M20Ks, `0` DSPs** | **`1,088.7` ALMs, `3.0` M20Ks, `0` DSPs** | **`-1,303.9` ALMs (`-54.5%`), `-14.0` M20Ks (`-82.4%`)** |
+
+*Note:* Quartus Pro inferred `fifo_mem_rtl_0` using `3.0` M20Ks (`0.0` ALM memory) because the top byte lane per 32-bit `BGRX8888` pixel (`[31:24]`, padding `X`) has no consumer on the 24-bit RGB output, leaving `96` active bits × `512` words packed into 3 M20K blocks.
+
+Other measured blocks in the `--minimal-scanout` `golden_top.fit.rpt` build:
+
+- `fes_scanout_guard`: `104.3` ALMs, `149` regs, `0` M20Ks
+- `fes_video_inst` (`fes_de25_scanout_board` + ADV7513 I2C + `sys_pll`): `94.2` ALMs, `169` regs, `0` M20Ks
+- `soc_inst|subsys_periph`: `1,435.6` ALMs, `2,206` regs, `3.0` M20Ks
+- `soc_inst|mm_interconnect_0` (F2SDRAM interconnect): `421.4` ALMs, `1,028` regs, `0` M20Ks
+
+In the static PR shell baseline (`pr_base_b2.fit.rpt`), `subsys_hps_f2sdram_adapter_axi4_sub_agent|write_rsp_fifo` consumed `991.4` ALMs (`2,110` FFs) vs `97.2` ALMs for `read_rsp_fifo`. After switching Option 1 onto `fes_de25_min_scanout` (`WRITE_ACCEPTANCE_CAPABILITY = 16` was already set in `altera_merlin_axi_slave_ni`, so Qsys retains wide AXI write-response metadata in `write_rsp_fifo` at `982.1` ALMs), `pr_base_b2.fit.rpt` measures `5,168 / 46,800 ALMs (11%)`, `57,344 / 7,331,840` block memory bits (`< 1%`), `4 / 358` RAM blocks (`1%`, `3.0` M20Ks in `fes_scanout` and `1.0` in `slot_inst`), `0 / 188` DSPs, and `0` critical warnings; `fes_scanout` drops to `1,121.2` ALMs and `3.0` M20Ks with `0` `fes_ctrl_cdc`/`fes_mem_cdc`, and all 6 Option 1 revisions (`pr_base_b2`, `idle`, `zx81`, `486sx`, `pong`, `riscv`) close Quartus Pro 26.3 timing (`0` failing endpoints, `0.000` TNS, `0` unconstrained clocks).
+
+### Timing Closure (`golden_top.sta.rpt`)
+
+All 4 Quartus Pro timing corners (`Slow fix4 100C`, `Slow fix4 0C`, `Slow fix4a 0C`, `Fast fix4 0C`) closed with **`0` failing endpoints, `0.000` TNS, and `0` unconstrained clocks**:
+
+| Check | Worst Slack | Failing / TNS | Notes |
+| --- | ---: | ---: | --- |
+| Setup (`HDMI_TX_CLK`) | `+0.968 ns` | `0 / 0.000` | External ADV7513 bus |
+| Setup (`pll_inst\|iopll_0_outclk0`, `clk_sys` 100 MHz) | `+3.122 ns` | `0 / 0.000` | CSR + F2SDRAM DMA + M20K write side |
+| Setup (`fes_video_inst\|video_clock\|iopll_0_outclk0`, `pixel_clk` 74.25 MHz) | `+3.501 ns` | `0 / 0.000` | Raster + M20K read side + board visibility |
+| Setup (`adv7513_config`) | `+16.538 ns` | `0 / 0.000` | I2C config clock |
+| Hold (all 7 clocks) | `>= 0.000 ns` | `0 / 0.000` | All domains non-negative |
+| Recovery (all clocks) | `+7.522 ns` | `0 / 0.000` | Reset synchronizer trees |
+| Removal (all clocks) | `+0.041 ns` | `0 / 0.000` | Fast 0C corner |
+| Minimum Pulse Width | `+0.220 ns` | `0 / 0.000` | EMIF + PLL + fabric clocks |
+| CDC Max Skew (`clocks_min.sdc`) | `+7.438 ns .. +7.995 ns` | `0` | Gray pointers `0.400..0.562 ns`; held bundle `1.505 ns` |
+| CDC Net Delay (`clocks_min.sdc`) | `+5.054 ns .. +7.269 ns` | `0` | Gray pointers `0.731..0.834 ns`; held bundles `3.560..4.446 ns` |
+
+## Rollout Plan
+
+1. **Step 1 (PR 1, `#308`)**: Land opt-in `fes_de25_min_scanout` (`scanout/build.py --minimal-scanout`, `integrate_min.tcl`, `clocks_min.sdc`), async `100 MHz <-> 74.25 MHz` Verilator suite, Quartus Pro 26.3 fit + STA verification, PR bridge `maximumPendingWriteTransactions 255 -> 16`, and this architecture spec.
+2. **Step 2 (PR 2, this change)**: Wire Option 1 (`sources/misteross/boards/de25nano/hdmi_pr_shell`) static base onto `fes_de25_min_scanout`, re-measure the full 6-revision Quartus Pro 26.3 build (`pr_base_b2`: `5,168 / 46,800` ALMs `11%`, `3.0` static M20Ks in `fes_scanout`, `write_rsp_fifo` `982.1` ALMs, all 6 revisions closing timing), and run DE25 CBL HDMI HIL on the rebuilt PR base.
+3. **Step 3 (follow-up core PRs)**: Move Option 2 standalone DE25 full-chip cores (`fes.menu`, oversized SoC/console cores) onto `fes_de25_min_scanout` as they are rebuilt under [shared RTL / D12 rules](../nightly-qualification.md#when-a-core-is-rebuilt).

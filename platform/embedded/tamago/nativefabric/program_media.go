@@ -602,14 +602,21 @@ func saveMountedMediaLocked(
 	baseSHA := p.mediaUnits[unit].baseSHA256
 	p.viewMu.Unlock()
 	saveKey := p.mediaSaveKey(view.Identity, unit, baseSHA)
-	if saveErr := p.store.SaveMedia(bounded, saveKey, data); saveErr != nil {
+	unlockStorage := p.lockSharedStorage()
+	saveErr := p.store.SaveMedia(bounded, saveKey, data)
+	var leaseErr error
+	if saveErr != nil {
+		_, leaseErr = p.store.ActiveReceipt()
+	}
+	unlockStorage()
+	if saveErr != nil {
 		if rErr := c.ResumeMedia(bounded, unit); rErr != nil {
 			return nil, false, false, p.fail(errors.Join(saveErr, rErr))
 		}
 		if errors.Is(saveErr, block.ErrReadOnly) && ignoreReadOnly {
 			return nil, false, false, nil
 		}
-		if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
+		if leaseErr != nil {
 			return nil, false, false, p.fail(errors.Join(saveErr, leaseErr))
 		}
 		return nil, false, false, saveErr

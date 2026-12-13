@@ -443,7 +443,7 @@ class QuartusCaptureTests(unittest.TestCase):
                     Path('/tools'), Path('/tools/bin/quartus_sh'),
                     'Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition')), \
                 mock.patch.object(builder, 'sha', return_value='hash'), \
-                mock.patch.object(builder.subprocess, 'check_output', return_value='Yosys (git sha1 3a5accbd7)'), \
+                mock.patch.object(builder.subprocess, 'check_output', return_value='Yosys (git sha1 a4f4f071d)'), \
                 mock.patch.object(sys, 'stderr', new_callable=io.StringIO) as err:
             self.assertEqual(builder.main(), 1)
             self.assertIn('File exists', err.getvalue())
