@@ -157,9 +157,9 @@ def rename_pll_instance(files):
 
 
 # The emu outputs of the memories 1.0 holds idle (fes_de25_mister_shell.v).
-# A core may only tie them to constants, as Template_MiSTer does: a core that
-# uses SDRAM or DDRAM would build and then not run. The refusal goes with the
-# shell version that connects that memory.
+# A core may only tie them to constants outside any `ifdef, as Template_MiSTer
+# does: a core that uses SDRAM or DDRAM would build and then not run. The
+# refusal goes with the shell version that connects that memory.
 IDLE_MEMORIES = {
     "SDRAM": ("SDRAM_CLK", "SDRAM_CKE", "SDRAM_A", "SDRAM_BA", "SDRAM_DQ", "SDRAM_DQML", "SDRAM_DQMH",
               "SDRAM_nCS", "SDRAM_nCAS", "SDRAM_nRAS", "SDRAM_nWE"),
@@ -167,7 +167,20 @@ IDLE_MEMORIES = {
 }
 EMU_MODULE = re.compile(r"\bmodule\s+emu\b")
 COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+CONDITIONAL = re.compile(r"^\s*`(ifdef|ifndef|elsif|else|endif)\b")
 TIE_OFF = re.compile(r"\bassign\s+(\{[^}]*\}|\w+)\s*=\s*(?:'[01zZ]|\d*'[bBhHdD][0-9a-fA-FzZxX_]+|\d+)\s*;")
+
+
+def _unconditional(text):
+    """The text outside every `ifdef/`ifndef block: a tie-off the preprocessor may drop does not count."""
+    depth, kept = 0, []
+    for line in text.splitlines():
+        directive = CONDITIONAL.match(line)
+        if directive:
+            depth += {"ifdef": 1, "ifndef": 1, "endif": -1}.get(directive.group(1), 0)
+        elif depth == 0:
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def _memory_problems(tree):
@@ -176,7 +189,7 @@ def _memory_problems(tree):
             if path.suffix.lower() in (".v", ".sv") and EMU_MODULE.search(COMMENTS.sub("", path.read_text(errors="replace")))]
     if len(tops) != 1:
         return ["fes.mister-shell 1.0 needs exactly one module emu in the listed files; found " + str(len(tops))]
-    text = COMMENTS.sub("", tops[0].read_text(errors="replace"))
+    text = _unconditional(COMMENTS.sub("", tops[0].read_text(errors="replace")))
     tied = {name for match in TIE_OFF.finditer(text) for name in re.findall(r"\w+", match.group(1))}
     return [f"{tops[0].relative_to(tree)}: the core uses {memory} ({', '.join(n for n in names if n not in tied)} "
             f"not tied off); fes.mister-shell 1.0 holds {memory} idle"

@@ -143,6 +143,16 @@ class PortSpecTest(unittest.TestCase):
         self.assertEqual([p.split(" (")[0] for p in problems],
                          ["Core.sv: the core uses SDRAM", "Core.sv: the core uses DDRAM"])
 
+    def test_a_tie_off_inside_ifdef_does_not_count(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            core = root / "Core.sv"
+            core.write_text(core.read_text().replace(
+                TIE_OFFS, "`ifdef UNUSED_MEMORY\n" + TIE_OFFS + "`else\nsdram sdram (.*);\n`endif\n"))
+            problems = build.check_port(root)
+        self.assertEqual([p.split(" (")[0] for p in problems],
+                         ["Core.sv: the core uses SDRAM", "Core.sv: the core uses DDRAM"])
+
     def test_check_action_reports_problems_and_builds_nothing(self):
         import subprocess
         with tempfile.TemporaryDirectory() as directory:
