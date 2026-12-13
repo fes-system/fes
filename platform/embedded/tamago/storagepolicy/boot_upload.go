@@ -17,8 +17,8 @@ const (
 	// DualBootUploadPath is the dual-boot selector payload path updated by hot-deploy.
 	DualBootUploadPath = "FES/UPLOAD.BIN"
 
-	// MaxDualBootUploadBytes bounds dual-boot FIT uploads to SPL's 32 MiB FIT load window.
-	MaxDualBootUploadBytes = 32 << 20
+	// MaxDualBootUploadBytes bounds dual-boot FIT uploads to U-Boot's 16 MiB selector load limit (FES_DUALBOOT_FIT_MAX_BYTES).
+	MaxDualBootUploadBytes = 16 << 20
 
 	fdtMagic        uint32 = 0xd00dfeed
 	fdtHeaderBytes  uint32 = 40

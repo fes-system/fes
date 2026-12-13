@@ -16,7 +16,7 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[3]
-MAX_FIT_BYTES = 32 << 20
+MAX_FIT_BYTES = 16 << 20
 FDT_MAGIC = 0xD00DFEED
 FDT_HEADER_BYTES = 40
 FDT_BEGIN_NODE = 1

@@ -234,7 +234,7 @@ func (h *bootOSHandler) handleUpload(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			writeAPIError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "dual-boot upload exceeds 32 MiB limit (limit "+strconv.FormatInt(storagepolicy.MaxDualBootUploadBytes, 10)+")")
+			writeAPIError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "dual-boot upload exceeds 16 MiB limit (limit "+strconv.FormatInt(storagepolicy.MaxDualBootUploadBytes, 10)+")")
 			return
 		}
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", err.Error())

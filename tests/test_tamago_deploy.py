@@ -129,11 +129,15 @@ def _start_mock_target(state: _MockTargetState) -> tuple[ThreadingHTTPServer, th
 
 class TamagoDeployTests(unittest.TestCase):
     def test_validate_fit_bytes(self) -> None:
+        self.assertEqual(deploy.MAX_FIT_BYTES, 16 << 20)
         fit = make_synthetic_fit(b"abc")
         deploy.validate_fit_bytes(fit)
 
         with self.assertRaises(ValueError):
             deploy.validate_fit_bytes(b"too-short")
+
+        with self.assertRaises(ValueError):
+            deploy.validate_fit_bytes(fit + (b"\x00" * (deploy.MAX_FIT_BYTES + 1 - len(fit))))
 
         bad_magic = bytearray(fit)
         bad_magic[:4] = b"\xde\xad\xbe\xef"
