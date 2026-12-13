@@ -60,3 +60,29 @@ func TestNativeCaptureRequestBindsValidDigest(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeCaptureSourceClockSelection(t *testing.T) {
+	if !ValidCaptureSourceClock("de10") || !ValidCaptureSourceClock("de25-486sx") ||
+		!ValidCaptureSourceClock("de25-486dx") || !ValidCaptureSourceClock("de25-pcp5") ||
+		ValidCaptureSourceClock("de25-unknown") {
+		t.Fatal("unexpected ValidCaptureSourceClock result")
+	}
+	if got := NativeCaptureSourceClock("fes-gp-v1", "fes.pc386", ""); got != "de10" {
+		t.Fatalf("de10 clock = %q", got)
+	}
+	if got := NativeCaptureSourceClock("de25-linux-computer-v1", "fes.pcp5", "DE25 Pentium-class PC"); got != "de25-pcp5" {
+		t.Fatalf("pcp5 clock = %q", got)
+	}
+	if got := NativeCaptureSourceClock("de25-linux-computer-v1", "fes.pc386", "Standard DE25 pc386: the i486DX"); got != "de25-486dx" {
+		t.Fatalf("486dx clock = %q", got)
+	}
+	if got := NativeCaptureSourceClock("de25-linux-computer-v1", "fes.pc386", "Standard DE25 pc386: fes_i386_cpu as a 486SX"); got != "de25-486sx" {
+		t.Fatalf("486sx clock = %q", got)
+	}
+	if got := NativeCaptureSourceClock("de25-linux-computer-v1", "fes.pc386", "486SX and 486DX"); got != "" {
+		t.Fatalf("ambiguous description returned %q", got)
+	}
+	if got := NativeCaptureSourceClock("de25-linux-computer-v1", "fes.pc386", "generic x86"); got != "" {
+		t.Fatalf("unknown description returned %q", got)
+	}
+}

@@ -22,7 +22,7 @@ sim = board.sim
 
 def sources(output):
     # Select the motherboard without adding a 486 execution engine or read cache.
-    swap = board.derived_sources(output)
+    swap = board.derived_sources(output, drop_presenter=True)
     selected = {path.name: dest.read_bytes() for path, dest in swap.items()}
     selected = lean.configure(selected)
     selected['pc386_system.sv'] = at_machine.connect(selected['pc386_system.sv'], at_machine.CONNECTION.read_bytes())
@@ -36,8 +36,9 @@ def sources(output):
     # pcp5_exec.sv imports the memory format type declared in pcp5_fp.sv.
     fp = CORE/'rtl/pcp5_fp.sv'
     cpu = (fp, *sorted(path for path in (CORE/'rtl').glob('*.sv') if path != fp))
-    disk = sim.CORE / 'rtl/pc386_disk.sv'
-    motherboard = [swap.get(p,p) for p in sim.SYSTEM_RTL if p not in sim.CPU_RTL and p != disk]
+    excluded = {*sim.CPU_RTL, sim.CORE / 'rtl/pc386_disk.sv', sim.CORE / 'rtl/pc386_presenter.sv',
+                sim.CORE / 'rtl/pc386_snapshot.sv'}
+    motherboard = [swap.get(p, p) for p in sim.SYSTEM_RTL if p not in excluded]
     return (*packages, *cpu, *motherboard, *board.DE25_RTL, guard)
 
 

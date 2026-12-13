@@ -81,7 +81,8 @@ def fit_netlist(sources, files, model, cpu, *, elaborate, boundary, declarations
     # physical RAM cache: it belongs in the replacement CPU's memory budget.
     derive = pc.board.module(sources, pc.DERIVE, "pcp5_control_derive")
     path = pc.MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"
-    system, _ = derive.retarget_system(sources[path])
+    drop_presenter = "pc386_presenter.sv" not in files
+    system, _ = derive.retarget_system(sources[path], drop_presenter=drop_presenter)
     if system.count(derive.SYSTEM_CPU_BEFORE) != 1:
         raise ValueError("the AT motherboard's CPU boundary changed")
     system = system.replace(derive.SYSTEM_CPU_BEFORE, derive.SYSTEM_CPU_AFTER)
