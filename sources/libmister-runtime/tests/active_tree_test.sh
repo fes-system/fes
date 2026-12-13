@@ -156,6 +156,23 @@ ${CXX:-c++} -c "$mutated/obsolete.cpp" -o "$mutated/build/obsolete.o"
 ar r "$mutated/build/libmister-runtime.a" "$mutated/build/obsolete.o"
 expect_guard_failure 'historic name remains in production output: build/libmister-runtime.a' "$mutated"
 
+# Machine instructions in executable sections (for instance x86-64 PLT RIP-relative
+# displacements encoding ASCII bytes like "%~v2") must not trigger the string guard,
+# while .rodata historic "v2" literals must still fail.
+mutated=$(production_fixture plt-text-v2)
+cat >"$mutated/plt_text.cpp" <<'EOF'
+extern "C" void plt_offset_bytes() { asm volatile(".byte 0xff, 0x25, 0x7e, 0x76, 0x32, 0x00"); }
+EOF
+${CXX:-c++} -c "$mutated/plt_text.cpp" -o "$mutated/build/plt_text.o"
+ar r "$mutated/build/libmister-runtime.a" "$mutated/build/plt_text.o"
+expect_guard_failure 'archive members do not exactly match the production source manifest' "$mutated"
+
+mutated=$(production_fixture rodata-v2)
+printf 'const char* HistoricLabel() { return "legacy v2"; }\n' >"$mutated/rodata_v2.cpp"
+${CXX:-c++} -c "$mutated/rodata_v2.cpp" -o "$mutated/build/rodata_v2.o"
+ar r "$mutated/build/libmister-runtime.a" "$mutated/build/rodata_v2.o"
+expect_guard_failure 'historic name remains in production output: build/libmister-runtime.a' "$mutated"
+
 for member in video_recipe.o video.o i2c.o input.o linux_input.o media_data.o de25_pr_control.o de25_core_driver.o de25_fpga_manager.o de25_menu.o json.o; do
 	mutated=$(production_fixture "missing-${member%.o}")
 	ar d "$mutated/build/libmister-runtime.a" "$member"

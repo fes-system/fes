@@ -169,7 +169,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
             result = {
                 "verdict": "PASS",
                 "kit": identity or evidence.name.split("-")[0],
-                "head": self.request["main"],
+                "head": self.request.get("package_revision", self.request["main"]),
                 "package_id": self.request["package_id"],
             }
             filename = ("menu-result.json" if result["kit"] in worker.DE25_SERIALS and self.request["core"] == "fes.menu"
@@ -539,6 +539,57 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertEqual(Path(env["FES_NIGHTLY_HIL_DE25_CORE"]).name, "hil-de25-core.sh")
         self.assertTrue(str(env["C_PKG"]).endswith(self.request["package_id"] + ".fcore"))
         self.assertIn("poll 1: kit D25: '## KIT D25 FREE'", stderr)
+
+    def test_reused_package_runs_the_kit_at_its_recorded_revision(self):
+        folder, _build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.request["package_revision"] = "b" * 40
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+        git_calls = []
+        driver = self.subprocess_run
+
+        def run(argv, **kwargs):
+            if argv[0] == "git":
+                git_calls.append(argv)
+            return driver(argv, **kwargs)
+        worker.subprocess.run.side_effect = run
+        self.set_status("CBL", "## KIT D25 FREE")
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        self.assertIn(["git", "-C", self.repo, "merge-base", "--is-ancestor", "b" * 40, "a" * 40], git_calls)
+        env = self.driver_envs[0]
+        self.assertEqual((env["C_HEAD"], env["LW_HEAD"]), ("b" * 40, "b" * 40))
+        self.assertEqual(json.loads(raw)["smoke"]["head"], "b" * 40)
+
+    def test_reused_package_result_must_name_its_recorded_revision(self):
+        folder, _build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.request["package_revision"] = "b" * 40
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+        # The driver reports the nightly main, not the package's revision.
+        original = self.write_driver_result
+
+        def stale(evidence, **kwargs):
+            saved = self.request.pop("package_revision")
+            try:
+                return original(evidence, **kwargs)
+            finally:
+                self.request["package_revision"] = saved
+        self.driver_effect = lambda kit, evidence, n: stale(evidence, identity=kit)
+        self.set_status("CBL", "## KIT D25 FREE")
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("kit result identity mismatch", str(error))
+
+    def test_invalid_package_revision_is_refused(self):
+        folder, _build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.request["package_revision"] = "not-a-sha"
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("invalid package revision", str(error))
+        self.assertEqual(self.driver_calls, [])
 
     def test_hil_requirements_expand_to_the_kits_this_worker_drives(self):
         de10 = nq.recipes.recipe_for("fes.pong")

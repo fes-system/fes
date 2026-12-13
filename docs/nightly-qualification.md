@@ -53,7 +53,11 @@ acceptance on the package already built and asks the farm for a new verdict,
 with no Quartus or nextpnr run. When the package's own commit predates the
 current worker, adapters or checker, its request names the newest commit that
 changed them as `policy_main`, and the kit runs those executables against the
-old bytes.
+old bytes. A byte-identical rebuild reuses the package an earlier main sealed,
+and that package records the earlier main as its build revision. Its request
+names that revision as `package_revision` (an ancestor of `main`), and the kit
+runs the host, kit software and smoke at it, so the smoke's same-revision
+package check holds unchanged.
 
 Simulation results gate only cells being rebuilt. The job records every
 simulation family's result from the run (`scripts/nightly_simulations.py`), and
