@@ -150,6 +150,7 @@ def verify_pll_ips(display, pll1_data, pll2_data):
         "gui_reference_clock_frequency": "50.0",
         "gui_use_locked": "true",
         "gui_en_hvio_reconf": "true",
+        "gui_enable_upstream_out_clk": "true",
         "gui_number_of_clocks": "4",
         "gui_divide_factor_n": "5",
         "gui_multiply_factor": "102",
@@ -349,15 +350,20 @@ def main(argv=None):
     revision = selected.get("fes_revision") if args.action != "project" else None
     if args.action != "project" and not revision:
         raise ValueError("generate and build require clean committed source")
-    output, _, combined, hps, display = prepare(args.vendor_archive, args.output, revision)
+    output, scanout, combined, hps, display = prepare(args.vendor_archive, args.output, revision)
     print("DE25 clktest project:", output, flush=True)
     if args.action != "project":
+        directory = output / "combined/hps"
         tool, version = hps.BOARD_BUILD.locate_quartus(args.quartus_root)
         with quartus_lease():
             combined.generate(output / "combined", hps, display, tool, version)
+            scanout.repair_generated_reset_timing(directory)
+            scanout.shared_reset_helper(directory).apply(directory)
             if args.action == "build":
-                artifact = hps.compile_project(output / "combined/hps", tool)
+                artifact = hps.compile_project(directory, tool)
+                hps.linux_configuration_artifacts(directory, tool, artifact, hps_initialization="HPS FIRST")
                 print("DE25 clktest SOF:", artifact, flush=True)
+                print("DE25 clktest RBF:", directory / "linux-boot.core.rbf", flush=True)
     return 0
 
 
