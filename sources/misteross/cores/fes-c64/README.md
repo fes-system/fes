@@ -640,7 +640,7 @@ includes this replay, the directed CIA register/port regression and the
 firmware's CPU interrupt checks. These are host simulations, with no sealed
 artifact or kit acceptance implied.
 
-`build-fes-c64` authenticates `cores/fes-c64/toolchain.lock` (Yosys `3a5accbd`,
+`build-fes-c64` authenticates `cores/fes-c64/toolchain.lock` (Yosys `a4f4f071`,
 Mistral `8fcc4cb4`, nextpnr `5fe55f3d` from nextpnr #276). The build record uses
 the audited static closure in `scripts/source_closures.json`. The seal also requires both
 achieved system-PLL outputs within 1 Hz of 52,224,000 Hz and 12,288,000 Hz.

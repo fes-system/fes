@@ -168,7 +168,7 @@ module fes_de25_pc386_standard #(
             end
         end
     end
-    // noprune/preserve: the 486DX has no native capture, so its scanout ignores the beacon and synthesis would
+    // noprune/preserve: non-native configurations ignore the beacon and synthesis would
     // otherwise remove these stages; pc386-clocks.sdc names both stages on every model.
     (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] hdmi_vsync_sync = 2'b00;
     (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] hdmi_line16_sync = 2'b00;

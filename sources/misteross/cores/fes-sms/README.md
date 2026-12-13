@@ -20,7 +20,7 @@ top, Quartus pins and the oracle recipe.
 This package does not copy the MiSTer framework and does not claim retail-game
 compatibility. The Quartus 17.0.2 recipe is the compiler/oracle lane.
 `make build-fes-sms` is the OSS Yosys/nextpnr-mistral producer using
-`cores/fes-sms/toolchain.lock` (Yosys `d273c1cb`, replacing previous Yosys pin `3a5accbd`, nextpnr `9128800f`). The parent
+`cores/fes-sms/toolchain.lock` (Yosys `a4f4f071`, bumped from `d273c1cb`, nextpnr `9128800f`). The parent
 image route is package-only. `fes.sms` is outside the first-party catalog.
 
 ## Implemented slice
@@ -205,7 +205,7 @@ asynchronous M10K fails the seal, and the ROM map requires
 linker; Python is needed only on the build machine.
 It copies Coleco `clocks-oss.sdc`, selects
 `cores/fes-sms/toolchain.lock` (nextpnr `9128800f`, Mistral `8fcc4cb4`, Yosys
-`d273c1cb`), and uses the SMS
+`a4f4f071`), and uses the SMS
 `constraints-oss.qsf` (Coleco video/I2C pins plus ADV7513 I2S). Yosys defines
 `TV80_REFRESH=1`, `FES_SMS_OSS=1`, and `FES_COLECO_OSS=1`. `--synth-only` runs
 Yosys on a dirty tree and does not seal. The producer uses `--router gpu` and

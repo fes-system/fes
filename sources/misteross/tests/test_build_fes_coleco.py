@@ -371,7 +371,7 @@ class BuildFesColecoTests(unittest.TestCase):
 
     def test_gpu_route_keeps_the_registered_sprite_ram_mapper_pair(self) -> None:
         pins = load_lock(ROOT / COLECO_TOOLCHAIN_LOCK)
-        self.assertEqual(pins["yosys"].commit, "d273c1cb774f70d58c890745ac1b7dd106d32a26")
+        self.assertEqual(pins["yosys"].commit, "a4f4f071d05121a0c961dacd49fe7403b56bf8de")
         self.assertEqual(pins["nextpnr"].commit, "9128800fa6e77c4138088a7107a95376ba47ff15")
 
     def test_coleco_oss_uses_the_shared_lock(self) -> None:
@@ -379,7 +379,7 @@ class BuildFesColecoTests(unittest.TestCase):
         self.assertEqual(COLECO_TOOLCHAIN_ROOT, "build/toolchain/fes-coleco")
         self.assertIn(COLECO_TOOLCHAIN_LOCK, PINNED_INPUTS)
         global_pins = load_lock(ROOT / "toolchain.lock")
-        self.assertEqual(global_pins["yosys"].commit, "d273c1cb774f70d58c890745ac1b7dd106d32a26")
+        self.assertEqual(global_pins["yosys"].commit, "a4f4f071d05121a0c961dacd49fe7403b56bf8de")
         self.assertEqual(global_pins["nextpnr"].commit, "9128800fa6e77c4138088a7107a95376ba47ff15")
 
     def test_oss_rejects_a_cpu_only_gpu_router_binary(self) -> None:

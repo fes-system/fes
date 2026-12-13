@@ -2,7 +2,6 @@
 #include "linux/native_capture.hpp"
 
 #include <cerrno>
-#include <chrono>
 #include <system_error>
 #include <vector>
 #if defined(__linux__)
@@ -94,7 +93,7 @@ void NativeCaptureWorker::Retire()
 }
 
 Error NativeCaptureWorker::Command(const NativeCaptureRequest& req, NativeCaptureStatus* result,
-	const std::string& test_reader, Hardware* de25, const std::string& source_clock, bool wait_for_bgrx)
+	const std::string& test_reader, Hardware* de25, const std::string& source_clock)
 {
 #if defined(__linux__)
 	std::unique_lock<std::mutex> lock(mutex_);
@@ -115,21 +114,15 @@ Error NativeCaptureWorker::Command(const NativeCaptureRequest& req, NativeCaptur
 				const Error opened = de25->DuplicateNativeCaptureWindow(&window_fd);
 				if (!opened.ok()) return opened;
 				if (window_fd < 0) return {ErrorCode::io_failed, "missing DE25 capture window", "capture"};
-				// Disable compact FVI1 index8 during strict capture so mid-frame VGA
-				// DAC palette writes never drop a frame and create sequence gaps.
-				(void)de25->SetCpuHdmiCompactIndex8(false);
-				if (wait_for_bgrx)
-					std::this_thread::sleep_for(std::chrono::milliseconds(40));
 			}
 			owner_ = req;
 			cancelled_ = false;
 			stopping_ = false;
 			result_ = {req.id, "running", {}};
 			try {
-				supervisor_ = std::thread(&NativeCaptureWorker::Run, this, reader, req, window_fd, source_clock, de25);
+				supervisor_ = std::thread(&NativeCaptureWorker::Run, this, reader, req, window_fd, source_clock);
 			} catch (const std::system_error&) {
 				if (window_fd >= 0) close(window_fd);
-				if (de25) (void)de25->SetCpuHdmiCompactIndex8(true);
 				result_ = {req.id, "failed", "could not start capture supervisor"};
 			}
 			if (supervisor_.joinable())
@@ -148,12 +141,12 @@ Error NativeCaptureWorker::Command(const NativeCaptureRequest& req, NativeCaptur
 	*result = result_;
 	return {};
 #else
-	(void)req; (void)result; (void)test_reader; (void)de25; (void)source_clock; (void)wait_for_bgrx;
+	(void)req; (void)result; (void)test_reader; (void)de25;
 	return {ErrorCode::unsupported_target, "capture requires Linux", "capture"};
 #endif
 }
 
-void NativeCaptureWorker::Run(std::string reader, NativeCaptureRequest request, int window_fd, std::string source_clock, Hardware* hardware)
+void NativeCaptureWorker::Run(std::string reader, NativeCaptureRequest request, int window_fd, std::string source_clock)
 {
 #if defined(__linux__)
 	const std::string port = std::to_string(request.port);
@@ -199,9 +192,6 @@ void NativeCaptureWorker::Run(std::string reader, NativeCaptureRequest request, 
 	if (de25) close(window_fd);
 	std::unique_lock<std::mutex> lock(mutex_);
 	if (child < 0) {
-		lock.unlock();
-		if (hardware) (void)hardware->SetCpuHdmiCompactIndex8(true);
-		lock.lock();
 		result_.state = "failed";
 		result_.error = "could not fork capture reader";
 		changed_.notify_all();
@@ -220,9 +210,6 @@ void NativeCaptureWorker::Run(std::string reader, NativeCaptureRequest request, 
 	pid_t reaped;
 	do { reaped = waitpid(child, &status, 0); } while (reaped < 0 && errno == EINTR);
 	pid_ = -1;
-	lock.unlock();
-	if (hardware) (void)hardware->SetCpuHdmiCompactIndex8(true);
-	lock.lock();
 	const bool success = !cancelled_ && waited == 0 && reaped == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 	result_.state = success ? "complete" : "failed";
 	if (!success) {
@@ -232,7 +219,7 @@ void NativeCaptureWorker::Run(std::string reader, NativeCaptureRequest request, 
 	}
 	changed_.notify_all();
 #else
-	(void)reader; (void)request; (void)window_fd; (void)source_clock; (void)hardware;
+	(void)reader; (void)request; (void)window_fd; (void)source_clock;
 #endif
 }
 } // namespace mister

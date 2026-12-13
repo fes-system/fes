@@ -665,9 +665,8 @@ python3 scripts/test_fes_i386_frontend.py --netlist
 (`scripts/yosys_netlist.py`) writes from the RTL, with the pc386 lock's Yosys
 from the `--cache-root` slot, instead of the RTL itself. The seal and the spikes
 are built from Yosys's reading of the SystemVerilog, and Yosys has misread
-constructs without an error. The pc386 and i386 locks pin the same Yosys
-(#1581 D2); the repository lock's older Yosys misreads the RTL's per-byte
-records.
+constructs without an error. The pc386, i386 and repository locks pin the
+same Yosys `a4f4f071` (#1581 D2).
 
 ## Whole-CPU lockstep
 
