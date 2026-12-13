@@ -151,6 +151,22 @@ def read_region(frame, video_filter, psm):
     return tesseract(cropped, psm)
 
 
+MARKER_OCR_FILTER = "scale=iw*2:ih*2:flags=lanczos,format=gray,negate"
+
+
+def marker_visible(frame, marker):
+    """Match a standalone marker line, falling back to 2x dark-on-light OCR for VGA glyphs."""
+    def has_line(text):
+        return marker in {line.strip() for line in text.splitlines()}
+
+    if has_line(tesseract(frame, 11)):
+        return True
+    for psm in (6, 11):
+        if has_line(read_region(frame, MARKER_OCR_FILTER, psm)):
+            return True
+    return False
+
+
 class Smoke:
     def __init__(self, args, receipt):
         self.args, self.receipt = args, receipt
@@ -549,8 +565,7 @@ class Smoke:
         marker = str(secrets.randbelow(89999999) + 10000000)
 
         def read_marker(frame):
-            content = tesseract(frame, 11)
-            return {"value": marker} if marker in {line.strip() for line in content.splitlines()} else None
+            return {"value": marker} if marker_visible(frame, marker) else None
 
         self.dos_command(f"echo {marker} > feshil.txt")
         self.dos_command("type feshil.txt")
