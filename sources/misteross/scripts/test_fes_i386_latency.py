@@ -85,24 +85,32 @@ LOOPS: list[tuple[str, int, int]] = [
 # 47999, jcc_taken 103999, call_ret 199118, call_reg 245999, call_mem 246029,
 # far_call 269029, loop 90999, agi_load 44999, agi_alu 52999,
 # store_load_same and store_load_other 36029.
+# BIU write-buffer coalescing (all 4 non-MMIO entries, age=31): store loops keep
+# one buffered line across the closing loop branch instead of draining before the
+# end-of-loop mark OUT (+3 once at the closing mark for call_ret/call_reg/call_mem/
+# store_load_same/call_ind1/call_alt, and +18..+22 once behind an in-flight cold L1I
+# prefetch before mark 21/23/25/27 on store_load_{other,line,part,alias}; 0 per-iteration
+# cost). Before it: call_ret 106148, call_reg 173999, call_mem 153070,
+# store_load_same 26059, store_load_other 18059, store_load_line 18057,
+# store_load_part 26030, store_load_alias 26059, call_ind1 88068, call_alt 184081.
 EXPECTED: dict[str, int] = {
     'jcc_loop': 8039,
     'jcc_taken': 77045,
-    'call_ret': 106148,
-    'call_reg': 173999,
-    'call_mem': 153070,
+    'call_ret': 106151,
+    'call_reg': 174002,
+    'call_mem': 153073,
     'far_call': 259060,
     'loop': 42270,
     'agi_load': 35039,
     'agi_alu': 22029,
-    'store_load_same': 26059,
-    'store_load_other': 18059,
-    'store_load_line': 18057,
-    'store_load_part': 26030,
-    'store_load_alias': 26059,
-    'call_ind1': 88068,
+    'store_load_same': 26062,
+    'store_load_other': 18081,
+    'store_load_line': 18075,
+    'store_load_part': 26050,
+    'store_load_alias': 26080,
+    'call_ind1': 88071,
     'jmp_ind1': 32062,
-    'call_alt': 184081,
+    'call_alt': 184084,
     # CPU Phase 5 slice 3, V86 mode: an INT round trip from V86 mode (the
     # delivery and the IRETD back) and IN through the I/O permission bitmap.
     'v86_int_iretd': 168080,

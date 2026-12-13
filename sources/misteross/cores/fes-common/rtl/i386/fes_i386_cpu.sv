@@ -4454,7 +4454,7 @@ module fes_i386_cpu #(
     // The walker's A/D store (pw) takes the bus interface's store port while
     // D to WB are frozen, when WB commits nothing; it clears its line's set
     // in the L1D (there) and the L1I.
-    logic                pw_valid;
+    logic                pw_valid, l1d_wb_drain;
     logic [PA-1:0]       pw_addr;
     logic [31:0]         pw_data;
     fes_i386_pkg::attr_e pw_at;
@@ -4482,7 +4482,7 @@ module fes_i386_cpu #(
         .tx(m1_tx && !halted && !wb_stop), .tx_a(m1_s.ifw ? m1_s.pf_lin : m1_s.maddr), .tx_t(m1_s.target),
         .tx_need(m1_s.ifw ? 4'b0001 : m1_out.dfl ? {2'b00, m1_xa, 1'b1} : {m1_xt, m1_st2, m1_xa, 1'b1}),
         .tx_wr(m1_st2 ? {2'b11, 2'b00} : {4{m1_wr}}), .tx_user(m1_s.ifw ? cpl == 2'd3 : m1_user), .tx_ifw(m1_s.ifw),
-        .wb_empty, .pg_out(l1d_pg), .pf(l1d_pf), .pf_lin(l1d_pf_lin), .pf_err(l1d_pf_err), .walked(l1d_walked),
+        .wb_empty, .wb_drain(l1d_wb_drain), .pg_out(l1d_pg), .pf(l1d_pf), .pf_lin(l1d_pf_lin), .pf_err(l1d_pf_err), .walked(l1d_walked),
         .tf_valid, .tf_itlb, .tf_e, .pw_valid, .pw_addr, .pw_data, .pw_at
     );
 
@@ -4492,7 +4492,7 @@ module fes_i386_cpu #(
         .st_line1(pw_valid ? pw_addr[PA-1:5] : wb_p1[PA-1:5]), .st_attr0(pw_valid ? pw_at : wb_at0),
         .st_attr1(pw_valid ? pw_at : wb_at1), .st_dword(pw_valid ? pw_addr[4:2] : wb_saddr[4:2]),
         .st_data(pw_valid ? {32'd0, pw_data} : dmem_wdata), .st_mask(pw_valid ? 8'h0f : dmem_wmask), .wb_room_next, .wb_empty,
-        .drain(io_wait), .d_req, .d_mmio, .d_addr, .d_be, .d_beat, .i_req, .i_line, .i_beat, .rdata(bus_rdata),
+        .drain(io_wait || halted || l1d_wb_drain), .d_req, .d_mmio, .d_addr, .d_be, .d_beat, .i_req, .i_line, .i_beat, .rdata(bus_rdata),
         .inv_valid, .inv_line, .inv_all,
         .ddr_address, .ddr_burstcount, .ddr_read, .ddr_write, .ddr_writedata, .ddr_byteenable, .ddr_waitrequest,
         .ddr_readdata, .ddr_readdatavalid,
