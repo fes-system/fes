@@ -570,19 +570,17 @@ def machine_netlist(sources, derived_files, model=None, cpu=None, *, fes_bios=Fa
     by_name = {Path(path).name: path for path in sealer.MACHINE_SOURCES}
     added = []
     staged = dict(derived_files)
-    parameters = machine_parameters(model)
     if fes_bios:
-        name = FES_BIOS_IMAGES["rom_hex"]
-        hex_parameter = f'"{ELABORATION}/{name}"'
-        parameters["ROM_HEX"] = hex_parameter
-        # The non-deferred frontend reads pc386_rom's initial memory while
-        # loading its default module, before setting the top's parameters.
-        reader = next(path for path in sealer.ROM_HEX_READERS if Path(path).name == "pc386_rom.sv")
+        hex_path = f'{ELABORATION}/{FES_BIOS_IMAGES["rom_hex"]}'
         default = f'parameter ROM_HEX = "{sealer.ROM_HEX}"'.encode()
-        reader_source = sources[MISTEROSS + reader]
-        if reader_source.count(default) != 1:
-            raise ValueError(f"{reader} is missing the expected ROM_HEX default")
-        staged[Path(reader).name] = reader_source.replace(default, f'parameter ROM_HEX = {hex_parameter}'.encode())
+        # The non-deferred frontend reads the ROM's default module before
+        # hierarchy passes down the top's parameter. Stage both defaults.
+        for reader in sealer.ROM_HEX_READERS:
+            name = Path(reader).name
+            reader_source = staged.get(name, sources[MISTEROSS + reader])
+            if reader_source.count(default) != 1:
+                raise ValueError(f"{reader} is missing the expected ROM_HEX default")
+            staged[name] = reader_source.replace(default, f'parameter ROM_HEX = "{hex_path}"'.encode())
 
     for name in staged:
         if name in by_name:
@@ -603,7 +601,7 @@ def machine_netlist(sources, derived_files, model=None, cpu=None, *, fes_bios=Fa
         staged[FES_BIOS_IMAGES["rom_hex"]] = checked_fes_bios(root)
     data = elaborate(root, yosys.path, staged, machine, top=sealer.MACHINE_TOP,
                      includes=(*sealer.INCLUDE_DIRS, "boards/de25nano/pc386/generated"),
-                     parameters=parameters)
+                     parameters=machine_parameters(model))
     # As every Agilex 5 fit of this netlist prepares it (fit_i386_device): M20K
     # where the RTL names Cyclone V's M10K, and no bare attribute repeated beside
     # its valued form, which Quartus Pro 26.3 refuses (Error 22074).

@@ -120,7 +120,7 @@ class ProgramTest(unittest.TestCase):
         rom_argument = f'"{build.ELABORATION}/fes-at.hex"'
         self.assertIn(f'parameter ROM_HEX = {rom_argument}'.encode(), staged['pc386_rom.sv'])
         self.assertIn(f'{build.ELABORATION}/pc386_rom.sv', elaborate.call_args.args[3])
-        self.assertEqual(elaborate.call_args.kwargs['parameters']['ROM_HEX'], rom_argument)
+        self.assertIn(f'parameter ROM_HEX = {rom_argument}'.encode(), staged['pc386_system.sv'])
 
     def test_fes_at_rejects_mismatched_firmware_before_elaboration(self):
         with tempfile.TemporaryDirectory() as temporary:
