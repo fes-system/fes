@@ -146,6 +146,19 @@ foreach {label launch_pat head_pat next_pat} {
     set_false_path -from $launch -to $first_d
 }
 
+# Upstream IOPLL locked -> downstream IOPLL permit_cal is an asynchronous
+# static calibration-enable level required by Agilex 5 Error (20181) to wire
+# structurally without intermediate registers; cascade_ctrl holds pll2_rst
+# for 128 ref_clk cycles after lock before releasing pll2.
+set permit_launch [get_registers {fes_clktest_pll|pll_casc1|clktest_pll_casc1|tennm_ph2_iopll~pll_ctrl_reg}]
+set permit_pin [get_pins -compatibility_mode -nocase {fes_clktest_pll|pll2|clktest_pll2|tennm_ph2_iopll|permit_cal}]
+set permit_capture [get_registers {fes_clktest_pll|pll2|clktest_pll2|tennm_ph2_iopll~pll_ctrl_reg}]
+if {[get_collection_size $permit_launch] != 1 || [get_collection_size $permit_pin] != 1 ||
+    [get_collection_size $permit_capture] != 1} {
+    error "DE25 Clock Test permit_cal endpoints changed"
+}
+set_false_path -from $permit_launch -through $permit_pin -to $permit_capture
+
 # Async reset-release clears on cascade_ctrl, dps_rst_sync, and audio lock chain.
 foreach {label pat expected} {
     casc_rst_sync {fes_clktest_pll|cascade_ctrl|rst_sync[*]} 2
