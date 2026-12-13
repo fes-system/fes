@@ -43,15 +43,15 @@ class DiscClearTests(unittest.TestCase):
             self.assertNotIn("polarity-cmp.tsv", layout.report_names())
 
     def test_combined_post_clear_is_not_the_disc_inventory(self):
-        text = ("; LNT-30023 - Reset Polarity ; Medium ; 1 ; 0 ;\nStatus: FAIL\n; LNT-30023 - Reset Polarity ;\n"
+        text = ("; LNT-30023 - Reset Polarity ; Medium ; 2 ; 0 ;\nStatus: FAIL\n; LNT-30023 - Reset Polarity ;\n"
                 + "".join("; " + " ; ".join(r) + " ;\n" for r in [combined_clear.HEADER, *combined_clear.ROWS]))
         with patch.object(combined_clear, "DRC_SHA", hashlib.sha256(text.encode()).hexdigest()):
             combined_clear.check_drc(text)
-        for bad in (text.replace("Medium ; 1 ; 0", "Medium ; 1 ; 1"),
-                    text.replace("written[1]", "written[2]"), text.replace("SCLR", "ACLR")):
+        for bad in (text.replace("Medium ; 2 ; 0", "Medium ; 2 ; 1"),
+                    text.replace("state[3]", "state[5]"), text.replace("written[1]", "written[2]"), text.replace("SCLR", "ACLR")):
             with patch.object(combined_clear, "DRC_SHA", hashlib.sha256(bad.encode()).hexdigest()), self.assertRaises(BuildError):
                 combined_clear.check_drc(bad)
-        self.assertEqual(len(combined_clear.FILES), 48)
+        self.assertEqual(len(combined_clear.FILES), 448)
         self.assertNotEqual(combined_clear.DRC_SHA, clear.DRC_SHA)
 
     def test_both_polarities_for_arbitrary_enable_data_and_previous_value(self):

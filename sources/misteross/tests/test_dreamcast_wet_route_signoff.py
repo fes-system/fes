@@ -66,24 +66,24 @@ class WetRouteSignoff(unittest.TestCase):
         with self.assertRaisesRegex(BuildError, 'bit totals'):
             signoff.reconcile_m20ks({'x': ([a], 1024, 1), 'y': ([b], 256, 1)}, physical, warnings)
 
-    def test_combined_bus_needs_address_decode_and_all_renderer_grants(self):
+    def test_combined_bus_needs_all_retimed_banks_and_renderer_grants(self):
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks as c
         pairs = c.pairs_for_fit()
-        self.assertEqual(len(set(pairs)), 28)
-        self.assertEqual((len(c.decodes), len(c.banks)), (1, 4))
-        self.assertTrue(all(any(n in pair for pair in pairs) for n in c.decodes + c.banks[1:]))
+        self.assertEqual(len(set(pairs)), 25)
+        self.assertEqual((len(c.decodes), len(c.banks)), (0, 3))
+        self.assertTrue(all(any(n in pair for pair in pairs) for n in c.decodes + c.banks))
         clients = {signoff.PVR_MACHINE+'renderer.select_'+name
                    for name in ('direct', 'port', 'scene', 'texture', 'writer')}
         grants = {name: clients for name in c.banks}
         bus = [[str(i), z, '-to', 'setup', a, z, '0', 'clock', 'clock']
-               for i, (a, z) in enumerate((pairs[:21]*3)[:62])]
-        links = dict(controller=c.ready, paths=696, pairs=28, async_loads=0, bus=bus)
-        self.assertEqual(len(signoff.city_bus_timings(links, grants, combined=True)), 62)
-        for bad in (links | {'paths':695}, links | {'bus':bus[:-1]},
-                    links | {'bus':[bus[0]]*62}, links | {'async_loads':1}):
+               for i, (a, z) in enumerate((pairs[:18]*4)[:60])]
+        links = dict(controller=c.ready, paths=568, pairs=25, async_loads=0, bus=bus)
+        self.assertEqual(len(signoff.city_bus_timings(links, grants, combined=True)), 60)
+        for bad in (links | {'paths':567}, links | {'bus':bus[:-1]},
+                    links | {'bus':[bus[0]]*60}, links | {'async_loads':1}):
             with self.assertRaises(BuildError):
                 signoff.city_bus_timings(bad, grants, combined=True)
-        for bad in (grants | {c.decodes[0]:clients}, grants | {c.banks[0]:set()}):
+        for bad in (grants | {signoff.PVR_MACHINE+'unreviewed_decode':clients}, grants | {c.banks[0]:set()}):
             with self.assertRaises(BuildError):
                 signoff.city_bus_timings(links, bad, combined=True)
 
@@ -118,11 +118,11 @@ class WetRouteSignoff(unittest.TestCase):
             def replicas(self, roles, clock):
                 return None
 
-        role = w.A+"data[8]"
+        role = w.A+"access_address[3]"
         clone = role+w.COPY
         with TemporaryDirectory() as tmp:
             path = Path(tmp)/"mixer-cmp.tsv"
-            path.write_text(cmp_rows({role}).replace(role+"~comb", w.A+"i52812~69xsyn").replace(role+"~ena", w.A+"arm_owner~0"))
+            path.write_text(cmp_rows({role}).replace(role+"~comb", w.A+"i52720~18").replace(role+"~ena", w.A+"i52699~0"))
             self.assertEqual(w.inspect_copies(path, {role}, combined_net=Export()), [clone])
             rows = [r for r in path.read_text().splitlines() if not ("\tENA\t" in r and clone in r)]
             path.write_text("\n".join(rows)+"\n")
