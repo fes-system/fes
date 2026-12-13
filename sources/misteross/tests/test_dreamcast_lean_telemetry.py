@@ -71,8 +71,9 @@ class DreamcastLeanTelemetryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires the fixed wet WIP profile"):
             record(lean_telemetry=True)
         self.assertTrue(managed.signoff.record_audio(sealed))
-        with self.assertRaisesRegex(ValueError, "lean telemetry cannot be packaged or sealed"):
-            managed.signoff.record_audio(lean)
+        # Timing evidence reads the audio policy of a lean record; the fitted
+        # review and the package export are what refuse it.
+        self.assertTrue(managed.signoff.record_audio(lean))
         with self.assertRaisesRegex(ValueError, "lean telemetry records cannot export a package"):
             with patch.object(managed.signoff, "require_wet_admission"):
                 managed.package_manifest(raw, None, wip=True, live_video=True)
