@@ -534,7 +534,7 @@ def pending_roots(names, city, road=False, opb=False):
 # On the combined City fit only the duplicate feeds the two D feedback
 # cones. The original drives mute and group logic, with no asynchronous load.
 COMBINED_LAYOUT = 'physical-city-combined-pending-v1'
-COMBINED_DRC = (P, '(82, 24)', '9158', '(101, 21)', '15', '142576', '')
+COMBINED_DRC = (PD, '(79, 27)', '9336', '(103, 22)', '16', '150697', '')
 COMBINED_LOADS = {
     P: (9222, '6b612439e33605fcbef6b6f9e981772f6de1cdec15f32917872aeb53f3f634a3'),
     PD: (2, '01f7d134b0e5cd7d72ca1882bf93a4a3ef2c05d68bc60bf9a8adf4989714309b'),
@@ -639,7 +639,7 @@ def wide_cmp(cmp, *, layout=None):
          all(len(qe[n]) == len(q_roles[n]) for n in roles), 'unreviewed direct wide reset Q load')
     if advisory_site is not None:
         # Match the advisory to the physical role after proving its FF and Q loads.
-        subject = P if layout in (ROAD_WIDE_LAYOUT, DISC_WIDE_LAYOUT, COMBINED_LAYOUT) else PD
+        subject = P if layout in (ROAD_WIDE_LAYOUT, DISC_WIDE_LAYOUT) else PD
         x, y = re.fullmatch(r'FF_X([0-9]+)_Y([0-9]+)_N[0-9]+', ff[subject][2]).groups()
         must(f'({x}, {y})' == advisory_site, 'wide pending placement differs from the native advisory')
     if layout == COMBINED_LAYOUT:
@@ -801,7 +801,7 @@ def verify_wide_pending(out, legacy_edges=None, *, layout=None):
                  set(timing['terminal_loads'][n]) == legacy_edges[n, 'out'],
                  'legacy wet reset topology disagrees with exact wide pending proof')
     return {
-        'advisory': P if layout in (ROAD_WIDE_LAYOUT,DISC_WIDE_LAYOUT,COMBINED_LAYOUT) else PD,
+        'advisory': P if layout in (ROAD_WIDE_LAYOUT,DISC_WIDE_LAYOUT) else PD,
         'clock': timing['clock'],
         **({'data_sources':timing['functional_pin_roots']['d']} if layout in (CITY_WIDE_LAYOUT,ROAD_WIDE_LAYOUT,OPB_WIDE_LAYOUT,DISC_WIDE_LAYOUT,COMBINED_LAYOUT) else {}),
         'physical_sites': {n: cmp['atoms'][n][2] for n in sorted(loads)},
@@ -855,7 +855,7 @@ def wide_pending_advisory(directory, project_copy, record, *, city=False, road=F
         return None
     data = contents(drc)
     text = data.decode()
-    subject = P if road or disc or combined else PD
+    subject = P if road or disc else PD
     if combined:
         from boards.de25nano.dreamcast.signoff import CITY_RAM_REPORTS
         drc_sha = CITY_RAM_REPORTS[wet_routes_signoff.COMBINED_RECORD][1]
@@ -879,7 +879,7 @@ def wide_pending_advisory(directory, project_copy, record, *, city=False, road=F
     cols, findings = machine_findings.table(text, 'TMC-20602')
     relevant = [row for row in findings if row[0] == subject]
     if combined:
-        must(relevant==[list(COMBINED_DRC)] and not any(row[0]==PD for row in findings),
+        must(relevant==[list(COMBINED_DRC)] and not any(row[0]==P for row in findings),
              'different combined pending reset advisory')
     elif disc:
         must(relevant==[list(DISC_WIDE_DRC)] and not any(row[0]==PD for row in findings),

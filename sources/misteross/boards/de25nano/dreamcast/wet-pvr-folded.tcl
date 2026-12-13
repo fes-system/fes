@@ -19,7 +19,7 @@ set base {dreamcast_guest|console|machine|pvr_display|soft_reset[1]}
 set prefix {dreamcast_guest|console|machine|pvr_display|soft_reset*}
 set bypass "${base}~.comb"
 set isp "${base}~BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y27_N0_I9_dff"
-if {$combined} {set isp "${base}~BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y23_N0_I1_dff"}
+if {$combined} {set isp "${base}~BLOCK_INPUT_MUX_PASSTHROUGH_X63_Y21_N0_I46_dff"}
 if {$disc} {set isp "${base}~BLOCK_INPUT_MUX_PASSTHROUGH_X60_Y26_N0_I67_dff"}
 if {$road || $opb} {
     set bypass "${base}~DUPLICATE.comb"
