@@ -127,7 +127,9 @@ package pcp5_scalar_decode;
         h.selector_memory = h.store_selector || h.load_selector_mem;
         h.mov_imm = h.op==8'hc6 || h.op==8'hc7;
         h.mov_moffs = h.op[7:2]==6'b101000;
-        h.pm_mov = pe && (h.mov_moffs || (h.mr[7:6]!=3 && (h.op[7:2]==6'b100010 || h.mov_imm || h.selector_memory)));
+        // Absolute accumulator MOVs can also carry a 32-bit offset in real mode.
+        h.pm_mov = (h.mov_moffs && (pe || h.address_prefix)) ||
+                   (pe && h.mr[7:6]!=3 && (h.op[7:2]==6'b100010 || h.mov_imm || h.selector_memory));
         // A second address register or a segment override uses the registered EA.
         h.staged_mov = h.pm_mov || (!code32 && !pe && (h.selector_memory || (h.mov_moffs && h.has_seg) ||
                     ((h.op[7:2]==6'b100010 || h.mov_imm) && h.mr[7:6]!=3 && (!h.simple_ea || h.has_seg))));
