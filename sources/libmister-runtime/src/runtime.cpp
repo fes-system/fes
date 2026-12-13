@@ -2015,6 +2015,11 @@ public:
 
 		if (request.action == HdmiPrShellAction::switch_persona ||
 			request.action == HdmiPrShellAction::stop_to_idle) {
+			if (request.action == HdmiPrShellAction::switch_persona) {
+				std::lock_guard<std::mutex> lock(mutex_);
+				active_generation_ = next_gen;
+				pending_fault_generation_ = 0;
+			}
 			const HardwareResult res = (request.action == HdmiPrShellAction::switch_persona)
 				? hardware_.SwitchHdmiPrShellPersona(request.persona, request.requires_hps_window, 20000, result, next_gen)
 				: hardware_.StopHdmiPrShellToIdle(20000, result);
@@ -2044,6 +2049,8 @@ public:
 						status_.capabilities.media_units = hardware_.capabilities().media_units;
 						hdmi_pr_shell_persona_running_ = true;
 					} else {
+						RetireCoreGeneration();
+						pending_fault_generation_ = 0;
 						status_ = FreshStatus(State::idle);
 						hdmi_pr_shell_persona_running_ = false;
 					}
@@ -2059,6 +2066,8 @@ public:
 				const Error recovery = IdleFailure(res.error);
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
+					RetireCoreGeneration();
+					pending_fault_generation_ = 0;
 					hdmi_pr_shell_persona_running_ = false;
 					status_ = FreshStatus(State::reboot_required);
 					status_.error = recovery;
@@ -2074,6 +2083,8 @@ public:
 					const Error recovery = IdleFailure(restored);
 					{
 						std::lock_guard<std::mutex> lock(mutex_);
+						RetireCoreGeneration();
+						pending_fault_generation_ = 0;
 						hdmi_pr_shell_persona_running_ = false;
 						status_ = FreshStatus(State::reboot_required);
 						status_.error = recovery;
@@ -2088,12 +2099,17 @@ public:
 			{
 				std::lock_guard<std::mutex> lock(mutex_);
 				if (res.mutation_attempted) {
+					RetireCoreGeneration();
+					pending_fault_generation_ = 0;
 					hdmi_pr_shell_persona_running_ = false;
 					status_ = FreshStatus(State::idle);
 					status_.error = res.error;
 				} else {
 					if (prev_persona_running) {
 						active_generation_ = retired_generation;
+						pending_fault_generation_ = 0;
+					} else {
+						RetireCoreGeneration();
 						pending_fault_generation_ = 0;
 					}
 					status_ = previous_status;

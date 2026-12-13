@@ -407,6 +407,7 @@ public:
 				hdmi_pr_shell_status.has_active_descriptor = true;
 				hdmi_pr_shell_status.active_descriptor = std::move(desc);
 			}
+			if (on_hdmi_pr_shell_switch) on_hdmi_pr_shell_switch(generation);
 		} else if (hdmi_pr_shell_switch_poisoned) {
 			hdmi_pr_shell_status.poisoned = true;
 		}
@@ -466,6 +467,7 @@ public:
 	bool hdmi_pr_shell_stop_to_idle_poisoned = false;
 	bool hdmi_pr_shell_shutdown_poisoned = false;
 	std::function<void()> on_hdmi_pr_shell_start;
+	std::function<void(std::uint64_t)> on_hdmi_pr_shell_switch;
 	int hdmi_pr_shell_status_calls = 0;
 	int hdmi_pr_shell_start_calls = 0;
 	int hdmi_pr_shell_switch_calls = 0;

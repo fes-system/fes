@@ -3372,6 +3372,25 @@ int main(int argc, char** argv)
 		assert(f.hardware.restore_input_calls == restore_before_detach_fail);
 		f.hardware.hdmi_pr_shell_switch_result = {};
 
+		// Immediate input worker fault reported before SwitchHdmiPrShellPersona returns
+		// must be retained and processed by FaultLoop once the switch commits.
+		const int stop_idle_before_early_fault = f.hardware.hdmi_pr_shell_stop_to_idle_calls;
+		f.hardware.on_hdmi_pr_shell_switch = [&](std::uint64_t gen) {
+			f.hardware.ReportFault(gen, {ErrorCode::io_failed, "early input worker exit", "input"});
+		};
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "pong";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		f.hardware.on_hdmi_pr_shell_switch = nullptr;
+		for (int i = 0; i < 400 && f.runtime.status().state != State::idle; ++i) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		assert(f.runtime.status().state == State::idle);
+		assert(f.runtime.status().error.code == ErrorCode::io_failed);
+		assert(f.runtime.status().error.message == "early input worker exit");
+		assert(f.hardware.hdmi_pr_shell_stop_to_idle_calls == stop_idle_before_early_fault + 1);
+
 		req = {};
 		req.action = mister::HdmiPrShellAction::switch_persona;
 		req.persona = "zx81";
