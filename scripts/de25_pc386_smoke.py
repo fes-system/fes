@@ -55,16 +55,17 @@ def package_contract(package, head, slug):
     if descriptor["core"]["id"] == "fes.pcp5":
         require(descriptor["target"]["platform"] == "de25_nano" and slug == "fes.pcp5",
                 "pcp5 requires the DE25 pcp5 package and slug")
-        require(not markers, "native capture marker requires the fixed DE25 486SX contract")
-        return "pcp5", False
+        require(not markers or markers == [CAPTURE],
+                "native capture marker requires the fixed DE25 pc386-native contract")
+        return "pcp5", bool(markers)
     require(descriptor["core"]["id"] == "fes.pc386" and descriptor["target"]["platform"] == "de25_nano",
             "expected a DE25 pc386 package")
     models = set(re.findall(r"\bi?(486sx|486dx)\b", descriptor["core"]["description"].lower()))
     require(len(models) == 1, "pc386 manifest must identify one supported CPU model")
     model = models.pop()
     require(slug in {"fes.pc386", f"fes.pc386-{model}"}, f"pc386 slug {slug} disagrees with manifest model {model}")
-    require(not markers or (model == "486sx" and markers == [CAPTURE]),
-            "native capture marker requires the fixed DE25 486SX contract")
+    require(not markers or markers == [CAPTURE],
+            "native capture marker requires the fixed DE25 pc386-native contract")
     return model, bool(markers)
 
 
@@ -473,8 +474,10 @@ class Smoke:
 
         def complete(frame):
             screen = tesseract(frame, 6)
+            if not timedemo_visible(screen):
+                screen = tesseract(frame, 3)
             if not timedemo_visible(screen) and arm:
-                screen = read_region(frame, "crop=iw*0.85:ih*0.62:iw*0.07:0,scale=1280:-1", 6)
+                screen = read_region(frame, "crop=iw*0.85:ih*0.95:iw*0.07:0,scale=1280:-1", 6)
             return {"timedemo_complete": True} if timedemo_visible(screen) else None
 
         completion = self.wait_for(f"{prefix}-console", complete, 210, timestamp=console_timing)
@@ -491,10 +494,14 @@ class Smoke:
         def dos_prompt(frame):
             # Quake exits to a red credits screen with a low-contrast
             # black DOS prompt just below the credits. Isolate that row.
-            text = read_region(frame, "crop=iw*0.23:ih*0.035:iw*0.12:ih*0.88,"
-                                      "extractplanes=r,negate,scale=900:-1", 7)
-            if r"c:\marks\quakes>" in "".join(text.lower().split()):
-                return {"prompt": "C:\\MARKS\\QUAKES>"}
+            for video_filter in (
+                "crop=iw*0.23:ih*0.035:iw*0.12:ih*0.88,extractplanes=r,negate,scale=900:-1",
+                "crop=iw*0.155:ih*0.036:iw*0.125:ih*0.882,extractplanes=r,eq=contrast=3:brightness=0.3,"
+                "scale=900:-1:flags=neighbor,pad=iw+80:ih+80:40:40:white",
+            ):
+                text = read_region(frame, video_filter, 7)
+                if r"c:\marks\quakes>" in "".join(text.lower().split()):
+                    return {"prompt": "C:\\MARKS\\QUAKES>"}
             return None
 
         self.record(f"{prefix}_return_to_dos", self.wait_for(f"{prefix}-return-to-dos", dos_prompt, 35))
@@ -630,6 +637,20 @@ def main():
                 (args.out / "capture-failure-target.txt").write_text(reply.stdout)
             except (OSError, subprocess.SubprocessError) as error:
                 print(f"could not retain capture diagnostics: {error}", flush=True)
+        if smoke.launched:
+            try:
+                reply = subprocess.run(
+                    [args.kssh, args.kit,
+                     'RT=$(for d in /proc/[0-9]*; do [ "$(cat "$d/comm" 2>/dev/null)" = "mister-runtime" ] '
+                     '&& readlink -f "$d/exe" && break; done); '
+                     'echo "=== cpu-hdmi-status ==="; '
+                     'if [ -n "$RT" ]; then "$RT" cpu-hdmi-status || true; fi; '
+                     'echo "=== supervisor tail 60 ==="; '
+                     'tail -n 60 /run/fogcast/software/supervisor.log || true'],
+                    text=True, capture_output=True, timeout=15, check=True)
+                (args.out / "cpu-hdmi-failure-target.txt").write_text(reply.stdout)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"could not retain CPU HDMI diagnostics: {error}", flush=True)
     finally:
         if smoke.launched:
             try:

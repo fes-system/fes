@@ -2655,6 +2655,11 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 		WindowWriteFence();
 	}
 	backend_->Close();
+	if (!failure_message.empty()) {
+		std::fprintf(stderr, "mister-runtime operation=cpu_hdmi phase=worker error=io_failed message=%s\n",
+			failure_message.c_str());
+		std::fflush(stderr);
+	}
 	const std::uint64_t finished_ns = NowNs();
 	{
 		std::lock_guard<std::mutex> lock(mutex_);

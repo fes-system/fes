@@ -81,7 +81,8 @@ def fit_netlist(sources, files, model, cpu, *, elaborate, boundary, declarations
     # physical RAM cache: it belongs in the replacement CPU's memory budget.
     derive = pc.board.module(sources, pc.DERIVE, "pcp5_control_derive")
     path = pc.MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"
-    system, _ = derive.retarget_system(sources[path])
+    drop_presenter = "pc386_presenter.sv" not in files
+    system, _ = derive.retarget_system(sources[path], drop_presenter=drop_presenter)
     if system.count(derive.SYSTEM_CPU_BEFORE) != 1:
         raise ValueError("the AT motherboard's CPU boundary changed")
     system = system.replace(derive.SYSTEM_CPU_BEFORE, derive.SYSTEM_CPU_AFTER)
@@ -145,20 +146,13 @@ def check_matched_project(control_dir, directory, *, lean_shell=False, engine_it
                    and left[path] != right.get(path)]
         for path in changes:
             del left[path], right[path]
-        # A fresh checkout can change Yosys's single top-level source-location attribute.
         for observed, folder in ((left, control_dir), (right, directory)):
-            source = (folder / "project" / netlist).read_bytes()
-            if sha(source) != observed[netlist]:
+            if sha((folder / "project" / netlist).read_bytes()) != observed[netlist]:
                 raise ValueError("engine iteration netlist differs from its staging record")
-            norm, count = re.subn(rb'(?m)^(\(\* src = ")[^"\n]+(/sources/misteross/build/de25-pc386/elaboration/pc386_system\.sv:)',
-                                  rb'\g<1>{checkout}\2', source)
-            if count != 1:
-                raise ValueError("unexpected Yosys source-location attribute")
-            observed[netlist] = sha(norm)
         if not changes or left != right:
             raise ValueError("engine iteration changed hardware outside its native execution sources")
         return {"changed_engine_sources": sorted(changes), "identical_staged_files": len(left) - 1,
-                "normalized_netlist_sha256": left[netlist]}
+                "netlist_sha256": left[netlist]}
     if lean_shell:
         base, trimmed = left.pop(netlist), right.pop(netlist)
         if left != right or base == trimmed:
