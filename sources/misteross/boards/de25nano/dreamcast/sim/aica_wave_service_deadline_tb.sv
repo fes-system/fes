@@ -74,6 +74,26 @@ module aica_wave_service_deadline_tb;
         .local_voice_ready,.local_voice_data(look_data),
         .main_irq(),.arm_reset(),.arm_fault(),.arm_pc(),.arm_fault_op(),.arm_mailbox(),
         .wet_ready(),.wet_done(),.wet_fault,.wet_overrun,.wet_ef0(),.pcm_valid,.pcm_overrun,.pcm_left,.pcm_right);
+`ifdef FES_WAVE_NEXT_LINE
+    // Prototype service with the lookahead deleted and a next-line prefetch
+    // through the bridge cache. Capacity measurement only.
+    assign local_voice_ready=1'b0;
+    assign look_data=32'b0;
+    fes_dreamcast_aica_wave_service_nextline service(
+        .clk,.sdram_clk,.bridge_reset,.sdram_reset,
+        .audio_reset(reset),.audio_muted,.powered_reset_ack(),
+        .combine_enable(1'b1),.g2_valid,.g2_pio(1'b0),.g2_write(1'b1),.g2_last,
+        .g2_abort(1'b0),.g2_address,.g2_mask(4'hf),.g2_wdata,
+        .group_route(g2_route),.group_ready(g2_ready),.external_wave_invalidate,.g2_retire_pending(),.g2_retired,
+        .store_enable(1'b1),
+        .valid,.write,.word_address,.mask,.wdata,.done,.rdata,
+        .loader_valid(1'b0),.loader_write(1'b0),.loader_word('0),
+        .loader_mask('0),.loader_data('0),.loader_started(),.loader_done(),.loader_rdata(),
+        .idle(),.initialized,.voice_begin,.voice_slot,.wave_owner,.wave_voice_owned,
+        .phy_initialized,.req_valid,.req_write,.req_addr,.req_wdata,.req_be,.req_ready,.rd_valid,.wr_ack,.phy_busy,.rd_data
+    );
+    initial #1 assert($test$plusargs("measure")) else $fatal(1,"the next-line prototype is measured, not sealed");
+`else
     fes_dreamcast_aica_wave_service service(
         .clk,.sdram_clk,.bridge_reset,.sdram_reset,
         .audio_reset(reset),.audio_muted,.powered_reset_ack(),
@@ -88,6 +108,7 @@ module aica_wave_service_deadline_tb;
         .voice_probe, .voice_demand, .voice_word, .voice_slot, .voice_wanted, .voice_playing, .voice_begin, .voice_save, .voice_pos, .voice_held, .voice_cache_write, .voice_cache_invalidate, .voice_cfg, .voice_cfg_slot, .voice_cfg_low, .voice_cfg_mask, .voice_cfg_data, .dsp_idle_hint, .dsp_active_hint, .dsp_cfg_hint, .dsp_bank_hint, .dsp_addr_hint, .dsp_data_hint, .dsp_base_hint, .dsp_length_hint, .dsp_dec_hint, .wave_owner, .wave_voice_owned, .arm_store_pending, .arm_store_line, .g2_store_pending, .g2_store_line,
         .phy_initialized,.req_valid,.req_write,.req_addr,.req_wdata,.req_be,.req_ready,.rd_valid,.wr_ack,.phy_busy,.rd_data
     );
+`endif
     fes_sdram_bench #(
         .CLK_PS(20000), .CAS(2), .BURST(8), .CS_COUNT(2), .DE25_PHY(1),
         .T_RCD_PS(22500), .T_RP_PS(22500), .T_RAS_PS(45000),
@@ -175,8 +196,10 @@ module aica_wave_service_deadline_tb;
                 p3=16'(i<<9);
                 offset=16'(i*136);
                 `DSP.prog2[pc]=p2; `DSP.prog3[pc]=p3; `DSP.madrs[i]=offset;
+`ifndef FES_WAVE_NEXT_LINE
                 service.look.mirror_mpro2[pc]=p2; service.look.mirror_mpro3[pc]=p3;
                 service.look.mirror_madrs[i]=offset;
+`endif
             end
             for(int i=0;i<8192;i++)
                 board.chip[0].model.mem[chip_index(RING_BASE+i)]=ring_seed(i);
@@ -204,9 +227,11 @@ module aica_wave_service_deadline_tb;
             // The default loop end is sample 128. A capacity run is longer.
             if(measure) audio.dry_audio.cfg_byte[1].storage[16*i+3]=8'h07;
             audio.dry_audio.cfg_byte[1].storage[16*i+9]=8'h0f;
+`ifndef FES_WAVE_NEXT_LINE
             service.look.cfg_control[i]=control;
             service.look.cfg_low[i]=low_word;
             service.look.mirror_posheld[i]=17'h10000;
+`endif
             `MIX.saved[i]='{position:0,phase:512,previous:0,loop_previous:0,
                            quant:127,loop_quant:127,loop_seen:0,
                            aeg:0,aeg_state:2,aeg_held_key:1};
@@ -239,6 +264,7 @@ module aica_wave_service_deadline_tb;
             bulk_groups++;
         end
     end
+`ifndef FES_WAVE_NEXT_LINE
     always @(posedge clk) if(checking && !measure) begin
         cycle++;
         assert(!pcm_overrun && !wet_overrun && !wet_fault && violations==0 &&
@@ -335,6 +361,7 @@ module aica_wave_service_deadline_tb;
             end
         end
     end
+`endif
     // Capacity measurement. Nothing here stops the run early. A sample
     // period that publishes no PCM is counted as dropped, with its cause:
     // the mixer was still busy at the tick, or the mixer ran but the wet
@@ -352,7 +379,16 @@ module aica_wave_service_deadline_tb;
     int published,published_cold,mixer_busy,join_refused,deferred;
     int stall,stall_worst,stall_run,stall_run_worst,admit_start,publish_worst,publish_cold;
     int pcm_matched,pcm_wrong,bridge_hits,bridge_reads,bridge_writes,dsp_reads,dsp_writes;
-    int local_hits;
+    int local_hits,next_line_fetches;
+`ifdef FES_WAVE_NEXT_LINE
+    wire [31:0] look_issues=0,look_hits=0;
+    wire next_line_issue=service.started && service.prefetch_offer;
+    localparam bit NEXT_LINE=1;
+`else
+    wire [31:0] look_issues=service.prefetch_issues,look_hits=service.prefetch_hits;
+    wire next_line_issue=0;
+    localparam bit NEXT_LINE=0;
+`endif
     bit mix_scored,admit_scored;
     wire mix_idle=`MIX.state==0;
     wire scored=ticks>WARM;
@@ -364,6 +400,7 @@ module aica_wave_service_deadline_tb;
             else bridge_reads++;
         end
         if(local_voice_ready && voice_demand) local_hits++;
+        if(next_line_issue) next_line_fetches++;
         if(`DSP.wave_valid && `DSP.wave_ready) begin
             if(`DSP.wave_write) dsp_writes++; else dsp_reads++;
         end
@@ -374,15 +411,15 @@ module aica_wave_service_deadline_tb;
         if(`MIX.sample_tick) begin
             ticks++;
             if(ticks==WARM+ticks_arg+1) begin
-                $display("MEASURE look=%0d voices=%0d stagger=%0d spread=%0d alias_sets=%0d dsp=%0s ticks=%0d published=%0d dropped=%0d mixer_busy=%0d join_refused=%0d deferred=%0d mix_worst=%0d publish_worst=%0d stall_worst=%0d stall_run_worst=%0d cold_dropped=%0d mix_cold=%0d publish_cold=%0d pcm_ok=%0d pcm_wrong=%0d sticky_pcm=%0d sticky_dry=%0d sticky_bank=%0d sticky_join=%0d sticky_wet=%0d fault=%0d violations=%0d bridge_reads=%0d bridge_hits=%0d bridge_writes=%0d look_issues=%0d look_hits=%0d local_hits=%0d dsp_reads=%0d dsp_writes=%0d",
-                    look_on,active_voices,stagger,spread,alias_sets,
+                $display("MEASURE next_line=%0d next_line_fetches=%0d look=%0d voices=%0d stagger=%0d spread=%0d alias_sets=%0d dsp=%0s period=%0d ticks=%0d published=%0d dropped=%0d mixer_busy=%0d join_refused=%0d deferred=%0d mix_worst=%0d publish_worst=%0d stall_worst=%0d stall_run_worst=%0d cold_dropped=%0d mix_cold=%0d publish_cold=%0d pcm_ok=%0d pcm_wrong=%0d sticky_pcm=%0d sticky_dry=%0d sticky_bank=%0d sticky_join=%0d sticky_wet=%0d fault=%0d violations=%0d bridge_reads=%0d bridge_hits=%0d bridge_writes=%0d look_issues=%0d look_hits=%0d local_hits=%0d dsp_reads=%0d dsp_writes=%0d",
+                    NEXT_LINE,next_line_fetches,look_on && !NEXT_LINE,active_voices,stagger,spread,alias_sets,
                     dsp_stores ? "stores16" : ring_traffic ? "read12store4" : "none",
-                    ticks_arg,published,ticks_arg-published,mixer_busy,join_refused,deferred,
+                    DEADLINE,ticks_arg,published,ticks_arg-published,mixer_busy,join_refused,deferred,
                     mix_worst,publish_worst,stall_worst,stall_run_worst,
                     WARM-published_cold,mix_cold,publish_cold,pcm_matched,pcm_wrong,
                     pcm_overrun,audio.dry_overrun,audio.wet_audio.bank_overrun,audio.wet_audio.join_overrun,
                     wet_overrun,wet_fault,violations,bridge_reads,bridge_hits,bridge_writes,
-                    service.prefetch_issues,service.prefetch_hits,local_hits,dsp_reads,dsp_writes);
+                    look_issues,look_hits,local_hits,dsp_reads,dsp_writes);
                 $finish;
             end
             if(mix_idle) begin

@@ -611,6 +611,13 @@ voices share one set per line. `+dsp_stores` runs 16 DSP delay-line stores per
 sample, and `+ring_traffic` runs 12 reads and 4 stores. It measures simulated
 service latency only.
 
+`make measure-aica-wave-nextline` prints the same table for
+`fes_dreamcast_aica_wave_service_nextline.sv`, a prototype service with the
+lookahead deleted. When the mixer reads the second half of a line it queues
+the next line, one per voice slot, and fetches it into the bridge cache after
+the mixer's last slot. No build profile stages this file; it has no fit,
+timing, CDC or reset review.
+
 The same experimental synthesis lane requests 18 Agilex 5 M20Ks for the frozen
 PRF1 and TAT1 host snapshots, one 32-bit word per block. A selector
 write publishes all 18 words to the next slot. A host read selects one word

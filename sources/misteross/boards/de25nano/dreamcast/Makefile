@@ -183,6 +183,17 @@ test-aica-wave-deadline:
 measure-aica-wave-capacity: test-aica-wave-deadline
 	$(PYTHON) sim/aica_wave_capacity_sweep.py "$(BUILD)/aica-wave-deadline/Vaica_wave_service_deadline_tb"
 
+# The same table for the sim-only prototype service that has no lookahead and
+# prefetches the next line through the bridge cache.
+.PHONY: measure-aica-wave-nextline
+measure-aica-wave-nextline:
+	mkdir -p "$(BUILD)/aica-wave-nextline"
+	$(VERILATOR) $(filter-out --top-module fes_dreamcast_wave_sdram_tb,$(WAVE_SDRAM_FLAGS)) \
+		--top-module aica_wave_service_deadline_tb --Mdir "$(BUILD)/aica-wave-nextline" \
+		-Wno-SYNCASYNCNET +define+FES_WET_OBSERVE +define+FES_WAVE_NEXT_LINE -j 2 -y . -y "$(SH4)" \
+		sim/aica_wave_service_deadline_tb.sv $(filter-out fes_dreamcast_wave_sdram_tb.sv,$(WAVE_SDRAM_SRC))
+	$(PYTHON) sim/aica_wave_capacity_sweep.py --modes 0 "$(BUILD)/aica-wave-nextline/Vaica_wave_service_deadline_tb"
+
 test-aica-mixer-sdram:
 	mkdir -p "$(BUILD)/aica-mixer-sdram"
 	$(VERILATOR) $(WAVE_SDRAM_FLAGS) "-GMIX_AUDIO=1'b1" --Mdir "$(BUILD)/aica-mixer-sdram" $(WAVE_SDRAM_SRC) $(AICA_SRC)
