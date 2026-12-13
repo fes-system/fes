@@ -1150,14 +1150,16 @@ void RealModeLoadall(Vfes_286 &dut) {
     // Both reset and a same-selector far jump must restore writable CS.
     constexpr uint8_t target[] {0xb8,0x5c,0x45,0x2e,0xa3,0,4,0xf4};
     constexpr unsigned registers[] {0xabcd,2,0xd37a,0xb456,0x400,0xb00b,0x122,0x242};
-    enum class Image { Valid, OddCode, LastByte, Protected, ReadOnlyStack, ShortData, RelocatedIdt,
-                       StoreCode, ModifyCode, StoreTable, WritableCode };
-    constexpr Image cases[] {Image::Valid, Image::OddCode, Image::LastByte, Image::Protected,
-                             Image::ReadOnlyStack, Image::ShortData, Image::RelocatedIdt,
-                             Image::StoreCode, Image::ModifyCode, Image::StoreTable, Image::WritableCode};
+    enum class Image { Valid, OddCode, RamDrive, LastByte, Protected, NotPresent, ReadOnlyStack,
+                       ShortData, RelocatedIdt, StoreCode, ModifyCode, StoreTable, WritableCode };
+    constexpr Image cases[] {Image::Valid, Image::OddCode, Image::RamDrive, Image::LastByte,
+                             Image::Protected, Image::NotPresent, Image::ReadOnlyStack, Image::ShortData,
+                             Image::RelocatedIdt, Image::StoreCode, Image::ModifyCode, Image::StoreTable,
+                             Image::WritableCode};
     for (unsigned waits : {0, 1, 7}) for (Image image : cases) {
         const bool blocked = image == Image::StoreCode || image == Image::ModifyCode || image == Image::StoreTable;
-        const bool valid = blocked || image == Image::Valid || image == Image::OddCode ||
+        const bool ramdrive = image == Image::RamDrive;
+        const bool valid = blocked || image == Image::Valid || image == Image::OddCode || ramdrive ||
                            image == Image::LastByte || image == Image::WritableCode;
         const unsigned cs = image == Image::Valid ? 0x115240 : 0x115241;
         const unsigned entry = image == Image::LastByte ? 0xffff : 0x180;
@@ -1183,10 +1185,12 @@ void RealModeLoadall(Vfes_286 &dut) {
         put(0x822, 0x1200);
         put(0x824, 0x3400);
         for (unsigned i = 0; i < 8; ++i) put(0x834 - 2 * i, registers[i]);
-        cache(0x836, es, 0x93);
-        cache(0x83c, cs, 0x9b);
-        cache(0x842, ss, image == Image::ReadOnlyStack ? 0x91 : 0x93);
-        cache(0x848, ds, 0x93);
+        // RAMDrive 1.19 loads all four real-mode caches with access byte 82h.
+        const unsigned data_access = ramdrive ? 0x82 : 0x93;
+        cache(0x836, es, data_access);
+        cache(0x83c, cs, ramdrive ? 0x82 : 0x9b);
+        cache(0x842, ss, image == Image::ReadOnlyStack ? 0x91 : data_access);
+        cache(0x848, ds, image == Image::NotPresent ? 0x02 : data_access);
         if (image == Image::ShortData) put(0x84c, 0x7fff);
         if (image == Image::RelocatedIdt) put(0x85a, 0x400);
         put(0x85e, 0x03ff); // IDTR limit
