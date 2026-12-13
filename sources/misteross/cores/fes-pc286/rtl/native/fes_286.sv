@@ -32,7 +32,7 @@ module fes_286 (
     localparam int CF=0, PF=2, AF=4, ZF=6, SF=7, TF=8, IF_BIT=9, DF=10, OF=11;
     typedef enum logic [4:0] {
         EU_IDLE, EU_DELAY, EU_IORW, EU_IN_STORE, EU_HALT, EU_REDIRECT, EU_DATA_START, EU_DATA_WAIT,
-        EU_MULDIV_START, EU_MULDIV_WAIT, EU_SHIFT_START, EU_SHIFT_WAIT, EU_INTA_REQ, EU_INTA_WAIT,
+        EU_MULDIV_START, EU_MULDIV_WAIT, EU_DIVIDE_FAULT, EU_SHIFT_START, EU_SHIFT_WAIT, EU_INTA_REQ, EU_INTA_WAIT,
         EU_OPERAND_ADDRESS, EU_LOADALL, EU_ESC
     } eu_state_t;
     typedef enum logic [5:0] {
@@ -100,9 +100,12 @@ module fes_286 (
     wire [15:0] sh_result;
     wire [5:0] sh_flags, sh_mask;
     logic md_divide, md_word, md_signed, md_immediate, md_adjust, md_refill;
+    logic md_memory, divide_entry;
+    logic [4:0] divide_error_clocks;
     logic [2:0] md_dest;
     logic [15:0] md_value, md_factor;
     wire md_busy, md_done, md_error, md_carry;
+    wire [5:0] md_fault_flags;
     wire [15:0] md_ax, md_dx;
     wire data_request, data_write, data_done, data_busy, data_split;
     wire [23:0] data_address;
@@ -520,6 +523,12 @@ module fes_286 (
     wire table_chain = eu == EU_DATA_WAIT && (mem_op == MEM_DT_LIMIT || mem_op == MEM_DT_BASE);
     wire [23:0] table_base = mem_dest[0] ? 24'd0 : gdt_base;
     wire [15:0] table_next = mem_op == MEM_DT_LIMIT ? table_base[15:0] : {8'hff, table_base[23:16]};
+    // A divide error chains the three stack writes and two IVT reads.
+    wire [15:0] entry_next_push = push_offset - 16'd2;
+    wire divide_stack_chain = divide_entry && eu == EU_DATA_WAIT && entry_next_push != 16'hffff &&
+                              (mem_op == INT_PUSH_FLAGS || mem_op == INT_PUSH_CS);
+    wire divide_vector_chain = divide_entry && eu == EU_DATA_WAIT &&
+                               (mem_op == INT_PUSH_IP || mem_op == INT_READ_IP);
     fes_286_data operand (
         .clk(clk), .reset(reset), .enable(enable), .start(eu == EU_DATA_START || xlat_start || stack_start || string_start),
         .write(stack_start ? !op[0] : mem_write && !xlat_start && !string_start),
@@ -528,13 +537,17 @@ module fes_286 (
                 stack_start ? seg_base[SS] + {8'd0, stack_first} :
                 xlat_start ? seg_base[DS] + {8'd0, xlat_offset} : mem_address),
         .store_data(stack_start ? (stack_flags ? flags : gpr[DI]) : mem_wdata),
-        .chain(stack_chain || table_chain || frame_chain || string_chain),
-        .next_write(string_chain ? mem_op == INS_READ || mem_op == OUTS_LOAD : frame_chain ? frame_store : mem_write),
+        .chain(stack_chain || table_chain || frame_chain || string_chain || divide_stack_chain || divide_vector_chain),
+        .next_write(string_chain ? mem_op == INS_READ || mem_op == OUTS_LOAD : frame_chain ? frame_store : mem_write && !divide_vector_chain),
         .next_linear(string_chain ? string_next :
-                     table_chain ? mem_address + 24'd2 : seg_base[SS] + {8'd0, frame_chain ? frame_next : stack_next}),
+                     divide_vector_chain ? (mem_op == INT_PUSH_IP ? 24'd0 : 24'd2) :
+                     table_chain ? mem_address + 24'd2 :
+                     seg_base[SS] + {8'd0, divide_stack_chain ? entry_next_push : frame_chain ? frame_next : stack_next}),
         .next_store_data(string_chain ? data_rdata :
                          frame_chain ? (mem_op == ENTER_READ ? data_rdata : push_offset) :
-                         table_chain ? table_next : gpr[3'd6 - stack_multi_index]),
+                         table_chain ? table_next :
+                         divide_stack_chain ? (mem_op == INT_PUSH_FLAGS ? segment[CS] : saved_next_ip) :
+                         gpr[3'd6 - stack_multi_index]),
         .busy(data_busy), .done(data_done), .split(data_split), .load_data(data_rdata),
         .request(data_request), .req_write(data_write), .req_address(data_address),
         .req_lanes(data_lanes), .req_wdata(data_wdata),
@@ -567,6 +580,13 @@ module fes_286 (
         continue_memory(operation, write, word_access, operand_base, offset, value);
         mem_dest <= dest;
         saved_next_ip <= next_ip;
+    endtask
+
+    task automatic begin_divide_error();
+        int_vector <= 0;
+        saved_next_ip <= ip;
+        clocks_left <= 0;
+        continue_memory(INT_PUSH_FLAGS, 1, 1, seg_base[SS], push_offset, flags);
     endtask
 
     task automatic delay_operand(input logic word_access);
@@ -635,7 +655,7 @@ module fes_286 (
         .word_access(md_word), .signed_operands(md_signed),
         .ax_in(md_immediate || md_adjust ? md_factor : gpr[AX]), .dx_in(gpr[DX]), .operand(md_value),
         .busy(md_busy), .done(md_done), .divide_error(md_error), .carry_out(md_carry),
-        .ax_out(md_ax), .dx_out(md_dx)
+        .ax_out(md_ax), .dx_out(md_dx), .fault_flags(md_fault_flags)
     );
 
     fes_286_shift shifter (
@@ -739,6 +759,9 @@ module fes_286 (
             md_refill <= 0;
             md_word <= 0;
             md_signed <= 0;
+            md_memory <= 0;
+            divide_entry <= 0;
+            divide_error_clocks <= 0;
             md_immediate <= 0;
             md_adjust <= 0;
             md_dest <= 0;
@@ -826,6 +849,9 @@ module fes_286 (
                 partial_bytes <= candidate;
             end
             decoded_count <= decoded_count + 2'(decode) - 2'(dispatch);
+
+            if ((eu == EU_MULDIV_WAIT || eu == EU_DIVIDE_FAULT) && divide_error_clocks != 0)
+                divide_error_clocks <= divide_error_clocks - 1'd1;
 
             case (eu)
                 EU_LOADALL: if (load_finish) begin
@@ -1166,21 +1192,28 @@ module fes_286 (
                             gpr[SP] <= push_offset;
                             flags[IF_BIT] <= 0;
                             flags[TF] <= 0;
-                            continue_memory(INT_PUSH_CS, 1, 1, seg_base[SS], push_offset - 16'd2, segment[CS]);
+                            if (divide_stack_chain) mem_op <= INT_PUSH_CS;
+                            else continue_memory(INT_PUSH_CS, 1, 1, seg_base[SS], entry_next_push, segment[CS]);
                         end
                         INT_PUSH_CS: begin
                             gpr[SP] <= push_offset;
-                            continue_memory(INT_PUSH_IP, 1, 1, seg_base[SS], push_offset - 16'd2, saved_next_ip);
+                            if (divide_stack_chain) mem_op <= INT_PUSH_IP;
+                            else continue_memory(INT_PUSH_IP, 1, 1, seg_base[SS], entry_next_push, saved_next_ip);
                         end
                         INT_PUSH_IP: begin
                             gpr[SP] <= push_offset;
-                            continue_memory(INT_READ_IP, 0, 1, 0, {6'd0, int_vector, 2'b00}, 0);
+                            if (divide_vector_chain) mem_op <= INT_READ_IP;
+                            else continue_memory(INT_READ_IP, 0, 1, 0, {6'd0, int_vector, 2'b00}, 0);
                         end
                         INT_READ_IP: begin
                             branch_ip <= data_rdata;
-                            continue_memory(INT_READ_CS, 0, 1, 0, {6'd0, int_vector, 2'b10}, 0);
+                            if (divide_vector_chain) mem_op <= INT_READ_CS;
+                            else continue_memory(INT_READ_CS, 0, 1, 0, {6'd0, int_vector, 2'b10}, 0);
                         end
-                        INT_READ_CS: redirect_to(branch_ip, data_rdata, linear(data_rdata, 0), 1);
+                        INT_READ_CS: begin
+                            divide_entry <= 0;
+                            redirect_to(branch_ip, data_rdata, linear(data_rdata, 0), divide_entry ? 3'd4 : 3'd1);
+                        end
                         IRET_READ_IP: begin
                             gpr[SP] <= pop_offset;
                             branch_ip <= data_rdata;
@@ -1200,15 +1233,21 @@ module fes_286 (
                         default: unsupported <= 1;
                     endcase
                 end
-                EU_MULDIV_START: if (!md_busy) eu <= EU_MULDIV_WAIT;
+                EU_MULDIV_START: if (!md_busy) begin
+                    // The Harris byte DIV starts its register exception frame at T24.
+                    // Word division adds eight clocks and IDIV adds five. The
+                    // memory operand path overlaps one clock of this interval.
+                    divide_error_clocks <= (md_word ? 5'd21 : 5'd13) +
+                                           (md_signed ? 5'd5 : 5'd0) - 5'(md_memory);
+                    eu <= EU_MULDIV_WAIT;
+                end
                 EU_MULDIV_WAIT: if (md_done) begin
                     if (md_error) begin
-                        // #DE stacks the faulting IP, not the following IP.
-                        // Leave AX/DX unchanged and enter the real-mode IVT path.
-                        int_vector <= 0;
-                        saved_next_ip <= ip;
-                        clocks_left <= 0;
-                        continue_memory(INT_PUSH_FLAGS, 1, 1, seg_base[SS], push_offset, flags);
+                        if (md_adjust) begin_divide_error();
+                        else begin
+                            commit_alu_flags(md_fault_flags);
+                            eu <= EU_DIVIDE_FAULT;
+                        end
                     end else if (md_adjust) begin
                         gpr[AX] <= {md_divide ? md_ax[7:0] : 8'd0, adjust_al};
                         commit_alu_flags({adjust_carry, adjust_al[7], adjust_al == 0,
@@ -1227,6 +1266,10 @@ module fes_286 (
                                           md_upper == 0, 1'b1, ~^md_upper[7:0], md_carry});
                         finish_memory();
                     end
+                end
+                EU_DIVIDE_FAULT: if (divide_error_clocks == 0) begin
+                    divide_entry <= 1;
+                    begin_divide_error();
                 end
                 EU_SHIFT_START: if (!sh_busy) eu <= EU_SHIFT_WAIT;
                 EU_SHIFT_WAIT: if (sh_done) begin
@@ -1408,6 +1451,7 @@ module fes_286 (
                         md_divide <= reg_field[1];
                         md_word <= word_op;
                         md_signed <= reg_field[0];
+                        md_memory <= mode != 3;
                         md_immediate <= 0;
                         md_adjust <= 0;
                         if (mode == 3) begin

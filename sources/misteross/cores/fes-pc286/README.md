@@ -438,6 +438,26 @@ tests cover the three results and two nearby values that raise divide
 error. The finite-width rule agrees with the
 [SPK286 reference](https://github.com/aitorgomez-net/SPK286/blob/f1e40898645e256c220468b4a813c0b1fd302d74/tools/muldiv_reference.py).
 
+#### Divide-error entry
+
+DIV and IDIV delay the exception to the captured entry cycle, then chain
+the three stack writes and two vector reads. AX and DX retain their
+input values. The saved frame contains the faulting IP and the status
+flags the Harris part exposes on the failing divide. In unsigned
+high-part overflow, those flags come from the penultimate subtraction.
+
+The directed bench checks the bus slots and saved frame for six byte
+and word faults, including an odd RAM operand. Strict replay matches
+9,100 of 9,118 unprefixed divide errors from the four pinned F6/F7
+divide groups. The other 18 differ by one extra idle clock. The
+captured address and status pins identify the first difference in all
+18. Replay still reports those rows as failures.
+
+```sh
+python3 cores/fes-pc286/sim/reference/extract.py --divide-faults "$CAPTURES" >build/harris-divide-faults.tsv
+build/sim/fes-pc286-native/obj/Vfes_286 --divide-faults build/harris-divide-faults.tsv
+```
+
 #### String I/O
 
 Civilization uses `REP OUTSB` to program the VGA palette at 3C9h.

@@ -76,14 +76,15 @@ void Begin(Vfes_286 &dut, bool replay, unsigned cs, unsigned ip, unsigned al,
 
 enum class Suite {
     Basic, MovSample, MovFull, MovImmediate, Ports, PortSample,
-    Branches, BranchSample, DosOps, DosSample
+    Branches, BranchSample, DosOps, DosSample, DivideFaults
 };
 
 void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) {
     const bool full_registers = suite != Suite::Basic;
     const bool port_suite = suite == Suite::Ports || suite == Suite::PortSample;
     const bool branch_suite = suite == Suite::Branches || suite == Suite::BranchSample;
-    const bool dos_suite = suite == Suite::DosOps || suite == Suite::DosSample;
+    const bool divide_faults = suite == Suite::DivideFaults;
+    const bool dos_suite = suite == Suite::DosOps || suite == Suite::DosSample || divide_faults;
     std::array<unsigned, 256> dos{};
     std::ifstream input(path);
     Require(input.good(), "cannot open capture table: " + path);
@@ -104,6 +105,7 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
         unsigned ds = 0, ss = 0, es = 0;
         Require(bool(row >> std::hex >> opcode >> std::dec >> index >> hash >> std::hex >> cs >> ip),
                 "bad capture row");
+        unsigned final_cs = cs;
         if (full_registers) {
             if (dos_suite)
                 Require(opcode < dos.size(), "invalid DOS opcode");
@@ -119,6 +121,7 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
             for (auto &reg : initial) row >> reg;
             row >> final_ip >> final_flags;
             for (auto &reg : expected) row >> reg;
+            if (divide_faults) row >> final_cs;
             final_al = expected[0] & 255;
             final_cx = expected[1];
         } else row >> initial[0] >> initial[1] >> flags >> final_ip >> final_al >> final_cx >> final_flags;
@@ -169,6 +172,8 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
             }
             Require(saw_halt && dut.halted && dut.ip == final_ip && dut.al == final_al &&
                     dut.cx == final_cx && dut.phase == Ti, label + ": final architectural state");
+            if (divide_faults)
+                Require(dut.cs == final_cs, label + ": divide-error handler segment");
             if (full_registers)
                 for (unsigned i = 0; i < 4; ++i)
                     Require(dut.register_image[i] == (expected[2*i] | (expected[2*i+1] << 16)),
@@ -209,7 +214,12 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
         else if (opcode < 0x40 && (opcode & 7) == 4) ++accumulator[opcode >> 3];
         else throw std::runtime_error("unknown capture opcode");
     }
-    if (dos_suite) {
+    if (divide_faults) {
+        std::array<unsigned, 256> expected{};
+        expected[0xf6] = 4479;
+        expected[0xf7] = 4639;
+        Require(dos == expected, "missing or extra divide-error captures");
+    } else if (dos_suite) {
         std::array<unsigned, 256> expected{};
         const auto count = [suite](unsigned sample, unsigned full) { return suite == Suite::DosSample ? sample : full; };
         for (unsigned op : {0x27,0x2f,0x37,0x3f}) expected[op] = count(10, 5000);
@@ -2027,6 +2037,62 @@ void SignedMultiplyDivide(Vfes_286 &dut) {
     std::cout << "PC286 native: signed IMUL/IDIV byte and word PASS\n";
 }
 
+void DivideErrorEntry(Vfes_286 &dut) {
+    struct Case {
+        uint8_t opcode, modrm;
+        uint16_t ax, cx, dx, bx, flags, saved_flags;
+        unsigned first_stack_clock;
+    };
+    // Register cases from Harris F6.6 cases 5 and 84, F6.7 case 0,
+    // F7.6 case 1 and F7.7 case 8. The last case is F7.7 case 5
+    // with an odd memory operand and an aligned exception stack.
+    const Case cases[] = {
+        {0xf6, 0xf7, 0xfff7, 0x42d3, 0xfefd, 0x857d, 0x0487, 0x0c83, 24},
+        {0xf6, 0xf5, 0x4c3d, 0x00ea, 0xffff, 0x2ea5, 0x0016, 0x0006, 24},
+        {0xf6, 0xf9, 0x950a, 0xffff, 0x1d81, 0x8d5c, 0x0c83, 0x0c17, 29},
+        {0xf7, 0xf7, 0x4484, 0x0000, 0xd738, 0x852d, 0x0487, 0x0406, 32},
+        {0xf7, 0xf9, 0x950a, 0xffff, 0x1d81, 0x8d5c, 0x0c83, 0x0c93, 37},
+        {0xf7, 0x7c, 0xed62, 0x910b, 0x0d18, 0xc895, 0x04d3, 0x0492, 44},
+    };
+    constexpr unsigned cs = 0x2000, ip = 0x100, ds = 0x1000, ss = 0x3000, sp = 0x8000;
+    constexpr unsigned si = 0x5f8e, handler = 0x4000;
+    constexpr unsigned code_address = cs * 16 + ip, stack_address = ss * 16 + sp;
+    Memory mem;
+    mem.bytes[0] = 0;
+    mem.bytes[1] = 1;
+    mem.bytes[2] = 0;
+    mem.bytes[3] = 0x40;
+    mem.bytes[handler * 16 + ip] = 0xf4;
+    mem.bytes[ds * 16 + si - 0x5b] = 0;
+    mem.bytes[ds * 16 + si - 0x5a] = 0;
+    const auto word_at = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
+    for (const auto &test : cases) {
+        const bool memory = test.modrm < 0xc0;
+        mem.bytes[code_address] = test.opcode;
+        mem.bytes[code_address + 1] = test.modrm;
+        mem.bytes[code_address + 2] = memory ? 0xa5 : 0xf4;
+        mem.bytes[code_address + 3] = memory ? 0xf4 : 0xcc;
+        BeginRegisters(dut, true, cs, ip, {test.ax,test.cx,test.dx,test.bx,sp,0,si,0x06c3},
+                       test.flags, ds, ss, 0);
+        std::vector<std::array<unsigned,3>> frame;
+        for (unsigned clock = 0; clock < 128 && !dut.halted && !dut.unsupported; ++clock) {
+            if (dut.phase == Ts && (dut.status == MemWrite || (dut.status == MemRead && dut.address < 4)))
+                frame.push_back({clock, dut.status, dut.address});
+            mem.Step(dut);
+        }
+        const unsigned t = test.first_stack_clock;
+        Require(frame == std::vector<std::array<unsigned,3>>{
+                    {t,MemWrite,stack_address-2}, {t+2,MemWrite,stack_address-4},
+                    {t+4,MemWrite,stack_address-6}, {t+6,MemRead,0}, {t+8,MemRead,2}},
+                "divide-error stack or vector timing");
+        Require(dut.halted && !dut.unsupported && dut.cs == handler && dut.ip == ip + 1 &&
+                word_at(stack_address-2) == test.saved_flags && word_at(stack_address-4) == cs &&
+                word_at(stack_address-6) == ip && dut.register_image[0] == (test.ax | (unsigned(test.cx) << 16)) &&
+                (dut.register_image[1] & 0xffff) == test.dx, "divide-error saved state or handler");
+    }
+    std::cout << "PC286 native: divide-error stack flags, entry timing and chained IVT reads PASS\n";
+}
+
 void ImmediateMultiply(Vfes_286 &dut) {
     Memory mem;
     const uint8_t program[] = {
@@ -3324,6 +3390,7 @@ int main(int argc, char **argv) {
                         mode == "--mov-imm" ? Suite::MovImmediate :
                         mode == "--dos-ops" ? Suite::DosOps :
                         mode == "--dos-sample" ? Suite::DosSample :
+                        mode == "--divide-faults" ? Suite::DivideFaults :
                         mode == "--branches" ? Suite::Branches :
                         mode == "--branch-sample" ? Suite::BranchSample :
                         mode == "--ports" ? Suite::Ports :
@@ -3333,6 +3400,7 @@ int main(int argc, char **argv) {
                      " [vga-rom | private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks [key-script]]\n"
                      "       Vfes_286 --mov-sample|--mov-rm|--mov-imm|--dos-ops|--dos-sample capture-table\n"
                      "       Vfes_286 --port-sample|--ports|--branch-sample|--branches capture-table\n"
+                     "       Vfes_286 --divide-faults capture-table\n"
                      "       Vfes_286 --topbench body.bin\n";
         return 2;
     }
@@ -3376,6 +3444,7 @@ int main(int argc, char **argv) {
         AdjustDigits(dut);
         DecimalAdjust(dut);
         SignedMultiplyDivide(dut);
+        DivideErrorEntry(dut);
         ImmediateMultiply(dut);
         InterruptAfterUnaryWrite(dut);
         ScanStrings(dut);
