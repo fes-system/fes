@@ -378,7 +378,7 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     build_id = package_build_id or sha(json.dumps(
         {"sources": {name: sha(data) for name, data in sorted(sources.items())},
          "model": model, **({"external": external} if external else {})}, sort_keys=True).encode())[:32]
-    scanout.capture = lambda revision=None: sources.copy()
+    scanout.capture = lambda revision=None, *, minimal_scanout=False: sources.copy()
     observed = identity() if revision is None else {}
     selected_revision = revision or observed.get("base_revision", observed.get("fes_revision"))
     is_minimal = minimal_scanout(spec)
