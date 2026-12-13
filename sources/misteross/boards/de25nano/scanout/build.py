@@ -21,6 +21,7 @@ LOCAL = ("build.py", "linux_dma.py", "hdmi_inputs.py", "shared_resets.py", "inte
          "fes_de25_scanout_hw.tcl", "fes_de25_scanout_board.v",
          "fes_de25_scanout_guard.v", "fes_de25_scanout_guard_hw.tcl",
          "generated/fes_de25_scanout.vh", "generated/fes_de25_scanout.h")
+MINIMAL_LOCAL = ("fes_de25_min_scanout.v", "fes_de25_min_scanout_hw.tcl", "integrate_min.tcl", "clocks_min.sdc")
 TIMED_RESET_RELEASE = "timed-system-reset-release-v3"
 MANAGED_FABRIC = "managed-scanout-initiators-v4"
 SHARED_FIFO_RESETS = "shared-fifo-reset-release-v2"
@@ -46,7 +47,7 @@ def load(path, name):
     return module
 
 
-def capture(revision=None):
+def capture(revision=None, *, minimal_scanout=False):
     def read(path):
         return (ROOT / path).read_bytes() if revision is None else subprocess.check_output(
             ["git", "show", revision + ":" + path], cwd=ROOT)
@@ -60,7 +61,8 @@ def capture(revision=None):
     sources = helper.capture(revision)
     if sources[path] != source:
         raise ValueError("combined producer changed during capture")
-    sources.update({BOARD + "scanout/" + name: read(BOARD + "scanout/" + name) for name in LOCAL})
+    names = LOCAL + (MINIMAL_LOCAL if minimal_scanout else ())
+    sources.update({BOARD + "scanout/" + name: read(BOARD + "scanout/" + name) for name in names})
     return sources
 
 
@@ -149,7 +151,8 @@ def reset_sdc_files(project, *, no_debug=False, extra_reset_sdcs=()):
         owners = sorted(path.relative_to(project).parts[0] for path in files)
         if owners != ["hps_subsys", "peripheral_subsys", "qsys_top"]:
             raise ValueError("generated native reset SDC owners differ from the three reviewed subsystems")
-    if len(files) != (3 if no_debug else 6) + len(extra_reset_sdcs) or any(path.is_symlink() for path in files):
+    expected_count = 3 if no_debug else 6
+    if len(files) != expected_count + len(extra_reset_sdcs) or any(path.is_symlink() for path in files):
         count = "three" if no_debug else "six"
         raise ValueError(f"generated reset SDC inventory differs from the reviewed {count} files")
     for path in files:
@@ -159,7 +162,8 @@ def reset_sdc_files(project, *, no_debug=False, extra_reset_sdcs=()):
 
 
 def repair_generated_reset_timing(directory, *, extra_reset_sdcs=()):
-    if not timed_reset_release(json.loads((directory / "inputs.json").read_text())):
+    inputs = json.loads((directory / "inputs.json").read_text())
+    if not timed_reset_release(inputs):
         raise ValueError("same-clock reset repair requires canonical MENU")
     write_vendor_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
     return verify_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
@@ -189,12 +193,17 @@ def verify_generated_reset_timing(directory, *, extra_reset_sdcs=()):
     if not timed_reset_release(inputs):
         raise ValueError("same-clock reset verification requires canonical MENU")
     project = directory / "project"
-    raw = directory.parents[1] / "functional-source" / BOARD / "scanout/clocks.sdc"
-    expected_sdc = timed_scanout_sdc(raw.read_text()).encode()
+    is_minimal = bool(inputs.get("scanout", {}).get("minimal_scanout"))
+    sdc_name = "scanout/clocks_min.sdc" if is_minimal else "scanout/clocks.sdc"
+    raw = directory.parents[1] / "functional-source" / BOARD / sdc_name
+    expected_sdc = raw.read_bytes() if is_minimal else timed_scanout_sdc(raw.read_text()).encode()
     if ((project / "fes_mailbox/clocks.sdc").read_bytes() != expected_sdc or
             inputs["scanout"]["source_sha256"]["clocks.sdc"] != sha(expected_sdc)):
         raise ValueError("canonical MENU same-clock reset SDC differs from captured source")
-    verify_reset_synchronizers(project, split_first_lock=inputs['scanout'].get('split_first_lock', False))
+    if is_minimal:
+        _verify_minimal_clocks_sdc(project)
+    else:
+        verify_reset_synchronizers(project, split_first_lock=inputs['scanout'].get('split_first_lock', False))
     return verify_vendor_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
 
 
@@ -228,9 +237,11 @@ def build_identity(sources, hps_first, linux_dma):
 
 
 def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=False,
-            package_build_id=None, window=False):
+            package_build_id=None, window=False, minimal_scanout=False):
     if type(hps_first) is not bool:
         raise ValueError("HPS-first selection must be boolean")
+    if type(minimal_scanout) is not bool:
+        raise ValueError("minimal_scanout selection must be boolean")
     if type(window) is not bool or (window and not linux_dma):
         raise ValueError("a window in HPS DDR needs the Linux DMA profile")
     if type(linux_dma) is not bool or (linux_dma and not hps_first):
@@ -240,7 +251,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
             not re.fullmatch(r"[0-9a-f]{32}", package_build_id) or package_build_id == "0" * 32):
         raise ValueError("package build identity requires committed Linux-DMA source and nonzero 128-bit ID")
     boot_order = "HPS FIRST" if hps_first else "AFTER INIT_DONE"
-    sources = capture(revision)
+    sources = capture(revision, minimal_scanout=True) if minimal_scanout else capture(revision)
     build_id = package_build_id or build_identity(sources, hps_first, linux_dma)
     selected = {"fes_revision": revision, "source_classification": "committed"} if revision else identity()
     if revision is None:
@@ -262,11 +273,15 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     original_inputs = (directory / "inputs.json").read_bytes()
     (output / "upstream-preparation-inputs.json").write_bytes(original_inputs)
     local = project / "fes_mailbox"
-    staged_names = {name: "scanout_" + name if name in ("build.py", "integrate.tcl") else name for name in LOCAL}
-    for name in LOCAL:
+    active_local = LOCAL + (MINIMAL_LOCAL if minimal_scanout else ())
+    staged_names = {name: "scanout_" + name if name in ("build.py", "integrate.tcl") else name for name in active_local}
+    for name in active_local:
         target = local / staged_names[name]; target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(sources[BOARD + "scanout/" + name])
-    if package_build_id is not None:
+    if minimal_scanout:
+        (local / "scanout_integrate.tcl").write_bytes(sources[BOARD + "scanout/integrate_min.tcl"])
+        (local / "clocks.sdc").write_bytes(sources[BOARD + "scanout/clocks_min.sdc"])
+    elif package_build_id is not None:
         path = local / "clocks.sdc"
         path.write_text(timed_scanout_sdc(path.read_text()))
     hdmi = load(snapshot / BOARD / "scanout/hdmi_inputs.py", "scanout_retained_hdmi_inputs")
@@ -323,7 +338,8 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     definition = sources[BOARD + "scanout/generated/fes_de25_scanout.vh"].decode()
     offset = re.search(r"^`define FES_DE25_SCANOUT_PERIPHERAL_OFFSET 32'h([0-9a-f]{8})$", definition, re.M)
     if not offset: raise ValueError("missing generated scanout register offset")
-    addition = sources[BOARD + "scanout/integrate.tcl"].decode().replace("@SCANOUT_BASE@", hex(int(offset[1], 16)))
+    integrate_key = "integrate_min.tcl" if minimal_scanout else "integrate.tcl"
+    addition = sources[BOARD + "scanout/" + integrate_key].decode().replace("@SCANOUT_BASE@", hex(int(offset[1], 16)))
     addition = addition.replace("@SCANOUT_BUILD_ID@", "0x" + build_id)
     script = (project / "integrate-mailbox.tcl").read_text()
     script = replace_once(script, "save_system $peripheral_system\n\n# Refresh", addition + "\nsave_system $peripheral_system\n\n# Refresh")
@@ -375,11 +391,16 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         "hdmi_inputs": hdmi_inputs,
         "build_identity_scheme": "canonical-functional-record-v2" if package_build_id else "diagnostic-source-profile",
         "hps_initialization": boot_order, "peripheral_offset": int(offset[1], 16), "default_enabled": False,
-        "pixel_hz": 74250000, "system_hz": 100000000, "control_bridge": "system100 bounded guard -> mm_ccb19.4.1 DATA32 RESPONSE1",
-        "memory_bridge": "mm_ccb19.4.1 DATA128 RESPONSE1 MAX16", "allocation_bytes": 8388608,
+        "pixel_hz": 74250000, "system_hz": 100000000,
+        **({"minimal_scanout": True,
+            "control_bridge": "100 MHz bounded guard -> direct clk_sys fes_de25_min_scanout",
+            "memory_bridge": "direct clk_sys AVM -> f2sdram_adapter"} if minimal_scanout else
+           {"control_bridge": "system100 bounded guard -> mm_ccb19.4.1 DATA32 RESPONSE1",
+            "memory_bridge": "mm_ccb19.4.1 DATA128 RESPONSE1 MAX16"}),
+        "allocation_bytes": 8388608,
         "reset_release": {"assertion": "asynchronous",
             "deassertion": {"pixel": "synchronous to 74250000 Hz", "peripheral": "synchronous to 100000000 Hz"}},
-        "source_sha256": {staged_names[name]: hps.digest(local / staged_names[name]) for name in LOCAL} |
+        "source_sha256": {staged_names[name]: hps.digest(local / staged_names[name]) for name in active_local} |
                          {name: hps.digest(local / name) for name in ("fes_menu_reader_de25.v", "fes_menu_video.v")},
         "compiled_top_sha256": hps.digest(project / "golden_top.v"), "rendered_integration_sha256": hps.digest(project / "integrate-mailbox.tcl"),
         "clock_loss": "sticky fault/blank/drain when pixel resumes; never reset live bridges",
@@ -388,8 +409,11 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     if package_build_id is not None:
         inputs["scanout"]["reset_timing"] = TIMED_RESET_RELEASE
         inputs["scanout"]["managed_fabric"] = MANAGED_FABRIC
-        inputs["scanout"]["shared_fifo_resets"] = SHARED_FIFO_RESETS
+        if not minimal_scanout:
+            inputs["scanout"]["shared_fifo_resets"] = SHARED_FIFO_RESETS
     if dma_profile is not None:
+        if minimal_scanout:
+            dma_profile["minimal_scanout"] = True
         inputs["scanout"]["linux_dma"] = dma_profile
         inputs["allowed_hps_parameter_changes"] = parameter_changes
         inputs["f2sdram_master_profile"] = dma_profile["master_ownership"]
@@ -615,16 +639,34 @@ def endpoint_build_identity(project, endpoint, hps, expected):
     return {"build_id": expected, "parameter": actual, "logical_view": logical}
 
 
+def _verify_minimal_clocks_sdc(project):
+    raw = (project / "fes_mailbox/clocks.sdc").read_text()
+    for required in ("wr_gray", "rd_gray", "frame_end_toggle_pix", "drain_req_toggle_sys",
+                     "drain_ack_toggle_pix", "frame_arm_toggle_sys"):
+        if required not in raw:
+            raise ValueError("minimal scanout clocks.sdc missing CDC target: " + required)
+    if "clock_fault_meta" in raw:
+        raise ValueError("minimal scanout clocks.sdc unexpectedly retains clock_fault_meta")
+
+
 def verify_handoff(project, hps, *, split_first_lock=False):
-    reset_synchronizers = verify_reset_synchronizers(project, split_first_lock=split_first_lock)
+    inputs = json.loads((project.parent / "inputs.json").read_text())
+    is_minimal = bool(inputs.get("scanout", {}).get("minimal_scanout"))
+    if is_minimal:
+        _verify_minimal_clocks_sdc(project)
+        reset_synchronizers = {"pixel_clock": "74250000 Hz", "system_clock": "100000000 Hz",
+                               "mode": "minimal-dual-clock-m20k-fifo"}
+    else:
+        reset_synchronizers = verify_reset_synchronizers(project, split_first_lock=split_first_lock)
     tree = ET.parse(project / "qsys_top/qsys_top.sopcinfo")
     modules = {m.get("path"): m for m in tree.findall("module")}
     endpoint = modules.get("subsys_periph.fes_scanout")
-    if endpoint is None or endpoint.get("kind") != "fes_de25_scanout" or endpoint.get("version") != "1.0":
+    expected_kind = "fes_de25_min_scanout" if is_minimal else "fes_de25_scanout"
+    if endpoint is None or endpoint.get("kind") != expected_kind or endpoint.get("version") != "1.0":
         raise ValueError("generated scanout endpoint differs")
     if hps.component_ports(endpoint, "ready") != {"export": ("Input", 1), "stream_ready": ("Input", 1)}:
         raise ValueError("generated scanout display readiness conduit differs")
-    build_id = json.loads((project.parent / "inputs.json").read_text())["scanout"]["build_id"]
+    build_id = inputs["scanout"]["build_id"]
     build_identity = endpoint_build_identity(project, endpoint, hps, build_id)
     expected_master = {"address": ("Output", 32), "burstcount": ("Output", 7), "read": ("Output", 1),
         "byteenable": ("Output", 16), "waitrequest": ("Input", 1), "readdata": ("Input", 128),
@@ -636,11 +678,19 @@ def verify_handoff(project, hps, *, split_first_lock=False):
             control_ports.get("writeresponsevalid") != ("Output", 1) or control_ports.get("response") != ("Output", 2)):
         raise ValueError("generated scanout CSR completion/width differs")
     connections = {(c.get("kind"), c.get("start"), c.get("end")): c for c in tree.findall("connection")}
-    routes = (("subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_scanout_guard.avs"),
-              ("subsys_periph_fes_scanout_guard.avm", "subsys_periph_fes_ctrl_cdc.s0"),
-              ("subsys_periph_fes_ctrl_cdc.m0", "subsys_periph_fes_scanout.avs"),
-              ("subsys_periph_fes_scanout.avm", "subsys_periph_fes_mem_cdc.s0"),
-              ("subsys_periph_fes_mem_cdc.m0", "subsys_hps_f2sdram_adapter.axi4_sub"))
+    if is_minimal:
+        for cdc_name in ("subsys_periph.fes_ctrl_cdc", "subsys_periph.fes_mem_cdc"):
+            if cdc_name in modules:
+                raise ValueError("minimal scanout retains removed CDC bridge: " + cdc_name)
+        routes = (("subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_scanout_guard.avs"),
+                  ("subsys_periph_fes_scanout_guard.avm", "subsys_periph_fes_scanout.avs"),
+                  ("subsys_periph_fes_scanout.avm", "subsys_hps_f2sdram_adapter.axi4_sub"))
+    else:
+        routes = (("subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_scanout_guard.avs"),
+                  ("subsys_periph_fes_scanout_guard.avm", "subsys_periph_fes_ctrl_cdc.s0"),
+                  ("subsys_periph_fes_ctrl_cdc.m0", "subsys_periph_fes_scanout.avs"),
+                  ("subsys_periph_fes_scanout.avm", "subsys_periph_fes_mem_cdc.s0"),
+                  ("subsys_periph_fes_mem_cdc.m0", "subsys_hps_f2sdram_adapter.axi4_sub"))
     definition = (project / "fes_mailbox/generated/fes_de25_scanout.vh").read_text()
     offset = int(re.search(r"^`define FES_DE25_SCANOUT_PERIPHERAL_OFFSET 32'h([0-9a-f]{8})$", definition, re.M)[1], 16)
     for index, (start, end) in enumerate(routes):
@@ -651,25 +701,38 @@ def verify_handoff(project, hps, *, split_first_lock=False):
     if (pixel_clock_bridge is None or pixel_clock_bridge.get("kind") != "altera_clock_bridge" or
             ("clock", "fes_scanout_pixel_clock.out_clk", "subsys_periph_fes_pixel_clk.in_clk") not in connections):
         raise ValueError("generated top-level scanout clock bridge differs")
-    clocks = (("subsys_periph_periph_clk.out_clk", "fes_scanout_guard.clk", 100000000),
-              ("subsys_periph_periph_clk.out_clk", "fes_ctrl_cdc.s0_clk", 100000000),
-              ("subsys_periph_fes_pixel_clk.out_clk", "fes_ctrl_cdc.m0_clk", 74250000),
-              ("subsys_periph_fes_pixel_clk.out_clk", "fes_mem_cdc.s0_clk", 74250000),
-              ("subsys_periph_periph_clk.out_clk", "fes_mem_cdc.m0_clk", 100000000),
-              ("subsys_periph_fes_pixel_clk.out_clk", "fes_scanout.clk", 74250000),
-              ("subsys_periph_fes_pixel_clk.out_clk", "fes_scanout_pixel_reset.clk", 74250000),
-              ("subsys_periph_periph_clk.out_clk", "fes_scanout_system_reset.clk", 100000000))
+    if is_minimal:
+        clocks = (("subsys_periph_periph_clk.out_clk", "fes_scanout_guard.clk", 100000000),
+                  ("subsys_periph_periph_clk.out_clk", "fes_scanout.clk_sys", 100000000),
+                  ("subsys_periph_fes_pixel_clk.out_clk", "fes_scanout.pixel_clk", 74250000),
+                  ("subsys_periph_fes_pixel_clk.out_clk", "fes_scanout_pixel_reset.clk", 74250000),
+                  ("subsys_periph_periph_clk.out_clk", "fes_scanout_system_reset.clk", 100000000))
+    else:
+        clocks = (("subsys_periph_periph_clk.out_clk", "fes_scanout_guard.clk", 100000000),
+                  ("subsys_periph_periph_clk.out_clk", "fes_ctrl_cdc.s0_clk", 100000000),
+                  ("subsys_periph_fes_pixel_clk.out_clk", "fes_ctrl_cdc.m0_clk", 74250000),
+                  ("subsys_periph_fes_pixel_clk.out_clk", "fes_mem_cdc.s0_clk", 74250000),
+                  ("subsys_periph_periph_clk.out_clk", "fes_mem_cdc.m0_clk", 100000000),
+                  ("subsys_periph_fes_pixel_clk.out_clk", "fes_scanout.clk", 74250000),
+                  ("subsys_periph_fes_pixel_clk.out_clk", "fes_scanout_pixel_reset.clk", 74250000),
+                  ("subsys_periph_periph_clk.out_clk", "fes_scanout_system_reset.clk", 100000000))
     for start, end, rate in clocks:
         item = connections.get(("clock", start, "subsys_periph_" + end))
         if item is None or item.findtext("parameter[@name='clockRateSysInfo']/value") != str(rate):
             raise ValueError("generated scanout clock differs: " + end)
-    reset_routes = (
-        ("subsys_periph_periph_rst_in.out_reset", "subsys_periph_fes_scanout_guard.reset"),
-        ("subsys_periph_fes_scanout_system_reset.out_reset", "subsys_periph_fes_ctrl_cdc.s0_reset"),
-        ("subsys_periph_fes_scanout_pixel_reset.out_reset", "subsys_periph_fes_ctrl_cdc.m0_reset"),
-        ("subsys_periph_fes_scanout_pixel_reset.out_reset", "subsys_periph_fes_mem_cdc.s0_reset"),
-        ("subsys_periph_fes_scanout_system_reset.out_reset", "subsys_periph_fes_mem_cdc.m0_reset"),
-        ("subsys_periph_fes_scanout_pixel_reset.out_reset", "subsys_periph_fes_scanout.reset"))
+    if is_minimal:
+        reset_routes = (
+            ("subsys_periph_periph_rst_in.out_reset", "subsys_periph_fes_scanout_guard.reset"),
+            ("subsys_periph_fes_scanout_system_reset.out_reset", "subsys_periph_fes_scanout.reset"),
+            ("subsys_periph_fes_scanout_pixel_reset.out_reset", "subsys_periph_fes_scanout.pixel_reset"))
+    else:
+        reset_routes = (
+            ("subsys_periph_periph_rst_in.out_reset", "subsys_periph_fes_scanout_guard.reset"),
+            ("subsys_periph_fes_scanout_system_reset.out_reset", "subsys_periph_fes_ctrl_cdc.s0_reset"),
+            ("subsys_periph_fes_scanout_pixel_reset.out_reset", "subsys_periph_fes_ctrl_cdc.m0_reset"),
+            ("subsys_periph_fes_scanout_pixel_reset.out_reset", "subsys_periph_fes_mem_cdc.s0_reset"),
+            ("subsys_periph_fes_scanout_system_reset.out_reset", "subsys_periph_fes_mem_cdc.m0_reset"),
+            ("subsys_periph_fes_scanout_pixel_reset.out_reset", "subsys_periph_fes_scanout.reset"))
     for start, end in reset_routes:
         if ("reset", start, end) not in connections:
             raise ValueError("generated scanout domain reset differs: " + end)
@@ -686,7 +749,7 @@ def verify_handoff(project, hps, *, split_first_lock=False):
             project, modules.get("subsys_periph.fes_scanout_pixel_reset"), hps, "DEASSERT"),
         "subsys_periph.fes_scanout_system_reset": verify_reset_bridge(
             project, modules.get("subsys_periph.fes_scanout_system_reset"), hps, "DEASSERT")}
-    bridge_parameters = verify_clock_crossings(project, modules, hps)
+    bridge_parameters = {} if is_minimal else verify_clock_crossings(project, modules, hps)
     guard = modules.get("subsys_periph.fes_scanout_guard")
     if guard is None or guard.get("kind") != "fes_de25_scanout_guard" or guard.get("version") != "1.0":
         raise ValueError("generated scanout system-clock guard differs")
@@ -701,7 +764,7 @@ def verify_handoff(project, hps, *, split_first_lock=False):
             raise ValueError("generated scanout guard ports differ: " + interface)
     # The inherited handoff check already validates all elaborated LW regions
     # pairwise for overlap. Require the actual scanout leaf region too.
-    _, probe = hps.verify_memory_handoff(project, json.loads((project.parent / "inputs.json").read_text()))
+    _, probe = hps.verify_memory_handoff(project, inputs)
     regions = [r for r in probe["peripheral_slave_map"] if r["name"] == "subsys_periph.fes_scanout_guard.avs"]
     if len(regions) != 1 or regions[0]["base"] != offset or regions[0]["span"] != 256:
         raise ValueError("generated scanout LW leaf region differs")
@@ -719,9 +782,12 @@ def verify_handoff(project, hps, *, split_first_lock=False):
 def generate(output, combined, hps, display, tool, version, *, extra_reset_sdcs=()):
     combined.generate(output / "combined", hps, display, tool, version)
     directory = output / "combined/hps"
-    if timed_reset_release(json.loads((directory / "inputs.json").read_text())):
+    inputs = json.loads((directory / "inputs.json").read_text())
+    is_minimal = bool(inputs.get("scanout", {}).get("minimal_scanout"))
+    if timed_reset_release(inputs):
         repair_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
-        shared_reset_helper(directory).apply(directory)
+        if not is_minimal:
+            shared_reset_helper(directory).apply(directory)
     verify_generated(output, hps, extra_reset_sdcs=extra_reset_sdcs)
 
 
@@ -731,11 +797,13 @@ def verify_generated(output, hps, verifier_revision=None, *, extra_reset_sdcs=()
     generation = json.loads(path.read_text())
     generation["combined_display"]["ddr_scanout"] = True
     inputs = json.loads((directory / "inputs.json").read_text())
+    is_minimal = bool(inputs.get("scanout", {}).get("minimal_scanout"))
     generation["scanout"] = verify_handoff(directory / "project", hps,
                                            split_first_lock=inputs['scanout'].get('split_first_lock', False))
     if timed_reset_release(inputs):
         generation["scanout"]["reset_timing"] = verify_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
-        generation["scanout"]["shared_fifo_resets"] = shared_reset_helper(directory).verify(directory)
+        if not is_minimal:
+            generation["scanout"]["shared_fifo_resets"] = shared_reset_helper(directory).verify(directory)
     generation["scanout"]["hdmi_inputs"] = verify_hdmi_inputs(directory / "project", inputs, hps)
     if timed_reset_release(inputs):
         generation["scanout"]["managed_fabric"] = verify_managed_fabric(directory, hps)
@@ -769,7 +837,8 @@ def managed_fabric_helper(directory):
 def verify_managed_fabric(directory, hps):
     inputs = json.loads((directory / "inputs.json").read_text())
     selected = inputs["scanout"].get("linux_dma") or {}
-    options = {"window": selected.get("master_ownership") == "scanout+window"}
+    options = {"window": selected.get("master_ownership") == "scanout+window",
+               "minimal_scanout": bool(inputs["scanout"].get("minimal_scanout"))}
     if "gdrom_integration_sha256" in inputs.get("dreamcast", {}):
         options["gdrom"] = True
     return managed_fabric_helper(directory).verify_managed_fabric(directory / "project", hps, **options)
@@ -791,12 +860,14 @@ def shared_reset_helper(directory):
 def compile_project(output, hps, display, tool, *, extra_reset_sdcs=()):
     directory = output / "combined/hps"
     inputs = json.loads((directory / "inputs.json").read_text())
+    is_minimal = bool(inputs.get("scanout", {}).get("minimal_scanout"))
     managed_fabric = None
     if timed_reset_release(inputs):
         verify_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
-        sharing = shared_reset_helper(directory).verify(directory)
-        if json.loads((directory / "generation.json").read_text())["scanout"]["shared_fifo_resets"] != sharing:
-            raise ValueError("shared FIFO reset wiring differs from the generated receipt")
+        if not is_minimal:
+            sharing = shared_reset_helper(directory).verify(directory)
+            if json.loads((directory / "generation.json").read_text())["scanout"]["shared_fifo_resets"] != sharing:
+                raise ValueError("shared FIFO reset wiring differs from the generated receipt")
         managed_fabric = verify_managed_fabric(directory, hps)
         if json.loads((directory / "generation.json").read_text())["scanout"]["managed_fabric"] != managed_fabric:
             raise ValueError("managed fabric differs from the generated receipt")
@@ -805,9 +876,10 @@ def compile_project(output, hps, display, tool, *, extra_reset_sdcs=()):
         checked = verify_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
         if json.loads((directory / "generation.json").read_text())["scanout"]["reset_timing"] != checked:
             raise ValueError("compiled reset timing differs from the generated receipt")
-        sharing = shared_reset_helper(directory).verify(directory)
-        if json.loads((directory / "generation.json").read_text())["scanout"]["shared_fifo_resets"] != sharing:
-            raise ValueError("compiled shared FIFO reset wiring differs from the generated receipt")
+        if not is_minimal:
+            sharing = shared_reset_helper(directory).verify(directory)
+            if json.loads((directory / "generation.json").read_text())["scanout"]["shared_fifo_resets"] != sharing:
+                raise ValueError("compiled shared FIFO reset wiring differs from the generated receipt")
         managed_fabric = verify_managed_fabric(directory, hps)
         if json.loads((directory / "generation.json").read_text())["scanout"]["managed_fabric"] != managed_fabric:
             raise ValueError("compiled managed fabric differs from the generated receipt")
@@ -873,12 +945,15 @@ def main(argv=None):
                         help="select the unadmitted fixed-SMMU-stream profile; requires --hps-first")
     parser.add_argument("--hps-first", action="store_true",
                         help="capture HPS-first startup and produce explicit Linux phase artifacts")
+    parser.add_argument("--minimal-scanout", action="store_true",
+                        help="select the clk_sys fes_de25_min_scanout IP without Qsys Avalon CDC bridges")
     parser.add_argument("--quartus-root", default=os.environ.get("QUARTUS_ROOTDIR", ""))
     args = parser.parse_args(argv)
     try:
         selected = identity(); revision = selected.get("fes_revision") if args.action != "project" else None
         if args.action != "project" and not revision: raise ValueError("scanout generation/build requires clean committed source")
-        output, combined, hps, display = prepare(args.vendor_archive, args.output, revision, hps_first=args.hps_first, linux_dma=args.linux_dma)
+        output, combined, hps, display = prepare(args.vendor_archive, args.output, revision, hps_first=args.hps_first,
+                                                 linux_dma=args.linux_dma, minimal_scanout=args.minimal_scanout)
         print("Scanout diagnostic: " + str(output), flush=True)
         if args.action != "project":
             if identity() != selected: raise ValueError("source identity changed before generation")

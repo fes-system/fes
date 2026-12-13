@@ -24,6 +24,10 @@ MANAGED_MASTERS = (
     'subsys_periph_pb_cpu_0.m0', 'subsys_periph_fes_scanout_guard.avm',
     'subsys_periph_fes_ctrl_cdc.m0', 'subsys_periph_fes_scanout.avm',
     'subsys_periph_fes_mem_cdc.m0', 'subsys_hps_f2sdram_adapter.axi4_man')
+MANAGED_MASTERS_MINIMAL = (
+    'subsys_hps_agilex_hps.lwhps2fpga',
+    'subsys_periph_pb_cpu_0.m0', 'subsys_periph_fes_scanout_guard.avm',
+    'subsys_periph_fes_scanout.avm', 'subsys_hps_f2sdram_adapter.axi4_man')
 # A machine with a window in HPS DDR (fes.fabric.de25-hps-window) adds exactly
 # these: its one window master and that master's clock-crossing bridge.
 WINDOW_MASTERS = ('subsys_periph_fes_scanout.win', 'subsys_periph_fes_win_cdc.m0')
@@ -331,7 +335,7 @@ def verify_managed_debug_constraints(project):
     return receipt
 
 
-def _managed_fabric_graph(project, hps, window, gdrom):
+def _managed_fabric_graph(project, hps, window, gdrom, minimal_scanout=False):
     import xml.etree.ElementTree as ET
     sopc = project / 'qsys_top/qsys_top.sopcinfo'
     tree = ET.parse(sopc)
@@ -345,7 +349,8 @@ def _managed_fabric_graph(project, hps, window, gdrom):
             raise ValueError('managed fabric retains a maintenance initiator/translator/memory: ' + name)
     routes = [c for c in tree.findall('connection') if c.get('kind') == 'avalon']
     masters = {c.get('start') for c in routes}
-    expected_masters = set(MANAGED_MASTERS) | (set(WINDOW_MASTERS) if window else set())
+    base_masters = MANAGED_MASTERS_MINIMAL if minimal_scanout else MANAGED_MASTERS
+    expected_masters = set(base_masters) | (set(WINDOW_MASTERS) if window else set())
     if gdrom:
         expected_masters.add('subsys_periph_fes_gdrom_cdc.m0')
     if masters != expected_masters:
@@ -358,9 +363,13 @@ def _managed_fabric_graph(project, hps, window, gdrom):
     definition = (project / 'fes_mailbox/generated/fes_de25_scanout.vh').read_text()
     control = (
         ('subsys_hps_agilex_hps.lwhps2fpga', 'subsys_periph_pb_cpu_0.s0', 0),
-        ('subsys_periph_pb_cpu_0.m0', 'subsys_periph_fes_scanout_guard.avs', constant(definition, 'PERIPHERAL_OFFSET')),
-        ('subsys_periph_fes_scanout_guard.avm', 'subsys_periph_fes_ctrl_cdc.s0', 0),
-        ('subsys_periph_fes_ctrl_cdc.m0', 'subsys_periph_fes_scanout.avs', 0))
+        ('subsys_periph_pb_cpu_0.m0', 'subsys_periph_fes_scanout_guard.avs', constant(definition, 'PERIPHERAL_OFFSET')))
+    if minimal_scanout:
+        control += (('subsys_periph_fes_scanout_guard.avm', 'subsys_periph_fes_scanout.avs', 0),)
+    else:
+        control += (
+            ('subsys_periph_fes_scanout_guard.avm', 'subsys_periph_fes_ctrl_cdc.s0', 0),
+            ('subsys_periph_fes_ctrl_cdc.m0', 'subsys_periph_fes_scanout.avs', 0))
     if window:
         window_definition = (project / 'fes_mailbox/generated/fes_de25_hps_window.vh').read_text()
         offsets = re.findall(r"^`define FES_DE25_HPS_WINDOW_PERIPHERAL_OFFSET 32'h([0-9a-f]{8})$", window_definition, re.M)
@@ -388,7 +397,8 @@ def _managed_fabric_graph(project, hps, window, gdrom):
     if any(name in interfaces for name in ('fpga2hps', 'fpga2hps_clock', 'fpga2hps_reset',
                                            'hps2fpga', 'hps2fpga_axi_clock', 'hps2fpga_axi_reset')):
         raise ValueError('managed fabric generated native F2H/H2F interface remains exposed')
-    memory = hps.verify_scanout_memory_handoff(project, WINDOW_BRIDGE if window else None)
+    scanout_master = 'subsys_periph_fes_scanout.avm' if minimal_scanout else 'subsys_periph_fes_mem_cdc.m0'
+    memory = hps.verify_scanout_memory_handoff(project, WINDOW_BRIDGE if window else None, scanout_master=scanout_master)
     return {'policy': MANAGED_FABRIC, 'initiator_endpoints': sorted(masters),
             'initiator_count': len(masters), 'fabric_to_hps': [list(route) for route in ingress],
             'control_routes': [list(route) for route in control],
@@ -413,7 +423,7 @@ def _managed_parent(data):
             if name.startswith(('fpga2hps_', 'hps2fpga_')) or name in ('fpga2hps', 'hps2fpga')}
 
 
-def verify_managed_fabric(project, hps, *, window=False, gdrom=False):
+def verify_managed_fabric(project, hps, *, window=False, gdrom=False, minimal_scanout=False):
     """Check the complete graph and actual absence of the disabled interface.
 
     window: the build selected fes.fabric.de25-hps-window, whose master and
@@ -422,7 +432,7 @@ def verify_managed_fabric(project, hps, *, window=False, gdrom=False):
     bridge without adding an ingress into HPS."""
     if window and gdrom:
         raise ValueError('the Dreamcast diagnostic cannot select the standard HPS window')
-    graph = _managed_fabric_graph(project, hps, window, gdrom)
+    graph = _managed_fabric_graph(project, hps, window, gdrom, minimal_scanout=minimal_scanout)
     top = project / 'qsys_top/synth/qsys_top.v'
     if _managed_parent(top.read_bytes()):
         raise ValueError('managed fabric generated parent retains unused F2H/H2F ports')
@@ -437,7 +447,8 @@ def verify(project, hps, profile):
     window = profile.get('master_ownership') == 'scanout+window' and profile.get('window_master') == WINDOW_BRIDGE
     if profile.get('master_ownership') != 'scanout-only' and not window:
         raise ValueError('Linux DMA requires isolated scanout master ownership')
-    ownership = hps.verify_scanout_memory_handoff(project, WINDOW_BRIDGE if window else None)
+    scanout_master = 'subsys_periph_fes_scanout.avm' if profile.get('minimal_scanout') else 'subsys_periph_fes_mem_cdc.m0'
+    ownership = hps.verify_scanout_memory_handoff(project, WINDOW_BRIDGE if window else None, scanout_master=scanout_master)
     if profile.get('stream_id') != sid or profile.get('secure') is not False:
         raise ValueError('captured Linux DMA stream differs')
     if hps.digest(project / ADAPTER) != profile['derived_sha256']:

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
 	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
 	"github.com/fes-system/fes/platform/embedded/tamago/bootconfig"
 	"github.com/fes-system/fes/platform/embedded/tamago/bt/l2cap"
@@ -114,6 +115,17 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if err != nil {
 		panic(err)
 	}
+	var openedPkgStore *agentapi.FATPackageStore
+	if programWritableFS != nil {
+		var pkgErr error
+		openedPkgStore, pkgErr = agentapi.OpenFATPackageStore(context.Background(), programWritableFS, agentapi.FATPackageStoreConfig{})
+		if pkgErr != nil {
+			fmt.Printf("FES_NATIVE_PACKAGES_WARN err=%v\n", pkgErr)
+		} else {
+			pkgStats := openedPkgStore.Stats()
+			fmt.Printf("FES_NATIVE_PACKAGES_READY packages=%d selections=%d\n", pkgStats.Packages, pkgStats.Selections)
+		}
+	}
 	limits := computer.Limits{Timeout: time.Second, MaxPolls: 64, Now: time.Now, Yield: runtime.Gosched}
 	var shutdownWorkers func()
 	if paired {
@@ -207,8 +219,26 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if programWritableVol != nil {
 		serialPlatform.EnableBootSwitch()
 	}
+	wdtSup, stopWatchdog, err := startProgramWatchdog(context.Background(), lease)
+	if err != nil {
+		panic(err)
+	}
+	defer stopWatchdog()
+	hdmiCtrl, stopHDMI, err := startProgramHDMI(context.Background())
+	if err != nil {
+		panic(err)
+	}
+	defer stopHDMI()
 	var targetOpts nativefabric.TargetServiceOptions
 	targetOpts.ConsoleLog = serial.ConsoleLog()
+	targetOpts.Storage = programBlockMetrics
+	targetOpts.Watchdog = wdtSup
+	targetOpts.HDMI = hdmiCtrl
+	targetOpts.Clock = de25nano.WallClock()
+	targetOpts.GIC = activeGIC
+	if openedPkgStore != nil {
+		targetOpts.Packages = &programPackageStore{store: openedPkgStore, service: programService}
+	}
 	targetOpts.OnDevReboot = func() {
 		go func() {
 			time.Sleep(250 * time.Millisecond)
@@ -226,6 +256,11 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		targetOpts.OnBootSwitchReboot = func() {
 			go func() {
 				time.Sleep(250 * time.Millisecond)
+				if bootSwitch.PendingUploadReboot() {
+					fmt.Println("FES_NATIVE_BOOT_UPLOAD_HTTP_REBOOT")
+					serialPlatform.RequestReboot()
+					return
+				}
 				if target, persist, ok := bootSwitch.PendingReboot(); ok {
 					fmt.Printf("FES_NATIVE_BOOT_SWITCH_HTTP_REBOOT target=%s persist=%t\n", target, persist)
 					serialPlatform.RequestBootSwitch(target, persist)
@@ -385,16 +420,6 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		platform = menu
 		display = "fpga-menu"
 	}
-	wdtSup, stopWatchdog, err := startProgramWatchdog(context.Background(), lease)
-	if err != nil {
-		panic(err)
-	}
-	defer stopWatchdog()
-	hdmiCtrl, stopHDMI, err := startProgramHDMI(context.Background())
-	if err != nil {
-		panic(err)
-	}
-	defer stopHDMI()
 	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, programVolume, programWritableFS, programWritableVol, lease)
 	if err != nil {
 		panic(err)

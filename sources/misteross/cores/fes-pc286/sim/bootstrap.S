@@ -755,6 +755,7 @@ ata_geometry:
 .endif
 
 ata_chs_transfer:
+    pushw %es
     pusha
     movw %sp, %bp
     andw $0xff, %ax
@@ -762,14 +763,6 @@ ata_chs_transfer:
     cmpw $128, %ax
     ja .Lchs_bad_request
     movw %ax, %si
-
-    /* The final 512-byte sector must fit in the caller's ES segment. */
-    decw %ax
-    shlw $9, %ax
-    addw %bx, %ax
-    jc .Lchs_bad_request
-    cmpw $0xfe00, %ax
-    ja .Lchs_bad_request
 
     call ata_geometry
     jc .Lchs_bad_request
@@ -811,6 +804,27 @@ ata_chs_transfer:
     addw %cx, %ax
     adcw $0, %dx
     movw 8(%bp), %di     /* Saved BX. */
+.ifdef PC286_ATA_FIXED
+    /* Like the AT fixed-disk BIOS, move whole paragraphs from the
+     * offset into ES. Keep the original pointer if rebasing would
+     * wrap the segment word and alias high memory to low RAM. */
+    movw %di, %bx
+    shrw $4, %bx
+    movw %es, %cx
+    addw %bx, %cx
+    jc .Lchs_buffer
+    movw %cx, %es
+    andw $15, %di
+.Lchs_buffer:
+.endif
+    /* The last sector must fit in the transfer segment. */
+    movw %si, %cx
+    decw %cx
+    shlw $9, %cx
+    addw %di, %cx
+    jc .Lchs_bad_request
+    cmpw $0xfe00, %cx
+    ja .Lchs_bad_request
     cld
 .ifdef PC286_ATA_WRITE
     movb 15(%bp), %bl     /* Saved AH: INT 13h 02h/03h -> ATA 20h/30h. */
@@ -828,14 +842,17 @@ ata_chs_transfer:
     decw %si
     jnz .Lchs_next
     popa
+    popw %es
     xorb %ah, %ah
     jmp .Ldisk_success
 .Lchs_bad_request:
     popa
+    popw %es
     movw $0x0400, %ax
     jmp .Ldisk_error
 .Lchs_io_error:
     popa
+    popw %es
     movw $0x2000, %ax
     jmp .Ldisk_error
 

@@ -43,6 +43,9 @@ static int fes_nano_window_control(uint32_t fid,uint64_t operation,uint64_t owne
     unsigned control=bridge && operation==FES_EMBEDDED_BRIDGE_CONTROL;
     const uint64_t release=FES_EMBEDDED_BRIDGE_RELEASE | (8ULL<<FES_EMBEDDED_BRIDGE_RELEASE_SHIFT);
     if(snapshot)return 0;
+#if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
+    if(fid==FES_EMBEDDED_SD_CALL && cookie==FES_EMBEDDED_SD_COOKIE)return 0;
+#endif
     if(fes_nano_window_phase==FES_WINDOW_RETIRED) {
         unsigned storage=0;
 #if defined(FES_NANO_WINDOW_STORAGE_RETURN) && FES_NANO_WINDOW_STORAGE_RETURN

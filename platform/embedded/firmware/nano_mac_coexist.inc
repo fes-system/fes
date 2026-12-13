@@ -158,7 +158,11 @@ static int mac_window_owner(unsigned phase)
         configuration.completed==configuration.bytes && configuration.bridges==b &&
         configuration.owner==r->binding.owner && configuration.generation==gen && mac_window_role(phase,gen,b) &&
         !b->failed && !b->device_lease && b->state.owner==r->binding.owner && b->epoch==r->binding.epoch &&
+#if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
+        !sd_platform.failed && !sd_platform.allow_dma && (!sd_platform.prepared || sd_platform.active) &&
+#else
         !sd_platform.active && !sd_platform.prepared && !sd_platform.failed &&
+#endif
         mac_controller_expected() &&
         fes_nano_cold_owns(&provider,r->binding.owner,r->binding.epoch)==1;
 }

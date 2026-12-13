@@ -282,6 +282,13 @@ func (c *Coordinator) endRead() {
 func (c *Coordinator) set(status protocol.Status) {
 	c.mu.Lock()
 	c.status = cloneStatus(status)
+	if status.State == protocol.StateActive && status.CorePackage != nil &&
+		status.CorePackage.ProgrammingProfile == "de25-hdmi-pr-shell-v1" {
+		c.hdmiPrShellActive = true
+		if status.CorePackage.PackageID != "" {
+			c.hdmiPrShellActivePkg = status.CorePackage.PackageID
+		}
+	}
 	c.mu.Unlock()
 }
 

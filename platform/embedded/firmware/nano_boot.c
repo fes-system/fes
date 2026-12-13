@@ -35,6 +35,16 @@ static int quiet(struct fes_nano_boot *s, uint32_t *bits)
         return failed(s, -5);
     return scope(s);
 }
+static int valid_retained_keep(uint32_t keep)
+{
+    uint32_t allowed=FES_NANO_MASTER_USB0_PIO_RESET;
+#if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
+    allowed |= FES_NANO_MASTER_SD_PIO_RESET;
+#endif
+    if (keep & ~allowed) return 0;
+    uint32_t usb=keep & FES_NANO_MASTER_USB0_PIO_RESET;
+    return !usb || usb==FES_NANO_MASTER_USB0_PIO_RESET;
+}
 static int retained(struct fes_nano_boot *s,uint32_t *mask)
 {
     *mask=0;
@@ -42,7 +52,7 @@ static int retained(struct fes_nano_boot *s,uint32_t *mask)
     if (scope(s) || !s->retained.observe) return failed(s,-1);
     int error=s->retained.observe(s->retained.context,s->owner,s->epoch,mask);
     if (error) return failed(s,error);
-    if (*mask && *mask!=FES_NANO_MASTER_USB0_PIO_RESET) return failed(s,-1);
+    if (!valid_retained_keep(*mask)) return failed(s,-1);
     return scope(s);
 }
 static int contained(void *p)
@@ -94,7 +104,7 @@ static int retained_state(void *p,uint64_t owner,uint64_t epoch,
     int error=s->retained.snapshot(s->retained.context,owner,epoch,&keep,&bits,&reset,&per0);
     if (error) return failed(s,error);
     if ((bits & ~FES_NANO_PRODUCERS_ALL) ||
-        (keep && keep!=FES_NANO_MASTER_USB0_PIO_RESET)) return failed(s,-1);
+        !valid_retained_keep(keep)) return failed(s,-1);
     if (!s->attempted || s->failed || owner!=s->owner || epoch!=s->epoch || !retained_policy(s))
         return failed(s,-1);
     unsigned data_held=(reset & FES_NANO_BRIDGES_DATA)==FES_NANO_BRIDGES_DATA;
@@ -117,7 +127,7 @@ static int boot_retained_mac_view(struct fes_nano_bridges *b,uint64_t owner,uint
     uint32_t keep=0,bits=0,reset=0,per0=0;
     if(s->retained.snapshot(s->retained.context,owner,epoch,&keep,&bits,&reset,&per0))return 0;
     return !s->failed && retained_policy(s) && (reset&FES_NANO_BRIDGES_ALL)==FES_NANO_BRIDGES_DATA &&
-        (!keep || keep==FES_NANO_MASTER_USB0_PIO_RESET) && bits==(FES_NANO_PRODUCERS_HPS & ~1U) &&
+        valid_retained_keep(keep) && bits==(FES_NANO_PRODUCERS_HPS & ~1U) &&
         (per0 & FES_NANO_MASTER_RESET)==(FES_NANO_MASTER_RESET & ~(keep|0x101U));
 }
 #endif
