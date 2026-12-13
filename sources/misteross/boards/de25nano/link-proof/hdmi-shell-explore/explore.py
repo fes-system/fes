@@ -508,7 +508,7 @@ endmodule
     run([str(tools["quartus_ipgenerate"]), "--generate_project_ip_files", "--synthesis=verilog", PROJECT],
         project, project / "explore-ip-gen.log")
     if revision is not None:
-        scanout.write_vendor_reset_timing(project.parent, minimal_scanout=True)
+        scanout.write_vendor_reset_timing(project.parent)
     return project, {"build_id": build_id, "revision": head_rev, "dirty": bool(dirty)}
 
 
