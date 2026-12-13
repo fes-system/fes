@@ -763,9 +763,13 @@ do not establish the causes of the gap in a live game.
 
 `managed.py build --wet-wip-profile de25-wet-wip-v1 --lean-telemetry` (with or
 without `--holly-city`) defines `FES_DC_LEAN_TELEMETRY` for the GD-ROM endpoint.
-It is an area measurement, not a product: the build stops after `timing.json`
-with no fitted review, signoff or package, because those reviews name the
-removed capture registers. Without the flag the profile is unchanged.
+Fresh lean builds stop after `timing.json`. The retained seed 4 City build
+at `97ea003fe` with TA reset preservation and HPS-only loading has its own
+package admission. Reader `ac8900e16` verified its fitted register cones and
+timing. The post-fit export uses the original clean producer checkout and
+build record. It requires the exact RBF and complete reviewed timing report,
+including the native receipts, City sources and HPS compatibility proof.
+A different build or report requires a separate review.
 
 The lean endpoint keeps the PIO/DMA transport, the menu controller, the
 239-line control (`0xa0`, `0xa1`, `0xa6`) and the AICA status words
@@ -852,10 +856,9 @@ The fixed wet profile still compiles the bank B JTAG-to-Avalon master.
 `prepare-emif.tcl` does not source `loader-jtag.tcl`, the project does not
 assign `jtag.sdc`, and the wrapper connects the HPS boot stager straight to
 the loader. The build record carries `dreamcast_loader_host` so the design
-identity differs from the sealed profile. This variant fits and must meet
-timing, but it has no fitted signoff and exports no package: the fitted
-reviews name the JTAG reset chains, IP sources and RAM. `boot.tcl` readback
-does not work on it.
+identity differs from the JTAG profile. Only the retained combined build
+described under [Lean telemetry fit](#lean-telemetry-fit) has HPS-only
+package admission. `boot.tcl` readback requires JTAG.
 
 During a running WIP session, `gdrom-hps --framebuffer` writes one raw guest
 field as PPM to stdout without using HDMI or JTAG. RGB565, packed RGB888 and

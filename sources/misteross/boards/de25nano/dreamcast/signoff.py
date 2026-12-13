@@ -336,7 +336,7 @@ HPS_ONLY_LOADER_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'bc495b13f4056e1e592b72331d90e03abca4b4be4b5dca1bd7db50d42d4501de',
     'dreamcast/fes_de25_dreamcast_system.sv': holly_city.HPS_ONLY_SYSTEM_SHA256,
 }
-HPS_ONLY_LOADER_REVIEW = 'the HPS-only loader variant has no fitted signoff: its reset, source and RAM reviews name the JTAG master'
+HPS_ONLY_LOADER_REVIEW = 'HPS-only loader variant has no fitted signoff for this build record'
 
 # Prepared by the canonical managed audio generator with the locked Terasic
 # archive. Includes the sole managed-shell HDMI output ownership switch;
@@ -1531,9 +1531,22 @@ def record_audio(record):
     return True
 
 
+# Reader ac8900e16 verified the retained seed-4 fit of 97ea003fe. Bind
+# the whole report, including native receipt hashes, independently of JSON
+# formatting. A new review or placement needs its own admission decision.
+COMBINED_TIMING = '5dd53cd2e7f442fb0a406f7e291fd61af26ca5876aabaa4c61b94d37175c3896'
+
+
 def require_wet_admission(record, timing, payload, *, wip, live_video):
-    require(not record_hps_only_loader(record), HPS_ONLY_LOADER_REVIEW)
     timing = timing or {}
+    combined = record_hps_only_loader(record)
+    if combined:
+        require(hashlib.sha256(encode_build_record(record)).hexdigest() == wet_routes_signoff.COMBINED_RECORD
+                and combined_area_record(record), HPS_ONLY_LOADER_REVIEW)
+        report = json.dumps(timing, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+        require(hashlib.sha256(report).hexdigest() == COMBINED_TIMING and
+                payload is not None and a.sha(payload) == wet_routes_signoff.COMBINED_RBF,
+                'combined City report or payload differs from the reviewed fit')
     review = timing.get('async_input_review', {}).get('dreamcast_sidecar_review', {})
     seal = review.get('wet_fit', {})
     require(wip and live_video and timing.get('package_timing_admission') is True and
@@ -1542,10 +1555,14 @@ def require_wet_admission(record, timing, payload, *, wip, live_video):
             seal.get('proof_policies') == {name: helper.POLICY for name, helper in wet_review_jobs().items()},
             'fixed wet WIP profile has no fitted package admission for this record and payload')
     city = holly_city.KEY in record['parameters']
+    expected = holly_city.fitted_source_hashes(record['source_inputs']) if city else {}
+    if combined:
+        expected['dreamcast/' + holly_city.SYSTEM_RTL] = holly_city.HPS_ONLY_SYSTEM_SHA256
     require(('city_compiled_sha256' in seal) == city and
-            (not city or seal['city_compiled_sha256'] == holly_city.fitted_source_hashes(record['source_inputs'])),
+            (not city or seal['city_compiled_sha256'] == expected),
             'City Escape fitted sources and native DSP IP differ from the package record')
     wet_hps_compat.verify_payload(seal.get('hps_io_compatibility'), encode_build_record(record), payload)
+    return combined
 
 
 def verify_audio_sources(project, source_inputs, *, wet_parameters=None):
