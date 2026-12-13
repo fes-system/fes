@@ -104,7 +104,6 @@ public:
  Error Quiesce(std::uint64_t,const CoreDescriptor* =nullptr,MenuDisplayInfo* =nullptr) override;
  Error SetPresenterSuppressed(bool,std::uint64_t) override;
  Error SetScanoutCrop(bool,std::uint64_t) override;
- Error SetCompactIndex8(bool,std::uint64_t) override;
  Error RunBlit(std::uint32_t,std::uint32_t,std::uint8_t,std::uint64_t) override;
  Error ReadBlit(std::uint64_t,MenuBlitState*) override;
 private:

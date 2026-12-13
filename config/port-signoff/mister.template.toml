@@ -1,0 +1,20 @@
+# mister.template's reviewed Design Assistant findings inside its own core
+# (ADR 0011; Deano, 11 Dec 2026). The DE25 package gate admits a port's
+# failed signoff rule only when every row of it matches exactly one basis
+# here or in the shell's table (sources/misteross/boards/de25nano/
+# mister_shell/signoff_bases.py). A basis names its rows inside the core:
+# each node column's pattern starts with <emu>, the core's emu instance. Its
+# count is exact. Patterns are Python regular expressions over the report's
+# cells. Review a change to this file in the PR that moves the port's pin.
+version = 1
+
+[[basis]]
+rule = "TMC-20017"
+name = "lfsr-ring-oscillator"
+count = 1
+match = { 0 = '<emu>mycore\|random\|lcn\[\d+\]\.lc\|combout', 1 = '\d+' }
+qualifier = """Template_MiSTer's rtl/lfsr.v builds its noise source as a chain of lcell \
+primitives fed back through an XOR of its taps: a deliberate combinational \
+ring that free-runs as a random source. Upstream compiles it the same way. \
+The loop is inside the core and feeds only the core's own demo picture; no \
+shell or board logic depends on its timing."""

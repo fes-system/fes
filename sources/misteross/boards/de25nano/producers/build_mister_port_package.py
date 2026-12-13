@@ -68,11 +68,12 @@ class PortSource:
         """The sealed manifest's name, version and description for this port.
 
         fes/port.toml `version` is its schema version, not the core's: the
-        core's version is `version_label`, else the pinned fork commit.
+        core's version is `version_label`, else a SemVer prerelease naming the
+        pinned fork commit (0.0.0-g<commit>), as the sealed manifest requires.
         """
         label = self.metadata['label']
         return {'name': self.metadata.get('name') or label,
-                'version': self.metadata.get('version_label') or self.commit[:12],
+                'version': self.metadata.get('version_label') or '0.0.0-g' + self.commit[:12],
                 'description': self.metadata.get('description') or label}
 
     def manifest_source(self):
@@ -152,8 +153,8 @@ def create_build_record(root, repository, revision, identities, execution, captu
         source = prepare(port_core_id, port_repo, port_commit, workdir, cache_root=_CACHE_ROOT)
         record = shell().create_build_record(root, repository, revision, identities, execution, captured,
                                              port=source, identity_version=identity_version)
-    fields = json.loads(record)
-    if fields.get('parameters', {}).get('port') != source.provenance():
+    parameters = json.loads(record).get('parameters', {})
+    if any(parameters.get('port_' + field) != value for field, value in source.provenance().items()):
         raise BuildError('the shell build record does not carry this port\'s provenance')
     return record
 

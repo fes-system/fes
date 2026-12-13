@@ -707,9 +707,13 @@ IRQ0 decrements this byte on every tick, including 00h to FFh. On expiry
 it clears the four motor bits before calling INT 1Ch. The guest tests
 the countdown even on an ATA boot with no floppy controller present.
 
-Through INT 13h the guest writes two sectors from an odd address
-into the unused gap before the partition, then reads them back into a
-different buffer. The bench checks the 512 PIO writes, all 128 backing
+The fixed-disk INT 13h handler moves whole paragraphs from BX to ES
+when the segment can represent the resulting address. This lets the
+DOS boot loader transfer a contiguous buffer even when the original
+offset would wrap. The handler restores ES and BX on return.
+The guest writes two sectors from an odd address into the unused gap
+before the partition, then reads them back into a different buffer.
+Both calls use far pointers whose original offsets would wrap. The bench checks the 512 PIO writes, all 128 backing
 addresses and their data, and the idle gap between sector commands.
 Invalid CHS and segment overrun requests must leave the disk untouched.
 The guest checks the AT model byte (FCh at FFFF:000Eh), queries the

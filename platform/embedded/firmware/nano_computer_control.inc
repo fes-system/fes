@@ -25,6 +25,9 @@ static int fes_nano_computer_control(uint32_t fid, uint64_t operation,
     unsigned context = bridge && (operation == FES_EMBEDDED_BRIDGE_CONTEXT_PART0 || operation == FES_EMBEDDED_BRIDGE_CONTEXT_PART1);
     unsigned close = bridge && operation == (FES_EMBEDDED_BRIDGE_CLOSE | FES_EMBEDDED_BRIDGE_REQUEST_HELD);
     unsigned control = bridge && operation == FES_EMBEDDED_BRIDGE_CONTROL;
+#if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
+    if (fid == FES_EMBEDDED_SD_CALL && cookie == FES_EMBEDDED_SD_COOKIE) return 0;
+#endif
     if (fes_nano_computer_phase == 2 && !control) {
         unsigned rearm = bridge && operation == FES_EMBEDDED_BRIDGE_REARM_CONFIGURATION;
 #if defined(FES_NANO_COMPUTER_STORAGE_RETURN) && FES_NANO_COMPUTER_STORAGE_RETURN

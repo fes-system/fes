@@ -4,9 +4,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"sync"
 	"time"
@@ -28,6 +30,8 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/serial"
 	"github.com/fes-system/fes/platform/embedded/tamago/storagepolicy"
 	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targethttp"
 )
 
@@ -140,10 +144,17 @@ func startProgramAgent(
 			Token:    token,
 			Port:     spec.Port,
 		}, programNetworkBootOwner, bootID, nativefabric.TargetServiceOptions{
+			Packages:           pkgStore,
 			BootSwitch:         bootSwitch,
 			OnBootSwitchReboot: onBootSwitchReboot,
 			StorageExpander:    programStorageCtrl,
 			ConsoleLog:         serial.ConsoleLog(),
+			HDMI:               hdmiCtrl,
+			Storage:            storageMetrics,
+			Watchdog:           wdtSup,
+			Clock:              de25nano.WallClock(),
+			SNTP:               sntpSyncer,
+			GIC:                g,
 			OnDevReboot: func() {
 				go func() {
 					time.Sleep(250 * time.Millisecond)
@@ -463,4 +474,71 @@ func (s *programBootSwitcher) UploadBootImage(ctx context.Context, payload []byt
 		Verified: true,
 		BootOS:   status,
 	}, nil
+}
+
+type programPackageStore struct {
+	store   *agentapi.FATPackageStore
+	service *nativefabric.ProgramService
+}
+
+func (s *programPackageStore) List(ctx context.Context) ([]corepackage.Inspection, error) {
+	return s.store.List(ctx)
+}
+
+func (s *programPackageStore) Read(ctx context.Context, packageID string) (corepackage.Inspection, error) {
+	return s.store.Read(ctx, packageID)
+}
+
+func (s *programPackageStore) Selections(ctx context.Context) ([]protocol.KitCoreSelection, error) {
+	return s.store.Selections(ctx)
+}
+
+func (s *programPackageStore) Stats() agentapi.PackageStoreDiagnosticsSnapshot {
+	return s.store.Stats()
+}
+
+func (s *programPackageStore) Install(ctx context.Context, size int64, r io.Reader) (corepackage.Inspection, bool, error) {
+	if r == nil {
+		return corepackage.Inspection{}, false, fmt.Errorf("%w: missing package archive reader", corepackage.ErrInvalidPackage)
+	}
+	if size < 1 || size > agentapi.DefaultMaxArchiveBytes {
+		return corepackage.Inspection{}, false, fmt.Errorf("%w: archive size %d outside [1, %d]", corepackage.ErrInvalidPackage, size, agentapi.DefaultMaxArchiveBytes)
+	}
+	payload := make([]byte, size+1)
+	n, readErr := io.ReadFull(r, payload)
+	if int64(n) > size {
+		return corepackage.Inspection{}, false, fmt.Errorf("%w: package archive larger than declared %d bytes", corepackage.ErrInvalidPackage, size)
+	}
+	if int64(n) != size || (readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF)) {
+		if readErr == nil {
+			readErr = io.ErrUnexpectedEOF
+		}
+		return corepackage.Inspection{}, false, fmt.Errorf("%w: %v", corepackage.ErrInvalidPackage, readErr)
+	}
+	payload = payload[:size]
+	var (
+		insp    corepackage.Inspection
+		created bool
+	)
+	runErr := s.service.RunWithStorage(ctx, func(runCtx context.Context) error {
+		var err error
+		insp, created, err = s.store.Install(runCtx, size, bytes.NewReader(payload))
+		return err
+	})
+	if runErr != nil {
+		return corepackage.Inspection{}, false, runErr
+	}
+	return insp, created, nil
+}
+
+func (s *programPackageStore) Select(ctx context.Context, coreID string, req protocol.KitCoreSelectionRequest) *protocol.APIError {
+	var apiErr *protocol.APIError
+	runErr := s.service.RunWithStorage(ctx, func(runCtx context.Context) error {
+		apiErr = s.store.Select(runCtx, coreID, req)
+		return nil
+	})
+	if runErr != nil {
+		return &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: runErr.Error()}
+	}
+	return apiErr
 }

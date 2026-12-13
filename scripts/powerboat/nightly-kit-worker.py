@@ -144,6 +144,12 @@ def accept(binding):
         raise ValueError("invalid main SHA or board")
     subprocess.run(["git", "-C", REPO, "fetch", "-q", "origin", "main"], check=True)
     subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", head, "origin/main"], check=True)
+    # A reused byte-identical package records the main that first sealed it;
+    # the kit runs host, kit software and smoke at that recorded revision.
+    kit_head = req.get("package_revision", head)
+    if not re.fullmatch("[a-f0-9]{40}", kit_head):
+        raise ValueError("invalid package revision")
+    subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", kit_head, head], check=True)
     folder = BASE / "runs" / binding
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / "lock").open("a") as lock:
@@ -200,7 +206,7 @@ def accept(binding):
         (build / "build.result").write_text(line)
         if board == "de25-nano":
             (build / "core-build.result").write_text(line)
-        checker = stage_hil_check(head, req.get("policy_main", head), req["hil"], run / "checker")
+        checker = stage_hil_check(kit_head, req.get("policy_main", head), req["hil"], run / "checker")
         wait_seconds, poll_seconds = kit_wait_settings()
         requested_kits = req["hil"]["kits"]
         kits = concrete_kits(board, requested_kits)
@@ -234,7 +240,7 @@ def accept(binding):
                 attempts[kit] = attempts.get(kit, 0) + 1
                 evidence = run / (kit if attempts[kit] == 1 else f"{kit}-attempt-{attempts[kit]}")
                 evidence.mkdir()
-                env = dict(os.environ, HIL_KIND="core", LW_REPO="fes-system/fes", LW_PR="main", LW_HEAD=head)
+                env = dict(os.environ, HIL_KIND="core", LW_REPO="fes-system/fes", LW_PR="main", LW_HEAD=kit_head)
                 worker = QUEUE / ("hil-de25-watch.sh" if kit in DE25_SERIALS else "hil-core.sh")
                 if checker:
                     env["C_SERIES"] = "6:8"
@@ -254,13 +260,13 @@ def accept(binding):
                     # restore in HILQ. The source watcher selects the exact
                     # frozen core runner so its adapter hook executes before
                     # restore and release.
-                    env.update(C_KIT=kit, C_HEAD=head, C_PKG=str(archive), C_OUT=str(evidence / "out"),
+                    env.update(C_KIT=kit, C_HEAD=kit_head, C_PKG=str(archive), C_OUT=str(evidence / "out"),
                                C_VID="/dev/v4l/by-id/fes-ms2109-hil", FES_NIGHTLY_CORE=core,
                                FES_NIGHTLY_HIL_DE25_CORE=str(Path(__file__).with_name("hil-de25-core.sh").resolve()))
                     worker = Path(__file__).with_name("hil-de25-watch.sh").resolve()
                 with (evidence / "worker.log").open("wb") as log:
                     command = (["bash", worker] if kit in DE25_SERIALS else [worker])
-                    result = subprocess.run([*command, kit, "main", head, build, evidence], env=env,
+                    result = subprocess.run([*command, kit, "main", kit_head, build, evidence], env=env,
                                             stdout=log, stderr=subprocess.STDOUT)
                 verdict = (evidence / "verdict").read_text().strip()
                 if verdict == "NOTSTARTED":
@@ -273,7 +279,7 @@ def accept(binding):
                 filename = "menu-result.json" if kit in DE25_SERIALS and core == "fes.menu" else "result.json"
                 smoke = json.loads((evidence / "out" / filename).read_bytes())
                 if (smoke["verdict"], smoke["kit"], smoke["head"], smoke["package_id"]) != (
-                        "PASS", kit, head, req["package_id"]):
+                        "PASS", kit, kit_head, req["package_id"]):
                     raise ValueError(f"kit result identity mismatch in {evidence}")
                 if checker:
                     smoke["hil_check"] = json.loads((evidence / "out/hil-check.json").read_bytes())

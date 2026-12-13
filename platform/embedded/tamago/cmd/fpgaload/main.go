@@ -46,7 +46,7 @@ var expectedTenfootSerial string
 var expectedVerifyMenuArena string
 var expectedPanicReboot string
 var expectedWritableStoragePlan, expectedApplianceWritableStorage, expectedFESData3Writable, expectedSDTransferClock string
-var expectedSDBusWidth, expectedSDMultiBlock, expectedSDCMD23, expectedSDADMA2 string
+var expectedSDBusWidth, expectedSDMultiBlock, expectedSDCMD23, expectedSDADMA2, expectedSDShared string
 var programWritableStorageSelected bool
 var programService *nativefabric.ProgramService
 var nativeProgramBackend *nativefabric.ProgramBackend
@@ -166,6 +166,12 @@ func main() {
 	if expectedSDADMA2 != "" && expectedSDADMA2 != "1" {
 		panic("invalid SD ADMA2 selection")
 	}
+	if expectedSDShared != "" && expectedSDShared != "1" {
+		panic("invalid SD shared selection")
+	}
+	if expectedSDShared == "1" && expectedSDADMA2 == "1" {
+		panic("shared SD cannot be combined with SD ADMA2")
+	}
 	if expectedMenuPresent != "" || expectedMenuReadMap != "" {
 		if expectedMenuPresent != "1" || expectedMenuReadMap == "" ||
 			expectedDDRReadMap != "" || expectedComputerMap != "" || expectedROMMap != "" || expectedNativeComputer != "" ||
@@ -262,12 +268,22 @@ func main() {
 	de25nano.StartupCheckpoint("verifier_ready")
 	de25nano.StartupCheckpoint("sd_open_begin")
 	var disk block.Device
+	var sdBootOwner uint64
+	if expectedSDShared == "1" {
+		sdObs, err := v.Verify(id)
+		if err != nil {
+			panic(err)
+		}
+		sdBootOwner = sdObs.Bridges.Owner
+	}
 	sdOpts := de25nano.StorageOptions{
 		TransferClockHz: sdTransferClockHz,
 		BusWidth4Bit:    expectedSDBusWidth == "4",
 		MultiBlock:      expectedSDMultiBlock == "1",
 		UseCMD23:        expectedSDCMD23 == "1",
 		UseADMA2:        expectedSDADMA2 == "1",
+		Shared:          expectedSDShared == "1",
+		BootOwner:       sdBootOwner,
 	}
 	if writablePlan != nil {
 		disk, err = de25nano.OpenWritableStorageWithOptions(writablePlan.Identity(), sdOpts)

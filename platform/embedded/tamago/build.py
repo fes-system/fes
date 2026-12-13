@@ -696,6 +696,16 @@ def sd_adma2_option(program, requested, profile):
     return requested
 
 
+def sd_shared_option(program, requested, sd_adma2, profile):
+    if type(requested) is not bool:
+        raise ValueError('--sd-shared flag must be boolean')
+    if requested:
+        control = profile.get('sd_control')
+        if sd_adma2 or program != 'fpgaload' or not isinstance(control, dict) or control.get('service') != 'fes-owned-sd-pio-v1':
+            raise ValueError('--sd-shared requires Nano fpgaload with a PIO sd_control profile (mutually exclusive with --sd-adma2)')
+    return requested
+
+
 def device_dma_layout(sd_adma2, start, size, profile, configuration_map=None, cpu_map=None, tape_memory=None, net=None, display=None, fpga=None):
     """Check selected DMA windows against the firmware and compiled launcher maps."""
     launcher_network = net is not None and configuration_map is not None
@@ -904,6 +914,7 @@ def build(args):
     sd_transfer_clock=sd_transfer_clock_option(args.program,getattr(args,'sd_transfer_clock',0),sd_write_plan,writable_storage_effective)
     sd_bus_width,sd_multi_block,sd_cmd23=sd_transport_options(args.program,getattr(args,'sd_bus_width',1),getattr(args,'sd_multi_block',False),getattr(args,'sd_cmd23',False),profile)
     sd_adma2=sd_adma2_option(args.program,getattr(args,'sd_adma2',False),profile)
+    sd_shared=sd_shared_option(args.program,getattr(args,'sd_shared',False),sd_adma2,profile)
     writable_storage_encoded=base64.b64encode(json.dumps(writable_storage_plan,sort_keys=True,separators=(',',':')).encode()).decode() if writable_storage_plan else None
     sd_write_encoded=base64.b64encode(json.dumps(sd_write_plan,sort_keys=True,separators=(',',':')).encode()).decode() if sd_write_plan else None
     sd_scratch_inspect=scratch_inspect_option(args.program,getattr(args,'sd_scratch_inspect',False),profile)
@@ -1299,6 +1310,7 @@ def build(args):
     if sd_multi_block:link_flags+=' -X main.expectedSDMultiBlock=1'
     if sd_cmd23:link_flags+=' -X main.expectedSDCMD23=1'
     if sd_adma2:link_flags+=' -X main.expectedSDADMA2=1'
+    if sd_shared:link_flags+=' -X main.expectedSDShared=1'
     if writable_storage_encoded:link_flags+=' -X main.expectedWritableStoragePlan='+writable_storage_encoded
     if appliance_writable:link_flags+=' -X main.expectedApplianceWritableStorage=1'
     if fesdata3_writable:link_flags+=' -X main.expectedFESData3Writable=1'
@@ -1422,8 +1434,8 @@ def build(args):
         raise ValueError('selected SD transfer clock was not linked')
     if sd_bus_width==4 and b'4' not in data:
         raise ValueError('selected SD bus width was not linked')
-    if (sd_multi_block or sd_cmd23 or sd_adma2) and b'1' not in data:
-        raise ValueError('selected SD multi-block/CMD23/ADMA2 setting was not linked')
+    if (sd_multi_block or sd_cmd23 or sd_adma2 or sd_shared) and b'1' not in data:
+        raise ValueError('selected SD multi-block/CMD23/ADMA2/shared setting was not linked')
     if watchdog_timeout and (str(watchdog_timeout).encode() not in data or str(watchdog_clock_hz).encode() not in data):
         raise ValueError('selected watchdog settings were not linked')
     if hdmi_bus is not None:
@@ -1475,7 +1487,7 @@ def build(args):
               "sd_bus_width":sd_bus_width,
               "sd_multi_block":sd_multi_block,
               "sd_cmd23":sd_cmd23,
-              "sd_adma2":sd_adma2,"sd_dma_base":sd_dma_base,"sd_dma_bytes":sd_dma_bytes,
+              "sd_adma2":sd_adma2,"sd_shared":sd_shared,"sd_dma_base":sd_dma_base,"sd_dma_bytes":sd_dma_bytes,
               "lifecycle_trace":lifecycle_trace,
               "verify_menu_arena":verify_menu_arena,
               "watchdog_timeout_seconds":watchdog_timeout,"watchdog_clock_hz":watchdog_clock_hz,
