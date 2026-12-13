@@ -796,17 +796,21 @@ module pc386_system(
     assign p2_address = 0; assign p2_burstcount = 0; assign p2_read = 0; assign p2_write = 0;
     assign p2_writedata = 0; assign p2_byteenable = 0;
 endmodule
-module fes_de25_session_display #(
+module fes_de25_min_session_display #(
     parameter [127:0] BUILD_ID = 128'd0,
     parameter [15:0] PICTURE_LEFT = 16'd0, PICTURE_TOP = 16'd0,
     parameter [15:0] PICTURE_WIDTH = 16'd0, PICTURE_HEIGHT = 16'd0,
-    parameter [0:0] COMPLETE_FRAME_ACK = 1'b1
+    parameter [31:0] FIXED_GRANT_BASE = 32'd0,
+    parameter [0:0] COMPLETE_FRAME_ACK = 1'b0
 ) (
-    input wire clk_sys, pixel_clk, reset_n, exec_reset, clock_fault, display_ready, stream_ready,
-    input wire [27:0] machine, input wire crop_960, input wire request, input wire [6:0] opcode,
+    input wire machine_clk, clk_sys, reset_n, pixel_clk, pixel_reset_n, exec_reset,
+    input wire clock_fault, display_ready, stream_ready, crop_960,
+    input wire request, input wire [6:0] opcode,
     input wire [7:0] index, input wire [15:0] argument,
     output reg response_valid = 0, output reg response_error = 0, output reg [15:0] response_data = 0,
     output reg quiesced_sys = 1, output wire [27:0] video,
+    output wire [23:0] video_rgb, output wire video_de, video_hs, video_vs,
+    output reg hdmi_vsync_toggle = 0, output reg hdmi_line16_toggle = 0,
     output reg ui_active = 0, output wire locked, faulted,
     input wire [6:0] address, input wire read, write, input wire [3:0] byteenable,
     input wire [31:0] writedata, output wire [31:0] readdata,
@@ -815,7 +819,8 @@ module fes_de25_session_display #(
     output wire [15:0] avm_byteenable, input wire avm_waitrequest,
     input wire [127:0] avm_readdata, input wire avm_readdatavalid, input wire [1:0] avm_response
 );
-    assign video = machine; assign locked = 1; assign faulted = 0;
+    assign video_rgb = 0; assign video_de = 0; assign video_hs = 0; assign video_vs = 0;
+    assign video = 28'h8000000; assign locked = 1; assign faulted = 0;
     assign readdata = 0; assign readdatavalid = 0; assign writeresponsevalid = 0;
     assign response = 0; assign waitrequest = 0; assign avm_address = 0;
     assign avm_burstcount = 0; assign avm_read = 0; assign avm_byteenable = 0;
@@ -841,12 +846,12 @@ int main(int argc, char** argv) {
     Vfes_de25_pc386_standard dut;
     auto* r = dut.rootp;
     dut.clk_sys = 0; dut.machine_clk = 0; dut.pixel_clk = 0;
-    dut.reset_n = 1; dut.pixel_reset_n = 1; dut.machine_reset_n = 1;
+    dut.reset_n = 1; dut.scanout_reset_n = 1; dut.pixel_reset_n = 1; dut.machine_reset_n = 1;
     dut.video_ready = 1; dut.stream_ready = 1; dut.clock_fault = 0;
     auto tick = [&](unsigned n = 1) {
         for (unsigned i = 0; i < n; ++i) {
-            dut.machine_clk = 0; dut.pixel_clk = 0; dut.eval();
-            dut.machine_clk = 1; dut.pixel_clk = 1; dut.eval();
+            dut.machine_clk = 0; dut.clk_sys = 0; dut.pixel_clk = 0; dut.eval();
+            dut.machine_clk = 1; dut.clk_sys = 1; dut.pixel_clk = 1; dut.eval();
         }
     };
     auto send = [&](uint8_t op, uint8_t idx, uint16_t arg, bool* out_err, uint16_t* out_data) {
@@ -874,7 +879,7 @@ int main(int argc, char** argv) {
     r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 0;
     r->fes_de25_pc386_standard__DOT__display__DOT__ui_active = 1;
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 0,
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 0,
             "ui_active alone must not suppress presenter (Tenfoot overlay visibility)");
 
     // 2. MENU_CONTROL(1, 1) rejected with INVALID_STATE (4) while display_quiesced=1.
@@ -883,7 +888,7 @@ int main(int argc, char** argv) {
     send(0x14, 1, 1, &err, &data);
     require(err && data == 4, "MENU_CONTROL(1,1) must reject with INVALID_STATE while quiesced");
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 0,
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 0,
             "rejected enable must not assert suppress_presenter");
 
     // 3. Invalid arguments return INVALID_ARGUMENT (3).
@@ -897,12 +902,12 @@ int main(int argc, char** argv) {
     send(0x14, 1, 3, &err, &data);
     require(!err && data == 0, "MENU_CONTROL(1,3) failed on active session display");
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 1,
-            "suppress_presenter_pixel did not assert for MENU_CONTROL(1,3)");
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 1,
+            "suppress_presenter_sys did not assert for MENU_CONTROL(1,3)");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 1,
             "cpu_hdmi_compact_index8 did not assert for MENU_CONTROL(1,3)");
-    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 0,
-            "crop_960_pixel must stay 0 for MENU_CONTROL(1,3)");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_sys == 0,
+            "crop_960_sys must stay 0 for MENU_CONTROL(1,3)");
 
     // 4a. MENU_CONTROL(1, 7) enables crop_960 alongside compact index8, even before ui_active rises.
     r->fes_de25_pc386_standard__DOT__display__DOT__ui_active = 0;
@@ -911,21 +916,21 @@ int main(int argc, char** argv) {
     tick(6);
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 1,
             "cpu_hdmi_compact_index8 did not assert for MENU_CONTROL(1,7)");
-    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 1,
-            "crop_960_pixel did not assert for MENU_CONTROL(1,7) with ui_active=0");
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 0,
-            "suppress_presenter_pixel must wait for ui_active=1");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_sys == 1,
+            "crop_960_sys did not assert for MENU_CONTROL(1,7) with ui_active=0");
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 0,
+            "suppress_presenter_sys must wait for ui_active=1");
     r->fes_de25_pc386_standard__DOT__display__DOT__ui_active = 1;
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 1,
-            "suppress_presenter_pixel did not assert after ui_active=1");
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 1,
+            "suppress_presenter_sys did not assert after ui_active=1");
 
     // 4a2. MENU_CONTROL(1, 5) keeps crop_960 and clears compact index8.
     send(0x14, 1, 5, &err, &data);
     require(!err && data == 0, "MENU_CONTROL(1,5) failed on active session display");
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 1,
-            "crop_960_pixel did not stay 1 for MENU_CONTROL(1,5)");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_sys == 1,
+            "crop_960_sys did not stay 1 for MENU_CONTROL(1,5)");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 0,
             "cpu_hdmi_compact_index8 did not clear for MENU_CONTROL(1,5)");
 
@@ -933,12 +938,12 @@ int main(int argc, char** argv) {
     send(0x14, 1, 1, &err, &data);
     require(!err && data == 0, "MENU_CONTROL(1,1) failed on active session display");
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 1,
-            "suppress_presenter_pixel did not assert for CPU HDMI");
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 1,
+            "suppress_presenter_sys did not assert for CPU HDMI");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 0,
             "cpu_hdmi_compact_index8 did not clear for MENU_CONTROL(1,1)");
-    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 0,
-            "crop_960_pixel did not clear for MENU_CONTROL(1,1)");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_sys == 0,
+            "crop_960_sys did not clear for MENU_CONTROL(1,1)");
 
     // 5. MENU_CONTROL(1, 0) clears all three flags even if quiesced.
     send(0x14, 1, 7, &err, &data);
@@ -946,34 +951,58 @@ int main(int argc, char** argv) {
     tick(6);
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 1,
             "cpu_hdmi_compact_index8 did not re-enable");
-    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 1,
-            "crop_960_pixel did not re-enable");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_sys == 1,
+            "crop_960_sys did not re-enable");
     r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 1;
     send(0x14, 1, 0, &err, &data);
     require(!err && data == 0, "MENU_CONTROL(1,0) must always succeed");
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 0,
-            "MENU_CONTROL(1,0) did not clear suppress_presenter_pixel");
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 0,
+            "MENU_CONTROL(1,0) did not clear suppress_presenter_sys");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 0,
             "MENU_CONTROL(1,0) did not clear cpu_hdmi_compact_index8");
-    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 0,
-            "MENU_CONTROL(1,0) did not clear crop_960_pixel");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_sys == 0,
+            "MENU_CONTROL(1,0) did not clear crop_960_sys");
 
     // 6. Display quiescing automatically clears ownership, compact index8, and crop_960.
     r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 0;
     send(0x14, 1, 7, &err, &data);
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 1, "re-enable failed");
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 1, "re-enable failed");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 1, "compact re-enable failed");
-    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 1, "crop re-enable failed");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_sys == 1, "crop re-enable failed");
     r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 1;
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 0,
-            "quiesce did not auto-clear suppress_presenter_pixel");
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 0,
+            "quiesce did not auto-clear suppress_presenter_sys");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 0,
             "quiesce did not auto-clear cpu_hdmi_compact_index8");
-    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 0,
-            "quiesce did not auto-clear crop_960_pixel");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_sys == 0,
+            "quiesce did not auto-clear crop_960_sys");
+
+    // 7. Beacon toggles from display propagate into machine_clk beacon_valid/beacon_word.
+    r->fes_de25_pc386_standard__DOT__display__DOT__hdmi_vsync_toggle = 1;
+    bool saw_vsync = false;
+    for (unsigned t = 0; t < 6; ++t) {
+        tick(1);
+        if (r->fes_de25_pc386_standard__DOT__beacon_valid &&
+            (r->fes_de25_pc386_standard__DOT__beacon_word & 0x3ffu) == 725u) {
+            saw_vsync = true;
+            break;
+        }
+    }
+    require(saw_vsync, "hdmi_vsync_toggle did not drive beacon_v=725");
+    r->fes_de25_pc386_standard__DOT__display__DOT__hdmi_line16_toggle = 1;
+    bool saw_line16 = false;
+    for (unsigned t = 0; t < 6; ++t) {
+        tick(1);
+        if (r->fes_de25_pc386_standard__DOT__beacon_valid &&
+            (r->fes_de25_pc386_standard__DOT__beacon_word & 0x3ffu) == 0u) {
+            saw_line16 = true;
+            break;
+        }
+    }
+    require(saw_line16, "hdmi_line16_toggle did not reset beacon_v=0");
 
     std::puts("PASS standard wrapper explicit CPU HDMI suppress_presenter");
     return 0;

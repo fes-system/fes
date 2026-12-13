@@ -39,29 +39,20 @@ NAME = "pc386"
 DIRECTORY = "pc386"
 CORE_ID = "fes.pc386"
 COMPONENT = "fes_de25_pc386_standard"
-# The 486s fill the device, so this pc386-only policy keeps the memory path's
-# response FIFOs in block RAM, of which half is free, instead of registers.
+# The 486s fill the device, so this pc386-only policy keeps the F2SDRAM write
+# response FIFO in block RAM, of which half is free, instead of registers.
 RESPONSE_FIFO_STORAGE = "response-fifo-memory-blocks-v1"
 RESPONSE_FIFO_RECEIPT = "pc386_response_fifo_storage"
-# The host simulation and generated-project guard share these FIFO parameters.
+# The host simulation and generated-project guard share this FIFO parameter set.
 RESPONSE_FIFO_SIM_SHAPES = {
     "f2sdram_write": {
         "SYMBOLS_PER_BEAT": "1", "BITS_PER_SYMBOL": "295", "FIFO_DEPTH": "16",
         "CHANNEL_WIDTH": "0", "ERROR_WIDTH": "0", "USE_PACKETS": "0",
         "USE_FILL_LEVEL": "0", "EMPTY_LATENCY": "1", "USE_STORE_FORWARD": "0", "SYNC_RESET": "1",
     },
-    "memory_cdc_read": {
-        "SYMBOLS_PER_BEAT": "1", "BITS_PER_SYMBOL": "274", "FIFO_DEPTH": "193",
-        "CHANNEL_WIDTH": "0", "ERROR_WIDTH": "0", "USE_PACKETS": "1",
-        "USE_FILL_LEVEL": "0", "EMPTY_LATENCY": "1", "USE_STORE_FORWARD": "0", "SYNC_RESET": "1",
-    },
 }
 F2SDRAM_SIM_FIFO_INSTANCE = "write_rsp_fifo"
 RESPONSE_FIFO_OPTIONAL_MODEL_KEYS = ("CHANNEL_WIDTH", "ERROR_WIDTH", "USE_FILL_LEVEL")
-RESPONSE_FIFO_DIRECT_SHAPE_KEYS = (
-    "SYMBOLS_PER_BEAT", "BITS_PER_SYMBOL", "FIFO_DEPTH", "USE_PACKETS", "EMPTY_LATENCY",
-    "USE_STORE_FORWARD", "SYNC_RESET",
-)
 SDC = BOARD + "pc386/pc386-clocks.sdc"
 DERIVE = BOARD + "pc386/derive.py"
 MODELS = {"486sx": None, "486dx": None}
@@ -81,6 +72,7 @@ DX_MODEL = "486dx"
 # builds). No board SDRAM; a window.
 BOARD_SDRAM = False
 WINDOW = True
+MINIMAL_SCANOUT = True
 # q16 samples the queue mode on a BIU reset, which also clears other
 # state. Implement q16's hold in its data path, not a physical enable
 # on the same reset net. This changes mapping, not the RTL or checks.
@@ -126,8 +118,6 @@ RESPONSE_FIFO_SITES = (
     # (generated tree, FIFO instance, parameters that define its tested shape)
     ("qsys_top", "subsys_hps_f2sdram_adapter_axi4_sub_agent",
      {"WRITE_ACCEPTANCE_CAPABILITY": "16", "READ_ACCEPTANCE_CAPABILITY": "16", "SYNC_RESET": "1"}),
-    ("peripheral_subsys", "fes_mem_cdc_s0_agent_rsp_fifo",
-     {key: RESPONSE_FIFO_SIM_SHAPES["memory_cdc_read"][key] for key in RESPONSE_FIFO_DIRECT_SHAPE_KEYS}),
 )
 
 

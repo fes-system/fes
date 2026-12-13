@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Simulate a generated DE25 project's response FIFO in register and memory-block storage.
 
-pc386's RegisteredBoard.generate sets USE_MEMORY_BLOCKS on two generated FIFOs. This runs
-the project's own generated altera_avalon_sc_fifo at both shapes (274 bits by 193 with packets, and
-295 bits by 16 without) under random traffic, four million clocks each:
+pc386's RegisteredBoard.generate sets USE_MEMORY_BLOCKS on the generated F2SDRAM write
+response FIFO. This runs the project's own generated altera_avalon_sc_fifo at the
+295-bit by 16 shape under random traffic, four million clocks:
 
   pair   register storage beside memory blocks, the same stimulus: ready, valid, data and the packet
          marks must agree on every clock, through random resets;
@@ -65,11 +65,9 @@ module tb;
     logic clk = 0, reset = 1;
     logic in_valid, sop, eop, out_ready;
     logic [@MAX_WIDTH_MINUS_ONE@:0] din;
-    logic [1:0] bad;
-    pair #(.W(@PERIPH_WIDTH@), .B(@PERIPH_BITS@), .S(@PERIPH_SYMBOLS@), .D(@PERIPH_DEPTH@), .C(@PERIPH_CHANNEL@), .E(@PERIPH_ERROR@), .PK(@PERIPH_PACKETS@), .F(@PERIPH_FILL@), .L(@PERIPH_LATENCY@), .SF(@PERIPH_STORE_FORWARD@), .R(@PERIPH_SYNC_RESET@)) p
-        (.clk, .reset, .in_valid, .sop, .eop, .out_ready, .din(din[@PERIPH_WIDTH_MINUS_ONE@:0]), .bad(bad[0]));
+    logic bad;
     pair #(.W(@AXI_WIDTH@), .B(@AXI_BITS@), .S(@AXI_SYMBOLS@), .D(@AXI_DEPTH@), .C(@AXI_CHANNEL@), .E(@AXI_ERROR@), .PK(@AXI_PACKETS@), .F(@AXI_FILL@), .L(@AXI_LATENCY@), .SF(@AXI_STORE_FORWARD@), .R(@AXI_SYNC_RESET@)) a
-        (.clk, .reset, .in_valid, .sop, .eop, .out_ready, .din(din[@AXI_WIDTH_MINUS_ONE@:0]), .bad(bad[1]));
+        (.clk, .reset, .in_valid, .sop, .eop, .out_ready, .din(din[@AXI_WIDTH_MINUS_ONE@:0]), .bad(bad));
     int settle = 8; int S = 8; initial void'($value$plusargs("S=%d", S)); int errors = 0, phase = 0, wr = 0, rd = 0, fulls = 0;
     always #5 clk = !clk;
     always @(negedge clk) begin
@@ -84,10 +82,10 @@ module tb;
         if ($urandom_range(0, 199999) == 0) reset = 1; else if (reset && $urandom_range(0, 3) == 0) reset = 0;
     end
     always @(posedge clk) if (!reset) begin
-        if (|bad) begin errors++; if (errors < 8) $display("mismatch %b at %0t", bad, $time); end
-        if (in_valid && p.g[0].p.f.in_ready) wr++;
-        if (!p.g[0].p.f.in_ready) fulls++;
-        if (out_ready && p.g[0].p.f.out_valid) rd++;
+        if (bad) begin errors++; if (errors < 8) $display("mismatch %b at %0t", bad, $time); end
+        if (in_valid && a.g[0].p.f.in_ready) wr++;
+        if (!a.g[0].p.f.in_ready) fulls++;
+        if (out_ready && a.g[0].p.f.out_valid) rd++;
     end
     initial begin
         #40 reset = 0;
@@ -139,8 +137,6 @@ module sb;
     logic clk = 0, reset = 1, in_valid, sop, eop, out_ready; logic [@MAX_WIDTH_MINUS_ONE@:0] din; int phase = 0, settle = 8; int S = 8; initial void'($value$plusargs("S=%d", S));
     always #5 clk = !clk;
     for (genvar m = 0; m < 2; m++) begin : mode
-        one #(.W(@PERIPH_WIDTH@), .B(@PERIPH_BITS@), .S(@PERIPH_SYMBOLS@), .D(@PERIPH_DEPTH@), .C(@PERIPH_CHANNEL@), .E(@PERIPH_ERROR@), .PK(@PERIPH_PACKETS@), .F(@PERIPH_FILL@), .L(@PERIPH_LATENCY@), .SF(@PERIPH_STORE_FORWARD@), .R(@PERIPH_SYNC_RESET@), .M(m)) periph
-            (.clk, .reset, .in_valid, .sop, .eop, .out_ready, .din(din[@PERIPH_WIDTH_MINUS_ONE@:0]));
         one #(.W(@AXI_WIDTH@), .B(@AXI_BITS@), .S(@AXI_SYMBOLS@), .D(@AXI_DEPTH@), .C(@AXI_CHANNEL@), .E(@AXI_ERROR@), .PK(@AXI_PACKETS@), .F(@AXI_FILL@), .L(@AXI_LATENCY@), .SF(@AXI_STORE_FORWARD@), .R(@AXI_SYNC_RESET@), .M(m)) axi
             (.clk, .reset, .in_valid, .sop, .eop, .out_ready, .din(din[@AXI_WIDTH_MINUS_ONE@:0]));
     end
@@ -185,7 +181,7 @@ def ram_stub(text):
 def _shape_tokens(shapes):
     substitutions = {}
     widths = {}
-    for label, name in (("AXI", "f2sdram_write"), ("PERIPH", "memory_cdc_read")):
+    for label, name in (("AXI", "f2sdram_write"),):
         shape = shapes[name]
         width = int(shape["SYMBOLS_PER_BEAT"]) * int(shape["BITS_PER_SYMBOL"])
         widths[label] = width
@@ -230,13 +226,13 @@ def run(project, verilator, settle, work):
 
 
 def check(results, shapes=MODELED_SHAPES):
-    """One pair line and four model lines, traffic in each, no error, and the depth each was given."""
+    """One pair line and two model lines, traffic in each, no error, and the depth each was given."""
     pair = [dict(zip(line.split()[2::2], map(int, line.split()[3::2]))) for line in results if " pair " in line]
     model = [dict(zip(("W", "B", "S", "D", "C", "E", "PK", "F", "L", "SF", "R", "M"),
                       map(int, line.split()[3:27:2])),
                   **dict(zip(line.split()[26::2], map(int, line.split()[27::2]))))
              for line in results if " model " in line]
-    if len(pair) != 1 or len(model) != 4:
+    if len(pair) != 1 or len(model) != 2:
         raise ValueError("response FIFO simulation printed an unexpected summary")
     if pair[0]["errors"] or pair[0]["writes"] < 1000000 or pair[0]["full"] < 100000:
         raise ValueError("register and memory-block storage differ, or the run was not exercised")

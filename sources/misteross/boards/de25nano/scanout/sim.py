@@ -31,7 +31,7 @@ def run(case, top, rtl, bench, extra=(), shared=True, arguments=()):
 
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--case", choices=("frame-ack", "endpoint", "early-ack", "latency", "board", "guard", "session", "min-scanout", "all"), default="all")
+parser.add_argument("--case", choices=("frame-ack", "endpoint", "early-ack", "latency", "board", "guard", "session", "min-scanout", "min-session", "all"), default="all")
 parser.add_argument("--output-root", type=Path, default=ROOT,
                     help="private simulation build directory (default: normal ignored build/sim path)")
 args = parser.parse_args()
@@ -70,3 +70,12 @@ if args.case in ("session", "all"):
 if args.case in ("min-scanout", "all"):
     run("min-scanout", "fes_de25_min_scanout", [HERE / "fes_de25_min_scanout.v"], "min_scanout_tb.cpp",
         ("-GBUILD_ID=128'h0123456789abcdeffedcba9876543210",), shared=False)
+
+if args.case in ("min-session", "all"):
+    common = MISTEROSS / "cores/fes-common"
+    run("min-session", "fes_de25_min_session_display", [HERE / "fes_de25_min_session_display.v",
+        HERE / "fes_de25_min_scanout.v", common / "rtl/fes_display_cdc.v",
+        MISTEROSS / "boards/de25nano/shared-rtl/fes_menu_control.v"],
+        "min_session_tb.cpp",
+        ("-GPICTURE_LEFT=16'd160", "-GPICTURE_TOP=16'd0", "-GPICTURE_WIDTH=16'd960", "-GPICTURE_HEIGHT=16'd720",
+         "-I" + str(common / "generated")), shared=False)

@@ -180,9 +180,6 @@ FLP_486DX_CACHE_AREA = ('Area advisory: a small logical RAM alone in a physical 
 F2SDRAM_WRITE_RSP_FIFO = re.escape(
     'soc_inst|mm_interconnect_0|subsys_hps_f2sdram_adapter_axi4_sub_agent|write_rsp_fifo|'
     'my_altera_avalon_sc_fifo_wr|infer_mem_rtl_0|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM')
-MEM_CDC_RSP_FIFO = re.escape(
-    'soc_inst|subsys_periph|mm_interconnect_1|fes_mem_cdc_s0_agent_rsp_fifo|infer_mem_rtl_0|'
-    'auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM')
 TENSION = ('Placement advisory: registers in the machine netlist with many endpoints spread across the '
            'CPU. The named ones are fes_i386_cpu control registers (stall, drain, wait, reset and fault '
            'flags) and the machine reset; the others are auto-named machine-netlist registers. Every clock '
@@ -341,7 +338,6 @@ BASES = (
         '(?:' + S + r'[^|]+|' + E + r'window\|port[0-2]\|command_[a-z]+_rtl_\d+|' + E + r'arbiter\|unpack[12]\|[^ ]+|'
         + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|cmd_fifo|') + r'[^ ]+)(?:\|[^ ]+)?'), RAM),
     advisory('FLP-10000', 'f2sdram-write-rsp-fifo', 3, nodes(F2SDRAM_WRITE_RSP_FIFO), FLP_486DX_CACHE_AREA),
-    advisory('FLP-10000', 'mem-cdc-rsp-fifo', 3, nodes(MEM_CDC_RSP_FIFO), FLP_486DX_CACHE_AREA),
     CPU_CONTROL_TENSION,
     RETIMED_CONTROL_TENSION,
 )

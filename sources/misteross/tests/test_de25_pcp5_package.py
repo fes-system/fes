@@ -199,6 +199,7 @@ class Pcp5ProducerTests(unittest.TestCase):
         self.assertEqual(spec.CORE_ID, pcp5.MACHINE.core_id)
         self.assertTrue(spec.board.per_model_clocks(spec))
         self.assertTrue(spec.board.has_window(spec))
+        self.assertTrue(spec.board.minimal_scanout(spec))
 
     def test_record_selects_the_reviewed_policy(self):
         spec = pcp5.MACHINE.spec(ROOT)
