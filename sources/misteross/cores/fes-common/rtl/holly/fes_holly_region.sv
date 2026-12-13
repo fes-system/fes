@@ -107,14 +107,16 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     wire discarded;
     assign {vertex_twice,discarded} = shift_with_sticky({1'b1,batch_vertex_data[22:0],9'd0},vertex_shift);
     wire round_up = vertex_twice[0] && (discarded || vertex_twice[1]);
-    // Exponent 118 starts at exactly half of one grid unit.
-    wire [25:0] grid_units = vertex_exponent < 8'd118 ? 26'd0 :
-                             vertex_exponent == 8'd118 ? 26'(|batch_vertex_data[22:0]) :
-                             vertex_twice[26:1] + 26'(round_up);
-    wire signed [31:0] grid_coordinate = $signed({grid_units,6'd0});
+    // Exponent 118 starts at exactly half of one grid unit. Fold sign
+    // into the rounding carry so both signs need only one addition.
+    // For a negative magnitude m and increment r, -(m+r) = ~m + (1-r).
+    wire [25:0] grid_floor = vertex_exponent <= 8'd118 ? 26'd0 : vertex_twice[26:1];
+    wire grid_increment = vertex_exponent == 8'd118 ? |batch_vertex_data[22:0] :
+                          vertex_exponent > 8'd118 && round_up;
+    wire negative = batch_vertex_data[31];
+    wire [25:0] signed_grid = (grid_floor ^ {26{negative}}) + 26'(grid_increment ^ negative);
     wire signed [31:0] screen_coordinate = vertex_exponent >= 8'd144 ?
-        (batch_vertex_data[31] ? 32'sh80000000 : 32'sh7fffffc0) :
-        (batch_vertex_data[31] ? -grid_coordinate : grid_coordinate);
+        (negative ? 32'sh80000000 : 32'sh7fffffc0) : $signed({signed_grid,6'd0});
 `else
     // Within each consumer's unclamped range the shift fits five bits.
     // At screen E=112 the old shift of 32 rounded the magnitude to one.
@@ -583,7 +585,9 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     wire batch_hit_word = state == VERTEX && !mod_decode && batch_cached_valid && batch_allow_hit;
     wire batch_raw_word = state == VERTEX && !mod_decode && batch_raw && ready;
     wire batch_wait_lookup = state == VERTEX && !mod_decode && !batch_raw && !batch_cached_valid;
-    assign batch_vertex_data = batch_hit_word ? batch_cached_data : rdata;
+    // Raw refills and modifier vertices take the region word. A stalled
+    // batch hit keeps its cache data selected until the hazard clears.
+    assign batch_vertex_data = (batch_raw || mod_active) ? rdata : batch_cached_data;
     fes_holly_vertex_batch_payload batch_cache (
         .clk, .reset,
         .flush_request(start || !batch_line_available), .abort_batch(1'b0),
@@ -611,6 +615,10 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // These payloads retain history through all other states. Express the
     // enables independently of the state machine's transition muxes.
     wire vertex_word = batch_raw_word || batch_hit_word || (mod_decode && ready);
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        vertex_word |-> batch_vertex_data == (batch_hit_word ? batch_cached_data : rdata));
+`endif
 `ifdef FES_DE25_HOLLY_FP_DEPTH
     // Keep the submitted FP32 geometry until the raster accepts this triangle.
     // The clipping engine publishes screen coordinates in Q12.14 and depth in Q8.24.

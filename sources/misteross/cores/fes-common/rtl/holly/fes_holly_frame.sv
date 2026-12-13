@@ -209,6 +209,10 @@ module fes_holly_frame #(
                         (!scene_valid || bin_owner) && !bin_writing_line;
     wire request_region = region_active && !local_region && (lookup_known || !region_line_available);
     wire external_region = scene_valid && scene_ready && !bin_owner && !scene_cancelled && !aborting;
+    // The registered owner selects the data. A hit can retire alongside a
+    // bin transfer, but never while the external port belongs to the walker.
+    // Keep the address and hit comparison on the enable path only.
+    wire [31:0] region_word = (scene_valid && !bin_owner) ? scene_rdata : cached_word;
     fes_holly_region_line region_line (
         .clk, .reset(reset || isp_reset || !region_line_available),
         .fill(external_region && region_line_available), .fill_line(scene_address[21:4]),
@@ -421,7 +425,7 @@ module fes_holly_frame #(
         .full_color_range(active_full_range),
         .stride_32(pending_texture_stride),
         .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(external_region || local_region),
-        .rdata(local_region ? cached_word : scene_rdata),
+        .rdata(region_word),
         .batch_line_available(region_line_available), .batch_snoop(region_snoop),
         .batch_snoop_line(region_snoop_line), .batch_allow_hit(!aborting && !bin_writing_line),
         .shadow_roster_valid(shadow_frame),.shadow_scope_count,.shadow_lookup_en,.shadow_lookup_index,
@@ -687,6 +691,8 @@ module fes_holly_frame #(
 `ifdef VERILATOR
     assert property (@(posedge clk) disable iff (reset || isp_reset)
         frame_valid && !frame_ready |=> frame_valid && $stable({frame_x, frame_y, frame_color, frame_rgb}));
+    assert property (@(posedge clk) disable iff (reset)
+        (local_region || external_region) |-> region_word == (local_region ? cached_word : scene_rdata));
     // Soft reset cancels the consumer. An already published VRAM transaction
     // retains its owner, address and payload until the ordinary acknowledgement.
     assert property (@(posedge clk) disable iff (reset)
