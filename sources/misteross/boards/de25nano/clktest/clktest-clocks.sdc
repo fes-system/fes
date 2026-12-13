@@ -204,30 +204,34 @@ foreach {label source sink toggle launches_expected captures_minimum} {
     set_min_delay 0.000 -from $launches -to $captures
 }
 
-# Audio crossings and I2S pin constraints.
-set audio_sample [get_registers {fes_audio_inst|audio|held_sample[*]}]
-set audio_pcm [get_registers {fes_audio_inst|audio|pcm[*]}]
-if {[get_collection_size $audio_sample] == 0 || [get_collection_size $audio_sample] > 32 ||
-    [get_collection_size $audio_pcm] == 0 || [get_collection_size $audio_pcm] > 32} {
-    error "DE25 Clock Test PCM bundle endpoints changed"
-}
-set_net_delay -max 10.000 -from $audio_sample -to $audio_pcm
-set_data_delay 10.000 -from $audio_sample -to $audio_pcm
-set_max_skew 10.000 -from $audio_sample -to $audio_pcm
-set_max_delay 10.000 -from $audio_sample -to $audio_pcm
-set_min_delay 0.000 -from $audio_sample -to $audio_pcm
-foreach {label source head} {
-    pcm_request {fes_audio_inst|audio|request} {fes_audio_inst|audio|request_meta}
-    pcm_acknowledge {fes_audio_inst|audio|acknowledge} {fes_audio_inst|audio|ack_meta}
-    scanout_fault {fes_video_inst|fault} {fes_audio_inst|fault_sync[0]}
-    pcm_mute {fes_audio_inst|mute} {fes_audio_inst|audio|hold_meta}
-} {
-    set launches [get_registers $source]
-    set first_d [get_pins -compatibility_mode -nocase "${head}|d"]
-    if {[get_collection_size $launches] != 1 || [get_collection_size $first_d] != 1} {
-        error "DE25 Clock Test $label synchronizer endpoints changed"
+# Audio crossings and I2S pin constraints. clktest ties audio_sample to 16'sd0,
+# so synthesis folds constant-zero PCM datapath/sdata registers; guard their
+# collections while always checking the active I2S bit/word clock dividers.
+set audio_sample [get_registers -nowarn {fes_audio_inst|audio|held_sample[*]}]
+set audio_pcm [get_registers -nowarn {fes_audio_inst|audio|pcm[*]}]
+if {[get_collection_size $audio_sample] > 0 || [get_collection_size $audio_pcm] > 0} {
+    if {[get_collection_size $audio_sample] == 0 || [get_collection_size $audio_sample] > 32 ||
+        [get_collection_size $audio_pcm] == 0 || [get_collection_size $audio_pcm] > 32} {
+        error "DE25 Clock Test PCM bundle endpoints changed"
     }
-    set_false_path -from $launches -to $first_d
+    set_net_delay -max 10.000 -from $audio_sample -to $audio_pcm
+    set_data_delay 10.000 -from $audio_sample -to $audio_pcm
+    set_max_skew 10.000 -from $audio_sample -to $audio_pcm
+    set_max_delay 10.000 -from $audio_sample -to $audio_pcm
+    set_min_delay 0.000 -from $audio_sample -to $audio_pcm
+    foreach {label source head} {
+        pcm_request {fes_audio_inst|audio|request} {fes_audio_inst|audio|request_meta}
+        pcm_acknowledge {fes_audio_inst|audio|acknowledge} {fes_audio_inst|audio|ack_meta}
+        scanout_fault {fes_video_inst|fault} {fes_audio_inst|fault_sync[0]}
+        pcm_mute {fes_audio_inst|mute} {fes_audio_inst|audio|hold_meta}
+    } {
+        set launches [get_registers $source]
+        set first_d [get_pins -compatibility_mode -nocase "${head}|d"]
+        if {[get_collection_size $launches] != 1 || [get_collection_size $first_d] != 1} {
+            error "DE25 Clock Test $label synchronizer endpoints changed"
+        }
+        set_false_path -from $launches -to $first_d
+    }
 }
 foreach {label bit edges port} {
     bit_clock 1 {3 7 11} HDMI_SCLK
@@ -247,13 +251,14 @@ foreach {label bit edges port} {
         -source $divided_clock -divide_by 1 $target
 }
 set i2s_data [get_ports {HDMI_I2S}]
-set i2s_launch [get_registers {fes_audio_inst|audio|serializer|sdata}]
+set i2s_launch [get_registers -nowarn {fes_audio_inst|audio|serializer|sdata}]
 set i2s_lock [get_registers {fes_clktest_pll|pll1|clktest_pll1|tennm_ph2_iopll~pll_ctrl_reg}]
-if {[get_collection_size $i2s_data] != 1 || [get_collection_size $i2s_launch] != 1 ||
-    [get_collection_size $i2s_lock] != 1} {
-    error "DE25 Clock Test I2S data endpoints changed"
+if {[get_collection_size $i2s_launch] == 1} {
+    if {[get_collection_size $i2s_data] != 1 || [get_collection_size $i2s_lock] != 1} {
+        error "DE25 Clock Test I2S data endpoints changed"
+    }
+    set_output_delay -clock de25_i2s_bit_clock_output -max 2.000 $i2s_data
+    set_output_delay -clock de25_i2s_bit_clock_output -min -2.000 $i2s_data
+    set_false_path -hold -from $i2s_launch -to $i2s_data
+    set_false_path -from $i2s_lock -to $i2s_data
 }
-set_output_delay -clock de25_i2s_bit_clock_output -max 2.000 $i2s_data
-set_output_delay -clock de25_i2s_bit_clock_output -min -2.000 $i2s_data
-set_false_path -hold -from $i2s_launch -to $i2s_data
-set_false_path -from $i2s_lock -to $i2s_data
