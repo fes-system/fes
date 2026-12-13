@@ -56,6 +56,9 @@ void dos_helpers(Oracle &ref,Memory &bus) {
         h.code.insert(h.code.end(),{0x26,0x67,0x66,0xa3,0x34,0,0,0});
         mov32(h.code,REG_EAX,0);
         h.code.insert(h.code.end(),{0x26,0x67,0x66,0xa1,0x34,0,0,0});
+        mov32(h.code,REG_EBX,0x220);
+        h.code.insert(h.code.end(),{0x26,0x67,0x66,0x89,0x5b,0x06});
+        h.code.insert(h.code.end(),{0x26,0x67,0x66,0x8b,0x43,0x06});
         h.initial_memory={{0x30034,little(0x9fe5b653,4)}};
         run(h);
     }

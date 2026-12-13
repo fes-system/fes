@@ -8,7 +8,7 @@ package pcp5_scalar_decode;
             alu_group, group_incdec, divide, imm_test, unary_group, binary_test, cpuid, memory_bts,
             bit_imm, bit_register, memory_alu, double_shift, imul_two, setcc, ext_ptr, ext_move,
             multiply_one, multiply_imm, multiply, machine_status, simple_ea, store_selector,
-            load_selector_mem, selector_memory, mov_imm, mov_moffs, pm_mov, staged_mov;
+            load_selector_mem, selector_memory, mov_imm, mov_moffs, checked_mov, staged_mov;
         logic [2:0] seg_id, prefix_count, rm, field, addr_rm;
         logic [127:0] bytes;
         logic [7:0] op, mr, after_mr, string_op, post_segment, addr_mr;
@@ -127,11 +127,11 @@ package pcp5_scalar_decode;
         h.selector_memory = h.store_selector || h.load_selector_mem;
         h.mov_imm = h.op==8'hc6 || h.op==8'hc7;
         h.mov_moffs = h.op[7:2]==6'b101000;
-        // Absolute accumulator MOVs can also carry a 32-bit offset in real mode.
-        h.pm_mov = (h.mov_moffs && (pe || h.address_prefix)) ||
-                   (pe && h.mr[7:6]!=3 && (h.op[7:2]==6'b100010 || h.mov_imm || h.selector_memory));
+        // A real-mode address-size override uses the same checked EA path.
+        h.checked_mov = (pe || h.address_prefix) && (h.mov_moffs ||
+                         (h.mr[7:6]!=3 && (h.op[7:2]==6'b100010 || h.mov_imm || h.selector_memory)));
         // A second address register or a segment override uses the registered EA.
-        h.staged_mov = h.pm_mov || (!code32 && !pe && (h.selector_memory || (h.mov_moffs && h.has_seg) ||
+        h.staged_mov = h.checked_mov || (!code32 && !pe && (h.selector_memory || (h.mov_moffs && h.has_seg) ||
                     ((h.op[7:2]==6'b100010 || h.mov_imm) && h.mr[7:6]!=3 && (!h.simple_ea || h.has_seg))));
         ea_reg = (h.addr_rm==4) ? 6 : (h.addr_rm==5) ? 7 : (h.addr_rm==6) ? 5 : 3;
 
@@ -600,7 +600,7 @@ module pcp5_boot16 (
         multiply_one = run_header.multiply_one, multiply_imm = run_header.multiply_imm,
         multiply = run_header.multiply, store_selector = run_header.store_selector,
         load_selector_mem = run_header.load_selector_mem, selector_memory = run_header.selector_memory,
-        mov_imm = run_header.mov_imm, mov_moffs = run_header.mov_moffs, pm_mov = run_header.pm_mov;
+        mov_imm = run_header.mov_imm, mov_moffs = run_header.mov_moffs, checked_mov = run_header.checked_mov;
     wire [2:0] seg_id = run_header.seg_id, prefix_count = run_header.prefix_count, rm = run_header.rm,
         field = run_header.field;
     wire [127:0] bytes = run_header.bytes;
@@ -777,7 +777,7 @@ module pcp5_boot16 (
     // Its ring-0 IRET helper loads DS:ESI with LDS through 32-bit addressing.
     // 0F-prefixed LSS/LFS/LGS keep 16-bit addressing only.
     wire protected_pointer=cr0[0] && (op==8'hc4 || op==8'hc5);
-    wire pm_operand=protected_far_operand || protected_extend || pm_mov || pm_alu || protected_shift || checked_xchg || protected_pointer ||
+    wire pm_operand=protected_far_operand || protected_extend || checked_mov || pm_alu || protected_shift || checked_xchg || protected_pointer ||
                     memory_bts || protected_push_mem32 || protected_near || protected_multiply || protected_divisor;
     wire ea32=(pm_operand || lea) && (code32 ^ address_prefix);
     // Two-byte opcodes place ModR/M and any SIB/displacement one byte later.
@@ -2048,7 +2048,7 @@ module pcp5_boot16 (
                         mem_has_index<=sib && operand_encoding[21:19]!=4; mem_index_reg<=operand_encoding[21:19]; mem_scale<=operand_encoding[23:22];
                         mem_disp32<=mov_moffs ? bytes[39:8] : disp32_len==4 ? ea32_displacement :
                                    disp32_len==1 ? {{24{ea32_displacement[7]}},ea32_displacement[7:0]} : 32'd0;
-                        mem_store<=pm_mov ? (store_selector || mov_imm || (!load_selector_mem && (mov_moffs ? op[1] : !op[1]))) : memory_bts || alu_store || memory_shift || (memory_stack && group_pop) || memory_xchg;
+                        mem_store<=checked_mov ? (store_selector || mov_imm || (!load_selector_mem && (mov_moffs ? op[1] : !op[1]))) : memory_bts || alu_store || memory_shift || (memory_stack && group_pop) || memory_xchg;
                         case (staged_segment)
                             0: mem_alu_segment<=es_base;
                             1: mem_alu_segment<=cs_base;
