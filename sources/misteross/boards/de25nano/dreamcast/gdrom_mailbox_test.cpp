@@ -926,7 +926,7 @@ public:
         maple_request(0x00002001, true, 1);
         assert(!dut_.maple_rx_valid);
         maple_request(0x00002001, true);
-        assert(maple_reply(false) == 0x1c002005);
+        assert(maple_reply(false) == 0x1c200005);
         assert(maple_reply(false) == 0x01000000);
         assert(maple_reply(false) == 0xfe060f00);
         assert(maple_reply(false) == 0 && maple_reply(false) == 0);
@@ -941,7 +941,7 @@ public:
         maple_request(0x01002009, false);
         assert(!dut_.maple_rx_valid);
         maple_request(0x01000000, true);
-        assert(maple_reply(false) == 0x03002008);
+        assert(maple_reply(false) == 0x03200008);
         assert(read(0x3c) == 0x00800080);
         write(0x3c, 0);
         assert(maple_reply(false) == 0x01000000);
@@ -953,7 +953,7 @@ public:
         dut_.maple_cancel = 0;
         maple_request(0x01002009, false);
         maple_request(0x01000000, true);
-        assert(maple_reply(false) == 0x03002008);
+        assert(maple_reply(false) == 0x03200008);
         assert(maple_reply(false) == 0x01000000);
         assert(maple_reply(false) == 0x0000ffff);
         assert(maple_reply(true) == 0x80808080);

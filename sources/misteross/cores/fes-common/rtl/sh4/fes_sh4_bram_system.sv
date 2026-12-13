@@ -282,7 +282,7 @@ module fes_sh4_bram_system #(
     );
 
     fes_dreamcast_maple maple (
-        .clk, .reset, .peripheral_tick(EXTERNAL_MEMORY ? peripheral_tick : 1'b1), .vblank(holly_normal_event[3] || pvr_irq_vblank_in),
+        .clk, .reset, .peripheral_tick(EXTERNAL_MEMORY ? peripheral_tick : 1'b1), .vblank(holly_normal_event[4] || pvr_irq_vblank_out),
         .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
         .reg_selected(maple_selected), .reg_rvalid(maple_rvalid), .reg_rdata(maple_rdata),
         .complete(maple_complete), .address_error(maple_address_error), .overrun(maple_overrun),

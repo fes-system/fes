@@ -40,7 +40,8 @@ module fes_dreamcast_menu_controller (
 
         rx_data = 0;
         case (reply_index)
-            1: rx_data = {3'b0, reply_words, 16'h0020, reply_code};
+            // Reply from controller A (0x20) to host (0x00).
+            1: rx_data = {3'b0, reply_words, 16'h2000, reply_code};
             2: rx_data = CONTROLLER_FUNCTION;
             3: rx_data = reply_code == 8 ? {16'b0, ~last_buttons} : 32'hfe060f00;
             // Unsigned Maple axes are low X, then Y. The HPS uses signed

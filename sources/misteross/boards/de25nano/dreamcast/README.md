@@ -672,6 +672,9 @@ the simulated output pins after reset.
 ### Diagnostic menu input
 
 The managed GD-ROM wrapper exposes a single Maple controller on port A.
+Its replies address the host (0x00) and identify the controller (0x20)
+as the sender. The [Maple command and reply layouts](https://segaretro.org/images/7/78/DreamcastDevBoxSystemArchitecture.pdf#page=249)
+put the destination byte first in both directions.
 It consumes transmit frames for the disconnected ports and leaves them to
 time out normally. A full 32-bit HPS write to `0x2001043c` sets active-high
 buttons in bits 15–0, signed main-stick X in bits 23–16 and signed Y in

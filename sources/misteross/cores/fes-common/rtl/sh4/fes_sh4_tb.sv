@@ -3674,7 +3674,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
             emit('h20, 'h1804);     // SB_MDTSEL
             emit('h22, 'he001);
             emit('h24, 'h1805);     // SB_MDEN
-            emit('h26, kind == 1 ? 16'h0009 : 16'h1806); // SB_MDST or VBlank
+            emit('h26, 'h1806);     // SB_MDST must be ignored in hardware mode
             emit('h28, 'h5986);     // Poll SB_MDST
             emit('h2a, 'h2998);
             emit('h2c, 'h8bfc);     // BF 0x28
@@ -3717,8 +3717,12 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
             if (kind == 1) begin
                 wait (bram_retired && bram_retired_pc == 'h26);
                 @(negedge clk);
-                holly_normal_event[3] = 1;
+                holly_normal_event[3] = 1; // IN cannot start Maple.
                 @(negedge clk);
+                assert (!bram.maple.trigger_pending && !bram.maple_ddt_valid);
+                holly_normal_event = 22'h10; // OUT
+                @(negedge clk);
+                assert (bram.maple.trigger_pending);
                 holly_normal_event = 0;
             end
             if (kind < 2) begin
@@ -3754,7 +3758,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
             assert (bram_fault == 0 && !maple_tx_valid &&
                     bram.system_cpu.cpu.gpr[10] == (kind == 0 ? 'h8765_4321 : kind == 1 ? '1 : 'h0020_8000) &&
                     bram.system_cpu.cpu.gpr[11] == (kind == 0 ? 'h8765_4322 : 'h0020_8001) &&
-                    bram.system_cpu.cpu.gpr[12] == (kind == 0 ? 'h1000 : kind == 1 ? 'h1008 : 'h100) &&
+                    bram.system_cpu.cpu.gpr[12] == (kind == 0 ? 'h1000 : kind == 1 ? 'h1018 : 'h100) &&
                     bram.system_cpu.cpu.gpr[13] == 0)
                 else $fatal(1, "Maple guest %d response %h %h interrupt %h", kind,
                             bram.system_cpu.cpu.gpr[10], bram.system_cpu.cpu.gpr[11], bram.system_cpu.cpu.gpr[12]);
@@ -4616,6 +4620,8 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         pvr_reference_tick = 1;
         for (int tick = 1; tick <= 32; tick++) begin
             @(negedge clk);
+            // The internal Maple trigger follows OUT at line 0, not IN at line 2.
+            assert (bram.maple.vblank == (tick == 32));
             assert (pvr_pixel_tick && !pvr_field_number &&
                     pvr_raster_x == 10'(tick % 8) && pvr_raster_y == 10'((tick / 8) % 4) &&
                     pvr_hblank == (tick % 8 >= 6 || tick % 8 == 0) && pvr_vblank == ((tick / 8) % 4 >= 2))
