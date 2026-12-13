@@ -607,7 +607,13 @@ generator advances on a 27 MHz reference enable and uses FB_R_CTRL to select
 the full or divided pixel rate. Programmable line and field totals, wrapped
 blanking windows, and sync widths drive SPG_STATUS and the scan outputs.
 Bit 13 reports the vertical sync pulse. Bit 11 reports horizontal or vertical
-blanking.
+blanking. The programmed FB_R_SOF registers read back independently of
+FB_C_SOF. The latter and the scanout port keep the base chosen for the
+current field. A field rollover takes the already committed address for
+the incoming field. The initial scan starts with field 1. See the Sega
+[framebuffer read registers](https://segaretro.org/images/7/78/DreamcastDevBoxSystemArchitecture.pdf#page=344)
+and [current address](https://segaretro.org/images/7/78/DreamcastDevBoxSystemArchitecture.pdf#page=361).
+
 The generator raises Holly's three blanking events and supplies VBlank-in to
 Maple. Framebuffer and video-output settings are available for a scanout
 backend. External genlock and pixel rendering remain board integration work.

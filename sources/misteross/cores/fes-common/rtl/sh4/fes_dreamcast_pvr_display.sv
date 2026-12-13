@@ -27,7 +27,7 @@ module fes_dreamcast_pvr_display (
     logic [7:0] reg_slot, write_slot;
     logic write_pending, divide_phase, pixel_enable;
     logic [31:0] write_data, spg_width, fb_burst_control;
-    logic [21:0] framebuffer_start1, framebuffer_start2;
+    logic [21:0] framebuffer_start1, framebuffer_start2, current_start;
     logic [9:0] video_start1, video_start2, h_total, v_total, hblank_start, hblank_end, vblank_start, vblank_end;
     logic [9:0] h_irq_pixel, h_irq_line, v_irq_in, v_irq_out, h_irq_countdown, next_line;
     logic [9:0] spg_control;
@@ -52,7 +52,9 @@ module fes_dreamcast_pvr_display (
     assign sync_v = raster_y < {6'b0, spg_width[11:8]};
     assign hsync = sync_h == video_control[0];
     assign vsync = sync_v == video_control[1];
-    assign fb_read_address = {field_number ? framebuffer_start2 : framebuffer_start1, 2'b0};
+    // FB_R_SOF holds the programmed bases. FB_C_SOF and scanout keep
+    // the base selected at the start of the field, even during blanking.
+    assign fb_read_address = {current_start, 2'b0};
     assign video_start_y = field_number ? video_start2 : video_start1;
 
     assign scan_restart = write_pending && (write_slot == SPG_LOAD || write_slot == SPG_CONTROL ||
@@ -62,6 +64,7 @@ module fes_dreamcast_pvr_display (
     // Interlaced fields count half-lines. Horizontal timing still runs
     // through a full line, including across the half-line field boundary.
     assign next_scanline = h_wrap || (spg_control[4] && raster_x == {1'b0, h_total[9:1]});
+    wire following_field = spg_control[5] || (spg_control[4] && !field_number);
     assign next_field = raster_y >= v_total;
     assign next_line = next_field ? 10'b0 : raster_y + 10'd1;
     assign irq_h_line_selected = h_irq_mode == 2 || (h_irq_mode == 0 && raster_y == h_irq_line) ||
@@ -161,6 +164,7 @@ module fes_dreamcast_pvr_display (
             raster_x <= 0;
             raster_y <= 0;
             field_number <= 0;
+            current_start <= reset ? 22'b0 : framebuffer_start1;
             h_irq_countdown <= 0;
         end else begin
             if (reference_tick)
@@ -176,8 +180,10 @@ module fes_dreamcast_pvr_display (
                     h_irq_countdown <= next_field ? 10'b0 :
                                        h_irq_countdown != 0 ? h_irq_countdown - 10'd1 :
                                        h_irq_line != 0 ? h_irq_line - 10'd1 : 10'b0;
-                    if (next_field)
-                        field_number <= spg_control[5] || (spg_control[4] && !field_number);
+                    if (next_field) begin
+                        field_number <= following_field;
+                        current_start <= following_field ? framebuffer_start2 : framebuffer_start1;
+                    end
                 end
             end
         end
