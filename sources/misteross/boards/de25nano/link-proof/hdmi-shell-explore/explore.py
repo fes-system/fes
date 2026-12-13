@@ -200,9 +200,9 @@ def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: d
     # Note: scanout.prepare uses git show(revision:...) when revision is given; fall back to working tree only if dirty without package_build_id
     scanout_out = output / "scanout-base"
     if revision is not None:
-        scanout_out, _, hps, _ = scanout.prepare(vendor_archive, scanout_out, revision=revision, hps_first=True, linux_dma=True, package_build_id=build_id, window=ddr_bridge)
+        scanout_out, _, hps, _ = scanout.prepare(vendor_archive, scanout_out, revision=revision, hps_first=True, linux_dma=True, package_build_id=build_id, window=ddr_bridge, minimal_scanout=True)
     else:
-        scanout_out, _, hps, _ = scanout.prepare(vendor_archive, scanout_out, revision=None, hps_first=True, linux_dma=True, window=ddr_bridge)
+        scanout_out, _, hps, _ = scanout.prepare(vendor_archive, scanout_out, revision=None, hps_first=True, linux_dma=True, window=ddr_bridge, minimal_scanout=True)
 
     project = scanout_out / "combined/hps/project"
     local = project / "fes_link"
@@ -508,10 +508,7 @@ endmodule
     run([str(tools["quartus_ipgenerate"]), "--generate_project_ip_files", "--synthesis=verilog", PROJECT],
         project, project / "explore-ip-gen.log")
     if revision is not None:
-        scanout.write_vendor_reset_timing(project.parent)
-        reset_helper = load(project / "fes_mailbox/shared_resets.py", "explore_shared_resets")
-        reset_helper.ORIGINAL_SHA256[reset_helper.PARENT] = sha((project / reset_helper.PARENT).read_bytes())
-        reset_helper.apply(project.parent)
+        scanout.write_vendor_reset_timing(project.parent, minimal_scanout=True)
     return project, {"build_id": build_id, "revision": head_rev, "dirty": bool(dirty)}
 
 
