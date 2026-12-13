@@ -1708,7 +1708,7 @@ lockstep under a preset and fails on any architectural difference from max.
 ## Synthesis notes
 
 The i386 RTL has its own toolchain lock, [`toolchain.lock`](toolchain.lock)
-here: the DeanoC Yosys fork at `d273c1cb` (yosys#81), with nextpnr `bd7a1c0d`
+here: the DeanoC Yosys fork at `a4f4f071` (single pin, bumped from `d273c1cb` / yosys#81; gcc-14/g++-14), with nextpnr `bd7a1c0d`
 and Mistral `8fcc4cb4`. It is the pc386 lock's Yosys pin, so lockstep, the
 Quartus spikes and the pc386 seal read the CPU with one Yosys (#1581 D2, S4,
 [record](../../../../../../docs/validation/2026-11-10-1581-d2-yosys-lock/README.md)).

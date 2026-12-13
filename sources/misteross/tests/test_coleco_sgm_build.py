@@ -481,7 +481,7 @@ class NativeSessionDisplayTest(unittest.TestCase):
         self.assertNotIn("fes.video.session-display", plain_ids)
 
     def test_plane_products_are_three_unsigned_display_products(self):
-        # Coleco's Yosys 5391eeb1 predates A_SIGNED/B_SIGNED on MISTRAL_MUL.
+        # Yosys before DeanoC/yosys#25 (5391eeb1) writes no A_SIGNED/B_SIGNED.
         unsigned = {"type": "MISTRAL_MUL9X9", "parameters": {}}
         def graph(cells):
             return {"modules": {"top": {"cells": cells}}}
@@ -501,7 +501,7 @@ class NativeSessionDisplayTest(unittest.TestCase):
 
     def test_native_plane_sign_mode_matches_the_registered_lock_yosys(self):
         # Yosys before DeanoC/yosys#25 writes no A_SIGNED/B_SIGNED on
-        # MISTRAL_MUL; 3a5accbd (#25) and later, d273c1cb included, write
+        # MISTRAL_MUL; 3a5accbd (#25) and later, a4f4f071 included, write
         # both. The registered native shell must check its plane in the mode
         # its own lock's Yosys emits, or it fails only after a GPU route.
         unsigned_only_yosys = {"5391eeb1e91b38a3d0e96d04f24cf921743c9c78"}
