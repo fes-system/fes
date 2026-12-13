@@ -222,12 +222,16 @@ foreach {label source sink toggle launches_expected captures_minimum} {
     set_max_delay 10.000 -from $launches -to $captures
     set_min_delay 0.000 -from $launches -to $captures
 }
-foreach {label launch_pat capture_pat width} {
-    hvio_init_shadow {fes_clktest_pll|dps_hvio|init_shadow_word[*]} {init_shadow_sys[*]} 32
-    hvio_init_rd_raw {fes_clktest_pll|dps_hvio|init_rd_raw[*]} {init_rd_raw_sys[*]} 80
-} {
-    set launches [get_registers $launch_pat]
-    set captures [get_registers "${base}|${capture_pat}"]
+set rd_launch_pats {}
+set rd_capture_pats {}
+for {set i 0} {$i < 40} {incr i} {
+    lappend rd_launch_pats [format {fes_clktest_pll|dps_hvio|init_rd_raw[%d]} $i]
+    lappend rd_capture_pats [format {%s|init_rd_raw_sys[%d]} $base $i]
+}
+foreach {label launches captures width} [list \
+    hvio_init_shadow [get_registers {fes_clktest_pll|dps_hvio|init_shadow_word[*]}] [get_registers "${base}|init_shadow_sys[*]"] 32 \
+    hvio_init_rd_raw [get_registers $rd_launch_pats] [get_registers $rd_capture_pats] 40 \
+] {
     if {[get_collection_size $launches] != $width ||
         [get_collection_size $captures] != $width} {
         error "DE25 Clock Test held $label bundle endpoints changed"
