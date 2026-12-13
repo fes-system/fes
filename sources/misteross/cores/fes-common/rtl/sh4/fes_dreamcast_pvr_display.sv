@@ -48,7 +48,8 @@ module fes_dreamcast_pvr_display (
                                            SPG_STATUS, FB_BURSTCTRL, FB_C_SOF};
     assign hblank = active_window(raster_x, hblank_start, hblank_end);
     assign vblank = active_window(raster_y, vblank_start, vblank_end);
-    assign sync_h = raster_x < {3'b0, spg_width[6:0]};
+    // SPG_WIDTH encodes horizontal clocks minus one and vertical lines directly.
+    assign sync_h = raster_x <= {3'b0, spg_width[6:0]};
     assign sync_v = raster_y < {6'b0, spg_width[11:8]};
     assign hsync = sync_h == video_control[0];
     assign vsync = sync_v == video_control[1];

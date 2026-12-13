@@ -70,10 +70,12 @@ int main() {
     for (unsigned step = 0; step < 2 * 858 * 525; ++step) {
         const unsigned line = display.raster_y;
         const bool sync = line < 6;
+        const bool horizontal_sync = display.raster_x < 64; // SPG_WIDTH.hswidth = 0x3f
         const bool blank = display.hblank || display.vblank;
         tick();
         assert(display.reg_rvalid && (display.reg_rdata & 1023) == line);
         assert(bool(display.reg_rdata & (1 << 11)) == blank);
+        assert(bool(display.reg_rdata & (1 << 12)) == horizontal_sync);
         assert(bool(display.reg_rdata & (1 << 13)) == sync);
         if (step) {
             rising += sync && !previous_sync;
@@ -155,6 +157,21 @@ int main() {
     current(1, 0x0016a500);
     advance(40);
     current(1, 0x0056a500);
+
+    // Check both ends of the encoded width range with the full pixel clock.
+    write(0x0d0, 0);
+    write(0x0d8, 0x000300ff);
+    write(0x0e8, 1); // Active-high horizontal sync.
+    const auto check_horizontal = [&](unsigned clocks) {
+        write(0x0e0, (1 << 8) | (clocks - 1));
+        for (unsigned x = 0; x < 256; ++x) {
+            assert(display.raster_x == x && display.hsync == (x < clocks));
+            assert(bool(read(0x10c) & (1 << 12)) == (x < clocks));
+            advance(1);
+        }
+    };
+    check_horizontal(1);
+    check_horizontal(128);
     display.reset = 1;
     tick();
     assert(display.fb_read_address == 0 && !display.field_number);
