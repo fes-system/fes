@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Board-top wrapper for DE25-Nano clocktest dual fractional-clock synthesis:
+// - clktest_pll1 (CLOCK1_50 = 50 MHz, N=5, M=102, VCO=1020 MHz, HVIO reconfig):
+//     outclk_0 (C0=20): 51.000000 MHz (machine_clk + core_avl_clk)
+//     outclk_1 (C1=83): 12.289157 MHz (unpulled +94.13 ppm baseline + audio master)
+//     outclk_2 (C2=5): 204.000000 MHz (intermediate cascade clock)
+//     outclk_3 (C3=83): 12.289157 MHz pulled to 12.288000 MHz via HVIO DPS (5/332)
+// - clktest_pll2 (refclk=204 MHz, N=17, M=128, VCO=1536 MHz, permit_cal):
+//     outclk_0 (C0=125): 12.288000 MHz (0.0000 ppm cascaded integer IOPLL output)
+module fes_de25_clktest_pll_wrap #(
+    parameter integer C_DIV              = 83,
+    parameter integer COUNTER_INDEX      = 3,
+    parameter integer LOCK_SETTLE_CYCLES = 64,
+    parameter integer CAL_SETTLE_CYCLES  = 64,
+    parameter [31:0]  STEP_NUM           = 32'd5,
+    parameter [31:0]  STEP_DEN           = 32'd332,
+    parameter         STEP_UPDN          = 1'b0
+) (
+    input  wire refclk,
+    input  wire rst_n,
+    input  wire dps_enable,
+    output wire machine_clk,
+    output wire machine_audio_clk,
+    output wire machine_pll_locked,
+    output wire base_clk,
+    output wire cascade_clk,
+    output wire dps_clk,
+    output reg  cascade_locked_reg = 1'b0,
+    output reg  hvio_init_done_reg = 1'b0,
+    output reg  dps_overrun_reg = 1'b0,
+    output reg  dps_step_toggle = 1'b0
+);
+    wire pll1_rst, pll2_permit_cal, pll2_rst;
+    wire pll1_locked, pll2_locked, cascade_locked;
+    wire mid_clk;
+
+    wire [8:0] avl_address;
+    wire       avl_read, avl_write;
+    wire [7:0] avl_writedata, avl_readdata;
+
+    clktest_pll1 pll1 (
+        .refclk             (refclk),
+        .rst                (pll1_rst),
+        .locked             (pll1_locked),
+        .core_avl_address   (avl_address),
+        .core_avl_clk       (machine_clk),
+        .core_avl_read      (avl_read),
+        .core_avl_readdata  (avl_readdata),
+        .core_avl_write     (avl_write),
+        .core_avl_writedata (avl_writedata),
+        .outclk_0           (machine_clk),
+        .outclk_1           (base_clk),
+        .outclk_2           (mid_clk),
+        .outclk_3           (dps_clk)
+    );
+
+    assign machine_audio_clk  = base_clk;
+    assign machine_pll_locked = pll1_locked;
+
+    fes_clock_cascade_ctrl #(
+        .LOCK_SETTLE_CYCLES(LOCK_SETTLE_CYCLES),
+        .CAL_SETTLE_CYCLES (CAL_SETTLE_CYCLES)
+    ) cascade_ctrl (
+        .ref_clk         (refclk),
+        .rst_n           (rst_n),
+        .pll1_locked     (pll1_locked),
+        .pll2_locked     (pll2_locked),
+        .pll1_rst        (pll1_rst),
+        .pll2_permit_cal (pll2_permit_cal),
+        .pll2_rst        (pll2_rst),
+        .cascade_locked  (cascade_locked),
+        .lock_loss_count ()
+    );
+
+    clktest_pll2 pll2 (
+        .refclk     (mid_clk),
+        .rst        (pll2_rst),
+        .permit_cal (pll2_permit_cal),
+        .locked     (pll2_locked),
+        .outclk_0   (cascade_clk)
+    );
+
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg [1:0] dps_rst_sync = 2'b00;
+    always @(posedge machine_clk or negedge rst_n) begin
+        if (!rst_n) dps_rst_sync <= 2'b00;
+        else        dps_rst_sync <= {dps_rst_sync[0], 1'b1};
+    end
+    wire dps_rst_n = dps_rst_sync[1];
+
+    wire       step_req, step_updn, step_ack, hvio_init_done, dps_overrun;
+    wire [2:0] phase_mux;
+    wire [7:0] counter_preset;
+
+    fes_dps_frac_stepper #(
+        .C_DIV(C_DIV),
+        .INIT_PHASE_MUX(3'd0),
+        .INIT_COUNTER_PRESET(8'd1)
+    ) dps_stepper (
+        .clk            (machine_clk),
+        .rst_n          (dps_rst_n),
+        .enable         (dps_enable && hvio_init_done),
+        .updn           (STEP_UPDN),
+        .step_num       (STEP_NUM),
+        .step_den       (STEP_DEN),
+        .step_req       (step_req),
+        .step_updn      (step_updn),
+        .phase_mux      (phase_mux),
+        .counter_preset (counter_preset),
+        .step_ack       (step_ack),
+        .step_count     (),
+        .overrun        (dps_overrun)
+    );
+
+    fes_dps_hvio_avl #(
+        .COUNTER_INDEX(COUNTER_INDEX),
+        .PRODUCTION_WORD_ADDR(1'b1)
+    ) dps_hvio (
+        .clk                (machine_clk),
+        .rst_n              (dps_rst_n),
+        .pll_locked         (pll1_locked),
+        .step_req           (step_req),
+        .phase_mux          (phase_mux),
+        .counter_preset     (counter_preset),
+        .step_ack           (step_ack),
+        .init_done          (hvio_init_done),
+        .busy               (),
+        .shadow_word        (),
+        .core_avl_address   (avl_address),
+        .core_avl_read      (avl_read),
+        .core_avl_write     (avl_write),
+        .core_avl_writedata (avl_writedata),
+        .core_avl_readdata  (avl_readdata)
+    );
+
+    // Explicit registered CDC launch sources for clk_sys observers.
+    always @(posedge refclk)
+        cascade_locked_reg <= cascade_locked;
+
+    always @(posedge machine_clk or negedge dps_rst_n) begin
+        if (!dps_rst_n) begin
+            hvio_init_done_reg <= 1'b0;
+            dps_overrun_reg    <= 1'b0;
+            dps_step_toggle    <= 1'b0;
+        end else begin
+            hvio_init_done_reg <= hvio_init_done;
+            dps_overrun_reg    <= dps_overrun;
+            if (step_ack)
+                dps_step_toggle <= ~dps_step_toggle;
+        end
+    end
+endmodule

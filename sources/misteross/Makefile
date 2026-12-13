@@ -255,10 +255,18 @@ sim-fes-sdram-smoke:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_sdram.py --tier smoke --verilator "$(VERILATOR)"
 
-.PHONY: sim-fes-de25-ramtest
+.PHONY: sim-fes-de25-ramtest sim-fes-de25-clktest sim-fes-clock
 sim-fes-de25-ramtest:
 	$(require_local_sim)
 	$(PYTHON) boards/de25nano/ramtest_managed/sim.py
+
+sim-fes-de25-clktest:
+	$(require_local_sim)
+	$(PYTHON) boards/de25nano/clktest/sim.py
+
+sim-fes-clock:
+	$(require_local_sim)
+	$(PYTHON) scripts/sim_fes_clock.py --verilator "$(VERILATOR)"
 
 build-fes-ramtest-100:
 	$(FES_SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_ramtest.py $(if $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE),--cache-root "$(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)",)$(if $(strip $(GPU_ROUTER)), --gpu-router "$(GPU_ROUTER)",)

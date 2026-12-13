@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Agilex 5 HVIO I/O PLL Avalon-MM Dynamic Phase Shift (DPS) controller.
+//
+// Targets the direct HVIO core_avl_* interface enabled by gui_en_hvio_reconf=true.
+// Uses production 32-bit word addressing (byte_offset >> 2) by default and
+// honors Agilex 5's fixed 5-cycle preamble / 5-cycle data / 5-cycle idle framing:
+//   1. Wait for pll_locked (2-FF synced).
+//   2. Write 32'h0000_0001 to ENABLE_RW (byte 0x10 -> word 0x04).
+//   3. Read C_k (byte 0x5C + 4*COUNTER_INDEX -> word 0x17 + COUNTER_INDEX) once
+//      to cache reserved/divider bits in shadow_word[31:0].
+//   4. On each step_req, splice ONLY Phase Mux Preset [21:19] and Counter Preset
+//      [18:11] into shadow_word and write back to C_k (no reset or recalibration).
+module fes_dps_hvio_avl #(
+    parameter integer COUNTER_INDEX        = 3,
+    parameter         PRODUCTION_WORD_ADDR = 1'b1,
+    parameter integer PREAMBLE_CYCLES      = 5,
+    parameter integer IDLE_CYCLES          = 5
+) (
+    input  wire        clk,
+    input  wire        rst_n,
+    input  wire        pll_locked,
+    input  wire        step_req,
+    input  wire [2:0]  phase_mux,
+    input  wire [7:0]  counter_preset,
+    output reg         step_ack,
+    output reg         init_done,
+    output wire        busy,
+    output reg  [31:0] shadow_word,
+    output reg  [8:0]  core_avl_address,
+    output reg         core_avl_read,
+    output reg         core_avl_write,
+    output reg  [7:0]  core_avl_writedata,
+    input  wire [7:0]  core_avl_readdata
+);
+    localparam [8:0] BYTE_ENABLE_RW = 9'h010;
+    localparam [8:0] BYTE_CK        = 9'h05C + (COUNTER_INDEX[8:0] << 2);
+    localparam [8:0] ADDR_ENABLE_RW = PRODUCTION_WORD_ADDR ? (BYTE_ENABLE_RW >> 2) : BYTE_ENABLE_RW;
+    localparam [8:0] ADDR_CK        = PRODUCTION_WORD_ADDR ? (BYTE_CK >> 2)        : BYTE_CK;
+
+    localparam integer PRE_MINUS1  = PREAMBLE_CYCLES - 1;
+    localparam integer IDLE_MINUS1 = IDLE_CYCLES - 1;
+    localparam [2:0] PRE_LAST  = PRE_MINUS1[2:0];
+    localparam [2:0] IDLE_LAST = IDLE_MINUS1[2:0];
+
+    localparam [2:0] ST_WAIT_LOCK = 3'd0,
+                     ST_WR_PRE    = 3'd1,
+                     ST_WR_DATA   = 3'd2,
+                     ST_RD_PRE    = 3'd3,
+                     ST_RD_DATA   = 3'd4,
+                     ST_IDLE_GAP  = 3'd5,
+                     ST_READY     = 3'd6;
+
+    localparam [1:0] PHASE_INIT_EN   = 2'd0,
+                     PHASE_INIT_READ = 2'd1,
+                     PHASE_STEP      = 2'd2;
+
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg [1:0] lock_sync = 2'b00;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) lock_sync <= 2'b00;
+        else        lock_sync <= {lock_sync[0], pll_locked};
+    end
+    wire locked_s = lock_sync[1];
+
+    reg [2:0]  state = ST_WAIT_LOCK;
+    reg [1:0]  op_phase = PHASE_INIT_EN;
+    reg [2:0]  cyc = 3'd0;
+    reg [31:0] tx_word = 32'd0;
+    reg [31:0] rx_word = 32'd0;
+
+    assign busy = !init_done || (state != ST_READY);
+
+    wire [31:0] next_shadow = {shadow_word[31:22], phase_mux, counter_preset, shadow_word[10:0]};
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            state              <= ST_WAIT_LOCK;
+            op_phase           <= PHASE_INIT_EN;
+            cyc                <= 3'd0;
+            tx_word            <= 32'd0;
+            rx_word            <= 32'd0;
+            shadow_word        <= 32'd0;
+            step_ack           <= 1'b0;
+            init_done          <= 1'b0;
+            core_avl_address   <= 9'd0;
+            core_avl_read      <= 1'b0;
+            core_avl_write     <= 1'b0;
+            core_avl_writedata <= 8'd0;
+        end else begin
+            step_ack <= 1'b0;
+
+            if (!locked_s && state != ST_WAIT_LOCK) begin
+                state              <= ST_WAIT_LOCK;
+                op_phase           <= PHASE_INIT_EN;
+                cyc                <= 3'd0;
+                init_done          <= 1'b0;
+                core_avl_read      <= 1'b0;
+                core_avl_write     <= 1'b0;
+                core_avl_writedata <= 8'd0;
+            end else begin
+                case (state)
+                    ST_WAIT_LOCK: begin
+                        core_avl_read      <= 1'b0;
+                        core_avl_write     <= 1'b0;
+                        core_avl_writedata <= 8'd0;
+                        init_done          <= 1'b0;
+                        if (locked_s) begin
+                            op_phase         <= PHASE_INIT_EN;
+                            tx_word          <= 32'h0000_0001;
+                            core_avl_address <= ADDR_ENABLE_RW;
+                            core_avl_write   <= 1'b1;
+                            cyc              <= 3'd0;
+                            state            <= ST_WR_PRE;
+                        end
+                    end
+
+                    ST_WR_PRE: begin
+                        core_avl_write     <= 1'b1;
+                        core_avl_writedata <= 8'd0;
+                        if (cyc == PRE_LAST) begin
+                            cyc                <= 3'd0;
+                            core_avl_writedata <= tx_word[7:0];
+                            state              <= ST_WR_DATA;
+                        end else begin
+                            cyc <= cyc + 3'd1;
+                        end
+                    end
+
+                    ST_WR_DATA: begin
+                        core_avl_write <= 1'b1;
+                        if (cyc == 3'd4) begin
+                            core_avl_write     <= 1'b0;
+                            core_avl_writedata <= 8'd0;
+                            cyc                <= 3'd0;
+                            state              <= ST_IDLE_GAP;
+                        end else begin
+                            cyc <= cyc + 3'd1;
+                            case (cyc)
+                                3'd0: core_avl_writedata <= tx_word[15:8];
+                                3'd1: core_avl_writedata <= tx_word[23:16];
+                                3'd2: core_avl_writedata <= tx_word[31:24];
+                                default: core_avl_writedata <= tx_word[31:24];
+                            endcase
+                        end
+                    end
+
+                    ST_RD_PRE: begin
+                        core_avl_read <= 1'b1;
+                        if (cyc == PRE_LAST) begin
+                            cyc   <= 3'd0;
+                            state <= ST_RD_DATA;
+                        end else begin
+                            cyc <= cyc + 3'd1;
+                        end
+                    end
+
+                    ST_RD_DATA: begin
+                        core_avl_read <= 1'b1;
+                        case (cyc)
+                            3'd0: rx_word[7:0]   <= core_avl_readdata;
+                            3'd1: rx_word[15:8]  <= core_avl_readdata;
+                            3'd2: rx_word[23:16] <= core_avl_readdata;
+                            3'd3: rx_word[31:24] <= core_avl_readdata;
+                            default: ;
+                        endcase
+                        if (cyc == 3'd4) begin
+                            shadow_word   <= rx_word;
+                            core_avl_read <= 1'b0;
+                            cyc           <= 3'd0;
+                            state         <= ST_IDLE_GAP;
+                        end else begin
+                            cyc <= cyc + 3'd1;
+                        end
+                    end
+
+                    ST_IDLE_GAP: begin
+                        core_avl_read      <= 1'b0;
+                        core_avl_write     <= 1'b0;
+                        core_avl_writedata <= 8'd0;
+                        if (cyc == IDLE_LAST) begin
+                            cyc <= 3'd0;
+                            case (op_phase)
+                                PHASE_INIT_EN: begin
+                                    op_phase         <= PHASE_INIT_READ;
+                                    core_avl_address <= ADDR_CK;
+                                    core_avl_read    <= 1'b1;
+                                    state            <= ST_RD_PRE;
+                                end
+                                PHASE_INIT_READ: begin
+                                    op_phase  <= PHASE_STEP;
+                                    init_done <= 1'b1;
+                                    state     <= ST_READY;
+                                end
+                                default: begin
+                                    step_ack <= 1'b1;
+                                    state    <= ST_READY;
+                                end
+                            endcase
+                        end else begin
+                            cyc <= cyc + 3'd1;
+                        end
+                    end
+
+                    ST_READY: begin
+                        core_avl_read      <= 1'b0;
+                        core_avl_write     <= 1'b0;
+                        core_avl_writedata <= 8'd0;
+                        if (step_req && !step_ack) begin
+                            shadow_word      <= next_shadow;
+                            tx_word          <= next_shadow;
+                            core_avl_address <= ADDR_CK;
+                            core_avl_write   <= 1'b1;
+                            cyc              <= 3'd0;
+                            op_phase         <= PHASE_STEP;
+                            state            <= ST_WR_PRE;
+                        end
+                    end
+
+                    default: begin
+                        state <= ST_WAIT_LOCK;
+                    end
+                endcase
+            end
+        end
+    end
+endmodule
