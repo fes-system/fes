@@ -122,13 +122,6 @@ public:
   presenter_suppress_history.push_back(suppressed);
   return {};
  }
- bool cpu_hdmi_compact_index8=true;
- std::vector<bool> compact_index8_history;
- mister::Error SetCpuHdmiCompactIndex8(bool enabled) override {
-  cpu_hdmi_compact_index8=enabled;
-  compact_index8_history.push_back(enabled);
-  return {};
- }
  mister::Error SetComputerKeyboard(std::uint64_t matrix) override {
   ++keyboard_calls;keyboard_matrix=matrix;return {};
  }

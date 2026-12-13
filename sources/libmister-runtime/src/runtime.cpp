@@ -1567,9 +1567,8 @@ public:
 			: std::string{};
 		if (request.action == NativeCaptureAction::start && de25 && source_clock.empty())
 			return {ErrorCode::unsupported_target, "active DE25 package has unknown native capture clock", "capture"};
-		const bool wait_for_bgrx = de25 && cpu_hdmi_active_ && cpu_hdmi_.Running();
 		const auto error = capture_.Command(request, result, test_capture_reader_,
-			de25 ? &hardware_ : nullptr, source_clock, wait_for_bgrx);
+			de25 ? &hardware_ : nullptr, source_clock);
 		if (request.action == NativeCaptureAction::start && !error.ok())
 			log_.Write({"capture", status_.system, status_.core, "start", error});
 		return error;
