@@ -651,6 +651,8 @@ module pcp5_boot16 (
     wire [4:0] rep_length=5'd2+5'(prefix_count)+5'(post_count);
     logic string_repeated, repeat_equal, string_addr32;
     wire loop_branch=op[7:2]==6'b111000;
+    wire loop_count_wide=code32 ^ address_prefix;
+    wire [31:0] loop_count=loop_count_wide ? data_a : {16'd0,data_a[15:0]};
     wire [2:0] stack_segment=ext_seg_stack ? {2'b10,mr[3]} : {1'b0,op[4:3]};
     wire memory_xchg=(op==8'h86 || op==8'h87) && mr[7:6]!=3;
     logic exchange_high, exchange_memory;
@@ -1290,7 +1292,7 @@ module pcp5_boot16 (
                 end
                 8'he0,8'he1,8'he2,8'he3: begin
                     supported=!code32; length=length+1; reg_we=op!=8'he3; write_reg=1;
-                    write_data=merge(data_a,data_a-1,0,0,0);
+                    write_data=merge(data_a,data_a-1,0,0,loop_count_wide);
                 end
                 8'hc0,8'hc1,8'hd0,8'hd1,8'hd2,8'hd3: begin
                     byte_mode=!op[0]; high=rm[2]; operand_mask=byte_mode ? 32'hff : operand_mask;
@@ -1405,9 +1407,9 @@ module pcp5_boot16 (
             endcase
             if (rep_prefix && length<rep_length) length=rep_length;
             n_ip=advance(ip,{27'd0,length},code32 || ((near_branch || loop_branch) && wide));
-            // CX is counted down by one, so the count stays nonzero unless it was one.
-            loop_taken=loop_branch && (op==8'he3 ? data_a[15:0]==0 :
-                       data_a[15:0]!=16'd1 && (op==8'he2 || op[0]==eflags[6]));
+            // LOOP decrements CX or ECX. The count becomes zero only if it was one.
+            loop_taken=loop_branch && (op==8'he3 ? loop_count==0 :
+                       loop_count!=32'd1 && (op==8'he2 || op[0]==eflags[6]));
             // These opcode classes are disjoint. Select the relative offset
             // before the carry chain, keeping each form's IP-width rules.
             short_cc_taken=op>=8'h70 && op<=8'h7f && condition(op[3:0],eflags);
@@ -1754,7 +1756,7 @@ module pcp5_boot16 (
             push_wraps) range_error=1;
         if (phase==RUN && has_seg && !xlat && !(load_gdt && !cr0[0]) && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bts && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
         if (phase==RUN && has_seg && !xlat && !(load_gdt && !cr0[0]) && seg_id[2] && !staged_mov && !checked_alu && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bts && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
-        if (phase==RUN && address_prefix && !cpuid && !aad && !xlat && !bit_register && !register_setcc && !pm_operand && !lea && !addr_movs && !lods && !all_stack && op!=8'h90) supported=0;
+        if (phase==RUN && address_prefix && !cpuid && !aad && !xlat && !bit_register && !register_setcc && !pm_operand && !lea && !addr_movs && !lods && !all_stack && !loop_branch && op!=8'h90) supported=0;
         if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
             (checked_string ? !segment_permits :
              string_addr32 ? string_past_limit :

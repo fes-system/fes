@@ -90,6 +90,14 @@ void dos_helpers(Oracle &ref,Memory &bus) {
         h.initial_memory={{0x10720,little(0x7ffffff9,4)},{0x10930,little(0x80000001,4)}};
         run(h);
     }
+    // The address override selects ECX in JECXZ and LOOP, including a
+    // decrement across a 16-bit boundary. The branch records its path in BX.
+    for (uint8_t op:{0xe0,0xe1,0xe2,0xe3}) for (unsigned count:{0u,1u,0x10000u,0x10001u}) {
+        HelperCase h; h.code=segments;
+        mov32(h.code,REG_ECX,count);
+        h.code.insert(h.code.end(),{0xbb,0x00,0x00,0x67,op,0x01,0x43});
+        run(h);
+    }
     for (bool wide:{false,true}) {
         unsigned size=wide ? 4 : 2;
         auto prefix=[&](Bytes &b) { if (wide) b.push_back(0x66); };
