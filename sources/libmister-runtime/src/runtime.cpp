@@ -888,6 +888,7 @@ public:
 				result.observed_core.empty() ? info.declared_core : result.observed_core,
 				result,&previous_status);
 		Status retained_owner;
+		bool auto_start_cpu_hdmi = false;
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			// Keep the public starting projection empty while a failed release is saved.
@@ -936,7 +937,7 @@ public:
 					}), interfaces.end());
 			}
 			activated.error = {};
-			const bool auto_start_cpu_hdmi =
+			auto_start_cpu_hdmi =
 				result.error.ok() && !cpu_hdmi_active_ && SupportsCpuHdmiLocked();
 			busy_ = !result.error.ok() || auto_start_cpu_hdmi;
 		}
@@ -944,10 +945,6 @@ public:
 			return FinishLaunchFailure("load_core", info.system,
 				result.observed_core.empty() ? info.declared_core : result.observed_core,
 				result, &previous_status, &retained_owner);
-		const bool auto_start_cpu_hdmi = [&]() {
-			std::lock_guard<std::mutex> lock(mutex_);
-			return busy_;
-		}();
 		if (auto_start_cpu_hdmi) {
 			Log("load_core", info.system, result.observed_core, "running");
 			MaybeAutoStartCpuHdmi(generation, true);
