@@ -34,8 +34,8 @@ RESET_SDCS = (
 
 
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
-                 wip=False, *, native_aica=False, aica_sdram=False):
-    captured = scanout.capture(revision)
+                 wip=False, *, native_aica=False, aica_sdram=False, minimal_scanout=False):
+    captured = scanout.capture(revision, minimal_scanout=minimal_scanout)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
     sh4 = dreamcast.RTL / "sh4"
     core_qsf = sh4 / (dreamcast.CORE + ".qsf")
@@ -65,6 +65,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
                                                  else "fabric-arm-boot-bank-b-v1")
     if aica_sdram:
         fields["parameters"]["dreamcast_scanout_reset"] = output_reset.SPLIT_RELEASE
+    if minimal_scanout:
+        fields["parameters"]["minimal_scanout"] = True
     return encode_build_record(with_identities(fields, root=ROOT))
 
 
@@ -136,7 +138,7 @@ def verify_gdrom_route(project, hps):
 
 
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
-            wip=False, *, native_aica=False, aica_sdram=False):
+            wip=False, *, native_aica=False, aica_sdram=False, minimal_scanout=False):
     output.mkdir(parents=True, exist_ok=False)
     staging = output / "board-inputs"
     staging.mkdir()
@@ -145,7 +147,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     inputs = (staging / "inputs.json").read_bytes()
     build_id = package_build_id or hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32]
     selected, combined, hps, display = scanout.prepare(
-        archive, output / "managed", revision, hps_first=True, linux_dma=True, package_build_id=build_id)
+        archive, output / "managed", revision, hps_first=True, linux_dma=True,
+        package_build_id=build_id, minimal_scanout=minimal_scanout)
     directory = selected / "combined/hps"
     project = directory / "project"
     local = project / "dreamcast"
@@ -221,6 +224,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                             "host_access": "separate JTAG loader; managed HPS initiators unchanged"}
     if gdrom:
         receipt["dreamcast"]["gdrom_integration_sha256"] = hps.digest(project / "integrate-mailbox.tcl")
+        if minimal_scanout:
+            receipt["scanout"]["shared_fifo_resets"] = scanout.SHARED_FIFO_RESETS
     if aica_sdram:
         receipt["dreamcast"]["aica_wave_memory"] = "2 MiB board SDRAM, 50 MHz, shared DE25 PHY"
         board = project / "fes_mailbox/fes_de25_scanout_board.v"
@@ -241,12 +246,14 @@ def build(args, scanout, archive, output):
         env = menu.execution_environment(Path(home), tools, license_file=args.license_file)
         execution = menu.execution_inputs(tools, env)
         record = build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video,
-                              args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram)
+                              args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram,
+                              minimal_scanout=args.minimal_scanout)
         with menu.controlled_environment(env):
             scanout, selected, combined, hps, display, local = prepare(
                 scanout, output, archive, revision, args.seed, package_build_id=build_identity(record),
                 gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
-                native_aica=args.native_aica, aica_sdram=args.aica_sdram)
+                native_aica=args.native_aica, aica_sdram=args.aica_sdram,
+                minimal_scanout=args.minimal_scanout)
             if args.package:
                 # Reject stale exact wrapper bindings before spending a Pro slot
                 # on fitting. The fitted database is still checked at signoff.
@@ -284,7 +291,8 @@ def build(args, scanout, archive, output):
             raise ValueError("managed Dreamcast timing/signoff did not admit a package; retained timing.json")
         if (menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI)) != (repository, revision) or
                 build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video,
-                             args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram) != record):
+                             args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram,
+                             minimal_scanout=args.minimal_scanout) != record):
             raise ValueError("Dreamcast build source changed during fitting")
         payload = output / "core.rbf"
         shutil.copyfile(selected / "combined/hps/linux-boot.core.rbf", payload)
@@ -321,6 +329,8 @@ def main():
     parser.add_argument("--aica-sdram", action="store_true", help="Route the fabric AICA wave memory to board SDRAM")
     parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565 live HDMI scanout")
     parser.add_argument("--wip", action="store_true", help="Build the opt-in fes.dreamcast WIP profile")
+    parser.add_argument("--minimal-scanout", action="store_true",
+                        help="Use the clk_sys minimal scanout IP (fes_de25_min_scanout) without Qsys scanout CDC bridges")
     args = parser.parse_args()
     if args.wip:
         args.package = args.gdrom = args.live_video = True
@@ -339,7 +349,7 @@ def main():
     else:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
         prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
-                native_aica=args.native_aica, aica_sdram=args.aica_sdram)
+                native_aica=args.native_aica, aica_sdram=args.aica_sdram, minimal_scanout=args.minimal_scanout)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,9 @@ STANDARD_PARENT_SHA256 = "6d81b4421d43727454aa2e67d02a13dad1f37e4e25af8cec319d78
 # The managed Dreamcast diagnostic parent adds the GD-ROM conduit and its
 # private HPS-to-Holly bridge. The ten scanout bridge/FIFO inputs are identical.
 DREAMCAST_GDROM_PARENT_SHA256 = "df8e95737a3b670059f73448c1c9be698f7318d3f6a2197eebb3c4a4a44a6349"
+# Same managed Dreamcast GD-ROM parent built with minimal_scanout=True
+# (fes_de25_min_scanout without fes_ctrl_cdc / fes_mem_cdc); pinned in Step 3.
+DREAMCAST_GDROM_MINIMAL_PARENT_SHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
 GDROM_BRIDGE = "fes_gdrom_cdc"
 GDROM_IP = "peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_gdrom_cdc/"
 GDROM_SHA256 = {GDROM_IP + name: digest for name, digest in {
@@ -157,20 +160,25 @@ def reset_functional_state_from_parent(text):
     return text
 
 
-def derive(originals, *, standard=False, standard_pr=False, dreamcast_gdrom=False):
+def derive(originals, *, standard=False, standard_pr=False, dreamcast_gdrom=False, minimal_scanout=False):
     """Derive the shared reset stages from the exact pinned Quartus inputs."""
     require(not standard_pr or standard, "PR reset derivation requires the standard board")
     require(not dreamcast_gdrom or not standard, "Dreamcast reset derivation requires the managed board")
-    expected = ORIGINAL_SHA256 | (GDROM_SHA256 if dreamcast_gdrom else {})
+    require(not minimal_scanout or (dreamcast_gdrom and not standard),
+            "minimal scanout reset derivation requires Dreamcast GD-ROM on managed board")
+    expected = ({PARENT: DREAMCAST_GDROM_MINIMAL_PARENT_SHA256} | GDROM_SHA256 if minimal_scanout
+                else ORIGINAL_SHA256 | (GDROM_SHA256 if dreamcast_gdrom else {}))
     require(set(originals) == set(expected), "generated file inventory differs")
     for name, digest in expected.items():
-        if standard and name == PARENT:
-            digest = STANDARD_PR_PARENT_SHA256 if standard_pr else STANDARD_PARENT_SHA256
-        if dreamcast_gdrom and name == PARENT:
-            digest = DREAMCAST_GDROM_PARENT_SHA256
+        if not minimal_scanout:
+            if standard and name == PARENT:
+                digest = STANDARD_PR_PARENT_SHA256 if standard_pr else STANDARD_PARENT_SHA256
+            if dreamcast_gdrom and name == PARENT:
+                digest = DREAMCAST_GDROM_PARENT_SHA256
         require(sha(originals[name]) == digest, "unreviewed generated input: " + name)
     changed = {}
-    bridges = ("fes_ctrl_cdc", "fes_mem_cdc") + ((GDROM_BRIDGE,) if dreamcast_gdrom else ())
+    bridges = (GDROM_BRIDGE,) if minimal_scanout else (("fes_ctrl_cdc", "fes_mem_cdc") +
+                                                         ((GDROM_BRIDGE,) if dreamcast_gdrom else ()))
     for bridge in bridges:
         directory = "peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_" + bridge + "/"
         leaf = directory + "st_dc_fifo_1953/synth/peripheral_subsys_" + bridge + "_st_dc_fifo_1953_phmrs5y.v"
@@ -228,16 +236,17 @@ def derive(originals, *, standard=False, standard_pr=False, dreamcast_gdrom=Fals
                 "outer bridge reset mapping differs")
         changed[name] = connect(add_ports(original, BRIDGE_PORTS), bridge, [(p, p) for p in BRIDGE_PORTS]).encode()
     text = originals[PARENT].decode()
-    for bridge, s0, m0 in (("fes_ctrl_cdc", "system", "pixel"), ("fes_mem_cdc", "pixel", "system")):
-        mapped = instance_ports(text, bridge)
-        for role, clock in (("s0", s0), ("m0", m0)):
-            expected = "periph_clk_out_clk_clk" if clock == "system" else "fes_pixel_clk_out_clk_clk"
-            require(mapped.get(role + "_clk") == expected and mapped.get(role + "_reset") ==
-                    "~fes_scanout_" + clock + "_reset_out_reset_reset", "parent bridge clock/reset polarity differs")
-        text = connect(text, bridge, [("fes_shared_s0_reset", "fes_shared_" + s0 + "_reset"),
-                                     ("fes_shared_m0_reset", "fes_shared_" + m0 + "_reset")])
-    _, _, body, _ = port_region(text)
-    shared = '''
+    shared = ""
+    if not minimal_scanout:
+        for bridge, s0, m0 in (("fes_ctrl_cdc", "system", "pixel"), ("fes_mem_cdc", "pixel", "system")):
+            mapped = instance_ports(text, bridge)
+            for role, clock in (("s0", s0), ("m0", m0)):
+                expected = "periph_clk_out_clk_clk" if clock == "system" else "fes_pixel_clk_out_clk_clk"
+                require(mapped.get(role + "_clk") == expected and mapped.get(role + "_reset") ==
+                        "~fes_scanout_" + clock + "_reset_out_reset_reset", "parent bridge clock/reset polarity differs")
+            text = connect(text, bridge, [("fes_shared_s0_reset", "fes_shared_" + s0 + "_reset"),
+                                         ("fes_shared_m0_reset", "fes_shared_" + m0 + "_reset")])
+        shared += '''
     // Every FIFO side uses its own existing parent as the sole asynchronous reset.
     // Shared flags retain the original five-edge effective reset release.
     wire fes_shared_system_reset, fes_shared_pixel_reset;
@@ -248,6 +257,7 @@ def derive(originals, *, standard=False, standard_pr=False, dreamcast_gdrom=Fals
         .clk(fes_pixel_clk_out_clk_clk), .local_reset(~fes_scanout_pixel_reset_out_reset_reset), .peer_reset(~fes_scanout_system_reset_out_reset_reset),
         .reset_out(fes_shared_pixel_reset));
 '''
+    _, _, body, _ = port_region(text)
     if dreamcast_gdrom:
         mapped = instance_ports(text, GDROM_BRIDGE)
         require({port: mapped.get(port) for port in ("s0_clk", "s0_reset", "m0_clk", "m0_reset")} == {
@@ -305,7 +315,8 @@ def checked_file(root, name):
 
 
 def receipt(inputs, originals, derived):
-    record = {"policy": POLICY, "inputs_sha256": sha(inputs), "receiving_clocks_hz": [100000000, 74250000],
+    receiving_clocks = [100000000] if json.loads(inputs)["scanout"].get("minimal_scanout") else [100000000, 74250000]
+    record = {"policy": POLICY, "inputs_sha256": sha(inputs), "receiving_clocks_hz": receiving_clocks,
             "release_edges": 5, "functional_async_reset": "existing local parent only",
             "delayed_reset": "five-edge flag; synchronous functional hold",
             "peer_reset_ingress": "first data stage only; local reset and later stages timed",
@@ -322,11 +333,17 @@ def derive_selected(inputs, originals):
     scheme = selected["scanout"]["build_identity_scheme"]
     return derive(originals, standard=scheme in STANDARD_SCHEMES,
                   standard_pr=scheme == "standard-pr-computer-v1",
-                  dreamcast_gdrom="gdrom_integration_sha256" in selected.get("dreamcast", {}))
+                  dreamcast_gdrom="gdrom_integration_sha256" in selected.get("dreamcast", {}),
+                  minimal_scanout=bool(selected["scanout"].get("minimal_scanout")))
 
 
 def inventory(inputs):
-    return ORIGINAL_SHA256 | (GDROM_SHA256 if "gdrom_integration_sha256" in json.loads(inputs).get("dreamcast", {}) else {})
+    selected = json.loads(inputs)
+    gdrom = "gdrom_integration_sha256" in selected.get("dreamcast", {})
+    if selected["scanout"].get("minimal_scanout"):
+        require(gdrom, "minimal scanout shared FIFO resets only apply to Dreamcast GD-ROM")
+        return {PARENT: DREAMCAST_GDROM_MINIMAL_PARENT_SHA256} | GDROM_SHA256
+    return ORIGINAL_SHA256 | (GDROM_SHA256 if gdrom else {})
 
 
 def apply(directory):
