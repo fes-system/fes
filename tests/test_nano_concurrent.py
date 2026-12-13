@@ -280,6 +280,66 @@ int main(void) {
         self.assertIn("if cold_profile.get('sd_shared'):", prep_text)
         self.assertIn("TF_CFLAGS += -DFES_NANO_SD_SHARED=1", prep_text)
 
+    def test_shared_sd_passes_through_window_and_computer_session_controls(self):
+        harness = r"""
+#include <assert.h>
+#include <stdio.h>
+#include "nano_bridge_platform.h"
+#define FES_NANO_COLD_CONFIG 1
+#define FES_NANO_WINDOW_READ_DIAGNOSTIC 1
+#define FES_NANO_COLD_COMPUTER 1
+#define FES_NANO_PROGRAM_ROLES 1
+static struct fes_nano_identity_probe probe;
+static struct fes_nano_configuration cfg;
+struct fes_nano_identity_probe *fes_nano_platform_identity_probe(void) { return &probe; }
+int fes_nano_platform_window_prepare(void) { return 0; }
+void fes_nano_platform_window_report(unsigned phase) { (void)phase; }
+#include "nano_window_control.inc"
+#include "nano_computer_control.inc"
+
+int main(void) {
+    uint64_t r[4] = {9, 9, 9, 9};
+    fes_nano_window_phase = FES_WINDOW_DATA;
+    int w_sd = fes_nano_window_control(FES_EMBEDDED_SD_CALL, FES_EMBEDDED_SD_RESUME, 17, FES_EMBEDDED_SD_COOKIE, 1, &cfg, 0, r);
+    int w_other = fes_nano_window_control(0xc2000001U, 0, 0, 0, 0, &cfg, 0, r);
+    fes_nano_computer_phase = 1;
+    int c_sd = fes_nano_computer_control(FES_EMBEDDED_SD_CALL, FES_EMBEDDED_SD_PREPARE, 17, FES_EMBEDDED_SD_COOKIE, 1, &cfg, 0, r);
+    int c_other = fes_nano_computer_control(0xc2000001U, 0, 0, 0, 0, &cfg, 0, r);
+#if FES_NANO_SD_SHARED
+    assert(w_sd == 0 && c_sd == 0);
+#else
+    assert(w_sd == 1 && c_sd == 1);
+#endif
+    assert(w_other == 1 && c_other == 1);
+    assert(r[0] == 9 && r[1] == 9);
+    puts(FES_NANO_SD_SHARED ? "PASS session-sd=1" : "PASS session-sd=0");
+    return 0;
+}
+"""
+        for shared_flag, token in ((0, "PASS session-sd=0"), (1, "PASS session-sd=1")):
+            with self.subTest(shared=shared_flag), tempfile.TemporaryDirectory(prefix="fes-nano-sess-sd-") as temp:
+                src = Path(temp) / "harness.c"
+                src.write_text(harness)
+                binary = Path(temp) / "test"
+                flags = [
+                    "-std=c11", "-Wall", "-Wextra", "-Werror",
+                    "-fsanitize=undefined", "-fno-sanitize-recover=all",
+                    "-I" + str(FW),
+                    f"-DFES_NANO_SD_SHARED={shared_flag}",
+                ]
+                sources = [
+                    FW / "nano_bridges.c",
+                    FW / "nano_bridge_sip.c",
+                    FW / "nano_configuration.c",
+                    src,
+                ]
+                cc = subprocess.run(["cc", *flags, *map(str, sources), "-o", str(binary)],
+                                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(cc.returncode, 0, cc.stderr)
+                result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(token, result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
