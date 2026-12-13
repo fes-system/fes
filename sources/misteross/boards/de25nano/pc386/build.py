@@ -570,7 +570,21 @@ def machine_netlist(sources, derived_files, model=None, cpu=None, *, fes_bios=Fa
     by_name = {Path(path).name: path for path in sealer.MACHINE_SOURCES}
     added = []
     staged = dict(derived_files)
-    for name in derived_files:
+    parameters = machine_parameters(model)
+    if fes_bios:
+        name = FES_BIOS_IMAGES["rom_hex"]
+        hex_parameter = f'"{ELABORATION}/{name}"'
+        parameters["ROM_HEX"] = hex_parameter
+        # The non-deferred frontend reads pc386_rom's initial memory while
+        # loading its default module, before setting the top's parameters.
+        reader = next(path for path in sealer.ROM_HEX_READERS if Path(path).name == "pc386_rom.sv")
+        default = f'parameter ROM_HEX = "{sealer.ROM_HEX}"'.encode()
+        reader_source = sources[MISTEROSS + reader]
+        if reader_source.count(default) != 1:
+            raise ValueError(f"{reader} is missing the expected ROM_HEX default")
+        staged[Path(reader).name] = reader_source.replace(default, f'parameter ROM_HEX = {hex_parameter}'.encode())
+
+    for name in staged:
         if name in by_name:
             swap[by_name[name]] = f"{ELABORATION}/{name}"
         else:
@@ -585,11 +599,8 @@ def machine_netlist(sources, derived_files, model=None, cpu=None, *, fes_bios=Fa
     if "pc386_presenter.sv" not in derived_files:
         drop |= {"cores/fes-pc386/rtl/pc386_presenter.sv", "cores/fes-pc386/rtl/pc386_snapshot.sv"}
     machine = tuple(swap.get(path, path) for path in sealer.MACHINE_SOURCES if path not in drop) + tuple(added)
-    parameters = machine_parameters(model)
     if fes_bios:
-        name = FES_BIOS_IMAGES["rom_hex"]
-        staged[name] = checked_fes_bios(root)
-        parameters["ROM_HEX"] = f'"{ELABORATION}/{name}"'
+        staged[FES_BIOS_IMAGES["rom_hex"]] = checked_fes_bios(root)
     data = elaborate(root, yosys.path, staged, machine, top=sealer.MACHINE_TOP,
                      includes=(*sealer.INCLUDE_DIRS, "boards/de25nano/pc386/generated"),
                      parameters=parameters)

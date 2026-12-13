@@ -117,8 +117,10 @@ class ProgramTest(unittest.TestCase):
         locked_rom.assert_not_called()
         staged = elaborate.call_args.args[2]
         self.assertEqual(staged['fes-at.hex'], b'selected hex')
-        params = elaborate.call_args.kwargs['parameters']
-        self.assertEqual(params['ROM_HEX'], f'"{build.ELABORATION}/fes-at.hex"')
+        rom_argument = f'"{build.ELABORATION}/fes-at.hex"'
+        self.assertIn(f'parameter ROM_HEX = {rom_argument}'.encode(), staged['pc386_rom.sv'])
+        self.assertIn(f'{build.ELABORATION}/pc386_rom.sv', elaborate.call_args.args[3])
+        self.assertEqual(elaborate.call_args.kwargs['parameters']['ROM_HEX'], rom_argument)
 
     def test_fes_at_rejects_mismatched_firmware_before_elaboration(self):
         with tempfile.TemporaryDirectory() as temporary:
