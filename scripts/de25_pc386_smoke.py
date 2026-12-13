@@ -494,10 +494,14 @@ class Smoke:
         def dos_prompt(frame):
             # Quake exits to a red credits screen with a low-contrast
             # black DOS prompt just below the credits. Isolate that row.
-            text = read_region(frame, "crop=iw*0.23:ih*0.035:iw*0.12:ih*0.88,"
-                                      "extractplanes=r,negate,scale=900:-1", 7)
-            if r"c:\marks\quakes>" in "".join(text.lower().split()):
-                return {"prompt": "C:\\MARKS\\QUAKES>"}
+            for video_filter in (
+                "crop=iw*0.23:ih*0.035:iw*0.12:ih*0.88,extractplanes=r,negate,scale=900:-1",
+                "crop=iw*0.155:ih*0.036:iw*0.125:ih*0.882,extractplanes=r,eq=contrast=3:brightness=0.3,"
+                "scale=900:-1:flags=neighbor,pad=iw+80:ih+80:40:40:white",
+            ):
+                text = read_region(frame, video_filter, 7)
+                if r"c:\marks\quakes>" in "".join(text.lower().split()):
+                    return {"prompt": "C:\\MARKS\\QUAKES>"}
             return None
 
         self.record(f"{prefix}_return_to_dos", self.wait_for(f"{prefix}-return-to-dos", dos_prompt, 35))

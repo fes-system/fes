@@ -104,6 +104,46 @@ class Pc386SmokeTests(unittest.TestCase):
         self.assertEqual(observed["crop_result"], {"timedemo_complete": True})
         self.assertEqual(observed["crop_calls"], [call(Path("console.png"), "crop=iw*0.85:ih*0.95:iw*0.07:0,scale=1280:-1", 6)])
 
+    def test_quake_return_to_dos_falls_back_to_cpu_hdmi_filter(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.args = SimpleNamespace(console_timing=False, out=Path(tempfile.gettempdir()))
+        run.receipt = {"model": "pcp5"}
+        run.entry = Mock(return_value="bench")
+        run.boot = Mock()
+        run.dos_command = Mock(return_value=4.0)
+        run.command = Mock(return_value=10.0)
+        run.keys = Mock()
+        run.record = Mock()
+        run.stop = Mock()
+        run.sample_quake_audio = Mock(return_value=0)
+        run.record_quake_arm = Mock()
+        observed = {}
+
+        def fake_wait_for(name, predicate, timeout, *, timestamp=False):
+            if name.endswith("-return-to-dos"):
+                frame = Path("return.png")
+                with patch.object(smoke, "read_region", side_effect=[
+                    "aC: \\MARKS‘\\ QUAKES > pee",
+                    "C:\\MARKS\\QUAKES >,",
+                ]) as region:
+                    observed["result"] = predicate(frame)
+                    observed["calls"] = region.call_args_list
+                return observed["result"]
+            return {}
+
+        run.wait_for = Mock(side_effect=fake_wait_for)
+        run.quake("sound_off")
+        self.assertEqual(observed["result"], {"prompt": "C:\\MARKS\\QUAKES>"})
+        self.assertEqual(observed["calls"], [
+            call(Path("return.png"), "crop=iw*0.23:ih*0.035:iw*0.12:ih*0.88,extractplanes=r,negate,scale=900:-1", 7),
+            call(
+                Path("return.png"),
+                "crop=iw*0.155:ih*0.036:iw*0.125:ih*0.882,extractplanes=r,eq=contrast=3:brightness=0.3,"
+                "scale=900:-1:flags=neighbor,pad=iw+80:ih+80:40:40:white",
+                7,
+            ),
+        ])
+
     def test_model_is_bound_to_package_manifest(self):
         for model, description in (("486sx", "Standard DE25 pc386: CPU as a 486SX (I486 = 1)"),
                                    ("486dx", "Standard DE25 pc386: the i486DX (387 on)")):
