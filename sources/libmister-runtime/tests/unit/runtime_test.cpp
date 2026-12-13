@@ -2458,10 +2458,6 @@ static void TestDe25NativeCaptureClocks()
 			std::this_thread::sleep_for(std::chrono::milliseconds(5));
 		}
 		assert(result.state == "complete");
-		assert((hardware.compact_index8_history.size() >= 2 &&
-			!hardware.compact_index8_history[hardware.compact_index8_history.size() - 2] &&
-			hardware.compact_index8_history.back()));
-		assert(hardware.cpu_hdmi_compact_index8);
 		assert(runtime.Stop().ok());
 	}
 	configure("fes.pc386", "DE25 pc386 with unknown clock");

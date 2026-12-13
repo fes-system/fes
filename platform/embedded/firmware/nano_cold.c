@@ -196,8 +196,12 @@ static int released_devices_read(struct fes_nano_cold *s, uint32_t *released,uns
          (*released & FES_NANO_COLD_USB_RESET)!=FES_NANO_COLD_USB_RESET)) return -1;
 #if defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER
     uint32_t mac=0;
+#if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
+    if(fes_nano_menu_mac_reset_mask(s,&mac)!=1 || (mac && mac!=0x101U))return -1;
+#else
     if(fes_nano_menu_mac_reset_mask(s,&mac)!=1 || (mac && mac!=0x101U) ||
        (mac && (*released&FES_NANO_COLD_SD_RESET)))return -1;
+#endif
     *released|=mac;
 #endif
     return 0;
@@ -233,7 +237,11 @@ static int owned(struct fes_nano_cold *s,uint64_t owner,uint64_t epoch,
     if (s->devices_bound) {
         uint32_t released,after;
         struct fes_nano_cold_sample last;
+#if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
+        if (released_devices(s,&released) ||
+#else
         if (released_devices(s,&released) || (released & FES_NANO_COLD_SD_RESET) ||
+#endif
             owned_sample(s,&now,probe!=0) || !stable_with_workers(&expected,&now,core,workers) ||
             (now.per0 & FES_NANO_MASTER_RESET)!=(FES_NANO_MASTER_RESET & ~released)) return fail(s);
         if (!probe) {
@@ -326,8 +334,11 @@ static int device_scope(struct fes_nano_cold *s, uint64_t owner,
          * reservation remains active. It grants no reusable inactive lease. */
         released=owned & ~(stopped ? FES_NANO_COLD_USB_RESET : 0U);
         if ((released & mask)!=(active ? mask : 0U) ||
+#if !defined(FES_NANO_SD_SHARED) || !FES_NANO_SD_SHARED
             ((s->control_expected || s->ddr_expected) &&
-             (mask==FES_NANO_COLD_SD_RESET || (released & FES_NANO_COLD_SD_RESET)))) return fail(s);
+             (mask==FES_NANO_COLD_SD_RESET || (released & FES_NANO_COLD_SD_RESET))) ||
+#endif
+            0) return fail(s);
         if (s->control_expected) expected.bridge &= ~FES_NANO_BRIDGES_CONTROL;
         if (s->ddr_expected) expected.bridge &= ~8U;
         uint32_t per0=FES_NANO_MASTER_RESET & ~released;

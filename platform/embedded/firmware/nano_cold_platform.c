@@ -576,9 +576,14 @@ int fes_nano_platform_window_rearm(uint64_t owner,uint64_t generation)
     if(!owner || !generation || generation>UINT64_MAX-3 || window_rearm_generation ||
        !c || c->owner!=owner || generation<=c->generation ||
        !s->initialized || s->failed || s->active || s->prepared ||
-       s->owner!=owner || s->stopped_generation!=generation ||
-       !fes_nano_platform_window_return(&returned) || returned>UINT64_MAX-6 ||
-       generation!=returned+3 || fes_nano_sd_returned(s,owner,returned,generation))return 0;
+       s->owner!=owner || !fes_nano_platform_window_return(&returned) || returned>UINT64_MAX-6)return 0;
+    if(s->shared.valid) {
+        if(generation!=returned || s->bridges!=&fes_nano_owned_bridges ||
+           s->epoch!=fes_nano_owned_bridges.epoch)return 0;
+    } else if(s->stopped_generation!=generation || generation!=returned+3 ||
+              fes_nano_sd_returned(s,owner,returned,generation)) {
+        return 0;
+    }
     /* The dispatcher retires SD immediately after this consumed proof. New
      * configuration may then change c, but cannot replace this owned receipt. */
     window_rearm_owner=owner;window_rearm_generation=generation;window_rearm_return=returned;
@@ -990,6 +995,15 @@ static int configuration_return_generation(uint64_t owner,uint64_t generation)
     if(active_program_role==FES_NANO_PROGRAM_ROLE_MENU) {
 #endif
     struct fes_nano_sd *s=&fes_nano_owned_sd;
+    if(s->shared.valid) {
+        return window_rearm_owner==owner && window_rearm_generation==generation &&
+            window_rearm_return && generation==window_rearm_return &&
+            s->initialized && !s->failed && !s->active && !s->prepared &&
+            s->bridges==&fes_nano_owned_bridges && s->owner==owner &&
+            s->epoch==fes_nano_owned_bridges.epoch &&
+            fabric_generation!=UINT64_MAX && window_rearm_return==fabric_generation+1 &&
+            fes_nano_bridges_window_return(&fes_nano_owned_bridges,&returned) && returned==window_rearm_return;
+    }
     return window_rearm_owner==owner && window_rearm_generation==generation &&
         window_rearm_return && window_rearm_return<=UINT64_MAX-3 && generation==window_rearm_return+3 &&
         s->initialized && !s->failed && !s->active && !s->prepared && s->bridges==&fes_nano_owned_bridges &&
@@ -1166,7 +1180,7 @@ static int spectrum48_held_return(const struct fes_nano_bridges *b,uint64_t *gen
     return 1;
 }
 #endif
-#if defined(FES_NANO_WINDOW_STORAGE_RETURN) && FES_NANO_WINDOW_STORAGE_RETURN
+#if defined(FES_NANO_WINDOW_STORAGE_RETURN) && FES_NANO_WINDOW_STORAGE_RETURN && (!defined(FES_NANO_SD_SHARED) || !FES_NANO_SD_SHARED)
 static int window_sd_return(void *context,const struct fes_nano_bridges *b,uint64_t *generation)
 {
 #if defined(FES_NANO_PROGRAM_ROLES) && FES_NANO_PROGRAM_ROLES
@@ -1181,6 +1195,24 @@ static int window_sd_return(void *context,const struct fes_nano_bridges *b,uint6
            fes_nano_platform_window_return(generation) : 0;
 }
 #endif
+#if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
+#if defined(FES_NANO_SD_DMA) && FES_NANO_SD_DMA
+#error "FES_NANO_SD_SHARED requires PIO SD without SD DMA"
+#endif
+static int sd_shared_valid(void *context,const struct fes_nano_bridges *b,const struct fes_nano_sd *s)
+{
+    return context==&sd_platform && b==&fes_nano_owned_bridges && s==&fes_nano_owned_sd &&
+        sd_platform.initialized && !sd_platform.failed && !sd_platform.allow_dma &&
+        !b->failed && !b->device_lease;
+}
+static int sd_shared_contained(void *context,uint64_t owner,uint64_t epoch,unsigned active,unsigned prepared)
+{
+    if (context!=&sd_platform || !sd_platform.initialized || sd_platform.failed ||
+        sd_platform.allow_dma || sd_platform.active!=active || sd_platform.prepared!=prepared)
+        return -1;
+    return fes_nano_cold_sd_scope(&provider,owner,epoch,active)==0 ? 0 : -1;
+}
+#endif
 int fes_nano_platform_sd_setup(void)
 {
     struct fes_nano_sd_io io={0,sd_read,sd_write,sd_barrier,sd_wait};
@@ -1189,11 +1221,17 @@ int fes_nano_platform_sd_setup(void)
     if (!result) result=fes_nano_sd_platform_enable_dma(&sd_platform);
 #endif
     struct fes_nano_sd_ops ops=fes_nano_sd_platform_ops(&sd_platform);
+#if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
+    struct fes_nano_sd_shared_ops shared={&sd_platform,sd_shared_valid,sd_shared_contained,0};
+    if (!result) result=fes_nano_sd_init_shared(&fes_nano_owned_sd,&fes_nano_owned_bridges,
+                                               ops,FES_NANO_SD_QUALIFIED,shared);
+#else
 #if defined(FES_NANO_WINDOW_STORAGE_RETURN) && FES_NANO_WINDOW_STORAGE_RETURN
     ops.returned=window_sd_return;
 #endif
     if (!result) result=fes_nano_sd_init(&fes_nano_owned_sd,&fes_nano_owned_bridges,
                                        ops,FES_NANO_SD_QUALIFIED);
+#endif
     if (result) { fes_nano_platform_sd_report(); return -1; }
     return 1;
 }

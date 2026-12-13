@@ -24,6 +24,8 @@
 #define FES_NANO_MASTER_POLLS 100U
 /* Only a compiled, live-audited USB0 PIO policy may retain this exact pair. */
 #define FES_NANO_MASTER_USB0_PIO_RESET 0x808U
+/* Opt-in concurrent PIO SD policy may retain SD controller reset independently. */
+#define FES_NANO_MASTER_SD_PIO_RESET 0x80U
 
 struct fes_nano_boot_record {
     uint32_t magic, version, size, reserved;
