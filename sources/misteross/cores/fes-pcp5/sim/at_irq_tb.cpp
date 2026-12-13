@@ -3410,6 +3410,7 @@ void flat_scalar_fallback() {
                  0xc8,0xb4,0,0,0x89,0xe1,0xc9, // ENTER B4h,0; MOV ECX,ESP; LEAVE
                  0xbc,0,0x80,1,0,0x68,0xea,0x1d,0xad,0xab,
                  0x8f,0x44,0x24,0x04, // POP [ESP+4] uses the incremented ESP
+                 0x97,0x66,0x97,    // XCHG EAX,EDI; XCHG AX,DI
                  0xf4});
     m.put_dword(0x4004,0x1234dcba);
     m.put_dword(0x14000,0x01235678); m.put_dword(0x15000,0xdeadbeef);
@@ -3417,8 +3418,9 @@ void flat_scalar_fallback() {
     m.until([&]{return m.cpu.flat_active || m.cpu.stopped;});
     check(m.cpu.flat_active,"flat XCHG fixture did not enter the fast engine");
     m.until([&]{return bool(m.cpu.stopped);});
-    check(m.cpu.pc==0x10168 && m.reg(0)==0x56785678 && m.dword(0x4004)==0xbeefdcba &&
-          m.reg(3)==2 && m.reg(6)==0x14002 && m.reg(7)==0x15002 &&
+    check(m.cpu.pc==0x1016b && m.reg(0)==0x00015678 && m.reg(7)==0x56785002,
+          "flat accumulator XCHG did not preserve the unswapped upper halves");
+    check(m.dword(0x4004)==0xbeefdcba && m.reg(3)==2 && m.reg(6)==0x14002 &&
           m.dword(0x15000)==0xdead5678,"flat word XCHG, LOOP, LODSW or STOSW did not retire through the scalar sequencer");
     check(m.word(0x16000)==0x17 && m.dword(0x16002)==0x500 &&
           m.word(0x16008)==0x3ff && m.dword(0x1600a)==0,

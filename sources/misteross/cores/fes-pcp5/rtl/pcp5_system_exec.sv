@@ -265,6 +265,7 @@ module pcp5_system_exec (
                                   fast_raw_count>=3 && is_buffer_string_opcode(front_bytes[23:16])));
     wire system_head = (fast_raw_count >= opcode_count &&
                         (string_head || opcode[7:1]==7'h56 || segment_stack_head || immediate_multiply_head || scalar_prefix_head ||
+                         (opcode[7:3]==5'b10010 && opcode[2:0]!=0) ||
                          (opcode[7:2] inside {6'h39,6'h3b}) ||
                          (opcode inside {8'h60,8'h61,8'h8c,8'h8e,8'h9a,8'h9c,8'h9d,8'hc8,8'hca,8'hcb,8'hcd,8'hcf,
                                          8'hd5,8'hd7,8'hea,8'hf5,8'hf8,8'hf9,8'hfa,8'hfb}))) ||
