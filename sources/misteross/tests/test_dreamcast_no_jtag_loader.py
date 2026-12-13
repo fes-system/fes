@@ -142,6 +142,22 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, "no fitted signoff"):
                 signoff.bindings(directory)
 
+    def test_lean_city_with_hps_only_loader(self):
+        record, wet, _ = records()
+        identities = set()
+        for lean in (False, True):
+            for jtag in (False, True):
+                raw = record(**wet, lean_telemetry=lean, jtag_loader=jtag)
+                fields = json.loads(raw)
+                identities.add(managed.build_identity(raw))
+                self.assertEqual(signoff.record_hps_only_loader(fields), not jtag)
+                self.assertEqual(build.LEAN_TELEMETRY_KEY in fields["parameters"], lean)
+                self.assertTrue(signoff.record_audio(fields))
+                if lean and not jtag:
+                    with self.assertRaisesRegex(ValueError, "HPS-only loader variant has no fitted signoff"):
+                        managed.package_manifest(raw, None, wip=True, live_video=True)
+        self.assertEqual(len(identities), 4)
+
     def test_fit_stops_before_the_fitted_reviews_and_package(self):
         args = managed.parse_args(["build", *OPTS, *WET, "--holly-city", "--city-preserve-ta-reset", FLAG])
         record = b'{"parameters":{},"source_inputs":{}}'
