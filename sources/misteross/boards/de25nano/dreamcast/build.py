@@ -56,6 +56,11 @@ ICACHE_VALIDITY_RTL_SHA256 = "9f07fd7fd2f0901a14a5a2e2b7290b84321b39fddac0897291
 GDROM_SNAPSHOT_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_GDROM_SNAPSHOT_M20K=1"
 GDROM_SNAPSHOT_STORAGE = "de25-grouped-read-18-bank-m20k-v2"
 GAPC_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_GAPC_DIAGNOSTIC=1"
+# The SH7091 keeps the user break registers and has no comparator, probe wait
+# or break exception. It has no fitted review and cannot be sealed.
+NO_USER_BREAK_KEY = "dreamcast_user_break"
+NO_USER_BREAK_POLICY = "sh7091-ubc-registers-only-v1"
+NO_USER_BREAK_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_NO_USER_BREAK=1"
 GAPC_PROFILE = "gapc-owned-related-domains-v1"
 GAPC_RTL = ("gapc_roles", "fes_dreamcast_gap_related", "fes_dreamcast_gap_bridge",
             "fes_dreamcast_gap_histogram", "fes_dreamcast_gap_cpu_profile", "fes_dreamcast_gap_cpu_transport")
@@ -851,7 +856,9 @@ def icache_validity_record(digest):
 def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
             aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
             mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False,
-            aica_live_trace_ram=False, wet_audio_ref=False, city_renderer=False):
+            aica_live_trace_ram=False, wet_audio_ref=False, city_renderer=False, no_user_break=False):
+    if no_user_break and not (managed and wet_audio_ref):
+        raise ValueError("no user break requires the wet managed profile")
     if city_renderer and not (managed and wet_audio_ref and holly_gouraud_reciprocal):
         raise ValueError("City Escape requires the wet managed Gouraud profile")
     if aica_live_trace_ram and not (managed and board_gdrom and hps_boot and aica_audio and aica_wet_dsp and aica_wave_service):
@@ -1012,6 +1019,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         *([GDROM_SNAPSHOT_MACRO] if aica_wave_service else []),
         *([gdrom_copy_publish.MACRO] if gdrom_copy_publish_storage else []),
         *([GAPC_MACRO] if gapc_diagnostic else []),
+        *([NO_USER_BREAK_MACRO] if no_user_break else []),
         *(f'set_global_assignment -name {"VERILOG" if name.endswith(".v") else "SYSTEMVERILOG"}_FILE {name}'
           for name in (*files, *rtl_files)),
         *pins,
@@ -1036,6 +1044,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         **(aica_live_trace.record_fields() if aica_live_trace_ram else {}),
         **({gdrom_copy_publish.KEY: gdrom_copy_publish.POLICY} if gdrom_copy_publish_storage else {}),
         **({"gapc_diagnostic": GAPC_PROFILE} if gapc_diagnostic else {}),
+        **({NO_USER_BREAK_KEY: NO_USER_BREAK_POLICY} if no_user_break else {}),
         "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
                           for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl", "loader-jtag.tcl",
                                        "machine_pll.ip", PROJECT + ".qsf", *(("av_pll.ip",) if aica_audio else ()),

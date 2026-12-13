@@ -113,6 +113,14 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         end
 
     fes_sh7091_ubc_tb ubc_test (.clk, .finished(ubc_finished));
+`ifdef FES_DC_NO_USER_BREAK
+    logic user_break_handler_ran;
+    always_ff @(posedge clk)
+        if (bram_reset)
+            user_break_handler_ran <= 0;
+        else if (bram_retired && bram_retired_pc inside {['h100:'h17f]})
+            user_break_handler_ran <= 1;
+`endif
     fes_sh7091_cpg_tb cpg_test (.clk, .finished(cpg_finished));
     fes_sh7091_gpio_tb gpio_test (.clk, .finished(gpio_finished));
     fes_sh7091_sci_tb sci_test (.clk, .finished(sci_finished));
@@ -3219,6 +3227,18 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
             bram_reset = 0;
             wait (bram_fault != 0 || (bram_retired && bram_retired_pc == 'h48));
             @(negedge clk);
+`ifdef FES_DC_NO_USER_BREAK
+            // The same programmed conditions leave the registers set, run
+            // the watched instruction once and never enter the handler.
+            assert (bram_fault == 0 && !user_break_handler_ran &&
+                    bram.system_cpu.cpu.expevt != 'h1e0 &&
+                    bram.system_cpu.cpu.gpr[14] == (kind == 3 ? 0 : 1) &&
+                    bram.system_cpu.cpu.ubc.matched == 0 &&
+                    bram.system_cpu.cpu.ubc.break_bus[kind == 3 ? 1 : 0] == (kind == 3 ? 'h2b : 'h16))
+                else $fatal(1, "User break %d fault %d at %h expevt %h handler %d R14 %h",
+                            kind, bram_fault, bram_fault_pc, bram.system_cpu.cpu.expevt,
+                            user_break_handler_ran, bram.system_cpu.cpu.gpr[14]);
+`else
             assert (bram_fault == 0 && bram.system_cpu.cpu.gpr[13] == 'h1e0 &&
                     bram.system_cpu.cpu.gpr[11] == ((kind inside {1, 4}) ? 1 : 0) &&
                     bram.system_cpu.cpu.gpr[12] == (kind == 4 ? 'h48 : (kind inside {1, 3}) ? 'h42 : 'h40) &&
@@ -3227,8 +3247,63 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
                 else $fatal(1, "User break %d fault %d at %h expevt %h SPC %h R14 on entry %h",
                             kind, bram_fault, bram_fault_pc, bram.system_cpu.cpu.gpr[13],
                             bram.system_cpu.cpu.gpr[12], bram.system_cpu.cpu.gpr[11]);
+`endif
             bram_reset = 1;
         end
+
+`ifdef FES_DC_NO_USER_BREAK
+        // A guest writes every user break register at its own width and
+        // reads it back. With BL clear, BAMRA and BBRA match every fetch and
+        // BAMRB and BBRB match every operand access. The program still runs.
+        begin
+            static logic [31:0] ubc_address [11] = '{'hff20_0000, 'hff20_0004, 'hff20_0008, 'hff20_000c,
+                'hff20_0010, 'hff20_0014, 'hff20_0018, 'hff20_001c, 'hff20_0020, 'hff00_0014, 'hff00_0018};
+            static logic [1:0] ubc_size [11] = '{2, 0, 1, 2, 0, 1, 2, 2, 1, 0, 0};
+            static logic [31:0] ubc_value [11] = '{'h1234_5678, 'hf7, 'hff94, 'h0000_0060, 'hf7, 'hffac,
+                'h1122_3344, 'hffff_00ff, 'hffff, 'h17, 'h91};
+            static logic [31:0] ubc_expected [11] = '{'h1234_5678, 'h7, 'h14, 'h0000_0060, 'h7, 'h2c,
+                'h1122_3344, 'hffff_00ff, 'hffff_c4c9, 'h17, 'hffff_ff91};
+            image = '{default:32'hfffd_fffd};
+            literal('h00, 1, 'h1f8);
+            emit('h02, 'h410e); // Clear BL and IMASK
+            for (int register = 0; register < 11; register++) begin
+                literal(8 * register + 4, 1, 'h100 + 8 * register);
+                literal(8 * register + 6, 2, 'h104 + 8 * register);
+                emit(8 * register + 8, 16'h2120 | 16'(ubc_size[register])); // Store R2 at the register.
+                emit(8 * register + 10, 16'h6010 | 16'((register + 3) << 8) | 16'(ubc_size[register]));
+                image[('h100 + 8 * register) >> 2] = ubc_address[register];
+                image[('h104 + 8 * register) >> 2] = ubc_value[register];
+            end
+            literal('h5c, 1, 'h1fc);
+            emit('h5e, 'h2122); // A watched operand write
+            emit('h60, 'h6e12); // and read.
+            for (int at = 'h62; at < 'h70; at += 2)
+                emit(at, 'h0009);
+            image['h1f0 >> 2] = 0;
+            image['h1f8 >> 2] = 'h4000_0000;
+            image['h1fc >> 2] = 'h1f0;
+            for (int word = 0; word <= 'h1fc >> 2; word++) begin
+                @(negedge clk);
+                load_we = 1;
+                load_word_addr = 9'(word);
+                load_data = image[word];
+            end
+            @(negedge clk);
+            load_we = 0;
+            bram_reset = 0;
+            wait (bram_fault != 0 || (bram_retired && bram_retired_pc == 'h68));
+            @(negedge clk);
+            assert (bram_fault == 0 && !user_break_handler_ran && bram.system_cpu.cpu.expevt != 'h1e0 &&
+                    bram.system_cpu.cpu.gpr[14] == 'h91)
+                else $fatal(1, "User break register access fault %d at %h expevt %h R14 %h",
+                            bram_fault, bram_fault_pc, bram.system_cpu.cpu.expevt, bram.system_cpu.cpu.gpr[14]);
+            for (int register = 0; register < 11; register++)
+                assert (bram.system_cpu.cpu.gpr[register + 3] == ubc_expected[register])
+                    else $fatal(1, "User break register %h read %h, expected %h", ubc_address[register],
+                                bram.system_cpu.cpu.gpr[register + 3], ubc_expected[register]);
+            bram_reset = 1;
+        end
+`endif
 
         // Re-enter the reset vector with a BRAM marker left by the first
         // pass. TCOR0 distinguishes a CPU-only reset from a manual SoC reset.
