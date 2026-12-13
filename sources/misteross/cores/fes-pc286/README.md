@@ -712,8 +712,9 @@ into the unused gap before the partition, then reads them back into a
 different buffer. The bench checks the 512 PIO writes, all 128 backing
 addresses and their data, and the idle gap between sector commands.
 Invalid CHS and segment overrun requests must leave the disk untouched.
-The guest queries the installed 3 MiB of extended RAM and
-checks the 8042 A20 gate against a low-memory alias. It copies a word
+The guest checks the AT model byte (FCh at FFFF:000Eh), queries the
+installed 3 MiB of extended RAM and checks the 8042 A20 gate against
+a low-memory alias. It copies a word
 through the odd address 110003h and back into the HMA with INT 15h/AH=87h
 and verifies rejection of a short descriptor. It copies a word from the
 active interrupt frame and checks that writing there is rejected.
@@ -744,8 +745,10 @@ The placement of idle clocks needs measurement. Tests check all 51 word
 reads with zero, one and seven waits, independent 24-bit segment bases,
 odd instruction fetches and the final byte of a segment. LOADALL accepts
 full 64 KiB real-mode data segments, a writable (92h/93h) or read-only
-(9Ah/9Bh) CS cache and the default interrupt table. A far transfer reloads
-CS. Unsupported tables stop execution.
+(9Ah/9Bh) CS cache and the default interrupt table. MS-DOS 3.30 RAMDrive
+1.19 uses an access byte of 82h for all four segment caches during
+extended-memory transfers. The real-mode LOADALL path accepts this value
+as writable. A far transfer reloads CS. Unsupported tables stop execution.
 
 The real-mode state save used by HIMEM includes SMSW, SGDT and SIDT.
 SMSW returns FFF0h at reset. LOADALL can change the three low control

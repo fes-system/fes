@@ -507,6 +507,13 @@ func (t controllableProgramTarget) ClearLiveMedia(ctx context.Context, binding p
 	return t.Status(), nil
 }
 
+func (t controllableProgramTarget) CpuHdmi(ctx context.Context, req protocol.CpuHdmiRequest, binding protocol.DevelopmentMediaBinding) (protocol.CpuHdmiStatus, *protocol.APIError) {
+	if t.service == nil {
+		return protocol.CpuHdmiStatus{}, &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
+	}
+	return t.service.CpuHdmi(ctx, req, binding)
+}
+
 func (t controllableProgramTarget) RebootDevelopment(context.Context) (protocol.Status, *protocol.APIError) {
 	v, observed := t.observe()
 	if !observed || v.Owner != t.owner {

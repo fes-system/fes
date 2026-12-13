@@ -66,6 +66,8 @@ start:
     jz fail
     decw %ax
     movw %ax, %es
+    cmpb $0xfc, %es:0x0e        /* AT model byte checked by RAMDrive */
+    jne fail
     movw 0x413, %bx
     movb $0xd1, %al
     outb %al, $0x64
