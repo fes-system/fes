@@ -63,8 +63,9 @@ module pc386_system #(
     // VBE (docs/pc386-machine-design.md, VBE): Bochs DISPI and the linear
     // frame buffer at 03E00000h. A build parameter, no record word.
     parameter bit VBE = 1'b0,
-    // Optional direct-mapped DDR port 0 read cache (2^L2_INDEX_BITS lines of 32 bytes; 0 = off).
-    parameter integer L2_INDEX_BITS = 0
+    // Optional set-associative DDR port 0 read cache (2^L2_INDEX_BITS sets * L2_WAYS * 32 bytes; 0 = off).
+    parameter integer L2_INDEX_BITS = 0,
+    parameter integer L2_WAYS = 1
 ) (
     input wire clk, pixel_clk, pixel_locked,
     // The HPS's GP mailbox
@@ -618,7 +619,12 @@ module pc386_system #(
             .m_writedata(l2_wdata), .m_byteenable(l2_be), .m_waitrequest(l2_wait),
             .m_readdata(l2_rdata), .m_readdatavalid(l2_rvalid), .idle(l2_rom_idle)
         );
-        pc386_read_cache #(.INDEX_BITS(L2_INDEX_BITS > 0 ? L2_INDEX_BITS : 10), .MAX_BURST(2)) read_cache (
+        pc386_read_cache #(
+            .INDEX_BITS(L2_INDEX_BITS > 0 ? L2_INDEX_BITS : 10),
+            .WAYS(L2_WAYS),
+            .MAX_BURST(2),
+            .BANK_HIGH_INDEX(L2_WAYS > 1 ? 1'b1 : 1'b0)
+        ) read_cache (
             .clk(clk), .reset(p0_reset), .invalidate(cpu_reset || flush_done),
             .address(l2_addr), .burstcount(l2_burst), .read(l2_read), .write(l2_write),
             .writedata(l2_wdata), .byteenable(l2_be), .waitrequest(l2_wait),

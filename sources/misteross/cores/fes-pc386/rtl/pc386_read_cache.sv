@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
-// Direct-mapped read cache between the DX firmware ROM and guest RAM port.
-// Ports use 16-byte word addresses. The BIU reads an aligned 32-byte line
-// for instruction/data refills and page table walks. DMA reads one beat.
+// Set-associative (1- or 2-way LRU) read cache between the DX firmware ROM and
+// guest RAM port. Ports use 16-byte word addresses. The BIU reads an aligned
+// 32-byte line for instruction/data refills and page table walks. DMA reads one beat.
 module pc386_read_cache #(
-    parameter integer INDEX_BITS = 10, // 1024 lines = 32 KiB
+    parameter integer INDEX_BITS = 10, // 2^INDEX_BITS sets of 32 bytes per way
+    parameter integer WAYS = 1,        // 1 = direct-mapped, 2 = 2-way LRU
     parameter [31:0] RAM_BASE = 32'h3400_0000,
     parameter integer MAX_BURST = 255,
     parameter bit BANK_HIGH_INDEX = 1'b0
@@ -52,12 +53,22 @@ module pc386_read_cache #(
     reg checking_store;
     reg allow_store_update;
     reg first_store_half;
+    reg active_way;
+    reg store_way;
     wire crosses_line = burstcount > 2 || burstcount == 2 && address[0];
     wire store_cacheable = guest && !upper_memory && !crosses_line;
     wire lookup_start = state == IDLE && read && !write && !more_beats && !checking_store;
-    wire [TAG_BITS:0] tag_q;
-    wire [127:0] data_q;
-    wire hit = allow_fill && !invalidate && tag_q == {1'b1,line_tag};
+    wire [TAG_BITS:0] tag_way_q [0:1];
+    wire [127:0] data_way_q [0:1];
+    wire [127:0] data_q = (WAYS > 1 && active_way) ? data_way_q[1] : data_way_q[0];
+    wire hit0 = allow_fill && !invalidate && tag_way_q[0] == {1'b1,line_tag};
+    wire hit1 = (WAYS > 1) && allow_fill && !invalidate && tag_way_q[1] == {1'b1,line_tag};
+    wire hit = hit0 || hit1;
+    wire hit_way = hit1;
+    wire lru_q;
+    wire fill_victim = !tag_way_q[0][TAG_BITS] ? 1'b0 :
+                       ((WAYS > 1 && !tag_way_q[1][TAG_BITS]) ? 1'b1 :
+                        ((WAYS > 1) ? lru_q : 1'b0));
 
     assign m_address = address;
     assign m_burstcount = burstcount;
@@ -81,9 +92,13 @@ module pc386_read_cache #(
     // master holds its write data and byte enables until that handshake.
     wire check_store = !reset && state == IDLE && write && store_cacheable &&
                        !more_beats && !checking_store;
-    wire matching_store = checking_store && tag_q == {1'b1,line_tag};
+    wire match0 = checking_store && tag_way_q[0] == {1'b1,line_tag};
+    wire match1 = (WAYS > 1) && checking_store && tag_way_q[1] == {1'b1,line_tag};
+    wire matching_store = match0 || match1;
     wire update_store = take_write && allow_store_update && !sweeping && !invalidate &&
                         (more_beats || matching_store);
+    wire store_way_now = more_beats ? store_way : match1;
+    wire data_write_way = take_fill ? active_way : store_way_now;
     wire tag_write = sweeping || publish;
     wire [INDEX_BITS-1:0] tag_write_index = sweeping ? sweep_index : line_index;
     wire [INDEX_BITS:0] data_write_index =
@@ -100,37 +115,65 @@ module pc386_read_cache #(
     wire [INDEX_BITS-1:0] tag_read_index = address[INDEX_BITS:1];
     wire [INDEX_BITS:0] data_read_index =
         state == HIT_LOW ? {line_index,1'b1} : {tag_read_index,1'b0};
-    wire [TAG_BITS:0] tag_bank_q [0:(1 << BANK_BITS)-1];
-    wire [127:0] data_bank_q [0:(1 << BANK_BITS)-1];
-    if (BANK_HIGH_INDEX) begin : banked_output
-        assign tag_q = tag_bank_q[line_index[INDEX_BITS-1]];
-        assign data_q = data_bank_q[line_index[INDEX_BITS-1]];
-    end else begin : single_bank_output
-        assign tag_q = tag_bank_q[0];
-        assign data_q = data_bank_q[0];
+
+    if (WAYS == 1) begin : unused_way
+        assign tag_way_q[1] = '0;
+        assign data_way_q[1] = '0;
     end
 
-    for (genvar bank = 0; bank < (1 << BANK_BITS); bank++) begin : storage
-        localparam [INDEX_BITS-1:0] SELECT = INDEX_BITS'(bank);
-        localparam [INDEX_BITS:0] DATA_SELECT = (INDEX_BITS+1)'(bank);
-        (* ramstyle = "M10K" *) reg [TAG_BITS:0] tags [0:BANK_LINES-1];
-        (* ramstyle = "M10K" *) reg [127:0] data [0:2*BANK_LINES-1];
-        reg [TAG_BITS:0] tag_out;
-        reg [127:0] data_out;
-        assign tag_bank_q[bank] = tag_out;
-        assign data_bank_q[bank] = data_out;
-
-        // A single synchronous read and byte-enabled write port per bank.
+    if (WAYS > 1) begin : lru_storage
+        (* ramstyle = "M10K" *) reg lru [0:LINES-1];
+        reg lru_out;
+        assign lru_q = lru_out;
+        wire lru_hit_update = !reset && state == LOOKUP && read && !waitrequest && hit;
+        wire lru_write = sweeping || lru_hit_update || publish;
+        wire [INDEX_BITS-1:0] lru_write_index = sweeping ? sweep_index : line_index;
+        wire lru_write_data = sweeping ? 1'b0 : (lru_hit_update ? !hit_way : !active_way);
         always @(posedge clk) begin
-            if ((lookup_start || check_store) && (tag_read_index >> ROW_BITS) == SELECT)
-                tag_out <= tags[tag_read_index[ROW_BITS-1:0]];
-            if (tag_write && (tag_write_index >> ROW_BITS) == SELECT)
-                tags[tag_write_index[ROW_BITS-1:0]] <= publish ? {1'b1,line_tag} : 0;
-            if ((lookup_start || state == HIT_LOW) && (data_read_index >> (ROW_BITS+1)) == DATA_SELECT)
-                data_out <= data[data_read_index[ROW_BITS:0]];
-            for (int lane = 0; lane < 16; lane++)
-                if (data_write_enable[lane] && (data_write_index >> (ROW_BITS+1)) == DATA_SELECT)
-                    data[data_write_index[ROW_BITS:0]][8*lane +: 8] <= data_write[8*lane +: 8];
+            if (lookup_start)
+                lru_out <= lru[tag_read_index];
+            if (lru_write)
+                lru[lru_write_index] <= lru_write_data;
+        end
+    end else begin : no_lru
+        assign lru_q = 1'b0;
+    end
+
+    for (genvar way = 0; way < WAYS; way++) begin : way_storage
+        wire way_tag_write = sweeping || (publish && (WAYS == 1 || active_way == (way != 0)));
+        wire way_data_write = (WAYS == 1) || (data_write_way == (way != 0));
+        wire [TAG_BITS:0] tag_bank_q [0:(1 << BANK_BITS)-1];
+        wire [127:0] data_bank_q [0:(1 << BANK_BITS)-1];
+        if (BANK_HIGH_INDEX) begin : banked_output
+            assign tag_way_q[way] = tag_bank_q[line_index[INDEX_BITS-1]];
+            assign data_way_q[way] = data_bank_q[line_index[INDEX_BITS-1]];
+        end else begin : single_bank_output
+            assign tag_way_q[way] = tag_bank_q[0];
+            assign data_way_q[way] = data_bank_q[0];
+        end
+
+        for (genvar bank = 0; bank < (1 << BANK_BITS); bank++) begin : storage
+            localparam [INDEX_BITS-1:0] SELECT = INDEX_BITS'(bank);
+            localparam [INDEX_BITS:0] DATA_SELECT = (INDEX_BITS+1)'(bank);
+            (* ramstyle = "M10K" *) reg [TAG_BITS:0] tags [0:BANK_LINES-1];
+            (* ramstyle = "M10K" *) reg [127:0] data [0:2*BANK_LINES-1];
+            reg [TAG_BITS:0] tag_out;
+            reg [127:0] data_out;
+            assign tag_bank_q[bank] = tag_out;
+            assign data_bank_q[bank] = data_out;
+
+            // A single synchronous read and byte-enabled write port per bank.
+            always @(posedge clk) begin
+                if ((lookup_start || check_store) && (tag_read_index >> ROW_BITS) == SELECT)
+                    tag_out <= tags[tag_read_index[ROW_BITS-1:0]];
+                if (way_tag_write && (tag_write_index >> ROW_BITS) == SELECT)
+                    tags[tag_write_index[ROW_BITS-1:0]] <= (publish && !sweeping) ? {1'b1,line_tag} : '0;
+                if ((lookup_start || state == HIT_LOW) && (data_read_index >> (ROW_BITS+1)) == DATA_SELECT)
+                    data_out <= data[data_read_index[ROW_BITS:0]];
+                for (int lane = 0; lane < 16; lane++)
+                    if (way_data_write && data_write_enable[lane] && (data_write_index >> (ROW_BITS+1)) == DATA_SELECT)
+                        data[data_write_index[ROW_BITS:0]][8*lane +: 8] <= data_write[8*lane +: 8];
+            end
         end
     end
 
@@ -152,6 +195,8 @@ module pc386_read_cache #(
             checking_store <= 0;
             allow_store_update <= 0;
             first_store_half <= 0;
+            active_way <= 0;
+            store_way <= 0;
         end else begin
             if (check_store) begin
                 line_address <= address[19:1];
@@ -162,6 +207,7 @@ module pc386_read_cache #(
             if (first_write) begin
                 checking_store <= 0;
                 allow_store_update <= update_store;
+                store_way <= match1;
             end
             if (invalidate) allow_store_update <= 0;
             // A BIU write stays on one line. A generic write that crosses a
@@ -177,6 +223,7 @@ module pc386_read_cache #(
                     state <= LOOKUP;
                 end
                 LOOKUP: if (read && !waitrequest) begin
+                    active_way <= hit ? hit_way : fill_victim;
                     if (!hit) extra_beats <= COUNT_BITS'(burstcount - 1'b1);
                     state <= hit ? HIT_LOW : MEMORY;
                 end
