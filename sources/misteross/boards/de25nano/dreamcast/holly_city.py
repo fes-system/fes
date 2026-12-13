@@ -158,6 +158,8 @@ SAMPLER_RTL = "fes_holly_texture.sv"
 # read strobe and beat index between the machine and the VRAM adapter.
 SYSTEM_RTL = "fes_de25_dreamcast_system.sv"
 SYSTEM_SHA256 = "8259c0ef94cd5e3c0dbbe0a8d886000b5739da6ebe1473963cfa8bfc25dad15e"
+# The same wrapper when the HPS boot stager is the loader's only host.
+HPS_ONLY_SYSTEM_SHA256 = "fc0d7ea6375817117970a14b5cdf6532cc8589cfeab966a988150898438480fa"
 SIDECAR_SOURCES = {"dreamcast/" + SYSTEM_RTL: SYSTEM_SHA256, "dreamcast/" + SAMPLER_RTL: SAMPLER_SHA256}
 OPT_INPUTS = {VIEWPORT: VIEWPORT_SHA256, **IP_INPUTS}
 COMPILED_SOURCES = {
@@ -199,9 +201,9 @@ def verify_reset_assignments(qsf, *, selected):
         raise ValueError("unexpected City Escape PVR TA RESET preservation assignments")
 
 
-def board_source_hashes(sources):
+def board_source_hashes(sources, *, hps_only_loader=False):
     return {**{name: sources[path] for name, path in COMPILED_SOURCES.items()},
-            SYSTEM_RTL: SYSTEM_SHA256, SAMPLER_RTL: SAMPLER_SHA256}
+            SYSTEM_RTL: HPS_ONLY_SYSTEM_SHA256 if hps_only_loader else SYSTEM_SHA256, SAMPLER_RTL: SAMPLER_SHA256}
 
 
 def fitted_source_hashes(sources):
@@ -209,7 +211,7 @@ def fitted_source_hashes(sources):
     return {**{"dreamcast/" + name: digest for name, digest in compiled.items()}, VIEWPORT: VIEWPORT_SHA256}
 
 
-def verify_stage(project, fields, receipt):
+def verify_stage(project, fields, receipt, *, hps_only_loader=False):
     local = project / "dreamcast"
     board = receipt["board_inputs"]
     parameters = fields["parameters"]
@@ -225,7 +227,7 @@ def verify_stage(project, fields, receipt):
     expected = record_fields(sources, preserve_ta_reset=preserve)
     if any(parameters.get(key) != value for key, value in expected.items()):
         raise ValueError("mismatched City Escape source record")
-    source_hashes = board_source_hashes(sources)
+    source_hashes = board_source_hashes(sources, hps_only_loader=hps_only_loader)
     for name, digest in source_hashes.items():
         if board["source_sha256"].get(name) != digest:
             raise ValueError("City Escape staged digest changed: " + name)
