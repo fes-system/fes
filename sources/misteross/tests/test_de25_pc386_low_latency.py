@@ -1672,6 +1672,112 @@ int main(int argc, char** argv) {
             self.assertEqual(res.returncode, 0, f'stdout={res.stdout}\nstderr={res.stderr}')
             self.assertIn('PASS pc386_machine pure-black 720p60 & 3-slot present_buffer', res.stdout)
 
+    def test_vga_scanout_index8_crtc_transition_no_orphan_beat_deadlock(self):
+        derive = load(PC386 / 'derive.py', 'test_low_latency_index8_crtc_derive')
+        tb_cpp = r"""
+#include "Vpc386_vga_scanout.h"
+#include "Vpc386_vga_scanout___024root.h"
+#include "verilated.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+
+static void require(bool cond, const char* msg) {
+    if (!cond) {
+        std::fprintf(stderr, "FAIL index8_crtc_tb: %s\n", msg);
+        std::exit(1);
+    }
+}
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    Vpc386_vga_scanout dut;
+    dut.reset = 1; dut.clk = 0; dut.system_clocks = 0;
+    dut.misc = 0; dut.video_enable = 1; dut.crtc_written = 1;
+    dut.seq_reset = 3; dut.seq_clocking = 0; dut.char_map = 0;
+    dut.shift_mode = 0; dut.graphics = 0;
+    // Start in 9x1 with htotal=20 chars so frame_open drops before the next SOF.
+    dut.crtc0 = 15; dut.crtc1 = 0; dut.crtc6 = 2; dut.crtc7 = 0;
+    dut.crtc8 = 0; dut.crtc9 = 0; dut.crtc10 = 0; dut.crtc11 = 0;
+    dut.crtc12 = 0; dut.crtc13 = 0; dut.crtc14 = 0; dut.crtc15 = 0;
+    dut.crtc16 = 0; dut.crtc17 = 0; dut.crtc18 = 0; dut.crtc19 = 0;
+    dut.crtc20 = 0; dut.crtc23 = 0; dut.crtc24 = 0;
+    dut.attr_pas = 1; dut.attr_mode = 0; dut.overscan = 0;
+    dut.plane_enable = 0xf; dut.pel_pan = 0; dut.color_select = 0; dut.pel_mask = 0xff;
+    dut.palette_value = 0; dut.dac_write = 0; dut.dac_write_index = 0;
+    dut.dac_write_data = 0; dut.dac_8bit = 0; dut.dac_read_index = 0; dut.dac_read_cycle = 0;
+    dut.vbe_enabled = 0; dut.vbe_bpp = 0; dut.vbe_xres = 0; dut.vbe_yres = 0;
+    dut.vbe_line_offset = 0; dut.vbe_start = 0;
+    dut.fetch_grant = 1; dut.fetch_valid = 1; dut.fetch_data = 0;
+    dut.font_shadow_data = 0;
+    dut.cap_waitrequest = 0; dut.present_buffer = 0;
+    dut.compact_index8 = 1; dut.beacon_valid = 0; dut.beacon_word = 0;
+
+    auto tick = [&]() {
+        dut.present_buffer = (dut.frame_buffer == 0) ? 2 : (dut.frame_buffer == 1) ? 0 : 1;
+        dut.clk = 0; dut.eval();
+        dut.clk = 1; dut.eval();
+        dut.system_clocks++;
+    };
+
+    for (int i = 0; i < 20; ++i) tick();
+    dut.reset = 0;
+
+    auto* r = dut.rootp;
+    bool switched = false;
+    bool saw_720x400_commit = false;
+    uint32_t commits = 0;
+    for (int cyc = 0; cyc < 5000000; ++cyc) {
+        dut.beacon_valid = (cyc % 1300 == 55) ? 1 : 0;
+        dut.beacon_word = cyc;
+        if (!switched && commits >= 70 &&
+            r->pc386_vga_scanout__DOT__frame_open == 0 &&
+            r->pc386_vga_scanout__DOT__slot_index8 == 1) {
+            dut.crtc0 = 95; dut.crtc1 = 79; dut.crtc6 = 191; dut.crtc7 = 0x1f; dut.crtc18 = 143;
+            switched = true;
+        }
+        tick();
+        if (dut.cap_write && !dut.cap_waitrequest) {
+            uint32_t off = dut.cap_address & 0x3ffffu;
+            if (off == 0x3fff8u && (dut.cap_writedata & 0xffffffffu) != 0u) {
+                ++commits;
+                uint32_t w = (dut.cap_writedata >> 32) & 0xffffu;
+                uint32_t h = (dut.cap_writedata >> 48) & 0xffffu;
+                if (switched && w == 720u && h == 400u) {
+                    saw_720x400_commit = true;
+                    break;
+                }
+            }
+        }
+    }
+    require(switched, "never hit slot_index8=1 frame_open==0 switch point");
+    require(saw_720x400_commit, "720x400 did not commit after index8 CRTC transition");
+    std::printf("PASS index8 CRTC 9x1->720x400 transition committed cleanly (commits=%u, beat_count=%u)\n",
+                commits, static_cast<unsigned>(r->pc386_vga_scanout__DOT__beat_count));
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix='de25-ll-idx8-crtc-') as tmp:
+            work = Path(tmp)
+            derived = work / 'pc386_vga_scanout.sv'
+            derived.write_bytes(derive.retarget_vga_scanout(
+                (ROOT / 'cores/fes-pc386/rtl/pc386_vga_scanout.sv').read_bytes())[0])
+            cpp = work / 'index8_crtc_tb.cpp'
+            cpp.write_text(tb_cpp)
+            mdir = work / 'obj'
+            subprocess.run([
+                'verilator', '--cc', '--exe', '--build', '-O3', '-Wall', '-Wno-DECLFILENAME',
+                '-Wno-UNUSEDSIGNAL', '-Wno-WIDTHTRUNC', '--public', '--top-module', 'pc386_vga_scanout',
+                '-GNATIVE_CAPTURE=1',
+                '--Mdir', str(mdir),
+                str(ROOT / 'cores/fes-pc386/rtl/pc386_rate.sv'),
+                str(ROOT / 'cores/fes-pc386/rtl/pc386_ram.sv'),
+                str(derived), str(cpp),
+            ], check=True)
+            res = subprocess.run([str(mdir / 'Vpc386_vga_scanout')], check=False, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'stdout={res.stdout}\nstderr={res.stderr}')
+            self.assertIn('PASS index8 CRTC 9x1->720x400 transition committed cleanly', res.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()
