@@ -862,7 +862,9 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
         commands.append([str(tool), '-t', str(here/'signoff.tcl'), str(copied/project), str(clear),
                          'combined-post-clear'])
         checkers.extend([here/'signoff.tcl', here/'wet_reset.py', here/'wet-reset.tcl',
-                         here/'wet_wave_cdc.py', here/'wet_wave_cdc.tcl'])
+                         here/'wet_wave_cdc.py', here/'wet_wave_cdc.tcl', here/'wet_pvr_reset.py',
+                         here/'wet-pvr-folded.tcl', here/'wet_pvr_folded_function.py',
+                         here/'wet_pvr_folded_physical.py', here/'wet_pvr_folded_startup.py'])
     record = directory.parent/'build-inputs.json'
     reviewed = reader_record(record.read_bytes(), checkers, opb=opb, combined=combined)
     need(binding_for(copied) == fitted, "different native AICA query inputs")
@@ -995,7 +997,27 @@ DISC_CONES = {
 }
 
 
-def city_advisories(drc, *, road=False, opb=False, disc=False):
+
+COMBINED_CONES = {
+    'drc': (38, '3dfebbd40ec3f86b44c2ca62800740698997713ae367fa363e7b8b0e993ac82a'),
+    'cell': (38, 'd93beae3082945b089dd69f2dae3d798104e0da9b18f446f7d561bc4a4ee05fa'),
+    'from': (7439, 'cbd517da19014745c1baba346cb600fdc48ff7abbf10fff80493207cc00e6bf4'),
+    'to': (335529, '19819882bedab65359a21d6c85d71d5794aea8fcfb8f3436d4282e4f9234cf16'),
+    'root': (9627, '12334ff615057a32ced3aa663494c02b786744f87f2d44d9054dd400b30ddc6b'),
+    'path': (608, '296a25b028ea8b6abb4a7d7f98679eeb7d78bf35889594606bda9be5b85e5c22'),
+    'feedback': (9, 'af40cd8a47649df7a66720f2d89ee8d100d0174ab2dc02d53909cefc2cbba83a'),
+    'reg': (38, 'fcb9f25df925da18abdd92f823d15ee68563efd563d4a90217c2b2fc7e752396'),
+}
+
+
+def combined_crossings(c):
+    send = c.cpu+'bus_state.BUS_SEND'
+    return {(send,MACHINE+'channel0_owner.SORT_DEVICE'),
+            (c.cpu+'mem_addr[28]',MACHINE+'external_memory.sq_request'),
+            *((send,MACHINE+f'sort_dma|state[{i}]') for i in range(3))}
+
+
+def city_advisories(drc, *, road=False, opb=False, disc=False,combined=False):
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import inventory
     from boards.de25nano.scanout import machine_findings
 
@@ -1006,7 +1028,7 @@ def city_advisories(drc, *, road=False, opb=False, disc=False):
         'renderer.port_valid','renderer.ta_pending','sort_dma|state',
         'staged_sq.slot|committed','staged_sq.slot|write_lane',
     )} | {G+'console|'+stem for stem in ('pvr_tables|pending','vram|fault','vram|region_snoop','vram|region_snoop_line')}
-    need(sum((road,opb,disc))<=1, 'ambiguous City bus layout')
+    need(sum((road,opb,disc,combined))<=1, 'ambiguous City bus layout')
     if disc:
         names -= {G+'console|pvr_tables|pending',MACHINE+'pvr_bus|pending',MACHINE+'pvr_bus|pio_write'}
         names.update(MACHINE+stem for stem in ('channel0_owner.PVR_DEVICE','pvr_dma|beat','pvr_dma|state.REQUEST',
@@ -1018,11 +1040,15 @@ def city_advisories(drc, *, road=False, opb=False, disc=False):
     if road:
         names.update((MACHINE+'renderer.framebuffer|write_valid', MACHINE+'renderer.snoop_armed',
                       G+'console|vram|vram_owner'))
+    if combined:
+        names.add(MACHINE+'pvr_mem_write')
     _,rows = machine_findings.table(drc,'TMC-20602')
     selected = [r for r in rows if r[0].partition('~')[0].partition('[')[0] in names]
     total = 406 if road else 519
     expected = ((47, '5d31b5204477e2f91db82855495fc7c78eaace826a110456094563a7a65cd7e6') if road else
                 (60,'9ae331b10eca2cab3201f903b5837d4abbf7b426ac315b6d7fed6f9edb75755a'))
+    if combined:
+        total, expected = 426, COMBINED_CONES["drc"]
     if disc:
         total, expected = 498, DISC_CONES['drc']
     if opb:
@@ -1033,11 +1059,11 @@ def city_advisories(drc, *, road=False, opb=False, disc=False):
     return selected
 
 
-def city_route_report(path,advisories,*,road=False,opb=False,disc=False):
+def city_route_report(path,advisories,*,road=False,opb=False,disc=False,combined=False):
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import CLOCK_ROOT, inventory
 
     names = {row[0] for row in advisories}
-    expected = DISC_CONES if disc else OPB_CONES if opb else ROAD_CONES if road else CITY_CONES
+    expected = COMBINED_CONES if combined else DISC_CONES if disc else OPB_CONES if opb else ROAD_CONES if road else CITY_CONES
     need(len(names)==expected['cell'][0] and path.is_file() and not path.is_symlink() and path.stat().st_size<=110*1024*1024,
          'wrong City route count or file')
     cells, clocks, asyncs = {}, set(), set()
@@ -1062,7 +1088,7 @@ def city_route_report(path,advisories,*,road=False,opb=False,disc=False):
                 need(name not in clocks and row[2:]==[routes.H], 'wrong City route clock')
                 clocks.add(name)
             elif tag=='async':
-                need(name not in asyncs and row[2:]==['2688' if disc else '2706' if opb else '2707' if road else '2673','0'], 'wrong City async census')
+                need(name not in asyncs and row[2:]==['2329' if combined else '2688' if disc else '2706' if opb else '2707' if road else '2673','0'], 'wrong City async census')
                 asyncs.add(name)
             else:
                 need(tag in cones and len(row)==(4 if tag=='root' else 3), 'malformed City register cone')
@@ -1079,22 +1105,22 @@ def city_route_report(path,advisories,*,road=False,opb=False,disc=False):
     for n,roots in cones['root'].items():
         need('clk\t'+CLOCK_ROOT in roots and {p.split('\t')[1] for p in roots}==incoming[n],
              'City register and pin inputs disagree')
-    minima = city_route_timing(paths,names,incoming,outgoing,road=road,opb=opb,disc=disc)
+    minima = city_route_timing(paths,names,incoming,outgoing,road=road,opb=opb,disc=disc,combined=combined)
     controllers = sorted({n for group in incoming.values() for n in group if n.startswith(G+'controller_sync[')})
     feedback = {n for n in names if n in outgoing[n]}
-    need(inventory(feedback)==(DISC_CONES['feedback'] if disc else
+    need(inventory(feedback)==(COMBINED_CONES['feedback'] if combined else DISC_CONES['feedback'] if disc else
                                (12, '1ce05a8f77bf1dfddd406d4c75cbf8c089a8345be50dd62fcf0c0c8270ed74cb') if opb else
                                (8, '28d9d63df6f8e1209d48dd2c07ee18534806a77da243c13c50cf39400b836486') if road else
                                (18,'970542e55b88d8e1ff1d080ac707418cbdc9621c1b7aa1352ba90d773e860ee1')),
          'different City feedback inventory')
     extra = {}
-    if road or opb or disc:
+    if road or opb or disc or combined:
         minima, extra['crossings'] = minima
     return {**extra,'endpoints':sorted(names),'timing_rows':len(paths),'minimum_ns':minima,'controllers':controllers,
             'feedback':sorted(feedback),'async_loads':0,'fanout_edges':sum(map(len,outgoing.values()))}, outgoing
 
 
-def city_route_timing(paths,names,incoming,outgoing,*,road=False,opb=False,disc=False):
+def city_route_timing(paths,names,incoming,outgoing,*,road=False,opb=False,disc=False,combined=False):
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import CityLinks as c, inventory
 
     sent = {MACHINE+f'sort_dma|state[{i}]~DUPLICATE' for i in range(4)} | {MACHINE+'channel0_owner.SORT_DEVICE'}
@@ -1102,13 +1128,13 @@ def city_route_timing(paths,names,incoming,outgoing,*,road=False,opb=False,disc=
     need(set(paths)==set(product(routes.CORNERS,('from','to'),names,('setup','hold'))),
          'missing City route timing at a corner or direction')
     minima = {}
-    if road or opb or disc:
+    if road or opb or disc or combined:
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import RoadLinks, OpbLinks, DiscLinks
-        crossings = set((DiscLinks if disc else OpbLinks if opb else RoadLinks).routing)
+        crossings = combined_crossings(c) if combined else set((DiscLinks if disc else OpbLinks if opb else RoadLinks).routing)
     observed = []
     for (corner,direction,n,kind),(src,dst,fc,tc,margin,route) in paths.items():
         points = route.split(';')
-        if road or opb or disc:
+        if road or opb or disc or combined:
             need(tc==routes.H and fc in (routes.H,c.cpu_clock), 'wrong road route clocks')
             if fc==c.cpu_clock:
                 need(direction=='to' and kind=='setup' and (src,dst) in crossings, 'wrong road SH-4 issuer')
@@ -1122,22 +1148,29 @@ def city_route_timing(paths,names,incoming,outgoing,*,road=False,opb=False,disc=
                 need(src==expected[0] and expected[1] in points, 'wrong City SQ or sort issuer')
         need((src==n and dst in outgoing[n]) if direction=='from' else (dst==n and src in incoming[n]),
              'City route escaped register cone')
-        need(points[:2]==[src,src+'|q'] and points[-1]==dst and
+        launch = src+'|q'
+        if combined and src.endswith('~reg1'):
+            fifo = (G+'memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|'
+                    'fbr_axi_adapter_wide|gen_skid_buffers.inst_rdfifo|auto_generated|dpfifo|FIFOram|altera_syncram_impl1|ram_block2a264')
+            need(src==fifo+'~reg1' and dst==c.vram+'fault~BLOCK_INPUT_MUX_PASSTHROUGH_X62_Y20_N0_I62_dff',
+                 'different EMIF FIFO fault input')
+            launch = fifo+'|portbdataout[0]'
+        need(points[:2]==[src,launch] and points[-1]==dst and
              points[-2].startswith(dst.removesuffix('~reg0')+'|'), 'wrong City path pins')
         label = direction+'/'+kind
         value = routes.slack(margin)
         minima[label] = min(value,minima.get(label,value))
-    need(inventory('\t'.join([*k,*v]) for k,v in paths.items())==(DISC_CONES if disc else OPB_CONES if opb else ROAD_CONES if road else CITY_CONES)['path'],
+    need(inventory('\t'.join([*k,*v]) for k,v in paths.items())==(COMBINED_CONES if combined else DISC_CONES if disc else OPB_CONES if opb else ROAD_CONES if road else CITY_CONES)['path'],
          'changed City route through intermediate pins')
     result = {k:str(v) for k,v in minima.items()}
-    if road or opb or disc:
-        need(len(observed)==(36 if disc else 20 if opb else 14) and {(a,z) for _,a,z,_ in observed}==crossings,
+    if road or opb or disc or combined:
+        need(len(observed)==(36 if disc else 20 if opb or combined else 14) and {(a,z) for _,a,z,_ in observed}==crossings,
              'missing SH-4 routing measurements')
         return result, sorted(observed)
     return result
 
 
-def city_route_function(net,names,*,road=False,opb=False,disc=False):
+def city_route_function(net,names,*,road=False,opb=False,disc=False,combined=False):
     """Match final register modes, G2 address steering and SH-4 store queue issue."""
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import CityLinks as c, PLL, inventory
 
@@ -1167,7 +1200,7 @@ def city_route_function(net,names,*,road=False,opb=False,disc=False):
                 need(net.signal(pins['sclr'])==0 and net.signal(pins['ena'])==1,
                      'wrong G2 receiver controls')
             data = MACHINE+'wdata[31]' if stem.endswith('write_data[31]') else MACHINE+f'addr[{bit+2}]'
-            if bit in ((0,1,5,31) if disc else (3,4,5) if opb else (4,5) if road else (2,4)):
+            if bit in ((3,) if combined else (0,1,5,31) if disc else (3,4,5) if opb else (4,5) if road else (2,4)):
                 data += '~DUPLICATE'
             direct(inputs,'d',data)
             need(net.signal(inputs['ena'])==comb(MACHINE+'c2dma|write_reg~0') and
@@ -1176,6 +1209,25 @@ def city_route_function(net,names,*,road=False,opb=False,disc=False):
             g2.add(name)
         if name.startswith(c.vram+'region_snoop_line[') and name.endswith('~DUPLICATE'):
             replica.add(name.removesuffix('~DUPLICATE'))
+    if combined:
+        need(inventory(rows)==COMBINED_CONES['reg'], 'changed combined register inputs')
+        net.replicas(replica|{MACHINE+'addr[5]'},CLOCK)
+        sq = c.cpu+'bus_sq~RTM'
+        fetch = c.cpu+'bus_fetch~RTM_'
+        terms = [sq,sq+'_1',*(fetch+i for i in ('7','8','3DUPLICATE','6','4','5'))]
+        for n in terms:
+            net.clocked(n,PLL+'~O_OUT_CLK0')
+        prior,request,a,z,busy,gate,mask,fetch = map(var,terms)
+        select = both(gate,b.either(inv(busy),both(inv(a),inv(z),mask,inv(fetch))))
+        issued = b.select(select,request,prior)
+        mux = MACHINE+'system_cpu|bus_mux|'
+        for n in ('state.POST','dma_owner'):
+            net.clocked(mux+n,CLOCK)
+        need(comb(c.cpu+'bus_fetch~0xsyn')==select and comb(sq+'UX')==issued and
+             net.signal(net.clocked(sq,PLL+'~O_OUT_CLK0')['d'])==issued and
+             comb(mux+'mem_sq')==b.either(var(mux+'state.POST'),both(issued,inv(var(mux+'dma_owner')))),
+             'wrong combined store queue issue')
+        return {'registers':len(rows),'g2_receivers':len(g2),'snoop_replicas':len(replica),'sq_inputs':len(terms)}
     if opb or disc:
         if disc:
             need(inventory(rows)==DISC_CONES['reg'], 'different disc register data, enable or clear')

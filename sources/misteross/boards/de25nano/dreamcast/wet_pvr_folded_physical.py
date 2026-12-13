@@ -293,11 +293,18 @@ DISC_CMP = (218, '9166f547c5dbeac29d3cfd25776eb34ac4515ba5a94084593d286d76775083
 DISC_TOPOLOGY = (70952, 'fe8579e481938d30e593a164e88864227efd9dda1047f79a31547dcd7564b485')
 
 
-def city_paths(rows, nodes, sources, sinks, *, road=False, opb=False, disc=False):
+COMBINED_ISP = BASE+'~BLOCK_INPUT_MUX_PASSTHROUGH_X66_Y23_N0_I1_dff'
+COMBINED_ADVISORIES = (
+    (CITY_TA, '(68, 24)', '12182', '(41, 21)', '23', '285009', ''),
+    (COMBINED_ISP, '(66, 23)', '7024', '(44, 20)', '15', '110183', ''),
+)
+
+
+def city_paths(rows, nodes, sources, sinks, *, road=False, opb=False, disc=False, combined=False):
     expected = {(corner, role, n, kind) for corner in CORNERS for role in ('from','to','data')
                 for n in nodes for kind in ('setup','hold')}
     minima = {}
-    groups = DISC_ADVISORIES if disc else OPB_ADVISORIES if opb else ROAD_ADVISORIES if road else CITY_ADVISORIES
+    groups = COMBINED_ADVISORIES if combined else DISC_ADVISORIES if disc else OPB_ADVISORIES if opb else ROAD_ADVISORIES if road else CITY_ADVISORIES
     endpoints = {r[0]: set() for r in groups}
     bypass = ROAD_CARRIER if road or opb else CITY_CARRIER
     for tag, *row in rows:
@@ -311,6 +318,8 @@ def city_paths(rows, nodes, sources, sinks, *, road=False, opb=False, disc=False
         corner, role, n, kind = key = tuple(row[:4])
         need(key in expected, 'unknown or repeated City reset timing arc')
         expected.remove(key)
+        if combined:
+            bypass = ROAD_CARRIER if '~DUPLICATE' in n or n.startswith(CITY_ABORT+'~') else CITY_CARRIER
         if n == bypass and role == 'from':
             need(tag == 'no_path' and len(row)==4, 'bypassed carrier became a timing launch')
             continue
@@ -334,7 +343,7 @@ def city_paths(rows, nodes, sources, sinks, *, road=False, opb=False, disc=False
             if bit==1 and n!=bypass and not ((road or opb) and n==BASE):
                 pins += [bypass+'|d',bypass+'|q']
             if n.startswith(CITY_ABORT+'~'):
-                pins.append(CITY_ABORT+('|datad' if road or opb or disc else '|datae'))
+                pins.append(CITY_ABORT+('|datac' if combined else '|datad' if road or opb or disc else '|datae'))
             pins.append(n+'|d')
             need(a==source and [p for p in points if p in pins]==pins, 'wrong City SOFTRESET data path')
         label = role+'/'+kind
@@ -344,10 +353,16 @@ def city_paths(rows, nodes, sources, sinks, *, road=False, opb=False, disc=False
     return {k:str(v) for k,v in minima.items()}
 
 
-def inspect_city(cmp_path, timing_path, advisory_rows, *, road=False, opb=False, disc=False):
+def inspect_city(cmp_path, timing_path, advisory_rows, *, road=False, opb=False, disc=False, combined=False):
     need(sum((road,opb,disc))<=1, 'ambiguous City reset placement')
     carrier = ROAD_CARRIER if road or opb else CITY_CARRIER
-    if disc:
+    if combined:
+        need(not (road or opb or disc), 'ambiguous combined reset selector')
+        groups = COMBINED_ADVISORIES
+        wiring = (245, 'd1d8245d272295a258b7feb6d6c2ce6477e42035312f32109aa4dc3fdfe8389a')
+        topology = (65468, 'dcbc735aeed26b073e3d5a46244d8720e8f2b98475093ef49e568ae7168963da')
+        count, aborts_expected, async_pins = 30, 9, '2329'
+    elif disc:
         groups, wiring, topology = DISC_ADVISORIES, DISC_CMP, DISC_TOPOLOGY
         count, aborts_expected, async_pins = 28, 10, '2688'
     elif opb:
@@ -368,6 +383,10 @@ def inspect_city(cmp_path, timing_path, advisory_rows, *, road=False, opb=False,
         if tag=='FFKEY':
             modes[cells[atom]][row[0]] = row[1]
     direct = {CITY_TA,carrier,P+'soft_reset[2]'}
+    carriers = {carrier}
+    if combined:
+        direct.add(ROAD_CARRIER)
+        carriers.add(ROAD_CARRIER)
     if road or opb:
         direct.add(BASE)
     receivers = set(cells.values())-direct
@@ -377,10 +396,10 @@ def inspect_city(cmp_path, timing_path, advisory_rows, *, road=False, opb=False,
              'wrong road ISP receiver set')
     else:
         need(len(cells)==count-aborts_expected and len(receivers)==count-aborts_expected-len(direct) and
-             (DISC_ISP if disc else CITY_ISP) in receivers and
+             (COMBINED_ISP if combined else DISC_ISP if disc else CITY_ISP) in receivers and
              all(n.startswith(BASE+'~') for n in receivers), 'wrong City ISP receiver set')
     for n in cells.values():
-        need(modes[n]=={'BOOL_FF_IS_BYPASSED':str(int(n==carrier)), 'BOOL_IS_LATCH':'0',
+        need(modes[n]=={'BOOL_FF_IS_BYPASSED':str(int(n in carriers)), 'BOOL_IS_LATCH':'0',
                         'BOOL_IS_TRANSPARENT':'0','BOOL_IS_TBFF':'0',
                         'ENUM_PHYS_MODE':'HIPI' if n in receivers else 'LAB'}, 'wrong City reset primitive')
     # The report includes all endpoint names for each high-fanout warning.
@@ -402,25 +421,25 @@ def inspect_city(cmp_path, timing_path, advisory_rows, *, road=False, opb=False,
     for n in nodes:
         need({('cell',n,'tennm_ff' if n in direct else 'tennm_ff_hipi'), ('capture',n,n+'|d'),
               ('clocks',n,BUS), ('async',n,async_pins,'0')} <= exact, 'wrong City clock, D or async fanout')
-    minima = city_paths((r for r in rows if r[0] in ('path','no_path','endpoint')),nodes,sources,sinks,road=road,opb=opb,disc=disc)
+    minima = city_paths((r for r in rows if r[0] in ('path','no_path','endpoint')),nodes,sources,sinks,road=road,opb=opb,disc=disc,combined=combined)
     return {'isp_receivers':sorted(receivers),'abort_receivers':sorted(aborts),'physical_cells':len(cells),
-            'timed_paths':(3*count-1)*len(CORNERS)*2,'minimum_ns':minima,'async_loads':0}, {r[0]:sinks[r[0]] for r in advisory_rows}
+            'timed_paths':(3*count-len(carriers))*len(CORNERS)*2,'minimum_ns':minima,'async_loads':0}, {r[0]:sinks[r[0]] for r in advisory_rows}
 
 
 def city_geometry(net, sinks, *, road=False):
     return mapped_geometry(net,sinks,ROAD_ADVISORIES if road else CITY_ADVISORIES)
 
 
-def disc_packed_inputs(net, report):
+def disc_packed_inputs(net, report, *, combined=False):
     """Match TimeQuest's DSP input register names to the multiplier that owns them."""
     from boards.de25nano.dreamcast.signoff import CITY_RAM_REPORTS, fitter_ram_table
-    from boards.de25nano.dreamcast.wet_routes_signoff import DISC_RECORD
+    from boards.de25nano.dreamcast.wet_routes_signoff import DISC_RECORD, COMBINED_RECORD
 
     need(report.is_file() and not report.is_symlink(), 'missing or linked DSP packing report')
     raw = report.read_bytes()
-    need(hashlib.sha256(raw).hexdigest()==CITY_RAM_REPORTS[DISC_RECORD][0], 'changed DSP packing report')
+    need(hashlib.sha256(raw).hexdigest()==CITY_RAM_REPORTS[COMBINED_RECORD if combined else DISC_RECORD][0], 'changed DSP packing report')
     header, rows = fitter_ram_table(raw.decode(),'Fixed Point DSP Register Packing Details')
-    need(len(rows)==109 and header[5:7]==['AX/CoefSelA','AY/ScanIn'], 'unexpected DSP packing columns')
+    need(len(rows)==(117 if combined else 109) and header[5:7]==['AX/CoefSelA','AY/ScanIn'], 'unexpected DSP packing columns')
     by_name = {r[0]:r for r in rows}
     need(len(by_name)==len(rows),'repeated DSP packing row')
     result = {}
@@ -445,6 +464,15 @@ def disc_packed_inputs(net, report):
     gouraud = MACHINE+'renderer.frame|raster|texture_raster.shared_gouraud|'
     for index,suffix in ((4,'~_Duplicate'),(9,'')):
         packed(gouraud,index,'Independent 27x27',(('denominator',0,25,suffix),))
+    if combined:
+        sampler = MACHINE+'renderer.frame|raster|texture_raster.sampler|'
+        name = sampler+'add_97~DATAOUTA0'
+        need(name in by_name and by_name[name][1:3]==['Sum of two 18x18','partially registered'] and
+             by_name[name][5:10]==[sampler+'vertical_inverse[0..5]',sampler+'vertical_row0[0..7]','--',
+                                   sampler+'vertical_row1[0..7]',sampler+'vertical_fraction[0..4]'] and
+             by_name[name][-6]==sampler+'vertical_sum[0][5..12]' and name in net.where and
+             net.raw[net.where[name]:net.where[name]+10]==b'tennm_mac ', 'changed vertical sampler DSP')
+        keys(result,name+'~OUTPUT_REG',name,'packed sampler result')
     return result
 
 
@@ -809,22 +837,28 @@ def road_rows(directory, report, *, opb=False, disc=False):
         yield line.split('\t')
 
 
-def road_path(a,z,margin,detail, *, disc=False):
+def road_path(a,z,margin,detail, *, disc=False, combined=False):
     value = Decimal(margin)
     points = detail.split(';')
     q = a.removesuffix('~reg0')+'|portbdataout[0]' if disc and a==DiscLinks.ram else a+'|q'
+    if combined and a==CombinedLinks.gpr:
+        need(z==CombinedLinks.send,'wrong SH-4 register file capture')
+        q = a.removesuffix('~reg0')+'|portbdataout[0]'
     need(value.is_finite() and value>=0 and all(points) and points[:2]==[a,q] and points[-1]==z,
          'invalid road margin or path endpoints')
     return points
 
 
-def road_pairs(rows, pairs, *, opb=False, disc=False):
+def road_pairs(rows, pairs, *, opb=False, disc=False, combined=False):
     from itertools import product
     c = DiscLinks if disc else OpbLinks if opb else RoadLinks
+    if combined:
+        need(not (opb or disc) and pairs==CombinedLinks.pairs_for_fit(), 'unknown combined bus pairs')
+        c = CombinedLinks
     nodes = {n for pair in pairs for n in pair}
-    if pairs==c.reads:
+    if not combined and pairs==c.reads:
         nodes.update(c.launches)
-    cpu = {c.sq,c.region,c.high} if disc else {c.send,c.idle}
+    cpu = {c.send,c.cpu+'mem_addr[28]'} if combined else {c.sq,c.region,c.high} if disc else {c.send,c.idle}
     clocks = {n:c.cpu_clock if n in cpu else BUS for n in nodes}
     analyses = ('setup','hold')
     expected = set(product(CORNERS,('from','to'),nodes,analyses))
@@ -844,7 +878,7 @@ def road_pairs(rows, pairs, *, opb=False, disc=False):
             key = corner,role,index,kind
             need(key in expected and {fc,tc}<={BUS,c.cpu_clock}, 'unexpected road path or clock')
             expected.remove(key)
-            points = road_path(a,z,value,detail,disc=disc)
+            points = road_path(a,z,value,detail,disc=disc,combined=combined)
             if disc:
                 need(a!=c.texture, 'bypassed texture carrier launched timing')
             if role=='paired':
@@ -852,9 +886,9 @@ def road_pairs(rows, pairs, *, opb=False, disc=False):
                      z in cones[a]['to'] and a in cones[z]['from'], 'wrong paired road capture')
                 if disc:
                     c.check_pair(a,z,kind,points)
-                elif pairs==c.pairs:
+                elif not combined and pairs==c.pairs:
                     need(points[-2]==z+'|d','road pair missed D')
-                if a==c.send:
+                if not combined and a==c.send:
                     need(points[2:4]==[c.cpu+'mem_valid|datad',c.cpu+'mem_valid|combout'],
                          'SH-4 SEND bypassed valid')
             elif role=='from':
@@ -880,7 +914,7 @@ def road_pairs(rows, pairs, *, opb=False, disc=False):
         types = ('tennm_ram_block',) if ram else ('tennm_ff','tennm_ff_hipi')
         clock_pin = 'clk0' if ram else 'clk'
         need(controls[n,'cell'][0] in types and controls[n,'clocks']==[clocks[n]]
-             and controls[n,'async']==['2688' if disc else '2706' if opb else '2707','0'] and clock_pin+'\t'+clock in cone['root'] and
+             and controls[n,'async']==['2329' if combined else '2688' if disc else '2706' if opb else '2707','0'] and clock_pin+'\t'+clock in cone['root'] and
              {item.partition('\t')[2] for item in cone['root']}==cone['from'], 'wrong road pins or async loads')
     return paths, cones
 
@@ -1024,3 +1058,59 @@ def disc_links(directory, routing):
     return {'registers':c.roles,'controller':c.ready,'controllers':controllers,'paths':len(paths),
             'readback_paths':len(reads),'bus':road_bus_paths(paths,routing,disc=True),
             'async_loads':0,'reply':reply,'roots':{c.snapshot:sorted(cones[c.snapshot]['root'])}}
+
+
+class CombinedLinks(CityLinks):
+    gpr = CityLinks.cpu+'gpr_storage_rtl_0|auto_generated|altera_syncram_impl1|ram_block2a0~reg0'
+    send = CityLinks.cpu+'bus_state.BUS_SEND'
+    ready = G+'controller_sync[1]'
+    decodes = tuple(MACHINE+f'i2509~{i}_BLOCK_INPUT_MUX_PASSTHROUGH_X69_Y24_N0_I{pin}_dff'
+                    for i,pin in enumerate((16,18)))
+    banks = tuple(MACHINE+f'i2078~{i}_BLOCK_INPUT_MUX_PASSTHROUGH_X{x}_Y20_N0_I{pin}_dff'
+                  for i,x,pin in ((0,66,5),(1,64,17),(1,64,77),(1,68,70)))
+
+    @classmethod
+    def pairs_for_fit(cls):
+        from boards.de25nano.dreamcast.wet_area_routes import combined_crossings
+        a,b = cls.decodes
+        low,texture,scene,dma = cls.banks
+        pairs = [(MACHINE+'addr'+bit,n) for bit in ('[19]','[20]~DUPLICATE','[23]~DUPLICATE') for n in cls.decodes]
+        pairs.extend([(MACHINE+'addr[3]',a),(MACHINE+'addr[8]',b),
+                      (texture,MACHINE+'renderer.texture_write~_Duplicate_3'),
+                      (scene,MACHINE+'renderer.frame|scene_valid~DUPLICATE')])
+        pairs.extend((dma,MACHINE+'c2dma|state.TRANSFER'+suffix) for suffix in ('','~DUPLICATE'))
+        pairs.extend((n,MACHINE+'renderer.frame|list_queue_fault'+suffix)
+                     for n in cls.decodes for suffix in ('','~DUPLICATE'))
+        pairs.extend((MACHINE+'pvr_bus|pio_address[25]',n) for n in cls.banks)
+        pairs.extend((cls.send,MACHINE+target) for target in
+                     ('c2dma|state.IDLE','c2dma|state.TRANSFER','channel0_owner.PVR_DEVICE','pvr_dma|state.TRANSFER'))
+        pairs.append((cls.ready,cls.vram+'vram_owner'))
+        return pairs+sorted(combined_crossings(cls))
+
+
+def combined_links(directory, crossings):
+    path = directory/'pairs.tsv'
+    need(path.is_file() and not path.is_symlink() and path.stat().st_size<64*1024*1024, 'invalid combined bus proof')
+    lines = path.read_text().splitlines()
+    need(inventory(lines)==(225770, 'b7ffcfdda295fdb54e9bcab61e3e009dfa616183c95d6cb3aa1b6d68a0de34c8'), 'changed combined pair cones or timing')
+    c = CombinedLinks
+    pairs = c.pairs_for_fit()
+    paths,cones = road_pairs((r.split('\t') for r in lines),pairs,combined=True)
+    bus,extra = [],[]
+    for i,(a,z) in enumerate(pairs):
+        direction = 'from' if 8<=i<16 else 'to'
+        kind = 'setup' if i<6 or 20<=i<24 or i>=25 else 'hold'
+        target = a if direction=='from' else z
+        for corner in CORNERS:
+            data = paths[corner,direction,target,kind]
+            if data[:2]!=(a,z):
+                continue
+            need(paths[corner,'paired',str(i),kind]==data,'pair slack differs from worst directional path')
+            if i>=25:
+                extra.append([corner,a,z,data[2]])
+            else:
+                bus.append([corner,target,'-'+direction,kind,*data])
+    need(len(bus)==72 and {tuple(r[4:6]) for r in bus}==set(pairs[:25]) and
+         sorted(extra)==sorted(crossings) and len(extra)==20, 'changed bus or SH-4 path coverage')
+    return {'bus':sorted(bus),'paths':len(paths),'async_loads':0,'controller':c.ready,
+            'registers':sorted(cones),'pairs':len(pairs)}
