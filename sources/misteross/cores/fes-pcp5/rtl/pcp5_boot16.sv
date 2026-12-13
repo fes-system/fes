@@ -105,8 +105,7 @@ package pcp5_scalar_decode;
         h.cpuid = !pe && !code32 && h.op==8'h0f && h.mr==8'ha2;
         h.bit_imm = h.mr==8'hba;
         h.memory_bit = h.op==8'h0f && h.after_mr[7:6]!=3 &&
-                       ((pe && code32 && (h.mr==8'ha3 || h.mr==8'hab)) ||
-                        (h.bit_imm && h.after_mr[5:4]==2'b10));
+                       ((pe && code32 && (h.mr & 8'he7)==8'ha3) || (h.bit_imm && h.after_mr[5]));
         h.bit_register = h.op==8'h0f && h.after_mr[7:6]==3 &&
                       ((h.mr & 8'he7)==8'ha3 || (h.bit_imm && h.after_mr[5]));
         h.memory_alu = h.mr[7:6]!=3 && (h.group_incdec || h.alu_binary || h.alu_group || h.imm_test || h.binary_test || h.unary_group);
@@ -673,6 +672,7 @@ module pcp5_boot16 (
     logic exchange_high, exchange_memory;
     // DMA can finish an earlier request, then waits for the exchange store.
     logic bit_memory_active, bit_lock;
+    logic [1:0] memory_bit_action;
     assign mem_lock=(loading_descriptor && desc_mem_lock) || (event_gate && gate_mem_lock) ||
                     (task_image && task_mem_lock) ||
                     (!stopped && ((exchange_memory && (phase==ALU_READ || phase==MOV_MEM)) ||
@@ -718,7 +718,7 @@ module pcp5_boot16 (
     wire [2:0] alu_op=group_incdec ? (field[0] ? 3'd5 : 3'd0) : alu_group ? field : op[5:3];
     // Register bit strings use the operand-width low bits, even for a signed index.
     wire [1:0] bit_action=bit_imm ? after_mr[4:3] : mr[4:3]; // BT, BTS, BTR, BTC
-    wire memory_bit_write=memory_bit && bit_action==1;
+    wire memory_bit_write=memory_bit && bit_action!=0;
     wire [4:0] bit_index=(bit_imm ? bytes[28:24] : data_b[4:0]) & {wide,4'hf};
     // With a register ModR/M, the segment prefix selects no memory operand.
     wire reg_only_data=cpuid || aad || bit_register || ((binary_test || op[7:2]==6'b100010 || alu_binary || alu_group ||
@@ -1712,7 +1712,12 @@ module pcp5_boot16 (
         endcase
         if (phase==ALU_EXEC && bit_memory_active) begin
             run_alu=0; flag_we=1; flags[0]=saved[element_bit];
-            mem_wdata=saved | (32'd1<<element_bit);
+            case (memory_bit_action)
+                1: mem_wdata=saved | (32'd1<<element_bit);
+                2: mem_wdata=saved & ~(32'd1<<element_bit);
+                3: mem_wdata=saved ^ (32'd1<<element_bit);
+                default: mem_wdata=saved;
+            endcase
         end
         if (phase==ALU_EXEC && complement_mem) begin run_alu=0; mem_wdata=~saved; end
         if (held_shift) begin
@@ -2100,6 +2105,7 @@ module pcp5_boot16 (
                         if (store_table) load_idt_pending<=after_mr[3];
                         string_addr32<=lods ? code32 ^ address_prefix : full_index_string;
                         bit_memory_active<=memory_bit; bit_lock<=memory_bit_write && lock_prefix;
+                        if (memory_bit) memory_bit_action<=bit_action;
                         exchange_memory<=memory_xchg; shifted_memory<=memory_shift;
                         active_msw<=msw_memory; load_msw<=bytes[20];
                         transfer_mov<=msw_memory || staged_mov || (memory_stack && group_pop) || setcc; read_selector<=load_selector_mem; mem_rmw<=memory_bit_write || group_incdec || alu_store || unary_group; mem_keep_carry<=group_incdec;
