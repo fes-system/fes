@@ -60,6 +60,69 @@ executable_list=$(find "$build" -maxdepth 1 -type f \
 	exit 1
 }
 
+extract_non_exec_strings() {
+	python3 - "$1" <<'PY' | strings -a
+import pathlib, struct, sys
+
+data = pathlib.Path(sys.argv[1]).read_bytes()
+
+def emit_elf(blob):
+    if len(blob) < 52 or blob[:4] != b"\x7fELF":
+        sys.stdout.buffer.write(blob + b"\x00")
+        return
+    cls, order = blob[4], blob[5]
+    if order not in (1, 2) or cls not in (1, 2):
+        return
+    end = "<" if order == 1 else ">"
+    if cls == 2:
+        if len(blob) < 64:
+            return
+        shoff, shentsize, shnum = struct.unpack_from(end + "Q", blob, 40)[0], *struct.unpack_from(end + "HH", blob, 58)
+        if shoff == 0 or shentsize < 64:
+            return
+        if shnum == 0 and shoff + 64 <= len(blob):
+            shnum = struct.unpack_from(end + "Q", blob, shoff + 32)[0]
+        for i in range(shnum):
+            off = shoff + i * shentsize
+            if off + 64 > len(blob):
+                break
+            sh_type = struct.unpack_from(end + "I", blob, off + 4)[0]
+            sh_flags, _, sh_offset, sh_size = struct.unpack_from(end + "QQQQ", blob, off + 8)
+            if (sh_flags & 0x4) == 0 and sh_type not in (0, 4, 8, 9):
+                sys.stdout.buffer.write(blob[sh_offset:sh_offset + sh_size] + b"\x00")
+    else:
+        shoff, shentsize, shnum = struct.unpack_from(end + "I", blob, 32)[0], *struct.unpack_from(end + "HH", blob, 46)
+        if shoff == 0 or shentsize < 40:
+            return
+        if shnum == 0 and shoff + 40 <= len(blob):
+            shnum = struct.unpack_from(end + "I", blob, shoff + 20)[0]
+        for i in range(shnum):
+            off = shoff + i * shentsize
+            if off + 40 > len(blob):
+                break
+            sh_type, sh_flags, _, sh_offset, sh_size = struct.unpack_from(end + "IIIII", blob, off + 4)
+            if (sh_flags & 0x4) == 0 and sh_type not in (0, 4, 8, 9):
+                sys.stdout.buffer.write(blob[sh_offset:sh_offset + sh_size] + b"\x00")
+
+if data.startswith(b"!<arch>\n"):
+    pos = 8
+    while pos + 60 <= len(data):
+        hdr = data[pos:pos + 60]
+        if hdr[58:60] != b"`\n":
+            break
+        pos += 60
+        name = hdr[:16].rstrip(b" ")
+        size = int(hdr[48:58].strip())
+        member = data[pos:pos + size]
+        pos += size + (size & 1)
+        if name in (b"/", b"//") or name.startswith(b"__.SYMDEF"):
+            continue
+        emit_elf(member)
+else:
+    emit_elf(data)
+PY
+}
+
 built_name_pattern="fogcast[-_ ]runtime|personality|stage[-_ ]?c0|$poc_pattern|broker|coordinator|backendfence|replay|(^|[^[:alnum:]])v2([^[:alnum:]]|$)"
 # The generated ProgressTag constant's C++ mangling ends in "sTagE".
 # Exclude only that exact generated symbol, retaining the historic-name guard.
@@ -68,7 +131,7 @@ built_name_pattern="fogcast[-_ ]runtime|personality|stage[-_ ]?c0|$poc_pattern|b
 # strings record. Remove only that domain token and still check the rest of
 # the record; a longer domain or an obsolete name beside it remains invalid.
 for output in "$archive" "$daemon"; do
-	strings "$output" >"$temporary/$(basename "$output").strings"
+	extract_non_exec_strings "$output" >"$temporary/$(basename "$output").strings"
 	sed -E 's/fes-expansion-v2([^[:alnum:]_-]|$)/fes-expansion-schema\1/g' \
 		"$temporary/$(basename "$output").strings" |
 	grep -Fxv -e 'fes-composition-v2' |

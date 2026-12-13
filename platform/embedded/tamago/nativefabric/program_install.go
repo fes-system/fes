@@ -143,6 +143,8 @@ func (s *ProgramService) install(ctx context.Context, generation uint64, plan *P
 		return ErrProgramSession
 	}
 	if p.store.Shared() {
+		unlockStorage := p.lockSharedStorage()
+		defer unlockStorage()
 		work, cancel := context.WithTimeout(ctx, 100*time.Second)
 		defer cancel()
 		err = p.checkpointPreferences(work)

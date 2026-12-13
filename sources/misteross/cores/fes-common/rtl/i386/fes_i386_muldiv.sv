@@ -22,14 +22,13 @@
 // lanes. A 16- or 32-bit DIV first takes
 // EDX, its dividend's high half, from a LOAD uop (ld_en, while one is in EX).
 //
-// Multiply: four 18x18 signed DSP products of the 33-bit operands, signed
-// or zero-extended (E1, from E0's registers), their sum P (E2), the result halves and CF and OF,
-// which say the product does not fit the destination (E3), then the flags
-// (E4). The undefined SF, ZF, AF and PF follow the 386EX, whose microcode
-// multiplies a bit per cycle, right to left, and stops early once the
-// multiplier's remaining bits are all zeros, or all ones for a negative IMUL
-// multiplier: they are the flags of its last step, which come out of P
-// shifted right by that step (W):
+// Multiply: four 18x18 signed DSP products from E0's registered operands
+// (M1), summed into P and its shift/flags controls (M2), then P's shift
+// and the last-step flags (LAST): 4 cycles total. The undefined SF, ZF,
+// AF and PF follow the 386EX, whose microcode multiplies a bit per cycle,
+// right to left, and stops early once the multiplier's remaining bits are
+// all zeros, or all ones for a negative IMUL multiplier: they are the flags
+// of its last step, which come out of P shifted right by that step (W):
 //   multiplier m >= 0, k = max(bits(m), 3) steps: ADD of the multiplicand a
 //     to the partial product, whose sum is P >> (k - 1), or (P >> 2) + a
 //     when m < 4;
@@ -38,11 +37,14 @@
 //     else (P >> (k - 1)) - a; and -a for m = -2^(n-1).
 // AAD multiplies AH by imm, then adds AL with the ADD's flags.
 //
-// Divide: restoring, a bit per cycle as the 386EX's microcode, whose flags
-// it keeps: the last step's trial subtract of the divisor from the shifted
-// partial remainder, at the operand size (its bit out at the top counts in
-// the quotient bit for DIV). DIV first compares the dividend's high half
-// with the divisor: if it is not below, the quotient overflows (#DE, de) and
+// Divide: restoring, 2 bits per cycle (radix-4) with leading-zero skip
+// when the upper dividend is zero and divisor is nonzero, keeping the
+// 386EX's exact quotient, remainder, #DE behavior and flags (D1 prepares
+// operand magnitudes and leading-zero count, D2 runs DIV's initial compare
+// and skip alignment, DSTEP runs two trial-subtract steps per cycle while
+// rem >= 2, and IDIV adds one Q1 fix cycle before LAST). DIV first compares
+// the dividend's high half with
+// the divisor: if it is not below, the quotient overflows (#DE, de) and
 // the 386EX keeps the subtract, then takes one step fewer. IDIV divides the
 // dividend's one's complement when it is negative, by the divisor's
 // magnitude, with no bit out at the top; the remainder is then one more,
@@ -123,13 +125,18 @@ module fes_i386_muldiv (
     endfunction
 
     // ---- State ----------------------------------------------------------------
-    // st counts the op's cycles from E0; stop is its last.
-    logic [5:0]  st, stop;
-    assign last = go && st != 6'd0 && st == stop;
-    always_ff @(posedge clk) begin
-        if (!go || last) st <= 6'd0;
-        else st <= st + 6'd1;
-    end
+    // md_state walks the unit's pipeline; LAST asserts last for one cycle.
+    localparam logic [2:0] S_E0    = 3'd0,
+                           S_M1    = 3'd1,
+                           S_M2    = 3'd2,
+                           S_D1    = 3'd3,
+                           S_D2    = 3'd4,
+                           S_DSTEP = 3'd5,
+                           S_DQ1   = 3'd6,
+                           S_LAST  = 3'd7;
+    logic [2:0] md_state;
+    logic [5:0] rem;
+    assign last = go && md_state == S_LAST;
 
     logic [31:0] res_q, hi_q, ld_hi;
     logic [11:0] fl_q;
@@ -144,7 +151,7 @@ module fes_i386_muldiv (
     assign ys = yw[0] ? ld : wb;
     assign yb = yr ^ {{16{yw[4]}} & ys[31:16], {8{yw[3]}} & ys[15:8],
                       {8{yw[2]}} & ys[7:0] | {8{yw[1]}} & ys[15:8]};
-    always_ff @(posedge clk) if (go && st == 6'd0) begin
+    always_ff @(posedge clk) if (go && md_state == S_E0) begin
         imul <= u_mpath && op == 5'd1;
         imul3 <= u_imul3;
         aad <= u_aad;
@@ -161,6 +168,9 @@ module fes_i386_muldiv (
     assign sgn = imul || imul3;
 
     // ---- Multiply ---------------------------------------------------------------
+    // M1 registers the four 18x18 DSP products and mq's bit/zero scans; M2
+    // sums them into p (with res_q, hi_q, m_over, and the flag shift/add
+    // controls), so LAST can register the 386EX flags in 4 cycles total.
     logic [32:0] a33, b33;
     logic        mq_neg, ma_neg;
     assign mq_neg = sgn && |(mq & top_bit);
@@ -173,18 +183,24 @@ module fes_i386_muldiv (
     assign bl = {2'b00, b33[15:0]};
     assign bh = {b33[32], b33[32:16]};
     logic signed [35:0] p_ll, p_lh, p_hl, p_hh;
-    always_ff @(posedge clk) if (go && st == 6'd1) begin
-        p_ll <= al * bl;
-        p_lh <= al * bh;
-        p_hl <= ah * bl;
-        p_hh <= ah * bh;
-    end
+    assign p_ll = al * bl;
+    assign p_lh = al * bh;
+    assign p_hl = ah * bl;
+    assign p_hh = ah * bh;
 
-    // The multiplier's steps (k), from mq while E2 sums: the shift
-    // that gives W (k - 1) and the step's addend: none, +a or -a, and which
-    // carry AF is (c4: of the low nibbles' sum; else W's below a's). For a
-    // negative multiplier the step's bit is clear when k is bits(~m), else
-    // set (k from the trailing zeros, or n).
+    logic signed [35:0] p_ll_q, p_lh_q, p_hl_q, p_hh_q;
+    logic [63:0] p, p_comb, p_x, p_y, p_z, p_cy;
+    assign p_x = {p_hh_q[31:0], p_ll_q[31:0]};
+    assign p_y = {{12{p_lh_q[35]}}, p_lh_q, 16'd0};
+    assign p_z = {{12{p_hl_q[35]}}, p_hl_q, 16'd0};
+    assign p_cy = (p_x & p_y | p_x & p_z | p_y & p_z) << 1;
+    assign p_comb = (p_x ^ p_y ^ p_z) + p_cy;
+
+    // The multiplier's steps (k), scanned from mq in M1 and combined in M2:
+    // the shift that gives W (k - 1) and the step's addend: none, +a or -a,
+    // and which carry AF is (c4: of the low nibbles' sum; else W's below a's).
+    // For a negative multiplier the step's bit is clear when k is bits(~m),
+    // else set (k from the trailing zeros, or n).
     function automatic logic [5:0] bits(input logic [31:0] v);
         bits = 6'd0;
         for (int i = 0; i < 32; i++) if (v[i]) bits = 6'(i + 1);
@@ -193,158 +209,209 @@ module fes_i386_muldiv (
         zeros = w;
         for (int i = 31; i >= 0; i--) if (v[i]) zeros = 6'(i);
     endfunction
-    logic [5:0] b_pos, b_inv, k_tz;
-    logic       inv_wins;
-    assign b_pos = bits(mq);
-    assign b_inv = bits(~mq & mask);
-    assign k_tz = zeros(mq, n) + 6'd4;
-    assign inv_wins = b_inv >= k_tz;
-    logic [4:0] sh;
-    logic       w_zero, c4_sel;
-    logic [1:0] add_sel;  // 0: W, 1: W + a, 2: W - a
-    always_ff @(posedge clk) if (go && st == 6'd2) begin
-        if (aad) begin
-            sh <= 5'd0;
-            w_zero <= 1'b0;
-            add_sel <= 2'd1;
-            c4_sel <= 1'b1;
-        end else if (!mq_neg) begin
-            sh <= b_pos < 6'd3 ? 5'd2 : 5'(b_pos - 6'd1);
-            w_zero <= 1'b0;
-            add_sel <= b_pos < 6'd3 ? 2'd1 : 2'd0;
-            c4_sel <= b_pos < 6'd3;
-        end else begin
-            sh <= inv_wins ? 5'(b_inv - 6'd1) : k_tz > n ? 5'(n - 6'd1) : 5'(k_tz - 6'd1);
-            w_zero <= mq == top_bit;
-            add_sel <= mq == top_bit || !inv_wins ? 2'd2 : 2'd0;
-            c4_sel <= mq != top_bit && inv_wins;
+    logic [5:0]  b_pos_q, b_inv_q, k_tz_q;
+    logic        mq_top_q, inv_wins;
+    assign inv_wins = b_inv_q >= k_tz_q;
+    logic [1:0]  add_sel_m2;  // 0: W, 1: W + a, 2: W - a
+    assign add_sel_m2 = aad ? 2'd1
+                      : !mq_neg ? (b_pos_q < 6'd3 ? 2'd1 : 2'd0)
+                      : (mq_top_q || !inv_wins ? 2'd2 : 2'd0);
+    logic [4:0]  sh;
+    logic        w_zero, c4_sel, m_sub;
+    logic [31:0] wa, wa_eff, wa_m2;
+    logic        m_over;
+    assign wa_m2 = aad ? {24'd0, af_q[7:0]} : ma_q;
+
+    always_ff @(posedge clk) begin
+        if (go && md_state == S_M1) begin
+            p_ll_q <= p_ll;
+            p_lh_q <= p_lh;
+            p_hl_q <= p_hl;
+            p_hh_q <= p_hh;
+            b_pos_q <= bits(mq);
+            b_inv_q <= bits(~mq & mask);
+            k_tz_q <= zeros(mq, n) + 6'd4;
+            mq_top_q <= mq == top_bit;
+        end else if (go && md_state == S_M2) begin
+            p <= p_comb;
+            wa <= wa_m2;
+            wa_eff <= add_sel_m2 == 2'd0 ? 32'd0 : wa_m2;
+            m_sub <= add_sel_m2 == 2'd2;
+            if (sgn) m_over <= n8 ? !(p_comb[15:7] == 9'd0 || p_comb[15:7] == '1)
+                                  : n16 ? !(p_comb[31:15] == 17'd0 || p_comb[31:15] == '1)
+                                        : !(p_comb[63:31] == 33'd0 || p_comb[63:31] == '1);
+            else m_over <= n8 ? p_comb[15:8] != 8'd0 : n16 ? p_comb[31:16] != 16'd0 : p_comb[63:32] != 32'd0;
+            if (aad) begin
+                sh <= 5'd0;
+                w_zero <= 1'b0;
+                c4_sel <= 1'b1;
+            end else if (!mq_neg) begin
+                sh <= b_pos_q < 6'd3 ? 5'd2 : 5'(b_pos_q - 6'd1);
+                w_zero <= 1'b0;
+                c4_sel <= b_pos_q < 6'd3;
+            end else begin
+                sh <= inv_wins ? 5'(b_inv_q - 6'd1) : k_tz_q > n ? 5'(n - 6'd1) : 5'(k_tz_q - 6'd1);
+                w_zero <= mq_top_q;
+                c4_sel <= !mq_top_q && inv_wins;
+            end
         end
     end
-    // E2: the products' sum, as one 3:2 row then one carry chain: P is p_ll +
-    // (p_lh + p_hl) << 16 + p_hh << 32, and p_ll fits its 32 bits.
-    logic [63:0] p, p_x, p_y, p_z, p_cy;
-    assign p_x = {p_hh[31:0], p_ll[31:0]};
-    assign p_y = {{12{p_lh[35]}}, p_lh, 16'd0};
-    assign p_z = {{12{p_hl[35]}}, p_hl, 16'd0};
-    assign p_cy = (p_x & p_y | p_x & p_z | p_y & p_z) << 1;
-    always_ff @(posedge clk) if (go && st == 6'd2) p <= (p_x ^ p_y ^ p_z) + p_cy;
-    // E3: W and CF/OF (the result halves into res_q and hi_q, below); E4: the
-    // step's flags.
-    logic [31:0] w, wa;
-    logic        m_over;
+    // LAST: W and the 386EX step flags from registered p, wa, wa_eff, m_sub, sh.
+    logic [31:0] w;
     logic [63:0] p_sh;
     assign p_sh = p >> sh;
-    always_ff @(posedge clk) if (go && st == 6'd3) begin
-        w <= w_zero ? 32'd0 : p_sh[31:0] & mask;
-        wa <= aad ? {24'd0, af_q[7:0]} : ma_q;
-        if (sgn) m_over <= n8 ? !(p[15:7] == 9'd0 || p[15:7] == '1) : n16 ? !(p[31:15] == 17'd0 || p[31:15] == '1)
-                                                                       : !(p[63:31] == 33'd0 || p[63:31] == '1);
-        else m_over <= n8 ? p[15:8] != 8'd0 : n16 ? p[31:16] != 16'd0 : p[63:32] != 32'd0;
-    end
+    assign w = w_zero ? 32'd0 : p_sh[31:0] & mask;
     logic [11:0] w_add;
     logic [31:0] w_unused;
     logic        w_c4, w_lt4;
-    assign {w_unused, w_add} = addsub(w, add_sel == 2'd0 ? 32'd0 : wa, add_sel == 2'd2, mask, top_bit);
+    assign {w_unused, w_add} = addsub(w, wa_eff, m_sub, mask, top_bit);
     assign w_c4 = 5'(w[3:0]) + 5'(wa[3:0]) > 5'd15;
     assign w_lt4 = w[3:0] < wa[3:0];
 
     // ---- Divide -----------------------------------------------------------------
     // R: the partial remainder at the size; l: the dividend's low half,
     // left-aligned, into which the quotient bits shift; dm: the divisor (its
-    // magnitude for IDIV, from E2).
+    // magnitude for IDIV). D1 sets up operand magnitudes and l's leading
+    // zeros; D2 runs DIV's initial compare and the guaranteed zero-quotient
+    // skip alignment; DSTEP runs 2 bits/cycle.
+    function automatic logic [5:0] clz32(input logic [31:0] v);
+        clz32 = 6'd32;
+        for (int i = 0; i < 32; i++) if (v[i]) clz32 = 6'(31 - i);
+    endfunction
+    function automatic logic [4:0] msb32(input logic [31:0] v);
+        msb32 = 5'd0;
+        for (int i = 0; i < 32; i++) if (v[i]) msb32 = 5'(i);
+    endfunction
+
     logic [31:0] r, l, dm, dm1;
     logic        dn, mn, over;
     logic [31:0] d_hi, d_lo;
     assign d_hi = aam ? 32'd0 : n8 ? {24'd0, af_q[15:8]} : ld_hi & mask;
     assign d_lo = aam || n8 ? {24'd0, af_q[7:0]} : af_q & mask;
-    logic        st_div;  // a divide step this cycle
-    logic [31:0] rs, diff;
-    logic [32:0] trial;
-    logic        top, big;
+
+    logic        dn_d1, mn_d1, r0_zero_q, d_over_d2;
+    logic [5:0]  lz_l_q;
+    logic [31:0] dm_d1, dm1_d1, r0_d1, l0_d1, r1_d2;
+    logic [6:0]  skip_sum, skip_max;
+    logic [5:0]  skip_k;
+    assign dn_d1 = idiv && |(d_hi & top_bit);
+    assign mn_d1 = idiv && |(y_q & top_bit);
+    assign dm_d1 = mn_d1 ? (-y_q & mask) : y_q;
+    assign dm1_d1 = (mn_d1 ? ~y_q : (y_q - 32'd1)) & mask;
+    assign r0_d1 = dn_d1 ? (~d_hi & mask) : d_hi;
+    assign l0_d1 = (dn_d1 ? (~d_lo & mask) : d_lo) << (6'd32 - n);
+
+    assign d_over_d2 = !idiv && (r >= dm);
+    assign r1_d2 = d_over_d2 ? ((r - dm) & mask) : r;
+    assign skip_sum = {1'b0, lz_l_q} + {2'd0, msb32(dm)};
+    assign skip_max = {1'b0, n - 6'd1};
+    assign skip_k = (r0_zero_q && dm != 32'd0)
+                  ? (skip_sum >= skip_max ? skip_max[5:0] : skip_sum[5:0]) : 6'd0;
+
+    // Radix-4 divide step: step 0 from (r, l[31]), step 1 from (r1, l[30]).
+    // When rem == 1, only step 0 runs so the final step flags stay exact.
+    logic [31:0] rs0, df0, r1, rs1, df1, r2, r_nx, q_nx, l_nx, rs_f, df_f;
+    logic [32:0] tr0, tr1, tr_f;
+    logic        bg0, bg1, step2;
     logic [11:0] fl_trial;
-    assign top = |(r & top_bit);
-    assign rs = (r << 1 | {31'd0, l[31]}) & mask;
-    assign trial = {1'b0, rs} - {1'b0, dm};
-    assign diff = trial[31:0] & mask;
-    assign big = idiv ? !trial[32] : top || !trial[32];
-    // IDIV's fixes after the steps (Q1, then Q2): the one more (inc), then
+    assign rs0 = ((r << 1) | {31'd0, l[31]}) & mask;
+    assign tr0 = {1'b0, rs0} - {1'b0, dm};
+    assign df0 = tr0[31:0] & mask;
+    assign bg0 = idiv ? !tr0[32] : |(r & top_bit) || !tr0[32];
+    assign r1  = bg0 ? df0 : rs0;
+
+    assign rs1 = ((r1 << 1) | {31'd0, l[30]}) & mask;
+    assign tr1 = {1'b0, rs1} - {1'b0, dm};
+    assign df1 = tr1[31:0] & mask;
+    assign bg1 = idiv ? !tr1[32] : |(r1 & top_bit) || !tr1[32];
+    assign r2  = bg1 ? df1 : rs1;
+
+    assign step2 = rem >= 6'd2;
+    assign r_nx  = step2 ? r2 : r1;
+    assign l_nx  = step2 ? {l[29:0], bg0, bg1} : {l[30:0], bg0};
+    assign q_nx  = l_nx & mask;
+    assign rs_f  = step2 ? rs1 : rs0;
+    assign tr_f  = step2 ? tr1 : tr0;
+    assign df_f  = step2 ? df1 : df0;
+
+    // IDIV's fixes after the steps (DQ1): the one more (inc), then
     // the signs, of the quotient (q2_q, negated when the signs differ) and
     // the remainder (q2_r, negated for a negative dividend, which is the
-    // complement of the remainder before its one more).
+    // complement of the remainder before its one more). q1_over checks q + inc
+    // against top_bit via parallel bit checks to avoid a 33-bit carry path.
     logic [31:0] q1_x, q, q2_q, q2_r;
-    logic        q1_over, q1_eq, inc, neg;
-    logic [32:0] q_fix;  // the quotient with the one more, unwrapped
+    logic        q1_over, q1_eq, inc, neg, q_hi, q_lo_nz, q_max_pos;
     assign q = l & mask;
     assign q1_eq = r == dm1;
     assign inc = dn && q1_eq;
     assign neg = dn != mn;
-    assign q_fix = {1'b0, q} + {32'd0, inc};
-    assign q2_q = neg ? (~q + {31'd0, !inc}) & mask : q_fix[31:0];
+    assign q_hi = |(q & top_bit);
+    assign q_lo_nz = |(q & ~top_bit & mask);
+    assign q_max_pos = q == (~top_bit & mask);
+    assign q2_q = neg ? (~q + {31'd0, !inc}) & mask : (q + {31'd0, inc}) & mask;
     assign q2_r = dn ? (q1_eq ? 32'd0 : ~r & mask) : r;
-    // A step's partial remainder and quotient after it.
-    logic [31:0] r_nx, q_nx;
-    assign r_nx = big ? diff : rs;
-    assign q_nx = {l[30:0], big} & mask;
+
     always_ff @(posedge clk) begin
-        if (go && st == 6'd1 && !mpath) begin
-            dn <= idiv && |(d_hi & top_bit);
-            if (idiv && |(d_hi & top_bit)) begin
-                r <= ~d_hi & mask;
-                l <= (~d_lo & mask) << (6'd32 - n);
-            end else begin
-                r <= d_hi;
-                l <= d_lo << (6'd32 - n);
-            end
-            dm <= y_q;
+        if (!go || last) begin
+            md_state <= S_E0;
+        end else begin
+            case (md_state)
+                S_E0:  md_state <= u_mpath ? S_M1 : S_D1;
+                S_M1:  md_state <= S_M2;
+                S_M2:  md_state <= S_LAST;
+                S_D1:  md_state <= S_D2;
+                S_D2:  md_state <= S_DSTEP;
+                S_DSTEP: if (rem <= 6'd2) md_state <= idiv ? S_DQ1 : S_LAST;
+                S_DQ1: md_state <= S_LAST;
+                default: md_state <= S_E0;
+            endcase
+        end
+
+        if (go && md_state == S_D1) begin
+            dn <= dn_d1;
+            mn <= mn_d1;
+            dm <= dm_d1;
+            dm1 <= dm1_d1;
+            r <= r0_d1;
+            l <= l0_d1;
             over <= 1'b0;
-        end else if (go && st == 6'd2 && idiv) begin
-            mn <= |(y_q & top_bit);
-            dm <= |(y_q & top_bit) ? -y_q & mask : y_q;
-            dm1 <= ((|(y_q & top_bit) ? -y_q : y_q) - 32'd1) & mask;
-        end else if (go && st == 6'd2 && !mpath) begin
-            // DIV's and AAM's first compare, kept when not below.
-            mn <= 1'b0;
-            if (r >= dm) begin
-                over <= 1'b1;
-                r <= (r - dm) & mask;
-            end
-        end else if (st_div) begin
+            lz_l_q <= clz32(l0_d1);
+            r0_zero_q <= r0_d1 == 32'd0;
+        end else if (go && md_state == S_D2) begin
+            over <= d_over_d2;
+            r <= (skip_k != 6'd0) ? (l >> (6'd32 - skip_k)) : r1_d2;
+            l <= l << skip_k;
+            rem <= (skip_k != 6'd0) ? (n - skip_k) : (d_over_d2 ? (n - 6'd1) : n);
+        end else if (go && md_state == S_DSTEP) begin
             r <= r_nx;
-            l <= {l[30:0], big};
-            fl_trial[CF] <= trial[32];
-            fl_trial[PF] <= ~^diff[7:0];
-            fl_trial[AF] <= rs[3:0] < dm[3:0];
-            fl_trial[ZF] <= diff == 32'd0;
-            fl_trial[SF] <= |(diff & top_bit);
-            fl_trial[OF] <= |((rs ^ dm) & (rs ^ diff) & top_bit);
-        end
-        if (go && st == 6'd3 + n && idiv) begin
+            l <= l_nx;
+            rem <= rem - (step2 ? 6'd2 : 6'd1);
+            fl_trial[CF] <= tr_f[32];
+            fl_trial[PF] <= ~^df_f[7:0];
+            fl_trial[AF] <= rs_f[3:0] < dm[3:0];
+            fl_trial[ZF] <= df_f == 32'd0;
+            fl_trial[SF] <= |(df_f & top_bit);
+            fl_trial[OF] <= |((rs_f ^ dm) & (rs_f ^ df_f) & top_bit);
+        end else if (go && md_state == S_DQ1) begin
             q1_x <= (dn ? ~r : r) & mask;
-            q1_over <= dm == 32'd0 || (neg ? q_fix > {1'b0, top_bit} : q_fix >= {1'b0, top_bit});
+            q1_over <= dm == 32'd0 || (neg ? (inc ? q_hi : (q_hi && q_lo_nz))
+                                           : (inc ? (q_hi || q_max_pos) : q_hi));
         end
     end
-    // stop: E4 for a multiply; after E2 and the steps, one cycle more for
-    // DIV and AAM, two for IDIV.
-    always_ff @(posedge clk) begin
-        if (go && st == 6'd0) stop <= u_mpath ? 6'd4 : u_idiv ? 6'd4 + u_n : 6'd3 + u_n;
-        else if (go && st == 6'd2 && !mpath && !idiv && r >= dm) stop <= 6'd2 + n;
-    end
-    assign st_div = go && !mpath && st >= 6'd3 && (idiv ? st < 6'd3 + n : st < stop);
 
     // ---- Outputs ------------------------------------------------------------------
     // The result, merged into the destination's old value, and the kept
-    // half, registered by the cycle before the last: the multiply's at E3,
-    // AAD's sum of AL and AH x imm with them; a divide's at each step, so
-    // its last step's stays; IDIV's at Q1.
+    // half, registered by the cycle before LAST: M2 for a multiply, DSTEP for
+    // DIV/AAM, and DQ1 for IDIV.
     always_ff @(posedge clk) begin
-        if (go && st == 6'd3 && mpath) begin
-            res_q <= aad ? {af_q[31:16], 8'd0, p[7:0] + af_q[7:0]} : n8 || n16 ? {af_q[31:16], p[15:0]} : p[31:0];
-            hi_q <= n16 ? {16'd0, p[31:16]} : p[63:32];
-        end else if (st_div) begin
+        if (go && md_state == S_M2) begin
+            res_q <= aad ? {af_q[31:16], 8'd0, p_comb[7:0] + af_q[7:0]} : n8 || n16 ? {af_q[31:16], p_comb[15:0]} : p_comb[31:0];
+            hi_q <= n16 ? {16'd0, p_comb[31:16]} : p_comb[63:32];
+        end else if (go && md_state == S_DSTEP) begin
             res_q <= aam ? {af_q[31:16], q_nx[7:0], r_nx[7:0]} : n8 ? {af_q[31:16], r_nx[7:0], q_nx[7:0]}
                    : n16 ? {af_q[31:16], q_nx[15:0]} : q_nx;
             hi_q <= r_nx;
-        end else if (go && st == 6'd3 + n && idiv) begin
+        end else if (go && md_state == S_DQ1) begin
             res_q <= n8 ? {af_q[31:16], q2_r[7:0], q2_q[7:0]} : n16 ? {af_q[31:16], q2_q[15:0]} : q2_q;
             hi_q <= q2_r;
         end

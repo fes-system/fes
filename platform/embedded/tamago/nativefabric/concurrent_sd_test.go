@@ -5,17 +5,25 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
 	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type sharedTestLease struct {
@@ -398,4 +406,221 @@ func TestProgramBackendRoundTripAndActiveStoreCheckInSharedMode(t *testing.T) {
 	if _, err := f.r.f.store.ActiveReceipt(); err != nil {
 		t.Fatalf("expected active store while running: %v", err)
 	}
+}
+
+func TestSharedSDRunWithStorageConcurrentInReadyAndRunning(t *testing.T) {
+	f, lease, _ := newSharedMenuFixture(t)
+	if !f.s.SharedStorage() {
+		t.Fatal("expected f.s.SharedStorage()=true")
+	}
+	resumesBefore := lease.resumes
+	quiescesBefore := lease.quiesce
+	ranReady := false
+	if err := f.s.RunWithStorage(context.Background(), func(ctx context.Context) error {
+		ranReady = true
+		_, err := f.r.f.store.ActiveReceipt()
+		return err
+	}); err != nil {
+		t.Fatalf("RunWithStorage in ProgramReady failed: %v", err)
+	}
+	if !ranReady || lease.resumes != resumesBefore || lease.quiesce != quiescesBefore {
+		t.Fatalf("expected concurrent RunWithStorage without quiesce/resume: ran=%t resumes=%d->%d quiesce=%d->%d",
+			ranReady, resumesBefore, lease.resumes, quiescesBefore, lease.quiesce)
+	}
+	if st := f.s.Status(); st.State != ProgramReady || f.s.state.menu.closed {
+		t.Fatalf("expected ProgramReady with open menu after RunWithStorage, got %+v closed=%t", st, f.s.state.menu.closed)
+	}
+
+	req, _, _ := addROMProgram(t, f.r, 0, 8192)
+	session, err := f.s.Launch(context.Background(), f.s.Status().Generation, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 5; j++ {
+				if err := f.s.RunWithStorage(context.Background(), func(ctx context.Context) error {
+					_, aErr := f.r.f.store.ActiveReceipt()
+					return aErr
+				}); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}()
+	}
+	for j := 0; j < 10; j++ {
+		if st := f.s.Status(); st.State != ProgramRunning {
+			errs <- errors.New("expected ProgramRunning during concurrent RunWithStorage")
+			break
+		}
+		if _, err := f.s.Activity(context.Background(), session); err != nil {
+			errs <- err
+			break
+		}
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent RunWithStorage/Activity error: %v", err)
+	}
+	if _, err := f.s.Return(context.Background(), session); err != nil {
+		t.Fatalf("Return after concurrent storage work failed: %v", err)
+	}
+}
+
+func TestSharedSDRunWithStorageRetiresWhenStorageLost(t *testing.T) {
+	f, lease, _ := newSharedMenuFixture(t)
+	err := f.s.RunWithStorage(context.Background(), func(ctx context.Context) error {
+		lease.mu.Lock()
+		lease.r.Active = false
+		lease.r.Prepared = false
+		lease.mu.Unlock()
+		return nil
+	})
+	if !errors.Is(err, ErrProgramRetired) {
+		t.Fatalf("expected ErrProgramRetired on storage loss during RunWithStorage, got %v", err)
+	}
+	if st := f.s.Status(); st.State != ProgramRebootRequired {
+		t.Fatalf("expected ProgramRebootRequired after storage loss, got %+v", st)
+	}
+}
+
+type sharedTestPackageStore struct {
+	mu       sync.Mutex
+	packages []corepackage.Inspection
+}
+
+func (s *sharedTestPackageStore) List(context.Context) ([]corepackage.Inspection, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]corepackage.Inspection(nil), s.packages...), nil
+}
+
+func (s *sharedTestPackageStore) Read(_ context.Context, id string) (corepackage.Inspection, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, pkg := range s.packages {
+		if pkg.PackageID == id {
+			return pkg, nil
+		}
+	}
+	return corepackage.Inspection{}, corepackage.ErrInvalidPackageID
+}
+
+func (s *sharedTestPackageStore) Selections(context.Context) ([]protocol.KitCoreSelection, error) {
+	return nil, nil
+}
+
+func (s *sharedTestPackageStore) Install(context.Context, int64, io.Reader) (corepackage.Inspection, bool, error) {
+	return corepackage.Inspection{}, false, errors.New("unused")
+}
+
+func (s *sharedTestPackageStore) Select(context.Context, string, protocol.KitCoreSelectionRequest) *protocol.APIError {
+	return nil
+}
+
+func (s *sharedTestPackageStore) Stats() agentapi.PackageStoreDiagnosticsSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return agentapi.PackageStoreDiagnosticsSnapshot{Packages: len(s.packages)}
+}
+
+type sharedTestBlockDev struct {
+	sectors [][]byte
+}
+
+func (d *sharedTestBlockDev) SectorCount() uint64 { return uint64(len(d.sectors)) }
+
+func (d *sharedTestBlockDev) ReadSectors(lba uint64, dst []byte) error {
+	copy(dst, d.sectors[lba])
+	return nil
+}
+
+func (d *sharedTestBlockDev) WriteSectors(uint64, []byte) error { return nil }
+func (d *sharedTestBlockDev) Flush() error                      { return nil }
+
+func TestSharedSDTargetObserveRetryAndOptions(t *testing.T) {
+	f, _, nic := newSharedMenuFixture(t)
+	owner := f.s.Status().Owner
+	req, _, _ := addROMProgram(t, f.r, 0, 8192)
+	pkgStore := &sharedTestPackageStore{
+		packages: []corepackage.Inspection{{
+			PackageID: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			Descriptor: corepackage.Descriptor{
+				Format: 2,
+				Core: corepackage.Core{
+					ID:      "fes.test.concurrent",
+					Version: "1.0.0",
+				},
+				Target: corepackage.Target{
+					Platform: "de25",
+				},
+			},
+		}},
+	}
+	metrics, err := block.NewMetrics(&sharedTestBlockDev{sectors: [][]byte{make([]byte, block.SectorSize)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := metrics.ReadSectors(0, make([]byte, block.SectorSize)); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := agentapi.Provisioning{TargetID: "7f4d1d70-3b1f-4e11-94c8-2f0f17e6a901", Token: "secret-token", Port: 8182}
+	ep := &c64ScopeEndpoint{Endpoint: agentapi.NewLinkEndpoint(nic.link, "02:00:00:00:00:03")}
+	svc, err := f.s.NewTargetServiceWithOptions(ep, cfg, owner, testProgramBootID, TargetServiceOptions{
+		Packages: pkgStore,
+		Storage:  metrics,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	diag := svc.DiagnosticsSnapshot()
+	if diag.Storage == nil || diag.Storage.ReadOps != 1 || diag.Storage.SectorsRead != 1 ||
+		diag.Packages == nil || diag.Packages.Packages != 1 {
+		t.Fatalf("expected forwarded block/package metrics in diagnostics, got %+v", diag)
+	}
+	respReq, _ := http.NewRequest(http.MethodGet, "http://native.invalid/v1/core-packages", nil)
+	respReq.Header.Set("Authorization", "Bearer "+cfg.Token)
+	resp, err := (&http.Client{Transport: ep}).Do(respReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected GET /v1/core-packages 200 OK, got %d", resp.StatusCode)
+	}
+	var list protocol.KitCorePackages
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Packages) != 1 || list.Packages[0].Descriptor.Core.ID != "fes.test.concurrent" {
+		t.Fatalf("unexpected /v1/core-packages payload: %+v", list)
+	}
+
+	if _, err := f.s.Launch(context.Background(), f.s.Status().Generation, req); err != nil {
+		t.Fatal(err)
+	}
+	f.s.state.menu.c64MACReceipt = func() (maccontrol.Receipt, bool) { return maccontrol.Receipt{}, true }
+	f.s.state.operation.Lock()
+	unlocked := make(chan struct{})
+	go func() {
+		time.Sleep(3 * time.Millisecond)
+		f.s.state.operation.Unlock()
+		close(unlocked)
+	}()
+	target := programTarget{f.s, owner, testProgramBootID}
+	_, _ = target.observe()
+	<-unlocked
+	// After unlock, verify operation mutex is free (retry actually acquired and released it).
+	if !f.s.state.operation.TryLock() {
+		t.Fatal("expected observe() retry loop to have unlocked operation")
+	}
+	f.s.state.operation.Unlock()
 }

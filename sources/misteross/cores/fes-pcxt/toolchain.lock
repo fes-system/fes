@@ -1,8 +1,8 @@
 [tool.yosys]
 repo = "https://github.com/DeanoC/yosys.git"
-commit = "3a5accbd78c526ab7bae32640044a2e062a3cfc9"
+commit = "a4f4f071d05121a0c961dacd49fe7403b56bf8de"
 order = 10
-rationale = "PC/XT diagnostic tools: reviewed nextpnr main 2fa5ec4c (merged #294/#295/#296) and Mistral #19 indexing fix 9ab65220. Harmonic/FF clear modes are explicit diagnostic opt-ins; reset reference validation, physical IO and hardware acceptance remain open."
+rationale = "DeanoC/yosys main a4f4f071d05121a0c961dacd49fe7403b56bf8de (#95, packed-array assignment patterns) is the single Yosys pin for every fes toolchain.lock, bumped from d273c1cb774f70d58c890745ac1b7dd106d32a26 (yosys#81 hashlib rehash). Standing policy is one Yosys pin (latest DeanoC/yosys main) and one compiler (gcc-14/g++-14, #277) on every lock and build machine; hosts rebuild together on the bump. The pinned source builds through CMake. Divergent pins 3a5accbd78 and 5391eeb1 are retired. Netlists and seals move on the next core build. Pair with this lock's existing nextpnr and Mistral pins."
 
 [tool.mistral]
 repo = "https://github.com/DeanoC/mistral.git"

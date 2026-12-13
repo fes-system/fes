@@ -9,7 +9,9 @@ Historically each shell grew its own variant: fixed 720p generators,
 Direct/Scanlines video-part sockets on Coleco and Atari ST, and a ZX81-only
 opaque launcher plane. The ZX81 family, Spectrum models, C64, native Coleco
 and pc386 shells now use the shared display plane described here. The pipeline
-below gives their stages one common order.
+below gives their stages one common order. On DE25-Nano, video tiers and the
+CPU-composited minimal scanout path are specified separately in
+[DE25 video tiers](design/de25-video-tiers.md).
 
 ## Stages
 
@@ -165,3 +167,4 @@ composites the same way whoever has input.
 - Video parts: [`sources/mister-packages/docs/video-parts.md`](../sources/mister-packages/docs/video-parts.md)
 - HPS DDR: [hps-ddr.md](hps-ddr.md)
 - Runtime presentation: [`sources/libmister-runtime/docs/menu-display.md`](../sources/libmister-runtime/docs/menu-display.md)
+- DE25 three-tier video & minimal scanout: [design/de25-video-tiers.md](design/de25-video-tiers.md)

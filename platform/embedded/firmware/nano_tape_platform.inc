@@ -95,7 +95,12 @@ static inline __attribute__((always_inline)) int computer_tape_state(void *conte
         computer_rom.bytes==configuration_program.rom_bytes &&
         usb_platform.active<=1 && usb_platform.active==usb_platform.confirmed &&
         (usb_platform.active ? usb_platform.generation!=0 : usb_platform.generation==0) && !usb_platform.failed &&
+#if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
+        !sd_platform.failed && !fes_nano_owned_sd.failed && !sd_platform.allow_dma &&
+        (!sd_platform.active || sd_platform.prepared);
+#else
         !sd_platform.active && !sd_platform.failed && !fes_nano_owned_sd.active && !fes_nano_owned_sd.failed;
+#endif
 }
 static int computer_tape_frame_guard(void *context,uint64_t owner,uint64_t generation)
 {
