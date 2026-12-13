@@ -203,7 +203,8 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] eq "controller-re
 
 # b99d has one direct stage-1 LAB and six HIPI copies fed by a bypassed
 # carrier. Time every physical copy, separating both related output clocks.
-if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-ready-replicas controller-ready-city controller-ready-road controller-ready-disc}} {
+if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-ready-replicas controller-ready-city controller-ready-road controller-ready-disc combined-post-clear}} {
+    set ::post_only [expr {[lindex $quartus(args) 2] eq "combined-post-clear"}]
     set ::disc_ready [expr {[lindex $quartus(args) 2] eq "controller-ready-disc"}]
     set ::road_ready [expr {[lindex $quartus(args) 2] eq "controller-ready-road"}]
     set ::city_ready [expr {$::disc_ready || $::road_ready || [lindex $quartus(args) 2] eq "controller-ready-city"}]
@@ -256,6 +257,7 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
         set region {dreamcast_guest|console|machine|renderer.frame|regions|}
         set bg "${region}state\[5\]~RTM"
         set origins [dict create $bus $bus "$bus~xsyn" $bus $bg $bg "${region}bg~0RTINV" $bg]
+        if {$::post_only} {set origins [dict create $bus $bus "$bus~xsyn" $bus]}
         foreach pat [list "$bus*" "${region}state*" "${region}bg~0RTINV"] {
             foreach_in_collection atom [get_atom_nodes -matching $pat] {
                 set name [cmp_atom $atom NAME]
@@ -365,7 +367,14 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
         unload_atom_netlist
         close $f
     }
-    collect_cmp $out
+    if {$::post_only} {
+        set f stdout
+        read_atom_netlist -type cmp
+        collect_clears $out
+        unload_atom_netlist
+    } else {
+        collect_cmp $out
+    }
     create_timing_netlist
     read_sdc
     update_timing_netlist
@@ -424,7 +433,11 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
     set stage_reg [find reg $stage]
     set release_reg [find reg $release]
     set roots {}
-    if {$::city_ready} {
+    if {$::post_only} {
+        # The combined placement has no physical controller replica.
+        # Its six POST clears are independent of that historical query.
+        if {[dict size $::clear_loads] != 6} {error "wrong combined POST inventory"}
+    } elseif {$::city_ready} {
         if {[dict size $::city_regs] != ($::disc_ready ? 5 : $::road_ready ? 7 : 11)} {error "unexpected City controller stage inventory"}
         foreach root [dict keys $::city_regs] {
             dict set roots $root [find reg $root]
@@ -456,12 +469,12 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
             dict incr domains $root,$c
         }
     }
-    if {$::disc_ready} {
+    if {$::disc_ready || $::post_only} {
         set ctrl $f
         set clears [open [file join $out polarity-grid.tsv] {WRONLY CREAT EXCL}]
         set f $clears
-        set clear_index 144
-        if {[dict size $::clear_loads] != 145} {error "wrong synchronous-clear inventory"}
+        set clear_index [expr {$::post_only ? 0 : 144}]
+        if {!$::post_only && [dict size $::clear_loads] != 145} {error "wrong synchronous-clear inventory"}
         row CENSUS [get_collection_size $asyncpins] [get_collection_size [get_pins -compatibility_mode -nocase -nowarn {*|sclr}]]
         set clear_roots {}
         dict for {sink pair} $::clear_loads {
@@ -515,7 +528,7 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
                 }
             }
         }
-        if {$::disc_ready} {
+        if {$::disc_ready || $::post_only} {
             set f $clears
             dict for {sink pair} $::clear_loads {
                 lassign $pair root pin
@@ -536,7 +549,7 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
     }
     row TOTAL $i
     close $f
-    if {$::disc_ready} {close $clears}
+    if {$::disc_ready || $::post_only} {close $clears}
     if {$::road_ready} {
         # Cover the two VRAM idle registers and the single mixed SCLR/ENA
         # driver independently of the seven controller registers.

@@ -856,7 +856,11 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
         checkers.extend([here/'wet_reset.py', here/'wet_wave_cdc.py', here/'wet-pvr-folded.tcl',
                          here/'wet_pvr_folded_physical.py', here/'wet_pvr_folded_function.py',
                          here/'wet_pvr_folded_startup.py'])
+    commands = [sta_command, eda_command]
     if combined:
+        clear = output/'post-clear'
+        commands.append([str(tool), '-t', str(here/'signoff.tcl'), str(copied/project), str(clear),
+                         'combined-post-clear'])
         checkers.extend([here/'signoff.tcl', here/'wet_reset.py', here/'wet-reset.tcl',
                          here/'wet_wave_cdc.py', here/'wet_wave_cdc.tcl'])
     record = directory.parent/'build-inputs.json'
@@ -872,6 +876,9 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
             subprocess.run(sta_command,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
         with (output/'eda.log').open('xb') as log:
             subprocess.run(eda_command,cwd=exported/project,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
+        if combined:
+            with (output/'post-clear.log').open('xb') as log:
+                subprocess.run(commands[-1],stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
     need(routes.sha(output/'build-inputs.json')==routes.sha(record) and not exported.is_symlink(),
          "area-fit EDA build record changed")
     reader_digest = hashlib.sha256(reviewed).hexdigest()
@@ -889,6 +896,15 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     try:
         if combined:
             proof = routes.inspect(reports, fit=fitted, net=net)
+            clear_files = signoff.CombinedClearProof.FILES | {
+                'controller-grid.tsv','polarity-cmp.tsv','polarity-grid.tsv'}
+            need(clear.is_dir() and not clear.is_symlink() and
+                 {p.name for p in clear.iterdir()}==clear_files, 'unexpected POST timing inventory')
+            before = {name:routes.sha(clear/name) for name in sorted(clear_files)}
+            proof['polarity'] = signoff.CombinedClearProof.inspect(
+                clear, (directory/project/routes.NATIVE_DRC).read_text(), net)
+            need(before == {n:routes.sha(clear/n) for n in clear_files}, 'POST timing evidence changed')
+            proof['polarity']['reports_sha256'] = before
         elif opb:
             from boards.de25nano.dreamcast import wet_audio_cdc_topology
 
@@ -917,7 +933,7 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     layout = 'combined-city-controls' if combined else 'opb-retimed-controls' if opb else 'retimed-frame-bit-1-0'
     actual = {'policy':routes.POLICY,'layout':layout,'bindings':fitted,
               'inputs':{p.name:routes.sha(p) for p in [*checkers,tool,Path(eda_command[0]),model,primitives,raw_drc]},
-              'reports':hashes,'commands':[sta_command,eda_command],'export':identity,'diagnostics':diagnostics,
+              'reports':hashes,'commands':commands,'export':identity,'diagnostics':diagnostics,
               'proof':proof,'advisory':advisory}
     path = output/'receipt.json'
     if collect:

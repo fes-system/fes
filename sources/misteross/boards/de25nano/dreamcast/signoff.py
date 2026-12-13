@@ -3222,14 +3222,17 @@ class DiscClearProof:
     CMP_SHA = '088b0e70aef4316da37e3868d252832596216d1425f430d2655585eae32cc08b'
     CONE_SHA = '8bc6376b2994787ed9d7f9a8b9df0f864f1863bb07497e88177600f0373b1e03'
     POINT_SHA = '7fde4403ada0dac50d6a3638eba546b4d74af5130dbce3cb08d4e031882aa009'
-    PATHS = 145 * 2 * len(wet_reset.CORNERS)
+    DRC_SHA = DiscControllerPhysicalProof.DRC_SHA
+    SINKS, DIRECT, CARRIERS, CELLS = 145, 56, 19, 204
+    CENSUS = ('2688', '16813')
+    PATHS = SINKS * 2 * len(wet_reset.CORNERS)
     FILES = {f'path-{i:03d}.rpt' for i in range(DiscControllerPhysicalProof.PATH_COUNT,
                                                DiscControllerPhysicalProof.PATH_COUNT + PATHS)}
 
     @classmethod
     def check_drc(cls, text):
-        require(hashlib.sha256(text.encode()).hexdigest() == DiscControllerPhysicalProof.DRC_SHA and
-                unwaived_violations(text, 'LNT-30023') == 2 and
+        require(hashlib.sha256(text.encode()).hexdigest() == cls.DRC_SHA and
+                unwaived_violations(text, 'LNT-30023') == len(cls.ROWS) and
                 machine_findings.table(text, 'LNT-30023') == (cls.HEADER, cls.ROWS),
                 'unverified reset polarity report, drivers or load counts')
 
@@ -3254,7 +3257,7 @@ class DiscClearProof:
             if bypass == '1':
                 carriers.add(name)
         direct = {n for n, (_, pin) in sinks.items() if n == pin}
-        require(len(sinks) == 145 and len(direct) == 56 and len(carriers) == 19 and
+        require(len(sinks) == cls.SINKS and len(direct) == cls.DIRECT and len(carriers) == cls.CARRIERS and
                 carriers == {p for n, (_, p) in sinks.items() if n != p} and
                 pins.keys() == (set(product(sinks, ('CLK', 'D'))) | set(product(direct, ('ENA', 'SCLR')))) and
                 all(pins[n, 'CLK'] == proof.PLL for n in sinks) and
@@ -3312,7 +3315,7 @@ class DiscClearProof:
         # all primitive modes, inversion masks, pin polarities and bypass links.
         cone = {n: net.cell(n) for n in cells}
         digest = hashlib.sha256(json.dumps(cone, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-        require(len(cells) == 204 and digest == cls.CONE_SHA, 'changed clear mux cone or enable equation')
+        require(len(cells) == cls.CELLS and digest == cls.CONE_SHA, 'changed clear mux cone or enable equation')
         return digest
 
 
@@ -3321,7 +3324,7 @@ class DiscClearProof:
         proof = DiscControllerPhysicalProof
         grid = proof._rows(directory / 'polarity-grid.tsv', {
             'CENSUS': 2, 'ROOT': 3, 'END': 4, 'FROM': 2, 'PATH': 16, 'POINT': 5})
-        require(grid['CENSUS'] == {('2688', '16813')} and
+        require(grid['CENSUS'] == {cls.CENSUS} and
                 grid['ROOT'] == {(root, BUS, '0') for root in cls.INVERTERS} and
                 grid['END'] == {(n, BUS, 'tennm_ff' if pin == n else 'tennm_ff_hipi', sites[n])
                                 for n, (_, pin) in sinks.items()} and
@@ -3386,6 +3389,26 @@ class DiscClearProof:
                 (56, 19, 89, 0), 'incomplete clear proof')
         return {'id': 'LNT-30023', 'violations': 2, 'basis': POLICY, 'rows': cls.ROWS,
                 'controller_receipt_sha256': controller['receipt_sha256']}
+
+
+class CombinedClearProof(DiscClearProof):
+    """97ea003fe uses POST on four byte masks and two copies of written[1]."""
+
+    DRC_SHA = CITY_RAM_REPORTS[wet_routes_signoff.COMBINED_RECORD][1]
+    POST, MASK, COUNT = DiscClearProof.POST, DiscClearProof.MASK, DiscClearProof.COUNT
+    INVERTERS = {POST: (POST + '~xsyn', 'datac')}
+    GROUPS = {
+        POST: (POST, MASK, {0, 1, 2, 3}, 4),
+        INVERTERS[POST][0]: (POST, COUNT, {1}, 2),
+    }
+    ROWS = [[POST, MASK + '[0]|SCLR', '4', COUNT + '[1]|SCLR', '2', '']]
+    CMP_SHA = 'c790e892fa89acd0f7499348759f9515b55ebb1785fa953c8f63ddf2dc9a09c2'
+    POINT_SHA = '906a002d797b29e1bf7fc84273b9d8400dd6150e124dd5f010e062ee575cef0f'
+    CONE_SHA = 'd65563c966008e9a54c9535c91b6c71ce994be72460669c4427e4cd6380e731c'
+    SINKS, DIRECT, CARRIERS, CELLS = 6, 6, 0, 16
+    CENSUS = ('2329', '14963')
+    PATHS = SINKS * 2 * len(wet_reset.CORNERS)
+    FILES = {f'path-{i:03d}.rpt' for i in range(PATHS)}
 
 
 class RoadControllerPhysicalProof(CityControllerPhysicalProof):
@@ -4208,8 +4231,18 @@ def verify(directory, review):
     findings = review_findings(drc, loads, pvr_timing, wet_endpoints=wet_endpoints,
                                raster_control=controller_ready['physical'].get('raster_control')
                                if controller_ready else None)
-    if wet_routes_signoff.city_fit(fit) or wet_routes_signoff.opb_fit(fit):
+    if wet_routes_signoff.city_fit(fit) or wet_routes_signoff.opb_fit(fit) or wet_routes_signoff.combined_fit(fit):
         findings.append(city_ram_finding(fit, directory / 'combined/hps/project', drc))
+    if wet_routes_signoff.combined_fit(fit):
+        CombinedClearProof.check_drc(drc)
+        mixer = wet_proofs['mix-routes']
+        clear = mixer['polarity']
+        require(clear['drivers'] == CombinedClearProof.ROWS and clear['cmp_sha256'] == CombinedClearProof.CMP_SHA and
+                clear['cone_sha256'] == CombinedClearProof.CONE_SHA and clear['timed_arcs'] == CombinedClearProof.PATHS and
+                (clear['clear_pins'], clear['bypassed'], clear['hyper_registers'], clear['async_loads']) == (6,0,0,0),
+                'incomplete combined POST clear proof')
+        findings.append({'id':'LNT-30023', 'violations':1, 'basis':POLICY, 'rows':CombinedClearProof.ROWS,
+                         'mixer_receipt_sha256':mixer['receipt_sha256']})
     if disc:
         findings.append(DiscClearProof.finding(drc, controller_ready))
     if wet:
