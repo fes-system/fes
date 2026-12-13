@@ -1413,6 +1413,7 @@ def record_audio(record):
             'GD-ROM copy-on-publish cannot be packaged or sealed')
     require(not {'aica_live_trace_ram', 'aica_live_trace_rtl_sha256'} & parameters.keys(),
             'AICA live trace RAM cannot be packaged or sealed')
+    require(build.LEAN_TELEMETRY_KEY not in parameters, 'lean telemetry cannot be packaged or sealed')
     require(wet or not {'dreamcast_aica_wet_dsp', 'dreamcast_aica_wave_service'} & parameters.keys(),
             'experimental wet DSP cannot be packaged')
     if not wet and 'dreamcast_audio' not in parameters:
@@ -4012,7 +4013,7 @@ def verify(directory, review):
         if city_links is not None:
             witnessed_sources.update({
                 'dreamcast/fes_de25_dreamcast_system.sv': wet_pvr_reset.CITY_SOURCES['fes_de25_dreamcast_system'],
-                'dreamcast/fes_dreamcast_gdrom.sv': '4d949a5e9df070656c0eaabaa6b987cef0d7c76533a6fe7e6fd42d73c49960a7',
+                'dreamcast/fes_dreamcast_gdrom.sv': '53f1ce3f8f3d3197b2b585b111891963a6bc24a0554c3216ecc79509c46f24fa',
                 'dreamcast/fes_dreamcast_vram_axi.sv': '83e07cedef9a4c2514f2855a7c657946d5d72b6433165cdc05e5bfaa55b09e87',
                 'dreamcast/fes_sh4.sv': 'c253b6f99cdf628edb22e4a94b93b567d6532b8e82883a5a7b047666a67b4c72',
                 'dreamcast/fes_dreamcast_c2dma.sv': 'dfb1dfc8dab93850d2901b2b92bf7d4c7d2d55324d903d425dbbfb616ce4ef55',

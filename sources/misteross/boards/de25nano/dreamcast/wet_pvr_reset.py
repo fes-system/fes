@@ -78,7 +78,7 @@ ROAD_TRACE_SOURCES = {
     'fes_dreamcast_aica_trace.sv': '71edb7ef12265c19a1e17c0ac7980c737c0f829fe7842d1d5214c2732981fe2f',
     'fes_dreamcast_c2dma.sv': 'dfb1dfc8dab93850d2901b2b92bf7d4c7d2d55324d903d425dbbfb616ce4ef55',
     'fes_dreamcast_g2.sv': 'fcc7a2e41d894138e8cc5127cba35f188be04ab086e93bda386e61ba008f494e',
-    'fes_dreamcast_gdrom.sv': '4d949a5e9df070656c0eaabaa6b987cef0d7c76533a6fe7e6fd42d73c49960a7',
+    'fes_dreamcast_gdrom.sv': '53f1ce3f8f3d3197b2b585b111891963a6bc24a0554c3216ecc79509c46f24fa',
     'fes_dreamcast_hps_boot.sv': 'c32b8b250c6708311048e3cd76784d6b7045ad5917cb47cd46992b910f984dda',
     'fes_dreamcast_pvr_dma.sv': 'ac304f605127c7bb117b4c41b868df9226c5e25899dcff257c1219288ae2ab7f',
     'fes_sh4.sv': 'c253b6f99cdf628edb22e4a94b93b567d6532b8e82883a5a7b047666a67b4c72',
