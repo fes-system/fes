@@ -165,8 +165,9 @@ module hdmi_pr_realcore_slot_riscv #(
                     pr_rsp_data <= PERSONA_ID ^ counter;
                 end
             end
-            // Ensure signature bits 0xf5000000 are valid even if PR clears crossing_gpi[31:24].
-            gpi          <= (crossing_gpi & 32'h00ff_ffff) | `FES_APPLICATION_SIGNATURE;
+            // Force signature [31:24]=0xf5 and reserved [21:16]=0 because PR does not
+            // initialize crossing_gpi FFs (kResponseFixedMask = 0xff3f_0000).
+            gpi          <= (crossing_gpi & 32'h00c0_ffff) | `FES_APPLICATION_SIGNATURE;
             audio_sample <= 16'd0;
 
             if (req_q && addr_q == 8'hff) begin
