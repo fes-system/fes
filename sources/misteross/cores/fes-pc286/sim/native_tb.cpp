@@ -216,8 +216,8 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
     }
     if (divide_faults) {
         std::array<unsigned, 256> expected{};
-        expected[0xf6] = 4479;
-        expected[0xf7] = 4639;
+        expected[0xf6] = 4939;
+        expected[0xf7] = 5115;
         Require(dos == expected, "missing or extra divide-error captures");
     } else if (dos_suite) {
         std::array<unsigned, 256> expected{};
@@ -1904,6 +1904,21 @@ void QueuedMultiplyDivide(Vfes_286 &dut) {
         }
     }
 
+    for (unsigned op : {0xf6, 0xf7}) {
+        for (unsigned group = 4; group <= 7; ++group) {
+            mem.bytes[3] = 0x26; // ES override on CL or CX
+            mem.bytes[4] = op;
+            mem.bytes[5] = 0xc1 | (group << 3);
+            mem.bytes[6] = 0xf4;
+            const unsigned extra = group == 7 ? 4 : group == 6 ? 1 : 0;
+            const unsigned clocks = (op == 0xf6 ? 13 : 21) + extra + 1;
+            BeginRegisters(dut, true, 0, 0, {0,2,0,0x200}, 0, 0, 0, 0);
+            for (unsigned t = 0; t <= 31 + clocks; ++t) mem.Step(dut);
+            Require(dut.phase == Ts && dut.status == Halt && dut.halted && dut.ip == 7,
+                    "queued multiply/divide timing with segment prefix");
+        }
+    }
+
     // Isolate the repeated word multiply from the loop and timer I/O
     // in the DOS speed test. A NOP alone reaches HALT at T10.
     for (unsigned i = 0; i < 1000; ++i) {
@@ -1915,7 +1930,7 @@ void QueuedMultiplyDivide(Vfes_286 &dut) {
     for (unsigned t = 0; t <= 21010; ++t) mem.Step(dut);
     Require(dut.phase == Ts && dut.status == Halt && dut.halted && dut.ip == 2002,
             "1000 queued MUL DI instructions");
-    std::cout << "PC286 native: 70 queued multiply/divide timings and 1000 MUL DI in 21000 clocks PASS\n";
+    std::cout << "PC286 native: 78 queued multiply/divide timings and 1000 MUL DI in 21000 clocks PASS\n";
 }
 
 
@@ -2042,9 +2057,11 @@ void DivideErrorEntry(Vfes_286 &dut) {
         uint8_t opcode, modrm;
         uint16_t ax, cx, dx, bx, flags, saved_flags;
         unsigned first_stack_clock;
+        uint8_t prefix = 0;
     };
     // Register cases from Harris F6.6 cases 5 and 84, F6.7 case 0,
-    // F7.6 case 1 and F7.7 case 8. The last case is F7.7 case 5
+    // F7.6 case 1 and F7.7 case 8. Repeat the latter with an ES
+    // prefix. The final case is F7.7 case 5
     // with an odd memory operand and an aligned exception stack.
     const Case cases[] = {
         {0xf6, 0xf7, 0xfff7, 0x42d3, 0xfefd, 0x857d, 0x0487, 0x0c83, 24},
@@ -2052,6 +2069,7 @@ void DivideErrorEntry(Vfes_286 &dut) {
         {0xf6, 0xf9, 0x950a, 0xffff, 0x1d81, 0x8d5c, 0x0c83, 0x0c17, 29},
         {0xf7, 0xf7, 0x4484, 0x0000, 0xd738, 0x852d, 0x0487, 0x0406, 32},
         {0xf7, 0xf9, 0x950a, 0xffff, 0x1d81, 0x8d5c, 0x0c83, 0x0c93, 37},
+        {0xf7, 0xf9, 0x950a, 0xffff, 0x1d81, 0x8d5c, 0x0c83, 0x0c93, 38, 0x26},
         {0xf7, 0x7c, 0xed62, 0x910b, 0x0d18, 0xc895, 0x04d3, 0x0492, 44},
     };
     constexpr unsigned cs = 0x2000, ip = 0x100, ds = 0x1000, ss = 0x3000, sp = 0x8000;
@@ -2067,11 +2085,13 @@ void DivideErrorEntry(Vfes_286 &dut) {
     mem.bytes[ds * 16 + si - 0x5a] = 0;
     const auto word_at = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
     for (const auto &test : cases) {
-        const bool memory = test.modrm < 0xc0;
-        mem.bytes[code_address] = test.opcode;
-        mem.bytes[code_address + 1] = test.modrm;
-        mem.bytes[code_address + 2] = memory ? 0xa5 : 0xf4;
-        mem.bytes[code_address + 3] = memory ? 0xf4 : 0xcc;
+        unsigned next_byte = code_address;
+        if (test.prefix) mem.bytes[next_byte++] = test.prefix;
+        mem.bytes[next_byte++] = test.opcode;
+        mem.bytes[next_byte++] = test.modrm;
+        if (test.modrm < 0xc0) mem.bytes[next_byte++] = 0xa5;
+        mem.bytes[next_byte++] = 0xf4;
+        mem.bytes[next_byte] = 0xcc;
         BeginRegisters(dut, true, cs, ip, {test.ax,test.cx,test.dx,test.bx,sp,0,si,0x06c3},
                        test.flags, ds, ss, 0);
         std::vector<std::array<unsigned,3>> frame;

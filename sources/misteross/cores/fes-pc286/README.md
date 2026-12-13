@@ -419,10 +419,12 @@ subtracting the NOP and HALT overhead.
 | [DIV](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=247) | 14 | 22 | 17 | 25 |
 | [IDIV](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=251) | 17 | 25 | 20 | 28 |
 
-The directed tests check 70 queued cases, including both immediate
-encodings of IMUL. These times assume aligned operands and no wait states.
-Base plus index plus displacement adds one clock. On refill, the immediate
-and displacement can move the next prefetch by a clock.
+The directed tests check 78 queued cases, including both immediate
+encodings of IMUL and eight register operands with a segment override.
+These times assume aligned operands and no wait states. A segment override
+costs one clock, including on an F6/F7 register operand. Base plus index
+plus displacement adds one clock. On refill, the immediate and displacement
+can move the next prefetch by a clock.
 
 The Harris part sets AF and derives SF, ZF and PF from the high product
 or remainder. DIV and IDIV also leave CF and OF equal. These flags
@@ -446,12 +448,13 @@ input values. The saved frame contains the faulting IP and the status
 flags the Harris part exposes on the failing divide. In unsigned
 high-part overflow, those flags come from the penultimate subtraction.
 
-The directed bench checks the bus slots and saved frame for six byte
-and word faults, including an odd RAM operand. Strict replay matches
-9,100 of 9,118 unprefixed divide errors from the four pinned F6/F7
-divide groups. The other 18 differ by one extra idle clock. The
-captured address and status pins identify the first difference in all
-18. Replay still reports those rows as failures.
+The directed bench checks the bus slots and saved frame for seven byte
+and word faults, including an odd RAM operand and a register operand with
+an ES override. Strict replay matches 10,035 of 10,054 divide errors from
+the four pinned F6/F7 divide groups, including cases with a segment override.
+The other 19 differ by one extra idle clock. The captured address and
+status pins identify the first difference in all 18 unprefixed cases.
+Replay still reports each differing row as a failure.
 
 ```sh
 python3 cores/fes-pc286/sim/reference/extract.py --divide-faults "$CAPTURES" >build/harris-divide-faults.tsv

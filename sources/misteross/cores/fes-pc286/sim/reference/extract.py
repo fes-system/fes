@@ -221,7 +221,7 @@ def full_registers(directory, revoked, args):
     order = ("ax", "cx", "dx", "bx", "sp", "bp", "si", "di")
     files = {f"{op:02X}": expected for op, expected in counts.items()}
     if args.divide_faults:
-        files.update({"F6.6": 2063, "F6.7": 2416, "F7.6": 2091, "F7.7": 2548})
+        files.update({"F6.6": 2271, "F6.7": 2668, "F7.6": 2298, "F7.7": 2817})
     elif dos:
         # Keep each F6/F7 extension separate for input checks and sample selection.
         files.update({"69": 3950, "6B": 3946,
@@ -240,7 +240,7 @@ def full_registers(directory, revoked, args):
             digest = parts[b"HASH"].hex()
             code = parts[b"BYTS"][4:]
             prefix = int(code[0] in (0x26, 0x2e, 0x36, 0x3e))
-            if prefix and (args.divide_faults or (dos and opcode != 0xd7)):
+            if prefix and dos and opcode != 0xd7:
                 continue
             if 0x6c <= opcode <= 0x6f:
                 prefix = int(code[0] in (0xf2, 0xf3))
@@ -324,7 +324,7 @@ def main():
     mode.add_argument("--mov-sample", action="store_true", help="compact offline MOV r/m regression")
     mode.add_argument("--dos-ops", action="store_true", help="stack, flags, arithmetic, string I/O, XLAT, WAIT and ESC captures")
     mode.add_argument("--dos-sample", action="store_true", help="compact offline DOS opcode regression")
-    mode.add_argument("--divide-faults", action="store_true", help="unprefixed F6/F7 divide-error bus cycles and saved state")
+    mode.add_argument("--divide-faults", action="store_true", help="F6/F7 divide-error bus cycles and saved state")
     args = parser.parse_args()
     directory = args.capture_directory
     revoked = set(checked(directory / "revocation_list.txt").decode("ascii").splitlines())

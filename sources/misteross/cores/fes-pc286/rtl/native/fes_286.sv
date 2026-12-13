@@ -100,7 +100,7 @@ module fes_286 (
     wire [15:0] sh_result;
     wire [5:0] sh_flags, sh_mask;
     logic md_divide, md_word, md_signed, md_immediate, md_adjust, md_refill;
-    logic md_memory, divide_entry;
+    logic md_memory, md_prefix_wait, divide_entry;
     logic [4:0] divide_error_clocks;
     logic [2:0] md_dest;
     logic [15:0] md_value, md_factor;
@@ -651,7 +651,7 @@ module fes_286 (
     wire [7:0] adjust_al = md_divide ? md_ax[15:8] : aad_sum[7:0];
     wire adjust_carry = !md_divide && aad_sum[8];
     fes_286_muldiv muldiv (
-        .clk(clk), .reset(reset), .enable(enable), .start(eu == EU_MULDIV_START), .divide(md_divide),
+        .clk(clk), .reset(reset), .enable(enable), .start(eu == EU_MULDIV_START && !md_prefix_wait), .divide(md_divide),
         .word_access(md_word), .signed_operands(md_signed),
         .ax_in(md_immediate || md_adjust ? md_factor : gpr[AX]), .dx_in(gpr[DX]), .operand(md_value),
         .busy(md_busy), .done(md_done), .divide_error(md_error), .carry_out(md_carry),
@@ -760,6 +760,7 @@ module fes_286 (
             md_word <= 0;
             md_signed <= 0;
             md_memory <= 0;
+            md_prefix_wait <= 0;
             divide_entry <= 0;
             divide_error_clocks <= 0;
             md_immediate <= 0;
@@ -1233,7 +1234,8 @@ module fes_286 (
                         default: unsupported <= 1;
                     endcase
                 end
-                EU_MULDIV_START: if (!md_busy) begin
+                EU_MULDIV_START: if (md_prefix_wait) md_prefix_wait <= 0;
+                else if (!md_busy) begin
                     // The Harris byte DIV starts its register exception frame at T24.
                     // Word division adds eight clocks and IDIV adds five. The
                     // memory operand path overlaps one clock of this interval.
@@ -1452,6 +1454,9 @@ module fes_286 (
                         md_word <= word_op;
                         md_signed <= reg_field[0];
                         md_memory <= mode != 3;
+                        // The EA path already accounts for the segment prefix
+                        // on memory forms. A register operand still costs a clock.
+                        md_prefix_wait <= mode == 3 && decoded[0].segment_override;
                         md_immediate <= 0;
                         md_adjust <= 0;
                         if (mode == 3) begin
