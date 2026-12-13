@@ -480,15 +480,26 @@ def main(argv=None, *, port_build=None):
     if port_build is not None:
         return producer_main(argv, port_build)
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("action", choices=("project", "generate", "build"))
+    parser.add_argument("action", choices=("check", "project", "generate", "build"),
+                        help="check: list every reason 1.0 refuses the port, and build nothing")
     parser.add_argument("--port", type=Path, required=True,
                         help="the port's tree (upstream-shaped, its sys/ removed or ignored)")
     parser.add_argument("--core-id", default=None, help="mister.<name>")
     parser.add_argument("--vendor-archive", type=Path, default=os.environ.get("FES_DE25_VENDOR_ARCHIVE") or None)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--quartus-root", default=os.environ.get("QUARTUS_ROOTDIR", ""))
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args(argv)
+    if args.action == "check":
+        problems = check_port(args.port)
+        for problem in problems:
+            print("de25-mister-shell: " + problem, file=sys.stderr)
+        if problems:
+            parser.exit(1)
+        print("fes.mister-shell " + ".".join(map(str, INTERFACE[1:])) + " accepts " + str(args.port), flush=True)
+        return
+    if args.output is None:
+        parser.error("the " + args.action + " action needs --output")
     try:
         if args.vendor_archive is None:
             raise ValueError("a DE25 build needs --vendor-archive or FES_DE25_VENDOR_ARCHIVE")

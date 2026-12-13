@@ -124,6 +124,19 @@ class PortSpecTest(unittest.TestCase):
         self.assertTrue(any("exactly one instance" in problem for problem in problems))
         self.assertTrue(any("timing constraints" in problem for problem in problems))
 
+    def test_check_action_reports_problems_and_builds_nothing(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            command = [sys.executable, str(HERE / "build.py"), "check", "--port", str(root)]
+            accepted = subprocess.run(command, capture_output=True, text=True)
+            (root / "Core.sdc").write_text("set_false_path -from *\n")
+            refused = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertIn("fes.mister-shell 1.0 accepts", accepted.stdout)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
+
     def test_refuses_a_core_id_outside_mister(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(build.PortSpecError):
