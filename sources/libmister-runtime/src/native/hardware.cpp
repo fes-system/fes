@@ -147,10 +147,14 @@ std::uint16_t MenuBlitterMinor(const CoreDescriptor& descriptor) {
   if(interface.id==generated::FesApplicationInterfaceVideoMenuBlitterID)return std::uint16_t(interface.minor);
  return 0;
 }
+// The ABIs whose session display the runtime binds: FES computers and
+// applications, and a MiSTer core behind fes.mister-shell (whose shell
+// carries the display channel).
 bool HasSessionDisplay(const CoreDescriptor& descriptor) {
  if(descriptor.abi.id!=generated::FesSimpleComputerABIID&&
   descriptor.abi.id!=generated::FesComputerABIID&&
-  descriptor.abi.id!=generated::FesApplicationABIID)return false;
+  descriptor.abi.id!=generated::FesApplicationABIID&&
+  descriptor.abi.id!=generated::FesMisterShellABIID)return false;
  for(const auto& interface:descriptor.interfaces)
   if((interface.id==generated::FesSimpleComputerInterfaceVideoSessionDisplayID||
    interface.id==generated::FesComputerInterfaceVideoSessionDisplayID||
@@ -170,6 +174,10 @@ bool HasNativeVideoSocket(const CoreDescriptor& descriptor)
 std::string Zx81CaptureDirectoryErrorForTest(const std::string& path, std::string* directory)
 {
 	return Zx81CaptureDirectoryError(path, directory);
+}
+bool HasSessionDisplayForTest(const CoreDescriptor& descriptor)
+{
+	return HasSessionDisplay(descriptor);
 }
 #endif
 
