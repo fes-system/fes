@@ -14,9 +14,15 @@
 #   boards = ["de25-nano"]
 #   release_scope = "held-back"                          # v1 | v2 | held-back
 version = 1
-# No ports yet; add [[ports]] rows below [producer].
 
 # The Quartus settings every port producer runs with: the DE25 MiSTer shell's
 # toolchain (Quartus Pro 26.3 for Agilex 5).
 [producer]
 quartus = { version = "26.3.0", edition = "pro", device_family = "agilex5", seeds = [1], threads = 2 }
+
+[[ports]]
+core_id = "mister.template"
+repo = "https://github.com/fes-system/Template_MiSTer"
+commit = "21a74d58764ea1bbb6283824de06701875170103"
+boards = ["de25-nano"]
+release_scope = "held-back"
