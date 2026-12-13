@@ -29,7 +29,7 @@ OFFSET = 0x10300
 TELEMETRY_OFFSET = 0x10400
 MACHINE_HZ = 51000000
 AUDIO_HZ = 12289157
-PARENT_SHA256 = "f6fc828b7f4bc439c9fa2e398dbc898b4d1fd72ac0dd0be049c967a716ddf1c7"
+PARENT_SHA256 = "12de3950de16b511753f394f361a85fad242186865229fe750c72d0575332c9d"
 
 COMPONENT_VERILOG = (
     BOARD + "clktest/fes_de25_clktest_standard.v",
@@ -58,7 +58,7 @@ COMPONENT_HEADERS = (
 TOP_WRAP_VERILOG = (
     BOARD + "clktest/fes_de25_clktest_pll_wrap.v",
     CLOCK_RTL + "fes_clock_cascade_ctrl.v",
-    CLOCK_RTL + "fes_dps_frac_stepper.v",
+    CLOCK_RTL + "fes_hvio_cdiv_mod.v",
     CLOCK_RTL + "fes_dps_hvio_avl.v",
     BOARD + "shared-rtl/fes_de25_machine_audio.v",
     COMMON + "rtl/fes_audio_output.v",
@@ -200,12 +200,10 @@ wire machine_clk, machine_audio_clk, machine_pll_locked;
 wire clktest_base_clk, clktest_cascade_clk, clktest_dps_clk;
 wire clktest_cascade_locked, clktest_hvio_init_done, clktest_dps_overrun;
 wire clktest_dps_step_toggle, clktest_dps_enable;
-wire [2:0] clktest_dps_mode;
 wire [31:0] clktest_hvio_init_shadow;
 wire [79:0] clktest_hvio_init_rd_raw;
 fes_de25_clktest_pll_wrap fes_clktest_pll (
   .refclk(CLOCK1_50), .casc_refclk(CLOCK0_50), .rst_n(top_reset_n), .dps_enable(clktest_dps_enable),
-  .dps_mode(clktest_dps_mode),
   .machine_clk(machine_clk), .machine_audio_clk(machine_audio_clk),
   .machine_pll_locked(machine_pll_locked),
   .base_clk(clktest_base_clk), .cascade_clk(clktest_cascade_clk), .dps_clk(clktest_dps_clk),
@@ -236,8 +234,7 @@ qsys_top soc_inst (
 .fes_scanout_clktest_dps_step_toggle(clktest_dps_step_toggle),
 .fes_scanout_clktest_hvio_init_shadow(clktest_hvio_init_shadow),
 .fes_scanout_clktest_hvio_init_rd_raw(clktest_hvio_init_rd_raw),
-.fes_scanout_clktest_dps_enable(clktest_dps_enable),
-.fes_scanout_clktest_dps_mode(clktest_dps_mode),"""
+.fes_scanout_clktest_dps_enable(clktest_dps_enable),"""
 
 
 def prepare(archive, output, revision=None):
@@ -353,7 +350,7 @@ def prepare(archive, output, revision=None):
         "machine_clock_hz": MACHINE_HZ,
         "audio_clock_hz": AUDIO_HZ,
         "target_hz": 12288000,
-        "dps_step_fraction": "5/332",
+        "dps_step_fraction": "84/10625 (C3=83<->84, 21-cycle slot)",
         "derivations": derived,
         "plls": pll_info,
     }

@@ -16,7 +16,8 @@
 module fes_dps_hvio_avl #(
     parameter integer COUNTER_INDEX        = 3,
     parameter         PRODUCTION_WORD_ADDR = 1'b1,
-    parameter integer IDLE_CYCLES          = 5
+    parameter integer IDLE_CYCLES          = 5,
+    parameter         C_DIV_MOD            = 1'b0
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -72,7 +73,10 @@ module fes_dps_hvio_avl #(
 
     assign busy = !init_done || (state != ST_READY);
 
-    wire [31:0] next_shadow = {shadow_word[31:22], phase_mux, counter_preset, shadow_word[10:0]};
+    wire [7:0]  next_low_cnt = init_shadow_word[30:23] + counter_preset;
+    wire [31:0] next_shadow  = C_DIV_MOD
+        ? {init_shadow_word[31], next_low_cnt, init_shadow_word[22:0]}
+        : {shadow_word[31:22], phase_mux, counter_preset, shadow_word[10:0]};
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -201,7 +205,7 @@ module fes_dps_hvio_avl #(
                                     state     <= ST_READY;
                                 end
                                 PHASE_STEP: begin
-                                    if (!verify_rd_done) begin
+                                    if (!verify_rd_done && !C_DIV_MOD) begin
                                         op_phase         <= PHASE_VERIFY_READ;
                                         core_avl_address <= ADDR_CK;
                                         core_avl_read    <= 1'b1;

@@ -41,6 +41,9 @@ struct SimEnv {
         top->native_updn = 0;
         top->native_step_num = 0;
         top->native_step_den = 1;
+        top->cdiv_enable = 0;
+        top->cdiv_mod_num = 84;
+        top->cdiv_mod_den = 10625;
         top->eval();
     }
 
@@ -206,6 +209,33 @@ int main(int argc, char **argv) {
             "pll2_rst=1 and permit_cal=0 must re-assert on upstream lock loss");
     require(sim.top->lock_loss_count == 1, "Expected lock_loss_count == 1");
 
-    std::cout << "PASS: clock_unit_top (cascade, HVIO AVL DPS, native DPS, freq meter)\n";
+    // 8. Test HVIO C-divider modulator (SLOT_CYCLES=21, 84/10625) before lock loss resets it
+    SimEnv cdiv_sim;
+    cdiv_sim.top->rst_n = 1;
+    cdiv_sim.top->pll1_locked = 1;
+    for (int i = 0; i < 60; ++i) cdiv_sim.step_ref_cycle();
+    require(cdiv_sim.top->cdiv_init_done == 1, "CDIV HVIO init should finish cleanly");
+    require(cdiv_sim.top->cdiv_shadow == 0x94C00C2Au, "CDIV initial shadow mismatch");
+
+    cdiv_sim.top->cdiv_enable = 1;
+    uint32_t hi_edges = 0;
+    uint32_t prev_shadow = cdiv_sim.top->cdiv_shadow;
+    for (int i = 0; i < 10625 * 21; ++i) {
+        cdiv_sim.step_ref_cycle();
+        require(cdiv_sim.top->cdiv_protocol_error == 0, "CDIV HVIO protocol error");
+        require(cdiv_sim.top->cdiv_overrun == 0, "CDIV HVIO 21-cycle slot must have zero overrun");
+        const uint32_t cur = cdiv_sim.top->cdiv_shadow;
+        require(cur == 0x94C00C2Au || cur == 0x95400C2Au, "CDIV corrupted non-low_count C3 bits");
+        if (cur == 0x95400C2Au && prev_shadow == 0x94C00C2Au) ++hi_edges;
+        prev_shadow = cur;
+    }
+    cdiv_sim.top->cdiv_enable = 0;
+    for (int i = 0; i < 40; ++i) cdiv_sim.step_ref_cycle();
+    require(hi_edges == 84, "CDIV expected exact 84 C3=84 pulses over 10625 slots");
+    require(cdiv_sim.top->cdiv_step_count == 168 && cdiv_sim.top->cdiv_write_count == 168,
+            "CDIV expected 168 total transitions (84 up + 84 down including disable restore)");
+    require(cdiv_sim.top->cdiv_shadow == 0x94C00C2Au, "CDIV must restore C3=83 shadow on disable");
+
+    std::cout << "PASS: clock_unit_top (cascade, HVIO AVL DPS, C-div mod, native DPS, freq meter)\n";
     return 0;
 }

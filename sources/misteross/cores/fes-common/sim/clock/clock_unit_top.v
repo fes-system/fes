@@ -37,6 +37,17 @@ module clock_unit_top (
     output wire signed [31:0] native_net_steps,
     output wire [31:0] native_shift_events,
 
+    // HVIO C-divider modulator channel
+    input  wire        cdiv_enable,
+    input  wire [31:0] cdiv_mod_num,
+    input  wire [31:0] cdiv_mod_den,
+    output wire        cdiv_init_done,
+    output wire        cdiv_overrun,
+    output wire [31:0] cdiv_step_count,
+    output wire [31:0] cdiv_write_count,
+    output wire [31:0] cdiv_shadow,
+    output wire        cdiv_protocol_error,
+
     // Frequency meter channel
     input  wire        meas_clk,
     output wire [31:0] meas_freq_count,
@@ -200,5 +211,74 @@ module clock_unit_top (
         .sample_valid(meas_sample_valid),
         .sample_seq(meas_sample_seq),
         .meas_alive(meas_alive)
+    );
+
+    wire        cdiv_req, cdiv_ack;
+    wire [7:0]  cdiv_delta;
+    wire [8:0]  cdiv_avl_addr;
+    wire        cdiv_avl_read, cdiv_avl_write;
+    wire [7:0]  cdiv_avl_wdata, cdiv_avl_rdata;
+
+    fes_hvio_cdiv_mod #(
+        .SLOT_CYCLES(21)
+    ) u_cdiv_mod (
+        .clk(ref_clk),
+        .rst_n(rst_n),
+        .enable(cdiv_enable && cdiv_init_done),
+        .mod_num(cdiv_mod_num),
+        .mod_den(cdiv_mod_den),
+        .step_req(cdiv_req),
+        .c_delta(cdiv_delta),
+        .step_ack(cdiv_ack),
+        .step_count(cdiv_step_count),
+        .overrun(cdiv_overrun)
+    );
+
+    fes_dps_hvio_avl #(
+        .COUNTER_INDEX(3),
+        .PRODUCTION_WORD_ADDR(1'b1),
+        .C_DIV_MOD(1'b1)
+    ) u_cdiv_avl (
+        .clk(ref_clk),
+        .rst_n(rst_n),
+        .pll_locked(pll1_locked),
+        .step_req(cdiv_req),
+        .phase_mux(3'd0),
+        .counter_preset(cdiv_delta),
+        .step_ack(cdiv_ack),
+        .init_done(cdiv_init_done),
+        .busy(),
+        .shadow_word(),
+        .init_shadow_word(),
+        .init_rd_raw(),
+        .core_avl_address(cdiv_avl_addr),
+        .core_avl_read(cdiv_avl_read),
+        .core_avl_write(cdiv_avl_write),
+        .core_avl_writedata(cdiv_avl_wdata),
+        .core_avl_readdata(cdiv_avl_rdata)
+    );
+
+    fes_sim_hvio_iopll #(
+        .COUNTER_INDEX(3),
+        .INIT_HIGH_CNT(8'd42),
+        .INIT_LOW_CNT(8'd41),
+        .INIT_ODD(1'b1),
+        .PRODUCTION_WORD_ADDR(1'b1)
+    ) u_sim_cdiv (
+        .core_avl_clk(ref_clk),
+        .rst_n(rst_n),
+        .locked(pll1_locked),
+        .core_avl_address(cdiv_avl_addr),
+        .core_avl_read(cdiv_avl_read),
+        .core_avl_write(cdiv_avl_write),
+        .core_avl_writedata(cdiv_avl_wdata),
+        .core_avl_readdata(cdiv_avl_rdata),
+        .rw_enabled(),
+        .cur_phase_mux(),
+        .cur_counter_preset(),
+        .cur_shadow(cdiv_shadow),
+        .write_count(cdiv_write_count),
+        .protocol_error(cdiv_protocol_error),
+        .last_error_code()
     );
 endmodule

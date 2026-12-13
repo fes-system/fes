@@ -30,6 +30,7 @@ def main(argv=None):
         '--Mdir', str(output),
         str(RTL / 'fes_clock_cascade_ctrl.v'),
         str(RTL / 'fes_dps_frac_stepper.v'),
+        str(RTL / 'fes_hvio_cdiv_mod.v'),
         str(RTL / 'fes_dps_hvio_avl.v'),
         str(RTL / 'fes_dps_native_phy.v'),
         str(RTL / 'fes_clock_measure.v'),

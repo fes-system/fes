@@ -247,7 +247,7 @@ int main(int argc, char **argv) {
     b.dut.dps_step_toggle = 1;
     b.run_sys(8);
     require(b.telemetry_read(0x00) == 0x434C4B54u, "telemetry MAGIC mismatch");
-    require(b.telemetry_read(0x04) == 0x00010003u, "telemetry VERSION mismatch");
+    require(b.telemetry_read(0x04) == 0x00010004u, "telemetry VERSION mismatch");
     const uint32_t st = b.telemetry_read(0x08);
     require((st & 0x5u) == 0x5u, "telemetry STATUS missing casc_pass/dps_pass");
     require((st & 0xau) == 0u, "telemetry STATUS unexpected fail bits");
@@ -267,14 +267,9 @@ int main(int argc, char **argv) {
     b.telemetry_write(0x34, 0u);
     b.run_sys(64);
     require(b.telemetry_read(0x34) == 0u && b.dut.dps_enable == 0, "telemetry DPS_CTRL=0 did not disable DPS");
-    b.telemetry_write(0x34, 0x0du);
-    b.run_sys(64);
-    require(b.telemetry_read(0x34) == 0x0du && b.dut.dps_enable == 1 && b.dut.dps_mode == 6,
-            "telemetry DPS_CTRL=0x0d did not set dps_mode=6");
     b.telemetry_write(0x34, 1u);
     b.run_sys(64);
-    require(b.telemetry_read(0x34) == 1u && b.dut.dps_enable == 1 && b.dut.dps_mode == 0,
-            "telemetry DPS_CTRL=1 did not re-enable DPS mode 0");
+    require(b.telemetry_read(0x34) == 1u && b.dut.dps_enable == 1, "telemetry DPS_CTRL=1 did not re-enable DPS");
 
     // Negative control: detune dps_clk back to unpulled 12.289157 MHz with tight TOLERANCE?
     // Wait: SCALE_MUL=1000 gives 1 kHz quantum; simulate an unpulled frequency outside TOLERANCE_HZ (12.310 MHz)

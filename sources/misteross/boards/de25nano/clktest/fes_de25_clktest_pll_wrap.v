@@ -3,7 +3,8 @@
 // - clktest_pll1 (HVIO_IOPLL on CLOCK1_50 = 50 MHz, N=5, M=102, VCO=1020 MHz, HVIO reconfig):
 //     outclk_0 (C0=20): 51.000000 MHz (machine_clk + core_avl_clk)
 //     outclk_1 (C1=83): 12.289157 MHz (unpulled +94.13 ppm baseline + audio master)
-//     outclk_3 (C3=83): 12.289157 MHz pulled to 12.288000 MHz via HVIO DPS (5/332)
+//     outclk_3 (C3=83): 12.289157 MHz modulated C3=83<->84 via HVIO C-div mod (84/10625)
+//                       -> 12.288000 MHz average (0.0000 ppm, glitch-free)
 // - clktest_pll_casc1 -> clktest_pll2 (IOPLL_X63_* CAN_CASCADE spine IOPLLs on CLOCK0_50 = 50 MHz):
 //     pll_casc1 (N=5, M=102, VCO=1020 MHz, C0=5): 204.000000 MHz intermediate cascade
 //     pll2 (N=17, M=128, VCO=1536 MHz, C0=125, permit_cal=casc1_locked): 12.288000 MHz (0.0000 ppm)
@@ -12,15 +13,13 @@ module fes_de25_clktest_pll_wrap #(
     parameter integer COUNTER_INDEX      = 3,
     parameter integer LOCK_SETTLE_CYCLES = 64,
     parameter integer CAL_SETTLE_CYCLES  = 64,
-    parameter [31:0]  STEP_NUM           = 32'd5,
-    parameter [31:0]  STEP_DEN           = 32'd332,
-    parameter         STEP_UPDN          = 1'b0
+    parameter [31:0]  MOD_NUM            = 32'd84,
+    parameter [31:0]  MOD_DEN            = 32'd10625
 ) (
     input  wire refclk,
     input  wire casc_refclk,
     input  wire rst_n,
     input  wire dps_enable,
-    input  wire [2:0] dps_mode,
     output wire machine_clk,
     output wire machine_audio_clk,
     output wire machine_pll_locked,
@@ -102,45 +101,35 @@ module fes_de25_clktest_pll_wrap #(
     end
     wire dps_rst_n = dps_rst_sync[1];
 
-    wire       step_req, step_updn, step_ack, hvio_init_done, dps_overrun;
-    wire [2:0] phase_mux;
-    wire [7:0] counter_preset;
+    wire       step_req, step_ack, hvio_init_done, dps_overrun;
+    wire [7:0] c_delta;
 
-    wire        eff_updn           = dps_mode[0];
-    wire [31:0] eff_den            = (dps_mode >= 3'd6) ? (STEP_DEN << 1) : STEP_DEN;
-    wire [2:0]  eff_phase_mux      = (dps_mode == 3'd4 || dps_mode == 3'd5) ? 3'd0 : phase_mux;
-    wire [7:0]  eff_counter_preset = (dps_mode == 3'd2 || dps_mode == 3'd3 || dps_mode == 3'd7) ? 8'd1 : counter_preset;
-
-    fes_dps_frac_stepper #(
-        .C_DIV(C_DIV),
-        .INIT_PHASE_MUX(3'd0),
-        .INIT_COUNTER_PRESET(8'd1)
-    ) dps_stepper (
-        .clk            (machine_clk),
-        .rst_n          (dps_rst_n),
-        .enable         (dps_enable && hvio_init_done),
-        .updn           (eff_updn),
-        .step_num       (STEP_NUM),
-        .step_den       (eff_den),
-        .step_req       (step_req),
-        .step_updn      (step_updn),
-        .phase_mux      (phase_mux),
-        .counter_preset (counter_preset),
-        .step_ack       (step_ack),
-        .step_count     (),
-        .overrun        (dps_overrun)
+    fes_hvio_cdiv_mod #(
+        .SLOT_CYCLES(21)
+    ) dps_mod (
+        .clk        (machine_clk),
+        .rst_n      (dps_rst_n),
+        .enable     (dps_enable && hvio_init_done),
+        .mod_num    (MOD_NUM),
+        .mod_den    (MOD_DEN),
+        .step_req   (step_req),
+        .c_delta    (c_delta),
+        .step_ack   (step_ack),
+        .step_count (),
+        .overrun    (dps_overrun)
     );
 
     fes_dps_hvio_avl #(
         .COUNTER_INDEX(COUNTER_INDEX),
-        .PRODUCTION_WORD_ADDR(1'b1)
+        .PRODUCTION_WORD_ADDR(1'b1),
+        .C_DIV_MOD(1'b1)
     ) dps_hvio (
         .clk                (machine_clk),
         .rst_n              (dps_rst_n),
         .pll_locked         (pll1_locked),
         .step_req           (step_req),
-        .phase_mux          (eff_phase_mux),
-        .counter_preset     (eff_counter_preset),
+        .phase_mux          (3'd0),
+        .counter_preset     (c_delta),
         .step_ack           (step_ack),
         .init_done          (hvio_init_done),
         .busy               (),
