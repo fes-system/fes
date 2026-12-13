@@ -1098,7 +1098,7 @@ module pcp5_u_length (
         repeated = op inside {8'hf2,8'hf3};
         test_group = op[7:1] == 7'h7b && second[5:3] == 0;
 
-        primary_modrm = (arithmetic && !op[2]) || op[7:2] == 6'h22 ||
+        primary_modrm = (arithmetic && !op[2]) || op[7:2] == 6'h22 || op[7:1] == 7'h43 ||
                         (op inside {8'h8d,8'hc6,8'hc7,8'hc1,8'hd1,8'h80,8'h81,8'h83,8'h84,8'h85}) ||
                         (op[7:1] == 7'h7f && (second[5:4] == 0 || (op[0] && (second[5:3] == 4 || second[5:3] == 6)))) ||
                         test_group;
@@ -1119,6 +1119,7 @@ module pcp5_u_length (
         head_bytes = {moffs,two_head_bytes,three_head_bytes || !two_head_bytes};
 
         byte_immediate = (arithmetic && op[2] && !op[0]) || op[7:4] == 4'h7 || op[7:3] == 5'h16 ||
+                         op[7:2] == 6'h38 ||
                          (op inside {8'h6a,8'hc6,8'hc1,8'h80,8'h83,8'ha8,8'heb}) ||
                          (test_group && !op[0]);
         wide_immediate = (arithmetic && op[2] && op[0]) || op[7:3] == 5'h17 ||

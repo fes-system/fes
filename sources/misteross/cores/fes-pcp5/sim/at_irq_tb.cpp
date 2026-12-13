@@ -2879,7 +2879,7 @@ void protected_memory_alu() {
           "fast-path side exit lost protected register-sourced memory arithmetic");
 }
 
-enum class PagedAccess { Data, SplitStore, SplitEnvironment, SplitInteger, Fetch, SplitFetch,
+enum class PagedAccess { Data, SplitStore, SplitEnvironment, SplitInteger, Fetch, SplitFetch, SplitLoop,
                          SplitScalarBts, SplitScalarBtsSib, SplitFpPrefix, SplitFpSib,
                          MemoryAlu, ReadOnlyMemoryAlu, SplitMemoryAlu, PushMemory };
 
@@ -3054,6 +3054,7 @@ void protected_page_fault(PagedAccess access, bool bounded=false, unsigned hold=
     const bool fp_sib=access==PagedAccess::SplitFpSib;
     const bool split_fp=access==PagedAccess::SplitFpPrefix || fp_sib;
     const unsigned fault_ip=access==PagedAccess::Fetch ? 0x4000 :
+                            access==PagedAccess::SplitLoop ? 0x3fff :
                             fp_sib ? 0x3ffd : (access==PagedAccess::SplitFetch || split_fp) ? 0x3ffe :
                             split_bts ? 0x3ffc :
                             access==PagedAccess::SplitInteger ? 0x137 : 0x12c;
@@ -3112,6 +3113,11 @@ void protected_page_fault(PagedAccess access, bool bounded=false, unsigned hold=
         m.put(0x12c,{0xe9,0xcd,0x3e,0,0}); // JMP 3FFEh
         m.put(0x3ffe,{0xb8,0x78});
         m.put(0x8000,{0x56,0x34,0x12,0xf4});
+        break;
+    case PagedAccess::SplitLoop:
+        m.put(0x12c,{0x31,0xc9,0xe9,0xcc,0x3e,0,0}); // XOR ECX,ECX; JMP 3FFFh
+        m.put(0x3fff,{0xe3});
+        m.put(0x8000,{2,0x40,0x40,0xf4}); // JECXZ skips the two INCs after restart
         break;
     case PagedAccess::SplitScalarBts:
     case PagedAccess::SplitScalarBtsSib:
@@ -3213,6 +3219,9 @@ void protected_page_fault(PagedAccess access, bool bounded=false, unsigned hold=
     case PagedAccess::Fetch:
     case PagedAccess::SplitFetch:
         check(m.reg(0)==0x12345678 && m.cpu.pc==fault_ip+5,"faulting fetch did not restart");
+        break;
+    case PagedAccess::SplitLoop:
+        check(m.reg(0)==0xe0010011 && m.cpu.pc==0x4003,"split JECXZ did not take its branch after restart");
         break;
     case PagedAccess::SplitScalarBts:
     case PagedAccess::SplitScalarBtsSib:
@@ -4000,7 +4009,7 @@ int main() {
         for (auto form : {LodsCase::Wrap, LodsCase::SplitPage, LodsCase::SegmentLimit, LodsCase::StackLimit})
             protected_lods_restart_and_wrap(form);
         for (auto access : {PagedAccess::Data, PagedAccess::SplitStore, PagedAccess::SplitEnvironment,
-                            PagedAccess::SplitInteger, PagedAccess::Fetch, PagedAccess::SplitFetch,
+                            PagedAccess::SplitInteger, PagedAccess::Fetch, PagedAccess::SplitFetch, PagedAccess::SplitLoop,
                             PagedAccess::SplitScalarBts, PagedAccess::SplitScalarBtsSib,
                             PagedAccess::SplitFpPrefix, PagedAccess::SplitFpSib,
                             PagedAccess::MemoryAlu, PagedAccess::ReadOnlyMemoryAlu, PagedAccess::SplitMemoryAlu,
