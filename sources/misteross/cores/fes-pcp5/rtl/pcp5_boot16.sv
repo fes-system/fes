@@ -788,8 +788,7 @@ module pcp5_boot16 (
     // Real-mode code with an address-size override uses the staged 32-bit EA.
     wire checked_alu=memory_alu && (cr0[0] ? (alu_binary || alu_group || binary_test || imm_test || group_incdec) :
                                            address_prefix);
-    wire protected_push_mem32=cr0[0] && code32 && wide && !address_prefix && ss_valid && ss_ar[14] &&
-                    op==8'hff && mr[7:6]!=3 && field==6;
+    wire protected_stack_mem32=cr0[0] && code32 && wide && !address_prefix && ss_valid && ss_ar[14] && memory_stack;
     wire protected_near=cr0[0] && code32 && near_branch;
     wire protected_divisor=cr0[0] && code32 && wide && !address_prefix && op==8'hf7 && divide && mr[7:6]!=3;
     wire protected_far_immediate_call=cr0[0] && op==8'h9a;
@@ -806,7 +805,7 @@ module pcp5_boot16 (
     // 0F-prefixed LSS/LFS/LGS keep 16-bit addressing only.
     wire protected_pointer=cr0[0] && (op==8'hc4 || op==8'hc5);
     wire pm_operand=protected_far_operand || protected_extend || checked_mov || checked_alu || protected_shift || checked_xchg || protected_pointer ||
-                    memory_bit || real_x87_memory || store_table || protected_push_mem32 || protected_near || protected_multiply || protected_divisor;
+                    memory_bit || real_x87_memory || store_table || protected_stack_mem32 || protected_near || protected_multiply || protected_divisor;
     wire ea32=(pm_operand || lea) && (code32 ^ address_prefix);
     // Two-byte opcodes place ModR/M and any SIB/displacement one byte later.
     wire [63:0] operand_encoding=memory_bit || imul_two || ext_move || store_table ? bytes[71:8] : bytes[63:0];
@@ -865,7 +864,9 @@ module pcp5_boot16 (
     logic desc_write_gpr;
     logic [2:0] desc_dest;
     logic [31:0] desc_value;
-    wire [31:0] operand_offset=mem_ea32 ? (mem_no_base ? 32'd0 : data_a) +
+    // POP [ESP+...] addresses its destination using the incremented ESP.
+    wire [31:0] operand_base=group_pop_mem && mem_base_reg==4 ? stack_cursor : data_a;
+    wire [31:0] operand_offset=mem_ea32 ? (mem_no_base ? 32'd0 : operand_base) +
                     (mem_has_index ? (data_b << mem_scale) : 32'd0) + mem_disp32 : {16'd0,mem_alu_offset};
     logic [31:0] first_ea_offset;
     wire table_access=phase==TABLE_LIMIT || phase==TABLE_BASE;
@@ -1067,7 +1068,7 @@ module pcp5_boot16 (
                     reg_we=1; write_reg=reg_a; write_data=merge(data_a,rhs,1,addr_rm[2],0);
                 end
             end else if (memory_stack) begin
-                supported=protected_push_mem32 || !code32; length=length+1+5'(modrm_extra);
+                supported=protected_stack_mem32 || !code32; length=length+1+5'(modrm_extra);
             end else if (memory_xchg) begin
                 supported=cr0[0] || !code32; byte_mode=!op[0]; length=length+1+5'(modrm_extra);
                 rhs=source(data_b,byte_mode,field[2],wide);
@@ -2353,7 +2354,7 @@ module pcp5_boot16 (
                     end else begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 end
                 POP_MEM_READ: begin
-                    mem_alu_operand<=mem_rdata; stack_cursor<=stack_offset(data_a+(pref32 ? 32'd4 : 32'd2));
+                    mem_alu_operand<=mem_rdata; stack_cursor<=stack_pointer(data_a,data_a+(pref32 ? 32'd4 : 32'd2));
                     phase<=ALU_EA;
                 end
                 PUSH_MEM_READ: begin saved<=mem_rdata; phase<=PUSH_STACK; end

@@ -235,7 +235,9 @@ module pcp5_system_exec (
                                 ((opcode[7:6]==0 && opcode[2:1]==0 && opcode[5:3]!=7) ||
                                  ((opcode inside {8'h80,8'h81,8'h83}) && second_opcode_byte[5:3]!=7) ||
                                  (opcode[7:1]==7'h7f && second_opcode_byte[5:4]==0));
-    wire memory_stack_head = !operand_prefix && opcode==8'hff && memory_mode && second_opcode_byte[5:3]==6;
+    wire memory_stack_head = !operand_prefix && memory_mode &&
+                            ((opcode==8'hff && second_opcode_byte[5:3]==6) ||
+                             (opcode==8'h8f && second_opcode_byte[5:3]==0));
     wire near_transfer_head = opcode==8'hff && (second_opcode_byte[5:3] inside {3'd2,3'd4});
     wire far_transfer_head = opcode==8'hff && memory_mode &&
                              (second_opcode_byte[5:3] inside {3'd3,3'd5});

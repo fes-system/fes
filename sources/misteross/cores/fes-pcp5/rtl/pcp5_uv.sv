@@ -1099,7 +1099,7 @@ module pcp5_u_length (
         test_group = op[7:1] == 7'h7b && second[5:3] == 0;
 
         primary_modrm = (arithmetic && !op[2]) || op[7:2] == 6'h22 || op[7:1] == 7'h43 ||
-                        (op inside {8'h8d,8'hc6,8'hc7,8'hc1,8'hd1,8'h80,8'h81,8'h83,8'h84,8'h85}) ||
+                        (op inside {8'h8d,8'h8f,8'hc6,8'hc7,8'hc1,8'hd1,8'h80,8'h81,8'h83,8'h84,8'h85}) ||
                         (op[7:1] == 7'h7f && (second[5:4] == 0 || (op[0] && (second[5:3] == 4 || second[5:3] == 6)))) ||
                         test_group;
         extended_modrm = escaped && (second inside {8'hb6,8'hb7,8'hbe,8'hbf});
