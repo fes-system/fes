@@ -1251,7 +1251,7 @@ module pcp5_boot16 (
                 8'hfa,8'hfb: begin supported=direct_io_privilege; flags[9]=op[0]; flag_we=1; end
                 8'hfc,8'hfd: begin flags[10]=op[0]; flag_we=1; end
                 8'hac,8'had: begin
-                    supported=!code32 && (cr0[0] || !address_prefix); byte_mode=!op[0];
+                    supported=cr0[0] || (!code32 && !address_prefix); byte_mode=!op[0];
                 end
                 8'h9e: begin // SAHF
                     flag_we=1; flags=(eflags & ~32'hd5) | {24'd0,(data_a[15:8] & 8'hd5)};
@@ -2071,7 +2071,7 @@ module pcp5_boot16 (
                         pending_ip<=n_ip; phase<=X87_EXEC;
                     end else if (real_x87_memory || memory_alu || far_mem || near_branch || staged_mov || lods || xlat || string_transfer || divide || lea || multiply_memory || memory_bts || memory_xchg || memory_shift || msw_memory || memory_stack || pointer_load || ((ext_move || setcc) && addr_mr[7:6]!=3)) begin
                         address_only<=lea; read_far_pointer<=far_mem; read_near_pointer<=near_branch; read_multiply<=multiply_memory; memory_extend<=ext_move;
-                        string_addr32<=lods ? address_prefix : full_index_string;
+                        string_addr32<=lods ? code32 ^ address_prefix : full_index_string;
                         bit_memory_active<=memory_bts; bit_lock<=memory_bts && lock_prefix;
                         exchange_memory<=memory_xchg; shifted_memory<=memory_shift;
                         active_msw<=msw_memory; load_msw<=bytes[20];
