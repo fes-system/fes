@@ -244,8 +244,10 @@ int main(int argc, char **argv) {
             "unexpected base_hz_obs");
 
     // Verify LWH2F telemetry CSR reads and live DPS enable/disable control.
+    b.dut.dps_step_toggle = 1;
+    b.run_sys(8);
     require(b.telemetry_read(0x00) == 0x434C4B54u, "telemetry MAGIC mismatch");
-    require(b.telemetry_read(0x04) == 0x00010001u, "telemetry VERSION mismatch");
+    require(b.telemetry_read(0x04) == 0x00010002u, "telemetry VERSION mismatch");
     const uint32_t st = b.telemetry_read(0x08);
     require((st & 0x5u) == 0x5u, "telemetry STATUS missing casc_pass/dps_pass");
     require((st & 0xau) == 0u, "telemetry STATUS unexpected fail bits");

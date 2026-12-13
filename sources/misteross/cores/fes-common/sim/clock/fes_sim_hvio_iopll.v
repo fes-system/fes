@@ -63,15 +63,14 @@ module fes_sim_hvio_iopll #(
     endtask
 
     always @* begin
-        core_avl_readdata = 8'hAA;
+        core_avl_readdata = 8'h00;
         if (active_rd) begin
             case (xfer_cyc)
-                4'd5: core_avl_readdata = 8'h00;
-                4'd6: core_avl_readdata = rd_latch[7:0];
-                4'd7: core_avl_readdata = rd_latch[15:8];
-                4'd8: core_avl_readdata = rd_latch[23:16];
-                4'd9: core_avl_readdata = rd_latch[31:24];
-                default: core_avl_readdata = 8'hAA;
+                4'd1: core_avl_readdata = rd_latch[7:0];
+                4'd2: core_avl_readdata = rd_latch[15:8];
+                4'd3: core_avl_readdata = rd_latch[23:16];
+                4'd4: core_avl_readdata = rd_latch[31:24];
+                default: core_avl_readdata = 8'h00;
             endcase
         end
     end
@@ -107,9 +106,7 @@ module fes_sim_hvio_iopll #(
                     idle_cyc     <= 8'd0;
                     if (core_avl_write) begin
                         active_wr <= 1'b1;
-                        wr_accum  <= 32'd0;
-                        if (core_avl_writedata != 8'h00)
-                            flag_error(4'd4);
+                        wr_accum  <= {24'd0, core_avl_writedata};
                     end else begin
                         active_rd <= 1'b1;
                         if (core_avl_address == ADDR_CK)
@@ -129,31 +126,25 @@ module fes_sim_hvio_iopll #(
                 end else begin
                     if (core_avl_address != latched_addr)
                         flag_error(4'd6);
-                    if (xfer_cyc < 4'd5) begin
-                        if (core_avl_writedata != 8'h00)
-                            flag_error(4'd4);
-                    end else begin
-                        case (xfer_cyc)
-                            4'd5: wr_accum[7:0]   <= core_avl_writedata;
-                            4'd6: wr_accum[15:8]  <= core_avl_writedata;
-                            4'd7: wr_accum[23:16] <= core_avl_writedata;
-                            4'd8: wr_accum[31:24] <= core_avl_writedata;
-                            4'd9: begin
-                                if (latched_addr == ADDR_ENABLE_RW) begin
-                                    rw_enabled <= wr_accum[0];
-                                end else if (latched_addr == ADDR_CK) begin
-                                    if (!rw_enabled)
-                                        flag_error(4'd7);
-                                    ck_reg      <= wr_accum;
-                                    write_count <= write_count + 32'd1;
-                                end else begin
-                                    flag_error(4'd8);
-                                end
-                                active_wr <= 1'b0;
+                    case (xfer_cyc)
+                        4'd1: wr_accum[15:8]  <= core_avl_writedata;
+                        4'd2: wr_accum[23:16] <= core_avl_writedata;
+                        4'd3: wr_accum[31:24] <= core_avl_writedata;
+                        4'd4: begin
+                            if (latched_addr == ADDR_ENABLE_RW) begin
+                                rw_enabled <= wr_accum[0];
+                            end else if (latched_addr == ADDR_CK) begin
+                                if (!rw_enabled)
+                                    flag_error(4'd7);
+                                ck_reg      <= wr_accum;
+                                write_count <= write_count + 32'd1;
+                            end else begin
+                                flag_error(4'd8);
                             end
-                            default: flag_error(4'd9);
-                        endcase
-                    end
+                            active_wr <= 1'b0;
+                        end
+                        default: flag_error(4'd9);
+                    endcase
                     xfer_cyc <= xfer_cyc + 4'd1;
                 end
             end else if (active_rd) begin
@@ -163,7 +154,7 @@ module fes_sim_hvio_iopll #(
                 end else begin
                     if (core_avl_address != latched_addr)
                         flag_error(4'd6);
-                    if (xfer_cyc == 4'd9)
+                    if (xfer_cyc == 4'd4)
                         active_rd <= 1'b0;
                     xfer_cyc <= xfer_cyc + 4'd1;
                 end

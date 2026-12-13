@@ -211,11 +211,13 @@ module fes_de25_clktest_standard #(
             step_tog_sync  <= {step_tog_sync[0],  dps_step_toggle};
             hvio_init_prev <= hvio_init_sync[1];
             if (hvio_init_sync[1] && !hvio_init_prev) begin
-                init_shadow_sys <= hvio_init_shadow;
-                init_rd_raw_sys <= hvio_init_rd_raw;
+                init_shadow_sys       <= hvio_init_shadow;
+                init_rd_raw_sys[39:0] <= hvio_init_rd_raw[39:0];
             end
             if (step_tog_sync[1] != step_tog_prev) begin
                 step_tog_prev <= step_tog_sync[1];
+                if (dps_steps_sys == 32'd0)
+                    init_rd_raw_sys[79:40] <= hvio_init_rd_raw[79:40];
                 dps_steps_sys <= dps_steps_sys + 32'd1;
             end
         end
@@ -348,7 +350,7 @@ module fes_de25_clktest_standard #(
             if (telemetry_read) begin
                 case (telemetry_address[5:2])
                     4'h0: telemetry_readdata <= 32'h434C_4B54; // "CLKT"
-                    4'h1: telemetry_readdata <= 32'h0001_0001; // v1.1 (with HVIO init raw capture)
+                    4'h1: telemetry_readdata <= 32'h0001_0002; // v1.2 (5-cycle HVIO + post-step-1 readback)
                     4'h2: telemetry_readdata <= {
                         18'd0,
                         display_faulted_sync[1],

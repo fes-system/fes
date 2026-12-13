@@ -34,7 +34,7 @@ python3 -m unittest -v sources/misteross/boards/de25nano/clktest/test_build.py
 | Offset | Name | Access | Description |
 | --- | --- | --- | --- |
 | `0x00` | `MAGIC` | RO | `0x434C4B54` (`"CLKT"`) |
-| `0x04` | `VERSION` | RO | `0x00010001` (v1.1) |
+| `0x04` | `VERSION` | RO | `0x00010002` (v1.2) |
 | `0x08` | `STATUS` | RO | `[0]` `casc_pass`, `[1]` `casc_fail`, `[2]` `dps_pass`, `[3]` `dps_fail`, `[4]` `pll1_lock`, `[5]` `casc_lock`, `[6]` `hvio_init`, `[7]` `dps_overrun`, `[8]` `dps_en`, `[9]` `base_alive`, `[10]` `casc_alive`, `[11]` `dps_alive`, `[12]` `ui_active`, `[13]` `display_faulted` |
 | `0x0C` | `TARGET_HZ` | RO | Target frequency (`12288000`) |
 | `0x10` | `BASE_HZ` | RO | Measured `clktest_pll1.outclk_1` unpulled frequency (Hz) |
@@ -43,9 +43,9 @@ python3 -m unittest -v sources/misteross/boards/de25nano/clktest/test_build.py
 | `0x1C` | `DPS_STEPS` | RO | Dynamic phase shift step count |
 | `0x20` | `SAMPLE_SEQS` | RO | Packed `[7:0]` `base_samples`, `[15:8]` `casc_samples`, `[23:16]` `dps_samples` |
 | `0x24` | `INIT_SHADOW` | RO | Initial `C3` register shadow captured by `fes_dps_hvio_avl` (`[31:0]`) |
-| `0x28` | `INIT_RD_RAW0` | RO | Raw 10-byte HVIO init read stream `[31:0]` (`b3..b0`) |
-| `0x2C` | `INIT_RD_RAW1` | RO | Raw 10-byte HVIO init read stream `[63:32]` (`b7..b4`) |
+| `0x28` | `INIT_RD_RAW0` | RO | Initial `C3` 5-byte read stream `[31:0]` (`b3..b0`) |
+| `0x2C` | `INIT_RD_RAW1` | RO | `b4` (`[7:0]`) + post-step-1 `C3` readback `b7..b5` (`[31:8]`) |
 | `0x30` | `BUILD_ID_LO` | RO | `BUILD_ID[31:0]` |
 | `0x34` | `DPS_CTRL` | RW | `[0]` runtime DPS pull enable (`1` default; `0` pauses `5/332` stepping) |
-| `0x38` | `INIT_RD_RAW2` | RO | Raw 10-byte HVIO init read stream `[79:64]` in `[15:0]` (`b9..b8`) |
+| `0x38` | `INIT_RD_RAW2` | RO | Post-step-1 `C3` readback `b9..b8` in `[15:0]` |
 | `0x3C` | `GATE_CYCLES` | RO | Reference gate window cycles in `clk_sys` (`100000000` on hardware) |
