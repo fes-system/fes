@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "a97349e1d8d55bdc9424a973c7245b9717e71c60",
+  "source_revision": "1e8a1cd66f288298af401033ad71a5a5d44f4109",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -37,11 +37,11 @@
     "sources/misteross/boards/de25nano/link-proof/zx81-ram/profile.py": "6fdb9646b74431f1f5e7b7a24a71e8cb3fa345f93fe6dd2a86400c82188d6865",
     "sources/misteross/boards/de25nano/link-proof/zx81-ram/static.v": "10755a86b98ca1f3465c74c17fa44a667ba828e21952bb04505e1bb641c0944a",
     "sources/misteross/boards/de25nano/link-proof/zx81-ram/timing.tcl": "733ce2b528d51776b12d8956b557038e0ad07a122199b3ffbf982c25d6134755",
-    "sources/misteross/boards/de25nano/scanout/build.py": "ff81c69a09e42018c468fd96356cf865a37065663f8214e180e3b686d6acc8f1",
+    "sources/misteross/boards/de25nano/scanout/build.py": "69b99900cf0052247447ba8579daf2947d5d465b6a1a0f7ca1ce157f32095483",
     "sources/misteross/boards/de25nano/scanout/clocks.sdc": "4437a93b9714e20e2bbd23fe6895964f31a0d08c5d4b59f68f03e758512546bd",
     "sources/misteross/boards/de25nano/scanout/fes_de25_scanout_board.v": "7286ac81bc732ef601101566263bc99c2973ce53c2ab2ded96cb41906f7b011c",
     "sources/misteross/boards/de25nano/scanout/hdmi_inputs.py": "e14cc505c5550b8412fcd55f52d094fa525cf2ceb3af00690a74dcc1060664e8",
-    "sources/misteross/boards/de25nano/scanout/linux_dma.py": "a3fb92023ee83d8a436208862373092d4cc1edcaf22cd094586a21a0b8d43fe7",
+    "sources/misteross/boards/de25nano/scanout/linux_dma.py": "eab3078266d13a680eb6b55d5c510419aa9d9e24f758a262d92b6a7b7687cad2",
     "sources/misteross/boards/de25nano/shared-rtl/fes_computer_mailbox.v": "f6737c74a17c3de6a8f78600665d13cda09b039884e6dcda6636a9915792b5d9",
     "sources/misteross/boards/de25nano/shared-rtl/fes_zx81_core.v": "eaca7261415f50f11de9774636137a5a1faa219627be778d14cc4781f40635e8",
     "sources/misteross/boards/de25nano/shared-rtl/zx81_machine.sv": "780b5b1698f7a801175cbf0988a6c9d7d20c2ed1be1bee191a52ed8e2a6b566a",
@@ -118,7 +118,7 @@
     "sources/libmister-runtime/src/native/de25_hdmi_pr_shell.hpp": "51d2daa50f691257eb0e34317d705ab937a8222a851f5f66ad44cb5d28fe1538",
     "sources/libmister-runtime/src/native/de25_mister_shell.hpp": "21c15cd958e7539290fe3f1aafb6a681329aaf995b2445e73f2ce9afd8f52fa1",
     "sources/libmister-runtime/src/native/sha256.hpp": "162b81ca65f3f2f37927a3f96adb3eea8458d7b1f8926a33bd0acd38e6554fb6",
-    "sources/libmister-runtime/src/native/de25_core_driver.hpp": "3e02d81e6abfd2a0ffbe54798acb62ad50ba4bf9a44f4bf41e1700e9ce04047b",
+    "sources/libmister-runtime/src/native/de25_core_driver.hpp": "3cc95a4c9308073c242b41f8176aa37f132b86dd379ddb3866736cf242412801",
     "sources/libmister-runtime/src/native/features.hpp": "69919cde790bf10ec44cf78bc9b2e2e853949567be806e697766c8fe613a9605",
     "sources/libmister-runtime/src/native/pc386_machine.hpp": "a276c03830d412271d45893c4cf397f93187bb6d103ad68dfe6f12b5dbd6d3a7",
     "sources/libmister-runtime/src/native/atari_st_geometry.hpp": "a00dedc42dd1bef6f9aeeeaf8557ddb6fd264e9a2670839c370d89a8c119c6cb",
@@ -137,7 +137,7 @@
     "sources/libmister-runtime/src/native/menu_admission.hpp": "1110199f2bb0fd8cbb2c4140a44f63c8458d9e5e1531d4ec3e5ad91fd2fdea46",
     "sources/libmister-runtime/src/native/video_recipe.hpp": "b471a537d3ed136028465f5dd11db0e7fe52f2534a9762a28f63c8f89583e8c0",
     "sources/libmister-runtime/src/native/ata_disk.hpp": "30105690b55e9a26383a746dcdec3c126fd5391970de3fadbc23078cba6bcc1d",
-    "sources/libmister-runtime/src/native/input.hpp": "b89b3a19150a5044cef8e74a346f88fe4cba737b2a2253c5fcdab657fe80bc37",
+    "sources/libmister-runtime/src/native/input.hpp": "35776be52c1ad30e3fdf73dfdd7d11c0667d62c3a46d38bc72964a02db95301c",
     "sources/libmister-runtime/src/native/keyboard_events.hpp": "32b1eaa5395a819c3f450d837b453496b7c63f8923bb5859549217868d01c654",
     "sources/libmister-runtime/src/native/menu_display_channel.hpp": "1d04cda2f7a9446dde9e69710d608ea4daac4750f11a17cd938cfffa874c6c9b",
     "sources/libmister-runtime/src/native/platform.hpp": "2b49e4ee2cce88c0505a3e092f7100ad4d453f2167efbd17d1adabb6b574c359",
@@ -171,7 +171,7 @@
     "sources/misteross/boards/de25nano/zx81-hps/cosim/basic.hpp": "3e0fab18c35ede2dc5501dc9d27ba25a75da95e8e7e412eb4640801825a123f7",
     "sources/misteross/boards/de25nano/zx81-hps/cosim/basic_observer.hpp": "f96bed7a258b3adc04cd9eaa19aaa253e99106f8291c575080dc9b7ecad57795",
     "sources/misteross/boards/de25nano/zx81-hps/cosim/wire.hpp": "6c4163f395e78f46d897fcc005e6486c5ecc49666e6bf05a00e5279a8f9fcee9",
-    "sources/libmister-runtime/include/libmister-runtime/runtime.h": "4d555a6f3910c925540bdde7d5f5d611e11344b6b7e1df674edb8fcae30d1eef",
+    "sources/libmister-runtime/include/libmister-runtime/runtime.h": "728de71791de3afbdb6d877434b5130ce3c07aa1c3c33ec5f62382a30c74cef7",
     "sources/libmister-runtime/src/native/de25_computer.cpp": "2f63d82082bcd98f281d6e01cd16e6de6f9affe3fa247a8b332be5d51096dd20",
     "sources/libmister-runtime/src/native/de25_pr_control.cpp": "375bf3583a6dd6f6c908b7f0a87696620055744ce64df7830982bf35b20dfe80",
     "sources/misteross/boards/de25nano/zx81-hps/client_proof.py": "099dad0ab677b8253624d844838a23dafbe6dbd77a9881b054e936065cff2a45"
@@ -368,7 +368,7 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "68fda35090937e8ee966ef89057a73b5da6b538a4fda4141c12cd17e1cd76db2",
-    "Vfes_de25_combined_sim": "9e61e7f0abc0aac0e30a17eb32de411f2f2b496d29dd05a8d6b4573eea70ed94",
+    "Vfes_de25_combined_sim": "2bf20ee4c97319152c2da9bdc1b26ef58f2d43392529ef3829a26af7ea1d1a12",
     "client-aarch64": "848adb3e5335ec90e6ffef560e803da42e62b5a93da9c3e77fabd68e3b2d3855"
   },
   "physical_PR": "selection-mux-model-only",
