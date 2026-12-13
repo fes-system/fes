@@ -355,12 +355,20 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
     policy = policy_revision(request["main"], sha, hil)
     if policy:
         request["policy_main"] = policy
+    # A byte-identical build reuses the package an earlier main sealed, and the
+    # package records that main. The kit tests it at its recorded revision.
+    recorded = package_manifest(candidate).get("build", {}).get("revision", request["main"])
+    if recorded != request["main"]:
+        if not is_ancestor(recorded, request["main"]):
+            raise ValueError("package records a revision outside the nightly main")
+        request["package_revision"] = recorded
     if replaces is not None:
         original = read(store / "requests" / hex_digest(replaces))["request"]
         if (digest(encoded(original)) != replaces or original["main"] != sha
                 # A retained package's original names an older policy_main;
                 # the replacement binds the corrected policy instead.
-                or dict(request, hil=original["hil"]) != {k: v for k, v in original.items() if k != "policy_main"}):
+                or ({k: v for k, v in dict(request, hil=original["hil"]).items() if k != "package_revision"}
+                    != {k: v for k, v in original.items() if k not in ("policy_main", "package_revision")})):
             raise ValueError("superseded request does not match the staged candidate")
         request["replaces"] = replaces
         request["policy_main"] = git("rev-parse", "HEAD")
