@@ -33,7 +33,10 @@ module pc386_de25_sim #(
     // (pc386/build.py I486, X87_PRESENT and VBE), passed on to pc386_system
     parameter bit I486 = 1'b1,
     parameter bit VBE = 1'b1,
-    parameter integer X87_PRESENT = 1
+    parameter integer X87_PRESENT = 1,
+    // The status ring, which system_tb checks: on here, though the producer
+    // leaves it off (pc386/build.py STATUS_RING).
+    parameter bit STATUS_RING = 1'b1
 ) (
     input wire clk, pixel_clk, pixel_locked,
     input wire [31:0] gpo,
@@ -81,8 +84,12 @@ module pc386_de25_sim #(
     // disk's aux read and write, and the CRC pass.
     output wire [4:0] dbg_status
 );
-    assign dbg_status = {system.verifying, system.disk_aux_write, system.disk_aux_read,
-                         system.status_ring.own, system.status_ring.busy};
+    generate if (STATUS_RING) begin : ring_status
+        assign dbg_status = {system.verifying, system.disk_aux_write, system.disk_aux_read,
+                             system.ring.status_ring.own, system.ring.status_ring.busy};
+    end else begin : no_ring_status
+        assign dbg_status = {system.verifying, system.disk_aux_write, system.disk_aux_read, 2'b00};
+    end endgenerate
     wire q0_reset, q1_reset, q2_reset, q0_drained, q1_drained, q2_drained;
     wire q0_guard_reset, q1_guard_reset, q2_guard_reset, startup_hold;
     fes_de25_pc386_reset_hold reset_hold (
@@ -109,7 +116,7 @@ module pc386_de25_sim #(
         .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .DOT2_N(DOT2_N), .DOT2_D(DOT2_D), .OPL2_N(OPL2_N), .OPL2_D(OPL2_D),
         .AUDIO_N(AUDIO_N), .AUDIO_D(AUDIO_D), .GOV_N(GOV_N), .GOV_D(GOV_D),
         .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS), .ROM_HEX(ROM_HEX), .I486(I486), .X87_PRESENT(X87_PRESENT),
-        .VBE(VBE)
+        .VBE(VBE), .STATUS_RING(STATUS_RING)
     ) system (
         .clk(clk), .pixel_clk(pixel_clk), .pixel_locked(pixel_locked),
         .gpo(gpo), .build_id(build_id), .gpi(gpi), .exec_reset(exec_reset), .ddr_hold(ddr_hold),

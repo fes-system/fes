@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Read the running pc386 core's status ring on a kit.
 
+The ring is a build option (pc386_system's STATUS_RING), off by default: the
+core must be built with it on (STATUS_RING = 1 in boards/de25nano/pc386/build.py
+or scripts/pc386_quartus.py). Without it every sample reads "no status ring".
+
 pc386_status (cores/fes-pc386/rtl/pc386_status.sv) writes the system's status
 words into the DDR window every 2^16 clocks (0.97 ms at 67.584 MHz): the head
 at physical 0x31000000 holds {MAGIC, records written}, and record n holds
@@ -152,7 +156,7 @@ def run(ssh: list[str], command: str):
 
 def line(sample: dict) -> str:
     if not sample['magic']:
-        return f"{sample['host_time']:.3f} {sample['kit_uptime']:.2f} no status ring (head {sample['count']:#x})"
+        return f"{sample['host_time']:.3f} {sample['kit_uptime']:.2f} no status ring (head {sample['count']:#x}; is the core built with STATUS_RING?)"
     if not sample['whole']:
         return f"{sample['host_time']:.3f} {sample['kit_uptime']:.2f} torn record {sample['record']}"
     flags = ''.join(c for c, key in (('H', 'halted'), ('S', 'stopped'), ('R', 'running'), ('I', 'intr'))
