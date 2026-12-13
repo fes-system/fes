@@ -146,12 +146,14 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
                  wip=False, *, minimal_scanout=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
                  mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False, aica_live_trace_ram=False,
                  wet_wip_profile=None, pfg_native_identity=None, city_renderer=False, city_preserve_ta_reset=False,
-                 jtag_loader=True, lean_telemetry=False):
+                 jtag_loader=True, lean_telemetry=False, no_user_break=False):
     validate_wet_wip_profile(wet_wip_profile, seed, locals())
     if not jtag_loader and wet_wip_profile is None:
         raise ValueError("removing the JTAG loader requires the fixed wet WIP profile")
     if lean_telemetry and wet_wip_profile is None:
         raise ValueError("lean telemetry requires the fixed wet WIP profile")
+    if no_user_break and wet_wip_profile is None:
+        raise ValueError("no user break requires the fixed wet WIP profile")
     if city_renderer and wet_wip_profile is None:
         raise ValueError("City Escape source record requires the wet profile")
     if city_preserve_ta_reset and not city_renderer:
@@ -299,6 +301,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         fields["parameters"][LOADER_HOST_KEY] = LOADER_HOST_HPS_ONLY
     if lean_telemetry:
         fields["parameters"][dreamcast.LEAN_TELEMETRY_KEY] = dreamcast.LEAN_TELEMETRY_POLICY
+    if no_user_break:
+        fields["parameters"][dreamcast.NO_USER_BREAK_KEY] = dreamcast.NO_USER_BREAK_POLICY
     return encode_build_record(with_identities(fields, root=ROOT, policy=DESIGN_V2))
 
 
@@ -849,6 +853,31 @@ def verify_lean_telemetry_inputs(project, fields):
     return selected
 
 
+def no_user_break_qsf(local_qsf, shell_qsf, *, selected):
+    macro = dreamcast.NO_USER_BREAK_MACRO
+    name = macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
+    local = [line for line in local_qsf.splitlines() if name in line]
+    if local != ([macro] if selected else []) or name in shell_qsf:
+        raise ValueError("unexpected Dreamcast no user break macro")
+    return local
+
+
+def verify_no_user_break_inputs(project, fields):
+    """Bind the register-only user break selection to the record, both receipts and both QSFs."""
+    key, policy = dreamcast.NO_USER_BREAK_KEY, dreamcast.NO_USER_BREAK_POLICY
+    receipt = json.loads((project.parent / "inputs.json").read_text())["dreamcast"]
+    selected = key in fields["parameters"]
+    marker = {key: policy} if selected else {}
+    for location in (fields["parameters"], receipt, receipt["board_inputs"]):
+        if {name: location[name] for name in location.keys() & {key}} != marker:
+            raise ValueError("mismatched managed Dreamcast no user break identity")
+    for path in (project / "dreamcast" / (dreamcast.PROJECT + ".qsf"), project / "golden_top.qsf"):
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("missing or linked no user break QSF: " + str(path))
+        no_user_break_qsf(path.read_text(), "", selected=selected)
+    return selected
+
+
 def gapc_qsf(local_qsf, shell_qsf, *, selected):
     gapc_macro = dreamcast.GAPC_MACRO
     gapc_macro_name = gapc_macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
@@ -915,12 +944,14 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
             mmu_cam_m20k=False, icache_validity_tdp=False, icache_validity_build_id=None, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False,
             holly_gouraud_build_id=None, gdrom_copy_publish_storage=False, gdrom_copy_publish_build_id=None,
             aica_live_trace_ram=False, aica_live_trace_build_id=None, wet_wip_profile=None, city_renderer=False,
-            city_preserve_ta_reset=False, jtag_loader=True, lean_telemetry=False):
+            city_preserve_ta_reset=False, jtag_loader=True, lean_telemetry=False, no_user_break=False):
     validate_wet_wip_profile(wet_wip_profile, seed, locals(), package=package_build_id is not None)
     if not jtag_loader and wet_wip_profile is None:
         raise ValueError("removing the JTAG loader requires the fixed wet WIP profile")
     if lean_telemetry and wet_wip_profile is None:
         raise ValueError("lean telemetry requires the fixed wet WIP profile")
+    if no_user_break and wet_wip_profile is None:
+        raise ValueError("no user break requires the fixed wet WIP profile")
     if city_preserve_ta_reset and not city_renderer:
         raise ValueError("TA reset preservation requires the City renderer")
     if city_renderer and (wet_wip_profile is None or package_build_id is not None):
@@ -973,8 +1004,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                                        **({"wet_audio_ref": True} if wet_wip_profile is not None else {}),
                                        **({"city_renderer": True} if city_renderer else {}),
                                        **({} if jtag_loader else {"jtag_loader": False}),
-
-                                       **({"lean_telemetry": True} if lean_telemetry else {}))
+                                       **({"lean_telemetry": True} if lean_telemetry else {}),
+                                       **({"no_user_break": True} if no_user_break else {}))
     inputs_path = staging / "inputs.json"
     if city_preserve_ta_reset:
         data = json.loads(inputs_path.read_bytes())
@@ -1056,6 +1087,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     assignments.extend(gdrom_copy_publish_qsf(local_qsf, qsf, selected=gdrom_copy_publish_storage))
     assignments.extend(gapc_qsf(local_qsf, qsf, selected=gapc_diagnostic))
     assignments.extend(lean_telemetry_qsf(local_qsf, qsf, selected=lean_telemetry))
+    assignments.extend(no_user_break_qsf(local_qsf, qsf, selected=no_user_break))
     clocks = (local / "clocks.sdc").read_text()
     clocks = scanout.replace_once(clocks, "create_clock -name board_ref50 -period 20.000 [get_ports CLOCK0_50]\n", "")
     clocks = scanout.replace_once(clocks, "foreach dc_reset_chain {fabric_reset calibration_reset}",
@@ -1154,6 +1186,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
             receipt["dreamcast"]["icache_validity_build_id"] = icache_validity_build_id
     if lean_telemetry:
         receipt["dreamcast"][dreamcast.LEAN_TELEMETRY_KEY] = dreamcast.LEAN_TELEMETRY_POLICY
+    if no_user_break:
+        receipt["dreamcast"][dreamcast.NO_USER_BREAK_KEY] = dreamcast.NO_USER_BREAK_POLICY
     if gapc_diagnostic:
         receipt["dreamcast"]["gapc_diagnostic"] = dreamcast.GAPC_PROFILE
         if gapc_build_id is not None:
@@ -1382,6 +1416,7 @@ def verify_wet_wip_inputs(project, fields):
     wet_audio_locations(qsf, staged=True)
     verify_loader_host(project, fields, receipt, qsf)
     verify_lean_telemetry_inputs(project, fields)
+    verify_no_user_break_inputs(project, fields)
     trace = dreamcast.aica_live_trace
     verify_aica_live_trace_inputs(project, fields)
     signoff.verify_reviewed_source(project, "dreamcast/" + trace.RTL, trace.RAW_SHA256)
@@ -1397,10 +1432,13 @@ def build(args, scanout, archive, output):
     if not jtag_loader and not wet:
         raise ValueError("removing the JTAG loader requires the fixed wet WIP profile")
     lean_telemetry = getattr(args, "lean_telemetry", False)
+    no_user_break = getattr(args, "no_user_break", False)
     if city_renderer and not wet:
         raise ValueError("City Escape compilation requires the fixed wet WIP profile")
     if lean_telemetry and not wet:
         raise ValueError("lean telemetry requires the fixed wet WIP profile")
+    if no_user_break and not wet:
+        raise ValueError("no user break requires the fixed wet WIP profile")
     if wet:
         validate_wet_wip_profile(wet_wip_profile, args.seed, vars(args), action=args.action, package=args.package)
     aica_live_trace_ram = getattr(args, "aica_live_trace_ram", False)
@@ -1458,8 +1496,8 @@ def build(args, scanout, archive, output):
                               aica_live_trace_ram=aica_live_trace_ram, wet_wip_profile=wet_wip_profile,
                               pfg_native_identity=pfg_native_identity, city_renderer=city_renderer,
                               city_preserve_ta_reset=city_preserve_ta_reset, **loader_option,
-
-                              **({"lean_telemetry": True} if lean_telemetry else {}))
+                              **({"lean_telemetry": True} if lean_telemetry else {}),
+                              **({"no_user_break": True} if no_user_break else {}))
         record = build_record(*record_args, **record_options)
         with menu.controlled_environment(env):
             identity = build_identity(record)
@@ -1483,8 +1521,8 @@ def build(args, scanout, archive, output):
                 aica_live_trace_build_id=identity if aica_live_trace_ram else None,
                 wet_wip_profile=wet_wip_profile, city_renderer=city_renderer,
                 city_preserve_ta_reset=city_preserve_ta_reset, **loader_option,
-
-                **({"lean_telemetry": True} if lean_telemetry else {}))
+                **({"lean_telemetry": True} if lean_telemetry else {}),
+                **({"no_user_break": True} if no_user_break else {}))
             fields = json.loads(record)
             if wet_wip_profile is not None:
                 verify_wet_wip_inputs(local.parent, fields)
@@ -1603,6 +1641,7 @@ def build(args, scanout, archive, output):
                     **({holly_city.KEY: holly_city.POLICY, "city_fp_generated_sha256": city_ip}
                        if city_renderer else {}),
                     **({dreamcast.LEAN_TELEMETRY_KEY: dreamcast.LEAN_TELEMETRY_POLICY} if lean_telemetry else {}),
+                    **({dreamcast.NO_USER_BREAK_KEY: dreamcast.NO_USER_BREAK_POLICY} if no_user_break else {}),
                     **({**dreamcast.icache_validity_record(icache_sha),
                         "icache_validity_input_sha256": icache_sha,
                         "icache_validity_build_id": identity,
@@ -1678,6 +1717,11 @@ def build(args, scanout, archive, output):
                 print("fitted the Dreamcast HPS-only loader variant for measurement; "
                       "it has no fitted signoff and exports no package", flush=True)
                 return
+            if no_user_break:
+                # The fitted reviews were authored for the SH-4 with its break
+                # controller. Stop before them instead of collecting a partial proof.
+                raise ValueError("no user break fit met timing but has no fitted review: "
+                                 "no signoff or package; retained timing.json")
             review = menu.async_inputs.collect(selected, tools["quartus"].with_name("quartus_sta"), vendor_archive=archive)
             signoff.collect(selected, review, tools["quartus"].with_name("quartus_sta"))
             timing = menu.timing_evidence(selected, async_review=review)
@@ -1707,6 +1751,8 @@ def package_manifest(record, payload, *, wip, live_video, timing=None):
     combined = wet and signoff.require_wet_admission(fields, timing, payload, wip=wip, live_video=live_video)
     if dreamcast.LEAN_TELEMETRY_KEY in fields["parameters"] and combined is not True:
         raise ValueError("lean telemetry records cannot export a package")
+    if dreamcast.NO_USER_BREAK_KEY in fields["parameters"]:
+        raise ValueError("no user break records cannot export a package")
     if dreamcast.aica_live_trace.RECORD_KEYS & fields["parameters"].keys():
         raise ValueError("AICA live trace diagnostic records cannot export a package")
     if dreamcast.gdrom_copy_publish.RECORD_KEYS & fields["parameters"].keys():
@@ -1776,12 +1822,16 @@ def parse_args(argv=None):
                         help="Omit the bank B JTAG loader master from the fixed wet profile; fits without signoff or a package")
     parser.add_argument("--lean-telemetry", action="store_true",
                         help="Fit the wet profile without the GD-ROM profile, history and trace captures; no package")
+    parser.add_argument("--no-user-break", action="store_true",
+                        help="Fit the wet profile with the SH-4 user break registers and no break logic; no package")
     args = parser.parse_args(argv)
     wet = args.wet_wip_profile is not None
     if args.no_jtag_loader and not wet:
         parser.error("--no-jtag-loader requires --wet-wip-profile")
     if args.lean_telemetry and not wet:
         parser.error("--lean-telemetry requires --wet-wip-profile")
+    if args.no_user_break and not wet:
+        parser.error("--no-user-break requires --wet-wip-profile")
     if args.city_preserve_ta_reset and not args.holly_city:
         parser.error("--city-preserve-ta-reset requires --holly-city")
     if args.holly_city and not wet:
@@ -1861,8 +1911,8 @@ def main():
                 **({"city_renderer": True} if args.holly_city else {}),
                 **({"city_preserve_ta_reset": True} if args.city_preserve_ta_reset else {}),
                 **({"jtag_loader": False} if args.no_jtag_loader else {}),
-
-                **({"lean_telemetry": True} if args.lean_telemetry else {}))
+                **({"lean_telemetry": True} if args.lean_telemetry else {}),
+                **({"no_user_break": True} if args.no_user_break else {}))
 
 
 if __name__ == "__main__":

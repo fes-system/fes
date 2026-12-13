@@ -44,7 +44,11 @@ module fes_sh4 #(
         COMMIT, EXCEPTION, INTEGER_RESULT, MUL_PRODUCTS, MUL_SUM, MUL_RESULT,
         MAC_READ, MAC_LOW, MAC_HIGH, BYTE_MODIFY, SQ_ACCESS, SQ_WORD, SQ_SEND,
         FP_SECOND, FP_START, FP_WAIT, FP_RETIRE,
+`ifdef FES_DC_NO_USER_BREAK
+        FP_VECTOR_RHS, UBC_REG, ASLEEP, STOP
+`else
         FP_VECTOR_RHS, UBC_REG, UBC_FINISH, ASLEEP, STOP
+`endif
     } stage_t;
     typedef enum logic [1:0] {BUS_IDLE, BUS_SEND, BUS_REPLY} bus_state_t;
     typedef enum logic [5:0] {
@@ -160,7 +164,11 @@ module fes_sh4 #(
     logic take_exception, address_exception, privileged_op, is_store;
     logic execute_fpu_disabled, execute_illegal, execute_unaligned;
     logic mac_unaligned, translate_address_error, tlb_wait_active, tlb_address_error;
+`ifdef FES_DC_NO_USER_BREAK
+    logic exception_from_trap, exception_tlb_miss;
+`else
     logic exception_from_trap, exception_from_debug, exception_tlb_miss;
+`endif
     logic restart_pending, restart, core_reset;
     logic [31:0] fault_address;
     logic t, in_slot, supervisor, fetch_supervisor, bank_one, rte_slot, slot_wrote_pr;
@@ -211,7 +219,14 @@ module fes_sh4 #(
     logic wb_arith_t, wb_shift_left_t, wb_shift_right_t, wb_integer_t, wb_byte_t;
     logic [3:0] wb_cmp_equal, wb_cmp_greater, wb_test_zero;
     logic wb_cmp_lhs_negative, wb_cmp_rhs_negative, wb_cmp_unsigned_greater, wb_cmp_signed_greater;
+`ifdef FES_DC_NO_USER_BREAK
+    // This build keeps the user break registers and has no comparator,
+    // probe wait or break exception.
+    localparam logic ubc_enabled = 1'b0, ubc_wait = 1'b0, ubc_before = 1'b0, ubc_trap = 1'b0;
+    localparam logic ubc_commit_hit = 1'b0, ubc_finish_access = 1'b0, exception_from_debug = 1'b0;
+`else
     logic ubc_slot_eligible;
+`endif
     typedef struct packed {
         logic high_address, store_queue, ram_area, mmu_allowed;
         logic cache_bypass, p1;
@@ -1263,9 +1278,11 @@ module fes_sh4 #(
     // the late fault and debug authority in the sequencer, not the wide
     // address enable. Other stages never read this scratch register.
     always_ff @(posedge clk) begin
+`ifndef FES_DC_NO_USER_BREAK
         if (ubc_trap)
             vector_pc <= ubc_dbr ? dbr : {vector_general, vbr[7:0]};
         else
+`endif
             vector_pc <= {take_interrupt ? vector_interrupt :
                           exception_tlb_miss ? vector_tlb_miss : vector_general, vbr[7:0]};
     end
@@ -1447,6 +1464,21 @@ gapc_cpu_roles gapc_roles (
     end
     assign mem_sq = bus_sq;
     assign bad_data_region = !supervisor && data_region.high_address && !sq_region && !area7_access;
+`ifdef FES_DC_NO_USER_BREAK
+    logic ubc_selected, ubc_rvalid;
+    stage_bits_t access_commit_stage;
+    logic [7:0] unused_active_asid;
+    logic [31:0] ubc_rdata;
+    assign access_commit_stage = stage_code(COMMIT);
+
+    fes_sh7091_ubc ubc (
+        .clk, .reset(reset || peripheral_restart), .power_reset(reset && !manual_reset),
+        .request(in_stage(stage, UBC_REG)),
+        .register_page(ubc_register_page), .asid_page(ccn_register_page),
+        .register_offset(data_addr[5:2]), .rmask(operand_read_mask), .wstrb(data_wstrb), .wdata(data_wdata),
+        .selected(ubc_selected), .rvalid(ubc_rvalid), .rdata(ubc_rdata)
+    );
+`else
     logic ubc_enabled, ubc_selected, ubc_rvalid, ubc_dbr;
     logic ubc_checked, ubc_probe_pc, ubc_probe_slot, ubc_slot_address, ubc_wait, ubc_before, ubc_after;
     logic ubc_pre_hit, ubc_commit_hit, ubc_trap, ubc_operand_valid, ubc_operand_write;
@@ -1490,6 +1522,7 @@ gapc_cpu_roles gapc_roles (
         .post_matches(ubc_matches), .enabled(ubc_enabled), .pre_break(ubc_pre_hit),
         .post_break(ubc_commit_hit), .debug_vector(ubc_dbr)
     );
+`endif
 
     // Keep the original address for both the UBC and any address error
     // on a translated area-7 access. Its second DATA_TRANSLATE must not
@@ -1499,6 +1532,7 @@ gapc_cpu_roles gapc_roles (
             operand_virtual_addr <= {data_addr, data_addr_lane};
     end
 
+`ifndef FES_DC_NO_USER_BREAK
     always_ff @(posedge clk) begin
         if (core_reset || in_stage(stage, EXCEPTION)) begin
             ubc_checked <= 0;
@@ -1530,6 +1564,7 @@ gapc_cpu_roles gapc_roles (
             end
         end
     end
+`endif
 
     assign fetch_mapped = mmu_enabled && fetch_region_mmu_allowed;
     assign data_mapped = mmu_enabled && !operand_ram && data_region.mmu_allowed;
@@ -1608,7 +1643,11 @@ gapc_cpu_roles gapc_roles (
         .cacheable(mmu_cacheable), .write_through(mmu_write_through), .fault(mmu_fault),
         .fault_free(mmu_fault_free), .enabled(mmu_enabled),
         .reg_select(mmu_register_index), .reg_write(mmu_reg_write), .reg_wdata(data_wdata),
+`ifdef FES_DC_NO_USER_BREAK
+        .active_asid(unused_active_asid), .reg_rdata(mmu_reg_rdata), .array_rdata(mmu_array_rdata), .ldtlb(mmu_ldtlb)
+`else
         .active_asid(ubc_asid), .reg_rdata(mmu_reg_rdata), .array_rdata(mmu_array_rdata), .ldtlb(mmu_ldtlb)
+`endif
     );
 
     fes_sh4_icache #(.STREAM_WRAM_REFILL(STREAM_WRAM_REFILL)) icache (
@@ -1776,11 +1815,13 @@ gapc_cpu_roles gapc_roles (
             fp_lhs_register <= fetch_instruction[3:0] == 4'he ? 4'b0 :
                                fetch_instruction[7:0] == 8'hed || fetch_instruction[9:0] == 10'h1fd ?
                                {fetch_instruction[11:10], 2'b00} : fetch_instruction[11:8];
+`ifndef FES_DC_NO_USER_BREAK
             casez (fetch_instruction)
                 16'h000b, 16'h4?2b, 16'h4?0b, 16'h0?23, 16'h0?03,
                 16'ha???, 16'hb???, 16'h8d??, 16'h8f??: ubc_slot_eligible <= 1'b1;
                 default: ubc_slot_eligible <= 1'b0;
             endcase
+`endif
         end
     end
 
@@ -2012,7 +2053,11 @@ gapc_cpu_roles gapc_roles (
          (in_stage(stage, MUL_RESULT) && op != MAC) || in_stage(stage, MAC_HIGH) ||
          (in_stage(stage, DATA_TRANSLATE) && !translate_address_error && !ubc_finish_access &&
             (translation_immediate || (!cache_array && !ubc_selected && (qacr_register || (ccn_access && op != MAC))))) ||
+`ifdef FES_DC_NO_USER_BREAK
+         (in_stage(stage, UBC_REG) && is_store) ||
+`else
          (in_stage(stage, UBC_REG) && is_store) || in_stage(stage, UBC_FINISH) ||
+`endif
          (in_stage(stage, DATA_TLB_WAIT) && mmu_response && !tlb_reply_fault &&
             (cache_assoc ? !mmu_fault_free : mmu_array || (!sq_region && plain_prefetch && (!mmu_fault_free || !mmu_cacheable)))) ||
          (in_stage(stage, SQ_ACCESS) && op != PREF && !data_pair_pending) ||
@@ -2060,7 +2105,11 @@ gapc_cpu_roles gapc_roles (
     // the authorization on one bit and retain the payload on the next edge.
     assign expevt = expevt_pending ? captured_expevt : retained_expevt;
     always_ff @(posedge clk)
+`ifdef FES_DC_NO_USER_BREAK
+        captured_expevt <= exception_event;
+`else
         captured_expevt <= ubc_trap ? 12'h1e0 : exception_event;
+`endif
 
     always_ff @(posedge clk) begin
         retired <= 1'b0;
@@ -2245,11 +2294,13 @@ gapc_cpu_roles gapc_roles (
                 {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
                  fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(vector_pc[31:26]);
                 stage <= stage_code(ISSUE);
+`ifndef FES_DC_NO_USER_BREAK
             end else if (ubc_trap) begin
                 expevt_pending <= 1'b1;
                 exception_from_trap <= 0;
                 exception_from_debug <= 1;
                 stage <= stage_code(EXCEPTION);
+`endif
             end else if (!ubc_wait && (exception_present || take_interrupt)) begin
                 if (take_interrupt)
                     intevt <= nmi_ready ? 12'h1c0 : irq_event;
@@ -2257,7 +2308,9 @@ gapc_cpu_roles gapc_roles (
                     expevt_pending <= 1'b1;
                 if (take_exception || take_interrupt) begin
                     exception_from_trap <= exception_cause == TRAP;
+`ifndef FES_DC_NO_USER_BREAK
                     exception_from_debug <= 0;
+`endif
                     stage <= stage_code(EXCEPTION);
                 end else begin
                     if (STOP_ON_RESET_EXCEPTION) begin
@@ -2357,7 +2410,9 @@ gapc_cpu_roles gapc_roles (
                     end
                 end
                 in_stage(stage, UBC_REG): stage <= is_store ? stage_code(COMMIT) : stage_code(DATA_WAIT);
+`ifndef FES_DC_NO_USER_BREAK
                 in_stage(stage, UBC_FINISH): stage <= stage_code(COMMIT);
+`endif
                 in_stage(stage, DATA_TLB_WAIT): if (mmu_response) begin
                     if (cache_assoc) begin
                         if (mmu_fault_free) begin
