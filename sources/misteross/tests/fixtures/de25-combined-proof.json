@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "2375f66e7f2032086e35f0ff589c7996fe733680",
+  "source_revision": "d90d40a4db46d77f8fdb630990bfb4f278ad1290",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -141,6 +141,7 @@
     "sources/libmister-runtime/src/native/diagnostic.hpp": "778c93c96c5ae4c0eda141cc5c9fa498445ba5748e7b3ee651a370a075e78c7a",
     "sources/libmister-runtime/src/native/generated/fes_de25_ata_paged.hpp": "09f3f5089225748faaf7bbed42dcf9686b8795b3beab780dfb613bd72c45ac3e",
     "sources/libmister-runtime/src/native/generated/fes_application.hpp": "0d8b84e6c305a4e63d70cd0718b57fb3a1158c3bfb15fe3a891a0dabc4e9c738",
+    "sources/libmister-runtime/src/native/generated/fes_mister_shell.hpp": "c574f0a7e9e3580aaa992c33bb092541130ee2528742cc36abb742a9684c7f61",
     "sources/libmister-runtime/src/native/generated/fes_display_plane.hpp": "85ac49ea4a77278771c07b815ed30c60d2866f0ba035db4c31f20e2dd0924eb3",
     "sources/libmister-runtime/src/native/generated/fes_de25_scanout.hpp": "0dae1667dc5dae2c097bb06ec57ba310340f957d07c7bcfb065dcb6d1ff108e9",
     "sources/libmister-runtime/src/native/generated/fes_firmware_upload.hpp": "1fce7cbe16ffd7c7c831e191f7eb70f9e374974b96aaf79c947c45426e7ad034",
@@ -151,7 +152,7 @@
     "sources/libmister-runtime/src/native/generated/de10_nano_programming.hpp": "393dd0ef3c14e06eeafce9feb6926e50ae2d4e50a0761fc3f83cfa162bbf6003",
     "sources/libmister-runtime/src/native/generated/fes_de25_hps_window.hpp": "f1939abd25ec43892d473257ad36ff0441022859ae759b5913372fdf2156e035",
     "sources/libmister-runtime/src/native/generated/de10_nano.hpp": "2cd0ae00763c8a35377a1f6f1429c5248dc2667bbd63b49339417ca75a0ec34d",
-    "sources/libmister-runtime/src/native/generated/de25_nano_programming.hpp": "5e305017e58a0cb410a2cff9ce8a73ae92ce2e4cdddfb773770f5a89691e27e8",
+    "sources/libmister-runtime/src/native/generated/de25_nano_programming.hpp": "d0bc400d6504e55931196e2a5f21bbbde0d855ef28bfd80271ecf5dc2c061e53",
     "sources/libmister-runtime/src/native/generated/fes_computer.hpp": "b7f3509ce387ef807c4e85dbf2c68d439f8dcdd0ff2a962e69bc6377b9472456",
     "sources/libmister-runtime/src/native/linux/de25_computer_mmio.hpp": "6ac559f0c82da094f720dc660c6a51fceb9814ea7a671b6148a291512e62a6da",
     "sources/libmister-runtime/src/native/linux/de25_pr_mmio.hpp": "0cb7ba8378d81e3d69d7629883337d5c291ea66e78efb03252cc44cd905ecf88",
