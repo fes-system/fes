@@ -10,8 +10,14 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/fes-system/fes/platform/embedded/tamago/adv7513"
 	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
 	"github.com/fes-system/fes/platform/embedded/tamago/mdns"
+	"github.com/fes-system/fes/platform/embedded/tamago/network"
+	"github.com/fes-system/fes/platform/embedded/tamago/rtc"
+	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
 	"github.com/fes-system/fes/sources/software/kitlease"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targethttp"
@@ -27,11 +33,18 @@ type programTarget struct {
 
 // TargetServiceOptions configures optional platform handlers attached to NewTargetServiceWithOptions.
 type TargetServiceOptions struct {
+	Packages           targethttp.PackageStore
 	BootSwitch         agentapi.BootSwitcher
 	OnBootSwitchReboot func()
 	StorageExpander    agentapi.StorageExpander
 	ConsoleLog         agentapi.ConsoleLogReader
 	OnDevReboot        func()
+	HDMI               *adv7513.HDMIController
+	Storage            *block.Metrics
+	Watchdog           *wdt.Supervisor
+	Clock              *rtc.Clock
+	SNTP               *network.SNTPSyncer
+	GIC                *gic.Controller
 }
 
 // NewTargetService publishes the running native launcher on its controlled
@@ -55,25 +68,43 @@ func (s *ProgramService) NewTargetServiceWithOptions(endpoint agentapi.Endpoint,
 	target := programTarget{s, bootOwner, bootID}
 	return agentapi.NewService(agentapi.ServiceConfig{
 		Endpoint: endpoint, Port: config.Port, TargetID: config.TargetID, Token: config.Token,
-		Controller: target, KitLease: programKitLease{target}, ReadOnly: true,
+		Controller: target, Packages: opts.Packages, KitLease: programKitLease{target}, ReadOnly: true,
 		BootSwitch: opts.BootSwitch, OnBootSwitchReboot: opts.OnBootSwitchReboot,
 		StorageExpander: opts.StorageExpander,
 		ConsoleLog:      opts.ConsoleLog,
 		Capabilities:    target,
 		Development:     controllableProgramTarget{programTarget: target},
+		HDMI:            opts.HDMI,
+		Storage:         opts.Storage,
+		Watchdog:        opts.Watchdog,
+		Clock:           opts.Clock,
+		SNTP:            opts.SNTP,
+		GIC:             opts.GIC,
 		AdvertiseMDNS:   true, OnError: onError,
 	})
 }
 
 // A running core with an explicitly selected scoped MAC receipt needs a fresh
-// protected observation for each remote read. In-flight local work wins.
+// protected observation for each remote read. Briefly retry TryLock before
+// reporting busy so normal core poll/control ticks do not drop status reads.
 func (t programTarget) observe() (ProgramServiceStatus, bool) {
 	view := t.service.Status()
 	p := t.service.state
 	if p.menu == nil || (p.menu.c64MACReceipt == nil && p.menu.standardMACReceipt == nil) || view.State != ProgramRunning {
 		return view, true
 	}
-	if !p.operation.TryLock() {
+	locked := false
+	for attempt := 0; attempt < 20; attempt++ {
+		if p.operation.TryLock() {
+			locked = true
+			break
+		}
+		if cur := t.service.Status(); cur.State != ProgramRunning {
+			return cur, true
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !locked {
 		return view, false
 	}
 	defer p.operation.Unlock()
@@ -168,6 +199,7 @@ func (b *ProgramBackend) NewControllableTargetServiceWithOptions(endpoint agenta
 		TargetID:           config.TargetID,
 		Token:              config.Token,
 		Controller:         target,
+		Packages:           opts.Packages,
 		Launcher:           target,
 		KitLease:           controllableKitLease{target: target.programTarget, backend: b},
 		ReadOnly:           false,
@@ -178,6 +210,12 @@ func (b *ProgramBackend) NewControllableTargetServiceWithOptions(endpoint agenta
 		Capabilities:       target,
 		Development:        target,
 		OnDevReboot:        opts.OnDevReboot,
+		HDMI:               opts.HDMI,
+		Storage:            opts.Storage,
+		Watchdog:           opts.Watchdog,
+		Clock:              opts.Clock,
+		SNTP:               opts.SNTP,
+		GIC:                opts.GIC,
 		AdvertiseMDNS:      true,
 		OnError:            onError,
 	})

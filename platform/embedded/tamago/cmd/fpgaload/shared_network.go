@@ -208,6 +208,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, ta
 			return nil, nil, noopPublish, func() {}, err
 		}
 		sntpSyncer = syncer
+		targetOpts.SNTP = syncer
 		cleanups = append(cleanups, func() { syncCancel(); syncer.Stop() })
 	}
 

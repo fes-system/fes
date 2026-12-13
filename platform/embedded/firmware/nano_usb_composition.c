@@ -71,6 +71,18 @@ int fes_nano_usb_composition_init(struct fes_nano_usb_composition *s,
 }
 
 _Static_assert(FES_NANO_MASTER_USB0_PIO_RESET==FES_NANO_COLD_USB_RESET,"retained USB reset pair");
+_Static_assert(FES_NANO_MASTER_SD_PIO_RESET==FES_NANO_COLD_SD_RESET,"retained SD reset bit");
+static inline __attribute__((always_inline)) int shared_sd_retained_ok(const struct fes_nano_usb_composition *s,uint32_t released)
+{
+    if (!(released & FES_NANO_COLD_SD_RESET)) return 1;
+#if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
+    return s && s->sd && s->sd->initialized && !s->sd->failed &&
+        !s->sd->allow_dma && s->sd->active && s->sd->prepared;
+#else
+    (void)s;
+    return 0;
+#endif
+}
 static int master_fail(struct fes_nano_usb_master *m,int error)
 {
     if (!m->first_error) m->first_error=error<0 ? error : -1;
@@ -93,7 +105,7 @@ static int master_observe(void *context,uint64_t owner,uint64_t epoch,uint32_t *
     if (!s || !s->usb) return master_fail(m,-1);
     uint32_t before,after;
     uint64_t generation=s->usb->generation;
-    if (snapshot(s,&before)!=1 || (before & FES_NANO_COLD_SD_RESET) ||
+    if (snapshot(s,&before)!=1 || !shared_sd_retained_ok(s,before) ||
         m->producers.owns(m->producers.context,owner,epoch)!=1) return master_fail(m,-1);
     if ((before & FES_NANO_COLD_USB_RESET) && fes_nano_usb_platform_idle(s->usb,owner,generation))
         return master_fail(m,s->usb->first_error);
@@ -145,7 +157,7 @@ static int master_snapshot(void *context,uint64_t owner,uint64_t epoch,
     uint64_t generation=s->usb->generation;
     uint32_t before,after;
     struct fes_nano_cold_observation observation={0};
-    if (snapshot(s,&before)!=1 || (before & FES_NANO_COLD_SD_RESET))
+    if (snapshot(s,&before)!=1 || !shared_sd_retained_ok(s,before))
         return master_fail(m,-1);
     int error=m->producers.snapshot(m->producers.context,owner,epoch,&observation);
     if (error) return master_fail(m,error);

@@ -36,6 +36,8 @@ def build_parser(root, doc):
                         help="opt in to CMD23 pre-defined block count on Nano fpgaload (requires --sd-multi-block)")
     parser.add_argument("--sd-adma2", action="store_true",
                         help="opt in to SDHCI ADMA2 DMA transfers on Nano fpgaload (requires EL3 SMMU SD-DMA bypass)")
+    parser.add_argument("--sd-shared", action="store_true",
+                        help="opt in to concurrent PIO SD ownership alongside active FPGA cores and confirmed Ethernet (requires --nano-shared-sd in BL31)")
     parser.add_argument("--sd-scratch-inspect", action="store_true", help="read-only candidate plan discovery; Nano storage diagnostic only")
     parser.add_argument("--hps-first-project", type=Path, help="sealed HPS-first project for the Nano context diagnostics")
     parser.add_argument("--shared-core-shell", action="store_true", help="opt-in fixed upload shell for trusted SD packages")
@@ -170,7 +172,7 @@ def parse_and_validate_args(root, require_experiment, doc, argv=None):
     if (args.sd_write_plan is not None or args.writable_storage_plan is not None or args.appliance_writable_storage
             or args.fesdata3_writable or args.program in ("sdwrite", "sdfile") or args.sd_scratch_inspect or args.sd_transfer_clock):
         parser.error("SD write diagnostics require --board de25-nano")
-    if args.sd_bus_width != 1 or args.sd_multi_block or args.sd_cmd23 or args.sd_adma2:
+    if args.sd_bus_width != 1 or args.sd_multi_block or args.sd_cmd23 or args.sd_adma2 or args.sd_shared:
         parser.error("SD transport options require --board de25-nano")
     if (args.menu_project is not None or args.firmware_rom is not None or args.rom_host_go is not None or args.shared_usb_input is not None
             or args.usb_input is not None or args.profile is not None or args.package_id is not None or args.hps_first_project is not None
