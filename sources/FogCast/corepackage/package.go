@@ -86,8 +86,10 @@ type Source struct {
 	Notice             string `toml:"notice" json:"notice"`
 }
 
-// MaxSourceNotice bounds source.notice; the whole manifest stays within
-// MaxManifestSize.
+// MaxSourceNotice bounds source.notice as JSON escapes it (each quote,
+// backslash, newline and tab counts twice). The whole manifest stays within
+// MaxManifestSize, and the kit runtime's descriptor echo of an admitted notice
+// stays within one 64 KiB protocol response.
 const MaxSourceNotice = 48 << 10
 
 type Core struct {

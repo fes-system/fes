@@ -37,7 +37,9 @@ namespace {
 
 constexpr std::uint64_t kMaximumManifestSize = 65536;
 constexpr std::uint64_t kMaximumPayloadSize = 32u * 1024u * 1024u;
-constexpr std::size_t kMaximumSourceNotice = 48u * 1024u; // corepackage.MaxSourceNotice
+// corepackage.MaxSourceNotice: the bound is on the notice as the protocol echoes
+// it (JSON-escaped), so a descriptor with any admitted notice fits one response.
+constexpr std::size_t kMaximumSourceNotice = 48u * 1024u;
 
 Error Invalid(const std::string& message)
 {
@@ -422,6 +424,10 @@ static Error ParseSource(const toml::table& root, CoreSource* source)
 			!ValidHex(source->upstream_revision, 40, false))) ||
 		!ValidUtf8Text(notice, kMaximumSourceNotice, false))
 		return Invalid("invalid source provenance");
+	std::size_t escaped = 0;
+	for (char byte : source->notice)
+		escaped += (byte == '"' || byte == '\\' || byte == '\n' || byte == '\t') ? 2 : 1;
+	if (escaped > kMaximumSourceNotice) return Invalid("source notice exceeds its escaped size limit");
 	return {};
 }
 

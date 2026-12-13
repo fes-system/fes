@@ -693,6 +693,18 @@ void TestOptionalSourceProvenance()
 		mister::native::OpenedCorePackage rejected;
 		assert(!OpenWithSource(source, &rejected).ok());
 	}
+	// The notice limit counts JSON escapes (corepackage.MaxSourceNotice), so the
+	// descriptor echo of any admitted notice fits one protocol response.
+	const auto with_notice = [&](std::size_t backslashes) {
+		return "\n[source]\nlicense = \"MIT\"\nrepository = \"https://example.invalid/port\"\nrevision = \"" +
+			revision + "\"\nnotice = '" + std::string(backslashes, '\\') + "'\n";
+	};
+	{
+		mister::native::OpenedCorePackage limit, over;
+		assert(OpenWithSource(with_notice(24u * 1024u), &limit).ok());
+		assert(limit.descriptor.source.notice == std::string(24u * 1024u, '\\'));
+		assert(!OpenWithSource(with_notice(24u * 1024u + 1u), &over).ok());
+	}
 	for (const char* scalar : {"source = 1\n", "source = \"x\"\n", "source = [1]\n"}) {
 		mister::native::OpenedCorePackage rejected;
 		assert(OpenWithSource(scalar, &rejected, true).code == mister::ErrorCode::invalid_request);

@@ -103,6 +103,26 @@ The same profile also admits the ROM-less DE25 `fes.ramtest` board-SDRAM
 test with the standard shell interfaces. This admission does not imply a
 sealed package, LPDDR coverage or hardware acceptance.
 
+The `de25-mister-shell-v1` profile runs an upstream-shaped MiSTer core (ADR
+0011) behind `fes.mister-shell` 1.0, admitted by `CheckDe25MisterShellContract`
+by the interfaces the shell declares, not by core id. `De25MisterShellCoreDriver`
+is a generic `hps_io` driver over the shell's registers at
+`De25MisterShellCpuBase`: Identify proves the shell, the core magic and a
+configuration string read over user I/O, Start releases the core from reset and
+Quiesce holds it; the GP exchange uses the shell's GPO/GPI words, one in flight.
+It selects the allocated scanout overlay like the computer profile, and its
+session display binds through the shell's own DISPLAY/REPLY command channel
+(`De25MisterShellDisplay`, one display-plane command in flight). Host tests
+cover the driver, the display channel and admission; the hardware evidence is a
+lifecycle smoke only (support matrix), not conformance of any port or of its
+OSD, file or input paths.
+
+A package's optional `[source]` table (license, repository, revision, optional
+upstream repository and revision, notice) is parsed with
+`corepackage.validateSource`'s rules and echoed whole in the descriptor, which the
+agent compares with the host's. The notice's limit, 48 KiB, counts its JSON
+escapes, so the echo of any admitted notice fits one 64 KiB protocol response.
+
 The same profile admits any machine by the interfaces it declares, not by its
 core id (`kDe25MachineInterfaces` in `src/native/de25_core_contract.hpp`; see
 ARCHITECTURE.md). Today's packages are `fes.spectrum` and `fes.spectrum128`
@@ -149,8 +169,9 @@ an unordered capability list leaves the agent unavailable even when MENU is idle
 
 `LinuxDe25FpgaManager` selects the overlay from the described programming
 profile: `de25-hps-first-v1` is the BRAM computer, and `de25-linux-menu-v1` is the
-allocated MENU application. `de25-linux-computer-v1` also selects that allocated
-scanout overlay, then uses the shared computer control path. It retains the actual outgoing overlay bytes before
+allocated MENU application. `de25-linux-computer-v1` and `de25-mister-shell-v1`
+also select that allocated scanout overlay; the computer then uses the shared
+computer control path and the MiSTer shell its own driver. It retains the actual outgoing overlay bytes before
 MENU/computer replacement; an unverified or modified overlay is refused. Firmware
 comes from the retained Artifact and is closed before the kernel reads it.
 Staging uses the root-only `/run/fes-de25-firmware` directory so the factory

@@ -1191,6 +1191,14 @@ void TestSourceProvenanceSerialization()
 	assert(mister::daemon::json::ParseResponse(response, &parsed, &message));
 	assert(response.find("\"upstream_repository\":\"https://example.invalid/upstream\",\"upstream_revision\":\"" +
 		std::string(40, '4') + "\",\"notice\"") != std::string::npos);
+	// The largest admitted notice (48 KiB once escaped) still fits one response.
+	d.source.license = std::string(512, 'L');
+	d.source.notice = std::string(24u * 1024u, '\\');
+	response = mister::daemon::EncodeResponse(2, true, Status{}, "fixture", &inspection);
+	assert(response.size() <= 65536u);
+	assert(mister::daemon::json::ParseResponse(response, &parsed, &message));
+	assert(response.find("io_failed") == std::string::npos);
+	assert(response.find("\"notice\":\"" + std::string(48u * 1024u, '\\') + "\"}") != std::string::npos);
 }
 
 void TestMouseRelativeRequests()
