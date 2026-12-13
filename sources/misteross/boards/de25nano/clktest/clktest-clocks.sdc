@@ -47,6 +47,16 @@ foreach {label source expected head second} {
     }
     set_false_path -from $launches -to $first_d
 }
+for {set idx 0} {$idx < 3} {incr idx} {
+    set launches [get_registers "${base}|dps_mode_src\[$idx\]"]
+    set first_d [get_pins -compatibility_mode -nocase "${base}|dps_mode_sync0\[$idx\]|d"]
+    set next_stage [get_registers "${base}|dps_mode_sync1\[$idx\]"]
+    if {[get_collection_size $launches] != 1 ||
+        [get_collection_size $first_d] != 1 || [get_collection_size $next_stage] != 1} {
+        error "DE25 Clock Test dps_mode[$idx] synchronizer endpoints changed"
+    }
+    set_false_path -from $launches -to $first_d
+}
 
 # Frequency-meter CDC synchronizer ingresses (base, cascade, dps meters).
 foreach meter {meter_base meter_cascade meter_dps} {

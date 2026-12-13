@@ -200,10 +200,12 @@ wire machine_clk, machine_audio_clk, machine_pll_locked;
 wire clktest_base_clk, clktest_cascade_clk, clktest_dps_clk;
 wire clktest_cascade_locked, clktest_hvio_init_done, clktest_dps_overrun;
 wire clktest_dps_step_toggle, clktest_dps_enable;
+wire [2:0] clktest_dps_mode;
 wire [31:0] clktest_hvio_init_shadow;
 wire [79:0] clktest_hvio_init_rd_raw;
 fes_de25_clktest_pll_wrap fes_clktest_pll (
   .refclk(CLOCK1_50), .casc_refclk(CLOCK0_50), .rst_n(top_reset_n), .dps_enable(clktest_dps_enable),
+  .dps_mode(clktest_dps_mode),
   .machine_clk(machine_clk), .machine_audio_clk(machine_audio_clk),
   .machine_pll_locked(machine_pll_locked),
   .base_clk(clktest_base_clk), .cascade_clk(clktest_cascade_clk), .dps_clk(clktest_dps_clk),
@@ -234,7 +236,8 @@ qsys_top soc_inst (
 .fes_scanout_clktest_dps_step_toggle(clktest_dps_step_toggle),
 .fes_scanout_clktest_hvio_init_shadow(clktest_hvio_init_shadow),
 .fes_scanout_clktest_hvio_init_rd_raw(clktest_hvio_init_rd_raw),
-.fes_scanout_clktest_dps_enable(clktest_dps_enable),"""
+.fes_scanout_clktest_dps_enable(clktest_dps_enable),
+.fes_scanout_clktest_dps_mode(clktest_dps_mode),"""
 
 
 def prepare(archive, output, revision=None):
