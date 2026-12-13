@@ -24,6 +24,10 @@ SYSTEM = "fes_de25_dreamcast_system"
 AXI = "fes_dreamcast_vram_axi"
 LOADER = "fes_dreamcast_loader"
 HPS_BOOT = "fes_dreamcast_hps_boot"
+# Opt-in wet variant: the HPS boot aperture is the loader's only host and the
+# bank B system has no JTAG-to-Avalon master.
+LOADER_HOST_KEY = "dreamcast_loader_host"
+LOADER_HOST_HPS_ONLY = "hps-boot-only-v1"
 PVR_TABLES = "fes_dreamcast_pvr_tables"
 GDROM = "fes_dreamcast_gdrom"
 AICA_TRACE = "fes_dreamcast_aica_trace"
@@ -144,9 +148,12 @@ def rtl_source(name):
 
 
 def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False,
-                   menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False):
+                   menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
+                   jtag_loader=True):
     if gapc_diagnostic and not (board_loader and board_gdrom):
         raise ValueError("GAPC requires the board GD-ROM mailbox")
+    if not jtag_loader and not hps_boot:
+        raise ValueError("Only the HPS boot aperture can replace the JTAG loader")
     if hps_boot and not (board_loader and board_gdrom):
         raise ValueError("The HPS boot aperture needs the board loader and GD-ROM window")
     if native_aica and not board_gdrom:
@@ -165,6 +172,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     exposed_axi = {name: spec for name, spec in adapter.items() if name.startswith("axi_")}
     loader = ports(HERE / (LOADER + ".sv")) if board_loader else {}
     host = {name: spec for name, spec in loader.items() if name.startswith("host_")}
+    # Without the JTAG master the loader bus stays inside this wrapper.
+    host_ports = host if jtag_loader else {}
     extras = {"memory_ready": ("input", ""), "vram_fault": ("output", ""), **exposed_axi}
     if board_loader:
         extras["memory_reset"] = ("input", "")
@@ -185,7 +194,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         extras["scanout_239_enable"] = ("output", "")
     exposed_core.pop("g2_retire_pending")
     exposed_core.pop("g2_retired")
-    text = header(SYSTEM, {**exposed_core, **extras, **host, **media})
+    text = header(SYSTEM, {**exposed_core, **extras, **host_ports, **media})
     text += wire("trace_c2dma" if board_gdrom else "unused_trace_c2dma", core["trace_c2dma"])
     text += wire("trace_render" if board_gdrom else "unused_trace_render", core["trace_render"])
     text += wire("trace_ta" if board_gdrom else "unused_trace_ta", core["trace_ta"])
@@ -324,7 +333,9 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     wire hps_boot_selected, hps_boot_owner, hps_boot_read, hps_boot_write;
     wire hps_boot_rvalid, hps_boot_wvalid, media_rvalid, media_wvalid;
     wire [31:0] hps_boot_addr, hps_boot_data, hps_boot_result, media_result;
-    assign boot_host_address = hps_boot_owner ? hps_boot_addr : host_address;
+"""
+            if jtag_loader:
+                text += """    assign boot_host_address = hps_boot_owner ? hps_boot_addr : host_address;
     assign boot_host_writedata = hps_boot_owner ? hps_boot_data : host_writedata;
     assign boot_host_byteenable = hps_boot_owner ? 4'hf : host_byteenable;
     assign boot_host_read = hps_boot_owner ? hps_boot_read : host_read;
@@ -332,7 +343,18 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     assign host_waitrequest = hps_boot_owner || boot_host_waitrequest;
     assign host_readdatavalid = !hps_boot_owner && boot_host_readdatavalid;
     assign host_readdata = boot_host_readdata;
-    assign gdrom_readdatavalid = hps_boot_rvalid || media_rvalid;
+"""
+            else:
+                # The stager requests the loader only after its claim, and
+                # the loader ignores the address and data of an idle bus.
+                text += """    wire unused_hps_boot_owner = hps_boot_owner;
+    assign boot_host_address = hps_boot_addr;
+    assign boot_host_writedata = hps_boot_data;
+    assign boot_host_byteenable = 4'hf;
+    assign boot_host_read = hps_boot_read;
+    assign boot_host_write = hps_boot_write;
+"""
+            text += """    assign gdrom_readdatavalid = hps_boot_rvalid || media_rvalid;
     assign gdrom_writeresponsevalid = hps_boot_wvalid || media_wvalid;
     assign gdrom_readdata = hps_boot_rvalid ? hps_boot_result : media_result;
 """
@@ -344,7 +366,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
                 "loader_address": "hps_boot_addr", "loader_wdata": "hps_boot_data",
                 "loader_read": "hps_boot_read", "loader_write": "hps_boot_write",
                 "loader_wait": "boot_host_waitrequest", "loader_valid": "boot_host_readdatavalid",
-                "loader_rdata": "boot_host_readdata", "loader_busy": "host_read || host_write || running",
+                "loader_rdata": "boot_host_readdata",
+                "loader_busy": "host_read || host_write || running" if jtag_loader else "running",
             })
         machine_ports["reset"] = "reset || memory_reset || !memory_ready || !running"
         loader_ready, loader_data = "memory_ready", "vram_rdata"
@@ -595,7 +618,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         **loader_ports, **wave_ports, **{name: name for name in exposed_axi},
     })
     (directory / (SYSTEM + ".sv")).write_text(text + "endmodule\n")
-    return exposed_core, {**extras, **host, **media}
+    return exposed_core, {**extras, **host_ports, **media}
 
 
 def board_top(directory, core, extras, vendor, *, managed=False, live_video=False, aica_sdram=False,
@@ -851,7 +874,9 @@ def icache_validity_record(digest):
 def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
             aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
             mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False,
-            aica_live_trace_ram=False, wet_audio_ref=False, city_renderer=False):
+            aica_live_trace_ram=False, wet_audio_ref=False, city_renderer=False, jtag_loader=True):
+    if not jtag_loader and not (managed and hps_boot and wet_audio_ref):
+        raise ValueError("Removing the JTAG loader requires the wet managed HPS boot profile")
     if city_renderer and not (managed and wet_audio_ref and holly_gouraud_reciprocal):
         raise ValueError("City Escape requires the wet managed Gouraud profile")
     if aica_live_trace_ram and not (managed and board_gdrom and hps_boot and aica_audio and aica_wet_dsp and aica_wave_service):
@@ -879,7 +904,8 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
                                   board_loader=True, board_gdrom=board_gdrom, menu_controller=board_gdrom,
                                   hps_boot=hps_boot, native_aica=native_aica, aica_sdram=aica_sdram,
                                   aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service,
-                                  gapc_diagnostic=gapc_diagnostic)
+                                  gapc_diagnostic=gapc_diagnostic,
+                                  **({} if jtag_loader else {"jtag_loader": False}))
     with ZipFile(archive) as source:
         vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
             *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
@@ -903,10 +929,11 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
             data = data.replace(b"&gt;310000000&lt;", b"&gt;100000000&lt;")
         output.write_bytes(data)
     script = (HERE.parent / "ramtest/emif-b.tcl").read_text()
-    script = script.replace("save_system @EMIF_SYSTEM@", "source loader-jtag.tcl\nsave_system @EMIF_SYSTEM@")
+    if jtag_loader:
+        script = script.replace("save_system @EMIF_SYSTEM@", "source loader-jtag.tcl\nsave_system @EMIF_SYSTEM@")
+        shutil.copyfile(HERE / "loader-jtag.tcl", directory / "loader-jtag.tcl")
     script = script.replace("@EMIF_SOURCE@", "EMIF_Qsys.qsys").replace("@EMIF_SYSTEM@", "dreamcast_emif_b.qsys")
     (directory / "prepare-emif.tcl").write_text(script)
-    shutil.copyfile(HERE / "loader-jtag.tcl", directory / "loader-jtag.tcl")
     physical, virtual, media = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()},
                                   managed=managed, live_video=live_video, aica_sdram=aica_sdram, aica_audio=aica_audio,
                                   wet_audio_ref=wet_audio_ref)
@@ -1036,8 +1063,10 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         **(aica_live_trace.record_fields() if aica_live_trace_ram else {}),
         **({gdrom_copy_publish.KEY: gdrom_copy_publish.POLICY} if gdrom_copy_publish_storage else {}),
         **({"gapc_diagnostic": GAPC_PROFILE} if gapc_diagnostic else {}),
+        **({} if jtag_loader else {LOADER_HOST_KEY: LOADER_HOST_HPS_ONLY}),
         "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
-                          for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl", "loader-jtag.tcl",
+                          for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl",
+                                       *(("loader-jtag.tcl",) if jtag_loader else ()),
                                        "machine_pll.ip", PROJECT + ".qsf", *(("av_pll.ip",) if aica_audio else ()),
                                        *((HOLLY_RECIPROCAL_ROM,) if holly_stream_reciprocal else ()),
                                        *((HOLLY_GOURAUD_ROM,) if holly_gouraud_reciprocal else ()),
@@ -1061,12 +1090,16 @@ def main():
     parser.add_argument("--aica-sdram", action="store_true", help="Use the board SDRAM wave-memory route in simulation")
     parser.add_argument("--menu-controller", action="store_true", help="Use the physical shell's Maple endpoint in simulation")
     parser.add_argument("--hps-boot", action="store_true", help="Simulate the opt-in HPS firmware loader")
+    parser.add_argument("--no-jtag-loader", action="store_true",
+                        help="Simulate the HPS firmware loader without the JTAG host bus")
     parser.add_argument("--gapc-diagnostic", action="store_true", help="Include the private owned-domain GAPC simulation")
     args = parser.parse_args()
     if args.gapc_diagnostic and (args.action != "sim" or not args.board_gdrom):
         parser.error("--gapc-diagnostic requires sim --board-gdrom")
     if args.hps_boot and (args.action != "sim" or not args.board_gdrom):
         parser.error("--hps-boot requires sim --board-gdrom")
+    if args.no_jtag_loader and not args.hps_boot:
+        parser.error("--no-jtag-loader requires --hps-boot")
     if args.menu_controller and (args.action != "sim" or not args.board_gdrom):
         parser.error("--menu-controller requires sim --board-gdrom")
     if args.native_aica and (args.action != "sim" or not args.board_gdrom):
@@ -1080,7 +1113,8 @@ def main():
         output.mkdir(parents=True, exist_ok=True)
         prepare_system(output, args.rtc_power_on_seconds, board_loader=args.board_loader or args.board_gdrom,
                        board_gdrom=args.board_gdrom, menu_controller=args.menu_controller, native_aica=args.native_aica,
-                       aica_sdram=args.aica_sdram, hps_boot=args.hps_boot, gapc_diagnostic=args.gapc_diagnostic)
+                       aica_sdram=args.aica_sdram, hps_boot=args.hps_boot, gapc_diagnostic=args.gapc_diagnostic,
+                       **({"jtag_loader": False} if args.no_jtag_loader else {}))
         return
     if args.board_gdrom:
         parser.error("--board-gdrom is only supported in simulation")
