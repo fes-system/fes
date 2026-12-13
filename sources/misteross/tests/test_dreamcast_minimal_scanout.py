@@ -231,6 +231,42 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
             else:
                 self.assertNotIn("shared_fifo_resets", inputs["scanout"])
 
+    def test_verify_gdrom_route_passes_minimal_scanout_master(self):
+        project = self.root / "gdrom-route"
+        (project / "qsys_top/synth").mkdir(parents=True)
+        (project / "peripheral_subsys/peripheral_subsys/synth").mkdir(parents=True)
+        (project / "qsys_top/qsys_top.sopcinfo").write_text(
+            "<sopcinfo>"
+            '<connection kind="avalon" start="subsys_periph_pb_cpu_0.m0" end="subsys_periph_fes_gdrom_cdc.s0">'
+            '<parameter name="baseAddress"><value>0x10400</value></parameter></connection>'
+            '<connection kind="avalon" start="subsys_periph_fes_gdrom_cdc.m0" end="subsys_periph_fes_gdrom_port.avs">'
+            '<parameter name="baseAddress"><value>0x0</value></parameter></connection>'
+            "</sopcinfo>\n"
+        )
+        (project / "qsys_top/synth/qsys_top.v").write_text(
+            "peripheral_subsys subsys_periph (\n"
+            "    .fes_scanout_pixel_reset_reset_n (~rst_controller_001_reset_out_reset),\n"
+            "    .fes_scanout_system_reset_reset_n (~rst_controller_002_reset_out_reset),\n"
+            "    .fes_gdrom_reset_reset_n (fes_gdrom_top_reset_out_reset_reset)\n"
+            ");\n"
+        )
+        sigs = ("address", "read", "write", "byteenable", "writedata", "readdata", "readdatavalid",
+                "writeresponsevalid", "waitrequest", "response", "burstcount", "debugaccess")
+        (project / "peripheral_subsys/peripheral_subsys/synth/peripheral_subsys.v").write_text(
+            "bridge fes_gdrom_cdc (\n" +
+            "".join(f"    .m0_{s} (bus_{s}),\n" for s in sigs) +
+            ");\nport fes_gdrom_port (\n" +
+            "".join(f"    .{s} (bus_{s}),\n" for s in sigs) +
+            ");\n"
+        )
+        hps = mock.Mock()
+        hps.verify_scanout_memory_handoff.return_value = {
+            "peripheral_slave_map": [{"base": 0x10400, "name": "subsys_periph.fes_gdrom_port.avs", "span": 64}],
+        }
+        managed.verify_gdrom_route(project, hps, minimal_scanout=True)
+        hps.verify_scanout_memory_handoff.assert_called_once_with(
+            project, scanout_master="subsys_periph_fes_scanout.avm")
+
 
 if __name__ == "__main__":
     unittest.main()

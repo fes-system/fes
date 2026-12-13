@@ -108,7 +108,7 @@ set_interface_property fes_gdrom_media EXPORT_OF subsys_periph.fes_gdrom_media
     return scanout.replace_once(top, "qsys_top soc_inst (\n", nets + "qsys_top soc_inst (\n" + connection)
 
 
-def verify_gdrom_route(project, hps):
+def verify_gdrom_route(project, hps, *, minimal_scanout=False):
     sopc = ET.parse(project / "qsys_top/qsys_top.sopcinfo")
     for master, slave, offset in (
             ("subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_gdrom_cdc.s0", 0x10400),
@@ -117,7 +117,8 @@ def verify_gdrom_route(project, hps):
         if (len(routes) != 1 or routes[0].get("kind") != "avalon" or routes[0].get("start") != master or
                 int(routes[0].findtext("parameter[@name='baseAddress']/value") or "-1", 0) != offset):
             raise ValueError("Dreamcast GD-ROM LW bridge route differs")
-    handoff = hps.verify_scanout_memory_handoff(project)
+    scanout_master = "subsys_periph_fes_scanout.avm" if minimal_scanout else "subsys_periph_fes_mem_cdc.m0"
+    handoff = hps.verify_scanout_memory_handoff(project, scanout_master=scanout_master)
     regions = [r for r in handoff["peripheral_slave_map"] if r["base"] == 0x10400]
     if (len(regions) != 1 or regions[0]["name"] != "subsys_periph.fes_gdrom_port.avs" or
             regions[0]["span"] != 64):
@@ -266,10 +267,10 @@ def build(args, scanout, archive, output):
                            local.parent, output / "emif-generation.log")
             scanout.generate(selected, combined, hps, display, tools["quartus"], version, extra_reset_sdcs=RESET_SDCS)
             if args.gdrom:
-                verify_gdrom_route(local.parent, hps)
+                verify_gdrom_route(local.parent, hps, minimal_scanout=args.minimal_scanout)
             scanout.compile_project(selected, hps, display, tools["quartus"], extra_reset_sdcs=RESET_SDCS)
             if args.gdrom:
-                verify_gdrom_route(local.parent, hps)
+                verify_gdrom_route(local.parent, hps, minimal_scanout=args.minimal_scanout)
             timing_path = output / "timing.json"
             timing = menu.timing_evidence(selected)
             timing_path.write_text(json.dumps(timing, indent=2, sort_keys=True) + "\n")
