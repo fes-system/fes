@@ -6,6 +6,8 @@ FogCast target config. Frames and DOS files are private run evidence.
 """
 from pathlib import Path
 import argparse
+from functools import lru_cache
+from importlib import import_module
 import re
 import subprocess
 import sys
@@ -18,6 +20,62 @@ if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts import pc386_wfw_kit_acceptance as acceptance
+
+
+@lru_cache(maxsize=1)
+def vga_glyphs():
+    """Mode 3 glyphs used by the fixed labels and uppercase run tokens."""
+    bitmap = import_module("cores.fes-pc386.firmware.fes_at.font").font(16)
+    return {
+        chr(code): int.from_bytes(bitmap[code * 16:(code + 1) * 16], "big")
+        for code in map(ord, " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+    }
+
+
+def vga_line_visible(frame, prefix, nonce):
+    """Read an 80x25 DOS output line in CBL's centered 4:3 picture."""
+    picture_width = frame.height * 4 / 3
+    if frame.width < picture_width or frame.height < 400:
+        return False
+    left = (frame.width - picture_width) / 2
+    cell_width = picture_width / 80
+    cell_height = frame.height / 25
+    glyphs = vga_glyphs()
+
+    def sample(column, xs, ys):
+        word = 0
+        x = tuple(int(left + column * cell_width + point) for point in xs)
+        for row_offset in ys:
+            for col in x:
+                # DOS uses neutral text on black. Sample at the center
+                # of each VGA dot to avoid edges blended by HDMI scaling.
+                word = (word << 1) | (frame.rgb[(row_offset + col) * 3 + 1] >= 100)
+        return word
+
+    def read_cell(word):
+        distances = sorted(((word ^ bits).bit_count(), char) for char, bits in glyphs.items())
+        distance, char = distances[0]
+        # Reject ambiguous cells and poor matches, including a partial nonce.
+        return char if distance <= 3 and distances[1][0] - distance >= 2 else None
+
+    # The TYPE output begins in column zero. Its row can change when DOS
+    # scrolls. Calibrate pixel alignment against the fixed label alone.
+    for row in range(25):
+        for dy in (0, 1, -1, 2, -2):
+            y = tuple(int((row + (dot + 0.5) / 16) * cell_height + dy) for dot in range(16))
+            if y[0] < 0 or y[-1] >= frame.height:
+                continue
+            ys = tuple(line * frame.width for line in y)
+            for dx in (0, -1, 1, -2, 2):
+                xs = tuple((dot + 0.5) * cell_width / 8 + dx for dot in range(8))
+                if left + xs[0] < 0:
+                    continue
+                if any(read_cell(sample(col, xs, ys)) != char for col, char in enumerate(prefix)):
+                    continue
+                if all(read_cell(sample(col, xs, ys)) == char
+                       for col, char in enumerate(nonce + " ", start=len(prefix))):
+                    return True
+    return False
 
 
 def text(picture, *, desktop=False):
@@ -107,11 +165,12 @@ class CBLRun(acceptance.Run):
         for label in ("dos", "note"):
             self.input().type(f"type c:\\wfw{label}.txt\n")
             frame, _ = self.wait_for(
-                "relaunch-" + label, lambda frame: f"feswfw {label} {self.nonce.lower()}" in text(frame), 30)
+                "relaunch-" + label,
+                lambda frame: vga_line_visible(frame, f"FESWFW {label.upper()} ", self.nonce), 30)
             self.result.setdefault("relaunch", {})[label] = frame is not None
         self.save()
         # Check disk mode on a second Windows launch after both files have
-        # survived Stop. A dialog or an OCR failure cannot prevent this
+        # survived Stop. A dialog or a text check failure cannot prevent this
         # run's persistence evidence from being collected.
         self.input().type("win\n")
         frame, _ = self.wait_for(
@@ -150,6 +209,7 @@ def main():
     args.scrub = None
     signal.signal(signal.SIGTERM, interrupted)
     run = CBLRun(args)
+    run.result["relaunch_reader"] = "fes-vga-bios-font"
     code = run.main()
     checks = {
         "setup_over_hdmi": run.result.get("setup_over_hdmi") is True,

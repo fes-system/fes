@@ -36,10 +36,27 @@ if ! command -v ffmpeg >/dev/null || ! command -v tesseract >/dev/null; then
   echo "DE25 restore capture requires ffmpeg and tesseract"
   exit 3
 fi
-if [ "${FES_DE25_COMPANION_BIOS:-0}" = 1 ] && [ "$KIT" != CBL ]; then
-  echo NOTSTARTED > "$D/verdict"
-  echo "The companion BIOS Windows check requires the CBL capture"
-  exit 3
+if [ "${FES_DE25_COMPANION_BIOS:-0}" = 1 ]; then
+  if [ "$KIT" != CBL ]; then
+    echo NOTSTARTED > "$D/verdict"
+    echo "The companion BIOS Windows check requires the CBL capture"
+    exit 3
+  fi
+  # The host-side checker can be fixed and rerun against already sealed cores.
+  # Package preflight and the installed runtime still select the requested HEAD.
+  CHECKER_ROOT=$(cd -- "$POLICY_DIR/../.." && pwd)
+  CHECKER_PATH=sources/misteross/scripts/pc386_wfw_de25.py
+  if ! CHECKER_HEAD=$(git -C "$CHECKER_ROOT" rev-parse HEAD) || \
+      ! git -C "$CHECKER_ROOT" diff --quiet "$CHECKER_HEAD" -- "$CHECKER_PATH" \
+        sources/misteross/cores/fes-pc386/firmware/fes_at/font.py; then
+    echo NOTSTARTED > "$D/verdict"
+    echo "The companion BIOS checker must come from a committed checkout"
+    exit 3
+  fi
+  COMPANION_CHECKER=$CHECKER_ROOT/$CHECKER_PATH
+  printf 'checker_revision=%s\npackage_and_runtime_revision=%s\n' "$CHECKER_HEAD" "$HEAD" \
+    > "$D/out/companion-checker.txt"
+  sha256sum "$COMPANION_CHECKER" >> "$D/out/companion-checker.txt"
 fi
 SOURCE_WORKTREE=; HOSTPID=; TMPDIR_PATH=
 CLAIMED=0; MUTATED=0
@@ -461,7 +478,7 @@ for i in "${!PKGS[@]}"; do
       printf '%s\n' '#!/bin/sh' 'exec /home/deano/lander-hilq/kits/kssh CBL "$@"' >"$CBL_SSH"
       chmod 700 "$CBL_SSH"
       OMP_THREAD_LIMIT=1 timeout --kill-after=90s 1500 python3 \
-        "$FES_SOURCE/sources/misteross/scripts/pc386_wfw_de25.py" --package "$PKG" \
+        "$COMPANION_CHECKER" --package "$PKG" \
         --out "$OUT/private-wfw" --owner HILQ --kit-ssh "$CBL_SSH" \
         --config "$SWAP_HOME/.config/fogcast/config.toml" >"$SMOKE_LOG" 2>&1
       SMOKE_RC=$?
