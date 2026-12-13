@@ -763,7 +763,9 @@ module pcp5_boot16 (
             3: return ds_sel; 4: return fs_sel; default: return gs_sel;
         endcase
     endfunction
-    wire pm_alu=cr0[0] && memory_alu && (alu_binary || alu_group || binary_test || imm_test || group_incdec);
+    // Real-mode code with an address-size override uses the staged 32-bit EA.
+    wire checked_alu=memory_alu && (cr0[0] ? (alu_binary || alu_group || binary_test || imm_test || group_incdec) :
+                                           address_prefix);
     wire protected_push_mem32=cr0[0] && code32 && wide && !address_prefix && ss_valid && ss_ar[14] &&
                     op==8'hff && mr[7:6]!=3 && field==6;
     wire protected_near=cr0[0] && code32 && near_branch;
@@ -778,7 +780,7 @@ module pcp5_boot16 (
     // Its ring-0 IRET helper loads DS:ESI with LDS through 32-bit addressing.
     // 0F-prefixed LSS/LFS/LGS keep 16-bit addressing only.
     wire protected_pointer=cr0[0] && (op==8'hc4 || op==8'hc5);
-    wire pm_operand=protected_far_operand || protected_extend || checked_mov || pm_alu || protected_shift || checked_xchg || protected_pointer ||
+    wire pm_operand=protected_far_operand || protected_extend || checked_mov || checked_alu || protected_shift || checked_xchg || protected_pointer ||
                     memory_bts || protected_push_mem32 || protected_near || protected_multiply || protected_divisor;
     wire ea32=(pm_operand || lea) && (code32 ^ address_prefix);
     // Two-byte opcodes place ModR/M and any SIB/displacement one byte later.
@@ -1085,7 +1087,7 @@ module pcp5_boot16 (
             end else if (memory_alu) begin
                 // First capture the non-memory operand. Base and index get
                 // both architectural read ports in the next cycle.
-                supported=pm_alu || (!code32 && (!(group_incdec || alu_store || unary_group) || !cr0[0])); byte_mode=!op[0];
+                supported=checked_alu || (!code32 && (!(group_incdec || alu_store || unary_group) || !cr0[0])); byte_mode=!op[0];
                 length=length+1+5'(modrm_extra);
                 if (unary_group) rhs=0;
                 else if (group_incdec) rhs=1;
@@ -1751,7 +1753,7 @@ module pcp5_boot16 (
         if (!stack_addr32 && ((phase==PUSH_STACK && !(cr0[0] && code32)) || (!cr0[0] && phase==NEAR_TRANSFER && branch_call)) &&
             push_wraps) range_error=1;
         if (phase==RUN && has_seg && !xlat && !(load_gdt && !cr0[0]) && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bts && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
-        if (phase==RUN && has_seg && !xlat && !(load_gdt && !cr0[0]) && seg_id[2] && !staged_mov && !pm_alu && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bts && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
+        if (phase==RUN && has_seg && !xlat && !(load_gdt && !cr0[0]) && seg_id[2] && !staged_mov && !checked_alu && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bts && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
         if (phase==RUN && address_prefix && !cpuid && !aad && !xlat && !bit_register && !register_setcc && !pm_operand && !lea && !addr_movs && !lods && !all_stack && op!=8'h90) supported=0;
         if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
             (checked_string ? !segment_permits :

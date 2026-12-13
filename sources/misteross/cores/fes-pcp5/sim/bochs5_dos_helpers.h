@@ -80,6 +80,16 @@ void dos_helpers(Oracle &ref,Memory &bus) {
         h.initial_memory={{0x30034,little(0x9fe5b653,4)}};
         run(h);
     }
+    {
+        HelperCase h; h.code=segments;
+        mov32(h.code,REG_EAX,0x90000007);
+        mov32(h.code,REG_EDI,0x720);
+        mov32(h.code,REG_EBX,0x100);
+        h.code.insert(h.code.end(),{0x67,0x66,0x03,0x07, // ADD EAX, [EDI]
+                                  0x67,0x66,0x83,0x44,0x5f,0x10,0xfe}); // ADD dword [EDI+EBX*2+10h], -2
+        h.initial_memory={{0x10720,little(0x7ffffff9,4)},{0x10930,little(0x80000001,4)}};
+        run(h);
+    }
     for (bool wide:{false,true}) {
         unsigned size=wide ? 4 : 2;
         auto prefix=[&](Bytes &b) { if (wide) b.push_back(0x66); };
