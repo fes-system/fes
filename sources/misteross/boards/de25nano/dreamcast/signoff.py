@@ -1567,10 +1567,10 @@ def record_audio(record):
     return True
 
 
-# Reader f8d4ea0e0 verified the retained seed-4 fit of 0146e2914. Bind
+# Reader da6e93857 verified the retained seed-4 fit of 0944a43cc. Bind
 # the whole report, including native receipt hashes, independently of JSON
 # formatting. A new review or placement needs its own admission decision.
-COMBINED_TIMING = 'fd003f50ad3a67e7479ba67f527cbea11b6b4c793899ad77376d8ae5ca38d059'
+COMBINED_TIMING = '49529497f07b03e07690e27ab25019be8bb56e117930c527e8119d3f8f656fb4'
 
 
 def require_wet_admission(record, timing, payload, *, wip, live_video):
