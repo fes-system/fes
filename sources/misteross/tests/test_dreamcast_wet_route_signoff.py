@@ -83,6 +83,32 @@ class WetRouteSignoff(unittest.TestCase):
                 self.assertFalse(w.combined_fit(fit | {"fit": fit["fit"] | changes}))
             self.assertFalse(w.combined_fit(fit | {"city_compiled_sha256": {"sampler": "changed"}}))
 
+    def test_combined_missing_enable_requires_both_literal_high_export_pins(self):
+        class Export:
+            def __init__(self, low=None):
+                self.low = low
+
+            def clocked(self, name, clock):
+                return {"ena": "gnd" if self.low == name else "vcc"}
+
+        role = w.W+"deferred_begin"
+        original, clone = role, role+w.COPY
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"mixer-cmp.tsv"
+            rows = cmp_rows({role}).splitlines()
+            rows = [r for r in rows if not ("\tENA\t" in r and clone in r)]
+            path.write_text("\n".join(rows)+"\n")
+            with self.assertRaisesRegex(ValueError, "enable differs"):
+                w.inspect_copies(path, {role}, combined_net=Export())
+            rows[3] = "\t".join(rows[3].split("\t")[:9]+[""]*4)
+            path.write_text("\n".join(rows)+"\n")
+            self.assertEqual(w.inspect_copies(path, {role}, combined_net=Export()), [clone])
+            for bad in (original, clone):
+                with self.assertRaisesRegex(ValueError, "enable differs"):
+                    w.inspect_copies(path, {role}, combined_net=Export(bad))
+            with self.assertRaisesRegex(ValueError, "different physical inputs"):
+                w.inspect_copies(path, {role})
+
     def test_combined_sampler_lerp_dsp_channels(self):
         header = ['Name', 'Mode', 'Register Usage'] + [''] * 23
         header[5:10] = ['AX/CoefSelA', 'AY/ScanIn', 'AZ', 'BX/CoefSelB', 'BY/ScanIn']

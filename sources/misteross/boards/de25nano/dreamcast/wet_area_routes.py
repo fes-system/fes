@@ -389,6 +389,195 @@ def disc_function(net):
             'validated_source_replicas':sorted(s+'~DUPLICATE' for s in copies)}
 
 
+COMBINED_FIELDS = ((0,5,'3'),(1,6,'4'),(2,10,'8'),(3,4,'2'),(4,7,'5'),
+                             (8,11,'67xsyn'),(9,12,'72xsyn'),(10,13,'77xsyn'),(11,18,'102xsyn'))
+
+def combined_steering(net, reset):
+    """Check the D logic before the retimed write and byte-enable registers.
+
+    Leave CPU and G2 data bits independent at their port LUTs. The low
+    byte's shift-out term was retimed separately from the other data.
+    """
+    b = net.b
+    var, inv, both, either, mux = b.var, b.invert, b.both, b.either, b.select
+
+    def wire(name):
+        out = net.cell(name)[2]['combout']
+        need(net.resolve(out) == (False, out, (name, 'combout')), 'ambiguous mixer input ' + name)
+        return out
+
+    def port(name):
+        out = wire(name)
+        need(out not in net.cutpoints, 'aliased mixer input ' + name)
+        net.cutpoints[out] = name
+        return var(name)
+
+    def signal(name):
+        return net.signal(wire(A + name))
+
+    need(not net.cutpoints, 'unexpected cutpoints before mixer arbitration')
+    net.signal.cache_clear()
+    try:
+        # G2 can win a simultaneous request only after the ARM has had a turn.
+        idle = port(A+'i53098~1')
+        arm = inv(port(A+'cpu|valid~0'))
+        g2 = both(inv(port(A+'i10~0')),port(A+'g2_selected~0'))
+        choose = both(arm, inv(both(g2, port(A+'i53021~0'))))
+        high = port(A+'cpu|address[0]~18')
+        partial = port(A+'reduce_nor_5~1')
+        wide = port(A+'reduce_nor_5~0')
+        odd = port(A+'i31~0')
+        g2bus = MACHINE+'g2_bus|'
+        mask = port(g2bus+'port_mask[0]~0'),port(g2bus+'port_mask[1]~3')
+        cpu = {i:port(A+'cpu|wdata[0]~'+str(s)) for i,s in zip((i for i,_,_ in COMBINED_FIELDS), (1,3,5,7,8,2,4,6,15), strict=True)}
+        g2data = {i:port(g2bus+'port_wdata[0]~'+str(s)) for i,s in zip((i for i,_,_ in COMBINED_FIELDS), (5,6,10,4,7,1,2,3,11), strict=True)}
+
+        need(signal('select_arm~0') == choose and signal('i20') == either(arm, g2),
+             'inconsistent CPU request or arbitration')
+        need(signal('i52522~0') == both(idle,either(arm,g2),inv(reset)), 'wrong address capture')
+        need(signal('i52635~1') == both(choose, partial, odd), 'wrong low byte shift')
+        lanes = (either(inv(partial), both(inv(high), inv(odd))),
+                 either(inv(partial), both(inv(high), either(odd, wide))))
+        for i, stem in enumerate(('i52603~2','i52603~13xsyn')):
+            need(signal(stem) == mux(choose,lanes[i],mask[i]), 'wrong ARM/G2 byte enable ' + stem)
+        for i, driver in {i:'i52635~'+source for i,_,source in COMBINED_FIELDS}.items():
+            value = both(cpu[i],inv(both(partial,high))) if i < 5 else mux(
+                partial, both(inv(high),mux(odd,cpu[i-8],cpu[i])), cpu[i])
+            need(signal(driver) == mux(choose,value,g2data[i]), 'wrong ARM/G2 write data ' + driver)
+    finally:
+        net.cutpoints.clear()
+        net.signal.cache_clear()
+
+
+def area_transitions(net):
+    """Prove all four 144-bit route banks on the combined City placement."""
+    b = net.b
+    var, inv, both, either, mux = b.var, b.invert, b.both, b.either, b.select
+    def lut(n):
+        return net.signal(net.cell(A+n)[2]['combout'])
+    def cap(n, driver, **kw):
+        return disc_input(net, A+n, A+driver, **kw)
+    w = 'write_access~RTM'
+    latched = 'dry_audio.with_dsp_voice.mixer|latched_data[3]~RTM_11'
+    hit = cap(latched, 'dry_audio.with_dsp_voice.mixer|cache_hit~10xsyn_13')
+    request = cap(w+'_7DUPLICATE', 'i20')
+    miss = cap(w+'_10', 'accept_local_voice~5')
+    no_wave = cap(w+'_11', 'dry_audio.with_dsp_voice.mixer|wave_valid~0')
+    last = cap(w+'_6', 'i53019~0')
+    cap(w+'_8.comb','i52522~0',bypass=True)
+    captured = cap(w+'_8_Duplicate', w+'_8.comb', port='q')
+    grant = both(captured,either(hit,inv(miss),no_wave,both(request,last)))
+    need(lut('arm_owner~0') == grant,'grant')
+    def feedback(field, driver, value):
+        old = cap(field+'~RTM', driver)
+        res = mux(grant,value,old)
+        need(res==lut(driver),'feedback '+field)
+        return res
+    arm = cap(w+'_4','select_arm~0')
+    feedback('arm_owner','arm_owner~RTMUX',arm)
+    wr = feedback('write_access','write_access~0', inv(mux(arm,cap(w+'_2','cpu|write~0'),
+                  disc_input(net,A+w+'_3',MACHINE+'g2_bus|port_write~0'))))
+    lanes = [feedback('lanes[0]', 'lanes[0]~RTMUX',cap('lanes[0]~RTM_3','i52603~2')),
+             feedback('lanes[1]', 'lanes[1]~RTMUX',cap('lanes[1]~RTM_4','i52603~13xsyn'))]
+    shift = cap('data[6]~RTM_2','i52635~1')
+    data = {}
+    for i, index, source in COMBINED_FIELDS:
+        field = f'data[{i}]'
+        value = cap(field+f'~RTM_{index}', 'i52635~'+source)
+        data[i] = feedback(field,field+'~RTMUX',both(value,inv(shift)) if i<5 else value)
+    reset = inv(both(var(G+'calibration_sync[1]'),var(G+'controller_sync[1]'),
+                     var(G+'fabric_reset|sync_regs[1]'),var(G+'console|boot_loader|running~DUPLICATE'),
+                     inv(var(G+'console|wave_service|reset_pending'))))
+    combined_steering(net, reset)
+    reg='state.REGISTERS~RTM'
+    req=cap(w+'_7','i20')
+    hit_copy=cap(latched+'DUPLICATE','dry_audio.with_dsp_voice.mixer|cache_hit~10xsyn_13')
+    local=disc_input(net,A+'arm_access_size[1]~RTM_9',G+'console|wave_service|mixer_look~6xsyn')
+    blocked=cap('arm_access_size[1]~RTM_10','accept_local_voice~3')
+    wins=either(hit_copy,both(local,inv(blocked)),no_wave,both(request,last))
+    need(lut('select_mixer~1')==wins,'CPU priority')
+    idle=cap(reg+'_6DUPLICATE','i53098~1')
+    pending=cap(reg+'_7DUPLICATE','select_mixer~0')
+    no_arm=both(idle,either(request,pending),inv(both(arm,wins)))
+    no_g2=both(idle,either(req,pending),inv(both(inv(arm),wins)))
+    old=cap(reg,'i53094~6')
+    valid=cap(reg+'_5','i53094~3xsyn')
+    arm_io=inv(cap(reg+'_1','cpu|address[23]~13'))
+    g2_io=disc_input(net,A+reg+'_2',G+'console|wave_service|reduce_nor_8')
+    state=both(valid,either(both(inv(no_arm),inv(no_g2),old),
+                            both(inv(no_arm),no_g2,arm_io),both(no_arm,inv(no_g2),g2_io)))
+    need(lut('i53094~6')==state,'state')
+    start,finish,load=map(lut,['i1768~0','i1921~0','wet_audio.output_mix|effects[15][15]~0'])
+    # Retimed inverted CLEAR feedback qualifies the start of the next sample.
+    prior=cap('state.CLEAR~RTM','i53097~0')
+    waiting=cap('state.CLEAR~RTM_2','i53095~0')
+    hold=cap('state.CLEAR~RTM_4','i53095~4')
+    ack=cap('state.CLEAR~RTM_5','i53094~0xsyn')
+    reply=cap('state.IDLE~RTM','i53093~2')
+    release=disc_input(net,A+'state.IDLE~RTM_1',G+'console|wave_service|audio_muted~0')
+    done=cap('state.IDLE~RTM_7','i53095~3')
+    active=cap(reg+'_6','i53098~1')
+    transition=inv(either(both(pending,active),reply,old,both(hold,inv(done)),
+                          both(inv(done),inv(ack),either(pending,inv(active)))))
+    ready=both(release,either(prior,transition,inv(waiting),reply))
+    need(lut('i53097~0')==ready and net.signal(net.clocked(A+'state.IDLE~RTM_1',CLOCK)['d'])==inv(reset),
+         'sample release')
+    threshold=var(A+'control|phase[2]')
+    for i in range(3,27):
+        op=both if 99955900 & (1<<i) else either
+        threshold=op(var(A+f'control|phase[{i}]'+('~DUPLICATE' if i in (16,25) else '')),threshold)
+    need(either(reset,both(ready,inv(var(M+'state.IDLE')),threshold))==start,'start')
+    dsp=W+'effect|dsp|'
+    base=net.clocked(dsp+'unsupported~.comb',CLOCK,bypass=True)
+    copy=net.clocked(dsp+'unsupported~DUPLICATE.comb',CLOCK,bypass=True)
+    need(all(net.resolve(wire)==net.resolve(base[pin]) for pin,wire in copy.items() if pin!='q'),'flag')
+    program=either(*(var(W+f'effect|regs|program_words[{i}]'+('~DUPLICATE' if i in (1,3,5,6,8) else '')) for i in range(10)))
+    disc_input(net,DRY_VALID,M+'i28400~0')
+    pcm=net.signal(net.clocked(DRY_VALID,CLOCK)['d'])
+    expected=both(pcm,inv(var(W+'frame_drop')),inv(var(W+'deferred_begin~DUPLICATE')),
+                  either(inv(var(W+'frame_wet')),program),inv(var(dsp+'unsupported~.comb')))
+    need(either(reset,expected)==finish,'finish')
+    def term(index,driver,port='combout'):
+        return disc_input(net,dsp+'mdec[15]~RTM_'+index,driver,port=port)
+    clear=term('1',G+'console|wave_service|audio_muted~0xsyn')
+    drain=term('19',dsp+'phase.WAVE_WRITE','q')
+    last=term('20',dsp+'reduce_and_0')
+    wait=term('21',dsp+'Select_438~0')
+    response=term('23',W+'dsp_wave_ack~0')
+    complete=both(inv(clear),last,either(inv(wait),both(drain,response)))
+    need(net.signal(net.cell(dsp+'sample_done~RTMUX')[2]['combout'])==complete,'sample done')
+    need(load==both(inv(reset),complete,inv(var(dsp+'unsupported~DUPLICATE.comb')),
+                   inv(var(W+'output_mix|state.IDLE')),var(W+'pending~DUPLICATE')),'load')
+    copies = set()
+    for lane,bit in BITS:
+        wet,frame,accepted,mix=bank_names(lane,bit)
+        support=b.support(net.signal(net.clocked(wet,CLOCK)['ena']))
+        select=[]
+        for i in range(2,15):
+            base=A+f'access_address[{i}]'
+            suffix='~DUPLICATE' if base+'~DUPLICATE' in support else ''
+            if suffix:copies.add(base)
+            pins=net.clocked(base,CLOCK)
+            need(net.resolve(pins['ena'])[::2]==(False,(A+'i52522~0','combout')) and net.signal(pins['sclr'])==0,'address')
+            select.append(var(base+suffix) if (0x2000+lane*4)&(1<<i) else inv(var(base+suffix)))
+        enable=both(wr,state,lanes[int(bit>=5)],*select)
+        for reg,src,en,clear in ((wet,None,either(reset,enable),reset),(frame,wet,start,reset),
+                                 (accepted,frame,finish,reset),(mix,accepted,load,0)):
+            p=net.clocked(reg,CLOCK)
+            if src:need(net.resolve(p['d'])[::2]==(False,(src,'q')),'predecessor')
+            value=var(src) if src else data[bit if bit<5 else bit+3]
+            expected=mux(en,both(inv(clear),value),var(reg))
+            actual=mux(net.signal(p['ena']),both(inv(net.signal(p['sclr'])),net.signal(p['d'])),var(reg))
+            need(expected==actual,'transition '+reg)
+    need(copies == {A+f'access_address[{i}]' for i in (7,9,11,14)}, 'unexpected address aliases')
+    copies.update({A+f'control|phase[{i}]' for i in (16,25)})
+    copies.update({W+f'effect|regs|program_words[{i}]' for i in (1,3,5,6,8)})
+    copies.update({W+'deferred_begin',W+'pending',G+'console|boot_loader|running'})
+    net.replicas(copies,CLOCK)
+    return dict(verified_bank_bits=len(BITS),transitions=4*len(BITS),validated_source_replicas=sorted(copies))
+
+
+
 def disc_reader(record):
     """Keep the original design and authenticate the post-fit reader separately."""
     import json
@@ -592,7 +781,7 @@ def physical(reports):
             'path_minima_ns':{'/'.join(key):str(n) for key,n in sorted(minima.items())}}
 
 
-def reader_record(fitted_record, checkers, *, opb=False, disc=False):
+def reader_record(fitted_record, checkers, *, opb=False, disc=False, combined=False):
     """Keep the original fit revision and authenticate the post-fit reader independently."""
     from boards.de25nano.package.export_core_package import (
         encode_build_record, source_input_closure, verify_record_source_at_revision,
@@ -600,7 +789,7 @@ def reader_record(fitted_record, checkers, *, opb=False, disc=False):
     from boards.de25nano.producers.build_menu_package import require_clean_source
     from scripts.input_identity import DREAMCAST_WET_REVIEW_INPUTS, identities
 
-    need(not (opb and disc), 'ambiguous historical fit')
+    need(sum((opb, disc, combined)) <= 1, 'ambiguous historical fit')
     root = Path(__file__).resolve().parents[3]
     fitted = verify_record_source_at_revision(root, fitted_record)
     repo, revision = require_clean_source(root, pinned_inputs=(fitted['recipe'], fitted['abi_definition']))
@@ -613,14 +802,15 @@ def reader_record(fitted_record, checkers, *, opb=False, disc=False):
     else:
         # All original Quartus inputs, PFG receipts and the package manifest
         # must continue to identify the checkout that produced the hardware.
-        expected = routes.DISC_RECORD if disc else routes.OPB_RECORD if opb else SAVED_RECORD
+        expected = (routes.COMBINED_RECORD if combined else routes.DISC_RECORD if disc else
+                    routes.OPB_RECORD if opb else SAVED_RECORD)
         need(hashlib.sha256(fitted_record).hexdigest() == expected,
              'unknown historical disc record' if disc else
              'unknown historical OPB record' if opb else 'unknown historical area-fit record')
         current = source_input_closure(root, fitted['source_roots'], policy=fitted['parameters']['source_closure_policy'])
         previous = fitted['source_inputs']
         changes = {p for p in current.keys() | previous.keys() if current.get(p) != previous.get(p)}
-        allowed = readers.keys() if disc else readers.keys() | DREAMCAST_WET_REVIEW_INPUTS | {'scripts/input_identity.py'}
+        allowed = readers.keys() if disc or combined else readers.keys() | DREAMCAST_WET_REVIEW_INPUTS | {'scripts/input_identity.py'}
         need(changes <= allowed,
              'historical fit has changes outside its post-fit checkers')
         selected = dict(fitted, revision=revision, source_inputs=current)
@@ -646,7 +836,8 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     reports = output/'reports'
     here = Path(__file__).parent
     opb = routes.opb_fit(fitted)
-    if opb:
+    combined = routes.combined_fit(fitted)
+    if opb or combined:
         tcl = here/'wet-routes.tcl'
         sta_command = routes.command(tool, copied/project, reports, fit=fitted)
         sources, files = OPB_SOURCES, {*routes.REPORTS, 'controls.tsv'}
@@ -665,8 +856,11 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
         checkers.extend([here/'wet_reset.py', here/'wet_wave_cdc.py', here/'wet-pvr-folded.tcl',
                          here/'wet_pvr_folded_physical.py', here/'wet_pvr_folded_function.py',
                          here/'wet_pvr_folded_startup.py'])
+    if combined:
+        checkers.extend([here/'signoff.tcl', here/'wet_reset.py', here/'wet-reset.tcl',
+                         here/'wet_wave_cdc.py', here/'wet_wave_cdc.tcl'])
     record = directory.parent/'build-inputs.json'
-    reviewed = reader_record(record.read_bytes(), checkers, opb=opb)
+    reviewed = reader_record(record.read_bytes(), checkers, opb=opb, combined=combined)
     need(binding_for(copied) == fitted, "different native AICA query inputs")
     if collect:
         output.mkdir()
@@ -693,7 +887,9 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     need(vo.is_file() and not vo.is_symlink(), "missing final simulation export")
     net = Netlist(vo,model,primitives)
     try:
-        if opb:
+        if combined:
+            proof = routes.inspect(reports, fit=fitted, net=net)
+        elif opb:
             from boards.de25nano.dreamcast import wet_audio_cdc_topology
 
             proof = routes.inspect(reports, fit=fitted, net=net)
@@ -715,10 +911,10 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     raw_drc = directory/project/routes.NATIVE_DRC
     drc = raw_drc.read_text()
     _, advisory = routes.split_flp_rows(drc)
-    if not opb:
+    if not (opb or combined):
         proof['tension'] = tension_timing(reports, drc)
     proof['reader'] = {'revision':json.loads(reviewed)['revision'], 'record_sha256':reader_digest}
-    layout = 'opb-retimed-controls' if opb else 'retimed-frame-bit-1-0'
+    layout = 'combined-city-controls' if combined else 'opb-retimed-controls' if opb else 'retimed-frame-bit-1-0'
     actual = {'policy':routes.POLICY,'layout':layout,'bindings':fitted,
               'inputs':{p.name:routes.sha(p) for p in [*checkers,tool,Path(eda_command[0]),model,primitives,raw_drc]},
               'reports':hashes,'commands':[sta_command,eda_command],'export':identity,'diagnostics':diagnostics,

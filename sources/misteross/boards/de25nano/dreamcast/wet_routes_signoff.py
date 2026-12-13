@@ -173,7 +173,7 @@ def input_role(cone, root, family, copies, *, city=False, road=False):
     copies.add(root)
 
 
-def inspect_copies(path, required, *, road=False):
+def inspect_copies(path, required, *, road=False, combined_net=None):
     """Prove each used literal copy has the same physical FF drivers and polarities."""
     cells, inputs = {}, defaultdict(dict)
     with path.open(newline="") as stream:
@@ -209,6 +209,12 @@ def inspect_copies(path, required, *, road=False):
             return values
 
         original, clone = by_function(role), by_function(role + COPY)
+        if combined_net is not None and role in COMBINED_UNUSED_ENA:
+            # CMP lists an unconnected ENA only on the original. Require
+            # literal high enables on both FFs in the final vendor export.
+            need(original.pop(("ENA", ""), None) == ("0", "0", "0", "", "", "", "") and
+                 all(combined_net.clocked(n, HOLLY_PLL+"~O_OUT_CLK1")["ena"] == "vcc"
+                     for n in (role, role+COPY)), "combined mixer replica enable differs")
         need(original == clone, "mixer FF replica has different physical inputs")
         if role == CITY_DATA or road:
             # Even a matched pair must not silently lose a reset or enable.
@@ -307,6 +313,17 @@ def disc_inputs(wet, frame, accepted, index):
     need(A + "state.REGISTERS~RTM" in wet, "retimed MMIO state missing")
 
 
+COMBINED_UNUSED_ENA = {A+"control|phase[16]", A+"control|phase[25]", W+"deferred_begin"}
+COMBINED_COPIES = ({A+f"access_address[{i}]" for i in (7,9,11,14)} |
+                   {A+f"control|phase[{i}]" for i in (16,25)} |
+                   {W+f"effect|regs|program_words[{i}]" for i in (1,3,5,6,8)} | {W+"deferred_begin"})
+COMBINED_MIXER = {
+    "register-cones.tsv": "ce08ba4032a9e9b442fc16a31b629dfe2db7f591dd949f628f79c7288fc8ec75",
+    "mixer-cmp.tsv": "d3c7f011b20544bc857d9f8d3f12d03f67f18c291dc934f876644eb2b066bbb9",
+    "controls.tsv": "11ecaf4995dc4c012dc97aa506572b0de8da202041e8bf410d3c4fe7c4129aa9",
+}
+
+
 def inspect(directory, *, fit=None, net=None):
     """Verify three banks and their timings, plus the City output stages if selected."""
     inv = list(tsv(directory/"register-inventory.tsv", ["role", "register", "clocks"]))
@@ -325,26 +342,33 @@ def inspect(directory, *, fit=None, net=None):
     city, road = record is not None, record == ROAD_RECORD
     opb = opb_fit(fit)
     disc = record == DISC_RECORD
-    if opb:
-        need(net is not None, "OPB mixer needs a fitted functional export")
-    if opb or disc:
-        pins = DISC_MIXER if disc else {"register-cones.tsv": OPB_CONES, "mixer-cmp.tsv": OPB_CMP}
+    combined = combined_fit(fit)
+    if opb or combined:
+        need(net is not None, "retimed mixer needs a fitted functional export")
+    if opb or disc or combined:
+        pins = COMBINED_MIXER if combined else DISC_MIXER if disc else {"register-cones.tsv": OPB_CONES, "mixer-cmp.tsv": OPB_CMP}
         for name, expected in pins.items():
             lines = sorted((directory / name).read_bytes().splitlines())
             need(hashlib.sha256(b"\n".join(lines)).hexdigest() == expected, "changed retimed mixer " + name)
-    if city or opb:
-        controls = city_controls(directory / "controls.tsv", road=road or opb or disc)
+    if city or opb or combined:
+        controls = city_controls(directory / "controls.tsv", road=road or opb or disc or combined)
         pairs["accepted_to_mix"] = {(src, dst) for src, sinks in controls.items() for dst in sinks}
     copies = set(OPB_COPIES) if opb else set()
     for lane in range(16):
         for bit in range(9):
             ending = f"[{lane}][{bit}]"
             w, f, a = (W+r+ending for r in ROLES)
-            output = controls[a] if city or opb else {W + "output_mix|controls" + ending}
+            output = controls[a] if city or opb or combined else {W + "output_mix|controls" + ending}
             need(cone[w,"to"] == {f} and cone[f,"to"] == {a} and cone[a,"to"] == output, "route has a functional bypass or wrong lane")
             for name, previous in ((f,w),(a,f)):
                 need({peer for peer in cone[name,"from"] if peer.startswith(tuple(W+role for role in ROLES))} == {previous},
                      "snapshot is driven by another epoch or lane")
+            pairs["mmio_to_frame"].add((w,f))
+            pairs["frame_to_accepted"].add((f,a))
+            if combined:
+                # The transition proof below resolves each split input and
+                # feedback equation directly in the final functional netlist.
+                continue
             source_data = f"{A}data[{bit if bit<5 else bit+3}]"
             byte = f"{A}lanes[{int(bit >= 5)}]"
             if disc:
@@ -359,13 +383,14 @@ def inspect(directory, *, fit=None, net=None):
             input_role(cone[f, "from"], IDLE, IDLE, copies, road=road)
             if not disc:
                 need(A+"state.REGISTERS" in cone[w,"from"], "MMIO capture state missing")
-            pairs["mmio_to_frame"].add((w,f))
-            pairs["frame_to_accepted"].add((f,a))
 
     if city:
         expected = {IDLE} if disc else ROAD_DRIVERS.keys() if road else CITY_COPIES
         need(copies == expected, "unexpected City mixer replica inventory")
-    physical_copies = inspect_copies(directory / "mixer-cmp.tsv", copies, road=road)
+    if combined:
+        copies = COMBINED_COPIES
+    physical_copies = inspect_copies(directory / "mixer-cmp.tsv", copies, road=road,
+                                     combined_net=net if combined else None)
     timings = set()
     minima = {}
     for corner,role,kind,src,dst,fc,tc,s in tsv(directory/"paths.tsv",
@@ -383,6 +408,9 @@ def inspect(directory, *, fit=None, net=None):
     proof = dict(three_route_register_banks_bits=144, exact_route_output_mappings=432,
                 validated_source_replicas=physical_copies, timing_rows=len(timings),
                 path_minima_ns={"/".join(k):str(v) for k,v in sorted(minima.items())})
+    if combined:
+        from boards.de25nano.dreamcast import wet_area_routes
+        proof["transitions"] = wet_area_routes.area_transitions(net)
     if opb:
         from boards.de25nano.dreamcast import wet_area_routes
         proof["transitions"] = wet_area_routes.check_function(net, opb=True)
@@ -391,7 +419,9 @@ def inspect(directory, *, fit=None, net=None):
 
 def command(tool, project, reports, *, fit=None):
     layout = {CITY_RECORD: "city", ROAD_RECORD: "road", DISC_RECORD: "disc"}.get(city_record(fit))
-    if opb_fit(fit):
+    if combined_fit(fit):
+        layout = "combined"
+    elif opb_fit(fit):
         layout = "opb"
     return [str(tool), "-t", str(D / "wet-routes.tcl"), str(project), str(reports),
             *([layout] if layout else [])]
@@ -426,7 +456,7 @@ def collect(directory, project_copy, output, tool, bindings):
     project = project_copy / "combined/hps/project"
     native = directory / "combined/hps/project" / NATIVE_DRC
     before = bindings(directory)
-    if area_fit(before) or opb_fit(before):
+    if area_fit(before) or opb_fit(before) or combined_fit(before):
         from boards.de25nano.dreamcast import wet_area_routes
         return wet_area_routes.receipt(directory,project_copy,output,tool,before,bindings,collect=True)
     output.mkdir()
@@ -451,7 +481,7 @@ def collect(directory, project_copy, output, tool, bindings):
 def verify(directory, project_copy, output, tool, bindings):
     directory, project_copy, output, tool = map(Path, (directory, project_copy, output, tool))
     fitted = bindings(directory)
-    if area_fit(fitted) or opb_fit(fitted):
+    if area_fit(fitted) or opb_fit(fitted) or combined_fit(fitted):
         from boards.de25nano.dreamcast import wet_area_routes
         return wet_area_routes.receipt(directory,project_copy,output,tool,fitted,bindings,collect=False)
     project = project_copy / "combined/hps/project"
