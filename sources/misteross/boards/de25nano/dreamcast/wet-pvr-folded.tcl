@@ -312,7 +312,7 @@ proc city_cones {stream selected aps} {
     flush $stream
 }
 proc city_routes {directory selected aps} {
-    if {[llength [lsort -unique $selected]]!=($::disc ? 55 : ($::opb ? 48 : ($::road ? 47 : 60)))} {error "missing or duplicate City route group"}
+    if {[llength [lsort -unique $selected]]!=($::combined ? 38 : ($::disc ? 55 : ($::opb ? 48 : ($::road ? 47 : 60))))} {error "missing or duplicate City route group"}
     set stream [open [file join $directory routes.tsv] {WRONLY CREAT EXCL}]
     city_cones $stream $selected $aps
     foreach_in_collection corner [get_available_operating_conditions] {
