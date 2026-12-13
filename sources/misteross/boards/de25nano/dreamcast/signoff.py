@@ -1108,6 +1108,12 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
     if combined:
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks
         require(wet and not (road or opb or disc) and city_links is not None, 'missing combined bus proof')
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import inventory
+        low = CombinedLinks.banks[0]
+        rows = (reports / 'pvr-tension.tsv').read_text().splitlines()
+        require(low in aliases and inventory(line for line in rows if line.split('\t')[1:2]==[low])==
+                (16, '952257eedfd40ce8cfb5cd04a449006d1f28567025900996656765159ceb524b'),
+                'changed renderer low bank setup or hold coverage')
         issue_pairs = CombinedLinks.pairs_for_fit()[16:21]
     elif road or opb or disc:
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import RoadLinks, DiscLinks

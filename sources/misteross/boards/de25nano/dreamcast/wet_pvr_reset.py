@@ -442,14 +442,20 @@ def _folded_receipt(directory, project_copy, output, tool, selected, *, has_rece
         function = wet_pvr_folded_function.inspect_city(
             vo,atoms,primitives,physical,sinks,groups,edges,road=road,opb=opb,disc=disc,combined=combined,
             fitter=directory/PROJECT/'output_files/golden_top.fit.rpt' if disc or combined else None)
-        expected = ((38,7,8,8) if combined else (55,7,8,3) if disc else (48,15,8,2) if opb else (47,11,9,8) if road else (60,17,7,8))
+        expected = ((33,2,6,3) if combined else (55,7,8,3) if disc else (48,15,8,2) if opb else (47,11,9,8) if road else (60,17,7,8))
         need(set(function['placement'])==set(physical['routes']['endpoints']) and
              function['routes']==dict(zip(('registers','g2_receivers','snoop_replicas','sq_inputs'),expected)),
              'City placement, clock and physical route reviews disagree')
         logic = function['connections']
         roles = physical['connections']['registers']
         if combined:
-            need(set(logic['decodes']+logic['banks'])<=set(roles) and len(roles)==30,
+            c = wet_pvr_folded_physical.CombinedLinks
+            paired = {reg for pair in c.pairs_for_fit() for reg in pair}
+            # Bank zero has only common PVR paths. verify_pvr_tension binds
+            # its four corners, and verify_pvr_mux_cones checks all grants.
+            need(logic['decodes']==list(c.decodes) and logic['banks']==list(c.banks) and
+                 set(roles)==paired and len(roles)==30 and
+                 set(c.decodes+c.banks)-paired=={c.banks[0]},
                  'combined mux logic and physical paths disagree')
         elif road or opb or disc:
             need(roles==logic['registers'] and logic['reply_bits']==32 and logic['trace_index_bits']==8,

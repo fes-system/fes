@@ -701,7 +701,7 @@ def _inputs(directory, project_copy, tool):
     return copy/project,Path(tool).resolve(strict=True),path,profile,expected
 
 
-def _inventory(*, combined=False):
+def _inventory():
     return ''.join('\t'.join(arc) + '\n' for arc in expected_arcs())
 
 
@@ -709,7 +709,7 @@ def _receipt(output, build, tool, profile, constraint, bindings):
     reports=output/'reports'
     from boards.de25nano.dreamcast.wet_routes_signoff import combined_fit
     combined=combined_fit(bindings)
-    need((output/'expected-arcs.tsv').read_text()==_inventory(combined=combined),'fitted wave CDC query inventory changed')
+    need((output/'expected-arcs.tsv').read_text()==_inventory(),'fitted wave CDC query inventory changed')
     need(isinstance(bindings,dict) and bool(bindings),'missing independent enclosing fit bindings')
     from boards.de25nano.dreamcast.wet_routes_signoff import area_fit, opb_fit, city_record, CITY_RECORD, ROAD_RECORD, DISC_RECORD
     opb=opb_fit(bindings)
@@ -742,7 +742,7 @@ def collect(directory, project_copy, output, tool, bindings):
     inventory=output/'expected-arcs.tsv'
     from boards.de25nano.dreamcast.wet_routes_signoff import combined_fit
     combined=combined_fit(bound)
-    inventory.write_text(_inventory(combined=combined))
+    inventory.write_text(_inventory())
     identity=(sha(tool),sha(TCL),sha(build),sha(inventory))
     from boards.de25nano.dreamcast.wet_routes_signoff import opb_fit, city_record, CITY_RECORD, ROAD_RECORD
     command=[str(tool),'-t',str(TCL),str(project),str(output/'reports'),str(inventory)]

@@ -66,20 +66,21 @@ class WetRouteSignoff(unittest.TestCase):
         with self.assertRaisesRegex(BuildError, 'bit totals'):
             signoff.reconcile_m20ks({'x': ([a], 1024, 1), 'y': ([b], 256, 1)}, physical, warnings)
 
-    def test_combined_bus_needs_both_address_decodes_and_all_renderer_grants(self):
+    def test_combined_bus_needs_address_decode_and_all_renderer_grants(self):
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks as c
         pairs = c.pairs_for_fit()
-        self.assertEqual(len(set(pairs)), 30)
-        self.assertTrue(all(any(z == n for _, z in pairs) for n in c.decodes + c.banks))
+        self.assertEqual(len(set(pairs)), 28)
+        self.assertEqual((len(c.decodes), len(c.banks)), (1, 4))
+        self.assertTrue(all(any(n in pair for pair in pairs) for n in c.decodes + c.banks[1:]))
         clients = {signoff.PVR_MACHINE+'renderer.select_'+name
                    for name in ('direct', 'port', 'scene', 'texture', 'writer')}
         grants = {name: clients for name in c.banks}
         bus = [[str(i), z, '-to', 'setup', a, z, '0', 'clock', 'clock']
-               for i, (a, z) in enumerate((pairs[:25]*3)[:72])]
-        links = dict(controller=c.ready, paths=720, pairs=30, async_loads=0, bus=bus)
-        self.assertEqual(len(signoff.city_bus_timings(links, grants, combined=True)), 72)
-        for bad in (links | {'paths':719}, links | {'bus':bus[:-1]},
-                    links | {'bus':[bus[0]]*72}, links | {'async_loads':1}):
+               for i, (a, z) in enumerate((pairs[:21]*3)[:62])]
+        links = dict(controller=c.ready, paths=696, pairs=28, async_loads=0, bus=bus)
+        self.assertEqual(len(signoff.city_bus_timings(links, grants, combined=True)), 62)
+        for bad in (links | {'paths':695}, links | {'bus':bus[:-1]},
+                    links | {'bus':[bus[0]]*62}, links | {'async_loads':1}):
             with self.assertRaises(BuildError):
                 signoff.city_bus_timings(bad, grants, combined=True)
         for bad in (grants | {c.decodes[0]:clients}, grants | {c.banks[0]:set()}):
@@ -112,37 +113,27 @@ class WetRouteSignoff(unittest.TestCase):
                 self.assertFalse(w.combined_fit(fit | {"fit": fit["fit"] | changes}))
             self.assertFalse(w.combined_fit(fit | {"city_compiled_sha256": {"sampler": "changed"}}))
 
-    def test_combined_missing_enable_requires_both_literal_high_export_pins(self):
+    def test_combined_missing_enable_rejected_even_with_matching_export(self):
         class Export:
-            def __init__(self, low=None):
-                self.low = low
+            def replicas(self, roles, clock):
+                return None
 
-            def clocked(self, name, clock):
-                return {"ena": "gnd" if self.low == name else "vcc"}
-
-        role = w.W+"deferred_begin"
-        original, clone = role, role+w.COPY
+        role = w.A+"data[8]"
+        clone = role+w.COPY
         with TemporaryDirectory() as tmp:
             path = Path(tmp)/"mixer-cmp.tsv"
-            rows = cmp_rows({role}).splitlines()
-            rows = [r for r in rows if not ("\tENA\t" in r and clone in r)]
-            path.write_text("\n".join(rows)+"\n")
-            with self.assertRaisesRegex(ValueError, "enable differs"):
-                w.inspect_copies(path, {role}, combined_net=Export())
-            rows[3] = "\t".join(rows[3].split("\t")[:9]+[""]*4)
-            path.write_text("\n".join(rows)+"\n")
+            path.write_text(cmp_rows({role}).replace(role+"~comb", w.A+"i52812~69xsyn").replace(role+"~ena", w.A+"arm_owner~0"))
             self.assertEqual(w.inspect_copies(path, {role}, combined_net=Export()), [clone])
-            for bad in (original, clone):
-                with self.assertRaisesRegex(ValueError, "enable differs"):
-                    w.inspect_copies(path, {role}, combined_net=Export(bad))
+            rows = [r for r in path.read_text().splitlines() if not ("\tENA\t" in r and clone in r)]
+            path.write_text("\n".join(rows)+"\n")
             with self.assertRaisesRegex(ValueError, "different physical inputs"):
-                w.inspect_copies(path, {role})
+                w.inspect_copies(path, {role}, combined_net=Export())
 
     def test_combined_sampler_lerp_dsp_channels(self):
         header = ['Name', 'Mode', 'Register Usage'] + [''] * 23
         header[5:10] = ['AX/CoefSelA', 'AY/ScanIn', 'AZ', 'BX/CoefSelB', 'BY/ScanIn']
         header[25] = 'Output Register'
-        rows = [[f'other_{n}'] + [''] * 25 for n in range(109)]
+        rows = [[f'other_{n}'] + [''] * 25 for n in range(110)]
         for axis in ('filter_sum', 'vertical_sum'):
             for lane in range(4):
                 signal = signoff.SAMPLER + f'{axis}[{lane}][5..12]'

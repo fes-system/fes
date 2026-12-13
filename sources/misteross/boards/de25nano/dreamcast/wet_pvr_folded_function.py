@@ -1129,7 +1129,7 @@ def road_link_logic(net, physical, *, opb=False):
 
 
 def combined_link_logic(net):
-    """Distinguish the two G2 write decodes from the four renderer bank receivers."""
+    """Distinguish the G2 write decode from the four renderer bank receivers."""
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks as c
     b = net.b
     var,both,inv = b.var,b.both,b.invert
