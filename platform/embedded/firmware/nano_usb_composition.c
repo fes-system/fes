@@ -76,8 +76,10 @@ static inline __attribute__((always_inline)) int shared_sd_retained_ok(const str
 {
     if (!(released & FES_NANO_COLD_SD_RESET)) return 1;
 #if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
+    /* fes_nano_sd_gate blocks partner calls while active && !prepared;
+     * SD_PREPARE/SD_STOP itself still traverses usb_gate before completion. */
     return s && s->sd && s->sd->initialized && !s->sd->failed &&
-        !s->sd->allow_dma && s->sd->active && s->sd->prepared;
+        !s->sd->allow_dma && s->sd->active;
 #else
     (void)s;
     return 0;

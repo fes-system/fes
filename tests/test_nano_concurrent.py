@@ -124,8 +124,11 @@ int main(void) {
     int rc = fes_nano_bridges_observe(&t.bridges, &snap);
 #if FES_NANO_SD_SHARED
     assert(rc == 0 && snap.masters_contained == 1);
-    t.platform.active = 1; t.platform.prepared = 1;
+    t.platform.active = 1; t.platform.prepared = 0;
     uint32_t released = 0;
+    assert(t.cold.devices.snapshot(t.cold.devices.context, &released) == 1);
+    assert(released == FES_NANO_COLD_SD_RESET);
+    t.platform.prepared = 1;
     assert(t.cold.devices.snapshot(t.cold.devices.context, &released) == 1);
     assert(released == FES_NANO_COLD_SD_RESET);
     t.platform.allow_dma = 1;
