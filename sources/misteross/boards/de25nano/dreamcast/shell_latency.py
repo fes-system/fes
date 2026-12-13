@@ -32,7 +32,21 @@ STAGE = r"altera_avalon_st_pipeline_stage_\w+"
 # Platform Designer names a generated module after its parameters, so the
 # latency-0 names are not known until the first generation. That generation
 # stops in managed.hps_read_fifo_storage and prints the table to record here.
-HPS_READ_FIFO_SOURCE_HASHES = {}
+# Recorded from the first latency-0 generation (Quartus Pro 26.3 build 114).
+# The wrapper, the AXI slave interface and the FIFO are byte-identical to the
+# latency-4 sources that managed.HPS_READ_FIFO_SOURCE_HASHES pins. Only the
+# interconnect is regenerated: it has no pipeline stage and binds the same
+# interface module.
+HPS_READ_FIFO_SOURCE_HASHES = {
+    "qsys_top/altera_merlin_axi_slave_ni_19135/synth/qsys_top_altera_merlin_axi_slave_ni_altera_avalon_sc_fifo_19135_tk4g2fi.v":
+        "7110bef3c734a17f5e3e7fadd79b03f71eb66a50f9793aee295389b602633818",
+    "qsys_top/altera_merlin_axi_slave_ni_19135/synth/qsys_top_altera_merlin_axi_slave_ni_19135_s2jsurq.sv":
+        "a083fd14d1933b7bc38c51b29d0a491a87430e0bfb1a5670d81ad5d9dd20edb7",
+    "qsys_top/altera_mm_interconnect_1920/synth/qsys_top_altera_mm_interconnect_1920_au52jxq.v":
+        "3482d9e660db1cbed5132bf735ce20d85ca1cbdf1c5800d11836d8fe5e1777d0",
+    "qsys_top/altera_avalon_sc_fifo_1932/synth/qsys_top_altera_avalon_sc_fifo_1932_22gxxgi.v":
+        "c564a429fc05dd521d9000ba7c696247266d952ab33103849f7e95dbc38b9881",
+}
 
 
 def selected(receipt):
