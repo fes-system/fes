@@ -1622,8 +1622,8 @@ def build(args, scanout, archive, output):
             if not args.package:
                 return
             if lean_telemetry:
-                # Only the retained 97ea003fe fit has a reviewed record.
-                # A fresh compile cannot inherit its placement or admission.
+                # The fitted reviews name the removed capture registers as
+                # witnesses. Stop before them instead of collecting a partial proof.
                 raise ValueError("lean telemetry fit met timing but has no fitted review: "
                                  "no signoff or package; retained timing.json")
             if not jtag_loader:
@@ -1658,8 +1658,9 @@ def build(args, scanout, archive, output):
 def package_manifest(record, payload, *, wip, live_video, timing=None):
     fields = json.loads(record)
     wet = signoff.record_wet_profile(fields)
-    combined = wet and signoff.require_wet_admission(fields, timing, payload, wip=wip, live_video=live_video)
-    if dreamcast.LEAN_TELEMETRY_KEY in fields["parameters"] and combined is not True:
+    if wet:
+        signoff.require_wet_admission(fields, timing, payload, wip=wip, live_video=live_video)
+    if dreamcast.LEAN_TELEMETRY_KEY in fields["parameters"]:
         raise ValueError("lean telemetry records cannot export a package")
     if dreamcast.aica_live_trace.RECORD_KEYS & fields["parameters"].keys():
         raise ValueError("AICA live trace diagnostic records cannot export a package")
