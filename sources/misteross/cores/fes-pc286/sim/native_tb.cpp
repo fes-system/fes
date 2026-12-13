@@ -1980,6 +1980,11 @@ void SignedMultiplyDivide(Vfes_286 &dut) {
         {false,true, true, false,0x8000,0,0xffff,0x8000,0},
         {true, false,false,false,0xfff9,0x3333,2,0xfffd,0x3333}, // -7 / 2 gives -3 and -1
         {true, false,false,false,0x0080,0x3333,0xff,0x0080,0x3333}, // +128 / -1 gives -128
+        {true, false,false,false,0x81c1,0x3333,0x7c,0xc180,0x3333}, // Harris F6.7 case 952
+        {true, false,false,false,0x8c60,0x3333,0x67,0xe080,0x3333}, // Harris F6.7 case 1085
+        {true, false,false,false,0x63b9,0x3333,0xb9,0x3980,0x3333}, // Harris F6.7 case 4297
+        {true, false,false,true, 0x81c1,0x3333,0x7b,0x81c1,0x3333}, // adjacent overflow still faults
+        {true, false,false,true, 0x8001,0x3333,0x7f,0x8001,0x3333}, // remainder correction rejects 80h
         {true, false,false,true, 0xff80,0x3333,0xff,0xff80,0x3333}, // -128 / -1 faults
         {true, true, false,false,0xfff9,0xffff,0xfffe,3,0xffff}, // -7 / -2 gives +3 and -1
         {true, true, false,false,0x8000,0xffff,1,0x8000,0},
