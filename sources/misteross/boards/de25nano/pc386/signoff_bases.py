@@ -8,7 +8,7 @@ in pc386's source closure only.
 """
 import re
 
-from boards.de25nano.scanout.machine_findings import S, E, MACHINE, nodes, crossing, advisory
+from boards.de25nano.scanout.machine_findings import S, E, MACHINE, PIXEL, nodes, crossing, advisory
 
 # A fitter copy of a register keeps its name with a suffix. The recorded fits'
 # reports and timing.tsv files spell it ~DUPLICATE, or ~_Duplicate with no
@@ -56,6 +56,10 @@ SOURCES = {
     'cores/fes-pc386/rtl/pc386_audio.sv': '3e3d1f4f7e872b9c8e99356099ed110f7040928c32c5ba91a981276cc2a4993a',
     'boards/de25nano/pc386/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
+    'boards/de25nano/scanout/fes_de25_min_scanout.v':
+        '4d08cf3517e291639df4c4a1744bf3bc518a05bfe5f6b211dc0d36a3507e1f06',
+    'boards/de25nano/scanout/clocks_min.sdc':
+        '4498ad7f507ae05a601dba960d798ff95f5b3e00df947d3dd19f56e0416a0dd8',
 }
 
 
@@ -267,6 +271,26 @@ WINDOW_FAULT = ('Machine to peripheral: the fault record (port bits and reason).
                 'fault_request_sync[1] differs from fault_request_seen, at least two clk_sys clocks (20 ns) after '
                 'the request reaches stage 0. The bundle paths are bounded to 10 ns or one machine period '
                 'rounded down, whichever is shorter.')
+MIN_SCANOUT_MEM = E + re.escape('display|memory|')
+MIN_SCANOUT_SDC = (
+    'set fes_de25_min_scanout_base {soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory}',
+    'source [file join [file dirname [info script]] clocks.sdc]',
+)
+MIN_SCANOUT_GRAY = ('Dual-clock M20K pixel FIFO pointer crossing in fes_de25_min_scanout.v (clk_sys 100 MHz <-> '
+                    'pixel_clk 74.25 MHz): 10-bit Gray-coded write/read pointers change at most one bit per '
+                    'source clock and cross two-stage synchronisers (wr_gray_sync0/1, rd_gray_sync0/1). '
+                    'clocks_min.sdc cuts launch->stage0 D and bounds total net_delay, data_delay and max_skew '
+                    'within 8.000 ns (under one 9.9 ns 100 MHz clock).')
+MIN_SCANOUT_CROP = ('Sys to pixel held crop control in fes_de25_min_scanout.v: arm_crop_sys is captured only on '
+                    'the clk_sys frame-arm edge that flips frame_arm_toggle_sys, held steady across the '
+                    'frame-arm toggle round trip, and sampled into armed_crop_pix two pixel clocks after '
+                    'frame_arm_sync reaches stage 2 (before active raster starts). clocks_min.sdc bounds net, '
+                    'data, skew and max delay to 9.500 ns.')
+MIN_SCANOUT_FAULT = ('Pixel to sys held fault-coordinate metadata in fes_de25_min_scanout.v: fault_h_pix, '
+                     'fault_v_pix and fault_lane_pix are latched on the first underflow in pixel_clk and stay '
+                     'constant while the sticky fault flag is held across the frame_end_toggle_pix synchroniser; '
+                     'clk_sys captures *_cap only after frame_end_sync completes two-stage synchronisation. '
+                     'clocks_min.sdc bounds net, data, skew and max delay to 9.500 ns.')
 BIU_RESET = ('fes_i386_cpu\'s BIU reset, a machine-clock register: it drives synchronous clears, and the '
              'synthesis netlist also uses it in clock enables (fetch prediction). It is not an '
              'asynchronous reset; its paths are timed in the machine clock. In the post-fit atom database '
@@ -338,6 +362,36 @@ BASES = (
         '(?:' + S + r'[^|]+|' + E + r'window\|port[0-2]\|command_[a-z]+_rtl_\d+|' + E + r'arbiter\|unpack[12]\|[^ ]+|'
         + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|cmd_fifo|') + r'[^ ]+)(?:\|[^ ]+)?'), RAM),
     advisory('FLP-10000', 'f2sdram-write-rsp-fifo', 3, nodes(F2SDRAM_WRITE_RSP_FIFO), FLP_486DX_CACHE_AREA),
+    {'rule': 'CDC-50008', 'name': 'min-scanout-wr-gray', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_GRAY,
+     'match': {0: nodes(MIN_SCANOUT_MEM + r'wr_gray_sys\[\*\]'),
+               1: nodes(MIN_SCANOUT_MEM + r'wr_gray_sync0\[\*\]'),
+               2: re.escape(SYS), 3: re.escape(PIXEL), 4: '2'}},
+    {'rule': 'CDC-50008', 'name': 'min-scanout-rd-gray', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_GRAY,
+     'match': {0: nodes(MIN_SCANOUT_MEM + r'rd_gray_pix\[\*\]'),
+               1: nodes(MIN_SCANOUT_MEM + r'rd_gray_sync0\[\*\]'),
+               2: re.escape(PIXEL), 3: re.escape(SYS), 4: '2'}},
+    {'rule': 'CDC-50102', 'name': 'min-scanout-arm-crop', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_CROP,
+     'match': {0: nodes(MIN_SCANOUT_MEM + 'arm_crop_sys'),
+               1: nodes(MIN_SCANOUT_MEM + 'armed_crop_pix'),
+               2: re.escape(SYS), 3: re.escape(PIXEL)}},
+    {'rule': 'CDC-50102', 'name': 'min-scanout-fault-h', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_FAULT,
+     'match': {0: nodes(MIN_SCANOUT_MEM + r'fault_h_pix\[\*\]'),
+               1: nodes(MIN_SCANOUT_MEM + r'fault_h_cap\[\*\]'),
+               2: re.escape(PIXEL), 3: re.escape(SYS)}},
+    {'rule': 'CDC-50102', 'name': 'min-scanout-fault-lane', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_FAULT,
+     'match': {0: nodes(MIN_SCANOUT_MEM + r'fault_lane_pix\[\*\]'),
+               1: nodes(MIN_SCANOUT_MEM + r'fault_lane_cap\[\*\]'),
+               2: re.escape(PIXEL), 3: re.escape(SYS)}},
+    {'rule': 'CDC-50102', 'name': 'min-scanout-fault-v', 'count': 1, 'sdc': MIN_SCANOUT_SDC,
+     'qualifier': MIN_SCANOUT_FAULT,
+     'match': {0: nodes(MIN_SCANOUT_MEM + r'fault_v_pix\[\*\]'),
+               1: nodes(MIN_SCANOUT_MEM + r'fault_v_cap\[\*\]'),
+               2: re.escape(PIXEL), 3: re.escape(SYS)}},
     CPU_CONTROL_TENSION,
     RETIMED_CONTROL_TENSION,
 )

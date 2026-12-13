@@ -968,6 +968,18 @@ class MachineFindingsTests(unittest.TestCase):
                     launches.append(entry['source'] + '~DUPLICATE')
                 captures = (entry.get('sinks') or entry.get('sink') or entry['head']).split()
                 entries.setdefault(entry['label'], []).append((launches, captures))
+        min_text = (ROOT / 'boards/de25nano/scanout/clocks_min.sdc').read_text()
+        for names, listing, body in re.findall(r'^foreach \{([^}]*)\} \{\n(.*?)\n\} \{\n(.*?)\n\}$', min_text, re.M | re.S):
+            names = names.split()
+            if not {'src', 'dst'} <= set(names):
+                continue
+            tokens = re.findall(r'\{([^}]*)\}|(\S+)', listing)
+            tokens = [braced or bare for braced, bare in tokens]
+            for i in range(0, len(tokens), len(names)):
+                entry = dict(zip(names, tokens[i:i + len(names)]))
+                launches = ['display|memory|' + p for p in entry['src'].split()]
+                captures = ['display|memory|' + p for p in entry['dst'].split()]
+                entries.setdefault(entry['label'], []).append((launches, captures))
         launch = re.search(r'set launches \[get_registers "\$\{base\}\|(system\|reset)"\]', text).group(1)
         head = re.search(r'"\$\{base\}\|(system\|machine_pixel_reset_sync\[0\])\|d"', text).group(1)
         entries['pixel_reset'] = [([launch], [head])]
@@ -982,10 +994,19 @@ class MachineFindingsTests(unittest.TestCase):
                     '[3]~_Duplicate', '[3]~_Duplicate_1', '[3]~DUPLICATE~_Duplicate1', '_q', '[3]_q']
         corpus = [stem + suffix for stem in sorted(stems) for suffix in suffixes]
         bases = [b for b in TABLE.BASES if b['rule'].startswith('CDC-') and b['sdc']]
-        self.assertEqual(len(bases), 11)
+        self.assertEqual(len(bases), 17)
+        min_labels = {
+            'min-scanout-wr-gray': ['wr_gray'],
+            'min-scanout-rd-gray': ['rd_gray'],
+            'min-scanout-arm-crop': ['arm_crop'],
+            'min-scanout-fault-h': ['frame_end_meta'],
+            'min-scanout-fault-lane': ['frame_end_meta'],
+            'min-scanout-fault-v': ['frame_end_meta'],
+        }
         for basis in bases:
-            quoted = [label for line in basis['sdc'] if not line.lstrip().startswith('if ')
-                      for label in re.findall(r'^\s*(\w+) \{', line)]
+            quoted = min_labels.get(basis['name']) or [
+                label for line in basis['sdc'] if not line.lstrip().startswith('if ')
+                for label in re.findall(r'^\s*(\w+) \{', line)]
             if basis['name'] == 'pixel-reset':
                 quoted = ['pixel_reset']
             # Each quoted label names one entry (the GP blocks reuse theirs, but no basis quotes them).
@@ -997,6 +1018,40 @@ class MachineFindingsTests(unittest.TestCase):
                 for sink in sinks:
                     self.assertTrue(any(collects(entries[label][0][0], source) and collects(entries[label][0][1], sink)
                                         for label in quoted), (basis['name'], source, sink))
+
+    def test_minimal_scanout_cdc_50008_and_cdc_50102_bases(self):
+        m = S.replace('system|', '') + 'display|memory|'
+        cdc_50008_hdr = ['Source Nodes', 'Synchronization Nodes', 'From Clock', 'To Clock', 'Chain Length', 'Waived']
+        cdc_50102_hdr = ['Source Nodes', 'Synchronization Nodes', 'From Clock', 'To Clock',
+                         'Chain Length', 'CDC Type', 'Transfer Width', 'Waived']
+        rows_50008 = [
+            [m + 'wr_gray_sys[*]', m + 'wr_gray_sync0[*]', TABLE.SYS, PIXEL, '2', ''],
+            [m + 'rd_gray_pix[*]', m + 'rd_gray_sync0[*]', PIXEL, TABLE.SYS, '2', ''],
+        ]
+        rows_50102 = [
+            [m + 'arm_crop_sys', m + 'armed_crop_pix', TABLE.SYS, PIXEL, '2', 'CE-Type CDC Bus', '1', ''],
+            [m + 'fault_h_pix[*]', m + 'fault_h_cap[*]', PIXEL, TABLE.SYS, '2', 'CE-Type CDC Bus', '11', ''],
+            [m + 'fault_lane_pix[*]', m + 'fault_lane_cap[*]', PIXEL, TABLE.SYS, '2', 'CE-Type CDC Bus', '2', ''],
+            [m + 'fault_v_pix[*]', m + 'fault_v_cap[*]', PIXEL, TABLE.SYS, '2', 'CE-Type CDC Bus', '10', ''],
+        ]
+        entries = mf.review(report({'CDC-50008': (cdc_50008_hdr, rows_50008),
+                                    'CDC-50102': (cdc_50102_hdr, rows_50102)}, severity='Low'),
+                            sdc_text(), TABLE.BASES_NO_PRESENTER)
+        by_rule = {e['id']: {g['name']: g['rows'] for g in e['groups']} for e in entries}
+        self.assertEqual(by_rule, {
+            'CDC-50008': {'min-scanout-wr-gray': 1, 'min-scanout-rd-gray': 1},
+            'CDC-50102': {'min-scanout-arm-crop': 1, 'min-scanout-fault-h': 1,
+                          'min-scanout-fault-lane': 1, 'min-scanout-fault-v': 1},
+        })
+        bad_dir = [rows_50008[0], [m + 'rd_gray_pix[*]', m + 'rd_gray_sync0[*]', TABLE.SYS, PIXEL, '2', '']]
+        with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+            mf.review(report({'CDC-50008': (cdc_50008_hdr, bad_dir)}, severity='Low'),
+                      sdc_text(), TABLE.BASES_NO_PRESENTER)
+        bad_node = [rows_50102[0], [S + 'fault_h_pix[*]', m + 'fault_h_cap[*]', PIXEL, TABLE.SYS,
+                                    '2', 'CE-Type CDC Bus', '11', ''], *rows_50102[2:]]
+        with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+            mf.review(report({'CDC-50102': (cdc_50102_hdr, bad_node)}, severity='Low'),
+                      sdc_text(), TABLE.BASES_NO_PRESENTER)
 
     def test_a_rule_that_passed_has_no_entry(self):
         self.assertEqual(mf.review(report({'CDC-50001': (CDC, [])}), sdc_text(), TABLE.BASES), [])
