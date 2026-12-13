@@ -849,8 +849,19 @@ keyboard_irq:
     movw $0x40, %ax
     movw %ax, %ds
     inb $0x60, %al
-    /* Keep left Control and Shift state in the BIOS keyboard flags.
-     * The translated set-1 break clears its bit without queuing a key. */
+    /* A translated E0 prefix belongs to exactly one make or break.
+     * Right Alt is E0 38h, left Alt is just 38h. */
+    cmpb $0xe0, %al
+    jne 1f
+    orb $2, 0x96
+    jmp .Lkeyboard_eoi
+1:  movb 0x96, %ah
+    andb $0xfd, 0x96
+    cmpb $0x38, %al
+    je .Lkeyboard_alt
+    cmpb $0xb8, %al
+    je .Lkeyboard_alt
+    /* Modifier keys update the BIOS flags without queuing a key. */
     cmpb $0x1d, %al
     je .Lctrl_down
     cmpb $0x9d, %al
@@ -863,7 +874,12 @@ keyboard_irq:
     cmpb $0x3b, %al
     jb .Lkeyboard_ascii
     cmpb $0x44, %al
-    jbe .Lkeyboard_scan
+    ja .Lkeyboard_cursor
+    testb $8, 0x17
+    jz .Lkeyboard_scan
+    addb $45, %al       /* Alt+F1..F10 use 68h..71h. */
+    jmp .Lkeyboard_scan
+.Lkeyboard_cursor:
     cmpb $0x47, %al
     jb .Lkeyboard_eoi
     cmpb $0x53, %al
@@ -878,6 +894,26 @@ keyboard_irq:
     movb %al, %ah
     xorw %bx, %bx
     movb %al, %bl
+    /* Alt takes precedence over Ctrl and Shift. For menu shortcuts
+     * use the physical letter scan, with no printable character. */
+    testb $8, 0x17
+    jz .Lkeyboard_normal
+    cmpb $0x39, %al     /* Alt+Space still produces a space. */
+    je .Lkeyboard_normal
+    cmpb $2, %al
+    jb .Lkeyboard_eoi
+    cmpb $13, %al
+    ja 1f
+    addb $118, %al      /* Alt+1 through Alt+= use 78h..83h. */
+    jmp .Lkeyboard_scan
+1:  movb %cs:(keyboard_chars - rom_start)(%bx), %al
+    cmpb $'a', %al
+    jb .Lkeyboard_eoi
+    cmpb $'z', %al
+    ja .Lkeyboard_eoi
+    xorb %al, %al
+    jmp .Lkeyboard_insert
+.Lkeyboard_normal:
 .ifdef PC286_SCREEN
     testb $2, 0x17
     jz 1f
@@ -924,6 +960,29 @@ keyboard_irq:
     jmp .Lkeyboard_eoi
 .Lshift_up:
     andb $0xfd, 0x17
+    jmp .Lkeyboard_eoi
+.Lkeyboard_alt:
+    /* Record each side independently. INT 16h/AH=02h reports their
+     * union, so releasing one must not cancel the other. */
+    testb $2, %ah
+    movw $0x18, %bx
+    movb $2, %ah
+    jz 1f
+    movw $0x96, %bx
+    movb $8, %ah
+1:  testb %al, %al
+    js .Lalt_up
+    orb %ah, (%bx)
+    orb $8, 0x17
+    jmp .Lkeyboard_eoi
+.Lalt_up:
+    notb %ah
+    andb %ah, (%bx)
+    testb $2, 0x18
+    jnz .Lkeyboard_eoi
+    testb $8, 0x96
+    jnz .Lkeyboard_eoi
+    andb $0xf7, 0x17
 .Lkeyboard_eoi:
     movb $0x20, %al
     outb %al, $0x20

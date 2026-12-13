@@ -101,7 +101,7 @@ class System {
         while (pixel >= 200) {
             top.pixel_clk = !top.pixel_clk;
             top.eval();
-            if (top.pixel_clk && stage == 3 && (top.video & (1u << 24)) &&
+            if (top.pixel_clk && stage == 4 && (top.video & (1u << 24)) &&
                 (top.video & 0x00f0f0f0) == 0x00f0f0f0) ++bright_pixels;
             pixel -= 200;
         }
@@ -121,9 +121,12 @@ class System {
         if (!top.debug_valid) return;
         uint8_t c = top.debug_byte;
         if (stage == 1 && c == 0xa4) {
-            for (unsigned code : {0x3d, 0x4f, 0x0116, 0x0216, 0x16}) keys.QueueUsage(code);
+            keys.QueueVideoShortcuts();
             stage = 2;
-        } else if (stage == 2 && c == 0xa5) stage = 3;
+        } else if (stage == 2 && c == 0xa6) {
+            keys.QueueAltHandoff();
+            stage = 3;
+        } else if (stage == 3 && c == 0xa5) stage = 4;
         require(c != 0xee, "ATVGA reported failure");
     }
 
@@ -188,7 +191,7 @@ public:
         for (int i = 0; i < 1000000; ++i) clock();
         for (unsigned off : {0x43fffff, 0x9fffff})
             require(window.byte(off) == 0, "guest memory retained across launch");
-        while (stage != 3 || !keys.Finished()) {
+        while (stage != 4 || !keys.Finished()) {
             clock();
             if (keys.Valid() && cycles >= next_key) {
                 if (exchange(KEY_EVENT, keys.Code(), keys.Press()) & 0x8000) keys.Accepted();
