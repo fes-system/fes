@@ -29,6 +29,9 @@ public:
   (void)crop_960;(void)deadline;
   return {ErrorCode::unsupported_interface,"CPU HDMI scanout crop unsupported","menu"};
  }
+ virtual Error SetCompactIndex8(bool enabled,std::uint64_t deadline) {
+  (void)enabled;(void)deadline;return {};
+ }
  virtual Error RunBlit(std::uint32_t first,std::uint32_t count,std::uint8_t slot,std::uint64_t deadline)=0;
  virtual Error ReadBlit(std::uint64_t deadline,MenuBlitState*)=0;
 };
@@ -42,6 +45,7 @@ public:
  Error Quiesce(std::uint64_t deadline,const CoreDescriptor* identity=nullptr,MenuDisplayInfo* output=nullptr) override;
  Error SetPresenterSuppressed(bool suppressed,std::uint64_t deadline) override;
  Error SetScanoutCrop(bool crop_960,std::uint64_t deadline) override;
+ Error SetCompactIndex8(bool enabled,std::uint64_t deadline) override;
  // Starts the blitter on count commands from first into slot. The ACK means
  // started; ReadBlit reports completion.
  Error RunBlit(std::uint32_t first,std::uint32_t count,std::uint8_t slot,std::uint64_t deadline) override;
@@ -49,5 +53,8 @@ public:
 private:
  Error Command(std::uint8_t,std::uint8_t,std::uint16_t,std::uint64_t);
  MenuDisplayChannel& gp_;
+ bool presenter_suppressed_=false;
+ bool crop_960_=false;
+ bool compact_index8_=true;
 };
 } }

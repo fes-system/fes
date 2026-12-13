@@ -26,6 +26,7 @@ type machineLoadControl struct {
 	t           *testing.T
 	refusal     Protocol2Error
 	pcxt        bool
+	diskOnly    bool
 	loads       int
 	loadGame    string
 	loadDisk    *ataDiskRequest
@@ -42,6 +43,9 @@ func (c *machineLoadControl) InspectCore(_ context.Context, path, id string) (Pr
 		layoutID = protocol.PcxtMachineInterface().ID
 	}
 	layout := &protocol.RuntimeContract{ID: layoutID, Major: 1}
+	if c.diskOnly {
+		layout = nil
+	}
 	return Protocol2Response{Protocol: 2, OK: true, State: "idle", Execution: "none", Version: "test",
 		InspectedPackage: &Protocol2Inspection{PackageID: id, Descriptor: inspection.Descriptor, Compatible: true, PersistenceLayout: layout}}, nil
 }
@@ -66,7 +70,15 @@ func (c *machineLoadControl) UpdateMachineSettings(context.Context, string, stri
 func (c *machineLoadControl) UpdatePcxtMachineSettings(context.Context, string, string, string, string, string, protocol.PcxtMachineSettings) (Protocol2Response, error) {
 	return Protocol2Response{}, io.ErrUnexpectedEOF
 }
-func (c *machineLoadControl) InspectCoreData(context.Context, string, string, string) (Protocol2Response, error) {
+func (c *machineLoadControl) InspectCoreData(_ context.Context, path, id, _ string) (Protocol2Response, error) {
+	if c.diskOnly {
+		inspection, err := corepackage.InspectPackage(path)
+		if err != nil {
+			return Protocol2Response{}, err
+		}
+		return Protocol2Response{OK: true, CoreData: &protocol.CoreData{PackageID: id, CoreID: inspection.Descriptor.Core.ID,
+			Mode: "volatile", Revision: "absent", PaddleSpeed: protocol.PaddleNormal}}, nil
+	}
 	return Protocol2Response{}, io.ErrUnexpectedEOF
 }
 func (c *machineLoadControl) UpdateCoreSettings(context.Context, string, string, string, string, protocol.PaddleSpeed) (Protocol2Response, error) {
@@ -88,6 +100,41 @@ func (c *machineLoadControl) LoadLibraryMachineCore(_ context.Context, _, _, _, 
 	c.loadInitial = initial
 	refusal := c.refusal
 	return Protocol2Response{Protocol: 2, OK: false, State: "idle", Execution: "none", Version: "test", Error: &refusal}, nil
+}
+
+func TestAtaDiskBindsGameWithoutMachineSettings(t *testing.T) {
+	ctx := context.Background()
+	idle, err := decodeProtocol2Response([]byte(fixtureLines(t, "protocol-v2-pc386-responses.jsonl")[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	idle.CoreData = nil
+	control := &machineLoadControl{pc386FixtureControl: pc386FixtureControl{response: idle}, t: t, diskOnly: true,
+		refusal: Protocol2Error{Code: "io_failed", Message: "scripted refusal", Phase: "input"}}
+	r := NewRuntime(control, "", time.Millisecond, time.Second, WithCorePackageRoot(t.TempDir()), WithDiskImageRoot(t.TempDir()))
+	archive := pc386FixtureArchive(t, protocol.KeyboardEventsInterface().ID)
+	inspection, apiErr := r.InspectCore(ctx, int64(len(archive)), bytes.NewReader(archive))
+	if apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	binding := protocol.LibraryMachineBinding{GameID: "dos"}
+	load := func() *protocol.APIError {
+		_, _, apiErr := r.LoadLibraryMachineCoreOwned(ctx, ctx, ctx, int64(len(archive)), bytes.NewReader(archive), inspection.PackageID, binding)
+		return apiErr
+	}
+	if load() == nil || control.loads != 0 {
+		t.Fatal("a game alone must not create a settings record")
+	}
+	image := bytes.Repeat([]byte{0xf6}, 1<<20)
+	sum := sha256.Sum256(image)
+	sha := hex.EncodeToString(sum[:])
+	if _, err := r.StageDiskImage(ctx, sha, int64(len(image)), bytes.NewReader(image)); err != nil {
+		t.Fatal(err)
+	}
+	binding.Disk = &protocol.StagedDisk{SHA256: sha, Geometry: protocol.DiskGeometry{Cylinders: 2, Heads: 16, SectorsPerTrack: 63}}
+	if result := load(); control.loads != 1 || control.loadGame != "dos" || control.loadDisk == nil {
+		t.Fatalf("disk did not reach the daemon with its game: %+v", result)
+	}
 }
 
 // A staged image that no longer matches its digest fails the runtime's base

@@ -762,6 +762,30 @@ archive = "fcore/de10_nano/fes.pcxt-dos.fcore"
   value = "A disk keeps its changes when you stop"
 
 [[cores]]
+core_id = "fes.pc286"
+label = "PC 286"
+system = "pc286"
+family_id = "fes.pc286"
+core_class = "computer"
+standing = "experimental"
+release_scope = "held-back"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.pc286.fcore"
+
+  [cores.media_profile]
+  extensions = []
+  requires_media = false
+  supports_saves = false
+
+  [cores.presentation]
+  family_label = "PC 286"
+  order = 165
+  mark = "286"
+  model = "286"
+  media = "Hard disk .img"
+  hint = "Choose a bootable DOS hard disk for the 12 MHz 286"
+
+[[cores]]
 core_id = "fes.pc386"
 label = "PC 386"
 system = "pc386"

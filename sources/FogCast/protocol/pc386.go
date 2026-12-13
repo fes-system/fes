@@ -499,9 +499,8 @@ func (d StagedDisk) Valid() bool {
 	return d.ValidFor(AtaDiskPagedMaxBytes)
 }
 
-// LibraryMachineBinding carries a pc386 library launch's game, which keys its
-// machine record, disk delta and floppy records, its staged hard disk, if
-// any, and at most one staged launch floppy per drive.
+// LibraryMachineBinding keys the staged disks and any machine settings
+// to the same game. A fixed-profile AT uses just the hard disk binding.
 type LibraryMachineBinding struct {
 	GameID   string
 	Disk     *StagedDisk

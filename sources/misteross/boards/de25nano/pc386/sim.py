@@ -87,20 +87,18 @@ def system_testbench(args) -> Path:
     parameters = {**build.machine_parameters(args.model), 'ROM_HEX': f'"{rom}"', 'I486': f"1'b{I486}",
                   'VBE': f"1'b{build.VBE}", 'X87_PRESENT': 1 if args.model == '486dx' else 0}
     # Under rtl/, so the bench's .vlt waivers for those files apply as they do on the DE10.
-    drop_presenter = (args.model == MODELS[0])
-    swap = derived_sources(sim.OUTPUT / 'derived' / 'rtl', args.model, drop_presenter=drop_presenter)
+    swap = derived_sources(sim.OUTPUT / 'derived' / 'rtl', args.model, drop_presenter=True)
     missing = set(swap) - set(sim.SYSTEM_RTL)
     if missing:
         raise sim.SimError(f'derived files are not in the system RTL: {sorted(map(str, missing))}')
     guard = COMMON_GUARD
     derived_guard = sim.OUTPUT / 'derived' / 'rtl' / guard.name
     derived_guard.write_bytes(derive.retarget_window_guard(guard.read_bytes())[0])
-    excluded = {ROOT / 'cores/fes-pc386/rtl/pc386_disk.sv'}
-    if args.model == MODELS[0]:
-        excluded.update({
-            ROOT / derive.PRESENTER_UPSTREAM,
-            ROOT / 'cores/fes-pc386/rtl/pc386_snapshot.sv',
-        })
+    excluded = {
+        ROOT / 'cores/fes-pc386/rtl/pc386_disk.sv',
+        ROOT / derive.PRESENTER_UPSTREAM,
+        ROOT / 'cores/fes-pc386/rtl/pc386_snapshot.sv',
+    }
     rtl = tuple(swap.get(path, path) for path in sim.SYSTEM_RTL if path not in excluded) + DE25_RTL + (derived_guard,)
     if args.model == '486dx':
         rtl += (HERE / 'i486dx' / build.DX_READ_CACHE,)
@@ -118,7 +116,7 @@ FINAL_WINDOW_RASTERS = FINAL_WINDOW_FRAMES - 1
 
 
 def raster_completed_after_prompt(frame: dict, *, require_lit: bool) -> bool:
-    """Require 720p raster completion after the prompt and input exercise; 486DX stays lit while 486SX (presenter removed) outputs pure black."""
+    """Require 720p raster completion after the prompt and input exercise; presenter-removed DE25 models output pure black."""
     prompt_rasters = frame.get('prompt_rasters', -1)
     final_rasters = frame.get('final_rasters', -1)
     completed = (0 <= prompt_rasters <= final_rasters
@@ -176,14 +174,11 @@ def main() -> int:
     except (sim.SimError, OSError) as error:
         print(f'FAIL de25 system: {error}', file=sys.stderr)
         return 1
-    # The machine's own video, through the window: a complete lit raster after
-    # the bench sees the prompt (Kit D25 showed black, #2214).
+    # The presenter is removed on both DE25 models: pure-black 720p timing
+    # completion after the prompt and input exercise.
     frame = report.get('frame') or {}
-    if args.model == MODELS[0]:
-        if not black_raster_completed_after_prompt(frame):
-            report['failures'].append(f'no pure-black 720p raster completed in the final window: {frame}')
-    elif not lit_raster_completed_after_prompt(frame):
-        report['failures'].append(f'no lit 720p raster of the machine video completed in the final window: {frame}')
+    if not black_raster_completed_after_prompt(frame):
+        report['failures'].append(f'no pure-black 720p raster completed in the final window: {frame}')
     (sim.OUTPUT / 'system').mkdir(parents=True, exist_ok=True)
     (sim.OUTPUT / 'system' / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
     for row in report['screen']:

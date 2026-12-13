@@ -724,6 +724,13 @@ public:
   (void)crop_960;
   return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
  }
+ // Enables or disables FVI1 compact index8 capture encoding when CPU HDMI
+ // owns scanout. Native capture disables it so mid-frame VGA DAC writes
+ // never drop frames or create strict sequence gaps.
+ virtual Error SetCpuHdmiCompactIndex8(bool enabled) {
+  (void)enabled;
+  return {};
+ }
 	virtual bool HasPersistentCartridge() const { return false; }
 	virtual Error FlushSave() { return {}; }
 	// Fault retirement revokes asynchronous input before capturing bound media.

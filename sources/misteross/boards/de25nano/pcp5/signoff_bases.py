@@ -71,3 +71,16 @@ X87_ADDER_PIPELINE = advisory('FLP-40006', 'pcp5-x87-adder-pipeline', 0,
 # Every TMC-20602 basis, for the retimed proof's selection of its own rows.
 TENSION_BASES = (CPU_CONTROL_TENSION, RETIMED_CONTROL_TENSION, P5_HIERARCHY_TENSION)
 BASES = (*PC386.BASES, P5_HIERARCHY_TENSION, X87_ADDER_PIPELINE)
+BASES_NO_PRESENTER = (*PC386.BASES_NO_PRESENTER, P5_HIERARCHY_TENSION, X87_ADDER_PIPELINE)
+
+
+def toggle_assignment(record: dict) -> tuple[str, ...]:
+    """Return the SDC toggle assignment list for this build record."""
+    return PC386.toggle_assignment(record)
+
+
+def select_bases(record: dict) -> tuple[dict, ...]:
+    """Return the timing signoff basis table matching this build record."""
+    if record.get('parameters', {}).get('presenter_removed'):
+        return BASES_NO_PRESENTER
+    return BASES

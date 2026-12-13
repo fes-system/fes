@@ -59,6 +59,7 @@ Atari ST is still the only optional recipe (`FES_SKIP_OPTIONAL_CORES`). That fla
 | `fes.riscv` | Aging | OSS | — | pad, HDMI | [README](../sources/misteross/cores/fes-riscv/README.md) |
 | `cores/pong` simulation | Reference | — | — | — | [cores](../sources/misteross/docs/cores.md) |
 | PC/XT (FreeDOS) | Current | Quartus | Quartus | disk, keys, HDMI | [README](../sources/misteross/cores/fes-pcxt/README.md) |
+| pc286 | Bring-up | Quartus | — | DOS, VGA, keys, ATA, speaker | [README](../sources/misteross/cores/fes-pc286/README.md) |
 | pc386 | Bring-up | Quartus | Quartus | disk, keys, mouse, HDMI | [README](../sources/misteross/cores/fes-pc386/README.md) |
 | PCP5 (DE25 diagnostic) | Bring-up | — | — | U/V, x87, AT sim | [README](../sources/misteross/cores/fes-pcp5/README.md) |
 | `fes_i386_cpu` | Shared | — | — | — | [design](../sources/misteross/docs/i386-cpu-design.md) |
@@ -76,7 +77,7 @@ The release classifications below remain v1, v2 and held back. Tenfoot Home, fir
 
 - **v1:** `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`, `fes.c64`, `fes.spectrum`, `fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon`, `fes.atari-st`
 - **v2:** `fes.pcxt-dos`, `fes.pc386`
-- **Held back:** `fes.pong`, `fes.ramtest`, `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.apple2`, C64 NTSC, C64 early NTSC, C64 PAL-N, C64C PAL, C64C NTSC, Atari STE, `fes.riscv`
+- **Held back:** `fes.pong`, `fes.ramtest`, `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.apple2`, C64 NTSC, C64 early NTSC, C64 PAL-N, C64C PAL, C64C NTSC, Atari STE, `fes.riscv`, `fes.pc286`
 
 ## DE25 tier 1 progress
 

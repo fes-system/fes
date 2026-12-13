@@ -14,6 +14,7 @@
 #include "native/generated/fes_computer.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cerrno>
 #include <condition_variable>
@@ -136,6 +137,41 @@ bool IsDe25PC386CaptureTarget(const CoreDescriptor& descriptor)
 {
 	return descriptor.target.platform == "de25_nano" &&
 		descriptor.target.programming_profile == "de25-linux-computer-v1";
+}
+
+bool IsAsciiWordChar(unsigned char ch)
+{
+	return std::isalnum(ch) || ch == '_';
+}
+
+// Identify the exact VCO/C0 clock profile for a DE25 pc386 or pcp5 package so
+// the capture reader converts hardware ticks using the active model's PLL clock.
+std::string De25PC386CaptureClock(const CoreDescriptor& descriptor)
+{
+	if (!IsDe25PC386CaptureTarget(descriptor)) return {};
+	if (descriptor.core.id == "fes.pcp5") return "de25-pcp5";
+	if (descriptor.core.id != "fes.pc386") return {};
+	bool seen_sx = false;
+	bool seen_dx = false;
+	const std::string& desc = descriptor.core.description;
+	for (std::size_t i = 0; i < desc.size();) {
+		if (!IsAsciiWordChar(static_cast<unsigned char>(desc[i]))) {
+			++i;
+			continue;
+		}
+		std::size_t end = i + 1;
+		while (end < desc.size() && IsAsciiWordChar(static_cast<unsigned char>(desc[end]))) ++end;
+		std::string token;
+		token.reserve(end - i);
+		for (std::size_t j = i; j < end; ++j)
+			token.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(desc[j]))));
+		if (token == "486sx" || token == "i486sx") seen_sx = true;
+		else if (token == "486dx" || token == "i486dx") seen_dx = true;
+		i = end;
+	}
+	if (seen_dx && !seen_sx) return "de25-486dx";
+	if (seen_sx && !seen_dx) return "de25-486sx";
+	return {};
 }
 
 void OfferPC386Capture(const CoreDescriptor& descriptor, const std::string& test_reader, SupportedABI& abi)
@@ -731,7 +767,13 @@ public:
 		data.package_id = package->info().package_id;
 		data.core_id = package->info().declared_core;
 		if (!data_root.empty()) {
-			Error prepared = hardware_.PrepareCoreData(package.get(), data_root, game_id, &data);
+			// Fixed-configuration AT packages use the game only for the
+			// disk delta. Their volatile core-data namespace stays per core.
+			const auto& descriptor = package->info().descriptor;
+			const bool disk_only = disk && DeclaresComputerInterface(descriptor,
+				native::generated::FesComputerInterfaceMediaAtaDiskID) &&
+				!DeclaresComputerInterface(descriptor, native::generated::FesComputerInterfacePersistenceWordsID);
+			Error prepared = hardware_.PrepareCoreData(package.get(), data_root, disk_only ? "" : game_id, &data);
 			if (prepared.ok() && disk != nullptr)
 				prepared = hardware_.PrepareAtaDisk(package.get(), game_id, *disk);
 			if (prepared.ok() && floppies != nullptr && !floppies->empty())
@@ -852,6 +894,7 @@ public:
 				result.observed_core.empty() ? info.declared_core : result.observed_core,
 				result,&previous_status);
 		Status retained_owner;
+		bool auto_start_cpu_hdmi = false;
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			// Keep the public starting projection empty while a failed release is saved.
@@ -890,7 +933,7 @@ public:
 			const Capabilities observed = hardware_.capabilities();
 			activated.capabilities.media_stream = observed.media_stream;
 			activated.capabilities.media_units = observed.media_units;
-			if (initial_media) activated.core_data.mode = "persistent";
+			if (initial_media || disk) activated.core_data.mode = "persistent";
    activated.menu_display=hardware_.menu_display();
 			if (activated.capabilities.media_stream.interface.id.empty()) {
 				auto& interfaces = activated.capabilities.active_interfaces;
@@ -900,15 +943,21 @@ public:
 					}), interfaces.end());
 			}
 			activated.error = {};
-			busy_ = !result.error.ok();
+			auto_start_cpu_hdmi =
+				result.error.ok() && !cpu_hdmi_active_ && SupportsCpuHdmiLocked();
+			busy_ = !result.error.ok() || auto_start_cpu_hdmi;
 		}
 		if (!result.error.ok())
 			return FinishLaunchFailure("load_core", info.system,
 				result.observed_core.empty() ? info.declared_core : result.observed_core,
 				result, &previous_status, &retained_owner);
-		condition_.notify_all();
-		Log("load_core", info.system, result.observed_core, "running");
-		MaybeAutoStartCpuHdmi(generation);
+		if (auto_start_cpu_hdmi) {
+			Log("load_core", info.system, result.observed_core, "running");
+			MaybeAutoStartCpuHdmi(generation, true);
+		} else {
+			condition_.notify_all();
+			Log("load_core", info.system, result.observed_core, "running");
+		}
 		return {};
 	}
 
@@ -1512,8 +1561,15 @@ public:
 			return item.id == PC386CaptureID && item.major == 1 && item.minor == 0;
 		})) return {ErrorCode::unsupported_target, "active package does not offer native capture", "capture"};
 		if (request.action == NativeCaptureAction::start && busy_) return Busy("core lifecycle mutation is busy");
+		const bool de25 = IsDe25PC386CaptureTarget(status_.active_package.descriptor);
+		const std::string source_clock = de25
+			? De25PC386CaptureClock(status_.active_package.descriptor)
+			: std::string{};
+		if (request.action == NativeCaptureAction::start && de25 && source_clock.empty())
+			return {ErrorCode::unsupported_target, "active DE25 package has unknown native capture clock", "capture"};
+		const bool wait_for_bgrx = de25 && cpu_hdmi_active_ && cpu_hdmi_.Running();
 		const auto error = capture_.Command(request, result, test_capture_reader_,
-			IsDe25PC386CaptureTarget(status_.active_package.descriptor) ? &hardware_ : nullptr);
+			de25 ? &hardware_ : nullptr, source_clock, wait_for_bgrx);
 		if (request.action == NativeCaptureAction::start && !error.ok())
 			log_.Write({"capture", status_.system, status_.core, "start", error});
 		return error;
@@ -1533,10 +1589,22 @@ public:
 	}
 
 	Error CpuHdmiInternal(const CpuHdmiRequest& request, CpuHdmiStatus* result,
-		std::uint64_t expected_generation = 0)
+		std::uint64_t expected_generation = 0, bool caller_holds_busy = false)
 	{
-		if (!result) return Invalid("missing CPU HDMI status output");
+		if (!result) {
+			if (caller_holds_busy) {
+				std::lock_guard<std::mutex> lock(mutex_);
+				busy_ = false;
+				condition_.notify_all();
+			}
+			return Invalid("missing CPU HDMI status output");
+		}
 		if (request.action == CpuHdmiAction::status) {
+			if (caller_holds_busy) {
+				std::lock_guard<std::mutex> lock(mutex_);
+				busy_ = false;
+				condition_.notify_all();
+			}
 			*result = cpu_hdmi_.Status();
 			return {};
 		}
@@ -1546,9 +1614,12 @@ public:
 			std::string pkg_id;
 			{
 				std::unique_lock<std::mutex> lock(mutex_);
-				WaitForMenuFrame(lock);
-				if (busy_) return Busy("core lifecycle mutation is busy");
+				if (!caller_holds_busy) WaitForMenuFrame(lock);
+				if (!caller_holds_busy && busy_) return Busy("core lifecycle mutation is busy");
 				if (!cpu_hdmi_active_) {
+					if (caller_holds_busy) busy_ = false;
+					lock.unlock();
+					if (caller_holds_busy) condition_.notify_all();
 					*result = cpu_hdmi_.Status();
 					return {};
 				}
@@ -1587,8 +1658,14 @@ public:
 			condition_.notify_all();
 			return {};
 		}
-		if (request.cpu >= 64 || request.poll_us < 10 || request.poll_us > 5000)
+		if (request.cpu >= 64 || request.poll_us < 10 || request.poll_us > 5000) {
+			if (caller_holds_busy) {
+				std::lock_guard<std::mutex> lock(mutex_);
+				busy_ = false;
+				condition_.notify_all();
+			}
 			return Invalid("invalid CPU HDMI parameters");
+		}
 
 		bool cleanup_previous = false;
 		bool overlay_was_open = false;
@@ -1598,17 +1675,32 @@ public:
 		std::unique_ptr<CpuHdmiBackend> backend;
 		{
 			std::unique_lock<std::mutex> lock(mutex_);
-			WaitForMenuFrame(lock);
-			if (expected_generation != 0 && status_.generation != expected_generation)
+			if (!caller_holds_busy) WaitForMenuFrame(lock);
+			auto release_if_held = [&]() {
+				if (caller_holds_busy) {
+					busy_ = false;
+					lock.unlock();
+					condition_.notify_all();
+				}
+			};
+			if (expected_generation != 0 && status_.generation != expected_generation) {
+				release_if_held();
 				return {};
-			if (busy_ || !started_ || stopping_ || pending_fault_generation_ ||
-				status_.state != State::running_development)
+			}
+			if ((!caller_holds_busy && busy_) || !started_ || stopping_ || pending_fault_generation_ ||
+				status_.state != State::running_development) {
+				release_if_held();
 				return Busy("CPU HDMI requires an active core");
-			if (MenuFrameOutstanding())
+			}
+			if (!caller_holds_busy && MenuFrameOutstanding()) {
+				release_if_held();
 				return Busy("menu presentation is busy");
+			}
 			if (cpu_hdmi_active_ && cpu_hdmi_.Running()) {
 				if (SameCpuHdmiConfig(request, cpu_hdmi_active_request_)) {
+					if (caller_holds_busy) busy_ = false;
 					lock.unlock();
+					if (caller_holds_busy) condition_.notify_all();
 					*result = cpu_hdmi_.Status();
 					return {};
 				}
@@ -1616,13 +1708,17 @@ public:
 			} else {
 				cleanup_previous = cpu_hdmi_active_;
 			}
-			if (!SupportsCpuHdmiLocked())
+			if (!SupportsCpuHdmiLocked()) {
+				release_if_held();
 				return {ErrorCode::unsupported_target,
 					"active package does not support DE25 CPU HDMI capture path", "menu"};
+			}
 			overlay_was_open = status_.menu_display.available;
 			open_display = !hardware_.menu_display().available;
-			if (overlay_was_open && next_menu_generation_ == std::numeric_limits<std::uint64_t>::max())
+			if (overlay_was_open && next_menu_generation_ == std::numeric_limits<std::uint64_t>::max()) {
+				release_if_held();
 				return Invalid("menu generation exhausted");
+			}
 			core_gen = status_.generation;
 			menu_gen = status_.menu_display.generation;
 			pkg_id = status_.active_package.package_id;
@@ -1734,16 +1830,21 @@ public:
 		return desc.target.platform == "de25_nano" && has_session && has_capture;
 	}
 
-	void MaybeAutoStartCpuHdmi(std::uint64_t generation)
+	void MaybeAutoStartCpuHdmi(std::uint64_t generation, bool caller_holds_busy = false)
 	{
 		std::string system_name, core_name;
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			if (busy_ || !started_ || stopping_ || pending_fault_generation_ ||
+			if ((!caller_holds_busy && busy_) || !started_ || stopping_ || pending_fault_generation_ ||
 				status_.state != State::running_development ||
 				status_.generation != generation || cpu_hdmi_active_ ||
-				!SupportsCpuHdmiLocked())
+				!SupportsCpuHdmiLocked()) {
+				if (caller_holds_busy) {
+					busy_ = false;
+					condition_.notify_all();
+				}
 				return;
+			}
 			system_name = status_.system;
 			core_name = status_.core;
 		}
@@ -1757,7 +1858,7 @@ public:
 		req.realtime = true;
 		req.poll_us = 100;
 		CpuHdmiStatus ignored;
-		const Error err = CpuHdmiInternal(req, &ignored, generation);
+		const Error err = CpuHdmiInternal(req, &ignored, generation, caller_holds_busy);
 		if (!err.ok()) Log("cpu_hdmi", system_name, core_name, "auto_start", err);
 	}
 

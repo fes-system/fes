@@ -430,14 +430,31 @@ class MachineProducerTests(unittest.TestCase):
     def test_pc386_486dx_record_names_its_cpu_x87_and_clock(self):
         """The 486DX record carries the selected model clock, i486DX CPU and 387."""
         tools = {**self.tools, 'yosys': 'explicit fixture yosys'}
-        clock = pc386.MACHINE.spec(ROOT).model_clock('486dx')
+        spec = pc386.MACHINE.spec(ROOT)
+        clock = spec.model_clock('486dx')
         records = {model: json.loads(pc386.create_build_record(self.root, REPOSITORY, self.revision, tools, self.execution,
                                                                self.captured[pc386], model=model))['parameters']
                    for model in ('486sx', '486dx')}
         dx = records['486dx']
-        self.assertNotIn('native_capture', dx)
+        self.assertTrue(dx['presenter_removed'])
+        self.assertNotIn('loaded_rearm_cycles', dx)
+        capture = json.loads(dx['native_capture'])
+        self.assertEqual(capture, spec.capture_parameters('486dx'))
+        self.assertEqual(capture['NATIVE_CAPTURE'], 1)
+        self.assertEqual(clock['clock'] * capture['CAPTURE_AUDIO_N'] / capture['CAPTURE_AUDIO_D'], 48000)
         self.assertEqual((dx['model'], dx['machine_clock_hz'], dx['cpu'], dx['x87_present'], dx['i486']),
                          ('486dx', clock['hz'], 'fes_i486dx_cpu', True, 1))
+        work = self.root / 'build/pc386-dx-manifest'
+        work.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, self.root / 'build', ignore_errors=True)
+        payload = work / 'core.rbf'
+        payload.write_bytes(b'unqualified payload fixture')
+        dx_record = pc386.create_build_record(self.root, REPOSITORY, self.revision, tools, self.execution,
+                                              self.captured[pc386], model='486dx')
+        (work / 'build-inputs.json').write_bytes(dx_record)
+        manifest = tomllib.loads(pc386.manifest(dx_record, payload).decode())
+        self.assertEqual([i for i in manifest['interfaces'] if not i['required']],
+                         [{'id': 'fes.capture.pc386-native', 'major': 1, 'minor': 0, 'required': False}])
         rates = json.loads(dx['guest_rates'])
         audio = clock['audio']
         self.assertEqual((rates['AUDIO_N'], rates['AUDIO_D']), (audio.numerator, audio.denominator))

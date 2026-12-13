@@ -191,6 +191,7 @@ type CorePackageStatus struct {
 	PackageID          string                 `json:"package_id"`
 	CoreID             string                 `json:"core_id,omitempty"`
 	ProgrammingProfile string                 `json:"programming_profile,omitempty"`
+	CaptureSourceClock string                 `json:"capture_source_clock,omitempty"`
 	ImageSHA256        string                 `json:"image_sha256,omitempty"`
 	Generation         uint64                 `json:"generation"`
 	ABI                RuntimeContract        `json:"abi"`

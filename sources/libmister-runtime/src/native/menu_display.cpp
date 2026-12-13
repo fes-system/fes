@@ -77,14 +77,38 @@ Error MenuDisplayDriver::Configure(std::uint64_t deadline)
 Error MenuDisplayDriver::Enable(std::uint64_t deadline)
 {return Command(FesApplicationOpcodeMenuControl,0,FesApplicationMenuControlEnable,deadline);}
 Error MenuDisplayDriver::SetPresenterSuppressed(bool suppressed,std::uint64_t deadline)
-{return Command(FesApplicationOpcodeMenuControl,1,suppressed?3:0,deadline);}
+{
+ const std::uint16_t arg=suppressed?(compact_index8_?3u:1u):0u;
+ const Error error=Command(FesApplicationOpcodeMenuControl,1,arg,deadline);
+ if(error.ok()){
+  presenter_suppressed_=suppressed;
+  if(!suppressed)crop_960_=false;
+ }
+ return error;
+}
 Error MenuDisplayDriver::SetScanoutCrop(bool crop_960,std::uint64_t deadline)
 {
- Error error=Command(FesApplicationOpcodeMenuControl,1,crop_960?7:3,deadline);
+ const std::uint16_t arg=(crop_960?4u:0u)|(compact_index8_?2u:0u)|1u;
+ Error error=Command(FesApplicationOpcodeMenuControl,1,arg,deadline);
  if(crop_960&&error.code==ErrorCode::io_failed&&
   error.message=="FES GP command rejected with response 3") {
   return {ErrorCode::unsupported_interface,error.message,"menu"};
  }
+ if(error.ok()){
+  presenter_suppressed_=true;
+  crop_960_=crop_960;
+ }
+ return error;
+}
+Error MenuDisplayDriver::SetCompactIndex8(bool enabled,std::uint64_t deadline)
+{
+ if(!presenter_suppressed_){
+  compact_index8_=enabled;
+  return {};
+ }
+ const std::uint16_t arg=(crop_960_?4u:0u)|(enabled?2u:0u)|1u;
+ const Error error=Command(FesApplicationOpcodeMenuControl,1,arg,deadline);
+ if(error.ok())compact_index8_=enabled;
  return error;
 }
 Error MenuDisplayDriver::Submit(std::uint8_t slot,std::uint32_t sequence,std::uint64_t deadline)
@@ -137,6 +161,8 @@ Error MenuDisplayDriver::Quiesce(std::uint64_t deadline,const CoreDescriptor* id
  MenuDisplayInfo info;error=ReadInfo(deadline,&info);
  if(!error.ok())return error;
  if(info.enabled||info.pending||!info.quiesced||(!identity&&info.faulted))return Invalid("menu did not prove drained quiescence");
+ presenter_suppressed_=false;
+ crop_960_=false;
  if(output)*output=info;
  return {};
 }
