@@ -321,7 +321,10 @@ module pc386_system #(
     wire [63:0] disk_wdata, disk_rdata;
     wire frame_start, frame_done, start_latched;
     wire [15:0] frame_count;
-    wire [63:0] system_clocks;
+    // The clock count from configuration, never reset: the capture
+    // timestamps' time base, and the status ring's stamp.
+    reg [63:0] system_clocks = 64'd0;
+    always @(posedge clk) system_clocks <= system_clocks + 64'd1;
     wire [1:0] frame_buffer;
     wire [9:0] frame_width, frame_height;
     wire [31:0] scanout_underflows, capture_drops, present_underflows, plane_underflows, frames_shown;
