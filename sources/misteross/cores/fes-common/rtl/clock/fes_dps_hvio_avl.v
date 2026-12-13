@@ -26,6 +26,8 @@ module fes_dps_hvio_avl #(
     output reg         init_done,
     output wire        busy,
     output reg  [31:0] shadow_word,
+    (* preserve, dont_merge *) output reg  [31:0] init_shadow_word,
+    (* preserve, dont_merge *) output reg  [79:0] init_rd_raw,
     output reg  [8:0]  core_avl_address,
     output reg         core_avl_read,
     output reg         core_avl_write,
@@ -80,6 +82,8 @@ module fes_dps_hvio_avl #(
             tx_word            <= 32'd0;
             rx_word            <= 32'd0;
             shadow_word        <= 32'd0;
+            init_shadow_word   <= 32'd0;
+            init_rd_raw        <= 80'd0;
             step_ack           <= 1'b0;
             init_done          <= 1'b0;
             core_avl_address   <= 9'd0;
@@ -139,13 +143,23 @@ module fes_dps_hvio_avl #(
                                 3'd0: core_avl_writedata <= tx_word[15:8];
                                 3'd1: core_avl_writedata <= tx_word[23:16];
                                 3'd2: core_avl_writedata <= tx_word[31:24];
-                                default: core_avl_writedata <= tx_word[31:24];
+                                default: core_avl_writedata <= 8'd0;
                             endcase
                         end
                     end
 
                     ST_RD_PRE: begin
                         core_avl_read <= 1'b1;
+                        if (op_phase == PHASE_INIT_READ) begin
+                            case (cyc)
+                                3'd0: init_rd_raw[7:0]   <= core_avl_readdata;
+                                3'd1: init_rd_raw[15:8]  <= core_avl_readdata;
+                                3'd2: init_rd_raw[23:16] <= core_avl_readdata;
+                                3'd3: init_rd_raw[31:24] <= core_avl_readdata;
+                                3'd4: init_rd_raw[39:32] <= core_avl_readdata;
+                                default: ;
+                            endcase
+                        end
                         if (cyc == PRE_LAST) begin
                             cyc   <= 3'd0;
                             state <= ST_RD_DATA;
@@ -156,15 +170,29 @@ module fes_dps_hvio_avl #(
 
                     ST_RD_DATA: begin
                         core_avl_read <= 1'b1;
+                        // Agilex 5 HVIO core_avl_read emits a 0x00 dummy cycle on
+                        // cyc==0 (xfer cycle 5) and bytes [0..3] on cyc==1..4 (6..9).
+                        if (op_phase == PHASE_INIT_READ) begin
+                            case (cyc)
+                                3'd0: init_rd_raw[47:40] <= core_avl_readdata;
+                                3'd1: init_rd_raw[55:48] <= core_avl_readdata;
+                                3'd2: init_rd_raw[63:56] <= core_avl_readdata;
+                                3'd3: init_rd_raw[71:64] <= core_avl_readdata;
+                                3'd4: init_rd_raw[79:72] <= core_avl_readdata;
+                                default: ;
+                            endcase
+                        end
                         case (cyc)
-                            3'd0: rx_word[7:0]   <= core_avl_readdata;
-                            3'd1: rx_word[15:8]  <= core_avl_readdata;
-                            3'd2: rx_word[23:16] <= core_avl_readdata;
-                            3'd3: rx_word[31:24] <= core_avl_readdata;
+                            3'd1: rx_word[7:0]   <= core_avl_readdata;
+                            3'd2: rx_word[15:8]  <= core_avl_readdata;
+                            3'd3: rx_word[23:16] <= core_avl_readdata;
+                            3'd4: rx_word[31:24] <= core_avl_readdata;
                             default: ;
                         endcase
                         if (cyc == 3'd4) begin
-                            shadow_word   <= rx_word;
+                            shadow_word <= {core_avl_readdata, rx_word[23:0]};
+                            if (op_phase == PHASE_INIT_READ)
+                                init_shadow_word <= {core_avl_readdata, rx_word[23:0]};
                             core_avl_read <= 1'b0;
                             cyc           <= 3'd0;
                             state         <= ST_IDLE_GAP;

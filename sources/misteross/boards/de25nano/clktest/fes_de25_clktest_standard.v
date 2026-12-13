@@ -71,6 +71,8 @@ module fes_de25_clktest_standard #(
     input  wire        hvio_init_done,
     input  wire        dps_overrun,
     input  wire        dps_step_toggle,
+    input  wire [31:0] hvio_init_shadow,
+    input  wire [79:0] hvio_init_rd_raw,
     output reg         dps_enable = 1'b1,
     // Read-only observations
     output wire        ui_active,
@@ -182,18 +184,24 @@ module fes_de25_clktest_standard #(
     reg [1:0] pll1_lock_sync = 0, casc_lock_sync = 0, hvio_init_sync = 0,
               dps_over_sync = 0, dps_en_sync = 2'b11, step_tog_sync = 0;
     reg       step_tog_prev = 1'b0;
+    reg       hvio_init_prev = 1'b0;
     reg [31:0] dps_steps_sys = 32'd0;
+    (* preserve, dont_merge *) reg [31:0] init_shadow_sys = 32'd0;
+    (* preserve, dont_merge *) reg [79:0] init_rd_raw_sys = 80'd0;
 
     always @(posedge clk_sys or negedge reset_n) begin
         if (!reset_n) begin
-            pll1_lock_sync <= 2'b00;
-            casc_lock_sync <= 2'b00;
-            hvio_init_sync <= 2'b00;
-            dps_over_sync  <= 2'b00;
-            dps_en_sync    <= 2'b11;
-            step_tog_sync  <= 2'b00;
-            step_tog_prev  <= 1'b0;
-            dps_steps_sys  <= 32'd0;
+            pll1_lock_sync  <= 2'b00;
+            casc_lock_sync  <= 2'b00;
+            hvio_init_sync  <= 2'b00;
+            dps_over_sync   <= 2'b00;
+            dps_en_sync     <= 2'b11;
+            step_tog_sync   <= 2'b00;
+            step_tog_prev   <= 1'b0;
+            hvio_init_prev  <= 1'b0;
+            dps_steps_sys   <= 32'd0;
+            init_shadow_sys <= 32'd0;
+            init_rd_raw_sys <= 80'd0;
         end else begin
             pll1_lock_sync <= {pll1_lock_sync[0], pll1_locked};
             casc_lock_sync <= {casc_lock_sync[0], cascade_locked};
@@ -201,6 +209,11 @@ module fes_de25_clktest_standard #(
             dps_over_sync  <= {dps_over_sync[0],  dps_overrun};
             dps_en_sync    <= {dps_en_sync[0],    dps_en_source};
             step_tog_sync  <= {step_tog_sync[0],  dps_step_toggle};
+            hvio_init_prev <= hvio_init_sync[1];
+            if (hvio_init_sync[1] && !hvio_init_prev) begin
+                init_shadow_sys <= hvio_init_shadow;
+                init_rd_raw_sys <= hvio_init_rd_raw;
+            end
             if (step_tog_sync[1] != step_tog_prev) begin
                 step_tog_prev <= step_tog_sync[1];
                 dps_steps_sys <= dps_steps_sys + 32'd1;
@@ -335,7 +348,7 @@ module fes_de25_clktest_standard #(
             if (telemetry_read) begin
                 case (telemetry_address[5:2])
                     4'h0: telemetry_readdata <= 32'h434C_4B54; // "CLKT"
-                    4'h1: telemetry_readdata <= 32'h0001_0000;
+                    4'h1: telemetry_readdata <= 32'h0001_0001; // v1.1 (with HVIO init raw capture)
                     4'h2: telemetry_readdata <= {
                         18'd0,
                         display_faulted_sync[1],
@@ -358,13 +371,13 @@ module fes_de25_clktest_standard #(
                     4'h5: telemetry_readdata <= casc_hz;
                     4'h6: telemetry_readdata <= dps_hz;
                     4'h7: telemetry_readdata <= dps_steps_sys;
-                    4'h8: telemetry_readdata <= base_samples;
-                    4'h9: telemetry_readdata <= casc_samples;
-                    4'hA: telemetry_readdata <= dps_samples;
-                    4'hB: telemetry_readdata <= TOLERANCE_HZ;
+                    4'h8: telemetry_readdata <= {8'd0, dps_samples[7:0], casc_samples[7:0], base_samples[7:0]};
+                    4'h9: telemetry_readdata <= init_shadow_sys;
+                    4'hA: telemetry_readdata <= init_rd_raw_sys[31:0];
+                    4'hB: telemetry_readdata <= init_rd_raw_sys[63:32];
                     4'hC: telemetry_readdata <= BUILD_ID[31:0];
                     4'hD: telemetry_readdata <= {31'd0, dps_ctrl_en_src};
-                    4'hE: telemetry_readdata <= BUILD_ID[127:96];
+                    4'hE: telemetry_readdata <= {16'd0, init_rd_raw_sys[79:64]};
                     4'hF: telemetry_readdata <= GATE_CYCLES;
                     default: telemetry_readdata <= 32'd0;
                 endcase

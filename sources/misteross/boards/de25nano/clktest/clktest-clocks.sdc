@@ -222,6 +222,22 @@ foreach {label source sink toggle launches_expected captures_minimum} {
     set_max_delay 10.000 -from $launches -to $captures
     set_min_delay 0.000 -from $launches -to $captures
 }
+foreach {label launch_pat capture_pat width} {
+    hvio_init_shadow {fes_clktest_pll|dps_hvio|init_shadow_word[*]} {init_shadow_sys[*]} 32
+    hvio_init_rd_raw {fes_clktest_pll|dps_hvio|init_rd_raw[*]} {init_rd_raw_sys[*]} 80
+} {
+    set launches [get_registers $launch_pat]
+    set captures [get_registers "${base}|${capture_pat}"]
+    if {[get_collection_size $launches] != $width ||
+        [get_collection_size $captures] != $width} {
+        error "DE25 Clock Test held $label bundle endpoints changed"
+    }
+    set_net_delay -max 10.000 -from $launches -to $captures
+    set_data_delay 10.000 -from $launches -to $captures
+    set_max_skew 10.000 -from $launches -to $captures
+    set_max_delay 10.000 -from $launches -to $captures
+    set_min_delay 0.000 -from $launches -to $captures
+}
 
 # Audio crossings and I2S pin constraints. clktest ties audio_sample to 16'sd0,
 # so synthesis folds constant-zero PCM datapath/sdata registers; guard their

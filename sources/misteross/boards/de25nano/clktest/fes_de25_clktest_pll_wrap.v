@@ -29,7 +29,9 @@ module fes_de25_clktest_pll_wrap #(
     output reg  cascade_locked_reg = 1'b0,
     output reg  hvio_init_done_reg = 1'b0,
     output reg  dps_overrun_reg = 1'b0,
-    output reg  dps_step_toggle = 1'b0
+    output reg  dps_step_toggle = 1'b0,
+    output wire [31:0] hvio_init_shadow,
+    output wire [79:0] hvio_init_rd_raw
 );
     wire casc1_rst, pll2_rst;
     wire pll1_locked, casc1_locked, pll2_locked, cascade_locked;
@@ -137,6 +139,8 @@ module fes_de25_clktest_pll_wrap #(
         .init_done          (hvio_init_done),
         .busy               (),
         .shadow_word        (),
+        .init_shadow_word   (hvio_init_shadow),
+        .init_rd_raw        (hvio_init_rd_raw),
         .core_avl_address   (avl_address),
         .core_avl_read      (avl_read),
         .core_avl_write     (avl_write),

@@ -72,6 +72,10 @@ struct Board {
         dut.hvio_init_done = 1;
         dut.dps_overrun = 0;
         dut.dps_step_toggle = 0;
+        dut.hvio_init_shadow = 0xA900082Au;
+        dut.hvio_init_rd_raw[0] = 0xAABBCCDDu;
+        dut.hvio_init_rd_raw[1] = 0x2A001122u;
+        dut.hvio_init_rd_raw[2] = 0xA900u;
         dut.eval();
         run_sys(16);
         dut.reset_n = 1;
@@ -241,7 +245,7 @@ int main(int argc, char **argv) {
 
     // Verify LWH2F telemetry CSR reads and live DPS enable/disable control.
     require(b.telemetry_read(0x00) == 0x434C4B54u, "telemetry MAGIC mismatch");
-    require(b.telemetry_read(0x04) == 0x00010000u, "telemetry VERSION mismatch");
+    require(b.telemetry_read(0x04) == 0x00010001u, "telemetry VERSION mismatch");
     const uint32_t st = b.telemetry_read(0x08);
     require((st & 0x5u) == 0x5u, "telemetry STATUS missing casc_pass/dps_pass");
     require((st & 0xau) == 0u, "telemetry STATUS unexpected fail bits");
@@ -250,8 +254,13 @@ int main(int argc, char **argv) {
     require(b.telemetry_read(0x10) == b.dut.base_hz_obs, "telemetry BASE_HZ mismatch");
     require(b.telemetry_read(0x14) == b.dut.cascade_hz_obs, "telemetry CASCADE_HZ mismatch");
     require(b.telemetry_read(0x18) == b.dut.dps_hz_obs, "telemetry DPS_HZ mismatch");
-    require(b.telemetry_read(0x20) > 0u && b.telemetry_read(0x24) > 0u && b.telemetry_read(0x28) > 0u,
+    const uint32_t seqs = b.telemetry_read(0x20);
+    require((seqs & 0xffu) > 0u && ((seqs >> 8) & 0xffu) > 0u && ((seqs >> 16) & 0xffu) > 0u,
             "telemetry sample counters should be > 0");
+    require(b.telemetry_read(0x24) == 0xA900082Au, "telemetry INIT_SHADOW mismatch");
+    require(b.telemetry_read(0x28) == 0xAABBCCDDu, "telemetry INIT_RD_RAW0 mismatch");
+    require(b.telemetry_read(0x2c) == 0x2A001122u, "telemetry INIT_RD_RAW1 mismatch");
+    require(b.telemetry_read(0x38) == 0x0000A900u, "telemetry INIT_RD_RAW2 mismatch");
     require(b.telemetry_read(0x34) == 1u, "telemetry DPS_CTRL should default to 1");
     b.telemetry_write(0x34, 0u);
     b.run_sys(64);

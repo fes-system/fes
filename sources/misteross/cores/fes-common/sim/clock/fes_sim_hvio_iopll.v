@@ -66,10 +66,10 @@ module fes_sim_hvio_iopll #(
         core_avl_readdata = 8'hAA;
         if (active_rd) begin
             case (xfer_cyc)
-                4'd5: core_avl_readdata = rd_latch[7:0];
-                4'd6: core_avl_readdata = rd_latch[15:8];
-                4'd7: core_avl_readdata = rd_latch[23:16];
-                4'd8: core_avl_readdata = rd_latch[31:24];
+                4'd5: core_avl_readdata = 8'h00;
+                4'd6: core_avl_readdata = rd_latch[7:0];
+                4'd7: core_avl_readdata = rd_latch[15:8];
+                4'd8: core_avl_readdata = rd_latch[23:16];
                 4'd9: core_avl_readdata = rd_latch[31:24];
                 default: core_avl_readdata = 8'hAA;
             endcase

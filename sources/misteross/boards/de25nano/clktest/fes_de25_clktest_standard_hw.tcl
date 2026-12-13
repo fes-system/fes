@@ -93,6 +93,8 @@ foreach {port role direction width} {
     hvio_init_done hvio_init_done Input 1
     dps_overrun dps_overrun Input 1
     dps_step_toggle dps_step_toggle Input 1
+    hvio_init_shadow hvio_init_shadow Input 32
+    hvio_init_rd_raw hvio_init_rd_raw Input 80
     dps_enable dps_enable Output 1
 } {
     add_interface_port clktest $port $role $direction $width

@@ -200,6 +200,8 @@ wire machine_clk, machine_audio_clk, machine_pll_locked;
 wire clktest_base_clk, clktest_cascade_clk, clktest_dps_clk;
 wire clktest_cascade_locked, clktest_hvio_init_done, clktest_dps_overrun;
 wire clktest_dps_step_toggle, clktest_dps_enable;
+wire [31:0] clktest_hvio_init_shadow;
+wire [79:0] clktest_hvio_init_rd_raw;
 fes_de25_clktest_pll_wrap fes_clktest_pll (
   .refclk(CLOCK1_50), .casc_refclk(CLOCK0_50), .rst_n(top_reset_n), .dps_enable(clktest_dps_enable),
   .machine_clk(machine_clk), .machine_audio_clk(machine_audio_clk),
@@ -208,7 +210,9 @@ fes_de25_clktest_pll_wrap fes_clktest_pll (
   .cascade_locked_reg(clktest_cascade_locked),
   .hvio_init_done_reg(clktest_hvio_init_done),
   .dps_overrun_reg(clktest_dps_overrun),
-  .dps_step_toggle(clktest_dps_step_toggle)
+  .dps_step_toggle(clktest_dps_step_toggle),
+  .hvio_init_shadow(clktest_hvio_init_shadow),
+  .hvio_init_rd_raw(clktest_hvio_init_rd_raw)
 );
 fes_de25_machine_audio fes_audio_inst (
   .source_clk(machine_clk), .audio_clk(machine_audio_clk), .locked(machine_pll_locked),
@@ -228,6 +232,8 @@ qsys_top soc_inst (
 .fes_scanout_clktest_hvio_init_done(clktest_hvio_init_done),
 .fes_scanout_clktest_dps_overrun(clktest_dps_overrun),
 .fes_scanout_clktest_dps_step_toggle(clktest_dps_step_toggle),
+.fes_scanout_clktest_hvio_init_shadow(clktest_hvio_init_shadow),
+.fes_scanout_clktest_hvio_init_rd_raw(clktest_hvio_init_rd_raw),
 .fes_scanout_clktest_dps_enable(clktest_dps_enable),"""
 
 

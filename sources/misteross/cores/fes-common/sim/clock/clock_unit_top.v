@@ -101,6 +101,8 @@ module clock_unit_top (
         .init_done(hvio_init_done),
         .busy(hvio_busy),
         .shadow_word(hvio_shadow),
+        .init_shadow_word(),
+        .init_rd_raw(),
         .core_avl_address(avl_addr),
         .core_avl_read(avl_read),
         .core_avl_write(avl_write),
