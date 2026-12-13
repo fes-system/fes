@@ -47,6 +47,19 @@ private:
     mister::native::LinuxMmio mmio_;
 };
 
+// A lean-telemetry bitstream answers LTM1 where the frame profiler answers
+// PRF1. It keeps the 239-line control, live status and three live counters.
+constexpr uint32_t frame_profile_id = 0x50524631, lean_telemetry_id = 0x4c544d31;
+
+bool lean_telemetry(MediaRegisters& regs) { return regs.trace(0x99) == lean_telemetry_id; }
+
+bool absent_in_lean(MediaRegisters& regs, const char* report) {
+    if (!lean_telemetry(regs))
+        return false;
+    std::printf("%s is not in this bitstream (lean telemetry, LTM1)\n", report);
+    return true;
+}
+
 // The runtime owns the cursor while staging and stopping. During play the
 // drive services separate registers, so one diagnostic may use the cursor.
 class FramebufferCursor {
@@ -119,6 +132,11 @@ public:
                             time, g2 ? "aica" : "gdrom", unsigned(address), unsigned(request & 0xf),
                             unsigned(data), unsigned(reply));
         }
+        if (!aica_trace_checked_) {
+            aica_trace_checked_ = true;
+            if (regs.read(static_cast<DreamcastGdromHost::Register>(0x38)) >> 16 != 0xa1ca)
+                std::puts("BOOT_AICA_TRACE the AICA reset trace is not in this bitstream");
+        }
         auto status = drive.boot_status(cycle);
         if (drive.native_aica()) {
             if (cycle >= next_aica_sample_) {
@@ -162,7 +180,7 @@ public:
 private:
     uint64_t next_snapshot_ = 0, next_aica_sample_ = 0;
     uint32_t mailbox_ = 0, aica_mailbox_ = 0, aica_pc_ = 0, aica_flags_ = 0;
-    bool dma_active_ = false, aica_fault_reported_ = false;
+    bool dma_active_ = false, aica_fault_reported_ = false, aica_trace_checked_ = false;
 };
 
 void video_boot_control(MediaRegisters& regs, std::string_view command) {
@@ -177,6 +195,15 @@ void video_boot_control(MediaRegisters& regs, std::string_view command) {
         if ((regs.trace(0xa6) & 0x13) != (mode | (mode == 1 ? 0x10 : 0)))
             throw std::runtime_error("239-line scanout control did not take effect");
         std::printf("scanout_239_mode=%u\n", mode);
+        return;
+    }
+    if (lean_telemetry(regs)) {
+        // The status and mode words are live. Only the history is gone.
+        status = regs.trace(0xa1);
+        const uint32_t demand = regs.trace(0xa6);
+        std::printf("scanout_239=%u running=%u scanout_239_mode=%u\n",
+                    (status >> 6) & 1, (status >> 7) & 1, demand & 3);
+        std::puts("video boot history is not in this bitstream (lean telemetry, LTM1)");
         return;
     }
     const uint32_t counts = regs.trace(0xa2);
@@ -203,7 +230,11 @@ void video_boot_control(MediaRegisters& regs, std::string_view command) {
 // independent registers and can run concurrently.
 void frame_profile(MediaRegisters& regs, bool ta_trace) {
     using namespace std::chrono_literals;
-    if (regs.trace(0x99) != 0x50524631)
+    if (absent_in_lean(regs, ta_trace ? "TA bank trace" : "frame profile")) {
+        std::puts("use --fps for the live frame and scanout rates");
+        return;
+    }
+    if (regs.trace(0x99) != frame_profile_id)
         throw std::runtime_error("frame profiler is missing from the active bitstream");
     if (ta_trace && regs.trace(0xa8) != 0x54415431)
         throw std::runtime_error("TA bank trace is missing from the active bitstream");
@@ -246,6 +277,36 @@ void frame_profile(MediaRegisters& regs, bool ta_trace) {
         std::this_thread::sleep_for(2ms);
     }
 }
+
+// The lean counters are live: Holly-clock ticks at 0x90, render starts at 0x91
+// and HDMI source acquisitions at 0x92. Ticks wrap every 42.9 s and all three
+// clear when the guest stops, so use one-second windows and modular deltas.
+void live_fps(MediaRegisters& regs) {
+    using namespace std::chrono_literals;
+    constexpr double holly_hz = 100e6;
+    if (!lean_telemetry(regs)) {
+        if (regs.trace(0x99) == frame_profile_id)
+            throw std::runtime_error("this bitstream has the full frame profiler; use --frame-profile");
+        throw std::runtime_error("live frame counters are missing from the active bitstream");
+    }
+    struct Sample { uint32_t tick, frame, scan; };
+    const auto sample = [&] { return Sample{regs.trace(0x90), regs.trace(0x91), regs.trace(0x92)}; };
+    std::puts("tick,frame,scan,render_fps,scan_fps");
+    auto previous = sample();
+    const auto end = std::chrono::steady_clock::now() + 60s;
+    while (!stop && std::chrono::steady_clock::now() < end) {
+        std::this_thread::sleep_for(1s);
+        const auto now = sample();
+        const uint32_t elapsed = now.tick - previous.tick;
+        // A stop or restart clears the counters. Skip that window.
+        if (elapsed >= 50'000'000 && elapsed <= 400'000'000 &&
+            now.frame - previous.frame < 1000 && now.scan - previous.scan < 1000)
+            std::printf("%u,%u,%u,%.2f,%.2f\n", now.tick, now.frame, now.scan,
+                        (now.frame - previous.frame) * holly_hz / elapsed,
+                        (now.scan - previous.scan) * holly_hz / elapsed);
+        previous = now;
+    }
+}
 }
 
 int main(int argc, char* argv[]) {
@@ -255,13 +316,14 @@ int main(int argc, char* argv[]) {
     const bool empty_drive = image == "--no-disc";
     const bool framebuffer = image == "--framebuffer" || image == "--framebuffer-probe";
     const bool frame_trace = image == "--frame-profile" || image == "--ta-bank-trace";
+    const bool fps = image == "--fps";
     const bool video_boot = image == "--video-boot-report" ||
                             image == "--disable-scanout-239" || image == "--enable-scanout-239" ||
                             image == "--demand-scanout-239";
-    if ((trace_boot || (!frame_trace && !video_boot && !framebuffer)) && !empty_drive &&
+    if ((trace_boot || (!frame_trace && !fps && !video_boot && !framebuffer)) && !empty_drive &&
         (image.size() < 4 || image.substr(image.size() - 4) != ".gdi")) {
         std::fprintf(stderr, "usage: gdrom-hps [--boot-trace] <read-only .gdi | --no-disc>\n"
-                            "       gdrom-hps <--frame-profile | --ta-bank-trace | --video-boot-report | "
+                            "       gdrom-hps <--frame-profile | --ta-bank-trace | --fps | --video-boot-report | "
                             "--disable-scanout-239 | --enable-scanout-239 | --demand-scanout-239 | "
                             "--framebuffer | --framebuffer-probe>\n");
         return 2;
@@ -280,6 +342,12 @@ int main(int argc, char* argv[]) {
             std::signal(SIGINT, request_stop);
             std::signal(SIGTERM, request_stop);
             frame_profile(registers, image == "--ta-bank-trace");
+            return 0;
+        }
+        if (fps) {
+            std::signal(SIGINT, request_stop);
+            std::signal(SIGTERM, request_stop);
+            live_fps(registers);
             return 0;
         }
         if (video_boot) {
