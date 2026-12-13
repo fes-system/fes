@@ -120,8 +120,9 @@ OSD, file or input paths.
 A package's optional `[source]` table (license, repository, revision, optional
 upstream repository and revision, notice) is parsed with
 `corepackage.validateSource`'s rules and echoed whole in the descriptor, which the
-agent compares with the host's. The notice's limit, 48 KiB, counts its JSON
-escapes, so the echo of any admitted notice fits one 64 KiB protocol response.
+agent compares with the host's. The notice's limit, 16 KiB, counts its JSON
+escapes, so a response carrying both the running and an inspected package's
+descriptors fits one 64 KiB protocol response.
 
 The same profile admits any machine by the interfaces it declares, not by its
 core id (`kDe25MachineInterfaces` in `src/native/de25_core_contract.hpp`; see

@@ -38,8 +38,9 @@ namespace {
 constexpr std::uint64_t kMaximumManifestSize = 65536;
 constexpr std::uint64_t kMaximumPayloadSize = 32u * 1024u * 1024u;
 // corepackage.MaxSourceNotice: the bound is on the notice as the protocol echoes
-// it (JSON-escaped), so a descriptor with any admitted notice fits one response.
-constexpr std::size_t kMaximumSourceNotice = 48u * 1024u;
+// it (JSON-escaped), so a response carrying two descriptors (the running
+// package and an inspected one) with admitted notices fits 64 KiB.
+constexpr std::size_t kMaximumSourceNotice = 16u * 1024u;
 
 Error Invalid(const std::string& message)
 {

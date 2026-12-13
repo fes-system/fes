@@ -701,9 +701,9 @@ void TestOptionalSourceProvenance()
 	};
 	{
 		mister::native::OpenedCorePackage limit, over;
-		assert(OpenWithSource(with_notice(24u * 1024u), &limit).ok());
-		assert(limit.descriptor.source.notice == std::string(24u * 1024u, '\\'));
-		assert(!OpenWithSource(with_notice(24u * 1024u + 1u), &over).ok());
+		assert(OpenWithSource(with_notice(8u * 1024u), &limit).ok());
+		assert(limit.descriptor.source.notice == std::string(8u * 1024u, '\\'));
+		assert(!OpenWithSource(with_notice(8u * 1024u + 1u), &over).ok());
 	}
 	for (const char* scalar : {"source = 1\n", "source = \"x\"\n", "source = [1]\n"}) {
 		mister::native::OpenedCorePackage rejected;

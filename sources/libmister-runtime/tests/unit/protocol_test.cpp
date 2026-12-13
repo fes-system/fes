@@ -1191,14 +1191,26 @@ void TestSourceProvenanceSerialization()
 	assert(mister::daemon::json::ParseResponse(response, &parsed, &message));
 	assert(response.find("\"upstream_repository\":\"https://example.invalid/upstream\",\"upstream_revision\":\"" +
 		std::string(40, '4') + "\",\"notice\"") != std::string::npos);
-	// The largest admitted notice (48 KiB once escaped) still fits one response.
+	// The largest admitted notice (16 KiB once escaped) on both the running
+	// package and an inspected one still fits one response.
 	d.source.license = std::string(512, 'L');
-	d.source.notice = std::string(24u * 1024u, '\\');
-	response = mister::daemon::EncodeResponse(2, true, Status{}, "fixture", &inspection);
+	d.source.notice = std::string(8u * 1024u, '\\');
+	Status running;
+	running.state = State::running_development;
+	running.execution = Execution::development;
+	running.core = "fes.pong";
+	running.generation = 1;
+	running.active_package.package_id = std::string(64, 'b');
+	running.active_package.descriptor = d;
+	running.active_package.observed.abi = {"fes.simple-game", 1, 0};
+	running.active_package.observed.build_id = "0123456789abcdef0123456789abcdef";
+	response = mister::daemon::EncodeResponse(2, true, running, "fixture", &inspection);
 	assert(response.size() <= 65536u);
 	assert(mister::daemon::json::ParseResponse(response, &parsed, &message));
 	assert(response.find("io_failed") == std::string::npos);
-	assert(response.find("\"notice\":\"" + std::string(48u * 1024u, '\\') + "\"}") != std::string::npos);
+	const std::string echoed = "\"notice\":\"" + std::string(16u * 1024u, '\\') + "\"}";
+	const auto first = response.find(echoed);
+	assert(first != std::string::npos && response.find(echoed, first + 1) != std::string::npos);
 }
 
 void TestMouseRelativeRequests()
