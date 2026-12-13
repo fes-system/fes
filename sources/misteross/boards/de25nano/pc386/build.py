@@ -46,7 +46,7 @@ RESPONSE_FIFO_RECEIPT = "pc386_response_fifo_storage"
 # The host simulation and generated-project guard share this FIFO parameter set.
 RESPONSE_FIFO_SIM_SHAPES = {
     "f2sdram_write": {
-        "SYMBOLS_PER_BEAT": "1", "BITS_PER_SYMBOL": "295", "FIFO_DEPTH": "16",
+        "SYMBOLS_PER_BEAT": "1", "BITS_PER_SYMBOL": "301", "FIFO_DEPTH": "16",
         "CHANNEL_WIDTH": "0", "ERROR_WIDTH": "0", "USE_PACKETS": "0",
         "USE_FILL_LEVEL": "0", "EMPTY_LATENCY": "1", "USE_STORE_FORWARD": "0", "SYNC_RESET": "1",
     },
@@ -154,7 +154,7 @@ def verify_response_fifo_sim_shape(project):
     # contain write_rsp_fifo instances, so searching the whole project counts
     # unrelated EMIF simulation models as duplicates.
     agent_files = sorted(project.glob(
-        "qsys_top/altera_merlin_axi_slave_ni_*/synth/*_4abusly.sv"))
+        "qsys_top/altera_merlin_axi_slave_ni_*/synth/qsys_top_altera_merlin_axi_slave_ni_*.sv"))
     for path in sorted((*project.rglob("*.v"), *project.rglob("*.sv"))):
         text = path.read_text(errors="replace")
         if re.search(r"\)\s+subsys_hps_f2sdram_adapter_axi4_sub_agent\s+\(", text):
@@ -169,7 +169,7 @@ def verify_response_fifo_sim_shape(project):
     if len(fifo_matches) != 1:
         raise ValueError("generated F2SDRAM simulated write response FIFO not found exactly once")
     outer = {key: response_fifo_parameter_value(value) for key, value in outer_matches[0].items()}
-    expected_outer = {"ST_DATA_W": "294", "WRITE_ACCEPTANCE_CAPABILITY": "16",
+    expected_outer = {"ST_DATA_W": "300", "WRITE_ACCEPTANCE_CAPABILITY": "16",
                       "READ_ACCEPTANCE_CAPABILITY": "16", "SYNC_RESET": "1"}
     if any(outer.get(key) != value for key, value in expected_outer.items()):
         raise ValueError("generated F2SDRAM response FIFO agent shape differs")

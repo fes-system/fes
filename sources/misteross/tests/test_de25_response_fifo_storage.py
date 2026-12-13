@@ -20,7 +20,7 @@ AXI = """module top ();
 \t\t.clk (clk)
 \t);
 \tqsys_top_axi_slave_ni #(
-\t\t.ST_DATA_W                   (294),
+\t\t.ST_DATA_W                   (300),
 \t\t.WRITE_ACCEPTANCE_CAPABILITY (16),
 \t\t.READ_ACCEPTANCE_CAPABILITY  (16),
 \t\t.USE_MEMORY_BLOCKS           (0),
@@ -30,27 +30,11 @@ AXI = """module top ();
 \t);
 endmodule
 """
-AVALON = """module periph ();
-\tsc_fifo #(
-\t\t.SYMBOLS_PER_BEAT    (1),
-\t\t.BITS_PER_SYMBOL     (274),
-\t\t.FIFO_DEPTH          (193),
-\t\t.USE_PACKETS         (1),
-\t\t.EMPTY_LATENCY       (1),
-\t\t.USE_MEMORY_BLOCKS   (0),
-\t\t.USE_STORE_FORWARD   (0),
-\t\t.MEM_TYPE            ("M20K"),
-\t\t.SYNC_RESET          (1)
-\t) fes_mem_cdc_s0_agent_rsp_fifo (
-\t\t.clk (clk)
-\t);
-endmodule
-"""
 NAMES = ("qsys_top/altera_mm_interconnect_1920/synth/qsys_top_altera_mm_interconnect_1920_a.v",)
 SIM_FIFO_NAME = (
     "qsys_top/altera_merlin_axi_slave_ni_19135/synth/"
-    "qsys_top_altera_merlin_axi_slave_ni_19135_4abusly.sv")
-SIM_FIFO = """module qsys_top_altera_merlin_axi_slave_ni_19135_4abusly #(
+    "qsys_top_altera_merlin_axi_slave_ni_19135_ujs2g7a.sv")
+SIM_FIFO = """module qsys_top_altera_merlin_axi_slave_ni_19135_ujs2g7a #(
     parameter EMPTY_LATENCY = 1
 ) ();
 generate
@@ -127,7 +111,7 @@ class ResponseFifoStorage(unittest.TestCase):
         self.assertEqual(pc386.verify_response_fifo_sim_shape(directory / "project"),
                          pc386.RESPONSE_FIFO_SIM_SHAPES["f2sdram_write"])
         for target_dict_fix, old, new in (
-                (True, ".ST_DATA_W                   (294)", ".ST_DATA_W                   (295)"),
+                (True, ".ST_DATA_W                   (300)", ".ST_DATA_W                   (301)"),
                 (False, ".BITS_PER_SYMBOL     (ST_DATA_W + 1)", ".BITS_PER_SYMBOL     (ST_DATA_W + 2)"),
                 (False, ".FIFO_DEPTH          (WRITE_ACCEPTANCE_CAPABILITY)", ".FIFO_DEPTH          (8)"),
                 (False, ".USE_PACKETS         (0)", ".USE_PACKETS         (1)"),
@@ -167,7 +151,7 @@ class ResponseFifoStorage(unittest.TestCase):
                     f"writes 1000000 reads 1000000 held {shape['FIFO_DEPTH']} latency1 1 other 0 errors 0")
         simulation.check(results)
         wrong_shape = results.copy()
-        wrong_shape[1] = wrong_shape[1].replace("W 295", "W 294", 1)
+        wrong_shape[1] = wrong_shape[1].replace("W 301", "W 300", 1)
         with self.assertRaisesRegex(ValueError, "generated model shapes"):
             simulation.check(wrong_shape)
 

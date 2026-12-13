@@ -3,7 +3,7 @@
 
 pc386's RegisteredBoard.generate sets USE_MEMORY_BLOCKS on the generated F2SDRAM write
 response FIFO. This runs the project's own generated altera_avalon_sc_fifo at the
-295-bit by 16 shape under random traffic, four million clocks:
+301-bit by 16 shape under random traffic, four million clocks:
 
   pair   register storage beside memory blocks, the same stimulus: ready, valid, data and the packet
          marks must agree on every clock, through random resets;

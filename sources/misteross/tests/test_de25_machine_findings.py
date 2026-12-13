@@ -67,7 +67,7 @@ def generated_response_fifos(output):
         'qsys_top/altera_mm_interconnect_fixture/synth/qsys_fixture.v': (
             'module fixture ();\n'
             'qsys_top_axi_slave_ni #(\n'
-            '  .ST_DATA_W (294),\n'
+            '  .ST_DATA_W (300),\n'
             '  .WRITE_ACCEPTANCE_CAPABILITY (16),\n'
             '  .READ_ACCEPTANCE_CAPABILITY (16),\n'
             '  .USE_MEMORY_BLOCKS (0),\n'
@@ -77,8 +77,8 @@ def generated_response_fifos(output):
     }
     files.update({
         'qsys_top/altera_merlin_axi_slave_ni_19135/synth/'
-        'qsys_top_altera_merlin_axi_slave_ni_19135_4abusly.sv': (
-            'module qsys_top_altera_merlin_axi_slave_ni_19135_4abusly #(\n'
+        'qsys_top_altera_merlin_axi_slave_ni_19135_ujs2g7a.sv': (
+            'module qsys_top_altera_merlin_axi_slave_ni_19135_ujs2g7a #(\n'
             '    parameter EMPTY_LATENCY = 1\n'
             ') ();\n'
             'generate\n'
