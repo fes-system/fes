@@ -415,9 +415,26 @@ func validateCompositionShape(value json.RawMessage) error {
 }
 
 func validateDescriptorShape(raw json.RawMessage) error {
-	descriptor, err := exactRawObject(raw, []string{"format", "core", "target", "payload", "abi", "interfaces", "build"}, []string{"rom", "roms", "rom_map", "static_expansion"})
+	descriptor, err := exactRawObject(raw, []string{"format", "core", "target", "payload", "abi", "interfaces", "build"}, []string{"rom", "roms", "rom_map", "static_expansion", "source"})
 	if err != nil {
 		return err
+	}
+	// The manifest's optional [source] (corepackage.Source), echoed whole.
+	if source, present := descriptor["source"]; present {
+		fields, err := exactRawObject(source, []string{"license", "repository", "revision", "notice"},
+			[]string{"upstream_repository", "upstream_revision"})
+		if err != nil {
+			return err
+		}
+		kinds := map[string]rawKind{"license": rawString, "repository": rawString, "revision": rawString, "notice": rawString}
+		for _, name := range []string{"upstream_repository", "upstream_revision"} {
+			if _, ok := fields[name]; ok {
+				kinds[name] = rawString
+			}
+		}
+		if err := requireRawKinds(fields, kinds); err != nil {
+			return err
+		}
 	}
 	if err := requireRawKinds(descriptor, map[string]rawKind{
 		"format": rawUnsigned, "core": rawObject, "target": rawObject,

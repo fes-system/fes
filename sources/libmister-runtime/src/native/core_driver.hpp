@@ -34,6 +34,7 @@ enum class ProgrammingProfile {
 	de25_linux_dreamcast_v1,
 	de25_linux_computer_v1,
 	de25_linux_static_computer_v1,
+	de25_mister_shell_v1,
 };
 
 struct CoreDriverContext {
@@ -130,7 +131,7 @@ public:
 	CoreDriverRegistry(CoreDriver* fes_gp,
 		CoreDriver& contained, CoreDriver* de25 = nullptr,
 		NativePlatform platform = NativePlatform::de10_nano,
-		CoreDriver* de25_menu = nullptr, CoreDriver* megadrive = nullptr, CoreDriver* sms = nullptr, CoreDriver* gameboy = nullptr, CoreDriver* snes = nullptr, CoreDriver* nes = nullptr, CoreDriver* pce = nullptr, CoreDriver* megacd = nullptr, CoreDriver* gba = nullptr, CoreDriver* dreamcast = nullptr);
+		CoreDriver* de25_menu = nullptr, CoreDriver* megadrive = nullptr, CoreDriver* sms = nullptr, CoreDriver* gameboy = nullptr, CoreDriver* snes = nullptr, CoreDriver* nes = nullptr, CoreDriver* pce = nullptr, CoreDriver* megacd = nullptr, CoreDriver* gba = nullptr, CoreDriver* dreamcast = nullptr, CoreDriver* mister_shell = nullptr);
 	Error Resolve(const CoreDescriptor&, ProgrammingProfile*, CoreDriver**) const;
 	CoreDriver* Resolve(ProgrammingProfile) const;
 
@@ -139,6 +140,7 @@ private:
 	CoreDriver* de25_;
 	CoreDriver* de25_menu_;
 	CoreDriver* dreamcast_;
+	CoreDriver* mister_shell_;
 	CoreDriver* megadrive_;
 	CoreDriver* sms_;
 	CoreDriver* gameboy_;
