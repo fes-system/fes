@@ -254,7 +254,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
             not re.fullmatch(r"[0-9a-f]{32}", package_build_id) or package_build_id == "0" * 32):
         raise ValueError("package build identity requires committed Linux-DMA source and nonzero 128-bit ID")
     boot_order = "HPS FIRST" if hps_first else "AFTER INIT_DONE"
-    sources = capture(revision, minimal_scanout=minimal_scanout)
+    sources = capture(revision, minimal_scanout=True) if minimal_scanout else capture(revision)
     build_id = package_build_id or build_identity(sources, hps_first, linux_dma)
     selected = {"fes_revision": revision, "source_classification": "committed"} if revision else identity()
     if revision is None:
