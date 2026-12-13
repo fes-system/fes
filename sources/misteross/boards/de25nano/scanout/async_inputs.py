@@ -157,6 +157,15 @@ def native_upload_shell(params):
     return native_spectrum48(params) or native_c64(params)
 
 
+MISTER_PORT_RECIPE = 'boards/de25nano/producers/build_mister_port_package.py'
+
+
+def mister_port(params):
+    """A MiSTer port on the DE25 MiSTer shell (ADR 0011): one producer builds every mister.* core."""
+    return (re.fullmatch(r'mister\.[a-z0-9][a-z0-9-]*', str(params.get('core_id'))) is not None and
+            params.get('programming_profile') == 'de25-mister-shell-v1')
+
+
 def dreamcast_parameters(params):
     return (params.get('core_id'), params.get('diagnostic')) == ('fes.menu', 'dreamcast-lpddr4-readback') or (
         params.get('core_id'), params.get('programming_profile'), params.get('firmware_transport'),
@@ -197,6 +206,8 @@ def bindings(directory):
                  'fes.pcxt-dos': ('computer', 'boards/de25nano/producers/build_pcxt_package.py'),
                  'fes.ramtest': ('computer', 'boards/de25nano/producers/build_ramtest_package.py'),
                  }.get(params['core_id'])
+    if mister_port(params):
+        selection = ('computer', MISTER_PORT_RECIPE)
     if _dreamcast_record(fields):
         selection = ('scanout', fields['recipe'])
     require(selection is not None and fields['recipe'] == selection[1], 'unsupported canonical input-review core/recipe')
@@ -204,7 +215,7 @@ def bindings(directory):
     inputs = json.loads((hps / 'inputs.json').read_text())
     if profile == 'standard_zx81':
         require((fields['parameters'].get('programming_profile') == 'de25-linux-computer-v1' or
-                 native_upload_shell(fields['parameters'])) and
+                 native_upload_shell(fields['parameters']) or mister_port(fields['parameters'])) and
                 inputs['scanout']['build_identity_scheme'] == 'canonical-standard-computer-v2' and
                 inputs['scanout']['build_id'] == build_identity(record), 'standard profile/scanout identity mismatch')
     require(inputs['fes_revision'] == fields['revision'] and

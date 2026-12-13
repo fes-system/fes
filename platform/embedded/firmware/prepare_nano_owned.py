@@ -264,6 +264,8 @@ def install(source, cold_profile=None, cold_header=None):
         mk.write_text(mk.read_text()+"\nTF_CFLAGS += -DFES_NANO_COLD_SERIAL=1\nBL31_SOURCES += plat/intel/soc/common/nano_cold.c plat/intel/soc/common/nano_cold_platform.c plat/intel/soc/common/nano_sd_platform.c plat/intel/soc/common/nano_smmu.c plat/intel/soc/common/nano_fabric_stop.c plat/intel/soc/common/nano_probe_stop.c plat/intel/soc/common/nano_ddr_firewall.c plat/intel/soc/common/nano_ddr_read.c plat/intel/soc/common/nano_hps_io.c\n")
         if worker_cpus:
             mk.write_text(mk.read_text()+"\nTF_CFLAGS += -DFES_NANO_WORKER_CPUS=1\n")
+        if cold_profile.get('sd_shared'):
+            mk.write_text(mk.read_text()+"\nTF_CFLAGS += -DFES_NANO_SD_SHARED=1\n")
         if cold_profile.get('usb_pio'):
             for name in ('nano_usb_board.h','nano_usb_boot.inc','nano_usb_composition.h'):
                 (include/name).write_bytes((HERE/name).read_bytes())

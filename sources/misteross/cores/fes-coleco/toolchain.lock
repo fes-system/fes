@@ -1,8 +1,8 @@
 [tool.yosys]
 repo = "https://github.com/DeanoC/yosys.git"
-commit = "5391eeb1e91b38a3d0e96d04f24cf921743c9c78"
+commit = "a4f4f071d05121a0c961dacd49fe7403b56bf8de"
 order = 10
-rationale = "DeanoC/yosys main head 5391eeb1 (squash merge of #20: intel_alm maps inferred tri-state top-level pads to MISTRAL_IO, splitting shared tri-state drivers per pad); its CMake build retains native Cyclone V M10K support, the fpga2sdram blackbox and the #21 Cyclone V control block atom blackboxes. Pinned back from 3a5accbd (#25, A_SIGNED/B_SIGNED on MISTRAL_MUL): that pin emits a second PLL-fed MISTRAL_CLKBUF and the unchanged Coleco v2 socket clock-coverage anchor (BEL MISTRAL_FF.24.4.56) can then fail prepare_shell_netlist. The anchor check is not relaxed. Paired with Coleco nextpnr bec82e36 and Mistral 8fcc4cb4. Previous pin 3a5accbd (squash merge of #25). Earlier pin 10ce0a10 (merge of #21)."
+rationale = "DeanoC/yosys main a4f4f071d05121a0c961dacd49fe7403b56bf8de (#95, packed-array assignment patterns) is the single Yosys pin for every fes toolchain.lock, bumped from d273c1cb774f70d58c890745ac1b7dd106d32a26 (yosys#81 hashlib rehash). Standing policy is one Yosys pin (latest DeanoC/yosys main) and one compiler (gcc-14/g++-14, #277) on every lock and build machine; hosts rebuild together on the bump. The pinned source builds through CMake. Divergent pins 3a5accbd78 and 5391eeb1 are retired. Netlists and seals move on the next core build. Pair with this lock's existing nextpnr and Mistral pins."
 
 [tool.mistral]
 repo = "https://github.com/DeanoC/mistral.git"

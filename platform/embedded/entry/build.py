@@ -289,6 +289,13 @@ def main():
             raise ValueError('SD ADMA2 requires a DMA-capable firmware profile (fes-owned-sd-dma-v1)')
         if not native_sd_adma2 and control_service == 'fes-owned-sd-dma-v1':
             raise ValueError('DMA firmware profile requires --sd-adma2')
+        native_sd_shared = receipt.get('sd_shared', False)
+        if type(native_sd_shared) is not bool:
+            raise ValueError('SD shared selection must be boolean')
+        if native_sd_shared != ('-X main.expectedSDShared=1' in flags):
+            raise ValueError('SD shared selection differs from the native link command')
+        if native_sd_shared and (native_sd_adma2 or control_service != 'fes-owned-sd-pio-v1'):
+            raise ValueError('SD shared requires a PIO firmware profile (fes-owned-sd-pio-v1) without SD ADMA2')
         native_sd_dma_base, native_sd_dma_bytes = module.device_dma_layout(
             native_sd_adma2, start, size, profile, native_configuration, native_cpu_map, native_tape_memory, network, display, fpga)
         if native_sd_adma2 and (receipt.get('sd_dma_base') != native_sd_dma_base or receipt.get('sd_dma_bytes') != native_sd_dma_bytes):
@@ -520,6 +527,7 @@ def main():
               **({"de25_standard_cores": True} if native_de25_standard else {}),
               **({"agent_controllable": True} if native_agent_controllable else {}),
               **({"sd_adma2": True, "sd_dma_base": native_sd_dma_base, "sd_dma_bytes": native_sd_dma_bytes} if native_sd_adma2 else {}),
+              **({"sd_shared": True} if native_sd_shared else {}),
               **({"spectrum48_program": native_spectrum_program,
                   "spectrum48_program_sha256": hps.digest(native_spectrum_program)} if native_spectrum_program else {}),
               "hps_menu_project":receipt.get('hps_menu_project'),"hps_menu_program":native_menu_program,
