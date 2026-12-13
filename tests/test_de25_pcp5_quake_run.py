@@ -31,6 +31,7 @@ LOG = ("execing config.cfg\nexecing mode0.cfg\nbenchready \n3 demo(s) in loop\n\
        "Introduction\n]toggleconsole;timedemo demo1\nPlaying demo from demo1.dem.\n\nthe Necropolis\n"
        "You got the shells\n969 frames 193.2 seconds   5.0 fps\n]vid_describecurrentmode\n320x200\n]quit\n")
 CLOCK_A, CLOCK_B = b"Current time is  9:56:21.40 am\r\n", b"Current time is 10:01:58.40 am\r\n"
+CAPTURE_INTERFACE = '[[interfaces]]\nid = "fes.capture.pc386-native"\nmajor = 1\nminor = 0\nrequired = false\n'
 MANIFEST = ('format = 2\n[core]\nid = "{core}"\nname = "FES pcp5"\ndescription = "DE25 Pentium-class PC"\n'
             '[target]\nplatform = "de25_nano"\n[build]\nrevision = "{head}"\nid = "build"\n')
 
@@ -290,9 +291,9 @@ class Preflight(Fixture):
         # A real run on this host may hold the private API port; preflight is tested apart from it.
         self.enterContext(mock.patch.object(run.socket.socket, "connect_ex", return_value=111))
 
-    def package(self, core="fes.pcp5", head=HEAD):
+    def package(self, core="fes.pcp5", head=HEAD, capture=False):
         path = self.tmp / (PACKAGE_ID + ".fcore")
-        manifest = MANIFEST.format(core=core, head=head).encode()
+        manifest = (MANIFEST.format(core=core, head=head) + (CAPTURE_INTERFACE if capture else "")).encode()
         with tarfile.open(path, "w") as archive:
             info = tarfile.TarInfo("manifest.toml")
             info.size = len(manifest)
@@ -310,6 +311,10 @@ class Preflight(Fixture):
         self.assertEqual(session.results["build_id"], "build")
         self.assertEqual(session.results["fixture"], {"quake_exe_sha256": "q"})
         self.assertFalse((self.tmp / "evidence").exists())
+
+    def test_a_package_that_offers_native_capture_passes_and_is_recorded(self):
+        self.assertIs(self.preflight(self.package()).results["native_capture_offered"], False)
+        self.assertIs(self.preflight(self.package(capture=True)).results["native_capture_offered"], True)
 
     def test_what_is_not_this_heads_pcp5_package_is_refused(self):
         for reason, package in (("core", self.package(core="fes.pc386")), ("head", self.package(head="3" * 40))):

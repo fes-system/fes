@@ -879,6 +879,8 @@ proc set_instance_parameter_value {instance name value} {
         sdc = (project / "fes_mailbox/clocks.sdc").read_text()
         self.assertNotIn("clock_fault_meta", sdc)
         self.assertIn("wr_gray_sys", sdc)
+        self.assertIn("_min_scanout_logical_regs", sdc)
+        self.assertIn("~DUPLICATE[0-9]*$", sdc)
         inputs = json.loads((project.parent / "inputs.json").read_text())
         self.assertTrue(inputs["scanout"]["minimal_scanout"])
         for name, value in inputs["scanout"]["source_sha256"].items():

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "libmister-runtime/runtime.h"
+#include "native/menu_display_channel.hpp"
 #include <cstdint>
 namespace mister { namespace native {
-class FesGp;
 class Clock;
 struct MenuBlitState {
  bool busy=false,faulted=false;
@@ -34,7 +34,7 @@ public:
 };
 class MenuDisplayDriver final : public MenuDisplay {
 public:
- MenuDisplayDriver(FesGp&,Clock&);
+ MenuDisplayDriver(MenuDisplayChannel&,Clock&);
  Error ReadInfo(std::uint64_t deadline,MenuDisplayInfo*) override;
  Error Configure(std::uint64_t deadline) override;
  Error Enable(std::uint64_t deadline) override;
@@ -48,6 +48,6 @@ public:
  Error ReadBlit(std::uint64_t deadline,MenuBlitState*) override;
 private:
  Error Command(std::uint8_t,std::uint8_t,std::uint16_t,std::uint64_t);
- FesGp& gp_;
+ MenuDisplayChannel& gp_;
 };
 } }

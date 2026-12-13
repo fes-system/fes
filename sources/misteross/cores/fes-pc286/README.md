@@ -419,19 +419,47 @@ subtracting the NOP and HALT overhead.
 | [DIV](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=247) | 14 | 22 | 17 | 25 |
 | [IDIV](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=251) | 17 | 25 | 20 | 28 |
 
-The directed tests check 70 queued cases, including both immediate
-encodings of IMUL. These times assume aligned operands and no wait states.
-Base plus index plus displacement adds one clock. On refill, the immediate
-and displacement can move the next prefetch by a clock.
+The directed tests check 78 queued cases, including both immediate
+encodings of IMUL and eight register operands with a segment override.
+These times assume aligned operands and no wait states. A segment override
+costs one clock, including on an F6/F7 register operand. Base plus index
+plus displacement adds one clock. On refill, the immediate and displacement
+can move the next prefetch by a clock.
 
 The Harris part sets AF and derives SF, ZF and PF from the high product
 or remainder. DIV and IDIV also leave CF and OF equal. These flags
 are undefined in the Intel manual. The replay still compares all of them.
-Of 30,387 unprefixed, non-exception captures, 30,317 match exactly.
-In 67 the RTL inserts one extra idle clock. The remaining three are
-byte IDIV cases 952, 1085 and 4297. The recorded quotient is −128 even
-though the mathematical quotient is below −128. The RTL raises divide
-error on overflow. Keep these differences visible pending more captures.
+Of 30,387 unprefixed captures that complete without an exception, 30,320
+match exactly. In 67 the RTL inserts one extra idle clock.
+
+The Harris byte IDIV cases 952, 1085 and 4297 record a quotient of −128
+for mathematical quotients below −128. The byte divider uses an
+eight-bit partial remainder in this overflow path and commits the
+corrected remainder when the resulting quotient is −128. The directed
+tests cover the three results and two nearby values that raise divide
+error. The finite-width rule agrees with the
+[SPK286 reference](https://github.com/aitorgomez-net/SPK286/blob/f1e40898645e256c220468b4a813c0b1fd302d74/tools/muldiv_reference.py).
+
+#### Divide-error entry
+
+DIV and IDIV delay the exception to the captured entry cycle, then chain
+the three stack writes and two vector reads. AX and DX retain their
+input values. The saved frame contains the faulting IP and the status
+flags the Harris part exposes on the failing divide. In unsigned
+high-part overflow, those flags come from the penultimate subtraction.
+
+The directed bench checks the bus slots and saved frame for seven byte
+and word faults, including an odd RAM operand and a register operand with
+an ES override. Strict replay matches 10,035 of 10,054 divide errors from
+the four pinned F6/F7 divide groups, including cases with a segment override.
+The other 19 differ by one extra idle clock. The captured address and
+status pins identify the first difference in all 18 unprefixed cases.
+Replay still reports each differing row as a failure.
+
+```sh
+python3 cores/fes-pc286/sim/reference/extract.py --divide-faults "$CAPTURES" >build/harris-divide-faults.tsv
+build/sim/fes-pc286-native/obj/Vfes_286 --divide-faults build/harris-divide-faults.tsv
+```
 
 #### String I/O
 
@@ -468,9 +496,9 @@ The complete DOS opcode table uses the pinned `.MOO.gz` files for
 `27 2F 37 3F 60 61 69 6B 6C 6D 6E 6F 9B 9C 9D C8 C9 D4 D5 D7 D8`,
 groups 4 through 7 of F6 and F7, and the revocation list. It accepts one segment override on XLAT and
 a single F2h or F3h prefix on INS and OUTS. The other cases are
-unprefixed. Strict replay matches 106,803 of 106,907. Of the 104
-differences, 101 have an extra idle clock, one of those also has a
-different HALT address, and three concern IDIV overflow.
+unprefixed. Strict replay matches 106,806 of 106,907. The 101
+differences have an extra idle clock, and one also has a different HALT
+address.
 
 ### Wider cold-start timing check
 
@@ -527,8 +555,8 @@ The strict match count for this set rose from 7,089 to 28,885.
 | Other MOV r16,imm16 | 34,830 | 170 | 0 |
 | Additional ports | 28,885 | 204 | 2 |
 | Additional short branches | 84,506 | 36 | 0 |
-| DOS opcodes | 106,803 | 100 | 4 |
-| Total | 354,352 | 755 | 6 |
+| DOS opcodes | 106,806 | 100 | 1 |
+| Total | 354,355 | 755 | 3 |
 
 The branch set adds 14 Jcc opcodes, LOOPNE, LOOPE and JCXZ. It exposed
 a three-clock error in all 4,601 JCXZ fall-throughs. Their HALT starts
@@ -555,7 +583,6 @@ Another four lost it on the address alone and three on status alone.
 The diagnostic identifies all 758 records with an extra idle clock.
 It predicts the exact first difference for 757. In 6B case 3346 the
 pin pattern appears at T12, two clocks after the RTL first differs.
-The three IDIV overflow differences have no such pattern.
 
 Three records with an extra idle clock have additional differences. E7 case 1100 starts OUT at
 T8 and records 0000h at T9 without an I/O write strobe despite AX=F6CAh.

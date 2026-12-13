@@ -140,6 +140,17 @@ struct CoreBuild {
 	std::string toolchain;
 };
 
+// Optional [source]: the licence of a core's compiled files, the repository
+// and commit they were built from and, for a port, the upstream it follows.
+struct CoreSource {
+	std::string license;
+	std::string repository;
+	std::string revision;
+	std::string upstream_repository;
+	std::string upstream_revision;
+	std::string notice;
+};
+
 struct CoreStaticExpansion {
 	std::string file, sha256, control_build_id;
 	std::uint64_t size = 0;
@@ -159,6 +170,8 @@ struct CoreDescriptor {
 	std::vector<CoreInterface> interfaces;
 	CoreBuild build;
 	CoreStaticExpansion static_expansion;
+	bool has_source = false;
+	CoreSource source;
 };
 
 struct SupportedInterface {

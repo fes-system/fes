@@ -476,3 +476,27 @@ class QuakeBenchmarkTests(unittest.TestCase):
         with patch.object(smoke.benchmark, "fixture_inputs", return_value={}), \
                 self.assertRaisesRegex(RuntimeError, "969 frames"):
             run.run("pcp5")
+
+    def test_marker_visible_uses_raw_fast_path_and_falls_back_to_inverted_2x_ocr(self):
+        frame = Path("save-before-stop-02.png")
+        with patch.object(smoke, "tesseract", return_value="C:\\>type feshil.txt\n60987037\nC:\\>"), \
+                patch.object(smoke, "read_region") as region:
+            self.assertTrue(smoke.marker_visible(frame, "60987037"))
+        region.assert_not_called()
+
+        with patch.object(smoke, "tesseract", return_value="C:\\>echo 60987037 > feshil.txt\nC:\\>type feshil.txt\n6098703?\nC:\\>"), \
+                patch.object(smoke, "read_region", return_value="C:\\>type feshil.txt\n60987037\nC:\\)>") as region:
+            self.assertTrue(smoke.marker_visible(frame, "60987037"))
+        self.assertEqual(region.call_args_list, [call(frame, smoke.MARKER_OCR_FILTER, 6)])
+
+        with patch.object(smoke, "tesseract", return_value="6098703?"), \
+                patch.object(smoke, "read_region", side_effect=["6098703?", "C:\\>type feshil.txt\n60987037\nC:\\>"]) as region:
+            self.assertTrue(smoke.marker_visible(frame, "60987037"))
+        self.assertEqual(region.call_args_list, [
+            call(frame, smoke.MARKER_OCR_FILTER, 6),
+            call(frame, smoke.MARKER_OCR_FILTER, 11),
+        ])
+
+        with patch.object(smoke, "tesseract", return_value="C:\\>echo 60987037 > feshil.txt\n6098703?"), \
+                patch.object(smoke, "read_region", side_effect=["C:\\>echo 60987037 > feshil.txt", "6098703?"]):
+            self.assertFalse(smoke.marker_visible(frame, "60987037"))
