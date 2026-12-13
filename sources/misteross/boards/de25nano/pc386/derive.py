@@ -1236,8 +1236,15 @@ VGA_SCANOUT_EDITS = (
      b"                                ? ({13'b0, write_line, 6'b0} + {14'b0, write_line, 5'b0} + {17'b0, write_line, 2'b0})\n"
      b"                                : ({10'b0, write_line, 9'b0} - {12'b0, write_line, 7'b0} + {15'b0, write_line, 4'b0})) +\n"
      b"                               {20'b0, write_beat};\n", 1),
-    (b"            if (frame_end_pending && writer_idle) begin\n",
-     b"            if (frame_end_pending && writer_idle && trailer_ready) begin\n", 1),
+    (b"    wire capture_pixel = capture_active && !line_close_wait && !beat_dropped &&\n",
+     b"    wire capture_pixel = frame_open && !frame_end_pending && capture_active && !line_close_wait && !beat_dropped &&\n", 1),
+    (b"            if (frame_end_pending && writer_idle) begin\n"
+     b"                frame_end_pending <= 0;\n"
+     b"                frame_open <= 0;\n",
+     b"            if (frame_end_pending && writer_idle && trailer_ready) begin\n"
+     b"                frame_end_pending <= 0;\n"
+     b"                frame_open <= 0;\n"
+     b"                capture_active <= 0;\n", 1),
     (b"    wire [8:0] burst = line_known ? (line_left > 9'd16 ? 9'd16 : line_left) : 9'd16;\n"
      b"    wire can_burst = !pixel_write && (line_known ? (line_left != 0 && ready_beats >= burst) : ready_beats >= 9'd16);\n",
      b"    wire trailer_want;\n"

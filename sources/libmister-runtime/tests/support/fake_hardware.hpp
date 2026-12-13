@@ -21,8 +21,10 @@ namespace mister_test {
 
 class FakeHardware final : public mister::Hardware {
 public:
-	mister::Error DuplicateNativeCaptureWindow(int*) override
+	std::function<mister::Error(int*)> duplicate_native_capture_window;
+	mister::Error DuplicateNativeCaptureWindow(int* out) override
 	{
+		if (duplicate_native_capture_window) return duplicate_native_capture_window(out);
 		return {mister::ErrorCode::unsupported_target, "no DE25 capture window in fake hardware", "capture"};
 	}
 
@@ -118,6 +120,13 @@ public:
  mister::Error SetCpuHdmiPresenterSuppressed(bool suppressed) override {
   cpu_hdmi_presenter_suppressed=suppressed;
   presenter_suppress_history.push_back(suppressed);
+  return {};
+ }
+ bool cpu_hdmi_compact_index8=true;
+ std::vector<bool> compact_index8_history;
+ mister::Error SetCpuHdmiCompactIndex8(bool enabled) override {
+  cpu_hdmi_compact_index8=enabled;
+  compact_index8_history.push_back(enabled);
   return {};
  }
  mister::Error SetComputerKeyboard(std::uint64_t matrix) override {

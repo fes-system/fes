@@ -37,7 +37,7 @@ MACHINE = Machine(
                           'clock, the Bochs BIOS and LGPL VGABios, all memory in a window in HPS DDR. '
                           'Development only.'},
     interfaces=tuple((name, 1, 0) for name in INTERFACES if name != 'fes.media.pc-floppy') + (
-        ('fes.fabric.de25-ata-paged', 1, 0),),
+        ('fes.fabric.de25-ata-paged', 1, 0), ('fes.capture.pc386-native', 1, 0, False)),
     shell=(), abi_minor=1, gpu_router='OFF')
 # One package: the seal plan names it by its core ID alone (fes.pcp5, the slug
 # de25_pc386_smoke.py requires), and --model selects the machine's one model.

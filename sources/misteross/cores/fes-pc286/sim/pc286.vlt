@@ -1,0 +1,24 @@
+`verilator_config
+// FES AT devices have no timespec; the entire fixture drives one fabric clock.
+lint_off -rule TIMESCALEMOD -file "*/fes-pc386/rtl/*.sv"
+lint_off -rule DECLFILENAME -file "*/fes-pc386/rtl/pc386_kbc.sv"
+lint_off -rule UNUSEDSIGNAL -file "*/fes-pc386/rtl/pc386_kbc.sv" -match "*sent_x*"
+lint_off -rule UNUSEDSIGNAL -file "*/fes-pc386/rtl/pc386_kbc.sv" -match "*sent_y*"
+lint_off -rule DECLFILENAME -file "*/fes-pc386/rtl/pc386_ram.sv"
+// The RTC truncates the wider wall-clock inputs to each CMOS field.
+lint_off -rule UNUSEDSIGNAL -file "*/fes-pc386/rtl/pc386_rtc.sv" -match "*wall_*"
+lint_off -rule UNUSEDSIGNAL -file "*/fes-pc386/rtl/pc386_rtc.sv" -match "*coded*"
+lint_off -rule TIMESCALEMOD -file "*/vendor/kf8253/*.sv"
+// The scoreboard samples each event in order on a single clock edge.
+lint_off -rule BLKSEQ -file "*/fes-pc286/sim/speaker_tb.sv"
+lint_off -rule SYNCASYNCNET -file "*/fes-pc286/sim/speaker_tb.sv" -match "*reset*"
+lint_off -rule SYNCASYNCNET -file "*/fes-pc286/sim/native_at_bus_tb.sv" -match "*reset*"
+// The VGA instance has neither VBE nor the physical presenter.
+lint_off -rule UNUSEDSIGNAL -file "*/fes-pc386/rtl/pc386_vga.sv"
+lint_off -rule UNUSEDSIGNAL -file "*/fes-pc386/rtl/pc386_vga_scanout.sv"
+lint_off -rule SYNCASYNCNET -file "*/fes-pc286/sim/native_board.sv" -match "*reset*"
+// The presenter and plane truncate pixel and scale arithmetic.
+lint_off -rule UNUSEDSIGNAL -file "*/fes-pc386/rtl/pc386_presenter.sv"
+lint_off -rule UNUSEDSIGNAL -file "*/fes-common/rtl/fes_display_plane.v" -match "*product*"
+// The AT chips sample the registered machine reset asynchronously.
+lint_off -rule SYNCASYNCNET -file "*/fes-pc286/rtl/pc286_system.sv" -match "*reset*"

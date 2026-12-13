@@ -358,7 +358,7 @@ class GpuRouterTest(unittest.TestCase):
             fake.mkdir()
             # Keep command identity probing real while making the test
             # independent of the host's installed compiler and build tools.
-            names = ('git', 'cc', 'c++', 'cmake', 'ninja', 'make', 'perl',
+            names = ('git', 'cc', 'c++', 'gcc-14', 'g++-14', 'cmake', 'ninja', 'make', 'perl',
                      'python3', 'python3-config', 'pkg-config', 'autoconf',
                      'flex', 'bison', 'help2man', 'hipcc', 'nvcc', 'find', 'mkdir',
                      'tee', 'sha256sum', 'sed', 'grep', 'sort', 'cut', 'tr', 'head',

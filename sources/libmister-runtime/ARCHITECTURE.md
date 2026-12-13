@@ -1196,6 +1196,12 @@ Compatibility admission requires `fes.persistence.words` to pair with exactly
 one registered layout before programming, including volatile developer loads
 that omit a data root.
 
+For a fixed-profile AT with `fes.media.ata-disk` and no settings layout,
+the game ID on a disk load belongs to the disk delta alone. The runtime
+inspects the core's volatile namespace without that ID. A bound disk
+makes the running session persistent until Stop saves its changes.
+A diskless launch of that package has no game ID.
+
 An empty ATA unit does not remove the pc386 package's persistent core-data
 mode. Rejected insert/eject operations for that fixed unit leave the package's
 persistence mode unchanged.
@@ -1835,7 +1841,10 @@ profile.
 ## Native pc386 recording
 
 The active package can negotiate the optional `fes.capture.pc386-native` 1.0
-interface. On DE25 this is the standard Linux 486SX only. Start binds to the
+interface. On DE25 this covers the standard Linux `486sx`, `486dx`, and
+`fes.pcp5` packages, passing the model-specific PLL source clock (`de25-486sx`,
+`de25-486dx`, or `de25-pcp5`) to `pc386-native-capture-reader` and failing
+closed if a DE25 package does not map to a known clock. Start binds to the
 current runtime instance, package and core generation. The DE25 worker gets
 one temporary duplicate of the kernel owner's checked window descriptor. It
 maps only the three VGA slots and PCM ring as shared, read-only views. It
@@ -1849,8 +1858,9 @@ the released window and the next launch allocates a different grant.
 
 ## DE25 CPU HDMI capture-to-scanout
 
-For an active DE25 `fes.pc386` session declaring `fes.capture.pc386-native`
-1.0 and `fes.video.session-display` 1.0, `Runtime::CpuHdmi` manages an
+For an active DE25 `fes.pc386` (`486sx`/`486dx`) or `fes.pcp5` session declaring
+`fes.capture.pc386-native` 1.0 and `fes.video.session-display` 1.0,
+`Runtime::CpuHdmi` manages an
 in-process `CpuHdmiWorker` (`src/linux/cpu_hdmi.cpp`) that auto-starts at
 core load (`beam`, `bilinear`, `none`, `stripes=8`; non-fatal fallback if
 start fails) and is controlled over protocol 2
