@@ -200,7 +200,9 @@ class PCXTQuartusPackageTests(unittest.TestCase):
         self.assertEqual((lock.release, lock.series, lock.qsf_version, lock.compiler, lock.product),
                          ('17.0.2', '17.0', '17.0.2 Lite Edition', 'quartus-17.0.2', 'Quartus Prime Lite 17.0.2'))
         self.assertEqual(lock.version, 'Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition')
-        self.assertEqual(lock.yosys_commit, '3a5accbd78c526ab7bae32640044a2e062a3cfc9')
+        self.assertEqual(lock.yosys_commit, 'a4f4f071d05121a0c961dacd49fe7403b56bf8de')
+        # Binary digest of the previous pin's gcc-14 install. The first
+        # rebuild of a4f4f071 replaces this value in quartus.lock.
         self.assertEqual(lock.yosys_sha256,
                          'a17b4c8aeac5373dba86faa67124456834c585924503457387631408f84549f8')
         with tempfile.TemporaryDirectory() as directory:
@@ -208,7 +210,7 @@ class PCXTQuartusPackageTests(unittest.TestCase):
         self.assertEqual(tools['quartus'], producer.Tool(
             quartus_sh.resolve(), 'Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition sha256:' + 'q' * 64))
         self.assertEqual(tools['yosys'], producer.Tool(
-            yosys.resolve(), 'Yosys 0.47 (git sha1 3a5accbd7, clang) sha256:' + lock.yosys_sha256))
+            yosys.resolve(), 'Yosys 0.47 (git sha1 a4f4f071d, clang) sha256:' + lock.yosys_sha256))
         record = producer.create_build_record(
             producer.ROOT, 'https://github.com/fes-system/fes.git', 'a' * 40,
             {name: tool.identity for name, tool in tools.items()},

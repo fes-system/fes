@@ -244,7 +244,7 @@ class BuildFesSmsTests(unittest.TestCase):
         self.assertIn("PIN_T12", sms_pins)
         self.assertNotIn("HDMI_I2S0", coleco_pins)
         global_pins = load_lock(ROOT / "toolchain.lock")
-        self.assertEqual(global_pins["yosys"].commit, "d273c1cb774f70d58c890745ac1b7dd106d32a26")
+        self.assertEqual(global_pins["yosys"].commit, "a4f4f071d05121a0c961dacd49fe7403b56bf8de")
         self.assertEqual(global_pins["nextpnr"].commit, "9128800fa6e77c4138088a7107a95376ba47ff15")
         record = create_build_record(
             ROOT,
@@ -383,7 +383,7 @@ class BuildFesSmsTests(unittest.TestCase):
         for text in (readme, architecture, root_readme):
             self.assertIn("first-pass", text)
             self.assertIn("HeAP 1000", text)
-        self.assertIn("d273c1cb", readme)
+        self.assertIn("a4f4f071", readme)
         self.assertIn("package-only", readme.lower())
         self.assertIn("outside the first-party catalog", readme.lower())
         self.assertNotIn("remain later jobs", readme.lower())

@@ -78,7 +78,7 @@
       "in_bootstrap_image": true,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-menu/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "1eecf877"
       },
@@ -137,7 +137,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "9128800f"
       },
@@ -197,7 +197,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-pong/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "552ba246"
       },
@@ -261,7 +261,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-ramtest/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "219c260e"
       },
@@ -330,7 +330,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "1eecf877"
       },
@@ -403,7 +403,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "1eecf877"
       },
@@ -473,7 +473,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "1eecf877"
       },
@@ -543,7 +543,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "1eecf877"
       },
@@ -617,7 +617,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-coleco/toolchain.lock",
-        "yosys": "5391eeb1",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "bec82e36"
       },
@@ -694,7 +694,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-sms/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "9128800f"
       },
@@ -757,7 +757,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-sg1000/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "9128800f"
       },
@@ -825,7 +825,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-apple2/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "5fe55f3d"
       },
@@ -892,7 +892,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-c64/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "5fe55f3d"
       },
@@ -961,7 +961,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-c64/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "5fe55f3d"
       },
@@ -1019,7 +1019,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-c64/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "5fe55f3d"
       },
@@ -1072,7 +1072,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-c64/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "5fe55f3d"
       },
@@ -1125,7 +1125,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-c64/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "5fe55f3d"
       },
@@ -1178,7 +1178,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-c64/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "5fe55f3d"
       },
@@ -1233,7 +1233,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-spectrum/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "bd7a1c0d"
       },
@@ -1304,7 +1304,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-spectrum/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "bd7a1c0d"
       },
@@ -1384,7 +1384,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-spectrum/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "bd7a1c0d"
       },
@@ -1453,7 +1453,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-spectrum/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "bd7a1c0d"
       },
@@ -1526,7 +1526,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-atari-st/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "5fe55f3d"
       },
@@ -1653,7 +1653,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-riscv/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "8f453ebc"
       },
@@ -1764,7 +1764,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-pcxt/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "9ab65220",
         "nextpnr": "2fa5ec4c"
       },
@@ -1834,7 +1834,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-pc386/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "bd7a1c0d"
       },
@@ -1896,7 +1896,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-pc386/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "bd7a1c0d"
       },
@@ -2017,7 +2017,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-common/rtl/i386/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "bd7a1c0d"
       },
@@ -2026,7 +2026,7 @@
       "router": "nextpnr routes of this CPU are parked (#1235), and the Phase 1 spike numbers in the CPU design doc are labelled historical. Not a package producer and not a recipe row.",
       "quartus": "Quartus (primary, policy). policy: Deano 2026-10-29. nextpnr builds are advisory, and a nextpnr miss is filed as a nextpnr issue, not a blocker; since #1235 no new nextpnr route of this CPU is made at all. Quartus 17.0.2 fits the same Yosys netlist (`scripts/quartus_fes_i386.py`), and every current seal of the CPU comes through the pc386 package. The far-transfer record, about 69-74 MHz nextpnr against about 98-104 MHz Quartus, is the historical spike behind that policy (DeanoC/nextpnr#300, `docs/i386-cpu-design.md`). Recipe and package selection for a labelled variant are not implemented.",
       "features": "Not a system package. No media, HDMI, Bluetooth or mesh of its own. The twelve-stage F1-WB pipeline, the L1s and BIU, protected mode and Phase 4's speed work (BTB, return stack, indirect prediction, early ALU and load forwarding) are built; Phase 5 (paging, V86, task switches and the debug registers) is in progress under tracker #1548. The 387 is further on than a plan: since x87 slice 2 (#1768) its state, CPU interface, AT error path, loads, stores and conversions are built in `fes_i386_cpu`, with the arithmetic in slices 3 to 5. The pc386 machine is its consumer: the development package `fes.pc386` seals it with Quartus 17.0.2, and that seal is where this RTL's kit evidence is recorded.",
-      "notes": "Shared CPU RTL. Device `5CSEBA6U23I7` in the spike harness. Yosys pin `d273c1cb` matches the repository lock and the pc386 lock, so one Yosys reads the CPU (#1581 D2, S4; yosys#81).",
+      "notes": "Shared CPU RTL. Device `5CSEBA6U23I7` in the spike harness. Yosys pin `a4f4f071` matches the repository lock and the pc386 lock, so one Yosys reads the CPU (#1581 D2, S4; bumped from the yosys#81 pin, gcc-14/g++-14).",
       "evidence": [
         "sources/misteross/docs/i386-cpu-design.md",
         "sources/misteross/cores/fes-common/rtl/i386/toolchain.lock",

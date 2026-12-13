@@ -10,7 +10,7 @@ from scripts import lockfile
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_COMMITS = {
-    "yosys": "d273c1cb774f70d58c890745ac1b7dd106d32a26",
+    "yosys": "a4f4f071d05121a0c961dacd49fe7403b56bf8de",
     "mistral": "8fcc4cb41c51f8918f1d3ad70def2febcbf20d8f",
     "nextpnr": "9128800fa6e77c4138088a7107a95376ba47ff15",
     "verilator": "5e4151e3e0c8ecf11d9845a93495f37a31b2f667",

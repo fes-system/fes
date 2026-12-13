@@ -1,8 +1,8 @@
 [tool.yosys]
 repo = "https://github.com/DeanoC/yosys.git"
-commit = "3a5accbd78c526ab7bae32640044a2e062a3cfc9"
+commit = "a4f4f071d05121a0c961dacd49fe7403b56bf8de"
 order = 10
-rationale = "DeanoC/yosys main commit 3a5accbd (squash merge of #25: forwards A_SIGNED/B_SIGNED on MISTRAL_MUL cells); its CMake build retains the #20 inferred tri-state top-level pad mapping, native Cyclone V M10K support, fpga2sdram blackbox and #21 Cyclone V control block atom blackboxes. Paired with current DeanoC/nextpnr 1eecf877 and Mistral 8fcc4cb4. Previous pin 5391eeb1 (merge of #20: intel_alm maps inferred tri-state top-level pads to MISTRAL_IO, splitting shared tri-state drivers per pad)."
+rationale = "DeanoC/yosys main a4f4f071d05121a0c961dacd49fe7403b56bf8de (#95, packed-array assignment patterns) is the single Yosys pin for every fes toolchain.lock, bumped from d273c1cb774f70d58c890745ac1b7dd106d32a26 (yosys#81 hashlib rehash). Standing policy is one Yosys pin (latest DeanoC/yosys main) and one compiler (gcc-14/g++-14, #277) on every lock and build machine; hosts rebuild together on the bump. The pinned source builds through CMake. Divergent pins 3a5accbd78 and 5391eeb1 are retired. Netlists and seals move on the next core build. Pair with this lock's existing nextpnr and Mistral pins."
 
 [tool.mistral]
 repo = "https://github.com/DeanoC/mistral.git"
