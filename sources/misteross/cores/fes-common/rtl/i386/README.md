@@ -1433,19 +1433,20 @@ entries with byte masks, in order. A committed store is registered on the
 edge it retires (the commit register) and enters on the next, so nothing in
 the buffer waits on the freeze; the commit register counts as part of the
 buffer for every read, DMA, FLUSH and I/O access that waits on it. Its RAM
-bytes coalesce into the newest entry for the same line unless it is being
-written (the newest entry's line is kept in a register for that compare), or
-take a new one; its MMIO bytes take an entry of their own, so the device sees each
-store as the instruction made it; its bytes in read-only RAM or a hole are
-dropped. A store needs two free entries (its lanes may run into the next
-line) once the store committing ahead of it has entered, counted as entries
-of its own though it may coalesce, so WB holds a store while the buffer will
-not have them (`st_wait`).
+bytes coalesce into the newest active matching entry that is not currently
+being written and has no younger MMIO entry ahead of it, or take a new one;
+its MMIO bytes take an entry of their own, so the device sees each store as
+the instruction made it; its bytes in read-only RAM or a hole are dropped. A
+store needs two free entries (its lanes may run into the next line) once the
+store committing ahead of it has entered, counted as entries of its own
+though it may coalesce, so WB holds a store while the buffer will not have
+them (`st_wait`).
 The oldest entry is written once a newer one exists, once it is full, an MMIO
-store or two cycles old, or whenever something waits on the buffer: a RAM
-entry as one two-beat burst on port 0, an MMIO one as a write per dword with
-bytes, lowest first. Reads go one at a time, the L1D's first, then DMA's,
-then the L1I's: a line read once no entry holds its line, an MMIO read once
+store, 31 cycles old without a newer store, or whenever something waits on the
+buffer (read, DMA, FLUSH, reset, or `drain` for I/O, HLT or page-walker A/D wait): a
+RAM entry as one two-beat burst on port 0, an MMIO one as a write per dword
+with bytes, lowest first. Reads go one at a time, the L1D's first, then DMA's,
+then the L1I's (unless the buffer needs to drain for `drain` or FLUSH): a line read once no entry holds its line, an MMIO read once
 the buffer is empty. I/O waits until the buffer is empty (`io_req`), so a DMA
 buffer written before the OUT that starts the DMA, or a VGA store before a VGA
 register write, is there first. DMA reads and writes a byte through port 0
