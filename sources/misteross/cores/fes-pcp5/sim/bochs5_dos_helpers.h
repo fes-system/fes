@@ -13,6 +13,24 @@ void dos_helpers(Oracle &ref,Memory &bus) {
         ++runs; faults+=bool(h.fault);
     };
     auto little=[](uint32_t v,unsigned n) { Bytes b; while (n--) { b.push_back(v); v>>=8; } return b; };
+    // WIN sets a bit in a real-mode word. Large immediates must stay within
+    // that word, and a second BTS must return the old set bit in CF.
+    for (uint8_t index:{1,0x31}) {
+        HelperCase h; h.code=segments;
+        h.code.insert(h.code.end(),{0x0f,0xba,0x2e,0x2a,0x07,index,0x9c,0x5a,
+                                  0xf0,0x0f,0xba,0x2e,0x2a,0x07,index});
+        h.initial_memory={{0x1072a,{0x04,0x91,0x40,0x80}}};
+        run(h);
+    }
+    {
+        HelperCase h; h.code=segments;
+        mov32(h.code,REG_EBX,0x700);
+        mov32(h.code,REG_ECX,0x10);
+        // BTS dword [EBX+ECX*2+10h], 3Fh.
+        h.code.insert(h.code.end(),{0x67,0x66,0x0f,0xba,0x6c,0x4b,0x10,0x3f});
+        h.initial_memory={{0x10730,{0x04,0x91,0x40,0x00,0x01,0x02,0x03,0x04}}};
+        run(h);
+    }
     // MS-DOS IO.SYS executes AAD 10 during startup. Check other radices,
     // modulo-256 wrap, flags and preservation of the upper half of EAX.
     for (auto [ax,base]:std::array<std::pair<uint16_t,uint8_t>,5>{{

@@ -103,8 +103,9 @@ package pcp5_scalar_decode;
         h.unary_group = group3 && (h.field==2 || h.field==3);
         h.binary_test = h.op==8'h84 || h.op==8'h85;
         h.cpuid = !pe && !code32 && h.op==8'h0f && h.mr==8'ha2;
-        h.memory_bts = pe && code32 && h.op==8'h0f && h.mr==8'hab && h.after_mr[7:6]!=3;
         h.bit_imm = h.mr==8'hba;
+        h.memory_bts = h.op==8'h0f && h.after_mr[7:6]!=3 &&
+                       ((pe && code32 && h.mr==8'hab) || (h.bit_imm && h.after_mr[5:3]==3'd5));
         h.bit_register = h.op==8'h0f && h.after_mr[7:6]==3 &&
                       ((h.mr & 8'he7)==8'ha3 || (h.bit_imm && h.after_mr[5]));
         h.memory_alu = h.mr[7:6]!=3 && (h.group_incdec || h.alu_binary || h.alu_group || h.imm_test || h.binary_test || h.unary_group);
@@ -881,6 +882,7 @@ module pcp5_boot16 (
                         segment_span_permits(checked_offset,access_limit,expand_down,access_ar[14],flat_wrap,
                                              !selector_word && mem_alu_byte,!selector_word && mem_alu_wide);
     wire [31:0] following_imm=ea32 ? 32'(bytes >> ((2+int'(modrm_extra))*8)) : disp_len==2 ? bytes[63:32] : disp_len==1 ? bytes[55:24] : bytes[47:16];
+    wire [4:0] memory_bit_imm=5'(operand_encoding >> ((2+int'(modrm_extra))*8));
     wire flag_wide=(phase==ALU_EXEC || phase==STRING_COMPARE) ? mem_alu_wide : wide;
     logic [1:0] mul_size; // 0 = byte, 1 = word, 2 = dword
     logic mul_signed, mul_implicit, mul_negative, mul_adjust;
@@ -1002,7 +1004,7 @@ module pcp5_boot16 (
             logic short_cc_taken, short_relative, direct_near;
             logic [31:0] relative_delta;
             if (cpuid) length=length+1;
-            else if (memory_bts) length=length+2+5'(modrm_extra);
+            else if (memory_bts) length=length+2+5'(modrm_extra)+5'(bit_imm);
             else if (bit_register) begin
                 length=length+(bit_imm ? 3 : 2);
                 flag_we=1; flags[0]=data_a[bit_index];
@@ -1928,17 +1930,19 @@ module pcp5_boot16 (
         end else if (valid && range_error && protected_irq_enable &&
                      (phase==LODS_READ || phase==XLAT_READ || (checked_far_transfer && (phase==FAR_PTR_IP || phase==FAR_PTR_CS)) ||
                       ((stack_addr32 || code32) && phase==RET_NEAR) || (code32 && phase==DIV_READ) ||
-                      (first_ea_access && (code32 && (group_push_mem || read_near_pointer || read_multiply || shifted_memory || bit_memory_active) ||
+                      (first_ea_access && (code32 && (group_push_mem || read_near_pointer || read_multiply || shifted_memory) || bit_memory_active ||
                                         memory_extend || stack_addr32 && group_pop_mem)))) begin
             enter_exception(ip,(phase!=RET_NEAR && mem_segment_id==2) ? 8'd12 : 8'd13,32'd0,4'd0);
-        end else if (valid && range_error && (phase==XLAT_READ || (string_addr32 && (phase==MOVS_READ || string_destination)))) begin
+        end else if (valid && range_error && (phase==XLAT_READ || (first_ea_access && bit_memory_active) ||
+                                              (string_addr32 && (phase==MOVS_READ || string_destination)))) begin
             // Restart the faulting instruction at its first prefix.
             // Completed REP elements stay committed.
             if (cr0[0]) begin
                 if (protected_irq_enable) enter_exception(ip,phase==MOVS_READ && mem_segment_id==2 ? 8'd12 : 8'd13,32'd0,4'd0);
                 else begin stopped<=1; stop_reason<=3; end
             end else begin
-                pending_ip<=ip; int_vector<=(phase==XLAT_READ || phase==MOVS_READ) && mem_segment_id==2 ? 12 : 13;
+                pending_ip<=ip; int_vector<=(phase==XLAT_READ || phase==MOVS_READ ||
+                                            (first_ea_access && bit_memory_active)) && mem_segment_id==2 ? 12 : 13;
                 interrupt_during_rep<=phase==STRING_BOUNDARY; hardware_interrupt<=1; processor_exception<=0; page_exception<=0; phase<=IRQ_STACK;
             end
         end else if (valid && phase==RUN && lock_prefix && !memory_bts) begin
@@ -2040,7 +2044,8 @@ module pcp5_boot16 (
                         mem_alu_op<=memory_shift ? field : unary_group ? 3'd5 : imm_test || binary_test ? 3'd4 : alu_op;
                         mem_alu_write<=staged_mov ? (mov_moffs ? !op[1] : op[1] && !mov_imm) :
                                        register_from_memory && alu_op!=7;
-                        mem_alu_operand<=memory_bts ? data_b : string_transfer && (scas || cmps) ? eflags : source(rhs,byte_mode,0,wide);
+                        mem_alu_operand<=memory_bts ? (bit_imm ? {27'd0,memory_bit_imm} : data_b) :
+                                         string_transfer && (scas || cmps) ? eflags : source(rhs,byte_mode,0,wide);
                         mem_alu_disp<=mov_moffs ? bytes[23:8] : disp_len==2 ? displacement :
                                   disp_len==1 ? {{8{displacement[7]}},displacement[7:0]} : 16'd0;
                         mem_ea32<=ea32; mem_checked<=xlat || pm_operand || (cr0[0] && (memory_shift || memory_stack || pointer_load)); mem_segment_id<=staged_segment;
@@ -2060,7 +2065,8 @@ module pcp5_boot16 (
                         pending_ip<=n_ip;
                         group_push_mem<=memory_stack && group_push; group_pop_mem<=memory_stack && group_pop;
                         if (xlat) begin first_ea_offset<=xlat_offset; phase<=XLAT_EA; end
-                        else if (memory_bts) phase<=BIT_DISPLACEMENT;
+                        // An immediate selects a bit within the addressed operand.
+                        else if (memory_bts && !bit_imm) phase<=BIT_DISPLACEMENT;
                         else if (lea) begin pref32<=wide; segment<=field; phase<=ALU_EA; end
                         else if (memory_stack) begin pref32<=wide; phase<=group_pop ? POP_MEM_READ : ALU_EA; end
                         else if (pointer_load) begin

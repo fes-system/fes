@@ -1289,11 +1289,12 @@ void client_indirect_branch(Oracle &ref,Memory &bus,bool call,bool wide,NearIndi
 enum class MemBTS { Stack, Indexed, Addr16, Split, Missing, ReadOnlyPage, LimitSS, LimitDS,
                     ReadOnlyDS, OverrideFS, Wrap16, IllegalRegister };
 
-void protected_memory_bts(Oracle &ref,Memory &bus,bool wide,bool locked,MemBTS form,int32_t index) {
+void protected_memory_bts(Oracle &ref,Memory &bus,bool wide,bool locked,MemBTS form,int32_t index,
+                          bool immediate=false) {
     const unsigned width=wide ? 4 : 2;
     const int64_t signed_index=wide ? int64_t(index) : int64_t(int16_t(index));
     const int64_t element=signed_index>=0 ? signed_index/(8*width) : -((-signed_index+8*width-1)/(8*width));
-    const uint32_t delta=uint32_t(element*width);
+    const uint32_t delta=immediate ? 0 : uint32_t(element*width);
     const bool addr16=form==MemBTS::Addr16 || form==MemBTS::OverrideFS || form==MemBTS::Wrap16;
     const bool selected_ss=form==MemBTS::Stack || form==MemBTS::LimitSS;
     const bool under_ss=selected_ss || form==MemBTS::OverrideFS;
@@ -1330,11 +1331,13 @@ void protected_memory_bts(Oracle &ref,Memory &bus,bool wide,bool locked,MemBTS f
         code.push_back(0x64);
         if (locked) code.push_back(0xf0);
     }
-    code.insert(code.end(),{0x0f,0xab});
+    code.insert(code.end(),{0x0f,uint8_t(immediate ? 0xba : 0xab)});
+    const uint8_t reg=immediate ? 0x28 : 0x38; // /5 or EDI
     if (register_form) code.push_back(0xf8); // BTS EAX,EDI; LOCK is illegal.
-    else if (selected_ss) code.insert(code.end(),{0x7c,0x24,0x18});
-    else if (addr16) code.insert(code.end(),{0x78,0x10}); // [BX+SI+10h], EDI/DI
-    else code.insert(code.end(),{0x7c,0x5e,0x10}); // [ESI+EBX*2+10h], EDI/DI
+    else if (selected_ss) code.insert(code.end(),{uint8_t(0x44|reg),0x24,0x18});
+    else if (addr16) code.insert(code.end(),{uint8_t(0x40|reg),0x10}); // [BX+SI+10h]
+    else code.insert(code.end(),{uint8_t(0x44|reg),0x5e,0x10}); // [ESI+EBX*2+10h]
+    if (immediate) code.push_back(uint8_t(index));
     code.insert(code.end(),{0xea,0,8,0,0,8,0}); put(0x34f50,code); h.stop=0x800;
     if (page || segment || (register_form && locked)) {
         h.delivered_vector=register_form ? 6 : page ? 14 : selected_ss ? 12 : 13;
@@ -1426,6 +1429,8 @@ void mode_controls(Oracle &ref,Memory &bus) {
         bit_last_linear_byte(ref,bus,wide,flat,readonly); ++bit_sets;
     }
     for (bool wide:{false,true}) for (bool locked:{false,true}) {
+        protected_memory_bts(ref,bus,wide,locked,MemBTS::Indexed,0x3f,true);
+        ++bit_sets;
         for (int index:{0,1,15,16,31,32,63,-1,-16,-32,-33,127,-256,32767,-32768,INT32_MAX,INT32_MIN})
             for (auto form:{MemBTS::Stack,MemBTS::Indexed,MemBTS::Addr16}) {
                 try {protected_memory_bts(ref,bus,wide,locked,form,index);}
