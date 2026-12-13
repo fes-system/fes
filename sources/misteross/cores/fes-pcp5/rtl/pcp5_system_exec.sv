@@ -79,6 +79,10 @@ module pcp5_system_exec (
     logic [31:0] ds_limit, bounded_offset;
     logic [6:0] bounded_size;
     logic bounded_x87, fp_mem_ss, fp_mem_valid, flat_discard;
+    logic scalar_x87_active, scalar_x87_limit_fault;
+    pcp5_fp_format_pkg::scalar_x87_t scalar_x87;
+    logic [31:0] scalar_x87_base;
+    logic [6:0] scalar_x87_span;
     logic handoff, handoff_next, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active, flat_fp_unavailable;
     logic fp_error_pending, flat_fp_error_wait;
     logic [1:0] boot_reason, flat_reason, flat_retire;
@@ -212,7 +216,8 @@ module pcp5_system_exec (
     wire [32:0] fp_mem_last = {1'b0,bounded_offset} + {26'd0,fp_last_byte};
     wire bounded_operand_fault = flat_active && bounded_x87 && fp_mem_valid &&
                                  fp_mem_last>{1'b0,ds_limit};
-    assign mem_span = flat_active ? flat_span : boot_span;
+    wire use_fp_port = flat_active || scalar_x87_active;
+    assign mem_span = use_fp_port ? flat_span : boot_span;
     logic boot_shadow, flat_shadow, flat_stopped;
     // Keep decode and address generation in U/V. A system instruction the
     // scalar sequencer implements may reclaim the shared register file after
@@ -410,13 +415,13 @@ module pcp5_system_exec (
     assign eip = flat_active ? flat_fetch : boot_ip;
     assign commit_eip = flat_active ? flat_commit : boot_ip;
     assign fetch_base = cs_base;
-    assign mem_valid = flat_active ? flat_mem && !bounded_operand_fault : boot_mem;
+    assign mem_valid = use_fp_port ? flat_mem && !bounded_operand_fault && !scalar_x87_limit_fault : boot_mem;
     assign mem_fetch_hold = mem_valid && (!flat_active || fp_owner);
-    assign mem_write = flat_active ? flat_store : boot_store;
+    assign mem_write = use_fp_port ? flat_store : boot_store;
     logic flat_write_intent;
     assign mem_write_intent = flat_active ? flat_write_intent : boot_write_intent;
     assign mem_user = flat_active ? cs[1:0]==3 : boot_mem_user;
-    assign mem_addr = flat_active ? ds_base + flat_addr : boot_addr;
+    assign mem_addr = use_fp_port ? (scalar_x87_active ? scalar_x87_base : ds_base) + flat_addr : boot_addr;
     logic flat_announce;
     logic [31:0] flat_announce_addr;
     assign mem_announce = flat_active && flat_announce;
@@ -424,8 +429,8 @@ module pcp5_system_exec (
     logic flat_announce_pair;
     assign mem_announce_pair = flat_announce_pair && ds_base[3:0] == 0;
     assign mem_announce_addr = ds_base + flat_announce_addr;
-    assign mem_wdata = flat_active ? flat_wdata : boot_wdata;
-    assign mem_be = flat_active ? flat_be : boot_be;
+    assign mem_wdata = use_fp_port ? flat_wdata : boot_wdata;
+    assign mem_be = use_fp_port ? flat_be : boot_be;
     wire unhandled_fp_exception = (flat_fp_unavailable || flat_fp_error_wait) && !protected_irq_enable;
     wire pending_fp_exception = flat_fp_error_wait && protected_irq_enable;
     assign stopped = flat_active ?
@@ -538,6 +543,9 @@ module pcp5_system_exec (
         .fault_code(flat_fault_pending ? flat_fault_code : bounded_code_fault ? 4'd0 : fault_code),
         .scalar_owner(!flat_active),.raw_data_a(operand_a),.raw_data_b(operand_b),.eflags,.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
+        .scalar_x87_active,.scalar_x87,.scalar_x87_base,.scalar_x87_span,.scalar_x87_limit_fault,
+        .scalar_x87_done(flat_retire!=0),.scalar_x87_stopped(flat_stop),
+        .scalar_x87_unavailable(flat_fp_unavailable),.scalar_x87_error(flat_fp_error_wait),.scalar_x87_memory(fp_mem_valid),
         .mem_valid(boot_mem),.mem_write(boot_store),.mem_write_intent(boot_write_intent),.mem_lock,
         .mem_user(boot_mem_user),.mem_be(boot_be),.mem_span(boot_span),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
         .mem_ready(mem_late_ready),.mem_fault,.mem_rdata(mem_late_rdata),.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
@@ -556,6 +564,7 @@ module pcp5_system_exec (
         .scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
         .scalar_a(operand_a),.scalar_b(operand_b),.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
+        .scalar_x87_active,.scalar_x87,.scalar_x87_span,
         .redirect_valid(resume && !flat_active),.redirect_pc(handoff_pc),.insn_bytes(front_bytes),
         .registered_u_length(front_u_length),.packet_start(flat_start),.packet_finish(flat_finish),
         .packet_pair(flat_pair),.packet_fp(flat_fp),.packet_fp_length(flat_fp_length),

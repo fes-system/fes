@@ -31,6 +31,9 @@ module pcp5_exec #(
     input logic redirect_valid,
     input logic [31:0] redirect_pc,
     input logic scalar_active, scalar_gpr_we, scalar_flags_we,
+    input wire scalar_x87_active,
+    input pcp5_fp_format_pkg::scalar_x87_t scalar_x87,
+    output wire [6:0] scalar_x87_span,
     input logic [2:0] scalar_read_a, scalar_read_b,
     output logic [31:0] scalar_a, scalar_b,
     input logic [2:0] scalar_gpr_addr,
@@ -121,8 +124,10 @@ module pcp5_exec #(
         pcp5_fp_geometry decode (.bytes(insn_bytes[31:0]), .count(fcount), .room(5'd31), .geometry(fp_geometry));
     end
     wire [55:0] fp_bytes = fp_geometry.cw_prefix ? insn_bytes[63:8] : insn_bytes[55:0];
-    wire [7:0] opcode = wide_operand_active ? fp_latched_opcode : fp_bytes[7:0];
-    wire [7:0] modrm = wide_operand_active ? fp_latched_modrm : fp_bytes[15:8];
+    wire [7:0] opcode = wide_operand_active ? fp_latched_opcode :
+                        scalar_x87_active ? scalar_x87.opcode : fp_bytes[7:0];
+    wire [7:0] modrm = wide_operand_active ? fp_latched_modrm :
+                       scalar_x87_active ? scalar_x87.modrm : fp_bytes[15:8];
     // The issue queue: two instructions that have left the head and not
     // yet issued. The older, in issue_*, has its operand and waits only for
     // the unit. The younger, in operand_*, is fetching its memory operand,
@@ -153,24 +158,29 @@ module pcp5_exec #(
     wire queue_busy = operand_valid || issue_valid;
     // 66 D9 control-word forms use the default format with or without the
     // prefix. Decode the live format without waiting for the byte-count check.
-    wire [7:0] format_opcode = wide_operand_active ? fp_latched_opcode : insn_bytes[7:0];
-    wire [7:0] format_modrm = wide_operand_active ? fp_latched_modrm : insn_bytes[15:8];
-    assign fp_selected_format = wide_operand_active ? fp_latched_format : fp_geometry.memory_format;
-    wire fp_selected_qword_store = wide_operand_active ? fp_latched_qword_store : fp_geometry.qword_integer_store;
+    wire [7:0] format_opcode = scalar_x87_active || wide_operand_active ? opcode : insn_bytes[7:0];
+    wire [7:0] format_modrm = scalar_x87_active || wide_operand_active ? modrm : insn_bytes[15:8];
+    wire pcp5_fp_format_pkg::format_t scalar_format = pcp5_fp_format_pkg::decode_format(scalar_x87.opcode,scalar_x87.modrm);
+    wire scalar_qword_store = scalar_x87.opcode==8'hdf && scalar_x87.modrm[7:6]!=3 && scalar_x87.modrm[5:3]==7;
+    assign fp_selected_format = wide_operand_active ? fp_latched_format :
+                                scalar_x87_active ? scalar_format : fp_geometry.memory_format;
+    wire fp_selected_qword_store = wide_operand_active ? fp_latched_qword_store :
+                                   scalar_x87_active ? scalar_qword_store : fp_geometry.qword_integer_store;
     wire [7:0] sib = fp_bytes[23:16];
     // Only a memory operand can reach the latched continuation state.
-    wire is_wait = !wide_operand_active && fp_geometry.is_wait;
+    wire is_wait = !wide_operand_active && (scalar_x87_active ? opcode==8'h9b : fp_geometry.is_wait);
     // The integer execute stage drains before an x87 head reads the
     // register file or takes the memory port.
     logic uv_busy;
     assign integer_busy = uv_busy || queue_busy;
-    wire fp_candidate = !scalar_active && !uv_busy && !movs_active && (wide_operand_active ||
-                        (fp_geometry.present && fp_geometry.x87_opcode));
+    wire fp_candidate = !uv_busy && !movs_active && (scalar_active ? scalar_x87_active && !fp_retired :
+                        wide_operand_active || (fp_geometry.present && fp_geometry.x87_opcode));
     // An already prepared or partially transferred operand still owns its
     // snapshot. An unclaimed packet may decode but may not prepare or issue.
-    wire fp_admitted = !LATE_FP_ADMISSION || wide_operand_active || packet_admit;
+    wire fp_admitted = scalar_x87_active || !LATE_FP_ADMISSION || wide_operand_active || packet_admit;
     wire fp_head = fp_candidate && fp_admitted;
-    wire has_operand = wide_operand_active || fp_geometry.has_operand;
+    wire has_operand = wide_operand_active ||
+                       (scalar_x87_active ? !is_wait && modrm[7:6]!=3 : fp_geometry.has_operand);
     // On a continuation the address and segment are already latched. These
     // geometry fields only feed live effective-address generation.
     wire has_sib = fp_geometry.has_sib;
@@ -205,14 +215,15 @@ module pcp5_exec #(
     wire fp_final_word = fp_word == fp_extra_words;
     wire [31:0] fp_operand_low = fp_word == 0 ? mem_late_rdata : fp_low;
     wire [47:0] fp_operand_upper = fp_word == 2 ? {mem_late_rdata[15:0],fp_middle} : {16'd0,mem_late_rdata};
-    wire [31:0] fp_operand_address = wide_operand_active ? fp_latched_address : addr;
+    wire [31:0] live_fp_address = scalar_x87_active ? scalar_x87.offset : addr;
+    wire [31:0] fp_operand_address = wide_operand_active ? fp_latched_address : live_fp_address;
     wire fp_uses_ss = !no_base && (base == 4 || base == 5);
     wire [15:0] fp_operand_selector = wide_operand_active ? fp_latched_selector :
-                                     fp_uses_ss ? fp_ss : fp_ds;
+                                     scalar_x87_active ? scalar_x87.selector : fp_uses_ss ? fp_ss : fp_ds;
     // FLDENV loads the control word last. Its preceding words are held until
     // all seven reads succeed. FNSTENV emits the same image in address order.
     wire [2:0] fp_beat = fp_load_env ? 3'd6 - fp_word : fp_word;
-    wire [31:0] fp_beat_addr = !wide_operand_active && !fp_load_env ? addr :
+    wire [31:0] fp_beat_addr = !wide_operand_active && !fp_load_env ? live_fp_address :
                               fp_operand_address + {27'd0,fp_beat,2'd0};
     wire [3:0] fp_beat_be = !fp_env && fp_word == 2 ? 4'h3 : fp_be;
     // The Pentium uses a qword and a separate upper word for m80real.
@@ -226,6 +237,9 @@ module pcp5_exec #(
                          fp_latched_span == SPAN_QWORD && fp_word == 0 ? 7'd8 :
                          fp_latched_span == SPAN_WORD || (fp_latched_span == SPAN_QWORD && fp_word == 2) ? 7'd2 : 7'd4;
     assign fp_mem_ss = wide_operand_active ? fp_latched_ss : fp_uses_ss;
+    // Validate the entire scalar operand before its first transfer, including
+    // all ten bytes of an extended real. Later beats share that admission.
+    assign scalar_x87_span = fp_extra_words==2 ? 7'd10 : fp_operand_span;
     logic [1:0] uv_count, uv_reason;
     logic [4:0] uv_fetch_required;
     wire [4:0] fp_required = wide_operand_active ? {1'b0,fp_latched_length} : fp_geometry.required;
@@ -233,8 +247,9 @@ module pcp5_exec #(
     logic [31:0] uv_pc0, uv_commit_pc;
     logic fp_fault, fp_retired, fp_unit_busy;
     logic [31:0] fp_retired_pc;
-    wire complete_fp = fp_candidate && (wide_operand_active || fp_geometry.complete);
-    wire fp_boundary = complete_fp && fp_admitted && !reset && !redirect_valid && !uv_stopped && !fp_fault;
+    wire complete_fp = fp_candidate && (scalar_x87_active || wide_operand_active || fp_geometry.complete);
+    wire fp_boundary = complete_fp && fp_admitted && !reset && !redirect_valid &&
+                       (scalar_x87_active || !uv_stopped) && !fp_fault;
     // WAIT tests MP and TS. ESC instructions test EM or TS.
     assign fp_unavailable = fp_boundary && !wide_operand_active &&
                             (is_wait ? fp_cr0[3] && fp_cr0[1] : fp_cr0[3] || fp_cr0[2]);
@@ -271,7 +286,7 @@ module pcp5_exec #(
     // A queued operand lies in one sixteen-byte line. Any other keeps
     // the head until its last transfer.
     wire head_inline = addr[3:0] <= (head_class.two_words ? 4'd8 : 4'd12);
-    wire queue_head = fp_active && !wide_operand_active && !fp_geometry.cw_prefix && !bounded_x87 &&
+    wire queue_head = fp_active && !scalar_x87_active && !wide_operand_active && !fp_geometry.cw_prefix && !bounded_x87 &&
                       queue_open && !queue_flush && !eflags[16] && head_class.eligible &&
                       (!head_class.load || head_inline);
     wire queue_behind = queue_head && queue_busy && head_stack_ok && operand_free;
@@ -321,7 +336,7 @@ module pcp5_exec #(
     wire [15:0] after_x87 = 16'(insn_bytes >> {fp_geometry.length,3'b000});
     wire [2:0] fxch_index = after_x87[10:8];
     wire [2:0] fxch_other = entered_top + fxch_index;
-    wire fold = !wide_operand_active && !fp_geometry.cw_prefix && !bounded_x87 && !eflags[16] &&
+    wire fold = !scalar_x87_active && !wide_operand_active && !fp_geometry.cw_prefix && !bounded_x87 && !eflags[16] &&
                 head_class.eligible && pairs_with_fxch(insn_bytes[7:0],insn_bytes[15:8]) &&
                 after_x87[7:0] == 8'hd9 && after_x87[15:11] == 5'b11001 &&
                 fcount >= {1'b0,fp_geometry.length} + 5'd2 &&
@@ -337,7 +352,7 @@ module pcp5_exec #(
     // DF E0 reads EAX on the existing base port (ModR/M r/m=0). The
     // x87 unit drains older status updates before accepting FNSTSW AX.
     wire store_ax = fp_request && opcode == 8'hdf && modrm == 8'he0;
-    assign stopped = uv_stopped || fp_fault || movs_fault ||
+    assign stopped = (!scalar_x87_active && uv_stopped) || fp_fault || movs_fault ||
                      (fp_active && !queue_busy && !supported && !fp_unit_busy);
     assign stop_reason = uv_stopped ? uv_reason : fp_fault || movs_fault ? 2'd2 : stopped ? 2'd1 : 2'd0;
 
@@ -610,7 +625,7 @@ module pcp5_exec #(
                 queued_valid <= entered_valid;
             end
         end
-        if (reset || redirect_valid) begin
+        if (reset || redirect_valid || (scalar_active && !scalar_x87_active)) begin
             fp_fault <= 0;
             fp_word <= 0;
             fp_prepared <= 0;
@@ -640,11 +655,11 @@ module pcp5_exec #(
             fp_latched_opcode <= opcode;
             fp_latched_modrm <= modrm;
             if (REGISTERED_FP_GEOMETRY) begin
-                fp_latched_format <= fp_geometry.memory_format;
-                fp_latched_qword_store <= fp_geometry.qword_integer_store;
+                fp_latched_format <= fp_selected_format;
+                fp_latched_qword_store <= fp_selected_qword_store;
             end
             fp_latched_length <= length;
-            fp_latched_address <= addr;
+            fp_latched_address <= live_fp_address;
             fp_latched_selector <= fp_operand_selector;
             fp_latched_ss <= fp_uses_ss;
         end
@@ -660,7 +675,8 @@ module pcp5_exec #(
         .scalar_flags_data, .redirect_valid,
         // Entering the queue moves pc on. A fault on that operand puts it
         // back, as does discarding what entered behind a holding issue.
-        .advance_external(fp_handshake || movs_finish || queue_enter || operand_fault || (queue_flush && queue_busy) || unfold),
+        .advance_external((fp_handshake && !scalar_x87_active) || movs_finish || queue_enter ||
+                          operand_fault || (queue_flush && queue_busy) || unfold),
         .redirect_pc(redirect_valid ? redirect_pc : unfold ? unfold_pc : queue_flush && issue_valid ? issue_pc :
                      queue_flush || operand_fault ? operand_pc :
                      pc + 32'(head_step)), .pc, .commit_pc(uv_commit_pc), .insn_bytes,
@@ -697,7 +713,7 @@ module pcp5_exec #(
         .exchange(unit_exchange), .exchange_index(issue_valid ? issue_fxch_index : fxch_index), .exchange_ip,
         .register_issue((fp_request && !has_operand) || (issue_queued && !issue_memory)),
         .env_read({fp_env_read,mem_late_rdata}),.env_index(fp_word),
-        .instruction_offset(issue_valid ? issue_pc : pc),
+        .instruction_offset(issue_valid ? issue_pc : scalar_x87_active ? scalar_x87.ip : pc),
         .data_offset(issue_valid ? issue_address : fp_operand_address),
         .code_selector(fp_cs),.data_selector(issue_valid ? issue_selector : fp_operand_selector),
         .stack_top,.stack_valid,.queue_open,.issue_holds,

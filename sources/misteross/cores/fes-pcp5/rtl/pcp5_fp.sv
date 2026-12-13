@@ -7,6 +7,14 @@
 package pcp5_fp_format_pkg;
     typedef enum logic [2:0] {REAL32, REAL64, REAL80, INT16, INT32, INT64} format_t;
 
+    // The scalar sequencer has already decoded the instruction and its
+    // segmented effective address. The x87 unit still owns operand transfers.
+    typedef struct packed {
+        logic [7:0] opcode, modrm;
+        logic [15:0] selector;
+        logic [31:0] offset, ip;
+    } scalar_x87_t;
+
     function automatic format_t decode_format(input logic [7:0] op, rm_byte);
         if (rm_byte[7:6] == 3) return REAL32;
         case (op)

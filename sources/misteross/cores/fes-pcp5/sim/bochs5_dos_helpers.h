@@ -13,6 +13,36 @@ void dos_helpers(Oracle &ref,Memory &bus) {
         ++runs; faults+=bool(h.fault);
     };
     auto little=[](uint32_t v,unsigned n) { Bytes b; while (n--) { b.push_back(v); v>>=8; } return b; };
+    // The Windows loader probes the shared x87 in real mode through both
+    // memory and AX. Check control changes and implicit SS as well.
+    {
+        HelperCase h; h.code=segments;
+        mov32(h.code,REG_ESI,0x720);
+        mov32(h.code,REG_EBP,0x100);
+        h.code.insert(h.code.end(),{0xdb,0xe3,0x9b,              // FNINIT; FWAIT
+                                  0xdd,0x3c,0xd9,0x7c,0x02,  // FNSTSW [SI]; FNSTCW [SI+2]
+                                  0xd9,0x6c,0x04,0xd9,0xe8,  // FLDCW [SI+4]; FLD1
+                                  0xdf,0xe0,0xd9,0x5a,0x08,  // FNSTSW AX; FSTP [BP+SI+8]
+                                  0x3e,0x67,0x66,0xd9,0x7e,0x06}); // FNSTCW DS:[ESI+6]
+        h.initial_memory={{0x10724,{0x7f,0x0b}}};
+        run(h);
+    }
+    {
+        HelperCase h; h.code=segments;
+        h.code.insert(h.code.end(),{0x0f,0x20,0xc0,0x0c,0x04,0x0f,0x22,0xc0}); // CR0.EM = 1
+        h.code.insert(h.code.end(),{0xdb,0xe3});
+        h.delivered_vector=7; h.handler_linear=bios+0x800; h.stop=0x800;
+        h.initial_memory={{7*4,{0,8,0,0xf0}}};
+        run(h);
+    }
+    for (bool stack:{false,true}) {
+        HelperCase h; h.code=segments;
+        if (stack) h.code.push_back(0x36);
+        h.code.insert(h.code.end(),{0xd9,0x3e,0xff,0xff}); // FNSTCW [FFFFh]
+        h.delivered_vector=stack ? 12 : 13; h.handler_linear=bios+0x800; h.stop=0x800;
+        h.initial_memory={{4*h.delivered_vector,{0,8,0,0xf0}}};
+        run(h);
+    }
     // WIN sets a bit in a real-mode word. Large immediates must stay within
     // that word, and a second BTS must return the old set bit in CF.
     for (uint8_t index:{1,0x31}) {
