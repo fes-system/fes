@@ -4,7 +4,8 @@ load_package atoms
 set opb [expr {[llength $quartus(args)] == 4 && [lindex $quartus(args) 3] eq "opb"}]
 set road [expr {[llength $quartus(args)] == 4 && [lindex $quartus(args) 3] eq "road"}]
 set city [expr {[llength $quartus(args)] == 4 && [lindex $quartus(args) 3] in {city road opb}}]
-if {!$city && [llength $quartus(args)] != 3} { error "need fitted project, new output, literal endpoint inventory" }
+set combined [expr {[llength $quartus(args)] == 4 && [lindex $quartus(args) 3] eq "combined"}]
+if {!$city && !$combined && [llength $quartus(args)] != 3} { error "need fitted project, new output, literal endpoint inventory" }
 lassign $quartus(args) project output inventory
 set output [file normalize $output]
 set inventory [file normalize $inventory]
@@ -369,7 +370,7 @@ if {$bulk_regs ne [list $bulk_base] && $bulk_regs ne [list $bulk_base $bulk_copy
 if {[names [get_fanouts -no_logic $bulk_sc]] ne $bulk_regs} {
     error "bulk stage-1 direct fanout differs from exact stage-2 inventory"
 }
-if {$road || $opb} {
+if {$road || $opb || $combined} {
     # One physical output crosses to Holly. Its peer feeds the local
     # toggle logic. Select the literal register even when a glob finds both.
     set launch {dreamcast_guest|console|wave_service|bulk_completion}
@@ -382,6 +383,7 @@ if {$road || $opb} {
         dict set request_regs $name $n
     }
     if {[lsort $members] ne $completion_regs} {error "wrong road completion register family"}
+    if {$combined} {set launch "$launch~DUPLICATE"}
     set source [dict get $request_regs $launch]
     set pin [literal_pin "$first_sync|d"]
     if {[names [get_fanouts $source]] ne [list $first_sync] ||
@@ -548,7 +550,7 @@ delete_timing_netlist
 set cmp [open [file join $output bulk-cmp.tsv] w]
 replica_cmp_ports $cmp $bulk_regs {*|wave_service|bulk_completion_sync*}
 close $cmp
-if {$road || $opb} {
+if {$road || $opb || $combined} {
     set cmp [open [file join $output bulk-launch-cmp.tsv] w]
     replica_cmp_ports $cmp $completion_regs {*|wave_service|bulk_completion*} 1
     close $cmp
