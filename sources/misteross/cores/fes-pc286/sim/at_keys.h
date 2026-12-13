@@ -38,6 +38,27 @@ public:
         }
     }
 
+    // Both board benches run ATVGA.COM. Keep left Alt held until the
+    // guest has checked its shift flags, regardless of controller pacing.
+    void QueueVideoShortcuts() {
+        QueueUsage(0x3d);   // F4
+        QueueUsage(0x4f);   // Right
+        QueueUsage(0x0116); // Ctrl+S
+        QueueUsage(0x0216); // Shift+S
+        QueueUsage(0x16);   // s
+        ready.push_back({0xe2, true});
+        QueueUsage(0x09);   // Alt+F
+    }
+
+    void QueueAltHandoff() {
+        ready.push_back({0xe6, true});  // Right Alt down
+        ready.push_back({0xe2, false}); // Left Alt up
+        QueueUsage(0x3d);               // Alt+F4
+        QueueUsage(0x1e);               // Alt+1
+        ready.push_back({0xe6, false});
+        QueueUsage(0x09);               // f
+    }
+
     // Each line gives a decimal clock relative to the runner's chosen origin
     // and a hex HID usage. Simultaneous key taps keep their file order.
     void ReadScript(const std::string &filename, uint64_t budget) {

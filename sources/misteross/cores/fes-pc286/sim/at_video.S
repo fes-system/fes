@@ -233,6 +233,36 @@ start:
     int $0x16
     testb $6, %al
     jnz fail
+    /* QBasic uses Alt+F to open File. The guest must see a scan-only
+     * key and a held Alt before the bench switches to right Alt. */
+    xorw %ax, %ax
+    int $0x16
+    cmpw $0x2100, %ax
+    jne fail
+    movb $2, %ah
+    int $0x16
+    testb $8, %al
+    jz fail
+    movb $0xa6, %al
+    outb %al, $0xe9
+    /* Releasing only left Alt keeps Alt+F4 and Alt+1 active. After
+     * right Alt is released the same letter must be printable. */
+    xorw %ax, %ax
+    int $0x16
+    cmpw $0x6b00, %ax
+    jne fail
+    xorw %ax, %ax
+    int $0x16
+    cmpw $0x7800, %ax
+    jne fail
+    xorw %ax, %ax
+    int $0x16
+    cmpw $0x2166, %ax
+    jne fail
+    movb $2, %ah
+    int $0x16
+    testb $14, %al
+    jnz fail
     movb $0xa5, %al
     outb %al, $0xe9
     sti

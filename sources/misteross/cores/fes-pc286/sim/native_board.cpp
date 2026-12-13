@@ -88,15 +88,16 @@ class Board {
 
     void Console(uint8_t value) {
         if (!game && stage == 2 && value == 0xa4) {
-            keys.QueueUsage(0x3d); // F4
-            keys.QueueUsage(0x4f); // Right
-            keys.QueueUsage(0x0116); // Ctrl+S
-            keys.QueueUsage(0x0216); // Shift+S
-            keys.QueueUsage(0x16);   // s
+            keys.QueueVideoShortcuts();
             stage = 3;
             return;
         }
-        if (!game && stage == 3 && value == 0xa5) {
+        if (!game && stage == 3 && value == 0xa6) {
+            keys.QueueAltHandoff();
+            stage = 4;
+            return;
+        }
+        if (!game && stage == 4 && value == 0xa5) {
             painted = true;
             painted_frame = frames;
             return;
@@ -294,7 +295,7 @@ public:
                 Check(top.disk_idle && !disk_service && between_sectors && disk_writes == 128 && write_words == 512,
                       "expected a complete two-sector BIOS write");
                 Check(hma_writes == 6 && xms_writes == 2, "wrong HMA or XMS write count");
-                Check(vga_beats > 32000 && keyboard_reads == 28 && keys.Finished() &&
+                Check(vga_beats > 32000 && keyboard_reads == 42 && keys.Finished() &&
                       !top.capture_drops && !top.scanout_underflows, "incomplete VGA or keyboard traffic");
                 Check(edges > 4 && !top.speaker && port_reads == 2 && port_writes == 2,
                       "expected two speaker gate updates and PIT2 output");
