@@ -548,7 +548,11 @@ def machine_netlist(sources, derived_files, model=None, cpu=None):
     # its valued form, which Quartus Pro 26.3 refuses (Error 22074).
     text, renamed = fit.retarget_ram_attribute(data.decode())
     text, duplicates = fit.drop_duplicate_attributes(text)
-    return text.encode(), {"m10k_to_m20k": renamed, "duplicate_attributes_dropped": duplicates}
+    # Function result wires carry a counter that differs between Yosys builds of
+    # the same lock; their rank among the same call site's results does not.
+    text, results = yosys_netlist.canonical_function_results(text)
+    return text.encode(), {"m10k_to_m20k": renamed, "duplicate_attributes_dropped": duplicates,
+                           "function_results_ranked": results}
 
 
 def elaboration(sources, model=None, *, drop_presenter=False):

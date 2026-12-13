@@ -221,7 +221,7 @@ systemctl enable --now fes-idle-poweroff.timer
 if [ ! -f /var/lib/fes-burst-bootstrap.done ]; then
   apt-get update
   apt-get install -y \
-    autoconf bison flex g++ gcc make cmake help2man libfl-dev zlib1g-dev \
+    autoconf bison flex g++ gcc g++-14 gcc-14 make cmake help2man libfl-dev zlib1g-dev \
     strace binutils mtools yosys ripgrep jq git curl rsync tmux python3 python3-venv \
     libtcmalloc-minimal4 libncurses6 libxtst6 libxi6 libfreetype6 libsm6 libxrender1 \
     libglib2.0-0 libxext6 libx11-6 locales ca-certificates
