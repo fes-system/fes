@@ -369,11 +369,14 @@ captures whether FOG_CLAMP_MIN is zero and FOG_CLAMP_MAX is all ones.
 The region walker accepts ColorClamp in that case and faults on a
 restricted range before shading. Background fog and other blend modes
 remain outside this subset.
-The framebuffer writer snapshots the programmed window, both base addresses
-and the scaler mode at STARTRENDER. For interlaced 2:1 output
-(`SCALER_CTL = 0x20800`), even and odd lines go to FB_W_SOF1 and FB_W_SOF2
-at half the raster row index. Clipping uses the original raster position.
-Other modes keep the linear layout. General scaler filtering is unimplemented.
+The framebuffer writer snapshots the window, stride, format, selected base
+and scaler mode at STARTRENDER. Type B 2:1 interlace stores one field per
+render. SCALER_CTL 0x20800 selects even raster lines at FB_W_SOF1 and
+0x60800 selects odd lines at FB_W_SOF2. Both use the raster row divided
+by two, rounded down, after clipping in raster coordinates. Other modes
+keep the linear layout. This implements field addressing only. The three-line
+filter described in the [Dreamcast System Architecture, section 3.4.12.2](https://segaretro.org/images/7/78/DreamcastDevBoxSystemArchitecture.pdf#page=131)
+is unimplemented.
 The writer shares the external PVR memory port with texture reads and CPU
 and DMA traffic. The host diagnostic backs
 the shared port with 8 MiB of VRAM.

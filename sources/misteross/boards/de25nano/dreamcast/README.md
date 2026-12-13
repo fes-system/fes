@@ -18,9 +18,10 @@ with zero in the upper halfword. The same endpoint serves the Area-0 mirror
 and PVR DMA.
 
 Holly queues a 32-pixel RGB565 row or up to 16 packed RGB888 pixels per
-request. With the 2:1 interlaced scaler enabled, successive lines alternate
-between two field buffers. Each buffer advances by one programmed stride
-per pair of lines. The writer uses the low two mask bits to suppress the
+request. With 2:1 interlacing, a render writes only the selected field
+and advances one stride per pair of raster lines. SCALER_CTL bit 18
+selects the second field and FB_W_SOF2 when set. Vertical filtering
+remains unimplemented. The writer uses the low two mask bits to suppress the
 first and last byte of a clipped halfword. Address, payload, last lane and
 mask stay fixed through the final AXI write response. Holly can fill the
 next row in parallel. Even and odd halfword lanes have separate write paths.

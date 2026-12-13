@@ -62,6 +62,23 @@ module fes_holly_framebuffer_tb;
         pixel_valid = 0;
     endtask
 
+    task automatic field_row(logic [8:0] y, logic [28:0] address);
+        write_ready = 0;
+        pixel(0, 16'(y), y);
+        wait (write_valid);
+        @(negedge clk);
+        read_row();
+        assert (write_address == address && write_pixels[0] == 16'(y) && write_trim == 2);
+        write_ready = 1;
+        @(negedge clk);
+        assert (!write_valid);
+    endtask
+
+    task automatic skipped_row(logic [8:0] y);
+        pixel(0, 16'heeee, y);
+        assert (pixel_ready && !write_valid);
+    endtask
+
     initial begin
         #2000ns;
         $fatal(1, "Framebuffer test timed out");
@@ -157,8 +174,8 @@ module fes_holly_framebuffer_tb;
                 end
             @(negedge clk);
         end
-        // The interlaced scaler writes row pairs into separate surfaces.
-        // Changes between STARTRENDER and frame_begin belong to the next frame.
+        // Type B only stores the selected field. Both bases and the
+        // selected parity can change after STARTRENDER.
         config_write(7'h12, 4);
         config_write(7'h18, 26'h200000);
         config_write(7'h19, 26'h600000);
@@ -166,32 +183,42 @@ module fes_holly_framebuffer_tb;
         config_write(7'h1b, 26'h1df000a);
         scaler_control = 19'h20800;
         config_write(7'h05, 0);
+        scaler_control = 19'h60800;
+        config_write(7'h18, 26'h100000);
+        frame_begin = 1;
+        @(negedge clk);
+        frame_begin = 0;
+        skipped_row(8);
+        field_row(10, 29'h05200000 + 5*1920);
+        skipped_row(11);
+        field_row(478, 29'h05200000 + 239*1920);
+        skipped_row(479);
+        frame_end = 1;
+        @(negedge clk);
+        frame_end = 0;
+        assert (frame_done && !write_valid);
+
+        config_write(7'h05, 0);
         scaler_control = 19'h401;
         config_write(7'h19, 26'h300000);
         frame_begin = 1;
         @(negedge clk);
         frame_begin = 0;
-        pixel(0, 0, 9);
-        assert (!write_valid && pixel_ready);
-        for (int n=10; n<=11; n++) begin
-            pixel(0, 16'(n), 9'(n));
-            wait (write_valid);
-            @(negedge clk);
-            write_ready = 0;
-            read_row();
-            write_ready = 1;
-            assert (write_address == (n==10 ? 29'h05202580 : 29'h05602580));
-            assert (write_pixels[0] == 16'(n) && write_trim == 2);
-        end
-        pixel(0, 16'heeee, 479);
-        wait (write_valid);
-        @(negedge clk);
-        assert (write_address == 29'h05600000 + 239*1920);
+        skipped_row(9);
+        skipped_row(10);
+        field_row(11, 29'h05600000 + 5*1920);
+        skipped_row(478);
+        field_row(479, 29'h05600000 + 239*1920);
+        // The second field can share a base with the first.
+        config_write(7'h18, 26'h300000);
+        scaler_control = 19'h60800;
         begin_frame();
-        pixel(0, 16'hffff, 11);
-        wait (write_valid);
-        @(negedge clk);
-        assert (write_address == 29'h05200000 + 11*1920);
+        skipped_row(10);
+        field_row(11, 29'h05300000 + 5*1920);
+        scaler_control = 19'h401;
+        begin_frame();
+        field_row(10, 29'h05300000 + 10*1920);
+        field_row(11, 29'h05300000 + 11*1920);
         $display("Holly RGB565/RGB888 clip, fields, stride, lanes, snapshot and write drain passed");
         $finish;
     end
