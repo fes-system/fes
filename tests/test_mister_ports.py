@@ -354,7 +354,7 @@ class ProducerTest(unittest.TestCase):
             self.assertEqual(source.provenance()["license"], "BSD-3-Clause AND GPL-3.0-or-later AND MIT")
             self.assertFalse((source.tree / "sys").exists())
             fields = source.manifest_fields()
-            self.assertEqual(fields["version"], source.metadata.get("version_label") or commit[:12])
+            self.assertEqual(fields["version"], source.metadata.get("version_label") or "0.0.0-g" + commit[:12])
             self.assertTrue(fields["name"] and fields["description"])
             table = source.manifest_source()
             self.assertEqual((table["license"], table["revision"], table["upstream_revision"]),

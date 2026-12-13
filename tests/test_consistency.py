@@ -122,7 +122,7 @@ class ConsistencyTest(unittest.TestCase):
             'packages/platform/de10_nano.yaml',
             'packages/board/de25_nano.yaml',
             'packages/abi/fes_simple_game.yaml', 'packages/abi/fes_simple_computer.yaml',
-            'packages/abi/fes_application.yaml', 'packages/abi/fes_computer.yaml',
+            'packages/abi/fes_application.yaml', 'packages/abi/fes_computer.yaml', 'packages/abi/fes_mister_shell.yaml',
             'packages/programming/de10_nano.yaml', 'packages/programming/de25_nano.yaml', 'packages/programming/de25_embedded.yaml'})
 
     def test_pc_floppy_format_tables_agree(self):
