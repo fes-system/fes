@@ -20,13 +20,19 @@ SOURCES = {
     "14.MOO.gz": "dc3c98a5fcc0c500f3bb8c3adff75519e2e5a84ea190bb1a4fb1705ff465e9f4",
     "1C.MOO.gz": "6132f72525a98f22f3a1463f5cf4556a48b7119f401bf6377e019dfcf6d23fe9",
     "24.MOO.gz": "27f32712261f3e59da3c8773acb7f70961e24e3cd28f8f7bbb4af8229f564999",
+    "27.MOO.gz": "ab20de2d272a2f4c57626d9abf7ca6a86ad64432dc82604dfa9812348680a9e4",
     "2C.MOO.gz": "051be9dbd3777a58e383b7e6e42df404e805cdc4ba0775af32c31a156c4c42ff",
+    "2F.MOO.gz": "89fbd966b30296a6c0cea8c34fa9e874a42bcaac964bc0825fcd2358ab065b00",
     "34.MOO.gz": "251e778458b66e36c215f0e3b1a09d47b4da9e84cc8a020cca67fc6e0e84c8fd",
+    "37.MOO.gz": "6dabb5893ccaed53e1111e17ea997071a7599c4e45ce61273265a0fe55b81070",
     "3C.MOO.gz": "5aafc339ae0c0d566f353e8867e3ca0ea6a86667db693ad510e86a80174173bb",
+    "3F.MOO.gz": "070a7cb2405ec441ef7fc235af83e864a551ea0bf1faf19cd1e877df61f91d81",
     "41.MOO.gz": "84d9c1885bbd94e5138877b149a21469707e22c50e94c1142e2c884ef0b9a07a",
     "49.MOO.gz": "7394e7f7abf196c935d9d589d2fa70767a98bda023441903f145d267cb9942ae",
     "60.MOO.gz": "4af25589cd3a7e21ce13a727e7818d38eeddbad09adb2f2084e3aa90f0799eb7",
     "61.MOO.gz": "e4db9e4fa5427b704de797117c091cd6e551fa7e8154025725167b138a5085d5",
+    "69.MOO.gz": "996c8cb8a6bb4f60b106513fab148e0f77a43adfce464e752a440806b18de76f",
+    "6B.MOO.gz": "f7b0cb0d363a3249aa8d11affebe82835670daa5eece556188a2bf2d6d86a5f2",
     "6C.MOO.gz": "68b4c0de484a9d9c5cc6ebda14398602a88018ef22744e7080cede3a4b8976bd",
     "6D.MOO.gz": "4614d6b9428efa59a15ab5e0259c85df1f8276df9c08e4ede86aa4d08304dc1d",
     "6E.MOO.gz": "3f6c125c9c6d9c5b7ccccd43d0816529ec045193bf007760dbf9bb5a87540e59",
@@ -84,6 +90,14 @@ SOURCES = {
     "ED.MOO.gz": "cf53b57f66bd1f7d8870efb73c315d3792d84f2b0005d9b2a7621ad0703d9172",
     "EE.MOO.gz": "317c83e132a3daab822f2620279f776196dc78f27925371343e1426b95d6504d",
     "EF.MOO.gz": "56bde41c9abf18d2aa22cf2a624a19609ee9279359bac37916b84bdd1a88d50b",
+    "F6.4.MOO.gz": "c215237a74bb7271a3e4446658b013e26bad4ec2f015b8f2440a499e52b10348",
+    "F6.5.MOO.gz": "8dc28ac54cd86d4581326e19db32d08a320af8c6ffa9edadd44af89261e18c79",
+    "F6.6.MOO.gz": "a68f056aaee52e55a8d40b852cd36b1b74ac11e9a4a51b5a003cfcd914f3ec3e",
+    "F6.7.MOO.gz": "2f2afe7524d3bd1814a9f840bd4543eedc6914c40efc632763157f34b9394d49",
+    "F7.4.MOO.gz": "85b30e1d815063325377b34acaa40f45c6c6453e9b08fc5ffbd902a835f2de7e",
+    "F7.5.MOO.gz": "b5d101bc16617cef934414ec83649921f340f89f9e1d6c9d3f331fa48dc708c2",
+    "F7.6.MOO.gz": "e35548e8fe9af0ccd01e378535be64320efc9402d4991cbe7d37a093dd29548b",
+    "F7.7.MOO.gz": "79e40bf32f1d227b811fa242efced68aa4859311d7a94d117171bcbd32030889",
     "FF.0.MOO.gz": "fe80a3b132671b3c06f5cee5c7842143a3f430281c7784a387e9b37f032dd340",
     "FF.1.MOO.gz": "9f109aa7438167ac129dc74b89164825cfe60616601faca42d4ae73e1ae094c3",
     "revocation_list.txt": "219381caae2bd5f86d616fd9ee7309193c1dc254589ef032c0059dd42db3716f",
@@ -142,6 +156,10 @@ def checked(path):
 def dos_key(opcode, code, initial):
     """Choose representative inputs in file order, independently of timing."""
     sp = initial["sp"]
+    if opcode in (0x27, 0x2f, 0x37, 0x3f):
+        # Both sides of the digit, borrow, sign and carry boundaries.
+        al = initial["ax"] & 255
+        return al if al in (0, 5, 6, 9, 10, 0x7a, 0x80, 0x99, 0x9a, 0xfa) else None
     if opcode in (0x60, 0x61):
         return sp & 1, sp < 16 if opcode == 0x60 else sp > 0xfff0
     if 0x6c <= opcode <= 0x6f:
@@ -168,7 +186,7 @@ def dos_key(opcode, code, initial):
         return code[1] if code[1] in (0, 1, 2, 10, 16, 255) else None
     if opcode == 0xd7:
         return code[0], (initial["bx"] + (initial["ax"] & 255)) & 1
-    if opcode == 0xd8:
+    if opcode in (0x69, 0x6b, 0xd8, 0xf6, 0xf7):
         mod, rm = code[1] >> 6, code[1] & 7
         return mod, rm < 4 and mod != 3, mod == 0 and rm == 6
     return 0  # WAIT
@@ -181,7 +199,8 @@ def full_registers(directory, revoked, args):
     branches = args.branches or args.branch_sample
     dos = args.dos_ops or args.dos_sample
     if dos:
-        counts = {0x60: 4853, 0x61: 4831, 0x6c: 1652, 0x6d: 1559, 0x6e: 1652, 0x6f: 1563,
+        counts = {0x27: 5000, 0x2f: 5000, 0x37: 5000, 0x3f: 5000,
+                  0x60: 4853, 0x61: 4831, 0x6c: 1652, 0x6d: 1559, 0x6e: 1652, 0x6f: 1563,
                   0x9b: 5000, 0x9c: 4847, 0x9d: 4850,
                   0xc8: 3959, 0xc9: 3769, 0xd4: 4834, 0xd5: 4845, 0xd7: 4379, 0xd8: 3927}
     elif branches:
@@ -198,10 +217,17 @@ def full_registers(directory, revoked, args):
     # No prefix or a single segment override. Preserve physical
     # addresses, all segment selectors and all eight general registers.
     order = ("ax", "cx", "dx", "bx", "sp", "bp", "si", "di")
-    for opcode, expected in counts.items():
+    files = {f"{op:02X}": expected for op, expected in counts.items()}
+    if dos:
+        # Keep each F6/F7 extension separate for input checks and sample selection.
+        files.update({"69": 3950, "6B": 3946,
+                      "F6.4": 3968, "F6.5": 3967, "F6.6": 1904, "F6.7": 1552,
+                      "F7.4": 3934, "F7.5": 3930, "F7.6": 1847, "F7.7": 1389})
+    for name, expected in files.items():
+        opcode = int(name[:2], 16)
         emitted = 0
         seen = set()
-        data = checked(directory / f"{opcode:02X}.MOO.gz")
+        data = checked(directory / f"{name}.MOO.gz")
         for tag, record in chunks(gzip.decompress(data)):
             if tag != b"TEST":
                 continue
@@ -216,8 +242,9 @@ def full_registers(directory, revoked, args):
                 prefix = int(code[0] in (0xf2, 0xf3))
                 if len(code) != prefix + 2:
                     continue
-            if opcode in (0x60, 0x61, 0x9b, 0x9c, 0x9d, 0xc9, 0xd7) and len(code) != prefix + 2:
-                continue
+            if opcode in (0x27, 0x2f, 0x37, 0x3f, 0x60, 0x61, 0x9b, 0x9c, 0x9d, 0xc9, 0xd7):
+                if len(code) != prefix + 2:
+                    continue
             if opcode == 0xc8 and len(code) != 5:
                 continue
             if (branches or opcode in (0xd4, 0xd5)) and (prefix or len(code) != 3):
@@ -267,7 +294,7 @@ def full_registers(directory, revoked, args):
             values.extend(final[k] for k in ("ip", "flags", *order))
             print(f"{opcode:02x} {index} {digest}", *(f"{v:04x}" for v in values), *cycles)
         if emitted != expected:
-            raise ValueError(f"incomplete captures for {opcode:02x}: {emitted}")
+            raise ValueError(f"incomplete captures for {name}: {emitted}")
         if args.branch_sample and len(seen) != 2:
             raise ValueError(f"missing branch outcome for {opcode:02x}")
 
@@ -286,7 +313,7 @@ def main():
     mode.add_argument("--branch-sample", action="store_true", help="compact offline branch regression")
     mode.add_argument("--mov-rm", action="store_true", help="separate MOV r/m timing suite")
     mode.add_argument("--mov-sample", action="store_true", help="compact offline MOV r/m regression")
-    mode.add_argument("--dos-ops", action="store_true", help="stack, flags, adjust, XLAT, WAIT and ESC captures")
+    mode.add_argument("--dos-ops", action="store_true", help="stack, flags, arithmetic, string I/O, XLAT, WAIT and ESC captures")
     mode.add_argument("--dos-sample", action="store_true", help="compact offline DOS opcode regression")
     args = parser.parse_args()
     directory = args.capture_directory

@@ -485,14 +485,16 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 
 The [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
 has a first-party real-mode CPU and a separate SPK286 control. The
-default tests match 1,220 selected Harris captures. The [six wider
+default tests match 1,340 selected Harris captures. The [six wider
 replays](../sources/misteross/cores/fes-pc286/README.md#independent-check-of-idle-clock-differences)
-match 304,035 of 304,726, including all 91 port 61h records. Strict
-replay still fails on 691 extra idle clocks. Three of those records
-also differ on write data or the HALT address. The [12 MHz NEAT model](../sources/misteross/cores/fes-pc286/README.md#at-bus-and-refresh)
-with one RAM wait falls inside the published ranges for two of three
+match 354,352 of 355,113, including all 91 port 61h records. Strict
+replay still fails on 758 extra idle clocks and three byte IDIV overflow
+cases. Three idle-clock cases also differ on write data or the HALT address. The [12 MHz NEAT model](../sources/misteross/cores/fes-pc286/README.md#at-bus-and-refresh)
+with one RAM wait falls inside the published ranges for three of four
 [TOPBENCH instruction streams](../sources/misteross/cores/fes-pc286/README.md#timing-against-12-mhz-machine-reports).
-Effective addressing takes 4.4% less time than the fastest submission.
+The opcode mix takes 264.50 µs against a whole-microsecond range of
+264–337 µs. Effective addressing takes 4.4% less time than the fastest
+submission.
 Warm timing, protection and remaining opcodes are open.
 
 The [native AT tests](../sources/misteross/cores/fes-pc286/README.md#freedos-through-the-at-disk-controller)

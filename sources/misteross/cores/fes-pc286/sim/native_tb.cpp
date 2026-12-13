@@ -2,6 +2,7 @@
 #include "Vfes_286.h"
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
@@ -211,8 +212,11 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
     if (dos_suite) {
         std::array<unsigned, 256> expected{};
         const auto count = [suite](unsigned sample, unsigned full) { return suite == Suite::DosSample ? sample : full; };
+        for (unsigned op : {0x27,0x2f,0x37,0x3f}) expected[op] = count(10, 5000);
         expected[0x60] = count(3, 4853);
         expected[0x61] = count(3, 4831);
+        expected[0x69] = count(8, 3950);
+        expected[0x6b] = count(8, 3946);
         expected[0x6c] = count(14, 1652);
         expected[0x6d] = count(14, 1559);
         expected[0x6e] = count(14, 1652);
@@ -226,6 +230,8 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
         expected[0xd5] = count(6, 4845);
         expected[0xd7] = count(10, 4379);
         expected[0xd8] = count(8, 3927);
+        expected[0xf6] = count(32, 11391);
+        expected[0xf7] = count(32, 11100);
         Require(dos == expected, "missing or extra DOS opcode captures");
     } else if (branch_suite) {
         const auto count = [suite](unsigned full) { return suite == Suite::BranchSample ? 2u : full; };
@@ -1039,12 +1045,15 @@ void Topbench(Vfes_286 &dut, const char *path) {
         std::fill_n(mem.bytes.begin(), 65536, 0);
         std::copy(code.begin(), code.end(), mem.bytes.begin() + start);
         if (empty) mem.bytes[start] = 0xf4;
+        // Match at_bench.S. INT 1Ch and the local FAR call return with IRET.
+        mem.bytes[0x71] = 3;
+        mem.bytes[0x300] = 0xcf;
         // Two far pointers to word-aligned, nonoverlapping 257-byte buffers.
         mem.bytes[0x2201] = 0x30;
         mem.bytes[0x2204] = 0x02;
         mem.bytes[0x2205] = 0x31;
         mem.data_waits = mem.code_waits = waits;
-        Begin(dut, true, 0, start, 0);
+        BeginRegisters(dut, true, 0, start, {0,0,0,0,0x9000}, 2, 0, 0, 0);
         while (mem.tick < 100'000 && !dut.halted && !dut.unsupported)
             mem.Step(dut);
         const unsigned end = start + (empty ? 1 : code.size() - 2);
@@ -1788,6 +1797,43 @@ void IntegerFlags(Vfes_286 &dut) {
     std::cout << "PC286 native: legacy ALU signed overflow, carry, borrow and odd RMW PASS\n";
 }
 
+void AdjustDigits(Vfes_286 &dut) {
+    // All AL, AF and CF inputs. Vary AH to check carry into and out
+    // of the unpacked high digit. NOP alone reaches HALT at T10.
+    Memory mem;
+    mem.bytes[0] = 0x90;
+    mem.bytes[2] = 0xf4;
+    for (unsigned opcode : {0x27,0x2f,0x37,0x3f}) {
+        mem.bytes[1] = opcode;
+        const bool ascii = opcode == 0x37 || opcode == 0x3f;
+        const bool sub = opcode == 0x2f || opcode == 0x3f;
+        for (unsigned ah : {0,0x55,0xff}) for (unsigned al = 0; al < 256; ++al)
+        for (unsigned flags : {0x602,0xec7,0xed6,0x613}) {
+            const unsigned ax = (ah << 8) | al;
+            BeginRegisters(dut, true, 0, 0, {ax,0xa55a}, flags, 0, 0, 0);
+            for (unsigned t = 0; t <= 13; ++t) mem.Step(dut);
+            Require(dut.phase == Ts && dut.status == Halt && dut.halted, "queued digit adjust timing");
+            const bool low = al % 16 > 9 || (flags & 16);
+            const bool high = !ascii && (al > 0x99 || (flags & 1));
+            const int delta = sub ? -1 : 1;
+            int value = int(al);
+            if (low) value += 6 * delta;
+            if (high) value += 96 * delta;
+            const unsigned byte = unsigned(value) & 255;
+            const unsigned expected = ascii ? ((ax + (low ? 0x106 * delta : 0)) & 0xff0f) :
+                                              (ah << 8) | byte;
+            const int signed_result = al >= 128 ? value - 256 : value;
+            const bool overflow = signed_result < -128 || signed_result > 127;
+            const bool carry = ascii ? low : high || value < 0;
+            const unsigned status = 0x602 | (overflow ? 0x800 : 0) | (byte & 128) |
+                (byte ? 0 : 64) | (low ? 16 : 0) | (std::bitset<8>(byte).count() % 2 ? 0 : 4) | carry;
+            Require(dut.register_image[0] == (0xa55a0000u | expected) && dut.flags == status,
+                    "digit adjust accumulator or flags");
+        }
+    }
+    std::cout << "PC286 native: 12288 queued DAA/DAS/AAA/AAS cases PASS\n";
+}
+
 void DecimalAdjust(Vfes_286 &dut) {
     // Intel 210498-005 gives 16 and 14 clocks respectively. The NOP
     // queues both instructions and would reach HALT at T10 by itself.
@@ -1809,6 +1855,55 @@ void DecimalAdjust(Vfes_286 &dut) {
                 "AAM/AAD round trip");
     }
 }
+
+void QueuedMultiplyDivide(Vfes_286 &dut) {
+    Memory mem;
+    // A NOP and MUL DI put the following instruction in the queue.
+    // With just those two instructions the HALT status appears at T31.
+    mem.bytes[0] = 0x90;
+    mem.bytes[1] = 0xf7;
+    mem.bytes[2] = 0xe7;
+    mem.bytes[0x200] = 2;
+    mem.bytes[0x201] = 0;
+    for (unsigned op : {0xf6,0xf7,0x69,0x6b}) {
+        const bool immediate = op == 0x69 || op == 0x6b;
+        for (unsigned group = 4; group <= (immediate ? 4u : 7u); ++group) {
+            // CX/CL, [BX], [BX+disp], [BX+DI+disp] and direct.
+            for (unsigned rm : {0xc1,7,0x47,0x41,0x87,0x81,6}) {
+                unsigned n = 3;
+                mem.bytes[n++] = op;
+                mem.bytes[n++] = rm | (immediate ? 0 : group << 3);
+                if (rm == 6) { mem.bytes[n++] = 0; mem.bytes[n++] = 2; }
+                if ((rm >> 6) == 1 || (rm >> 6) == 2) mem.bytes[n++] = 0;
+                if ((rm >> 6) == 2) mem.bytes[n++] = 0;
+                if (immediate) mem.bytes[n++] = 2;
+                if (op == 0x69) mem.bytes[n++] = 0;
+                mem.bytes[n] = 0xf4;
+                const unsigned extra = group == 7 ? 4 : group == 6 ? 1 : 0;
+                const unsigned address = rm == 0xc1 ? 0 : (rm == 0x41 || rm == 0x81 ? 4 : 3);
+                const unsigned clocks = (op == 0xf6 ? 13 : 21) + extra + address;
+                BeginRegisters(dut, true, 0, 0, {0,2,0,0x200}, 0, 0, 0, 0);
+                for (unsigned t = 0; t <= 31 + clocks; ++t) mem.Step(dut);
+                Require(dut.phase == Ts && dut.status == Halt && dut.halted && dut.ip == n + 1,
+                        "queued multiply/divide timing");
+            }
+        }
+    }
+
+    // Isolate the repeated word multiply from the loop and timer I/O
+    // in the DOS speed test. A NOP alone reaches HALT at T10.
+    for (unsigned i = 0; i < 1000; ++i) {
+        mem.bytes[1 + 2*i] = 0xf7;
+        mem.bytes[2 + 2*i] = 0xe7;
+    }
+    mem.bytes[2001] = 0xf4;
+    BeginRegisters(dut, true, 0, 0, {17,0,0,0,0,0,0,0x8000}, 0, 0, 0, 0);
+    for (unsigned t = 0; t <= 21010; ++t) mem.Step(dut);
+    Require(dut.phase == Ts && dut.status == Halt && dut.halted && dut.ip == 2002,
+            "1000 queued MUL DI instructions");
+    std::cout << "PC286 native: 70 queued multiply/divide timings and 1000 MUL DI in 21000 clocks PASS\n";
+}
+
 
 void MultiplyDivide(Vfes_286 &dut) {
     Memory mem;
@@ -3268,6 +3363,8 @@ int main(int argc, char **argv) {
         RealModeFlags(dut);
         IntegerFlags(dut);
         MultiplyDivide(dut);
+        QueuedMultiplyDivide(dut);
+        AdjustDigits(dut);
         DecimalAdjust(dut);
         SignedMultiplyDivide(dut);
         ImmediateMultiply(dut);

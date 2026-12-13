@@ -326,12 +326,11 @@ keyboard:
     popw %bp
     iret
 .Lkeyboard_unsupported:
-    /* KEYB probes for enhanced and 122-key services. Leave AH
-     * unchanged to advertise neither extended keyboard interface. */
-    cmpb $0x92, %ah
-    je .Lkeyboard_done
-    cmpb $0xa2, %ah
-    je .Lkeyboard_done
+    /* Above the AT services, software probes for resident handlers
+     * and vendor extensions. Leave AX and the keyboard ring alone.
+     * This declines KEYB, DOS Shell and Compaq speed queries. */
+    cmpb $0x12, %ah
+    ja .Lkeyboard_done
     movb %ah, %al
     outb %al, $0xeb  /* Trap on an unknown fixture BIOS function. */
     hlt

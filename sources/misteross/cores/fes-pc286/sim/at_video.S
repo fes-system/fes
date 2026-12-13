@@ -27,6 +27,22 @@ start:
     int $0x16
     cmpw $0xa2f4, %ax
     jne fail
+    /* DOS Shell offers an optional resident hook on entry and exit.
+     * With no hook, neither call may return the 4D4Bh signature. */
+    movw $0x55fe, %ax
+    xorw %dx, %dx
+    int $0x16
+    cmpw $0x55fe, %ax
+    jne fail
+    movw $0xffff, %dx
+    int $0x16
+    cmpw $0x55fe, %ax
+    jne fail
+    /* Norton probes the Compaq speed extension with AL=FFh. */
+    movw $0xf1ff, %ax
+    int $0x16
+    cmpw $0xf1ff, %ax
+    jne fail
     .include "at_ticks.inc"
     .include "at_write.inc"
     /* Read the installed size through INT 15h and write an inverted

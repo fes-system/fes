@@ -58,6 +58,29 @@ _start:
     aad
     cmpw $45, %ax
     jne fail
+    /* Decimal corrections borrow or carry into the next digit. */
+    movw $0x0099, %ax
+    addb $1, %al
+    daa
+    jnc fail
+    cmpw $0, %ax
+    jne fail
+    subb $1, %al
+    das
+    jnc fail
+    cmpw $0x0099, %ax
+    jne fail
+    movw $0x0409, %ax
+    addb $1, %al
+    aaa
+    jnc fail
+    cmpw $0x0500, %ax
+    jne fail
+    subb $1, %al
+    aas
+    jnc fail
+    cmpw $0x0409, %ax
+    jne fail
     movb $'3', stage
     .include "at_ticks.inc"
     movw $good, %dx
@@ -78,6 +101,6 @@ fail:
 lookup: .byte 0, 1, 45
 old_sp: .word 0
 old_bp: .word 0
-good: .ascii "FRAME286 PASS SMSW ENTER LEAVE XLAT AAM PUSHA POPA AAD TICKS\r\n$"
+good: .ascii "FRAME286 PASS SMSW ENTER LEAVE XLAT AAM PUSHA POPA AAD DAA DAS AAA AAS TICKS\r\n$"
 bad: .ascii "FRAME286 FAIL stage "
 stage: .ascii "1\r\n$"

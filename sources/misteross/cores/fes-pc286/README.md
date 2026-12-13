@@ -324,11 +324,22 @@ from the older sweep below.
 
 ### Instructions exercised by DOS
 
-The [114 offline cases](sim/reference/harris-dos.tsv) cover stack
-transfers, FLAGS, decimal conversion, byte lookup, string I/O and coprocessor
-probes. The bench checks the complete FLAGS word for this group.
+The [234 offline cases](sim/reference/harris-dos.tsv) cover stack
+transfers, FLAGS, decimal conversion, byte lookup, multiplication, division,
+string I/O and coprocessor probes. The bench checks the complete FLAGS word for this group.
 
 #### Byte lookup and decimal conversion
+
+The TOPBENCH opcode test uses DAA, DAS, AAA and AAS. DAA and DAS
+adjust packed digits in AL. DAS also sets carry when subtracting six
+borrows from AL even if the high digit needs no correction. AAA and AAS
+add or subtract 0106h from AX when adjusting and always clear the high
+nibble of AL. The [Intel manual](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=244)
+documents three clocks per instruction and leaves some flags undefined.
+On the Harris part, the status bits reflect the byte result before
+masking that nibble. A queued test checks 12,288 combinations of AL,
+AH, AF and CF. All 20,000 unprefixed hardware records match, including
+the full FLAGS word and HALT at T11.
 
 DOS uses `CS:XLAT` while starting up. XLAT reads one byte at the
 16-bit sum of BX and unsigned AL, using DS unless a segment prefix
@@ -393,6 +404,35 @@ unprefixed hardware replay matches 3,939 of 3,959 ENTER records and
 all 3,769 LEAVE records. The remaining 20 each have one extra idle
 clock in the RTL.
 
+#### Integer multiplication and division
+
+A DOS CPU speed check opens the port 61h gate around 1,000 repetitions
+of `MUL DI` plus loop control. The original implementation took 19 clocks
+per queued multiply. The test now isolates the same operation and checks
+21,000 clocks from the first multiply to the following HALT, after
+subtracting the NOP and HALT overhead.
+
+| Operation | Byte register | Word register | Byte memory | Word memory |
+| --- | ---: | ---: | ---: | ---: |
+| [MUL](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=284) | 13 | 21 | 16 | 24 |
+| [IMUL](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=252) | 13 | 21 | 16 | 24 |
+| [DIV](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=247) | 14 | 22 | 17 | 25 |
+| [IDIV](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=251) | 17 | 25 | 20 | 28 |
+
+The directed tests check 70 queued cases, including both immediate
+encodings of IMUL. These times assume aligned operands and no wait states.
+Base plus index plus displacement adds one clock. On refill, the immediate
+and displacement can move the next prefetch by a clock.
+
+The Harris part sets AF and derives SF, ZF and PF from the high product
+or remainder. DIV and IDIV also leave CF and OF equal. These flags
+are undefined in the Intel manual. The replay still compares all of them.
+Of 30,387 unprefixed, non-exception captures, 30,317 match exactly.
+In 67 the RTL inserts one extra idle clock. The remaining three are
+byte IDIV cases 952, 1085 and 4297. The recorded quotient is −128 even
+though the mathematical quotient is below −128. The RTL raises divide
+error on overflow. Keep these differences visible pending more captures.
+
 #### String I/O
 
 Civilization uses `REP OUTSB` to program the VGA palette at 3C9h.
@@ -425,9 +465,12 @@ cover WAIT and D8h only. Warm ESC timing and the other escape
 opcodes still need hardware traces.
 
 The complete DOS opcode table uses the pinned `.MOO.gz` files for
-`60 61 9B 9C 9D D4 D5 D7 D8` and the revocation list. It accepts a
-single segment override on XLAT and otherwise uses unprefixed cases.
-Strict replay reports one extra idle clock in each of 11 cases.
+`27 2F 37 3F 60 61 69 6B 6C 6D 6E 6F 9B 9C 9D C8 C9 D4 D5 D7 D8`,
+groups 4 through 7 of F6 and F7, and the revocation list. It accepts one segment override on XLAT and
+a single F2h or F3h prefix on INS and OUTS. The other cases are
+unprefixed. Strict replay matches 106,803 of 106,907. Of the 104
+differences, 101 have an extra idle clock, one of those also has a
+different HALT address, and three concern IDIV overflow.
 
 ### Wider cold-start timing check
 
@@ -484,8 +527,8 @@ The strict match count for this set rose from 7,089 to 28,885.
 | Other MOV r16,imm16 | 34,830 | 170 | 0 |
 | Additional ports | 28,885 | 204 | 2 |
 | Additional short branches | 84,506 | 36 | 0 |
-| DOS opcodes | 56,486 | 33 | 1 |
-| Total | 304,035 | 688 | 3 |
+| DOS opcodes | 106,803 | 100 | 4 |
+| Total | 354,352 | 755 | 6 |
 
 The branch set adds 14 Jcc opcodes, LOOPNE, LOOPE and JCXZ. It exposed
 a three-clock error in all 4,601 JCXZ fall-throughs. Their HALT starts
@@ -507,11 +550,14 @@ The rule uses no RTL results. Before replay it predicted 31 discrepancies
 at T17 for Jcc and five at T18 for LOOPcc. All 36 matched by hash and
 clock. The separate JCXZ errors had no such pin pattern.
 
-Across the six tables, both signals lost their lead in 685 records.
-Only the address did so in 88 case 952, 60 case 3439, 9C case 1198
-and C8 case 1373. Only the status did so in EF case 4927 and 6F case 332.
-Together they identify all 691 first discrepancies,
-including three with additional problems. E7 case 1100 starts OUT at
+Across the six tables both signals lost their lead in 751 records.
+Another four lost it on the address alone and three on status alone.
+The diagnostic identifies all 758 records with an extra idle clock.
+It predicts the exact first difference for 757. In 6B case 3346 the
+pin pattern appears at T12, two clocks after the RTL first differs.
+The three IDIV overflow differences have no such pattern.
+
+Three records with an extra idle clock have additional differences. E7 case 1100 starts OUT at
 T8 and records 0000h at T9 without an I/O write strobe despite AX=F6CAh.
 EF case 4927 and 6F case 332 report C00007h at HALT at T10 and T14
 respectively. All three remain failures. These observations cannot
@@ -521,7 +567,8 @@ never shifts a sample or changes the CPU's timing.
 Run the following from `sources/misteross` after building the native
 bench. Without a log, the diagnostic prints predictions before replay.
 Each full replay returns failure on every unresolved difference. The
-port and DOS diagnostics also return failure for non-timing differences.
+port and DOS diagnostics also report non-timing differences. The DOS
+diagnostic fails its prediction check on 6B case 3346.
 
 ```sh
 r=cores/fes-pc286/sim/reference
@@ -556,7 +603,7 @@ the branch, so only the part that keeps the bus busy delays the redirect.
 ### Timing against 12 MHz machine reports
 
 The [optional comparison](sim/reference/topbench.py) reassembles the
-timed regions of three [TOPBENCH suites](https://github.com/MobyGamer/TOPBENCH/blob/ffff934c87f00774aab930f4b5fbc1f91bbc8586/BTSUITES.PAS)
+timed regions of four [TOPBENCH suites](https://github.com/MobyGamer/TOPBENCH/blob/ffff934c87f00774aab930f4b5fbc1f91bbc8586/BTSUITES.PAS)
 with GNU binutils. After `make sim-fes-pc286-native`, run this from
 `sources/misteross`. Set `TOPBENCH` to a local checkout of
 [ffff934c](https://github.com/MobyGamer/TOPBENCH/tree/ffff934c87f00774aab930f4b5fbc1f91bbc8586).
@@ -579,15 +626,18 @@ and zero or one RAM wait. Each subtracts an empty control run.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Memory block operations | 434.25 | 544.08 | 654.25 | 464.17 | 582.92 | 507–641 |
 | Effective addresses | 218.50 | 305.00 | 404.67 | 233.42 | 327.83 | 343–424 |
-| 3D game instruction mix | 193.58 | 241.75 | 294.75 | 204.75 | 257.42 | 253–291 |
+| Opcode mix | 193.67 | 250.42 | 314.42 | 205.25 | 264.50 | 264–337 |
+| 3D game instruction mix | 197.42 | 245.58 | 297.42 | 207.00 | 259.92 | 253–291 |
 
-With one RAM wait the AT at `a74307b48` falls inside the memory and 3D ranges.
-Effective addressing still takes 4.4% less time than the fastest
+With one RAM wait the AT falls inside the memory, opcode and 3D
+ranges. The database records whole microseconds. The opcode fixture models an
+unhooked INT 1Ch and the local interrupt procedure with an IRET at
+0000:0300. Effective addressing takes 4.4% less time than the fastest
 submission. Before correcting MOV timing, `0fb4ab6d4` measured 571.17,
 321.08 and 252.42 µs respectively with one wait. These are
 isolated instruction streams with a fixed memory layout. Compiler
 encodings, timer overhead, refresh and machine setup can differ. The
-test omits the DOS harness, opcode and video suites, and produces no
+test omits the DOS harness and video suite and produces no
 overall TOPBENCH score. It cannot establish the timing of the lute.
 
 ## FreeDOS through the AT disk controller
@@ -634,9 +684,12 @@ test. It adds a 286 build of the LGPL VGA BIOS, the VGA RTL and its DDR
 model to the FAT16 machine. FreeCOM loads an assembled `ATVGA.COM` from
 the disk. The guest verifies that INT 14h and INT 17h return timeout
 status for the absent serial and parallel ports. It also checks that
-the INT 16h keyboard probes used by KEYB leave AH unchanged for
-unsupported enhanced and 122-key services. With interrupts disabled,
-it polls INT 1Ah until the tick count changes and checks IF on return.
+unhandled INT 16h extensions above AH=12h leave AX unchanged. These
+include KEYB's keyboard probes, the [DOS Shell callback](https://delorie.com/djgpp/doc/rbinter/id/22/18.html)
+on entry and exit, and the [Compaq speed query](https://delorie.com/djgpp/doc/rbinter/id/27/19.html)
+used by Norton System Information. Unsupported calls in the AT range
+still stop the fixture. With interrupts disabled, the guest polls
+INT 1Ah until the tick count changes and checks IF on return.
 CheckIt 2.1 uses this pattern during its hardware scan. As in the
 [IBM AT BIOS](https://github.com/Gawlas/IBM-PC-BIOS/blob/master/IBM%20PC%20AT/AT%20BIOS%20V3/BIOS2.ASM#L83-L102),
 the clock handler allows a pending IRQ0 to run while keeping the
@@ -650,9 +703,10 @@ The guest queries the installed 3 MiB of extended RAM and
 checks the 8042 A20 gate against a low-memory alias. It copies a word
 through the odd address 110003h and back into the HMA with INT 15h/AH=87h
 and verifies rejection of a short descriptor. It copies a word from the
-active interrupt frame and checks that writing there is rejected. It then sets mode 13h,
-fills the screen, writes an odd word across a dword boundary and reads
-the bytes back. The bench checks every pixel of a completed 320 by 400
+active interrupt frame and checks that writing there is rejected.
+In mode 13h it writes and reads back two VGA palette entries with
+REP OUTSB and REP INSB. It fills the screen, writes an odd word across
+a dword boundary and reads the bytes back. The bench checks every pixel of a completed 320 by 400
 raster with doubled scan lines, PIT2 output after a count-only reload,
 two speaker gate updates and all 28 keyboard controller reads. The
 guest verifies F4, extended Right, Ctrl+S, Shift+S, plain s and the
@@ -1100,13 +1154,14 @@ make pc286-probes
 
 Copy `build/sim/fes-pc286-native/FRAME286.COM` to a test disk and run
 it under real-mode DOS at 12 MHz with the standard timer rate. Look for
-`FRAME286 PASS SMSW ENTER LEAVE XLAT AAM PUSHA POPA AAD TICKS` and
+`FRAME286 PASS SMSW ENTER LEAVE XLAT AAM PUSHA POPA AAD DAA DAS AAA AAS TICKS` and
 exit code 0. Failure returns 1 and identifies the stage.
 
 1. Check real mode, a level-zero frame and a nested level-three display.
    Verify both caller locals and the restored SP and BP.
 2. Look up 45 in a byte table, split it into decimal digits, save and
-   restore them on the stack, then recombine them.
+   restore them on the stack, then recombine them. Check packed and
+   unpacked decimal carry and borrow in both directions.
 3. Poll INT 1Ah with interrupts disabled. Check that the BIOS tick
    advances within 8,192 calls and each call restores IF clear.
 

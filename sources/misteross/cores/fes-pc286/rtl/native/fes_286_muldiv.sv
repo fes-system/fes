@@ -5,7 +5,7 @@
 module fes_286_muldiv (
     input  wire        clk, reset, enable, start, divide, word_access, signed_operands,
     input  wire [15:0] ax_in, dx_in, operand,
-    output logic       busy, done, divide_error, mul_high,
+    output logic       busy, done, divide_error, carry_out,
     output logic [15:0] ax_out, dx_out
 );
     logic dividing, wide, signed_op, negative_result, negative_remainder;
@@ -37,7 +37,7 @@ module fes_286_muldiv (
             busy <= 0;
             done <= 0;
             divide_error <= 0;
-            mul_high <= 0;
+            carry_out <= 0;
             ax_out <= 0;
             dx_out <= 0;
             dividing <= 0;
@@ -86,15 +86,21 @@ module fes_286_muldiv (
                     done <= 1;
                     if (dividing) begin
                         divide_error <= signed_op && next_quotient > signed_quotient_limit;
+                        // CF and OF are undefined by Intel. On the Harris
+                        // part, DIV reports a rejected final subtraction
+                        // or a carry out of the shift. IDIV sets both when
+                        // the original divisor was positive.
+                        carry_out <= signed_op ? negative_result == negative_remainder :
+                                     !quotient_bit || (wide ? shifted[16] : shifted[8]);
                         ax_out <= wide ? quotient_out : {remainder_out[7:0], quotient_out[7:0]};
                         dx_out <= remainder_out;
                     end else begin
                         ax_out <= product[15:0];
                         dx_out <= product[31:16];
                         if (signed_op)
-                            mul_high <= wide ? product[31:16] != {16{product[15]}} :
+                            carry_out <= wide ? product[31:16] != {16{product[15]}} :
                                                product[15:8] != {8{product[7]}};
-                        else mul_high <= wide ? |product[31:16] : |product[15:8];
+                        else carry_out <= wide ? |product[31:16] : |product[15:8];
                     end
                 end
             end

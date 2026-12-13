@@ -99,10 +99,10 @@ module fes_286 (
     wire sh_busy, sh_done;
     wire [15:0] sh_result;
     wire [5:0] sh_flags, sh_mask;
-    logic md_divide, md_word, md_signed, md_immediate, md_adjust;
+    logic md_divide, md_word, md_signed, md_immediate, md_adjust, md_refill;
     logic [2:0] md_dest;
     logic [15:0] md_value, md_factor;
-    wire md_busy, md_done, md_error, md_high;
+    wire md_busy, md_done, md_error, md_carry;
     wire [15:0] md_ax, md_dx;
     wire data_request, data_write, data_done, data_busy, data_split;
     wire [23:0] data_address;
@@ -325,9 +325,9 @@ module fes_286 (
     wire mov_prefix_wait = decoded[0].segment_override &&
                            !(first_after_refill && decoded[0].length > 4);
     wire [2:0] mov_prefix_clocks = {2'd0, mov_prefix_wait};
-    wire [2:0] mov_address_clocks = {1'b0, first_after_refill && disp_bytes != 0, indexed_disp}
+    wire [2:0] operand_address_clocks = {1'b0, first_after_refill && disp_bytes != 0, indexed_disp}
                                     + mov_prefix_clocks;
-    logic mov_fetch_hold;
+    logic operand_fetch_hold;
     // A code descriptor installed by LOADALL is readable but not
     // writable. Stop before issuing even the read half of a modifying
     // access. A normal real-mode far transfer reloads writable CS.
@@ -366,13 +366,17 @@ module fes_286 (
         .request(load_request), .address(load_address), .finish(load_finish), .invalid(load_invalid),
         .flags(load_flags), .ip(load_ip), .gpr(load_gpr), .selector(load_selector), .seg_base(load_base)
     );
+    // With a word immediate and an 8-bit displacement the decoder
+    // consumes the last operand byte at dispatch. Delay the next fetch
+    // here, before the registered hold can take effect.
+    wire imul_disp8_hold = dispatch && first_after_refill && op == 8'h69 && mode == 1;
     // Intel 80286 datasheet, Instruction Fetching. Once the IU queues
     // a transfer, don't consume any more bytes from the six-byte FIFO.
     // Complete the initial refill burst (Harris cold Jcc has a fourth
     // fetch at T6), then hold sequential requests until resolution.
-    wire fetch = !(transfer_queued && cold_ready) &&
+    wire fetch = !(transfer_queued && cold_ready) && !imul_disp8_hold &&
                  !loadall && !loadall_start && !halted && !unsupported && !take_intr &&
-                 !cmp_prefetch_hold && !mov_fetch_hold &&
+                 !cmp_prefetch_hold && !operand_fetch_hold &&
                  eu != EU_INTA_REQ && eu != EU_INTA_WAIT && !fetch_ip[16] &&
                  next_byte_count + (one_byte ? 4'd1 : 4'd2) <= 4'd6 &&
                  !(refill_after_branch && halt_queued &&
@@ -425,6 +429,12 @@ module fes_286 (
     // encodings of the same operation. B0 and B9 extend this to 3 bytes.
     function automatic [2:0] register_delay(input logic [2:0] execution, body_bytes);
         return (execution - 3'd1) + (first_after_refill ? body_bytes - 3'd1 : 3'd0);
+    endfunction
+    // Dispatch, start and retirement surround an 8/16-step datapath.
+    // The remaining execution clocks give MUL/IMUL 13/21, DIV 14/22
+    // and IDIV 17/25. Account for refill separately from execution.
+    function automatic [2:0] muldiv_tail(input logic divide, signed_op);
+        return divide ? (signed_op ? 3'd6 : 3'd3) : 3'd2;
     endfunction
     wire restart = eu == EU_REDIRECT && clocks_left == 1;
     wire inta_request = eu == EU_INTA_REQ && clocks_left == 1;
@@ -559,6 +569,14 @@ module fes_286 (
         saved_next_ip <= next_ip;
     endtask
 
+    task automatic delay_operand(input logic word_access);
+        if (operand_address_clocks != 0 && !(word_access && ea_offset == 16'hffff)) begin
+            operand_fetch_hold <= first_after_refill && mode == 1 && !decoded[0].segment_override;
+            clocks_left <= operand_address_clocks;
+            eu <= EU_OPERAND_ADDRESS;
+        end
+    endtask
+
     task automatic finish_memory();
         ip <= saved_next_ip;
         eu <= EU_IDLE;
@@ -592,17 +610,31 @@ module fes_286 (
         return (value & 16'h0fd5) | 16'h0002;
     endfunction
 
+    // DAA/DAS use two decimal digits in AL. AAA/AAS adjust the
+    // unpacked digit and its carry in AH as a single word on the 286.
+    // The Harris status bits describe AL before the final ASCII mask.
+    wire digit_low = flags[AF] || al[3:0] > 4'd9;
+    wire digit_high = op[4] ? digit_low : flags[CF] || al > 8'h99;
+    wire [15:0] correction = {7'd0, op[4] && digit_low,
+                              !op[4] && digit_high ? 4'h6 : 4'h0,
+                              digit_low ? 4'h6 : 4'h0};
+    wire [15:0] adjusted = op[3] ? gpr[AX] - correction : gpr[AX] + correction;
+    wire digit_overflow = (adjusted[7] != al[7]) && (al[7] == op[3]);
+    // DAS can borrow from a low digit correction alone.
+    wire digit_carry = digit_high || (op[3] && digit_low && al < 6);
+
     // AAM reverses the byte DIV outputs. AAD adds the low product
     // byte to AL. Harris D5h sets both OF and CF to this byte carry.
     wire [8:0] aad_sum = {1'b0, md_ax[7:0]} + {1'b0, al};
     wire aad_aux = md_ax[4] ^ al[4] ^ aad_sum[4];
+    wire [15:0] md_upper = md_word ? md_dx : {8'd0, md_ax[15:8]};
     wire [7:0] adjust_al = md_divide ? md_ax[15:8] : aad_sum[7:0];
     wire adjust_carry = !md_divide && aad_sum[8];
     fes_286_muldiv muldiv (
         .clk(clk), .reset(reset), .enable(enable), .start(eu == EU_MULDIV_START), .divide(md_divide),
         .word_access(md_word), .signed_operands(md_signed),
         .ax_in(md_immediate || md_adjust ? md_factor : gpr[AX]), .dx_in(gpr[DX]), .operand(md_value),
-        .busy(md_busy), .done(md_done), .divide_error(md_error), .mul_high(md_high),
+        .busy(md_busy), .done(md_done), .divide_error(md_error), .carry_out(md_carry),
         .ax_out(md_ax), .dx_out(md_dx)
     );
 
@@ -672,7 +704,7 @@ module fes_286 (
             branch_cs <= 0;
             branch_base <= 0;
             mem_op <= MEM_STORE;
-            mov_fetch_hold <= 0;
+            operand_fetch_hold <= 0;
             pop_base <= 0;
             pop_destination <= 0;
             stack_multi_index <= 0;
@@ -704,6 +736,7 @@ module fes_286 (
             mem_alu_other <= 0;
             pending_alu_flags <= 0;
             md_divide <= 0;
+            md_refill <= 0;
             md_word <= 0;
             md_signed <= 0;
             md_immediate <= 0;
@@ -757,7 +790,7 @@ module fes_286 (
         end else if (enable) begin
             intr_q <= intr;
             intr_eligible <= intr_q && intr;
-            mov_fetch_hold <= 0;
+            operand_fetch_hold <= 0;
             if (accept && select_fetch)
                 fetch_ip <= fetch_ip + (one_byte ? 17'd1 : 17'd2);
             // The first three fetch slots set the earliest dispatch.
@@ -872,6 +905,10 @@ module fes_286 (
                     eu <= EU_IDLE;
                 end
                 EU_OPERAND_ADDRESS: begin
+                    // A 6B immediate after disp16 spans the fetch word.
+                    // Keep the hold through Ts so it delays the next fetch.
+                    if (operand_fetch_hold && mem_op == MEM_MULDIV_LOAD && md_immediate && phase == 1)
+                        operand_fetch_hold <= 1;
                     clocks_left <= clocks_left - 1'd1;
                     if (clocks_left == 1) eu <= EU_DATA_START;
                 end
@@ -982,6 +1019,11 @@ module fes_286 (
                         end
                         MEM_MULDIV_LOAD: begin
                             md_value <= data_rdata;
+                            // Warm reads overlap one clock of execution. A
+                            // refill leaves the F6/F7 multiply one clock later.
+                            if (md_refill)
+                                clocks_left <= muldiv_tail(md_divide, md_signed) + {2'd0, !md_divide && !md_immediate};
+                            else clocks_left <= muldiv_tail(md_divide, md_signed) - 3'd1;
                             eu <= EU_MULDIV_START;
                         end
                         MEM_SHIFT_LOAD: begin
@@ -1178,10 +1220,11 @@ module fes_286 (
                             gpr[AX] <= md_ax;
                             if (md_word) gpr[DX] <= md_dx;
                         end
-                        if (!md_divide) begin
-                            flags[CF] <= md_high;
-                            flags[OF] <= md_high;
-                        end
+                        // The Harris captures expose the high product or remainder
+                        // on the flag path, including the architecturally undefined
+                        // flags. IMUL immediate also uses the untruncated product.
+                        commit_alu_flags({md_carry, md_word ? md_upper[15] : md_upper[7],
+                                          md_upper == 0, 1'b1, ~^md_upper[7:0], md_carry});
                         finish_memory();
                     end
                 end
@@ -1248,6 +1291,7 @@ module fes_286 (
                 intr_shadow <= 0;
                 mem_direct_unary <= 0;
                 first_after_refill <= 0;
+                md_refill <= first_after_refill;
                 if (blocked_cs_write) unsupported <= 1;
                 else if (decoded[0].repeat_kind != 0 && op[7:2] != 6'h1b &&
                          !(op inside {8'ha4,8'ha5,8'ha6,8'ha7,8'haa,8'hab,8'hac,8'had,8'hae,8'haf}))
@@ -1369,8 +1413,12 @@ module fes_286 (
                         if (mode == 3) begin
                             md_value <= reg_value(rm, word_op);
                             saved_next_ip <= next_ip;
+                            clocks_left <= muldiv_tail(reg_field[1], reg_field[0]) + {2'd0, first_after_refill};
                             eu <= EU_MULDIV_START;
-                        end else access_memory(MEM_MULDIV_LOAD, 0, word_op, ea_seg, ea_offset, 0, 0);
+                        end else begin
+                            access_memory(MEM_MULDIV_LOAD, 0, word_op, ea_seg, ea_offset, 0, 0);
+                            delay_operand(word_op);
+                        end
                     end else unsupported <= 1;
                     8'h69, 8'h6b: begin
                         md_divide <= 0;
@@ -1383,8 +1431,25 @@ module fes_286 (
                         if (mode == 3) begin
                             md_value <= gpr[rm];
                             saved_next_ip <= next_ip;
+                            operand_fetch_hold <= first_after_refill && op[1];
+                            clocks_left <= first_after_refill ? 5 : 2;
                             eu <= EU_MULDIV_START;
-                        end else access_memory(MEM_MULDIV_LOAD, 0, 1, ea_seg, ea_offset, 0, 0);
+                        end else begin
+                            access_memory(MEM_MULDIV_LOAD, 0, 1, ea_seg, ea_offset, 0, 0);
+                            if (ea_offset != 16'hffff) begin
+                                operand_fetch_hold <= first_after_refill && op[1] && !decoded[0].segment_override;
+                                clocks_left <= operand_address_clocks + (first_after_refill ?
+                                    (decoded[0].length > 4 ? 3'd1 : 3'd2) : 3'd0);
+                                if (first_after_refill || operand_address_clocks != 0) eu <= EU_OPERAND_ADDRESS;
+                            end
+                        end
+                    end
+                    8'h27, 8'h2f, 8'h37, 8'h3f: begin
+                        gpr[AX] <= op[4] ? adjusted & 16'hff0f : {gpr[AX][15:8], adjusted[7:0]};
+                        commit_alu_flags({digit_overflow, adjusted[7], adjusted[7:0] == 0,
+                                          digit_low, ~^adjusted[7:0], digit_carry});
+                        clocks_left <= register_delay(3, 1);
+                        ip <= next_ip;
                     end
                     8'h98, 8'h99: begin
                         if (op[0]) gpr[DX] <= {16{gpr[AX][15]}};
@@ -1406,11 +1471,7 @@ module fes_286 (
                             if (op[1]) access_memory(MEM_MOV_LOAD, 0, word_op, ea_seg, ea_offset, 0, reg_field);
                             else access_memory(MEM_MOV_STORE, 1, word_op, ea_seg, ea_offset,
                                                reg_value(reg_field, word_op), 0);
-                            if (mov_address_clocks != 0 && !(word_op && ea_offset == 16'hffff)) begin
-                                mov_fetch_hold <= first_after_refill && mode == 1 && !decoded[0].segment_override;
-                                clocks_left <= mov_address_clocks;
-                                eu <= EU_OPERAND_ADDRESS;
-                            end
+                            delay_operand(word_op);
                         end
                     end
                     8'h8c, 8'h8e: if (!reg_field[2] && !(op[1] && reg_field[1:0] == CS)) begin
@@ -1667,8 +1728,8 @@ module fes_286 (
                         esc_memory <= mode != 3;
                         esc_step <= 0;
                         esc_gap <= 0;
-                        esc_delay <= (mode == 3 ? 5'd6 : 5'd14) + 5'(mov_address_clocks);
-                        mov_fetch_hold <= first_after_refill && mode == 1 && !decoded[0].segment_override;
+                        esc_delay <= (mode == 3 ? 5'd6 : 5'd14) + 5'(operand_address_clocks);
+                        operand_fetch_hold <= first_after_refill && mode == 1 && !decoded[0].segment_override;
                         eu <= EU_ESC;
                     end
                     8'hf4: begin
