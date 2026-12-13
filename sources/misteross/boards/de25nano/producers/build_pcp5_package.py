@@ -11,8 +11,8 @@ the signoff findings are pc386's reviewed bases plus the P5's advisories
 and --gpu-router the lock slot that authenticates its Yosys. Nothing routes on
 a GPU.
 
-The package has one model and is sealed at fitter seed 2, the seed of the
-reviewed 7c1149083 bring-up fit, unless --seed names another.
+The package has one model and is sealed at fitter seed 2 unless --seed names
+another.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from boards.de25nano.producers.build_menu_package import execution_environment, 
 from scripts.pc386_quartus import INTERFACES
 
 RECIPE = 'boards/de25nano/producers/build_pcp5_package.py'
-SEED = 9
+SEED = 2
 MACHINE = Machine(
     recipe=RECIPE, directory='pcp5', core_id='fes.pcp5', rom_id=None,
     name='FES pcp5', version='0.1.0',
