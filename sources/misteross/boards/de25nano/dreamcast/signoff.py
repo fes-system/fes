@@ -25,6 +25,8 @@ WET_WIP_KEY = 'dreamcast_wet_wip_profile'
 WET_WIP_PROFILE = 'de25-wet-wip-v1'
 WET_OPTIMIZATION_TECHNIQUE = 'AREA'
 WET_WIP_SEED = 4
+LOADER_HOST_KEY = build.LOADER_HOST_KEY
+LOADER_HOST_HPS_ONLY = build.LOADER_HOST_HPS_ONLY
 GUEST = 'dreamcast_guest|'
 CAL = GUEST + 'calibration|'
 JTAG = GUEST + 'memory|loader_jtag|loader_jtag|'
@@ -326,6 +328,15 @@ WIP_AICA_WRAPPERS = {
     True: {'dreamcast/fes_de25_dreamcast_system.sv':
            '420f99142a0f8ee9cd28b6699b5214ebabbc6a4aeb2ab0e500356e06438f9bfb'},
 }
+
+# Opt-in wet variant without the bank B JTAG master. The HPS boot stager
+# drives the loader bus directly and neither wrapper exports a host bus.
+# These bind staging only. The variant has no fitted review.
+HPS_ONLY_LOADER_WRAPPERS = {
+    'dreamcast/de25nano_dreamcast.sv': 'bc495b13f4056e1e592b72331d90e03abca4b4be4b5dca1bd7db50d42d4501de',
+    'dreamcast/fes_de25_dreamcast_system.sv': holly_city.HPS_ONLY_SYSTEM_SHA256,
+}
+HPS_ONLY_LOADER_REVIEW = 'the HPS-only loader variant has no fitted signoff: its reset, source and RAM reviews name the JTAG master'
 
 # Prepared by the canonical managed audio generator with the locked Terasic
 # archive. Includes the sole managed-shell HDMI output ownership switch;
@@ -1344,6 +1355,15 @@ def verify_reviewed_source(project, name, expected):
             'reviewed compiled source changed: ' + name)
 
 
+def record_hps_only_loader(record):
+    p = record['parameters']
+    if LOADER_HOST_KEY not in p:
+        return False
+    require(p[LOADER_HOST_KEY] == LOADER_HOST_HPS_ONLY and p.get(WET_WIP_KEY) == WET_WIP_PROFILE,
+            'unknown loader host selection')
+    return True
+
+
 def record_wet_profile(record):
     p = record['parameters']
     city_keys = {holly_city.KEY, holly_city.TA_RESET_KEY, 'holly_city_sampler_sha256'}
@@ -1410,6 +1430,7 @@ def record_audio(record):
 
 
 def require_wet_admission(record, timing, payload, *, wip, live_video):
+    require(not record_hps_only_loader(record), HPS_ONLY_LOADER_REVIEW)
     timing = timing or {}
     review = timing.get('async_input_review', {}).get('dreamcast_sidecar_review', {})
     seal = review.get('wet_fit', {})
@@ -1454,9 +1475,12 @@ def verify_audio_sources(project, source_inputs, *, wet_parameters=None):
 
 
 def verify_project_sources(project, *, gdrom, live_video, wip=False, native_aica=False, aica_sdram=False,
-                           aica_audio=False, source_inputs=None, wet=False, city_renderer=False):
+                           aica_audio=False, source_inputs=None, wet=False, city_renderer=False, jtag_loader=True):
     sources = reviewed_sources(gdrom, live_video, wip, native_aica=native_aica,
                                aica_sdram=aica_sdram, aica_audio=aica_audio, wet=wet, city_renderer=city_renderer)
+    if not jtag_loader:
+        require(wet, 'removing the JTAG loader requires the fixed wet WIP profile')
+        sources = sources | HPS_ONLY_LOADER_WRAPPERS
     names = ('dreamcast/de25nano_dreamcast.sv', 'dreamcast/fes_de25_dreamcast_system.sv',
              'dreamcast/fes_holly_texture.sv', 'dreamcast/fes_holly_texture_cache.sv')
     if aica_audio:
@@ -1482,6 +1506,7 @@ def bindings(directory):
     native_aica = aica == 'fabric-arm-boot-bank-b-v1' or aica_sdram
     aica_audio = record_audio(record)
     wet = record_wet_profile(record)
+    require(not record_hps_only_loader(record), HPS_ONLY_LOADER_REVIEW)
     city = holly_city.KEY in record['parameters']
     sources = reviewed_sources(gdrom, live_video, wip, native_aica=native_aica,
                                aica_sdram=aica_sdram, aica_audio=aica_audio, wet=wet, city_renderer=city)

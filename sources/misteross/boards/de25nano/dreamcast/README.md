@@ -847,6 +847,16 @@ signoff. It uses 200 MHz SH-4 and 100 MHz Holly. It neither replaces
 `fes.menu` nor adds a catalog entry. Diagnostic builds retain their JTAG boot
 path. The WIP package stages firmware through the HPS and does not use JTAG.
 
+The fixed wet profile still compiles the bank B JTAG-to-Avalon master.
+`--no-jtag-loader`, valid only with `--wet-wip-profile`, omits that master:
+`prepare-emif.tcl` does not source `loader-jtag.tcl`, the project does not
+assign `jtag.sdc`, and the wrapper connects the HPS boot stager straight to
+the loader. The build record carries `dreamcast_loader_host` so the design
+identity differs from the sealed profile. This variant fits and must meet
+timing, but it has no fitted signoff and exports no package: the fitted
+reviews name the JTAG reset chains, IP sources and RAM. `boot.tcl` readback
+does not work on it.
+
 During a running WIP session, `gdrom-hps --framebuffer` writes one raw guest
 field as PPM to stdout without using HDMI or JTAG. RGB565, packed RGB888 and
 XRGB8888 are supported. The first metadata read latches the size, base and parity
