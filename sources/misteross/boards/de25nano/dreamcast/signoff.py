@@ -1393,7 +1393,6 @@ def record_audio(record):
             'GD-ROM copy-on-publish cannot be packaged or sealed')
     require(not {'aica_live_trace_ram', 'aica_live_trace_rtl_sha256'} & parameters.keys(),
             'AICA live trace RAM cannot be packaged or sealed')
-    require(build.LEAN_TELEMETRY_KEY not in parameters, 'lean telemetry cannot be packaged or sealed')
     require(wet or not {'dreamcast_aica_wet_dsp', 'dreamcast_aica_wave_service'} & parameters.keys(),
             'experimental wet DSP cannot be packaged')
     if not wet and 'dreamcast_audio' not in parameters:
@@ -1473,6 +1472,8 @@ def bindings(directory):
     directory = Path(directory)
     project = directory / 'combined/hps/project'
     record = json.loads((directory.parent / 'build-inputs.json').read_bytes())
+    # The fitted reviews name the removed capture registers as witnesses.
+    require(build.LEAN_TELEMETRY_KEY not in record['parameters'], 'lean telemetry has no fitted review')
     gdrom = record['parameters'].get('gdrom_transport') == 'de25-hps-readonly-v1'
     live_video = record['parameters'].get('dreamcast_video') == 'bank-b-rgb565-rgb888-xrgb8888-720p-v3'
     wip = record['parameters'].get('core_id') == 'fes.dreamcast'
