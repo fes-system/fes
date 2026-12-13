@@ -3382,6 +3382,24 @@ void protected_xchg_and_lds(bool read_only) {
           "protected XCHG or 32-bit-address LDS produced wrong memory, registers or DS");
 }
 
+void flat_word_xchg_and_loop() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,1,0,8,0});
+    m.put(0x200,{0x17,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x10100,{0xb8,16,0,0,0,0x8e,0xd0,0x8e,0xd8,0x8e,0xc0,
+                 0xb8,0xef,0xbe,0x78,0x56,0xbe,0,0x40,0,0,
+                 0xb9,2,0,0,0,0xbf,0,0,0,0,
+                 0x66,0x87,0x46,0x06, // XCHG [ESI+6],AX
+                 0x47,0xe2,0xfd,0xf4}); // count the two LOOP iterations in EDI
+    m.put_dword(0x4004,0x1234dcba);
+    m.until([&]{return m.cpu.flat_active || m.cpu.stopped;});
+    check(m.cpu.flat_active,"flat XCHG fixture did not enter the fast engine");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x10126 && m.reg(0)==0x56781234 && m.dword(0x4004)==0xbeefdcba &&
+          m.reg(1)==0 && m.reg(7)==2,"flat word XCHG or LOOP did not retire through the scalar sequencer");
+}
+
 // CWSDPMI r1 (CWSDPMI.EXE SHA-256 0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2,
 // shipped beside the benchmark QUAKE.EXE) runs its client at CPL3. Once the client
 // installs a protected-mode IRQ handler (INT 31h/0205h), an IRQ taken in protected
@@ -3975,7 +3993,7 @@ int main() {
         for (unsigned hold=0;hold<10;++hold) for (auto access : {PagedAccess::MemoryAlu,PagedAccess::SplitMemoryAlu,PagedAccess::PushMemory})
             protected_page_fault(access,false,hold);
         paged_packet_throughput();
-        protected_xchg_and_lds(false); protected_xchg_and_lds(true);
+        protected_xchg_and_lds(false); protected_xchg_and_lds(true); flat_word_xchg_and_loop();
         cwsdpmi_ring3_irq(false); cwsdpmi_ring3_irq(true);
         std::cout<<"PASS PCP5 AT IRQ and faults: 8259, protected frames, IRET/EOI, held accesses, flags, and paged restart\n";
     } catch (const std::exception& error) {

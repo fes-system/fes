@@ -1035,8 +1035,7 @@ module pcp5_boot16 (
                 if (op!=8'h9b) length=length+1+5'(modrm_extra);
                 // The shared unit's environment format is protected-mode only.
                 supported=!(real_x87_memory && op==8'hd9 && (field inside {3'd4,3'd6}));
-            end
-            else if (memory_bts) length=length+2+5'(modrm_extra)+5'(bit_imm);
+            end else if (memory_bts) length=length+2+5'(modrm_extra)+5'(bit_imm);
             else if (bit_register) begin
                 length=length+(bit_imm ? 3 : 2);
                 flag_we=1; flags[0]=data_a[bit_index];
@@ -1319,7 +1318,7 @@ module pcp5_boot16 (
                     reg_we=!mem_write; write_data=merge(data_a,mem_rdata,byte_mode,0,wide);
                 end
                 8'he0,8'he1,8'he2,8'he3: begin
-                    supported=!code32; length=length+1; reg_we=op!=8'he3; write_reg=1;
+                    length=length+1; reg_we=op!=8'he3; write_reg=1;
                     write_data=merge(data_a,data_a-1,0,0,loop_count_wide);
                 end
                 8'hc0,8'hc1,8'hd0,8'hd1,8'hd2,8'hd3: begin
@@ -1856,7 +1855,7 @@ module pcp5_boot16 (
         io_valid=io_valid && valid && supported && !range_error;
         // LOOP/JCXZ and near Jcc never request memory or I/O in RUN. Keep
         // their target checks off bus admission while still blocking retirement.
-        if (phase==RUN && ((loop_taken && wide && loop_target_out16(ip,mr,prefix_count)) ||
+        if (phase==RUN && ((loop_taken && (code32 ? n_ip>cs_limit : wide && loop_target_out16(ip,mr,prefix_count))) ||
             (cr0[0] && near_cc_taken && near_cc_limit_fault(near_cc_full,cs_limit,wide))))
             range_error=1;
         memory_fault=mem_valid && mem_ready && mem_fault && !event_gate && !loading_descriptor && !task_image;
@@ -1965,6 +1964,8 @@ module pcp5_boot16 (
                       (first_ea_access && (code32 && (group_push_mem || read_near_pointer || read_multiply || shifted_memory) || bit_memory_active ||
                                         memory_extend || stack_addr32 && group_pop_mem)))) begin
             enter_exception(ip,(phase!=RET_NEAR && mem_segment_id==2) ? 8'd12 : 8'd13,32'd0,4'd0);
+        end else if (valid && range_error && protected_irq_enable && phase==RUN && code32 && loop_taken) begin
+            enter_exception(ip,8'd13,32'd0,4'd0);
         end else if (valid && range_error && (phase==XLAT_READ || (first_ea_access && bit_memory_active) ||
                                               (string_addr32 && (phase==MOVS_READ || string_destination)))) begin
             // Restart the faulting instruction at its first prefix.
