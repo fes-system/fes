@@ -219,18 +219,19 @@ func startProgramAgent(
 }
 
 type programBootSwitcher struct {
-	mu               sync.Mutex
-	vol              *storagepolicy.Volume
-	lease            *sdcontrol.Session
-	service          *nativefabric.ProgramService
-	deferRebootWrite bool
-	hasCache         bool
-	cached           bootconfig.Config
-	cachedSource     string
-	cachedErr        error
-	rebootPending    bool
-	pendingTarget    string
-	pendingPersist   bool
+	mu                  sync.Mutex
+	vol                 *storagepolicy.Volume
+	lease               *sdcontrol.Session
+	service             *nativefabric.ProgramService
+	deferRebootWrite    bool
+	hasCache            bool
+	cached              bootconfig.Config
+	cachedSource        string
+	cachedErr           error
+	rebootPending       bool
+	pendingUploadReboot bool
+	pendingTarget       string
+	pendingPersist      bool
 }
 
 func newProgramBootSwitcher(
@@ -257,6 +258,53 @@ func (s *programBootSwitcher) PendingReboot() (string, bool, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.pendingTarget, s.pendingPersist, s.rebootPending
+}
+
+func (s *programBootSwitcher) PendingUploadReboot() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rebootPending && s.pendingUploadReboot
+}
+
+func (s *programBootSwitcher) runWithStorage(ctx context.Context, action func(context.Context) error) error {
+	if s.service != nil {
+		return s.service.RunWithStorage(ctx, action)
+	}
+	err := action(ctx)
+	if errors.Is(err, sdhci.ErrQuiesced) && s.lease != nil {
+		if rErr := s.lease.Resume(); rErr == nil {
+			defer func() { _ = s.lease.Quiesce() }()
+			err = action(ctx)
+		}
+	}
+	return err
+}
+
+func (s *programBootSwitcher) currentBootOSStatusLocked() agentapi.BootOSStatus {
+	var cfg bootconfig.Config
+	var src string
+	var err error
+	if s.hasCache {
+		cfg, src, err = s.cached, s.cachedSource, s.cachedErr
+	} else {
+		cfg, src, err = bootconfig.Load(s.vol)
+		if errors.Is(err, sdhci.ErrQuiesced) && s.lease != nil {
+			if rErr := s.lease.Resume(); rErr == nil {
+				defer func() { _ = s.lease.Quiesce() }()
+				cfg, src, err = bootconfig.Load(s.vol)
+			}
+		}
+	}
+	st := agentapi.BootOSStatus{
+		Active:  bootconfig.OSTamago,
+		Default: cfg.Default,
+		Next:    cfg.Next,
+		Source:  src,
+	}
+	if err != nil {
+		st.Error = err.Error()
+	}
+	return st
 }
 
 func (s *programBootSwitcher) BootOSStatus(_ context.Context) (agentapi.BootOSStatus, error) {
@@ -333,26 +381,14 @@ func (s *programBootSwitcher) SelectBootOS(ctx context.Context, req agentapi.Boo
 	selectCtx, cancel := context.WithTimeout(ctx, 100*time.Second)
 	defer cancel()
 	var cfg bootconfig.Config
-	var err error
-	selectAction := func(actionCtx context.Context) error {
+	err := s.runWithStorage(selectCtx, func(actionCtx context.Context) error {
 		var writeErr error
 		cfg, writeErr = bootconfig.SelectOS(actionCtx, s.vol, req.Target, req.Persist)
 		if writeErr == nil {
 			writeErr = s.vol.Flush()
 		}
 		return writeErr
-	}
-	if s.service != nil {
-		err = s.service.RunWithStorage(selectCtx, selectAction)
-	} else {
-		err = selectAction(selectCtx)
-		if errors.Is(err, sdhci.ErrQuiesced) && s.lease != nil {
-			if rErr := s.lease.Resume(); rErr == nil {
-				defer func() { _ = s.lease.Quiesce() }()
-				err = selectAction(selectCtx)
-			}
-		}
-	}
+	})
 	if err != nil {
 		return agentapi.BootOSResult{}, err
 	}
@@ -372,6 +408,80 @@ func (s *programBootSwitcher) SelectBootOS(ctx context.Context, req agentapi.Boo
 		},
 		Selected: req.Target,
 		Persist:  req.Persist,
+	}, nil
+}
+
+func (s *programBootSwitcher) UploadBootImage(ctx context.Context, payload []byte, reboot bool) (agentapi.BootUploadResult, error) {
+	return s.UploadBootImageChunks(ctx, [][]byte{payload}, int64(len(payload)), reboot)
+}
+
+func (s *programBootSwitcher) UploadBootImageChunks(ctx context.Context, chunks [][]byte, total int64, reboot bool) (agentapi.BootUploadResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.rebootPending {
+		return agentapi.BootUploadResult{}, agentapi.ErrBootUploadBusy
+	}
+	if s.vol == nil {
+		return agentapi.BootUploadResult{}, storagepolicy.ErrBootUploadUnsupported
+	}
+	if s.service != nil && s.service.Status().State != nativefabric.ProgramReady {
+		return agentapi.BootUploadResult{}, agentapi.ErrBootUploadBusy
+	}
+	uploadCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	defer cancel()
+	var digest [32]byte
+	var cfg bootconfig.Config
+	var payload []byte
+	err := s.runWithStorage(uploadCtx, func(actionCtx context.Context) error {
+		if payload == nil {
+			payload = agentapi.FlattenBootUploadChunks(chunks, total)
+		}
+		var rErr error
+		digest, rErr = s.vol.ReplaceDualBootUpload(actionCtx, payload)
+		if rErr != nil {
+			return rErr
+		}
+		if reboot {
+			cfg, rErr = bootconfig.SelectOS(actionCtx, s.vol, bootconfig.OSTamago, false)
+			if rErr == nil {
+				rErr = s.vol.Flush()
+			}
+		}
+		if rErr == nil {
+			fmt.Printf("FES_NATIVE_BOOT_UPLOAD bytes=%d sha256=%x reboot=%t\n", total, digest, reboot)
+		}
+		return rErr
+	})
+	payload = nil
+	if err != nil {
+		if errors.Is(err, nativefabric.ErrProgramSession) {
+			return agentapi.BootUploadResult{}, agentapi.ErrBootUploadBusy
+		}
+		return agentapi.BootUploadResult{}, err
+	}
+	var status agentapi.BootOSStatus
+	if reboot {
+		s.cached = cfg
+		s.cachedSource = "file"
+		s.cachedErr = nil
+		s.hasCache = true
+		s.rebootPending = true
+		s.pendingUploadReboot = true
+		status = agentapi.BootOSStatus{
+			Active:  bootconfig.OSTamago,
+			Default: cfg.Default,
+			Next:    cfg.Next,
+			Source:  "file",
+		}
+	} else {
+		status = s.currentBootOSStatusLocked()
+	}
+	return agentapi.BootUploadResult{
+		Path:     storagepolicy.DualBootUploadPath,
+		Bytes:    total,
+		SHA256:   fmt.Sprintf("%x", digest),
+		Verified: true,
+		BootOS:   status,
 	}, nil
 }
 

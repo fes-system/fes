@@ -15,10 +15,13 @@ and DE25-Nano (Agilex 5 GIC-600).
   `INTID`, direct MMIO helpers, and named board IRQ constants (`board/de25nano`
   and `board/qemuvirt`). No ITS/LPIs, IRQ domains, or capability layers.
 - **TamaGo vector integration:** TamaGo's `arm64.CPU.Init()` installs `VBAR_EL1`
-  and relays IRQ exceptions through `arm64.IRQ_SIGNAL`. `(*Controller).Serve`
-  runs a single Go goroutine that unmasks `DAIF.I`, waits for the signal, drains
-  pending interrupts via `Dispatch()`, and re-enables IRQs. Existing polling
-  drivers are unaffected unless a program calls `board.GIC().Init()`.
+  jump trampolines; `InitCPU` and `(*Controller).Serve` patch the EL1t/EL1h
+  IRQ/FIQ slots to `handleIRQ` (which switches to a dedicated 4 KiB static
+  stack via `TPIDR_EL1` instead of writing below the interrupted goroutine's
+  `SP`) and relay IRQs through `arm64.IRQ_SIGNAL`. `(*Controller).Serve` runs a
+  single Go goroutine that unmasks `DAIF.I`, waits for the signal, drains pending
+  interrupts via `Dispatch()`, and re-enables IRQs. Existing polling drivers are
+  unaffected unless a program calls `board.GIC().Init()`.
 
 ## Usage
 
