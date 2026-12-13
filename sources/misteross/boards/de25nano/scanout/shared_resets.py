@@ -25,8 +25,8 @@ STANDARD_PARENT_SHA256 = "6d81b4421d43727454aa2e67d02a13dad1f37e4e25af8cec319d78
 # private HPS-to-Holly bridge. The ten scanout bridge/FIFO inputs are identical.
 DREAMCAST_GDROM_PARENT_SHA256 = "df8e95737a3b670059f73448c1c9be698f7318d3f6a2197eebb3c4a4a44a6349"
 # Same managed Dreamcast GD-ROM parent built with minimal_scanout=True
-# (fes_de25_min_scanout without fes_ctrl_cdc / fes_mem_cdc); pinned in Step 3.
-DREAMCAST_GDROM_MINIMAL_PARENT_SHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
+# (fes_de25_min_scanout without fes_ctrl_cdc / fes_mem_cdc); pinned from Qsys generation.
+DREAMCAST_GDROM_MINIMAL_PARENT_SHA256 = "908fd100887dc9e4283815d55b81f7090e7a1c45f78fb4b09b93fbd49bc5fb13"
 GDROM_BRIDGE = "fes_gdrom_cdc"
 GDROM_IP = "peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_gdrom_cdc/"
 GDROM_SHA256 = {GDROM_IP + name: digest for name, digest in {
