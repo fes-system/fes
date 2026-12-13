@@ -769,12 +769,13 @@ module pcp5_boot16 (
     wire protected_far_return=cr0[0] && (op==8'hcb || op==8'hca);
     wire protected_far_operand=cr0[0] && far_mem;
     wire protected_extend=cr0[0] && ext_move && addr_mr[7:6]!=3;
-    // CWSDPMI's 16-bit ring-0 IRQ stub exchanges a stack word in protected mode.
-    wire protected_xchg=cr0[0] && memory_xchg;
+    // Both protected code and MS-DOS in the HMA use the staged XCHG path.
+    // In real mode its address-size override selects the 32-bit EA decoder.
+    wire checked_xchg=memory_xchg && (cr0[0] || address_prefix);
     // Its ring-0 IRET helper loads DS:ESI with LDS through 32-bit addressing.
     // 0F-prefixed LSS/LFS/LGS keep 16-bit addressing only.
     wire protected_pointer=cr0[0] && (op==8'hc4 || op==8'hc5);
-    wire pm_operand=protected_far_operand || protected_extend || pm_mov || pm_alu || protected_shift || protected_xchg || protected_pointer ||
+    wire pm_operand=protected_far_operand || protected_extend || pm_mov || pm_alu || protected_shift || checked_xchg || protected_pointer ||
                     memory_bts || protected_push_mem32 || protected_near || protected_multiply || protected_divisor;
     wire ea32=(pm_operand || lea) && (code32 ^ address_prefix);
     // Two-byte opcodes place ModR/M and any SIB/displacement one byte later.
