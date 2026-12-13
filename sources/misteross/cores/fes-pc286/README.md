@@ -687,14 +687,20 @@ status for the absent serial and parallel ports. It also checks that
 unhandled INT 16h extensions above AH=12h leave AX unchanged. These
 include KEYB's keyboard probes, the [DOS Shell callback](https://delorie.com/djgpp/doc/rbinter/id/22/18.html)
 on entry and exit, and the [Compaq speed query](https://delorie.com/djgpp/doc/rbinter/id/27/19.html)
-used by Norton System Information. Unsupported calls in the AT range
-still stop the fixture. With interrupts disabled, the guest polls
-INT 1Ah until the tick count changes and checks IF on return.
-CheckIt 2.1 uses this pattern during its hardware scan. As in the
-[IBM AT BIOS](https://github.com/Gawlas/IBM-PC-BIOS/blob/master/IBM%20PC%20AT/AT%20BIOS%20V3/BIOS2.ASM#L83-L102),
-the clock handler allows a pending IRQ0 to run while keeping the
-tick access itself atomic. IRET restores the caller's IF.
-Through INT 13h it writes two sectors from an odd address
+used by Norton System Information. Unsupported INT 16h calls in the AT
+range still stop the fixture.
+
+The guest issues the [compression ROM query](https://delorie.com/djgpp/doc/rbinter/id/79/23.html)
+used by MS-DOS 6.22 ScanDisk. The BIOS has no compression server.
+As on the [IBM AT](https://github.com/Gawlas/IBM-PC-BIOS/blob/master/IBM%20PC%20AT/AT%20BIOS%20V3/BIOS2.ASM#L83-L102),
+an unknown INT 1Ah function sets carry and preserves the request
+registers. With interrupts disabled, the guest then polls INT 1Ah
+until the tick count changes and checks IF on return.
+CheckIt 2.1 uses this pattern during its hardware scan. The clock
+handler allows a pending IRQ0 to run while keeping the tick access
+itself atomic. IRET restores the caller's IF.
+
+Through INT 13h the guest writes two sectors from an odd address
 into the unused gap before the partition, then reads them back into a
 different buffer. The bench checks the 512 PIO writes, all 128 backing
 addresses and their data, and the idle gap between sector commands.
@@ -1162,8 +1168,10 @@ exit code 0. Failure returns 1 and identifies the stage.
 2. Look up 45 in a byte table, split it into decimal digits, save and
    restore them on the stack, then recombine them. Check packed and
    unpacked decimal carry and borrow in both directions.
-3. Poll INT 1Ah with interrupts disabled. Check that the BIOS tick
-   advances within 8,192 calls and each call restores IF clear.
+3. Call INT 1Ah with AX=B001h, CX=4D52h, DX=4349h and CF clear.
+   Check for carry set and the three registers unchanged. Then poll
+   INT 1Ah with interrupts disabled. Check that the BIOS tick advances
+   within 8,192 calls and each call restores IF clear.
 
 ##### XMS286
 

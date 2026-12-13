@@ -424,9 +424,13 @@ rtc:
     popw %bp
     iret
 .Lclock_unsupported:
-    movb %ah, %al
-    outb %al, $0xec
-    hlt
+    /* Unknown INT 1Ah calls return carry on the AT. ScanDisk probes
+     * for a ROM compression server here. Never echo a server signature. */
+    pushw %bp
+    movw %sp, %bp
+    orw $1, 6(%bp)
+    popw %bp
+    iret
 
 .org 0x700, 0xf4
 floppy_parameters:
