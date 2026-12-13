@@ -70,22 +70,15 @@ class NanoConcurrentTests(unittest.TestCase):
 #include <stdio.h>
 #include "nano_usb_fixture.h"
 
-static uint32_t sim_keep = 0;
 static uint32_t sim_quiet = FES_NANO_PRODUCERS_ALL;
 static struct test t;
 
-static int sim_obs_retain(void *p, uint64_t owner, uint64_t epoch, uint32_t *keep) {
-    (void)p; (void)owner; (void)epoch; *keep = sim_keep; return 0;
-}
-static int sim_snap_retain(void *p, uint64_t owner, uint64_t epoch,
-                           uint32_t *keep, uint32_t *bits, uint32_t *reset, uint32_t *per0) {
-    struct test *tp = p;
-    (void)owner; (void)epoch;
-    *keep = sim_keep; *bits = sim_quiet; *reset = tp->h.bridge; *per0 = tp->h.per0;
-    return 0;
-}
 static int sim_quiesce(void *p, uint32_t b) { (void)p; (void)b; return 0; }
 static int sim_quiescent(void *p, uint32_t *b) { (void)p; *b = sim_quiet; return 0; }
+static int sim_cold_snapshot(void *p, uint64_t owner, uint64_t epoch, struct fes_nano_cold_observation *out) {
+    struct test *tp = p;
+    return fes_nano_cold_snapshot(&tp->cold, owner, epoch, sim_quiescent, p, out);
+}
 static int sim_read_per0(void *p, uint32_t *v) { *v = ((struct test *)p)->h.per0; return 0; }
 static int sim_assert_per0(void *p, uint32_t m) { ((struct test *)p)->h.per0 |= m; return 0; }
 static int sim_disable(void *p, uint32_t m, unsigned f) { (void)p; (void)m; (void)f; return 0; }
@@ -102,6 +95,8 @@ int main(void) {
     struct fes_nano_usb_io uio = {&t.h, read32, write32, barrier, wait_poll, usb_ready, usb_prepare, 0, usb_prepare, 0};
     assert(fes_nano_usb_platform_init(&t.usb, &t.cold, uio, FES_NANO_USB_QUALIFIED) == 0);
     assert(fes_nano_usb_composition_init(&t.composition, &t.cold, &t.usb, &t.platform) == 0);
+    struct fes_nano_usb_producer_ops pops = {&t, owns, sim_quiesce, sim_quiescent, sim_cold_snapshot};
+    assert(fes_nano_usb_master_init(&t.master, &t.composition, pops) == 0);
 
     uint8_t chain[32] = {0x42};
     struct fes_nano_boot_policy pol = {
@@ -114,26 +109,38 @@ int main(void) {
     struct fes_nano_master_ops mops = {&t, owns, sim_quiesce, sim_quiescent, sim_read_per0, sim_assert_per0, barrier, wait_poll};
     struct fes_nano_bridge_ops bops = {.context = &t, .read_reset = bridge_read, .disable = sim_disable, .enable = sim_enable};
     assert(fes_nano_boot_accept(&t.master_boot, &t.bridges, &t.cold.record.boot, &pol, mops, bops) == 0);
-    struct fes_nano_retained_master_ops rops = {&t, sim_obs_retain, sim_quiesce, sim_quiescent, sim_snap_retain};
-    sim_keep = 0;
+    struct fes_nano_retained_master_ops rops = fes_nano_usb_master_ops(&t.master);
     assert(fes_nano_boot_bind_usb_pio(&t.master_boot, &t.bridges, 17, 7, rops) == 0);
 
     struct fes_nano_bridge_snapshot snap;
-    sim_keep = FES_NANO_MASTER_SD_PIO_RESET;
     t.h.per0 &= ~FES_NANO_MASTER_SD_PIO_RESET;
-    int rc = fes_nano_bridges_observe(&t.bridges, &snap);
-#if FES_NANO_SD_SHARED
-    assert(rc == 0 && snap.masters_contained == 1);
     t.platform.active = 1; t.platform.prepared = 0;
+#if FES_NANO_SD_SHARED
+    assert(fes_nano_usb_master_service_valid(&t.master, &t.bridges, &t.usb) == 1);
+    int rc = fes_nano_bridges_observe(&t.bridges, &snap);
+    assert(rc == 0 && snap.masters_contained == 1);
     uint32_t released = 0;
     assert(t.cold.devices.snapshot(t.cold.devices.context, &released) == 1);
     assert(released == FES_NANO_COLD_SD_RESET);
     t.platform.prepared = 1;
     assert(t.cold.devices.snapshot(t.cold.devices.context, &released) == 1);
     assert(released == FES_NANO_COLD_SD_RESET);
+    t.cold.control_expected = 1; t.cold.ddr_expected = 1; t.bridges.state.reset = 5;
+    assert(fes_nano_usb_master_service_valid(&t.master, &t.bridges, &t.usb) == 1);
+    t.bridges.device_lease = 1;
+    assert(fes_nano_usb_master_service_valid(&t.master, &t.bridges, &t.usb) == 0);
+    t.bridges.device_lease = 0;
     t.platform.allow_dma = 1;
+    assert(fes_nano_usb_master_service_valid(&t.master, &t.bridges, &t.usb) == 0);
     assert(t.cold.devices.admission_snapshot(t.cold.devices.context, &released) == 1);
 #else
+    assert(fes_nano_usb_master_service_valid(&t.master, &t.bridges, &t.usb) == 0);
+    t.bridges.device_lease = 1; t.bridges.state.reset = FES_NANO_BRIDGES_ALL;
+    assert(fes_nano_usb_master_service_valid(&t.master, &t.bridges, &t.usb) == 1);
+    t.cold.control_expected = 1; t.bridges.state.reset = FES_NANO_BRIDGES_DATA;
+    assert(fes_nano_usb_master_service_valid(&t.master, &t.bridges, &t.usb) == 0);
+    t.bridges.device_lease = 0; t.cold.control_expected = 0; t.bridges.state.reset = FES_NANO_BRIDGES_ALL;
+    int rc = fes_nano_bridges_observe(&t.bridges, &snap);
     assert(rc < 0);
 #endif
     puts(FES_NANO_SD_SHARED ? "PASS shared-sd=1" : "PASS shared-sd=0");

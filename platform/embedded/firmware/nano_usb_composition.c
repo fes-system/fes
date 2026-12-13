@@ -211,14 +211,23 @@ static inline __attribute__((always_inline)) int shared_valid_mode(void *context
         !(recovery ? fes_nano_boot_usb_pio_recovery_matches(b,m,master_observe,master_stop,master_quiet,master_snapshot) :
                       fes_nano_usb_master_binding_matches(m,b))) return 0;
     uint32_t released;
-    if (snapshot(s,&released)!=1 || b->device_lease!=s->sd->active ||
+    if (snapshot(s,&released)!=1 ||
+#if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
+        b->device_lease || (s->sd->active && s->sd->allow_dma) ||
+#else
+        b->device_lease!=s->sd->active ||
+#endif
         s->owner!=b->state.owner || s->epoch!=b->epoch ||
         s->cold->control_expected>1 || s->cold->ddr_expected>1 ||
         (s->cold->ddr_expected && !s->cold->control_expected)) return 0;
     uint32_t reset=FES_NANO_BRIDGES_ALL;
     if (s->cold->control_expected) reset&=~FES_NANO_BRIDGES_CONTROL;
     if (s->cold->ddr_expected) reset&=~8U;
+#if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
+    if (b->state.reset!=reset) return 0;
+#else
     if (b->state.reset!=reset || (s->sd->active && reset!=FES_NANO_BRIDGES_ALL)) return 0;
+#endif
     if (p->active && !p->confirmed && reset!=FES_NANO_BRIDGES_ALL) return 0;
     return 1;
 }
