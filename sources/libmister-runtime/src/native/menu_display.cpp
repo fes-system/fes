@@ -23,7 +23,7 @@ static_assert(FesSimpleComputerOpcodeMenuInfo==FesApplicationOpcodeMenuInfo&&
  "idle and session displays share one physical framebuffer layout and mailbox");
 Error Invalid(const char* text) {return {ErrorCode::io_failed,text,"menu"};}
 }
-MenuDisplayDriver::MenuDisplayDriver(FesGp& gp,Clock&) : gp_(gp) {}
+MenuDisplayDriver::MenuDisplayDriver(MenuDisplayChannel& gp,Clock&) : gp_(gp) {}
 Error MenuDisplayDriver::Command(std::uint8_t op,std::uint8_t index,std::uint16_t argument,std::uint64_t deadline)
 {
  std::uint16_t response=0;
@@ -129,8 +129,7 @@ Error MenuDisplayDriver::Quiesce(std::uint64_t deadline,const CoreDescriptor* id
  // An ambiguous frame submission is never repeated. Sample the live ACK and
  // re-identify the same core before the distinct command that disables it.
  if(identity&&gp_.Poisoned()) {
-  Error recovered=gp_.Realign(deadline);
-  if(recovered.ok())recovered=gp_.Identify(*identity,deadline);
+  Error recovered=gp_.Recover(*identity,deadline);
   if(!recovered.ok())return recovered;
  }
  Error error=Command(FesApplicationOpcodeMenuControl,0,FesApplicationMenuControlQuiesce,deadline);
