@@ -2814,7 +2814,7 @@ class ControllerReplicaPhysicalProof(ControllerPhysicalProof):
                        "sclr": sorted(p for _, p, k, f in sinks[r.VIDEO_CLEAR] if (k, f) == ("FF", "SCLR"))}
 
     @classmethod
-    def _check_report(cls, path, corner, kind, src, dst, fc, tc, slack):
+    def _check_report(cls, path, corner, kind, src, dst, fc, tc, slack, *, data_points=None):
         text = cls.contents(path).decode()
         matches = list(re.finditer(r"^Path #1: " + kind.capitalize() +
                                    r" slack is ([+-]?[0-9]+(?:\.[0-9]+)?)[ \t]*$", text, re.M))
@@ -2826,6 +2826,14 @@ class ControllerReplicaPhysicalProof(ControllerPhysicalProof):
             cls.need(actual == [expected], "different controller detailed " + field)
         cls.need(len(re.findall(r"^Report Timing: Found 1 " + kind + r" paths? \(0 violated\)\.", text, re.M)) == 1,
                  "missing controller detailed timing coverage")
+        if data_points is not None:
+            arrival = text.split('; Data Arrival Path', 1)[-1].split('; Data Required Path', 1)[0]
+            rows = [line.split(';') for line in arrival.splitlines() if line.startswith(';')]
+            starts = [i for i, row in enumerate(rows) if len(row) == 10 and row[8].strip() == 'data path']
+            cls.need(len(starts) == 1, 'missing or repeated detailed data path')
+            actual = [(row[8].strip(), row[4].strip().lower(), row[6].strip())
+                      for row in rows[starts[0]+1:] if len(row) == 10]
+            cls.need(actual == data_points, 'detailed data path differs from native clear points')
 
     @classmethod
     def inspect(cls, directory, drc):
@@ -2984,6 +2992,10 @@ class DiscControllerPhysicalProof(ControllerReplicaPhysicalProof):
     PATH_COUNT = 144
 
     @classmethod
+    def report_names(cls):
+        return super().report_names() | {'polarity-cmp.tsv', 'polarity-grid.tsv'} | DiscClearProof.FILES
+
+    @classmethod
     def inspect_cmp(cls, path):
         r = cls.FUNCTION._roles()
         rows = cls._rows(path, {"ATOM": 3, "KEY": 3, "INPUT": 9, "OUTPUT": 6, "SINK": 6})
@@ -3025,6 +3037,200 @@ class DiscControllerPhysicalProof(ControllerReplicaPhysicalProof):
         if n in r.HIPI:
             points += [(r.CARRIER + "|d", "cell", sites[r.CARRIER]), (r.CARRIER + "|q", "cell", sites[r.CARRIER])]
         return [*points, (n + "|d", "ic" if n in r.HIPI else "cell", sites[n])]
+
+
+class DiscClearProof:
+    """LNT-30023 on 32a1804e6. These two selectors implement zero-data muxes."""
+
+    MACHINE = GUEST + 'console|machine|'
+    POST = MACHINE + 'system_cpu|bus_mux|state.POST'
+    BG = MACHINE + 'renderer.frame|regions|state[5]~RTM'
+    MASK = MACHINE + 'unused_mem_rmask'
+    COUNT = MACHINE + 'system_cpu|bus_mux|written'
+    MATERIAL = MACHINE + 'renderer.frame|raster|texture_raster.active_material'
+    DEPTH = MACHINE + 'renderer.frame|raster|constant_depth'
+    INVERTERS = {POST: (POST + '~xsyn', 'datab'), BG: (MACHINE + 'renderer.frame|regions|bg~0RTINV', 'datae')}
+    # Keyed by the immediate driver of SCLR, including both inversion LUTs.
+    # Only the named bits were mapped to this port. Other bits use data LUTs.
+    GROUPS = {
+        POST: (POST, MASK, {0, 1, 2, 3}, 4),
+        INVERTERS[POST][0]: (POST, COUNT, {1, 2}, 3),
+        BG: (BG, MATERIAL, {*range(20), 71, *range(76, 85)}, 34),
+        INVERTERS[BG][0]: (BG, DEPTH, {0, 3, 6, 7, 10, 11, 14, 15, 16, 18, 19, 20, 27}, 15),
+    }
+    HEADER = ['Driver', 'Non-Inverted Signal', 'Number of Non-Inverted Signals',
+              'Inverted Signal', 'Number of Inverted Signals', 'Waived']
+    ROWS = [
+        [POST, MASK + '[0]|SCLR', '4', COUNT + '[1]|SCLR', '3', ''],
+        [BG, MATERIAL + '[17]~.comb|SCLR', '34', DEPTH + '[3]|SCLR', '15', ''],
+    ]
+    CMP_SHA = '088b0e70aef4316da37e3868d252832596216d1425f430d2655585eae32cc08b'
+    CONE_SHA = '8bc6376b2994787ed9d7f9a8b9df0f864f1863bb07497e88177600f0373b1e03'
+    POINT_SHA = '7fde4403ada0dac50d6a3638eba546b4d74af5130dbce3cb08d4e031882aa009'
+    PATHS = 145 * 2 * len(wet_reset.CORNERS)
+    FILES = {f'path-{i:03d}.rpt' for i in range(DiscControllerPhysicalProof.PATH_COUNT,
+                                               DiscControllerPhysicalProof.PATH_COUNT + PATHS)}
+
+    @classmethod
+    def check_drc(cls, text):
+        require(hashlib.sha256(text.encode()).hexdigest() == DiscControllerPhysicalProof.DRC_SHA and
+                unwaived_violations(text, 'LNT-30023') == 2 and
+                machine_findings.table(text, 'LNT-30023') == (cls.HEADER, cls.ROWS),
+                'unverified reset polarity report, drivers or load counts')
+
+    @classmethod
+    def placement(cls, directory):
+        proof = DiscControllerPhysicalProof
+        cmp = proof._rows(directory / 'polarity-cmp.tsv', {'DRIVER': 4, 'LOAD': 10, 'PIN': 6})
+        digest = proof.load_digest((k, *row) for k, group in cmp.items() for row in group)
+        require(digest == cls.CMP_SHA, 'changed clear inventory or physical driver')
+        sites = {name: site for root, name, kind, site in cmp['DRIVER']}
+        require(cmp['DRIVER'] == {(root, name, 'FF' if name == root else 'LCELL_COMB', sites[name])
+                                  for name, (root, *_) in cls.GROUPS.items()}, 'wrong clear driver type')
+        pins = {(n, port): src for n, port, src, inv, gnd, vcc in cmp['PIN'] if inv == gnd == vcc == '0'}
+        require(len(pins) == len(cmp['PIN']), 'inverted, constant or duplicate clear cell input')
+        sinks, carriers = {}, set()
+        for root, pin, name, kind, site, mode, bypass, latch, transparent, tbff in cmp['LOAD']:
+            require(name not in sites and (kind, latch, transparent, tbff) == ('FF', '0', '0', '0') and
+                    (mode, bypass) in ({('LAB', '0'), ('LAB', '1')} if name == pin else {('HIPI', '0')}),
+                    'unexpected synchronous clear storage mode')
+            sites[name] = site
+            sinks[name] = root, pin
+            if bypass == '1':
+                carriers.add(name)
+        direct = {n for n, (_, pin) in sinks.items() if n == pin}
+        require(len(sinks) == 145 and len(direct) == 56 and len(carriers) == 19 and
+                carriers == {p for n, (_, p) in sinks.items() if n != p} and
+                pins.keys() == (set(product(sinks, ('CLK', 'D'))) | set(product(direct, ('ENA', 'SCLR')))) and
+                all(pins[n, 'CLK'] == proof.PLL for n in sinks) and
+                all(pins[n, 'D'] == p and sinks[p] == (root, p) for n, (root, p) in sinks.items() if n != p),
+                'missing synchronous pin, bypass link or common clock')
+        for src, (root, family, bits, count) in cls.GROUPS.items():
+            loads = {n for n in direct if pins[n, 'SCLR'] == src}
+            indexed = [re.fullmatch(re.escape(family) + r'\[(\d+)\](?:~(?:DUPLICATE)?(?:\.comb)?)?', n)
+                       for n in loads]
+            require(len(loads) == count and all(sinks[n] == (root, n) for n in loads) and
+                    all(indexed) and {int(m[1]) for m in indexed} == bits, 'wrong clear family, bit or polarity')
+        return sites, sinks, pins, carriers
+
+    @staticmethod
+    def mask_equation(b, selector, clear, zero_when_high):
+        # The authenticated tennm_ff has sclr_over_ena=false. For a bypassed
+        # cell the enabled value also drives Q before the edge. When disabled
+        # the bypass mux selects the retained FF. Quantify over D, ENA and the
+        # prior value independently so even a stalled cycle must preserve it.
+        data, enable, old = map(b.var, ('clear-data', 'clear-enable', 'clear-held'))
+        actual = b.select(enable, b.both(b.invert(clear), data), old)
+        masked = b.select(selector, 0, data) if zero_when_high else b.select(selector, data, 0)
+        require(actual == b.select(enable, masked, old), 'clear is not the selected zero-data mux')
+
+    @classmethod
+    def equations(cls, net, sinks, pins, carriers):
+        clock = ControllerFunctionalProof.CLOCK
+        cells = set(cls.GROUPS)
+        for root in cls.INVERTERS:
+            q = net.clocked(root, clock)
+            require((q['ena'], q['sclr']) == ('vcc', 'gnd') and net.cell(root)[1]['power_up'] == '"low"',
+                    'unexpected clear selector state')
+            inverted, _, drive = net.resolve(q['d'])
+            require(not inverted and drive and drive[1] == 'combout', 'missing selector D logic')
+            cells.add(drive[0])
+        for name, (root, pin) in sinks.items():
+            q = net.clocked(name, clock, bypass=name in carriers)
+            cells.add(name)
+            for port in (('D', 'SCLR', 'ENA') if pin == name else ('D',)):
+                inverse, _, driver = net.resolve(q[port.lower()])
+                require(not inverse and driver and driver[0] == pins[name, port] and driver[1] in ('q', 'combout'),
+                        'clear CMP input differs from final netlist')
+                cells.add(driver[0])
+            if pin == name:
+                # A posted packet has no read lanes. The word counter starts
+                # at zero on entry, then accepts increments while posting.
+                # A background triangle omits texture metadata and uses its
+                # constant depth. Ordinary geometry clears that depth.
+                positive = pins[name, 'SCLR'] == root
+                cls.mask_equation(net.b, net.b.var(root), net.signal(q['sclr']), positive)
+            else:
+                require((q['ena'], q['sclr'], q['d']) == ('vcc', 'gnd', net.cell(pin)[2]['q']),
+                        'unverified storage after a bypassed clear')
+        # Bind the exact data/enable sources as well as both selector D LUTs,
+        # all primitive modes, inversion masks, pin polarities and bypass links.
+        cone = {n: net.cell(n) for n in cells}
+        digest = hashlib.sha256(json.dumps(cone, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        require(len(cells) == 204 and digest == cls.CONE_SHA, 'changed clear mux cone or enable equation')
+        return digest
+
+
+    @classmethod
+    def timing(cls, directory, sites, sinks, pins):
+        proof = DiscControllerPhysicalProof
+        grid = proof._rows(directory / 'polarity-grid.tsv', {
+            'CENSUS': 2, 'ROOT': 3, 'END': 4, 'FROM': 2, 'PATH': 16, 'POINT': 5})
+        require(grid['CENSUS'] == {('2688', '16813')} and
+                grid['ROOT'] == {(root, BUS, '0') for root in cls.INVERTERS} and
+                grid['END'] == {(n, BUS, 'tennm_ff' if pin == n else 'tennm_ff_hipi', sites[n])
+                                for n, (_, pin) in sinks.items()} and
+                grid['FROM'] == {(pin, root) for root, pin in sinks.values()},
+                'extra async load, wrong clock or changed clear driver')
+        points = defaultdict(dict)
+        for file, ordinal, node, kind, site in grid['POINT']:
+            require(ordinal.isdecimal() and int(ordinal) not in points[file], 'duplicate clear arrival point')
+            points[file][int(ordinal)] = (node, kind, site)
+        require(points.keys() == cls.FILES and
+                proof.load_digest(grid['POINT']) == cls.POINT_SHA,
+                'changed clear arrival sites or files')
+        expected = set(product(wet_reset.CORNERS, sinks, ('setup', 'hold')))
+        files, minima = set(), {}
+        for c, root, pin, clock, k, src, dst, fc, tc, launch, latch, finv, tinv, multicycle, slack, f in grid['PATH']:
+            key = c, dst, k
+            require(key in expected and f in cls.FILES and f not in files and sinks[dst] == (root, pin) and
+                    root == src and clock == fc == tc == BUS and finv == tinv == '0' and multicycle == '1 1 0 0' and
+                    launch == '0.000' and latch == ('10.000' if k == 'setup' else '0.000') and
+                    re.fullmatch(r'[+]?[0-9]+(?:\.[0-9]+)?', slack), 'wrong or negative clear path')
+            expected.remove(key)
+            files.add(f)
+            value = Decimal(slack)
+            minima[k] = min(minima.get(k, value), value)
+            route = [(root, 'none', sites[root]), (root + '|q', 'utco', sites[root])]
+            if pins[pin, 'SCLR'] != root:
+                inv, port = cls.INVERTERS[root]
+                route += [(inv + '|' + port, 'ic', sites[inv]), (inv + '|combout', 'cell', sites[inv])]
+                if root == cls.BG:
+                    bit = int(pin.removeprefix(cls.DEPTH + '[').split(']')[0])
+                    output = 15 if bit in {11, 14, 16, 20, 27} else 14
+                    route.append((inv + f'~cw_ml_mlab/laboutb[{output}]', 'cell', sites[inv]))
+            route.append((pin + '|sclr', 'ic', sites[pin]))
+            if pin != dst:
+                route += [(pin + '|q', 'cell', sites[pin]), (dst + '|d', 'ic', sites[dst])]
+            route.append((dst, 'cell', sites[dst]))
+            require(points[f] == dict(enumerate(route)), 'clear path missed its SCLR or downstream storage')
+            proof._check_report(directory / f, c, k, root, dst, BUS, BUS, value, data_points=route[1:])
+        require(not expected and files == cls.FILES, 'incomplete four-corner clear timing coverage')
+        return {key: str(value) for key, value in minima.items()}
+
+    @classmethod
+    def inspect(cls, directory, drc, net):
+        cls.check_drc(drc)
+        sites, sinks, pins, carriers = cls.placement(directory)
+        cone = cls.equations(net, sinks, pins, carriers)
+        minima = cls.timing(directory, sites, sinks, pins)
+        return {'drivers': cls.ROWS, 'cmp_sha256': cls.CMP_SHA, 'cone_sha256': cone,
+                'clear_pins': len({pin for _, pin in sinks.values()}), 'bypassed': len(carriers),
+                'hyper_registers': sum(name != pin for name, (_, pin) in sinks.items()),
+                'timed_arcs': cls.PATHS, 'minimum_ns': minima, 'async_loads': 0}
+
+    @classmethod
+    def finding(cls, drc, controller):
+        # The controller receipt is replayed from both private native copies
+        # before any finding can consume its polarity proof.
+        cls.check_drc(drc)
+        proof = controller['function']['polarity']
+        require(proof['drivers'] == cls.ROWS and proof['cone_sha256'] == cls.CONE_SHA and
+                proof['cmp_sha256'] == cls.CMP_SHA and proof['timed_arcs'] == cls.PATHS and
+                (proof['clear_pins'], proof['bypassed'], proof['hyper_registers'], proof['async_loads']) ==
+                (56, 19, 89, 0), 'incomplete clear proof')
+        return {'id': 'LNT-30023', 'violations': 2, 'basis': POLICY, 'rows': cls.ROWS,
+                'controller_receipt_sha256': controller['receipt_sha256']}
 
 
 class RoadControllerPhysicalProof(CityControllerPhysicalProof):
@@ -3287,10 +3493,17 @@ def controller_proof_receipt(directory, output, tool, advisory):
             require(net.digest == vo_sha, 'City wave handshake used a different netlist')
             if proof_type is DiscControllerPhysicalProof:
                 from boards.de25nano.dreamcast import wet_area_routes as mixer
-                for tree in (directory,sta_copy,eda_copy):
-                    for name,digest in mixer.OPB_SOURCES.items():
+                clear_sources = {
+                    'fes_sh7091_bus.sv': mixer.CITY_TENSION_SOURCES['fes_sh7091_bus.sv'],
+                    'fes_sh4_bram_system.sv': mixer.CITY_TENSION_SOURCES['fes_sh4_bram_system.sv'],
+                    'fes_holly_region.sv': '09fbb92deb11e8a227353736816786078e41367757f39de00275dcd953350a18',
+                    'fes_holly_opaque.sv': '35ceb1f10cbd6feac56ab516d8c487bc4126b46664ac11a4e8a37d26005c3dc2',
+                }
+                for tree in (directory, sta_copy, eda_copy):
+                    for name, digest in (mixer.OPB_SOURCES | clear_sources).items():
                         verify_reviewed_source(tree/'combined/hps/project','dreamcast/'+name,digest)
                 function['reader'] = mixer.disc_reader((directory.parent/'build-inputs.json').read_bytes())
+                function['polarity'] = DiscClearProof.inspect(reports, drc.read_text(), net)
                 function['mixer'] = mixer.disc_function(net)
             function['wave_handshake'] = wet_area_wave.inspect(
                 net, city=proof_type is CityControllerPhysicalProof, road=proof_type is RoadControllerPhysicalProof,
@@ -3840,6 +4053,8 @@ def verify(directory, review):
                                if controller_ready else None)
     if wet_routes_signoff.city_fit(fit) or wet_routes_signoff.opb_fit(fit):
         findings.append(city_ram_finding(fit, directory / 'combined/hps/project', drc))
+    if disc:
+        findings.append(DiscClearProof.finding(drc, controller_ready))
     if wet:
         wet_row = wet_proofs['mix-routes']['advisory']
         if wet_row is not None:

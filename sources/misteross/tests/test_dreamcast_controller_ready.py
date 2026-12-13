@@ -1,6 +1,7 @@
 """Fail-closed mutations for the fitted controller-ready witness."""
 import copy
 import hashlib
+from itertools import product
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,13 +10,95 @@ from unittest.mock import patch
 from boards.de25nano.dreamcast.signoff import (
     ControllerFunctionalProof as f, ControllerPhysicalProof as c, controller_eda_binding,
     ControllerReplicaPhysicalProof as replica, CityControllerPhysicalProof as city,
+    DiscClearProof as clear,
     RoadControllerPhysicalProof as road, DiscControllerPhysicalProof as disc, controller_selection, wet_routes_signoff as routes,
 )
+from boards.de25nano.dreamcast.wet_area_netlist import Decisions
+from boards.de25nano.dreamcast.wet_reset import CORNERS
 from scripts.fes_build_common import BuildError
 
 
 def tsv(rows):
     return "".join("\t".join(map(str, r)) + "\n" for r in rows)
+
+
+class DiscClearTests(unittest.TestCase):
+    def test_driver_loads_and_unwaived_counts(self):
+        text = ("; LNT-30023 - Reset Polarity ; Medium ; 2 ; 0 ;\nStatus: FAIL\n; LNT-30023 - Reset Polarity ;\n"
+                + "".join("; " + " ; ".join(r) + " ;\n" for r in [clear.HEADER, *clear.ROWS]))
+        with patch.object(disc, "DRC_SHA", hashlib.sha256(text.encode()).hexdigest()):
+            clear.check_drc(text)
+            with self.assertRaises(BuildError):
+                clear.check_drc(text + "\n")
+        for bad in (text.replace("2 ; 0 ;", "2 ; 1 ;"), text.replace("34 ;", "33 ;"),
+                    text.replace("state.POST", "state.IDLE"), text.replace("17]", "16]"),
+                    text.replace("SCLR", "ACLR"), text.replace("Number of Inverted", "Number of Other")):
+            with patch.object(disc, "DRC_SHA", hashlib.sha256(bad.encode()).hexdigest()), self.assertRaises(BuildError):
+                clear.check_drc(bad)
+        self.assertEqual(len(clear.FILES), 1160)
+        self.assertEqual(disc.report_names() - clear.FILES - {"polarity-cmp.tsv", "polarity-grid.tsv"},
+                         {"controller-cmp.tsv", "controller-grid.tsv"} | {f"path-{i:03d}.rpt" for i in range(144)})
+        for layout in (road, city):
+            self.assertNotIn("polarity-grid.tsv", layout.report_names())
+            self.assertNotIn("polarity-cmp.tsv", layout.report_names())
+
+    def test_both_polarities_for_arbitrary_enable_data_and_previous_value(self):
+        b = Decisions()
+        for name in (clear.POST, clear.BG):
+            sel = b.var(name)
+            for positive, signal in ((True, sel), (False, b.invert(sel))):
+                clear.mask_equation(b, sel, signal, positive)
+                for bad in (0, 1, b.invert(signal), b.var("other"), b.both(signal, b.var("unrelated"))):
+                    with self.assertRaises(BuildError):
+                        clear.mask_equation(b, sel, bad, positive)
+
+    def test_clear_path_must_reach_packed_storage_at_every_corner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            root, pin, copy = clear.BG, clear.MATERIAL + "[0]~.comb", clear.MATERIAL + "[0]~hipi"
+            sites = {root: "FF_A", pin: "FF_B", copy: "FF_C"}
+            sinks = {pin: (root, pin), copy: (root, pin)}
+            pins = {(pin, "SCLR"): root}
+            base = [("CENSUS", "2688", "16813"), ("ROOT", root, c.CLOCK, "0"), ("ROOT", clear.POST, c.CLOCK, "0"),
+                    ("END", pin, c.CLOCK, "tennm_ff", sites[pin]), ("END", copy, c.CLOCK, "tennm_ff_hipi", sites[copy]),
+                    ("FROM", pin, root)]
+            files, points = set(), []
+            for corner, dst, kind in product(sorted(CORNERS), sinks, ("setup", "hold")):
+                f = f"path-{len(files):03d}.rpt"
+                files.add(f)
+                base.append(("PATH", corner, root, pin, c.CLOCK, kind, root, dst, c.CLOCK, c.CLOCK, "0.000",
+                             "10.000" if kind == "setup" else "0.000", "0", "0", "1 1 0 0", "0.123", f))
+                route = [(root, "none", sites[root]), (root + "|q", "utco", sites[root]),
+                         (pin + "|sclr", "ic", sites[pin])]
+                if dst == copy:
+                    route += [(pin + "|q", "cell", sites[pin]), (copy + "|d", "ic", sites[copy])]
+                route.append((dst, "cell", sites[dst]))
+                points.extend((f, str(i), *row) for i, row in enumerate(route))
+                detail = (f"Path #1: {kind.capitalize()} slack is 0.123\n; From Node ; {root} ;\n; To Node ; {dst} ;\n"
+                          f"; Launch Clock ; {c.CLOCK} ;\n; Latch Clock ; {c.CLOCK} ;\n"
+                          f"; Worst-Case Operating Conditions ; {corner} ;\n; SDC Exception ; No SDC Exception on Path ;\n"
+                          "; Statistics\n; Data Arrival Path ;\n; 1 ; 2 ; ; ; ; ; ; data path ;\n"
+                          + "".join(f"; 1 ; 2 ; RR ; {k} ; 1 ; {site} ; FF ; {node} ;\n" for node, k, site in route[1:])
+                          + f"; Data Required Path ;\nReport Timing: Found 1 {kind} paths (0 violated).\n")
+                (out / f).write_text(detail)
+            grid = out / "polarity-grid.tsv"
+            source = tsv(base + [("POINT", *p) for p in points])
+            with patch.object(clear, "FILES", files), patch.object(clear, "POINT_SHA", c.load_digest(points)):
+                grid.write_text(source)
+                self.assertEqual(clear.timing(out, sites, sinks, pins), {"setup": "0.123", "hold": "0.123"})
+                for bad in (source.replace("1 1 0 0", "1 2 0 0"), source.replace("0.123", "-0.001", 1),
+                            source.replace("0.123", "NaN", 1), source.replace("2688", "0"),
+                            source.replace(root + "\t" + c.CLOCK + "\t0\n", root + "\t" + c.CLOCK + "\t1\n"),
+                            source.replace(tsv([base[-1]]), ""), source.replace("|sclr", "|d")):
+                    grid.write_text(bad)
+                    with self.assertRaises((BuildError, ValueError)):
+                        clear.timing(out, sites, sinks, pins)
+                grid.write_text(source)
+                for bad in (detail.replace("No SDC Exception on Path", "False Path"), detail.replace("|sclr", "|d"),
+                            detail.replace("0.123", "0.124")):
+                    (out / f).write_text(bad)
+                    with self.assertRaises(ValueError):
+                        clear.timing(out, sites, sinks, pins)
 
 
 class ControllerReadyProofTest(unittest.TestCase):

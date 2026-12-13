@@ -228,6 +228,61 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
     }
     proc cmp_atom {atom key} {get_atom_node_info -node $atom -key $key}
     proc cmp_pin {atom port side key} {get_atom_port_info -node $atom -port_id $port -type $side -key $key}
+    # Resolve each lint driver in CMP. Trace every SCLR, including clears on
+    # a bypassed LAB register whose enabled output also feeds HIPI storage.
+    proc clear_load {root pin cell} {
+        set name [cmp_atom $cell NAME]
+        if {[dict exists $::clear_loads $name]} {error "duplicate clear load $name"}
+        dict set ::clear_loads $name [list $root $pin]
+        row LOAD $root $pin $name [cmp_atom $cell TYPE] [cmp_atom $cell LOCATION] \
+            [cmp_atom $cell ENUM_PHYS_MODE] [cmp_atom $cell BOOL_FF_IS_BYPASSED] \
+            [cmp_atom $cell BOOL_IS_LATCH] [cmp_atom $cell BOOL_IS_TRANSPARENT] [cmp_atom $cell BOOL_IS_TBFF]
+        foreach i [get_atom_iports -node $cell] {
+            set driver [cmp_pin $cell $i iport fanin]
+            set from {}
+            if {[llength $driver] == 2} {
+                set from [cmp_atom [lindex $driver 0] NAME]
+            } elseif {[llength $driver]} {error "ambiguous clear cell driver"}
+            row PIN $name [cmp_pin $cell $i iport type] $from [cmp_pin $cell $i iport is_inverted] \
+                [cmp_pin $cell $i iport is_logical_gnd] [cmp_pin $cell $i iport is_logical_vcc]
+        }
+    }
+    proc collect_clears {out} {
+        global f
+        set original $f
+        set f [open [file join $out polarity-cmp.tsv] {WRONLY CREAT EXCL}]
+        set ::clear_loads {}
+        set bus {dreamcast_guest|console|machine|system_cpu|bus_mux|state.POST}
+        set region {dreamcast_guest|console|machine|renderer.frame|regions|}
+        set bg "${region}state\[5\]~RTM"
+        set origins [dict create $bus $bus "$bus~xsyn" $bus $bg $bg "${region}bg~0RTINV" $bg]
+        foreach pat [list "$bus*" "${region}state*" "${region}bg~0RTINV"] {
+            foreach_in_collection atom [get_atom_nodes -matching $pat] {
+                set name [cmp_atom $atom NAME]
+                if {![dict exists $origins $name]} continue
+                set root [dict get $origins $name]
+                row DRIVER $root $name [cmp_atom $atom TYPE] [cmp_atom $atom LOCATION]
+                foreach o [get_atom_oports -node $atom] {
+                    foreach pair [cmp_pin $atom $o oport fanout] {
+                        lassign $pair cell i
+                        if {[cmp_pin $cell $i iport type] ne "SCLR"} continue
+                        set pin [cmp_atom $cell NAME]
+                        clear_load $root $pin $cell
+                        if {![cmp_atom $cell BOOL_FF_IS_BYPASSED]} continue
+                        foreach q [get_atom_oports -node $cell] {
+                            foreach sink [cmp_pin $cell $q oport fanout] {
+                                lassign $sink hipi d
+                                if {[cmp_pin $hipi $d iport type] ne "D"} {error "non-data bypass sink"}
+                                clear_load $root $pin $hipi
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        close $f
+        set f $original
+    }
     proc collect_cmp {out} {
         global f
         set f [open [file join $out controller-cmp.tsv] {WRONLY CREAT EXCL}]
@@ -306,6 +361,7 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
             close $extra
             set f $controller
         }
+        if {$::disc_ready} {collect_clears $out}
         unload_atom_netlist
         close $f
     }
@@ -400,6 +456,30 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
             dict incr domains $root,$c
         }
     }
+    if {$::disc_ready} {
+        set ctrl $f
+        set clears [open [file join $out polarity-grid.tsv] {WRONLY CREAT EXCL}]
+        set f $clears
+        set clear_index 144
+        if {[dict size $::clear_loads] != 145} {error "wrong synchronous-clear inventory"}
+        row CENSUS [get_collection_size $asyncpins] [get_collection_size [get_pins -compatibility_mode -nocase -nowarn {*|sclr}]]
+        set clear_roots {}
+        dict for {sink pair} $::clear_loads {
+            lassign $pair root pin
+            if {![dict exists $clear_roots $root]} {
+                set reg [find reg $root]
+                dict set clear_roots $root $reg
+                row ROOT $root [by_clock $reg] [get_collection_size [get_fanouts -through $asyncpins $reg]]
+            }
+            set reg [find reg $sink]
+            set cell [get_node_info -cell $reg]
+            row END $sink [by_clock $reg] [get_cell_info -wysiwyg_type $cell] [get_cell_info -location $cell]
+            if {$pin eq $sink} {
+                foreach_in_collection n [get_fanins [find pin "$pin|sclr"]] {row FROM $pin [nm $n]}
+            }
+        }
+        set f $ctrl
+    }
     set i 0
     foreach_in_collection c [get_available_operating_conditions] {
         set_operating_conditions $c
@@ -435,9 +515,28 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
                 }
             }
         }
+        if {$::disc_ready} {
+            set f $clears
+            dict for {sink pair} $::clear_loads {
+                lassign $pair root pin
+                set route [list -from [dict get $clear_roots $root]]
+                set scl [find pin "$pin|sclr"]
+                if {$sink eq $pin} {
+                    lappend route -to $scl
+                } else {
+                    lappend route -through $scl -to [find pin "$sink|d"]
+                }
+                foreach k {setup hold} {
+                    one_path $out $corner $root $pin $clock100 $k $clear_index {*}$route
+                    incr clear_index
+                }
+            }
+            set f $ctrl
+        }
     }
     row TOTAL $i
     close $f
+    if {$::disc_ready} {close $clears}
     if {$::road_ready} {
         # Cover the two VRAM idle registers and the single mixed SCLR/ENA
         # driver independently of the seven controller registers.

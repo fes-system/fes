@@ -397,6 +397,15 @@ reset register. The state transition check uses the same 31 data sources
 as the placed pins. The HDMI audio, wave and mixer checks use the same
 final export as the controller.
 
+The two LNT-30023 reports involve synchronous zero-data muxes. Posting
+a TA packet zeros the read mask. Entry to that state initializes the
+word counter. Background triangles clear texture fields while ordinary
+triangles clear constant depth. The checker joins all 56 SCLR pins to
+the fitted logic, including 19 bypassed cells feeding 89 Hyper-Registers.
+It checks both polarities with arbitrary data, enable and prior state,
+requires zero asynchronous loads, and verifies 1,160 setup and hold
+paths through the actual pins across four corners.
+
 Quartus retimes both CPU arbitration and the mixer write fields. The
 review follows ARM and G2 byte enables, data shifts and feedback through
 the 16 channels. It checks 576 register transitions and 432 connections
