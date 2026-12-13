@@ -617,8 +617,8 @@ module pcp5_uv #(
     for (genvar r=0; r<8; r++) begin : agu_read
         assign agu_gpr[r] = r == 4 ? d_esp : gpr[r];
     end
-    // Three addends compress to two before one carry chain, so an address
-    // and everything derived from it costs a single carry propagation.
+    // Three addends compress to two before the carry chain, so a value
+    // derived from an address adds its own term beside that chain, not after.
     typedef struct packed {
         logic [31:0] sum, carry;
     } agu_terms_t;
@@ -633,8 +633,8 @@ module pcp5_uv #(
         return compress(d.base_used ? agu_gpr[d.base] : 0,
                         d.index_used ? agu_gpr[d.index] << d.scale : 0, d.displacement);
     endfunction
-    agu_terms_t u_terms, v_terms, announce_terms, u_past_v, v_past_u;
-    logic [31:0] u_from_v, v_from_u;
+    agu_terms_t u_terms, v_terms, announce_terms, u_past_v;
+    logic [31:0] u_from_v;
     function automatic logic in_line(input decoded_t d, input logic [3:0] offset);
         return (d.byte_size || d.byte_src) || ((d.word_size || d.word_src) ? offset != 15 : offset <= 12);
     endfunction
@@ -722,19 +722,18 @@ module pcp5_uv #(
         v_terms = agu(v);
         u_addr = u_terms.sum + u_terms.carry;
         v_addr = v_terms.sum + v_terms.carry;
-        // u_addr - vpc and vpc - u_addr, each from U's address terms in one
-        // carry chain rather than after u_addr's own: -x is ~x + 1, and
-        // ~(a + b) is ~a + ~b + 1. A compressed carry has no bit 0, which
-        // takes one of the ones.
+        // u_addr - vpc from U's address terms, in a carry chain beside
+        // u_addr's own rather than after it: -vpc is ~vpc + 1, and a
+        // compressed carry has no bit 0, which takes the one.
         u_past_v = compress(u_terms.sum, u_terms.carry, ~vpc);
         u_from_v = u_past_v.sum + (u_past_v.carry | 32'd1);
-        v_past_u = compress(~u_terms.sum, ~u_terms.carry, vpc);
-        v_from_u = v_past_u.sum + (v_past_u.carry | 32'd1) + 32'd1;
         // Intervals may cross the 32-bit wrap. With one store, either region's
-        // first byte is inside the other iff these unsigned differences overlap.
+        // first byte is inside the other iff the store begins inside V, or at
+        // most its own size less one below V. That second distance is the
+        // same difference negated: zero, or -1 to -3.
         patches_v = u.memory && u.store &&
-                    ((u_from_v < {28'b0,v.len}) ||
-                     (v_from_u < (u.byte_size ? 32'd1 : u.word_size ? 32'd2 : 32'd4)));
+                    ((u_from_v[31:4] == 0 && u_from_v[3:0] < v.len) || u_from_v == 0 ||
+                     (&u_from_v[31:2] && !u.byte_size && (u.word_size ? u_from_v[1:0] == 3 : u_from_v[1:0] != 0)));
         // U must fit before pairing. Calculate the rest of the window
         // from U's length while the second instruction is being decoded.
         v_available = insn_count - {1'b0,u.len};
@@ -1056,6 +1055,10 @@ module pcp5_uv #(
         x_written <= direction_write && x_pc[8:0] == x_pc_next[8:0];
     end
 `ifndef SYNTHESIS
+    function automatic logic [31:0] plain_agu(input decoded_t d);
+        return (d.base_used ? agu_gpr[d.base] : 0) +
+               (d.index_used ? agu_gpr[d.index] << d.scale : 0) + d.displacement;
+    endfunction
     logic [8:0] pc_read, x_read;
     logic read_once = 0;
     always_ff @(posedge clk) begin
@@ -1080,6 +1083,13 @@ module pcp5_uv #(
         assert (x_valid || d_esp == gpr[4]);
         assert (!x_valid || !(scalar_gpr_we || scalar_flags_we || advance_external));
         assert (!memory_in_v || paired);
+        // The compressed terms give the plain sums, and the one difference
+        // the two-sided overlap test.
+        assert (u_addr == plain_agu(u) && v_addr == plain_agu(v));
+        assert (patches_v == (u.memory && u.store &&
+                              ((u_addr - vpc < {28'b0,v.len}) ||
+                               (vpc - u_addr < (u.byte_size ? 32'd1 : u.word_size ? 32'd2 : 32'd4)))));
+        assert (announce_addr == announce_base + (x_gap ? x_addr : x_push_read ? x_esp : u.memory ? u_addr : v_addr));
         // pc holds at a return or indirect transfer until it commits, so the
         // head decode shows is that packet's own and the pipes never refuse it.
         assert (!(x_valid && x_control && !x_wrong) || pc == x_pc);
