@@ -203,7 +203,8 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] eq "controller-re
 
 # b99d has one direct stage-1 LAB and six HIPI copies fed by a bypassed
 # carrier. Time every physical copy, separating both related output clocks.
-if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-ready-replicas controller-ready-city controller-ready-road controller-ready-disc}} {
+if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-ready-replicas controller-ready-city controller-ready-road controller-ready-disc combined-post-clear}} {
+    set ::post_only [expr {[lindex $quartus(args) 2] eq "combined-post-clear"}]
     set ::disc_ready [expr {[lindex $quartus(args) 2] eq "controller-ready-disc"}]
     set ::road_ready [expr {[lindex $quartus(args) 2] eq "controller-ready-road"}]
     set ::city_ready [expr {$::disc_ready || $::road_ready || [lindex $quartus(args) 2] eq "controller-ready-city"}]
@@ -256,6 +257,7 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
         set region {dreamcast_guest|console|machine|renderer.frame|regions|}
         set bg "${region}state\[5\]~RTM"
         set origins [dict create $bus $bus "$bus~xsyn" $bus $bg $bg "${region}bg~0RTINV" $bg]
+        if {$::post_only} {set origins [dict create $bus $bus "$bus~xsyn" $bus]}
         foreach pat [list "$bus*" "${region}state*" "${region}bg~0RTINV"] {
             foreach_in_collection atom [get_atom_nodes -matching $pat] {
                 set name [cmp_atom $atom NAME]
@@ -365,7 +367,14 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
         unload_atom_netlist
         close $f
     }
-    collect_cmp $out
+    if {$::post_only} {
+        set f stdout
+        read_atom_netlist -type cmp
+        collect_clears $out
+        unload_atom_netlist
+    } else {
+        collect_cmp $out
+    }
     create_timing_netlist
     read_sdc
     update_timing_netlist
@@ -424,7 +433,11 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
     set stage_reg [find reg $stage]
     set release_reg [find reg $release]
     set roots {}
-    if {$::city_ready} {
+    if {$::post_only} {
+        # The combined placement has no physical controller replica.
+        # Its six POST clears are independent of that historical query.
+        if {[dict size $::clear_loads] != 6} {error "wrong combined POST inventory"}
+    } elseif {$::city_ready} {
         if {[dict size $::city_regs] != ($::disc_ready ? 5 : $::road_ready ? 7 : 11)} {error "unexpected City controller stage inventory"}
         foreach root [dict keys $::city_regs] {
             dict set roots $root [find reg $root]
@@ -456,12 +469,12 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
             dict incr domains $root,$c
         }
     }
-    if {$::disc_ready} {
+    if {$::disc_ready || $::post_only} {
         set ctrl $f
         set clears [open [file join $out polarity-grid.tsv] {WRONLY CREAT EXCL}]
         set f $clears
-        set clear_index 144
-        if {[dict size $::clear_loads] != 145} {error "wrong synchronous-clear inventory"}
+        set clear_index [expr {$::post_only ? 0 : 144}]
+        if {!$::post_only && [dict size $::clear_loads] != 145} {error "wrong synchronous-clear inventory"}
         row CENSUS [get_collection_size $asyncpins] [get_collection_size [get_pins -compatibility_mode -nocase -nowarn {*|sclr}]]
         set clear_roots {}
         dict for {sink pair} $::clear_loads {
@@ -515,7 +528,7 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
                 }
             }
         }
-        if {$::disc_ready} {
+        if {$::disc_ready || $::post_only} {
             set f $clears
             dict for {sink pair} $::clear_loads {
                 lassign $pair root pin
@@ -536,7 +549,7 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] in {controller-re
     }
     row TOTAL $i
     close $f
-    if {$::disc_ready} {close $clears}
+    if {$::disc_ready || $::post_only} {close $clears}
     if {$::road_ready} {
         # Cover the two VRAM idle registers and the single mixed SCLR/ENA
         # driver independently of the seven controller registers.
@@ -608,9 +621,14 @@ if {![string is integer -strict $trace_count] || $trace_count < 0 || $trace_coun
 }
 set connection_count [lindex $quartus(args) 4]
 set profile [lindex $quartus(args) 5]
-if {$profile ni {ordinary wet}} {error "unknown Dreamcast fitted review profile"}
+if {$profile ni {ordinary wet wet-hps}} {error "unknown Dreamcast fitted review profile"}
 # The fixed wet profile can also nominate the exact diagnostic system
 # read-valid arc. Query only directed pairs observed in the bus reports.
+set hps_only [expr {$profile eq "wet-hps"}]
+if {$hps_only} {
+    if {$trace_count != 0} {error "trace banks in lean City profile"}
+    set profile wet
+}
 set connection_limit [expr {$profile eq "wet" ? 23 : 22}]
 if {![string is integer -strict $connection_count] || $connection_count < 0 || $connection_count > $connection_limit} {
     error "invalid exact PVR connection count"
@@ -700,6 +718,12 @@ set chains [dict create \
     jtag_controller "$jtag|rst_controller|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out" \
     jtag_fifo "$stream|sink_crosser|alt_rst_req_sync_in_rst|altera_reset_synchronizer_int_chain_out" \
     jtag_clock "$stream|jtag_streaming|clock_sense_reset_n_synchronizer|dreg\[6\]"]
+if {$hps_only} {
+    if {[get_collection_size [get_registers -nowarn {*|loader_jtag|*}]] != 0} {
+        error "unexpected JTAG loader in HPS-only fit"
+    }
+    set chains [dict remove $chains jtag_controller jtag_fifo jtag_clock]
+}
 set loads [open [file join $output loads.tsv] w]
 dict for {name pattern} $chains {
     set reg [get_registers $pattern]

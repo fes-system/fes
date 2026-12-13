@@ -389,6 +389,195 @@ def disc_function(net):
             'validated_source_replicas':sorted(s+'~DUPLICATE' for s in copies)}
 
 
+COMBINED_FIELDS = ((0,5,'3'),(1,6,'4'),(2,10,'8'),(3,4,'2'),(4,7,'5'),
+                             (8,11,'67xsyn'),(9,12,'72xsyn'),(10,13,'77xsyn'),(11,18,'102xsyn'))
+
+def combined_steering(net, reset):
+    """Check the D logic before the retimed write and byte-enable registers.
+
+    Leave CPU and G2 data bits independent at their port LUTs. The low
+    byte's shift-out term was retimed separately from the other data.
+    """
+    b = net.b
+    var, inv, both, either, mux = b.var, b.invert, b.both, b.either, b.select
+
+    def wire(name):
+        out = net.cell(name)[2]['combout']
+        need(net.resolve(out) == (False, out, (name, 'combout')), 'ambiguous mixer input ' + name)
+        return out
+
+    def port(name):
+        out = wire(name)
+        need(out not in net.cutpoints, 'aliased mixer input ' + name)
+        net.cutpoints[out] = name
+        return var(name)
+
+    def signal(name):
+        return net.signal(wire(A + name))
+
+    need(not net.cutpoints, 'unexpected cutpoints before mixer arbitration')
+    net.signal.cache_clear()
+    try:
+        # G2 can win a simultaneous request only after the ARM has had a turn.
+        idle = port(A+'i53098~1')
+        arm = inv(port(A+'cpu|valid~0'))
+        g2 = both(inv(port(A+'i10~0')),port(A+'g2_selected~0'))
+        choose = both(arm, inv(both(g2, port(A+'i53021~0'))))
+        high = port(A+'cpu|address[0]~18')
+        partial = port(A+'reduce_nor_5~1')
+        wide = port(A+'reduce_nor_5~0')
+        odd = port(A+'i31~0')
+        g2bus = MACHINE+'g2_bus|'
+        mask = port(g2bus+'port_mask[0]~0'),port(g2bus+'port_mask[1]~3')
+        cpu = {i:port(A+'cpu|wdata[0]~'+str(s)) for i,s in zip((i for i,_,_ in COMBINED_FIELDS), (1,3,5,7,8,2,4,6,15), strict=True)}
+        g2data = {i:port(g2bus+'port_wdata[0]~'+str(s)) for i,s in zip((i for i,_,_ in COMBINED_FIELDS), (5,6,10,4,7,1,2,3,11), strict=True)}
+
+        need(signal('select_arm~0') == choose and signal('i20') == either(arm, g2),
+             'inconsistent CPU request or arbitration')
+        need(signal('i52522~0') == both(idle,either(arm,g2),inv(reset)), 'wrong address capture')
+        need(signal('i52635~1') == both(choose, partial, odd), 'wrong low byte shift')
+        lanes = (either(inv(partial), both(inv(high), inv(odd))),
+                 either(inv(partial), both(inv(high), either(odd, wide))))
+        for i, stem in enumerate(('i52603~2','i52603~13xsyn')):
+            need(signal(stem) == mux(choose,lanes[i],mask[i]), 'wrong ARM/G2 byte enable ' + stem)
+        for i, driver in {i:'i52635~'+source for i,_,source in COMBINED_FIELDS}.items():
+            value = both(cpu[i],inv(both(partial,high))) if i < 5 else mux(
+                partial, both(inv(high),mux(odd,cpu[i-8],cpu[i])), cpu[i])
+            need(signal(driver) == mux(choose,value,g2data[i]), 'wrong ARM/G2 write data ' + driver)
+    finally:
+        net.cutpoints.clear()
+        net.signal.cache_clear()
+
+
+def area_transitions(net):
+    """Prove all four 144-bit route banks on the combined City placement."""
+    b = net.b
+    var, inv, both, either, mux = b.var, b.invert, b.both, b.either, b.select
+    def lut(n):
+        return net.signal(net.cell(A+n)[2]['combout'])
+    def cap(n, driver, **kw):
+        return disc_input(net, A+n, A+driver, **kw)
+    w = 'write_access~RTM'
+    latched = 'dry_audio.with_dsp_voice.mixer|latched_data[3]~RTM_11'
+    hit = cap(latched, 'dry_audio.with_dsp_voice.mixer|cache_hit~10xsyn_13')
+    request = cap(w+'_7DUPLICATE', 'i20')
+    miss = cap(w+'_10', 'accept_local_voice~5')
+    no_wave = cap(w+'_11', 'dry_audio.with_dsp_voice.mixer|wave_valid~0')
+    last = cap(w+'_6', 'i53019~0')
+    cap(w+'_8.comb','i52522~0',bypass=True)
+    captured = cap(w+'_8_Duplicate', w+'_8.comb', port='q')
+    grant = both(captured,either(hit,inv(miss),no_wave,both(request,last)))
+    need(lut('arm_owner~0') == grant,'grant')
+    def feedback(field, driver, value):
+        old = cap(field+'~RTM', driver)
+        res = mux(grant,value,old)
+        need(res==lut(driver),'feedback '+field)
+        return res
+    arm = cap(w+'_4','select_arm~0')
+    feedback('arm_owner','arm_owner~RTMUX',arm)
+    wr = feedback('write_access','write_access~0', inv(mux(arm,cap(w+'_2','cpu|write~0'),
+                  disc_input(net,A+w+'_3',MACHINE+'g2_bus|port_write~0'))))
+    lanes = [feedback('lanes[0]', 'lanes[0]~RTMUX',cap('lanes[0]~RTM_3','i52603~2')),
+             feedback('lanes[1]', 'lanes[1]~RTMUX',cap('lanes[1]~RTM_4','i52603~13xsyn'))]
+    shift = cap('data[6]~RTM_2','i52635~1')
+    data = {}
+    for i, index, source in COMBINED_FIELDS:
+        field = f'data[{i}]'
+        value = cap(field+f'~RTM_{index}', 'i52635~'+source)
+        data[i] = feedback(field,field+'~RTMUX',both(value,inv(shift)) if i<5 else value)
+    reset = inv(both(var(G+'calibration_sync[1]'),var(G+'controller_sync[1]'),
+                     var(G+'fabric_reset|sync_regs[1]'),var(G+'console|boot_loader|running~DUPLICATE'),
+                     inv(var(G+'console|wave_service|reset_pending'))))
+    combined_steering(net, reset)
+    reg='state.REGISTERS~RTM'
+    req=cap(w+'_7','i20')
+    hit_copy=cap(latched+'DUPLICATE','dry_audio.with_dsp_voice.mixer|cache_hit~10xsyn_13')
+    local=disc_input(net,A+'arm_access_size[1]~RTM_9',G+'console|wave_service|mixer_look~6xsyn')
+    blocked=cap('arm_access_size[1]~RTM_10','accept_local_voice~3')
+    wins=either(hit_copy,both(local,inv(blocked)),no_wave,both(request,last))
+    need(lut('select_mixer~1')==wins,'CPU priority')
+    idle=cap(reg+'_6DUPLICATE','i53098~1')
+    pending=cap(reg+'_7DUPLICATE','select_mixer~0')
+    no_arm=both(idle,either(request,pending),inv(both(arm,wins)))
+    no_g2=both(idle,either(req,pending),inv(both(inv(arm),wins)))
+    old=cap(reg,'i53094~6')
+    valid=cap(reg+'_5','i53094~3xsyn')
+    arm_io=inv(cap(reg+'_1','cpu|address[23]~13'))
+    g2_io=disc_input(net,A+reg+'_2',G+'console|wave_service|reduce_nor_8')
+    state=both(valid,either(both(inv(no_arm),inv(no_g2),old),
+                            both(inv(no_arm),no_g2,arm_io),both(no_arm,inv(no_g2),g2_io)))
+    need(lut('i53094~6')==state,'state')
+    start,finish,load=map(lut,['i1768~0','i1921~0','wet_audio.output_mix|effects[15][15]~0'])
+    # Retimed inverted CLEAR feedback qualifies the start of the next sample.
+    prior=cap('state.CLEAR~RTM','i53097~0')
+    waiting=cap('state.CLEAR~RTM_2','i53095~0')
+    hold=cap('state.CLEAR~RTM_4','i53095~4')
+    ack=cap('state.CLEAR~RTM_5','i53094~0xsyn')
+    reply=cap('state.IDLE~RTM','i53093~2')
+    release=disc_input(net,A+'state.IDLE~RTM_1',G+'console|wave_service|audio_muted~0')
+    done=cap('state.IDLE~RTM_7','i53095~3')
+    active=cap(reg+'_6','i53098~1')
+    transition=inv(either(both(pending,active),reply,old,both(hold,inv(done)),
+                          both(inv(done),inv(ack),either(pending,inv(active)))))
+    ready=both(release,either(prior,transition,inv(waiting),reply))
+    need(lut('i53097~0')==ready and net.signal(net.clocked(A+'state.IDLE~RTM_1',CLOCK)['d'])==inv(reset),
+         'sample release')
+    threshold=var(A+'control|phase[2]')
+    for i in range(3,27):
+        op=both if 99955900 & (1<<i) else either
+        threshold=op(var(A+f'control|phase[{i}]'+('~DUPLICATE' if i in (16,25) else '')),threshold)
+    need(either(reset,both(ready,inv(var(M+'state.IDLE')),threshold))==start,'start')
+    dsp=W+'effect|dsp|'
+    base=net.clocked(dsp+'unsupported~.comb',CLOCK,bypass=True)
+    copy=net.clocked(dsp+'unsupported~DUPLICATE.comb',CLOCK,bypass=True)
+    need(all(net.resolve(wire)==net.resolve(base[pin]) for pin,wire in copy.items() if pin!='q'),'flag')
+    program=either(*(var(W+f'effect|regs|program_words[{i}]'+('~DUPLICATE' if i in (1,3,5,6,8) else '')) for i in range(10)))
+    disc_input(net,DRY_VALID,M+'i28400~0')
+    pcm=net.signal(net.clocked(DRY_VALID,CLOCK)['d'])
+    expected=both(pcm,inv(var(W+'frame_drop')),inv(var(W+'deferred_begin~DUPLICATE')),
+                  either(inv(var(W+'frame_wet')),program),inv(var(dsp+'unsupported~.comb')))
+    need(either(reset,expected)==finish,'finish')
+    def term(index,driver,port='combout'):
+        return disc_input(net,dsp+'mdec[15]~RTM_'+index,driver,port=port)
+    clear=term('1',G+'console|wave_service|audio_muted~0xsyn')
+    drain=term('19',dsp+'phase.WAVE_WRITE','q')
+    last=term('20',dsp+'reduce_and_0')
+    wait=term('21',dsp+'Select_438~0')
+    response=term('23',W+'dsp_wave_ack~0')
+    complete=both(inv(clear),last,either(inv(wait),both(drain,response)))
+    need(net.signal(net.cell(dsp+'sample_done~RTMUX')[2]['combout'])==complete,'sample done')
+    need(load==both(inv(reset),complete,inv(var(dsp+'unsupported~DUPLICATE.comb')),
+                   inv(var(W+'output_mix|state.IDLE')),var(W+'pending~DUPLICATE')),'load')
+    copies = set()
+    for lane,bit in BITS:
+        wet,frame,accepted,mix=bank_names(lane,bit)
+        support=b.support(net.signal(net.clocked(wet,CLOCK)['ena']))
+        select=[]
+        for i in range(2,15):
+            base=A+f'access_address[{i}]'
+            suffix='~DUPLICATE' if base+'~DUPLICATE' in support else ''
+            if suffix:copies.add(base)
+            pins=net.clocked(base,CLOCK)
+            need(net.resolve(pins['ena'])[::2]==(False,(A+'i52522~0','combout')) and net.signal(pins['sclr'])==0,'address')
+            select.append(var(base+suffix) if (0x2000+lane*4)&(1<<i) else inv(var(base+suffix)))
+        enable=both(wr,state,lanes[int(bit>=5)],*select)
+        for reg,src,en,clear in ((wet,None,either(reset,enable),reset),(frame,wet,start,reset),
+                                 (accepted,frame,finish,reset),(mix,accepted,load,0)):
+            p=net.clocked(reg,CLOCK)
+            if src:need(net.resolve(p['d'])[::2]==(False,(src,'q')),'predecessor')
+            value=var(src) if src else data[bit if bit<5 else bit+3]
+            expected=mux(en,both(inv(clear),value),var(reg))
+            actual=mux(net.signal(p['ena']),both(inv(net.signal(p['sclr'])),net.signal(p['d'])),var(reg))
+            need(expected==actual,'transition '+reg)
+    need(copies == {A+f'access_address[{i}]' for i in (7,9,11,14)}, 'unexpected address aliases')
+    copies.update({A+f'control|phase[{i}]' for i in (16,25)})
+    copies.update({W+f'effect|regs|program_words[{i}]' for i in (1,3,5,6,8)})
+    copies.update({W+'deferred_begin',W+'pending',G+'console|boot_loader|running'})
+    net.replicas(copies,CLOCK)
+    return dict(verified_bank_bits=len(BITS),transitions=4*len(BITS),validated_source_replicas=sorted(copies))
+
+
+
 def disc_reader(record):
     """Keep the original design and authenticate the post-fit reader separately."""
     import json
@@ -592,7 +781,7 @@ def physical(reports):
             'path_minima_ns':{'/'.join(key):str(n) for key,n in sorted(minima.items())}}
 
 
-def reader_record(fitted_record, checkers, *, opb=False, disc=False):
+def reader_record(fitted_record, checkers, *, opb=False, disc=False, combined=False):
     """Keep the original fit revision and authenticate the post-fit reader independently."""
     from boards.de25nano.package.export_core_package import (
         encode_build_record, source_input_closure, verify_record_source_at_revision,
@@ -600,7 +789,7 @@ def reader_record(fitted_record, checkers, *, opb=False, disc=False):
     from boards.de25nano.producers.build_menu_package import require_clean_source
     from scripts.input_identity import DREAMCAST_WET_REVIEW_INPUTS, identities
 
-    need(not (opb and disc), 'ambiguous historical fit')
+    need(sum((opb, disc, combined)) <= 1, 'ambiguous historical fit')
     root = Path(__file__).resolve().parents[3]
     fitted = verify_record_source_at_revision(root, fitted_record)
     repo, revision = require_clean_source(root, pinned_inputs=(fitted['recipe'], fitted['abi_definition']))
@@ -613,14 +802,15 @@ def reader_record(fitted_record, checkers, *, opb=False, disc=False):
     else:
         # All original Quartus inputs, PFG receipts and the package manifest
         # must continue to identify the checkout that produced the hardware.
-        expected = routes.DISC_RECORD if disc else routes.OPB_RECORD if opb else SAVED_RECORD
+        expected = (routes.COMBINED_RECORD if combined else routes.DISC_RECORD if disc else
+                    routes.OPB_RECORD if opb else SAVED_RECORD)
         need(hashlib.sha256(fitted_record).hexdigest() == expected,
              'unknown historical disc record' if disc else
              'unknown historical OPB record' if opb else 'unknown historical area-fit record')
         current = source_input_closure(root, fitted['source_roots'], policy=fitted['parameters']['source_closure_policy'])
         previous = fitted['source_inputs']
         changes = {p for p in current.keys() | previous.keys() if current.get(p) != previous.get(p)}
-        allowed = readers.keys() if disc else readers.keys() | DREAMCAST_WET_REVIEW_INPUTS | {'scripts/input_identity.py'}
+        allowed = readers.keys() if disc or combined else readers.keys() | DREAMCAST_WET_REVIEW_INPUTS | {'scripts/input_identity.py'}
         need(changes <= allowed,
              'historical fit has changes outside its post-fit checkers')
         selected = dict(fitted, revision=revision, source_inputs=current)
@@ -646,7 +836,8 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     reports = output/'reports'
     here = Path(__file__).parent
     opb = routes.opb_fit(fitted)
-    if opb:
+    combined = routes.combined_fit(fitted)
+    if opb or combined:
         tcl = here/'wet-routes.tcl'
         sta_command = routes.command(tool, copied/project, reports, fit=fitted)
         sources, files = OPB_SOURCES, {*routes.REPORTS, 'controls.tsv'}
@@ -665,8 +856,17 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
         checkers.extend([here/'wet_reset.py', here/'wet_wave_cdc.py', here/'wet-pvr-folded.tcl',
                          here/'wet_pvr_folded_physical.py', here/'wet_pvr_folded_function.py',
                          here/'wet_pvr_folded_startup.py'])
+    commands = [sta_command, eda_command]
+    if combined:
+        clear = output/'post-clear'
+        commands.append([str(tool), '-t', str(here/'signoff.tcl'), str(copied/project), str(clear),
+                         'combined-post-clear'])
+        checkers.extend([here/'signoff.tcl', here/'wet_reset.py', here/'wet-reset.tcl',
+                         here/'wet_wave_cdc.py', here/'wet_wave_cdc.tcl', here/'wet_pvr_reset.py',
+                         here/'wet-pvr-folded.tcl', here/'wet_pvr_folded_function.py',
+                         here/'wet_pvr_folded_physical.py', here/'wet_pvr_folded_startup.py'])
     record = directory.parent/'build-inputs.json'
-    reviewed = reader_record(record.read_bytes(), checkers, opb=opb)
+    reviewed = reader_record(record.read_bytes(), checkers, opb=opb, combined=combined)
     need(binding_for(copied) == fitted, "different native AICA query inputs")
     if collect:
         output.mkdir()
@@ -678,6 +878,9 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
             subprocess.run(sta_command,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
         with (output/'eda.log').open('xb') as log:
             subprocess.run(eda_command,cwd=exported/project,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
+        if combined:
+            with (output/'post-clear.log').open('xb') as log:
+                subprocess.run(commands[-1],stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
     need(routes.sha(output/'build-inputs.json')==routes.sha(record) and not exported.is_symlink(),
          "area-fit EDA build record changed")
     reader_digest = hashlib.sha256(reviewed).hexdigest()
@@ -693,7 +896,20 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     need(vo.is_file() and not vo.is_symlink(), "missing final simulation export")
     net = Netlist(vo,model,primitives)
     try:
-        if opb:
+        if combined:
+            proof = routes.inspect(reports, fit=fitted, net=net)
+            clear_files = signoff.CombinedClearProof.FILES | {
+                'controller-grid.tsv','polarity-cmp.tsv','polarity-grid.tsv'}
+            need(clear.is_dir() and not clear.is_symlink() and
+                 {p.name for p in clear.iterdir()}==clear_files, 'unexpected POST timing inventory')
+            before = {name:routes.sha(clear/name) for name in sorted(clear_files)}
+            proof['polarity'] = signoff.CombinedClearProof.inspect(
+                clear, (directory/project/routes.NATIVE_DRC).read_text(), net)
+            need(before == {n:routes.sha(clear/n) for n in clear_files}, 'POST timing evidence changed')
+            proof['polarity']['reports_sha256'] = before
+            from boards.de25nano.dreamcast import wet_audio_cdc_topology
+            proof['audio_transfer'] = wet_audio_cdc_topology.inspect_city_function(net,combined=True)
+        elif opb:
             from boards.de25nano.dreamcast import wet_audio_cdc_topology
 
             proof = routes.inspect(reports, fit=fitted, net=net)
@@ -715,13 +931,13 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     raw_drc = directory/project/routes.NATIVE_DRC
     drc = raw_drc.read_text()
     _, advisory = routes.split_flp_rows(drc)
-    if not opb:
+    if not (opb or combined):
         proof['tension'] = tension_timing(reports, drc)
     proof['reader'] = {'revision':json.loads(reviewed)['revision'], 'record_sha256':reader_digest}
-    layout = 'opb-retimed-controls' if opb else 'retimed-frame-bit-1-0'
+    layout = 'combined-city-controls' if combined else 'opb-retimed-controls' if opb else 'retimed-frame-bit-1-0'
     actual = {'policy':routes.POLICY,'layout':layout,'bindings':fitted,
               'inputs':{p.name:routes.sha(p) for p in [*checkers,tool,Path(eda_command[0]),model,primitives,raw_drc]},
-              'reports':hashes,'commands':[sta_command,eda_command],'export':identity,'diagnostics':diagnostics,
+              'reports':hashes,'commands':commands,'export':identity,'diagnostics':diagnostics,
               'proof':proof,'advisory':advisory}
     path = output/'receipt.json'
     if collect:
@@ -783,7 +999,27 @@ DISC_CONES = {
 }
 
 
-def city_advisories(drc, *, road=False, opb=False, disc=False):
+
+COMBINED_CONES = {
+    'drc': (38, '3dfebbd40ec3f86b44c2ca62800740698997713ae367fa363e7b8b0e993ac82a'),
+    'cell': (38, 'd93beae3082945b089dd69f2dae3d798104e0da9b18f446f7d561bc4a4ee05fa'),
+    'from': (7439, 'cbd517da19014745c1baba346cb600fdc48ff7abbf10fff80493207cc00e6bf4'),
+    'to': (335529, '19819882bedab65359a21d6c85d71d5794aea8fcfb8f3436d4282e4f9234cf16'),
+    'root': (9627, '12334ff615057a32ced3aa663494c02b786744f87f2d44d9054dd400b30ddc6b'),
+    'path': (608, '296a25b028ea8b6abb4a7d7f98679eeb7d78bf35889594606bda9be5b85e5c22'),
+    'feedback': (9, 'af40cd8a47649df7a66720f2d89ee8d100d0174ab2dc02d53909cefc2cbba83a'),
+    'reg': (38, 'fcb9f25df925da18abdd92f823d15ee68563efd563d4a90217c2b2fc7e752396'),
+}
+
+
+def combined_crossings(c):
+    send = c.cpu+'bus_state.BUS_SEND'
+    return {(send,MACHINE+'channel0_owner.SORT_DEVICE'),
+            (c.cpu+'mem_addr[28]',MACHINE+'external_memory.sq_request'),
+            *((send,MACHINE+f'sort_dma|state[{i}]') for i in range(3))}
+
+
+def city_advisories(drc, *, road=False, opb=False, disc=False,combined=False):
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import inventory
     from boards.de25nano.scanout import machine_findings
 
@@ -794,7 +1030,7 @@ def city_advisories(drc, *, road=False, opb=False, disc=False):
         'renderer.port_valid','renderer.ta_pending','sort_dma|state',
         'staged_sq.slot|committed','staged_sq.slot|write_lane',
     )} | {G+'console|'+stem for stem in ('pvr_tables|pending','vram|fault','vram|region_snoop','vram|region_snoop_line')}
-    need(sum((road,opb,disc))<=1, 'ambiguous City bus layout')
+    need(sum((road,opb,disc,combined))<=1, 'ambiguous City bus layout')
     if disc:
         names -= {G+'console|pvr_tables|pending',MACHINE+'pvr_bus|pending',MACHINE+'pvr_bus|pio_write'}
         names.update(MACHINE+stem for stem in ('channel0_owner.PVR_DEVICE','pvr_dma|beat','pvr_dma|state.REQUEST',
@@ -806,11 +1042,15 @@ def city_advisories(drc, *, road=False, opb=False, disc=False):
     if road:
         names.update((MACHINE+'renderer.framebuffer|write_valid', MACHINE+'renderer.snoop_armed',
                       G+'console|vram|vram_owner'))
+    if combined:
+        names.add(MACHINE+'pvr_mem_write')
     _,rows = machine_findings.table(drc,'TMC-20602')
     selected = [r for r in rows if r[0].partition('~')[0].partition('[')[0] in names]
     total = 406 if road else 519
     expected = ((47, '5d31b5204477e2f91db82855495fc7c78eaace826a110456094563a7a65cd7e6') if road else
                 (60,'9ae331b10eca2cab3201f903b5837d4abbf7b426ac315b6d7fed6f9edb75755a'))
+    if combined:
+        total, expected = 426, COMBINED_CONES["drc"]
     if disc:
         total, expected = 498, DISC_CONES['drc']
     if opb:
@@ -821,11 +1061,11 @@ def city_advisories(drc, *, road=False, opb=False, disc=False):
     return selected
 
 
-def city_route_report(path,advisories,*,road=False,opb=False,disc=False):
+def city_route_report(path,advisories,*,road=False,opb=False,disc=False,combined=False):
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import CLOCK_ROOT, inventory
 
     names = {row[0] for row in advisories}
-    expected = DISC_CONES if disc else OPB_CONES if opb else ROAD_CONES if road else CITY_CONES
+    expected = COMBINED_CONES if combined else DISC_CONES if disc else OPB_CONES if opb else ROAD_CONES if road else CITY_CONES
     need(len(names)==expected['cell'][0] and path.is_file() and not path.is_symlink() and path.stat().st_size<=110*1024*1024,
          'wrong City route count or file')
     cells, clocks, asyncs = {}, set(), set()
@@ -850,7 +1090,7 @@ def city_route_report(path,advisories,*,road=False,opb=False,disc=False):
                 need(name not in clocks and row[2:]==[routes.H], 'wrong City route clock')
                 clocks.add(name)
             elif tag=='async':
-                need(name not in asyncs and row[2:]==['2688' if disc else '2706' if opb else '2707' if road else '2673','0'], 'wrong City async census')
+                need(name not in asyncs and row[2:]==['2329' if combined else '2688' if disc else '2706' if opb else '2707' if road else '2673','0'], 'wrong City async census')
                 asyncs.add(name)
             else:
                 need(tag in cones and len(row)==(4 if tag=='root' else 3), 'malformed City register cone')
@@ -867,22 +1107,22 @@ def city_route_report(path,advisories,*,road=False,opb=False,disc=False):
     for n,roots in cones['root'].items():
         need('clk\t'+CLOCK_ROOT in roots and {p.split('\t')[1] for p in roots}==incoming[n],
              'City register and pin inputs disagree')
-    minima = city_route_timing(paths,names,incoming,outgoing,road=road,opb=opb,disc=disc)
+    minima = city_route_timing(paths,names,incoming,outgoing,road=road,opb=opb,disc=disc,combined=combined)
     controllers = sorted({n for group in incoming.values() for n in group if n.startswith(G+'controller_sync[')})
     feedback = {n for n in names if n in outgoing[n]}
-    need(inventory(feedback)==(DISC_CONES['feedback'] if disc else
+    need(inventory(feedback)==(COMBINED_CONES['feedback'] if combined else DISC_CONES['feedback'] if disc else
                                (12, '1ce05a8f77bf1dfddd406d4c75cbf8c089a8345be50dd62fcf0c0c8270ed74cb') if opb else
                                (8, '28d9d63df6f8e1209d48dd2c07ee18534806a77da243c13c50cf39400b836486') if road else
                                (18,'970542e55b88d8e1ff1d080ac707418cbdc9621c1b7aa1352ba90d773e860ee1')),
          'different City feedback inventory')
     extra = {}
-    if road or opb or disc:
+    if road or opb or disc or combined:
         minima, extra['crossings'] = minima
     return {**extra,'endpoints':sorted(names),'timing_rows':len(paths),'minimum_ns':minima,'controllers':controllers,
             'feedback':sorted(feedback),'async_loads':0,'fanout_edges':sum(map(len,outgoing.values()))}, outgoing
 
 
-def city_route_timing(paths,names,incoming,outgoing,*,road=False,opb=False,disc=False):
+def city_route_timing(paths,names,incoming,outgoing,*,road=False,opb=False,disc=False,combined=False):
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import CityLinks as c, inventory
 
     sent = {MACHINE+f'sort_dma|state[{i}]~DUPLICATE' for i in range(4)} | {MACHINE+'channel0_owner.SORT_DEVICE'}
@@ -890,13 +1130,13 @@ def city_route_timing(paths,names,incoming,outgoing,*,road=False,opb=False,disc=
     need(set(paths)==set(product(routes.CORNERS,('from','to'),names,('setup','hold'))),
          'missing City route timing at a corner or direction')
     minima = {}
-    if road or opb or disc:
+    if road or opb or disc or combined:
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import RoadLinks, OpbLinks, DiscLinks
-        crossings = set((DiscLinks if disc else OpbLinks if opb else RoadLinks).routing)
+        crossings = combined_crossings(c) if combined else set((DiscLinks if disc else OpbLinks if opb else RoadLinks).routing)
     observed = []
     for (corner,direction,n,kind),(src,dst,fc,tc,margin,route) in paths.items():
         points = route.split(';')
-        if road or opb or disc:
+        if road or opb or disc or combined:
             need(tc==routes.H and fc in (routes.H,c.cpu_clock), 'wrong road route clocks')
             if fc==c.cpu_clock:
                 need(direction=='to' and kind=='setup' and (src,dst) in crossings, 'wrong road SH-4 issuer')
@@ -910,22 +1150,29 @@ def city_route_timing(paths,names,incoming,outgoing,*,road=False,opb=False,disc=
                 need(src==expected[0] and expected[1] in points, 'wrong City SQ or sort issuer')
         need((src==n and dst in outgoing[n]) if direction=='from' else (dst==n and src in incoming[n]),
              'City route escaped register cone')
-        need(points[:2]==[src,src+'|q'] and points[-1]==dst and
+        launch = src+'|q'
+        if combined and src.endswith('~reg1'):
+            fifo = (G+'memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|'
+                    'fbr_axi_adapter_wide|gen_skid_buffers.inst_rdfifo|auto_generated|dpfifo|FIFOram|altera_syncram_impl1|ram_block2a264')
+            need(src==fifo+'~reg1' and dst==c.vram+'fault~BLOCK_INPUT_MUX_PASSTHROUGH_X62_Y20_N0_I62_dff',
+                 'different EMIF FIFO fault input')
+            launch = fifo+'|portbdataout[0]'
+        need(points[:2]==[src,launch] and points[-1]==dst and
              points[-2].startswith(dst.removesuffix('~reg0')+'|'), 'wrong City path pins')
         label = direction+'/'+kind
         value = routes.slack(margin)
         minima[label] = min(value,minima.get(label,value))
-    need(inventory('\t'.join([*k,*v]) for k,v in paths.items())==(DISC_CONES if disc else OPB_CONES if opb else ROAD_CONES if road else CITY_CONES)['path'],
+    need(inventory('\t'.join([*k,*v]) for k,v in paths.items())==(COMBINED_CONES if combined else DISC_CONES if disc else OPB_CONES if opb else ROAD_CONES if road else CITY_CONES)['path'],
          'changed City route through intermediate pins')
     result = {k:str(v) for k,v in minima.items()}
-    if road or opb or disc:
-        need(len(observed)==(36 if disc else 20 if opb else 14) and {(a,z) for _,a,z,_ in observed}==crossings,
+    if road or opb or disc or combined:
+        need(len(observed)==(36 if disc else 20 if opb or combined else 14) and {(a,z) for _,a,z,_ in observed}==crossings,
              'missing SH-4 routing measurements')
         return result, sorted(observed)
     return result
 
 
-def city_route_function(net,names,*,road=False,opb=False,disc=False):
+def city_route_function(net,names,*,road=False,opb=False,disc=False,combined=False):
     """Match final register modes, G2 address steering and SH-4 store queue issue."""
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import CityLinks as c, PLL, inventory
 
@@ -955,7 +1202,7 @@ def city_route_function(net,names,*,road=False,opb=False,disc=False):
                 need(net.signal(pins['sclr'])==0 and net.signal(pins['ena'])==1,
                      'wrong G2 receiver controls')
             data = MACHINE+'wdata[31]' if stem.endswith('write_data[31]') else MACHINE+f'addr[{bit+2}]'
-            if bit in ((0,1,5,31) if disc else (3,4,5) if opb else (4,5) if road else (2,4)):
+            if bit in ((3,) if combined else (0,1,5,31) if disc else (3,4,5) if opb else (4,5) if road else (2,4)):
                 data += '~DUPLICATE'
             direct(inputs,'d',data)
             need(net.signal(inputs['ena'])==comb(MACHINE+'c2dma|write_reg~0') and
@@ -964,6 +1211,25 @@ def city_route_function(net,names,*,road=False,opb=False,disc=False):
             g2.add(name)
         if name.startswith(c.vram+'region_snoop_line[') and name.endswith('~DUPLICATE'):
             replica.add(name.removesuffix('~DUPLICATE'))
+    if combined:
+        need(inventory(rows)==COMBINED_CONES['reg'], 'changed combined register inputs')
+        net.replicas(replica|{MACHINE+'addr[5]'},CLOCK)
+        sq = c.cpu+'bus_sq~RTM'
+        fetch = c.cpu+'bus_fetch~RTM_'
+        terms = [sq,sq+'_1',*(fetch+i for i in ('7','8','3DUPLICATE','6','4','5'))]
+        for n in terms:
+            net.clocked(n,PLL+'~O_OUT_CLK0')
+        prior,request,a,z,busy,gate,mask,fetch = map(var,terms)
+        select = both(gate,b.either(inv(busy),both(inv(a),inv(z),mask,inv(fetch))))
+        issued = b.select(select,request,prior)
+        mux = MACHINE+'system_cpu|bus_mux|'
+        for n in ('state.POST','dma_owner'):
+            net.clocked(mux+n,CLOCK)
+        need(comb(c.cpu+'bus_fetch~0xsyn')==select and comb(sq+'UX')==issued and
+             net.signal(net.clocked(sq,PLL+'~O_OUT_CLK0')['d'])==issued and
+             comb(mux+'mem_sq')==b.either(var(mux+'state.POST'),both(issued,inv(var(mux+'dma_owner')))),
+             'wrong combined store queue issue')
+        return {'registers':len(rows),'g2_receivers':len(g2),'snoop_replicas':len(replica),'sq_inputs':len(terms)}
     if opb or disc:
         if disc:
             need(inventory(rows)==DISC_CONES['reg'], 'different disc register data, enable or clear')

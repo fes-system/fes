@@ -10,6 +10,21 @@ from boards.de25nano.dreamcast import wet_wave_cdc as wave
 
 
 class WetWaveCDCTests(unittest.TestCase):
+    def test_combined_crossing_changes_only_the_reference_domain_launch(self):
+        ordinary = set(wave.expected_arcs())
+        combined = set(wave.combined_arcs())
+        src = wave.PREFIX + "bulk_completion"
+        dst = wave.PREFIX + "bulk_completion_sync[0]"
+        self.assertEqual(ordinary - combined, {("bulk_complete", src, dst, "ref50", "holly")})
+        self.assertEqual(combined - ordinary, {("bulk_complete", src+"~DUPLICATE", dst, "ref50", "holly")})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"bulk-launch-cmp.tsv").write_text("wrong\tfeedback\n"*32)
+            with self.assertRaisesRegex(ValueError, "changed combined wave completion"):
+                wave.combined_bulk(root)
+            with self.assertRaisesRegex(ValueError, "ambiguous wave timing"):
+                wave.review_paths(root, combined=True, disc=True)
+
     def setUp(self):
         stack=tempfile.TemporaryDirectory()
         self.addCleanup(stack.cleanup)

@@ -66,6 +66,103 @@ class WetRouteSignoff(unittest.TestCase):
         with self.assertRaisesRegex(BuildError, 'bit totals'):
             signoff.reconcile_m20ks({'x': ([a], 1024, 1), 'y': ([b], 256, 1)}, physical, warnings)
 
+    def test_combined_bus_needs_both_address_decodes_and_all_renderer_grants(self):
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks as c
+        pairs = c.pairs_for_fit()
+        self.assertEqual(len(set(pairs)), 30)
+        self.assertTrue(all(any(z == n for _, z in pairs) for n in c.decodes + c.banks))
+        clients = {signoff.PVR_MACHINE+'renderer.select_'+name
+                   for name in ('direct', 'port', 'scene', 'texture', 'writer')}
+        grants = {name: clients for name in c.banks}
+        bus = [[str(i), z, '-to', 'setup', a, z, '0', 'clock', 'clock']
+               for i, (a, z) in enumerate((pairs[:25]*3)[:72])]
+        links = dict(controller=c.ready, paths=720, pairs=30, async_loads=0, bus=bus)
+        self.assertEqual(len(signoff.city_bus_timings(links, grants, combined=True)), 72)
+        for bad in (links | {'paths':719}, links | {'bus':bus[:-1]},
+                    links | {'bus':[bus[0]]*72}, links | {'async_loads':1}):
+            with self.assertRaises(BuildError):
+                signoff.city_bus_timings(bad, grants, combined=True)
+        for bad in (grants | {c.decodes[0]:clients}, grants | {c.banks[0]:set()}):
+            with self.assertRaises(BuildError):
+                signoff.city_bus_timings(links, bad, combined=True)
+
+    def test_combined_reset_layout_is_distinct_from_existing_city_pairs(self):
+        from boards.de25nano.dreamcast import wet_pvr_reset as reset, wet_pvr_folded_physical as ph
+        rows = [list(r) for r in ph.COMBINED_ADVISORIES]
+        self.assertTrue(reset.city_pair(rows, combined=True))
+        self.assertFalse(reset.city_pair(rows))
+        self.assertFalse(reset.city_pair(rows, combined=True, disc=True))
+        rows[1][2] = str(int(rows[1][2]) + 1)
+        self.assertFalse(reset.city_pair(rows, combined=True))
+
+    def test_combined_resource_review_is_bound_to_both_selectors_and_exact_fit(self):
+        fit = {"fit": {"artifacts": {"linux-boot.core.rbf": w.COMBINED_RBF},
+                       "build_record_sha256": w.COMBINED_RECORD},
+               "dreamcast_wet_wip_profile": "de25-wet-wip-v1",
+               "dreamcast_loader_host": "hps-boot-only-v1",
+               "dreamcast_lean_telemetry": "de25-gdrom-live-counters-v1",
+               "city_compiled_sha256": {"sampler": "fixture"}}
+        with patch.object(w, "COMBINED_SOURCES", hashlib.sha256(b'{"sampler":"fixture"}').hexdigest()):
+            self.assertTrue(w.combined_fit(fit))
+            self.assertIsNone(w.city_record(fit))
+            for key in fit:
+                self.assertFalse(w.combined_fit(fit | {key: None}))
+            for changes in ({"build_record_sha256": w.DISC_RECORD},
+                            {"artifacts": {"linux-boot.core.rbf": w.DISC_RBF}}):
+                self.assertFalse(w.combined_fit(fit | {"fit": fit["fit"] | changes}))
+            self.assertFalse(w.combined_fit(fit | {"city_compiled_sha256": {"sampler": "changed"}}))
+
+    def test_combined_missing_enable_requires_both_literal_high_export_pins(self):
+        class Export:
+            def __init__(self, low=None):
+                self.low = low
+
+            def clocked(self, name, clock):
+                return {"ena": "gnd" if self.low == name else "vcc"}
+
+        role = w.W+"deferred_begin"
+        original, clone = role, role+w.COPY
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"mixer-cmp.tsv"
+            rows = cmp_rows({role}).splitlines()
+            rows = [r for r in rows if not ("\tENA\t" in r and clone in r)]
+            path.write_text("\n".join(rows)+"\n")
+            with self.assertRaisesRegex(ValueError, "enable differs"):
+                w.inspect_copies(path, {role}, combined_net=Export())
+            rows[3] = "\t".join(rows[3].split("\t")[:9]+[""]*4)
+            path.write_text("\n".join(rows)+"\n")
+            self.assertEqual(w.inspect_copies(path, {role}, combined_net=Export()), [clone])
+            for bad in (original, clone):
+                with self.assertRaisesRegex(ValueError, "enable differs"):
+                    w.inspect_copies(path, {role}, combined_net=Export(bad))
+            with self.assertRaisesRegex(ValueError, "different physical inputs"):
+                w.inspect_copies(path, {role})
+
+    def test_combined_sampler_lerp_dsp_channels(self):
+        header = ['Name', 'Mode', 'Register Usage'] + [''] * 23
+        header[5:10] = ['AX/CoefSelA', 'AY/ScanIn', 'AZ', 'BX/CoefSelB', 'BY/ScanIn']
+        header[25] = 'Output Register'
+        rows = [[f'other_{n}'] + [''] * 25 for n in range(109)]
+        for axis in ('filter_sum', 'vertical_sum'):
+            for lane in range(4):
+                signal = signoff.SAMPLER + f'{axis}[{lane}][5..12]'
+                row = [signoff.SAMPLER + f'add_{len(rows)}~DATAOUTA0',
+                       'Sum of two 18x18', 'partially registered'] + [''] * 22 + [signal]
+                if axis == 'vertical_sum' and lane == 3:
+                    for col in (5, 6, 8, 9):
+                        row[col] = signal
+                    row[25] = signoff.SAMPLER + 'blended_texel[24..31]'
+                rows.append(row)
+        with patch.object(signoff, 'fitter_ram_table', return_value=(header, rows)):
+            self.assertEqual(len(signoff.combined_lerp_dsps('')), 8)
+            for index, col, wrong in ((-1, 5, 'other'), (-1, 25, rows[-2][25]),
+                                      (-2, 1, 'Independent 27x27'), (-3, 0, rows[-4][0])):
+                old = rows[index][col]
+                rows[index][col] = wrong
+                with self.assertRaises(BuildError):
+                    signoff.combined_lerp_dsps('')
+                rows[index][col] = old
+
     def test_m20k_review_requires_the_exact_city_reports(self):
         with TemporaryDirectory() as tmp:
             project = Path(tmp)

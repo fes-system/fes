@@ -9,6 +9,19 @@ from boards.de25nano.dreamcast import wet_reset as wet
 
 
 class WetPendingResetTests(unittest.TestCase):
+    def test_combined_reset_feedback_is_only_on_the_replica(self):
+        loads, outputs, clear_copy, site = wet.wide_layout_roles(wet.COMBINED_LAYOUT)
+        self.assertEqual((loads[wet.P][0], loads[wet.PD][0], site), (9222, 2, '(82, 24)'))
+        self.assertFalse(clear_copy)
+        self.assertEqual(set(outputs), {wet.P, wet.PD})
+        self.assertEqual(wet.COMBINED_DATA & {wet.P, wet.PD}, {wet.PD})
+        self.assertEqual(len(wet.COMBINED_INPUTS), 34)
+        for feedback in ({wet.P}, {wet.PD}, {wet.P,wet.PD,wet.F}):
+            edges = {(wet.P, 'in'): wet.COMBINED_INPUTS, (wet.PD, 'in'): wet.COMBINED_INPUTS,
+                     (wet.PD, 'out'): feedback}
+            with self.assertRaisesRegex(ValueError, 'unexpected combined reset'):
+                wet.verify_reset_cones(edges, combined=True, wide_pending=True, hps_only=True)
+
     def setUp(self):
         stack = tempfile.TemporaryDirectory()
         self.addCleanup(stack.cleanup)

@@ -74,16 +74,19 @@ CARRIER = B1+'~.comb'
 ROUTED = B1+'~_Duplicate_3'
 
 
-def _export(path, *, city=False, road=False, opb=False, disc=False):
+def _export(path, *, city=False, road=False, opb=False, disc=False, combined=False):
     wanted = {n.encode(): n for n in (GPIO, PLL, ASYNC, RELEASE_INV, F0, F1, C0, C1, B0, B1+("~DUPLICATE" if road or disc else ""), RUN, PVR, CPU_RESET)}
     if city:
         del wanted[PVR.encode()]
-        if road or opb or disc:
+        if combined:
+            for n in (G+'console|i397~0', G+'console|i397~0_Duplicate', POWER, RUN+'~DUPLICATE', CITY_TA):
+                wanted[n.encode()] = n
+        elif road or opb or disc:
             clone = CITY_RESET+'_Duplicate'
             wanted[clone.encode()] = clone
         stages = (POWER, C_DATA0, C_DATA1, B_DATA0, B_DATA1, CARRIER, ROUTED) if disc else (
             CPU_RESET+'xsyn',CPU_RESET+'xsyn_Duplicate')
-        for n in (CITY_TA,CITY_RESET,*stages):
+        for n in (() if combined else (CITY_TA,CITY_RESET,*stages)):
             wanted[n.encode()] = n
     assigns = {n.encode(): n for n in (CLK, PLL + '~O_LOCK')}
     start = re.compile(rb'(tennm_\w+)\s*#\(')
@@ -152,7 +155,7 @@ def _lut(atom, node, inputs, output, truth):
         need((mask>>index)&1 == truth(*logical),f'changed physical LUT function: {node}')
 
 
-def _check_fit(atoms, assigned, *, city=False, road=False, opb=False, disc=False):
+def _check_fit(atoms, assigned, *, city=False, road=False, opb=False, disc=False, combined=False):
     mode,params,ports=atoms[GPIO]
     need(mode=='tennm_sdm_gpio_out' and params=={'bitpos':'15','role':'"user_reset"'} and
          ports=={'gpio_o':CONF},'SDM configuration-reset primitive differs')
@@ -163,7 +166,26 @@ def _check_fit(atoms, assigned, *, city=False, road=False, opb=False, disc=False
           'out_clk':PLL+'_OUT_CLK_bus'} and
          assigned=={CLK:PLL+'_OUT_CLK_bus[1]',PLL+'~O_LOCK':PLL+'_LOCK_driver'},
          'clock, PLL reset or lock producer differs')
-    if disc:
+    if combined:
+        _lut(atoms[ASYNC],ASYNC,{'datac':'~'+PLL+'~O_LOCK','datad':'~'+CONF},
+             ASYNC+'~combout',lambda locked,conf: bool(conf or not locked))
+        _lut(atoms[RELEASE_INV],RELEASE_INV,{'datae':'~'+F1},RELEASE_INV+'_combout',lambda f: not f)
+        reset = G+'console|i397~0'
+        clone = reset+'_Duplicate'
+        running = '~'+RUN+'~DUPLICATE_q'
+        _lut(atoms[reset],reset,{'dataa':'~'+C1,'datac':running,'datad':'~'+B1,'datae':'~'+F1},
+             reset+'_combout',lambda c,run,b,f: not (c and run and b and f))
+        _lut(atoms[clone],clone,{'dataa':'~'+C1,'datac':'~'+B1,'datad':'~'+RUN+'~q','datae':'~'+F1},
+             clone+'_combout',lambda c,b,run,f: c and b and run and f)
+        wdt = '~'+G+'console|machine|system_cpu|wdt|reset_request'
+        _lut(atoms[POWER],POWER,{'dataa':'~'+C1,'datab':'~'+B1,'datac':'~'+F1,'datad':running,'datae':wdt+'[0]'},
+             POWER+'_combout',lambda c,b,f,run,w: not (c and b and f and run) or w)
+        _lut(atoms[CPU_RESET],CPU_RESET,{'datac':wdt+'[1]','datad':'~'+POWER+'_combout'},
+             CPU_RESET+'_combout',lambda w,power: w or power)
+        mode, params, pins = atoms[RUN]
+        need(atoms[RUN+'~DUPLICATE']==(mode, params, dict(pins,q=RUN+'~DUPLICATE_q')),
+             'different input, reset or mode on the boot-running copy')
+    elif disc:
         _lut(atoms[ASYNC],ASYNC,{'datac':'~'+PLL+'~O_LOCK','datae':'~'+CONF},
              ASYNC+'~combout',lambda locked,conf: bool(conf or not locked))
         _lut(atoms[RELEASE_INV],RELEASE_INV,{'datad':'~'+F1},RELEASE_INV+'_combout',lambda f: not f)
@@ -305,9 +327,10 @@ def _prove_epochs():
     return initial_cases,restart_cases
 
 
-def inspect(project, export_vo=None, *, city=False, road=False, opb=False, disc=False):
+def inspect(project, export_vo=None, *, city=False, road=False, opb=False, disc=False, combined=False):
     """Raise qualified ValueError unless the checked fit proves startup."""
     try:
+        need(not combined or (city and not (road or opb or disc)), 'invalid combined startup placement')
         need(not disc or (city and not (road or opb)), 'invalid disc startup placement')
         need(not road or city, 'road layout requires City profile')
         need(not opb or (city and not road), 'invalid OPB startup placement')
@@ -319,10 +342,14 @@ def inspect(project, export_vo=None, *, city=False, road=False, opb=False, disc=
             from boards.de25nano.dreamcast.wet_pvr_reset import CITY_SOURCES
             for name in ('fes_sh4_bram_system','fes_de25_dreamcast_system'):
                 sources['dreamcast/'+name+'.sv'] = CITY_SOURCES[name]
+        if combined:
+            from boards.de25nano.dreamcast.holly_city import HPS_ONLY_SYSTEM_SHA256
+            sources['dreamcast/de25nano_dreamcast.sv']='bc495b13f4056e1e592b72331d90e03abca4b4be4b5dca1bd7db50d42d4501de'
+            sources['dreamcast/fes_de25_dreamcast_system.sv']=HPS_ONLY_SYSTEM_SHA256
         for name,value in sources.items():
             need(_path_digest(project/name)==value,f'source or generated reset IP differs: {name}')
-        atoms,assigned,digest=_export(export_vo,city=city,road=road,opb=opb,disc=disc)
-        _check_fit(atoms,assigned,city=city,road=road,opb=opb,disc=disc)
+        atoms,assigned,digest=_export(export_vo,city=city,road=road,opb=opb,disc=disc,combined=combined)
+        _check_fit(atoms,assigned,city=city,road=road,opb=opb,disc=disc,combined=combined)
         initial,restart=_prove_epochs()
         return {'policy':POLICY,'reset_edge_before_observation':True,
                 'source_sha256':sources,'export_vo_sha256':digest,

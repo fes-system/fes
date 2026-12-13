@@ -142,6 +142,71 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, "no fitted signoff"):
                 signoff.bindings(directory)
 
+    def test_exact_combined_admission_still_checks_sources_payload_and_hps(self):
+        record, wet, _ = records()
+        raw = record(**wet, lean_telemetry=True, jtag_loader=False)
+        fields = json.loads(raw)
+        routes = signoff.wet_routes_signoff
+        with tempfile.TemporaryDirectory() as d, ExitStack() as stack:
+            payload = Path(d, "core.rbf")
+            payload.write_bytes(b"combined")
+            fit, rbf = sha256(raw).hexdigest(), sha256(payload.read_bytes()).hexdigest()
+            stack.enter_context(patch.object(routes, "COMBINED_RECORD", fit))
+            stack.enter_context(patch.object(routes, "COMBINED_RBF", rbf))
+            compiled = city.fitted_source_hashes(fields["source_inputs"])
+            compiled["dreamcast/" + city.SYSTEM_RTL] = city.HPS_ONLY_SYSTEM_SHA256
+            seal = {"record_sha256": fit, "payload_sha256": rbf, "city_compiled_sha256": compiled,
+                    "proof_policies": {n: h.POLICY for n, h in signoff.wet_review_jobs().items()}}
+            timing = {"package_timing_admission": True,
+                      "async_input_review": {"dreamcast_sidecar_review": {"wet_fit": seal}}}
+
+            def admit():
+                digest = sha256(json.dumps(timing, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                with patch.object(signoff, "COMBINED_TIMING", digest):
+                    return signoff.require_wet_admission(fields, timing, payload, wip=True, live_video=True)
+
+            with self.assertRaisesRegex(ValueError, "missing fitted receipt"):
+                admit()
+            with patch.object(signoff.wet_hps_compat, "verify_payload") as verify:
+                self.assertIs(admit(), True)
+                verify.assert_called_once_with(None, raw, payload)
+                with self.assertRaisesRegex(ValueError, "report or payload"):
+                    signoff.require_wet_admission(fields, timing, payload, wip=True, live_video=True)
+                payload.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "report or payload"):
+                    admit()
+                payload.write_bytes(b"combined")
+                compiled["dreamcast/" + city.SYSTEM_RTL] = city.SYSTEM_SHA256
+                with self.assertRaisesRegex(ValueError, "City Escape fitted sources"):
+                    admit()
+
+    def test_lean_city_with_hps_only_loader(self):
+        record, wet, _ = records()
+        identities = set()
+        for lean in (False, True):
+            for jtag in (False, True):
+                raw = record(**wet, lean_telemetry=lean, jtag_loader=jtag)
+                fields = json.loads(raw)
+                identities.add(managed.build_identity(raw))
+                self.assertEqual(signoff.record_hps_only_loader(fields), not jtag)
+                self.assertEqual(build.LEAN_TELEMETRY_KEY in fields["parameters"], lean)
+                self.assertTrue(signoff.record_audio(fields))
+                if lean != (not jtag):
+                    with self.assertRaisesRegex(ValueError, "no fitted"):
+                        signoff.combined_area_record(fields)
+                else:
+                    self.assertEqual(signoff.combined_area_record(fields), lean)
+                if lean and not jtag:
+                    expected = city.board_source_hashes(fields["source_inputs"], hps_only_loader=True)
+                    self.assertEqual(expected[city.SYSTEM_RTL],
+                                     city.HPS_ONLY_SYSTEM_SHA256)
+                    modified = dict(fields["parameters"], **{build.LEAN_TELEMETRY_KEY: "unknown"})
+                    with self.assertRaisesRegex(ValueError, "no fitted"):
+                        signoff.combined_area_record(dict(fields, parameters=modified))
+                    with self.assertRaisesRegex(ValueError, "HPS-only loader variant has no fitted signoff"):
+                        managed.package_manifest(raw, None, wip=True, live_video=True)
+        self.assertEqual(len(identities), 4)
+
     def test_fit_stops_before_the_fitted_reviews_and_package(self):
         args = managed.parse_args(["build", *OPTS, *WET, "--holly-city", "--city-preserve-ta-reset", FLAG])
         record = b'{"parameters":{},"source_inputs":{}}'
