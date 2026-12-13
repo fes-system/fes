@@ -266,6 +266,10 @@ int main(void) {
                     raise ValueError("invalid receipt sd_shared")
             self.assertTrue(hasattr(entry_build, "main"))
 
+        prep_text = (FW / "prepare_nano_owned.py").read_text()
+        self.assertIn("if cold_profile.get('sd_shared'):", prep_text)
+        self.assertIn("TF_CFLAGS += -DFES_NANO_SD_SHARED=1", prep_text)
+
 
 if __name__ == "__main__":
     unittest.main()

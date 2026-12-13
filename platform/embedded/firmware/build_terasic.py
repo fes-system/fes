@@ -281,6 +281,9 @@ def main():
         want_shared_sd_line = '#define FES_NANO_SD_SHARED ' + str(int(want_shared_sd)) + '\n'
         if want_shared_sd_line not in header_text:
             raise ValueError('BL31 header is missing expected FES_NANO_SD_SHARED selection')
+        mk_text = (source / prepare_nano_owned.MAKEFILE).read_text()
+        if ('TF_CFLAGS += -DFES_NANO_SD_SHARED=1\n' in mk_text) != want_shared_sd:
+            raise ValueError('BL31 platform.mk is missing expected FES_NANO_SD_SHARED TF_CFLAGS selection')
         want_workers = bool(cold_profile.get('worker_cpus', False))
         want_workers_line = '#define FES_NANO_WORKER_CPUS ' + str(int(want_workers)) + '\n'
         if want_workers_line not in header_text:
