@@ -31,9 +31,11 @@ class ClktestBuildTests(unittest.TestCase):
         plls = spec.verify_pll_ips(
             display,
             sources[spec.BOARD + 'clktest/clktest_pll1.ip'],
+            sources[spec.BOARD + 'clktest/clktest_pll_casc1.ip'],
             sources[spec.BOARD + 'clktest/clktest_pll2.ip'],
         )
         self.assertEqual(plls['pll1']['gui_en_hvio_reconf'], 'true')
+        self.assertEqual(plls['pll_casc1']['gui_enable_upstream_out_clk'], 'true')
         self.assertEqual(plls['pll2']['gui_enable_permit_cal'], 'true')
 
     def test_video_text_uses_only_ram_font_glyphs(self):
@@ -48,6 +50,7 @@ class ClktestBuildTests(unittest.TestCase):
         sdc = (HERE / 'clktest-clocks.sdc').read_text()
         self.assertNotIn('set_clock_groups', sdc)
         self.assertIn('fes_clktest_pll|pll1|clktest_pll1|tennm_ph2_iopll~pll_ctrl_reg', sdc)
+        self.assertIn('fes_clktest_pll|pll_casc1|clktest_pll_casc1|tennm_ph2_iopll~pll_ctrl_reg', sdc)
         self.assertIn('fes_clktest_pll|pll2|clktest_pll2|tennm_ph2_iopll~pll_ctrl_reg', sdc)
 
 

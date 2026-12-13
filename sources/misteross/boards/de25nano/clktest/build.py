@@ -113,6 +113,7 @@ def capture(revision=None):
         BOARD + "clktest/fes_de25_clktest_standard_hw.tcl",
         BOARD + "clktest/clktest-clocks.sdc",
         BOARD + "clktest/clktest_pll1.ip",
+        BOARD + "clktest/clktest_pll_casc1.ip",
         BOARD + "clktest/clktest_pll2.ip",
         BOARD + "shared-rtl/fes_menu_reader.v",
         BOARD + "display/build.py",
@@ -143,15 +144,16 @@ def component_files(sources):
     return files, derived, display
 
 
-def verify_pll_ips(display, pll1_data, pll2_data):
+def verify_pll_ips(display, pll1_data, pll_casc1_data, pll2_data):
     p1 = display.pll_parameters(pll1_data)
+    pc1 = display.pll_parameters(pll_casc1_data)
     p2 = display.pll_parameters(pll2_data)
     exp1 = {
         "system_info_device_component": "A5EB013BB23BE4SCS",
         "gui_reference_clock_frequency": "50.0",
         "gui_use_locked": "true",
         "gui_en_hvio_reconf": "true",
-        "gui_enable_upstream_out_clk": "true",
+        "gui_enable_upstream_out_clk": "false",
         "gui_number_of_clocks": "4",
         "gui_divide_factor_n": "5",
         "gui_multiply_factor": "102",
@@ -159,6 +161,17 @@ def verify_pll_ips(display, pll1_data, pll2_data):
         "gui_divide_factor_c1": "83",
         "gui_divide_factor_c2": "5",
         "gui_divide_factor_c3": "83",
+    }
+    exp_casc1 = {
+        "system_info_device_component": "A5EB013BB23BE4SCS",
+        "gui_reference_clock_frequency": "50.0",
+        "gui_use_locked": "true",
+        "gui_en_hvio_reconf": "false",
+        "gui_enable_upstream_out_clk": "true",
+        "gui_number_of_clocks": "1",
+        "gui_divide_factor_n": "5",
+        "gui_multiply_factor": "102",
+        "gui_divide_factor_c0": "5",
     }
     exp2 = {
         "system_info_device_component": "A5EB013BB23BE4SCS",
@@ -172,9 +185,11 @@ def verify_pll_ips(display, pll1_data, pll2_data):
     }
     if any(p1.get(k) != v for k, v in exp1.items()):
         raise ValueError("clktest_pll1 IP contract changed")
+    if any(pc1.get(k) != v for k, v in exp_casc1.items()):
+        raise ValueError("clktest_pll_casc1 IP contract changed")
     if any(p2.get(k) != v for k, v in exp2.items()):
         raise ValueError("clktest_pll2 IP contract changed")
-    return {"pll1": p1, "pll2": p2}
+    return {"pll1": p1, "pll_casc1": pc1, "pll2": p2}
 
 
 TOP_BEFORE = "qsys_top soc_inst ("
@@ -185,7 +200,7 @@ wire clktest_base_clk, clktest_cascade_clk, clktest_dps_clk;
 wire clktest_cascade_locked, clktest_hvio_init_done, clktest_dps_overrun;
 wire clktest_dps_step_toggle, clktest_dps_enable;
 fes_de25_clktest_pll_wrap fes_clktest_pll (
-  .refclk(CLOCK1_50), .rst_n(top_reset_n), .dps_enable(clktest_dps_enable),
+  .refclk(CLOCK1_50), .casc_refclk(CLOCK0_50), .rst_n(top_reset_n), .dps_enable(clktest_dps_enable),
   .machine_clk(machine_clk), .machine_audio_clk(machine_audio_clk),
   .machine_pll_locked(machine_pll_locked),
   .base_clk(clktest_base_clk), .cascade_clk(clktest_cascade_clk), .dps_clk(clktest_dps_clk),
@@ -222,6 +237,7 @@ def prepare(archive, output, revision=None):
     pll_info = verify_pll_ips(
         display,
         sources[BOARD + "clktest/clktest_pll1.ip"],
+        sources[BOARD + "clktest/clktest_pll_casc1.ip"],
         sources[BOARD + "clktest/clktest_pll2.ip"],
     )
     build_id = sha(json.dumps(
@@ -244,6 +260,7 @@ def prepare(archive, output, revision=None):
     for path in TOP_WRAP_VERILOG:
         (local / Path(path).name).write_bytes(sources[path])
     (local / "clktest_pll1.ip").write_bytes(sources[BOARD + "clktest/clktest_pll1.ip"])
+    (local / "clktest_pll_casc1.ip").write_bytes(sources[BOARD + "clktest/clktest_pll_casc1.ip"])
     (local / "clktest_pll2.ip").write_bytes(sources[BOARD + "clktest/clktest_pll2.ip"])
     (local / "clktest-clocks.sdc").write_bytes(sources[BOARD + "clktest/clktest-clocks.sdc"])
     (local / "fes_de25_scanout_hw.tcl").unlink()
@@ -301,6 +318,7 @@ def prepare(archive, output, revision=None):
         qsf_path.read_text(),
         "set_global_assignment -name SDC_FILE fes_mailbox/clocks.sdc\n",
         "set_global_assignment -name IP_FILE fes_mailbox/clktest_pll1.ip\n"
+        "set_global_assignment -name IP_FILE fes_mailbox/clktest_pll_casc1.ip\n"
         "set_global_assignment -name IP_FILE fes_mailbox/clktest_pll2.ip\n"
         "set_global_assignment -name SDC_FILE fes_mailbox/clktest-clocks.sdc\n",
     )

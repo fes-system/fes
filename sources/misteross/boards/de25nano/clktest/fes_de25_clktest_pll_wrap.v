@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Board-top wrapper for DE25-Nano clocktest dual fractional-clock synthesis:
-// - clktest_pll1 (CLOCK1_50 = 50 MHz, N=5, M=102, VCO=1020 MHz, HVIO reconfig):
+// - clktest_pll1 (HVIO_IOPLL on CLOCK1_50 = 50 MHz, N=5, M=102, VCO=1020 MHz, HVIO reconfig):
 //     outclk_0 (C0=20): 51.000000 MHz (machine_clk + core_avl_clk)
 //     outclk_1 (C1=83): 12.289157 MHz (unpulled +94.13 ppm baseline + audio master)
-//     outclk_2 (C2=5): 204.000000 MHz (intermediate cascade clock)
 //     outclk_3 (C3=83): 12.289157 MHz pulled to 12.288000 MHz via HVIO DPS (5/332)
-// - clktest_pll2 (refclk=204 MHz, N=17, M=128, VCO=1536 MHz, permit_cal):
-//     outclk_0 (C0=125): 12.288000 MHz (0.0000 ppm cascaded integer IOPLL output)
+// - clktest_pll_casc1 -> clktest_pll2 (IOPLL_X63_* CAN_CASCADE spine IOPLLs on CLOCK0_50 = 50 MHz):
+//     pll_casc1 (N=5, M=102, VCO=1020 MHz, C0=5): 204.000000 MHz intermediate cascade
+//     pll2 (N=17, M=128, VCO=1536 MHz, C0=125, permit_cal=casc1_locked): 12.288000 MHz (0.0000 ppm)
 module fes_de25_clktest_pll_wrap #(
     parameter integer C_DIV              = 83,
     parameter integer COUNTER_INDEX      = 3,
@@ -17,6 +17,7 @@ module fes_de25_clktest_pll_wrap #(
     parameter         STEP_UPDN          = 1'b0
 ) (
     input  wire refclk,
+    input  wire casc_refclk,
     input  wire rst_n,
     input  wire dps_enable,
     output wire machine_clk,
@@ -30,8 +31,8 @@ module fes_de25_clktest_pll_wrap #(
     output reg  dps_overrun_reg = 1'b0,
     output reg  dps_step_toggle = 1'b0
 );
-    wire pll1_rst, pll2_rst;
-    wire pll1_locked, pll2_locked, cascade_locked;
+    wire casc1_rst, pll2_rst;
+    wire pll1_locked, casc1_locked, pll2_locked, cascade_locked;
     wire mid_clk;
 
     wire [8:0] avl_address;
@@ -40,7 +41,7 @@ module fes_de25_clktest_pll_wrap #(
 
     clktest_pll1 pll1 (
         .refclk             (refclk),
-        .rst                (pll1_rst),
+        .rst                (!rst_n),
         .locked             (pll1_locked),
         .core_avl_address   (avl_address),
         .core_avl_clk       (machine_clk),
@@ -50,22 +51,29 @@ module fes_de25_clktest_pll_wrap #(
         .core_avl_writedata (avl_writedata),
         .outclk_0           (machine_clk),
         .outclk_1           (base_clk),
-        .outclk_2           (mid_clk),
+        .outclk_2           (),
         .outclk_3           (dps_clk)
     );
 
     assign machine_audio_clk  = base_clk;
     assign machine_pll_locked = pll1_locked;
 
+    clktest_pll_casc1 pll_casc1 (
+        .refclk   (casc_refclk),
+        .rst      (casc1_rst),
+        .locked   (casc1_locked),
+        .outclk_0 (mid_clk)
+    );
+
     fes_clock_cascade_ctrl #(
         .LOCK_SETTLE_CYCLES(LOCK_SETTLE_CYCLES),
         .CAL_SETTLE_CYCLES (CAL_SETTLE_CYCLES)
     ) cascade_ctrl (
-        .ref_clk         (refclk),
+        .ref_clk         (casc_refclk),
         .rst_n           (rst_n),
-        .pll1_locked     (pll1_locked),
+        .pll1_locked     (casc1_locked),
         .pll2_locked     (pll2_locked),
-        .pll1_rst        (pll1_rst),
+        .pll1_rst        (casc1_rst),
         .pll2_permit_cal (),
         .pll2_rst        (pll2_rst),
         .cascade_locked  (cascade_locked),
@@ -74,11 +82,11 @@ module fes_de25_clktest_pll_wrap #(
 
     // Agilex 5 (tennm_ph2_iopll, Error 20181) requires downstream .permit_cal
     // to connect structurally to upstream .locked with no intervening logic;
-    // cascade_ctrl continues to hold pll2_rst until pll1_locked settles.
+    // cascade_ctrl continues to hold pll2_rst until casc1_locked settles.
     clktest_pll2 pll2 (
         .refclk     (mid_clk),
         .rst        (pll2_rst),
-        .permit_cal (pll1_locked),
+        .permit_cal (casc1_locked),
         .locked     (pll2_locked),
         .outclk_0   (cascade_clk)
     );
@@ -137,7 +145,7 @@ module fes_de25_clktest_pll_wrap #(
     );
 
     // Explicit registered CDC launch sources for clk_sys observers.
-    always @(posedge refclk)
+    always @(posedge casc_refclk)
         cascade_locked_reg <= cascade_locked;
 
     always @(posedge machine_clk or negedge dps_rst_n) begin

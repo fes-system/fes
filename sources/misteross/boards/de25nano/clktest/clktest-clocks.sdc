@@ -129,7 +129,7 @@ foreach {label launch_pat head_sub next_sub} {
     set_false_path -from $launch -to $first_d
 }
 foreach {label launch_pat head_pat next_pat} {
-    casc_ctrl_lock1 {fes_clktest_pll|pll1|clktest_pll1|tennm_ph2_iopll~pll_ctrl_reg}
+    casc_ctrl_lock1 {fes_clktest_pll|pll_casc1|clktest_pll_casc1|tennm_ph2_iopll~pll_ctrl_reg}
         {fes_clktest_pll|cascade_ctrl|pll1_lock_sync[0]} {fes_clktest_pll|cascade_ctrl|pll1_lock_sync[1]}
     casc_ctrl_lock2 {fes_clktest_pll|pll2|clktest_pll2|tennm_ph2_iopll~pll_ctrl_reg}
         {fes_clktest_pll|cascade_ctrl|pll2_lock_sync[0]} {fes_clktest_pll|cascade_ctrl|pll2_lock_sync[1]}
