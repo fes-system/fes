@@ -184,6 +184,27 @@ static uint32_t crc32(const uint32_t *words, size_t count)
     return ~crc;
 }
 
+struct source_clock_spec {
+    const char *name;
+    uint32_t ns_numerator;
+    uint32_t ns_denominator;
+};
+
+static const struct source_clock_spec *find_source_clock(const char *name)
+{
+    static const struct source_clock_spec clocks[] = {
+        {"de10", 3125, 192},
+        {"de25-486sx", 390, 47},
+        {"de25-486dx", 420, 47},
+        {"de25-pcp5", 765, 47},
+    };
+    for (size_t i = 0; i < sizeof(clocks) / sizeof(clocks[0]); ++i) {
+        if (!strcmp(clocks[i].name, name))
+            return &clocks[i];
+    }
+    return NULL;
+}
+
 static uint64_t now_ns(void)
 {
     struct timespec value;
@@ -1325,7 +1346,8 @@ int main(int argc, char **argv)
     struct video_layout layout = {.width = MAX_WIDTH, .height = MAX_HEIGHT, .queue_frames = VIDEO_QUEUE};
     bool capture_rt = false;
     unsigned seconds = 10, fps = 75;
-    const char *ticket = NULL, *capture_id = NULL;
+    const char *ticket = NULL, *capture_id = NULL, *clock_name = NULL;
+    const struct source_clock_spec *clock_spec = NULL;
     const char *path = "/dev/mem";
     off_t offset = window_base;
     for (int i = 1; i < argc; ++i) {
@@ -1391,6 +1413,13 @@ int main(int argc, char **argv)
                 seconds = 0;
                 break;
             }
+        } else if (!strcmp(argv[i], "--source-clock") && !clock_name && i + 1 < argc) {
+            clock_name = argv[++i];
+            clock_spec = find_source_clock(clock_name);
+            if (!clock_spec) {
+                seconds = 0;
+                break;
+            }
         } else if (!strcmp(argv[i], "--memory-file") && i + 1 < argc) {
             path = argv[++i];
             offset = 0;
@@ -1402,7 +1431,8 @@ int main(int argc, char **argv)
     const bool de25 = de25_fd >= 0;
     if (!seconds || !fps || !layout.width || !layout.height || !layout.queue_frames || (capture_rt && capture_cpu < 0) ||
         (de25 && (!offset || mode != VIDEO_UNCACHED || !with_audio || !strict ||
-                  !layout.fixed || layout.width != 320 || layout.height != 400)) ||
+                  !layout.fixed || layout.width != 320 || layout.height != 400 ||
+                  (clock_name && !strcmp(clock_name, "de10")))) ||
         (capture_id && (strlen(capture_id) != 64 || strspn(capture_id, "0123456789abcdef") != 64)) ||
         (ticket && (!destination.sin_port || !strict || !with_audio ||
                     strlen(ticket) != 64 || strspn(ticket, "0123456789abcdef") != 64)) ||
@@ -1415,6 +1445,7 @@ int main(int argc, char **argv)
               "       [--split-cpus CAPTURE_CPU SENDER_CPU [--capture-rt]]\n"
               "       [--video-size WIDTH HEIGHT] [--queue-frames 1..128]\n"
               "       [--persistent-video nc|cached | --cached-video | --memory-file HOST_FIXTURE]\n"
+              "       [--source-clock de10|de25-486sx|de25-486dx|de25-pcp5]\n"
               "       [--de25-window-fd FD] (managed 320x400 strict A/V only)\n", stderr);
         return 2;
     }
@@ -1438,10 +1469,15 @@ int main(int argc, char **argv)
         fd = de25_fd;
         offset = WINDOW_OFFSET;
         audio_offset = DE25_AUDIO_OFFSET;
-        // The 486SX clock is 4,700,000,000/39 Hz, not rounded PLL MHz.
-        ns_numerator = 390;
-        ns_denominator = 47;
+        // DE25 models use exact VCO/C0 PLL clocks rather than rounded MHz.
+        const struct source_clock_spec *de25_clock = clock_spec ? clock_spec : find_source_clock("de25-486sx");
+        ns_numerator = de25_clock->ns_numerator;
+        ns_denominator = de25_clock->ns_denominator;
     } else {
+        if (clock_spec) {
+            ns_numerator = clock_spec->ns_numerator;
+            ns_denominator = clock_spec->ns_denominator;
+        }
         fd = open(path, O_RDONLY | O_SYNC | O_CLOEXEC);
         if (fd < 0) {
             perror(path);

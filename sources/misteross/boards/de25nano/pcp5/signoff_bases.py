@@ -80,41 +80,28 @@ def _clocks():
     return module
 
 
-# A high-clock package carries the video-to-machine crossings in dual-clock
-# M20K mailboxes (video_mailboxes.py; Deano, 11 Dec 2026, "Yes, replace it").
+# A high-clock package carries the display reply across in a dual-clock M20K
+# mailbox (video_mailboxes.py; Deano, 11 Dec 2026, "Yes, replace it"). The
+# presenter's fetch and status-count mailboxes went with the presenter (#201).
 CLOCKS = _clocks()
 MAILBOXES = CLOCKS.video_mailboxes(CLOCKS.PACKAGE_PROFILE)
-PC386_FETCH = next(basis for basis in PC386.BASES if basis['name'] == 'presenter-fetch')
-MAILBOX_FETCH_TEXT = (
-    'Pixel to machine, mailbox packages (fes.pcp5 high-clock profiles): the fetch window {epoch, width, '
-    'height, request limit, shown buffer} crosses in machine_presenter_fetch_payload, a 2 x 34 simple '
-    'dual-port M20K written on the pixel clock and read on the machine clock (video_mailboxes.py). The '
-    'pixel side writes the window into the slot named by the new toggle value on the edge that flips the '
-    'toggle, and publishes at most once every eight pixel clocks (fetch_publish_gap), so a slot is '
-    'rewritten only two publications later. The toggle crosses the three-stage machine synchroniser '
-    '(machine_presenter_request_sync); the machine side reads slot request_sync[1] only when stages 2 and '
-    '1 differ, and loads the registers the fetch constraint names from the read data the clock after. '
-    'pc386\'s 35 fabric rows (machine_presenter_epoch/width/height/request_limit/'
-    'shown_buffer into machine_presenter_f_epoch/f_new_epoch/f_width/f_height/f_limit and '
-    'machine_present_buffer: 3, 10, 10, 10 and 2 rows) no longer exist, so this basis admits none: any '
-    'fabric fetch row is again a finding. The compiled SDC must still carry the fetch constraint, and the '
-    'producer\'s fit gate requires the mailbox placed as a dual-clock M20K (build.py, '
-    'video_mailboxes.fit_evidence).')
-MAILBOX_FETCH = dict(PC386_FETCH, name='presenter-fetch-mailbox', count=0, qualifier=MAILBOX_FETCH_TEXT)
 MAILBOX_REPLY_RAM = advisory('FLP-10000', 'pcp5-display-reply-mailbox', 3, E + re.escape(
     'display|crossing|reply_payload|data_store|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM'),
     'Area advisory, mailbox packages: the display reply mailbox (reply_payload, 2 x 17, a dual-clock M20K '
     'by construction; video_mailboxes.derive_display_reply) is a small logical RAM alone in a physical '
-    'M20K. The pixel_counts and presenter fetch mailboxes are system| RAMs under pc386\'s small-rams basis. '
-    'Area is bounded by the fit\'s resource report, not by this rule.')
+    'M20K. Area is bounded by the fit\'s resource report, not by this rule.')
+P5_BASES = ((MAILBOX_REPLY_RAM,) if MAILBOXES else ()) + (P5_HIERARCHY_TENSION, X87_ADDER_PIPELINE)
+BASES = (*PC386.BASES, *P5_BASES)
+BASES_NO_PRESENTER = (*PC386.BASES_NO_PRESENTER, *P5_BASES)
 
 
-def table_bases(mailboxes):
-    """pc386's bases and the P5's advisories; a mailbox package's fetch basis and reply RAM replace pc386's fetch."""
-    if not mailboxes:
-        return (*PC386.BASES, P5_HIERARCHY_TENSION, X87_ADDER_PIPELINE)
-    return (*(MAILBOX_FETCH if basis is PC386_FETCH else basis for basis in PC386.BASES),
-            MAILBOX_REPLY_RAM, P5_HIERARCHY_TENSION, X87_ADDER_PIPELINE)
+def toggle_assignment(record: dict) -> tuple[str, ...]:
+    """Return the SDC toggle assignment list for this build record."""
+    return PC386.toggle_assignment(record)
 
 
-BASES = table_bases(MAILBOXES)
+def select_bases(record: dict) -> tuple[dict, ...]:
+    """Return the timing signoff basis table matching this build record."""
+    if record.get('parameters', {}).get('presenter_removed'):
+        return BASES_NO_PRESENTER
+    return BASES

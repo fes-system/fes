@@ -77,6 +77,57 @@ func TestNativeRecordingRequiresRetainedPlayAndOriginalGrant(t *testing.T) {
 	if err != nil || source != (RecordingSource{Address: "127.0.0.1", SourceClock: "de10"}) {
 		t.Fatalf("admit: %+v, %v", source, err)
 	}
+	// Verify DE25 CaptureSourceClock propagates cleanly and rejects invalid clocks.
+	for _, tc := range []struct {
+		name, clock string
+		wantErr     bool
+	}{
+		{name: "486dx", clock: "de25-486dx"},
+		{name: "pcp5", clock: "de25-pcp5"},
+		{name: "invalid", clock: "de25-bad", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			active := protocol.CorePackageStatus{PackageID: b.PackageID, CoreID: "fes.pc386", Generation: 9,
+				ProgrammingProfile: "de25-linux-computer-v1", CaptureSourceClock: tc.clock,
+				ABI:              protocol.RuntimeContract{ID: "fes.computer", Major: 1, Minor: 1},
+				ActiveInterfaces: []protocol.RuntimeInterface{{ID: "fes.capture.pc386-native", Major: 1}}}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/v1/status" {
+					json.NewEncoder(w).Encode(protocol.Status{State: protocol.StateActive, CorePackage: &active})
+					return
+				}
+				if r.URL.Path == "/v1/kit/claim" {
+					fmt.Fprint(w, `{"status":{"state":"held","generation":"lease-b","expires_in_ms":60000},"token":"grant-b"}`)
+					return
+				}
+				fmt.Fprint(w, `{"state":"free"}`)
+			}))
+			defer srv.Close()
+			srvURL, _ := url.Parse(srv.URL)
+			l := targetclient.NewKitLease(srvURL, "bearer", srv.Client(), "host", "game")
+			defer l.Close(ctx)
+			c := targetclient.NewClient(srvURL, "bearer", srv.Client()).WithKitLease(l)
+			svc := newTestService(&fakeServiceCatalog{}, &fakeServicePreparer{}, c)
+			svc.targets = []TargetConfig{{Name: b.Target, Enabled: true, TargetID: b.TargetID, Address: srv.URL}}
+			svc.targetClients[b.Target] = c
+			svc.plays[b.Target] = targetPlay{execution: ExecutionFPGANative, gameID: "game", packageID: b.PackageID, packageGeneration: 9}
+			req, _ := http.NewRequest("POST", srv.URL+"/v1/launch", nil)
+			if err := l.Authorize(req, true); err != nil {
+				t.Fatal(err)
+			}
+			got, _, gotErr := svc.NativeRecordingTarget(ctx, b)
+			if tc.wantErr {
+				if gotErr == nil {
+					t.Fatal("accepted invalid capture_source_clock")
+				}
+				return
+			}
+			if gotErr != nil || got.SourceClock != tc.clock {
+				t.Fatalf("got=%+v err=%v want=%q", got, gotErr, tc.clock)
+			}
+		})
+	}
 	req := protocol.NativeCaptureRequest{Action: "status", CaptureID: strings.Repeat("b", 64), PackageID: b.PackageID, CoreGeneration: 9}
 	if _, err = control(ctx, req); err != nil {
 		t.Fatal(err)

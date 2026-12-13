@@ -6,7 +6,7 @@ The board is fit_boot.py's lean AT motherboard: the standard DE25 pc386 board
 the P5 (cores/fes-pcp5), EMS and the floppy controller stubbed (lean.py), at
 the package's machine clock (clocks.PACKAGE_PROFILE: C0 = 48, 65.277778 MHz,
 with the high-clock RTL). Everything else
-is pc386's: the HPS DDR window, presenter, firmware, response FIFO storage,
+is pc386's: the HPS DDR window, native capture, firmware, response FIFO storage,
 SDC and synchronizer assignments, staged by the same derivations. The
 producer (producers/build_pcp5_package.py) builds this module's one model.
 
@@ -49,11 +49,11 @@ ASSIGNMENTS = pc.ASSIGNMENTS
 REPORT_ASSIGNMENTS = (("DESIGN_ASSISTANT_MAX_VIOLATIONS_PER_RULE", "100000"),)
 CLASSIFICATION = "de25-lean-at-executable-pcp5-package"
 SIGNOFF_POLICY = "de25-pc386-reviewed-signoff-findings-v1"
-# A high-clock package carries the video-to-machine crossings in hard-RAM
-# mailboxes (video_mailboxes.py), as its diagnostic fits do.
+# A high-clock package carries the display reply crossing in a hard-RAM
+# mailbox (video_mailboxes.py), as its diagnostic fits do.
 MAILBOXES = clocks.video_mailboxes(PROFILE)
 MAILBOX_SOURCE = pc.BOARD + "pcp5/video_mailboxes.py"
-MAILBOX_FILES = ("video_mailboxes.py", "pcp5_status_snapshot.sv", "pcp5_cdc_ram.sv") if MAILBOXES else ()
+MAILBOX_FILES = ("video_mailboxes.py", "pcp5_cdc_ram.sv") if MAILBOXES else ()
 LOCAL_FILES = ("build.py", "signoff_bases.py", "clocks.py", "fit_boot.py", "fit_shell.py", "lean.py",
                CLOCK["pll_ip"], *MAILBOX_FILES)
 # Every file the P5 CPU and its connection can read (fit_boot.select_boot).
@@ -100,17 +100,18 @@ load = pc.load
 
 def record_parameters(root, model=None):
     """A producer record's machine parameters: pc386's AT motherboard ones at the package clock,
-    the P5 CPU and its x87, and the reviewed signoff policy."""
+    the P5 CPU and its x87, native capture with presenter removed, and the reviewed signoff policy."""
     root = Path(root)
     selected(model)
-    derive = pc.load(root / pc.DERIVE.removeprefix(pc.MISTEROSS), "de25_pcp5_record_derive")
+    with clocks.select(pc, PROFILE):
+        capture = pc.capture_parameters(AT_MODEL)
     return {"front_end": "yosys-seal-netlist", "guest_rates": json.dumps(guest_rates(model), sort_keys=True),
             "i486": pc.I486, "vbe": pc.VBE,
             "firmware": json.dumps({**pc.sealer.firmware_digests(root), "rom_hex": pc.sealer.pinned_rom_digest(root)},
                                    sort_keys=True),
             "cpu": "pcp5_at_cpu", "x87_present": True, "at_model": AT_MODEL, "lean_motherboard": True,
             "clock_profile": PROFILE, "pll_ip_sha256": CLOCK["pll_ip_sha256"],
-            "loaded_rearm_cycles": derive.LOADED_REARM_CYCLES,
+            "presenter_removed": True, "native_capture": json.dumps(capture, sort_keys=True),
             "signoff_findings_review_policy": SIGNOFF_POLICY}
 
 
@@ -142,7 +143,7 @@ def component_files(sources, model=None):
     def netlist(*arguments):
         return fit_boot.boot_netlist(*arguments, connect=boot["connect"], bus=boot["bus"], core=core,
                                      lean_configure=boot["lean_configure"], elaborate=elaborate,
-                                     derivations=derivations, mailboxes=mailboxes)
+                                     derivations=derivations)
 
     with clocks.select(pc, PROFILE), patch.object(pc, "machine_netlist", netlist):
         files, derived = pc.component_files(sources, AT_MODEL)
@@ -216,11 +217,11 @@ class Board:
             artifact = self.delegate.compile_board(spec, output, scanout, hps, display, tool)
             self.registered.verify_response_fifo_storage(output)
             if MAILBOXES:
-                # The fit placed each mailbox, the display reply's among them, as a dual-clock M20K.
+                # The fit placed the display reply mailbox as a dual-clock M20K.
                 mailboxes = pc.load(HERE / "video_mailboxes.py", "de25_pcp5_video_mailboxes")
                 report = (directory / "project/output_files/golden_top.fit.rpt").read_text(errors="replace")
                 try:
-                    fitted = mailboxes.fit_evidence(report, display_reply=True)
+                    fitted = mailboxes.fit_evidence(report)
                 except ValueError as error:
                     raise machine_findings.BuildError(str(error)) from error
                 print("DE25 pcp5 video mailboxes fitted: " + json.dumps(fitted, sort_keys=True), flush=True)

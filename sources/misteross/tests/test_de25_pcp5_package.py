@@ -59,19 +59,17 @@ class Pcp5SignoffTableTests(unittest.TestCase):
                 tension(S + RETIMED, '(77, 21)')]
 
     def test_bases_extend_pc386_and_bind_the_p5_hierarchy(self):
-        # Bring-up keeps pc386's bases exactly. A mailbox package replaces only pc386's 35-row fabric fetch
-        # basis, with one that admits no row but keeps its match and constraint, and adds the reply RAM.
-        self.assertEqual(TABLE.table_bases(False)[:len(PC386.BASES)], PC386.BASES)
-        self.assertEqual(TABLE.BASES, TABLE.table_bases(TABLE.MAILBOXES))
+        # The P5 keeps pc386's bases in order and appends its own: the display reply RAM
+        # (mailbox packages) and the P5 advisories. The no-presenter table drops pc386's
+        # presenter bases and nothing else, and every package selects it (#201).
         self.assertTrue(TABLE.MAILBOXES)
-        mailbox = TABLE.table_bases(True)
-        self.assertEqual([b for b in mailbox[:len(PC386.BASES)] if b not in PC386.BASES], [TABLE.MAILBOX_FETCH])
-        self.assertEqual([b['name'] for b in PC386.BASES if b not in mailbox], ['presenter-fetch'])
-        fetch = TABLE.PC386_FETCH
-        self.assertEqual((fetch['count'], TABLE.MAILBOX_FETCH['count']), (35, 0))
-        self.assertEqual({k: v for k, v in TABLE.MAILBOX_FETCH.items() if k not in ('name', 'count', 'qualifier')},
-                         {k: v for k, v in fetch.items() if k not in ('name', 'count', 'qualifier')})
-        self.assertIn(TABLE.MAILBOX_REPLY_RAM, mailbox)
+        self.assertEqual(TABLE.BASES[:len(PC386.BASES)], PC386.BASES)
+        self.assertEqual(TABLE.BASES[len(PC386.BASES):],
+                         (TABLE.MAILBOX_REPLY_RAM, TABLE.P5_HIERARCHY_TENSION, TABLE.X87_ADDER_PIPELINE))
+        self.assertEqual(TABLE.BASES_NO_PRESENTER,
+                         (*PC386.BASES_NO_PRESENTER, *TABLE.BASES[len(PC386.BASES):]))
+        self.assertIs(TABLE.select_bases({'parameters': {'presenter_removed': True}}), TABLE.BASES_NO_PRESENTER)
+        self.assertFalse({b['name'] for b in TABLE.BASES_NO_PRESENTER} & PC386.PRESENTER_BASIS_NAMES)
         self.assertEqual(TABLE.SOURCES, PC386.SOURCES)
         self.assertEqual(TABLE.TOGGLE_ASSIGNMENT, PC386.TOGGLE_ASSIGNMENT)
         [entry] = mf.review(report({'TMC-20602': (TENSION, self.rows())}), '', TABLE.BASES)
@@ -173,6 +171,7 @@ class Pcp5ProducerTests(unittest.TestCase):
         self.assertEqual(pcp5.SEED, 9)
         self.assertNotIn(('fes.media.pc-floppy', 1, 0), pcp5.MACHINE.interfaces)
         self.assertIn(('fes.fabric.de25-ata-paged', 1, 0), pcp5.MACHINE.interfaces)
+        self.assertIn(('fes.capture.pc386-native', 1, 0, False), pcp5.MACHINE.interfaces)
 
     def test_spec_captures_every_p5_input_at_the_package_clock(self):
         spec = pcp5.MACHINE.spec(ROOT)
@@ -194,9 +193,10 @@ class Pcp5ProducerTests(unittest.TestCase):
         # The package clock is above the bring-up RTL's and needs the high-clock RTL.
         self.assertEqual(spec.MODELS, {'pcp5': 'PCP5_HIGH_CLOCK'})
         self.assertIs(spec.clocks.MODEL_CLOCKS['pcp5'], spec.clocks.PRIVATE_PROFILES[spec.PROFILE])
-        # A high-clock package carries the video crossings in hard-RAM mailboxes, and seals their inputs.
+        # A high-clock package carries the display reply in a hard-RAM mailbox, and seals its inputs.
         self.assertTrue(spec.MAILBOXES)
-        for name in ('video_mailboxes.py', 'pcp5_status_snapshot.sv', 'pcp5_cdc_ram.sv'):
+        self.assertNotIn('sources/misteross/boards/de25nano/pcp5/pcp5_status_snapshot.sv', spec.SOURCES)
+        for name in ('video_mailboxes.py', 'pcp5_cdc_ram.sv'):
             with self.subTest(name=name):
                 self.assertIn('sources/misteross/boards/de25nano/pcp5/' + name, spec.SOURCES)
         self.assertIn('sources/misteross/cores/fes-common/rtl/fes_display_cdc.v', spec.SOURCES)
@@ -224,12 +224,32 @@ class Pcp5ProducerTests(unittest.TestCase):
 
     def test_record_selects_the_reviewed_policy(self):
         spec = pcp5.MACHINE.spec(ROOT)
+        self.assertEqual(spec.ASSIGNMENTS, (('AUTO_CLOCK_ENABLE_RECOGNITION', 'OFF', 'system|cpu_q16'),))
         parameters = spec.record_parameters(ROOT, 'pcp5')
         self.assertEqual(parameters['signoff_findings_review_policy'], mf.POLICY)
         self.assertEqual(parameters['clock_profile'], 'c48')
         self.assertEqual(parameters['pll_ip_sha256'], spec.clocks.C48['pll_ip_sha256'])
         self.assertEqual(parameters['cpu'], 'pcp5_at_cpu')
         self.assertTrue(parameters['x87_present'])
+        self.assertTrue(parameters['presenter_removed'])
+        self.assertNotIn('loaded_rearm_cycles', parameters)
+        capture = json.loads(parameters['native_capture'])
+        self.assertEqual(capture['NATIVE_CAPTURE'], 1)
+        clock = spec.model_clock('pcp5')['clock']
+        self.assertEqual(clock * capture['CAPTURE_AUDIO_N'] / capture['CAPTURE_AUDIO_D'], 48000)
+
+    def test_presenter_removed_record_selects_reduced_bases_and_no_toggle_assignment(self):
+        removed = {'parameters': {'core_id': 'fes.pcp5', 'presenter_removed': True}}
+        kept = {'parameters': {'core_id': 'fes.pcp5'}}
+        self.assertEqual(TABLE.toggle_assignment(removed), ())
+        self.assertEqual(TABLE.toggle_assignment(kept), TABLE.TOGGLE_ASSIGNMENT)
+        selected = TABLE.select_bases(removed)
+        self.assertLess(len(selected), len(TABLE.BASES))
+        self.assertTrue(PC386.PRESENTER_BASIS_NAMES.isdisjoint({entry['name'] for entry in selected}))
+        names = {entry['name'] for entry in selected}
+        self.assertIn('pcp5-hierarchy-tension', names)
+        self.assertIn('pcp5-x87-adder-pipeline', names)
+        self.assertEqual(TABLE.select_bases(kept), TABLE.BASES)
 
 
 if __name__ == '__main__':

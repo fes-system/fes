@@ -62,6 +62,88 @@ class Pc386SmokeTests(unittest.TestCase):
         self.assertFalse(smoke.timedemo_visible("969 frames"))
         self.assertIsNone(smoke.timedemo_result("969 frames 116.2 seconds"))
 
+    def test_quake_completion_falls_back_to_psm3_before_cropped_ocr(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.args = SimpleNamespace(console_timing=False, out=Path(tempfile.gettempdir()))
+        run.receipt = {"model": "pcp5"}
+        run.entry = Mock(return_value="bench")
+        run.boot = Mock()
+        run.dos_command = Mock(return_value=4.0)
+        run.command = Mock(return_value=10.0)
+        run.keys = Mock()
+        run.record = Mock()
+        run.stop = Mock()
+        run.sample_quake_audio = Mock(return_value=0)
+        run.record_quake_arm = Mock()
+        observed = {}
+
+        def fake_wait_for(name, predicate, timeout, *, timestamp=False):
+            if name.endswith("-console"):
+                frame = Path("console.png")
+                with patch.object(smoke, "tesseract", side_effect=[
+                    "$69 FRAMES 53.9 SECONDS 18.0 FPS",
+                    "969 FRAMES 53.9 SECONDS 18.0 FPS",
+                ]) as ocr, patch.object(smoke, "read_region") as region:
+                    observed["psm3_result"] = predicate(frame)
+                    observed["psm3_calls"] = ocr.call_args_list
+                    observed["psm3_region_calls"] = region.call_count
+                with patch.object(smoke, "tesseract", side_effect=[
+                    "$69 FRAMES",
+                    "$69 FRAMES",
+                ]), patch.object(smoke, "read_region", return_value="969 FRAMES 53.9 SECONDS") as region:
+                    observed["crop_result"] = predicate(frame)
+                    observed["crop_calls"] = region.call_args_list
+                return {"captured_by_monotonic": 58.0}
+            return {}
+
+        run.wait_for = Mock(side_effect=fake_wait_for)
+        run.quake("sound_off")
+        self.assertEqual(observed["psm3_result"], {"timedemo_complete": True})
+        self.assertEqual(observed["psm3_calls"], [call(Path("console.png"), 6), call(Path("console.png"), 3)])
+        self.assertEqual(observed["psm3_region_calls"], 0)
+        self.assertEqual(observed["crop_result"], {"timedemo_complete": True})
+        self.assertEqual(observed["crop_calls"], [call(Path("console.png"), "crop=iw*0.85:ih*0.95:iw*0.07:0,scale=1280:-1", 6)])
+
+    def test_quake_return_to_dos_falls_back_to_cpu_hdmi_filter(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.args = SimpleNamespace(console_timing=False, out=Path(tempfile.gettempdir()))
+        run.receipt = {"model": "pcp5"}
+        run.entry = Mock(return_value="bench")
+        run.boot = Mock()
+        run.dos_command = Mock(return_value=4.0)
+        run.command = Mock(return_value=10.0)
+        run.keys = Mock()
+        run.record = Mock()
+        run.stop = Mock()
+        run.sample_quake_audio = Mock(return_value=0)
+        run.record_quake_arm = Mock()
+        observed = {}
+
+        def fake_wait_for(name, predicate, timeout, *, timestamp=False):
+            if name.endswith("-return-to-dos"):
+                frame = Path("return.png")
+                with patch.object(smoke, "read_region", side_effect=[
+                    "aC: \\MARKS‘\\ QUAKES > pee",
+                    "C:\\MARKS\\QUAKES >,",
+                ]) as region:
+                    observed["result"] = predicate(frame)
+                    observed["calls"] = region.call_args_list
+                return observed["result"]
+            return {}
+
+        run.wait_for = Mock(side_effect=fake_wait_for)
+        run.quake("sound_off")
+        self.assertEqual(observed["result"], {"prompt": "C:\\MARKS\\QUAKES>"})
+        self.assertEqual(observed["calls"], [
+            call(Path("return.png"), "crop=iw*0.23:ih*0.035:iw*0.12:ih*0.88,extractplanes=r,negate,scale=900:-1", 7),
+            call(
+                Path("return.png"),
+                "crop=iw*0.155:ih*0.036:iw*0.125:ih*0.882,extractplanes=r,eq=contrast=3:brightness=0.3,"
+                "scale=900:-1:flags=neighbor,pad=iw+80:ih+80:40:40:white",
+                7,
+            ),
+        ])
+
     def test_model_is_bound_to_package_manifest(self):
         for model, description in (("486sx", "Standard DE25 pc386: CPU as a 486SX (I486 = 1)"),
                                    ("486dx", "Standard DE25 pc386: the i486DX (387 on)")):
@@ -79,7 +161,7 @@ class Pc386SmokeTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "revision"):
                     smoke.package_contract(package, "base", f"fes.pc386-{model}")
 
-    def test_pcp5_contract_never_uses_the_native_486sx_capture(self):
+    def test_native_capture_contract_accepts_486sx_486dx_and_pcp5_only_with_optional_marker(self):
         case = {'build': {'revision': 'head'}, 'target': {'platform': 'de25_nano'},
                 'core': {'id': 'fes.pcp5'}}
         with patch.object(smoke.tarfile, 'open'), patch.object(smoke.tomllib, 'loads', return_value=case):
@@ -87,10 +169,18 @@ class Pc386SmokeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'pcp5 package and slug'):
                 smoke.package_contract(None, 'head', 'fes.pc386')
             case['interfaces'] = [smoke.CAPTURE]
-            with self.assertRaisesRegex(RuntimeError, 'fixed DE25 486SX contract'):
+            self.assertEqual(smoke.package_contract(None, 'head', 'fes.pcp5'), ('pcp5', True))
+            case['interfaces'] = [{**smoke.CAPTURE, 'required': True}]
+            with self.assertRaisesRegex(RuntimeError, 'fixed DE25 pc386-native contract'):
                 smoke.package_contract(None, 'head', 'fes.pcp5')
+            case['interfaces'] = [smoke.CAPTURE]
             case['core'] = {'id': 'fes.pc386', 'description': '486SX'}
             self.assertEqual(smoke.package_contract(None, 'head', 'fes.pc386-486sx'), ('486sx', True))
+            case['core'] = {'id': 'fes.pc386', 'description': '486DX'}
+            self.assertEqual(smoke.package_contract(None, 'head', 'fes.pc386-486dx'), ('486dx', True))
+            case['interfaces'] = [{**smoke.CAPTURE, 'required': True}]
+            with self.assertRaisesRegex(RuntimeError, 'fixed DE25 pc386-native contract'):
+                smoke.package_contract(None, 'head', 'fes.pc386-486dx')
 
     def test_only_fixed_read_only_capture_views_with_no_setup_fd(self):
         maps = ("reader 22 456\n"

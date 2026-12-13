@@ -28,7 +28,7 @@ class De25Pc386GpuOffTests(unittest.TestCase):
 
     def test_off_compiler_inventory_uses_injected_host_without_gpu_compilers(self):
         commands = (
-            'git', 'cc', 'c++', 'cmake', 'ninja', 'make', 'perl', 'python3', 'python3-config',
+            'git', 'cc', 'c++', 'gcc-14', 'g++-14', 'cmake', 'ninja', 'make', 'perl', 'python3', 'python3-config',
             'pkg-config', 'autoconf', 'flex', 'bison', 'help2man', 'install', 'find', 'mkdir',
             'tee', 'sha256sum', 'sed', 'grep', 'sort', 'cut', 'tr', 'head', 'dirname', 'rm',
             'cp', 'mv', 'chmod', 'ln', 'ar', 'ranlib', 'as', 'ld', 'strip', 'env',

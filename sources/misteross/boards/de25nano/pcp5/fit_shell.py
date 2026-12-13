@@ -81,7 +81,8 @@ def fit_netlist(sources, files, model, cpu, *, elaborate, boundary, declarations
     # physical RAM cache: it belongs in the replacement CPU's memory budget.
     derive = pc.board.module(sources, pc.DERIVE, "pcp5_control_derive")
     path = pc.MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"
-    system, _ = derive.retarget_system(sources[path])
+    drop_presenter = "pc386_presenter.sv" not in files
+    system, _ = derive.retarget_system(sources[path], drop_presenter=drop_presenter)
     if system.count(derive.SYSTEM_CPU_BEFORE) != 1:
         raise ValueError("the AT motherboard's CPU boundary changed")
     system = system.replace(derive.SYSTEM_CPU_BEFORE, derive.SYSTEM_CPU_AFTER)
@@ -268,7 +269,8 @@ def fit_prepared(output, quartus_root, *, observe_clock_parent=False):
         if not clocks.video_mailboxes(profile) or mailbox_source != sha(Path(video_mailboxes.__file__).read_bytes()):
             raise ValueError("prepared video mailbox derivation differs from the selected build")
         ram_report = (project / "output_files/golden_top.fit.rpt").read_text(errors="replace")
-        record["video_mailboxes_fitted"] = video_mailboxes.fit_evidence(ram_report, bool(display_reply_sha))
+        if display_reply_sha:
+            record["video_mailboxes_fitted"] = video_mailboxes.fit_evidence(ram_report)
     record.update(fitted_qsf_sha256=sha((project / "golden_top.qsf").read_bytes()),
                   quartus=version, resources=resources(project), timing=timing(project, record["machine_clock_hz"]),
                   fit_summary_sha256=sha((project / "output_files/golden_top.fit.summary").read_bytes()))

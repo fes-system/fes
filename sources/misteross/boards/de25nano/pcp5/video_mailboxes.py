@@ -1,7 +1,6 @@
-"""Use the DE25 hard RAM for the high-clock video-to-machine bundles."""
-import re
+"""Use the DE25 hard RAM for the high-clock display reply crossing."""
 
-RTL = "pcp5_status_snapshot.sv", "pcp5_cdc_ram.sv"
+RTL = ("pcp5_cdc_ram.sv",)
 DISPLAY_CDC = "fes_display_cdc.v"
 
 
@@ -9,89 +8,6 @@ def once(source, old, new):
     if source.count(old) != 1:
         raise ValueError("P5 video crossing changed at " + old.splitlines()[0].decode())
     return source.replace(old, new)
-
-
-def derive(files, rtl):
-    files = files.copy()
-    files["pc386_system.sv"] = once(
-        files["pc386_system.sv"], b"pc386_snapshot #(.W(64)) pixel_counts (",
-        b"pcp5_status_snapshot #(.W(64)) pixel_counts (")
-    name = "pc386_presenter.sv"
-    presenter = files[name]
-    # Keep the existing named TimeQuest min/max/net/data/skew endpoints at the
-    # receive side of the RAM. Rename the original *pixel* registers so no
-    # obsolete pixel-to-machine fabric paths are silently covered by them.
-    fields = rb"epoch|shown_buffer|width|height|request_limit"
-    start = presenter.index(b"    // ===== System clock")
-    pixel, machine = presenter[:start], presenter[start:]
-    pixel = re.sub(rb"\b(" + fields + rb"|request_toggle)\b", rb"pixel_\1", pixel)
-    if re.search(rb"\b(" + fields + rb"|request_toggle)\b", pixel):
-        raise ValueError("original P5 fetch fields remain in the pixel logic")
-    mailbox = b"""    // Publish a settled window one pixel edge after setup. Ordinary
-    // updates are at least one raster line apart. Keep a reset publication
-    // equally coherent if reset lands immediately after a window update:
-    // don't recycle a slot until the three-stage receiver has read it.
-    reg request_toggle = 0;
-    reg [3:0] fetch_publish_gap = 0;
-    wire fetch_write_addr = !pixel_reset && pixel_request_toggle;
-    wire fetch_write = fetch_publish_gap == 0 && request_toggle != fetch_write_addr;
-    wire [33:0] fetch_write_data = pixel_reset ? 34'd0 :
-        {pixel_epoch, pixel_shown_buffer, pixel_width, pixel_height, pixel_request_limit};
-    always @(posedge pixel_clk) begin
-        if (fetch_write) begin
-            request_toggle <= fetch_write_addr;
-            fetch_publish_gap <= 4'd8;
-        end else if (fetch_publish_gap != 0)
-            fetch_publish_gap <= fetch_publish_gap - 4'd1;
-    end
-    wire [33:0] fetch_read_data;
-    wire fetch_read = !reset && request_sync[2] != request_sync[1];
-    pcp5_cdc_ram #(.W(34)) fetch_payload (
-        .wr_clk(pixel_clk), .wr(fetch_write), .wr_addr(fetch_write_addr), .wr_data(fetch_write_data),
-        .rd_clk(clk), .rd(fetch_read), .rd_addr(request_sync[1]), .rd_data(fetch_read_data)
-    );
-    reg [1:0] fetch_inflight;
-    reg [1:0] epoch, shown_buffer;
-    reg [9:0] width, height, request_limit;
-    always @(posedge clk) begin
-        if (reset) begin
-            fetch_inflight <= 0;
-            {epoch, shown_buffer, width, height, request_limit} <= 0;
-        end else begin
-            fetch_inflight <= {fetch_inflight[0], fetch_read};
-            if (fetch_inflight[0])
-                {epoch, shown_buffer, width, height, request_limit} <= fetch_read_data;
-        end
-    end
-"""
-    marker = b"    (* async_reg = \"true\" *) reg [2:0] request_sync;\n"
-    machine = once(machine, marker, marker + mailbox)
-    machine = once(machine, b"            if (request_sync[2] != request_sync[1]) begin\n"
-                            b"                // Fields are stable: they change a row or more before the toggle.",
-                            b"            if (fetch_inflight[1]) begin")
-    files[name] = pixel + machine
-    control, native = RTL
-    module = b"module pcp5_cdc_ram #("
-    header, separator, _ = rtl[native].partition(b"\n);")
-    if header.count(module) != 1 or not separator:
-        raise ValueError("P5 hard RAM declaration changed")
-    files[control] = rtl[control]
-    files["pcp5_cdc_ram_decl.sv"] = header.replace(module, b"(* blackbox *) " + module) + separator + b"\nendmodule\n"
-    return files
-
-
-def check_netlist(netlist):
-    """Prove the flattened board still connects both ports to distinct clocks."""
-    for instance, width in ((b"pixel_counts_payload", 64), (b"machine_presenter_fetch_payload", 34)):
-        binding = re.findall(rb"pcp5_cdc_ram\s*#\(\s*\.W\(([^)]*)\)\s*\)\s+"
-                             + instance + rb"\s*\(([^;]*)\);", netlist)
-        if len(binding) != 1:
-            raise ValueError("missing hardened P5 mailbox " + instance.decode())
-        raw_width, ports = binding[0]
-        parsed = re.fullmatch(rb"(?:\d+'s?d)?(\d+)", raw_width.strip())
-        if (parsed is None or int(parsed[1]) != width or not re.search(rb"\.wr_clk\(pixel_clk\)", ports)
-                or not re.search(rb"\.rd_clk\(clk\)", ports)):
-            raise ValueError("P5 mailbox width or clocks changed at " + instance.decode())
 
 
 def derive_display_reply(source):
@@ -137,8 +53,8 @@ def check_display_clocks(files):
             raise ValueError("P5 display reply clock binding changed in " + file)
 
 
-def fit_evidence(report, display_reply=False):
-    """Reject native compilation that didn't place the true dual-clock RAMs."""
+def fit_evidence(report):
+    """Reject native compilation that didn't place the display reply as a true dual-clock RAM."""
     section = report.split("; Fitter RAM Summary ", 1)
     if len(section) != 2:
         raise ValueError("Quartus did not report fitted RAMs")
@@ -150,9 +66,7 @@ def fit_evidence(report, display_reply=False):
         raise ValueError("Quartus fitted RAM report changed")
     header = rows[0]
     evidence = {}
-    instances = {"system|pixel_counts_payload": 64, "system|machine_presenter_fetch_payload": 34}
-    if display_reply:
-        instances["display|crossing|reply_payload"] = 17
+    instances = {"display|crossing|reply_payload": 17}
     for instance, width in instances.items():
         bank = [dict(zip(header, row)) for row in rows
                 if row and "|" + instance + "|" in row[0]]

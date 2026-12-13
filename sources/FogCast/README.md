@@ -380,9 +380,10 @@ On the host process, set `FOGCAST_RECORDING_DIR` to an absolute output
 directory and `FOGCAST_RECORDING_ENCODER` to the absolute path of FES's
 `scripts/pc386_native_capture.py`. The host needs Python 3 and FFmpeg. Use
 the kit software bundle that includes the native capture reader and a
-DE10 pc386 or DE25 486SX package that declares the optional
-`fes.capture.pc386-native` 1.0 interface. The runtime must report it active.
-The DE25 486DX and other programming profiles do not offer this mode. Start the game through FogCast normally,
+DE10 pc386 or DE25 `486sx`, `486dx`, or `fes.pcp5` package that declares the
+optional `fes.capture.pc386-native` 1.0 interface. The runtime must report it
+active (reporting the model-specific capture source clock on DE25). Other
+programming profiles do not offer this mode. Start the game through FogCast normally,
 then run these commands against that host while the game stays active.
 
 ```sh

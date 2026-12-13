@@ -61,18 +61,17 @@ LEAN = pc.BOARD + "pcp5/lean.py"
 COMMON_I386 = ("fes_i386_pkg.sv", "fes_i386_tlb.sv")
 
 
-def boot_netlist(sources, files, model, unused_cpu, *, connect, bus, core, lean_configure, elaborate, derivations,
-                 mailboxes=None):
+def boot_netlist(sources, files, model, unused_cpu, *, connect, bus, core, lean_configure, elaborate, derivations):
     if model != fit.MODEL or unused_cpu is None:
         raise ValueError("the executable diagnostic requires the DE25 AT motherboard")
     derive = pc.board.module(sources, pc.DERIVE, "pcp5_boot_board_derive")
     files = files.copy()
     del files[pc.DX_READ_CACHE]
-    files["pc386_system.sv"], _ = derive.retarget_system(sources[pc.MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"])
+    drop_presenter = "pc386_presenter.sv" not in files
+    files["pc386_system.sv"], _ = derive.retarget_system(
+        sources[pc.MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"], drop_presenter=drop_presenter)
     files = lean_configure(files)
     files["pc386_system.sv"] = connect(files["pc386_system.sv"], bus)
-    if mailboxes is not None:
-        files = mailboxes.derive(files, core)
     derivations.update({name: fit.sha(data) for name, data in files.items()})
 
     # The motherboard frontend must see the same parameter and ports as the
@@ -90,8 +89,6 @@ def boot_netlist(sources, files, model, unused_cpu, *, connect, bus, core, lean_
     netlist, evidence = elaborate(sources, files, model, old_header + separator + b"endmodule\n")
     if netlist.count(b"  pcp5_at_cpu ") != 1 or b"shell_stimulus" in netlist or b"cpu_fit_engine" in netlist:
         raise ValueError("expected one real P5 CPU connected to the AT fabric")
-    if mailboxes is not None:
-        mailboxes.check_netlist(netlist)
     return netlist, evidence
 
 
@@ -223,7 +220,7 @@ def stage(args, profile, replay):
     with patch.object(pc, "component_files", component), patch.object(
             pc, "machine_netlist", lambda *a: boot_netlist(*a, connect=connect, bus=bus, core=core,
                                                           lean_configure=lean_configure, elaborate=elaborate,
-                                                          derivations=derivations, mailboxes=mailboxes)), patch.object(
+                                                          derivations=derivations)), patch.object(
             board, "component_files", board_component):
         output, *_ = board.prepare(pc, args.vendor_archive, args.output, revision, fit.MODEL,
                                   package_build_id=build_id, seed=args.seed)
