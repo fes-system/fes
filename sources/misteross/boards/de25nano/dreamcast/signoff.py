@@ -680,12 +680,21 @@ def pvr_mux_peer(target, peer, direction, fitted_grants=()):
     return peer.startswith(PVR_MUX_REGION) or bool(PVR_MUX_READBACK.fullmatch(peer) or same_word)
 
 
-def verify_pvr_mux_cones(reports, endpoints):
+def verify_pvr_mux_cones(reports, endpoints, *, combined=False):
     expected = {(target, direction) for target in endpoints if PVR_MUX_ALIAS.fullmatch(target)
                 for direction in ('-from', '-to')}
+    # Two registered G2 decodes reach the region table without a renderer
+    # grant. Require their own address equations and timed input pairs.
+    rows = (reports / 'pvr-mux-cones.tsv').read_text().splitlines()
+    if combined:
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks as c, inventory
+        require(inventory(rows)==(131, '7be6a63d9cc8c204ec671046a2269e96501a059f3e7affe94070d0839ac0c44c') and
+                {n for n,_ in expected}==set(c.decodes+c.banks), 'changed combined region or grant cone')
+        for n in c.decodes:
+            expected.remove((n,'-to'))
     seen = set()
     grants = {}
-    for line in (reports / 'pvr-mux-cones.tsv').read_text().splitlines():
+    for line in rows:
         row = line.split('\t')
         require(len(row) == 3, 'malformed fitted PVR mux cone')
         target, direction, peer = row
@@ -1007,12 +1016,21 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=(), *,
     return links, trace_pairs, verify_channel_owner(neighbors, endpoints)
 
 
-def city_bus_timings(links, grants, *, road=False, opb=False, disc=False):
+def city_bus_timings(links, grants, *, road=False, opb=False, disc=False, combined=False):
     """Match the exact peers nominated by the common bus report."""
     if links is None:
         return {}
     from boards.de25nano.dreamcast.wet_pvr_folded_physical import CityLinks as c
     clients = {PVR_MACHINE+'renderer.select_'+n for n in ('direct','port','scene','texture','writer')}
+    if combined:
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks as r
+        require(links['controller']==r.ready and links['paths']==720 and links['pairs']==30 and
+                links['async_loads']==0 and grants=={n:clients for n in r.banks},
+                'combined PVR bus or renderer grant mismatch')
+        result = {tuple(row[:4]):tuple(row[4:]) for row in links['bus']}
+        require(len(result)==len(links['bus'])==72 and {v[:2] for v in result.values()}==set(r.pairs_for_fit()[:25]),
+                'combined register pair coverage differs')
+        return result
     if disc:
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import DiscLinks as r
         require(not (road or opb) and links['registers']==r.roles and links['controller']==r.ready and
@@ -1054,7 +1072,7 @@ def city_bus_timings(links, grants, *, road=False, opb=False, disc=False):
 
 
 def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connections=(), owner_copy=False, *,
-                       wet=False, writer_reset=(), direct_line=(), city_links=None, road=False, opb=False, disc=False):
+                       wet=False, writer_reset=(), direct_line=(), city_links=None, road=False, opb=False, disc=False, combined=False):
     # Each fitted advisory must have setup and hold in both directions at
     # every corner. The only other clock pair is the related SH-4 issue
     # clock into the named bus-side DMA captures. Never accept a cut or
@@ -1073,11 +1091,15 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
     used_connections = set()
     used_writer = set()
     used_direct_line = set()
-    if road or opb or disc:
+    if combined:
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks
+        require(wet and not (road or opb or disc) and city_links is not None, 'missing combined bus proof')
+        issue_pairs = CombinedLinks.pairs_for_fit()[20:24]
+    elif road or opb or disc:
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import RoadLinks, DiscLinks
         require(wet and sum((road,opb,disc))==1 and city_links is not None, 'missing or ambiguous paired bus proof')
         issue_pairs = DiscLinks.issue if disc else RoadLinks.issue
-    bus_paths = city_bus_timings(city_links,mux_grants,road=road,opb=opb,disc=disc)
+    bus_paths = city_bus_timings(city_links,mux_grants,road=road,opb=opb,disc=disc,combined=combined)
     direct_line = {tuple(row[:4]): tuple(row[4:]) for row in direct_line}
     minimum = {}
     pvr_pairs = pvr_connections(wet)
@@ -1098,7 +1120,7 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
                         (source == PVR_CPU_SEND and sink.removesuffix('~DUPLICATE') in PVR_SEND_CAPTURE)))
         if key in bus_paths and bus_paths[key][3]==CPU:
             require(wet and direction=='-to' and kind=='setup' and
-                    ((source,sink) in issue_pairs if road or opb or disc else PVR_CPU_CAPTURE.fullmatch(sink)) and
+                    ((source,sink) in issue_pairs if road or opb or disc or combined else PVR_CPU_CAPTURE.fullmatch(sink)) and
                     tuple(row[4:])==bus_paths[key], 'different fitted SH-4 issue path')
             timed_issue = True
         require(same_bus or timed_issue, 'unexpected PVR bus clock pair')
@@ -3967,7 +3989,8 @@ def audio_cdc_receipt(directory, output, tool, findings, timing_digest):
     proof = wet_audio_cdc_topology.inspect(reports, area=wet_routes_signoff.area_fit(before),
                                            city=record is not None, road=record == wet_routes_signoff.ROAD_RECORD,
                                            opb=wet_routes_signoff.opb_fit(before),
-                                           disc=record == wet_routes_signoff.DISC_RECORD)
+                                           disc=record == wet_routes_signoff.DISC_RECORD,
+                                           combined=wet_routes_signoff.combined_fit(before))
     require(proof.get('control_chains') == 3 and proof.get('pcm_lanes') == 32 and
             report_hashes() == hashes and a.sha(output/'native.log') == log and
             a.sha(timing_receipt) == timing_digest and bindings(directory) == before and
@@ -4128,17 +4151,18 @@ def verify(directory, review):
     road = wet_pvr_reset.road_fit(fit)
     opb = wet_routes_signoff.opb_fit(fit)
     disc = wet_routes_signoff.city_record(fit)==wet_routes_signoff.DISC_RECORD
+    combined = wet_routes_signoff.combined_fit(fit)
     city_links = (wet_proofs['pvr-reset']['folded_layout']['physical']['connections']
-                  if wet_routes_signoff.city_fit(fit) or opb else None)
+                  if wet_routes_signoff.city_fit(fit) or opb or combined else None)
     loads, timing = review_reports(reports, gdrom, wet=wet, fabric_clear_copy_timing=replica_clear_timing,
-                                   city_links=None if road or opb or disc else city_links,
+                                   city_links=None if road or opb or disc or combined else city_links,
                                    hps_only=LOADER_HOST_KEY in fit)
     require(report_rows(reports, 'bank-b-ready.tsv', 2) == [[CAL_META, CAL_READY]],
             'Bank B calibration first stage does not feed exactly one second stage')
-    mux_grants = verify_pvr_mux_cones(reports, pvr)
+    mux_grants = verify_pvr_mux_cones(reports, pvr, combined=combined)
     c2_links = verify_pvr_c2_cones(reports, pvr)
     connections, trace_connections, owner_copy = verify_fitted_connections(
-        reports, pvr, mux_grants, trace_buses, wet=wet, city_links=city_links, road=road, opb=opb, disc=disc)
+        reports, pvr, mux_grants, trace_buses, wet=wet, city_links=None if combined else city_links, road=road, opb=opb, disc=disc)
     writer = writer_reset_selection(reports, wet=wet)
     require(('writer_reset_sha256' in receipt) == bool(writer) and
             (writer or not os.path.lexists(output / 'writer-reset')), 'missing or unexpected writer reset proof')
@@ -4150,7 +4174,7 @@ def verify(directory, review):
     direct_line_proof = verify_direct_line(directory, output/'direct-line', tool, direct_line,
                                           receipt['direct_line_sha256']) if direct_line else None
     pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links, connections, owner_copy, wet=wet,
-                                    writer_reset=writer, direct_line=direct_line, city_links=city_links, road=road, opb=opb, disc=disc)
+                                    writer_reset=writer, direct_line=direct_line, city_links=city_links, road=road, opb=opb, disc=disc, combined=combined)
     trace_timing = verify_trace_snapshot_buses(reports, trace_buses, trace_connections)
     trace_sources = {source for source, _ in trace_connections}
     witnessed_sources = {}
@@ -4183,8 +4207,8 @@ def verify(directory, review):
         if wet_routes_signoff.area_fit(fit):
             wet_endpoints.update(wet_proofs['mix-routes']['tension']['endpoints'])
         pvr_proof = wet_proofs['pvr-reset']
-        if wet_routes_signoff.city_fit(fit):
-            require(wet_pvr_reset.city_pair(pvr_proof['advisory'],road=road,disc=disc) and
+        if wet_routes_signoff.city_fit(fit) or combined:
+            require(wet_pvr_reset.city_pair(pvr_proof['advisory'],road=road,disc=disc,combined=combined) and
                     pvr_proof['roles']==[row[0] for row in pvr_proof['advisory']],
                     'City PVR reset proof does not cover both advisory groups')
             wet_endpoints.update(pvr_proof['roles'])
@@ -4205,8 +4229,8 @@ def verify(directory, review):
                                                    receipt['controller_ready_sha256'])
         verified = controller_ready['physical']
         wet_endpoints.update(verified['candidates'] if isinstance(controller, dict) else [verified['candidate']])
-    if wet_routes_signoff.city_fit(receipt['bindings']) or opb:
-        if opb:
+    if wet_routes_signoff.city_fit(receipt['bindings']) or opb or combined:
+        if opb or combined:
             # The single ready synchronizer is proved in the startup netlist.
             # A replicated controller would require its own separate review.
             startup = wet_proofs['pvr-reset']['folded_layout']['startup']
@@ -4218,10 +4242,10 @@ def verify(directory, review):
             active = set(controller_ready['function']['active_stage1'])
         reviewed = wet_proofs['pvr-reset']['folded_layout']['physical']['routes']
         route_names = set(reviewed['endpoints'])
-        route_count = 55 if disc else 48 if opb else 47 if road else 60
+        route_count = 38 if combined else 55 if disc else 48 if opb else 47 if road else 60
         require(len(route_names)==route_count and route_names.isdisjoint(wet_endpoints|set(pvr_timing)) and
                 reviewed['timing_rows']==route_count*16 and reviewed['async_loads']==0 and
-                (set(reviewed['controllers'])==active if opb else set(reviewed['controllers'])<=active),
+                (set(reviewed['controllers'])==active if opb or combined else set(reviewed['controllers'])<=active),
                 'incomplete City routing coverage or unproved controller stage')
         wet_endpoints.update(route_names)
         if disc:
@@ -4265,7 +4289,7 @@ def verify(directory, review):
                          'timing_receipt_sha256': aica_timing['receipt_sha256']} for finding in audio_cdc)
     if wet_routes_signoff.city_fit(fit):
         verify_city_audio_join(controller_ready['function']['audio_transfer'], audio_cdc_proof)
-    if wet_routes_signoff.opb_fit(fit):
+    if wet_routes_signoff.opb_fit(fit) or combined:
         verify_city_audio_join(wet_proofs['mix-routes']['audio_transfer'], audio_cdc_proof)
     return {'policy': POLICY, 'receipt_sha256': a.sha(output / 'receipt.json'),
             **({'aica_audio_timing': aica_timing} if aica_audio else {}),

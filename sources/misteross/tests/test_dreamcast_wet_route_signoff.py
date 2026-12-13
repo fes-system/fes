@@ -66,6 +66,35 @@ class WetRouteSignoff(unittest.TestCase):
         with self.assertRaisesRegex(BuildError, 'bit totals'):
             signoff.reconcile_m20ks({'x': ([a], 1024, 1), 'y': ([b], 256, 1)}, physical, warnings)
 
+    def test_combined_bus_needs_both_address_decodes_and_all_renderer_grants(self):
+        from boards.de25nano.dreamcast.wet_pvr_folded_physical import CombinedLinks as c
+        pairs = c.pairs_for_fit()
+        self.assertEqual(len(set(pairs)), 30)
+        self.assertTrue(all(any(z == n for _, z in pairs) for n in c.decodes + c.banks))
+        clients = {signoff.PVR_MACHINE+'renderer.select_'+name
+                   for name in ('direct', 'port', 'scene', 'texture', 'writer')}
+        grants = {name: clients for name in c.banks}
+        bus = [[str(i), z, '-to', 'setup', a, z, '0', 'clock', 'clock']
+               for i, (a, z) in enumerate((pairs[:25]*3)[:72])]
+        links = dict(controller=c.ready, paths=720, pairs=30, async_loads=0, bus=bus)
+        self.assertEqual(len(signoff.city_bus_timings(links, grants, combined=True)), 72)
+        for bad in (links | {'paths':719}, links | {'bus':bus[:-1]},
+                    links | {'bus':[bus[0]]*72}, links | {'async_loads':1}):
+            with self.assertRaises(BuildError):
+                signoff.city_bus_timings(bad, grants, combined=True)
+        for bad in (grants | {c.decodes[0]:clients}, grants | {c.banks[0]:set()}):
+            with self.assertRaises(BuildError):
+                signoff.city_bus_timings(links, bad, combined=True)
+
+    def test_combined_reset_layout_is_distinct_from_existing_city_pairs(self):
+        from boards.de25nano.dreamcast import wet_pvr_reset as reset, wet_pvr_folded_physical as ph
+        rows = [list(r) for r in ph.COMBINED_ADVISORIES]
+        self.assertTrue(reset.city_pair(rows, combined=True))
+        self.assertFalse(reset.city_pair(rows))
+        self.assertFalse(reset.city_pair(rows, combined=True, disc=True))
+        rows[1][2] = str(int(rows[1][2]) + 1)
+        self.assertFalse(reset.city_pair(rows, combined=True))
+
     def test_combined_resource_review_is_bound_to_both_selectors_and_exact_fit(self):
         fit = {"fit": {"artifacts": {"linux-boot.core.rbf": w.COMBINED_RBF},
                        "build_record_sha256": w.COMBINED_RECORD},

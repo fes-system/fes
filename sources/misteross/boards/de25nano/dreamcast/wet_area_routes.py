@@ -907,6 +907,8 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
                 clear, (directory/project/routes.NATIVE_DRC).read_text(), net)
             need(before == {n:routes.sha(clear/n) for n in clear_files}, 'POST timing evidence changed')
             proof['polarity']['reports_sha256'] = before
+            from boards.de25nano.dreamcast import wet_audio_cdc_topology
+            proof['audio_transfer'] = wet_audio_cdc_topology.inspect_city_function(net,combined=True)
         elif opb:
             from boards.de25nano.dreamcast import wet_audio_cdc_topology
 
