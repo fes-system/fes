@@ -405,7 +405,14 @@ def require(condition, message):
     a.require(condition, 'Dreamcast sidecar: ' + message)
 
 
-def reset_rows(drc, aica_sdram=False, *, wet=False):
+# The HPS-only fit uses the configuration reset primitive without an SLD hub.
+HPS_SDM = ('auto_fab_0|alt_sld_fab_0|alt_sld_fab_0|agilexconfigreset|user_reset|'
+           'sdm_gpo_out_user_reset~internal_ctrl_clock.reg')
+HPS_RELEASES = {name: RELEASES[name] for name in ('fabric', 'calibration', 'hdmi_config')}
+
+
+def reset_rows(drc, aica_sdram=False, *, wet=False, hps_only=False):
+    require(not hps_only or (wet and aica_sdram), 'HPS-only reset outside the wet profile')
     _, rows = machine_findings.table(drc, 'RDC-50003')
     admitted = []
     for clock, count, heads, sources in ROWS:
@@ -413,6 +420,14 @@ def reset_rows(drc, aica_sdram=False, *, wet=False):
             count, heads, sources = '3', heads | {SDRAM_RESET}, sources | {SDRAM_PLL}
         if wet and clock == BUS:
             count, heads, sources = '5', heads | {WET_LOCK_HEAD}, sources | {WET_LOCK_PLL}
+        if hps_only:
+            if clock == BUS:
+                count = '2'
+                heads = {GUEST + 'fabric_reset|sync_regs[0]', WET_LOCK_HEAD}
+                sources = {SDRAM_PLL, WET_LOCK_PLL, HPS_SDM}
+            else:
+                sources = (sources - {SDM}) | {HPS_SDM}
+            require(sum(row[0] == clock for row in rows) == 1, 'unexpected extra reset domain row')
         matches = [row for row in rows if row[:2] == [clock, count] and not row[4] and
                    sorted(row[2].split()) == sorted(heads) and sorted(row[3].split()) == sorted(sources)]
         require(len(matches) == 1, 'reset domains, heads or sources changed')
@@ -478,18 +493,21 @@ def review_wet_fabric_clear(reports):
     return {key: value for key, (_, value) in paths.items()}
 
 
-def review_reports(reports, gdrom=False, *, wet=False, fabric_clear_copy_timing=None, city_links=None):
+def review_reports(reports, gdrom=False, *, wet=False, fabric_clear_copy_timing=None, city_links=None,
+                   hps_only=False):
+    require(not hps_only or (wet and gdrom), 'HPS-only release outside the wet profile')
+    releases = HPS_RELEASES if hps_only else RELEASES
     if city_links is not None:
         from boards.de25nano.dreamcast.wet_pvr_folded_physical import CityLinks as c
         require(wet and gdrom and city_links['registers']==c.roles, 'wrong City GD-ROM read proof')
-    loads = {name: set() for name in RELEASES}
+    loads = {name: set() for name in releases}
     for name, source, target in report_rows(reports, 'loads.tsv', 3):
         gdrom_load = (gdrom and name == 'fabric' and
                       (target.startswith(GDROM_CDC) or target in GDROM_LOCAL_RELEASE or
                        target in (GDROM_REMOTE_SAMPLE, GDROM_RELEASE_COPY) or
                        (city_links is not None and target==c.cmd)))
-        require(name in RELEASES and source == RELEASES[name][0] and
-                (target.startswith(RELEASES[name][1]) or gdrom_load) and
+        require(name in releases and source == releases[name][0] and
+                (target.startswith(releases[name][1]) or gdrom_load) and
                 target not in loads[name], 'new or duplicate reset load ' + target)
         loads[name].add(target)
     require(all(loads.values()), 'empty reset fanout')
@@ -498,7 +516,7 @@ def review_reports(reports, gdrom=False, *, wet=False, fabric_clear_copy_timing=
     gdrom_copy_present = GDROM_RELEASE_COPY in loads['fabric']
     review_gdrom_release_copy(reports, gdrom_copy_present)
 
-    endpoints = {name: set() for name in (*RELEASES, 'bank_b')}
+    endpoints = {name: set() for name in (*releases, 'bank_b')}
     seen, minimum = set(), {}
     wave_paths = review_wet_fabric_clear(reports) if wet else {}
     wave_clocks = dict(WAVE_CLEAR_CLOCKS)
@@ -520,8 +538,8 @@ def review_reports(reports, gdrom=False, *, wet=False, fabric_clear_copy_timing=
         else:
             wave_key = model, kind, target
             wave_clear = name == 'fabric' and latch == wave_clocks.get(target) and wave_key in wave_paths
-            require(name in RELEASES and kind in ('recovery', 'removal') and source == RELEASES[name][0] and
-                    launch == RELEASES[name][2] and target in loads[name] and
+            require(name in releases and kind in ('recovery', 'removal') and source == releases[name][0] and
+                    launch == releases[name][2] and target in loads[name] and
                     (latch == launch or (name == 'hdmi_config' and latch == 'adv7513_config' and
                                          target.startswith('fes_video_inst|hdmi_config|')) or wave_clear),
                     'unexpected reset timing path')
@@ -548,10 +566,11 @@ def review_reports(reports, gdrom=False, *, wet=False, fabric_clear_copy_timing=
                     for fifo in ('cmd_fifo', 'rsp_fifo')),
                 'missing GD-ROM reset ingress or same-clock FIFO recovery and removal')
         fabric = fabric - fifo_endpoints - gdrom_local_release
-    require(endpoints['calibration'] == loads['calibration'] and endpoints['jtag_fifo'] == loads['jtag_fifo'] and
-            endpoints['jtag_clock'] == loads['jtag_clock'] and
-            loads['jtag_controller'] - endpoints['jtag_controller'] == JTAG_SYNC_INPUTS and
-            fabric == emif,
+    if not hps_only:
+        require(endpoints['jtag_fifo'] == loads['jtag_fifo'] and endpoints['jtag_clock'] == loads['jtag_clock'] and
+                loads['jtag_controller'] - endpoints['jtag_controller'] == JTAG_SYNC_INPUTS,
+                'incomplete local asynchronous-reset coverage')
+    require(endpoints['calibration'] == loads['calibration'] and fabric == emif,
             'incomplete local asynchronous-reset coverage')
     divider = report_rows(reports, 'divider.tsv', 2)
     require(len({target for _, target in divider}) == len(divider) and
@@ -1229,20 +1248,40 @@ def city_ram_finding(fit, project, drc):
             hashlib.sha256(drc.encode()).hexdigest() == drc_sha and
             fit['fit']['artifacts'].get('project/output_files/golden_top.tq.drc.signoff.rpt') == drc_sha,
             'City RAM reports differ from the fitted image')
-    text = data.decode()
+    return check_city_ram_tables(data.decode(), drc,
+                                 disc=record == wet_routes_signoff.DISC_RECORD)
+
+
+def check_city_ram_tables(text, drc, *, disc=False, combined=False):
+    require(not (disc and combined), 'ambiguous City RAM profile')
     header, summary = fitter_ram_table(text, 'Fitter RAM Summary')
     columns, physical = fitter_ram_table(text, 'Fitter Physical RAM Information')
     warning_columns, rows = machine_findings.table(drc, 'FLP-10000')
-    disc = record == wet_routes_signoff.DISC_RECORD
+    expected_groups = CITY_RAM_GROUPS
+    if combined:
+        # Project the reviewed disc RAM inventory onto the surviving owners.
+        # The first 19 columns include mode, both ports, implementation bits
+        # and fractional allocation. Physical placement is checked below.
+        rows_digest = hashlib.sha256(json.dumps(sorted(row[:19] for row in summary),
+                                                separators=(',', ':')).encode()).hexdigest()
+        require(rows_digest == 'd71fa0a4b4e812d30b87fea6e293d19d377896c7b4261ead777883ead6e80e69',
+                'changed combined City logical RAM inventory')
+        removed = {GUEST + 'console|gdrom|', GUEST + 'memory|loader_jtag|'}
+        expected_groups = {name: counts for name, counts in CITY_RAM_GROUPS.items() if name not in removed}
+    summary_count = 201 if combined else 222 if disc else 217
+    warning_count = 156 if combined else 182
+    logical_count = 164 if combined else 185 if disc else 181
+    occupied = 291 if combined else 317 if disc else 313
+    paired = 2 if combined else 15
+    bits_used = 1792200 if combined else 1807384 if disc else 1774616
     palette = {GUEST + 'console|machine|renderer.frame|raster|texture_raster.sampler|'
                f'palette_bytes[{i}].entries_rtl_rtl_0|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM'
-               for i in range(4)} if disc else set()
-    extra = len(palette)
+               for i in range(4)} if disc or combined else set()
     require(len(header) == 29 and header[:2] == ['Name', 'Type'] and
             header[17:19] == ['Implementation Bits', 'M20K blocks'] and header[21] == 'Location' and
             columns == RAM_COLUMNS and warning_columns == RAM_COLUMNS + ['Waived'] and
-            len(summary) == (222 if disc else 217) and len(physical) == 313 + extra and
-            unwaived_violations(drc, 'FLP-10000') == len(rows) == 182, 'wrong City RAM report geometry')
+            len(summary) == summary_count and len(physical) == occupied and
+            unwaived_violations(drc, 'FLP-10000') == len(rows) == warning_count, 'wrong City RAM report geometry')
     # Quartus lists the 16 explicit I-cache valid banks in the allocation
     # summary with zero implementation bits and omits them from the physical
     # usage table. Account for their sites separately from the populated blocks.
@@ -1268,21 +1307,57 @@ def city_ram_finding(fit, project, drc):
     require(palette <= logical.keys() and all(owners[logical[name][0][0]] == {name} for name in palette),
             'missing or shared City palette byte bank')
     require(not banks and len(reserved) == 16 and reserved.isdisjoint(owners) and
-            len(logical) == 181 + extra and len(owners) + len(reserved) == 329 + extra and
-            sum(len(names) == 2 for names in owners.values()) == 15 and
-            sum(int(r[1]) for r in physical) == 1774616 + extra * 8192, 'City RAM inventory changed')
+            len(logical) == logical_count and len(owners) == occupied and
+            sum(len(names) == 2 for names in owners.values()) == paired and
+            sum(int(r[1]) for r in physical) == bits_used, 'City RAM inventory changed')
     totals = defaultdict(lambda: [0, 0])
     for site, bits, _, _, _ in rows:
-        groups = [prefix for prefix in CITY_RAM_GROUPS if all(n.startswith(prefix) for n in owners[site])]
+        groups = [prefix for prefix in expected_groups if all(n.startswith(prefix) for n in owners[site])]
         require(len(groups) == 1, 'unexpected M20K resource warning')
         totals[groups[0]][0] += 1
         totals[groups[0]][1] += int(bits)
-    require({k: tuple(v) for k, v in totals.items()} == CITY_RAM_GROUPS,
+    require({k: tuple(v) for k, v in totals.items()} == expected_groups,
             'City M20K utilization by subsystem differs')
     return {'id': 'FLP-10000', 'violations': len(rows), 'basis': 'de25-city-m20k-utilization-v1',
-            'fitter_sha256': fitter_sha, 'drc_sha256': drc_sha, 'rows': rows,
+            'fitter_sha256': hashlib.sha256(text.encode()).hexdigest(),
+            'drc_sha256': hashlib.sha256(drc.encode()).hexdigest(), 'rows': rows,
             'allocated_m20ks': len(owners) + len(reserved), 'reserved_validity_banks': sorted(reserved),
             'under_ten_percent_blocks_and_bits': dict(totals)}
+
+
+def combined_lerp_dsps(text):
+    """Account for each channel of the two bilinear passes, including packed outputs."""
+    columns, rows = fitter_ram_table(text, 'Fixed Point DSP Register Packing Details')
+    require(len(rows) == 117 and len({row[0] for row in rows}) == len(rows) and
+            columns[:3] == ['Name', 'Mode', 'Register Usage'] and columns[25:26] == ['Output Register'] and
+            columns[5:10] == ['AX/CoefSelA', 'AY/ScanIn', 'AZ', 'BX/CoefSelB', 'BY/ScanIn'],
+            'unexpected combined City DSP inventory')
+    selected = {}
+    for axis in ('filter_sum', 'vertical_sum'):
+        for lane in range(4):
+            signal = SAMPLER + f'{axis}[{lane}][5..12]'
+            # Quartus can retime the final vertical lane across the multiply
+            # and pack the next blended_texel register into the output.
+            blended = SAMPLER + f'blended_texel[{8*lane}..{8*lane+7}]'
+            matches = [row for row in rows if row[0].startswith(SAMPLER) and
+                       row[1:3] == ['Sum of two 18x18', 'partially registered'] and
+                       (row[25] == signal or (axis == 'vertical_sum' and row[25] == blended and
+                                              all(row[i] == signal for i in (5, 6, 8, 9))))]
+            require(len(matches) == 1, 'missing or duplicated sampler DSP for ' + signal)
+            selected[signal] = matches[0][0]
+    require(len(set(selected.values())) == 8, 'shared combined sampler DSP')
+    return selected
+
+
+def combined_area_resources(project):
+    output = project / 'output_files'
+    report = output / 'golden_top.fit.rpt'
+    drc = output / 'golden_top.tq.drc.signoff.rpt'
+    require(all(p.is_file() and not p.is_symlink() for p in (report, drc)), 'missing combined City reports')
+    text = report.read_bytes().decode()
+    finding = check_city_ram_tables(text, drc.read_bytes().decode(), combined=True)
+    return {'fitter_sha256': finding['fitter_sha256'], 'drc_sha256': finding['drc_sha256'],
+            'allocated_m20ks': finding['allocated_m20ks'], 'lerp_dsps': combined_lerp_dsps(text)}
 
 
 def review_findings(drc, loads, pvr_endpoints, *, wet_endpoints=(), raster_control=None):
@@ -1491,13 +1566,51 @@ def verify_project_sources(project, *, gdrom, live_video, wip=False, native_aica
         verify_audio_sources(project, source_inputs)
 
 
+# Only the joint City variant has this source and reset topology. Individual
+# measurement profiles have separate guards. This is not package admission.
+HPS_EMIF = 'dreamcast/dreamcast_emif_b/synth/dreamcast_emif_b.v'
+HPS_EMIF_SHA256 = 'ad93e0af2abdb0216eb9b2f1144d33ff4a8de368376ad77d30699433ff93a904'
+
+
+def combined_area_record(record):
+    p = record['parameters']
+    if build.LEAN_TELEMETRY_KEY not in p:
+        require(not record_hps_only_loader(record), HPS_ONLY_LOADER_REVIEW)
+        return False
+    require(record_hps_only_loader(record) and p[build.LEAN_TELEMETRY_KEY] == build.LEAN_TELEMETRY_POLICY
+            and holly_city.KEY in p and holly_city.TA_RESET_KEY in p and record_wet_profile(record),
+            'lean telemetry has no fitted review outside combined HPS-only City')
+    return True
+
+
+def combined_area_sources(project, sources):
+    # The shell still contains jtag_subsys. Only the Bank B master is absent.
+    local = project / 'dreamcast'
+    receipt = json.loads((project.parent / 'inputs.json').read_bytes())['dreamcast']
+    for data in (receipt, receipt['board_inputs']):
+        require(data.get(LOADER_HOST_KEY) == LOADER_HOST_HPS_ONLY and
+                data.get(build.LEAN_TELEMETRY_KEY) == build.LEAN_TELEMETRY_POLICY,
+                'wrong combined area staging receipt')
+    for qsf in (project / 'golden_top.qsf', local / 'de25nano_dreamcast.qsf'):
+        text = qsf.read_text()
+        require([line for line in text.splitlines() if 'FES_DC_LEAN_TELEMETRY' in line] ==
+                [build.LEAN_TELEMETRY_MACRO] and 'loader_jtag' not in text and 'jtag.sdc' not in text,
+                'wrong combined area QSF')
+    require(not any(os.path.lexists(path) for path in
+                    (local / 'loader-jtag.tcl', project / JTAG_IP, project / (JTAG_IP.rstrip('/') + '.ip'))) and
+            'loader-jtag.tcl' not in receipt['board_inputs']['source_sha256'] and
+            not re.search('loader[-_]jtag', (local / 'prepare-emif.tcl').read_text()),
+            'unexpected Bank B JTAG loader')
+    return {name: digest for name, digest in sources.items() if not name.startswith(JTAG_IP)} | {
+        HPS_EMIF: HPS_EMIF_SHA256, **HPS_ONLY_LOADER_WRAPPERS}
+
+
 def bindings(directory):
     require(a.managed_dreamcast(directory), 'review requested outside the managed Dreamcast recipe')
     directory = Path(directory)
     project = directory / 'combined/hps/project'
     record = json.loads((directory.parent / 'build-inputs.json').read_bytes())
-    # The fitted reviews name the removed capture registers as witnesses.
-    require(build.LEAN_TELEMETRY_KEY not in record['parameters'], 'lean telemetry has no fitted review')
+    combined = combined_area_record(record)
     gdrom = record['parameters'].get('gdrom_transport') == 'de25-hps-readonly-v1'
     live_video = record['parameters'].get('dreamcast_video') == 'bank-b-rgb565-rgb888-xrgb8888-720p-v3'
     wip = record['parameters'].get('core_id') == 'fes.dreamcast'
@@ -1506,10 +1619,11 @@ def bindings(directory):
     native_aica = aica == 'fabric-arm-boot-bank-b-v1' or aica_sdram
     aica_audio = record_audio(record)
     wet = record_wet_profile(record)
-    require(not record_hps_only_loader(record), HPS_ONLY_LOADER_REVIEW)
     city = holly_city.KEY in record['parameters']
     sources = reviewed_sources(gdrom, live_video, wip, native_aica=native_aica,
                                aica_sdram=aica_sdram, aica_audio=aica_audio, wet=wet, city_renderer=city)
+    if combined:
+        sources = combined_area_sources(project, sources)
     for name, expected in sources.items():
         verify_reviewed_source(project, name, expected)
     inputs = record['source_inputs']
@@ -1583,7 +1697,14 @@ def bindings(directory):
             project, inputs, wet_parameters=record['parameters'] if wet else None)
     if wet:
         binding[WET_WIP_KEY] = WET_WIP_PROFILE
-    if city:
+    if combined:
+        receipt = json.loads(holly_city.checked_file(project.parent, 'inputs.json').read_bytes())['dreamcast']
+        binding['city_compiled_sha256'] = (holly_city.verify_stage(project, record, receipt, hps_only_loader=True)
+                                           | holly_city.verify_generated_ip(project))
+        binding['combined_area_resources'] = combined_area_resources(project)
+        binding[LOADER_HOST_KEY] = LOADER_HOST_HPS_ONLY
+        binding[build.LEAN_TELEMETRY_KEY] = build.LEAN_TELEMETRY_POLICY
+    elif city:
         binding['city_compiled_sha256'] = holly_city.verify_fitted_sources(project, record)
     return binding
 
@@ -1624,7 +1745,9 @@ def sdram_timing(reports):
     return {f'{phase}_{kind}': str(value) for (phase, kind), value in minimum.items()}
 
 
-def signoff_command(tool, project, reports, pvr, trace_buses, *, wet=False):
+def signoff_command(tool, project, reports, pvr, trace_buses, *, wet=False, hps_only=False):
+    require(not hps_only or (wet and not trace_buses), 'invalid HPS-only City review query')
+    profile = 'wet-hps' if hps_only else 'wet' if wet else 'ordinary'
     aliases = [target for target in pvr if PVR_MUX_ALIAS.fullmatch(target)]
     trace_banks = [field for bus in trace_buses for field in (bus, str(TRACE_SNAPSHOT_BUSES[bus][1]))]
     pairs = []
@@ -1638,7 +1761,7 @@ def signoff_command(tool, project, reports, pvr, trace_buses, *, wet=False):
             stages = ' '.join(node for pair in trace_stages(source, sink) for node in pair)
             pairs.extend((bus, source, sink, stages or 'none'))
     return [str(tool), '-t', str(HERE / 'signoff.tcl'), str(project), str(reports), str(len(aliases)),
-            str(len(trace_buses)), str(len(pairs) // 4), 'wet' if wet else 'ordinary', *pairs, *trace_banks, *aliases,
+            str(len(trace_buses)), str(len(pairs) // 4), profile, *pairs, *trace_banks, *aliases,
             *(target for target in pvr if target not in aliases)]
 
 
@@ -3892,7 +4015,8 @@ def collect(directory, review, quartus_sta):
     drc = drc_path.read_text()
     controller = controller_selection(fit, drc_path) if wet else None
     command = signoff_command(tool, copied / 'combined/hps/project', reports, pvr_tension_endpoints(drc),
-                              [row[0] for row in trace_snapshot_rows(drc, wet=wet)], wet=wet)
+                              [row[0] for row in trace_snapshot_rows(drc, wet=wet)], wet=wet,
+                              hps_only=LOADER_HOST_KEY in fit)
     with (output / 'quartus-sta.log').open('wb') as stream:
         # Keep every corner and both path directions even when a denser
         # fit reports many more endpoints. The managed job still has its
@@ -3950,7 +4074,7 @@ def verify(directory, review):
     trace_buses = [row[0] for row in trace_rows]
     require(receipt['bindings'] == fit and a.sha(tool) == receipt['tool_sha256'] and
             receipt['command'] == signoff_command(tool, output / 'project-inputs/combined/hps/project', reports,
-                                                  pvr, trace_buses, wet=wet),
+                                                  pvr, trace_buses, wet=wet, hps_only=LOADER_HOST_KEY in fit),
             'fit, tool or command changed')
     require(('wet_receipts_sha256' in receipt) == wet, 'missing or unexpected native wet proofs')
     require(('hps_io_compatibility_sha256' in receipt) == wet,
@@ -3979,7 +4103,8 @@ def verify(directory, review):
     city_links = (wet_proofs['pvr-reset']['folded_layout']['physical']['connections']
                   if wet_routes_signoff.city_fit(fit) or opb else None)
     loads, timing = review_reports(reports, gdrom, wet=wet, fabric_clear_copy_timing=replica_clear_timing,
-                                   city_links=None if road or opb or disc else city_links)
+                                   city_links=None if road or opb or disc else city_links,
+                                   hps_only=LOADER_HOST_KEY in fit)
     require(report_rows(reports, 'bank-b-ready.tsv', 2) == [[CAL_META, CAL_READY]],
             'Bank B calibration first stage does not feed exactly one second stage')
     mux_grants = verify_pvr_mux_cones(reports, pvr)
@@ -4110,7 +4235,7 @@ def verify(directory, review):
             **({'controller_ready_proof': controller_ready} if controller_ready else {}),
             **({'writer_reset_proof': writer_reset} if writer_reset else {}),
             **({'direct_line_path_proof': direct_line_proof} if direct_line_proof else {}),
-            'reset_rows': reset_rows(drc, aica_sdram, wet=wet), 'findings': findings,
+            'reset_rows': reset_rows(drc, aica_sdram, wet=wet, hps_only=LOADER_HOST_KEY in fit), 'findings': findings,
             'worst_slack_ns': timing, 'pvr_tension_worst_slack_ns': pvr_timing,
             **({'render_trace_snapshot_worst_slack_ns': trace_timing} if trace_buses else {}),
             **({'aica_sdram_worst_slack_ns': sdram_timing(reports)} if dry_sdram else {}),

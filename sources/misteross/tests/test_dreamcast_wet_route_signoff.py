@@ -66,6 +66,31 @@ class WetRouteSignoff(unittest.TestCase):
         with self.assertRaisesRegex(BuildError, 'bit totals'):
             signoff.reconcile_m20ks({'x': ([a], 1024, 1), 'y': ([b], 256, 1)}, physical, warnings)
 
+    def test_combined_sampler_lerp_dsp_channels(self):
+        header = ['Name', 'Mode', 'Register Usage'] + [''] * 23
+        header[5:10] = ['AX/CoefSelA', 'AY/ScanIn', 'AZ', 'BX/CoefSelB', 'BY/ScanIn']
+        header[25] = 'Output Register'
+        rows = [[f'other_{n}'] + [''] * 25 for n in range(109)]
+        for axis in ('filter_sum', 'vertical_sum'):
+            for lane in range(4):
+                signal = signoff.SAMPLER + f'{axis}[{lane}][5..12]'
+                row = [signoff.SAMPLER + f'add_{len(rows)}~DATAOUTA0',
+                       'Sum of two 18x18', 'partially registered'] + [''] * 22 + [signal]
+                if axis == 'vertical_sum' and lane == 3:
+                    for col in (5, 6, 8, 9):
+                        row[col] = signal
+                    row[25] = signoff.SAMPLER + 'blended_texel[24..31]'
+                rows.append(row)
+        with patch.object(signoff, 'fitter_ram_table', return_value=(header, rows)):
+            self.assertEqual(len(signoff.combined_lerp_dsps('')), 8)
+            for index, col, wrong in ((-1, 5, 'other'), (-1, 25, rows[-2][25]),
+                                      (-2, 1, 'Independent 27x27'), (-3, 0, rows[-4][0])):
+                old = rows[index][col]
+                rows[index][col] = wrong
+                with self.assertRaises(BuildError):
+                    signoff.combined_lerp_dsps('')
+                rows[index][col] = old
+
     def test_m20k_review_requires_the_exact_city_reports(self):
         with TemporaryDirectory() as tmp:
             project = Path(tmp)

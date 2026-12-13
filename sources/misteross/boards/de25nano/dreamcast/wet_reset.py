@@ -67,7 +67,7 @@ def detail(t,kind,source,pin,fclk,tclk,corner,slack):
 def rows(path):
     must(path.is_file() and not path.is_symlink(),f"missing or linked artifact {path}")
     return list(csv.reader(path.read_text().splitlines(),delimiter="\t"))
-def inspect(out, *, wide_pending=False, wide_layout=None, area_pending=False):
+def inspect(out, *, wide_pending=False, wide_layout=None, area_pending=False, hps_only=False):
     """Check report semantics only. This does not admit a fitted artifact."""
     out = Path(out)
     must(out.is_dir() and not out.is_symlink(), "unexpected wet reset evidence inventory")
@@ -114,7 +114,7 @@ def inspect(out, *, wide_pending=False, wide_layout=None, area_pending=False):
     return {"timed_arcs": len(got), "physical_pairs": len(locations),
             "arc_minimum_ns": minima_as_strings(minima),
             **supplemental(out, clear_pins, wide_pending=wide_pending, wide_layout=wide_layout,
-                           pending_sources=pending_sources, area_pending=area_pending)}
+                           pending_sources=pending_sources, area_pending=area_pending, hps_only=hps_only)}
 P=W+"|reset_pending"
 PD=P+"~DUPLICATE"
 F=W+"|fab_rst[1]"
@@ -128,8 +128,8 @@ WAVE_CUTS={V+f"[{i}]|clrn" for i in range(2)}
 def contents(p):
     must(p.is_file() and not p.is_symlink(),f"missing/linked {p}")
     return p.read_bytes()
-def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pending_sources=False, area_pending=False):
-    wave_fanout = verify_topology(out, clear_pins)
+def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pending_sources=False, area_pending=False, hps_only=False):
+    wave_fanout = verify_topology(out, clear_pins, hps_only=hps_only)
     cut=rows(out/"assertion-cuts.tsv")
     expected={(c,k,source,pin,"0") for c in CORNERS for k in ("recovery","removal")
               for source,pins in ((LOCK,AUDIO_CUTS),("",WAVE_CUTS)) for pin in pins}
@@ -169,7 +169,7 @@ def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pendi
         must(has_copy == clear_replica, 'selected pending layout has a different fitted fabric clear role')
     wide_proof = verify_wide_pending(out, edges, layout=wide_layout) if wide_pending else None
     verify_reset_cones(edges, wide_pending=wide_pending, has_copy=has_copy, pending_sources=pending_sources,
-                       area_pending=area_pending, city=wide_layout==CITY_WIDE_LAYOUT, road=wide_layout==ROAD_WIDE_LAYOUT,
+                       area_pending=area_pending, hps_only=hps_only, city=wide_layout==CITY_WIDE_LAYOUT, road=wide_layout==ROAD_WIDE_LAYOUT,
                        opb=wide_layout==OPB_WIDE_LAYOUT, disc=wide_layout==DISC_WIDE_LAYOUT)
     physical_sources = None
     if pending_sources:
@@ -232,11 +232,26 @@ WAVE_SECTIONS = tuple(G + p for p in (
     'console|machine|', 'console|vram|', 'console|wave_service|', 'memory|loader_jtag|', 'wave_phy|controller|'))
 
 
+def wave_sources(hps_only):
+    if not hps_only:
+        return SDM, WAVE_SECTIONS
+    from boards.de25nano.dreamcast.signoff import HPS_SDM
+    excluded = {G + 'memory|loader_jtag|', G + 'console|gdrom|aica_trace|'}
+    return HPS_SDM, tuple(section for section in WAVE_SECTIONS if section not in excluded)
+
+
+def combined_fit(fit):
+    from boards.de25nano.dreamcast import build
+    return (fit.get(build.LOADER_HOST_KEY) == build.LOADER_HOST_HPS_ONLY and
+            fit.get(build.LEAN_TELEMETRY_KEY) == build.LEAN_TELEMETRY_POLICY)
+
+
 def minima_as_strings(minima):
     return {kind: str(min(values)) for kind, values in sorted(minima.items())}
 
 
-def verify_topology(out, clear_pins):
+def verify_topology(out, clear_pins, *, hps_only=False):
+    sdm, sections = wave_sources(hps_only)
     clocks = rows(out / 'clocks.tsv')
     must([tuple((n, p, w.strip(), m)) for n, p, w, m in clocks] == [
         (H, '10.000', '0.000 5.000', MPLL + '|ref_clk0'),
@@ -255,7 +270,7 @@ def verify_topology(out, clear_pins):
          'audio PLL raw clear ends differ')
     clear = by_role['wave_clear']
     must({(s, d) for s, d, _ in clear} == {(MPLL + '|lock', pin) for pin in WAVE_CUTS} and
-         len(clear) == 2 and all(set(peers.split()) in ({SDM, MPLL + '|lock'}, {SDM, MPLL + '~pll_ctrl_reg'})
+         len(clear) == 2 and all(set(peers.split()) in ({sdm, MPLL + '|lock'}, {sdm, MPLL + '~pll_ctrl_reg'})
                                  for _, _, peers in clear), 'wave raw-clear cone differs')
     must(by_role['direct_D'] == {(AUDIO_REG + 'lock_source[0]', AUDIO_REG + 'lock_source[1]|d', H),
                                 (AUDIO_REG + 'lock_meta', AUDIO_REG + 'lock_sync|d', M),
@@ -279,14 +294,15 @@ def verify_topology(out, clear_pins):
     source_release, audio_release = fanout[AUDIO_REG + 'lock_source[1]'], fanout[AUDIO_REG + 'lock_sync']
     must({AUDIO_REG + f'held_sample[{b}]' for b in range(32)} <= source_release and
          all(dst.startswith(AUDIO_REG) for dst in source_release | audio_release), 'AICA reset left audio wrapper')
-    must(all(dst.startswith(WAVE_SECTIONS) for dst in fanout[WR]) and
-         all(any(dst.startswith(prefix) for dst in fanout[WR]) for prefix in WAVE_SECTIONS),
+    must(all(dst.startswith(sections) for dst in fanout[WR]) and
+         all(any(dst.startswith(prefix) for dst in fanout[WR]) for prefix in sections),
          'wet wave release has missing or unexpected consumer block')
     return fanout[WR]
 
 
 def verify_reset_cones(edges, *, wide_pending=False, has_copy=False, pending_sources=False, area_pending=False,
-                       city=False, road=False, opb=False, disc=False):
+                       city=False, road=False, opb=False, disc=False, hps_only=False):
+    sdm, sections = wave_sources(hps_only)
     if disc:
         must(wide_pending and not (city or road or opb or has_copy or pending_sources or area_pending) and
              not any(reg==PD for reg,_ in edges) and edges[P,'in']==DISC_INPUTS and
@@ -309,17 +325,17 @@ def verify_reset_cones(edges, *, wide_pending=False, has_copy=False, pending_sou
         must(edges[P, 'in'] == edges[PD, 'in'] == expected,
              'reset-pending copy or registered control roles differ')
         must(edges[PD, 'out'] == {P, PD}, 'reset-pending copy drives unexpected destinations')
-    must(edges[WR, 'in'] == {V + '[0]', MPLL + '~pll_ctrl_reg', SDM, 'CLOCK0_50'} and
+    must(edges[WR, 'in'] == {V + '[0]', MPLL + '~pll_ctrl_reg', sdm, 'CLOCK0_50'} and
          edges[F, 'in'] == {WAVE_REG + 'fab_rst[0]', MPLL + '~c1cntr_reg', G + 'fabric_reset|sync_regs[1]', WR},
          'reset source stage or exact control roots differ')
     if has_copy:
         must(edges[F_COPY, 'in'] == edges[F, 'in'] and F_COPY in edges[WR, 'out'],
              'fabric clear replica lacks the fitted release or stage-0 input')
-    scopes = {P: WAVE_SECTIONS + (AUDIO_REG,), F: WAVE_SECTIONS}
+    scopes = {P: sections + (AUDIO_REG,), F: sections}
     if has_copy:
-        scopes[F_COPY] = WAVE_SECTIONS
-    for reg, sections in scopes.items():
-        must(edges[reg, 'out'] and all(node.startswith(sections) for node in edges[reg, 'out']),
+        scopes[F_COPY] = sections
+    for reg, allowed in scopes.items():
+        must(edges[reg, 'out'] and all(node.startswith(allowed) for node in edges[reg, 'out']),
              'wet reset tension endpoint left its reviewed functional scope')
 
 
@@ -778,10 +794,11 @@ def report_names(wide_pending, pending_sources=False):
             ({PENDING_SOURCE_REPORT} if pending_sources else set()))
 
 
-def command(tool, project_copy, reports, *, wide_pending=False, single=False):
+def command(tool, project_copy, reports, *, wide_pending=False, single=False, hps_only=False):
     must(not single or wide_pending, 'single pending needs the full native proof')
     return [str(tool), "-t", str(HERE / "wet-reset.tcl"), str(project_copy / PROJECT), str(reports),
-            *(["single-pending" if single else "wide-pending"] if wide_pending else [])]
+            *(["single-pending" if single else "wide-pending"] if wide_pending else [""] if hps_only else []),
+            *(["hps-only"] if hps_only else [])]
 
 
 def wide_pending_advisory(directory, project_copy, record, *, city=False, road=False, opb=False, disc=False):
@@ -905,7 +922,8 @@ def read_reset_roles(fit, output):
     must(selected==expected,
          'City pending proof and selected hardware disagree')
     result = inspect(reports, wide_pending=wide, wide_layout=advisory.get('layout') if wide else None,
-                     area_pending=wet_routes_signoff.area_fit(fit['fit_bindings']))
+                     area_pending=wet_routes_signoff.area_fit(fit['fit_bindings']),
+                     hps_only=combined_fit(fit['fit_bindings']))
     if wide:
         result['wide_pending_replica']['drc_binding'] = fit['wide_pending_advisory']
     return result
@@ -974,7 +992,8 @@ def collect(directory, project_copy, output, tool, bindings):
     wide = 'wide_pending_advisory' in fit
     inputs = input_digests(tool, wide_pending=wide)
     argv = command(tool, project_copy, output / "reports", wide_pending=wide,
-                   single=fit.get("wide_pending_advisory",{}).get("layout")==DISC_WIDE_LAYOUT)
+                   single=fit.get("wide_pending_advisory",{}).get("layout")==DISC_WIDE_LAYOUT,
+                   hps_only=combined_fit(fit["fit_bindings"]))
     output.mkdir()
     with (output / "native.log").open("xb") as log:
         subprocess.run(argv, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
@@ -1004,7 +1023,8 @@ def verify(directory, project_copy, output, tool, bindings):
          "unexpected wet reset sidecar inventory")
     replica = fabric_clear_replica(directory, project_copy, output, tool) if required else None
     actual = build_receipt(fit, inputs, command(tool, project_copy, output / "reports", wide_pending=wide,
-                   single=fit.get("wide_pending_advisory",{}).get("layout")==DISC_WIDE_LAYOUT),
+                   single=fit.get("wide_pending_advisory",{}).get("layout")==DISC_WIDE_LAYOUT,
+                   hps_only=combined_fit(fit["fit_bindings"])),
                            output, result, replica)
     must(json.loads(data) == actual, "wet reset receipt differs from fitted inputs, outputs or command")
     return {"policy": POLICY, "receipt_sha256": hashlib.sha256(data).hexdigest(), **actual["result"]}

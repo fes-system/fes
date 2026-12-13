@@ -608,9 +608,14 @@ if {![string is integer -strict $trace_count] || $trace_count < 0 || $trace_coun
 }
 set connection_count [lindex $quartus(args) 4]
 set profile [lindex $quartus(args) 5]
-if {$profile ni {ordinary wet}} {error "unknown Dreamcast fitted review profile"}
+if {$profile ni {ordinary wet wet-hps}} {error "unknown Dreamcast fitted review profile"}
 # The fixed wet profile can also nominate the exact diagnostic system
 # read-valid arc. Query only directed pairs observed in the bus reports.
+set hps_only [expr {$profile eq "wet-hps"}]
+if {$hps_only} {
+    if {$trace_count != 0} {error "trace banks in lean City profile"}
+    set profile wet
+}
 set connection_limit [expr {$profile eq "wet" ? 23 : 22}]
 if {![string is integer -strict $connection_count] || $connection_count < 0 || $connection_count > $connection_limit} {
     error "invalid exact PVR connection count"
@@ -700,6 +705,12 @@ set chains [dict create \
     jtag_controller "$jtag|rst_controller|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out" \
     jtag_fifo "$stream|sink_crosser|alt_rst_req_sync_in_rst|altera_reset_synchronizer_int_chain_out" \
     jtag_clock "$stream|jtag_streaming|clock_sense_reset_n_synchronizer|dreg\[6\]"]
+if {$hps_only} {
+    if {[get_collection_size [get_registers -nowarn {*|loader_jtag|*}]] != 0} {
+        error "unexpected JTAG loader in HPS-only fit"
+    }
+    set chains [dict remove $chains jtag_controller jtag_fifo jtag_clock]
+}
 set loads [open [file join $output loads.tsv] w]
 dict for {name pattern} $chains {
     set reg [get_registers $pattern]

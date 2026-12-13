@@ -153,7 +153,18 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
                 self.assertEqual(signoff.record_hps_only_loader(fields), not jtag)
                 self.assertEqual(build.LEAN_TELEMETRY_KEY in fields["parameters"], lean)
                 self.assertTrue(signoff.record_audio(fields))
+                if lean != (not jtag):
+                    with self.assertRaisesRegex(ValueError, "no fitted"):
+                        signoff.combined_area_record(fields)
+                else:
+                    self.assertEqual(signoff.combined_area_record(fields), lean)
                 if lean and not jtag:
+                    expected = city.board_source_hashes(fields["source_inputs"], hps_only_loader=True)
+                    self.assertEqual(expected[city.SYSTEM_RTL],
+                                     city.HPS_ONLY_SYSTEM_SHA256)
+                    modified = dict(fields["parameters"], **{build.LEAN_TELEMETRY_KEY: "unknown"})
+                    with self.assertRaisesRegex(ValueError, "no fitted"):
+                        signoff.combined_area_record(dict(fields, parameters=modified))
                     with self.assertRaisesRegex(ValueError, "HPS-only loader variant has no fitted signoff"):
                         managed.package_manifest(raw, None, wip=True, live_video=True)
         self.assertEqual(len(identities), 4)
