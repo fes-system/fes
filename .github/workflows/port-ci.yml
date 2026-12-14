@@ -1,9 +1,10 @@
 # Reusable CI for a MiSTer port's fork (ADR 0011). A fork calls it from
 # .github/workflows/fes-port-ci.yml (written by make port-init) at a tag of
 # fes-system/fes, so changing this file never reruns every fork at once.
-# It checks fes/port.toml and that the committed fes/licenses.json equals a
-# fresh scan that passes the licence gate. No Quartus runs here; the farm
-# builds a port once its pin lands in config/ports.toml.
+# It checks fes/port.toml, that the committed fes/licenses.json equals a
+# fresh scan that passes the licence gate, and that the DE25 MiSTer shell
+# accepts the core (its check_port). No Quartus runs here; the farm builds a
+# port once its pin lands in config/ports.toml.
 name: FES port CI
 
 on:
@@ -12,7 +13,7 @@ on:
       fes_ref:
         description: fes-system/fes ref whose port tools run; keep it equal to the tag the caller uses
         type: string
-        default: port-workflows-v1
+        default: port-workflows-v2
 
 permissions:
   contents: read
@@ -30,9 +31,13 @@ jobs:
           repository: fes-system/fes
           ref: ${{ inputs.fes_ref }}
           path: .fes-tools
-          sparse-checkout: sources/misteross/scripts
+          sparse-checkout: |
+            sources/misteross/scripts
+            sources/misteross/boards/de25nano
           persist-credentials: false
       - name: Port metadata
         run: python3 .fes-tools/sources/misteross/scripts/mister_port.py validate --tree .
       - name: Licence gate
         run: python3 .fes-tools/sources/misteross/scripts/port_licenses.py check --tree .
+      - name: DE25 MiSTer shell
+        run: python3 .fes-tools/sources/misteross/boards/de25nano/mister_shell/build.py check --port .

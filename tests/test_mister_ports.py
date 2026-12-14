@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import types
 import unittest
 from unittest import mock
 
@@ -370,6 +371,25 @@ class ProducerTest(unittest.TestCase):
             commit, _ = forks.make("NES_MiSTer", port_files(**{"fes/licenses.json": stale}))
             with self.assertRaisesRegex(self.producer.BuildError, "stale"):
                 self.producer.prepare("mister.nes", FORK, commit, Path(tmp) / "w", cache_root=Path(tmp) / "c")
+
+    def test_check_refuses_what_the_shell_or_the_signoff_table_refuses(self):
+        from boards.de25nano.scanout import machine_findings
+        source = types.SimpleNamespace(tree=Path("/port"), core_id="mister.nes", repo=FORK, commit="a" * 40)
+        accepts = types.SimpleNamespace(check_port=lambda tree: [])
+        refuses = types.SimpleNamespace(check_port=lambda tree: ["NES.sdc:4: needs review", "no reconfig"])
+        with mock.patch.object(self.producer, "shell", return_value=accepts), \
+                mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
+            self.producer.check(source)
+        with mock.patch.object(self.producer, "shell", return_value=refuses), \
+                mock.patch.object(machine_findings, "port_table_sha256", return_value=None):
+            with self.assertRaisesRegex(self.producer.BuildError, "NES.sdc:4: needs review; no reconfig"):
+                self.producer.check(source)
+        broken = self.producer.BuildError("mister.nes table must be version 1")
+        with mock.patch.object(self.producer, "shell", return_value=accepts), \
+                mock.patch.object(machine_findings, "port_table_sha256", return_value="0" * 64), \
+                mock.patch.object(machine_findings, "port_bases", side_effect=broken):
+            with self.assertRaisesRegex(self.producer.BuildError, "table must be version 1"):
+                self.producer.check(source)
 
 
 NES_TOP = """module emu;
