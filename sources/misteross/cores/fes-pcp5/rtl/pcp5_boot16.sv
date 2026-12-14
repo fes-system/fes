@@ -981,11 +981,20 @@ module pcp5_boot16 (
     assign scalar_x87.offset=first_ea_offset;
     assign scalar_x87.ip=ip;
     assign scalar_x87_base=mem_alu_segment;
-    // Both bounds are ready before the unit says which one the operand has.
-    wire x87_past_span={1'b0,first_ea_offset}+{26'd0,scalar_x87_span}-33'd1 > {1'b0,access_limit};
-    wire x87_past_tword={1'b0,first_ea_offset}+33'd9 > {1'b0,access_limit};
+    // This fault gates the fast engine's memory request, and the unit decodes
+    // the span late. The room under the limit comes from registers, so the
+    // span meets only a seven-bit compare.
+    wire [33:0] x87_room={2'b0,access_limit}-{2'b0,first_ea_offset};
+    wire x87_room_short=!x87_room[33] && x87_room[32:7]==0;
+    // An empty span ends one byte before the offset, modulo 2^33.
+    wire x87_empty_past=first_ea_offset==0 || (x87_room[33] && x87_room!=34'h3_ffff_ffff);
+    function automatic logic x87_past(input logic [6:0] span);
+        logic [6:0] last;
+        last=span-7'd1;
+        x87_past=span==0 ? x87_empty_past : x87_room[33] || (x87_room_short && last>x87_room[6:0]);
+    endfunction
     assign scalar_x87_limit_fault=scalar_x87_active && scalar_x87_memory &&
-                                 (scalar_x87_tword ? x87_past_tword : x87_past_span);
+                                 (scalar_x87_tword ? x87_past(7'd10) : x87_past(scalar_x87_span));
     // The selector's address wraps at the address size after the offset field.
     wire [31:0] far_selector_offset=mem_ea32 ? mem_disp32 : {16'd0,mem_alu_disp};
     wire [31:0] checked_offset=phase==FAR_PTR_CS ? far_selector_offset :
