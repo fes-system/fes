@@ -44,7 +44,8 @@ class Board {
     AtKeys keys;
     PrivateRun run;
     std::string program = "game.exe";
-    bool game;
+    bool game, fes_bios;
+    std::vector<uint8_t> post_codes;
     uint64_t cycles = 0, ticks = 0, launch = 0;
     unsigned disk_beats = 0, vga_beats = 0, keyboard_reads = 0, edges = 0;
     unsigned stage = 0, hma_writes = 0, xms_writes = 0;
@@ -86,6 +87,35 @@ class Board {
         return nonuniform;
     }
 
+    void DosPrompt() {
+        Check(disk_beats > 64 * 86, "no ATA boot transfer");
+        if (fes_bios) {
+            Check(post_codes == std::vector<uint8_t>{0x10, 0x20, 0x30, 0x7c},
+                  "FES AT/286 POST and boot checkpoints are incomplete");
+            std::cout << "\nFES AT/286 POST and DOS boot passed\n";
+        }
+        if (game) {
+            keys.Queue("cd \\ultima6\r");
+            stage = 1;
+        } else {
+            keys.Queue("atvga\r");
+            stage = 2;
+            launch = ticks;
+        }
+    }
+
+    bool VgaDosPrompt() {
+        // VGA monochrome/color odd-even addressing stores characters in
+        // plane zero at twice the cell index. FreeCOM uses page zero.
+        const unsigned row = ram[0x451];
+        constexpr std::string_view prompt = "C:\\>";
+        if (ram[0x449] != 3 || ram[0x462] != 0 || row >= 25 || ram[0x450] != prompt.size())
+            return false;
+        for (unsigned col = 0; col < prompt.size(); ++col)
+            if (pc386::vram_byte(video, 2 * (80 * row + col), 0) != prompt[col]) return false;
+        return true;
+    }
+
     void Console(uint8_t value) {
         if (!game && stage == 2 && value == 0xa4) {
             keys.QueueVideoShortcuts();
@@ -109,15 +139,7 @@ class Board {
                    console.compare(console.size() - suffix.size(), suffix.size(), suffix) == 0;
         };
         if (stage == 0 && ends("C:\\>")) {
-            Check(disk_beats > 64 * 86, "no ATA boot transfer");
-            if (game) {
-                keys.Queue("cd \\ultima6\r");
-                stage = 1;
-            } else {
-                keys.Queue("atvga\r");
-                stage = 2;
-                launch = ticks;
-            }
+            DosPrompt();
         } else if (stage == 1 && ends("C:\\ULTIMA6>")) {
             keys.Queue(program + "\r");
             stage = 2;
@@ -197,14 +219,25 @@ class Board {
             if (top.debug_valid) Console(top.debug_byte);
             if (top.vga_access) ++vga_beats;
             if (top.port_access) {
-                if (top.port_write && top.port == 0x1f0) ++write_words;
-                if (top.port == 0x61) {
+                if (top.port_write && top.isa_port == 0x1f0) ++write_words;
+                if (fes_bios && top.port_write && top.isa_port == 0x80) {
+                    post_codes.push_back(top.port_data);
+                    Trace("post80_write", top.port_data);
+                    if (top.port_data == 0x30) {
+                        constexpr std::string_view title = "FES AT/286 BIOS 1.00";
+                        Check(ram[0x449] == 3, "FES AT/286 POST did not select VGA text");
+                        for (unsigned col = 0; col < title.size(); ++col)
+                            Check(pc386::vram_byte(video, col * 2, 0) == title[col],
+                                  "FES AT/286 POST banner missing from VGA memory");
+                    }
+                }
+                if (top.isa_port == 0x61) {
                     Trace(top.port_write ? "port61_write" : "port61_read", top.port_data);
                     ++(top.port_write ? port_writes : port_reads);
                 }
-                if (top.port_write && top.port == 0x42) Trace("pit42_write", top.port_data);
-                if (top.port_write && top.port == 0x43) Trace("pit43_write", top.port_data);
-                if (!top.port_write && top.port == 0x60) ++keyboard_reads;
+                if (top.port_write && top.isa_port == 0x42) Trace("pit42_write", top.port_data);
+                if (top.port_write && top.isa_port == 0x43) Trace("pit43_write", top.port_data);
+                if (!top.port_write && top.isa_port == 0x60) ++keyboard_reads;
             }
             vram.drive(one, cycles);
             capture.drive(two, cycles);
@@ -249,8 +282,8 @@ class Board {
     }
 
 public:
-    Board(const std::string &dir, const char *image, const char *script, uint64_t budget)
-        : game(script != nullptr) {
+    Board(const std::string &dir, const char *image, const char *script, uint64_t budget, bool fes_bios)
+        : game(script != nullptr), fes_bios(fes_bios) {
         Load(image, disk.data(), disk.size());
         Load(dir + "/bios.bin", ram.data() + 0xf0000, 0x10000);
         Load(dir + "/vgabios.bin", ram.data() + 0xc0000, 0x8000);
@@ -277,6 +310,7 @@ public:
         top.reset = 0;
         for (;;) {
             Clock();
+            if (fes_bios && stage == 0 && cycles % 2048 == 0 && VgaDosPrompt()) DosPrompt();
             if (top.unsupported || (top.halted && !(top.flags & 0x200))) {
                 Report();
                 throw std::runtime_error("CPU stopped");
@@ -330,14 +364,16 @@ public:
 
 int main(int argc, char **argv) {
     try {
-        Check(argc == 3 || argc == 5, "usage: Vnative_board build-directory disk [clocks key-script]");
+        const bool fes_bios = argc == 4 && std::string_view(argv[3]) == "--fes-bios";
+        Check(argc == 3 || argc == 5 || fes_bios,
+              "usage: Vnative_board build-directory disk [--fes-bios | clocks key-script]");
         uint64_t budget = 32'000'000;
         if (argc == 5) {
             const char *end = argv[3] + std::strlen(argv[3]);
             auto parsed = std::from_chars(argv[3], end, budget);
             Check(parsed.ec == std::errc{} && parsed.ptr == end && budget, "invalid game clock budget");
         }
-        Board board(argv[1], argv[2], argc == 5 ? argv[4] : nullptr, budget);
+        Board board(argv[1], argv[2], argc == 5 ? argv[4] : nullptr, budget, fes_bios);
         board.Run(budget);
         return 0;
     } catch (const std::exception &error) {
