@@ -103,14 +103,14 @@ package pcp5_scalar_decode;
         h.cpuid = h.op==8'h0f && h.mr==8'ha2;
         h.bit_imm = h.mr==8'hba;
         h.memory_bit = h.op==8'h0f && h.after_mr[7:6]!=3 &&
-                       ((pe && code32 && (h.mr & 8'he7)==8'ha3) || (h.bit_imm && h.after_mr[5]));
+                       ((h.mr & 8'he7)==8'ha3 || (h.bit_imm && h.after_mr[5]));
         h.bit_register = h.op==8'h0f && h.after_mr[7:6]==3 &&
                       ((h.mr & 8'he7)==8'ha3 || (h.bit_imm && h.after_mr[5]));
         h.bit_scan = h.op==8'h0f && h.mr[7:1]==7'h5e;
         h.memory_alu = h.mr[7:6]!=3 && (h.group_incdec || h.alu_binary || h.alu_group || h.imm_test || h.binary_test || h.unary_group);
         h.double_shift = !h.address_prefix && h.op==8'h0f && (h.mr & 8'hf6)==8'ha4 && h.bytes[23:22]==3;
-        // SHLD and SHRD into memory, in 32-bit protected code.
-        h.memory_double = pe && code32 && h.op==8'h0f && (h.mr & 8'hf6)==8'ha4 && h.bytes[23:22]!=3;
+        // SHLD and SHRD into memory.
+        h.memory_double = h.op==8'h0f && (h.mr & 8'hf6)==8'ha4 && h.bytes[23:22]!=3;
         h.imul_two = h.op==8'h0f && h.mr==8'haf;
         // LAR and LSL. Real and virtual 8086 mode do not recognize them.
         h.descriptor_probe = pe && h.op==8'h0f && (h.mr==8'h02 || h.mr==8'h03);
@@ -701,8 +701,8 @@ module pcp5_boot16 (
     logic group_push_mem, group_pop_mem;
     wire near_ret=op==8'hc2 || op==8'hc3;
     wire protected_relative=pm && code32 && (op==8'he8 || op==8'he9 || op==8'heb);
-    wire protected_leave=pm && code32 && op==8'hc9;
-    wire protected_enter=pm && code32 && op==8'hc8 && bytes[28:24]==0;
+    wire protected_leave=pm && op==8'hc9;
+    wire protected_enter=pm && op==8'hc8 && bytes[28:24]==0;
     logic allocating_frame;
     wire [15:0] frame_bytes=wide ? 16'd4 : 16'd2;
     wire [31:0] frame_slot=stack_pointer(data_b,data_b-{16'd0,frame_bytes});
@@ -758,8 +758,10 @@ module pcp5_boot16 (
     // The stepper rotates one bit a clock: ROL and ROR, and RCL and RCR by
     // CL or an immediate. D0 and D1 rotate through CF in the shifter.
     wire register_rotate=group_shift && mr[7:6]==3 && !field[2] && (!field[1] || !op[4] || op[1]);
-    wire protected_shift=pm && code32 && group_shift && mr[7:6]!=3;
-    wire memory_shift=protected_shift || (group_shift && mr[7:6]!=3 && !code32 && !address_prefix);
+    // Protected code, and real-mode code with an address-size prefix, take
+    // the checked operand path.
+    wire checked_shift=group_shift && mr[7:6]!=3 && (pm || address_prefix);
+    wire memory_shift=checked_shift || (group_shift && mr[7:6]!=3 && !code32);
     logic funnel_right, double_memory, double_by_cl;
     // LAR and LSL read a descriptor without loading it. A selector that
     // names none, or one the code may not see, clears ZF and nothing else.
@@ -821,8 +823,8 @@ module pcp5_boot16 (
     endfunction
     wire msw_memory=machine_status && bytes[23:22]!=3;
     logic active_msw, load_msw;
-    wire protected_multiply=pm && code32 && multiply && addr_mr[7:6]!=3;
-    wire multiply_memory=protected_multiply || (multiply && addr_mr[7:6]!=3 && !code32 && !pm);
+    wire checked_multiply=multiply && addr_mr[7:6]!=3 && (pm || address_prefix);
+    wire multiply_memory=checked_multiply || (multiply && addr_mr[7:6]!=3 && !code32);
     logic read_multiply;
     wire table_memory=run_header.table_memory;
     wire table_load=table_memory && after_mr[4];
@@ -843,7 +845,7 @@ module pcp5_boot16 (
     wire checked_alu=memory_alu && (pm || address_prefix);
     wire protected_stack_mem32=pm && code32 && ss_valid && ss_ar[14] && memory_stack;
     wire protected_near=pm && code32 && near_branch;
-    wire protected_divisor=pm && code32 && divide && mr[7:6]!=3;
+    wire checked_divisor=divide && mr[7:6]!=3 && (pm || address_prefix);
     wire protected_far_immediate_call=pm && op==8'h9a;
     wire protected_far_return=pm && (op==8'hcb || op==8'hca);
     wire protected_far_operand=pm && far_mem;
@@ -859,8 +861,8 @@ module pcp5_boot16 (
     // Its ring-0 IRET helper loads DS:ESI with LDS through 32-bit addressing.
     // 0F-prefixed LSS/LFS/LGS keep 16-bit addressing only.
     wire protected_pointer=pm && (op==8'hc4 || op==8'hc5 || (code32 && ext_ptr));
-    wire pm_operand=protected_far_operand || protected_extend || checked_mov || checked_alu || protected_shift || checked_xchg || protected_pointer ||
-                    memory_bit || bit_scan || memory_setcc || sequencer_x87_memory || table_memory || protected_stack_mem32 || protected_near || protected_multiply || protected_divisor || memory_double || probe_operand;
+    wire pm_operand=protected_far_operand || protected_extend || checked_mov || checked_alu || checked_shift || checked_xchg || protected_pointer ||
+                    memory_bit || bit_scan || memory_setcc || sequencer_x87_memory || table_memory || protected_stack_mem32 || protected_near || checked_multiply || checked_divisor || memory_double || probe_operand;
     wire ea32=(pm_operand || lea) && (code32 ^ address_prefix);
     // Two-byte opcodes place ModR/M and any SIB/displacement one byte later.
     wire [63:0] operand_encoding=memory_bit || memory_double || descriptor_probe || imul_two || ext_move || bit_scan || ext_ptr || setcc || machine_status || table_memory ?
@@ -1221,7 +1223,7 @@ module pcp5_boot16 (
                     rhs=op==8'h83 ? {{24{following_imm[7]}},following_imm[7:0]} : following_imm;
                 end else rhs=source(data_a,byte_mode,field[2],wide);
             end else if (divide) begin
-                supported=(!pm && !code32) || protected_divisor || (pm && mr[7:6]==3);
+                supported=pm || !code32;
                 byte_mode=!op[0];
                 length=length+1+(mr[7:6]==3 ? 5'd0 : 5'(modrm_extra));
             end else if (multiply) begin
@@ -1273,7 +1275,7 @@ module pcp5_boot16 (
                 lhs=source(data_a,byte_mode,high,wide); rhs=1; compare=group_incdec ? field[0] : op[3]; add_flags=!compare;
                 result=compare ? lhs-1 : lhs+1;
                 write_data=merge(data_a,result,byte_mode,high,wide);
-            end else if (register_stack && ((pm && code32) || (!code32 && (!wide || !pm || stack_addr32)))) begin
+            end else if (register_stack && (pm || !code32)) begin
                 length=length+5'(group_push || group_pop);
                 write_reg=4; reg_we=1;
                 stack_pop=op[7:4]==4'h5 ? op[3] : group_pop; mem_valid=1; mem_write=!stack_pop;
@@ -2114,8 +2116,8 @@ module pcp5_boot16 (
             enter_exception(ip,8'd12,32'd0,4'd0);
         end else if (valid && range_error && protected_irq_enable &&
                      (phase==LODS_READ || phase==XLAT_READ || (checked_far_transfer && (phase==FAR_PTR_IP || phase==FAR_PTR_CS)) ||
-                      ((stack_addr32 || code32) && phase==RET_NEAR) || (code32 && phase==DIV_READ) ||
-                      (first_ea_access && (code32 && (group_push_mem || read_near_pointer || read_multiply || shifted_memory || double_memory) || bit_memory_active ||
+                      ((stack_addr32 || code32) && phase==RET_NEAR) || phase==DIV_READ ||
+                      (first_ea_access && (group_push_mem || read_near_pointer || read_multiply || shifted_memory || double_memory || bit_memory_active ||
                                         memory_extend || table_access || stack_addr32 && group_pop_mem)))) begin
             enter_exception(ip,(phase!=RET_NEAR && mem_segment_id==2) ? 8'd12 : 8'd13,32'd0,4'd0);
         end else if (valid && range_error && protected_irq_enable && phase==RUN && code32 && loop_taken) begin
