@@ -15,6 +15,7 @@
 #include "native/generated/fes_de25_ata_paged.hpp"
 #include "native/generated/fes_de25_hps_window.hpp"
 #include "native/generated/fes_de25_pr_control.hpp"
+#include "native/generated/fes_firmware_upload.hpp"
 #include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/linux/de25_fpga_manager.hpp"
@@ -594,6 +595,7 @@ struct MockBridgePhysMmio final : Mmio {
 			else err = true;
 		} else {
 			err = true;
+			rsp = FesSimpleComputerErrorInvalidOpcode;
 		}
 		*val = FesSimpleComputerSignature |
 			(ack ? FesSimpleComputerAckMask : 0u) |
@@ -1022,6 +1024,12 @@ void PersonaDriverTests()
 		bool keyboard_matrix_seen = false;
 		bool buttons_seen = false;
 		std::uint16_t last_buttons = 0;
+		std::uint32_t media_max_bytes = 16384u;
+		std::uint32_t firmware_bytes = 0;
+		std::uint16_t firmware_state = FesFirmwareUploadStateEmpty;
+		std::uint32_t firmware_received = 0;
+		std::uint32_t firmware_upload_words = 0;
+		bool firmware_cmd_err = false;
 
 		Error Read32(std::uint32_t addr, std::uint32_t* val) override
 		{
@@ -1058,9 +1066,26 @@ void PersonaDriverTests()
 			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeMediaInfo) {
 				const std::uint8_t field = index & 7u;
 				if (field == FesComputerMediaInfoMinLoField) rsp = 1;
-				else if (field == FesComputerMediaInfoMaxLoField) rsp = 16384;
+				else if (field == FesComputerMediaInfoMaxLoField) rsp = static_cast<std::uint16_t>(media_max_bytes);
+				else if (field == FesComputerMediaInfoMaxHiField) rsp = static_cast<std::uint16_t>(media_max_bytes >> 16);
 				else if (field == FesComputerMediaInfoChunkMaxField) rsp = FesComputerMediaChunkMaxBytes;
 				else if (field == FesComputerMediaInfoStateField) rsp = FesComputerMediaStateEmpty;
+			} else if (abi_tag == FesComputerAbiTag && opcode == FesFirmwareUploadOpcodeInfo && firmware_bytes > 0) {
+				if (index == FesFirmwareUploadInfoBytesLow) rsp = static_cast<std::uint16_t>(firmware_bytes);
+				else if (index == FesFirmwareUploadInfoBytesHigh) rsp = static_cast<std::uint16_t>(firmware_bytes >> 16);
+				else if (index == FesFirmwareUploadInfoState) rsp = firmware_state;
+				else if (index == FesFirmwareUploadInfoReceivedLow) rsp = static_cast<std::uint16_t>(firmware_received);
+				else if (index == FesFirmwareUploadInfoReceivedHigh) rsp = static_cast<std::uint16_t>(firmware_received >> 16);
+				else { err = true; rsp = FesComputerErrorInvalidOpcode; }
+			} else if (abi_tag == FesComputerAbiTag && opcode == FesFirmwareUploadOpcodeBegin && firmware_bytes > 0) {
+				err = firmware_cmd_err;
+				if (err) rsp = FesComputerErrorInvalidState;
+			} else if (abi_tag == FesComputerAbiTag && opcode == FesFirmwareUploadOpcodeData && firmware_bytes > 0) {
+				err = firmware_cmd_err;
+				if (err) rsp = FesComputerErrorInvalidState;
+			} else if (abi_tag == FesComputerAbiTag && opcode == FesFirmwareUploadOpcodeCommit && firmware_bytes > 0) {
+				err = firmware_cmd_err;
+				if (err) rsp = FesComputerErrorInvalidState;
 			} else if (abi_tag == FesComputerAbiTag && opcode == FesComputerOpcodeDiskInfo) {
 				if (index == 0) rsp = static_cast<std::uint16_t>(FesComputerAtaDiskMinBytes & 0xffffu);
 				else if (index == 1) rsp = static_cast<std::uint16_t>(FesComputerAtaDiskMinBytes >> 16);
@@ -1090,6 +1115,7 @@ void PersonaDriverTests()
 				rsp = (abi_tag == FesApplicationAbiTag) ? 0 : arg;
 			} else {
 				err = true;
+				rsp = FesComputerErrorInvalidOpcode;
 			}
 			*val = FesComputerSignature | (ack ? FesComputerAckMask : 0u) | (err ? FesComputerErrorMask : 0u) | rsp;
 			return {};
@@ -1100,6 +1126,33 @@ void PersonaDriverTests()
 			if (addr != De25ComputerCpuBase) return {ErrorCode::io_failed, "bad write", "test"};
 			gpo = val;
 			ack = (val & FesComputerRequestMask) != 0;
+			const std::uint8_t opcode = static_cast<std::uint8_t>((val & FesComputerOpcodeMask) >> 24);
+			const std::uint8_t index = static_cast<std::uint8_t>((val & FesComputerIndexMask) >> 16);
+			firmware_cmd_err = false;
+			if (abi_tag == FesComputerAbiTag && firmware_bytes > 0) {
+				if (opcode == FesFirmwareUploadOpcodeBegin) {
+					if (running) {
+						firmware_cmd_err = true;
+					} else if (index == 0) {
+						firmware_state = FesFirmwareUploadStateLoading;
+						firmware_received = 0;
+						firmware_upload_words = 0;
+					}
+				} else if (opcode == FesFirmwareUploadOpcodeData) {
+					if (firmware_state != FesFirmwareUploadStateLoading) {
+						firmware_cmd_err = true;
+					} else {
+						firmware_received = std::min(firmware_bytes, firmware_received + 2u);
+						++firmware_upload_words;
+					}
+				} else if (opcode == FesFirmwareUploadOpcodeCommit) {
+					if (firmware_state != FesFirmwareUploadStateLoading || firmware_received != firmware_bytes) {
+						firmware_cmd_err = true;
+					} else {
+						firmware_state = FesFirmwareUploadStateReady;
+					}
+				}
+			}
 			return {};
 		}
 	};
@@ -1107,6 +1160,7 @@ void PersonaDriverTests()
 	BundleDir b;
 	b.specs.push_back({"pong", "fes.pong", "persona_pong.rbf", 0xc0030004u, "pong-persona-bytes"});
 	b.specs.push_back({"riscv", "fes.riscv", "persona_riscv.rbf", 0xc0030005u, "riscv-persona-bytes"});
+	b.specs.push_back({"spectrum", "fes.spectrum", "persona_spectrum.rbf", 0xc0030006u, "spectrum-persona-bytes"});
 	b.Materialize();
 	std::unique_ptr<De25HdmiPrShellBundle> bundle;
 	assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
@@ -1237,6 +1291,40 @@ void PersonaDriverTests()
 	ctx.expected_core = "fes.riscv";
 	assert(drv.SetButtons(ctx, FesGpButtonStart, clk.NowMs() + 500).error.ok());
 	assert(phys_gp.buttons_seen && phys_gp.last_buttons == FesGpButtonStart);
+
+	// 4b. spectrum persona: firmware-upload + 128 KiB BRAM tape store; missing firmware refuses without poisoning.
+	ops.expected_persona = b.specs[5].bytes;
+	ops.loaded_hw_persona = b.specs[5].hardware_id;
+	phys_gp.abi_tag = FesComputerAbiTag;
+	phys_gp.abi_minor = 0;
+	phys_gp.caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityKeyboardHid | FesComputerCapabilityGamepadPorts |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMediaSpectrumTape;
+	phys_gp.build_lo = 0xc0030006u;
+	phys_gp.ack = false;
+	phys_gp.media_max_bytes = 131072u;
+	phys_gp.firmware_bytes = 16384u;
+	phys_gp.firmware_state = FesFirmwareUploadStateEmpty;
+	phys_gp.firmware_received = 0;
+	phys_gp.firmware_upload_words = 0;
+	const Error no_fw = session.SwitchPersona("spectrum", false, clk.NowMs() + 500, &caps, &active_desc, &caps32);
+	assert(no_fw.code == ErrorCode::invalid_request && !session.Status().poisoned && !session.Status().core_running);
+	const std::string spec_fw = root + "/spectrum-48k.rom";
+	{
+		std::vector<unsigned char> rom(16384u, 0x5au);
+		std::ofstream fw_out(spec_fw, std::ios::binary);
+		fw_out.write(reinterpret_cast<const char*>(rom.data()), static_cast<std::streamsize>(rom.size()));
+		assert(fw_out.good());
+	}
+	assert(session.SwitchPersona("spectrum", false, clk.NowMs() + 500, &caps, &active_desc, &caps32, spec_fw).ok());
+	assert(active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 0);
+	assert(drv.FirmwareUploadDeclared() && De25Declares(active_desc, kFirmwareUploadInterfaceID));
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaSpectrumTapeID));
+	assert(De25Declares(active_desc, "fes.media.spectrum-snapshot"));
+	assert(phys_gp.firmware_state == FesFirmwareUploadStateReady && phys_gp.firmware_received == 16384u);
+	assert(phys_gp.firmware_upload_words == 8192u && phys_gp.running);
+	assert(drv.media_units().size() == 1 && drv.media_units()[0].unit == 0 && drv.media_units()[0].max_bytes == 131072u);
+	phys_gp.firmware_bytes = 0;
 
 	// 5. StopToIdle clears ActiveDescriptor and returns idle.
 	ops.expected_persona = b.specs[0].bytes;

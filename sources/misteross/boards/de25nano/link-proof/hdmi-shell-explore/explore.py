@@ -1311,6 +1311,112 @@ def stage_riscv_sources(project: Path, output: Path) -> str:
     return "\n".join(qsf_lines) + "\n"
 
 
+def retarget_spectrum_ula_100mhz(source: bytes) -> bytes:
+    """Retarget ZX Spectrum 48K ULA from 52.224 MHz to exact 3.5 MHz on 100 MHz clk."""
+    replacements = (
+        (b"    localparam integer PHASE_ADD = (MODEL == 1 || MODEL == 2) ? 11823 : 875;\n",
+         b"    localparam integer PHASE_ADD = 7;\n", 1),
+        (b"    localparam integer PHASE_MOD = (MODEL == 1 || MODEL == 2) ? 174080 : 13056;\n",
+         b"    localparam integer PHASE_MOD = 200;\n", 1),
+        (b"    reg [3:0] since_p = 4'd0;\n",
+         b"    reg [4:0] since_p = 5'd0;\n", 1),
+        (b"    wire slot_end = fast ? since_p == 4'd4 : wrap;\n",
+         b"    wire slot_end = fast ? since_p == 5'd4 : wrap;\n", 1),
+        (b"            since_p <= 4'd0;\n",
+         b"            since_p <= 5'd0;\n", 2),
+        (b"                if (since_p == (fast ? 4'd2 : 4'd6)) tick_n <= 1'b1;\n",
+         b"                if (since_p == (fast ? 5'd2 : 5'd14)) tick_n <= 1'b1;\n", 1),
+        (b"                if (since_p != 4'd15) since_p <= since_p + 4'd1;\n",
+         b"                if (since_p != 5'd31) since_p <= since_p + 5'd1;\n", 1),
+        (b"            end else if (since_p == 4'd2 && attr_due) begin\n",
+         b"            end else if (since_p == 5'd2 && attr_due) begin\n", 1),
+    )
+    out = source
+    for before, after, count in replacements:
+        if out.count(before) != count:
+            raise ValueError(f"spectrum_ula 100 MHz retarget contract changed near {before!r}")
+        out = out.replace(before, after)
+    return out
+
+
+def stage_spectrum_sources(project: Path, output: Path) -> str:
+    """Stage derived ZX Spectrum 48K RTL (100 MHz ULA + M20K tape/video) into project/fes_spectrum/."""
+    del output
+    dst = project / "fes_spectrum"
+    dst.mkdir(parents=True, exist_ok=True)
+    spec_derive = load(BOARD / "spectrum/derive.py", "explore_spectrum_derive")
+    spec_rtl = ROOT / "sources/misteross/cores/fes-spectrum/rtl"
+
+    for name in ("spectrum_machine.sv",):
+        derived, _ = spec_derive.retarget_machine((spec_rtl / name).read_bytes())
+        (dst / name).write_bytes(derived)
+    for name in ("spectrum_ram.v", "spectrum_video.v", "spectrum_tape.v"):
+        derived, _ = spec_derive.retarget_ram(name, (spec_rtl / name).read_bytes())
+        (dst / name).write_bytes(derived)
+    (dst / "spectrum_ula.sv").write_bytes(retarget_spectrum_ula_100mhz((spec_rtl / "spectrum_ula.sv").read_bytes()))
+
+    for rel in (
+        ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
+        BOARD / "shared-rtl/generated/fes_firmware_upload.vh",
+        ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_alu.sv",
+        ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_engine.sv",
+        ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_bus.sv",
+        ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_nmos.sv",
+        ROOT / "sources/misteross/cores/fes-zx81/expansions/zonx_ay.v",
+        BOARD / "shared-rtl/fes_computer_mailbox.v",
+        BOARD / "shared-rtl/fes_firmware_upload.v",
+        BOARD / "shared-rtl/fes_spectrum_firmware_rom.v",
+        spec_rtl / "spectrum_bus.vh",
+        spec_rtl / "spectrum_model.vh",
+        spec_rtl / "spectrum_contention.sv",
+        spec_rtl / "spectrum_snapshot.v",
+        spec_rtl / "spectrum_beta.sv",
+        spec_rtl / "spectrum_fdd.sv",
+        spec_rtl / "spectrum_upd765.sv",
+        spec_rtl / "spectrum_keyboard.v",
+        spec_rtl / "spectrum_audio.v",
+        SHELL_RTL / "spectrum_pr_tape_store.v",
+        SHELL_RTL / "persona_spectrum_wrapper.v",
+        SHELL_RTL / "persona_spectrum_b2.sdc",
+    ):
+        shutil.copyfile(rel, dst / rel.name)
+
+    qsf_lines = [
+        'set_global_assignment -name SEARCH_PATH fes_spectrum',
+        'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
+    ]
+    for sv in (
+        "fes_z80_alu.sv",
+        "fes_z80_engine.sv",
+        "fes_z80_bus.sv",
+        "fes_z80_nmos.sv",
+        "spectrum_contention.sv",
+        "spectrum_ula.sv",
+        "spectrum_beta.sv",
+        "spectrum_fdd.sv",
+        "spectrum_upd765.sv",
+        "spectrum_machine.sv",
+        "fes_computer_mailbox.v",
+    ):
+        qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_spectrum/{sv}')
+    for v in (
+        "fes_firmware_upload.v",
+        "fes_spectrum_firmware_rom.v",
+        "spectrum_pr_tape_store.v",
+        "spectrum_ram.v",
+        "spectrum_tape.v",
+        "spectrum_snapshot.v",
+        "spectrum_keyboard.v",
+        "spectrum_audio.v",
+        "spectrum_video.v",
+        "zonx_ay.v",
+        "persona_spectrum_wrapper.v",
+    ):
+        qsf_lines.append(f'set_global_assignment -name VERILOG_FILE fes_spectrum/{v}')
+    qsf_lines.append('set_global_assignment -name SDC_FILE fes_spectrum/persona_spectrum_b2.sdc')
+    return "\n".join(qsf_lines) + "\n"
+
+
 def cmd_stage_b2(args):
     placement = args.placement
     routing = args.routing
@@ -1329,10 +1435,11 @@ def cmd_stage_b2(args):
     sx486_qsf = stage_486sx_sources(project, output)
     pong_qsf = stage_pong_sources(project, output)
     riscv_qsf = stage_riscv_sources(project, output)
+    spectrum_qsf = stage_spectrum_sources(project, output)
 
     common, partition, sdc_lines = split_qsf((project / "golden_top.qsf").read_text())
     reserved = region_qsf(placement, routing)
-    revs = ("pr_base_b2", "persona_idle_b2", "persona_zx81_b2", "persona_486sx_b2", "persona_pong_b2", "persona_riscv_b2")
+    revs = ("pr_base_b2", "persona_idle_b2", "persona_zx81_b2", "persona_486sx_b2", "persona_pong_b2", "persona_riscv_b2", "persona_spectrum_b2")
     (project / f"{PROJECT}.qpf").write_text(
         'QUARTUS_VERSION = "26.3"\n' + "".join(f'PROJECT_REVISION = "{r}"\n' for r in revs)
     )
@@ -1374,6 +1481,13 @@ def cmd_stage_b2(args):
         'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
         partition + riscv_qsf +
         'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_riscv -to slot_inst\n' +
+        sdc_lines
+    )
+    (project / "persona_spectrum_b2.qsf").write_text(
+        common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
+        'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
+        partition + spectrum_qsf +
+        'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_spectrum -to slot_inst\n' +
         sdc_lines
     )
 
@@ -1453,6 +1567,7 @@ def cmd_package_b2(args: argparse.Namespace) -> None:
         "persona_486sx_b2.slot0.rbf",
         "persona_pong_b2.slot0.rbf",
         "persona_riscv_b2.slot0.rbf",
+        "persona_spectrum_b2.slot0.rbf",
     )
     for req in (src_qsf, src_boot, src_sof, *(src_out / n for n in slot_names)):
         if not req.is_file():

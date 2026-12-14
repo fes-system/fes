@@ -72,7 +72,7 @@ struct De25HdmiPrShellSessionStatus {
 // `persona.hardware_id` or if `fes.memory.hps-ddr` is set without an open window.
 Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& persona,
 	bool window_open, std::uint64_t deadline, CoreDescriptor* out_descriptor,
-	std::uint32_t* out_caps = nullptr);
+	std::uint32_t* out_caps = nullptr, std::uint32_t* out_firmware_bytes = nullptr);
 
 // Coordinates the two-tier persistent HDMI+PR shell lifecycle:
 //   - Start(): loads shell + idle once and brings up persistent 720p scanout
@@ -95,7 +95,8 @@ public:
 		bool requires_hps_window, std::uint64_t deadline,
 		std::uint16_t* observed_caps = nullptr,
 		CoreDescriptor* active_descriptor = nullptr,
-		std::uint32_t* observed_caps_32 = nullptr);
+		std::uint32_t* observed_caps_32 = nullptr,
+		const std::string& firmware_path = "");
 	Error StopToIdle(std::uint64_t deadline);
 	Error PollScanout(std::uint64_t deadline, MenuDisplayInfo* info);
 	Error SubmitScanoutFrame(std::uint8_t slot, std::uint32_t sequence,

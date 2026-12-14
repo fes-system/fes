@@ -351,7 +351,7 @@ descriptors and orchestrates:
 `GetHdmiPrShellStatus`, `StartHdmiPrShell`, `SwitchHdmiPrShellPersona`,
 `StopHdmiPrShellToIdle`, and `ShutdownHdmiPrShell` through `Runtime::HdmiPrShell`
 and the protocol-2 daemon operations (`hdmi_pr_shell_status`, `hdmi_pr_shell_start`,
-`hdmi_pr_shell_switch`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
+`hdmi_pr_shell_switch` with optional `firmware_path` for `fes.fabric.firmware-upload` personas such as `spectrum`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
 Before `StartHdmiPrShell` programs the persistent shell,
 `NativeHardware::QuiesceIdleForPersistentShell` retires active DE25 MENU
 scanout/configuration while preserving the configured MENU identity so

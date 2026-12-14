@@ -3,12 +3,14 @@
 
 #include "native/de25_hdmi_pr_shell_session.hpp"
 
+#include "native/artifacts.hpp"
 #include "native/de25_core_contract.hpp"
 #include "native/de25_hps_window.hpp"
 #include "native/fes_gp.hpp"
 #include "native/generated/de25_nano_programming.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_firmware_upload.hpp"
 #include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/hardware.hpp"
@@ -16,6 +18,7 @@
 #include "native/linux/menu_window.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <ctime>
 #include <functional>
@@ -72,7 +75,116 @@ std::string PersonaSystemName(const De25HdmiPrShellPersona& persona)
 	if (persona.core_id == "fes.pc386") return "pc386";
 	if (persona.core_id == "fes.pong") return "pong";
 	if (persona.core_id == "fes.riscv") return "riscv";
+	if (persona.core_id == "fes.spectrum") return "spectrum";
 	return persona.id;
+}
+
+bool IsUnsupportedGpOpcodeError(const Error& error)
+{
+	return error.message == "FES GP command rejected with response " +
+		std::to_string(generated::FesComputerErrorInvalidOpcode);
+}
+
+Error ProbeFirmwareUploadBytes(FesGp& gp, std::uint64_t deadline, std::uint32_t* out_bytes)
+{
+	using namespace generated;
+	*out_bytes = 0;
+	std::uint16_t lo = 0;
+	Error error = gp.Exchange(FesFirmwareUploadOpcodeInfo, FesFirmwareUploadInfoBytesLow, 0, deadline, &lo);
+	if (!error.ok()) {
+		if (IsUnsupportedGpOpcodeError(error)) return {};
+		return {error.code, error.message, "firmware"};
+	}
+	std::uint16_t hi = 0;
+	error = gp.Exchange(FesFirmwareUploadOpcodeInfo, FesFirmwareUploadInfoBytesHigh, 0, deadline, &hi);
+	if (!error.ok()) return {error.code, error.message, "firmware"};
+	const std::uint32_t bytes = static_cast<std::uint32_t>(lo) | (static_cast<std::uint32_t>(hi) << 16);
+	if (bytes == 0 || bytes > FesFirmwareUploadMaxBytes) {
+		return SessionFailure(ErrorCode::core_mismatch, "invalid live firmware upload endpoint", "firmware");
+	}
+	*out_bytes = bytes;
+	return {};
+}
+
+Error PrepareFirmwareSnapshot(const std::string& path, std::uint32_t expected_bytes,
+	Clock& clock, std::uint64_t deadline, ComputerMediaSnapshot* out)
+{
+	if (expected_bytes == 0) {
+		if (!path.empty()) {
+			return SessionFailure(ErrorCode::invalid_request,
+				"PR persona does not accept firmware_path", "firmware");
+		}
+		return {};
+	}
+	if (path.empty()) {
+		return SessionFailure(ErrorCode::invalid_request,
+			"PR persona requires firmware_path", "firmware");
+	}
+	const Error err = out->Prepare(path, expected_bytes, expected_bytes, clock, deadline);
+	if (!err.ok()) {
+		return {ErrorCode::invalid_request,
+			"firmware source cannot be admitted at its declared size: " + err.message, "firmware"};
+	}
+	return {};
+}
+
+Error SendRawFirmwareOverGp(FesGp& gp, const ComputerMediaSnapshot& image,
+	Clock& clock, std::uint64_t deadline)
+{
+	using namespace generated;
+	auto read_info = [&](std::uint32_t* bytes_out, std::uint16_t* state_out, std::uint32_t* recv_out) -> Error {
+		std::uint16_t words[FesFirmwareUploadInfoReceivedHigh + 1] = {};
+		for (std::uint8_t field = 0; field <= FesFirmwareUploadInfoReceivedHigh; ++field) {
+			const Error err = gp.Exchange(FesFirmwareUploadOpcodeInfo, field, 0, deadline, &words[field]);
+			if (!err.ok()) return {err.code, err.message, "firmware"};
+		}
+		*bytes_out = words[FesFirmwareUploadInfoBytesLow] |
+			(static_cast<std::uint32_t>(words[FesFirmwareUploadInfoBytesHigh]) << 16);
+		*state_out = words[FesFirmwareUploadInfoState];
+		*recv_out = words[FesFirmwareUploadInfoReceivedLow] |
+			(static_cast<std::uint32_t>(words[FesFirmwareUploadInfoReceivedHigh]) << 16);
+		return {};
+	};
+	std::uint32_t fw_bytes = 0, received = 0;
+	std::uint16_t state = 0;
+	Error error = read_info(&fw_bytes, &state, &received);
+	if (!error.ok()) return error;
+	if (fw_bytes != image.size()) {
+		return {ErrorCode::core_mismatch, "firmware size differs from the core's upload endpoint",
+			"firmware", std::to_string(fw_bytes) + " bytes", std::to_string(image.size()) + " bytes"};
+	}
+	if (state == FesFirmwareUploadStateReady) return {};
+	const std::uint16_t header[] = {
+		static_cast<std::uint16_t>(image.size()),
+		static_cast<std::uint16_t>(image.size() >> 16),
+		static_cast<std::uint16_t>(image.crc32()),
+		static_cast<std::uint16_t>(image.crc32() >> 16),
+	};
+	std::uint16_t resp = 0;
+	for (std::uint8_t word = 0; word < 4 && error.ok(); ++word) {
+		error = gp.Exchange(FesFirmwareUploadOpcodeBegin, word, header[word], deadline, &resp);
+	}
+	std::array<std::uint8_t, 512> bytes = {};
+	for (std::uint32_t offset = 0; offset < image.size() && error.ok();) {
+		const auto length = std::min<std::uint32_t>(bytes.size(), image.size() - offset);
+		error = image.Read(offset, bytes.data(), length, clock, deadline);
+		for (std::uint32_t byte = 0; byte < length && error.ok(); byte += 2) {
+			const std::uint16_t word = static_cast<std::uint16_t>(bytes[byte] |
+				(byte + 1 < length ? static_cast<std::uint16_t>(bytes[byte + 1]) << 8 : 0));
+			error = gp.Exchange(FesFirmwareUploadOpcodeData,
+				static_cast<std::uint8_t>((offset + byte) / 2), word, deadline, &resp);
+		}
+		offset += length;
+	}
+	if (error.ok()) {
+		error = gp.Exchange(FesFirmwareUploadOpcodeCommit, 0, 0, deadline, &resp);
+	}
+	if (error.ok()) error = read_info(&fw_bytes, &state, &received);
+	if (!error.ok()) return {error.code, error.message, "firmware"};
+	if (state != FesFirmwareUploadStateReady || received != image.size()) {
+		return SessionFailure(ErrorCode::io_failed, "firmware image is not ready after commit", "firmware");
+	}
+	return {};
 }
 
 void AppendInterfacesFromCaps(std::uint32_t caps, const CapInterfaceSpec* table,
@@ -118,12 +230,13 @@ Error ZeroPc386GuestMemory(DiskWindow& disk_window)
 
 Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& persona,
 	bool window_open, std::uint64_t deadline, CoreDescriptor* out_descriptor,
-	std::uint32_t* out_caps)
+	std::uint32_t* out_caps, std::uint32_t* out_firmware_bytes)
 {
 	using namespace generated;
 	if (!out_descriptor)
 		return SessionFailure(ErrorCode::invalid_request, "missing descriptor output", "admission");
 	if (out_caps) *out_caps = 0;
+	if (out_firmware_bytes) *out_firmware_bytes = 0;
 
 	gp.BeginSession();
 	std::array<std::uint16_t, FesGpIdentityWordCount> words{};
@@ -263,11 +376,22 @@ Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& p
 		};
 		AppendInterfacesFromCaps(caps, kComputerTable,
 			sizeof(kComputerTable) / sizeof(kComputerTable[0]), &desc.interfaces);
+		if (caps & FesComputerCapabilityMediaSpectrumTape) {
+			desc.interfaces.push_back({"fes.media.spectrum-snapshot", 1, 0, false});
+		}
 		if (caps & FesComputerCapabilityMemoryHpsDdr) {
 			desc.interfaces.push_back({kDe25HpsWindowInterfaceID, 1, 0, true});
 		}
 		if (caps & FesComputerCapabilityMediaAtaDisk) {
 			desc.interfaces.push_back({kDe25AtaPagedInterfaceID, 1, 0, true});
+		}
+		std::uint32_t fw_bytes = 0;
+		const Error fw_err = ProbeFirmwareUploadBytes(gp, deadline, &fw_bytes);
+		if (!fw_err.ok()) return fw_err;
+		if (fw_bytes > 0) {
+			desc.interfaces.push_back({kFirmwareUploadInterfaceID,
+				FesFirmwareUploadMajor, FesFirmwareUploadMinor, true});
+			if (out_firmware_bytes) *out_firmware_bytes = fw_bytes;
 		}
 	} else if (abi_tag == FesGpAbiTag) {
 		static const CapInterfaceSpec kSimpleGameTable[] = {
@@ -430,7 +554,8 @@ Error De25HdmiPrShellSession::Start(const De25HdmiPrShellBundle& bundle,
 
 Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_core_id,
 	bool requires_hps_window, std::uint64_t deadline, std::uint16_t* observed_caps,
-	CoreDescriptor* active_descriptor, std::uint32_t* observed_caps_32)
+	CoreDescriptor* active_descriptor, std::uint32_t* observed_caps_32,
+	const std::string& firmware_path)
 {
 	if (observed_caps) *observed_caps = 0;
 	if (observed_caps_32) *observed_caps_32 = 0;
@@ -444,6 +569,8 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 		return SessionFailure(ErrorCode::invalid_request, "unknown PR persona: " + persona_id_or_core_id, "admission");
 	if (target->hardware_id == kIdlePersonaId && requires_hps_window)
 		return SessionFailure(ErrorCode::invalid_request, "idle persona cannot claim an HPS DDR window", "admission");
+	if (target->hardware_id == kIdlePersonaId && !firmware_path.empty())
+		return SessionFailure(ErrorCode::invalid_request, "idle persona cannot accept firmware_path", "admission");
 	if (requires_hps_window && !hps_window_)
 		return SessionFailure(ErrorCode::unsupported_interface, "HPS DDR window is unavailable", "admission");
 
@@ -499,15 +626,24 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 		if (gp_driver_) {
 			CoreDescriptor discovered;
 			std::uint32_t caps32 = 0;
+			std::uint32_t fw_bytes = 0;
 			error = DiscoverDe25PrPersonaDescriptor(
-				*gp_, *target, window_open_, deadline, &discovered, &caps32);
+				*gp_, *target, window_open_, deadline, &discovered, &caps32, &fw_bytes);
+			if (!error.ok()) {
+				poisoned_ = true;
+				return error;
+			}
+			ComputerMediaSnapshot firmware_snapshot;
+			error = PrepareFirmwareSnapshot(firmware_path, fw_bytes, clock_, deadline, &firmware_snapshot);
+			if (!error.ok()) {
+				active_persona_id_ = target->hardware_id;
+				return error;
+			}
 			CoreDriverContext drv_ctx;
 			drv_ctx.descriptor = &discovered;
 			drv_ctx.expected_core = target->core_id;
-			if (error.ok()) {
-				gp_driver_->BeginSession();
-				error = gp_driver_->Identify(drv_ctx, deadline).error;
-			}
+			gp_driver_->BeginSession();
+			error = gp_driver_->Identify(drv_ctx, deadline).error;
 			if (error.ok()) {
 				std::uint16_t resp = 0;
 				error = gp_->Exchange(generated::FesSimpleComputerOpcodeExecution,
@@ -525,6 +661,9 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 					local = WallClockSyncedFloor();
 				}
 				error = gp_driver_->SetWallClock(local, deadline);
+			}
+			if (error.ok() && fw_bytes > 0) {
+				error = gp_driver_->UploadFirmware(firmware_snapshot, clock_, deadline);
 			}
 			if (error.ok()) {
 				error = gp_driver_->Start(drv_ctx, deadline).error;
@@ -569,6 +708,23 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 				error = gp_->Exchange(generated::FesSimpleComputerOpcodeExecution,
 					generated::FesSimpleComputerControlIndex,
 					generated::FesSimpleComputerExecutionHoldReset, deadline, &resp);
+			}
+			std::uint32_t fw_bytes = 0;
+			if (error.ok()) {
+				error = ProbeFirmwareUploadBytes(*gp_, deadline, &fw_bytes);
+			}
+			if (!error.ok()) {
+				poisoned_ = true;
+				return error;
+			}
+			ComputerMediaSnapshot firmware_snapshot;
+			error = PrepareFirmwareSnapshot(firmware_path, fw_bytes, clock_, deadline, &firmware_snapshot);
+			if (!error.ok()) {
+				active_persona_id_ = target->hardware_id;
+				return error;
+			}
+			if (fw_bytes > 0) {
+				error = SendRawFirmwareOverGp(*gp_, firmware_snapshot, clock_, deadline);
 			}
 			if (error.ok()) {
 				error = gp_->Exchange(generated::FesSimpleComputerOpcodeExecution,
