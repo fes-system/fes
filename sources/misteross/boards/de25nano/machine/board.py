@@ -94,6 +94,16 @@ def board_sdram(spec):
     return getattr(spec, "BOARD_SDRAM", True)
 
 
+def sdram_pads(spec):
+    """How the component drives DQ: split (dq_i, dq_o, dq_oe; the top owns the
+    tri-state) or bidir (one inout the component drives itself: a MiSTer
+    core's SDRAM_DQ, whose output enable is the core's own)."""
+    pads = getattr(spec, "SDRAM_PADS", "split")
+    if pads not in ("split", "bidir") or (pads == "bidir" and not board_sdram(spec)):
+        raise ValueError(spec.NAME + " names an unknown SDRAM pad scheme")
+    return pads
+
+
 def has_window(spec):
     return getattr(spec, "WINDOW", False)
 
@@ -214,6 +224,9 @@ TOP_SDRAM_PORTS = """
 .fes_scanout_sdram_ras_n(DRAM_RAS_n), .fes_scanout_sdram_cas_n(DRAM_CAS_n),
 .fes_scanout_sdram_we_n(DRAM_WE_n), .fes_scanout_sdram_dq_i(DRAM_DQ),
 .fes_scanout_sdram_dq_o(fes_dram_dq_o), .fes_scanout_sdram_dq_oe(fes_dram_dq_oe),"""
+TOP_SDRAM_SPLIT_DQ = """.fes_scanout_sdram_we_n(DRAM_WE_n), .fes_scanout_sdram_dq_i(DRAM_DQ),
+.fes_scanout_sdram_dq_o(fes_dram_dq_o), .fes_scanout_sdram_dq_oe(fes_dram_dq_oe),"""
+TOP_SDRAM_BIDIR_DQ = """.fes_scanout_sdram_we_n(DRAM_WE_n), .fes_scanout_sdram_dq(DRAM_DQ),"""
 TOP_AFTER = TOP_WIRES + TOP_SDRAM_WIRES + TOP_PLL + TOP_SDRAM_PADS + TOP_SOC + TOP_SDRAM_PORTS
 
 
@@ -231,6 +244,12 @@ def top_after(spec, model=None):
         return TOP_AFTER
     top = (TOP_WIRES + (TOP_SDRAM_WIRES if sdram else "") + TOP_PLL + (TOP_SDRAM_PADS if sdram else "") +
            TOP_SOC + (TOP_SDRAM_PORTS if sdram else ""))
+    if sdram and sdram_pads(spec) == "bidir":
+        # The component drives DRAM_DQ through its own inout; only the masks
+        # keep a top-level wire.
+        top = replace_once(top, TOP_SDRAM_WIRES, "wire [1:0] fes_dram_dqm;\n")
+        top = replace_once(top, TOP_SDRAM_PADS, "assign {DRAM_UDQM, DRAM_LDQM} = fes_dram_dqm;\n")
+        top = replace_once(top, TOP_SDRAM_SPLIT_DQ, TOP_SDRAM_BIDIR_DQ)
     if own:
         top = replace_once(top, SHARED_PLL_COMMENT,
                            spec.model_clock(model)["pll_comment"] if per_model_clocks(spec) else spec.PLL_COMMENT)
@@ -630,6 +649,9 @@ def verify(spec, output, scanout, hps, display):
                     (("clk", 1), ("cke", 1), ("addr", 13), ("ba", 2), ("cs_n", 2), ("dqm", 2), ("ras_n", 1),
                      ("cas_n", 1), ("we_n", 1), ("dq_o", 16), ("dq_oe", 1))}
         expected["dq_i"] = ("Input", 16)
+        if sdram_pads(spec) == "bidir":
+            del expected["dq_o"], expected["dq_oe"], expected["dq_i"]
+            expected["dq"] = ("Bidir", 16)
         expected.update({role: ("Input", 1) for role, _ in clocks(spec, model)[3]})
         if sdram != expected:
             raise ValueError("generated machine SDRAM pin geometry differs")

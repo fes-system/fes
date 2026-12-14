@@ -18,7 +18,7 @@ namespace mister { namespace native {
 constexpr std::uint32_t De25MisterShellCpuBase =
 	0x20000000u + generated::FesMisterShellPeripheralOffset;
 
-// fes.mister-shell 1.0's registers (packages/abi/fes_mister_shell.yaml), at
+// fes.mister-shell 1.x's registers (packages/abi/fes_mister_shell.yaml), at
 // the board's computer offset. Offsets are relative to the endpoint; only its
 // read registers and its CONTROL, GPO and FAULT writes are legal.
 class De25MisterShellMmio final : public Mmio {
@@ -39,7 +39,9 @@ public:
 	Error SynchronizeCore(std::uint64_t absolute_deadline_ms) override;
 	Error Exchange(std::uint8_t target, const std::vector<std::uint16_t>& request,
 		std::vector<std::uint16_t>* response, std::uint64_t absolute_deadline_ms) override;
-	Error Identify(std::uint64_t absolute_deadline_ms);
+	// The image is a fes.mister-shell of the runtime's major, offering at
+	// least the minor its package declares.
+	Error Identify(std::uint16_t declared_minor, std::uint64_t absolute_deadline_ms);
 	Error SetRun(bool run, std::uint64_t absolute_deadline_ms);
 	Error WaitVideoReady(std::uint64_t absolute_deadline_ms);
 private:

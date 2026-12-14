@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a MiSTer core port on the DE25 behind fes.mister-shell 1.0 (ADR 0011).
+"""Build a MiSTer core port on the DE25 behind fes.mister-shell 1.1 (ADR 0011).
 
 A port is an upstream-shaped MiSTer core (port.py reads it). The shell
 replaces its sys/ and its sys_top: the core's `emu` runs as the managed
@@ -36,13 +36,15 @@ SHELL = BOARD + "mister_shell/"
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
-INTERFACE = ("fes.mister-shell", 1, 0)
+INTERFACE = ("fes.mister-shell", 1, 1)
 PROGRAMMING_PROFILE = "de25-mister-shell-v1"
 SDC = SHELL + "mister-shell-clocks.sdc"
 MODELS = {"port": None}
 ASSIGNMENTS = ()
-# The core's memory is its own block RAM: 1.0 offers no SDRAM or DDRAM.
-BOARD_SDRAM = False
+# The core's SDRAM_* drive the board's SDRAM pins (1.1); the core drives DQ
+# and its output enable itself, through one inout. DDRAM is not offered.
+BOARD_SDRAM = True
+SDRAM_PADS = "bidir"
 # The machine clock is the core's CLK_50M and its PLL's reference.
 MACHINE_HZ = 50000000
 PLL_IP = SHELL + "machine_pll.ip"
@@ -67,7 +69,7 @@ PARENT_SHA256 = "58cddb161550372b0d932577e0a1efd54c4aa1c47f4a8812b92214f75d61471
 LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_gp_crossing.v",
                "fes_mister_hps_link.v", "fes_mister_scaler.v", "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
-               "sys/hps_io.sv", "sys/emu_ports.vh", "port.py", "build.py")
+               "sys/hps_io.sv", "sys/emu_ports.vh", "sys/altddio_out.v", "port.py", "build.py")
 # The shell's reviewed signoff findings (../scanout/machine_findings.py) are in
 # its closure, so the record pins the table the package gate reads.
 SOURCES = {SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")}
@@ -111,7 +113,7 @@ sha = board.sha
 
 
 class PortSpecError(ValueError):
-    """The port cannot be built behind fes.mister-shell 1.0."""
+    """The port cannot be built behind fes.mister-shell 1.1."""
 
 
 def _port_files(tree):
@@ -148,23 +150,33 @@ def rename_pll_instance(files):
             data, count = PLL_INSTANCE.subn(rb"\1" + CORE_PLL_MODULE.encode() + rb"\2", data)
             renamed += [name] * count
         elif kind == "VHDL" and re.search(rb"(?im)^\s*\w+\s*:\s*(entity\s+\w+\.)?pll\b", data):
-            raise PortSpecError(name + ": fes.mister-shell 1.0 renames a Verilog pll instance only")
+            raise PortSpecError(name + ": fes.mister-shell 1.1 renames a Verilog pll instance only")
         result[name] = (kind, data)
     if len(renamed) != 1:
-        raise PortSpecError("fes.mister-shell 1.0 needs exactly one instance of module pll; found " +
+        raise PortSpecError("fes.mister-shell 1.1 needs exactly one instance of module pll; found " +
                             str(len(renamed)) + (" in " + ", ".join(renamed) if renamed else ""))
     return result, renamed[0]
 
 
-# The emu outputs of the memories 1.0 holds idle (fes_de25_mister_shell.v).
+# The emu outputs of the memories the shell holds idle (fes_de25_mister_shell.v).
 # A core may only tie them to constants outside any `ifdef, as Template_MiSTer
-# does: a core that uses SDRAM or DDRAM would build and then not run. The
-# refusal goes with the shell version that connects that memory.
+# does: a core that uses DDRAM would build and then not run. The refusal goes
+# with the shell version that connects that memory (1.1 connected SDRAM).
 IDLE_MEMORIES = {
-    "SDRAM": ("SDRAM_CLK", "SDRAM_CKE", "SDRAM_A", "SDRAM_BA", "SDRAM_DQ", "SDRAM_DQML", "SDRAM_DQMH",
-              "SDRAM_nCS", "SDRAM_nCAS", "SDRAM_nRAS", "SDRAM_nWE"),
     "DDRAM": ("DDRAM_CLK", "DDRAM_BURSTCNT", "DDRAM_ADDR", "DDRAM_DIN", "DDRAM_BE", "DDRAM_RD", "DDRAM_WE"),
 }
+# Upstream forwards SDRAM_CLK through a Cyclone V altddio_out. The shell's
+# sys/altddio_out.v stands in for it in exactly one form, the inverted clock
+# every upstream SDRAM controller uses; mister-shell-clocks.sdc declares the
+# pin so. These are the connections that form needs: a width-one cell, high
+# input 0, low input 1, output enabled, never cleared or set.
+DDIO_CELL = re.compile(r"\baltddio_out\b")
+DDIO_CONNECTION = re.compile(r"\.(\w+)\s*\(([^()]*)\)")
+DDIO_PARAMETERS = {"width": {"1"}, "invert_output": {'"OFF"'}}
+DDIO_PORTS = {"datain_h": {"1'b0", "0"}, "datain_l": {"1'b1", "1"}, "oe": {"1'b1", "1"},
+              "outclocken": {"1'b1", "1"}, "aclr": {"1'b0", "0"}, "aset": {"1'b0", "0"},
+              "sclr": {"1'b0", "0"}, "sset": {"1'b0", "0"}}
+DDIO_REQUIRED = ("datain_h", "datain_l", "outclock", "dataout")
 EMU_MODULE = re.compile(r"\bmodule\s+emu\b")
 COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 CONDITIONAL = re.compile(r"^\s*`(ifdef|ifndef|elsif|else|endif)\b")
@@ -183,29 +195,110 @@ def _unconditional(text):
     return "\n".join(kept)
 
 
-def _memory_problems(tree):
-    """A problem for each memory 1.0 holds idle whose emu outputs the core does not tie to constants."""
+SDRAM_OUTPUTS = ("SDRAM_CLK", "SDRAM_CKE", "SDRAM_A", "SDRAM_BA", "SDRAM_DQ", "SDRAM_DQML", "SDRAM_DQMH",
+                 "SDRAM_nCS", "SDRAM_nCAS", "SDRAM_nRAS", "SDRAM_nWE")
+
+
+def _emu_tie_offs(tree):
+    """The emu top's file and the names it ties to constants outside every `ifdef."""
     tops = [path for path in port.core_sources(tree)
             if path.suffix.lower() in (".v", ".sv") and EMU_MODULE.search(COMMENTS.sub("", path.read_text(errors="replace")))]
     if len(tops) != 1:
-        return ["fes.mister-shell 1.0 needs exactly one module emu in the listed files; found " + str(len(tops))]
+        raise PortSpecError("fes.mister-shell 1.1 needs exactly one module emu in the listed files; found " + str(len(tops)))
     text = _unconditional(COMMENTS.sub("", tops[0].read_text(errors="replace")))
-    tied = {name for match in TIE_OFF.finditer(text) for name in re.findall(r"\w+", match.group(1))}
-    return [f"{tops[0].relative_to(tree)}: the core uses {memory} ({', '.join(n for n in names if n not in tied)} "
-            f"not tied off); fes.mister-shell 1.0 holds {memory} idle"
+    return tops[0], {name for match in TIE_OFF.finditer(text) for name in re.findall(r"\w+", match.group(1))}
+
+
+def _memory_problems(tree):
+    """A problem for each memory the shell holds idle whose emu outputs the core does not tie to constants."""
+    try:
+        top, tied = _emu_tie_offs(tree)
+    except PortSpecError as error:
+        return [str(error)]
+    return [f"{top.relative_to(tree)}: the core uses {memory} ({', '.join(n for n in names if n not in tied)} "
+            f"not tied off); fes.mister-shell 1.1 holds {memory} idle"
             for memory, names in IDLE_MEMORIES.items() if not set(names) <= tied]
+
+
+def _group(text, at):
+    """The text inside the parenthesised group that opens at text[at], and the index after it."""
+    depth = 0
+    for index in range(at, len(text)):
+        depth += {"(": 1, ")": -1}.get(text[index], 0)
+        if depth == 0:
+            return text[at + 1:index], index + 1
+    raise PortSpecError("unbalanced parentheses after altddio_out")
+
+
+def ddio_instances(text):
+    """(name, parameters, ports) of each altddio_out instance in comment-free Verilog text."""
+    instances, cell = [], DDIO_CELL.search(text)
+    while cell:
+        at, parameters = cell.end(), ""
+        rest = text[at:].lstrip()
+        at = len(text) - len(rest)
+        if rest.startswith("#"):
+            at = text.index("(", at)
+            parameters, at = _group(text, at)
+        name = re.match(r"\s*(\w+)\s*", text[at:])
+        if not name or text[at + name.end():at + name.end() + 1] != "(":
+            raise PortSpecError("altddio_out is not instantiated in a form the shell reads")
+        ports, at = _group(text, at + name.end())
+        instances.append((name.group(1), dict(DDIO_CONNECTION.findall(parameters)),
+                          dict(DDIO_CONNECTION.findall(ports))))
+        # The cell's own lpm_type names it again: read on past the instance.
+        cell = DDIO_CELL.search(text, at)
+    return instances
+
+
+def _ddio_problems(tree):
+    """A problem for each altddio_out the shell's stand-in cannot be, and for more than one."""
+    problems, found = [], []
+    for path in port.core_sources(tree):
+        if path.suffix.lower() not in (".v", ".sv"):
+            continue
+        text = COMMENTS.sub("", path.read_text(errors="replace"))
+        try:
+            instances = ddio_instances(text)
+        except PortSpecError as error:
+            problems.append(f"{path.relative_to(tree)}: {error}")
+            continue
+        for name, parameters, ports in instances:
+            where = f"{path.relative_to(tree)}: altddio_out {name}"
+            found.append(where)
+            parameters.setdefault("width", "1")
+            bad = sorted(name for name, allowed in DDIO_PARAMETERS.items()
+                         if parameters.get(name, '"OFF"').strip() not in allowed)
+            bad += sorted(name for name in DDIO_REQUIRED if not ports.get(name, "").strip())
+            bad += sorted(name for name, allowed in DDIO_PORTS.items()
+                          if ports.get(name, "").strip() and ports[name].strip() not in allowed)
+            if bad:
+                problems.append(f"{where}: fes.mister-shell 1.1 forwards SDRAM_CLK only as the inverted clock "
+                                f"(datain_h 0, datain_l 1, width 1); {', '.join(bad)} differ")
+    if len(found) > 1:
+        problems.append("fes.mister-shell 1.1 forwards one SDRAM clock; found " + "; ".join(found))
+    try:
+        _, tied = _emu_tie_offs(tree)
+    except PortSpecError:
+        return problems  # _memory_problems reports it
+    if not found and not set(SDRAM_OUTPUTS) <= tied:
+        # Without the cell the shell's constraints cannot find the SDRAM
+        # clock, and the pins would go untimed.
+        problems.append("the core drives SDRAM_* but forwards SDRAM_CLK without upstream's altddio_out; "
+                        "fes.mister-shell 1.1 times the pins against that cell")
+    return problems
 
 
 def _constraint_problems(tree):
     return [f"{path.relative_to(tree)}:{number}: a port's own timing constraints "
-            "need review before fes.mister-shell 1.0 applies them"
+            "need review before fes.mister-shell 1.1 applies them"
             for path in port.core_constraints(tree)
             for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1)
             if not SDC_ALLOWED.match(line)]
 
 
 def _inspect(tree):
-    """The port's staged files, its PLL and every problem fes.mister-shell 1.0 finds in it."""
+    """The port's staged files, its PLL and every problem fes.mister-shell 1.1 finds in it."""
     problems, files, pll = [], None, None
     try:
         files = _port_files(tree)
@@ -213,6 +306,10 @@ def _inspect(tree):
         problems.append(str(error))
     try:
         problems += _memory_problems(tree)
+    except port.PortError as error:
+        problems.append(str(error))
+    try:
+        problems += _ddio_problems(tree)
     except port.PortError as error:
         problems.append(str(error))
     try:
@@ -235,7 +332,7 @@ def _inspect(tree):
 
 
 def check_port(tree):
-    """Every reason fes.mister-shell 1.0 would refuse the port at tree; empty when it accepts it.
+    """Every reason fes.mister-shell 1.1 would refuse the port at tree; empty when it accepts it.
 
     The port farm's --check-only and a fork's CI call this, so the rules live here alone."""
     return _inspect(Path(tree).resolve())[2]
@@ -289,11 +386,14 @@ def port_spec(tree, core_id):
     request = pll_request(pll)
     spec = types.ModuleType("de25_mister_port_" + core_id.replace(".", "_").replace("-", "_"))
     spec.__doc__ = __doc__
-    for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MODELS", "ASSIGNMENTS", "BOARD_SDRAM",
+    for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MODELS", "ASSIGNMENTS", "BOARD_SDRAM", "SDRAM_PADS",
                  "MACHINE_HZ", "PLL_IP", "PLL_PARAMETERS", "SDRAM_CLOCKS", "PLL_COMMENT", "PARENT_SHA256",
                  "SOURCES", "IP_FILES", "MACHINE_CLOCK_PIN"):
         setattr(spec, name, globals()[name])
     spec.CORE_ID = core_id
+    # Where the core keeps its memory, as the build record names it: its own
+    # block RAM, or the board SDRAM when it drives SDRAM_*.
+    spec.GUEST_MEMORY = "core-block-ram" if set(SDRAM_OUTPUTS) <= _emu_tie_offs(tree)[1] else "board-sdram"
     spec.board = board
     spec.port_tree = tree
     spec.port_files = files
@@ -330,6 +430,7 @@ def component_files(spec, sources):
     port_files = dict(spec.port_files)
     port_files["sys/hps_io.sv"] = ("SYSTEM_VERILOG", sources[SHELL + "sys/hps_io.sv"])
     port_files["sys/emu_ports.vh"] = ("VERILOG_INCLUDE", sources[SHELL + "sys/emu_ports.vh"])
+    port_files["sys/altddio_out.v"] = ("VERILOG", sources[SHELL + "sys/altddio_out.v"])
     port_files["build_id.v"] = ("VERILOG_INCLUDE", ('`define BUILD_DATE "' + BUILD_DATE + '"\n').encode())
     for name, (_, data) in port_files.items():
         files["port/" + name] = data
@@ -464,7 +565,7 @@ def _machine(spec=None, port_source=None, root=None):
                        name=fields.get("name") or core_id, version=fields.get("version") or "unversioned",
                        descriptions={"port": fields.get("description") or "MiSTer core port " + core_id},
                        interfaces=(INTERFACE,), model_profiles={"port": PROGRAMMING_PROFILE},
-                       guest_memory="core-block-ram", shell=SHELL_INTERFACES)
+                       guest_memory=getattr(selected, "GUEST_MEMORY", "core-block-ram"), shell=SHELL_INTERFACES)
 
 
 def _port_spec(port_source, core_id=None):
@@ -502,7 +603,7 @@ def build_port(port_tree, *, core_id, port, root, repository=None, revision=None
 
 
 def producer_main(argv, port_build):
-    parser = argparse.ArgumentParser(description="Build one MiSTer port for the DE25 (fes.mister-shell 1.0)")
+    parser = argparse.ArgumentParser(description="Build one MiSTer port for the DE25 (fes.mister-shell 1.1)")
     parser.add_argument("--quartus-root", default=os.environ.get("QUARTUS_ROOTDIR", ""))
     parser.add_argument("--license-file", type=Path)
     parser.add_argument("--vendor-archive", type=Path, default=os.environ.get("FES_DE25_VENDOR_ARCHIVE") or None)
@@ -525,7 +626,7 @@ def main(argv=None, *, port_build=None):
         return producer_main(argv, port_build)
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("action", choices=("check", "project", "generate", "build"),
-                        help="check: list every reason 1.0 refuses the port, and build nothing")
+                        help="check: list every reason 1.1 refuses the port, and build nothing")
     parser.add_argument("--port", type=Path, required=True,
                         help="the port's tree (upstream-shaped, its sys/ removed or ignored)")
     parser.add_argument("--core-id", default=None, help="mister.<name>")

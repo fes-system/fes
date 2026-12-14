@@ -1,4 +1,4 @@
-# fes.mister-shell 1.0 on the managed DE25 board (see ../machine/board.py).
+# fes.mister-shell 1.1 on the managed DE25 board (see ../machine/board.py).
 #
 # The shell uses the same qualified board, reset and fabric shell as MENU and
 # the standard machines: select only its display hierarchy in that shared
@@ -205,3 +205,34 @@ set_false_path -hold -from $i2s_launch -to $i2s_data
 set i2s_lock [get_registers {fes_machine_pll|machine_pll|tennm_ph2_iopll~pll_ctrl_reg}]
 if {[get_collection_size $i2s_lock] != 1} {error "DE25 MiSTer shell I2S lock gate changed"}
 set_false_path -from $i2s_lock -to $i2s_data
+
+# SDRAM (1.1). The core drives the pins itself and forwards SDRAM_CLK through
+# the shell's altddio_out (sys/altddio_out.v), whose one form the port check
+# admits: the pin is the controller clock inverted, so the chips sample on the
+# controller's falling edge. The cell's reference register is the only node
+# that names the controller clock behind the pin, whatever the core calls it.
+# A core that ties SDRAM_* off has no cell, and its pins stay undriven.
+set sdram_reference [get_pins -compatibility_mode -nocase "${base}|emu|*|fes_sdram_clock_reference|clk"]
+if {[get_collection_size $sdram_reference] > 1} {error "DE25 MiSTer shell forwards more than one SDRAM clock"}
+if {[get_collection_size $sdram_reference] == 1} {
+    create_generated_clock -name DRAM_CLK -source $sdram_reference -invert [get_ports {DRAM_CLK}]
+    # ISSI IS42/45VM16320G data sheet Rev. 0A, Table 11, taking the worst of
+    # the -5, -6 and -75 grades, as the DE25's own SDRAM machines do (see
+    # ../atari-st/atari-st-clocks.sdc): command, address and data-in setup
+    # 2.0 ns and hold 1.0 ns; at CAS latency 2, access time tAC <= 8 ns and
+    # data-out hold tOH >= 2.1 ns. No board trace delay is documented, so the
+    # pin budget assumes zero external flight time for every signal. Which
+    # core edge captures a read word is the core's own design: its reviewed
+    # port constraints bind it, and without them a read is timed to the next
+    # edge and fails, as it should.
+    set sdram_outputs [get_ports {DRAM_ADDR[*] DRAM_BA[*] DRAM_CS_n[*] DRAM_CKE DRAM_RAS_n DRAM_CAS_n DRAM_WE_n
+        DRAM_LDQM DRAM_UDQM DRAM_DQ[*]}]
+    set sdram_data [get_ports {DRAM_DQ[*]}]
+    if {[get_collection_size $sdram_outputs] != 39 || [get_collection_size $sdram_data] != 16} {
+        error "DE25 MiSTer shell SDRAM pins changed"
+    }
+    set_output_delay -clock DRAM_CLK -max 2.000 $sdram_outputs
+    set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs
+    set_input_delay -clock DRAM_CLK -max 8.000 $sdram_data
+    set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data
+}
