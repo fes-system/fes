@@ -1,6 +1,7 @@
 """The opt-in Dreamcast fit without GD-ROM profile, history and trace captures."""
 
 from contextlib import ExitStack, nullcontext, redirect_stderr
+from hashlib import sha256
 from io import StringIO
 import json
 from pathlib import Path
@@ -123,7 +124,12 @@ class DreamcastLeanTelemetryTests(unittest.TestCase):
         sealed, lean = staged["sealed"], staged["lean"]
         qsf = build.PROJECT + ".qsf"
         self.assertEqual(sealed.keys(), lean.keys())
-        self.assertEqual({name for name in sealed if sealed[name] != lean[name]}, {qsf, "inputs.json"})
+        wrapper = build.SYSTEM + ".sv"
+        self.assertEqual({name for name in sealed if sealed[name] != lean[name]},
+                         {qsf, "inputs.json", wrapper})
+        for token in (b"polygon_read", b".mvc_bus(mvc_bus)"):
+            self.assertNotIn(token, sealed[wrapper])
+            self.assertIn(token, lean[wrapper])
         self.assertIn("fes_dreamcast_aica_trace.sv", lean)
         self.assertEqual(lean["fes_dreamcast_gdrom.sv"], RTL.read_bytes())
         before, after = sealed[qsf].decode().splitlines(), lean[qsf].decode().splitlines()
@@ -136,6 +142,8 @@ class DreamcastLeanTelemetryTests(unittest.TestCase):
         self.assertNotIn(KEY, old)
         self.assertEqual(new.pop(KEY), POLICY)
         self.assertNotEqual(new["source_sha256"].pop(qsf), old["source_sha256"].pop(qsf))
+        self.assertEqual(new["source_sha256"].pop(wrapper), sha256(lean[wrapper]).hexdigest())
+        self.assertEqual(old["source_sha256"].pop(wrapper), sha256(sealed[wrapper]).hexdigest())
         self.assertEqual(new, old)
 
     def test_macro_reaches_both_qsfs_exactly_when_recorded(self):
