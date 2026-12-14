@@ -51,6 +51,7 @@ tools.LEASE_POOLS = {{}}
 tools.DEFAULT_POOL = {{"pro": ({str(self.slot)!r},), "lite": ({str(self.slot)!r},)}}
 jobs.ADMISSION_LOCK = {str(self.base / 'admission.lock')!r}
 jobs.ADMISSION_WAITERS = {str(self.base / 'waiters')!r}
+jobs.RUNS_ROOT = __import__('pathlib').Path({str(self.base / 'runs')!r})
 jobs._mem_available_kib = lambda: 500 * 1024 ** 2
 jobs.shutil.disk_usage = lambda path: __import__('types').SimpleNamespace(free=100 * 2**30)
 jobs.KILL_GRACE_SECONDS = 0.2
@@ -107,7 +108,21 @@ print('Processing started fake')
 
     def _run(self, name, **extra):
         env = self._environment(**extra)
-        return subprocess.run(['bash', str(self.controls / name)], env=env, text=True, capture_output=True, timeout=80)
+        started = time.monotonic()
+        try:
+            return subprocess.run(['bash', str(self.controls / name)], env=env, text=True, capture_output=True, timeout=80)
+        except subprocess.TimeoutExpired as exc:
+            elapsed = time.monotonic() - started
+            invocations = len(self._records(self.invocations)) if self.invocations.exists() else 0
+            results_files = sorted(self.outputs.glob('*/results.txt'))
+            results_text = '\n'.join(f'{p.parent.name}: {p.read_text()}' for p in results_files)
+            stdout = exc.stdout.decode(errors='replace') if isinstance(exc.stdout, bytes) else (exc.stdout or '')
+            stderr = exc.stderr.decode(errors='replace') if isinstance(exc.stderr, bytes) else (exc.stderr or '')
+            self.fail(
+                f'{name} timed out after {elapsed:.2f}s (limit={exc.timeout}s, '
+                f'invocations={invocations})\nresults:\n{results_text[-1000:]}\n'
+                f'stdout tail:\n{stdout[-1000:]}\nstderr tail:\n{stderr[-1000:]}'
+            )
 
     def _records(self, path):
         return [json.loads(line) for line in path.read_text().splitlines()]
@@ -135,6 +150,7 @@ print('Processing started fake')
     def test_plan_and_place_use_pro_lease_and_stop_before_reports_on_failure(self):
         result = self._run('fes2182-planonce3.sh')
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('automatic prune', result.stderr)
         records = self._records(self.invocations)
         self.assertEqual(len(records), 12)
         self.assertTrue(all(item['held'] for item in records))
@@ -154,6 +170,7 @@ tools.LEASE_POOLS = {{}}
 tools.DEFAULT_POOL = {{'pro': ({str(self.slot)!r},), 'lite': ({str(self.slot)!r},)}}
 jobs.ADMISSION_LOCK = {str(self.base / 'admission.lock')!r}
 jobs.ADMISSION_WAITERS = {str(self.base / 'waiters')!r}
+jobs.RUNS_ROOT = __import__('pathlib').Path({str(self.base / 'runs')!r})
 jobs._mem_available_kib = lambda: 500 * 1024 ** 2
 jobs.shutil.disk_usage = lambda path: __import__('types').SimpleNamespace(free=100 * 2**30)
 raise SystemExit(jobs.run('pro', 'outer', ['bash', {str(self.controls / 'fes2182-detfit.sh')!r}],
