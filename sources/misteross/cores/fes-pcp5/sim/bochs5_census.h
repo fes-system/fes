@@ -111,7 +111,7 @@ void flat32_census(Oracle &ref,Memory &bus) {
                     if (x87 && !operand.memory) continue;
                     add({},escape,op,int(field),&operand);
                     if (!x87) add({0x66},escape,op,int(field),&operand);
-                    if (operand.memory) add({0x26},escape,op,int(field),&operand);
+                    if (operand.memory) add({0x64},escape,op,int(field),&operand);
                 }
                 if (!control) for (const auto &operand:narrow) add({0x67},escape,op,int(field),&operand);
             }
@@ -122,10 +122,10 @@ void flat32_census(Oracle &ref,Memory &bus) {
             add({},escape,op,-1,nullptr);
             add({0x66},escape,op,-1,nullptr);
             const bool string=!escape && (between(op,0xa4,0xa7) || between(op,0xaa,0xaf));
-            if (string) for (const Bytes &p:{Bytes{0xf3},Bytes{0xf3,0x66},Bytes{0xf2},Bytes{0xf2,0x66},Bytes{0x26},Bytes{0x67},Bytes{0xf3,0x26}})
+            if (string) for (const Bytes &p:{Bytes{0xf3},Bytes{0xf3,0x66},Bytes{0xf2},Bytes{0xf2,0x66},Bytes{0x64},Bytes{0x67},Bytes{0xf3,0x64}})
                 add(p,0,op,-1,nullptr);
-            if (!escape && between(op,0xa0,0xa3)) { add({0x26},0,op,-1,nullptr); add({0x67},0,op,-1,nullptr); }
-            if (!escape && op==0xd7) add({0x26},0,op,-1,nullptr);
+            if (!escape && between(op,0xa0,0xa3)) { add({0x64},0,op,-1,nullptr); add({0x67},0,op,-1,nullptr); }
+            if (!escape && op==0xd7) add({0x64},0,op,-1,nullptr);
         }
     }
 
@@ -156,7 +156,9 @@ void flat32_census(Oracle &ref,Memory &bus) {
 
     auto prologue=[&](const Form &f) {
         const auto &v=variants[f.variant];
-        Bytes code={0xb8,0x10,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe0,0x8e,0xe8,   // flat data segments
+        // FS is the segment an override names. Its base is 1000h, so an
+        // access through the wrong segment reads or writes the wrong place.
+        Bytes code={0xb8,0x10,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x18,0x8e,0xe0,   // flat data segments; FS
                     0xbc,0,0x7f,0,0,0xdb,0xe3,0xd9,0xe8,0xd9,0xe8,                          // ESP; FNINIT; FLD1; FLD1
                     0xbb,0,0x30,0,0,0xbd,0,0x31,0,0,0xbe,0,0x32,0,0,0xbf,0,0x33,0,0};      // EBX EBP ESI EDI
         unsigned opcode=0xb8;
@@ -173,8 +175,8 @@ void flat32_census(Oracle &ref,Memory &bus) {
         auto put=[&](unsigned address,const Bytes &bytes) { std::copy(bytes.begin(),bytes.end(),bus.ram.data()+address); };
         put(0xffff0,{0xea,0,0,0,0xf0});
         put(bios,{0x0f,0x01,0x16,0,3,0x0f,0x01,0x1e,8,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,2,0,0,8,0});
-        put(0x300,{23,0,0,5,0,0,0,0,0xff,0,0,0x10,0,0});
-        put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0});
+        put(0x300,{31,0,0,5,0,0,0,0,0xff,0,0,0x10,0,0});
+        put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0, 0xff,0xff,0,0x10,0,0x92,0xcf,0});
         // Every operand, far pointer and stack word reads 00100010h: a valid
         // data selector wherever an instruction takes one from memory. An
         // x87 instruction reads 1.5 instead.

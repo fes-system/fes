@@ -655,7 +655,7 @@ module pcp5_boot16 (
     typedef enum logic [2:0] {STR_MOVS, STR_SCAS, STR_INS, STR_OUTS, STR_STOS, STR_CMPS} string_kind_t;
     wire protected_stos=op==8'hf3 && !has_seg &&
                         (mr==8'hab || (!prefix && mr==8'h66 && after_mr==8'hab));
-    wire protected_string32=pm && code32 && !has_seg && !post_seg && !address_prefix && !post_address &&
+    wire protected_string32=pm && code32 && !address_prefix && !post_address &&
                            (stos || scas || cmps || string_op[7:1]==7'h52 || string_io);
     wire full_index_string=addr_movs || protected_string32;
     wire string_kind_t decoded_string=cmps ? STR_CMPS : stos ? STR_STOS : scas ? STR_SCAS : !string_io ? STR_MOVS :
