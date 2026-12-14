@@ -37,6 +37,10 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
                  wip=False, *, native_aica=False, aica_sdram=False, minimal_scanout=False):
     captured = scanout.capture(revision, minimal_scanout=minimal_scanout)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
+    for key in ("minimal_scanout", "minimal_scanout_cdc_review_policy", "menu_scanout_reset"):
+        fields["parameters"].pop(key, None)
+    if not minimal_scanout or gdrom:
+        fields["parameters"]["fifo_reset_sharing"] = menu.SHARED_FIFO_RESETS
     sh4 = dreamcast.RTL / "sh4"
     core_qsf = sh4 / (dreamcast.CORE + ".qsf")
     rtl_files = re.findall(r"^set_global_assignment -name SYSTEMVERILOG_FILE (\S+)$", core_qsf.read_text(), re.M)
@@ -67,6 +71,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         fields["parameters"]["dreamcast_scanout_reset"] = output_reset.SPLIT_RELEASE
     if minimal_scanout:
         fields["parameters"]["minimal_scanout"] = True
+        fields["parameters"]["minimal_scanout_cdc_review_policy"] = menu.min_scanout_findings.POLICY
     return encode_build_record(with_identities(fields, root=ROOT))
 
 
