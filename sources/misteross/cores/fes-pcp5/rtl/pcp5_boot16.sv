@@ -99,7 +99,7 @@ package pcp5_scalar_decode;
         h.group_incdec = h.op[7:1]==7'h7f && h.field[2:1]==0;
         group3 = h.op==8'hf6 || h.op==8'hf7;
         h.divide = group3 && h.field[2:1]==2'b11;
-        h.imm_test = group3 && h.field==0;
+        h.imm_test = group3 && h.field[2:1]==0;
         h.unary_group = group3 && (h.field==2 || h.field==3);
         h.binary_test = h.op==8'h84 || h.op==8'h85;
         h.cpuid = !pe && !code32 && h.op==8'h0f && h.mr==8'ha2;
@@ -799,7 +799,7 @@ module pcp5_boot16 (
     endfunction
     wire msw_memory=machine_status && bytes[23:22]!=3;
     logic active_msw, load_msw;
-    wire protected_multiply=pm && code32 && wide && !address_prefix && multiply && op!=8'hf6 && addr_mr[7:6]!=3;
+    wire protected_multiply=pm && code32 && multiply && addr_mr[7:6]!=3;
     wire multiply_memory=protected_multiply || (multiply && addr_mr[7:6]!=3 && !code32 && !pm);
     logic read_multiply;
     wire table_memory=run_header.table_memory;
@@ -818,11 +818,10 @@ module pcp5_boot16 (
         endcase
     endfunction
     // Real-mode code with an address-size override uses the staged 32-bit EA.
-    wire checked_alu=memory_alu && (pm ? (alu_binary || alu_group || binary_test || imm_test || group_incdec) :
-                                           address_prefix);
+    wire checked_alu=memory_alu && (pm || address_prefix);
     wire protected_stack_mem32=pm && code32 && wide && !address_prefix && ss_valid && ss_ar[14] && memory_stack;
     wire protected_near=pm && code32 && near_branch;
-    wire protected_divisor=pm && code32 && wide && !address_prefix && op==8'hf7 && divide && mr[7:6]!=3;
+    wire protected_divisor=pm && code32 && divide && mr[7:6]!=3;
     wire protected_far_immediate_call=pm && op==8'h9a;
     wire protected_far_return=pm && (op==8'hcb || op==8'hca);
     wire protected_far_operand=pm && far_mem;
@@ -1191,7 +1190,7 @@ module pcp5_boot16 (
                     rhs=op==8'h83 ? {{24{following_imm[7]}},following_imm[7:0]} : following_imm;
                 end else rhs=source(data_a,byte_mode,field[2],wide);
             end else if (divide) begin
-                supported=(!pm && !code32) || protected_divisor || (pm && wide && op==8'hf7 && mr[7:6]==3);
+                supported=(!pm && !code32) || protected_divisor || (pm && mr[7:6]==3);
                 byte_mode=!op[0];
                 length=length+1+(mr[7:6]==3 ? 5'd0 : 5'(modrm_extra));
             end else if (multiply) begin

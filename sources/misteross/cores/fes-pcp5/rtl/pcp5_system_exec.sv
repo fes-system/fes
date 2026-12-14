@@ -256,15 +256,14 @@ module pcp5_system_exec (
     wire bit_test_head = fast_raw_count>opcode_count+1'b1 && opcode==8'h0f &&
                          ((second_opcode_byte & 8'he7)==8'ha3 || (second_opcode_byte==8'hba && third_opcode_byte[5]));
     wire scalar_prefix_head = opcode inside {8'h26,8'h2e,8'h36,8'h3e,8'h64,8'h65,8'h67,8'hf0};
-    // MOVS, CMPS, STOS and SCAS, and the port strings INS and OUTS.
-    function automatic logic is_string_opcode(input logic [7:0] op);
-        return (op[7:1] inside {7'h52,7'h53,7'h55,7'h57}) || op[7:2]==6'h1b;
+    function automatic logic is_buffer_string_opcode(input logic [7:0] op);
+        return op[7:1] inside {7'h52,7'h53,7'h55,7'h57};
     endfunction
-    wire string_head = is_string_opcode(opcode);
+    wire string_head = is_buffer_string_opcode(opcode);
     wire repeated_string_head = (opcode inside {8'hf2,8'hf3}) &&
-                                (is_string_opcode(second_opcode_byte) ||
+                                (is_buffer_string_opcode(second_opcode_byte) ||
                                  (!operand_prefix && second_opcode_byte==8'h66 &&
-                                  fast_raw_count>=3 && is_string_opcode(front_bytes[23:16])));
+                                  fast_raw_count>=3 && is_buffer_string_opcode(front_bytes[23:16])));
     wire system_head = (fast_raw_count >= opcode_count &&
                         (string_head || opcode[7:1]==7'h56 || segment_stack_head || immediate_multiply_head || scalar_prefix_head ||
                          (opcode[7:3]==5'b10010 && opcode[2:0]!=0) ||
@@ -273,7 +272,6 @@ module pcp5_system_exec (
                                          8'hd5,8'hd7,8'hea,8'hf5,8'hf8,8'hf9,8'hfa,8'hfb}))) ||
                        (fast_raw_count > opcode_count && (word_memory_alu_head || memory_stack_head ||
                         opcode[7:1]==7'h43 || opcode[7:2]==6'h38 ||
-                        opcode[7:1]==7'h62 || // LES and LDS
                         near_transfer_head || far_transfer_head ||
                         divide_head || modrm_multiply_head || shift_head || double_shift_head || bit_test_head ||
                         repeated_string_head ||
@@ -285,8 +283,11 @@ module pcp5_system_exec (
         if (reset || !flat_active) stopped_system_head <= 0;
         else if (!flat_stop) stopped_system_head <= system_head;
     end
+    // The sequencer takes every instruction the pipes refuse, and stops the
+    // CPU itself on one it does not run either. stopped_system_head names the
+    // heads the pipes are known to refuse before they stop on them.
     wire awaiting_scalar = flat_active &&
-                           ((flat_stop && flat_reason == 1 && stopped_system_head) ||
+                           ((flat_stop && flat_reason == 1) ||
                             (fast_raw_count != 0 && !allow_fast_head));
     logic flat_fault_pending;
     logic [7:0] flat_fault_vector;
