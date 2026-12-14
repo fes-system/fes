@@ -272,6 +272,7 @@ module pcp5_system_exec (
                                          8'hd5,8'hd7,8'hea,8'hf5,8'hf8,8'hf9,8'hfa,8'hfb}))) ||
                        (fast_raw_count > opcode_count && (word_memory_alu_head || memory_stack_head ||
                         opcode[7:1]==7'h43 || opcode[7:2]==6'h38 ||
+                        opcode[7:1]==7'h62 || // LES and LDS
                         near_transfer_head || far_transfer_head ||
                         divide_head || modrm_multiply_head || shift_head || double_shift_head || bit_test_head ||
                         repeated_string_head ||
