@@ -27,6 +27,7 @@ import math
 import os
 import subprocess
 import sys
+import tomllib
 import fcntl
 import json
 import shutil
@@ -382,6 +383,50 @@ SOURCES = ({BOARD + "pc386/" + name for name in (*LOCAL_FILES, *REVIEW_FILES)} |
                                           "scripts/pc386_quartus.py", "scripts/fit_i386_device.py")})
 
 
+FES_BIOS_SOURCE = "cores/fes-pc386/firmware/fes_at/"
+FES_BIOS_OUTPUT = "build/firmware/fes-at/"
+FES_BIOS_IMAGES = {"bios": "fes-at.bin", "vgabios": "fes-vga.bin", "rom_hex": "fes-at.hex"}
+FES_BIOS_LOCK = FES_BIOS_SOURCE + "roms.lock"
+FES_BIOS = False
+
+
+def fes_bios_sources():
+    directory = board.ROOT / MISTEROSS / FES_BIOS_SOURCE
+    return {MISTEROSS + FES_BIOS_SOURCE + path.name for path in directory.iterdir()
+            if path.suffix == ".inc" or path.name in ("bios.asm", "vga.asm", "font.py", "build.py", "roms.lock")}
+
+
+def select_fes_bios():
+    global FES_BIOS, SOURCES
+    FES_BIOS = True
+    SOURCES = SOURCES | fes_bios_sources()
+
+
+def firmware_parameters(root, *, fes_bios=False):
+    if not fes_bios:
+        digests = {**sealer.firmware_digests(root), "rom_hex": sealer.pinned_rom_digest(root)}
+        return {"firmware": json.dumps(digests, sort_keys=True)}
+    lock = tomllib.loads((root / FES_BIOS_LOCK).read_text())
+    digests = {name: lock[name] for name in FES_BIOS_IMAGES}
+    if set(lock) != set(digests) or any(not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{64}", sha)
+                                       for sha in digests.values()):
+        raise ValueError(f"{FES_BIOS_LOCK} must pin the two ROMs and their combined hex")
+    return {"firmware_profile": "fes-at", "firmware": json.dumps(digests, sort_keys=True)}
+
+
+def checked_fes_bios(root):
+    digests = json.loads(firmware_parameters(root, fes_bios=True)["firmware"])
+    images = {}
+    for name, basename in FES_BIOS_IMAGES.items():
+        path = root / FES_BIOS_OUTPUT / basename
+        if not path.is_file():
+            raise ValueError(f"{path} missing; run {FES_BIOS_SOURCE}build.py --rom before the seal")
+        images[name] = path.read_bytes()
+        if board.sha(images[name]) != digests[name]:
+            raise ValueError(f"{basename} differs from {FES_BIOS_LOCK}")
+    return images["rom_hex"]
+
+
 def guest_rates(model=None):
     """pc386_system's N/D pairs at the DE25 machine clock, exact rationals of it.
 
@@ -452,8 +497,7 @@ def record_parameters(root, model=None):
     root, model = Path(root), selected(model)
     parameters = {"front_end": "yosys-seal-netlist", "guest_rates": json.dumps(guest_rates(model), sort_keys=True),
                   "i486": I486, "vbe": VBE,
-                  "firmware": json.dumps({**sealer.firmware_digests(root), "rom_hex": sealer.pinned_rom_digest(root)},
-                                         sort_keys=True),
+                  **firmware_parameters(root, fes_bios=FES_BIOS),
                   "x87_present": False, "presenter_removed": True,
                   "native_capture": json.dumps(capture_parameters(model), sort_keys=True),
                   "signoff_findings_review_policy": "de25-pc386-reviewed-signoff-findings-v1"}
@@ -501,11 +545,11 @@ def elaborate(root, yosys, staged, sources, *, top, includes, parameters):
         return (root / netlist).read_bytes()
 
 
-def machine_netlist(sources, derived_files, model=None, cpu=None):
+def machine_netlist(sources, derived_files, model=None, cpu=None, *, fes_bios=False):
     """The derived pc386_system as the pc386 lock's Yosys elaborates it (SEAL).
 
-    It runs in the checkout, whose captured sources it requires to be exactly
-    these bytes, with the ROM hex firmware.lock pins.
+    It checks the captured source and stages the selected firmware under the
+    elaboration lock. The default firmware still uses the shared pc386 pin.
     """
     root = board.ROOT / MISTEROSS
     for path, data in sources.items():
@@ -513,13 +557,26 @@ def machine_netlist(sources, derived_files, model=None, cpu=None):
             raise ValueError("the checkout is not the captured source: " + path)
     if (cpu is not None) != (selected(model) == DX_MODEL):
         raise ValueError("the 486DX, and only it, elaborates the i486DX's CPU")
-    sealer.check_rom(root)
+    if not fes_bios:
+        sealer.check_rom(root)
     yosys = FRONT_END or authenticate_front_end()
     swap = {}
     by_name = {Path(path).name: path for path in sealer.MACHINE_SOURCES}
     added = []
     staged = dict(derived_files)
-    for name in derived_files:
+    if fes_bios:
+        hex_path = f'{ELABORATION}/{FES_BIOS_IMAGES["rom_hex"]}'
+        default = f'parameter ROM_HEX = "{sealer.ROM_HEX}"'.encode()
+        # The non-deferred frontend reads the ROM's default module before
+        # hierarchy passes down the top's parameter. Stage both defaults.
+        for reader in sealer.ROM_HEX_READERS:
+            name = Path(reader).name
+            reader_source = staged.get(name, sources[MISTEROSS + reader])
+            if reader_source.count(default) != 1:
+                raise ValueError(f"{reader} is missing the expected ROM_HEX default")
+            staged[name] = reader_source.replace(default, f'parameter ROM_HEX = "{hex_path}"'.encode())
+
+    for name in staged:
         if name in by_name:
             swap[by_name[name]] = f"{ELABORATION}/{name}"
         else:
@@ -534,6 +591,8 @@ def machine_netlist(sources, derived_files, model=None, cpu=None):
     if "pc386_presenter.sv" not in derived_files:
         drop |= {"cores/fes-pc386/rtl/pc386_presenter.sv", "cores/fes-pc386/rtl/pc386_snapshot.sv"}
     machine = tuple(swap.get(path, path) for path in sealer.MACHINE_SOURCES if path not in drop) + tuple(added)
+    if fes_bios:
+        staged[FES_BIOS_IMAGES["rom_hex"]] = checked_fes_bios(root)
     data = elaborate(root, yosys.path, staged, machine, top=sealer.MACHINE_TOP,
                      includes=(*sealer.INCLUDE_DIRS, "boards/de25nano/pc386/generated"),
                      parameters=machine_parameters(model))
@@ -602,7 +661,8 @@ def component_files(sources, model=None):
     guard = "fes_hps_ddr_guard.v"
     files[guard], derived[guard] = derive.retarget_window_guard(
         sources[MISTEROSS + "cores/fes-common/rtl/" + guard])
-    files["pc386_system.v"], prepared = machine_netlist(sources, machine_files, model, cpu)
+    files["pc386_system.v"], prepared = machine_netlist(
+        sources, machine_files, model, cpu, **({"fes_bios": True} if FES_BIOS else {}))
     derived["pc386_system.v"] = {"front_end": "yosys-seal-netlist", "guest_rates": guest_rates(model),
                                  "netlist_sha256": board.sha(files["pc386_system.v"]), "I486": I486, "VBE": VBE,
                                  **prepared,

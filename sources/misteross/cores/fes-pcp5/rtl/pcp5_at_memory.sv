@@ -42,7 +42,7 @@ module pcp5_at_memory #(
     output logic fetch_mmio, fetch_class_ready, fetch_executable,
     // cpu_fetch_hold accompanies a request whose owner decodes from the
     // fetched head and needs those bytes held until the reply.
-    input logic cpu_valid, cpu_fetch_hold, cpu_write, cpu_write_intent,
+    input logic cpu_valid, cpu_fetch_hold, cpu_write, cpu_write_intent, cpu_probe,
     input logic [31:0] cpu_addr, cpu_wdata,
     // A nonzero span translates the complete access before the first
     // physical beat, even though its write data arrives one dword at a time.
@@ -145,6 +145,7 @@ module pcp5_at_memory #(
     assign fetch_invalidate = translation_flush || (store_pulse && store_at_code) || code_store_hazard;
     wire [1:0][31:0] fetch_linear = {{pc[31:4]+28'd1,4'd0},{pc[31:4],4'd0}};
     logic pending_cpu, request_write, request_write_access, request_early_line, request_inline_store;
+    logic request_probe;
     // An announced in-line load found in its predicted set completes on the
     // first clock of its handshake, with the bytes the line read returns.
     logic request_fast, ram_early_done, request_pair, request_store_pair;
@@ -183,6 +184,7 @@ module pcp5_at_memory #(
     wire [31:0] operand_data = paging ? request_data : cpu_wdata;
     wire [3:0] operand_be = paging ? request_be : cpu_be;
     wire operand_write = paging ? request_write : cpu_write;
+    wire operand_probe = paging ? request_probe : cpu_probe;
     wire [31:0] physical_operand = paging ? data_phys[0] : cpu_addr;
     wire request_available = paging ? pending_cpu : cpu_valid;
     always_ff @(posedge clk) begin
@@ -193,6 +195,7 @@ module pcp5_at_memory #(
         else if (read_announced) begin
             pending_cpu <= !cpu_announce_void;
             request_write <= cpu_announce_write;
+            request_probe <= 0;
             request_write_access <= cpu_announce_write || cpu_announce_write_intent;
             request_early_line <= !cpu_announce_write && inline_announced;
             request_fast <= !cpu_announce_write && inline_announced;
@@ -211,6 +214,7 @@ module pcp5_at_memory #(
             // to be valid.
             pending_cpu <= cpu_valid;
             request_write <= cpu_write;
+            request_probe <= cpu_probe;
             // A read-modify-write checks write access before reading its
             // operand. Only the subsequent explicit write changes its data.
             request_write_access <= cpu_write || cpu_write_intent;
@@ -500,7 +504,9 @@ module pcp5_at_memory #(
             AVAILABLE: if (walker_valid || take_dma ||
                            ((pending_cpu || !hold) && request_available && checked_operand && !cpu_fault &&
                             !grant_detached && !ram_early_done)) begin
-                phase <= TRANSFER;
+                // A stack write probe completes after translation and
+                // permissions, without reading RAM or accessing a device.
+                phase <= !take_dma && !walker_valid && operand_probe ? CPU_READ_RESPONSE : TRANSFER;
                 master_dma <= take_dma;
                 master_walk <= !take_dma && walker_valid;
                 store <= take_dma ? dma_write : walker_valid ? walker_write : operand_write;

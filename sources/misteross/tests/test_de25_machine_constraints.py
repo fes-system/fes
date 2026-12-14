@@ -13,6 +13,7 @@ SDCS = (
     BOARD / "spectrum/spectrum-native-clocks.sdc",
     BOARD / "atari-st/atari-st-clocks.sdc",
     BOARD / "c64/c64-clocks.sdc",
+    BOARD / "c64/c64-native-clocks.sdc",
     BOARD / "pcxt/pcxt-clocks.sdc",
 )
 # Word 0x18 of the shared transport is display readiness on Linux and the
@@ -92,7 +93,7 @@ class MachineConstraintTclTests(unittest.TestCase):
                 machine_release = re.findall(
                     r"^set machine_release \[get_pins .+$", content, re.MULTILINE
                 )
-                if sdc.name in ("spectrum-clocks.sdc", "pcxt-clocks.sdc"):
+                if sdc.name in ("spectrum-clocks.sdc", "c64-clocks.sdc", "pcxt-clocks.sdc"):
                     # Minimal scanout + synchronous machine_reset uses no async machine_release clear pins.
                     self.assertEqual(len(machine_release), 0)
                     release_check = ""

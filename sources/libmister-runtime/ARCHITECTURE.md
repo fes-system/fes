@@ -1865,10 +1865,11 @@ the released window and the next launch allocates a different grant.
 For an active DE25 session declaring `fes.video.session-display` 1.0 plus
 either `fes.capture.pc386-native` 1.0 (`fes.pc386` `486sx`/`486dx`, `fes.pcp5`)
 or `fes.capture.de25-native` 1.0 (standalone Linux `fes.spectrum` models
-`48`, `128`, `plus3`, and `pentagon` on `fes.computer` 1.0 +
+`48`, `128`, `plus3`, and `pentagon` at `320x240`, and standalone Linux `fes.c64`
+`pal` at `384x272`, on `fes.computer` 1.0 +
 `fes.fabric.de25-hps-window` 1.0 + `fes.memory.hps-ddr` 1.0, where
 `fes_de25_raw_capture` + `fes_de25_hps_window_capture` write compact
-`320x240` `FVI1` (`INDEX8`) frames to the shared HPS DDR ring and
+`FVI1` (`INDEX8`) frames to the shared HPS DDR ring and
 `fes_de25_min_scanout` scans out the 3-slot buffer), `Runtime::CpuHdmi`
 manages an
 in-process `CpuHdmiWorker` (`src/linux/cpu_hdmi.cpp`) that auto-starts at

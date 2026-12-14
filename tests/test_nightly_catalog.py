@@ -59,6 +59,13 @@ class NightlySpecTest(unittest.TestCase):
         # A qualified cell with no official row is reported, MENU excepted.
         self.assertEqual(unlisted, ["de10_nano/fes.sms"])
 
+    def test_icon_paths_resolve_against_the_official_spec(self):
+        # The publisher reads the nightly spec from a temporary directory, so an
+        # icon named relative to official.toml must reach it as an absolute path.
+        path = self.spec(SPEC.replace('core_id = "fes.pong"', 'core_id = "fes.pong"\nicon = "../icons/pong.png"'))
+        spec, _ = nightly_catalog.nightly_spec(path, {("de10_nano", "fes.pong"): {"archive": "/x"}})
+        self.assertEqual(spec["cores"][0]["icon"], str(path.resolve().parent / "../icons/pong.png"))
+
     def test_refuses_other_publishers_and_empty_feeds(self):
         with self.assertRaises(ValueError):
             nightly_catalog.nightly_spec(self.spec(SPEC.replace("org.fes.official", "org.example")), {})

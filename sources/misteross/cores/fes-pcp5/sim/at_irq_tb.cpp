@@ -2416,19 +2416,22 @@ void protected_immediate_far_call(ImmediateFarCall form) {
     m.put(0x200,{0x2f,0,0,3,0,0});
     m.put(0x210,{0xff,0x07,0,4,0,0});
     m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
-    if (stack_limit) m.put(0x310,{0xf8,0x6f,0,0,0,0x97,0x40,0}); // expand-down SS
+    if (stack_limit) {
+        m.put(0x310,{0xf8,0x6f,0,0,0,0x97,0x40,0}); // expand-down SS
+        m.put(0x318,{0xff,0xff,0,0,0,0x92,0xcf,0}); // flat data, including the IDT pointer
+    }
     m.put(0x320,{0xff,0,0,8,0,0x82,0,0}); // GDT 20h: LDTR at 800h
     m.put(0x328,{0xff,0xff,0xb0,0x16,2,0x9a,0,0}); // GDT 28h: CS16 at 216B0h
     m.put(0x8a0,{0xff,0xff,0,0,0,uint8_t(not_present ? 0x1a : 0x9a),
                  uint8_t(limit ? 0x40 : 0xcf),uint8_t(target_base>>24)}); // LDT A4h: CS32
     if (gate) m.put(0x8a0,{0,8,8,0,1,0x8c,0,0}); // call gate with a parameter copy (unsupported)
-    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0, // load full flat data and stack
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd0,0xb0,uint8_t(stack_limit ? 0x18 : 0x10),0x8e,0xd8,0x8e,0xc0,
                  0xbc,uint8_t(sp),uint8_t(sp>>8),0,0,            // MOV ESP
                  0xb8,0x20,0,0,0,0x0f,0x00,0xd0,               // LLDT AX
                  0x0f,0x01,0x1d,0x10,0x02,0,0,                 // LIDT [210h]
                  0xb8,0,0x90,0,0,0x0f,0x22,0xd8,               // MOV CR3,9000h
                  0xb8,0x11,0,1,0xe0,0x0f,0x22,0xc0});          // MOV CR0, PG|WP|PE
-    m.put(0x12f,{0xea,uint8_t(callback ? ip-4 : ip),uint8_t((callback ? ip-4 : ip)>>8),0,0,
+    m.put(0x131,{0xea,uint8_t(callback ? ip-4 : ip),uint8_t((callback ? ip-4 : ip)>>8),0,0,
                   uint8_t(selector),0});
     m.put_dword(0x9000,0xa003);
     if (!word) {
@@ -2879,7 +2882,7 @@ void protected_memory_alu() {
           "fast-path side exit lost protected register-sourced memory arithmetic");
 }
 
-enum class PagedAccess { Data, SplitStore, SplitEnvironment, SplitInteger, Fetch, SplitFetch,
+enum class PagedAccess { Data, SplitStore, SplitEnvironment, SplitInteger, Fetch, SplitFetch, SplitLoop,
                          SplitScalarBts, SplitScalarBtsSib, SplitFpPrefix, SplitFpSib,
                          MemoryAlu, ReadOnlyMemoryAlu, SplitMemoryAlu, PushMemory };
 
@@ -3054,6 +3057,7 @@ void protected_page_fault(PagedAccess access, bool bounded=false, unsigned hold=
     const bool fp_sib=access==PagedAccess::SplitFpSib;
     const bool split_fp=access==PagedAccess::SplitFpPrefix || fp_sib;
     const unsigned fault_ip=access==PagedAccess::Fetch ? 0x4000 :
+                            access==PagedAccess::SplitLoop ? 0x3fff :
                             fp_sib ? 0x3ffd : (access==PagedAccess::SplitFetch || split_fp) ? 0x3ffe :
                             split_bts ? 0x3ffc :
                             access==PagedAccess::SplitInteger ? 0x137 : 0x12c;
@@ -3112,6 +3116,11 @@ void protected_page_fault(PagedAccess access, bool bounded=false, unsigned hold=
         m.put(0x12c,{0xe9,0xcd,0x3e,0,0}); // JMP 3FFEh
         m.put(0x3ffe,{0xb8,0x78});
         m.put(0x8000,{0x56,0x34,0x12,0xf4});
+        break;
+    case PagedAccess::SplitLoop:
+        m.put(0x12c,{0x31,0xc9,0xe9,0xcc,0x3e,0,0}); // XOR ECX,ECX; JMP 3FFFh
+        m.put(0x3fff,{0xe3});
+        m.put(0x8000,{2,0x40,0x40,0xf4}); // JECXZ skips the two INCs after restart
         break;
     case PagedAccess::SplitScalarBts:
     case PagedAccess::SplitScalarBtsSib:
@@ -3213,6 +3222,9 @@ void protected_page_fault(PagedAccess access, bool bounded=false, unsigned hold=
     case PagedAccess::Fetch:
     case PagedAccess::SplitFetch:
         check(m.reg(0)==0x12345678 && m.cpu.pc==fault_ip+5,"faulting fetch did not restart");
+        break;
+    case PagedAccess::SplitLoop:
+        check(m.reg(0)==0xe0010011 && m.cpu.pc==0x4003,"split JECXZ did not take its branch after restart");
         break;
     case PagedAccess::SplitScalarBts:
     case PagedAccess::SplitScalarBtsSib:
@@ -3380,6 +3392,82 @@ void protected_xchg_and_lds(bool read_only) {
           m.dword(0x14008)==0x3333beef && m.reg(2)==0x1111 && m.dword(0x1400c)==0x4444445a && m.reg(0)==0x22 &&
           m.reg(7)==0xcafe4321 && m.reg(1)==0x600d5eed,
           "protected XCHG or 32-bit-address LDS produced wrong memory, registers or DS");
+}
+
+void flat_scalar_fallback() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,1,0,8,0});
+    m.put(0x200,{0x17,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x10100,{0xb8,16,0,0,0,0x8e,0xd0,0x8e,0xd8,0x8e,0xc0,
+                 0xb8,0xef,0xbe,0x78,0x56,0xbe,0,0x40,0,0,
+                 0xb9,2,0,0,0,0xbf,0,0,0,0,
+                 0x66,0x87,0x46,0x06, // XCHG [ESI+6],AX
+                 0x47,0xe2,0xfd,      // count the two LOOP iterations in EDI
+                 0x89,0xfb,0xbe,0,0x40,1,0,0xbf,0,0x50,1,0,
+                 0x66,0xad,0x66,0xab, // LODSW; STOSW, with full ESI and EDI
+                 0x0f,0x01,0x05,0,0x60,1,0,    // SGDT [16000h]
+                 0x0f,0x01,0x0d,8,0x60,1,0,    // SIDT [16008h]
+                 0xbc,0,0x70,1,0,0xbd,0x78,0x56,0x34,0x12,
+                 0xf9,0x9c,0x5a,0xf8,0xf5,    // STC; PUSHFD; POP EDX; CLC; CMC
+                 0xc8,0xb4,0,0,0x89,0xe1,0xc9, // ENTER B4h,0; MOV ECX,ESP; LEAVE
+                 0xbc,0,0x80,1,0,0x68,0xea,0x1d,0xad,0xab,
+                 0x8f,0x44,0x24,0x04, // POP [ESP+4] uses the incremented ESP
+                 0x97,0x66,0x97,    // XCHG EAX,EDI; XCHG AX,DI
+                 0x0f,0x01,0x9b,0x16,0x60,1,0, // LIDT [EBX+16016h]
+                 0x0f,0x01,0x0d,0x20,0x60,1,0, // SIDT [16020h]
+                 0xf4});
+    m.put_dword(0x4004,0x1234dcba);
+    m.put_dword(0x14000,0x01235678); m.put_dword(0x15000,0xdeadbeef);
+    m.put_dword(0x16f48,0xbecabeca);
+    m.put_dword(0x16018,0x54320123); m.put_dword(0x1601c,0x76);
+    m.until([&]{return m.cpu.flat_active || m.cpu.stopped;});
+    check(m.cpu.flat_active,"flat XCHG fixture did not enter the fast engine");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x10179 && m.reg(0)==0x00015678 && m.reg(7)==0x56785002,
+          "flat accumulator XCHG did not preserve the unswapped upper halves");
+    check(m.dword(0x4004)==0xbeefdcba && m.reg(3)==2 && m.reg(6)==0x14002 &&
+          m.dword(0x15000)==0xdead5678,"flat word XCHG, LOOP, LODSW or STOSW did not retire through the scalar sequencer");
+    check(m.word(0x16000)==0x17 && m.dword(0x16002)==0x500 &&
+          m.word(0x16008)==0x3ff && m.dword(0x1600a)==0,
+          "flat SGDT or SIDT did not write the six-byte table register");
+    check(m.word(0x16020)==0x123 && m.dword(0x16022)==0x00765432,
+          "flat LIDT did not load both fields through a register-based address");
+    check(m.reg(1)==0x16f48 && m.reg(5)==0x12345678 &&
+          m.dword(0x16ffc)==0x12345678 && m.dword(0x16f48)==0xbecabeca,
+          "flat ENTER or LEAVE lost the 32-bit stack frame");
+    check((m.reg(2)&1) && (m.cpu.eflags&1),"flat carry controls lost CF");
+    check(m.reg(4)==0x18000 && m.dword(0x18000)==0 && m.dword(0x18004)==0xabad1dea,
+          "flat POP m did not use the incremented ESP");
+}
+
+void flat_bit_scan() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,1,0,8,0});
+    m.put(0x200,{0x17,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x10100,{0xb8,16,0,0,0,0x8e,0xd0,0x8e,0xd8,0x8e,0xc0,
+                 0xb8,0xef,0xbe,0x78,0x56,0xb9,0x10,0,0,0x80,
+                 0x31,0xd2,0x31,0xed,       // EDX=EBP=0 and ZF=1
+                 0x0f,0xbc,0xf9,           // BSF EDI,ECX
+                 0x0f,0x95,0xc2,           // SETNZ DL
+                 0x66,0x0f,0xbd,0x05,0,0x40,0,0, // BSR AX,[4000h]
+                 0x0f,0xbd,0x1d,0,0x40,0,0,     // BSR EBX,[4000h]
+                 0x0f,0xbc,0xc5,           // BSF EAX,EBP (zero)
+                 0x0f,0x94,0x05,4,0x40,0,0,     // SETZ [4004h]
+                 0x0f,0x95,0x84,0x53,0xe4,0x3f,0,0, // SETNZ [EBX+EDX*2+3fe4h]
+                 0xf9,0xd1,0xd2,0x89,0xd5, // STC; RCL EDX,1; MOV EBP,EDX
+                 0x66,0xd1,0xda,           // RCR DX,1
+                 0xf4});
+    m.put_dword(0x4000,0x80008010);
+    m.put_dword(0x4004,0xaabbccdd);
+    m.until([&]{return m.cpu.flat_active || m.cpu.stopped;});
+    check(m.cpu.flat_active,"bit-scan fixture did not enter the fast engine");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.reg(7)==4 && m.reg(2)==1 && m.reg(3)==31 && m.reg(0)==0x5678000f &&
+          (m.cpu.eflags&0x40),"bit scan returned the wrong index, width or zero flag");
+    check(m.dword(0x4004)==0xaabb0001,"flat SETcc m did not write only the addressed byte");
+    check(m.reg(5)==3 && (m.cpu.eflags&1),"flat RCL or RCR lost carry or used the wrong width");
 }
 
 // CWSDPMI r1 (CWSDPMI.EXE SHA-256 0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2,
@@ -3964,7 +4052,7 @@ int main() {
         for (auto form : {LodsCase::Wrap, LodsCase::SplitPage, LodsCase::SegmentLimit, LodsCase::StackLimit})
             protected_lods_restart_and_wrap(form);
         for (auto access : {PagedAccess::Data, PagedAccess::SplitStore, PagedAccess::SplitEnvironment,
-                            PagedAccess::SplitInteger, PagedAccess::Fetch, PagedAccess::SplitFetch,
+                            PagedAccess::SplitInteger, PagedAccess::Fetch, PagedAccess::SplitFetch, PagedAccess::SplitLoop,
                             PagedAccess::SplitScalarBts, PagedAccess::SplitScalarBtsSib,
                             PagedAccess::SplitFpPrefix, PagedAccess::SplitFpSib,
                             PagedAccess::MemoryAlu, PagedAccess::ReadOnlyMemoryAlu, PagedAccess::SplitMemoryAlu,
@@ -3975,7 +4063,7 @@ int main() {
         for (unsigned hold=0;hold<10;++hold) for (auto access : {PagedAccess::MemoryAlu,PagedAccess::SplitMemoryAlu,PagedAccess::PushMemory})
             protected_page_fault(access,false,hold);
         paged_packet_throughput();
-        protected_xchg_and_lds(false); protected_xchg_and_lds(true);
+        protected_xchg_and_lds(false); protected_xchg_and_lds(true); flat_scalar_fallback(); flat_bit_scan();
         cwsdpmi_ring3_irq(false); cwsdpmi_ring3_irq(true);
         std::cout<<"PASS PCP5 AT IRQ and faults: 8259, protected frames, IRET/EOI, held accesses, flags, and paged restart\n";
     } catch (const std::exception& error) {

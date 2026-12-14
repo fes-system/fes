@@ -34,7 +34,7 @@ PARENT_SHA256 = "a08edf0b098e0ddb583a98963efa6bcce1735fc41a0a28c4a9019e2eb27f1ca
 # C64 machine sources compiled as they are on the DE10. The opt-in reSID
 # filter chain is not selected by the package (RESID_FILTER is off), so its
 # Cyclone V ROM primitives are not part of the design.
-MACHINE_FILES = ("c64_vic.v", "c64_vic_graphics_pixels.sv", "c64_vic_sprite_pixels.sv",
+MACHINE_FILES = ("c64_vic_graphics_pixels.sv", "c64_vic_sprite_pixels.sv",
                  "c64_vic_collisions.sv", "c64_vic_fetch.sv", "c64_vic_sprite_fetch.sv",
                  "c64_sid.v", "c64_sid_envelope.sv", "c64_sid_oscillator.sv", "c64_sid_wave_tables.sv",
                  "c64_sid_svf.sv", "c64_cia.v", "c64_drive1541.sv", "c64_via.v", "c64_gcr_read.v",
@@ -42,18 +42,55 @@ MACHINE_FILES = ("c64_vic.v", "c64_vic_graphics_pixels.sv", "c64_vic_sprite_pixe
                  "c64_bus.vh", "c64_timing.vh", "c64_sid_combined_waves.vh", "c64_sid_8580_waves.vh", "c64_sid_svf_tables.vh")
 CPU_FILES = ("cpu6502.v", "cpu6502_alu.v")
 SHARED_FILES = ("fes_c64_core.v", "fes_c64_firmware_rom.v", "fes_media_sdram.v")
-LOCAL_FILES = ("fes_de25_c64_standard.v", "fes_de25_c64_standard_hw.tcl", "c64-clocks.sdc",
-               "derive.py", "build.py")
-SOURCES = ({BOARD + "c64/" + name for name in LOCAL_FILES} |
-           {BOARD + "shared-rtl/" + name for name in SHARED_FILES} |
-           {CORE + name for name in MACHINE_FILES + ("c64_machine.sv", "c64_ram.v", "c64_color_ram.v",
-                                                    "c64_d64_medium.sv", "c64_frame_store.sv")} |
-           {BOARD + "ramtest/sdram.v"} |
-           {CPU + name for name in CPU_FILES})
+WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture.v")
+COMMON_FILES = ("derive.py", "build.py")
+
+
+def is_native_model(model=None):
+    return model == "nativepal"
+
+
+def has_window(model=None):
+    return not is_native_model(model)
+
+
+def minimal_scanout(model=None):
+    return not is_native_model(model)
+
+
+def sdc(model=None):
+    return BOARD + "c64/" + ("c64-native-clocks.sdc" if is_native_model(model) else "c64-clocks.sdc")
+
+
+def sources(model=None):
+    base = (
+        {BOARD + "c64/" + name for name in COMMON_FILES} |
+        {BOARD + "shared-rtl/" + name for name in SHARED_FILES} |
+        {CORE + name for name in MACHINE_FILES + ("c64_machine.sv", "c64_vic.v", "c64_ram.v",
+                                                 "c64_color_ram.v", "c64_d64_medium.sv")} |
+        {BOARD + "ramtest/sdram.v"} |
+        {CPU + name for name in CPU_FILES}
+    )
+    if is_native_model(model):
+        return base | {
+            BOARD + "c64/" + name
+            for name in ("fes_de25_c64_native.v", "fes_de25_c64_native_hw.tcl",
+                         "c64-native-clocks.sdc", "fes_de25_c64_picker.v")
+        } | {CORE + "c64_frame_store.sv", BOARD + "spectrum/derive.py", NATIVE_HEADER}
+    return base | {
+        BOARD + "c64/" + name
+        for name in ("fes_de25_c64_standard.v", "fes_de25_c64_standard_hw.tcl",
+                     "c64-clocks.sdc", "signoff_bases.py")
+    } | {BOARD + "shared-rtl/" + name for name in WINDOW_SHARED_FILES} | {
+        BOARD + "pc386/fes_de25_hps_window_control.v",
+        BOARD + "pc386/generated/fes_de25_hps_window.vh",
+        COMMON + "rtl/fes_hps_ddr_guard.v",
+    }
 
 
 NATIVE_HEADER = "sources/misteross/prototypes/de25_board_control/generated/fes_de25_computer.vh"
 NATIVE_SOURCES = {BOARD + "spectrum/derive.py", BOARD + "c64/fes_de25_c64_picker.v", NATIVE_HEADER}
+SOURCES = sources("pal")
 
 
 def load(path, name):
@@ -70,8 +107,17 @@ def component_files(sources, *, native=False):
     """The machine's own component files; the board adds the shared shell."""
     derive = board.module(sources, BOARD + "c64/derive.py", "c64_selected_derive")
     files, derived = {}, {}
-    for name in ("fes_de25_c64_standard.v", "fes_de25_c64_standard_hw.tcl"):
-        files[name] = sources[BOARD + "c64/" + name]
+    if native:
+        files["fes_de25_c64_standard.v"] = sources[BOARD + "c64/fes_de25_c64_native.v"]
+        files["fes_de25_c64_standard_hw.tcl"] = sources[BOARD + "c64/fes_de25_c64_native_hw.tcl"]
+    else:
+        for name in ("fes_de25_c64_standard.v", "fes_de25_c64_standard_hw.tcl"):
+            files[name] = sources[BOARD + "c64/" + name]
+        for name in WINDOW_SHARED_FILES:
+            files[name] = sources[BOARD + "shared-rtl/" + name]
+        files["fes_de25_hps_window_control.v"] = sources[BOARD + "pc386/fes_de25_hps_window_control.v"]
+        files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
+        files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "pc386/generated/fes_de25_hps_window.vh"]
     for name in SHARED_FILES:
         files[name] = sources[BOARD + "shared-rtl/" + name]
     for name in MACHINE_FILES:
@@ -86,8 +132,12 @@ def component_files(sources, *, native=False):
     files["c64_d64_medium_de25.sv"], derived["c64_d64_medium_de25.sv"] = derive.retarget_medium(
         sources[CORE + "c64_d64_medium.sv"])
     files["fes_de25_sdram.v"] = sources[BOARD + "ramtest/sdram.v"]
-    files["c64_frame_store_de25.sv"], derived["c64_frame_store_de25.sv"] = derive.retarget_frame_store(
-        sources[CORE + "c64_frame_store.sv"], native=native)
+    if native:
+        files["c64_vic.v"] = sources[CORE + "c64_vic.v"]
+        files["c64_frame_store_de25.sv"], derived["c64_frame_store_de25.sv"] = derive.retarget_frame_store(
+            sources[CORE + "c64_frame_store.sv"], native=True)
+    else:
+        files["c64_vic_de25.v"], derived["c64_vic_de25.v"] = derive.retarget_vic(sources[CORE + "c64_vic.v"])
     files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = derive.transport(
         sources[BOARD + "zx81-hps/fes_de25_computer.v"])
     if native:

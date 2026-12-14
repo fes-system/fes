@@ -15,6 +15,7 @@ struct Machine : GuestMemory {
     }
     explicit Machine(bool paired = true, bool bounded = false) {
         rtl.bounded_x87 = bounded;
+        rtl.scalar_x87_active = 0;
         rtl.pair_enable = paired;
         rtl.fp_cr0 = 0;
         rtl.reset = 1;

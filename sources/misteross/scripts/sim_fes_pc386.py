@@ -218,6 +218,8 @@ Examples:
   python3 scripts/sim_fes_pc386.py --suite game --game wolf3d --cpu rtl
   python3 scripts/sim_fes_pc386.py --suite wfw --cpu rtl
   python3 scripts/sim_fes_pc386.py --suite wfw --cpu rtl --threads 4
+  python3 scripts/sim_fes_pc386.py --suite wfw --cpu rtl --fes-bios
+  python3 scripts/sim_fes_pc386.py --suite vbe --fes-bios
   python3 scripts/sim_fes_pc386.py --suite vga
   python3 scripts/sim_fes_pc386.py --suite governor
   python3 scripts/sim_fes_pc386.py --suite system --preset 1
@@ -670,6 +672,9 @@ def run_machine(testbench: Path, suite: str, arguments: list[str], images: dict,
     directory = OUTPUT / suite
     directory.mkdir(parents=True, exist_ok=True)
     command = [str(testbench), '--bios', str(images['bios']), '--vgabios', str(images['vgabios']), *arguments]
+    if 'fes_at' in images:
+        # Press Enter during POST, before the DOS command queue starts.
+        command += ['--boot-key', '0.1:\n']
     # machine_tb prints guest text cells in the PC's CP437 code page.
     if watch is None:
         result = subprocess.run(command, cwd=directory, capture_output=True, text=True, encoding='cp437')
@@ -695,6 +700,8 @@ def run_machine(testbench: Path, suite: str, arguments: list[str], images: dict,
         err.unlink()
     (directory / 'machine.log').write_text(result.stdout + result.stderr)
     report = parse_boot(result.stdout)
+    if 'fes_at' in images:
+        report['fes_at_sha256'] = images['fes_at']
     report['command'] = [str(Path(arg).relative_to(ROOT)) if arg.startswith(str(ROOT)) else arg for arg in command]
     report['exit'] = result.returncode
     report['failures'] = timing_failures(report)
@@ -1814,14 +1821,27 @@ def run_governor(args) -> dict:
     return {'runs': results, 'checks': checks, 'failures': failures}
 
 
+def video_machine(args, linked: list[Path], *, vbe=False):
+    """Keep the GPL ROM pair and its test results out of the locked firmware runs."""
+    if not getattr(args, 'fes_bios', False):
+        return firmware.images(args.download, args.jobs), machine_testbench(args, linked, vbe=vbe)
+    from importlib import import_module
+    build = import_module('cores.fes-pc386.firmware.fes_at.build')
+    testbench = machine_testbench(args, linked, vbe=True)
+    directory = OUTPUT / (wfw_suite(args) if args.suite == 'wfw' else args.suite) / 'rom'
+    images = {'bios': build.build(directory, args.download, args.jobs),
+              'vgabios': build.vga_image(directory, args.download, args.jobs)}
+    images['fes_at'] = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in images.items()}
+    return images, testbench
+
+
 def run_vga(args, linked: list[Path]) -> dict:
     print('Presenter and port 2 benches', flush=True)
     benches = run_benches(args)['benches']
     for bench in benches.values():
         print('\n'.join(bench['checks']), flush=True)
-    images = firmware.images(args.download, args.jobs)
+    images, testbench = video_machine(args, linked)
     disk = vga_test_disk(args)
-    testbench = machine_testbench(args, linked)
     frames = OUTPUT / 'vga/frames'
     shutil.rmtree(frames, ignore_errors=True)
     frames.mkdir(parents=True)
@@ -1839,7 +1859,7 @@ def run_vga(args, linked: list[Path]) -> dict:
             report['failures'].append(f'720p frame at {name}: {report["present"][name]["mismatches"]} pixels '
                                       'differ from the presenter model')
     print('Replaying the VGA trace against Bochs\'s VGA', flush=True)
-    report['replay'] = run_replay(args, 'vga', trace)
+    report['replay'] = run_replay(args, 'vga', trace, vbe='fes_at' in images)
     report['failures'] += report['replay']['failures']
     # The replay must have compared, and matched, frames of every picture.
     for name in VGA_SNAPS:
@@ -1853,9 +1873,8 @@ def run_vga(args, linked: list[Path]) -> dict:
 
 def run_vbe(args, linked: list[Path]) -> dict:
     """The VBE test disk on the DE25's VBE machine, its trace replayed against Bochs's VGA with DISPI."""
-    images = firmware.images(args.download, args.jobs)
+    images, testbench = video_machine(args, linked, vbe=True)
     disk = vga_test_disk(args, 'vbe_test')
-    testbench = machine_testbench(args, linked, vbe=True)
     frames = OUTPUT / 'vbe/frames'
     shutil.rmtree(frames, ignore_errors=True)
     frames.mkdir(parents=True)
@@ -2304,8 +2323,7 @@ def run_wfw(args, linked: list[Path], disk: Path, record: dict, title: dict) -> 
     work.mkdir(parents=True, exist_ok=True)
     args.limit_seconds = args.limit_seconds_given or title.get('limit', 12.0)
     args.type, args.expect = title['launch'], ''
-    images = firmware.images(args.download, args.jobs)
-    testbench = machine_testbench(args, linked)
+    images, testbench = video_machine(args, linked)
     frames, stop = work / 'frames', work / 'stop'
     shutil.rmtree(frames, ignore_errors=True)
     frames.mkdir(parents=True)
@@ -2413,7 +2431,9 @@ def main() -> int:
     parser.add_argument('--cpu-core', choices=('i386', 'i486dx'), default='i386',
                         help="machine_tb's RTL CPU: the integer core (fes_i386_cpu), or the DE25's i486DX "
                              '(boards/de25nano/pc386/i486dx), built in machine-i486dx/')
-    parser.add_argument('--cpu-level', type=int, default=3, choices=(3, 4),
+    parser.add_argument('--fes-bios', action='store_true',
+                        help='vga, vbe and wfw: test the FES AT and VGA ROMs on the 486 with DISPI')
+    parser.add_argument('--cpu-level', type=int, choices=(3, 4),
                         help='boot, game and wfw: the oracle\'s Bochs CPU level. 4 is the 486 oracle '
                              '(scripts/fes_i486_oracle.py), built and run under build/sim/fes-pc386-level4; with '
                              '--cpu rtl the RTL is then the 486SX identity (I486 = 1)')
@@ -2431,6 +2451,9 @@ def main() -> int:
                              'oracle runs slower (about 3x at 4 threads), as each clock has too little RTL work to '
                              'split. Default 1')
     args = parser.parse_args()
+    if args.fes_bios and (args.suite not in ('vga', 'vbe', 'wfw') or args.cpu_level == 3 or args.cpu_core != 'i386'):
+        parser.error('--fes-bios selects the level-4 integer machine for vga, vbe and wfw')
+    args.cpu_level = args.cpu_level or (4 if args.fes_bios else 3)
     if args.threads < 1:
         parser.error('--threads is 1 or more')
     if args.threads > 1 and args.suite not in MACHINE_SUITES:
@@ -2459,9 +2482,11 @@ def main() -> int:
     if args.cpu_level == 4:
         # The 486: the level-4 oracle, and with --cpu rtl the RTL at I486 = 1.
         # Its objects and outputs stay apart from the level-3 ones.
-        if args.suite not in ('boot', 'game', 'wfw'):
+        if not args.fes_bios and args.suite not in ('boot', 'game', 'wfw'):
             parser.error('--cpu-level 4 is for boot, game and wfw')
         oracle, OUTPUT = fes_i486_oracle, ROOT / 'build/sim/fes-pc386-level4'
+    if args.fes_bios:
+        OUTPUT = ROOT / 'build/sim/fes-at-486'
     limit_seconds, typed, expect = args.limit_seconds, args.type, args.expect
     args.limit_seconds_given = limit_seconds
     if shutil.which(args.verilator) is None:

@@ -38,6 +38,14 @@ constexpr uint32_t kGpo = 0x0c, kGpi = 0x10, kFault = 0x14;
 constexpr uint32_t kInfo = 29, kBegin = 30, kData = 31, kCommit = 32;
 constexpr uint32_t kErrorIndex = 2, kErrorArgument = 3, kErrorState = 4;
 constexpr uint32_t kFirmwareBytes = 36864, kDiskBytes = 174848;
+#ifndef C64_NATIVE
+constexpr uint32_t kWindowGrantBase = 0x28000000u;
+constexpr uint32_t kWindowGrantSpan = 0x10000000u;
+constexpr uint32_t kCaptureOffset = 0x00A00000u;
+constexpr uint32_t kCaptureSlotBytes = 0x00200000u;
+constexpr uint32_t kCaptureTotalBytes = 3u * kCaptureSlotBytes;
+constexpr uint32_t kFvi1Magic = 0x31495646u;
+#endif
 
 [[noreturn]] void fail(const std::string& message) {
     std::cerr << "de25 c64 standard: " << message << '\n';
@@ -71,6 +79,11 @@ struct Board {
 #ifdef C64_NATIVE
     unsigned display_pending = 0;
     bool display_reply = false;
+#else
+    std::vector<uint32_t> capture_ddr = std::vector<uint32_t>(kCaptureTotalBytes / 4u, 0u);
+    uint32_t win_cur_addr = 0;
+    uint8_t win_rem = 0;
+    bool win_resp_next = false;
 #endif
 
     Board() : root(*dut.rootp) {
@@ -79,6 +92,20 @@ struct Board {
         dut.pixel_clk = 0;
         dut.reset_n = 0;
         dut.pixel_reset_n = 0;
+#ifndef C64_NATIVE
+        dut.scanout_reset_n = 0;
+        dut.machine_reset_n = 0;
+        dut.window_address = 0;
+        dut.window_read = 0;
+        dut.window_write = 0;
+        dut.window_byteenable = 0;
+        dut.window_writedata = 0;
+        dut.win_waitrequest = 0;
+        dut.win_readdata = {};
+        dut.win_readdatavalid = 0;
+        dut.win_writeresponsevalid = 0;
+        dut.win_response = 0;
+#endif
         dut.video_ready = 1;
         dut.stream_ready = 1;
         dut.clock_fault = 0;
@@ -93,7 +120,14 @@ struct Board {
         run_clocks(8);
         dut.reset_n = 1;
         dut.pixel_reset_n = 1;
-        run_clocks(8);
+#ifndef C64_NATIVE
+        dut.scanout_reset_n = 1;
+        dut.machine_reset_n = 1;
+#endif
+        run_clocks(16);
+#ifndef C64_NATIVE
+        grant_window(kWindowGrantBase, 1);
+#endif
     }
     // Advance to the next edge of the three unrelated clocks: 0 pixel or a
     // falling edge, 1 a machine rise, 2 a peripheral (computer slave) rise.
@@ -124,6 +158,38 @@ struct Board {
         }
         next_sys += kSysHalfPs;
         dut.machine_clk = !dut.machine_clk;
+#ifndef C64_NATIVE
+        if (dut.machine_clk) {
+            dut.win_writeresponsevalid = win_resp_next ? 1 : 0;
+            win_resp_next = false;
+            if (dut.win_write && !dut.win_waitrequest) {
+                if (win_rem == 0) {
+                    win_cur_addr = dut.win_address;
+                    win_rem = dut.win_burstcount;
+                }
+                const uint32_t offset = win_cur_addr - kWindowGrantBase;
+                if (offset >= kCaptureOffset && offset + 16u <= kCaptureOffset + kCaptureTotalBytes) {
+                    const uint32_t word_base = (offset - kCaptureOffset) / 4u;
+                    const uint32_t mask = dut.win_byteenable;
+                    for (unsigned lane = 0; lane < 4; ++lane) {
+                        uint32_t existing = capture_ddr[word_base + lane];
+                        const uint32_t val = dut.win_writedata[lane];
+                        uint32_t next = existing;
+                        for (unsigned b = 0; b < 4; ++b) {
+                            if ((mask >> (lane * 4 + b)) & 1u) {
+                                const uint32_t bmask = 0xFFu << (b * 8);
+                                next = (next & ~bmask) | (val & bmask);
+                            }
+                        }
+                        capture_ddr[word_base + lane] = next;
+                    }
+                }
+                win_cur_addr += 16u;
+                --win_rem;
+                if (win_rem == 0) win_resp_next = true;
+            }
+        }
+#endif
         dut.eval();
         if (!dut.machine_clk) sdram.falling(dut, require);
         return dut.machine_clk ? 1 : 0;
@@ -134,6 +200,65 @@ struct Board {
     void run_bus(int clocks) {
         for (int i = 0; i < clocks;) i += step() == 2;
     }
+#ifndef C64_NATIVE
+    void window_write(uint32_t address, uint32_t value) {
+        dut.window_address = address;
+        dut.window_writedata = value;
+        dut.window_byteenable = 0xf;
+        dut.window_write = 1;
+        dut.eval();
+        for (int i = 0; i < 16; ++i) {
+            const bool accepted = !dut.window_waitrequest;
+            run_bus(1);
+            if (accepted) {
+                dut.window_write = 0;
+                require(dut.window_writeresponsevalid && dut.window_response == 0,
+                        "window write refused");
+                return;
+            }
+        }
+        fail("window write stalled");
+    }
+    uint32_t window_read(uint32_t address) {
+        dut.window_address = address;
+        dut.window_read = 1;
+        dut.eval();
+        for (int i = 0; i < 16; ++i) {
+            const bool accepted = !dut.window_waitrequest;
+            run_bus(1);
+            if (accepted) {
+                dut.window_read = 0;
+                require(dut.window_readdatavalid && dut.window_response == 0,
+                        "window read refused");
+                return dut.window_readdata;
+            }
+        }
+        fail("window read stalled");
+    }
+    void grant_window(uint32_t base, uint32_t generation) {
+        bool ready = false;
+        for (int i = 0; i < 128; ++i) {
+            if ((window_read(0x08) & 0x06u) == 0x06u) { ready = true; break; }
+            run_bus(2);
+        }
+        require(ready, "window never reported held+drained before grant");
+        window_write(0x10, base);
+        window_write(0x14, 0);
+        window_write(0x18, kWindowGrantSpan);
+        window_write(0x1c, generation);
+        window_write(0x20, 0);
+        window_write(0x0c, 1);
+        require((window_read(0x08) & 0x09u) == 0x01u, "window grant failed");
+        require(window_read(0x24) == 0, "window reported fault on initial grant");
+        run_clocks(16);
+    }
+    uint32_t capture_word(unsigned slot, uint32_t byte_offset) const {
+        return capture_ddr[(slot * kCaptureSlotBytes + byte_offset) / 4u];
+    }
+    void menu_control(uint32_t index, uint32_t argument) {
+        ok(0x14, index, argument, "MENU_CONTROL");
+    }
+#endif
     void write(uint32_t address, uint32_t value) {
         dut.computer_address = address;
         dut.computer_writedata = value;
@@ -399,9 +524,14 @@ int main(int argc, char** argv) {
     require(board.ok(1, 0, 0, "magic") == 0x4546, "identity magic");
     require(board.ok(1, 4, 0, "tag") == 4, "ABI tag");
     require(board.ok(1, 6, 0, "minor") == 0, "ABI minor");
-    // video, keyboard, gamepad, audio (bits 0-3), the C64 disk (bit 6) and
-    // the session display (bit 13). There is no HPS DDR media window (bit 12).
+    // video, keyboard, gamepad, audio (bits 0-3), the C64 disk (bit 6),
+    // the HPS DDR window on standalone pal (bit 12), and the session display (bit 13).
+#ifdef C64_NATIVE
     require(board.ok(1, 7, 0, "capabilities") == 0x204f, "capability word");
+#else
+    require(board.ok(1, 7, 0, "capabilities") == 0x304f, "capability word");
+    board.refused(0x14, 1u, 3u, kErrorState, "menu control while quiesced");
+#endif
     require(board.ok(1, 8, 0, "build") == 0x1100, "build identity");
 
     // fes.fabric.firmware-upload: exactly 36 KiB, and no release without it.
@@ -504,6 +634,34 @@ int main(int argc, char** argv) {
         require(held == board.read(0x18), label + ": opcode count moved while held");
 #endif
     }
+#ifndef C64_NATIVE
+    // Verify at least 1 committed FVI1 (384x272 INDEX8) raw capture frame in HPS DDR.
+    board.ok(2, 0, 1, "capture release");
+    board.run_clocks(16);
+    board.ok(0x13, 0, 1, "MENU_CONFIGURE");
+    board.ok(0x14, 0, 1, "MENU_CONTROL enable");
+    board.run_clocks(16);
+    board.menu_control(1u, 3u);
+    board.menu_control(1u, 7u);
+    board.menu_control(1u, 0u);
+    board.ok(0x14, 0, 0, "MENU_CONTROL quiesce");
+    bool captured_fvi1 = false;
+    for (uint64_t clocks = 0; clocks < 25000000ull && !captured_fvi1; clocks += 50000ull) {
+        board.run_clocks(50000ull);
+        const uint32_t seq = board.capture_word(0, kCaptureSlotBytes - 64u);
+        const uint32_t dims = board.capture_word(0, kCaptureSlotBytes - 60u);
+        const uint32_t fmt_seq = board.capture_word(0, kCaptureSlotBytes - 24u);
+        const uint32_t fmt_magic = board.capture_word(0, kCaptureSlotBytes - 20u);
+        const uint32_t pal6 = board.capture_word(0, 0x1FF800u + 6u * 4u);
+        const uint32_t pal14 = board.capture_word(0, 0x1FF800u + 14u * 4u);
+        if (seq >= 1 && dims == ((272u << 16) | 384u) && fmt_seq == seq && fmt_magic == kFvi1Magic &&
+            pal6 == 0x002E2C9Bu && pal14 == 0x00706DEBu) {
+            captured_fvi1 = true;
+        }
+    }
+    require(captured_fvi1, "raw capture did not commit a valid 384x272 FVI1 frame to HPS DDR");
+    require(board.window_read(0x24) == 0, "window reported fault during capture");
+#endif
     require(board.read(kFault) == 0, "transport fault");
     std::cout << "de25 c64 standard: two diagnostic launches and holds passed\n";
     return 0;
