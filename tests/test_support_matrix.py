@@ -352,6 +352,10 @@ class SupportMatrixTests(unittest.TestCase):
             producer.write_text("MACHINE = Machine(core_id='dev', descriptions={'other': 'Other'}, "
                                 "model_core_ids={'other': 'dev.other'})\n")
             self.assertEqual({'registered', 'dev', 'dev.other'}, SUPPORT_MATRIX.de25_core_ids(root))
+            producer.write_text("class ExampleMachine(Machine):\n    pass\n"
+                                "MACHINE = ExampleMachine(core_id='dev', descriptions={'other': 'Other'}, "
+                                "model_core_ids={'other': 'dev.other'})\n")
+            self.assertEqual({'registered', 'dev', 'dev.other'}, SUPPORT_MATRIX.de25_core_ids(root))
             producer.write_text("MACHINE = Machine(core_id='dev', descriptions={}, "
                                 "model_core_ids={'removed': 'dev.other'})\n")
             with self.assertRaisesRegex(ValueError, 'malformed producer core IDs'):

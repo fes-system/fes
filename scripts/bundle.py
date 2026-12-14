@@ -511,8 +511,11 @@ def _build_package(source, recipe=None, env=None):
         else []
     )
     try:
-        # fes.pcp5 links the same pc386 BIOS and VGA BIOS on its AT motherboard.
-        if recipe.board == 'de25-nano' and recipe.core_id in ('fes.pc386', 'fes.pcp5'):
+        if recipe.board == 'de25-nano' and recipe.core_id == 'fes.pc386':
+            subprocess.run(
+                [sys.executable, "cores/fes-pc386/firmware/fes_at/build.py", "--rom", "--download"],
+                cwd=source, check=True, env=child_env)
+        if recipe.board == 'de25-nano' and recipe.core_id == 'fes.pcp5':
             subprocess.run(
                 [sys.executable, "scripts/build_pc386_firmware.py", "--download"],
                 cwd=source, check=True, env=child_env)
