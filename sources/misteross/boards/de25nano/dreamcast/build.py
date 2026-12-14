@@ -222,17 +222,23 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     // The SH-4 handles operand RAM internally while it is enabled. Requests
     // in its window that reach this bus complete with zero or discard writes.
     wire select_disabled_ocr = ext_mem_addr[31:26] == 6'b011111;
-    reg disabled_ocr_rvalid;
+    // The TA polygon FIFO and its mirror are write-only (Sega table 2-3).
+    // For ordinary reads use Flycast's zero result. This is a compatibility
+    // policy. No read is sent to the FIFO and store queue traffic is unchanged.
+    wire polygon_read = (ext_mem_addr[28:26] == 3'b100) &&
+                        (ext_mem_addr[24:23] == 2'b00) && !(|ext_mem_wstrb);
+    wire local_zero = select_disabled_ocr || polygon_read;
+    reg local_zero_rvalid;
     always @(posedge clk)
-        disabled_ocr_rvalid <= !reset && core_ext_mem_valid &&
-                               select_disabled_ocr && !(|ext_mem_wstrb);
-    wire external_ready = select_disabled_ocr || ext_mem_ready;
-    wire external_rvalid = disabled_ocr_rvalid || ext_mem_rvalid;
-    wire [31:0] external_rdata = disabled_ocr_rvalid ? 32'b0 : ext_mem_rdata;
+        local_zero_rvalid <= !reset && core_ext_mem_valid &&
+                               local_zero && !(|ext_mem_wstrb);
+    wire external_ready = local_zero || ext_mem_ready;
+    wire external_rvalid = local_zero_rvalid || ext_mem_rvalid;
+    wire [31:0] external_rdata = local_zero_rvalid ? 32'b0 : ext_mem_rdata;
     wire system_ready, system_rvalid, system_r_last;
     assign core_ext_mem_r_last = !system_rvalid || system_r_last;
     wire [31:0] system_rdata;
-    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_disabled_ocr;
+    assign ext_mem_valid = core_ext_mem_valid && !select_system && !local_zero;
     assign core_ext_mem_ready = select_system ? system_ready : external_ready;
     assign core_ext_mem_rvalid = system_rvalid || external_rvalid;
     assign core_ext_mem_rdata = system_rvalid ? system_rdata : external_rdata;
@@ -274,7 +280,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         for name in aica_ports:
             text += wire(name, adapter[name])
     if board_gdrom:
-        text = text.replace("""    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_disabled_ocr;
+        text = text.replace("""    assign ext_mem_valid = core_ext_mem_valid && !select_system && !local_zero;
     assign core_ext_mem_ready = select_system ? system_ready : external_ready;
     assign core_ext_mem_rvalid = system_rvalid || external_rvalid;
     assign core_ext_mem_rdata = system_rvalid ? system_rdata : external_rdata;
@@ -283,7 +289,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     wire gd_pio_ready, gd_pio_rvalid, gd_input_valid, gd_input_ready, gd_g2_ready;
     wire [1:0] gd_irq;
     wire [31:0] gd_pio_rdata, gd_input_data, gd_g2_rdata;
-    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_gdrom && !select_disabled_ocr;
+    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_gdrom && !local_zero;
     assign core_ext_mem_ready = select_system ? system_ready : select_gdrom ? gd_pio_ready : external_ready;
     assign core_ext_mem_rvalid = system_rvalid || gd_pio_rvalid || external_rvalid;
     assign core_ext_mem_rdata = system_rvalid ? system_rdata : gd_pio_rvalid ? gd_pio_rdata : external_rdata;
