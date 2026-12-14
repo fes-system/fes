@@ -3456,6 +3456,8 @@ void flat_bit_scan() {
                  0x0f,0xbc,0xc5,           // BSF EAX,EBP (zero)
                  0x0f,0x94,0x05,4,0x40,0,0,     // SETZ [4004h]
                  0x0f,0x95,0x84,0x53,0xe4,0x3f,0,0, // SETNZ [EBX+EDX*2+3fe4h]
+                 0xf9,0xd1,0xd2,0x89,0xd5, // STC; RCL EDX,1; MOV EBP,EDX
+                 0x66,0xd1,0xda,           // RCR DX,1
                  0xf4});
     m.put_dword(0x4000,0x80008010);
     m.put_dword(0x4004,0xaabbccdd);
@@ -3465,6 +3467,7 @@ void flat_bit_scan() {
     check(m.reg(7)==4 && m.reg(2)==1 && m.reg(3)==31 && m.reg(0)==0x5678000f &&
           (m.cpu.eflags&0x40),"bit scan returned the wrong index, width or zero flag");
     check(m.dword(0x4004)==0xaabb0001,"flat SETcc m did not write only the addressed byte");
+    check(m.reg(5)==3 && (m.cpu.eflags&1),"flat RCL or RCR lost carry or used the wrong width");
 }
 
 // CWSDPMI r1 (CWSDPMI.EXE SHA-256 0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2,

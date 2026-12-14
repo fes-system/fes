@@ -251,7 +251,8 @@ module pcp5_system_exec (
                              (second_opcode_byte inside {8'ha4,8'ha5,8'hac,8'had});
     wire shift_head = (opcode[7:1]==7'h60 || opcode[7:2]==6'h34) &&
                       ((second_opcode_byte[5:3] inside {3'd4,3'd5,3'd7}) ||
-                       (!memory_mode && second_opcode_byte[5:4]==2'b00));
+                       (!memory_mode && (second_opcode_byte[5:4]==2'b00 ||
+                        (opcode[7:1]==7'h68 && second_opcode_byte[5:4]==2'b01))));
     wire bit_test_head = fast_raw_count>opcode_count+1'b1 && opcode==8'h0f &&
                          ((second_opcode_byte & 8'he7)==8'ha3 || (second_opcode_byte==8'hba && third_opcode_byte[5]));
     wire scalar_prefix_head = opcode inside {8'h26,8'h2e,8'h36,8'h3e,8'h64,8'h65,8'h67,8'hf0};
