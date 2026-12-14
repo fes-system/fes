@@ -911,7 +911,7 @@ the producer. The HPS still boots the firmware and services disc requests.
 The FPGA runs the AICA ARM boot subset and uses the board SDRAM for its
 2 MiB wave RAM. This variant does not add a catalog entry.
 
-The board-SDRAM WIP build selects M20K storage for the HPS scanout
+With the standard display path, the board-SDRAM WIP build selects M20K storage for the HPS scanout
 interconnect’s 193-entry, 274-bit response FIFO. The producer checks the
 generated FIFO and its parent against the reviewed sources, records the
 original and derived parent digests in `combined/hps/generation.json`, and
@@ -921,6 +921,12 @@ The same build enables inferred RAM for the HPS SDRAM adapter’s 16-entry,
 441-bit AXI read-response FIFO. It checks the generated adapter, interconnect
 and FIFO sources and records the derived wrapper digest. The change applies
 inside the read FIFO wrapper, leaving the adapter and write FIFO settings intact.
+
+To build the managed variant with the minimal clk_sys scanout IP
+(`fes_de25_min_scanout`, eliminating `fes_ctrl_cdc` and `fes_mem_cdc`), pass
+`--minimal-scanout` (or `MANAGED_MINIMAL_SCANOUT=1` with `make fit-managed`).
+When `--gdrom` is also selected, `shared_resets.py` derives only the two
+100 MHz reset-release delays for `fes_gdrom_cdc`.
 
 On the managed Linux DE25 kit, use kit software built from the same revision.
 Stage the sealed core package under the runtime's existing package root (for

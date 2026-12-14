@@ -132,7 +132,7 @@ HPS_READ_FIFO_SOURCE_HASHES = {
 
 
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
-                 wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
+                 wip=False, *, minimal_scanout=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
                  mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False, aica_live_trace_ram=False,
                  wet_wip_profile=None, pfg_native_identity=None, city_renderer=False, city_preserve_ta_reset=False,
                  jtag_loader=True, lean_telemetry=False):
@@ -156,7 +156,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         raise ValueError("Holly Gouraud reciprocal requires the streaming sampler")
     if gapc_diagnostic and not all((wip, gdrom, live_video, native_aica, aica_sdram, aica_audio)):
         raise ValueError("GAPC requires the managed boot, video, and audio diagnostic")
-    captured = scanout.capture(revision)
+    captured = scanout.capture(revision, minimal_scanout=True) if minimal_scanout else scanout.capture(revision)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
     sh4 = dreamcast.RTL / "sh4"
     core_qsf = sh4 / (dreamcast.CORE + ".qsf")
@@ -247,10 +247,13 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         fields["parameters"]["dreamcast_aica_wave_service"] = "experimental-open-dma-v1"
         fields["parameters"]["dreamcast_gdrom_snapshot_storage"] = (
             dreamcast.gdrom_copy_publish.SNAPSHOT_STORAGE if gdrom_copy_publish_storage else dreamcast.GDROM_SNAPSHOT_STORAGE)
+    if minimal_scanout:
+        fields["parameters"]["minimal_scanout"] = True
     if aica_wet_dsp:
         fields["parameters"]["dreamcast_aica_wet_dsp"] = "experimental-g2-wet-v1"
     if wip and gdrom and live_video and native_aica and aica_sdram:
-        fields["parameters"]["dreamcast_response_fifo"] = RESPONSE_FIFO_POLICY
+        if not minimal_scanout:
+            fields["parameters"]["dreamcast_response_fifo"] = RESPONSE_FIFO_POLICY
         fields["parameters"]["dreamcast_hps_read_fifo"] = HPS_READ_FIFO_POLICY
     if gapc_diagnostic:
         if not isinstance(synthesis_entrypoint_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", synthesis_entrypoint_sha256):
@@ -385,7 +388,7 @@ set_interface_property fes_gdrom_media EXPORT_OF subsys_periph.fes_gdrom_media
     return scanout.replace_once(top, "qsys_top soc_inst (\n", nets + "qsys_top soc_inst (\n" + connection)
 
 
-def verify_gdrom_route(project, hps):
+def verify_gdrom_route(project, hps, *, minimal_scanout=False):
     sopc = ET.parse(project / "qsys_top/qsys_top.sopcinfo")
     for master, slave, offset in (
             ("subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_gdrom_cdc.s0", 0x10400),
@@ -394,7 +397,8 @@ def verify_gdrom_route(project, hps):
         if (len(routes) != 1 or routes[0].get("kind") != "avalon" or routes[0].get("start") != master or
                 int(routes[0].findtext("parameter[@name='baseAddress']/value") or "-1", 0) != offset):
             raise ValueError("Dreamcast GD-ROM LW bridge route differs")
-    handoff = hps.verify_scanout_memory_handoff(project)
+    master = "subsys_periph_fes_scanout.avm" if minimal_scanout else "subsys_periph_fes_mem_cdc.m0"
+    handoff = hps.verify_scanout_memory_handoff(project, scanout_master=master)
     regions = [r for r in handoff["peripheral_slave_map"] if r["base"] == 0x10400]
     if (len(regions) != 1 or regions[0]["name"] != "subsys_periph.fes_gdrom_port.avs" or
             regions[0]["span"] != 64):
@@ -882,7 +886,7 @@ def gapc_audio_pll_bytes(archive):
 
 
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
-            wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None,
+            wip=False, *, minimal_scanout=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None,
             mmu_cam_m20k=False, icache_validity_tdp=False, icache_validity_build_id=None, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False,
             holly_gouraud_build_id=None, gdrom_copy_publish_storage=False, gdrom_copy_publish_build_id=None,
             aica_live_trace_ram=False, aica_live_trace_build_id=None, wet_wip_profile=None, city_renderer=False,
@@ -957,7 +961,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                 hashlib.sha256(revision.encode() + inputs + str(seed).encode() +
                                (b"\x00" + wet_wip_profile.encode() if wet_wip_profile else b"")).hexdigest()[:32])
     selected, combined, hps, display = scanout.prepare(
-        archive, output / "managed", revision, hps_first=True, linux_dma=True, package_build_id=build_id)
+        archive, output / "managed", revision, hps_first=True, linux_dma=True, package_build_id=build_id,
+        minimal_scanout=minimal_scanout)
     directory = selected / "combined/hps"
     project = directory / "project"
     local = project / "dreamcast"
@@ -1134,6 +1139,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
             dreamcast.gdrom_copy_publish.SNAPSHOT_STORAGE if gdrom_copy_publish_storage else dreamcast.GDROM_SNAPSHOT_STORAGE)
     if gdrom:
         receipt["dreamcast"]["gdrom_integration_sha256"] = hps.digest(project / "integrate-mailbox.tcl")
+        if minimal_scanout:
+            receipt["scanout"]["shared_fifo_resets"] = scanout.SHARED_FIFO_RESETS
     if aica_sdram:
         receipt["dreamcast"]["aica_wave_memory"] = "2 MiB board SDRAM, 50 MHz, shared DE25 PHY"
         board = project / "fes_mailbox/fes_de25_scanout_board.v"
@@ -1405,7 +1412,8 @@ def build(args, scanout, archive, output):
         env = menu.execution_environment(Path(home), tools, license_file=args.license_file)
         execution = menu.execution_inputs(tools, env)
         record_args = (scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video, args.wip)
-        record_options = dict(native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio,
+        record_options = dict(minimal_scanout=getattr(args, "minimal_scanout", False),
+                native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio,
                               aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
                               gapc_diagnostic=args.gapc_diagnostic, synthesis_entrypoint_sha256=synthesis_sha,
                               gapc_av_pll_sha256=gapc_av_pll_sha, mmu_cam_m20k=args.mmu_cam_m20k,
@@ -1429,6 +1437,7 @@ def build(args, scanout, archive, output):
                 holly_gouraud_build_id=identity if holly_gouraud_reciprocal else None,
                 gapc_diagnostic=args.gapc_diagnostic,
                 gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
+                minimal_scanout=getattr(args, "minimal_scanout", False),
                 native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
                 mmu_cam_m20k=args.mmu_cam_m20k, holly_stream_reciprocal=args.holly_stream_reciprocal,
                 holly_gouraud_reciprocal=holly_gouraud_reciprocal,
@@ -1490,7 +1499,7 @@ def build(args, scanout, archive, output):
                 storage(scanout, selected / "combined/hps", apply=True)
                 storage(scanout, selected / "combined/hps")
             if args.gdrom:
-                verify_gdrom_route(local.parent, hps)
+                verify_gdrom_route(local.parent, hps, minimal_scanout=getattr(args, "minimal_scanout", False))
             if aica_live_trace_ram and verify_aica_live_trace_inputs(
                     local.parent, fields, staged_qsf=staged_qsf, build_id=identity) != trace_inputs:
                 raise ValueError("AICA live trace inputs changed during IP generation")
@@ -1607,7 +1616,7 @@ def build(args, scanout, archive, output):
             for storage in generated_fifos:
                 storage(scanout, selected / "combined/hps")
             if args.gdrom:
-                verify_gdrom_route(local.parent, hps)
+                verify_gdrom_route(local.parent, hps, minimal_scanout=getattr(args, "minimal_scanout", False))
             timing_path = output / "timing.json"
             timing = menu.timing_evidence(selected)
             timing_path.write_text(json.dumps(timing, indent=2, sort_keys=True) + "\n")
@@ -1699,6 +1708,7 @@ def parse_args(argv=None):
     parser.add_argument("--seed", type=int)
     parser.add_argument("--license-file", type=Path)
     parser.add_argument("--package", action="store_true", help="Export a private volatile-load package after signoff")
+    parser.add_argument("--minimal-scanout", action="store_true", help="Use the direct clk_sys scanout master")
     parser.add_argument("--gdrom", action="store_true", help="Add the private HPS read-only GD-ROM transport")
     parser.add_argument("--native-aica", action="store_true", help="Enable the fabric ARM/AICA boot endpoint")
     parser.add_argument("--aica-sdram", action="store_true", help="Route the fabric AICA wave memory to board SDRAM")
@@ -1802,6 +1812,7 @@ def main():
     else:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
         prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
+                minimal_scanout=getattr(args, "minimal_scanout", False),
                 native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
                 gapc_diagnostic=args.gapc_diagnostic, mmu_cam_m20k=args.mmu_cam_m20k,
                 icache_validity_tdp=args.icache_validity_tdp,
