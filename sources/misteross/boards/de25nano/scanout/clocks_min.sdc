@@ -54,7 +54,11 @@ foreach {name source head} {
 }
 
 # Dual-clock fes_de25_min_scanout CDCs (100 MHz clk_sys <-> 74.25 MHz pixel_clk).
-set min_base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
+if {[info exists fes_de25_min_scanout_base]} {
+    set min_base $fes_de25_min_scanout_base
+} else {
+    set min_base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
+}
 
 # Quartus Router may clone CDC launch/capture FFs as foo~DUPLICATE[0-9]* for routability.
 # Verify the logical register set equals $expected fail-closed while returning all physical

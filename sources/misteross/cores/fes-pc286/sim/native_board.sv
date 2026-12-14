@@ -22,7 +22,7 @@ module native_board (
     output wire debug_valid, speaker,
     output wire [7:0] debug_byte,
     output wire port_access, port_write, vga_access,
-    output wire [15:0] port,
+    output wire [15:0] isa_port,
     output wire [7:0] port_data,
     output wire [28:0] p1_address,
     output wire [7:0] p1_burstcount,
@@ -63,6 +63,6 @@ module native_board (
     assign flags = machine.bus.cpu.cpu.flags;
     assign port_access = machine.at.access;
     assign port_write = machine.at.cycle_write;
-    assign port = machine.at.port;
+    assign isa_port = machine.at.port;
     assign port_data = machine.at.cycle_write ? machine.at.cycle_wdata[7:0] : machine.at.cycle_rdata[7:0];
 endmodule

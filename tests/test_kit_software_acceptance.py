@@ -187,6 +187,14 @@ def bundle(directory, version="good"):
 
 
 class AcceptanceTests(unittest.TestCase):
+    def _shorten_post_reboot_deadline(self, runner, seconds=.05):
+        original_accepted = runner.accepted
+        def accepted(request, previous, generation, *, recovery=False, reboot=False):
+            if reboot:
+                runner.client.deadline = min(runner.client.deadline, time.monotonic() + seconds)
+            return original_accepted(request, previous, generation, recovery=recovery, reboot=reboot)
+        runner.accepted = accepted
+
     def run_suite(self, directory, url, state, *, candidate=GOOD, recovery=False, reboot=None, timeout=10, configure=None):
         args = types.SimpleNamespace(expected_target_id=TARGET, expected_base=BASE,
                                      expected_active_bundle=OLD, candidate=candidate,
@@ -382,7 +390,8 @@ class AcceptanceTests(unittest.TestCase):
             command = {'argv': ['/must-not-run'], 'sha256': 'f' * 64}
             with patch.object(accept.os, 'fsync', side_effect=record_fsync), \
                  patch.object(accept, 'external', side_effect=fake_external):
-                ok, _, records = self.run_suite(Path(temporary), url, state, reboot=command, timeout=.8)
+                ok, _, records = self.run_suite(Path(temporary), url, state, reboot=command,
+                                                configure=self._shorten_post_reboot_deadline)
             self.assertFalse(ok)
             evidence = (Path(temporary) / 'evidence').resolve()
             attempt = next(path.resolve() for path in records if path.name.endswith('-reboot-attempt.json'))
@@ -409,7 +418,8 @@ class AcceptanceTests(unittest.TestCase):
     def test_reboot_spawn_failure_retains_grant_without_cleanup_mutations(self):
         with tempfile.TemporaryDirectory() as temporary, server() as (state, url):
             command = {'argv':['/no-such-explicit-operator-command'],'sha256':'f'*64}
-            ok, _, records = self.run_suite(Path(temporary), url, state, reboot=command, timeout=.8)
+            ok, _, records = self.run_suite(Path(temporary), url, state, reboot=command,
+                                            configure=self._shorten_post_reboot_deadline)
             self.assertFalse(ok)
             self.assertEqual(state.maintenance['state'],'ready')
             self.assertTrue((Path(temporary)/'evidence/private/maintenance-grant.json').exists())

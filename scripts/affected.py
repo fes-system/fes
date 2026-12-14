@@ -365,8 +365,8 @@ def tamago_input(path):
 # Simulation-only families use the simulation planner rather than the generic
 # build_fes_* package producer classifier.
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'atari-st', 'ramtest', 'riscv', 'pcxt',
-         'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'sh4', 'sdram')
-SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'sh4', 'sdram'})
+         'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram')
+SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram'})
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
     'sources/mister-packages/packages/fabric/fes_fabric_embedded_control.yaml',
@@ -662,6 +662,8 @@ def fpga_cores(path):
             return ('sh4',), 'DE25 Dreamcast SH-4 and Holly simulation'
         if parts[2] == 'x87':
             return ('de25-x87',), 'standalone DE25 x87 arithmetic simulation'
+        if parts[2] == 'clktest':
+            return ('de25-clktest',), 'DE25 fractional-clock synthesis diagnostic'
         if parts[2] == 'hdmi_pr_shell':
             return ('zx81', 'pc386'), 'DE25 persistent HDMI+PR shell and core personas'
         if len(parts) >= 4 and parts[2] == 'producers':
@@ -813,6 +815,12 @@ def fpga_cores(path):
             if name in ('sim/sdram/fes_sdram_chip.v', 'sim/sdram/fes_sdram_bench.v'):
                 return ('sdram', 'ramtest', 'sh4'), 'shared SDRAM timing model and its simulation consumers'
             return ('sdram', 'ramtest'), 'shared SDRAM controller, its bench and the DE10 RAM tester'
+        if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'clock':
+            name = '/'.join(parts[2:])
+            if name in ('rtl/clock/fes_clock_cascade_ctrl.v', 'rtl/clock/fes_hvio_cdiv_mod.v',
+                        'rtl/clock/fes_dps_hvio_avl.v', 'rtl/clock/fes_clock_measure.v'):
+                return ('clock', 'de25-clktest'), 'shared fractional-clock synthesis RTL, its bench and DE25 clock test'
+            return ('clock',), 'shared fractional-clock synthesis unit bench'
         if parts[1:4] in (('fes-common', 'vendor', 'kf8253'), ('fes-common', 'vendor', 'kf8259')):
             return ('pcxt', 'pc286', 'pc386', 'pcp5'), 'shared PIT and PIC RTL consumers'
         if len(parts) >= 4 and parts[1:3] == ('fes-common', 'vendor'):
@@ -872,7 +880,7 @@ def fpga_cores(path):
         if parts[1] == 'sim_fes_pc386.py':
             return ('pc386', 'pcp5'), 'AT simulation sources, firmware and DOS image'
         if parts[1] in ('sim_fes_application.py', 'sim_fes_menu.py', 'sim_fes_z80.py', 'sim_fes_riscv.py', 'sim_fes_pcxt.py',
-                        'sim_fes_ramtest.py', 'sim_fes_sdram.py'):
+                        'sim_fes_ramtest.py', 'sim_fes_sdram.py', 'sim_fes_clock.py'):
             core = parts[1][len('sim_fes_'):-len('.py')]
             return (core,), core + ' simulation recipe'
         if parts[1] in ('pcxt_bios.py', 'sim_fes_pcxt_fdc.py', 'sim_fes_pcxt_write.py',
@@ -904,8 +912,8 @@ def fpga_cores(path):
             return ('pc386',), 'pc386 CPU profiling is consumed by its cpu-profile simulation'
         if parts[1] == 'pc386_wfw.py':
             return ('pc386',), "pc386 Windows screen checks are consumed by its wfw simulation"
-        if parts[1] == 'pc386_wfw_kit_acceptance.py':
-            return (), 'pc386 Windows kit acceptance runner; no simulation reads it'
+        if parts[1] in ('pc386_wfw_kit_acceptance.py', 'pc386_cpu_status.py'):
+            return (), 'pc386 kit acceptance/status tool; no simulation reads it'
         if parts[1] in I386_SCRIPTS:
             return (), 'i386 audit, oracle, corpus runners, RTL checks and timing harness; FPGA software classification'
     if parts and parts[0] == 'tests':
@@ -930,10 +938,13 @@ BENCH_INPUTS = {
     'de25-x87': frozenset(COMMON + 'rtl/i386/' + name for name in (
         'fes_x87_pkg.sv', 'fes_x87_fast.sv', 'fes_x87_slow.sv', 'fes_x87_core.sv',
         'fes_x87_round.sv', 'fes_x87_pipe.sv')),
+    'clock': frozenset(COMMON + 'rtl/clock/' + name for name in (
+        'fes_clock_cascade_ctrl.v', 'fes_hvio_cdiv_mod.v', 'fes_dps_frac_stepper.v',
+        'fes_dps_hvio_avl.v', 'fes_dps_native_phy.v', 'fes_clock_measure.v')),
 }
 # DE25 board directories and the family that owns each one.
 DE25_BOARD_OWNERS = {
-    'ramtest': 'de25-ramtest', 'ramtest_managed': 'de25-ramtest', 'pcp5': 'pcp5',
+    'ramtest': 'de25-ramtest', 'ramtest_managed': 'de25-ramtest', 'clktest': 'de25-clktest', 'pcp5': 'pcp5',
     'dreamcast': 'sh4', 'x87': 'de25-x87', 'spectrum': 'spectrum', 'atari-st': 'atari-st',
     'c64': 'c64', 'pcxt': 'pcxt', 'pc386': 'pc386', 'zx81': 'zx81', 'zx81-hps': 'zx81',
 }

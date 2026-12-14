@@ -360,9 +360,10 @@ undefined. The offline sample
 includes decimal and other bases. A separate queued test round-trips
 all 256 inputs in 16 + 14 clocks, using the execution times in the
 [80286 reference manual, pp. B-16 and B-17](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=224).
-AAM with radix zero takes the divide-error path. The directed test
-checks the faulting IP, preserved operands and IRET. Exception timing
-is outside the replay.
+AAM with radix zero takes the divide-error path. The directed tests
+check the faulting IP, preserved operands, IRET and exception entry.
+In all 11 pinned D4 captures, the first stack write starts at T25,
+one clock after an unprefixed byte DIV with a register operand.
 
 #### Stack transfers and FLAGS
 
@@ -448,10 +449,11 @@ input values. The saved frame contains the faulting IP and the status
 flags the Harris part exposes on the failing divide. In unsigned
 high-part overflow, those flags come from the penultimate subtraction.
 
-The directed bench checks the bus slots and saved frame for seven byte
-and word faults, including an odd RAM operand and a register operand with
-an ES override. Strict replay matches 10,035 of 10,054 divide errors from
-the four pinned F6/F7 divide groups, including cases with a segment override.
+The directed bench checks the bus slots and saved frame for eight
+faults, including AAM with radix zero, DIV and IDIV with byte and word
+operands, an odd RAM operand and a register operand with an ES override.
+Strict replay matches 10,046 of 10,065 divide errors, including all 11
+AAM cases and the four pinned F6/F7 divide groups.
 The other 19 differ by one extra idle clock. The captured address and
 status pins identify the first difference in all 18 unprefixed cases.
 Replay still reports each differing row as a failure.
@@ -553,10 +555,10 @@ The strict match count for this set rose from 7,089 to 28,885.
 | Original sweep | 81,847 | 216 | 0 |
 | MOV r/m | 17,481 | 29 | 0 |
 | Other MOV r16,imm16 | 34,830 | 170 | 0 |
-| Additional ports | 28,885 | 204 | 2 |
+| Additional ports | 28,885 | 205 | 1 |
 | Additional short branches | 84,506 | 36 | 0 |
-| DOS opcodes | 106,806 | 100 | 1 |
-| Total | 354,355 | 755 | 3 |
+| DOS opcodes | 106,806 | 101 | 0 |
+| Total | 354,355 | 757 | 1 |
 
 The branch set adds 14 Jcc opcodes, LOOPNE, LOOPE and JCXZ. It exposed
 a three-clock error in all 4,601 JCXZ fall-throughs. Their HALT starts
@@ -571,31 +573,41 @@ the first taken and untaken example with nonzero displacement per opcode.
 The [pin diagnostic](sim/reference/idle_clocks.py) selects raw records
 by hash. It checks whether the second fetch address was already on
 the pins during the preceding Tc. For those traces it looks for the
-first non-code Ts that loses this lead on the address or M/IO and
-COD/INTA pins. It flags a change from FFFFFFh or a late status change
-after a code fetch or write. A prior read can end the lead independently.
-The rule uses no RTL results. Before replay it predicted 31 discrepancies
+first Ts that loses this lead. It flags a change from FFFFFFh or a late
+M/IO or COD/INTA change after a code fetch or write. A back-to-back code
+fetch whose preceding Tc carries FFFFFFh can also lose the address lead.
+A prior operand read can end the lead independently. The rule uses raw
+pins. Before replay it predicted 31 discrepancies
 at T17 for Jcc and five at T18 for LOOPcc. All 36 matched by hash and
 clock. The separate JCXZ errors had no such pin pattern.
 
 Across the six tables both signals lost their lead in 751 records.
-Another four lost it on the address alone and three on status alone.
-The diagnostic identifies all 758 records with an extra idle clock.
-It predicts the exact first difference for 757. In 6B case 3346 the
-pin pattern appears at T12, two clocks after the RTL first differs.
+Another five lost it on the address alone and two on status alone.
+The diagnostic identifies the first differing clock in all 758 records.
+For 6B case 3346, the code fetch loses the address lead at T10, two
+clocks before the operand read. The other 143 unprefixed 6B captures
+using `[DI+disp16]` with the same instruction alignment all start
+the corresponding fetch at T11 and the read at T13.
 
-Three records with an extra idle clock have additional differences. E7 case 1100 starts OUT at
-T8 and records 0000h at T9 without an I/O write strobe despite AX=F6CAh.
-EF case 4927 and 6F case 332 report C00007h at HALT at T10 and T14
-respectively. All three remain failures. These observations cannot
-distinguish a capture problem from silicon behavior. The diagnostic
-never shifts a sample or changes the CPU's timing.
+For divide errors the diagnostic stops at the first exception stack write.
+All 19 differences occur at operand read Ts before that write. The raw
+pins identify all 19 first differing clocks and flag none of the matching
+divide-error captures.
+
+E7 case 1100 starts OUT at T8 and records 0000h at T9 with the write
+command inactive and AX=F6CAh. The other 19 E7 captures for OUT to port
+02h assert the write command. Case 1100 also fails write-data replay.
+EF case 4927 and 6F case 332 report C00007h during HALT. A1 is set in
+both captures, which signals HALT per the
+[Harris 80C286 data sheet](https://www.dosdays.co.uk/media/harris/80c286.pdf#page=34).
+The replay checks that bit, and the diagnostic reports the full raw
+addresses. Both traces still fail on timing. The pin correlations leave
+the cause of the cycle differences open.
 
 Run the following from `sources/misteross` after building the native
 bench. Without a log, the diagnostic prints predictions before replay.
 Each full replay returns failure on every unresolved difference. The
-port and DOS diagnostics also report non-timing differences. The DOS
-diagnostic fails its prediction check on 6B case 3346.
+port diagnostic also reports the E7 write-data discrepancy.
 
 ```sh
 r=cores/fes-pc286/sim/reference
@@ -616,10 +628,12 @@ python3 "$r/extract.py" --dos-sample "$CAPTURES" | cmp "$r/harris-dos.tsv" -
 python3 "$r/extract.py" --dos-ops "$CAPTURES" >build/dos.tsv
 "$b" --dos-ops build/dos.tsv >build/dos.log 2>&1
 python3 "$r/idle_clocks.py" "$CAPTURES" build/dos.log --table build/dos.tsv
+python3 "$r/extract.py" --divide-faults "$CAPTURES" >build/divide.tsv
+"$b" --divide-faults build/divide.tsv >build/divide.log 2>&1
+python3 "$r/idle_clocks.py" "$CAPTURES" build/divide.log --table build/divide.tsv
 ```
 
-These cold-start checks exclude exceptions. They do not measure
-continuous execution or overall instruction coverage.
+These checks measure cold starts for the selected instructions.
 
 JE 2512 and LOOP 3424 both branch to `FFFC`. Only two aligned words fit
 before the end of CS. The CPU now spends the missing third fetch slot
@@ -666,6 +680,27 @@ isolated instruction streams with a fixed memory layout. Compiler
 encodings, timer overhead, refresh and machine setup can differ. The
 test omits the DOS harness and video suite and produces no
 overall TOPBENCH score. It cannot establish the timing of the lute.
+
+## FES AT/286 system ROM
+
+The experimental FES AT/286 ROM is an opt-in 64 KiB system ROM assembled
+for the 80286. Its text POST checks the ISA VGA option ROM, reports base
+and extended memory, and starts the first ATA disk. It uses
+[GPL-3.0-only](../../../../LICENSE) POST code and the existing MIT-licensed
+286 reset and BIOS services. The pinned LGPL VGA ROM for the 286 is a
+separate binary.
+
+```sh
+make -C sources/misteross pc286-fes-bios
+make -C sources/misteross sim-fes-pc286-fes-bios
+```
+
+The ROM is `sources/misteross/build/sim/fes-pc286-native/fes-at286/bios.bin`.
+The simulation verifies the POST banner in VGA memory, the POST codes on
+port 80h, and the boot to the pinned FreeDOS prompt. It then runs the
+existing ATA, keyboard, memory, graphics and speaker checks. This target
+uses the real-mode AT services. Windows 3.1 Standard Mode requires
+further protected-mode CPU support.
 
 ## FreeDOS through the AT disk controller
 
@@ -1608,8 +1643,10 @@ phase patterns for some OUT and LOOP cases. The native refill and dispatch
 rules are provisional and these other patterns are open. Explicit LOCK,
 general DMA arbitration, protection and remaining opcodes are also open.
 The first-party core reaches a FreeDOS prompt and plays from a private
-Ultima VI character save in AT simulation. The DE10 diagnostic still
-needs external I/O timing, packaging and board validation.
+Ultima VI character save in AT simulation. The package from
+[PR #321](https://github.com/fes-system/fes/pull/321#issuecomment-7680895460)
+passed two cold MS-DOS 6.22 boots, divide-error frames and file persistence
+on DE10 Kit A. External I/O timing remains open.
 
 FreeDOS checks compatibility. Instruction and bus timing need longer
 warm-prefetch and mixed-instruction captures. The lute comparison needs a

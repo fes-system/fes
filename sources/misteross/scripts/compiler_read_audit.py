@@ -84,7 +84,7 @@ def verify_traces(directory, source_root, closure=None):
         lines = trace.read_text().splitlines()
         if not lines or not re.fullmatch(r'\+\+\+ (exited with \d+|killed by SIG[A-Z0-9]+(?: \(core dumped\))?) \+\+\+', lines[-1]):
             raise ReadAuditError('compiler trace lacks process completion: ' + ascii(lines[-1] if lines else '<empty>')[:320])
-        for line in lines[:-1]:
+        for lineno, line in enumerate(lines[:-1], 1):
             # strace emits a separate group-stop notification when cancellation
             # stops a multithreaded tracee before killing its private group.
             # It records no file access; completion and every open still matter.
@@ -104,7 +104,7 @@ def verify_traces(directory, source_root, closure=None):
                 continue
             match = re.fullmatch(r'(open|openat|openat2)\((.*)\)\s+= (\d+)<(.*)>', line)
             if match is None or '<unfinished ...>' in line or ' resumed>' in line:
-                raise ReadAuditError('incomplete or unrecognized compiler open trace: ' + ascii(line)[:320])
+                raise ReadAuditError(f'incomplete or unrecognized compiler open trace ({trace.name}:{lineno}): ' + ascii(line)[:320])
             # Character-device annotations follow the resolved pathname.
             value = match[4]
             if '<' in value:
@@ -198,7 +198,10 @@ def audited_run(command, *, source_root, **kwargs):
                 remaining = deadline - time.monotonic() if deadline is not None else 0.1
                 if remaining <= 0:
                     stdout, stderr = _stop_tracees(process)
-                    verify_traces(directory, source_root, closure)
+                    try:
+                        verify_traces(directory, source_root, closure)
+                    except ReadAuditError as exc:
+                        raise ReadAuditError(f'audit trace inspection failed after timeout ({timeout}s): {exc}') from exc
                     raise subprocess.TimeoutExpired(command, timeout, output=stdout, stderr=stderr)
                 try:
                     stdout, stderr = process.communicate(timeout=min(0.1, remaining))

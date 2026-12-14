@@ -16,5 +16,5 @@ LinuxDmaTests = MODULE.LinuxDmaTests
 class ScanoutSimulationTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("verilator") and shutil.which("c++"), "requires Verilator and C++")
     def test_actual_endpoint_frame_ack_and_clock_monitor(self):
-        result = subprocess.run(["make", "-C", str(SCANOUT), "sim"], capture_output=True, text=True, timeout=240)
+        result = subprocess.run(["make", "-C", str(SCANOUT), "sim"], capture_output=True, text=True, timeout=360)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

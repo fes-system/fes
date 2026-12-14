@@ -1188,6 +1188,27 @@ class FdcReplayTest(unittest.TestCase):
         for name in ('pc386_floppy_verify', 'pc386_floppy_media'):
             self.assertIn(f'cores/fes-pc386/rtl/{name}.sv', producer.MACHINE_SOURCES)
 
+    @unittest.skipUnless(VERILATOR, 'Verilator is required for the read cache bench')
+    def test_read_cache_1way_and_2way_lru(self):
+        rtl = sim.CORE / 'rtl/pc386_read_cache.sv'
+        bench = sim.CORE / 'sim/read_cache_tb.cpp'
+        for index_bits, ways, max_burst, bank in ((4, 1, 2, 0), (4, 2, 2, 0), (4, 2, 255, 0), (4, 2, 2, 1)):
+            with self.subTest(index_bits=index_bits, ways=ways, max_burst=max_burst, bank=bank):
+                with tempfile.TemporaryDirectory() as work:
+                    subprocess.run([
+                        VERILATOR, '--cc', '--exe', '--build', '-O2', '-Wno-fatal',
+                        '--top-module', 'pc386_read_cache', '--Mdir', work,
+                        f'-GINDEX_BITS={index_bits}', f'-GWAYS={ways}', f'-GMAX_BURST={max_burst}',
+                        f"-GBANK_HIGH_INDEX=1'b{bank}",
+                        '-CFLAGS', f'-DREAD_CACHE_INDEX_BITS={index_bits} -DREAD_CACHE_WAYS={ways} '
+                                   f'-DREAD_CACHE_MAX_BURST={max_burst}',
+                        str(rtl), str(bench),
+                    ], check=True, capture_output=True, text=True)
+                    result = subprocess.run([str(Path(work) / 'Vpc386_read_cache')], capture_output=True,
+                                            text=True, env={**os.environ, 'SEED': '1'})
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn('PASS', result.stdout)
+
 
 SYSTEM_OUTPUT = """WRITE-TEST 444436
 IDENTITY 17734 12627 1 0 4 1 1 12297 26437 291 52617 1158 61715 2469 13863 3702 79

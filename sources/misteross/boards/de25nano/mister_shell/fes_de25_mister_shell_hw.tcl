@@ -1,5 +1,5 @@
 package require -exact qsys 20.1
-# fes.mister-shell 1.0: one MiSTer core's emu behind the managed board. The
+# fes.mister-shell 1.1: one MiSTer core's emu behind the managed board. The
 # shell's build.py writes the port's files where the marker is: the HDL its
 # files.qip lists, its other HDL as includes, its memory images, and the
 # shell's own sys/ and build_id.v in place of upstream's.
@@ -92,6 +92,15 @@ add_interface audio conduit end
 set_interface_property audio associatedClock machine_clk
 add_interface_port audio audio_sample sample Output 16
 add_interface_port audio exec_reset reset Output 1
+# The core's SDRAM_* on the board's SDRAM pins. The core drives DQ and its
+# output enable itself, so DQ is one inout to the pins; the masks are
+# DRAM_LDQM and DRAM_UDQM, and cs_n[1] holds the second chip deselected.
+add_interface sdram conduit end
+foreach {port role direction width} {dram_clk clk Output 1 dram_cke cke Output 1 dram_addr addr Output 13
+    dram_ba ba Output 2 dram_cs_n cs_n Output 2 dram_dqm dqm Output 2 dram_ras_n ras_n Output 1
+    dram_cas_n cas_n Output 1 dram_we_n we_n Output 1 dram_dq dq Bidir 16} {
+    add_interface_port sdram $port $role $direction $width
+}
 # Read-only diagnostic observations. These never become a second production
 # control or memory interface.
 add_interface observations conduit end

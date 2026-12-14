@@ -4,6 +4,7 @@ from pathlib import Path
 import argparse
 import subprocess
 import sys
+import time
 from build import load
 
 HERE = Path(__file__).resolve().parent
@@ -16,22 +17,32 @@ DISPLAY = load(HERE.parent / "display/build.py", "scanout_sim_display")
 ROOT = MISTEROSS / "build/sim/de25-scanout"
 
 
-def run(case, top, rtl, bench, extra=(), shared=True, arguments=()):
+def run(case, top, rtl, bench, extra=(), shared=True, arguments=(), run_timeout=120):
     output = ROOT / case; output.mkdir(parents=True, exist_ok=True)
     reader, _ = DISPLAY.retarget_menu_ram((MISTEROSS / "boards/de25nano/shared-rtl/fes_menu_reader.v").read_bytes())
     adapted = output / "fes_menu_reader_de25.v"; adapted.write_bytes(reader)
-    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "--public-flat-rw", "-O3", "-Wall",
+    build_start = time.monotonic()
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3", "-Wall",
         "-Wno-PINCONNECTEMPTY", "-Wno-UNUSEDSIGNAL", "-Wno-DECLFILENAME", "--top-module", top,
         # Qualification can assert between independent domain clock edges.
         "-Wno-SYNCASYNCNET",
-        "--Mdir", str(output), "-I" + str(HERE), "-CFLAGS", "-O2 -I" + str(HERE),
+        "--Mdir", str(output), "-I" + str(HERE), "-CFLAGS", "-O3 -I" + str(HERE),
         *extra, *([str(adapted), str(MISTEROSS / "boards/de25nano/shared-rtl/fes_menu_video.v")] if shared else []),
         *map(str, rtl), str(HERE / bench)], check=True, timeout=180)
-    subprocess.run([str(output / ("V" + top)), *arguments], check=True, timeout=30)
+    build_s = time.monotonic() - build_start
+    run_start = time.monotonic()
+    try:
+        subprocess.run([str(output / ("V" + top)), *arguments], check=True, timeout=run_timeout)
+    except subprocess.TimeoutExpired:
+        print(f"scanout sim {case}: build={build_s:.2f}s run=timed out after {run_timeout}s",
+              file=sys.stderr, flush=True)
+        raise
+    run_s = time.monotonic() - run_start
+    print(f"scanout sim {case}: build={build_s:.2f}s run={run_s:.2f}s", flush=True)
 
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--case", choices=("frame-ack", "endpoint", "early-ack", "latency", "board", "guard", "session", "min-scanout", "all"), default="all")
+parser.add_argument("--case", choices=("frame-ack", "endpoint", "early-ack", "latency", "board", "guard", "session", "min-scanout", "min-session", "all"), default="all")
 parser.add_argument("--output-root", type=Path, default=ROOT,
                     help="private simulation build directory (default: normal ignored build/sim path)")
 args = parser.parse_args()
@@ -70,3 +81,12 @@ if args.case in ("session", "all"):
 if args.case in ("min-scanout", "all"):
     run("min-scanout", "fes_de25_min_scanout", [HERE / "fes_de25_min_scanout.v"], "min_scanout_tb.cpp",
         ("-GBUILD_ID=128'h0123456789abcdeffedcba9876543210",), shared=False)
+
+if args.case in ("min-session", "all"):
+    common = MISTEROSS / "cores/fes-common"
+    run("min-session", "fes_de25_min_session_display", [HERE / "fes_de25_min_session_display.v",
+        HERE / "fes_de25_min_scanout.v", common / "rtl/fes_display_cdc.v",
+        MISTEROSS / "boards/de25nano/shared-rtl/fes_menu_control.v"],
+        "min_session_tb.cpp",
+        ("-GPICTURE_LEFT=16'd160", "-GPICTURE_TOP=16'd0", "-GPICTURE_WIDTH=16'd960", "-GPICTURE_HEIGHT=16'd720",
+         "-I" + str(common / "generated")), shared=False)

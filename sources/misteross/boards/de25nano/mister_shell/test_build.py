@@ -41,10 +41,36 @@ PLL_SETTINGS = """altera_pll #(
 \t) altera_pll_i ();
 """
 
-# Template_MiSTer's tie-offs of the memories 1.0 holds idle.
+# Template_MiSTer's tie-offs of SDRAM (offered since 1.1) and DDRAM (held idle).
 TIE_OFFS = ("assign {SDRAM_DQ, SDRAM_A, SDRAM_BA, SDRAM_CLK, SDRAM_CKE, SDRAM_DQML, SDRAM_DQMH, "
             "SDRAM_nWE, SDRAM_nCAS, SDRAM_nRAS, SDRAM_nCS} = 'Z;\n"
             "assign {DDRAM_CLK, DDRAM_BURSTCNT, DDRAM_ADDR, DDRAM_DIN, DDRAM_BE, DDRAM_RD, DDRAM_WE} = '0;\n")
+# Upstream's SDRAM clock cell, as NES_MiSTer's rtl/sdram.sv has it.
+SDRAM_CLOCK_CELL = """altddio_out
+#(
+\t.extend_oe_disable("OFF"),
+\t.intended_device_family("Cyclone V"),
+\t.invert_output("OFF"),
+\t.lpm_hint("UNUSED"),
+\t.lpm_type("altddio_out"),
+\t.oe_reg("UNREGISTERED"),
+\t.power_up_high("OFF"),
+\t.width(1)
+)
+sdramclk_ddr
+(
+\t.datain_h(1'b0),
+\t.datain_l(1'b1),
+\t.outclock(clk),
+\t.dataout(SDRAM_CLK),
+\t.aclr(1'b0),
+\t.aset(1'b0),
+\t.oe(1'b1),
+\t.outclocken(1'b1),
+\t.sclr(1'b0),
+\t.sset(1'b0)
+);
+"""
 
 
 def tree(directory, *, sdc="derive_pll_clocks\nderive_clock_uncertainty\n"):
@@ -88,7 +114,9 @@ class PortSpecTest(unittest.TestCase):
             "rtl/cpu.vh": "VERILOG_INCLUDE", "rtl/rom.mif": "OTHER"})
         self.assertIn("port-pll/rtl/pll/pll_0002.v", spec.EXTERNAL_SHA256)
         self.assertEqual(spec.MACHINE_HZ, 50000000)
-        self.assertFalse(spec.BOARD_SDRAM)
+        self.assertTrue(spec.BOARD_SDRAM)
+        self.assertEqual(spec.SDRAM_PADS, "bidir")
+        self.assertEqual(spec.GUEST_MEMORY, "core-block-ram")
 
     def test_pll_request_is_the_cores_altera_pll_as_a_cascaded_iopll(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -129,29 +157,70 @@ class PortSpecTest(unittest.TestCase):
         self.assertTrue(any("exactly one instance" in problem for problem in problems))
         self.assertTrue(any("timing constraints" in problem for problem in problems))
 
-    def test_refuses_a_core_that_uses_sdram_or_ddram(self):
+    def test_refuses_a_core_that_uses_ddram(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            core = root / "Core.sv"
+            core.write_text(core.read_text().replace("DDRAM_CLK, ", "").replace(
+                "endmodule", "assign DDRAM_CLK = clk; // assign DDRAM_CLK = 0;\nendmodule"))
+            problems = build.check_port(root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("Core.sv: the core uses DDRAM (DDRAM_CLK not tied off)", problems[0])
+
+    def test_accepts_sdram_through_upstreams_clock_cell(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            core = root / "Core.sv"
+            core.write_text(core.read_text().replace(TIE_OFFS.splitlines(True)[0], ""))
+            (root / "rtl/core.sv").write_text("module core;\n" + SDRAM_CLOCK_CELL + "endmodule\n")
+            self.assertEqual(build.check_port(root), [])
+            spec = build.port_spec(root, "mister.core")
+        # The cell is the port's own source, unchanged; the shell brings the module.
+        self.assertIn(b"sdramclk_ddr", spec.port_files["rtl/core.sv"][1])
+        self.assertEqual(spec.GUEST_MEMORY, "board-sdram")
+
+    def test_refuses_sdram_without_the_clock_cell(self):
         with tempfile.TemporaryDirectory() as directory:
             root = tree(directory)
             core = root / "Core.sv"
             core.write_text(core.read_text().replace("SDRAM_CLK, ", "").replace(
-                "endmodule", "assign SDRAM_CLK = clk; // assign SDRAM_CLK = 0;\nendmodule"))
+                "endmodule", "assign SDRAM_CLK = clk;\nendmodule"))
             problems = build.check_port(root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("forwards SDRAM_CLK without upstream's altddio_out", problems[0])
+
+    def test_refuses_any_other_clock_cell_form(self):
+        for before, after, named in (("datain_h(1'b0)", "datain_h(1'b1)", "datain_h"),
+                                     (".width(1)", ".width(2)", "width"),
+                                     (".oe(1'b1)", ".oe(enable)", "oe"),
+                                     ("\t.outclock(clk),\n", "", "outclock")):
+            with tempfile.TemporaryDirectory() as directory:
+                root = tree(directory)
+                (root / "rtl/core.sv").write_text(
+                    "module core;\n" + SDRAM_CLOCK_CELL.replace(before, after) + "endmodule\n")
+                problems = build.check_port(root)
             self.assertEqual(len(problems), 1, problems)
-            self.assertIn("Core.sv: the core uses SDRAM (SDRAM_CLK not tied off)", problems[0])
-            core.write_text("module emu;\npll pll (.refclk(CLK_50M));\nddram ddram (.*);\nendmodule\n")
+            self.assertIn("only as the inverted clock", problems[0])
+            self.assertTrue(problems[0].endswith(named + " differ"), problems[0])
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            (root / "rtl/core.sv").write_text("module core;\n" + SDRAM_CLOCK_CELL +
+                                             SDRAM_CLOCK_CELL.replace("sdramclk_ddr", "second") + "endmodule\n")
             problems = build.check_port(root)
-        self.assertEqual([p.split(" (")[0] for p in problems],
-                         ["Core.sv: the core uses SDRAM", "Core.sv: the core uses DDRAM"])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("forwards one SDRAM clock", problems[0])
 
     def test_a_tie_off_inside_ifdef_does_not_count(self):
         with tempfile.TemporaryDirectory() as directory:
             root = tree(directory)
             core = root / "Core.sv"
             core.write_text(core.read_text().replace(
-                TIE_OFFS, "`ifdef UNUSED_MEMORY\n" + TIE_OFFS + "`else\nsdram sdram (.*);\n`endif\n"))
+                TIE_OFFS, "`ifdef UNUSED_MEMORY\n" + TIE_OFFS + "`else\nddram ddram (.*);\n`endif\n"))
             problems = build.check_port(root)
         self.assertEqual([p.split(" (")[0] for p in problems],
-                         ["Core.sv: the core uses SDRAM", "Core.sv: the core uses DDRAM"])
+                         ["Core.sv: the core uses DDRAM",
+                          "the core drives SDRAM_* but forwards SDRAM_CLK without upstream's altddio_out; "
+                          "fes.mister-shell 1.1 times the pins against that cell"])
 
     def test_check_action_reports_problems_and_builds_nothing(self):
         import subprocess
@@ -162,9 +231,25 @@ class PortSpecTest(unittest.TestCase):
             (root / "Core.sdc").write_text("set_false_path -from *\n")
             refused = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertIn("fes.mister-shell 1.0 accepts", accepted.stdout)
+        self.assertIn("fes.mister-shell 1.1 accepts", accepted.stdout)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
+
+    def test_board_top_gives_the_core_dq_as_one_inout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spec = build.port_spec(tree(directory), "mister.core")
+        top = build.board.top_after(spec)
+        self.assertIn(".fes_scanout_sdram_dq(DRAM_DQ),", top)
+        self.assertIn(".fes_scanout_sdram_clk(DRAM_CLK),", top)
+        self.assertIn("assign {DRAM_UDQM, DRAM_LDQM} = fes_dram_dqm;", top)
+        for split in ("fes_dram_dq_o", "fes_dram_dq_oe", "sdram_dq_i", "16'bz"):
+            self.assertNotIn(split, top)
+        # The core makes its own clocks: the machine PLL gives the conduit none.
+        self.assertNotIn("machine_sdram_", top)
+
+    def test_the_sdram_bench_fixture_is_a_port_the_shell_accepts(self):
+        # sim.py --sdram builds it as the shell's core; it must stay one.
+        self.assertEqual(build.check_port(HERE / "sim/sdram_probe"), [])
 
     def test_refuses_a_core_id_outside_mister(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -178,12 +263,13 @@ class PortSpecTest(unittest.TestCase):
         tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
         self.assertNotIn(build.PORT_FILES_MARKER, tcl)
         for name in ("port/Core.sv", "port/rtl/cpu.vh", "port/sys/hps_io.sv", "port/sys/emu_ports.vh",
-                     "port/build_id.v"):
+                     "port/sys/altddio_out.v", "port/build_id.v"):
             self.assertIn(name, files)
             self.assertEqual(tcl.count("add_fileset_file " + name + " "), 1)
         self.assertIn("add_fileset_file port/sys/hps_io.sv SYSTEM_VERILOG", tcl)
         self.assertNotIn("sys_top", tcl)
-        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 8)
+        self.assertIn("add_fileset_file port/sys/altddio_out.v VERILOG", tcl)
+        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 9)
 
 
 if __name__ == "__main__":

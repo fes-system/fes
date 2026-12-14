@@ -1,4 +1,4 @@
-"""Read a MiSTer core's tree the way fes.mister-shell 1.0 builds it.
+"""Read a MiSTer core's tree the way fes.mister-shell 1.1 builds it.
 
 A port is an upstream-shaped core: its `emu` top in <name>.sv, its own HDL
 listed (recursively) in files.qip, its PLL as module `pll` in rtl/pll.v with
@@ -22,7 +22,7 @@ PLL_MODULE = "pll"
 
 
 class PortError(ValueError):
-    """The tree is not a shape fes.mister-shell 1.0 builds."""
+    """The tree is not a shape fes.mister-shell 1.1 builds."""
 
 
 def _relative(value: str, qip_dir: Path, tree: Path) -> Path:
@@ -130,8 +130,8 @@ def core_pll(tree: Path) -> CorePll:
     allowed = re.compile(r"refclk|rst|locked|outclk_\d+")
     extra = [port for port in ports if not allowed.fullmatch(port)]
     if extra:
-        raise PortError("fes.mister-shell 1.0 does not offer PLL ports " + ", ".join(extra) +
-                        " (dynamic reconfiguration is not in 1.0)")
+        raise PortError("fes.mister-shell 1.1 does not offer PLL ports " + ", ".join(extra) +
+                        " (dynamic reconfiguration is not in 1.1)")
     parameters = dict(_PARAMETER.findall(settings[0].read_text(errors="replace")))
     if parameters.get("fractional_vco_multiplier", "false") not in ("false", "true"):
         raise PortError("unreadable fractional_vco_multiplier")
