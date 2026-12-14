@@ -272,6 +272,7 @@ module pcp5_boot16 (
     input wire scalar_x87_done, scalar_x87_stopped, scalar_x87_unavailable, scalar_x87_error,
     input wire scalar_x87_memory,
     input wire [6:0] scalar_x87_span,
+    input wire scalar_x87_tword,
     output wire scalar_x87_limit_fault,
     output logic mem_valid, mem_write, mem_write_intent, mem_lock,
     output wire mem_probe,
@@ -980,8 +981,11 @@ module pcp5_boot16 (
     assign scalar_x87.offset=first_ea_offset;
     assign scalar_x87.ip=ip;
     assign scalar_x87_base=mem_alu_segment;
+    // Both bounds are ready before the unit says which one the operand has.
+    wire x87_past_span={1'b0,first_ea_offset}+{26'd0,scalar_x87_span}-33'd1 > {1'b0,access_limit};
+    wire x87_past_tword={1'b0,first_ea_offset}+33'd9 > {1'b0,access_limit};
     assign scalar_x87_limit_fault=scalar_x87_active && scalar_x87_memory &&
-                                 ({1'b0,first_ea_offset}+{26'd0,scalar_x87_span}-33'd1 > {1'b0,access_limit});
+                                 (scalar_x87_tword ? x87_past_tword : x87_past_span);
     // The selector's address wraps at the address size after the offset field.
     wire [31:0] far_selector_offset=mem_ea32 ? mem_disp32 : {16'd0,mem_alu_disp};
     wire [31:0] checked_offset=phase==FAR_PTR_CS ? far_selector_offset :

@@ -34,6 +34,7 @@ module pcp5_exec #(
     input wire scalar_x87_active,
     input pcp5_fp_format_pkg::scalar_x87_t scalar_x87,
     output wire [6:0] scalar_x87_span,
+    output wire scalar_x87_tword,
     input logic [2:0] scalar_read_a, scalar_read_b,
     output logic [31:0] scalar_a, scalar_b,
     input logic [2:0] scalar_gpr_addr,
@@ -239,7 +240,10 @@ module pcp5_exec #(
     assign fp_mem_ss = wide_operand_active ? fp_latched_ss : fp_uses_ss;
     // Validate the entire scalar operand before its first transfer, including
     // all ten bytes of an extended real. Later beats share that admission.
-    assign scalar_x87_span = fp_extra_words==2 ? 7'd10 : fp_operand_span;
+    // The encoding gives the span early. Whether a ten-byte store goes ahead
+    // comes late, out of the unit's registers, so it travels on its own.
+    assign scalar_x87_span = fp_operand_span;
+    assign scalar_x87_tword = fp_extra_words==2;
     logic [1:0] uv_count, uv_reason;
     logic [4:0] uv_fetch_required;
     wire [4:0] fp_required = wide_operand_active ? {1'b0,fp_latched_length} : fp_geometry.required;
