@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Simulate fes.mister-shell 1.1 with an upstream MiSTer core (Template_MiSTer).
+"""Simulate fes.mister-shell 1.2 with an upstream MiSTer core (Template_MiSTer).
 
 The core's tree is an input, never part of FES: pass the checkout of the fork
 (or of upstream at the commit under test) with --core. Its own sys/ is not
