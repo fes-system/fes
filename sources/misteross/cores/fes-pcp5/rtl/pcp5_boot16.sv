@@ -6,7 +6,7 @@ package pcp5_scalar_decode;
             scas, cmps, stos, string_io, string_transfer, far_mem, near_branch, ext_seg_stack,
             seg_stack, xchg_acc, xchg, group_push, group_pop, register_stack, stack_frame, alu_binary,
             alu_group, group_incdec, divide, imm_test, unary_group, binary_test, cpuid, memory_bit,
-            bit_imm, bit_register, bit_scan, memory_alu, double_shift, memory_double, descriptor_probe, arpl, table_selector, invlpg, late_modrm, imul_two, setcc, ext_ptr, ext_move, xadd, cmpxchg, bound,
+            bit_imm, bit_register, bit_scan, memory_alu, double_shift, memory_double, descriptor_probe, arpl, table_selector, invlpg, late_modrm, imul_two, setcc, ext_ptr, ext_move, xadd, cmpxchg, bound, hint,
             multiply_one, multiply_imm, multiply, machine_status, table_memory, simple_ea, store_selector,
             load_selector_mem, selector_memory, mov_imm, mov_moffs, checked_mov, staged_mov;
         logic [2:0] seg_id, prefix_count, rm, field, addr_rm;
@@ -124,6 +124,8 @@ package pcp5_scalar_decode;
         h.xadd = h.op==8'h0f && h.mr[7:1]==7'h60;
         h.cmpxchg = h.op==8'h0f && h.mr[7:1]==7'h58;
         h.bound = h.op==8'h62;
+        // 0F 0D names an operand and does nothing with it, as on the reference.
+        h.hint = h.op==8'h0f && h.mr==8'h0d;
         h.multiply_one = (h.op==8'hf6 || h.op==8'hf7) && (h.field==4 || h.field==5);
         h.multiply_imm = h.op==8'h69 || h.op==8'h6b;
         h.multiply = h.multiply_one || h.multiply_imm || h.imul_two;
@@ -135,7 +137,7 @@ package pcp5_scalar_decode;
         h.invlpg = h.op==8'h0f && h.mr==8'h01 && h.after_mr[7:6]!=3 && h.after_mr[5:3]==7;
         // Two-byte opcodes move ModR/M by a byte.
         h.late_modrm = h.memory_bit || h.memory_double || h.descriptor_probe || h.imul_two || h.ext_move || h.bit_scan ||
-                       h.ext_ptr || h.setcc || h.machine_status || h.table_memory || h.table_selector || h.invlpg || h.xadd || h.cmpxchg;
+                       h.ext_ptr || h.setcc || h.machine_status || h.table_memory || h.table_selector || h.invlpg || h.xadd || h.cmpxchg || h.hint;
         h.addr_mr = h.late_modrm ? h.bytes[23:16] : h.mr;
         h.addr_rm = h.addr_mr[2:0];
         h.simple_ea = !code32 && h.addr_mr[7:6]!=3 && h.addr_rm[2];
@@ -653,7 +655,7 @@ module pcp5_boot16 (
         table_selector = run_header.table_selector, invlpg = run_header.invlpg, late_modrm = run_header.late_modrm,
         imul_two = run_header.imul_two, setcc = run_header.setcc,
         ext_ptr = run_header.ext_ptr, ext_move = run_header.ext_move, xadd = run_header.xadd, cmpxchg = run_header.cmpxchg,
-        bound = run_header.bound,
+        bound = run_header.bound, hint = run_header.hint,
         multiply_one = run_header.multiply_one, multiply_imm = run_header.multiply_imm,
         multiply = run_header.multiply, store_selector = run_header.store_selector,
         load_selector_mem = run_header.load_selector_mem, selector_memory = run_header.selector_memory,
@@ -905,7 +907,7 @@ module pcp5_boot16 (
     wire checked_pointer=(pm || address_prefix) && (op==8'hc4 || op==8'hc5 || ext_ptr);
     wire pm_operand=protected_far_operand || checked_extend || checked_mov || checked_alu || checked_shift || checked_xchg || checked_pointer ||
                     memory_bit || bit_scan || memory_setcc || sequencer_x87_memory || table_memory || checked_stack_mem || checked_near || checked_multiply || checked_divisor || memory_double || probe_operand || arpl_memory || checked_msw || memory_exchange || bound;
-    wire ea32=(pm_operand || lea || invlpg) && (code32 ^ address_prefix);
+    wire ea32=(pm_operand || lea || invlpg || hint) && (code32 ^ address_prefix);
     // Two-byte opcodes place ModR/M and any SIB/displacement one byte later.
     wire [63:0] operand_encoding=late_modrm ? bytes[71:8] : bytes[63:0];
 `ifdef PCP5_HIGH_CLOCK
@@ -1117,7 +1119,7 @@ module pcp5_boot16 (
     // Real mode and a virtual 8086 task do not recognize the selector instructions.
     wire undefined_real=(!cr0[0] || vm) && (op==8'h63 || (op==8'h0f && (mr==8'h00 || mr==8'h02 || mr==8'h03)));
     wire lockable=memory_bit_write || memory_exchange;
-    wire undefined_lock=lock_prefix && bound;
+    wire undefined_lock=lock_prefix && (bound || hint);
     wire undefined_opcode=undefined_one || (op==8'h0f && !defined_two) || undefined_late || undefined_real || undefined_lock;
     wire [2:0] undefined_bytes=undefined_late ? 3'd3 : 3'd2;
     // Privileged instructions fault before register or memory side effects.
@@ -1620,7 +1622,8 @@ module pcp5_boot16 (
                         supported=pm && current_cpl==0;
                         load_segment=1; wanted_selector=data_a[15:0];
                         wanted_segment=bytes[19] ? 7 : 6;
-                    end else if (exchange) begin
+                    end else if (hint) length=length+5'(modrm_extra);
+                    else if (exchange) begin
                         byte_mode=!mr[0]; length=length+5'(modrm_extra);
                         rhs=source(data_b,byte_mode,addr_mr[5],wide);
                     end else supported=0;
@@ -2047,9 +2050,9 @@ module pcp5_boot16 (
         if (phase==FAR_PTR_CS && !mem_checked && mem_alu_disp==16'hffff) range_error=1;
         if (!stack_addr32 && ((phase==PUSH_STACK && !(pm && code32)) || (!pm && phase==NEAR_TRANSFER && branch_call)) &&
             push_wraps) range_error=1;
-        if (phase==RUN && has_seg && !table_memory && !sequencer_x87 && !xlat && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !arpl && !invlpg && !memory_xchg && !memory_shift && !machine_status && !exchange && !bound) supported=0;
-        if (phase==RUN && has_seg && !table_memory && !sequencer_x87 && !xlat && seg_id[2] && !staged_mov && !checked_alu && !(memory_alu && !pm) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !arpl && !invlpg && !memory_xchg && !memory_shift && !machine_status && !exchange && !bound) supported=0;
-        if (phase==RUN && address_prefix && !sequencer_x87 && !cpuid && !aad && !xlat && !bit_register && !register_setcc && !pm_operand && !lea && !invlpg && !string_transfer && !lods && !all_stack && !loop_branch && !exchange && op!=8'h90) supported=0;
+        if (phase==RUN && has_seg && !table_memory && !sequencer_x87 && !xlat && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !arpl && !invlpg && !memory_xchg && !memory_shift && !machine_status && !exchange && !bound && !hint) supported=0;
+        if (phase==RUN && has_seg && !table_memory && !sequencer_x87 && !xlat && seg_id[2] && !staged_mov && !checked_alu && !(memory_alu && !pm) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !bit_scan && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bit && !memory_double && !descriptor_probe && !arpl && !invlpg && !memory_xchg && !memory_shift && !machine_status && !exchange && !bound && !hint) supported=0;
+        if (phase==RUN && address_prefix && !sequencer_x87 && !cpuid && !aad && !xlat && !bit_register && !register_setcc && !pm_operand && !lea && !invlpg && !string_transfer && !lods && !all_stack && !loop_branch && !exchange && !hint && op!=8'h90) supported=0;
         if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
             (checked_string ? !segment_permits :
              string_addr32 ? string_past_limit :
