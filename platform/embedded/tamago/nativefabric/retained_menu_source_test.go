@@ -8,7 +8,7 @@ import (
 	"maps"
 	"testing"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
 )
 
 // SMC responses are injected; nano_source_release_test.c independently runs

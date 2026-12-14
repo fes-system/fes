@@ -35,3 +35,8 @@ profiles:
     abis:
       - id: fes.computer
         major: 1
+  - id: de25-mister-shell-v1
+    diagnostic_only: false
+    abis:
+      - id: fes.mister-shell
+        major: 1

@@ -7,9 +7,9 @@ import (
 	"errors"
 	"hash/crc32"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
-	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
 )
 
 func initialTapeHeader(scope BridgeSnapshot, request computer.InitialTapeRequest) ([]byte, error) {

@@ -10,7 +10,7 @@ import (
 	"io"
 	"io/fs"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
 	"github.com/google/uuid"
 )
 

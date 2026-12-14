@@ -3,15 +3,16 @@ package agent
 import (
 	"context"
 	"io"
+	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/flightdiag"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/flightdiag"
 
-	"github.com/DeanoC/FogCast/internal/misterruntime"
+	"github.com/fes-system/fes/sources/software/internal/misterruntime"
 
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func (c *Coordinator) Initialize(ctx context.Context) {
@@ -69,6 +70,7 @@ func (c *Coordinator) LoadDevelopmentRBF(parent context.Context, size int64, con
 		c.set(failed)
 		return c.Status(), apiErr
 	}
+	c.setHdmiPrShellActive(false)
 	active := protocol.Status{State: protocol.StateActive, Development: true}
 	if observed != "" && observed != "MENU" {
 		active.ObservedCore = &observed
@@ -186,7 +188,10 @@ func (c *Coordinator) loadBoundCore(parent context.Context, size int64, content 
 		MediaStream:       activation.MediaStream,
 		MediaUnits:        activation.MediaUnits,
 		PackageID:         activation.PackageID, CoreID: activation.Descriptor.Core.ID,
-		ProgrammingProfile: activation.Descriptor.Target.ProgrammingProfile, Generation: activation.Generation,
+		ProgrammingProfile: activation.Descriptor.Target.ProgrammingProfile,
+		CaptureSourceClock: protocol.NativeCaptureClockForActivation(activation.Descriptor.Target.ProgrammingProfile,
+			activation.Descriptor.Core.ID, activation.Descriptor.Core.Description, interfaces),
+		Generation: activation.Generation,
 		ABI: protocol.RuntimeContract{ID: activation.Descriptor.ABI.ID,
 			Major: uint16(activation.Descriptor.ABI.Major), Minor: uint16(activation.Descriptor.ABI.Minor)},
 		BuildID: activation.Descriptor.Build.ID, ActiveInterfaces: interfaces,
@@ -196,6 +201,7 @@ func (c *Coordinator) loadBoundCore(parent context.Context, size int64, content 
 	if identity.Validate() == nil {
 		active.RuntimeInput = &identity
 	}
+	c.setHdmiPrShellActive(false)
 	c.set(active)
 	return c.Status(), nil
 }
@@ -227,7 +233,8 @@ func (c *Coordinator) Stop(parent context.Context) (protocol.Status, *protocol.A
 
 func (c *Coordinator) stopLocked(parent context.Context) (protocol.Status, *protocol.APIError) {
 	current := c.Status()
-	if current.State == protocol.StateIdle && current.LastError == nil && current.Recovery == "" {
+	shellActive := c.hdmiPrShellActiveState()
+	if !shellActive && current.State == protocol.StateIdle && current.LastError == nil && current.Recovery == "" {
 		return current, nil
 	}
 	if current.State == protocol.StateStopping && current.Development && current.Recovery == protocol.RecoveryRebootRequired {
@@ -313,6 +320,7 @@ func (c *Coordinator) stopLocked(parent context.Context) (protocol.Status, *prot
 		c.set(failed)
 		return c.Status(), apiErr
 	}
+	c.setHdmiPrShellActive(false)
 	c.set(protocol.Status{State: protocol.StateIdle})
 	return c.Status(), nil
 }
@@ -343,6 +351,7 @@ func (c *Coordinator) RebootDevelopment(parent context.Context) (protocol.Status
 	if idleRuntime, ok := c.runtime.(idleRecoveryRuntime); ok {
 		idle, apiErr := idleRuntime.RecoverIdle(ctx)
 		if apiErr == nil && idle {
+			c.setHdmiPrShellActive(false)
 			c.set(protocol.Status{State: protocol.StateIdle})
 			return c.Status(), nil
 		}
@@ -369,6 +378,51 @@ func (c *Coordinator) RebootDevelopment(parent context.Context) (protocol.Status
 		return c.Status(), apiErr
 	}
 	return c.Status(), nil
+}
+
+// PrepareKitReboot validates idle state and reboot readiness under the exclusive
+// transition lock, returning a finish function to invoke after flushing 202 Accepted.
+func (c *Coordinator) PrepareKitReboot(ctx context.Context) (func(context.Context) error, *protocol.APIError) {
+	c.record(flightdiag.KindFenceRecovery, "warn", map[string]any{"operation": "kit_reboot"})
+	if !c.beginContext(ctx) {
+		return nil, &protocol.APIError{Code: protocol.CodeBusy, Message: "another launch or stop transition is running"}
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(c.end) }
+	if ctx != nil && ctx.Err() != nil {
+		release()
+		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit reboot request was canceled"}
+	}
+	if c.Status().State != protocol.StateIdle {
+		release()
+		return nil, &protocol.APIError{Code: protocol.CodeBusy, Message: "kit reboot requires an idle kit"}
+	}
+	if c.kitRebootPrepare == nil || c.kitRebootRun == nil {
+		release()
+		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit reboot is unavailable"}
+	}
+	if err := c.kitRebootPrepare(ctx); err != nil {
+		release()
+		return nil, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "kit reboot is unavailable"}
+	}
+	var finishOnce sync.Once
+	var finishErr error
+	finish := func(finishCtx context.Context) error {
+		finishOnce.Do(func() {
+			if finishCtx != nil && finishCtx.Err() != nil {
+				finishErr = finishCtx.Err()
+				release()
+				return
+			}
+			if finishErr = c.kitRebootRun(finishCtx); finishErr != nil {
+				release()
+				return
+			}
+			// A successful reboot request retains the transition until process death.
+		})
+		return finishErr
+	}
+	return finish, nil
 }
 
 func cloneStatus(status protocol.Status) protocol.Status {

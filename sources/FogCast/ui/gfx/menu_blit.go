@@ -6,7 +6,7 @@ import (
 	"slices"
 	"weak"
 
-	"github.com/DeanoC/FogCast/ui/menudisplay"
+	"github.com/fes-system/fes/sources/software/ui/menudisplay"
 )
 
 // MenuBlitPresenter is a MenuPresenter whose grants can include the menu

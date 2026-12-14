@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/remoteinput"
-	"github.com/DeanoC/FogCast/ui/controller"
+	"github.com/fes-system/fes/sources/software/remoteinput"
+	"github.com/fes-system/fes/sources/software/ui/controller"
 	"golang.org/x/sys/unix"
 )
 

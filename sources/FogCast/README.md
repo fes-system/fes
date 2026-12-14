@@ -1,6 +1,6 @@
 # FogCast
 
-Development lives only in the [FES repository](https://github.com/DeanoC/fes),
+Development lives only in the [FES repository](https://github.com/fes-system/fes),
 under `sources/FogCast/`. The former standalone repository is archived.
 Use a FES worktree and open PRs against FES; do not clone or update the old repository.
 
@@ -73,9 +73,10 @@ and content selection; the MiSTer is a small, directly controlled target.
   configured entries. It refreshes the library and preserves ordinary launch
   checks.
 
-  Home and first-run setup include the ZX81 and Spectrum families, Atari ST,
-  Commodore 64, PC/XT and PC 386. Both PCs use the shared system workbench
-  for installed packages and saved disk selections. A writable PC/XT title
+  Home includes the ZX81 and Spectrum families, Atari ST, Commodore 64, PC/XT
+  and PC 386; first-run setup lists whatever machines the kit has installed.
+  Both PCs use the shared system workbench for installed packages and saved
+  disk selections. A writable PC/XT title
   starts from its own 360 KiB disk or, without one, the FreeDOS boot disk the
   host bundles; a format-2 package carries its BIOS in the bitstream, and the
   DE25 format-3 package is a firmware upload that sends the start disk
@@ -356,9 +357,13 @@ FAT. Confirmation promotes a trial to known-good, atomically publishes that
 image's sealed idle core to FAT `/idle.rbf`, and only then lets the watchdog
 disarm. A non-trial boot, including factory fallback, republishes the running
 image's splash when FAT does not already match. The assembler still ships the
-fixed 1 GiB image; expanding leftover space is a live-card mutation. Build the operator client with
-`make build-fes-update`, then use `bin/fes-update --action status` with the existing
-private host configuration. See [appliance updates](docs/appliance-updates.md).
+fixed 1 GiB image; expanding leftover card capacity is an explicit live-card
+mutation (`fes-kit-data expand`, Tenfoot Settings → Storage → Data partition via
+`POST /api/v1/library/storage/expand`, or on bare-metal DE25 TamaGo
+`POST /v1/storage/data-partition/expand` and `POST /api/v1/library/storage/expand`)
+gated on the update gate and never run automatically at boot. Build the operator
+client with `make build-fes-update`, then use `bin/fes-update --action status`
+with the existing private host configuration. See [appliance updates](docs/appliance-updates.md).
 Hardware acceptance of this new boot path is tracked separately from game tests.
 
 The normal FPGA launch path is:
@@ -375,9 +380,10 @@ On the host process, set `FOGCAST_RECORDING_DIR` to an absolute output
 directory and `FOGCAST_RECORDING_ENCODER` to the absolute path of FES's
 `scripts/pc386_native_capture.py`. The host needs Python 3 and FFmpeg. Use
 the kit software bundle that includes the native capture reader and a
-DE10 pc386 or DE25 486SX package that declares the optional
-`fes.capture.pc386-native` 1.0 interface. The runtime must report it active.
-The DE25 486DX and other programming profiles do not offer this mode. Start the game through FogCast normally,
+DE10 pc386 or DE25 `486sx`, `486dx`, or `fes.pcp5` package that declares the
+optional `fes.capture.pc386-native` 1.0 interface. The runtime must report it
+active (reporting the model-specific capture source clock on DE25). Other
+programming profiles do not offer this mode. Start the game through FogCast normally,
 then run these commands against that host while the game stays active.
 
 ```sh
@@ -524,6 +530,14 @@ generation, and required active interfaces to match that inspected package.
 There is no browser file picker. Tenfoot types or pastes a local path with
 the gamepad OSK and POSTs the file bytes.
 
+A sealed manifest may carry one optional `[source]` table (ADR 0011): the
+package's SPDX `license`, its source `repository` and `revision`, an optional
+`upstream_repository`/`upstream_revision` pair, and a plain-text `notice` of
+at most 16 KiB once JSON-escaped (copyright lines per licence). The reader admits only those
+keys, validates them like the other manifest fields, and copies them into the
+inspection; being manifest bytes, they are part of the package identity.
+Licence texts themselves ship with the kit software, keyed by SPDX id.
+
 ## Repository boundaries
 
 These are modules in the FES repository. The product route builds each core
@@ -606,7 +620,7 @@ First-party room directories use their public `example.*` identities directly.
 The existing `fogcast-tenfoot room-install PACK_DIRECTORY` command installs Lua,
 metadata and artwork under the same identity as the built-in room. Reopen Rooms
 and select it to trial the update in the running launcher, without rebuilding
-Go or restarting the agent. `room-rollback example.fes-cores` restores the
+Go or restarting the agent. `room-rollback example.home` restores the
 previous selection; a first-install rollback reveals the built-in default.
 See [room delivery](docs/rooms.md#installing-and-opening-rooms). The binary's
 embedded snapshots remain offline recovery defaults, rather than a required

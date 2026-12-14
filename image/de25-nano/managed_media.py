@@ -43,6 +43,7 @@ class Inputs:
     vendor_boot: Path
     agent_config: Path | None = None
     launcher_config: Path | None = None
+    pr_bl31_bundle: Path | None = None
 
 
 def appliance_layout(vendor):
@@ -98,6 +99,7 @@ def check_inputs(inputs, vendor, scratch):
     layout = appliance_layout(vendor)
     boot._verify_prepared_boot(inputs.vendor_boot, vendor)
     kernel = owner.selected_kernel(inputs.kernel)
+    pr_record = owner.selected_pr_bl31_bundle(inputs.pr_bl31_bundle, kernel) if inputs.pr_bl31_bundle is not None else None
     manifest = appliance.load_manifest(inputs.manifest, board='de25-nano')
     boot.check_payload(inputs.factory, {'size': manifest['image_size'], 'sha256': manifest['image_sha256']})
     if manifest['kernel_sha256'] != kernel['files']['Image']['sha256']:
@@ -129,17 +131,20 @@ def check_inputs(inputs, vendor, scratch):
         if config is not None and boot.regular_file(config).stat().st_size > 65536:
             raise ValueError('DE25 private configuration exceeds 64 KiB')
     _, report = owner.prepare_kernel_boot(inputs.vendor_boot, inputs.kernel, scratch,
-                                          media.SOURCE_DATE_EPOCH, vendor=vendor)
+                                          media.SOURCE_DATE_EPOCH, vendor=vendor,
+                                          pr_bl31_bundle=inputs.pr_bl31_bundle)
     if report['root_device'] != '/dev/mmcblk0p2':
         raise ValueError('DE25 boot script changed the root device')
     owned = owned_files(inputs, manifest)
     check_capacity(manifest['image_size'], sum(p.stat().st_size for p in owned.values() if p != inputs.factory))
-    return layout, manifest, report
+    return layout, manifest, report, pr_record
 
 
 def owned_files(inputs, manifest):
     identity = manifest['image_sha256']
-    owned = {'/u-boot.itb': inputs.vendor_boot / 'u-boot.itb',
+    fit_path = (inputs.pr_bl31_bundle / 'u-boot.itb'
+                if inputs.pr_bl31_bundle is not None else inputs.vendor_boot / 'u-boot.itb')
+    owned = {'/u-boot.itb': fit_path,
              '/boot.scr.uimg': inputs.vendor_boot / 'boot.scr.uimg',
              '/Image': inputs.kernel / 'Image',
              '/socfpga_agilex5_de25_nano.dtb': inputs.kernel / 'de25-owner.dtb',
@@ -157,7 +162,7 @@ def verify(image, inputs, vendor):
     image = boot.regular_file(image)
     with tempfile.TemporaryDirectory(prefix='de25-appliance-inspect-') as temporary:
         scratch = Path(temporary)
-        layout, manifest, report = check_inputs(inputs, vendor, scratch)
+        layout, manifest, report, pr_record = check_inputs(inputs, vendor, scratch)
         if image.stat().st_size != layout['total_sectors'] * SECTOR:
             raise ValueError('DE25 appliance disk length differs')
         prefix = inputs.vendor_boot / 'vendor-boot-prefix.bin'
@@ -198,15 +203,18 @@ def verify(image, inputs, vendor):
             media.run('mcopy', '-i', device, '::' + name, extracted)
             if source.stat().st_size != extracted.stat().st_size or boot.digest(source) != boot.digest(extracted):
                 raise ValueError('DE25 FAT payload differs: ' + name)
-        return {'image_sha256': boot.digest(image), 'image_size': image.stat().st_size,
-                'layout_id': LAYOUT_ID, 'geometry': layout, 'paths': paths,
-                'factory_sha256': manifest['image_sha256'], 'bootstrap_sha256': boot.digest(inputs.bootstrap),
-                'kernel_sha256': manifest['kernel_sha256'], 'boot_contract': report,
-                'uboot_itb_sha256': boot.digest(inputs.vendor_boot / 'u-boot.itb'),
-                'boot_script_sha256': boot.digest(inputs.vendor_boot / 'boot.scr.uimg'),
-                'agent_config_sha256': boot.digest(inputs.agent_config) if inputs.agent_config else None,
-                'launcher_config_sha256': boot.digest(inputs.launcher_config) if inputs.launcher_config else None,
-                'structural': 'pass', 'hardware': 'not-run'}
+        result = {'image_sha256': boot.digest(image), 'image_size': image.stat().st_size,
+                  'layout_id': LAYOUT_ID, 'geometry': layout, 'paths': paths,
+                  'factory_sha256': manifest['image_sha256'], 'bootstrap_sha256': boot.digest(inputs.bootstrap),
+                  'kernel_sha256': manifest['kernel_sha256'], 'boot_contract': report,
+                  'uboot_itb_sha256': boot.digest(owned['/u-boot.itb']),
+                  'boot_script_sha256': boot.digest(inputs.vendor_boot / 'boot.scr.uimg'),
+                  'agent_config_sha256': boot.digest(inputs.agent_config) if inputs.agent_config else None,
+                  'launcher_config_sha256': boot.digest(inputs.launcher_config) if inputs.launcher_config else None,
+                  'structural': 'pass', 'hardware': 'not-run'}
+        if pr_record is not None:
+            result['pr_bl31_fix'] = owner.pr_bl31_summary(pr_record, inputs.pr_bl31_bundle)
+        return result
 
 
 def assemble(output, inputs, vendor):
@@ -218,7 +226,7 @@ def assemble(output, inputs, vendor):
     try:
         with tempfile.TemporaryDirectory(prefix='.de25-appliance-', dir=output.parent) as temporary:
             scratch = Path(temporary)
-            layout, manifest, _ = check_inputs(inputs, vendor, scratch)
+            layout, manifest, _, _ = check_inputs(inputs, vendor, scratch)
             with output.open('xb') as target, (inputs.vendor_boot / 'vendor-boot-prefix.bin').open('rb') as prefix:
                 boot.sparse_copy(prefix, target, FAT_START * SECTOR)
                 target.truncate(layout['total_sectors'] * SECTOR)

@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/protocol"
-	g "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/runtimeadmission"
+	g "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type spectrumSource struct {

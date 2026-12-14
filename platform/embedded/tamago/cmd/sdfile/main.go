@@ -10,9 +10,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fatcheck"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
+	"github.com/fes-system/fes/platform/embedded/tamago/fatcheck"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
 )
 
 var expectedSDWritePlan string

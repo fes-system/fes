@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/mediasession"
+	"github.com/fes-system/fes/sources/software/internal/mediasession"
 )
 
 type adapterTestComponent struct {

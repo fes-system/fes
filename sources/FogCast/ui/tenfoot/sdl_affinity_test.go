@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/hidkeys"
-	"github.com/DeanoC/FogCast/internal/testwait"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/hidkeys"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func drainSDLKeyQueue(t *testing.T, app *App) {

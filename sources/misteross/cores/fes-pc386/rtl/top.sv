@@ -14,18 +14,19 @@
 // presenter through the plane; the mixer's 48 kHz samples leave through I2S.
 module top #(
     parameter [127:0] BUILD_ID = `FES_PC386_BUILD_ID,
-    parameter SYSTEM_CLOCK = "61.44 MHz",
-    parameter integer ISA_N = 625, ISA_D = 4608,
-    parameter integer PIT_N = 875, PIT_D = 22528,
-    parameter integer RTC_N = 1, RTC_D = 1875,
-    parameter integer US_N = 25, US_D = 1536,
-    parameter integer DMA_N = 625, DMA_D = 9216,
-    parameter integer DOT0_N = 5035, DOT0_D = 12288,
-    parameter integer DOT1_N = 14161, DOT1_D = 30720,
-    parameter integer OPL2_N = 875, OPL2_D = 1081344,
-    parameter integer AUDIO_N = 1, AUDIO_D = 1280,
-    parameter integer GOV_N = 5, GOV_D = 3072,
-    parameter integer ATA_RESET_CLOCKS = 615
+    parameter SYSTEM_CLOCK = "67.584 MHz",
+    parameter integer ISA_N = 3125, ISA_D = 25344,
+    parameter integer PIT_N = 4375, PIT_D = 123904,
+    parameter integer RTC_N = 2, RTC_D = 4125,
+    parameter integer US_N = 125, US_D = 8448,
+    parameter integer DMA_N = 3125, DMA_D = 50688,
+    parameter integer DOT0_N = 25175, DOT0_D = 67584,
+    parameter integer DOT1_N = 14161, DOT1_D = 33792,
+    parameter integer DOT2_N = 625, DOT2_D = 1056,
+    parameter integer OPL2_N = 4375, OPL2_D = 5947392,
+    parameter integer AUDIO_N = 1, AUDIO_D = 1408,
+    parameter integer GOV_N = 25, GOV_D = 16896,
+    parameter integer ATA_RESET_CLOCKS = 676
 ) (
     input  wire        FPGA_CLK1_50,
     output wire        HDMI_TX_CLK,
@@ -89,8 +90,10 @@ module top #(
     #(
         .ISA_N(ISA_N), .ISA_D(ISA_D), .PIT_N(PIT_N), .PIT_D(PIT_D), .RTC_N(RTC_N), .RTC_D(RTC_D),
         .US_N(US_N), .US_D(US_D), .DMA_N(DMA_N), .DMA_D(DMA_D), .DOT0_N(DOT0_N), .DOT0_D(DOT0_D),
-        .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .OPL2_N(OPL2_N), .OPL2_D(OPL2_D),
-        .AUDIO_N(AUDIO_N), .AUDIO_D(AUDIO_D), .GOV_N(GOV_N), .GOV_D(GOV_D), .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS)
+        .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .DOT2_N(DOT2_N), .DOT2_D(DOT2_D),
+        .OPL2_N(OPL2_N), .OPL2_D(OPL2_D),
+        .AUDIO_N(AUDIO_N), .AUDIO_D(AUDIO_D), .GOV_N(GOV_N), .GOV_D(GOV_D),
+        .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS), .I486(1'b1), .VBE(1'b1), .L2_INDEX_BITS(12)
     )
 `endif
     /* verilator lint_off PINCONNECTEMPTY */

@@ -11,8 +11,8 @@
 //           ROM (pc386_rom) in front of it
 //   port 1  VRAM
 //   port 2  plane, presenter, capture; pc386_disk: the ATA image at window
-//           offset 0x08000000 and its CRC pass; pc386_status: the status
-//           ring at window offset 0x01000000; pc386_fdc: the floppy images
+//           offset 0x08000000 and its CRC pass; pc386_status (STATUS_RING):
+//           the status ring at window offset 0x01000000; pc386_fdc: the floppy images
 //           at window offsets 0x01800000 (A:) and 0x01C00000 (B:)
 //
 // The mailbox (fes_computer_mailbox_core) answers identity, execution, mouse
@@ -42,6 +42,10 @@
 // from the sealed frequency.
 module pc386_system #(
     parameter bit NATIVE_CAPTURE = 0,
+    // 1 puts the status ring (pc386_status) on port 2 for the HPS to read.
+    // Off by default: it is a debugging aid, not guest-visible, and costs
+    // fabric. The status words below stay either way.
+    parameter bit STATUS_RING = 0,
     parameter integer ISA_N = 1, ISA_D = 12,
     parameter integer PIT_N = 21, PIT_D = 880,
     parameter integer RTC_N = 256, RTC_D = 781250,
@@ -62,7 +66,9 @@ module pc386_system #(
     parameter bit I486 = 1'b0,
     // VBE (docs/pc386-machine-design.md, VBE): Bochs DISPI and the linear
     // frame buffer at 03E00000h. A build parameter, no record word.
-    parameter bit VBE = 1'b0
+    parameter bit VBE = 1'b0,
+    // Optional direct-mapped DDR port 0 read cache (2^L2_INDEX_BITS lines of 32 bytes; 0 = off).
+    parameter integer L2_INDEX_BITS = 0
 ) (
     input wire clk, pixel_clk, pixel_locked,
     // The HPS's GP mailbox
@@ -78,7 +84,7 @@ module pc386_system #(
     // Mixer output at 48 kHz
     output wire signed [15:0] sample,
     // What the system does, for system_tb, and in the status ring
-    // (pc386_status) for the HPS.
+    // (pc386_status, when STATUS_RING) for the HPS.
     //   0  flags [7:0] (halted, stopped, A20M, INTR, running, governor held D
     //      since the machine's reset), last POST code
     //      [15:8], CPU resets [23:16], instructions retired [63:32]
@@ -315,7 +321,10 @@ module pc386_system #(
     wire [63:0] disk_wdata, disk_rdata;
     wire frame_start, frame_done, start_latched;
     wire [15:0] frame_count;
-    wire [63:0] system_clocks;
+    // The clock count from configuration, never reset: the capture
+    // timestamps' time base, and the status ring's stamp.
+    reg [63:0] system_clocks = 64'd0;
+    always @(posedge clk) system_clocks <= system_clocks + 64'd1;
     wire [1:0] frame_buffer;
     wire [9:0] frame_width, frame_height;
     wire [31:0] scanout_underflows, capture_drops, present_underflows, plane_underflows, frames_shown;
@@ -589,6 +598,7 @@ module pc386_system #(
     );
     /* verilator lint_on PINCONNECTEMPTY */
 
+    generate if (L2_INDEX_BITS == 0) begin : direct_rom
     pc386_rom #(.ROM_HEX(ROM_HEX)) rom (
         .clk(clk), .reset(p0_reset),
         .address(cpu_ddr_address), .burstcount(cpu_ddr_burstcount), .read(cpu_ddr_read), .write(cpu_ddr_write),
@@ -598,6 +608,33 @@ module pc386_system #(
         .m_writedata(p0_writedata), .m_byteenable(p0_byteenable), .m_waitrequest(p0_waitrequest),
         .m_readdata(p0_readdata), .m_readdatavalid(p0_readdatavalid), .idle(rom_idle)
     );
+    end else begin : cached_rom
+        wire [27:0] l2_addr;
+        wire [7:0] l2_burst;
+        wire l2_read, l2_write, l2_wait, l2_rvalid;
+        wire [127:0] l2_wdata, l2_rdata;
+        wire [15:0] l2_be;
+        wire l2_rom_idle, l2_cache_idle;
+        assign rom_idle = l2_rom_idle && l2_cache_idle;
+        pc386_rom #(.ROM_HEX(ROM_HEX)) rom_cached (
+            .clk(clk), .reset(p0_reset),
+            .address(cpu_ddr_address), .burstcount(cpu_ddr_burstcount), .read(cpu_ddr_read), .write(cpu_ddr_write),
+            .writedata(cpu_ddr_writedata), .byteenable(cpu_ddr_byteenable), .waitrequest(cpu_ddr_waitrequest),
+            .readdata(cpu_ddr_readdata), .readdatavalid(cpu_ddr_readdatavalid),
+            .m_address(l2_addr), .m_burstcount(l2_burst), .m_read(l2_read), .m_write(l2_write),
+            .m_writedata(l2_wdata), .m_byteenable(l2_be), .m_waitrequest(l2_wait),
+            .m_readdata(l2_rdata), .m_readdatavalid(l2_rvalid), .idle(l2_rom_idle)
+        );
+        pc386_read_cache #(.INDEX_BITS(L2_INDEX_BITS > 0 ? L2_INDEX_BITS : 10), .MAX_BURST(2)) read_cache (
+            .clk(clk), .reset(p0_reset), .invalidate(cpu_reset || flush_done),
+            .address(l2_addr), .burstcount(l2_burst), .read(l2_read), .write(l2_write),
+            .writedata(l2_wdata), .byteenable(l2_be), .waitrequest(l2_wait),
+            .readdata(l2_rdata), .readdatavalid(l2_rvalid),
+            .m_address(p0_address), .m_burstcount(p0_burstcount), .m_read(p0_read), .m_write(p0_write),
+            .m_writedata(p0_writedata), .m_byteenable(p0_byteenable), .m_waitrequest(p0_waitrequest),
+            .m_readdata(p0_readdata), .m_readdatavalid(p0_readdatavalid), .idle(l2_cache_idle)
+        );
+    end endgenerate
 
     // ---- The status words
     wire [31:0] present_underflows_sys, plane_underflows_sys, frames_shown_sys;
@@ -682,15 +719,26 @@ module pc386_system #(
         assign disk_master_waitrequest = disk_aux_waitrequest;
         assign disk_master_readdatavalid = disk_aux_readdatavalid;
     end endgenerate
-    pc386_status status_ring (
-        .clk(clk), .reset(p2_reset), .clocks(system_clocks), .status(status),
-        .s_address(disk_aux_address), .s_burstcount(disk_aux_burstcount), .s_read(disk_aux_read),
-        .s_write(disk_aux_write), .s_writedata(disk_aux_writedata), .s_byteenable(disk_aux_byteenable),
-        .s_waitrequest(disk_aux_waitrequest), .s_readdatavalid(disk_aux_readdatavalid),
-        .m_address(aux_address), .m_burstcount(aux_burstcount), .m_read(aux_read), .m_write(aux_write),
-        .m_writedata(aux_writedata), .m_byteenable(aux_byteenable), .m_waitrequest(aux_waitrequest),
-        .m_readdatavalid(aux_readdatavalid)
-    );
+    generate if (STATUS_RING) begin : ring
+        pc386_status status_ring (
+            .clk(clk), .reset(p2_reset), .clocks(system_clocks), .status(status),
+            .s_address(disk_aux_address), .s_burstcount(disk_aux_burstcount), .s_read(disk_aux_read),
+            .s_write(disk_aux_write), .s_writedata(disk_aux_writedata), .s_byteenable(disk_aux_byteenable),
+            .s_waitrequest(disk_aux_waitrequest), .s_readdatavalid(disk_aux_readdatavalid),
+            .m_address(aux_address), .m_burstcount(aux_burstcount), .m_read(aux_read), .m_write(aux_write),
+            .m_writedata(aux_writedata), .m_byteenable(aux_byteenable), .m_waitrequest(aux_waitrequest),
+            .m_readdatavalid(aux_readdatavalid)
+        );
+    end else begin : no_ring
+        assign aux_address = disk_aux_address;
+        assign aux_burstcount = disk_aux_burstcount;
+        assign aux_read = disk_aux_read;
+        assign aux_write = disk_aux_write;
+        assign aux_writedata = disk_aux_writedata;
+        assign aux_byteenable = disk_aux_byteenable;
+        assign disk_aux_waitrequest = aux_waitrequest;
+        assign disk_aux_readdatavalid = aux_readdatavalid;
+    end endgenerate
 
     wire unused = ^{fdc_fenced, dma_ack_tc, mouse_dx[15:8], mouse_dy[15:8], start_latched, frame_start, frame_done, presenter_video, debug_port, opl2_sample,
                     dsp_dac, frame_count, frame_buffer, frame_width, frame_height,

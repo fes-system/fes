@@ -14,14 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/host"
-	"github.com/DeanoC/FogCast/internal/hostapi"
-	"github.com/DeanoC/FogCast/internal/zx81keys"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/remoteinput"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/host"
+	"github.com/fes-system/fes/sources/software/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/internal/zx81keys"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 type fakeService struct {

@@ -28,7 +28,7 @@ Cores are applications on the FES OS (Deano, 2026-12-06). The rebuild triggers a
 
 
 ### Machines
-- Powerboat does HIL, the kits and capture. DE25 capture is `/dev/v4l/by-id/fes-ms2109-hil`; never open the raw MS2109 device.
+- Powerboat does HIL, the kits and capture. Both DE25 kits share one HDMI capture switch, normally routed to CBL; J8G is on that switch only after the owner flips it by hand. The capture node is `/dev/v4l/by-id/fes-ms2109-hil`; never open the raw MS2109 device.
 - The 3090 box (chip-30x0-ai-dev, also called fes-build-3090) is the second Quartus/CI builder, with Quartus Pro 26.3, and builds DE25 alongside Powerboat. It has 16 cores and 23 GB, so its Quartus pool holds one Pro job, or one Lite job beside it.
 - Powerboat has Quartus Pro 26.3 (DE25/Agilex 5) and Quartus Lite (Cyclone V, the primary platform).
 - `fes-gcp-burst` (optional on-demand GCE `c3d-standard-16`, 16 cores / 62 GiB usable RAM, 2 Pro + 3 Lite slots, Frankfurt `europe-west3-a`) is the cloud overflow builder for Quartus compiles (`quartus_jobs.py remote`) and Verilator simulations (`scripts/sim_jobs.py remote`). It wakes only when local hosts are busy and powers itself off after ~15 minutes idle ([setup guide](../../docs/gcp-burst-host.md)).

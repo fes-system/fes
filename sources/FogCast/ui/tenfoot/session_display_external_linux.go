@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/DeanoC/FogCast/internal/sessiondisplayipc"
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
 )
 
 // startKitDisplayIPC publishes the launcher before it starts processing input.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package hci
 
-import "github.com/DeanoC/fes/platform/embedded/tamago/usb"
+import "github.com/fes-system/fes/platform/embedded/tamago/usb"
 
 // Quirk captures hardware-specific initialization or scan constraints for
 // curated USB Bluetooth dongles.

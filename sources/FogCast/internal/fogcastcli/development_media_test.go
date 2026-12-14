@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func TestCoreMediaUsesRunningHostAndBindsObservedSession(t *testing.T) {

@@ -23,7 +23,7 @@ static_assert(FesSimpleComputerOpcodeMenuInfo==FesApplicationOpcodeMenuInfo&&
  "idle and session displays share one physical framebuffer layout and mailbox");
 Error Invalid(const char* text) {return {ErrorCode::io_failed,text,"menu"};}
 }
-MenuDisplayDriver::MenuDisplayDriver(FesGp& gp,Clock&) : gp_(gp) {}
+MenuDisplayDriver::MenuDisplayDriver(MenuDisplayChannel& gp,Clock&) : gp_(gp) {}
 Error MenuDisplayDriver::Command(std::uint8_t op,std::uint8_t index,std::uint16_t argument,std::uint64_t deadline)
 {
  std::uint16_t response=0;
@@ -76,6 +76,17 @@ Error MenuDisplayDriver::Configure(std::uint64_t deadline)
 }
 Error MenuDisplayDriver::Enable(std::uint64_t deadline)
 {return Command(FesApplicationOpcodeMenuControl,0,FesApplicationMenuControlEnable,deadline);}
+Error MenuDisplayDriver::SetPresenterSuppressed(bool suppressed,std::uint64_t deadline)
+{return Command(FesApplicationOpcodeMenuControl,1,suppressed?3:0,deadline);}
+Error MenuDisplayDriver::SetScanoutCrop(bool crop_960,std::uint64_t deadline)
+{
+ Error error=Command(FesApplicationOpcodeMenuControl,1,crop_960?7:3,deadline);
+ if(crop_960&&error.code==ErrorCode::io_failed&&
+  error.message=="FES GP command rejected with response 3") {
+  return {ErrorCode::unsupported_interface,error.message,"menu"};
+ }
+ return error;
+}
 Error MenuDisplayDriver::Submit(std::uint8_t slot,std::uint32_t sequence,std::uint64_t deadline)
 {
  if(slot>=FesApplicationMenuSlotCount||!sequence)return Invalid("invalid menu slot or sequence");
@@ -118,8 +129,7 @@ Error MenuDisplayDriver::Quiesce(std::uint64_t deadline,const CoreDescriptor* id
  // An ambiguous frame submission is never repeated. Sample the live ACK and
  // re-identify the same core before the distinct command that disables it.
  if(identity&&gp_.Poisoned()) {
-  Error recovered=gp_.Realign(deadline);
-  if(recovered.ok())recovered=gp_.Identify(*identity,deadline);
+  Error recovered=gp_.Recover(*identity,deadline);
   if(!recovered.ok())return recovered;
  }
  Error error=Command(FesApplicationOpcodeMenuControl,0,FesApplicationMenuControlQuiesce,deadline);

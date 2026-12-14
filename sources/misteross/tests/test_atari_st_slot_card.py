@@ -527,7 +527,8 @@ class AtariSTSlotCardTests(unittest.TestCase):
             tb = directory / "probe_cart_tb.sv"
             tb.write_text(r'''
 module probe_cart_tb;
-    reg clk = 0;
+    reg clk;
+    initial clk = 0;
     always #1 clk = ~clk;
     reg [55:0] request = 0;
     wire [31:0] response;

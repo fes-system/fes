@@ -3,7 +3,7 @@ package tenfoot
 import (
 	"errors"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
 )
 
 // nativeKeyboardUIRawLedger is independent of guest authority. It tracks

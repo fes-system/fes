@@ -6,9 +6,9 @@ import (
 	"io"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // mediaUnitClient carries fes.computer removable media to the bound target.

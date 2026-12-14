@@ -11,7 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // FactoryRoot holds the image's factory packages: one sealed, unpacked

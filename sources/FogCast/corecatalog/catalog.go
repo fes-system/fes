@@ -15,7 +15,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 type Entry struct {

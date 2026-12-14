@@ -3,8 +3,8 @@ package fogcast
 import (
 	"context"
 
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 // RecordingControl addresses the already-held kit that owns a single play.
@@ -66,9 +66,19 @@ func (s *Service) NativeRecordingTarget(ctx context.Context, b protocol.Developm
 		}
 		return client.NativeCapture(ctx, req)
 	}
-	clock := "de10"
-	if status.CorePackage.ProgrammingProfile == "de25-linux-computer-v1" {
-		clock = "de25-486sx"
+	clock := status.CorePackage.CaptureSourceClock
+	if clock != "" {
+		if !protocol.ValidCaptureSourceClock(clock) {
+			return RecordingSource{}, nil, stale
+		}
+	} else if status.CorePackage.ProgrammingProfile == "de25-linux-computer-v1" {
+		if status.CorePackage.CoreID == "fes.pcp5" {
+			clock = "de25-pcp5"
+		} else {
+			clock = "de25-486sx"
+		}
+	} else {
+		clock = "de10"
 	}
 	return RecordingSource{Address: client.EndpointURL().Hostname(), SourceClock: clock}, control, nil
 }

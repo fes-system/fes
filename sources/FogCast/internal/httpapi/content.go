@@ -7,13 +7,14 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/DeanoC/FogCast/internal/applianceupdate"
+	"github.com/fes-system/fes/sources/software/internal/applianceupdate"
 
-	"github.com/DeanoC/FogCast/internal/flightdiag"
-	"github.com/DeanoC/FogCast/internal/kitlease"
-	"github.com/DeanoC/FogCast/internal/kitpackages"
-	"github.com/DeanoC/FogCast/internal/meshcontent"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/flightdiag"
+	"github.com/fes-system/fes/sources/software/internal/hdmiprshell"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/internal/kitpackages"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
@@ -32,19 +33,22 @@ type CacheIndexController interface {
 }
 
 type serverOptions struct {
-	corePackagesEnabled bool
-	corePackages        *kitpackages.Store
-	corePackageInspect  CorePackageInspector
-	kitSoftwareSocket   string
-	launcherPairingPath string
-	targetID            string
-	kitLease            *kitlease.Manager
-	content             ContentController
-	meshContent         meshcontent.Executor
-	input               InputController
-	development         DevelopmentController
-	diagnostics         DiagnosticController
-	update              *applianceupdate.Service
+	corePackagesEnabled     bool
+	corePackages            *kitpackages.Store
+	corePackageInspect      CorePackageInspector
+	hdmiPrShellStoreEnabled bool
+	hdmiPrShellStore        *hdmiprshell.Store
+	kitSoftwareSocket       string
+	launcherPairingPath     string
+	targetID                string
+	kitLease                *kitlease.Manager
+	content                 ContentController
+	meshContent             meshcontent.Executor
+	input                   InputController
+	development             DevelopmentController
+	kitReboot               KitRebootController
+	diagnostics             DiagnosticController
+	update                  *applianceupdate.Service
 }
 
 type Option func(*serverOptions)

@@ -1028,3 +1028,18 @@ modeling PLL/I2C completion and M20K storage boundaries. Primitive equivalence,
 physical CDC/reset, external HDMI output timing, DMA translation/backing,
 global reset/boot allocation fencing and exact-artifact native acceptance
 remain separate gates. No normal runtime profile is admitted by these models.
+
+## MiSTer ports
+
+`boards/de25nano/producers/build_mister_port_package.py` is the one producer
+every MiSTer port builds with (ADR 0011). Its options are the port's core id,
+fork and pinned commit from `config/ports.toml` in the FES parent. It fetches
+the fork into the shared cache (`scripts/mister_port.py`), requires the pin on
+the fork's `fes` branch, exports the commit without upstream `sys/`, reads
+`fes/port.toml`, and requires the committed `fes/licenses.json` to equal a
+fresh scan that passes the licence gate (`scripts/port_licenses.py`). It then
+hands the tree to the DE25 MiSTer shell (`boards/de25nano/mister_shell/build.py`),
+which compiles, applies the timing and review gates, writes the build record
+and packages the core; the record carries the port's source provenance under
+`parameters.port`. Until the shell lands, the producer stops with a build
+error naming it. `--check-only` runs only the fetch and licence gate.

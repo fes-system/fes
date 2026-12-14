@@ -8,7 +8,7 @@ import (
 	_ "embed"
 	"encoding/json"
 
-	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 )
 
 //go:embed cores.json

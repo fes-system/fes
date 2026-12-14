@@ -5,7 +5,3 @@ description = "First-run setup, last step: each computer's games and firmware be
 version = 1
 main = "main.lua"
 destination_panel = "none"
-
-[theme]
-background = "#F4F0E8"
-accent = "#235A46"

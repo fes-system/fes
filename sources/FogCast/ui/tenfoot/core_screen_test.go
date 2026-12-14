@@ -11,7 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // coreScreenHost is a room host that also answers the hardware read, as a
@@ -66,9 +67,8 @@ func TestHomeFamilyOpensCoreScreenAndStartsAGame(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := startHomeLoungeOn(t, h, dir, &fakeLocalCores{cores: homeFixtureCores()}, 1280, 720, false)
-	waitFor(t, app, "first family", homeFamilySettled)
-	app.HandleCommand(CmdRight, time.Now())
-	waitFor(t, app, "Spectrum", func(s Snapshot) bool { return s.Room.Destination.Label == "ZX Spectrum" })
+	openKitHomeSystems(t, app)
+	focusSystemsTile(t, app, "ZX Spectrum", func(Snapshot) bool { return true })
 	app.HandleCommand(CmdSelect, time.Now())
 	text := func(s Snapshot) string {
 		var b strings.Builder
@@ -98,5 +98,41 @@ func TestHomeFamilyOpensCoreScreenAndStartsAGame(t *testing.T) {
 	h.mu.Unlock()
 	if !strings.Contains(launch, `"lunar"`) {
 		t.Fatalf("launched %s, want the first game", launch)
+	}
+}
+
+// The system view and its Y menu as the kit draws them, at both kit sizes.
+// Set FES_ROOM_SCREENSHOT_DIR to keep the PNGs.
+func TestSystemViewDrawsItsMenu(t *testing.T) {
+	for _, size := range []struct{ w, h int }{{1280, 720}, {1024, 600}} {
+		games := []hostclient.Game{
+			homeMachineEntry("spectrum", "fes.spectrum"),
+			homeTitleEntry("lunar", "Lunar Courier", "fes.spectrum"),
+			homeTitleEntry("attic", "Attic Rally", "fes.spectrum"),
+		}
+		h := coreScreenHost(t, games)
+		dir := filepath.Join(t.TempDir(), "launcher")
+		if err := saveTenfootPrefs(filepath.Join(dir, "tenfoot.json"), tenfootPrefs{
+			SafeAreaPct: DefaultSafeAreaPct, SetupDone: true, FirmwareInfoSeen: []string{"zx81", "spectrum"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		app := startHomeLoungeOn(t, h, dir, &fakeLocalCores{cores: homeFixtureCores()}, size.w, size.h, false)
+		app.SetTheme(theme.Retro())
+		openKitHomeSystems(t, app)
+		focusSystemsTile(t, app, "ZX Spectrum", func(Snapshot) bool { return true })
+		app.HandleCommand(CmdSelect, time.Now())
+		s := waitFor(t, app, "system view", func(s Snapshot) bool {
+			return s.Room.Open && s.Room.ID == coreRoomID && !s.FirmwareCard.Open && roomHit(s, "game:2").ID != "" && roomTextHas(s, "Ready")
+		})
+		writeHomeScreenshot(t, s, "system-view")
+		app.HandleCommand(CmdSearch, time.Now())
+		s = waitFor(t, app, "system view menu", func(s Snapshot) bool { return roomTextHas(s, "About the 48K") })
+		writeHomeScreenshot(t, s, "system-view-menu")
+		// Back closes the menu and keeps the system view open.
+		app.HandleCommand(CmdBack, time.Now())
+		waitFor(t, app, "menu closed", func(s Snapshot) bool {
+			return s.Room.Open && s.Room.ID == coreRoomID && !roomTextHas(s, "About the 48K") && roomTextHas(s, "Y Menu")
+		})
 	}
 }

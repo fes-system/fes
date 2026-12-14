@@ -10,8 +10,9 @@ import (
 	"runtime/goos"
 	_ "unsafe"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/arm64map"
-	"github.com/DeanoC/fes/platform/embedded/tamago/psci"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/arm64map"
+	"github.com/fes-system/fes/platform/embedded/tamago/psci"
+	"github.com/fes-system/fes/platform/embedded/tamago/serial"
 	"github.com/usbarmory/tamago/arm64"
 )
 
@@ -57,7 +58,7 @@ func nanotime() int64 { return timerNanos() }
 
 //go:linkname printk runtime/goos.Printk
 //go:nosplit
-func printk(c byte) { uartPut(profileConsoleUARTBase, c) }
+func printk(c byte) { serial.Printk(c) }
 
 func timerNanos() int64
 func uartPut(base uint64, c byte)

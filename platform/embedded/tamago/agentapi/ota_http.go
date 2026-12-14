@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/ota"
+	"github.com/fes-system/fes/platform/embedded/tamago/ota"
 )
 
 type otaAPIError struct {

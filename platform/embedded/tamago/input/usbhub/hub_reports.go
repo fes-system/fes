@@ -3,9 +3,9 @@
 package usbhub
 
 import (
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input/controllers"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/controllers"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
 )
 
 // KeyboardNeutral reports whether the combined keyboard is known to be

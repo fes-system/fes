@@ -109,22 +109,27 @@ static int sdm_release_returned(const struct nano_probe_binding *binding)
    (!last->generation && !last->cookie && !last->status && !fabric_stop.disable_issued)) &&
   fes_nano_bridges_held_return(&fes_nano_owned_bridges,&returned)==1;
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
- if(configuration_program.role==FES_NANO_PROGRAM_ROLE_SPECTRUM48)
+ if(fes_nano_program_is_upload_shell_role(configuration_program.role))
      session=spectrum48_held_return(&fes_nano_owned_bridges,&returned)==1;
 #endif
- return binding && !sdm_source_released && FES_PROBE_SD_IO_BINDING_VALID() && configuration.source_release_attempted==1 &&
+  return binding && !sdm_source_released && FES_PROBE_SD_IO_BINDING_VALID() && configuration.source_release_attempted==1 &&
   !configuration.source_released && configuration.source_release_source==binding->generation &&
   configuration.source_release_generation==fes_nano_owned_bridges.state.generation &&
   session && binding->generation<=UINT64_MAX-(menu ? 3U:2U) &&
   returned==binding->generation+(menu ? 3U:2U) && fabric_generation!=UINT64_MAX &&
   returned==fabric_generation+1 && returned<=UINT64_MAX-3 &&
-  configuration.source_release_generation==returned+3 && s->initialized && !s->failed &&
-  !s->active && !s->prepared && s->bridges==&fes_nano_owned_bridges &&
-  s->owner==binding->owner && s->epoch==binding->epoch && s->grant_generation==returned &&
-  s->return_generation==returned && s->stopped_generation==configuration.source_release_generation &&
+  s->initialized && !s->failed && !s->active && !s->prepared && s->bridges==&fes_nano_owned_bridges &&
+  s->owner==binding->owner && s->epoch==binding->epoch &&
   s->ops.context==expected.context && s->ops.scope==expected.scope && s->ops.resume==expected.resume &&
-  s->ops.prepare==expected.prepare && s->ops.stop==expected.stop && s->ops.returned==window_sd_return &&
-  !fes_nano_sd_returned(s,binding->owner,returned,configuration.source_release_generation);
+  s->ops.prepare==expected.prepare && s->ops.stop==expected.stop &&
+  (s->shared.valid ?
+   (configuration.source_release_generation==returned && !s->ops.returned && !s->shared.allow_during_config) :
+   (configuration.source_release_generation==returned+3 && s->grant_generation==returned &&
+    s->return_generation==returned && s->stopped_generation==configuration.source_release_generation &&
+#if !defined(FES_NANO_SD_SHARED) || !FES_NANO_SD_SHARED
+    s->ops.returned==window_sd_return &&
+#endif
+    !fes_nano_sd_returned(s,binding->owner,returned,configuration.source_release_generation)));
 #else
  (void)binding;return 0;
 #endif

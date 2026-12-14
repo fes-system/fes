@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
 )
 
 // nativeKeyboardAwaitRetirement is called after quarantine while the actual

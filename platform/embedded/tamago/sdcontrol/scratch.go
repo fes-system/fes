@@ -11,7 +11,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdhci"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
 )
 
 const scratchSectors = 8

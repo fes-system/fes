@@ -5,9 +5,9 @@ import (
 	"io"
 	"os"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // Hold bounded archive bytes and their parsed identity before starting HTTP.

@@ -71,7 +71,8 @@ struct Computer {
     unsigned saved_size() const {return SIGNAL(machine__DOT__save_len);}
     uint8_t saved(unsigned at) const {return SIGNAL(machine__DOT__save_ram__DOT__ram)[at];}
     uint8_t peek(uint16_t address) const {
-        return SIGNAL(machine__DOT__builtin_ram__DOT__ram_block__DOT__ram)[address & 0x3fff];
+        const auto& ram = SIGNAL(machine__DOT__builtin_ram__DOT__ram_block__DOT__ram);
+        return ram[address & (ram.size() - 1)];
     }
     uint16_t word(uint16_t address) const {
         return uint16_t(peek(address)) | uint16_t(peek(address + 1)) << 8;

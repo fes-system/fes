@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // LiveMediaCapable reports whether the session can change a mid-session .p

@@ -135,7 +135,7 @@ module fes_display_plane #(
         .first_fault_state(), .first_fault_occupancy(), .first_fault_gaps(),
         .presentation_ready(1'b1), .frame_presented(), .dma_fault(), .clk(pixel_clk), .rst(port_reset), .enable(enable && !faulted), .quiesce(quiesce),
         .raster_h(raster_h), .raster_v(raster_v),
-        .submit_valid(submit_valid), .submit_slot(submit_slot), .submit_sequence(submit_sequence),
+        .submit_valid(submit_valid), .submit_slot(submit_slot), .crop_960(1'b0), .submit_sequence(submit_sequence),
         .submit_ready(submit_ready), .displayed_sequence(displayed_sequence),
         .underflows(underflows), .quiesced(drained), .rgb(launcher_rgb), .alpha(launcher_alpha),
         .de(), .hs(), .vs(),

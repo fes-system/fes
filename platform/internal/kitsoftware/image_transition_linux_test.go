@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/appliance/software"
+	"github.com/fes-system/fes/sources/software/appliance/software"
 )
 
 // resolvedControl exercises the real factory/store resolution and manifest

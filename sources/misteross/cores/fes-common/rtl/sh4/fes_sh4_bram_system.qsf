@@ -49,6 +49,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_region.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_ta.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_frame.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_framebuffer.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_sq_stage.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_sh4_bram_system.sv
 set_global_assignment -name SDC_FILE fes_sh4_bram_system.sdc
 set_instance_assignment -name VIRTUAL_PIN ON -to *

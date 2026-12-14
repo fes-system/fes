@@ -365,9 +365,11 @@ void RejectSlotCompositionVariants() {
 	assert(!OpenCoreComposition({zx81.root},zx81.base,slots,&out).ok());
 	assert(zx81.Open(&out).ok()); // single-socket ZX81 admission is unchanged
 }
-void DeveloperVideoPartsAdmission(bool native=false,bool st=false) {
+// The shell is the CPU bus it declares: a renamed core id composes the same.
+void DeveloperVideoPartsAdmission(bool native=false,bool st=false,bool renamed=false) {
  Fixture f(true,2);
- f.base.descriptor.format=st ? 3 : 2;f.base.descriptor.core.id=st ? "fes.atari-st" : "fes.coleco";
+ f.base.descriptor.format=st ? 3 : 2;
+ f.base.descriptor.core.id=renamed ? "community.parts-shell" : st ? "fes.atari-st" : "fes.coleco";
  if(st) { f.base.descriptor.abi.id="fes.computer"; f.base.descriptor.interfaces[0]={"fes.expansion.atari-st-bus",1,0,false}; }
  const std::string video_slot=native ? "fes.fabric.video.native-pixels" : "fes.fabric.video.raster-rgb888";
  const std::string video_map=st ? "fes.atari-st-video.socket/1" : native ? "fes.coleco-native-video.socket/1" : "fes.coleco-video.socket/1";
@@ -586,6 +588,6 @@ void StaticRejectsMismatchesAndPaths() {
 }
 
 }
-int main() {StaticSharedGoldenAndRetainedFiles();StaticRejectsMismatchesAndPaths();DeveloperVideoPartsAdmission();DeveloperVideoPartsAdmission(true);DeveloperVideoPartsAdmission(false,true);NativeVideoRejectsCpuOnlyComposition();SharedGoIdentityVector();ValidAndRetained();ColecoBusAdmission();ColecoV2BusAdmission();ZX81V2BusAdmission();ColecoBoundaryPatchAdmission();RejectColecoBoundaryPatchVariants();RejectBindings();RejectBytesAndPaths();
+int main() {StaticSharedGoldenAndRetainedFiles();StaticRejectsMismatchesAndPaths();DeveloperVideoPartsAdmission();DeveloperVideoPartsAdmission(true);DeveloperVideoPartsAdmission(false,true);DeveloperVideoPartsAdmission(false,false,true);DeveloperVideoPartsAdmission(false,true,true);NativeVideoRejectsCpuOnlyComposition();SharedGoIdentityVector();ValidAndRetained();ColecoBusAdmission();ColecoV2BusAdmission();ZX81V2BusAdmission();ColecoBoundaryPatchAdmission();RejectColecoBoundaryPatchVariants();RejectBindings();RejectBytesAndPaths();
 	SlotIdentityVector();SlotCompositionAdmission();RejectSlotCompositionVariants();
 	puts("core_composition_test: static persona, single-socket and multi-slot admission passed");}

@@ -1,7 +1,7 @@
 // Package zx81keys maps FogCast keyboard codes onto the ZX81 8×5 matrix.
 package zx81keys
 
-import "github.com/DeanoC/FogCast/remoteinput"
+import "github.com/fes-system/fes/sources/software/remoteinput"
 
 // Neutral is eight ULA rows with every key up (active-low 0x1f).
 const Neutral uint64 = 0xffffffffff

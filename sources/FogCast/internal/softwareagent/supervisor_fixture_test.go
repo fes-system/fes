@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/kitlease"
-	contract "github.com/DeanoC/FogCast/kitlease"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	contract "github.com/fes-system/fes/sources/software/kitlease"
 )
 
 // TestSupervisorFixture is a subprocess seam for the platform supervisor tests.

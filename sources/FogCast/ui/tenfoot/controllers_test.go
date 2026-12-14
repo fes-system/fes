@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/remoteinput"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/inputmap"
+	"github.com/fes-system/fes/sources/software/remoteinput"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/inputmap"
 )
 
 const testPadGUID = "030000005e0400008e02000014010000"

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/remoteinput"
-	"github.com/DeanoC/FogCast/ui/gfx"
+	"github.com/fes-system/fes/sources/software/remoteinput"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 func TestSDLPadFamilyAndBusFromGUID(t *testing.T) {

@@ -4,9 +4,9 @@ import (
 	"context"
 	"strings"
 
-	"github.com/DeanoC/FogCast/internal/discovery"
-	"github.com/DeanoC/FogCast/internal/meshcontent"
-	"github.com/DeanoC/FogCast/internal/meshplace"
+	"github.com/fes-system/fes/sources/software/internal/discovery"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/internal/meshplace"
 )
 
 // Placement blocks are why a row that asked Place is not Ready.

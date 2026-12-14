@@ -5,16 +5,18 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/bridge"
-	"github.com/DeanoC/FogCast/internal/hidkeys"
-	"github.com/DeanoC/FogCast/internal/kitlease"
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/internal/zx81keys"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/bridge"
+	"github.com/fes-system/fes/sources/software/internal/hidkeys"
+	"github.com/fes-system/fes/sources/software/internal/joymatrix"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/zx81keys"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 type v2MatrixFixture struct {
@@ -67,7 +69,7 @@ func newV2MatrixFixture(t *testing.T, packageID string) *v2MatrixFixture {
 		return validate(ctx)
 	})
 	f.c.ObserveCore(func(context.Context) (CoreObservation, error) {
-		return CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", RuntimeInstance: f.req.RuntimeInstance, PackageID: f.req.PackageID, Generation: f.req.CoreGeneration}, nil
+		return CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, RuntimeInstance: f.req.RuntimeInstance, PackageID: f.req.PackageID, Generation: f.req.CoreGeneration}, nil
 	})
 	return f
 }
@@ -289,7 +291,7 @@ func TestLocalV2MatrixConcurrentQueueAdmissionOnlyOnce(t *testing.T) {
 
 func TestMatrixLocalQueuedTransitionFencesBeforeWrite(t *testing.T) {
 	f := newV2MatrixFixture(t, strings.Repeat("b", 64))
-	obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", RuntimeInstance: f.req.RuntimeInstance, PackageID: f.req.PackageID, Generation: f.req.CoreGeneration}
+	obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, RuntimeInstance: f.req.RuntimeInstance, PackageID: f.req.PackageID, Generation: f.req.CoreGeneration}
 	if err := f.c.ports.setObservationContext(context.Background(), obs); err != nil {
 		t.Fatal(err)
 	}
@@ -297,21 +299,16 @@ func TestMatrixLocalQueuedTransitionFencesBeforeWrite(t *testing.T) {
 	sink.mu.Lock()
 	code, _ := hidkeys.Code(4)
 	frame := protocol.InputFrame{Device: uint8(remoteinput.DeviceKeyboard), Kind: uint8(remoteinput.KindKey), Action: uint8(remoteinput.ActionPress), Code: uint16(code)}
+	locked := make(chan struct{})
+	var lockedOnce sync.Once
+	f.c.onLocalLifecycleLocked = func() { lockedOnce.Do(func() { close(locked) }) }
 	result := make(chan error, 1)
 	go func() { result <- f.c.deliverLocal(context.Background(), frame) }()
-	deadline := time.After(time.Second)
-	for {
-		if !f.c.lifecycle.TryLock() {
-			break
-		}
-		f.c.lifecycle.Unlock()
-		select {
-		case <-deadline:
-			sink.mu.Unlock()
-			t.Fatal("local frame did not acquire lifecycle")
-		default:
-			time.Sleep(time.Millisecond)
-		}
+	select {
+	case <-locked:
+	case err := <-result:
+		sink.mu.Unlock()
+		t.Fatalf("local frame returned before acquiring lifecycle: %v", err)
 	}
 	finish := f.c.beginLifecycleTransition()
 	sink.mu.Unlock()

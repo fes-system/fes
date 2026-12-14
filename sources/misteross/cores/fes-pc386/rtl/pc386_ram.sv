@@ -6,7 +6,8 @@
 module pc386_ram #(
     parameter integer WIDTH = 32,
     parameter integer DEPTH = 256,
-    parameter integer BYTES = 1
+    parameter integer BYTES = 1,
+    parameter integer MLAB = 0
 ) (
     input wire clk,
     input wire write,
@@ -18,19 +19,35 @@ module pc386_ram #(
     output reg [WIDTH-1:0] rdata
 );
     localparam integer LANE = WIDTH / BYTES;
-    (* ramstyle = "M10K" *) reg [WIDTH-1:0] memory [0:DEPTH-1];
-    integer lane;
-    always @(posedge clk) begin
-        if (write)
-            for (lane = 0; lane < BYTES; lane = lane + 1)
-                if (wbyteenable[lane]) memory[waddress][lane * LANE +: LANE] <= wdata[lane * LANE +: LANE];
-        if (read) rdata <= memory[raddress];
+    generate
+        if (MLAB != 0) begin : g_mlab
+            (* ramstyle = "MLAB, no_rw_check" *) reg [WIDTH-1:0] memory [0:DEPTH-1];
+            integer lane;
+            always @(posedge clk) begin
+                if (write)
+                    for (lane = 0; lane < BYTES; lane = lane + 1)
+                        if (wbyteenable[lane]) memory[waddress][lane * LANE +: LANE] <= wdata[lane * LANE +: LANE];
+                if (read) rdata <= memory[raddress];
 `ifdef PC386_RAM_COLLISION
-        // M10K leaves a read of the word being written undefined; the device
-        // checks poison it so that a design using one fails.
-        if (read && write && raddress == waddress) rdata <= ~memory[raddress];
+                if (read && write && raddress == waddress) rdata <= ~memory[raddress];
 `endif
-    end
+            end
+        end else begin : g_m10k
+            (* ramstyle = "M10K" *) reg [WIDTH-1:0] memory [0:DEPTH-1];
+            integer lane;
+            always @(posedge clk) begin
+                if (write)
+                    for (lane = 0; lane < BYTES; lane = lane + 1)
+                        if (wbyteenable[lane]) memory[waddress][lane * LANE +: LANE] <= wdata[lane * LANE +: LANE];
+                if (read) rdata <= memory[raddress];
+`ifdef PC386_RAM_COLLISION
+                // M10K leaves a read of the word being written undefined; the device
+                // checks poison it so that a design using one fails.
+                if (read && write && raddress == waddress) rdata <= ~memory[raddress];
+`endif
+            end
+        end
+    endgenerate
     initial if (WIDTH % BYTES != 0) $error("pc386_ram: WIDTH must divide into BYTES lanes");
 endmodule
 
@@ -55,7 +72,8 @@ endmodule
 // Show-ahead FIFO: dout is the head whenever !empty; pop takes it.
 module pc386_fifo #(
     parameter integer WIDTH = 8,
-    parameter integer DEPTH = 16
+    parameter integer DEPTH = 16,
+    parameter integer MLAB = 0
 ) (
     input wire clk, reset,
     input wire push,
@@ -72,7 +90,7 @@ module pc386_fifo #(
     reg head_valid;
     wire take = !head_valid || pop;
     wire fetch = take && stored != 0;
-    pc386_ram #(.WIDTH(WIDTH), .DEPTH(DEPTH)) storage (
+    pc386_ram #(.WIDTH(WIDTH), .DEPTH(DEPTH), .MLAB(MLAB)) storage (
         .clk(clk), .write(push), .waddress(write_pointer), .wdata(din), .wbyteenable(1'b1),
         .read(fetch), .raddress(read_pointer), .rdata(dout)
     );

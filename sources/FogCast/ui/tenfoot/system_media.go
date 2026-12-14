@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/storage"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/storage"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func mediaCapabilityLabel(cap protocol.CoreMediaCapability) string {

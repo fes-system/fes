@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
 )
 
 // reportLease binds an exclusive synchronous typed report driver to its lease.

@@ -268,7 +268,10 @@ Error OpenPartsComposition(const std::vector<std::string>& roots,
 	const OpenedCorePackage& base, const CoreCompositionRequest& request,
 	OpenedCoreComposition* output) {
 	const auto& descriptor = base.descriptor;
-	const bool st = descriptor.format == 3 && descriptor.core.id == "fes.atari-st";
+	// The shell is picked by the CPU bus it declares, never by its core id.
+	bool st = false;
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == kAtariStExpansionBusID) st = descriptor.format == 3;
 	bool video = false, native_pixels = false, cpu = false;
 	unsigned video_count = 0, cpu_count = 0;
 	for (const auto& interface : descriptor.interfaces) {

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 func (a *App) drainResults() {

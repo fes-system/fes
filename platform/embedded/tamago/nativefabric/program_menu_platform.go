@@ -8,7 +8,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/tenfoot"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 // ProgramMenuPlatform presents the actual software device's completed frame.
@@ -77,6 +77,11 @@ func (p *ProgramMenuPlatform) Present(ctx context.Context, snapshot tenfoot.Snap
 	}
 	if err := p.inner.Present(ctx, snapshot); err != nil {
 		return p.service.Retire(err)
+	}
+	if view := p.service.Status(); view.State == ProgramRunning {
+		if err := p.service.PresentOverlay(ctx, p.framebuffer()); err != nil {
+			return p.service.Retire(err)
+		}
 	}
 	var serviceInput func(context.Context) error
 	if input, ok := p.inner.(interface{ serviceMenuInput(context.Context) error }); ok {

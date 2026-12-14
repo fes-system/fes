@@ -485,6 +485,7 @@ def _manifest(
         "abi": {"id": "fes.simple-computer", "major": 1, "minor": 0},
         "interfaces": [
             {"id": "fes.keyboard", "major": 1, "minor": 0, "required": True},
+            {"id": "fes.joystick.keyboard-matrix", "major": 1, "minor": 0, "required": False},
             {"id": "fes.video.fixed-720p60", "major": 1, "minor": 0, "required": True},
             {"id": "fes.audio.pcm-s16-stereo-48k", "major": 1, "minor": 0, "required": True},
         ],

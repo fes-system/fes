@@ -75,6 +75,9 @@ void kernel_case(Oracle &ref,Memory &bus,const KernelCase &k) {
     }
     m.state(ref.get_state());
     check(m.written.empty() && m.mem.ports.empty(),"far jump/segment load wrote memory or used I/O");
+    // What the program left in memory, then DDR after a flush, before Bochs
+    // runs the instruction the RTL stopped at.
+    m.memory_matches(__func__,bus.ram.data(),setup);
     if (k.fault || k.addr32) {
         check(m.cpu.pc==bios+operator_ip,"kernel side exit changed IP");
         auto step=ref.step();

@@ -6,6 +6,7 @@
 #include "libmister-runtime/runtime.h"
 #include "native/core_driver.hpp"
 #include "native/keyboard_events.hpp"
+#include "native/menu_display_channel.hpp"
 
 #include <cstdint>
 #include <ctime>
@@ -19,7 +20,7 @@ class Clock;
 class Mmio;
 class ComputerMediaSnapshot;
 
-enum class FesGpTransport { de10_gp, de25_computer };
+enum class FesGpTransport { de10_gp, de25_computer, de25_pr_bridge };
 
 // A kit whose clock never synced counts from 1970. Any kit time before
 // 2026-01-01 is taken as unsynced, and the clock then starts at noon that
@@ -45,11 +46,11 @@ struct MediaStreamInfo {
 	std::uint16_t chunk_bytes = 0;
 };
 
-class FesGp final {
+class FesGp final : public MenuDisplayChannel {
 public:
 	FesGp(Mmio&, Clock&, FesGpTransport = FesGpTransport::de10_gp);
 	void BeginSession();
-	bool Poisoned();
+	bool Poisoned() override;
  Error WaitVideoReady(std::uint64_t deadline);
 	// Sample a stable ACK, align the host toggle to it, and drop poison.
 	// Does not issue a command. Failure leaves the mailbox poisoned.
@@ -62,7 +63,9 @@ public:
 	Error WaitUntilMs(std::uint64_t absolute_ms, std::uint64_t absolute_deadline_ms);
 	Error Exchange(std::uint8_t opcode, std::uint8_t index,
 		std::uint16_t argument, std::uint64_t absolute_deadline_ms,
-		std::uint16_t* response);
+		std::uint16_t* response) override;
+	// Realign, then re-identify the same core.
+	Error Recover(const CoreDescriptor&, std::uint64_t absolute_deadline_ms) override;
 	Error Identify(const CoreDescriptor&, std::uint64_t absolute_deadline_ms,
 		bool* safe_to_quiesce = nullptr, std::uint32_t* observed_capabilities = nullptr);
 
@@ -71,6 +74,8 @@ private:
 	Error ReadSettledResponse(bool acknowledged, std::uint64_t deadline,
 		std::uint32_t* response);
 	Error ExchangeDe25(std::uint32_t fields, std::uint64_t deadline,
+		std::uint16_t* response);
+	Error ExchangeDe25PrBridge(std::uint32_t fields, std::uint64_t deadline,
 		std::uint16_t* response);
 	Mmio& mmio_;
 	Clock& clock_;

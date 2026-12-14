@@ -1,8 +1,8 @@
 package pack_test
 
 import (
-	"github.com/DeanoC/mister-packages/internal/emitcpp"
-	"github.com/DeanoC/mister-packages/internal/pack"
+	"github.com/fes-system/fes/sources/contracts/internal/emitcpp"
+	"github.com/fes-system/fes/sources/contracts/internal/pack"
 	"strings"
 	"testing"
 )

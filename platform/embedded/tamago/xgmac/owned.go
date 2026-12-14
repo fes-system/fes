@@ -4,8 +4,8 @@ package xgmac
 import (
 	"context"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/maccontrol"
-	"github.com/DeanoC/fes/platform/embedded/tamago/network"
+	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/network"
 )
 
 // OpenControlled joins initial device startup to this boot's private firmware

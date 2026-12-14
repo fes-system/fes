@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: MIT
-// Protected interrupt/trap entry and IRET, including the 386-format ring-0 stack.
+// Protected interrupt/trap entry, IRET and far CALL through a 386 call gate,
+// including the 386-format ring-0 stack.
 // The processor holds the architectural inputs stable until done and
 // commits the returned CS, EIP, ESP and flags together.
 module pcp5_gate32 (
     input logic clk, reset, start, iret, iret_wide,
+    // A far CALL whose selector named a system descriptor. The caller has
+    // already read it; eip is the return offset.
+    input logic call_gate,
+    input logic [63:0] call_descriptor,
+    input logic [15:0] call_selector,
     output logic ready, done, fault, unsupported,
     input logic [7:0] vector,
     input logic software, external_event, fault_event, push_error,
@@ -36,7 +42,7 @@ module pcp5_gate32 (
         WAIT_CS_RAW, WAIT_CS, PUSH_FRAME, POP_FRAME, RETURN_CHECK, TSS_ESP, TSS_SS, CHECK_SS, WAIT_SS
     } phase_t;
     phase_t phase;
-    logic returning, wide_frame, trap_gate, extended_error;
+    logic returning, wide_frame, trap_gate, extended_error, calling;
     logic [31:0] gate_low, gate_high, target_ip, popped_flags;
     logic [15:0] target_selector;
     logic [2:0] slot;
@@ -63,7 +69,11 @@ module pcp5_gate32 (
                          (frame_last <= {1'b0,frame_limit} && frame_last <= {1'b0,stack_max});
     wire stack_transfer = (phase == PUSH_FRAME || phase == POP_FRAME) && stack_allowed;
     wire descriptor_selected = phase == WAIT_CS_RAW || phase == WAIT_CS || phase == WAIT_SS;
-    wire [2:0] frame_field = new_stack_write ? slot - 3'd2 : slot;
+    // A call gate frame has no EFLAGS slot: SS, ESP, CS, EIP on a new
+    // stack, or CS, EIP on the caller's stack.
+    wire [2:0] frame_field = new_stack_write ? (calling && slot >= 3'd2 ? slot - 3'd1 : slot - 3'd2) :
+                             calling ? slot + 3'd1 : slot;
+    wire [31:0] call_error = {16'd0,call_selector[15:2],2'b00};
     // Check and issue each slot from the registered cursor. On an outer IRET,
     // read SS one slot beyond saved ESP, then step back after the selector read.
     wire [31:0] sp_delta = returning && !return_ss_word ? (wide_frame ? 32'd4 : 32'd2) :
@@ -149,14 +159,35 @@ module pcp5_gate32 (
                 fault <= 0;
                 unsupported <= 0;
                 slot <= 0;
-                if (iret && eflags[14]) finish_unsupported(); // hardware task return
+                calling <= call_gate && !iret;
+                if (call_gate && !iret) begin
+                    gate_low <= call_descriptor[31:0];
+                    gate_high <= call_descriptor[63:32];
+                    phase <= GATE_CHECK;
+                end
+                else if (iret && eflags[14]) finish_unsupported(); // hardware task return
                 else if (iret) phase <= POP_FRAME;
                 else if ((gate_index | 16'h0007) > idtr_limit) finish_fault(13,idt_error);
                 else phase <= IDT_LOW;
             end
             IDT_LOW: if (mem_ready) begin gate_low <= mem_rdata; phase <= IDT_HIGH; end
             IDT_HIGH: if (mem_ready) begin gate_high <= mem_rdata; phase <= GATE_CHECK; end
-            GATE_CHECK: begin
+            GATE_CHECK: if (calling) begin
+                // Only the zero-parameter 386 call gate is implemented. CALLs
+                // to task gates, TSS descriptors or 286 gates stay at the CALL.
+                if (gate_type[4:0] != 5'h0c) finish_unsupported();
+                else if (gate_type[6:5] < cpl || gate_type[6:5] < call_selector[1:0]) finish_fault(13,call_error);
+                else if (!gate_type[7]) finish_fault(11,call_error);
+                else if (gate_high[4:0] != 0) finish_unsupported(); // parameter copy
+                else begin
+                    target_selector <= gate_low[31:16];
+                    wide_frame <= 1;
+                    target_ip <= {gate_high[31:16],gate_low[15:0]};
+                    trap_gate <= 1;
+                    extended_error <= 0;
+                    phase <= READ_CS_RAW;
+                end
+            end else begin
                 if (!gate_system || (software && cpl > gate_type[6:5])) finish_fault(13,idt_error);
                 else if (!gate_type[7]) finish_fault(11,idt_error);
                 else if (!idt_supported) finish_unsupported(); // task gate
@@ -264,7 +295,7 @@ module pcp5_gate32 (
                 else if (mem_ready) begin
                     if (frame_field == (extended_error ? 3 : 2)) begin
                         next_esp <= frame_big ? frame_sp : {esp[31:16],frame_sp[15:0]};
-                        next_flags <= eflags & ~(trap_gate ? 32'h0003_4100 : 32'h0003_4300);
+                        next_flags <= calling ? eflags : eflags & ~(trap_gate ? 32'h0003_4100 : 32'h0003_4300);
                         done <= 1;
                         phase <= IDLE;
                     end else begin

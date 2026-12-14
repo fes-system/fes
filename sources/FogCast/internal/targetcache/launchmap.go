@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/DeanoC/FogCast/internal/atomicwrite"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/atomicwrite"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (

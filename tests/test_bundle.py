@@ -72,9 +72,9 @@ class BundleTest(unittest.TestCase):
     def test_de25_pc386_build_prepares_firmware_and_propagates_gpu_router(self):
         module = self.module()
         recipe = module.recipe_for("fes.pc386", board="de25-nano")
-        self.assertEqual(module._de25_gpu_router({"FES_GPU_ROUTER": "CUDA"}, recipe), "CUDA")
+        self.assertEqual(module._yosys_quartus_gpu_router({"FES_GPU_ROUTER": "CUDA"}, recipe), "CUDA")
         with self.assertRaisesRegex(ValueError, "HIP or CUDA"):
-            module._de25_gpu_router({"FES_GPU_ROUTER": "ROCM"}, recipe)
+            module._yosys_quartus_gpu_router({"FES_GPU_ROUTER": "ROCM"}, recipe)
         cuda_env = {"FES_GPU_ROUTER": "CUDA", "CUDA_HOME": "/opt/cuda", "PATH": "/usr/bin"}
         built_env = module.package_build_environment(cuda_env, recipe=recipe)
         self.assertEqual(built_env["CUDA_HOME"], "/opt/cuda")
@@ -110,6 +110,31 @@ class BundleTest(unittest.TestCase):
             self.assertIn("--gpu-router", canon_cmd)
             self.assertEqual(canon_cmd[canon_cmd.index("--gpu-router") + 1], "CUDA")
             self.assertIn("producer.MACHINE.authenticate", canon_cmd[2])
+
+    def test_de10_pc386_selection_and_authentication_name_the_same_router(self):
+        """A CUDA-only host selects and authenticates DE10 pc386 with CUDA (no silent HIP default)."""
+        module = self.module()
+        recipe = module.recipe_for("fes.pc386")
+        cuda_env = {"FES_GPU_ROUTER": "CUDA", "PATH": "/usr/bin"}
+        self.assertEqual(module._yosys_quartus_gpu_router(cuda_env, recipe), "CUDA")
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            for selection_only in (True, False):
+                payload = json.dumps({
+                    "format": 2, "identities": {"yosys": "selection-only"},
+                    "parameters": {"selection_only": selection_only},
+                    "repository": "https://github.com/fes-system/fes.git", "revision": "c" * 40,
+                    "source_inputs": {"x": "y"}, "source_path": "sources/misteross",
+                }, separators=(",", ":"), sort_keys=True).encode() + b"\n"
+                with patch.object(module, "authenticate_misteross_origin"), \
+                        patch.object(module.artifact_cache, "functional_key", return_value="k"), \
+                        patch.object(module, "_bounded_pc386_canonical", return_value=payload) as bounded, \
+                        patch.object(module.subprocess, "check_output", return_value=payload) as check:
+                    module.canonical_package_record(source, env=cuda_env, recipe=recipe,
+                                                    selection_only=selection_only)
+                command = (check if selection_only else bounded).call_args.args[0]
+                self.assertEqual(command[command.index("--gpu-router") + 1], "CUDA")
+                self.assertIn('options["gpu_router"] = sys.argv[sys.argv.index("--gpu-router") + 1]', command[2])
 
     def test_de25_pc386_canonical_execution_uses_quartus_only_paths(self):
         module = self.module()

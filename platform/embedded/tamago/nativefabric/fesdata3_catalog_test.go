@@ -1,0 +1,700 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package nativefabric
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"testing/fstest"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/ext4"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
+	"github.com/fes-system/fes/platform/embedded/tamago/storagepolicy"
+	"github.com/fes-system/fes/sources/software/hostclient"
+)
+
+type testIdentityDevice struct {
+	block.Device
+	id sdhci.Identity
+}
+
+func (d testIdentityDevice) Identity() sdhci.Identity { return d.id }
+
+type fesData3Lease struct{ receipt sdcontrol.Receipt }
+
+func (l *fesData3Lease) LastReceipt() (sdcontrol.Receipt, bool) { return l.receipt, true }
+func (l *fesData3Lease) Quiesce() error                         { return nil }
+func (l *fesData3Lease) Resume() error                          { return nil }
+
+func TestReadFESData3CoreLibraryMergesAndDeduplicates(t *testing.T) {
+	ctx := context.Background()
+	newProgramMenuFixtureContext(t, ctx, "", func(f *programMenuFixture) {
+		payload := launcherStaging(t, f)
+		for name, data := range payload {
+			f.r.f.files.files[name] = &fstest.MapFile{Data: data}
+		}
+
+		// 1. Absent FESDATA3 manifest is a clean no-op.
+		baseStartup, err := ReadProgramStartup(ctx, f.r.f.store, true, true)
+		if err != nil {
+			t.Fatalf("ReadProgramStartup without fesdata3: %v", err)
+		}
+
+		// 2. Add a valid format-2 DE25 standard core package (fes.zx81), a format-3
+		// firmware-upload core (fes.c64) whose archive exists but lacks firmware sources,
+		// a non-playable menu core (fes.menu), and a missing-archive selection.
+		loader, err := f.r.f.loader.WithDE25StandardCores()
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec, ok := runtimeadmission.FindDE25StandardCore("fes.zx81")
+		if !ok {
+			t.Fatal("missing fes.zx81 spec")
+		}
+		req, files, _, _ := standardPackageFixture(t, loader, spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+		f.r.f.files.files[FESData3MountPrefix+"/core-library/archives/"+req.PackageID+".fcore"] = &fstest.MapFile{Data: files[req.Path]}
+
+		c64Spec, ok := runtimeadmission.FindDE25StandardCore("fes.c64")
+		if !ok {
+			t.Fatal("missing fes.c64 spec")
+		}
+		c64Req, c64Files, _, _ := standardPackageFixture(t, loader, c64Spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+		f.r.f.files.files[FESData3MountPrefix+"/core-library/archives/"+c64Req.PackageID+".fcore"] = &fstest.MapFile{Data: c64Files[c64Req.Path]}
+
+		missingPkg := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		menuPkg := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		f.r.f.files.files[FESData3MountPrefix+"/core-library/archives/"+menuPkg+".fcore"] = &fstest.MapFile{Data: []byte("menu")}
+
+		manifest, _ := json.Marshal(map[string]any{
+			"version": 1,
+			"selections": []map[string]string{
+				{"core_id": "fes.menu", "package_id": menuPkg},
+				{"core_id": "fes.ramtest", "package_id": missingPkg},
+				{"core_id": "fes.c64", "package_id": c64Req.PackageID},
+				{"core_id": "fes.zx81", "package_id": req.PackageID},
+			},
+		})
+		f.r.f.files.files[FESData3CoreLibrarySelections] = &fstest.MapFile{Data: manifest}
+
+		startup, err := ReadProgramStartup(ctx, f.r.f.store, true, true)
+		if err != nil {
+			t.Fatalf("ReadProgramStartup with fesdata3: %v", err)
+		}
+		if len(startup.Entries) != len(baseStartup.Entries)+1 {
+			t.Fatalf("entries len=%d, want %d: %+v", len(startup.Entries), len(baseStartup.Entries)+1, startup.Entries)
+		}
+		got := startup.Entries[len(startup.Entries)-1]
+		wantPath := FESData3MountPrefix + "/core-library/archives/" + req.PackageID + ".fcore"
+		if got.ID != "zx81" || got.Title != "ZX81" || got.Request.PackageID != req.PackageID || got.Request.Path != wantPath {
+			t.Fatalf("unexpected merged FESDATA3 entry: %+v", got)
+		}
+
+		// Verify duplicate ID/PackageID is skipped when already present in initial entries.
+		again, err := ReadFESData3CoreLibrary(ctx, f.r.f.store, startup.Entries)
+		if err != nil {
+			t.Fatalf("ReadFESData3CoreLibrary dedup: %v", err)
+		}
+		if len(again) != len(startup.Entries) {
+			t.Fatalf("expected deduplication, got len=%d want %d", len(again), len(startup.Entries))
+		}
+	})
+}
+
+func TestEndToEndFESData3Ext4RetainViaStoragePolicy(t *testing.T) {
+	mformat, err1 := exec.LookPath("mformat")
+	mmd, err2 := exec.LookPath("mmd")
+	mcopy, err3 := exec.LookPath("mcopy")
+	if err1 != nil || err2 != nil || err3 != nil {
+		t.Skip("mtools (mformat/mmd/mcopy) not installed")
+	}
+	var mke2fs string
+	if p, err := exec.LookPath("mke2fs"); err == nil {
+		mke2fs = p
+	} else if _, err := os.Stat("/usr/sbin/mke2fs"); err == nil {
+		mke2fs = "/usr/sbin/mke2fs"
+	} else {
+		t.Skip("mke2fs not installed")
+	}
+
+	ctx := context.Background()
+	f := newProgramMenuFixtureContext(t, ctx, "")
+	loader, err := f.r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, ok := runtimeadmission.FindDE25StandardCore("fes.zx81")
+	if !ok {
+		t.Fatal("missing fes.zx81 spec")
+	}
+	req, files, _, _ := standardPackageFixture(t, loader, spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+
+	// 1. Build a real mke2fs 4K-block ext4 image labeled FESDATA3 containing core-library.
+	ext4Src := t.TempDir()
+	archRel := filepath.Join("core-library", "archives", req.PackageID+".fcore")
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(ext4Src, archRel)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ext4Src, archRel), files[req.Path], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	selBytes, _ := json.Marshal(map[string]any{
+		"version": 1,
+		"selections": []map[string]string{
+			{"core_id": "fes.zx81", "package_id": req.PackageID},
+		},
+	})
+	if err := os.WriteFile(filepath.Join(ext4Src, "core-library", "selections.json"), selBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tmpDir := t.TempDir()
+	p3Path := filepath.Join(tmpDir, "p3.ext4")
+	pf, err := os.OpenFile(p3Path, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = pf.Truncate(16 << 20)
+	_ = pf.Close()
+	if out, err := exec.Command(mke2fs, "-t", "ext4", "-F", "-m", "0", "-L", "FESDATA3", "-O", "^orphan_file", "-b", "4096", "-d", ext4Src, p3Path).CombinedOutput(); err != nil {
+		t.Fatalf("mke2fs failed: %v\n%s", err, string(out))
+	}
+	p3Bytes, err := os.ReadFile(p3Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Build a dual-boot MBR disk image: p1 FAT32 (66600 sectors) + p3 FESDATA3 ext4.
+	const p1Start = uint32(2048)
+	const p1Count = uint32(66600)
+	p3Start := p1Start + p1Count
+	p3Count := uint32(len(p3Bytes) / block.SectorSize)
+	totalSectors := uint64(p3Start + p3Count)
+	diskPath := filepath.Join(tmpDir, "disk.img")
+	df, err := os.OpenFile(diskPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := df.Truncate(int64(totalSectors) * block.SectorSize); err != nil {
+		_ = df.Close()
+		t.Fatal(err)
+	}
+	var mbr [512]byte
+	mbr[446+4] = 0x0c
+	binary.LittleEndian.PutUint32(mbr[446+8:446+12], p1Start)
+	binary.LittleEndian.PutUint32(mbr[446+12:446+16], p1Count)
+	mbr[462+4] = 0x83
+	binary.LittleEndian.PutUint32(mbr[462+8:462+12], p3Start)
+	binary.LittleEndian.PutUint32(mbr[462+12:462+16], p3Count)
+	mbr[510], mbr[511] = 0x55, 0xAA
+	if _, err := df.WriteAt(mbr[:], 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := df.WriteAt(p3Bytes, int64(p3Start)*block.SectorSize); err != nil {
+		t.Fatal(err)
+	}
+	_ = df.Close()
+
+	p1ImgSpec := fmt.Sprintf("%s@@%d", diskPath, uint64(p1Start)*block.SectorSize)
+	if out, err := exec.Command(mformat, "-i", p1ImgSpec, "-F", "-T", fmt.Sprintf("%d", p1Count), "-v", "FESBOOT", "::").CombinedOutput(); err != nil {
+		t.Fatalf("mformat failed: %v\n%s", err, string(out))
+	}
+	if out, err := exec.Command(mmd, "-i", p1ImgSpec, "::/FES").CombinedOutput(); err != nil {
+		t.Fatalf("mmd failed: %v\n%s", err, string(out))
+	}
+	seedFile := func(dosPath string, data []byte) {
+		p := filepath.Join(tmpDir, filepath.Base(dosPath))
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(mcopy, "-i", p1ImgSpec, p, "::/"+dosPath).CombinedOutput(); err != nil {
+			t.Fatalf("mcopy %s failed: %v\n%s", dosPath, err, string(out))
+		}
+	}
+	seedFile("u-boot.itb", []byte("selector-fit"))
+	seedFile("FES/UPLOAD.BIN", []byte("tamago-fit"))
+	seedFile("FES/CORESEL.JSN", []byte("{\"format\":1,\"programs\":[],\"scope\":\"nano-program-selection-v1\"}\n"))
+	seedFile("FES/UI.JSON", []byte("{\"entries\":[],\"format\":1,\"scope\":\"nano-tenfoot-catalog-v1\"}\n"))
+	prefs := bytes.Repeat([]byte(" "), packagestore.MaxPreferencesBytes)
+	copy(prefs, "{}\n")
+	seedFile("FES/PREFS.JSON", prefs)
+
+	bf, err := block.OpenFile(diskPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bf.Close()
+
+	id := sdhci.Identity{Sectors: bf.SectorCount()}
+	id.CID[0] = 0x1b
+	media := testIdentityDevice{Device: bf, id: id}
+	vol, err := storagepolicy.MountAppliance(ctx, media, storagepolicy.DualBootAppliancePolicy())
+	if err != nil {
+		t.Fatalf("MountAppliance: %v", err)
+	}
+	ext4Vol, err := ext4.MountPartitionByLabel(bf, "FESDATA3", ext4.Options{})
+	if err != nil {
+		t.Fatalf("MountPartitionByLabel(FESDATA3): %v", err)
+	}
+	if err := vol.AttachReadOnlyMount(FESData3MountPrefix, ext4Vol); err != nil {
+		t.Fatalf("AttachReadOnlyMount: %v", err)
+	}
+
+	lease := &fesData3Lease{receipt: sdcontrol.Receipt{Owner: 1, Generation: 1, Active: true, Prepared: true}}
+	store, err := packagestore.New(vol, lease)
+	if err != nil {
+		t.Fatalf("packagestore.New: %v", err)
+	}
+
+	startup, err := ReadProgramStartup(ctx, store, true, false)
+	if err != nil {
+		t.Fatalf("ReadProgramStartup over dual-partition disk: %v", err)
+	}
+	if len(startup.Entries) != 1 || startup.Entries[0].ID != "zx81" {
+		t.Fatalf("expected 1 zx81 entry from FESDATA3 ext4, got %+v", startup.Entries)
+	}
+
+	// Retain, preflight, launch to ProgramRunning, and return cleanly to ProgramReady
+	// using the discovered FESDATA3 request (no pre-generated shell metadata file).
+	sel, err := store.Retain(ctx, startup.Entries[0].Request)
+	if err != nil {
+		t.Fatalf("store.Retain from FESDATA3 ext4: %v", err)
+	}
+	if sel.Archive().Inspection().PackageID != req.PackageID {
+		t.Fatalf("Retain PackageID = %s, want %s", sel.Archive().Inspection().PackageID, req.PackageID)
+	}
+	if len(sel.Metadata()) != 0 {
+		t.Fatalf("expected empty Metadata on raw FESDATA3 archive selection, got %d bytes", len(sel.Metadata()))
+	}
+
+	plan, err := loader.Preflight(sel)
+	if err != nil {
+		t.Fatalf("loader.Preflight(FESDATA3 selection) failed: %v", err)
+	}
+	if plan.Identity().CoreID != "fes.zx81" {
+		t.Fatalf("Preflight CoreID = %s, want fes.zx81", plan.Identity().CoreID)
+	}
+
+	// Drive full ProgramService.Launch -> ProgramRunning -> Return on mock standard port.
+	f2 := newProgramMenuFixtureContext(t, ctx, "", func(f2 *programMenuFixture) {
+		var err error
+		f2.r.f.loader, err = f2.r.f.loader.WithDE25StandardCores()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f2.cpu.configuration.sharedShell = true
+		f2.r.f.files.files[startup.Entries[0].Request.Path] = &fstest.MapFile{
+			Data: files[req.Path],
+		}
+	})
+	minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.zx81")
+	f2.r.f.cpu.port = newStandardMockPort(f2.r.f.cpu.computerCPU, minor, caps, "0123456789abcdef0123456789abcdef", 0)
+	svc := f2.s
+	if svc.Status().State != ProgramReady {
+		t.Fatalf("expected ProgramReady, got %s", svc.Status().State)
+	}
+	sess, err := svc.Launch(ctx, svc.Status().Generation, startup.Entries[0].Request)
+	if err != nil {
+		t.Fatalf("ProgramService.Launch(FESDATA3 entry) failed: %v", err)
+	}
+	if st := svc.Status(); st.State != ProgramRunning || st.Identity.CoreID != "fes.zx81" {
+		t.Fatalf("post-launch status = %+v, want ProgramRunning fes.zx81", st)
+	}
+	if _, err := svc.Return(ctx, sess); err != nil {
+		t.Fatalf("ProgramService.Return failed: %v", err)
+	}
+	if st := svc.Status(); st.State != ProgramReady {
+		t.Fatalf("post-return status = %s, want ProgramReady", st.State)
+	}
+	if _, err := fs.ReadFile(vol, "fesdata3/core-library/selections.json"); err != nil {
+		t.Fatalf("fs.ReadFile fesdata3: %v", err)
+	}
+}
+
+func TestReadFESData3GamesLibraryAndBackendPlatforms(t *testing.T) {
+	ctx := context.Background()
+	var entries []ProgramEntry
+	var wantDosSum [32]byte
+	f := newProgramMenuFixtureContext(t, ctx, "", func(f *programMenuFixture) {
+		loader, err := f.r.f.loader.WithDE25StandardCores()
+		if err != nil {
+			t.Fatal(err)
+		}
+		zxSpec, _ := runtimeadmission.FindDE25StandardCore("fes.zx81")
+		zxReq, zxFiles, _, _ := standardPackageFixture(t, loader, zxSpec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+		c64Spec, _ := runtimeadmission.FindDE25StandardCore("fes.c64")
+		c64Req, c64Files, _, _ := standardPackageFixture(t, loader, c64Spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+		pc386Spec, _ := runtimeadmission.FindDE25StandardCore("fes.pc386")
+		pc386Req, pc386Files, _, _ := standardPackageFixture(t, loader, pc386Spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+
+		for k, data := range zxFiles {
+			f.r.f.files.files[k] = &fstest.MapFile{Data: data}
+		}
+		for k, data := range c64Files {
+			f.r.f.files.files[k] = &fstest.MapFile{Data: data}
+		}
+		for k, data := range pc386Files {
+			f.r.f.files.files[k] = &fstest.MapFile{Data: data}
+		}
+
+		// Media files on FESDATA3: two ZX81 tapes that collide after slugification,
+		// one hidden file, one oversized tape, one valid C64 D64, one invalid-size D64,
+		// and one PC386 VHD in fesdata3/disk-images.
+		zxTapeA := []byte{0x01, 0x02, 0x03, 0x04}
+		zxTapeB := []byte{0x05, 0x06, 0x07, 0x08}
+		c64Disk := make([]byte, cg.FesComputerC64DiskBytes)
+		c64Disk[0] = 0x42
+		pc386Disk := make([]byte, packagestore.MinAtaDiskBytes)
+		pc386Disk[511] = 0x55
+		wantDosSum = sha256.Sum256(pc386Disk)
+
+		f.r.f.files.files[FESData3GamesRoot+"/zx81/3D_Maze!.p"] = &fstest.MapFile{Data: zxTapeA}
+		f.r.f.files.files[FESData3GamesRoot+"/zx81/3D-Maze.p"] = &fstest.MapFile{Data: zxTapeB}
+		f.r.f.files.files[FESData3GamesRoot+"/zx81/.hidden.p"] = &fstest.MapFile{Data: zxTapeA}
+		f.r.f.files.files[FESData3GamesRoot+"/zx81/too_big.p"] = &fstest.MapFile{Data: make([]byte, packagestore.MaxRetainedTapeBytes+1)}
+		f.r.f.files.files[FESData3GamesRoot+"/c64/Boulder_Dash.d64"] = &fstest.MapFile{Data: c64Disk}
+		f.r.f.files.files[FESData3GamesRoot+"/c64/bad_size.d64"] = &fstest.MapFile{Data: []byte("short")}
+		f.r.f.files.files[FESData3DiskImagesRoot+"/FreeDOS_13.vhd"] = &fstest.MapFile{Data: pc386Disk}
+
+		initial := []ProgramEntry{
+			{ID: "zx81", Title: "ZX81", System: "zx81", Request: zxReq},
+			{ID: "c64", Title: "Commodore 64", Request: c64Req},
+			{ID: "pc386", Title: "PC 386", System: "pc386", Request: pc386Req},
+		}
+		entries, err = ReadFESData3GamesLibrary(ctx, f.r.f.store, initial)
+		if err != nil {
+			t.Fatalf("ReadFESData3GamesLibrary: %v", err)
+		}
+	})
+	// Expect 3 initial + 2 zx81 + 1 c64 + 1 pc386 = 7 entries.
+	if len(entries) != 7 {
+		t.Fatalf("entries len = %d, want 7: %+v", len(entries), entries)
+	}
+	byID := map[string]ProgramEntry{}
+	for _, e := range entries {
+		byID[e.ID] = e
+	}
+	maze, ok := byID["zx81-3d-maze"]
+	if !ok || maze.Title != "3D-Maze" || maze.System != "zx81" || maze.Request.Tape.Path != FESData3GamesRoot+"/zx81/3D-Maze.p" {
+		t.Fatalf("unexpected zx81-3d-maze entry: %+v (ok=%t)", maze, ok)
+	}
+	if _, hasC64 := byID["c64-boulder-dash"]; !hasC64 || byID["c64-boulder-dash"].Request.Tape.Format != packagestore.C64DiskFormat {
+		t.Fatalf("unexpected c64 entry: %+v", byID["c64-boulder-dash"])
+	}
+	dosEntry, ok := byID["pc386-freedos-13"]
+	if !ok || dosEntry.Request.Disk.Format != packagestore.AtaDiskFormat ||
+		dosEntry.Request.Disk.SHA256 != hex.EncodeToString(wantDosSum[:]) ||
+		dosEntry.Request.Tape != (packagestore.TapeRequest{}) {
+		t.Fatalf("unexpected pc386 entry: %+v (ok=%t)", dosEntry, ok)
+	}
+
+	backend, err := NewProgramBackend(f.s, entries)
+	if err != nil {
+		t.Fatalf("NewProgramBackend: %v", err)
+	}
+	client := &http.Client{Transport: backend}
+	resp, err := client.Get("http://native.invalid/api/v1/games")
+	if err != nil {
+		t.Fatalf("GET /api/v1/games: %v", err)
+	}
+	var gamesDoc struct {
+		Games []hostclient.Game `json:"games"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&gamesDoc)
+	_ = resp.Body.Close()
+	foundMaze := false
+	for _, g := range gamesDoc.Games {
+		if g.ID == "zx81-3d-maze" && g.System == "zx81" {
+			foundMaze = true
+		}
+	}
+	if !foundMaze {
+		t.Fatalf("missing zx81-3d-maze with System=zx81 in /api/v1/games: %+v", gamesDoc.Games)
+	}
+
+	presp, err := client.Get("http://native.invalid/api/v1/platforms")
+	if err != nil {
+		t.Fatalf("GET /api/v1/platforms: %v", err)
+	}
+	var platsDoc struct {
+		Platforms []hostclient.Platform `json:"platforms"`
+	}
+	_ = json.NewDecoder(presp.Body).Decode(&platsDoc)
+	_ = presp.Body.Close()
+	if len(platsDoc.Platforms) != 3 ||
+		platsDoc.Platforms[0].ID != "c64" || platsDoc.Platforms[0].GameCount != 1 ||
+		platsDoc.Platforms[1].ID != "pc386" || platsDoc.Platforms[1].GameCount != 2 ||
+		platsDoc.Platforms[2].ID != "zx81" || platsDoc.Platforms[2].GameCount != 3 {
+		t.Fatalf("unexpected platforms response: %+v", platsDoc.Platforms)
+	}
+}
+
+func TestEndToEndFESData3WritableGamesSavesAndPreferencesWithE2fsck(t *testing.T) {
+	mformat, err1 := exec.LookPath("mformat")
+	mmd, err2 := exec.LookPath("mmd")
+	mcopy, err3 := exec.LookPath("mcopy")
+	if err1 != nil || err2 != nil || err3 != nil {
+		t.Skip("mtools (mformat/mmd/mcopy) not installed")
+	}
+	var mke2fs, e2fsck string
+	for _, p := range []string{"mke2fs", "/usr/sbin/mke2fs"} {
+		if found, err := exec.LookPath(p); err == nil {
+			mke2fs = found
+			break
+		}
+	}
+	for _, p := range []string{"e2fsck", "/usr/sbin/e2fsck"} {
+		if found, err := exec.LookPath(p); err == nil {
+			e2fsck = found
+			break
+		}
+	}
+	if mke2fs == "" || e2fsck == "" {
+		t.Skip("mke2fs/e2fsck not installed")
+	}
+
+	ctx := context.Background()
+	f := newProgramMenuFixtureContext(t, ctx, "")
+	loader, err := f.r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, ok := runtimeadmission.FindDE25StandardCore("fes.zx81")
+	if !ok {
+		t.Fatal("missing fes.zx81 spec")
+	}
+	req, files, _, _ := standardPackageFixture(t, loader, spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+
+	// Build ext4 source tree with core-library and a ZX81 user game.
+	ext4Src := t.TempDir()
+	archRel := filepath.Join("core-library", "archives", req.PackageID+".fcore")
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(ext4Src, archRel)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ext4Src, archRel), files[req.Path], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	selBytes, _ := json.Marshal(map[string]any{
+		"version":    1,
+		"selections": []map[string]string{{"core_id": "fes.zx81", "package_id": req.PackageID}},
+	})
+	if err := os.WriteFile(filepath.Join(ext4Src, "core-library", "selections.json"), selBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(ext4Src, "games", "zx81"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	zxTape := []byte{0x10, 0x20, 0x30, 0x40, 0x50}
+	if err := os.WriteFile(filepath.Join(ext4Src, "games", "zx81", "Orbiter.p"), zxTape, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tmpDir := t.TempDir()
+	p3Path := filepath.Join(tmpDir, "p3.ext4")
+	pf, err := os.OpenFile(p3Path, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = pf.Truncate(16 << 20)
+	_ = pf.Close()
+	if out, err := exec.Command(mke2fs, "-t", "ext4", "-F", "-m", "0", "-L", "FESDATA3", "-O", "^orphan_file", "-b", "4096", "-d", ext4Src, p3Path).CombinedOutput(); err != nil {
+		t.Fatalf("mke2fs failed: %v\n%s", err, string(out))
+	}
+	p3Bytes, err := os.ReadFile(p3Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const p1Start = uint32(2048)
+	const p1Count = uint32(66600)
+	p3Start := p1Start + p1Count
+	p3Count := uint32(len(p3Bytes) / block.SectorSize)
+	totalSectors := uint64(p3Start + p3Count)
+	diskPath := filepath.Join(tmpDir, "disk.img")
+	df, err := os.OpenFile(diskPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := df.Truncate(int64(totalSectors) * block.SectorSize); err != nil {
+		_ = df.Close()
+		t.Fatal(err)
+	}
+	var mbr [512]byte
+	mbr[446+4] = 0x0c
+	binary.LittleEndian.PutUint32(mbr[446+8:446+12], p1Start)
+	binary.LittleEndian.PutUint32(mbr[446+12:446+16], p1Count)
+	mbr[462+4] = 0x83
+	binary.LittleEndian.PutUint32(mbr[462+8:462+12], p3Start)
+	binary.LittleEndian.PutUint32(mbr[462+12:462+16], p3Count)
+	mbr[510], mbr[511] = 0x55, 0xAA
+	if _, err := df.WriteAt(mbr[:], 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := df.WriteAt(p3Bytes, int64(p3Start)*block.SectorSize); err != nil {
+		t.Fatal(err)
+	}
+	_ = df.Close()
+
+	p1ImgSpec := fmt.Sprintf("%s@@%d", diskPath, uint64(p1Start)*block.SectorSize)
+	if out, err := exec.Command(mformat, "-i", p1ImgSpec, "-F", "-T", fmt.Sprintf("%d", p1Count), "-v", "FESBOOT", "::").CombinedOutput(); err != nil {
+		t.Fatalf("mformat: %v\n%s", err, string(out))
+	}
+	for _, dir := range []string{"::/FES", "::/fogcast", "::/fogcast/state", "::/fogcast/state/FogCast"} {
+		if out, err := exec.Command(mmd, "-i", p1ImgSpec, dir).CombinedOutput(); err != nil {
+			t.Fatalf("mmd %s: %v\n%s", dir, err, string(out))
+		}
+	}
+	seedFile := func(dosPath string, data []byte) {
+		p := filepath.Join(tmpDir, filepath.Base(dosPath))
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(mcopy, "-i", p1ImgSpec, p, "::/"+dosPath).CombinedOutput(); err != nil {
+			t.Fatalf("mcopy %s: %v\n%s", dosPath, err, string(out))
+		}
+	}
+	seedFile("u-boot.itb", []byte("selector-fit"))
+	seedFile("FES/UPLOAD.BIN", []byte("tamago-fit"))
+	seedFile("FES/CORESEL.JSN", []byte("{\"format\":1,\"programs\":[],\"scope\":\"nano-program-selection-v1\"}\n"))
+	seedFile("FES/UI.JSON", []byte("{\"entries\":[],\"format\":1,\"scope\":\"nano-tenfoot-catalog-v1\"}\n"))
+	// Seed Linux Tenfoot prefs (without FES/PREFS.JSON on FAT32) to verify fallback + FESDATA3 creation.
+	linuxPrefs := []byte(`{"layout":"shelf","attract_enabled":true}`)
+	seedFile("fogcast/state/FogCast/tenfoot.json", linuxPrefs)
+
+	bf, err := block.OpenFile(diskPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := sdhci.Identity{Sectors: bf.SectorCount()}
+	id.CID[0] = 0x1b
+	vol, err := storagepolicy.MountAppliance(ctx, testIdentityDevice{Device: bf, id: id}, storagepolicy.DualBootAppliancePolicy())
+	if err != nil {
+		bf.Close()
+		t.Fatalf("MountAppliance: %v", err)
+	}
+	ext4Vol, err := ext4.MountPartitionByLabel(bf, "FESDATA3", ext4.Options{Writable: true})
+	if err != nil {
+		bf.Close()
+		t.Fatalf("MountPartitionByLabel writable: %v", err)
+	}
+	if err := vol.AttachWritableMount(FESData3MountPrefix, ext4Vol); err != nil {
+		bf.Close()
+		t.Fatalf("AttachWritableMount: %v", err)
+	}
+
+	lease := &fesData3Lease{receipt: sdcontrol.Receipt{Owner: 1, Generation: 1, Active: true, Prepared: true}}
+	store, err := packagestore.New(vol, lease)
+	if err != nil {
+		bf.Close()
+		t.Fatal(err)
+	}
+	if err := store.SetSavesRoot(packagestore.FESData3SavesRoot); err != nil {
+		bf.Close()
+		t.Fatal(err)
+	}
+	if err := store.SetPreferencesPath(packagestore.FESData3PreferencesPath, true); err != nil {
+		bf.Close()
+		t.Fatal(err)
+	}
+
+	startup, err := ReadProgramStartup(ctx, store, true, false)
+	if err != nil {
+		bf.Close()
+		t.Fatalf("ReadProgramStartup: %v", err)
+	}
+	if len(startup.Entries) != 2 || startup.Entries[1].ID != "zx81-orbiter" {
+		bf.Close()
+		t.Fatalf("expected [zx81 zx81-orbiter], got %+v", startup.Entries)
+	}
+	if gotSeed, err := startup.Preferences.ReadPreferences(); err != nil || !bytes.Equal(gotSeed, linuxPrefs) {
+		bf.Close()
+		t.Fatalf("seeded prefs = %q err=%v, want %q", string(gotSeed), err, string(linuxPrefs))
+	}
+
+	// Retain user game entry (backed by FESDATA3 core + FESDATA3 tape).
+	sel, err := store.Retain(ctx, startup.Entries[1].Request)
+	if err != nil {
+		bf.Close()
+		t.Fatalf("Retain user game: %v", err)
+	}
+	if !bytes.Equal(sel.Tape(), zxTape) {
+		bf.Close()
+		t.Fatalf("Retained tape mismatch: %v vs %v", sel.Tape(), zxTape)
+	}
+
+	// Write a save and updated preferences onto writable FESDATA3 ext4.
+	savePayload := []byte("SAVE-STATE-ORB")
+	if err := store.SaveMedia(ctx, "ORB_01", savePayload); err != nil {
+		bf.Close()
+		t.Fatalf("SaveMedia on FESDATA3: %v", err)
+	}
+	newPrefs := []byte(`{"layout":"list","attract_enabled":false}`)
+	if err := store.WritePreferences(ctx, newPrefs); err != nil {
+		bf.Close()
+		t.Fatalf("WritePreferences on FESDATA3: %v", err)
+	}
+	if err := bf.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Extract partition 3 and run e2fsck -fn to prove ext4 filesystem integrity.
+	rawDisk, err := os.ReadFile(diskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p3Out := filepath.Join(tmpDir, "p3-after.ext4")
+	startOff := int(p3Start) * block.SectorSize
+	if err := os.WriteFile(p3Out, rawDisk[startOff:startOff+len(p3Bytes)], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(e2fsck, "-fn", p3Out).CombinedOutput(); err != nil {
+		t.Fatalf("e2fsck -fn failed after TamaGo ext4 writes: %v\n%s", err, string(out))
+	}
+
+	// Remount cleanly and read back saved state + prefs from FESDATA3.
+	bf2, err := block.OpenFile(diskPath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bf2.Close()
+	vol2, err := storagepolicy.MountAppliance(ctx, testIdentityDevice{Device: bf2, id: id}, storagepolicy.DualBootAppliancePolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext4Ro, err := ext4.MountPartitionByLabel(bf2, "FESDATA3", ext4.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vol2.AttachReadOnlyMount(FESData3MountPrefix, ext4Ro); err != nil {
+		t.Fatal(err)
+	}
+	store2, err := packagestore.New(vol2, lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = store2.SetSavesRoot(packagestore.FESData3SavesRoot)
+	_ = store2.SetPreferencesPath(packagestore.FESData3PreferencesPath, false)
+	gotSave, ok, err := store2.LoadSavedMedia(ctx, "ORB_01", 1024)
+	if err != nil || !ok || !bytes.Equal(gotSave, savePayload) {
+		t.Fatalf("remount LoadSavedMedia = (%q, %t, %v)", string(gotSave), ok, err)
+	}
+	gotPrefs, err := store2.ReadPreferences(ctx)
+	if err != nil || !bytes.Equal(gotPrefs, newPrefs) {
+		t.Fatalf("remount ReadPreferences = (%q, %v)", string(gotPrefs), err)
+	}
+}

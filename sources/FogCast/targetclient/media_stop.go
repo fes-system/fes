@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // StopWithMediaSave allows one bound disk capture before physical teardown.

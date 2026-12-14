@@ -1,8 +1,8 @@
 #!/bin/bash
-# HILQ adapter: keep its unit alive while lander-watch supervises the D25 runner.
+# HILQ adapter: keep its unit alive while lander-watch supervises the DE25 runner (J8G as D25, or CBL).
 set -euo pipefail
 KIT=$1 PR=$2 HEAD=$3 BUILD=$4 RUN=$5
-[ "$KIT" = D25 ] || { echo "D25 watcher received kit=$KIT" >&2; exit 2; }
+case "$KIT" in D25|CBL) ;; *) echo "DE25 watcher received kit=$KIT" >&2; exit 2;; esac
 : "${LW_REPO:?LW_REPO required}" "${LW_PR:?LW_PR required}" "${LW_HEAD:?LW_HEAD required}"
 [ "$LW_REPO" = fes-system/fes ] && [ "$LW_PR" = "$PR" ] && [ "$LW_HEAD" = "$HEAD" ] || { echo "watcher identity mismatch" >&2; exit 2; }
 mkdir -p "$RUN"

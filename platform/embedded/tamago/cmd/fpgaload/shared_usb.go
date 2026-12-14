@@ -11,10 +11,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano"
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
-	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usbcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/usbcontrol"
 )
 
 var expectedUSBControl, expectedUSBInput, expectedHPSIO string

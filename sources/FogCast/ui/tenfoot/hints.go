@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 func selectWord(kind InputKind) string {
@@ -320,6 +320,9 @@ func (s Snapshot) headerHintWords() string {
 		}
 	}
 	if s.Room.Open {
+		if s.Room.Starting {
+			return ""
+		}
 		if s.Room.Err != "" {
 			return backWord(kind) + " home"
 		}

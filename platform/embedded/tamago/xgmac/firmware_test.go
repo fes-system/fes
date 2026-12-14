@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
 )
 
 // The actual portable C lease engine is connected through a test-only pipe.

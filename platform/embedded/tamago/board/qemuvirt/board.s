@@ -32,15 +32,6 @@ TEXT ·timerNanos(SB),NOSPLIT|NOFRAME,$0-8
 	MOVD R0, ret+0(FP)
 	RET
 
-TEXT ·uartPut(SB),NOSPLIT|NOFRAME,$0-1
-	MOVD $0x09000000, R1
-	MOVBU c+0(FP), R0
-uart_wait:
-	MOVWU 0x18(R1), R2
-	TBNZ $5, R2, uart_wait
-	MOVW R0, (R1)
-	RET
-
 TEXT ·initializeUART(SB),NOSPLIT|NOFRAME,$0
 	MOVD $0x09000000, R1
 	MOVW ZR, 0x30(R1)

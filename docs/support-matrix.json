@@ -78,7 +78,7 @@
       "in_bootstrap_image": true,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-menu/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "1eecf877"
       },
@@ -137,7 +137,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "9128800f"
       },
@@ -197,7 +197,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-pong/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "552ba246"
       },
@@ -261,7 +261,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-ramtest/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "219c260e"
       },
@@ -330,7 +330,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "1eecf877"
       },
@@ -403,7 +403,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "1eecf877"
       },
@@ -473,7 +473,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "1eecf877"
       },
@@ -543,7 +543,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "1eecf877"
       },
@@ -617,7 +617,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-coleco/toolchain.lock",
-        "yosys": "5391eeb1",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "bec82e36"
       },
@@ -694,7 +694,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-sms/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "9128800f"
       },
@@ -757,7 +757,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-sg1000/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "9128800f"
       },
@@ -825,7 +825,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-apple2/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "5fe55f3d"
       },
@@ -892,7 +892,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-c64/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "5fe55f3d"
       },
@@ -961,7 +961,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-c64/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "5fe55f3d"
       },
@@ -1019,7 +1019,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-c64/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "5fe55f3d"
       },
@@ -1072,7 +1072,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-c64/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "5fe55f3d"
       },
@@ -1125,7 +1125,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-c64/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "5fe55f3d"
       },
@@ -1178,7 +1178,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-c64/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "5fe55f3d"
       },
@@ -1233,7 +1233,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-spectrum/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "bd7a1c0d"
       },
@@ -1304,7 +1304,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-spectrum/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "bd7a1c0d"
       },
@@ -1384,7 +1384,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-spectrum/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "bd7a1c0d"
       },
@@ -1453,7 +1453,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-spectrum/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "bd7a1c0d"
       },
@@ -1526,7 +1526,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-atari-st/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "5fe55f3d"
       },
@@ -1653,7 +1653,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-riscv/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "8f453ebc"
       },
@@ -1764,7 +1764,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-pcxt/toolchain.lock",
-        "yosys": "3a5accbd",
+        "yosys": "a4f4f071",
         "mistral": "9ab65220",
         "nextpnr": "2fa5ec4c"
       },
@@ -1822,6 +1822,67 @@
       "quality_tier": "1"
     },
     {
+      "id": "fes.pc286",
+      "label": "`fes.pc286`",
+      "tier": "bring-up",
+      "covers": [
+        "fes-pc286"
+      ],
+      "paths": [],
+      "recipe": true,
+      "library_standing": "experimental",
+      "in_bootstrap_image": false,
+      "oss_lock": {
+        "path": "sources/misteross/cores/fes-pc386/toolchain.lock",
+        "yosys": "a4f4f071",
+        "mistral": "8fcc4cb4",
+        "nextpnr": "bd7a1c0d"
+      },
+      "board": "de10",
+      "router": "Yosys elaborates the CPU and board. There is no nextpnr route.",
+      "quartus": "Quartus Lite 17.0.2 with the shared AT Yosys lock. The package checks lockstep, multicorner timing and two matching payloads.",
+      "features": "First-party real-mode 80286 with a 12 MHz NEAT timing model, Harris trace replay, FreeDOS, VGA, AT keyboard, ATA and PC speaker.",
+      "notes": "Development only. FreeDOS reaches the VGA prompt in simulation. Protected mode, real-machine timing (#254) and kit acceptance remain open.",
+      "evidence": [
+        "sources/misteross/cores/fes-pc286/README.md",
+        "sources/misteross/cores/fes-pc286/sim/native_tb.cpp",
+        "sources/misteross/cores/fes-pc286/sim/pc286_system_tb.cpp",
+        "sources/misteross/scripts/build_fes_pc286_quartus.py"
+      ],
+      "tier_role": "bring-up",
+      "family": "pc",
+      "variant": "286",
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "none",
+        "image_role": "none",
+        "catalog_standing": "experimental"
+      },
+      "quality_tier": null,
+      "release": "held-back",
+      "display": "pc286",
+      "primary_toolchain": "quartus",
+      "quartus_role": "pc286 real-mode machine package producer",
+      "producer_script": "scripts/build_fes_pc286_quartus.py",
+      "quartus_lock": {
+        "path": "sources/misteross/cores/fes-pc286/quartus.lock",
+        "version": "17.0.2 Build 602"
+      }
+    },
+    {
       "id": "fes.pc386",
       "label": "`fes.pc386`",
       "tier": "bring-up",
@@ -1835,7 +1896,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-pc386/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "bd7a1c0d"
       },
@@ -1913,7 +1974,7 @@
       "router": "DE25-Nano development source targeting Agilex 5.",
       "quartus": "Quartus Pro 26.3 diagnostic fits measure the lean AT motherboard and the Pentium-class execution engine.",
       "features": "Verilator exercises the U/V integer engine, x87, cache and AT devices. Single-precision floating-point stores and instruction-pair samples are checked against the Pentium-level Bochs reference.",
-      "notes": "The design has no registered package or library entry. A complete Quake timedemo on PCP5 hardware is pending. The measured 486DX control belongs to fes.pc386.",
+      "notes": "The DE25 producer `boards/de25nano/producers/build_pcp5_package.py` seals the development package `fes.pcp5`: the lean AT motherboard with the P5 at the 61.44 MHz bring-up clock, fitter seed 2, with pc386's reviewed signoff bases plus the P5's TMC-20602 hierarchy and FLP-40006 x87 advisories (#38). It has no library entry. A complete Quake timedemo on PCP5 hardware is pending. The measured 486DX control belongs to fes.pc386.",
       "evidence": [
         "sources/misteross/cores/fes-pcp5/README.md",
         "sources/misteross/boards/de25nano/pcp5/README.md"
@@ -1956,7 +2017,7 @@
       "in_bootstrap_image": false,
       "oss_lock": {
         "path": "sources/misteross/cores/fes-common/rtl/i386/toolchain.lock",
-        "yosys": "d273c1cb",
+        "yosys": "a4f4f071",
         "mistral": "8fcc4cb4",
         "nextpnr": "bd7a1c0d"
       },
@@ -1965,7 +2026,7 @@
       "router": "nextpnr routes of this CPU are parked (#1235), and the Phase 1 spike numbers in the CPU design doc are labelled historical. Not a package producer and not a recipe row.",
       "quartus": "Quartus (primary, policy). policy: Deano 2026-10-29. nextpnr builds are advisory, and a nextpnr miss is filed as a nextpnr issue, not a blocker; since #1235 no new nextpnr route of this CPU is made at all. Quartus 17.0.2 fits the same Yosys netlist (`scripts/quartus_fes_i386.py`), and every current seal of the CPU comes through the pc386 package. The far-transfer record, about 69-74 MHz nextpnr against about 98-104 MHz Quartus, is the historical spike behind that policy (DeanoC/nextpnr#300, `docs/i386-cpu-design.md`). Recipe and package selection for a labelled variant are not implemented.",
       "features": "Not a system package. No media, HDMI, Bluetooth or mesh of its own. The twelve-stage F1-WB pipeline, the L1s and BIU, protected mode and Phase 4's speed work (BTB, return stack, indirect prediction, early ALU and load forwarding) are built; Phase 5 (paging, V86, task switches and the debug registers) is in progress under tracker #1548. The 387 is further on than a plan: since x87 slice 2 (#1768) its state, CPU interface, AT error path, loads, stores and conversions are built in `fes_i386_cpu`, with the arithmetic in slices 3 to 5. The pc386 machine is its consumer: the development package `fes.pc386` seals it with Quartus 17.0.2, and that seal is where this RTL's kit evidence is recorded.",
-      "notes": "Shared CPU RTL. Device `5CSEBA6U23I7` in the spike harness. Yosys pin `d273c1cb` matches the repository lock and the pc386 lock, so one Yosys reads the CPU (#1581 D2, S4; yosys#81).",
+      "notes": "Shared CPU RTL. Device `5CSEBA6U23I7` in the spike harness. Yosys pin `a4f4f071` matches the repository lock and the pc386 lock, so one Yosys reads the CPU (#1581 D2, S4; bumped from the yosys#81 pin, gcc-14/g++-14).",
       "evidence": [
         "sources/misteross/docs/i386-cpu-design.md",
         "sources/misteross/cores/fes-common/rtl/i386/toolchain.lock",
@@ -2418,7 +2479,7 @@
   "de25_tier1": {
     "note": [
       "Forward-plan phase 4: DE25-Nano stays board tier 2 until its shell hosts every tier 1 machine and its image passes update and recovery on hardware. Each tier 1 core ID has its own DE25 state, separate from its DE10 tier. Tracker: [#2329](https://github.com/DeanoC/fes/issues/2329).",
-      "A cell is sealed only when its exact package SHA-256 is recorded with an in-repo JSON smoke receipt for that core and package on Kit D25 (`kit_serial`, `core_id`, `package_sha256`, `verdict` PASS), so a rebuilt or resealed package starts again at builds. Earlier kit runs listed without a receipt predate those receipts. A smoke is not conformance or a game corpus, and update and recovery on DE25 hardware is still open."
+      "A cell is sealed only when its exact package SHA-256 is recorded with an in-repo JSON smoke receipt for that core and package on a Kit D25 board, J8G or CBL (`kit_serial`, `core_id`, `package_sha256`, `verdict` PASS), so a rebuilt or resealed package starts again at builds. Earlier kit runs listed without a receipt predate those receipts. A smoke is not conformance or a game corpus, and update and recovery on DE25 hardware is still open."
     ],
     "states": [
       {
@@ -2485,17 +2546,35 @@
       {
         "label": "Spectrum family",
         "cells": {
-          "fes.spectrum": "builds",
-          "fes.spectrum128": "builds",
-          "fes.spectrum-plus3": "builds",
-          "fes.pentagon": "builds"
+          "fes.spectrum": "sealed",
+          "fes.spectrum128": "sealed",
+          "fes.spectrum-plus3": "sealed",
+          "fes.pentagon": "sealed"
         },
         "issues": [
           2042,
           2262
         ],
-        "proven": "48K and 128K exact-head HILQ smoke 9/9 with the screens checked (#2042); +2A/+3 `.dsk` and Pentagon `.trd` boots with restore verified (#2046).",
-        "missing": "keyboard input on the +3 and Pentagon; the Pentagon ROM in the HILQ firmware table; tape and snapshot media on the board; the audio-clock review; conformance; the Fuse corpus."
+        "proven": "48K and 128K exact-head HILQ smoke 9/9 with the screens checked (#2042); +2A/+3 `.dsk` and Pentagon `.trd` boots with restore verified (#2046). The `34bb4837` Quartus Pro 26.3 packages for 48K, 128K, +2A/+3 and Pentagon each passed the lifecycle smoke on Kit D25 CBL on 7 December 2026, with its own firmware loaded, HDMI video checked and restore verified (`docs/validation/2026-12-07-de25-catalog-cbl/`).",
+        "missing": "keyboard input on the +3 and Pentagon; tape and snapshot media on the board; the audio-clock review; conformance; the Fuse corpus.",
+        "packages": {
+          "fes.spectrum": {
+            "sha256": "718e22e1ae8b3ac2052f4fb6b30b77723a65abac0673834398f56fd6a2fad6cf",
+            "evidence": "docs/validation/2026-12-07-de25-catalog-cbl/smoke-receipt-spectrum.json"
+          },
+          "fes.spectrum128": {
+            "sha256": "3ddf5dc188b748c06c19b4dad1814fd16797af2da2ef58b7b7c33821bb7b2e43",
+            "evidence": "docs/validation/2026-12-07-de25-catalog-cbl/smoke-receipt-spectrum128.json"
+          },
+          "fes.spectrum-plus3": {
+            "sha256": "12d765f45716ab5c6839e16f4d05aaadbfab3b421d4229e32ab4a9462f7aa6eb",
+            "evidence": "docs/validation/2026-12-07-de25-catalog-cbl/smoke-receipt-spectrum-plus3.json"
+          },
+          "fes.pentagon": {
+            "sha256": "0f6355ee50728c16951b244121cd6bae3496528c729bcdf83c89a6e87a6eec04",
+            "evidence": "docs/validation/2026-12-07-de25-catalog-cbl/smoke-receipt-pentagon.json"
+          }
+        }
       },
       {
         "label": "Atari ST",
@@ -2512,19 +2591,25 @@
         "issues": [
           2042
         ],
-        "proven": "exact-main (`3f0965af`) Quartus Pro 26.3 `520st` package (`f3f45ca2...`, `.fcore` SHA-256 `f276c797...`) passed the lifecycle smoke and conformance on Kit D25 in two claims, and the DE10 Hatari corpus: Xenon, Gomoku with the mouse, The Lurking Horror disk save (the saved disk equals Hatari's on the same keystrokes except one directory time byte) and the Terramex disk swap, each restore verified, with no black frame during play (#2453) (`docs/validation/2026-11-30-de25-atari-st-reacceptance/`).",
+        "proven": "exact-main (`3f0965af`) Quartus Pro 26.3 `520st` package (`f3f45ca2...`, `.fcore` SHA-256 `f276c797...`) passed the lifecycle smoke and conformance on Kit D25 in two claims, and the DE10 Hatari corpus: Xenon, Gomoku with the mouse, The Lurking Horror disk save (the saved disk equals Hatari's on the same keystrokes except one directory time byte) and the Terramex disk swap, each restore verified, with no black frame during play (#2453) (`docs/validation/2026-11-30-de25-atari-st-reacceptance/`). A rebuilt `34bb4837` package (`.fcore` SHA-256 `ea37ee15...`) also passed the lifecycle smoke on Kit D25 CBL on 7 December 2026 (`docs/validation/2026-12-07-de25-catalog-cbl/`); this cell stays on the accepted package until the rebuilt one is accepted.",
         "missing": "a long board SDRAM run, which waits on F6; the audio-clock review (F5)."
       },
       {
         "label": "C64",
         "cells": {
-          "fes.c64": "builds"
+          "fes.c64": "sealed"
         },
         "issues": [
           2262
         ],
-        "proven": "HDMI frame and D64 mount (#2234).",
-        "missing": "typed keyboard input; conformance; the corpus from `docs/validation/2026-11-07-c64-game-acceptance/`; the audio-clock review."
+        "proven": "HDMI frame and D64 mount (#2234). The `34bb4837` Quartus Pro 26.3 PAL package passed the lifecycle smoke on Kit D25 CBL on 7 December 2026, with HDMI video checked and restore verified (`docs/validation/2026-12-07-de25-catalog-cbl/`).",
+        "missing": "typed keyboard input; conformance; the corpus from `docs/validation/2026-11-07-c64-game-acceptance/`; the audio-clock review.",
+        "packages": {
+          "fes.c64": {
+            "sha256": "2cc8ddab40b37772525c8376cc7ef3422574630f3179ee0b338891d2f4597a4e",
+            "evidence": "docs/validation/2026-12-07-de25-catalog-cbl/smoke-receipt-c64.json"
+          }
+        }
       },
       {
         "label": "PC/XT",
@@ -2560,7 +2645,7 @@
           2029,
           2245
         ],
-        "proven": "warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`3f0965af`) Quartus Pro 26.3 `486sx` package (`2d525ff3...`, `.fcore` SHA-256 `644e2362...`), resealed after the #2481 HDMI clock change, passed the Kit D25 lifecycle + DOOM E1M1 + relaunch smoke in two claims, `scripts/de25_conformance.py --core fes.pc386` with nothing pending (FreeDOS ATA disk, speaker tone, `fes.mouse.relative`, write kept over Stop), the #2405 `fes.persistence.words` / `fes.pc386.machine` round-trip with the `409` stale-revision check, `fes.rtc.wall-clock` and the ATA write kept over relaunch, and the #2405 corpus (WfW 3.11 mouse/DOS/Notepad saves, U7 Black Gate and Serpent Isle FLEX saves, U6 286-12 lute against DE10, DOOM E1M1->E1M2, Wolf3D E1L1->Floor 2), each restore verified 21/21, with no black frame during play (#2453) including 8 minutes of recorded Serpent Isle (`docs/validation/2026-11-30-de25-pc386-reacceptance/`).",
+        "proven": "warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`3f0965af`) Quartus Pro 26.3 `486sx` package (`2d525ff3...`, `.fcore` SHA-256 `644e2362...`), resealed after the #2481 HDMI clock change, passed the Kit D25 lifecycle + DOOM E1M1 + relaunch smoke in two claims, `scripts/de25_conformance.py --core fes.pc386` with nothing pending (FreeDOS ATA disk, speaker tone, `fes.mouse.relative`, write kept over Stop), the #2405 `fes.persistence.words` / `fes.pc386.machine` round-trip with the `409` stale-revision check, `fes.rtc.wall-clock` and the ATA write kept over relaunch, and the #2405 corpus (WfW 3.11 mouse/DOS/Notepad saves, U7 Black Gate and Serpent Isle FLEX saves, U6 286-12 lute against DE10, DOOM E1M1->E1M2, Wolf3D E1L1->Floor 2), each restore verified 21/21, with no black frame during play (#2453) including 8 minutes of recorded Serpent Isle (`docs/validation/2026-11-30-de25-pc386-reacceptance/`). A rebuilt `34bb4837` package (`.fcore` SHA-256 `a1a002de...`) also passed the lifecycle smoke on Kit D25 CBL on 7 December 2026 (`docs/validation/2026-12-07-de25-catalog-cbl/`); this cell stays on the accepted package until the rebuilt one is accepted.",
         "missing": "`486dx` Kit D25 smoke and acceptance (#2264), plus release tag cut and DE25 update-recovery coverage for `released`."
       }
     ]

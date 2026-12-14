@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 func buildTestArchive(t *testing.T, coreID, version string, payload []byte) ([]byte, corepackage.Inspection) {

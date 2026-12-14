@@ -2,7 +2,7 @@ package rooms
 
 import (
 	"bytes"
-	"github.com/DeanoC/FogCast/internal/testwait"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"image"
 	"image/color"
 	"image/png"

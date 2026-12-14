@@ -5,11 +5,11 @@ package agentapi
 import (
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
-	"github.com/DeanoC/fes/platform/embedded/tamago/network"
-	"github.com/DeanoC/fes/platform/embedded/tamago/rtc"
-	"github.com/DeanoC/fes/platform/embedded/tamago/wdt"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/network"
+	"github.com/fes-system/fes/platform/embedded/tamago/rtc"
+	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
 )
 
 const maxIRQDiagnosticLines = 64
@@ -84,6 +84,19 @@ type IRQDiagnosticsSnapshot struct {
 	StormMasked uint64            `json:"storm_masked"`
 	IdleWakeups uint64            `json:"idle_wakeups"`
 	ActiveLines []IRQLineSnapshot `json:"active_lines,omitempty"`
+}
+
+func consoleLogDiagnostics(r ConsoleLogReader) *ConsoleLogDiagnosticsSnapshot {
+	if r == nil {
+		return nil
+	}
+	total, buffered, capBytes, dropped := r.Stats()
+	return &ConsoleLogDiagnosticsSnapshot{
+		TotalBytes:    total,
+		BufferedBytes: buffered,
+		CapacityBytes: capBytes,
+		Dropped:       dropped,
+	}
 }
 
 func storageDiagnostics(m *block.Metrics) *StorageDiagnosticsSnapshot {

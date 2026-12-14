@@ -170,8 +170,11 @@ class DE25SourceWorkflowTests(unittest.TestCase):
                 'container_id': self.sdk['builder_image'], 'de25_image_sdk': dict(self.sdk),
                 'container_execution_reference': self.execution_reference}
 
-    def pack(self, binary, package, selection, fogcast, runtime, output, *, board):
+    def pack(self, binary, package, selection, fogcast, runtime, output, *, board, notice=None):
         self.assertEqual(board, 'de25-nano')
+        # The set carries the notice of the FogCast checkout its binaries came from.
+        self.assertEqual(notice.relative_to(notice.parents[2]).as_posix(),
+                         'FogCast/licenses/kit-software-notices.txt')
         self.assertEqual({path.name for path in binary.iterdir()}, {
             'mister-agent', 'fogcast-kit', 'fogcast-tenfoot', 'mister-runtime',
             'fes-kit-software', 'fes-kit-data'})

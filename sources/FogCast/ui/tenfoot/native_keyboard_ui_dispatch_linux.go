@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/internal/playhid"
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/playhid"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 // handleNativeKeyboardUIOnly consumes every supplied event. The return value

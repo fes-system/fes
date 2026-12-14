@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type recordingService interface {
@@ -375,7 +375,7 @@ func (m *recordingManager) finish(r *hostRecording, folder string, listener *net
 	defer stop()
 	args := []string{m.encoder, "record", output, "--audio", "--native-rate", "125875/1796", "--max-seconds", "1820",
 		"--require-fvc2", "--expect-size", "320", "400", "--require-completion", "--input", raw.Name()}
-	if r.sourceClock == "de25-486sx" {
+	if r.sourceClock != "" && r.sourceClock != "de10" {
 		args = append(args, "--source-clock", r.sourceClock)
 	}
 	cmd := exec.CommandContext(encode, "python3", args...)

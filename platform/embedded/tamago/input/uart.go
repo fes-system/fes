@@ -5,7 +5,7 @@
 package input
 
 import (
-	"github.com/DeanoC/fes/platform/embedded/tamago/serial"
+	"github.com/fes-system/fes/platform/embedded/tamago/serial"
 	"time"
 )
 

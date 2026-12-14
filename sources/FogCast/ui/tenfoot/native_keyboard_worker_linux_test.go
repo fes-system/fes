@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
 )
 
 func workerApp(t *testing.T) (*App, nativeGuestBinding, localhid.DeviceID) {

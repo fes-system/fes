@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/DeanoC/FogCast/internal/kitcontent"
-	"github.com/DeanoC/FogCast/internal/meshcontent"
-	"github.com/DeanoC/FogCast/internal/meshplace"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/internal/kitcontent"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/internal/meshplace"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 // MeshPlacement is the Execute node and its local DisplaySink and

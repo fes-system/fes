@@ -365,21 +365,22 @@ void TestFailedRevokeOrReleasePoisons()
  }
 }
 
-// The kernel owner's window ABI 1, scripted as de25_dma_window.c behaves:
-// one window, mmap at a page offset of its storage, REVOKE ends it.
+// The kernel owner's window ABI 2, scripted as de25_dma_window.c behaves:
+// one window, mmap at a page offset of its storage, REVOKE then REAP end it.
 class Kernel final : public mister::native::De25WindowKernel {
 public:
  Calls calls;
  mister::native::De25WindowKernelInfo info;
  bool offered = true, fail_probe = false, revoked = false, fail_revoke = false;
- std::uint32_t abi = 1;
+ bool fail_window_reap = false;
+ std::uint32_t abi = mister::native::kDe25WindowAbi;
  int next = 40, open = 0, probes = 0;
  std::map<std::uint64_t, std::vector<unsigned char>> storage;  // by mapping offset
  std::map<void*, std::uint64_t> mapped;
  Kernel()
  {
   info.generation = 7;
-  info.version = 1;
+  info.version = mister::native::kDe25WindowAbi;
   info.contract = FesDe25HpsWindowVersion;
   info.span = FesDe25HpsWindowSpan;
   info.status = FesDe25HpsWindowStatusGranted | FesDe25HpsWindowStatusDrained | FesDe25HpsWindowStatusHeld;
@@ -405,7 +406,7 @@ public:
  mister::Error Info(int window, mister::native::De25WindowKernelInfo* out) override
  {
   calls.push_back("info " + std::to_string(window));
-  assert(out->version == 1 && out->reserved == 0);
+  assert(out->version == mister::native::kDe25WindowAbi && out->reserved == 0);
   *out = info;
   return {};
  }
@@ -441,16 +442,10 @@ public:
   mapped.erase(mapping);
  }
  void Barrier() override { calls.push_back("barrier"); }
- bool scanout = false;
- mister::Error ScanoutAllocated(bool* allocated) override
+ mister::Error ReapWindow() override
  {
-  calls.push_back("owner info");
-  *allocated = scanout;
-  return {};
- }
- mister::Error Reap() override
- {
-  calls.push_back("reap");
+  calls.push_back("window reap");
+  if (fail_window_reap) return {mister::ErrorCode::io_failed, "DE25 owner window reap: Resource temporarily unavailable"};
   return {};
  }
  void Close(int fd) override
@@ -479,10 +474,14 @@ void TestKernelOwnerProbesTheWindowAbiOnce()
   assert(kernel.calls == Calls({"abi"}));
  }
  {
-  Kernel kernel;
-  kernel.abi = 2;
-  mister::native::De25KernelWindowOwner owner(kernel);
-  assert(!owner.Available());
+  // A window ABI 1 kernel predates OWNER_WINDOW_REAP: refused at launch admission, so Stop never
+  // reaches a reap it cannot perform (#156). A newer ABI is refused the same way.
+  for (std::uint32_t other : {mister::native::kDe25WindowAbi - 1, mister::native::kDe25WindowAbi + 1}) {
+   Kernel kernel;
+   kernel.abi = other;
+   mister::native::De25KernelWindowOwner owner(kernel);
+   assert(!owner.Available());
+  }
  }
  {
   // A probe that failed is the device's error, not an answer: retried.
@@ -517,7 +516,7 @@ void TestKernelOwnerReportsOnlyATrustedExposedWindow()
  kernel.info.flags = 1;
  assert(owner.Info(40, &grant).code == mister::ErrorCode::unsupported_interface);
  kernel.info.flags = 0;
- kernel.info.version = 2;
+ kernel.info.version = mister::native::kDe25WindowAbi + 1;
  assert(owner.Info(40, &grant).code == mister::ErrorCode::unsupported_interface);
 }
 
@@ -546,22 +545,35 @@ void TestKernelOwnerRangesMapAtTheirOffsetAndReleaseRevokesOnce()
   }).ok());
   assert(window.Check().ok());
   assert(window.Release().ok() && !window.Ready());
-  // No scanout allocation is left for the menu's retirement to reap, so the
-  // release reaps the revoked window itself: the owner allocates again.
-  assert(Calls(kernel.calls.end() - 4, kernel.calls.end()) ==
-   Calls({"revoke 40", "owner info", "reap", "close 40"}));
+  // OWNER_WINDOW_REAP retires the revoked window directly without touching scanout.
+  assert(Calls(kernel.calls.end() - 3, kernel.calls.end()) ==
+   Calls({"revoke 40", "window reap", "close 40"}));
   // A second session allocates afresh.
   kernel.revoked = false;
   kernel.info.state = mister::native::kDe25WindowExposed;
   kernel.info.generation = 8;
-  // With a session display allocated, the menu's retirement reaps both.
-  kernel.scanout = true;
   assert(window.Open(kBuild).ok() && window.Release().ok());
   const std::size_t n = kernel.calls.size();
-  assert(kernel.calls[n - 3].rfind("revoke ", 0) == 0 && kernel.calls[n - 2] == "owner info" &&
+  assert(kernel.calls[n - 3].rfind("revoke ", 0) == 0 && kernel.calls[n - 2] == "window reap" &&
    kernel.calls[n - 1].rfind("close ", 0) == 0);
  }
  assert(kernel.open == 0);
+}
+
+void TestKernelOwnerWindowReapErrorPoisonsWindow()
+{
+ // Error from OWNER_WINDOW_REAP propagates and poisons the window.
+ Kernel kernel;
+ kernel.fail_window_reap = true;
+ mister::native::De25KernelWindowOwner owner(kernel);
+ mister::native::De25HpsWindow window(owner);
+ assert(window.Open(kBuild).ok() && window.Ready());
+ assert(window.Release().code == mister::ErrorCode::io_failed);
+ assert(!window.Ready());
+ assert(window.Release().code == mister::ErrorCode::unsupported_interface);
+ assert(window.Open(kBuild).code == mister::ErrorCode::unsupported_interface);
+ assert(Calls(kernel.calls.end() - 2, kernel.calls.end()) ==
+  Calls({"revoke 40", "window reap"}));
 }
 
 void TestKernelOwnerRangeRules()
@@ -641,6 +653,7 @@ int main()
  TestKernelOwnerProbesTheWindowAbiOnce();
  TestKernelOwnerReportsOnlyATrustedExposedWindow();
  TestKernelOwnerRangesMapAtTheirOffsetAndReleaseRevokesOnce();
+ TestKernelOwnerWindowReapErrorPoisonsWindow();
  TestKernelOwnerRangeRules();
  puts("de25_hps_window_test: PASS");
  return 0;

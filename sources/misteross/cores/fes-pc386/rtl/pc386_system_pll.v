@@ -3,7 +3,7 @@
 // HDMI audio clock. The producer chooses SYSTEM_CLOCK; every guest time base
 // is a rational enable of it.
 module pc386_system_pll #(
-    parameter SYSTEM_CLOCK = "61.44 MHz"
+    parameter SYSTEM_CLOCK = "67.584 MHz"
 ) (
     input wire refclk,
     output wire system_clk, audio_clk, locked

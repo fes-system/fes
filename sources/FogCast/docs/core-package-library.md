@@ -113,7 +113,7 @@ The exact media SHA-256 is
 The embedded bytes and license are retained under
 `catalog/seeds/coleco-controllers.{hex,LICENSE}` for migration. The diagnostic
 continuously displays both players' joystick and keypad bytes, making
-directions, Fire 1, and Fire 2 visible through the existing keyboard transport.
+directions, Fire 1, and Fire 2 visible through the controller ports.
 It is a controls diagnostic, not a retail-game compatibility claim. The
 explicit `core-media` operation remains available for development uploads.
 No default ZX81 tape is selected.
@@ -1006,6 +1006,10 @@ list. Disk 1's name is the entry's `media_name`, set through
   disk shelf lists disk 1's saved changes only.
 
 ## pc386 hard-disk entries
+
+The experimental PC286 follows these same hard-disk commands. Its fixed
+12 MHz profile needs no machine settings. Use Stop to save disk changes
+and reopen the same game with the same base disk to restore them.
 
 A pc386 library entry binds one immutable raw hard-disk image (`.img`): 1 to
 128 MiB in whole 512-byte sectors, with the `hard-disk` media role. Import it

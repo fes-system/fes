@@ -5,6 +5,10 @@
 
 #include <array>
 #include <cstdint>
+#include <future>
+#ifdef MISTER_RUNTIME_TESTING
+#include <functional>
+#endif
 #include <memory>
 #include <string>
 #include <utility>
@@ -136,6 +140,17 @@ struct CoreBuild {
 	std::string toolchain;
 };
 
+// Optional [source]: the licence of a core's compiled files, the repository
+// and commit they were built from and, for a port, the upstream it follows.
+struct CoreSource {
+	std::string license;
+	std::string repository;
+	std::string revision;
+	std::string upstream_repository;
+	std::string upstream_revision;
+	std::string notice;
+};
+
 struct CoreStaticExpansion {
 	std::string file, sha256, control_build_id;
 	std::uint64_t size = 0;
@@ -155,6 +170,8 @@ struct CoreDescriptor {
 	std::vector<CoreInterface> interfaces;
 	CoreBuild build;
 	CoreStaticExpansion static_expansion;
+	bool has_source = false;
+	CoreSource source;
 };
 
 struct SupportedInterface {
@@ -604,8 +621,46 @@ public:
 	virtual void ReportHardwareFault(HardwareFault fault) = 0;
 };
 
+// Single guest field copied by the running disc worker. Never a live mapping.
+struct DreamcastFrame {
+    Error error;
+    std::string ppm;
+};
+
 struct DreamcastLaunchFiles {
     std::string bios_path, gdi_path, flash_path;
+};
+
+enum class HdmiPrShellAction { status, start, switch_persona, stop_to_idle, shutdown };
+
+struct HdmiPrShellRequest {
+	HdmiPrShellAction action = HdmiPrShellAction::status;
+	std::string bundle_path;
+	std::string package_id;
+	std::string persona;
+	bool requires_hps_window = false;
+};
+
+struct HdmiPrShellStatus {
+	bool supported = false;
+	bool active = false;
+	bool poisoned = false;
+	bool scanout_active = false;
+	bool window_open = false;
+	bool core_running = false;
+	std::uint32_t active_persona_id = 0;
+	std::uint16_t observed_caps = 0;
+	std::uint64_t hot_swap_count = 0;
+	std::string build_id;
+	std::string control_build_id;
+	std::string package_id;
+	std::string signature_key_id;
+	std::string active_persona;
+	std::string active_core_id;
+	std::vector<std::string> personas;
+	// Internal runtime metadata (omitted from wire serialization).
+	bool has_active_descriptor = false;
+	CoreDescriptor active_descriptor;
 };
 
 class Hardware {
@@ -649,6 +704,29 @@ public:
  virtual Error PresentMenuSlot(std::uint8_t,const MenuDraw&,MenuDisplayInfo*) {
   return {ErrorCode::unsupported_interface,"menu display unavailable"};
  }
+ // Direct-slot presentation paced at `poll_us` microseconds for CPU-driven
+ // scanout loops, polling scanout completion without per-poll GP mailbox reads.
+ virtual Error PresentMenuSlotPaced(std::uint8_t slot,std::uint32_t,MenuDisplayInfo* output) {
+  return PresentMenuSlot(slot,MenuDraw{},output);
+ }
+ // Reads scanout registers directly (sequence, underflows, fault flags) without
+ // a GP mailbox round trip, for periodic beam-raced health/underflow monitoring.
+ virtual Error PollMenuScanout(MenuDisplayInfo* output) {
+  (void)output;
+  return {ErrorCode::unsupported_interface,"menu display unavailable"};
+ }
+ // Notifies the FPGA core whether the CPU HDMI path owns scanout so it can
+ // suppress presenter DDR fetches without blanking Tenfoot/overlay frames.
+ virtual Error SetCpuHdmiPresenterSuppressed(bool suppressed) {
+  (void)suppressed;
+  return {};
+ }
+ // Selects packed 960x720 active-box DDR scanout fetches (crop_960=1) instead
+ // of full 1280x720 fetches when supported by the FPGA session display.
+ virtual Error SetCpuHdmiScanoutCrop(bool crop_960) {
+  (void)crop_960;
+  return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
+ }
 	virtual bool HasPersistentCartridge() const { return false; }
 	virtual Error FlushSave() { return {}; }
 	// Fault retirement revokes asynchronous input before capturing bound media.
@@ -691,6 +769,8 @@ public:
 	// inserted while the machine is held so the BIOS boots from A:.
 	virtual Error PreparePc386Floppies(AdmittedCorePackage*, const std::vector<InitialComputerMedia>&)
 	{ return {ErrorCode::unsupported_interface, "pc386 floppy drives unavailable", "admission"}; }
+    virtual Error QueueDreamcastFrame(std::future<DreamcastFrame>*)
+    { return {ErrorCode::unsupported_interface, "Dreamcast framebuffer unavailable", "capture"}; }
     virtual Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&)
     { return {ErrorCode::unsupported_interface, "Dreamcast media unavailable", "admission"}; }
 	virtual Error PrepareInitialComputerMedia(AdmittedCorePackage*, const InitialComputerMedia&)
@@ -811,6 +891,44 @@ public:
 	{
 		return {ErrorCode::unsupported_interface, "ZX81 tape acknowledgement is inactive", "request"};
 	}
+	virtual Error GetHdmiPrShellStatus(HdmiPrShellStatus* output)
+	{
+		if (output) *output = {};
+		return {};
+	}
+	virtual HardwareResult StartHdmiPrShell(const std::string& bundle_dir,
+		const std::string& expected_package_id,
+		std::uint64_t timeout_ms, HdmiPrShellStatus* output)
+	{
+		(void)bundle_dir;
+		(void)expected_package_id;
+		(void)timeout_ms;
+		if (output) *output = {};
+		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};
+	}
+	virtual HardwareResult SwitchHdmiPrShellPersona(const std::string& persona_or_core_id,
+		bool requires_hps_window, std::uint64_t timeout_ms, HdmiPrShellStatus* output,
+		std::uint64_t generation = 0)
+	{
+		(void)persona_or_core_id;
+		(void)requires_hps_window;
+		(void)timeout_ms;
+		(void)generation;
+		if (output) *output = {};
+		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};
+	}
+	virtual HardwareResult StopHdmiPrShellToIdle(std::uint64_t timeout_ms, HdmiPrShellStatus* output)
+	{
+		(void)timeout_ms;
+		if (output) *output = {};
+		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};
+	}
+	virtual HardwareResult ShutdownHdmiPrShell(std::uint64_t timeout_ms, HdmiPrShellStatus* output)
+	{
+		(void)timeout_ms;
+		if (output) *output = {};
+		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};
+	}
 };
 
 enum class NativeCaptureAction { start, status, stop, abort };
@@ -827,6 +945,51 @@ struct NativeCaptureStatus {
 	std::string id, state, error;
 };
 
+enum class CpuHdmiAction { start, status, stop };
+enum class CpuHdmiScaleMode { nearest, bilinear };
+enum class CpuHdmiDeliveryMode { frame, stripe, beam };
+enum class CpuHdmiCrtMode { none, scanlines, grille, shadow_mask, crt_full };
+
+struct CpuHdmiRequest {
+	CpuHdmiAction action = CpuHdmiAction::status;
+	CpuHdmiScaleMode scale = CpuHdmiScaleMode::bilinear;
+	CpuHdmiDeliveryMode mode = CpuHdmiDeliveryMode::frame;
+	std::uint32_t stripes = 8;
+	CpuHdmiCrtMode crt = CpuHdmiCrtMode::none;
+	int cpu = -1;
+	bool realtime = true;
+	std::uint32_t poll_us = 100;
+};
+
+struct CpuHdmiStageStats {
+	std::uint64_t calls = 0, total_ns = 0, min_ns = 0, max_ns = 0;
+};
+
+struct CpuHdmiStatus {
+	std::string state = "idle";
+	std::string error;
+	CpuHdmiScaleMode scale = CpuHdmiScaleMode::bilinear;
+	CpuHdmiDeliveryMode mode = CpuHdmiDeliveryMode::frame;
+	std::uint32_t stripes = 0;
+	CpuHdmiCrtMode crt = CpuHdmiCrtMode::none;
+	int cpu = -1;
+	bool realtime_active = false;
+	bool hardware_stripe_progress = false;
+	bool hardware_raster_beacon = false;
+	std::uint32_t poll_us = 0, source_width = 0, source_height = 0;
+	std::uint64_t wall_ns = 0;
+	std::uint64_t frames_presented = 0, source_frames_observed = 0, source_frames_skipped = 0;
+	std::uint64_t slot_races = 0, underflows = 0;
+	std::uint64_t stripes_rendered = 0, beam_waits = 0;
+	std::int32_t min_beam_margin_lines = 0;
+	std::uint32_t last_source_sequence = 0, last_displayed_sequence = 0, last_raster_v = 0;
+	CpuHdmiStageStats capture_wait, scale_write, publish, scanout_wait;
+	CpuHdmiStageStats capture_to_publish, capture_to_displayed, frame_interval;
+	CpuHdmiStageStats stripe_wait, beam_wait, stripe_to_scanout;
+};
+
+class CpuHdmiBackend;
+
 class Runtime {
 public:
 	Runtime(Hardware&, LogSink&);
@@ -834,6 +997,7 @@ public:
 	// Deterministic identity/failure injection; absent from production builds.
 	Runtime(Hardware&, LogSink&, const std::string& test_instance,
 		const std::string& test_capture_reader = {});
+	void SetCpuHdmiBackendFactory(std::function<std::unique_ptr<CpuHdmiBackend>()> factory);
 #endif
 	~Runtime();
 	Runtime(const Runtime&) = delete;
@@ -842,6 +1006,8 @@ public:
 	// board's splash recipe; they never program a foreign splash before MENU.
 	Error Start(const std::string& menu_directory = {}, const std::string& menu_package_id = {});
 	Error NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result);
+	Error CpuHdmi(const CpuHdmiRequest& request, CpuHdmiStatus* result);
+	Error HdmiPrShell(const HdmiPrShellRequest& request, HdmiPrShellStatus* result);
  Error ConfigureMenuPackage(const std::string&,const std::string&);
  Error SetSessionDisplay(const std::string& expected_package_id,
   std::uint64_t expected_generation,bool visible,bool launcher_focus);
@@ -851,6 +1017,8 @@ public:
  Error BeginMenuFrame(std::uint64_t,std::unique_ptr<MenuFrame>*);
  Error PresentMenuFrame(std::uint64_t,MenuFrame&,MenuDisplayInfo*);
 	Status status() const;
+    Error CaptureDreamcastFrame(const std::string& instance, const std::string& package_id,
+        std::uint64_t generation, std::string* ppm);
     Error LoadDreamcastCore(const std::string& directory, const std::string& package_id,
         const DreamcastLaunchFiles&);
 	Error LoadCore(const std::string& directory,

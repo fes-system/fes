@@ -5,8 +5,8 @@ import (
 	"io"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // floppySource is a pc386 boot floppy staged on the kit by digest.

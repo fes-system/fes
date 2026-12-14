@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/dmaops"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/dmaops"
 )
 
 // SDHCI 3.0 ADMA2 register offsets (Cadence SRS block at +0x200) and flags.

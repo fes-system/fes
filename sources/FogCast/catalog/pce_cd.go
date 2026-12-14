@@ -16,7 +16,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const pceSectorBytes = 2352

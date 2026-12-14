@@ -40,7 +40,7 @@ module rom_board_machine #(
         .writedata(computer_wdata),.readdata(computer_rdata),
         .readdatavalid(computer_rvalid),.writeresponsevalid(computer_wvalid),
         .response(computer_response),.waitrequest(computer_wait),
-        .video_rgb(),.video_de(),.video_hs(),.video_vs(),
+        .video_ready(1'b1),.video_rgb(),.video_de(),.video_hs(),.video_vs(),
         .expansion_running(1'b0),.diagnostic_address(8'd0),.expansion_response(20'd0),
         .expansion_request(),.memory_peek(marker),
         .rom_address(rom_address),.rom_data(rom_data),.rom_loaded(loaded),.rom_failed(failed),.rom_cpu_held(held)

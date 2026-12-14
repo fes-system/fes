@@ -1,0 +1,6 @@
+`verilator_config
+// The DE25 window asserts each port's local reset asynchronously and samples
+// that reset in the corresponding clock domain.
+lint_off -rule SYNCASYNCNET -file "*/boards/de25nano/pc386/fes_de25_hps_window.v" -match "*window.p0_local_reset*"
+lint_off -rule SYNCASYNCNET -file "*/boards/de25nano/pc386/fes_de25_hps_window.v" -match "*window.p1_local_reset*"
+lint_off -rule SYNCASYNCNET -file "*/boards/de25nano/pc386/fes_de25_hps_window.v" -match "*window.p2_local_reset*"

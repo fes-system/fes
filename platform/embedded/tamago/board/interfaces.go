@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"net/netip"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
-	"github.com/DeanoC/fes/platform/embedded/tamago/network"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/network"
 )
 
 // Architectural ARMv8 Generic Timer PPI interrupt IDs shared by all boards.

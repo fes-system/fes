@@ -13,9 +13,9 @@ import (
 	"io"
 	"runtime"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/fes/platform/embedded/tamago/board"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/board"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 type fixture struct {

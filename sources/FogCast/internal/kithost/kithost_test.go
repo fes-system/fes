@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const testTargetID = "73dc9f5f-1a12-4a95-a820-a9b4e600769a"

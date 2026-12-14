@@ -5,7 +5,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/DeanoC/mister-packages/internal/hexnum"
+	"github.com/fes-system/fes/sources/contracts/internal/hexnum"
 )
 
 func (r *Resolved) Report(w io.Writer) error {

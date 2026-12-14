@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 // Command is one focus-graph action from a gamepad, USB keyboard, or

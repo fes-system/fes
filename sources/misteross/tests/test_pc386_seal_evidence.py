@@ -31,6 +31,7 @@ REPOSITORY = 'https://github.com/fes-system/fes.git'
 # The CPU netlist the synthetic seal was built from. A test regenerates it by
 # writing these bytes where the seal's Yosys would.
 NETLIST = b'// synthetic fes_i386_cpu netlist\n'
+NETLIST_486 = b'// synthetic fes_i386_cpu I486=1 netlist\n'
 
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -84,16 +85,38 @@ class SealedEntryFixture(unittest.TestCase):
         cls.build_id = build_identity(cls.record)
         tool = seal.board.AuthenticatedTool(Path('/unused'), cls.tools['yosys'])
         verilator = seal.lockfile.load_lock(cls.root / seal.I386_LOCK)['verilator'].commit
+        netlist_386 = {'program_sha256': seal.yosys_netlist.program_sha256(seal.yosys_netlist.SEAL),
+                       'cpu_source_sha256': seal.yosys_netlist.cpu_source_sha256(cls.root),
+                       'netlist_sha256': sha(NETLIST),
+                       'yosys': seal.yosys_netlist.lock_record(cls.root, tool, 'HIP', seal.TOOLCHAIN_LOCK)}
+        netlist_486 = {**netlist_386, 'netlist_sha256': sha(NETLIST_486)}
+        verilator_rec = {'lock': seal.I386_LOCK, 'commit': verilator, 'sha256': '3' * 64}
         cls.report = {
             'run': {'passed': True, 'default_suite': True, 'complete_corpus': True, 'arguments': {}},
             'oracle': {**seal.oracle_identity(cls.root),
                        'linked_sha256': {n: '1' * 64 for n in seal.LINKED_NAMES},
                        'testbench_sha256': '2' * 64},
-            'verilator': {'lock': seal.I386_LOCK, 'commit': verilator, 'sha256': '3' * 64},
-            'netlist': {'program_sha256': seal.yosys_netlist.program_sha256(seal.yosys_netlist.SEAL),
-                        'cpu_source_sha256': seal.yosys_netlist.cpu_source_sha256(cls.root),
-                        'netlist_sha256': sha(NETLIST),
-                        'yosys': seal.yosys_netlist.lock_record(cls.root, tool, 'HIP', seal.TOOLCHAIN_LOCK)}}
+            'verilator': verilator_rec,
+            'netlist': netlist_386,
+            'i486': {
+                'run': {'passed': True, 'default_suite': True, 'identity': '486sx', 'arguments': {}},
+                'failures': [],
+                'self_check': {'reset': [{'field': 'cr0', 'pass': True}],
+                               'cases': [{'label': 'cpuid-1', 'pass': True}]},
+                'lockstep': {'486sx': {
+                    'i486': 1, 'expected': 'i486-expected-stops-486sx.txt', 'runs_equal': True,
+                    'cases': [{'label': 'cpuid-1', 'isolated': True, 'as_expected': True}],
+                    'netlist': netlist_486,
+                }},
+                'random': {'failure_count': 0, 'failures': [], 'missing_forms': [],
+                           'latency_free_mismatches': [], 'netlist': netlist_486},
+                'verilator': verilator_rec,
+                'oracle': {**seal.i486_oracle_identity(cls.root),
+                           'opcode_table_sha256': '9' * 64,
+                           'linked_sha256': {n: '8' * 64 for n in seal.I486_LINKED_NAMES},
+                           'testbench_sha256': '7' * 64},
+            },
+        }
         cls.report_bytes = json.dumps(cls.report).encode()
         cls.lockstep = seal.check_lockstep_metadata(cls.root, cls.report_bytes, tool, 'HIP')
         cls.payload = b'synthetic pc386 payload'
@@ -453,13 +476,18 @@ class EvidenceReuseTests(SealedEntryFixture):
         report = copy.deepcopy(self.report)
         report['oracle'] = {**seal.oracle_identity(self.root),
                             'linked_sha256': {n: '1' * 64 for n in seal.LINKED_NAMES}, 'testbench_sha256': '5' * 64}
+        report['i486']['oracle'] = {**seal.i486_oracle_identity(self.root),
+                                    'opcode_table_sha256': '9' * 64,
+                                    'linked_sha256': {n: '8' * 64 for n in seal.I486_LINKED_NAMES},
+                                    'testbench_sha256': '6' * 64}
         report['run'].update(run)
         return json.dumps(report).encode()
 
-    def regenerate(self, netlist=NETLIST):
-        def seal_netlist(yosys, output, root=None, **kwargs):
+    def regenerate(self, netlist=NETLIST, netlist_486=NETLIST_486):
+        def seal_netlist(yosys, output, root=None, parameters=None, **kwargs):
             output.mkdir(parents=True, exist_ok=True)
-            (output / 'fes_i386_cpu.netlist.v').write_bytes(netlist)
+            body = netlist_486 if parameters == {'I486': 1} else netlist
+            (output / 'fes_i386_cpu.netlist.v').write_bytes(body)
             return output / 'fes_i386_cpu.netlist.v'
         return mock.patch.object(seal.yosys_netlist, 'seal_netlist', seal_netlist)
 
@@ -578,6 +606,14 @@ class EvidenceReuseTests(SealedEntryFixture):
             evidence.attest_fresh_lockstep(self.root, self.package, self.record_path, self.ev, selected,
                                            json.dumps(report).encode(), self.tool, self.store)
         self.assertNoFreshLockstepRecorded()
+        report_486 = json.loads(self.fresh_report())
+        report_486['i486']['lockstep']['486sx']['netlist']['netlist_sha256'] = sha(other)
+        report_486['i486']['random']['netlist']['netlist_sha256'] = sha(other)
+        with self.regenerate(netlist_486=other), \
+                self.assertRaisesRegex(ValueError, 'did not test the sealed 486SX CPU netlist'):
+            evidence.attest_fresh_lockstep(self.root, self.package, self.record_path, self.ev, selected,
+                                           json.dumps(report_486).encode(), self.tool, self.store)
+        self.assertNoFreshLockstepRecorded()
 
     def test_an_evidence_only_change_with_a_passing_fresh_lockstep_reuses_without_quartus(self):
         evidence.publish_local(self.root, self.store, self.package, self.record_path, self.ev)
@@ -638,3 +674,12 @@ class EvidenceReuseTests(SealedEntryFixture):
         with tempfile.TemporaryDirectory() as written, \
                 self.assertRaisesRegex(ValueError, 'unavailable or changed: ' + self.TESTBENCH):
             evidence._historical_sources(self.root, fields, Path(written))
+
+    def test_pre_i486_sealed_record_without_i486_section_still_validates(self):
+        legacy_report = {k: v for k, v in self.report.items() if k != 'i486'}
+        legacy_report_bytes = json.dumps(legacy_report).encode()
+        tool = seal.board.AuthenticatedTool(Path('/unused'), self.tools['yosys'])
+        with mock.patch.object(seal, 'check_lockstep_metadata', wraps=seal.check_lockstep_metadata) as gate:
+            lockstep = seal.check_lockstep_metadata(self.root, legacy_report_bytes, tool, 'HIP', require_i486=False)
+        self.assertNotIn('i486', lockstep)
+        self.assertIs(gate.call_args.kwargs['require_i486'], False)

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type recordingCommand struct {
@@ -45,7 +45,8 @@ func recordingThroughHostAPI(ctx context.Context, origin string, args []string) 
 		return fail(observed.err)
 	}
 	session, ok := observed.jsonValue.(hostSession)
-	if !ok || session.ID == "" || session.State != protocol.StateActive || session.CorePackage == nil || session.CorePackage.CoreID != "fes.pc386" {
+	if !ok || session.ID == "" || session.State != protocol.StateActive || session.CorePackage == nil {
+		// The service and the agent check the package's capture interface.
 		return fail(errors.New("native recording requires an active pc386 session"))
 	}
 	binding := protocol.DevelopmentMediaBinding{Target: session.Target, TargetID: session.TargetID,

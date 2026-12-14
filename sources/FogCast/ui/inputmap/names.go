@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 // logicalNames are the controls a profile binds: a pad's buttons after its

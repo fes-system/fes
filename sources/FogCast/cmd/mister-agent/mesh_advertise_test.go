@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/discovery"
+	"github.com/fes-system/fes/sources/software/internal/discovery"
 )
 
 func TestAgentAdvertisementUsesTargetIDAsNodeID(t *testing.T) {

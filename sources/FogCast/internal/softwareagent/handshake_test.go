@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/kitlease"
-	contract "github.com/DeanoC/FogCast/kitlease"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	contract "github.com/fes-system/fes/sources/software/kitlease"
 )
 
 func manager(t *testing.T, root string, cleanup func(context.Context) error) *kitlease.Manager {

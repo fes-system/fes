@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 func downloadInstallerFixture(t *testing.T) (*programMenuFixture, *ProgramBackend, *ProgramInstall, map[string][]byte) {

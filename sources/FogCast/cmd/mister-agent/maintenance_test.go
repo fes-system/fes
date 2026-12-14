@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/kitlease"
-	contractlease "github.com/DeanoC/FogCast/kitlease"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	contractlease "github.com/fes-system/fes/sources/software/kitlease"
 )
 
 func TestProductionMaintenanceConfiguration(t *testing.T) {

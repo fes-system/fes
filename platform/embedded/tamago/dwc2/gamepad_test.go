@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usbcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/platform/embedded/tamago/usbcontrol"
 )
 
 func TestDiscoveryContextPreservesNoCandidateError(t *testing.T) {

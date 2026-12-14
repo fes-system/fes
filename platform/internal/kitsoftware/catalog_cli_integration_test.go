@@ -193,7 +193,7 @@ import (
  "fmt"
  "os"
  "strings"
- "github.com/DeanoC/FogCast/catalog"
+ "github.com/fes-system/fes/sources/software/catalog"
  _ "modernc.org/sqlite"
 )
 func must(err error) { if err != nil { panic(err) } }

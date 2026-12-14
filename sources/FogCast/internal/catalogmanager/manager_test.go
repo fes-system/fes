@@ -21,15 +21,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/catalogmanager/kitinstaller"
-	"github.com/DeanoC/FogCast/internal/coreinfo"
-	"github.com/DeanoC/FogCast/internal/kitpackages"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/theme"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/catalogmanager/kitinstaller"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo"
+	"github.com/fes-system/fes/sources/software/internal/kitpackages"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 func buildRoomZip(t *testing.T, id, title string) ([]byte, string) {
@@ -730,7 +730,7 @@ func TestManagerEnqueueCoreWithVideoPartsAndKitInstallerGuard(t *testing.T) {
 		Compatibility: corecatalog.CompatibilityV2{
 			Platform:           staged.Descriptor.Target.Platform,
 			ProgrammingProfile: staged.Descriptor.Target.ProgrammingProfile,
-			ABI: corecatalog.ABIContract{ID: staged.Descriptor.ABI.ID, Major: staged.Descriptor.ABI.Major, Minor: staged.Descriptor.ABI.Minor},
+			ABI:                corecatalog.ABIContract{ID: staged.Descriptor.ABI.ID, Major: staged.Descriptor.ABI.Major, Minor: staged.Descriptor.ABI.Minor},
 			RequiredInterfaces: []corecatalog.InterfaceContract{
 				{ID: "fes.gamepad", Major: 1, Minor: 0},
 				{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0},

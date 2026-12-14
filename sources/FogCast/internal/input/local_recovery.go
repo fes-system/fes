@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
 )
 
 var errLocalRecoveryPending = errors.New("local input recovery awaits old core retirement")

@@ -5,11 +5,16 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 import sim
 from build import capture_standard_board
 
 HERE, ROOT = sim.HERE, sim.ROOT
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.verilator_waivers import lint_config  # noqa: E402
 
 
 def run(output=None, *, basic=False):
@@ -71,7 +76,7 @@ def run(output=None, *, basic=False):
     flags = ('UNUSEDSIGNAL', 'UNUSEDPARAM', 'UNOPTFLAT', 'CASEINCOMPLETE', 'WIDTHTRUNC',
              'WIDTHEXPAND', 'SYNCASYNCNET', 'PINCONNECTEMPTY', 'DECLFILENAME',
              'IMPLICITSTATIC', 'VARHIDDEN', 'CASEX', 'BLKSEQ')
-    command = ['verilator', '--cc', '--exe', '--build', '-j', '2', '--x-initial', 'unique', '-O3', '-Wall',
+    command = ['verilator', *lint_config(), '--cc', '--exe', '--build', '-j', '2', '--x-initial', 'unique', '-O3', '-Wall',
         *['-Wno-' + flag for flag in flags], '--top-module', 'fes_de25_standard_expansion_harness',
         '--Mdir', str(output / 'obj'),
         *['-I' + str(frozen(p)) for p in includes],

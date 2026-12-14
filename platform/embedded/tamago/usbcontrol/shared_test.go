@@ -6,9 +6,9 @@ import (
 	"errors"
 	"testing"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdcontrol"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
 )
 
 func sharedCall(t *testing.T, p *rpc, fid, op, cookie uint32, owner, generation uint64) [4]uint64 {

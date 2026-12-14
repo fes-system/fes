@@ -232,8 +232,10 @@ policies remain independent; inspection or retention grants no hardware access.
 
 A Nano package that instead requires `fes.fabric.firmware-upload` 1.0 seals the
 `gp-firmware-upload-v1` map, and its ROM source travels to the kit. The ROM
-input envelope admits it for a `de25-linux-computer-v1` `fes.computer` package
-of `fes.spectrum` (16384 or 32768 bytes) or `fes.atari-st` (196608 bytes), with
+input envelope admits it for any `de25-linux-computer-v1` package at a
+`fes.computer` 1.x this host supports (a minor bump is compatible) whose image
+is exactly the ROM `source_size` the sealed package declares, the size its
+producer built the endpoint for; no table names machines or sizes. It carries
 no expansion, slot card or part; an ST launch may carry its library disk. The
 kit stages the source as `firmware.rom` in place of `programmed.rbf`, with a
 receipt whose programmed digest and size are the package payload's, and sends
@@ -627,7 +629,7 @@ The caller's private `077` umask does not change those final artifact modes;
 image assembly still requires exact `0555` directories and `0444` members.
 
 Appliance release manifests and immutable image storage form the independent
-Go module `github.com/DeanoC/FogCast/appliance` in `appliance/`. The store lives
+Go module `github.com/fes-system/fes/sources/software/appliance` in `appliance/`. The store lives
 in `appliance/store`; both boot selection and target update handling consume
 that single implementation. Format 1 is manifest format `1.0`. A manifest may
 omit `manifest_format`; readers treat that as `1.0`. `manifest_format` is
@@ -710,9 +712,10 @@ that identity was rewritten. Host `GET /api/v1/health` adds a `host` identity
 `target.api_version` when the target is reachable. Authenticated target health
 also reports managed software independently of that sealed base-image record.
 Target health carries only `software.active_bundle`, `base_identity`,
-`selected` and `generation`, and the host forwards them as `target.software`;
-the operation journal, requester labels and diagnostic error strings stay on
-the target's `GET /v1/kit/software`. Before exposing a selection, the agent
+`selected` and `generation`, and the host forwards them as `target.software`.
+The operation journal, requester labels and diagnostic error strings are not on
+the health path: they come only from the target's `GET /v1/kit/software`, which
+the host forwards whole as `GET /api/v1/kit/software`. Before exposing a selection, the agent
 checks that the complete bounded supervisor response has an unambiguous,
 well-formed status envelope and no storage error. If it cannot do so, health
 retains only the active bundle and base identity supplied at launch. The
@@ -735,6 +738,32 @@ requirements. The base record's runtime commit does not identify a running
 replacement bundle. Source revisions describe provenance, not runtime
 compatibility. FES retains exact component pins, native input locks, hashes and
 release receipts for reproducibility and exact-artifact acceptance.
+
+The host also forwards kit software control. `GET /api/v1/kit/software` returns
+the supervisor status. `POST /api/v1/kit/software/releases` takes one bounded
+`application/octet-stream` bundle and the release ID it must have in
+`X-FES-Kit-Software-ID`; it installs the bundle without selecting it.
+`POST /api/v1/kit/software/activate` takes `{candidate, requester}`; the host
+reads the current generation, sends one activation with a fresh operation ID,
+and the supervisor switches at its next idle boundary. Neither route claims a
+lease.
+
+On a kit whose launcher the supervisor manages (`FES_SOFTWARE_MANAGED=1`),
+Tenfoot follows the kit software of its update channel through these routes.
+`catalogmanager.PlanKitSoftware` takes the board, base contract and
+architecture from the running release (the active bundle, which after an
+image change is the new image's factory release while the old selection is
+held back) and picks the newest `kit_software` entry for that board from
+enabled official sources. Entries that name another `base_contract`, and
+bundles already found to be built for another base, are passed over. The
+manager downloads the blob into its staging directory, checks its size and
+SHA-256, inspects the bundle against the entry and the running base, installs
+it and queues activation. Two minutes after start and then hourly, Tenfoot
+does this on its own when the kit runs its factory release or an older
+release of the same channel (requester `catalog-updater-auto`), at most once
+per entry per process. It never retries a release whose switch was recovered
+or cancelled. Settings > Kit software shows the offer and installs it on
+request (requester `catalog-updater`).
 
 Connection compatibility uses the target's existing `api_version` contract:
 the host supports exactly `v1`. Missing, malformed or unsupported versions
@@ -762,6 +791,27 @@ lease token and is not part of the bearer-authenticated software proxy.
 
 ## Agent runtime
 
+The opt-in DE25 Dreamcast launcher can run directly on the kit while the
+agent still reports idle. A bounded runtime observation on `GET /v1/status`
+checks for a memory fault even in that case. The agent discards observations
+that span a control transition. It maps the validated loader fault to
+`DREAMCAST_MEMORY_FAULT` with state `stopping` while the runtime returns to
+MENU, `idle` once it is ready, or `failed` if recovery requires a reboot.
+The host exposes the code on `/api/v1/status` and as an optional `notice_code`
+on `/api/v1/session`. Tenfoot reads the notice on its next session poll.
+When the display is available, rooms including Welcome and Home show the
+recovery instructions across the footer. The kit pauses MENU presentation
+during Stop. The notice clears on a clean session and carries no private
+media paths or input authority. Only the local launcher can restart this profile.
+
+The runtime retains the loader diagnostic after a successful return to
+MENU. The input observer accepts this as evidence of retirement only for a
+validated Protocol 2 idle response with a runtime instance, no generation,
+no package, no active interfaces and the exact memory-fault or lost-RUN
+markers. This lets the keyboard release an unbound source and the kit free
+its lease while the notice is still visible. A lost RUN indication alone
+does not produce the memory-fault notice.
+
 The agent uses only local runtime protocol 2 through `/run/mister-runtime.sock`.
 Its closed response validation requires capability ABI identities in ascending
 order. A status fixture emitted by the production C++ DE25 MENU lifecycle test
@@ -769,10 +819,10 @@ passes through the actual Unix client, so a running display cannot conceal an
 unreadable capability reply. Decoder rejection keeps native readiness false.
 Active-package validation accepts the declared DE25 BRAM computer, standard
 `de25-linux-computer-v1` computer and MENU profiles
-with the exact DE25 target, ABI family and observed build/ABI identity. The
-fes.computer minor is per machine (`corepackage.DE25ComputerABI`): 1.1 for the
-PC/XT, whose floppy is a 1.1 interface, and for the pc386, whose ATA disk,
-machine words and wall clock are; 1.0 for every other machine. A DE25 pc386
+with the exact DE25 target, ABI family and observed build/ABI identity. A
+machine may run any `fes.computer` 1.x the host supports
+(`corepackage.SupportedComputerABI`); the PC/XT and pc386 are built at 1.1 for
+their floppy, ATA disk, machine words and wall clock. A DE25 pc386
 session is then checked as the DE10 one is: its ATA disk unit, library disk
 binding and persistent media are board-neutral. A native
 computer status fixture exercises the actual Unix client after FPGA Start;
@@ -914,6 +964,16 @@ recovery on DE25.
 agent prepares the SoCFPGA watchdog reset registers, arms the 180-second
 watchdog, then executes the configured reboot command. The watchdog remains the
 fallback if shutdown signals the command before it can complete.
+
+`POST /v1/kit/reboot` provides a separate lease-gated reboot route for an idle
+kit (distinct from Path B recovery's `POST /v1/development/reboot`, which
+remains strictly gated on a failed development stop). It requires an empty POST
+body, non-hostless kit lease ownership, no active appliance-update exclusion,
+and coordinator state `idle`, flushing `202 Accepted` (`{"rebooting":true}`)
+before running the guarded reboot command. `targetclient.Client.RebootKit`
+automatically acquires the kit lease when the kit is idle and refuses if
+another session holds the lease. Bare-metal TamaGo kits do not run SSH or the
+full native agent; OS-switch reboots there use `POST /v1/boot/os`.
 
 ## FPGA product admission
 
@@ -1253,8 +1313,8 @@ entries are not indexed on the hardware platform named `coleco`. While idle,
 Tab/Search opens that same filtered platform shelf, including after Stop, so
 installed Coleco packages remain visible in the ordinary library browser. The
 native-pixel shell also requires its matching Direct or Scanlines video part.
-The ColecoVision tile on Home opens `example.coleco-arcade`, which launches
-through the library and composes the selected video part. Other local cores
+The ColecoVision tile on Home opens the system view like every family; a
+cartridge row launches through the library and composes the selected video part. Other local cores
 that need a part still report incomplete display setup there.
 
 Operator/diagnostics CLI:
@@ -1507,6 +1567,22 @@ The `core_ids` catalog filter resolves installed entries through their
 candidates and grouped editions before selecting a representative; recents
 also applies it before the page limit.
 
+Each library row carries two grouping keys (catalog schema 30). `group_key`
+is per system: the regions and revisions of one release. `game_key` spans
+systems: the title with bracketed tags removed, case and accents folded, a
+trailing `, The` moved to the front and punctuation dropped, so Elite on the
+Spectrum and Elite on the C64 share one key. A row whose title leaves no key
+gets one unique to it. Year is not part of the key, because metadata fills
+year after the scan and the grouping would move under the player.
+`grouped=game` on `GET /api/v1/games` and `GET /api/v1/games/window` returns
+one row per `game_key` (with `game_key` set; `variant_count` counts every file
+of the game). `GET /api/v1/library/releases?game_key=` lists that game's
+releases: the preferred variant of each `group_key`, ordered by system, bare
+machine core entries left out. It is a paired library read like
+`GET /api/v1/games`. FPGA titles keep `system` `fpga` and carry `core_id`;
+the kit maps that core to its catalog `system` when it lists where a game can
+run.
+
 Local game IDs combine the system, a title slug capped at 48 ASCII characters,
 and a digest of the source identity. A separator at the truncation boundary is
 removed so the appended digest keeps the ID valid; existing valid IDs are
@@ -1528,6 +1604,23 @@ different target configurations is not established. A cleanup failure can hide
 the title before reporting an error, and the same ID can be retried. The CLI
 exposes `fogcast core-remove GAME_ID`; tenfoot Details asks for confirmation
 bound to the title shown. A response cannot close another title's Details.
+
+`DELETE /api/v1/games/{id}` deletes a scanned game (a raw or ZIP file in a
+configured library folder) on a kit host only; a desktop host's folders belong
+to the person's computer or share, and it answers 400. Under lifecycle
+admission and the root's scan lease it rechecks that the file is still the
+regular file the last scan recorded (size and modification time; otherwise
+409, rescan first), deletes it, then its catalog row, recents, favorite,
+collection memberships and edition choices. A cue or gdi sheet takes the
+companion files it names with it, unless another sheet anywhere in that
+library folder names one of them (400). A game that a kit is playing gives 409
+as for titles. A file that is already gone only loses its row. An id with no
+game left answers 200 after clearing any user state still held for it, so a
+removal whose user-state commit failed finishes on retry. Tenfoot on the kit offers this
+from Details for a game without a package (paired launchers do not), with a
+confirmation that says the file is deleted. On a kit, `/media/fat/games` is
+FESDATA3's game tree; if FESDATA3 later falls back to FAT, the FAT copy the
+one-time migration left can bring a deleted file back.
 
 The kit reconnects with the existing `launcher.json` API URL on that launcher
 listener. See [the host connection contract](launcher-host.md).
@@ -1647,34 +1740,58 @@ the prior row position, clamped to the new list, if that game disappears. A
 failed refresh clears both the shelf rows and list widget so Set up cannot open
 a stale entry.
 
-The **core screen** (`example.core`, `widgets.core_screen`) is what Home opens
-for the ZX81, Spectrum, Atari ST and Commodore 64 families. It shows one
-family: a Model row for its variants, the computer with its readiness and
-fixed facts on the left, and its drive and games on the right. For C64 the
+The **system view** (`example.core`, `widgets.core_screen`) is what Home's
+SYSTEMS wall opens for every family, ColecoVision included (its cartridges
+are its games; the drive row names the cartridge). A core with no
+presentation gets the same view: the view adds it as a bare row
+(`systems.add_bare`), named by `room.core_name`. It draws in the theme's tokens and faces on
+stdlib retro's whole-pixel grid. The header names the family; its model row
+lists the family's models and then other installed cores of the same
+`system` from other families, ports after native cores, a `mister-port` model
+tagged PRT. The machine card on the left has the mark, label, an FES or PORT
+badge from the core's origin, the readiness word and at most five facts, with
+one primary button at the foot (Start, Set up the model when it has no games,
+Return to play and Stop while it runs). The right column has the drive row and
+the games for the selected model. For C64 the
 default model is PAL (`fes.c64`). Show all cores also exposes the DE10 6567R8 NTSC (`fes.c64-ntsc`),
 6567R56A early NTSC (`fes.c64-early-ntsc`), Drean PAL-N (`fes.c64-pal-n`),
 and PAL and NTSC C64C
 (`fes.c64c`, `fes.c64c-ntsc`) models. Each model launches its own library
 entries and binds the user's 36 KiB firmware to its selected package. All use
-the same D64 drive interface. The screen reads the
-family with the `home_family` library query, the only one that marks a row as
-a machine entry or a title: the machine entry is listed first as the computer
-on its own, and the count is of titles. Home opens the screen with that
-machine entry's `game_id`, which is not a request for a game, so the screen
+the same D64 drive interface. The view reads every model's machine entry
+once (`library.query` with `core_entry_kind = "machine"`) and lists it first
+as the computer on its own. The model's titles come from `library.window`
+(`core_entry_kind = "title"`, `editions = true`, title order), 50 rows a
+window, read as the list scrolls; at most six windows are kept, around the
+focus. The count is the window's total, so a model with any number of titles
+lists and counts all of them. X jumps the list to the next letter that has
+titles, from the window's `letter_offsets`. The list reopens on the place
+and game last chosen for the model. A row's second line is worked out
+when the row is first drawn. Home opens the view with that
+machine entry's `game_id`, which is not a request for a game, so the view
 returns to the model and game last browsed and otherwise starts on the first
-title. Each edition of
+title. Opened on a title, it reads the title's detail for its model and
+looks for it through its letter's windows, from the letter's first, until it
+is found or the letter ends. Each edition of
 a title is its own row and Confirm on a row launches that exact entry, or
 returns to it when it is the running game; it does not start over another
-running game. The drive row and its button use `hardware.open_media` for next
+running game. Confirm on the drive row uses `hardware.open_media` for next
 start with the entry's package and media identity, and `session.open_tape`
-with the observed session for a running machine. An empty model offers
-`hardware.setup`. The ZX81 family adds **Expansions**, which opens
-`example.hardware` for the chosen entry. The screen keeps the workbench's
-standing first-use firmware request, its stale-query generations and its
-staged paint, and stores the last model per family and the last game per model.
-`example.system` still serves Systems, the other families and the in-session
-route. The disk shelf, new disks and the PC screens of the
-[design](../../../docs/ux/references/core-screens/README.md) are not built yet.
+with the observed session for a running machine; while a disk set runs,
+Next disk changes to the set's next disk. An empty model offers
+`hardware.setup`. LB/RB step the model. Y opens the view's menu: About (the
+model's facts, origin, and from `catalog.snapshot` its version, licence,
+source, upstream and credits), Firmware, Expansions for the ZX81 family
+(`example.hardware`), Your disks for a family with a disk shelf whose drive
+writes, and Add a disk or tape to the focused game. While the menu is open the
+room calls `room.modal(true)`, so the launcher delivers Back and Y to it
+(`rooms.Instance.Modal`) and they close the menu in place; Y in any room that
+publishes no destination is offered to the room as `details` first. The
+view has no launcher footer (`destination_panel = "none"`) and draws its own
+button legend. It keeps the standing first-use firmware request, its
+stale-query generations and its staged paint (one part rebuilt per draw), and
+stores the last model per family and the last game per model.
+`example.system` still serves the Systems list and the in-session route.
 
 The shared workbench chooses a system family, a hardware variant, a saved entry
 and a grouped title edition. `systems.families` and `systems.family_by_core`
@@ -1712,11 +1829,16 @@ below their Lua content, keeping that chrome clear of the action rows.
 
 Live media, Stop and Return to play use the captured active session. A failed
 hardware refresh disables live controls until a later read succeeds. The kit
-opens a supported live picker directly; a host window selects the active
-system's workbench from the captured launch identity or a read of its exact
-active package, independently of the visible library shelf. A late package read
-can open controls only for the same session, target and package generation.
-Active package interfaces determine which live media and
+opens a supported live picker directly; for other playing setups (including
+adopted sessions and externally initiated focused session-display transitions),
+a host window resolves the active system's workbench core ID in order: first
+from the captured launch identity, next from the live session's
+`CorePackage.CoreID` metadata (so controls open even when another host owns the
+package and it is absent from the kit host's local library), and finally by
+falling back to an exact-package read (`GET /api/v1/core-packages/{id}`) only
+when `CorePackage.CoreID` is empty, independently of the visible library shelf.
+A late package read can open controls only for the same session, target and
+package generation. Active package interfaces determine which live media and
 display controls are available. These host/UI paths do not rebuild or accept
 core artifacts on hardware.
 
@@ -1728,33 +1850,18 @@ hit-tested on both room and parked now-playing screens. Stop, failures and
 return still use the ordinary session lifecycle. Per-room state preserves
 focus and selection, not hardware configuration or running RAM.
 
-Kit Home reuses its presented display list while data generation, selected row
-and body, recent/family/menu selection, title and content size are unchanged.
-An asynchronous result, pointer or direction focus change, resize, or
-unpresented frame forces a redraw. Initial and data-changed hero pictures are
-assembled over several draws: the header and hero, shelf heading and recents,
-then pairs of family tiles. Each completed part is presented; a data, focus or
-geometry change restarts the partial picture. Completed parts use `gfx.paint`
-or `gfx.extend`, so a soft overrun can still present them. The header, hero,
-shelf labels and each tile are `gfx.segment` runs keyed by the focus and data
-generation they show, so a warm focus change draws the header, the hero and
-the tiles whose focus changed and copies the rest from the frame on screen
-(#1770). A resize drops every run and redraws the whole picture. Marks keep
-their keyboard keys, and recent titles their moon and hills, per exact place
-as `gfx.rects` lists, and text metrics are remembered. State-save debounce
-continues in `update` during reused frames. `TestHomeCallbackWorkCeiling`
-holds each Home callback kind under ceilings of Lua instructions and recorded
-draw ops, counted by the engine's test-only work meter (a context whose
-`Done` gopher-lua checks once per instruction), so the guard does not depend
-on the machine. It covers both the compact row with recents and the six tall
-family tiles without recents; the latter has its own `update` and `on_resume`
-instruction ceilings for publishing a family destination. The meter does not
-establish whether callbacks meet the 12 ms frame or 8 ms input budgets on a kit.
-Draw, input and lifecycle counts are exact; `update` counts
-vary within a bound with the order the family answers arrive in, because
-`update` processes whichever family answer became pending first.
-`TestHomeTourFramesMatchRecorded` holds every tour picture to hashes
-recorded from the Home script before #1770.
+`TestHomeCallbackWorkCeiling` holds each callback kind of the GAMES / SYSTEMS
+Home (`example.home`) under ceilings of Lua instructions and recorded draw ops,
+counted by the engine's test-only work meter (a context whose `Done`
+gopher-lua checks once per instruction), so the guard does not depend on the
+machine. Its tour covers both tabs, the header routes, pointer focus, a resize,
+a resume and a reopen. The meter does not establish whether callbacks meet the
+12 ms frame or 8 ms input budgets on a kit. Draw, input and lifecycle counts
+are exact; `update` and asynchronous counts vary within a bound with the order
+the family answers arrive in.
+`TestHomeAtScale` and `TestSystemViewAtScale` hold the same callbacks under
+ceilings with 150 installed cores and 5,000 titles at both kit screen sizes,
+and allow at most three draws in a row over the eight-core Home's worst.
 
 Lua room callbacks run on the launcher thread under per-callback soft budgets.
 A slow update, or a slow draw that did not finish a `gfx.paint`, keeps the
@@ -1805,7 +1912,7 @@ Native SDL3 UI
   -> GET /api/v1/presentation/games/{id} for the focused title (studio,
     players, summary, screenshot_ids, video_id, year, genre, attribution)
   -> GET /api/v1/library/attract (idle video then stills; artwork via the same presentation artwork GET)
-  -> GET /api/v1/library/settings and PATCH /api/v1/library/settings (idle seconds, preferred regions, selected target, library roots)
+  -> GET /api/v1/library/settings and PATCH /api/v1/library/settings (idle seconds, preferred regions, selected target, full-list `libraries` with `expected_libraries_revision` CAS against `libraries_revision`, or atomic `add_library` root registration)
   -> POST /api/v1/session/launch (optional client_ts_utc / client_mono_ms JSON or X-FogCast-Client-* headers)
   -> POST /api/v1/session/development-rbf (raw octet-stream from a local path OSK)
   -> GET /api/v1/session (poll; now-playing or DIAGNOSTIC development chrome; additive flight_id)
@@ -1887,37 +1994,48 @@ local to the tenfoot process (CLI `-safe-area` / `-layout` / `-no-attract` /
 `-theme` / `-debug-hud` / `-home` / `-home-room` and optional `tenfoot.json`
 prefs). When `home` is `rooms` and `home_room` names an openable pack, start and
 Home open it as the root. If the selected Home room cannot open, the room
-picker is the fallback. A root Home room that fails on its time budget
-(`rooms.ErrBudget`: a callback deadline, a hard-limit miss, or retirement
-after consecutive soft overruns) keeps the red failed-room panel, which says
-it will retry, and is replaced by a fresh instance after 2 s, then 10 s, then
-30 s (`ui/tenfoot/home_recover.go`). The budgets and checks are unchanged. At
-most three automatic reopens run per launcher process, which is one kit boot
-unless the supervisor restarts the launcher; the count returns only after a
-Home instance has run for 10 minutes without failing, so a Home that keeps
-failing stops at the panel instead of looping. A reopen waits while the room
-picker or Settings is open. If an installed root Home misses its initial trial
-on `rooms.ErrBudget`, tenfoot keeps that selected snapshot and sends the failed
-instance through the same retry policy instead of rolling it back. Other
-script, load and API errors are never reopened automatically. Back or Confirm
-on a failed root Home reopens Home, at any time and without using an automatic
-reopen. A reopen, automatic or by hand, opens
-the selected Home pack directly: it is not an update, so it never trials the
-pack or rolls back or deletes an installed Home selection; on any other failed room Back returns to
-the parent room or, at the root, opens the picker. A library or recents read that fails in the network
+picker is the fallback.
+
+On a kit, Tenfoot waits for the local host to report an idle or failed
+session before opening the initial room. An unavailable host or a running
+game keeps the menu hidden and consumes none of the room's retry window.
+During the first five seconds from opening the initial Home or first-run
+Welcome, Tenfoot can retry a room that fails with `rooms.ErrBudget`. The
+watchdog stays active and logs each failure. While a retry is pending the
+launcher displays “Starting FES…” in the Home and Welcome theme and ignores
+Confirm. The next three attempts use fresh instances after waits of 250 ms,
+500 ms and 1 s. The original deadline includes time inside callbacks.
+A retry waits for Settings or the picker to close and expires at that same
+deadline. Room input, leaving the room or starting play ends this grace
+period. A timeout with no remaining startup attempt shows the usual error
+panel. Script errors take the normal error path immediately
+(`ui/tenfoot/room_startup.go`).
+
+Outside startup, a root Home that fails on its time budget shows the error
+panel and retries after 2 s, 10 s and 30 s (`ui/tenfoot/home_recover.go`).
+Home shares one limit of three automatic reopens per launcher process across
+both schedules. The count resets after ten minutes of healthy Home operation.
+An installed Home or initial Welcome that misses its trial deadline keeps its
+selected revision. Retries open that pack directly without triggering an
+update or rollback. Back or Confirm on a failed Home panel reopens Home
+without spending an automatic retry. On any other failed room Back returns
+to the parent room or, at the root, opens the picker.
+
+A library or recents read that fails in the network
 stack shows the temporary unreachable copy and retries with the presentation
 backoff, from 400 ms up to 8 s, until the host answers or the load is replaced.
 A host API error is not retried. An empty catalog stays the empty-library copy.
 The retry does not launch a title. On `menu-display`, a rooms home with no room
-selected by flag, saved preferences or `FOGCAST_HOME_ROOM` defaults to kit Home
-(`example.fes-cores`, titled Home). That room uses `destination_panel =
-"hero"`: tenfoot draws the selected family's or recent title's identity,
-readiness, explanation and action in a large FES-owned panel
-(`ui/tenfoot/room_hero.go`, geometry `rooms.HeroPanel`), while the room draws
-the family tiles, artwork motifs and Home routes. Family Open enters the
-family's core screen or workbench; Play on a recent title starts that title. In the default scope,
-Settings is the only header route and Back at Home's root keeps Home open.
-Show all cores restores Library and Systems routes and the remaining families.
+selected by flag, saved preferences or `FOGCAST_HOME_ROOM` defaults to the
+GAMES / SYSTEMS Home (`example.home`, see `docs/rooms.md`), which draws
+everything itself (`destination_panel = "none"`); Back at its root keeps it
+open in the default scope, and a kit inventory change refreshes it in place
+(`builtinHomeRoom`). In the default scope Settings is the only header route;
+Show all cores adds the Library and Systems routes and the remaining families.
+Home reuses the presented frame and its pointer targets until navigation,
+library or inventory results, visible artwork, cursor phase, kit name or
+screen size changes. The header and filter rail can also reuse their drawing
+commands when another part of the screen changes.
 Home retries each failed family read at most three times, after 1, 2 and 4
 active-room seconds, for transient network errors and temporary host responses.
 Permanent errors stay terminal. Other families retain their successful data;
@@ -1925,15 +2043,35 @@ an unavailable family's game count stays unknown. Hardware admission and the
 independent kit shelf still determine readiness; library retries cannot replace
 that admission. Closing the room cancels its reads; reloading cancels older reads and
 discards their retry schedule and callbacks.
-The footer shows full-size prompts and only actionable status. Details keeps
-the selected family's model/state information or a core's verbatim block when
-the column has to drop lines to fit. On a content box under 480×360,
-`room.hero` is nil and the room draws a compact family list with Settings above
-the destination strip; Recently played is hidden. Each family row has a pointer
-hit, and Up/Down navigate the list and the Settings route. Changing Home from
+Changing Home from
 Library to Rooms in Settings applies that default for the rest of the session.
 The implicit room stays out of `tenfoot.json`. An already selected room stays
 selected. Library home is unchanged.
+
+On Linux, `menu-display` with a rooms Home starts preparing the embedded
+font metrics and icon index alongside launcher initialization. Before the
+first script runs, `rooms.New` waits for that work or does it once itself.
+The families module requests embedded icons for the families it lists.
+Each decode starts once alongside the remaining Lua setup.
+`rooms.Instance.Load` waits for those icons before the first frame.
+This keeps font parsing, family PNG decoding and
+their storage reads outside the draw deadline. The four 320×200 RGBA icons
+share up to 1,024,000 bytes of pixels across rooms. Only requested handles
+reach the renderer. Catalog icons and pack artwork still load asynchronously.
+
+Rooms reuse immutable compiled Lua code for embedded standard library
+modules. Each VM creates its own functions and module tables. Pack files
+are read from the selected snapshot on every open. Dithered gradients
+calculate one four-pixel Bayer period per row and repeat it with row copies.
+Welcome wraps its copy and both focus hints, fits its tile labels and
+measures its tabs and buttons on load, on resize and when the kit changes
+(the `setup` stdlib remembers wrapped paragraphs, `retro.measure` remembers
+measurements). The chrome, the introduction and the machine wall are
+`gfx.segment` runs, so changing focus draws only the hint and the buttons,
+and a settled frame is reused. The room builds its
+display list before the renderer draws it. The DE25 Linux MENU runtime
+accepts pixel frames only. Tenfoot rasterizes them on the CPU and the FPGA
+scans them out. Runtimes that offer a blitter can accept drawing commands.
 
 Every room callback error names its callback: the main chunk (`main.lua chunk`), `load`, `unload`, `update`, `draw`, `on_input`, `on_hover`, `on_activate`, `on_resume`, `on_resize`, and asynchronous results with the API that produced them (`async library.query callback`, `async kit.cores callback`); the name wraps the underlying error, so `errors.Is` still reaches it. An `unload` error, which does not fail the closing room, is logged. Deadline-expiry errors also report elapsed wall time and, on Linux, the script run's wall time with, over that run, the callback thread's own CPU time, its voluntary/involuntary context switches and its major/minor page faults and KiB read from storage (`ru_inblock`, 512-byte units; faults and reads only when non-zero). Those come from one `clock_gettime` and one `getrusage` before and after the script, the only usage reads inside elapsed. A reported overrun (past its soft budget or deadline) adds a second, labelled window: from a baseline read before elapsed starts (once per Step and shared by its callbacks, or before a callback outside a Step) to a read taken after elapsed is measured, only for that overrun. It gives that window's thread CPU and run-queue wait from `/proc/thread-self/schedstat` where the kernel has it (the locked DE10-Nano 5.15 kernel has `CONFIG_SCHED_INFO`), the process-wide Go GC cycles and GC stop-the-world time (a close estimate: `/cpu/classes/gc/pause` divided by GOMAXPROCS, which understates the runtime's unscaled stopping phase), the longest sampled Go scheduler wait of any goroutine (from `runtime/metrics`, read without stopping the world; from 1ms), and the window's unaccounted rest (wall time minus that thread CPU and run-queue wait; GC stop-the-world is shown beside it, not subtracted, because a process-wide pause can overlap the thread's own time), or `thread changed` without the per-thread fields when the callback ran on another OS thread than the baseline. So a kit report separates slow script work from waiting for a CPU, waiting for storage and waiting for the Go runtime, and states what none of those explain, without the costly reads counting against any budget (`ui/rooms/thread_usage.go`, `docs/rooms.md`). A hard deadline miss, at the context deadline or found after a Go call returned late, also appends what else wanted a CPU (`ui/rooms/contention.go`): on Linux the room error gains `/proc/loadavg`, system CPU busy over the window and the three busiest processes by CPU, and the launcher log gets the busiest eight with pids and CPU time. A process is matched across the two reads by pid and start time (`/proc/<pid>/stat` field 22), never by name, because a kernel worker renames itself for each workqueue it runs and pids are reused; a process absent from the baseline counts all its CPU only if it started after the baseline read (by `/proc/uptime`), and is otherwise skipped rather than charged its lifetime CPU. Room steps request a background `/proc` baseline at most once a second, read at normal priority (a niced thread could hold a Go P while starved and stall garbage collection); the miss reads `/proc` again with its own reader, so it never waits on a background read, and diffs against a baseline whose read finished before the callback started, preferring one at least 0.5 s old because process CPU is counted in 10 ms ticks, so the window covers the callback and the second or so before it. Other platforms add nothing. Elapsed covers the whole callback, including pinning and sampling its OS thread and the cleanup after the script; the callback deadline starts with it and the soft and hard budget checks compare it. A room retired after consecutive soft overruns gives the process-wide Go GC cycles completed during that streak (context beside the times that follow; GC inside one callback is in its own usage) and the most images the launcher had already been asked to fetch, then lists each overrun's elapsed time with that script-run usage and window (the short context leads because the room error panel shows a bounded number of wrapped lines), so a kit report can correlate GC or decode contention with the script's own work (`ui/rooms/overrun_streak.go`). Scheduler pauses count against the unchanged callback deadline. Installed-core listing retries transient startup socket/time-out and catalog-warming failures for up to 60 seconds; leaving the room cancels those reads. Back from a nested room resumes its parent; Back from a root room opens the picker, except release-scoped Home stays open. Opening the Library from a room, the Home overlay's Library row or Recents suspends that room and its nested parents instead of closing them (`ui/tenfoot/library_return.go`); Back from the Library resumes the same instance with its selection, and Home reclaims a suspended home room and resumes it; either way the Library's Details, filters and view overlays close first. The Library's Back prompt names the suspended room both while readiness loads and after Play/Details actions appear. A Library refusal is cleared on that return, so the resumed room does not show it as a launch failure. Opening another room discards the suspended one. Library Details shows the focused title's readiness pill, block headline and the launcher's own reason (`classifyLibraryGame` with the snapshot's `KitPlay`: `libraryPlayDestination` plus the paired kit's unknown status or foreign lease, checked in the same order as Confirm; in a room, a chosen edition is classified itself). The Library header's readiness word, list rows and cover cells use the same classifier. A Ready title on a paired client also says "Plays on this TV", because a paired launch targets that kit, the creator beside the title, and offers A only for what Confirm will do (play, or import the Coleco BIOS). A blocked Confirm opens Details for the title that was refused, including a Home recent that is not the focused Library row. Favorite, pointer confirm, and presentation for that Details follow the same title. When a paired kit cannot report its status, the headline is that unknown status. Cancelling the BIOS picker returns to that Details. A Coleco BIOS import also refreshes a suspended room's cached titles, so Back shows the updated readiness. Library cells that cannot play carry a labelled tag from that classifier, keeping a catalog reason such as Needs BIOS, and missing art names the platform. Other backends keep their existing defaults. A room may publish an allowlisted `settings` action; Confirm opens Settings when the launcher can, and otherwise shows a short status. There is no host
 safe-area or layout API. Host attract idle, preferred regions, selected target, library roots, and
@@ -1947,7 +2085,10 @@ The Home overlay's Library row clears any room-specific core filter and
 reloads the full title list for the selected platform. Cycling platforms also
 clears that filter before reloading the library.
 
-Attract prefers a playlist `video` handle when present. Darwin CGO builds
+Attract starts after the host's idle time on Home, which is the configured
+Home room at the root of the room stack, and never over another room, a room
+nested on Home, an overlay or a session. The press that dismisses it does not
+reach the room. Attract prefers a playlist `video` handle when present. Darwin CGO builds
 decode with AVFoundation (`ui/tenfoot/attractvideo`) after streaming
 `Accept: video/*` to a temp file (128 MiB cap). Linux uses the same download
 when `ffmpeg` is on PATH and decodes with the ffmpeg CLI; otherwise it skips
@@ -1972,10 +2113,40 @@ Source entry points are `ui/tenfoot/` and `cmd/fogcast-tenfoot`. UI draw
 helpers use `ui/gfx.Device` (begin/clear/present, RGBA8 textures,
 textured quads, fill rects, CGO-free `DrawText` / `DrawTextWeight` with
 embedded Go Regular and Go Bold, `DrawMask` for text coverage, and
-`DebugText` for the 8×8 HUD / FC2D opcode). Text is laid out as coverage
-masks, one byte a pixel (`gfx.LayoutText`): each glyph is rasterized once per
-face and copied into a mask per string, and a mask draws in any colour with
-alpha `A·m/255`. Room text, labels and `DrawText` share that path. Window creation lives
+`DebugText` for the 8×8 HUD / FC2D opcode). Two more embedded faces are
+`gfx.WeightPixel` (Press Start 2P) and `gfx.WeightTerminal` (VT323), both
+under the SIL Open Font License beside their TTFs in `ui/gfx/fonts/`. They
+draw without anti-aliasing (coverage rounds to ink or none) and fall back to
+Go Regular for runes they lack; at a whole multiple of `gfx.PixelGrid` every
+design pixel is a whole block of screen pixels. Rooms pick a face with
+`gfx.text`'s `face`, and themes name them for the title and body roles
+(`title_face`, `body_face`). The `retro` built-in theme uses them with a
+dithered gradient background (`image.gradient`), bevelled panels
+(`gfx.bevel`) and the stdlib `retro` module, which lays out on a 2× logical
+grid. Those rooms draw the same layout in every theme, so each text colour
+goes through `room.ink` (`ui/rooms/theme_ink.go`): it stays when it reaches
+WCAG contrast 4.5 (3 for secondary text) on the surface under it, else the
+theme's own colour that reads there takes its place. The built-in first-run
+setup rooms (`example.welcome`, `example.setup-controllers`,
+`example.setup-folders`, `example.setup-ready`) also inherit the active
+theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+that way (games grouped across systems by `game_key`; Confirm on a game
+with several releases opens the nested `example.game-info` Play-on list; X
+(`sort`) on GAMES jumps the shelf to the next letter that has games, from the
+`letter_offsets` every `library.window` page returns). Its header
+routes publish the same destinations as the cover Home's: Settings (an
+`action` destination), plus Library (`library`) and Systems (`room`
+`example.computers`) unless `room.release_only`, and Get More (`room`
+`example.catalog`) with `room.has_catalog`. While `room.setup.unfinished`,
+its Finish setup banner publishes the `setup_resume` action. Text is laid out as coverage
+masks, one byte a pixel (`gfx.LayoutText`). The glyph cache copies OpenType
+alpha rows before the face reuses them. Line layout copies non-overlapping
+glyphs directly and composites overlapping coverage. A mask draws in any
+colour with alpha `A·m/255`. Room text, labels and `DrawText` share that path.
+On Linux ARM64 with NEON, the software renderer blends opaque ink eight
+mask pixels at a time with the same integer rounding as the scalar loop.
+Short tails, translucent ink and race builds use the scalar loop.
+Window creation lives
 in `ui/tenfoot/sdl.go`, while events, gamepad, mouse, key mapping, and smoke helpers
 are split across `ui/tenfoot/sdl_events.go`, `ui/tenfoot/sdl_keys.go`, and
 `ui/tenfoot/sdl_smoke.go` (sharing `ui/tenfoot/sdl_cgo.h`). USB keyboard is first-class browse/nav on that
@@ -2023,16 +2194,19 @@ mask when the fitted visible text is identical. A clipped lease countdown
 therefore cannot invalidate a scene whose visible header has not changed.
 Texture mutations preserve draw order and invalidate
 reuse. Settings marks a backdrop checkpoint after dimming and painting its
-fixed panel border, background and title. CPU devices retain one RGBA
+fixed panel border, background and title. When two complete scenes differ
+only by the insertion or removal of one mask, such as the blinking Welcome
+cursor, the cache can also place a checkpoint immediately before that mask.
+An explicit checkpoint takes precedence. CPU devices retain one RGBA
 framebuffer copy (3.52 MiB at 1280×720). When only the panel changes, the cache
 restores the bounding rectangle touched by the previous overlay commands and
 draws the rows, status and later overlays. Fill and texture bounds use the
 rasterizer's clipping; text and other operations without certain bounds fall
 back to restoring the full framebuffer. Prefix command changes, framebuffer
 geometry changes and updates/destruction of textures used by the prefix rebuild
-the checkpoint. Changing panel-only textures preserves it. A frame without a
-checkpoint invalidates reuse, so closing and reopening settings cannot retain
-stale pixels. Identical whole frames still do no pixel copies. Other devices
+the checkpoint. Changing panel-only textures preserves it. Drawing a changed
+frame without a checkpoint invalidates reuse. Identical whole frames keep
+the last overlay damage and still do no pixel copies. Other devices
 replay their normal commands; the Device and runtime wire contracts are
 unchanged.
 The grid CLI and tenfoot CPU kit backends (`menu-display` / `linuxfb`) default
@@ -2071,7 +2245,9 @@ app keeps its existing host session client and existing status reads (for
 example the kit-lease status read). The SDL, linuxfb and
 menu-display shells all use `configuredApp` and the shared App, rendering,
 catalog and session API paths.
-The software rasterizer classifies opacity at texture upload/update. Opaque
+The software rasterizer classifies opacity at texture upload/update. For
+mixed-alpha sprites it skips transparent pixels, copies opaque pixels
+directly and blends only partial coverage. Opaque
 unscaled sprites copy clipped rows; scaled sprites precompute exact float32 sample
 columns and cache repeated source/destination resizes within an 8 MiB/64-entry
 budget. Cached bitmaps cover only visible raster bounds, preserving fractional
@@ -2113,7 +2289,11 @@ capabilities and physical gamepad identity, excluding virtual-bus devices and
 the FogCast virtual gamepad, and seeds startup affinity. Zero supported devices is not
 fatal: the UI paints, and automatic mode rescans evdev about once a second
 with the same classifier so a hotplugged keyboard or gamepad is opened
-without a restart. Unplugging a device drops it without turning held buttons
+without a restart. The display loop closes unsupported nodes and remembers
+completed probes by device, inode and change time. It checks those identities
+on each scan to avoid reopening unchanged nodes. A replacement at the same
+path gets a fresh probe. Open and capability failures retry on the next scan.
+Unplugging a device drops it without turning held buttons
 into synthetic click actions; it releases that device's held input and leaves the UI running. Explicit input paths remain
 strict. It restores the mapped display bytes on normal exit. Pointer input is
 outside this development-testing slice. The framebuffer smoke
@@ -2126,7 +2306,7 @@ is separate from the broader SDL smoke.
 | Software | `gfx.NewSoftware` (`ui/gfx/software.go`) | CGO-free RGBA8 rasterizer with portable Go and an optional ARM NEON alpha-fill kernel (no SDL). Nearest blit, `Snapshot` for golden pixels. Cover/screenshot/still downscale is Catmull–Rom at decode. |
 | FPGA | `gfx.NewFPGA` (`ui/gfx/fpga_device.go`) | Records the versioned FC2D command stream (`ui/gfx/fpga_protocol.md`) and rasters through Software. `BackendName` is `fpga`. `IsStub` is true until a programmed 2D core exists; this slice has no mailbox/RBF and is not HDMI FPGA UI. |
 | FPGA stub | `gfx.NewFPGAStub` (`ui/gfx/fpga.go`) | Thin Software wrapper without a command stream, kept as `fpga-stub`. `IsStub` is true. Does not talk to kit, runtime, or RBF. |
-| linuxfb | `gfx.OpenLinuxFB` / `gfx.NewLinuxFB` (`ui/gfx/linuxfb.go`) | Software rasterizer whose `Present` blits RGBA8 to a 32bpp Linux framebuffer (`/dev/fb0`) with destination stride and BGRX byte order. Used by `fogcast-tenfoot -gfx linuxfb`. Look tokens live in `ui/theme` and are consumed by the sofa `Clear` sites. Chrome uses typography roles `title_px` / `body_px` / `caption_px` / `status_px` through `Theme.TitlePx` and siblings; when a role is unset, `header_scale` / `label_scale` / `status_scale` still map to pixel size `8*scale`. Title and chrome header use Go Bold when `title_bold` / `header_bold` are set (built-ins default true); body, caption, and status stay Regular. `DebugText` stays the FPGA/debug path. |
+| linuxfb | `gfx.OpenLinuxFB` / `gfx.NewLinuxFB` (`ui/gfx/linuxfb.go`) | Software rasterizer whose `Present` blits RGBA8 to a 32bpp Linux framebuffer (`/dev/fb0`) with destination stride and BGRX byte order. Used by `fogcast-tenfoot -gfx linuxfb`. Look tokens live in `ui/theme` and are consumed by the sofa `Clear` sites. Chrome uses typography roles `title_px` / `body_px` / `caption_px` / `status_px` through `Theme.TitlePx` and siblings; when a role is unset, `header_scale` / `label_scale` / `status_scale` still map to pixel size `8*scale`. Title and chrome header use Go Bold when `title_bold` / `header_bold` are set (built-ins default true); body, caption, and status stay Regular. `title_face` (title and header) and `body_face` (body, caption, status) name a face instead, as the `retro` theme does with `pixel` and `terminal`. `DebugText` stays the FPGA/debug path. |
 | menu-display | `gfx.NewMenuDisplay` (`ui/gfx/menu_display.go`) | Software rasterizer that submits full 1280×720 frames on the runtime menu socket. `fogcast-tenfoot` settings dims only the backdrop outside its opaque panel, avoiding hidden alpha overdraw. `fogcast-tenfoot -gfx menu-display` uses `FrameCache`, rendered revisions and `SetChangeDriven(true)`: an unchanged rendered revision that has not failed or been dropped is skipped. Callers without revisions compare framebuffer bytes. Once a second after a successful present, that skip still reads menu status, and acknowledges the unchanged frame only while that status reports `live.enabled`, not `live.faulted`, not `live.quiesced` and a `live.scanout_frame` that is not `"mismatched"` (falling back to the sampled `live.displayed_sequence` against a runtime that publishes no verdict, and to the cached `displayed_sequence` against one that reports no `live`); otherwise it sends a complete frame. A new menu generation is submitted in full; the same generation presents nothing. The first frame is submitted because nothing has been queued yet. Status errors, scanout underflow, and present failures wait 250ms, doubling up to 5s. An unavailable menu uses that schedule but never waits longer than the 1s probe, so a Stop redraws within about a second. A generation mismatch does not start a new wait. The next present after a wait is submitted. The menu-display backend takes no kit lease and only talks to the runtime menu socket; the tenfoot app keeps its existing host session client and existing status reads (for example the kit-lease status read). The base-image supervisor starts `fogcast-tenfoot` on this socket. On this backend tenfoot submits one room launch overlay frame with
 phase and elapsed time. Dispatch waits until that frame has been presented,
 then pauses presents and dispatches the host session launch. A completed pause
@@ -2150,12 +2330,11 @@ browse-only. This option does not install or select menu firmware in an image.
 
 The built-in room set contains Home, Systems, System setup and Sinclair setup.
 The last two are internal templates opened with an exact model/entry, excluded
-from room and default-home pickers. Release Home presents recent titles and
-computer-family tiles; opening a family enters its core screen (PC/XT and PC 386:
-its workbench), while Play on a recent title launches that title. Settings is its
-only header route in the default
-scope. Show all cores restores Library and Systems routes and the remaining
-families. Back at release Home's root keeps Home open; the room picker is the
+from room and default-home pickers. Home (GAMES / SYSTEMS)
+presents the game shelf with a Continue row and the machine wall; opening a
+family enters its system view, while Confirm on a game
+plays it. Settings is its only header route in the default scope. Show all
+cores adds the Library and Systems routes and the remaining families. Back at release Home's root keeps Home open; the room picker is the
 fallback when Home cannot open. The old Lobby, Amiga Workbench, Mario, SNES,
 TMS and Coleco demo rooms and redundant C64 wrapper are removed; the
 installed-room framework and public widgets stay. Systems rereads its
@@ -2181,18 +2360,19 @@ content. Workshop secondary and disabled actions use neutral surfaces; Start
 (or Set up for an empty system) is the dominant action. Running and saved
 next-start setup remain distinct.
 
-`ui/tenfoot/browse_actions.go` owns launcher-local action focus. Direct Confirm
-on a Ready item still launches. Down from Library's bottom visible row enters
-Play/Details; Left/Right selects an action, Up/Back returns to the same item.
-On Home, Up from family tiles reaches Recently played when present, then hero
-actions and the header; Back closes Details and otherwise keeps release Home
-at the root. `Snapshot.BrowseActions` feeds paint and contextual hints. The
-captured destination, readiness intent, room/client and session generation
-must still match before activation. Home family destinations use the public
-`kind = "family"` schema (`room_id`, `core_id`, `game_id`, `availability`,
-`status`, `explain`, `models`, `needs`, and `details`); private hover IDs
-synchronize the family-tile outline. Opening Details preserves the browse
-selection and position.
+`ui/tenfoot/browse_actions.go` owns the Library's launcher-local action focus.
+Direct Confirm on a Ready item still launches. Down from Library's bottom
+visible row enters Play/Details; Left/Right selects an action, Up/Back returns
+to the same item. `Snapshot.BrowseActions` feeds paint and contextual hints.
+The captured title, readiness intent, client and session generation must still
+match before activation. Opening Details preserves the browse selection and
+position. Rooms draw their own actions: a room publishes the selected
+destination (strip or no FES panel, `destination_panel`), and on Home, Up from
+the top row reaches the header routes; Back keeps release Home at the root.
+Home family destinations use the public `kind = "family"` schema (`room_id`,
+`core_id`, `game_id`, `availability`, `status`, `explain`, `models`, `needs`,
+and `details`). The shared Lounge palette, text lines, buttons and readiness
+pills are in `ui/tenfoot/lounge_draw.go`.
 
 Tenfoot looks are data-driven. `ui/theme` loads colour, spacing,
 typography roles, cover-chrome, vignette, bezel, and cabinet tokens from a built-in name (`default`,
@@ -2207,7 +2387,8 @@ mark `title_bold` (and chrome `header_bold`) true so grid headers and detail
 titles raster with embedded Go Bold; body/caption/status stay Regular unless
 the matching `*_bold` token is set. Incomplete files inherit those defaults.
 `fogcast-tenfoot` resolves its look with `theme.Resolve` (`-theme`, then
-`tenfoot.json` `theme`, then `FOGCAST_THEME`). There is no scripted theme VM
+`tenfoot.json` `theme`, then `FOGCAST_THEME`, else `retro`, the late-90s
+look; the warm cover-grid look stays in Settings as `default`). There is no scripted theme VM
 or font-family picker; derived colours stay in Go.
 
 Tenfoot is the sole interactive UI (`fogcast-api` `/` serves only a minimal
@@ -2306,10 +2487,22 @@ marker is published with a same-directory rename. On the next successful p3
 bind it copies missing game files added during the FAT-only interval, syncs p3,
 and clears the marker. This one-time reconciliation does not overwrite an
 existing p3 file or repeat on normal startup. Without p3, all these paths
-continue to use FAT. The helper does
-not create, grow, or format partitions and does not run from the fixed
-bootstrap. Bind is refused while `GET /v1/update` shows trial, pending, or
-corrupt; the agent still starts and keeps those trees on FAT.
+continue to use FAT. Startup preparation (`fes-kit-data prepare` /
+`appliancedata.Prepare`) never automatically creates, grows, or formats
+partitions and does not run from the fixed bootstrap. On-demand partition
+expansion or creation (`fes-kit-data expand`, and Tenfoot Settings → Storage via
+`POST /api/v1/library/storage/expand` in kit mode) runs `ext4part` and
+`appliancedata.ExpandDataPartition` under the same update-gate check (`GET
+/v1/update` must not be trial, pending, or corrupt) plus an exclusive disk flock:
+when p3 exists with at least 64 MiB of trailing unallocated space (or unexpanded
+ext4 space inside p3), it writes MBR slot 3, updates the kernel partition table
+with `BLKPG_RESIZE_PARTITION`, mounts p3 if needed, and grows ext4 online via
+`EXT4_IOC_RESIZE_FS`; when p3 is absent, it formats a new `FESDATA3` ext4 volume
+in trailing space with `ext4part.FormatExt4`, writes MBR slot 3, notifies the
+kernel with `BLKPG_ADD_PARTITION`, runs `Prepare`, and sets `reboot_required`
+when the running catalog index is not yet on `/run/fogcast/fesdata3/`. Both
+bind and partition mutation are refused while `GET /v1/update` shows trial,
+pending, or corrupt; the agent still starts and keeps those trees on FAT.
 
 While that gate is closed, the helper leaves `/run/fogcast/fesdata3` unmounted;
 the path is on `/run` tmpfs, so persistent-store checks correctly reject it and
@@ -2343,11 +2536,19 @@ Kit UI state stays on that FAT tree at `/media/fat/fogcast/state`. The software
 supervisor creates the directory when `/media/fat/fogcast` is already present
 and sets `XDG_CONFIG_HOME` and `XDG_STATE_HOME` to it for the runtime, agent
 and launcher. Tenfoot writes `FogCast/tenfoot.json` and
-`FogCast/rooms/<room-id>.state.json` there. Home saves focus as
-`recent:<game-id>` or `family:<family-id>` in
-`FogCast/rooms/example.fes-cores.state.json` and restores it when the title or
-family is still visible. A fresh visit chooses a recent title when available,
-otherwise the first Ready family or the first family. The directory is
+`FogCast/rooms/<room-id>.state.json` there. Home saves its tab
+(`home.tab`, `GAMES` or `SYSTEMS`) in `FogCast/rooms/example.home.state.json`
+and reopens on it.
+
+The kit's name follows one path: Settings › About › Kit name (on-screen
+keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other
+preferences, publishes it (or, when unset, `Kit ` and the last four hex digits
+of the `eth0` MAC) to an atomic value, and every room reads it through
+`rooms.Options.KitName` as `room.kit_name()`. `stdlib/families.lua`'s header
+draws it after the screen name, so Home and the setup screens show it.
+Factory reset deletes `tenfoot.json` and then writes `kit_name` back, because
+the name identifies the board rather than its setup. Off a kit's own display
+the name is empty and nothing is drawn. The directory is
 not a FESDATA3 bind mount. Tenfoot keeps the user config directory
 (`XDG_CONFIG_HOME`, otherwise `$HOME/.config`) when that directory is
 writable, when a missing path can be created because its nearest existing
@@ -2799,9 +3000,10 @@ expansion slot's own bytes (`expansion.Manifest.CartSHA256`). It is
 not `Asset.ID`, not the archive `media_id`, and not
 `ProgrammedSHA256`. `ExpansionSlotBytesID` names that digest. The
 projection does not hash files again and does not link expansion bytes.
-A package-backed Catch title uses the browse system `catch` while its
-catalog storage platform remains `fpga`; its ROM-less entry needs only
-the package/ABI slot.
+A package-backed title browses under its core id without the namespace
+(`fes.coleco` is `coleco`, `fes.riscv` is `riscv`, a `community.foo.bar`
+core is `foo-bar`) while its catalog storage platform remains `fpga`; no core
+is listed by name. A ROM-less entry needs only the package/ABI slot.
 A title that cannot be named is skipped. A catalog entry names the
 title id (a catalog game id: lowercase ASCII slug), one execute kind,
 and the required slots. A launchable `fpga_native` entry requires a
@@ -3078,6 +3280,11 @@ The service's existing lifecycle admission serializes validation with launch,
 Stop and development operations. A one-second host monitor provides retry
 opportunities; failed lookups back off for 1, 2, 4, 8 and then 15 seconds.
 Individual health probes and multicast browse windows are bounded and cancellable.
+If the initial 750 ms health probe and the one-second browse both time out
+with no candidates, the host checks the same endpoint once more. This read
+uses the existing 750 ms probe limit within the caller's deadline. It lets
+a kit respond just after FPGA programming while preserving target identity,
+API version, ownership and status checks. Ambiguous results never trigger it.
 Browse is stopped with cancel when its deadline expires, so the DNS-SD packet readers exit.
 Settings changes cancel an in-progress lookup, and shutdown cancels and joins the
 monitor before releasing leases. Development recovery first programs idle on
@@ -3300,6 +3507,65 @@ provenance stays protected rather than being inferred to be remote-only.
 Cleanup frees catalog database pages for SQLite to reuse; it does not compact
 the database or promise additional filesystem free space.
 
+### Library storage
+
+`GET /api/v1/library/storage` reports the catalog's stored media (objects and
+bytes), the unused share, the catalog file's size and free pages, the free
+and total bytes of the volume holding the catalog (FESDATA3 on a kit; zero
+where the platform cannot read it), and (on kit hosts) `data_partition`
+expansion/creation eligibility from `appliancedata.InspectDataPartition` (`expand`,
+`create`, `none`, or update-gate block reason). `POST
+/api/v1/library/storage/expand` is registered only when a kit data-partition
+expander is attached, acquires the service's lifecycle admission, and expands or
+creates `FESDATA3` to fill trailing SD capacity (`reboot_required: true` when
+newly created while the active catalog stays off `/run/fogcast/fesdata3/`). `POST
+/api/v1/library/storage/unused-media/cleanup` removes, in one writer
+transaction, every object that no title, named ROM, expansion, video part,
+disk-set member, saved ZX81 program or remote origin references, whatever its
+provenance, except objects imported in the last 15 minutes. It holds the
+service's lifecycle admission, so it does not interleave with launch
+preparation or title edits in the same host. Removing a title keeps its bytes;
+this is what then frees them. Like remote-cache cleanup, freed pages are reused
+by later imports and the file does not shrink. Tenfoot's Settings → Storage
+calls these routes. None of them are exposed by the paired-launcher or source
+listeners.
+
+### Kit games page
+
+A kit host (`fogcast-kit host`, which adds `-content-listen :8080`) serves a
+small web page on the LAN for adding, replacing and deleting games on the
+card from a browser (`internal/hostapi/content_page.go`, page embedded from
+`content_page.html`). `-content-listen` is refused outside kit mode; if the
+port cannot be bound the host runs on without the page. The page is for a
+game console on a home network, so its protection is proportionate: a
+six-digit PIN from `crypto/rand`, held in memory, opens a 12-hour HttpOnly
+`SameSite=Strict` session cookie, and every API call must also carry the
+`X-FES-Content: 1` header, which a cross-site form or link cannot send. Wrong
+PINs are answered after a one-second delay, one at a time, and ten wrong PINs
+replace the PIN. There is no TLS and no account. The kit's screen reads the
+PIN and port from `GET /api/v1/content-page`, which only the loopback API
+serves; the paired-launcher and source listeners do not.
+
+The page's API: `GET /api/state` (storage as in Library storage, the systems
+a file can be added for with their file types and folder, and the scanned
+games in library folders with their file sizes), `PUT /api/upload`
+(`system` and `name`, optional `replace=1`; or `game` and `name` to replace
+that game's file in place, same extension, so its id, favourite and play
+history stay), `DELETE /api/games/{id}` (the scanned-game removal above) and
+`POST /api/cleanup` (unused-media cleanup). An upload needs a
+`Content-Length` that leaves 64 MiB free on the card, a plain file name with
+one of the system's extensions (or ZIP, or a disc track type for cue/gdi
+systems), and goes to the system's first library folder, made if it is
+missing and inside `/media/fat/games` (a missing folder elsewhere answers
+409); a system with none gets `/media/fat/games/<system>` and a
+`<system>-main` library entry. The body
+is written to a hidden `.part` file beside the target, synced, then renamed
+into place; without `replace=1` an existing name is refused, checked and
+renamed under one page-wide lock, since FAT (the fallback games store) has no
+hard links. The same lock makes adding a system's library one
+read-modify-write. A library scan follows; uploads during a scan queue one
+more scan.
+
 ## Persistent kit software releases
 
 The FES base-image `fes-kit-software` supervisor owns the agent, native runtime
@@ -3328,8 +3594,25 @@ launcher and group restarts do not restore snapshots.
 
 The checkpoint covers `state/library.sqlite3`, including core entries and embedded
 firmware/media. It does not roll back separate settings, favorites/history,
-configuration, package files or media-cache. Retained catalogs are preserved
-under the software control directory's `catalog-transitions/`; they are not
+configuration, package files or media-cache. The supervisor keeps at least the
+three newest catalog transitions by journal sequence, the pending operation and
+unreleased completion, and bounded rollback/readability records for the current
+and previous selections. A selection maps to `Source`, the bundle that ran
+before the transition, because `Apply` chooses a target snapshot by matching
+that field. `Request.Candidate` is the bundle moved to and would not identify
+the snapshot `Apply` needs when returning to the previous selection. Kept
+records also retain transitions named by their rollback `Target`; old receipt
+IDs alone do not pin snapshots.
+
+For those two selection sources, pruning keeps the newest usable record for
+`Apply` and the schema Pareto evidence `recoveryReadable` may need to prove that
+an unknown legacy recovery bundle can reopen a checkpoint. Evidence for other
+sources is dropped; a known helper reports its supported schema directly.
+Other operation directories, including their retained rollback and recovery
+catalogs, are retired only after an atomic move outside `catalog-transitions/`.
+Prune errors are logged without failing activation. Existing kit snapshots,
+including CBL, become eligible only after the next successful catalog
+transition with this supervisor installed. Retained catalogs are not
 automatically merged. The image-owned supervisor is required: updating the
 userspace bundle alone cannot retrofit the hook. Software activation additionally
 checks that the exact supervised host serves its recorded revision, without
@@ -3638,8 +3921,8 @@ errors.
 
 ### FES Home families
 
-The embedded `example.fes-cores` Home room presents computer families and a
-Recently played row. It reads admitted host machines from the existing
+Home's SYSTEMS wall (`example.home`) is built on `stdlib/families.lua`, which
+reads admitted host machines from the existing
 `hardware.computers` projection and uses `kit.cores` for the independent local
 shelf. Selecting a cassette does not remove a host machine from Home. Host
 package, ABI, firmware, media and composition checks remain in that projection;
@@ -3649,8 +3932,8 @@ hardware refreshes requested while a previous read is pending coalesce into
 one fresh read after its callback. Home discards the superseded response and
 clears old host admission if the fresh read fails. The
 default scope shows the ZX81 and Spectrum families, Atari ST, C64, PC/XT and
-PC 386. PC/XT uses its core screen; PC 386 uses `example.system`. Both retain
-each package's disk and launch checks. Welcome and the setup-completion summary include all six.
+PC 386. Both open the system view and retain
+each package's disk and launch checks. Welcome, the Games step and the setup-completion summary list whatever is installed instead of a fixed set.
 PC 386 has quality tier 1 on DE10 with documented gameplay timing exceptions;
 release-plan scopes and board-specific acceptance are independent of this
 visibility.
@@ -3666,22 +3949,17 @@ as `room.core_presentations()`, and `stdlib/systems.lua` groups the rows by
 `family_id`. A core whose entry has no `presentation` (or a kit with no
 catalog store) gets no family row; Home still lists it from `kit.cores`, and
 `systems.row`/`systems.family` give rooms a bare row named by
-`room.core_name`. Family icons, marks and grounds are UI art in
-`stdlib/families.lua`, keyed by family id; a family without art draws its
-mark.
+`room.core_name`. A family's icon is its catalog icon (see above);
+`stdlib/families.lua` still holds embedded icons, marks and grounds keyed by
+family id until the official catalog publishes icons, and a family with
+neither draws its mark.
 
 A family tile summarizes its models and readiness. Its Open action enters the
-room the core's catalog `presentation.room` names (`example.core` for the
-machines with a core screen, `example.coleco-arcade` for ColecoVision), or the
-shared `example.system` setup when it names none, with a machine entry's
+system view (`example.core`); a catalog `presentation.room` is not read. It opens with a machine entry's
 `game_id` and `core_id`; it never
 launches a core directly. When a family needs firmware, Open enters that same
-screen or workbench, where setup and firmware controls are available. Details groups the models by state and shows the library
-count. Recently played launches its selected title directly. On compact Home,
-the recent row is hidden and the family tiles use a list layout.
-
-Home persists focus as `family:<family-id>` or `recent:<game-id>` in its room
-state, so a workbench visit or play return can restore the same destination.
+view, where setup and firmware controls are available. Details groups the models by state and shows the library
+count.
 Each family read first asks the host for its machine entries, then for its
 titles, within the room's 2,000-row query budget. The host filters before
 pagination and returns a filter marker; if it cannot confirm that filter, Home
@@ -3693,17 +3971,22 @@ page resolves only its returned entry IDs in one bounded batch; a missing
 identity fails the read instead of guessing. If machine entries alone exceed
 the budget, Home blocks that family instead of choosing an incomplete machine
 list while reporting its machine-admission state. Initial `families.load` dispatches
-every family's `library.query` immediately during `load`. On `on_resume`,
+the first eight families' `library.query` reads during `load` and queues the
+rest. On `on_resume`,
 `families.reload` synchronously cancels any in-flight prior family queries,
 starts fresh `kit.cores` and `hardware.read` refreshes, publishes Checking, and
-queues the per-family `library.query` reads rather than starting all of them
+queues every per-family `library.query` read rather than starting any
 inside `on_resume`; `families.update` processes at most one pending response
 batch (64 title rows) per frame and returns, otherwise lazily builds `core_ids`
-for and dispatches at most one queued family query per frame, and checks
+for and dispatches at most eight queued family queries per frame, and checks
 scheduled transient retries only when no pending batch or queued query remains.
+Once nothing is pending or queued, an update skips the request walk.
+`families.generation` changes when the family list or the cores
+`extra_cores` lists change, so Home rebuilds its wall only then and reads
+readiness and counts when it draws. A family without embedded art gets its
+ground colour from a hash of its id when it is first drawn.
 The launcher converts family rows and editions to Lua in batches of at most
 128 items per Step, and Home and setup publish only completed counts.
-Initial and data-changed Home pictures add one family tile per draw callback.
 Machine admission remains independent in `hardware.computers`; catalog rows,
 cache refreshes and editions never establish that readiness. A refresh discards
 unfinished batches from the prior read. On refresh, prior library and kit results give way
@@ -3713,9 +3996,7 @@ is still warming. A family without a ready host machine stays Checking until
 that inventory answers, so it is not falsely labelled missing. A failed kit inventory says it cannot be
 checked rather than claiming a model is not installed, and hides the installed
 count while it is unknown.
-The opening selection waits for the recent titles, admitted host machines,
-kit inventory and family library reads to settle, preventing focus from moving
-as asynchronous results arrive. A Home instance is reused only when its release scope matches the
+A Home instance is reused only when its release scope matches the
 current setting. Changing Show all cores stays in Settings until it closes,
 then returns Home with an instance built for the new scope.
 
@@ -4000,9 +4281,12 @@ not another network endpoint, and there is no additional virtual-device discover
 The agent serializes its local socket binds when temporarily changing the
 process umask, so concurrent input, control and software socket startup cannot
 restore another listener's temporary mask as the agent's permanent mask.
-For observed `fes.coleco`, `fes.sms` and `fes.sg1000` with active `fes.keyboard`
-1.0, the agent maps kit-local pad directions, left stick and A (plus Coleco B)
-onto that keyboard matrix. Each physical pad retains its own buttons and axes;
+For an active package that declares the optional
+`fes.joystick.keyboard-matrix` 1.x interface (today the Master System) with active
+`fes.keyboard` 1.0, the agent maps kit-local pad directions and left stick to
+Shift/Z/X/C and A to V on that keyboard matrix. The declaration, read from the
+package descriptor, decides this; the core id does not. Other buttons stay
+on the pad. Each physical pad retains its own buttons and axes;
 their desired matrix keys combine by OR, including opposing stick directions.
 A matrix post that fails stays unconfirmed. The next local pad frame first
 neutralizes that exact uncertain source while preserving confirmed remote
@@ -4042,8 +4326,8 @@ can list installed cores through the injected `kit.cores` client. A listed
 core names `keyboard` when its package requires `fes.keyboard.hid` or
 `fes.keyboard.events`, or plain
 `fes.keyboard` 1.0 with `fes.video.session-display` 1.0 and no cartridge ROM.
-Master System, SG-1000 and earlier ColecoVision reuse that matrix as a
-joystick, so it is not a keyboard requirement.
+The Master System reuses that matrix as a joystick
+(`fes.joystick.keyboard-matrix`), so it is not a keyboard requirement.
 
 A pad or USB keyboard on the kit writes input frames to
 `/run/fogcast/local-input.sock`; keyboard frames carry the key's USB HID usage
@@ -4576,7 +4860,12 @@ retains package/generation attribution in failed status and blocks input.
 Existing post-activation HostOnly cleanup recovery remains unchanged.
 
 
-## pc386 hard disk and machine record
+## AT hard disk and pc386 machine record
+
+The fixed-profile PC286 uses the ATA path below. The library sends a
+game ID with a staged disk to bind its changes to that entry. Core data
+stays volatile, so the agent inspects it without a game ID. A diskless
+286 launch sends neither a game binding nor a machine record.
 
 `fes.computer` 1.1 adds identity word 16 and the pc386 interfaces; FogCast
 admits 1.0 and 1.1, and the agent accepts the runtime advertising one ABI at
@@ -4624,6 +4913,12 @@ staging an existing entry, then uploads the image by digest and binds it to
 A: in the library load with the ATA disk empty. The BIOS tries A: then C:.
 B:-only images can be imported and inserted into B: during a running session.
 The live media path checks the geometry against the requested drive.
+These floppy paths follow the declared `fes.media.pc-floppy`, not the core ID.
+A disk's saved record uses namespace unit 1 for any core ID (`MediaRecordIdentity`),
+and a live A:/B: insert checks only the entry's package, because the units exist
+only on an active package that declares the drive. The runtime keeps its own
+check of both, so a renamed pc386 machine works once its runtime picks these
+by interface too.
 
 ## Initial Atari ST library disk
 
@@ -4875,6 +5170,12 @@ retires held keys and neutralizes the mouse. HID keyboard holds and keys pressed
 while focused are suppressed per source until release; delayed frames cannot
 cross a focus cycle. A refused transition reconciles a pending neutral before
 resuming machine input, and an unconfirmed neutral remains retryable.
+Every agent reply that returns session status (`GET /v1/status`, session
+display, live and unit media, development loads, Stop) carries the same
+fresh, validated `input_agent_instance`; the controller's own value is never
+passed on. Tenfoot applies each reply as a session observation and treats a
+different input agent instance as a different play, so a reply without it
+would retire the keyboard and close the room it had just opened.
 Controller-port releases received
 while the launcher has focus clear their retained source snapshot without
 being sent to the core, so released buttons cannot replay when focus returns.
@@ -4938,15 +5239,15 @@ For described cores, enrichment requires the observed package and core generatio
 to match the record. This keeps the captured game identity consistent between
 session reads and display replies.
 
-MENU generations that advertise `frame_mapping` require the client to opt in
-when requesting their grant. The client checks the returned lifetime, closes
-the received fd and unmaps before sending a frame commit. Its pixels remain in
-the runtime's allocation; the next frame remaps the same generation while
-preserving damage history. Grant inspection also releases the view. This lets
-runtime recovery finish before a failed commit reply without pinning storage
-through a peer VMA. Older persistent-window servers receive the existing grant
-request, and DE10 keeps its persistent mapping and blitter behavior. This
-prepares allocation-backed MENU; it does not enable a DE25 physical presenter.
+MENU generations that advertise `frame_mapping` on Linux DE25 require a fresh
+mapping for each frame and exclude the blitter. Tenfoot reads that flag from
+display status and skips the separate blitter probe. A queued command list
+from a previous generation is rasterized on the CPU when resubmitted.
+The client still opts in when requesting the write grant, checks the returned
+generation and lifetime, closes the received fd and unmaps before commit.
+This lets runtime recovery finish without a peer mapping pinning the storage.
+The next frame remaps the same allocation and keeps the damage history.
+DE10 uses a persistent mapping and inspects its grant for blitter support.
 The target agent also accepts this optional boolean in strict runtime status
 validation; nonbooleans and unrelated unknown fields remain errors.
 
@@ -5026,11 +5327,41 @@ the kit routes. Older packages keep prelaunch controls and the separate
 host renderer keeps its live routes. The shared wire layout is in
 [mister-packages session display](../../mister-packages/docs/session-display.md).
 
+Admission (`protocol.DevelopmentMediaBinding.MatchesSessionDisplay`, used by
+the target agent and the host) also admits a `fes.computer` generation whose
+observed unit 0 is the Apple II floppy, C64 disk, Atari ST floppy, PC/XT
+floppy, Spectrum tape or the pc386 `fes.media.ata-disk` 1.0, with the same
+plane requirements. The ATA disk is admitted only on `fes.computer` 1.1 and
+only at the size ceiling its active interfaces imply: 128 MiB on DE10, or
+2 GiB when `fes.fabric.de25-ata-paged` 1.0 is active. On DE25 the runtime
+keeps the plane shown while an HPS-window machine such as pc386 runs and
+answers a close (`visible: false`) with `busy`. A pc386 session can return
+input to the machine through the shown surround; with the surround off,
+tenfoot's close is refused and the plane stays uncertain until Stop.
+End-to-end kit evidence for the pc386 overlay is tracked in #104.
+
 The session service records every kit's game, development load, package
 rejection, and recovery state in `plays[target]`. That per-kit record is the
 authority for kit status and lifecycle admission. Scoped Stop and status use
 the corresponding kit record. Library firmware and media bindings, including
 post-Start delivery, use the selected kit's play context.
+
+An active `de25-linux-computer-v1` package on `fes.computer` 1.1 that reports
+`fes.video.session-display` 1.0, `fes.capture.pc386-native` 1.0, and
+`fes.fabric.de25-scanout` 1.3 also exposes DE25 CPU-driven HDMI capture
+control across `POST /v1/session/cpu-hdmi` (target agent under kit-lease and
+maintenance guards) and `POST /api/v1/session/cpu-hdmi` (host API bound by
+captured target, package identity, generation, and `X-FogCast-Session-Id`),
+backed by Protocol 2 `cpu_hdmi_start`, `cpu_hdmi_status`, and `cpu_hdmi_stop`.
+Tenfoot exposes persistent Display & sound rows (`CPU HDMI · DE25 pc386`,
+`CPU HDMI CRT · DE25 pc386`, `CPU HDMI scale · DE25 pc386`, defaulting to
+`"beam"`, `"none"`, and `"bilinear"`, with mode cycling `"beam"` / `"stripe"` /
+`"frame"` and legacy `"off"` normalizing to `"beam"`), auto-starts CPU HDMI on DE25 `pc386`
+core load (`beam`, `bilinear`, `none`, `stripes=8`) with in-place
+reconfiguration on `cpu_hdmi_start`, and keeps CPU HDMI
+active across TV surround and focused launcher overlays, compositing the
+runtime menu window overlay directly on the CPU so surround and launcher focus
+transitions do not tear down or restart `CpuHdmi`.
 
 On Stop of a running library ZX81 package that requires
 `fes.media.zx81-tape-write` 1.0, FogCast captures a completed BASIC SAVE for the
@@ -5041,9 +5372,11 @@ generation-bound acknowledgement succeeds. Capture, import, catalog, or
 acknowledgement failure returns `save_failed` and leaves the play active so Stop
 can be retried; the runtime independently refuses Stop while an unacknowledged
 SAVE remains. The capture directory is set to owner-only mode 0700 before it is
-passed to the runtime, even under a restrictive process umask. The selected core
-ID is retained with the launched play, so a known non-ZX81 library core skips
-this bookkeeping without another catalog read.
+passed to the runtime, even under a restrictive process umask. Whether a package
+saves is read from its installed descriptor, not its core id: a package that
+does not declare `fes.media.zx81-tape-write` (the ZX80, or any non-ZX81 core)
+skips this bookkeeping. The launched play keeps its package id, so that check
+needs no catalog read.
 For a bound ZX81 play, status, package, generation, or required tape-write
 capability mismatches return `save_failed` with structured expected and observed
 values in the host log. An empty capture means no SAVE is pending. When the
@@ -5129,7 +5462,7 @@ retained; no installed versions or user state are garbage-collected. These
 commands require a launcher containing the installer once; subsequent Lua/art
 updates use that same executable. Embedded rooms remain the offline defaults.
 To replace an embedded example, use its launcher ID (for example
-`example.fes-cores`) in the external pack's manifest.
+`example.home`) in the external pack's manifest.
 
 A development loop on the client is:
 
@@ -5274,6 +5607,14 @@ source, item and digest, retaining partial bytes across failed or canceled
 jobs so HTTPS retries can resume; successful installs remove their staging
 files.
 
+Tenfoot fetches HTTPS catalog sources with Go's TLS verification and the host
+trust store. Kit images carry no CA roots, so `cmd/fogcast-tenfoot` links
+`golang.org/x/crypto/x509roots/fallback`. It is a bundled copy of the public
+web roots, and Go uses it only when the system has none. Only the Tenfoot
+binary links it, and it reaches kits in the kit software bundle, not the
+image. A signed index is still checked against its source's pinned key
+whatever roots verified the connection.
+
 After a core installs and is selected from a catalog (a downloaded `.fcore`
 or a local `.rbf` matched to a catalog recipe), `catalogmanager` records the
 verified `CoreV2` entry in `internal/coreinfo`: one JSON file per core id
@@ -5287,6 +5628,19 @@ one source is only refreshed from that same source. Tenfoot also records them
 in the background at startup: a kit host from its own inventory (matching by
 package id), a paired launcher from the target's packages and platform.
 The matching rule is `corecatalog.InstalledEntry`.
+
+Whenever it records an entry that names an `icon` blob, `catalogmanager` also
+downloads that blob with `RemoteClient.DownloadBlob` to `<core id>.icon`
+beside the entry, bounded by the caller's context and a 30-second timeout. A
+failed or stalled download is ignored and retried on the next record; a file
+that already matches is kept. `coreinfo.Store.Icon` returns the bytes only
+when their size and SHA-256 match the recorded entry. Tenfoot passes it as
+`rooms.Options.CoreIcon`: `room.core_presentations()` rows set `icon` to the
+blob digest, `image.core_icon(core_id, digest)` decodes the stored file (a
+handle per digest; a missing file is retried after 5 seconds), and
+`stdlib/families.lua` draws a family's first catalog icon, falling back to
+its embedded art and then its mark. TamaGo has no catalog client, so it has
+no icons and draws embedded art or marks.
 
 TamaGo has no catalog client. Its host stages the entries instead:
 `stage-installer --catalog-index --catalog-signature` verifies the official
@@ -5310,10 +5664,15 @@ picker: `coreinfo.Store.Family("zx81")` lists the installed cores whose entry
 has `family_id` `zx81`, best standing first, each with its `description` as
 the detail line, and a package's standing in that room is its entry's
 `standing`. With no entries (nothing installed from a catalog, or a TamaGo
-card with no core records) the
-picker lists the family by core id (`zx81family.CoreIDs`). `internal/zx81family`
-otherwise keeps only the behaviour checks (rear expansion socket, ROM BASIC
-SAVE) until they move to a declared interface. The firmware card's "needs a
+card with no core records) the picker lists no models; there is no core-id
+fallback. The host's hardware room lists a machine whose installed package
+declares `fes.media.zx81-tape` 1.x or the ZX81 rear expansion socket, whatever
+its core id, and starter tapes go to a package that reads ZX81 `.p` programs.
+A running package returns to the hardware room when its session reports an
+active `fes.media.zx81-tape`, or the `fes.media.blob` cassette of an older
+`fes.simple-computer` package whose catalog entry has `family_id` `zx81` (the
+blob alone is not a ZX81 tape: the SMS package declares the same ABI and blob);
+any other core, or one with no catalog entry, uses the system room. The firmware card's "needs a
 ... ROM" copy is the entry's `media_profile.firmware_file`
 (`coreinfo.Store.FirmwareFile`). Whether a model's firmware is built in comes
 from the host: `GET /api/v1/library/firmware/bundled` marks each image
@@ -5376,7 +5735,13 @@ over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
 `RoomsAdapter` also implements `rooms.CatalogFolderOnboarding` (`catalog.detect_folders`
 and `catalog.add_folder`), scanning local search roots via `systems.MatchSuggestedFolders`
 and prompting in `example.catalog` (`Get More`) when a newly installed core transitions to
-`ready` to append the detected folder via `PATCH /api/v1/library/settings`. Embedded
+`ready` to register the detected folder atomically via `PATCH /api/v1/library/settings`
+(`add_library`). Both Tenfoot folder onboarding (`addSuggestedCoreFolder`) and the
+kit LAN content page (`ContentPage.systemFolder`) use `add_library` serialized under
+`fogcast.Service`'s library-settings lock instead of read-modify-writing the full
+`libraries` slice, while full-list `libraries` rewrites from Settings carry the
+content-derived `libraries_revision` digest in `expected_libraries_revision` so stale
+rewrites fail with `409 STALE_REVISION` (including across host restarts). Embedded
 `wasip1 || tamago` builds keep a no-op catalog wiring stub so `corecatalog`, SQLite,
 `kitpackages`, and `catalogmanager` stay excluded from bare-metal images.
 
@@ -5390,7 +5755,7 @@ and `catalog.RootReport.Unrecognised` counts non-hidden, non-symlink regular
 files whose extensions match neither `.zip`, the configured system's extensions,
 nor companion files referenced by `.cue`/`.gdi` sheets. `fogcast.Service`
 exposes `StartLibraryScan`, `LibraryScanStatus` (canceling any active async scan
-on `Service.Close`), and `SuggestLibraryFolders`, wired to the host-local
+on `Service.Close`), and `SuggestLibraryFolders` (the five computer families first, then every other system with file extensions, from `systems.SuggestionSystems`), wired to the host-local
 endpoints `POST /api/v1/library/scan`, `GET /api/v1/library/scan`, and
 `GET /api/v1/library/suggestions` (`internal/hostapi/library_scan.go`, excluded
 from the paired-launcher allowlist) and typed `hostclient` wrappers
@@ -5407,8 +5772,10 @@ its own host settings path. The allowlisted `"games_folders"` launcher action
 (`ui/rooms/destination.go`,
 `ui/tenfoot/room_destination.go`) opens Tenfoot **Settings › Games folders**
 (`ui/tenfoot/settings_folders.go`) over the room and resumes the room with
-`on_resume()` on close; Settings › Games folders lists per-family rows (`zx81`,
-`spectrum`, `atari-st`, `c64`, `pcxt`) with host suggestions, OSK editing, `X`
+`on_resume()` on close; Settings › Games folders lists the computer families
+(`zx81`, `spectrum`, `atari-st`, `c64`, `pcxt`), then every system an installed
+machine plays from files (the Games step's rows) and any other system with a
+folder or suggestion, with host suggestions, OSK editing, `X`
 removal, and `Rescan all folders` with `Tick` polling while a scan runs (left
 out on paired kit launchers where `client.paired` is true).
 
@@ -5419,7 +5786,7 @@ via **Settings › Display & sound › Theme** and **Settings › Updates › Th
 as well as the `example.catalog` (`Get More`) room. `ui/rooms` adds scalable
 built-in game rooms (`example.console` and `example.arcade` using
 `core_class`/`system_group`/`system_menu_label` and launch-with-system-menu
-options alongside `example.fes-cores`), `internal/systems/suggest.go` maps core
+options alongside `example.home`), `internal/systems/suggest.go` maps core
 extensions to library folder suggestions.
 
 ### Windowed game queries
@@ -5440,9 +5807,17 @@ A–Z `letter_offsets` (bucketed purely by title without requiring SQLite in
 `ui/rooms`), allowing jump-bar and shelf navigation beyond 2,000 rows without
 changing the `tamago` build boundary.
 
+`library.window{by_game = true}` asks for `grouped=game`: one row per
+`game_key` across systems. `library.releases(game_key, fn)` follows the same
+path through `rooms.ReleaseServices`, `hostclient.Client.GameReleases` and
+`GET /api/v1/library/releases`. The `play_on` stdlib module pairs each
+release with the installed cores that run it (a core-package release's own
+`core_id`, else every core whose catalog `system` is the release's system)
+and remembers the core last picked per system in the room's store.
+
 ### Managed native pc386 recordings
 
-The host opts in by setting `FOGCAST_RECORDING_DIR` to an existing absolute output directory and `FOGCAST_RECORDING_ENCODER` to the absolute path of FES's `scripts/pc386_native_capture.py`. Python 3 and FFmpeg run on the host. The host can record one active native game session at a time under its existing target lease. The loaded DE10 pc386 package must declare the optional `fes.capture.pc386-native` 1.0 interface, and the runtime must report that interface active for the bound package and generation.
+The host opts in by setting `FOGCAST_RECORDING_DIR` to an existing absolute output directory and `FOGCAST_RECORDING_ENCODER` to the absolute path of FES's `scripts/pc386_native_capture.py`. Python 3 and FFmpeg run on the host. The host can record one active native game session at a time under its existing target lease. The loaded DE10 pc386 package must declare the optional `fes.capture.pc386-native` 1.0 interface, and the runtime must report that interface active for the bound package and generation. Eligibility is that active interface on `fes.computer` 1.1, not the core ID: the runtime reports it only for a machine that declares `fes.pc386.machine`, so a renamed pc386 machine records too. The CLI leaves this check to the service and the agent.
 
 `POST /api/v1/session/recording` accepts `{"action":"start"}`, `{"action":"status"}`, and `{"action":"stop","capture_id":"…"}`. Use the same session, target, optional target ID, package and generation headers as the session display endpoint. Status can also bind a capture ID. The paired listener requires its existing launcher bearer and matching target ID. Stop may return while the host is still receiving or encoding. Poll status until it reports `complete` with a filename or `failed` with an error.
 
@@ -5457,3 +5832,67 @@ pressure and a fixed terminal failure reason. The host can report recognized
 target failures through recording status. The capture ticket stays out of the
 logs. These diagnostics do not change the stream, the recording checks or the
 FPGA HDMI path.
+
+### DE25 persistent HDMI+PR shell packaging, trust policy, and session control
+
+On DE25-Nano (`de25-hdmi-pr-shell-v1`), opt-in persistent HDMI+PR shell
+sessions keep a single 720p60 scanout pipeline live across partial
+reconfiguration slot swaps:
+
+```text
+hostclient / UI / CLI
+  -> internal/hostapi (/api/v1/session/hdmi-pr-shells*, /api/v1/session/hdmi-pr-shell)
+  -> fogcast.Service -> targetclient.Client
+  -> internal/httpapi (/v1/hdmi-pr-shells*, /v1/session/hdmi-pr-shell)
+  -> agent.Coordinator + internal/hdmiprshell.Store
+  -> internal/misterruntime.Client -> mister-runtime (OpenDe25HdmiPrShellBundle)
+```
+
+`internal/hdmiprshell.Store` verifies deterministic `.fhshell` uncompressed
+USTAR tar archives (canonical `build-inputs.json` `design-v1` + `manifest.json`
+`package_id` SHA-256 digests, read-only member modes, timing sign-off, and
+optional or mandatory Ed25519 signatures over `signing_payload(package_id,
+build_inputs_sha256, timing_signoff_sha256)`) and installs verified bundles under
+`/run/fogcast/fesdata3/hdmi-pr-shells/<package_id>` (when FESDATA3 is bound) or
+`/tmp/fogcast-development/hdmi-pr-shells/<package_id>`, alongside read-only
+factory bundles under `/usr/share/mister-runtime/hdmi-pr-shells`.
+
+Target configuration (`agent.toml`) configures `hdmi_pr_shell_trust_keys`
+(Ed25519 raw/SPKI public keys) and `hdmi_pr_shell_require_signature`. When
+trusted keys are present or `hdmi_pr_shell_require_signature = true`, `POST
+/v1/hdmi-pr-shells`, `PUT /v1/hdmi-pr-shells/selection`, `Store.List`,
+`Store.Resolve`, and `Coordinator.HdmiPrShell` (`start`) enforce Ed25519
+signature admission fail closed before dispatching `mister-runtime`.
+`mister-agent` computes the `hdmiprshell.VerifyOptions` policy independently of
+opening the on-disk store and attaches both to `Coordinator`, so an explicit
+`bundle_path` start still verifies Ed25519 signatures (and refuses unverified
+starts) even if store open failed.
+
+`POST /v1/session/hdmi-pr-shell` (`action="start"`) supports explicit
+`bundle_path`, `package_id` resolution, or empty arguments (resolving the
+persisted `selection.json` entry), and requires a held kit lease and
+maintenance admission guard; bundle management routes (`GET /v1/hdmi-pr-shells`,
+`POST /v1/hdmi-pr-shells`, `PUT /v1/hdmi-pr-shells/selection`, `DELETE
+/v1/hdmi-pr-shells/{package_id}`) acquire no kit lease, respect maintenance
+admission on mutations, and reject deletion with `409 Conflict`
+(`HDMI_PR_SHELL_SELECTED` / `HDMI_PR_SHELL_IN_USE`) while selected or active.
+Downstream in C++, `mister-runtime` enforces trusted-root `O_NOFOLLOW`
+component traversal across `/usr/share/mister-runtime/hdmi-pr-shells`,
+`/run/fogcast/fesdata3/hdmi-pr-shells`, and
+`/tmp/fogcast-development/hdmi-pr-shells`, binds `package_id` if provided, and
+verifies `signature.json` structure and SHA-256 bindings before loading PR
+bitstreams.
+
+When a non-idle PR persona (`zx81`, `486sx`, `pong`, `riscv`) is active,
+`De25HdmiPrShellSession` binds `FesGpCoreDriver`, constructs the live persona's
+`CoreDescriptor` (`de25-hdmi-pr-shell-v1`, including `fes.fabric.de25-hps-window`
+and `fes.fabric.de25-ata-paged` for `486sx` 2048 MiB paged ATA discovery while
+withholding `fes.video.session-display` until the persistent shell wires session
+menu state), and publishes Protocol 2 `active_package` (`volatile` `core_data`)
+and `media_units`; `Runtime::HdmiPrShell` flushes any unsaved media/save state
+(`FlushSave()`) before switching away from or shutting down a running persona. On
+the Go side, `agent.Coordinator.HdmiPrShell` permits transitions while a shell
+persona is active, and `internal/misterruntime` (`validActivePackage` and
+`reconcileActiveCore`) validates and adopts the `de25-hdmi-pr-shell-v1`
+descriptor directly from Protocol 2 status without requiring `corepackage.Adopt`
+against an installed `.fcore` package root.

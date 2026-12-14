@@ -71,7 +71,7 @@ elif [ $# -eq 1 ]; then
 fi
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-CACHE="$HOME/fes/out/cache/misteross-toolchains"
+CACHE="/data/fes-out/cache/misteross-toolchains"
 LITE_SHA="71035cc10a244002d1b07bef128c7cd429f34ccd69b417c0a80f47c639d8ab93"
 PRO_SHA="06c1bd805bc078d9636015c472e09a054160c405f3f06b7c555e7a4b6f7d3f14"
 RSYNC_QUARTUS=(rsync -aHAX --numeric-ids --delete)

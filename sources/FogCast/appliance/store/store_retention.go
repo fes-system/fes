@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	release "github.com/DeanoC/FogCast/appliance"
-	"github.com/DeanoC/FogCast/appliance/blockprobe"
+	release "github.com/fes-system/fes/sources/software/appliance"
+	"github.com/fes-system/fes/sources/software/appliance/blockprobe"
 )
 
 // ensureSpace frees unreferenced images until size, the staging margin, and

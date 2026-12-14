@@ -7,7 +7,7 @@ package de25nano
 import (
 	"context"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/psci"
+	"github.com/fes-system/fes/platform/embedded/tamago/psci"
 )
 
 var psciClient = psci.New(psci.SMC())

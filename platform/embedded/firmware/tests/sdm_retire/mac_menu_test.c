@@ -2,14 +2,19 @@
 /* Real secure MENU, SMMU, channel/PHY and release suppliers. The physical
  * registers/clock, application frame and NS driver's ring writes are modeled. */
 #include "nano_mac_joined_fixture.h"
-#ifdef FES_NANO_MAC_C64_SCOPE_SUPPLIER
+#if defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) || defined(FES_NANO_MAC_STANDARD_SCOPE_TEST)
 #include <assert.h>
 #ifndef FES_NANO_C64_SCOPE_IDENTITY
 /* Unit fixture identity. Private matched-component tests can supply the real fitted package. */
 #define FES_NANO_C64_SCOPE_IDENTITY {2002944U,{1},{2},{3},{4},{{5}}}
 #endif
 #include "generated/fes_de25_computer.h"
+#ifdef FES_NANO_MAC_C64_SCOPE_SUPPLIER
 static void test_c64_window(void);
+#endif
+#ifdef FES_NANO_MAC_STANDARD_SCOPE_TEST
+static void test_standard_window(void);
+#endif
 static unsigned test_problem,fetch_reads,gp_error,changed_scanout_build;
 static uint32_t gp_read(uint64_t address)
 {
@@ -18,8 +23,10 @@ static uint32_t gp_read(uint64_t address)
  case FES_DE25_COMPUTER_VERSION_OFFSET:return FES_DE25_COMPUTER_VERSION;
  case FES_DE25_COMPUTER_FAULT_OFFSET:return gp_error;
  case FES_DE25_COMPUTER_STATUS_OFFSET:return 1;
+#ifdef FES_NANO_MAC_C64_SCOPE_SUPPLIER
  case FES_DE25_COMPUTER_FETCH_COUNT_OFFSET:fetch_reads++;return test_problem==6 ? 1:fetch_reads;
  case FES_DE25_COMPUTER_FETCH_ADDRESS_OFFSET:return 0xfce0;
+#endif
  default:assert(0);return 0;
  }
 }
@@ -40,7 +47,7 @@ static uint32_t scanout_read(unsigned offset)
  if(offset==8 || offset==0x30)return scanout_status;
  if(offset==0x2c)return scanout_serial;
  if(offset>=0x64 && offset<=0x70){
-#ifdef FES_NANO_MAC_C64_SCOPE_SUPPLIER
+#if defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) || defined(FES_NANO_MAC_STANDARD_SCOPE_TEST)
   if(changed_scanout_build && offset==0x68)return fabric_stop.build[1]^1U;
 #endif
   return fabric_stop.build[(offset-0x64)/4];
@@ -57,6 +64,9 @@ static uint64_t invoke(unsigned op,uint64_t generation)
 }
 #ifdef FES_NANO_MAC_C64_SCOPE_SUPPLIER
 #include "mac_c64_checks.inc"
+#endif
+#ifdef FES_NANO_MAC_STANDARD_SCOPE_TEST
+#include "mac_standard_checks.inc"
 #endif
 static void reconfigure(unsigned role,uint64_t generation)
 {
@@ -82,7 +92,7 @@ static void reconfigure(unsigned role,uint64_t generation)
 }
 static void window(unsigned problem)
 {
-#ifdef FES_NANO_MAC_C64_SCOPE_SUPPLIER
+#if defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) || defined(FES_NANO_MAC_STANDARD_SCOPE_TEST)
  test_problem=problem;
 #endif
  fes_mac_fixture_boot();
@@ -138,7 +148,11 @@ static void window(unsigned problem)
  assert(!call(&model.base,FES_EMBEDDED_SD_RESUME));native_prepare(&model.base);
  assert(!call(&model.base,FES_EMBEDDED_SD_PREPARE));model.base.h.srs[0x234/4]=0;
  assert(!call(&model.base,FES_EMBEDDED_SD_STOP) && fes_nano_owned_bridges.state.generation==10);
+#ifdef FES_NANO_MAC_STANDARD_SCOPE_TEST
+ reconfigure(FES_NANO_PROGRAM_ROLE_STANDARD,10);
+#else
  reconfigure(FES_NANO_PROGRAM_ROLE_SPECTRUM48,10);
+#endif
  assert(!fes_nano_menu_mac_admit() && registers[0x98/4]==8 && fes_nano_menu_mac_source_safe());
  lifecycle_active_reader=1;lifecycle_return();assert(fes_nano_owned_bridges.state.generation==15 && !fes_nano_menu_mac_admit());
  reconfigure(FES_NANO_PROGRAM_ROLE_MENU,15);
@@ -159,6 +173,8 @@ int main(void)
 {
 #ifdef FES_NANO_MAC_C64_SCOPE_SUPPLIER
  const unsigned grants=4,faults=8;
+#elif defined(FES_NANO_MAC_STANDARD_SCOPE_TEST)
+ const unsigned grants=4,faults=6;
 #else
  const unsigned grants=3,faults=4;
 #endif

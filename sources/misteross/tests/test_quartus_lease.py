@@ -1485,7 +1485,52 @@ class JobsTests(unittest.TestCase):
         record = json.loads((run_dir / "peak-rss.json").read_text())
         self.assertEqual(record["slot"], self.pools["lite"][0])
         self.assertGreater(record["peak_rss_kib"], 64 * 1024)
+        receipt = json.loads((run_dir / "result.json").read_text())
+        self.assertEqual(receipt["workload"]["class"], "full")
+        self.assertEqual(receipt["reserved_peak_gib"], 6)
         self.assertIsNone(qt.held_quartus_lease("lite"))
+
+    def test_remote_receipt_records_verified_identity_class_and_evidence(self):
+        script, _ = self.jobs.remote_script(
+            commit="a" * 40, host="powerboat", home="/home/u", edition="pro",
+            label="identity", command=["quartus_sh", "--version"],
+            stamp="20261209T000000Z", origin="https://github.com/fes-system/fes.git")
+
+        self.assertIn("identity-probe", script)
+        self.assertIn('"reserved_peak_gib": 1', script)
+        self.assertIn("quartus-pro-identity-v1", script)
+
+    def test_remote_declared_peak_reaches_the_receipt_and_the_host_run(self):
+        self.addCleanup(setattr, self.jobs, "DECLARED_PEAK_GIB", None)
+        self.jobs.DECLARED_PEAK_GIB = 8
+        script, _ = self.jobs.remote_script(
+            commit="a" * 40, host="powerboat", home="/home/u", edition="pro",
+            label="syn", command=["quartus_syn", "core"],
+            stamp="20261209T000000Z", origin="https://github.com/fes-system/fes.git")
+
+        self.assertIn('"class": "declared"', script)
+        self.assertIn('"reserved_peak_gib": 8', script)
+        self.assertIn("--peak-gib 8 -- quartus_syn core", script)
+
+    def test_remote_without_a_declared_peak_passes_none_on(self):
+        script, _ = self.jobs.remote_script(
+            commit="a" * 40, host="powerboat", home="/home/u", edition="pro",
+            label="syn", command=["quartus_syn", "core"],
+            stamp="20261209T000000Z", origin="https://github.com/fes-system/fes.git")
+        self.assertNotIn("--peak-gib", script)
+
+    def test_the_host_probe_honours_every_holder_class(self):
+        # pick charges a live holder as admission does: a declared holder its
+        # declared peak, not the full peak.
+        self.assertNotIn("__HOLDER_CLASSES__", self.jobs.PROBE)
+        self.assertIn(repr(self.jobs.quartus_workloads.HOLDER_CLASSES), self.jobs.PROBE)
+        self.assertIn("declared", self.jobs.quartus_workloads.HOLDER_CLASSES)
+
+    def test_cli_peak_gib_must_be_a_positive_whole_number(self):
+        for text in ("0", "-2", "1.5", "lots"):
+            with self.subTest(text=text), self.assertRaises(SystemExit), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.jobs.main(["run", "--edition", "pro", "--peak-gib", text, "--", "true"])
 
     def test_cli_run_accepts_standard_as_lite_alias(self):
         marker = Path(self.directory.name) / "standard-started"
@@ -1872,6 +1917,18 @@ class JobsTests(unittest.TestCase):
             timer.cancel()
         self.assertEqual(code, 128 + signal.SIGTERM)
 
+    def test_cancellation_removes_holder_class_metadata_after_reaping_job(self):
+        slot = self.pools["lite"][0]
+        timer = threading.Timer(0.5, lambda: os.kill(os.getpid(), signal.SIGTERM))
+        timer.start()
+        try:
+            code = self.jobs.run("lite", "metadata-cancel", ["sleep", "10"], sample_seconds=0.1)
+        finally:
+            timer.cancel()
+
+        self.assertEqual(code, 128 + signal.SIGTERM)
+        self.assertFalse(self.jobs._holder_metadata_path(slot).exists())
+
     def test_every_outcome_is_notified(self):
         run_dir = Path(self.directory.name) / "notified"
         run_dir.mkdir()
@@ -1968,6 +2025,25 @@ class JobsTests(unittest.TestCase):
         probes["chip-30x0-ai-dev"]["reserved_kib"] = 32 * gib
         self.assertEqual(self.pick("pro", probes), "powerboat")
 
+    def test_pick_uses_the_same_probe_class_and_pool_cap_as_worker_admission(self):
+        gib = 1024 ** 2
+        probes = {
+            "powerboat": {"host": "powerboat", "free": 1, "available_kib": 62 * gib,
+                          "reserved_kib": 0, "committed_kib": 26 * gib,
+                          "pool_cap_kib": 42 * gib, "host_reserve_kib": 20 * gib,
+                          "slots": {"/p": False}},
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 0,
+                                 "available_kib": 23 * gib, "reserved_kib": 0,
+                                 "committed_kib": 0, "pool_cap_kib": 15 * gib,
+                                 "host_reserve_kib": 8 * gib, "slots": {"/c": True}},
+        }
+        with mock.patch.object(self.jobs, "probe", lambda host, _edition, timeout=60: probes[host]):
+            host, _, ready = self.jobs.pick("pro", command=["quartus_sh", "--version"])
+            self.assertEqual((host, ready), ("powerboat", True))
+
+            host, _, ready = self.jobs.pick("pro", command=["quartus_sh", "--flow", "compile", "top"])
+            self.assertEqual((host, ready), ("powerboat", False))
+
     def test_probe_reports_reservations_from_the_other_edition_pool(self):
         # Host selection must use the same cross-edition pool reservations as
         # run's admission check, even before this edition has a holder.
@@ -1984,6 +2060,24 @@ class JobsTests(unittest.TestCase):
         data = self.jobs.probe(host, "lite")
         self.assertNotIn("error", data, data)
         self.assertGreater(data["reserved_kib"], 8 * 1024 ** 2)
+
+    def test_probe_charges_a_declared_holder_its_declared_peak(self):
+        slot = self.pools["pro"][0]
+        holder = subprocess.Popen(["flock", slot, "sleep", "30"])
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.terminate)
+        deadline = time.monotonic() + 10
+        while not qt.flock_holders(slot) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(qt.flock_holders(slot), "the test holder did not acquire its slot")
+        Path(slot + ".quartus-job.json").write_text(json.dumps({
+            "schema_version": 1, "pid": holder.pid, "start_time": self.jobs._start_time(holder.pid),
+            "edition": "pro", "class": "declared", "reserved_peak_gib": 8,
+            "evidence": {"kind": "caller-declared", "declared_peak_gib": 8}}))
+
+        data = self.jobs.probe(self.jobs.local_host(), "pro")
+        self.assertNotIn("error", data, data)
+        self.assertEqual(data["committed_kib"], 8 * 1024 ** 2)
 
     def test_remote_waits_rather_than_dispatching_onto_a_host_without_memory(self):
         gib = 1024 ** 2
@@ -2421,6 +2515,21 @@ class JobsTests(unittest.TestCase):
         self.assertEqual(seen["command"][-2:], [remote, digest])
         self.assertIn("hashlib", seen["program"])
         self.assertNotIn(digest, seen["program"])
+
+    def test_the_vendor_probe_marks_its_stdin_program_for_the_lease_hook(self):
+        # The lease audit hook refuses an ssh whose program comes on stdin
+        # unless quartus_jobs marked it as its own.
+        marked = []
+
+        def fake_run(command, input=None, capture_output=None, text=None, timeout=None):
+            marked.append(getattr(self.jobs.quartus_tools._stdin_programs, "active", 0))
+            return subprocess.CompletedProcess(command, 0, "ok\n", "")
+
+        with mock.patch.object(self.jobs.subprocess, "run", side_effect=fake_run):
+            ok, _ = self.jobs.burst_has_de25_vendor("fes-gcp-burst", timeout=5)
+        self.assertTrue(ok)
+        self.assertEqual(len(marked), 1)
+        self.assertGreater(marked[0], 0)
 
     def test_the_vendor_probe_checks_the_current_host_archive_without_ssh(self):
         root = Path(self.directory.name) / "local-vendor"

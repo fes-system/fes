@@ -3,7 +3,7 @@ package rooms
 import (
 	"testing"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 func TestMissingVideoPartExplainsBlockedPlay(t *testing.T) {

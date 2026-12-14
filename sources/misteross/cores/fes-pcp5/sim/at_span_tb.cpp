@@ -2,6 +2,7 @@
 #include "Vat_span_probe.h"
 #include "span_fixture.h"
 #include "span16_fixture.h"
+#include <deque>
 #include <array>
 #include <map>
 
@@ -12,6 +13,8 @@ constexpr std::array<const char*,CycleCount> cycle_names{
     "retire", "read_request", "write_request", "x87_operand_setup", "x87_scheduler",
     "fetch_bytes_missing", "fetch_packet_missing", "other"
 };
+// One refill burst: the aligned group of cache lines the RAM unit reads.
+constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 constexpr uint32_t span_base=0x10000000, directory=0x36000, identity_table=0x37000, span_tables=0x38000;
 #ifndef PCP5_SPAN_MACHINE_HZ
 #define PCP5_SPAN_MACHINE_HZ 61437908
@@ -33,11 +36,11 @@ struct Machine : GuestMemory {
     static inline std::array<Capture,2> runs;
     static inline bool no_wait=false;
     Capture &record;
-    bool paired, measuring=false;
+    bool paired, measuring=false, settling=false;
     uint32_t entry_pc;
     unsigned cycles=0, issued=0, pairs=0, integer_during_fp=0;
     unsigned tick=0, return_at=0;
-    std::array<uint32_t,4> reply{};
+    std::deque<std::array<uint32_t,4>> beats;   // owed by the accepted burst, one a clock
 
     explicit Machine(bool enable, uint32_t entry=0xfffb, size_t bytes_of_ram=1u<<20)
         : record(runs[enable]), paired(enable), entry_pc(entry) {
@@ -100,13 +103,16 @@ struct Machine : GuestMemory {
             rtl.pair_enable=paired;
         }
         // Same backpressure patterns as cache_tb and bochs5_boot_tb, both
-        // returning a single accepted read three clocks later.
+        // returning an accepted read's first beat three clocks later.
         // Anchor the timed window's wait phase, not the synthetic setup's
         // duration. Changing fetch or paging can change the setup duration.
         const unsigned phase=span16_mode && measuring ? tick-record.entry_clock : tick;
         rtl.av_wait=!no_wait && (delay==Delay::CachedSpan ? phase%7<2 : phase%5==1);
-        rtl.av_rvalid=return_at!=0 && return_at==tick;
-        for (unsigned i=0;i<4;++i) rtl.av_rdata[i]=reply[i];
+        rtl.av_rvalid=!beats.empty() && return_at<=tick;
+        if (rtl.av_rvalid) {
+            for (unsigned i=0;i<4;++i) rtl.av_rdata[i]=beats.front()[i];
+            beats.pop_front();
+        }
         rtl.eval();
         const bool pending=rtl.fp_busy;
         Cycle idle=Other;
@@ -116,7 +122,7 @@ struct Machine : GuestMemory {
             if constexpr (paged) {
                 check(rtl.cr3==directory && rtl.pc==span_base+sampled_eip,"wrong paged span context");
                 if (rtl.fetch_translation_hit) {
-                    check((rtl.fetch_phys&~15u)==(sampled_eip&~15u),"paged span fetch did not translate to its physical page");
+                    check((rtl.fetch_phys&~15u)==(rtl.fetch_eip&~15u),"paged span fetch did not translate to its physical page");
                     ++record.translated_fetch_cycles;
                 }
                 if (rtl.data_valid)
@@ -141,14 +147,18 @@ struct Machine : GuestMemory {
             check(rtl.av_address>=0x3400000 && rtl.av_address-0x3400000<mem.size()/16,"access outside guest DDR window");
             const unsigned at=(rtl.av_address-0x3400000)<<4;
             if (rtl.av_read) {
-                check(return_at<=tick,"second outstanding DDR read");
-                for (unsigned i=0;i<4;++i) reply[i]=word(at+4*i);
+                check(beats.empty(),"second outstanding DDR read");
+                check(rtl.av_burst==group_lines && at%group_bytes==0 && at+group_bytes<=mem.size(),"refill is not one aligned group");
+                for (unsigned n=0;n<rtl.av_burst;++n) {
+                    beats.emplace_back();
+                    for (unsigned i=0;i<4;++i) beats.back()[i]=word(at+16*n+4*i);
+                }
                 return_at=tick+3;
                 if (measuring) ++record.reads;
             } else {
                 for (unsigned i=0;i<16;++i)
                     if (rtl.av_be&(1u<<i)) mem.at(at+i)=rtl.av_wdata[i/4]>>(8*(i%4));
-                if (measuring) ++record.writes;
+                if (measuring || settling) ++record.writes;
             }
         }
         rtl.clk=1; rtl.eval();
@@ -165,6 +175,17 @@ struct Machine : GuestMemory {
         issued+=rtl.retire_count; pairs+=rtl.retire_count==2;
         ++tick; ++cycles;
         rtl.clk=0; rtl.eval();
+    }
+
+    // A paged store is acknowledged from the write holding register, so the
+    // span's last one may still be waiting for the bus when the span ends.
+    // No later store can pass it, and it is one of the span's DDR writes.
+    void settle_store() {
+        check(!measuring,"the timed span is still open");
+        settling=true;
+        for (unsigned i=0;i<100 && rtl.store_detached;++i) step();
+        settling=false;
+        check(!rtl.store_detached,"an acknowledged store never reached the bus");
     }
 
     void run() {

@@ -7,9 +7,9 @@ closer analog to real expansion and cartridge buses that many system had.
 The default appliance and playable packages target DE10-Nano. DE25-Nano is a
 standard Quartus Pro 26.3 development kit (Kit D25 `de25-j8g`, serial
 `TRWU8J8G`; see [DE25 kit HIL](docs/de25-kit-hil.md) and
-[DE25 Linux platform](docs/design/de25-linux-platform.md)) with eight registered
+[DE25 Linux platform](docs/design/de25-linux-platform.md)) with nine registered
 Quartus Pro recipes (`fes.menu`, `fes.zx81`, `fes.spectrum`, `fes.atari-st`,
-`fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386`), a [DE25-Nano Linux guide](docs/de25-linux.md),
+`fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386`, `fes.pcp5`), a [DE25-Nano Linux guide](docs/de25-linux.md),
 [board shells and diagnostics](sources/misteross/boards/de25nano/README.md),
 and [image export commands](docs/image-artifacts.md#de25-image-and-export-commands).
 Partial-persona loading remains unsupported and default-off pending
@@ -22,7 +22,9 @@ dedicated CI host/QEMU regressions and ongoing hardware qualification under
 defaults are unchanged.
 
 Use `make de25-embedded-image` and `make verify-de25-embedded-image` for
-the native Tenfoot SD card. The [launcher guide](platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)
+the native Tenfoot SD card, or `make de25-dualboot-image` and
+`make verify-de25-dualboot-image` for the [Zero-QSPI dual-boot system](docs/de25-dualboot.md)
+fitting alongside Linux on one SD card. The [launcher guide](platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)
 lists the matched boot, SDK, recovery and staging inputs.
 
 Agents: read [AGENTS.md](AGENTS.md), then the
@@ -36,7 +38,7 @@ the [forward plan](docs/plans/forward-plan.md). Core ABI, interfaces and
 standing are the [core status](docs/core-status.md) matrix. Boards, toolchains
 and support tiers are the [core support matrix](docs/support-matrix.md).
 
-- [DeepWiki](https://deepwiki.com/DeanoC/fes): Devin-generated guide to the FES codebase.
+- [DeepWiki](https://deepwiki.com/fes-system/fes): Devin-generated guide to the FES codebase.
 - [Getting started](docs/getting-started.md): setup, build choices, running the host and common failures.
 - [Bootable media](docs/bootable-media.md): build, provision and verify a flashable native image.
 - [Development](docs/development.md): worktrees, incremental builds and handoffs.
@@ -73,7 +75,7 @@ command also needs Node.js 18+ and ripgrep for the host UI lane. First-party sou
 are included here; external build dependencies retain their own locks.
 
 ```sh
-git clone git@github.com:DeanoC/fes.git
+git clone git@github.com:fes-system/fes.git
 cd fes
 make check
 make host
@@ -160,7 +162,7 @@ Quartus variant of a core, built on a pinned host authorized for its edition
 and device, with a license when required, under the shared
 [Quartus lease](docs/design/quartus-hosts.md). The integrated path selects
 exactly one producer per core and board, and does not yet select between OSS
-and Quartus variants of one core; a failed HIP route never falls back to
+and Quartus variants of one core; a failed GPU route never falls back to
 Quartus. Downloads are checked against component locks; image compilation runs
 with networking disabled (one pass by default, or two independent build roots
 with `IMAGE_PASSES=2`).
@@ -249,8 +251,9 @@ for exact commands and how several agents can work independently.
 CI computes affected modules and dependent consumers, then runs independent
 software checks, core simulation cases and the TamaGo bare-metal/QEMU lane
 (`platform/embedded/`) in parallel with an always-reported integration result.
-PRs, main-branch pushes and merge groups run the smoke simulation tier; nightly
-and manual runs cover the complete suite in the full tier. Feature-branch
+PRs and merge groups run the smoke simulation tier; main-branch pushes run no
+core simulations and rerun only lanes that main's later changes could affect;
+nightly and manual runs cover the complete suite in the full tier. Feature-branch
 pushes do not duplicate PR runs. Routine runs also skip the full-device video
 and real-media suites and use concurrency-focused race checks; those extended
 modes return when their inputs change or on scheduled/manual runs. See

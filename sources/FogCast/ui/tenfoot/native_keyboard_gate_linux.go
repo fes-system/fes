@@ -8,7 +8,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
 )
 
 // nativeKeyboardGate is owned by the native event loop. It remains separate

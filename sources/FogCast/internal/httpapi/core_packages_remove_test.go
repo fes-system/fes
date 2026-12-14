@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/httpapi"
-	"github.com/DeanoC/FogCast/internal/kitlease"
-	"github.com/DeanoC/FogCast/internal/kitpackages"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/httpapi"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/internal/kitpackages"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func buildHTTPRemoveFixture(t *testing.T, coreID, version string, payload []byte) ([]byte, corepackage.Inspection) {

@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
 )
 
 // LibrarySourceService exposes only the local cassette source, not control.

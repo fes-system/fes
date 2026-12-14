@@ -7,8 +7,8 @@ import (
 	"io"
 	"sync"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
 )
 
 // StoredConfigurationPlan binds one retained selection to its validated program

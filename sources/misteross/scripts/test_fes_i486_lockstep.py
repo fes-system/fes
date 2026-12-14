@@ -72,6 +72,21 @@ SIM = ROOT / 'cores/fes-common/sim/i386'
 OUTPUT = ROOT / 'build/sim/fes-i486-lockstep'
 # Each identity's I486 parameter and expected-stops list.
 IDENTITIES = {'386': (0, SIM / 'i486-expected-stops.txt'), '486sx': (1, SIM / 'i486-expected-stops-486sx.txt')}
+# The 486SX lockstep suite inputs hashed into report['oracle']['suite_sha256'].
+SUITE_SOURCES = (
+    'scripts/test_fes_i486_lockstep.py',
+    'scripts/fes_i486_cases.py',
+    'cores/fes-common/sim/i386/i486_tb.cpp',
+    'cores/fes-common/sim/i386/i486-expected-stops-486sx.txt',
+)
+SUITE_ARGUMENTS = (
+    'random_programs', 'random_seeds', 'seed', 'pm_programs', 'task_programs', 'debug_programs',
+    'undefined_programs',
+)
+
+
+def suite_source_sha256(root: Path = ROOT) -> str:
+    return level3.oracle.sources_sha256(root, SUITE_SOURCES)
 
 
 class I486Error(RuntimeError):
@@ -337,9 +352,12 @@ def main() -> int:
     OUTPUT.mkdir(parents=True, exist_ok=True)
     report: dict[str, object] = {}
     failures: list[str] = []
+    testbench_486sx: Path | None = None
     try:
+        suite_sha256 = suite_source_sha256(ROOT)
         linked = oracle.link_inputs(args.jobs, args.download)
         report['oracle'] = oracle.build_record(linked)
+        report['oracle']['suite_sha256'] = suite_sha256
         report['testbench_sha256'] = hashlib.sha256((SIM / 'lockstep_tb.cpp').read_bytes()).hexdigest()
         report['cases_sha256'] = hashlib.sha256(''.join(case.line() + '\n' for case in cases).encode()).hexdigest()
         checked = self_check(oracle.build_testbench('i486', SIM / 'i486_tb.cpp', args.jobs, args.download), cases)
@@ -355,6 +373,9 @@ def main() -> int:
             for identity in (('386', '486sx') if args.identity == 'both' else (args.identity,)):
                 i486, path = IDENTITIES[identity]
                 testbench = verilate(verilator, linked, args.jobs, i486, yosys.path if yosys else None)
+                if identity == '486sx':
+                    testbench_486sx = testbench
+                    report['oracle']['testbench_sha256'] = hashlib.sha256(testbench.read_bytes()).hexdigest()
                 if identity == '486sx' and (args.random_programs or args.pm_programs or args.task_programs
                                             or args.debug_programs or args.undefined_programs):
                     random = random_suite(testbench, args)
@@ -396,11 +417,27 @@ def main() -> int:
                     failures += [f'{identity}: expected stop for a case that no longer exists: {label}'
                                  for label in sorted(set(expected) - set(first))]
         oracle.require_provisioner_unchanged()
+        if suite_source_sha256(ROOT) != suite_sha256:
+            raise I486Error('486 lockstep suite sources changed during the run')
+        final_oracle = oracle.build_record(linked)
+        if any(report['oracle'].get(key) != value for key, value in final_oracle.items()):
+            raise I486Error('level-4 oracle changed during the run')
+        if (testbench_486sx is not None
+                and hashlib.sha256(testbench_486sx.read_bytes()).hexdigest() != report['oracle']['testbench_sha256']):
+            raise I486Error('level-4 testbench changed during the run')
     except (OSError, oracle.OracleError, i386_verilator.VerilatorError, yosys_netlist.NetlistError,
             I486Error) as error:
         print('i486 lockstep error:', error, file=sys.stderr)
         return 2
     report['failures'] = failures
+    report['run'] = {
+        'passed': not failures,
+        'default_suite': (not args.oracle_only and not args.random_only and not args.write_expected
+                          and args.identity in ('486sx', 'both')
+                          and all(getattr(args, name) == parser.get_default(name) for name in SUITE_ARGUMENTS)),
+        'identity': args.identity,
+        'arguments': {name: str(getattr(args, name)) for name in SUITE_ARGUMENTS},
+    }
     (OUTPUT / 'report.json').write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
     passed = sum(row['pass'] for row in checked['cases'])
     print(f"self-check: {passed} of {len(cases)} cases and {sum(row['pass'] for row in checked['reset'])} of "

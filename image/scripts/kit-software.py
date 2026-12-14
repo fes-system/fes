@@ -22,6 +22,13 @@ INTERFACES = {'runtime-protocol': '2', 'maintenance': 'fes-kit-maintenance-v1',
 # The image requires the supervised kit host provided by the bundle.
 ADVERTISES = {'kit-host': '1.0', 'kit-launcher-host': '1.0'}
 MENU_SELECTION = 'usr/share/mister-runtime/selections/fes-menu.package.toml'
+# FogCast commits the bundle's third-party licence notice; every bundle ships it.
+NOTICE_SOURCE = 'licenses/kit-software-notices.txt'
+NOTICE_PATH = 'share/licenses/THIRD_PARTY_NOTICES.txt'
+# Licence texts by SPDX id for the cores a kit runs (ADR 0011): sealed MiSTer
+# port packages name their licences and carry only copyright notices.
+SPDX_SOURCE = 'licenses/spdx'
+SPDX_PATH = 'share/licenses/spdx'
 INTERFACE_KEY = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}')
 VERSION = re.compile(r'(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})')
 TARGET_ABIS = {
@@ -222,6 +229,39 @@ def runtime_menu_interfaces(runtime):
     return provides
 
 
+def notice_source(fogcast):
+    notice = Path(fogcast) / NOTICE_SOURCE
+    if notice.is_symlink() or not notice.is_file() or not notice.read_bytes().strip():
+        raise ValueError(f'kit software licence notice required: {notice}')
+    return notice
+
+
+def spdx_texts(fogcast):
+    """The licence text directory, checked: index.toml names exactly its files."""
+    root = Path(fogcast) / SPDX_SOURCE
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError(f'kit licence texts required: {root}')
+    index = tomllib.loads((root / 'index.toml').read_text())
+    texts = index.get('texts')
+    if set(index) != {'version', 'texts'} or index['version'] != 1 or not isinstance(texts, dict) or not texts:
+        raise ValueError(f'invalid licence text index: {root}/index.toml')
+    named = set(texts.values())
+    present = {p.name for p in root.iterdir()} - {'index.toml'}
+    if named != present:
+        raise ValueError(f'licence text index and files differ: {sorted(named ^ present)}')
+    for name in sorted(present):
+        path = root / name
+        if path.is_symlink() or not path.is_file() or not path.read_bytes().strip():
+            raise ValueError(f'licence text must be a nonempty regular file: {path}')
+    return root
+
+
+def same_tree(left, right):
+    def files(root):
+        return {p.relative_to(root).as_posix(): p.read_bytes() for p in Path(root).rglob('*') if p.is_file()}
+    return not Path(right).is_symlink() and Path(right).is_dir() and files(left) == files(right)
+
+
 def unmet(provides, requires):
     """Required interfaces not provided; DE25 scanout requires the exact minor."""
     missing = []
@@ -270,6 +310,9 @@ def assemble(target, fogcast, runtime_revision, window_driver=None, board='de10-
             raise ValueError('fresh factory assets must not be a symlink')
         if assets.exists():
             shutil.copytree(assets, payload / 'share/fogcast', symlinks=True)
+        (payload / NOTICE_PATH).parent.mkdir(parents=True)
+        shutil.copyfile(notice_source(fogcast), payload / NOTICE_PATH)
+        shutil.copytree(spdx_texts(fogcast), payload / SPDX_PATH)
         if board == 'de10-nano':
             # DE10 loads the fes-window driver its release carries.
             window_driver = Path(window_driver)
@@ -337,6 +380,11 @@ def pack_update(base_root, payload, output, version, fogcast, runtime_revision):
     provides = runtime_menu_interfaces(payload / 'bin/mister-runtime')
     if missing := unmet({**provides, **ADVERTISES}, requires):
         raise ValueError('new bundle does not accept the base image required interfaces: ' + ', '.join(missing))
+    shipped = payload / NOTICE_PATH
+    if shipped.is_symlink() or not shipped.is_file() or shipped.read_bytes() != notice_source(fogcast).read_bytes():
+        raise ValueError('payload must carry the current kit software licence notice at ' + NOTICE_PATH)
+    if not same_tree(spdx_texts(fogcast), payload / SPDX_PATH):
+        raise ValueError('payload must carry the current licence texts at ' + SPDX_PATH)
     revision = (fogcast / 'bin/kit-software.revision').read_text().strip()
     if not re.fullmatch(r'[a-f0-9]{40}', revision) or not re.fullmatch(r'[a-f0-9]{40}', runtime_revision):
         raise ValueError('software provenance requires full source revisions')

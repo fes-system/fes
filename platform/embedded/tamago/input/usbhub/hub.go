@@ -10,14 +10,14 @@ import (
 	"errors"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/bt"
-	"github.com/DeanoC/fes/platform/embedded/tamago/bt/hci"
-	"github.com/DeanoC/fes/platform/embedded/tamago/bt/hidp"
-	"github.com/DeanoC/fes/platform/embedded/tamago/bt/l2cap"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input/controllers"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usbcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/bt"
+	"github.com/fes-system/fes/platform/embedded/tamago/bt/hci"
+	"github.com/fes-system/fes/platform/embedded/tamago/bt/hidp"
+	"github.com/fes-system/fes/platform/embedded/tamago/bt/l2cap"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/controllers"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/platform/embedded/tamago/usbcontrol"
 )
 
 const (

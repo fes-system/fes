@@ -1,11 +1,16 @@
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.verilator_waivers import lint_config  # noqa: E402
 
 
 @unittest.skipUnless(shutil.which('verilator'), 'Verilator is required for the real RTL identity test')
@@ -30,7 +35,7 @@ class ComputerMemoryBackendTests(unittest.TestCase):
                     'WIDTHEXPAND', 'WIDTHTRUNC', 'SYNCASYNCNET', 'UNOPTFLAT',
                     'CASEINCOMPLETE', 'CASEX', 'VARHIDDEN')
         with tempfile.TemporaryDirectory(prefix='fes-computer-memory-') as directory:
-            command = ['verilator', '--cc', '--exe', '--build', '--top-module', 'computer_memory_top',
+            command = ['verilator', *lint_config(), '--cc', '--exe', '--build', '--top-module', 'computer_memory_top',
                        '-Wall', *['-Wno-' + name for name in warnings],
                        '-I' + str(ROOT / 'cores/fes-common/generated'),
                        '-I' + str(ROOT / 'cores/fes-zx81/generated'),

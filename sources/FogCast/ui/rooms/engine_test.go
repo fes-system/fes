@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/DeanoC/FogCast/internal/testwait"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"image"
 	"image/color"
 	"image/png"
@@ -19,12 +19,12 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/coreinfo"
-	"github.com/DeanoC/FogCast/internal/coreinfo/coreinfotest"
-	"github.com/DeanoC/FogCast/internal/localcores"
-	"github.com/DeanoC/FogCast/ui/gfx"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 func manifest(id string) []byte {
@@ -80,6 +80,24 @@ func (f *fakeServices) QueryGames(_ context.Context, q hostclient.GameListQuery,
 			}
 			games = append(games, game)
 		}
+	}
+	if q.CoreEntryKind != "" {
+		// A row with no medium is a machine entry, as on the host.
+		kept := make([]hostclient.Game, 0, len(games))
+		for _, game := range games {
+			kind := game.CoreEntryKind
+			if kind == "" {
+				kind = "title"
+				if game.MediaID == "" {
+					kind = "machine"
+				}
+			}
+			if kind == q.CoreEntryKind {
+				game.CoreEntryKind = kind
+				kept = append(kept, game)
+			}
+		}
+		games = kept
 	}
 	if q.HomeFamily {
 		var machines, titles []hostclient.Game
@@ -296,7 +314,7 @@ func TestGoodRoomFrameAndActions(t *testing.T) {
 		t.Errorf("colors %+v %+v", f.Ops[0].Color, f.Ops[1].Color)
 	}
 	text := f.Ops[2]
-	if text.Text != "Hello Test good" || text.Size != 24 || !text.Bold || text.Align != "center" {
+	if text.Text != "Hello Test good" || text.Size != 24 || text.Face != gfx.WeightBold || text.Align != "center" {
 		t.Errorf("text op %+v", text)
 	}
 	if hit, ok := f.HitAt(50, 40); !ok || hit.ID != "node:1" {
@@ -370,7 +388,7 @@ func TestStoreWriteFailureLogsOnceAndKeepsRoom(t *testing.T) {
 	if err := os.WriteFile(parent, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(parent, "example.fes-cores.state.json")
+	path := filepath.Join(parent, "example.home.state.json")
 	r := newRoom(t, memPack(t, "persist", `
 function load()
   store.set("package_id", "abc")
@@ -1559,6 +1577,35 @@ function draw() end`
 }
 
 func lua_true() lua.LValue { return lua.LTrue }
+
+func TestRequireSharesOnlyEmbeddedBytecode(t *testing.T) {
+	const script = `
+local setup = require("setup")
+assert(setup.private == nil)
+setup.private = require("localdata")
+value = require("setup").private
+`
+	var first *lua.LFunction
+	for _, value := range []string{"1", "2"} {
+		// The same pack id and path can refer to a new installed revision.
+		p := memPack(t, "module-cache", script, map[string]string{"localdata.lua": "return " + value})
+		r := newRoom(t, p, Options{})
+		if err := r.Load(); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.CheckGlobal("value == " + value); err != nil {
+			t.Fatal(err)
+		}
+		fn, err := r.loadModule("setup")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first != nil && (fn.Proto != first.Proto || fn == first || fn.Env == first.Env) {
+			t.Fatal("expected shared embedded code and independent Lua functions and environments")
+		}
+		first = fn
+	}
+}
 
 func TestRequireFailureIsNotStickyAndResizeUpdatesRoom(t *testing.T) {
 	src := `

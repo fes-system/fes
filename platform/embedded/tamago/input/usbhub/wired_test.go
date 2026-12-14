@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/input/controllers"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usbcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/controllers"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/platform/embedded/tamago/usbcontrol"
 )
 
 func makeXInputDev(addr uint8) usb.BusDevice {

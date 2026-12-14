@@ -827,7 +827,8 @@ public:
 struct Fixture {
 	explicit Fixture(mister::native::CoreDriver* gp_driver = nullptr,
 		mister::native::IdleRecipe idle_recipe = mister::native::SplashIdle(),
-        mister::native::MenuMemory* menu_memory = nullptr)
+        mister::native::MenuMemory* menu_memory = nullptr,
+		mister::native::MenuDisplay* display = nullptr)
 		: temporary(), events(), idle(temporary.File("idle.rbf", "idle")),
 		  rbf(temporary.File("megadrive.rbf", "game")),
 		  media_two(temporary.File("two.bin", "22")),
@@ -840,7 +841,7 @@ struct Fixture {
 			0x0001}), sink(), disk_operations(), disk_window(disk_operations),
 			hardware(opener, fpga, idle_video, game_video, input,
 			input_identity, clock, log, idle, {30000, 10000, 10000},
-			gp_driver, {"/tmp"}, std::move(idle_recipe), nullptr, menu_memory, &disk_window)
+			gp_driver, {"/tmp"}, std::move(idle_recipe), display, menu_memory, &disk_window)
 	{
 		hardware.SetFaultSink(&sink);
 	}
@@ -953,8 +954,9 @@ bool WaitForState(mister::Runtime& runtime, mister::State state)
 struct IntegratedFixture {
 	explicit IntegratedFixture(mister::native::CoreDriver* gp_driver = nullptr,
 		mister::native::IdleRecipe idle_recipe = mister::native::SplashIdle(),
-		mister::native::MenuMemory* menu_memory = nullptr)
-		: native(gp_driver, std::move(idle_recipe), menu_memory),
+		mister::native::MenuMemory* menu_memory = nullptr,
+		mister::native::MenuDisplay* display = nullptr)
+		: native(gp_driver, std::move(idle_recipe), menu_memory, display),
 		  runtime(native.hardware, native.log) {}
 	void Start()
 	{
@@ -4283,6 +4285,93 @@ void TestPc386WindowFaultRefusesTheDiskSave()
  }
 }
 
+// A fixed-configuration AT has no persistent settings. The ATA delta
+// is still persistent and belongs to exactly one game and base image.
+void TestPc286AtaDiskLaunchSaveAndRestore()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	const auto caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardEvents |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityVideoSessionDisplay |
+		FesComputerCapabilityMemoryHpsDdr | FesComputerCapabilityMediaAtaDisk;
+	mister_test::ComputerEndpoint endpoint(caps, {}, "0123456789abcdef0123456789abcdef");
+	endpoint.abi_minor = 1;
+	endpoint.verify_reads = 0;
+	FixedClock clock(100);
+	FesGp transport(endpoint, clock);
+	FesGpCoreDriver driver(transport);
+	MenuDisplayDriver display(transport, clock);
+	MenuOperations operations;
+	MenuWindow memory(operations);
+	IntegratedFixture fixture(&driver, SplashIdle(), &memory, &display);
+	auto& region = fixture.native.disk_operations.region;
+	region.assign(4u << 20, 0xee);
+	endpoint.window = &region;
+	fixture.Start();
+	fixture.native.fpga.on_program = [&] { endpoint.Reset(); };
+	TempDirectory package, data, media, images;
+	auto manifest = ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
+	ReplaceAll(&manifest, "fes.pong", "fes.pc286");
+	ReplaceAll(&manifest, "id = \"fes.simple-game\"\nmajor = 1\nminor = 0",
+		"id = \"fes.computer\"\nmajor = 1\nminor = 1");
+	ReplaceAll(&manifest, "fes.gamepad", "fes.keyboard.events");
+	for (const auto* id : {"fes.memory.hps-ddr", "fes.media.ata-disk", "fes.video.session-display",
+		"fes.audio.pcm-s16-stereo-48k", "fes.fabric.video.display-plane"})
+		manifest += std::string("\n[[interfaces]]\nid = \"") + id + "\"\nmajor = 1\nminor = 0\nrequired = true\n";
+	package.File("manifest.toml", manifest);
+	package.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+	OpenedCorePackage opened;
+	assert(OpenCorePackage(package.path, "", &opened).ok());
+	const std::uint32_t size = 2u << 20;
+	const std::string base(size, '\x5a');
+	Sha256 hash;
+	hash.Update(base.data(), base.size());
+	mister::AtaDiskImage disk{images.File("disk.img", base), size, Sha256Hex(hash.Final()), media.path, 4, 16, 63};
+	assert(!fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "dos").ok());
+	assert(!fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, "", &disk).ok());
+	const auto launch = [&](const std::string& game) {
+		const auto result = fixture.runtime.LoadLibraryCore(package.path, opened.package_id, data.path, game, &disk);
+		if (!result.ok()) std::fprintf(stderr, "PC286 load %s: %s (%s)\n", game.c_str(), result.message.c_str(), result.phase.c_str());
+		assert(result.ok());
+		const auto status = fixture.runtime.status();
+		assert(status.core_data.mode == "persistent" && status.core_data.layout.id.empty() &&
+			status.core_data.game_id.empty() && status.capabilities.media_units.size() == 1);
+		const auto& unit = status.capabilities.media_units[0];
+		assert(unit.game_id == game && unit.base_media_id == disk.base_media_id &&
+			unit.persistence_mode == "persistent" && unit.state == mister::MediaUnitState::ready);
+	};
+	const auto stop = [&] {
+		const auto result = fixture.runtime.Stop();
+		if (!result.ok()) std::fprintf(stderr, "PC286 Stop: %s (%s)\n", result.message.c_str(), result.phase.c_str());
+		assert(result.ok());
+	};
+	launch("dos");
+	endpoint.GuestSectorWrite(0, 0x11);
+	stop();
+	launch("other");
+	assert(region.front() == 0x5a);
+	stop();
+	launch("dos");
+	assert(region.front() == 0x11 && region[511] == 0x11 && region[512] == 0x5a);
+	stop();
+	assert(fixture.native.disk_operations.guest_grants.empty());
+	assert(rmdir((data.path + "/" + CoreDataNamespace("fes.pc286")).c_str()) == 0);
+	for (const auto* game : {"dos", "other"}) {
+		const MediaDataIdentity identity{"fes.pc286", game, disk.base_media_id, 0};
+		const std::string ns = media.path + "/" + MediaDataNamespace(identity);
+		std::unique_ptr<AtaDeltaFile> file;
+		assert(AtaDeltaFile::Open(media.path, identity, size, &file).ok());
+		AtaDiskDelta saved;
+		assert(file->Read(&saved).ok());
+		file.reset();
+		if (!saved.chunks.empty()) {
+			assert(unlink((ns + "/record.bin").c_str()) == 0);
+			for (const auto& entry : saved.chunks) unlink((ns + "/chunk-" + entry.sha256).c_str());
+		}
+		assert(rmdir(ns.c_str()) == 0);
+	}
+}
+
 // A pc386 launch writes the base image with its game's delta into the
 // window and commits it with its CRC; Stop stores the dirty chunks and
 // publishes the merged manifest; the next launch restores them over the base.
@@ -4479,7 +4568,7 @@ void TestPc386AtaDiskLaunchSaveAndRestore()
 // disk first and restores the freshly published bytes; a save that fails
 // after Freeze leaves the drive resumed, and the retry publishes the guest's
 // later writes.
-void TestPc386FloppySwapSaveAndResume()
+void TestPc386FloppySwapSaveAndResume(bool renamed = false)
 {
 	using namespace mister::native;
 	using namespace mister::native::generated;
@@ -4514,6 +4603,10 @@ void TestPc386FloppySwapSaveAndResume()
 	};
 	TempDirectory package, data, media, images;
 	auto manifest = Pc386Manifest();
+	// The floppies follow the declared fes.media.pc-floppy, so a machine under
+	// another core id saves and restores them the same way.
+	const std::string core_id = renamed ? "fes.dos-pc" : "fes.pc386";
+	ReplaceAll(&manifest, "id = \"fes.pc386\"", "id = \"" + core_id + "\"");
 	for (const auto* id : {"fes.memory.hps-ddr", "fes.media.ata-disk", "fes.media.pc-floppy"})
 		manifest += std::string("\n[[interfaces]]\nid = \"") + id + "\"\nmajor = 1\nminor = 0\nrequired = true\n";
 	package.File("manifest.toml", manifest);
@@ -4587,7 +4680,7 @@ void TestPc386FloppySwapSaveAndResume()
 		[](char x, std::uint8_t y) { return static_cast<std::uint8_t>(x) == y; }));
 	status = fixture.runtime.status();
 	// Shared with FogCast: A: writable and bound, B: write-protected.
-	RecordLiveComputerStatus(status);
+	if (!renamed) RecordLiveComputerStatus(status);
 	for (const auto& unit : status.capabilities.media_units) {
 		if (unit.unit == 1) assert(unit.state == mister::MediaUnitState::ready && unit.persistence_mode == "persistent" &&
 			unit.revision == "absent");
@@ -4621,7 +4714,7 @@ void TestPc386FloppySwapSaveAndResume()
 	const std::vector<std::uint8_t> written(window.floppy.begin(), window.floppy.begin() + 1474560);
 	assert(fixture.runtime.InsertLibraryMedia(a_path, opened.package_id, gen, 1, 1474560, media.path, a).ok());
 	assert(std::equal(written.begin(), written.end(), window.floppy.begin()) && endpoint.floppies[0].state == 3);
-	const MediaDataIdentity identity{"fes.pc386", a.game_id, a.base_media_id, kPc386FloppyNamespaceUnit};
+	const MediaDataIdentity identity{core_id, a.game_id, a.base_media_id, kPc386FloppyNamespaceUnit};
 	std::unique_ptr<MediaDataFile> record;
 	assert(MediaDataFile::Open(media.path, identity, &record).ok());
 	MediaDiskRecord saved;
@@ -4723,7 +4816,7 @@ void TestPc386FloppySwapSaveAndResume()
 	record.reset();
 	assert(unlink((ns + "/record.bin").c_str()) == 0 && rmdir(ns.c_str()) == 0);
 	const std::string games = data.path + "/games/";
-	const std::string machine = games + GameDataNamespace("fes.pc386", "ultima-vi");
+	const std::string machine = games + GameDataNamespace(core_id, "ultima-vi");
 	assert(unlink((machine + "/record.bin").c_str()) == 0 && rmdir(machine.c_str()) == 0 && rmdir(games.c_str()) == 0);
 }
 
@@ -7122,7 +7215,25 @@ void TestStaticDispatch() {
 }
 namespace mister { namespace native {
 std::string Zx81CaptureDirectoryErrorForTest(const std::string&, std::string*);
+bool HasSessionDisplayForTest(const mister::CoreDescriptor&);
 }}
+
+// LoadCore binds the session display, and SetSessionDisplay accepts the
+// running package, only for the ABIs this recognizes: a MiSTer core behind
+// fes.mister-shell is one, as are the FES computers.
+static void TestSessionDisplayIsRecognizedForTheMisterShell()
+{
+ using mister::native::HasSessionDisplayForTest;
+ auto shell=mister_test::De25MisterShellDescriptor();
+ assert(HasSessionDisplayForTest(shell));
+ assert(HasSessionDisplayForTest(mister_test::De25StandardDescriptor()));
+ auto without=shell;
+ without.interfaces.erase(std::remove_if(without.interfaces.begin(),without.interfaces.end(),
+  [](const mister::CoreInterface& i){return i.id=="fes.video.session-display";}),without.interfaces.end());
+ assert(without.interfaces.size()+1==shell.interfaces.size()&&!HasSessionDisplayForTest(without));
+ auto other=shell;other.abi.id="fes.simple-game";
+ assert(!HasSessionDisplayForTest(other));
+}
 
 static void TestZx81CaptureDestinationDiagnostics()
 {
@@ -7167,6 +7278,183 @@ static void TestZx81CaptureDestinationDiagnostics()
  assert(rmdir(dir.c_str()) == 0);
 }
 
+void TestPersistentShellDriverAttachDetachAndFloppyIO()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	Fixture fixture;
+	assert(fixture.hardware.capabilities().media_units.empty());
+
+	auto make_interface = [](const char* id) {
+		CoreInterface iface;
+		iface.id = id;
+		iface.major = 1;
+		iface.minor = 0;
+		iface.required = true;
+		return iface;
+	};
+	auto has_unit = [](const mister::Capabilities& caps, std::uint8_t unit_id, mister::MediaUnitState state) {
+		for (const auto& unit : caps.media_units) {
+			if (unit.unit == unit_id && unit.state == state) return true;
+		}
+		return false;
+	};
+	auto find_unit = [](const mister::Capabilities& caps, std::uint8_t unit_id) -> const mister::MediaUnitCapability* {
+		for (const auto& unit : caps.media_units) {
+			if (unit.unit == unit_id) return &unit;
+		}
+		return nullptr;
+	};
+
+	// 1. ZX81 PR persona attached through SetPrShellDriver + AttachPersistentShellDriver.
+	FixedClock clock(100);
+	const std::uint16_t zx81_caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityKeyboardHid | FesComputerCapabilityGamepadPorts |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMediaZx81Tape |
+		FesComputerCapabilityMediaZx81TapeWrite;
+	mister_test::ComputerEndpoint zx81_ep(zx81_caps, {{0, {1, FesComputerZx81TapeMaxBytes}}},
+		"000000000000000000000000c0030002");
+	FesGp zx81_tp(zx81_ep, clock);
+	FesGpCoreDriver zx81_driver(zx81_tp);
+	CoreDescriptor zx81_desc;
+	zx81_desc.format = 2;
+	zx81_desc.core.id = "fes.zx81";
+	zx81_desc.core.system = "zx81";
+	zx81_desc.abi = {FesComputerABIID, 1, 0};
+	zx81_desc.build.id = "000000000000000000000000c0030002";
+	zx81_desc.interfaces = std::vector<mister::CoreInterface>{
+		make_interface(FesComputerInterfaceAudioPcmS16Stereo48kID),
+		make_interface(FesComputerInterfaceGamepadPortsID),
+		make_interface(FesComputerInterfaceKeyboardHidID),
+		make_interface(FesComputerInterfaceMediaZx81TapeID),
+		make_interface(FesComputerInterfaceMediaZx81TapeWriteID),
+		make_interface(FesComputerInterfaceVideoFixed720p60ID),
+	};
+	CoreDriverContext zx81_ctx{&zx81_desc, zx81_desc.core.id, 1, {}};
+	zx81_driver.BeginSession();
+	assert(zx81_driver.Identify(zx81_ctx, 1000).error.ok());
+	assert(zx81_driver.Start(zx81_ctx, 1000).error.ok());
+
+	fixture.hardware.SetPrShellDriver(&zx81_driver);
+	assert(fixture.hardware.capabilities().media_units.empty());
+	assert(fixture.hardware.AttachPersistentShellDriver(&zx81_driver, zx81_desc, 11).ok());
+	const auto zx81_hw_caps = fixture.hardware.capabilities();
+	assert(has_unit(zx81_hw_caps, 0, mister::MediaUnitState::empty));
+
+	mister::KeyboardHidRows keys{};
+	keys[2] = 0x1e;
+	assert(fixture.hardware.SetKeyboardHid(keys).ok());
+	assert(fixture.hardware.SetController(0, 0x05, 0).ok());
+	assert(std::any_of(zx81_ep.requests.begin(), zx81_ep.requests.end(),
+		[](const mister_test::ComputerEndpoint::Request& r) { return r.opcode == FesComputerOpcodeKeyboardHid; }));
+	assert(std::any_of(zx81_ep.requests.begin(), zx81_ep.requests.end(),
+		[](const mister_test::ComputerEndpoint::Request& r) { return r.opcode == FesComputerOpcodeControllerButtons; }));
+
+	const std::string tape_bytes = "ZX81TAPE1234";
+	const std::string tape_path = fixture.temporary.File("demo.p", tape_bytes);
+	assert(fixture.hardware.InsertComputerMedia(0, tape_path, static_cast<std::uint32_t>(tape_bytes.size())).ok());
+	assert(std::any_of(zx81_ep.requests.begin(), zx81_ep.requests.end(),
+		[](const mister_test::ComputerEndpoint::Request& r) { return r.opcode == FesComputerOpcodeMediaCommit; }));
+	assert(has_unit(fixture.hardware.capabilities(), 0, mister::MediaUnitState::ready));
+	assert(fixture.hardware.EjectComputerMedia(0).ok());
+	assert(has_unit(fixture.hardware.capabilities(), 0, mister::MediaUnitState::empty));
+
+	// 2. Switching to 486SX attaches fes.pc386, exposes ATA + floppy A/B, and supports read-only floppy I/O.
+	const std::uint32_t pc386_caps = FesComputerCapabilityVideoFixed720p60 |
+		FesComputerCapabilityKeyboardHid | FesComputerCapabilityAudioPcmS16Stereo48k |
+		FesComputerCapabilityMouseRelative | FesComputerCapabilityMemoryHpsDdr |
+		FesComputerCapabilityMediaAtaDisk | FesComputerCapabilityPersistenceWords |
+		FesComputerCapabilityPc386Machine | FesComputerCapabilityRtcWallClock |
+		FesComputerCapabilityMediaPcFloppy;
+	mister_test::ComputerEndpoint pc386_ep(pc386_caps, {}, "000000000000000000000000c0030003");
+	pc386_ep.abi_minor = 1;
+	pc386_ep.verify_reads = 0;
+	auto& window = fixture.disk_operations;
+	window.region.assign(4u << 20, 0xee);
+	window.floppy.assign(2 * FesComputerPcFloppyWindowStride, 0xee);
+	pc386_ep.window = &window.region;
+	for (unsigned k = 0; k < 2; ++k) {
+		pc386_ep.floppies[k].region = &window.floppy;
+		pc386_ep.floppies[k].offset = k * FesComputerPcFloppyWindowStride;
+	}
+	FesGp pc386_tp(pc386_ep, clock);
+	FesGpCoreDriver pc386_driver(pc386_tp);
+	CoreDescriptor pc386_desc;
+	pc386_desc.format = 2;
+	pc386_desc.core.id = "fes.pc386";
+	pc386_desc.core.system = "pc386";
+	pc386_desc.abi = {FesComputerABIID, 1, 1};
+	pc386_desc.build.id = "000000000000000000000000c0030003";
+	pc386_desc.interfaces = std::vector<mister::CoreInterface>{
+		make_interface(FesComputerInterfaceAudioPcmS16Stereo48kID),
+		make_interface(FesComputerInterfaceKeyboardHidID),
+		make_interface(FesComputerInterfaceMediaAtaDiskID),
+		make_interface(FesComputerInterfaceMediaPcFloppyID),
+		make_interface(FesComputerInterfaceMemoryHpsDdrID),
+		make_interface(FesComputerInterfaceMouseRelativeID),
+		make_interface(FesComputerInterfacePc386MachineID),
+		make_interface(FesComputerInterfacePersistenceWordsID),
+		make_interface(FesComputerInterfaceRtcWallClockID),
+		make_interface(FesComputerInterfaceVideoFixed720p60ID),
+	};
+	CoreDriverContext pc386_ctx{&pc386_desc, pc386_desc.core.id, 2, {}};
+	pc386_driver.BeginSession();
+	assert(pc386_driver.Identify(pc386_ctx, 1000).error.ok());
+	assert(pc386_driver.Start(pc386_ctx, 1000).error.ok());
+
+	fixture.hardware.SetPrShellDriver(&pc386_driver);
+	assert(fixture.hardware.AttachPersistentShellDriver(&pc386_driver, pc386_desc, 12).ok());
+	const auto pc386_hw_caps = fixture.hardware.capabilities();
+	const auto* unit_a = find_unit(pc386_hw_caps, FesComputerPcFloppyUnitA);
+	const auto* unit_b = find_unit(pc386_hw_caps, FesComputerPcFloppyUnitB);
+	assert(unit_a != nullptr && unit_a->max_bytes == 2949120 && unit_a->state == mister::MediaUnitState::empty);
+	assert(unit_b != nullptr && unit_b->max_bytes == 2949120 && unit_b->state == mister::MediaUnitState::empty);
+
+	assert(fixture.hardware.SetKeyboardHid(keys).ok());
+	assert(fixture.hardware.SendMouseRelative(12, -7, 0x01).ok());
+	assert(std::any_of(pc386_ep.requests.begin(), pc386_ep.requests.end(),
+		[](const mister_test::ComputerEndpoint::Request& r) { return r.opcode == FesComputerOpcodeMouseRelative; }));
+
+	std::string floppy_bytes(1474560, '\0');
+	for (std::size_t i = 0; i < floppy_bytes.size(); ++i) floppy_bytes[i] = static_cast<char>((i * 13 + 7) & 0xff);
+	const std::string floppy_path = fixture.temporary.File("boot144.img", floppy_bytes);
+	const std::string bad_size_path = fixture.temporary.File("bad360.img", std::string(368640, 'x'));
+	assert(fixture.hardware.InsertComputerMedia(FesComputerPcFloppyUnitA, bad_size_path, 368640).code ==
+		mister::ErrorCode::invalid_request);
+	assert(fixture.hardware.InsertComputerMedia(FesComputerPcFloppyUnitA, floppy_path, 1474560).ok());
+	assert(pc386_ep.floppies[0].state == 3 && pc386_ep.floppies[0].write_protect);
+	assert(std::equal(floppy_bytes.begin(), floppy_bytes.end(), window.floppy.begin(),
+		[](char a, std::uint8_t b) { return static_cast<std::uint8_t>(a) == b; }));
+	assert(fixture.hardware.EjectComputerMedia(FesComputerPcFloppyUnitA).ok());
+	assert(pc386_ep.floppies[0].state == 1);
+
+	// 3. Simple-game / application gamepad persona starts USB input delivery.
+	std::vector<std::string> pong_events;
+	RecordingDriver pong_driver(pong_events);
+	CoreDescriptor pong_desc;
+	pong_desc.format = 2;
+	pong_desc.core.id = "fes.pong";
+	pong_desc.core.system = "pong";
+	pong_desc.abi = {FesGpABIID, 1, 0};
+	pong_desc.build.id = "000000000000000000000000c0030004";
+	pong_desc.interfaces = std::vector<mister::CoreInterface>{
+		make_interface(FesGpInterfaceGamepadID),
+		make_interface(FesGpInterfaceVideoFixed720p60ID),
+	};
+	fixture.hardware.SetPrShellDriver(&pong_driver);
+	assert(fixture.hardware.AttachPersistentShellDriver(&pong_driver, pong_desc, 13).ok());
+	assert(fixture.input.open_calls >= 1 && fixture.input.start_calls >= 1);
+	assert(fixture.input.Deliver(FesGpButtonUp, 1000).ok());
+	assert(pong_driver.button_maps == std::vector<std::uint16_t>({0, FesGpButtonUp}));
+
+	// 4. Detach clears PR-shell active driver, interfaces, and media state cleanly.
+	assert(fixture.hardware.DetachPersistentShellDriver(1000).ok());
+	assert(fixture.hardware.capabilities().media_units.empty());
+	assert(fixture.hardware.SetKeyboardHid(keys).code == mister::ErrorCode::unsupported_interface);
+	assert(fixture.hardware.InsertComputerMedia(FesComputerPcFloppyUnitA, floppy_path, 1474560).code ==
+		mister::ErrorCode::unsupported_interface);
+}
+
 int main(int argc,char** argv)
 {
  if(argc==2&&std::strcmp(argv[1],"--zx81-capture-diagnostics")==0) {
@@ -7203,6 +7491,7 @@ int main(int argc,char** argv)
  }
  assert(argc==1);
  TestZx81CaptureDestinationDiagnostics();
+ TestSessionDisplayIsRecognizedForTheMisterShell();
  TestStaticDispatch();
  TestDe25FirmwareMachines();
  TestDe25StandardComputerUsesSharedDriverAndAllocatedSession();
@@ -7256,8 +7545,10 @@ int main(int argc,char** argv)
 	TestNativeStreamSnapshotSizeCleanupAndObservedCapabilities();
 	TestProductionFactoryForwardsCoreDataWithoutHardwareMutation();
 	TestProductionFactoryForwardsProgrammedBitstreamWithoutHardwareMutation();
+	TestPc286AtaDiskLaunchSaveAndRestore();
 	TestPc386AtaDiskLaunchSaveAndRestore();
 	TestPc386FloppySwapSaveAndResume();
+	TestPc386FloppySwapSaveAndResume(true);
 	TestPc386FloppyLaunch();
 	TestPc386WindowFaultRefusesTheDiskSave();
 	TestDe25WindowOpensAfterTheSessionDisplayBinds();
@@ -7288,6 +7579,7 @@ int main(int argc,char** argv)
 	TestCompositionProgramsRetainedLinkedArtifactAndRechecksBeforeMutation();
 	TestActivationRechecksRetainedPayloadIdentityBeforeMutation();
 	TestLiveComputerStatusResponsesMatchRuntime();
+	TestPersistentShellDriverAttachDetachAndFloppyIO();
 	puts("native_hardware_test: passed");
 	return 0;
 }

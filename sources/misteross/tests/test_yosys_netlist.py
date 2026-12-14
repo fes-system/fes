@@ -98,6 +98,27 @@ class ProgramTest(unittest.TestCase):
         self.assertEqual(yosys_netlist.canonical(oracle.RECIPE),
                          yosys_netlist.canonical(yosys_netlist.SEAL).replace('attrmap -remove hdlname; ', ''))
 
+    def test_function_results_are_ranked_per_call_site(self):
+        # Two Yosys builds of one lock gave the same logic with a different counter.
+        def netlist(a, b, c):
+            return (f'  wire [15:0] u_decode_func_rtl_sb_sv_178_{a}__result;\n'
+                    f'  wire [3:0] u_mask_func_rtl_pr_sv_9_{b}__result;\n'
+                    f'  wire [3:0] u_mask_func_rtl_pr_sv_9_{c}__result;\n'
+                    f'  assign u_decode_func_rtl_sb_sv_178_{a}__result[15:8] = x + _01605_;\n'
+                    f'  assign y = u_mask_func_rtl_pr_sv_9_{c}__result | u_mask_func_rtl_pr_sv_9_{b}__result;\n')
+        one, count = yosys_netlist.canonical_function_results(netlist(59008, 9998, 10002))
+        two, _ = yosys_netlist.canonical_function_results(netlist(58996, 9990, 9995))
+        self.assertEqual(count, 3)
+        self.assertEqual(one, two)
+        self.assertIn('u_decode_func_rtl_sb_sv_178_fn0__result[15:8] = x + _01605_;', one)
+        # Ranked by number, not by text: 9998 comes before 10002.
+        self.assertIn('assign y = u_mask_func_rtl_pr_sv_9_fn1__result | u_mask_func_rtl_pr_sv_9_fn0__result;', one)
+
+    def test_function_result_ranks_never_reuse_a_name(self):
+        with self.assertRaises(yosys_netlist.NetlistError):
+            yosys_netlist.canonical_function_results('wire a_func_f_sv_1_fn0__result; wire a_func_f_sv_1_7__result;')
+        self.assertEqual(yosys_netlist.canonical_function_results('wire plain;'), ('wire plain;', 0))
+
 
 @unittest.skipUnless(YOSYS, 'set FES_YOSYS to a Yosys with DeanoC/yosys#75')
 class YosysTest(unittest.TestCase):

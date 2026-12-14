@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	release "github.com/DeanoC/FogCast/appliance"
-	"github.com/DeanoC/FogCast/appliance/store"
+	release "github.com/fes-system/fes/sources/software/appliance"
+	"github.com/fes-system/fes/sources/software/appliance/store"
 )
 
 func testManifest(image []byte) release.Manifest {

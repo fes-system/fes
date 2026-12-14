@@ -8,10 +8,14 @@
 #include "native/core_driver.hpp"
 #include "native/fes_gp.hpp"
 #include "native/de25_core_driver.hpp"
+#include "native/de25_mister_shell.hpp"
 #include "native/mister_cartridge.hpp"
 #include "native/linux/de25_computer_mmio.hpp"
 #include "native/linux/de25_fpga_manager.hpp"
 #include "native/linux/de25_menu.hpp"
+#include "native/linux/de25_pr_bridge_mmio.hpp"
+#include "native/de25_hdmi_pr_shell.hpp"
+#include "native/de25_hdmi_pr_shell_session.hpp"
 #include "native/hardware.hpp"
 #include "native/input.hpp"
 #include "native/menu_display.hpp"
@@ -30,6 +34,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <time.h>
 #include <utility>
@@ -169,12 +174,18 @@ public:
             display = menu_display_.get(); memory = menu_window_.get();
         } else {
             de25_registers_.reset(new native::De25ComputerMmio(mmio_));
+            mister_shell_registers_.reset(new native::De25MisterShellMmio(mmio_));
+            mister_shell_.reset(new native::De25MisterShellSpi(*mister_shell_registers_, clock_));
+            mister_shell_display_channel_.reset(new native::De25MisterShellDisplay(*mister_shell_registers_, clock_));
+            mister_shell_driver_.reset(new native::De25MisterShellCoreDriver(*mister_shell_, mister_shell_display_channel_.get()));
             de25_.reset(new native::De25Computer(*de25_registers_, clock_));
             de25_driver_.reset(new native::De25ComputerCoreDriver(*de25_));
             fes_gp_.reset(new native::FesGp(*de25_registers_,clock_,native::FesGpTransport::de25_computer));
             fes_gp_driver_.reset(new native::FesGpCoreDriver(*fes_gp_));
             menu_display_.reset(new native::MenuDisplayDriver(*fes_gp_,clock_));
             de25_menu_.reset(new native::LinuxDe25Menu(clock_,*menu_display_));
+            mister_shell_display_.reset(new native::MenuDisplayDriver(*mister_shell_display_channel_,clock_));
+            de25_menu_->SetMisterShellEndpoint(*mister_shell_display_);
             de25_fpga_ = new native::LinuxDe25FpgaManager(clock_,*de25_menu_,package_roots,
                 [this](const CoreDescriptor& descriptor,std::uint64_t deadline) {
                     fes_gp_driver_->BeginSession();
@@ -193,14 +204,24 @@ public:
             de25_window_owner_.reset(new native::De25KernelWindowOwner(*de25_window_kernel_));
             de25_window_.reset(new native::De25HpsWindow(*de25_window_owner_));
             disk_window_.reset(new native::DiskWindow(*de25_window_));
+            de25_pr_bridge_mmio_.reset(new native::De25PrBridgeMmio(mmio_));
+            de25_pr_bridge_gp_.reset(new native::FesGp(*de25_pr_bridge_mmio_, clock_, native::FesGpTransport::de25_pr_bridge));
+            de25_pr_bridge_driver_.reset(new native::FesGpCoreDriver(*de25_pr_bridge_gp_));
+            de25_shell_scanout_.reset(new native::LinuxDe25MenuShellScanout(*de25_menu_));
+            de25_shell_session_.reset(new native::De25HdmiPrShellSession(
+                clock_, *de25_fpga_, *de25_shell_scanout_, de25_window_.get(),
+                de25_pr_bridge_gp_.get(), de25_pr_bridge_driver_.get(), disk_window_.get()));
         }
         hardware_.reset(new native::NativeHardware(opener_, *fpga_, *idle, *video,
             input_session_, native::FogCastGamepadIdentity(), clock_, log,
             MISTER_RUNTIME_IDLE_RBF, timeouts_, fes_gp_driver_.get(),
             package_roots,
             native::SplashIdle(), display, memory, disk_window_.get(), platform,
-            de25_driver_.get(), de25_menu_driver_.get(), megadrive_.get(), sms_.get(), gameboy_.get(), snes_.get(), nes_.get(), pce_.get(), megacd_.get(), gba_.get(), dreamcast_driver_.get()));
+            de25_driver_.get(), de25_menu_driver_.get(), megadrive_.get(), sms_.get(), gameboy_.get(), snes_.get(), nes_.get(), pce_.get(), megacd_.get(), gba_.get(), dreamcast_driver_.get(), mister_shell_driver_.get()));
         hardware_->SetHpsWindow(de25_window_.get());
+        if (de25_pr_bridge_driver_) {
+            hardware_->SetPrShellDriver(de25_pr_bridge_driver_.get());
+        }
     }
     Error PrepareDe25()
     {
@@ -211,7 +232,17 @@ public:
         return error.ok() ? de25_menu_->CheckOwnerAbi(deadline) : error;
     }
     bool RequiresShutdown() const { return de25_fpga_ != nullptr; }
-    Error Shutdown() { return hardware_->Shutdown(); }
+    Error Shutdown()
+    {
+        if (de25_shell_session_) {
+            const auto st = de25_shell_session_->Status();
+            if (st.active || st.poisoned) {
+                const HardwareResult shut = ShutdownHdmiPrShell(timeouts_.program_ms, nullptr);
+                if (!shut.error.ok()) return shut.error;
+            }
+        }
+        return hardware_->Shutdown();
+    }
 
 	void SetFaultSink(HardwareFaultSink* sink) override
 	{
@@ -227,6 +258,10 @@ public:
  Error DuplicateNativeCaptureWindow(int* fd) override {return hardware_->DuplicateNativeCaptureWindow(fd);}
  Error MenuBackSlot(std::uint8_t* slot) const override {return hardware_->MenuBackSlot(slot);}
  Error PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,MenuDisplayInfo* info) override {return hardware_->PresentMenuSlot(slot,draw,info);}
+ Error PresentMenuSlotPaced(std::uint8_t slot,std::uint32_t poll_us,MenuDisplayInfo* info) override {return hardware_->PresentMenuSlotPaced(slot,poll_us,info);}
+ Error PollMenuScanout(MenuDisplayInfo* info) override {return hardware_->PollMenuScanout(info);}
+ Error SetCpuHdmiPresenterSuppressed(bool suppressed) override {return hardware_->SetCpuHdmiPresenterSuppressed(suppressed);}
+ Error SetCpuHdmiScanoutCrop(bool crop_960) override {return hardware_->SetCpuHdmiScanoutCrop(crop_960);}
 	Error FlushSave() override { return hardware_->FlushSave(); }
 	Error FlushFaultSave() override { return hardware_->FlushFaultSave(); }
 	bool HasPersistentCartridge() const override { return hardware_->HasPersistentCartridge(); }
@@ -310,6 +345,8 @@ public:
 	Error AttachROMsBitstream(AdmittedCorePackage* package, const std::string& path,
 		const CoreROMLinks& links) override
 	{ return hardware_->AttachROMsBitstream(package, path, links); }
+	Error QueueDreamcastFrame(std::future<DreamcastFrame>* result) override
+	{ return hardware_->QueueDreamcastFrame(result); }
 	Error PrepareDreamcast(AdmittedCorePackage* package, const DreamcastLaunchFiles& files) override
 	{ return hardware_->PrepareDreamcast(package, files); }
 
@@ -382,8 +419,262 @@ public:
 	{
 		return hardware_->AcknowledgeZx81Tape();
 	}
+	Error GetHdmiPrShellStatus(HdmiPrShellStatus* output) override
+	{
+		std::lock_guard<std::mutex> lock(shell_mutex_);
+		if (output) PopulateShellStatusLocked(output);
+		return {};
+	}
+	HardwareResult StartHdmiPrShell(const std::string& bundle_dir,
+		const std::string& expected_package_id,
+		std::uint64_t timeout_ms, HdmiPrShellStatus* output) override
+	{
+		std::lock_guard<std::mutex> lock(shell_mutex_);
+		if (!de25_fpga_ || !de25_shell_session_) {
+			if (output) *output = {};
+			return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell requires DE25", "platform"}, false, ""};
+		}
+		if (!de25_fpga_->SupportsPersistentHdmiPrShell()) {
+			PopulateShellStatusLocked(output);
+			return {{ErrorCode::unsupported_target, "matched kernel receipt lacks persistent HDMI+PR shell support", "admission"}, false, ""};
+		}
+		const auto current = de25_shell_session_->Status();
+		if (current.poisoned) {
+			PopulateShellStatusLocked(output);
+			return {{ErrorCode::io_failed, "persistent HDMI+PR session is poisoned", "recovery"}, false, ""};
+		}
+		if (current.active) {
+			PopulateShellStatusLocked(output);
+			return {{ErrorCode::busy, "persistent HDMI+PR shell is already active", "admission"}, false, ""};
+		}
+		static const std::vector<std::string> kTrustedShellRoots = {
+			"/usr/share/mister-runtime/hdmi-pr-shells",
+			"/run/fogcast/fesdata3/hdmi-pr-shells",
+			"/tmp/fogcast-development/hdmi-pr-shells",
+		};
+		std::string resolved_dir = bundle_dir;
+		Error error;
+		if (resolved_dir.empty()) {
+			error = native::ResolveDe25HdmiPrShellBundlePath(
+				kTrustedShellRoots, expected_package_id, &resolved_dir);
+			if (!error.ok()) {
+				PopulateShellStatusLocked(output);
+				return {error, false, ""};
+			}
+		}
+		std::unique_ptr<native::De25HdmiPrShellBundle> bundle;
+		error = native::OpenDe25HdmiPrShellBundle(
+			kTrustedShellRoots, resolved_dir, expected_package_id, &bundle);
+		if (!error.ok()) {
+			PopulateShellStatusLocked(output);
+			return {error, false, ""};
+		}
+		const HardwareResult quiesced = hardware_->QuiesceIdleForPersistentShell();
+		if (!quiesced.error.ok()) {
+			PopulateShellStatusLocked(output);
+			return quiesced;
+		}
+		const std::uint64_t budget = timeout_ms ? timeout_ms : timeouts_.program_ms;
+		error = de25_shell_session_->Start(*bundle, clock_.NowMs() + budget);
+		if (!error.ok()) {
+			PopulateShellStatusLocked(output);
+			const bool poisoned = de25_shell_session_->Status().poisoned;
+			return {error, quiesced.mutation_attempted || poisoned, ""};
+		}
+		de25_shell_bundle_ = std::move(bundle);
+		shell_active_persona_ = "idle";
+		const auto* idle = de25_shell_bundle_->FindPersona("idle");
+		shell_active_core_id_ = idle ? idle->core_id : std::string("fes.menu");
+		shell_observed_caps_ = 0;
+		shell_has_active_descriptor_ = false;
+		shell_active_descriptor_ = {};
+		PopulateShellStatusLocked(output);
+		return {{}, true, shell_active_core_id_};
+	}
+	HardwareResult SwitchHdmiPrShellPersona(const std::string& persona_or_core_id,
+		bool requires_hps_window, std::uint64_t timeout_ms, HdmiPrShellStatus* output,
+		std::uint64_t generation = 0) override
+	{
+		std::lock_guard<std::mutex> lock(shell_mutex_);
+		if (!de25_fpga_ || !de25_shell_session_) {
+			if (output) *output = {};
+			return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell requires DE25", "platform"}, false, ""};
+		}
+		const auto st_before = de25_shell_session_->Status();
+		if (!de25_shell_bundle_ || !st_before.active || st_before.poisoned) {
+			PopulateShellStatusLocked(output);
+			return {{ErrorCode::invalid_request, "persistent HDMI+PR shell is not active", "admission"}, false, ""};
+		}
+		const auto* candidate = de25_shell_bundle_->FindPersona(persona_or_core_id);
+		if (!candidate) {
+			PopulateShellStatusLocked(output);
+			return {{ErrorCode::invalid_request, "unknown PR persona: " + persona_or_core_id, "admission"}, false, ""};
+		}
+		if (candidate->id == "idle" && requires_hps_window) {
+			PopulateShellStatusLocked(output);
+			return {{ErrorCode::invalid_request, "idle persona cannot claim an HPS DDR window", "admission"}, false, ""};
+		}
+		if (requires_hps_window && !de25_window_) {
+			PopulateShellStatusLocked(output);
+			return {{ErrorCode::unsupported_interface, "HPS DDR window is unavailable", "admission"}, false, ""};
+		}
+		const bool had_driver = shell_has_active_descriptor_;
+		const Error detached = hardware_->DetachPersistentShellDriver(clock_.NowMs() + timeouts_.core_io_ms);
+		shell_has_active_descriptor_ = false;
+		shell_active_descriptor_ = {};
+		if (!detached.ok()) {
+			if (had_driver) {
+				CleanupDetachedShellToIdleLocked(output);
+			} else {
+				PopulateShellStatusLocked(output);
+			}
+			return {detached, true, ""};
+		}
+		const std::uint64_t budget = timeout_ms ? timeout_ms : timeouts_.program_ms;
+		std::uint16_t caps = 0;
+		CoreDescriptor active_desc;
+		const Error error = de25_shell_session_->SwitchPersona(
+			persona_or_core_id, requires_hps_window, clock_.NowMs() + budget,
+			&caps, &active_desc);
+		const auto st = de25_shell_session_->Status();
+		if (!error.ok()) {
+			if (!st.poisoned && had_driver) {
+				CleanupDetachedShellToIdleLocked(output);
+				return {error, true, ""};
+			}
+			PopulateShellStatusLocked(output);
+			return {error, st.poisoned, ""};
+		}
+		if (st.core_running && de25_pr_bridge_driver_) {
+			const Error attached = hardware_->AttachPersistentShellDriver(
+				de25_pr_bridge_driver_.get(), active_desc, generation);
+			if (!attached.ok()) {
+				CleanupDetachedShellToIdleLocked(output);
+				return {attached, true, ""};
+			}
+			shell_active_descriptor_ = active_desc;
+			shell_has_active_descriptor_ = true;
+		}
+		if (const auto* target = de25_shell_bundle_->FindPersona(persona_or_core_id)) {
+			shell_active_persona_ = target->id;
+			shell_active_core_id_ = target->core_id;
+			shell_observed_caps_ = target->id == "idle" ? 0 : caps;
+		}
+		PopulateShellStatusLocked(output);
+		return {{}, true, shell_active_core_id_};
+	}
+	HardwareResult StopHdmiPrShellToIdle(std::uint64_t timeout_ms, HdmiPrShellStatus* output) override
+	{
+		std::lock_guard<std::mutex> lock(shell_mutex_);
+		if (!de25_fpga_ || !de25_shell_session_) {
+			if (output) *output = {};
+			return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell requires DE25", "platform"}, false, ""};
+		}
+		if (!de25_shell_bundle_) {
+			PopulateShellStatusLocked(output);
+			return {{ErrorCode::invalid_request, "persistent HDMI+PR shell is not active", "admission"}, false, ""};
+		}
+		const bool had_driver = shell_has_active_descriptor_;
+		const Error detached = hardware_->DetachPersistentShellDriver(clock_.NowMs() + timeouts_.core_io_ms);
+		shell_has_active_descriptor_ = false;
+		shell_active_descriptor_ = {};
+		const std::uint64_t budget = timeout_ms ? timeout_ms : timeouts_.program_ms;
+		const Error error = de25_shell_session_->StopToIdle(clock_.NowMs() + budget);
+		const auto st = de25_shell_session_->Status();
+		if (!error.ok()) {
+			PopulateShellStatusLocked(output);
+			if (had_driver && output) output->poisoned = true;
+			return {error, st.poisoned || had_driver, ""};
+		}
+		if (const auto* idle = de25_shell_bundle_->FindPersona("idle")) {
+			shell_active_persona_ = idle->id;
+			shell_active_core_id_ = idle->core_id;
+		} else {
+			shell_active_persona_ = "idle";
+			shell_active_core_id_ = "fes.menu";
+		}
+		shell_observed_caps_ = 0;
+		PopulateShellStatusLocked(output);
+		if (!detached.ok()) {
+			return {detached, true, ""};
+		}
+		return {{}, true, shell_active_core_id_};
+	}
+	HardwareResult ShutdownHdmiPrShell(std::uint64_t timeout_ms, HdmiPrShellStatus* output) override
+	{
+		std::lock_guard<std::mutex> lock(shell_mutex_);
+		if (!de25_fpga_ || !de25_shell_session_) {
+			if (output) *output = {};
+			return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell requires DE25", "platform"}, false, ""};
+		}
+		(void)hardware_->DetachPersistentShellDriver(clock_.NowMs() + timeouts_.core_io_ms);
+		shell_has_active_descriptor_ = false;
+		shell_active_descriptor_ = {};
+		const std::uint64_t budget = timeout_ms ? timeout_ms : timeouts_.program_ms;
+		const Error error = de25_shell_session_->Shutdown(clock_.NowMs() + budget);
+		const auto st = de25_shell_session_->Status();
+		if (error.ok()) {
+			de25_shell_bundle_.reset();
+			shell_active_persona_.clear();
+			shell_active_core_id_.clear();
+			shell_observed_caps_ = 0;
+		}
+		PopulateShellStatusLocked(output);
+		return {error, st.poisoned || st.active == false, ""};
+	}
 
 private:
+	bool CleanupDetachedShellToIdleLocked(HdmiPrShellStatus* output)
+	{
+		const Error stopped = de25_shell_session_->StopToIdle(clock_.NowMs() + timeouts_.program_ms);
+		const auto st = de25_shell_session_->Status();
+		if (stopped.ok() && !st.poisoned) {
+			if (const auto* idle = de25_shell_bundle_->FindPersona("idle")) {
+				shell_active_persona_ = idle->id;
+				shell_active_core_id_ = idle->core_id;
+			} else {
+				shell_active_persona_ = "idle";
+				shell_active_core_id_ = "fes.menu";
+			}
+			shell_observed_caps_ = 0;
+			PopulateShellStatusLocked(output);
+			return true;
+		}
+		PopulateShellStatusLocked(output);
+		if (output) output->poisoned = true;
+		return false;
+	}
+	void PopulateShellStatusLocked(HdmiPrShellStatus* output) const
+	{
+		if (!output) return;
+		*output = {};
+		if (!de25_fpga_ || !de25_shell_session_) return;
+		output->supported = de25_fpga_->SupportsPersistentHdmiPrShell();
+		const auto st = de25_shell_session_->Status();
+		output->active = st.active;
+		output->poisoned = st.poisoned;
+		output->scanout_active = st.scanout_active;
+		output->window_open = st.window_open;
+		output->core_running = st.core_running;
+		output->active_persona_id = st.active_persona_id;
+		output->observed_caps = shell_observed_caps_;
+		output->hot_swap_count = st.hot_swap_count;
+		output->control_build_id = st.control_build_id;
+		output->active_persona = shell_active_persona_;
+		output->active_core_id = shell_active_core_id_;
+		output->has_active_descriptor = shell_has_active_descriptor_;
+		if (shell_has_active_descriptor_) {
+			output->active_descriptor = shell_active_descriptor_;
+		}
+		if (de25_shell_bundle_) {
+			output->build_id = de25_shell_bundle_->build_id;
+			output->package_id = de25_shell_bundle_->package_id;
+			output->signature_key_id = de25_shell_bundle_->signature_key_id;
+			for (const auto& persona : de25_shell_bundle_->personas) {
+				output->personas.push_back(persona.id);
+			}
+		}
+	}
     native::PosixArtifactOpener opener_;
     native::LinuxMmio mmio_;
     SteadyClock clock_;
@@ -412,15 +703,33 @@ private:
     std::unique_ptr<native::De25ComputerMmio> de25_registers_;
     std::unique_ptr<native::De25Computer> de25_;
     std::unique_ptr<native::De25ComputerCoreDriver> de25_driver_;
+    // The MiSTer shell's display endpoint outlives the menu that drives it.
+    std::unique_ptr<native::De25MisterShellMmio> mister_shell_registers_;
+    std::unique_ptr<native::De25MisterShellSpi> mister_shell_;
+    std::unique_ptr<native::De25MisterShellDisplay> mister_shell_display_channel_;
+    std::unique_ptr<native::MenuDisplayDriver> mister_shell_display_;
     std::unique_ptr<native::LinuxDe25Menu> de25_menu_;
     std::unique_ptr<native::De25MenuCoreDriver> de25_menu_driver_;
     native::LinuxMmio dreamcast_mmio_;
     std::unique_ptr<native::De25DreamcastCoreDriver> dreamcast_driver_;
+    std::unique_ptr<native::De25MisterShellCoreDriver> mister_shell_driver_;
     std::unique_ptr<native::De25VideoBringup> de25_video_;
     native::LinuxInput input_device_;
     native::NativeTimeouts timeouts_;
     native::NativeInputSession input_session_;
     std::unique_ptr<native::NativeHardware> hardware_;
+    mutable std::mutex shell_mutex_;
+    std::unique_ptr<native::De25PrBridgeMmio> de25_pr_bridge_mmio_;
+    std::unique_ptr<native::FesGp> de25_pr_bridge_gp_;
+    std::unique_ptr<native::FesGpCoreDriver> de25_pr_bridge_driver_;
+    std::unique_ptr<native::LinuxDe25MenuShellScanout> de25_shell_scanout_;
+    std::unique_ptr<native::De25HdmiPrShellBundle> de25_shell_bundle_;
+    std::unique_ptr<native::De25HdmiPrShellSession> de25_shell_session_;
+    std::string shell_active_persona_;
+    std::string shell_active_core_id_;
+    std::uint16_t shell_observed_caps_ = 0;
+    bool shell_has_active_descriptor_ = false;
+    CoreDescriptor shell_active_descriptor_;
 };
 
 Error MakeDe25Hardware(LogSink& log, std::unique_ptr<Hardware>* hardware)
@@ -439,7 +748,7 @@ Error ConstructProductionHardware(LogSink& log, std::unique_ptr<Hardware>* hardw
 {
 	if (hardware == nullptr)
 		return {ErrorCode::invalid_request, "missing production hardware output"};
-	native::NativePlatform selected;
+	native::NativePlatform selected = native::NativePlatform::de10_nano;
 	const Error platform = RequireProductionBoard(architecture, model, compatible, &selected);
 	if (!platform.ok()) return platform;
 	if (selected == native::NativePlatform::de25_nano) {

@@ -5,6 +5,7 @@
 #include "native/de25_core_contract.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_de25_scanout.hpp"
+#include "native/generated/fes_display_plane.hpp"
 #include <cerrno>
 #include <algorithm>
 #include <cstring>
@@ -130,6 +131,12 @@ public:
   fes_de25_dma_publish p{};p.version=kAbi;p.generation=generation;p.sequence=sequence;p.slot=slot;
   return ioctl(fd,FES_DE25_DMA_PUBLISH,&p)<0?Io("DE25 publish"):Error{};
  }
+ Error RevokeGrant(int fd,bool* done) override {
+  const int result=ioctl(fd,FES_DE25_DMA_REVOKE,0UL);
+  if(result<0&&errno!=EAGAIN)return Io("DE25 grant drain");
+  *done=result==0;
+  return {};
+ }
  Error Retirement(int fd,std::uint64_t generation,De25MenuRetirement* out) override {
   fes_de25_dma_retirement raw{};raw.version=kRetirementVersion;raw.generation=generation;
   if(ioctl(fd,FES_DE25_DMA_RETIREMENT,&raw)<0)return Io("DE25 retired grant receipt");
@@ -210,18 +217,9 @@ public:
   __sync_synchronize();
 #endif
  }
- Error ScanoutAllocated(bool* allocated) override {
+ Error ReapWindow() override {
   Error e=OpenOwner(&owner_);if(!e.ok())return e;
-  fes_de25_dma_info raw{};
-  if(ioctl(owner_,FES_DE25_DMA_OWNER_INFO,&raw)<0) {
-   if(errno==ENODATA){*allocated=false;return {};}
-   return WindowIo("DE25 owner allocation observation");
-  }
-  *allocated=true;return {};
- }
- Error Reap() override {
-  Error e=OpenOwner(&owner_);if(!e.ok())return e;
-  return ioctl(owner_,FES_DE25_DMA_OWNER_REAP,0UL)<0?WindowIo("DE25 owner reap of the window"):Error{};
+  return ioctl(owner_,FES_DE25_DMA_OWNER_WINDOW_REAP,0UL)<0?WindowIo("DE25 owner window reap"):Error{};
  }
  void Close(int fd) override {close(fd);}
 };
@@ -233,6 +231,7 @@ public:
  Error Info(int,De25MenuGrant*) override {return Unsupported();}
  Error Poll(int,De25MenuGrant*) override {return Unsupported();}
  Error Publish(int,std::uint64_t,std::uint32_t,std::uint32_t) override {return Unsupported();}
+ Error RevokeGrant(int,bool*) override {return Unsupported();}
  Error Reap(bool*) override {return Unsupported();}
  Error Idle(bool*) override {return Unsupported();}
  Error Duplicate(int,int*) override {return Unsupported();}
@@ -250,8 +249,7 @@ public:
  Error Map(int,std::uint64_t,std::size_t,void**) override {return NoWindowKernel();}
  void Unmap(void*,std::size_t) override {}
  void Barrier() override {}
- Error ScanoutAllocated(bool*) override {return NoWindowKernel();}
- Error Reap() override {return NoWindowKernel();}
+ Error ReapWindow() override {return NoWindowKernel();}
  void Close(int) override {}
 };
 #endif
@@ -261,12 +259,20 @@ LinuxDe25Menu::LinuxDe25Menu(Clock& c,std::uint32_t ms):clock_(c),owned_(new Ker
 LinuxDe25Menu::LinuxDe25Menu(Clock& c,De25MenuOperations& o,std::uint32_t ms):clock_(c),operations_(&o),revoke_ms_(ms){}
 LinuxDe25Menu::LinuxDe25Menu(Clock& c,MenuDisplay& display,std::uint32_t ms):LinuxDe25Menu(c,ms){session_endpoint_=&display;}
 LinuxDe25Menu::LinuxDe25Menu(Clock& c,De25MenuOperations& o,MenuDisplay& display,std::uint32_t ms):LinuxDe25Menu(c,o,ms){session_endpoint_=&display;}
+// A session plane belongs to a standard computer or to a MiSTer port, whose
+// shell drives the same DE25 scanout display plane.
+static Error CheckDe25SessionContract(const CoreDescriptor& descriptor) {
+ return descriptor.target.programming_profile=="de25-mister-shell-v1"?
+  CheckDe25MisterShellContract(descriptor):CheckDe25StandardComputerContract(descriptor);
+}
 Error LinuxDe25Menu::BindSession(const CoreDescriptor& descriptor,std::uint64_t d) {
- Error e=CheckDe25StandardComputerContract(descriptor);
+ Error e=CheckDe25SessionContract(descriptor);
  if(!e.ok())return e;
- if(!session_endpoint_)return Unsupported();
+ MenuDisplay* endpoint=descriptor.target.programming_profile=="de25-mister-shell-v1"?
+  mister_shell_endpoint_:session_endpoint_;
+ if(!endpoint)return Unsupported();
  std::array<std::uint32_t,4> expected{};e=De25BuildWords(descriptor.build.id,&expected);
- return e.ok()?Bind(expected,d,session_endpoint_):e;
+ return e.ok()?Bind(expected,d,endpoint):e;
 }
 LinuxDe25Menu::~LinuxDe25Menu(){(void)Revoke();if(grant_>=0)operations_->Close(grant_);}
 Error LinuxDe25Menu::Deadline(std::uint64_t d) const {
@@ -453,6 +459,23 @@ Error LinuxDe25Menu::Enable(std::uint64_t d) {
  // inventing a separate enable register or acknowledging an undisplayed frame.
  return Refresh(d);
 }
+Error LinuxDe25Menu::SetPresenterSuppressed(bool suppressed,std::uint64_t d) {
+ std::lock_guard<std::mutex> lock(mutex_);
+ if(!session_control_)return {};
+ Error e=Deadline(d);
+ if(e.ok())e=session_control_->SetPresenterSuppressed(suppressed,d);
+ if(e.ok())e=Deadline(d);
+ return e;
+}
+Error LinuxDe25Menu::SetScanoutCrop(bool crop_960,std::uint64_t d) {
+ std::lock_guard<std::mutex> lock(mutex_);
+ if(!session_control_)
+  return {ErrorCode::unsupported_interface,"CPU HDMI scanout crop unsupported","menu"};
+ Error e=Deadline(d);
+ if(e.ok())e=session_control_->SetScanoutCrop(crop_960,d);
+ if(e.ok())e=Deadline(d);
+ return e;
+}
 void LinuxDe25Menu::Observation(MenuDisplayInfo* out,bool retired) const {
  *out={};out->geometry={FesDe25ScanoutFrameWidth,FesDe25ScanoutFrameHeight,FesDe25ScanoutFrameStride,FesDe25ScanoutFrameBytes,FesDe25ScanoutSlotBytes};
  out->pixel_format=FesApplicationMenuPixelFormat;
@@ -483,6 +506,26 @@ Error LinuxDe25Menu::ReadInfo(std::uint64_t d,MenuDisplayInfo* out) {
  Error e=Refresh(d);
  if(e.ok()) {if(session_control_)e=SessionInfo(d,out);else Observation(out);}
  return e;
+}
+Error LinuxDe25Menu::PollScanout(std::uint64_t d,MenuDisplayInfo* out) {
+ std::lock_guard<std::mutex> lock(mutex_);if(!out)return Invalid("missing DE25 MENU observation output");
+ Error e=Refresh(d);
+ if(!e.ok())return e;
+ if(session_control_) {
+  *out={};
+  out->geometry={FesDe25ScanoutFrameWidth,FesDe25ScanoutFrameHeight,FesDe25ScanoutFrameStride,FesDe25ScanoutFrameBytes,FesDe25ScanoutSlotBytes};
+  out->pixel_format=FesDisplayPlanePixelFormatPremultipliedRgba;
+  out->configured=bootstrapped_&&!faulted_;
+  out->enabled=bootstrapped_&&!session_quiesced_&&!faulted_;
+  out->pending=(info_.state&kPending)!=0;
+  out->quiesced=session_quiesced_;
+  out->faulted=faulted_;
+  out->displayed_sequence=completed_+sequence_base_;
+  out->underflows=info_.underflows;
+ } else {
+  Observation(out);
+ }
+ return {};
 }
 Error LinuxDe25Menu::Submit(std::uint8_t slot,std::uint32_t sequence,std::uint64_t d) {
  std::lock_guard<std::mutex> lock(mutex_);
@@ -572,6 +615,26 @@ Error LinuxDe25Menu::Revoke() {
  if(now>std::numeric_limits<std::uint64_t>::max()-revoke_ms_)return Failed("DE25 revocation deadline overflow");
  return Retire(now+revoke_ms_);
 }
+Error LinuxDe25Menu::StopExposure(std::uint64_t d) {
+ std::lock_guard<std::mutex> lock(mutex_);
+ if(revoke_failed_)return revoke_error_;
+ if(grant_<0||reap_done_)return {};
+ auto failed=[&](Error e){faulted_=revoke_failed_=true;revoke_error_=e;return e;};
+ if(session_control_&&!faulted_&&completed_!=submitted_) {
+  Error e=Complete(d);
+  if(!e.ok())return failed(e);
+ }
+ bool drained=false;
+ while(!drained) {
+  Error e=Deadline(d);
+  if(!e.ok())return failed(e);
+  e=operations_->RevokeGrant(grant_,&drained);
+  if(e.ok())e=Deadline(d);
+  if(!e.ok())return failed(e);
+  if(!drained)operations_->WaitMs(1);
+ }
+ return {};
+}
 Error LinuxDe25Menu::RetireInherited(const CoreDescriptor& descriptor,std::uint64_t d) {
  std::lock_guard<std::mutex> lock(mutex_);
  if(revoke_failed_)return revoke_error_;
@@ -583,7 +646,7 @@ Error LinuxDe25Menu::RetireInherited(const CoreDescriptor& descriptor,std::uint6
   return fail(Failed("DE25 inherited retirement deadline overflow"));
  d=std::min(d,now+revoke_ms_);
  Error e=descriptor.target.programming_profile=="de25-linux-menu-v1"?
-  CheckDe25MenuContract(descriptor):CheckDe25StandardComputerContract(descriptor);
+  CheckDe25MenuContract(descriptor):CheckDe25SessionContract(descriptor);
  std::array<std::uint32_t,4> expected{};
  if(e.ok())e=De25BuildWords(descriptor.build.id,&expected);
  if(e.ok())e=Deadline(d);

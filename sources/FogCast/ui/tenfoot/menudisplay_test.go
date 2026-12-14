@@ -2,14 +2,14 @@ package tenfoot
 
 import (
 	"context"
-	"github.com/DeanoC/FogCast/internal/testwait"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/menudisplay"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/menudisplay"
 )
 
 func TestNormalizedMenuSocketDefault(t *testing.T) {

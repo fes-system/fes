@@ -74,7 +74,7 @@ for dir in protocol corepackage kitlease hostclient; do
     continue
   fi
   check "public $dir/ imports FogCast internal/" \
-    'github.com/DeanoC/FogCast/internal/' "$root/$dir" --glob '!*_test.go'
+    'github.com/fes-system/fes/sources/software/internal/' "$root/$dir" --glob '!*_test.go'
 done
 
 for dir in targetclient host ui catalog internal/hostapi; do
@@ -84,13 +84,13 @@ for dir in targetclient host ui catalog internal/hostapi; do
     continue
   fi
   check "$dir consumes internal/kitlease; use the public kitlease contract" \
-    'github.com/DeanoC/FogCast/internal/kitlease' "$path" --glob '!*_test.go'
+    'github.com/fes-system/fes/sources/software/internal/kitlease' "$path" --glob '!*_test.go'
   check "$dir imports target implementation packages" \
-    'github.com/DeanoC/FogCast/internal/(agent|httpapi|mister|misterruntime|input|targetcache|applianceupdate|flightdiag)(/|")' "$path" --glob '!*_test.go'
+    'github.com/fes-system/fes/sources/software/internal/(agent|httpapi|mister|misterruntime|input|targetcache|applianceupdate|flightdiag)(/|")' "$path" --glob '!*_test.go'
 done
 
-check "internal/corepackage import remains; use github.com/DeanoC/FogCast/corepackage" \
-  'github.com/DeanoC/FogCast/internal/corepackage' "$root"
+check "internal/corepackage import remains; use github.com/fes-system/fes/sources/software/corepackage" \
+  'github.com/fes-system/fes/sources/software/internal/corepackage' "$root"
 
 if [ "$failed" -ne 0 ]; then
   exit 1

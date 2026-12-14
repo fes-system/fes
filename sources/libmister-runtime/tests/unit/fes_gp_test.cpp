@@ -2662,8 +2662,8 @@ void TestRetainedZx81SaveGuardDoesNotRequireEmptyMedia()
         if(mode==2)bridge.held=FesGpRequestMask;
         if(mode==3)descriptor.build.id[0]='f';
         if(mode==4)bridge.endpoint.SetZx81Snapshot({0x00,0x0a,0x76},false);
-        if(mode==5)descriptor.interfaces.erase(descriptor.interfaces.begin()+3);
-        if(mode==6)descriptor.core.id="fes.apple2";
+        if(mode==5)descriptor.interfaces.push_back({"fes.media.unknown",1,0,true}); // media it cannot check
+        if(mode==6)descriptor.interfaces.erase(descriptor.interfaces.begin()+2);    // tape write without its tape
         mister::native::FesGp fresh_gp(registers,clock,mister::native::FesGpTransport::de25_computer);
         mister::native::FesGpCoreDriver fresh(fresh_gp);
         const auto start=bridge.endpoint.requests.size();
@@ -3805,7 +3805,8 @@ void TestRetainedStandardMachineGuards()
 			f.bridge.endpoint.unit(0).data.assign(FesComputerAtariStFloppyBytes, 0);
 			f.bridge.endpoint.dirty = mode == 4;
 		}
-		if (mode == 5) f.descriptor.interfaces.erase(f.descriptor.interfaces.begin() + 9);
+		// Mode 5 keeps the floppy write and geometry but drops the floppy they extend.
+		if (mode == 5) f.descriptor.interfaces.erase(f.descriptor.interfaces.begin() + 8);
 		f.driver.BeginSession();
 		const auto error = f.driver.EnsureRetainedComputerSaved(f.descriptor, kComputerDeadline);
 		assert(error.ok() == (mode == 0 || mode == 2 || mode == 3));

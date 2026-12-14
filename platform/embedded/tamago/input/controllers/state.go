@@ -4,7 +4,7 @@ package controllers
 import (
 	"strings"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
 )
 
 // Kind identifies a first-class gaming controller protocol supported by the

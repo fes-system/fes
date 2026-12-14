@@ -62,6 +62,8 @@ class AudioCaptureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(audio.AudioRecorder(Path(tmp), 'B').device, 'hw:CARD=D4KPRO,DEV=0')
             with self.assertRaises(audio.AudioError): audio.AudioRecorder(Path(tmp), 'C')
+            # The DE25 kits share one switched HDMI capture.
+            self.assertEqual(audio.kit_capture('CBL'), audio.kit_capture('D25'))
 
     def test_kit_d25_binds_the_serial_less_ms2109_by_port(self):
         with tempfile.TemporaryDirectory() as tmp:

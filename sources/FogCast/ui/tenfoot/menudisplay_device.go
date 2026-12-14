@@ -1,6 +1,6 @@
 package tenfoot
 
-import "github.com/DeanoC/FogCast/ui/gfx"
+import "github.com/fes-system/fes/sources/software/ui/gfx"
 
 // openMenuDisplay is replaced by tests that supply a fake runtime client.
 var openMenuDisplay = gfx.NewMenuDisplay

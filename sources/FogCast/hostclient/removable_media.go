@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // RemovableMediaUnit returns the supported, observed unit 0 of this generation.

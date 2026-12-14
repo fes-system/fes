@@ -136,6 +136,29 @@ class NightlyTest(unittest.TestCase):
         request = nightly.read(self.store / "requests" / replacement)["request"]
         self.assertEqual(request, dict(original, replaces=binding, policy_main=self.sha))
 
+    def test_reused_package_names_its_recorded_revision(self):
+        older = "9" * 40
+        self.manifest = dict(COMPATIBLE, build={"revision": older})
+        self.patch(nightly, "is_ancestor", side_effect=lambda a, b: (a, b) == (older, self.sha))
+        self.run_batch()
+        requests = [r for _b, r in self.requests()]
+        self.assertTrue(requests)
+        for request in requests:
+            self.assertEqual((request["main"], request["package_revision"]), (self.sha, older))
+
+    def test_package_revision_outside_the_nightly_main_is_refused(self):
+        self.manifest = dict(COMPATIBLE, build={"revision": "9" * 40})
+        self.patch(nightly, "is_ancestor", return_value=False)
+        self.run_batch()
+        self.assertEqual(self.requests(), [])
+        cells = nightly.read(self.store / "state.json")["cells"]
+        self.assertTrue(all("outside the nightly main" in c["pending"]["error"] for c in cells.values()))
+
+    def test_package_built_at_the_nightly_main_names_no_separate_revision(self):
+        self.manifest = dict(COMPATIBLE, build={"revision": self.sha})
+        self.run_batch()
+        self.assertTrue(all("package_revision" not in r for _b, r in self.requests()))
+
     def seed(self):
         self.assertEqual(self.run_batch(), 1)
         for identity, request in self.requests():
@@ -452,6 +475,18 @@ class NightlyTest(unittest.TestCase):
             self.assertEqual(set(core_requirements["smoke_adapters"]),
                              {nightly.DE25_SMOKE_ADAPTER_PATH, nightly.DE25_WATCH_PATH,
                               nightly.DE25_CORE_PATH})
+            self.assertEqual(core_requirements["kits"], ["DE25"])
+            self.assertTrue(nightly.kit_matches("TRWU8J8G", core_requirements["kits"]))
+            self.assertTrue(nightly.kit_matches("TRWU8CBL", core_requirements["kits"]))
+            self.assertFalse(nightly.kit_matches("A", core_requirements["kits"]))
+            de10_adapter = self.store / nightly.DE10_SMOKE_ADAPTER_PATH
+            de10_adapter.parent.mkdir(parents=True, exist_ok=True)
+            de10_adapter.write_text("old")
+            de10 = nightly.hil_requirements(nightly.recipes.recipe_for("fes.pong"))
+            self.assertEqual(de10["kits"], ["DE10"])
+            self.assertTrue(nightly.kit_matches("A", de10["kits"]))
+            self.assertTrue(nightly.kit_matches("B", de10["kits"]))
+            self.assertFalse(nightly.kit_matches("TRWU8CBL", de10["kits"]))
             original = SOURCE_KEY(self.store, recipe)
             for path in paths:
                 target = self.store / path

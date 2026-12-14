@@ -40,15 +40,17 @@ QUARTUS_PRIMARY = 'Quartus (primary, policy)'
 DE25_CELL = 'Quartus-only (policy)'
 # Forward-plan cell states, in order (docs/plans/forward-plan.md, "The matrix is data").
 DE25_STATES = ('none', 'builds', 'sealed', 'kit-accepted', 'released')
-# Kit D25 (de25-j8g); DE25 Linux HIL runs only on this board.
-DE25_KIT_SERIAL = 'TRWU8J8G'
+# The DE25 kits by USB serial: de25-j8g and de25-cbl. A receipt from either
+# is a Kit D25 receipt (Deano 2026-12-07).
+DE25_KIT_SERIALS = ('TRWU8J8G', 'TRWU8CBL')
 # Tier 1 cores whose baseline declares a write or save path, so their DE25
 # acceptance must show a save round-trip: ZX81-family tape-write, the ST's
 # writable floppy, PC/XT disk Save and pc386 `fes.persistence.words`. ZX80,
 # C64 and the Spectrum models declare no write interface.
 DE25_PERSISTENT = frozenset({'fes.zx81', 'fes.ts1000', 'fes.ts1500', 'fes.atari-st',
                              'fes.pcxt-dos', 'fes.pc386'})
-# i386, pc386 and PC/XT. nextpnr on these rows is advisory.
+# PC286 has a Quartus-only producer outside the older primary-toolchain policy.
+QUARTUS_ONLY_IDS = frozenset({'fes.pc286'})
 QUARTUS_PRIMARY_IDS = frozenset({'i386', 'fes.pc386', 'fes.pcxt-dos',
                                  'fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500'})
 BOARDS = frozenset({'de10', 'device', 'none'})
@@ -81,6 +83,7 @@ HIGHLIGHTS = {
     'fes.riscv': 'pad, HDMI',
     'sim.pong': '—',
     'fes.pcxt-dos': 'disk, keys, HDMI',
+    'fes.pc286': 'DOS, VGA, keys, ATA, speaker',
     'fes.pc386': 'disk, keys, mouse, HDMI',
     'pcp5': 'U/V, x87, AT sim',
     'i386': '—',
@@ -121,6 +124,7 @@ DETAILS = {
     'fes.riscv': ('sources/misteross/cores/fes-riscv/README.md', 'README'),
     'sim.pong': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.pcxt-dos': ('sources/misteross/cores/fes-pcxt/README.md', 'README'),
+    'fes.pc286': ('sources/misteross/cores/fes-pc286/README.md', 'README'),
     'fes.pc386': ('sources/misteross/cores/fes-pc386/README.md', 'README'),
     'pcp5': ('sources/misteross/cores/fes-pcp5/README.md', 'README'),
     'i386': ('sources/misteross/docs/i386-cpu-design.md', 'design'),
@@ -677,13 +681,13 @@ def de25_package_errors(root: Path, core_id: str, state: str, package, *,
     sha = package.get('sha256')
     if not isinstance(sha, str) or len(sha) != 64 or any(c not in '0123456789abcdef' for c in sha):
         return [f'de25_tier1 {core_id} package sha256 is not a lowercase SHA-256']
-    expected = {'kit_serial': DE25_KIT_SERIAL, 'core_id': core_id, 'package_sha256': sha, 'verdict': 'PASS'}
-    errors = de25_receipt_errors(root, core_id, 'smoke', package.get('evidence'), expected)
+    expected = {'core_id': core_id, 'package_sha256': sha, 'verdict': 'PASS'}
+    errors = de25_receipt_errors(root, core_id, 'smoke', package.get('evidence'), expected, kit=True)
     if acceptance:
         accepted = {**expected, 'conformance': 'PASS', 'corpus': 'PASS'}
         if core_id in DE25_PERSISTENT:
             accepted['persistence'] = 'PASS'
-        errors += de25_receipt_errors(root, core_id, 'acceptance', package.get('acceptance'), accepted)
+        errors += de25_receipt_errors(root, core_id, 'acceptance', package.get('acceptance'), accepted, kit=True)
     if release:
         record = package.get('release')
         released = {'core_id': core_id, 'package_sha256': sha, 'board': 'de25-nano'}
@@ -707,8 +711,12 @@ def de25_receipt(root: Path, record):
         return None
 
 
-def de25_receipt_errors(root: Path, core_id: str, kind: str, record, expected: dict) -> list[str]:
-    """A committed JSON receipt under the repository whose fields match `expected`."""
+def de25_receipt_errors(root: Path, core_id: str, kind: str, record, expected: dict, *,
+                        kit: bool = False) -> list[str]:
+    """A committed JSON receipt under the repository whose fields match `expected`.
+
+    With `kit`, its `kit_serial` must also name one of the DE25 kits.
+    """
     if not isinstance(record, str) or not record.endswith('.json'):
         return [f'de25_tier1 {core_id} {kind} receipt is missing or not JSON: {record}']
     base = root.resolve()
@@ -723,10 +731,14 @@ def de25_receipt_errors(root: Path, core_id: str, kind: str, record, expected: d
         return [f'de25_tier1 {core_id} {kind} receipt {record} is unreadable: {error}']
     if not isinstance(receipt, dict):
         return [f'de25_tier1 {core_id} {kind} receipt {record} is not an object']
-    return [
+    errors = [
         f'de25_tier1 {core_id} {kind} receipt {record} has {key} {receipt.get(key)!r}, expected {value!r}'
         for key, value in expected.items() if receipt.get(key) != value
     ]
+    if kit and receipt.get('kit_serial') not in DE25_KIT_SERIALS:
+        errors.append(f'de25_tier1 {core_id} {kind} receipt {record} has kit_serial '
+                      f'{receipt.get("kit_serial")!r}, expected one of {", ".join(DE25_KIT_SERIALS)}')
+    return errors
 
 
 def render_quality_policy(data: dict) -> list[str]:
@@ -961,10 +973,10 @@ def validate(root: Path, data: dict) -> list[str]:
             errors.append(f'library core {core_id} has no matrix row')
 
     claimed_primary = {row['id'] for row in rows if row.get('primary_toolchain') == 'quartus'}
-    if claimed_primary != QUARTUS_PRIMARY_IDS:
+    if claimed_primary != QUARTUS_PRIMARY_IDS | QUARTUS_ONLY_IDS:
         errors.append(
             'Quartus-primary rows '
-            f'{sorted(claimed_primary)} != {sorted(QUARTUS_PRIMARY_IDS)}'
+            f'{sorted(claimed_primary)} != {sorted(QUARTUS_PRIMARY_IDS | QUARTUS_ONLY_IDS)}'
         )
     for core_id in sorted(QUARTUS_PRIMARY_IDS & set(by_id)):
         recorded = by_id[core_id].get('quartus') or ''
@@ -1113,9 +1125,9 @@ def validate(root: Path, data: dict) -> list[str]:
             pin = lock.get(name)
             if pin and rendered is not None and pin in rendered:
                 errors.append(f"{row['id']} {name} pin leaked into the human page")
-        if de10_cell(row) == 'Quartus' and row['id'] not in QUARTUS_PRIMARY_IDS:
+        if de10_cell(row) == 'Quartus' and row['id'] not in QUARTUS_PRIMARY_IDS | QUARTUS_ONLY_IDS:
             errors.append(f"{row['id']} DE10 cell says Quartus without the primary policy")
-        if row['id'] in QUARTUS_PRIMARY_IDS and row['board'] == 'de10' and de10_cell(row) != 'Quartus':
+        if row['id'] in QUARTUS_PRIMARY_IDS | QUARTUS_ONLY_IDS and row['board'] == 'de10' and de10_cell(row) != 'Quartus':
             errors.append(f"{row['id']} DE10 cell should say Quartus")
     for item in data.get('unverified') or []:
         detail = item.get('detail') or ''

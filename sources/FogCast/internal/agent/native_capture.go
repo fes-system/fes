@@ -4,12 +4,12 @@ import (
 	"context"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/kitlease"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type nativeCaptureRuntime interface {
-	runtimeInputObserver
+	runtimeStatusObserver
 	NativeCapture(context.Context, protocol.NativeCaptureRequest, string, string) (protocol.NativeCaptureResult, *protocol.APIError)
 }
 

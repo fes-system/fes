@@ -3,7 +3,7 @@ package tenfoot
 import (
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
 )
 
 // These types define the native event-loop/App boundary for the delegated

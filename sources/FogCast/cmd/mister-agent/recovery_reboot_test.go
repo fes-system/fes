@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/rebootguard"
+	"github.com/fes-system/fes/sources/software/internal/rebootguard"
 )
 
 // Every command here is an isolated script. Both backstop seams are replaced

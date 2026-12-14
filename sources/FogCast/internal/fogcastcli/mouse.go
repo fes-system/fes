@@ -6,7 +6,7 @@ import (
 	"io"
 	"strconv"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 func mouseArguments(args []string) (int16, int16, uint8, error) {

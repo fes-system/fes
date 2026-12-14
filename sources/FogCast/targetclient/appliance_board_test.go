@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/DeanoC/FogCast/appliance"
+	"github.com/fes-system/fes/sources/software/appliance"
 )
 
 type selectedBoardUpload struct{ read atomic.Bool }

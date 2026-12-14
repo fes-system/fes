@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 func (a *App) settingsCatalogSourcesSummaryLocked() string {

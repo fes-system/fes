@@ -6,12 +6,16 @@ import (
 	"errors"
 	stdimage "image"
 	"math"
+	"runtime"
 	"time"
+	"unsafe"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
-	"github.com/DeanoC/fes/platform/embedded/tamago/maccontrol"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/smp"
 )
 
 // ProgramMenuOptions belongs to trusted board startup, not a launch request.
@@ -25,8 +29,17 @@ type ProgramMenuOptions struct {
 	// retained real driver receipt. A package cannot request it at runtime.
 	C64NetworkPackageID string
 	C64MACReceipt       func() (maccontrol.Receipt, bool)
+	// StandardMACReceipt enables SMMU-scoped MAC grants during standard
+	// DE25 shared-shell cores when NetworkInMenuOnly is enabled.
+	StandardMACReceipt  func() (maccontrol.Receipt, bool)
 	Request             packagestore.Request
 	Reserve             func([]byte) (*Region, error)
+	WorkerPool          *smp.Pool
+	BandConverter       scanout.RGBABandConverter
+	// SkipArenaReadback skips per-frame uncached DDR readback and shadow mirror
+	// writes for production Tenfoot scanout while retaining bridge, region,
+	// memory-barrier and FPGA-status checks. Diagnostic callers leave it false.
+	SkipArenaReadback   bool
 	Limits              scanout.MenuLimits
 	// Observe must be bounded and must not reenter service operations. Its
 	// failure retires the owner; observations cannot authorize any transition.
@@ -36,9 +49,12 @@ type ProgramMenuOptions struct {
 type programServiceMenu struct {
 	c64NetworkPackageID                   string
 	c64MACReceipt                         func() (maccontrol.Receipt, bool)
+	standardMACReceipt                    func() (maccontrol.Receipt, bool)
 	networkInMenuOnly                     bool
 	request                               packagestore.Request
 	reserve                               func([]byte) (*Region, error)
+	bandConverter                         scanout.RGBABandConverter
+	skipArenaReadback                     bool
 	limits                                scanout.MenuLimits
 	plan                                  *StoredConfigurationPlan
 	transfer                              *ConfigurationTransfer
@@ -63,7 +79,8 @@ func NewProgramServiceWithMenu(ctx context.Context, loader *ProgramLoader, store
 		return nil, err
 	}
 	if (options.C64NetworkPackageID != "") != (options.C64MACReceipt != nil) ||
-		options.C64MACReceipt != nil && (!options.NetworkInMenuOnly || !nonzeroDigest(options.C64NetworkPackageID)) {
+		options.C64MACReceipt != nil && (!options.NetworkInMenuOnly || !nonzeroDigest(options.C64NetworkPackageID)) ||
+		options.StandardMACReceipt != nil && !options.NetworkInMenuOnly {
 		return nil, errors.New("native C64: compiled package and board MAC receipt required together")
 	}
 	options.Request.Sources = append([]packagestore.Source(nil), options.Request.Sources...)
@@ -76,7 +93,8 @@ func NewProgramServiceWithMenu(ctx context.Context, loader *ProgramLoader, store
 		return s, err
 	}
 	p := s.state
-	p.menu = &programServiceMenu{networkInMenuOnly: options.NetworkInMenuOnly, c64NetworkPackageID: options.C64NetworkPackageID, c64MACReceipt: options.C64MACReceipt, request: options.Request, reserve: options.Reserve, limits: options.Limits, observe: options.Observe,
+	p.workerPool = options.WorkerPool
+	p.menu = &programServiceMenu{networkInMenuOnly: options.NetworkInMenuOnly, c64NetworkPackageID: options.C64NetworkPackageID, c64MACReceipt: options.C64MACReceipt, standardMACReceipt: options.StandardMACReceipt, request: options.Request, reserve: options.Reserve, bandConverter: options.BandConverter, skipArenaReadback: options.SkipArenaReadback, limits: options.Limits, observe: options.Observe,
 		frame: stdimage.NewRGBA(stdimage.Rect(0, 0, 1280, 720))}
 	p.operation.Lock()
 	defer p.operation.Unlock()
@@ -91,11 +109,26 @@ func NewProgramServiceWithMenu(ctx context.Context, loader *ProgramLoader, store
 	return s, nil
 }
 
+func (m *programServiceMenu) scopedMACReceipt(id fabricmodel.PackageIdentity) (func() (maccontrol.Receipt, bool), bool) {
+	if m == nil {
+		return nil, false
+	}
+	if m.c64MACReceipt != nil && id.CoreID == "fes.c64" && id.ProgrammingProfile == c64Profile && id.PackageID == m.c64NetworkPackageID {
+		return m.c64MACReceipt, true
+	}
+	if m.standardMACReceipt != nil && id.ProgrammingProfile == de25StandardProfile {
+		return m.standardMACReceipt, true
+	}
+	return nil, false
+}
+
 func (p *programService) loadMenu(ctx context.Context) error {
 	m := p.menu
 	if m == nil || m.index == math.MaxUint64 || (m.session != nil && !m.closed) {
 		return ErrProgramSession
 	}
+	unlockStorage := p.lockSharedStorage()
+	defer unlockStorage()
 	if err := p.checkpointPreferences(ctx); err != nil {
 		return err
 	}
@@ -128,7 +161,7 @@ func (p *programService) loadMenu(ctx context.Context) error {
 	if err = p.configureTransfer(ctx, m.transfer); err != nil {
 		return err
 	}
-	m.session, err = p.loader.openMenu(ctx, context.Background(), m.transfer, m.limits)
+	m.session, err = p.loader.openMenu(ctx, context.Background(), m.transfer, m.limits, m.bandConverter, m.skipArenaReadback)
 	m.closed = false
 	if err != nil {
 		return err
@@ -222,6 +255,11 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 	}
 	p := s.state
 	p.presentMu.Lock()
+	if p.presentWaiters > 0 {
+		p.presentMu.Unlock()
+		runtime.Gosched()
+		return nil
+	}
 	if !p.operation.TryLock() {
 		p.presentMu.Unlock()
 		return nil
@@ -233,8 +271,12 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 		p.presentMu.Lock()
 		p.presentDone = nil
 		p.operation.Unlock()
+		waiters := p.presentWaiters > 0
 		p.presentMu.Unlock()
 		close(done)
+		if waiters {
+			runtime.Gosched()
+		}
 	}()
 	view := s.Status()
 	if view.State == ProgramRebootRequired || view.State == ProgramParked {
@@ -250,13 +292,32 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 		len(frame.Pix) < 5120*720 {
 		return errors.New("native program menu: complete tightly packed 1280x720 frame required")
 	}
-	for row := 0; row < 720; row++ {
-		if serviceInput != nil && row%4 == 0 {
-			if err := serviceInput(ctx); err != nil {
+	if serviceInput == nil {
+		if copier, ok := p.menu.bandConverter.(interface {
+			CopyBytes(dst, src uintptr, n int) error
+		}); ok {
+			err := copier.CopyBytes(
+				uintptr(unsafe.Pointer(&p.menu.frame.Pix[0])),
+				uintptr(unsafe.Pointer(&frame.Pix[0])),
+				5120*720,
+			)
+			runtime.KeepAlive(p.menu.frame.Pix)
+			runtime.KeepAlive(frame.Pix)
+			if err != nil {
 				return p.fail(err)
 			}
+		} else {
+			copy(p.menu.frame.Pix, frame.Pix[:5120*720])
 		}
-		copy(p.menu.frame.Pix[row*5120:(row+1)*5120], frame.Pix[row*frame.Stride:row*frame.Stride+5120])
+	} else {
+		for row := 0; row < 720; row++ {
+			if row%4 == 0 {
+				if err := serviceInput(ctx); err != nil {
+					return p.fail(err)
+				}
+			}
+			copy(p.menu.frame.Pix[row*5120:(row+1)*5120], frame.Pix[row*frame.Stride:row*frame.Stride+5120])
+		}
 	}
 	if p.menu.session == nil || p.menu.closed {
 		return p.fail(ErrProgramSession)
@@ -272,7 +333,91 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 
 // ParkMenu is final application shutdown from a displayed Ready menu. It
 // independently closes once and leaves SD contained, with no later launch.
-func (s *ProgramService) ParkMenu(ctx context.Context) (result error) {
+func (s *ProgramService) ParkMenu(ctx context.Context) error {
+	return s.ParkMenuWithStorage(ctx, nil)
+}
+
+// RunWithStorage executes action while SD storage is active across a temporary
+// MENU closure (or directly when shared storage is active), restoring MENU and
+// resuming network before returning.
+func (s *ProgramService) RunWithStorage(ctx context.Context, action func(context.Context) error) (result error) {
+	if s == nil || s.state == nil || ctx == nil || action == nil {
+		return ErrProgramSession
+	}
+	if s.state.store != nil && s.state.store.Shared() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		p := s.state
+		p.storageMu.Lock()
+		view := s.Status()
+		if view.State == ProgramRebootRequired || view.State == ProgramParked {
+			p.storageMu.Unlock()
+			return view.retiredError()
+		}
+		if view.State != ProgramReady && view.State != ProgramRunning {
+			p.storageMu.Unlock()
+			return ErrProgramSession
+		}
+		_, storageErr := p.store.ActiveReceipt()
+		if storageErr == nil {
+			result = action(ctx)
+			_, storageErr = p.store.ActiveReceipt()
+		}
+		p.storageMu.Unlock()
+		if storageErr != nil {
+			p.operation.Lock()
+			defer p.operation.Unlock()
+			if cur := s.Status(); cur.State == ProgramRebootRequired {
+				return errors.Join(ErrProgramRetired, result, storageErr)
+			}
+			return p.fail(errors.Join(result, storageErr))
+		}
+		return result
+	}
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if view.State != ProgramReady || view.Generation >= math.MaxUint64-1 {
+		return ErrProgramSession
+	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
+	}
+	defer p.finishNetwork(&result)
+	view.State = ProgramLoading
+	view.Error = ""
+	p.publish(view)
+	if p.menu != nil {
+		if err = p.closeMenu(true); err != nil {
+			return p.fail(err)
+		}
+	}
+	view.Generation++
+	p.publish(view)
+	err = action(ctx)
+	if _, storageErr := p.store.ActiveReceipt(); storageErr != nil {
+		return p.fail(errors.Join(err, storageErr))
+	}
+	if p.menu != nil {
+		if restoreErr := p.restoreMenu(); restoreErr != nil {
+			return p.fail(errors.Join(err, restoreErr))
+		}
+	}
+	view.State = ProgramReady
+	if err != nil {
+		view.Error = err.Error()
+	}
+	p.publish(view)
+	return err
+}
+
+// ParkMenuWithStorage shuts down the displayed Ready menu and, when action is
+// non-nil, executes action with SD cleanly resumed across the MENU closure
+// (or still active in shared mode) before quiescing SD.
+func (s *ProgramService) ParkMenuWithStorage(ctx context.Context, action func(context.Context) error) (result error) {
 	p, view, err := s.begin(ctx)
 	if err != nil {
 		return err
@@ -291,39 +436,29 @@ func (s *ProgramService) ParkMenu(ctx context.Context) (result error) {
 		state := p.preferences.PreferenceSaveState()
 		checkpoint = state.Pending && !state.Failed
 	}
-	if p.store.Shared() {
-		if err := p.closeMenu(false); err != nil {
-			return p.fail(err)
-		}
+	needSD := checkpoint || action != nil
+	shared := p.store.Shared()
+	if err := p.closeMenu(!shared && needSD); err != nil {
+		return p.fail(err)
+	}
+	if shared || needSD {
+		unlockStorage := p.lockSharedStorage()
+		defer unlockStorage()
+		var err error
 		if checkpoint {
 			write, cancel := context.WithTimeout(ctx, 100*time.Second)
-			err := p.checkpointPreferences(write)
+			err = p.checkpointPreferences(write)
 			cancel()
-			if err != nil {
-				return p.fail(err)
-			}
+		}
+		if err == nil && action != nil {
+			err = action(ctx)
 		}
 		if _, activeErr := p.store.ActiveReceipt(); activeErr != nil {
-			return p.fail(activeErr)
+			err = errors.Join(err, activeErr)
 		}
-		if err := p.store.Quiesce(); err != nil {
+		err = errors.Join(err, p.store.Quiesce())
+		if err != nil {
 			return p.fail(err)
-		}
-	} else {
-		if err := p.closeMenu(checkpoint); err != nil {
-			return p.fail(err)
-		}
-		if checkpoint {
-			write, cancel := context.WithTimeout(ctx, 100*time.Second)
-			err := p.checkpointPreferences(write)
-			cancel()
-			if _, activeErr := p.store.ActiveReceipt(); activeErr != nil {
-				return p.fail(errors.Join(err, activeErr))
-			}
-			err = errors.Join(err, p.store.Quiesce())
-			if err != nil {
-				return p.fail(err)
-			}
 		}
 	}
 	view.State = ProgramParked

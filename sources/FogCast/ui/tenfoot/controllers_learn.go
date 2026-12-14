@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 // learnStep is one prompt of step-by-step mapping: a GameControllerDB

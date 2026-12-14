@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/storage"
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/storage"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 type driveSettingsState struct {

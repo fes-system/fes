@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 )
 
 // ProgramSource reads an existing Nano export tree over HTTP. It owns no

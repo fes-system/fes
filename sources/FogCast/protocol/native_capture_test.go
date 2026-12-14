@@ -20,6 +20,11 @@ func TestNativeCaptureRequiresExactActiveInterface(t *testing.T) {
 	if !NativeCaptureCapable(&p) {
 		t.Fatal("pc386 with active capture 1.0 rejected")
 	}
+	renamed := p
+	renamed.CoreID = "community.dos-pc"
+	if !NativeCaptureCapable(&renamed) {
+		t.Fatal("capture rejected under another core id")
+	}
 	d25 := p
 	d25.ProgrammingProfile = "de25-linux-computer-v1"
 	if !NativeCaptureCapable(&d25) {
@@ -31,7 +36,6 @@ func TestNativeCaptureRequiresExactActiveInterface(t *testing.T) {
 	}
 	for _, change := range []func(*CorePackageStatus){
 		func(p *CorePackageStatus) { p.CoreID = "" },
-		func(p *CorePackageStatus) { p.CoreID = "fes.pcxt-dos" },
 		func(p *CorePackageStatus) { p.ProgrammingProfile = "fes-de25-computer-v1" },
 		func(p *CorePackageStatus) { p.ABI.ID = "fes.application" },
 		func(p *CorePackageStatus) { p.ABI.Minor = 0 },
@@ -54,5 +58,31 @@ func TestNativeCaptureRequestBindsValidDigest(t *testing.T) {
 		if req.Valid() {
 			t.Fatal("accepted invalid package digest")
 		}
+	}
+}
+
+func TestNativeCaptureSourceClockSelection(t *testing.T) {
+	if !ValidCaptureSourceClock("de10") || !ValidCaptureSourceClock("de25-486sx") ||
+		!ValidCaptureSourceClock("de25-486dx") || !ValidCaptureSourceClock("de25-pcp5") ||
+		ValidCaptureSourceClock("de25-unknown") {
+		t.Fatal("unexpected ValidCaptureSourceClock result")
+	}
+	if got := NativeCaptureSourceClock("fes-gp-v1", "fes.pc386", ""); got != "de10" {
+		t.Fatalf("de10 clock = %q", got)
+	}
+	if got := NativeCaptureSourceClock("de25-linux-computer-v1", "fes.pcp5", "DE25 Pentium-class PC"); got != "de25-pcp5" {
+		t.Fatalf("pcp5 clock = %q", got)
+	}
+	if got := NativeCaptureSourceClock("de25-linux-computer-v1", "fes.pc386", "Standard DE25 pc386: the i486DX"); got != "de25-486dx" {
+		t.Fatalf("486dx clock = %q", got)
+	}
+	if got := NativeCaptureSourceClock("de25-linux-computer-v1", "fes.pc386", "Standard DE25 pc386: fes_i386_cpu as a 486SX"); got != "de25-486sx" {
+		t.Fatalf("486sx clock = %q", got)
+	}
+	if got := NativeCaptureSourceClock("de25-linux-computer-v1", "fes.pc386", "486SX and 486DX"); got != "" {
+		t.Fatalf("ambiguous description returned %q", got)
+	}
+	if got := NativeCaptureSourceClock("de25-linux-computer-v1", "fes.pc386", "generic x86"); got != "" {
+		t.Fatalf("unknown description returned %q", got)
 	}
 }

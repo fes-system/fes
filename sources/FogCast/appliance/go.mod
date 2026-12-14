@@ -1,4 +1,4 @@
-module github.com/DeanoC/FogCast/appliance
+module github.com/fes-system/fes/sources/software/appliance
 
 go 1.26.5
 

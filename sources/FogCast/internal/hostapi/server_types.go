@@ -1,9 +1,9 @@
 package hostapi
 
 import (
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type gameResult struct {
@@ -37,6 +37,7 @@ type gameResult struct {
 	Revision           string              `json:"revision,omitempty"`
 	DumpFlags          string              `json:"dump_flags,omitempty"`
 	GroupKey           string              `json:"group_key,omitempty"`
+	GameKey            string              `json:"game_key,omitempty"`
 	VariantCount       int                 `json:"variant_count,omitempty"`
 	Variants           []gameResult        `json:"variants,omitempty"`
 	FirmwareRequired   bool                `json:"firmware_required,omitempty"`

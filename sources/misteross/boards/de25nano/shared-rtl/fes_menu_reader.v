@@ -18,6 +18,7 @@ module fes_menu_reader #(
     input wire rst,
     input wire enable,
     input wire slot,
+    input wire crop_960,
     input wire start,
     input wire [31:0] window_base,
     input wire window_base_valid,
@@ -45,10 +46,15 @@ module fes_menu_reader #(
     output wire [15:0] diagnostic_max_response_gap,
     output wire [15:0] diagnostic_max_held_command_age
 );
-    localparam [17:0] FRAME_BEATS = 18'd230400;
-    localparam [19:0] LAST_PIXEL = 20'd921599;
+    localparam [17:0] FULL_FRAME_BEATS = 18'd230400;
+    localparam [17:0] CROP_FRAME_BEATS = 18'd172800;
+    localparam [19:0] FULL_LAST_PIXEL = 20'd921599;
+    localparam [19:0] CROP_LAST_PIXEL = 20'd691199;
     reg active = 1'b0;
     reg selected_slot = 1'b0;
+    reg selected_crop = 1'b0;
+    wire [17:0] frame_beats = selected_crop ? CROP_FRAME_BEATS : FULL_FRAME_BEATS;
+    wire [19:0] last_pixel = selected_crop ? CROP_LAST_PIXEL : FULL_LAST_PIXEL;
     reg [31:0] selected_window_base = WINDOW_BASE;
     reg [1:0] latched_memory_errors = 2'b00;
     reg [17:0] issued = 18'd0;
@@ -102,7 +108,7 @@ module fes_menu_reader #(
     wire push = returning && active && enable && !rst && !memory_fault;
     wire consume = pixel_valid && pixel_ready;
     wire pop = consume && lane == 2'd3;
-    wire [17:0] remaining = FRAME_BEATS - issued;
+    wire [17:0] remaining = frame_beats - issued;
     // Returning beats move from outstanding to FIFO count without consuming
     // another reservation. Reserve each entire command before asserting read.
     wire [FIFO_ADDR_BITS+1:0] reserved_beats = {1'b0, count} +
@@ -163,6 +169,7 @@ module fes_menu_reader #(
         if (reset_abort) begin
             active <= 1'b0;
             selected_slot <= 1'b0;
+            selected_crop <= 1'b0;
             selected_window_base <= WINDOW_BASE;
             latched_memory_errors <= 2'b00;
             issued <= 18'd0;
@@ -216,7 +223,7 @@ module fes_menu_reader #(
             if (consume) begin
                 lane <= lane + 2'd1;
                 index <= index + 20'd1;
-                if (index == LAST_PIXEL) begin
+                if (index == last_pixel) begin
                     active <= 1'b0;
                     done <= 1'b1;
                 end
@@ -230,6 +237,7 @@ module fes_menu_reader #(
             end else if (start && idle && window_valid) begin
                 active <= 1'b1;
                 selected_slot <= slot;
+                selected_crop <= crop_960;
                 selected_window_base <= DYNAMIC_BASE ? window_base : WINDOW_BASE;
                 issued <= 18'd0;
                 index <= 20'd0;
@@ -239,7 +247,7 @@ module fes_menu_reader #(
             // accepted commands plus this command still fit in the FIFO,
             // including cancellation while responses remain in flight.
             if (active && enable && !rst && !memory_fault && !dma_fault && !offered && (READ_AHEAD || outstanding == 9'd0) &&
-                issued < FRAME_BEATS && next_burst != 8'd0 && MAX_BURST_BEATS <= 8'd128 &&
+                issued < frame_beats && next_burst != 8'd0 && MAX_BURST_BEATS <= 8'd128 &&
                 reserved_beats <= {1'b0, FIFO_BEATS} - next_fifo_reservation &&
                 next_response_reservation <= {1'b0, MAX_OUTSTANDING_BEATS}) begin
                 offered <= 1'b1;

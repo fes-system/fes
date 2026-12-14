@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/DeanoC/FogCast/internal/discovery"
+	"github.com/fes-system/fes/sources/software/internal/discovery"
 	"github.com/pelletier/go-toml/v2"
 )
 

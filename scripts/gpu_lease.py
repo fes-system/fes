@@ -267,11 +267,10 @@ waiters competing for the same GPU keep strict FIFO. --no-wait exits 75 when
 its requested GPUs are busy or it would cut ahead of an earlier waiter for
 the same GPU. --timeout S stops waiting after S seconds and exits 75.
 
-An owner holds at most GPU_LEASE_MAX_PER_OWNER GPUs at once (unset means
-unlimited). That cap is recorded on the queue ticket and used only for that
-waiter, so a capped waiter already at its allowance does not block anyone
-else from taking a free GPU. Lander uses --owner lander and
-GPU_LEASE_MAX_PER_OWNER=2.
+GPU_LEASE_MAX_PER_OWNER is an optional per-owner cap (unset means unlimited).
+It is not a standing limit. The cap is recorded on the queue ticket and used
+only for that waiter, so a capped waiter already at its allowance does not
+block anyone else from taking a free GPU.
 
 --phase-lease holds no GPU up front. It first waits, first come first
 served, for one of the owner's job slots: GPU_LEASE_MAX_JOBS_PER_OWNER
@@ -288,11 +287,9 @@ by active phases. A grant is released when the socket closes (CMD exited or
 crashed) and when gpu-run exits. On NVIDIA, CMD also gets
 CUDA_DEVICE_ORDER=PCI_BUS_ID so CUDA device numbers match the granted
 nvidia-smi ids. On Apple the granted id is the Metal device index.
-Phase requests from owner lander wait in a separate queue: whenever a GPU
-frees, every runnable ticket in the main queue (other owners and
-whole-command leases) is served first. A phase in progress is never
-interrupted. --phase-lease requires --gpus 1, decimal GPU ids, and waiting
-without --timeout.
+Phase requests wait in the same FIFO queue as whole-command leases. No owner
+yields ahead of another. A phase in progress is never interrupted.
+--phase-lease requires --gpus 1, decimal GPU ids, and waiting without --timeout.
 """
 
 

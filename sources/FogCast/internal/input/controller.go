@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/bridge"
-	"github.com/DeanoC/FogCast/internal/kitlease"
-	"github.com/DeanoC/FogCast/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/bridge"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
 )
 
 const streamDialTimeout = 2 * time.Second
@@ -84,10 +84,11 @@ type TargetController struct {
 	localRecoverySeen   bool
 	localRecoveryReady  bool
 	localRecoveryStart  MatrixBinding
-	localTargetID       string
-	localBootID         string
-	localQueueLease     string
-	localQueueEpochs    map[string]uint64
+	localTargetID          string
+	localBootID            string
+	localQueueLease        string
+	localQueueEpochs       map[string]uint64
+	onLocalLifecycleLocked func()
 }
 
 // EnableLocalInputRecovery selects the acknowledged local input path before

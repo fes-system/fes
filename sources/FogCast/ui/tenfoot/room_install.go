@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // Refresh discovery at a navigation boundary, rather than polling while rendering.
@@ -45,7 +45,7 @@ func (a *App) openInstalledRoomLocked(pack rooms.Pack, root bool, initialGameID 
 		}
 	}
 	if err != nil {
-		if a.retainFailedStartupHomeLocked(root, pack, candidate, err) {
+		if a.retainFailedStartupRoomLocked(root, pack, candidate, err) {
 			return true
 		}
 		if candidate != nil {

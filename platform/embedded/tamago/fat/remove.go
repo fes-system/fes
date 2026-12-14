@@ -11,7 +11,7 @@ import (
 	"runtime"
 	"sort"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
 )
 
 // RemoveFile removes an existing regular file in crash-safe order: the short

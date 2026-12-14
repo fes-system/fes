@@ -33,11 +33,29 @@ public:
   if(op==1){if(index>=identity.size()||arg){data=3;error=true;}else data=identity[index];}
   if(op==18){if(index>=words.size()||arg){data=3;error=true;}else data=words[index];}
   if(op==19) words[9]=9;
-  if(op==20) words[9]=(arg?3:9)|(words[9]&16);
+  if(op==20) {
+   if(index==1){
+    if(reject_suppress_index){data=2;error=true;}
+    else if(arg==0){suppress_presenter=false;compact_index8=false;crop_960=false;data=0;}
+    else if(arg==1){suppress_presenter=true;compact_index8=false;crop_960=false;data=0;}
+    else if(arg==3&&!reject_compact_index8){suppress_presenter=true;compact_index8=true;crop_960=false;data=0;}
+    else if(arg==5&&!reject_crop_960){suppress_presenter=true;compact_index8=false;crop_960=true;data=0;}
+    else if(arg==7&&!reject_compact_index8&&!reject_crop_960){suppress_presenter=true;compact_index8=true;crop_960=true;data=0;}
+    else{data=3;error=true;}
+   }
+   else if(index!=0){data=2;error=true;}
+   else words[9]=(arg?3:9)|(words[9]&16);
+  }
   if(op==22&&index==3)data=blit_state;
   if(op==22&&index==4)data=blit_completed;
   response=0xf5000000u|unsigned(toggle)*0x800000u|unsigned(error)*0x400000u|data;return {};
  }
+ bool suppress_presenter=false;
+ bool compact_index8=false;
+ bool crop_960=false;
+ bool reject_compact_index8=false;
+ bool reject_crop_960=false;
+ bool reject_suppress_index=false;
 };
 void TestAmbiguousSessionSubmitOnlyRealignsAndQuiesces()
 {
@@ -93,10 +111,33 @@ void TestSessionPlaneReportsFormatAndPicture()
  e.words[16]=0;assert(!display.ReadInfo(1000,&info).ok());
  e.words[16]=656;e.words[7]=3;assert(!display.ReadInfo(1000,&info).ok());
 }
+void TestPresenterSuppressedControl()
+{
+ Endpoint e;TestClock clock;FesGp gp(e,clock);MenuDisplayDriver display(gp,clock);
+ assert(display.SetPresenterSuppressed(true,1000).ok()&&e.suppress_presenter&&e.compact_index8&&!e.crop_960);
+ assert(display.SetScanoutCrop(true,1000).ok()&&e.suppress_presenter&&e.compact_index8&&e.crop_960);
+ assert(display.SetScanoutCrop(false,1000).ok()&&e.suppress_presenter&&e.compact_index8&&!e.crop_960);
+ assert(display.SetPresenterSuppressed(false,1000).ok()&&!e.suppress_presenter&&!e.compact_index8&&!e.crop_960);
+ assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,3}},{{20,1,7}},{{20,1,3}},{{20,1,0}}}));
+ e.commands.clear();
+ e.reject_crop_960=true;
+ const Error crop_err=display.SetScanoutCrop(true,1000);
+ assert(crop_err.code==ErrorCode::unsupported_interface&&!gp.Poisoned()&&!e.crop_960);
+ assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,7}}}));
+ e.commands.clear();
+ e.reject_crop_960=false;e.reject_compact_index8=true;e.suppress_presenter=false;e.compact_index8=false;
+ assert(!display.SetPresenterSuppressed(true,1000).ok()&&!gp.Poisoned()&&!e.suppress_presenter&&!e.compact_index8);
+ assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,3}}}));
+ e.commands.clear();
+ e.reject_compact_index8=false;e.reject_suppress_index=true;
+ assert(!display.SetPresenterSuppressed(true,1000).ok()&&!gp.Poisoned()&&!e.suppress_presenter&&!e.compact_index8);
+ assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,3}}}));
+}
 int main(){
  TestAmbiguousSessionSubmitOnlyRealignsAndQuiesces();
  TestBlitRunAndState();
  TestSessionPlaneReportsFormatAndPicture();
+ TestPresenterSuppressedControl();
  Endpoint e;TestClock clock;FesGp gp(e,clock);MenuDisplayDriver display(gp,clock);MenuDisplayInfo info;
  assert(display.ReadInfo(1000,&info).ok());assert(info.geometry.frame_bytes==3686400&&info.geometry.slot_bytes==4194304);
  assert(info.displayed_sequence==0x12345678u&&info.underflows==7&&info.quiesced&&!info.enabled);

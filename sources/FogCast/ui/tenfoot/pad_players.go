@@ -3,7 +3,7 @@ package tenfoot
 import (
 	"time"
 
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 // localControllerPorts is how many pads a core can see: fes.gamepad.ports

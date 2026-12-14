@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	release "github.com/DeanoC/FogCast/appliance"
-	store "github.com/DeanoC/FogCast/appliance/store"
+	release "github.com/fes-system/fes/sources/software/appliance"
+	store "github.com/fes-system/fes/sources/software/appliance/store"
 )
 
 func applianceBootTestImage(version string, marker byte) ([]byte, release.Manifest) {

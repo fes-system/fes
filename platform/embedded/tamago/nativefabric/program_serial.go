@@ -9,11 +9,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/tenfoot"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 // ReadProgramCatalog binds friendly UI names to the already selected program
@@ -76,35 +77,130 @@ func decodeProgramCatalogMode(raw []byte, choices []packagestore.Request, allowE
 // Read must be nonblocking; Emit must honor ctx and return its write failure.
 // Keep the service rooted after exit, including uncertain return failures.
 type ProgramSerialPlatform struct {
-	service         *ProgramService
-	read            func() (byte, bool)
-	ready           <-chan struct{}
-	inputReady      <-chan struct{}
-	emit            func(context.Context, []byte) error
-	decoder         input.Decoder
-	last            time.Time
-	previous        []byte
-	quit            bool
-	stopQueued      bool
-	fetchGeneration uint64
-	installerViews  bool
-	previousView    []byte
-	wakePending     bool
-	lifecycleTrace  bool
-	keyboardTrace   lifecycleKeyboardTrace
-	traceReports    int
+	service             *ProgramService
+	read                func() (byte, bool)
+	ready               <-chan struct{}
+	inputReady          <-chan struct{}
+	emit                func(context.Context, []byte) error
+	decoder             input.Decoder
+	last                time.Time
+	menuFrameInterval      time.Duration
+	previous               []byte
+	hasPrevState           bool
+	prevTitles             []string
+	prevFocus              int
+	prevLoading            bool
+	prevLoadErr            string
+	prevSession            string
+	prevLaunch             string
+	prevLaunchErr          string
+	prevRetryStop          bool
+	prevNative             ProgramServiceStatus
+	quit                   bool
+	stopQueued             bool
+	stopQueuedAt           time.Time
+	fetchGeneration        uint64
+	installerViews         bool
+	previousView           []byte
+	hasPrevInstallerClosed bool
+	prevInstallerOwner     uint64
+	prevInstallerGen       uint64
+	prevInstallerState     ProgramServiceState
+	wakePending         bool
+	lifecycleTrace      bool
+	keyboardTrace       lifecycleKeyboardTrace
+	traceReports        int
+	bootSwitchEnabled   bool
+	bootSwitchMu        sync.Mutex
+	bootSwitchRequested bool
+	bootSwitchTarget    string
+	bootSwitchPersist   bool
+	devRebootRequested  bool
+	bootSwitchWake      chan struct{}
 }
 
 func NewProgramSerialPlatform(service *ProgramService, read func() (byte, bool), emit func(context.Context, []byte) error) (*ProgramSerialPlatform, error) {
 	if service == nil || service.state == nil || read == nil || emit == nil {
 		return nil, errors.New("native serial UI: owned service and explicit serial hooks required")
 	}
-	return &ProgramSerialPlatform{service: service, read: read, emit: emit}, nil
+	return &ProgramSerialPlatform{
+		service:        service,
+		read:           read,
+		emit:           emit,
+		bootSwitchWake: make(chan struct{}, 1),
+	}, nil
 }
 
 // EnableInstallerViews selects read-only navigation diagnostics before the App
 // starts. It grants no storage, installation or firmware capability.
 func (p *ProgramSerialPlatform) EnableInstallerViews() { p.installerViews = true }
+
+// EnableBootSwitch arms the Ctrl-B (0x02) UART shortcut to cleanly stop and
+// request switching to Linux on dual-boot cards.
+func (p *ProgramSerialPlatform) EnableBootSwitch() {
+	p.bootSwitchMu.Lock()
+	p.bootSwitchEnabled = true
+	p.bootSwitchMu.Unlock()
+}
+
+// BootSwitchRequested reports whether a boot-switch quit was requested.
+func (p *ProgramSerialPlatform) BootSwitchRequested() bool {
+	p.bootSwitchMu.Lock()
+	defer p.bootSwitchMu.Unlock()
+	return p.bootSwitchRequested
+}
+
+// BootSwitchTarget returns the requested boot-switch target and persist flag.
+func (p *ProgramSerialPlatform) BootSwitchTarget() (string, bool, bool) {
+	p.bootSwitchMu.Lock()
+	defer p.bootSwitchMu.Unlock()
+	return p.bootSwitchTarget, p.bootSwitchPersist, p.bootSwitchRequested
+}
+
+// RequestBootSwitch asynchronously requests exiting Tenfoot cleanly (stopping
+// any running core first) to switch to target OS and reboot.
+func (p *ProgramSerialPlatform) RequestBootSwitch(target string, persist bool) bool {
+	p.bootSwitchMu.Lock()
+	defer p.bootSwitchMu.Unlock()
+	if !p.bootSwitchEnabled || p.bootSwitchRequested || target == "" {
+		return false
+	}
+	p.bootSwitchRequested = true
+	p.bootSwitchTarget = target
+	p.bootSwitchPersist = persist
+	if p.bootSwitchWake != nil {
+		select {
+		case p.bootSwitchWake <- struct{}{}:
+		default:
+		}
+	}
+	return true
+}
+
+// RequestReboot asynchronously exits Tenfoot cleanly (stopping any running core
+// and parking MENU) to perform a board reboot without modifying FESBOOT.CFG.
+func (p *ProgramSerialPlatform) RequestReboot() bool {
+	p.bootSwitchMu.Lock()
+	defer p.bootSwitchMu.Unlock()
+	if p.bootSwitchRequested || p.devRebootRequested {
+		return false
+	}
+	p.devRebootRequested = true
+	if p.bootSwitchWake != nil {
+		select {
+		case p.bootSwitchWake <- struct{}{}:
+		default:
+		}
+	}
+	return true
+}
+
+// RebootRequested reports whether an unconditional board reboot was requested.
+func (p *ProgramSerialPlatform) RebootRequested() bool {
+	p.bootSwitchMu.Lock()
+	defer p.bootSwitchMu.Unlock()
+	return p.devRebootRequested
+}
 
 // SetReady installs an optional interrupt wakeup channel so Next wakes
 // immediately on console RX instead of waiting for the 50 ms frame delay.
@@ -118,6 +214,16 @@ func (p *ProgramSerialPlatform) Ready() <-chan struct{} { return p.ready }
 // alongside console RX.
 func (p *ProgramSerialPlatform) SetInputReady(ready <-chan struct{}) { p.inputReady = ready }
 
+// SetMenuFrameInterval overrides the idle frame interval used while the native
+// service is in ProgramReady (for example, 16ms for 60 Hz scanout pacing).
+// Zero or negative restores the default 50ms interval.
+func (p *ProgramSerialPlatform) SetMenuFrameInterval(d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
+	p.menuFrameInterval = d
+}
+
 func (p *ProgramSerialPlatform) wakeNext() { p.wakePending = true }
 
 func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput, error) {
@@ -127,7 +233,11 @@ func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput
 	if err := ctx.Err(); err != nil {
 		return tenfoot.PlatformInput{}, err
 	}
-	delay := 50*time.Millisecond - time.Since(p.last)
+	interval := 50 * time.Millisecond
+	if p.menuFrameInterval > 0 && p.service.Status().State == ProgramReady {
+		interval = p.menuFrameInterval
+	}
+	delay := interval - time.Since(p.last)
 	if p.wakePending {
 		p.wakePending = false
 		delay = 0
@@ -142,12 +252,33 @@ func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput
 			timer.Stop()
 		case <-p.inputReady:
 			timer.Stop()
+		case <-p.bootSwitchWake:
+			timer.Stop()
 		case <-timer.C:
 		}
 	}
 	now := time.Now()
 	p.last = now
 	frame := tenfoot.PlatformInput{At: now}
+	p.bootSwitchMu.Lock()
+	asyncBootSwitch := (p.bootSwitchRequested || p.devRebootRequested) && !p.quit
+	p.bootSwitchMu.Unlock()
+	triggerQuit := func() {
+		p.quit = true
+		frame.Commands = nil
+		switch p.service.Status().State {
+		case ProgramRunning:
+			frame.Commands = []tenfoot.Command{tenfoot.CmdStop}
+			p.stopQueued = true
+			p.stopQueuedAt = now
+		case ProgramReady, ProgramParked, ProgramRebootRequired:
+			frame.Commands = []tenfoot.Command{tenfoot.CmdQuit}
+		}
+	}
+	if asyncBootSwitch {
+		triggerQuit()
+		return p.observedFrame(ctx, frame)
+	}
 	if p.quit {
 		switch p.service.Status().State {
 		case ProgramReady, ProgramParked, ProgramRebootRequired:
@@ -156,6 +287,7 @@ func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput
 			if !p.stopQueued {
 				frame.Commands = []tenfoot.Command{tenfoot.CmdStop}
 				p.stopQueued = true
+				p.stopQueuedAt = now
 			}
 		}
 		return p.observedFrame(ctx, frame)
@@ -163,15 +295,7 @@ func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput
 	event := func(e input.Event) {
 		command := tenfoot.CommandFromKey(e.Key)
 		if command == tenfoot.CmdQuit {
-			p.quit = true
-			frame.Commands = nil
-			switch p.service.Status().State {
-			case ProgramRunning:
-				frame.Commands = []tenfoot.Command{tenfoot.CmdStop}
-				p.stopQueued = true
-			case ProgramReady, ProgramParked, ProgramRebootRequired:
-				frame.Commands = []tenfoot.Command{tenfoot.CmdQuit}
-			}
+			triggerQuit()
 			return
 		}
 		if command != tenfoot.CmdNone {
@@ -187,6 +311,17 @@ func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput
 		if !ready {
 			break
 		}
+		p.bootSwitchMu.Lock()
+		armed := p.bootSwitchEnabled
+		if armed && value == 0x02 {
+			p.bootSwitchRequested = true
+			p.bootSwitchTarget = "linux"
+			p.bootSwitchPersist = false
+			p.bootSwitchMu.Unlock()
+			triggerQuit()
+			break
+		}
+		p.bootSwitchMu.Unlock()
 		if e, ok := p.decoder.Feed(value, now); ok {
 			event(e)
 		}
@@ -246,32 +381,66 @@ func (p *ProgramSerialPlatform) Present(ctx context.Context, snapshot tenfoot.Sn
 		}
 		p.fetchGeneration = observation.Generation
 	}
-	titles := make([]string, len(snapshot.Games))
-	for i, e := range snapshot.Games {
-		titles[i] = e.Title
-	}
 	serviceView := p.service.Status()
-	raw, err := json.Marshal(struct {
-		Scope       string               `json:"scope"`
-		Display     string               `json:"display"`
-		Titles      []string             `json:"titles"`
-		Focus       int                  `json:"focus"`
-		Loading     bool                 `json:"loading"`
-		LoadError   string               `json:"load_error"`
-		Session     string               `json:"session"`
-		Launch      string               `json:"launch"`
-		LaunchError string               `json:"launch_error"`
-		RetryStop   bool                 `json:"retry_stop"`
-		Native      ProgramServiceStatus `json:"native"`
-	}{"nano-tenfoot-serial-v1", "serial-state-only", titles, snapshot.Grid.Focus, snapshot.Loading, snapshot.LoadErr, snapshot.Session.State, snapshot.Launch.Phase, snapshot.Launch.ErrorMessage, snapshot.Session.RetryStop, serviceView})
-	if err != nil {
-		return err
+	if p.quit && serviceView.State == ProgramRunning && snapshot.Session.RetryStop &&
+		p.stopQueued && time.Since(p.stopQueuedAt) >= 250*time.Millisecond {
+		p.stopQueued = false
 	}
-	if !bytes.Equal(raw, p.previous) {
-		if err := p.emit(ctx, append(append([]byte("FES_NATIVE_TENFOOT_STATE "), raw...), '\n')); err != nil {
-			return fmt.Errorf("native serial UI: state output: %w", err)
+	sameState := p.hasPrevState &&
+		p.prevFocus == snapshot.Grid.Focus &&
+		p.prevLoading == snapshot.Loading &&
+		p.prevLoadErr == snapshot.LoadErr &&
+		p.prevSession == snapshot.Session.State &&
+		p.prevLaunch == snapshot.Launch.Phase &&
+		p.prevLaunchErr == snapshot.Launch.ErrorMessage &&
+		p.prevRetryStop == snapshot.Session.RetryStop &&
+		p.prevNative == serviceView &&
+		len(snapshot.Games) == len(p.prevTitles)
+	if sameState {
+		for i, e := range snapshot.Games {
+			if e.Title != p.prevTitles[i] {
+				sameState = false
+				break
+			}
 		}
-		p.previous = raw
+	}
+	if !sameState {
+		titles := make([]string, len(snapshot.Games))
+		for i, e := range snapshot.Games {
+			titles[i] = e.Title
+		}
+		raw, err := json.Marshal(struct {
+			Scope       string               `json:"scope"`
+			Display     string               `json:"display"`
+			Titles      []string             `json:"titles"`
+			Focus       int                  `json:"focus"`
+			Loading     bool                 `json:"loading"`
+			LoadError   string               `json:"load_error"`
+			Session     string               `json:"session"`
+			Launch      string               `json:"launch"`
+			LaunchError string               `json:"launch_error"`
+			RetryStop   bool                 `json:"retry_stop"`
+			Native      ProgramServiceStatus `json:"native"`
+		}{"nano-tenfoot-serial-v1", "serial-state-only", titles, snapshot.Grid.Focus, snapshot.Loading, snapshot.LoadErr, snapshot.Session.State, snapshot.Launch.Phase, snapshot.Launch.ErrorMessage, snapshot.Session.RetryStop, serviceView})
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(raw, p.previous) {
+			if err := p.emit(ctx, append(append([]byte("FES_NATIVE_TENFOOT_STATE "), raw...), '\n')); err != nil {
+				return fmt.Errorf("native serial UI: state output: %w", err)
+			}
+			p.previous = raw
+		}
+		p.hasPrevState = true
+		p.prevTitles = titles
+		p.prevFocus = snapshot.Grid.Focus
+		p.prevLoading = snapshot.Loading
+		p.prevLoadErr = snapshot.LoadErr
+		p.prevSession = snapshot.Session.State
+		p.prevLaunch = snapshot.Launch.Phase
+		p.prevLaunchErr = snapshot.Launch.ErrorMessage
+		p.prevRetryStop = snapshot.Session.RetryStop
+		p.prevNative = serviceView
 	}
 	if p.installerViews {
 		return p.presentInstallerView(ctx, snapshot, serviceView)
@@ -288,6 +457,10 @@ type programInstallerPanel struct {
 }
 
 func (p *ProgramSerialPlatform) presentInstallerView(ctx context.Context, snapshot tenfoot.Snapshot, v ProgramServiceStatus) error {
+	closed := !snapshot.Settings.Open && !snapshot.CoreLibrary.Open
+	if closed && p.hasPrevInstallerClosed && p.prevInstallerOwner == v.Owner && p.prevInstallerGen == v.Generation && p.prevInstallerState == v.State {
+		return nil
+	}
 	panel := func(open bool, index int, busy bool, status string, rows []string) programInstallerPanel {
 		if !open {
 			return programInstallerPanel{Rows: []string{}}
@@ -326,13 +499,16 @@ func (p *ProgramSerialPlatform) presentInstallerView(ctx context.Context, snapsh
 	if err != nil {
 		return err
 	}
-	if bytes.Equal(raw, p.previousView) {
-		return nil
+	if !bytes.Equal(raw, p.previousView) {
+		if err = p.emit(ctx, append(append([]byte("FES_NATIVE_INSTALLER_VIEW "), raw...), '\n')); err != nil {
+			return err
+		}
+		p.previousView = raw
 	}
-	if err = p.emit(ctx, append(append([]byte("FES_NATIVE_INSTALLER_VIEW "), raw...), '\n')); err != nil {
-		return err
-	}
-	p.previousView = raw
+	p.hasPrevInstallerClosed = closed
+	p.prevInstallerOwner = v.Owner
+	p.prevInstallerGen = v.Generation
+	p.prevInstallerState = v.State
 	return nil
 }
 

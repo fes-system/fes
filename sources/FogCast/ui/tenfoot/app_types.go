@@ -4,10 +4,10 @@ import (
 	"image"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/shared"
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/shared"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // LaunchSnapshot is the current host launch attempt.
@@ -25,6 +25,7 @@ type LaunchSnapshot struct {
 // SessionSnapshot is the live host session from GET /api/v1/session (and launch/stop).
 type SessionSnapshot struct {
 	State             string
+	Notice            string // Local guidance for a recognized session notice.
 	Chrome            string
 	GameID            string
 	Title             string

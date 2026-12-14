@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
 )
 
 const minFreeHeadroomBytes = 64 << 10

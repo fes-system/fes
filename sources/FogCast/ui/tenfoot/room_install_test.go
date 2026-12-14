@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func installedTestRoom(t *testing.T, root, id, title, script string) rooms.Pack {
@@ -256,7 +256,7 @@ func TestNestedRoomReceivesInitialGameID(t *testing.T) {
 
 func TestFirstPartyHomeUpdatesLuaAndAssetsInTheSameLauncher(t *testing.T) {
 	root, source := t.TempDir(), t.TempDir()
-	manifest, err := os.ReadFile("../rooms/examples/fes-cores/room.toml")
+	manifest, err := os.ReadFile("../rooms/examples/home/room.toml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func TestFirstPartyHomeUpdatesLuaAndAssetsInTheSameLauncher(t *testing.T) {
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), root)
 	app.SetHomeRooms(true)
-	app.SetHomeRoom("example.fes-cores")
+	app.SetHomeRoom("example.home")
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	defer app.closeAllRoomsLocked()
@@ -297,7 +297,7 @@ func TestFirstPartyHomeUpdatesLuaAndAssetsInTheSameLauncher(t *testing.T) {
 	reopen := func(want rooms.Pack, label string) {
 		t.Helper()
 		app.openRoomPickerLocked()
-		app.activateHomeRowLocked(RoomPickerRow{ID: "example.fes-cores", Kind: HomeKindRoom})
+		app.activateHomeRowLocked(RoomPickerRow{ID: "example.home", Kind: HomeKindRoom})
 		if app.room == nil || app.room.Revision() != want.Revision {
 			t.Fatalf("Home did not load installed snapshot: %s", app.status)
 		}
@@ -321,7 +321,7 @@ func TestFirstPartyHomeUpdatesLuaAndAssetsInTheSameLauncher(t *testing.T) {
 		t.Fatalf("new asset missing: %q %v", newArt, err)
 	}
 	reopen(second, "second")
-	if err := rooms.Rollback(root, "example.fes-cores", ""); err != nil {
+	if err := rooms.Rollback(root, "example.home", ""); err != nil {
 		t.Fatal(err)
 	}
 	reopen(first, "first")

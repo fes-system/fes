@@ -26,6 +26,9 @@ into the separate `BOARD=de25-nano` release/card assembly stage:
   `make de25-embedded-image` and check it with `make verify-de25-embedded-image`.
   See the [native launcher guide](../platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)
   for the required artifacts.
+- **Zero-QSPI Dual-Boot (Linux + TamaGo):** Convert a Linux SD image to boot
+  both Linux and TamaGo with `make de25-dualboot-image` and manage switching via
+  `fes-os-select` (`docs/de25-dualboot.md`, see [DE25 dual-boot guide](de25-dualboot.md)).
 
 ---
 

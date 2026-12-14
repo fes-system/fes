@@ -5,7 +5,8 @@ module fes_sh7091 #(
     parameter logic [11:0] RESET_FRQCR = 12'he0a,
     parameter bit DOUBLE_CPU_CLOCK = 0,
     parameter bit ONE_HOT_STAGE = 0,
-    parameter bit STOP_ON_RESET_EXCEPTION = 0
+    parameter bit STOP_ON_RESET_EXCEPTION = 0,
+    parameter bit POST_TA_SQ = 0
 ) (
     input  logic        clk, cpu_clk,
     input  logic        reset,
@@ -42,7 +43,7 @@ module fes_sh7091 #(
     output logic        irq_ack,
     output logic        mem_valid,
     output logic        mem_lock,
-    output logic        mem_sq,
+    output logic        mem_sq, sq_posted,
     output logic [3:0]  mem_rmask,
     input  logic        mem_ready,
     output logic [31:0] mem_addr,
@@ -60,7 +61,7 @@ module fes_sh7091 #(
     output logic [31:0] fault_pc,
     output logic [31:0] trace_channel2
 );
-    logic system_reset, power_reset, peripheral_reset, cpu_valid, cpu_rvalid;
+    logic system_reset, power_reset, peripheral_reset, core_valid, cpu_valid, cpu_rvalid;
     logic peripheral_restart_pending, peripheral_restart, dma_idle;
     logic gpio_select, gpio_rvalid, gpio_irq, gpio_port_enable;
     logic [31:0] gpio_rdata;
@@ -118,14 +119,19 @@ module fes_sh7091 #(
         assign bus_events = core_events;
     end
 
+    // A retired SQ PREF may overlap computation but no later CPU request
+    // (including a local register write) can pass the posted packet.
+    assign cpu_valid = core_valid && !sq_posted;
+    wire local_ready = local_select && !(|(serial_select & serial_grant)) && !sq_posted;
+
     fes_sh4 #(.RESET_PC(RESET_PC), .RESET_CCR(RESET_CCR),
               .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION), .ONE_HOT_STAGE(ONE_HOT_STAGE)) cpu (
         .clk(core_clk), .reset(system_reset), .manual_reset(watchdog_reset[1] && !reset),
         .irq_above_mask(cpu_irq_above_mask), .irq_event(cpu_irq_event),
-        .peripheral_restart_ready(dma_idle), .peripheral_restart_pending, .peripheral_restart(core_events[1]),
+        .peripheral_restart_ready(dma_idle && !sq_posted), .peripheral_restart_pending, .peripheral_restart(core_events[1]),
         .sleeping, .standby, .standby_wake(core_events[0]), .standby_ready,
         .nmi(nmi_request), .nmi_while_blocked(nmi_while_blocked || nmi_block_override), .irq_ack(core_events[3]), .nmi_ack(core_events[2]),
-        .mem_valid(cpu_valid), .mem_ready(bus_edge && ((local_select && !(|(serial_select & serial_grant))) || cpu_ext_ready)), .mem_lock(cpu_lock), .mem_sq(cpu_sq),
+        .mem_valid(core_valid), .mem_ready(bus_edge && (local_ready || cpu_ext_ready)), .mem_lock(cpu_lock), .mem_sq(cpu_sq),
         .mem_rmask(cpu_rmask), .mem_addr(cpu_addr), .mem_wstrb(cpu_wstrb), .mem_wdata(cpu_wdata),
         .mem_rvalid(bus_edge && cpu_rvalid), .mem_rdata(cpu_rdata),
         .retired, .retired_pc, .fault, .fault_pc
@@ -277,8 +283,9 @@ module fes_sh7091 #(
         .irq(scif_irq), .dma_request(serial_request[3:2]), .dma_ready(scif_ready)
     );
 
-    fes_sh7091_bus bus_mux (
-        .clk, .reset(peripheral_reset), .cpu_valid(cpu_valid && !local_select), .cpu_lock, .cpu_sq,
+    fes_sh7091_bus #(.POST_TA_SQ(POST_TA_SQ)) bus_mux (
+        .clk, .reset, .abort(peripheral_reset), .sq_posted,
+        .cpu_valid(cpu_valid && !local_select), .cpu_lock, .cpu_sq,
         .cpu_addr, .cpu_wdata, .cpu_rmask, .cpu_wstrb, .cpu_ready(cpu_ext_ready), .cpu_rvalid(cpu_ext_rvalid),
         .dma_valid(dma_valid && !(|dma_serial)), .dma_burst, .dma_addr, .dma_wdata, .dma_rmask, .dma_wstrb,
         .dma_ready(dma_ext_ready), .dma_rvalid(dma_ext_rvalid),

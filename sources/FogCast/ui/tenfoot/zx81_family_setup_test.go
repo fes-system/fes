@@ -150,14 +150,16 @@ func TestInstalledSystemSetupStartsWithNeutralStatus(t *testing.T) {
 	}
 }
 
-func TestZX81SetupFamilyWithoutCatalogEntriesListsTheFamilyByID(t *testing.T) {
+func TestZX81SetupFamilyWithoutCatalogEntriesListsNoModelsByID(t *testing.T) {
 	a := NewApp(NewClient("http://host.invalid", http.DefaultClient), 1280, 720, 10)
 	t.Cleanup(a.Stop)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.openInstalledCoreSetupLocked("")
 	snap := a.coreLibrarySnapshotLocked()
-	if len(snap.Rows) != 4 || snap.Rows[0].Kind != "variant:fes.zx81" || snap.Rows[1].Kind != "variant:fes.zx80" || snap.Rows[1].Name != "fes.zx80" {
-		t.Fatalf("no-catalog family picker %+v", snap.Rows)
+	for _, row := range snap.Rows {
+		if strings.HasPrefix(row.Kind, "variant:") {
+			t.Fatalf("family picker listed %q without a catalog entry", row.Kind)
+		}
 	}
 }

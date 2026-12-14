@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/testsock"
+	"github.com/fes-system/fes/sources/software/internal/testsock"
 	"golang.org/x/sys/unix"
 )
 

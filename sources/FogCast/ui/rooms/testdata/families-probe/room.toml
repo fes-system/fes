@@ -1,0 +1,7 @@
+id = "test.families-probe"
+title = "Families probe"
+author = "FogCast"
+description = "Test-only room that drives stdlib families: one row per family."
+version = 1
+main = "main.lua"
+destination_panel = "none"

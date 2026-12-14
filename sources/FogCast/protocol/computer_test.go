@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/spectrumdisks"
-	"github.com/DeanoC/FogCast/internal/spectrumsnapshots"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/spectrumdisks"
+	"github.com/fes-system/fes/sources/software/internal/spectrumsnapshots"
 )
 
 func apple2Descriptor(floppy corepackage.Interface) corepackage.Descriptor {

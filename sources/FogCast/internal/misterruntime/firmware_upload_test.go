@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // de25SpectrumResponse rewrites the DE25 standard ZX81 status into a running
@@ -295,8 +295,10 @@ func TestFirmwareUploadPCXTRunsItsComputerMinor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if decodeOK(string(raised)) {
-		t.Fatal("Spectrum accepted at fes.computer 1.1")
+	// A minor bump is compatible: a Spectrum rebuilt at 1.1 needs no
+	// per-core admission change.
+	if !decodeOK(string(raised)) {
+		t.Fatal("Spectrum refused at fes.computer 1.1")
 	}
 }
 

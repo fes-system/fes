@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
 
 var (
@@ -80,9 +80,11 @@ type Computer struct {
 	identity     Identity
 	active       atomic.Bool
 	retired      bool
+	resetHeld    bool
 	gpo          uint32
 	hasKeyboard  bool
 	lastKeyboard [9]uint16
+	keyEvents    KeyboardEvents
 	initialTape  InitialTapeLoader
 }
 
@@ -274,7 +276,12 @@ func (o *operation) exchange(opcode, index uint32, argument uint16) (uint16, err
 			}
 			if acknowledged(s) {
 				if s.gpi&g.FesComputerErrorMask != 0 {
-					return 0, fmt.Errorf("%w: opcode %d rejected with code %d", ErrProtocol, opcode, s.gpi&g.FesComputerResponseMask)
+					code := uint16(s.gpi & g.FesComputerResponseMask)
+					if code >= uint16(g.FesComputerErrorInvalidOpcode) && code <= uint16(g.FesComputerErrorInvalidState) {
+						// Valid protocol rejection left the handshake settled on word; keep c.gpo in sync.
+						c.gpo = word
+					}
+					return 0, &gpRejectionError{opcode: opcode, code: code}
 				}
 				c.gpo = word
 				return uint16(s.gpi & g.FesComputerResponseMask), nil
@@ -358,7 +365,7 @@ func open(ctx context.Context, io IO, limits Limits, want Identity, load Initial
 		want.Capabilities&g.FesComputerCapabilityVideoFixed720p60 == 0 {
 		return nil, ErrArgument
 	}
-	c := &Computer{io: io, limits: limits, identity: want, initialTape: load}
+	c := &Computer{io: io, limits: limits, identity: want, initialTape: load, resetHeld: true}
 	o, err := c.begin(ctx, "open")
 	if err != nil {
 		return nil, err
@@ -427,13 +434,19 @@ func (c *Computer) Hold(ctx context.Context) error {
 	}
 	c.hasKeyboard = false
 	c.lastKeyboard = [9]uint16{}
+	c.keyEvents.Reset()
+	c.resetHeld = true
 	return nil
 }
 
 // Run releases execution reset. An ACK proves command acceptance, not CPU work
 // or visible video; that requires independent execution/physical observation.
 func (c *Computer) Run(ctx context.Context) error {
-	return c.execution(ctx, uint16(g.FesComputerExecutionRelease))
+	if err := c.execution(ctx, uint16(g.FesComputerExecutionRelease)); err != nil {
+		return err
+	}
+	c.resetHeld = false
+	return nil
 }
 
 func (o *operation) withInputBatch(run func() error) error {

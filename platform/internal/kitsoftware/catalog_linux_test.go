@@ -45,6 +45,8 @@ func newCatalogFixture(t *testing.T) *catalogFixture {
 	}
 	f := &catalogFixture{t: t, repo: repo, manager: manager, retained: map[string][]byte{}, retainedSchemas: map[string]int{}}
 	manager.command = f.command
+	// Tests must not depend on the free space of the machine running them.
+	manager.freeBytes = func(string) (uint64, error) { return 1 << 40, nil }
 	return f
 }
 

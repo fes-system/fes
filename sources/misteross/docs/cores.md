@@ -55,6 +55,7 @@ nothing by itself.
 | `fes.ramtest` | `cores/fes-ramtest` | `fes.application` with `fes.memory.hps-ddr` | `cores/fes-ramtest/toolchain.lock` (100 MHz) | `make build-fes-ramtest-100` | supported; 100 MHz catalog utility, not in the bootstrap image |
 | `fes.atari-st` | `cores/fes-atari-st` | `fes.computer` | `cores/fes-atari-st/toolchain.lock` | `make build-fes-atari-st` | experimental; Atari 520ST firmware shell and Direct/Scanlines parts |
 | `fes.riscv` | `cores/fes-riscv` | `fes.application` with `fes.gamepad` | `cores/fes-riscv/toolchain.lock` | `make build-fes-riscv` | experimental; original RV32I CPU from `cores/fes-common/rtl/riscv` |
+| `fes.pc286` | `cores/fes-pc286` | `fes.computer` 1.1 with session display, ATA and HPS DDR | `cores/fes-pc386/toolchain.lock` (Yosys), `cores/fes-pc286/quartus.lock` | `make build-fes-pc286` | experimental real-mode 12 MHz AT |
 | `fes.pc386` | `cores/fes-pc386` | `fes.computer` with session display and HPS DDR; `fes_i386_cpu`; the HPS stages the disk and settings in the DDR window until M0 | `cores/fes-pc386/toolchain.lock` (Yosys only; Quartus 17.0.2 fits) | `python3 cores/fes-pc386/tools/build_pc386_product.py --with-lockstep` (Quartus, registered producer); DE25 uses the GPU-off (`OFF`) Yosys slot | experimental; pc386 M5 bring-up |
 | splash / idle | `cores/fes-splash` | none | generic `toolchain.lock`, GPU router off | `make build-fes-splash` | not a play package; pinned as `sealed/fes-splash.rbf` |
 
@@ -295,18 +296,17 @@ Each registered package authenticates the lock named by its `lock_path` in
 install and keeps sharing the other tools. Pong's
 lock pins nextpnr `552ba246`, Menu's and ZX81's pin `1eecf877` (Menu moved
 when its blitter took DSP multipliers), RISC-V's pins `8f453ebc`, and
-Coleco's pins Yosys `5391eeb1` with nextpnr `bec82e36`.
+Coleco's pins nextpnr `bec82e36`. Every lock pins Yosys `a4f4f071`.
 Apple II, C64 (#1007) and Atari ST (#910) pin nextpnr `5fe55f3d` for its
 F0/F1 boundary `$ROUTETHRU` map, and Spectrum pins nextpnr main `bd7a1c0d`
 (#1001, which contains #276 as merged). The cache holds one install per tool
-and commit. Every lock included in this bump uses the shared Yosys `d273c1cb`
-slot; C64 remains on `3a5accbd` after its producer failed at the new pin, and
-PC/XT remains on `3a5accbd` after its diagnostic missed timing at d273. The
-ZX81-family lock also remains on `3a5accbd` because the ZX80 producer missed
-system-clock timing. Coleco's lock remains on `5391eeb1`: its registered
-native-video producer was not built at d273, and its display-plane check
-accepts only the products of a Yosys before DeanoC/yosys#25, which carry no
-`A_SIGNED`/`B_SIGNED`. See the 2026-11-23 validation record. Use the matching
+and commit. Every toolchain.lock pins Yosys `a4f4f071` (bumped from
+`d273c1cb`; gcc-14/g++-14, #277), so they share one Yosys install. The
+2026-11-23 record left C64, PC/XT, the ZX81 family and Coleco on older Yosys
+pins after producer or timing misses; this unification retires those
+exclusions. Coleco's display-plane check follows the lock and now requires
+`A_SIGNED`/`B_SIGNED`. The next build of each core reseals against the new
+pin. Use the matching
 `make toolchain-fes-<core>` target to provision a local toolchain.
 The splash continues to select the repository-level `toolchain.lock`.
 
@@ -345,7 +345,7 @@ second CPU, VDP or PLL when `cores/fes-common` already has the one this
 mailbox uses.
 
 The Atari ST producer selects `cores/fes-atari-st/toolchain.lock`
-(Yosys `d273c1cb`, nextpnr `5fe55f3d`). The factory recipe stays HIP.
+(Yosys `a4f4f071`, nextpnr `5fe55f3d`). The factory recipe stays HIP.
 A CUDA route is a separate package. RAM Tester uses the repository-level
 lock's pins, while menu's lock pins nextpnr `1eecf877`. The Quartus
 RAM Tester timing comparison authenticates its own

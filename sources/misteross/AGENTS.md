@@ -1,6 +1,6 @@
 # misteross working policy
 
-Development lives only in the [FES repository](https://github.com/DeanoC/fes),
+Development lives only in the [FES repository](https://github.com/fes-system/fes),
 under `sources/misteross/`. The former standalone repository is archived.
 Use a FES worktree and open PRs against FES; do not clone or update the old repository.
 
@@ -13,27 +13,10 @@ There are two jobs. Read the one you are doing before editing.
 - Core update or new core (described packages and the splash bitstream):
   `docs/cores.md`.
 
-nextpnr routing on HIP, CUDA, Metal and CPU gives bit-identical route outcomes. HIP,
-CUDA and Metal timing and route evidence are interchangeable: references, pins, seed
-results and replays from any of them remain valid on the others. This is route-result
-equivalence only; production builds, promotion and seal evidence still require an
-authenticated live HIP or CUDA backend as producer validators require, and they do
-not accept Metal yet. Registered producers reject CPU-reference fallback
-(`NEXTPNR_REQUIRE_GPU=1`), so CPU replays can inform experiments only. HIP, CUDA
-and Metal builds share a design-v1 `BUILD_ID` when their design inputs match;
-backend remains part of toolchain and recording identity. Exact artifacts are
-identified by package/payload hashes, and hardware acceptance follows those
-exact bytes even though timing and route evidence is interchangeable. Historical combined identities are unchanged. Among current core
-package producers, Apple II, Atari ST, C64, Coleco socket-v2, Menu, Pong,
-RAM Tester, RISC-V, SG-1000, SMS and Spectrum accept `--gpu-router {HIP,CUDA}`.
-The ZX81 family's registered producer is Quartus Lite and takes no GPU option;
-its advisory nextpnr producer still accepts `--gpu-router`. The pc386 Quartus
-sealer accepts it too, but only to select which toolchain slot it
-authenticates; it routes nothing on a GPU. On a CUDA host, select CUDA and its
-matching toolchain. `gpu-run` leases a device, not a backend;
-record the backend in the build record. Never require a separate HIP run or
-discount CUDA or Metal evidence. Never set `GPU_LEASE_IDS` per job (it is a box
-inventory override).
+HIP, CUDA, Metal and CPU are equal nextpnr evidence. One `gpu-run` flock per
+physical GPU; a leased GPU must be the device that ran. Don't pin a vendor or
+host, and don't set `GPU_LEASE_IDS` per job. The full rule, including design
+identity, is [docs/ops/shared-gpus.md](../../docs/ops/shared-gpus.md).
 
 Apple II evidence note: the producer's statement that a CUDA seal is not HIP closure refers to backend-specific toolchain and artifact identity (or historical combined `BUILD_ID`), not route outcomes. The CUDA result was exploratory as seal evidence only and is not a recorded seal; HIP and CUDA route outcomes remain interchangeable. See the Apple II row in `docs/core-status.md` for the current seal boundary.
 

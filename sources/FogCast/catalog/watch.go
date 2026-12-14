@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/systems"
+	"github.com/fes-system/fes/sources/software/internal/systems"
 )
 
 // DefaultFolderWatchInterval is the host poll interval for SMB-backed

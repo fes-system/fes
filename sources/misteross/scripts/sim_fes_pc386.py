@@ -323,7 +323,7 @@ MACHINE_RTL = AT_RTL + (
 # port 0 and the disk's port 2 master (pc386_system.sv), at the sealed clock.
 SYSTEM_RTL = (*dict.fromkeys(CPU_RTL + MACHINE_RTL + AUDIO_RTL), COMMON / 'rtl/fes_computer_mailbox.v',
               COMMON / 'rtl/fes_computer_storage.v', CORE / 'rtl/pc386_floppy_media.sv',
-              CORE / 'rtl/pc386_rom.sv', CORE / 'rtl/pc386_disk.sv',
+              CORE / 'rtl/pc386_rom.sv', CORE / 'rtl/pc386_read_cache.sv', CORE / 'rtl/pc386_disk.sv',
               CORE / 'rtl/pc386_snapshot.sv', CORE / 'rtl/pc386_status.sv',
               CORE / 'rtl/pc386_native_pcm.sv', CORE / 'rtl/pc386_system.sv')
 # I/O completion, request clock to done clock: each device cycle's class time
@@ -1599,7 +1599,8 @@ def system_testbench(args) -> Path:
     from scripts import pc386_quartus as producer
     images = firmware.images(args.download, args.jobs)
     rom = firmware.write_rom_hex(images)
-    parameters = {**producer.guest_rates(producer.SYSTEM_CLOCK_HZ), 'ROM_HEX': f'"{rom}"'}
+    # The bench checks the status ring, so it builds with it on.
+    parameters = {**producer.guest_rates(producer.SYSTEM_CLOCK_HZ), 'ROM_HEX': f'"{rom}"', 'STATUS_RING': "1'b1"}
     # The OPL2 import declares a timescale and the CPU and KF imports do not.
     return verilate(args.verilator, 'system', 'pc386_system', SYSTEM_RTL, CORE / 'sim/system_tb.cpp', [],
                     args.jobs, parameters, flags=('-Wno-TIMESCALEMOD', str(CORE / 'sim/system_probe.vlt')))

@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/menudisplay"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/menudisplay"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 type startupReads struct {
@@ -404,7 +404,7 @@ func TestStartupFocusedNonColecoWaitsForDelayedPackage(t *testing.T) {
 	app, _ := kitDisplayApp(t, server)
 	app.SetMenuDisplay(&gfx.MenuDisplay{})
 	session := kitDisplaySession()
-	session.CorePackage.ActiveInterfaces = []hostclient.SessionCoreInterface{{ID: "fes.keyboard", Major: 1}, {ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.video.session-display", Major: 1}}
+	session.CorePackage.ActiveInterfaces = []hostclient.SessionCoreInterface{{ID: "fes.keyboard", Major: 1}, {ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.video.session-display", Major: 1}, zx81TapeSessionInterface()}
 	observed := startupObserved(session, true, "launcher")
 	reader := &startupReads{values: []menudisplay.StartupStatus{observed, observed}}
 	app.mu.Lock()

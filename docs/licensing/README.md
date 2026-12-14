@@ -30,7 +30,7 @@ against `main` `c160aebc`. [Gaps](#gaps) lists what is not yet compliant.
 
 ## Third-party code in FPGA cores
 
-These are compiled into RBF bitstreams and sealed `.fcore` packages.
+These are compiled into RBF bitstreams and sealed `.fcore` packages unless marked simulation-only.
 
 | Path | Component | Licence | Upstream | Used by |
 | --- | --- | --- | --- | --- |
@@ -39,10 +39,12 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages.
 | `sources/misteross/cores/fes-common/rtl/cpu6502` | verilog-6502 (Arlet Ottens) | Permissive, notice must be kept | [Arlet/verilog-6502](https://github.com/Arlet/verilog-6502) `e930327f` | Apple II, C64 |
 | `sources/misteross/cores/fes-common/rtl/t80pa.v` | T80pa wrapper (Sorgelig) | MIT (SPDX header) | MiSTer T80 | Coleco, SMS |
 | `sources/misteross/cores/fes-zx81/rtl/t80` | T80 VHDL (Daniel Wallner, Sorgelig) | BSD-style; synthesized forms must reproduce the notice | MiSTer-devel/ZX81_MiSTer `9b24af6d` | retained, not compiled by any producer |
-| `sources/misteross/cores/fes-common/vendor/kf8253` | KF8253 PIT | MIT | [spark2k06/PCXT_MiSTer](https://github.com/spark2k06/PCXT_MiSTer) `af4f8a98` | PC/XT, pc386 |
+| `sources/misteross/cores/fes-common/vendor/kf8253` | KF8253 PIT | MIT | [spark2k06/PCXT_MiSTer](https://github.com/spark2k06/PCXT_MiSTer) `af4f8a98` | PC/XT, pc386, PC286 speaker simulation |
 | `sources/misteross/cores/fes-common/vendor/kf8259` | KF8259 PIC | MIT | same | PC/XT, pc386 |
 | `sources/misteross/cores/fes-pcxt/vendor/kf8255` | KF8255 PPI | MIT | same | PC/XT |
 | `sources/misteross/cores/fes-pcxt/vendor/mcl86` | MCL86 8088 (Ted Fried) | MIT files; GPL-3.0 for the unmarked microcode image | same, `rtl/8088` | PC/XT |
+| `sources/misteross/cores/fes-pc286/vendor/spk286` | SPK286 80286 (Aitor Gómez García) | MIT | [aitorgomez-net/SPK286](https://github.com/aitorgomez-net/SPK286/tree/f1e40898645e256c220468b4a813c0b1fd302d74) `f1e40898` | PC286 simulation only |
+| `sources/misteross/cores/fes-pc286/sim/reference` | SingleStepTests/80286 hardware trace subset (Daniel Balsom) | MIT | [SingleStepTests/80286](https://github.com/SingleStepTests/80286/tree/9f14df00aa67b14ac8f4d3b8e078fa558729ea06) `9f14df00` | PC286 simulation only |
 | `sources/misteross/cores/fes-pc386/vendor/nuked-opl3` | Nuked-OPL3 (reference model) | LGPL-2.1-or-later | [nukeykt/Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3) `765ec962` | pc386 simulation only |
 | `sources/misteross/cores/fes-pc386/vendor/opl2_fpga` | opl2_fpga (Greg Taylor) | LGPL-3.0-or-later | [gtaylormb/opl2_fpga_MiSTer](https://github.com/gtaylormb/opl2_fpga_MiSTer) `451e5b0b` | pc386 |
 | `sources/misteross/cores/fes-c64/rtl/c64_sid.COPYING` (and the SID files beside it) | reSID-derived SID model and tables (Dag Lem) | GPL-2.0-or-later | reSID | C64 |
@@ -94,12 +96,39 @@ package that is compliant.
    cutover ([ADR 0005](../adr/0005-new-org-fresh-repositories.md)). Notices must
    point at the public `fes-system` repository, and sealed packages that already
    name the old URL need resealing or a durable mirror.
-3. **No Buildroot legal-info.** The Linux images ship GPL packages (kernel,
-   BusyBox, BlueZ, util-linux, ntfs-3g) without licence texts or a source
-   offer. Add `make legal-info` to the image build and publish its sources
-   archive beside each image release.
-4. **No kit-software notices.** Bundles ship Go and C++ binaries with no
-   third-party licence file. Generate one from `go.mod` and `third_party/` at
-   bundle build time.
+3. **Linux image sources.** Each DE10 image build packs
+   `linux-sources.tar`: Buildroot `legal-info` (licence texts, exact
+   sources and patches, and a package manifest) for the image packages and
+   the toolchain (gcc, glibc, binutils, kernel headers), the `fes_window`
+   module source, and a `SOURCE.md` naming the MiSTer kernel commit and
+   defconfig behind the prebuilt kernel and Bluetooth modules, and the
+   upstream U-Boot the boot media modify. `make release` places it beside each
+   sealed DE10 release ([appliance releases](../appliance-releases.md)). Still
+   open: the archive is not published
+   ([#79](https://github.com/fes-system/fes/issues/79)); the shipped kernel,
+   modules and U-Boot are MiSTer's prebuilt binaries, so their source is named
+   by commit rather than proven
+   ([#78](https://github.com/fes-system/fes/issues/78)); and DE25 images have
+   no archive yet ([#80](https://github.com/fes-system/fes/issues/80)).
+4. **Kit-software notices.** Every bundle ships
+   `share/licenses/THIRD_PARTY_NOTICES.txt`, copied from
+   `sources/FogCast/licenses/kit-software-notices.txt`. That file lists every Go
+   module the kit binaries link on DE10 and DE25 with its licence files, the Go
+   standard library, the Go fonts' licence (nested in `golang.org/x/image`),
+   toml11 (compiled into `mister-runtime`), the GNU C Library 2.32 statically
+   linked into `pc386-native-capture-reader` (texts copied verbatim from the
+   Buildroot glibc source into `sources/FogCast/licenses/glibc-2.32`), and the
+   third-party data embedded in the Go binaries (SDL GameControllerDB and the
+   aritm and character-display ZX81 tapes). The GPL-3.0 aritm tape's complete
+   source, `aritm-zx81.bas`, follows its licence in the notice, with its
+   upstream commit and the ZXText2P command that builds `aritm.p`. Regenerate
+   it with `go run ./cmd/kit-software-notices` from `sources/FogCast`; a FogCast test
+   fails while it is stale, and the update packer refuses a payload whose copy
+   differs. Image assembly from an artifact set ships the checkout's notice only
+   when the set carries the same notice or comes from the same FogCast revision
+   ([image artifacts](../image-artifacts.md)). First-party code and data
+   (`fes_window.ko`, FES's own tapes and seeds) are not third-party. Still
+   open: the static capture reader needs an LGPL-2.1 §6 relink or source
+   provision for glibc.
 5. **EmuTOS source offer.** GPL-2.0 §3 needs `emutos-src-1.4.tar.gz` offered
    from the release page ([#1356](https://github.com/DeanoC/fes/issues/1356)).

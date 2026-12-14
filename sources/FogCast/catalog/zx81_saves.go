@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // ZX81Save is one BASIC program captured from SAVE and kept for the cassette picker.

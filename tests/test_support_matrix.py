@@ -609,11 +609,15 @@ class SupportMatrixTests(unittest.TestCase):
                           check(root, 'fes.atari-st', 'sealed', {'sha256': sha, 'evidence': str(root / 'smoke.json')})[0])
             self.assertIn('unreadable', run('{', name='bad.json')[0])
             for key, value in (('core_id', 'fes.zx81'), ('package_sha256', 'cd' * 32),
-                               ('kit_serial', 'TRWU8CBL'), ('verdict', 'FAIL')):
+                               ('kit_serial', 'TRWU8XXX'), ('verdict', 'FAIL')):
                 with self.subTest(key=key):
                     errors = run({**good, key: value})
                     self.assertEqual(1, len(errors), errors)
                     self.assertIn(f'has {key} {value!r}', errors[0])
+            # Either DE25 kit's receipt counts; one with no kit does not.
+            self.assertEqual([], run({**good, 'kit_serial': 'TRWU8CBL'}))
+            missing = {key: value for key, value in good.items() if key != 'kit_serial'}
+            self.assertIn('has kit_serial None', run(missing)[0])
 
     def test_de25_pcxt_is_kit_accepted_on_its_sealed_package(self):
         data = SUPPORT_MATRIX.load_json(ROOT)

@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/internal/hostapi"
 )
 
 // Only the fixture owns this listener. The service and HTTP handlers are the

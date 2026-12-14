@@ -3,7 +3,7 @@ package zx81keys
 import (
 	"testing"
 
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func TestMatrixClearsJAndQuote(t *testing.T) {

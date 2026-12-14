@@ -15,8 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/dmaops"
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/dmaops"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
 )
 
 // Register offsets follow Altera's MIT-0 socfpga_sdmmc_reg.h, commit

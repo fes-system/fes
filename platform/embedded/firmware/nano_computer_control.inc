@@ -25,6 +25,9 @@ static int fes_nano_computer_control(uint32_t fid, uint64_t operation,
     unsigned context = bridge && (operation == FES_EMBEDDED_BRIDGE_CONTEXT_PART0 || operation == FES_EMBEDDED_BRIDGE_CONTEXT_PART1);
     unsigned close = bridge && operation == (FES_EMBEDDED_BRIDGE_CLOSE | FES_EMBEDDED_BRIDGE_REQUEST_HELD);
     unsigned control = bridge && operation == FES_EMBEDDED_BRIDGE_CONTROL;
+#if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
+    if (fid == FES_EMBEDDED_SD_CALL && cookie == FES_EMBEDDED_SD_COOKIE) return 0;
+#endif
     if (fes_nano_computer_phase == 2 && !control) {
         unsigned rearm = bridge && operation == FES_EMBEDDED_BRIDGE_REARM_CONFIGURATION;
 #if defined(FES_NANO_COMPUTER_STORAGE_RETURN) && FES_NANO_COMPUTER_STORAGE_RETURN
@@ -101,7 +104,7 @@ static int fes_nano_computer_control(uint32_t fid, uint64_t operation,
     if (!result[0]) {
         int endpoint;
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
-        if(p->abi==FES_NANO_PROGRAM_SPECTRUM48_ABI)
+        if(fes_nano_program_is_upload_shell_abi(p->abi))
             endpoint=fes_nano_platform_spectrum48_ready(c,owner,result[3]);
         else
 #endif
@@ -118,7 +121,7 @@ static int fes_nano_computer_control(uint32_t fid, uint64_t operation,
         p->active=0;
 #if defined(FES_NANO_COLD_ROM) && FES_NANO_COLD_ROM
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
-        if(p->abi!=FES_NANO_PROGRAM_SPECTRUM48_ABI)
+        if(!fes_nano_program_is_upload_shell_abi(p->abi))
 #endif
             fes_nano_platform_computer_rom_report();
 #endif

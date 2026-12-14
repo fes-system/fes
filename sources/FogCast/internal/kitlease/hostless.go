@@ -1,6 +1,6 @@
 package kitlease
 
-import contract "github.com/DeanoC/FogCast/kitlease"
+import contract "github.com/fes-system/fes/sources/software/kitlease"
 
 // Keep these aliases for target-manager-local call sites while the public
 // contract package owns the wire constants and predicates.

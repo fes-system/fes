@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/mister-packages/internal/emitcpp"
-	"github.com/DeanoC/mister-packages/internal/emitgo"
-	"github.com/DeanoC/mister-packages/internal/emitverilog"
-	"github.com/DeanoC/mister-packages/internal/pack"
+	"github.com/fes-system/fes/sources/contracts/internal/emitcpp"
+	"github.com/fes-system/fes/sources/contracts/internal/emitgo"
+	"github.com/fes-system/fes/sources/contracts/internal/emitverilog"
+	"github.com/fes-system/fes/sources/contracts/internal/pack"
 )
 
 func TestApplicationEmitsAlongsideLegacyABIs(t *testing.T) {

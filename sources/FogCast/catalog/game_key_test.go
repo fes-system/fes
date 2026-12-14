@@ -1,0 +1,124 @@
+package catalog_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/protocol"
+)
+
+func TestGameKeyFoldsTitleAcrossSystems(t *testing.T) {
+	for _, tc := range []struct{ left, right string }{
+		{"Elite", "ELITE (1985)(Firebird)"},
+		{"Legend of Zelda, The", "The Legend of Zelda"},
+		{"Pokémon Red", "Pokemon Red [!]"},
+		{"Bomb Jack", "Bomb-Jack"},
+		{"Sonic the Hedgehog (USA, Europe) (Rev 1)", "sonic  the hedgehog"},
+	} {
+		left, right := catalog.GameKey(tc.left), catalog.GameKey(tc.right)
+		if left == "" || left != right {
+			t.Fatalf("GameKey(%q) = %q, GameKey(%q) = %q", tc.left, left, tc.right, right)
+		}
+	}
+	if catalog.GameKey("Elite") == catalog.GameKey("Elite Dangerous") {
+		t.Fatal("different titles share a game key")
+	}
+	if got := catalog.GameKey("(Demo) [b]"); got != "" {
+		t.Fatalf("tag-only title key = %q", got)
+	}
+}
+
+func TestQueryGamesByGameGroupsAcrossSystems(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t)
+	snes, err := store.BeginRootScan(ctx, catalog.Root{ID: "snes-main", System: protocol.SystemSNES, Path: "/games/snes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustObserve(t, snes, candidate("snes-tetris-usa", "Tetris (USA)", "tetris-us.sfc", catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA), catalog.ChangeAdded)
+	mustObserve(t, snes, candidate("snes-tetris-japan", "Tetris (Japan)", "tetris-jp.sfc", catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA), catalog.ChangeAdded)
+	mustObserve(t, snes, candidate("snes-alpha", "Alpha", "alpha.sfc", catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA), catalog.ChangeAdded)
+	mustObserve(t, snes, candidate("snes-untitled-a", "(Demo)", "a.sfc", catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA), catalog.ChangeAdded)
+	mustObserve(t, snes, candidate("snes-untitled-b", "[b]", "b.sfc", catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA), catalog.ChangeAdded)
+	mustComplete(t, snes)
+	gb, err := store.BeginRootScan(ctx, catalog.Root{ID: "gb-main", System: protocol.SystemGameBoy, Path: "/games/gb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gbTetris := candidate("gb-tetris-world", "Tetris (World)", "tetris.gb", catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA)
+	gbTetris.System = protocol.SystemGameBoy
+	mustObserve(t, gb, gbTetris, catalog.ChangeAdded)
+	mustComplete(t, gb)
+
+	page, err := store.QueryGames(ctx, catalog.Query{ByGame: true, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Games) != 4 {
+		t.Fatalf("games = %+v", page.Games)
+	}
+	var tetris catalog.Game
+	for _, game := range page.Games {
+		if game.GameKey == "tetris" {
+			tetris = game
+		}
+	}
+	if tetris.ID == "" || tetris.VariantCount != 3 {
+		t.Fatalf("tetris row = %+v", tetris)
+	}
+
+	window, err := store.QueryWindow(ctx, catalog.WindowQuery{Query: catalog.Query{ByGame: true, Limit: 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if window.Total != 4 || len(window.Games) != 4 {
+		t.Fatalf("window = %d %+v", window.Total, window.Games)
+	}
+
+	releases, err := store.GameReleases(ctx, "tetris", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertGameIDs(t, releases, []string{"gb-tetris-world", "snes-tetris-usa"})
+	if releases[1].VariantCount != 2 {
+		t.Fatalf("snes release = %+v", releases[1])
+	}
+	japanFirst, err := store.GameReleases(ctx, "tetris", []string{"japan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertGameIDs(t, japanFirst, []string{"gb-tetris-world", "snes-tetris-japan"})
+}
+
+func TestQueryGamesByGameCursorPages(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t)
+	session, err := store.BeginRootScan(ctx, catalog.Root{ID: "snes-main", System: protocol.SystemSNES, Path: "/games/snes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"Alpha", "Bravo", "Charlie"} {
+		mustObserve(t, session, candidate("snes-"+title, title+" (USA)", title+".sfc", catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA), catalog.ChangeAdded)
+		mustObserve(t, session, candidate("snes-"+title+"-eu", title+" (Europe)", title+"-eu.sfc", catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA), catalog.ChangeAdded)
+	}
+	mustComplete(t, session)
+	seen := []string{}
+	cursor := ""
+	for range 4 {
+		page, err := store.QueryGames(ctx, catalog.Query{ByGame: true, Limit: 1, Cursor: cursor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, game := range page.Games {
+			seen = append(seen, game.GameKey)
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	if len(seen) != 3 || seen[0] != "alpha" || seen[1] != "bravo" || seen[2] != "charlie" {
+		t.Fatalf("paged keys = %v", seen)
+	}
+}

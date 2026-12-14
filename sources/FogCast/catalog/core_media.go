@@ -14,7 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
@@ -197,6 +197,10 @@ func (s *Store) importCoreMediaStream(ctx context.Context, size int64, body io.R
 		if _, err := tx.ExecContext(ctx, `INSERT INTO remote_cached_media(media_id) VALUES (?)`, media.MediaID); err != nil {
 			return CoreMedia{}, false, err
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO core_media_imports(media_id, imported_ns) VALUES (?, ?)
+  ON CONFLICT(media_id) DO UPDATE SET imported_ns = excluded.imported_ns`, media.MediaID, s.now().UnixNano()); err != nil {
+		return CoreMedia{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return CoreMedia{}, false, err

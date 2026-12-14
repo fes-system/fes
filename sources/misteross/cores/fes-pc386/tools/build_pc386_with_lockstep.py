@@ -26,10 +26,11 @@ def _build(root: Path, *, cache_root: Path | None, gpu_router: str | None,
     if seed is not None and (type(seed) is not int or not 1 <= seed <= 0x7fffffff):
         raise ValueError('Quartus seed must be an integer from 1 to 2147483647')
     runner = root / 'scripts/test_fes_i386_lockstep.py'
+    i486_runner = root / 'scripts/test_fes_i486_lockstep.py'
     sealer = root / 'cores/fes-pc386/tools/build_pc386_product.py'
     launcher = root / 'cores/fes-pc386/tools/pc386_run_lockstep.py'
     firmware = root / 'scripts/build_pc386_firmware.py'
-    for source in (runner, sealer, firmware, launcher):
+    for source in (runner, i486_runner, sealer, firmware, launcher):
         current = root
         parts = source.relative_to(root).parts
         for index, part in enumerate(parts):

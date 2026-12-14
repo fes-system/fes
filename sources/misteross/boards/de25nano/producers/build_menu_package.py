@@ -273,6 +273,10 @@ def create_build_record(root, repository, revision, identities, execution, captu
     return encode_build_record(with_identities(fields, root=root))
 
 
+# A Design Assistant count: plain, or grouped by thousands as Quartus prints 1,000 and more.
+COUNT = r'(\d{1,3}(?:,\d{3})+|\d+)'
+
+
 def unreviewed_rules(reviewed, rows):
     """How many failed rules no reviewed entry covers.
 
@@ -298,7 +302,10 @@ def timing_evidence(directory, *, async_review=None, audio_review=None, revision
     if len(declared) != 1:
         raise BuildError('missing or inconsistent DE25 signoff summary')
     failed, total = map(int, next(iter(declared)))
-    rows = re.findall(r'^; ([A-Z]+-\d+) - [^;]+; (Critical|High|Medium|Low|Info)\s*;\s*(\d+)\s*;\s*(\d+)\s*;', drc, re.M)
+    # Quartus groups a count of 1,000 or more with commas (TMC-20602: 4,673).
+    rows = [(rule, severity, violations.replace(',', ''), waived.replace(',', '')) for rule, severity, violations, waived in
+            re.findall(r'^; ([A-Z]+-\d+) - [^;]+; (Critical|High|Medium|Low|Info)\s*;\s*' + COUNT + r'\s*;\s*' + COUNT
+                       + r'\s*;', drc, re.M)]
     expected_total = 85 if revision == 'golden_top' else 88
     if total != expected_total or len(rows) != total or len({r[0] for r in rows}) != total or failed != sum(int(r[2]) > 0 for r in rows):
         raise BuildError('incomplete or inconsistent DE25 signoff rule inventory')
@@ -306,11 +313,12 @@ def timing_evidence(directory, *, async_review=None, audio_review=None, revision
         raise BuildError('missing PR partition-boundary signoff rules')
     details = {}
     for section in re.split(r'(?m)^Status:\s*', drc)[1:]:
-        match = re.search(r'^(PASS|FAIL)\s+Severity:\s*(Critical|High|Medium|Low|Info)\s+Number of violations:\s*(\d+)', section)
+        match = re.search(r'^(PASS|FAIL)\s+Severity:\s*(Critical|High|Medium|Low|Info)\s+Number of violations:\s*'
+                          + COUNT + r'(?![\d,])', section)
         rule = re.search(r'^; ([A-Z]+-\d+) - [^;]+;', section, re.M)
         if match is None or rule is None or rule[1] in details:
             raise BuildError('incomplete DE25 signoff rule detail')
-        details[rule[1]] = match.groups()
+        details[rule[1]] = (match[1], match[2], match[3].replace(',', ''))
     if len(details) != total or any(details.get(n) != ('FAIL' if int(v) else 'PASS', s, v) for n, s, v, _ in rows):
         raise BuildError('DE25 signoff summary differs from rule details')
     text = (reports / (revision + '.sta.summary')).read_text()

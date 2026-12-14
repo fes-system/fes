@@ -2,8 +2,8 @@ package tenfoot
 
 import (
 	"encoding/json"
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 	"io"
 	"net/http"
 	"net/http/httptest"

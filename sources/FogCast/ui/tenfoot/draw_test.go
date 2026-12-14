@@ -5,10 +5,10 @@ import (
 	"image/color"
 	"testing"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 func testDrawGrid() Grid {
@@ -57,7 +57,7 @@ func TestNonHeroRoomFooterShowsActionableStatusOnly(t *testing.T) {
 				tc.setup(&snap)
 			}
 			if got := renderRoomLabelSource(t, snap, "room-status"); got != tc.want {
-				t.Fatalf("non-hero footer status = %q, want %q", got, tc.want)
+				t.Fatalf("room footer status = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -85,8 +85,8 @@ func TestNoPanelRoomFooterStatusUsesDarkInk(t *testing.T) {
 		}
 		for _, call := range rec.Calls {
 			if call.Op == "DrawMask" && call.Mask == label.mask {
-				if call.Color != heroText {
-					t.Fatalf("no-panel footer status ink = %+v, want dark FES ink %+v", call.Color, heroText)
+				if call.Color != loungeText {
+					t.Fatalf("no-panel footer status ink = %+v, want dark FES ink %+v", call.Color, loungeText)
 				}
 				return
 			}
@@ -311,13 +311,13 @@ func TestLibraryDrawFrameUsesWarmFESBackground(t *testing.T) {
 	if len(rec.Calls) < 2 || rec.Calls[0].Op != "BeginFrame" || rec.Calls[1].Op != "Clear" {
 		t.Fatalf("ops %#v", rec.Ops())
 	}
-	if rec.Calls[1].Color != heroBackground {
+	if rec.Calls[1].Color != loungeBackground {
 		t.Fatalf("default Library clear %+v", rec.Calls[1].Color)
 	}
 	rec = gfx.NewRecorder()
 	snap.Theme = theme.Night() // Provisioned sofa-dim resolves to Night.
 	drawFrame(rec, snap, map[string]gpuTexture{}, map[string]gpuTexture{})
-	if rec.Calls[1].Color != heroBackground {
+	if rec.Calls[1].Color != loungeBackground {
 		t.Fatalf("provisioned Library clear %+v", rec.Calls[1].Color)
 	}
 	rec = gfx.NewRecorder()

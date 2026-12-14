@@ -58,6 +58,11 @@ public:
   return {ErrorCode::unsupported_interface,"authenticated retirement receipt unavailable","menu"};
  }
  virtual Error Publish(int,std::uint64_t,std::uint32_t,std::uint32_t)=0;
+ virtual Error RevokeGrant(int fd,bool* done) {
+  (void)fd;
+  if(done)*done=true;
+  return {};
+ }
  // Only the kernel's EAGAIN drain observation returns false without error.
  // Every call retains the same kernel allocation/epoch and performs no reset.
  virtual Error Reap(bool* done)=0;
@@ -80,21 +85,28 @@ public:
  Error CheckOwnerAbi(std::uint64_t deadline);
  Error Bind(const std::array<std::uint32_t,4>&,std::uint64_t deadline,
             MenuDisplay* session_control=nullptr);
+ // A MiSTer port's session display is driven through its shell's own
+ // registers, not the core's GP mailbox.
+ void SetMisterShellEndpoint(MenuDisplay& display) {mister_shell_endpoint_=&display;}
  Error BindSession(const CoreDescriptor&,std::uint64_t deadline) override;
  Error Activate(bool clear,bool blitter) override;
  bool FrameMapping() const override {return true;}
  bool FreshSlotsOnActivate() const override {return true;}
  Error Revoke() override;
+ Error StopExposure(std::uint64_t deadline) override;
  Error RetireInherited(const CoreDescriptor&,std::uint64_t) override;
  Error OwnerIdle(std::uint64_t,bool*) override;
  Error Share(int*) const override;
  Error Clean(std::uint8_t,const std::vector<MenuRect>&) const override;
  Error CleanBlit(std::uint32_t,std::uint32_t,const std::vector<MenuSpan>&) const override;
  Error ReadInfo(std::uint64_t,MenuDisplayInfo*) override;
+ Error PollScanout(std::uint64_t,MenuDisplayInfo*) override;
  Error Configure(std::uint64_t) override;
  Error Enable(std::uint64_t) override;
  Error Submit(std::uint8_t,std::uint32_t,std::uint64_t) override;
  Error Quiesce(std::uint64_t,const CoreDescriptor* =nullptr,MenuDisplayInfo* =nullptr) override;
+ Error SetPresenterSuppressed(bool,std::uint64_t) override;
+ Error SetScanoutCrop(bool,std::uint64_t) override;
  Error RunBlit(std::uint32_t,std::uint32_t,std::uint8_t,std::uint64_t) override;
  Error ReadBlit(std::uint64_t,MenuBlitState*) override;
 private:
@@ -119,6 +131,7 @@ private:
  std::array<std::uint32_t,4> expected_{};
  // Session GP control owns visibility; the kernel remains the sole publisher.
  MenuDisplay* session_endpoint_=nullptr;
+ MenuDisplay* mister_shell_endpoint_=nullptr;
  MenuDisplay* session_control_=nullptr;
  bool session_quiesced_=false;
  std::uint32_t sequence_base_=0;

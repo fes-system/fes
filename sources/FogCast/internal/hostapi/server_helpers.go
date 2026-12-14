@@ -11,11 +11,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/internal/meshcontent"
-	"github.com/DeanoC/FogCast/internal/metadata"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/internal/metadata"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func configuredSessionTarget(service Service, name string) bool {
@@ -156,6 +156,14 @@ func publicErrorMessage(code protocol.ErrorCode) string {
 		return "game source is unavailable"
 	case protocol.CodeCorePackageStoreUnavailable:
 		return "core package storage is unavailable"
+	case protocol.CodeHdmiPrShellStoreUnavailable:
+		return "persistent HDMI+PR shell storage is unavailable"
+	case protocol.CodeHdmiPrShellNotFound:
+		return "persistent HDMI+PR shell bundle was not found"
+	case protocol.CodeHdmiPrShellSelected:
+		return "persistent HDMI+PR shell bundle is currently selected"
+	case protocol.CodeHdmiPrShellInUse:
+		return "persistent HDMI+PR shell bundle is currently active"
 	case protocol.CodeTransferFailed:
 		return "content transfer failed"
 	case protocol.CodeKitLeaseDenied:
@@ -185,7 +193,7 @@ func publicGame(game catalog.Game) gameResult {
 		State: game.State, RootOnline: game.RootOnline, ContentPrepared: game.Content != nil,
 		Execution: fogcast.ExecutionFPGANative, Platform: game.System, Launchable: catalog.Launchable(game.System),
 		CanonicalTitle: canonical, Region: game.Region, Revision: game.Revision, DumpFlags: game.DumpFlags,
-		GroupKey: game.GroupKey, VariantCount: game.VariantCount, Genre: game.Genre, Year: game.Year,
+		GroupKey: game.GroupKey, GameKey: game.GameKey, VariantCount: game.VariantCount, Genre: game.Genre, Year: game.Year,
 	}
 	if result.VariantCount <= 0 {
 		result.VariantCount = 1
@@ -350,16 +358,18 @@ func writeSessionError(w http.ResponseWriter, err error) {
 	var apiErr *protocol.APIError
 	if errors.As(err, &apiErr) {
 		status := http.StatusInternalServerError
-		if apiErr.Code == protocol.CodeBusy || apiErr.Code == protocol.CodeKitLeaseBusy {
+		if apiErr.Code == protocol.CodeBusy || apiErr.Code == protocol.CodeKitLeaseBusy ||
+			apiErr.Code == protocol.CodeHdmiPrShellSelected || apiErr.Code == protocol.CodeHdmiPrShellInUse {
 			status = http.StatusConflict
 		}
-		if apiErr.Code == protocol.CodeUnavailable || apiErr.Code == protocol.CodeCorePackageStoreUnavailable {
+		if apiErr.Code == protocol.CodeUnavailable || apiErr.Code == protocol.CodeCorePackageStoreUnavailable ||
+			apiErr.Code == protocol.CodeHdmiPrShellStoreUnavailable {
 			status = http.StatusServiceUnavailable
 		}
 		if apiErr.Code == protocol.CodeKitLeaseDenied {
 			status = http.StatusForbidden
 		}
-		if apiErr.Code == protocol.CodeROMNotFound {
+		if apiErr.Code == protocol.CodeROMNotFound || apiErr.Code == protocol.CodeHdmiPrShellNotFound {
 			status = http.StatusNotFound
 		}
 		if apiErr.Code == protocol.CodeBadRequest || apiErr.Code == protocol.CodeUnsupportedSystem || apiErr.Code == protocol.CodeUnsupportedOperation {

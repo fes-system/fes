@@ -1078,6 +1078,180 @@ void BlockedSubmissionRetainsLeaseBeyondManagerLifetime() {
     }
     std::cout<<"blocked write/close returns by deadline, refuses replay, and retains the physical lease after manager destruction until actual retirement\n";
 }
+
+struct TwoTierFixture : Fixture {
+    mister_test::de25_pr::Endpoint endpoint;
+    De25StaticSelection selection;
+    std::uint32_t expected_hw_persona = 0;
+    TwoTierFixture(bool with_contract = true) {
+        using namespace mister_test::de25_pr;
+        if (with_contract) {
+            auto record = Get(paths.record);
+            assert(!record.empty() && record.back() == '}');
+            record.pop_back();
+            Put(paths.record, record + ",\"hdmi_pr_shell_contract\":\"de25-hdmi-pr-shell-v1\"}");
+        }
+        selection.control_build_id = kBuild;
+        ops.base_applied = [&] {
+            endpoint = Endpoint{};
+        };
+        ops.persona_applied = [&] {
+            endpoint.loaded_persona = expected_hw_persona ? expected_hw_persona : selection.persona_id;
+        };
+    }
+    void SetBase(const std::string& name, const std::string& bytes, Artifact* out) {
+        Put(root + "/" + name, bytes);
+        PosixArtifactOpener opener;
+        assert(OpenRBFArtifact(root + "/" + name, opener, out).ok());
+        assert(HashOpenedArtifact(*out, &selection.base_sha256).ok());
+        ops.expected_payload = bytes;
+    }
+    void SetPersona(const std::string& name, const std::string& bytes, std::uint32_t id, Artifact* out) {
+        Put(root + "/" + name, bytes);
+        PosixArtifactOpener opener;
+        assert(OpenRBFArtifact(root + "/" + name, opener, out).ok());
+        assert(HashOpenedArtifact(*out, &selection.persona_sha256).ok());
+        selection.persona_id = id;
+        ops.expected_persona_payload = bytes;
+    }
+};
+
+void TwoTierPersistentHdmiAndFullFpgaExceptions() {
+    using namespace mister::native::generated;
+    using namespace mister_test::de25_pr;
+    {
+        const auto persistent = De25ProgrammingOverlay(De25OverlayProfile::persistent_hdmi_pr_base);
+        const auto static_base = De25ProgrammingOverlay(De25OverlayProfile::static_expansion_base);
+        const auto scanout = De25ProgrammingOverlay(De25OverlayProfile::allocated_scanout);
+        assert(!persistent.empty() && persistent != static_base && persistent != scanout);
+    }
+    {
+        TwoTierFixture no_contract(false);
+        auto m = no_contract.Manager();
+        Artifact persona_idle;
+        no_contract.SetBase("shell.rbf", "rect83-shell-v1", &no_contract.artifact);
+        no_contract.SetPersona("idle.rbf", "persona-idle", 0xc001d001u, &persona_idle);
+        const auto r = m->ProgramTwoTierSlot(no_contract.artifact, persona_idle, no_contract.selection, no_contract.endpoint, 500);
+        assert(!r.error.ok() && !r.mutation_attempted && !m->Poisoned() && !no_contract.ops.created && !no_contract.ops.written);
+    }
+    {
+        TwoTierFixture f;
+        auto m = f.Manager();
+        Artifact shell_v1, shell_v2, p_idle, p_big, p_pc386, dreamcast;
+        f.SetBase("shell_v1.rbf", "rect83-hdmi-pr-shell-v1", &shell_v1);
+        f.SetPersona("p_idle.rbf", "persona-idle-667k", 0xc001d001u, &p_idle);
+        auto r = m->ProgramTwoTierSlot(shell_v1, p_idle, f.selection, f.endpoint, 500);
+        assert(r.error.ok() && r.mutation_attempted && !m->Poisoned());
+        auto st = m->TwoTierStatus();
+        assert(st.persistent_shell_active && st.persona_id == 0xc001d001u && st.hot_swap_count == 0);
+        assert(f.ops.written == 2 && f.endpoint.registers[FesDe25PrControlCompletedSeqOffset] == 2);
+
+        // Hold active HDMI scanout peer across multiple PR hot-swaps.
+        f.owner_operations.peers = 1;
+        const auto idles_before = f.owner_operations.idles;
+        struct SwapCase { const char* file; const char* bytes; std::uint32_t id; Artifact* art; } swaps[] = {
+            {"p_big.rbf", "persona-big-2801k", 0xc001d002u, &p_big},
+            {"p_pc386.rbf", "persona-pc386-sx", 0xc001d003u, &p_pc386},
+            {"p_idle_again.rbf", "persona-idle-667k", 0xc001d001u, &p_idle},
+        };
+        for (const auto& sw : swaps) {
+            const auto ev_start = f.ops.events.size();
+            f.SetPersona(sw.file, sw.bytes, sw.id, sw.art);
+            r = m->ProgramTwoTierSlot(shell_v1, *sw.art, f.selection, f.endpoint, 500);
+            assert(r.error.ok() && r.mutation_attempted && !m->Poisoned());
+            const std::vector<std::string> ev(f.ops.events.begin() + ev_start, f.ops.events.end());
+            const std::vector<std::string> expected{"remove:fes-runtime-persona", "create:fes-runtime-persona",
+                                                    "write:fes-runtime-persona", "close:fes-runtime-persona"};
+            assert(ev == expected);
+        }
+        st = m->TwoTierStatus();
+        assert(st.persistent_shell_active && st.persona_id == 0xc001d001u && st.hot_swap_count == 3);
+        assert(f.owner_operations.idles == idles_before);
+        assert(f.endpoint.registers[FesDe25PrControlPersonaIdOffset] == 0xc001d001u);
+        assert(f.endpoint.registers[FesDe25PrControlCompletedSeqOffset] == 8);
+
+        // Tier 1 -> Tier 2 (Dreamcast full-FPGA exception) refuses while peers active, succeeds on drain.
+        Put(f.root + "/dreamcast.rbf", "dreamcast-full-fpga");
+        PosixArtifactOpener opener;
+        assert(OpenRBFArtifact(f.root + "/dreamcast.rbf", opener, &dreamcast).ok());
+        f.ops.expected_payload = "dreamcast-full-fpga";
+        r = m->Program(dreamcast, ProgrammingProfile::de25_linux_dreamcast_v1, 500);
+        assert(!r.error.ok() && r.error.code == ErrorCode::busy && !r.mutation_attempted && !m->Poisoned());
+        assert(m->TwoTierStatus().persistent_shell_active);
+
+        f.owner_operations.peers = 0;
+        const auto dc_start = f.ops.events.size();
+        r = m->Program(dreamcast, ProgrammingProfile::de25_linux_dreamcast_v1, 500);
+        assert(r.error.ok() && r.mutation_attempted && !m->Poisoned());
+        assert(!m->TwoTierStatus().persistent_shell_active && m->TwoTierStatus().persona_id == 0);
+        const std::vector<std::string> dc_ev(f.ops.events.begin() + dc_start, f.ops.events.end());
+        assert(dc_ev == (std::vector<std::string>{"remove:fes-runtime-persona", "remove:fes-runtime",
+                                                  "create:fes-runtime", "write:fes-runtime", "close:fes-runtime"}));
+
+        // Tier 2 -> Tier 1 return refuses while Dreamcast peer is busy, then cold-reloads shell on drain.
+        f.owner_operations.peers = 1;
+        f.ops.expected_payload = "rect83-hdmi-pr-shell-v1";
+        assert(HashOpenedArtifact(shell_v1, &f.selection.base_sha256).ok());
+        f.SetPersona("p_big2.rbf", "persona-big-2801k", 0xc001d002u, &p_big);
+        r = m->ProgramTwoTierSlot(shell_v1, p_big, f.selection, f.endpoint, 500);
+        assert(!r.error.ok() && r.error.code == ErrorCode::busy && !r.mutation_attempted && !m->Poisoned());
+
+        f.owner_operations.peers = 0;
+        r = m->ProgramTwoTierSlot(shell_v1, p_big, f.selection, f.endpoint, 500);
+        assert(r.error.ok() && r.mutation_attempted && !m->Poisoned());
+        st = m->TwoTierStatus();
+        assert(st.persistent_shell_active && st.persona_id == 0xc001d002u && st.hot_swap_count == 0);
+        assert(f.endpoint.registers[FesDe25PrControlCompletedSeqOffset] == 2);
+
+        // Hot-swap on the restored shell works with active peer, and shell base upgrade requires idle drain.
+        f.owner_operations.peers = 1;
+        f.SetPersona("p_idle2.rbf", "persona-idle-667k", 0xc001d001u, &p_idle);
+        r = m->ProgramTwoTierSlot(shell_v1, p_idle, f.selection, f.endpoint, 500);
+        assert(r.error.ok() && m->TwoTierStatus().hot_swap_count == 1);
+
+        f.SetBase("shell_v2.rbf", "rect83-hdmi-pr-shell-v2", &shell_v2);
+        f.SetPersona("p_big3.rbf", "persona-big-2801k", 0xc001d002u, &p_big);
+        r = m->ProgramTwoTierSlot(shell_v2, p_big, f.selection, f.endpoint, 500);
+        assert(!r.error.ok() && r.error.code == ErrorCode::busy && !r.mutation_attempted && !m->Poisoned());
+        f.owner_operations.peers = 0;
+        r = m->ProgramTwoTierSlot(shell_v2, p_big, f.selection, f.endpoint, 500);
+        assert(r.error.ok() && !m->Poisoned());
+        st = m->TwoTierStatus();
+        assert(st.persistent_shell_active && st.base_sha256 == f.selection.base_sha256 && st.hot_swap_count == 0);
+    }
+    for (int fault : {0, 1}) {
+        TwoTierFixture f;
+        auto m = f.Manager();
+        Artifact shell, p_idle, p_big;
+        f.SetBase("shell.rbf", "rect83-shell", &shell);
+        f.SetPersona("idle.rbf", "idle-rbf", 0xc001d001u, &p_idle);
+        assert(m->ProgramTwoTierSlot(shell, p_idle, f.selection, f.endpoint, 500).error.ok());
+
+        f.owner_operations.peers = 1;
+        const auto freezes_before = f.endpoint.Commands(FesDe25PrControlCommandFreeze);
+        const auto resumes_before = f.endpoint.Commands(FesDe25PrControlCommandResume);
+        f.SetPersona("big.rbf", "big-rbf", 0xc001d002u, &p_big);
+        if (fault == 0) {
+            f.ops.unapplied = true;
+            f.ops.fault_name = "fes-runtime-persona";
+        } else {
+            f.expected_hw_persona = 0xdeadbeefu;
+        }
+        const auto r = m->ProgramTwoTierSlot(shell, p_big, f.selection, f.endpoint, 500);
+        assert(!r.error.ok() && r.mutation_attempted && m->Poisoned());
+        assert(f.endpoint.Commands(FesDe25PrControlCommandFreeze) == freezes_before + 1);
+        if (fault == 0) {
+            assert(f.endpoint.Commands(FesDe25PrControlCommandResume) == resumes_before);
+            assert(f.endpoint.registers[FesDe25PrControlStatusOffset] == kReadyFrozen);
+        } else {
+            assert(f.endpoint.Commands(FesDe25PrControlCommandResume) == resumes_before + 1);
+            assert(f.endpoint.registers[FesDe25PrControlStatusOffset] == (FesDe25PrControlStatusReady | FesDe25PrControlStatusFault));
+        }
+        const auto replay = m->ProgramTwoTierSlot(shell, p_idle, f.selection, f.endpoint, 500);
+        assert(!replay.error.ok() && !replay.mutation_attempted);
+    }
+    std::cout << "two-tier persistent HDMI+PR shell, live hot-swap, Dreamcast exception and fault containment pass\n";
+}
 }
 int main(int argc,char** argv) {
     if (argc==1) {
@@ -1088,14 +1262,16 @@ int main(int argc,char** argv) {
         auto profile=De25OverlayProfile::firmware_only;
         if(argc==3) {
             const std::string name=argv[1];
-            assert(name=="allocated" || name=="allocated-window" || name=="static-base" || name=="static-persona");
+            assert(name=="allocated" || name=="allocated-window" || name=="static-base" || name=="static-persona" || name=="persistent-hdmi-base");
             profile=name=="allocated"?De25OverlayProfile::allocated_scanout:
                 name=="allocated-window"?De25OverlayProfile::allocated_scanout_window:
-                name=="static-base"?De25OverlayProfile::static_expansion_base:De25OverlayProfile::static_expansion_persona;
+                name=="static-base"?De25OverlayProfile::static_expansion_base:
+                name=="persistent-hdmi-base"?De25OverlayProfile::persistent_hdmi_pr_base:
+                De25OverlayProfile::static_expansion_persona;
         }
         const auto v=De25ProgrammingOverlay(profile);std::ofstream f(argv[argc-1],std::ios::binary);
         f.write(reinterpret_cast<const char*>(v.data()),v.size());assert(f.good());return 0;
     }
-    RecoverVerifiedAllocatedConfigurationOnlyAfterKernelRetirement();InterruptedFirmwareSearchOverrideRecoversAfterOwnerRetirement();Positive();CleanRelease();ReleaseRefusals();AllocatedScanoutProfile();AllocatedWindowProfile();LostWindowMachineIsRefusedUntouched();StaticStartupProfiles();StaticProductionDispatchGate();StaticStartupAndFullReplacement();OwnedStaticMappingHasOneFullBaseLifetime();OwnedStaticMappingFaultsRetainAndRefuseReplay();OwnedStaticMappingRefusesBeforeOpenAndAfterPersonaChange();StaticRefusalsBeforeHardware();StaticColdIdentityFailures();StaticPersonaFailuresRetainBothImages();StaticCopyAndLookupRacesNeverSubmitWrongBytes();StaticReleaseChecksBothIdentitiesBeforeEffects();Uncertain();BeforeMutation();FirmwareSearchLifecycle();FirmwareFallbacks();ExistingFailure();OwnerIdlePreflightPrecedesRemoval();ProfilesAndLease();
+    RecoverVerifiedAllocatedConfigurationOnlyAfterKernelRetirement();InterruptedFirmwareSearchOverrideRecoversAfterOwnerRetirement();Positive();CleanRelease();ReleaseRefusals();AllocatedScanoutProfile();AllocatedWindowProfile();LostWindowMachineIsRefusedUntouched();StaticStartupProfiles();StaticProductionDispatchGate();StaticStartupAndFullReplacement();OwnedStaticMappingHasOneFullBaseLifetime();OwnedStaticMappingFaultsRetainAndRefuseReplay();OwnedStaticMappingRefusesBeforeOpenAndAfterPersonaChange();StaticRefusalsBeforeHardware();StaticColdIdentityFailures();StaticPersonaFailuresRetainBothImages();StaticCopyAndLookupRacesNeverSubmitWrongBytes();StaticReleaseChecksBothIdentitiesBeforeEffects();Uncertain();BeforeMutation();FirmwareSearchLifecycle();FirmwareFallbacks();ExistingFailure();OwnerIdlePreflightPrecedesRemoval();ProfilesAndLease();TwoTierPersistentHdmiAndFullFpgaExceptions();
     std::cout<<"de25_fpga_manager_test: passed\n";
 }

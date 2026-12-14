@@ -342,6 +342,10 @@ func (inspection Inspection) Clone() Inspection {
 		copy(interfaces, descriptor.Interfaces)
 		descriptor.Interfaces = interfaces
 	}
+	if descriptor.Source != nil {
+		source := *descriptor.Source
+		descriptor.Source = &source
+	}
 	inspection.Descriptor = descriptor
 	return inspection
 }

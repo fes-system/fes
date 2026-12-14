@@ -1,0 +1,316 @@
+package misterruntime
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/fes-system/fes/sources/software/protocol"
+)
+
+func TestHdmiPrShellClientAndRuntimeDispatch(t *testing.T) {
+	reply := func(ok bool, state string, shell map[string]any, errObj map[string]any) string {
+		env := map[string]any{
+			"protocol":          2,
+			"ok":                ok,
+			"state":             state,
+			"execution":         "none",
+			"system":            nil,
+			"core":              nil,
+			"error":             errObj,
+			"version":           "test",
+			"capabilities":      map[string]any{"programming_profiles": []any{}, "abis": []any{}, "active_interfaces": []any{}},
+			"active_package":    nil,
+			"runtime_instance":  "0123456789abcdef0123456789abcdef",
+			"generation":        nil,
+			"inspected_package": nil,
+			"hdmi_pr_shell":     shell,
+		}
+		raw, _ := json.Marshal(env)
+		return string(raw) + "\n"
+	}
+
+	socket := newSequenceSocketFixture(t, []string{
+		reply(true, "idle", map[string]any{"supported": true, "active": false, "personas": []string{}}, nil),
+		reply(true, "idle", map[string]any{"supported": true, "active": true, "scanout_active": true, "active_persona": "idle", "personas": []string{"idle", "zx81", "486sx"}}, nil),
+		reply(true, "idle", map[string]any{"supported": true, "active": true, "scanout_active": true, "window_open": true, "core_running": true, "active_persona": "486sx", "hot_swap_count": 1, "personas": []string{"idle", "zx81", "486sx"}}, nil),
+		reply(true, "idle", map[string]any{"supported": true, "active": true, "scanout_active": true, "active_persona": "idle", "hot_swap_count": 2, "personas": []string{"idle", "zx81", "486sx"}}, nil),
+		reply(true, "idle", map[string]any{"supported": true, "active": false, "personas": []string{}}, nil),
+	})
+	runtime := NewRuntime(NewClient(socket.path), "", 0, 0)
+
+	got, apiErr := runtime.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "status"})
+	if apiErr != nil || !got.Supported || got.Active {
+		t.Fatalf("status = (%+v, %v)", got, apiErr)
+	}
+	got, apiErr = runtime.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "start", BundlePath: "/tmp/pr-shell"})
+	if apiErr != nil || !got.Active || got.ActivePersona != "idle" {
+		t.Fatalf("start = (%+v, %v)", got, apiErr)
+	}
+	got, apiErr = runtime.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "switch", Persona: "486sx", RequiresHpsWindow: true})
+	if apiErr != nil || !got.WindowOpen || !got.CoreRunning || got.ActivePersona != "486sx" {
+		t.Fatalf("switch = (%+v, %v)", got, apiErr)
+	}
+	got, apiErr = runtime.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "stop_to_idle"})
+	if apiErr != nil || got.WindowOpen || got.ActivePersona != "idle" {
+		t.Fatalf("stop_to_idle = (%+v, %v)", got, apiErr)
+	}
+	got, apiErr = runtime.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "shutdown"})
+	if apiErr != nil || got.Active {
+		t.Fatalf("shutdown = (%+v, %v)", got, apiErr)
+	}
+
+	frames := socket.wait(t)
+	var cmd0, cmd1, cmd2, cmd3, cmd4 map[string]any
+	_ = json.Unmarshal([]byte(frames[0]), &cmd0)
+	_ = json.Unmarshal([]byte(frames[1]), &cmd1)
+	_ = json.Unmarshal([]byte(frames[2]), &cmd2)
+	_ = json.Unmarshal([]byte(frames[3]), &cmd3)
+	_ = json.Unmarshal([]byte(frames[4]), &cmd4)
+	if cmd0["operation"] != "hdmi_pr_shell_status" || len(cmd0) != 2 {
+		t.Fatalf("unexpected status frame: %#v", cmd0)
+	}
+	if cmd1["operation"] != "hdmi_pr_shell_start" || cmd1["bundle_path"] != "/tmp/pr-shell" {
+		t.Fatalf("unexpected start frame: %#v", cmd1)
+	}
+	if cmd2["operation"] != "hdmi_pr_shell_switch" || cmd2["persona"] != "486sx" || cmd2["requires_hps_window"] != true {
+		t.Fatalf("unexpected switch frame: %#v", cmd2)
+	}
+	if cmd3["operation"] != "hdmi_pr_shell_stop_to_idle" || cmd4["operation"] != "hdmi_pr_shell_shutdown" {
+		t.Fatalf("unexpected frames: %#v %#v", cmd3, cmd4)
+	}
+}
+
+func TestHdmiPrShellPackageIDAndMetadata(t *testing.T) {
+	pkgID := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	keyID := "0123456789abcdef"
+	reply := func(shell map[string]any) string {
+		env := map[string]any{
+			"protocol":          2,
+			"ok":                true,
+			"state":             "idle",
+			"execution":         "none",
+			"system":            nil,
+			"core":              nil,
+			"error":             nil,
+			"version":           "test",
+			"capabilities":      map[string]any{"programming_profiles": []any{}, "abis": []any{}, "active_interfaces": []any{}},
+			"active_package":    nil,
+			"runtime_instance":  "0123456789abcdef0123456789abcdef",
+			"generation":        nil,
+			"inspected_package": nil,
+			"hdmi_pr_shell":     shell,
+		}
+		raw, _ := json.Marshal(env)
+		return string(raw) + "\n"
+	}
+
+	socket := newSequenceSocketFixture(t, []string{
+		reply(map[string]any{
+			"supported":        true,
+			"active":           true,
+			"scanout_active":   true,
+			"active_persona":   "idle",
+			"personas":         []string{"idle", "zx81"},
+			"package_id":       pkgID,
+			"signature_key_id": keyID,
+		}),
+	})
+	runtime := NewRuntime(NewClient(socket.path), "", 0, 0)
+
+	if _, apiErr := runtime.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{Action: "start"}); apiErr == nil {
+		t.Fatal("expected start without bundle_path or package_id to fail at runtime client")
+	}
+
+	got, apiErr := runtime.HdmiPrShell(context.Background(), protocol.HdmiPrShellRequest{
+		Action:    "start",
+		PackageID: pkgID,
+	})
+	if apiErr != nil || got.PackageID != pkgID || got.SignatureKeyID != keyID {
+		t.Fatalf("start by package_id = (%+v, %v)", got, apiErr)
+	}
+
+	frames := socket.wait(t)
+	var cmd map[string]any
+	_ = json.Unmarshal([]byte(frames[0]), &cmd)
+	if cmd["operation"] != "hdmi_pr_shell_start" || cmd["package_id"] != pkgID {
+		t.Fatalf("unexpected start frame: %#v", cmd)
+	}
+	if _, hasPath := cmd["bundle_path"]; hasPath {
+		t.Fatalf("expected omitted bundle_path, got %#v", cmd)
+	}
+}
+
+func TestHdmiPrShellActivePersonaValidationAndReconcile(t *testing.T) {
+	pkgID := "aa8596db9a84341633b856f00e5119dc9ec93016f908e90304db4bb50a599ed5"
+	zeros64 := "0000000000000000000000000000000000000000000000000000000000000000"
+	zeros40 := "0000000000000000000000000000000000000000"
+	buildResponse := func(persona, coreID, system string, abiMajor, abiMinor uint16, abiID, buildID string, ifaces []map[string]any, units []map[string]any) map[string]any {
+		capsIfaces := make([]map[string]any, len(ifaces))
+		for i, item := range ifaces {
+			capsIfaces[i] = map[string]any{"id": item["id"], "major": item["major"], "minor": item["minor"]}
+		}
+		abiList := []map[string]any{{
+			"id":         abiID,
+			"major":      abiMajor,
+			"minor":      abiMinor,
+			"interfaces": capsIfaces,
+		}}
+		if abiID == "fes.computer" && abiMinor == 0 {
+			abiList[0]["minor"] = 1
+		}
+		caps := map[string]any{
+			"programming_profiles": []string{"de25-hdmi-pr-shell-v1"},
+			"abis":                 abiList,
+			"active_interfaces":    capsIfaces,
+		}
+		if units != nil {
+			caps["media_units"] = units
+		}
+		return map[string]any{
+			"protocol":         2,
+			"ok":               true,
+			"state":            "running_development",
+			"execution":        "development",
+			"system":           nil,
+			"core":             coreID,
+			"error":            nil,
+			"version":          "test",
+			"runtime_instance": "0123456789abcdef0123456789abcdef",
+			"generation":       1,
+			"capabilities":     caps,
+			"active_package": map[string]any{
+				"package_id":       pkgID,
+				"persistence_mode": "volatile",
+				"descriptor": map[string]any{
+					"format": 2,
+					"core": map[string]any{
+						"id":          coreID,
+						"name":        persona,
+						"description": "",
+						"version":     "0.1.0",
+						"system":      system,
+					},
+					"target": map[string]any{
+						"platform":            "de25_nano",
+						"device":              "A5EB013BB23BE4SCS",
+						"programming_profile": "de25-hdmi-pr-shell-v1",
+					},
+					"payload": map[string]any{"file": "core.rbf", "size": 1024, "sha256": zeros64},
+					"abi":     map[string]any{"id": abiID, "major": abiMajor, "minor": abiMinor},
+					"interfaces": ifaces,
+					"build": map[string]any{
+						"id":            buildID,
+						"repository":    "https://github.com/fes-system/fes",
+						"revision":      zeros40,
+						"recipe_sha256": zeros64,
+						"toolchain":     "de25-hdmi-pr-shell-v1",
+					},
+				},
+				"observed": map[string]any{
+					"abi":      map[string]any{"id": abiID, "major": abiMajor, "minor": abiMinor},
+					"build_id": buildID,
+				},
+			},
+			"inspected_package": nil,
+		}
+	}
+
+	req := func(v map[string]any) []byte {
+		b, _ := json.Marshal(v)
+		return b
+	}
+
+	zx81Ifaces := []map[string]any{
+		{"id": "fes.audio.pcm-s16-stereo-48k", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.keyboard.hid", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.media.zx81-tape", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.video.fixed-720p60", "major": 1, "minor": 0, "required": true},
+	}
+	zx81Units := []map[string]any{{
+		"unit":        0,
+		"interface":   map[string]any{"id": "fes.media.zx81-tape", "major": 1, "minor": 0},
+		"min_bytes":   1,
+		"max_bytes":   16384,
+		"chunk_bytes": 512,
+		"state":       "empty",
+	}}
+	pcIfaces := []map[string]any{
+		{"id": "fes.fabric.de25-ata-paged", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.fabric.de25-hps-window", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.keyboard.events", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.media.ata-disk", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.media.pc-floppy", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.memory.hps-ddr", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.mouse.relative", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.pc386.machine", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.persistence.words", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.rtc.wall-clock", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.video.fixed-720p60", "major": 1, "minor": 0, "required": true},
+	}
+	pcUnits := []map[string]any{
+		{"unit": 0, "interface": map[string]any{"id": "fes.media.ata-disk", "major": 1, "minor": 0}, "min_bytes": 1048576, "max_bytes": int64(2147483648), "chunk_bytes": 65536, "state": "empty", "saveable": false},
+		{"unit": 1, "interface": map[string]any{"id": "fes.media.pc-floppy", "major": 1, "minor": 0}, "min_bytes": 163840, "max_bytes": 2949120, "chunk_bytes": 512, "state": "empty", "saveable": false},
+		{"unit": 2, "interface": map[string]any{"id": "fes.media.pc-floppy", "major": 1, "minor": 0}, "min_bytes": 163840, "max_bytes": 2949120, "chunk_bytes": 512, "state": "empty", "saveable": false},
+	}
+	pongIfaces := []map[string]any{
+		{"id": "fes.gamepad", "major": 1, "minor": 0, "required": true},
+		{"id": "fes.video.fixed-720p60", "major": 1, "minor": 0, "required": true},
+	}
+
+	cases := []struct {
+		name   string
+		coreID string
+		env    map[string]any
+		shell  bool
+	}{
+		{"zx81", "fes.zx81", buildResponse("zx81", "fes.zx81", "zx81", 1, 0, "fes.computer", "000000000000000000000000c0030002", zx81Ifaces, zx81Units), true},
+		{"486sx", "fes.pc386", buildResponse("486sx", "fes.pc386", "pc386", 1, 1, "fes.computer", "000000000000000000000000c0030003", pcIfaces, pcUnits), false},
+		{"pong", "fes.pong", buildResponse("pong", "fes.pong", "pong", 1, 0, "fes.simple-game", "000000000000000000000000c0030004", pongIfaces, nil), false},
+		{"riscv", "fes.riscv", buildResponse("riscv", "fes.riscv", "riscv", 1, 0, "fes.application", "000000000000000000000000c0030005", pongIfaces, nil), false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			withShell := make(map[string]any, len(tc.env)+1)
+			for k, v := range tc.env {
+				withShell[k] = v
+			}
+			withShell["hdmi_pr_shell"] = map[string]any{
+				"supported":         true,
+				"active":            true,
+				"scanout_active":    true,
+				"core_running":      true,
+				"active_persona":    tc.name,
+				"active_core_id":    tc.coreID,
+				"package_id":        pkgID,
+				"personas":          []string{"idle", "zx81", "486sx", "pong", "riscv"},
+			}
+			if _, shell, err := decodeHdmiPrShellResponse(req(withShell)); err != nil || !shell.CoreRunning {
+				t.Fatalf("decodeHdmiPrShellResponse failed: err=%v shell=%+v", err, shell)
+			}
+			decoded, err := decodeProtocol2Response(req(tc.env))
+			if err != nil {
+				t.Fatalf("decodeProtocol2Response failed: %v", err)
+			}
+			rt := NewRuntime(nil, "", 0, 0)
+			st := rt.reconcileActiveCore(decoded, false)
+			if st.State != protocol.StateActive || st.CorePackage == nil || st.CorePackage.CoreID != tc.coreID || st.RuntimeInput == nil {
+				t.Fatalf("reconcileActiveCore = %+v", st)
+			}
+		})
+	}
+
+	// Negative cases: wrong platform or missing observed ABI must be rejected.
+	badPlatform := buildResponse("pong", "fes.pong", "pong", 1, 0, "fes.simple-game", "000000000000000000000000c0030004", pongIfaces, nil)
+	badPkg := badPlatform["active_package"].(map[string]any)
+	badPkg["descriptor"].(map[string]any)["target"] = map[string]any{"platform": "de10_nano", "device": "5CSEBA6U23I7", "programming_profile": "de25-hdmi-pr-shell-v1"}
+	if _, err := decodeProtocol2Response(req(badPlatform)); err == nil {
+		t.Fatal("expected de10_nano target to be rejected for de25-hdmi-pr-shell-v1")
+	}
+	badObs := buildResponse("pong", "fes.pong", "pong", 1, 0, "fes.simple-game", "000000000000000000000000c0030004", pongIfaces, nil)
+	badObs["active_package"].(map[string]any)["observed"] = map[string]any{}
+	if _, err := decodeProtocol2Response(req(badObs)); err == nil {
+		t.Fatal("expected missing observed ABI to be rejected for de25-hdmi-pr-shell-v1")
+	}
+}

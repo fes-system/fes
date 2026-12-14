@@ -14,7 +14,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 const MaxFactoryVideoIndexSize = 64 * 1024

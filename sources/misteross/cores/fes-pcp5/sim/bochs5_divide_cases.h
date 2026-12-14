@@ -110,6 +110,9 @@ void div_case(Oracle &ref,Memory &bus,const DivideCase &x,DivCounts &c) {
             }
         }
     }
+    // What the program left in memory, then DDR after a flush, before Bochs
+    // runs past the point the RTL stopped at.
+    m.memory_matches(__func__,bus.ram.data(),Example{});
     auto before=ref.get_state(); m.state(before,flags);
     if (x.bad_source) {
         check(m.cpu.stop_reason==3 && !entered && !divided && before.eip==ip && m.written.empty(),
@@ -230,6 +233,7 @@ void protected_divide(Oracle &ref,Memory &bus,bool sign,uint32_t low,uint32_t hi
     }
     check(!short_segment && m.cpu.stop_reason==1 && m.cpu.pc==next && fault==entered && page_fault==paged && (!paged || m.reg(REG_ECX)==operand) && retired && !m.acked && !bus.acks,
           "protected DIV did not reach its HLT sentinel");
+    m.memory_matches(__func__,bus.ram.data(),Example{});   // what the program left in memory, before and after a flush
 }
 
 void divide_suite(Oracle &ref,Memory &mem) {

@@ -2,15 +2,15 @@ package input
 
 import (
 	"context"
-	"github.com/DeanoC/FogCast/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
 	"net"
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/bridge"
-	"github.com/DeanoC/FogCast/internal/zx81keys"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/bridge"
+	"github.com/fes-system/fes/sources/software/internal/zx81keys"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func newLocalMatrixFeed(t *testing.T, core string) (net.Conn, <-chan uint64) {
@@ -26,7 +26,7 @@ func newLocalMatrixFeed(t *testing.T, core string) (net.Conn, <-chan uint64) {
 	controller.ports = sink
 	controller.keyboard = keys
 	controller.ObserveCore(func(context.Context) (CoreObservation, error) {
-		return CoreObservation{Active: true, Keyboard: true, CoreID: core}, nil
+		return CoreObservation{Active: true, Keyboard: true, CoreID: core, Matrix: testMatrix(core)}, nil
 	})
 	path := localSocketPath(t, "matrix.sock")
 	ctx, cancel := context.WithCancel(context.Background())

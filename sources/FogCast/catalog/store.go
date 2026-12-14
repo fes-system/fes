@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 	_ "modernc.org/sqlite"
 )
 
@@ -48,6 +48,15 @@ type Store struct {
 	scanLeaseDirectoryErr  error
 	scanLeaseDirectoryOnce sync.Once
 	memoryScanLease        chan struct{}
+	// clock is time.Now unless a test sets it.
+	clock func() time.Time
+}
+
+func (s *Store) now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
 }
 
 const maxCatalogOpenConnections = 4
@@ -365,6 +374,7 @@ func (x *ScanSession) Observe(ctx context.Context, candidate Candidate) (Change,
 	var change Change
 	dump := ParseDump(candidate.Title)
 	groupKey := GroupKey(candidate.System, dump.CanonicalTitle)
+	gameKey := storedGameKey(candidate.ID, dump.CanonicalTitle)
 	aliases := SeededSearchAliases(dump.CanonicalTitle, candidate.Title, previous.aliases)
 	searchText := dumpSearchDocument(candidate.ID, candidate.Title, dump.CanonicalTitle, aliases, candidate.System)
 	switch {
@@ -373,14 +383,14 @@ func (x *ScanSession) Observe(ctx context.Context, candidate Candidate) (Change,
 			INSERT INTO games (
 				game_id, library_id, system, relative_path, title, source_kind, source_state, reason,
 				source_size, modified_ns, zip_member, zip_size, zip_crc32, zip_entry_count, seen_generation,
-				search_text, search_aliases, canonical_title, region, revision, dump_flags, group_key, first_seen_ns
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				search_text, search_aliases, canonical_title, region, revision, dump_flags, group_key, game_key, first_seen_ns
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			candidate.ID, x.root.ID, candidate.System, candidate.RelativePath, candidate.Title,
 			candidate.Kind, candidate.State, candidate.Reason,
 			candidate.Fingerprint.SourceSize, candidate.Fingerprint.ModifiedNS,
 			candidate.Fingerprint.ZIPMember, candidate.Fingerprint.ZIPSize,
 			candidate.Fingerprint.ZIPCRC32, candidate.Fingerprint.ZIPEntryCount, x.generation,
-			searchText, aliases, dump.CanonicalTitle, dump.Region, dump.Revision, dump.FlagString(), groupKey,
+			searchText, aliases, dump.CanonicalTitle, dump.Region, dump.Revision, dump.FlagString(), groupKey, gameKey,
 			time.Now().UnixNano(),
 		)
 		if err != nil {
@@ -414,14 +424,14 @@ func (x *ScanSession) Observe(ctx context.Context, candidate Candidate) (Change,
 			UPDATE games SET title = ?, source_kind = ?, source_state = ?, reason = ?,
 				source_size = ?, modified_ns = ?, zip_member = ?, zip_size = ?, zip_crc32 = ?,
 				zip_entry_count = ?, seen_generation = ?, search_text = ?, search_aliases = ?,
-				canonical_title = ?, region = ?, revision = ?, dump_flags = ?, group_key = ?`+contentUpdate+`
+				canonical_title = ?, region = ?, revision = ?, dump_flags = ?, group_key = ?, game_key = ?`+contentUpdate+`
 			WHERE game_id = ?`,
 			candidate.Title, candidate.Kind, candidate.State, candidate.Reason,
 			candidate.Fingerprint.SourceSize, candidate.Fingerprint.ModifiedNS,
 			candidate.Fingerprint.ZIPMember, candidate.Fingerprint.ZIPSize,
 			candidate.Fingerprint.ZIPCRC32, candidate.Fingerprint.ZIPEntryCount,
 			x.generation, searchText, aliases,
-			dump.CanonicalTitle, dump.Region, dump.Revision, dump.FlagString(), groupKey, candidate.ID,
+			dump.CanonicalTitle, dump.Region, dump.Revision, dump.FlagString(), groupKey, gameKey, candidate.ID,
 		)
 		if err != nil {
 			return "", fmt.Errorf("update candidate %q: %w", candidate.ID, err)

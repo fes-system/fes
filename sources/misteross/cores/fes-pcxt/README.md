@@ -785,8 +785,8 @@ read-only floppy media; the keyboard interface remains disabled.
 make toolchain-fes-pcxt CACHE_ROOT=/absolute/toolchain-cache
 python3 scripts/sim_fes_pcxt.py --suite system
 python3 scripts/sim_fes_pcxt.py --suite system-mda
-FES_GPU_LEASE_OWNER=pcxt-agent GPU_LEASE_MAX_PER_OWNER=2 python3 scripts/build_fes_pcxt.py --cache-root /absolute/toolchain-cache
-FES_GPU_LEASE_OWNER=pcxt-agent GPU_LEASE_MAX_PER_OWNER=2 python3 scripts/build_fes_pcxt.py --cache-root /absolute/toolchain-cache PCXT_BUILD_ARGS='--mda --scanlines'
+FES_GPU_LEASE_OWNER=pcxt-agent python3 scripts/build_fes_pcxt.py --cache-root /absolute/toolchain-cache
+FES_GPU_LEASE_OWNER=pcxt-agent python3 scripts/build_fes_pcxt.py --cache-root /absolute/toolchain-cache PCXT_BUILD_ARGS='--mda --scanlines'
 # Optional frontend/resource probe; no route:
 python3 scripts/build_fes_pcxt.py --cache-root /absolute/toolchain-cache PCXT_BUILD_ARGS='--synth-only'
 # From the FES repository root, prepare the installable diagnostic package:
@@ -794,7 +794,7 @@ python3 scripts/core_dev.py prepare --core fes.pcxt-dos --output out/pcxt-packag
 ```
 
 The board producer authenticates `cores/fes-pcxt/toolchain.lock`, with reviewed
-nextpnr main `2fa5ec4c`, Yosys `3a5accbd` and the Mistral timing-line fix `9ab65220`. Without
+nextpnr main `2fa5ec4c`, Yosys `a4f4f071` and the Mistral timing-line fix `9ab65220`. Without
 `CACHE_ROOT`, the toolchain and build commands both use the repository-local
 `build/toolchain/fes-pcxt` install. Select
 `PCXT_GPU_ROUTER=CUDA` for both preparation and build on a CUDA host; HIP and

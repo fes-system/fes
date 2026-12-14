@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/storage"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/storage"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func settingsLabels(snap Snapshot) string {
@@ -65,12 +65,12 @@ func TestSettingsKitSectionsShowTheKitsOwnFacts(t *testing.T) {
 		t.Fatalf("network = %#v", snap.Settings)
 	}
 	focusSettingsRow(t, app, "resolution", now)
-	if snap := app.Snapshot(); settingsLabels(snap) != "Resolution, Safe area, Theme, Reduced motion, TV surround · kit HDMI" || snap.Settings.Rows[0].Value != "1280×720" {
+	if snap := app.Snapshot(); settingsLabels(snap) != "Resolution, Safe area, Theme, Reduced motion, TV surround · kit HDMI, CPU HDMI · DE25 pc386, CPU HDMI CRT · DE25 pc386, CPU HDMI scale · DE25 pc386" || snap.Settings.Rows[0].Value != "1280×720" {
 		t.Fatalf("display = %#v", snap.Settings)
 	}
 	focusSettingsRow(t, app, "versions", now)
 	snap = app.Snapshot()
-	if got := settingsLabels(snap); got != "Versions, Kit ID, Run setup again, Diagnostics, Factory reset" {
+	if got := settingsLabels(snap); got != "Versions, Kit name, Kit ID, Run setup again, Diagnostics, Factory reset" {
 		t.Fatalf("about = %q", got)
 	}
 	if got := settingsRowByID(t, app, "versions").Value; got != "Software 0123456789ab  ·  image fedcba987654" {
@@ -138,7 +138,7 @@ func TestSettingsFactoryResetAsksTwiceThenErasesMenuSettings(t *testing.T) {
 	app := startFirstRun(t, dir, 1280, 720)
 	app.SetSafeAreaPct(0.08)
 	app.SetReducedMotion(true)
-	waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == installedCoresHomeID })
+	waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID })
 	app.mu.Lock()
 	manager := app.driveManagerLocked()
 	app.mu.Unlock()
@@ -204,7 +204,7 @@ func TestSettingsFactoryResetWithoutTheGateGoesHome(t *testing.T) {
 	focusSettingsRow(t, app, "factory-reset", now)
 	app.HandleCommand(CmdSelect, now)
 	app.HandleCommand(CmdSelect, now)
-	snap := waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == installedCoresHomeID })
+	snap := waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID })
 	if snap.Settings.Open {
 		t.Fatal("reset left Settings open")
 	}
@@ -287,7 +287,7 @@ func TestSettingsSectionsNativeRender(t *testing.T) {
 			app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 			app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 			app.SetHomeRooms(true)
-			app.SetHomeRoom(installedCoresHomeID)
+			app.SetHomeRoom(defaultHomeID)
 			app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
 			app.SetFirstRun(true)
 			app.Start(t.Context())

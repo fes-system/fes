@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -77,6 +77,8 @@ type CoreSpec struct {
 	Compatibility CompatibilitySpec           `toml:"compatibility" json:"compatibility"`
 	MediaProfile  MediaProfileSpec            `toml:"media_profile" json:"media_profile"`
 	Presentation  *corecatalog.PresentationV2 `toml:"presentation" json:"presentation,omitempty"`
+	Source        *corecatalog.SourceV2       `toml:"source" json:"source,omitempty"`
+	Credits       []string                    `toml:"credits" json:"credits,omitempty"`
 
 	Kind       string          `toml:"kind" json:"kind,omitempty"`
 	Archive    string          `toml:"archive" json:"archive,omitempty"`

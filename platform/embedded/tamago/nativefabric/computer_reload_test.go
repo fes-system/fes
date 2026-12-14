@@ -11,7 +11,7 @@ import (
 	"errors"
 	"testing"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
 )
 
 // The actual transfer/arena/computer layers run here against modeled secure

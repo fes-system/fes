@@ -58,7 +58,7 @@ class StaticPersonaExportTests(unittest.TestCase):
 import (
  "encoding/json"
  "os"
- "github.com/DeanoC/misteross/expansion"
+ "github.com/fes-system/fes/sources/fpga/expansion"
 )
 func main() {
  f,e:=os.Open(os.Args[1]);if e!=nil {panic(e)};defer f.Close()

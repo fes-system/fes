@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/DeanoC/mister-packages/internal/pack"
+	"github.com/fes-system/fes/sources/contracts/internal/pack"
 )
 
 // GenerateFabric emits standalone C macros for unsigned 32-bit fabric constants.

@@ -41,7 +41,8 @@ def classify_console(data):
 
 def open_j8g(writable=False):
     # Resolve the by-id link and confirm its USB identity from sysfs because
-    # ttyUSB numbering changes across enumeration. Never select TRWU8CBL.
+    # ttyUSB numbering changes across enumeration. This opener is J8G's
+    # serial. A CBL node is a different kit and must not be selected here.
     link_path = DEV_ROOT / Path(J8G_DEVICE).relative_to('/dev')
     if not link_path.exists() or not link_path.is_symlink():
         raise RuntimeError('J8G serial-by-id link is missing')

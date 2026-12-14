@@ -3,7 +3,7 @@ package inputmap
 import (
 	"testing"
 
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func press(t *testing.T, name string) remoteinput.Event {

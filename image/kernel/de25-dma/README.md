@@ -191,7 +191,7 @@ recovery and device detach qualification remain future work.
 
 ## HPS window storage
 
-The computer window (`fes.fabric.de25-hps-window`, window ABI 1) takes its 256
+The computer window (`fes.fabric.de25-hps-window`, window ABI 2; ABI 2 adds `OWNER_WINDOW_REAP`, so a runtime that reaps at Stop refuses an ABI 1 kernel at launch) takes its 256
 MiB from the owner's `memory-region`: a `fes,de25-window-pool` reservation of
 exactly one window, placed inside the F2SDRAM firewall's region 0 above the
 vendor service buffer. It is neither `reusable` nor `no-map`.

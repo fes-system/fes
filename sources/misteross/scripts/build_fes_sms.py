@@ -315,6 +315,7 @@ def _manifest(record: bytes, evidence: dict, repository: str, revision: str, too
         "abi": {"id": "fes.simple-computer", "major": 1, "minor": 0},
         "interfaces": [
             {"id": "fes.keyboard", "major": 1, "minor": 0, "required": True},
+            {"id": "fes.joystick.keyboard-matrix", "major": 1, "minor": 0, "required": False},
             {"id": "fes.video.fixed-720p60", "major": 1, "minor": 0, "required": True},
             {"id": "fes.media.blob", "major": 1, "minor": 0, "required": True},
             {"id": "fes.media.blob-stream", "major": 1, "minor": 0, "required": True},

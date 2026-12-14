@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // firmwareCardContent is the card's copy for one family.
@@ -363,7 +363,7 @@ func planFirmwareCard(c firmwareCardContent, inner int) firmwareCardPlan {
 
 // height is the card's paper height for this plan.
 func (p firmwareCardPlan) height() int {
-	h := 2*firmwareCardPad + gfx.TextHeightWeight(heroKickerPx, gfx.WeightBold) + 6
+	h := 2*firmwareCardPad + gfx.TextHeightWeight(loungeKickerPx, gfx.WeightBold) + 6
 	h += len(p.title)*(gfx.TextHeightWeight(firmwareCardTitlePx, gfx.WeightBold)+2) + 10
 	for _, lines := range p.body {
 		h += len(lines)*lineStep(firmwareCardBodyPx, gfx.WeightRegular) + 8
@@ -374,7 +374,7 @@ func (p firmwareCardPlan) height() int {
 	for _, lines := range p.notes {
 		h += len(lines)*lineStep(firmwareCardNotePx, gfx.WeightRegular) + 8
 	}
-	return h + 12 + heroButtonH
+	return h + 12 + loungeButtonH
 }
 
 // firmwareCardRect is the card's paper inside the safe content area: as tall
@@ -398,15 +398,15 @@ func drawFirmwareCard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextur
 	r := firmwareCardRect(g, card)
 	x, y, w, h := r.X, r.Y, r.W, r.H
 	dimOutsidePanel(dev, g, rectI{x - 4, y - 4, w + 8, h + 8})
-	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(w + 8), H: float32(h + 8)}, heroDivider)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: float32(h)}, heroSurface)
+	dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(w + 8), H: float32(h + 8)}, loungeDivider)
+	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: float32(h)}, loungeSurface)
 	c := card.Content
 	inner := w - 2*firmwareCardPad
 	cx, cy := x+firmwareCardPad, y+firmwareCardPad
-	bottom := y + h - firmwareCardPad - heroButtonH - 12
-	cy += heroLine(dev, labels, used, cx, cy, inner, heroKickerPx, true, heroSecondary, strings.ToUpper(c.Kicker)) + 6
+	bottom := y + h - firmwareCardPad - loungeButtonH - 12
+	cy += loungeLine(dev, labels, used, cx, cy, inner, loungeKickerPx, true, loungeSecondary, strings.ToUpper(c.Kicker)) + 6
 	if card.LicenceView {
-		cy += heroLine(dev, labels, used, cx, cy, inner, firmwareCardTitlePx, true, heroText, "Licences and sources") + 12
+		cy += loungeLine(dev, labels, used, cx, cy, inner, firmwareCardTitlePx, true, loungeText, "Licences and sources") + 12
 		var lines []string
 		for _, line := range c.LicenceView[min(card.Scroll, len(c.LicenceView)):] {
 			if strings.TrimSpace(line) == "" {
@@ -423,12 +423,12 @@ func drawFirmwareCard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextur
 			drawFESLabel(dev, labels, used, fmt.Sprintf("fwc-lic-%d", i), cx, cy, inner, firmwareCardNotePx, line)
 			cy += step
 		}
-		heroLine(dev, labels, used, cx, y+h-firmwareCardPad-step, inner, firmwareCardNotePx, false, heroSecondary, snap.padHint(firmwareCardHint(snap.Affinity, card)))
+		loungeLine(dev, labels, used, cx, y+h-firmwareCardPad-step, inner, firmwareCardNotePx, false, loungeSecondary, snap.padHint(firmwareCardHint(snap.Affinity, card)))
 		return
 	}
 	p := planFirmwareCard(c, inner)
 	for _, line := range p.title {
-		cy += heroLine(dev, labels, used, cx, cy, inner, firmwareCardTitlePx, true, heroText, line) + 2
+		cy += loungeLine(dev, labels, used, cx, cy, inner, firmwareCardTitlePx, true, loungeText, line) + 2
 	}
 	cy += 10
 	paragraph := func(lines []string, px int, color gfx.Color) {
@@ -436,34 +436,34 @@ func drawFirmwareCard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextur
 			if cy+lineStep(px, gfx.WeightRegular) > bottom {
 				return
 			}
-			heroLine(dev, labels, used, cx, cy, inner, px, false, color, line)
+			loungeLine(dev, labels, used, cx, cy, inner, px, false, color, line)
 			cy += lineStep(px, gfx.WeightRegular)
 		}
 		cy += 8
 	}
 	for _, lines := range p.body {
-		paragraph(lines, firmwareCardBodyPx, heroText)
+		paragraph(lines, firmwareCardBodyPx, loungeText)
 	}
 	for _, lines := range p.licences {
 		boxH := len(lines)*lineStep(firmwareCardNotePx, gfx.WeightRegular) + 20
 		if cy+boxH > bottom {
 			break
 		}
-		dev.FillRect(gfx.Rect{X: float32(cx), Y: float32(cy), W: float32(inner), H: float32(boxH)}, heroRaised)
+		dev.FillRect(gfx.Rect{X: float32(cx), Y: float32(cy), W: float32(inner), H: float32(boxH)}, loungeRaised)
 		ly := cy + 10
 		for _, line := range lines {
-			heroLine(dev, labels, used, cx+12, ly, inner-24, firmwareCardNotePx, false, heroText, line)
+			loungeLine(dev, labels, used, cx+12, ly, inner-24, firmwareCardNotePx, false, loungeText, line)
 			ly += lineStep(firmwareCardNotePx, gfx.WeightRegular)
 		}
 		cy += boxH + 10
 	}
 	for _, lines := range p.notes {
-		paragraph(lines, firmwareCardNotePx, heroSecondary)
+		paragraph(lines, firmwareCardNotePx, loungeSecondary)
 	}
-	bx, by := cx, y+h-firmwareCardPad-heroButtonH
-	primaryW := heroButton(snap, dev, labels, used, bx, by, heroButtonH, selectWord(snap.Affinity), c.Primary, true)
-	heroOutline(dev, bx-4, by-4, primaryW+8, heroButtonH+8, 2, heroAccent)
+	bx, by := cx, y+h-firmwareCardPad-loungeButtonH
+	primaryW := loungeButton(snap, dev, labels, used, bx, by, loungeButtonH, selectWord(snap.Affinity), c.Primary, true)
+	loungeOutline(dev, bx-4, by-4, primaryW+8, loungeButtonH+8, 2, loungeAccent)
 	if c.Secondary != "" {
-		heroButton(snap, dev, labels, used, bx+primaryW+heroButtonGap, by, heroButtonH, detailsWord(snap.Affinity), c.Secondary, false)
+		loungeButton(snap, dev, labels, used, bx+primaryW+loungeButtonGap, by, loungeButtonH, detailsWord(snap.Affinity), c.Secondary, false)
 	}
 }

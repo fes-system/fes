@@ -4,8 +4,8 @@ package nativefabric
 import (
 	"encoding/hex"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/fabricmodel"
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 )
 
 // ProgramMenuObservation copies successful driver evidence. It is telemetry,

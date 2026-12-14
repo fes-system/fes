@@ -2,6 +2,7 @@
 """Boot the real ZX81 on the DE25 shell with digital board-boundary models."""
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -10,6 +11,10 @@ import firmware
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.verilator_waivers import lint_config  # noqa: E402
 ZX81 = ROOT / "cores/fes-zx81/rtl"
 SHARED_RTL = HERE.parent / "shared-rtl"
 Z80 = ROOT / "cores/fes-common/rtl/z80"
@@ -35,7 +40,7 @@ def main():
                 ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos")]
     # QUARTUS is deliberately absent: the real RAM's matching registered-read
     # behavioral branch loads the assembled first-party ROM. No CPU/firmware model.
-    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "2",
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "2",
                     "--public-flat-rw", "-O3", "--top-module", "de25nano_zx81",
                     "-Wno-UNOPTFLAT", "-Wno-CASEINCOMPLETE", "-Wno-WIDTHTRUNC",
                     "-Wno-WIDTHEXPAND", "-Wno-PINCONNECTEMPTY", "-Wno-IMPLICITSTATIC",

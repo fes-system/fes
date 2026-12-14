@@ -133,6 +133,10 @@ enum { SC_ID, SC_VERSION, SC_BUILD0, SC_BUILD1, SC_BUILD2, SC_BUILD3, SC_SERIAL,
 #define SC_COMMAND_STOP UINT32_C(2)
 #define SC_COMMAND_SNAPSHOT UINT32_C(8)
 #define SC_STOPPED_MASK (SC_RETIRED|SC_DRAINED|SC_DISPLAY_READY|SC_CONFIGURED|SC_DMA_REJECTED)
+static int is_scanout_abi(uint32_t abi)
+{ return fes_nano_program_is_upload_shell_abi(abi); }
+static int is_standard_abi(uint32_t abi)
+{ return abi==FES_NANO_PROGRAM_STANDARD_ABI; }
 static int scanout_identity(struct fes_nano_fabric_stop *s,struct fes_nano_fabric_snapshot *v)
 {
     const uint32_t offsets[]={0x00,0x04,FES_NANO_SCANOUT_BUILD0,FES_NANO_SCANOUT_BUILD0+4,
@@ -146,7 +150,7 @@ static int scanout_identity(struct fes_nano_fabric_stop *s,struct fes_nano_fabri
 int fes_nano_fabric_scanout_ready(struct fes_nano_fabric_stop *s)
 {
     if(!s || s->failed || s->attempted || s->qualified!=1 || !s->io.owns || !s->io.read32 ||
-       s->abi!=FES_NANO_PROGRAM_SPECTRUM48_ABI)return -1;
+       !is_scanout_abi(s->abi))return -1;
     struct fes_nano_fabric_snapshot v={0};
     uint32_t status;
     if(scanout_identity(s,&v) || read_word(s,SC_STATUS_OFFSET,&status))return s->first_error;
@@ -163,14 +167,22 @@ static int scanout_snapshot(struct fes_nano_fabric_stop *s,struct fes_nano_fabri
         if(read_word(s,offsets[i-SC_SERIAL],&v->words[i]))return s->first_error;
     if(read_word(s,SC_SERIAL_OFFSET,&serial))return s->first_error;
     uint32_t status=v->words[SC_STATUS];
-    if(!serial || serial!=v->words[SC_SERIAL] || (status&~SC_STOPPED_MASK) ||
-       (status&(SC_RETIRED|SC_DRAINED))!=(SC_RETIRED|SC_DRAINED) ||
-       ((status^v->words[SC_LIVE])&~SC_DISPLAY_READY) || v->words[SC_OUTSTANDING] ||
-       v->words[SC_BASE_HI] || ((status&SC_DMA_REJECTED) && !(status&SC_CONFIGURED)))return fail(s,-71);
-    if(status&SC_CONFIGURED) {
-        if(pair(v,SC_GEN_LO)!=s->cookie || v->words[SC_BASE]!=s->bus_base ||
-           v->words[SC_BYTES]!=s->bytes)return fail(s,-71);
-    } else if(pair(v,SC_GEN_LO) || v->words[SC_BASE] || v->words[SC_BYTES])return fail(s,-71);
+    if(is_standard_abi(s->abi)) {
+        if(!serial || serial!=v->words[SC_SERIAL] ||
+           (status&~(SC_DRAINED|SC_DISPLAY_READY)) || (status&SC_DRAINED)!=SC_DRAINED ||
+           ((status^v->words[SC_LIVE])&~SC_DISPLAY_READY) || v->words[SC_OUTSTANDING] ||
+           v->words[SC_BASE_HI] || pair(v,SC_GEN_LO) || v->words[SC_BASE] || v->words[SC_BYTES])
+            return fail(s,-71);
+    } else {
+        if(!serial || serial!=v->words[SC_SERIAL] || (status&~SC_STOPPED_MASK) ||
+           (status&(SC_RETIRED|SC_DRAINED))!=(SC_RETIRED|SC_DRAINED) ||
+           ((status^v->words[SC_LIVE])&~SC_DISPLAY_READY) || v->words[SC_OUTSTANDING] ||
+           v->words[SC_BASE_HI] || ((status&SC_DMA_REJECTED) && !(status&SC_CONFIGURED)))return fail(s,-71);
+        if(status&SC_CONFIGURED) {
+            if(pair(v,SC_GEN_LO)!=s->cookie || v->words[SC_BASE]!=s->bus_base ||
+               v->words[SC_BYTES]!=s->bytes)return fail(s,-71);
+        } else if(pair(v,SC_GEN_LO) || v->words[SC_BASE] || v->words[SC_BYTES])return fail(s,-71);
+    }
     v->words[SC_STATUS] &= ~SC_DISPLAY_READY;
     v->words[SC_LIVE] &= ~SC_DISPLAY_READY;
     return scope(s);
@@ -180,15 +192,17 @@ static int scanout_stop(struct fes_nano_fabric_stop *s)
     struct fes_nano_fabric_snapshot v={0};
     uint32_t status,serial;
     if(scanout_identity(s,&v) || read_word(s,SC_STATUS_OFFSET,&status))return s->first_error;
-    if((status&~(SC_STOPPED_MASK|SC_BUSY)))return fail(s,-71);
-    if(!(status&SC_RETIRED)) {
+    unsigned std=is_standard_abi(s->abi);
+    uint32_t allowed=std ? (SC_DRAINED|SC_DISPLAY_READY|SC_BUSY) : (SC_STOPPED_MASK|SC_BUSY);
+    if((status&~allowed))return fail(s,-71);
+    if(std ? !s->disable_issued : !(status&SC_RETIRED)) {
         s->disable_issued=1;
         if(write_word(s,SC_COMMAND_OFFSET,SC_COMMAND_STOP))return s->first_error;
     }
     for(unsigned poll=0;poll<FES_NANO_FABRIC_STOP_POLLS;poll++) {
         s->polls++;
         if(read_word(s,SC_STATUS_OFFSET,&status))return s->first_error;
-        if((status&~(SC_STOPPED_MASK|SC_BUSY)) || !(status&SC_RETIRED))return fail(s,-71);
+        if((status&~allowed) || (!std && !(status&SC_RETIRED)))return fail(s,-71);
         if((status&(SC_DRAINED|SC_BUSY))==SC_DRAINED) {
             if(read_word(s,SC_SERIAL_OFFSET,&serial))return s->first_error;
             if(serial==UINT32_MAX)return fail(s,-75);
@@ -207,10 +221,13 @@ int fes_nano_fabric_stopped(struct fes_nano_fabric_stop *s)
     if (!s || s->failed) return s && s->first_error ? s->first_error : -1;
     if (!s->done) return fail(s,-1);
     struct fes_nano_fabric_snapshot v={0};
-    int observed=s->abi==FES_NANO_PROGRAM_SPECTRUM48_ABI ? scanout_snapshot(s,&v) : stable(s,&v);
+    unsigned std=is_standard_abi(s->abi);
+    int observed=is_scanout_abi(s->abi) ? scanout_snapshot(s,&v) : stable(s,&v);
     if (observed || memcmp(&v,&s->last,sizeof(v))) return fail(s,s->first_error ? s->first_error : -1);
     /* In this branch the probe helper only reads its completed receipt. */
-    if (!s->probe.done || fes_nano_probe_stop(&s->probe)) return fail(s,s->probe.first_error ? s->probe.first_error : -1);
+    if (!s->probe.done || s->probe.failed || (std && s->probe.attempted) ||
+        (!std && fes_nano_probe_stop(&s->probe)))
+        return fail(s,s->probe.first_error ? s->probe.first_error : -1);
     return scope(s);
 }
 int fes_nano_fabric_stop(struct fes_nano_fabric_stop *s)
@@ -221,7 +238,8 @@ int fes_nano_fabric_stop(struct fes_nano_fabric_stop *s)
     s->attempted=1;
     unsigned build=0;
     for (unsigned i=0;i<4;i++) build|=s->build[i];
-    unsigned spectrum=s->abi==FES_NANO_PROGRAM_SPECTRUM48_ABI;
+    unsigned spectrum=is_scanout_abi(s->abi);
+    unsigned std=is_standard_abi(s->abi);
     unsigned reader=(spectrum && s->bytes==(8U<<20)) ||
                     (s->abi==0x10203041U && s->bytes==8192U) ||
                     (s->abi==0x10203042U && s->bytes==(4U<<20)) ||
@@ -229,10 +247,11 @@ int fes_nano_fabric_stop(struct fes_nano_fabric_stop *s)
     if (s->qualified!=1 || !reader || !build || !s->cookie ||
         s->bus_base!=0x95000000U ||
         !s->io.owns || !s->io.read32 || !s->io.write32 || !s->io.wait ||
-        !s->probe.io.owns || !s->probe.io.read32 || !s->probe.io.write32 || !s->probe.io.wait)
+        (!std && (!s->probe.io.owns || !s->probe.io.read32 || !s->probe.io.write32 || !s->probe.io.wait)))
         return fail(s,-22);
     if (spectrum ? scanout_stop(s) : reader_stop(s)) return s->first_error;
-    if (fes_nano_probe_stop(&s->probe)) return fail(s,s->probe.first_error);
+    if (std) s->probe.done=1;
+    else if (fes_nano_probe_stop(&s->probe)) return fail(s,s->probe.first_error);
     s->done=1;
     return fes_nano_fabric_stopped(s);
 }

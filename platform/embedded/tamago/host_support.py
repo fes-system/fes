@@ -82,7 +82,7 @@ def png_from_ppm(source, target):
 class Guest:
     """Own one QEMU process, its Unix serial socket and its QMP connection."""
     def __init__(self, qemu, elf, directory, record_command, *, disk=None, display="none", usb=False, ui=True, video=False,
-                 boot_firmware=None, image_address=None, hostfwd=None):
+                 boot_firmware=None, image_address=None, hostfwd=None, smp=1):
         if (boot_firmware is None) != (image_address is None):
             raise ValueError("boot firmware and image address must be supplied together")
         self.directory = Path(directory)
@@ -102,7 +102,7 @@ class Guest:
         if boot_firmware is not None:
             machine += ",virtualization=on"
         self.command = [str(qemu), "-machine", machine, "-cpu", "cortex-a53",
-                        "-m", "512M", "-smp", "1", "-display", display,
+                        "-m", "512M", "-smp", str(smp), "-display", display,
                         "-monitor", "none", "-chardev",
                         f"socket,id=console,path={self.serial_path},server=on,wait=on",
                         "-serial", "chardev:console", "-qmp",

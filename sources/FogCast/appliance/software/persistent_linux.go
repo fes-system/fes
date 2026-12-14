@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/DeanoC/FogCast/appliance/blockprobe"
+	"github.com/fes-system/fes/sources/software/appliance/blockprobe"
 	"golang.org/x/sys/unix"
 )
 

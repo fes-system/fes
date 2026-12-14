@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localcores"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 )
 
 // TestHomeWatchdogDiagnostic runs the embedded Home on a target CPU with the
@@ -20,7 +20,7 @@ func TestHomeWatchdogDiagnostic(t *testing.T) {
 	for i, id := range []string{"fes.apple2", "fes.atari-st", "fes.coleco", "fes.c64", "fes.pong", "fes.sms", "fes.spectrum", "fes.zx81"} {
 		cores[i] = localcores.Core{PackageID: fmt.Sprintf("%064x", i+1), CoreID: id, Name: id, Needs: "none", Launchable: true}
 	}
-	pack := examplePack(t, "example.fes-cores")
+	pack := familiesProbePack(t)
 	var maxDraw time.Duration
 	for cycle := 0; cycle < 100; cycle++ {
 		r := newRoom(t, pack, Options{Local: &fakeLocalCores{cores: cores}, Width: 1280, Height: 720, Budget: DefaultBudget()})

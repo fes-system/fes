@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
 )
 
 // FirmwareCaller is an injected synchronous, bounded-return SMCCC transport.

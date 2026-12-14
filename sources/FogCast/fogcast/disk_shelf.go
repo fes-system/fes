@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/atarist"
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/libraryuser"
-	"github.com/DeanoC/FogCast/pcdisk"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/atarist"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/libraryuser"
+	"github.com/fes-system/fes/sources/software/pcdisk"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // What a new shelf disk holds.

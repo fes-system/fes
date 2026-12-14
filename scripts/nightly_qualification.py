@@ -19,6 +19,10 @@ import core_dev
 import core_ownership
 from core_dev_accept import candidate_arguments
 import recipes
+try:
+    from kit_types import DE10, DE25, kit_matches
+except ImportError:  # loaded as scripts.nightly_qualification
+    from scripts.kit_types import DE10, DE25, kit_matches
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -190,7 +194,7 @@ def tree_identity(root, flush=False):
 
 
 def hil_requirements(recipe):
-    kits = list(recipe.hil_kits) or (["TRWU8J8G"] if recipe.board == "de25-nano" else ["B", "A"])
+    kits = list(recipe.hil_kits) or ([DE25] if recipe.board == "de25-nano" else [DE10])
     if recipe.board == "de10-nano" and recipe.core_id == "fes.pc386" and not recipe.hil_check:
         kits = ["N/A"]
     check = recipe.hil_check
@@ -331,7 +335,7 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
             sync_directory(candidate.parent)
     prepared = candidate / "prepared.json"
     provenance = {}
-    candidate_arguments(prepared, provenance)
+    candidate_arguments(prepared, provenance, board=recipe.board)
     result = read(prepared)
     if result["core_id"] != recipe.core_id:
         raise ValueError("prepared candidate names a different core")
@@ -351,12 +355,20 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
     policy = policy_revision(request["main"], sha, hil)
     if policy:
         request["policy_main"] = policy
+    # A byte-identical build reuses the package an earlier main sealed, and the
+    # package records that main. The kit tests it at its recorded revision.
+    recorded = package_manifest(candidate).get("build", {}).get("revision", request["main"])
+    if recorded != request["main"]:
+        if not is_ancestor(recorded, request["main"]):
+            raise ValueError("package records a revision outside the nightly main")
+        request["package_revision"] = recorded
     if replaces is not None:
         original = read(store / "requests" / hex_digest(replaces))["request"]
         if (digest(encoded(original)) != replaces or original["main"] != sha
                 # A retained package's original names an older policy_main;
                 # the replacement binds the corrected policy instead.
-                or dict(request, hil=original["hil"]) != {k: v for k, v in original.items() if k != "policy_main"}):
+                or ({k: v for k, v in dict(request, hil=original["hil"]).items() if k != "package_revision"}
+                    != {k: v for k, v in original.items() if k not in ("policy_main", "package_revision")})):
             raise ValueError("superseded request does not match the staged candidate")
         request["replaces"] = replaces
         request["policy_main"] = git("rev-parse", "HEAD")
@@ -366,19 +378,19 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
                   locations=dict(FES_NIGHTLY_PREPARED=str(prepared)))))
             return binding
     receipt = gate(store, accept, request, FES_NIGHTLY_PREPARED=str(prepared))
-    if receipt.get("kit") not in hil["kits"] or (
-            receipt["kit"] != "N/A" and receipt.get("restored") is not True):
+    if not kit_matches(receipt.get("kit"), hil["kits"]) or (
+            receipt.get("kit") != "N/A" and receipt.get("restored") is not True):
         raise ValueError("missing designated-kit acceptance and restore")
     if hil["check"] and receipt.get("hil_check_sha256") != hil["sha256"]:
         raise ValueError("missing registered HIL check result")
-    candidate_arguments(prepared)
+    candidate_arguments(prepared, board=recipe.board)
     if digest(prepared.read_bytes()) != request["prepared_sha256"]:
         raise ValueError("prepared identity changed during acceptance")
     with tempfile.TemporaryDirectory(dir=store / "objects") as tmp:
         root = Path(tmp) / "result"
         shutil.copytree(candidate, root, symlinks=True)
         copied = {}
-        candidate_arguments(root / "prepared.json", copied)
+        candidate_arguments(root / "prepared.json", copied, board=recipe.board)
         if copied != provenance:
             raise ValueError("qualified copy differs from the tested candidate")
         if digest((root / "simulations.json").read_bytes()) != request["simulations_sha256"]:
@@ -406,7 +418,7 @@ def selection(store, release, objects):
             raise ValueError("missing or corrupt qualified object " + identity)
         prepared = root / "prepared.json"
         provenance = {}
-        candidate_arguments(prepared, provenance)
+        candidate_arguments(prepared, provenance, board=release["board"])
         qualification = read(root / "qualification.json")
         q = qualification["request"]
         verify_evidence(store, qualification["receipt"])
@@ -503,7 +515,10 @@ SIMULATION_FAMILIES = {
     "fes.apple2": ("apple2", *_AUDIO),
     "fes.atari-st": ("atari-st", *_AUDIO),
     "fes.pcxt-dos": ("pcxt", *_AUDIO),
+    "fes.pc286": ("pc286", *_AUDIO),
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
+    # The P5 on the pc386 AT motherboard, with the shared x87.
+    "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
     **{core: ("zx81", "z80", *_AUDIO) for core in ("fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500")},
     **{core: ("c64", *_AUDIO) for core in ("fes.c64", "fes.c64-ntsc", "fes.c64-early-ntsc", "fes.c64-pal-n",
                                            "fes.c64c", "fes.c64c-ntsc")},

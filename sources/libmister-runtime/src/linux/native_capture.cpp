@@ -3,6 +3,7 @@
 
 #include <cerrno>
 #include <system_error>
+#include <vector>
 #if defined(__linux__)
 #include <arpa/inet.h>
 #include <climits>
@@ -92,7 +93,7 @@ void NativeCaptureWorker::Retire()
 }
 
 Error NativeCaptureWorker::Command(const NativeCaptureRequest& req, NativeCaptureStatus* result,
-	const std::string& test_reader, Hardware* de25)
+	const std::string& test_reader, Hardware* de25, const std::string& source_clock)
 {
 #if defined(__linux__)
 	std::unique_lock<std::mutex> lock(mutex_);
@@ -119,7 +120,7 @@ Error NativeCaptureWorker::Command(const NativeCaptureRequest& req, NativeCaptur
 			stopping_ = false;
 			result_ = {req.id, "running", {}};
 			try {
-				supervisor_ = std::thread(&NativeCaptureWorker::Run, this, reader, req, window_fd);
+				supervisor_ = std::thread(&NativeCaptureWorker::Run, this, reader, req, window_fd, source_clock);
 			} catch (const std::system_error&) {
 				if (window_fd >= 0) close(window_fd);
 				result_ = {req.id, "failed", "could not start capture supervisor"};
@@ -145,18 +146,23 @@ Error NativeCaptureWorker::Command(const NativeCaptureRequest& req, NativeCaptur
 #endif
 }
 
-void NativeCaptureWorker::Run(std::string reader, NativeCaptureRequest request, int window_fd)
+void NativeCaptureWorker::Run(std::string reader, NativeCaptureRequest request, int window_fd, std::string source_clock)
 {
 #if defined(__linux__)
 	const std::string port = std::to_string(request.port);
 	// At 70 Hz, 128 native VGA frames use 62.5 MiB and cover 1.83 s
 	// of transient sender backlog. Acquisition still never waits for TCP.
 	const bool de25 = window_fd >= 0;
-	const char* const arguments[] = { reader.c_str(), de25 ? "--de25-window-fd" : "--persistent-video",
+	std::vector<const char*> arguments = { reader.c_str(), de25 ? "--de25-window-fd" : "--persistent-video",
 		de25 ? "3" : "cached", "--seconds", "1800",
 		"--source-rate", "--audio", "--profile", "--split-cpus", "1", "0", "--video-size", "320", "400",
 		"--queue-frames", "128", "--capture-rt", "--strict", "--tcp-output", request.address.c_str(),
-		port.c_str(), "--tcp-ticket", request.ticket.c_str(), "--capture-id", request.id.c_str(), nullptr };
+		port.c_str(), "--tcp-ticket", request.ticket.c_str(), "--capture-id", request.id.c_str() };
+	if (de25 && !source_clock.empty()) {
+		arguments.push_back("--source-clock");
+		arguments.push_back(source_clock.c_str());
+	}
+	arguments.push_back(nullptr);
 	const auto parent = getpid();
 	const long maxfd = sysconf(_SC_OPEN_MAX);
 	sigset_t blocked;
@@ -180,7 +186,7 @@ void NativeCaptureWorker::Run(std::string reader, NativeCaptureRequest request, 
 		}
 		// Match the certified capture's nice -n -5 before it sets CPU affinity.
 		(void)setpriority(PRIO_PROCESS, 0, -5);
-		execv(reader.c_str(), const_cast<char* const*>(arguments));
+		execv(reader.c_str(), const_cast<char* const*>(arguments.data()));
 		_exit(127);
 	}
 	if (de25) close(window_fd);
@@ -213,7 +219,7 @@ void NativeCaptureWorker::Run(std::string reader, NativeCaptureRequest request, 
 	}
 	changed_.notify_all();
 #else
-	(void)reader; (void)request; (void)window_fd;
+	(void)reader; (void)request; (void)window_fd; (void)source_clock;
 #endif
 }
 } // namespace mister

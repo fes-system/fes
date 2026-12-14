@@ -8,10 +8,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano"
-	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdcontrol"
-	"github.com/DeanoC/fes/platform/embedded/tamago/wdt"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
+	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
 )
 
 // Opt-in build-time linker flags (-X main.expectedWatchdogTimeout=<seconds>

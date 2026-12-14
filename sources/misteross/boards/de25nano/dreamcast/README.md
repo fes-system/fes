@@ -363,6 +363,12 @@ the producer. The HPS still boots the firmware and services disc requests.
 The FPGA runs the AICA ARM boot subset and uses the board SDRAM for its
 2 MiB wave RAM. This variant does not add a catalog entry.
 
+To build the managed variant with the minimal clk_sys scanout IP
+(`fes_de25_min_scanout`, eliminating `fes_ctrl_cdc` and `fes_mem_cdc`), pass
+`--minimal-scanout` (or `MANAGED_MINIMAL_SCANOUT=1` with `make fit-managed`).
+When `--gdrom` is also selected, `shared_resets.py` derives only the two
+100 MHz reset-release delays for `fes_gdrom_cdc`.
+
 On the managed Linux DE25 kit, use kit software built from the same revision.
 Stage the sealed core package under the runtime's existing package root (for
 development, `/tmp/fogcast-development/core-packages`). With the ordinary MENU

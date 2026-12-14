@@ -82,7 +82,9 @@ module fes_i386_dfwd (
     // register (LEAVE, whose base is EBP, waits for it then).
     output logic [15:0]       sp_hi,
     output logic [15:0]       base_hi,      // the base's high half, whatever the address size (the early ALU)
-    output logic              sp_wait
+    output logic              sp_wait,
+    output logic [11:0]       base_lo,
+    output logic [11:0]       idx_lo
 );
     localparam logic [1:0] EARLY = 2'd0, LOAD = 2'd1, LATE = 2'd2;
 
@@ -91,10 +93,11 @@ module fes_i386_dfwd (
     // none: the register file), or that it is late and from where (2 EX,
     // 3 WB), or that it is further off. The uop now in D overrides the last
     // three for what it writes (late, 1 M1).
-    logic [7:0][3:0] ready_next, ready;
+    logic [7:0][3:0] ready_next;
     logic [7:0]      late_next, wait_next, lt, wt;
-    logic [7:0]      sp_wb_next, sp_wb;  // ESP from WB's sp_new, not its result
-    logic [7:0]      ld_ex_next, ld_ex;  // the value from EX's load data, not its result
+    logic [7:0]      sp_wb_next;  // ESP from WB's sp_new, not its result
+    logic [7:0]      ld_ex_next;  // the value from EX's load data, not its result
+    logic [7:0]      sel_m1, sel_m2, sel_ex, sel_ex_ld, sel_wb, sel_wb_sp, sel_gpr;
     logic [7:0][1:0] source_next, src;
 
     for (genvar r = 0; r < 8; r++) begin : g_table
@@ -168,16 +171,24 @@ module fes_i386_dfwd (
 
     always_ff @(posedge clk) begin
         if (reset) begin
-            ready <= '0;
+            sel_m1 <= '0;
+            sel_m2 <= '0;
+            sel_ex <= '0;
+            sel_ex_ld <= '0;
+            sel_wb <= '0;
+            sel_wb_sp <= '0;
+            sel_gpr <= 8'hff;
             lt <= '0;
             wt <= '0;
-            sp_wb <= '0;
-            ld_ex <= '0;
         end else if (!hold) begin
-            ready <= ready_next;
-            sp_wb <= sp_wb_next;
-            ld_ex <= ld_ex_next;
             for (int r = 0; r < 8; r++) begin
+                sel_m1[r] <= ready_next[r][0];
+                sel_m2[r] <= ready_next[r][1];
+                sel_ex[r] <= ready_next[r][2] && !ld_ex_next[r];
+                sel_ex_ld[r] <= ready_next[r][2] && ld_ex_next[r];
+                sel_wb[r] <= ready_next[r][3] && !sp_wb_next[r];
+                sel_wb_sp[r] <= ready_next[r][3] && sp_wb_next[r];
+                sel_gpr[r] <= ready_next[r] == 4'b0000;
                 lt[r] <= d_w[r] ? d_early[r] : late_next[r];
                 wt[r] <= d_w[r] ? !d_early[r] : wait_next[r];
             end
@@ -188,14 +199,19 @@ module fes_i386_dfwd (
     end
 
     // ---- D --------------------------------------------------------------------
-    // Each GPR's value as the table selects it, beside the addressing decode.
-    logic [7:0][31:0] value;
-    for (genvar r = 0; r < 8; r++) begin : g_value
-        assign value[r] = ({32{ready[r][0]}} & stage_value[0]) | ({32{ready[r][1]}} & stage_value[1])
-                        | ({32{ready[r][2] && !ld_ex[r]}} & stage_value[2]) | ({32{ready[r][2] && ld_ex[r]}} & ex_ld)
-                        | ({32{ready[r][3] && !sp_wb[r]}} & stage_value[3])
-                        | ({32{ready[r][3] && sp_wb[r]}} & wb_sp) | ({32{ready[r] == 4'b0000}} & gpr[r]);
-    end
+    // Select base, index, and ESP[31:16] directly from the pre-registered selects
+    // rather than building an 8x32-bit forwarding mux array.
+    logic [31:0] raw_base, raw_index, gpr_base, gpr_index;
+    assign gpr_base = gpr[base];
+    assign gpr_index = gpr[index];
+    assign raw_base = ({32{sel_m1[base]}} & stage_value[0]) | ({32{sel_m2[base]}} & stage_value[1])
+                    | ({32{sel_ex[base]}} & stage_value[2]) | ({32{sel_ex_ld[base]}} & ex_ld)
+                    | ({32{sel_wb[base]}} & stage_value[3]) | ({32{sel_wb_sp[base]}} & wb_sp)
+                    | ({32{sel_gpr[base]}} & gpr_base);
+    assign raw_index = ({32{sel_m1[index]}} & stage_value[0]) | ({32{sel_m2[index]}} & stage_value[1])
+                     | ({32{sel_ex[index]}} & stage_value[2]) | ({32{sel_ex_ld[index]}} & ex_ld)
+                     | ({32{sel_wb[index]}} & stage_value[3]) | ({32{sel_wb_sp[index]}} & wb_sp)
+                     | ({32{sel_gpr[index]}} & gpr_index);
 
     // The base and index by register number.
     logic        base_late, index_late, base_wait, index_wait;
@@ -205,9 +221,9 @@ module fes_i386_dfwd (
     assign index_late = has_index && lt[index];
     assign base_wait = has_base && wt[base];
     assign index_wait = has_index && wt[index];
-    assign base_value = !has_base ? 32'd0 : addr32 ? value[base] : {16'b0, value[base][15:0]};
-    assign index_value = !has_index ? 32'd0 : {addr32 && !index8 ? value[index][31:16] : 16'b0,
-                                               index8 ? 8'b0 : value[index][15:8], value[index][7:0]};
+    assign base_value = !has_base ? 32'd0 : addr32 ? raw_base : {16'b0, raw_base[15:0]};
+    assign index_value = !has_index ? 32'd0 : {addr32 && !index8 ? raw_index[31:16] : 16'b0,
+                                               index8 ? 8'b0 : raw_index[15:8], raw_index[7:0]};
     assign scaled = index_value << scale;
 
     // A late index enters AG whole, so a byte index waits for its value.
@@ -216,7 +232,12 @@ module fes_i386_dfwd (
     assign last = index_late || base_late ? 32'd0 : base_value;
     assign late = index_late ? src[index] : base_late ? src[base] : 2'd0;
     assign late_hi = addr32 ? late : 2'd0;
-    assign sp_hi = value[4][31:16];
-    assign base_hi = value[base][31:16];
+    assign sp_hi = ({16{sel_m1[4]}} & stage_value[0][31:16]) | ({16{sel_m2[4]}} & stage_value[1][31:16])
+                 | ({16{sel_ex[4]}} & stage_value[2][31:16]) | ({16{sel_ex_ld[4]}} & ex_ld[31:16])
+                 | ({16{sel_wb[4]}} & stage_value[3][31:16]) | ({16{sel_wb_sp[4]}} & wb_sp[31:16])
+                 | ({16{sel_gpr[4]}} & gpr[4][31:16]);
+    assign base_hi = raw_base[31:16];
     assign sp_wait = lt[4] || wt[4];
+    assign base_lo = has_base ? raw_base[11:0] : 12'd0;
+    assign idx_lo = scaled[11:0];
 endmodule

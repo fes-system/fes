@@ -3,7 +3,7 @@ package usbcontrol
 
 import (
 	"context"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
 )
 
 // Both typed views share the same ownership state machine. Neither view can

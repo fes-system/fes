@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
 )
 
 // EnableIRQ binds this SDHCI controller to a GICv3 SPI (for example

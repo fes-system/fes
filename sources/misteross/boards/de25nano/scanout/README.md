@@ -38,10 +38,13 @@ The CPU-facing 256-byte control slave is at lightweight peripheral offset
 One immutable, dynamically supplied 8 MiB DMA grant contains two 4 MiB slots
 for 1280×720 BGRX8888 frames. Base address zero is allowed; physical backing,
 translation and permission are separate admission requirements. The first
-submission selects slot 1 before any fetch. Accepted, current and completely
-displayed sequences are distinct. Only a complete frame without missing
-pixels or response errors acknowledges a flip; software retains the prior
-slot until that completion. One flip may be pending.
+submission selects slot 1 before any fetch. Accepted, current and
+displayed sequences are distinct. Standalone DE25 MENU sets
+`COMPLETE_FRAME_ACK=0` in `fes_de25_scanout_hw.tcl` for early back-slot
+handoff at active-scan start (`FETCH -> DISPLAY`) so double-buffered software
+can present at 60.0 Hz while retaining full-frame underflow and memory-response
+fencing; software retains the prior slot until that completion. One flip may be
+pending.
 
 The endpoint control registers, video and reader use the 74.25 MHz pixel clock.
 A system-clock control guard sits before the control crossing. Its upper-half

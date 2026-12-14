@@ -3,7 +3,7 @@ package kitsoftware
 import (
 	"context"
 	"errors"
-	"github.com/DeanoC/FogCast/appliance/software"
+	"github.com/fes-system/fes/sources/software/appliance/software"
 )
 
 // ResolveRelease mirrors the actual executable selection. A retained factory

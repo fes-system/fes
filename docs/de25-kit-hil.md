@@ -1,27 +1,53 @@
-# DE25 Kit D25 development and HIL
+# DE25 kit development and HIL
 
-Kit D25 is the managed DE25-Nano kit with serial `TRWU8J8G` and kit id
-`de25-j8g`. The top board, `TRWU8CBL`, is a separate kit and is not available
-while its ledger says recovery hold. Never select it as a fallback.
+DE25-Nano kits are interchangeable. J8G is serial `TRWU8J8G`, kit id
+`de25-j8g`. CBL is serial `TRWU8CBL`, kit id `de25-cbl`. CBL is a normal
+DE25 kit. It is not on recovery hold.
+
+Any core is fine on either kit. Each kit has its own ledger
+(`~/kit-status/de25-<SERIAL>-STATUS.md`), locks, serial-bound identity check
+and restore baseline. One job per kit. A DE10 kit cannot satisfy a DE25 check.
+
+Both kits share one physical HDMI capture switch. CBL is normally the kit
+routed to capture. J8G is captured only when the owner flips the switch by
+hand on request. DE25 jobs that need video default to CBL. The capture node
+is `/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw MS2109 device.
+
+Bare-metal TamaGo (`platform/embedded/`) needs exact-head HIL on a DE25 kit.
+A flaky result is investigated and rerun, not waived. SD boot trials need no
+separate human approval. Flash, JTAG and QSPI writes still need the owner's
+direct message.
 
 ## Select and claim
 
-Select D25 for DE25 PRs when their changed artifacts target
+Select any free DE25 kit for DE25 PRs when their changed artifacts target
 `core:de25-menu`, `core:de25-zx81`, `core:de25-ALL`, DE25 board/runtime paths,
-or the DE25 image. DE10 PRs continue to use Kit A or Kit B. A kit mismatch
-cannot satisfy the HIL gate. The repo HIL planner and Powerboat HILQ both route
-these changes to D25 only. HILQ launches the exact-head runner through
-lander-watch with an explicit cap and PR/head identity. A/B dispatch continues
-to use the existing queue and runner paths.
+the DE25 image, or bare-metal TamaGo. Video jobs default to CBL. DE10 PRs use
+Kit A or Kit B. A kit-type mismatch cannot satisfy the HIL gate. The repo HIL
+planner reports kit type `DE25` (and the legacy name `D25`). Runners that
+still hard-code J8G are a follow-up; until they take a kit argument, use the
+runner that matches the kit you claimed.
 
-Before accessing D25, acquire both
-`~/kit-status/de25-TRWU8J8G-STATUS.lock` and
-`~/kit-status/de25-TRWU8J8G-STATUS.md.lock` with exclusive `flock`, inspect the
-last ledger line, and append a `KIT D25 IN USE` entry containing owner, PR,
-head, scope and evidence path. Keep both locks for the whole run. On completion
-append `KIT D25 FREE (baseline verified)` only after all restore checks pass.
+Before accessing a DE25 kit, acquire both
+`~/kit-status/de25-<SERIAL>-STATUS.lock` and
+`~/kit-status/de25-<SERIAL>-STATUS.md.lock` with exclusive `flock`, inspect the
+last ledger line, and append an in-use entry containing owner, PR, head,
+scope and evidence path. Keep both locks for the whole run. On completion
+append the FREE (baseline verified) line only after all restore checks pass.
 The pre-existing `.UART.lock` and `.reader.lock` are for those separate
 interfaces and do not replace the kit claim.
+
+Direct runs can use [scripts/powerboat/de25_pool.py](../scripts/powerboat/de25_pool.py)
+with `--wait` (and optional `--owner`, `--wait-timeout`, or `--kit CBL|J8G`) to
+join the file-backed FIFO lease queue (`DE25_QUEUE_DIR`, default
+`/home/deano/fes-hil/locks/de25-queue`). Each queued waiter holds an exclusive
+`flock` on its own ticket file so crashed processes are pruned automatically,
+and video jobs waiting on `CBL` do not block non-video (`--needs-video no`)
+jobs from claiming `J8G`. Inspect the queue read-only with `--queue`. When
+invoking [scripts/powerboat/hil-de25-core.sh](../scripts/powerboat/hil-de25-core.sh)
+under `--wait`, `de25_pool.py` exports `DE25_POOL_HELD=1` and `DE25_SERIAL` so
+the child inherits the held claim cleanly (note: Powerboat adoption copies the
+tracked file to `~/lander-hilq/de25_pool.py`).
 
 ## Run and capture
 
@@ -151,6 +177,56 @@ presentation is a separate check of the configured idle MENU and its local
 presenter; a black frame during the volatile load does not establish that UI
 acceptance.
 
+## Dreamcast framebuffer diagnostics
+
+For Dreamcast gameplay, timing and guest image diagnostics, J8G and CBL can
+run at the same time under independent claims. Select a free board with
+`de25_pool.py --needs-video no` on Powerboat. Hold its locks, write the
+owner, PR, head and evidence path to its ledger, and use that serial's
+private host, target and native snapshots. Use a fresh private output
+directory per run. The pool supplies `DE25_SERIAL` and
+`DE25_RESTORE_BASELINE`. The reader uses that serial's kssh selector and
+checks the MAC before running. It never uses the capture switch.
+
+Build the reader with the managed AArch64 SDK. The claimed-kit helper
+streams the verified executable into a temporary directory on the selected
+kit and removes it when the operation finishes. It needs Tesseract on
+Powerboat. Run each step at the indicated point in the normal lifecycle.
+
+```sh
+make -C sources/libmister-runtime de25-framebuffer CXX="$SDK_CXX" LDFLAGS=-static
+reader=sources/libmister-runtime/build/tools/de25-framebuffer
+capture=(python3 scripts/de25_dreamcast_framebuffer.py --reader "$reader" --out "$D/out/dreamcast")
+
+# After the fresh native baseline snapshot, before changing anything
+"${capture[@]}" before --snapshot "$D/out/baseline-before.json"
+
+# While the exact runtime and a sealed FBR1 guest are running
+"${capture[@]}" guest --package "$PACKAGE_ID"
+
+# After Stop, baseline activation and a fresh idle, lease-free snapshot
+"${capture[@]}" restore --snapshot "$D/out/baseline-after.json"
+```
+
+The guest step returns a raw field. Leave scanout enabled. Take stills
+outside measured gaps since reading VRAM uses shared bandwidth. Do not
+start a standalone MMIO reader during play. A package without FBR1 cannot
+produce a guest screenshot. The MENU steps use the existing idle runtime
+grant, including after switching back to the original bundle.
+
+For these diagnostics only, the verified, freshly captured MENU framebuffer
+can satisfy the restored picture check below. Both MENU steps require the
+serial-bound native verifier. The reader checks the active allocation,
+front slot, build and displayed sequence around the copy. The helper
+recognizes Welcome or Home and rejects a room error. After restore it also
+checks that the package, build, screen and reader match the pre-run sample.
+Retain each printed receipt with its frame, OCR and native checks. Recheck
+idle, active bundle and free lease before logging release. An unsuccessful
+restore keeps the kit claimed. The helper cannot release a kit.
+
+Keep HDMI for physical picture, scanout and audio tests. The standard
+exact-head video HIL and baseline promotion gates are unchanged.
+
 ## Restore baseline
 
 The DE25 baseline is separate from the two-kit DE10 baseline. Its machine
@@ -158,8 +234,18 @@ record is `~/fes-hil/baselines/current-restore-de25.json`; it names the
 managed image, selected bundle, target id, boot identity, and last passing
 restore evidence. A run records a fresh pre-state, then verifies after Stop:
 
-- The target id and boot identity match the claim.
-- The managed image and active bundle match the baseline record.
+- The target id matches the claim. A boot id that differs from the record,
+  on its own, does not fail the restore: `scripts/de25_restore.py` accepts it
+  when every other check matches and reports `boot_id_changed`. The runner
+  then re-records the baseline boot id and native-state hash (the previous
+  record is kept beside it). An explicit serial or image-gate receipt is
+  still checked strictly.
+- The managed image and active bundle match the baseline record. A
+  direct-root card reports no image hash; its record names the card-build
+  receipt in `image_identity` (`kind = "card-receipt"`, `receipt`,
+  `receipt_sha256`), and `scripts/de25_restore.py` accepts a state with no
+  image hash only when that receipt has the recorded digest and names the
+  record's image as `base_image`. A reported image must still match.
 - The target is ready, runtime idle and lease free.
 - The root, kernel, boot files, persistent data mount and protected state
   match the pre-run capture or the named baseline diff.
@@ -233,24 +319,27 @@ python3 scripts/de25_restore.py --baseline ~/fes-hil/baselines/current-restore-d
   --serial-recovery "$EVIDENCE/serial-recovery-receipt.json"
 ```
 
-The verifier permits the boot ID change only with that serial receipt, which
-must bind the observed before and after boot IDs to the same target. If the
-recorded baseline boot ID was already stale, the verifier reconstructs its
-native-state bytes by substituting that recorded boot ID into the captured
-before and after states. Both reconstructed hashes must match the recorded
-full baseline hash. Each capture must contain exactly one matching boot ID and
-its own correct native-state hash; changing any other byte fails verification.
+Passing `--serial-recovery` keeps that receipt strict: the boot ID change is
+accepted only when the receipt binds the observed before and after boot IDs
+to the same target. Without a receipt, a normal run accepts a boot ID change
+when every other check matches, reports `boot_id_changed`, and the runner
+re-records the baseline boot ID. In either case, if the recorded baseline
+boot ID was already stale, the verifier reconstructs its native-state bytes
+by substituting that recorded boot ID into the captured before and after
+states. Both reconstructed hashes must match the recorded full baseline hash.
+Each capture must contain exactly one matching boot ID and its own correct
+native-state hash; changing any other byte fails verification.
 Image, bundle, target ID, runtime idle and free lease must still match.
 
-If J8G does not return after the serial reboot, recover it from the retained
-LAN managed image through the appliance recovery/update path for J8G only, with
-the image digest checked against the serial-bound recovery record. Never select
-a device node by enumeration; positively identify J8G's SD device before an
+If the kit does not return after the serial reboot, recover it from the retained
+LAN managed image through the appliance recovery/update path for that kit, with
+the image digest checked against its serial-bound recovery record. Never select
+a device node by enumeration; positively identify that kit's SD device before an
 SD reflash. After image recovery, restore or activate the named baseline bundle
-as image compatibility requires, boot and identify J8G, and rerun
+as image compatibility requires, boot and identify the kit, and rerun
 `scripts/de25_restore.py` before FREE. Reimage/reflash is a destructive kit
-action and needs Deano's explicit OK first (see `AGENTS.md`), even though J8G
-is a disposable dev kit. Never touch TRWU8CBL or its ttyUSB0/ttyUSB1 ports.
+action and needs Deano's explicit OK first (see `AGENTS.md`). Use that kit's
+own serial-by-id console. Do not recover one DE25 kit through the other's ports.
 
 ## B1 image update, rollback and watchdog gate
 
@@ -304,14 +393,13 @@ Nothing on DE25 watches a runtime that hangs after its image is confirmed;
 the trial guard covers boot only
 ([#2535](https://github.com/DeanoC/fes/issues/2535)).
 
-## Add the second DE25 board later
+## CBL is already a DE25 kit
 
-On TRWU8CBL, first wait for Deano's physical reset and explicit release of the
-recovery hold. Then independently verify serial, MAC, SSH host key, running
-image, active bundle and baseline; make a retained card backup; add its own
-serial ledger, locks, restore record, capture mapping and selection id; run the
-full claim/deploy/launch/input/capture/restore flow; and add it to promotion
-only after a passing restore. Do not reuse J8G's address, host key or baseline.
+CBL (`TRWU8CBL`) is in normal use, with its own ledger, locks and restore
+baseline. Do not reuse J8G's address, host key or baseline. A new DE25 board
+still needs its own serial, MAC, SSH host key, image, bundle, retained card
+backup, ledger, locks and restore record before anyone claims it. J8G's
+promotion runner does not update CBL's baseline; CBL promotion stays per kit.
 
 ## Evidence boundary
 

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 )
 
 // ConfigurationTransfer runs only the contained firmware transfer protocol.

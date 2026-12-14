@@ -7,7 +7,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // ProviderName identifies an upstream adapter without exposing its wire model.

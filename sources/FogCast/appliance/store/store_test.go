@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	release "github.com/DeanoC/FogCast/appliance"
+	release "github.com/fes-system/fes/sources/software/appliance"
 	"golang.org/x/sys/unix"
 	"os"
 	"os/exec"

@@ -10,10 +10,10 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/tenfoot"
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 // The modeled filesystem implements the real store's copy-on-write
@@ -227,5 +227,24 @@ func TestProgramPreferencesShutdownWriteFailure(t *testing.T) {
 				t.Fatal("shutdown accepted later settings")
 			}
 		})
+	}
+}
+
+func TestProgramPreferencesAllowCreateMissingFile(t *testing.T) {
+	ctx := context.Background()
+	other := serviceTest(t)
+	if err := other.store.SetPreferencesPath(packagestore.FESData3PreferencesPath, true); err != nil {
+		t.Fatalf("SetPreferencesPath: %v", err)
+	}
+	prefs, err := LoadProgramPreferences(ctx, other.store, true)
+	if err != nil {
+		t.Fatalf("LoadProgramPreferences(allowCreate=true): %v", err)
+	}
+	raw, err := prefs.ReadPreferences()
+	if err != nil || !bytes.Contains(raw, []byte(`"home":"library"`)) {
+		t.Fatalf("expected default prefs on missing file, got %q err=%v", string(raw), err)
+	}
+	if err := prefs.WritePreferences([]byte(`{"layout":"list"}`)); !errors.Is(err, tenfoot.ErrPreferencesPending) {
+		t.Fatalf("expected ErrPreferencesPending on persistent store, got %v", err)
 	}
 }

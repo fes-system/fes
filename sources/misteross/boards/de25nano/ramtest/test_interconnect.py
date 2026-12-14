@@ -36,13 +36,13 @@ class RamtestInterconnectTests(unittest.TestCase):
 
     def test_active_hard_ram_is_rejected_without_a_substitute(self):
         with tempfile.TemporaryDirectory() as temporary:
-            xml = Path(temporary) / "elaboration.xml"
-            xml.write_text('<root><module origName="altera_merlin_router"/></root>')
-            transport.check_elaboration(xml)
+            elaboration = Path(temporary) / "elaboration.json"
+            elaboration.write_text(json.dumps({"modulesp": [{"origName": "altera_merlin_router"}]}))
+            transport.check_elaboration(elaboration)
             for name in ("altera_syncram", "altsyncram"):
-                xml.write_text(f'<root><module origName="{name}"/></root>')
+                elaboration.write_text(json.dumps({"modulesp": [{"origName": name}]}))
                 with self.assertRaisesRegex(ValueError, "hard RAM"):
-                    transport.check_elaboration(xml)
+                    transport.check_elaboration(elaboration)
 
     def test_duplicate_generated_ports_are_rejected(self):
         source = 'module broken (input wire same, output wire same\n);\nendmodule\n'

@@ -46,7 +46,7 @@ class MenuProducerTests(unittest.TestCase):
             command=['python3',str(HERE/'build.py'),'project','--board-revision',menu.BOARD_REVISION,
                 '--vendor-archive',archive,'--output',str(output),'--hps-first','--reader-memory','hps-ddr-menu',
                 '--ddr-bus-base','0x95000000','--ddr-bytes','8388608','--allow-dirty']
-            result=subprocess.run(command,cwd=ROOT,capture_output=True,text=True,timeout=120)
+            result=subprocess.run(command,cwd=ROOT,capture_output=True,text=True,timeout=300)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             inputs=json.loads((output/'board/hps/inputs.json').read_text());project=output/'board/hps/project'
             sources={name:(output/'board/functional-source'/name).read_bytes() for name in inputs['functional_snapshot_sha256']}

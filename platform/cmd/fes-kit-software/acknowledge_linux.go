@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/DeanoC/fes/platform/internal/kitsoftware"
+	"github.com/fes-system/fes/platform/internal/kitsoftware"
 )
 
 func acknowledge(args []string) error {

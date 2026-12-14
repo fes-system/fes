@@ -13,19 +13,20 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/catalogmanager"
-	"github.com/DeanoC/FogCast/internal/systems"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/catalogmanager"
+	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 type catalogSourceFileEntry struct {
@@ -97,6 +98,12 @@ func (a *App) configureCatalogService(opts Options) {
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = 15 * time.Second
+	// Kit software comes from the catalog only where the kit's software
+	// supervisor manages this launcher; elsewhere there is nothing to switch.
+	var kitSoftware catalogmanager.SoftwareKit
+	if a.managedKitSoftware && hc != nil {
+		kitSoftware = hc
+	}
 	mgr, err := catalogmanager.New(catalogmanager.Config{
 		Remote: &corecatalog.RemoteClient{
 			HTTPClient:     &http.Client{Transport: transport, Timeout: 15 * time.Second},
@@ -108,6 +115,7 @@ func (a *App) configureCatalogService(opts Options) {
 		RoomsDir:  opts.RoomsDir,
 		ThemesDir: opts.ThemesDir,
 		Sources:   sources,
+		Software:  kitSoftware,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tenfoot: catalog manager: %v\n", err)
@@ -321,9 +329,20 @@ func (a *App) configureCatalogService(opts Options) {
 		},
 	}
 	a.SetCatalogSourcesService(sourcesSvc)
+	stopKitSoftware := func() {}
+	if kitSoftware != nil {
+		updater := &launcherKitSoftware{updater: catalogmanager.SoftwareUpdater{Manager: mgr}}
+		var kitSoftwareCtx context.Context
+		kitSoftwareCtx, stopKitSoftware = context.WithCancel(context.Background())
+		go updater.followChannel(kitSoftwareCtx)
+		a.mu.Lock()
+		a.kitSoftware = updater
+		a.mu.Unlock()
+	}
 	a.mu.Lock()
 	a.catalogClose = func() error {
 		stopBackfill()
+		stopKitSoftware()
 		return mgr.Close()
 	}
 	a.catalogSetChannel = sourcesSvc.SetChannel
@@ -546,27 +565,12 @@ func (a *App) addSuggestedCoreFolder(ctx context.Context, system, path string) e
 	if err != nil || !info.IsDir() {
 		return fmt.Errorf("folder %q does not exist or is not a directory", cleanPath)
 	}
-	settings, err := a.client.LibrarySettings(ctx)
-	if err != nil {
-		return err
-	}
-	targetCanon := canonicalFolderPath(cleanPath)
-	for _, lib := range settings.Libraries {
-		if strings.EqualFold(strings.TrimSpace(lib.System), system) && canonicalFolderPath(lib.Root) == targetCanon {
-			a.mu.Lock()
-			a.reloadLocked()
-			a.mu.Unlock()
-			return nil
-		}
-	}
-	id := nextLibraryRootID(system, settings.Libraries)
-	libs := cloneLibraryRoots(settings.Libraries)
-	libs = append(libs, hostclient.LibraryRoot{
-		ID:     id,
-		System: system,
-		Root:   cleanPath,
+	updated, err := a.client.PatchLibrarySettings(ctx, hostclient.LibrarySettingsPatch{
+		AddLibrary: &hostclient.LibraryAddition{
+			System: system,
+			Root:   cleanPath,
+		},
 	})
-	updated, err := a.client.PatchLibrarySettings(ctx, hostclient.LibrarySettingsPatch{Libraries: &libs})
 	if err != nil {
 		return err
 	}
@@ -653,38 +657,13 @@ func canonicalFolderPath(p string) string {
 	return clean
 }
 
-func nextLibraryRootID(system string, existing []hostclient.LibraryRoot) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(strings.TrimSpace(system)) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
-			b.WriteRune(r)
-		}
-	}
-	base := b.String()
-	if base == "" {
-		base = "library"
-	}
-	used := make(map[string]struct{}, len(existing))
-	for _, lib := range existing {
-		used[strings.ToLower(strings.TrimSpace(lib.ID))] = struct{}{}
-	}
-	if _, ok := used[base]; !ok {
-		return base
-	}
-	for n := 2; ; n++ {
-		cand := fmt.Sprintf("%s-%d", base, n)
-		if _, ok := used[cand]; !ok {
-			return cand
-		}
-	}
-}
-
 func isDefaultOfficialSource(s corecatalog.Source) bool {
 	def := corecatalog.DefaultOfficialSource(s.Channel)
 	if strings.TrimSpace(s.ID) != corecatalog.OfficialSourceID || !s.Official {
 		return false
 	}
-	if strings.TrimSpace(s.BaseURL) != def.BaseURL || !bytes.Equal(s.PublicKey, def.PublicKey) {
+	if strings.TrimSpace(s.BaseURL) != def.BaseURL || !bytes.Equal(s.PublicKey, def.PublicKey) ||
+		!slices.Equal(s.DelegatedChannels, def.DelegatedChannels) {
 		return false
 	}
 	if len(s.ChannelURLs) != len(def.ChannelURLs) {
@@ -858,4 +837,115 @@ func (a *App) installedCoresForCoreInfo(ctx context.Context, adapter *catalogman
 		}
 	}
 	return out, "", nil
+}
+
+// Kit software follows the channel: a first check soon after start, then
+// hourly. Each check installs only an automatic offer (see PlanKitSoftware);
+// the supervisor switches at the next idle boundary.
+const (
+	kitSoftwareFirstCheck = 2 * time.Minute
+	kitSoftwareInterval   = time.Hour
+)
+
+type launcherKitSoftware struct {
+	updater catalogmanager.SoftwareUpdater
+	// tried holds the entries this launcher already installed on its own.
+	// A failed automatic install is not repeated until the launcher
+	// restarts; Settings can still install it.
+	mu    sync.Mutex
+	tried map[string]bool
+}
+
+func (l *launcherKitSoftware) Offer(ctx context.Context, refresh bool) (kitSoftwareView, error) {
+	offer, err := l.updater.Offer(ctx, refresh)
+	if err != nil {
+		return kitSoftwareView{}, err
+	}
+	return kitSoftwareView{
+		State:          string(offer.State),
+		Version:        offer.Entry.Version,
+		RunningVersion: offer.RunningVersion,
+		Automatic:      offer.Automatic,
+		Reason:         offer.Reason,
+	}, nil
+}
+
+func (l *launcherKitSoftware) Install(ctx context.Context) error {
+	job, err := l.updater.Install(ctx, false)
+	if err != nil {
+		return err
+	}
+	return l.wait(ctx, job.ID)
+}
+
+// wait follows one job to its end so Settings reports the real outcome.
+func (l *launcherKitSoftware) wait(ctx context.Context, id string) error {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		job, ok := l.updater.Manager.Job(id)
+		if !ok {
+			return errors.New("kit software job disappeared")
+		}
+		switch job.Phase {
+		case catalogmanager.PhaseReady:
+			return nil
+		case catalogmanager.PhaseFailed, catalogmanager.PhaseCanceled:
+			return errors.New(job.Error)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (l *launcherKitSoftware) followChannel(ctx context.Context) {
+	timer := time.NewTimer(kitSoftwareFirstCheck)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		l.checkOnce(ctx)
+		timer.Reset(kitSoftwareInterval)
+	}
+}
+
+func (l *launcherKitSoftware) checkOnce(ctx context.Context) {
+	offer, err := l.updater.Offer(ctx, true)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tenfoot: kit software check: %v\n", err)
+		return
+	}
+	if offer.State != catalogmanager.SoftwareAvailable {
+		return
+	}
+	if !offer.Automatic {
+		fmt.Fprintf(os.Stderr, "tenfoot: kit software %s is available but not installed automatically: %s\n", offer.Entry.Version, offer.Reason)
+		return
+	}
+	l.mu.Lock()
+	if l.tried == nil {
+		l.tried = make(map[string]bool)
+	}
+	again := l.tried[offer.Entry.ID]
+	l.tried[offer.Entry.ID] = true
+	l.mu.Unlock()
+	if again {
+		return
+	}
+	job, err := l.updater.Install(ctx, true)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tenfoot: kit software %s: %v\n", offer.Entry.Version, err)
+		return
+	}
+	if err := l.wait(ctx, job.ID); err != nil {
+		fmt.Fprintf(os.Stderr, "tenfoot: kit software %s: %v\n", offer.Entry.Version, err)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "tenfoot: kit software %s installed; the kit switches when idle\n", offer.Entry.Version)
 }

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/testsock"
+	"github.com/fes-system/fes/sources/software/internal/testsock"
 )
 
 func shortSock(t *testing.T) string {

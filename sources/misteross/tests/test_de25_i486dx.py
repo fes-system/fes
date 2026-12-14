@@ -4,13 +4,13 @@ from types import SimpleNamespace
 from unittest import mock
 import importlib.util
 import inspect
+import json
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-import xml.etree.ElementTree as ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -42,17 +42,21 @@ def load_bench():
                 del sys.modules[name]
 
 
-def elaborated(xml):
-    """Verilator's --xml-only output: for each module, by its original name, the numeric parameter values of
+def elaborated(ast_path):
+    """Verilator's --json-only output: for each module, by its original name, the numeric parameter values of
     each of its elaborated copies."""
     modules = {}
-    for module in ElementTree.parse(xml).getroot().iter('module'):
+    for module in json.loads(Path(ast_path).read_text()).get('modulesp', []):
         values = {}
-        for var in module.findall("var[@param='true']"):
-            const = var.find('const')
-            match = CONST.fullmatch(const.get('name', '')) if const is not None else None
-            if match:
-                values[var.get('name')] = int(match[2].replace('_', ''), {'b': 2, 'o': 8, 'd': 10, 'h': 16}[match[1]])
+        for var in module.get('stmtsp', []):
+            if var.get('type') != 'VAR' or not var.get('isParam'):
+                continue
+            for const in var.get('valuep', []):
+                if const.get('type') != 'CONST':
+                    continue
+                match = CONST.fullmatch(const.get('name', ''))
+                if match:
+                    values[var.get('name')] = int(match[2].replace('_', ''), {'b': 2, 'o': 8, 'd': 10, 'h': 16}[match[1]])
         modules.setdefault(module.get('origName'), []).append(values)
     return modules
 
@@ -125,8 +129,9 @@ class I486dxDeriveTest(unittest.TestCase):
         data, record = board.retarget_presenter_loaded(source)
         self.assertEqual(record["source_sha256"], board.sha(source))
         self.assertEqual(record["derived_sha256"], board.sha(data))
-        self.assertEqual(record["derived_sha256"], "7437e4b680112d6d8e5fb7ecf5a0a65f92ba937148b9bfbdfe1550703bdf8167")
+        self.assertEqual(record["derived_sha256"], "f1c45292a12fb5be96dfdd93728e546c7a2e7c92f11de6dcdfd82fc0979ab8fa")
         self.assertEqual(record["loaded_rearm_cycles"], 8)
+        self.assertIn(b"input wire suppress_ddr,", data)
         with self.assertRaisesRegex(ValueError, "presenter upstream changed"):
             board.retarget_presenter_loaded(source + b"\n")
 
@@ -140,7 +145,7 @@ class DE25ModelsTest(unittest.TestCase):
         cls.sources = cls.build.board.capture(cls.build, model='486dx')
 
     def model(self, model):
-        files, cpu, _ = self.build.elaboration(self.sources, model)
+        files, cpu, _ = self.build.elaboration(self.sources, model, drop_presenter=True)
         return files, cpu, self.build.machine_parameters(model)
 
     def test_the_models(self):
@@ -169,9 +174,10 @@ class DE25ModelsTest(unittest.TestCase):
         self.assertEqual(set(dxf) - set(sx), {self.build.DX_READ_CACHE})
         self.assertTrue(set(sx) <= set(dxf))
         self.assertNotIn(b"fes_i486dx_read_cache", sx["pc386_system.sv"])
-        self.assertIn('pc386_presenter.sv', sx)
+        self.assertNotIn('pc386_presenter.sv', sx)
+        self.assertNotIn('pc386_presenter.sv', dxf)
         for name in sx:
-            if name != 'pc386_system.sv':
+            if name not in ('pc386_machine.sv', 'pc386_system.sv'):
                 self.assertEqual(sx[name], dxf[name], name)
         self.assertEqual(set(pdx) - set(psx), {'X87_PRESENT'})
 
@@ -179,8 +185,11 @@ class DE25ModelsTest(unittest.TestCase):
         sx, ddx = self.build.record_parameters(ROOT, '486sx'), self.build.record_parameters(ROOT, '486dx')
         self.assertEqual((sx['x87_present'], 'cpu' in sx), (False, False))
         self.assertEqual((ddx['x87_present'], ddx['cpu']), (True, 'fes_i486dx_cpu'))
-        self.assertEqual(sx['loaded_rearm_cycles'], board.LOADED_REARM_CYCLES)
-        self.assertEqual(ddx['loaded_rearm_cycles'], board.LOADED_REARM_CYCLES)
+        self.assertTrue(sx['presenter_removed'])
+        self.assertTrue(ddx['presenter_removed'])
+        self.assertNotIn('loaded_rearm_cycles', sx)
+        self.assertNotIn('loaded_rearm_cycles', ddx)
+        self.assertEqual(json.loads(ddx['native_capture']), self.build.capture_parameters('486dx'))
 
     def calls(self, model):
         """What the board's own path (machine/board.py component_files) hands the elaboration for a model."""
@@ -202,15 +211,14 @@ class DE25ModelsTest(unittest.TestCase):
         self.assertEqual(model, '486dx')
         self.assertIn(b'fes_i486dx_cpu #(', system)
         self.assertIsNotNone(cpu)
-        expected, record = board.retarget_presenter_loaded((ROOT / board.PRESENTER_UPSTREAM).read_bytes())
-        self.assertEqual(presenter, expected)
-        self.assertEqual(derived['pc386_presenter.sv'], record)
+        self.assertIsNone(presenter)
+        self.assertNotIn('pc386_presenter.sv', derived)
         [(model, system, presenter, cpu)], derived = self.calls('486sx')
         self.assertEqual(model, '486sx')
         self.assertIn(b'fes_i386_cpu #(', system)
         self.assertIsNone(cpu)
-        self.assertEqual(presenter, expected)
-        self.assertEqual(derived['pc386_presenter.sv'], record)
+        self.assertIsNone(presenter)
+        self.assertNotIn('pc386_presenter.sv', derived)
 
     def test_a_dx_is_never_elaborated_as_the_sx_nor_an_unknown_model_as_either(self):
         with self.assertRaisesRegex(ValueError, 'only it'):
@@ -249,14 +257,12 @@ class De25SystemBenchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             work = Path(work)
             bench, call = self.bench_call(work, model)
-            [presenter] = [path for path in call['rtl'] if path.name == 'pc386_presenter.sv']
-            original = ROOT / board.PRESENTER_UPSTREAM
-            expected, _ = board.retarget_presenter_loaded(original.read_bytes())
-            self.assertEqual(presenter.read_bytes(), expected)
-            xml = work / 'bench.xml'
+            self.assertEqual([path for path in call['rtl'] if path.name == 'pc386_presenter.sv'], [])
+            self.assertEqual([path for path in call['rtl'] if path.name == 'pc386_snapshot.sv'], [])
+            ast_path = work / 'bench.json'
             # The bench's top, flags, sources, -G parameters and defines, elaborated only: -Wno-fatal leaves
             # lint to the bench's build, and a -G parameter the top does not declare is still an error.
-            command = ['verilator', '--xml-only', '--xml-output', str(xml), '-Wno-fatal', '--top-module', call['top'],
+            command = ['verilator', '--json-only', '--json-only-output', str(ast_path), '-Wno-fatal', '--top-module', call['top'],
                        *call['flags'],
                        *(f'-I{bench.sim.COMMON / path}' for path in ('vendor/kf8259', 'vendor/kf8253', 'generated')),
                        *(f'-I{path}' for path in call['include']),
@@ -264,7 +270,7 @@ class De25SystemBenchTest(unittest.TestCase):
                        *(f'-D{name}' for name in call['defines']), *map(str, call['rtl'])]
             result = subprocess.run(command, cwd=bench.ROOT, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-2000:])
-            modules = elaborated(xml)
+            modules = elaborated(ast_path)
         self.assertEqual(len(modules['pc386_system']), 1)
         return modules['pc386_system'][0], set(modules)
 
@@ -276,10 +282,13 @@ class De25SystemBenchTest(unittest.TestCase):
             with self.subTest(model):
                 # pc386_system's parameters the producer sets beyond its guest rates: the CPU identity and, for
                 # the 486DX, the 387; the 486SX's X87_PRESENT is pc386_system's own 0.
+                # The status ring is the bench's own: on, since system_tb checks it. The producer leaves it off.
+                self.assertEqual(producer.machine_parameters(model)['STATUS_RING'], 0)
                 identity = {name: value for name, value in producer.machine_parameters(model).items()
-                            if name not in producer.guest_rates(model)}
+                            if name not in producer.guest_rates(model) and name != 'STATUS_RING'}
                 identity.setdefault('X87_PRESENT', 0)
                 system, modules = self.elaborate(model)
+                self.assertEqual(system.get('STATUS_RING'), 1)
                 for name, value in identity.items():
                     self.assertEqual(system.get(name), value, name)
                 # Its guest rates are the model's own, as the producer synthesizes them, not the DE10's.

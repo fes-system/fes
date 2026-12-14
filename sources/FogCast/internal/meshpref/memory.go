@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/DeanoC/FogCast/internal/meshplace"
+	"github.com/fes-system/fes/sources/software/internal/meshplace"
 )
 
 // Memory is the host-local record. The zero value is unset.

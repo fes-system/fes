@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/DeanoC/FogCast/internal/testwait"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"io/fs"
 	"math"
 	"os"
@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 type hardwareFixture struct {
@@ -932,7 +932,7 @@ func cassetteLabel(t *testing.T, name, fragment string) Op {
 
 func textWithin(op Op) bool {
 	weight := gfx.WeightRegular
-	if op.Bold {
+	if op.Face == gfx.WeightBold {
 		weight = gfx.WeightBold
 	}
 	return op.MaxW > 0 && gfx.MeasureTextWeight(op.Text, op.Size, weight) <= op.MaxW
@@ -1145,7 +1145,7 @@ func TestHardwareRoomStagingRebuildsTheUpperHalf(t *testing.T) {
 	if !frameHas(stale, "Setup preview") {
 		t.Fatal("upper half did not appear")
 	}
-	if workshopText(t, stale, "Back").Bold {
+	if workshopText(t, stale, "Back").Face == gfx.WeightBold {
 		t.Fatal("Back started focused")
 	}
 	r.Resize(nw, nh)
@@ -1161,7 +1161,7 @@ func TestHardwareRoomStagingRebuildsTheUpperHalf(t *testing.T) {
 		}
 		if frameHas(f, "Setup preview") && !frameHas(f, "Import expansion") {
 			preview := workshopText(t, f, "Setup preview")
-			if nearPoint(preview.X, preview.Y, wantX, wantY) && workshopText(t, f, "Back").Bold {
+			if nearPoint(preview.X, preview.Y, wantX, wantY) && (workshopText(t, f, "Back").Face == gfx.WeightBold) {
 				rebuilt = true
 			}
 			continue
@@ -1181,7 +1181,7 @@ func TestHardwareRoomStagingRebuildsTheUpperHalf(t *testing.T) {
 	if !nearPoint(preview.X, preview.Y, wantX, wantY) {
 		t.Fatalf("full picture kept the old layout: got (%.2f,%.2f) want (%.2f,%.2f)", preview.X, preview.Y, wantX, wantY)
 	}
-	if !workshopText(t, full, "Back").Bold || workshopText(t, full, "Rear expansion").Bold {
+	if !(workshopText(t, full, "Back").Face == gfx.WeightBold) || (workshopText(t, full, "Rear expansion").Face == gfx.WeightBold) {
 		t.Fatal("focus stayed on the upper half's old control")
 	}
 	now = now.Add(16 * time.Millisecond)
@@ -1190,7 +1190,7 @@ func TestHardwareRoomStagingRebuildsTheUpperHalf(t *testing.T) {
 		t.Fatal(r.Err())
 	}
 	againPreview := workshopText(t, again, "Setup preview")
-	if againPreview.X != preview.X || againPreview.Y != preview.Y || !workshopText(t, again, "Back").Bold || !frameHas(again, "Import expansion") {
+	if againPreview.X != preview.X || againPreview.Y != preview.Y || !(workshopText(t, again, "Back").Face == gfx.WeightBold) || !frameHas(again, "Import expansion") {
 		t.Fatal("the following draw did not reuse the rebuilt picture")
 	}
 }

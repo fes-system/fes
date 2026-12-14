@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol"
 )
 
 var errMenuInjected = errors.New("menu platform uncertainty")
@@ -331,6 +331,9 @@ func TestMenuActualRTL(t *testing.T) {
 			if s.Generation != 1 || s.Sequence != uint32(i+1) || s.Submitted != s.Sequence || s.Slot != uint32(i%2) || s.Underflows != 0 {
 				t.Fatal("wrong complete-frame receipt", s)
 			}
+		}
+		for i := 0; i < 20; i++ {
+			p.must(t, "tick 10000")
 		}
 		s, err := m.Stop(context.Background(), 7)
 		if err != nil || s != (ReaderDrain{1, 7}) {

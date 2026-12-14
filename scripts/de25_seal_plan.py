@@ -27,6 +27,11 @@ identities decide, and in practice they move together.
 
 Only registered DE25 Quartus Pro producers are accepted. Anything else is
 refused, never mapped to a fallback.
+
+MiSTer ports (config/ports.toml, ADR 0011) are not planned here: their one
+generic producer is built per pinned fork commit by the farm's nightly cell,
+which passes each port's producer options. A selection naming a port is
+refused with that reason.
 """
 
 from __future__ import annotations
@@ -44,6 +49,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.recipes import load_recipes  # noqa: E402
+from scripts import ports  # noqa: E402
 
 BOARD = 'de25-nano'
 PRODUCER_DIR = 'boards/de25nano/producers/'
@@ -135,6 +141,8 @@ def registered(path=None, *, allow_empty=False):
     recipes = load_recipes(path, board=BOARD) if path else load_recipes(board=BOARD)
     result = {}
     for core_id, recipe in sorted(recipes.items()):
+        if recipe.producer_module == ports.PRODUCER_MODULE:
+            continue  # built by the farm's port cell, never by the exact-head seal
         quartus = recipe.quartus or {}
         script = recipe.producer_script
         if (recipe.board != BOARD or recipe.toolchain != 'quartus' or recipe.front_end not in ('quartus-pro', 'yosys')
@@ -171,6 +179,8 @@ def parse_selection(text, recipes):
     chosen = []
     for item in text.split(','):
         core_id, _, model = item.strip().partition('@')
+        if core_id.startswith('mister.'):
+            raise PlanError(f'{core_id} is a MiSTer port; the farm nightly cell builds ports, not the DE25 seal')
         if not CORE_ID.fullmatch(core_id) or (model and not MODEL.fullmatch(model)) or (_ and not model):
             raise PlanError(f'invalid DE25 selection {item!r}')
         if core_id not in recipes:

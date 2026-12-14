@@ -25,7 +25,7 @@ struct Bench {
     Memory bus;
     std::unique_ptr<Oracle> ref{make_oracle(bus)};
     Vpcp5_fp d;
-    unsigned cases=0, waits=0, empty=0, sticky=0, reordered=0;
+    unsigned cases=0, waits=0, empty=0, sticky=0, reordered=0, early=0;
     void tick() { d.clk=1; d.eval(); d.clk=0; d.eval(); }
     void select(uint8_t op,uint8_t modrm) {
         d.format_opcode=d.opcode=op;
@@ -64,9 +64,11 @@ struct Bench {
         select(0xdf,0xe0);
         check(d.supported && !d.mem_be && !d.mem_store,"FNSTSW AX requested a memory transfer");
         unsigned stall=0;
-        while (d.busy && ++stall<120) { check(!d.ready,"FNSTSW AX bypassed an older x87 operation"); tick(); }
-        check(d.ready && !d.busy,"FNSTSW AX failed to drain");
-        waits+=stall!=0;
+        // FNSTSW AX may issue on the clock its one outstanding operation returns
+        // or retires. Whenever it is offered, the status must be Bochs's.
+        while (!d.ready && ++stall<120) tick();
+        check(d.ready,"FNSTSW AX never became ready");
+        waits+=stall!=0; early+=d.busy;
         auto state=ref->x87_state();
         auto word=d.mem_wdata;
         if (d.status!=state.status) {
@@ -165,6 +167,7 @@ int main() {
                     for (bool dst:{false,true})
                         b.register_store(i,pop,src,dst);
         b.pending_store();
-        std::printf("{\"status\":\"pass\",\"compare_cases\":%u,\"empty_operand_cases\":%u,\"prior_sticky_cases\":%u,\"status_waits\":%u,\"older_divide\":%u,\"register_stores\":65}\n",b.cases,b.empty,b.sticky,b.waits,b.reordered);
+        check(b.early!=0,"no FNSTSW AX was offered while its operation was still outstanding");
+        std::printf("{\"status\":\"pass\",\"compare_cases\":%u,\"empty_operand_cases\":%u,\"prior_sticky_cases\":%u,\"status_waits\":%u,\"status_early\":%u,\"older_divide\":%u,\"register_stores\":65}\n",b.cases,b.empty,b.sticky,b.waits,b.early,b.reordered);
     } catch (const std::exception &e) { std::fprintf(stderr,"FAIL: %s\n",e.what()); return 1; }
 }

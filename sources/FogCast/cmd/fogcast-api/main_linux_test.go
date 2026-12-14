@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/fogcast"
+	"github.com/fes-system/fes/sources/software/fogcast"
 )
 
 func TestDefaultCaptureSourceDelegatesToLinuxAdapter(t *testing.T) {

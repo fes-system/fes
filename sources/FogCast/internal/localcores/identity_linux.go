@@ -14,7 +14,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/DeanoC/FogCast/internal/discovery"
+	"github.com/fes-system/fes/sources/software/internal/discovery"
 	"golang.org/x/sys/unix"
 )
 

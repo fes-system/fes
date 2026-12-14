@@ -3,7 +3,7 @@ package protocol
 import (
 	"testing"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // A linked cartridge is swappable alone or after a linked firmware source; a

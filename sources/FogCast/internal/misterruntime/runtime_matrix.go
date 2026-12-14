@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func (r *Runtime) lockComputer(ctx context.Context) error {

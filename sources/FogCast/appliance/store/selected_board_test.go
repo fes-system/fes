@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	release "github.com/DeanoC/FogCast/appliance"
+	release "github.com/fes-system/fes/sources/software/appliance"
 )
 
 type unreadImage struct{ read bool }

@@ -4,7 +4,7 @@ package usbcontrol
 import (
 	"errors"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
 )
 
 type irqControl interface {

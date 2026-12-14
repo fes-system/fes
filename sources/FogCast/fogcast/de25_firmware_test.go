@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // de25UploadPackageFixture is the shared mailbox-upload fixture rewritten into
@@ -83,8 +83,10 @@ func de25UploadPackageFixture(t *testing.T, core string, size int) []byte {
 		add("fes.media.spectrum-tape", 2, 0)
 	}
 	text = text[:start] + interfaces + text[end:]
-	if abi := corepackage.DE25ComputerABI(core); abi.Minor != 0 {
-		text = strings.Replace(text, "id = \"fes.simple-game\"\nmajor = 1\nminor = 0\n", fmt.Sprintf("id = \"fes.simple-game\"\nmajor = 1\nminor = %d\n", abi.Minor), 1)
+	// The PC/XT's floppy is a fes.computer 1.1 interface; the other
+	// fixture machines are built at 1.0.
+	if core == "fes.pcxt-dos" {
+		text = strings.Replace(text, "id = \"fes.simple-game\"\nmajor = 1\nminor = 0\n", "id = \"fes.simple-game\"\nmajor = 1\nminor = 1\n", 1)
 	}
 	for old, replacement := range map[string]string{
 		`id = "fes.pong"`:                   fmt.Sprintf("id = %q", core),
@@ -234,7 +236,7 @@ func TestDE25PcxtTitleStartsFromTheBundledDiskBesideItsFirmware(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !corepackage.FirmwareUpload(installed.Descriptor) || installed.Descriptor.ABI != corepackage.DE25ComputerABI(pcxtCoreID) {
+	if !corepackage.FirmwareUpload(installed.Descriptor) || installed.Descriptor.ABI != (corepackage.Contract{ID: "fes.computer", Major: 1, Minor: 1}) {
 		t.Fatalf("fixture is not the DE25 PC/XT: %+v", installed.Descriptor.ABI)
 	}
 	entry, err := s.CreateCoreEntry(ctx, "DE25 PC/XT", installed.PackageID)

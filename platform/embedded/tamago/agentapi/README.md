@@ -1,6 +1,6 @@
 # TamaGo Target HTTP & Discovery Integration (`agentapi/`)
 
-Hosts `agentapi.Service`, wiring [FogCast targethttp](../../../../sources/FogCast/targethttp/README.md) (`github.com/DeanoC/FogCast/targethttp`), `network.HTTPServer`, [mdns.Responder](../mdns/README.md) (`_fogcast._tcp`), durable FAT32 core package storage (`FATPackageStore` over `FES/COREPKGS/`), serialized launch coordination (`PackageLauncher`), optional A/B OTA HTTP routes (`/v1/ota*` backed by [ota.Manager](../ota/README.md)), and live driver telemetry in `GET /v1/diagnostics` (`packages`, `block.Metrics`, `wdt.Supervisor`, `rtc.Clock`, `network.SNTPSyncer`, `gic.Controller`, and `adv7513.HDMIController`) over a live `board.Network` / `network.Link` interface.
+Hosts `agentapi.Service`, wiring [FogCast targethttp](../../../../sources/FogCast/targethttp/README.md) (`github.com/fes-system/fes/sources/software/targethttp`), `network.HTTPServer`, [mdns.Responder](../mdns/README.md) (`_fogcast._tcp`), durable FAT32 core package storage (`FATPackageStore` over `FES/COREPKGS/`), serialized launch coordination (`PackageLauncher`), optional A/B OTA HTTP routes (`/v1/ota*` backed by [ota.Manager](../ota/README.md)), and live driver telemetry in `GET /v1/diagnostics` (`packages`, `block.Metrics`, `wdt.Supervisor`, `rtc.Clock`, `network.SNTPSyncer`, `gic.Controller`, and `adv7513.HDMIController`) over a live `board.Network` / `network.Link` interface.
 
 `POST /v1/ota/stage` sends the raw OTA payload as the request body. Version,
 target, expected SHA-256, and rollback epoch use the `X-OTA-Version`,
@@ -31,6 +31,9 @@ decides whether an absent signature is acceptable.
   configure `cmd/fpgaload` (`agent_flags.go` / `agent.go`) from `--agent-*`
   builder flags (`--agent-ota`, `--agent-packages`, etc.) without embedding
   bearer tokens in ELF linker flags or `result.json`.
+- When `StorageExpander` is configured, `GET /v1/storage/data-partition` and
+  `POST /v1/storage/data-partition/expand` inspect and expand or create the
+  `FESDATA3` ext4 partition under closed-bridge SD ownership.
 - `build.py:agent_runtime_options` keeps every `--agent-*` opt-in dormant on the
   shipped byte-pinned `nano/sd-profile.json` and `nano/sd-dma-profile.json`
   (`network: null`; `tests/test_tamago_build_agent.py` pins all dormancy routes).

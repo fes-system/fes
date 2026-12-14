@@ -6,7 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/DeanoC/FogCast/appliance/blockprobe"
+	"github.com/fes-system/fes/sources/software/appliance/blockprobe"
 	"os"
 	"os/exec"
 	"path/filepath"

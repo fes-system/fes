@@ -3,10 +3,15 @@
 from pathlib import Path
 import argparse
 import subprocess
+import sys
 from build import load
 
 HERE = Path(__file__).resolve().parent
 MISTEROSS = HERE.parents[2]
+if str(MISTEROSS) not in sys.path:
+    sys.path.insert(0, str(MISTEROSS))
+
+from scripts.verilator_waivers import lint_config  # noqa: E402
 DISPLAY = load(HERE.parent / "display/build.py", "scanout_sim_display")
 ROOT = MISTEROSS / "build/sim/de25-scanout"
 
@@ -15,7 +20,7 @@ def run(case, top, rtl, bench, extra=(), shared=True, arguments=()):
     output = ROOT / case; output.mkdir(parents=True, exist_ok=True)
     reader, _ = DISPLAY.retarget_menu_ram((MISTEROSS / "boards/de25nano/shared-rtl/fes_menu_reader.v").read_bytes())
     adapted = output / "fes_menu_reader_de25.v"; adapted.write_bytes(reader)
-    subprocess.run(["verilator", "--cc", "--exe", "--build", "--public-flat-rw", "-O3", "-Wall",
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "--public-flat-rw", "-O3", "-Wall",
         "-Wno-PINCONNECTEMPTY", "-Wno-UNUSEDSIGNAL", "-Wno-DECLFILENAME", "--top-module", top,
         # Qualification can assert between independent domain clock edges.
         "-Wno-SYNCASYNCNET",
@@ -26,7 +31,7 @@ def run(case, top, rtl, bench, extra=(), shared=True, arguments=()):
 
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--case", choices=("frame-ack", "endpoint", "latency", "board", "guard", "session", "all"), default="all")
+parser.add_argument("--case", choices=("frame-ack", "endpoint", "early-ack", "latency", "board", "guard", "session", "min-scanout", "all"), default="all")
 parser.add_argument("--output-root", type=Path, default=ROOT,
                     help="private simulation build directory (default: normal ignored build/sim path)")
 args = parser.parse_args()
@@ -36,6 +41,9 @@ if args.case in ("frame-ack", "all"):
         "frame_ack_tb.cpp", ("-GTEST_PATTERN=1'b1", "-GCOMPLETE_FRAME_ACK=1'b1"))
 if args.case in ("endpoint", "all"):
     run("endpoint", "fes_de25_scanout", [HERE / "fes_de25_scanout.v"], "endpoint_tb.cpp", ("-GBUILD_ID=128'h0123456789abcdeffedcba9876543210",))
+if args.case in ("early-ack", "all"):
+    run("early-ack", "fes_de25_scanout", [HERE / "fes_de25_scanout.v"], "endpoint_tb.cpp",
+        ("-GBUILD_ID=128'h0123456789abcdeffedcba9876543210", "-GCOMPLETE_FRAME_ACK=1'b0"), arguments=("--early-ack",))
 if args.case in ("latency", "all"):
     identity = ("-GBUILD_ID=128'h0123456789abcdeffedcba9876543210",)
     run("latency-old-window", "fes_de25_scanout", [HERE / "fes_de25_scanout.v"], "endpoint_tb.cpp",
@@ -58,3 +66,7 @@ if args.case in ("session", "all"):
         HERE / "fes_de25_scanout.v", MISTEROSS / "boards/de25nano/shared-rtl/fes_display_plane.v",
         common / "rtl/fes_display_cdc.v", MISTEROSS / "boards/de25nano/shared-rtl/fes_menu_control.v"],
         "session_tb.cpp", ("-I" + str(common / "generated"),))
+
+if args.case in ("min-scanout", "all"):
+    run("min-scanout", "fes_de25_min_scanout", [HERE / "fes_de25_min_scanout.v"], "min_scanout_tb.cpp",
+        ("-GBUILD_ID=128'h0123456789abcdeffedcba9876543210",), shared=False)

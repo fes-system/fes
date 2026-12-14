@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 func runSmoke(ctx context.Context, opts Options, app *App, dev gfx.Device, pads *sdlPadSet, textures, labels map[string]gpuTexture, renderer *C.SDL_Renderer) error {

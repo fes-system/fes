@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -45,7 +46,7 @@ TAMAGO_CI_INPUTS = frozenset({
     'sources/libmister-runtime/src/daemon/json.hpp',
     'sources/libmister-runtime/src/runtime.cpp',
 })
-FOGCAST_MODULE_PREFIX = 'github.com/DeanoC/FogCast'
+FOGCAST_MODULE_PREFIX = 'github.com/fes-system/fes/sources/software'
 _GO_KEYWORDS = frozenset({
     'break', 'default', 'func', 'interface', 'select', 'case', 'defer', 'go',
     'map', 'struct', 'chan', 'else', 'goto', 'package', 'switch', 'const',
@@ -361,11 +362,11 @@ def tamago_input(path):
     return (any(path == root or path.startswith(root + '/') for root in TAMAGO_CI_ROOTS) or
             path in TAMAGO_CI_INPUTS or
             tamago_fogcast_input(path))
-# Application, z80, pc386 and the DE25 x87 backend are simulation-only
-# families; PC/XT also has a package producer.
+# Simulation-only families use the simulation planner rather than the generic
+# build_fes_* package producer classifier.
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'atari-st', 'ramtest', 'riscv', 'pcxt',
-         'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram')
-SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram'})
+         'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram')
+SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram'})
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
     'sources/mister-packages/packages/fabric/fes_fabric_embedded_control.yaml',
@@ -422,6 +423,7 @@ def native_sd_input(path):
                              'platform/embedded/tamago/cmd/sdfile/',
                              'platform/embedded/tamago/fatcheck/',
                              'platform/embedded/tamago/storagepolicy/',
+                             'platform/embedded/tamago/ext4/',
                              'platform/embedded/tamago/fat/',
                              'platform/embedded/tamago/sdhci/')) or
             path in ('platform/embedded/firmware/nano_sd.h',
@@ -495,6 +497,7 @@ def native_fabric_input(path):
                              'platform/embedded/tamago/board/de25nano/',
                              'platform/embedded/tamago/nativefabric/',
                              'platform/embedded/tamago/storagepolicy/',
+                             'platform/embedded/tamago/ext4/',
                              'platform/embedded/tamago/packagestore/',
                              'platform/embedded/tamago/usbcontrol/',
                              'platform/embedded/tamago/nativefabriccheck/',
@@ -568,7 +571,7 @@ CORE_DIRECTORIES = {
     'fes-menu': ('menu',), 'fes-sg1000': ('sg1000',), 'fes-sms': ('sms',), 'fes-apple2': ('apple2',),
     'fes-c64': ('c64',), 'fes-spectrum': ('spectrum',), 'fes-atari-st': ('atari-st',),
     'fes-ramtest': ('ramtest',), 'fes-riscv': ('riscv',), 'fes-pcxt': ('pcxt',), 'fes-pc386': ('pc386',),
-    'fes-pcp5': ('pcp5',),
+    'fes-pc286': ('pc286',), 'fes-pcp5': ('pcp5',),
 }
 # The shared session-display plane reuses these MENU scanout units and DDR model.
 # Other MENU implementation files remain owned solely by the idle core.
@@ -594,18 +597,18 @@ SHARED_RTL = {
     'fes_computer_gp.v': COLECO_CONSUMERS,
     'fes_application_gp.v': ('application', 'coleco', 'sg1000', 'menu', 'ramtest', 'riscv'),
     'fes_video_720p.v': ('pong', 'ramtest', 'riscv'),
-    'fes_audio_i2s.v': ('application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc386', 'pcxt'),
-    'fes_audio_pll.v': ('pcxt',),
-    'fes_audio_output.v': ('zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc386', 'pcxt'),
+    'fes_audio_i2s.v': ('application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_pll.v': ('pcxt', 'pc286'),
+    'fes_audio_output.v': ('zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
     'fes_sn76489.sv': ('coleco', 'sg1000'),
     'fes_z80_ce.sv': COLECO_CONSUMERS,
-    'fes_computer_mailbox.v': ('apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc386', 'pcp5', 'pcxt'),
+    'fes_computer_mailbox.v': ('apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
     't80pa.v': ('coleco', 'sms'),
     'fes_video_part_direct.v': ('coleco', 'atari-st', 'pcxt'),
     'fes_video_part_scanlines.v': ('coleco', 'atari-st', 'pcxt'),
-    'fes_display_plane.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'),
+    'fes_display_plane.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'),
     'fes_dma8237.sv': ('pcxt', 'pc386', 'pcp5'),
-    'fes_display_cdc.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'),
+    'fes_display_cdc.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'),
 }
 # Apple II socket generator and card producer regenerate or build its RTL.
 APPLE2_SCRIPTS = frozenset({'apple2_slots.py', 'build_apple2_slot_card.py'})
@@ -661,16 +664,18 @@ def fpga_cores(path):
             return ('de25-x87',), 'standalone DE25 x87 arithmetic simulation'
         if parts[2] == 'clktest':
             return ('de25-clktest',), 'DE25 fractional-clock synthesis diagnostic'
+        if parts[2] == 'hdmi_pr_shell':
+            return ('zx81', 'pc386'), 'DE25 persistent HDMI+PR shell and core personas'
         if len(parts) >= 4 and parts[2] == 'producers':
             name = parts[3]
             if name in ('build_menu_package.py', 'core_package.py', 'export_core_package.py'):
-                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'DE25 package producer and format implementation'
+                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'DE25 package producer and format implementation'
             if name in ('build_zx81_package.py', 'build_zx81_static_package.py', 'export_static_persona.py'):
                 return ('zx81',), 'DE25 ZX81 package producer'
             if name == 'review_audio_clocks.py':
-                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'DE25 qualified audio clock review'
+                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'), 'DE25 qualified audio clock review'
             if name == 'build_machine_package.py':
-                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'DE25 standard machine package producer'
+                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'), 'DE25 standard machine package producer'
             if name == 'build_pcxt_package.py':
                 return ('pcxt',), 'DE25 PC/XT package producer'
             if name == 'build_spectrum_package.py':
@@ -681,12 +686,14 @@ def fpga_cores(path):
                 return ('c64',), 'DE25 C64 package producer'
             if name == 'build_pc386_package.py':
                 return ('pc386',), 'DE25 pc386 package producer'
+            if name == 'build_hdmi_pr_shell_package.py':
+                return ('zx81', 'pc386'), 'DE25 persistent HDMI+PR shell and core persona producer'
         if len(parts) >= 4 and parts[2] == 'package':
-            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'DE25 package format implementation'
+            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'DE25 package format implementation'
         if parts[2] == 'spectrum':
-            # C64 native and pc386 reuse the Spectrum transport derivation.
+            # C64 native and pc386 (so pcp5) reuse the Spectrum transport derivation.
             if parts[3:] == ('derive.py',):
-                return ('spectrum', 'c64', 'pc386'), 'DE25 Spectrum derivations, shared with C64 native and pc386'
+                return ('spectrum', 'c64', 'pc386', 'pcp5'), 'DE25 Spectrum derivations, shared with C64 native, pc386 and pcp5'
             return ('spectrum',), 'DE25 Spectrum integration and its derivations'
         if parts[2] == 'atari-st':
             # The PC/XT takes the ST's SDRAM clock and transport derivations.
@@ -703,11 +710,20 @@ def fpga_cores(path):
                 return ('pc386', 'pcp5'), 'DE25 AT motherboard shared with the Pentium diagnostic'
             return ('pc386',), 'DE25 pc386 integration and its derivations'
         if parts[2] == 'machine':
-            return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386'), 'DE25 standard machine builder'
+            # pcp5 builds through pc386's machine board; Dreamcast takes only the PLL.
+            if parts[3:] == ('machine_pll.ip',):
+                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 standard machine PLL, shared with Dreamcast'
+            return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 standard machine builder'
+        if parts[2:] in (('ramtest', 'build.py'), ('ramtest', 'emif-b.tcl')):
+            # The ramtest producer suite tests these; the Dreamcast build loads them.
+            return ('de25-ramtest', 'sh4'), 'DE25 bank B EMIF helpers, shared with the Dreamcast build'
         if len(parts) >= 4 and parts[2] == 'shared-rtl':
             name = parts[3]
-            if name in ('fes_menu_reader.v', 'fes_menu_video.v', 'fes_menu_control.v'):
-                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386'), 'DE25 local display, menu and standard machine consumers'
+            if name in ('fes_menu_reader.v', 'fes_menu_video.v'):
+                # The Dreamcast producer captures both and its combined shell builds the menu pattern.
+                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 local display, menu, standard machine and Dreamcast consumers'
+            if name == 'fes_menu_control.v':
+                return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 local display, menu and standard machine consumers'
             if name in ('fes_spectrum_core.v', 'fes_spectrum_firmware_rom.v'):
                 return ('spectrum',), 'DE25 Spectrum machine shell'
             if name in ('fes_atari_st_core.v', 'fes_st_rom_sdram.v'):
@@ -720,15 +736,18 @@ def fpga_cores(path):
                 return ('spectrum', 'atari-st'), 'DE25 board SDRAM media store'
             if (parts[3:] == ('generated', 'fes_firmware_upload.vh')
                     or name in ('fes_firmware_upload.v', 'fes_gp_crossing.v', 'fes_de25_machine_audio.v')):
-                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386'), 'DE25 standard machine shell'
+                return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 standard machine shell'
             if name in ('fes_computer_mailbox.v', 'fes_display_plane.v'):
-                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386'), 'DE25 computer mailbox and display-plane consumers'
+                return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 computer mailbox and display-plane consumers'
             if name in ('fes_zx81_core.v', 'zx81_machine.sv', 'zx81_machine_clock.v',
                         'zx81_top.v'):
                 return ('zx81',), 'DE25 local ZX81 computer consumer'
-        if (parts[2] in ('scanout', 'zx81-hps', 'zx81', 'display', 'combined', 'hps')
+        if parts[2] == 'zx81':
+            # The machine board loads zx81/build.py; Dreamcast's scanout closure does not.
+            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest'), 'shared DE25 board, scanout, HPS and Quartus closure'
+        if (parts[2] in ('scanout', 'zx81-hps', 'display', 'combined', 'hps')
                 or parts[2:] in (('build.py',), ('quartus.lock',), ('producers', '__init__.py'))):
-            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'de25-ramtest'), 'shared DE25 board, scanout, HPS and Quartus closure'
+            return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'shared DE25 board, scanout, HPS and Quartus closure'
         return (), 'standalone DE25-Nano diagnostic; FPGA software tests; no existing core consumer'
     if relative.as_posix() == 'cores/fes-pong/rtl/pixel_pll.v':
         return ('pong', 'ramtest', 'riscv'), 'shared fixed-raster clock consumers'
@@ -746,7 +765,7 @@ def fpga_cores(path):
     if relative.as_posix() == 'cores/fes-common/generated/fes_pcxt_isa.vh':
         return ('pcxt',), 'PC/XT ISA fabric consumer'
     if relative.as_posix() == 'cores/fes-common/generated/fes_display_plane.vh':
-        return ('menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'), 'display-plane fabric consumers'
+        return ('menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc286', 'pc386', 'pcp5'), 'display-plane fabric consumers'
     if relative.as_posix() in ('cores/fes-common/sim/hps_ddr_guard_tb.sv',
                                 'tests/test_fes_hps_ddr_guard.py',
                                 'tests/test_sim_fes_ramtest_hook.py'):
@@ -798,10 +817,12 @@ def fpga_cores(path):
             return ('sdram', 'ramtest'), 'shared SDRAM controller, its bench and the DE10 RAM tester'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'clock':
             name = '/'.join(parts[2:])
-            if name in ('rtl/clock/fes_clock_cascade_ctrl.v', 'rtl/clock/fes_dps_frac_stepper.v',
+            if name in ('rtl/clock/fes_clock_cascade_ctrl.v', 'rtl/clock/fes_hvio_cdiv_mod.v',
                         'rtl/clock/fes_dps_hvio_avl.v', 'rtl/clock/fes_clock_measure.v'):
                 return ('clock', 'de25-clktest'), 'shared fractional-clock synthesis RTL, its bench and DE25 clock test'
             return ('clock',), 'shared fractional-clock synthesis unit bench'
+        if parts[1:4] in (('fes-common', 'vendor', 'kf8253'), ('fes-common', 'vendor', 'kf8259')):
+            return ('pcxt', 'pc286', 'pc386', 'pcp5'), 'shared PIT and PIC RTL consumers'
         if len(parts) >= 4 and parts[1:3] == ('fes-common', 'vendor'):
             return ('pcxt', 'pc386', 'pcp5'), 'shared PIC and PIT imports'
         if len(parts) >= 5 and parts[1:4] == ('fes-common', 'sim', 'i386'):
@@ -809,13 +830,26 @@ def fpga_cores(path):
         if len(parts) >= 5 and parts[1:4] == ('fes-common', 'rtl', 'i386'):
             return ('pc386',), 'i386 CPU RTL and its pc386 consumer'
         if parts[1] == 'fes-menu' and '/'.join(parts[2:]) in MENU_SESSION_INPUTS:
-            # pc386 uses the plane's RTL with its own DDR model.
-            pc386 = ('pc386', 'pcp5') if parts[2] == 'rtl' else ()
-            return ('menu', 'zx81', 'spectrum', 'c64', 'coleco', *pc386), 'idle and running-session display consumers'
+            # AT machines use the plane's RTL with their own DDR model.
+            at = ('pc286', 'pc386', 'pcp5') if parts[2] == 'rtl' else ()
+            return ('menu', 'zx81', 'spectrum', 'c64', 'coleco', *at), 'idle and running-session display consumers'
+        if parts[1:] == ('fes-pcxt', 'firmware', 'freedos-1.4-xt-360.img'):
+            return ('pcxt', 'pc286'), 'PC/XT DOS disk and PC286 real-mode bootstrap fixture'
         if parts[1:4] == ('fes-pcxt', 'rtl', 'pcxt_machine_settings.sv'):
             return ('pcxt', 'pc386'), 'PC/XT machine settings RTL and shared storage exchange suite'
+        if parts[1:4] in (('fes-pc386', 'firmware', 'vgabios'), ('fes-pc386', 'firmware', 'firmware.lock')):
+            return ('pc286', 'pc386', 'pcp5'), 'AT VGA firmware'
+        if parts[1] == 'fes-pc386' and parts[2:] in (
+                ('rtl', 'pc386_vga.sv'), ('rtl', 'pc386_vga_scanout.sv'), ('rtl', 'pc386_presenter.sv'),
+                ('rtl', 'pc386_plane_bridge.sv'), ('rtl', 'pc386_port2.sv'), ('rtl', 'pc386_disk.sv'),
+                ('rtl', 'pc386_rom.sv'), ('sim', 'pc386_ddr_model.h'),
+                ('rtl', 'pc386_rate.sv'), ('rtl', 'pc386_io.sv'), ('rtl', 'pc386_sysctl.sv'),
+                ('rtl', 'pc386_ata.sv'), ('rtl', 'pc386_kbc.sv'), ('rtl', 'pc386_pic.sv'),
+                ('rtl', 'pc386_ram.sv'), ('rtl', 'pc386_rtc.sv'), ('sim', 'pc386.vlt'),
+                ('sim', 'pc386_verilator_5054.vlt')):
+            return ('pc286', 'pc386', 'pcp5'), 'AT motherboard and ISA simulation inputs'
         if (parts[1] == 'fes-pc386' and (parts[2] in ('rtl', 'vendor', 'firmware')
-                or parts[2:] in (('sim', 'system_tb.cpp'), ('sim', 'pc386_ddr_model.h'), ('sim', 'pc386.vlt')))):
+                or parts[2:] == ('sim', 'system_tb.cpp'))):
             return ('pc386', 'pcp5'), 'AT motherboard hardware, firmware and system testbench'
         if parts[1] in CORE_DIRECTORIES:
             return CORE_DIRECTORIES[parts[1]], 'core family and dependent consumers'
@@ -839,7 +873,11 @@ def fpga_cores(path):
                        for suffix in ('', '_oss'))
         if producer or parts[1] in FPGA_PRODUCER_HELPERS:
             return (), 'FPGA producer/package software tests; RTL unchanged'
-        if parts[1] in ('sim_fes_pc386.py', 'build_pc386_firmware.py', 'build_pc386_freedos_image.py'):
+        if parts[1] in ('build_fes_pc286_quartus.py', 'pc286_diagnostic.py', 'pc286_pipeline.py', 'build_pc286_vgabios.py'):
+            return ('pc286',), 'PC286 package, simulation and firmware'
+        if parts[1] in ('build_pc386_firmware.py', 'build_pc386_freedos_image.py'):
+            return ('pc286', 'pc386', 'pcp5'), 'AT firmware and DOS image'
+        if parts[1] == 'sim_fes_pc386.py':
             return ('pc386', 'pcp5'), 'AT simulation sources, firmware and DOS image'
         if parts[1] in ('sim_fes_application.py', 'sim_fes_menu.py', 'sim_fes_z80.py', 'sim_fes_riscv.py', 'sim_fes_pcxt.py',
                         'sim_fes_ramtest.py', 'sim_fes_sdram.py', 'sim_fes_clock.py'):
@@ -901,8 +939,8 @@ BENCH_INPUTS = {
         'fes_x87_pkg.sv', 'fes_x87_fast.sv', 'fes_x87_slow.sv', 'fes_x87_core.sv',
         'fes_x87_round.sv', 'fes_x87_pipe.sv')),
     'clock': frozenset(COMMON + 'rtl/clock/' + name for name in (
-        'fes_clock_cascade_ctrl.v', 'fes_dps_frac_stepper.v', 'fes_dps_hvio_avl.v',
-        'fes_dps_native_phy.v', 'fes_clock_measure.v')),
+        'fes_clock_cascade_ctrl.v', 'fes_hvio_cdiv_mod.v', 'fes_dps_frac_stepper.v',
+        'fes_dps_hvio_avl.v', 'fes_dps_native_phy.v', 'fes_clock_measure.v')),
 }
 # DE25 board directories and the family that owns each one.
 DE25_BOARD_OWNERS = {
@@ -1027,7 +1065,7 @@ def documentation(path):
     return True
 
 
-def plan(paths):
+def plan(paths, producer=True):
     selected = set()
     cores = set()
     reasons = []
@@ -1155,12 +1193,95 @@ def plan(paths):
     if not lanes['host']:
         modes['full_race'] = False
     validate_test_modes(modes, lanes)
-    return {'lanes': lanes,
+    result = {'lanes': lanes,
             'skipped': [lane for lane in LANES if lane not in selected],
             'cores': sorted(cores), 'test_modes': modes,
             'paths': sorted(set(paths)), 'reasons': reasons,
             'always': ['planner tests', 'diff whitespace checks'],
             'not_run': ['FPGA synthesis/place-and-route', 'cold image builds', 'hardware acceptance']}
+    if producer:
+        result['producer_tests'] = producer_tests(paths) if lanes['fpga'] else None
+    return result
+
+
+MISTEROSS_TEST = re.compile(r'sources/misteross/tests/(test_\w+)\.py')
+
+
+def producer_tests(paths):
+    """The misteross producer suites a change needs, or 'all'.
+
+    A change confined to core-owned directories (path_owner) runs the shared
+    suites plus those of every core that consumes the changed files
+    (fpga_cores, before PR narrowing); an edited test module runs itself. Any
+    other input that selects the fpga lane, including shared RTL, producer
+    scripts, test fixtures, embedded and runtime inputs, runs every suite.
+    Nightly always runs every suite. scripts/fpga_producer_tests.py maps suites
+    to core families.
+    """
+    families, modules = set(), set()
+    for path in sorted(set(paths)):
+        if documentation(path) or not plan([path], producer=False)['lanes']['fpga']:
+            continue
+        test = MISTEROSS_TEST.fullmatch(path)
+        if test:
+            modules.add(test.group(1))
+            continue
+        if not path.startswith(MODULE_ROOTS['fpga'] + '/') or path_owner(path) is None:
+            return 'all'
+        consumers, _ = fpga_cores(path)
+        if not consumers or set(consumers) == set(CORES):
+            return 'all'
+        families.update(consumers)
+    return {'families': sorted(families), 'modules': sorted(modules)}
+
+
+def widen_producer_tests(merged, other):
+    """Union of two producer selections; 'all' if either is 'all', None ignored."""
+    if merged == 'all' or other == 'all':
+        return 'all'
+    if merged is None:
+        return other
+    if other is None:
+        return merged
+    return {'families': sorted(set(merged['families']) | set(other['families'])),
+            'modules': sorted(set(merged['modules']) | set(other['modules']))}
+
+
+def skew_plan(merged, skew_paths, tested_head):
+    """Narrow a merged pull request's plan to what main's later changes touch.
+
+    The pull request's own CI already passed every lane in `merged` at
+    `tested_head`. Main then moved by `skew_paths` (main's changes since its
+    merge base with that head), and each of those changes ran its own push CI.
+    The merged result can only differ from what either run tested where both
+    reach the same lane, so a lane reruns when both plans select it, and a core
+    simulation when both select that core. No skew reruns nothing; nightly still
+    covers everything.
+    """
+    other = plan(skew_paths)
+    lanes = {lane: merged['lanes'][lane] and other['lanes'][lane] for lane in LANES}
+    cores = sorted(set(merged['cores']) & set(other['cores']))
+    if not lanes['fpga']:
+        cores = []
+    modes = dict(merged['test_modes'])
+    if not lanes['parent']:
+        modes['video'] = modes['media'] = False
+    if not lanes['host']:
+        modes['full_race'] = False
+    validate_test_modes(modes, lanes)
+    widened = {}
+    if 'producer_tests' in merged:
+        # Main's later changes can reach producer suites the merged pull
+        # request did not run; the rerun must cover both.
+        widened['producer_tests'] = widen_producer_tests(merged['producer_tests'],
+                                                         other.get('producer_tests'))
+    return {**merged, **widened, 'lanes': lanes,
+            'skipped': [lane for lane in LANES if not lanes[lane]],
+            'cores': cores, 'test_modes': modes,
+            'skew': {'tested_head': tested_head, 'paths': sorted(set(skew_paths))},
+            'reasons': merged['reasons'] + [
+                f'merged after passing CI at {tested_head}; rerunning only lanes and cores '
+                f'that main\'s {len(set(skew_paths))} later path(s) also reach']}
 
 
 def main():
@@ -1169,10 +1290,29 @@ def main():
     parser.add_argument('--head', default='HEAD')
     parser.add_argument('--root', type=Path, default=Path.cwd())
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--tested-head',
+                        help='pull request head whose CI passed before this push merged it')
+    parser.add_argument('--no-simulations', action='store_true',
+                        help='select no core simulations (pushes to main; nightly qualification gates production)')
     args = parser.parse_args()
     # A new branch's all-zero before SHA has no ancestor: run every lane.
-    result = plan(['<new-branch>'] if set(args.base) == {'0'} else
+    new_branch = set(args.base) == {'0'}
+    result = plan(['<new-branch>'] if new_branch else
                   changed_paths(args.root, args.base, args.head))
+    if args.tested_head and not new_branch:
+        # Main's changes since the tested head forked from it.
+        try:
+            result = skew_plan(result, changed_paths(args.root, args.tested_head, args.base),
+                               args.tested_head)
+        except Exception as error:  # narrowing is an optimisation; never fail the push
+            print(f'push runs its full plan: skew narrowing against tested head '
+                  f'{args.tested_head} failed: {error!r}', file=sys.stderr)
+    if args.no_simulations and result['cores']:
+        # Deano, 2026-12-10: core sims gate the pull request and production
+        # (nightly qualification needs each family's full suite), not main.
+        result = {**result, 'cores': [], 'reasons': result['reasons'] + [
+            'push to main: core simulations ran on the pull request; nightly covers '
+            + ', '.join(result['cores'])]}
     encoded = json.dumps(result, indent=2)
     if args.output:
         args.output.write_text(encoded + '\n')

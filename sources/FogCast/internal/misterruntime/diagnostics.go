@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"os"
 
-	"github.com/DeanoC/FogCast/internal/flightdiag"
+	"github.com/fes-system/fes/sources/software/internal/flightdiag"
 )
 
 // DefaultEventsPath is the native mister-runtime dump that matches the

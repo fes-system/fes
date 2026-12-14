@@ -23,3 +23,4 @@ This directory records lasting architectural and project-structure decisions for
 | [0008](0008-core-type-abi-lock.md) | Lock Core-Type ABIs: Additive Within a Major, Two Majors Supported | Accepted |
 | [0009](0009-release-channels-and-cadence.md) | Release Channels and Cadence | Accepted |
 | [0010](0010-signing-key-hierarchy.md) | Signing Key Hierarchy | Accepted |
+| [0011](0011-mister-ports-as-forks.md) | MiSTer Ports Are Pinned Forks Built Against One DE25 MiSTer Shell | Accepted |

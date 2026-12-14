@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/DeanoC/FogCast/atarist"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/atarist"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // BlankAtariStRequest asks the host to format one drive-A image. Zero

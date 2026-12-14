@@ -6,8 +6,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/kitpackages"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/kitpackages"
 )
 
 // KitStoreInstaller installs and selects verified archives in a kitpackages.Store.

@@ -104,8 +104,10 @@ stale-revision refusal and changes nothing.
 `fes.pcxt-floppy.image` 1.0 uses the same namespace, binding, publication,
 and field order as the ST record. Its magic is `FESPCXT1`, its layout ID has
 21 bytes, and the payload is exactly 368640 bytes. Its total length is
-368809 bytes. The core ID `fes.pcxt-dos` selects this layout, so a valid ST
-or tape envelope cannot be mistaken for a PC/XT disk. Before releasing the
+368809 bytes. A record names its layout by its magic, and the runtime binds
+it to the floppy the machine declares (`fes.media.pcxt-floppy` or
+`fes.media.atari-st-floppy`), never to the core ID, so a valid ST or tape
+envelope is refused for a PC/XT disk and a renamed core keeps its disks. Before releasing the
 CPU, a library launch validates the immutable base and restores a valid saved
 revision, or uses the base when no record exists. A corrupt, incompatible or
 stale record fails closed. Raw development inserts have no durable binding.
@@ -118,7 +120,8 @@ publication and field order as the ST record. Its magic is `FES386F1`, its
 layout ID is the 22 bytes `fes.pc386-floppy.image`, and its payload is the
 whole image, 163,840..2,949,120 bytes in one of the formats the
 [PC floppy](computer-io.md#pc-floppy) admits; the total is payload + 170
-bytes. The core ID `fes.pc386` selects this layout.
+bytes. A machine that declares `fes.media.pc-floppy` expects this layout,
+whatever its core ID; any other saved layout in the namespace is refused.
 
 **The namespace unit is 1 for every pc386 floppy, in either drive.** The drive
 a disk sits in (unit 1 or 2 on the wire) is never part of the key, so the
