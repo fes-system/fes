@@ -121,11 +121,13 @@ localparam [12:0] RATE0 = 13'd5000, RATE1 = 13'd5000;
 `else
 localparam [12:0] RATE0 = 13'd4000, RATE1 = 13'd4375;
 `endif
+reg        running = 0;  // locked and out of reset, in the probe's clock
+always @(posedge clk) running <= locked && !RESET;
 reg  [1:0] locked_50 = 0;
 reg [12:0] gate_count = 0;
 reg        gate = 0, gated = 0;
 always @(posedge CLK_50M) begin
-	locked_50 <= {locked_50[0], locked && !RESET};
+	locked_50 <= {locked_50[0], running};
 	if (!locked_50[1]) begin
 		gate <= 0; gated <= 0; gate_count <= 0;
 	end else if (!gated) begin

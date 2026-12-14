@@ -45,8 +45,10 @@ module pll_cfg #(
     reg [31:0] request_k = 32'd0;
     reg        request_written = 1'b0;
     reg        request = 1'b0;
-    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *) reg [1:0] answer_sync = 2'b00;
-    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED" *) reg [1:0] locked_sync = 2'b00;
+    // Synchronisers only when mgmt_clk is not the controller's clock: upstream
+    // cores clock pll_cfg from CLK_50M, the IOPLL's reference, as the controller is.
+    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] answer_sync = 2'b00;
+    (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] locked_sync = 2'b00;
 
     wire busy = request != answer_sync[1];
     assign mgmt_waitrequest = busy || (WAIT_FOR_LOCK != 0 && !locked_sync[1]);

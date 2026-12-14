@@ -216,19 +216,18 @@ set_false_path -from $i2s_lock -to $i2s_data
 #
 # The core's locked is asynchronous, as upstream treats a PLL's lock: the
 # IOPLL's lock register (pll_ctrl_reg), launched on its reference clock,
-# would otherwise be timed into the core at whatever edge spacing its
-# reference and output happen to have (2.9 ns at the probe's 43.75 MHz
-# setting). Deano approved naming it, 14 Dec 2026, every port having it. A
-# retuned core's controller also holds locked low while it retunes (locked
-# is pll_locked && !retuning), so its retuning register is cut the same way.
+# would otherwise be timed at whatever edge spacing its reference and the
+# receiving clock happen to have (2.9 ns at the probe's 43.75 MHz setting).
+# Deano approved naming it, 14 Dec 2026. A retuned core's controller
+# synchronises that lock and gives the core its own register of it, low while
+# it retunes (fes_mister_pll_retune.v locked_q): that register is the core's
+# lock, cut the same way. pll_cfg's copy (cfg_locked) stays timed.
 set core_lock [get_registers -nowarn "${base}|emu|pll|*tennm_ph2_iopll~pll_ctrl_reg"]
 if {[get_collection_size $core_lock] != 1} {error "DE25 MiSTer shell core PLL lock changed"}
 set_false_path -from $core_lock
-set retuning [get_registers -nowarn "${base}|emu|pll|retune|retuning"]
-if {[get_collection_size $retuning] > 0} {
-    if {[get_collection_size $retuning] != 1} {error "DE25 MiSTer shell core PLL controller changed"}
-    set_false_path -from $retuning
-}
+set retuned_lock [get_registers -nowarn "${base}|emu|pll|retune|locked_q"]
+if {[get_collection_size $retuned_lock] > 1} {error "DE25 MiSTer shell core PLL controller changed"}
+if {[get_collection_size $retuned_lock] == 1} {set_false_path -from $retuned_lock}
 if {[info exists ::env(FES_CORE_PLL_SETTING)] && $::env(FES_CORE_PLL_SETTING) ne "0"} {
     source fes_mister_core_pll_settings.tcl
     set setting $::env(FES_CORE_PLL_SETTING)

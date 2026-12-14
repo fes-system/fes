@@ -86,8 +86,13 @@ module fes_mister_pll_retune #(
             end
     end
 
-    assign locked = pll_locked && !retuning;
-    assign reconfig_from_pll = {62'd0, locked, answer};
+    // The core's locked and pll_cfg's are registers of their own, each from the
+    // synchronised lock: the core's is the one register the shell's
+    // constraints name as asynchronous (mister-shell-clocks.sdc), and
+    // pll_cfg's, in this clock's domain as upstream clocks pll_cfg, stays timed.
+    reg locked_q = 1'b0, cfg_locked = 1'b0;
+    assign locked = locked_q;
+    assign reconfig_from_pll = {62'd0, cfg_locked, answer};
 
     // The program: its steps, each an operation on one register.
     localparam [1:0] OP_WRITE = 2'd0, OP_CHECK = 2'd1, OP_MODIFY = 2'd2, OP_LOCK = 2'd3;
@@ -143,6 +148,8 @@ module fes_mister_pll_retune #(
     always @(posedge clk) begin
         request_sync <= {request_sync[0], reconfig_to_pll[32]};
         lock_sync <= {lock_sync[0], pll_locked};
+        locked_q <= lock_sync[1] && !retuning;
+        cfg_locked <= lock_sync[1] && !running;
         case (state)
             IDLE: if (running) begin
                 cycle <= 3'd0;
