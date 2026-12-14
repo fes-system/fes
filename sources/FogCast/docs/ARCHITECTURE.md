@@ -2049,15 +2049,10 @@ The implicit room stays out of `tenfoot.json`. An already selected room stays
 selected. Library home is unchanged.
 
 On Linux, `menu-display` with a rooms Home starts preparing the embedded
-font metrics and icon index alongside launcher initialization. Before the
-first script runs, `rooms.New` waits for that work or does it once itself.
-The families module requests embedded icons for the families it lists.
-Each decode starts once alongside the remaining Lua setup.
-`rooms.Instance.Load` waits for those icons before the first frame.
-This keeps font parsing, family PNG decoding and
-their storage reads outside the draw deadline. The four 320×200 RGBA icons
-share up to 1,024,000 bytes of pixels across rooms. Only requested handles
-reach the renderer. Catalog icons and pack artwork still load asynchronously.
+font metrics alongside launcher initialization. Before the first script
+runs, `rooms.New` waits for that work or does it once itself, so font
+parsing stays outside the draw deadline. Catalog icons and pack artwork load
+asynchronously; a room draws a family's mark until its icon is ready.
 
 Rooms reuse immutable compiled Lua code for embedded standard library
 modules. Each VM creates its own functions and module tables. Pack files
@@ -3949,10 +3944,11 @@ as `room.core_presentations()`, and `stdlib/systems.lua` groups the rows by
 `family_id`. A core whose entry has no `presentation` (or a kit with no
 catalog store) gets no family row; Home still lists it from `kit.cores`, and
 `systems.row`/`systems.family` give rooms a bare row named by
-`room.core_name`. A family's icon is its catalog icon (see above);
-`stdlib/families.lua` still holds embedded icons, marks and grounds keyed by
-family id until the official catalog publishes icons, and a family with
-neither draws its mark.
+`room.core_name`. A family's icon is its catalog icon (see above), from the
+official catalog's `config/catalog-v2/icons`; `stdlib/families.lua` holds
+only marks and grounds keyed by family id, and a family without a stored
+icon (a kit with no catalog store, or before the download) draws its mark.
+The system view repaints its machine panel when that icon arrives.
 
 A family tile summarizes its models and readiness. Its Open action enters the
 system view (`example.core`); a catalog `presentation.room` is not read. It opens with a machine entry's
