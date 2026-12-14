@@ -4,6 +4,7 @@ from pathlib import Path
 import argparse
 import subprocess
 import sys
+import time
 from build import load
 
 HERE = Path(__file__).resolve().parent
@@ -16,18 +17,28 @@ DISPLAY = load(HERE.parent / "display/build.py", "scanout_sim_display")
 ROOT = MISTEROSS / "build/sim/de25-scanout"
 
 
-def run(case, top, rtl, bench, extra=(), shared=True, arguments=()):
+def run(case, top, rtl, bench, extra=(), shared=True, arguments=(), run_timeout=120):
     output = ROOT / case; output.mkdir(parents=True, exist_ok=True)
     reader, _ = DISPLAY.retarget_menu_ram((MISTEROSS / "boards/de25nano/shared-rtl/fes_menu_reader.v").read_bytes())
     adapted = output / "fes_menu_reader_de25.v"; adapted.write_bytes(reader)
-    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "--public-flat-rw", "-O3", "-Wall",
+    build_start = time.monotonic()
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3", "-Wall",
         "-Wno-PINCONNECTEMPTY", "-Wno-UNUSEDSIGNAL", "-Wno-DECLFILENAME", "--top-module", top,
         # Qualification can assert between independent domain clock edges.
         "-Wno-SYNCASYNCNET",
-        "--Mdir", str(output), "-I" + str(HERE), "-CFLAGS", "-O2 -I" + str(HERE),
+        "--Mdir", str(output), "-I" + str(HERE), "-CFLAGS", "-O3 -I" + str(HERE),
         *extra, *([str(adapted), str(MISTEROSS / "boards/de25nano/shared-rtl/fes_menu_video.v")] if shared else []),
         *map(str, rtl), str(HERE / bench)], check=True, timeout=180)
-    subprocess.run([str(output / ("V" + top)), *arguments], check=True, timeout=30)
+    build_s = time.monotonic() - build_start
+    run_start = time.monotonic()
+    try:
+        subprocess.run([str(output / ("V" + top)), *arguments], check=True, timeout=run_timeout)
+    except subprocess.TimeoutExpired:
+        print(f"scanout sim {case}: build={build_s:.2f}s run=timed out after {run_timeout}s",
+              file=sys.stderr, flush=True)
+        raise
+    run_s = time.monotonic() - run_start
+    print(f"scanout sim {case}: build={build_s:.2f}s run={run_s:.2f}s", flush=True)
 
 
 parser = argparse.ArgumentParser(description=__doc__)
