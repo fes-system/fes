@@ -8,9 +8,12 @@ upload; `--dos` boots FreeDOS to its A:\\> prompt, which takes far longer.
 from pathlib import Path
 import argparse
 import importlib.util
+import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
 BOARD = HERE.parent
@@ -90,27 +93,108 @@ def includes(output):
             COMMON / "vendor/kf8253", COMMON / "vendor/kf8259"]
 
 
+def _stop_child(proc, own_group):
+    """Stop the owned child process (or its isolated process group) and reap it."""
+    deadline = time.monotonic() + 2.0
+    try:
+        if own_group:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+        else:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    try:
+                        os.killpg(proc.pid, 0)
+                    except ProcessLookupError:
+                        break
+                time.sleep(0.05)
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            for _ in range(40):
+                try:
+                    os.killpg(proc.pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.05)
+    finally:
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        proc.wait()
+
+
+class _Terminated(BaseException):
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+def _handle_term(signum, _frame):
+    raise _Terminated(signum)
+
+
+def install_signal_handlers():
+    signal.signal(signal.SIGTERM, _handle_term)
+    signal.signal(signal.SIGINT, _handle_term)
+
+
+def run_phase(phase, cmd, *, cwd=None):
+    """Run one simulation phase with explicit timing and owned-child cleanup."""
+    print(f"[phase] {phase}: start", flush=True)
+    started = time.monotonic()
+    own_group = os.getpgid(0) == os.getpid()
+    proc = subprocess.Popen(cmd, cwd=cwd, start_new_session=not own_group)
+    try:
+        returncode = proc.wait()
+    except BaseException as exc:
+        _stop_child(proc, own_group)
+        elapsed = time.monotonic() - started
+        reason = f"signal {exc.signum}" if isinstance(exc, _Terminated) else type(exc).__name__
+        print(f"[phase] {phase}: aborted after {elapsed:.2f}s ({reason})", file=sys.stderr, flush=True)
+        raise
+    elapsed = time.monotonic() - started
+    if returncode:
+        print(f"[phase] {phase}: failed rc={returncode} after {elapsed:.2f}s", file=sys.stderr, flush=True)
+        raise subprocess.CalledProcessError(returncode, cmd)
+    print(f"[phase] {phase}: ok in {elapsed:.2f}s", flush=True)
+
+
 def run_video():
     """The DE10 video benches, CGA and MDA, on the derived mailbox crossings."""
     derive = load(HERE / "derive.py", "de25_pcxt_derive")
     parent = ROOT / "build/sim/de25-pcxt"
     parent.mkdir(parents=True, exist_ok=True)
     for mda in (False, True):
+        mode = "mda" if mda else "cga"
         output = Path(tempfile.mkdtemp(prefix="video-", dir=parent))
         video = output / "pcxt_video_de25.sv"
         video.write_bytes(derive.retarget_video((PCXT / "rtl/pcxt_video.sv").read_bytes())[0])
         # The DE10 source trips WIDTHEXPAND on Verilator 5.020 as it does in its
         # own bench; the derived file keeps the module name pcxt_video.
-        subprocess.run(["verilator", "--cc", "--exe", "--build", "-Wall", "-Wno-WIDTHEXPAND", "-Wno-DECLFILENAME", "--timescale-override", "1ns/1ps",
-                        verilator_config.config("verilator", PCXT / "sim/cpu.vlt", output),
-                        verilator_config.config("verilator", HERE / "video.vlt", output), *(["-GMDA=1'b1"] if mda else []),
-                        "--top-module", "video_top", "--Mdir", str(output), "-I" + str(COMMON / "generated"),
-                        "-CFLAGS", "-std=c++17 -O2",
-                        str(COMMON / "rtl/coleco_video_dpram.v"), str(COMMON / "rtl/fes_video_part_direct.v"),
-                        str(COMMON / "rtl/fes_video_part_scanlines.v"), str(video),
-                        str(PCXT / "rtl/pcxt_video_output.sv"), str(PCXT / "sim/video_top.sv"),
-                        str(PCXT / "sim/video_tb.cpp")], cwd=ROOT, check=True)
-        subprocess.run([str(output / "Vvideo_top"), *(["mda"] if mda else [])], cwd=output, check=True)
+        run_phase(f"pcxt-video-{mode}-build",
+                  ["verilator", "--cc", "--exe", "--build", "-Wall", "-Wno-WIDTHEXPAND", "-Wno-DECLFILENAME", "--timescale-override", "1ns/1ps",
+                   verilator_config.config("verilator", PCXT / "sim/cpu.vlt", output),
+                   verilator_config.config("verilator", HERE / "video.vlt", output), *(["-GMDA=1'b1"] if mda else []),
+                   "--top-module", "video_top", "--Mdir", str(output), "-I" + str(COMMON / "generated"),
+                   "-CFLAGS", "-std=c++17 -O2",
+                   str(COMMON / "rtl/coleco_video_dpram.v"), str(COMMON / "rtl/fes_video_part_direct.v"),
+                   str(COMMON / "rtl/fes_video_part_scanlines.v"), str(video),
+                   str(PCXT / "rtl/pcxt_video_output.sv"), str(PCXT / "sim/video_top.sv"),
+                   str(PCXT / "sim/video_tb.cpp")],
+                  cwd=ROOT)
+        run_phase(f"pcxt-video-{mode}-sim", [str(output / "Vvideo_top"), *(["mda"] if mda else [])], cwd=output)
 
 
 def run(dos=False):
@@ -120,20 +204,33 @@ def run(dos=False):
     print(f"DE25 PC/XT simulation directory: {output}", flush=True)
     (output / "firmware.bin").write_bytes(firmware_image())
     (output / "floppy.img").write_bytes(floppy())
-    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
-                    *["-Wno-" + name for name in WAIVERS if verilator_config.knows("verilator", name)],
-                    "--top-module", "fes_de25_pcxt_standard", "--Mdir", str(output),
-                    "-GBUILD_ID=128'h00112233445566778899aabbccddeeff",
-                    *["-I" + str(path) for path in includes(output)],
-                    "-CFLAGS", "-O2 -std=c++17", *map(str, sources(output)),
-                    str(HERE / "standard_tb.cpp")], cwd=ROOT, check=True)
-    subprocess.run([str(output / "Vfes_de25_pcxt_standard"), str(output / "firmware.bin"),
-                    str(output / "floppy.img"), *(["dos"] if dos else [])], cwd=output, check=True)
+    pcxt_sources = sources(output)
+    run_phase("pcxt-standard-build",
+              ["verilator", "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
+               *["-Wno-" + name for name in WAIVERS if verilator_config.knows("verilator", name)],
+               "--top-module", "fes_de25_pcxt_standard", "--Mdir", str(output),
+               "-GBUILD_ID=128'h00112233445566778899aabbccddeeff",
+               *["-I" + str(path) for path in includes(output)],
+               "-CFLAGS", "-O2 -std=c++17", *map(str, pcxt_sources),
+               str(HERE / "standard_tb.cpp")],
+              cwd=ROOT)
+    run_phase("pcxt-standard-sim",
+              [str(output / "Vfes_de25_pcxt_standard"), str(output / "firmware.bin"),
+               str(output / "floppy.img"), *(["dos"] if dos else [])],
+              cwd=output)
 
 
-if __name__ == "__main__":
+def main():
+    install_signal_handlers()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dos", action="store_true", help="boot FreeDOS to its prompt")
     arguments = parser.parse_args()
     run_video()
     run(arguments.dos)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except _Terminated as exc:
+        raise SystemExit(128 + exc.signum)
