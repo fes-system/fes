@@ -33,6 +33,9 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 BOARD = "sources/misteross/boards/de25nano/"
 SHELL = BOARD + "mister_shell/"
+COMMON = "sources/misteross/cores/fes-common/"
+CLOCK = COMMON + "rtl/clock/"
+CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_avl.v")
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
@@ -72,8 +75,10 @@ LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_
                "sys/hps_io.sv", "sys/emu_ports.vh", "sys/altddio_out.v", "port.py", "build.py")
 # The shell's reviewed signoff findings (../scanout/machine_findings.py) are in
 # its closure, so the record pins the table the package gate reads.
-SOURCES = {SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")}
-# Files the shell writes into the project for the core's PLL; the board's QSF names them.
+SOURCES = {SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")} | {
+    CLOCK + name for name in (*CLOCK_RTL, "pll_calc.py")
+}
+# Default IP file written for a single-IOPLL port; cascade/hvio-cdiv set per-spec IP_FILES.
 IP_FILES = ("fes_mister_core_pll.ip",)
 # The device the IOPLL is generated for (the board's machine PLL is the same part).
 DEVICE_PART = "A5EB013BB23BE4SCS"
@@ -109,6 +114,7 @@ def load(path, name):
 
 board = load(HERE.parent / "machine/board.py", "de25_mister_shell_machine_board")
 port = load(HERE / "port.py", "de25_mister_shell_port")
+pll_calc = load(HERE.parents[2] / "cores/fes-common/rtl/clock/pll_calc.py", "de25_mister_shell_pll_calc")
 sha = board.sha
 
 
@@ -339,7 +345,7 @@ def check_port(tree):
 
 
 def pll_request(pll):
-    """The IOPLL parameters that stand in for the core's altera_pll."""
+    """The single-IOPLL parameters that stand in for the core's altera_pll."""
     if abs(pll.reference_mhz - 50.0) > 1e-9:
         raise PortSpecError("the core's PLL reference is not CLK_50M (50 MHz)")
     parameters = {"gui_reference_clock_frequency": "50.0", "gui_use_coreclk": "true",
@@ -354,11 +360,154 @@ def pll_request(pll):
     return parameters
 
 
+def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0):
+    """Select single integer-N, two-stage cascade, or HVIO C-div modulation for the core's PLL."""
+    if abs(pll.reference_mhz - 50.0) > 1e-9:
+        raise PortSpecError("the core's PLL reference is not CLK_50M (50 MHz)")
+    targets = tuple(output.frequency_mhz * 1e6 for output in pll.outputs)
+    return pll_calc.choose_mister_pll_plan(targets, ref_hz=50_000_000.0, single_tol_ppm=single_tol_ppm, mode=mode)
+
+
+def pll_ip_requests(pll, plan):
+    """Ordered {ip_base_name: altera_iopll parameter dict} needed to realize plan."""
+    mode = plan["mode"]
+    if mode == "single":
+        return {"fes_mister_core_pll": pll_request(pll)}
+    if mode == "cascade":
+        c = plan["cascade"]
+        s1 = {
+            "gui_reference_clock_frequency": "50.0",
+            "gui_use_coreclk": "true",
+            "gui_pll_mode": "Integer-N PLL",
+            "gui_operation_mode": "direct",
+            "gui_number_of_clocks": "1",
+            "gui_use_locked": "true",
+            "gui_enable_upstream_out_clk": "true",
+            "gui_en_adv_params": "true",
+            "gui_divide_factor_n": str(c["n1"]),
+            "gui_multiply_factor": str(c["m1"]),
+            "gui_divide_factor_c0": str(c["c_mid"]),
+        }
+        s2 = {
+            "gui_reference_clock_frequency": f"{c['mid_hz'] / 1e6:.6f}",
+            "gui_use_coreclk": "true",
+            "gui_pll_mode": "Integer-N PLL",
+            "gui_operation_mode": "direct",
+            "gui_number_of_clocks": str(len(pll.outputs)),
+            "gui_use_locked": "true",
+            "gui_enable_permit_cal": "true",
+            "gui_en_adv_params": "true",
+            "gui_divide_factor_n": str(c["n2"]),
+            "gui_multiply_factor": str(c["m2"]),
+        }
+        for output in pll.outputs:
+            idx = output.index
+            s2[f"gui_divide_factor_c{idx}"] = str(c["c_divs"][idx])
+            s2[f"gui_ps_units{idx}"] = "ps"
+            s2[f"gui_phase_shift{idx}"] = repr(output.phase_ps)
+            s2[f"gui_duty_cycle{idx}"] = repr(float(output.duty_cycle))
+        return {"fes_mister_core_pll_s1": s1, "fes_mister_core_pll_s2": s2}
+    if mode == "hvio-cdiv":
+        h = plan["hvio_cdiv"]
+        out0 = pll.outputs[0]
+        p = {
+            "gui_reference_clock_frequency": "50.0",
+            "gui_use_coreclk": "true",
+            "gui_pll_mode": "Integer-N PLL",
+            "gui_operation_mode": "direct",
+            "gui_number_of_clocks": "2",
+            "gui_use_locked": "true",
+            "gui_en_hvio_reconf": "true",
+            "gui_en_adv_params": "true",
+            "gui_divide_factor_n": str(h["n"]),
+            "gui_multiply_factor": str(h["m"]),
+            "gui_divide_factor_c0": str(h["c_ctrl"]),
+            "gui_divide_factor_c1": str(h["c_base"]),
+            "gui_ps_units0": "ps",
+            "gui_phase_shift0": "0.0",
+            "gui_duty_cycle0": "50.0",
+            "gui_ps_units1": "ps",
+            "gui_phase_shift1": repr(out0.phase_ps),
+            "gui_duty_cycle1": repr(float(out0.duty_cycle)),
+        }
+        return {"fes_mister_core_pll_hvio": p}
+    raise ValueError(f"unsupported pll plan mode: {mode!r}")
+
+
+def render_core_pll_wrapper(pll, plan):
+    """Verilog wrapper named fes_mister_core_pll when plan uses multiple or modulated IOPLLs."""
+    mode = plan["mode"]
+    if mode == "single":
+        return None
+    out_ports = [f"    output wire outclk_{o.index}" for o in pll.outputs]
+    header_ports = ["    input  wire refclk", "    input  wire rst", *out_ports, "    output wire locked"]
+    header = "module fes_mister_core_pll (\n" + ",\n".join(header_ports) + "\n);\n"
+    if mode == "cascade":
+        s2_outs = ", ".join(f".outclk_{o.index}(outclk_{o.index})" for o in pll.outputs)
+        return (
+            "// Generated by fes.mister-shell: cascaded integer Agilex 5 IOPLLs\n"
+            + header
+            + "    wire mid_clk, s1_locked, s2_locked, s1_rst, s2_rst;\n"
+            + "    fes_mister_core_pll_s1 u_s1 (\n"
+            + "        .refclk(refclk), .rst(s1_rst), .outclk_0(mid_clk), .locked(s1_locked)\n"
+            + "    );\n"
+            + "    fes_clock_cascade_ctrl #(.LOCK_SETTLE_CYCLES(128), .CAL_SETTLE_CYCLES(64)) u_casc (\n"
+            + "        .ref_clk(refclk), .rst_n(!rst), .pll1_locked(s1_locked), .pll2_locked(s2_locked),\n"
+            + "        .pll1_rst(s1_rst), .pll2_permit_cal(), .pll2_rst(s2_rst),\n"
+            + "        .cascade_locked(locked), .lock_loss_count()\n"
+            + "    );\n"
+            + "    fes_mister_core_pll_s2 u_s2 (\n"
+            + f"        .refclk(mid_clk), .rst(s2_rst), .permit_cal(s1_locked), .locked(s2_locked), {s2_outs}\n"
+            + "    );\n"
+            + "endmodule\n"
+        ).encode("utf-8")
+    if mode == "hvio-cdiv":
+        h = plan["hvio_cdiv"]
+        return (
+            "// Generated by fes.mister-shell: HVIO C <-> C+1 divider-modulated IOPLL\n"
+            + header
+            + "    wire ctrl_clk, hvio_locked, step_req, step_ack, init_done;\n"
+            + "    wire [8:0] avl_addr;\n"
+            + "    wire       avl_rd, avl_wr;\n"
+            + "    wire [7:0] avl_wdata, avl_rdata, c_delta;\n"
+            + "    fes_mister_core_pll_hvio u_hvio (\n"
+            + "        .refclk(refclk), .rst(rst), .locked(hvio_locked),\n"
+            + "        .core_avl_address(avl_addr), .core_avl_clk(ctrl_clk), .core_avl_read(avl_rd),\n"
+            + "        .core_avl_readdata(avl_rdata), .core_avl_write(avl_wr), .core_avl_writedata(avl_wdata),\n"
+            + "        .outclk_0(ctrl_clk), .outclk_1(outclk_0)\n"
+            + "    );\n"
+            + '    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)\n'
+            + "    reg [1:0] dps_rst_sync = 2'b00;\n"
+            + "    always @(posedge ctrl_clk or posedge rst) begin\n"
+            + "        if (rst) dps_rst_sync <= 2'b00;\n"
+            + "        else     dps_rst_sync <= {dps_rst_sync[0], 1'b1};\n"
+            + "    end\n"
+            + f"    fes_hvio_cdiv_mod #(.SLOT_CYCLES({h['slot_cycles']})) u_mod (\n"
+            + "        .clk(ctrl_clk), .rst_n(dps_rst_sync[1]), .enable(init_done),\n"
+            + f"        .mod_num(32'd{h['mod_num']}), .mod_den(32'd{h['mod_den']}),\n"
+            + "        .step_req(step_req), .c_delta(c_delta), .step_ack(step_ack),\n"
+            + "        .step_count(), .overrun()\n"
+            + "    );\n"
+            + "    fes_dps_hvio_avl #(.COUNTER_INDEX(1), .PRODUCTION_WORD_ADDR(1'b1), .C_DIV_MOD(1'b1)) u_avl (\n"
+            + "        .clk(ctrl_clk), .rst_n(dps_rst_sync[1]), .pll_locked(hvio_locked),\n"
+            + "        .step_req(step_req), .phase_mux(3'd0), .counter_preset(c_delta),\n"
+            + "        .step_ack(step_ack), .init_done(init_done), .busy(),\n"
+            + "        .shadow_word(), .init_shadow_word(), .init_rd_raw(),\n"
+            + "        .core_avl_address(avl_addr), .core_avl_read(avl_rd),\n"
+            + "        .core_avl_write(avl_wr), .core_avl_writedata(avl_wdata), .core_avl_readdata(avl_rdata)\n"
+            + "    );\n"
+            + "    assign locked = hvio_locked & init_done;\n"
+            + "endmodule\n"
+        ).encode("utf-8")
+    raise ValueError(f"unsupported pll plan mode: {mode!r}")
+
+
 def record_parameters(spec, provenance=None):
     """The build record's parameters, which are flat strings: the core PLL
     request as canonical JSON, a digest of the port's source map (its files
     are build inputs already), and each provenance field as port_<field>."""
-    parameters = {"core_pll_request": json.dumps(spec.pll_request, sort_keys=True, separators=(",", ":")),
+    parameters = {"core_pll_mode": getattr(spec, "pll_mode", "single"),
+                  "core_pll_request": json.dumps(spec.pll_request, sort_keys=True, separators=(",", ":")),
                   "port_sources_sha256": sha(json.dumps(spec.EXTERNAL_SHA256, sort_keys=True,
                                                         separators=(",", ":")).encode())}
     for field, value in (provenance or {}).items():
@@ -373,7 +522,7 @@ def record_parameters(spec, provenance=None):
     return parameters
 
 
-def port_spec(tree, core_id):
+def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0):
     """The machine board spec of one port: this module's constants with the port's files."""
     tree = Path(tree).resolve()
     if not re.fullmatch(r"mister\.[a-z0-9][a-z0-9-]*", core_id or ""):
@@ -383,7 +532,9 @@ def port_spec(tree, core_id):
         raise PortSpecError("; ".join(problems))
     pll_files = {path.relative_to(tree).as_posix(): path.read_bytes()
                  for path in [tree / "rtl/pll.v", *sorted((tree / "rtl/pll").glob("*_0002.v"))]}
-    request = pll_request(pll)
+    plan = pll_plan(pll, mode=pll_mode, single_tol_ppm=single_tol_ppm)
+    ip_requests = pll_ip_requests(pll, plan)
+    request = ip_requests["fes_mister_core_pll"] if plan["mode"] == "single" else ip_requests
     spec = types.ModuleType("de25_mister_port_" + core_id.replace(".", "_").replace("-", "_"))
     spec.__doc__ = __doc__
     for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MODELS", "ASSIGNMENTS", "BOARD_SDRAM", "SDRAM_PADS",
@@ -398,7 +549,11 @@ def port_spec(tree, core_id):
     spec.port_tree = tree
     spec.port_files = files
     spec.pll = pll
+    spec.pll_mode = plan["mode"]
+    spec.pll_plan = plan
+    spec.pll_requests = ip_requests
     spec.pll_request = request
+    spec.IP_FILES = tuple(name + ".ip" for name in ip_requests)
     # What identifies the port in a build, beside the board's captured sources.
     spec.EXTERNAL_SHA256 = {"port/" + name: sha(data) for name, (_, data) in sorted(files.items())}
     spec.EXTERNAL_SHA256.update({"port-pll/" + name: sha(data) for name, data in sorted(pll_files.items())})
@@ -432,6 +587,14 @@ def component_files(spec, sources):
     port_files["sys/emu_ports.vh"] = ("VERILOG_INCLUDE", sources[SHELL + "sys/emu_ports.vh"])
     port_files["sys/altddio_out.v"] = ("VERILOG", sources[SHELL + "sys/altddio_out.v"])
     port_files["build_id.v"] = ("VERILOG_INCLUDE", ('`define BUILD_DATE "' + BUILD_DATE + '"\n').encode())
+    mode = getattr(spec, "pll_mode", "single")
+    if mode == "cascade":
+        port_files["sys/fes_clock_cascade_ctrl.v"] = ("VERILOG", sources[CLOCK + "fes_clock_cascade_ctrl.v"])
+        port_files["sys/fes_mister_core_pll.v"] = ("VERILOG", render_core_pll_wrapper(spec.pll, spec.pll_plan))
+    elif mode == "hvio-cdiv":
+        port_files["sys/fes_hvio_cdiv_mod.v"] = ("VERILOG", sources[CLOCK + "fes_hvio_cdiv_mod.v"])
+        port_files["sys/fes_dps_hvio_avl.v"] = ("VERILOG", sources[CLOCK + "fes_dps_hvio_avl.v"])
+        port_files["sys/fes_mister_core_pll.v"] = ("VERILOG", render_core_pll_wrapper(spec.pll, spec.pll_plan))
     for name, (_, data) in port_files.items():
         files["port/" + name] = data
     template = sources[SHELL + "fes_de25_mister_shell_hw.tcl"].decode()
@@ -476,30 +639,61 @@ def ip_clock_rates(data):
 
 
 def generate_core_pll(spec, project, quartus):
-    """Write the core's IOPLL (module pll) into the project; return what it achieved."""
-    target = project / (CORE_PLL_MODULE + ".ip")
-    if target.exists():
-        raise ValueError("the core PLL is generated once per project")
-    arguments = [str(ip_deploy(quartus)), "--component-name=altera_iopll", "--output-name=" + CORE_PLL_MODULE,
-                 "--family=Agilex 5", "--part=" + DEVICE_PART, "--output-directory=" + str(project)]
-    arguments += ["--component-parameter=" + key + "=" + value for key, value in sorted(spec.pll_request.items())]
-    # The board calls this inside its Quartus lease.
-    subprocess.run(arguments, cwd=project, check=True)
-    if not target.is_file():
-        raise ValueError("ip-deploy wrote no " + target.name)
-    parameters = ip_parameters(target.read_bytes())
-    for key, value in spec.pll_request.items():
-        if parameters.get(key) != value:
-            raise ValueError(f"generated core PLL differs from its request: {key}={parameters.get(key)!r}")
-    rates = ip_clock_rates(target.read_bytes())
+    """Write the core's IOPLL IP(s) into the project; return what they achieved."""
+    ip_requests = getattr(spec, "pll_requests", None) or {CORE_PLL_MODULE: spec.pll_request}
+    deployed = {}
+    for module_name, request_params in ip_requests.items():
+        target = project / (module_name + ".ip")
+        if target.exists():
+            raise ValueError("the core PLL is generated once per project: " + target.name)
+        arguments = [str(ip_deploy(quartus)), "--component-name=altera_iopll", "--output-name=" + module_name,
+                     "--family=Agilex 5", "--part=" + DEVICE_PART, "--output-directory=" + str(project)]
+        arguments += ["--component-parameter=" + key + "=" + value for key, value in sorted(request_params.items())]
+        # The board calls this inside its Quartus lease.
+        subprocess.run(arguments, cwd=project, check=True)
+        if not target.is_file():
+            raise ValueError("ip-deploy wrote no " + target.name)
+        parameters = ip_parameters(target.read_bytes())
+        for key, value in request_params.items():
+            if parameters.get(key) != value:
+                raise ValueError(f"generated core PLL {target.name} differs from its request: {key}={parameters.get(key)!r}")
+        deployed[module_name] = {
+            "sha256": sha(target.read_bytes()),
+            "request": dict(request_params),
+            "rates": ip_clock_rates(target.read_bytes()),
+        }
+    mode = getattr(spec, "pll_mode", "single")
     achieved = []
-    for output in spec.pll.outputs:
-        if output.index not in rates:
-            raise ValueError(f"generated core PLL has no output {output.index}")
-        requested = round(output.frequency_mhz * 1e6)
-        achieved.append({"index": output.index, "requested_hz": requested, "achieved_hz": rates[output.index],
-                         "error_ppm": round((rates[output.index] - requested) * 1e6 / requested, 1)})
-    return {"sha256": sha(target.read_bytes()), "request": dict(spec.pll_request), "outputs": achieved}
+    if mode == "single":
+        rates = deployed[CORE_PLL_MODULE]["rates"]
+        for output in spec.pll.outputs:
+            if output.index not in rates:
+                raise ValueError(f"generated core PLL has no output {output.index}")
+            requested = round(output.frequency_mhz * 1e6)
+            achieved.append({"index": output.index, "requested_hz": requested, "achieved_hz": rates[output.index],
+                             "error_ppm": round((rates[output.index] - requested) * 1e6 / requested, 1)})
+        return {"mode": mode, "sha256": deployed[CORE_PLL_MODULE]["sha256"],
+                "request": deployed[CORE_PLL_MODULE]["request"], "outputs": achieved}
+    if mode == "cascade":
+        rates = deployed["fes_mister_core_pll_s2"]["rates"]
+        for output in spec.pll.outputs:
+            if output.index not in rates:
+                raise ValueError(f"generated cascade PLL has no output {output.index}")
+            requested = round(output.frequency_mhz * 1e6)
+            achieved.append({"index": output.index, "requested_hz": requested, "achieved_hz": rates[output.index],
+                             "error_ppm": round((rates[output.index] - requested) * 1e6 / requested, 3)})
+    elif mode == "hvio-cdiv":
+        h = spec.pll_plan["hvio_cdiv"]
+        requested = round(spec.pll.outputs[0].frequency_mhz * 1e6)
+        achieved.append({"index": 0, "requested_hz": requested, "achieved_hz": round(h["achieved_hz"]),
+                         "error_ppm": round(h["err_ppm"], 3),
+                         "slot_cycles": h["slot_cycles"], "mod_num": h["mod_num"], "mod_den": h["mod_den"]})
+    return {
+        "mode": mode,
+        "ip_files": {name + ".ip": {"sha256": info["sha256"], "request": info["request"]}
+                     for name, info in deployed.items()},
+        "outputs": achieved,
+    }
 
 
 def prepare(spec, archive, output, revision=None, *, package_build_id=None, seed=1):
@@ -634,6 +828,7 @@ def main(argv=None, *, port_build=None):
     parser.add_argument("--output", type=Path)
     parser.add_argument("--quartus-root", default=os.environ.get("QUARTUS_ROOTDIR", ""))
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--pll-mode", choices=("auto", "single", "cascade", "hvio-cdiv"), default="auto")
     args = parser.parse_args(argv)
     if args.action == "check":
         problems = check_port(args.port)
@@ -653,7 +848,7 @@ def main(argv=None, *, port_build=None):
         if args.action != "project" and not revision:
             raise ValueError("a board build requires clean committed source")
         core_id = args.core_id or "mister." + re.sub(r"[^a-z0-9-]+", "-", args.port.resolve().name.lower()).strip("-")
-        spec = port_spec(args.port, core_id)
+        spec = port_spec(args.port, core_id, pll_mode=args.pll_mode)
         result = build(spec, args.vendor_archive, args.output, revision, args.quartus_root,
                        action=args.action, seed=args.seed)
         print("fes.mister-shell " + args.action + ": " + str(result), flush=True)

@@ -236,3 +236,33 @@ if {[get_collection_size $sdram_reference] == 1} {
     set_input_delay -clock DRAM_CLK -max 8.000 $sdram_data
     set_input_delay -clock DRAM_CLK -min 2.100 $sdram_data
 }
+
+# Fractional-clock wrapper CDC paths (present only when fes_mister_core_pll
+# selects cascade or hvio-cdiv mode; guarded with -nowarn so single mode stays quiet).
+foreach {src dst} {
+    u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll1_lock_sync\[0\]|d}
+    u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll2_lock_sync\[0\]|d}
+    u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_avl|lock_sync\[0\]|d}
+} {
+    set launch [get_registers -nowarn "${base}|emu|*|${src}"]
+    set first_d [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|${dst}"]
+    if {[get_collection_size $launch] > 0 && [get_collection_size $first_d] > 0} {
+        set_false_path -from $launch -to $first_d
+    }
+}
+foreach pat {
+    {u_casc|rst_sync[*]}
+    {dps_rst_sync[*]}
+} {
+    set clr [get_pins -compatibility_mode -nocase -nowarn [list "${base}|emu|*|${pat}|aclr" "${base}|emu|*|${pat}|clrn"]]
+    if {[get_collection_size $clr] > 0} {
+        set_false_path -to $clr
+    }
+}
+set casc_permit_src [get_registers -nowarn "${base}|emu|*|u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg"]
+set casc_permit_pin [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll|permit_cal"]
+set casc_permit_dst [get_registers -nowarn "${base}|emu|*|u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg"]
+if {[get_collection_size $casc_permit_src] > 0 && [get_collection_size $casc_permit_pin] > 0 &&
+    [get_collection_size $casc_permit_dst] > 0} {
+    set_false_path -from $casc_permit_src -through $casc_permit_pin -to $casc_permit_dst
+}

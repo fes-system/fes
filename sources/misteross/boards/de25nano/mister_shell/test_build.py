@@ -101,8 +101,11 @@ def tree(directory, *, sdc="derive_pll_clocks\nderive_clock_uncertainty\n"):
 
 
 def shell_sources():
-    return {build.SHELL + name: (ROOT / build.SHELL / name).read_bytes()
-            for name in build.LOCAL_FILES if (ROOT / build.SHELL / name).is_file()}
+    sources = {build.SHELL + name: (ROOT / build.SHELL / name).read_bytes()
+               for name in build.LOCAL_FILES if (ROOT / build.SHELL / name).is_file()}
+    for name in (*build.CLOCK_RTL, "pll_calc.py"):
+        sources[build.CLOCK + name] = (ROOT / build.CLOCK / name).read_bytes()
+    return sources
 
 
 class PortSpecTest(unittest.TestCase):
@@ -120,7 +123,8 @@ class PortSpecTest(unittest.TestCase):
 
     def test_pll_request_is_the_cores_altera_pll_as_a_cascaded_iopll(self):
         with tempfile.TemporaryDirectory() as directory:
-            spec = build.port_spec(tree(directory), "mister.core")
+            spec = build.port_spec(tree(directory), "mister.core", pll_mode="single")
+        self.assertEqual(spec.pll_mode, "single")
         self.assertEqual(spec.pll_request["gui_use_coreclk"], "true")
         self.assertEqual(spec.pll_request["gui_number_of_clocks"], "2")
         self.assertEqual(spec.pll_request["gui_output_clock_frequency0"], "21.477272")
@@ -135,9 +139,47 @@ class PortSpecTest(unittest.TestCase):
 
     def test_names_the_generated_core_pll_in_place_of_pll(self):
         with tempfile.TemporaryDirectory() as directory:
-            spec = build.port_spec(tree(directory), "mister.core")
+            spec = build.port_spec(tree(directory), "mister.core", pll_mode="single")
         self.assertIn(b"fes_mister_core_pll pll\n(", spec.port_files["Core.sv"][1])
         self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll.ip",))
+
+    def test_auto_selects_cascade_for_fractional_clocks_and_stages_cascade_ctrl(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spec = build.port_spec(tree(directory), "mister.core")
+        self.assertEqual(spec.pll_mode, "cascade")
+        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_s1.ip", "fes_mister_core_pll_s2.ip"))
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_s1"]["gui_enable_upstream_out_clk"], "true")
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_s2"]["gui_enable_permit_cal"], "true")
+        files, derived = build.component_files(spec, shell_sources())
+        tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
+        self.assertIn("port/sys/fes_clock_cascade_ctrl.v", files)
+        self.assertIn("port/sys/fes_mister_core_pll.v", files)
+        self.assertIn("fes_clock_cascade_ctrl", files["port/sys/fes_mister_core_pll.v"].decode())
+        self.assertEqual(tcl.count("add_fileset_file port/sys/fes_clock_cascade_ctrl.v VERILOG"), 1)
+        self.assertEqual(tcl.count("add_fileset_file port/sys/fes_mister_core_pll.v VERILOG"), 1)
+        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 11)
+
+    def test_single_output_fractional_audio_can_use_hvio_cdiv_modulation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            (root / "rtl/pll.v").write_text(
+                "module pll (input wire refclk, input wire rst, output wire outclk_0, output wire locked);\nendmodule\n"
+            )
+            (root / "rtl/pll/pll_0002.v").write_text(
+                'altera_pll #(.fractional_vco_multiplier("true"), .reference_clock_frequency("50.0 MHz"), '
+                '.number_of_clocks(1), .output_clock_frequency0("12.288000 MHz"), '
+                '.phase_shift0("0 ps"), .duty_cycle0(50)) altera_pll_i ();\n'
+            )
+            spec = build.port_spec(root, "mister.core", pll_mode="hvio-cdiv")
+        self.assertEqual(spec.pll_mode, "hvio-cdiv")
+        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_hvio.ip",))
+        self.assertEqual(spec.pll_requests["fes_mister_core_pll_hvio"]["gui_en_hvio_reconf"], "true")
+        files, _ = build.component_files(spec, shell_sources())
+        self.assertIn("port/sys/fes_hvio_cdiv_mod.v", files)
+        self.assertIn("port/sys/fes_dps_hvio_avl.v", files)
+        wrapper = files["port/sys/fes_mister_core_pll.v"].decode()
+        self.assertIn("fes_hvio_cdiv_mod", wrapper)
+        self.assertIn("fes_dps_hvio_avl", wrapper)
 
     def test_refuses_a_port_without_exactly_one_pll_instance(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -258,7 +300,7 @@ class PortSpecTest(unittest.TestCase):
 
     def test_component_lists_every_staged_file_once(self):
         with tempfile.TemporaryDirectory() as directory:
-            spec = build.port_spec(tree(directory), "mister.core")
+            spec = build.port_spec(tree(directory), "mister.core", pll_mode="single")
         files, derived = build.component_files(spec, shell_sources())
         tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
         self.assertNotIn(build.PORT_FILES_MARKER, tcl)
