@@ -749,8 +749,10 @@ module pcp5_boot16 (
     logic [31:0] wanted_target;
     logic byte_mode, high, set_logic, compare, add_flags, keep_carry, carry_in;
     wire group_shift=op[7:1]==7'h60 || op[7:1]==7'h68 || op[7:1]==7'h69;
-    wire register_rotate=group_shift && mr[7:6]==3 && field<2;
-    wire protected_shift=pm && code32 && group_shift && mr[7:6]!=3 && (field inside {3'd4,3'd5,3'd7});
+    // The stepper rotates one bit a clock: ROL and ROR, and RCL and RCR by
+    // CL or an immediate. D0 and D1 rotate through CF in the shifter.
+    wire register_rotate=group_shift && mr[7:6]==3 && !field[2] && (!field[1] || !op[4] || op[1]);
+    wire protected_shift=pm && code32 && group_shift && mr[7:6]!=3;
     wire memory_shift=protected_shift || (group_shift && mr[7:6]!=3 && !code32 && !address_prefix);
     logic funnel_right;
     logic [4:0] funnel_count;
@@ -760,9 +762,10 @@ module pcp5_boot16 (
     // Keep the bits on either side of the result. The shifted operand supplies
     // carry at bit 0 for SHRD and at bit 33 for SHLD.
     wire [33:0] funnel_output=34'(funnel >> funnel_count);
-    logic shifted_memory, run_shift;
+    logic shifted_memory, run_shift, rotate_memory;
     wire held_shift=phase==ALU_EXEC && shifted_memory;
-    wire [2:0] shift_kind=held_shift ? mem_alu_op : field;
+    // /6 is SHL, as /4 is.
+    wire [2:0] shift_kind=held_shift ? mem_alu_op : field==6 ? 3'd4 : field;
     logic [4:0] shift_amount;
     logic shift_sign, rotate_fill, loop_taken;
     logic [31:0] shift_input;
@@ -1387,8 +1390,7 @@ module pcp5_boot16 (
                 8'hc0,8'hc1,8'hd0,8'hd1,8'hd2,8'hd3: begin
                     byte_mode=!op[0]; high=rm[2]; operand_mask=byte_mode ? 32'hff : operand_mask;
                     length=length+1+(op[4] ? 0 : 1);
-                    supported=(mr[7:6]==3 || memory_shift) &&
-                              (field==4 || field==5 || field==7 || register_rotate || (!field[2] && op[4] && !op[1]));
+                    supported=mr[7:6]==3 || memory_shift;
                     shift_amount=op[1] ? data_b[4:0] : op[4] ? 5'd1 :
                                  memory_shift ? following_imm[4:0] : bytes[20:16];
                     if (memory_shift) begin length=length+5'(modrm_extra); rhs={27'd0,shift_amount}; end
@@ -1678,7 +1680,12 @@ module pcp5_boot16 (
             reg_we=1; write_data={data_a[31:8],mem_rdata[7:0]};
         end
         ROTATE_WRITE: begin
-            reg_we=1; write_reg=reg_a; write_data=merge(data_a,saved,mem_alu_byte,mem_alu_dest[2],mem_alu_wide);
+            if (rotate_memory) begin
+                mem_valid=1; mem_write=1; mem_addr=pending_addr;
+                mem_be=mem_alu_byte ? 1 : mem_alu_wide ? 15 : 3; mem_wdata=saved;
+            end else begin
+                reg_we=1; write_reg=reg_a; write_data=merge(data_a,saved,mem_alu_byte,mem_alu_dest[2],mem_alu_wide);
+            end
             flag_we=1; flags[0]=rotate_carry;
             if (rotate_once)
                 flags[11]=saved[rotate_top] ^ (mem_alu_op[0] ? saved[rotate_top-5'd1] : rotate_carry);
@@ -2112,6 +2119,7 @@ module pcp5_boot16 (
                     if (near_branch || far_mem) begin branch_call<=field==2 || field==3; pref32<=wide; end
                     if (register_rotate && shift_amount!=0) begin
                         saved<=lhs; rotate_remaining<=shift_amount; rotate_once<=shift_amount==1;
+                        rotate_carry<=eflags[0]; rotate_memory<=0;
                         mem_alu_dest<=rm; mem_alu_op<=field; mem_alu_byte<=byte_mode; mem_alu_wide<=wide;
                         pending_ip<=n_ip; phase<=ROTATE_STEP;
                     end else if (aad) begin
@@ -2190,7 +2198,7 @@ module pcp5_boot16 (
                         if (far_mem && field==3) stack_cursor<=pm ? data_a : {16'd0,data_a[15:0]};
                         mem_alu_rm<=mov_moffs ? 6 : addr_rm; mem_alu_direct<=direct16 || mov_moffs; mem_alu_wide<=string_transfer ? code32 ^ (prefix || post_size) : wide && !selector_memory && !ext_move && !msw_memory && !xlat && !table_memory; mem_alu_byte<=byte_mode || xlat;
                         mem_alu_reverse<=register_from_memory || unary_group; mem_alu_dest<=mov_moffs ? 0 : addr_mr[5:3];
-                        mem_alu_op<=memory_shift ? field : unary_group ? 3'd5 : imm_test || binary_test ? 3'd4 : alu_op;
+                        mem_alu_op<=memory_shift ? shift_kind : unary_group ? 3'd5 : imm_test || binary_test ? 3'd4 : alu_op;
                         mem_alu_write<=staged_mov ? (mov_moffs ? !op[1] : op[1] && !mov_imm) :
                                        register_from_memory && alu_op!=7;
                         mem_alu_operand<=memory_bit ? (bit_imm ? {27'd0,memory_bit_imm} : data_b) :
@@ -2458,7 +2466,15 @@ module pcp5_boot16 (
                 ALU_READ: begin
                     if (exchange_memory) begin saved<=mem_rdata; phase<=MOV_MEM; end
                     else if (read_multiply) begin mul_term<=mem_rdata; phase<=MUL_PREP; end
-                    else begin saved<=source(mem_rdata,mem_alu_byte,0,mem_alu_wide); phase<=ALU_EXEC; end
+                    else if (shifted_memory && !mem_alu_op[2] && mem_alu_operand[4:0]!=1) begin
+                        // The shifter rotates memory once. Any other count
+                        // goes through the stepper, and none leaves it alone.
+                        saved<=source(mem_rdata,mem_alu_byte,0,mem_alu_wide);
+                        rotate_remaining<=mem_alu_operand[4:0]; rotate_once<=0;
+                        rotate_carry<=eflags[0]; rotate_memory<=1;
+                        if (mem_alu_operand[4:0]==0) begin ip<=pending_ip; retired<=1; phase<=RUN; end
+                        else phase<=ROTATE_STEP;
+                    end else begin saved<=source(mem_rdata,mem_alu_byte,0,mem_alu_wide); phase<=ALU_EXEC; end
                 end
                 MOV_MEM: if (read_selector && pm) begin
                     selector<=wanted_selector; segment<=wanted_segment;
@@ -2502,12 +2518,13 @@ module pcp5_boot16 (
                 end
                 AAD_WRITE: begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 ROTATE_STEP: begin
+                    // RCL and RCR take the incoming bit from the carry.
                     if (mem_alu_op[0]) begin
                         saved<=saved>>1;
-                        saved[rotate_top]<=saved[0];
+                        saved[rotate_top]<=mem_alu_op[1] ? rotate_carry : saved[0];
                         rotate_carry<=saved[0];
                     end else begin
-                        saved<={saved[30:0],saved[rotate_top]};
+                        saved<={saved[30:0],mem_alu_op[1] ? rotate_carry : saved[rotate_top]};
                         rotate_carry<=saved[rotate_top];
                     end
                     rotate_remaining<=rotate_remaining-1'b1;

@@ -15,7 +15,13 @@ struct CensusOutcome {
 
 void flat32_census(Oracle &ref,Memory &bus) {
     const uint32_t start=0x200, handlers=0x7000;
-    struct Form { Bytes bytes; std::string name; unsigned escape=0, op=0x90; int field=-1; };
+    struct Form { Bytes bytes; std::string name; unsigned escape=0, op=0x90; int field=-1; unsigned variant=0; };
+    // The arithmetic that depends on a count or on the carry runs with four
+    // sets of operands: EAX, ECX, EDX, the 8-bit immediate and CF.
+    struct Operands { uint32_t eax, ecx, edx; uint8_t imm8; bool carry; };
+    const std::array<Operands,4> variants={{{7,0x302,0,3,false},{0x80000081,0x1f09,0,0x11,true},
+                                           {0xffffff80,0x100,0xffffffff,0,true},{0x12345678,0x11f,0,1,false}}};
+    unsigned variant=0;
     struct Operand { const char *name; unsigned mod, rm; Bytes tail; bool memory; };
     const std::vector<Operand> flat={
         {"reg",3,1,{},false},{"reg",3,5,{},false},
@@ -53,7 +59,7 @@ void flat32_census(Oracle &ref,Memory &bus) {
                op==0xf4 || op==0xf1 || between(op,0xe4,0xe7) || between(op,0xec,0xef) || between(op,0x6c,0x6f);
     };
     auto immediate=[&](unsigned escape,unsigned op,unsigned field,bool word,bool address16) {
-        const Bytes byte={3}, wide=word ? Bytes{0x11,0} : Bytes{0x11,0,0,0};
+        const Bytes byte={variants[variant].imm8}, wide=word ? Bytes{0x11,0} : Bytes{0x11,0,0,0};
         if (escape) {
             if (op==0xa4 || op==0xac || op==0xba) return byte;
             if (between(op,0x80,0x8f)) return word ? Bytes{0,0} : Bytes{0,0,0,0};
@@ -71,7 +77,7 @@ void flat32_census(Oracle &ref,Memory &bus) {
     };
     auto add=[&](const Bytes &prefixes,unsigned escape,unsigned op,int field,const Operand *operand) {
         Form f;
-        f.escape=escape; f.op=op; f.field=field;
+        f.escape=escape; f.op=op; f.field=field; f.variant=variant;
         bool word=false, address16=false;
         for (uint8_t p:prefixes) { f.bytes.push_back(p); f.name+=hex(p)+" "; word|=p==0x66; address16|=p==0x67; }
         if (escape) { f.bytes.push_back(0x0f); f.name+="0f "; }
@@ -83,10 +89,17 @@ void flat32_census(Oracle &ref,Memory &bus) {
         }
         const Bytes imm=immediate(escape,op,field<0 ? 0 : unsigned(field),word,address16);
         f.bytes.insert(f.bytes.end(),imm.begin(),imm.end());
+        if (variant) f.name+=" operands "+std::to_string(variant);
         forms.push_back(f);
     };
-    for (unsigned escape=0;escape<2;++escape) for (unsigned op=0;op<256;++op) {
-        if (skipped(escape,op)) continue;
+    auto counted=[&](unsigned escape,unsigned op) {
+        if (escape) return op==0xa3 || op==0xa4 || op==0xa5 || op==0xab || op==0xac || op==0xad || op==0xaf || op==0xb3 ||
+                           between(op,0xba,0xbd);
+        return op==0xc0 || op==0xc1 || between(op,0xd0,0xd5) || op==0xf6 || op==0xf7 || op==0x69 || op==0x6b ||
+               op==0x27 || op==0x2f || op==0x37 || op==0x3f || (op<0x20 && (op&7)<6 && op>=0x10);
+    };
+    for (variant=0;variant<variants.size();++variant) for (unsigned escape=0;escape<2;++escape) for (unsigned op=0;op<256;++op) {
+        if (skipped(escape,op) || (variant && !counted(escape,op))) continue;
         const bool x87=!escape && between(op,0xd8,0xdf), control=escape && (op==0x20 || op==0x21);
         if (modrm(escape,op)) {
             const std::vector<unsigned> fields=group(escape,op) ? std::vector<unsigned>{0,1,2,3,4,5,6,7} : std::vector<unsigned>{1,6};
@@ -141,10 +154,19 @@ void flat32_census(Oracle &ref,Memory &bus) {
         return logic ? af : 0;
     };
 
-    const Bytes prologue={0xb8,0x10,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe0,0x8e,0xe8,   // flat data segments
-                          0xbc,0,0x7f,0,0,0xdb,0xe3,0xd9,0xe8,0xd9,0xe8,                          // ESP; FNINIT; FLD1; FLD1
-                          0xb8,7,0,0,0,0xb9,2,3,0,0,0xba,0,0,0,0,0xbb,0,0x30,0,0,                // EAX ECX EDX EBX
-                          0xbd,0,0x31,0,0,0xbe,0,0x32,0,0,0xbf,0,0x33,0,0};                      // EBP ESI EDI
+    auto prologue=[&](const Form &f) {
+        const auto &v=variants[f.variant];
+        Bytes code={0xb8,0x10,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe0,0x8e,0xe8,   // flat data segments
+                    0xbc,0,0x7f,0,0,0xdb,0xe3,0xd9,0xe8,0xd9,0xe8,                          // ESP; FNINIT; FLD1; FLD1
+                    0xbb,0,0x30,0,0,0xbd,0,0x31,0,0,0xbe,0,0x32,0,0,0xbf,0,0x33,0,0};      // EBX EBP ESI EDI
+        unsigned opcode=0xb8;
+        for (uint32_t value:{v.eax,v.ecx,v.edx}) {
+            code.push_back(uint8_t(opcode++));
+            for (unsigned byte=0;byte<4;++byte) code.push_back(uint8_t(value>>(8*byte)));
+        }
+        code.push_back(v.carry ? 0xf9 : 0xf8);                                              // STC or CLC
+        return code;
+    };
     uint32_t end=0;
     auto install=[&](const Form &f) {
         std::fill_n(bus.ram.data(),bus.ram.size(),0);
@@ -163,7 +185,7 @@ void flat32_census(Oracle &ref,Memory &bus) {
             put(0x1000+8*vector,{uint8_t(target),uint8_t(target>>8),8,0,0,0x8e,0,0});
             put(target,{0xeb,0xfe});
         }
-        Bytes program=prologue;
+        Bytes program=prologue(f);
         program.insert(program.end(),f.bytes.begin(),f.bytes.end());
         program.insert(program.end(),8,0x90);
         end=start+program.size();
@@ -230,19 +252,17 @@ void flat32_census(Oracle &ref,Memory &bus) {
 
     {
         const Form nop{{0x90},"90"};
-        std::fprintf(stderr,"census: %zu forms\n",forms.size());
-        const auto a=on_oracle(nop);
-        std::fprintf(stderr,"census: oracle %s\n",a.text().c_str());
-        const auto b=on_rtl(nop);
-        std::fprintf(stderr,"census: RTL %s, EFLAGS %08x against %08x, memory differs at %lx\n",b.text().c_str(),b.eflags,a.eflags,memory_differs);
-        if (memory_differs>=0) std::fprintf(stderr,"census: Pentium %02x\n",pentium_ram[memory_differs]);
+        const auto a=on_oracle(nop), b=on_rtl(nop);
         check(a.kind==CensusOutcome::End && b.kind==CensusOutcome::End && a.gpr==b.gpr && a.eflags==b.eflags && memory_differs<0,
               "the census prologue does not run");
     }
     std::map<std::string,unsigned> stops, differs, registers, flags, memory;
     unsigned uncovered=0, agreed=0;
     const bool verbose=std::getenv("CENSUS_VERBOSE");
+    // CENSUS_ONLY narrows a run to the forms whose name holds its text.
+    const char *only=std::getenv("CENSUS_ONLY");
     for (const auto &f:forms) {
+        if (only && f.name.find(only)==std::string::npos) continue;
         if (verbose) std::fprintf(stderr,"form %s\n",f.name.c_str());
         const auto a=on_oracle(f);
         if (a.kind==CensusOutcome::Lost) { ++uncovered; if (verbose) std::fprintf(stderr,"uncovered %s\n",f.name.c_str()); continue; }
