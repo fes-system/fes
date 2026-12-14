@@ -214,9 +214,16 @@ set_false_path -from $i2s_lock -to $i2s_data
 # it: each of the IOPLL's output clocks is made again at that setting's M and
 # C. N is every setting's, so the ratio of the two is the whole change.
 #
-# The controller holds the core's locked low while it retunes (locked is
-# pll_locked && !retuning), so its retuning register stands in for the
-# IOPLL's own lock, which is never timed: it is cut the same way.
+# The core's locked is asynchronous, as upstream treats a PLL's lock: the
+# IOPLL's lock register (pll_ctrl_reg), launched on its reference clock,
+# would otherwise be timed into the core at whatever edge spacing its
+# reference and output happen to have (2.9 ns at the probe's 43.75 MHz
+# setting). Deano approved naming it, 14 Dec 2026, every port having it. A
+# retuned core's controller also holds locked low while it retunes (locked
+# is pll_locked && !retuning), so its retuning register is cut the same way.
+set core_lock [get_registers -nowarn "${base}|emu|pll|*tennm_ph2_iopll~pll_ctrl_reg"]
+if {[get_collection_size $core_lock] != 1} {error "DE25 MiSTer shell core PLL lock changed"}
+set_false_path -from $core_lock
 set retuning [get_registers -nowarn "${base}|emu|pll|retune|retuning"]
 if {[get_collection_size $retuning] > 0} {
     if {[get_collection_size $retuning] != 1} {error "DE25 MiSTer shell core PLL controller changed"}
