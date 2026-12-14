@@ -94,6 +94,7 @@ HIGHLIGHTS = {
     'fx68k': '—',
     'tv80': '—',
     'sdram': '—',
+    'clock': '—',
 }
 # Repo path of the core's own doc, or a shared status page when it has none.
 DETAILS = {
@@ -135,6 +136,7 @@ DETAILS = {
     'fx68k': ('sources/misteross/cores/fes-common/rtl/fx68k/README.md', 'README'),
     'tv80': ('docs/core-alignment.md', 'alignment'),
     'sdram': ('sources/misteross/cores/fes-common/rtl/sdram/README.md', 'README'),
+    'clock': ('sources/misteross/cores/fes-common/rtl/clock/README.md', 'README'),
 }
 FORWARD_PLAN = Path('docs/plans/forward-plan.md')
 # The ladder, its bars and its tier 1 set are decided in the forward plan.

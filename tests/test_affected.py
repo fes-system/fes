@@ -1049,13 +1049,13 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             producer_name = core.replace('-', '_')
             sources = [root / 'scripts' / ('build_fes_' + producer_name + '.py'),
                        root / 'scripts' / ('build_fes_' + producer_name + '_oss.py')]
-            if core in ('application', 'menu', 'z80', 'riscv', 'pcxt', 'pc386', 'sdram'):
+            if core in ('application', 'menu', 'z80', 'riscv', 'pcxt', 'pc386', 'sdram', 'clock'):
                 sources.append(root / ('scripts/sim_fes_' + core + '.py'))
             if core == 'zx81':
                 sources.append(root / 'scripts/sim_fes_zx81_session.py')
                 sources.append(root / 'scripts/sim_fes_display_plane.py')
             recipe += ''.join(path.read_text() for path in sources if path.exists())
-            references = set(re.findall(r'(?:cores/|boards/de25nano/(?:x87|ramtest_managed)/)[A-Za-z0-9_./-]+', recipe))
+            references = set(re.findall(r'(?:cores/|boards/de25nano/(?:x87|ramtest_managed|clktest)/)[A-Za-z0-9_./-]+', recipe))
             self.assertTrue(references, core)
             for path in references:
                 with self.subTest(core=core, path=path):
@@ -1421,7 +1421,22 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('cores/fes-common/rtl/z80/fes_z80_engine.sv'), ['z80'])
         self.assertEqual(self.cores('cores/fes-common/rtl/sdram/fes_sdram.v'), ['sdram'])
         self.assertEqual(self.cores('cores/fes-common/rtl/i386/fes_x87_core.sv'), ['de25-x87'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/clock/fes_clock_measure.v'), ['clock'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_i2s.v'), ['application'])
+
+    def test_shared_clock_library_selects_its_bench_and_clktest(self):
+        for path in ('cores/fes-common/rtl/clock/fes_clock_cascade_ctrl.v',
+                     'cores/fes-common/rtl/clock/fes_hvio_cdiv_mod.v',
+                     'cores/fes-common/rtl/clock/fes_dps_hvio_avl.v',
+                     'cores/fes-common/rtl/clock/fes_clock_measure.v'):
+            with self.subTest(path=path):
+                self.assertEqual(graph(['sources/misteross/' + path])['cores'], ['clock', 'de25-clktest'])
+        for path in ('cores/fes-common/rtl/clock/fes_dps_frac_stepper.v',
+                     'cores/fes-common/rtl/clock/fes_dps_native_phy.v'):
+            with self.subTest(path=path):
+                self.assertEqual(graph(['sources/misteross/' + path])['cores'], ['clock'])
+        self.assertEqual(graph(['sources/misteross/boards/de25nano/clktest/build.py'])['cores'],
+                         ['de25-clktest'])
 
     def test_shared_unit_no_bench_compiles_keeps_every_consumer(self):
         for path in ('cores/fes-common/rtl/coleco_vdp.sv', 'cores/fes-common/rtl/fes_display_plane.v',
@@ -1434,7 +1449,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
     def test_bench_inputs_are_compiled_by_their_bench(self):
         root = Path(__file__).resolve().parents[1] / 'sources/misteross'
         recipes = {'application': ['scripts/sim_fes_application.py'], 'z80': ['scripts/sim_fes_z80.py'],
-                   'sdram': ['scripts/sim_fes_sdram.py'], 'de25-x87': ['boards/de25nano/x87/build.py']}
+                   'sdram': ['scripts/sim_fes_sdram.py'], 'de25-x87': ['boards/de25nano/x87/build.py'],
+                   'clock': ['scripts/sim_fes_clock.py']}
         self.assertEqual(set(recipes), set(BENCH_INPUTS))
         for bench, paths in BENCH_INPUTS.items():
             text = ''.join((root / name).read_text() for name in recipes[bench])
