@@ -35,6 +35,30 @@ def require(condition, message):
         raise BuildError('DE25 asynchronous-input review: ' + message)
 
 
+def verify_query_sources(command, digests, output, stem, retained_source_inputs=None):
+    """Bind the tool, query arguments and collector bytes for a native review."""
+    require(isinstance(command, list) and len(command) == 5,
+            f'{stem} query command shape changed')
+    query = Path(command[2])
+    collector = query.with_suffix('.py')
+    sta = Path(command[0])
+    require(sta.is_absolute() and query.is_absolute() and query.name == f'{stem}.tcl'
+            and command[1] == '-t'
+            and command[3:] == [str(output.parent / 'project-inputs/combined/hps/project'),
+                                 str(output / 'reports')]
+            and set(digests) == {str(sta), str(query), str(collector)}
+            and sha(sta) == digests[str(sta)],
+            f'{stem} query or tool binding changed')
+    for source in (query, collector):
+        if retained_source_inputs is None:
+            expected = sha(HERE / source.name)
+            require(source.parent == HERE, f'{stem} collector path changed')
+        else:
+            expected = retained_source_inputs.get('boards/de25nano/scanout/' + source.name)
+        require(expected is not None and digests[str(source)] == expected,
+                f'{stem} collector bytes changed')
+
+
 def rows(text):
     return [[c.strip() for c in line.split(';')[1:-1]]
             for line in text.splitlines() if line.startswith(';')]
@@ -184,7 +208,7 @@ def managed_dreamcast(directory):
     path = Path(directory).parent / 'build-inputs.json'
     return path.is_file() and _dreamcast_record(json.loads(path.read_bytes()))
 
-def bindings(directory):
+def bindings(directory, *, retained_source_inputs=None):
     directory = Path(directory)
     hps = directory / 'combined/hps'
     record = (directory.parent / 'build-inputs.json').read_bytes()
@@ -223,8 +247,13 @@ def bindings(directory):
     database = hps / 'project/qdb'
     files = sorted(p for p in database.rglob('*') if p.is_file())
     require(files and not any(p.is_symlink() for p in database.rglob('*')), 'missing/linked compiled database')
-    return {'policy': POLICY, 'policy_sha256': sha(HERE / 'async_inputs.py'),
-        'tcl_sha256': sha(HERE / 'async_inputs.tcl'),
+    def reviewer_digest(name):
+        if retained_source_inputs is None:
+            return sha(HERE / name)
+        return retained_source_inputs['boards/de25nano/scanout/' + name]
+
+    return {'policy': POLICY, 'policy_sha256': reviewer_digest('async_inputs.py'),
+        'tcl_sha256': reviewer_digest('async_inputs.tcl'),
         'build_record_sha256': hashlib.sha256(record).hexdigest(),
         'artifacts': {name: sha(hps / name) for name in ('inputs.json', 'generation.json',
             'linux-boot.core.rbf', 'project/golden_top.qsf',
@@ -272,9 +301,10 @@ def collect(directory, quartus_sta, *, vendor_archive=None):
     return output
 
 
-def verify(directory, review, *, dreamcast_reset_rows=()):
+def verify(directory, review, *, dreamcast_reset_rows=(), retained_source_inputs=None):
     receipt = json.loads((Path(review) / 'receipt.json').read_text())
-    require(receipt['bindings'] == bindings(directory), 'fitted input binding changed')
+    require(receipt['bindings'] == bindings(directory, retained_source_inputs=retained_source_inputs),
+            'fitted input binding changed')
     require(sha(receipt['tool']['path']) == receipt['tool']['sha256'], 'STA tool binding changed')
     reports = Path(review) / 'reports'
     require(receipt['reports_sha256'] == {n: sha(reports / n) for n in REPORTS}, 'report binding changed')
@@ -285,11 +315,13 @@ def verify(directory, review, *, dreamcast_reset_rows=()):
         require(reference == receipt['vendor_hdmi_reference'], 'vendor HDMI reference binding changed')
         result['vendor_hdmi_reference'] = reference
     if video_outputs.selected(directory):
-        result['video_output_timing'] = video_outputs.verify(directory, Path(review) / 'video-outputs')
+        result['video_output_timing'] = video_outputs.verify(directory, Path(review) / 'video-outputs',
+            retained_source_inputs=retained_source_inputs)
     if output_reset.selected(directory):
         require(not dreamcast_reset_rows or managed_dreamcast(directory), 'Dreamcast reset rows on a different recipe')
         result['output_reset_review'] = output_reset.verify(directory, Path(review) / 'output-reset',
-                                                            dreamcast_reset_rows=dreamcast_reset_rows)
+                                                            dreamcast_reset_rows=dreamcast_reset_rows,
+                                                            retained_source_inputs=retained_source_inputs)
     if bridge_reset.selected(directory):
         require('output_reset_review' in result, 'the window bridge review needs the output-reset review')
         result['window_bridge_reset_review'] = bridge_reset.verify(

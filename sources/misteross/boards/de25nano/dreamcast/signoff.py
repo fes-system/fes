@@ -1526,7 +1526,7 @@ def record_wet_profile(record, *, diagnostic_minimal=False):
         build.holly_gouraud.OUTPUT_KEY: build.holly_gouraud.SAMPLER_SHA256,
         'linux_dma': True,
     }
-    if diagnostic_minimal:
+    if diagnostic_minimal or mvc_record(record):
         require(p.get('minimal_scanout') is True and 'dreamcast_response_fifo' not in p,
                 'minimal scanout diagnostic requires direct AVM without the CDC response FIFO')
         del selected['dreamcast_response_fifo']
@@ -1541,6 +1541,91 @@ def record_wet_profile(record, *, diagnostic_minimal=False):
     require(all(type(p.get(key)) is type(value) and p.get(key) == value for key, value in selected.items()),
             'unknown fixed wet WIP profile inputs')
     return True
+
+
+
+# Private diagnostic. Only the exact frozen build can request this reader.
+MVC_RECORD = '809d63daaebed610efe655e9042481fe658d7e8788ddf599f36b618daa16486e'
+MVC_PAYLOAD = '1b3d13789c047b78d6015b39bc7b9265f150bbd565b710334db5dad3c5b60a8a'
+MVC_RESULT = '50d399a42faea89a0c62d43f9a406a15a0cc09586797d5bd3d85926e7ac13ed2'
+MVC_POLICY = 'de25-dreamcast-mvc2-9e9bf5c85-v1'
+
+
+def mvc_record(record):
+    return (record['parameters'].get('minimal_scanout') is True and
+            hashlib.sha256(encode_build_record(record)).hexdigest() == MVC_RECORD)
+
+
+def mvc_sources(record):
+    sources = record['source_inputs']
+    require(all(sources.get(k) == v for k, v in holly_city.MVC2_POLYGON_READ_SOURCES.items()), 'MVC2 inputs changed')
+    expected = holly_city.fitted_source_hashes(sources)
+    expected['dreamcast/' + holly_city.SYSTEM_RTL] = holly_city.MVC2_SYSTEM_VARIANTS[1][1]
+    return expected
+
+
+def mvc_ledger(result, drc):
+    findings = []
+    ledger = result['offline_rule_checks']
+    require(len(ledger) == 14 and sum(result['findings'].values()) == 721 and
+            set(ledger) == set(result['findings']), 'MVC2 rule census changed')
+    for rule, item in sorted(ledger.items()):
+        columns, rows = machine_findings.table(drc, rule)
+        raw = json.dumps([columns, *rows], separators=(',', ':')).encode()
+        require(hashlib.sha256(raw).hexdigest() == item['table_sha256'] and
+                len(rows) == item['rows'] == result['findings'][rule] and all(not row[-1] for row in rows),
+                'MVC2 detail table changed: ' + rule)
+        # Native MENU verifies these three jointly with the board reports.
+        if rule not in {'RDC-50003', 'TMC-20011', 'TMC-20012'}:
+            findings.append(dict(id=rule, violations=len(rows), basis=item['review'],
+                                 columns=columns, rows=rows, table_sha256=item['table_sha256']))
+    return findings
+
+
+def verify_mvc(directory, review):
+    review = Path(review)
+    evidence = review / 'dreamcast-sidecar' / 'mvc-poly'
+    replay = Path(__file__).resolve().parents[5] / 'scripts/dreamcast_mvc_9e/replay.py'
+    record = (directory.parent / 'build-inputs.json').read_bytes()
+    fields = json.loads(record)
+    require(mvc_record(fields) and
+            record == encode_build_record(fields) and record_audio(fields), 'wrong MVC2 fit')
+    receipt = review / 'receipt.json'
+    require(a.sha(receipt) == '49d4a6d9306e7c58838395655b0c81acf3ed0345ad09062c57b629f9157e21e4',
+            'changed MVC2 native review')
+    before = a.bindings(directory)
+    project = directory / CONTROLLER_PROJECT
+    payload = project.parent / 'linux-boot.core.rbf'
+    sources = mvc_sources(fields)
+    for name, digest in sources.items():
+        verify_reviewed_source(project, name, digest)
+    verify_audio_sources(project, fields['source_inputs'], wet_parameters=fields['parameters'])
+    command = json.loads(receipt.read_bytes())['command']
+    tool = Path(command[0])
+    require(tool.is_absolute() and tool.name == 'quartus_sta' and tool.parent.name == 'bin',
+            'invalid MVC native STA tool')
+    quartus_root = tool.parents[2]
+    import sys
+    raw = subprocess.check_output(
+        [sys.executable, '-B', replay, directory, evidence, quartus_root],
+        timeout=660, env={'PATH': os.defpath + ':/usr/local/bin'})
+    require(hashlib.sha256(raw).hexdigest() == MVC_RESULT, 'MVC2 replay mismatch')
+    result = json.loads(raw)
+    require(result['offline_review'] == 'PASS' and result['timing'] == 180 and
+            result['build_record'] == MVC_RECORD and result['payload'] == a.sha(payload) == MVC_PAYLOAD and
+            result['revision'] == fields['revision'], 'MVC2 evidence mismatch')
+    drc = (project / 'output_files/golden_top.tq.drc.signoff.rpt').read_text()
+    hps = wet_hps_compat.verify_fitted(
+        project.parent, evidence / 'proof/hps/reports', tool.with_name('quartus_pfg'),
+        record, receipt_sha256='7bd1dee21f635aa52a5c59997f774278687e75449ce674f7522e57f755d00f90')
+    observations = result['audio']
+    require(before == a.bindings(directory), 'MVC2 fitted inputs changed during review')
+    return dict(policy=MVC_POLICY, replay_sha256=MVC_RESULT, evidence=result,
+                reset_rows=reset_rows(drc, True, wet=True, hps_only=True), findings=mvc_ledger(result, drc),
+                aica_audio_timing=dict(policy=audio_signoff.POLICY, **observations),
+                wet_fit=dict(record_sha256=MVC_RECORD, payload_sha256=MVC_PAYLOAD,
+                             city_compiled_sha256=sources, hps_io_compatibility=hps,
+                             proof_policies={'mvc2': MVC_POLICY}))
 
 
 def record_audio(record):
@@ -1583,7 +1668,16 @@ COMBINED_TIMING = '49529497f07b03e07690e27ab25019be8bb56e117930c527e8119d3f8f656
 def require_wet_admission(record, timing, payload, *, wip, live_video):
     timing = timing or {}
     combined = record_hps_only_loader(record)
-    if combined:
+    mvc = mvc_record(record)
+    if mvc:
+        report = json.dumps(timing, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+        require(combined and record_wet_profile(record) and
+                hashlib.sha256(report).hexdigest() == '2f1cf411a8f242cf71d3e04c706b30866917ee6d25d1487580474ff1aa9a1d46' and
+                payload is not None and a.sha(payload) == MVC_PAYLOAD and
+                timing['all_reported_timing_pass'] and len(timing['timing_checks']) == 180 and
+                not timing['unreviewed_failed_rules'] and all(row['waived'] == 0 for row in timing['rules']),
+                'MVC2 expected exact reviewed diagnostic fit and payload')
+    elif combined:
         require(hashlib.sha256(encode_build_record(record)).hexdigest() == wet_routes_signoff.COMBINED_RECORD
                 and combined_area_record(record), HPS_ONLY_LOADER_REVIEW)
         report = json.dumps(timing, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
@@ -1592,14 +1686,20 @@ def require_wet_admission(record, timing, payload, *, wip, live_video):
                 'combined City report or payload differs from the reviewed fit')
     review = timing.get('async_input_review', {}).get('dreamcast_sidecar_review', {})
     seal = review.get('wet_fit', {})
+    if mvc:
+        require(review.get('policy') == MVC_POLICY and review.get('replay_sha256') == MVC_RESULT,
+                'wrong MVC2 evidence')
+    policies = {'mvc2': MVC_POLICY} if mvc else {name: helper.POLICY for name, helper in wet_review_jobs().items()}
     require(wip and live_video and timing.get('package_timing_admission') is True and
             seal.get('record_sha256') == hashlib.sha256(encode_build_record(record)).hexdigest() and
             seal.get('payload_sha256') == a.sha(payload) and
-            seal.get('proof_policies') == {name: helper.POLICY for name, helper in wet_review_jobs().items()},
+            seal.get('proof_policies') == policies,
             'fixed wet WIP profile has no fitted package admission for this record and payload')
     city = holly_city.KEY in record['parameters']
     expected = holly_city.fitted_source_hashes(record['source_inputs']) if city else {}
-    if combined:
+    if mvc:
+        expected = mvc_sources(record)
+    elif combined:
         expected['dreamcast/' + holly_city.SYSTEM_RTL] = holly_city.HPS_ONLY_SYSTEM_SHA256
     require(('city_compiled_sha256' in seal) == city and
             (not city or seal['city_compiled_sha256'] == expected),
@@ -4175,6 +4275,9 @@ def collect(directory, review, quartus_sta):
 
 def verify(directory, review):
     directory = Path(directory).resolve()
+    build_record = directory.parent / 'build-inputs.json'
+    if build_record.is_file() and a.sha(build_record) == MVC_RECORD:
+        return verify_mvc(directory, review)
     output = Path(review) / 'dreamcast-sidecar'
     reports = output / 'reports'
     receipt = json.loads((output / 'receipt.json').read_text())

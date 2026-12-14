@@ -125,11 +125,11 @@ def review_reports(directory):
     return {'policy': POLICY, 'loads': sorted(LOADS), 'path_count': len(paths), 'paths': paths}
 
 
-def bindings(directory):
+def bindings(directory, *, retained_source_inputs=None):
     from boards.de25nano.scanout import async_inputs as a
     directory = Path(directory)
     a.require(selected(directory), 'output-reset policy not selected')
-    fit = a.bindings(directory)
+    fit = a.bindings(directory, retained_source_inputs=retained_source_inputs)
     params = json.loads((directory.parent / 'build-inputs.json').read_bytes())['parameters']
     board = directory / 'combined/hps/project/fes_mailbox/fes_de25_scanout_board.v'
     reference = (HERE / board.name).read_bytes()
@@ -158,16 +158,13 @@ def collect(directory, copied_project, output, quartus_sta):
     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
 
 
-def verify(directory, output, *, dreamcast_reset_rows=()):
+def verify(directory, output, *, dreamcast_reset_rows=(), retained_source_inputs=None):
     from boards.de25nano.scanout import async_inputs as a
     output = Path(output); receipt = json.loads((output / 'receipt.json').read_text())
-    a.require(receipt['bindings'] == bindings(directory), 'output-reset fitted binding changed')
-    command = receipt['command']
-    a.require(command == [command[0], '-t', str(HERE / 'output_reset.tcl'),
-                         str(output.parent / 'project-inputs/combined/hps/project'), str(output / 'reports')]
-              and set(receipt['tools_sha256']) == {command[0], str(HERE / 'output_reset.py'), str(HERE / 'output_reset.tcl')}
-              and all(a.sha(p) == digest for p, digest in receipt['tools_sha256'].items()),
-              'output-reset query/source binding changed')
+    a.require(receipt['bindings'] == bindings(directory, retained_source_inputs=retained_source_inputs),
+              'output-reset fitted binding changed')
+    a.verify_query_sources(receipt['command'], receipt['tools_sha256'], output, 'output_reset',
+                           retained_source_inputs)
     reports = output / 'reports'
     a.require(receipt['reports_sha256'] == {p.name: a.sha(p) for p in sorted(reports.iterdir())},
               'output-reset report binding changed')

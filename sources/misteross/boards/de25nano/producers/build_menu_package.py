@@ -400,8 +400,10 @@ def timing_evidence(directory, *, async_review=None, audio_review=None, revision
                 raise BuildError('DE25 Dreamcast stereo requires its native fitted audio sidecar')
             if not {('Setup', audio_signoff.BOUT), ('Hold', audio_signoff.BOUT)} <= standard:
                 raise BuildError('missing numerical Dreamcast HDMI audio-clock timing')
+        retained_sources = record['source_inputs'] if dreamcast and signoff.mvc_record(record) else None
         proof = async_inputs.verify(directory, async_review,
-                                    dreamcast_reset_rows=dreamcast['reset_rows'] if dreamcast else ())
+                                    dreamcast_reset_rows=dreamcast['reset_rows'] if dreamcast else (),
+                                    retained_source_inputs=retained_sources)
         if dreamcast:
             if 'output_reset_review' not in proof:
                 raise BuildError('DE25 Dreamcast review requires the standard HDMI reset review')

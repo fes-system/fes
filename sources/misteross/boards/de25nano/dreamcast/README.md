@@ -1016,3 +1016,25 @@ bind the phase files to the same fitted SOF whose timing was reviewed. PFG
 must also report an intact fabric payload. This is a package check, not a
 flash, boot-image change or claim of kit acceptance. Project/synthesis output
 and a private placement fit cannot qualify a package for the kit.
+
+### Marvel polygon-read signoff
+
+The board wrapper completes reads from the write-only TA polygon FIFO and its
+mirror with zero. This matches the Flycast compatibility behavior observed at
+the Marvel frame 540 stall. The wrapper leaves TA writes and store-queue
+traffic on their existing paths.
+
+The native reader recognizes the retained seed-4 fit of 9e9bf5c85 by its
+canonical build record. An admission replay uses the original assembled
+`managed` directory, the native async-input review, and its
+`dreamcast-sidecar/mvc-poly` evidence directory. That sidecar contains
+`fit-report.json` and the five report directories `proof` through `proof5`.
+The fitted netlist, report inventories and tool identities are checked before
+the mixer, PVR arbitration, reset, scanout and native timing proofs run.
+
+The package gate binds the reviewed timing report and the original payload.
+Full review is required for a different placement. Build back the original
+source to reproduce the fitted design, or replay the retained proof with
+`python3 -B scripts/dreamcast_mvc_9e/replay.py MANAGED MVC_POLY_EVIDENCE QUARTUS_ROOT`
+from the FES checkout. This standalone command produces a proof result.
+Native package admission also checks the board review, HPS I/O and seal inputs.
