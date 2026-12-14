@@ -154,7 +154,20 @@ always @(posedge clk) begin
 end
 wire rate_bad = rate0_bad || (rate_done && second && !rate_ok);
 wire done = result == 2'd1 && second && locked && rate0_ok && rate_ok;
-assign VGA_R = VGA_DE && (result == 2'd2 || rate_bad) ? 8'hff : 8'h00;
-assign VGA_G = VGA_DE && done ? 8'hff : 8'h00;
-assign VGA_B = VGA_DE && result != 2'd2 && !rate_bad && !done ? 8'hff : 8'h00;
+// The left fifth shows ten state bits as bands 24 lines high, top first, white
+// when set: locked, RESET, pass matched, mismatch, rate counted, first rate
+// right, retune requested, second pass, pll_cfg waiting, retune sequence
+// running (the last two from CLK_50M through two registers each).
+reg [1:0] wait_sync = 0, busy_sync = 0;
+always @(posedge clk) begin
+	wait_sync <= {wait_sync[0], cfg_waitrequest};
+	busy_sync <= {busy_sync[0], cfg_state != 0};
+end
+wire [9:0] bits = {busy_sync[1], wait_sync[1], second, retuned_sync[1], rate0_ok, rate_done,
+                   result == 2'd2, result == 2'd1, RESET, locked};
+wire       band = h < 64 && v < 240;
+wire       lit = band && bits[v / 24];
+assign VGA_R = VGA_DE && (band ? lit : result == 2'd2 || rate_bad) ? 8'hff : 8'h00;
+assign VGA_G = VGA_DE && (band ? lit : done) ? 8'hff : 8'h00;
+assign VGA_B = VGA_DE && (band ? lit : result != 2'd2 && !rate_bad && !done) ? 8'hff : 8'h00;
 endmodule
