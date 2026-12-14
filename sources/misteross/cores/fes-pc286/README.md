@@ -555,10 +555,10 @@ The strict match count for this set rose from 7,089 to 28,885.
 | Original sweep | 81,847 | 216 | 0 |
 | MOV r/m | 17,481 | 29 | 0 |
 | Other MOV r16,imm16 | 34,830 | 170 | 0 |
-| Additional ports | 28,885 | 204 | 2 |
+| Additional ports | 28,885 | 205 | 1 |
 | Additional short branches | 84,506 | 36 | 0 |
-| DOS opcodes | 106,806 | 100 | 1 |
-| Total | 354,355 | 755 | 3 |
+| DOS opcodes | 106,806 | 101 | 0 |
+| Total | 354,355 | 757 | 1 |
 
 The branch set adds 14 Jcc opcodes, LOOPNE, LOOPE and JCXZ. It exposed
 a three-clock error in all 4,601 JCXZ fall-throughs. Their HALT starts
@@ -573,31 +573,41 @@ the first taken and untaken example with nonzero displacement per opcode.
 The [pin diagnostic](sim/reference/idle_clocks.py) selects raw records
 by hash. It checks whether the second fetch address was already on
 the pins during the preceding Tc. For those traces it looks for the
-first non-code Ts that loses this lead on the address or M/IO and
-COD/INTA pins. It flags a change from FFFFFFh or a late status change
-after a code fetch or write. A prior read can end the lead independently.
-The rule uses no RTL results. Before replay it predicted 31 discrepancies
+first Ts that loses this lead. It flags a change from FFFFFFh or a late
+M/IO or COD/INTA change after a code fetch or write. A back-to-back code
+fetch whose preceding Tc carries FFFFFFh can also lose the address lead.
+A prior operand read can end the lead independently. The rule uses raw
+pins. Before replay it predicted 31 discrepancies
 at T17 for Jcc and five at T18 for LOOPcc. All 36 matched by hash and
 clock. The separate JCXZ errors had no such pin pattern.
 
 Across the six tables both signals lost their lead in 751 records.
-Another four lost it on the address alone and three on status alone.
-The diagnostic identifies all 758 records with an extra idle clock.
-It predicts the exact first difference for 757. In 6B case 3346 the
-pin pattern appears at T12, two clocks after the RTL first differs.
+Another five lost it on the address alone and two on status alone.
+The diagnostic identifies the first differing clock in all 758 records.
+For 6B case 3346, the code fetch loses the address lead at T10, two
+clocks before the operand read. The other 143 unprefixed 6B captures
+using `[DI+disp16]` with the same instruction alignment all start
+the corresponding fetch at T11 and the read at T13.
 
-Three records with an extra idle clock have additional differences. E7 case 1100 starts OUT at
-T8 and records 0000h at T9 without an I/O write strobe despite AX=F6CAh.
-EF case 4927 and 6F case 332 report C00007h at HALT at T10 and T14
-respectively. All three remain failures. These observations cannot
-distinguish a capture problem from silicon behavior. The diagnostic
-never shifts a sample or changes the CPU's timing.
+For divide errors the diagnostic stops at the first exception stack write.
+All 19 differences occur at operand read Ts before that write. The raw
+pins identify all 19 first differing clocks and flag none of the matching
+divide-error captures.
+
+E7 case 1100 starts OUT at T8 and records 0000h at T9 with the write
+command inactive and AX=F6CAh. The other 19 E7 captures for OUT to port
+02h assert the write command. Case 1100 also fails write-data replay.
+EF case 4927 and 6F case 332 report C00007h during HALT. A1 is set in
+both captures, which signals HALT per the
+[Harris 80C286 data sheet](https://www.dosdays.co.uk/media/harris/80c286.pdf#page=34).
+The replay checks that bit, and the diagnostic reports the full raw
+addresses. Both traces still fail on timing. The pin correlations leave
+the cause of the cycle differences open.
 
 Run the following from `sources/misteross` after building the native
 bench. Without a log, the diagnostic prints predictions before replay.
 Each full replay returns failure on every unresolved difference. The
-port and DOS diagnostics also report non-timing differences. The DOS
-diagnostic fails its prediction check on 6B case 3346.
+port diagnostic also reports the E7 write-data discrepancy.
 
 ```sh
 r=cores/fes-pc286/sim/reference
@@ -618,10 +628,12 @@ python3 "$r/extract.py" --dos-sample "$CAPTURES" | cmp "$r/harris-dos.tsv" -
 python3 "$r/extract.py" --dos-ops "$CAPTURES" >build/dos.tsv
 "$b" --dos-ops build/dos.tsv >build/dos.log 2>&1
 python3 "$r/idle_clocks.py" "$CAPTURES" build/dos.log --table build/dos.tsv
+python3 "$r/extract.py" --divide-faults "$CAPTURES" >build/divide.tsv
+"$b" --divide-faults build/divide.tsv >build/divide.log 2>&1
+python3 "$r/idle_clocks.py" "$CAPTURES" build/divide.log --table build/divide.tsv
 ```
 
-These cold-start checks exclude exceptions. They do not measure
-continuous execution or overall instruction coverage.
+These checks measure cold starts for the selected instructions.
 
 JE 2512 and LOOP 3424 both branch to `FFFC`. Only two aligned words fit
 before the end of CS. The CPU now spends the missing third fetch slot
