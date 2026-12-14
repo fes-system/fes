@@ -126,6 +126,19 @@ def prepare(port_core_id, port_repo, port_commit, workdir, *, cache_root=None):
                       licence_record=record)
 
 
+def check(source):
+    """Refuse a port the shell would refuse, or whose reviewed signoff table does not parse."""
+    problems = shell().check_port(source.tree)
+    from boards.de25nano.scanout import machine_findings
+    if machine_findings.port_table_sha256(source.core_id) is not None:
+        try:
+            machine_findings.port_bases(source.core_id)
+        except BuildError as error:
+            problems.append(str(error))
+    if problems:
+        raise BuildError(f'{source.repo}@{source.commit}: ' + '; '.join(problems))
+
+
 def _require_clean_source(root, *, identity_version=2, port_core_id=None, port_repo=None, port_commit=None):
     if not port_core_id or not mister_port.CORE_ID.match(port_core_id):
         raise BuildError('a port build names its mister.<name> core id')
@@ -178,12 +191,13 @@ def main(argv=None):
     parser.add_argument('--port-commit', required=True)
     parser.add_argument('--cache-root', type=Path)
     parser.add_argument('--check-only', action='store_true',
-                        help='fetch, export and run the licence gate; build nothing')
+                        help='fetch, export, run the licence gate and the shell\'s port check; build nothing')
     args, rest = parser.parse_known_args(argv)
     if args.check_only:
         with tempfile.TemporaryDirectory(prefix='fes-mister-port-') as workdir:
             source = prepare(args.port_core_id, args.port_repo, args.port_commit, workdir,
                              cache_root=args.cache_root)
+            check(source)
             print(json.dumps({'core_id': source.core_id, **source.provenance()}, indent=2, sort_keys=True))
         return
     shell().main(rest, port_build=lambda **options: build(args.root, port_core_id=args.port_core_id,
