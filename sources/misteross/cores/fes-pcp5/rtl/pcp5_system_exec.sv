@@ -455,15 +455,19 @@ module pcp5_system_exec (
     logic packet_valid, io_held, boot_code32;
     logic [1:0] packet_mode;
     logic [2:0] packet_read_a, packet_read_b;
-    wire [1:0] boot_mode = {cr0[0], boot_code32};
+    // The sequencer decodes a virtual 8086 task's instructions in their
+    // real-mode forms. A packet captured on the other side of an entry to or
+    // exit from the task does not match.
+    wire scalar_pm = cr0[0] && !eflags[17];
+    wire [1:0] boot_mode = {scalar_pm, boot_code32};
 `ifdef PCP5_HIGH_CLOCK
     // A scalar packet cannot capture while fast owns the fetch PC. Decode
     // metadata from a narrow tap whose index does not use the fast PC mux.
     assign scalar_fetch_low = cs_base[4:0] + boot_ip[4:0];
-    wire pcp5_scalar_decode::header_t capture_header = pcp5_scalar_decode::decode_run({56'd0,scalar_meta_bytes}, cr0[0], boot_code32);
+    wire pcp5_scalar_decode::header_t capture_header = pcp5_scalar_decode::decode_run({56'd0,scalar_meta_bytes}, scalar_pm, boot_code32);
     pcp5_scalar_decode::addr_shape_t packet_addr_shape;
 `else
-    wire pcp5_scalar_decode::header_t capture_header = pcp5_scalar_decode::decode_run(insn_bytes, cr0[0], boot_code32);
+    wire pcp5_scalar_decode::header_t capture_header = pcp5_scalar_decode::decode_run(insn_bytes, scalar_pm, boot_code32);
 `endif
     wire [4:0] boot_live_count = front_block ? 5'd0 : insn_count;
     // A gate may select a different code width at the same linear address.
