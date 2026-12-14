@@ -669,6 +669,27 @@ encodings, timer overhead, refresh and machine setup can differ. The
 test omits the DOS harness and video suite and produces no
 overall TOPBENCH score. It cannot establish the timing of the lute.
 
+## FES AT/286 system ROM
+
+The experimental FES AT/286 ROM is an opt-in 64 KiB system ROM assembled
+for the 80286. Its text POST checks the ISA VGA option ROM, reports base
+and extended memory, and starts the first ATA disk. It uses
+[GPL-3.0-only](../../../../LICENSE) POST code and the existing MIT-licensed
+286 reset and BIOS services. The pinned LGPL VGA ROM for the 286 is a
+separate binary.
+
+```sh
+make -C sources/misteross pc286-fes-bios
+make -C sources/misteross sim-fes-pc286-fes-bios
+```
+
+The ROM is `sources/misteross/build/sim/fes-pc286-native/fes-at286/bios.bin`.
+The simulation verifies the POST banner in VGA memory, the POST codes on
+port 80h, and the boot to the pinned FreeDOS prompt. It then runs the
+existing ATA, keyboard, memory, graphics and speaker checks. This target
+uses the real-mode AT services. Windows 3.1 Standard Mode requires
+further protected-mode CPU support.
+
 ## FreeDOS through the AT disk controller
 
 Run `make -C sources/misteross sim-fes-pc286-at-dos` for the
