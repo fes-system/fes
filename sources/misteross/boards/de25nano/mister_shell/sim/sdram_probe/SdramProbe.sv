@@ -172,11 +172,20 @@ always @(posedge clk) begin
 	wait_sync <= {wait_sync[0], cfg_waitrequest};
 	busy_sync <= {busy_sync[0], cfg_state != 0 && !retuned};
 end
-wire [9:0] bits = {busy_sync[1], wait_sync[1], second, retuned_sync[1], rate0_ok, rate_done,
-                   result == 2'd2, result == 2'd1, RESET, locked};
+// The picture reads only registers of the probe's clock: RESET and locked
+// reach it through them, as through any core's own logic.
+reg  [9:0] bits = 0;
+reg        red = 0, green = 0, blue = 0;
+always @(posedge clk) begin
+	bits <= {busy_sync[1], wait_sync[1], second, retuned_sync[1], rate0_ok, rate_done,
+	         result == 2'd2, result == 2'd1, RESET, locked};
+	red <= result == 2'd2 || rate_bad;
+	green <= done;
+	blue <= result != 2'd2 && !rate_bad && !done;
+end
 wire       band = h < 64 && v < 240;
 wire       lit = band && bits[v / 24];
-assign VGA_R = VGA_DE && (band ? lit : result == 2'd2 || rate_bad) ? 8'hff : 8'h00;
-assign VGA_G = VGA_DE && (band ? lit : done) ? 8'hff : 8'h00;
-assign VGA_B = VGA_DE && (band ? lit : result != 2'd2 && !rate_bad && !done) ? 8'hff : 8'h00;
+assign VGA_R = VGA_DE && (band ? lit : red) ? 8'hff : 8'h00;
+assign VGA_G = VGA_DE && (band ? lit : green) ? 8'hff : 8'h00;
+assign VGA_B = VGA_DE && (band ? lit : blue) ? 8'hff : 8'h00;
 endmodule
