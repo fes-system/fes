@@ -1,0 +1,218 @@
+// Virtual 8086 mode under the Pentium oracle: a ring-0 monitor enters a V86
+// task with IRETD, and the task returns to it through INT n, faults, a
+// trapped port and a hardware interrupt.
+struct V86Event {
+    EventKind kind;
+    unsigned vector, error, eip;
+    bool operator==(const V86Event &b) const {
+        return kind==b.kind && vector==b.vector && error==b.error && eip==b.eip;
+    }
+};
+
+// Scenario 0 runs the task at IOPL 3, as Windows' VMM does: CLI, STI, PUSHF,
+// POPF, INT n and IRET execute in the task. Scenario 1 runs it at IOPL 0,
+// where each of them raises #GP(0) to the monitor. Ports follow the TSS I/O
+// permission bitmap in both, whatever IOPL is.
+void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
+    const bool trapping=scenario==1;
+    const uint32_t vm=0x20000, entry_flags=vm|(trapping ? 0x202u : 0x3202u);
+    const uint32_t code=0x40000, int21=0x7000, gp=0x7100, ud=0x7200, pf=0x7300, irq=0x7500, top=0x8000;
+    const Bytes task=trapping ? Bytes{
+        0xfa,0x90,0x90,             // 0000 CLI
+        0xfb,0x90,0x90,             // 0003 STI
+        0x9c,0x90,0x90,             // 0006 PUSHF
+        0x9d,0x90,0x90,             // 0009 POPF
+        0xcd,0x21,0x90,             // 000c INT 21h
+        0xcf,0x90,0x90,             // 000f IRET
+        0xe6,0x70,0x90,             // 0012 OUT 70h,AL: the bitmap traps it
+        0xe6,0x80,                  // 0015 OUT 80h,AL: the bitmap allows it below IOPL
+        0xeb,0xfe                   // 0017
+    } : Bytes{
+        0xb8,0x34,0x12,             // 0000 MOV AX,1234h
+        0x50,0x5b,                  // 0003 PUSH AX; POP BX
+        0xa3,0x10,0x00,             // 0005 MOV [0010h],AX
+        0x26,0xa3,0x20,0x00,        // 0008 MOV ES:[0020h],AX
+        0x64,0xa3,0x30,0x00,        // 000c MOV FS:[0030h],AX
+        0x65,0xa3,0x40,0x00,        // 0010 MOV GS:[0040h],AX
+        0x9c,0x58,                  // 0014 PUSHF; POP AX
+        0xfa,0xfb,                  // 0016 CLI; STI
+        0xcd,0x21,                  // 0018 INT 21h through the IDT
+        0xb8,0x00,0x43,0x8e,0xd8,   // 001a MOV AX,4300h; MOV DS,AX
+        0xa3,0x50,0x00,             // 001f MOV [0050h],AX
+        0x9a,0x00,0x00,0x00,0x44,   // 0022 CALL 4400:0000
+        0x9c,0x0e,0x68,0x2d,0x00,   // 0027 PUSHF; PUSH CS; PUSH 002dh
+        0xcf,                       // 002c IRET
+        0xf4,0x90,0x90,             // 002d HLT: privileged
+        0x63,0xc0,0x90,             // 0030 ARPL AX,AX: not recognized in V86
+        0xe6,0x70,0x90,             // 0033 OUT 70h,AL: the bitmap traps it
+        0xe6,0x80,                  // 0036 OUT 80h,AL
+        0xb8,0x00,0x30,0x8e,0xd8,   // 0038 MOV AX,3000h; MOV DS,AX
+        0xa3,0x04,0x00,             // 003d MOV [0004h],AX: the page is not present yet
+        0xa1,0x04,0x00,             // 0040 MOV AX,[0004h]
+        0x68,0xd5,0x0c,0x9d,        // 0043 PUSH 0cd5h; POPF
+        0xfc,                       // 0047 CLD
+        0xeb,0xfe                   // 0048
+    };
+    const unsigned end_ip=task.size()-2;
+    const std::vector<V86Event> expected=trapping ? std::vector<V86Event>{
+        {EventKind::Exception,13,0,0x00},{EventKind::Exception,13,0,0x03},{EventKind::Exception,13,0,0x06},
+        {EventKind::Exception,13,0,0x09},{EventKind::Exception,13,0,0x0c},{EventKind::Exception,13,0,0x0f},
+        {EventKind::Exception,13,0,0x12}
+    } : std::vector<V86Event>{
+        {EventKind::SoftwareInterrupt,0x21,0,0x18},{EventKind::Exception,13,0,0x2d},
+        {EventKind::Exception,6,0,0x30},{EventKind::Exception,13,0,0x33},{EventKind::Exception,14,6,0x3d}
+    };
+
+    auto install=[&] {
+        std::fill_n(bus.ram.data(),bus.ram.size(),0);
+        auto put=[&](unsigned address,const Bytes &bytes) {
+            std::copy(bytes.begin(),bytes.end(),bus.ram.data()+address);
+        };
+        auto dword=[&](unsigned address,uint32_t value) {
+            for (unsigned byte=0;byte<4;++byte) bus.ram[address+byte]=value>>(8*byte);
+        };
+        auto gate=[&](unsigned number,uint32_t target,uint8_t type) {
+            put(0x1000+8*number,{uint8_t(target),uint8_t(target>>8),8,0,0,type,0,0});
+        };
+        put(0xffff0,{0xea,0,0,0,0xf0});
+        put(bios,{0x0f,0x01,0x16,0,3,0x0f,0x01,0x1e,8,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+                  0x66,0xea,0,2,0,0,8,0});
+        put(0x300,{31,0,0,5,0,0,0,0,0xff,7,0,0x10,0,0});
+        // Flat ring-0 code and data, and a 32-bit TSS whose limit covers a
+        // bitmap for ports 0 to 7ffh and its closing byte.
+        put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0, 0x68,0x01,0,0x20,0,0x89,0,0});
+        dword(0x2004,top); dword(0x2008,0x10);
+        bus.ram[0x2066]=0x68;
+        bus.ram[0x2068+0x70/8]=1;
+        bus.ram[0x2168]=0xff;
+        gate(6,ud,0x8e); gate(8,irq,0x8e); gate(13,gp,0x8e); gate(14,pf,0x8e); gate(0x21,int21,0xee);
+        // The first megabyte maps to itself. The monitor's pages are
+        // supervisor pages, and the page at 30000h arrives on demand.
+        dword(0x9000,0xa007);
+        for (unsigned page=0;page<256;++page) dword(0xa000+4*page,page==0x30 ? 0 : (page<<12)|(page<16 ? 3u : 7u));
+        Bytes monitor={0xb8,0x10,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,    // data segments
+                       0xbc,0,0x80,0,0,                                   // MOV ESP,8000h
+                       0xb8,0x18,0,0,0,0x0f,0x00,0xd8,                    // LTR
+                       0xb8,0,0x90,0,0,0x0f,0x22,0xd8,                    // CR3
+                       0xb8,0x11,0,1,0xe0,0x0f,0x22,0xc0};                // paging and WP
+        // The V86 frame, from GS down to EIP.
+        for (uint32_t value:{0x6100u,0x6000u,0x4100u,0x4200u,0x5000u,0x1000u,entry_flags,code>>4,0u}) {
+            monitor.push_back(0x68);
+            for (unsigned byte=0;byte<4;++byte) monitor.push_back(uint8_t(value>>(8*byte)));
+        }
+        monitor.push_back(0xcf);
+        put(0x200,monitor);
+        put(int21,{0x43,0xcf});                                      // INC EBX; IRETD
+        put(gp,{0x83,0x44,0x24,4,3,0x83,0xc4,4,0xcf});               // step the saved EIP over the instruction
+        put(ud,{0x83,0x04,0x24,3,0xcf});
+        put(pf,{0x36,0xc7,0x05,0xc0,0xa0,0,0,7,0,3,0,0x83,0xc4,4,0xcf}); // map the page and retry
+        put(irq,{0x47,0xcf});                                        // INC EDI; IRETD
+        put(code,task);
+        bus.ram[0x44000]=0xcb;                                       // RETF
+    };
+    auto restart=[&] {
+        install();
+        ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
+        auto start=ref.get_state(); start.gpr[REG_EDX]=0x543; ref.set_state(start);
+        ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
+    };
+    auto finished=[&](const State &s) { return (s.eflags&vm) && s.eip==end_ip; };
+
+    // The program against the oracle alone: it must take exactly the events
+    // this case is written for before the RTL is compared with it.
+    restart();
+    std::vector<V86Event> taken;
+    for (unsigned steps=0;!finished(ref.get_state());++steps) {
+        check(steps<400,"the V86 program did not finish on the oracle");
+        const auto before=ref.get_state();
+        const auto step=ref.step();
+        check(!step.shutdown && !step.halted,"the V86 program shut the oracle down");
+        for (const auto &event:step.events) taken.push_back({event.kind,event.vector,event.error_code,before.eip});
+    }
+    if (taken!=expected) {
+        for (const auto &e:taken) std::fprintf(stderr,"oracle event kind=%u vector=%u error=%x eip=%x\n",
+                                               unsigned(e.kind),e.vector,e.error,e.eip);
+        throw std::runtime_error("the oracle's V86 events are not the ones this case expects");
+    }
+
+    restart();
+    Machine m(bus);
+    m.limit=400000;
+    Example inputs;
+    std::vector<V86Event> seen;
+    bool interrupted=false, raised=false;
+    for (;;) {
+        m.tick(inputs);
+        if (m.cpu.stopped) {
+            std::fprintf(stderr,"V86 scenario %u stopped CS=%04x PC=%08x reason=%u after %zu events\n",
+                         scenario,m.cpu.cs,m.cpu.pc,unsigned(m.cpu.stop_reason),seen.size());
+            throw std::runtime_error("the V86 fixture stopped the CPU");
+        }
+        const auto before=ref.get_state();
+        const bool from_task=before.eflags&vm;
+        // The RTL takes a fault or an interrupt without retiring; it shows
+        // as the handler's first instruction while the oracle is in the task.
+        const bool fault=from_task && m.cpu.cs==8 && (m.cpu.pc==gp || m.cpu.pc==ud || m.cpu.pc==pf);
+        const bool external=from_task && m.cpu.cs==8 && m.cpu.pc==irq;
+        if (!trapping && !raised && from_task && before.eip==5) { m.cpu.manual_intr=1; raised=true; }
+        if (!m.cpu.retire_count && !fault && !external) continue;
+        // The fast engine retires the monitor's flat 32-bit code two at a time.
+        const unsigned retiring=fault || external ? 1 : unsigned(m.cpu.retire_count);
+        if (external) ref.set_intr(true);
+        StepResult step;
+        for (unsigned n=0;n<retiring;++n) {
+            const auto origin=ref.get_state();
+            step=ref.step();
+            if (fault || external) break;
+            if (!step.retired)
+                std::fprintf(stderr,"V86 scenario %u at %04x:%08x: RTL retired %u at CS=%04x PC=%08x, Pentium took %zu events without retiring\n",
+                             scenario,origin.seg[SEG_CS].selector,origin.eip,retiring,m.cpu.cs,m.cpu.pc,step.events.size());
+            check(step.retired,"V86 retirement differs from Pentium");
+            for (const auto &event:step.events) seen.push_back({event.kind,event.vector,event.error_code,origin.eip});
+        }
+        if (external) ref.set_intr(false);
+        const auto after=ref.get_state();
+        if (fault || external) {
+            check(!step.retired && !m.cpu.retire_count && step.events.size()==1,"a V86 event retired an instruction");
+            const auto &event=step.events[0];
+            if (external) {
+                check(event.kind==EventKind::ExternalInterrupt && !interrupted,"V86 hardware interrupt differs from Pentium");
+                interrupted=true;
+            } else {
+                check(event.kind==EventKind::Exception,"V86 fault differs from Pentium");
+                seen.push_back({event.kind,event.vector,event.error_code,before.eip});
+            }
+        }
+        try { m.state(after); }
+        catch (...) {
+            std::fprintf(stderr,"V86 scenario %u after %04x:%08x: RTL CS=%04x PC=%08x EFLAGS=%08x, Pentium CS=%04x EIP=%08x EFLAGS=%08x\n",
+                         scenario,before.seg[SEG_CS].selector,before.eip,m.cpu.cs,m.cpu.pc,m.cpu.eflags,
+                         after.seg[SEG_CS].selector,after.eip,after.eflags);
+            throw;
+        }
+        if (from_task && !(after.eflags&vm)) {
+            // Entry to the monitor: the ring-0 stack from the TSS, holding the
+            // task's four data segments above its SS:ESP, EFLAGS, CS and EIP.
+            const uint32_t sp=after.gpr[REG_ESP];
+            check(after.seg[SEG_SS].selector==0x10 && sp>=top-40 && sp<top,"V86 exit did not take the TSS stack");
+            for (uint32_t a=sp;a<top;++a) if (bus.ram[a]!=m.mem.ram[a]) {
+                std::fprintf(stderr,"V86 frame[%05x] %02x (RTL) != %02x (Pentium), vector at %08x\n",
+                             a,m.mem.ram[a],bus.ram[a],after.eip);
+                throw std::runtime_error("the V86 frame on the ring-0 stack differs from Pentium");
+            }
+        }
+        if (finished(after)) break;
+    }
+    check(seen==expected && interrupted==!trapping,"the RTL's V86 events differ from the oracle's");
+    m.memory_matches(__func__,bus.ram.data(),Example{});   // what the program left in memory, before and after a flush
+}
+
+void v86_suite(Oracle &ref,Memory &bus) {
+    unsigned cases=0;
+    for (unsigned scenario:{0u,1u}) {
+        try { v86_monitor(ref,bus,scenario); }
+        catch (...) { std::fprintf(stderr,"V86 monitor scenario %u\n",scenario); throw; }
+        ++cases;
+    }
+    std::printf("{\"v86_monitor\":%u}\n",cases);
+}
