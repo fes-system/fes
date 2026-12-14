@@ -188,7 +188,11 @@ package pcp5_scalar_decode;
             8'h8e: begin h.read_a=h.rm; h.read_b=ea_reg; end
             8'hff: h.read_b=ea_reg;
             8'hec,8'hed,8'hee,8'hef: h.read_b=2;
-            8'h0f: begin h.read_a=h.bytes[18:16]; if (h.double_shift) h.read_b=h.bytes[21:19]; end
+            8'h0f: begin
+                // BSWAP names its register in the opcode.
+                h.read_a=h.mr[7:3]==5'b11001 ? h.mr[2:0] : h.bytes[18:16];
+                if (h.double_shift) h.read_b=h.bytes[21:19];
+            end
             8'hf3: begin h.read_a=1; h.read_b=7; end
             8'h9c,8'h9d,8'he8,8'hc2,8'hc3,8'hcd,8'hcf,8'h60,8'h61,8'h9a,8'hca,8'hcb: h.read_a=4;
             default: ;
@@ -825,7 +829,7 @@ module pcp5_boot16 (
     endfunction
     // Real-mode code with an address-size override uses the staged 32-bit EA.
     wire checked_alu=memory_alu && (pm || address_prefix);
-    wire protected_stack_mem32=pm && code32 && wide && !address_prefix && ss_valid && ss_ar[14] && memory_stack;
+    wire protected_stack_mem32=pm && code32 && ss_valid && ss_ar[14] && memory_stack;
     wire protected_near=pm && code32 && near_branch;
     wire protected_divisor=pm && code32 && divide && mr[7:6]!=3;
     wire protected_far_immediate_call=pm && op==8'h9a;
@@ -873,9 +877,10 @@ module pcp5_boot16 (
     wire string_destination=phase==MOVS_WRITE || phase==STRING_READ_DST;
     wire [31:0] string_next=eflags[10] ? data_b-{16'd0,string_step} : data_b+{16'd0,string_step};
     wire [31:0] next_index=string_addr32 ? string_next : {data_b[31:16],string_next[15:0]};
-    logic div_signed;
+    logic div_signed, adjust_divide;
     wire [1:0] div_width=mem_alu_byte ? 0 : mem_alu_wide ? 2 : 1;
-    wire [63:0] div_dividend=mem_alu_byte ? {48'd0,data_a[15:0]} : mem_alu_wide ?
+    // AAM divides AL alone, and leaves the quotient in AH.
+    wire [63:0] div_dividend=adjust_divide ? {56'd0,data_a[7:0]} : mem_alu_byte ? {48'd0,data_a[15:0]} : mem_alu_wide ?
                                {data_b,data_a} : {32'd0,data_b[15:0],data_a[15:0]};
     wire div_done, div_fault;
     wire [31:0] div_quotient, div_remainder;
@@ -1014,7 +1019,7 @@ module pcp5_boot16 (
     // Privileged instructions fault before register or memory side effects.
     wire user_privileged=cr0[0] && current_cpl!=0 && (vm ? v86_sensitive || v86_privileged :
          (table_load || (current_cpl==3 && (op==8'hf4 || ((op==8'hfa || op==8'hfb) && !direct_io_privilege) ||
-          (op==8'h0f && (mr==8'h06 ||
+          (op==8'h0f && (mr==8'h06 || mr==8'h08 || mr==8'h09 ||
            ((mr[7:2]==6'h08) && after_mr[7:6]==3 && (mr[0] || (after_mr[5:3] inside {3'd0,3'd2,3'd3,3'd4}))) ||
            (mr==8'h00 && (after_mr[5:3] inside {3'd2,3'd3}) && after_mr[7:6]==3)))))));
     assign io_port=string_port ? data_a[15:0] : op[3] ? data_b[15:0] : {8'd0,mr};
@@ -1263,7 +1268,17 @@ module pcp5_boot16 (
                 stack_bus_offset=stack_offset(stack_pop ? data_b : write_data);
                 mem_addr=ss_base+stack_bus_offset;
             end else case (op)
-                8'hd5: length=length+1; // AAD with its immediate radix.
+                8'hd4,8'hd5: length=length+1; // AAM and AAD with their immediate radix.
+                8'hd6: begin reg_we=1; write_data={data_a[31:8],{8{eflags[0]}}}; end // SALC
+                8'h37,8'h3f: begin // AAA / AAS
+                    reg_we=1; flag_we=1;
+                    flags[4]=data_a[3:0]>9 || eflags[4]; flags[0]=flags[4];
+                    write_data=data_a;
+                    if (flags[4]) write_data[15:0]=op[3] ? data_a[15:0]-16'h0106 : data_a[15:0]+16'h0106;
+                    write_data[7:4]=0;
+                    // The reference convention for the undefined flags.
+                    flags[11]=0; flags[7]=0; flags[6]=write_data[3:0]==0; flags[2]=~^write_data[3:0];
+                end
                 8'hd7: ; // XLAT computes the table offset before the read.
                 8'h27,8'h2f: begin // DAA / DAS
                     reg_we=1; flag_we=1;
@@ -1436,9 +1451,13 @@ module pcp5_boot16 (
                     if (double_shift) begin
                         length=length+5'(!mr[0]);
                         if (!mr[0] && bytes[28:24]==0 && eflags[16]) begin flag_we=1; flags[16]=0; end
-                    end else if (mr==8'h06) begin
+                    end else if (mr==8'h06 || mr==8'h08 || mr==8'h09) begin
+                        // CLTS, and INVD and WBINVD: the cache holds nothing the DDR lacks for long.
                         length=length-1'b1;
                         supported=current_cpl==0 && !eflags[17];
+                    end else if (mr[7:3]==5'b11001) begin // BSWAP
+                        length=length-1'b1; reg_we=1; write_reg=reg_a;
+                        write_data=wide ? {data_a[7:0],data_a[15:8],data_a[23:16],data_a[31:24]} : {data_a[31:16],16'd0};
                     end else if (mr[7:4]==8) begin
                         length=length+(wide ? 3 : 1);
                     end else if ((mr==8'h20 || mr==8'h22) && bytes[23:22]==3) begin
@@ -1587,6 +1606,11 @@ module pcp5_boot16 (
                 reg_we=1; write_reg=0;
                 write_data=mem_alu_byte ? {data_a[31:16],div_remainder[7:0],div_quotient[7:0]} :
                                           merge(data_a,div_quotient,0,0,mem_alu_wide);
+                if (adjust_divide) begin
+                    write_data={data_a[31:16],div_quotient[7:0],div_remainder[7:0]};
+                    flag_we=1; flags[7]=div_remainder[7]; flags[6]=div_remainder[7:0]==0; flags[2]=~^div_remainder[7:0];
+                    flags[11]=0; flags[4]=0; flags[0]=0;
+                end
             end
         end
         DOUBLE_COUNT: if (data_a[4:0]==0 && eflags[16]) begin flag_we=1; flags[16]=0; end
@@ -2134,6 +2158,9 @@ module pcp5_boot16 (
                         rotate_carry<=eflags[0]; rotate_memory<=0;
                         mem_alu_dest<=rm; mem_alu_op<=field; mem_alu_byte<=byte_mode; mem_alu_wide<=wide;
                         pending_ip<=n_ip; phase<=ROTATE_STEP;
+                    end else if (op==8'hd4) begin
+                        saved<={24'd0,mr}; mem_alu_byte<=1; mem_alu_wide<=0; div_signed<=0; adjust_divide<=1;
+                        pending_ip<=n_ip; phase<=DIV_START;
                     end else if (aad) begin
                         mul_lo<={24'd0,data_a[15:8]}; mul_term<={24'd0,mr}; mul_adjust<=1;
                         pending_ip<=n_ip; phase<=MUL_STEP;
@@ -2250,7 +2277,7 @@ module pcp5_boot16 (
                         end else if (ext_move || bit_scan) begin
                             pref32<=wide; signed_extend<=mr[3]; phase<=ALU_EA;
                         end else if (divide) begin
-                            div_signed<=field[0];
+                            div_signed<=field[0]; adjust_divide<=0;
                             if (mr[7:6]==3) begin
                                 saved<=source(data_a,byte_mode,rm[2],wide); phase<=DIV_START;
                             end else phase<=DIV_EA;
