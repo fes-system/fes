@@ -42,9 +42,9 @@ reach the component on its SDRAM conduit.
 | --- | --- |
 | GLaBIOS's 64 KiB window and the CGA font in the bitstream; `pcxt_boot` copies the window into SDRAM at F0000 once after a cold start | Both uploaded at launch through [`fes.fabric.firmware-upload`](../../../../mister-packages/docs/firmware-upload.md) as one 73,728-byte image: the 64 KiB system ROM window, the 4 KiB CGA font, and the 4 KiB MDA font. `fes_pcxt_firmware` drives the same `pcxt_system` firmware port `pcxt_boot` drives, byte by byte, and fills writable copies of both fonts |
 | MiSTer addon SDRAM, masks shared with A11/A12, Cyclone V DDR clock cell, `altiobuf` pads | Board SDRAM rank 0 with its own mask pins; the second chip stays deselected. `../atari-st/derive.py` swaps the forwarded-clock cell for the inverted clock; the board top owns the DQ tri-state |
-| `coleco_video_dpram` as a Cyclone V `altsyncram` under the `QUARTUS` macro | `derive.py` keeps its inferred memory, in M20K: the same ports and one-clock reads |
-| HPS GP registers, `fes_computer_mailbox_pcxt` | The atomic computer transport, `fes_gp_crossing`, and the same mailbox profile with the session display and the shell's gamepad ports (the XT reads none) |
-| 720p word straight to HDMI | The direct video part's word into the session display |
+| `coleco_video_dpram` as a Cyclone V `altsyncram` under the `QUARTUS` macro | Removed from the DE25 build (`derive.strip_unused_video` drops `pcxt_video_output` inside derived `pcxt_system_de25.sv`) in favor of `fes_de25_raw_capture_dyn` in HPS DDR |
+| HPS GP registers, `fes_computer_mailbox_pcxt` | The atomic computer transport, `fes_gp_crossing`, and the same mailbox profile with the session display, HPS DDR capture window (`fes.fabric.de25-hps-window` 1.0 + `fes.capture.de25-native` 1.0), and the shell's gamepad ports (the XT reads none) |
+| 720p word straight to HDMI | Raw 100 MHz CGA (`640x200`), MDA (`720x350`), and Hercules (`720x348`) frames captured via `fes_de25_raw_capture_dyn` into HPS DDR as `FVI1` (`INDEX8` + IBM RGBI / Mono palette) for Cortex-A76 CPU-HDMI scaling beside `fes_de25_min_scanout` (`fes_de25_min_session_display`) |
 
 Conventional RAM, the firmware window and the floppy keep their DE10
 halfword offsets: the 1 MiB guest map from 0 and the 360 KiB image at
@@ -57,9 +57,10 @@ after each cold reset, so a pair at byte 0 after an earlier image's bytes
 restarts the machine's memory (SDRAM initialization, the BIOS warm-boot word
 and the floppy) before it is stored.
 
-`pcxt-clocks.sdc` names every path between the machine, pixel and audio
-clocks: the video mailbox's two toggles and its hold level, and the published
-bank it holds. The SDRAM pins are constrained against the ISSI IS42/45VM16320G
+`pcxt-clocks.sdc` names every path between the peripheral, machine, pixel
+and audio clocks via `clocks_min.sdc`, the `fes_de25_hps_window_control`
+handshakes/bundles, GP/display/CPU-HDMI crossings, and the coherent PCM
+serializer crossings (`signoff_bases.py`). The SDRAM pins are constrained against the ISSI IS42/45VM16320G
 data sheet at CAS latency 3. The capture registers are checked at the second
 capture edge after the chip launches a word, the edge the DE10 controller's
 read window takes: setup against that word and hold against the next chip

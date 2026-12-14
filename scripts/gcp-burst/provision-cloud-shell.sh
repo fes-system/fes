@@ -215,8 +215,39 @@ AccuracySec=15s
 WantedBy=timers.target
 TMR_EOF
 
+cat > /etc/systemd/system/fes-quartus-prune.service <<'PRUNE_SVC'
+[Unit]
+Description=Prune completed Quartus runs and aged ad-hoc build directories
+
+[Service]
+Type=oneshot
+Nice=19
+TimeoutStartSec=30min
+ExecStart=/usr/bin/python3 /usr/local/lib/fes/misteross/scripts/quartus_jobs.py prune --slim
+PRUNE_SVC
+
+cat > /etc/systemd/system/fes-quartus-prune.timer <<'PRUNE_TMR'
+[Unit]
+Description=Hourly Quartus prune on the burst host
+
+[Timer]
+OnBootSec=2min
+OnCalendar=hourly
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
+PRUNE_TMR
+
 systemctl daemon-reload
 systemctl enable --now fes-idle-poweroff.timer
+# The timer stays off until the installer has copied quartus_jobs.py and
+# written the User= drop-in. A boot before that must not fail the unit.
+if [ -f /usr/local/lib/fes/misteross/scripts/quartus_jobs.py ] \
+    && [ -f /etc/systemd/system/fes-quartus-prune.service.d/user.conf ]; then
+  systemctl enable --now fes-quartus-prune.timer
+fi
 
 if [ ! -f /var/lib/fes-burst-bootstrap.done ]; then
   apt-get update

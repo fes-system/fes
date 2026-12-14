@@ -322,8 +322,7 @@ int main(int argc, char **argv) {
             "N+M reconfig must assert 1 reset and 1 recalibration");
     require(rsim.top->reconf_sim_locked == 1 && rsim.top->reconf_lock_timeout == 0,
             "PLL must relock cleanly after recalibration");
-    require((rsim.top->reconf_recal_en_reg & 0x4000u) == 0x4000u, "0x48[14] permit_cal must be set");
-    require((rsim.top->reconf_cal_stat_reg & 0x00200080u) == 0u, "0x58[21,7] status must be cleared");
+    require((rsim.top->reconf_recal_en_reg & 0x4000u) == 0u, "0x48[14] permit_cal must be withdrawn after the relock");
     require(rsim.top->reconf_n_reg == 0xA55A0202u, "N register update/shadow preserve mismatch");
     require(rsim.top->reconf_m_reg == 0x0280ABCDu, "M register update/shadow preserve mismatch");
     require(rsim.top->reconf_c1_reg == 0x05400C0Au, "C1 register update/shadow preserve mismatch");

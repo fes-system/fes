@@ -17,6 +17,8 @@ CORE_ID = "fes.pcxt-dos"
 COMPONENT = "fes_de25_pcxt_standard"
 SDC = BOARD + "pcxt/pcxt-clocks.sdc"
 MODELS = {"xt": None}
+WINDOW = True
+MINIMAL_SCANOUT = True
 # The exact image the upload endpoint takes: the 64 KiB system ROM window
 # (F0000-FFFFF), the 4 KiB CGA font, and the 4 KiB MDA font.
 FIRMWARE_BYTES = {"xt": 73728}
@@ -43,31 +45,21 @@ PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose 
 // phases, as the DE10 PC/XT board makes them, and /122 for the audio master
 // clock (12.295082 MHz, +564 ppm, unrelated to the machine as on the DE10).
 """
-# pcxt_video's mailbox synchronizers carry only async_reg in the DE10 RTL.
-# Name them synchronizers on the board, as the board's own chains name
-# themselves, so Quartus Pro's design assistant sees each chain; pcxt-clocks.sdc
-# names the launch into each first stage. The pixel side's copy of the bank
-# code is a load on the synchronized toggle, not a synchronizer: its source is
-# held from the toggle until the acknowledgement returns. Quartus otherwise
-# takes it as one (CDC-50102); pcxt-clocks.sdc bounds it as a held bundle.
-# Synthesis choices in unchanged DE10 sources that the signoff lint refuses:
-# the machine reset register (core|system|machine_reset) fans out across the
-# whole PC/XT motherboard with Hercules enabled (>5400 endpoints), tripping
-# Design Assistant TMC-20602 unless duplicated with MAX_FANOUT 256; and the
-# 8088 bus unit leaves 248 registers out of its reset branch, so synthesis
-# made the same reset net their clock enable, which the signoff lint refuses
-# (LNT-30010). As for the DE25 C64's SID, the bus unit's holds are built in
-# logic instead.
-ASSIGNMENTS = tuple(("SYNCHRONIZER_IDENTIFICATION", "FORCED_IF_ASYNCHRONOUS", "core|video|adapter|" + name)
-                    for name in ("ack_meta", "ack_sync", "sent_meta", "sent_sync", "hold_meta", "hold_sync")) + (
+# Synthesis choices in unchanged DE10/shared sources that the signoff lint
+# refuses: the machine reset register (core|system|machine_reset) fans out across
+# the whole PC/XT motherboard with Hercules enabled (>5400 endpoints), tripping
+# Design Assistant TMC-20602 unless duplicated with MAX_FANOUT 256; the 8088 bus
+# unit leaves 248 registers out of its reset branch and sdram_addon_port leaves
+# sdram_a_r[10] out of its synchronous reset branch, so synthesis makes the
+# reset net their clock enable alongside synchronous clears (LNT-30010). Force
+# normal LUT gating on both so DE10/shared sources stay untouched.
+ASSIGNMENTS = (
     ("MAX_FANOUT", "256", "core|system|machine_reset"),
-    ("SYNCHRONIZER_IDENTIFICATION", "OFF", "core|video|adapter|pixel_code[*]"),
-    ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "core|system|machine|cpu|cpu|u_biu_core"),)
-# Qsys writes the peripheral subsystem for the component. Reviewed against
-# the Atari ST's (a08edf0b...): the SDRAM conduit's three clock inputs are
-# exported beside its pins; nothing else differs.
-PARENT_SHA256 = "b9565f14391f812239e70a07163c4aa887e2db06573e3adacf942b82d9c9039e"
-# PC/XT machine sources compiled as they are on the DE10.
+    ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "core|system|machine|cpu|cpu|u_biu_core"),
+    ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "core|system|storage|controller|sdram_a_r[10]"),
+)
+# PC/XT machine sources compiled as they are on the DE10 (less pcxt_system.sv,
+# whose unused direct-video output is stripped in derive.strip_unused_video).
 MACHINE_FILES = (
     "rtl/pcxt_isa_bridge.sv", "rtl/pcxt_isa_boundary.sv", "rtl/pcxt_isa_endpoint.sv",
     "expansions/pcxt_isa_probe.sv", "expansions/pcxt_6845.sv", "expansions/pcxt_display_card.sv",
@@ -78,8 +70,8 @@ MACHINE_FILES = (
     "rtl/pcxt_logic_operand1_mux.sv", "vendor/mcl86/mcl86_adder.sv", "vendor/mcl86/mcl86_eu_core.sv",
     "vendor/mcl86/mcl86_biu_max.sv", "vendor/mcl86/mcl86_ucode.sv", "vendor/mcl86/i8088.sv",
     "rtl/pcxt_cpu_bus.sv", "rtl/pcxt_cpu.sv", "rtl/pcxt_memory.sv",
-    "rtl/pcxt_video_output.sv", "rtl/pcxt_machine.sv", "rtl/pcxt_machine_settings.sv", "rtl/pcxt_disk_loader.sv",
-    "rtl/pcxt_sector_writer.sv", "rtl/pcxt_media_arbiter.sv", "rtl/pcxt_system.sv",
+    "rtl/pcxt_machine.sv", "rtl/pcxt_machine_settings.sv", "rtl/pcxt_disk_loader.sv",
+    "rtl/pcxt_sector_writer.sv", "rtl/pcxt_media_arbiter.sv",
     "rtl/pcxt_media_writer.sv", "rtl/pcxt_media.sv", "rtl/pcxt_boot_media_gate.sv",
     "rtl/pcxt_hid_keyboard.sv", "rtl/pcxt_xt_keyboard_bat.sv")
 COMMON_FILES = (
@@ -87,22 +79,26 @@ COMMON_FILES = (
     "vendor/kf8259/KF8259_Control_Logic.sv", "vendor/kf8259/KF8259_In_Service.sv",
     "vendor/kf8259/KF8259_Interrupt_Request.sv", "vendor/kf8259/KF8259_Priority_Resolver.sv",
     "vendor/kf8253/KF8253.sv", "vendor/kf8253/KF8253_Control_Logic.sv", "vendor/kf8253/KF8253_Counter.sv",
-    "rtl/fes_dma8237.sv", "rtl/fes_video_part_direct.v")
+    "rtl/fes_dma8237.sv")
 UCODE = CORE + "vendor/mcl86/mcl86_ucode.mem"
 # The vendored chips' own headers, included by name beside their sources.
 HEADERS = (CORE + "vendor/kf8255/KF8255_Definitions.svh", COMMON + "vendor/kf8253/KF8253_Definitions.svh",
            COMMON + "vendor/kf8259/KF8259_Common_Package.svh")
 SHARED_FILES = ("fes_pcxt_core.v", "fes_pcxt_firmware.v")
+WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v")
 LOCAL_FILES = ("fes_de25_pcxt_standard.v", "fes_de25_pcxt_standard_hw.tcl", "pcxt-clocks.sdc",
-               "machine_pll.ip", "derive.py", "build.py")
+               "signoff_bases.py", "machine_pll.ip", "derive.py", "build.py")
 SOURCES = ({BOARD + "pcxt/" + name for name in LOCAL_FILES} |
-           {BOARD + "shared-rtl/" + name for name in SHARED_FILES} |
-           {CORE + name for name in MACHINE_FILES} | {COMMON + name for name in COMMON_FILES} |
-           set(HEADERS) | {UCODE, CORE + "rtl/pcxt_video.sv", CORE + "rtl/pcxt_video_dynamic.sv",
+           {BOARD + "shared-rtl/" + name for name in SHARED_FILES + WINDOW_SHARED_FILES} |
+           {CORE + name for name in MACHINE_FILES + ("rtl/pcxt_system.sv",)} |
+           {COMMON + name for name in COMMON_FILES} |
+           set(HEADERS) | {UCODE,
             COMMON + "generated/fes_pcxt_isa.vh",
-            COMMON + "generated/fes_video_part.vh", COMMON + "rtl/coleco_video_dpram.v",
             RAMTEST + "sdram_addon_port.v", RAMTEST + "sdram_cas3_capture.v",
-            BOARD + "atari-st/derive.py"})
+            BOARD + "atari-st/derive.py",
+            BOARD + "pc386/fes_de25_hps_window_control.v",
+            BOARD + "pc386/generated/fes_de25_hps_window.vh",
+            COMMON + "rtl/fes_hps_ddr_guard.v"})
 
 
 def load(path, name):
@@ -122,8 +118,11 @@ def component_files(sources):
     files, derived = {}, {}
     for name in ("fes_de25_pcxt_standard.v", "fes_de25_pcxt_standard_hw.tcl"):
         files[name] = sources[BOARD + "pcxt/" + name]
-    for name in SHARED_FILES:
+    for name in SHARED_FILES + WINDOW_SHARED_FILES:
         files[name] = sources[BOARD + "shared-rtl/" + name]
+    files["fes_de25_hps_window_control.v"] = sources[BOARD + "pc386/fes_de25_hps_window_control.v"]
+    files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
+    files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "pc386/generated/fes_de25_hps_window.vh"]
     for name in MACHINE_FILES:
         files[Path(name).name] = sources[CORE + name]
     for name in COMMON_FILES:
@@ -131,15 +130,10 @@ def component_files(sources):
     files["sdram_cas3_capture.v"] = sources[RAMTEST + "sdram_cas3_capture.v"]
     for path in HEADERS:
         files[Path(path).name] = sources[path]
-    for name in ("fes_pcxt_isa.vh", "fes_video_part.vh"):
-        files["generated/" + name] = sources[COMMON + "generated/" + name]
+    files["generated/fes_pcxt_isa.vh"] = sources[COMMON + "generated/fes_pcxt_isa.vh"]
     files.update(derive.control_rom(sources[UCODE]))
-    files["pcxt_video_de25.sv"], derived["pcxt_video_de25.sv"] = derive.retarget_video(
-        sources[CORE + "rtl/pcxt_video.sv"])
-    files["pcxt_video_dynamic_de25.sv"], derived["pcxt_video_dynamic_de25.sv"] = derive.retarget_video_dynamic(
-        sources[CORE + "rtl/pcxt_video_dynamic.sv"])
-    files["coleco_video_dpram_de25.v"], derived["coleco_video_dpram_de25.v"] = derive.retarget_video_ram(
-        sources[COMMON + "rtl/coleco_video_dpram.v"])
+    files["pcxt_system_de25.sv"], derived["pcxt_system_de25.sv"] = derive.strip_unused_video(
+        sources[CORE + "rtl/pcxt_system.sv"])
     files["sdram_addon_port_de25.v"], derived["sdram_addon_port_de25.v"] = st.retarget_sdram(
         sources[RAMTEST + "sdram_addon_port.v"])
     files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = st.transport(
