@@ -98,6 +98,14 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
             self.assertEqual(sha256((stock / name).read_bytes()).hexdigest(), city.SYSTEM_SHA256)
             self.assertEqual(sha256((direct / name).read_bytes()).hexdigest(), city.HPS_ONLY_SYSTEM_SHA256)
             self.assertEqual(signoff.HPS_ONLY_LOADER_WRAPPERS["dreamcast/" + name], city.HPS_ONLY_SYSTEM_SHA256)
+            traced = Path(temp, "traced")
+            traced.mkdir()
+            build.prepare_system(traced, build.GDROM_RTC, **WET_SYSTEM, jtag_loader=False, marvel_trace=True)
+            self.assertEqual(sha256((traced / name).read_bytes()).hexdigest(), city.MVC2_SYSTEM_VARIANTS[-1][1])
+            self.assertEqual(sha256((build.HERE / "build.py").read_bytes()).hexdigest(),
+                             city.MVC2_SCOPED_WRAPPER_SOURCES[city.BOARD + "build.py"])
+            self.assertNotIn(b"polygon_read", (direct / name).read_bytes())
+            self.assertIn(b"polygon_read", (traced / name).read_bytes())
             text = (direct / name).read_text()
             for line in ("    assign boot_host_address = hps_boot_addr;\n",
                          "    assign boot_host_writedata = hps_boot_data;\n",

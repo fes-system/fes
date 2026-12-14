@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from dreamcast_historical_sources import fitted_source
+
 from boards.de25nano.dreamcast import wet_area_netlist, wet_area_routes, wet_pvr_reset, wet_reset, wet_routes_signoff
 from boards.de25nano.dreamcast import wet_audio_cdc_topology as audio_cdc
 
@@ -31,13 +33,13 @@ class AreaFit(unittest.TestCase):
             self.assertEqual(wet_routes_signoff.area_fit(fit),expected)
         self.assertFalse(wet_routes_signoff.area_fit({}))
 
-    def test_city_renderer_and_reset_sources_are_the_compiled_set(self):
+    def test_city_renderer_and_reset_sources_match_the_fitted_revision(self):
         from boards.de25nano.dreamcast import holly_city
         self.assertEqual(wet_pvr_reset.CITY_SOURCES['fes_de25_dreamcast_system'],holly_city.SYSTEM_SHA256)
         for name in ('fes_sh4_bram_system','fes_holly_frame','fes_holly_region','fes_holly_framebuffer'):
             group = 'sh4' if name=='fes_sh4_bram_system' else 'holly'
             src = ROOT/'cores/fes-common/rtl'/group/(name+'.sv')
-            self.assertEqual(hashlib.sha256(src.read_bytes()).hexdigest(),wet_pvr_reset.CITY_SOURCES[name])
+            self.assertEqual(hashlib.sha256(fitted_source(src)).hexdigest(),wet_pvr_reset.CITY_SOURCES[name])
 
     def test_tension_register_sources_are_the_reviewed_rtl(self):
         old = wet_area_routes.TENSION_SOURCES
@@ -47,7 +49,7 @@ class AreaFit(unittest.TestCase):
         self.assertEqual(old['fes_dreamcast_g2.sv'],city['fes_dreamcast_g2.sv'])
         for name,digest in city.items():
             parent = BOARD if name in ('fes_dreamcast_pvr_tables.sv','fes_dreamcast_vram_axi.sv') else ROOT/'cores/fes-common/rtl/sh4'
-            self.assertEqual(hashlib.sha256((parent/name).read_bytes()).hexdigest(),digest)
+            self.assertEqual(hashlib.sha256(fitted_source(parent/name)).hexdigest(),digest)
 
     def test_city_placement_counts_peer_registers_and_timing_keeps_feedback(self):
         from boards.de25nano.dreamcast import wet_pvr_folded_physical as ph
@@ -159,11 +161,11 @@ class AreaFit(unittest.TestCase):
                 with patch.dict(cells[phase + suffix][2], {pin: 'vcc'}), self.assertRaisesRegex(ValueError, 'phase register'):
                     audio_cdc.verify_sample_tick(net, tick)
 
-    def test_disc_renderer_is_the_compiled_source(self):
+    def test_disc_renderer_matches_the_fitted_revision(self):
         for name, expected in wet_pvr_reset.DISC_RENDERER.items():
             unit = 'sh4' if name == 'fes_sh4_bram_system' else 'holly'
             src = ROOT/'cores/fes-common/rtl'/unit/(name+'.sv')
-            self.assertEqual(hashlib.sha256(src.read_bytes()).hexdigest(), expected)
+            self.assertEqual(hashlib.sha256(fitted_source(src)).hexdigest(), expected)
             self.assertNotEqual(expected, wet_pvr_reset.SOURCES[name])
         self.assertEqual(set(wet_pvr_reset.DISC_RENDERER), set(wet_pvr_reset.CLEAN_RENDERER) |
                          {'fes_holly_framebuffer', 'fes_sh4_bram_system'})

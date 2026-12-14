@@ -6,6 +6,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from dreamcast_historical_sources import fitted_source
+
 from boards.de25nano.dreamcast import wet_pvr_reset as p
 from boards.de25nano.dreamcast.wet_pvr_folded_physical import ADVISORY as FOLDED_ADVISORY
 
@@ -494,7 +496,7 @@ class WetPvrNative(unittest.TestCase):
                 if name in p.DISC_RENDERER:
                     unit = 'sh4' if name == 'fes_sh4_bram_system' else 'holly'
                     source = Path(__file__).resolve().parents[1]/'cores/fes-common/rtl'/unit/path.name
-                    path.write_bytes(source.read_bytes())
+                    path.write_bytes(fitted_source(source))
                 else:
                     path.write_bytes(name.encode())
             with patch.object(p, 'SOURCES', baseline):

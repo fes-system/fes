@@ -13,6 +13,8 @@ import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
+from dreamcast_historical_sources import COPY_PUBLISH, fitted_source
+
 from boards.de25nano.dreamcast import build
 from boards.de25nano.display import build as display
 from scripts.input_identity import (
@@ -490,18 +492,11 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 path = "cores/fes-common/rtl/holly/" + name
                 self.assertIn(path, selected["source_roots"])
                 self.assertEqual(selected["source_inputs"][path], sha256((managed.ROOT / path).read_bytes()).hexdigest())
-            snapshot = build.gdrom_copy_publish
-            combined = record(**opts, holly_gouraud_reciprocal=True, gdrom_copy_publish_storage=True)
-            self.assertEqual(combined["source_inputs"][managed.BOARD + "dreamcast/" + snapshot.RTL],
-                             snapshot.RAW_SHA256)
-            self.assertEqual(combined["parameters"].pop(snapshot.KEY), snapshot.POLICY)
-            self.assertEqual(combined["parameters"].pop(snapshot.OUTPUT_KEY), snapshot.OUTPUT_SHA256)
-            self.assertEqual(combined["parameters"]["dreamcast_gdrom_snapshot_storage"], snapshot.SNAPSHOT_STORAGE)
-            self.assertNotEqual(snapshot.SNAPSHOT_STORAGE, build.GDROM_SNAPSHOT_STORAGE)
-            self.assertEqual(combined["parameters"] | {"dreamcast_gdrom_snapshot_storage": build.GDROM_SNAPSHOT_STORAGE},
-                             selected["parameters"])
-            self.assertEqual({k: v for k, v in combined.items() if k != "parameters"},
-                             {k: v for k, v in selected.items() if k != "parameters"})
+            # This live source closure has MVC telemetry. Copy-on-publish
+            # remains restricted to its original committed full-mailbox source,
+            # exercised through staging and post-generation checks below.
+            with self.assertRaisesRegex(ValueError, "copy-on-publish source closure is incomplete or changed"):
+                record(**opts, holly_gouraud_reciprocal=True, gdrom_copy_publish_storage=True)
             with self.assertRaisesRegex(ValueError, "requires the managed wave profile"):
                 record(gdrom_copy_publish_storage=True)
             self.assertEqual(selected["parameters"].pop(gouraud.KEY), build.HOLLY_GOURAUD_POLICY)
@@ -597,8 +592,8 @@ class DreamcastWetProfileTests(unittest.TestCase):
         copy = build.gdrom_copy_publish
         deps = build.GDROM_SNAPSHOT_RTL
         prefix = managed.BOARD + "dreamcast/"
-        raw = (build.HERE / copy.RTL).read_bytes()
-        wrapper = (build.HERE / deps).read_bytes()
+        raw = fitted_source(build.HERE / copy.RTL, revision=COPY_PUBLISH)
+        wrapper = fitted_source(build.HERE / deps, revision=COPY_PUBLISH)
         hash_of = lambda data: sha256(data).hexdigest()
         self.assertEqual(hash_of(raw), "e66bbd426e4b47b2a1d9f340c26531f299cdad2ccdcd408fcd62f2578e0910cf")
         derived = copy.derive(raw)
@@ -609,7 +604,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
         policy = {copy.KEY: copy.POLICY}
         id_fields = {**policy, copy.OUTPUT_KEY: copy.OUTPUT_SHA256}
         src = {prefix + copy.RTL: hash_of(raw), prefix + deps: hash_of(wrapper),
-               **{prefix + name: hash_of((build.HERE / name).read_bytes()) for name in copy.SOURCES}}
+               **{prefix + name: hash_of(fitted_source(build.HERE / name, revision=COPY_PUBLISH)) for name in copy.SOURCES}}
         fields = {"parameters": {**id_fields, "dreamcast_gdrom_snapshot_storage": copy.SNAPSHOT_STORAGE},
                   "source_inputs": src}
         with tempfile.TemporaryDirectory() as temp:

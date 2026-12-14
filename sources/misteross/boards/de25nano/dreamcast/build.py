@@ -154,7 +154,7 @@ def rtl_source(name):
 
 def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False,
                    menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
-                   jtag_loader=True):
+                   jtag_loader=True, marvel_trace=False):
     if gapc_diagnostic and not (board_loader and board_gdrom):
         raise ValueError("GAPC requires the board GD-ROM mailbox")
     if not jtag_loader and not hps_boot:
@@ -200,7 +200,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     exposed_core.pop("g2_retire_pending")
     exposed_core.pop("g2_retired")
     text = header(SYSTEM, {**exposed_core, **extras, **host_ports, **media})
-    text += "    wire [3:0] mvc_bus;\n"
+    if marvel_trace:
+        text += "    wire [3:0] mvc_bus;\n"
     text += wire("trace_c2dma" if board_gdrom else "unused_trace_c2dma", core["trace_c2dma"])
     text += wire("trace_render" if board_gdrom else "unused_trace_render", core["trace_render"])
     text += wire("trace_ta" if board_gdrom else "unused_trace_ta", core["trace_ta"])
@@ -222,6 +223,9 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     // The SH-4 handles operand RAM internally while it is enabled. Requests
     // in its window that reach this bus complete with zero or discard writes.
     wire select_disabled_ocr = ext_mem_addr[31:26] == 6'b011111;
+"""
+    if marvel_trace:
+        text += """\
     // The TA polygon FIFO and its mirror are write-only (Sega table 2-3).
     // For ordinary reads use Flycast's zero result. This is a compatibility
     // policy. No read is sent to the FIFO and store queue traffic is unchanged.
@@ -235,10 +239,23 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     wire external_ready = local_zero || ext_mem_ready;
     wire external_rvalid = local_zero_rvalid || ext_mem_rvalid;
     wire [31:0] external_rdata = local_zero_rvalid ? 32'b0 : ext_mem_rdata;
+"""
+    else:
+        text += """\
+    reg disabled_ocr_rvalid;
+    always @(posedge clk)
+        disabled_ocr_rvalid <= !reset && core_ext_mem_valid &&
+                               select_disabled_ocr && !(|ext_mem_wstrb);
+    wire external_ready = select_disabled_ocr || ext_mem_ready;
+    wire external_rvalid = disabled_ocr_rvalid || ext_mem_rvalid;
+    wire [31:0] external_rdata = disabled_ocr_rvalid ? 32'b0 : ext_mem_rdata;
+"""
+    local_access = "local_zero" if marvel_trace else "select_disabled_ocr"
+    text += f"""\
     wire system_ready, system_rvalid, system_r_last;
     assign core_ext_mem_r_last = !system_rvalid || system_r_last;
     wire [31:0] system_rdata;
-    assign ext_mem_valid = core_ext_mem_valid && !select_system && !local_zero;
+    assign ext_mem_valid = core_ext_mem_valid && !select_system && !{local_access};
     assign core_ext_mem_ready = select_system ? system_ready : external_ready;
     assign core_ext_mem_rvalid = system_rvalid || external_rvalid;
     assign core_ext_mem_rdata = system_rvalid ? system_rdata : external_rdata;
@@ -280,16 +297,16 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         for name in aica_ports:
             text += wire(name, adapter[name])
     if board_gdrom:
-        text = text.replace("""    assign ext_mem_valid = core_ext_mem_valid && !select_system && !local_zero;
+        text = text.replace(f"""    assign ext_mem_valid = core_ext_mem_valid && !select_system && !{local_access};
     assign core_ext_mem_ready = select_system ? system_ready : external_ready;
     assign core_ext_mem_rvalid = system_rvalid || external_rvalid;
     assign core_ext_mem_rdata = system_rvalid ? system_rdata : external_rdata;
-""", """\
+""", f"""\
     wire select_gdrom = ext_mem_addr[28:8] == 21'h005f70;
     wire gd_pio_ready, gd_pio_rvalid, gd_input_valid, gd_input_ready, gd_g2_ready;
     wire [1:0] gd_irq;
     wire [31:0] gd_pio_rdata, gd_input_data, gd_g2_rdata;
-    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_gdrom && !local_zero;
+    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_gdrom && !{local_access};
     assign core_ext_mem_ready = select_system ? system_ready : select_gdrom ? gd_pio_ready : external_ready;
     assign core_ext_mem_rvalid = system_rvalid || gd_pio_rvalid || external_rvalid;
     assign core_ext_mem_rdata = system_rvalid ? system_rdata : gd_pio_rvalid ? gd_pio_rdata : external_rdata;
@@ -570,7 +587,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             "trace_video_events": "trace_video_events", "trace_fb_control": "pvr_fb_read_control",
             "trace_fb_size": "pvr_fb_read_size", "scanout_239_enable": "scanout_239_enable",
             "scanout_address": "pvr_fb_read_address", "scanout_field": "pvr_field_number",
-            "trace_c2dma": "trace_c2dma", "mvc_bus": "mvc_bus",
+            "trace_c2dma": "trace_c2dma",
+            **({"mvc_bus": "mvc_bus"} if marvel_trace else {}),
             "trace_bus_flags": "{" + ", ".join((
                 "core_ext_mem_valid ? ext_mem_rmask : 4'b0", "core_ext_mem_valid ? ext_mem_wstrb : 4'b0",
                 "running", "memory_ready", "core_pvr_mem_ready && core_pvr_mem_valid", "core_pvr_mem_valid",
@@ -617,7 +635,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
 """
     text += instance(CORE, "machine", machine_ports, f" #({parameters})")
     text += instance(AXI, "vram", {
-        "mvc_bus": "mvc_bus",
+        **({"mvc_bus": "mvc_bus"} if marvel_trace else {}),
         "clk": "clk", "reset": "reset || memory_reset" if board_loader else "reset",
         "memory_ready": "memory_ready",
         "framebuffer_write": "framebuffer_write", "framebuffer_last_lane": "framebuffer_last_lane",
@@ -929,6 +947,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
                                   hps_boot=hps_boot, native_aica=native_aica, aica_sdram=aica_sdram,
                                   aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service,
                                   gapc_diagnostic=gapc_diagnostic,
+                                  **({"marvel_trace": True} if lean_telemetry else {}),
                                   **({} if jtag_loader else {"jtag_loader": False}))
     with ZipFile(archive) as source:
         vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
