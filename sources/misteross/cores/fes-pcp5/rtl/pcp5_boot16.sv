@@ -1038,9 +1038,10 @@ module pcp5_boot16 (
                                      first_ea_access && bit_memory_active && mem_alu_segment==0);
     wire checked_write=checked_string ? phase==MOVS_WRITE : mem_store;
     wire selector_word=phase==PTR_SELECTOR || phase==FAR_PTR_CS;
-    // Only protected mode asks a segment's type. Real mode and a virtual
-    // 8086 task read and write any segment, CS included, up to its limit.
-    wire segment_permits=seg_valid && (!pm || (checked_write ? !access_ar[3] && access_ar[1] : !access_ar[3] || access_ar[1])) &&
+    // A segment's cached type is asked in every mode. Real-mode CS is the
+    // exception: whatever type it keeps, it reads and writes as data.
+    wire segment_permits=seg_valid && ((!cr0[0] && mem_segment_id==1) ||
+                                       (checked_write ? !access_ar[3] && access_ar[1] : !access_ar[3] || access_ar[1])) &&
                         segment_span_permits(checked_offset,access_limit,expand_down,access_ar[14],flat_wrap,
                                              !selector_word && mem_alu_byte,!selector_word && mem_alu_wide);
     wire [31:0] following_imm=ea32 ? 32'(bytes >> ((2+int'(modrm_extra))*8)) : disp_len==2 ? bytes[63:32] : disp_len==1 ? bytes[55:24] : bytes[47:16];
