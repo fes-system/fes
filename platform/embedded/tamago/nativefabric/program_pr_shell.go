@@ -168,17 +168,13 @@ func (p *programService) hdmiPrShellStartLocked(
 		defer releaseStorage()
 	}
 
-	var (
-		bundle *prshell.Bundle
-		err    error
-	)
 	if shared || p.store == nil {
-		bundle, err = resolveBundle()
-		if err != nil {
-			fmt.Printf("FES_NATIVE_PR_SHELL_START_ERR step=resolve err=%v\n", err)
-			return session.Status(), prShellBundleAPIError(err)
+		preInfo, preErr := store.Precheck(ctx, req.PackageID, req.BundlePath)
+		if preErr != nil {
+			fmt.Printf("FES_NATIVE_PR_SHELL_START_ERR step=precheck err=%v\n", preErr)
+			return session.Status(), prShellBundleAPIError(preErr)
 		}
-		fmt.Printf("FES_NATIVE_PR_SHELL_START step=resolve_done pkg=%s\n", bundle.PackageID)
+		fmt.Printf("FES_NATIVE_PR_SHELL_START step=precheck_done pkg=%s\n", preInfo.PackageID)
 	}
 
 	if err := p.pauseNetwork(ctx); err != nil {
@@ -208,22 +204,20 @@ func (p *programService) hdmiPrShellStartLocked(
 	}
 	fmt.Println("FES_NATIVE_PR_SHELL_START step=menu_closed")
 
-	if !shared && p.store != nil {
-		bundle, err = resolveBundle()
-		if err != nil {
-			fmt.Printf("FES_NATIVE_PR_SHELL_START_ERR step=resolve_post_menu err=%v\n", err)
-			if restoreErr := p.restoreMenu(); restoreErr != nil {
-				opErr = p.fail(errors.Join(err, restoreErr))
-				return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: opErr.Error()}
-			}
-			p.viewMu.Lock()
-			p.view.State = ProgramReady
-			p.view.Error = err.Error()
-			p.viewMu.Unlock()
-			return session.Status(), prShellBundleAPIError(err)
+	bundle, err := resolveBundle()
+	if err != nil {
+		fmt.Printf("FES_NATIVE_PR_SHELL_START_ERR step=resolve_post_menu err=%v\n", err)
+		if restoreErr := p.restoreMenu(); restoreErr != nil {
+			opErr = p.fail(errors.Join(err, restoreErr))
+			return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: opErr.Error()}
 		}
-		fmt.Printf("FES_NATIVE_PR_SHELL_START step=resolve_done pkg=%s\n", bundle.PackageID)
+		p.viewMu.Lock()
+		p.view.State = ProgramReady
+		p.view.Error = err.Error()
+		p.viewMu.Unlock()
+		return session.Status(), prShellBundleAPIError(err)
 	}
+	fmt.Printf("FES_NATIVE_PR_SHELL_START step=resolve_done pkg=%s\n", bundle.PackageID)
 
 	p.prShellLoadingPkgID = bundle.PackageID
 	p.prShellLoadingBuildID = bundle.ControlBuildID

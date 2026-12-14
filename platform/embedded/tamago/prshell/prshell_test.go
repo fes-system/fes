@@ -887,3 +887,81 @@ func TestSessionRestartAndResolveArchivePath(t *testing.T) {
 		t.Fatalf("ResolvePath package_id=%q want %q", resolved.PackageID, bundle.PackageID)
 	}
 }
+
+type chunkRecordingFS struct {
+	*memFS
+	chunkedCalls int
+	lastTotal    int
+}
+
+func (c *chunkRecordingFS) ReplaceFileChunks(ctx context.Context, name string, chunks [][]byte, total int) error {
+	c.chunkedCalls++
+	c.lastTotal = total
+	flat := make([]byte, 0, total)
+	for _, chunk := range chunks {
+		flat = append(flat, chunk...)
+	}
+	return c.memFS.ReplaceFile(ctx, name, flat)
+}
+
+func TestInstallChunksVerifyMetadataAndPrecheck(t *testing.T) {
+	ctx := context.Background()
+	members := makeSyntheticBundleMembers(t, nil)
+	archive, err := BuildTestArchive(members)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	metaBundle, err := VerifyArchiveMetadata(ctx, int64(len(archive)), bytes.NewReader(archive), VerifyOptions{}, "installed")
+	if err != nil {
+		t.Fatalf("VerifyArchiveMetadata: %v", err)
+	}
+	if len(metaBundle.ShellPayload) != 0 || len(metaBundle.Members) != 0 {
+		t.Fatalf("VerifyArchiveMetadata retained large payloads: shell=%d members=%d", len(metaBundle.ShellPayload), len(metaBundle.Members))
+	}
+	for _, p := range metaBundle.Personas {
+		if len(p.Payload) != 0 {
+			t.Fatalf("VerifyArchiveMetadata retained persona %q payload (%d bytes)", p.ID, len(p.Payload))
+		}
+	}
+
+	recFS := &chunkRecordingFS{memFS: newMemFS()}
+	store, err := OpenStore(recFS, StoreConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chunks [][]byte
+	for off := 0; off < len(archive); off += 256 {
+		end := min(off+256, len(archive))
+		chunks = append(chunks, archive[off:end])
+	}
+	if _, _, err := store.InstallChunks(ctx, chunks, int64(len(archive)+1)); err == nil {
+		t.Fatal("expected InstallChunks with mismatched total to fail")
+	}
+	info, created, err := store.InstallChunks(ctx, chunks, int64(len(archive)))
+	if err != nil || !created {
+		t.Fatalf("InstallChunks failed: created=%t err=%v", created, err)
+	}
+	if recFS.chunkedCalls != 1 || recFS.lastTotal != len(archive) {
+		t.Fatalf("expected 1 ReplaceFileChunks call (%d bytes), got %d (%d bytes)", len(archive), recFS.chunkedCalls, recFS.lastTotal)
+	}
+	if info.PackageID != metaBundle.PackageID {
+		t.Fatalf("InstallChunks package_id=%q want %q", info.PackageID, metaBundle.PackageID)
+	}
+
+	if _, err := store.Precheck(ctx, "", ""); !errors.Is(err, ErrNoSelection) {
+		t.Fatalf("Precheck without selection err=%v, want ErrNoSelection", err)
+	}
+	if _, err := store.Select(ctx, info.PackageID); err != nil {
+		t.Fatal(err)
+	}
+	pre, err := store.Precheck(ctx, "", "")
+	if err != nil || pre.PackageID != info.PackageID {
+		t.Fatalf("Precheck selected err=%v info=%+v", err, pre)
+	}
+	arcPath := DefaultStoreRoot + "/" + info.PackageID + shellExtension
+	prePath, err := store.Precheck(ctx, "", arcPath)
+	if err != nil || prePath.PackageID != info.PackageID {
+		t.Fatalf("Precheck path err=%v info=%+v", err, prePath)
+	}
+}

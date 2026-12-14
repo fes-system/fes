@@ -139,7 +139,6 @@ type Bundle struct {
 	ShellPayload   []byte
 	Personas       []Persona
 	Members        map[string][]byte
-	RawArchive     []byte
 }
 
 // FindPersona resolves a persona by persona ID ("idle", "zx81", ...) or core ID ("fes.menu", "fes.zx81", ...).
@@ -836,8 +835,109 @@ func checkPof0(obj jsonVal, regionID, hash string) error {
 	return nil
 }
 
-// VerifyArchive validates a canonical uncompressed ustar .fhshell archive from reader.
+type memberDigest struct {
+	size   uint64
+	sha256 string
+	data   []byte
+}
+
+type boundedArchiveReader struct {
+	ctx       context.Context
+	r         io.Reader
+	remaining int64
+	totalRead int64
+	stalled   int
+}
+
+func (b *boundedArchiveReader) Read(p []byte) (int, error) {
+	runtime.Gosched()
+	if err := b.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if b.remaining <= 0 {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > b.remaining {
+		p = p[:b.remaining]
+	}
+	n, err := b.r.Read(p)
+	if n < 0 || n > len(p) {
+		return 0, fmt.Errorf("%w: invalid reader count", ErrInvalidBundle)
+	}
+	b.remaining -= int64(n)
+	b.totalRead += int64(n)
+	if n == 0 && err == nil {
+		b.stalled++
+		if b.stalled >= 100 {
+			return 0, io.ErrNoProgress
+		}
+	} else {
+		b.stalled = 0
+	}
+	return n, err
+}
+
+func sha256HexChunked(data []byte) string {
+	h := sha256.New()
+	for off := 0; off < len(data); off += 64 << 10 {
+		end := min(off+(64<<10), len(data))
+		_, _ = h.Write(data[off:end])
+		runtime.Gosched()
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func streamTarMember(ctx context.Context, tr *tar.Reader, name string, size int64, keepBytes bool, scratch []byte) ([]byte, string, error) {
+	h := sha256.New()
+	var out []byte
+	if keepBytes {
+		out = make([]byte, size)
+	}
+	var readBytes int64
+	for readBytes < size {
+		runtime.Gosched()
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+		want := int(min(size-readBytes, int64(len(scratch))))
+		var buf []byte
+		if keepBytes {
+			buf = out[readBytes : readBytes+int64(want)]
+		} else {
+			buf = scratch[:want]
+		}
+		n, err := tr.Read(buf)
+		if n > 0 {
+			_, _ = h.Write(buf[:n])
+			readBytes += int64(n)
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) && readBytes == size {
+				break
+			}
+			return nil, "", fmt.Errorf("%w: failed reading tar member %q: %v", ErrInvalidBundle, name, err)
+		}
+	}
+	var extra [1]byte
+	if n, _ := tr.Read(extra[:]); n != 0 {
+		return nil, "", fmt.Errorf("%w: tar member %q exceeded declared size", ErrInvalidBundle, name)
+	}
+	return out, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// VerifyArchive validates a canonical uncompressed ustar .fhshell archive from reader
+// and retains all verified member payloads in the returned Bundle.
 func VerifyArchive(ctx context.Context, length int64, reader io.Reader, opts VerifyOptions, sourceLabel string) (*Bundle, error) {
+	return verifyArchiveStream(ctx, length, reader, opts, sourceLabel, true)
+}
+
+// VerifyArchiveMetadata streams and cryptographically verifies a canonical ustar
+// .fhshell archive in bounded <=64 KiB chunks without retaining large .rbf payloads.
+func VerifyArchiveMetadata(ctx context.Context, length int64, reader io.Reader, opts VerifyOptions, sourceLabel string) (*Bundle, error) {
+	return verifyArchiveStream(ctx, length, reader, opts, sourceLabel, false)
+}
+
+func verifyArchiveStream(ctx context.Context, length int64, reader io.Reader, opts VerifyOptions, sourceLabel string, keepPayloads bool) (*Bundle, error) {
 	if ctx == nil || reader == nil {
 		return nil, fmt.Errorf("%w: missing archive input", ErrInvalidBundle)
 	}
@@ -847,53 +947,10 @@ func VerifyArchive(ctx context.Context, length int64, reader io.Reader, opts Ver
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	buf := make([]byte, int(length)+1)
-	offset := 0
-	stalled := 0
-	for offset < len(buf) {
-		runtime.Gosched()
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		limit := offset + (64 << 10)
-		if limit > len(buf) {
-			limit = len(buf)
-		}
-		n, err := reader.Read(buf[offset:limit])
-		if n < 0 || n > limit-offset {
-			return nil, fmt.Errorf("%w: invalid reader count", ErrInvalidBundle)
-		}
-		offset += n
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, err
-		}
-		if n == 0 {
-			stalled++
-			if stalled >= 100 {
-				return nil, io.ErrNoProgress
-			}
-		} else {
-			stalled = 0
-		}
-		if errors.Is(err, io.EOF) {
-			break
-		}
-	}
-	if int64(offset) != length {
-		return nil, fmt.Errorf("%w: uploaded length differs from declared length", ErrInvalidBundle)
-	}
-	archiveBytes := buf[:offset]
-	bundle, err := verifyArchiveBytes(ctx, archiveBytes, opts, sourceLabel)
-	if err != nil {
-		return nil, err
-	}
-	bundle.RawArchive = archiveBytes
-	return bundle, nil
-}
-
-func verifyArchiveBytes(ctx context.Context, archiveBytes []byte, opts VerifyOptions, sourceLabel string) (*Bundle, error) {
-	tr := tar.NewReader(bytes.NewReader(archiveBytes))
-	members := map[string][]byte{}
+	br := &boundedArchiveReader{ctx: ctx, r: reader, remaining: length + 1}
+	tr := tar.NewReader(br)
+	members := map[string]memberDigest{}
+	scratch := make([]byte, 64<<10)
 	var unpacked int64
 	for {
 		runtime.Gosched()
@@ -922,24 +979,43 @@ func verifyArchiveBytes(ctx context.Context, archiveBytes []byte, opts VerifyOpt
 		if hdr.Size <= 0 || hdr.Size > MaxBundleFileBytes {
 			return nil, fmt.Errorf("%w: tar member %q size out of bounds", ErrInvalidBundle, hdr.Name)
 		}
+		isJSON := strings.HasSuffix(hdr.Name, ".json")
+		if isJSON && hdr.Size > MaxJSONBytes {
+			return nil, fmt.Errorf("%w: JSON metadata %q exceeds %d bytes", ErrInvalidBundle, hdr.Name, MaxJSONBytes)
+		}
 		unpacked += hdr.Size
 		if unpacked > MaxArchiveSize {
 			return nil, fmt.Errorf("%w: unpacked archive exceeds 64 MiB", ErrInvalidBundle)
 		}
-		data := make([]byte, hdr.Size)
-		if _, err := io.ReadFull(tr, data); err != nil {
-			return nil, fmt.Errorf("%w: failed reading tar member %q: %v", ErrInvalidBundle, hdr.Name, err)
+		data, digest, err := streamTarMember(ctx, tr, hdr.Name, hdr.Size, isJSON || keepPayloads, scratch)
+		if err != nil {
+			return nil, err
 		}
-		var extra [1]byte
-		if n, _ := tr.Read(extra[:]); n != 0 {
-			return nil, fmt.Errorf("%w: tar member %q exceeded declared size", ErrInvalidBundle, hdr.Name)
+		members[hdr.Name] = memberDigest{
+			size:   uint64(hdr.Size),
+			sha256: digest,
+			data:   data,
 		}
-		members[hdr.Name] = data
+	}
+	for {
+		n, err := br.Read(scratch)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 && br.remaining <= 0 {
+			break
+		}
+	}
+	if br.totalRead != length {
+		return nil, fmt.Errorf("%w: uploaded length differs from declared length", ErrInvalidBundle)
 	}
 	if len(members) == 0 {
 		return nil, fmt.Errorf("%w: empty .fhshell archive", ErrInvalidBundle)
 	}
-	return verifyMembers(members, opts, sourceLabel)
+	return verifyMemberMap(members, opts, sourceLabel, keepPayloads)
 }
 
 // VerifyDir opens and validates an unpacked sealed bundle directory under fsys.
@@ -1000,13 +1076,26 @@ func VerifyDir(fsys fs.FS, dir string, opts VerifyOptions, sourceLabel string) (
 	return verifyMembers(members, opts, sourceLabel)
 }
 
-func verifyMembers(members map[string][]byte, opts VerifyOptions, sourceLabel string) (*Bundle, error) {
-	biRaw, okBI := members["build-inputs.json"]
-	manRaw, okMan := members["manifest.json"]
-	tsRaw, okTS := members["timing-signoff.json"]
+func verifyMembers(raw map[string][]byte, opts VerifyOptions, sourceLabel string) (*Bundle, error) {
+	members := make(map[string]memberDigest, len(raw))
+	for name, data := range raw {
+		members[name] = memberDigest{
+			size:   uint64(len(data)),
+			sha256: sha256HexChunked(data),
+			data:   data,
+		}
+	}
+	return verifyMemberMap(members, opts, sourceLabel, true)
+}
+
+func verifyMemberMap(members map[string]memberDigest, opts VerifyOptions, sourceLabel string, keepPayloads bool) (*Bundle, error) {
+	biMem, okBI := members["build-inputs.json"]
+	manMem, okMan := members["manifest.json"]
+	tsMem, okTS := members["timing-signoff.json"]
 	if !okBI || !okMan || !okTS {
 		return nil, fmt.Errorf("%w: bundle missing required JSON metadata", ErrInvalidBundle)
 	}
+	biRaw, manRaw, tsRaw := biMem.data, manMem.data, tsMem.data
 	derivedBuildID, recordPersonas, err := verifyBuildInputsRecord(biRaw)
 	if err != nil {
 		return nil, err
@@ -1089,10 +1178,14 @@ func verifyMembers(members map[string][]byte, opts VerifyOptions, sourceLabel st
 	if !okSF || shellFile != "shell.core.rbf" || !okSS || !isLowerHex(shellSHA, 64) || !okSZ || shellSize == 0 {
 		return nil, fmt.Errorf("%w: invalid shell descriptor", ErrInvalidBundle)
 	}
-	shellBytes, hasShellBytes := members[shellFile]
+	shMem, hasShell := members[shellFile]
 	runtime.Gosched()
-	if !hasShellBytes || uint64(len(shellBytes)) != shellSize || sha256Hex(shellBytes) != shellSHA {
+	if !hasShell || shMem.size != shellSize || shMem.sha256 != shellSHA {
 		return nil, fmt.Errorf("%w: shell.core.rbf digest or size mismatch", ErrInvalidBundle)
+	}
+	var shellBytes []byte
+	if keepPayloads {
+		shellBytes = shMem.data
 	}
 
 	personasVal, okPV := man.field("personas")
@@ -1155,10 +1248,14 @@ func verifyMembers(members map[string][]byte, opts VerifyOptions, sourceLabel st
 			!ok7 || sqdb != rootQDB || !ok8 || shw != hwid {
 			return nil, fmt.Errorf("%w: selection binding mismatch for %q", ErrInvalidBundle, pid)
 		}
-		rbfBytes, okRbf := members[pfile]
+		pMem, okRbf := members[pfile]
 		runtime.Gosched()
-		if !okRbf || uint64(len(rbfBytes)) != psize || sha256Hex(rbfBytes) != psha {
+		if !okRbf || pMem.size != psize || pMem.sha256 != psha {
 			return nil, fmt.Errorf("%w: persona %q RBF mismatch", ErrInvalidBundle, pfile)
+		}
+		var rbfBytes []byte
+		if keepPayloads {
+			rbfBytes = pMem.data
 		}
 		personas = append(personas, Persona{
 			ID:         pid,
@@ -1218,7 +1315,8 @@ func verifyMembers(members map[string][]byte, opts VerifyOptions, sourceLabel st
 		}
 	}
 
-	sigRaw, hasSig := members["signature.json"]
+	sigMem, hasSig := members["signature.json"]
+	sigRaw := sigMem.data
 	if hasSig {
 		expectedFiles["signature.json"] = struct{}{}
 	}
@@ -1278,6 +1376,13 @@ func verifyMembers(members map[string][]byte, opts VerifyOptions, sourceLabel st
 		return nil, ErrSignatureRequired
 	}
 
+	var rawMembers map[string][]byte
+	if keepPayloads {
+		rawMembers = make(map[string][]byte, len(members))
+		for name, m := range members {
+			rawMembers[name] = m.data
+		}
+	}
 	return &Bundle{
 		Info: protocol.HdmiPrShellBundleInfo{
 			PackageID:      pkgID,
@@ -1297,7 +1402,7 @@ func verifyMembers(members map[string][]byte, opts VerifyOptions, sourceLabel st
 		ShellSize:      shellSize,
 		ShellPayload:   shellBytes,
 		Personas:       personas,
-		Members:        members,
+		Members:        rawMembers,
 	}, nil
 }
 

@@ -16,6 +16,7 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -805,6 +806,43 @@ func (v *Volume) ReplaceFile(ctx context.Context, name string, data []byte) erro
 		return sub.ReplaceFile(ctx, subPath, data)
 	}
 	return v.Volume.ReplaceFile(ctx, name, data)
+}
+
+// ReplaceFileChunks atomically replaces name from chunked byte slices without
+// coalescing a single multi-MiB staging allocation in storagepolicy.
+func (v *Volume) ReplaceFileChunks(ctx context.Context, name string, chunks [][]byte, total int) error {
+	if err := v.checkWritePath(name, false, false); err != nil {
+		return err
+	}
+	if sub, subPath, _, ok := v.routeWritableMount(name); ok {
+		type chunkReplacer interface {
+			ReplaceFileChunks(context.Context, string, [][]byte, int) error
+		}
+		if rc, ok := sub.(chunkReplacer); ok {
+			return rc.ReplaceFileChunks(ctx, subPath, chunks, total)
+		}
+		if total < 0 {
+			return fs.ErrInvalid
+		}
+		var sum int64
+		for _, c := range chunks {
+			sum += int64(len(c))
+		}
+		if sum != int64(total) {
+			return fs.ErrInvalid
+		}
+		flat := make([]byte, total)
+		off := 0
+		for _, c := range chunks {
+			for pos := 0; pos < len(c); pos += 64 << 10 {
+				end := min(pos+(64<<10), len(c))
+				off += copy(flat[off:], c[pos:end])
+				runtime.Gosched()
+			}
+		}
+		return sub.ReplaceFile(ctx, subPath, flat)
+	}
+	return v.Volume.ReplaceFileChunks(ctx, name, chunks, total)
 }
 
 func (v *Volume) RemoveFile(ctx context.Context, name string) error {

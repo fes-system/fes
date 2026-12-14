@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -107,12 +108,110 @@ func (s *Store) PolicyRequired() bool {
 	return s.opts.RequireSignature || len(s.opts.TrustedKeys) > 0
 }
 
-// Install verifies an incoming .fhshell tar archive and writes it durably under `<root>/<package_id>.fhshell`.
+type chunkReplacer interface {
+	ReplaceFileChunks(ctx context.Context, name string, chunks [][]byte, total int) error
+}
+
+type chunksReader struct {
+	chunks [][]byte
+	idx    int
+	off    int
+}
+
+func (r *chunksReader) Read(p []byte) (int, error) {
+	for r.idx < len(r.chunks) {
+		c := r.chunks[r.idx]
+		if r.off >= len(c) {
+			r.idx++
+			r.off = 0
+			continue
+		}
+		n := copy(p, c[r.off:])
+		r.off += n
+		if r.off >= len(c) {
+			r.idx++
+			r.off = 0
+		}
+		return n, nil
+	}
+	return 0, io.EOF
+}
+
+// Install verifies an incoming .fhshell tar archive in <=64 KiB chunks and writes it durably under `<root>/<package_id>.fhshell`.
 func (s *Store) Install(ctx context.Context, length int64, reader io.Reader) (protocol.HdmiPrShellBundleInfo, bool, error) {
 	if s == nil {
 		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: nil store", ErrInvalidRequest)
 	}
-	verified, err := VerifyArchive(ctx, length, reader, s.opts, "installed")
+	if ctx == nil || reader == nil {
+		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: missing archive input", ErrInvalidBundle)
+	}
+	if length < 1 || length > MaxArchiveSize {
+		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: archive length out of bounds", ErrInvalidBundle)
+	}
+	const chunkBytes = 64 << 10
+	var (
+		chunks  [][]byte
+		total   int64
+		stalled int
+	)
+	for total <= length {
+		runtime.Gosched()
+		if err := ctx.Err(); err != nil {
+			return protocol.HdmiPrShellBundleInfo{}, false, err
+		}
+		rem := length + 1 - total
+		want := int(min(rem, int64(chunkBytes)))
+		buf := make([]byte, want)
+		n, err := reader.Read(buf)
+		if n < 0 || n > want {
+			return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: invalid reader count", ErrInvalidBundle)
+		}
+		if n > 0 {
+			chunks = append(chunks, buf[:n])
+			total += int64(n)
+			stalled = 0
+		}
+		if total > length {
+			return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: uploaded length differs from declared length", ErrInvalidBundle)
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return protocol.HdmiPrShellBundleInfo{}, false, err
+		}
+		if n == 0 {
+			stalled++
+			if stalled >= 100 {
+				return protocol.HdmiPrShellBundleInfo{}, false, io.ErrNoProgress
+			}
+		}
+	}
+	if total != length {
+		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: uploaded length differs from declared length", ErrInvalidBundle)
+	}
+	return s.InstallChunks(ctx, chunks, total)
+}
+
+// InstallChunks verifies a pre-chunked .fhshell tar archive and writes it durably without multi-MiB contiguous staging allocations.
+func (s *Store) InstallChunks(ctx context.Context, chunks [][]byte, total int64) (protocol.HdmiPrShellBundleInfo, bool, error) {
+	if s == nil {
+		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: nil store", ErrInvalidRequest)
+	}
+	if ctx == nil {
+		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: missing context", ErrInvalidRequest)
+	}
+	if total < 1 || total > MaxArchiveSize {
+		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: archive length out of bounds", ErrInvalidBundle)
+	}
+	var sum int64
+	for _, c := range chunks {
+		sum += int64(len(c))
+	}
+	if sum != total {
+		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: chunked archive size %d differs from declared %d", ErrInvalidBundle, sum, total)
+	}
+	verified, err := VerifyArchiveMetadata(ctx, total, &chunksReader{chunks: chunks}, s.opts, "installed")
 	if err != nil {
 		return protocol.HdmiPrShellBundleInfo{}, false, err
 	}
@@ -138,7 +237,7 @@ func (s *Store) Install(ctx context.Context, length int64, reader io.Reader) (pr
 		if err != nil {
 			return protocol.HdmiPrShellBundleInfo{}, false, err
 		}
-		if stats.FreeBytes < uint64(len(verified.RawArchive))+uint64(minFreeHeadroom) {
+		if stats.FreeBytes < uint64(total)+uint64(minFreeHeadroom) {
 			return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: insufficient storage space", ErrInvalidRequest)
 		}
 	}
@@ -146,8 +245,23 @@ func (s *Store) Install(ctx context.Context, length int64, reader io.Reader) (pr
 	if err := s.fsys.MkdirAll(ctx, s.root); err != nil {
 		return protocol.HdmiPrShellBundleInfo{}, false, err
 	}
-	if err := s.fsys.ReplaceFile(ctx, dest, verified.RawArchive); err != nil {
-		return protocol.HdmiPrShellBundleInfo{}, false, err
+	if cr, ok := s.fsys.(chunkReplacer); ok {
+		if err := cr.ReplaceFileChunks(ctx, dest, chunks, int(total)); err != nil {
+			return protocol.HdmiPrShellBundleInfo{}, false, err
+		}
+	} else {
+		flat := make([]byte, total)
+		off := 0
+		for _, c := range chunks {
+			for pos := 0; pos < len(c); pos += 64 << 10 {
+				end := min(pos+(64<<10), len(c))
+				off += copy(flat[off:], c[pos:end])
+				runtime.Gosched()
+			}
+		}
+		if err := s.fsys.ReplaceFile(ctx, dest, flat); err != nil {
+			return protocol.HdmiPrShellBundleInfo{}, false, err
+		}
 	}
 	if fl, ok := s.fsys.(ota.Flusher); ok {
 		if err := fl.Flush(); err != nil {
@@ -209,7 +323,7 @@ func (s *Store) cachedArchiveInfoLocked(ctx context.Context, filePath, sourceLab
 	if cached, ok := s.infoCache[filePath]; ok && cached.size == st.Size() && cached.modTime == mtime && cached.source == sourceLabel {
 		return cached.info, nil
 	}
-	b, err := VerifyArchive(ctx, st.Size(), f, s.opts, sourceLabel)
+	b, err := VerifyArchiveMetadata(ctx, st.Size(), f, s.opts, sourceLabel)
 	if err != nil {
 		delete(s.infoCache, filePath)
 		return protocol.HdmiPrShellBundleInfo{}, err
@@ -388,6 +502,63 @@ func (s *Store) ResolvePath(ctx context.Context, rawPath string) (*Bundle, error
 		return nil, err
 	}
 	return s.openArchiveFileLocked(ctx, cleaned, "installed")
+}
+
+// Precheck validates target bundle availability and metadata without loading large .rbf payloads.
+func (s *Store) Precheck(ctx context.Context, packageID, bundlePath string) (protocol.HdmiPrShellBundleInfo, error) {
+	if s == nil {
+		return protocol.HdmiPrShellBundleInfo{}, fmt.Errorf("%w: nil store", ErrInvalidRequest)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return protocol.HdmiPrShellBundleInfo{}, err
+	}
+	if bundlePath != "" {
+		cleaned := path.Clean(strings.TrimLeft(bundlePath, "/"))
+		if !fs.ValidPath(cleaned) || cleaned == "." {
+			return protocol.HdmiPrShellBundleInfo{}, fmt.Errorf("%w: invalid bundle path %q", ErrInvalidRequest, bundlePath)
+		}
+		if info, err := fs.Stat(s.fsys, cleaned); err == nil {
+			if info.IsDir() {
+				entries, readErr := s.fsys.ReadDir(cleaned)
+				if readErr != nil {
+					if errors.Is(readErr, fs.ErrNotExist) {
+						return protocol.HdmiPrShellBundleInfo{}, ErrBundleNotFound
+					}
+					return protocol.HdmiPrShellBundleInfo{}, readErr
+				}
+				if len(entries) == 0 {
+					return protocol.HdmiPrShellBundleInfo{}, ErrBundleNotFound
+				}
+				return protocol.HdmiPrShellBundleInfo{Source: "installed"}, nil
+			}
+			return s.cachedArchiveInfoLocked(ctx, cleaned, "installed")
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return protocol.HdmiPrShellBundleInfo{}, err
+		}
+		if entries, err := s.fsys.ReadDir(cleaned); err == nil {
+			if len(entries) == 0 {
+				return protocol.HdmiPrShellBundleInfo{}, ErrBundleNotFound
+			}
+			return protocol.HdmiPrShellBundleInfo{Source: "installed"}, nil
+		} else if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrInvalid) {
+			return protocol.HdmiPrShellBundleInfo{}, err
+		}
+		return s.cachedArchiveInfoLocked(ctx, cleaned, "installed")
+	}
+	targetID := packageID
+	if targetID == "" {
+		sel, err := s.readSelectionLocked()
+		if err != nil {
+			return protocol.HdmiPrShellBundleInfo{}, err
+		}
+		if sel == "" {
+			return protocol.HdmiPrShellBundleInfo{}, ErrNoSelection
+		}
+		targetID = sel
+	}
+	return s.resolveInfoLocked(ctx, targetID)
 }
 
 // Select marks packageID as the active persistent shell selection.

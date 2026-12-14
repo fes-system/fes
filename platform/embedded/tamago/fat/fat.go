@@ -310,6 +310,60 @@ func (v *Volume) writeChain(chain []uint32, payload []byte, writeFn func(lba uin
 	return nil
 }
 
+const maxChunkedWriteSectors = 128 // 64 KiB per coalesced write so chunked streams avoid large scratch buffers
+
+func copyFromChunks(dst []byte, chunks [][]byte, off int) {
+	pos := 0
+	cur := 0
+	for _, c := range chunks {
+		end := cur + len(c)
+		if end <= off {
+			cur = end
+			continue
+		}
+		startInChunk := 0
+		if off > cur {
+			startInChunk = off - cur
+		}
+		n := copy(dst[pos:], c[startInChunk:])
+		pos += n
+		if pos == len(dst) {
+			return
+		}
+		cur = end
+	}
+	clear(dst[pos:])
+}
+
+// writeChainChunks writes total payload bytes from chunks (zero-padded to
+// len(chain)*sectorsPerCluster*512) using at most a 64 KiB staging buffer.
+func (v *Volume) writeChainChunks(chain []uint32, chunks [][]byte, total int, writeFn func(lba uint64, buf []byte) error) error {
+	if len(chain) == 0 {
+		return nil
+	}
+	if len(chunks) == 1 && len(chunks[0]) == total {
+		return v.writeChain(chain, chunks[0], writeFn)
+	}
+	spc := int(v.sectorsPerCluster)
+	totalSectors := len(chain) * spc
+	sectorCap := min(maxTransferSectors, maxChunkedWriteSectors)
+	scratch := make([]byte, min(totalSectors, sectorCap)*block.SectorSize)
+	sectorPos := 0
+	for sectorPos < totalSectors {
+		clusterIdx := sectorPos / spc
+		sectorInCluster := uint32(sectorPos % spc)
+		want := min(totalSectors-sectorPos, sectorCap)
+		lba, runSectors := v.contiguousSectors(chain, clusterIdx, sectorInCluster, want)
+		chunk := scratch[:runSectors*block.SectorSize]
+		copyFromChunks(chunk, chunks, sectorPos*block.SectorSize)
+		if err := writeFn(lba, chunk); err != nil {
+			return err
+		}
+		sectorPos += runSectors
+	}
+	return nil
+}
+
 type entry struct {
 	name       string
 	attributes byte

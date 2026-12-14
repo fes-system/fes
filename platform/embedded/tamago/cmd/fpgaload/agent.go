@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"runtime"
 	"sync"
 	"time"
 
@@ -575,27 +576,46 @@ func (s *programPRShellStore) Install(ctx context.Context, size int64, r io.Read
 	if size < 1 || size > prshell.MaxArchiveSize {
 		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: archive size %d outside [1, %d]", prshell.ErrInvalidBundle, size, prshell.MaxArchiveSize)
 	}
-	payload := make([]byte, size+1)
-	n, readErr := io.ReadFull(r, payload)
-	if int64(n) > size {
-		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: archive larger than declared %d bytes", prshell.ErrInvalidBundle, size)
-	}
-	if int64(n) != size || (readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF)) {
-		if readErr == nil {
-			readErr = io.ErrUnexpectedEOF
+	const prShellUploadChunkBytes = 64 << 10
+	var (
+		chunks [][]byte
+		total  int64
+	)
+	for total <= size {
+		if err := ctx.Err(); err != nil {
+			return protocol.HdmiPrShellBundleInfo{}, false, err
 		}
-		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: %v", prshell.ErrInvalidBundle, readErr)
+		want := int(min(size+1-total, int64(prShellUploadChunkBytes)))
+		buf := make([]byte, want)
+		n, readErr := io.ReadFull(r, buf)
+		if n > 0 {
+			chunks = append(chunks, buf[:n])
+			total += int64(n)
+		}
+		if total > size {
+			return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: archive larger than declared %d bytes", prshell.ErrInvalidBundle, size)
+		}
+		if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+			break
+		}
+		if readErr != nil {
+			return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: %v", prshell.ErrInvalidBundle, readErr)
+		}
+		runtime.Gosched()
 	}
-	payload = payload[:size]
+	if total != size {
+		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: %v", prshell.ErrInvalidBundle, io.ErrUnexpectedEOF)
+	}
 	var (
 		info    protocol.HdmiPrShellBundleInfo
 		created bool
 	)
 	runErr := s.service.RunWithStorage(ctx, func(runCtx context.Context) error {
 		var err error
-		info, created, err = s.store.Install(runCtx, size, bytes.NewReader(payload))
+		info, created, err = s.store.InstallChunks(runCtx, chunks, size)
 		return err
 	})
+	chunks = nil
 	return info, created, runErr
 }
 
