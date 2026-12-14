@@ -72,7 +72,10 @@ A port must meet all of these:
   If the port exposes `reconfig_to_pll` / `reconfig_from_pll` and one
   `pll_cfg` instance, the shell selects `hvio-reconfig` mode, renames
   `pll_cfg` to `fes_mister_core_pll_cfg` (`fes_pll_reconfig_hvio`), and
-  packs the HVIO `core_avl_*` control signals across the 64-bit conduits.
+  packs the HVIO `core_avl_*` control signals across the 64-bit conduits;
+  ports using `fractional_vco_multiplier = "true"` with dynamic reconfig
+  supply their Cyclone V `K` -> `targets_hz` table in
+  `fes/pll_reconfig_profiles.json` (or `--reconfig-profiles`).
   These wrapper renames are the only edits the shell makes to a port's
   source.
 - `DDRAM_*` are tied to constants outside any `` `ifdef ``, as

@@ -102,6 +102,7 @@ BUILD_DATE = "000000"
 # port's own source.
 CORE_PLL_MODULE = "fes_mister_core_pll"
 CORE_PLL_CFG_MODULE = "fes_mister_core_pll_cfg"
+RECONFIG_PROFILES_FILE = "fes/pll_reconfig_profiles.json"
 PLL_INSTANCE = re.compile(rb"(?m)^([ \t]*)pll(\s+\w+\s*\()")
 PLL_CFG_INSTANCE = re.compile(rb"(?m)^([ \t]*)pll_cfg(\s+(?:#\s*\((?:[^()]|\([^()]*\))*\)\s*)?\w+\s*\()")
 
@@ -324,9 +325,34 @@ def _constraint_problems(tree):
             if not SDC_ALLOWED.match(line)]
 
 
-def _inspect(tree):
+def load_reconfig_profiles(tree, path=None):
+    """Load Cyclone V K -> target Hz profiles from fes/pll_reconfig_profiles.json or explicit path."""
+    source = Path(path) if path is not None else (Path(tree) / RECONFIG_PROFILES_FILE)
+    if path is not None:
+        if not source.is_file():
+            raise PortSpecError("missing reconfig profiles file: " + str(source))
+    elif not source.is_file():
+        return None
+    try:
+        raw = json.loads(source.read_text())
+    except (OSError, ValueError) as error:
+        raise PortSpecError(f"invalid reconfig profiles JSON in {source}: {error}") from error
+    entries = raw.get("profiles") if isinstance(raw, dict) else raw
+    if not isinstance(entries, list):
+        raise PortSpecError(f"reconfig profiles in {source} must be a list or {{\"profiles\": [...]}}")
+    for idx, entry in enumerate(entries):
+        if not isinstance(entry, dict) or "k" not in entry or "targets_hz" not in entry:
+            raise PortSpecError(f"reconfig profile #{idx} in {source} must define 'k' and 'targets_hz'")
+        if not isinstance(entry["k"], int) or isinstance(entry["k"], bool):
+            raise PortSpecError(f"reconfig profile #{idx} in {source} has non-integer k")
+        if not isinstance(entry["targets_hz"], list) or not entry["targets_hz"]:
+            raise PortSpecError(f"reconfig profile #{idx} in {source} must list 1..7 targets_hz")
+    return entries
+
+
+def _inspect(tree, *, reconfig_profiles=None):
     """The port's staged files, its PLL and every problem fes.mister-shell 1.1 finds in it."""
-    problems, files, pll = [], None, None
+    problems, files, pll, profiles = [], None, None, reconfig_profiles
     try:
         files = _port_files(tree)
     except (port.PortError, PortSpecError) as error:
@@ -343,9 +369,17 @@ def _inspect(tree):
         problems += _constraint_problems(tree)
     except port.PortError as error:
         problems.append(str(error))
+    if profiles is None:
+        try:
+            profiles = load_reconfig_profiles(tree)
+        except PortSpecError as error:
+            problems.append(str(error))
     try:
         pll = port.core_pll(tree)
         pll_request(pll)
+        if pll.has_reconfig and profiles is not None or (pll.has_reconfig and not any(
+                "reconfig profiles" in p for p in problems)):
+            pll_plan(pll, mode="hvio-reconfig", reconfig_profiles=profiles)
     except (port.PortError, PortSpecError) as error:
         problems.append(str(error))
     if files is not None:
@@ -359,11 +393,11 @@ def _inspect(tree):
     return files, pll, problems
 
 
-def check_port(tree):
+def check_port(tree, *, reconfig_profiles=None):
     """Every reason fes.mister-shell 1.1 would refuse the port at tree; empty when it accepts it.
 
     The port farm's --check-only and a fork's CI call this, so the rules live here alone."""
-    return _inspect(Path(tree).resolve())[2]
+    return _inspect(Path(tree).resolve(), reconfig_profiles=reconfig_profiles)[2]
 
 
 def pll_request(pll):
@@ -393,12 +427,16 @@ def _cv_cnt_bits(val):
     return (odd << 17) | (high << 8) | low
 
 
-def _encode_hvio_profile(entry, *, ref_hz=50_000_000.0):
+def _encode_hvio_profile(entry, *, expected_outputs=None, ref_hz=50_000_000.0):
     """Solve integer Agilex 5 SG4 N/M/C parameters for one Cyclone V K-reconfig profile."""
     k_val = int(entry["k"])
     targets = tuple(float(hz) for hz in entry["targets_hz"])
     if not targets or len(targets) > 7:
         raise PortSpecError("reconfig profile must define 1..7 targets_hz")
+    if expected_outputs is not None and len(targets) != expected_outputs:
+        raise PortSpecError(
+            f"reconfig profile K={k_val} defines {len(targets)} outputs, expected {expected_outputs}"
+        )
     sol = pll_calc.best_single_multi(
         targets, ref_hz=ref_hz, vco_max_hz=pll_calc.VCO_MAX_SG4_HZ
     )
@@ -434,9 +472,21 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
         sol = pll_calc.best_single_multi(
             targets, ref_hz=50_000_000.0, vco_max_hz=pll_calc.VCO_MAX_SG4_HZ
         )
-        profiles = [_encode_hvio_profile(entry) for entry in (reconfig_profiles or ())]
+        profiles = [_encode_hvio_profile(entry, expected_outputs=len(targets))
+                    for entry in (reconfig_profiles or ())]
         if len(profiles) > 16:
             raise PortSpecError("hvio-reconfig supports at most 16 K profiles")
+        seen_k = set()
+        for prof in profiles:
+            if prof["k"] in seen_k:
+                raise PortSpecError(f"duplicate reconfig profile K={prof['k']}")
+            seen_k.add(prof["k"])
+        uses_fractional_k = getattr(pll, "fractional_vco", False) or getattr(pll, "fractional_k", None) is not None
+        if uses_fractional_k and not profiles:
+            raise PortSpecError(
+                "module pll uses fractional_vco_multiplier with dynamic reconfiguration; "
+                f"provide K profiles in {RECONFIG_PROFILES_FILE} or --reconfig-profiles"
+            )
         return {
             "mode": "hvio-reconfig",
             "hvio_reconfig": {
@@ -748,7 +798,8 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     tree = Path(tree).resolve()
     if not re.fullmatch(r"mister\.[a-z0-9][a-z0-9-]*", core_id or ""):
         raise PortSpecError("a port's core id is mister.<name>")
-    files, pll, problems = _inspect(tree)
+    profiles = reconfig_profiles if reconfig_profiles is not None else load_reconfig_profiles(tree)
+    files, pll, problems = _inspect(tree, reconfig_profiles=profiles)
     if problems:
         raise PortSpecError("; ".join(problems))
     pll_sources = [tree / "rtl/pll.v", *sorted((tree / "rtl/pll").glob("*_0002.v"))]
@@ -756,8 +807,10 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
         pll_sources.append(tree / "rtl/pll_cfg.v")
     if (tree / "rtl/pll_cfg").is_dir():
         pll_sources.extend(sorted(p for p in (tree / "rtl/pll_cfg").rglob("*") if p.is_file()))
+    if reconfig_profiles is None and (tree / RECONFIG_PROFILES_FILE).is_file():
+        pll_sources.append(tree / RECONFIG_PROFILES_FILE)
     pll_files = {path.relative_to(tree).as_posix(): path.read_bytes() for path in pll_sources}
-    plan = pll_plan(pll, mode=pll_mode, single_tol_ppm=single_tol_ppm, reconfig_profiles=reconfig_profiles)
+    plan = pll_plan(pll, mode=pll_mode, single_tol_ppm=single_tol_ppm, reconfig_profiles=profiles)
     ip_requests = pll_ip_requests(pll, plan)
     request = ip_requests["fes_mister_core_pll"] if plan["mode"] == "single" else ip_requests
     spec = types.ModuleType("de25_mister_port_" + core_id.replace(".", "_").replace("-", "_"))
@@ -783,6 +836,10 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     spec.EXTERNAL_SHA256 = {"port/" + name: sha(data) for name, (_, data) in sorted(files.items())}
     spec.EXTERNAL_SHA256.update({"port-pll/" + name: sha(data) for name, data in sorted(pll_files.items())})
     spec.EXTERNAL_SHA256["port-pll/request.json"] = sha(json.dumps(request, sort_keys=True).encode())
+    if plan["mode"] == "hvio-reconfig" and plan["hvio_reconfig"]["profiles"]:
+        spec.EXTERNAL_SHA256["port-pll/reconfig-profiles.json"] = sha(
+            json.dumps(plan["hvio_reconfig"]["profiles"], sort_keys=True, separators=(",", ":")).encode()
+        )
     spec.component_files = lambda sources: component_files(spec, sources)
     spec.project_files = lambda sources: {}
     spec.generate_ip = lambda project, tool: generate_core_pll(spec, project, tool)
@@ -1073,9 +1130,15 @@ def main(argv=None, *, port_build=None):
     parser.add_argument("--quartus-root", default=os.environ.get("QUARTUS_ROOTDIR", ""))
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--pll-mode", choices=("auto", "single", "cascade", "hvio-cdiv", "hvio-reconfig"), default="auto")
+    parser.add_argument("--reconfig-profiles", type=Path, default=None,
+                        help="JSON list of {k, targets_hz} profiles for fractional hvio-reconfig cores")
     args = parser.parse_args(argv)
     if args.action == "check":
-        problems = check_port(args.port)
+        try:
+            profiles = load_reconfig_profiles(args.port, args.reconfig_profiles) if args.reconfig_profiles is not None else None
+            problems = check_port(args.port, reconfig_profiles=profiles)
+        except PortSpecError as error:
+            problems = [str(error)]
         for problem in problems:
             print("de25-mister-shell: " + problem, file=sys.stderr)
         if problems:
@@ -1092,7 +1155,8 @@ def main(argv=None, *, port_build=None):
         if args.action != "project" and not revision:
             raise ValueError("a board build requires clean committed source")
         core_id = args.core_id or "mister." + re.sub(r"[^a-z0-9-]+", "-", args.port.resolve().name.lower()).strip("-")
-        spec = port_spec(args.port, core_id, pll_mode=args.pll_mode)
+        profiles = load_reconfig_profiles(args.port, args.reconfig_profiles) if args.reconfig_profiles is not None else None
+        spec = port_spec(args.port, core_id, pll_mode=args.pll_mode, reconfig_profiles=profiles)
         result = build(spec, args.vendor_archive, args.output, revision, args.quartus_root,
                        action=args.action, seed=args.seed)
         print("fes.mister-shell " + args.action + ": " + str(result), flush=True)

@@ -97,7 +97,7 @@ module fes_pll_reconfig_hvio #(
         input [31:0] cur_word;
         input [17:0] cv_c; // {odd, bypass, high[7:0], low[7:0]}
         begin
-            pack_hvio_c = {cv_c[17], cv_c[7:0], cur_word[22:8], cv_c[15:8]};
+            pack_hvio_c = {cv_c[17], cv_c[7:0], cur_word[22:9], cv_c[16], cv_c[15:8]};
         end
     endfunction
 

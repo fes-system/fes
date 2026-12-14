@@ -340,15 +340,20 @@ class PortSpecTest(unittest.TestCase):
             (root / "rtl/pll_cfg.v").write_text("module pll_cfg; endmodule\n")
             (root / "rtl/pll_cfg").mkdir(parents=True, exist_ok=True)
             (root / "rtl/pll_cfg/pll_cfg_0002.v").write_text("altera_pll_reconfig u(); \n")
+            # Missing fes/pll_reconfig_profiles.json on a fractional-K reconfig port must fail closed
+            missing_problems = build.check_port(root)
+            self.assertTrue(any("fes/pll_reconfig_profiles.json" in p for p in missing_problems), missing_problems)
+            with self.assertRaisesRegex(build.PortSpecError, "fes/pll_reconfig_profiles.json"):
+                build.port_spec(root, "mister.nes")
+            # Supplying fes/pll_reconfig_profiles.json in the port tree feeds normal _port_spec/check_port paths
+            import json
+            (root / "fes").mkdir(parents=True, exist_ok=True)
+            (root / "fes/pll_reconfig_profiles.json").write_text(json.dumps([
+                {"k": 2537933971, "targets_hz": [85909088.0, 42954544.0, 21477272.0]},
+                {"k": 2201376898, "targets_hz": [53203424.0, 26601712.0, 13300856.0]},
+            ]))
             self.assertEqual(build.check_port(root), [])
-            spec = build.port_spec(
-                root,
-                "mister.nes",
-                reconfig_profiles=[
-                    {"k": 2537933971, "targets_hz": [85909088.0, 42954544.0, 21477272.0]},
-                    {"k": 2201376898, "targets_hz": [53203424.0, 26601712.0, 13300856.0]},
-                ],
-            )
+            spec = build.port_spec(root, "mister.nes")
         self.assertEqual(spec.pll_mode, "hvio-reconfig")
         self.assertTrue(spec.pll.has_reconfig)
         self.assertEqual(spec.pll.fractional_k, 2537933971)
@@ -358,6 +363,8 @@ class PortSpecTest(unittest.TestCase):
         self.assertIn(b"fes_mister_core_pll_cfg #(.ENABLE_WAITREQUEST(1)) pll_cfg (", spec.port_files["Core.sv"][1])
         self.assertNotIn("rtl/pll_cfg.v", spec.port_files)
         self.assertIn("port-pll/rtl/pll_cfg.v", spec.EXTERNAL_SHA256)
+        self.assertIn("port-pll/fes/pll_reconfig_profiles.json", spec.EXTERNAL_SHA256)
+        self.assertIn("port-pll/reconfig-profiles.json", spec.EXTERNAL_SHA256)
         files, derived = build.component_files(spec, shell_sources())
         tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
         self.assertIn("port/sys/fes_pll_reconfig_hvio.v", files)
@@ -372,6 +379,41 @@ class PortSpecTest(unittest.TestCase):
         self.assertIn("32'd2537933971", cfg_v)
         self.assertIn("32'd2201376898", cfg_v)
         self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 12)
+
+    def test_integer_reconfig_port_needs_no_k_profiles_and_cli_accepts_reconfig_profiles(self):
+        import json, subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            (root / "Core.sv").write_text(
+                "module emu;\n" + TIE_OFFS +
+                "wire [63:0] reconfig_to_pll, reconfig_from_pll;\n"
+                "pll pll (.refclk(CLK_50M), .reconfig_to_pll(reconfig_to_pll), .reconfig_from_pll(reconfig_from_pll));\n"
+                "pll_cfg pll_cfg (.mgmt_clk(CLK_50M));\nendmodule\n"
+            )
+            (root / "rtl/pll.v").write_text(
+                "module pll (input wire refclk, input wire rst, output wire outclk_0, "
+                "output wire outclk_1, output wire locked, "
+                "input wire [63:0] reconfig_to_pll, output wire [63:0] reconfig_from_pll);\nendmodule\n"
+            )
+            (root / "rtl/pll_cfg.v").write_text("module pll_cfg; endmodule\n")
+            (root / "rtl/pll_cfg").mkdir(parents=True, exist_ok=True)
+            (root / "rtl/pll_cfg/pll_cfg_0002.v").write_text("altera_pll_reconfig u();\n")
+            # Integer-only dynamic reconfig works with 0 K profiles
+            self.assertEqual(build.check_port(root), [])
+            spec = build.port_spec(root, "mister.core")
+            self.assertEqual(spec.pll_mode, "hvio-reconfig")
+            # Fractional PLL with CLI --reconfig-profiles flag succeeds cleanly
+            (root / "rtl/pll/pll_0002.v").write_text(
+                PLL_SETTINGS.replace('.fractional_vco_multiplier("false")', '.fractional_vco_multiplier("true")')
+            )
+            prof_file = Path(directory) / "profiles.json"
+            prof_file.write_text(json.dumps([{"k": 12345, "targets_hz": [21477272.0, 42954545.0]}]))
+            res = subprocess.run(
+                [sys.executable, str(HERE / "build.py"), "check", "--port", str(root),
+                 "--reconfig-profiles", str(prof_file)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_refuses_mismatched_reconfig_ports_and_pll_cfg(self):
         with tempfile.TemporaryDirectory() as directory:

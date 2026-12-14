@@ -104,6 +104,7 @@ class CorePll:
     ports: tuple[str, ...]
     has_reconfig: bool = False
     fractional_k: int | None = None
+    fractional_vco: bool = False
 
 
 _PARAMETER = re.compile(r"\.(\w+)\s*\(\s*\"?([^\")]*)\"?\s*\)")
@@ -146,7 +147,8 @@ def core_pll(tree: Path) -> CorePll:
     if parameters.get("fractional_vco_multiplier", "false") not in ("false", "true"):
         raise PortError("unreadable fractional_vco_multiplier")
     raw_k = parameters.get("k_fractional_division")
-    fractional_k = int(raw_k) if (parameters.get("fractional_vco_multiplier") == "true" and raw_k and raw_k.isdigit()) else None
+    fractional_vco = parameters.get("fractional_vco_multiplier") == "true"
+    fractional_k = int(raw_k) if (fractional_vco and raw_k and raw_k.isdigit()) else None
     reference = _mhz(parameters["reference_clock_frequency"])
     count = int(parameters["number_of_clocks"])
     outputs = []
@@ -157,4 +159,4 @@ def core_pll(tree: Path) -> CorePll:
     used = {int(port.split("_")[1]) for port in ports if port.startswith("outclk_")}
     if used != set(range(count)):
         raise PortError("module pll's outclk ports do not match number_of_clocks")
-    return CorePll(reference, tuple(outputs), ports, has_reconfig_to, fractional_k)
+    return CorePll(reference, tuple(outputs), ports, has_reconfig_to, fractional_k, fractional_vco)

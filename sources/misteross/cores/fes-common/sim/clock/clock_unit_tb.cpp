@@ -278,7 +278,7 @@ int main(int argc, char **argv) {
     require(rsim.top->reconf_protocol_error == 0, "reconfig bridge init triggered protocol error");
     require(rsim.top->reconf_c0_reg == 0x94C00C2Au, "initial C0 shadow mismatch");
 
-    // 9a. Glitch-free C0-only update in waitrequest mode (mode=0)
+    // 9a. Glitch-free C0-only update in waitrequest mode (mode=0), including bypass bit [8]
     mgmt_write(0x00, 0);
     // C0 = 15 -> odd=1, bypass=0, high=8, low=7 -> {1,0,8,7} = 0x20807
     mgmt_write(0x05, (0u << 18) | (1u << 17) | (0u << 16) | (8u << 8) | 7u);
@@ -287,7 +287,18 @@ int main(int argc, char **argv) {
     require(rsim.top->reconf_reset_count == 0 && rsim.top->reconf_recal_count == 0,
             "C-only update must skip reset and recalibration");
     require(rsim.top->reconf_c0_reg == 0x83C00C08u,
-            "C0 update must set odd/low/high and preserve reserved [22:8]");
+            "C0 update must set odd/low/high and preserve reserved [22:9]");
+    // Switch C0 to divide-by-1 (bypass=1 -> bit[8]=1) and back to C0=15 (bypass=0 -> bit[8]=0)
+    mgmt_write(0x05, (0u << 18) | (0u << 17) | (1u << 16) | (1u << 8) | 1u);
+    mgmt_write(0x02, 0);
+    require(rsim.top->reconf_protocol_error == 0 && rsim.top->reconf_reset_count == 0 && rsim.top->reconf_recal_count == 0,
+            "C0 bypass=1 update must stay glitch-free without reset or recalibration");
+    require(rsim.top->reconf_c0_reg == 0x00C00D01u,
+            "C0 divide-by-1 update must set HVIO bypass bit[8] and preserve [22:9]");
+    mgmt_write(0x05, (0u << 18) | (1u << 17) | (0u << 16) | (8u << 8) | 7u);
+    mgmt_write(0x02, 0);
+    require(rsim.top->reconf_c0_reg == 0x83C00C08u,
+            "C0 update back from bypass=1 must clear HVIO bypass bit[8]");
 
     // 9b. Full N+M+C update in polling mode (mode=1) with recalibration & status=0->1
     mgmt_write(0x00, 1);
