@@ -736,13 +736,20 @@ func TestNativeAppUIOnlySnapshotDoesNotAuthorizeGuest(t *testing.T) {
 }
 
 func TestNativeAppGateF12StillStopsWithoutLegacyKeyboardWrite(t *testing.T) {
-	client := &http.Client{Transport: uiOnlyTransport(func(*http.Request) (*http.Response, error) { return nil, errors.New("offline test") })}
-	a := newTestApp(NewClient("http://example.invalid", client), 1280, 720, 20)
+	client, stopCalled, releaseStop := blockingStopClient(t)
+	a := newTestApp(client, 1280, 720, 20)
 	defer a.Stop()
+	defer releaseStop()
 	a.mu.Lock()
 	a.delegatedV2Active = true
 	a.nativeKeyboardGeneration = 1
-	a.session = hostclient.SessionResult{State: "active", CoreKeyboardHID: true}
+	a.session = hostclient.SessionResult{
+		ID:              "session-1",
+		State:           "active",
+		Target:          "kit",
+		CoreKeyboardHID: true,
+		CorePackage:     &hostclient.SessionCorePackage{PackageID: strings.Repeat("a", 64), Generation: 1},
+	}
 	a.mu.Unlock()
 	g := &nativeKeyboardGate{boundary: a, publisher: [16]byte{1}}
 	in := &nativeInput{fd: 10, kind: InputKeyboard}
@@ -755,6 +762,7 @@ func TestNativeAppGateF12StillStopsWithoutLegacyKeyboardWrite(t *testing.T) {
 	if handled, quit, err := g.dispatch(gateID(1), 1, 88, 1, time.Now()); !handled || quit || err != nil {
 		t.Fatalf("F12 gate %v %v %v", handled, quit, err)
 	}
+	waitForStopCall(t, stopCalled)
 	a.mu.Lock()
 	phase, tail := a.stopPhase, a.playHIDTail
 	a.mu.Unlock()
@@ -916,15 +924,21 @@ func TestNativeAppGuestQuarantinePreservesOtherUISources(t *testing.T) {
 }
 
 func TestNativeMissingRuntimeIdentityShowsUnavailableAndKeepsStop(t *testing.T) {
+	client, stopCalled, releaseStop := blockingStopClient(t)
 	a := readyNativeBindingApp(t)
 	defer a.Stop()
+	defer releaseStop()
 	a.mu.Lock()
 	// Stop remains available for this host's freshly observed owned play even
 	// when keyboard delegation lacks the runtime input identity.
+	a.client = client
 	a.health.Connection.State = "active"
 	a.health.Connection.LeaseOwned = true
 	a.kitLease.State = "active"
+	a.session.ID = "session-1"
+	a.session.Target = "kit"
 	a.session.RuntimeInput = nil
+	a.session.CorePackage = &hostclient.SessionCorePackage{PackageID: strings.Repeat("a", 64), Generation: 1}
 	if _, err := a.nativeKeyboardBindingLocked([16]byte{1}, 1); err == nil {
 		a.mu.Unlock()
 		t.Fatal("missing runtime identity admitted")
@@ -942,6 +956,7 @@ func TestNativeMissingRuntimeIdentityShowsUnavailableAndKeepsStop(t *testing.T) 
 		t.Fatal(err)
 	}
 	a.handleNativeKeyboardUIOnly(gateID(1), nativeKeyF12, "f12", nativeHIDUsage(nativeKeyF12), true, decision.UIAction, time.Now())
+	waitForStopCall(t, stopCalled)
 	a.mu.Lock()
 	phase := a.stopPhase
 	a.mu.Unlock()

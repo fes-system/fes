@@ -152,6 +152,12 @@ func TestNativeMappedPadFocusFenceSuppressesUntilRelease(t *testing.T) {
 
 func TestNativeMappedPadBackspaceRetiresMappedKeysAndStops(t *testing.T) {
 	a, b := mappedPadApp(t)
+	client, stopCalled, releaseStop := blockingStopClient(t)
+	defer a.Stop()
+	defer releaseStop()
+	a.mu.Lock()
+	a.client = client
+	a.mu.Unlock()
 	if _, err := a.recordNativeKeyboardEdge(1, nativeRawEdge{Device: gateID(1), Code: 30, Down: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -166,13 +172,13 @@ func TestNativeMappedPadBackspaceRetiresMappedKeysAndStops(t *testing.T) {
 		t.Fatal("Backspace failed to fence mapped hold")
 	}
 	a.handleNativeKeyboardUIOnly(gateID(2), 14, nativeKeyName(14), nativeHIDUsage(14), true, decision.UIAction, time.Now())
+	waitForStopCall(t, stopCalled)
 	a.mu.Lock()
 	phase := a.stopPhase
 	a.mu.Unlock()
 	if phase != "stopping" {
 		t.Fatalf("Backspace failed to stop: %s", phase)
 	}
-	a.Stop()
 }
 
 func TestNativeMappedPadSearchFencesBeforeFocusChanges(t *testing.T) {
