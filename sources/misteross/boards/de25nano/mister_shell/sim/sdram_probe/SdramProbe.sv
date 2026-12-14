@@ -72,14 +72,17 @@ reg [1:0] passed_sync = 0;  // the first pass's result and rate, into CLK_50M
 reg       rate_done /*verilator public_flat_rd*/ = 0;
 reg       retuned /*verilator public_flat_rd*/ = 0;
 reg [2:0] cfg_state = 0;
-// On a kit the retune waits about ten seconds after the first pass, so a
-// captured frame can show that pass before the retune and the second after it.
+// On a kit the retune waits about ten seconds after the first pass, and
+// eight seconds before each pll_cfg write (the start about 35 s after RUN,
+// between the kit test's two frame grabs), so captured frames can show how far it
+// got if the probe's clock (and so its picture) stops.
 `ifdef VERILATOR
-localparam HOLD = 30'd64;
+localparam HOLD = 30'd64, GAP = 30'd16;
 `else
-localparam HOLD = 30'd536870912;
+localparam HOLD = 30'd536870912, GAP = 30'd400000000;
 `endif
 reg [29:0] hold = 0;
+wire       gap_over = hold == HOLD + GAP;
 always @(posedge CLK_50M) begin
 	passed_sync <= {passed_sync[0], result == 2'd1 && rate_done};
 	if (cfg_write) begin
@@ -92,9 +95,12 @@ always @(posedge CLK_50M) begin
 			hold <= hold + 1'd1;
 			if (hold == HOLD) cfg_state <= 1;
 		end
-		1: begin cfg_address <= 0; cfg_data <= 0; cfg_write <= 1; cfg_state <= 2; end
-		2: begin cfg_address <= 7; cfg_data <= 32'd3221225472; cfg_write <= 1; cfg_state <= 3; end
-		3: begin cfg_address <= 2; cfg_data <= 0; cfg_write <= 1; cfg_state <= 4; end
+		1: if (gap_over) begin hold <= HOLD; cfg_address <= 0; cfg_data <= 0; cfg_write <= 1; cfg_state <= 2; end
+		   else hold <= hold + 1'd1;
+		2: if (gap_over) begin hold <= HOLD; cfg_address <= 7; cfg_data <= 32'd3221225472; cfg_write <= 1; cfg_state <= 3; end
+		   else hold <= hold + 1'd1;
+		3: if (gap_over) begin cfg_address <= 2; cfg_data <= 0; cfg_write <= 1; cfg_state <= 4; end
+		   else hold <= hold + 1'd1;
 		default: ;
 	endcase
 end
@@ -174,31 +180,34 @@ always @(posedge clk) begin
 end
 wire rate_bad = rate0_bad || (rate_done && second && !rate_ok);
 wire done = result == 2'd1 && second && locked && rate0_ok && rate_ok;
-// The left fifth shows eleven state bits as bands 20 lines high, top first,
+// The left fifth shows fourteen state bits as bands 17 lines high, top first,
 // white when set: locked, RESET, pass matched, mismatch, rate counted, first
-// rate right, retune requested, second pass, pll_cfg waiting, retune sequence
-// running (the last two from CLK_50M through two registers each), and a
-// heartbeat that toggles about every 0.4 s while the probe's clock runs.
-reg [1:0] wait_sync = 0, busy_sync = 0;
+// rate right, retune acknowledged, second pass, pll_cfg holding waitrequest,
+// the retune sequence's state (three bits, low first; the last four from
+// CLK_50M through two registers each), and two bits of a count that steps
+// about every 0.84 s while the probe's clock runs.
+reg [1:0] wait_sync = 0, state0_sync = 0, state1_sync = 0, state2_sync = 0;
 always @(posedge clk) begin
 	wait_sync <= {wait_sync[0], cfg_waitrequest};
-	busy_sync <= {busy_sync[0], cfg_state != 0 && !retuned};
+	state0_sync <= {state0_sync[0], cfg_state[0]};
+	state1_sync <= {state1_sync[0], cfg_state[1]};
+	state2_sync <= {state2_sync[0], cfg_state[2]};
 end
 // The picture reads only registers of the probe's clock: RESET and locked
 // reach it through them, as through any core's own logic.
-reg [24:0] beat = 0;
-reg [10:0] bits = 0;
+reg [26:0] beat = 0;
+reg [13:0] bits = 0;
 reg        red = 0, green = 0, blue = 0;
 always @(posedge clk) begin
 	beat <= beat + 1'd1;
-	bits <= {beat[24], busy_sync[1], wait_sync[1], second, retuned_sync[1], rate0_ok, rate_done,
+	bits <= {beat[26:25], state2_sync[1], state1_sync[1], state0_sync[1], wait_sync[1], second, retuned_sync[1], rate0_ok, rate_done,
 	         result == 2'd2, result == 2'd1, RESET, locked};
 	red <= result == 2'd2 || rate_bad;
 	green <= done;
 	blue <= result != 2'd2 && !rate_bad && !done;
 end
 wire       band = h < 64 && v < 240;
-wire       lit = band && v / 20 < 11 && bits[v / 20];
+wire       lit = band && v / 17 < 14 && bits[v / 17];
 assign VGA_R = VGA_DE && (band ? lit : red) ? 8'hff : 8'h00;
 assign VGA_G = VGA_DE && (band ? lit : green) ? 8'hff : 8'h00;
 assign VGA_B = VGA_DE && (band ? lit : blue) ? 8'hff : 8'h00;
