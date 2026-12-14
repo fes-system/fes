@@ -257,6 +257,18 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         auto filled=[&](const Bytes &prefixes) { return wide(prefixes) ? based : based*0x10001u; };
         for (unsigned op:{0xb0u,0xb1u}) for (unsigned field:{1u,6u}) for (const auto &use:uses)
             extra(use.prefixes,1,op,field,*use.operand,accumulator(use,op==0xb0),"equal");
+        // Between registers the accumulator, the destination and the source may
+        // be one register, and a byte may be a high half. Every pair runs as the
+        // registers stand, and CMPXCHG again with the accumulator made equal.
+        for (unsigned op:{0xb0u,0xb1u,0xc0u,0xc1u}) for (const Bytes &prefixes:{Bytes{},Bytes{0x66}})
+            for (unsigned rm=0;rm<8;++rm) for (unsigned field=0;field<8;++field) {
+                // The stack pointer stays where the mode's setup put it.
+                if ((op&1) && (rm==4 || field==4)) continue;
+                const Operand pair={"reg",3,rm,{},false};
+                const std::string text="registers "+std::to_string(rm)+" and "+std::to_string(field);
+                extra(prefixes,1,op,field,pair,{},text);
+                if (op<0xc0) extra(prefixes,1,op,field,pair,accumulator({prefixes,&pair},op==0xb0),text+" equal");
+            }
         for (const auto &use:stores) {
             Bytes both, low, high;
             load(both,0,filled(use.prefixes)); load(both,2,filled(use.prefixes));
