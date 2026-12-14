@@ -29,7 +29,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     // that takes its target from a register or from memory.
     struct Form {
         Bytes bytes, setup; std::string name; unsigned escape=0, op=0x90; int field=-1; unsigned variant=0, relative=0;
-        bool pointers=false, wide=false, iopl0=false, io=false, bitmap=false;
+        bool pointers=false, wide=false, iopl0=false, io=false, bitmap=false, paged=false;
     };
     // Where every transfer goes: below the program, within a short branch of
     // it. The table registers' images sit below the GDT.
@@ -325,6 +325,11 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                 char text[32];
                 std::snprintf(text,sizeof text,"at %x",value);
                 extra(prefixes,escape,op,1,operand,code,text);
+                // The second bound is read, and can fault, even when the first refuses the index.
+                if (op==0x62) {
+                    load(code,1,0xffffffff);
+                    extra(prefixes,escape,op,1,operand,code,std::string(text)+" below");
+                }
             };
             for (const Bytes &size:{Bytes{},Bytes{0x66}}) {
                 Bytes prefixes=address16;
@@ -352,6 +357,58 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                     }
                 }
             }
+        }
+    }
+
+    // Ring-0 protected code also runs them with paging on and CR0.WP set:
+    // the page at 6000h is read-only and the one at C000h absent. A store
+    // that the comparison cancels still needs a page it may write, and an
+    // operand that begins in the page before must fault as a whole.
+    if (mode==CensusMode::Flat32 || mode==CensusMode::Protected16) {
+        variant=0;
+        auto load=[&](Bytes &code,unsigned reg,uint32_t value) {
+            if (code16) code.push_back(0x66);
+            code.push_back(uint8_t(0xb8+reg));
+            for (unsigned byte=0;byte<4;++byte) code.push_back(uint8_t(value>>(8*byte)));
+        };
+        Bytes enable;
+        load(enable,0,0x9000); enable.insert(enable.end(),{0x0f,0x22,0xd8});
+        load(enable,0,0xe0010011); enable.insert(enable.end(),{0x0f,0x22,0xc0});
+        load(enable,0,variants[0].eax);
+        enum Preset { None, Equal, Low, Index, Under };
+        auto paged=[&](const Bytes &size,unsigned escape,unsigned op,unsigned address,Preset preset) {
+            Bytes prefixes=code16 ? Bytes{0x67} : Bytes{};
+            prefixes.insert(prefixes.end(),size.begin(),size.end());
+            const Operand operand={"mem",0,5,{uint8_t(address),uint8_t(address>>8),0,0},true};
+            const bool dword=code16==!size.empty();
+            const uint32_t held=dword ? based : based*0x10001u;
+            Bytes code=enable;
+            std::string text;
+            if (preset==Equal && op==0xc7) { load(code,0,held); load(code,2,held); text=" equal"; }
+            else if (preset==Equal) {
+                code.insert(code.end(),prefixes.begin(),prefixes.end());
+                code.insert(code.end(),{uint8_t(op==0xb0 ? 0x8a : 0x8b),0x05,uint8_t(address),uint8_t(address>>8),0,0});
+                text=" equal";
+            }
+            if (preset==Low) { load(code,0,held); text=" low half equal"; }
+            if (preset==Index) { load(code,1,based); text=" on the bounds"; }
+            if (preset==Under) { load(code,1,0xffffffff); text=" below"; }
+            char where[32];
+            std::snprintf(where,sizeof where," paged at %x",address);
+            add(prefixes,escape,op,1,&operand);
+            forms.back().setup=code; forms.back().paged=true; forms.back().name+=where+text;
+        };
+        for (const Bytes &size:{Bytes{},Bytes{0x66}}) {
+            for (unsigned op:{0xb0u,0xb1u,0xc0u,0xc1u}) {
+                for (unsigned address:{0x5010u,0x5ffdu,0x5ffeu,0x5fffu,0x6010u,0xbffdu,0xbfffu,0xc010u}) paged(size,1,op,address,None);
+                if (op<0xc0) for (unsigned address:{0x5010u,0x5ffdu,0x5ffeu,0x5fffu,0x6010u}) paged(size,1,op,address,Equal);
+            }
+            for (unsigned address:{0x5010u,0x5ff8u,0x5ff9u,0x5ffcu,0x5fffu,0x6000u,0xbff8u,0xbff9u,0xbffcu,0xc000u}) {
+                paged(size,1,0xc7,address,None);
+                if (address<0x6000) { paged(size,1,0xc7,address,Equal); paged(size,1,0xc7,address,Low); }
+            }
+            for (unsigned address:{0x5010u,0x5ffcu,0x6010u,0xbff8u,0xbffcu,0xbffeu,0xc000u})
+                for (Preset preset:{None,Index,Under}) paged(size,0,0x62,address,preset);
         }
     }
 
@@ -488,6 +545,15 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         put(tables,{0x47,0,0,5,0,0,0,0,0xff,0,0,0x10,0,0});
         // 38 is the LDT and 40 the TSS.
         put(0x538,{0x17,0,0x80,5,0,0x82,0,0, 0x67,0,0,0x2c,0,0x89,0,0});
+        if (f.paged) {
+            // A directory at 9000h and one table at A000h map the first
+            // 128 KiB onto itself, accessed and dirty so that no walk writes.
+            auto entry=[&](unsigned address,uint32_t value) {
+                put(address,{uint8_t(value),uint8_t(value>>8),uint8_t(value>>16),uint8_t(value>>24)});
+            };
+            entry(0x9000,0xa067);
+            for (unsigned page=0;page<32;++page) entry(0xa000+4*page,page==0xc ? 0 : page*4096+(page==6 ? 0x25 : 0x67));
+        }
         if (f.bitmap) {
             // The TSS grows by a bitmap for ports 0 to FFh and its closing byte.
             bus.ram[0x540]=0x88;
