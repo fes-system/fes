@@ -1239,17 +1239,16 @@ module fes_286 (
                     // The Harris byte DIV starts its register exception frame at T24.
                     // Word division adds eight clocks and IDIV adds five. The
                     // memory operand path overlaps one clock of this interval.
-                    divide_error_clocks <= (md_word ? 5'd21 : 5'd13) +
+                    // AAM with radix zero starts its frame one clock later than byte DIV.
+                    divide_error_clocks <= md_adjust ? 5'd14 :
+                                           (md_word ? 5'd21 : 5'd13) +
                                            (md_signed ? 5'd5 : 5'd0) - 5'(md_memory);
                     eu <= EU_MULDIV_WAIT;
                 end
                 EU_MULDIV_WAIT: if (md_done) begin
                     if (md_error) begin
-                        if (md_adjust) begin_divide_error();
-                        else begin
-                            commit_alu_flags(md_fault_flags);
-                            eu <= EU_DIVIDE_FAULT;
-                        end
+                        commit_alu_flags(md_fault_flags);
+                        eu <= EU_DIVIDE_FAULT;
                     end else if (md_adjust) begin
                         gpr[AX] <= {md_divide ? md_ax[7:0] : 8'd0, adjust_al};
                         commit_alu_flags({adjust_carry, adjust_al[7], adjust_al == 0,
