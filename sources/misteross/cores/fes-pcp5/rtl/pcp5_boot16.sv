@@ -689,7 +689,7 @@ module pcp5_boot16 (
                     (task_image && task_mem_lock) ||
                     (!stopped && ((exchange_memory && (phase==ALU_READ || phase==MOV_MEM)) ||
                                   (bit_lock && (phase==ALU_EA || phase==ALU_READ || phase==ALU_EXEC))));
-    assign mem_probe=phase==FRAME_SP && allocating_frame && pm;
+    assign mem_probe=phase==FRAME_SP && allocating_frame && cr0[0];
     assign mem_write_intent=mem_probe || (phase==ALU_READ && (mem_rmw || shifted_memory || exchange_memory));
     wire memory_stack=(group_push || group_pop) && mr[7:6]!=3;
     logic group_push_mem, group_pop_mem;
@@ -2311,7 +2311,11 @@ module pcp5_boot16 (
                 end
                 X87_EXEC: begin
                     if (scalar_x87_done) begin ip<=pending_ip; retired<=1; phase<=RUN; end
-                    else if (scalar_x87_unavailable || (scalar_x87_error && cr0[5]) || scalar_x87_limit_fault) begin
+                    else if (cr0[0] && (scalar_x87_unavailable || (scalar_x87_error && cr0[5]) || scalar_x87_limit_fault)) begin
+                        // A virtual 8086 task's x87 faults go through the IDT.
+                        enter_exception(ip,scalar_x87_unavailable ? 8'd7 :
+                                        scalar_x87_limit_fault ? (mem_segment_id==2 ? 8'd12 : 8'd13) : 8'd16,32'd0,4'd0);
+                    end else if (scalar_x87_unavailable || (scalar_x87_error && cr0[5]) || scalar_x87_limit_fault) begin
                         pending_ip<=ip;
                         int_vector<=scalar_x87_unavailable ? 8'd7 :
                                     scalar_x87_limit_fault ? (mem_segment_id==2 ? 8'd12 : 8'd13) : 8'd16;
@@ -2544,9 +2548,11 @@ module pcp5_boot16 (
                 end
                 PM_EVENT: if (gate_done) begin
                     protected_call<=0;
-                    if (gate_fault && (protected_call || (protected_iret && gate_switch_stack))) begin
+                    if (gate_fault && (protected_call || (protected_iret && gate_switch_stack) ||
+                                       (!protected_iret && !hardware_interrupt && !processor_exception))) begin
                         // Faults validating an outer return retain the interrupted supervisor frame.
-                        // A faulting call-gate CALL restarts at the CALL.
+                        // A faulting call-gate CALL restarts at the CALL, and a refused INT n at
+                        // the INT: a virtual 8086 monitor emulates the interrupt from that #GP.
                         if (gate_vector==14) enter_exception(ip,8'd14,system_fault_linear,system_fault_code);
                         else begin
                             enter_exception(ip,{3'd0,gate_vector},32'd0,4'd0);

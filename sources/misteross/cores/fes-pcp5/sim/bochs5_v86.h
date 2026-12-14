@@ -12,12 +12,15 @@ struct V86Event {
 // Scenario 0 runs the task at IOPL 3, as Windows' VMM does: CLI, STI, PUSHF,
 // POPF, INT n and IRET execute in the task. Scenario 1 runs it at IOPL 0,
 // where each of them raises #GP(0) to the monitor. Ports follow the TSS I/O
-// permission bitmap in both, whatever IOPL is.
+// permission bitmap in both, whatever IOPL is. Scenario 2 is what a monitor
+// leans on: INT n refused by a ring-0 gate, the task's data segments gone in
+// the handler, #NM for a task that uses the x87 with TS set, and page faults
+// in the middle of instructions that touch memory more than once.
 void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
-    const bool trapping=scenario==1;
+    const bool trapping=scenario==1, paged=scenario==2;
     const uint32_t vm=0x20000, entry_flags=vm|(trapping ? 0x202u : 0x3202u);
-    const uint32_t code=0x40000, int21=0x7000, gp=0x7100, ud=0x7200, pf=0x7300, irq=0x7500, top=0x8000;
-    const Bytes task=trapping ? Bytes{
+    const uint32_t code=0x40000, int21=0x7000, gp=0x7100, ud=0x7200, pf=0x7300, irq=0x7500, nm=0x7600, int22=0x7700, top=0x8000;
+    Bytes task=trapping ? Bytes{
         0xfa,0x90,0x90,             // 0000 CLI
         0xfb,0x90,0x90,             // 0003 STI
         0x9c,0x90,0x90,             // 0006 PUSHF
@@ -53,8 +56,7 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
         0xfc,                       // 0047 CLD
         0xeb,0xfe                   // 0048
     };
-    const unsigned end_ip=task.size()-2;
-    const std::vector<V86Event> expected=trapping ? std::vector<V86Event>{
+    std::vector<V86Event> expected=trapping ? std::vector<V86Event>{
         {EventKind::Exception,13,0,0x00},{EventKind::Exception,13,0,0x03},{EventKind::Exception,13,0,0x06},
         {EventKind::Exception,13,0,0x09},
         {EventKind::SoftwareInterrupt,0x21,0,0x0c},{EventKind::Exception,13,0,0x0c}, // the refused INT, then its #GP
@@ -64,6 +66,46 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
         {EventKind::SoftwareInterrupt,0x21,0,0x18},{EventKind::Exception,13,0,0x2d},
         {EventKind::Exception,6,0,0x30},{EventKind::Exception,13,0,0x33},{EventKind::Exception,14,6,0x3d}
     };
+    std::vector<unsigned> absent{0x30};                  // pages that arrive on demand
+    std::vector<std::pair<uint32_t,Bytes>> images;       // what the task finds in memory
+    if (paged) {
+        task.clear(); expected.clear(); absent.clear();
+        auto add=[&](const Bytes &bytes) { task.insert(task.end(),bytes.begin(),bytes.end()); };
+        auto software=[&](unsigned vector) { expected.push_back({EventKind::SoftwareInterrupt,vector,0,unsigned(task.size())}); };
+        auto fault=[&](unsigned vector,unsigned error) { expected.push_back({EventKind::Exception,vector,error,unsigned(task.size())}); };
+        auto word=[&](uint32_t linear,unsigned value) { images.push_back({linear,{uint8_t(value),uint8_t(value>>8)}}); };
+        // Stack k has SS:1000h on a page boundary, with one side absent.
+        auto stack=[&](unsigned k,unsigned sp,bool upper_absent) {
+            const unsigned ss=0x3000+0x200*k;
+            add({0xb8,uint8_t(ss),uint8_t(ss>>8),0x8e,0xd0,0xbc,uint8_t(sp),uint8_t(sp>>8)}); // MOV AX,ss; MOV SS,AX; MOV SP,sp
+            absent.push_back(0x30+2*k+upper_absent);
+            return uint32_t(ss)<<4;
+        };
+        software(8); fault(13,0x42); add({0xcd,0x08,0x90});             // INT 8: its gate is ring 0's
+        software(0x22); add({0xcd,0x22});                                 // the handler reads DS, ES, FS and GS
+        fault(7,0); add({0xdb,0xe3});                                     // FNINIT with TS set
+        add({0xd9,0xe8});                                                 // FLD1
+        add({0xd9,0x1e,0x60,0x00});                                       // FSTP dword [0060h]
+        add({0xb8,0x11,0x11,0xbb,0x22,0x22,0xb9,0x33,0x33,0xba,0x44,0x44,0xbd,0x55,0x55,0xbe,0x66,0x66,0xbf,0x77,0x77});
+        stack(0,0x1008,false); fault(14,6); add({0x60});                  // PUSHA: the fifth word faults
+        uint32_t base=stack(1,0x0ff8,true); fault(14,4); add({0x61});     // POPA: the fifth word faults
+        images.push_back({base+0xff8,{0xd1,0x0d,0x51,0x05,0xb9,0x0b,0xad,0xde,0xb8,0x0b,0xd8,0x0d,0xc8,0x0c,0xa8,0x0a}});
+        stack(2,0x1002,false); fault(14,6); add({0x9a,0,0,0,0x44});       // far CALL: CS is pushed, IP faults
+        base=stack(3,0x0ffe,true); fault(14,4); add({0xcb});              // RETF: IP is read, CS faults
+        word(base+0xffe,task.size()); word(base+0x1000,code>>4);
+        base=stack(4,0x0ffc,true); fault(14,4); add({0xcf});              // IRET: IP and CS are read, FLAGS faults
+        word(base+0xffc,task.size()); word(base+0xffe,code>>4); word(base+0x1000,0x0a03);
+        stack(5,0x1002,false); fault(14,6); add({0xc8,8,0,0});            // ENTER 8,0: BP is pushed, the new SP faults
+        absent.push_back(0x3c);
+        add({0xb8,0,0x3c,0x8e,0xc0,0xbf,0x10,0,0xbe,0,0}); fault(14,6); add({0xa5});              // MOVSW to an absent page
+        absent.push_back(0x3e);
+        add({0xb8,0,0x3d,0x8e,0xc0,0xbf,0xfc,0x0f,0xbe,0,0,0xb9,4,0}); fault(14,6); add({0xf3,0xa5}); // REP MOVSW into one
+        absent.push_back(0x3f);
+        add({0xb8,0,0x3f,0x8e,0xd8}); fault(14,6); add({0x01,0x06,0x10,0x00});                    // ADD [0010h],AX
+        add({0xeb,0xfe});
+        images.push_back({0x41000,{0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88}});
+    }
+    const unsigned end_ip=task.size()-2;
 
     auto install=[&] {
         std::fill_n(bus.ram.data(),bus.ram.size(),0);
@@ -87,11 +129,14 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
         bus.ram[0x2066]=0x68;
         bus.ram[0x2068+0x70/8]=1;
         bus.ram[0x2168]=0xff;
-        gate(6,ud,0x8e); gate(8,irq,0x8e); gate(13,gp,0x8e); gate(14,pf,0x8e); gate(0x21,int21,0xee);
+        gate(6,ud,0x8e); gate(7,nm,0x8e); gate(8,irq,0x8e); gate(13,gp,0x8e); gate(14,pf,0x8e);
+        gate(0x21,int21,0xee); gate(0x22,int22,0xee);
         // The first megabyte maps to itself. The monitor's pages are
-        // supervisor pages, and the page at 30000h arrives on demand.
+        // supervisor pages, and the absent pages arrive on demand.
         dword(0x9000,0xa007);
-        for (unsigned page=0;page<256;++page) dword(0xa000+4*page,page==0x30 ? 0 : (page<<12)|(page<16 ? 3u : 7u));
+        for (unsigned page=0;page<256;++page)
+            dword(0xa000+4*page,std::find(absent.begin(),absent.end(),page)!=absent.end() ? 0 : (page<<12)|(page<16 ? 3u : 7u));
+        for (const auto &image:images) put(image.first,image.second);
         // The oracle reads POPF's stack word before it refuses the instruction;
         // Intel documents the IOPL check first, which is the RTL's order. The
         // stack page starts accessed so the two orders leave the same tables.
@@ -100,7 +145,7 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
                        0xbc,0,0x80,0,0,                                   // MOV ESP,8000h
                        0xb8,0x18,0,0,0,0x0f,0x00,0xd8,                    // LTR
                        0xb8,0,0x90,0,0,0x0f,0x22,0xd8,                    // CR3
-                       0xb8,0x11,0,1,0xe0,0x0f,0x22,0xc0};                // paging and WP
+                       0xb8,uint8_t(paged ? 0x19 : 0x11),0,1,0xe0,0x0f,0x22,0xc0}; // paging and WP; TS for the x87 case
         // The V86 frame, from GS down to EIP.
         for (uint32_t value:{0x6100u,0x6000u,0x4100u,0x4200u,0x5000u,0x1000u,entry_flags,code>>4,0u}) {
             monitor.push_back(0x68);
@@ -111,7 +156,12 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
         put(int21,{0x43,0xcf});                                      // INC EBX; IRETD
         put(gp,{0x83,0x44,0x24,4,3,0x83,0xc4,4,0xcf});               // step the saved EIP over the instruction
         put(ud,{0x83,0x04,0x24,3,0xcf});
-        put(pf,{0x36,0xc7,0x05,0xc0,0xa0,0,0,7,0,3,0,0x83,0xc4,4,0xcf}); // map the page and retry
+        // #PF maps the page CR2 names and retries: its PTE is at a000h+4*(CR2>>12).
+        put(pf,{0x50,0x53,0x0f,0x20,0xd0,0x89,0xc3,0x81,0xe3,0,0xf0,0xff,0xff,0x83,0xcb,7,   // EBX=frame|7
+                0xc1,0xe8,12,0xc1,0xe0,2,0x36,0x89,0x98,0,0xa0,0,0,                            // MOV SS:[EAX+a000h],EBX
+                0x5b,0x58,0x83,0xc4,4,0xcf});
+        put(nm,{0x0f,0x06,0xcf});                                    // CLTS; IRETD
+        put(int22,{0x8c,0xd8,0x8c,0xc3,0x8c,0xe1,0x8c,0xea,0xcf});   // MOV EAX,DS; EBX,ES; ECX,FS; EDX,GS; IRETD
         put(irq,{0x47,0xcf});                                        // INC EDI; IRETD
         put(code,task);
         bus.ram[0x44000]=0xcb;                                       // RETF
@@ -159,9 +209,9 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
         const bool from_task=before.eflags&vm;
         // The RTL takes a fault or an interrupt without retiring; it shows
         // as the handler's first instruction while the oracle is in the task.
-        const bool fault=from_task && m.cpu.cs==8 && (m.cpu.pc==gp || m.cpu.pc==ud || m.cpu.pc==pf);
+        const bool fault=from_task && m.cpu.cs==8 && (m.cpu.pc==gp || m.cpu.pc==ud || m.cpu.pc==pf || m.cpu.pc==nm);
         const bool external=from_task && m.cpu.cs==8 && m.cpu.pc==irq;
-        if (!trapping && !raised && from_task && before.eip==5) { m.cpu.manual_intr=1; raised=true; }
+        if (scenario==0 && !raised && from_task && before.eip==5) { m.cpu.manual_intr=1; raised=true; }
         if (!m.cpu.retire_count && !fault && !external) continue;
         // The fast engine retires the monitor's flat 32-bit code two at a time.
         const unsigned retiring=fault || external ? 1 : unsigned(m.cpu.retire_count);
@@ -211,8 +261,8 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
         }
         if (finished(after)) break;
     }
-    check(seen==expected && interrupted==!trapping,"the RTL's V86 events differ from the oracle's");
-    if (!(m.mem.ports==bus.ports && bus.ports.size()==1 && bus.ports[0].address==0x80 && bus.ports[0].write)) {
+    check(seen==expected && interrupted==(scenario==0),"the RTL's V86 events differ from the oracle's");
+    if (!(m.mem.ports==bus.ports && bus.ports.size()==(paged ? 0 : 1) && (paged || (bus.ports[0].address==0x80 && bus.ports[0].write)))) {
         for (const auto &x:m.mem.ports) std::fprintf(stderr,"RTL port %04x size %u data %x write %d\n",x.address,x.size,x.data,x.write);
         for (const auto &x:bus.ports) std::fprintf(stderr,"Pentium port %04x size %u data %x write %d\n",x.address,x.size,x.data,x.write);
         throw std::runtime_error("the ports a V86 task reached differ from Pentium");
@@ -222,7 +272,7 @@ void v86_monitor(Oracle &ref,Memory &bus,unsigned scenario) {
 
 void v86_suite(Oracle &ref,Memory &bus) {
     unsigned cases=0;
-    for (unsigned scenario:{0u,1u}) {
+    for (unsigned scenario:{0u,1u,2u}) {
         try { v86_monitor(ref,bus,scenario); }
         catch (...) { std::fprintf(stderr,"V86 monitor scenario %u\n",scenario); throw; }
         ++cases;
