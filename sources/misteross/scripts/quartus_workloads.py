@@ -24,6 +24,10 @@ FULL_CLASS = "full-pro"
 IDENTITY_CLASS = "identity-probe"
 MEASURED_FIT_CLASS = "measured-fit"
 GROWN_CLASS = "observed-growth"
+DECLARED_CLASS = "declared"
+# Every class a live lease's holder record may carry. quartus_jobs' host probe
+# reads the same list, so host choice and admission charge a holder alike.
+HOLDER_CLASSES = (IDENTITY_CLASS, MEASURED_FIT_CLASS, GROWN_CLASS, DECLARED_CLASS, FULL_CLASS, "full")
 GIB_KIB = 1024 * 1024
 MEASUREMENT_LEDGER = b"sources/misteross/scripts/quartus-workload-measurements.toml"
 
@@ -103,13 +107,27 @@ def _measurement_rows(path: Path = MEASUREMENTS) -> list[dict]:
 
 
 def classify(command: list[str], edition: str, full_peak_gib: int, *,
-             repo: Path | None = None, revision: str = "HEAD") -> dict:
-    """Return a verified reservation; malformed, unknown and stale inputs use full peak."""
+             repo: Path | None = None, revision: str = "HEAD",
+             declared_peak_gib: int | None = None) -> dict:
+    """Return a verified reservation; malformed, unknown and stale inputs use full peak.
+
+    declared_peak_gib is the caller's own figure for a small job (quartus_jobs
+    --peak-gib). It may only lower the reservation: at or above the full peak
+    the full peak applies. A job that grows past it is charged what it uses,
+    up to the full peak (quartus_jobs' observed-growth check)."""
     fallback = _full(full_peak_gib, "workload has no matching verified measurement")
     if edition != "pro":
         return _full(full_peak_gib, "non-Pro edition uses its configured peak", "full")
     if not command or any(not isinstance(arg, str) for arg in command):
         return _full(full_peak_gib, "empty or malformed command")
+    if declared_peak_gib is not None:
+        if isinstance(declared_peak_gib, bool) or not isinstance(declared_peak_gib, int) or declared_peak_gib < 1:
+            return _full(full_peak_gib, "malformed declared peak")
+        if declared_peak_gib >= full_peak_gib:
+            return _full(full_peak_gib, "declared peak at or above the full peak")
+        return {"schema_version": SCHEMA_VERSION, "class": DECLARED_CLASS,
+                "reserved_peak_gib": declared_peak_gib,
+                "evidence": {"kind": "caller-declared", "declared_peak_gib": declared_peak_gib}}
 
     # Identity probes are intentionally an exact, direct invocation. Shells,
     # scripts, extra arguments and compile/fit modes cannot inherit this class.
@@ -165,7 +183,7 @@ def valid_holder_metadata(data: object, *, pid: int, start_time: str,
     if data.get("pid") != pid or not start_time or data.get("start_time") != start_time:
         return None
     job_class = data.get("class")
-    if job_class not in {IDENTITY_CLASS, MEASURED_FIT_CLASS, GROWN_CLASS, FULL_CLASS, "full"}:
+    if job_class not in HOLDER_CLASSES:
         return None
     peak = data.get("reserved_peak_gib")
     if isinstance(peak, bool) or not isinstance(peak, int) or not 1 <= peak <= full_peak_gib:

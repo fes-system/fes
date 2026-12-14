@@ -443,6 +443,10 @@ boot:
     xorw %ax, %ax
     movw %ax, %ss
     movw $0x7c00, %sp
+.ifdef PC286_FES_BIOS
+    movb $0x10, %al
+    outb %al, $0x80
+.endif
     call ata_bios_init
 .else
     /* The opt-in AT fixture supplies the video ROM and the discrete
@@ -502,8 +506,12 @@ boot:
 .ifdef PC286_SCREEN
     /* Install the option ROM's INT 10h before DOS writes its first
      * character. The debug-only teletype has no physical display. */
+.ifdef PC286_FES_BIOS
+    call fes_at286_post
+.else
     lcall $0xc000, $3
     cld
+.endif
 .endif
 .Lenter_vbr:
     xorw %ax, %ax
@@ -520,11 +528,20 @@ boot:
     cmpw $0xaa55, 0x7dfe
     jne .Lboot_failed
 .endif
+.ifdef PC286_FES_BIOS
+    movb $0x7c, %al
+    outb %al, $0x80
+.endif
     ljmp $0, $0x7c00
 .ifdef PC286_ATA_DOS
 .Lboot_failed:
+.ifdef PC286_FES_BIOS
+    movb $0xe2, %al
+    outb %al, $0x80
+.else
     movb $0x1e, %al
     outb %al, $0xe9
+.endif
 .ifdef PC286_SCREEN
     movw $(no_boot - rom_start), %si
     movw $7, %bx
@@ -1041,6 +1058,10 @@ keyboard_shifted:
 no_boot:
     .asciz "No bootable disk. Select a bootable ATA image and restart."
 .endif
+.endif
+
+.ifdef PC286_FES_BIOS
+.include "post286.inc"
 .endif
 
 .org 0xfff0, 0xf4

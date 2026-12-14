@@ -42,6 +42,8 @@ TARGETS = {
     'pcp5': ('sim-fes-pcp5',),
     'de25-x87': ('sim-fes-de25-x87',),
     'de25-ramtest': ('sim-fes-de25-ramtest',),
+    'de25-clktest': ('sim-fes-de25-clktest',),
+    'clock': ('sim-fes-clock',),
     'sdram': ('sim-fes-sdram',),
 }
 

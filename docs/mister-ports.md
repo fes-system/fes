@@ -14,7 +14,7 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
 | Pin: fork, commit on `fes`, board, release scope | [config/ports.toml](../config/ports.toml) | reviewed PR here |
 | Generic DE25 producer | `sources/misteross/boards/de25nano/producers/build_mister_port_package.py` | FES |
 | Licence scan and gate | `sources/misteross/scripts/port_licenses.py` | FES |
-| Fork CI, weekly upstream sync, pin PR | reusable `.github/workflows/port-ci.yml`, `port-sync.yml`, `port-pin.yml`, called from the fork at tag `port-workflows-v1` | FES |
+| Fork CI, weekly upstream sync, pin PR | reusable `.github/workflows/port-ci.yml`, `port-sync.yml`, `port-pin.yml`, called from the fork at tag `port-workflows-v2` | FES |
 
 ## Steps
 
@@ -36,8 +36,11 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    CI to run on its PRs; the pin workflow needs `FES_PIN_TOKEN`.
 4. **Build** against the shell, fix what Quartus Pro on Agilex 5 refuses, mark
    every edit to an upstream file `FES:` with its reason, and pass the timing
-   gate. `build_mister_port_package.py --check-only` runs the fetch and licence
-   gate the farm runs.
+   gate. `build_mister_port_package.py --check-only` runs the fetch, the licence
+   gate, the shell's port check and the parse of the port's reviewed signoff
+   table (`config/port-signoff/<core_id>.toml`), as the farm does. Fork CI runs
+   the same port check on the tree
+   (`sources/misteross/boards/de25nano/mister_shell/build.py check --port .`).
 5. **Kit smoke** on any free DE25 kit with a freely redistributable test ROM.
 6. **Register.** A PR adding the port's row to `config/ports.toml`
    (`release_scope = "held-back"` until it is ready to list). Main CI fetches

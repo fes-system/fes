@@ -166,7 +166,7 @@ func validateSource(s Source) error {
 	if s.UpstreamRepository != "" && (!validRepository(s.UpstreamRepository) || !hex40RE.MatchString(s.UpstreamRevision)) {
 		return errors.New("core package: invalid source upstream")
 	}
-	if s.Notice == "" || len(s.Notice) > MaxSourceNotice {
+	if s.Notice == "" || escapedNoticeSize(s.Notice) > MaxSourceNotice {
 		return fmt.Errorf("core package: source.notice must be 1 through %d bytes", MaxSourceNotice)
 	}
 	for _, character := range s.Notice {
@@ -364,4 +364,17 @@ func packageIdentity(manifest, payload []byte, maps ...[]byte) string {
 		_, _ = digest.Write(mapping)
 	}
 	return hex.EncodeToString(digest.Sum(nil))
+}
+
+// escapedNoticeSize is the notice's size once JSON-escaped; validateSource
+// already refuses every other control character.
+func escapedNoticeSize(notice string) int {
+	size := len(notice)
+	for i := 0; i < len(notice); i++ {
+		switch notice[i] {
+		case '"', '\\', '\n', '\t':
+			size++
+		}
+	}
+	return size
 }

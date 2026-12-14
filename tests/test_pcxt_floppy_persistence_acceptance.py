@@ -185,18 +185,53 @@ class SourceObserverCleanupTest(unittest.TestCase):
                     return {'owner': 'unexpected'}
                 if persistent:
                     observer = p.app.PrestartedObserver(observe, seconds=.8)
-                    with self.assertRaises(p.pa.AcceptanceError): observer.check()
+                    with self.assertRaises(p.pa.AcceptanceError) as caught:
+                        observer.check()
                     observer.close()
                 else:
-                    with self.assertRaises(p.pa.AcceptanceError):
+                    with self.assertRaises(p.pa.AcceptanceError) as caught:
                         p.app._hard_deadline_observation(observe, seconds=.8)
+                self.assertFalse(getattr(caught.exception, 'source_cleanup_incomplete', False))
                 self.assertTrue(path.exists(), 'source process did not start before the deadline')
                 pids = json.loads(path.read_text())
                 for pid in pids:
                     status = Path('/proc') / str(pid) / 'stat'
-                    if status.exists():
-                        self.assertEqual(status.read_text().split(') ')[1][0], 'Z',
-                                         f'source process {pid} is still running')
+                    try:
+                        raw = status.read_text()
+                    except FileNotFoundError:
+                        continue
+                    self.assertEqual(raw.split(') ')[1][0], 'Z',
+                                     f'source process {pid} is still running')
+
+    def test_transient_group_exit_passes_drain_proof(self):
+        real_killpg = p.os.killpg
+        probes = {'count': 0}
+        def transient_killpg(pgid, sig):
+            if sig == 0:
+                probes['count'] += 1
+                if probes['count'] <= 2:
+                    return None
+                raise ProcessLookupError
+            return real_killpg(pgid, sig)
+        with mock.patch.object(p.os, 'killpg', side_effect=transient_killpg):
+            with self.assertRaises(p.pa.AcceptanceError) as caught:
+                p._bounded_source_command([sys.executable, '-c', 'import time; time.sleep(30)'],
+                                          p.PhaseDeadline(time.monotonic()+10), cancelled=lambda: True)
+        self.assertFalse(getattr(caught.exception, 'source_cleanup_incomplete', False))
+        self.assertEqual(probes['count'], 3)
+
+    def test_surviving_process_group_fails_closed_after_drain(self):
+        real_killpg = p.os.killpg
+        def persistent_killpg(pgid, sig):
+            if sig == 0:
+                return None
+            return real_killpg(pgid, sig)
+        with mock.patch.object(p, '_GROUP_DRAIN_SECONDS', 0.05), \
+             mock.patch.object(p.os, 'killpg', side_effect=persistent_killpg):
+            with self.assertRaises(p.SourceCleanupError) as caught:
+                p._bounded_source_command([sys.executable, '-c', 'import time; time.sleep(30)'],
+                                          p.PhaseDeadline(time.monotonic()+10), cancelled=lambda: True)
+        self.assertTrue(caught.exception.source_cleanup_incomplete)
     def test_supervised_command_completes_within_observer(self):
         def observe(_deadline):
             result = p.bounded_source_command([sys.executable, '-c', 'print("proof")'],

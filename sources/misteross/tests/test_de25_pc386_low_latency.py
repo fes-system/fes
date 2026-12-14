@@ -796,17 +796,21 @@ module pc386_system(
     assign p2_address = 0; assign p2_burstcount = 0; assign p2_read = 0; assign p2_write = 0;
     assign p2_writedata = 0; assign p2_byteenable = 0;
 endmodule
-module fes_de25_session_display #(
+module fes_de25_min_session_display #(
     parameter [127:0] BUILD_ID = 128'd0,
     parameter [15:0] PICTURE_LEFT = 16'd0, PICTURE_TOP = 16'd0,
     parameter [15:0] PICTURE_WIDTH = 16'd0, PICTURE_HEIGHT = 16'd0,
-    parameter [0:0] COMPLETE_FRAME_ACK = 1'b1
+    parameter [31:0] FIXED_GRANT_BASE = 32'd0,
+    parameter [0:0] COMPLETE_FRAME_ACK = 1'b0
 ) (
-    input wire clk_sys, pixel_clk, reset_n, exec_reset, clock_fault, display_ready, stream_ready,
-    input wire [27:0] machine, input wire crop_960, input wire request, input wire [6:0] opcode,
+    input wire machine_clk, clk_sys, reset_n, pixel_clk, pixel_reset_n, exec_reset,
+    input wire clock_fault, display_ready, stream_ready, crop_960,
+    input wire request, input wire [6:0] opcode,
     input wire [7:0] index, input wire [15:0] argument,
     output reg response_valid = 0, output reg response_error = 0, output reg [15:0] response_data = 0,
     output reg quiesced_sys = 1, output wire [27:0] video,
+    output wire [23:0] video_rgb, output wire video_de, video_hs, video_vs,
+    output reg hdmi_vsync_toggle = 0, output reg hdmi_line16_toggle = 0,
     output reg ui_active = 0, output wire locked, faulted,
     input wire [6:0] address, input wire read, write, input wire [3:0] byteenable,
     input wire [31:0] writedata, output wire [31:0] readdata,
@@ -815,7 +819,8 @@ module fes_de25_session_display #(
     output wire [15:0] avm_byteenable, input wire avm_waitrequest,
     input wire [127:0] avm_readdata, input wire avm_readdatavalid, input wire [1:0] avm_response
 );
-    assign video = machine; assign locked = 1; assign faulted = 0;
+    assign video_rgb = 0; assign video_de = 0; assign video_hs = 0; assign video_vs = 0;
+    assign video = 28'h8000000; assign locked = 1; assign faulted = 0;
     assign readdata = 0; assign readdatavalid = 0; assign writeresponsevalid = 0;
     assign response = 0; assign waitrequest = 0; assign avm_address = 0;
     assign avm_burstcount = 0; assign avm_read = 0; assign avm_byteenable = 0;
@@ -841,12 +846,12 @@ int main(int argc, char** argv) {
     Vfes_de25_pc386_standard dut;
     auto* r = dut.rootp;
     dut.clk_sys = 0; dut.machine_clk = 0; dut.pixel_clk = 0;
-    dut.reset_n = 1; dut.pixel_reset_n = 1; dut.machine_reset_n = 1;
+    dut.reset_n = 1; dut.scanout_reset_n = 1; dut.pixel_reset_n = 1; dut.machine_reset_n = 1;
     dut.video_ready = 1; dut.stream_ready = 1; dut.clock_fault = 0;
     auto tick = [&](unsigned n = 1) {
         for (unsigned i = 0; i < n; ++i) {
-            dut.machine_clk = 0; dut.pixel_clk = 0; dut.eval();
-            dut.machine_clk = 1; dut.pixel_clk = 1; dut.eval();
+            dut.machine_clk = 0; dut.clk_sys = 0; dut.pixel_clk = 0; dut.eval();
+            dut.machine_clk = 1; dut.clk_sys = 1; dut.pixel_clk = 1; dut.eval();
         }
     };
     auto send = [&](uint8_t op, uint8_t idx, uint16_t arg, bool* out_err, uint16_t* out_data) {
@@ -874,7 +879,7 @@ int main(int argc, char** argv) {
     r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 0;
     r->fes_de25_pc386_standard__DOT__display__DOT__ui_active = 1;
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 0,
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 0,
             "ui_active alone must not suppress presenter (Tenfoot overlay visibility)");
 
     // 2. MENU_CONTROL(1, 1) rejected with INVALID_STATE (4) while display_quiesced=1.
@@ -883,7 +888,7 @@ int main(int argc, char** argv) {
     send(0x14, 1, 1, &err, &data);
     require(err && data == 4, "MENU_CONTROL(1,1) must reject with INVALID_STATE while quiesced");
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 0,
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 0,
             "rejected enable must not assert suppress_presenter");
 
     // 3. Invalid arguments return INVALID_ARGUMENT (3).
@@ -897,12 +902,12 @@ int main(int argc, char** argv) {
     send(0x14, 1, 3, &err, &data);
     require(!err && data == 0, "MENU_CONTROL(1,3) failed on active session display");
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 1,
-            "suppress_presenter_pixel did not assert for MENU_CONTROL(1,3)");
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 1,
+            "suppress_presenter_sys did not assert for MENU_CONTROL(1,3)");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 1,
             "cpu_hdmi_compact_index8 did not assert for MENU_CONTROL(1,3)");
-    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 0,
-            "crop_960_pixel must stay 0 for MENU_CONTROL(1,3)");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_sys == 0,
+            "crop_960_sys must stay 0 for MENU_CONTROL(1,3)");
 
     // 4a. MENU_CONTROL(1, 7) enables crop_960 alongside compact index8, even before ui_active rises.
     r->fes_de25_pc386_standard__DOT__display__DOT__ui_active = 0;
@@ -911,21 +916,21 @@ int main(int argc, char** argv) {
     tick(6);
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 1,
             "cpu_hdmi_compact_index8 did not assert for MENU_CONTROL(1,7)");
-    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 1,
-            "crop_960_pixel did not assert for MENU_CONTROL(1,7) with ui_active=0");
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 0,
-            "suppress_presenter_pixel must wait for ui_active=1");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_sys == 1,
+            "crop_960_sys did not assert for MENU_CONTROL(1,7) with ui_active=0");
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 0,
+            "suppress_presenter_sys must wait for ui_active=1");
     r->fes_de25_pc386_standard__DOT__display__DOT__ui_active = 1;
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 1,
-            "suppress_presenter_pixel did not assert after ui_active=1");
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 1,
+            "suppress_presenter_sys did not assert after ui_active=1");
 
     // 4a2. MENU_CONTROL(1, 5) keeps crop_960 and clears compact index8.
     send(0x14, 1, 5, &err, &data);
     require(!err && data == 0, "MENU_CONTROL(1,5) failed on active session display");
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 1,
-            "crop_960_pixel did not stay 1 for MENU_CONTROL(1,5)");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_sys == 1,
+            "crop_960_sys did not stay 1 for MENU_CONTROL(1,5)");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 0,
             "cpu_hdmi_compact_index8 did not clear for MENU_CONTROL(1,5)");
 
@@ -933,12 +938,12 @@ int main(int argc, char** argv) {
     send(0x14, 1, 1, &err, &data);
     require(!err && data == 0, "MENU_CONTROL(1,1) failed on active session display");
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 1,
-            "suppress_presenter_pixel did not assert for CPU HDMI");
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 1,
+            "suppress_presenter_sys did not assert for CPU HDMI");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 0,
             "cpu_hdmi_compact_index8 did not clear for MENU_CONTROL(1,1)");
-    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 0,
-            "crop_960_pixel did not clear for MENU_CONTROL(1,1)");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_sys == 0,
+            "crop_960_sys did not clear for MENU_CONTROL(1,1)");
 
     // 5. MENU_CONTROL(1, 0) clears all three flags even if quiesced.
     send(0x14, 1, 7, &err, &data);
@@ -946,34 +951,58 @@ int main(int argc, char** argv) {
     tick(6);
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 1,
             "cpu_hdmi_compact_index8 did not re-enable");
-    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 1,
-            "crop_960_pixel did not re-enable");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_sys == 1,
+            "crop_960_sys did not re-enable");
     r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 1;
     send(0x14, 1, 0, &err, &data);
     require(!err && data == 0, "MENU_CONTROL(1,0) must always succeed");
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 0,
-            "MENU_CONTROL(1,0) did not clear suppress_presenter_pixel");
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 0,
+            "MENU_CONTROL(1,0) did not clear suppress_presenter_sys");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 0,
             "MENU_CONTROL(1,0) did not clear cpu_hdmi_compact_index8");
-    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 0,
-            "MENU_CONTROL(1,0) did not clear crop_960_pixel");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_sys == 0,
+            "MENU_CONTROL(1,0) did not clear crop_960_sys");
 
     // 6. Display quiescing automatically clears ownership, compact index8, and crop_960.
     r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 0;
     send(0x14, 1, 7, &err, &data);
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 1, "re-enable failed");
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 1, "re-enable failed");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 1, "compact re-enable failed");
-    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 1, "crop re-enable failed");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_sys == 1, "crop re-enable failed");
     r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 1;
     tick(6);
-    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 0,
-            "quiesce did not auto-clear suppress_presenter_pixel");
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_sys == 0,
+            "quiesce did not auto-clear suppress_presenter_sys");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 0,
             "quiesce did not auto-clear cpu_hdmi_compact_index8");
-    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 0,
-            "quiesce did not auto-clear crop_960_pixel");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_sys == 0,
+            "quiesce did not auto-clear crop_960_sys");
+
+    // 7. Beacon toggles from display propagate into machine_clk beacon_valid/beacon_word.
+    r->fes_de25_pc386_standard__DOT__display__DOT__hdmi_vsync_toggle = 1;
+    bool saw_vsync = false;
+    for (unsigned t = 0; t < 6; ++t) {
+        tick(1);
+        if (r->fes_de25_pc386_standard__DOT__beacon_valid &&
+            (r->fes_de25_pc386_standard__DOT__beacon_word & 0x3ffu) == 725u) {
+            saw_vsync = true;
+            break;
+        }
+    }
+    require(saw_vsync, "hdmi_vsync_toggle did not drive beacon_v=725");
+    r->fes_de25_pc386_standard__DOT__display__DOT__hdmi_line16_toggle = 1;
+    bool saw_line16 = false;
+    for (unsigned t = 0; t < 6; ++t) {
+        tick(1);
+        if (r->fes_de25_pc386_standard__DOT__beacon_valid &&
+            (r->fes_de25_pc386_standard__DOT__beacon_word & 0x3ffu) == 0u) {
+            saw_line16 = true;
+            break;
+        }
+    }
+    require(saw_line16, "hdmi_line16_toggle did not reset beacon_v=0");
 
     std::puts("PASS standard wrapper explicit CPU HDMI suppress_presenter");
     return 0;
@@ -1777,6 +1806,398 @@ int main(int argc, char** argv) {
             res = subprocess.run([str(mdir / 'Vpc386_vga_scanout')], check=False, capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f'stdout={res.stdout}\nstderr={res.stderr}')
             self.assertIn('PASS index8 CRTC 9x1->720x400 transition committed cleanly', res.stdout)
+
+    def test_vga_scanout_byte_mode_paired_bursts(self):
+        derive = load(PC386 / 'derive.py', 'test_low_latency_byte_burst_derive')
+        tb_cpp = r"""
+#include "Vpc386_vga_scanout.h"
+#include "Vpc386_vga_scanout___024root.h"
+#include "verilated.h"
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <vector>
+
+static void require(bool cond, const char* msg) {
+    if (!cond) {
+        std::fprintf(stderr, "FAIL byte_burst_tb: %s\n", msg);
+        std::exit(1);
+    }
+}
+
+static uint64_t pattern_beat(uint32_t beat) {
+    uint64_t v = 0;
+    for (int b = 0; b < 8; ++b) {
+        uint8_t val = uint8_t(((beat * 7u) + (b * 29u) + 0x13u) & 0xffu);
+        v |= uint64_t(val) << (8 * b);
+    }
+    return v;
+}
+
+static uint32_t dac_expected(uint8_t idx) {
+    uint8_t r = idx;
+    uint8_t g = uint8_t(~idx);
+    uint8_t b = uint8_t(idx ^ 0x55u);
+    return (uint32_t(r) << 16) | (uint32_t(g) << 8) | uint32_t(b);
+}
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    Vpc386_vga_scanout dut;
+    dut.clk = 0; dut.reset = 1; dut.system_clocks = 0; dut.misc = 0; dut.video_enable = 1;
+    dut.crtc_written = 1; dut.seq_reset = 3; dut.seq_clocking = 1; dut.char_map = 0;
+    dut.shift_mode = 2; dut.graphics = 1;
+    dut.crtc0 = 95; dut.crtc1 = 79; dut.crtc6 = 25; dut.crtc7 = 0; dut.crtc8 = 0;
+    dut.crtc9 = 0; dut.crtc10 = 0; dut.crtc11 = 0; dut.crtc12 = 0; dut.crtc13 = 0;
+    dut.crtc14 = 0; dut.crtc15 = 0; dut.crtc16 = 20; dut.crtc17 = 0;
+    dut.crtc18 = 15; // 320x16 Mode X/13h (80 chars * 4 px = 320 px, columns=82)
+    dut.crtc19 = 40; dut.crtc20 = 0; dut.crtc23 = 0x43; dut.crtc24 = 255;
+    dut.attr_pas = 1; dut.attr_mode = 0; dut.overscan = 0;
+    dut.plane_enable = 15; dut.pel_pan = 0; dut.color_select = 0; dut.pel_mask = 0xff;
+    dut.palette_value = 0; dut.dac_write = 0; dut.dac_write_index = 0; dut.dac_write_data = 0;
+    dut.dac_8bit = 1; dut.dac_read_index = 0; dut.dac_read_cycle = 0;
+    dut.vbe_enabled = 0; dut.vbe_bpp = 8; dut.vbe_xres = 0; dut.vbe_yres = 0;
+    dut.vbe_line_offset = 0; dut.vbe_start = 0;
+    dut.fetch_grant = 0; dut.fetch_valid = 0; dut.fetch_data = 0;
+    dut.font_shadow_data = 0; dut.cap_waitrequest = 0; dut.present_buffer = 0;
+    dut.compact_index8 = 0; dut.beacon_valid = 0; dut.beacon_word = 0;
+
+    const uint32_t kCapBase = 0x06140000u;
+    std::array<std::vector<uint64_t>, 3> slots;
+    for (auto& s : slots) s.assign(0x40000u, 0ull);
+    struct PendingFetch { uint64_t ready_cyc; uint64_t data; };
+    std::deque<PendingFetch> fetch_q;
+    uint32_t burst_left = 0, burst_addr = 0;
+    uint32_t committed = 0;
+    int last_slot = -1;
+    std::vector<uint32_t> frame_bursts;
+    bool recording_bursts = false;
+
+    auto tick = [&](uint64_t cyc) {
+        dut.clk = 0;
+        dut.system_clocks = cyc;
+        const bool had_fetch = !fetch_q.empty() && cyc >= fetch_q.front().ready_cyc;
+        dut.fetch_valid = had_fetch ? 1 : 0;
+        dut.fetch_data = had_fetch ? fetch_q.front().data : 0ull;
+        dut.fetch_grant = 0;
+        dut.eval();
+        dut.fetch_grant = (!dut.reset && dut.fetch_request) ? 1 : 0;
+        dut.palette_value = dut.palette_index;
+        dut.eval();
+        if (dut.fetch_grant) {
+            if (recording_bursts) frame_bursts.push_back(dut.fetch_burst);
+            for (uint32_t b = 0; b < dut.fetch_burst; ++b)
+                fetch_q.push_back({cyc + 4u + b, pattern_beat((dut.fetch_beat + b) & 0x7fffu)});
+        }
+        if (!dut.reset && dut.cap_write && !dut.cap_waitrequest) {
+            if (burst_left == 0) {
+                burst_left = dut.cap_burstcount;
+                burst_addr = dut.cap_address;
+            } else {
+                burst_addr += 1;
+            }
+            uint32_t off = burst_addr - kCapBase;
+            uint32_t slot = off >> 18;
+            uint32_t word = off & 0x3ffffu;
+            if (slot < 3) {
+                slots[slot][word] = dut.cap_writedata;
+                if (word == 0x3fff8u && (dut.cap_writedata & 0xffffffffu) != 0u) {
+                    last_slot = int(slot);
+                    ++committed;
+                }
+            }
+            --burst_left;
+        }
+        dut.clk = 1;
+        dut.eval();
+        if (had_fetch) fetch_q.pop_front();
+    };
+
+    uint64_t cyc = 0;
+    for (int i = 0; i < 16; ++i) tick(cyc++);
+    dut.reset = 0;
+    for (uint32_t i = 0; i < 256; ++i) {
+        dut.dac_write = 1;
+        dut.dac_write_index = uint8_t(i);
+        dut.dac_write_data = dac_expected(uint8_t(i));
+        tick(cyc++);
+    }
+    dut.dac_write = 0;
+
+    auto run_case = [&](uint16_t start_addr, uint32_t expected_max_burst, uint32_t max_grants_per_frame, bool check_wrap_8) {
+        dut.crtc12 = uint8_t(start_addr >> 8);
+        dut.crtc13 = uint8_t(start_addr & 0xffu);
+        uint32_t prev = committed;
+        uint64_t limit = cyc + 1000000u;
+        while (committed == prev && cyc < limit) tick(cyc++);
+        while (committed == prev + 1 && cyc < limit) tick(cyc++);
+        frame_bursts.clear();
+        recording_bursts = true;
+        prev = committed;
+        limit = cyc + 1000000u;
+        while (committed == prev && cyc < limit) tick(cyc++);
+        recording_bursts = false;
+        require(committed == prev + 1 && last_slot >= 0, "frame did not commit");
+        require(!frame_bursts.empty(), "no fetch bursts recorded");
+        uint32_t max_b = 0;
+        bool saw_8 = false;
+        for (uint32_t b : frame_bursts) {
+            if (b > max_b) max_b = b;
+            if (b == 8u) saw_8 = true;
+        }
+        require(max_b == expected_max_burst, "unexpected max fetch_burst");
+        require(frame_bursts.size() <= max_grants_per_frame, "too many fetch grants for paired lines");
+        if (check_wrap_8) require(saw_8, "wrap boundary burst=8 not observed");
+
+        const auto& mem = slots[last_slot];
+        uint32_t w = uint32_t((mem[0x3fff8u] >> 32) & 0xffffu);
+        uint32_t h = uint32_t((mem[0x3fff8u] >> 48) & 0xffffu);
+        require(w == 320u && h == 16u, "unexpected Mode X dimensions");
+        for (uint32_t y = 0; y < h; ++y) {
+            uint16_t line_base = uint16_t(start_addr + y * 80u);
+            for (uint32_t x = 0; x < w; ++x) {
+                uint16_t cval = uint16_t(line_base + (x >> 2));
+                uint32_t beat = (cval >> 1) & 0x7fffu;
+                uint64_t bdata = pattern_beat(beat);
+                uint32_t dword_word = uint32_t((cval & 1u) ? (bdata >> 32) : (bdata & 0xffffffffu));
+                uint8_t idx = uint8_t((dword_word >> (8u * (x & 3u))) & 0xffu);
+                uint32_t exp_px = dac_expected(idx);
+                uint64_t cap_w = mem[y * 400u + (x >> 1)];
+                uint32_t got_px = uint32_t((cap_w >> (32u * (x & 1u))) & 0xffffffffu);
+                if (got_px != exp_px) {
+                    std::fprintf(stderr, "PIXEL MISMATCH start=0x%04x (%u,%u) got=0x%08x exp=0x%08x\n",
+                                 start_addr, x, y, got_px, exp_px);
+                    std::exit(1);
+                }
+            }
+        }
+    };
+
+    run_case(0x0000u, 32u, 40u, false); // 16 lines * 2 bursts/line (32+9) = 32 grants
+    run_case(0x0001u, 1u, 1500u, false); // odd start falls back cleanly to 1-beat
+    run_case(0xfff0u, 32u, 60u, true);   // wraps at 0x10000 after burst of 8
+    std::puts("PASS byte-mode paired bursts (even=32, odd=1, wrap=8+32, bit-exact pixels)");
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix='de25-ll-byteburst-') as tmp:
+            work = Path(tmp)
+            derived = work / 'pc386_vga_scanout.sv'
+            derived.write_bytes(derive.retarget_vga_scanout(
+                (ROOT / 'cores/fes-pc386/rtl/pc386_vga_scanout.sv').read_bytes())[0])
+            cpp = work / 'byte_burst_tb.cpp'
+            cpp.write_text(tb_cpp)
+            mdir = work / 'obj'
+            subprocess.run([
+                'verilator', '--cc', '--exe', '--build', '-O3', '-Wall', '-Wno-DECLFILENAME',
+                '-Wno-UNUSEDSIGNAL', '-Wno-WIDTHTRUNC', '--public-flat-rw', '--top-module', 'pc386_vga_scanout',
+                '-GNATIVE_CAPTURE=1', '-GDOT0_N=1', '-GDOT0_D=2',
+                '--Mdir', str(mdir),
+                str(ROOT / 'cores/fes-pc386/rtl/pc386_rate.sv'),
+                str(ROOT / 'cores/fes-pc386/rtl/pc386_ram.sv'),
+                str(derived), str(cpp),
+            ], check=True)
+            res = subprocess.run([str(mdir / 'Vpc386_vga_scanout')], check=False, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'stdout={res.stdout}\nstderr={res.stderr}')
+            self.assertIn('PASS byte-mode paired bursts', res.stdout)
+
+    def test_vga_scanout_index8_fallback_reclaims_token_and_real_drop_still_skips(self):
+        derive = load(PC386 / 'derive.py', 'test_low_latency_token_reclaim_derive')
+        tb_cpp = r"""
+#include "Vpc386_vga_scanout.h"
+#include "Vpc386_vga_scanout___024root.h"
+#include "verilated.h"
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+static void require(bool cond, const char* msg) {
+    if (!cond) {
+        std::fprintf(stderr, "FAIL token_reclaim_tb: %s\n", msg);
+        std::exit(1);
+    }
+}
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    Vpc386_vga_scanout dut;
+    dut.clk = 0; dut.reset = 1; dut.system_clocks = 0; dut.misc = 0; dut.video_enable = 1;
+    dut.crtc_written = 1; dut.seq_reset = 3; dut.seq_clocking = 1; dut.char_map = 0; dut.shift_mode = 0;
+    dut.graphics = 1; dut.crtc0 = 44; dut.crtc1 = 39; dut.crtc6 = 52; dut.crtc7 = 0; dut.crtc8 = 0;
+    dut.crtc9 = 0; dut.crtc10 = 0; dut.crtc11 = 0; dut.crtc12 = 0; dut.crtc13 = 0; dut.crtc14 = 0;
+    dut.crtc15 = 0; dut.crtc16 = 49; dut.crtc17 = 0; dut.crtc18 = 47; dut.crtc19 = 40; dut.crtc20 = 0;
+    dut.crtc23 = 0; dut.crtc24 = 255; dut.attr_pas = 1; dut.attr_mode = 0; dut.overscan = 0;
+    dut.plane_enable = 15; dut.pel_pan = 0; dut.color_select = 0; dut.pel_mask = 0xff; dut.palette_value = 0;
+    dut.dac_write = 0; dut.dac_write_index = 0; dut.dac_write_data = 0; dut.dac_8bit = 0;
+    dut.dac_read_index = 0; dut.dac_read_cycle = 0; dut.vbe_enabled = 0; dut.vbe_bpp = 8; dut.vbe_xres = 0;
+    dut.vbe_yres = 0; dut.vbe_line_offset = 0; dut.vbe_start = 0; dut.fetch_grant = 1; dut.fetch_valid = 1;
+    dut.fetch_data = 0x1122334455667788ull; dut.font_shadow_data = 0; dut.cap_waitrequest = 0;
+    dut.present_buffer = 0; dut.compact_index8 = 1; dut.beacon_valid = 0; dut.beacon_word = 0;
+
+    const uint32_t kCapBase = 0x06140000u;
+    const uint32_t kMagicFvc1 = 0x31435646u;
+    const uint32_t kMagicFvi1 = 0x31495646u;
+    std::array<uint32_t, 3> slot_fmt_magic = {0, 0, 0};
+    struct CommitRec { uint32_t token; uint32_t magic; };
+    std::vector<CommitRec> commits;
+
+    uint32_t burst_left = 0, burst_addr = 0;
+    bool arm_dac_abort = false, dac_pulsed = false;
+    bool blank_next = false, arm_unblank_abort = false, unblank_pulsed = false;
+    bool arm_drop = false, dropping = false;
+    uint64_t drop_start_cyc = 0;
+
+    auto tick = [&](uint64_t cyc) {
+        dut.clk = 0;
+        dut.system_clocks = cyc;
+        dut.eval();
+        if (dropping && dut.capture_drops > 0) {
+            dut.cap_waitrequest = 0;
+            dropping = false;
+            arm_drop = false;
+        }
+        bool start_drop = false;
+        if (!dut.reset && dut.cap_write && !dut.cap_waitrequest) {
+            if (burst_left == 0) {
+                burst_left = dut.cap_burstcount;
+                burst_addr = dut.cap_address;
+            } else {
+                burst_addr += 1;
+            }
+            uint32_t off = burst_addr - kCapBase;
+            uint32_t slot = off >> 18;
+            uint32_t word = off & 0x3ffffu;
+            if (slot < 3) {
+                if (arm_dac_abort && !dac_pulsed && word >= 16u && word < 40u) {
+                    dut.dac_write = 1;
+                    dut.dac_write_index = 2;
+                    dut.dac_write_data = 0x15555u;
+                    dac_pulsed = true;
+                }
+                if (arm_unblank_abort && !unblank_pulsed && word >= 100u && word < 0x3ff00u) {
+                    dut.video_enable = 1;
+                    unblank_pulsed = true;
+                }
+                if (arm_drop && !dropping && word >= 16u && word < 0x3ff00u) {
+                    start_drop = true;
+                }
+                if (word == 0x3fffdu) {
+                    slot_fmt_magic[slot] = uint32_t(dut.cap_writedata >> 32);
+                } else if (word == 0x3fff8u && (dut.cap_writedata & 0xffffffffu) != 0u) {
+                    uint32_t tok = uint32_t(dut.cap_writedata & 0xffffffffu);
+                    commits.push_back({tok, slot_fmt_magic[slot]});
+                    if (blank_next) {
+                        dut.video_enable = 0;
+                        blank_next = false;
+                    }
+                }
+            }
+            --burst_left;
+        }
+        dut.clk = 1;
+        dut.eval();
+        dut.dac_write = 0;
+        if (start_drop) {
+            dut.cap_waitrequest = 1;
+            dropping = true;
+            drop_start_cyc = cyc;
+        }
+        if (dropping && cyc - drop_start_cyc > 50000) {
+            dut.cap_waitrequest = 0;
+            dropping = false;
+            arm_drop = false;
+        }
+    };
+
+    uint64_t cyc = 0;
+    for (int i = 0; i < 16; ++i) tick(cyc++);
+    dut.reset = 0;
+
+    // Warmup + 2 clean FVI1 commits.
+    while (commits.size() < 3 && cyc < 500000) tick(cyc++);
+    require(commits.size() == 3, "missing warmup FVI1 commits");
+    require(commits[1].token == commits[0].token + 1 && commits[2].token == commits[1].token + 1,
+            "initial FVI1 tokens not contiguous");
+    require(commits[2].magic == kMagicFvi1, "expected FVI1 before fallback test");
+
+    // 1. Mid-frame dac_write aborts in-flight FVI1; next FVC1 must reclaim its token (advance == 1)!
+    arm_dac_abort = true;
+    size_t n_before = commits.size();
+    while (commits.size() == n_before && cyc < 800000) tick(cyc++);
+    arm_dac_abort = false;
+    require(dac_pulsed && commits.size() == n_before + 1, "dac_write fallback frame did not commit");
+    require(commits.back().magic == kMagicFvc1, "post-dac frame must be FVC1");
+    require(commits.back().token == commits[n_before - 1].token + 1u,
+            "INDEX8 dac_write fallback burned a token (gap != 1)");
+
+    // 2. Run through 63-frame cooldown back to FVI1; every single commit must be strictly +1.
+    for (int f = 0; f < 66; ++f) {
+        n_before = commits.size();
+        uint64_t f_limit = cyc + 200000u;
+        while (commits.size() == n_before && cyc < f_limit) tick(cyc++);
+        require(commits.size() == n_before + 1, "cooldown frame missing");
+        require(commits.back().token == commits[n_before - 1].token + 1u, "gap during cooldown");
+        if (commits.back().magic == kMagicFvi1) break;
+    }
+    require(commits.back().magic == kMagicFvi1, "did not recover FVI1 after cooldown");
+
+    // 3. Inject mid-frame unblank (b_black != sof_black); next FVC1 must STILL advance by 1!
+    blank_next = true;
+    n_before = commits.size();
+    uint64_t c3_limit = cyc + 400000u;
+    while (commits.size() == n_before && cyc < c3_limit) tick(cyc++);
+    n_before = commits.size();
+    c3_limit = cyc + 400000u;
+    while (commits.size() == n_before && cyc < c3_limit) tick(cyc++); // sof_black=1 blank FVI1 commits
+    arm_unblank_abort = true;
+    n_before = commits.size();
+    c3_limit = cyc + 600000u;
+    while (commits.size() == n_before && cyc < c3_limit) tick(cyc++);
+    arm_unblank_abort = false;
+    require(unblank_pulsed && commits.size() == n_before + 1, "unblank fallback did not commit");
+    require(commits.back().magic == kMagicFvc1, "post-unblank frame must be FVC1");
+    require(commits.back().token == commits[n_before - 1].token + 1u,
+            "INDEX8 unblank fallback burned a token (gap != 1)");
+
+    // 4. Genuine beat_dropped stall must NOT reclaim its token (real loss still leaves token gap >= 2).
+    arm_drop = true;
+    n_before = commits.size();
+    uint64_t c4_limit = cyc + 1000000u;
+    while ((commits.size() == n_before || dut.capture_drops == 0) && cyc < c4_limit) tick(cyc++);
+    require(dut.capture_drops > 0, "did not observe beat_dropped");
+    require(commits.size() == n_before + 1, "post-drop frame did not commit");
+    require(commits.back().token == commits[n_before - 1].token + 2u,
+            "genuine capture drop unexpectedly reclaimed token");
+
+    std::printf("PASS index8 fallback reclaims token on dac_write+unblank while real capture_drop still skips (commits=%zu)\n",
+                commits.size());
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix='de25-ll-reclaim-') as tmp:
+            work = Path(tmp)
+            derived = work / 'pc386_vga_scanout.sv'
+            derived.write_bytes(derive.retarget_vga_scanout(
+                (ROOT / 'cores/fes-pc386/rtl/pc386_vga_scanout.sv').read_bytes())[0])
+            cpp = work / 'token_reclaim_tb.cpp'
+            cpp.write_text(tb_cpp)
+            mdir = work / 'obj'
+            subprocess.run([
+                'verilator', '--cc', '--exe', '--build', '-O3', '-Wall', '-Wno-DECLFILENAME',
+                '-Wno-UNUSEDSIGNAL', '-Wno-WIDTHTRUNC', '--public-flat-rw', '--top-module', 'pc386_vga_scanout',
+                '-GNATIVE_CAPTURE=1', '-GDOT0_N=1', '-GDOT0_D=2',
+                '--Mdir', str(mdir),
+                str(ROOT / 'cores/fes-pc386/rtl/pc386_rate.sv'),
+                str(ROOT / 'cores/fes-pc386/rtl/pc386_ram.sv'),
+                str(derived), str(cpp),
+            ], check=True)
+            res = subprocess.run([str(mdir / 'Vpc386_vga_scanout')], check=False, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'stdout={res.stdout}\nstderr={res.stderr}')
+            self.assertIn('PASS index8 fallback reclaims token on dac_write+unblank while real capture_drop still skips', res.stdout)
 
 
 if __name__ == '__main__':

@@ -7215,7 +7215,25 @@ void TestStaticDispatch() {
 }
 namespace mister { namespace native {
 std::string Zx81CaptureDirectoryErrorForTest(const std::string&, std::string*);
+bool HasSessionDisplayForTest(const mister::CoreDescriptor&);
 }}
+
+// LoadCore binds the session display, and SetSessionDisplay accepts the
+// running package, only for the ABIs this recognizes: a MiSTer core behind
+// fes.mister-shell is one, as are the FES computers.
+static void TestSessionDisplayIsRecognizedForTheMisterShell()
+{
+ using mister::native::HasSessionDisplayForTest;
+ auto shell=mister_test::De25MisterShellDescriptor();
+ assert(HasSessionDisplayForTest(shell));
+ assert(HasSessionDisplayForTest(mister_test::De25StandardDescriptor()));
+ auto without=shell;
+ without.interfaces.erase(std::remove_if(without.interfaces.begin(),without.interfaces.end(),
+  [](const mister::CoreInterface& i){return i.id=="fes.video.session-display";}),without.interfaces.end());
+ assert(without.interfaces.size()+1==shell.interfaces.size()&&!HasSessionDisplayForTest(without));
+ auto other=shell;other.abi.id="fes.simple-game";
+ assert(!HasSessionDisplayForTest(other));
+}
 
 static void TestZx81CaptureDestinationDiagnostics()
 {
@@ -7473,6 +7491,7 @@ int main(int argc,char** argv)
  }
  assert(argc==1);
  TestZx81CaptureDestinationDiagnostics();
+ TestSessionDisplayIsRecognizedForTheMisterShell();
  TestStaticDispatch();
  TestDe25FirmwareMachines();
  TestDe25StandardComputerUsesSharedDriverAndAllocatedSession();

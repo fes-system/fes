@@ -24,6 +24,7 @@
 #include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/generated/fes_application.hpp"
+#include "native/generated/fes_mister_shell.hpp"
 #include "native/generated/fes_computer.hpp"
 #include "native/generated/fes_display_plane.hpp"
 #include "native/input.hpp"
@@ -146,10 +147,14 @@ std::uint16_t MenuBlitterMinor(const CoreDescriptor& descriptor) {
   if(interface.id==generated::FesApplicationInterfaceVideoMenuBlitterID)return std::uint16_t(interface.minor);
  return 0;
 }
+// The ABIs whose session display the runtime binds: FES computers and
+// applications, and a MiSTer core behind fes.mister-shell (whose shell
+// carries the display channel).
 bool HasSessionDisplay(const CoreDescriptor& descriptor) {
  if(descriptor.abi.id!=generated::FesSimpleComputerABIID&&
   descriptor.abi.id!=generated::FesComputerABIID&&
-  descriptor.abi.id!=generated::FesApplicationABIID)return false;
+  descriptor.abi.id!=generated::FesApplicationABIID&&
+  descriptor.abi.id!=generated::FesMisterShellABIID)return false;
  for(const auto& interface:descriptor.interfaces)
   if((interface.id==generated::FesSimpleComputerInterfaceVideoSessionDisplayID||
    interface.id==generated::FesComputerInterfaceVideoSessionDisplayID||
@@ -169,6 +174,10 @@ bool HasNativeVideoSocket(const CoreDescriptor& descriptor)
 std::string Zx81CaptureDirectoryErrorForTest(const std::string& path, std::string* directory)
 {
 	return Zx81CaptureDirectoryError(path, directory);
+}
+bool HasSessionDisplayForTest(const CoreDescriptor& descriptor)
+{
+	return HasSessionDisplay(descriptor);
 }
 #endif
 
@@ -372,7 +381,7 @@ NativeHardware::NativeHardware(ArtifactOpener& opener, FpgaManager& fpga,
 	LogSink& log, std::string idle_rbf, NativeTimeouts timeouts,
 	CoreDriver* fes_gp_driver, std::vector<std::string> package_roots,
 	IdleRecipe idle_recipe,MenuDisplay* menu_display,MenuMemory* menu_window,
-	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver, CoreDriver* megadrive_driver, CoreDriver* sms_driver, CoreDriver* gameboy_driver, CoreDriver* snes_driver, CoreDriver* nes_driver, CoreDriver* pce_driver, CoreDriver* megacd_driver, CoreDriver* gba_driver, CoreDriver* dreamcast_driver)
+	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver, CoreDriver* megadrive_driver, CoreDriver* sms_driver, CoreDriver* gameboy_driver, CoreDriver* snes_driver, CoreDriver* nes_driver, CoreDriver* pce_driver, CoreDriver* megacd_driver, CoreDriver* gba_driver, CoreDriver* dreamcast_driver, CoreDriver* mister_shell_driver)
 	: menu_display_(menu_display),menu_window_(menu_window),disk_window_(disk_window),opener_(opener), fpga_(fpga), idle_video_(idle_video),
 	  game_video_(game_video), input_(input), input_identity_(input_identity),
 	  clock_(clock), log_(log), idle_rbf_(std::move(idle_rbf)),
@@ -380,7 +389,7 @@ NativeHardware::NativeHardware(ArtifactOpener& opener, FpgaManager& fpga,
 	  timeouts_(timeouts),
 	  platform_(platform), de25_driver_(de25_driver), de25_menu_driver_(de25_menu_driver),
 	  megadrive_driver_(megadrive_driver), sms_driver_(sms_driver), gameboy_driver_(gameboy_driver), snes_driver_(snes_driver), nes_driver_(nes_driver), pce_driver_(pce_driver), megacd_driver_(megacd_driver), gba_driver_(gba_driver), fes_gp_driver_(fes_gp_driver), contained_driver_(),
-	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_, megadrive_driver_, sms_driver_, gameboy_driver_, snes_driver_, nes_driver_, pce_driver_, megacd_driver_, gba_driver_, dreamcast_driver),
+	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_, megadrive_driver_, sms_driver_, gameboy_driver_, snes_driver_, nes_driver_, pce_driver_, megacd_driver_, gba_driver_, dreamcast_driver, mister_shell_driver),
 	  package_roots_(std::move(package_roots)),
 	  active_driver_(nullptr), active_context_(), active_package_(),
 	  fault_sink_mutex_(), fault_sink_(nullptr),
@@ -1229,6 +1238,16 @@ Capabilities NativeHardware::capabilities() const
    // Protocol 2 requires ascending ABI identities. Driver construction puts
    // the computer first; the application belongs before it on the wire.
    result.abis.insert(result.abis.begin(), std::move(application));
+  }
+  if (ResolveDriver(ProgrammingProfile::de25_mister_shell_v1)) {
+   result.programming_profiles.push_back("de25-mister-shell-v1");
+   SupportedABI shell;
+   shell.id = generated::FesMisterShellABIID; shell.major = generated::FesMisterShellABIMajor;
+   shell.minor = generated::FesMisterShellABIMinor;
+   shell.interfaces = {{"fes.audio.pcm-s16-stereo-48k",1,0}, {"fes.fabric.de25-scanout",1,3},
+    {"fes.fabric.video.display-plane",1,0}, {"fes.video.fixed-720p60",1,0},
+    {"fes.video.session-display",1,0}};
+   result.abis.push_back(std::move(shell));
   }
   if (pr_shell_driver_ != nullptr && active_driver_ == pr_shell_driver_ && pr_shell_descriptor_) {
    if (std::find(result.programming_profiles.begin(), result.programming_profiles.end(),
@@ -3007,7 +3026,8 @@ HardwareResult NativeHardware::LoadCoreInternal(
 	const bool mister_cartridge = IsMisterCartridgeProfile(admitted->profile_);
 	const bool managed = mister_cartridge || fes_gp || admitted->profile_ == ProgrammingProfile::de25_hps_first_v1 ||
 		admitted->profile_ == ProgrammingProfile::de25_linux_menu_v1 ||
-		admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1;
+		admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1 ||
+		admitted->profile_ == ProgrammingProfile::de25_mister_shell_v1;
 	const bool fes_gamepad = (fes_gp || mister_cartridge || admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1) &&
 		RequiresFesGamepad(admitted->opened_.descriptor);
 	error = StopInput(Deadline(clock_, timeouts_.core_io_ms));
@@ -3780,11 +3800,6 @@ Error NativeHardware::SetCpuHdmiScanoutCrop(bool crop_960)
  if(!menu_status_.session||!menu_display_)
   return {ErrorCode::unsupported_interface,"CPU HDMI scanout crop unsupported","menu"};
  return menu_display_->SetScanoutCrop(crop_960,Deadline(clock_,timeouts_.core_io_ms));
-}
-Error NativeHardware::SetCpuHdmiCompactIndex8(bool enabled)
-{
- if(!menu_status_.session||!menu_display_)return {};
- return menu_display_->SetCompactIndex8(enabled,Deadline(clock_,timeouts_.core_io_ms));
 }
 Error NativeHardware::PresentMenuSlotInternal(std::uint8_t slot,const MenuDraw& draw,std::uint32_t poll_us,bool paced_scanout,MenuDisplayInfo* output)
 {

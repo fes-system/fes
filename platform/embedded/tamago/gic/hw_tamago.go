@@ -9,10 +9,38 @@ import (
 	"os/signal"
 	"runtime"
 	"runtime/goos"
+	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/usbarmory/tamago/arm64"
 )
+
+const irqSignal = int64(arm64.IRQ_SIGNAL)
+
+var (
+	irqStackOnce sync.Once
+	irqStack     [arm64IRQStackSize]byte
+)
+
+func installIRQVector() {
+	irqStackOnce.Do(func() {
+		wasEnabled := maskIRQ()
+		if wasEnabled {
+			defer EnableCPUIRQ()
+		}
+		top := alignedStackTop(uint64(uintptr(unsafe.Pointer(&irqStack[0]))), uint64(len(irqStack)))
+		if top == 0 {
+			panic("gic: invalid ARM64 IRQ stack")
+		}
+		writeTPIDREL1(top)
+		vbar := readVBAR()
+		if patched := patchARM64IRQVectors(vbar, irqHandlerAddr(), read32, write64); patched != len(arm64IRQVectorOffsets) {
+			panic("gic: unexpected ARM64 VBAR_EL1 vector trampoline")
+		}
+		syncVectorTable()
+	})
+}
 
 type nativeAccess struct{}
 
@@ -22,7 +50,10 @@ func (nativeAccess) Read32(addr uint64) uint32       { return read32(addr) }
 func (nativeAccess) Write32(addr uint64, val uint32) { write32(addr, val) }
 func (nativeAccess) Read64(addr uint64) uint64       { return read64(addr) }
 func (nativeAccess) Write64(addr uint64, val uint64) { write64(addr, val) }
-func (nativeAccess) InitCPU(pmr uint8)               { initCPUInterface(pmr) }
+func (nativeAccess) InitCPU(pmr uint8) {
+	installIRQVector()
+	initCPUInterface(pmr)
+}
 func (nativeAccess) Ack() uint32                     { return ackIRQ() }
 func (nativeAccess) End(id uint32)                   { endIRQ(id) }
 func (nativeAccess) SendSGI(val uint64)              { sendSGI(val) }
@@ -35,6 +66,7 @@ func New(gicd, gicr uint64) *Controller {
 // Serve dispatches Group 1 IRQs relayed by TamaGo's VBAR_EL1 vector until stop
 // is closed, then masks CPU IRQs and unregisters the signal handler.
 func (g *Controller) Serve(stop <-chan struct{}) {
+	installIRQVector()
 	// The vector masks CPU IRQs even when Relay misses the signal timer.
 	// In that case the pending GIC interrupt still needs acknowledgement.
 	recheck := time.NewTicker(50 * time.Millisecond)
@@ -135,3 +167,7 @@ func sendSGI(val uint64)
 func counterFreq() uint64
 func irqEnabled() bool
 func maskIRQ() bool
+func readVBAR() uint64
+func writeTPIDREL1(val uint64)
+func irqHandlerAddr() uint64
+func syncVectorTable()

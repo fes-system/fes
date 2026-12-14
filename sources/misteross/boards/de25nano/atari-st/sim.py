@@ -107,8 +107,9 @@ def run():
     print(f"DE25 Atari ST simulation directory: {output}", flush=True)
     for name in ("microrom.mem", "nanorom.mem"):
         shutil.copy(CPU / name, output / name)
+    # fx68kAlu evaluates `unique case(oper)` before reset with oper == 0; match DE10 ST_CPU_FLAGS.
     subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
-                    *["-Wno-" + name for name in WAIVERS],
+                    *["-Wno-" + name for name in WAIVERS], "--no-assert-case",
                     "--top-module", "fes_de25_atari_st_standard", "--Mdir", str(output),
                     "-GBUILD_ID=128'h00112233445566778899aabbccddeeff",
                     *["-I" + str(path) for path in includes()],
