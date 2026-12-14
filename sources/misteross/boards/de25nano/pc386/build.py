@@ -391,9 +391,10 @@ FES_BIOS = False
 
 
 def fes_bios_sources():
-    directory = board.ROOT / MISTEROSS / FES_BIOS_SOURCE
-    return {MISTEROSS + FES_BIOS_SOURCE + path.name for path in directory.iterdir()
-            if path.suffix == ".inc" or path.name in ("bios.asm", "vga.asm", "font.py", "build.py", "roms.lock")}
+    directory = Path(__file__).resolve().parents[3] / FES_BIOS_SOURCE
+    rom_sources = {MISTEROSS + FES_BIOS_SOURCE + path.name for path in directory.iterdir()
+                   if path.suffix == ".inc" or path.name in ("bios.asm", "vga.asm", "font.py", "build.py", "roms.lock")}
+    return rom_sources | {MISTEROSS + "scripts/build_pc386_firmware.py"}
 
 
 def select_fes_bios():
