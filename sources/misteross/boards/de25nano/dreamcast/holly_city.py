@@ -169,6 +169,14 @@ MVC2_SOURCES = {
     "cores/fes-common/rtl/sh4/fes_sh4_bram_system.sv": "9b5ac917ef4e3b7a22ed2520dd7eb4911d587a692a25fd362c3d2c226a2decab",
     "cores/fes-common/rtl/sh4/fes_sh7091.sv": "c6d682c27a656b7e08103703dde54131bb295c0f82e05e973f247eddca8338ec"
 }
+MVC2_POLYGON_READ_SOURCES = {
+    **MVC2_SOURCES,
+    BOARD + "build.py": "18da6f2a4a4496f6ae0dcc44b82d6d6449e262f3620382628f01dc3744a60389",
+}
+MVC2_SYSTEM_VARIANTS = (
+    (MVC2_SOURCES, MVC2_SYSTEM_SHA256),
+    (MVC2_POLYGON_READ_SOURCES, "2759dab2d14fcbd3fecaf01ac93225a46fa589f8258c441bdf89ead1f44b8432"),
+)
 SIDECAR_SOURCES = {"dreamcast/" + SYSTEM_RTL: SYSTEM_SHA256, "dreamcast/" + SAMPLER_RTL: SAMPLER_SHA256}
 OPT_INPUTS = {VIEWPORT: VIEWPORT_SHA256, **IP_INPUTS}
 COMPILED_SOURCES = {
@@ -238,12 +246,13 @@ def verify_stage(project, fields, receipt, *, hps_only_loader=False):
         raise ValueError("mismatched City Escape source record")
     source_hashes = board_source_hashes(sources, hps_only_loader=hps_only_loader)
     # Private MVC2 diagnostic adds one four-bit AXI tap and its two connections.
-    if sources.get(BOARD + "build.py") == MVC2_SOURCES[BOARD + "build.py"]:
-        if (not hps_only_loader or parameters.get("minimal_scanout") is not True
-                or parameters.get("dreamcast_lean_telemetry") != "de25-gdrom-live-counters-v1"
-                or any(sources.get(path) != digest for path, digest in MVC2_SOURCES.items())):
-            raise ValueError("MVC2 requires the exact lean diagnostic sources")
-        source_hashes[SYSTEM_RTL] = MVC2_SYSTEM_SHA256
+    for expected_sources, wrapper_sha in MVC2_SYSTEM_VARIANTS:
+        if sources.get(BOARD + "build.py") == expected_sources[BOARD + "build.py"]:
+            if (not hps_only_loader or parameters.get("minimal_scanout") is not True
+                    or parameters.get("dreamcast_lean_telemetry") != "de25-gdrom-live-counters-v1"
+                    or any(sources.get(path) != digest for path, digest in expected_sources.items())):
+                raise ValueError("MVC2 requires the exact lean diagnostic sources")
+            source_hashes[SYSTEM_RTL] = wrapper_sha
     for name, digest in source_hashes.items():
         if board["source_sha256"].get(name) != digest:
             raise ValueError("City Escape staged digest changed: " + name)
