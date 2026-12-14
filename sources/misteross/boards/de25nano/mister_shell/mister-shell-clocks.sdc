@@ -213,6 +213,15 @@ set_false_path -from $i2s_lock -to $i2s_data
 # analysis of its own (build.py time_settings), FES_CORE_PLL_SETTING naming
 # it: each of the IOPLL's output clocks is made again at that setting's M and
 # C. N is every setting's, so the ratio of the two is the whole change.
+#
+# The controller holds the core's locked low while it retunes (locked is
+# pll_locked && !retuning), so its retuning register stands in for the
+# IOPLL's own lock, which is never timed: it is cut the same way.
+set retuning [get_registers -nowarn "${base}|emu|pll|retune|retuning"]
+if {[get_collection_size $retuning] > 0} {
+    if {[get_collection_size $retuning] != 1} {error "DE25 MiSTer shell core PLL controller changed"}
+    set_false_path -from $retuning
+}
 if {[info exists ::env(FES_CORE_PLL_SETTING)] && $::env(FES_CORE_PLL_SETTING) ne "0"} {
     source fes_mister_core_pll_settings.tcl
     set setting $::env(FES_CORE_PLL_SETTING)
