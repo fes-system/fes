@@ -38,12 +38,14 @@ class WindowLatencyTests(unittest.TestCase):
         self.assertIn('    is_window = has_window(spec, model)\n', source)
         self.assertIn('    if is_window:\n        exports += WINDOW_TOP\n', source)
         self.assertIn('def has_window(spec, model=None):\n', source)
-        # Non-window machines keep no window; Spectrum enables window only for Linux models.
-        for name in ('atari-st', 'c64', 'pcxt'):
+        # Non-window machines keep no window; Spectrum enables window only for Linux models;
+        # PC/XT enables the HPS DDR capture window.
+        for name in ('atari-st', 'c64'):
             text = (ROOT / f'boards/de25nano/{name}/build.py').read_text()
             self.assertNotRegex(text, r'(?m)^WINDOW\b')
             self.assertNotRegex(text, r'(?m)^def has_window\b')
         self.assertIn('\nWINDOW = True\n', (ROOT / 'boards/de25nano/pc386/build.py').read_text())
+        self.assertIn('\nWINDOW = True\n', (ROOT / 'boards/de25nano/pcxt/build.py').read_text())
         spec_mod = B.load(ROOT / 'boards/de25nano/spectrum/build.py', 'de25_window_latency_spectrum')
         self.assertTrue(B.has_window(spec_mod, '48'))
         self.assertFalse(B.has_window(spec_mod, 'native48'))

@@ -92,7 +92,7 @@ class MachineConstraintTclTests(unittest.TestCase):
                 machine_release = re.findall(
                     r"^set machine_release \[get_pins .+$", content, re.MULTILINE
                 )
-                if sdc.name == "spectrum-clocks.sdc":
+                if sdc.name in ("spectrum-clocks.sdc", "pcxt-clocks.sdc"):
                     # Minimal scanout + synchronous machine_reset uses no async machine_release clear pins.
                     self.assertEqual(len(machine_release), 0)
                     release_check = ""

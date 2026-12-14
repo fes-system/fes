@@ -126,11 +126,13 @@ class Pcp5PolicyTests(unittest.TestCase):
         self.assertTrue(self.selected('fes.pc386'))
         self.assertTrue(self.selected('fes.pcp5'))
         self.assertTrue(self.selected('fes.spectrum'))
+        self.assertTrue(self.selected('fes.pcxt-dos'))
         with self.assertRaisesRegex(mf.BuildError, 'another core'):
             self.selected('fes.atari-st')
         self.assertEqual(mf.TABLES['fes.pcp5'], TABLE.TABLE)
         self.assertEqual(mf.TABLES['fes.pc386'], PC386.TABLE)
         self.assertIn('fes.spectrum', mf.TABLES)
+        self.assertIn('fes.pcxt-dos', mf.TABLES)
         with self.assertRaisesRegex(mf.BuildError, 'no reviewed basis table'):
             mf.bases('fes.atari-st')
 
