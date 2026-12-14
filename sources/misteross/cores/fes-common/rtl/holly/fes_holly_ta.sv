@@ -54,7 +54,7 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
     logic [3:1][31:0] sprite_z;
     logic signed [26:0] abx, aby, acx, acy, adx, ady;
     plane_t sprite_plane;
-    logic signed [32:0] plane_vertex, plane_a, plane_ab, plane_ac;
+    logic signed [32:0] plane_vertex, plane_ab, plane_ac;
     logic signed [53:0] cross_product, previous_cross_product;
     logic signed [54:0] area, weight_b, weight_c;
     logic signed [87:0] plane_product;
@@ -371,11 +371,6 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
             4: {cross_lhs,cross_rhs} = {abx,ady};
             default: {cross_lhs,cross_rhs} = {aby,adx};
         endcase
-        case (product_index)
-            0: {plane_lhs,plane_rhs} = {area,plane_a};
-            1: {plane_lhs,plane_rhs} = {weight_b,plane_ab};
-            default: {plane_lhs,plane_rhs} = {weight_c,plane_ac};
-        endcase
     end
     // Reconstruct the fourth corner on the same screen-space Z, U and V
     // planes as A/B/C. Reuse the cross products and divider for each plane.
@@ -409,9 +404,14 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
             end
             SPRITE_PLANE: begin
                 case (product_index)
-                    0: plane_a <= plane_vertex;
-                    1: plane_ab <= plane_vertex - plane_a;
-                    default: plane_ac <= plane_vertex - plane_a;
+                    // Preload the first multiply. Keep A in the RHS register
+                    // until both differences have been formed.
+                    0: begin
+                        plane_lhs <= area;
+                        plane_rhs <= plane_vertex;
+                    end
+                    1: plane_ab <= plane_vertex - plane_rhs;
+                    default: plane_ac <= plane_vertex - plane_rhs;
                 endcase
                 product_index <= product_index == 2 ? 3'd0 : product_index + 1'b1;
             end
@@ -419,6 +419,12 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
                 // Accumulate the previous product while issuing the next.
                 // DIV_LOAD sees the first two terms in partial and the last in product.
                 plane_product <= plane_lhs * plane_rhs;
+                // Select the next operands in parallel with this multiply.
+                case (product_index)
+                    0: {plane_lhs, plane_rhs} <= {weight_b, plane_ab};
+                    1: {plane_lhs, plane_rhs} <= {weight_c, plane_ac};
+                    default: ;
+                endcase
                 plane_partial <= product_index == 0 ? '0 : 89'(plane_numerator);
                 product_index <= product_index + 1'b1;
             end
