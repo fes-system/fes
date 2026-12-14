@@ -19,8 +19,11 @@ TOGGLE_ASSIGNMENT = ()
 
 SYS = re.escape('pll_inst|iopll_0_outclk0')
 PIXEL = re.escape('fes_video_inst|video_clock|iopll_0_outclk0')
-# The core's clocks are its own IOPLL's outputs, as the shell names that IOPLL.
-CORE = E + re.escape('emu|pll|fes_mister_core_pll_outclk') + r'\d+'
+# The core's clocks are its own IOPLL's outputs, as the shell names that IOPLL
+# in each plan build.py picks: the single IOPLL, the cascade's second stage
+# (u_s2) or the HVIO IOPLL of divider modulation and reconfiguration (u_hvio).
+CORE = E + (r'emu\|pll\|(?:fes_mister_core_pll|u_s2\|fes_mister_core_pll_s2|u_hvio\|fes_mister_core_pll_hvio)'
+            r'_outclk\d+')
 # A port names its hps_io instance; it is one level below emu.
 CALC = E + r'emu\|[A-Za-z_][A-Za-z0-9_]*\|video_calc\|'
 
