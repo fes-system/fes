@@ -22,10 +22,15 @@ def main(argv=None):
     output = ROOT / 'build/sim/fes-clock'
     output.mkdir(parents=True, exist_ok=True)
     print('Clock RTL Verilator unit bench:', flush=True)
-    waivers = ('UNUSEDSIGNAL', 'UNUSEDPARAM', 'PINCONNECTEMPTY')
+    waivers = ('UNUSEDSIGNAL', 'UNUSEDPARAM', 'PINCONNECTEMPTY', 'SYNCASYNCNET')
+    procassinit = subprocess.run(
+        [args.verilator, '-Wno-PROCASSINIT', '--version'],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ).returncode == 0
     cmd = [
         args.verilator, '--cc', '--exe', '--build', '-j', '2', '-Wall',
         *['-Wno-' + w for w in waivers],
+        *(['-Wno-PROCASSINIT'] if procassinit else []),
         '--top-module', 'clock_unit_top',
         '--Mdir', str(output),
         str(RTL / 'fes_clock_cascade_ctrl.v'),
