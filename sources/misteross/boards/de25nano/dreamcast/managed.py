@@ -1088,6 +1088,13 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         scanout.managed_fabric_helper(directory).add_wet_audio_reference(project)
     if city_preserve_ta_reset:
         qsf += "\n".join(holly_city.TA_RESET_ASSIGNMENTS) + "\n"
+    if minimal_scanout and wet_wip_profile is not None:
+        # Keep each HDMI bit on its own terminal output register. Moving
+        # logic across the gate also changes its asynchronous reset loads.
+        for bit in range(24):
+            target = f"{{fes_video_inst|HDMI_TX_D[{bit}]}}"
+            qsf += f"set_instance_assignment -name PRESERVE_REGISTER -to {target} ON\n"
+            qsf += f"set_instance_assignment -name ALLOW_REGISTER_RETIMING -to {target} OFF\n"
     holly_city.verify_reset_assignments(qsf, selected=city_preserve_ta_reset)
     qsf_path.write_text(qsf)
     shutil.copyfile(local / "fes_sh4_fsca.hex", project / "fes_sh4_fsca.hex")
