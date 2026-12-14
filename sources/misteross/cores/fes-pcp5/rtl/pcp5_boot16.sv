@@ -2229,7 +2229,8 @@ module pcp5_boot16 (
             if (!tr_valid || !tr_is_32 || tr_limit<32'h67) enter_exception(ip,8'd13,32'd0,4'd0);
             else phase<=IO_MAP_BASE;
         end else if (valid && phase==RUN && protected_irq_enable && string_io && io_map_needed && !io_granted) begin
-            io_map_size<=!string_op[0] ? 2'd0 : wide ? 2'd2 : 2'd1;
+            // The operand-size prefix may follow REP, as the transfer's own width allows.
+            io_map_size<=!string_op[0] ? 2'd0 : (code32 ^ (prefix || post_size)) ? 2'd2 : 2'd1;
             if (!tr_valid || !tr_is_32 || tr_limit<32'h67) enter_exception(ip,8'd13,32'd0,4'd0);
             else phase<=IO_MAP_PORT;
         end else if (phase==IO_MAP_BITS && io_map_outside) begin

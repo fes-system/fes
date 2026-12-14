@@ -29,7 +29,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     // that takes its target from a register or from memory.
     struct Form {
         Bytes bytes, setup; std::string name; unsigned escape=0, op=0x90; int field=-1; unsigned variant=0, relative=0;
-        bool pointers=false, wide=false, iopl0=false;
+        bool pointers=false, wide=false, iopl0=false, io=false, bitmap=false;
     };
     // Where every transfer goes: below the program, within a short branch of
     // it. The table registers' images sit below the GDT.
@@ -83,7 +83,8 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         return between(op,0x80,0x83) || op==0x8c || op==0x8e || op==0x8f || op==0xc0 || op==0xc1 || op==0xc6 || op==0xc7 ||
                between(op,0xd0,0xdf) || op==0xf6 || op==0xf7 || op==0xfe || op==0xff;
     };
-    // HLT, ports, and the table and control register loads: other groups own them.
+    // HLT and the table and control register loads: other groups own them.
+    // The port instructions have their own forms below.
     auto skipped=[&](unsigned escape,unsigned op) {
         // 0F 38 and 0F 3A open opcode maps the Pentium does not have, and the
         // oracle's Pentium decoder does not survive them.
@@ -216,6 +217,47 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         }
     }
 
+    // Port input and output, at ports on each side of a bit and of a byte of
+    // the I/O bitmap. Ring 0 and real mode reach every port. Ring 3 below
+    // IOPL, and a virtual 8086 task at any IOPL, ask the bitmap of the TSS:
+    // there is none, or one that refuses ports 43h and 48h and ends at FFh.
+    {
+        const size_t first=forms.size();
+        auto io=[&](Bytes prefixes,unsigned op,unsigned port,int count) {
+            Form f;
+            f.op=op; f.io=true;
+            const bool immediate=between(op,0xe4,0xe7);
+            auto word=[&](uint8_t load,unsigned value) {
+                f.setup.push_back(load);
+                for (unsigned byte=0;byte<(code16 ? 2u : 4u);++byte) f.setup.push_back(uint8_t(value>>(8*byte)));
+            };
+            if (!immediate) word(0xba,port);
+            if (count>=0) word(0xb9,unsigned(count));
+            for (uint8_t prefix:prefixes) f.name+=hex(prefix)+" ";
+            f.name+=hex(op)+" port "+(port>0xff ? hex(port>>8) : "")+hex(port&0xff);
+            if (count>=0) f.name+=" count "+std::to_string(count);
+            f.bytes=prefixes; f.bytes.push_back(uint8_t(op));
+            if (immediate) f.bytes.push_back(uint8_t(port));
+            forms.push_back(f);
+        };
+        for (unsigned port:{0x40u,0x41u,0x42u,0x44u,0x45u,0x46u,0x47u,0xfdu,0xfeu,0xffu,0x100u,0x1234u,0xffffu}) {
+            for (unsigned op=0xe4;op<=0xe7 && port<0x100;++op) { io({},op,port,-1); io({0x66},op,port,-1); }
+            for (unsigned op=0xec;op<=0xef;++op) { io({},op,port,-1); io({0x66},op,port,-1); }
+            for (unsigned op=0x6c;op<=0x6f;++op) {
+                io({},op,port,-1); io({0x66},op,port,-1); io({0x67},op,port,-1);
+                io({0xf3},op,port,3); io({0xf3,0x66},op,port,2); io({0x66,0xf3},op,port,2); io({0xf3},op,port,0);
+            }
+        }
+        const size_t count=forms.size();
+        for (size_t i=first;ring3 && i<count;++i) for (unsigned layout=1;layout<4;++layout) {
+            Form f=forms[i];
+            f.iopl0=layout&1; f.bitmap=layout&2;
+            if (f.iopl0) f.name+=" IOPL 0";
+            if (f.bitmap) f.name+=" bitmap";
+            forms.push_back(f);
+        }
+    }
+
     // The flags Intel leaves undefined after each instruction.
     auto undefined=[&](const Form &f) -> uint32_t {
         const uint32_t cf=1, pf=4, af=0x10, zf=0x40, sf=0x80, of=0x800;
@@ -295,6 +337,11 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         put(tables,{0x47,0,0,5,0,0,0,0,0xff,0,0,0x10,0,0});
         // 38 is the LDT and 40 the TSS.
         put(0x538,{0x17,0,0x80,5,0,0x82,0,0, 0x67,0,0,0x2c,0,0x89,0,0});
+        if (f.bitmap) {
+            // The TSS grows by a bitmap for ports 0 to FFh and its closing byte.
+            bus.ram[0x540]=0x88;
+            bus.ram[0x2c68+0x43/8]=1<<(0x43&7); bus.ram[0x2c68+0x48/8]=1<<(0x48&7); bus.ram[0x2c88]=0xff;
+        }
         // 08 and 10 are flat 32-bit code and data, and 18 data at 2000h. 20,
         // 28 and 30 are their 16-bit, 64 KiB counterparts.
         put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0, 0xff,0xff,0,0x20,0,0x92,0xcf,0,
@@ -370,9 +417,11 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         return false;
     };
     std::vector<uint8_t> pentium_ram;
+    std::vector<Port> pentium_ports;
     auto on_oracle=[&](const Form &f) {
         CensusOutcome out;
         install(f);
+        bus.ports.clear();
         ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
         ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
         try { for (unsigned steps=0;steps<6000;++steps) {
@@ -381,6 +430,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                 for (unsigned r=0;r<8;++r) out.gpr[r]=s.gpr[r];
                 out.eflags=s.eflags;
                 pentium_ram.assign(bus.ram.data(),bus.ram.data()+bus.ram.size());
+                pentium_ports=bus.ports;
                 return out;
             }
             const auto step=ref.step();
@@ -389,13 +439,17 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         return out;
     };
     long memory_differs=-1;
+    std::string ports_differ;
     auto on_rtl=[&](const Form &f) {
         CensusOutcome out;
-        memory_differs=-1;
+        memory_differs=-1; ports_differ.clear();
         install(f);
+        bus.ports.clear();
         Machine m(bus);
         m.limit=60000;
         Example inputs;
+        // The fixture answers a port as the oracle's device does.
+        if (f.io) inputs.io=Example::Output;
         try {
             for (unsigned settled=0;;) {
                 m.tick(inputs);
@@ -417,6 +471,19 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                         }
                         const auto at=std::mismatch(seen.begin(),seen.end(),pentium_ram.begin()).first-seen.begin();
                         if (size_t(at)<seen.size()) memory_differs=at;
+                        if (m.mem.ports!=pentium_ports) {
+                            auto list=[](const std::vector<Port> &ports) {
+                                std::string text;
+                                for (size_t i=0;i<ports.size() && i<4;++i) {
+                                    char item[48];
+                                    std::snprintf(item,sizeof item," %s %04x/%u=%x",ports[i].write ? "out" : "in",
+                                                  unsigned(ports[i].address),ports[i].size,unsigned(ports[i].data));
+                                    text+=item;
+                                }
+                                return std::to_string(ports.size())+":"+text;
+                            };
+                            ports_differ=" ports "+list(pentium_ports)+", RTL "+list(m.mem.ports);
+                        }
                         return out;
                     }
                 } else settled=0;
@@ -437,7 +504,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         check(a.kind==CensusOutcome::End && b.kind==CensusOutcome::End && a.gpr==b.gpr && a.eflags==b.eflags && memory_differs<0,
               "the census prologue does not run");
     }
-    std::map<std::string,unsigned> stops, differs, registers, flags, memory;
+    std::map<std::string,unsigned> stops, differs, registers, flags, memory, devices;
     unsigned uncovered=0, agreed=0;
     const bool verbose=std::getenv("CENSUS_VERBOSE");
     // CENSUS_ONLY narrows a run to the forms whose name holds its text.
@@ -476,14 +543,16 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         } else if (memory_differs>=0) {
             char text[32]; std::snprintf(text,sizeof text," at %05lx",memory_differs);
             ++memory[line+text];
-        } else ++agreed;
+        } else if (!ports_differ.empty()) ++devices[line+ports_differ];
+        else ++agreed;
     }
-    unsigned stopped=0, different=0, wrong=0, flagged=0, stored=0;
+    unsigned stopped=0, different=0, wrong=0, flagged=0, stored=0, reached=0;
     for (const auto &x:stops) { std::fprintf(stderr,"STOP %3u  %s\n",x.second,x.first.c_str()); stopped+=x.second; }
     for (const auto &x:differs) { std::fprintf(stderr,"DIFF %3u  %s\n",x.second,x.first.c_str()); different+=x.second; }
     for (const auto &x:registers) { std::fprintf(stderr,"GPR  %3u  %s\n",x.second,x.first.c_str()); wrong+=x.second; }
     for (const auto &x:flags) { std::fprintf(stderr,"FLAG %3u  %s\n",x.second,x.first.c_str()); flagged+=x.second; }
     for (const auto &x:memory) { std::fprintf(stderr,"MEM  %3u  %s\n",x.second,x.first.c_str()); stored+=x.second; }
-    std::printf("{\"%s_census\":{\"forms\":%zu,\"agreed\":%u,\"stopped\":%u,\"differed\":%u,\"registers\":%u,\"flags\":%u,\"memory\":%u,\"uncovered\":%u}}\n",
-                virtual86 ? "v86" : user ? "user16" : real ? "real" : code16 ? "pm16" : "flat32",forms.size(),agreed,stopped,different,wrong,flagged,stored,uncovered);
+    for (const auto &x:devices) { std::fprintf(stderr,"PORT %3u  %s\n",x.second,x.first.c_str()); reached+=x.second; }
+    std::printf("{\"%s_census\":{\"forms\":%zu,\"agreed\":%u,\"stopped\":%u,\"differed\":%u,\"registers\":%u,\"flags\":%u,\"memory\":%u,\"ports\":%u,\"uncovered\":%u}}\n",
+                virtual86 ? "v86" : user ? "user16" : real ? "real" : code16 ? "pm16" : "flat32",forms.size(),agreed,stopped,different,wrong,flagged,stored,reached,uncovered);
 }
