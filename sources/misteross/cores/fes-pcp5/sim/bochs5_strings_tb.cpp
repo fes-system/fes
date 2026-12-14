@@ -712,6 +712,8 @@ int main(int argc,char **argv) {
         if (std::string(argv[1])=="census") { instruction_census(*ref,bus,CensusMode::Flat32); return 0; }
         if (std::string(argv[1])=="census16") { instruction_census(*ref,bus,CensusMode::Protected16); return 0; }
         if (std::string(argv[1])=="census-real") { instruction_census(*ref,bus,CensusMode::Real); return 0; }
+        if (std::string(argv[1])=="census-user16") { instruction_census(*ref,bus,CensusMode::User16); return 0; }
+        if (std::string(argv[1])=="census-v86") { instruction_census(*ref,bus,CensusMode::Virtual); return 0; }
         if (std::string(argv[1])=="dos-helpers") { dos_helpers(*ref,bus); return 0; }
         if (std::string(argv[1])=="kernel") { kernel_helpers(*ref,bus); return 0; }
         if (std::string(argv[1])=="scas" || std::string(argv[1])=="cmps") {

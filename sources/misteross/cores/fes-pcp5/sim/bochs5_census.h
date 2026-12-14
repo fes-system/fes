@@ -1,9 +1,9 @@
 // A census of the code a mode can hold: every instruction form runs once on
 // the oracle and once on the RTL, in flat ring-0 32-bit code, in ring-0
-// 16-bit protected code, or in real mode, whose forms a virtual 8086 task
-// shares. The RTL may not stop the
-// CPU on a form a Pentium runs or faults on, and has to end where the Pentium
-// ends, with its general registers, its defined flags and its memory.
+// 16-bit protected code, in real mode, in ring-3 16-bit code on LDT
+// segments, or in a virtual 8086 task. The RTL may not stop the CPU on a
+// form a Pentium runs or faults on, and has to end where the Pentium ends,
+// with its general registers, its defined flags and its memory.
 struct CensusOutcome {
     enum Kind { End, Target, Fault, Stop, Lost } kind=Lost;
     unsigned detail=0;
@@ -15,39 +15,43 @@ struct CensusOutcome {
     }
 };
 
-enum class CensusMode { Flat32, Protected16, Real };
+enum class CensusMode { Flat32, Protected16, Real, User16, Virtual };
 
 void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     const uint32_t start=0x200, handlers=0x7000;
-    const bool code16=mode!=CensusMode::Flat32, real=mode==CensusMode::Real;
+    const bool code16=mode!=CensusMode::Flat32, user=mode==CensusMode::User16, virtual86=mode==CensusMode::Virtual;
+    // real: the code's segments are paragraphs. unprotected: so is the machine.
+    const bool unprotected=mode==CensusMode::Real, real=unprotected || virtual86, ring3=user || virtual86;
     // The selectors of the code under test and of the fault handlers.
-    const unsigned code_cs=real ? 0 : code16 ? 0x20 : 8, handler_cs=real ? 0 : 8;
+    const unsigned code_cs=real ? 0 : user ? 0x07 : code16 ? 0x20 : 8, handler_cs=unprotected ? 0 : 8;
     // setup runs before the form: the frame a return pops. relative counts
     // the displacement bytes that end a branch, and pointers marks a form
     // that takes its target from a register or from memory.
     struct Form {
         Bytes bytes, setup; std::string name; unsigned escape=0, op=0x90; int field=-1; unsigned variant=0, relative=0;
-        bool pointers=false, wide=false;
+        bool pointers=false, wide=false, iopl0=false;
     };
     // Where every transfer goes: below the program, within a short branch of
     // it. The table registers' images sit below the GDT.
     const uint32_t target=0x1f0, tables=0x4e0;
     // The data segment whose base is 2000h: FS, and the selector that memory holds.
-    const unsigned based=real ? 0x200 : code16 ? 0x30 : 0x18;
+    const unsigned based=real ? 0x200 : user ? 0x17 : code16 ? 0x30 : 0x18;
     // The arithmetic that depends on a count or on the carry runs with four
     // sets of operands: EAX, ECX, EDX, the 8-bit immediate and CF.
     struct Operands { uint32_t eax, ecx, edx; uint8_t imm8; bool carry, high=false, backward=false; };
     // The fifth set is for the instructions that take a selector: ECX names
-    // the code segment and EAX the flat data segment. The last two are for
+    // the code segment and EAX the flat data segment, and in the eighth set
+    // they name the LDT's ring-3 segments. The sixth and seventh are for
     // 16-bit addresses: the index and count registers, and in 16-bit code the
     // stack pointer, hold more above their low word, which such an address
-    // and a 16-bit count must not use. The last counts to zero in CX and
+    // and a 16-bit count must not use. The seventh counts to zero in CX and
     // runs the strings backwards.
-    const std::array<Operands,7> variants={{{7,0x302,0,3,false},{0x80000081,0x1f09,0,0x11,true},
+    const std::array<Operands,8> variants={{{7,0x302,0,3,false},{0x80000081,0x1f09,0,0x11,true},
                                            {0xffffff80,0x100,0xffffffff,0,true},{0x12345678,0x11f,0,1,false},
                                            {0x10,8,0x13,7,false},
                                            {0x12345678,0x00030001,0x9abc0000,3,false,true},
-                                           {0x12345678,0x00030000,0x9abc0000,3,true,true,true}}};
+                                           {0x12345678,0x00030000,0x9abc0000,3,true,true,true},
+                                           {0x0f,0x07,0x17,7,false}}};
     unsigned variant=0;
     struct Operand { const char *name; unsigned mod, rm; Bytes tail; bool memory; };
     const std::vector<Operand> flat={
@@ -155,7 +159,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         const bool string=!escape && (between(op,0xa4,0xa7) || between(op,0xaa,0xaf)), loop=!escape && between(op,0xe0,0xe3);
         if (skipped(escape,op)) continue;
         if (variants[variant].backward ? !string && !loop :
-            !variants[variant].high && variant && (variant==4 ? !selects(escape,op) : !counted(escape,op))) continue;
+            !variants[variant].high && variant && (variant==4 || variant==7 ? !selects(escape,op) : !counted(escape,op))) continue;
         const bool x87=!escape && between(op,0xd8,0xdf), control=escape && (op==0x20 || op==0x21);
         if (modrm(escape,op)) {
             const std::vector<unsigned> fields=group(escape,op) ? std::vector<unsigned>{0,1,2,3,4,5,6,7} : std::vector<unsigned>{1,6};
@@ -199,6 +203,19 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         }
     }
 
+    // At ring 3 the instructions that IOPL governs run twice: with IOPL 3,
+    // as every other form does, and with IOPL 0.
+    if (ring3) {
+        const size_t count=forms.size();
+        for (size_t i=0;i<count;++i) {
+            const unsigned op=forms[i].op;
+            if (forms[i].escape || !(op==0x9c || op==0x9d || op==0xcd || op==0xcf || op==0xfa || op==0xfb)) continue;
+            Form f=forms[i];
+            f.iopl0=true; f.name+=" IOPL 0";
+            forms.push_back(f);
+        }
+    }
+
     // The flags Intel leaves undefined after each instruction.
     auto undefined=[&](const Form &f) -> uint32_t {
         const uint32_t cf=1, pf=4, af=0x10, zf=0x40, sf=0x80, of=0x800;
@@ -230,6 +247,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         // access through the wrong segment reads or writes the wrong place.
         // Data segments, then FS: selectors in protected mode, paragraphs in real mode.
         Bytes code=real ? Bytes{0xb8,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb8,0,2,0x8e,0xe0} :
+                   user ? Bytes{0xb8,0x0f,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x17,0x8e,0xe0} :
                    code16 ? Bytes{0xb8,0x28,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x30,0x8e,0xe0} :
                             Bytes{0xb8,0x10,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x8e,0xe8,0xb0,0x18,0x8e,0xe0};
         // Every register is loaded whole, whatever the code's operand size.
@@ -251,14 +269,32 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     auto install=[&](const Form &f) {
         std::fill_n(bus.ram.data(),bus.ram.size(),0);
         auto put=[&](unsigned address,const Bytes &bytes) { std::copy(bytes.begin(),bytes.end(),bus.ram.data()+address); };
-        if (real) put(0xffff0,{0xea,0,2,0,0});
+        if (unprotected) put(0xffff0,{0xea,0,2,0,0});
         else {
             put(0xffff0,{0xea,0,0,0,0xf0});
             put(bios,{0x0f,0x01,0x16,uint8_t(tables),uint8_t(tables>>8),0x0f,0x01,0x1e,uint8_t(tables+8),uint8_t(tables>>8),
                       0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0});
-            put(bios+18,code16 ? Bytes{0xea,0,2,0x20,0} : Bytes{0x66,0xea,0,2,0,0,8,0});
+            put(bios+18,ring3 ? Bytes{0x66,0xea,0x40,0,0x0f,0,8,0} : code16 ? Bytes{0xea,0,2,0x20,0} : Bytes{0x66,0xea,0,2,0,0,8,0});
         }
-        put(tables,{0x37,0,0,5,0,0,0,0,0xff,0,0,0x10,0,0});
+        if (ring3) {
+            // Ring 0 loads LDTR and TR, then returns to the code under test:
+            // to ring 3 on the LDT's segments, or into a virtual 8086 task.
+            Bytes enter={0x66,0xb8,0x10,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0xbc,0,0x2c,0,0,
+                         0x66,0xb8,0x38,0,0x0f,0x00,0xd0,0x66,0xb8,0x40,0,0x0f,0x00,0xd8};
+            const uint8_t iopl=f.iopl0 ? 0 : 0x30;
+            if (virtual86) enter.insert(enter.end(),{0x6a,0,0x6a,0,0x6a,0,0x6a,0,0x6a,0,0x68,0,0x7f,0,0,
+                                                     0x68,2,iopl,2,0,0x6a,0,0x68,0,2,0,0,0xcf});
+            else enter.insert(enter.end(),{0x6a,0x0f,0x68,0,0x7f,0,0,0x68,2,iopl,0,0,0x6a,0x07,0x68,0,2,0,0,0xcf});
+            put(bios+0x40,enter);
+            // The TSS names the ring-0 stack a fault from ring 3 takes.
+            put(0x2c04,{0,0x2c,0,0,0x10,0});
+            put(0x2c66,{0x68,0});
+            // The LDT: 07 is 16-bit code, 0F data and 17 data at 2000h, all ring 3.
+            put(0x580,{0xff,0xff,0,0,0,0xfa,0,0, 0xff,0xff,0,0,0,0xf2,0,0, 0xff,0xff,0,0x20,0,0xf2,0,0});
+        }
+        put(tables,{0x47,0,0,5,0,0,0,0,0xff,0,0,0x10,0,0});
+        // 38 is the LDT and 40 the TSS.
+        put(0x538,{0x17,0,0x80,5,0,0x82,0,0, 0x67,0,0,0x2c,0,0x89,0,0});
         // 08 and 10 are flat 32-bit code and data, and 18 data at 2000h. 20,
         // 28 and 30 are their 16-bit, 64 KiB counterparts.
         put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0, 0xff,0xff,0,0x20,0,0x92,0xcf,0,
@@ -278,8 +314,10 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         for (unsigned a=0x3000;a<0x8000;a+=8) put(a,fill);
         for (unsigned vector=0;vector<32;++vector) {
             const uint32_t target=handlers+4*vector;
-            if (real) put(4*vector,{uint8_t(target),uint8_t(target>>8),0,0});
-            else put(0x1000+8*vector,{uint8_t(target),uint8_t(target>>8),8,0,0,0x8e,0,0});
+            // Ring 3 may call the breakpoint, the overflow and the software interrupt gates.
+            const uint8_t gate=ring3 && (vector==3 || vector==4 || vector==0x1c) ? 0xee : 0x8e;
+            if (unprotected) put(4*vector,{uint8_t(target),uint8_t(target>>8),0,0});
+            else put(0x1000+8*vector,{uint8_t(target),uint8_t(target>>8),8,0,0,gate,0,0});
             put(target,{0xeb,0xfe});
         }
         Bytes program=prologue(f);
@@ -322,10 +360,11 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         put(target,code16 ? Bytes{0xe9,uint8_t(hop),uint8_t(hop>>8)} :
                             Bytes{0xe9,uint8_t(hop),uint8_t(hop>>8),uint8_t(hop>>16),uint8_t(hop>>24)});
     };
-    auto landed=[&](unsigned selector,uint32_t pc,CensusOutcome &out) {
-        if (selector==code_cs && pc==end) { out.kind=CensusOutcome::End; return true; }
-        if (selector==code_cs && pc==arrived) { out.kind=CensusOutcome::Target; return true; }
-        if (selector==handler_cs && pc>=handlers && pc<handlers+4*32 && !(pc&3)) {
+    auto landed=[&](unsigned selector,uint32_t pc,uint32_t eflags,CensusOutcome &out) {
+        const bool vm=eflags>>17&1;
+        if (vm==virtual86 && selector==code_cs && pc==end) { out.kind=CensusOutcome::End; return true; }
+        if (vm==virtual86 && selector==code_cs && pc==arrived) { out.kind=CensusOutcome::Target; return true; }
+        if (!vm && selector==handler_cs && pc>=handlers && pc<handlers+4*32 && !(pc&3)) {
             out.kind=CensusOutcome::Fault; out.detail=(pc-handlers)/4; return true;
         }
         return false;
@@ -338,7 +377,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
         ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
         try { for (unsigned steps=0;steps<6000;++steps) {
             const auto s=ref.get_state();
-            if (bool(s.cr0&1)!=real && landed(s.seg[SEG_CS].selector,s.eip,out)) {
+            if (bool(s.cr0&1)!=unprotected && landed(s.seg[SEG_CS].selector,s.eip,s.eflags,out)) {
                 for (unsigned r=0;r<8;++r) out.gpr[r]=s.gpr[r];
                 out.eflags=s.eflags;
                 pentium_ram.assign(bus.ram.data(),bus.ram.data()+bus.ram.size());
@@ -365,7 +404,7 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                     return out;
                 }
                 CensusOutcome here;
-                if (landed(m.cpu.cs,m.cpu.pc,here)) {
+                if (landed(m.cpu.cs,m.cpu.pc,m.cpu.eflags,here)) {
                     if (++settled==40) {
                         out=here;
                         for (unsigned r=0;r<8;++r) out.gpr[r]=m.reg(r);
@@ -446,5 +485,5 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
     for (const auto &x:flags) { std::fprintf(stderr,"FLAG %3u  %s\n",x.second,x.first.c_str()); flagged+=x.second; }
     for (const auto &x:memory) { std::fprintf(stderr,"MEM  %3u  %s\n",x.second,x.first.c_str()); stored+=x.second; }
     std::printf("{\"%s_census\":{\"forms\":%zu,\"agreed\":%u,\"stopped\":%u,\"differed\":%u,\"registers\":%u,\"flags\":%u,\"memory\":%u,\"uncovered\":%u}}\n",
-                real ? "real" : code16 ? "pm16" : "flat32",forms.size(),agreed,stopped,different,wrong,flagged,stored,uncovered);
+                virtual86 ? "v86" : user ? "user16" : real ? "real" : code16 ? "pm16" : "flat32",forms.size(),agreed,stopped,different,wrong,flagged,stored,uncovered);
 }
