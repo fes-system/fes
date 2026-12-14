@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -219,7 +220,8 @@ func TestTargetCapabilitiesAndCoreSelectionProxy(t *testing.T) {
 			}
 			if cur != req.ExpectedPackageID {
 				mu.Unlock()
-				http.Error(w, "selection conflict", http.StatusConflict)
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(protocol.ErrorEnvelope{Error: protocol.APIError{Code: protocol.CodeCoreSelectionConflict, Message: "selection conflict"}})
 				return
 			}
 			delete(selectedOnTarget, cID)
@@ -237,12 +239,20 @@ func TestTargetCapabilitiesAndCoreSelectionProxy(t *testing.T) {
 			}
 			if inUse {
 				mu.Unlock()
-				http.Error(w, "selected", http.StatusConflict)
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(protocol.ErrorEnvelope{Error: protocol.APIError{Code: protocol.CodeCorePackageSelected, Message: "selected"}})
+				return
+			}
+			if pID == strings.Repeat("e", 64) {
+				mu.Unlock()
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(protocol.ErrorEnvelope{Error: protocol.APIError{Code: protocol.CodeCorePackageInUse, Message: "in use"}})
 				return
 			}
 			if _, ok := installedOnTarget[pID]; !ok {
 				mu.Unlock()
-				http.Error(w, "missing", http.StatusNotFound)
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(protocol.ErrorEnvelope{Error: protocol.APIError{Code: protocol.CodeCorePackageNotFound, Message: "missing"}})
 				return
 			}
 			delete(installedOnTarget, pID)
@@ -313,13 +323,44 @@ func TestTargetCapabilitiesAndCoreSelectionProxy(t *testing.T) {
 		t.Fatalf("TargetCorePackages = %+v, err=%v", inv, err)
 	}
 
-	// Removing a still-selected package fails; pruning removes only unselected pkgID.
-	if err := s.RemoveTargetCorePackage(ctx, pkgID2); err == nil {
-		t.Fatal("expected removing selected package to fail")
+	// Removing a still-selected package fails with CORE_PACKAGE_SELECTED; pruning removes only unselected pkgID.
+	err = s.RemoveTargetCorePackage(ctx, pkgID2)
+	var apiErr *protocol.APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeCorePackageSelected {
+		t.Fatalf("expected CORE_PACKAGE_SELECTED removing selected package, got %v", err)
 	}
 	pruned, err := s.PruneTargetCorePackages(ctx)
 	if err != nil || len(pruned.RemovedPackageIDs) != 1 || pruned.RemovedPackageIDs[0] != pkgID {
 		t.Fatalf("PruneTargetCorePackages = %+v, err=%v", pruned, err)
+	}
+
+	// Missing, running, and conflicted core-package errors preserve their protocol codes.
+	for _, tc := range []struct {
+		name string
+		call func() error
+		want protocol.ErrorCode
+	}{
+		{
+			name: "missing",
+			call: func() error { return s.RemoveTargetCorePackage(ctx, strings.Repeat("f", 64)) },
+			want: protocol.CodeCorePackageNotFound,
+		},
+		{
+			name: "in-use",
+			call: func() error { return s.RemoveTargetCorePackage(ctx, strings.Repeat("e", 64)) },
+			want: protocol.CodeCorePackageInUse,
+		},
+		{
+			name: "selection-conflict",
+			call: func() error { _, err := s.DeselectTargetCorePackage(ctx, coreID, strings.Repeat("f", 64)); return err },
+			want: protocol.CodeCoreSelectionConflict,
+		},
+	} {
+		err := tc.call()
+		var got *protocol.APIError
+		if !errors.As(err, &got) || got.Code != tc.want {
+			t.Fatalf("%s error = %v, want code %s", tc.name, err, tc.want)
+		}
 	}
 
 	// Deselect with matching expectedPackageID allows RemoveTargetCorePackage(pkgID2).
