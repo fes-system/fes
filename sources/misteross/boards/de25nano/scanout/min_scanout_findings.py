@@ -2,12 +2,13 @@
 
 fes_de25_min_scanout splits clk_sys (100 MHz) and pixel_clk (74.25 MHz) directly
 inside the M20K pixel FIFO rather than through Qsys Avalon mm_ccb bridges. Quartus
-Design Assistant always flags the two Gray-coded FIFO pointer crossings (CDC-50008)
-and the four held multi-bit/control CDC paths (CDC-50102: arm_crop_sys and the three
-sticky fault-coordinate capture buses).
+Design Assistant always flags the two Gray-coded FIFO pointer crossings (CDC-50008),
+the four held multi-bit/control CDC paths (CDC-50102: arm_crop_sys and the three
+sticky fault-coordinate capture buses), and the two 1-bit held frame-status flags
+(CDC-50001: frame_started_ok_pix and frame_underflow_pix).
 
 This module binds both compiled RTL and SDC bytes to build-inputs.json and requires
-the DRC rows to match those exact six reviewed crossings with zero waivers.
+the DRC rows to match those exact eight reviewed crossings with zero waivers.
 """
 import hashlib
 import json
@@ -43,6 +44,20 @@ FAULT_META_QUALIFIER = (
     'synchroniser; clk_sys captures *_cap only after frame_end_sync completes two-stage '
     'synchronisation. clocks_min.sdc bounds net_delay, data_delay, max_skew, and max_delay '
     'to 9.500 ns.'
+)
+FRAME_STATUS_QUALIFIER = (
+    'Pixel-to-sys 1-bit held frame-status flag in fes_de25_min_scanout.v: '
+    'frame_started_ok_pix and frame_underflow_pix are updated strictly before toggling '
+    'frame_started_toggle_pix or frame_end_toggle_pix, held steady across the toggle '
+    'synchroniser round trip, and sampled into *_cap on the clk_sys edge edge-detecting '
+    'two-stage synchronization. clocks_min.sdc bounds frame_start_ok and frame_end_meta '
+    'net_delay, data_delay, max_skew, and max_delay to 9.500 ns.'
+)
+
+CDC_50001_HEADER = ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived']
+CDC_50001_ROWS = (
+    (BASE + 'frame_started_ok_pix', BASE + 'frame_started_ok_cap', PIXEL_CLOCK, SYS_CLOCK, 'Asynchronous transfer', ''),
+    (BASE + 'frame_underflow_pix', BASE + 'frame_underflow_cap', PIXEL_CLOCK, SYS_CLOCK, 'Asynchronous transfer', ''),
 )
 
 CDC_50008_HEADER = ['Source Nodes', 'Synchronization Nodes', 'From Clock', 'To Clock', 'Chain Length', 'Waived']
@@ -126,6 +141,7 @@ def _bind_compiled_sources(directory, record):
         'set_data_delay 8.000 -from $src_regs -to $dst_regs',
         'set_max_skew 8.000 -from $src_regs -to $dst_regs',
         'arm_crop       {arm_crop_sys} {armed_crop_pix} 1',
+        'frame_start_ok {frame_started_ok_pix} {frame_started_ok_cap} 1',
         'frame_end_meta {frame_complete_ok_pix frame_underflow_pix fault_h_pix[*] fault_v_pix[*] fault_lane_pix[*]}',
         '{frame_complete_ok_cap frame_underflow_cap fault_h_cap[*] fault_v_cap[*] fault_lane_cap[*]} 25',
         'set_net_delay -max 9.500 -from $launches -to $captures',
@@ -146,23 +162,32 @@ def _verify_rule_table(drc, rule, expected_header, expected_rows, qualifiers):
     actual_tuples = [tuple(r) for r in rows]
     _require(len(set(actual_tuples)) == len(expected_rows) and set(actual_tuples) == set(expected_rows),
              rule + ' rows differ from reviewed minimal scanout crossings')
-    return [
-        {
+    result = []
+    for row in expected_rows:
+        entry = {
             'source_nodes': row[0],
             'synchronization_nodes': row[1],
             'from_clock': row[2],
             'to_clock': row[3],
-            'chain_length': int(row[4]),
             'qualifier': qualifiers[row[0]],
         }
-        for row in expected_rows
-    ]
+        if rule != 'CDC-50001':
+            entry['chain_length'] = int(row[4])
+        result.append(entry)
+    return result
 
 
 def findings(directory, drc):
     _require(selected(directory), 'minimal scanout CDC review policy not selected')
     record = _read_record(directory)
     digests = _bind_compiled_sources(directory, record)
+    single_bit_crossings = _verify_rule_table(
+        drc, 'CDC-50001', CDC_50001_HEADER, CDC_50001_ROWS,
+        {
+            BASE + 'frame_started_ok_pix': FRAME_STATUS_QUALIFIER,
+            BASE + 'frame_underflow_pix': FRAME_STATUS_QUALIFIER,
+        },
+    )
     gray_crossings = _verify_rule_table(
         drc, 'CDC-50008', CDC_50008_HEADER, CDC_50008_ROWS,
         {BASE + 'wr_gray_sys[*]': GRAY_QUALIFIER, BASE + 'rd_gray_pix[*]': GRAY_QUALIFIER},
@@ -177,6 +202,13 @@ def findings(directory, drc):
         },
     )
     return [
+        {
+            'id': 'CDC-50001',
+            'violations': len(CDC_50001_ROWS),
+            'basis': POLICY,
+            'compiled_files_sha256': digests,
+            'crossings': single_bit_crossings,
+        },
         {
             'id': 'CDC-50008',
             'violations': len(CDC_50008_ROWS),

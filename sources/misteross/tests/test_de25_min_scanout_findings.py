@@ -18,11 +18,20 @@ def _sha(path):
 
 
 def _format_cdc_sections():
+    status_rows = '\n'.join(
+        '; ' + ' ; '.join(row) + ' ;' for row in min_scanout_findings.CDC_50001_ROWS
+    )
     gray_rows = '\n'.join(
         '; ' + ' ; '.join(row) + ' ;' for row in min_scanout_findings.CDC_50008_ROWS
     )
     held_rows = '\n'.join(
         '; ' + ' ; '.join(row) + ' ;' for row in min_scanout_findings.CDC_50102_ROWS
+    )
+    cdc_50001 = (
+        '\t\tFAIL\nSeverity:\t\tHigh\nNumber of violations:\t2\n'
+        '; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n'
+        '; ' + ' ; '.join(min_scanout_findings.CDC_50001_HEADER) + ' ;\n'
+        + status_rows + '\n'
     )
     cdc_50008 = (
         '\t\tFAIL\nSeverity:\t\tLow\nNumber of violations:\t2\n'
@@ -36,7 +45,7 @@ def _format_cdc_sections():
         '; ' + ' ; '.join(min_scanout_findings.CDC_50102_HEADER) + ' ;\n'
         + held_rows + '\n'
     )
-    return cdc_50008, cdc_50102
+    return cdc_50001, cdc_50008, cdc_50102
 
 
 def _replace_section(report, rule_id, new_section):
@@ -102,22 +111,24 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
             '; Reset Clock Domain ; Number of Reset Chains ; Reset Chain Register Heads ; Reset Sources ; Waived ;\n'
             '; fes_video_inst|video_clock|iopll_0_outclk0 ; 2 ; fes_video_inst|output_release[0] '
             'soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain[1] ; '
-            'fes_video_inst|first_lock_seen fes_video_inst|config_reset|sync_regs[1] fes_video_inst|visible_allow ; ;\n'
+            'fes_video_inst|scanout_release fes_video_inst|config_reset|sync_regs[1] fes_video_inst|visible_allow ; ;\n'
         )
         clean = _replace_section(clean, 'RDC-50003', rdc)
         clean = re.sub(r'(?m)^(; RDC-50003 - [^;]+; Medium\s*;)\s*\d+\s*;', r'\g<1> 1 ;', clean)
-        cdc_50008, cdc_50102 = _format_cdc_sections()
+        cdc_50001, cdc_50008, cdc_50102 = _format_cdc_sections()
+        clean = _replace_section(clean, 'CDC-50001', cdc_50001)
         clean = _replace_section(clean, 'CDC-50008', cdc_50008)
         clean = _replace_section(clean, 'CDC-50102', cdc_50102)
+        clean = re.sub(r'(?m)^(; CDC-50001 - [^;]+; High\s*;)\s*\d+\s*;', r'\g<1> 2 ;', clean)
         clean = re.sub(r'(?m)^(; CDC-50008 - [^;]+; Low\s*;)\s*\d+\s*;', r'\g<1> 2 ;', clean)
         clean = re.sub(r'(?m)^(; CDC-50102 - [^;]+; Low\s*;)\s*\d+\s*;', r'\g<1> 4 ;', clean)
-        return clean.replace('0 of 85 Rules Failed', '5 of 85 Rules Failed')
+        return clean.replace('0 of 85 Rules Failed', '6 of 85 Rules Failed')
 
     def test_admits_minimal_cdc_rows_and_full_menu_signoff(self):
         drc = 'Status:' + '\nStatus:'.join(_format_cdc_sections())
         entries = min_scanout_findings.findings(self.root, drc)
-        self.assertEqual([e['id'] for e in entries], ['CDC-50008', 'CDC-50102'])
-        self.assertEqual([e['violations'] for e in entries], [2, 4])
+        self.assertEqual([e['id'] for e in entries], ['CDC-50001', 'CDC-50008', 'CDC-50102'])
+        self.assertEqual([e['violations'] for e in entries], [2, 2, 4])
         self.assertTrue(all(e['basis'] == min_scanout_findings.POLICY for e in entries))
 
         (self.reports / 'golden_top.tq.drc.signoff.rpt').write_text(self.minimal_signoff_report())
@@ -129,10 +140,10 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
         with mock.patch.object(producer.async_inputs, 'verify', return_value=proof):
             evidence = producer.timing_evidence(self.root, async_review='unit-wiring')
         self.assertTrue(evidence['package_timing_admission'])
-        self.assertEqual(evidence['failed_rules'], 5)
+        self.assertEqual(evidence['failed_rules'], 6)
         self.assertEqual(evidence['unreviewed_failed_rules'], 0)
         self.assertEqual({r['id'] for r in evidence['reviewed_findings']},
-                         {'TMC-20011', 'TMC-20012', 'RDC-50003', 'CDC-50008', 'CDC-50102'})
+                         {'TMC-20011', 'TMC-20012', 'RDC-50003', 'CDC-50001', 'CDC-50008', 'CDC-50102'})
 
     def test_rejects_unknown_policy_or_missing_minimal_flag(self):
         self.write_record(policy='wrong-policy')
@@ -148,9 +159,14 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
         self.assertFalse(min_scanout_findings.selected(self.root))
 
     def test_rejects_mutated_missing_extra_or_waived_cdc_rows(self):
-        cdc_50008, cdc_50102 = _format_cdc_sections()
-        base = 'Status:' + cdc_50008 + '\nStatus:' + cdc_50102
+        cdc_50001, cdc_50008, cdc_50102 = _format_cdc_sections()
+        base = 'Status:' + cdc_50001 + '\nStatus:' + cdc_50008 + '\nStatus:' + cdc_50102
         mutations = (
+            base.replace('frame_started_ok_pix', 'frame_started_other_pix'),
+            base.replace('|frame_underflow_cap', '|other_underflow_cap'),
+            base.replace('; Reason ; Waived ;\n',
+                         '; Reason ; Waived ;\n; extra ; row ; a ; b ; Asynchronous transfer ; ;\n'),
+            base.replace('Asynchronous transfer ;  ;', 'Asynchronous transfer ; Yes ;'),
             base.replace('wr_gray_sys[*]', 'wr_gray_other[*]'),
             base.replace('arm_crop_sys', 'other_crop_sys'),
             base.replace('|fault_lane_cap[*]', '|other_cap[*]'),
@@ -158,7 +174,8 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
                          'Transfer Width ; Waived ;\n; extra ; row ; a ; b ; 2 ; CE-Type CDC Bus ; 1 ; ;\n'),
             base.replace('; CE-Type CDC Bus ; 1 ;  ;', '; CE-Type CDC Bus ; 1 ; Yes ;'),
             base.replace('; pll_inst|iopll_0_outclk0 ; 2 ;  ;', '; pll_inst|iopll_0_outclk0 ; 3 ;  ;'),
-            'Status:' + cdc_50008,
+            'Status:' + cdc_50001 + '\nStatus:' + cdc_50008,
+            'Status:' + cdc_50008 + '\nStatus:' + cdc_50102,
         )
         for changed in mutations:
             self.assertNotEqual(changed, base)
@@ -191,13 +208,15 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
         static_fixture = json.loads(gzip.decompress((Path(__file__).parent /
             'fixtures/de25_static_timing.json.gz').read_bytes()))
         raw = static_fixture['golden_top.tq.drc.signoff.rpt']
-        drc = re.sub(r'\d+ of (85|88) Rules Failed', r'2 of \1 Rules Failed', raw)
+        drc = re.sub(r'\d+ of (85|88) Rules Failed', r'3 of \1 Rules Failed', raw)
         drc = re.sub(r'(?m)^(; [A-Z]+-\d+ - [^;]+; (?:Critical|High|Medium|Low|Info)\s*;)\s*\d+\s*;', r'\1 0 ;', drc)
         drc = re.sub(r'(?m)^Status:\s*FAIL', 'Status:\t\tPASS', drc)
         drc = re.sub(r'(?m)^Number of violations:\s*\d+', 'Number of violations:\t0', drc)
-        cdc_50008, cdc_50102 = _format_cdc_sections()
+        cdc_50001, cdc_50008, cdc_50102 = _format_cdc_sections()
+        drc = _replace_section(drc, 'CDC-50001', cdc_50001)
         drc = _replace_section(drc, 'CDC-50008', cdc_50008)
         drc = _replace_section(drc, 'CDC-50102', cdc_50102)
+        drc = re.sub(r'(?m)^(; CDC-50001 - [^;]+; High\s*;)\s*\d+\s*;', r'\g<1> 2 ;', drc)
         drc = re.sub(r'(?m)^(; CDC-50008 - [^;]+; Low\s*;)\s*\d+\s*;', r'\g<1> 2 ;', drc)
         drc = re.sub(r'(?m)^(; CDC-50102 - [^;]+; Low\s*;)\s*\d+\s*;', r'\g<1> 4 ;', drc)
         (self.reports / 'base.tq.drc.signoff.rpt').write_text(drc)

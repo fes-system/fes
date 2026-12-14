@@ -393,6 +393,8 @@ class DE25MenuPackageTests(unittest.TestCase):
         self.assertTrue(params['minimal_scanout'])
         self.assertEqual(params['minimal_scanout_cdc_review_policy'],
                          producer.min_scanout_findings.POLICY)
+        self.assertEqual(params['menu_scanout_reset'],
+                         producer.async_inputs.output_reset.SPLIT_RELEASE)
         self.assertEqual(verify_record_source_at_revision(self.root, original)['source_inputs'], json.loads(original)['source_inputs'])
         self.assertEqual(build_identity(original), build_identity(record(selected='b' * 40)))
         changed = dict(identities, quartus='different actual compiler')

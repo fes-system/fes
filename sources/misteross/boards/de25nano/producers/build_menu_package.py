@@ -268,6 +268,7 @@ def create_build_record(root, repository, revision, identities, execution, captu
             'fabric_initiator_policy': MANAGED_FABRIC,
             'minimal_scanout': True,
             'minimal_scanout_cdc_review_policy': min_scanout_findings.POLICY,
+            'menu_scanout_reset': async_inputs.output_reset.SPLIT_RELEASE,
             'pixel_clock_hz': 74250000, 'system_clock_hz': 100000000,
             'execution_sha256': execution_digest(execution)}}
     if execution.get("selection_only"):
@@ -490,6 +491,13 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         with controlled_environment(env):
             selected, combined, hps, display = builder.prepare(vendor_archive, output / 'signoff', revision,
                 hps_first=True, linux_dma=True, package_build_id=selected_id, minimal_scanout=True)
+            board = selected / 'combined/hps/project/fes_mailbox/fes_de25_scanout_board.v'
+            board.write_text(async_inputs.output_reset.separate_scanout_reset(board.read_text()))
+            receipt_path = selected / 'combined/hps/inputs.json'
+            receipt = json.loads(receipt_path.read_text())
+            receipt['scanout']['source_sha256'][board.name] = hps.digest(board)
+            receipt['scanout']['split_first_lock'] = True
+            receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
             version = identities['quartus'].split(' sha256:')[0]
             builder.generate(selected, combined, hps, display, paths['quartus'], version)
             builder.compile_project(selected, hps, display, paths['quartus'])
