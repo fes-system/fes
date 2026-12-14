@@ -116,6 +116,9 @@ class CellFamiliesTest(unittest.TestCase):
         for board in recipes.BOARDS:
             for core, recipe in recipes.load_recipes(board=board).items():
                 with self.subTest(board=board, core=core):
+                    if recipe.producer_module == nightly.PORT_PRODUCER:
+                        self.assertEqual(nightly.simulation_families(recipe, TARGETS), ())
+                        continue
                     self.assertTrue(core in nightly.SIMULATION_FAMILIES or
                                     (board, core) in nightly.BOARD_SIMULATION_FAMILIES)
                     families = nightly.simulation_families(recipe, TARGETS)

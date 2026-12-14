@@ -506,7 +506,7 @@ class RecipeDataTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "recipes.toml"
             path.write_text(text)
-            return recipes.load_recipes(path, board=board)
+            return recipes.load_recipes(path, board=board, ports_path=None)
 
     def test_board_namespaces_keep_defaults_and_reject_invalid_foreign_entries(self):
         document = self.document()
