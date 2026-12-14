@@ -527,6 +527,9 @@ if not isinstance(result, dict):
     raise SystemExit('smoke result is not a JSON object')
 result['core_id'] = core_id
 result['package_id'] = package_id
+# The PC smokes report a boolean pass; the nightly worker reads verdict.
+if 'verdict' not in result and type(result.get('pass')) is bool:
+    result['verdict'] = 'PASS' if result['pass'] else 'FAIL'
 path.write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
 PY
   else
