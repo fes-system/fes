@@ -119,6 +119,12 @@ class DreamcastWetProfileTests(unittest.TestCase):
         self.assertNotIn(DREAMCAST_WET_REVIEW_ROLE_KEY, baseline["parameters"])
         self.assertTrue(DREAMCAST_WET_REVIEW_INPUTS <= fixed["source_inputs"].keys())
         self.assertNotEqual(baseline["identities"]["design"], fixed["identities"]["design"])
+        ordinary_minimal = json.loads(record(minimal_scanout=True))["parameters"]
+        self.assertEqual(ordinary_minimal["minimal_scanout_cdc_review_policy"],
+                         managed.menu.min_scanout_findings.POLICY)
+        wet_minimal = json.loads(record(**wet, minimal_scanout=True))["parameters"]
+        self.assertIs(wet_minimal["minimal_scanout"], True)
+        self.assertNotIn("minimal_scanout_cdc_review_policy", wet_minimal)
         for invalid in ({"wet_wip_profile": managed.WET_WIP_PROFILE}, {"pfg_native_identity": native}):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "requires the native PFG identity"):
                 record(**invalid)
