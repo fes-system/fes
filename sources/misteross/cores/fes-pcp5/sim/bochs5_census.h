@@ -269,6 +269,39 @@ void instruction_census(Oracle &ref,Memory &bus,CensusMode mode) {
                 extra(prefixes,1,op,field,pair,{},text);
                 if (op<0xc0) extra(prefixes,1,op,field,pair,accumulator({prefixes,&pair},op==0xb0),text+" equal");
             }
+        // What one of these leaves in the sequencer must not reach the next
+        // instruction: each runs ahead of the stores, loads, exchanges, shifts
+        // and far pointers that share its steps.
+        {
+            auto absolute=[&](unsigned address) {
+                return code16 ? Operand{"mem16",0,6,{uint8_t(address),uint8_t(address>>8)},true} :
+                                Operand{"mem",0,5,{uint8_t(address),uint8_t(address>>8),0,0},true};
+            };
+            const Operand first=absolute(0x3010), next=absolute(0x3020), pair={"reg",3,2,{},false};
+            auto encode=[&](Bytes &code,const Bytes &opcode,unsigned field,const Operand &operand) {
+                code.insert(code.end(),opcode.begin(),opcode.end());
+                code.push_back(uint8_t(operand.mod<<6 | field<<3 | operand.rm));
+                code.insert(code.end(),operand.tail.begin(),operand.tail.end());
+            };
+            struct Before { const char *name; Bytes code; };
+            std::vector<Before> befores;
+            { Bytes c; encode(c,{0x0f,0xb1},1,first); befores.push_back({"CMPXCHG",c}); }
+            { Bytes c; encode(c,{0x8b},0,first); encode(c,{0x0f,0xb1},1,first); befores.push_back({"equal CMPXCHG",c}); }
+            { Bytes c; encode(c,{0x0f,0xb1},1,pair); befores.push_back({"register CMPXCHG",c}); }
+            { Bytes c; encode(c,{0x0f,0xc7},1,first); befores.push_back({"CMPXCHG8B",c}); }
+            { Bytes c; load(c,0,filled({})); load(c,2,filled({})); encode(c,{0x0f,0xc7},1,first); befores.push_back({"equal CMPXCHG8B",c}); }
+            { Bytes c; encode(c,{0x0f,0xc1},1,first); befores.push_back({"XADD",c}); }
+            { Bytes c; encode(c,{0x0f,0xc1},1,pair); befores.push_back({"register XADD",c}); }
+            { Bytes c; load(c,1,based); encode(c,{0x62},1,first); befores.push_back({"BOUND",c}); }
+            { Bytes c; encode(c,{0x0f,0x0d},1,first); befores.push_back({"0F 0D",c}); }
+            struct After { unsigned escape, op, field; const Operand *operand; };
+            for (const Before &before:befores)
+                for (const After &after:{After{0,0x87,1,&next},After{0,0x87,1,&pair},After{0,0x01,1,&next},After{0,0x03,1,&next},
+                                         After{0,0x89,1,&next},After{0,0x8b,1,&next},After{0,0xc4,1,&next},After{1,0xa5,1,&next},
+                                         After{1,0xab,1,&next},After{0,0x8f,0,&next},After{0,0xff,6,&next},After{0,0xf7,3,&next},
+                                         After{0,0xd1,4,&next}})
+                    extra({},after.escape,after.op,after.field,*after.operand,before.code,std::string("after ")+before.name);
+        }
         for (const auto &use:stores) {
             Bytes both, low, high;
             load(both,0,filled(use.prefixes)); load(both,2,filled(use.prefixes));
