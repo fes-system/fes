@@ -114,10 +114,13 @@ for recipe in json.loads(sys.argv[2]):
             record = json.loads(module.create_build_record(
                 source, repository, revision, tools, execution=EXECUTION, identity_version=2, **extra))
             ids = record["identities"]
-            policy = record.get("parameters", {}).get("identity_policy", "design-v1")
+            parameters = record["parameters"]
+            policy = parameters.get("identity_policy", "design-v1")
             fw_gen = {p: v for p, v in sorted(record.get("source_inputs", {}).items())
                       if input_role(p, policy) == "firmware-generator"}
             row = {"design": ids["design"], "toolchain": ids["toolchain"]}
+            if "firmware_profile" in parameters:
+                row["firmware_profile"] = parameters["firmware_profile"]
             if fw_gen:
                 row["firmware_generator"] = hashlib.sha256(
                     json.dumps(fw_gen, sort_keys=True, separators=(",", ":")).encode()
@@ -229,8 +232,10 @@ def plan(recipes, head, selection, base=None):
 
     def add(core_id, model, reason):
         recipe = recipes[core_id]
+        firmware_profile = head[core_id].get('identities', {}).get(model or '', {}).get('firmware_profile')
         jobs.append({'core_id': core_id, 'model': model, 'slug': slug(core_id, model),
                      'producer_script': recipe.producer_script, 'reason': reason,
+                     **({'firmware_profile': firmware_profile} if firmware_profile else {}),
                      'package_core_id': planned_package_core_id(head[core_id], core_id, model)})
 
     def models_of(core_id):
