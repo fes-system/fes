@@ -1,0 +1,574 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package nativefabric
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	stdimage "image"
+	"strings"
+	"sync"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
+	"github.com/fes-system/fes/sources/software/protocol"
+)
+
+func (s *ProgramService) SetHdmiPrShell(
+	store *prshell.Store,
+	session *prshell.Session,
+	presentFrame func(context.Context, *stdimage.RGBA) error,
+) error {
+	if s == nil || s.state == nil || store == nil || session == nil || presentFrame == nil {
+		return ErrProgramSession
+	}
+	p := s.state
+	p.operation.Lock()
+	defer p.operation.Unlock()
+	if p.prShellActive {
+		return ErrProgramBusy
+	}
+	p.viewMu.Lock()
+	p.prShellStore = store
+	p.prShellSession = session
+	p.prShellPresentFrame = presentFrame
+	p.viewMu.Unlock()
+	return nil
+}
+
+// PRShellStaticCallbacks returns the serialized static PR shell loader and
+// release callbacks for de25nano.NewPRShellSession.
+func (s *ProgramService) PRShellStaticCallbacks() (
+	programStatic func(context.Context, []byte, [4]uint32) (uint64, uint64, error),
+	releaseStatic func(context.Context) error,
+) {
+	return func(ctx context.Context, shell []byte, buildWords [4]uint32) (uint64, uint64, error) {
+			if s == nil || s.state == nil {
+				return 0, 0, ErrProgramSession
+			}
+			return s.state.programPRShellStatic(ctx, shell, buildWords)
+		}, func(ctx context.Context) error {
+			if s == nil || s.state == nil {
+				return ErrProgramSession
+			}
+			return s.state.releasePRShellStatic(ctx)
+		}
+}
+
+// ActiveHdmiPrShellPackageID implements agentapi.HdmiPrShellController.
+func (s *ProgramService) ActiveHdmiPrShellPackageID() string {
+	if s == nil || s.state == nil {
+		return ""
+	}
+	s.state.viewMu.Lock()
+	defer s.state.viewMu.Unlock()
+	if !s.state.prShellActive {
+		return ""
+	}
+	return s.state.prShellPackageID
+}
+
+// HdmiPrShell implements agentapi.HdmiPrShellController.
+func (s *ProgramService) HdmiPrShell(ctx context.Context, req protocol.HdmiPrShellRequest) (protocol.HdmiPrShellStatus, *protocol.APIError) {
+	var empty protocol.HdmiPrShellStatus
+	if s == nil || s.state == nil || ctx == nil {
+		return empty, &protocol.APIError{Code: protocol.CodeUnavailable, Message: "program service unavailable"}
+	}
+	if req.Action == "" {
+		req.Action = "status"
+	}
+	if !req.Valid() {
+		return empty, protocol.HdmiPrShellRequestError()
+	}
+
+	p := s.state
+	p.viewMu.Lock()
+	session := p.prShellSession
+	store := p.prShellStore
+	activePkg := p.prShellPackageID
+	p.viewMu.Unlock()
+
+	if session == nil {
+		if req.Action == "status" {
+			return protocol.HdmiPrShellStatus{Supported: false}, nil
+		}
+		return empty, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "persistent HDMI+PR shell is not enabled on this build"}
+	}
+
+	if req.Action == "status" {
+		st := session.Status()
+		st.Supported = true
+		if st.PackageID == "" && activePkg != "" {
+			st.PackageID = activePkg
+		}
+		return st, nil
+	}
+
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		if errors.Is(err, ErrProgramBusy) {
+			return session.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "another native session is active"}
+		}
+		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error()}
+	}
+	defer p.operation.Unlock()
+	p.prShellBusy.Store(true)
+	defer p.prShellBusy.Store(false)
+
+	switch req.Action {
+	case "start":
+		return p.hdmiPrShellStartLocked(ctx, s, view, store, session, req)
+	case "switch":
+		return p.hdmiPrShellSwitchLocked(ctx, session, req)
+	case "stop_to_idle":
+		return p.hdmiPrShellStopToIdleLocked(ctx, session)
+	case "shutdown":
+		return p.hdmiPrShellShutdownLocked(ctx, s, session)
+	default:
+		return empty, protocol.HdmiPrShellRequestError()
+	}
+}
+
+func (p *programService) hdmiPrShellStartLocked(
+	ctx context.Context,
+	s *ProgramService,
+	view ProgramServiceStatus,
+	store *prshell.Store,
+	session *prshell.Session,
+	req protocol.HdmiPrShellRequest,
+) (_ protocol.HdmiPrShellStatus, apiErr *protocol.APIError) {
+	if view.State != ProgramReady || p.prShellActive {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "another native session is active"}
+	}
+	if store == nil {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeHdmiPrShellStoreUnavailable, Message: "persistent HDMI+PR shell store is unavailable"}
+	}
+	if p.menu == nil {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "persistent HDMI+PR shell requires native MENU lifecycle"}
+	}
+
+	resolveBundle := func() (*prshell.Bundle, error) {
+		switch {
+		case req.BundlePath != "":
+			return store.ResolvePath(ctx, req.BundlePath)
+		case req.PackageID != "":
+			return store.Resolve(ctx, req.PackageID)
+		default:
+			return store.Selected(ctx)
+		}
+	}
+
+	shared := p.store != nil && p.store.Shared()
+	fmt.Printf("FES_NATIVE_PR_SHELL_START step=enter pkg=%s path=%s shared=%t\n", req.PackageID, req.BundlePath, shared)
+	var releaseStorage func()
+	if shared {
+		releaseStorage = sync.OnceFunc(p.lockSharedStorage())
+		defer releaseStorage()
+	}
+
+	var (
+		bundle *prshell.Bundle
+		err    error
+	)
+	if shared || p.store == nil {
+		bundle, err = resolveBundle()
+		if err != nil {
+			fmt.Printf("FES_NATIVE_PR_SHELL_START_ERR step=resolve err=%v\n", err)
+			return session.Status(), prShellBundleAPIError(err)
+		}
+		fmt.Printf("FES_NATIVE_PR_SHELL_START step=resolve_done pkg=%s\n", bundle.PackageID)
+	}
+
+	if err := p.pauseNetwork(ctx); err != nil {
+		fmt.Printf("FES_NATIVE_PR_SHELL_START_ERR step=pause_network err=%v\n", err)
+		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error()}
+	}
+	fmt.Println("FES_NATIVE_PR_SHELL_START step=network_paused")
+	var opErr error
+	defer func() {
+		if releaseStorage != nil {
+			releaseStorage()
+		}
+		p.finishNetwork(&opErr)
+		if apiErr == nil && opErr != nil {
+			st := session.Status()
+			st.Supported = true
+			apiErr = &protocol.APIError{Code: protocol.CodeUnavailable, Message: opErr.Error()}
+		}
+	}()
+
+	view.State, view.Error = ProgramLoading, ""
+	p.publish(view)
+	if err := p.closeMenu(true); err != nil {
+		opErr = p.fail(err)
+		fmt.Printf("FES_NATIVE_PR_SHELL_START_ERR step=close_menu err=%v\n", err)
+		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: opErr.Error()}
+	}
+	fmt.Println("FES_NATIVE_PR_SHELL_START step=menu_closed")
+
+	if !shared && p.store != nil {
+		bundle, err = resolveBundle()
+		if err != nil {
+			fmt.Printf("FES_NATIVE_PR_SHELL_START_ERR step=resolve_post_menu err=%v\n", err)
+			if restoreErr := p.restoreMenu(); restoreErr != nil {
+				opErr = p.fail(errors.Join(err, restoreErr))
+				return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: opErr.Error()}
+			}
+			p.viewMu.Lock()
+			p.view.State = ProgramReady
+			p.view.Error = err.Error()
+			p.viewMu.Unlock()
+			return session.Status(), prShellBundleAPIError(err)
+		}
+		fmt.Printf("FES_NATIVE_PR_SHELL_START step=resolve_done pkg=%s\n", bundle.PackageID)
+	}
+
+	p.prShellLoadingPkgID = bundle.PackageID
+	p.prShellLoadingBuildID = bundle.ControlBuildID
+	defer func() {
+		p.prShellLoadingPkgID = ""
+		p.prShellLoadingBuildID = ""
+	}()
+
+	if err := session.Start(ctx, bundle); err != nil {
+		opErr = p.fail(err)
+		fmt.Printf("FES_NATIVE_PR_SHELL_START_ERR step=session_start err=%v\n", err)
+		return session.Status(), prShellSessionAPIError(err)
+	}
+	fmt.Printf("FES_NATIVE_PR_SHELL_START step=done pkg=%s\n", bundle.PackageID)
+
+	p.viewMu.Lock()
+	p.prShellActive = true
+	p.prShellPackageID = bundle.PackageID
+	p.view.State = ProgramReady
+	p.view.Generation++
+	p.view.Error = ""
+	p.viewMu.Unlock()
+
+	st := session.Status()
+	st.Supported = true
+	if st.PackageID == "" {
+		st.PackageID = bundle.PackageID
+	}
+	return st, nil
+}
+
+func (p *programService) hdmiPrShellSwitchLocked(
+	ctx context.Context,
+	session *prshell.Session,
+	req protocol.HdmiPrShellRequest,
+) (protocol.HdmiPrShellStatus, *protocol.APIError) {
+	if !p.prShellActive {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "persistent HDMI+PR shell is not active"}
+	}
+	requiresWindow := req.RequiresHpsWindow
+	if strings.EqualFold(req.Persona, "486sx") || strings.EqualFold(req.Persona, "fes.pc386") {
+		requiresWindow = true
+	}
+	st, err := session.SwitchPersona(ctx, req.Persona, requiresWindow)
+	st.Supported = true
+	p.viewMu.Lock()
+	if st.PackageID == "" {
+		st.PackageID = p.prShellPackageID
+	}
+	p.viewMu.Unlock()
+	if err != nil {
+		return st, prShellSessionAPIError(err)
+	}
+	return st, nil
+}
+
+func (p *programService) hdmiPrShellStopToIdleLocked(ctx context.Context, session *prshell.Session) (protocol.HdmiPrShellStatus, *protocol.APIError) {
+	if !p.prShellActive {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "persistent HDMI+PR shell is not active"}
+	}
+	st, err := session.StopToIdle(ctx)
+	st.Supported = true
+	p.viewMu.Lock()
+	if st.PackageID == "" {
+		st.PackageID = p.prShellPackageID
+	}
+	p.viewMu.Unlock()
+	if err != nil {
+		return st, prShellSessionAPIError(err)
+	}
+	return st, nil
+}
+
+func (p *programService) hdmiPrShellShutdownLocked(ctx context.Context, s *ProgramService, session *prshell.Session) (_ protocol.HdmiPrShellStatus, apiErr *protocol.APIError) {
+	if !p.prShellActive {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "persistent HDMI+PR shell is not active"}
+	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error()}
+	}
+	var opErr error
+	defer func() {
+		p.finishNetwork(&opErr)
+		if apiErr == nil && opErr != nil {
+			apiErr = &protocol.APIError{Code: protocol.CodeUnavailable, Message: opErr.Error()}
+		}
+	}()
+
+	view := s.Status()
+	view.State, view.Error = ProgramReturning, ""
+	p.publish(view)
+
+	if err := session.Shutdown(ctx); err != nil {
+		opErr = p.fail(err)
+		return session.Status(), prShellSessionAPIError(err)
+	}
+
+	p.viewMu.Lock()
+	p.prShellActive = false
+	p.prShellPackageID = ""
+	p.viewMu.Unlock()
+
+	if p.menu != nil {
+		if err := p.restoreMenu(); err != nil {
+			opErr = p.fail(err)
+			return session.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: opErr.Error()}
+		}
+	}
+
+	p.viewMu.Lock()
+	p.view.State = ProgramReady
+	p.view.Generation++
+	p.view.Error = ""
+	p.viewMu.Unlock()
+
+	st := session.Status()
+	st.Supported = true
+	return st, nil
+}
+
+func (p *programService) programPRShellStatic(ctx context.Context, shell []byte, buildWords [4]uint32) (uint64, uint64, error) {
+	if p == nil || p.loader == nil || p.loader.boot == nil {
+		return 0, 0, ErrProgramSession
+	}
+	if len(shell) == 0 || len(shell) > MaxProgramBytes || len(shell)%4 != 0 {
+		return 0, 0, errors.New("native pr-shell: invalid static shell size")
+	}
+	l := p.loader
+	v := l.boot
+	if p.menu != nil {
+		// Consume the menu return marker so restoreMenu() reconfigures via
+		// HPSContextVerifier's verified PR shell return record instead.
+		p.menu.returned = nil
+	}
+
+	pkgID := p.prShellLoadingPkgID
+	if !nonzeroDigest(pkgID) {
+		sum := sha256.Sum256(shell)
+		pkgID = hex.EncodeToString(sum[:])
+	}
+	buildID := p.prShellLoadingBuildID
+	if buildID == "" {
+		buildID = fmt.Sprintf("%08x%08x%08x%08x", buildWords[0], buildWords[1], buildWords[2], buildWords[3])
+	}
+	sum256 := sha256.Sum256(shell)
+	config := l.configuration
+	config.PackageID = pkgID
+	config.BuildID = buildID
+	config.CoreSHA256 = hex.EncodeToString(sum256[:])
+	config.CoreSize = len(shell)
+	if err := populateProgramConfiguration(&config, shell); err != nil {
+		return 0, 0, err
+	}
+	configRaw, err := canonicalProgramRecord(config)
+	if err != nil {
+		return 0, 0, err
+	}
+	controlRaw := append([]byte(nil), configRaw...)
+	prog := &selectedProgram{
+		role:             programRolePRShell,
+		loader:           l,
+		configuration:    config,
+		configurationRaw: configRaw,
+		controlRaw:       controlRaw,
+	}
+
+	if p.store != nil {
+		if err := p.store.Quiesce(); err != nil {
+			return 0, 0, err
+		}
+		fmt.Println("FES_NATIVE_PR_SHELL_STATIC step=static_quiesced")
+	}
+
+	source, err := v.Verify(v.Identity())
+	if err != nil {
+		return 0, 0, err
+	}
+	rearm := v.reconfigurationSource(source)
+	region, err := v.reserveStoredSource(shell, source, rearm, p.reserve)
+	if err != nil {
+		return 0, 0, err
+	}
+	transfer, err := v.newSourceConfigurationTransfer(controlRaw, configRaw, region, source, rearm, prog, shell, &sum256)
+	if err != nil {
+		return 0, 0, err
+	}
+	if err := p.configureTransfer(ctx, transfer); err != nil {
+		return 0, 0, err
+	}
+	fmt.Println("FES_NATIVE_PR_SHELL_STATIC step=static_configured")
+
+	cpu, ok := v.cpu.(CPUTransport)
+	if !ok {
+		return 0, 0, errors.New("native pr-shell: owned CPU transport required")
+	}
+	bridges := &FirmwareBridges{cpu: cpu}
+	opened := source.Bridges
+	for _, mask := range []uint32{2, 8} {
+		next, err := bridges.OpenBridges(BridgeOpenRequest{Before: opened, Mask: mask})
+		if err != nil {
+			return 0, 0, err
+		}
+		want := opened
+		want.Generation++
+		want.ResetMask &^= mask
+		want.NeverEnabled = false
+		if mask == 8 {
+			want.MastersContained = false
+		}
+		if next != want {
+			return 0, 0, errors.New("native pr-shell: uncertain bridge opening")
+		}
+		opened = next
+	}
+	fmt.Printf("FES_NATIVE_PR_SHELL_STATIC step=static_bridges_open owner=%#x gen=%d\n", opened.Owner, opened.Generation)
+
+	v.computerMu.Lock()
+	v.prShellGeneration = source.Bridges.Generation
+	v.prShellClosed = false
+	v.prShellReturn = BridgeSnapshot{}
+	v.prShellSDResumed = false
+	v.computerMu.Unlock()
+
+	p.prShellBridges = bridges
+	p.prShellOpened = opened
+	p.prShellOpenedKnown = true
+	if p.store != nil && p.store.Shared() {
+		if err := p.store.Resume(); err != nil {
+			return 0, 0, err
+		}
+		fmt.Println("FES_NATIVE_PR_SHELL_STATIC step=static_sd_resumed")
+	}
+	return opened.Owner, opened.Generation, nil
+}
+
+func (p *programService) releasePRShellStatic(_ context.Context) error {
+	if p == nil || p.loader == nil || p.loader.boot == nil || !p.prShellOpenedKnown || p.prShellBridges == nil {
+		return errors.New("native pr-shell: no open static shell bridges")
+	}
+	v := p.loader.boot
+	closure, err := p.prShellBridges.CloseBridges(BridgeCloseRequest{
+		Before:                  p.prShellOpened,
+		PreserveDataContainment: false,
+	})
+	p.prShellBridges = nil
+	p.prShellOpenedKnown = false
+	if err != nil {
+		return err
+	}
+	expected := p.prShellOpened
+	expected.Generation++
+	expected.ResetMask = expected.Capabilities.Mask
+	expected.MastersContained = true
+	if closure.After != expected || !closure.ProducersQuiescent || closure.FabricAcknowledged || closure.DataRemainedContained {
+		return errors.New("native pr-shell: incomplete static bridge closure")
+	}
+	after, err := v.Verify(v.Identity())
+	if err != nil || after.Bridges != expected || !v.reconfigurationSource(after) {
+		return errors.Join(err, errors.New("native pr-shell: static shell closure lost source ownership"))
+	}
+
+	v.readerMemoryMu.Lock()
+	if v.readerMemoryRegion != nil && len(v.menuExpected) == len(v.readerMemoryRegion.Bytes) {
+		copy(v.menuExpected, v.readerMemoryRegion.Bytes)
+	}
+	v.readerMemoryMu.Unlock()
+
+	v.computerMu.Lock()
+	v.prShellClosed = true
+	v.prShellReturn = after.Bridges
+	v.prShellSDResumed = false
+	v.computerMu.Unlock()
+	p.rearm = true
+	if p.store != nil && !p.store.Shared() {
+		if err := v.ResumeStorageAfterPRShellReturn(p.store); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *ProgramService) shouldPaceFastMenu() bool {
+	if s == nil || s.state == nil {
+		return false
+	}
+	p := s.state
+	if p.prShellBusy.Load() {
+		return false
+	}
+	p.viewMu.Lock()
+	ready := p.view.State == ProgramReady
+	prActive := p.prShellActive
+	sess := p.prShellSession
+	p.viewMu.Unlock()
+	if !ready {
+		return false
+	}
+	if prActive {
+		if sess == nil {
+			return false
+		}
+		st := sess.Status()
+		return st.Active && !st.Poisoned && st.ActivePersonaID == prshell.IdlePersonaID
+	}
+	return true
+}
+
+func (p *programService) presentPRShellMenuFrame(ctx context.Context, frame *stdimage.RGBA) error {
+	p.viewMu.Lock()
+	sess := p.prShellSession
+	present := p.prShellPresentFrame
+	p.viewMu.Unlock()
+	if sess == nil || present == nil {
+		return nil
+	}
+	st := sess.Status()
+	if !st.Active || st.Poisoned || st.ActivePersonaID != prshell.IdlePersonaID {
+		return nil
+	}
+	if frame == nil || frame.Bounds() != stdimage.Rect(0, 0, 1280, 720) || frame.Stride != 5120 || len(frame.Pix) < 5120*720 {
+		return errors.New("native pr-shell: complete tightly packed 1280x720 frame required")
+	}
+	return present(ctx, frame)
+}
+
+func prShellBundleAPIError(err error) *protocol.APIError {
+	switch {
+	case errors.Is(err, prshell.ErrBundleNotFound), errors.Is(err, prshell.ErrNoSelection):
+		return &protocol.APIError{Code: protocol.CodeHdmiPrShellNotFound, Message: err.Error()}
+	case errors.Is(err, prshell.ErrInvalidBundle), errors.Is(err, prshell.ErrSignatureRequired), errors.Is(err, prshell.ErrInvalidSignature):
+		return &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error()}
+	default:
+		return &protocol.APIError{Code: protocol.CodeHdmiPrShellStoreUnavailable, Message: err.Error()}
+	}
+}
+
+func prShellSessionAPIError(err error) *protocol.APIError {
+	switch {
+	case errors.Is(err, prshell.ErrInvalidRequest), errors.Is(err, prshell.ErrInvalidBundle):
+		return &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error()}
+	case errors.Is(err, prshell.ErrBusy):
+		return &protocol.APIError{Code: protocol.CodeBusy, Message: err.Error()}
+	case errors.Is(err, prshell.ErrPoisoned), errors.Is(err, prshell.ErrCoreMismatch), errors.Is(err, prshell.ErrProgramFailed):
+		return &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error()}
+	default:
+		return &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error()}
+	}
+}

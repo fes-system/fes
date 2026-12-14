@@ -255,6 +255,9 @@ static uint32_t active_reader_bytes(void)
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
     if(fes_nano_program_is_upload_shell_role(active_program_role))return 8U<<20;
 #endif
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if(active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL)return 8U<<20;
+#endif
     return active_program_role==FES_NANO_PROGRAM_ROLE_MENU ? (8U<<20) : FES_NANO_READER_BYTES;
 #else
     return FES_NANO_READER_BYTES;
@@ -368,6 +371,38 @@ static int spectrum_scanout_write(void *context,uint32_t offset,uint32_t value)
     return spectrum_scanout_owns(context)==1 ? 0 : -1;
 }
 
+#endif
+
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+static int pr_scanout_owns(void *context)
+{
+    return context==&provider &&
+        active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL &&
+        fabric_stop.abi==FES_NANO_PROGRAM_PR_SHELL_ABI &&
+        identity_probe.reader==FES_NANO_READER_WINDOW &&
+        ((identity_probe.stage==FES_ID_DDR_PREPARE && !provider.ddr_expected) ||
+         (identity_probe.stage==FES_ID_CLOSE && provider.ddr_expected)) &&
+        fabric_owns(context)==1;
+}
+static int pr_scanout_read(void *context,uint32_t offset,uint32_t *value)
+{
+    switch(offset) {
+    case 0x00:case 0x04:case 0x08:case 0x2c:case 0x30:case 0x34:case 0x38:
+    case 0x48:case 0x54:case 0x58:case 0x5c:case 0x60:case 0x64:case 0x68:case 0x6c:case 0x70:
+        break;
+    default:return -1;
+    }
+    if(pr_scanout_owns(context)!=1)return -1;
+    dsbsy();*value=mmio_read_32(FES_NANO_SPECTRUM48_SCANOUT_BASE+offset);dsbsy();
+    return pr_scanout_owns(context)==1 ? 0 : -1;
+}
+static int pr_scanout_write(void *context,uint32_t offset,uint32_t value)
+{
+    if(offset!=0x0c || (value!=2U && value!=4U && value!=8U) ||
+       identity_probe.stage!=FES_ID_CLOSE || pr_scanout_owns(context)!=1)return -1;
+    dsbsy();mmio_write_32(FES_NANO_SPECTRUM48_SCANOUT_BASE+offset,value);dsbsy();
+    return pr_scanout_owns(context)==1 ? 0 : -1;
+}
 #endif
 
 static int probe_read(void *context,uint32_t offset,uint32_t *value)
@@ -502,6 +537,13 @@ static struct fes_nano_fabric_stop new_fabric_stop(unsigned qualified)
                     &provider,spectrum_scanout_owns,spectrum_scanout_read,spectrum_scanout_write,fabric_wait};
             }
 #endif
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+            if(role==FES_NANO_PROGRAM_ROLE_PR_SHELL) {
+                out.bytes=8U<<20;
+                out.io=(struct fes_nano_fabric_stop_io){
+                    &provider,pr_scanout_owns,pr_scanout_read,pr_scanout_write,fabric_wait};
+            }
+#endif
         }
     }
 #endif
@@ -555,8 +597,15 @@ int fes_nano_platform_window_return(uint64_t *generation)
        provider.control_expected || provider.ddr_expected ||
        !fabric_stop.qualified || !fabric_stop.attempted || !fabric_stop.done || fabric_stop.failed ||
        fabric_stop.first_error || !fabric_stop.probe.done || fabric_stop.probe.failed ||
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+       (active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL ?
+           fabric_stop.abi!=FES_NANO_PROGRAM_PR_SHELL_ABI :
+           (!last->generation || last->generation!=last->request_generation || last->generation!=last->ack_generation ||
+            !last->cookie || last->cookie!=last->ack_cookie || last->status!=FES_EMBEDDED_STATUS_DRAINED || last->pending)) ||
+#else
        !last->generation || last->generation!=last->request_generation || last->generation!=last->ack_generation ||
        !last->cookie || last->cookie!=last->ack_cookie || last->status!=FES_EMBEDDED_STATUS_DRAINED || last->pending ||
+#endif
        fabric_generation==UINT64_MAX || c->generation>UINT64_MAX-3 ||
        !fes_nano_bridges_window_return(b,&returned) || returned!=fabric_generation+1 || returned!=c->generation+3 ||
        p->closure.after.owner!=b->state.owner || p->closure.after.generation!=returned ||
@@ -622,7 +671,13 @@ int fes_nano_platform_window_prepare(void)
     fabric_generation=fes_nano_owned_bridges.state.generation;
     struct fes_nano_fabric_stop idle=fabric_stop;
     /* No preparation callback may stop a busy producer to manufacture IDLE. */
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if((active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL ?
+        fes_nano_fabric_scanout_ready(&idle) :
+        (fes_nano_fabric_stop(&idle) || idle.disable_issued || idle.probe.cancel_issued)) || window_gate())return -1;
+#else
     if(fes_nano_fabric_stop(&idle) || idle.disable_issued || idle.probe.cancel_issued || window_gate())return -1;
+#endif
     window_prepared=1;
     return 0;
 }
@@ -992,7 +1047,12 @@ static int configuration_return_generation(uint64_t owner,uint64_t generation)
     uint64_t returned;
 #if defined(FES_NANO_WINDOW_STORAGE_RETURN) && FES_NANO_WINDOW_STORAGE_RETURN
 #if defined(FES_NANO_PROGRAM_ROLES) && FES_NANO_PROGRAM_ROLES
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if(active_program_role==FES_NANO_PROGRAM_ROLE_MENU ||
+       active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL) {
+#else
     if(active_program_role==FES_NANO_PROGRAM_ROLE_MENU) {
+#endif
 #endif
     struct fes_nano_sd *s=&fes_nano_owned_sd;
     if(s->shared.valid) {

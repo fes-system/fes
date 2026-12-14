@@ -701,6 +701,7 @@ func (f *file) readAtLocked(dst []byte, pos int64) (int, error) {
 	var scratch [block.SectorSize]byte
 	clusterBytes := int64(f.volume.sectorsPerCluster) * block.SectorSize
 	for done < count {
+		runtime.Gosched()
 		clusterIdx := int(pos / clusterBytes)
 		within := pos % clusterBytes
 		sectorInCluster := uint32(within / block.SectorSize)

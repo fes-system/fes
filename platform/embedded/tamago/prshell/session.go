@@ -1,0 +1,432 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package prshell
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
+)
+
+// WallClockFloor is returned when the platform clock has not yet synced (matching FesGp WallClockSyncedFloor).
+var WallClockFloor = time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
+
+// FPGABackend performs full static-shell load, partial persona load, and shutdown.
+type FPGABackend interface {
+	ProgramStaticShell(ctx context.Context, shell []byte, buildWords [4]uint32) error
+	ProgramPersona(ctx context.Context, persona Persona) error
+	ReleaseConfiguration(ctx context.Context) error
+}
+
+// ScanoutBackend owns the persistent 720p60 fes_de25_scanout endpoint across PR swaps.
+type ScanoutBackend interface {
+	Start(ctx context.Context, buildWords [4]uint32) error
+	PollScanout(ctx context.Context) (scanout.SessionScanoutInfo, error)
+	PublishSlot(ctx context.Context, slot uint8) (scanout.SessionScanoutInfo, error)
+	Revoke(ctx context.Context) error
+}
+
+// HPSWindowBackend owns the bounded 256 MiB HPS DDR window for personas like 486sx.
+type HPSWindowBackend interface {
+	IsOpen() bool
+	Open(ctx context.Context, buildWords [4]uint32) error
+	ZeroPc386GuestMemory(ctx context.Context) error
+	ReleaseAfterQuiesce(ctx context.Context) error
+}
+
+// SessionConfig wires hardware or mock backends for a persistent HDMI+PR shell session.
+type SessionConfig struct {
+	FPGA      FPGABackend
+	PRControl *Controller
+	Scanout   ScanoutBackend
+	HPSWindow HPSWindowBackend
+	GP        *BridgeGP
+	WallClock func() time.Time
+}
+
+// Session coordinates persistent 720p60 HDMI scanout and live PR slot transitions.
+type Session struct {
+	mu sync.Mutex
+
+	fpga      FPGABackend
+	prControl *Controller
+	scanout   ScanoutBackend
+	hpsWindow HPSWindowBackend
+	gp        *BridgeGP
+	wallClock func() time.Time
+
+	bundle          *Bundle
+	buildWords      [4]uint32
+	active          bool
+	poisoned        bool
+	scanoutBound    bool
+	scanoutActive   bool
+	windowOpen      bool
+	coreRunning     bool
+	hasDescriptor   bool
+	activeDesc      corepackage.Descriptor
+	activePersonaID uint32
+	activePersona   string
+	activeCoreID    string
+	observedCaps    uint16
+	observedCaps32  uint32
+	hotSwapCount    uint64
+}
+
+// NewSession constructs an idle Session controller over cfg.
+func NewSession(cfg SessionConfig) (*Session, error) {
+	if cfg.FPGA == nil || cfg.PRControl == nil || cfg.Scanout == nil {
+		return nil, fmt.Errorf("%w: FPGA, PRControl, and Scanout backends are required", ErrInvalidRequest)
+	}
+	wc := cfg.WallClock
+	if wc == nil {
+		wc = func() time.Time { return WallClockFloor }
+	}
+	return &Session{
+		fpga:      cfg.FPGA,
+		prControl: cfg.PRControl,
+		scanout:   cfg.Scanout,
+		hpsWindow: cfg.HPSWindow,
+		gp:        cfg.GP,
+		wallClock: wc,
+	}, nil
+}
+
+// Start loads bundle's static base bitstream, opens persistent 720p60 scanout,
+// and performs the initial cold freeze+reconfig into the idle persona (0xc0030001).
+func (s *Session) Start(ctx context.Context, bundle *Bundle) error {
+	if s == nil {
+		return fmt.Errorf("%w: nil session", ErrInvalidRequest)
+	}
+	if bundle == nil || len(bundle.ShellPayload) == 0 {
+		return fmt.Errorf("%w: verified PR shell bundle is required", ErrInvalidRequest)
+	}
+	idle, ok := bundle.FindPersona("idle")
+	if !ok || idle.HardwareID != IdlePersonaID || len(idle.Payload) == 0 {
+		return fmt.Errorf("%w: sealed bundle lacks idle persona %#x", ErrInvalidBundle, IdlePersonaID)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.poisoned {
+		return fmt.Errorf("%w: persistent HDMI+PR session is poisoned", ErrPoisoned)
+	}
+	if s.active {
+		return fmt.Errorf("%w: persistent HDMI+PR shell is already active", ErrBusy)
+	}
+
+	if err := s.fpga.ProgramStaticShell(ctx, bundle.ShellPayload, bundle.ControlWords); err != nil {
+		s.poisoned = true
+		return err
+	}
+
+	id, err := s.prControl.Identify(ctx, bundle.ControlBuildID)
+	if err != nil {
+		s.poisoned = true
+		return err
+	}
+	if !id.Frozen || id.CompletedSequence != 0 || id.PersonaID != 0 {
+		s.poisoned = true
+		return fmt.Errorf("%w: new static base not in cold frozen state (seq=%d persona=%#x frozen=%t)",
+			ErrCoreMismatch, id.CompletedSequence, id.PersonaID, id.Frozen)
+	}
+
+	if err := s.prControl.Reconfigure(ctx, idle.HardwareID, func() error {
+		return s.fpga.ProgramPersona(ctx, *idle)
+	}); err != nil {
+		s.poisoned = true
+		return err
+	}
+
+	s.scanoutBound = true
+	if err := s.scanout.Start(ctx, bundle.ControlWords); err != nil {
+		s.poisoned = true
+		return err
+	}
+
+	s.bundle = bundle
+	s.buildWords = bundle.ControlWords
+	s.active = true
+	s.scanoutActive = true
+	s.windowOpen = false
+	s.coreRunning = false
+	s.hasDescriptor = false
+	s.activeDesc = corepackage.Descriptor{}
+	s.activePersonaID = idle.HardwareID
+	s.activePersona = idle.ID
+	s.activeCoreID = idle.CoreID
+	s.observedCaps = 0
+	s.observedCaps32 = 0
+	s.hotSwapCount = 0
+	return nil
+}
+
+// SwitchPersona cleanly quiesces any active persona, releases any open HPS window,
+// partially reconfigures the PR slot into personaIDOrCoreID while 720p60 HDMI scanout
+// remains live, discovers the new GP persona, and releases execution.
+func (s *Session) SwitchPersona(ctx context.Context, personaIDOrCoreID string, requiresHPSWindow bool) (protocol.HdmiPrShellStatus, error) {
+	if s == nil {
+		return protocol.HdmiPrShellStatus{}, fmt.Errorf("%w: nil session", ErrInvalidRequest)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.poisoned {
+		return s.statusLocked(), fmt.Errorf("%w: persistent HDMI+PR session is poisoned", ErrPoisoned)
+	}
+	if !s.active || s.bundle == nil {
+		return s.statusLocked(), fmt.Errorf("%w: persistent HDMI+PR shell is not active", ErrInvalidRequest)
+	}
+	target, ok := s.bundle.FindPersona(personaIDOrCoreID)
+	if !ok {
+		return s.statusLocked(), fmt.Errorf("%w: unknown PR persona %q", ErrInvalidRequest, personaIDOrCoreID)
+	}
+	if target.HardwareID == IdlePersonaID && requiresHPSWindow {
+		return s.statusLocked(), fmt.Errorf("%w: idle persona cannot claim an HPS DDR window", ErrInvalidRequest)
+	}
+	if requiresHPSWindow && s.hpsWindow == nil {
+		return s.statusLocked(), fmt.Errorf("%w: HPS DDR window is unavailable", ErrInvalidRequest)
+	}
+
+	// Step A: hold outgoing core reset and release any open HPS window while frozen.
+	s.hasDescriptor = false
+	s.activeDesc = corepackage.Descriptor{}
+	if s.coreRunning && s.gp != nil {
+		if err := s.gp.HoldReset(ctx); err != nil {
+			s.poisoned = true
+			return s.statusLocked(), err
+		}
+		s.coreRunning = false
+	}
+	if s.hpsWindow != nil && s.hpsWindow.IsOpen() {
+		if err := s.prControl.Freeze(ctx); err != nil {
+			s.poisoned = true
+			return s.statusLocked(), err
+		}
+		if err := s.hpsWindow.ReleaseAfterQuiesce(ctx); err != nil {
+			s.poisoned = true
+			return s.statusLocked(), err
+		}
+		s.windowOpen = false
+	}
+
+	// Step B: partial reconfigure while frozen; grant HPS window before PR_RESUME if requested.
+	if err := s.prControl.Reconfigure(ctx, target.HardwareID, func() error {
+		if err := s.fpga.ProgramPersona(ctx, *target); err != nil {
+			return err
+		}
+		if requiresHPSWindow {
+			return s.hpsWindow.Open(ctx, s.buildWords)
+		}
+		return nil
+	}); err != nil {
+		s.poisoned = true
+		return s.statusLocked(), err
+	}
+	s.windowOpen = requiresHPSWindow
+
+	// Step C: validate GP identity and start non-idle personas.
+	s.observedCaps = 0
+	s.observedCaps32 = 0
+	if target.HardwareID != IdlePersonaID && s.gp != nil {
+		desc, caps, err := DiscoverPersona(ctx, s.gp, *target, s.windowOpen)
+		if err != nil {
+			s.poisoned = true
+			return s.statusLocked(), err
+		}
+		if err := s.gp.HoldReset(ctx); err != nil {
+			s.poisoned = true
+			return s.statusLocked(), err
+		}
+		if caps&cg.FesComputerCapabilityPc386Machine != 0 {
+			if s.hpsWindow == nil || !s.hpsWindow.IsOpen() {
+				s.poisoned = true
+				return s.statusLocked(), fmt.Errorf("%w: pc386 persona requires an open HPS DDR window", ErrInvalidRequest)
+			}
+			if err := s.hpsWindow.ZeroPc386GuestMemory(ctx); err != nil {
+				s.poisoned = true
+				return s.statusLocked(), err
+			}
+		}
+		if caps&cg.FesComputerCapabilityRtcWallClock != 0 {
+			now := s.wallClock()
+			if now.Year() < WallClockFloor.Year() {
+				now = WallClockFloor
+			}
+			if err := s.gp.SetWallClock(ctx, now); err != nil {
+				s.poisoned = true
+				return s.statusLocked(), err
+			}
+		}
+		if err := s.gp.Release(ctx); err != nil {
+			s.poisoned = true
+			return s.statusLocked(), err
+		}
+		s.activeDesc = desc
+		s.hasDescriptor = true
+		s.coreRunning = true
+		s.observedCaps = uint16(caps)
+		s.observedCaps32 = caps
+	}
+
+	s.activePersonaID = target.HardwareID
+	s.activePersona = target.ID
+	s.activeCoreID = target.CoreID
+	s.hotSwapCount++
+	return s.statusLocked(), nil
+}
+
+// StopToIdle hot-swaps back to the idle persona without dropping HDMI sync.
+func (s *Session) StopToIdle(ctx context.Context) (protocol.HdmiPrShellStatus, error) {
+	return s.SwitchPersona(ctx, "idle", false)
+}
+
+// PollScanout returns a coherent telemetry snapshot from persistent fes_de25_scanout.
+func (s *Session) PollScanout(ctx context.Context) (scanout.SessionScanoutInfo, error) {
+	if s == nil {
+		return scanout.SessionScanoutInfo{}, fmt.Errorf("%w: nil session", ErrInvalidRequest)
+	}
+	s.mu.Lock()
+	active := s.active && s.scanoutActive
+	sc := s.scanout
+	s.mu.Unlock()
+	if !active || sc == nil {
+		return scanout.SessionScanoutInfo{}, fmt.Errorf("%w: persistent HDMI scanout is not active", ErrInvalidRequest)
+	}
+	return sc.PollScanout(ctx)
+}
+
+// PublishScanoutSlot flips the persistent HDMI scanout backbuffer while idle.
+func (s *Session) PublishScanoutSlot(ctx context.Context, slot uint8) (scanout.SessionScanoutInfo, error) {
+	if s == nil {
+		return scanout.SessionScanoutInfo{}, fmt.Errorf("%w: nil session", ErrInvalidRequest)
+	}
+	s.mu.Lock()
+	poisoned := s.poisoned
+	active := s.active && s.scanoutActive
+	sc := s.scanout
+	s.mu.Unlock()
+	if poisoned {
+		return scanout.SessionScanoutInfo{}, fmt.Errorf("%w: persistent HDMI+PR session is poisoned", ErrPoisoned)
+	}
+	if !active || sc == nil {
+		return scanout.SessionScanoutInfo{}, fmt.Errorf("%w: persistent HDMI scanout is not active", ErrInvalidRequest)
+	}
+	return sc.PublishSlot(ctx, slot)
+}
+
+// Shutdown cleanly quiesces cores, releases HPS DDR windows, freezes PR slot,
+// revokes scanout, and releases full FPGA configuration.
+func (s *Session) Shutdown(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.active && !s.poisoned && !s.scanoutBound {
+		return nil
+	}
+	s.hasDescriptor = false
+	s.activeDesc = corepackage.Descriptor{}
+	if s.coreRunning && s.gp != nil {
+		if err := s.gp.HoldReset(ctx); err != nil {
+			s.poisoned = true
+			return err
+		}
+		s.coreRunning = false
+	}
+	if s.hpsWindow != nil && s.hpsWindow.IsOpen() {
+		if err := s.prControl.Freeze(ctx); err != nil {
+			s.poisoned = true
+			return err
+		}
+		if err := s.hpsWindow.ReleaseAfterQuiesce(ctx); err != nil {
+			s.poisoned = true
+			return err
+		}
+		s.windowOpen = false
+	}
+	if s.active && !s.poisoned {
+		if err := s.prControl.Freeze(ctx); err != nil {
+			s.poisoned = true
+			return err
+		}
+	}
+	if s.scanoutActive || s.scanoutBound {
+		if err := s.scanout.Revoke(ctx); err != nil {
+			s.poisoned = true
+			return err
+		}
+		s.scanoutActive = false
+		s.scanoutBound = false
+	}
+	if err := s.fpga.ReleaseConfiguration(ctx); err != nil {
+		s.poisoned = true
+		return err
+	}
+	s.active = false
+	s.poisoned = false
+	s.bundle = nil
+	s.buildWords = [4]uint32{}
+	s.activePersonaID = 0
+	s.activePersona = ""
+	s.activeCoreID = ""
+	s.observedCaps = 0
+	s.observedCaps32 = 0
+	return nil
+}
+
+// Status returns the FogCast-compatible status snapshot for this session.
+func (s *Session) Status() protocol.HdmiPrShellStatus {
+	if s == nil {
+		return protocol.HdmiPrShellStatus{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.statusLocked()
+}
+
+// ActiveDescriptor returns the GP-discovered descriptor of the currently running non-idle persona.
+func (s *Session) ActiveDescriptor() (corepackage.Descriptor, bool) {
+	if s == nil {
+		return corepackage.Descriptor{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.hasDescriptor {
+		return corepackage.Descriptor{}, false
+	}
+	return s.activeDesc, true
+}
+
+func (s *Session) statusLocked() protocol.HdmiPrShellStatus {
+	st := protocol.HdmiPrShellStatus{
+		Supported:       true,
+		Active:          s.active,
+		Poisoned:        s.poisoned,
+		ScanoutActive:   s.scanoutActive,
+		WindowOpen:      s.windowOpen,
+		CoreRunning:     s.coreRunning,
+		ActivePersonaID: s.activePersonaID,
+		ObservedCaps:    s.observedCaps,
+		HotSwapCount:    s.hotSwapCount,
+		ActivePersona:   s.activePersona,
+		ActiveCoreID:    s.activeCoreID,
+	}
+	if s.bundle != nil {
+		st.BuildID = s.bundle.BuildID
+		st.ControlBuildID = s.bundle.ControlBuildID
+		st.PackageID = s.bundle.PackageID
+		st.SignatureKeyID = s.bundle.Info.SignatureKeyID
+		st.Personas = append([]string(nil), s.bundle.Info.Personas...)
+	} else {
+		st.Personas = []string{}
+	}
+	return st
+}

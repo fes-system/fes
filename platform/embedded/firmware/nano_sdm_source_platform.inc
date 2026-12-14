@@ -89,7 +89,11 @@ static int sdm_release_returned(const struct nano_probe_binding *binding)
 #if defined(FES_NANO_SDM_SOURCE_RELEASE) && FES_NANO_SDM_SOURCE_RELEASE == 1
  struct fes_nano_sd *s=&fes_nano_owned_sd;uint64_t returned=0;
  struct fes_nano_sd_ops expected=fes_nano_sd_platform_ops(&sd_platform);
- unsigned menu=configuration_program.role==FES_NANO_PROGRAM_ROLE_MENU;
+ unsigned menu=configuration_program.role==FES_NANO_PROGRAM_ROLE_MENU
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+  || configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL
+#endif
+  ;
  const struct fes_nano_fabric_progress *last=&fabric_stop.last_observed;
  unsigned session=menu ? fes_nano_platform_window_return(&returned)==1 :
   configuration_program.role==FES_NANO_PROGRAM_ROLE_COMPUTER &&
@@ -192,6 +196,11 @@ static int sdm_probe_owns_mode(void *context,const struct nano_probe_binding *bi
        configuration_program.mixed_roles!=1 ||
        !((configuration_program.role==FES_NANO_PROGRAM_ROLE_MENU &&
           configuration_program.control_abi==FES_NANO_PROGRAM_MENU_ABI && !configuration_program.rom_bytes) ||
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+         (configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL &&
+          configuration_program.control_abi==FES_NANO_PROGRAM_PR_SHELL_ABI &&
+          !configuration_program.rom_bytes && configuration_program.shared_core_shell) ||
+#endif
          (sdm_rearm.admitted && configuration_program.role==FES_NANO_PROGRAM_ROLE_COMPUTER &&
           configuration_program.control_abi==FES_NANO_PROGRAM_COMPUTER_ABI &&
           (configuration_program.rom_bytes==4096 || configuration_program.rom_bytes==8192))
@@ -220,7 +229,12 @@ static int sdm_probe_owns_mode(void *context,const struct nano_probe_binding *bi
     if(completed==2 && (!identity_probe.initialized || !identity_probe.attempted || identity_probe.active!=1 ||
        identity_probe.failed || identity_probe.first_error || identity_probe.cleanup_error ||
        identity_probe.bridges!=b || identity_probe.reader!=FES_NANO_READER_WINDOW ||
-       identity_probe.abi!=0x10203043U || identity_probe.io.context!=&provider ||
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+       (identity_probe.abi!=0x10203043U && identity_probe.abi!=FES_NANO_PROGRAM_PR_SHELL_ABI) ||
+#else
+       identity_probe.abi!=0x10203043U ||
+#endif
+       identity_probe.io.context!=&provider ||
        !((identity_probe.stage==FES_ID_DDR_PREPARE && !window_prepared && !window_issued) ||
          (identity_probe.stage==FES_ID_DDR_RELEASE && !window_prepared && window_issued==1))))
         return sdm_probe_reject(33);

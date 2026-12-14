@@ -25,6 +25,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/tamago/network"
 	"github.com/fes-system/fes/platform/embedded/tamago/ota"
+	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
 	"github.com/fes-system/fes/platform/embedded/tamago/serial"
@@ -550,4 +551,66 @@ func (s *programPackageStore) Select(ctx context.Context, coreID string, req pro
 		return &protocol.APIError{Code: protocol.CodeCorePackageStoreUnavailable, Message: runErr.Error()}
 	}
 	return apiErr
+}
+
+type programPRShellStore struct {
+	store   *prshell.Store
+	service *nativefabric.ProgramService
+}
+
+func (s *programPRShellStore) List(ctx context.Context) (protocol.KitHdmiPrShellInventory, error) {
+	var inv protocol.KitHdmiPrShellInventory
+	runErr := s.service.RunWithStorage(ctx, func(runCtx context.Context) error {
+		var err error
+		inv, err = s.store.List(runCtx)
+		return err
+	})
+	return inv, runErr
+}
+
+func (s *programPRShellStore) Install(ctx context.Context, size int64, r io.Reader) (protocol.HdmiPrShellBundleInfo, bool, error) {
+	if r == nil {
+		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: missing bundle archive reader", prshell.ErrInvalidBundle)
+	}
+	if size < 1 || size > prshell.MaxArchiveSize {
+		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: archive size %d outside [1, %d]", prshell.ErrInvalidBundle, size, prshell.MaxArchiveSize)
+	}
+	payload := make([]byte, size+1)
+	n, readErr := io.ReadFull(r, payload)
+	if int64(n) > size {
+		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: archive larger than declared %d bytes", prshell.ErrInvalidBundle, size)
+	}
+	if int64(n) != size || (readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF)) {
+		if readErr == nil {
+			readErr = io.ErrUnexpectedEOF
+		}
+		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: %v", prshell.ErrInvalidBundle, readErr)
+	}
+	payload = payload[:size]
+	var (
+		info    protocol.HdmiPrShellBundleInfo
+		created bool
+	)
+	runErr := s.service.RunWithStorage(ctx, func(runCtx context.Context) error {
+		var err error
+		info, created, err = s.store.Install(runCtx, size, bytes.NewReader(payload))
+		return err
+	})
+	return info, created, runErr
+}
+
+func (s *programPRShellStore) Select(ctx context.Context, packageID string) (protocol.HdmiPrShellBundleInfo, error) {
+	var info protocol.HdmiPrShellBundleInfo
+	runErr := s.service.RunWithStorage(ctx, func(runCtx context.Context) error {
+		var err error
+		info, err = s.store.Select(runCtx, packageID)
+		return err
+	})
+	return info, runErr
+}
+
+func (s *programPRShellStore) Remove(ctx context.Context, packageID, activePackageID string) error {
+	return s.service.RunWithStorage(ctx, func(runCtx context.Context) error {
+		return s.store.Remove(runCtx, packageID, activePackageID)
+	})
 }

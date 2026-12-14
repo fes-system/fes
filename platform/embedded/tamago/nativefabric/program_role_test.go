@@ -142,7 +142,7 @@ func TestProgramRoleRejectsUnstagedOrCrossedResources(t *testing.T) {
 			}
 		})
 	}
-	for _, role := range []programRole{0, 5, ^programRole(0)} {
+	for _, role := range []programRole{0, 6, ^programRole(0)} {
 		source, m := bindingFixture(t)
 		if raw, _, err := encodeRoleProgramBinding(source, m, role, nil); err == nil || raw != nil {
 			t.Fatal("unknown role encoded", role)
@@ -202,7 +202,7 @@ func TestSecureDecoderRejectsUnknownRoleAndOversizedComputerROM(t *testing.T) {
 			publication := bytes.Clone(raw)
 			switch name {
 			case "unknown-role":
-				binary.LittleEndian.PutUint32(publication[programRoleOffset:], 5)
+				binary.LittleEndian.PutUint32(publication[programRoleOffset:], 6)
 			case "16KiB-ROM":
 				binary.LittleEndian.PutUint32(publication[ProgramHeaderBytes+16:], 16384)
 			}
@@ -242,5 +242,22 @@ func TestStandardRolePublicationRequiresSharedShell(t *testing.T) {
 	}
 	if out, err := decodeRolePublication(t, decoder, header, source, m.ChunkBytes); err == nil {
 		t.Fatalf("non-shared-shell decoder admitted standard role: %s", out)
+	}
+}
+
+func TestPRShellRolePublication(t *testing.T) {
+	source, m := bindingFixture(t)
+	if _, _, err := encodeRoleProgramBinding(source, m, programRolePRShell, make([]byte, 16384)); err == nil {
+		t.Fatal("PR shell role admitted with ROM extension")
+	}
+	header, offset, err := encodeRoleProgramBinding(source, m, programRolePRShell, nil)
+	if err != nil || offset != 0 {
+		t.Fatalf("PR shell role encoding failed: offset=%d err=%v", offset, err)
+	}
+	if role := binary.LittleEndian.Uint32(header[programRoleOffset:]); role != 5 {
+		t.Fatalf("unexpected PR shell role=%d", role)
+	}
+	if abi := binary.LittleEndian.Uint32(header[programRoleOffset+4:]); abi != 0x10203046 {
+		t.Fatalf("unexpected PR shell ABI=0x%x", abi)
 	}
 }
