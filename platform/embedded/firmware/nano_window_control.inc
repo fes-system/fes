@@ -22,6 +22,11 @@ enum { FES_WINDOW_FRESH, FES_WINDOW_CONTROL, FES_WINDOW_DATA, FES_WINDOW_RETIRED
 static unsigned fes_nano_window_phase;
 static uint64_t fes_nano_window_generation;
 
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+int fes_nano_pr_prepare(uint64_t size,uint64_t owner,uint64_t generation,uint64_t r[4]);
+int fes_nano_pr_active(void);
+#endif
+
 static void fes_nano_window_failure(struct fes_nano_identity_probe *p,int error)
 {
     fes_nano_window_phase=FES_WINDOW_RETIRED;
@@ -74,6 +79,27 @@ static int fes_nano_window_control(uint32_t fid,uint64_t operation,uint64_t owne
             operation==FES_EMBEDDED_BRIDGE_PROBE_IDENTITY || operation==FES_EMBEDDED_BRIDGE_PROBE_READER);
         return raw;
     }
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if(fes_nano_window_phase==FES_WINDOW_DATA && p && p->abi==FES_NANO_PROGRAM_PR_SHELL_ABI) {
+        if(!bridge && fes_nano_pr_active() &&
+           (fid==INTEL_SIP_SMC_FPGA_CONFIG_START || fid==INTEL_SIP_SMC_FPGA_CONFIG_WRITE ||
+            fid==INTEL_SIP_SMC_FPGA_CONFIG_COMPLETED_WRITE || fid==INTEL_SIP_SMC_FPGA_CONFIG_ISDONE)) {
+            fes_nano_pr_smc(fid,operation,owner,cookie,generation,r);
+            return 1;
+        }
+        if(bridge && (operation&0xffffffffULL)==FES_EMBEDDED_BRIDGE_PREPARE_PR) {
+            r[1]=(uint64_t)FES_EMBEDDED_BRIDGE_TAG<<32;r[2]=r[3]=0;
+            if(!c || !c->bridges || !p->active || p->failed || p->bridges!=c->bridges ||
+               c->bridges->failed || !owner || !generation ||
+               owner!=c->bridges->state.owner || generation!=c->bridges->state.generation) {
+                r[0]=2;return 1;
+            }
+            if(busy) { r[0]=1;return 1; }
+            fes_nano_pr_prepare(operation>>32,owner,generation,r);
+            return 1;
+        }
+    }
+#endif
     if(!bridge)return 1;
     r[1]=(uint64_t)FES_EMBEDDED_BRIDGE_TAG<<32;r[2]=r[3]=0;
     if(fes_nano_window_phase==FES_WINDOW_FRESH || fes_nano_window_phase==FES_WINDOW_RECONFIGURING) {
@@ -82,7 +108,13 @@ static int fes_nano_window_control(uint32_t fid,uint64_t operation,uint64_t owne
            c->owner!=owner || c->generation!=generation || generation>UINT64_MAX-3 || busy ||
            !c->bridges || c->bridges->failed || c->bridges->device_lease ||
            !p || !p->initialized || p->failed || p->active || p->first_error ||
-           p->cleanup_error || p->abi!=FES_NANO_WINDOW_SESSION_ABI || p->bridges!=c->bridges || !p->io.configured)return 1;
+           p->cleanup_error ||
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+           (p->abi!=FES_NANO_WINDOW_SESSION_ABI && p->abi!=FES_NANO_PROGRAM_PR_SHELL_ABI) ||
+#else
+           p->abi!=FES_NANO_WINDOW_SESSION_ABI ||
+#endif
+           p->bridges!=c->bridges || !p->io.configured)return 1;
         if(fes_nano_window_phase==FES_WINDOW_FRESH ? (c->rearmed || p->attempted) :
            (!c->rearmed || !p->attempted || p->stage!=FES_ID_COMPLETE ||
             generation<=fes_nano_window_generation))return 1;
@@ -123,6 +155,9 @@ static int fes_nano_window_control(uint32_t fid,uint64_t operation,uint64_t owne
         return 1;
     }
     if(operation!=(FES_EMBEDDED_BRIDGE_CLOSE | (held?FES_EMBEDDED_BRIDGE_REQUEST_HELD:0U)))return 1;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if(fes_nano_pr_active()) { r[0]=1;return 1; }
+#endif
     fes_nano_window_phase=FES_WINDOW_RETIRED;
     p->stage=FES_ID_CLOSE;
     fes_nano_platform_window_report(3);

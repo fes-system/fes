@@ -26,6 +26,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/prshell"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
@@ -127,9 +128,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 	}
 	limits := computer.Limits{Timeout: time.Second, MaxPolls: 64, Now: time.Now, Yield: runtime.Gosched}
+	var bandConverter scanout.RGBABandConverter
 	var shutdownWorkers func()
 	if paired {
-		var bandConverter scanout.RGBABandConverter
 		var workerPool *smp.Pool
 		if pool, poolErr := de25nano.OpenWorkerPool(); poolErr != nil {
 			fmt.Printf("FES_NATIVE_SMP_WORKERS WARN err=%v\n", poolErr)
@@ -191,6 +192,37 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			panic(err)
 		}
 	}
+	var openedPRShellStore *prshell.Store
+	if expectedHdmiPrShell == "1" {
+		if programWritableFS == nil {
+			panic("persistent HDMI+PR shell requires writable FESDATA3 storage")
+		}
+		var prStoreErr error
+		openedPRShellStore, prStoreErr = prshell.OpenStore(programWritableFS, prshell.StoreConfig{})
+		if prStoreErr != nil {
+			panic(prStoreErr)
+		}
+		progStatic, relStatic := programService.PRShellStaticCallbacks()
+		prSess, prScanout, prSessErr := de25nano.NewPRShellSession(
+			de25nano.PRShellStaticOps{ProgramStatic: progStatic, ReleaseStatic: relStatic},
+			hpsWindowBase,
+			hpsWindowSpan,
+			bandConverter,
+			func() time.Time {
+				if now, ok := de25nano.WallTime(); ok {
+					return now
+				}
+				return time.Now().UTC()
+			},
+		)
+		if prSessErr != nil {
+			panic(prSessErr)
+		}
+		if err := programService.SetHdmiPrShell(openedPRShellStore, prSess, prScanout.PresentRGBA); err != nil {
+			panic(err)
+		}
+		fmt.Println("FES_NATIVE_PR_SHELL_READY root=" + prshell.DefaultStoreRoot)
+	}
 	defer func() {
 		if paired && programService.Status().State != nativefabric.ProgramParked && programService.Status().State != nativefabric.ProgramRebootRequired {
 			_ = programService.Retire(errors.New("native Tenfoot exited before owned menu shutdown"))
@@ -238,6 +270,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	targetOpts.GIC = activeGIC
 	if openedPkgStore != nil {
 		targetOpts.Packages = &programPackageStore{store: openedPkgStore, service: programService}
+	}
+	if openedPRShellStore != nil {
+		targetOpts.HdmiPrShell = programService
+		targetOpts.HdmiPrShellStore = &programPRShellStore{store: openedPRShellStore, service: programService}
 	}
 	targetOpts.OnDevReboot = func() {
 		go func() {

@@ -210,6 +210,8 @@ type ServiceConfig struct {
 	Capabilities         CapabilitiesProvider
 	Development          DevelopmentController
 	OnDevReboot          func()
+	HdmiPrShell          HdmiPrShellController
+	HdmiPrShellStore     HdmiPrShellStore
 	HDMI                 *adv7513.HDMIController
 	Storage              *block.Metrics
 	Watchdog             *wdt.Supervisor
@@ -361,6 +363,9 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	}
 	if cfg.Development != nil || cfg.Capabilities != nil {
 		rootHandler = newDevMux(rootHandler, cfg.Development, cfg.Capabilities, cfg.OnDevReboot, cfg.ReadOnly, cfg.Token, cfg.AllowUnauthenticated, cfg.MaxUploadBytes)
+	}
+	if cfg.HdmiPrShell != nil || cfg.HdmiPrShellStore != nil {
+		rootHandler = newHdmiPrShellMux(rootHandler, cfg.HdmiPrShell, cfg.HdmiPrShellStore, cfg.ReadOnly, cfg.Token, cfg.AllowUnauthenticated)
 	}
 
 	httpSrv, err := cfg.Endpoint.NewHTTPServer(network.ServerConfig{

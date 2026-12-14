@@ -1146,13 +1146,21 @@ def build(args):
         args.program, getattr(args, 'de25_standard_cores', False),
         menu_program_map, selected_programs, computer_reload, computer_storage_return, tenfoot_serial, spectrum_program,
     )
+    pr_shell = getattr(args, 'pr_shell', False)
+    if type(pr_shell) is not bool:
+        raise ValueError('--pr-shell must be boolean')
+    if pr_shell and (args.program != 'fpgaload' or not shared_shell or not de25_standard_cores or not selected_programs or not tenfoot_serial or not sd_shared):
+        raise ValueError('--pr-shell requires paired-menu fpgaload with --shared-core-shell, --de25-standard-cores and --sd-shared')
     agent_controllable = agent_controllable_option(
         args.program, getattr(args, 'agent_controllable', False),
         menu_program_map, selected_programs, tenfoot_serial, bool(paired_mac or net), agent_allow_unauthenticated,
     )
-    hps_window_base, hps_window_span = hps_window_option(
-        getattr(args, 'hps_window_base', ''), getattr(args, 'hps_window_span', ''),
-    )
+    hps_base_raw = getattr(args, 'hps_window_base', '')
+    hps_span_raw = getattr(args, 'hps_window_span', '')
+    if pr_shell and not hps_base_raw and not hps_span_raw:
+        hps_base_raw = '0xa0000000'
+        hps_span_raw = '0x10000000'
+    hps_window_base, hps_window_span = hps_window_option(hps_base_raw, hps_span_raw)
     if (hps_window_base or hps_window_span) and not de25_standard_cores:
         raise ValueError('--hps-window-base and --hps-window-span require --de25-standard-cores')
     (output / "handoff.json").write_bytes(raw)
@@ -1383,6 +1391,8 @@ def build(args):
         link_flags += ' -X main.expectedCompiledSpectrum48=' + base64.b64encode(hps.encode(spectrum_program)).decode()
     if de25_standard_cores:
         link_flags += " -X main.expectedDE25StandardCores=1"
+    if pr_shell:
+        link_flags += " -X main.expectedHdmiPrShell=1"
     if agent_controllable:
         link_flags += " -X main.expectedAgentControllable=1"
     if hps_window_base:
@@ -1476,7 +1486,7 @@ def build(args):
         raise ValueError('selected FESDATA3 writable storage or panic reboot setting was not linked')
     if verify_menu_arena and b'1' not in data:
         raise ValueError('selected verify-menu-arena setting was not linked')
-    if (de25_standard_cores or agent_controllable) and b'1' not in data:
+    if (de25_standard_cores or pr_shell or agent_controllable) and b'1' not in data:
         raise ValueError('selected DE25 parity or controllable agent flag was not linked')
     if hps_window_base and (hps_window_base.encode() not in data or hps_window_span.encode() not in data):
         raise ValueError('selected HPS window base/span was not linked')
@@ -1528,6 +1538,7 @@ def build(args):
                  if spectrum_program is not None and not shared_shell else {}),
               **({"shared_core_shell": True} if shared_shell else {}),
               **({"de25_standard_cores": True} if de25_standard_cores else {}),
+              **({"pr_shell": True} if pr_shell else {}),
               **({"agent_controllable": True} if agent_controllable else {}),
               **({"hps_window_base": hps_window_base, "hps_window_span": hps_window_span} if hps_window_base else {}),
               **({"tenfoot_uart_only": True} if uart_only else {}),

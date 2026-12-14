@@ -143,7 +143,9 @@ def sources():
                             'build_terasic.py','build_terasic_uboot.py','verify.py')] + capability.inputs() + sdm_probe.inputs() + sdm_fault.inputs() + sdm_input.inputs()
 
 
-def make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_observe=False,sdm_arm_probe=False,sdm_fault64=False,sdm_input_transfer=False,sdm_source_rearm=False,sdm_source_recovery=False,mac_handoff=False,mac_table_trial=False,mac_coexistence_trial=False,mac_menu_supplier=False,mac_c64_scope_supplier=False,worker_cpus=False,shared_sd=False):
+def make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_observe=False,sdm_arm_probe=False,sdm_fault64=False,sdm_input_transfer=False,sdm_source_rearm=False,sdm_source_recovery=False,mac_handoff=False,mac_table_trial=False,mac_coexistence_trial=False,mac_menu_supplier=False,mac_c64_scope_supplier=False,worker_cpus=False,shared_sd=False,pr_shell=False):
+    if type(pr_shell) is not bool or pr_shell and not mac_menu_supplier:
+        raise ValueError('PR shell requires the matched MENU MAC supplier')
     if type(sdm_input_transfer) is not bool:raise ValueError('explicit boolean SDM input selection required')
     if type(sdm_source_rearm) is not bool or sdm_source_rearm and not sdm_input_transfer:raise ValueError('explicit source rearm requires SDM input transfer')
     if type(mac_table_trial) is not bool or mac_table_trial and not mac_handoff:raise ValueError('table trial requires explicit MAC handoff')
@@ -179,6 +181,7 @@ def make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_obse
     if sdm_source_recovery:mmu_args['sdm_source_recovery']=True
     if worker_cpus:mmu_args['worker_cpus']=True
     if shared_sd:mmu_args['shared_sd']=True
+    if pr_shell:mmu_args['pr_shell']=True
     record=json.loads((entry_build/'result.json').read_text())
     if record.get('hps_project') is None:
         return _make(entry_build,firmware_ram=firmware_ram,**mmu_args)
@@ -212,7 +215,9 @@ def make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_obse
         return _make(entry_build,firmware_ram=firmware_ram,**mmu_args)
 
 
-def _make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_observe=False,sdm_arm_probe=False,sdm_fault64=False,sdm_input_transfer=False,sdm_source_rearm=False,sdm_source_recovery=False,mac_handoff=False,mac_table_trial=False,mac_coexistence_trial=False,mac_menu_supplier=False,mac_c64_scope_supplier=False,worker_cpus=False,shared_sd=False):
+def _make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_observe=False,sdm_arm_probe=False,sdm_fault64=False,sdm_input_transfer=False,sdm_source_rearm=False,sdm_source_recovery=False,mac_handoff=False,mac_table_trial=False,mac_coexistence_trial=False,mac_menu_supplier=False,mac_c64_scope_supplier=False,worker_cpus=False,shared_sd=False,pr_shell=False):
+    if type(pr_shell) is not bool or pr_shell and (not mac_menu_supplier or not shared_sd):
+        raise ValueError('PR shell requires MENU MAC supplier and shared PIO SD')
     if type(sdm_input_transfer) is not bool:raise ValueError('explicit boolean SDM input selection required')
     if type(sdm_source_rearm) is not bool or sdm_source_rearm and not sdm_input_transfer:raise ValueError('explicit source rearm requires SDM input transfer')
     if type(mac_table_trial) is not bool or mac_table_trial and not mac_handoff:raise ValueError('table trial requires explicit MAC handoff')
@@ -244,6 +249,8 @@ def _make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_obs
     program_platform=hps_context.checked_program_platform(build,program_key='native_program')
     spectrum = hps_context.spectrum48.checked(build, key='native_program')
     shared_shell = hps_context.spectrum48.shared_shell(build, key='native_program')
+    if pr_shell and not shared_shell:
+        raise ValueError('PR shell requires a shared-core-shell native entry')
     selected=sources()+ (hps_context.inputs() if context is not None else [])
     if spectrum is not None or shared_shell:
         selected.append(Path(hps_context.spectrum48.__file__))
@@ -315,6 +322,7 @@ def _make(entry_build, *, firmware_ram=False, firmware_mmu=False, capability_obs
     if mac_c64_scope_supplier:
         identity['mac_c64_scope_supplier']=sdm_input.mac_c64_scope_contract(identity)
     if mac_menu_supplier:identity['mac_menu_supplier']=sdm_input.mac_menu_contract(identity)
+    if pr_shell:identity['pr_shell']=True
     identity['chain_sha256']=hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
     identity['owner_seed']=int(identity['chain_sha256'][:16],16)|1
     identity['entry_receipt_sha256']=sha(receipt)

@@ -228,6 +228,9 @@ def main():
         native_de25_standard = receipt.get('de25_standard_cores', False)
         if type(native_de25_standard) is not bool:
             raise ValueError('DE25 standard cores selection must be boolean')
+        native_pr_shell = receipt.get('pr_shell', False)
+        if type(native_pr_shell) is not bool:
+            raise ValueError('PR shell selection must be boolean')
         native_agent_controllable = receipt.get('agent_controllable', False)
         if type(native_agent_controllable) is not bool:
             raise ValueError('agent controllable selection must be boolean')
@@ -243,6 +246,11 @@ def main():
         if len(de25_std_options) != int(native_de25_standard) or any(
                 i == 0 or tokens[i-1:i+1] != expected_de25_std for i in de25_std_options):
             raise ValueError('DE25 standard cores differs from the exact native link assignment')
+        pr_shell_options = [i for i, word in enumerate(tokens) if 'main.expectedHdmiPrShell' in word]
+        expected_pr_shell = ['-X', 'main.expectedHdmiPrShell=1']
+        if len(pr_shell_options) != int(native_pr_shell) or any(
+                i == 0 or tokens[i-1:i+1] != expected_pr_shell for i in pr_shell_options):
+            raise ValueError('PR shell differs from the exact native link assignment')
         ctrl_options = [i for i, word in enumerate(tokens) if 'main.expectedAgentControllable' in word]
         expected_ctrl = ['-X', 'main.expectedAgentControllable=1']
         if len(ctrl_options) != int(native_agent_controllable) or any(
@@ -525,6 +533,7 @@ def main():
               "initial_tape_memory_sha256":hps.initial_tape.memory_digest(native_tape_memory) if native_tape_memory else None,
               **({"shared_core_shell": True} if native_shared_shell else {}),
               **({"de25_standard_cores": True} if native_de25_standard else {}),
+              **({"pr_shell": True} if native_pr_shell else {}),
               **({"agent_controllable": True} if native_agent_controllable else {}),
               **({"sd_adma2": True, "sd_dma_base": native_sd_dma_base, "sd_dma_bytes": native_sd_dma_bytes} if native_sd_adma2 else {}),
               **({"sd_shared": True} if native_sd_shared else {}),

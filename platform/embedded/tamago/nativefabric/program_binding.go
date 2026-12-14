@@ -19,6 +19,7 @@ const (
 	programRoleComputer    programRole = 2
 	programRoleUploadShell programRole = 3
 	programRoleStandard    programRole = 4
+	programRolePRShell     programRole = 5
 	programRoleVersion                 = 3
 	programRoleOffset                  = 632
 )
@@ -37,6 +38,8 @@ func (r programRole) controlABI() uint32 {
 		return 0x10203044
 	case programRoleStandard:
 		return 0x10203045
+	case programRolePRShell:
+		return 0x10203046
 	default:
 		return 0
 	}

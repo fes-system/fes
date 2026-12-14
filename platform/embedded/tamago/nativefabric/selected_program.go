@@ -482,7 +482,8 @@ func (v *HPSContextVerifier) programConfiguration(control, raw []byte, p *select
 	firmwareOK := p != nil && ((p.standardCore && !p.hasFirmware) || computer.ValidFirmwareUploadSize(int64(len(p.firmware))))
 	upload := p != nil && p.loader != nil && p.loader.boot == v && (p.loader.spectrum48 != nil || p.loader.sharedCoreShell || p.loader.de25Standard) &&
 		p.role.isUploadShell() && firmwareOK && len(p.rom) == 0
-	if v != nil && v.rom != nil && !menu && !upload && (p == nil || len(p.rom) == 0) {
+	prShell := p != nil && p.loader != nil && p.loader.boot == v && p.role == programRolePRShell && len(p.rom) == 0
+	if v != nil && v.rom != nil && !menu && !upload && !prShell && (p == nil || len(p.rom) == 0) {
 		return coldConfigurationMap{}, errors.New("native fabric: ROM configuration requires its retained selected program")
 	}
 	if p == nil {

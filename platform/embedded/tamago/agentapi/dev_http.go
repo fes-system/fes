@@ -367,11 +367,11 @@ func statusForProtocolError(apiErr *protocol.APIError) int {
 		return http.StatusBadRequest
 	case protocol.CodeUnauthorized:
 		return http.StatusUnauthorized
-	case protocol.CodeROMNotFound, protocol.CodeContentNotCached, protocol.CodeTargetNotFound, protocol.CodeCorePackageNotFound:
+	case protocol.CodeROMNotFound, protocol.CodeContentNotCached, protocol.CodeTargetNotFound, protocol.CodeCorePackageNotFound, protocol.CodeHdmiPrShellNotFound:
 		return http.StatusNotFound
 	case protocol.CodeBusy, protocol.CodeKitLeaseBusy, protocol.CodeCoreSelectionConflict,
 		protocol.CodeStaleRevision, protocol.CodeIncompatibleData, protocol.CodeCorruptData,
-		protocol.CodeKitLeaseDenied:
+		protocol.CodeKitLeaseDenied, protocol.CodeHdmiPrShellSelected, protocol.CodeHdmiPrShellInUse:
 		return http.StatusConflict
 	case protocol.CodeUnsupportedSystem, protocol.CodeUnsupportedOperation, protocol.CodeInvalidROMPath,
 		protocol.CodeSourceUnavailable, protocol.CodeInvalidArchive, protocol.CodeDigestMismatch:
@@ -379,7 +379,7 @@ func statusForProtocolError(apiErr *protocol.APIError) int {
 	case protocol.CodeCacheFull:
 		return http.StatusInsufficientStorage
 	case protocol.CodeUnavailable, protocol.CodeMiSTerUnavailable, protocol.CodeCoreTimeout,
-		protocol.CodeCorePackageStoreUnavailable:
+		protocol.CodeCorePackageStoreUnavailable, protocol.CodeHdmiPrShellStoreUnavailable:
 		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
