@@ -28,7 +28,10 @@ class Pc386Machine(Machine):
     def selected_spec(self, root, fes_bios):
         # Both registered 486 models link the same ROM pair.
         spec = super().selected_spec(root, fes_bios=True)
-        spec.SOURCES.add('sources/misteross/scripts/build_pc386_firmware.py')
+        spec.SOURCES.update({
+            'sources/misteross/scripts/build_pc386_firmware.py',
+            'sources/misteross/scripts/test_fes_i386_test386.py',
+        })
         return spec
 
 

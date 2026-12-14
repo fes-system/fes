@@ -176,8 +176,8 @@ simulation profile uses the Bochs BIOS and LGPL VGABios.
 The DE25 486SX and 486DX package producer
 (`boards/de25nano/producers/build_pc386_package.py`) links FES AT and Super
 VGA by default. For a manual build, run `build.py --rom` as shown above
-before invoking the producer. The managed DE25 seal generates the ROMs
-automatically. The Pentium producer
+before invoking the producer. The combined ROM build uses the pinned
+NASM 2.16.03 toolchain. The managed DE25 seal generates the ROMs automatically. The Pentium producer
 (`boards/de25nano/producers/build_pcp5_package.py`) selects this pair with
 `--fes-bios`.
 
