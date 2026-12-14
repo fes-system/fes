@@ -22,6 +22,12 @@ For a guest screenshot on a build offering FBR1, use the local
 Only the disc worker accesses the loader cursor during play. Do not start a
 second MMIO reader. Use HDMI to inspect scanout or record live physical output.
 
+The WIP input recipe forwards the virtual gamepad's left stick to Maple,
+keeps D-pad input separate, and centers the stick when input retires.
+The GD-ROM service reports Q subcode and delivers 44.1 kHz stereo CD-DA
+from GDI audio tracks when the diagnostic has a native AICA mixer. Headless
+diagnostics advance playback on the drive clock.
+
 The package reader recognizes format5's sealed full base and default empty
 persona, retains both open artifacts and rechecks their exact bytes. Its package
 identity matches FogCast's three-member identity and shared conformance corpus.

@@ -21,16 +21,19 @@ module fes_sh4_fp_arithmetic (
     output logic        normal_operands
 );
     typedef enum logic [5:0] {
-        IDLE, CLASSIFY, RESOLVE_CLASS, ORDER, ALIGN, SUM,
+        IDLE, CLASSIFY, RESOLVE_CLASS, ALIGN, SUM,
         SHIFT_CARRY, NORMALIZE, ROUND, PACK, DONE,
         PRODUCT, MIDDLE, COLUMN_1, COLUMN_2, COLUMN_3,
         COLUMN_4, PRODUCT_NORMALIZE, DIVIDE_PREP, ROOT_PREP,
         DIGIT_TEST, DIGIT_NEXT, DIGIT_RESULT,
-        CONVERT, COMPARE, INTEGER_FINE, INTEGER_RESULT,
+        CONVERT, INTEGER_FINE, INTEGER_RESULT,
         MAC_PRODUCT, MAC_ORDER, MAC_ALIGN, RECIPROCAL_PREP,
         NORMALIZE_SHIFT
     } state_t;
     state_t state;
+    logic [63:0] packed_payload;
+    logic [5:0] result_causes;
+    logic [2:0] packed_causes;
     typedef struct packed {
         logic wide_discarded, narrow_discarded;
         logic wide_nearest, narrow_nearest;
@@ -46,7 +49,7 @@ module fes_sh4_fp_arithmetic (
     logic [31:0] integer_magnitude, integer_truncated;
     logic signed [12:0] single_exponent;
     logic [4:0] integer_shift;
-    logic [62:0] compare_a, compare_b;
+    logic fractions_equal, magnitudes_equal;
     logic compare_a_sign, compare_b_sign, compare_equal, compare_greater;
     logic [3:0] a_class, b_class, addend_class;
     logic mac_product_sign, mac_product_first, mac_tiny_exponent;
@@ -144,9 +147,14 @@ module fes_sh4_fp_arithmetic (
     assign mac_product_first = mac_delta > 0 || (mac_delta == 0 &&
                                (mac_sig_upper_greater || (mac_sig_upper_equal && mac_sig_lower_ge)));
     assign integer_magnitude = integer_source[31] ? -integer_source : integer_source;
-    assign compare_equal = compare_a_sign == compare_b_sign && compare_a == compare_b;
+    // CLASSIFY already orders the magnitudes for alignment. Equality
+    // also includes opposite zeros and two subnormals flushed to zero.
+    assign compare_a_sign = a_class != ZERO && a_sign;
+    assign compare_b_sign = b_class != ZERO && b_sign;
+    assign magnitudes_equal = (a_class == ZERO && b_class == ZERO) || (exponents_equal && fractions_equal);
+    assign compare_equal = compare_a_sign == compare_b_sign && magnitudes_equal;
     assign compare_greater = compare_a_sign != compare_b_sign ? !compare_a_sign :
-                             compare_a_sign ? compare_a < compare_b : compare_a > compare_b;
+                             !magnitudes_equal && (compare_a_sign ? b_larger : !b_larger);
 
     assign b_larger = b_exponent_greater || (exponents_equal && b_fraction_greater);
     assign exp_distance = b_larger ? b_exponent - a_exponent : a_exponent - b_exponent;
@@ -339,17 +347,28 @@ module fes_sh4_fp_arithmetic (
     assign packed_exponent = tiny ? 11'b0 : carry ? exponent_increment : exp_result;
     assign packed_fraction = result_wide ? (carry ? rounded[52:1] : rounded[51:0]) :
                                     {(carry ? rounded[23:1] : rounded[22:0]), 29'b0};
-    assign done = state == DONE;
-
-    // A successful DONE exposes the payload on its original edge. An
-    // unimplemented-operation exception leaves the prior value untouched.
-    // Keep that visible value across IDLE and reset, including a reset on
-    // the DONE edge. Reset need not qualify either wide data write.
-    assign publish_result = done && !causes[5];
-    assign value = publish_result ? result_payload : held_value;
+    // Publish a rounded result on PACK, alongside short paths that
+    // complete on DONE. Only the selected payload reaches the CPU.
+    always_comb begin
+        if (overflow_result) begin
+            packed_payload = toward_zero ? pack(negative, max_exponent - 11'd1, '1) :
+                                            pack(negative, max_exponent, '0);
+            packed_causes = 3'b101;
+        end else if (tiny && flush_denormals) begin
+            packed_payload = pack(negative, 11'b0, 52'b0);
+            packed_causes = 3'b011;
+        end else begin
+            packed_payload = pack(negative, packed_exponent, packed_fraction);
+            packed_causes = {1'b0, tiny && pack_discarded, pack_discarded || reciprocal_root};
+        end
+    end
+    assign done = state == DONE || state == PACK;
+    assign causes = state == PACK ? {result_causes[5:3], packed_causes} : result_causes;
+    assign publish_result = done && !result_causes[5];
+    assign value = !publish_result ? held_value : state == PACK ? packed_payload : result_payload;
     always_ff @(posedge clk) begin
         if (publish_result)
-            held_value <= result_payload;
+            held_value <= value;
     end
     assign overflow_sum_sig = {sum[56:2], sum[1] || sum[0]};
     assign product_or_digit_sig = transfer == TO_SINGLE ? {a_sig, 3'b0} :
@@ -371,7 +390,9 @@ module fes_sh4_fp_arithmetic (
             direct_round_sig <= product_or_digit_sig[55:3];
             direct_hint <= unshifted_hint(product_or_digit_sig[32:0]);
         end
-        if (state == NORMALIZE)
+        if (state == SHIFT_CARRY)
+            normal_hint <= unshifted_hint(sum[32:0]);
+        else if (state == NORMALIZE)
             normal_hint <= unshifted_hint(norm_sig[32:0]);
         else if (state == NORMALIZE_SHIFT)
             normal_hint <= left_shift_hint(norm_sig[32:0], normalize_shift);
@@ -405,50 +426,68 @@ module fes_sh4_fp_arithmetic (
                     {b_input_sign, b_exponent, b_fraction} <= {rhs[31], 3'b0, rhs[30:0], 29'b0};
                 end
                 result_wide <= wide && transfer != TO_SINGLE;
-                causes <= 0;
+                result_causes <= 0;
                 digit_root <= square_root || reciprocal_root;
-                state <= CLASSIFY;
+                // FLOAT has an integer source. Other conversions need
+                // classification but no binary operand resolution.
+                state <= transfer == FROM_INT ? CONVERT : CLASSIFY;
             end
             CLASSIFY: begin
                 single_exponent <= $signed({2'b0, a_exponent}) - 13'sd896;
                 a_class <= classify(a_exponent, input_max_exponent, a_sig[51:0]);
                 b_class <= classify(b_exponent, input_max_exponent, b_sig[51:0]);
-                addend_class <= classify({3'b0, addend[30:23]}, 11'd255, {addend[22:0], 29'b0});
                 // Register the independent magnitude comparisons before
                 // selecting the operand and exponent for alignment.
                 b_exponent_greater <= b_exponent > a_exponent;
                 exponents_equal <= b_exponent == a_exponent;
+                fractions_equal <= a_sig[51:0] == b_sig[51:0];
                 b_fraction_greater <= b_sig[51:0] > a_sig[51:0];
                 // FTRC only shifts normal values with unbiased exponents
                 // 0 through 31. The shift below is relative to bit 21.
                 integer_shift <= bias[4:0] + 5'd31 - a_exponent[4:0];
-                state <= RESOLVE_CLASS;
+                state <= (transfer inside {TO_INT, TO_DOUBLE, TO_SINGLE}) ? CONVERT : RESOLVE_CLASS;
             end
             RESOLVE_CLASS: begin
+                // Only a finite add or subtract consumes these operands.
+                // Prepare them while resolving the operand classes.
+                negative <= b_larger ? b_sign : a_sign;
+                subtract_magnitude <= a_sign != b_sign;
+                exp_result <= b_larger ? b_exponent : a_exponent;
+                large_sig <= {b_larger ? b_sig : a_sig, 3'b0};
+                small_sig <= {b_larger ? a_sig : b_sig, 3'b0};
+                distance <= exp_distance >= 11'd56 ? 6'd56 : exp_distance[5:0];
+                // FMAC reads the old destination during CLASSIFY. Its class
+                // is first consumed on the following PRODUCT edge.
+                addend_class <= classify({3'b0, addend[30:23]}, 11'd255, {addend[22:0], 29'b0});
                 normal_operands <= digit_root ? a_class == NORMAL && !a_sign :
-                                   transfer == FROM_INT || (transfer == TO_SINGLE && a_class == NORMAL) ||
                                    (transfer == ARITHMETIC && a_class == NORMAL && b_class == NORMAL);
                 state <= DONE;
                 if (transfer == MAC)
                     state <= PRODUCT;
-                else if (transfer != ARITHMETIC)
-                    state <= CONVERT;
-                else if (a_class == SIGNALING_NAN || (!digit_root && b_class == SIGNALING_NAN)) begin
+                else if (transfer == CMP_EQ || transfer == CMP_GT) begin
+                    if (a_class == SIGNALING_NAN || b_class == SIGNALING_NAN ||
+                        a_class == QUIET_NAN || b_class == QUIET_NAN) begin
+                        result_payload <= 0;
+                        result_causes[4] <= transfer == CMP_GT || a_class == SIGNALING_NAN ||
+                                            b_class == SIGNALING_NAN;
+                    end else
+                        result_payload <= {63'b0, transfer == CMP_EQ ? compare_equal : compare_greater};
+                end else if (a_class == SIGNALING_NAN || (!digit_root && b_class == SIGNALING_NAN)) begin
                     result_payload <= pack(1'b0, max_exponent, 52'h7_ffff_ffff_ffff);
-                    causes[4] <= 1'b1;
+                    result_causes[4] <= 1'b1;
                 end else if (a_class == QUIET_NAN || (!digit_root && b_class == QUIET_NAN))
                     result_payload <= pack(1'b0, max_exponent, 52'h7_ffff_ffff_ffff);
                 else if (digit_root) begin
                     if (a_sign && a_class != ZERO) begin
                         result_payload <= pack(1'b0, max_exponent, 52'h7_ffff_ffff_ffff);
-                        causes[4] <= 1'b1;
+                        result_causes[4] <= 1'b1;
                     end else if (a_class == SUBNORMAL)
-                        causes[5] <= 1'b1;
+                        result_causes[5] <= 1'b1;
                     else if (a_class == NORMAL)
                         state <= ROOT_PREP;
                     else if (reciprocal_root && a_class == ZERO) begin
                         result_payload <= pack(a_sign, max_exponent, '0);
-                        causes[3] <= 1'b1;
+                        result_causes[3] <= 1'b1;
                     end else
                         result_payload <= pack(a_sign, reciprocal_root ? 11'b0 : a_exponent, '0);
                 end else if ((!(multiply || divide) && a_class == INFINITY &&
@@ -457,15 +496,15 @@ module fes_sh4_fp_arithmetic (
                                            (b_class == INFINITY && a_class == ZERO))) ||
                              (divide && a_class == b_class && (a_class inside {ZERO, INFINITY}))) begin
                     result_payload <= pack(1'b0, max_exponent, 52'h7_ffff_ffff_ffff);
-                    causes[4] <= 1'b1;
+                    result_causes[4] <= 1'b1;
                 end else if (a_class == SUBNORMAL || b_class == SUBNORMAL)
-                    causes[5] <= 1'b1;
+                    result_causes[5] <= 1'b1;
                 else if (divide) begin
                     if (a_class == INFINITY)
                         result_payload <= pack(a_sign ^ b_sign, max_exponent, 52'b0);
                     else if (b_class == ZERO) begin
                         result_payload <= pack(a_sign ^ b_sign, max_exponent, 52'b0);
-                        causes[3] <= 1'b1;
+                        result_causes[3] <= 1'b1;
                     end else if (a_class == ZERO || b_class == INFINITY)
                         result_payload <= pack(a_sign ^ b_sign, 11'b0, 52'b0);
                     else
@@ -482,7 +521,7 @@ module fes_sh4_fp_arithmetic (
                 else if (b_class == ZERO)
                     result_payload <= pack(a_sign, a_exponent, a_sig[51:0]);
                 else
-                    state <= multiply ? PRODUCT : ORDER;
+                    state <= multiply ? PRODUCT : ALIGN;
             end
             PRODUCT: begin
                 negative <= a_sign ^ b_sign;
@@ -499,23 +538,23 @@ module fes_sh4_fp_arithmetic (
                     state <= input_wide ? MIDDLE : COLUMN_3;
                 else if (a_class == SIGNALING_NAN || b_class == SIGNALING_NAN || addend_class == SIGNALING_NAN) begin
                     result_payload <= 64'h7fbf_ffff;
-                    causes[4] <= 1'b1;
+                    result_causes[4] <= 1'b1;
                 end else if (a_class == QUIET_NAN || b_class == QUIET_NAN)
                     result_payload <= 64'h7fbf_ffff;
                 else if (a_class == SUBNORMAL || b_class == SUBNORMAL)
-                    causes[5] <= 1'b1;
+                    result_causes[5] <= 1'b1;
                 else if ((a_class == INFINITY && b_class == ZERO) ||
                          (b_class == INFINITY && a_class == ZERO)) begin
                     result_payload <= 64'h7fbf_ffff;
-                    causes[4] <= 1'b1;
+                    result_causes[4] <= 1'b1;
                 end else if (addend_class == QUIET_NAN)
                     result_payload <= 64'h7fbf_ffff;
                 else if (addend_class == SUBNORMAL)
-                    causes[5] <= 1'b1;
+                    result_causes[5] <= 1'b1;
                 else if (a_class == INFINITY || b_class == INFINITY) begin
                     if (addend_class == INFINITY && mac_product_sign != addend[31]) begin
                         result_payload <= 64'h7fbf_ffff;
-                        causes[4] <= 1'b1;
+                        result_causes[4] <= 1'b1;
                     end else
                         result_payload <= pack(mac_product_sign, 11'd255, '0);
                 end else if (addend_class == INFINITY)
@@ -576,22 +615,9 @@ module fes_sh4_fp_arithmetic (
                 state <= ALIGN;
             end
             CONVERT: begin
+                normal_operands <= transfer == FROM_INT || (transfer == TO_SINGLE && a_class == NORMAL);
                 state <= DONE;
                 case (transfer)
-                    CMP_EQ, CMP_GT: begin
-                        if (a_class == SIGNALING_NAN || b_class == SIGNALING_NAN ||
-                            a_class == QUIET_NAN || b_class == QUIET_NAN) begin
-                            result_payload <= 0;
-                            causes[4] <= transfer == CMP_GT || a_class == SIGNALING_NAN ||
-                                         b_class == SIGNALING_NAN;
-                        end else begin
-                            compare_a <= a_class == ZERO ? 63'b0 : {a_exponent, a_sig[51:0]};
-                            compare_b <= b_class == ZERO ? 63'b0 : {b_exponent, b_sig[51:0]};
-                            compare_a_sign <= a_class != ZERO && a_sign;
-                            compare_b_sign <= b_class != ZERO && b_sign;
-                            state <= COMPARE;
-                        end
-                    end
                     FROM_INT: begin
                         if (integer_magnitude == 0)
                             result_payload <= 0;
@@ -605,7 +631,7 @@ module fes_sh4_fp_arithmetic (
                     TO_INT: begin
                         if (a_class == QUIET_NAN || a_class == SIGNALING_NAN ||
                             a_class == INFINITY || a_exponent >= bias + 11'd32) begin
-                            causes[4] <= 1'b1;
+                            result_causes[4] <= 1'b1;
                             result_payload <= a_sign || a_class inside {QUIET_NAN, SIGNALING_NAN} ?
                                      64'h8000_0000 : 64'h7fff_ffff;
                         end else if (a_class == ZERO || a_class == SUBNORMAL || a_exponent < bias)
@@ -624,9 +650,9 @@ module fes_sh4_fp_arithmetic (
                             INFINITY: result_payload <= pack(a_sign, max_exponent, '0);
                             QUIET_NAN, SIGNALING_NAN: begin
                                 result_payload <= pack(1'b0, max_exponent, 52'h7_ffff_ffff_ffff);
-                                causes[4] <= a_class == SIGNALING_NAN;
+                                result_causes[4] <= a_class == SIGNALING_NAN;
                             end
-                            SUBNORMAL: causes[5] <= 1'b1;
+                            SUBNORMAL: result_causes[5] <= 1'b1;
                             NORMAL: begin
                                 if (transfer == TO_DOUBLE)
                                     result_payload <= pack(a_sign, a_exponent + 11'd896, a_sig[51:0]);
@@ -641,10 +667,6 @@ module fes_sh4_fp_arithmetic (
                     default: ;
                 endcase
             end
-            COMPARE: begin
-                result_payload <= {63'b0, transfer == CMP_EQ ? compare_equal : compare_greater};
-                state <= DONE;
-            end
             INTEGER_FINE: begin
                 integer_truncated <= integer_truncated >> integer_shift[2:0];
                 state <= INTEGER_RESULT;
@@ -652,19 +674,10 @@ module fes_sh4_fp_arithmetic (
             INTEGER_RESULT: begin
                 if (integer_truncated[31] && (!negative || integer_truncated[30:0] != 0)) begin
                     result_payload <= negative ? 64'h8000_0000 : 64'h7fff_ffff;
-                    causes[4] <= 1'b1;
+                    result_causes[4] <= 1'b1;
                 end else
                     result_payload <= {32'b0, negative ? -integer_truncated : integer_truncated};
                 state <= DONE;
-            end
-            ORDER: begin
-                negative <= b_larger ? b_sign : a_sign;
-                subtract_magnitude <= a_sign != b_sign;
-                exp_result <= b_larger ? b_exponent : a_exponent;
-                large_sig <= {b_larger ? b_sig : a_sig, 3'b0};
-                small_sig <= {b_larger ? a_sig : b_sig, 3'b0};
-                distance <= exp_distance >= 11'd56 ? 6'd56 : exp_distance[5:0];
-                state <= ALIGN;
             end
             ALIGN: begin
                 // Iterative eight-bit shifts fold each group into sticky.
@@ -777,9 +790,10 @@ module fes_sh4_fp_arithmetic (
                 end else if (sum[56]) begin
                     exp_result <= exp_result + 11'd1;
                     state <= ROUND;
-                end else begin
+                end else if (sum[55] || exp_result == 1)
+                    state <= ROUND;
+                else
                     state <= NORMALIZE;
-                end
             end
             NORMALIZE: begin
                 // Bypass a zero shift. Otherwise register the exponent-clamped
@@ -802,18 +816,8 @@ module fes_sh4_fp_arithmetic (
                 state <= PACK;
             end
             PACK: begin
-                if (overflow_result) begin
-                    result_payload <= toward_zero ? pack(negative, max_exponent - 11'd1, '1) :
-                                          pack(negative, max_exponent, '0);
-                    causes[2:0] <= 3'b101;
-                end else if (tiny && flush_denormals) begin
-                    result_payload <= pack(negative, 11'b0, 52'b0);
-                    causes[1:0] <= 2'b11;
-                end else begin
-                    result_payload <= pack(negative, packed_exponent, packed_fraction);
-                    causes[1:0] <= {tiny && pack_discarded, pack_discarded || reciprocal_root};
-                end
-                state <= DONE;
+                result_causes <= {result_causes[5:3], packed_causes};
+                state <= IDLE;
             end
             DONE: state <= IDLE;
             default: state <= IDLE;
@@ -824,7 +828,7 @@ module fes_sh4_fp_arithmetic (
         // Reset still wins on the same edge and preserves the visible status.
         if (reset) begin
             state <= IDLE;
-            causes <= causes;
+            result_causes <= causes;
             normal_operands <= normal_operands;
         end
     end

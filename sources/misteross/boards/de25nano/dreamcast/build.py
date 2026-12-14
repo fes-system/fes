@@ -16,6 +16,7 @@ if str(MISTEROSS) not in sys.path:
     sys.path.insert(0, str(MISTEROSS))
 
 from scripts.quartus_tools import quartus_lease  # noqa: E402
+from boards.de25nano.dreamcast import aica_live_trace, audio, gdrom_copy_publish, holly_city, holly_gouraud, holly_reciprocal  # noqa: E402
 
 RTL = MISTEROSS / "cores/fes-common/rtl"
 PROJECT = "de25nano_dreamcast"
@@ -23,11 +24,54 @@ SYSTEM = "fes_de25_dreamcast_system"
 AXI = "fes_dreamcast_vram_axi"
 LOADER = "fes_dreamcast_loader"
 HPS_BOOT = "fes_dreamcast_hps_boot"
+# Opt-in wet variant: the HPS boot aperture is the loader's only host and the
+# bank B system has no JTAG-to-Avalon master.
+LOADER_HOST_KEY = "dreamcast_loader_host"
+LOADER_HOST_HPS_ONLY = "hps-boot-only-v1"
 PVR_TABLES = "fes_dreamcast_pvr_tables"
 GDROM = "fes_dreamcast_gdrom"
 AICA_TRACE = "fes_dreamcast_aica_trace"
-AICA_RTL = ("fes_aica_boot", "fes_aica_boot_io", "fes_aica_arm_boot")
+AICA_RTL = ("fes_aica_boot", "fes_aica_boot_io", "fes_aica_arm_boot", "fes_aica_mixer", "fes_aica_cdda")
+AICA_WET_RTL = ("fes_aica_boot_wet", "wet_voice_mixer", "fes_aica_attack_divide",
+                "observed_aica_dsp", "aica_dsp_regs", "banked_dsp",
+                "mixs_epoch_ram", "aica_wet_pcm")
 WAVE = "fes_dreamcast_wave_sdram"
+AICA_SERVICE_RTL = ("fes_dreamcast_aica_wave_service", "fes_aica_wave_store_queue",
+                    "fes_aica_wave_lookahead", "fes_wave_dc_fifo", "fes_dreamcast_wave_service_bridge", "aica_g2_unit_combine")
+AICA_SERVICE_PORTS = {'voice_probe': None, 'voice_demand': None, 'voice_word': '20:2', 'voice_slot': '5:0', 'voice_wanted': '63:0', 'voice_playing': '63:0', 'voice_begin': None, 'voice_save': None, 'voice_pos': '15:0', 'voice_held': None, 'voice_cache_write': None, 'voice_cache_invalidate': None, 'voice_cfg': None, 'voice_cfg_slot': '5:0', 'voice_cfg_low': None, 'voice_cfg_mask': '1:0', 'voice_cfg_data': '15:0', 'dsp_idle_hint': None, 'dsp_active_hint': None, 'dsp_cfg_hint': None, 'dsp_bank_hint': '2:0', 'dsp_addr_hint': '8:0', 'dsp_data_hint': '31:0', 'dsp_base_hint': '19:0', 'dsp_length_hint': '15:0', 'dsp_dec_hint': '15:0', 'wave_owner': '1:0', 'wave_voice_owned': None, 'arm_store_pending': None, 'arm_store_line': '16:0', 'g2_store_pending': None, 'g2_store_line': '16:0', 'frame_start': None, 'frame_terminal': None}
+AICA_SERVICE_CONSTRAINTS = "aica-wave-service-cdc.sdc"
+GDROM_SNAPSHOT_RTL = "fes_dreamcast_profile_m20k.sv"
+HOLLY_RECIPROCAL_POLICY = "de25-exact-stream-uv-reciprocal-v1"
+HOLLY_RECIPROCAL_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_HOLLY_STREAM_RECIPROCAL=1"
+HOLLY_SAMPLER_RTL = "fes_holly_texture.sv"
+HOLLY_RECIPROCAL_ROM = "uv-reciprocal.hex"
+HOLLY_GOURAUD_POLICY = "de25-exact-stream-gouraud-reciprocal-v1"
+HOLLY_GOURAUD_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_HOLLY_GOURAUD_RECIPROCAL=1"
+HOLLY_GOURAUD_ROM = "color-seeds.hex"
+MMU_CAM_POLICY = "de25-explicit-32x2x33-m20k-v1"
+MMU_CAM_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_MMU_CAM_M20K=1"
+MMU_CAM_RTL = "fes_sh4_mmu.sv"
+ICACHE_VALIDITY_KEY = "sh4_icache_validity_storage"
+ICACHE_VALIDITY_SHA_KEY = "sh4_icache_validity_rtl_sha256"
+ICACHE_VALIDITY_POLICY = "de25-explicit-16x16x1-tdp-m20k-v1"
+ICACHE_VALIDITY_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_ICACHE_VALIDITY_TDP=1"
+ICACHE_VALIDITY_RTL = "fes_sh4_icache.sv"
+ICACHE_VALIDITY_RTL_SHA256 = "9f07fd7fd2f0901a14a5a2e2b7290b84321b39fddac0897291efbf1e57d1a06b"
+GDROM_SNAPSHOT_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_GDROM_SNAPSHOT_M20K=1"
+GDROM_SNAPSHOT_STORAGE = "de25-grouped-read-18-bank-m20k-v2"
+GAPC_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_GAPC_DIAGNOSTIC=1"
+# The lean GD-ROM endpoint keeps the transport, menu controller, 239-line
+# control and three live counters. It has no fitted review and cannot be sealed.
+LEAN_TELEMETRY_KEY = "dreamcast_lean_telemetry"
+LEAN_TELEMETRY_POLICY = "de25-gdrom-live-counters-v1"
+LEAN_TELEMETRY_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_LEAN_TELEMETRY=1"
+GAPC_PROFILE = "gapc-owned-related-domains-v1"
+GAPC_RTL = ("gapc_roles", "fes_dreamcast_gap_related", "fes_dreamcast_gap_bridge",
+            "fes_dreamcast_gap_histogram", "fes_dreamcast_gap_cpu_profile", "fes_dreamcast_gap_cpu_transport")
+GAPC_MACHINE = ("trace_ext_cpu_owner", "trace_gapk_offer", "trace_gapk_push",
+                "trace_gapk_ack", "trace_gapk_abort", "trace_gapk_cpu_roles", "trace_gapk_irq_sources",
+                "trace_gapk_irq_take", "trace_gapk_sleep_exit", "trace_gapk_bus_phase", "trace_gapk_w1c")
+GAPC_MAILBOX = ("diag_trace_value", "diag_holly_tick", "diag_select_trace", "diag_selected_index", "diag_trace_index")
 SDRAM_RTL = ("fes_sdram.v", "fes_sdram_de25.v")
 SDRAM_PHY = {
     "phy_initialized": ("input", ""), "req_valid": ("output", ""), "req_write": ("output", ""),
@@ -54,6 +98,7 @@ GDROM_RTC = 2427285600
 CORE = "fes_sh4_bram_system"
 PREFIX = "emif_lpddr4b_"
 OVERRIDE = {"ext_mem_valid", "ext_mem_ready", "ext_mem_rvalid", "ext_mem_rdata",
+            "ext_mem_read_line", "ext_mem_r_last",
             "pvr_mem_ready", "pvr_mem_rdata", "pvr_mem_valid", "pvr_mem_write",
             "pvr_mem_address", "pvr_mem_mask", "pvr_mem_wdata", "pvr_mem_pio", "pvr_mem_last"}
 
@@ -73,6 +118,8 @@ def ports(path, end=");"):
         direction, width, names = match.groups()
         for name in names.strip().rstrip(",").split(","):
             name = name.strip()
+            if name in {"g2_retire_pending=1'b0", "g2_retired=1'b0"}:
+                name = name.partition("=")[0]
             if not re.fullmatch(r"\w+", name) or name in declarations:
                 raise ValueError(f"Unexpected port declaration {name!r}")
             declarations[name] = direction, width or ""
@@ -99,39 +146,69 @@ def instance(module, name, connections, parameters=""):
         f"        .{port}({signal})" for port, signal in connections.items()) + "\n    );\n"
 
 
+def rtl_source(name):
+    """Use the same canonical source for staging and the managed input record."""
+    group = "holly" if name.startswith("fes_holly") or name == "narrow_vote_pipe.sv" else "sh4"
+    return RTL / group / name
+
+
 def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False,
-                   menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False):
+                   menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
+                   jtag_loader=True, marvel_trace=False):
+    if gapc_diagnostic and not (board_loader and board_gdrom):
+        raise ValueError("GAPC requires the board GD-ROM mailbox")
+    if not jtag_loader and not hps_boot:
+        raise ValueError("Only the HPS boot aperture can replace the JTAG loader")
     if hps_boot and not (board_loader and board_gdrom):
         raise ValueError("The HPS boot aperture needs the board loader and GD-ROM window")
     if native_aica and not board_gdrom:
         raise ValueError("The fabric AICA diagnostic needs the board GD-ROM endpoint")
     if aica_sdram and not native_aica:
         raise ValueError("The board SDRAM route needs fabric AICA")
+    if aica_wave_service and not aica_wet_dsp:
+        raise ValueError("AICA wave service requires experimental wet DSP")
+    if aica_wet_dsp and not aica_audio:
+        raise ValueError("Wet DSP requires live AICA audio")
+    if aica_audio and not aica_sdram:
+        raise ValueError("Live AICA audio requires board SDRAM")
     core = ports(RTL / "sh4" / (CORE + ".sv"))
+    gapc_machine = {name: core.pop(name, None) for name in GAPC_MACHINE}
     adapter = ports(HERE / (AXI + ".sv"))
     exposed_axi = {name: spec for name, spec in adapter.items() if name.startswith("axi_")}
     loader = ports(HERE / (LOADER + ".sv")) if board_loader else {}
     host = {name: spec for name, spec in loader.items() if name.startswith("host_")}
+    # Without the JTAG master the loader bus stays inside this wrapper.
+    host_ports = host if jtag_loader else {}
     extras = {"memory_ready": ("input", ""), "vram_fault": ("output", ""), **exposed_axi}
     if board_loader:
         extras["memory_reset"] = ("input", "")
     if aica_sdram:
         extras.update(sdram_clk=("input", ""), sdram_reset=("input", ""))
         extras.update({"sdram_" + name: spec for name, spec in SDRAM_PHY.items()})
+    if aica_audio:
+        extras.update(audio.PCM)
     gdrom = ports(HERE / (GDROM + ".sv")) if board_gdrom else {}
     media = {"gdrom_" + name.removeprefix("host_"): spec
              for name, spec in gdrom.items() if name.startswith("host_")}
     exposed_core = {name: spec for name, spec in core.items() if name not in (
-        "trace_c2dma", "trace_render", "trace_video_events", "framebuffer_write", "framebuffer_pixels",
-        "framebuffer_last_lane", "texture_line")}
+        "trace_c2dma", "trace_render", "trace_ta", "trace_fb_register", "trace_video_events", "framebuffer_write",
+        "framebuffer_read", "framebuffer_read_beat", "framebuffer_row_beat", "framebuffer_last_lane", "texture_line", "pvr_region_line_available", "pvr_region_snoop", "pvr_region_snoop_line",
+        "ext_mem_read_line", "ext_mem_r_last")}
     if board_gdrom:
         extras["scanout_latch"] = ("input", "")
         extras["scanout_239_enable"] = ("output", "")
-    text = header(SYSTEM, {**exposed_core, **extras, **host, **media})
+    exposed_core.pop("g2_retire_pending")
+    exposed_core.pop("g2_retired")
+    text = header(SYSTEM, {**exposed_core, **extras, **host_ports, **media})
+    if marvel_trace:
+        text += "    wire [3:0] mvc_bus;\n"
     text += wire("trace_c2dma" if board_gdrom else "unused_trace_c2dma", core["trace_c2dma"])
     text += wire("trace_render" if board_gdrom else "unused_trace_render", core["trace_render"])
+    text += wire("trace_ta" if board_gdrom else "unused_trace_ta", core["trace_ta"])
+    text += wire("trace_fb_register" if board_gdrom else "unused_trace_fb_register", core["trace_fb_register"])
     text += wire("trace_video_events" if board_gdrom else "unused_trace_video_events", core["trace_video_events"])
-    for name in ("framebuffer_write", "framebuffer_pixels", "framebuffer_last_lane", "texture_line"):
+    for name in ("framebuffer_write", "framebuffer_read", "framebuffer_read_beat", "framebuffer_row_beat",
+                 "framebuffer_last_lane", "texture_line", "pvr_region_snoop", "pvr_region_snoop_line"):
         text += wire(name, core[name])
     for name in sorted(OVERRIDE):
         text += wire("core_" + name, core[name])
@@ -146,6 +223,25 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     // The SH-4 handles operand RAM internally while it is enabled. Requests
     // in its window that reach this bus complete with zero or discard writes.
     wire select_disabled_ocr = ext_mem_addr[31:26] == 6'b011111;
+"""
+    if marvel_trace:
+        text += """\
+    // The TA polygon FIFO and its mirror are write-only (Sega table 2-3).
+    // For ordinary reads use Flycast's zero result. This is a compatibility
+    // policy. No read is sent to the FIFO and store queue traffic is unchanged.
+    wire polygon_read = (ext_mem_addr[28:26] == 3'b100) &&
+                        (ext_mem_addr[24:23] == 2'b00) && !(|ext_mem_wstrb);
+    wire local_zero = select_disabled_ocr || polygon_read;
+    reg local_zero_rvalid;
+    always @(posedge clk)
+        local_zero_rvalid <= !reset && core_ext_mem_valid &&
+                               local_zero && !(|ext_mem_wstrb);
+    wire external_ready = local_zero || ext_mem_ready;
+    wire external_rvalid = local_zero_rvalid || ext_mem_rvalid;
+    wire [31:0] external_rdata = local_zero_rvalid ? 32'b0 : ext_mem_rdata;
+"""
+    else:
+        text += """\
     reg disabled_ocr_rvalid;
     always @(posedge clk)
         disabled_ocr_rvalid <= !reset && core_ext_mem_valid &&
@@ -153,9 +249,13 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     wire external_ready = select_disabled_ocr || ext_mem_ready;
     wire external_rvalid = disabled_ocr_rvalid || ext_mem_rvalid;
     wire [31:0] external_rdata = disabled_ocr_rvalid ? 32'b0 : ext_mem_rdata;
-    wire system_ready, system_rvalid;
+"""
+    local_access = "local_zero" if marvel_trace else "select_disabled_ocr"
+    text += f"""\
+    wire system_ready, system_rvalid, system_r_last;
+    assign core_ext_mem_r_last = !system_rvalid || system_r_last;
     wire [31:0] system_rdata;
-    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_disabled_ocr;
+    assign ext_mem_valid = core_ext_mem_valid && !select_system && !{local_access};
     assign core_ext_mem_ready = select_system ? system_ready : external_ready;
     assign core_ext_mem_rvalid = system_rvalid || external_rvalid;
     assign core_ext_mem_rdata = system_rvalid ? system_rdata : external_rdata;
@@ -197,16 +297,16 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         for name in aica_ports:
             text += wire(name, adapter[name])
     if board_gdrom:
-        text = text.replace("""    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_disabled_ocr;
+        text = text.replace(f"""    assign ext_mem_valid = core_ext_mem_valid && !select_system && !{local_access};
     assign core_ext_mem_ready = select_system ? system_ready : external_ready;
     assign core_ext_mem_rvalid = system_rvalid || external_rvalid;
     assign core_ext_mem_rdata = system_rvalid ? system_rdata : external_rdata;
-""", """\
+""", f"""\
     wire select_gdrom = ext_mem_addr[28:8] == 21'h005f70;
     wire gd_pio_ready, gd_pio_rvalid, gd_input_valid, gd_input_ready, gd_g2_ready;
     wire [1:0] gd_irq;
     wire [31:0] gd_pio_rdata, gd_input_data, gd_g2_rdata;
-    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_gdrom && !select_disabled_ocr;
+    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_gdrom && !{local_access};
     assign core_ext_mem_ready = select_system ? system_ready : select_gdrom ? gd_pio_ready : external_ready;
     assign core_ext_mem_rvalid = system_rvalid || gd_pio_rvalid || external_rvalid;
     assign core_ext_mem_rdata = system_rvalid ? system_rdata : gd_pio_rvalid ? gd_pio_rdata : external_rdata;
@@ -214,14 +314,33 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     for name in ("pvr_mem_address", "pvr_mem_mask", "pvr_mem_wdata", "pvr_mem_write",
                  "pvr_mem_pio", "pvr_mem_last"):
         text += f"    assign {name} = core_{name};\n"
-    parameters = ".EXTERNAL_MEMORY(1), .INTERNAL_HOLLY(1), .DOUBLE_CPU_CLOCK(1)"
+    parameters = ".EXTERNAL_MEMORY(1), .INTERNAL_HOLLY(1), .DOUBLE_CPU_CLOCK(1), .STREAM_WRAM_REFILL(1)"
     if board_loader:
         parameters += ", .ONE_HOT_STAGE(1)"
     if rtc_power_on_seconds:
         parameters += f", .AICA_RTC_POWER_ON_SECONDS(32'd{rtc_power_on_seconds})"
     machine_ports = {name: "core_" + name if name in OVERRIDE else name for name in core}
+    if gapc_diagnostic:
+        if any(spec is None for spec in gapc_machine.values()) or not set(GAPC_MAILBOX) <= gdrom.keys():
+            raise ValueError("missing GAPC owned-domain ports")
+        machine_ports.update({name: name for name in GAPC_MACHINE})
+        text += "".join(wire(name, spec) for name, spec in gapc_machine.items())
+        text += "".join(wire(name, gdrom[name]) for name in GAPC_MAILBOX)
+        text += """
+    wire [2:0] trace_wram_phase;
+    wire [6:0] trace_wram_events;
+    wire unused_trace_wram_write;
+    wire unused_trace_wram_event_bits = &{1'b0,trace_wram_events[5:0]};
+"""
+
+    if not aica_wave_service:
+        machine_ports.pop("g2_retire_pending")
+        machine_ports.pop("g2_retired")
+    machine_ports["pvr_region_line_available"] = "memory_ready && !vram_fault"
     if not board_gdrom:
         machine_ports["trace_render"] = "unused_trace_render"
+        machine_ports["trace_ta"] = "unused_trace_ta"
+        machine_ports["trace_fb_register"] = "unused_trace_fb_register"
         machine_ports["trace_c2dma"] = "unused_trace_c2dma"
         machine_ports["trace_video_events"] = "unused_trace_video_events"
     loader_ports = {name: "'0" for name in adapter if name.startswith("loader_") and adapter[name][0] == "input"}
@@ -243,7 +362,9 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     wire hps_boot_selected, hps_boot_owner, hps_boot_read, hps_boot_write;
     wire hps_boot_rvalid, hps_boot_wvalid, media_rvalid, media_wvalid;
     wire [31:0] hps_boot_addr, hps_boot_data, hps_boot_result, media_result;
-    assign boot_host_address = hps_boot_owner ? hps_boot_addr : host_address;
+"""
+            if jtag_loader:
+                text += """    assign boot_host_address = hps_boot_owner ? hps_boot_addr : host_address;
     assign boot_host_writedata = hps_boot_owner ? hps_boot_data : host_writedata;
     assign boot_host_byteenable = hps_boot_owner ? 4'hf : host_byteenable;
     assign boot_host_read = hps_boot_owner ? hps_boot_read : host_read;
@@ -251,7 +372,18 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     assign host_waitrequest = hps_boot_owner || boot_host_waitrequest;
     assign host_readdatavalid = !hps_boot_owner && boot_host_readdatavalid;
     assign host_readdata = boot_host_readdata;
-    assign gdrom_readdatavalid = hps_boot_rvalid || media_rvalid;
+"""
+            else:
+                # The stager requests the loader only after its claim, and
+                # the loader ignores the address and data of an idle bus.
+                text += """    wire unused_hps_boot_owner = hps_boot_owner;
+    assign boot_host_address = hps_boot_addr;
+    assign boot_host_writedata = hps_boot_data;
+    assign boot_host_byteenable = 4'hf;
+    assign boot_host_read = hps_boot_read;
+    assign boot_host_write = hps_boot_write;
+"""
+            text += """    assign gdrom_readdatavalid = hps_boot_rvalid || media_rvalid;
     assign gdrom_writeresponsevalid = hps_boot_wvalid || media_wvalid;
     assign gdrom_readdata = hps_boot_rvalid ? hps_boot_result : media_result;
 """
@@ -263,7 +395,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
                 "loader_address": "hps_boot_addr", "loader_wdata": "hps_boot_data",
                 "loader_read": "hps_boot_read", "loader_write": "hps_boot_write",
                 "loader_wait": "boot_host_waitrequest", "loader_valid": "boot_host_readdatavalid",
-                "loader_rdata": "boot_host_readdata", "loader_busy": "host_read || host_write || running",
+                "loader_rdata": "boot_host_readdata",
+                "loader_busy": "host_read || host_write || running" if jtag_loader else "running",
             })
         machine_ports["reset"] = "reset || memory_reset || !memory_ready || !running"
         loader_ready, loader_data = "memory_ready", "vram_rdata"
@@ -271,7 +404,45 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             # The loader's wave-clear token shares a logical namespace with
             # the old adapter, not its physical Bank B backing. Keep the
             # selected target through completion, after Avalon drops valid.
-            text += """
+            if aica_wave_service:
+                text += """
+    wire loader_sdram = loader_word[24:21] == 4'b0110;
+    wire sdram_initialized, sdram_idle, sdram_started, sdram_done;
+    wire [31:0] sdram_rdata;
+    wire select_sdram_loader = loader_valid && loader_sdram;
+    wire aica_service_muted, unused_wave_service_ack, local_voice_ready;
+    wire aica_direct_ready, group_route, group_ready, external_wave_invalidate;
+    wire g2_retire_pending,g2_retired;
+    wire [31:0] local_voice_data;
+    wire sdram_loader_owner = sdram_done;
+    wire boot_memory_ready = memory_ready && sdram_initialized;
+"""
+                for name, width in AICA_SERVICE_PORTS.items():
+                    text += wire(name, ("output", f"[{width}]" if width else ""))
+                text += instance(AICA_SERVICE_RTL[0], "wave_service", {
+                    "clk": "clk", "bridge_reset": "reset", "sdram_clk": "sdram_clk", "sdram_reset": "sdram_reset",
+                    "audio_reset": machine_ports["reset"], "audio_muted": "aica_service_muted",
+                    "powered_reset_ack": "unused_wave_service_ack",
+                    "combine_enable": "1'b1", "g2_valid": "g2_valid", "g2_pio": "g2_pio",
+                    "g2_write": "g2_write", "g2_last": "g2_last",
+                    "g2_abort": "(" + machine_ports["reset"] + ") || (|g2_timeout)",
+                    "g2_retire_pending": "g2_retire_pending", "g2_retired": "g2_retired",
+                    "g2_address": "g2_address", "g2_mask": "g2_mask", "g2_wdata": "g2_wdata",
+                    "group_route": "group_route", "group_ready": "group_ready",
+                    "external_wave_invalidate": "external_wave_invalidate",
+                    "look_enable": "1'b1", "store_enable": "1'b1",
+                    "valid": "wave_valid", "write": "wave_write", "word_address": "wave_word",
+                    "mask": "wave_mask", "wdata": "wave_wdata", "done": "wave_ready", "rdata": "wave_rdata",
+                    "loader_valid": "select_sdram_loader", "loader_write": "loader_write",
+                    "loader_word": "loader_word[20:2]", "loader_mask": "loader_mask", "loader_data": "loader_wdata",
+                    "loader_started": "sdram_started", "loader_done": "sdram_done", "loader_rdata": "sdram_rdata",
+                    "idle": "sdram_idle", "initialized": "sdram_initialized",
+                    "local_voice_ready": "local_voice_ready", "local_voice_data": "local_voice_data",
+                    **{name: name for name in AICA_SERVICE_PORTS if name not in ("frame_start", "frame_terminal")},
+                    **{name: "sdram_" + name for name in SDRAM_PHY},
+                })
+            else:
+                text += """
     wire loader_sdram = loader_word[24:21] == 4'b0110;
     wire sdram_initialized, sdram_idle, sdram_started, sdram_done;
     wire [31:0] sdram_rdata;
@@ -284,17 +455,17 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     assign wave_rdata = sdram_rdata;
     wire boot_memory_ready = memory_ready && sdram_initialized;
 """
-            text += instance(WAVE, "wave_memory", {
-                "clk": "clk", "reset": "reset", "sdram_clk": "sdram_clk", "sdram_reset": "sdram_reset",
-                "valid": "select_sdram_loader || wave_valid",
-                "write": "select_sdram_loader ? loader_write : wave_write",
-                "word_address": "select_sdram_loader ? loader_word[20:2] : wave_word",
-                "mask": "select_sdram_loader ? loader_mask : wave_mask",
-                "wdata": "select_sdram_loader ? loader_wdata : wave_wdata",
-                "started": "sdram_started", "done": "sdram_done", "idle": "sdram_idle",
-                "initialized": "sdram_initialized", "rdata": "sdram_rdata",
-                **{name: "sdram_" + name for name in SDRAM_PHY},
-            })
+                text += instance(WAVE, "wave_memory", {
+                    "clk": "clk", "reset": "reset", "sdram_clk": "sdram_clk", "sdram_reset": "sdram_reset",
+                    "valid": "select_sdram_loader || wave_valid",
+                    "write": "select_sdram_loader ? loader_write : wave_write",
+                    "word_address": "select_sdram_loader ? loader_word[20:2] : wave_word",
+                    "mask": "select_sdram_loader ? loader_mask : wave_mask",
+                    "wdata": "select_sdram_loader ? loader_wdata : wave_wdata",
+                    "started": "sdram_started", "done": "sdram_done", "idle": "sdram_idle",
+                    "initialized": "sdram_initialized", "rdata": "sdram_rdata",
+                    **{name: "sdram_" + name for name in SDRAM_PHY},
+                })
             loader_ports["loader_valid"] = "loader_valid && !loader_sdram"
             loader_memory.update(
                 memory_started="loader_started || (sdram_started && select_sdram_loader)",
@@ -348,24 +519,54 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         aica_trace = dict.fromkeys(("aica_native", "aica_running", "aica_fault", "aica_release",
                                     "aica_pc", "aica_mailbox", "aica_fault_op"), "'0")
         gd_g2_ready, gd_g2_rdata = "gd_g2_ready", "gd_g2_rdata"
+        sample = "cdda_sample" if aica_audio else "unused_cdda_sample"
+        text += f"    wire [31:0] {sample};\n"
         if native_aica:
             text += """
     wire aica_selected, aica_ready, aica_main_irq, aica_reset, aica_fault;
     wire [31:0] aica_rdata, aica_pc, aica_mailbox, aica_fault_op;
     wire mailbox_g2_ready;
     wire [31:0] mailbox_g2_rdata;
+"""
+            if aica_wave_service:
+                text += "    assign aica_ready=group_route ? group_ready : aica_direct_ready;\n"
+            if not aica_audio:
+                text += """    wire unused_aica_pcm_valid, unused_aica_pcm_overrun, unused_cdda_tick;
+    wire [15:0] unused_aica_pcm_left, unused_aica_pcm_right;
+"""
+            text += """\
     wire aica_release = aica_selected && aica_ready && g2_valid && g2_pio && g2_write &&
                         (&g2_mask) && g2_address == 29'h00702c00 && g2_wdata == 32'h00000300;
     assign gd_g2_ready = aica_selected ? aica_ready : mailbox_g2_ready;
     assign gd_g2_rdata = aica_selected ? aica_rdata : mailbox_g2_rdata;
 """
-            text += instance(AICA_RTL[0], "aica", {
-                "clk": "clk", "reset": machine_ports["reset"], **gd_g2,
-                "g2_selected": "aica_selected", "g2_ready": "aica_ready", "g2_rdata": "aica_rdata",
+            pcm = {name: name if aica_audio else "unused_aica_" + name
+                   for name in audio.PCM if name != "pcm_reset"}
+            reset_aica = "aica_service_muted" if aica_wave_service else machine_ports["reset"]
+            wet_service_connections = {}
+            if aica_wet_dsp:
+                wet_service_connections = {
+                    **{name: name if aica_wave_service else "" for name in AICA_SERVICE_PORTS},
+                    "local_voice_ready": "local_voice_ready" if aica_wave_service else "1'b0",
+                    "local_voice_data": "local_voice_data" if aica_wave_service else "32'b0",
+                    "g2_dma_allow": "1'b1",  # No unbounded experimental admission gate in generated hardware.
+                    "external_wave_invalidate": "external_wave_invalidate" if aica_wave_service else "1'b0",
+                }
+            if aica_audio:
+                text += "    wire cdda_tick;\n"
+                text += f"    assign pcm_reset = {reset_aica};\n"
+            aica_g2 = {**gd_g2, "g2_valid": "g2_valid && !group_route"} if aica_wave_service else gd_g2
+            text += instance(AICA_WET_RTL[0] if aica_wet_dsp else AICA_RTL[0], "aica", {
+                "clk": "clk", "reset": reset_aica, **aica_g2, **wet_service_connections,
+                "g2_selected": "aica_selected", "g2_ready": "aica_direct_ready" if aica_wave_service else "aica_ready", "g2_rdata": "aica_rdata",
                 "main_irq": "aica_main_irq", "arm_reset": "aica_reset",
                 "arm_fault": "aica_fault", "arm_pc": "aica_pc", "arm_mailbox": "aica_mailbox",
-                "arm_fault_op": "aica_fault_op", **aica_ports,
-            })
+                "arm_fault_op": "aica_fault_op", **aica_ports, **pcm,
+                "cdda_sample": "cdda_sample" if aica_audio else "32'b0",
+                "cdda_tick": "cdda_tick" if aica_audio else "unused_cdda_tick",
+            }, (" #(.MIX_AUDIO(1'b1), .WET_DSP(1'b1), .WAVE_SERVICE(1'b1))" if aica_wave_service else
+                " #(.MIX_AUDIO(1'b1), .WET_DSP(1'b1))" if aica_wet_dsp else
+                " #(.MIX_AUDIO(1'b1))" if aica_audio else ""))
             machine_ports["holly_external_level"] = "holly_external_level | {2'b0, aica_main_irq, gd_irq[0]}"
             text += "    wire unused_aica_mailbox_irq = gd_irq[1];\n"
             gd_g2["g2_valid"] = "g2_valid && !aica_selected"
@@ -373,15 +574,21 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             aica_trace = {name: name for name in aica_trace}
             aica_trace.update(aica_native="1'b1", aica_running="running && !aica_reset")
         text += instance(GDROM, "gdrom", {
+            "cdda_enabled": "1'b1" if aica_audio else "1'b0",
+            "cdda_tick": "cdda_tick" if aica_audio else "1'b0",
+            "cdda_sample": sample,
+            **({name: name for name in GAPC_MAILBOX} if gapc_diagnostic else {}),
             **controller,
             "clk": "clk", "reset": "reset", "running": "running && !memory_reset && memory_ready",
             "cpu_clk": "cpu_clk", "trace_retired_pc": "retired_pc", "trace_fault_pc": "fault_pc",
             "trace_fault": "fault", "trace_bus_address": "ext_mem_addr", "trace_bus_rdata": "core_ext_mem_rdata",
             "trace_render": "trace_render", "scanout_latch": "scanout_latch",
+            "trace_fb_register": "trace_fb_register", "trace_ta": "trace_ta",
             "trace_video_events": "trace_video_events", "trace_fb_control": "pvr_fb_read_control",
             "trace_fb_size": "pvr_fb_read_size", "scanout_239_enable": "scanout_239_enable",
             "scanout_address": "pvr_fb_read_address", "scanout_field": "pvr_field_number",
             "trace_c2dma": "trace_c2dma",
+            **({"mvc_bus": "mvc_bus"} if marvel_trace else {}),
             "trace_bus_flags": "{" + ", ".join((
                 "core_ext_mem_valid ? ext_mem_rmask : 4'b0", "core_ext_mem_valid ? ext_mem_wstrb : 4'b0",
                 "running", "memory_ready", "core_pvr_mem_ready && core_pvr_mem_valid", "core_pvr_mem_valid",
@@ -406,34 +613,70 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             "host_writeresponsevalid": "media_wvalid",
             } if hps_boot else {}),
         })
+    if gapc_diagnostic:
+        text += """
+    wire trace_gap_reset=reset || memory_reset || !memory_ready || !running;
+    fes_dreamcast_gap_related gapc (
+        .holly_clk(clk),.cpu_clk,.reset(trace_gap_reset),.abort(trace_gapk_abort),
+        .cpu_bus_edge(trace_gapk_bus_phase),.holly_tick(diag_holly_tick),
+        .accepted_start(trace_fb_register[32] && trace_fb_register[31:25]==7'h05),
+        .raster_begin(trace_render[0]),.raster_end(trace_render[5]),
+        .writer_done(trace_render[1]),.wram_phase(trace_wram_phase),
+        .wram_bad(trace_wram_events[6]),.sq_offer(trace_gapk_offer),.sq_push(trace_gapk_push),
+        .sq_bridge_ack(trace_gapk_ack),
+        .cpu_roles(trace_gapk_cpu_roles),
+        .holly_events({trace_gapk_w1c,trace_video_events[3:2]}),
+        .irq_take(trace_gapk_irq_take),
+        .vblank(trace_gapk_irq_sources[1]),.other(trace_gapk_irq_sources[0]),
+        .sleep_exit(trace_gapk_sleep_exit),
+        .select_trace(diag_select_trace),.selected_index(diag_selected_index),
+        .trace_index(diag_trace_index),.trace_value(diag_trace_value)
+    );
+"""
     text += instance(CORE, "machine", machine_ports, f" #({parameters})")
     text += instance(AXI, "vram", {
+        **({"mvc_bus": "mvc_bus"} if marvel_trace else {}),
         "clk": "clk", "reset": "reset || memory_reset" if board_loader else "reset",
         "memory_ready": "memory_ready",
-        "framebuffer_write": "framebuffer_write", "framebuffer_pixels": "framebuffer_pixels",
-        "framebuffer_last_lane": "framebuffer_last_lane",
+        "framebuffer_write": "framebuffer_write", "framebuffer_last_lane": "framebuffer_last_lane",
+        "framebuffer_read": "framebuffer_read", "framebuffer_read_beat": "framebuffer_read_beat",
+        "framebuffer_row_beat": "framebuffer_row_beat",
         "valid": "core_pvr_mem_valid && select_vram", "write": "core_pvr_mem_write",
         "address": "core_pvr_mem_address", "mask": "core_pvr_mem_mask", "wdata": "core_pvr_mem_wdata",
         "sys_valid": "core_ext_mem_valid && select_system", "sys_ram": "select_ram",
+        "sys_read_line": "core_ext_mem_read_line", "sys_r_last": "system_r_last",
+        **({"sys_cpu_owner": "trace_ext_cpu_owner", "trace_wram_phase": "trace_wram_phase",
+            "trace_wram_events": "trace_wram_events", "trace_wram_write": "unused_trace_wram_write"}
+           if gapc_diagnostic else {}),
+
         "sys_flash": "select_flash", "sys_address": "ext_mem_addr[23:0]",
         "sys_mask": "ext_mem_wstrb", "sys_wdata": "ext_mem_wdata",
         "sys_ready": "system_ready", "sys_rvalid": "system_rvalid", "sys_rdata": "system_rdata",
         "ready": "vram_ready", "fault": "vram_fault", "rdata": "vram_rdata", "read_line": "texture_line",
+        "region_snoop": "pvr_region_snoop", "region_snoop_line": "pvr_region_snoop_line",
         **loader_ports, **wave_ports, **{name: name for name in exposed_axi},
     })
     (directory / (SYSTEM + ".sv")).write_text(text + "endmodule\n")
-    return exposed_core, {**extras, **host, **media}
+    return exposed_core, {**extras, **host_ports, **media}
 
 
-def board_top(directory, core, extras, vendor, *, managed=False, live_video=False, aica_sdram=False):
+def board_top(directory, core, extras, vendor, *, managed=False, live_video=False, aica_sdram=False,
+              aica_audio=False, wet_audio_ref=False):
+    if wet_audio_ref and not (managed and aica_audio):
+        raise ValueError("the wet audio reference requires managed Dreamcast audio")
     emif = ports(vendor["EMIF_Qsys/EMIF_Qsys_bb.v"])
     lpddr = dict(re.findall(r"\.(" + PREFIX + r"(?:mem|oct|ref_clk)\w*)\s*\(\s*(LPDDR4B_\w+)\s*\)",
                             vendor["golden_top.v"]))
     if len(lpddr) != 12:
         raise ValueError("FPGA LPDDR4 port map changed")
-    physical = {"CLOCK0_50": ("input", ""), **{pin: emif[name] for name, pin in lpddr.items()}}
+    physical = {"CLOCK0_50": ("input", "")}
+    if wet_audio_ref:
+        physical["CLOCK1_50"] = ("input", "")
+    physical.update({pin: emif[name] for name, pin in lpddr.items()})
     if aica_sdram:
         physical.update(SDRAM_PINS)
+    if aica_audio:
+        physical.update(dict.fromkeys(audio.PINS, ("output", "")))
     outputs = {name: spec for name, spec in core.items() if spec[0] == "output"}
     outputs["vram_fault"] = ("output", "")
     virtual = {} if managed else outputs
@@ -443,7 +686,8 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
     if media:
         media.update(gdrom_clk=("output", ""), gdrom_reset_n=("output", ""))
     video = LIVE_VIDEO if live_video else {}
-    text = header(PROJECT, {**physical, **virtual, **media, **video})
+    audio_status = dict.fromkeys(audio.STATUS, ("output", "")) if aica_audio else {}
+    text = header(PROJECT, {**physical, **virtual, **media, **video, **audio_status})
     if not managed:
         text += "    wire ninit_done;\n    agilex_reset_release configuration_reset (.ninit_done(ninit_done));\n"
     text += """
@@ -544,6 +788,16 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
         for name in ("pvr_fb_read_control", "pvr_fb_read_size", "pvr_fb_read_address"):
             text += wire(name, core[name])
             console_ports[name] = name
+    if aica_audio:
+        text += "".join(wire(name, spec) for name, spec in audio.PCM.items() if name not in audio_status)
+        audio_ports = {
+            name: name for name in ("CLOCK0_50", "ninit_done", "clk", *audio.PINS, "pcm_reset", "pcm_valid",
+                                    "pcm_left", "pcm_right", "rate_underflow", "rate_overflow")
+        }
+        if wet_audio_ref:
+            audio_ports["CLOCK0_50"] = "CLOCK1_50"
+        text += instance(audio.MODULE, "guest_audio", audio_ports)
+        console_ports.update({name: name for name in audio.PCM})
     text += instance(SYSTEM, "console", {
         **console_ports,
         **({"scanout_latch": "scanout_latch" if live_video else "1'b0",
@@ -635,25 +889,10 @@ def field_for_lite(name, prefix):
     return name.removeprefix(prefix) not in {"clock_clk", "reset_n_reset_n"}
 
 
-def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
-            aica_sdram=False, hps_boot=False):
-    ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
-    hps = load(HERE.parent / "hps/build.py", "de25_hps_tools")
-    display = load(HERE.parent / "display/build.py", "de25_display_tools")
-    if hps.digest(archive) != hps.lock()["archive"]["sha256"]:
-        raise ValueError("Vendor archive differs from the locked DE25 reference")
-    core, extras = prepare_system(directory, GDROM_RTC if board_gdrom else 0,
-                                  board_loader=True, board_gdrom=board_gdrom, menu_controller=board_gdrom,
-                                  hps_boot=hps_boot, native_aica=native_aica, aica_sdram=aica_sdram)
-    with ZipFile(archive) as source:
-        vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
-            *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
-    # Reuse the board's two-output, zero-phase I/O PLL wrapper and update
-    # its requested frequencies and exported interface metadata together.
-    pll = (HERE.parent / "machine/machine_pll.ip").read_bytes()
-    for old, new in ((b"52.222222", b"200.0"), (b"12.287582", b"100.0"),
-                     (b"52222222", b"200000000"), (b"12287582", b"100000000")):
-        if old not in pll:
+def machine_pll_bytes(pll, display):
+    for old, new, count in ((b"52.222222", b"200.0", 1), (b"12.287582", b"100.0", 1),
+                            (b"52222222", b"200000000", 2), (b"12287582", b"100000000", 2)):
+        if pll.count(old) != count:
             raise ValueError("Two-output PLL template changed")
         pll = pll.replace(old, new)
     params = display.pll_parameters(pll)
@@ -662,7 +901,61 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
                 "gui_phase_shift1": "0.0", "gui_reference_clock_frequency": "50.0"}
     if any(params.get(k) != v for k, v in expected.items()):
         raise ValueError("Invalid Dreamcast PLL configuration")
-    (directory / "machine_pll.ip").write_bytes(pll)
+    return pll
+
+
+def icache_validity_record(digest):
+    if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest) or digest != ICACHE_VALIDITY_RTL_SHA256:
+        raise ValueError("unreviewed Dreamcast I-cache validity RTL")
+    return {ICACHE_VALIDITY_KEY: ICACHE_VALIDITY_POLICY, ICACHE_VALIDITY_SHA_KEY: digest}
+
+
+def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
+            aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
+            mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False,
+            aica_live_trace_ram=False, wet_audio_ref=False, city_renderer=False, jtag_loader=True, lean_telemetry=False):
+    if not jtag_loader and not (managed and hps_boot and wet_audio_ref):
+        raise ValueError("Removing the JTAG loader requires the wet managed HPS boot profile")
+    if lean_telemetry and (not (managed and board_gdrom and wet_audio_ref) or gapc_diagnostic or
+                           gdrom_copy_publish_storage or aica_live_trace_ram):
+        raise ValueError("lean telemetry requires the wet managed profile without another GD-ROM diagnostic")
+    if city_renderer and not (managed and wet_audio_ref and holly_gouraud_reciprocal):
+        raise ValueError("City Escape requires the wet managed Gouraud profile")
+    if aica_live_trace_ram and not (managed and board_gdrom and hps_boot and aica_audio and aica_wet_dsp and aica_wave_service):
+        raise ValueError("AICA live trace RAM requires the private managed wet wave profile")
+    if gdrom_copy_publish_storage and not (managed and board_gdrom and aica_wave_service):
+        raise ValueError("GD-ROM copy-on-publish requires the private managed wave profile")
+    if holly_gouraud_reciprocal and not (managed and holly_stream_reciprocal):
+        raise ValueError("Holly Gouraud reciprocal requires the private managed streaming sampler")
+    if holly_stream_reciprocal and not managed:
+        raise ValueError("Holly stream reciprocal requires a private managed Dreamcast project")
+    if icache_validity_tdp and not managed:
+        raise ValueError("I-cache validity TDP requires a private managed Dreamcast project")
+    if mmu_cam_m20k and not managed:
+        raise ValueError("MMU CAM M20K requires a private managed Dreamcast project")
+    if gapc_diagnostic and not (managed and board_gdrom and hps_boot):
+        raise ValueError("GAPC requires the private managed boot project")
+    if aica_audio and not (managed and hps_boot and live_video and aica_sdram):
+        raise ValueError("Live AICA audio needs the managed boot, video, and board SDRAM profile")
+    ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
+    hps = load(HERE.parent / "hps/build.py", "de25_hps_tools")
+    display = load(HERE.parent / "display/build.py", "de25_display_tools")
+    if hps.digest(archive) != hps.lock()["archive"]["sha256"]:
+        raise ValueError("Vendor archive differs from the locked DE25 reference")
+    core, extras = prepare_system(directory, GDROM_RTC if board_gdrom else 0,
+                                  board_loader=True, board_gdrom=board_gdrom, menu_controller=board_gdrom,
+                                  hps_boot=hps_boot, native_aica=native_aica, aica_sdram=aica_sdram,
+                                  aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service,
+                                  gapc_diagnostic=gapc_diagnostic,
+                                  **({"marvel_trace": True} if lean_telemetry else {}),
+                                  **({} if jtag_loader else {"jtag_loader": False}))
+    with ZipFile(archive) as source:
+        vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
+            *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
+    # Reuse the board's two-output, zero-phase I/O PLL wrapper and update
+    # its requested frequencies and exported interface metadata together.
+    (directory / "machine_pll.ip").write_bytes(
+        machine_pll_bytes((HERE.parent / "machine/machine_pll.ip").read_bytes(), display))
     for name in (*ramtest.VENDOR_FILES, "agilex_reset_release.ip"):
         if name == "golden_top.v":
             continue
@@ -679,16 +972,28 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
             data = data.replace(b"&gt;310000000&lt;", b"&gt;100000000&lt;")
         output.write_bytes(data)
     script = (HERE.parent / "ramtest/emif-b.tcl").read_text()
-    script = script.replace("save_system @EMIF_SYSTEM@", "source loader-jtag.tcl\nsave_system @EMIF_SYSTEM@")
+    if jtag_loader:
+        script = script.replace("save_system @EMIF_SYSTEM@", "source loader-jtag.tcl\nsave_system @EMIF_SYSTEM@")
+        shutil.copyfile(HERE / "loader-jtag.tcl", directory / "loader-jtag.tcl")
     script = script.replace("@EMIF_SOURCE@", "EMIF_Qsys.qsys").replace("@EMIF_SYSTEM@", "dreamcast_emif_b.qsys")
     (directory / "prepare-emif.tcl").write_text(script)
-    shutil.copyfile(HERE / "loader-jtag.tcl", directory / "loader-jtag.tcl")
     physical, virtual, media = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()},
-                                  managed=managed, live_video=live_video, aica_sdram=aica_sdram)
+                                  managed=managed, live_video=live_video, aica_sdram=aica_sdram, aica_audio=aica_audio,
+                                  wet_audio_ref=wet_audio_ref)
     files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", LOADER + ".sv", PVR_TABLES + ".sv",
              "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
     if board_gdrom:
         for module in (GDROM, AICA_TRACE, MENU_CONTROLLER, *((HPS_BOOT,) if hps_boot else ())):
+            name = module + ".sv"
+            files.append(name)
+            if aica_live_trace_ram and name == aica_live_trace.RTL:
+                (directory / name).write_bytes(aica_live_trace.derive((HERE / name).read_bytes()))
+            elif gdrom_copy_publish_storage and name == gdrom_copy_publish.RTL:
+                (directory / name).write_bytes(gdrom_copy_publish.derive((HERE / name).read_bytes()))
+            else:
+                shutil.copyfile(HERE / name, directory / name)
+    if gapc_diagnostic:
+        for module in GAPC_RTL:
             name = module + ".sv"
             files.append(name)
             shutil.copyfile(HERE / name, directory / name)
@@ -698,7 +1003,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
             files.append(name)
             shutil.copyfile(HERE / name, directory / name)
     if native_aica:
-        for module in AICA_RTL:
+        for module in (*AICA_RTL, *(AICA_WET_RTL if aica_wet_dsp else ())):
             name = module + ".sv"
             files.append(name)
             shutil.copyfile(RTL / "sh4" / name, directory / name)
@@ -708,6 +1013,16 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         shutil.copyfile(HERE / name, directory / name)
         for name in SDRAM_RTL:
             shutil.copyfile(RTL / "sdram" / name, directory / name)
+    if aica_wave_service:
+        files.append(GDROM_SNAPSHOT_RTL)
+        shutil.copyfile(HERE / GDROM_SNAPSHOT_RTL, directory / GDROM_SNAPSHOT_RTL)
+        for module in AICA_SERVICE_RTL:
+            name = module + ".sv"
+            files.append(name)
+            shutil.copyfile(HERE / name, directory / name)
+    if aica_audio:
+        audio.stage(directory, archive, display, HERE, RTL)
+        files.extend(audio.RTL)
     shutil.copyfile(HERE / "fes_dreamcast_flash.sv", directory / "fes_dreamcast_flash.sv")
     shutil.copyfile(HERE / (AXI + ".sv"), directory / (AXI + ".sv"))
     shutil.copyfile(HERE / (LOADER + ".sv"), directory / (LOADER + ".sv"))
@@ -717,8 +1032,27 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     rtl_files = re.findall(r"^set_global_assignment -name SYSTEMVERILOG_FILE (\S+)$",
                            (RTL / "sh4" / (CORE + ".qsf")).read_text(), re.M)
     for name in (*rtl_files, "fes_sh4_fsca.hex"):
-        origin = "holly" if name.startswith("fes_holly") else "sh4"
-        shutil.copyfile(RTL / origin / name, directory / name)
+        source = rtl_source(name)
+        target = directory / name
+        if holly_stream_reciprocal and name == HOLLY_SAMPLER_RTL:
+            sampler = holly_reciprocal.derive(source.read_bytes())
+            if holly_gouraud_reciprocal:
+                sampler = holly_gouraud.derive(sampler)
+            target.write_bytes(holly_city.derive_sampler(sampler) if city_renderer else sampler)
+        else:
+            shutil.copyfile(source, target)
+    if holly_stream_reciprocal:
+        rom = (RTL / "holly" / HOLLY_RECIPROCAL_ROM).read_bytes()
+        if sha256(rom).hexdigest() != holly_reciprocal.ROM_SHA256:
+            raise ValueError("Holly reciprocal ROM differs from reviewed bytes")
+        (directory / HOLLY_RECIPROCAL_ROM).write_bytes(rom)
+    if holly_gouraud_reciprocal:
+        rom = (RTL / "holly" / HOLLY_GOURAUD_ROM).read_bytes()
+        if sha256(rom).hexdigest() != holly_gouraud.ROM_SHA256:
+            raise ValueError("Holly Gouraud ROM differs from reviewed bytes")
+        (directory / HOLLY_GOURAUD_ROM).write_bytes(rom)
+    if city_renderer:
+        holly_city.stage_assets(directory, RTL / "holly")
     pins = []
     for line in vendor_bytes["golden_top.qsf"].decode().splitlines():
         match = re.search(r" -to (\w+)(?:\[\d+\])?(?:\s|$)", line)
@@ -740,20 +1074,49 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         'set_global_assignment -name QSYS_FILE dreamcast_emif_b.qsys',
         *(f'set_global_assignment -name IP_FILE {name}' for name in
           ("machine_pll.ip", "agilex_reset_release.ip", b_ip, "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip")),
+        *(["set_global_assignment -name IP_FILE av_pll.ip"] if aica_audio else []),
+        *([MMU_CAM_MACRO] if mmu_cam_m20k else []),
+        *([ICACHE_VALIDITY_MACRO] if icache_validity_tdp else []),
+        *([HOLLY_RECIPROCAL_MACRO] if holly_stream_reciprocal else []),
+        *([HOLLY_GOURAUD_MACRO] if holly_gouraud_reciprocal else []),
+        *([GDROM_SNAPSHOT_MACRO] if aica_wave_service else []),
+        *([gdrom_copy_publish.MACRO] if gdrom_copy_publish_storage else []),
+        *([GAPC_MACRO] if gapc_diagnostic else []),
+        *([LEAN_TELEMETRY_MACRO] if lean_telemetry else []),
         *(f'set_global_assignment -name {"VERILOG" if name.endswith(".v") else "SYSTEMVERILOG"}_FILE {name}'
           for name in (*files, *rtl_files)),
         *pins,
         *(f'set_instance_assignment -name VIRTUAL_PIN ON -to {name}{"[*]" if width else ""}'
           for name, (_, width) in virtual.items()),
     ]
+    if city_renderer:
+        qsf.extend(holly_city.CITY_MACROS)
+        qsf.extend(f"set_global_assignment -name SYSTEMVERILOG_FILE {name}" for name in holly_city.RTL)
+        qsf.extend(f"set_global_assignment -name IP_FILE {name}" for name in holly_city.IP_INPUTS)
     (directory / (PROJECT + ".qsf")).write_text("\n".join(qsf) + "\n")
     (directory / (PROJECT + ".qpf")).write_text(f'PROJECT_REVISION = "{PROJECT}"\n')
     (directory / "inputs.json").write_text(json.dumps({
         "vendor_sha256": hps.digest(archive),
         "reference": ramtest.VENDOR_PREFIX,
+        **({"sh4_mmu_cam_storage": MMU_CAM_POLICY} if mmu_cam_m20k else {}),
+        **(icache_validity_record(sha256((directory / ICACHE_VALIDITY_RTL).read_bytes()).hexdigest())
+           if icache_validity_tdp else {}),
+        **({"holly_stream_reciprocal": HOLLY_RECIPROCAL_POLICY} if holly_stream_reciprocal else {}),
+        **({holly_gouraud.KEY: HOLLY_GOURAUD_POLICY} if holly_gouraud_reciprocal else {}),
+        **({holly_city.KEY: holly_city.POLICY} if city_renderer else {}),
+        **(aica_live_trace.record_fields() if aica_live_trace_ram else {}),
+        **({gdrom_copy_publish.KEY: gdrom_copy_publish.POLICY} if gdrom_copy_publish_storage else {}),
+        **({"gapc_diagnostic": GAPC_PROFILE} if gapc_diagnostic else {}),
+        **({} if jtag_loader else {LOADER_HOST_KEY: LOADER_HOST_HPS_ONLY}),
+        **({LEAN_TELEMETRY_KEY: LEAN_TELEMETRY_POLICY} if lean_telemetry else {}),
         "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
-                          for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl", "loader-jtag.tcl",
-                                       "machine_pll.ip", PROJECT + ".qsf")},
+                          for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl",
+                                       *(("loader-jtag.tcl",) if jtag_loader else ()),
+                                       "machine_pll.ip", PROJECT + ".qsf", *(("av_pll.ip",) if aica_audio else ()),
+                                       *((HOLLY_RECIPROCAL_ROM,) if holly_stream_reciprocal else ()),
+                                       *((HOLLY_GOURAUD_ROM,) if holly_gouraud_reciprocal else ()),
+                                       *((*holly_city.RTL, *holly_city.IP_INPUTS, holly_city.VIEWPORT)
+                                         if city_renderer else ()))},
     }, indent=2) + "\n")
     return hps, physical, media
 
@@ -772,9 +1135,16 @@ def main():
     parser.add_argument("--aica-sdram", action="store_true", help="Use the board SDRAM wave-memory route in simulation")
     parser.add_argument("--menu-controller", action="store_true", help="Use the physical shell's Maple endpoint in simulation")
     parser.add_argument("--hps-boot", action="store_true", help="Simulate the opt-in HPS firmware loader")
+    parser.add_argument("--no-jtag-loader", action="store_true",
+                        help="Simulate the HPS firmware loader without the JTAG host bus")
+    parser.add_argument("--gapc-diagnostic", action="store_true", help="Include the private owned-domain GAPC simulation")
     args = parser.parse_args()
+    if args.gapc_diagnostic and (args.action != "sim" or not args.board_gdrom):
+        parser.error("--gapc-diagnostic requires sim --board-gdrom")
     if args.hps_boot and (args.action != "sim" or not args.board_gdrom):
         parser.error("--hps-boot requires sim --board-gdrom")
+    if args.no_jtag_loader and not args.hps_boot:
+        parser.error("--no-jtag-loader requires --hps-boot")
     if args.menu_controller and (args.action != "sim" or not args.board_gdrom):
         parser.error("--menu-controller requires sim --board-gdrom")
     if args.native_aica and (args.action != "sim" or not args.board_gdrom):
@@ -788,7 +1158,8 @@ def main():
         output.mkdir(parents=True, exist_ok=True)
         prepare_system(output, args.rtc_power_on_seconds, board_loader=args.board_loader or args.board_gdrom,
                        board_gdrom=args.board_gdrom, menu_controller=args.menu_controller, native_aica=args.native_aica,
-                       aica_sdram=args.aica_sdram, hps_boot=args.hps_boot)
+                       aica_sdram=args.aica_sdram, hps_boot=args.hps_boot, gapc_diagnostic=args.gapc_diagnostic,
+                       **({"jtag_loader": False} if args.no_jtag_loader else {}))
         return
     if args.board_gdrom:
         parser.error("--board-gdrom is only supported in simulation")

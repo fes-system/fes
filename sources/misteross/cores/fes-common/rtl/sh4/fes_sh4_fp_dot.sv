@@ -17,15 +17,19 @@ module fes_sh4_fp_dot (
     input logic [31:0] tail_value,
     input logic [1:0]  tail_causes
 );
-    typedef enum logic [3:0] {
-        IDLE, CLASSIFY, CAPTURE_PRODUCT, PRODUCT_NORMALIZE, STORE, CHECK,
-        ALIGN_TERMS, ABSOLUTE,
-        TAIL_WAIT, DONE
+    typedef enum logic [2:0] {
+        IDLE, CLASSIFY, CAPTURE_PRODUCT, PRODUCT_NORMALIZE, STORE, CHECK
     } state_t;
+    typedef enum logic [2:0] {AVAILABLE, ALIGN_TERMS, ABSOLUTE, TAIL_WAIT, DONE} finish_t;
     state_t state;
+    finish_t finish;
+    logic handoff;
+    logic [1:0] read_term;
+    logic signed [9:0] align_exp;
 
     logic [31:0] a, b;
-    logic [1:0] term_lane;
+    logic [1:0] term_lane, store_lane;
+    logic store_sign, store_overlap, normal_pair;
     logic normal_product, accept;
     logic a_zero, b_zero, a_inf, b_inf, invalid, quiet_nan;
     logic seen_invalid, seen_nan, seen_pos_inf, seen_neg_inf;
@@ -69,12 +73,16 @@ module fes_sh4_fp_dot (
                           (fine[0] || align_sticky ||
                            (|(coarse_value[7:0] & (8'hff >> (4'd8 - {1'b0, coarse_distance})))) ||
                            fine[2])};
-    assign done = state == DONE;
-    assign tail_request = state == ABSOLUTE;
+    assign done = finish == DONE;
+    assign tail_request = finish == ABSOLUTE;
     assign tail_sum = accum;
-    assign tail_exp = max_exp;
-    // The next input may reuse the operand stage as this term is stored.
-    assign ready = state == IDLE || (state == STORE && term_lane != 3);
+    assign handoff = state == CHECK && finish == AVAILABLE;
+    assign read_term = handoff ? 2'b0 : input_term[1:0];
+    assign align_exp = handoff ? max_exp : tail_exp;
+    // Once a normal product is registered the input can accept the next
+    // term. Its CLASSIFY overlaps storage of the previous product.
+    assign ready = state == IDLE || (term_lane != 3 &&
+                   (state == STORE || (state == CAPTURE_PRODUCT && normal_pair)));
     assign accept = start && ready;
     assign normal_product = a[30:23] != 0 && b[30:23] != 0;
 
@@ -94,14 +102,20 @@ module fes_sh4_fp_dot (
 
         // Reset discards the row through the sequencer. The CPU restarts
         // at lane zero and overwrites all four terms before CHECK.
-        if (state == STORE) begin
-            term_sig[term_lane] <= product[47:20];
-            term_exp[term_lane] <= product_exp;
-            term_sign[term_lane] <= a[31] ^ b[31];
+        normal_pair <= normal_product;
+        store_lane <= term_lane;
+        store_sign <= a[31] ^ b[31];
+        store_overlap <= !reset && state == CAPTURE_PRODUCT && accept;
+        if (state == STORE || store_overlap) begin
+            term_sig[store_lane] <= product[47:20];
+            term_exp[store_lane] <= product_exp;
+            term_sign[store_lane] <= store_sign;
         end
     end
 
     always_ff @(posedge clk) begin
+        if ((state == STORE || store_overlap) && product_exp > max_exp)
+            max_exp <= product_exp;
         if (reset)
             state <= IDLE;
         else case (state)
@@ -112,7 +126,6 @@ module fes_sh4_fp_dot (
                     seen_pos_inf <= 0;
                     seen_neg_inf <= 0;
                     max_exp <= -10'sd512;
-                    causes <= 6'b000001; // Approximate vector instructions report inexact.
                 end
                 state <= CLASSIFY;
             end
@@ -137,10 +150,10 @@ module fes_sh4_fp_dot (
             CAPTURE_PRODUCT: begin
                 // A finite product of two normalized significands
                 // has its top bit in position 46 or 47.
-                if (normal_product) begin
+                if (normal_pair) begin
                     product <= raw_product[47] ? raw_product : raw_product << 1;
                     if (!raw_product[47]) product_exp <= product_exp - 10'sd1;
-                    state <= STORE;
+                    state <= accept ? CLASSIFY : STORE;
                 end else begin
                     product <= raw_product;
                     state <= PRODUCT_NORMALIZE;
@@ -158,15 +171,35 @@ module fes_sh4_fp_dot (
                 end
             end
             STORE: begin
-                if (product_exp > max_exp)
-                    max_exp <= product_exp;
                 if (term_lane == 3)
                     state <= CHECK;
                 else
                     state <= accept ? CLASSIFY : IDLE;
             end
-            CHECK: begin
-                state <= DONE;
+            CHECK: if (handoff) state <= IDLE;
+            default: state <= IDLE;
+        endcase
+    end
+
+    // CHECK hands off a complete row. Alignment consumes term zero
+    // immediately and the remaining terms on the next three edges.
+    // The following row writes those slots in order at most once every
+    // two clocks. It cannot replace a term before alignment reads it.
+    always_ff @(posedge clk) begin
+        if (handoff || (finish == ALIGN_TERMS && !input_term[2])) begin
+            aligned <= {term_sig[read_term], 4'b0};
+            distance <= term_sig[read_term] == 0 ? 10'd0 :
+                        $unsigned(align_exp - term_exp[read_term]);
+            align_sign[0] <= term_sign[read_term];
+            input_term <= handoff ? 3'd1 : input_term + 1'b1;
+        end
+        if (reset)
+            finish <= AVAILABLE;
+        else case (finish)
+            AVAILABLE: if (handoff) begin
+                tail_exp <= max_exp;
+                causes <= 6'b000001; // Approximate vector instructions report inexact.
+                finish <= DONE;
                 if (seen_invalid || (!seen_nan && seen_neg_inf && seen_pos_inf)) begin
                     value <= 32'h7fbf_ffff;
                     causes[4] <= 1;
@@ -175,11 +208,10 @@ module fes_sh4_fp_dot (
                 else if (seen_pos_inf || seen_neg_inf)
                     value <= {seen_neg_inf, 31'h7f80_0000};
                 else begin
-                    input_term <= 0;
                     output_terms <= 0;
-                    align_valid <= 0;
+                    align_valid <= 3'b001;
                     accum <= 0;
-                    state <= ALIGN_TERMS;
+                    finish <= ALIGN_TERMS;
                 end
             end
             // Feed the four stored terms through the same coarse and
@@ -187,13 +219,6 @@ module fes_sh4_fp_dot (
             // value per cycle after the alignment pipeline fills.
             ALIGN_TERMS: begin
                 align_valid <= {align_valid[1:0], !input_term[2]};
-                if (!input_term[2]) begin
-                    aligned <= {term_sig[input_term[1:0]], 4'b0};
-                    distance <= term_sig[input_term[1:0]] == 0 ? 10'd0 :
-                                $unsigned(max_exp - term_exp[input_term[1:0]]);
-                    align_sign[0] <= term_sign[input_term[1:0]];
-                    input_term <= input_term + 1'b1;
-                end
                 if (align_valid[0]) begin
                     coarse_distance <= |distance[9:5] ? 3'd0 : distance[2:0];
                     align_sign[1] <= align_sign[0];
@@ -215,23 +240,23 @@ module fes_sh4_fp_dot (
                     accum <= align_sign[2] ? accum - $signed({2'b0, add_term}) :
                                              accum + $signed({2'b0, add_term});
                     output_terms <= output_terms + 1'b1;
-                    if (&output_terms) state <= ABSOLUTE;
+                    if (&output_terms) finish <= ABSOLUTE;
                 end
             end
             ABSOLUTE: if (tail_accept) begin
                 if (tail_zero) begin
                     value <= 0;
-                    state <= DONE;
+                    finish <= DONE;
                 end else
-                    state <= TAIL_WAIT;
+                    finish <= TAIL_WAIT;
             end
             TAIL_WAIT: if (tail_done) begin
                 value <= tail_value;
                 causes[2:1] <= tail_causes;
-                state <= DONE;
+                finish <= DONE;
             end
-            DONE: state <= IDLE;
-            default: state <= IDLE;
+            DONE: finish <= AVAILABLE;
+            default: finish <= AVAILABLE;
         endcase
     end
 endmodule
@@ -246,7 +271,7 @@ module fes_sh4_fp_dot_finish (
     output logic [31:0] value,
     output logic [1:0] causes
 );
-    typedef enum logic [1:0] {IDLE, NORMALIZE, ROUND, PACK} state_t;
+    typedef enum logic [1:0] {IDLE, NORMALIZE, PACK} state_t;
     state_t state;
     logic toward_zero, flush_denormals;
     logic signed [9:0] result_exp, packed_exp;
@@ -295,12 +320,10 @@ module fes_sh4_fp_dot_finish (
                     magnitude <= magnitude << 1;
                     result_exp <= result_exp - 10'sd1;
                 end else
-                    state <= ROUND;
-            end
-            ROUND: begin
+                    state <= PACK;
+                // Only the last normalization sample reaches PACK.
                 rounded_value <= {1'b0, magnitude[29:6]} +
                                  {24'b0, !toward_zero && magnitude[5] && ((|magnitude[4:0]) || magnitude[6])};
-                state <= PACK;
             end
             PACK: state <= IDLE;
             default: state <= IDLE;

@@ -1,6 +1,6 @@
 // The HPS mailbox accepts one request until its response. Hold firmware
 // accesses on the loader bus until Bank B completes them. This is not a
-// general HPS memory aperture: only loader control, ROM and flash are exposed.
+// general HPS memory aperture. The active guest's framebuffer/VRAM is read-only.
 module fes_dreamcast_hps_boot (
     input  logic clk, reset,
     input  logic [5:0] address,
@@ -16,13 +16,17 @@ module fes_dreamcast_hps_boot (
     input  logic [31:0] loader_rdata,
     input  logic loader_busy
 );
-    localparam logic [31:0] ID = 32'h44434231, CLAIM = 32'h434c414d;
+    localparam logic [31:0] ID = 32'h44434231, CLAIM = 32'h434c414d,
+                            FRAME_READBACK_ID = 32'h46425231; // FBR1
     typedef enum logic [1:0] {IDLE, READ, READ_DATA, WRITE} state_t;
     state_t state;
     logic [31:0] cursor;
-    wire address_ok = cursor[1:0] == 0 &&
-                      ((cursor >= 32'h00800000 && cursor < 32'h00a20000) ||
-                       cursor == 4 || cursor == 8 || cursor == 24);
+    wire firmware = cursor >= 32'h00800000 && cursor < 32'h00a20000;
+    wire vram = cursor[31:23] == 9'h004;
+    // The loader itself checks whether the guest is running before reading VRAM.
+    wire read_ok = cursor[1:0] == 0 &&
+                   (firmware || vram || cursor inside {32'd4, 32'd12, 32'd16, 32'd20, 32'd24});
+    wire write_ok = cursor[1:0] == 0 && (firmware || cursor == 8);
     assign selected = (read && (address == 6'h10 || address == 6'h18)) ||
                       (write && (address == 6'h34 || address == 6'h38));
     assign loader_read = state == READ;
@@ -51,14 +55,13 @@ module fes_dreamcast_hps_boot (
                         else if (mask == 4'hf && owner)
                             cursor <= wdata;
                     end else if (read) begin
-                        if (owner && address_ok && cursor != 8)
+                        if (owner && read_ok)
                             state <= READ;
                         else begin
                             rvalid <= 1;
-                            rdata <= '1;
+                            rdata <= owner && cursor == 28 ? FRAME_READBACK_ID : '1;
                         end
-                    end else if (owner && mask == 4'hf && address_ok &&
-                                 (cursor == 8 || cursor >= 32'h00800000)) begin
+                    end else if (owner && mask == 4'hf && write_ok) begin
                         loader_wdata <= wdata;
                         state <= WRITE;
                     end else
@@ -68,12 +71,12 @@ module fes_dreamcast_hps_boot (
                     state <= READ_DATA;
                 READ_DATA: if (loader_valid) begin
                     rdata <= loader_rdata;
-                    if (cursor >= 32'h00800000) cursor <= cursor + 32'd4;
+                    if (firmware || vram) cursor <= cursor + 32'd4;
                     rvalid <= 1;
                     state <= IDLE;
                 end
                 WRITE: if (!loader_wait) begin
-                    if (cursor >= 32'h00800000) cursor <= cursor + 32'd4;
+                    if (firmware) cursor <= cursor + 32'd4;
                     wvalid <= 1;
                     state <= IDLE;
                 end

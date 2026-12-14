@@ -1,9 +1,12 @@
 // 16 KiB direct-mapped operand cache with serialized refills and write-backs.
-module fes_sh4_dcache (
+module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     input  logic        clk,
     input  logic        reset,
     input  logic        invalidate_all,
     input  logic        prepare,
+    input  logic        allow_early_load,
+    output logic        early_load,
+    output logic [31:0] prepared_word,
     input  logic        request,
     output logic        ready,
     input  logic [31:2] address,
@@ -21,12 +24,12 @@ module fes_sh4_dcache (
     output logic        complete,
     output logic [31:0] rdata,
     output logic        bus_request,
-    output logic        bus_writeback,
+    output logic        bus_writeback, bus_read_line,
     input  logic        bus_ready,
     output logic [31:0] bus_address,
     output logic [3:0]  bus_wstrb,
     output logic [31:0] bus_wdata,
-    input  logic        bus_response,
+    input  logic        bus_response, bus_r_last,
     input  logic [31:0] bus_rdata
 );
     typedef enum logic [3:0] {IDLE, CHECK, WB_READ, WB_SEND, REQUEST, REPLY, UPDATE, ALLOCATE, ARRAY_WRITE, DONE} state_t;
@@ -34,7 +37,20 @@ module fes_sh4_dcache (
     state_t state;
     (* ramstyle = "M20K" *) logic [31:0] words [0:4095];
     (* ramstyle = "M20K" *) logic [21:0] tags [0:511];
-    logic [511:0] valid_lines, dirty_lines;
+    // Only the coarse mask is reset. A first update of an unseen group
+    // starts from a zero word, so stale RAM cannot revive other lines.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [15:0] metadata_groups [0:31];
+    logic [31:0] metadata_group_live;
+    logic metadata_group_live_q, metadata_saved_written;
+    logic [15:0] metadata_group_q, metadata_group_next;
+    logic metadata_write;
+    assign metadata_write = !reset && !invalidate_all && (write_valid || write_dirty);
+    assign metadata_group_next = (metadata_group_live_q ? metadata_group_q : '0) |
+                                 (16'b1 << saved_index[8:5]);
+    assign metadata_present_q = metadata_group_live_q && metadata_group_q[saved_index[8:5]];
+    (* ramstyle = "M20K, no_rw_check" *) logic valid_lines [0:511];
+    (* ramstyle = "M20K, no_rw_check" *) logic dirty_lines [0:511];
+    logic metadata_present_q, line_valid_raw, line_dirty_raw;
     logic write_valid, write_dirty, valid_value, dirty_value;
     logic [31:2] saved_addr;
     logic [13:2] saved_index;
@@ -48,17 +64,25 @@ module fes_sh4_dcache (
     logic write_access, fills_line, discard_line, write_back;
     logic [1:0] line_maintenance;
     logic allocate, maintenance_hit, allocate_word, last_allocate;
-    logic refill, last_refill, store_complete;
+    logic refill, last_refill, store_complete, line_streaming;
     logic [11:0] ram_read_addr, ram_write_addr;
     logic [31:0] ram_write_data;
     logic [3:0] ram_write_mask;
 
+    assign line_valid_q = metadata_present_q && line_valid_raw;
+    assign line_dirty_q = metadata_present_q && line_dirty_raw;
     assign ready = state == IDLE;
     assign complete = state == DONE;
     // prepare reads only the index. The following request uses that
     // same index, with the physical tag and permissions checked then.
     // An unused lookup expires after one clock.
     assign lookup = ready && (prepare || (request && !prepared));
+    // Only the request following a live preparation may consume the RAM
+    // output. Check physical tag and permissions here, after translation.
+    wire prepared_hit = prepared && address_cacheable && !array_access &&
+                        maintenance == 0 && line_valid_q && tag_q == address[31:10];
+    assign early_load = request && ready && allow_early_load && prepared_hit && wstrb == 0;
+    assign prepared_word = word_q;
     assign hit = line_valid_q && tag_q == saved_addr[31:10];
     // Direct P1/P2 aliases and translated physical addresses can name the same
     // external memory. P4 device addresses retain their full tags.
@@ -76,6 +100,23 @@ module fes_sh4_dcache (
     assign allocate_word = state == ALLOCATE;
     assign last_allocate = allocate_word && line_word == 3'd7;
 
+    // The target already has a whole 32-byte physical WRAM beat. Opt in
+    // only for a cacheable external work-RAM refill at its aligned start.
+    wire refill_request = STREAM_WRAM_REFILL && state == REQUEST && fills_line &&
+                          saved_addr[28:26] == 3'b011 && line_word == 0;
+`ifdef FES_DC_WRAM_WRITE_GATHER
+    // Qualify the original victim tag. Maintenance, aliases, array writes and
+    // TAS still publish individual ordered stores.
+    logic capacity_victim;
+    always_ff @(posedge clk)
+        if (state == CHECK)
+            capacity_victim <= !saved_array && line_maintenance == 0 && !purge &&
+                               fills_line && !alias_hit && tag_q[21:19] != 3'b111 &&
+                               tag_q[18:16] == 3'b011;
+    assign bus_read_line = refill_request || (STREAM_WRAM_REFILL && bus_writeback && capacity_victim);
+`else
+    assign bus_read_line = refill_request;
+`endif
     assign bus_writeback = state == WB_SEND;
     assign bus_request = state == REQUEST || bus_writeback;
     assign bus_address = bus_writeback ? {tag_q, saved_addr[9:5], line_word, 2'b00} :
@@ -120,8 +161,10 @@ module fes_sh4_dcache (
         if (lookup) begin
             saved_index <= index;
             tag_q <= tags[index[13:5]];
-            line_valid_q <= valid_lines[index[13:5]];
-            line_dirty_q <= dirty_lines[index[13:5]];
+            metadata_group_q <= metadata_groups[index[13:9]];
+            metadata_group_live_q <= metadata_group_live[index[13:9]];
+            line_valid_raw <= valid_lines[index[13:5]];
+            line_dirty_raw <= dirty_lines[index[13:5]];
         end
 
         for (int lane = 0; lane < 4; lane++) begin
@@ -132,18 +175,28 @@ module fes_sh4_dcache (
             tags[saved_index[13:5]] <= array_tag_write ? {3'b0, saved_wdata[28:10]} : saved_addr[31:10];
     end
 
-    // The following state applies a queued metadata update before the next
-    // lookup. saved_index remains the line's index through that edge.
+    // A first update after reset initializes the other bit to zero. This
+    // preserves indexed reads of dirty even when valid is clear.
     always_ff @(posedge clk) begin
-        if (reset || invalidate_all) begin
-            valid_lines <= '0;
-            dirty_lines <= '0;
-        end else begin
-            if (write_valid)
-                valid_lines[saved_index[13:5]] <= valid_value;
-            if (write_dirty)
-                dirty_lines[saved_index[13:5]] <= dirty_value;
+        if (!reset && !invalidate_all) begin
+            if (write_valid || (write_dirty && !(metadata_present_q || metadata_saved_written)))
+                valid_lines[saved_index[13:5]] <= write_valid && valid_value;
+            if (write_dirty || (write_valid && !(metadata_present_q || metadata_saved_written)))
+                dirty_lines[saved_index[13:5]] <= write_dirty && dirty_value;
         end
+        if (metadata_write)
+            metadata_groups[saved_index[13:9]] <= metadata_group_next;
+        if (reset || invalidate_all)
+            metadata_group_live <= '0;
+        else if (metadata_write)
+            metadata_group_live[saved_index[13:9]] <= 1'b1;
+
+        // Only one line is active until DONE. The original bitmap read
+        // changes after the first write, but the lookup snapshot does not.
+        if (lookup)
+            metadata_saved_written <= 1'b0;
+        else if (metadata_write)
+            metadata_saved_written <= 1'b1;
     end
 
     always_ff @(posedge clk) begin
@@ -169,9 +222,10 @@ module fes_sh4_dcache (
                     // Capture the candidate independently of the tag compare.
                     // All other reads replace it before signalling DONE.
                     rdata <= word_q;
-                    if (prepared && address_cacheable && !array_access &&
-                        maintenance == 0 && wstrb == 0 && line_valid_q && tag_q == address[31:10])
-                        state <= DONE;
+                    if (prepared_hit && wstrb == 0)
+                        state <= early_load ? IDLE : DONE;
+                    else if (prepared_hit && address_copyback)
+                        state <= UPDATE;
                     else
                         state <= CHECK;
                 end
@@ -230,8 +284,10 @@ module fes_sh4_dcache (
                     end else
                         state <= WB_READ;
                 end
-                REQUEST: if (bus_ready)
+                REQUEST: if (bus_ready) begin
+                    line_streaming <= bus_read_line;
                     state <= bus_wstrb == 0 ? REPLY : DONE;
+                end
                 REPLY: if (bus_response) begin
                     if (!fills_line || line_word == saved_addr[4:2])
                         rdata <= bus_rdata;
@@ -241,7 +297,10 @@ module fes_sh4_dcache (
                         state <= write_access ? UPDATE : DONE;
                     end else begin
                         line_word <= line_word + 3'd1;
-                        state <= REQUEST;
+                        // An early terminal reply declines streaming, e.g.
+                        // after a failed first AXI word. Retry the remaining
+                        // words through the original scalar request path.
+                        if (!line_streaming || bus_r_last) state <= REQUEST;
                     end
                 end
                 UPDATE: begin

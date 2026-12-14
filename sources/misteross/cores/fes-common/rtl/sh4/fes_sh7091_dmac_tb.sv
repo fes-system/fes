@@ -43,13 +43,13 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         .mem_addr(dma_addr), .mem_wdata(dma_wdata), .mem_rmask(dma_rmask),
         .mem_wstrb(dma_wstrb), .mem_rvalid(dma_rvalid), .mem_rdata, .trace_channel2(unused_trace_channel2)
     );
-    logic sq_posted, abort = 0;
+    logic unused_read_line, sq_posted, abort = 0;
     fes_sh7091_bus #(.POST_TA_SQ(1)) arbiter (
-        .clk, .reset, .abort, .cpu_valid, .cpu_lock, .cpu_sq, .sq_posted, .cpu_addr, .cpu_wdata,
+        .clk, .reset, .abort, .cpu_valid, .cpu_lock, .cpu_sq, .sq_posted, .cpu_read_line(1'b0), .cpu_addr, .cpu_wdata,
         .cpu_rmask(4'hf), .cpu_wstrb, .cpu_ready, .cpu_rvalid, .dma_valid, .dma_burst,
         .dma_addr, .dma_wdata, .dma_rmask, .dma_wstrb, .dma_ready, .dma_rvalid,
         .mem_valid, .mem_lock, .mem_sq, .mem_addr, .mem_wdata, .mem_rmask,
-        .mem_wstrb, .mem_ready, .mem_rvalid
+        .mem_wstrb, .mem_ready, .mem_rvalid, .mem_r_last(1'b1), .mem_read_line(unused_read_line)
     );
 
     always @(posedge clk) begin
