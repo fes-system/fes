@@ -1952,10 +1952,12 @@ module pcp5_boot16 (
         if (phase==RUN && pm && full_index_string && rep_prefix && data_a==0) begin flag_we=1; flags[16]=0; end
         scalar_gpr_we=complete && reg_we;
         // A repeated string comparison restores entry flags on a synchronous operand fault.
-        // RF covers one instruction. With no instruction breakpoint to
-        // suppress, it ends when that instruction's first step is accepted:
-        // a later fault or REP interruption stacks its own RF.
-        rf_expires=phase==RUN && cr0[0] && eflags[16];
+        // RF covers one instruction, and a monitor returns to its task with
+        // RF set after every fault. With no instruction breakpoint to
+        // suppress, it ends when the task's next instruction has its first
+        // step accepted: a later fault or REP interruption stacks its own RF.
+        // Protected-mode code keeps its per-instruction clears.
+        rf_expires=phase==RUN && vm && eflags[16];
         scalar_flags_we=(complete && (flag_we || rf_expires)) || (compare_read && string_repeated &&
                         valid && (range_error || memory_fault));
         scalar_gpr_addr=write_reg; scalar_gpr_data=write_data;
