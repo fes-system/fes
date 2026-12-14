@@ -152,7 +152,10 @@ void Replay(Vfes_286 &dut, const std::string &path, Suite suite = Suite::Basic) 
                                             ", got " + std::to_string(dut.phase));
                 Require(!dut.unsupported, context + ": unsupported instruction");
                 if (phase == Ts) {
-                    Require(dut.status == stat && dut.address == addr &&
+                    // The 80C286 uses A1 to distinguish HALT from shutdown.
+                    const bool address_matches = stat == Halt ? (dut.address & 2) == (addr & 2) :
+                                                                   dut.address == addr;
+                    Require(dut.status == stat && address_matches &&
                             (stat == Halt || dut.lanes == lanes), context + ": status/address/lanes");
                     previous_status = stat;
                     previous_address = addr;
