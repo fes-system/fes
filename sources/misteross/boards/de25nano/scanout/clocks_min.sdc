@@ -14,22 +14,12 @@ foreach {port head} {HDMI_I2C_SDA hdmi_sda_sync HDMI_TX_INT hdmi_int_sync} {
     set_false_path -from $hdmi_input -to $hdmi_input_head
 }
 
-# Only configuration and pixel reset release cross clock domains.
-# The clk_sys reset controller (002) must retain recovery/removal checks.
-foreach clear_root {
-    fes_video_inst|config_reset|sync_regs
-    soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain
-    soc_inst|rst_controller_002|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain
-} {
-    foreach bit {0 1} {
-        set reset_stage [format {%s[%d]} $clear_root $bit]
-        set reset_pin [get_pins -compatibility_mode -nocase -nowarn [list "$reset_stage|aclr" "$reset_stage|clrn"]]
-        if {[get_collection_size $reset_pin] != 1} {error "DE25 missing or ambiguous reset pin on $reset_stage"}
-        if {$clear_root ne {soc_inst|rst_controller_002|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain}} {
-            set_false_path -to $reset_pin
-        }
-    }
-}
+# Retained pixel/config reset-bridge clear pins (no mm_ccb reset controllers exist here).
+# Keep same-clock clk_sys controllers (rst_controller, rst_controller_002) timed.
+set scanout_aclr [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|config_reset|sync_regs*|aclr soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain[0]|aclr soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain[1]|aclr}]
+set scanout_clrn [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|config_reset|sync_regs*|clrn soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain[0]|clrn soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain[1]|clrn}]
+if {[get_collection_size $scanout_aclr] > 0} {set_false_path -to $scanout_aclr}
+if {[get_collection_size $scanout_clrn] > 0} {set_false_path -to $scanout_clrn}
 
 set scanout_visible_clear [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|visible_sync*|aclr fes_video_inst|visible_sync*|clrn fes_video_inst|video_active|aclr fes_video_inst|video_active|clrn}]
 if {[get_collection_size $scanout_visible_clear] != 0} {error "DE25 minimal scanout retained visibility must not have asynchronous clear pins"}
@@ -64,7 +54,11 @@ foreach {name source head} {
 }
 
 # Dual-clock fes_de25_min_scanout CDCs (100 MHz clk_sys <-> 74.25 MHz pixel_clk).
-set min_base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
+if {[info exists fes_de25_min_scanout_base]} {
+    set min_base $fes_de25_min_scanout_base
+} else {
+    set min_base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
+}
 
 # Quartus Router may clone CDC launch/capture FFs as foo~DUPLICATE[0-9]* for routability.
 # Verify the logical register set equals $expected fail-closed while returning all physical

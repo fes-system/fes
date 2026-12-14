@@ -5,9 +5,9 @@
 # peripheral and pixel clocks, and the PCM crossing as unrelated to the audio
 # clock it shares a PLL with: every path between them is one of the crossings
 # named here. No clock group is cut, so an unnamed crossing is timed.
-set fes_de25_standard_endpoint {soc_inst|subsys_periph|fes_scanout|fes_scanout}
+set fes_de25_min_scanout_base {soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory}
 source [file join [file dirname [info script]] clocks.sdc]
-unset fes_de25_standard_endpoint
+unset fes_de25_min_scanout_base
 set base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
 
 # Explicit launch registers and first-stage D pins. Interstage paths and all
@@ -29,9 +29,9 @@ foreach {label source expected head second} {
         {gp_crossing|request_sync[0]} {gp_crossing|request_sync[1]}
     gp_reply {gp_crossing|reply_payload[23]} 1
         {gp_crossing|reply_sync[0]} {gp_crossing|reply_sync[1]}
-    hdmi_vsync {hdmi_vsync_toggle} 1
+    hdmi_vsync {display|memory|hdmi_vsync_toggle} 1
         {hdmi_vsync_sync[0]} {hdmi_vsync_sync[1]}
-    hdmi_line16 {hdmi_line16_toggle} 1
+    hdmi_line16 {display|memory|hdmi_line16_toggle} 1
         {hdmi_line16_sync[0]} {hdmi_line16_sync[1]}
     cpu_hdmi_owns {cpu_hdmi_owns_scanout} 1
         {cpu_hdmi_owns_sync[0]} {cpu_hdmi_owns_sync[1]}

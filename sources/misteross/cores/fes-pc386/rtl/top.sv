@@ -14,19 +14,19 @@
 // presenter through the plane; the mixer's 48 kHz samples leave through I2S.
 module top #(
     parameter [127:0] BUILD_ID = `FES_PC386_BUILD_ID,
-    parameter SYSTEM_CLOCK = "67.584 MHz",
-    parameter integer ISA_N = 3125, ISA_D = 25344,
-    parameter integer PIT_N = 4375, PIT_D = 123904,
-    parameter integer RTC_N = 2, RTC_D = 4125,
-    parameter integer US_N = 125, US_D = 8448,
-    parameter integer DMA_N = 3125, DMA_D = 50688,
-    parameter integer DOT0_N = 25175, DOT0_D = 67584,
-    parameter integer DOT1_N = 14161, DOT1_D = 33792,
-    parameter integer DOT2_N = 625, DOT2_D = 1056,
-    parameter integer OPL2_N = 4375, OPL2_D = 5947392,
-    parameter integer AUDIO_N = 1, AUDIO_D = 1408,
-    parameter integer GOV_N = 25, GOV_D = 16896,
-    parameter integer ATA_RESET_CLOCKS = 676
+    parameter SYSTEM_CLOCK = "69.632 MHz",
+    parameter integer ISA_N = 3125, ISA_D = 26112,
+    parameter integer PIT_N = 13125, PIT_D = 382976,
+    parameter integer RTC_N = 1, RTC_D = 2125,
+    parameter integer US_N = 125, US_D = 8704,
+    parameter integer DMA_N = 3125, DMA_D = 52224,
+    parameter integer DOT0_N = 25175, DOT0_D = 69632,
+    parameter integer DOT1_N = 833, DOT1_D = 2048,
+    parameter integer DOT2_N = 625, DOT2_D = 1088,
+    parameter integer OPL2_N = 4375, OPL2_D = 6127616,
+    parameter integer AUDIO_N = 3, AUDIO_D = 4352,
+    parameter integer GOV_N = 25, GOV_D = 17408,
+    parameter integer ATA_RESET_CLOCKS = 697
 ) (
     input  wire        FPGA_CLK1_50,
     output wire        HDMI_TX_CLK,
@@ -93,7 +93,7 @@ module top #(
         .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .DOT2_N(DOT2_N), .DOT2_D(DOT2_D),
         .OPL2_N(OPL2_N), .OPL2_D(OPL2_D),
         .AUDIO_N(AUDIO_N), .AUDIO_D(AUDIO_D), .GOV_N(GOV_N), .GOV_D(GOV_D),
-        .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS), .I486(1'b1), .VBE(1'b1), .L2_INDEX_BITS(12)
+        .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS), .I486(1'b1), .VBE(1'b1), .L2_INDEX_BITS(12), .L2_WAYS(2)
     )
 `endif
     /* verilator lint_off PINCONNECTEMPTY */

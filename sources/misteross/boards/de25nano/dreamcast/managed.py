@@ -167,7 +167,10 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         raise ValueError("Holly Gouraud reciprocal requires the streaming sampler")
     if gapc_diagnostic and not all((wip, gdrom, live_video, native_aica, aica_sdram, aica_audio)):
         raise ValueError("GAPC requires the managed boot, video, and audio diagnostic")
-    captured = scanout.capture(revision, minimal_scanout=True) if minimal_scanout else scanout.capture(revision)
+    if minimal_scanout and wet_wip_profile is not None:
+        captured = scanout.capture(revision, minimal_scanout=True, dreamcast_minimal_sdc=True)
+    else:
+        captured = scanout.capture(revision, minimal_scanout=True) if minimal_scanout else scanout.capture(revision)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
     sh4 = dreamcast.RTL / "sh4"
     core_qsf = sh4 / (dreamcast.CORE + ".qsf")
@@ -976,7 +979,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                                (b"\x00" + wet_wip_profile.encode() if wet_wip_profile else b"")).hexdigest()[:32])
     selected, combined, hps, display = scanout.prepare(
         archive, output / "managed", revision, hps_first=True, linux_dma=True, package_build_id=build_id,
-        minimal_scanout=minimal_scanout)
+        minimal_scanout=minimal_scanout,
+        **({"dreamcast_minimal_sdc": True} if minimal_scanout and wet_wip_profile is not None else {}))
     directory = selected / "combined/hps"
     project = directory / "project"
     local = project / "dreamcast"

@@ -17,6 +17,7 @@ import tomllib
 import bundle
 import core_dev
 import core_ownership
+import ports
 from core_dev_accept import candidate_arguments
 import recipes
 try:
@@ -532,7 +533,15 @@ BOARD_SIMULATION_FAMILIES = {
 }
 
 
+# A MiSTer port (config/ports.toml) compiles none of the units the CI
+# simulation families cover: its core is the fork's, and the DE25 MiSTer shell
+# has no family of its own. Its kit gate is what qualifies it.
+PORT_PRODUCER = ports.PRODUCER_MODULE
+
+
 def simulation_families(recipe, known):
+    if getattr(recipe, "producer_module", None) == PORT_PRODUCER:
+        return ()
     families = BOARD_SIMULATION_FAMILIES.get((recipe.board, recipe.core_id),
                                              SIMULATION_FAMILIES.get(recipe.core_id))
     return tuple(families) if families is not None else tuple(sorted(known))

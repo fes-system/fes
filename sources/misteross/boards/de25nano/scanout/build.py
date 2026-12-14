@@ -22,6 +22,7 @@ LOCAL = ("build.py", "linux_dma.py", "hdmi_inputs.py", "shared_resets.py", "inte
          "fes_de25_scanout_guard.v", "fes_de25_scanout_guard_hw.tcl",
          "generated/fes_de25_scanout.vh", "generated/fes_de25_scanout.h")
 MINIMAL_LOCAL = ("fes_de25_min_scanout.v", "fes_de25_min_scanout_hw.tcl", "integrate_min.tcl", "clocks_min.sdc")
+DREAMCAST_MINIMAL_SDC = "clocks_min_dreamcast.sdc"
 TIMED_RESET_RELEASE = "timed-system-reset-release-v3"
 MANAGED_FABRIC = "managed-scanout-initiators-v4"
 SHARED_FIFO_RESETS = "shared-fifo-reset-release-v2"
@@ -47,7 +48,9 @@ def load(path, name):
     return module
 
 
-def capture(revision=None, *, minimal_scanout=False):
+def capture(revision=None, *, minimal_scanout=False, dreamcast_minimal_sdc=False):
+    if dreamcast_minimal_sdc and not minimal_scanout:
+        raise ValueError("Dreamcast minimal timing requires minimal scanout")
     def read(path):
         return (ROOT / path).read_bytes() if revision is None else subprocess.check_output(
             ["git", "show", revision + ":" + path], cwd=ROOT)
@@ -62,6 +65,8 @@ def capture(revision=None, *, minimal_scanout=False):
     if sources[path] != source:
         raise ValueError("combined producer changed during capture")
     names = LOCAL + (MINIMAL_LOCAL if minimal_scanout else ())
+    if dreamcast_minimal_sdc:
+        names += (DREAMCAST_MINIMAL_SDC,)
     sources.update({BOARD + "scanout/" + name: read(BOARD + "scanout/" + name) for name in names})
     return sources
 
@@ -199,7 +204,12 @@ def verify_generated_reset_timing(directory, *, extra_reset_sdcs=()):
         raise ValueError("same-clock reset verification requires canonical MENU")
     project = directory / "project"
     is_minimal = bool(inputs.get("scanout", {}).get("minimal_scanout"))
-    sdc_name = "scanout/clocks_min.sdc" if is_minimal else "scanout/clocks.sdc"
+    if inputs["scanout"].get("dreamcast_minimal_sdc") is True:
+        if not is_minimal:
+            raise ValueError("Dreamcast minimal clock selection differs")
+        sdc_name = "scanout/" + DREAMCAST_MINIMAL_SDC
+    else:
+        sdc_name = "scanout/clocks_min.sdc" if is_minimal else "scanout/clocks.sdc"
     raw = directory.parents[1] / "functional-source" / BOARD / sdc_name
     expected_sdc = raw.read_bytes() if is_minimal else timed_scanout_sdc(raw.read_text()).encode()
     if ((project / "fes_mailbox/clocks.sdc").read_bytes() != expected_sdc or
@@ -242,9 +252,11 @@ def build_identity(sources, hps_first, linux_dma):
 
 
 def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=False,
-            package_build_id=None, window=False, minimal_scanout=False):
+            package_build_id=None, window=False, minimal_scanout=False, dreamcast_minimal_sdc=False):
     if type(hps_first) is not bool:
         raise ValueError("HPS-first selection must be boolean")
+    if type(dreamcast_minimal_sdc) is not bool:
+        raise ValueError("Dreamcast minimal clock selection must be boolean")
     if type(minimal_scanout) is not bool:
         raise ValueError("minimal_scanout selection must be boolean")
     if type(window) is not bool or (window and not linux_dma):
@@ -256,7 +268,10 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
             not re.fullmatch(r"[0-9a-f]{32}", package_build_id) or package_build_id == "0" * 32):
         raise ValueError("package build identity requires committed Linux-DMA source and nonzero 128-bit ID")
     boot_order = "HPS FIRST" if hps_first else "AFTER INIT_DONE"
-    sources = capture(revision, minimal_scanout=True) if minimal_scanout else capture(revision)
+    if dreamcast_minimal_sdc:
+        sources = capture(revision, minimal_scanout=minimal_scanout, dreamcast_minimal_sdc=True)
+    else:
+        sources = capture(revision, minimal_scanout=True) if minimal_scanout else capture(revision)
     build_id = package_build_id or build_identity(sources, hps_first, linux_dma)
     selected = {"fes_revision": revision, "source_classification": "committed"} if revision else identity()
     if revision is None:
@@ -285,7 +300,8 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         target.write_bytes(sources[BOARD + "scanout/" + name])
     if minimal_scanout:
         (local / "scanout_integrate.tcl").write_bytes(sources[BOARD + "scanout/integrate_min.tcl"])
-        (local / "clocks.sdc").write_bytes(sources[BOARD + "scanout/clocks_min.sdc"])
+        sdc_name = DREAMCAST_MINIMAL_SDC if dreamcast_minimal_sdc else "clocks_min.sdc"
+        (local / "clocks.sdc").write_bytes(sources[BOARD + "scanout/" + sdc_name])
     elif package_build_id is not None:
         path = local / "clocks.sdc"
         path.write_text(timed_scanout_sdc(path.read_text()))
@@ -397,6 +413,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         "build_identity_scheme": "canonical-functional-record-v2" if package_build_id else "diagnostic-source-profile",
         "hps_initialization": boot_order, "peripheral_offset": int(offset[1], 16), "default_enabled": False,
         "pixel_hz": 74250000, "system_hz": 100000000,
+        **({"dreamcast_minimal_sdc": True} if dreamcast_minimal_sdc else {}),
         **({"minimal_scanout": True,
             "control_bridge": "100 MHz bounded guard -> direct clk_sys fes_de25_min_scanout",
             "memory_bridge": "direct clk_sys AVM -> f2sdram_adapter"} if minimal_scanout else

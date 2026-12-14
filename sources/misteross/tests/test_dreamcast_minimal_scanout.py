@@ -165,7 +165,7 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
 
-        min_sources = B.capture(None, minimal_scanout=True)
+        min_sources = B.capture(None, minimal_scanout=True, dreamcast_minimal_sdc=True)
         min_sources.update(fixture.sources)
         qsf_pins = "\n".join([
             "set_global_assignment -name SEED 1",
@@ -194,10 +194,12 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
                 self.assertTrue(kwargs["hps_first"])
                 self.assertTrue(kwargs["linux_dma"])
                 self.assertTrue(kwargs["minimal_scanout"])
+                self.assertNotIn("dreamcast_minimal_sdc", kwargs)
                 self.assertEqual(kwargs["package_build_id"], "f" * 32)
                 output, combined, hps, display = orig_prepare(
                     fixture.archive, output_dir, revision,
-                    hps_first=True, linux_dma=False, package_build_id=None, minimal_scanout=True)
+                    hps_first=True, linux_dma=False, package_build_id=None, minimal_scanout=True,
+                    dreamcast_minimal_sdc=gdrom)
                 top_path = output / "combined/hps/project/golden_top.v"
                 top = top_path.read_text()
                 top_path.write_text("//`define ENABLE_LPDDR4B\n" + top.replace(
@@ -220,6 +222,10 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
 
             inputs = json.loads((selected / "combined/hps/inputs.json").read_text())
             self.assertTrue(inputs["scanout"]["minimal_scanout"])
+            self.assertEqual(inputs["scanout"].get("dreamcast_minimal_sdc", False), gdrom)
+            clock_source = B.HERE / (B.DREAMCAST_MINIMAL_SDC if gdrom else "clocks_min.sdc")
+            self.assertEqual((selected / "combined/hps/project/fes_mailbox/clocks.sdc").read_bytes(),
+                             clock_source.read_bytes())
             script = (selected / "combined/hps/project/integrate-mailbox.tcl").read_text()
             self.assertIn("fes_de25_min_scanout", script)
             self.assertNotIn("add_instance fes_ctrl_cdc", script)

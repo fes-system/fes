@@ -460,6 +460,18 @@ class MachineProducerTests(unittest.TestCase):
         self.assertEqual((rates['AUDIO_N'], rates['AUDIO_D']), (audio.numerator, audio.denominator))
         sx = records['486sx']
         self.assertEqual((sx['model'], sx['x87_present'], 'cpu' in sx), ('486sx', False, False))
+        self.assertTrue(sx['minimal_scanout'])
+        self.assertNotIn('fifo_reset_sharing', sx)
+        self.assertTrue(dx['minimal_scanout'])
+        self.assertNotIn('fifo_reset_sharing', dx)
+        self.assertIn('sources/misteross/boards/de25nano/scanout/fes_de25_min_session_display.v',
+                      pc386.MACHINE.spec(ROOT).board.capture(spec))
+        self.assertIn('maximumPendingWriteTransactions 16',
+                      (ROOT / 'boards/de25nano/pc386/fes_de25_pc386_standard_hw.tcl').read_text())
+        for non_min in (spectrum, pcxt):
+            rec = json.loads(self.record(non_min, next(iter(non_min.MACHINE.descriptions))))['parameters']
+            self.assertNotIn('minimal_scanout', rec)
+            self.assertEqual(rec['fifo_reset_sharing'], 'shared-fifo-reset-release-v2')
 
     def test_fitter_seed_reaches_the_record_and_the_qsf_and_seed_one_changes_nothing(self):
         """--seed: the record carries it and the QSF's one SEED assignment takes it. Seed 1, the

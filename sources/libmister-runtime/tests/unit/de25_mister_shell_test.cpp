@@ -31,7 +31,7 @@ public:
 		reads.push_back(offset);
 		switch (offset) {
 		case FesMisterShellIdOffset: *value = id; break;
-		case FesMisterShellVersionOffset: *value = FesMisterShellVersion; break;
+		case FesMisterShellVersionOffset: *value = version; break;
 		case FesMisterShellControlOffset: *value = run; break;
 		case FesMisterShellGpoOffset: *value = gpo; break;
 		case FesMisterShellGpiOffset:
@@ -98,7 +98,7 @@ public:
 	std::vector<std::uint32_t> displays;
 	int display_busy = 0, display_latency = 2;
 	bool reply_toggle = false, display_hang = false;
-	std::uint32_t reply = 0, extra_reply_bits = 0;
+	std::uint32_t reply = 0, extra_reply_bits = 0, version = FesMisterShellVersion;
 	std::string config = "Template;;O1,Aspect ratio,4:3,16:9;";
 	std::vector<std::uint32_t> reads;
 };
@@ -161,13 +161,27 @@ void TestAnotherImageIsRefusedBeforeAnyWrite()
 	assert(!driver.Quiesce(context, 100).error.ok());
 }
 
+// A 1.0 image runs a package built against 1.0 under a newer runtime, and
+// never a package that declares a minor the image lacks.
+void TestTheImageOffersTheDeclaredMinor()
+{
+	FakeShell fake;
+	fake.version = FesMisterShellABIMajor << 16;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	assert(shell.Identify(0, 100).ok());
+	assert(shell.Identify(1, 100).code == mister::ErrorCode::core_mismatch);
+	fake.version = (FesMisterShellABIMajor + 1u) << 16 | 1u;
+	assert(shell.Identify(0, 100).code == mister::ErrorCode::core_mismatch);
+}
+
 void TestAMissingMagicTimesOut()
 {
 	FakeShell fake;
 	fake.gpi = 0;
 	FixedClock clock;
 	De25MisterShellSpi shell(fake, clock);
-	assert(shell.Identify(100).ok());
+	assert(shell.Identify(FesMisterShellABIMinor, 100).ok());
 	// Every GPI read moves the clock on; the core never answers with magic.
 	struct Silent final : Mmio {
 		Silent(FakeShell& shell, FixedClock& clock) : shell(shell), clock(clock) {}
@@ -248,6 +262,7 @@ int main()
 {
 	TestIdentifyReadsTheConfigurationStringAndHoldsReset();
 	TestAnotherImageIsRefusedBeforeAnyWrite();
+	TestTheImageOffersTheDeclaredMinor();
 	TestAMissingMagicTimesOut();
 	TestConfigurationStringStopsAtItsFirstZero();
 	TestDisplayChannelExchangesOneCommandAtATime();

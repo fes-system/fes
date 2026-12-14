@@ -16,7 +16,7 @@ from extract import SOURCES, SWEEP_FILES, checked, chunks
 
 
 def pin_break(samples):
-    """First non-code Ts losing address or status lead after a fetch or write.
+    """First Ts losing address or status lead after a fetch or write.
 
     Use only the address, phase and status pins. An operand read can
     independently end the lead, so stop at the first discontinuity even
@@ -35,6 +35,9 @@ def pin_break(samples):
         prior = samples[i-1]
         changed = (sample[7] ^ prior[7]) & 0xC
         moved = sample[1] != prior[1]
+        # A back-to-back code fetch can also lose the address lead.
+        if sample[7] == 13 and prior[8] == 2 and prior[1] == 0xffffff and moved:
+            return i, False, True
         if sample[7] != 13 and (changed or moved):
             if previous in (13, 6, 10) and (changed or prior[1] == 0xffffff):
                 return i, bool(changed), moved and prior[1] == 0xffffff
@@ -57,8 +60,10 @@ def predict(directory, table):
             wanted.add(digest)
             opcodes.add(opcode.upper())
     count = len(wanted)
-    if count not in (82063, 17510, 35000, 29091, 84542, 106907):
-        raise ValueError('expected a complete sweep, MOV, port, branch or DOS opcode table')
+    divide_faults = opcodes in ({"F6", "F7"}, {"D4", "F6", "F7"})
+    expected = (10054 + 11 * ("D4" in opcodes),) if divide_faults else (82063, 17510, 35000, 29091, 84542, 106907)
+    if count not in expected:
+        raise ValueError('expected a complete sweep, MOV, port, branch, DOS opcode or divide-error table')
     revoked = set(checked(directory / 'revocation_list.txt').decode('ascii').splitlines())
     predicted = {}
     leads = Counter()
@@ -72,7 +77,9 @@ def predict(directory, table):
                 continue
             fields = dict(chunks(record[4:]))
             digest = fields[b'HASH'].hex()
-            if digest not in wanted or digest in revoked or b'EXCP' in fields:
+            exception = fields.get(b'EXCP')
+            if (digest not in wanted or digest in revoked or divide_faults != (exception is not None)
+                    or (exception is not None and exception[0] != 0)):
                 continue
             wanted.remove(digest)
             samples = list(struct.iter_unpack('<BIBBBBHBBBB', fields[b'CYCL'][4:]))
@@ -89,14 +96,19 @@ def predict(directory, table):
                     if samples[i+1][4] != command:
                         unusual.append(f'{digest} T={i+1} I/O command {samples[i+1][4]}, expected {command}')
                 if status == 4 and address != 2:
-                    unusual.append(f'{digest} T={i} HALT address {address:06X}h')
+                    unusual.append(f'{digest} T={i} raw HALT address {address:06X}h')
+            if divide_faults:
+                # The first stack write starts exception bus activity. The
+                # operand address lead is measured before those transfers.
+                frame = next(i for i, sample in enumerate(samples) if sample[7:9] == (6, 1))
+                samples = samples[:frame]
             result = pin_break(samples)
             if result is not None:
                 edge, status, address = result
                 predicted[digest] = edge
                 leads[status, address] += 1
     if wanted:
-        raise ValueError(f'{len(wanted)} hashes missing from pinned non-exception captures')
+        raise ValueError(f'{len(wanted)} hashes missing from pinned captures')
     return count, predicted, leads, unusual, port_b
 
 

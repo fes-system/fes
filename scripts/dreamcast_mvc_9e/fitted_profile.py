@@ -19,7 +19,9 @@ def profile():
     s.verify_audio_sources(P,record['source_inputs'],wet_parameters=record['parameters'])
     for item in ('fes_de25_min_scanout.v','generated/fes_de25_scanout.vh'):
         assert sha(P/'fes_mailbox'/item)==sha(D.parent/'scanout'/item)
-    assert sha(P/'fes_mailbox/clocks.sdc')==sha(D.parent/'scanout/clocks_min.sdc')
+    # The historical fit binds the staged SDC to its original committed inputs.
+    clock_source = 'boards/de25nano/scanout/clocks_min.sdc'
+    assert sha(P/'fes_mailbox/clocks.sdc')==record['source_inputs'][clock_source]
     assert s.report_rows(reports('proof','common'),'bank-b-ready.tsv',2)==[[s.CAL_META,s.CAL_READY]]
     async_inputs.input_findings(q)
     resets=s.reset_rows(q,True,wet=True,hps_only=True)

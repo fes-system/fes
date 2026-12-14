@@ -20,7 +20,7 @@ AXI = """module top ();
 \t\t.clk (clk)
 \t);
 \tqsys_top_axi_slave_ni #(
-\t\t.ST_DATA_W                   (294),
+\t\t.ST_DATA_W                   (300),
 \t\t.WRITE_ACCEPTANCE_CAPABILITY (16),
 \t\t.READ_ACCEPTANCE_CAPABILITY  (16),
 \t\t.USE_MEMORY_BLOCKS           (0),
@@ -30,28 +30,11 @@ AXI = """module top ();
 \t);
 endmodule
 """
-AVALON = """module periph ();
-\tsc_fifo #(
-\t\t.SYMBOLS_PER_BEAT    (1),
-\t\t.BITS_PER_SYMBOL     (274),
-\t\t.FIFO_DEPTH          (193),
-\t\t.USE_PACKETS         (1),
-\t\t.EMPTY_LATENCY       (1),
-\t\t.USE_MEMORY_BLOCKS   (0),
-\t\t.USE_STORE_FORWARD   (0),
-\t\t.MEM_TYPE            ("M20K"),
-\t\t.SYNC_RESET          (1)
-\t) fes_mem_cdc_s0_agent_rsp_fifo (
-\t\t.clk (clk)
-\t);
-endmodule
-"""
-NAMES = ("qsys_top/altera_mm_interconnect_1920/synth/qsys_top_altera_mm_interconnect_1920_a.v",
-         "peripheral_subsys/peripheral_subsys/altera_mm_interconnect_1920/synth/peripheral_subsys_altera_mm_interconnect_1920_b.v")
+NAMES = ("qsys_top/altera_mm_interconnect_1920/synth/qsys_top_altera_mm_interconnect_1920_a.v",)
 SIM_FIFO_NAME = (
     "qsys_top/altera_merlin_axi_slave_ni_19135/synth/"
-    "qsys_top_altera_merlin_axi_slave_ni_19135_4abusly.sv")
-SIM_FIFO = """module qsys_top_altera_merlin_axi_slave_ni_19135_4abusly #(
+    "qsys_top_altera_merlin_axi_slave_ni_19135_ujs2g7a.sv")
+SIM_FIFO = """module qsys_top_altera_merlin_axi_slave_ni_19135_ujs2g7a #(
     parameter EMPTY_LATENCY = 1
 ) ();
 generate
@@ -89,53 +72,54 @@ endmodule
 
 
 class ResponseFifoStorage(unittest.TestCase):
-    def project(self, axi=AXI, avalon=AVALON):
+    def project(self, axi=AXI):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for name, text in zip(NAMES, (axi, avalon)):
-            path = directory / "project" / name
-            path.parent.mkdir(parents=True)
-            path.write_text(text)
+        path = directory / "project" / NAMES[0]
+        path.parent.mkdir(parents=True)
+        path.write_text(axi)
         fifo = directory / "project" / SIM_FIFO_NAME
         fifo.parent.mkdir(parents=True, exist_ok=True)
         fifo.write_text(SIM_FIFO)
         return directory
 
-    def test_only_the_named_instances_switch_changes(self):
-        for (_, instance, expected), text in zip(pc386.RESPONSE_FIFO_SITES, (AXI, AVALON)):
-            changed = pc386.response_fifo_memory(text, instance, expected)
-            before, after = text.splitlines(), changed.splitlines()
-            differing = [(a, b) for a, b in zip(before, after) if a != b]
-            self.assertEqual(len(before), len(after))
-            self.assertEqual(len(differing), 1)
-            self.assertEqual(differing[0][0].replace("(0)", "(1)"), differing[0][1])
-            self.assertIn("USE_MEMORY_BLOCKS", differing[0][0])
+    def test_only_the_named_instance_switch_changes(self):
+        (_, instance, expected) = pc386.RESPONSE_FIFO_SITES[0]
+        changed = pc386.response_fifo_memory(AXI, instance, expected)
+        before, after = AXI.splitlines(), changed.splitlines()
+        differing = [(a, b) for a, b in zip(before, after) if a != b]
+        self.assertEqual(len(before), len(after))
+        self.assertEqual(len(differing), 1)
+        self.assertEqual(differing[0][0].replace("(0)", "(1)"), differing[0][1])
+        self.assertIn("USE_MEMORY_BLOCKS", differing[0][0])
         # The other agent in the same file keeps register storage.
-        self.assertIn(".USE_MEMORY_BLOCKS           (0)\n\t) another_agent", pc386.response_fifo_memory(
-            AXI, pc386.RESPONSE_FIFO_SITES[0][1], pc386.RESPONSE_FIFO_SITES[0][2]))
+        self.assertIn(".USE_MEMORY_BLOCKS           (0)\n\t) another_agent", changed)
 
     def test_a_different_shape_is_refused(self):
-        _, instance, expected = pc386.RESPONSE_FIFO_SITES[1]
-        for old, new in ((".SYMBOLS_PER_BEAT    (1)", ".SYMBOLS_PER_BEAT    (2)"),
-                         (".FIFO_DEPTH          (193)", ".FIFO_DEPTH          (65)"),
-                         (".EMPTY_LATENCY       (1)", ".EMPTY_LATENCY       (0)"),
-                         (".USE_MEMORY_BLOCKS   (0)", ".USE_MEMORY_BLOCKS   (1)"),
-                         ("fes_mem_cdc_s0_agent_rsp_fifo", "fes_mem_cdc_s0_agent_rdata_fifo")):
+        _, instance, expected = pc386.RESPONSE_FIFO_SITES[0]
+        for old, new in ((".WRITE_ACCEPTANCE_CAPABILITY (16)", ".WRITE_ACCEPTANCE_CAPABILITY (8)"),
+                         (".READ_ACCEPTANCE_CAPABILITY  (16)", ".READ_ACCEPTANCE_CAPABILITY  (8)"),
+                         (".SYNC_RESET                  (1)", ".SYNC_RESET                  (0)"),
+                         (".USE_MEMORY_BLOCKS           (0)", ".USE_MEMORY_BLOCKS           (1)"),
+                         ("subsys_hps_f2sdram_adapter_axi4_sub_agent", "other_agent")):
             with self.subTest(old=old), self.assertRaises(ValueError):
-                pc386.response_fifo_memory(AVALON.replace(old, new), instance, expected)
+                pc386.response_fifo_memory(AXI.replace(old, new), instance, expected)
         with self.assertRaises(ValueError):
-            pc386.response_fifo_memory(AVALON + AVALON, instance, expected)
+            pc386.response_fifo_memory(AXI + AXI, instance, expected)
 
     def test_generated_f2sdram_fifo_shape_matches_the_simulation_model(self):
         directory = self.project()
         self.assertEqual(pc386.verify_response_fifo_sim_shape(directory / "project"),
                          pc386.RESPONSE_FIFO_SIM_SHAPES["f2sdram_write"])
-        for old, new in ((".BITS_PER_SYMBOL     (ST_DATA_W + 1)", ".BITS_PER_SYMBOL     (ST_DATA_W + 2)"),
-                         (".FIFO_DEPTH          (WRITE_ACCEPTANCE_CAPABILITY)", ".FIFO_DEPTH          (8)"),
-                         (".USE_PACKETS         (0)", ".USE_PACKETS         (1)"),
-                         (".EMPTY_LATENCY       (EMPTY_LATENCY)", ".EMPTY_LATENCY       (0)")):
-            directory = self.project()
-            fifo = directory / "project" / SIM_FIFO_NAME
-            fifo.write_text(SIM_FIFO.replace(old, new))
+        for target_dict_fix, old, new in (
+                (True, ".ST_DATA_W                   (300)", ".ST_DATA_W                   (301)"),
+                (False, ".BITS_PER_SYMBOL     (ST_DATA_W + 1)", ".BITS_PER_SYMBOL     (ST_DATA_W + 2)"),
+                (False, ".FIFO_DEPTH          (WRITE_ACCEPTANCE_CAPABILITY)", ".FIFO_DEPTH          (8)"),
+                (False, ".USE_PACKETS         (0)", ".USE_PACKETS         (1)"),
+                (False, ".EMPTY_LATENCY       (EMPTY_LATENCY)", ".EMPTY_LATENCY       (0)")):
+            directory = self.project(AXI.replace(old, new) if target_dict_fix else AXI)
+            if not target_dict_fix:
+                fifo = directory / "project" / SIM_FIFO_NAME
+                fifo.write_text(SIM_FIFO.replace(old, new))
             with self.subTest(old=old), self.assertRaisesRegex(ValueError, "shape differs"):
                 pc386.verify_response_fifo_sim_shape(directory / "project")
 
@@ -167,7 +151,7 @@ class ResponseFifoStorage(unittest.TestCase):
                     f"writes 1000000 reads 1000000 held {shape['FIFO_DEPTH']} latency1 1 other 0 errors 0")
         simulation.check(results)
         wrong_shape = results.copy()
-        wrong_shape[1] = wrong_shape[1].replace("W 295", "W 294", 1)
+        wrong_shape[1] = wrong_shape[1].replace("W 301", "W 300", 1)
         with self.assertRaisesRegex(ValueError, "generated model shapes"):
             simulation.check(wrong_shape)
 
@@ -176,10 +160,9 @@ class ResponseFifoStorage(unittest.TestCase):
         receipt = pc386.apply_response_fifo_storage(directory)
         self.assertEqual(receipt["policy"], pc386.RESPONSE_FIFO_STORAGE)
         self.assertEqual(sorted(receipt["files"]), sorted(NAMES))
-        for name, text in zip(NAMES, (AXI, AVALON)):
-            self.assertEqual((directory / "response-fifo-originals" / name).read_text(), text)
-            self.assertEqual((directory / "project" / name).read_text().count("(1)\n"), text.count("(1)\n"))
-            self.assertNotEqual((directory / "project" / name).read_text(), text)
+        self.assertEqual((directory / "response-fifo-originals" / NAMES[0]).read_text(), AXI)
+        self.assertEqual((directory / "project" / NAMES[0]).read_text().count("(1)\n"), AXI.count("(1)\n"))
+        self.assertNotEqual((directory / "project" / NAMES[0]).read_text(), AXI)
         self.assertEqual(pc386.verify_response_fifo_storage(directory), receipt)
         self.assertEqual(json.loads((directory / "response-fifo-storage.json").read_text()), receipt)
         with self.assertRaises(FileExistsError):
@@ -190,7 +173,7 @@ class ResponseFifoStorage(unittest.TestCase):
         directory = output / "combined/hps"
         (directory / "generation.json").parent.mkdir(parents=True)
         (directory / "generation.json").write_text(json.dumps({"machine": {"generated": True}}))
-        for name, text in zip(NAMES, (AXI, AVALON)):
+        for name, text in zip(NAMES, (AXI,)):
             path = directory / "project" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
@@ -208,8 +191,8 @@ class ResponseFifoStorage(unittest.TestCase):
         for target in ("project", "response-fifo-originals"):
             directory = self.project()
             pc386.apply_response_fifo_storage(directory)
-            path = directory / target / NAMES[1]
-            path.write_text(path.read_text().replace(".clk (clk)", ".clk (other)"))
+            path = directory / target / NAMES[0]
+            path.write_text(path.read_text().replace(".aclk (clk)", ".aclk (other)"))
             with self.subTest(target=target), self.assertRaises(ValueError):
                 pc386.verify_response_fifo_storage(directory)
         directory = self.project()
