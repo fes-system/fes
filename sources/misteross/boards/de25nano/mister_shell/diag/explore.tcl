@@ -21,6 +21,15 @@ if {$exp eq "list"} {
     say done
     exit
 }
+if {$exp eq "fails"} {
+    update_timing_netlist
+    foreach c [list "*pll_s1*outclk0" "*pll_s0*outclk0" "fes_machine_pll|machine_pll_refclk"] {
+        report_timing -to_clock [get_clocks $c] -setup -npaths 6 -detail full_path -file "$::env(FES_OUT)/fails_[string map {* x | _} $c].rpt"
+    }
+    report_clock_transfers -setup -file "$::env(FES_OUT)/transfers.rpt"
+    say done
+    exit
+}
 set data [get_ports {DRAM_DQ[*]}]
 if {$exp eq "in_s0" || $exp eq "ccpp_off_in_s0"} {
     set_input_delay -clock DRAM_CLK_s0 -max 8.0 -add_delay $data
