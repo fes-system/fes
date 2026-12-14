@@ -202,10 +202,10 @@ UNANALYSED_CLOCKS = ("Illegal Clocks", "Unconstrained Clocks")
 UNANALYSED_ROW_RE = re.compile(r"^; (Illegal Clocks|Unconstrained Clocks)\s*; (\d+)\s*; (\d+)\s*;", re.M)
 # TimeQuest's clock table: name, type, period, frequency, ...
 CLOCK_ROW_RE = re.compile(r"^; (\S+)\s*; (Base|Generated)\s*; ([0-9.]+)\s*; ([0-9.]+) MHz\s*;", re.M)
-# The PLLs' fractional synthesis lands the pixel clock at 74.27 MHz.
+# The PLLs' fractional synthesis lands the system clock at 69.65 MHz (4279/512 x 50/6) and the pixel clock at 74.27 MHz.
 COUNTER = ".gpll~PLL_OUTPUT_COUNTER|divclk"
 CLOCKS = (
-    ("system", f"system_clock|pll|general[0]{COUNTER}", SYSTEM_CLOCK_HZ / 1e6, 0.01),
+    ("system", f"system_clock|pll|general[0]{COUNTER}", SYSTEM_CLOCK_HZ / 1e6, 0.03),
     ("audio", f"system_clock|pll|general[1]{COUNTER}", AUDIO_CLOCK_MHZ, 0.01),
     ("pixel", f"video_clock|pll|general[0]{COUNTER}", PIXEL_CLOCK_MHZ, 0.03),
 )

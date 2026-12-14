@@ -34,7 +34,7 @@ CLOCK_TABLE = """\
 ; Clock Name                                                 ; Type      ; Period ; Frequency  ; Rise  ; Fall   ;
 ; FPGA_CLK1_50                                               ; Base      ; 20.000 ; 50.0 MHz   ; 0.000 ; 10.000 ;
 ; system_clock|pll|general[0].gpll~FRACTIONAL_PLL|vcoph[0]   ; Generated ; 2.466  ; 405.52 MHz ; 0.000 ; 1.233  ;
-; system_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk ; Generated ; 14.361 ; 69.63 MHz  ; 0.000 ; 7.181  ;
+; system_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk ; Generated ; 14.358 ; 69.65 MHz  ; 0.000 ; 7.179  ;
 ; system_clock|pll|general[1].gpll~PLL_OUTPUT_COUNTER|divclk ; Generated ; 81.380 ; 12.29 MHz  ; 0.000 ; 40.690 ;
 ; video_clock|pll|general[0].gpll~FRACTIONAL_PLL|vcoph[0]    ; Generated ; 2.244  ; 445.63 MHz ; 0.000 ; 1.122  ;
 ; video_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk  ; Generated ; 13.464 ; 74.27 MHz  ; 0.000 ; 6.732  ;
@@ -180,7 +180,7 @@ class TimingTest(unittest.TestCase):
         timing = quartus.validate_timing_report(CLOCK_TABLE + MET + UNCONSTRAINED)
         self.assertEqual(timing["analyses"]["setup"], {"worst_slack_ns": 0.212, "tns_ns": 0.0})
         self.assertEqual({label: clock["mhz"] for label, clock in timing["clocks"].items()},
-                         {"system": 69.63, "audio": 12.29, "pixel": 74.27})
+                         {"system": 69.65, "audio": 12.29, "pixel": 74.27})
 
     def test_a_setup_miss_fails(self):
         with self.assertRaisesRegex(board.BuildError, "Setup timing fails"):
@@ -203,7 +203,7 @@ class TimingTest(unittest.TestCase):
 
     def test_a_wrong_or_missing_clock_fails(self):
         with self.assertRaisesRegex(board.BuildError, "system clock is 54.0 MHz"):
-            quartus.validate_timing_report(CLOCK_TABLE.replace("14.361 ; 69.63 MHz", "18.519 ; 54.0 MHz") + MET
+            quartus.validate_timing_report(CLOCK_TABLE.replace("14.358 ; 69.65 MHz", "18.519 ; 54.0 MHz") + MET
                                            + UNCONSTRAINED)
         with self.assertRaisesRegex(board.BuildError, "pixel clock"):
             quartus.validate_timing_report(CLOCK_TABLE.replace("video_clock", "other_clock") + MET + UNCONSTRAINED)
